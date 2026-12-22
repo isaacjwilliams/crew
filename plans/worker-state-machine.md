@@ -144,6 +144,7 @@ For every call, crew checks that the return decodes into its result type (a work
 | `Retargeting` | crew's own | crew: `gh pr edit --base`, and `base` | the PR's base is the task's base | |
 | `Resolving` | changes code | session | the head is on the base; no conflict markers in the diff | that the resolution keeps both sides' behaviour: the evidence gathered before the hand-over and CI check it, and `JudgingResolution` judges the resolution when a review has read the branch |
 | `Blocked` | waits | crew records the question with `crew ask`'s code; the status follows from the step | an `answered` record on the question | |
+| `BaseQuestion` | waits | crew records the question: a step's base check, as it starts, found the task's parent abandoned. The status follows from the step | an `answered` record on the question. The lead sets the base (`crew set <task> base`) before answering: the step checks it again, and asks again when it hasn't changed | |
 | `Stopped` | waits: nothing restarts it, and its status is needs-input ("stopped by you") | | | |
 | `LostWork` | waits: a person picks the step it goes back to, and its status is needs-input ("lost work with <host>") | | | |
 | `Trying` | changes code, thrown away; its conclusion is a report, not a judgment of the branch | session, a new one at dispatch; the time box is in the call's prompt, and crew sets the call no limit (Isaac, 2026-12-11). crew records `concluded` from the return | nothing pushed: origin has no branch for it; a conclusion | the report and the conclusion: a spike's answer is its judgment |
@@ -157,7 +158,7 @@ Every step of every workflow in `agents/implementer.md`, as a step above or as w
 |---|---|
 | First run 1–3: read the task and the code, set up, design and plan | work within `Implementing`. They leave no trace crew could check, and "set up" is the repo's, in AGENTS.md. A spike branches at step 3 today; crew branches at dispatch instead, from `kind` |
 | 4: pin behaviour, or prove a fix's defect; implement, commit, push, run the checks | `Implementing`. The worker's pushes are a hedge against losing the machine mid-call; crew pushes ([When origin is out of reach](#when-origin-is-out-of-reach)) |
-| 4: check the base | work within each `BaseChecked` step, as it starts: crew checks the branch is on its base (`restackReason`, `refuseOffBase`), as origin's base last fetched ([When origin is out of reach](#when-origin-is-out-of-reach)), and makes a clean rebase, or makes the move `Conflicted` |
+| 4: check the base | work within each `BaseChecked` step, as it starts: crew checks the branch is on its base (`restackReason`, `refuseOffBase`), as origin's base last fetched ([When origin is out of reach](#when-origin-is-out-of-reach)), and makes a clean rebase, or makes the move `Conflicted`, or `AskedBase` when the task's parent was abandoned |
 | 4: the exhale; the size check | `Exhaling`; `CheckingSize` |
 | Split proposal 1–2; 3 (at the size check, no summary) and 4 (ask); 4, "split as proposed" | `ProposingSplit`; `SizeQuestion`; `SplitChosen` |
 | 5: the observer, and acting on its findings | `Observing`, then `AddressingObserver` |
@@ -641,7 +642,7 @@ The checks run at once; what a run costs and how long it takes are in [Measureme
 
 The types live in a package of their own, `cmd/crew/worker`, so the compiler holds every caller to them. It imports `agent` for a call's role and model, and nothing of Claude Code's. The code below is quoted from a scratch module, not committed, that `go vet` and `go build` passed before Isaac's decisions of 2026-12-12; the steps and moves they add (the judging and fixing steps, `AddressingReview`, `FixingEvidence`, `AddressingSecurity`) are written the same way and haven't been compiled, so item 4 builds them first; the one file it leaves out gives each step its `Name()`, and each step that makes a call its `Call()`: the role, the session and the model its row in [The steps](#the-steps) names. The comments on the move methods, which say what picks each move, were added here. The Go is a sketch: it shows one way to meet the decisions and invariants ([What's decided](#whats-decided-and-whats-a-sketch)), and where it disagrees with them, they win.
 
-A step named for an action (`Exhaling`, `Answering`) is crew or an agent at work; any other name (`WithUser`, `SizeQuestion`, `Blocked`) is the task waiting on someone, or done.
+A step named for an action (`Exhaling`, `Answering`) is crew or an agent at work; any other name (`WithUser`, `SizeQuestion`, `BaseQuestion`, `Blocked`) is the task waiting on someone, or done.
 
 ### Steps, calls and returns
 
@@ -923,6 +924,15 @@ type (
 		Question string // the question record's ID
 		Then     Caller
 	}
+	// BaseQuestion waits on an answer to a question about the task's base, from
+	// the step whose base check asked it, then goes back to that step. It isn't
+	// a Blocked, since a step that checks its base may make no call: HandingOver
+	// makes none.
+	BaseQuestion struct {
+		once
+		Question string // the question record's ID
+		Then     BaseChecked
+	}
 	// SplitChosen waits on the lead to open the pieces and abandon this task.
 	SplitChosen struct{ once }
 	// Stopped holds a task the user stopped, until they release it. Nothing
@@ -1141,6 +1151,10 @@ func (JudgingResolution) NeedsReview(ResolutionJudged) GatheringEvidence {
 // answer in its prompt.
 func (b Blocked) Answered(string) Caller { return b.Then }
 
+// Outside: an answered record on the question. The step checks the base again
+// as it starts, so the lead sets it (crew set <task> base) before answering.
+func (b BaseQuestion) Answered() BaseChecked { return b.Then }
+
 // Outside: crew release, crew followup --now, or a key in crew attach. The
 // step's call runs again, resuming the session, with the note on top.
 func (s Stopped) Released(note string) Caller { return s.Then }
@@ -1163,6 +1177,13 @@ func Asked[S Caller](s S, question string) Blocked { return Blocked{Question: qu
 // Resolving, which comes back to it once the head is on the base.
 // Only a step that checks its base can be passed in.
 func Conflicted[S BaseChecked](s S) Resolving { return Resolving{Then: s} }
+
+// AskedBase stops a step whose base check, as it starts, found the task's
+// parent abandoned: only the lead can say what its base is now. question is the
+// ID of the question's record. Only a step that checks its base can be passed in.
+func AskedBase[S BaseChecked](s S, question string) BaseQuestion {
+	return BaseQuestion{Question: question, Then: s}
+}
 
 // Stop holds a step at its call, the one running or the next it would start.
 // Outside: crew stop, crew followup --now, or a key in crew attach. The
@@ -1192,7 +1213,7 @@ No move is started by the worker or by a hook, nor by the crew commands a worker
 
 ### What the compiler rejects
 
-The compiler rejects a move a step has no method for (`Merged` comes only with `withPR`), a move to another step than the method declares, a question from or an answer to a step that makes no call (`Asked` and `Blocked.Then` take only a `Caller`), a stop of such a step (`Stop` and `Stopped.Then` take only a `Caller`), and a conflict found by, or resolved back into, a step that doesn't check its base (`Conflicted` and `Resolving.Then` take only a `BaseChecked`). `Resolving`, `Blocked` and `Stopped` are the exception to the first: they have no `Merged`, and a merge while a task is in one is handled at run time ([below](#whats-refused-only-at-run-time-and-why)). This scratch file tries eight, and `go build` refuses each:
+The compiler rejects a move a step has no method for (`Merged` comes only with `withPR`), a move to another step than the method declares, a question from or an answer to a step that makes no call (`Asked` and `Blocked.Then` take only a `Caller`), a stop of such a step (`Stop` and `Stopped.Then` take only a `Caller`), and a conflict or a question about the base found by, or settled back into, a step that doesn't check its base (`Conflicted`, `AskedBase`, `Resolving.Then` and `BaseQuestion.Then` take only a `BaseChecked`). `Resolving`, `Blocked`, `BaseQuestion` and `Stopped` are the exception to the first: they have no `Merged`, and a merge while a task is in one is handled at run time ([below](#whats-refused-only-at-run-time-and-why)). This scratch file tries eight, and `go build` refuses each:
 
 ```go
 func moves() {
@@ -1226,7 +1247,7 @@ exit 1
 
 - **Reading a step back from its record.** A `stepped` record stores the step's name and its fields; `load` turns the name into a type with a `switch` and unmarshals the fields into it. A name it doesn't know (a newer crew wrote it, say) is refused, as records are today. Types don't survive a file.
 - **Which of a step's moves to make.** The choice rests on values, as each move's comment says ([Move methods](#move-methods)). The driver's `switch` on the result picks the method; the method fixes the target.
-- **Outside moves into steps that share both halves of the run.** `Resolving`, `Blocked`, `SplitChosen`, `Stopped` and `LostWork` come before and after the PR, and so do `SecurityReviewing`, `AddressingSecurity`, `GatheringEvidence` and `FixingEvidence`, which a task comes back to with its PR open after a refused hand-over or a conflict with its base; so they have no `Merged`. A PR merged while its task is in one of them (the user merges while a round's question waits) is seen by the driver at run time: it ends the call if one runs, and records `Delivered` with the merge as its reason. Giving them a `withPR` twin each would double them for a case that happens rarely.
+- **Outside moves into steps that share both halves of the run.** `Resolving`, `Blocked`, `BaseQuestion`, `SplitChosen`, `Stopped` and `LostWork` come before and after the PR, and so do `SecurityReviewing`, `AddressingSecurity`, `GatheringEvidence` and `FixingEvidence`, which a task comes back to with its PR open after a refused hand-over or a conflict with its base; so they have no `Merged`. A PR merged while its task is in one of them (the user merges while a round's question waits) is seen by the driver at run time: it ends the call if one runs, and records `Delivered` with the merge as its reason. Giving them a `withPR` twin each would double them for a case that happens rarely.
 - **Where `LostWork` goes back to.** A task can lose work in any step, and the step a person sends it back to is read from a `stepped` record, so its type is known only at run time.
 - **Which call a stop holds.** A stop that comes while crew runs a step of its own holds the next call ([Watching and steering a call](#watching-and-steering-a-call)). Which step makes it depends on the move crew makes, so the driver keeps the stop until it reaches a `Caller` and passes that one to `Stop`.
 - **A call's return.** Its JSON is held to the schema by the agent (`--json-schema`, for Claude Code), then decoded into the result type by crew. A return that fails that check ([The steps](#the-steps)) is refused, and the step's call runs again (see [What crew checks](#what-crew-checks-of-a-result)).
@@ -1301,7 +1322,7 @@ Every fact a move is decided from today, built from what `tickTask` (with `moved
 |---|---|---|
 | draft, ready | `status` records, the lead's | the same: they come before the machine |
 | working | `status` record, from dispatch, followup, restack | worked out from the step: any first-run step, `Trying`, `Resolving` and `JudgingResolution` before hand-over |
-| needs-input | `status` record, from the worker or tick's "waiting on you" | worked out: `Blocked`, `SizeQuestion`, `SplitChosen`, `Stopped` ("stopped by you") and `LostWork` ("lost work with <host>") |
+| needs-input | `status` record, from the worker or tick's "waiting on you" | worked out: `Blocked`, `BaseQuestion`, `SizeQuestion`, `SplitChosen`, `Stopped` ("stopped by you") and `LostWork` ("lost work with <host>") |
 | pr-open | `status` record, from `crew hand-over` | worked out: `WithUser` |
 | addressing-feedback | `status` record, from followup | worked out: any step after the first hand-over but `WithUser` and the questions |
 | merged | `status` record, from `crew sync` | worked out: `Delivered`, from a merge |
@@ -1351,7 +1372,7 @@ Every fact a move is decided from today, built from what `tickTask` (with `moved
 | `last_round_sent` | `forWorker`, `followup` | retired: the `stepped` record into `Answering`, `FixingCI`, `MergingBase` or `Reviewing` that names the round | no round sent twice |
 | `interrupted` | `forWorker`, `followup` | retired: `call_ended` with `cut_short` | the step's call runs again after a pause |
 | `report_sent` | `cmd_goal.go` (a goal lead's) | as today | out of scope |
-| open questions | `tickTask`, `stalled`, `followup` | `question` and `answered` records | `Blocked.Answered`, the question steps |
+| open questions | `tickTask`, `stalled`, `followup` | `question` and `answered` records | `Blocked.Answered`, `BaseQuestion.Answered`, the other question steps |
 | nudged without progress | `cmdNudge` (`NudgedWithoutProgress`) | retired with the nudge; `nudged` records stay readable as history | |
 | how many times a step's call has run | (nothing today) | the `called` records since the step's `stepped` whose `call_ended` says `refused` or `failed` | the retry limit |
 | handed over at least once | `HandedOver` (the status history) | the first `stepped` record into `WithUser`, or the status history for a task handed over before the machine | `BaseChecked`'s rebase-or-merge rule; `gh pr ready` once |

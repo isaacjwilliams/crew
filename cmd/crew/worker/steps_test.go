@@ -38,7 +38,7 @@ func TestWhichStepsRest(t *testing.T) {
 			got = append(got, c.name)
 		}
 	}
-	want := []string{"size-question", "with-user", "blocked", "split-chosen", "stopped", "delivered", "abandoned"}
+	want := []string{"size-question", "with-user", "blocked", "base-question", "split-chosen", "stopped", "delivered", "abandoned"}
 	if !slices.Equal(got, want) {
 		t.Errorf("the steps that rest are %q, want %q", got, want)
 	}

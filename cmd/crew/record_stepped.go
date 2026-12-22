@@ -21,7 +21,7 @@ type Stepped struct {
 	Head  string `json:"head,omitempty"`  // the branch's head when the move was made, in full
 	Why   string `json:"why,omitempty"`   // why crew refused what the last step did, when that's what led here
 	// The step's own fields, as worker.Data gives them: a review's number, a
-	// restack's target, the step a Resolving or Blocked goes back to.
+	// restack's target, the step a Resolving, Blocked or BaseQuestion goes back to.
 	Data json.RawMessage `json:"data,omitempty"`
 }
 
