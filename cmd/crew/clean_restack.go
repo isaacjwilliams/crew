@@ -201,7 +201,9 @@ func (r rebase) run(t Task, wt, tip string) (rebased, faces string, err error) {
 // back. A retarget GitHub refused stays due, for crew tick to try again.
 func (c *Crew) retargetRestacked(p *Project, t Task, reason, base string) error {
 	c.commit("restack " + p.Name + "/" + t.ID())
-	refused, err := c.retargetUnlocked(p, t, reason, base)
+	// A task that changed meanwhile gets nothing recorded: the restack has
+	// already said what it did.
+	_, refused, err := c.retargetUnlocked(p, t, reason, base)
 	if err != nil {
 		return fail("restacked %s, but couldn't record its PR's retarget: %v. crew tick makes it again", t.ID(), err)
 	}
@@ -209,24 +211,6 @@ func (c *Crew) retargetRestacked(p *Project, t Task, reason, base string) error 
 		warn("%s is restacked, but crew couldn't retarget its PR to %s: %v. crew tick tries again", t.ID(), base, refused)
 	}
 	return nil
-}
-
-// retargetUnlocked points t's PR at base, and records it. It lets go of the
-// ledger lock while GitHub answers, and returns holding it again, unless err
-// says it couldn't take it back. refused is what gh said when it failed, and
-// then nothing is recorded. Nor is anything for a task whose status or PR
-// changed meanwhile.
-func (c *Crew) retargetUnlocked(p *Project, t Task, reason, base string) (refused, err error) {
-	status, pr := t.Status(), t.PR()
-	c.unlock()
-	refused = p.retargetPR(pr, base)
-	if err := c.lock(); err != nil {
-		return refused, err
-	}
-	if refused == nil {
-		recordRetarget(t, status, pr, base, reason)
-	}
-	return refused, nil
 }
 
 // finishRestack records what the push of a restack made true, once origin has

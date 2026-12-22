@@ -523,31 +523,28 @@ func cmdRestack(c *Crew, args []string) error {
 // retarget points the task's PR at its base, with nothing to rebase. crew does
 // it itself, with no session: it changes no branch and no worktree, so it waits
 // for no worker, and the worker stays the one on record, whose session the next
-// round resumes. It records what GitHub did (recordRetarget). When GitHub
-// refuses the edit, or can't be reached, it records nothing, so the retarget is
-// still due and crew tick tries again.
+// round resumes. When GitHub refuses the edit, or can't be reached, the
+// retarget is still due and crew tick tries again.
 //
-// It asks GitHub without the ledger lock. crew restack holds the task's
-// worktree lock, so no other retarget of the PR runs meanwhile.
+// crew restack holds the task's worktree lock, so no other retarget of the PR
+// runs while GitHub answers without the ledger lock (retargetUnlocked).
 func (c *Crew) retarget(p *Project, t Task, reason string, again bool) error {
 	base := t.Base()
 	if err := c.lock(); err != nil {
 		return err
 	}
+	defer c.unlock()
 	due, err := retargetDue(p, t, base, again)
-	status, pr := t.Status(), t.PR()
-	c.unlock()
 	if err != nil || !due {
 		return err
 	}
-	if err := p.retargetPR(pr, base); err != nil {
-		return fail("couldn't retarget %s's PR to %s: %v", t.ID(), base, err)
-	}
-	if err := c.lock(); err != nil {
+	recorded, refused, err := c.retargetUnlocked(p, t, reason, base)
+	switch {
+	case refused != nil:
+		return fail("couldn't retarget %s's PR to %s: %v", t.ID(), base, refused)
+	case err != nil:
 		return fail("retargeted %s's PR to %s, but couldn't record it: %v", t.ID(), base, err)
-	}
-	defer c.unlock()
-	if !recordRetarget(t, status, pr, base, reason) {
+	case !recorded:
 		fmt.Printf("%s's PR targets %s now; the task changed meanwhile, so crew recorded nothing of it\n", t.ID(), base)
 		return nil
 	}
@@ -557,20 +554,29 @@ func (c *Crew) retarget(p *Project, t Task, reason string, again bool) error {
 	return nil
 }
 
-// recordRetarget records that GitHub retargeted pr to base: as pr_base, since
+// retargetUnlocked points t's PR at base, and records it: as pr_base, since
 // that's GitHub's base now, and as retarget_sent. retarget_sent is the task's
 // base, not the PR's: moving the task to yet another branch, even while GitHub
-// answered, is a new retarget. It records nothing, and returns false, when the
-// task has left status or has another PR by now: status and pr are what it had
-// when crew asked GitHub. Call it with the ledger lock held.
-func recordRetarget(t Task, status Status, pr, base, reason string) bool {
-	if t.Status() != status || t.PR() != pr {
-		return false
+// answered, is a new retarget. It records nothing when gh failed, and refused
+// is then what gh said, or when the task's status or PR changed meanwhile.
+//
+// Call it with the ledger lock held. It lets go of the lock while GitHub
+// answers, and returns holding it again, unless err says it couldn't take it
+// back.
+func (c *Crew) retargetUnlocked(p *Project, t Task, reason, base string) (recorded bool, refused, err error) {
+	status, pr := t.Status(), t.PR()
+	c.unlock()
+	refused = p.retargetPR(pr, base)
+	if err := c.lock(); err != nil {
+		return false, refused, err
+	}
+	if refused != nil || t.Status() != status || t.PR() != pr {
+		return false, refused, nil
 	}
 	t.Set("retarget_sent", base)
 	t.Set("pr_base", base)
 	t.Log(fmt.Sprintf("retarget (%s): the PR targets %s now", reason, base))
-	return true
+	return true, nil, nil
 }
 
 // retargetDue says whether the task's PR is still to be retargeted to base, as
