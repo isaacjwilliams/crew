@@ -561,6 +561,66 @@ func TestACleanRestackThatWouldDropAMergesChangeStartsASession(t *testing.T) {
 	f.wantASessionTold(t, want, before)
 }
 
+// A rebase never moves the branch, whatever becomes of its push. Once the push
+// goes through, HEAD stays on the rebase for the caller. When it fails, the
+// worktree is on its branch again, or the error says crew couldn't check it out.
+func TestWhereARebaseLeavesTheWorktreeOnceItsPushEnds(t *testing.T) {
+	for _, c := range []struct {
+		name          string
+		refusal       error
+		lockIndex     bool // git's lock on the index stops the switch back
+		onItsBranch   bool
+		leftOffBranch bool
+	}{
+		{name: "the push goes through"},
+		{name: "the push fails", refusal: errors.New("origin said no"), onItsBranch: true},
+		{name: "the push fails, and the branch can't be checked out", refusal: errors.New("origin said no"), lockIndex: true, leftOffBranch: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, task, _ := handedOverOnAParent(t)
+			onto, _ := parentMoves[0].move(t, f)
+			wt := gitRepo{t, f.worktree()}
+			wt.git("fetch", "-q", "origin")
+			tip := wt.git("rev-parse", "HEAD")
+			r, err := f.branches("p").rebaseFor(task, f.parent(), f.repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			var pushed string
+			_, stop, err := r.run(task, wt.repo, tip, func(rebased string) error {
+				pushed = rebased
+				if c.lockIndex {
+					if err := os.WriteFile(filepath.Join(wt.git("rev-parse", "--absolute-git-dir"), "index.lock"), nil, 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return c.refusal
+			})
+			if stop != (rebaseStop{}) || fmt.Sprint(err) != fmt.Sprint(c.refusal) {
+				t.Fatalf("run = %v, %v; want the push's own error, %v", stop, err, c.refusal)
+			}
+			if _, left := errors.AsType[leftOffBranch](err); left != c.leftOffBranch {
+				t.Errorf("run's error is a leftOffBranch: %v, want %v", left, c.leftOffBranch)
+			}
+			if !gitOK(wt.repo, "merge-base", "--is-ancestor", onto, pushed) {
+				t.Errorf("run pushed %q, which isn't on the parent's new tip, %s", pushed, onto)
+			}
+			if at := wt.git("rev-parse", testBranch); at != tip {
+				t.Errorf("the branch is at %s, want it left at %s", at, tip)
+			}
+			wantHead := pushed
+			if c.onItsBranch {
+				wantHead = tip
+			}
+			on, head := onBranch(wt.repo, testBranch) == nil, wt.git("rev-parse", "HEAD")
+			if on != c.onItsBranch || head != wantHead {
+				t.Errorf("the worktree is on its branch: %v, at %s; want %v, at %s", on, head, c.onItsBranch, wantHead)
+			}
+		})
+	}
+}
+
 // A clean restack whose rebase or push fails, and that can't check the branch
 // out again, says so and leaves the restack open, for the next crew restack to
 // finish (TestATickFinishesARestackCrewWasStoppedIn).
