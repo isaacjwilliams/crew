@@ -97,6 +97,36 @@ func TestTheMCPServersCheckStartsAServer(t *testing.T) {
 	}
 }
 
+// A19's check lets its call edit files only in its working directories, which
+// the extra directories join, and refuses whatever else would ask: no rule
+// names a path, so the directories left out of the launch fail it.
+func TestTheExtraDirectoriesCheckLetsACallEditOnlyInItsWorkingDirectories(t *testing.T) {
+	checks := claude.Checks()
+	check := checks[slices.IndexFunc(checks, func(c claude.Check) bool { return c.Obligation == "A19" })]
+	var args []string
+	run := func(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error, error) {
+		args = proc.Unwrap(cmd.Args)
+		return nil, nil, errors.New("not started")
+	}
+	dir := t.TempDir()
+	if err := check.Run(context.Background(), check.Implementation(run, dir), dir); err == nil {
+		t.Fatal("the check passed with no call started")
+	}
+	for _, want := range [][]string{{"--permission-mode", "acceptEdits"}, {"--permission-prompts", "none"}} {
+		if i := slices.Index(args, want[0]); i < 0 || args[i+1] != want[1] {
+			t.Errorf("the call ran %q, want %s %s", args, want[0], want[1])
+		}
+	}
+	for _, rule := range args[slices.Index(args, "--allowedTools")+1:] {
+		if strings.HasPrefix(rule, "-") {
+			break
+		}
+		if !strings.HasPrefix(rule, "Bash(") {
+			t.Errorf("the call allows %q, but only the commands a check names may be allowed", rule)
+		}
+	}
+}
+
 // ownCheck replays the check called name on its two recordings, which dir
 // names. It passes the first, and fails the second, which unkept records,
 // because the call didn't answer word.

@@ -41,6 +41,8 @@ const (
 	returnStep
 	answerStep
 	returnRememberedStep
+	readIntoStep
+	writeFileStep
 	endStep  // only an Outcome takes it
 	exitStep // only an Outcome takes it
 )
@@ -62,6 +64,19 @@ var forms = []struct {
 	{"- Return this result: ", returnStep},
 	{"- Return, as the answer, just the word ", answerStep},
 	{"- Return, as the answer, the word you were asked to remember.", returnRememberedStep},
+	{"- Using your file tools, not a command, read the file ", readIntoStep},
+	{"- Using your file tools, not a command, write the word ", writeFileStep},
+}
+
+// quoted lists what a step's argument holds between backticks: the paths of a
+// file step.
+func quoted(arg string) []string {
+	parts := strings.Split(arg, "`")
+	var in []string
+	for i := 1; i < len(parts); i += 2 {
+		in = append(in, parts[i])
+	}
+	return in
 }
 
 // parse reads the steps text asks for: each line that starts "- ". Other lines

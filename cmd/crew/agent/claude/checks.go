@@ -58,11 +58,18 @@ func Checks() []Check {
 }
 
 // contractCheck is c, its calls run with only what their scratch directory
-// holds. A20's one call asks for Haiku by name, where the others ask for
+// holds. A19's calls are let edit files as Claude Code lets them in its
+// working directories, which the extra directories it's given join, and may
+// run no rule that names a path: a call that may reach any path would pass
+// with the directories left out, and the check would show nothing. A20's one call asks for Haiku by name, where the others ask for
 // agent.Light, so its default and light model are Sonnet: a call that ran on
 // either in Haiku's place shows in its usage.
 func contractCheck(c agent.Check) Check {
 	check := Check{Check: c, Options: scratchOnly(c.Commands...)}
+	if c.Obligation == "A19" {
+		check.Options.PermissionMode = "acceptEdits"
+		check.Options.DenyPrompts = true
+	}
 	if c.Obligation == "A20" {
 		check.Options.Settings = `{"autoMemoryEnabled":false,"model":"sonnet"}`
 		check.Light = "sonnet"

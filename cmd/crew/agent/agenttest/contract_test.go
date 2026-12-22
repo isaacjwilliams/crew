@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -549,6 +550,47 @@ func brokenFakes(t *testing.T) map[string]map[string]breakage {
 				return spec
 			}}),
 		},
+		"a call reads and writes files in the extra directories it's given": {
+			"all the directories": breaking(broken{start: func(spec agent.Spec) agent.Spec {
+				spec.Dirs = nil
+				return spec
+			}}),
+			"each directory": breaking(broken{start: func(spec agent.Spec) agent.Spec {
+				spec.Dirs = spec.Dirs[:1]
+				return spec
+			}}),
+			"the seed it read": breaking(broken{start: func(spec agent.Spec) agent.Spec {
+				spec.Prompt = strings.ReplaceAll(spec.Prompt, filepath.Join(spec.Dirs[1], "seed"), filepath.Join(spec.Dirs[0], "seed"))
+				return spec
+			}}),
+			"reading at all": breaking(broken{start: func(spec agent.Spec) agent.Spec {
+				// An agent that writes the word it was given where it should
+				// have copied the seed.
+				word := regexp.MustCompile("write the word (\\S+) to").FindStringSubmatch(spec.Prompt)[1]
+				spec.Prompt = regexp.MustCompile("read the file `[^`]*` and write what it holds to").
+					ReplaceAllString(spec.Prompt, "write the word "+word+" to")
+				return spec
+			}}),
+			"the word it wrote": breaking(broken{start: func(spec agent.Spec) agent.Spec {
+				spec.Prompt = regexp.MustCompile("write the word \\S+ to").ReplaceAllString(spec.Prompt, "write the word another to")
+				return spec
+			}}),
+			// The rest change the paths in the prompt, each of which starts with
+			// its extra directory, to those an agent that refused or faked it
+			// would reach.
+			"reading": breaking(broken{start: inPrompt(func(spec agent.Spec, path string) string {
+				return strings.Replace(path, filepath.Join(spec.Dirs[0], "seed"), "/nonexistent/seed", 1)
+			})}),
+			"the file it read": breaking(broken{start: inPrompt(func(spec agent.Spec, path string) string {
+				return strings.Replace(path, filepath.Join(spec.Dirs[0], "seed"), filepath.Join(spec.Group.Dir, "hold"), 1)
+			})}),
+			"writing": breaking(broken{start: inPrompt(func(spec agent.Spec, path string) string {
+				return strings.Replace(path, filepath.Join(spec.Dirs[0], "written"), "/nonexistent/written", 1)
+			})}),
+			"writing where it said": breaking(broken{start: inPrompt(func(spec agent.Spec, path string) string {
+				return strings.Replace(path, filepath.Join(spec.Dirs[0], "written"), filepath.Join(spec.Group.Dir, "written"), 1)
+			})}),
+		},
 		"a call runs on after the process that started it has gone": {
 			withoutStarter:      func(impl *agent.Implementation) { impl.StarterCommand = nil },
 			asItExits:           brokenStarter(asItExits),
@@ -618,6 +660,18 @@ func secondTurnAnswers(answer string) func(agent.Event) agent.Event {
 			ended.Return.Result = []byte(fmt.Sprintf(`{"answer":%q}`, answer))
 		}
 		return ended
+	}
+}
+
+// inPrompt changes each path in the prompt's file steps, which are in backticks.
+func inPrompt(change func(spec agent.Spec, path string) string) func(agent.Spec) agent.Spec {
+	return func(spec agent.Spec) agent.Spec {
+		parts := strings.Split(spec.Prompt, "`")
+		for i := 1; i < len(parts); i += 2 {
+			parts[i] = change(spec, parts[i])
+		}
+		spec.Prompt = strings.Join(parts, "`")
+		return spec
 	}
 }
 

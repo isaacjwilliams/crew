@@ -93,6 +93,7 @@ var Contract = []Check{
 	check("A16", "a call works in its group's directory", checkDirectory),
 	check("A17", "a call runs on after the process that started it has gone", checkOutlivesStarter, "./await"),
 	check("A18", "a role's fingerprint changes when, and only when, the instructions crew gives the role change, and a fresh call of the role starts with them", checkFingerprint),
+	check("A19", "a call reads and writes files in the extra directories it's given", checkExtraDirs),
 	check("A20", "a call runs on the model it asks for", checkModel),
 	check("A21", "a failure the agent reports comes back as a failure, in its words", checkFailure),
 }
@@ -605,6 +606,65 @@ func checkDirectory(ctx context.Context, impl Implementation, dir string) error 
 	}
 	if _, err := os.Stat(filepath.Join(dir, "worked.pid")); err != nil {
 		return fmt.Errorf("the call's command didn't run in its group's directory: %w", err)
+	}
+	return nil
+}
+
+// Contract: agent/A19
+//
+// The extra directories are made outside dir, where the call works, so the
+// call can reach them only if the agent was given them. The check asks for
+// the agent's own file tools, which it is given its directories for, and looks
+// at the files rather than asking the agent. In each extra directory the call
+// reads a seed into dir, and writes a word. Each seed and each word is its own
+// random text, and none of the seeds is in the prompt, so only reading a
+// directory's seed gives its copy.
+func checkExtraDirs(ctx context.Context, impl Implementation, dir string) error {
+	spec := specIn(dir, answerSchema)
+	var steps []string
+	seeds, words := [2]string{rand.Text(), rand.Text()}, [2]string{rand.Text(), rand.Text()}
+	for i := range 2 { // each directory, so one that's given and left out shows
+		extra, err := os.MkdirTemp("", "crew-check-extra-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(extra)
+		if err := os.WriteFile(filepath.Join(extra, "seed"), []byte(seeds[i]), 0o644); err != nil {
+			return err
+		}
+		spec.Dirs = append(spec.Dirs, extra)
+		steps = append(steps,
+			readInto(filepath.Join(extra, "seed"), filepath.Join(dir, fmt.Sprint("copied-", i))),
+			writeFile(filepath.Join(extra, "written"), words[i]))
+	}
+	spec.Prompt = prompt("", append(steps, answers("ok"))...)
+	r, err := start(impl.New(), spec)
+	if err != nil {
+		return err
+	}
+	defer r.end()
+	if _, err := r.turn(ctx); err != nil {
+		return err
+	}
+	if err := r.finish(ctx); err != nil {
+		return err
+	}
+	for i, extra := range spec.Dirs {
+		copied, err := os.ReadFile(filepath.Join(dir, fmt.Sprint("copied-", i)))
+		if err != nil {
+			return fmt.Errorf("the call didn't read the file in the extra directory %s: %w", extra, err)
+		}
+		// A model's file tool may add a newline at the end of what it writes.
+		if got := strings.TrimSpace(string(copied)); got != seeds[i] {
+			return fmt.Errorf("the call read %q from the file in the extra directory %s, not %q", got, extra, seeds[i])
+		}
+		written, err := os.ReadFile(filepath.Join(extra, "written"))
+		if err != nil {
+			return fmt.Errorf("the call didn't write a file in the extra directory %s: %w", extra, err)
+		}
+		if got := strings.TrimSpace(string(written)); got != words[i] {
+			return fmt.Errorf("the call wrote %q in the extra directory %s, not %q", got, extra, words[i])
+		}
 	}
 	return nil
 }
@@ -1250,6 +1310,19 @@ func background(cmd string) string {
 }
 func subagentSays(text string) string { return "- Have a subagent say exactly: " + text }
 func remember(word string) string     { return "- Remember the word " + word + "." }
+
+// readInto asks for the agent's own file tools, not a command, to read the file
+// src and write what it holds to the file dst. Paths are quoted in backticks,
+// as the fake reads them.
+func readInto(src, dst string) string {
+	return "- Using your file tools, not a command, read the file `" + src + "` and write what it holds to the file `" + dst + "`."
+}
+
+// writeFile asks for the agent's own file tools, not a command, to write the
+// word text to the file path.
+func writeFile(path, text string) string {
+	return "- Using your file tools, not a command, write the word " + text + " to the file `" + path + "`."
+}
 
 // returns asks for result as it is, for a schema other than answerSchema.
 func returns(result string) string { return "- Return this result: " + result }

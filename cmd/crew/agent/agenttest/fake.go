@@ -41,8 +41,10 @@ import (
 // names agent.UnknownModel. A call on that runs nothing: its one turn ends
 // failed, saying there's no such model, and it exits with an error. A
 // session's totals count its earlier calls only once they exited of their own
-// accord, as agent.Usage has it. Fake ignores a Spec's Effort, Dirs and
-// BackgroundWait, and its Role but for the instructions Roles holds.
+// accord, as agent.Usage has it. Fake ignores a Spec's Effort and
+// BackgroundWait, and its Role but for the instructions Roles holds. Its file
+// steps, which stand for an agent's own file tools, reach only its group's Dir
+// and the Dirs.
 type Fake struct {
 	// Roles is a directory that holds the instructions crew gives each role,
 	// in a file named after the role: steps, which a call of the role takes
@@ -442,12 +444,61 @@ func (c *call) take(s step) error {
 		c.turn.result, _ = json.Marshal(map[string]string{"answer": s.arg})
 	case returnRememberedStep:
 		c.update(func(ss *session) { c.turn.result, _ = json.Marshal(map[string]string{"answer": ss.Remembered}) })
+	case readIntoStep:
+		paths := quoted(s.arg)
+		c.fileTool(s.arg, func() error { return c.copyFile(paths[0], paths[1]) })
+	case writeFileStep:
+		paths := quoted(s.arg)
+		word, _, _ := strings.Cut(s.arg, " to the file ")
+		c.fileTool(s.arg, func() error { return c.writeFile(paths[0], word) })
 	case endStep:
 		c.turn.steps, c.turn.err, c.turn.said = nil, s.err, s.arg
 	case exitStep:
 		return errors.New("the agent exited in the middle of its turn")
 	}
 	return nil
+}
+
+// fileTool runs a file step as a tool call, which fails when use does.
+func (c *call) fileTool(input string, use func() error) {
+	id := c.toolCall("file", input)
+	err := use()
+	done := agent.ToolDone{ID: id, Output: "done"}
+	if err != nil {
+		done.Output, done.Failed = err.Error(), true
+	}
+	c.write(done)
+}
+
+// reach says whether the call may use path: it's in the group's Dir or in one
+// of the Dirs.
+func (c *call) reach(path string) error {
+	for _, dir := range append([]string{c.spec.Group.Dir}, c.spec.Dirs...) {
+		if rel, err := filepath.Rel(dir, path); err == nil && filepath.IsLocal(rel) {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s is outside the directories the call may use", path)
+}
+
+// The file steps end what they write with a newline, as a model's file tool
+// may, so a check must not depend on how a file ends.
+func (c *call) copyFile(src, dst string) error {
+	if err := errors.Join(c.reach(src), c.reach(dst)); err != nil {
+		return err
+	}
+	b, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(dst, append(b, '\n'), 0o644)
+}
+
+func (c *call) writeFile(path, text string) error {
+	if err := c.reach(path); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(text+"\n"), 0o644)
 }
 
 // startSubagent starts a background subagent, which works until done is closed.
