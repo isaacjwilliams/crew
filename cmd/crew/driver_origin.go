@@ -47,8 +47,8 @@ func (d driver) branchIsTheDrivers() bool {
 	if d.task.Kind() == KindSpike {
 		return false
 	}
-	_, step, _, err := d.current()
-	_, ongoing := step.(worker.Ongoing)
+	p, err := d.current()
+	_, ongoing := p.step.(worker.Ongoing)
 	return err == nil && ongoing
 }
 

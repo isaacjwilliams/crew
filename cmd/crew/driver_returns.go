@@ -106,13 +106,13 @@ func readAs[R any](next func(R) stepMove) reading {
 // Where the agent gave no reason, the reason names the call's output.
 func (read reading) end(last *agent.Return, crash error, spec agent.Spec) (CallEnded, returned) {
 	ended := CallEnded{Exited: crash == nil}
-	seeOutput := " (its output is in " + spec.Output + ")"
+	see := seeOutput(spec)
 	if last == nil {
 		why := "it exited before a turn ended"
 		if crash != nil {
 			why += ": " + crash.Error()
 		}
-		ended.Outcome, ended.Why = callDied, why+seeOutput
+		ended.Outcome, ended.Why = callDied, why+see
 		return ended, returned{}
 	}
 	ended.Turns, ended.Usage = last.Turns, last.Usage
@@ -123,10 +123,10 @@ func (read reading) end(last *agent.Return, crash error, spec agent.Spec) (CallE
 	case spec.Resume && errors.Is(last.Err, agent.ErrCannotResume):
 		ended.Outcome, ended.Why = callCannotResume, last.Err.Error()
 	case last.Err != nil && !errors.Is(last.Err, agent.ErrNoResult):
-		ended.Outcome, ended.Why = callFailed, cmp.Or(last.Err.Error(), "the agent gave no reason"+seeOutput)
+		ended.Outcome, ended.Why = callFailed, cmp.Or(last.Err.Error(), "the agent gave no reason"+see)
 	case crash != nil:
 		ended.Outcome = callDied
-		ended.Why = "it didn't exit of its own accord after a turn ended: " + crash.Error() + seeOutput
+		ended.Why = "it didn't exit of its own accord after a turn ended: " + crash.Error() + see
 	default:
 		got, err := read.take(*last)
 		if err != nil {
