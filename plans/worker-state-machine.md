@@ -1409,8 +1409,9 @@ type Stepped struct {
 	Head  string `json:"head,omitempty"`  // the branch's head when the move was made, in full
 	Why   string `json:"why,omitempty"`   // a refusal's reason, for the step it sends back to
 	// The step's own fields (a review's number, a restack's target, the step a
-	// Resolving or Blocked goes back to), as the step marshals them. load reads
-	// them back through the step's type, a nested step through load again.
+	// Resolving, Blocked or BaseQuestion goes back to), as the step marshals them.
+	// load reads them back through the step's type, a nested step through load
+	// again.
 	Data json.RawMessage `json:"data,omitempty"`
 }
 
