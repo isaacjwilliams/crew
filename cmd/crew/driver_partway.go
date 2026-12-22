@@ -54,7 +54,7 @@ func (d driver) pickUp(p taskPlace) error {
 	ended := CallEnded{Turns: last.Turns, Usage: last.Usage}
 	var got returned
 	switch {
-	case reason != nil && (reason.whatever || !exited):
+	case reason != nil && (!exited || reason.outcome == callStopped):
 		ended.Outcome, ended.Why = reason.outcome, reason.why
 	case said.last == nil:
 		ended.Outcome, ended.Died = callCutShort, true
@@ -70,25 +70,25 @@ func (d driver) pickUp(p taskPlace) error {
 	return d.finish(p, call, ended, got)
 }
 
-// A reason crew ends a call before it's done, or drops what it returned.
+// A reason crew ends a call before it's done. A stopped task's call makes no
+// move even when it's done.
 type endReason struct {
-	outcome  CallOutcome
-	why      string
-	whatever bool // the call makes no move even when it's done
+	outcome CallOutcome
+	why     string
 }
 
 // reasonToEnd is why crew should end the task's call now, or nil when it
 // shouldn't. A paused project's call still makes its move if it's done.
 func (d driver) reasonToEnd(p taskPlace) (*endReason, error) {
 	if _, stopped := p.step.(worker.Stopped); stopped {
-		return &endReason{callStopped, "the user stopped the task", true}, nil
+		return &endReason{callStopped, "the user stopped the task"}, nil
 	}
 	project, err := d.ledgerProject(d.task.Project())
 	if err != nil {
 		return nil, err
 	}
 	if project.Paused() {
-		return &endReason{callCutShort, "the project is paused", false}, nil
+		return &endReason{callCutShort, "the project is paused"}, nil
 	}
 	return nil, nil
 }
@@ -98,8 +98,9 @@ func (d driver) reasonToEnd(p taskPlace) (*endReason, error) {
 // work that has just ended may start another turn.
 var settleFor = 10 * time.Second
 
-// lookEvery is how often the driver looks at a call that another driver left.
-var lookEvery = time.Second
+// lookEvery is how often the driver looks at a call that another driver left. Each
+// look lists every process on the machine, and the call may work for long.
+var lookEvery = 5 * time.Second
 
 // untilDone waits while a call that has returned still works: its background
 // work may start another turn. It stops once the call is done and quiet,

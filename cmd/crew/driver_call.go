@@ -55,8 +55,8 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 		call = add(called)
 		return nil
 	})
-	if held, is := errors.AsType[heldBack](err); is {
-		return held
+	if w, waits := errors.AsType[wait](err); waits {
+		return w
 	}
 	if err != nil {
 		return fail("no call started for %s's step %s, since crew couldn't record it: %v", d.task.ID(), step.Name(), err)
@@ -127,21 +127,15 @@ func endAll(g proc.Group) error {
 	return nil
 }
 
-// heldBack is why no call may start for now. It's nobody's failure: the next
-// driver tries again.
-type heldBack struct{ why string }
-
-func (h heldBack) Error() string { return h.why }
-
-// mayCall says whether a call may start now. Ask it with the ledger lock held,
-// so nothing changes between the answer and the call's record.
+// mayCall fails with a wait while no call may start. Ask it with the ledger lock
+// held, so nothing changes between the answer and the call's record.
 func (d driver) mayCall() error {
 	p, err := d.ledgerProject(d.task.Project())
 	if err != nil {
 		return err
 	}
 	if err := refuseIfPaused(p); err != nil {
-		return heldBack{err.Error()}
+		return wait{err.Error()}
 	}
 	return nil
 }

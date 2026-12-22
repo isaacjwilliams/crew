@@ -15,9 +15,9 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
-// A wait is work that needs origin or GitHub, which crew couldn't do: what git
-// or gh said when it failed. It's nobody's failure: the task stays where it
-// is, and the next driver tries again.
+// A wait is why the task can't go on for now: what git or gh said when crew
+// couldn't reach origin or GitHub, or that no call may start. It's nobody's
+// failure: the task stays where it is, and the next driver tries again.
 type wait struct{ said string }
 
 func (w wait) Error() string { return w.said }

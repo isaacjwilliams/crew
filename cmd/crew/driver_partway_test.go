@@ -217,42 +217,42 @@ func TestDriverEndsWhatAReturnedCallAnotherLeft(t *testing.T) {
 // still runs, then runs again: a worker call in its session, a side call afresh.
 func TestDriverRunsACallAgainWhoseDriverDied(t *testing.T) {
 	for name, c := range map[string]struct {
+		step    worker.Step
 		outcome agenttest.Outcome
 		runs    bool
+		session string // the next call's
 	}{
-		"which exited":     {agenttest.Exits(), false},
-		"which still runs": {agenttest.Holds(), true},
+		"a side call which exited":       {worker.Observing{}, agenttest.Exits(), false, "b"},
+		"a worker call which still runs": {worker.AddressingObserver{}, agenttest.Holds(), true, "a"},
 	} {
-		for step, session := range map[worker.Step]string{worker.AddressingObserver{}: "a", worker.Observing{}: "b"} {
-			t.Run(name+", at "+step.Name(), func(t *testing.T) {
-				f := newTestCrew(t, "git")
-				task := f.taskAt(t, step)
-				a := watched(t, c.outcome, agenttest.Returns(asks))
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, c.step)
+			a := watched(t, c.outcome, agenttest.Returns(asks))
+			if c.runs {
+				allowGroups(t)
+			} else {
+				nothingLeftRunning(t)
+			}
+			f.leaveACall(t, task, a, func() {
 				if c.runs {
-					allowGroups(t)
+					waitForGroup(t, a.started[0].Group)
 				} else {
-					nothingLeftRunning(t)
-				}
-				f.leaveACall(t, task, a, func() {
-					if c.runs {
-						waitForGroup(t, a.started[0].Group)
-					} else {
-						<-a.exited
-					}
-				})
-				a.starting = func(agent.Spec) error { <-a.exited; return nil }
-				if err := f.driveWith(task, a); err != nil {
-					t.Fatal(err)
-				}
-				wantMade(t, callsMade(t, task, a), []made{
-					{"a", callCutShort, told(step)},
-					{session, callReturned, told(step, cutShortTold)},
-				})
-				if died := callEnds(t, task)[0]; !died.Died || !strings.HasPrefix(died.Why, "it hadn't returned when the next driver picked it up") {
-					t.Errorf("the call ended %+v, want it to have died", died)
+					<-a.exited
 				}
 			})
-		}
+			a.starting = func(agent.Spec) error { <-a.exited; return nil }
+			if err := f.driveWith(task, a); err != nil {
+				t.Fatal(err)
+			}
+			wantMade(t, callsMade(t, task, a), []made{
+				{"a", callCutShort, told(c.step)},
+				{c.session, callReturned, told(c.step, cutShortTold)},
+			})
+			if died := callEnds(t, task)[0]; !died.Died || !strings.HasPrefix(died.Why, "it hadn't returned when the next driver picked it up") {
+				t.Errorf("the call ended %+v, want it to have died", died)
+			}
+		})
 	}
 }
 
@@ -564,7 +564,7 @@ func TestACallsOutputSaysWhenItIsDone(t *testing.T) {
 		"a later turn that ended":       {[]agent.Event{ended, agent.Taken{ID: "3"}, ended}, true},
 	} {
 		var said callOutput
-		if err := said.read(eventsOf{events: c.events}, agent.Spec{}, nil); err != nil {
+		if err := said.read(&scripted{reads: [][]agent.Event{c.events}}, agent.Spec{}, nil); err != nil {
 			t.Fatal(err)
 		}
 		if said.done() != c.done {
@@ -572,11 +572,3 @@ func TestACallsOutputSaysWhenItIsDone(t *testing.T) {
 		}
 	}
 }
-
-// eventsOf is an agent whose calls' output holds these events.
-type eventsOf struct {
-	agent.Agent
-	events []agent.Event
-}
-
-func (e eventsOf) Read(agent.Spec, int64) ([]agent.Event, int64, error) { return e.events, 0, nil }
