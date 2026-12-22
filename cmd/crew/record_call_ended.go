@@ -20,7 +20,7 @@ type CallEnded struct {
 	Why string `json:"why,omitempty"`
 	// Died is whether a call that was cut short died, rather than crew ending it
 	// on purpose, for a pause, say. Only one that died counts toward its step's
-	// limit (triesAt). No driver ends a call on purpose yet.
+	// limit (triesAt).
 	Died bool `json:"died,omitempty"`
 	// Until is when the usage limit that ended the call lifts, if the agent
 	// said. Nothing waits for it yet: the driver started again calls at once.

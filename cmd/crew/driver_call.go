@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -48,9 +49,15 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 	}
 	var call Record
 	err = d.write("call for "+step.Name(), func(add func(Payload) Record) error {
+		if err := d.mayCall(); err != nil {
+			return err
+		}
 		call = add(called)
 		return nil
 	})
+	if held, is := errors.AsType[heldBack](err); is {
+		return held
+	}
 	if err != nil {
 		return fail("no call started for %s's step %s, since crew couldn't record it: %v", d.task.ID(), step.Name(), err)
 	}
@@ -76,6 +83,7 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 func (d driver) runs() string { return d.path("runs", d.task.Project(), d.task.ID()) }
 
 // spec is what the call on record runs as, but for its prompt and its schema.
+// It's the same for the driver that makes the call and one that picks it up.
 func (d driver) spec(call Record) agent.Spec {
 	called := call.Called()
 	return agent.Spec{
@@ -119,6 +127,25 @@ func endAll(g proc.Group) error {
 	return nil
 }
 
+// heldBack is why no call may start for now. It's nobody's failure: the next
+// driver tries again.
+type heldBack struct{ why string }
+
+func (h heldBack) Error() string { return h.why }
+
+// mayCall says whether a call may start now. Ask it with the ledger lock held,
+// so nothing changes between the answer and the call's record.
+func (d driver) mayCall() error {
+	p, err := d.ledgerProject(d.task.Project())
+	if err != nil {
+		return err
+	}
+	if err := refuseIfPaused(p); err != nil {
+		return heldBack{err.Error()}
+	}
+	return nil
+}
+
 // endCallGroup ends every process in a call's group, as proc.Group.End does.
 // Tests swap it to choose what End reports: nothing left running, a process
 // that won't end (which no test can start), or an error.
@@ -147,10 +174,9 @@ func cantRead(spec agent.Spec, err error) error {
 
 func seeOutput(spec agent.Spec) string { return " (its output is in " + spec.Output + ")" }
 
-// stay records the end of step's call, which makes no move. When the call was
-// refused, failed, was cut short or couldn't resume its session, stay returns
-// nil, so drive's loop makes the step's next call; otherwise it fails with how
-// the call ended.
+// stay records the end of step's call, which makes no move. When the call
+// reached a usage limit, stay fails with that; otherwise it returns nil, so
+// drive's loop carries on.
 func (d driver) stay(step worker.Step, ended CallEnded) error {
 	err := d.write(step.Name()+"'s call "+string(ended.Outcome), func(add func(Payload) Record) error {
 		add(&ended)
@@ -161,12 +187,11 @@ func (d driver) stay(step worker.Step, ended CallEnded) error {
 		return fail("%s stays at %s, since %s (and crew couldn't record that: %v)", d.task.ID(), step.Name(), how, err)
 	}
 	stays := fail("%s stays at %s, since %s", d.task.ID(), step.Name(), how)
-	switch ended.Outcome {
-	case callRefused, callFailed, callCutShort, callCannotResume:
-		d.printf("%v\n", stays)
-		return nil
+	if ended.Outcome == callUsageLimited {
+		return stays
 	}
-	return stays
+	d.printf("%v\n", stays)
+	return nil
 }
 
 // howItEnded says how a call that made no move ended.
@@ -185,6 +210,8 @@ func howItEnded(ended CallEnded) string {
 		return "its call did nothing: " + ended.Why
 	case callCutShort:
 		return "its call was cut short: " + ended.Why
+	case callStopped:
+		return "its call was stopped: " + ended.Why
 	}
 	return "its call ended " + string(ended.Outcome)
 }

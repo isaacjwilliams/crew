@@ -187,11 +187,15 @@ type callOutput struct {
 	offset     int64         // where the next read starts
 	last       *agent.Return // what its last turn to end returned, nil if none did
 	background bool          // background work runs, which may start another turn
+	midTurn    bool          // a turn has begun since last
 }
 
 // returned is whether a turn has ended, and no background work runs that may
 // start another.
 func (o callOutput) returned() bool { return o.last != nil && !o.background }
+
+// done is whether the call has returned, and no later turn has begun since.
+func (o callOutput) done() bool { return o.returned() && !o.midTurn }
 
 // read reads what the call spec started has written since the last read. Each
 // Diagnostic's line goes to diagnostics, unless that's nil.
@@ -200,13 +204,19 @@ func (o *callOutput) read(a agent.Agent, spec agent.Spec, diagnostics io.Writer)
 	o.offset = offset
 	for _, e := range events {
 		switch e := e.(type) {
+		case agent.Taken:
+			o.midTurn = true
+		case agent.Said:
+			o.midTurn = o.midTurn || e.Agent == "" // a subagent works between turns too
+		case agent.ToolCall:
+			o.midTurn = o.midTurn || e.Agent == ""
 		case agent.Background:
 			o.background = len(e.Running) > 0
 		case agent.TurnEnded:
 			if o.last != nil && e.Return.Usage.Total().Tokens() == 0 {
 				e.Return.Usage = o.last.Usage
 			}
-			o.last = &e.Return
+			o.last, o.midTurn = &e.Return, false
 		case agent.Diagnostic:
 			if diagnostics != nil {
 				fmt.Fprintln(diagnostics, e.Text)
