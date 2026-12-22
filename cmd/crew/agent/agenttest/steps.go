@@ -8,7 +8,6 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 )
@@ -19,11 +18,10 @@ type step struct {
 	arg  string // what the step says, runs or returns; an endStep's is the agent's last words
 	err  error  // the error an endStep ends the turn with
 	// later, if not "", makes a returnStep start a background subagent, which
-	// works until done is closed. Then a turn starts, writes nothing for as long
-	// as silence, and returns later. Only an Outcome sets them.
-	later   string
-	silence time.Duration
-	done    <-chan struct{}
+	// works until done is closed. Then a turn returns later. Only an Outcome
+	// sets them.
+	later string
+	done  <-chan struct{}
 	// model, if not "", is the model a subagentStep's subagent runs on, in
 	// place of the call's. Only an Outcome sets it.
 	model string

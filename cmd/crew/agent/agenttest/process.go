@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync"
 	"syscall"
-	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 )
@@ -81,21 +80,20 @@ type callStart struct {
 // sentStep is a step of a call's first turn, as its process gets it. A step can't
 // cross as it is: its err is an error, and its done a channel the test closes.
 type sentStep struct {
-	Kind    kind          `json:"kind"`
-	Arg     string        `json:"arg,omitempty"`
-	Err     *failure      `json:"err,omitempty"`
-	Later   string        `json:"later,omitempty"` // the subagent's done is its own order
-	Silence time.Duration `json:"silence,omitempty"`
-	Model   string        `json:"model,omitempty"`
-	NoUsage bool          `json:"no_usage,omitempty"`
-	Dies    bool          `json:"dies,omitempty"`
+	Kind    kind     `json:"kind"`
+	Arg     string   `json:"arg,omitempty"`
+	Err     *failure `json:"err,omitempty"`
+	Later   string   `json:"later,omitempty"` // the subagent's done is its own order
+	Model   string   `json:"model,omitempty"`
+	NoUsage bool     `json:"no_usage,omitempty"`
+	Dies    bool     `json:"dies,omitempty"`
 }
 
 // sendSteps is a call's first steps, as they cross to its process.
 func sendSteps(steps []step) []sentStep {
 	sent := make([]sentStep, len(steps))
 	for i, s := range steps {
-		sent[i] = sentStep{Kind: s.kind, Arg: s.arg, Err: encodeErr(s.err), Later: s.later, Silence: s.silence,
+		sent[i] = sentStep{Kind: s.kind, Arg: s.arg, Err: encodeErr(s.err), Later: s.later,
 			Model: s.model, NoUsage: s.noUsage, Dies: s.dies}
 	}
 	return sent
@@ -105,7 +103,7 @@ func sendSteps(steps []step) []sentStep {
 // closes.
 func (s sentStep) step(done <-chan struct{}) step {
 	err, _ := s.Err.decode()
-	return step{kind: s.Kind, arg: s.Arg, err: err, later: s.Later, silence: s.Silence, done: done,
+	return step{kind: s.Kind, arg: s.Arg, err: err, later: s.Later, done: done,
 		model: s.Model, noUsage: s.NoUsage, dies: s.Dies}
 }
 

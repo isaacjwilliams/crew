@@ -113,13 +113,7 @@ func GivesUp(reason string) Outcome {
 // takes in what the subagent did. That turn comes whether or not the call's
 // input is closed by then: the call exits only after it.
 func ReturnsThenAgain(first, second string, done <-chan struct{}) Outcome {
-	return ReturnsThenAgainAfter(0, first, second, done)
-}
-
-// ReturnsThenAgainAfter is ReturnsThenAgain, but the later turn writes nothing
-// between its start and its return for as long as silence.
-func ReturnsThenAgainAfter(silence time.Duration, first, second string, done <-chan struct{}) Outcome {
-	return Outcome{[]step{{kind: returnStep, arg: first, later: second, silence: silence, done: done}}}
+	return Outcome{[]step{{kind: returnStep, arg: first, later: second, done: done}}}
 }
 
 // Exits makes the call exit without ending its turn, as an agent that crashes
@@ -271,7 +265,6 @@ type call struct {
 	pids       map[string]int         // each command's pid, once it has started
 	abandoned  map[string]bool        // commands to kill once they've started
 	later      string                 // what the turn after the background work is to return, or ""
-	silence    time.Duration          // how long that turn writes nothing before it returns
 	spent      map[string]agent.Spend // what the call has spent, by model
 	dead       bool                   // whether the call dies now, its turn having ended
 	tools      int                    // how many tool calls the call has made
@@ -354,7 +347,6 @@ func (c *call) act() error {
 		}
 		if c.turn == nil && len(c.background) == 0 && c.later != "" {
 			c.begin([]step{{kind: returnStep, arg: c.later}}, 0)
-			time.Sleep(c.silence)
 			c.later = ""
 			continue
 		}
@@ -446,7 +438,7 @@ func (c *call) take(s step) error {
 	case returnStep:
 		c.turn.result, c.turn.noUsage, c.turn.dies = json.RawMessage(s.arg), s.noUsage, s.dies
 		if s.later != "" {
-			c.later, c.silence = s.later, s.silence
+			c.later = s.later
 			c.startSubagent(s.done)
 		}
 	case answerStep:

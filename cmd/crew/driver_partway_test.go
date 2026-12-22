@@ -93,8 +93,9 @@ func (f testCrew) leaveAReturnedCall(t *testing.T, task Task, a *watchedAgent, s
 			return
 		}
 		waitUntil(t, "the call returned", func() bool {
-			events, _, _ := a.Fake.Read(a.started[0], 0)
-			return slices.ContainsFunc(events, func(e agent.Event) bool { _, is := e.(agent.TurnEnded); return is })
+			var said callOutput
+			said.read(a.Fake, a.started[0], nil)
+			return said.last != nil
 		})
 	})
 }
@@ -169,15 +170,15 @@ func TestDriverTakesTheReturnOfACallAnotherLeft(t *testing.T) {
 // return. No call starts until nothing it started runs: a server it left, which
 // never ends by itself, is ended.
 func TestDriverEndsWhatAReturnedCallAnotherLeft(t *testing.T) {
-	again, silentAgain := make(chan struct{}), make(chan struct{})
+	again, quietAgain := make(chan struct{}), make(chan struct{})
 	for name, c := range map[string]struct {
 		outcome agenttest.Outcome
 		waiting func() // the first time the driver finds something running
 	}{
 		"a server it left":             {agenttest.Returns(foundOne), func() {}},
 		"background work that returns": {agenttest.ReturnsThenAgain(foundNone, foundOne, again), func() { close(again) }},
-		"background work whose turn says nothing at first": {agenttest.ReturnsThenAgainAfter(time.Second, foundNone, foundOne, silentAgain),
-			func() { close(silentAgain) }},
+		"background work that says nothing for a while": {agenttest.ReturnsThenAgain(foundNone, foundOne, quietAgain),
+			func() { time.AfterFunc(5*settleFor, func() { close(quietAgain) }) }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
@@ -397,9 +398,8 @@ func TestDriverPicksUpACallAnotherWasPickingUp(t *testing.T) {
 
 // A driver may find a call left open that isn't to run again for now: its
 // project is paused, or the user stopped the task, even while the driver waits
-// for the call. It ends the call, and starts
-// none. Only what a call that was done returned before a pause still makes its
-// move.
+// for the call. It ends the call, and starts none. Only what a call that was
+// done returned before a pause still makes its move.
 func TestDriverEndsACallItStartsNoneAfter(t *testing.T) {
 	observing := worker.Observing{}
 	never := make(chan struct{})

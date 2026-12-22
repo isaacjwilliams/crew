@@ -54,8 +54,8 @@ func (d driver) pickUp(p taskPlace) error {
 	ended := CallEnded{Turns: last.Turns, Usage: last.Usage}
 	var got returned
 	switch {
-	case reason != nil && (!exited || reason.outcome == callStopped):
-		ended.Outcome, ended.Why = reason.outcome, reason.why
+	case reason != nil && (!exited || reason.Outcome == callStopped):
+		ended.Outcome, ended.Why = reason.Outcome, reason.Why
 	case said.last == nil:
 		ended.Outcome = callDied
 		ended.Why = "it hadn't returned when the next driver picked it up" + seeOutput(spec)
@@ -70,25 +70,19 @@ func (d driver) pickUp(p taskPlace) error {
 	return d.finish(p, call, ended, got)
 }
 
-// A reason crew ends a call before it's done. A stopped task's call makes no
-// move even when it's done.
-type endReason struct {
-	outcome CallOutcome
-	why     string
-}
-
-// reasonToEnd is why crew should end the call of a task at p, or nil when it
-// shouldn't. A paused project's call still makes its move if it's done.
-func (d driver) reasonToEnd(p taskPlace) (*endReason, error) {
+// reasonToEnd is the end of a call that crew should end before it's done, with
+// the task at p, or nil when it shouldn't. A call that's done still makes its
+// move on a paused project, but not once its task is stopped.
+func (d driver) reasonToEnd(p taskPlace) (*CallEnded, error) {
 	if _, stopped := p.step.(worker.Stopped); stopped {
-		return &endReason{callStopped, "the user stopped the task"}, nil
+		return &CallEnded{Outcome: callStopped, Why: "the user stopped the task"}, nil
 	}
 	project, err := d.ledgerProject(d.task.Project())
 	if err != nil {
 		return nil, err
 	}
 	if project.Paused() {
-		return &endReason{callCutShort, "the project is paused"}, nil
+		return &CallEnded{Outcome: callCutShort, Why: "the project is paused"}, nil
 	}
 	return nil, nil
 }
@@ -109,7 +103,7 @@ var lookEvery = 5 * time.Second
 // reason to end it. It gives back that reason, nil when there's none. p keeps
 // the task's place, since the user may stop the task meanwhile, and said what
 // the call wrote.
-func (d driver) untilDone(p *taskPlace, spec agent.Spec, said *callOutput) (*endReason, error) {
+func (d driver) untilDone(p *taskPlace, spec agent.Spec, said *callOutput) (*CallEnded, error) {
 	for ; ; time.Sleep(lookEvery) {
 		now, err := d.current()
 		if err != nil {
