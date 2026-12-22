@@ -142,11 +142,11 @@ func TestOutcomeLeftForUser(t *testing.T) {
 		o    FindingOutcome
 		want bool
 	}{
-		"left for the user":              {FindingOutcome{Kind: OutcomeLeftForUser}, true},
-		"fixed":                          {partly(worker.LeftUndone{}), false},
-		"fixed, the rest left for them":  {partly(worker.LeftUndone{Why: "also at the fork point, f.go:9"}), true},
-		"fixed, the rest a proposal":     {partly(worker.LeftUndone{Proposal: "013-h.md", Why: "its fix is large"}), false},
-		"a proposal, whose why isn't it": {FindingOutcome{Kind: OutcomeProposal, Handling: done(OutcomeProposal)}, false},
+		"left for the user":             {FindingOutcome{Kind: OutcomeLeftForUser}, true},
+		"fixed":                         {partly(worker.LeftUndone{}), false},
+		"fixed, the rest left for them": {partly(worker.LeftUndone{Why: "also at the fork point, f.go:9"}), true},
+		"fixed, the rest a proposal":    {partly(worker.LeftUndone{Proposal: "013-h.md", Why: "its fix is large"}), false},
+		"a proposal":                    {FindingOutcome{Kind: OutcomeProposal, Handling: done(OutcomeProposal)}, false},
 	} {
 		if got := tt.o.leftForUser(); got != tt.want {
 			t.Errorf("%s: leftForUser = %v, want %v", name, got, tt.want)
