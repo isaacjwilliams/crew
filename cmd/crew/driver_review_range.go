@@ -42,14 +42,15 @@ func nextReviewRange(t Task) (reviewRange, error) {
 	if i < 0 {
 		return whole, nil
 	}
-	// crew migrate recorded some reviews with short SHAs, and some with none:
-	// commit finds nothing for those, or for a commit that's gone.
+	// commit is a recorded commit's full SHA: crew migrate recorded some short.
+	// It's "" for one that's gone, or that a review was migrated without, and
+	// git finds "" on no branch.
 	commit := func(sha string) string {
 		id, _ := git(wt, "rev-parse", "--verify", "--quiet", sha+"^{commit}")
 		return id
 	}
 	last := commit(reviews[i].Head)
-	if last == "" || last == head || commit(reviews[i].Fork) != fork || !gitOK(wt, "merge-base", "--is-ancestor", last, head) {
+	if last == head || commit(reviews[i].Fork) != fork || !gitOK(wt, "merge-base", "--is-ancestor", last, head) {
 		return whole, nil
 	}
 	return reviewRange{Fork: fork, From: last, Head: head, Since: reviews[i].Number}, nil
