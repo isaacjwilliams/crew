@@ -50,7 +50,9 @@ func disableServices() {
 
 // serviceEnabled: crew host up has turned the job on here, which for launchd
 // means it's loaded (launchctl print).
-func serviceEnabled(job string) bool { return launchctl("print", target(job)) == nil }
+func (t tools) serviceEnabled(job string) bool {
+	return t.run(exec.Command("/bin/launchctl", "print", target(job)), askLimit) == nil
+}
 
 // readTickService is what launchd says of crew tick's job: whether it's
 // installed and loaded, whether a run is under way, and how the last one ended. It doesn't
@@ -102,7 +104,7 @@ func (in *installer) installServices() error {
 		if err := in.installContent("launchd", f, content, dst); err != nil {
 			return err
 		}
-		if !bytes.Equal(old, content) && serviceEnabled(job) {
+		if !bytes.Equal(old, content) && in.tools.serviceEnabled(job) {
 			reload(job)
 		}
 	}
@@ -135,15 +137,17 @@ exit 1`
 }
 
 // bootstrap loads a job, unless it's loaded already. Just after a bootout,
-// launchd can refuse it for a moment, so it tries for a few seconds.
+// launchd can refuse it for a moment, so it tries for a few seconds. Like the
+// rest of turning services on and off, it asks launchd itself.
 func bootstrap(job string) bool {
+	launchd := tools{}
 	for range 5 {
-		if serviceEnabled(job) || launchctl("bootstrap", domain(), plistFile(job)) == nil {
+		if launchd.serviceEnabled(job) || launchctl("bootstrap", domain(), plistFile(job)) == nil {
 			return true
 		}
 		time.Sleep(time.Second)
 	}
-	return serviceEnabled(job)
+	return launchd.serviceEnabled(job)
 }
 
 func launchctl(args ...string) error { return exec.Command("/bin/launchctl", args...).Run() }

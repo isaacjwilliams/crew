@@ -41,13 +41,46 @@ func init() {
 	addHelp(helpEntry{
 		section: helpSetup,
 		order:   120,
-		usage:   `crew doctor`,
-		text:    `Check dependencies, versions, trust and settings`,
+		usage:   `crew doctor [--with-agents]`,
+		text:    `Check dependencies, versions, trust and settings; --with-agents also checks, in calls on Haiku, what crew relies on Claude Code for`,
 	})
 }
 
-// crew doctor: dependencies, versions, trust and settings.
+// crew doctor [--with-agents]: dependencies, versions, trust and settings, and
+// with --with-agents, the promises of the installed Claude Code (liveChecks).
 func cmdDoctor(c *Crew, args []string) error {
+	const use = "crew doctor [--with-agents]"
+	var withAgents bool
+	words, err := parseArgs(args, nil, map[string]*bool{"--with-agents": &withAgents}, use)
+	if err != nil {
+		return err
+	}
+	if len(words) > 0 {
+		return usage(use)
+	}
+	if withAgents {
+		return c.doctorWithAgents(c.liveChecks())
+	}
+	setup := c.checkSetup()
+	c.remindToCheckAgents()
+	return setup
+}
+
+// doctorWithAgents checks doctor's setup, then runs the live checks, and fails
+// when either fails. Both print their lines; when both fail, it reports the
+// setup's failure.
+func (c *Crew) doctorWithAgents(checks []liveCheck) error {
+	setup := c.checkSetup()
+	agents := c.checkAgents(checks)
+	if setup != nil {
+		return setup
+	}
+	return agents
+}
+
+// checkSetup checks dependencies, versions, trust and settings, and fails when
+// a required check does.
+func (c *Crew) checkSetup() error {
 	d := &doctor{ok: true}
 	home, _ := os.UserHomeDir()
 	fmt.Printf("crew %s at %s\n", c.crewVersion(), c.Home)
@@ -172,7 +205,7 @@ func cmdDoctor(c *Crew, args []string) error {
 	// shell finds through its config (mise, nvm, ...) can be missing there.
 	fmt.Println("Enabled services")
 	for _, s := range crewServices {
-		if !serviceEnabled(s) {
+		if !c.tools.serviceEnabled(s) {
 			continue
 		}
 		service, path, fix := c.servicePath(s)

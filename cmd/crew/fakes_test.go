@@ -7,6 +7,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -451,7 +452,7 @@ func (f *fakes) run(cmd *exec.Cmd, l limit) error {
 	case "tmux":
 		known, err = f.tmux.run(cmd.Args[1:], stdout)
 	case "systemctl", "journalctl", "/bin/launchctl":
-		known = f.services.run(cmd.Args, stdout)
+		known, err = f.services.run(cmd.Args, stdout)
 	}
 	if !known {
 		f.misses = append(f.misses, fmt.Sprintf("%q", cmd.Args))
@@ -564,6 +565,8 @@ type fakeClaude struct {
 	// the session runs in: the test can start a process there to stand in for
 	// the session.
 	StandIn func(dir string)
+	// Version is the version `claude --version` says, 2.1.300 when it's unset.
+	Version string
 	// Prints is every `-p` run's arguments, in order, and PrintDirs, PrintEnvs
 	// and PrintLimits the directory, environment and limit each ran with.
 	// PrintExit is how each exits (see StreamSays).
@@ -635,7 +638,7 @@ func (c *fakeClaude) run(cmd *exec.Cmd, l limit, stdout io.Writer) (bool, error)
 		return true, c.launch(args, cmd.Dir, stdout)
 	}
 	if _, ok := match(args, "--version"); ok {
-		fmt.Fprintln(stdout, "2.1.300 (Claude Code)")
+		fmt.Fprintln(stdout, cmp.Or(c.Version, "2.1.300"), "(Claude Code)")
 		return true, nil
 	}
 	return false, nil
@@ -924,6 +927,9 @@ func (g *fakeGH) run(args []string, dir string, stdin io.Reader, stdout, stderr 
 		fmt.Fprintln(stdout, g.Browser)
 		return true, nil
 	}
+	if _, ok := match(args, "auth", "status"); ok {
+		return true, nil
+	}
 	branch, list := match(args, "pr", "list", "--head", "*", "--state", "all", "--json", "url", "--jq", ".[0].url // empty")
 	view, viewing := match(args, "pr", "view", "*", "--json", "*")
 	browse, browsing := match(args, "pr", "view", "*", "--web")
@@ -1003,6 +1009,9 @@ type fakeServices struct {
 	listTimers string
 	// launchctlList is launchctl list's lines.
 	launchctlList string
+	// enabled is the services crew host up has turned on; none, unless a test
+	// says so.
+	enabled []string
 }
 
 // wellTickService is what systemd and launchd say of a tick's service that's
@@ -1022,7 +1031,7 @@ func systemdTime(ago time.Duration) string {
 	return time.Now().Add(-ago).UTC().Format(systemdTimestamp)
 }
 
-func (s fakeServices) run(args []string, stdout io.Writer) (known bool) {
+func (s fakeServices) run(args []string, stdout io.Writer) (known bool, err error) {
 	var out string
 	switch {
 	case slices.Equal(args, append([]string{"systemctl", "--user"}, tickShow...)):
@@ -1033,11 +1042,18 @@ func (s fakeServices) run(args []string, stdout io.Writer) (known bool) {
 		out = s.journal
 	case slices.Equal(args, []string{"/bin/launchctl", "list"}):
 		out = s.launchctlList
+	case len(args) == 5 && slices.Equal(args[:4], []string{"systemctl", "--user", "is-enabled", "--quiet"}),
+		len(args) == 3 && slices.Equal(args[:2], []string{"/bin/launchctl", "print"}):
+		if !slices.Contains(s.enabled, filepath.Base(args[len(args)-1])) {
+			return true, fakeExit(1)
+		}
+	case len(args) == 7 && slices.Equal(args[:3], []string{"systemctl", "--user", "show"}) && slices.Equal(args[4:], []string{"-p", "Environment", "--value"}):
+		out = "\n" // a unit that sets no Environment
 	default:
-		return false
+		return false, nil
 	}
 	io.WriteString(stdout, out)
-	return true
+	return true, nil
 }
 
 // fakeWT is Worktrunk's `wt switch` and `wt remove` as crew runs them: they make
