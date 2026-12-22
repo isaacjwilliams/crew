@@ -38,7 +38,7 @@ type CallOutcome string
 const (
 	callReturned     CallOutcome = "returned"      // with a return crew's checks passed
 	callRefused      CallOutcome = "refused"       // with a return crew's checks refused, for Why
-	callDied         CallOutcome = "died"          // before it was done, of its own accord: how is in Why
+	callDied         CallOutcome = "died"          // before it was done, by no choice of crew's: how is in Why
 	callCutShort     CallOutcome = "cut_short"     // before it was done, by crew, for a pause, say: no driver does yet
 	callUsageLimited CallOutcome = "usage_limited" // at a usage limit, which lifts at Until if the agent said when
 	callCannotResume CallOutcome = "cannot_resume" // the agent can't resume the session: the next call starts afresh
