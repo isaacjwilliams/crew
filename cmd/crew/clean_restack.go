@@ -163,20 +163,20 @@ func (r rebase) inTheWay(t Task, wt string) (rebaseStop, error) {
 	return rebaseStop{}, nil
 }
 
-// A leftOffBranch is a rebase, or what was to be done with it, that failed and
-// left the worktree off its branch, since crew couldn't check it out again.
+// A leftOffBranch is a rebase, or its push, that failed and left the worktree
+// off its branch, since crew couldn't check it out again.
 type leftOffBranch struct{ error }
 
-// run makes r's rebase of t's branch, which is at tip, in the worktree wt, and
-// calls use with the result, rebased, to push it, say, or move the branch to
-// it. It rebases on a detached HEAD, so the branch stays where it is until use,
-// or run's caller afterwards, moves it. When git can't make the rebase on its
-// own, or it would change the branch's work, run doesn't call use, and stop says
-// why.
+// run makes r's rebase of t's branch, which is at tip, on a detached HEAD in the
+// worktree wt, and calls push with the result, rebased. push must not move the
+// branch here. When git can't make the rebase on its own, or it would change the
+// branch's work, run doesn't call push, and stop says why.
 //
-// Unless all of it goes through, use included, run checks the branch out again,
-// where it was. The error is a leftOffBranch when it can't.
-func (r rebase) run(t Task, wt, tip string, use func(rebased string) error) (rebased string, stop rebaseStop, err error) {
+// When all of it goes through, push included, HEAD stays detached on rebased and
+// the branch is still at tip: the caller moves the branch to rebased and checks
+// it out. Otherwise run checks the branch out again itself, at tip, and the
+// error is a leftOffBranch when it can't.
+func (r rebase) run(t Task, wt, tip string, push func(rebased string) error) (rebased string, stop rebaseStop, err error) {
 	back := func() bool { return switchTo(wt, "refs/heads/"+r.branch, tip, r.branch) }
 	if !switchTo(wt, "", tip, "--detach") {
 		if !back() {
@@ -218,7 +218,9 @@ func (r rebase) run(t Task, wt, tip string, use func(rebased string) error) (reb
 		}
 		return "", rebaseStop{why: workChanged}, nil
 	}
-	if err := use(rebased); err != nil {
+	// push runs with the rebase checked out, so that the repo's pre-push hooks
+	// check the files being pushed.
+	if err := push(rebased); err != nil {
 		if !back() {
 			return "", rebaseStop{}, leftOffBranch{err}
 		}
