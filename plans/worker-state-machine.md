@@ -88,7 +88,7 @@ The rest of this section is how crew keeps the rule, a sketch.
 | `Answering`, `JudgingResolution` | after the call's return: posting the replies, or the verdict |
 | `WithUser` | nothing new: its outside moves come from `crew sync` and `crew feedback`, which find nothing while GitHub doesn't answer, and tick goes on when they fail, as it does today |
 
-Every other step runs on the worktree and on origin's refs as crew last fetched them. A base check tries a fetch and, when it fails, reads `origin/<base>` as it stands. A clean rebase it makes reaches origin at crew's next push. `CheckingSize`, the observer's base ref and the reviewers' range read the same refs. The reviewers' briefing comes from the records.
+Every other step runs on the worktree and on origin's refs as crew last fetched them. A base check tries a fetch and, when it fails, reads `origin/<base>` as it stands. When the task's parent has merged and crew can't fetch the merge, the branch stays on the parent until a later base check can: a rebase onto the base as last fetched would drop the parent's work. A clean rebase it makes reaches origin at crew's next push, and the PR moves to its base once origin has it. `CheckingSize`, the observer's base ref and the reviewers' range read the same refs. The reviewers' briefing comes from the records.
 
 **The wait.** A step reaches the part that needs origin or GitHub and tries it. When git or `gh` fails, the driver writes what it said to `drive.log` and exits, and the task stays in the step. If the step made a call, its return has already passed crew's checks: the driver commits `call_ended` `returned`, with the result, on its own. The step's work and its move are made later, from that result, with no new call. A task that waits like this has a move to make, so each tick (every 3 minutes) starts a driver for it, and that driver tries again. The tries have no count and no limit on purpose: a wait is no one's failure, and [a fault that doesn't clear](#when-origin-is-out-of-reach) is told by time. Its `call_ended` frees its slot under `MAX_WORKERS`.
 
@@ -158,7 +158,7 @@ Every step of every workflow in `agents/implementer.md`, as a step above or as w
 |---|---|
 | First run 1–3: read the task and the code, set up, design and plan | work within `Implementing`. They leave no trace crew could check, and "set up" is the repo's, in AGENTS.md. A spike branches at step 3 today; crew branches at dispatch instead, from `kind` |
 | 4: pin behaviour, or prove a fix's defect; implement, commit, push, run the checks | `Implementing`. The worker's pushes are a hedge against losing the machine mid-call; crew pushes ([When origin is out of reach](#when-origin-is-out-of-reach)) |
-| 4: check the base | work within each `BaseChecked` step, as it starts: crew checks the branch is on its base (`restackReason`, `refuseOffBase`), as origin's base last fetched ([When origin is out of reach](#when-origin-is-out-of-reach)), and makes a clean rebase, or makes the move `Conflicted`, or `AskedBase` when the task's parent was abandoned |
+| 4: check the base | work within each `BaseChecked` step, as it starts: crew checks the branch is on its base (`restackReason`, `refuseOffBase`), as origin's base last fetched ([When origin is out of reach](#when-origin-is-out-of-reach)), and makes a clean rebase and points the PR at the base. It makes the move `Conflicted` when moving the branch needs judgment: the rebase conflicts or would change the branch's own work, the worktree is off its branch or holds uncommitted changes, or the branch doesn't start on the base the lead set. It makes `AskedBase` when the task's parent was abandoned |
 | 4: the exhale; the size check | `Exhaling`; `CheckingSize` |
 | Split proposal 1–2; 3 (at the size check, no summary) and 4 (ask); 4, "split as proposed" | `ProposingSplit`; `SizeQuestion`; `SplitChosen` |
 | 5: the observer, and acting on its findings | `Observing`, then `AddressingObserver` |
@@ -1173,8 +1173,10 @@ func (Trying) Concluded(Concluded) Delivered { return Delivered{} } // the retur
 // a Return, so they can't ask.
 func Asked[S Caller](s S, question string) Blocked { return Blocked{Question: question, Then: s} }
 
-// Conflicted sends a step whose base check, as it starts, found a conflict to
-// Resolving, which comes back to it once the head is on the base.
+// Conflicted sends a step whose base check, as it starts, found a move of the
+// branch that crew can't make itself to Resolving, which comes back to it once
+// the head is on the base. The stepped record's why says what stopped crew: a
+// rebase that conflicts, say.
 // Only a step that checks its base can be passed in.
 func Conflicted[S BaseChecked](s S) Resolving { return Resolving{Then: s} }
 
@@ -1407,7 +1409,7 @@ type Stepped struct {
 	Move  string `json:"move"`            // the method that made it ("Implemented"), or "dispatch" for the first
 	Round int    `json:"round,omitempty"` // the round the move took up
 	Head  string `json:"head,omitempty"`  // the branch's head when the move was made, in full
-	Why   string `json:"why,omitempty"`   // a refusal's reason, for the step it sends back to
+	Why   string `json:"why,omitempty"`   // what stopped crew: why it refused a return, or couldn't move the branch onto its base
 	// The step's own fields (a review's number, a restack's target, the step a
 	// Resolving, Blocked or BaseQuestion goes back to), as the step marshals them.
 	// load reads them back through the step's type, a nested step through load

@@ -1118,7 +1118,8 @@ func TestDriverStopsAtAWriteItCantMake(t *testing.T) {
 	for write, w := range driverWrites {
 		t.Run(write, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			task := f.taskAt(t, worker.Observing{})
+			// With its base on record, as dispatch leaves it, the base check writes nothing.
+			task := f.taskAt(t, worker.Observing{}, "base_sha: "+gitRepo{t, f.repo}.git("rev-parse", "main"))
 			_, err, why, started := f.driveFailingWrite(t, task, write, "the commit")
 			if err == nil || !strings.Contains(err.Error(), w.says) || !strings.Contains(err.Error(), why) {
 				t.Errorf("the driver says %v, want it to say %s and %s", err, w.says, why)

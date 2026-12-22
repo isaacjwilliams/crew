@@ -183,14 +183,15 @@ func (Trying) Concluded(Concluded) Delivered { return Delivered{} } // the retur
 // question is the ID of the question's record.
 func Asked[S Caller](s S, question string) Blocked { return Blocked{Question: question, Then: s} }
 
-// Conflicted sends a step whose base check, as it starts, found a conflict to
-// Resolving, which comes back to it once the head is on the base. Only a step
-// that checks its base can find one.
+// Conflicted sends a step whose base check, as it starts, found a move of the
+// branch that crew can't make itself to Resolving, which comes back to it once
+// the head is on the base. The stepped record's why says what stopped crew: a
+// rebase that conflicts, say. Only a step that checks its base can find one.
 func Conflicted[S BaseChecked](s S) Resolving { return Resolving{Then: s} }
 
 // AskedBase stops a step whose base check, as it starts, found the task's
 // parent abandoned: only the lead can say what its base is now. question is the
-// ID of the question's record. Nothing calls it yet: the driver checks no base.
+// ID of the question's record.
 func AskedBase[S BaseChecked](s S, question string) BaseQuestion {
 	return BaseQuestion{Question: question, Then: s}
 }

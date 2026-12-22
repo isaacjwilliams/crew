@@ -370,6 +370,41 @@ func (idx Branches) rebaseFor(t, parent Task, repo string) (rebase, error) {
 	return r, nil
 }
 
+// restackedOnto is where t's branch starts on its effective base, when it has
+// been moved there and t's base and base_sha don't say so yet: by a call that
+// settled a conflict, say. It's empty when there's nothing to record, and while
+// t is stacked on a task that hasn't merged, whose branch noteBaseSHA follows.
+func (idx Branches) restackedOnto(t Task, repo string) string {
+	branch, baseSHA := "refs/heads/"+t.Branch(), t.Get("base_sha")
+	parent, stacked := idx.parentOf(t)
+	if stacked && parent.Status() != Merged {
+		return ""
+	}
+	in := func(commit, tip string) bool { return gitOK(repo, "merge-base", "--is-ancestor", commit, tip) }
+	left := baseSHA == "" || !in(baseSHA, branch) // base_sha, if there is one, no longer says where the branch starts
+	shared, err := git(repo, "merge-base", "refs/remotes/origin/"+idx.effectiveBase(t), branch)
+	switch {
+	case err != nil:
+		return ""
+	case !stacked && left:
+		return shared
+	// The branch belongs on its parent's merge, which base_sha's history doesn't
+	// hold. A merge commit holds base_sha, so a branch on one may too.
+	case stacked && baseSHA != "" && !in(shared, baseSHA) && (left || in(baseSHA, shared)):
+		return shared
+	}
+	return ""
+}
+
+// holdsParentsWork says whether onto, origin's tip of the base as last fetched,
+// already holds the work of the parent that merged into it, however it was
+// merged: merging the parent's last commit into it changes nothing.
+func (r rebase) holdsParentsWork(repo string) bool {
+	merged, err := git(repo, "merge-tree", "--write-tree", r.onto, r.baseSHA)
+	tree, _ := git(repo, "rev-parse", r.onto+"^{tree}")
+	return err == nil && merged == tree
+}
+
 // steps tells a worker to run the rebase, then what it does next, and how to
 // push the result. then is a clause that follows "then", such as
 // `follow your restack workflow`.
