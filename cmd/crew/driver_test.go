@@ -536,10 +536,8 @@ func TestDriverTakesNothingOfAReplacedSessionOffItsSuccessor(t *testing.T) {
 func spentByCall(t *testing.T, task Task) []map[string]agent.Spend {
 	t.Helper()
 	var spent []map[string]agent.Spend
-	for _, r := range recordsAfter(t, task, 0) {
-		if e := r.CallEnded(); e != nil {
-			spent = append(spent, e.Usage.Models)
-		}
+	for _, end := range callEnds(t, task) {
+		spent = append(spent, end.Usage.Models)
 	}
 	return spent
 }
@@ -914,23 +912,7 @@ func TestDriverEndsWhatACallLeftBeforeRecordingItsEnd(t *testing.T) {
 			a := watched(t, c.outcome)
 			a.exit = c.exit
 			a.starting = onlyOneStarts(a)
-			a.during = func() {
-				group := a.started[0].Group
-				detached := group.Command(sleepPath, "600")
-				if err := detached.Start(); err != nil {
-					t.Fatal(err)
-				}
-				go detached.Wait()
-				t.Cleanup(func() { group.End(0) })
-				for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-					if pids, _ := group.Running(); len(pids) > 0 {
-						return
-					}
-					if time.Now().After(deadline) {
-						t.Fatal("the call's group never held the process it started")
-					}
-				}
-			}
+			a.during = func() { runInGroup(t, a.started[0].Group) }
 			ends := endCallGroup
 			ended := false
 			endCallGroup = func(g proc.Group, grace time.Duration) ([]int, error) {
