@@ -112,7 +112,7 @@ func (read reading) end(last *agent.Return, crash error, spec agent.Spec) (CallE
 		if crash != nil {
 			why += ": " + crash.Error()
 		}
-		ended.Outcome, ended.Why = callCutShort, why+seeOutput
+		ended.Outcome, ended.Why, ended.Died = callCutShort, why+seeOutput, true
 		return ended, returned{}
 	}
 	ended.Turns, ended.Usage = last.Turns, last.Usage
@@ -125,7 +125,8 @@ func (read reading) end(last *agent.Return, crash error, spec agent.Spec) (CallE
 	case last.Err != nil && !errors.Is(last.Err, agent.ErrNoResult):
 		ended.Outcome, ended.Why = callFailed, cmp.Or(last.Err.Error(), "the agent gave no reason"+seeOutput)
 	case crash != nil:
-		ended.Outcome, ended.Why = callCutShort, "it didn't exit of its own accord after a turn ended: "+crash.Error()+seeOutput
+		ended.Outcome, ended.Died = callCutShort, true
+		ended.Why = "it didn't exit of its own accord after a turn ended: " + crash.Error() + seeOutput
 	default:
 		got, err := read.take(*last)
 		if err != nil {

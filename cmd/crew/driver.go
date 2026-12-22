@@ -25,8 +25,8 @@ type driver struct {
 }
 
 // drive runs t's steps until t waits on someone or has ended, or a step's work
-// waits on origin or GitHub. A call that's refused or fails runs again, up to
-// maxTries. One that couldn't resume its session runs again too, and doesn't
+// waits on origin or GitHub. A call that's refused, fails or dies runs again, up
+// to maxTries. One that couldn't resume its session runs again too, and doesn't
 // count. The driver fails when a call ends any other way with no move, and when
 // it can't record what it did. A wait is no failure: it goes in drive.log, and
 // the next driver tries again.

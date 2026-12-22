@@ -8,21 +8,22 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
-// maxTries is how many of a step's calls may end refused or failed before crew
-// asks what to do, rather than start another.
+// maxTries is how many of a step's calls may be refused, fail or die before
+// crew asks what to do, rather than start another.
 const maxTries = 3
 
 // tries are the calls that count toward maxTries: those made since the task
 // last entered its step, which an answer enters again, that crew refused the
-// return of or that failed. A call that reached a usage limit, or whose session
-// couldn't be resumed, says nothing against the step, so it doesn't count. Nor
-// does one cut short, yet: a pause ends a call that way too, and the records
-// don't tell it from a call that died. An outage at the agent's end does count:
-// the agent reports it as it does any other error.
+// return of, that failed or that died. A call that reached a usage limit, whose
+// session couldn't be resumed, or that crew cut short on purpose says nothing
+// against the step, so it doesn't count. An outage at the agent's end does
+// count: the agent reports it as it does any other error.
 type tries struct {
-	count   int
-	refused string // every reason crew refused the last return it refused
-	failed  string // why the last call to fail did
+	count    int
+	refused  string // every reason crew refused the last return it refused
+	failed   string // why the last call to fail did
+	died     string // how the last call to die did
+	cutShort bool   // the step's last call to do anything was cut short, whether or not it counts
 }
 
 // triesAt are the tries of the step entered at the record at.
@@ -34,13 +35,19 @@ func triesAt(records []Record, at Record) tries {
 		if e == nil || !calls[e.Call] {
 			continue
 		}
-		switch e.Outcome {
-		case callRefused:
+		if e.Outcome != callCannotResume { // which did nothing
+			tried.cutShort = e.Outcome == callCutShort
+		}
+		switch {
+		case e.Outcome == callRefused:
 			tried.count++
 			tried.refused = e.Why
-		case callFailed:
+		case e.Outcome == callFailed:
 			tried.count++
 			tried.failed = e.Why
+		case e.Died:
+			tried.count++
+			tried.died = e.Why
 		}
 	}
 	return tried
@@ -55,6 +62,9 @@ func (tried tries) question(step string) string {
 	}
 	if tried.failed != "" {
 		parts = append(parts, "The last call to fail ended with:\n"+tried.failed)
+	}
+	if tried.died != "" {
+		parts = append(parts, "The last call to be cut short ended like this:\n"+tried.died)
 	}
 	return strings.Join(parts, "\n")
 }
@@ -116,6 +126,9 @@ func (d driver) callPrompt(records []Record, step worker.Caller, session string,
 	if tried.refused != "" {
 		left = append(left, refusalTold(tried.refused))
 	}
+	if tried.cutShort {
+		left = append(left, cutShortTold)
+	}
 	if len(left) > 0 && lastReturned(records, session) {
 		return left[len(left)-1], nil
 	}
@@ -138,6 +151,10 @@ func lastReturned(records []Record, session string) bool {
 func refusalTold(why string) string {
 	return "crew refused this step's last return:\n" + why + "\n\nPut that right, then return again."
 }
+
+// cutShortTold tells a call that the one before it was cut short. What that one
+// did may be there already.
+const cutShortTold = "Your last call was cut short; carry on from the branch and the task file."
 
 // answerTold tells a call what was asked at its step, and the answer to act on.
 func answerTold(question, answer string) string {

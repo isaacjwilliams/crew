@@ -43,7 +43,6 @@ var (
 	tryLimited      = try{outcome: agenttest.EndsWith(agent.UsageLimit{})}
 	tryNotStarted   = try{start: errors.New("claude isn't installed")}
 	tryCannotResume = try{forgets: true}
-	tryDies         = try{outcome: agenttest.ReturnsThenDies(foundNone)}
 	tryAsks         = try{outcome: agenttest.Returns(asks)}
 	tryAddressed    = try{outcome: agenttest.Returns(addressed)}
 	tryFound        = try{outcome: agenttest.Returns(foundOne)}
@@ -59,8 +58,8 @@ type made struct {
 
 // driveTries drives the task, each call going as the next of tries, until the
 // tries or the answers run out: each question gets the next answer, and a
-// driver that a usage limit or a call cut short stopped is started again. It
-// gives back the calls made.
+// driver that a usage limit stopped is started again. It gives back the calls
+// made.
 func (f testCrew) driveTries(t *testing.T, task Task, tries []try, answers ...string) []made {
 	t.Helper()
 	nothingLeftRunning(t)
@@ -89,7 +88,7 @@ func (f testCrew) driveTries(t *testing.T, task Task, tries []try, answers ...st
 	}
 	for {
 		if err := f.driveWith(task, a); err != nil {
-			if !strings.Contains(err.Error(), "usage limit") && !strings.Contains(err.Error(), "cut short") {
+			if !strings.Contains(err.Error(), "usage limit") {
 				t.Fatal(err)
 			}
 			continue
@@ -235,10 +234,10 @@ func TestDriverRunsAStepsCallAgain(t *testing.T) {
 	}
 }
 
-// Refused and failed calls count together toward the step's limit, and no other
-// ending does. At the limit crew starts no call, and asks: only an answer runs
-// the step's call again, told the question and the answer, with its count
-// started afresh.
+// Refused and failed calls count together toward the step's limit, as do those
+// that die (TestDriverAsksWhenEveryCallDies), and no other ending does. At the
+// limit crew starts no call, and asks: only an answer runs the step's call
+// again, told the question and the answer, with its count started afresh.
 func TestDriverAsksAtTheRetryLimit(t *testing.T) {
 	workerStep, sideStep := worker.AddressingObserver{}, worker.Observing{}
 	const answer = "Return one or the other."
@@ -296,14 +295,6 @@ func TestDriverAsksAtTheRetryLimit(t *testing.T) {
 			{"c", callUsageLimited, refusalTold(noResult)},
 			{"d", callRefused, told(sideStep, refusalTold(noResult))},
 			{"e", callReturned, told(sideStep, answerTold(sideAsks, answer))},
-		}},
-		"calls cut short, which don't count": {workerStep, []try{tryRefused, tryDies, tryDies, tryRefused, tryRefused, tryAsks}, workerAsks, []made{
-			{"a", callRefused, told(workerStep)},
-			{"a", callCutShort, refusalTold(noResult)},
-			{"a", callCutShort, told(workerStep, refusalTold(noResult))},
-			{"a", callRefused, told(workerStep, refusalTold(noResult))},
-			{"a", callRefused, refusalTold(noResult)},
-			{"a", callReturned, answerTold(workerAsks, answer)},
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -378,7 +369,7 @@ func TestWhatCallsAndTheLimitsQuestionSay(t *testing.T) {
 		"a refusal":              {refusalTold(noResultDirty), []string{noResultDirty, "Put that right", "return"}},
 		"an answer":              {answerTold("Keep the flag?", "Drop it."), []string{"Keep the flag?", "Drop it.", "Carry on with the step", "return"}},
 		"a question of refusals": {tries{count: 3, refused: noResultDirty}.question("observing"), []string{"3", "observing", noResultDirty}},
-		"a question of both":     {tries{count: 3, refused: noResult, failed: overloaded}.question("observing"), []string{"3", "observing", noResult, overloaded}},
+		"a question of all":      {tries{count: 3, refused: noResult, failed: overloaded, died: "it exited"}.question("observing"), []string{"3", "observing", noResult, overloaded, "it exited"}},
 	} {
 		for _, part := range c.holds {
 			if !strings.Contains(c.text, part) {

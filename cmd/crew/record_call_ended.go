@@ -18,6 +18,10 @@ type CallEnded struct {
 	// Why is every reason crew refused the return, the agent's error, or how
 	// the call was cut short or failed to start.
 	Why string `json:"why,omitempty"`
+	// Died is whether a call cut short died, or its driver did. Otherwise crew
+	// ended it on purpose: for a pause, say, or a task that's over. Only a call
+	// that died counts toward its step's limit (triesAt).
+	Died bool `json:"died,omitempty"`
 	// Until is when the usage limit that ended the call lifts, if the agent
 	// said. Nothing waits for it yet: the driver started again calls at once.
 	Until time.Time `json:"until,omitzero"`
@@ -62,6 +66,8 @@ func (c *CallEnded) check() error {
 		return errors.New("a call_ended record of a refused return needs why")
 	case c.Outcome == callFailed && c.Why == "":
 		return errors.New("a call_ended record of a failed call needs why")
+	case c.Outcome != callCutShort && c.Died:
+		return errors.New("a call_ended record says a call died only when it was cut short")
 	case (c.Outcome == callReturned) != (c.Result != nil):
 		return errors.New("a call_ended record holds a result when its call returned, and only then")
 	case c.Outcome != callUsageLimited && !c.Until.IsZero():
