@@ -43,7 +43,7 @@ func (c Check) Implementation(run Runner, dir string) agent.Implementation {
 			profile := fmt.Sprintf("---\nname: %s\ndescription: The %s of crew's contract checks\n---\n\n%s\n", role, role, instructions)
 			return os.WriteFile(filepath.Join(profiles, string(role)+".md"), []byte(profile), 0o644)
 		},
-		Model: agent.Model{Name: "haiku", InUsage: "claude-haiku-5-5"},
+		Model: agent.Model{Name: "haiku", UsagePrefix: "claude-haiku-"},
 	}
 }
 
