@@ -254,6 +254,24 @@ func TestDriverTakesCommitsPushedOnTopOfItsBranch(t *testing.T) {
 	}
 }
 
+// A branch that's only behind origin's has nothing to push, whether or not it
+// has caught up yet: nobody else's commits are in the way.
+func TestPushingABranchThatsOnlyBehindOriginsDoesNothing(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t)
+	wt := gitRepo{t, task.Worktree()}
+	f.pushFromElsewhere(t, testBranch, "theirs.txt", "theirs")
+	wt.git("fetch", "-q", "origin")
+	theirs := f.originsBranch(t)
+
+	if err := (driver{Crew: f.Crew, task: task}).pushBranch(); err != nil {
+		t.Errorf("pushBranch = %v, want nothing to push", err)
+	}
+	if f.originsBranch(t) != theirs {
+		t.Errorf("origin's branch moved from %s to %s", theirs, f.originsBranch(t))
+	}
+}
+
 // When origin's branch is at a commit the branch here never held, someone else
 // pushed it: crew pushes nothing over it, and says why in drive.log, and the
 // steps that don't need origin go on. Each case readies the branch here, after

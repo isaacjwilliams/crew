@@ -7,6 +7,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -31,15 +32,9 @@ import (
 // whose push git refuses again once refusedPushTicks ticks have passed since
 // the first refusal goes to a session, with what git said.
 func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (faces string, err error) {
-	wt, ref := t.Worktree(), "refs/heads/"+r.branch
-	if head, _ := git(wt, "symbolic-ref", "--quiet", "HEAD"); head != ref {
-		return fmt.Sprintf("Your worktree doesn't have your branch %s checked out, so crew didn't restack it itself. Read git status, and settle what's there without losing any work, before the restack below.", r.branch), nil
-	}
-	switch out, err := uncommitted(wt); {
-	case err != nil:
-		return "", fail("can't restack %s: git status failed in %s", t.ID(), wt)
-	case out != "":
-		return uncommittedChanges + " Once they're committed, restack as below.", nil
+	wt := t.Worktree()
+	if stop, err := r.inTheWay(t, wt); stop.why != "" || err != nil {
+		return stop.faces(r.branch), err
 	}
 	if line := disagreement(t, p.Repo()); line != "" {
 		return line + " Then restack as below.", nil
@@ -48,92 +43,49 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 	if err != nil {
 		return "", fail("can't restack %s: git rev-parse HEAD failed in %s", t.ID(), wt)
 	}
-	push, err := addRestackRecord(t, &Restack{Reason: r.reason, Branch: r.branch, From: tip, Base: t.Base(), Cut: r.baseSHA, Onto: r.onto, NewBase: r.newBase, Retarget: retargetTo})
+	push, err := addRestackRecord(t, r.record(t, tip, retargetTo))
 	if err != nil {
 		return "", fail("can't restack %s: can't record the restack: %v", t.ID(), err)
 	}
-	// toSession and refuse end the restack with no push, the branch back where
-	// it was: toSession gives a session what it faces, and refuse fails with
-	// err.
-	toSession := func(why string) (string, error) {
-		if err := c.endRestack(p, t, push, RestackEnded{}); err != nil {
-			return "", err
+	// The branch moves only once origin has the rebase. A restack cut short at
+	// any point, the process killed included, leaves the branch where it was, so
+	// the restack is still due.
+	var said bytes.Buffer
+	var refused error
+	rebased, stop, err := r.run(t, wt, tip, func(rebased string) error {
+		// From here origin decides how the restack ends, and crew asks it without
+		// the ledger lock: a push runs the repo's pre-push hooks, which may take
+		// minutes.
+		c.commit("restack " + p.Name + "/" + t.ID())
+		c.unlock()
+		if refused = c.forcePush(p, t, wt, r.branch, rebased, r.lease, io.MultiWriter(&said, os.Stderr)); refused != nil {
+			// Fetch, so that when origin moved, the next round's prompt and the
+			// next try see the branches disagree.
+			gitOK(wt, "fetch", "--quiet", "origin")
 		}
-		return why, nil
-	}
-	refuse := func(err error) (string, error) {
+		return refused
+	})
+	// A restack that leaves the worktree off its branch stays open, for the next
+	// crew restack to put it back.
+	_, left := errors.AsType[leftOffBranch](err)
+	switch {
+	case left && refused != nil:
+		return "", fail("couldn't push %s's restack (%v), nor check %s out again: run git switch %s in %s", t.ID(), refused, r.branch, r.branch, wt)
+	case left:
+		return "", err
+	case refused != nil:
+		if err := c.endRestack(p, t, push, RestackEnded{Refused: whatGitSaid(said.String(), refused)}); err != nil { // takes the lock back
+			warn("%v", err)
+		} else if run, held := refusedRestack(t, p.Repo()); held && run.ticks >= refusedPushTicks {
+			return run.faces(), nil
+		}
+		return "", fail("couldn't push %s's restack: %v. The branch is where it was, so the restack is still due", t.ID(), refused)
+	case err != nil || stop.why != "":
+		// Nothing was pushed, and the branch is back where it was.
 		if ended := c.endRestack(p, t, push, RestackEnded{}); ended != nil {
 			return "", ended
 		}
-		return "", err
-	}
-	// back checks the branch out again, where it was.
-	back := func() bool { return switchTo(wt, ref, tip, r.branch) }
-	// The rebase runs on a detached HEAD, and the branch moves only once origin
-	// has the result. A restack cut short at any point, the process killed
-	// included, leaves the branch where it was, so the restack is still due.
-	if !switchTo(wt, "", tip, "--detach") {
-		if !back() {
-			return "", fail("can't restack %s: git switch --detach failed in %s, and crew couldn't check the branch out again: read git status there", t.ID(), wt)
-		}
-		return refuse(fail("can't restack %s: git switch --detach failed in %s", t.ID(), wt))
-	}
-	// No other branch moves with this one, and no commit is squashed, whatever
-	// the user's git config says.
-	var out bytes.Buffer
-	if !gitTo(&out, wt, "rebase", "--no-update-refs", "--no-autosquash", "--onto", r.onto, r.baseSHA) {
-		// Read the conflicts before the abort clears them.
-		conflicts, _ := git(wt, "diff", "--name-only", "--diff-filter=U")
-		gitOK(wt, "rebase", "--abort")
-		if !back() {
-			return "", fail("crew's rebase of %s stopped, and crew couldn't check the branch out again: read git status in %s", r.branch, wt)
-		}
-		var stopped string
-		if conflicts != "" {
-			stopped = "it stopped on conflicts in " + strings.ReplaceAll(conflicts, "\n", ", ")
-		} else {
-			stopped = "git stopped it: " + strings.TrimSuffix(lastLine(out.String()), ".")
-		}
-		return toSession(fmt.Sprintf("crew tried this restack itself, and %s. Your branch is where it was.", stopped))
-	}
-	rebased, err := git(wt, "rev-parse", "HEAD")
-	if err != nil {
-		if !back() {
-			return "", fail("can't restack %s: git rev-parse HEAD failed in %s after the rebase, and crew couldn't check the branch out again: read git status there", t.ID(), wt)
-		}
-		return refuse(fail("can't restack %s: git rev-parse HEAD failed in %s after the rebase", t.ID(), wt))
-	}
-	// A rebase drops merge commits, and with them any change made in a merge
-	// alone. crew pushes only a rebase that kept the branch's work as it was,
-	// by the check the hand-over makes of the evidence.
-	if kept, err := (branchWork{since: r.onto, tip: rebased}).unchangedSince(wt, branchWork{since: r.baseSHA, tip: tip}); err != nil || !kept {
-		if !back() {
-			return "", fail("crew's rebase of %s changed its work, and crew couldn't check the branch out again: read git status in %s", r.branch, wt)
-		}
-		if err != nil {
-			return refuse(fail("can't restack %s: %v", t.ID(), err))
-		}
-		return toSession("crew tried this restack itself, and the rebase changed your branch's work: a change made only in a merge commit, say, which a rebase drops. Your branch is where it was. Restack so that it keeps every change it makes.")
-	}
-	// From here origin decides how the restack ends, and crew asks it without
-	// the ledger lock: a push runs the repo's pre-push hooks, which may take
-	// minutes.
-	c.commit("restack " + p.Name + "/" + t.ID())
-	c.unlock()
-	var said bytes.Buffer
-	if err := c.forcePush(p, t, wt, r.branch, rebased, r.lease, io.MultiWriter(&said, os.Stderr)); err != nil {
-		// Fetch, so that when origin moved, the next round's prompt and the
-		// next try see the branches disagree.
-		gitOK(wt, "fetch", "--quiet", "origin")
-		if !back() {
-			return "", fail("couldn't push %s's restack (%v), nor check %s out again: run git switch %s in %s", t.ID(), err, r.branch, r.branch, wt)
-		}
-		if err := c.endRestack(p, t, push, RestackEnded{Refused: whatGitSaid(said.String(), err)}); err != nil { // takes the lock back
-			warn("%v", err)
-		} else if run, refused := refusedRestack(t, p.Repo()); refused && run.ticks >= refusedPushTicks {
-			return run.faces(), nil
-		}
-		return "", fail("couldn't push %s's restack: %v. The branch is where it was, so the restack is still due", t.ID(), err)
+		return stop.faces(r.branch), err
 	}
 	if err := c.lock(); err != nil {
 		return "", fail("pushed %s's restack, but couldn't record it: %v. crew tick records it", t.ID(), err)
@@ -155,25 +107,143 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 	return "", nil
 }
 
+// record is the record of r, about to be made of t's branch, which is at tip.
+// retargetTo is the branch t's PR moves to after it, if it moves.
+func (r rebase) record(t Task, tip, retargetTo string) *Restack {
+	return &Restack{Reason: r.reason, Branch: r.branch, From: tip, Base: t.Base(), Cut: r.baseSHA, Onto: r.onto, NewBase: r.newBase, Retarget: retargetTo}
+}
+
+// A rebaseStop is what stopped crew from making a rebase itself, for a session
+// to settle. The zero rebaseStop is a rebase nothing stopped.
+type rebaseStop struct {
+	why    stopReason
+	detail string // the files in conflict, or what git said when it stopped
+}
+
+type stopReason string
+
+const (
+	offItsBranch    stopReason = "the worktree isn't on its branch"
+	uncommittedWork stopReason = "the worktree holds uncommitted changes"
+	inConflict      stopReason = "the rebase conflicts"
+	stoppedByGit    stopReason = "git stopped the rebase"
+	workChanged     stopReason = "the rebase changed the branch's work"
+)
+
+// faces is what a restack session facing the stop is told, or "" when nothing
+// stopped the rebase of branch.
+func (s rebaseStop) faces(branch string) string {
+	switch s.why {
+	case offItsBranch:
+		return fmt.Sprintf("Your worktree doesn't have your branch %s checked out, so crew didn't restack it itself. Read git status, and settle what's there without losing any work, before the restack below.", branch)
+	case uncommittedWork:
+		return uncommittedChanges + " Once they're committed, restack as below."
+	case inConflict:
+		return fmt.Sprintf("crew tried this restack itself, and it stopped on conflicts in %s. Your branch is where it was.", s.detail)
+	case stoppedByGit:
+		return fmt.Sprintf("crew tried this restack itself, and git stopped it: %s. Your branch is where it was.", s.detail)
+	case workChanged:
+		return "crew tried this restack itself, and the rebase changed your branch's work: a change made only in a merge commit, say, which a rebase drops. Your branch is where it was. Restack so that it keeps every change it makes."
+	}
+	return ""
+}
+
+// inTheWay is what stops crew from running r itself in the worktree wt before
+// it starts: the worktree isn't on t's branch, or holds uncommitted changes.
+func (r rebase) inTheWay(t Task, wt string) (rebaseStop, error) {
+	if onBranch(wt, r.branch) != nil {
+		return rebaseStop{why: offItsBranch}, nil
+	}
+	switch out, err := uncommitted(wt); {
+	case err != nil:
+		return rebaseStop{}, fail("can't restack %s: git status failed in %s", t.ID(), wt)
+	case out != "":
+		return rebaseStop{why: uncommittedWork}, nil
+	}
+	return rebaseStop{}, nil
+}
+
+// A leftOffBranch is a rebase, or its push, that failed and left the worktree
+// off its branch, since crew couldn't check it out again.
+type leftOffBranch struct{ error }
+
+// run makes r's rebase of t's branch, which is at tip, on a detached HEAD in the
+// worktree wt, and calls push with the result, rebased. push must not move the
+// branch here. When git can't make the rebase on its own, or it would change the
+// branch's work, run doesn't call push, and stop says why.
+//
+// When all of it goes through, push included, HEAD stays detached on rebased and
+// the branch is still at tip: the caller moves the branch to rebased and checks
+// it out. Otherwise run checks the branch out again itself, at tip, and the
+// error is a leftOffBranch when it can't.
+func (r rebase) run(t Task, wt, tip string, push func(rebased string) error) (rebased string, stop rebaseStop, err error) {
+	back := func() bool { return switchTo(wt, "refs/heads/"+r.branch, tip, r.branch) }
+	if !switchTo(wt, "", tip, "--detach") {
+		if !back() {
+			return "", rebaseStop{}, leftOffBranch{fail("can't restack %s: git switch --detach failed in %s, and crew couldn't check the branch out again: read git status there", t.ID(), wt)}
+		}
+		return "", rebaseStop{}, fail("can't restack %s: git switch --detach failed in %s", t.ID(), wt)
+	}
+	// No other branch moves with this one, and no commit is squashed, whatever
+	// the user's git config says.
+	var out bytes.Buffer
+	if !gitTo(&out, wt, "rebase", "--no-update-refs", "--no-autosquash", "--onto", r.onto, r.baseSHA) {
+		// Read the conflicts before the abort clears them.
+		conflicts, _ := git(wt, "diff", "--name-only", "--diff-filter=U")
+		gitOK(wt, "rebase", "--abort")
+		if !back() {
+			return "", rebaseStop{}, leftOffBranch{fail("crew's rebase of %s stopped, and crew couldn't check the branch out again: read git status in %s", r.branch, wt)}
+		}
+		if conflicts != "" {
+			return "", rebaseStop{inConflict, strings.ReplaceAll(conflicts, "\n", ", ")}, nil
+		}
+		return "", rebaseStop{stoppedByGit, strings.TrimSuffix(lastLine(out.String()), ".")}, nil
+	}
+	rebased, err = git(wt, "rev-parse", "HEAD")
+	if err != nil {
+		if !back() {
+			return "", rebaseStop{}, leftOffBranch{fail("can't restack %s: git rev-parse HEAD failed in %s after the rebase, and crew couldn't check the branch out again: read git status there", t.ID(), wt)}
+		}
+		return "", rebaseStop{}, fail("can't restack %s: git rev-parse HEAD failed in %s after the rebase", t.ID(), wt)
+	}
+	// A rebase drops merge commits, and with them any change made in a merge
+	// alone. crew keeps only a rebase that kept the branch's work as it was,
+	// by the check the hand-over makes of the evidence.
+	if kept, err := (branchWork{since: r.onto, tip: rebased}).unchangedSince(wt, branchWork{since: r.baseSHA, tip: tip}); err != nil || !kept {
+		if !back() {
+			return "", rebaseStop{}, leftOffBranch{fail("crew's rebase of %s changed its work, and crew couldn't check the branch out again: read git status in %s", r.branch, wt)}
+		}
+		if err != nil {
+			return "", rebaseStop{}, fail("can't restack %s: %v", t.ID(), err)
+		}
+		return "", rebaseStop{why: workChanged}, nil
+	}
+	// push runs with the rebase checked out, so that the repo's pre-push hooks
+	// check the files being pushed.
+	if err := push(rebased); err != nil {
+		if !back() {
+			return "", rebaseStop{}, leftOffBranch{err}
+		}
+		return "", rebaseStop{}, err
+	}
+	return rebased, rebaseStop{}, nil
+}
+
 // retargetRestacked points the PR of t, which a clean restack has just moved
 // to base, at base too. It lets go of the ledger lock while GitHub answers,
 // and returns holding it again, unless it fails because it couldn't take it
 // back. A retarget GitHub refused stays due, for crew tick to try again.
 func (c *Crew) retargetRestacked(p *Project, t Task, reason, base string) error {
-	pr := t.PR()
 	c.commit("restack " + p.Name + "/" + t.ID())
-	c.unlock()
-	refused := p.retargetPR(pr, base)
-	if err := c.lock(); err != nil {
+	// Whether the retarget was recorded makes no difference here: the restack
+	// has already said what it did.
+	_, refused, err := c.retargetAndRecord(p, t, reason, base)
+	if err != nil {
 		return fail("restacked %s, but couldn't record its PR's retarget: %v. crew tick makes it again", t.ID(), err)
 	}
 	if refused != nil {
 		warn("%s is restacked, but crew couldn't retarget its PR to %s: %v. crew tick tries again", t.ID(), base, refused)
-		return nil
 	}
-	// A task that left pr-open or got another PR meanwhile gets nothing
-	// recorded: the restack has already said what it did.
-	recordRetarget(t, pr, base, reason)
 	return nil
 }
 
@@ -208,15 +278,38 @@ func finishRestack(t Task, push Record, wt, commit string) (onNewBase bool, err 
 		t.Log(line + ", but the task changed meanwhile, so crew recorded no new base")
 		return false, nil
 	}
+	if err := rs.recordBase(t, ls, line); err != nil {
+		return false, cantRecord(err)
+	}
+	return true, nil
+}
+
+// onOrigin is origin's tip of the branch, as last fetched, and whether it holds
+// the commit rs moved onto: whether the push of rs went through.
+func (rs *Restack) onOrigin(repo string) (tip string, pushed bool) {
+	tip, _ = git(repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+rs.Branch)
+	return tip, tip != "" && gitOK(repo, "merge-base", "--is-ancestor", rs.Onto, tip)
+}
+
+// reattach checks the branch, which is at tip, out again in the worktree wt if
+// crew was stopped with HEAD detached there. It's false only when it can't.
+func (rs *Restack) reattach(wt, tip string) bool {
+	on, _ := git(wt, "symbolic-ref", "--quiet", "HEAD")
+	return on != "" || switchTo(wt, "refs/heads/"+rs.Branch, tip, rs.Branch)
+}
+
+// recordBase records in t's file, whose lines are ls, that its branch is on
+// rs's new base (restackKeys), and logs line.
+func (rs *Restack) recordBase(t Task, ls []string, line string) error {
 	for _, kv := range restackKeys(ls, rs) {
 		ls = setKey(ls, kv[0], kv[1])
 	}
 	if err := t.writeLines(ls); err != nil {
-		return false, cantRecord(err)
+		return err
 	}
 	t.Touch()
 	t.Log(line)
-	return true, nil
+	return nil
 }
 
 // taskAsFound says whether the task, whose file's lines are ls, is as the
@@ -261,13 +354,9 @@ func (c *Crew) finishCutShort(p *Project, t Task, push Record) error {
 	// Neither the worktree's HEAD nor the branch here says whether the push
 	// went through: a worktree made again starts from the branch here, which
 	// may be older than origin's.
-	tip, _ := git(p.Repo(), "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+rs.Branch)
-	pushed := tip != "" && gitOK(p.Repo(), "merge-base", "--is-ancestor", rs.Onto, tip)
-	on, _ := git(wt, "symbolic-ref", "--quiet", "HEAD")
-	if detached := on == ""; !pushed && detached {
-		if !switchTo(wt, "refs/heads/"+rs.Branch, rs.From, rs.Branch) {
-			return fail("crew was stopped in %s's restack before its push went through, and couldn't check %s out again: run git switch %s in %s", t.ID(), rs.Branch, rs.Branch, wt)
-		}
+	tip, pushed := rs.onOrigin(p.Repo())
+	if !pushed && !rs.reattach(wt, rs.From) {
+		return fail("crew was stopped in %s's restack before its push went through, and couldn't check %s out again: run git switch %s in %s", t.ID(), rs.Branch, rs.Branch, wt)
 	}
 	if err := c.lock(); err != nil {
 		return err

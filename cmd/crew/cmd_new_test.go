@@ -62,6 +62,32 @@ func TestCheckBaseRecordsTheMergeOfAParent(t *testing.T) {
 	}
 }
 
+// When only the parent's PR can't be read, readTaskPRs gives the task's own
+// beside the error, for a caller that can go on without the parent's.
+func TestReadTaskPRsGivesTheTasksOwnWhenTheParentsCantBeRead(t *testing.T) {
+	f := newTestCrew(t, "git")
+	const parentPR = "https://github.com/o/r/pull/99" // GitHub has no such PR
+	f.task(t, "status: pr-open", "pr: "+parentPR)
+	reportTask(t, f.Crew, "p", "002-child", false, "project: p", "status: working", "base: "+testBranch, "branch: agent/child", "pr: "+testPR)
+	f.fakes.gh.PRs = []fakePR{prOpen()}
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := f.resolveTask("002-child")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	own, parents, err := f.readTaskPRs(p, child)
+	if want := "couldn't read " + testTask + "'s PR: gh pr view " + parentPR + " failed"; err == nil || err.Error() != want {
+		t.Errorf("readTaskPRs = %v, want %q", err, want)
+	}
+	if own == nil || own.State != "OPEN" || parents != nil {
+		t.Errorf("readTaskPRs gave the task's PR %+v and the parent's %+v; want the task's open one, and none", own, parents)
+	}
+}
+
 // Before crew migrate, hand-over can't read the records it decides from, such
 // as whether this is the task's first hand-over, or record that the task moves
 // to pr-open, so it refuses: the task stays the worker's, with no word it was
