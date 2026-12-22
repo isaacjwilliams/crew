@@ -795,11 +795,8 @@ func (c *Crew) offBase(p *Project, t Task) (offBase, error) {
 		return offBase{abandoned: parent.ID()}, nil
 	}
 	off := offBase{retarget: idx.retargetReason(t, repo)}
-	switch {
-	case idx.onBase(t, repo):
-		return off, nil
-	case !stacked:
-		off.astray = off.retarget != ""
+	if !stacked {
+		off.astray = off.retarget != "" && !idx.onBase(t, repo)
 		return off, nil
 	}
 	var err error

@@ -47,21 +47,6 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 	if err != nil {
 		return "", fail("can't restack %s: can't record the restack: %v", t.ID(), err)
 	}
-	// toSession and refuse end the restack with no push, the branch back where
-	// it was: toSession gives a session what it faces, and refuse fails with
-	// err.
-	toSession := func(why string) (string, error) {
-		if err := c.endRestack(p, t, push, RestackEnded{}); err != nil {
-			return "", err
-		}
-		return why, nil
-	}
-	refuse := func(err error) (string, error) {
-		if ended := c.endRestack(p, t, push, RestackEnded{}); ended != nil {
-			return "", ended
-		}
-		return "", err
-	}
 	// The branch moves only once origin has the rebase. A restack cut short at
 	// any point, the process killed included, leaves the branch where it was, so
 	// the restack is still due.
@@ -69,11 +54,12 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 	if _, off := errors.AsType[offBranch](err); off {
 		return "", err // the restack stays open, for the next crew restack to put the worktree back
 	}
-	if err != nil {
-		return refuse(err)
-	}
-	if faces != "" {
-		return toSession(faces)
+	if err != nil || faces != "" {
+		// Nothing to push, and the branch is back where it was.
+		if ended := c.endRestack(p, t, push, RestackEnded{}); ended != nil {
+			return "", ended
+		}
+		return faces, err
 	}
 	// From here origin decides how the restack ends, and crew asks it without
 	// the ledger lock: a push runs the repo's pre-push hooks, which may take
@@ -125,7 +111,7 @@ func (r rebase) record(t Task, tip, retargetTo string) *Restack {
 // session facing it would be told: the worktree isn't on t's branch, or holds
 // uncommitted changes. It's "" when nothing does.
 func (r rebase) inTheWay(t Task, wt string) (string, error) {
-	if head, _ := git(wt, "symbolic-ref", "--quiet", "HEAD"); head != "refs/heads/"+r.branch {
+	if onBranch(wt, r.branch) != nil {
 		return fmt.Sprintf("Your worktree doesn't have your branch %s checked out, so crew didn't restack it itself. Read git status, and settle what's there without losing any work, before the restack below.", r.branch), nil
 	}
 	switch out, err := uncommitted(wt); {
@@ -145,8 +131,8 @@ type offBranch struct{ error }
 // runs on a detached HEAD, so the branch stays where it is: run leaves HEAD
 // detached on the result, rebased, for the caller to move the branch to. When
 // git can't make the rebase on its own, or it would change the branch's work,
-// faces is what a session settling it is told. Then, and when run fails, the
-// branch is checked out again, where it was, unless the error is an offBranch.
+// faces is what a session settling it is told. Whenever run gives no rebased, it
+// has checked the branch out again, where it was, unless err is an offBranch.
 func (r rebase) run(t Task, wt, tip string) (rebased, faces string, err error) {
 	back := func() bool { return switchTo(wt, "refs/heads/"+r.branch, tip, r.branch) }
 	if !switchTo(wt, "", tip, "--detach") {
@@ -201,8 +187,8 @@ func (r rebase) run(t Task, wt, tip string) (rebased, faces string, err error) {
 // back. A retarget GitHub refused stays due, for crew tick to try again.
 func (c *Crew) retargetRestacked(p *Project, t Task, reason, base string) error {
 	c.commit("restack " + p.Name + "/" + t.ID())
-	// A task that changed meanwhile gets nothing recorded: the restack has
-	// already said what it did.
+	// Whether the retarget was recorded makes no difference here: the restack
+	// has already said what it did.
 	_, refused, err := c.retargetUnlocked(p, t, reason, base)
 	if err != nil {
 		return fail("restacked %s, but couldn't record its PR's retarget: %v. crew tick makes it again", t.ID(), err)
@@ -257,8 +243,8 @@ func (rs *Restack) onOrigin(repo string) (tip string, pushed bool) {
 	return tip, tip != "" && gitOK(repo, "merge-base", "--is-ancestor", rs.Onto, tip)
 }
 
-// reattach checks the branch out again, at tip, where it is, when crew was
-// stopped while the worktree wt was off it, on a detached HEAD.
+// reattach checks the branch, which is at tip, out again in the worktree wt if
+// crew was stopped with HEAD detached there. It's false only when it can't.
 func (rs *Restack) reattach(wt, tip string) bool {
 	on, _ := git(wt, "symbolic-ref", "--quiet", "HEAD")
 	return on != "" || switchTo(wt, "refs/heads/"+rs.Branch, tip, rs.Branch)
