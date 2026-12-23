@@ -747,16 +747,16 @@ type launcher struct {
 	// own setting. Like model, it stays out of the fingerprint, so changedSince
 	// can say which of them changed.
 	effort string
-	// fingerprint is what a fresh session loads now: its flags, which carry its
-	// settings as a JSON string, and its agent files.
+	// fingerprint is what crew and the project have a fresh session load now: its
+	// flags, with its settings as countedSettings has them, and its agent files.
 	fingerprint string
 }
 
 // newLauncher is the launcher of agent's sessions for project p, whose keys
-// start with prefix, with these launch flags besides the agent.
-func (c *Crew) newLauncher(p *Project, prefix, agent string, flags ...string) launcher {
-	flags = append([]string{"--agent", agent}, flags...)
-	return launcher{p: p, prefix: prefix, flags: flags, fingerprint: claudecode.Fingerprint(flags, c.agentFiles(agent)...)}
+// start with prefix, with these settings and these launch flags besides the agent.
+func (c *Crew) newLauncher(p *Project, prefix, agent string, settings launchSettings, flags ...string) launcher {
+	flags, fingerprint := settings.launch(append([]string{"--agent", agent}, flags...), c.agentFiles(agent))
+	return launcher{p: p, prefix: prefix, flags: flags, fingerprint: fingerprint}
 }
 
 // sessionRoles are the agents that run as sessions of their own. Every other
@@ -1120,50 +1120,57 @@ func addPauseHook(settings *object) {
 	hooks.set("PostToolUse", append(after, entry))
 }
 
-// workerSettings is the --settings value workers run with:
+// leanSessionSettings are the settings a session of role starts with for
+// project p: settings without what the role doesn't use of yours, as
+// sessionSettings.
+func (c *Crew) leanSessionSettings(settings *object, role string, p *Project) launchSettings {
+	keep := c.keepLoaded(p)
+	return launchSettings{
+		loaded:  c.sessionSettings(leanSettings(settings, role, keep), p),
+		counted: c.sessionSettings(countedSettings(settings, role, keep), p),
+	}
+}
+
+// workerSettings are the settings workers run with:
 // config/worker-settings.json, plus the project's projects/<p>/worker-settings.json
 // when it has one (allow rules or env for that project's test commands, say),
-// without what a worker doesn't use of yours (leanSettings), with the pause
-// hook, as sessionSettings. The project file can only add:
+// with the pause hook, as leanSessionSettings. The project file can only add:
 // objects are merged and arrays appended, but any value the shipped file sets
 // wins, so a project can't drop a deny rule. It also checks
 // WORKER_AUTOCOMPACT_WINDOW, so a bad value stops a dispatch before its
 // worktree exists.
-func (c *Crew) workerSettings(p *Project) (string, error) {
+func (c *Crew) workerSettings(p *Project) (launchSettings, error) {
 	if w := p.Settings["WORKER_AUTOCOMPACT_WINDOW"]; !autocompactWindow.MatchString(w) {
-		return "", fail("WORKER_AUTOCOMPACT_WINDOW must be auto or a token count like 400k, not '%s'", w)
+		return launchSettings{}, fail("WORKER_AUTOCOMPACT_WINDOW must be auto or a token count like 400k, not '%s'", w)
 	}
 	settings, err := readSettings(c.path("config/worker-settings.json"))
 	if err != nil {
-		return "", err
+		return launchSettings{}, err
 	}
 	if extra := filepath.Join(p.Dir, "worker-settings.json"); isFile(extra) {
 		more, err := readSettings(extra)
 		if err != nil {
-			return "", err
+			return launchSettings{}, err
 		}
 		settings = addOnly(settings, more).(*object)
 	}
-	settings = leanSettings(settings, "implementer", c.keepLoaded(p))
 	addPauseHook(settings)
-	return c.sessionSettings(settings, p), nil
+	return c.leanSessionSettings(settings, "implementer", p), nil
 }
 
-// goalLeadSettings is the --settings value goal leads run with: the lead's
-// settings, lead/.claude/settings.json, all but their "agent", without what a
-// goal lead doesn't use of yours (leanSettings), with the pause hook, as
-// sessionSettings. The lead's session takes its agent from that file, a goal lead
-// from --agent. Not the lead's settings.local.json: a goal lead works in its own
-// checkout.
-func (c *Crew) goalLeadSettings(p *Project) (string, error) {
+// goalLeadSettings are the settings goal leads run with: the lead's settings,
+// lead/.claude/settings.json, all but their "agent", with the pause hook, as
+// leanSessionSettings. The lead's session takes its agent from that file, a goal
+// lead from --agent. Not the lead's settings.local.json: a goal lead works in its
+// own checkout.
+func (c *Crew) goalLeadSettings(p *Project) (launchSettings, error) {
 	lead, err := readSettings(c.path("lead/.claude/settings.json"))
 	if err != nil {
-		return "", err
+		return launchSettings{}, err
 	}
 	lead.del("agent")
-	lead = leanSettings(lead, "goal-lead", c.keepLoaded(p))
 	addPauseHook(lead)
-	return c.sessionSettings(lead, p), nil
+	return c.leanSessionSettings(lead, "goal-lead", p), nil
 }
 
 // launchWorker is the launcher of project p's workers that run on model at
@@ -1174,8 +1181,8 @@ func (c *Crew) launchWorker(p *Project, model, effort string) (launcher, error) 
 	if err != nil {
 		return launcher{}, err
 	}
-	l := c.newLauncher(p, "worker", "implementer", "--permission-mode", p.Settings["WORKER_PERMISSION_MODE"],
-		"--autocompact", p.Settings["WORKER_AUTOCOMPACT_WINDOW"], "--settings", settings)
+	l := c.newLauncher(p, "worker", "implementer", settings, "--permission-mode", p.Settings["WORKER_PERMISSION_MODE"],
+		"--autocompact", p.Settings["WORKER_AUTOCOMPACT_WINDOW"])
 	l.model, l.effort = model, effort
 	return l, nil
 }

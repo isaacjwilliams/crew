@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -55,8 +56,9 @@ func Fingerprint(args []string, files ...string) string {
 // crew starts sessions through the interface, it calls the function Cold.
 func (a *Agent) Cold(idle time.Duration, contextTokens int) bool { return Cold(idle, contextTokens) }
 
-// Fingerprint changes when what a call of role loads changes: its options,
-// which carry its settings, the profile they name and each subagent's.
+// Fingerprint changes when what crew has a call of role load changes: its
+// options, which carry its settings (CountedSettings, when it has them), the
+// profile they name and each subagent's.
 // The model and effort stay out, the role's model included: each call names
 // its own, a resumed one too, and crew compares a task's on its own. Until
 // crew starts sessions through the interface, it hashes what they load with
@@ -66,6 +68,7 @@ func (a *Agent) Cold(idle time.Duration, contextTokens int) bool { return Cold(i
 // its calls, so nothing resumes on its fingerprint.
 func (a *Agent) Fingerprint(role agent.Role) string {
 	options := a.config.Roles[role]
+	options.Settings = cmp.Or(options.CountedSettings, options.Settings)
 	var args, files []string
 	if options.Profile != "" {
 		args = []string{"--agent", options.Profile}

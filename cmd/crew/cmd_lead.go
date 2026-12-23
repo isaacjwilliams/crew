@@ -11,8 +11,6 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
-
-	claudecode "github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
 )
 
 func init() {
@@ -69,12 +67,12 @@ func cmdLead(c *Crew, args []string) error {
 	if proj != "" {
 		name, sessionProject = leadNamePrefix+proj, proj
 	}
-	flags, err := c.leadFlags(proj)
+	flags, fingerprint, err := c.leadLaunch(proj)
 	if err != nil {
 		return err
 	}
 	cmd := c.claude(slices.Concat([]string{"--name", name}, flags, claudeArgs)...)
-	cmd.Env = append(cmd.Env, "CREW_PROJECT="+sessionProject, "CREW_LEAD_FINGERPRINT="+c.leadFingerprint(flags))
+	cmd.Env = append(cmd.Env, "CREW_PROJECT="+sessionProject, "CREW_LEAD_FINGERPRINT="+fingerprint)
 	// The session loads lead/.mcp.json and the lead's settings from lead/, and
 	// crew's skills from the home's .claude/, as its project's. Workers and goal
 	// leads get those skills through --add-dir.
@@ -84,15 +82,17 @@ func cmdLead(c *Crew, args []string) error {
 	return c.tools.execClaude(cmd)
 }
 
-// leadFlags is the flags a lead for proj ("" for every project) starts with,
-// besides its name: its permission mode, and --settings that turn off the other
-// projects' servers (leadMCPSettings) and what a lead doesn't use of yours
-// (leanSettings). A lead keeps what its projects' KEEP_LOADED name, and what
-// shares a name with crew's skills and lead/.mcp.json's servers (theirs); it
-// works in no repo, so it has no repo's to keep as a worker does.
-func (c *Crew) leadFlags(proj string) ([]string, error) {
+// leadLaunch is the flags a lead for proj ("" for every project) starts with,
+// besides its name, and the fingerprint of what it loads. The flags are its
+// permission mode, and --settings that turn off the other projects' servers
+// (leadMCPSettings) and what a lead doesn't use of yours (leanSettings). A lead
+// keeps what its projects' KEEP_LOADED name, and what shares a name with crew's
+// skills and lead/.mcp.json's servers (theirs); it works in no repo, so it has
+// no repo's to keep as a worker does. The fingerprint counts the lead's settings
+// file and its agent files too.
+func (c *Crew) leadLaunch(proj string) (flags []string, fingerprint string, err error) {
 	settings, flagSettings := c.Settings, newObject()
-	var keep []string
+	keep := keepList{theirs: c.theirs(serversIn(c.path(leadMCPFile)), "")}
 	for _, p := range c.projects(proj) {
 		s, err := c.projectSettings(p)
 		if err != nil {
@@ -101,32 +101,26 @@ func (c *Crew) leadFlags(proj string) ([]string, error) {
 			if p != proj {
 				continue
 			}
-			return nil, err
+			return nil, "", err
 		}
-		keep = append(keep, strings.Fields(s["KEEP_LOADED"])...)
+		keep.named = append(keep.named, strings.Fields(s["KEEP_LOADED"])...)
 		// A lead for one project takes its permission mode from that project.
 		if p == proj {
 			settings = s
 		}
 	}
 	if proj != "" {
-		var err error
 		if flagSettings, err = c.leadMCPSettings(proj); err != nil {
-			return nil, err
+			return nil, "", err
 		}
 	}
-	keep = append(keep, c.theirs(serversIn(c.path(leadMCPFile)), "")...)
-	flagSettings = leanSettings(flagSettings, "lead", keep)
-	return []string{"--permission-mode", settings["LEAD_PERMISSION_MODE"], "--settings", encodeJSON(flagSettings, false)}, nil
-}
-
-// leadFingerprint is the fingerprint of what a lead started with flags loads:
-// its flags, its settings file and its agent files (see claudecode.Fingerprint).
-// The flags list what the lead turns off of yours, so installing a plugin or
-// skill changes it too, and the hook asks for a new lead that leaves the new
-// one off.
-func (c *Crew) leadFingerprint(flags []string) string {
-	return claudecode.Fingerprint(flags, append([]string{c.path("lead/.claude/settings.json")}, c.agentFiles("lead")...)...)
+	lean := launchSettings{
+		loaded:  encodeJSON(leanSettings(flagSettings, "lead", keep), false),
+		counted: encodeJSON(countedSettings(flagSettings, "lead", keep), false),
+	}
+	files := append([]string{c.path("lead/.claude/settings.json")}, c.agentFiles("lead")...)
+	flags, fingerprint = lean.launch([]string{"--permission-mode", settings["LEAD_PERMISSION_MODE"]}, files)
+	return flags, fingerprint, nil
 }
 
 // crew lead --hook, the lead's SessionStart and UserPromptSubmit hook: Claude
@@ -159,11 +153,11 @@ func (c *Crew) leadHook(in io.Reader) error {
 		out = "crew: no project is registered, so this is a new crew.\n"
 	}
 	if started := os.Getenv("CREW_LEAD_FINGERPRINT"); started != "" && !starting {
-		flags, err := c.leadFlags(proj)
+		_, current, err := c.leadLaunch(proj)
 		if err != nil {
 			return err
 		}
-		if started != c.leadFingerprint(flags) {
+		if started != current {
 			out = fmt.Sprintf("crew's lead instructions or settings changed since this session started (crew is now %s). Tell the user once, briefly, that they should quit and start a new lead to get them.\n", c.crewVersion())
 		}
 	}

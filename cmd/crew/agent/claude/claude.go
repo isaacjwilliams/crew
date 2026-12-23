@@ -45,8 +45,8 @@ type Config struct {
 }
 
 // Options are how Claude Code runs a role's calls: what they load, and what
-// they may do. Each field adds its flag to the call's command line, and its
-// zero value adds none.
+// they may do. Each field but CountedSettings adds its flag to the call's
+// command line, and its zero value adds none.
 type Options struct {
 	Profile        string   // the agent profile the call runs as (--agent): "" for none
 	Model          string   // the model, when the call's spec names none (--model)
@@ -63,6 +63,11 @@ type Options struct {
 	NoMCP          bool     // no MCP tool (--disallowedTools "mcp__*"), and no server started (--strict-mcp-config)
 	SafeMode       bool     // none of the user's CLAUDE.md, plugins, hooks and the like (--safe-mode)
 	Unsaved        bool     // save no session (--no-session-persistence)
+
+	// CountedSettings is no flag: Fingerprint counts it in place of Settings,
+	// for Settings that hold something of the user's own setup. "" counts
+	// Settings themselves.
+	CountedSettings string
 }
 
 // flags are o's flags, but for the profile and the model, which a call's
