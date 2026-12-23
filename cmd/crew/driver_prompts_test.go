@@ -73,21 +73,41 @@ func TestStepPromptIsFilledInFromTheTask(t *testing.T) {
 	}
 }
 
-// The implementing prompt gives the test rules as agents/implementer.md has
-// them, for as long as workers run from that file.
-func TestImplementingPromptHasTheImplementersTestRules(t *testing.T) {
-	_, after, _ := strings.Cut(implementerMD(t), "**Write tests to the narrowest-layer rule.** ")
-	rules, _, found := strings.Cut(after, "\n\n")
-	if !found {
-		t.Fatal("agents/implementer.md has no test rules")
-	}
-	prompt, err := prompts.ReadFile("prompts/implementing.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for line := range strings.Lines(rules) {
-		if rule := strings.TrimSpace(line); !strings.Contains(string(prompt), rule) {
-			t.Errorf("the prompt lacks %q", rule)
+// A step's prompt and agents/implementer.md give the same instructions, for as
+// long as workers run from that file. These are the ones both word the same:
+// when one side changes its words, the other's need the same change.
+func TestStepPromptsAgreeWithTheImplementersProfile(t *testing.T) {
+	profile := implementerMD(t)
+	_, after, _ := strings.Cut(profile, "**Write tests to the narrowest-layer rule.** ")
+	testRules, _, _ := strings.Cut(after, "\n\n")
+	for step, shared := range map[string][]string{
+		"implementing": append(strings.Split(testRules, "\n"),
+			"your first commit adds tests that pass on the code as it is",
+			"whose assertions later commits update so the diff shows what changed. Run them and see them pass before you commit.",
+			"Commit a test that reproduces the defect and fails on the code as it is, before the fix commit: run it and keep the failing output. The fix commit then makes it pass.",
+			"it still comes before the fix commit",
+			"`git push -u origin HEAD` the first time and `git push` after that",
+			"AGENTS.md has you run a review agent of the project's own",
+		),
+		"exhaling": {
+			"`/simplify the changes in <fork>..HEAD`",
+			"start each one with `model: \"sonnet\"`. This is for these agents only.",
+			"anything that changes behaviour, touches lines your branch didn't change, or crosses a bound",
+			"commit what's left on its own (`Simplify …`, in the project's commit style)",
+		},
+	} {
+		name := "prompts/" + step + ".md"
+		prompt, err := prompts.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, words := range shared {
+			words = strings.TrimSpace(words)
+			for file, text := range map[string]string{name: string(prompt), "agents/implementer.md": profile} {
+				if !strings.Contains(text, words) {
+					t.Errorf("%s lacks %q: change %s and agents/implementer.md together", file, words, name)
+				}
+			}
 		}
 	}
 }
