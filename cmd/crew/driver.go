@@ -24,6 +24,9 @@ type driver struct {
 	prompt func(worker.Caller) string // what a step's call is asked to do
 }
 
+// byCrewDrive is who a driver's records say wrote them.
+const byCrewDrive = "crew drive"
+
 // drive runs t's steps until t waits on someone or has ended, a step's work
 // waits on origin or GitHub, or t's project is paused, so no call may start. A
 // call that's refused, fails or dies runs again, up to maxTries. One that
@@ -209,7 +212,7 @@ func (d driver) record(msg string, change func(add func(Payload) Record) error) 
 	}
 	var added []Record
 	err = change(func(p Payload) Record {
-		r := newRecord("crew drive", append(records, added...))
+		r := newRecord(byCrewDrive, append(records, added...))
 		r.Payload = p
 		added = append(added, r)
 		return r
