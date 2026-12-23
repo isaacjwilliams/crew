@@ -125,7 +125,7 @@ func statedIntent(p *Project, t Task, r reviewRange) (string, error) {
 		body = "The PR's body isn't recorded."
 	}
 	parts = append(parts,
-		"### Pull request\n\nFrom crew's records: GitHub may still show an earlier text.\n\n"+title+"\n\n"+strings.TrimSpace(body),
+		"### Pull request\n\nFrom crew's records, which may differ from what GitHub shows.\n\n"+title+"\n\n"+strings.TrimSpace(body),
 		"### Commits\n\n"+messages)
 	return demoteHeadings(strings.Join(parts, "\n\n")), nil
 }

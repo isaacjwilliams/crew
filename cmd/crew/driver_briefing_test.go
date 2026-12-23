@@ -109,7 +109,7 @@ func TestReviewBriefing(t *testing.T) {
 			"### The user's request\n\n" +
 			"> \"Search takes four seconds.\n>\n> Make it <!-- much --> faster.\"\n\n> \"And keep the filters.\"\n\n" +
 			"### The user's decisions\n\n" + said + "\n\n" +
-			"### Pull request\n\nFrom crew's records: GitHub may still show an earlier text.\n\nTitle: Cache search results\n\n" + attribution + "\n\nSearch is slow.\n\n#### Risk\n\nMedium.\n\n" +
+			"### Pull request\n\nFrom crew's records, which may differ from what GitHub shows.\n\nTitle: Cache search results\n\n" + attribution + "\n\nSearch is slow.\n\n#### Risk\n\nMedium.\n\n" +
 			"### Commits\n\n" + commits + "\n"
 	}
 	check := func(want string) {
@@ -168,7 +168,7 @@ func TestReviewBriefingSaysWhatIsNotRecorded(t *testing.T) {
 	}
 	_, intent, _ := strings.Cut(got, "## Stated intent\n\n")
 	want := "### The user's request\n\nNot recorded: the task quotes no words of the user's.\n\n" +
-		"### Pull request\n\nFrom crew's records: GitHub may still show an earlier text.\n\nThe PR's title isn't recorded.\n\nThe PR's body isn't recorded.\n\n" +
+		"### Pull request\n\nFrom crew's records, which may differ from what GitHub shows.\n\nThe PR's title isn't recorded.\n\nThe PR's body isn't recorded.\n\n" +
 		"### Commits\n\n----- " + head + "\nAdd a cache\n"
 	if intent != want {
 		t.Errorf("stated intent:\n%s\nwant:\n%s", intent, want)
