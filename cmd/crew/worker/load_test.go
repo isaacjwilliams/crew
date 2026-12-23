@@ -26,7 +26,7 @@ var steps = []struct {
 	{AddressingSecurity{}, "addressing-security", ``},
 	{GatheringEvidence{ReviewOwed: true}, "gathering-evidence", `{"review_owed":true}`},
 	{FixingEvidence{ReviewOwed: true}, "fixing-evidence", `{"review_owed":true}`},
-	{OpeningPR{}, "opening-pr", ``},
+	{OpeningPR{TextOnly: true}, "opening-pr", `{"text_only":true}`},
 	{Reviewing{Review: 2}, "reviewing", `{"review":2}`},
 	{AddressingReview{Review: 2}, "addressing-review", `{"review":2}`},
 	{HandingOver{}, "handing-over", ``},

@@ -906,7 +906,11 @@ type (
 		once
 		ReviewOwed bool
 	}
-	OpeningPR          struct{ once }
+	// TextOnly: the PR is open, and the hand-over found no text recorded for it.
+	OpeningPR struct {
+		once
+		TextOnly bool
+	}
 )
 
 // From the PR on.
@@ -952,7 +956,8 @@ type (
 		Then BaseChecked
 	}
 	// Blocked waits on an answer to a question asked from a step, by its call or
-	// by crew at a retry limit, then resumes that step with the answer in its prompt.
+	// by crew (at a retry limit, or for a refused hand-over that needs the lead),
+	// then resumes that step with the answer in its prompt.
 	Blocked struct {
 		once
 		Question string // the question record's ID
@@ -1098,6 +1103,10 @@ func (f FixingEvidence) FixedOutsideCode(Fixed) GatheringEvidence {
 func (OpeningPR) Opened(PRText) Reviewing     { return Reviewing{Review: 1} } // AUTO_REVIEWS is above 0: a pass starts
 func (OpeningPR) NoReview(PRText) HandingOver { return HandingOver{} }        // AUTO_REVIEWS is 0
 
+// With TextOnly, the text was all the hand-over lacked. It starts no pass: only
+// the user can ask for a review past the budget.
+func (OpeningPR) TextRecorded(PRText) HandingOver { return HandingOver{} }
+
 // The pass's three endings are the moves into HandingOver that name them.
 func (s Reviewing) Found(Reviewed) AddressingReview { return AddressingReview{Review: s.Review} } // the review holds findings
 func (s Reviewing) Clean(Reviewed) HandingOver      { return HandingOver{} }                      // ending 1: no findings, and the Claude reviewer reported
@@ -1124,9 +1133,16 @@ func (s AddressingReview) Incomplete(ReviewAddressed) HandingOver { return Handi
 // up to date.
 func (s HandingOver) HandedOver() WithUser { return WithUser{} }
 
-// crew hand-over's refusals, by what settles them. The checks refuse the
-// evidence: a criterion has none, or it names an older head than the branch's
-// own work, as after any step that moved the head.
+// crew hand-over's refusals, by what settles them. The task has no PR, though
+// its pr_mode asks for one.
+func (s HandingOver) RefusedNoPR(why string) OpeningPR { return OpeningPR{} }
+
+// The PR has no text recorded, as when it was opened by hand.
+func (s HandingOver) RefusedNoText(why string) OpeningPR { return OpeningPR{TextOnly: true} }
+
+// The checks refuse the evidence: a criterion has none, it's recorded as not
+// run and isn't a user check, or it names an older head than the branch's own
+// work, as after any step that moved the head.
 func (s HandingOver) RefusedEvidence(why string) GatheringEvidence { return GatheringEvidence{} }
 
 // AUTO_REVIEWS is above 0 and no automated review is recorded at all (today's
@@ -1134,8 +1150,14 @@ func (s HandingOver) RefusedEvidence(why string) GatheringEvidence { return Gath
 // branch refuses nothing: JudgingResolution judges a resolution instead.
 func (s HandingOver) RefusedNoReview(why string) Reviewing { return Reviewing{Review: 1} }
 
-// The hand-over raised the risk to high.
+// The task is high risk, which the hand-over may have raised it to, and has no
+// security review.
 func (s HandingOver) RefusedSecurity(why string) SecurityReviewing { return SecurityReviewing{} }
+
+// The brief's Acceptance criteria hold no "- " item to check evidence against.
+// Only the lead changes the brief, so crew asks the lead before the step's call,
+// as it does at a third refusal.
+func (s HandingOver) RefusedCriteria(why string) GatheringEvidence { return GatheringEvidence{} }
 
 // WithUser's moves are all outside moves.
 func (WithUser) Conflict() MergingBase            { return MergingBase{} }         // GitHub says the PR conflicts (mergeable), and the task isn't stacked
@@ -1283,7 +1305,7 @@ exit 1
 
 - **Reading a step back from its record.** A `stepped` record stores the step's name and its fields; `load` turns the name into a type with a `switch` and unmarshals the fields into it. A name or a field it doesn't know (a newer crew wrote it, or the step has changed since, say) stops the driver when it's in the task's newest `stepped` record. The records still read, and an older one stops nothing. Writing a `stepped` record refuses a step `load` couldn't read back, and a move the machine doesn't have. Types don't survive a file.
 - **Which of a step's moves to make.** The choice rests on values, as each move's comment says ([Move methods](#move-methods)). The driver's `switch` on the result picks the method; the method fixes the target.
-- **Outside moves into steps that share both halves of the run.** `Resolving`, `Blocked`, `BaseQuestion`, `SplitChosen`, `Stopped` and `LostWork` come before and after the PR, and so do `SecurityReviewing`, `AddressingSecurity`, `GatheringEvidence` and `FixingEvidence`, which a task comes back to with its PR open after a refused hand-over or a conflict with its base; so they have no `Merged`. A PR merged while its task is in one of them (the user merges while a round's question waits) is seen by the driver at run time: it ends the call if one runs, and records `Delivered` with the merge as its reason. Giving them a `withPR` twin each would double them for a case that happens rarely.
+- **Outside moves into steps that share both halves of the run.** `Resolving`, `Blocked`, `BaseQuestion`, `SplitChosen`, `Stopped` and `LostWork` come before and after the PR, and so do `SecurityReviewing`, `AddressingSecurity`, `GatheringEvidence`, `FixingEvidence` and `OpeningPR`, which a task comes back to with its PR open after a refused hand-over or a conflict with its base; so they have no `Merged`. A PR merged while its task is in one of them (the user merges while a round's question waits) is seen by the driver at run time: it ends the call if one runs, and records `Delivered` with the merge as its reason. Giving them a `withPR` twin each would double them for a case that happens rarely.
 - **Where `LostWork` goes back to.** A task can lose work in any step, and the step a person sends it back to is read from a `stepped` record, so its type is known only at run time.
 - **Which call a stop holds.** A stop that comes while crew runs a step of its own holds the next call ([Watching and steering a call](#watching-and-steering-a-call)). Which step makes it depends on the move crew makes, so the driver keeps the stop until it reaches a `Caller` and passes that one to `Stop`.
 - **A call's return.** Its JSON is held to the schema by the agent (`--json-schema`, for Claude Code), then decoded into the result type by crew. A return that fails that check ([The steps](#the-steps)) is refused, and the step's call runs again (see [What crew checks](#what-crew-checks-of-a-result)).
