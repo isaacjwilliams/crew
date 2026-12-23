@@ -889,7 +889,7 @@ func TestAReadingSaysHowACallEnded(t *testing.T) {
 // with no systemd to ask.
 func nothingLeftRunning(t *testing.T) {
 	ends, running := endCallGroup, callGroupRunning
-	endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return nil, nil }
+	endCallGroup = func(proc.Group, time.Duration) ([]int, bool, error) { return nil, false, nil }
 	callGroupRunning = func(proc.Group) ([]int, error) { return nil, nil }
 	t.Cleanup(func() { endCallGroup, callGroupRunning = ends, running })
 }
@@ -915,19 +915,19 @@ func TestDriverEndsWhatACallLeftBeforeRecordingItsEnd(t *testing.T) {
 			a.during = func() { runInGroup(t, a.started[0].Group) }
 			ends := endCallGroup
 			ended := false
-			endCallGroup = func(g proc.Group, grace time.Duration) ([]int, error) {
+			endCallGroup = func(g proc.Group, grace time.Duration) ([]int, bool, error) {
 				if ended {
-					return nil, nil // for a call that couldn't start
+					return nil, false, nil // for a call that couldn't start
 				}
 				if records := recordsAfter(t, task, 2); len(records) > 0 {
 					t.Errorf("the call's end went on record before its group ended: %+v", records)
 				}
-				left, err := ends(g, grace)
+				left, found, err := ends(g, grace)
 				if pids, err := g.Running(); err != nil || len(pids) > 0 {
 					t.Errorf("processes %v still run once the call's group has ended (%v)", pids, err)
 				}
 				ended = true
-				return left, err
+				return left, found, err
 			}
 			t.Cleanup(func() { endCallGroup = ends })
 
@@ -968,7 +968,7 @@ func TestDriverRecordsNoEndForACallItCouldntEndAllOf(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			ends := endCallGroup
-			endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return c.left, c.err }
+			endCallGroup = func(proc.Group, time.Duration) ([]int, bool, error) { return c.left, true, c.err }
 			t.Cleanup(func() { endCallGroup = ends })
 			task := f.taskAt(t, worker.Observing{})
 			err := f.driveWith(task, watched(t, agenttest.Exits()))

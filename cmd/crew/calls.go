@@ -380,7 +380,7 @@ func (c *call) endEverything(grace time.Duration) {
 		endGroup(c.cmd.Process.Pid, grace)
 		close(processGroupEnded)
 	}()
-	left, err := c.group.End(grace)
+	left, _, err := c.group.End(grace)
 	<-processGroupEnded
 	if quietReports.Load() > 0 {
 		return

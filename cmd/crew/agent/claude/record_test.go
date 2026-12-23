@@ -295,7 +295,7 @@ func (p *realClaude) overdue(limit time.Duration) bool { return time.Since(p.sta
 
 // end ends the call's group, and every process in it.
 func (*realClaude) end(g proc.Group) error {
-	_, err := g.End(5 * time.Second)
+	_, _, err := g.End(5 * time.Second)
 	return err
 }
 

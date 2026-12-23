@@ -103,7 +103,7 @@ func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) 
 	case callRefused:
 		// It returned all the same, so what it left running is left alone.
 	default:
-		if err := endAll(d.spec(call).Group); err != nil {
+		if _, err := endAll(d.spec(call).Group); err != nil {
 			return d.noEnd(p.step, call, err)
 		}
 	}
@@ -116,16 +116,16 @@ func (d driver) noEnd(step worker.Step, call Record, why error) error {
 }
 
 // endAll ends everything a call started (endCallGroup), and fails when something
-// still runs or it can't tell.
-func endAll(g proc.Group) error {
-	left, err := endCallGroup(g, stopGrace)
+// still runs or it can't tell. found is whether there was anything to end.
+func endAll(g proc.Group) (found bool, err error) {
+	left, found, err := endCallGroup(g, stopGrace)
 	if err == nil && len(left) > 0 {
 		err = fmt.Errorf("processes %v still run", left)
 	}
 	if err != nil {
-		return cantEndAll(err)
+		return found, cantEndAll(err)
 	}
-	return nil
+	return found, nil
 }
 
 // cantEndAll says that crew couldn't end everything a call started, since err.

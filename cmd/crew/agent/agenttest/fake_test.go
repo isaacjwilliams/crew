@@ -278,7 +278,7 @@ func TestHoldsUntilItsGroupEnds(t *testing.T) {
 		t.Fatalf("the call exited before its group ended: %v", err)
 	case <-time.After(time.Second):
 	}
-	if _, err := spec.Group.End(5 * time.Second); err != nil {
+	if _, _, err := spec.Group.End(5 * time.Second); err != nil {
 		t.Fatal(err)
 	}
 	if err := <-exited; err == nil {

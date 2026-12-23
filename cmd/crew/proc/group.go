@@ -47,28 +47,31 @@ func (g Group) Running() ([]int, error) {
 }
 
 // End sends TERM to the group's processes, then KILL to those still running
-// after grace, and returns those still running after that: almost always none.
-func (g Group) End(grace time.Duration) ([]int, error) {
+// after grace. It returns those still running after that, almost always none, and
+// whether it found any to end.
+func (g Group) End(grace time.Duration) (left []int, found bool, err error) {
 	return thisMachine.end(g.members(), grace)
 }
 
 // end sends TERM to the processes running lists, then KILL to those still
 // running after grace, and returns those still running a second after that.
 // running is asked afresh each time, so a process started after the TERM gets
-// the KILL. When running fails, end returns its error.
-func (m machine) end(running func() ([]int, error), grace time.Duration) ([]int, error) {
-	left, err := running()
+// the KILL. When running fails, end returns its error. found is whether running
+// listed any at first.
+func (m machine) end(running func() ([]int, error), grace time.Duration) (left []int, found bool, err error) {
+	left, err = running()
 	if err != nil || len(left) == 0 {
-		return left, err
+		return left, false, err
 	}
 	// The group is listed afresh, not narrowed to what the last look found.
 	relist := func([]int) ([]int, error) { return running() }
 	m.signal(left, syscall.SIGTERM)
 	if left, err = waitFor(relist, left, grace); err != nil || len(left) == 0 {
-		return left, err
+		return left, true, err
 	}
 	m.signal(left, syscall.SIGKILL)
-	return waitFor(relist, left, time.Second)
+	left, err = waitFor(relist, left, time.Second)
+	return left, true, err
 }
 
 // Unwrap is the command line Command was given, name and args, from the

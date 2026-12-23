@@ -449,7 +449,7 @@ func EndsWithGroup(ctx context.Context, a Agent, dir string, pidFiles []string, 
 		}
 		pids = append(pids, pid)
 	}
-	left, err := r.spec.Group.End(10 * time.Second)
+	left, _, err := r.spec.Group.End(10 * time.Second)
 	if err != nil {
 		return err
 	}
