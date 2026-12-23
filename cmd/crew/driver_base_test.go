@@ -605,6 +605,23 @@ func TestBaseCheckRebasesAgainWhenTheCutChangesMeanwhile(t *testing.T) {
 	})
 }
 
+// A rebase of the branch the task had doesn't count for the one it's given
+// meanwhile: the first goes back to where it was, and the move of the other goes
+// to be settled.
+func TestBaseCheckKeepsNoRebaseOfABranchTheTaskHasLeft(t *testing.T) {
+	f, task := baseCheckedTask(t, true)
+	gitRepo{t, f.repo}.git("branch", "other", testBranch)
+	before := f.branchState(t)
+	parentGetsCommits(t, f)
+	done := f.changeWhile(t, holdBranchRebase, func() { f.set(t, task, "branch", "other") })
+	to := f.driveOn(t, f.enter(t, task, worker.Observing{}))
+	done()
+	if to != "resolving" {
+		t.Errorf("the driver came to the work of %q, want resolving", to)
+	}
+	f.wantUntouched(t, task, before)
+}
+
 // A rebase moves the branch in the worktree it was made in, even when the task
 // file names another by the time it's done.
 func TestBaseCheckMovesTheBranchInTheWorktreeItRebasedIn(t *testing.T) {
