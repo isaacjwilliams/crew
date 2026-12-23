@@ -54,7 +54,7 @@ func returnedCall(t *testing.T, task Task, step worker.Step, result any) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stepped := add(t, task, Record{Payload: &Stepped{Step: step.Name(), Move: "test"}})
+	stepped := add(t, task, Record{Payload: &Stepped{Step: step.Name(), Move: "dispatch"}})
 	called := add(t, task, Record{Payload: &Called{Step: stepped.ID, Session: "s", Host: "here"}})
 	add(t, task, Record{Payload: &CallEnded{Call: called.ID, Outcome: callReturned, Result: b}})
 }
