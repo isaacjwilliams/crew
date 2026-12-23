@@ -273,6 +273,21 @@ func endedCall(records []Record, r Record) bool {
 	return ended || r.CallEnded() != nil
 }
 
+// driveInTime runs the driver on the task, and fails the test when it hasn't
+// stopped after 30 seconds, as when it makes the same move over and over.
+func driveInTime(t *testing.T, f testCrew, task Task, a agent.Agent) error {
+	t.Helper()
+	stopped := make(chan error, 1)
+	go func() { stopped <- f.driveWith(task, a) }()
+	select {
+	case err := <-stopped:
+		return err
+	case <-time.After(30 * time.Second):
+		t.Fatal("the driver hadn't stopped after 30 seconds")
+		return nil
+	}
+}
+
 // madeUp is an ID, a session or a commit, which no two runs share.
 var madeUp = regexp.MustCompile(`\b([0-9a-f]{40}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{8})\b`)
 
@@ -297,7 +312,7 @@ func (c clockCase) run(t *testing.T, ahead time.Duration, callsToo bool) string 
 	began := time.Now().Truncate(time.Second)
 
 	var did []string
-	start := func() { did = append(did, fmt.Sprintf("the driver says %v", f.driveWith(task, a))) }
+	start := func() { did = append(did, fmt.Sprintf("the driver says %v", driveInTime(t, f, task, a))) }
 	start()
 	start() // the next driver, before the clock has caught up
 	if c.answer != nil {
