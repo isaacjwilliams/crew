@@ -43,7 +43,7 @@ func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (leftStep bo
 		return false, err
 	}
 	defer held.Close()
-	if err := d.settleRestack(); err != nil {
+	if err := d.settleRestack(p); err != nil {
 		return false, err
 	}
 	if calling {
@@ -67,7 +67,7 @@ func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (leftStep bo
 // was, and putOnBase makes the rebase if it's still due. The worktree is on a
 // branch again, or settleRestack fails. Call it with the task's worktree lock
 // held, and without the ledger lock.
-func (d driver) settleRestack() error {
+func (d driver) settleRestack(p *Project) error {
 	records, err := d.task.Records()
 	if err != nil {
 		return fail("%v", err)
@@ -81,9 +81,11 @@ func (d driver) settleRestack() error {
 	if err := d.requireHost(); err != nil {
 		return err
 	}
-	id, wt, rs := d.task.ID(), d.task.Worktree(), stopped.Restack()
+	// The worktree is named by the task's ID, as in rebaseHere: the task file
+	// may name another by now, where a rebase isn't crew's to abort.
+	id, wt, rs := d.task.ID(), p.taskWorktree(d.task), stopped.Restack()
 	gitOK(wt, "rebase", "--abort") // what git was still making was never pushed
-	rebased, err := d.takeRebase(stopped.Record)
+	rebased, err := d.takeRebase(wt, stopped.Record)
 	if err != nil {
 		return err
 	}
@@ -113,13 +115,13 @@ func (d driver) settleRestack() error {
 	return nil
 }
 
-// takeRebase says whether the rebase that crew was stopped in was made, and
-// moves the branch here to it if it's only on origin. A driver pushes a rebase
-// once the branch here is on it, but crew restack pushes first. So when crew
-// restack's isn't here, only origin can say, and takeRebase waits for it: a
-// second rebase could never be pushed over the first.
-func (d driver) takeRebase(stopped Record) (made bool, err error) {
-	id, wt, rs := d.task.ID(), d.task.Worktree(), stopped.Restack()
+// takeRebase says whether the rebase that crew was stopped in was made. When
+// it's only on origin, it moves the branch here, checked out in the worktree wt,
+// to it. A driver pushes a rebase once the branch here is on it, but crew restack
+// pushes first. So when crew restack's isn't here, only origin can say, and
+// takeRebase waits for it: a second rebase could never be pushed over the first.
+func (d driver) takeRebase(wt string, stopped Record) (made bool, err error) {
+	id, rs := d.task.ID(), stopped.Restack()
 	branch := "refs/heads/" + rs.Branch
 	if gitOK(wt, "merge-base", "--is-ancestor", rs.Onto, branch) {
 		return true, nil
@@ -324,7 +326,7 @@ func (d driver) noteRestacked(p *Project) error {
 // the task isn't placed as it was once git is done, it leaves the branch as it
 // was, and fails with errPlacementChanged. Call it without the ledger lock.
 func (d driver) rebaseHere(p *Project, off offBase, placement branchPlacement) (stop rebaseStop, err error) {
-	t, r, wt := d.task, off.rebase, d.task.Worktree()
+	t, r, wt := d.task, off.rebase, p.taskWorktree(d.task)
 	if stop, err := r.inTheWay(t, wt); stop.why != "" || err != nil {
 		return stop, err
 	}

@@ -385,6 +385,31 @@ func TestDriverSettlesNoRestackOnAMachineThatOnlyReads(t *testing.T) {
 	}
 }
 
+// A rebase crew was stopped in is settled in the worktree it was made in, even
+// when the task file names another since: a rebase there isn't crew's.
+func TestBaseCheckSettlesARestackInTheTasksWorktree(t *testing.T) {
+	f, task := baseCheckedTask(t, true)
+	onto, base := parentMoves[0].move(t, f)
+	f.enter(t, task, worker.Observing{})
+	f.stoppedRestackBy(t, task, byCrewDrive, onto, base, restackStops[0].stop)
+	elsewhere := gitRepo{t, filepath.Join(t.TempDir(), "elsewhere")}
+	gitRepo{t, f.repo}.git("worktree", "add", "-q", "-b", "elsewhere", elsewhere.repo, testBranch)
+	restackStops[0].stop(t, elsewhere, "origin/main", "HEAD~1")
+	f.set(t, task, "worktree", elsewhere.repo)
+	f.driveOn(t, task)
+
+	rebasing := func(wt gitRepo) bool {
+		return isDir(wt.git("rev-parse", "--path-format=absolute", "--git-path", "rebase-merge"))
+	}
+	wt := gitRepo{t, f.worktree()}
+	if on, _ := git(wt.repo, "symbolic-ref", "--short", "HEAD"); on != testBranch || rebasing(wt) {
+		t.Errorf("the task's worktree is on %q, rebasing: %v; want it on %s, with the rebase aborted", on, rebasing(wt), testBranch)
+	}
+	if !rebasing(elsewhere) {
+		t.Error("crew aborted the rebase in the other worktree")
+	}
+}
+
 // A task given another base once crew was stopped keeps it, and its branch goes
 // to be moved there from where the stopped rebase left the task's own commits.
 func TestBaseCheckKeepsABaseSetAfterItWasKilled(t *testing.T) {
