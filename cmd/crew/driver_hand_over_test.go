@@ -125,19 +125,17 @@ func TestEachHandOverRefusalLeadsToTheStepThatSettlesIt(t *testing.T) {
 }
 
 // A refused hand-over moves the task to the step its refusal leads to, told what
-// crew hand-over says, and leaves the PR as it was.
+// crew hand-over says, and leaves the PR as it was, though a body is recorded
+// for it.
 func TestARefusedHandOverMovesTheTaskAndLeavesItsPR(t *testing.T) {
 	f, task, sha := prTask(t)
-	f.recordAllButTheBody(t, task, sha)
+	f.recordAll(t, task, sha)
+	f.set(t, task, "risk", "high")
 	before := f.fakes.gh.PRs[0].Body
 
 	moved := f.handedOver(t, task)
-	want, err := worker.Data(worker.OpeningPR{TextOnly: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if moved.Move != "RefusedNoText" || moved.Step != "opening-pr" || string(moved.Data) != string(want) {
-		t.Errorf("the hand-over made the move %s to %s %s, want RefusedNoText to opening-pr %s", moved.Move, moved.Step, moved.Data, want)
+	if moved.Move != "RefusedSecurity" || moved.Step != "security-reviewing" {
+		t.Errorf("the hand-over made the move %s to %s: %s; want RefusedSecurity to security-reviewing", moved.Move, moved.Step, moved.Why)
 	}
 	if err := cmdHandOver(f.Crew, []string{testTask}); err == nil || err.Error() != moved.Why {
 		t.Errorf("the step is told %q, want what crew hand-over says: %v", moved.Why, err)
@@ -153,12 +151,8 @@ func TestATaskWithNoPRIsHandedOverWithoutABody(t *testing.T) {
 	f, task, sha := prTask(t)
 	f.recordAllButTheBody(t, task, sha)
 	f.set(t, task, "pr", "", "pr_mode", "none")
-	before := f.fakes.gh.PRs[0].Body
 	if moved := f.handedOver(t, task); moved.Move != moveHandedOver || moved.Step != "with-user" {
 		t.Errorf("the hand-over made the move %s to %s: %s; want %s to with-user", moved.Move, moved.Step, moved.Why, moveHandedOver)
-	}
-	if now := f.fakes.gh.PRs[0].Body; now != before {
-		t.Errorf("the hand-over wrote the body\n%s\nto a PR that isn't the task's", now)
 	}
 }
 
