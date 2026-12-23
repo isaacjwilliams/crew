@@ -47,17 +47,19 @@ func (p *Progress) Add(e Event) {
 	}
 }
 
-// InputCanClose is whether a turn has ended, and no background work runs that
-// may start another. A later turn may be under way: the call finishes it before
-// it exits.
-func (p Progress) InputCanClose() bool { return p.returned && !p.running }
+// InputCanClose is whether a turn has ended, no background work runs that may
+// start another, and no message waits to be taken in. A later turn may be under
+// way: the call finishes it before it exits.
+func (p Progress) InputCanClose() bool {
+	return p.returned && !p.running && len(p.queued) == 0
+}
 
 // Done is whether the last turn to end is the call's last: no turn is under
 // way, and none is due. One is due for each message until it's taken in, and for
 // each piece of background work until the agent knows that it has ended. So a
 // call that died before such a turn never reads as done.
 func (p Progress) Done() bool {
-	return p.InputCanClose() && !p.inTurn && len(p.queued) == 0 && len(p.untold()) == 0
+	return p.InputCanClose() && !p.inTurn && len(p.untold()) == 0
 }
 
 // untold are the IDs of the background work so far that, as far as the agent
