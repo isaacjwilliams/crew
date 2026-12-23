@@ -47,6 +47,7 @@ func TestCommitsAreEveryCommitAResultNames(t *testing.T) {
 	pieces := &SplitPlan{Pieces: []Piece{{Title: "Types", Commits: []Commit{"a", "b"}, BuildsOn: ""}, {Title: "Docs", Commits: []Commit{"c"}, BuildsOn: "Types"}}}
 	for name, c := range map[string]struct{ got, want []Commit }{
 		"Implemented's head":             {Return[Implemented]{Result: &Implemented{Head: "a", Summary: "b"}}.Commits(), []Commit{"a"}},
+		"Implemented's pin and proof":    {Return[Implemented]{Result: &Implemented{Head: "a", Pinned: &Pinned{Commit: "b"}, Proven: &Proven{Test: "c", Fix: "d"}}}.Commits(), []Commit{"a", "b", "c", "d"}},
 		"Fixed's head":                   {Return[Fixed]{Result: &Fixed{Head: "a", Summary: "b"}}.Commits(), []Commit{"a"}},
 		"Resolved's head":                {Return[Resolved]{Result: &Resolved{Head: "a"}}.Commits(), []Commit{"a"}},
 		"each evidence's commit":         {Return[Gathered]{Result: &Gathered{Evidence: []Evidence{{Commit: "a", Shows: "b"}, {Commit: "c"}}}}.Commits(), []Commit{"a", "c"}},

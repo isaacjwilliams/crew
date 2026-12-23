@@ -255,6 +255,7 @@ func TestDriverAsksACallsQuestion(t *testing.T) {
 func TestDriverRecordsACallBeforeItStarts(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{}, "model: opus", "effort: high")
+	head := gitRepo{t, task.Worktree()}.git("rev-parse", "HEAD")
 	a := watched(t, agenttest.Returns(foundOne), agenttest.Returns(asks))
 	var calls []Called
 	a.starting = func(spec agent.Spec) error {
@@ -279,8 +280,11 @@ func TestDriverRecordsACallBeforeItStarts(t *testing.T) {
 		if !reflect.DeepEqual(spec, want) {
 			t.Errorf("the call started from %+v, want %+v", spec, want)
 		}
+		if called.Head != head {
+			t.Errorf("the call is on record from %s, want the branch's head, %s", called.Head, head)
+		}
 		c := *called
-		c.Step, c.Session = "", ""
+		c.Step, c.Session, c.Head = "", "", ""
 		calls = append(calls, c)
 		return nil
 	}
@@ -610,7 +614,7 @@ func (f testCrew) wantRefused(t *testing.T, task Task, step worker.Step, outcome
 	}
 	records := recordsAfter(t, task, before)
 	called, ended := records[0], *records[1].CallEnded()
-	ended.Turns, ended.Usage = 0, agent.Usage{}
+	ended.Turns, ended.Usage, ended.Head = 0, agent.Usage{}, ""
 	if want := (CallEnded{Call: called.ID, Outcome: callRefused, Why: why, Exited: true}); !reflect.DeepEqual(ended, want) {
 		t.Errorf("the call ended %+v, want %+v", ended, want)
 	}
@@ -1333,10 +1337,10 @@ func TestReadingOfASecurityReview(t *testing.T) {
 
 func TestDriverRefusesAStepItCantRun(t *testing.T) {
 	f := newTestCrew(t, "git")
-	task := f.taskAt(t, worker.Implementing{})
+	task := f.taskAt(t, worker.OpeningPR{})
 	a := watched(t)
 	err := f.driveWith(task, a)
-	if want := "crew can't run " + testTask + "'s step implementing yet"; err == nil || err.Error() != want || len(a.started) != 0 {
+	if want := "crew can't run " + testTask + "'s step opening-pr yet"; err == nil || err.Error() != want || len(a.started) != 0 {
 		t.Errorf("the driver says %v after %d calls, want %s and no call", err, len(a.started), want)
 	}
 }

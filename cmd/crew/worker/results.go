@@ -96,8 +96,24 @@ func Schema[R any]() []byte {
 // package main, whose TestWorkerSchemasTakeCrewsWords fails when the two differ).
 type (
 	Implemented struct {
-		Head    Commit `json:"head"`    // the branch's head when the worker returned
-		Summary string `json:"summary"` // for the Log
+		Head Commit `json:"head"` // the branch's head when the worker returned
+		// Exactly one of Pinned and NoPin is given.
+		Pinned  *Pinned `json:"pinned,omitempty"`
+		NoPin   string  `json:"no_pin,omitempty"` // why no commit pins the change's behaviour
+		Proven  *Proven `json:"proven,omitempty"` // a fix task's always
+		Summary string  `json:"summary"`          // what changed, for whoever reads the branch next
+	}
+	// Pinned is the commit whose tests pin the behaviour a change touches,
+	// before the change.
+	Pinned struct {
+		Commit Commit `json:"commit"`
+		What   string `json:"what"`
+	}
+	// Proven is a defect's proof: the commit whose test fails on it, then the
+	// one that fixes it.
+	Proven struct {
+		Test Commit `json:"test"`
+		Fix  Commit `json:"fix"`
 	}
 	Exhaled struct {
 		Raised int    `json:"raised"`

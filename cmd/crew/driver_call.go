@@ -23,6 +23,10 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 	if tried.count >= maxTries {
 		return d.askAtLimit(step, tried)
 	}
+	head, err := branchHead(d.task)
+	if err != nil {
+		return fail("no call started for %s's step %s, since crew couldn't read its branch's head: %v", d.task.ID(), step.Name(), err)
+	}
 	called := &Called{
 		Step:        p.at.ID,
 		Role:        asks.Role,
@@ -31,6 +35,7 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 		Effort:      d.task.Effort(),
 		Fingerprint: d.agent.Fingerprint(asks.Role),
 		Host:        d.Host,
+		Head:        head,
 	}
 	// The session is chosen by the call's other fields, set above.
 	called.Session, called.Fresh = d.sessionFor(p.records, *called)
@@ -39,7 +44,7 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 		return err
 	}
 	var call Record
-	err := d.write("call for "+step.Name(), func(add func(Payload) Record) error {
+	err = d.write("call for "+step.Name(), func(add func(Payload) Record) error {
 		call = add(called)
 		return nil
 	})
@@ -86,7 +91,8 @@ func (d driver) spec(call Record) agent.Spec {
 // refused the return.
 func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) error {
 	ended.Call, ended.Usage = call.ID, spentAlone(p.records, call.Called().Session, ended.Usage)
-	ended = d.check(ended, got)
+	ended.Head, _ = branchHead(d.task) // when git can't read it, check says so of a return
+	ended = d.check(p.records, call, ended, got)
 	switch ended.Outcome {
 	case callReturned:
 		return d.take(p.step.(worker.Caller), ended, got) // only a step with a call has a return
