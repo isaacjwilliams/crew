@@ -56,9 +56,9 @@ func Fingerprint(args []string, files ...string) string {
 // crew starts sessions through the interface, it calls the function Cold.
 func (a *Agent) Cold(idle time.Duration, contextTokens int) bool { return Cold(idle, contextTokens) }
 
-// Fingerprint changes when what crew has a call of role load changes: its
-// options, which carry its settings (CountedSettings, when it has them), the
-// profile they name and each subagent's.
+// Fingerprint changes when crew's part of what a call of role loads changes:
+// its options, with CountedSettings in place of its settings when it has them,
+// the profile they name and each subagent's.
 // The model and effort stay out, the role's model included: each call names
 // its own, a resumed one too, and crew compares a task's on its own. Until
 // crew starts sessions through the interface, it hashes what they load with

@@ -747,15 +747,16 @@ type launcher struct {
 	// own setting. Like model, it stays out of the fingerprint, so changedSince
 	// can say which of them changed.
 	effort string
-	// fingerprint is what crew and the project have a fresh session load now: its
-	// flags, with its settings as countedSettings has them, and its agent files.
+	// fingerprint is a hash of crew's and the project's part of what a fresh
+	// session loads now: its flags, with its settings as countedSettings has
+	// them, and its agent files.
 	fingerprint string
 }
 
 // newLauncher is the launcher of agent's sessions for project p, whose keys
 // start with prefix, with these settings and these launch flags besides the agent.
 func (c *Crew) newLauncher(p *Project, prefix, agent string, settings launchSettings, flags ...string) launcher {
-	flags, fingerprint := settings.launch(append([]string{"--agent", agent}, flags...), c.agentFiles(agent))
+	flags, fingerprint := settings.flagsAndFingerprint(append([]string{"--agent", agent}, flags...), c.agentFiles(agent))
 	return launcher{p: p, prefix: prefix, flags: flags, fingerprint: fingerprint}
 }
 

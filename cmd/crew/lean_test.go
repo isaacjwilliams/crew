@@ -260,6 +260,7 @@ func TestAChangeToYourSetupMovesNoFingerprint(t *testing.T) {
 
 // What crew and the project have a session load or leave off counts in its
 // fingerprint, though it's set under the same keys as what's turned off of yours.
+// Each change builds on the one before.
 func TestAChangeToWhatCrewOrTheProjectTurnsOffMovesTheFingerprints(t *testing.T) {
 	c, _ := fingerprintedCrew(t, "")
 	keeps := func(names string) func() {

@@ -67,14 +67,15 @@ type launchSettings struct {
 }
 
 // newLaunchSettings are settings for a session of role that keeps what keep
-// names of yours, turned into JSON by encode.
+// names of yours. encode turns each of the two into JSON, once it has added
+// what the session's settings end with (its environment, say).
 func newLaunchSettings(settings *object, role string, keep keepList, encode func(*object) string) launchSettings {
 	return launchSettings{loaded: encode(leanSettings(settings, role, keep)), counted: encode(countedSettings(settings, role, keep))}
 }
 
-// launch is the flags of a session started with flags and these settings, and
+// flagsAndFingerprint is the flags of a session started with flags and these settings, and
 // the session's fingerprint, which counts files too.
-func (s launchSettings) launch(flags, files []string) (all []string, fingerprint string) {
+func (s launchSettings) flagsAndFingerprint(flags, files []string) (all []string, fingerprint string) {
 	with := func(settings string) []string { return slices.Concat(flags, []string{"--settings", settings}) }
 	return with(s.loaded), claudecode.Fingerprint(with(s.counted), files...)
 }
@@ -102,6 +103,7 @@ func leanSettings(settings *object, role string, keep keepList) *object {
 func countedSettings(settings *object, role string, keep keepList) *object {
 	counted := turnOffUnused(settings, role, keep, yourSetup{})
 	named := slices.Compact(slices.Sorted(slices.Values(keep.named)))
+	// No setting of Claude Code's: these settings are only hashed.
 	counted.set("KEEP_LOADED", strings.Join(named, " "))
 	return counted
 }

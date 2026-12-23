@@ -66,7 +66,8 @@ type Options struct {
 
 	// CountedSettings is no flag: Fingerprint counts it in place of Settings,
 	// for Settings that hold something of the user's own setup. "" counts
-	// Settings themselves.
+	// Settings themselves. Only tests set it until crew starts workers through
+	// the interface.
 	CountedSettings string
 }
 
