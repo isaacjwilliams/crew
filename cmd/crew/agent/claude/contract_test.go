@@ -689,7 +689,7 @@ type pick func([]claude.Line) []int
 // lastTurnEnd picks the line that ends the last turn.
 func lastTurnEnd(lines []claude.Line) []int {
 	for k := len(lines) - 1; k >= 0; k-- {
-		if lines[k].EndsTurn() {
+		if lines[k].Returns() {
 			return []int{k}
 		}
 	}

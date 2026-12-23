@@ -529,9 +529,9 @@ func TestClaudeCodeAnswersInTextWithTheSummarysOptions(t *testing.T) {
 // A call cut while a background command runs leaves the command in its
 // session. The resume reports it stopped, then writes an empty result: 0
 // turns, no terminal_reason, a null structured_output and no result text.
-// Only the resume's own turn ends after that. Both open with an init line, so
+// Only the resume's own turn returns after that. Both open with an init line, so
 // the empty result says that no turn is under way after all.
-func TestAnEmptyResultEndsNoTurn(t *testing.T) {
+func TestAnEmptyResultIsNoReturn(t *testing.T) {
 	rs := recorded(t, recordedCase{dir: "testdata/empty-result", role: agent.Implementer, model: "haiku", calls: []callCase{{
 		prompt: task + "Start this command with Bash, with run_in_background set to true: timeout 120 tail -f wait.log\n" +
 			`Don't wait for it: return the reply "started".`,
@@ -653,8 +653,8 @@ func TestARecordedCallIsntDoneWhileATurnIsUnderWayOrDue(t *testing.T) {
 		nth       int // which of the lines pick picks is the last before the cut, from 1
 	}{
 		{"its background command ended untold in the turn", "contract-a4", returns, 1},
-		{"its background command ended untold in the turn", "contract-a10", returns, 1},
-		{"its background command ended untold in the turn", "contract-a12", returns, 1},
+		{"its background subagent ended untold in the turn", "contract-a10", returns, 1},
+		{"its background subagent ended untold in the turn", "contract-a12", returns, 1},
 		{"its background command runs", "background-ends", returns, 1},
 		{"its background command has just ended", "background-ends", background, 2},
 		{"a later turn has said nothing yet", "background-ends", starts, 2},
