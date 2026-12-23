@@ -677,10 +677,10 @@ check "the briefing keeps exactly its four headings: the earlier reviews are a f
   "[[ \$(grep -o '^### .## [^\`]*.\$' $SK/SKILL.md | tr '\n' '|') == '### \`## Scope\`|### \`## How to verify\`|### \`## Hard constraints\`|### \`## Stated intent\`|' ]] && grep -q 'write .earlier-reviews.md. beside the briefing' $SK/SKILL.md && grep -q 'They go in a file of their own, not in the' $SK/SKILL.md"
 # crew's Go code follows two of the skill's rules too. Each sum changes with any edit to its rule: when one fails,
 # see whether the function it names needs the change, then put the new sum here. statedIntent differs on purpose in
-# taking the PR's text from crew's records, not from GitHub.
-check "a later review reads from the last reviewed head, by the rule nextReviewRange (cmd/crew/driver_review_range.go) has too" \
+# two ways: it takes the PR's text from crew's records, not from GitHub, and it demotes headings in every part.
+check "the skill's range rule is unchanged since nextReviewRange (cmd/crew/driver_review_range.go) was last checked against it" \
   "[[ \$(sed -n '/^- ..Find the last reviewed head/,/nothing new to read/p' $SK/SKILL.md | cksum) == '612844460 1145' ]]"
-check "the briefing's stated intent holds the parts statedIntent (cmd/crew/driver_briefing.go) writes too" \
+check "the skill's stated-intent rule is unchanged since statedIntent (cmd/crew/driver_briefing.go) was last checked against it" \
   "[[ \$(sed -n '/^### .## Stated intent/,/delete the sentence/p' $SK/SKILL.md | cksum) == '948590375 1559' ]]"
 # cmd/crew/driver_briefing.go writes the briefing in a raw string, each heading on a line of its own.
 BRIEFING=$REPO_DIR/cmd/crew/driver_briefing.go
