@@ -147,7 +147,7 @@ func (d driver) callPrompt(records []Record, step worker.Caller, session string,
 // not have taken its prompt in. Its last call was another step's when it settled
 // a conflict of this one, or when a repair (stepIn) put the task at a new one.
 func lastReturned(records []Record, session, step string) bool {
-	last, ok := lastMade(records, func(r Record) bool { c := r.Called(); return c != nil && c.Session == session })
+	last, ok := lastDriverRecord(records, func(r Record) bool { c := r.Called(); return c != nil && c.Session == session })
 	if !ok {
 		return false
 	}

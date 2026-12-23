@@ -56,7 +56,7 @@ func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (leftStep bo
 // baseJustSet says whether at, the task's last step, was entered by the
 // lead's answer to a question about the task's base.
 func baseJustSet(records []Record, at Record) bool {
-	before, _ := lastMade(records, func(r Record) bool { return r.Stepped() != nil && r.ID != at.ID })
+	before, _ := lastDriverRecord(records, func(r Record) bool { return r.Stepped() != nil && r.ID != at.ID })
 	return before.Stepped() != nil && before.Stepped().Step == worker.BaseQuestion{}.Name()
 }
 

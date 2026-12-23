@@ -83,7 +83,7 @@ func TestRecordsReadAndWriteAsTheyAlwaysHave(t *testing.T) {
 }
 
 // dumpRecord is everything a record holds, in one line: its id, at and by, the
-// ones it follows if it says so, and its payload with the value of each of its fields.
+// ones it comes after if it says so, and its payload with the value of each of its fields.
 func dumpRecord(r Record) string {
 	head := r.ID + " " + r.At.Format(time.RFC3339Nano) + " " + r.By
 	if r.After != nil {

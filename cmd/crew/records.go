@@ -46,7 +46,7 @@ type Record struct {
 	ID      string
 	At      time.Time
 	By      string   // the crew command that wrote it
-	After   []string // for the driver's own records, the IDs of the ones it follows: AddRecords sets it
+	After   []string // for the driver's own records, the IDs of the ones it comes after: AddRecords sets it
 	Payload Payload
 }
 
@@ -214,7 +214,7 @@ func (d Doc) readRecords() ([]Record, error) {
 		}
 		for _, id := range r.After {
 			if _, ok := adds[id]; !ok {
-				return nil, fmt.Errorf("%s:%d: it follows %s, which no line holds", name, i+1, id)
+				return nil, fmt.Errorf("%s:%d: it comes after %s, which no line holds", name, i+1, id)
 			}
 		}
 	}
@@ -422,14 +422,14 @@ func payloadCount(n int) error { return fmt.Errorf("a record holds exactly one p
 
 // AddRecords adds records after the file's records, in one write, so a reader
 // never sees some of them without the rest. It has each of the driver's say which
-// ones it follows. The caller holds the ledger lock and commits.
+// ones it comes after. The caller holds the ledger lock and commits.
 func (d Doc) AddRecords(rs ...Record) error {
-	if slices.ContainsFunc(rs, Record.byDriver) {
+	if slices.ContainsFunc(rs, Record.isDriverKind) {
 		records, err := d.readRecords()
 		if err != nil {
 			return err
 		}
-		rs = afterThoseBefore(records, rs)
+		rs = setAfter(records, rs)
 	}
 	lines, err := os.ReadFile(d.RecordsPath())
 	if err != nil && !errors.Is(err, os.ErrNotExist) {

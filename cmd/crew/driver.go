@@ -136,7 +136,7 @@ func (d driver) current() (taskPlace, error) {
 		return taskPlace{}, fail("%s is in no step", d.task.ID())
 	}
 	p := taskPlace{records: records, at: at, step: step}
-	last, called := lastMade(records, func(r Record) bool { return r.Called() != nil })
+	last, called := lastDriverRecord(records, func(r Record) bool { return r.Called() != nil })
 	end, ended := endOf(records, last.ID)
 	if called && !ended {
 		return taskPlace{}, fail("%s's call %s has no end on record, and crew can't pick one up yet", d.task.ID(), last.ID)
