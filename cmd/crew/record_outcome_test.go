@@ -222,8 +222,8 @@ func TestOutcomeKeepsOnlyItsFindingsLabels(t *testing.T) {
 	}
 }
 
-// An outcome can only be still open from a review before its finding's own,
-// whether it's told in fields or in words.
+// An outcome told in fields can only be still open from a review before its
+// finding's own. One in words reads whichever review it names.
 func TestStillOpenOutcomeNamesAnEarlierReview(t *testing.T) {
 	byID := map[string]Record{
 		"r2": {ID: "r2", Payload: &AutomatedReview{Number: 2}},
@@ -242,6 +242,10 @@ func TestStillOpenOutcomeNamesAnEarlierReview(t *testing.T) {
 		if got != want {
 			t.Errorf("still open from review %d: %q, want %q", from, got, want)
 		}
+	}
+	inWords := FindingOutcome{Finding: "f1", Kind: OutcomeLeftForUser, Handling: worker.Handling{StillOpenFrom: 2}, Text: "left for the user: still open from review 2"}
+	if err := inWords.checkAmong(byID); err != nil {
+		t.Errorf("in words, still open from its own review: %v", err)
 	}
 }
 
