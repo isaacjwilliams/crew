@@ -100,21 +100,16 @@ func (f testCrew) leaveAReturnedCall(t *testing.T, task Task, a *watchedAgent, s
 	})
 }
 
-// moves are the moves on the task's records since it entered its step.
-func moves(t *testing.T, task Task) []string {
-	t.Helper()
-	var names []string
-	for _, r := range recordsAfter(t, task, 1) {
-		if s := r.Stepped(); s != nil {
-			names = append(names, s.Move)
-		}
-	}
-	return names
-}
-
+// wantMoves checks the moves on the task's records since it entered its step.
 func wantMoves(t *testing.T, task Task, want ...string) {
 	t.Helper()
-	if got := moves(t, task); !slices.Equal(got, want) {
+	var got []string
+	for _, r := range recordsAfter(t, task, 1) {
+		if s := r.Stepped(); s != nil {
+			got = append(got, s.Move)
+		}
+	}
+	if !slices.Equal(got, want) {
 		t.Errorf("the task made the moves %q, want %q", got, want)
 	}
 }
@@ -248,18 +243,14 @@ func TestDriverRunsACallAgainWhoseDriverDied(t *testing.T) {
 			f := newTestCrew(t, "git")
 			task := f.taskAt(t, c.step)
 			a := watched(t, c.outcome, agenttest.Returns(asks))
+			untilLeft := func() { <-a.exited }
 			if c.runs {
 				allowGroups(t)
+				untilLeft = func() { waitForGroup(t, a.started[0].Group) }
 			} else {
 				nothingLeftRunning(t)
 			}
-			f.leaveACall(t, task, a, func() {
-				if c.runs {
-					waitForGroup(t, a.started[0].Group)
-				} else {
-					<-a.exited
-				}
-			})
+			f.leaveACall(t, task, a, untilLeft)
 			a.starting = func(agent.Spec) error { <-a.exited; return nil }
 			if err := f.driveWith(task, a); err != nil {
 				t.Fatal(err)
@@ -400,7 +391,6 @@ func TestDriverPicksUpACallOnceItCanEndIt(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			nothingLeftRunning(t)
-			ends, running := endCallGroup, callGroupRunning
 			task := f.taskAt(t, step)
 			a := watched(t, c.outcome, agenttest.Returns(asks))
 			f.leaveACall(t, task, a, func() { <-a.exited })
@@ -409,7 +399,7 @@ func TestDriverPicksUpACallOnceItCanEndIt(t *testing.T) {
 			if want := "with no end on record for its call " + onlyStarted(t, task) + ", since " + c.why; err == nil || !strings.HasSuffix(err.Error(), want) {
 				t.Errorf("the driver says %v, want it to end %s", err, want)
 			}
-			endCallGroup, callGroupRunning = ends, running
+			nothingLeftRunning(t)
 			if err := f.driveWith(task, a); err != nil {
 				t.Fatal(err)
 			}
@@ -638,9 +628,8 @@ func TestDriverCutsShortACallFromAnotherHost(t *testing.T) {
 	task := f.taskAt(t, step)
 	add(t, task, Record{Payload: &Called{Step: recordsAfter(t, task, 0)[0].ID, Role: agent.Implementer, Worker: true, Session: "theirs", Fresh: true, Host: "elsewhere"}})
 	a := watched(t, agenttest.Returns(asks))
-	ends := endCallGroup
+	nothingLeftRunning(t)
 	endCallGroup = func(proc.Group, time.Duration) ([]int, error) { t.Error("it ends a group here"); return nil, nil }
-	t.Cleanup(func() { endCallGroup = ends })
 	if err := f.driveWith(task, a); err != nil {
 		t.Fatal(err)
 	}

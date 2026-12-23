@@ -162,11 +162,7 @@ var callGroupRunning = proc.Group.Running
 // readLeft reads on in the output of the call spec started. A call that ended
 // before it wrote anything has none.
 func (d driver) readLeft(spec agent.Spec, said *callOutput) error {
-	err := said.read(d.agent, spec, nil)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
+	if err := said.read(d.agent, spec, nil); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return cantRead(spec, err)
 	}
 	return nil
