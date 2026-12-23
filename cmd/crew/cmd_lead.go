@@ -114,10 +114,7 @@ func (c *Crew) leadLaunch(proj string) (flags []string, fingerprint string, err 
 			return nil, "", err
 		}
 	}
-	lean := launchSettings{
-		loaded:  encodeJSON(leanSettings(flagSettings, "lead", keep), false),
-		counted: encodeJSON(countedSettings(flagSettings, "lead", keep), false),
-	}
+	lean := newLaunchSettings(flagSettings, "lead", keep, func(s *object) string { return encodeJSON(s, false) })
 	files := append([]string{c.path("lead/.claude/settings.json")}, c.agentFiles("lead")...)
 	flags, fingerprint = lean.launch([]string{"--permission-mode", settings["LEAD_PERMISSION_MODE"]}, files)
 	return flags, fingerprint, nil

@@ -1121,14 +1121,10 @@ func addPauseHook(settings *object) {
 }
 
 // leanSessionSettings are the settings a session of role starts with for
-// project p: settings without what the role doesn't use of yours, as
-// sessionSettings.
+// project p: settings, with what the role doesn't use of yours turned off and
+// the environment sessionSettings adds.
 func (c *Crew) leanSessionSettings(settings *object, role string, p *Project) launchSettings {
-	keep := c.keepLoaded(p)
-	return launchSettings{
-		loaded:  c.sessionSettings(leanSettings(settings, role, keep), p),
-		counted: c.sessionSettings(countedSettings(settings, role, keep), p),
-	}
+	return newLaunchSettings(settings, role, c.keepLoaded(p), func(s *object) string { return c.sessionSettings(s, p) })
 }
 
 // workerSettings are the settings workers run with:

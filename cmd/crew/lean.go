@@ -66,6 +66,12 @@ type launchSettings struct {
 	counted string // what its fingerprint counts in their place (countedSettings)
 }
 
+// newLaunchSettings are settings for a session of role that keeps what keep
+// names of yours, turned into JSON by encode.
+func newLaunchSettings(settings *object, role string, keep keepList, encode func(*object) string) launchSettings {
+	return launchSettings{loaded: encode(leanSettings(settings, role, keep)), counted: encode(countedSettings(settings, role, keep))}
+}
+
 // launch is the flags of a session started with flags and these settings, and
 // the session's fingerprint, which counts files too.
 func (s launchSettings) launch(flags, files []string) (all []string, fingerprint string) {
