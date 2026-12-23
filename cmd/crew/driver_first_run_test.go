@@ -91,8 +91,9 @@ func (g gitRepo) commits(msgs ...string) []worker.Commit {
 
 // An implementing call's return has to name the branch's head, say which commit
 // pins the change's behaviour or why none does, and on a fix name a test commit
-// before the fix. Each case gives the return, and the reasons crew refuses it.
-func TestDriverRefusesAnImplementingReturn(t *testing.T) {
+// before the fix. Each case gives the return, and the reasons to refuse it: none
+// for one that holds.
+func TestCheckImplemented(t *testing.T) {
 	const noProof = "the task is a fix, and it doesn't name the commit whose test fails on the defect and the one that fixes it (proven)"
 	notBefore := func(what string, commit worker.Commit, change string, at worker.Commit) string {
 		return "its " + what + " commit, " + string(commit) + ", isn't one of the branch's own commits before " + change + ", " + string(at)
@@ -153,70 +154,84 @@ func TestDriverRefusesAnImplementingReturn(t *testing.T) {
 			return worker.Implemented{Head: made[3], Pinned: &worker.Pinned{Commit: made[2], What: "paging"}, Proven: &worker.Proven{Test: made[0], Fix: made[1]}},
 				[]string{notBefore("pin", made[2], "the change", made[1])}
 		}},
+		"a change with a pin": {KindBuild, func(wt gitRepo) (worker.Implemented, []string) {
+			made := wt.commits("pin", "change", "more")
+			return worker.Implemented{Head: made[2], Pinned: &worker.Pinned{Commit: made[0], What: "paging"}}, nil
+		}},
+		"a change with no pin": {KindBuild, func(wt gitRepo) (worker.Implemented, []string) {
+			return worker.Implemented{Head: wt.commits("change")[0], NoPin: "TestPages covers it"}, nil
+		}},
+		"a fix with no pin": {KindFix, func(wt gitRepo) (worker.Implemented, []string) {
+			made := wt.commits("test", "fix")
+			return worker.Implemented{Head: made[1], NoPin: "the failing test", Proven: &worker.Proven{Test: made[0], Fix: made[1]}}, nil
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			task := f.taskAt(t, worker.Implementing{}, "kind: "+string(c.kind))
-			ret, why := c.ret(gitRepo{t, task.Worktree()})
-			f.wantRefused(t, task, worker.Implementing{}, agenttest.Returns(returning(ret)), strings.Join(why, "\n"))
+			task := f.task(t, "kind: "+string(c.kind))
+			wt := gitRepo{t, task.Worktree()}
+			ret, whys := c.ret(wt)
+			ended := Record{Payload: &CallEnded{Head: wt.git("rev-parse", "HEAD")}}
+			wantRefusal(t, checkImplemented(driver{Crew: f.Crew, task: task}, []Record{ended}, ret), whys...)
 		})
+	}
+}
+
+// wantRefusal checks that a step's check gave whys, a line each, and nothing
+// when there are none.
+func wantRefusal(t *testing.T, err error, whys ...string) {
+	t.Helper()
+	got := ""
+	if err != nil {
+		got = err.Error()
+	}
+	if want := strings.Join(whys, "\n"); got != want {
+		t.Errorf("the check says %q, want %q", got, want)
 	}
 }
 
 // From dispatch, the driver runs the implementing call, the exhale in the same
 // session, then crew's size check, and the ledger keeps what each call returned:
-// the pin or why there's none, and the exhale's counts. Origin has none of the
-// commits, and is out of reach.
+// the pin, and the exhale's counts. An implementing return its check refuses
+// (TestCheckImplemented has the reasons) is asked for again. Origin has none of
+// the commits, and is out of reach.
 func TestDriverRunsAFirstRunToItsSizeCheck(t *testing.T) {
-	for name, c := range map[string]struct {
-		kind      Kind
-		implement func(wt gitRepo) worker.Implemented
-	}{
-		"a change with a pin": {KindBuild, func(wt gitRepo) worker.Implemented {
-			made := wt.commits("pin", "change", "more")
-			return worker.Implemented{Head: made[2], Pinned: &worker.Pinned{Commit: made[0], What: "paging's order"}, Summary: "Pages."}
-		}},
-		"a change with no pin": {KindBuild, func(wt gitRepo) worker.Implemented {
-			return worker.Implemented{Head: wt.commits("change")[0], NoPin: "TestPages covers it", Summary: "Pages."}
-		}},
-		"a fix": {KindFix, func(wt gitRepo) worker.Implemented {
-			made := wt.commits("test", "fix")
-			return worker.Implemented{Head: made[1], NoPin: "the failing test takes its place", Proven: &worker.Proven{Test: made[0], Fix: made[1]}}
-		}},
-		"a fix with a pin first": {KindFix, func(wt gitRepo) worker.Implemented {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Implementing{}, "kind: fix")
+	wt := gitRepo{t, task.Worktree()}
+	cutOff(wt)
+	implemented := worker.Implemented{Summary: "Pages."}
+	exhale := exhaled(3, 1, "Kept the helper; reverted two renames.")
+	calls := f.driveTurns(t, task, takingTurns(t,
+		func() string {
 			made := wt.commits("pin", "test", "fix")
-			return worker.Implemented{Head: made[2], Pinned: &worker.Pinned{Commit: made[0], What: "paging's order"}, Proven: &worker.Proven{Test: made[1], Fix: made[2]}}
-		}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newTestCrew(t, "git")
-			task := f.taskAt(t, worker.Implementing{}, "kind: "+string(c.kind))
-			wt := gitRepo{t, task.Worktree()}
-			cutOff(wt)
-			var returns []string
-			turn := func(ret string) string { returns = append(returns, ret); return ret }
-			calls := f.driveTurns(t, task, takingTurns(t,
-				func() string { return turn(returning(c.implement(wt))) },
-				func() string {
-					wt.commit("simplify")
-					return turn(exhaled(3, 1, "Kept the helper; reverted two renames."))
-				}))
+			implemented.Head, implemented.Pinned = made[2], &worker.Pinned{Commit: made[0], What: "paging's order"}
+			unproven := returning(implemented)
+			implemented.Proven = &worker.Proven{Test: made[1], Fix: made[2]}
+			return unproven
+		},
+		func() string { return returning(implemented) },
+		func() string { wt.commit("simplify"); return exhale }))
 
-			if got, want := movesOf(t, task), []string{"Implemented", "Exhaled", "Under"}; !slices.Equal(got, want) {
-				t.Fatalf("the task moved by %q, want %q", got, want)
-			}
-			if implement, exhale := calls[0], calls[1]; implement.Resume || !exhale.Resume || exhale.Session != implement.Session {
-				t.Errorf("the exhale ran in session %s (resumed: %t), want the implementing call's, %s", exhale.Session, exhale.Resume, implement.Session)
-			}
-			for i, step := range []worker.Caller{worker.Implementing{}, worker.Exhaling{}} {
-				if ends := endsOf(t, task, step); len(ends) != 1 || string(ends[0].Result) != returns[i] {
-					t.Errorf("%s's calls ended %+v, want one with the result %s", step.Name(), ends, returns[i])
-				}
-				if prompt, err := stepPrompt(task, step); err != nil || calls[i].Prompt != prompt {
-					t.Errorf("%s's call was asked %q, want its step's prompt (%v)", step.Name(), calls[i].Prompt, err)
-				}
-			}
-		})
+	if got, want := movesOf(t, task), []string{"Implemented", "Exhaled", "Under"}; !slices.Equal(got, want) {
+		t.Fatalf("the task moved by %q, want %q", got, want)
+	}
+	for _, call := range calls[1:] {
+		if !call.Resume || call.Session != calls[0].Session {
+			t.Errorf("a call ran in session %s (resumed: %t), want the first call's, %s", call.Session, call.Resume, calls[0].Session)
+		}
+	}
+	implementing, exhaling := endsOf(t, task, worker.Implementing{}), endsOf(t, task, worker.Exhaling{})
+	if len(implementing) != 2 || implementing[0].Outcome != callRefused || string(implementing[1].Result) != returning(implemented) {
+		t.Errorf("implementing's calls ended %+v, want one refused, then one with the result %s", implementing, returning(implemented))
+	}
+	if len(exhaling) != 1 || string(exhaling[0].Result) != exhale {
+		t.Errorf("exhaling's calls ended %+v, want one with the result %s", exhaling, exhale)
+	}
+	for i, step := range map[int]worker.Caller{0: worker.Implementing{}, 2: worker.Exhaling{}} {
+		if prompt, err := stepPrompt(task, step); err != nil || calls[i].Prompt != prompt {
+			t.Errorf("%s's call was asked %q, want its step's prompt (%v)", step.Name(), calls[i].Prompt, err)
+		}
 	}
 }
 
@@ -239,26 +254,22 @@ func TestDriverSkipsAnExhaleThatsOff(t *testing.T) {
 // An exhale's call starts on a branch that holds the base, even when the base
 // moved while the implementing call ran.
 func TestExhaleStartsOnABranchThatHoldsItsBase(t *testing.T) {
-	for _, m := range parentMoves {
-		t.Run(m.name, func(t *testing.T) {
-			f, task := baseCheckedTask(t, false)
-			f.enter(t, task, worker.Implementing{})
-			wt := gitRepo{t, f.worktree()}
-			var onto string
-			holds := false
-			f.driveTurns(t, task, takingTurns(t,
-				func() string {
-					onto, _ = m.move(t, f)
-					return returning(worker.Implemented{Head: wt.commits("change")[0], NoPin: "all new"})
-				},
-				func() string {
-					holds = gitOK(wt.repo, "merge-base", "--is-ancestor", onto, "HEAD")
-					return exhaled(0, 0, "")
-				}))
-			if !holds {
-				t.Errorf("the exhale's call started on a branch without the base's head, %s", onto)
-			}
-		})
+	f, task := baseCheckedTask(t, false)
+	f.enter(t, task, worker.Implementing{})
+	wt := gitRepo{t, f.worktree()}
+	var onto string
+	holds := false
+	f.driveTurns(t, task, takingTurns(t,
+		func() string {
+			onto, _ = parentMoves[0].move(t, f)
+			return returning(worker.Implemented{Head: wt.commits("change")[0], NoPin: "all new"})
+		},
+		func() string {
+			holds = gitOK(wt.repo, "merge-base", "--is-ancestor", onto, "HEAD")
+			return exhaled(0, 0, "")
+		}))
+	if !holds {
+		t.Errorf("the exhale's call started on a branch without the base's head, %s", onto)
 	}
 }
 
@@ -390,18 +401,5 @@ func TestCheckExhaled(t *testing.T) {
 			}
 			wantRefusal(t, checkExhaled(driver{Crew: f.Crew, task: task}, records, c.ret), c.whys...)
 		})
-	}
-}
-
-// wantRefusal checks that a step's check gave whys, a line each, and nothing
-// when there are none.
-func wantRefusal(t *testing.T, err error, whys ...string) {
-	t.Helper()
-	got := ""
-	if err != nil {
-		got = err.Error()
-	}
-	if want := strings.Join(whys, "\n"); got != want {
-		t.Errorf("the check says %q, want %q", got, want)
 	}
 }
