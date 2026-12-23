@@ -489,9 +489,9 @@ func holdBranchRebase(t *testing.T, f testCrew) (started, release func()) {
 	return started, release
 }
 
-// changeWhile has another crew command set the task's keys, under the ledger
-// lock, while the call hold holds is running. done waits until it has.
-func (f testCrew) changeWhile(t *testing.T, task Task, hold func(t *testing.T, f testCrew) (started, release func()), kv ...string) (done func()) {
+// changeWhile has another crew command make change, under the ledger lock,
+// while the call hold holds is running. done waits until it has.
+func (f testCrew) changeWhile(t *testing.T, hold func(t *testing.T, f testCrew) (started, release func()), change func()) (done func()) {
 	t.Helper()
 	started, release := hold(t, f)
 	changed := make(chan struct{})
@@ -505,7 +505,7 @@ func (f testCrew) changeWhile(t *testing.T, task Task, hold func(t *testing.T, f
 			return
 		}
 		defer other.unlock()
-		f.set(t, task, kv...)
+		change()
 	}()
 	return func() { <-changed }
 }
@@ -516,25 +516,29 @@ func (f testCrew) changeWhile(t *testing.T, task Task, hold func(t *testing.T, f
 // base. A rebase onto the old one leaves the branch as it was.
 func TestBaseCheckStartsOverWhenTheBaseChangesMeanwhile(t *testing.T) {
 	for name, c := range map[string]struct {
-		move    int // which of parentMoves makes the check that calls it
+		withPR  bool
+		move    func(t *testing.T, f testCrew)
 		hold    func(t *testing.T, f testCrew) (started, release func())
 		rebased bool // whether the rebase was made before the base changed
 	}{
-		"while crew rebases":            {0, holdBranchRebase, false},
-		"while crew pushes":             {0, holdPush, true},
-		"while GitHub retargets the PR": {1, holdRetarget, true},
+		"while crew rebases":               {true, parentGetsCommits, holdBranchRebase, false},
+		"while crew's rebase conflicts":    {true, conflictingParent, holdBranchRebase, false},
+		"while crew pushes, before its PR": {false, parentGetsCommits, holdPush, true},
+		"while GitHub retargets the PR":    {true, parentSquashMerged, holdRetarget, true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f, task := baseCheckedTask(t, true)
+			f, task := baseCheckedTask(t, c.withPR)
 			gitRepo{t, f.repo}.git("push", "-q", "origin", "main:refs/heads/release")
-			startsAt, before := task.Get("base_sha"), f.branchState(t)
-			onto, _ := parentMoves[c.move].move(t, f)
-			if c.rebased {
-				startsAt = onto
-			}
-			done := f.changeWhile(t, task, c.hold, "base", "release")
-			f.wantToBeSettled(t, f.enter(t, task, worker.Observing{}), "the task's base is release now, and the branch doesn't start there: move it, keeping only the task's own commits, the ones after "+startsAt)
+			before := f.branchState(t)
+			c.move(t, f)
+			var startsAt string
+			done := f.changeWhile(t, c.hold, func() {
+				startsAt = task.Get("base_sha")
+				f.set(t, task, "base", "release")
+			})
+			to := f.driveOn(t, f.enter(t, task, worker.Observing{}))
 			done()
+			f.wantSettling(t, task, to, "the task's base is release now, and the branch doesn't start there: move it, keeping only the task's own commits, the ones after "+startsAt)
 			if task.Base() != "release" {
 				t.Errorf("the task's base is %s, want release, as it was set", task.Base())
 			}
@@ -548,23 +552,88 @@ func TestBaseCheckStartsOverWhenTheBaseChangesMeanwhile(t *testing.T) {
 	}
 }
 
-// A rebase that cut where the task's base_sha no longer says to is made again,
-// from the branch as it was.
-func TestBaseCheckRebasesAgainWhenTheCutChangesMeanwhile(t *testing.T) {
+// parentGetsCommits and parentSquashMerged are parentMoves' first two moves,
+// for a test that doesn't need where they lead.
+func parentGetsCommits(t *testing.T, f testCrew)  { parentMoves[0].move(t, f) }
+func parentSquashMerged(t *testing.T, f testCrew) { parentMoves[1].move(t, f) }
+
+// A task whose parent is abandoned while crew rebases it onto that parent
+// waits on the lead, as one whose parent was abandoned before, with its branch
+// as it was.
+func TestBaseCheckAsksWhenTheParentIsAbandonedMeanwhile(t *testing.T) {
 	f, task := baseCheckedTask(t, true)
-	first := gitRepo{t, f.worktree()}.git("rev-parse", task.Get("base_sha")+"^")
-	onto, base := parentMoves[2].move(t, f)
-	done := f.changeWhile(t, task, holdBranchRebase, "base_sha", first)
+	before := f.branchState(t)
+	parentGetsCommits(t, f)
+	done := f.changeWhile(t, holdBranchRebase, func() {
+		if err := f.parent().SetStatus(Abandoned, "test"); err != nil {
+			t.Error(err)
+		}
+	})
+	to := f.driveOn(t, f.enter(t, task, worker.Observing{}))
+	done()
+	if to != "" {
+		t.Fatalf("the driver came to the work of %q, want it to ask", to)
+	}
+	f.wantAsked(t, task)
+	f.wantUntouched(t, task, before)
+}
+
+// A rebase that cut where the task's base_sha no longer says to is made again,
+// from the branch as it was, whether or not git could make it.
+func TestBaseCheckRebasesAgainWhenTheCutChangesMeanwhile(t *testing.T) {
+	t.Run("a rebase git made", func(t *testing.T) {
+		f, task := baseCheckedTask(t, true)
+		first := gitRepo{t, f.worktree()}.git("rev-parse", task.Get("base_sha")+"^")
+		onto, base := parentMoves[2].move(t, f)
+		done := f.changeWhile(t, holdBranchRebase, func() { f.set(t, task, "base_sha", first) })
+		f.wantStarts(t, task, worker.Observing{})
+		done()
+		f.wantOn(t, task, onto, base, first, 2)
+	})
+	t.Run("a rebase that conflicts on the parent's own commit", func(t *testing.T) {
+		f, task := baseCheckedTask(t, true)
+		_, base := parentMoves[1].move(t, f)
+		f.pushFromElsewhere(t, "main", "parent2.go", "package a // main changes the parent's second\n")
+		g := gitRepo{t, f.repo}
+		g.git("fetch", "-q", "--prune", "origin") // so crew can't correct the cut from the parent's branch
+		onto, last := g.git("rev-parse", "origin/main"), task.Get("base_sha")
+		f.set(t, task, "base_sha", g.git("rev-parse", last+"^"))
+		done := f.changeWhile(t, holdBranchRebase, func() { f.set(t, task, "base_sha", last) })
+		f.wantStarts(t, task, worker.Observing{})
+		done()
+		f.wantOn(t, task, onto, base, last, 2)
+	})
+}
+
+// A rebase moves the branch in the worktree it was made in, even when the task
+// file names another by the time it's done.
+func TestBaseCheckMovesTheBranchInTheWorktreeItRebasedIn(t *testing.T) {
+	f, task := baseCheckedTask(t, true)
+	old := task.Get("base_sha")
+	elsewhere := filepath.Join(t.TempDir(), "elsewhere")
+	gitRepo{t, f.repo}.git("worktree", "add", "-q", "-b", "elsewhere", elsewhere)
+	onto, base := parentMoves[0].move(t, f)
+	done := f.changeWhile(t, holdBranchRebase, func() { f.set(t, task, "worktree", elsewhere) })
 	f.wantStarts(t, task, worker.Observing{})
 	done()
-	f.wantOn(t, task, onto, base, first, 2)
+	f.wantOn(t, task, onto, base, old, 1)
+	if head := (gitRepo{t, elsewhere}).git("symbolic-ref", "--short", "HEAD"); head != "elsewhere" {
+		t.Errorf("the other worktree is on %s, want elsewhere", head)
+	}
 }
 
 // wantToBeSettled drives the task, and checks that it goes from observing to
 // resolving with no call, told why.
 func (f testCrew) wantToBeSettled(t *testing.T, task Task, why string) {
 	t.Helper()
-	if to := f.driveOn(t, task); to != "resolving" || f.resolving(t, task).Then.Name() != "observing" {
+	f.wantSettling(t, task, f.driveOn(t, task), why)
+}
+
+// wantSettling checks that the driver, which came to the work of the step to,
+// went from observing to resolving, told why.
+func (f testCrew) wantSettling(t *testing.T, task Task, to, why string) {
+	t.Helper()
+	if to != "resolving" || f.resolving(t, task).Then.Name() != "observing" {
 		t.Fatalf("the driver came to the work of %q, want resolving, for observing", to)
 	}
 	at, _ := newest(recordsAfter(t, task, 0), func(r Record) bool { return r.Stepped() != nil })
