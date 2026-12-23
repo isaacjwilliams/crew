@@ -147,7 +147,7 @@ func (d driver) callPrompt(records []Record, step worker.Caller, session string,
 // not have taken its prompt in. Its last call was another step's when it settled
 // a conflict of this one, or when a repair (stepIn) put the task at a new one.
 func lastReturned(records []Record, session, step string) bool {
-	last, ok := newest(records, func(r Record) bool { c := r.Called(); return c != nil && c.Session == session })
+	last, ok := lastMade(records, func(r Record) bool { c := r.Called(); return c != nil && c.Session == session })
 	if !ok {
 		return false
 	}
@@ -186,13 +186,11 @@ func answerTold(question, answer string) string {
 // answers before it are lost.
 func answersTold(records []Record) []string {
 	var entries []Record
-	for _, r := range records {
+	for _, r := range inOrder(records) {
 		if r.Stepped() != nil {
 			entries = append(entries, r)
 		}
 	}
-	// A merge of two clones' records may put a later one first.
-	slices.SortStableFunc(entries, func(a, b Record) int { return a.At.Compare(b.At) })
 	var told, asked []string
 	for i := len(entries) - 1; i >= 0; i-- {
 		if entries[i].Stepped().Move == moveResolved {

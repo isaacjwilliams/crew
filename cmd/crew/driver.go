@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
@@ -136,7 +137,7 @@ func (d driver) current() (taskPlace, error) {
 		return taskPlace{}, fail("%s is in no step", d.task.ID())
 	}
 	p := taskPlace{records: records, at: at, step: step}
-	last, called := newest(records, func(r Record) bool { return r.Called() != nil })
+	last, called := lastMade(records, func(r Record) bool { return r.Called() != nil })
 	end, ended := endOf(records, last.ID)
 	if called && !ended {
 		return taskPlace{}, fail("%s's call %s has no end on record, and crew can't pick one up yet", d.task.ID(), last.ID)
@@ -208,8 +209,12 @@ func (d driver) record(msg string, change func(add func(Payload) Record) error) 
 	}
 	var added []Record
 	err = change(func(p Payload) Record {
-		r := newRecord("crew drive", append(records, added...))
+		all := slices.Concat(records, added)
+		r := newRecord("crew drive", all)
 		r.Payload = p
+		if r.byDriver() {
+			r.After = notFollowed(all)
+		}
 		added = append(added, r)
 		return r
 	})

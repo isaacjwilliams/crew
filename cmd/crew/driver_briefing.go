@@ -178,7 +178,7 @@ func prTitle(records []Record) (string, bool) {
 		}
 	}
 	calls := callsOn(records, func(c *Called) bool { return steps[c.Step] })
-	ended, ok := newest(records, func(r Record) bool {
+	ended, ok := lastMade(records, func(r Record) bool {
 		e := r.CallEnded()
 		return e != nil && calls[e.Call] && e.Outcome == callReturned
 	})

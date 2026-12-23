@@ -19,7 +19,7 @@ import (
 // The worker session's own last call is the one judged, not the task's newest:
 // that may be a side call, which says nothing of the worker's session.
 func (d driver) sessionFor(records []Record, next Called) (session string, fresh bool) {
-	last, ok := newest(records, func(r Record) bool {
+	last, ok := lastMade(records, func(r Record) bool {
 		c := r.Called()
 		if next.Worker {
 			return c != nil && c.Worker
@@ -45,14 +45,14 @@ func (d driver) sessionFor(records []Record, next Called) (session string, fresh
 
 // endOf is the call_ended record of the call on record as call.
 func endOf(records []Record, call string) (Record, bool) {
-	return newest(records, func(r Record) bool { e := r.CallEnded(); return e != nil && e.Call == call })
+	return lastMade(records, func(r Record) bool { e := r.CallEnded(); return e != nil && e.Call == call })
 }
 
 // lastContext is the context the session's last request sent, as the newest of
 // its calls to report one gave it. A call that ends with no usage reports none.
 func lastContext(records []Record, session string) int {
 	inSession := callsOn(records, func(c *Called) bool { return c.Session == session })
-	last, ok := newest(records, func(r Record) bool {
+	last, ok := lastMade(records, func(r Record) bool {
 		e := r.CallEnded()
 		return e != nil && inSession[e.Call] && e.Usage.Context > 0
 	})

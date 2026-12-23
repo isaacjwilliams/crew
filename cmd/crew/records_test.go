@@ -39,7 +39,7 @@ func add(t *testing.T, task Task, r Record) Record {
 	t.Helper()
 	records, _ := task.Records()
 	n := newRecord("test", records)
-	n.Payload = r.Payload
+	n.Payload, n.After = r.Payload, r.After
 	if !r.At.IsZero() {
 		n.At = r.At
 	}
