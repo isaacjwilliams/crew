@@ -489,12 +489,11 @@ func brokenFakes(t *testing.T) map[string]map[string]breakage {
 			"exits only once": breaking(broken{call: func(c agent.Call, _ agent.Spec) agent.Call {
 				return brokenCall{Call: c, wait: func() error { return nil }}
 			}}),
-			"starts a turn": breaking(broken{read: eachEvent(func(e agent.Event) agent.Event {
-				if _, ok := e.(agent.InTurn); ok {
-					return nil
-				}
-				return e
-			})}),
+			// Its first turn takes a while, as a live one may.
+			"starts a turn": breaking(broken{start: func(spec agent.Spec) agent.Spec {
+				spec.Prompt = strings.Replace(spec.Prompt, "\n- Return", "\n- Run this command in the foreground: ./hold 3\n- Return", 1)
+				return spec
+			}, read: eachEvent(noTurnAfterTheFirst())}),
 		},
 		"ending a call's group leaves nothing it started running, and the call exits with an error": {
 			"nothing running": breaking(broken{start: func(spec agent.Spec) agent.Spec {
@@ -661,6 +660,22 @@ func afterTheFirstTaken(change func(agent.Taken) agent.Event) func(agent.Event) 
 			return e
 		}
 		return change(t)
+	}
+}
+
+// noTurnAfterTheFirst drops each InTurn that follows the first turn's end.
+func noTurnAfterTheFirst() func(agent.Event) agent.Event {
+	var ended atomic.Bool
+	return func(e agent.Event) agent.Event {
+		switch e.(type) {
+		case agent.TurnEnded:
+			ended.Store(true)
+		case agent.InTurn:
+			if ended.Load() {
+				return nil
+			}
+		}
+		return e
 	}
 }
 
