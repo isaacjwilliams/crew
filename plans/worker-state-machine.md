@@ -255,7 +255,7 @@ claude -p --input-format stream-json --output-format stream-json --verbose \
 - **The prompt** carries the step's procedure, so the implementer's profile keeps only what applies to every step (item 20 of the review plan, `plans/review-findings.md`). It names the task file and what the step must return. It's the first message written to the call's stdin, as a stream-json user message (`{"type":"user","message":{"role":"user","content":"…"}}`), not an argument. No `initialize` control request is needed before it (L12).
 - **Input and output.** The call prints each event on stdout as it happens, one JSON line each: the worker's messages and tool calls, its subagents' (`--forward-subagent-text`, tagged with the `parent_tool_use_id` of the Agent call that started them), each message crew sent, echoed (`--replay-user-messages`), `command_lifecycle` events for each message sent with a `uuid`, tasks as they start and end (`task_started`, `task_notification`, `background_tasks_changed`), and a `result` line at the end of each turn. stdout goes straight to the run file, `runs/<project>/<task>/<call>.jsonl`, so the call writes it whether or not its driver is alive. The run file is in Claude Code's format, and only the implementation's `Read` decodes it, into crew's events. stdin is a pipe the driver holds, to send notes and the interrupt (see [Watching and steering a call](#watching-and-steering-a-call)). For `Read` (L12, L15):
   - A subagent's closing words are a text block of its own, under its `parent_tool_use_id`, so `Read` makes them the subagent's `Said` like the rest of its text. The spike saw them come as its `SubagentHandback` tool call's `message`; Claude Code 2.1.333 keeps that tool behind an opt-in, and in `-p` they came as text in every recording made since. Thinking blocks come through empty.
-  - `Call.Send` sets each message's `uuid`, so it knows the ID in advance, and Claude Code then gives `command_lifecycle` `queued`, `started` and `completed` events for it. `Taken` comes at `started`. The echo is no sign of its own: it's printed about when the message is taken in, and its `timestamp` is when the message was written.
+  - `Call.Send` sets each message's `uuid`, so it knows the ID in advance, and Claude Code then gives `command_lifecycle` `queued`, `started` and `completed` events for it. `Queued` comes at `queued`, and `Taken` at `started`. The echo is no sign of its own: it's printed about when the message is taken in, and its `timestamp` is when the message was written.
   - `Read` holds a `TurnEnded` back while a message has `started` and not yet reached `completed`, so the driver never closes stdin on one still being answered.
   - Foreground commands give a `task_started` too. Only `background_tasks_changed` lists the background work.
   - `rate_limit_event`, `system/thinking_tokens`, `keep_alive`, `tool_progress`, `system/task_progress` and `system/task_updated` lines can be skipped.
@@ -497,16 +497,24 @@ type (
 		Agent, ID, Output string
 		Failed            bool
 	}
-	Taken      struct{ ID string }        // a message from Send, taken in
-	Background struct{ Running []string } // what runs in the background now, by description
-	TurnEnded  struct{ Return Return }    // a later turn's replaces an earlier one's
+	TurnBegan  struct{}                        // comes before anything the agent says in the turn
+	TurnEmpty  struct{}                        // the turn had nothing to do
+	Queued     struct{ ID string }             // a message from Send that the call has yet to take in
+	Taken      struct{ ID string }             // a message from Send, taken in
+	Background struct{ Running, IDs []string } // what runs in the background now, by description and ID
+	Told       struct{ ID string }             // background work the agent knows has ended
+	TurnEnded  struct{ Return Return }         // a later turn's replaces an earlier one's
 )
 
 func (Said) event()       {}
 func (ToolCall) event()   {}
 func (ToolDone) event()   {}
+func (TurnBegan) event()  {}
+func (TurnEmpty) event()  {}
+func (Queued) event()     {}
 func (Taken) event()      {}
 func (Background) event() {}
+func (Told) event()       {}
 func (TurnEnded) event()  {}
 
 // Return is what a turn gives back.
@@ -617,11 +625,13 @@ var Contract []Check
 | a call returns a result held to its schema, in a fresh session with the ID crew chose, with its usage and cost | L1, L2, L4, L12 |
 | a call that can't meet its schema returns `ErrNoResult` | L2 |
 | a resumed call carries on its session in place | L3 |
-| a call's events come as it runs: its text, tool calls, a subagent's text, background work starting and ending | L12, L15 |
+| a call's events come as it runs: each turn starting, its text, tool calls, a subagent's text, background work starting and ending | L12, L15 |
 | a message sent into a running call is taken in | L13 |
 | an interrupt ends the turn, and what it was running, with `ErrInterrupted`, and a call resuming the session carries on from it | L14 |
 | a call whose input closes mid-turn finishes its turn or stops, and says which (Claude Code finishes it) | L17 |
-| a call exits only once its background work is done | L5 |
+| a call exits only once its background work is done, and starts a turn when that ends between turns | L5 |
+| an agent is told of background work that ends during a turn, in that turn or in one that starts after it | none: whether a call's last return is final |
+| a call ended after its turn, while background work runs, starts no turn | none: whether a call's last return is final |
 | ending the group leaves nothing running: a background command, a `setsid` command, a process that left the worktree | L11, L16 |
 | reading a running call's output in pieces gives the same events as reading it whole | none: the run file's reader |
 | a call's events can be read before its turn ends | L12 |
@@ -1835,7 +1845,7 @@ Read from this machine's worker transcripts (goal leads left out) and its ledger
 | the model running steps | main-thread worker requests: 62,713 on Opus, 9,981 on Sonnet (86% Opus) | crew's own steps leave the model entirely; the observer stays on Sonnet; restack conflicts stay on Sonnet |
 | the casual observer | 293 runs, all Sonnet, median 58k weighted, first-request context median 13k | the same agent and model, as a fresh `-p` session. Its start may cost more than a subagent's (a session's own system prompt and tools); to measure in item 7a |
 | worker turns ending with background work still running | 1,877 of 3,672 (51%) | none should: a call returns when its work is done (L5). The 8-minute stall rule and its nudges go |
-| `crew doctor`'s live checks | (none today) | 26 checks, 21 for the contract and 5 of Claude Code's own, run at once, and only with `--with-agents`; each makes one or two short calls on Haiku, sending about 20k tokens of system prompt and tools, but A21's, which asks for a model Claude Code doesn't have and is refused before it spends anything. The 19 checks recorded in `agent/claude`'s testdata cost about 5.9 cents together (the last `total_cost_usd` of each recording, list prices), so a run costs about 7 cents. The spike measured a trivial call held to a schema on 2026-12-03: one took 3.1 s and $0.0014 with the prompt cached; ten at once took 5 s and $0.0041; with nothing cached, $0.003 to $0.004 a call. The checks that wait on a running command take as long as it runs, so a run is expected to take 20 to 30 s, and is held to 90 s |
+| `crew doctor`'s live checks | (none today) | 28 checks, 23 for the contract and 5 of Claude Code's own, run at once, and only with `--with-agents`; each makes one or two short calls on Haiku, sending about 20k tokens of system prompt and tools, but A21's, which asks for a model Claude Code doesn't have and is refused before it spends anything. The 20 checks recorded in `agent/claude`'s testdata cost about 6.4 cents together (the last `total_cost_usd` of each recording, list prices), so a run costs about 8 cents. The spike measured a trivial call held to a schema on 2026-12-03: one took 3.1 s and $0.0014 with the prompt cached; ten at once took 5 s and $0.0041; with nothing cached, $0.003 to $0.004 a call. The checks that wait on a running command take as long as it runs, so a run is expected to take 20 to 30 s, and is held to 90 s |
 | total worker spend in the window | 1,599M weighted: dispatched sessions 1,435M (90%), picking up 158M (10%), restacks 5.2M (0.3%) | |
 
 So, from the rows above, the design's call boundaries cost about what it saves in deterministic work, fresh sessions after restacks (26k a task) and clean restacks (11k a task). Against today the net is close to even, within a few percent of a task's cost either way. Against goal 002 as it stands, where workers record evidence and reviews with commands, it also saves what those commands would cost: 5% to 23% of the median task. What it buys is that crew knows where every task is, and checks each step's result before it moves on.

@@ -78,11 +78,11 @@ var Contract = []Check{
 	check("A1", "a call returns a result that meets its schema, in the session crew chose, with the usage and cost of every turn so far", checkResult),
 	check("A2", "a call that can't meet its schema returns no result", checkNoResult),
 	check("A3", "a resumed call carries on its session", checkResume),
-	check("A4", "a call's events show its text, its tool calls, a subagent's text, and background work starting and ending", checkEvents),
-	check("A5", "a message sent into a call is taken in, under its ID, and one sent after its turn ended starts another", checkTaken),
+	check("A4", "a call's events show each turn starting before the agent speaks in it, its text, its tool calls, a subagent's text, and background work starting and ending", checkEvents),
+	check("A5", "a message sent into a call is queued and then taken in, under its ID, and one sent after its turn ended starts another", checkTaken),
 	check("A6", "an interrupt ends the turn and what it was running, and a call resuming the session carries on from it", checkInterrupt, "echo"),
 	check("A7", "a call whose input closes mid-turn finishes its turn or stops, and says which", checkInputClosed),
-	check("A8", "a call exits only once its background work is done", checkBackground, "touch"),
+	check("A8", "a call exits only once its background work is done, and starts a turn when that ends between turns", checkBackground, "./await", "touch"),
 	check("A9", "ending a call's group leaves nothing it started running, and the call exits with an error", checkGroup, "./leave"),
 	check("A10", "reading a running call's output in pieces gives the same events as reading it whole", checkPieces),
 	check("A11", "a call's events can be read before its turn ends", checkBeforeTurnEnds),
@@ -96,6 +96,8 @@ var Contract = []Check{
 	check("A19", "a call reads and writes files in the extra directories it's given", checkExtraDirs),
 	check("A20", "a call runs on the model it asks for", checkModel),
 	check("A21", "a failure the agent reports comes back as a failure, in its words", checkFailure),
+	check("A22", "an agent is told of background work that ends during a turn, in that turn or in one that starts after it", checkBackgroundInTurn, "./await"),
+	check("A23", "a call ended after its turn, while background work runs, starts no turn", checkEndedBetweenTurns, "./await"),
 }
 
 // Contract: agent/A1
@@ -239,13 +241,20 @@ func checkEvents(ctx context.Context, impl Implementation, dir string) error {
 		return err
 	}
 	calls := map[string]bool{} // the IDs of the call's own tool calls
-	var said, called, done, subagentSaid, running, ended bool
+	var inTurn, said, called, done, subagentSaid, running, ended bool
+	started, identified := true, true // until an event shows otherwise
 	for _, e := range r.events {
 		switch e := e.(type) {
+		case TurnBegan:
+			inTurn = true
+		case TurnEmpty, TurnEnded:
+			inTurn = false
 		case Said:
+			started = started && (e.Agent != "" || inTurn)
 			said = said || e.Agent == "" && strings.Contains(e.Text, "Starting")
 			subagentSaid = subagentSaid || calls[e.Agent] && strings.Contains(e.Text, "Hello from the subagent")
 		case ToolCall:
+			started = started && (e.Agent != "" || inTurn)
 			calls[e.ID] = e.Agent == ""
 			called = called || e.Agent == ""
 		case ToolDone:
@@ -253,14 +262,15 @@ func checkEvents(ctx context.Context, impl Implementation, dir string) error {
 		case Background:
 			ended = running && len(e.Running) == 0
 			running = running || len(e.Running) > 0
+			identified = identified && len(e.IDs) == len(e.Running) && !slices.Contains(e.IDs, "")
 		}
 	}
 	for _, part := range []struct {
 		what string
 		seen bool
 	}{
-		{"its text", said}, {"a tool call", called}, {"a tool call ending", done}, {"a subagent's text", subagentSaid},
-		{"background work starting", running}, {"background work ending", ended},
+		{"a turn starting before the agent spoke in it", started}, {"its text", said}, {"a tool call", called}, {"a tool call ending", done}, {"a subagent's text", subagentSaid},
+		{"background work starting", running}, {"an ID for all its background work", identified}, {"background work ending", ended},
 	} {
 		if !part.seen {
 			return fmt.Errorf("no event showed %s: %s", part.what, r.heard())
@@ -311,11 +321,13 @@ func checkTaken(ctx context.Context, impl Implementation, dir string) error {
 	return r.finish(ctx)
 }
 
-// wantTaken reads on until the message sent under id is taken in, which must
-// happen before the turn it falls in ends. sent says when it was sent, for the
+// wantTaken reads on until the message sent under id is queued, then taken in,
+// which must happen before the turn it falls in ends. sent says when it was sent, for the
 // error.
 func wantTaken(ctx context.Context, r *run, id, sent string) error {
+	queued := false
 	e, err := r.until(ctx, fmt.Sprintf("the message %s to be taken in, or the turn to end", id), func(e Event) bool {
+		queued = queued || e == Queued{ID: id}
 		_, ended := e.(TurnEnded)
 		return ended || e == Taken{ID: id}
 	})
@@ -324,6 +336,9 @@ func wantTaken(ctx context.Context, r *run, id, sent string) error {
 	}
 	if _, ended := e.(TurnEnded); ended {
 		return fmt.Errorf("the turn ended before the message %s (%s) was taken in", id, sent)
+	}
+	if !queued {
+		return fmt.Errorf("no event showed the message %s (%s) queued before it was taken in: %s", id, sent, r.heard())
 	}
 	return nil
 }
@@ -387,8 +402,11 @@ func checkInputClosed(ctx context.Context, impl Implementation, dir string) erro
 }
 
 // Contract: agent/A8
+// The command waits until its turn has ended and the call's input has closed,
+// so its end falls between turns however long the turn took. It then runs for
+// long enough that a call that didn't wait for it exits first.
 func checkBackground(ctx context.Context, impl Implementation, dir string) error {
-	r, err := begin(impl.New(), dir, "", answerSchema, background("./hold 2; touch held"), answers("started"))
+	r, err := begin(impl.New(), dir, "", answerSchema, background("./await closed; ./hold 2; touch held"), answers("started"))
 	if err != nil {
 		return err
 	}
@@ -396,11 +414,100 @@ func checkBackground(ctx context.Context, impl Implementation, dir string) error
 	if _, err := r.turn(ctx); err != nil {
 		return err
 	}
+	if err := r.call.CloseInput(); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "closed"), nil, 0o666); err != nil {
+		return err
+	}
 	if err := r.finish(ctx); err != nil {
 		return err
 	}
 	if _, err := os.Stat(filepath.Join(dir, "held")); err != nil {
 		return fmt.Errorf("the call exited before its background command ended: %w", err)
+	}
+	return r.wantTold()
+}
+
+// Contract: agent/A22
+// The turn's other command waits until the background one shows as ended, so
+// that end falls inside the turn, and either the turn takes it in or one after
+// it does. An agent that ends the turn without waiting passes too, if a turn
+// tells it of the end: then the case didn't come up.
+func checkBackgroundInTurn(ctx context.Context, impl Implementation, dir string) error {
+	r, err := begin(impl.New(), dir, "", answerSchema, background("./hold 1"), foreground("./await ended"), answers("done"))
+	if err != nil {
+		return err
+	}
+	defer r.end()
+	e, err := r.until(ctx, "its background command, or the turn, to end", func(e Event) bool {
+		b, ok := e.(Background)
+		return ok && len(b.Running) == 0 || isTurnEnded(e)
+	})
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "ended"), nil, 0o666); err != nil {
+		return err
+	}
+	if !isTurnEnded(e) {
+		if _, err := r.turn(ctx); err != nil {
+			return err
+		}
+	}
+	if err := r.finish(ctx); err != nil {
+		return err
+	}
+	return r.wantTold()
+}
+
+// wantTold says what's wrong when the call, which has exited of its own accord,
+// ran no background work, or ran some that no turn told its agent the end of.
+func (r *run) wantTold() error {
+	var p Progress
+	for _, e := range r.events {
+		p.Add(e)
+	}
+	if len(p.told) == 0 {
+		return fmt.Errorf("no event showed background work: %s", r.heard())
+	}
+	if untold := p.untold(); len(untold) > 0 {
+		return fmt.Errorf("no turn told the agent that its background work %s had ended: %s", strings.Join(untold, ", "), r.heard())
+	}
+	return nil
+}
+
+// Contract: agent/A23
+// The background command waits for a file nothing writes, so it still runs when
+// the turn ends, however long the turn took. A turn started by ending the call
+// would replace a return that was final.
+func checkEndedBetweenTurns(ctx context.Context, impl Implementation, dir string) error {
+	r, err := begin(impl.New(), dir, "", answerSchema, background("./await never"), answers("started"))
+	if err != nil {
+		return err
+	}
+	defer r.end()
+	if _, err := r.turn(ctx); err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(r.events, func(e Event) bool {
+		b, ok := e.(Background)
+		return ok && len(b.Running) > 0
+	}) {
+		return fmt.Errorf("no event showed background work: %s", r.heard())
+	}
+	if _, err := r.spec.Group.End(10 * time.Second); err != nil {
+		return err
+	}
+	if err := r.waitEnded(ctx); err != nil {
+		return err
+	}
+	if err := r.read(); err != nil {
+		return err
+	}
+	// The turn above looked at every event up to its end.
+	if slices.Contains(r.events[r.seen:], Event(TurnBegan{})) {
+		return fmt.Errorf("a turn started once the call's group had ended: %s", r.heard())
 	}
 	return nil
 }
@@ -442,8 +549,13 @@ func EndsWithGroup(ctx context.Context, a Agent, dir string, pidFiles []string, 
 	if running := stillAlive(pids); len(running) > 0 {
 		return fmt.Errorf("ending the group left %v of %v running", running, pids)
 	}
-	// The group was ended, so the call exits with an error.
-	err = r.wait(ctx)
+	return r.waitEnded(ctx)
+}
+
+// waitEnded waits for the call to exit once its group was ended, which it does
+// with an error.
+func (r *run) waitEnded(ctx context.Context) error {
+	err := r.wait(ctx)
 	if ctx.Err() != nil {
 		return fmt.Errorf("the call didn't exit once its group ended: %w", ctx.Err())
 	}

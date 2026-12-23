@@ -11,11 +11,11 @@ Each obligation has a check that runs against any implementation, in a scratch d
 - **A1** A call returns a result that meets its schema, in the session crew chose for it, with the usage and cost of the whole session so far, kept apart by model: a later turn's are the totals of every turn, for each model.
 - **A2** A call that can't meet its schema ends its turn saying it has no result that meets the schema, and returns no result.
 - **A3** A call that resumes a session carries it on, in the same session, and its usage counts the earlier calls', for each model.
-- **A4** A call's events show its text, its tool calls and their ends, a subagent's text under the tool call that started it, and background work starting and ending.
-- **A5** A message sent into a call is given an ID, and is taken in under that ID: one sent while a tool runs before the turn ends, and one sent after the turn has ended before it starts a new turn.
+- **A4** A call's events show each turn starting before the agent says or does anything in it, its text, its tool calls and their ends, a subagent's text under the tool call that started it, and background work starting and ending, each piece by an ID.
+- **A5** A message sent into a call is given an ID, and shows under that ID as queued, then as taken in: one sent while a tool runs before the turn ends, and one sent after the turn has ended before it starts a new turn.
 - **A6** An interrupt ends the turn, and what it was running, and the turn says it was interrupted. A call resuming the session carries on from what the interrupted turn did.
 - **A7** A call whose input closes mid-turn ends that turn before it exits: with its result, or saying it was interrupted.
-- **A8** A call whose input has closed exits only once its background work has ended.
+- **A8** A call whose input has closed exits only once its background work has ended. Work that ends between turns starts a turn, which tells the agent so, if only one with nothing to do.
 - **A9** Ending a call's group leaves nothing it started running: a background command, a command in a session of its own, or one that left the directory. The call then exits with an error; a call that exits of its own accord exits with none.
 - **A10** Reading a running call's output a piece at a time, each read starting where the last ended, gives the same events as one read of the whole output after the call exits: none twice, none half-read.
 - **A11** A call's events can be read as it runs, before its turn ends.
@@ -29,6 +29,8 @@ Each obligation has a check that runs against any implementation, in a scratch d
 - **A19** A call may read files in each extra directory it's given besides the one it works in, and write files there.
 - **A20** A call runs on the model it asks for, and its usage shows that model's spend.
 - **A21** A failure the agent reports comes back as a failure, in the agent's own words, and never as an answer or a turn that couldn't meet its schema. A call that asks for a model the agent doesn't have is one: the turn ends failed, or the agent refuses the call before its turn starts, with a diagnostic and an error exit. Either way its reason names the model.
+- **A22** Background work that ends during a turn is told to the agent in that turn, or in a turn that starts after it.
+- **A23** A call whose group is ended after a turn, while its background work runs, starts no turn.
 
 The code these obligations speak for is listed below.
 

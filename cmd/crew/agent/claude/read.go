@@ -26,42 +26,68 @@ func (a *Agent) Read(spec agent.Spec, offset int64) ([]agent.Event, int64, error
 		switch {
 		case l.Type == "rate_limit_event":
 			limit, known = l.RateLimitInfo, true
-		case l.EndsTurn() && l.IsError && !known:
+		case l.Returns() && l.IsError && !known:
 			before, err := lastRateLimit(spec.Output, offset)
 			if err != nil {
 				return nil, offset, err
 			}
 			limit, known = before, true
 		}
+		// A line that ends a turn may say what the turn told the agent, so its
+		// Told goes before its other events.
+		if id := l.told(); id != "" {
+			events = append(events, agent.Told{ID: id})
+		}
 		events = append(events, l.events(spec, limit)...)
 	}
 	return events, next, err
 }
 
-// events is what l tells crew of the call spec started, read with limit, the
-// last rate_limit_event before it. Most lines tell it nothing: the echo of a
-// message crew sent, say, whose command_lifecycle "started" line gives its
-// Taken.
+// events is what l tells crew of the call spec started, apart from what told
+// gives. It's read with limit, the last rate_limit_event before it. Most lines
+// tell crew nothing: the echo of a message crew sent, say, whose
+// command_lifecycle lines give its Queued and its Taken.
 func (l Line) events(spec agent.Spec, limit rateLimit) []agent.Event {
 	switch {
 	case l.Type == "assistant":
 		return l.said()
 	case l.Type == "user" && !l.IsReplay:
 		return l.toolsDone()
+	case l.Type == "command_lifecycle" && l.State == "queued":
+		return []agent.Event{agent.Queued{ID: l.CommandUUID}}
 	case l.Type == "command_lifecycle" && l.State == "started":
 		return []agent.Event{agent.Taken{ID: l.CommandUUID}}
+	case l.Type == "system" && l.Subtype == "init":
+		return []agent.Event{agent.TurnBegan{}}
 	case l.Type == "system" && l.Subtype == "background_tasks_changed":
-		var running []string
+		var b agent.Background
 		for _, t := range l.Tasks {
-			running = append(running, t.Description)
+			b.Running, b.IDs = append(b.Running, t.Description), append(b.IDs, t.RunID)
 		}
-		return []agent.Event{agent.Background{Running: running}}
+		return []agent.Event{b}
 	case l.Type == "": // none of Claude Code's JSON: see Line.Diagnostic
 		return []agent.Event{agent.Diagnostic{Text: l.Diagnostic}}
-	case l.EndsTurn():
+	case l.Returns():
 		return []agent.Event{agent.TurnEnded{Return: l.returned(spec, limit)}}
+	case l.Type == "result": // an empty one
+		return []agent.Event{agent.TurnEmpty{}}
 	}
 	return nil
+}
+
+// told is the ID of the background task l says the agent knows has ended, or
+// "" for none. The agent is told by a notification: one that a turn takes in is
+// a user line, and one that starts a turn is on the result line ending it. A
+// task the agent stops gets no notification to take in, only the task's own
+// line.
+func (l Line) told() string {
+	switch {
+	case l.Origin.Kind == "task-notification":
+		return l.Origin.RunID
+	case l.Type == "system" && l.Subtype == "task_notification" && l.Status == "stopped":
+		return l.RunID
+	}
+	return ""
 }
 
 // said is an agent's text and tool calls. Its thinking comes through empty.
@@ -117,15 +143,15 @@ func text(content json.RawMessage) string {
 	return strings.Join(texts, "\n")
 }
 
-// EndsTurn says whether l is the result of a turn: a result line with
-// anything in it. A prompt a hook blocked runs no turn, but its result line
-// holds the hook's message, so it ends one too, failed. So does a resume
-// Claude Code refused, whose result line holds only why.
+// Returns says whether l ends a turn with a return: a result line with anything
+// in it. A prompt a hook blocked runs no turn, but its result line holds the
+// hook's message, so that's a return too, a failed one. So is the result line
+// of a resume Claude Code refused, which holds only why.
 //
-// An empty result line ends no turn, so it can't replace a real turn's
-// return. Claude Code writes one after a background notification that needs
-// no turn, and first in a resume after the call's group was ended.
-func (l Line) EndsTurn() bool {
+// An empty result line returns nothing, so it can't replace an earlier turn's
+// return. Claude Code writes one for a background notification that leaves the
+// agent nothing to do, and first in a resume after the call's group was ended.
+func (l Line) Returns() bool {
 	return l.Type == "result" && (l.NumTurns > 0 || l.TerminalReason != "" || l.hasResult() || l.Result != "" || len(l.Errors) > 0)
 }
 

@@ -32,10 +32,11 @@ import (
 // check in go test (TestClaudeKeepsTheContract). Each of A6, A8, A9, A16 and
 // A19 waits on a file or a process that the agent's own command or file tool
 // makes, and a replay runs no command or tool; A17 starts its calls from a
-// process of its own, which a replay can't stand in for. They're left to crew
-// doctor --with-agents, which runs every check live, so no test shows that
-// Claude Code passes them.
-var liveOnly = []string{"A6", "A8", "A9", "A16", "A17", "A19"}
+// process of its own, which a replay can't stand in for; and A23 rests on what
+// the agent does when it's sent TERM, which a replay just dies of. They're left
+// to crew doctor --with-agents, which runs every check live, so no test shows
+// that Claude Code passes them.
+var liveOnly = []string{"A6", "A8", "A9", "A16", "A17", "A19", "A23"}
 
 // replayedChecks are the checks a replay can show, by their obligations.
 func replayedChecks() []string {
@@ -647,9 +648,12 @@ func TestAContractCheckFailsOnARecordingThatBreaksItsPromise(t *testing.T) {
 		{"A1", 1, lastTurnEnd, replace(`"costUSD":[0-9.e-]+`, `"costUSD":0`), "the second turn's usage isn't the total of both turns"},
 		{"A2", 1, lastTurnEnd, replace(`^\{`, `{"structured_output":{"n":4},`), `not ErrNoResult and no result`},
 		{"A3", 2, lastTurnEnd, replace(`PELICAN`, `PENGUIN`), `not the answer "PELICAN"`},
+		{"A4", 1, every("system", "init"), drop, "no event showed a turn starting before the agent spoke in it"},
 		{"A4", 1, every("system", "background_tasks_changed"), drop, "no event showed background work"},
+		{"A4", 1, firstBackground, replace(`"run_id":"[^"]*",`, ``), "no event showed an ID for all its background work"},
 		{"A5", 1, every("command_lifecycle", ""), drop, "the turn ended before the message"},
 		{"A7", 1, lastTurnEnd, replace(`"finished"`, `"started"`), `not the answer "finished"`},
+		{"A22", 1, notices, drop, "no turn told the agent that its background work"},
 		{"A13", 1, lastTurnEnd, replace(`No conversation found`, `No session found`), "not ErrCannotResume"},
 		{"A14", 1, lastTurnEnd, replace(`"result":"otter"`, `"result":"badger"`), `the message "badger"`},
 		{"A15", 2, diagnostics, drop, "gave no diagnostic of why"},
@@ -685,7 +689,7 @@ type pick func([]claude.Line) []int
 // lastTurnEnd picks the line that ends the last turn.
 func lastTurnEnd(lines []claude.Line) []int {
 	for k := len(lines) - 1; k >= 0; k-- {
-		if lines[k].EndsTurn() {
+		if lines[k].Returns() {
 			return []int{k}
 		}
 	}
@@ -703,6 +707,22 @@ func every(typ, subtype string) pick {
 		}
 		return picked
 	}
+}
+
+// firstBackground picks the line where background work first shows.
+func firstBackground(lines []claude.Line) []int {
+	return every("system", "background_tasks_changed")(lines)[:1]
+}
+
+// notices picks each line that tells the agent of background work's end.
+func notices(lines []claude.Line) []int {
+	var picked []int
+	for k, l := range lines {
+		if l.Origin.Kind == "task-notification" {
+			picked = append(picked, k)
+		}
+	}
+	return picked
 }
 
 // diagnostics picks each line that isn't Claude Code's JSON.
