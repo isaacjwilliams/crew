@@ -47,12 +47,23 @@ func (d driver) handOver(step worker.HandingOver) error {
 		return err
 	}
 	defer held.Close()
+	defer d.unlock()
 	var written prBodyEdit // none yet, which is also what a task with no PR needs
 	for {
-		edit, moved, err := d.leaveHandingOver(p, step, written)
-		if err != nil || moved {
+		if err := d.lock(); err != nil {
 			return err
 		}
+		edit, err := d.readyToHandOver(p)
+		if refused, ok := errors.AsType[handOverRefusal](err); ok {
+			return d.ownMove(step, refused.next, refused.Error())
+		}
+		if err != nil {
+			return err
+		}
+		if edit == written {
+			return d.ownMove(step, stepMove{moveHandedOver, step.HandedOver()}, "")
+		}
+		d.unlock()
 		var said bytes.Buffer
 		if err := p.editPRBody(edit.url, edit.body, &said); err != nil {
 			return waitOn(said.Bytes(), err)
@@ -61,29 +72,14 @@ func (d driver) handOver(step worker.HandingOver) error {
 	}
 }
 
-// leaveHandingOver checks the task under the ledger lock, and makes the move
-// that leads to. When the PR's body has to be written first, since written
-// isn't what the records give now, it moves nothing and returns that body.
-func (d driver) leaveHandingOver(p *Project, step worker.HandingOver, written prBodyEdit) (edit prBodyEdit, moved bool, err error) {
-	defer d.unlock()
-	if err := d.lock(); err != nil {
-		return prBodyEdit{}, false, err
+// readyToHandOver makes crew hand-over's checks, and gives the body the records
+// give the task's PR, or no edit for a task with none. Call it with the ledger
+// lock held.
+func (d driver) readyToHandOver(p *Project) (prBodyEdit, error) {
+	if err := d.checkReadyForUser(p, d.task); err != nil || d.task.PR() == "" {
+		return prBodyEdit{}, err
 	}
-	err = d.checkReadyForUser(p, d.task)
-	if err == nil && d.task.PR() != "" {
-		edit, err = prBodyFor(p, d.task)
-	}
-	if refused, ok := errors.AsType[handOverRefusal](err); ok {
-		return prBodyEdit{}, true, d.ownMove(step, refused.next, refused.Error())
-	}
-	if err != nil {
-		return prBodyEdit{}, false, err
-	}
-	// A task with no PR has no body to write: both are empty.
-	if edit != written {
-		return edit, false, nil
-	}
-	return prBodyEdit{}, true, d.ownMove(step, stepMove{moveHandedOver, step.HandedOver()}, "")
+	return prBodyFor(p, d.task)
 }
 
 // askAboutRefusedHandOver asks the lead what to do when the hand-over crew just
