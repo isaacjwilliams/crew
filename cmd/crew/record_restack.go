@@ -32,10 +32,6 @@ func init() {
 
 const kindRestack = "a restack"
 
-// byCrewRestack is who wrote a restack record that crew restack made: its rebase
-// may be on origin before it's here, and a base check's never is.
-const byCrewRestack = "crew restack"
-
 func (r Record) Restack() *Restack { p, _ := r.Payload.(*Restack); return p }
 
 func (r *Restack) check() error {

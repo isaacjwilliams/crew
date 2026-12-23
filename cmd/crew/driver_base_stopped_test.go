@@ -91,7 +91,7 @@ type baseCheckStop struct {
 // leave does.
 func leftBy(leave func(t *testing.T, wt gitRepo, onto, cut string)) func(*testing.T, testCrew, Task, string, string) {
 	return func(t *testing.T, f testCrew, task Task, onto, base string) {
-		f.stoppedRebase(t, task, "crew drive", onto, base, leave)
+		f.stoppedRebase(t, task, byCrewDrive, onto, base, leave)
 	}
 }
 
@@ -199,8 +199,7 @@ func TestBaseCheckFinishesOneThatWasKilled(t *testing.T) {
 // say, no step starts until it does, even if this clone's view of origin is
 // older than the push.
 func TestBaseCheckFinishesARestackThatWasStopped(t *testing.T) {
-	for i, s := range restackStops {
-		movedHere := i == 3
+	for _, s := range restackStops {
 		for _, m := range stoppedMoves() {
 			t.Run(s.name+", "+m.name, func(t *testing.T) {
 				awayFirst(t, func(t *testing.T, away bool) {
@@ -223,13 +222,13 @@ func TestBaseCheckFinishesARestackThatWasStopped(t *testing.T) {
 						comeBack := f.goAway(t)
 						wt.git("update-ref", "refs/remotes/origin/"+testBranch, was)
 						to, want := f.driveOn(t, task), ""
-						if movedHere {
+						if s.movedHere {
 							want = "observing"
 						}
 						if to != want {
 							t.Fatalf("with origin away, the driver came to the work of %q, want %q", to, want)
 						}
-						if waits := "can't see whether origin has its rebase"; !movedHere && !strings.Contains(f.driveLog(t), waits) {
+						if waits := "can't see whether origin has its rebase"; !s.movedHere && !strings.Contains(f.driveLog(t), waits) {
 							t.Errorf("drive.log doesn't say crew %s:\n%s", waits, f.driveLog(t))
 						}
 						comeBack()
@@ -253,21 +252,19 @@ func TestBaseCheckFinishesARestackThatWasStopped(t *testing.T) {
 // written or before it was committed, and leaves the branch as it was.
 func TestBaseCheckMovesOnceWhenItWasKilled(t *testing.T) {
 	for when, landed := range map[string]bool{"before the move was written": false, "before its commit": true} {
-		for name, c := range hardRebases {
-			t.Run(name+", "+when, func(t *testing.T) {
-				f, task := baseCheckedTask(t, true)
-				c.ready(t, f)
-				parentGetsCommits(t, f)
-				before := f.branchState(t)
-				f.enter(t, task, worker.Observing{})
-				f.killAt(t, `"Conflicted"`, landed).drive(task)
-				if to := f.driveOn(t, task); to != "resolving" {
-					t.Fatalf("the driver came to the work of %q, want resolving", to)
-				}
-				f.wantUntouched(t, task, before)
-				wantOneMove(t, task, "Conflicted")
-			})
-		}
+		t.Run(when, func(t *testing.T) {
+			f, task := baseCheckedTask(t, true)
+			conflictingParent(t, f)
+			parentGetsCommits(t, f)
+			before := f.branchState(t)
+			f.enter(t, task, worker.Observing{})
+			f.killAt(t, `"Conflicted"`, landed).drive(task)
+			if to := f.driveOn(t, task); to != "resolving" {
+				t.Fatalf("the driver came to the work of %q, want resolving", to)
+			}
+			f.wantUntouched(t, task, before)
+			wantOneMove(t, task, "Conflicted")
+		})
 	}
 }
 
@@ -327,22 +324,17 @@ func TestDriverSettlesARestackBeforeACallRunsAgain(t *testing.T) {
 // When crew can't put the worktree back on the branch, or can't without losing
 // commits, no step starts, and the driver says what to look at.
 func TestDriverStopsWhenItCantSettleARestack(t *testing.T) {
-	lockIndex := func(t *testing.T, wt gitRepo) {
-		if err := os.WriteFile(wt.git("rev-parse", "--path-format=absolute", "--git-path", "index.lock"), nil, 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
 	for name, c := range map[string]struct {
 		by   string
 		stop int // of restackStops
 		then func(t *testing.T, wt gitRepo)
 		says string
 	}{
-		"git can't switch to the branch": {"crew drive", 1, lockIndex,
+		"git can't switch to the branch": {byCrewDrive, 1, lockIndex,
 			"couldn't check " + testBranch + " out again: read git status in "},
-		"git can't move the branch to origin's rebase": {byCrewRestack, 2, lockIndex,
+		"git can't move the branch to origin's rebase": {"crew restack", 2, lockIndex,
 			"couldn't move " + testBranch + " here to origin's: read git status in "},
-		"the branch here has commits origin's rebase lacks": {byCrewRestack, 2, func(t *testing.T, wt gitRepo) {
+		"the branch here has commits origin's rebase lacks": {"crew restack", 2, func(t *testing.T, wt gitRepo) {
 			wt.git("switch", "-q", testBranch)
 			wt.commit("since", "since.go", "package a // since\n")
 		}, testBranch + " here has commits made since: in "},

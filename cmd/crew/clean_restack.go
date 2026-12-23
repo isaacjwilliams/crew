@@ -263,8 +263,7 @@ func finishRestack(t Task, push Record, wt, commit string) (onNewBase bool, err 
 	if err != nil {
 		return false, cantRecord(err)
 	}
-	// git switch -C moves the branch to commit, and checks it out.
-	if !switchTo(wt, "refs/heads/"+rs.Branch, commit, "-C", rs.Branch, commit) {
+	if !rs.moveBranch(wt, commit) {
 		return false, fail("pushed %s's restack, but couldn't move %s here to %s: run git switch -C %s %s in %s, and crew tick records the restack", t.ID(), rs.Branch, cut(commit, 12), rs.Branch, commit, wt)
 	}
 	line := fmt.Sprintf("restack (%s): crew rebased the branch onto %s at %s and pushed it", rs.Reason, rs.NewBase, cut(rs.Onto, 12))
@@ -296,6 +295,12 @@ func (rs *Restack) onOrigin(repo string) (tip string, pushed bool) {
 func (rs *Restack) reattach(wt, tip string) bool {
 	on, _ := git(wt, "symbolic-ref", "--quiet", "HEAD")
 	return on != "" || switchTo(wt, "refs/heads/"+rs.Branch, tip, rs.Branch)
+}
+
+// moveBranch moves the branch here to commit, and checks it out in the worktree
+// wt. It's false when it can't.
+func (rs *Restack) moveBranch(wt, commit string) bool {
+	return switchTo(wt, "refs/heads/"+rs.Branch, commit, "-C", rs.Branch, commit)
 }
 
 // recordBase records in t's file, whose lines are ls, that its branch is on
@@ -399,7 +404,7 @@ func addRestackRecord(t Task, p Payload) (Record, error) {
 	if err != nil {
 		return Record{}, err
 	}
-	r := newRecord(byCrewRestack, records)
+	r := newRecord("crew restack", records)
 	r.Payload = p
 	return r, t.AddRecords(r)
 }

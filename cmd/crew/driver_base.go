@@ -31,7 +31,7 @@ import (
 // on anything else, such as a worktree that's off the task's branch.
 func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (leftStep bool, err error) {
 	calling := len(callsOn(place.records, func(c *Called) bool { return c.Step == place.at.ID })) > 0
-	if calling && !d.task.restacking() {
+	if _, restacking := openRestack(place.records); calling && !restacking {
 		return false, nil
 	}
 	p, err := d.loadProject(d.task.Project())
@@ -105,17 +105,17 @@ func (d driver) settleRestack() error {
 }
 
 // keepRebase says whether the restack crew was stopped in made its rebase, and
-// leaves the branch here on it. crew restack pushes its rebase before it moves
-// the branch here, so when the branch here isn't on it, only origin can say.
-// keepRebase waits for origin then: a second rebase could never be pushed over
-// the first.
+// leaves the branch here on it. A driver pushes a rebase only once the branch
+// here is on it, but crew restack pushes first. So when crew restack's isn't
+// here, only origin can say, and keepRebase waits for it: a second rebase could
+// never be pushed over the first.
 func (d driver) keepRebase(stopped Record) (kept bool, err error) {
 	id, wt, rs := d.task.ID(), d.task.Worktree(), stopped.Restack()
 	branch := "refs/heads/" + rs.Branch
 	if gitOK(wt, "merge-base", "--is-ancestor", rs.Onto, branch) {
 		return true, nil
 	}
-	if stopped.By != byCrewRestack {
+	if stopped.By == byCrewDrive {
 		return false, nil
 	}
 	if err := d.fetch(); err != nil {
@@ -128,7 +128,7 @@ func (d driver) keepRebase(stopped Record) (kept bool, err error) {
 	if !gitOK(wt, "merge-base", "--is-ancestor", branch, rs.From) {
 		return false, fail("crew was stopped in %s's restack after its push, and %s here has commits made since: in %s, move them onto origin/%s", id, rs.Branch, wt, rs.Branch)
 	}
-	if !switchTo(wt, branch, there, "-C", rs.Branch, there) {
+	if !rs.moveBranch(wt, there) {
 		return false, fail("crew was stopped in %s's restack after its push, and couldn't move %s here to origin's: read git status in %s", id, rs.Branch, wt)
 	}
 	return true, nil
@@ -277,7 +277,7 @@ func (d driver) readBases(p *Project) (unread, unfetched, err error) {
 	if err := d.lock(); err != nil {
 		return unread, unfetched, err
 	}
-	return unread, unfetched, d.noteBases(p, d.task, onGitHub, parentOnGitHub, "crew drive")
+	return unread, unfetched, d.noteBases(p, d.task, onGitHub, parentOnGitHub, byCrewDrive)
 }
 
 // noteRestacked records the task's base when the branch has been moved onto it
@@ -355,14 +355,11 @@ func (d driver) rebaseHere(p *Project, off offBase, placement branchPlacement) (
 // Call it without the ledger lock.
 func (d driver) moveOnto(p *Project, wt string, rs *Restack, rebased string, placement branchPlacement) error {
 	t := d.task
-	moveTo := func(commit string) bool {
-		return switchTo(wt, "refs/heads/"+rs.Branch, commit, "-C", rs.Branch, commit)
-	}
-	if !moveTo(rebased) {
+	if !rs.moveBranch(wt, rebased) {
 		return fail("rebased %s, but couldn't move %s here to %s: read git status in %s", t.ID(), rs.Branch, cut(rebased, 12), wt)
 	}
 	err := d.recordMove(p, rs, placement)
-	if errors.Is(err, errPlacementChanged) && !moveTo(rs.From) {
+	if errors.Is(err, errPlacementChanged) && !rs.moveBranch(wt, rs.From) {
 		return fail("where %s's branch belongs changed while crew rebased it, and crew couldn't move %s here back to %s: read git status in %s", t.ID(), rs.Branch, cut(rs.From, 12), wt)
 	}
 	return err

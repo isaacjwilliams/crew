@@ -440,25 +440,22 @@ func (f testCrew) wantWaitsOnlyToHandOver(t *testing.T, task Task, step worker.S
 	}
 }
 
-// hardRebases are the rebases that need judgment, and what crew faces in each.
-var hardRebases = map[string]struct {
-	ready func(t *testing.T, f testCrew)
-	faces stopReason
-}{
-	"a conflict": {conflictingParent, inConflict + ": page.go"},
-	"uncommitted changes": {func(t *testing.T, f testCrew) {
-		gitRepo{t, f.worktree()}.write("page.go", "package a // half done\n")
-	}, uncommittedWork},
-	"a worktree off its branch": {func(t *testing.T, f testCrew) {
-		gitRepo{t, f.worktree()}.git("switch", "-q", "-c", "elsewhere")
-	}, offItsBranch},
-	"a change made in a merge": {func(t *testing.T, f testCrew) { f.changeInAMerge(t) }, workChanged},
-}
-
 // A rebase that needs judgment goes to the step that settles it, told what
 // stopped crew, with the branch, the worktree and the PR as they were.
 func TestBaseCheckSendsAHardRebaseToBeSettled(t *testing.T) {
-	for name, c := range hardRebases {
+	for name, c := range map[string]struct {
+		ready func(t *testing.T, f testCrew)
+		faces stopReason
+	}{
+		"a conflict": {conflictingParent, inConflict + ": page.go"},
+		"uncommitted changes": {func(t *testing.T, f testCrew) {
+			gitRepo{t, f.worktree()}.write("page.go", "package a // half done\n")
+		}, uncommittedWork},
+		"a worktree off its branch": {func(t *testing.T, f testCrew) {
+			gitRepo{t, f.worktree()}.git("switch", "-q", "-c", "elsewhere")
+		}, offItsBranch},
+		"a change made in a merge": {func(t *testing.T, f testCrew) { f.changeInAMerge(t) }, workChanged},
+	} {
 		t.Run(name, func(t *testing.T) {
 			eachWay(t, func(t *testing.T, withPR, answering bool) {
 				f, task := baseCheckedTask(t, withPR)
