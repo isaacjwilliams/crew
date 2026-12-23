@@ -39,7 +39,11 @@ func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (leftStep bo
 		return false, err
 	}
 	defer held.Close()
-	leftStep, undone, err := d.putOnBase(p, step, baseJustSet(place.records, place.at))
+	baseSet := baseJustSet(place.records, place.at)
+	leftStep, undone, err := d.putOnBase(p, step, baseSet)
+	for errors.Is(err, errBaseChanged) {
+		leftStep, undone, err = d.putOnBase(p, step, baseSet)
+	}
 	if _, handingOver := step.(worker.HandingOver); handingOver && undone != nil && !leftStep && err == nil {
 		return false, undone
 	}
@@ -54,10 +58,22 @@ func baseJustSet(records []Record, at Record) bool {
 	return before.Stepped() != nil && before.Stepped().Step == worker.BaseQuestion{}.Name()
 }
 
+// errBaseChanged is a base check whose base changed while git or GitHub worked,
+// with the ledger lock let go: what it did was for the old base, so it has to
+// start over.
+var errBaseChanged = errors.New("the task's base changed during its base check")
+
+// baseChanged says whether the task belongs on another branch than base by now.
+// Call it with the ledger lock held.
+func (d driver) baseChanged(p *Project, base string) bool {
+	return d.branches(p.Name).effectiveBase(d.task) != base
+}
+
 // putOnBase is checkBase's work on the branch and the PR. It goes by origin and
 // GitHub as they are now, or as crew last read them when they don't answer.
 // undone is what it couldn't read or do, and why. baseSet says the lead
-// has just set the task's base (baseJustSet).
+// has just set the task's base (baseJustSet). It fails with errBaseChanged when
+// the base changed meanwhile.
 func (d driver) putOnBase(p *Project, step worker.BaseChecked, baseSet bool) (leftStep bool, undone, err error) {
 	unread, unfetched, err := d.readBases(p)
 	if err != nil {
@@ -94,9 +110,16 @@ func (d driver) putOnBase(p *Project, step worker.BaseChecked, baseSet bool) (le
 		}
 		return true, undone, d.conflicted(step, fmt.Sprintf("the task's base is %s now, and the branch doesn't start there: move it, keeping only the task's own commits, the ones after %s", base, t.Get("base_sha")))
 	case r.reason != "":
-		stop, err := d.rebaseHere(off)
+		d.unlock() // git runs the repo's hooks
+		stop, err := d.rebaseHere(p, off)
 		if err != nil {
 			return false, undone, err
+		}
+		if err := d.lock(); err != nil {
+			return false, undone, err
+		}
+		if d.baseChanged(p, base) {
+			return false, undone, errBaseChanged
 		}
 		if stop.why != "" {
 			why := fmt.Sprintf("%s, and %s", r.reason, stop.why)
@@ -110,7 +133,7 @@ func (d driver) putOnBase(p *Project, step worker.BaseChecked, baseSet bool) (le
 	if unfetched == nil {
 		undone = errors.Join(undone, d.pushBranch())
 	}
-	err = d.retargetToBase(p)
+	err = d.retargetToBase(p, base)
 	if w, waits := errors.AsType[wait](err); waits {
 		return false, errors.Join(undone, w), nil
 	}
@@ -162,8 +185,8 @@ func (d driver) noteRestacked(p *Project) error {
 // the task's new base once it's made. stop says what stopped a rebase that
 // needs judgment, which leaves the branch and the worktree as they were. The
 // restack it records stays open only when crew couldn't put the branch back, or
-// couldn't finish the move. Call it with the ledger lock held.
-func (d driver) rebaseHere(off offBase) (stop rebaseStop, err error) {
+// couldn't finish the move. Call it without the ledger lock.
+func (d driver) rebaseHere(p *Project, off offBase) (stop rebaseStop, err error) {
 	t, r, wt := d.task, off.rebase, d.task.Worktree()
 	if stop, err := r.inTheWay(t, wt); stop.why != "" || err != nil {
 		return stop, err
@@ -175,7 +198,7 @@ func (d driver) rebaseHere(off offBase) (stop rebaseStop, err error) {
 	_, retargetTo := r.afterPush(t, off.retarget)
 	rs := r.record(t, tip, retargetTo)
 	var started Record
-	err = d.record("rebase", func(add func(Payload) Record) error {
+	err = d.write("rebase", func(add func(Payload) Record) error {
 		started = add(rs)
 		return nil
 	})
@@ -188,11 +211,11 @@ func (d driver) rebaseHere(off offBase) (stop rebaseStop, err error) {
 		return rebaseStop{}, err
 	}
 	if err == nil && stop.why == "" {
-		if err := d.moveOnto(rs, rebased); err != nil {
+		if err = d.moveOnto(p, rs, rebased); err != nil && !errors.Is(err, errBaseChanged) {
 			return rebaseStop{}, err
 		}
 	}
-	ended := d.record("rebase ended", func(add func(Payload) Record) error {
+	ended := d.write("rebase ended", func(add func(Payload) Record) error {
 		add(&RestackEnded{Restack: started.ID})
 		return nil
 	})
@@ -203,11 +226,34 @@ func (d driver) rebaseHere(off offBase) (stop rebaseStop, err error) {
 }
 
 // moveOnto moves the branch here to rebased, the result of rs, and records the
-// task's new base.
-func (d driver) moveOnto(rs *Restack, rebased string) error {
+// task's new base. When the task was given another base, or base_sha, while git
+// worked, it puts the branch back instead, and fails with errBaseChanged. Call
+// it without the ledger lock.
+func (d driver) moveOnto(p *Project, rs *Restack, rebased string) error {
 	t, wt := d.task, d.task.Worktree()
-	if !switchTo(wt, "refs/heads/"+rs.Branch, rebased, "-C", rs.Branch, rebased) {
+	moveTo := func(commit string) bool {
+		return switchTo(wt, "refs/heads/"+rs.Branch, commit, "-C", rs.Branch, commit)
+	}
+	if !moveTo(rebased) {
 		return fail("rebased %s, but couldn't move %s here to %s: read git status in %s", t.ID(), rs.Branch, cut(rebased, 12), wt)
+	}
+	err := d.recordMove(p, rs)
+	if errors.Is(err, errBaseChanged) && !moveTo(rs.From) {
+		return fail("%s's base changed while crew rebased it, and crew couldn't move %s here back to %s: read git status in %s", t.ID(), rs.Branch, cut(rs.From, 12), wt)
+	}
+	return err
+}
+
+// recordMove records that the task's branch is on rs's new base, unless the task
+// was given another base or base_sha since rs began (errBaseChanged).
+func (d driver) recordMove(p *Project, rs *Restack) error {
+	defer d.unlock()
+	if err := d.lock(); err != nil {
+		return err
+	}
+	t := d.task
+	if d.baseChanged(p, rs.NewBase) || t.Get("base_sha") != rs.Cut {
+		return errBaseChanged
 	}
 	ls, err := t.read()
 	if err == nil {
@@ -238,16 +284,20 @@ func (d driver) askBase(step worker.BaseChecked, parent string) error {
 	return nil
 }
 
-// retargetToBase points the task's PR at its base when it targets another
-// branch. It waits until origin has the branch as it is here, on that base, so
-// the PR never shows commits that aren't the task's own, and until GitHub takes
-// it.
-func (d driver) retargetToBase(p *Project) error {
+// retargetToBase points the task's PR at base, the one its branch is on here,
+// when it targets another branch. It waits until origin has the branch as it is
+// here, so the PR never shows commits that aren't the task's own, and until
+// GitHub takes it. It fails with errBaseChanged when the task's base isn't base
+// any more, before GitHub moved the PR or after.
+func (d driver) retargetToBase(p *Project, base string) error {
 	defer d.unlock()
 	if err := d.lock(); err != nil {
 		return err
 	}
-	t, base := d.task, d.task.Base()
+	if d.baseChanged(p, base) {
+		return errBaseChanged
+	}
+	t := d.task
 	reason := d.branches(p.Name).retargetReason(t, p.Repo())
 	if reason == "" {
 		return nil
@@ -260,17 +310,22 @@ func (d driver) retargetToBase(p *Project) error {
 		return wait{fmt.Sprintf("%s, and origin doesn't have the branch on %s yet", reason, base)}
 	}
 	recorded, refused, err := d.retargetAndRecord(p, t, reason, base)
-	switch {
-	case err != nil:
+	if err != nil {
 		return err
+	}
+	if recorded {
+		t.Touch()
+		if err := d.commitWrite("retarget"); err != nil {
+			return fail("%s goes no further: crew couldn't record its PR's new base: %v", t.ID(), err)
+		}
+	}
+	switch {
+	case d.baseChanged(p, base):
+		return errBaseChanged
 	case refused != nil:
 		return wait{refused.Error()}
 	case !recorded:
 		return wait{"the task changed while GitHub moved its PR, so crew recorded no new base for the PR"}
-	}
-	t.Touch()
-	if err := d.commitWrite("retarget"); err != nil {
-		return fail("%s goes no further: crew couldn't record its PR's new base: %v", t.ID(), err)
 	}
 	return nil
 }

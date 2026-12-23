@@ -480,6 +480,86 @@ func TestBaseCheckSendsAHardRebaseToBeSettled(t *testing.T) {
 	}
 }
 
+// holdBranchRebase holds crew's rebase of the branch, in the hook git runs once crew
+// has switched the worktree off it, until the test lets it go.
+func holdBranchRebase(t *testing.T, f testCrew) (started, release func()) {
+	t.Helper()
+	hold, started, release := shellHold(t, "crew never began the rebase")
+	gitHook(t, f.repo, "post-checkout", hold)
+	return started, release
+}
+
+// changeWhile has another crew command set the task's keys, under the ledger
+// lock, while the call hold holds is running. done waits until it has.
+func (f testCrew) changeWhile(t *testing.T, task Task, hold func(t *testing.T, f testCrew) (started, release func()), kv ...string) (done func()) {
+	t.Helper()
+	started, release := hold(t, f)
+	changed := make(chan struct{})
+	go func() {
+		defer close(changed)
+		defer release()
+		started()
+		other := f.another()
+		if err := other.lock(); err != nil {
+			t.Errorf("another crew command can't change the ledger meanwhile: %v", err)
+			return
+		}
+		defer other.unlock()
+		f.set(t, task, kv...)
+	}()
+	return func() { <-changed }
+}
+
+// A task given another base while git or GitHub works for its base check, which
+// keeps no other crew command from the ledger, doesn't start its step on the
+// old one: the check starts over, and the branch goes to be moved to the new
+// base. A rebase onto the old one leaves the branch as it was.
+func TestBaseCheckStartsOverWhenTheBaseChangesMeanwhile(t *testing.T) {
+	for name, c := range map[string]struct {
+		move    int // which of parentMoves makes the check that calls it
+		hold    func(t *testing.T, f testCrew) (started, release func())
+		rebased bool // whether the rebase was made before the base changed
+	}{
+		"while crew rebases":            {0, holdBranchRebase, false},
+		"while crew pushes":             {0, holdPush, true},
+		"while GitHub retargets the PR": {1, holdRetarget, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task := baseCheckedTask(t, true)
+			gitRepo{t, f.repo}.git("push", "-q", "origin", "main:refs/heads/release")
+			startsAt, before := task.Get("base_sha"), f.branchState(t)
+			onto, _ := parentMoves[c.move].move(t, f)
+			if c.rebased {
+				startsAt = onto
+			}
+			done := f.changeWhile(t, task, c.hold, "base", "release")
+			f.wantToBeSettled(t, f.enter(t, task, worker.Observing{}), "the task's base is release now, and the branch doesn't start there: move it, keeping only the task's own commits, the ones after "+startsAt)
+			done()
+			if task.Base() != "release" {
+				t.Errorf("the task's base is %s, want release, as it was set", task.Base())
+			}
+			if n := restacks(t, task); n != 1 {
+				t.Errorf("crew began %d rebases, want 1", n)
+			}
+			if !c.rebased {
+				f.wantUntouched(t, task, before)
+			}
+		})
+	}
+}
+
+// A rebase that cut where the task's base_sha no longer says to is made again,
+// from the branch as it was.
+func TestBaseCheckRebasesAgainWhenTheCutChangesMeanwhile(t *testing.T) {
+	f, task := baseCheckedTask(t, true)
+	first := gitRepo{t, f.worktree()}.git("rev-parse", task.Get("base_sha")+"^")
+	onto, base := parentMoves[2].move(t, f)
+	done := f.changeWhile(t, task, holdBranchRebase, "base_sha", first)
+	f.wantStarts(t, task, worker.Observing{})
+	done()
+	f.wantOn(t, task, onto, base, first, 2)
+}
+
 // wantToBeSettled drives the task, and checks that it goes from observing to
 // resolving with no call, told why.
 func (f testCrew) wantToBeSettled(t *testing.T, task Task, why string) {
