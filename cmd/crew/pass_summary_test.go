@@ -257,14 +257,14 @@ func TestPassSummaryTakesTheAuthorsJudgement(t *testing.T) {
 		b.rs.judge(t, "2026-12-01 12:00", finding, judged)
 	}
 	judge(first[1], FindingOutcome{Kind: OutcomeProposal, Handling: worker.Handling{Proposal: "013-split-it.md", Why: "its fix would take the PR past 1000 lines"}, Verdict: VerdictAgree, Severity: SeverityFixLater})
-	judge(second[0], FindingOutcome{Kind: OutcomeFixed, Handling: inCommits("def5678"), Verdict: VerdictAgree, Severity: SeverityNitpick})
+	judge(second[0], FindingOutcome{Kind: OutcomeFixed, Handling: worker.Handling{Commits: inCommits("def5678").Commits, LeftUndone: worker.LeftUndone{Why: "also in the importer"}}, Verdict: VerdictAgree, Severity: SeverityNitpick})
 	judge(second[1], FindingOutcome{Kind: OutcomeLeftForUser, Verdict: VerdictDisagree, Severity: SeverityDisputed})
 	judge(second[2], FindingOutcome{Kind: OutcomeLeftForUser, Handling: worker.Handling{Why: "verdict changed since review 1"}, Verdict: VerdictDisagree, Severity: SeverityDisputed, Flipped: true})
 	judge(second[3], FindingOutcome{Kind: OutcomeLeftForUser, Handling: worker.Handling{Why: "its fix would cross criterion 2"}, Verdict: VerdictAgree, Severity: SeverityMustFix})
 	want := "## Automated review\n\n2 automated reviews ran before this PR was ready for you. Each was by a Claude reviewer. Review 1 read the whole PR, and the other only the commits since the last finished review. The last came back clean; the small improvement made after it hasn't been reviewed again.\n\n" +
 		"**Fixed**\n- [must fix] a nil map (abc1234)\n- [nitpick; its reviewer said must fix] another nil map (def5678)\n\n" +
 		"**Left for later**\n- a long function — its fix would take the PR past 1000 lines\n\n" +
-		"**Left for you**\n- [disputed; its reviewer said must fix] a missing index — disputed\n- [disputed; its reviewer said must fix] a race — disputed, reviews disagreed about it\n- a breaking rename — its fix would cross criterion 2\n"
+		"**Left for you**\n- [nitpick; its reviewer said must fix] another nil map — also in the importer\n- [disputed; its reviewer said must fix] a missing index — disputed\n- [disputed; its reviewer said must fix] a race — disputed, reviews disagreed about it\n- a breaking rename — its fix would cross criterion 2\n"
 	if got, err := passSummary(recordedReviews(b.rs), 1, false, "main"); err != nil || got != want {
 		t.Errorf("passSummary = %v\n%s\nwant\n%s", err, got, want)
 	}

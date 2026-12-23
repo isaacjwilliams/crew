@@ -259,7 +259,7 @@ func (p reviewPass) findings(base string) ([]summarySection, error) {
 			heading, line := f.summaryLine(base)
 			lines[heading] = append(lines[heading], line)
 			if f.Outcome.Kind == OutcomeFixed && f.Outcome.leftForUser() {
-				lines["Left for you"] = append(lines["Left for you"], withWhy(f.Title, f.Outcome.LeftUndone.Why))
+				lines["Left for you"] = append(lines["Left for you"], withWhy(f.summaryTitle(), f.Outcome.LeftUndone.Why))
 			}
 		}
 	}
@@ -274,26 +274,34 @@ func (p reviewPass) findings(base string) ([]summarySection, error) {
 
 // summaryLine is the line in a summary of a finding with an outcome the
 // summary lists, and the heading it goes under. Under Fixed and Already on
-// <base> it starts with the finding's severity; under the others it does only
-// when the author changed the severity its reviewer gave.
+// <base> it starts with the finding's severity; under the others it starts with
+// summaryTitle.
 func (f Finding) summaryLine(base string) (heading, line string) {
 	o := f.Outcome
-	withSeverity := fmt.Sprintf("[%s] %s", besideReviewers(string(f.Severity), string(f.ReviewerSeverity)), f.Title)
-	title := f.Title
-	if f.Severity != f.ReviewerSeverity {
-		title = withSeverity
-	}
 	switch {
 	case o.Kind == OutcomeFixed:
-		return "Fixed", fmt.Sprintf("%s (%s)", withSeverity, strings.Join(o.fixedIn("PR description"), ", "))
+		return "Fixed", fmt.Sprintf("%s (%s)", f.titleWithSeverity(), strings.Join(o.fixedIn("PR description"), ", "))
 	case o.Kind == OutcomeLeftForUser:
-		return "Left for you", withWhy(title, f.whyLeft())
+		return "Left for you", withWhy(f.summaryTitle(), f.whyLeft())
 	}
 	// The one kind left: a proposal.
 	if f.PreExisting {
-		return "Already on " + base, withWhy(withSeverity, o.Why)
+		return "Already on " + base, withWhy(f.titleWithSeverity(), o.Why)
 	}
-	return "Left for later", withWhy(title, o.Why)
+	return "Left for later", withWhy(f.summaryTitle(), o.Why)
+}
+
+// summaryTitle is the finding's title, after its severity only when the author
+// changed the one its reviewer gave.
+func (f Finding) summaryTitle() string {
+	if f.Severity != f.ReviewerSeverity {
+		return f.titleWithSeverity()
+	}
+	return f.Title
+}
+
+func (f Finding) titleWithSeverity() string {
+	return fmt.Sprintf("[%s] %s", besideReviewers(string(f.Severity), string(f.ReviewerSeverity)), f.Title)
 }
 
 // whyLeft is why the finding was left for the user, in a few words. What the
