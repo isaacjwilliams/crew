@@ -715,7 +715,8 @@ func TestDriverTellsACallItsAnswerFromBeforeAConflict(t *testing.T) {
 // conflict, when the resolution was judged to need no review too.
 func TestDriverTellsACallItsAnswersAfterAResolutionThatNeedsNoReview(t *testing.T) {
 	gathering := worker.GatheringEvidence{}
-	swapReading(t, func(s worker.Resolving) reading { // the three readings are still to come
+	// These three steps have no readings yet, so the test gives them theirs.
+	swapReading(t, func(s worker.Resolving) reading {
 		return readAs(func(r worker.Resolved) stepMove {
 			return stepMove{"ResolvedAfterReview", s.ResolvedAfterReview(r)}
 		})
@@ -759,12 +760,15 @@ func TestDriverTellsACallItsAnswersAfterAResolutionThatNeedsNoReview(t *testing.
 
 			head := gitRepo{t, task.Worktree()}.git("rev-parse", "HEAD")
 			resolved := try{outcome: agenttest.Returns(`{"result":{"head":"` + head + `"}}`)}
+			// Resolving's call, JudgingResolution's, then the step's, which asks so
+			// that the drive ends.
 			tries := []try{resolved, judged, tryAsks}
-			if c.answers != nil {
+			if c.answers != nil { // Resolving and JudgingResolution each ask first
 				tries = []try{tryAsks, resolved, tryAsks, judged, tryAsks}
 			}
 			calls := f.driveTries(t, task, tries, c.answers...)
-			// The step's call resumes the worker session, where Resolving's ran last.
+			// The step's call resumes the worker session. The last call there was
+			// Resolving's, not its own, so it's told its whole prompt and every answer.
 			want := made{"a", callReturned, told(gathering, c.want...)}
 			if got := calls[len(calls)-1]; got != want {
 				t.Errorf("the step's call is\n%q\nwant\n%q", got, want)
