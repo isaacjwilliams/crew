@@ -193,9 +193,15 @@ func clean(wt string) error {
 // onBranch checks that the worktree wt has the task's branch checked out, so
 // the head crew records is the branch's.
 func onBranch(wt, branch string) error {
-	on, err := checkedOut(wt)
-	if err != nil {
-		return fmt.Errorf("crew couldn't check that the worktree is on the task's branch: %w", err)
+	on, unread := checkedOut(wt)
+	return wrongBranch(branch, on, unread)
+}
+
+// wrongBranch is why a worktree that checkedOut read as on, or couldn't read,
+// isn't on branch. It's nil when it is.
+func wrongBranch(branch, on string, unread error) error {
+	if unread != nil {
+		return fmt.Errorf("crew couldn't check that the worktree is on the task's branch: %w", unread)
 	}
 	if on != branch {
 		return fmt.Errorf("the worktree isn't on the task's branch, %s", branch)

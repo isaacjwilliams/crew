@@ -71,11 +71,12 @@ func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (leftStep bo
 // the task's branch. It's nil when it is.
 func (d driver) offBranchFault() error {
 	wt := d.task.Worktree()
-	err := onBranch(wt, d.task.Branch())
+	on, unread := checkedOut(wt)
+	err := wrongBranch(d.task.Branch(), on, unread)
 	if err == nil {
 		return nil
 	}
-	if on, unread := checkedOut(wt); unread == nil {
+	if unread == nil {
 		if on == "" {
 			on = "no branch"
 		}
