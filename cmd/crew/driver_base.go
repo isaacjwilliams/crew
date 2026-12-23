@@ -25,9 +25,12 @@ import (
 // that runs again carries on from the last one's work, and from why crew
 // refused it.
 //
+// A step that stays put fails when the worktree is off the task's branch, so its
+// call never starts in another branch's checkout.
+//
 // What crew couldn't read or do is left for the next base check, except in
 // HandingOver, which needs all of it: it waits for origin or GitHub, and fails
-// on anything else, such as a worktree that's off the task's branch.
+// on anything else, such as a branch it can't fast-forward.
 func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (leftStep bool, err error) {
 	if len(callsOn(place.records, func(c *Called) bool { return c.Step == place.at.ID })) > 0 {
 		return false, nil
@@ -46,11 +49,30 @@ func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (leftStep bo
 	for errors.Is(err, errPlacementChanged) {
 		leftStep, undone, err = d.putOnBase(p, step, baseSet)
 	}
-	if _, handingOver := step.(worker.HandingOver); handingOver && undone != nil && !leftStep && err == nil {
-		return false, undone
+	if leftStep || err != nil {
+		d.noteWait("the next base check has more to do", undone)
+		return leftStep, err
+	}
+	if _, handingOver := step.(worker.HandingOver); handingOver && undone != nil {
+		return false, errors.Join(undone, d.offItsBranch())
 	}
 	d.noteWait("the next base check has more to do", undone)
-	return leftStep, err
+	return false, d.offItsBranch()
+}
+
+// offItsBranch is why no step may start in the task's worktree: it isn't on the
+// task's branch. It's nil when it is.
+func (d driver) offItsBranch() error {
+	wt := d.task.Worktree()
+	err := onBranch(wt, d.task.Branch())
+	if err == nil {
+		return nil
+	}
+	on, failed := git(wt, "rev-parse", "--abbrev-ref", "HEAD")
+	if failed != nil || on == "HEAD" { // detached
+		on = "no branch"
+	}
+	return fail("%s goes no further: %v; %s is on %s", d.task.ID(), err, wt, on)
 }
 
 // baseJustSet says whether at, the task's newest step, was entered by the
@@ -65,20 +87,21 @@ func baseJustSet(records []Record, at Record) bool {
 // one, so it has to start over.
 var errPlacementChanged = errors.New("where the task's branch belongs changed during its base check")
 
-// A branchPlacement is what the ledger says of where a task's branch belongs,
-// which a base check decides by. Another crew command can change any of it while
-// git or GitHub works.
+// A branchPlacement is what the ledger says of where a task's branch belongs, and
+// where it's worked on, which a base check decides by. Another crew command can
+// change any of it while git or GitHub works.
 type branchPlacement struct {
 	branch    string
 	base      string // the branch it belongs on (effectiveBase)
 	baseSHA   string // where it starts on that, as recorded
 	abandoned string // the task it's stacked on (abandonedParent), when that was abandoned
+	worktree  string
 }
 
 // branchPlacement is the task's placement now. Call it with the ledger lock held.
 func (d driver) branchPlacement(p *Project) branchPlacement {
 	t, idx := d.task, d.branches(p.Name)
-	now := branchPlacement{branch: t.Branch(), base: idx.effectiveBase(t), baseSHA: t.Get("base_sha")}
+	now := branchPlacement{branch: t.Branch(), base: idx.effectiveBase(t), baseSHA: t.Get("base_sha"), worktree: t.Worktree()}
 	if gone, ok := idx.abandonedParent(t); ok {
 		now.abandoned = gone.ID()
 	}
