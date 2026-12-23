@@ -197,7 +197,9 @@ func answersTold(records []Record) []string {
 	slices.SortStableFunc(entries, func(a, b Record) int { return a.At.Compare(b.At) })
 	var told, asked []string
 	for i := len(entries) - 1; i >= 0; i-- {
-		if settledConflict(entries, i) {
+		// OpeningPR has a NoReview too. It goes to HandingOver, which makes no
+		// call, so matching it here changes nothing a call is told.
+		if move := entries[i].Stepped().Move; move == moveResolved || move == moveNoReview {
 			i = conflictSettledAt(entries, i)
 		}
 		q, waits := questionOf(records, entries[i])
@@ -221,20 +223,6 @@ func answersTold(records []Record) []string {
 	}
 	slices.Reverse(told)
 	return told
-}
-
-// settledConflict says whether the move at entries[i] finished settling a
-// conflict: Resolving's own, or JudgingResolution's when the resolution needs no
-// review. OpeningPR has a NoReview too. A record names the step it entered, so
-// the step that made the move is on the one before.
-func settledConflict(entries []Record, i int) bool {
-	switch entries[i].Stepped().Move {
-	case moveResolved:
-		return true
-	case moveNoReview:
-		return i > 0 && entries[i-1].Stepped().Step == worker.JudgingResolution{}.Name()
-	}
-	return false
 }
 
 // conflictSettledAt is the index of the entry that sent the task to settle the

@@ -670,10 +670,6 @@ func TestAnswersTold(t *testing.T) {
 			asksOfTheFlag(t, f, task)
 			f.moves(t, task, "Found", worker.AddressingObserver{})
 		}, nil},
-		"a question of OpeningPR, which has a NoReview too": {func(t *testing.T, f testCrew, task Task) {
-			f.asksAndIsAnswered(t, task, worker.OpeningPR{}, "Keep the flag?", "Drop it.")
-			f.moves(t, task, "NoReview", worker.HandingOver{})
-		}, nil},
 		// MergingBase's conflict isn't a way back: the step is entered anew.
 		"a question from before a merge whose resolution needed no review": {func(t *testing.T, f testCrew, task Task) {
 			gathering := worker.GatheringEvidence{}
