@@ -27,8 +27,8 @@ type driver struct {
 // drive runs t's steps until t waits on someone or has ended, a step's work
 // waits on origin or GitHub, or no call may start. A call that's refused, fails
 // or dies runs again, up to maxTries. One that couldn't resume its session runs
-// again too, and doesn't count. The driver fails when a call ends any other way with no move, and when
-// it can't record what it did. A wait is no failure: it goes in drive.log, and
+// again too, and doesn't count. The driver fails when a call ends any other way
+// with no move, and when it can't record what it did. A wait is no failure: it goes in drive.log, and
 // the next driver tries again.
 func (c *Crew) drive(t Task, a agent.Agent, prompt func(worker.Caller) string) error {
 	held, err := c.driverLock(t)
