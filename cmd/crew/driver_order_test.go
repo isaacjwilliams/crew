@@ -93,8 +93,20 @@ func TestAddedRecordsComeAfterTheDriversLast(t *testing.T) {
 	}
 }
 
+// turnedRound are the task's records with both their lines and their times the
+// other way round, so only what they come after says which was made first.
+func turnedRound(t *testing.T, task Task) []Record {
+	t.Helper()
+	records := recordsAfter(t, task, 0)
+	for i := range records {
+		records[i].At = records[i].At.Add(-time.Duration(i) * time.Hour)
+	}
+	slices.Reverse(records)
+	return records
+}
+
 // What a step's calls leave the next one goes by the order they were made in,
-// though a merge put them in the file the other way round.
+// whatever their lines and times.
 func TestTriesGoByTheOrderOfTheCalls(t *testing.T) {
 	task := learnTask(t, "## Log\n")
 	at := add(t, task, Record{Payload: &Stepped{Step: "observing", Move: "Under"}})
@@ -102,15 +114,14 @@ func TestTriesGoByTheOrderOfTheCalls(t *testing.T) {
 		call := add(t, task, Record{Payload: &Called{Step: at.ID, Session: why, Host: "here"}})
 		add(t, task, Record{Payload: &CallEnded{Call: call.ID, Outcome: callRefused, Why: why}})
 	}
-	records := recordsAfter(t, task, 0)
-	slices.Reverse(records)
+	records := turnedRound(t, task)
 	if tried := triesAt(records, at); tried.refused != "second" {
 		t.Errorf("the last return refused was refused because %q, want second", tried.refused)
 	}
 }
 
-// What a session's next call starts from is what its last one left, though a
-// merge put them in the file the other way round.
+// What a session's next call starts from is what its last one left, whatever
+// the lines and times of the two.
 func TestASessionsLastCallIsTheLastMade(t *testing.T) {
 	task := learnTask(t, "## Log\n")
 	at := add(t, task, Record{Payload: &Stepped{Step: "observing", Move: "Under"}})
@@ -121,8 +132,7 @@ func TestASessionsLastCallIsTheLastMade(t *testing.T) {
 		ended.Call = add(t, task, Record{Payload: &Called{Step: at.ID, Session: "s", Host: "here"}}).ID
 		add(t, task, Record{Payload: &ended})
 	}
-	records := recordsAfter(t, task, 0)
-	slices.Reverse(records)
+	records := turnedRound(t, task)
 	if lastReturned(records, "s", "observing") {
 		t.Error("the session's last call is said to have returned, want the one that died")
 	}
