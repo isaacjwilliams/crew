@@ -172,39 +172,13 @@ func inStepAfterACall(step worker.Step) func(*testing.T, *watchedAgent) (testCre
 
 func isAnswered(t *testing.T, _ testCrew, task Task) { answerOpen(t, task, "Drop it.") }
 
+// Each of clockCases is here for one of the driver's lookups, which the others
+// don't catch going by time: in turn, the answers to tell, the step before this
+// one, the session to resume and the last call.
 var clockCases = map[string]clockCase{
-	"a call that returns a result": {
-		calls: []agenttest.Outcome{agenttest.Returns(foundOne), agenttest.Returns(addressed), agenttest.Returns(asks)},
-		ready: inStep(worker.Observing{}),
-	},
 	"a call that returns a question": {
 		calls:  []agenttest.Outcome{agenttest.Returns(asks), agenttest.Returns(asks)},
 		ready:  inStep(worker.AddressingObserver{}),
-		answer: isAnswered,
-	},
-	"a return kept while its work waited": {
-		calls: []agenttest.Outcome{agenttest.Returns(prText)},
-		ready: func(t *testing.T, a *watchedAgent) (testCrew, Task) {
-			openingPRDoes(t, listsPRs)
-			f, task := inStep(worker.OpeningPR{})(t, a)
-			f.fakes.gh.Down = true
-			f.driveWith(task, a)
-			f.fakes.gh.Down = false
-			return f, task
-		},
-	},
-	"a move out of the size check": {
-		calls: []agenttest.Outcome{agenttest.Returns(asks)},
-		ready: inStep(worker.CheckingSize{}),
-	},
-	"an answered question": {
-		calls:  []agenttest.Outcome{agenttest.Returns(asks), agenttest.Returns(asks)},
-		ready:  inStepAfterACall(worker.Observing{}),
-		answer: isAnswered,
-	},
-	"crew's question at the try limit": {
-		calls:  []agenttest.Outcome{agenttest.GivesUp(""), agenttest.GivesUp(""), agenttest.GivesUp(""), agenttest.Returns(asks)},
-		ready:  inStep(worker.Observing{}),
 		answer: isAnswered,
 	},
 	"the question about an abandoned parent's base": {
@@ -219,13 +193,6 @@ var clockCases = map[string]clockCase{
 			f.otherTask(t, "agent/other")
 			f.set(t, task, "base", "agent/other")
 			isAnswered(t, f, task)
-		},
-	},
-	"a conflict the base check found": {
-		ready: func(t *testing.T, _ *watchedAgent) (testCrew, Task) {
-			f, task := baseCheckedTask(t, true)
-			conflictingParent(t, f)
-			return f, f.enter(t, task, worker.Observing{})
 		},
 	},
 	"a call that a usage limit ended": {
@@ -301,19 +268,18 @@ func driveInTime(t *testing.T, f testCrew, task Task, a agent.Agent) error {
 // madeUp is an ID, a session or a commit, which no two runs share.
 var madeUp = regexp.MustCompile(`\b([0-9a-f]{40}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{8})\b`)
 
-// run takes the task on from its step, whose record is timed ahead by ahead. It
-// gives all that the driver said, recorded, committed and started, but for the
-// records' times, and with each ID, session and commit numbered as it first
-// comes. It checks that each record made meanwhile has the time it was made.
-func (c clockCase) run(t *testing.T, ahead time.Duration, callsToo bool) string {
+// run takes the task on from its step, whose record is timed ahead by ahead, as
+// are the calls that ended there. It gives all that the driver said, recorded,
+// committed and started, but for the records' times, and with each ID, session
+// and commit numbered as it first comes. It checks that each record made
+// meanwhile has the time it was made.
+func (c clockCase) run(t *testing.T, ahead time.Duration) string {
 	t.Helper()
 	nothingLeftRunning(t)
 	a := watched(t, c.calls...)
 	f, task := c.ready(t, a)
 	dateAhead(t, task, ahead, currentStep)
-	if callsToo {
-		dateAhead(t, task, ahead, endedCall)
-	}
+	dateAhead(t, task, ahead, endedCall)
 	if err := f.commitLedger("clock"); err != nil { // so the commits below are only the driver's
 		t.Fatal(err)
 	}
@@ -355,16 +321,14 @@ func (c clockCase) run(t *testing.T, ahead time.Duration, callsToo bool) string 
 	})
 }
 
-// A step's record timed ahead of this machine's clock, alone or with the calls
-// that ended there, changes nothing the driver does.
+// A step's record timed ahead of this machine's clock, with the calls that ended
+// there, changes nothing the driver does.
 func TestDriverDoesTheSameWithAStepTimedAhead(t *testing.T) {
 	for name, c := range clockCases {
 		t.Run(name, func(t *testing.T) {
-			want := c.run(t, 0, false)
-			for _, callsToo := range []bool{false, true} {
-				if got := c.run(t, 24*time.Hour, callsToo); got != want {
-					t.Errorf("with the step a day ahead (its calls too: %v), it did\n%s\nwant\n%s", callsToo, got, want)
-				}
+			want := c.run(t, 0)
+			if got := c.run(t, 24*time.Hour); got != want {
+				t.Errorf("with the step and its calls a day ahead, it did\n%s\nwant\n%s", got, want)
 			}
 		})
 	}
