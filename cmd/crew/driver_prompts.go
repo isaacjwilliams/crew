@@ -11,8 +11,8 @@ import (
 // prompts are the steps' prompts, prompts/<step>.md. They're built into the
 // binary, so a prompt always explains the result type its call is held to.
 // Each repeats the instructions agents/implementer.md gives for its step, for as
-// long as workers run from that file: change both together. A test compares the
-// words they share.
+// long as workers run from that file: change both together. A test compares
+// some of the words they share, not all.
 //
 //go:embed prompts/*.md
 var prompts embed.FS

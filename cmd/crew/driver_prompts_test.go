@@ -74,8 +74,8 @@ func TestStepPromptIsFilledInFromTheTask(t *testing.T) {
 }
 
 // A step's prompt and agents/implementer.md give the same instructions, for as
-// long as workers run from that file. These are the ones both word the same:
-// when one side changes its words, the other's need the same change.
+// long as workers run from that file. These are some that both word the same: when
+// one side changes its words, the other's need the same change.
 func TestStepPromptsAgreeWithTheImplementersProfile(t *testing.T) {
 	profile := implementerMD(t)
 	_, after, _ := strings.Cut(profile, "**Write tests to the narrowest-layer rule.** ")
