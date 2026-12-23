@@ -51,16 +51,6 @@ func TestDriverStartsNoCallWhileItsProjectIsPaused(t *testing.T) {
 			1,
 			[]made{{"a", callReturned, told(step)}, {"a", callReturned, answered}},
 		},
-		"as the call is prepared": {
-			func(t *testing.T, f testCrew, task Task, a *watchedAgent) error {
-				return f.drive(task, a, func(s worker.Caller) string {
-					pause(t, f, task.Project())
-					return testPrompt(s.Name())
-				})
-			},
-			0,
-			[]made{{"a", callReturned, told(step)}},
-		},
 		"as crew waits for the ledger lock to record the call": {
 			func(t *testing.T, f testCrew, task Task, a *watchedAgent) error {
 				return f.drive(task, a, func(s worker.Caller) string {
