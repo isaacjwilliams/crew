@@ -653,7 +653,7 @@ func (f testCrew) wantSettling(t *testing.T, task Task, to, why string) {
 	if to != "resolving" || f.resolving(t, task).Then.Name() != "observing" {
 		t.Fatalf("the driver came to the work of %q, want resolving, for observing", to)
 	}
-	at, _ := newest(recordsAfter(t, task, 0), func(r Record) bool { return r.Stepped() != nil })
+	at, _ := lastDriverRecord(recordsAfter(t, task, 0), func(r Record) bool { return r.Stepped() != nil })
 	if s := at.Stepped(); s.Move != "Conflicted" || s.Why != why {
 		t.Errorf("the move is %s, told %q; want Conflicted, told %q", s.Move, s.Why, why)
 	}
