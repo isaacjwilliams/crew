@@ -175,7 +175,7 @@ func lastReturn(a agent.Agent, call agent.Call, spec agent.Spec, diagnostics io.
 		case <-time.After(readEvery):
 		}
 		err = said.read(a, spec, diagnostics)
-		if said.progress.TurnsOver() || err != nil {
+		if said.progress.InputCanClose() || err != nil {
 			call.CloseInput()
 		}
 	}

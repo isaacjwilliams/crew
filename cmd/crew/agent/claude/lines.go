@@ -36,7 +36,7 @@ type Line struct {
 	// A task_started line says a command has started running, and a
 	// task_notification what became of it. A background_tasks_changed line
 	// lists every task running in the background. RunID is the same on all
-	// three.
+	// three, and is what Origin names a task by.
 	TaskID string `json:"task_id"`
 	RunID  string `json:"run_id"`
 	Status string `json:"status"`

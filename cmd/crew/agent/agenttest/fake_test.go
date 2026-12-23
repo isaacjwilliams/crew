@@ -184,7 +184,7 @@ func TestBackgroundWorkThatEndsBetweenTurnsStartsATurnWithNothingToDo(t *testing
 			t.Errorf("after event %d of %d, done is %v: %+v", i+1, len(events), progress.Done(), events)
 		}
 	}
-	if want := []agent.Event{agent.InTurn{Now: true}, agent.Told{ID: "tool-1"}, agent.InTurn{Now: false}}; !slices.Equal(events[returned+2:], want) {
+	if want := []agent.Event{agent.TurnBegan{}, agent.Told{ID: "tool-1"}, agent.TurnEmpty{}}; !slices.Equal(events[returned+2:], want) {
 		t.Errorf("once the turn returned and the work ended, the call wrote %+v, want %+v", events[returned+2:], want)
 	}
 }
@@ -215,7 +215,7 @@ func TestBackgroundWorkThatEndsInAnInterruptedTurnStartsATurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, events := finish(t, f, spec, call)
-	want := []agent.Event{agent.InTurn{Now: true}, agent.Told{ID: "tool-1"}, agent.InTurn{Now: false}}
+	want := []agent.Event{agent.TurnBegan{}, agent.Told{ID: "tool-1"}, agent.TurnEmpty{}}
 	if last := events[len(events)-3:]; !slices.Equal(last, want) {
 		t.Errorf("the call ended with %+v, want %+v", last, want)
 	}
@@ -258,7 +258,7 @@ func TestExitsWithoutEndingItsTurn(t *testing.T) {
 	if err := call.Wait(); err == nil {
 		t.Error("Wait returned no error for a call that exited in the middle of its turn")
 	}
-	if events, _, err := f.Read(spec, 0); err != nil || !slices.Equal(events, []agent.Event{agent.InTurn{Now: true}}) {
+	if events, _, err := f.Read(spec, 0); err != nil || !slices.Equal(events, []agent.Event{agent.TurnBegan{}}) {
 		t.Errorf("the call wrote %+v (%v), not just its turn's start", events, err)
 	}
 }
@@ -506,7 +506,7 @@ func showsACommand(t *testing.T, f *agenttest.Fake, spec agent.Spec) bool {
 // justOneTurn says whether events are a turn that ends as want does, and
 // nothing else.
 func justOneTurn(events []agent.Event, want agent.TurnEnded) bool {
-	return len(events) == 2 && events[0] == agent.InTurn{Now: true} && sameReturn(events[1], want)
+	return len(events) == 2 && events[0] == agent.TurnBegan{} && sameReturn(events[1], want)
 }
 
 // sameReturn says whether e ends a turn as want does, with the same error,

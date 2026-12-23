@@ -397,7 +397,7 @@ func (c *call) advance() error {
 
 func (c *call) begin(steps []step, size int) {
 	c.turn = &turn{steps: steps}
-	c.write(agent.InTurn{Now: true})
+	c.write(agent.TurnBegan{})
 	c.spend("", size, 0)
 }
 
@@ -408,9 +408,9 @@ func (c *call) beginTold() {
 	ended := c.untold[0]
 	c.untold = c.untold[1:]
 	if c.later == "" {
-		c.write(agent.InTurn{Now: true})
+		c.write(agent.TurnBegan{})
 		c.write(agent.Told{ID: ended})
-		c.write(agent.InTurn{Now: false})
+		c.write(agent.TurnEmpty{})
 		return
 	}
 	c.begin([]step{{kind: returnStep, arg: c.later}}, 0)

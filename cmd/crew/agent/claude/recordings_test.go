@@ -600,12 +600,10 @@ func assertTurns(t *testing.T, events []agent.Event, want ...string) {
 	var got []string
 	for _, e := range events {
 		switch e := e.(type) {
-		case agent.InTurn:
-			if e.Now {
-				got = append(got, "turn starts")
-			} else {
-				got = append(got, "nothing to do")
-			}
+		case agent.TurnBegan:
+			got = append(got, "turn starts")
+		case agent.TurnEmpty:
+			got = append(got, "nothing to do")
 		case agent.TurnEnded:
 			got = append(got, "returns")
 		case agent.Background:

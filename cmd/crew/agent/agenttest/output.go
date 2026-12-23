@@ -17,7 +17,8 @@ type line struct {
 	Said       *agent.Said       `json:"said,omitempty"`
 	ToolCall   *agent.ToolCall   `json:"tool_call,omitempty"`
 	ToolDone   *agent.ToolDone   `json:"tool_done,omitempty"`
-	InTurn     *agent.InTurn     `json:"in_turn,omitempty"`
+	TurnBegan  *agent.TurnBegan  `json:"turn_began,omitempty"`
+	TurnEmpty  *agent.TurnEmpty  `json:"turn_empty,omitempty"`
 	Taken      *agent.Taken      `json:"taken,omitempty"`
 	Background *agent.Background `json:"background,omitempty"`
 	Told       *agent.Told       `json:"told,omitempty"`
@@ -49,8 +50,10 @@ func encode(e agent.Event) line {
 		return line{ToolCall: &e}
 	case agent.ToolDone:
 		return line{ToolDone: &e}
-	case agent.InTurn:
-		return line{InTurn: &e}
+	case agent.TurnBegan:
+		return line{TurnBegan: &e}
+	case agent.TurnEmpty:
+		return line{TurnEmpty: &e}
 	case agent.Taken:
 		return line{Taken: &e}
 	case agent.Background:
@@ -91,8 +94,10 @@ func decode(l line) (agent.Event, error) {
 		return *l.ToolCall, nil
 	case l.ToolDone != nil:
 		return *l.ToolDone, nil
-	case l.InTurn != nil:
-		return *l.InTurn, nil
+	case l.TurnBegan != nil:
+		return *l.TurnBegan, nil
+	case l.TurnEmpty != nil:
+		return *l.TurnEmpty, nil
 	case l.Taken != nil:
 		return *l.Taken, nil
 	case l.Background != nil:

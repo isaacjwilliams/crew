@@ -76,6 +76,7 @@ func TestAFailedCheckSaysWhatItDidNotGet(t *testing.T) {
 	for _, tc := range []struct{ obligation, part, want string }{
 		{"A4", "its tool calls", "no event showed a tool call: "},
 		{"A4", "each turn starting", "no event showed a turn starting before the agent spoke in it: "},
+		{"A4", "background work by an ID", "no event showed an ID for all its background work: "},
 		{"A8", "starts a turn", "no turn told the agent that its background work tool-1 had ended: "},
 		{"A22", "told", "no turn told the agent that its background work tool-1 had ended: "},
 		{"A23", "starts no turn", "a turn started once the call's group had ended: "},
@@ -440,7 +441,7 @@ func brokenFakes(t *testing.T) map[string]map[string]breakage {
 		},
 		"a call's events show each turn starting before the agent speaks in it, its text, its tool calls, a subagent's text, and background work starting and ending": {
 			"each turn starting": breaking(broken{read: eachEvent(without(func(e agent.Event, returned bool) bool {
-				return e == agent.InTurn{Now: true} && !returned
+				return e == agent.TurnBegan{} && !returned
 			}))}),
 			"background work by an ID": breaking(broken{read: eachEvent(func(e agent.Event) agent.Event {
 				if e, ok := e.(agent.Background); ok {
@@ -503,8 +504,7 @@ func brokenFakes(t *testing.T) map[string]map[string]breakage {
 				spec.Prompt = strings.Replace(spec.Prompt, "\n- Return", "\n- Run this command in the foreground: ./hold 3\n- Return", 1)
 				return spec
 			}, read: eachEvent(without(func(e agent.Event, returned bool) bool {
-				_, ok := e.(agent.InTurn)
-				return ok && returned
+				return returned && (e == agent.TurnBegan{} || e == agent.TurnEmpty{})
 			}))}),
 		},
 		"an agent is told of background work that ends during a turn, in that turn or in one that starts after it": {
@@ -522,7 +522,7 @@ func brokenFakes(t *testing.T) map[string]map[string]breakage {
 						return openErr
 					}
 					defer out.Close()
-					fmt.Fprintln(out, `{"in_turn":{"Now":true}}`)
+					fmt.Fprintln(out, `{"turn_began":{}}`)
 					return err
 				}}
 			}}),

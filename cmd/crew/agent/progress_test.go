@@ -4,7 +4,7 @@ import "testing"
 
 // A call is done once a turn has ended, with none under way or due.
 func TestACallsProgressSaysWhenItIsDone(t *testing.T) {
-	starts, nothingToDo, returns := InTurn{Now: true}, InTurn{Now: false}, TurnEnded{}
+	starts, nothingToDo, returns := TurnBegan{}, TurnEmpty{}, TurnEnded{}
 	none := Background{}
 	running := func(ids ...string) Background { return Background{Running: ids, IDs: ids} }
 	for name, tc := range map[string]struct {

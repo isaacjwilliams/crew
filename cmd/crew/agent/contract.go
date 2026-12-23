@@ -241,34 +241,36 @@ func checkEvents(ctx context.Context, impl Implementation, dir string) error {
 		return err
 	}
 	calls := map[string]bool{} // the IDs of the call's own tool calls
-	var inTurn, unstarted, said, called, done, subagentSaid, running, ended bool
+	var inTurn, said, called, done, subagentSaid, running, ended bool
+	started, identified := true, true // until an event shows otherwise
 	for _, e := range r.events {
 		switch e := e.(type) {
-		case InTurn:
-			inTurn = e.Now
-		case TurnEnded:
+		case TurnBegan:
+			inTurn = true
+		case TurnEmpty, TurnEnded:
 			inTurn = false
 		case Said:
-			unstarted = unstarted || e.Agent == "" && !inTurn
+			started = started && (e.Agent != "" || inTurn)
 			said = said || e.Agent == "" && strings.Contains(e.Text, "Starting")
 			subagentSaid = subagentSaid || calls[e.Agent] && strings.Contains(e.Text, "Hello from the subagent")
 		case ToolCall:
-			unstarted = unstarted || e.Agent == "" && !inTurn
+			started = started && (e.Agent != "" || inTurn)
 			calls[e.ID] = e.Agent == ""
 			called = called || e.Agent == ""
 		case ToolDone:
 			done = done || calls[e.ID]
 		case Background:
 			ended = running && len(e.Running) == 0
-			running = running || len(e.Running) > 0 && len(e.IDs) == len(e.Running)
+			running = running || len(e.Running) > 0
+			identified = identified && len(e.IDs) == len(e.Running)
 		}
 	}
 	for _, part := range []struct {
 		what string
 		seen bool
 	}{
-		{"a turn starting before the agent spoke in it", !unstarted}, {"its text", said}, {"a tool call", called}, {"a tool call ending", done}, {"a subagent's text", subagentSaid},
-		{"background work starting", running}, {"background work ending", ended},
+		{"a turn starting before the agent spoke in it", started}, {"its text", said}, {"a tool call", called}, {"a tool call ending", done}, {"a subagent's text", subagentSaid},
+		{"background work starting", running}, {"an ID for all its background work", identified}, {"background work ending", ended},
 	} {
 		if !part.seen {
 			return fmt.Errorf("no event showed %s: %s", part.what, r.heard())
@@ -458,7 +460,8 @@ func (r *run) wantTold() error {
 
 // Contract: agent/A23
 // The background command waits for a file nothing writes, so it still runs when
-// the turn ends, however long the turn took.
+// the turn ends, however long the turn took. A turn started by ending the call
+// would replace a return that was final.
 func checkEndedBetweenTurns(ctx context.Context, impl Implementation, dir string) error {
 	r, err := begin(impl.New(), dir, "", answerSchema, background("./await never"), answers("started"))
 	if err != nil {
@@ -483,7 +486,8 @@ func checkEndedBetweenTurns(ctx context.Context, impl Implementation, dir string
 	if err := r.read(); err != nil {
 		return err
 	}
-	if slices.Contains(r.events[r.seen:], Event(InTurn{Now: true})) {
+	// The turn above looked at every event up to its end.
+	if slices.Contains(r.events[r.seen:], Event(TurnBegan{})) {
 		return fmt.Errorf("a turn started once the call's group had ended: %s", r.heard())
 	}
 	return nil

@@ -497,7 +497,8 @@ type (
 		Agent, ID, Output string
 		Failed            bool
 	}
-	InTurn     struct{ Now bool }              // a turn has started, or had nothing to do
+	TurnBegan  struct{}                        // comes before anything the agent says in the turn
+	TurnEmpty  struct{}                        // the turn had nothing to do
 	Taken      struct{ ID string }             // a message from Send, taken in
 	Background struct{ Running, IDs []string } // what runs in the background now, by description and ID
 	Told       struct{ ID string }             // background work the agent knows has ended
@@ -507,7 +508,8 @@ type (
 func (Said) event()       {}
 func (ToolCall) event()   {}
 func (ToolDone) event()   {}
-func (InTurn) event()     {}
+func (TurnBegan) event()  {}
+func (TurnEmpty) event()  {}
 func (Taken) event()      {}
 func (Background) event() {}
 func (Told) event()       {}

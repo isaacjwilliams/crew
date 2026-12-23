@@ -33,6 +33,8 @@ func (a *Agent) Read(spec agent.Spec, offset int64) ([]agent.Event, int64, error
 			}
 			limit, known = before, true
 		}
+		// A line that ends a turn may say what the turn told the agent, so its
+		// Told goes before its other events.
 		if id := l.told(); id != "" {
 			events = append(events, agent.Told{ID: id})
 		}
@@ -54,7 +56,7 @@ func (l Line) events(spec agent.Spec, limit rateLimit) []agent.Event {
 	case l.Type == "command_lifecycle" && l.State == "started":
 		return []agent.Event{agent.Taken{ID: l.CommandUUID}}
 	case l.Type == "system" && l.Subtype == "init":
-		return []agent.Event{agent.InTurn{Now: true}}
+		return []agent.Event{agent.TurnBegan{}}
 	case l.Type == "system" && l.Subtype == "background_tasks_changed":
 		var b agent.Background
 		for _, t := range l.Tasks {
@@ -66,7 +68,7 @@ func (l Line) events(spec agent.Spec, limit rateLimit) []agent.Event {
 	case l.EndsTurn():
 		return []agent.Event{agent.TurnEnded{Return: l.returned(spec, limit)}}
 	case l.Type == "result": // an empty one
-		return []agent.Event{agent.InTurn{Now: false}}
+		return []agent.Event{agent.TurnEmpty{}}
 	}
 	return nil
 }
