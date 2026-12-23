@@ -170,13 +170,17 @@ func (f *Fake) Start(spec agent.Spec) (agent.Call, error) {
 	if err != nil {
 		return nil, err
 	}
-	// The instructions' steps come first, each on a line of its own.
-	steps, err := parse(instructions + "\n" + spec.Prompt)
-	if err != nil {
-		return nil, err
-	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	// A scripted call takes its outcome's steps, whatever its prompt says.
+	scripted := len(f.next) > 0
+	var steps []step
+	if scripted {
+		steps = f.next[0].steps
+	} else if steps, err = parse(instructions + "\n" + spec.Prompt); err != nil {
+		// The instructions' steps come first, each on a line of its own.
+		return nil, err
+	}
 	if err := os.WriteFile(spec.Output, nil, 0o666); err != nil {
 		return nil, err
 	}
@@ -190,10 +194,6 @@ func (f *Fake) Start(spec agent.Spec) (agent.Call, error) {
 	}
 	if !ok {
 		s = &session{Saved: map[string]agent.Spend{}}
-	}
-	scripted := len(f.next) > 0
-	if scripted {
-		steps = f.next[0].steps
 	}
 	p, err := startProcess(callStart{Spec: spec, Session: *s, Steps: sendSteps(steps)}, func(news session) {
 		f.mu.Lock()
