@@ -686,7 +686,7 @@ func TestDriverRefusesWorkItCouldLoseOrCantFind(t *testing.T) {
 			}
 			return foundNone, []string{"crew couldn't check that the worktree is clean: exit status 128"}
 		}},
-		// At a step with no base check, which would stop before the call.
+		// Not a base-checked step, which would fail before its call starts.
 		"a HEAD git can't read": {worker.ProposingSplit{}, func(wt gitRepo) (string, []string) {
 			if err := os.WriteFile(wt.git("rev-parse", "--path-format=absolute", "--git-path", "HEAD"), []byte("ref: refs/heads/a..b\n"), 0o644); err != nil {
 				wt.t.Fatal(err)

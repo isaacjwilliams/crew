@@ -392,9 +392,9 @@ func (f testCrew) wantStopsOffBranch(t *testing.T, task Task, step worker.Step, 
 	}
 }
 
-// No step that checks its base starts with the worktree off the task's branch and no rebase due, for
-// any driver, until the worktree is back on it. Origin gets the task's own
-// commits meanwhile.
+// With the worktree off the task's branch and no rebase due, no step that
+// checks its base starts, however often the task is driven, until the worktree
+// is back on it. Origin gets the task's own commits meanwhile.
 func TestNoBaseCheckedStepStartsOnAWorktreeOffItsBranch(t *testing.T) {
 	// Each moves one side of the branch, and returns what origin's is to hold:
 	// every commit made here, or what was pushed from elsewhere.
@@ -436,6 +436,21 @@ func TestNoBaseCheckedStepStartsOnAWorktreeOffItsBranch(t *testing.T) {
 	}
 }
 
+// When git can't say what the worktree is on, the driver doesn't either.
+func TestNoBaseCheckedStepStartsOnAHeadGitCantRead(t *testing.T) {
+	f, task := baseCheckedTask(t, true)
+	wt := gitRepo{t, f.worktree()}
+	head := wt.git("rev-parse", "--path-format=absolute", "--git-path", "HEAD")
+	if err := os.WriteFile(head, []byte("ref: refs/heads/a..b\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := f.driveWith(f.enter(t, task, worker.Observing{}), watched(t))
+	want := testTask + " goes no further: crew couldn't check that the worktree is on the task's branch: exit status 128"
+	if err == nil || err.Error() != want {
+		t.Errorf("the driver says %v, want %s", err, want)
+	}
+}
+
 // A task pointed at a checkout of another branch while git or GitHub works for
 // its base check starts no step there. A rebase still due is a call's to make,
 // told the worktree is off the branch; otherwise every driver fails.
@@ -446,10 +461,10 @@ func TestBaseCheckStopsAtAWorktreeMovedMeanwhile(t *testing.T) {
 		hold   func(t *testing.T, f testCrew) (started, release func())
 		due    bool // whether the rebase is still due, not made
 	}{
-		"while crew rebases":               {true, parentGetsCommits, holdBranchRebase, true},
-		"while crew's rebase conflicts":    {true, conflictingParent, holdBranchRebase, true},
-		"while crew pushes, before its PR": {false, parentGetsCommits, holdPush, false},
-		"while GitHub retargets the PR":    {true, parentSquashMerged, holdRetarget, false},
+		"while crew rebases":               {withPR: true, move: parentGetsCommits, hold: holdBranchRebase, due: true},
+		"while crew's rebase conflicts":    {withPR: true, move: conflictingParent, hold: holdBranchRebase, due: true},
+		"while crew pushes, before its PR": {withPR: false, move: parentGetsCommits, hold: holdPush, due: false},
+		"while GitHub retargets the PR":    {withPR: true, move: parentSquashMerged, hold: holdRetarget, due: false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task := baseCheckedTask(t, c.withPR)

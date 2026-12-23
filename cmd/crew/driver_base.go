@@ -25,8 +25,8 @@ import (
 // that runs again carries on from the last one's work, and from why crew
 // refused it.
 //
-// A step that stays put fails when the worktree is off the task's branch, so its
-// call never starts in another branch's checkout.
+// When the check leaves the task at step, it still fails if the worktree is off
+// the task's branch, so no call starts in another branch's checkout.
 //
 // What crew couldn't read or do is left for the next base check, except in
 // HandingOver, which needs all of it: it waits for origin or GitHub, and fails
@@ -53,31 +53,35 @@ func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (leftStep bo
 		d.noteWait("the next base check has more to do", undone)
 		return leftStep, err
 	}
-	if _, handingOver := step.(worker.HandingOver); handingOver && undone != nil {
-		// A fault on this machine fails at once, whatever else waits.
-		if faults := errors.Join(faultsIn(undone), d.offItsBranch()); faults != nil {
-			d.noteWait("the next base check has more to do", undone)
-			return false, faults
-		}
-		return false, undone
+	_, handingOver := step.(worker.HandingOver)
+	offBranch := d.offBranchFault()
+	// A hand-over also fails on every fault in what's left undone.
+	faults := errors.Join(faultsIn(undone), offBranch)
+	if handingOver && undone != nil && faults == nil {
+		return false, undone // only waits, which drive logs
 	}
 	d.noteWait("the next base check has more to do", undone)
-	return false, d.offItsBranch()
+	if handingOver {
+		return false, faults
+	}
+	return false, offBranch
 }
 
-// offItsBranch is why no step may start in the task's worktree: it isn't on the
-// task's branch. It's nil when it is.
-func (d driver) offItsBranch() error {
+// offBranchFault is why no step may start in the task's worktree: it isn't on
+// the task's branch. It's nil when it is.
+func (d driver) offBranchFault() error {
 	wt := d.task.Worktree()
 	err := onBranch(wt, d.task.Branch())
 	if err == nil {
 		return nil
 	}
-	on, failed := git(wt, "symbolic-ref", "--quiet", "--short", "HEAD")
-	if failed != nil { // detached
-		on = "no branch"
+	if on, unread := checkedOut(wt); unread == nil {
+		if on == "" {
+			on = "no branch"
+		}
+		err = fmt.Errorf("%w; %s is on %s", err, wt, on)
 	}
-	return fail("%s goes no further: %v; %s is on %s", d.task.ID(), err, wt, on)
+	return fail("%s goes no further: %v", d.task.ID(), err)
 }
 
 // baseJustSet says whether at, the task's newest step, was entered by the

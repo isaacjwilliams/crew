@@ -191,20 +191,26 @@ func clean(wt string) error {
 }
 
 // onBranch checks that the worktree wt has the task's branch checked out, so
-// the head crew records is the branch's. symbolic-ref exits with status 1 for
-// a detached HEAD, which is on no branch.
+// the head crew records is the branch's.
 func onBranch(wt, branch string) error {
-	head, err := git(wt, "symbolic-ref", "--quiet", "HEAD")
-	if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 1 {
-		head, err = "", nil
-	}
+	on, err := checkedOut(wt)
 	if err != nil {
 		return fmt.Errorf("crew couldn't check that the worktree is on the task's branch: %w", err)
 	}
-	if head != "refs/heads/"+branch {
+	if on != branch {
 		return fmt.Errorf("the worktree isn't on the task's branch, %s", branch)
 	}
 	return nil
+}
+
+// checkedOut is the branch the worktree wt has checked out, or "" for a
+// detached HEAD, which symbolic-ref exits with status 1 for.
+func checkedOut(wt string) (string, error) {
+	head, err := git(wt, "symbolic-ref", "--quiet", "HEAD")
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 1 {
+		return "", nil
+	}
+	return strings.TrimPrefix(head, "refs/heads/"), err
 }
 
 // branchHas checks that commit is a full SHA, and that the task's branch, in

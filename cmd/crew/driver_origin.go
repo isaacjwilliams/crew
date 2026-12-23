@@ -22,7 +22,9 @@ type wait struct{ said string }
 
 func (w wait) Error() string { return w.said }
 
-// faultsIn is what err holds besides waits: what's wrong on this machine.
+// faultsIn is what err holds besides waits: anything that isn't a wait is wrong
+// on this machine. It takes joined errors apart, but not one wrapped with %w, so
+// don't wrap a wait together with a fault that way.
 func faultsIn(err error) error {
 	if joined, ok := err.(interface{ Unwrap() []error }); ok {
 		var faults []error
