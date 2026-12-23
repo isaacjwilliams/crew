@@ -65,20 +65,20 @@ func baseJustSet(records []Record, at Record) bool {
 // one, so it has to start over.
 var errPlacementChanged = errors.New("where the task's branch belongs changed during its base check")
 
-// A placement is what the ledger says of where a task's branch belongs, which a
-// base check decides by. Another crew command can change any of it while git or
-// GitHub works.
-type placement struct {
+// A branchPlacement is what the ledger says of where a task's branch belongs,
+// which a base check decides by. Another crew command can change any of it while
+// git or GitHub works.
+type branchPlacement struct {
 	branch    string
 	base      string // the branch it belongs on (effectiveBase)
 	baseSHA   string // where it starts on that, as recorded
 	abandoned string // the task it's stacked on (abandonedParent), when that was abandoned
 }
 
-// placement is the task's placement now. Call it with the ledger lock held.
-func (d driver) placement(p *Project) placement {
+// branchPlacement is the task's placement now. Call it with the ledger lock held.
+func (d driver) branchPlacement(p *Project) branchPlacement {
 	t, idx := d.task, d.branches(p.Name)
-	now := placement{branch: t.Branch(), base: idx.effectiveBase(t), baseSHA: t.Get("base_sha")}
+	now := branchPlacement{branch: t.Branch(), base: idx.effectiveBase(t), baseSHA: t.Get("base_sha")}
 	if gone, ok := idx.abandonedParent(t); ok {
 		now.abandoned = gone.ID()
 	}
@@ -109,8 +109,8 @@ func (d driver) putOnBase(p *Project, step worker.BaseChecked, baseSet bool) (le
 		return false, undone, err
 	}
 	t, r, idx := d.task, off.rebase, d.branches(p.Name)
-	placed := d.placement(p)
-	parentMerged := placed.base != t.Base()
+	placement := d.branchPlacement(p)
+	parentMerged := placement.base != t.Base()
 	switch {
 	case off.abandoned != "":
 		return true, undone, d.askBase(step, off.abandoned)
@@ -122,12 +122,12 @@ func (d driver) putOnBase(p *Project, step worker.BaseChecked, baseSet bool) (le
 		// parent's say, and its own work may need them: that takes judgment. On
 		// another task's branch, one the lead has just set, a rebase can be due too.
 		if idx.restackTarget(t, p.Repo()) == "" {
-			return false, undone, fail("origin/%s doesn't exist, so there's nothing to move %s's branch onto", placed.base, t.ID())
+			return false, undone, fail("origin/%s doesn't exist, so there's nothing to move %s's branch onto", placement.base, t.ID())
 		}
-		return true, undone, d.conflicted(step, fmt.Sprintf("the task's base is %s now, and the branch doesn't start there: move it, keeping only the task's own commits, the ones after %s", placed.base, placed.baseSHA))
+		return true, undone, d.conflicted(step, fmt.Sprintf("the task's base is %s now, and the branch doesn't start there: move it, keeping only the task's own commits, the ones after %s", placement.base, placement.baseSHA))
 	case r.reason != "":
 		d.unlock() // git runs the repo's hooks
-		stop, err := d.rebaseHere(p, off, placed)
+		stop, err := d.rebaseHere(p, off, placement)
 		if err != nil {
 			return false, undone, err
 		}
@@ -135,9 +135,9 @@ func (d driver) putOnBase(p *Project, step worker.BaseChecked, baseSet bool) (le
 			return false, undone, err
 		}
 		if stop.why == "" {
-			placed.baseSHA = r.onto // the rebase was recorded
+			placement.baseSHA = r.onto // the rebase was recorded
 		}
-		if d.placement(p) != placed {
+		if d.branchPlacement(p) != placement {
 			return false, undone, errPlacementChanged
 		}
 		if stop.why != "" {
@@ -152,7 +152,7 @@ func (d driver) putOnBase(p *Project, step worker.BaseChecked, baseSet bool) (le
 	if unfetched == nil {
 		undone = errors.Join(undone, d.pushBranch())
 	}
-	err = d.retargetToBase(p, placed)
+	err = d.retargetToBase(p, placement)
 	if w, waits := errors.AsType[wait](err); waits {
 		return false, errors.Join(undone, w), nil
 	}
@@ -207,7 +207,7 @@ func (d driver) noteRestacked(p *Project) error {
 // couldn't finish the move. When the task isn't placed as it was once git is
 // done, it leaves the branch as it was, and fails with errPlacementChanged. Call
 // it without the ledger lock.
-func (d driver) rebaseHere(p *Project, off offBase, placed placement) (stop rebaseStop, err error) {
+func (d driver) rebaseHere(p *Project, off offBase, placement branchPlacement) (stop rebaseStop, err error) {
 	t, r, wt := d.task, off.rebase, d.task.Worktree()
 	if stop, err := r.inTheWay(t, wt); stop.why != "" || err != nil {
 		return stop, err
@@ -232,7 +232,7 @@ func (d driver) rebaseHere(p *Project, off offBase, placed placement) (stop reba
 		return rebaseStop{}, err
 	}
 	if err == nil && stop.why == "" {
-		if err = d.moveOnto(p, wt, rs, rebased, placed); err != nil && !errors.Is(err, errPlacementChanged) {
+		if err = d.moveOnto(p, wt, rs, rebased, placement); err != nil && !errors.Is(err, errPlacementChanged) {
 			return rebaseStop{}, err
 		}
 	}
@@ -250,7 +250,7 @@ func (d driver) rebaseHere(p *Project, off offBase, placed placement) (stop reba
 // was rebased in, and records the task's new base. When the task isn't placed as
 // it was, it puts the branch back instead, and fails with errPlacementChanged.
 // Call it without the ledger lock.
-func (d driver) moveOnto(p *Project, wt string, rs *Restack, rebased string, placed placement) error {
+func (d driver) moveOnto(p *Project, wt string, rs *Restack, rebased string, placement branchPlacement) error {
 	t := d.task
 	moveTo := func(commit string) bool {
 		return switchTo(wt, "refs/heads/"+rs.Branch, commit, "-C", rs.Branch, commit)
@@ -258,21 +258,21 @@ func (d driver) moveOnto(p *Project, wt string, rs *Restack, rebased string, pla
 	if !moveTo(rebased) {
 		return fail("rebased %s, but couldn't move %s here to %s: read git status in %s", t.ID(), rs.Branch, cut(rebased, 12), wt)
 	}
-	err := d.recordMove(p, rs, placed)
+	err := d.recordMove(p, rs, placement)
 	if errors.Is(err, errPlacementChanged) && !moveTo(rs.From) {
-		return fail("%s's base changed while crew rebased it, and crew couldn't move %s here back to %s: read git status in %s", t.ID(), rs.Branch, cut(rs.From, 12), wt)
+		return fail("where %s's branch belongs changed while crew rebased it, and crew couldn't move %s here back to %s: read git status in %s", t.ID(), rs.Branch, cut(rs.From, 12), wt)
 	}
 	return err
 }
 
 // recordMove records that the task's branch is on rs's new base, unless the
 // task isn't placed as it was (errPlacementChanged).
-func (d driver) recordMove(p *Project, rs *Restack, placed placement) error {
+func (d driver) recordMove(p *Project, rs *Restack, placement branchPlacement) error {
 	defer d.unlock()
 	if err := d.lock(); err != nil {
 		return err
 	}
-	if d.placement(p) != placed {
+	if d.branchPlacement(p) != placement {
 		return errPlacementChanged
 	}
 	t := d.task
@@ -310,12 +310,12 @@ func (d driver) askBase(step worker.BaseChecked, parent string) error {
 // it is here, so the PR never shows commits that aren't the task's own, and
 // until GitHub takes it. It fails with errPlacementChanged when the task isn't
 // placed as it was, before GitHub moved the PR or after.
-func (d driver) retargetToBase(p *Project, placed placement) error {
+func (d driver) retargetToBase(p *Project, placement branchPlacement) error {
 	defer d.unlock()
 	if err := d.lock(); err != nil {
 		return err
 	}
-	if d.placement(p) != placed {
+	if d.branchPlacement(p) != placement {
 		return errPlacementChanged
 	}
 	t := d.task
@@ -328,9 +328,9 @@ func (d driver) retargetToBase(p *Project, placed placement) error {
 		return err
 	}
 	if !d.originHolds(here) {
-		return wait{fmt.Sprintf("%s, and origin doesn't have the branch on %s yet", reason, placed.base)}
+		return wait{fmt.Sprintf("%s, and origin doesn't have the branch on %s yet", reason, placement.base)}
 	}
-	recorded, refused, err := d.retargetAndRecord(p, t, reason, placed.base)
+	recorded, refused, err := d.retargetAndRecord(p, t, reason, placement.base)
 	if err != nil {
 		return err
 	}
@@ -341,7 +341,7 @@ func (d driver) retargetToBase(p *Project, placed placement) error {
 		}
 	}
 	switch {
-	case d.placement(p) != placed:
+	case d.branchPlacement(p) != placement:
 		return errPlacementChanged
 	case refused != nil:
 		return wait{refused.Error()}
