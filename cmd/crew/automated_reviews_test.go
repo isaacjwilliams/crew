@@ -22,8 +22,9 @@ type testReview struct {
 }
 
 // testFinding is a finding of a testReview: what the review agreed on (its
-// severity, title and labels), then the worker's outcome and the user's
-// decision, each empty when there's none.
+// severity, title and labels), then the worker's outcome in words and the
+// user's decision, each empty when there's none. An outcome told in fields is
+// the Finding's own (handled).
 type testFinding struct {
 	Finding
 	outcome, decision string
@@ -55,11 +56,14 @@ func (rs *testRecords) review(t *testing.T, at string, r AutomatedReview, findin
 	var ids []string
 	for k, tf := range findings {
 		f := tf.Finding
-		f.Review, f.Number = review, k+1
+		o := f.Outcome
+		f.Review, f.Number, f.Outcome = review, k+1, FindingOutcome{}
 		id := rs.add(t, at, &f)
 		ids = append(ids, id)
 		if tf.outcome != "" {
-			o := readOutcomeWords(tf.outcome)
+			o = readOutcomeWords(tf.outcome)
+		}
+		if o.Kind != OutcomeOpen {
 			o.Finding = id
 			rs.add(t, at, &o)
 		}
@@ -70,13 +74,33 @@ func (rs *testRecords) review(t *testing.T, at string, r AutomatedReview, findin
 	return ids
 }
 
-// judge adds the author's outcome for the finding, in words, with judged's
-// verdict, severity and labels.
-func (rs *testRecords) judge(t *testing.T, at, finding, words string, judged FindingOutcome) {
+// handled is the finding with the outcome of an author that agrees with its
+// reviewer: its severity and labels as they are, and what was done in fields.
+func handled(f Finding, kind Outcome, h worker.Handling) testFinding {
+	verdict := VerdictAgree
+	for _, v := range verdicts {
+		if slices.Contains(v.severities(), f.Severity) {
+			verdict = v
+		}
+	}
+	f.Outcome = FindingOutcome{Kind: kind, Handling: h, Verdict: verdict, Severity: f.Severity,
+		Flipped: f.Flipped, PreExisting: f.PreExisting, Repeat: f.Repeats != ""}
+	return testFinding{Finding: f}
+}
+
+// inCommits is a fix in the commits whose SHAs start with each of short.
+func inCommits(short ...string) worker.Handling {
+	var h worker.Handling
+	for _, sha := range short {
+		h.Commits = append(h.Commits, worker.Commit(sha+strings.Repeat("0", 40-len(sha))))
+	}
+	return h
+}
+
+// judge adds the author's outcome for the finding.
+func (rs *testRecords) judge(t *testing.T, at, finding string, judged FindingOutcome) {
 	t.Helper()
-	o := readOutcomeWords(words)
-	judged.Finding, judged.Kind, judged.Text = finding, o.Kind, o.Text
-	judged.StillOpenFrom, judged.InDescription = o.StillOpenFrom, o.InDescription
+	judged.Finding = finding
 	rs.add(t, at, &judged)
 }
 
@@ -272,18 +296,17 @@ func TestCleanReadsTheSeverityHeld(t *testing.T) {
 func TestReviewCountsTheAuthorsSeverity(t *testing.T) {
 	for _, c := range []struct {
 		name            string
-		words           string
 		judged          FindingOutcome
 		clean, setAside bool
 	}{
-		{"no verdict", "fixed in abc1234", FindingOutcome{}, false, false},
-		{"agreed at must fix", "fixed in abc1234", FindingOutcome{Verdict: VerdictAgree, Severity: SeverityMustFix}, false, false},
-		{"lowered to nitpick", "fixed in abc1234", FindingOutcome{Verdict: VerdictAgree, Severity: SeverityNitpick}, true, false},
-		{"disputed", "left for the user", FindingOutcome{Verdict: VerdictDisagree, Severity: SeverityDisputed}, true, true},
+		{"no verdict", readOutcomeWords("fixed in abc1234"), false, false},
+		{"agreed at must fix", FindingOutcome{Kind: OutcomeFixed, Handling: inCommits("abc1234"), Verdict: VerdictAgree, Severity: SeverityMustFix}, false, false},
+		{"lowered to nitpick", FindingOutcome{Kind: OutcomeFixed, Handling: inCommits("abc1234"), Verdict: VerdictAgree, Severity: SeverityNitpick}, true, false},
+		{"disputed", FindingOutcome{Kind: OutcomeLeftForUser, Verdict: VerdictDisagree, Severity: SeverityDisputed}, true, true},
 	} {
 		var rs testRecords
 		ids := rs.review(t, "2026-12-01 10:00", AutomatedReview{Number: 1, Reviewers: []string{reviewerClaude}}, testFinding{Finding: Finding{Severity: SeverityMustFix, Title: "a"}})
-		rs.judge(t, "2026-12-01 11:00", ids[0], c.words, c.judged)
+		rs.judge(t, "2026-12-01 11:00", ids[0], c.judged)
 		r := recordedReviews(rs)[0]
 		if r.Clean() != c.clean || r.Findings[0].SetAside() != c.setAside || r.Findings[0].ReviewerSeverity != SeverityMustFix {
 			t.Errorf("%s: Clean %v, SetAside %v, the reviewer's severity %s; want %v, %v, must fix",
@@ -317,9 +340,21 @@ func TestJudgedKeepsTheLabelsItsAuthorKept(t *testing.T) {
 // A fix to the PR's description leaves the review clean: the next review
 // couldn't read it before the hand-over writes it.
 func TestCleanAfterDescriptionFix(t *testing.T) {
-	f := Finding{Severity: SeverityShouldFix, Outcome: FindingOutcome{Kind: OutcomeFixed, InDescription: true}}
+	f := Finding{Severity: SeverityShouldFix, Outcome: FindingOutcome{Kind: OutcomeFixed, Handling: worker.Handling{InDescription: true}}}
 	if r := (AutomatedReview{FindingCount: 1, Findings: []Finding{f}}); !r.Clean() {
 		t.Error("a should fix fixed in the PR description: Clean = false, want true")
+	}
+}
+
+// What a fix left for the user waits on them until they decide it.
+func TestAwaitingUserCountsWhatAFixLeft(t *testing.T) {
+	h := inCommits("abc1234")
+	h.LeftUndone.Why = "also at the fork point, f.go:9"
+	f := handled(Finding{Severity: SeverityMustFix}, OutcomeFixed, h).Finding
+	decided := f
+	decided.Decided = true
+	if got := (AutomatedReview{Findings: []Finding{f, decided}}).AwaitingUser(); got != 1 {
+		t.Errorf("one undecided and one decided: AwaitingUser = %d, want 1", got)
 	}
 }
 
@@ -327,15 +362,15 @@ func TestCleanAfterDescriptionFix(t *testing.T) {
 // open from, and a fix to the PR's description says so.
 func TestReadOutcomeWords(t *testing.T) {
 	for text, want := range map[string]FindingOutcome{
-		"left for the user: still open from review 2":        {Kind: OutcomeLeftForUser, StillOpenFrom: 2},
+		"left for the user: still open from review 2":        {Kind: OutcomeLeftForUser, Handling: worker.Handling{StillOpenFrom: 2}},
 		"left for the user: pre-existing, proposal 013-h.md": {Kind: OutcomeLeftForUser},
 		"fixed in abc1234":                      {Kind: OutcomeFixed},
-		"fixed in the PR description":           {Kind: OutcomeFixed, InDescription: true},
+		"fixed in the PR description":           {Kind: OutcomeFixed, Handling: worker.Handling{InDescription: true}},
 		"acted on at nitpick: fixed in abc1234": {Kind: OutcomeOther},
 		"":                                      {Kind: OutcomeOpen},
 	} {
 		want.Text = text
-		if got := readOutcomeWords(text); got != want {
+		if got := readOutcomeWords(text); !reflect.DeepEqual(got, want) {
 			t.Errorf("readOutcomeWords(%q) = %+v, want %+v", text, got, want)
 		}
 	}
@@ -356,7 +391,7 @@ func TestFindingAgreedReadsBackAsTheFinding(t *testing.T) {
 		}
 		var read proseFinding
 		read.readSeverity(want)
-		if read.Finding != f {
+		if !reflect.DeepEqual(read.Finding, f) {
 			t.Errorf("readSeverity(%q) = %+v, want %+v", want, read.Finding, f)
 		}
 	}
@@ -441,6 +476,16 @@ func TestWorkerSchemasTakeCrewsWords(t *testing.T) {
 	for _, v := range verdicts {
 		authorSeverities = append(authorSeverities, v.severities()...)
 	}
+	// The kinds that fit some severity of the author's: neither withdrawn nor not
+	// a defect.
+	var authorKinds []Outcome
+	for _, kind := range outcomes {
+		if slices.ContainsFunc(authorSeverities, func(s Severity) bool {
+			return slices.Contains((&FindingOutcome{Severity: s}).fitting(), kind)
+		}) {
+			authorKinds = append(authorKinds, kind)
+		}
+	}
 	for _, tt := range []struct {
 		name   string
 		schema []byte
@@ -453,8 +498,10 @@ func TestWorkerSchemasTakeCrewsWords(t *testing.T) {
 			"/result/findings/*/severity": orList(heldSeverities),
 		}},
 		{"ReviewAddressed", worker.Schema[worker.ReviewAddressed](), map[string]string{
-			"/result/outcomes/*/verdict":  orList(verdicts),
-			"/result/outcomes/*/severity": orList(authorSeverities),
+			"/result/outcomes/*/verdict":          orList(verdicts),
+			"/result/outcomes/*/severity":         orList(authorSeverities),
+			"/result/outcomes/*/kind":             orList(authorKinds),
+			"/result/outcomes/*/approach/decided": orList(approaches),
 		}},
 	} {
 		var schema schemaWords

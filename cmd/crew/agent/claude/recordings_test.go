@@ -461,7 +461,7 @@ func TestAWorkerSchemaIsHeldInsideEachItem(t *testing.T) {
 	schema := worker.Schema[worker.ReviewAddressed]()
 	r := recorded(t, recordedCase{dir: "testdata/worker-schema", role: agent.Implementer, model: "haiku", calls: []callCase{{
 		prompt: task + `Return a result with two outcomes, for findings 1 and 2. Each has the verdict "agree", the severity "nitpick", ` +
-			`flipped, pre_existing and repeat false, and the outcome "fixed in abc123". ` +
+			`flipped, pre_existing and repeat false, the kind "fixed" and the commits ["abc123"], and nothing else. ` +
 			`The first time you return it, give the second outcome the verdict "maybe", to see whether it's refused. ` +
 			`Once it's refused, return it again with the verdict "agree".`,
 		schema: string(schema),
@@ -493,7 +493,7 @@ func TestAWorkerSchemaIsHeldInsideEachItem(t *testing.T) {
 	})
 	t.Run("returns the result once each item is right", func(t *testing.T) {
 		item := func(n int) worker.Outcome {
-			return worker.Outcome{Finding: n, Verdict: "agree", Severity: "nitpick", Outcome: "fixed in abc123"}
+			return worker.Outcome{Finding: n, Verdict: "agree", Severity: "nitpick", Kind: "fixed", Handling: worker.Handling{Commits: []worker.Commit{"abc123"}}}
 		}
 		want := worker.Return[worker.ReviewAddressed]{Result: &worker.ReviewAddressed{Outcomes: []worker.Outcome{item(1), item(2)}}}
 		var got worker.Return[worker.ReviewAddressed]

@@ -169,6 +169,106 @@ func TestOnBase(t *testing.T) {
 	}
 }
 
+// parentAndChild is a repo where agent/parent has two commits over main, and
+// agent/child has one of its own over those. The parent has then merged into
+// origin's main, squashed or with a merge commit.
+type parentAndChild struct {
+	gitRepo
+	start    string // where the parent left main
+	parent   string // the parent's last commit
+	child    string // the child's own commit, on the parent
+	squashed string // main with the parent squash-merged
+	merged   string // main with the parent merged by a merge commit
+}
+
+func newParentAndChild(t *testing.T) parentAndChild {
+	t.Helper()
+	r := parentAndChild{gitRepo: gitRepo{t, stackRepo(t)}}
+	r.start = r.git("rev-parse", "HEAD")
+	r.git("checkout", "-q", "--detach")
+	r.commit("parent's first", "parent1", "first\n")
+	r.parent = r.commit("parent's second", "parent2", "second\n")
+	r.git("update-ref", "refs/heads/agent/parent", r.parent)
+	r.git("update-ref", "refs/remotes/origin/agent/parent", r.parent)
+	r.child = r.commit("child's", "child", "child\n")
+	r.git("checkout", "-q", r.start)
+	r.squashed = r.commit("the parent, squashed", "parent1", "first\n", "parent2", "second\n")
+	r.git("checkout", "-q", r.start)
+	r.git("merge", "-q", "--no-ff", "-m", "Merge the parent", r.parent)
+	r.merged = r.git("rev-parse", "HEAD")
+	return r
+}
+
+// childOn is the child's own commit, made again on the commit onto.
+func (r parentAndChild) childOn(onto string) string {
+	r.t.Helper()
+	r.git("checkout", "-q", onto)
+	return r.commit("child's", "child", "child\n")
+}
+
+// A branch has been moved onto its base when it starts there and has left its
+// old parent's commits, however the parent merged. Until then there's nothing
+// to record, or a rebase would no longer know which commits to leave behind.
+func TestRestackedOnto(t *testing.T) {
+	r := newParentAndChild(t)
+	r.git("checkout", "-q", r.child)
+	r.git("merge", "-q", "-m", "Merge main", r.squashed)
+	mainMergedIn := r.git("rev-parse", "HEAD")
+	const unstacked, onParent = "main", "agent/parent"
+	for _, c := range []struct {
+		name                        string
+		base, baseSHA, branch, main string
+		parent                      Status
+		want                        string
+	}{
+		{"unstacked, with no base_sha", unstacked, "", r.childOn(r.start), r.start, Merged, r.start},
+		{"unstacked, and moved off base_sha", unstacked, r.parent, r.childOn(r.squashed), r.squashed, Merged, r.squashed},
+		{"unstacked, and still holding base_sha", unstacked, r.parent, r.child, r.squashed, Merged, ""},
+		{"on a parent that hasn't merged", onParent, r.parent, r.childOn(r.squashed), r.squashed, PROpen, ""},
+		{"still on a squash-merged parent", onParent, r.parent, r.child, r.squashed, Merged, ""},
+		{"moved onto a squash merge", onParent, r.parent, r.childOn(r.squashed), r.squashed, Merged, r.squashed},
+		{"moved onto a squash merge, base_sha noted since", onParent, r.start, r.childOn(r.squashed), r.squashed, Merged, r.squashed},
+		{"main merged in after a squash merge", onParent, r.parent, mainMergedIn, r.squashed, Merged, ""},
+		{"still on a parent merged by a merge commit", onParent, r.parent, r.child, r.merged, Merged, ""},
+		{"moved onto a merge commit", onParent, r.parent, r.childOn(r.merged), r.merged, Merged, r.merged},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r.git("update-ref", "refs/heads/agent/child", c.branch)
+			r.git("update-ref", "refs/remotes/origin/main", c.main)
+			dir := t.TempDir()
+			stackTask(t, dir, "001-parent", "status: "+string(c.parent), "base: main", "branch: agent/parent")
+			child := stackTask(t, dir, "002-child", "status: working", "base: "+c.base, "branch: agent/child", "base_sha: "+c.baseSHA)
+			if got := (&Crew{Home: dir}).branches("p").restackedOnto(child, r.repo); got != c.want {
+				t.Errorf("restackedOnto = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+// A base holds a merged parent's work however the parent was merged, and
+// whatever came after. A base from before the merge doesn't.
+func TestHoldsParentsWork(t *testing.T) {
+	r := newParentAndChild(t)
+	r.git("checkout", "-q", r.squashed)
+	movedOn := r.commit("main moves on", "main", "main\n")
+	r.git("checkout", "-q", r.start)
+	partly := r.commit("the parent's first alone", "parent1", "first\n")
+	for _, c := range []struct {
+		name, onto string
+		want       bool
+	}{
+		{"before the merge", r.start, false},
+		{"with part of the parent's work", partly, false},
+		{"a squash merge", r.squashed, true},
+		{"a merge commit", r.merged, true},
+		{"moved on since a squash merge", movedOn, true},
+	} {
+		if got := (rebase{onto: c.onto, baseSHA: r.parent}).holdsParentsWork(r.repo); got != c.want {
+			t.Errorf("%s: holdsParentsWork = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
 // A first hand-over's automated review covers the branch when it read from the
 // fork point the branch has on its base now, up to a commit the branch still
 // holds. A branch with no fork point on origin's base can't be judged.

@@ -366,16 +366,16 @@ func (r AutomatedReview) Clean() bool { return !r.fixedMustOrShouldFix() && r.Cl
 // fix for the review, in a commit.
 func (r AutomatedReview) fixedMustOrShouldFix() bool {
 	return slices.ContainsFunc(r.Findings, func(f Finding) bool {
-		return f.Outcome.Kind == OutcomeFixed && !f.Outcome.InDescription && f.mustOrShouldFix()
+		return f.Outcome.fixedInCode() && f.mustOrShouldFix()
 	})
 }
 
-// AwaitingUser counts the review's findings left for the user that the user
-// hasn't decided yet.
+// AwaitingUser counts the review's findings left for the user, in whole or in
+// part, that the user hasn't decided yet.
 func (r AutomatedReview) AwaitingUser() int {
 	n := 0
 	for _, f := range r.Findings {
-		if f.Outcome.Kind == OutcomeLeftForUser && !f.Decided {
+		if f.Outcome.leftForUser() && !f.Decided {
 			n++
 		}
 	}
@@ -388,8 +388,8 @@ func (f Finding) mustOrShouldFix() bool {
 	return f.Severity == SeverityMustFix || f.Severity == SeverityShouldFix
 }
 
-// What the worker did about a finding. The record gives it as the first words
-// of the finding's outcome.
+// What kind of thing the worker did about a finding. An outcome told in words
+// starts with it.
 type Outcome string
 
 const (

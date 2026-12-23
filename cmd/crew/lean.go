@@ -24,6 +24,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	claudecode "github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
 )
 
 // bundledSkills are the skills Claude Code ships (as of 2.1.328), each with the
@@ -35,7 +37,7 @@ var bundledSkills = map[string][]string{
 	"simplify":        {"implementer"},
 	"security-review": {"implementer"},
 	// Only leads publish artifacts, so only they keep the Artifact tool too
-	// (enableArtifact in leanSettings).
+	// (enableArtifact in turnOffUnused).
 	"artifact-capabilities": {"lead"},
 	"artifact-design":       {"lead"},
 	"artifact-diagramming":  {"lead"},
@@ -58,21 +60,70 @@ var bundledSkills = map[string][]string{
 // crew can only turn them off all together: it has no list of them.
 const connectorsKeep = "claude.ai"
 
+// launchSettings are the settings a session starts with, as JSON.
+type launchSettings struct {
+	loaded  string // what the session loads (leanSettings)
+	counted string // what its fingerprint counts in their place (countedSettings)
+}
+
+// newLaunchSettings are settings for a session of role that keeps what keep
+// names of yours. encode turns each of the two into JSON, once it has added
+// what the session's settings end with (its environment, say).
+func newLaunchSettings(settings *object, role string, keep keepList, encode func(*object) string) launchSettings {
+	return launchSettings{loaded: encode(leanSettings(settings, role, keep)), counted: encode(countedSettings(settings, role, keep))}
+}
+
+// flagsAndFingerprint is the flags of a session started with flags and these settings, and
+// the session's fingerprint, which counts files too.
+func (s launchSettings) flagsAndFingerprint(flags, files []string) (all []string, fingerprint string) {
+	with := func(settings string) []string { return slices.Concat(flags, []string{"--settings", settings}) }
+	return with(s.loaded), claudecode.Fingerprint(with(s.counted), files...)
+}
+
+// keepList is the names of what a session keeps of yours.
+type keepList struct {
+	named  []string // what KEEP_LOADED names
+	theirs []string // what shares a name with something of crew's, the project's or the repo's (theirs)
+}
+
+func (k keepList) has(name string) bool {
+	return slices.Contains(k.named, name) || slices.Contains(k.theirs, name)
+}
+
 // leanSettings is settings, the --settings of a session of role, with what
 // turns off everything of yours the role doesn't use and keep doesn't name.
+func leanSettings(settings *object, role string, keep keepList) *object {
+	return turnOffUnused(settings, role, keep, readYourSetup())
+}
+
+// countedSettings is what the fingerprint of a session with leanSettings
+// counts: the same settings as if you had no setup of your own, and the names
+// in KEEP_LOADED. So a change to your setup never moves a fingerprint, and a
+// change to those names always does, whether or not you have what they name.
+//
+// It leaves one gap: when crew, the project or its repo adds something that
+// shares a name with one of yours, a fresh session would load it, but the
+// fingerprint stays the same. So a session that's running keeps it off until it
+// next starts fresh. Counting those shared names would depend on your setup again.
+func countedSettings(settings *object, role string, keep keepList) *object {
+	counted := turnOffUnused(settings, role, keep, yourSetup{})
+	named := slices.Compact(slices.Sorted(slices.Values(keep.named)))
+	// No setting of Claude Code's: these settings are only hashed.
+	counted.set("KEEP_LOADED", strings.Join(named, " "))
+	return counted
+}
+
+// turnOffUnused is settings with what turns off everything in yours, and
+// everything Claude Code ships, that the role doesn't use and keep doesn't name.
 // It only adds (addOnly): a value settings already has wins, and a list or map
-// settings already has gains these entries. What it adds is part of the launch
-// flags, so it counts in the fingerprint: installing a plugin or skill starts a
-// worker or goal lead fresh the next time crew has something for it.
-func leanSettings(settings *object, role string, keep []string) *object {
-	kept := func(name string) bool { return slices.Contains(keep, name) }
-	yours := readYourSetup()
+// settings already has gains these entries.
+func turnOffUnused(settings *object, role string, keep keepList, yours yourSetup) *object {
 	lean := newObject()
 
 	plugins := newObject()
 	for _, id := range yours.plugins {
 		name, _, _ := strings.Cut(id, "@")
-		if !kept(id) && !kept(name) {
+		if !keep.has(id) && !keep.has(name) {
 			plugins.set(id, false)
 		}
 	}
@@ -80,13 +131,13 @@ func leanSettings(settings *object, role string, keep []string) *object {
 	slices.Sort(off)
 	skills := newObject()
 	for _, skill := range slices.Compact(off) {
-		if !kept(skill) && !slices.Contains(bundledSkills[skill], role) {
+		if !keep.has(skill) && !slices.Contains(bundledSkills[skill], role) {
 			skills.set(skill, "off")
 		}
 	}
 	servers := []any{}
 	for _, name := range yours.servers {
-		if !kept(name) {
+		if !keep.has(name) {
 			server := newObject()
 			server.set("serverName", name)
 			servers = append(servers, server)
@@ -101,7 +152,7 @@ func leanSettings(settings *object, role string, keep []string) *object {
 	if len(servers) > 0 {
 		lean.set("deniedMcpServers", servers)
 	}
-	if !kept(connectorsKeep) {
+	if !keep.has(connectorsKeep) {
 		lean.set("disableClaudeAiConnectors", true)
 	}
 	if role != "lead" { // see bundledSkills' artifact skills
@@ -143,13 +194,12 @@ func readYourSetup() yourSetup {
 // The repo is read in its main checkout, since one project's settings serve
 // every worktree: a server only a task's branch adds is turned off there when
 // you have one of the same name.
-func (c *Crew) keepLoaded(p *Project) []string {
-	keep := strings.Fields(p.Settings["KEEP_LOADED"])
+func (c *Crew) keepLoaded(p *Project) keepList {
 	var servers []string
 	if mcp, err := c.projectMCPServers(p.Name, p.Settings); err == nil {
 		servers = mcp.keys
 	}
-	return append(keep, c.theirs(servers, p.Repo())...)
+	return keepList{named: strings.Fields(p.Settings["KEEP_LOADED"]), theirs: c.theirs(servers, p.Repo())}
 }
 
 // theirs is the names of what a session gets from crew and from repo, the repo

@@ -81,7 +81,7 @@ func leanOfJSON(t *testing.T, settings string) lean {
 
 func TestLeanSettingsTurnOffWhatAWorkerDoesntUseOfYours(t *testing.T) {
 	fakeYourSetup(t)
-	got := leanOf(t, leanSettings(newObject(), "implementer", nil))
+	got := leanOf(t, leanSettings(newObject(), "implementer", keepList{}))
 	if want := []string{"frontend-design@claude-plugins-official", "stripe@claude-plugins-official"}; !slices.Equal(got.plugins, want) {
 		t.Errorf("plugins off = %v, want %v: only the ones your settings enable", got.plugins, want)
 	}
@@ -91,7 +91,7 @@ func TestLeanSettingsTurnOffWhatAWorkerDoesntUseOfYours(t *testing.T) {
 		}
 	}
 	if !slices.IsSorted(got.skills) {
-		t.Errorf("skills off = %v, want them sorted, so the fingerprint doesn't change from launch to launch", got.skills)
+		t.Errorf("skills off = %v, want them sorted, so a session's flags don't change from launch to launch", got.skills)
 	}
 	if !slices.Equal(got.servers, []string{"chrome-devtools"}) || !got.connectorsOff || !got.noArtifact {
 		t.Errorf("lean = %+v, want chrome-devtools denied, the connectors and Artifact off", got)
@@ -109,7 +109,7 @@ func TestLeanSettingsReadYourSetupFromClaudeConfigDir(t *testing.T) {
 	}
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(config, "settings"))
 
-	got := leanOf(t, leanSettings(newObject(), "implementer", nil))
+	got := leanOf(t, leanSettings(newObject(), "implementer", keepList{}))
 	if len(got.plugins) != 2 || !slices.Contains(got.skills, "codex-review") || !slices.Equal(got.servers, []string{"chrome-devtools"}) {
 		t.Errorf("lean = %+v, want your plugins, skills and servers from CLAUDE_CONFIG_DIR turned off", got)
 	}
@@ -133,7 +133,7 @@ func TestAProjectKeepsWhatKeepLoadedNames(t *testing.T) {
 	}
 
 	// A plugin by its name alone, a skill, and the connectors.
-	got = leanOf(t, leanSettings(newObject(), "implementer", []string{"frontend-design", "docx", connectorsKeep}))
+	got = leanOf(t, leanSettings(newObject(), "implementer", keepList{named: []string{"frontend-design", "docx", connectorsKeep}}))
 	if slices.Contains(got.plugins, "frontend-design@claude-plugins-official") || slices.Contains(got.skills, "docx") || got.connectorsOff {
 		t.Errorf("lean = %+v, want frontend-design, docx and the connectors kept", got)
 	}
@@ -156,7 +156,7 @@ func TestWorkersAndGoalLeadsStartWithoutWhatTheyDontUseOfYours(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for role, settings := range map[string]string{"a worker": worker, "a goal lead": goalLead} {
+	for role, settings := range map[string]string{"a worker": worker.loaded, "a goal lead": goalLead.loaded} {
 		got := leanOfJSON(t, settings)
 		if len(got.plugins) != 2 || !got.connectorsOff || !got.noArtifact {
 			t.Errorf("%s starts with %+v, want your plugins, connectors and Artifact off", role, got)
@@ -167,28 +167,141 @@ func TestWorkersAndGoalLeadsStartWithoutWhatTheyDontUseOfYours(t *testing.T) {
 	}
 }
 
-// What a session turns off of yours is in its fingerprint, so a skill you
-// install has crew start new sessions that leave it off.
-func TestInstallingASkillChangesWhatASessionLoads(t *testing.T) {
-	home := fakeYourSetup(t)
-	c := &Crew{Home: t.TempDir(), Settings: Settings{"LEAD_PERMISSION_MODE": "auto"}}
-	writeFile(t, c, "{}", "config/worker-settings.json")
-	p := &Project{Name: "p", Dir: t.TempDir(), Settings: Settings{"WORKER_AUTOCOMPACT_WINDOW": "400k", "REPO": t.TempDir()}}
-	fingerprints := func() (worker, lead string) {
-		w, err := c.launchWorker(p, "", "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		flags, err := c.leadFlags("")
-		if err != nil {
-			t.Fatal(err)
-		}
-		return w.fingerprint, c.leadFingerprint(flags)
+// fingerprints are the fingerprints of what each session crew starts for
+// project p would load now, by the session.
+func fingerprints(t *testing.T, c *Crew) map[string]string {
+	t.Helper()
+	p, err := c.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
 	}
-	worker, lead := fingerprints()
-	writeFile(t, &Crew{Home: home}, "", ".claude/skills/pdf/SKILL.md")
-	if w, l := fingerprints(); w == worker || l == lead {
-		t.Errorf("after installing a skill, the worker's fingerprint changed: %t, the lead's: %t", w != worker, l != lead)
+	taken := map[string]string{}
+	for session, proj := range map[string]string{"lead": "", "project lead": "p"} {
+		_, fingerprint, err := c.leadLaunch(proj)
+		if err != nil {
+			t.Fatal(err)
+		}
+		taken[session] = fingerprint
+	}
+	for session, launch := range map[string]func() (launcher, error){
+		"worker":    func() (launcher, error) { return c.launchWorker(p, "", "") },
+		"goal lead": func() (launcher, error) { return c.launchGoalLead(p) },
+		"restack":   func() (launcher, error) { return c.launchRestack(p) },
+	} {
+		l, err := launch()
+		if err != nil {
+			t.Fatal(err)
+		}
+		taken[session] = l.fingerprint
+	}
+	return taken
+}
+
+// moved names the sessions whose fingerprints differ between before and after.
+func moved(before, after map[string]string) []string {
+	var names []string
+	for session := range before {
+		if before[session] != after[session] {
+			names = append(names, session)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+// Every session crew starts counts the settings it loads without your setup
+// (countedSettings) in its fingerprint. Each change builds on the one before.
+func TestEachSessionsFingerprintCountsCrewAndTheProjectButNotYourSetup(t *testing.T) {
+	home := fakeYourSetup(t)
+	c := &Crew{Home: t.TempDir(), Settings: Settings{"LEAD_PERMISSION_MODE": "auto", "WORKER_PERMISSION_MODE": "auto", "WORKER_AUTOCOMPACT_WINDOW": "400k", "REPO": t.TempDir()}}
+	writeFile(t, c, "{}", "config/worker-settings.json")
+	writeFile(t, c, "{}", "lead/.claude/settings.json")
+	writeFile(t, c, "", "projects/p/project.env")
+	t.Cleanup(func() { delete(bundledSkills, "new-in-claude-code") })
+
+	everySession := []string{"goal lead", "lead", "project lead", "restack", "worker"}
+	for _, change := range []struct {
+		what  string
+		apply func()
+		want  []string
+	}{
+		{"a skill of yours", func() { writeFile(t, &Crew{Home: home}, "", ".claude/skills/brand-new/SKILL.md") }, nil},
+		{"a CLAUDE.md of yours", func() { writeFile(t, &Crew{Home: home}, "Be brief.", ".claude/CLAUDE.md") }, nil},
+		{"a skill crew turns off for every role", func() { bundledSkills["new-in-claude-code"] = nil }, everySession},
+		{"a project's KEEP_LOADED", func() { writeFile(t, c, "KEEP_LOADED=chrome-devtools\n", "projects/p/project.env") }, everySession},
+		{"a project's worker settings", func() {
+			writeFile(t, c, `{"skillOverrides": {"deploy": "off"}}`, "projects/p/worker-settings.json")
+		}, []string{"restack", "worker"}},
+	} {
+		before := fingerprints(t, c)
+		change.apply()
+		if got := moved(before, fingerprints(t, c)); !slices.Equal(got, change.want) {
+			t.Errorf("%s moved the fingerprints of %q, want %q", change.what, got, change.want)
+		}
+	}
+}
+
+// counted is the settings a worker's fingerprint counts, when it starts with
+// settings and its project's KEEP_LOADED is named.
+func counted(t *testing.T, settings, named string) string {
+	t.Helper()
+	v, err := parseJSON([]byte(settings))
+	if err != nil {
+		t.Fatal(err)
+	}
+	encode := func(s *object) string { return encodeJSON(s, false) }
+	return newLaunchSettings(v.(*object), "implementer", keepList{named: strings.Fields(named)}, encode).counted
+}
+
+// Your setup isn't crew's or the project's, so a change to it never counts,
+// whether the project keeps what changed or not.
+func TestCountedSettingsStayTheSameWhenYourSetupChanges(t *testing.T) {
+	for _, keep := range []string{"", "codex-review docx standup stripe@claude-plugins-official figma"} {
+		home := fakeYourSetup(t)
+		for _, change := range []struct {
+			what, file, content string // content "" removes the file
+		}{
+			{"removing a skill", ".claude/skills/codex-review/SKILL.md", ""},
+			{"adding a skill", ".claude/skills/codex-review/SKILL.md", "Review it."},
+			{"removing a synced skill", ".claude/skills/synced/bucket/docx/SKILL.md", ""},
+			{"removing a command", ".claude/commands/standup.md", ""},
+			{"turning a plugin off", ".claude/settings.json", `{"enabledPlugins": {"frontend-design@claude-plugins-official": true}}`},
+			{"adding a server", ".claude.json", `{"mcpServers": {"chrome-devtools": {}, "figma": {}}}`},
+		} {
+			before := counted(t, "{}", keep)
+			if change.content == "" {
+				if err := os.Remove(filepath.Join(home, change.file)); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				writeFile(t, &Crew{Home: home}, change.content, change.file)
+			}
+			if after := counted(t, "{}", keep); after != before {
+				t.Errorf("with KEEP_LOADED=%q, %s changed the counted settings from %s to %s", keep, change.what, before, after)
+			}
+		}
+	}
+}
+
+// A project's own entries count, though they're set under the same keys as
+// what's turned off of yours, and so does each name in KEEP_LOADED.
+func TestCountedSettingsChangeWithTheProjectsOwnSettingsAndKeepLoaded(t *testing.T) {
+	fakeYourSetup(t)
+	for _, project := range []struct{ what, settings, keep string }{
+		{"a plugin of its own", `{"enabledPlugins": {"lsp@team": false}}`, ""},
+		{"a skill of its own", `{"skillOverrides": {"deploy": "off"}}`, ""},
+		{"a denied server of its own", `{"deniedMcpServers": [{"serverName": "prod"}]}`, ""},
+		{"KEEP_LOADED naming a server of yours", "{}", "chrome-devtools"},
+		{"KEEP_LOADED naming a plugin you don't have", "{}", "figma@claude-plugins-official"},
+		{"KEEP_LOADED naming the connectors", "{}", connectorsKeep},
+		{"KEEP_LOADED naming a skill Claude Code ships", "{}", "loop"},
+	} {
+		if got := counted(t, project.settings, project.keep); got == counted(t, "{}", "") {
+			t.Errorf("a project with %s has the counted settings of one with nothing: %s", project.what, got)
+		}
+	}
+	if one, other := counted(t, "{}", "loop docx"), counted(t, "{}", "docx loop docx"); one != other {
+		t.Errorf("the same names in KEEP_LOADED in another order count as %s, want %s", other, one)
 	}
 }
 
@@ -200,14 +313,14 @@ func TestALeadKeepsWhatItsProjectsKeepLoadedName(t *testing.T) {
 	writeFile(t, c, "KEEP_LOADED=chrome-devtools\n", "projects/ninja/project.env")
 	writeFile(t, c, "not a setting\n", "projects/broken/project.env")
 
-	flags, err := c.leadFlags("")
+	flags, _, err := c.leadLaunch("")
 	if err != nil {
 		t.Fatalf("a lead for every project: %v", err)
 	}
 	if got := leanOfFlags(t, flags); got.servers != nil {
 		t.Errorf("the lead denies %v, want chrome-devtools kept for ninja", got.servers)
 	}
-	if _, err := c.leadFlags("broken"); err == nil {
+	if _, _, err := c.leadLaunch("broken"); err == nil {
 		t.Error("a lead for a project with broken settings started")
 	}
 }
@@ -267,7 +380,7 @@ func TestASessionKeepsWhatOfYoursSharesANameWithTheirs(t *testing.T) {
 		t.Errorf("a worker turns off plugins %v, want only Stripe: the repo enables frontend-design", got.plugins)
 	}
 
-	flags, err := c.leadFlags("")
+	flags, _, err := c.leadLaunch("")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,10 +395,10 @@ func TestASessionKeepsWhatOfYoursSharesANameWithTheirs(t *testing.T) {
 func TestARoleKeepsASkillOfYoursNamedForOneItUses(t *testing.T) {
 	home := fakeYourSetup(t)
 	writeFile(t, &Crew{Home: home}, "", ".claude/skills/simplify/SKILL.md")
-	if got := leanOf(t, leanSettings(newObject(), "implementer", nil)); slices.Contains(got.skills, "simplify") {
+	if got := leanOf(t, leanSettings(newObject(), "implementer", keepList{})); slices.Contains(got.skills, "simplify") {
 		t.Errorf("a worker turns off simplify, which it uses")
 	}
-	if got := leanOf(t, leanSettings(newObject(), "goal-lead", nil)); !slices.Contains(got.skills, "simplify") {
+	if got := leanOf(t, leanSettings(newObject(), "goal-lead", keepList{})); !slices.Contains(got.skills, "simplify") {
 		t.Errorf("a goal lead keeps simplify, which it doesn't use")
 	}
 }
@@ -294,7 +407,7 @@ func TestOnlyLeadsKeepArtifact(t *testing.T) {
 	fakeYourSetup(t)
 	artifactSkills := []string{"artifact-capabilities", "artifact-design", "artifact-diagramming", "dataviz"}
 	for _, role := range []string{"lead", "goal-lead", "implementer"} {
-		got := leanOf(t, leanSettings(newObject(), role, nil))
+		got := leanOf(t, leanSettings(newObject(), role, keepList{}))
 		for _, skill := range artifactSkills {
 			if slices.Contains(got.skills, skill) != (role != "lead") {
 				t.Errorf("%s: skill %s off = %v", role, skill, slices.Contains(got.skills, skill))
@@ -312,7 +425,7 @@ func TestLeanSettingsLeaveAValueTheSettingsAlreadyHave(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := leanOf(t, leanSettings(settings.(*object), "implementer", nil))
+	got := leanOf(t, leanSettings(settings.(*object), "implementer", keepList{}))
 	if !slices.Equal(got.plugins, []string{"frontend-design@claude-plugins-official"}) {
 		t.Errorf("plugins off = %v, want Stripe left on, as the settings have it", got.plugins)
 	}
@@ -358,7 +471,7 @@ func TestEachRoleKeepsWhatItsInstructionsUse(t *testing.T) {
 		for _, rule := range settings.child("permissions").vals["deny"].([]any) {
 			denied = append(denied, rule.(string))
 		}
-		off := leanOf(t, leanSettings(settings, role, nil))
+		off := leanOf(t, leanSettings(settings, role, keepList{}))
 
 		for _, tool := range uses.tools {
 			if slices.Contains(disallowed, tool) || slices.Contains(denied, tool) || tool == "Artifact" && off.noArtifact {
@@ -411,7 +524,7 @@ func TestLaunchingASessionLeavesYourSetupAsItWas(t *testing.T) {
 	if _, err := c.goalLeadSettings(p); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.leadFlags(""); err != nil {
+	if _, _, err := c.leadLaunch(""); err != nil {
 		t.Fatal(err)
 	}
 

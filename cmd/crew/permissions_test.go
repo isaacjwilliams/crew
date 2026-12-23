@@ -27,12 +27,12 @@ func launchPermissions(t *testing.T) map[string]*object {
 	}
 	c := &Crew{Home: home}
 	p := &Project{Name: "p", Dir: t.TempDir(), Settings: Settings{"WORKER_AUTOCOMPACT_WINDOW": "400k"}}
-	built := func(settings string, err error) *object {
+	built := func(settings launchSettings, err error) *object {
 		t.Helper()
 		if err != nil {
 			t.Fatal(err)
 		}
-		v, err := parseJSON([]byte(settings))
+		v, err := parseJSON([]byte(settings.loaded))
 		if err != nil {
 			t.Fatal(err)
 		}

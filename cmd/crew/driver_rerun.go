@@ -78,14 +78,19 @@ func (tried tries) question(step string) string {
 func (d driver) askAtLimit(step worker.Caller, tried tries) error {
 	q := workersQuestion(d.task)
 	q.Kind, q.Asker, q.Text = QuestionRetryLimit, "crew", tried.question(step.Name())
-	if err := d.leave(step, nil, &q, stepMove{}); err != nil {
+	if err := d.leave(step, nil, &q, blockedOn(step)); err != nil {
 		return fail("%s goes no further: crew couldn't record its question about %s: %v", d.task.ID(), step.Name(), err)
 	}
 	return nil
 }
 
-// moveAnswered is the move back into a step whose question was answered.
-const moveAnswered = "Answered"
+// The moves back into a step: its question was answered, or a call settled the
+// conflict its base check had sent to Resolving.
+const (
+	moveAnswered   = "Answered"
+	moveConflicted = "Conflicted"
+	moveResolved   = "Resolved"
+)
 
 // answered is the move out of a step that waits on the question with the ID
 // question, once it's answered: to back(answer), the step it was asked from.
@@ -139,8 +144,8 @@ func (d driver) callPrompt(records []Record, step worker.Caller, session string,
 
 // lastReturned says whether the session's last call was the step's and returned,
 // refused or not. A fresh session has none, and a call that ended otherwise may
-// not have taken its prompt in. Its last call was another step's when a repair
-// (stepIn) put the task at a new one.
+// not have taken its prompt in. Its last call was another step's when it settled
+// a conflict of this one, or when a repair (stepIn) put the task at a new one.
 func lastReturned(records []Record, session, step string) bool {
 	last, ok := newest(records, func(r Record) bool { c := r.Called(); return c != nil && c.Session == session })
 	if !ok {
@@ -171,10 +176,14 @@ func answerTold(question, answer string) string {
 // answersTold are the questions asked from the step the task is in, each with
 // its answer, oldest first. It walks back over the stepped records since the
 // task came to the step, and an answer still counts when crew can't load the
-// step it was given in. A question about the task's base is
-// passed over: what its answer means for the step is in the base the lead set,
-// not in its text. A new way back into a step, through Resolving or Stopped say,
-// has to be passed over here too, or the answers before it are lost.
+// step it was given in. Two other ways back into the step are passed over, so
+// the answers before them still count:
+//   - a question about the task's base: what its answer means for the step is in
+//     the base the lead set, not in its text;
+//   - a conflict its base check sent to Resolving, with whatever was asked there.
+//
+// A new way back, through Stopped say, has to be passed over here too, or the
+// answers before it are lost.
 func answersTold(records []Record) []string {
 	var entries []Record
 	for _, r := range records {
@@ -186,6 +195,9 @@ func answersTold(records []Record) []string {
 	slices.SortStableFunc(entries, func(a, b Record) int { return a.At.Compare(b.At) })
 	var told, asked []string
 	for i := len(entries) - 1; i >= 0; i-- {
+		if entries[i].Stepped().Move == moveResolved {
+			i = conflictSettledAt(entries, i)
+		}
 		q, waits := questionOf(records, entries[i])
 		// A repair may wait on the same question as the step it stands in for.
 		if waits && !slices.Contains(asked, q.ID) {
@@ -195,12 +207,30 @@ func answersTold(records []Record) []string {
 				told = append(told, answerTold(question, answer))
 			}
 		}
-		if i == 0 || !sameStep(records, entries[i-1], entries[i]) {
+		if i == 0 {
+			break
+		}
+		// The step's base check found a conflict, and the task has come back to it.
+		cameBack := entries[i].Stepped().Move == moveConflicted &&
+			entries[i-1].Stepped().Step == entries[len(entries)-1].Stepped().Step
+		if !cameBack && !sameStep(records, entries[i-1], entries[i]) {
 			break
 		}
 	}
 	slices.Reverse(told)
 	return told
+}
+
+// conflictSettledAt is the index of the entry that sent the task to settle the
+// conflict it came back from at entries[i], or i when there's none: a repair may
+// say any move.
+func conflictSettledAt(entries []Record, i int) int {
+	for c := i - 1; c >= 0; c-- {
+		if entries[c].Stepped().Move == moveConflicted {
+			return c
+		}
+	}
+	return i
 }
 
 // sameStep says whether the task was still at the step it's in now before the
