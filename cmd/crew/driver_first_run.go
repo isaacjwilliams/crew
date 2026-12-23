@@ -58,6 +58,57 @@ func checkImplemented(d driver, _ []Record, r worker.Implemented) error {
 	return errors.Join(errs...)
 }
 
+// checkExhaled checks an exhale's counts: it takes no more findings than it
+// raised, says what became of them, and takes some only if a call of the exhale
+// made a commit.
+func checkExhaled(d driver, records []Record, r worker.Exhaled) error {
+	var errs []error
+	refuse := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
+	if r.Taken > r.Raised {
+		refuse("it says it took %s, but raised only %d", plural(r.Taken, "finding"), r.Raised)
+	}
+	if r.Raised > 0 && strings.TrimSpace(r.Kept) == "" {
+		refuse("it says it raised %s, but not what it kept and what it reverted (kept)", plural(r.Raised, "finding"))
+	}
+	if r.Taken > 0 {
+		committed, err := exhaleCommitted(d.task.Worktree(), records)
+		if err != nil {
+			refuse("crew couldn't check whether the exhale committed anything: %w", err)
+		} else if !committed {
+			refuse("it says it took %s, but the exhale committed nothing", plural(r.Taken, "finding"))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// exhaleCommitted says whether a call of the exhale made a commit, the call
+// that returned or one before it: one crew refused, or one that asked a
+// question. It counts what each call added to the branch between its start and
+// its end, so a rebase between two calls is never taken for the exhale's work.
+func exhaleCommitted(wt string, records []Record) (bool, error) {
+	entered := map[string]bool{}
+	for _, r := range records {
+		if s := r.Stepped(); s != nil && s.Step == (worker.Exhaling{}).Name() {
+			entered[r.ID] = true
+		}
+	}
+	for _, r := range records {
+		called := r.Called()
+		if called == nil || !entered[called.Step] {
+			continue
+		}
+		end, ok := endOf(records, r.ID)
+		if !ok || end.CallEnded().Head == "" {
+			continue
+		}
+		added, err := git(wt, "rev-list", "--count", called.Head+".."+end.CallEnded().Head)
+		if err != nil || added != "0" {
+			return err == nil, err
+		}
+	}
+	return false, nil
+}
+
 // ownCommits are the commits of t's branch that its base lacks, as origin had
 // the base when crew last fetched, each after its parents.
 func ownCommits(t Task) ([]worker.Commit, error) {

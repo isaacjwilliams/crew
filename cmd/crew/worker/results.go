@@ -116,9 +116,9 @@ type (
 		Fix  Commit `json:"fix"`
 	}
 	Exhaled struct {
-		Raised int    `json:"raised"`
-		Taken  int    `json:"taken"`
-		Kept   string `json:"kept"`
+		Raised int    `json:"raised" jsonschema:"minimum=0"` // the changes /simplify made
+		Taken  int    `json:"taken" jsonschema:"minimum=0"`  // how many of them the worker kept
+		Kept   string `json:"kept"`                          // what it kept and what it reverted
 	}
 	Observed struct {
 		Findings []string `json:"findings"` // none: nothing wrong

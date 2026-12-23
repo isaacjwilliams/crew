@@ -799,7 +799,7 @@ func TestDriverStopsWhenACallIsLimited(t *testing.T) {
 			}
 			at, call := records[0], records[1]
 			want := c.want
-			want.Call = call.ID
+			want.Call, want.Head = call.ID, call.Called().Head
 			events, _, _ := a.Read(a.started[0], 0)
 			for _, e := range events {
 				if ended, ok := e.(agent.TurnEnded); ok {

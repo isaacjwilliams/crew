@@ -2,20 +2,81 @@ package main
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
 // implemented is an implementing call's return.
-func implemented(r worker.Implemented) string {
-	b, err := json.Marshal(worker.Return[worker.Implemented]{Result: &r})
+func implemented(r worker.Implemented) string { return returning(r) }
+
+// exhaled is an exhaling call's return.
+func exhaled(raised, taken int, kept string) string {
+	return returning(worker.Exhaled{Raised: raised, Taken: taken, Kept: kept})
+}
+
+func returning[R any](result R) string {
+	b, err := json.Marshal(worker.Return[R]{Result: &result})
 	if err != nil {
 		panic(err)
 	}
 	return string(b)
+}
+
+// takingTurns is an agent whose calls each do one of turns, which does the
+// call's work and gives its return. A call after them ends at a usage limit.
+func takingTurns(t *testing.T, turns ...func() string) *watchedAgent {
+	a := watched(t)
+	a.starting = func(agent.Spec) error {
+		if len(a.started) < len(turns) {
+			a.Then(agenttest.Returns(turns[len(a.started)]()))
+		} else {
+			a.Then(agenttest.EndsWith(agent.UsageLimit{}))
+		}
+		return nil
+	}
+	return a
+}
+
+// driveTurns drives the task until it waits, a call ends at a usage limit or
+// it's in a step crew can't run yet. It gives back the calls a has started.
+func (f testCrew) driveTurns(t *testing.T, task Task, a *watchedAgent) []agent.Spec {
+	t.Helper()
+	nothingLeftRunning(t)
+	err := f.driveWith(task, a)
+	if err != nil && !strings.Contains(err.Error(), "usage limit") && !strings.Contains(err.Error(), "'s step "+lastStep(t, task)+" yet") {
+		t.Fatal(err)
+	}
+	return a.started
+}
+
+// movesOf are the moves the task's records say it made, but for the first,
+// which put it in its first step.
+func movesOf(t *testing.T, task Task) (moves []string) {
+	t.Helper()
+	for _, r := range recordsAfter(t, task, 0) {
+		if s := r.Stepped(); s != nil {
+			moves = append(moves, s.Move)
+		}
+	}
+	return moves[1:]
+}
+
+// endsOf are how the calls of the step named ended, oldest first.
+func endsOf(t *testing.T, task Task, step string) (ends []CallEnded) {
+	t.Helper()
+	records := recordsAfter(t, task, 0)
+	for _, r := range records {
+		if c := r.Called(); c != nil && records[slices.IndexFunc(records, func(at Record) bool { return at.ID == c.Step })].Stepped().Step == step {
+			end, _ := endOf(records, r.ID)
+			ends = append(ends, *end.CallEnded())
+		}
+	}
+	return ends
 }
 
 // commits makes one commit for each message, and gives them as a result names
@@ -89,6 +150,212 @@ func TestDriverRefusesAnImplementingReturn(t *testing.T) {
 			task := f.taskAt(t, worker.Implementing{}, "kind: "+string(c.kind))
 			ret, why := c.ret(gitRepo{t, task.Worktree()})
 			f.wantRefused(t, task, worker.Implementing{}, agenttest.Returns(implemented(ret)), strings.Join(why, "\n"))
+		})
+	}
+}
+
+// From dispatch, the driver runs the implementing call, the exhale in the same
+// session, then crew's size check, and the ledger keeps what each call returned:
+// the pin or why there's none, and the exhale's counts. Origin has none of the
+// commits, and is out of reach.
+func TestDriverRunsAFirstRunToItsSizeCheck(t *testing.T) {
+	for name, c := range map[string]struct {
+		kind      Kind
+		implement func(wt gitRepo) worker.Implemented
+	}{
+		"a change with a pin": {KindBuild, func(wt gitRepo) worker.Implemented {
+			made := wt.commits("pin", "change", "more")
+			return worker.Implemented{Head: made[2], Pinned: &worker.Pinned{Commit: made[0], What: "paging's order"}, Summary: "Pages."}
+		}},
+		"a change with no pin": {KindBuild, func(wt gitRepo) worker.Implemented {
+			return worker.Implemented{Head: wt.commits("change")[0], NoPin: "TestPages covers it", Summary: "Pages."}
+		}},
+		"a fix": {KindFix, func(wt gitRepo) worker.Implemented {
+			made := wt.commits("test", "fix")
+			return worker.Implemented{Head: made[1], NoPin: "the failing test takes its place", Proven: &worker.Proven{Test: made[0], Fix: made[1]}}
+		}},
+		"a fix with a pin first": {KindFix, func(wt gitRepo) worker.Implemented {
+			made := wt.commits("pin", "test", "fix")
+			return worker.Implemented{Head: made[2], Pinned: &worker.Pinned{Commit: made[0], What: "paging's order"}, Proven: &worker.Proven{Test: made[1], Fix: made[2]}}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, worker.Implementing{}, "kind: "+string(c.kind))
+			wt := gitRepo{t, task.Worktree()}
+			cutOff(wt)
+			var returns []string
+			turn := func(ret string) string { returns = append(returns, ret); return ret }
+			calls := f.driveTurns(t, task, takingTurns(t,
+				func() string { return turn(implemented(c.implement(wt))) },
+				func() string {
+					wt.commit("simplify")
+					return turn(exhaled(3, 1, "Kept the helper; reverted two renames."))
+				}))
+
+			if got, want := movesOf(t, task), []string{"Implemented", "Exhaled", "Under"}; !slices.Equal(got, want) {
+				t.Fatalf("the task moved by %q, want %q", got, want)
+			}
+			if implement, exhale := calls[0], calls[1]; implement.Resume || !exhale.Resume || exhale.Session != implement.Session {
+				t.Errorf("the exhale ran in session %s (resumed: %t), want the implementing call's, %s", exhale.Session, exhale.Resume, implement.Session)
+			}
+			for i, step := range []string{"implementing", "exhaling"} {
+				if ends := endsOf(t, task, step); len(ends) != 1 || string(ends[0].Result) != returns[i] {
+					t.Errorf("%s's calls ended %+v, want one with the result %s", step, ends, returns[i])
+				}
+			}
+		})
+	}
+}
+
+// With the task's pre-PR passes off, the first run goes from implementing to
+// the size check with no exhale call.
+func TestDriverSkipsAnExhaleThatsOff(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Implementing{}, "pre_pr_review: no")
+	f.driveTurns(t, task, takingTurns(t, func() string {
+		return implemented(worker.Implemented{Head: gitRepo{t, task.Worktree()}.commits("change")[0], NoPin: "all new"})
+	}))
+	if got, want := movesOf(t, task), []string{"Implemented", "Skipped", "Under"}; !slices.Equal(got, want) {
+		t.Errorf("the task moved by %q, want %q", got, want)
+	}
+	if ends := endsOf(t, task, "exhaling"); len(ends) != 0 {
+		t.Errorf("the exhale made %d calls, want none", len(ends))
+	}
+}
+
+// An exhale's call starts on a branch that holds the base, even when the base
+// moved while the implementing call ran.
+func TestExhaleStartsOnABranchThatHoldsItsBase(t *testing.T) {
+	for _, m := range parentMoves {
+		t.Run(m.name, func(t *testing.T) {
+			f, task := baseCheckedTask(t, false)
+			f.enter(t, task, worker.Implementing{})
+			wt := gitRepo{t, f.worktree()}
+			var onto string
+			holds := false
+			f.driveTurns(t, task, takingTurns(t,
+				func() string {
+					onto, _ = m.move(t, f)
+					return implemented(worker.Implemented{Head: wt.commits("change")[0], NoPin: "all new"})
+				},
+				func() string {
+					holds = gitOK(wt.repo, "merge-base", "--is-ancestor", onto, "HEAD")
+					return exhaled(0, 0, "")
+				}))
+			if !holds {
+				t.Errorf("the exhale's call started on a branch without the base's head, %s", onto)
+			}
+		})
+	}
+}
+
+// A base that moved into a conflict while the implementing call ran starts no
+// exhale: the task goes to settling it. crew writes nothing to GitHub, and
+// origin gets the implementing call's commits as they are.
+func TestExhaleWaitsForAConflictToBeSettled(t *testing.T) {
+	f, task := baseCheckedTask(t, false)
+	f.enter(t, task, worker.Implementing{})
+	var wrote [][]string
+	f.fakes.change(func() {
+		f.fakes.onRun = func(ran []string) {
+			if ran[0] == "gh" && !slices.Contains([]string{"list", "view"}, ran[2]) {
+				wrote = append(wrote, ran)
+			}
+		}
+	})
+	var head worker.Commit
+	calls := f.driveTurns(t, task, takingTurns(t, func() string {
+		conflictingParent(t, f)
+		head = gitRepo{t, f.worktree()}.commits("change")[0]
+		return implemented(worker.Implemented{Head: head, NoPin: "all new"})
+	}))
+	if at := f.resolving(t, task); len(calls) != 1 || at.Then.Name() != "exhaling" {
+		t.Errorf("the driver made %d calls and went to settle a conflict for %s, want 1 call, and exhaling", len(calls), at.Then.Name())
+	}
+	if len(wrote) != 0 || f.originsBranch(t) != string(head) {
+		t.Errorf("crew ran %q, and left origin's branch at %s; want nothing run, and %s", wrote, f.originsBranch(t), head)
+	}
+}
+
+// A count of findings taken has to have a commit behind it, made by any call of
+// the exhale. crew's own rebase before the exhale makes none.
+func TestExhaleCountsAreHeldToItsCommits(t *testing.T) {
+	const kept = "Kept the helper; reverted a rename."
+	const nothing = "it says it took 1 finding, but the exhale committed nothing"
+	commit := func(wt gitRepo) { wt.commit("simplify", "simple.go", "package a // simpler\n") }
+	nothingDone := func(gitRepo) {}
+	type turn struct {
+		does func(wt gitRepo)
+		ret  string
+	}
+	for name, c := range map[string]struct {
+		turns  []turn
+		answer string   // to the question a turn asked, if one did
+		whys   []string // why each call's return was refused, "" for one that wasn't
+	}{
+		"it took one and committed nothing": {
+			turns: []turn{{nothingDone, exhaled(2, 1, kept)}, {nothingDone, exhaled(2, 0, kept)}},
+			whys:  []string{nothing, ""},
+		},
+		"it committed, was refused for another reason and returned again": {
+			turns: []turn{
+				{func(wt gitRepo) { commit(wt); wt.write("left.txt", "") }, exhaled(2, 1, kept)},
+				{func(wt gitRepo) { wt.git("rm", "-q", "-f", "left.txt") }, exhaled(2, 1, kept)}},
+			whys: []string{"the worktree has uncommitted changes", ""},
+		},
+		"it committed, asked and returned after the answer": {
+			turns:  []turn{{commit, asks}, {nothingDone, exhaled(2, 1, kept)}},
+			answer: "Keep it.",
+			whys:   []string{"", ""},
+		},
+		"it raised some, took none and committed nothing": {
+			turns: []turn{{nothingDone, exhaled(2, 0, "Reverted both renames.")}},
+			whys:  []string{""},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task := baseCheckedTask(t, false)
+			parentGetsCommits(t, f)
+			f.enter(t, task, worker.Exhaling{})
+			var turns []func() string
+			for _, turn := range c.turns {
+				turns = append(turns, func() string { turn.does(gitRepo{t, f.worktree()}); return turn.ret })
+			}
+			a := takingTurns(t, turns...)
+			f.driveTurns(t, task, a)
+			if c.answer != "" {
+				parentGetsCommits(t, f) // so the exhale's own commit is rebased before it returns
+				answerOpen(t, task, c.answer)
+				f.driveTurns(t, task, a)
+			}
+			if n := restacks(t, task); n == 0 {
+				t.Fatal("crew rebased nothing before the exhale, so the case shows nothing")
+			}
+			var whys []string
+			for _, end := range endsOf(t, task, "exhaling") {
+				whys = append(whys, end.Why)
+			}
+			if !slices.Equal(whys, c.whys) {
+				t.Errorf("crew refused the exhale's returns for %q, want %q", whys, c.whys)
+			}
+			if moves := movesOf(t, task); !slices.Contains(moves, "Exhaled") {
+				t.Errorf("the task moved by %q, want Exhaled among them", moves)
+			}
+		})
+	}
+}
+
+// An exhale's counts have to agree with each other, and say what became of the
+// findings.
+func TestDriverRefusesAnExhaleThatDoesntAddUp(t *testing.T) {
+	for name, c := range map[string]struct{ ret, why string }{
+		"more taken than raised":  {exhaled(1, 2, "Kept both."), "it says it took 2 findings, but raised only 1\nit says it took 2 findings, but the exhale committed nothing"},
+		"nothing on what it kept": {exhaled(1, 0, " "), "it says it raised 1 finding, but not what it kept and what it reverted (kept)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			f.wantRefused(t, f.taskAt(t, worker.Exhaling{}), worker.Exhaling{}, agenttest.Returns(c.ret), c.why)
 		})
 	}
 }

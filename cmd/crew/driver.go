@@ -157,6 +157,10 @@ func (d driver) current() (taskPlace, error) {
 // when it has none to make.
 func (d driver) crewsMove(step worker.Step) (*stepMove, error) {
 	switch s := step.(type) {
+	case worker.Exhaling:
+		if d.task.PrePRReviewOff() {
+			return &stepMove{"Skipped", s.Skipped()}, nil
+		}
 	case worker.CheckingSize:
 		next, err := d.checkSize(s)
 		return &next, err

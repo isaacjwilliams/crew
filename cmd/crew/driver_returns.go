@@ -63,6 +63,8 @@ var readingOf = func(step worker.Step) reading {
 	switch s := step.(type) {
 	case worker.Implementing:
 		return readChecked(func(r worker.Implemented) stepMove { return stepMove{"Implemented", s.Implemented(r)} }, checkImplemented)
+	case worker.Exhaling:
+		return readChecked(func(r worker.Exhaled) stepMove { return stepMove{"Exhaled", s.Exhaled(r)} }, checkExhaled)
 	case worker.ProposingSplit:
 		return readAs(func(r worker.SplitPlan) stepMove { return stepMove{"Proposed", s.Proposed(r)} })
 	case worker.Observing:
