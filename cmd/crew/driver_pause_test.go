@@ -1,0 +1,121 @@
+package main
+
+import (
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
+)
+
+// pause marks the project paused, as crew pause would.
+func pause(t *testing.T, f testCrew, project string) {
+	t.Helper()
+	writeFile(t, f.Crew, "by: crew pause\n", "projects", project, "paused")
+}
+
+// However late a pause comes before a call's record, the driver records and
+// starts no call, and exits without failing. Once the project is resumed, the
+// next driver makes the call, in the session and with the prompt it would have
+// had. Another project is paused throughout, and holds up nothing. Each case
+// runs the driver into the pause, on a task at a step that makes a call.
+func TestDriverStartsNoCallWhileItsProjectIsPaused(t *testing.T) {
+	step := worker.AddressingObserver{}
+	answered := answerTold("Keep the old flag?\nI'd drop it.", "Drop it.")
+	for name, c := range map[string]struct {
+		intoPause func(t *testing.T, f testCrew, task Task, a *watchedAgent) error
+		want      []made // once resumed
+	}{
+		"before the driver starts": {
+			func(t *testing.T, f testCrew, task Task, a *watchedAgent) error {
+				pause(t, f, task.Project())
+				return f.driveWith(task, a)
+			},
+			[]made{{"a", callReturned, told(step)}},
+		},
+		"as crew makes a move of its own": {
+			func(t *testing.T, f testCrew, task Task, a *watchedAgent) error {
+				a.Then(agenttest.Returns(asks))
+				if err := f.driveWith(task, a); err != nil {
+					t.Fatal(err)
+				}
+				answerOpen(t, task, "Drop it.")
+				// The next commit is the move out of blocked.
+				gitHook(t, f.Home, "post-commit", "echo 'by: crew pause' >projects/p/paused")
+				return f.driveWith(task, a)
+			},
+			[]made{{"a", callReturned, told(step)}, {"a", callReturned, answered}},
+		},
+		"as the call is prepared": {
+			func(t *testing.T, f testCrew, task Task, a *watchedAgent) error {
+				return f.drive(task, a, func(s worker.Caller) string {
+					pause(t, f, task.Project())
+					return testPrompt(s.Name())
+				})
+			},
+			[]made{{"a", callReturned, told(step)}},
+		},
+		"after a call was refused": {
+			func(t *testing.T, f testCrew, task Task, a *watchedAgent) error {
+				a.Then(agenttest.GivesUp(""))
+				gitHook(t, f.Home, "post-commit", `case $(git log -1 --format=%s) in *"call refused") echo 'by: crew pause' >projects/p/paused ;; esac`)
+				return f.driveWith(task, a)
+			},
+			[]made{{"a", callRefused, told(step)}, {"a", callReturned, refusalTold(noResult)}},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, step)
+			pause(t, f, "another")
+			a := watched(t)
+
+			if err := c.intoPause(t, f, task, a); err != nil {
+				t.Fatalf("a driver on a paused project = %v, want no failure", err)
+			}
+			before := len(c.want) - 1
+			if calls := callsMade(t, task, a); len(a.started) != before || len(calls) != before {
+				t.Errorf("paused, the driver started %d calls and recorded %d, want %d of each", len(a.started), len(calls), before)
+			}
+			if at := lastStep(t, task); at != step.Name() {
+				t.Errorf("paused, the task is at %s, want it left at %s", at, step.Name())
+			}
+			says := step.Name() + " waits on crew resume: p is paused; 'crew resume --project p' lets its work go on\n"
+			if log := f.driveLog(t); !strings.HasSuffix(log, says) {
+				t.Errorf("drive.log holds\n%s\nwant it to end with %q", log, says)
+			}
+
+			if err := os.Remove(f.path("projects", task.Project(), "paused")); err != nil {
+				t.Fatal(err)
+			}
+			a.Then(agenttest.Returns(asks))
+			if err := f.driveWith(task, a); err != nil {
+				t.Fatal(err)
+			}
+			wantMade(t, callsMade(t, task, a), c.want)
+		})
+	}
+}
+
+// A pause holds up only calls: a return kept while its work waited on origin is
+// still taken, and makes its move.
+func TestDriverTakesAKeptReturnWhileItsProjectIsPaused(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.OpeningPR{})
+	openingPRDoes(t, listsPRs)
+	a := watched(t, agenttest.Returns(prText))
+	f.fakes.gh.Down = true
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	f.fakes.gh.Down = false
+	pause(t, f, task.Project())
+
+	if err := f.driveWith(task, a); err == nil || err.Error() != cantRunReviewing {
+		t.Errorf("the driver = %v, want the move into reviewing made, then %q", err, cantRunReviewing)
+	}
+	if at := lastStep(t, task); at != "reviewing" {
+		t.Errorf("the task is at %s, want reviewing", at)
+	}
+}

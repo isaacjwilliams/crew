@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -43,9 +44,15 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 	}
 	var call Record
 	err = d.write("call for "+step.Name(), func(add func(Payload) Record) error {
+		if err := d.mayCall(); err != nil {
+			return err
+		}
 		call = add(called)
 		return nil
 	})
+	if w, waits := errors.AsType[wait](err); waits {
+		return w
+	}
 	if err != nil {
 		return fail("no call started for %s's step %s, since crew couldn't record it: %v", d.task.ID(), step.Name(), err)
 	}
@@ -58,6 +65,21 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 		return d.noEnd(step, call, err)
 	}
 	return d.finish(p, call, ended, got)
+}
+
+// mayCall fails with a wait while the task's project is paused, so no call goes
+// on record. Ask it with the ledger lock held, which crew pause marks the
+// project under, so no pause comes between the answer and the record. A pause
+// that comes after the record meets a running call.
+func (d driver) mayCall() error {
+	p, err := d.ledgerProject(d.task.Project())
+	if err != nil {
+		return err
+	}
+	if err := refuseIfPaused(p); err != nil {
+		return wait{"crew resume", err.Error()}
+	}
+	return nil
 }
 
 // runsDir holds the output of the task's calls, and its drive.log.
