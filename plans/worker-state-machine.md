@@ -577,7 +577,7 @@ The records hold only crew's words: `called` holds the role, model and effort cr
 |---|---|---|
 | `claude -p`'s flags, stream-json in and out, the interrupt request, `--replay-user-messages`, `command_lifecycle` and the message's `uuid`, `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`, `BASH_MAX_TIMEOUT_MS` | `claude.Start` and its `Call` | `Spec` in, events out |
 | the run file's format (stream-json lines) | `claude.Read`, its only reader | `crew attach` and the driver read events; the `called` record names the file and never reads it |
-| `coldResume`'s cache rule (idle past an hour, with 100k tokens of context) | `claude.Cold` | `sessionFor` passes the idle time from `call_ended`'s time and the context from its `Usage.Context`, so it no longer reads a transcript |
+| `coldResume`'s cache rule (idle past an hour, with 100k tokens of context) | `claude.Cold` | `sessionFor` passes the idle time from `call_ended`'s time, or its `last_active` for a call that another driver left, and the context from its `Usage.Context`, so it no longer reads a transcript |
 | the session fingerprint (`fingerprint`, of the launch flags and the agent file) | `claude.Fingerprint` | the `called` record keeps it as a string crew only compares |
 | the result line's fields, `is_error` and `subtype`, which result lines are empty, and what a usage limit looks like (L10) | `claude.Read`, into `Return` and the five error kinds | `call_ended`'s outcome is crew's word for the error's kind |
 | the prices: `apiRates` and the cache-write multipliers | package `claude`, which fills each model's `Dollars` from its `modelUsage` `costUSD`, Claude Code's own figure at list price; `crew costs` reads the table from there for the sessions it still prices from transcripts | costs per step add `Dollars` from `call_ended` |
@@ -1438,7 +1438,7 @@ Every fact a move is decided from today, built from what `tickTask` (with `moved
 | it waits on background work (`readBackground`) | the transcript's task notifications | the newest `Background` event read from the run file (Claude Code's `background_tasks_changed`, L15), which [the end of a call](#how-a-call-runs) waits on |
 | a task the user stopped | (nothing today) | `Stopped`, with a `call_ended` `stopped`; `crew status` shows "stopped by you" |
 | quiet for `stallAfter` | the transcript | goes with the nudge. No step's call has a deadline, so none is ended for running long |
-| resume or fresh (`coldResume`) | `claude agents` and the transcript | `Agent.Cold`, given the time since the last `call_ended` and its `Usage.Context` ([How a call runs](#how-a-call-runs)) |
+| resume or fresh (`coldResume`) | `claude agents` and the transcript | `Agent.Cold`, given the time since the last `call_ended`, or since its `last_active`, and its `Usage.Context` ([How a call runs](#how-a-call-runs)) |
 | workers running, for `MAX_WORKERS` | `runningWorkers(c.agents())` | tasks with a call running, from the records ([Rules the design changes](#rules-the-design-changes)) |
 
 ## Where a task is
@@ -1477,15 +1477,16 @@ type Called struct {
 
 // CallEnded: how a call ended, and what it cost.
 type CallEnded struct {
-	Call    string          `json:"call"`    // the called record's ID
-	Outcome string          `json:"outcome"` // returned, refused, died, cut_short, usage_limited, cannot_resume, failed, stopped
-	Why     string          `json:"why,omitempty"`
-	Until   time.Time       `json:"until,omitzero"` // when the usage limit that ended the call lifts, if the return says
-	Turns   int             `json:"turns"`
-	Usage   agent.Usage     `json:"usage"`            // its tokens, its last request's context, its cost in dollars
-	Exited  bool            `json:"exited,omitempty"` // its process exited normally, so a resume restores its spend
-	Result  json.RawMessage `json:"result,omitempty"` // the return, once crew's checks pass
-	Head    string          `json:"head,omitempty"`   // the branch's head when the call returned, in full
+	Call       string          `json:"call"`    // the called record's ID
+	Outcome    string          `json:"outcome"` // returned, refused, died, cut_short, usage_limited, cannot_resume, failed, stopped
+	Why        string          `json:"why,omitempty"`
+	Until      time.Time       `json:"until,omitzero"` // when the usage limit that ended the call lifts, if the return says
+	Turns      int             `json:"turns"`
+	Usage      agent.Usage     `json:"usage"`                // its tokens, its last request's context, its cost in dollars
+	Exited     bool            `json:"exited,omitempty"`     // its process exited normally, so a resume restores its spend
+	LastActive time.Time       `json:"last_active,omitzero"` // when a call that another driver left last wrote anything
+	Result     json.RawMessage `json:"result,omitempty"`     // the return, once crew's checks pass
+	Head       string          `json:"head,omitempty"`       // the branch's head when the call returned, in full
 }
 
 // EvidenceCommitted: crew evidence committed a file to crew's clone of the

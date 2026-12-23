@@ -29,8 +29,11 @@ type CallEnded struct {
 	// Exited is whether the call's process exited of its own accord. Only then
 	// do the session's later totals include what it spent. When crew can't tell,
 	// it's false and the call has no Usage.
-	Exited bool            `json:"exited,omitempty"`
-	Result json.RawMessage `json:"result,omitempty"` // what the call returned, once crew's checks passed
+	Exited bool `json:"exited,omitempty"`
+	// LastActive is when a call that another driver left last wrote anything, or
+	// when it started if it wrote nothing. Its end may go on record hours later.
+	LastActive time.Time       `json:"last_active,omitzero"`
+	Result     json.RawMessage `json:"result,omitempty"` // what the call returned, once crew's checks passed
 }
 
 // A CallOutcome is how a call ended, in crew's words.

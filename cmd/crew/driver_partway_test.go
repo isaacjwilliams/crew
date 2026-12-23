@@ -200,7 +200,7 @@ func TestDriverEndsWhatAReturnedCallAnotherLeft(t *testing.T) {
 			// enough to be over, and waited all the same.
 			running, quietLooks := callGroupRunning, 0
 			callGroupRunning = func(g proc.Group) ([]int, error) {
-				if c.works && quietFor(a.started[0].Output) > settleFor {
+				if c.works && time.Since(lastWrote(a.started[0].Output)) > settleFor {
 					if quietLooks++; quietLooks == 2 {
 						close(again)
 					}
@@ -519,7 +519,7 @@ func TestDriverEndsACallItStartsNoneAfter(t *testing.T) {
 			if len(ends) != 1 {
 				t.Fatalf("the call has %d ends on record, want 1", len(ends))
 			}
-			c.want.Call, c.want.Turns, c.want.Usage = ends[0].Call, ends[0].Turns, ends[0].Usage
+			c.want.Call, c.want.Turns, c.want.Usage, c.want.LastActive = ends[0].Call, ends[0].Turns, ends[0].Usage, ends[0].LastActive
 			if !reflect.DeepEqual(*ends[0], c.want) {
 				t.Errorf("the call ended %+v, want %+v", *ends[0], c.want)
 			}
@@ -616,6 +616,51 @@ func TestDriverRecordsWhatACallEndedAtWorkSpent(t *testing.T) {
 			}
 			if spent := spentByCall(t, task); !sameSpends(spent, want) {
 				t.Errorf("the calls' ends hold %+v, want %+v", spent, want)
+			}
+		})
+	}
+}
+
+// A picked-up call's session has been idle since the call last wrote, however
+// late the driver finds it. A call that wrote nothing counts from its start.
+func TestDriverTellsAPickedUpCallsSessionGoneCold(t *testing.T) {
+	const worked, never = "the-worker-session", time.Duration(-1)
+	step := worker.AddressingObserver{}
+	for name, c := range map[string]struct {
+		wrote   time.Duration // how long ago
+		resumes bool
+	}{
+		"it wrote minutes ago": {5 * time.Minute, true},
+		"it wrote hours ago":   {3 * time.Hour, false},
+		"it wrote nothing":     {never, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			nothingLeftRunning(t)
+			task := f.taskAt(t, step)
+			started := time.Now().Add(-5 * time.Hour)
+			called := Called{Step: recordsAfter(t, task, 0)[0].ID, Role: agent.Implementer, Session: worked, Fresh: true, Worker: true,
+				Fingerprint: string(agent.Implementer), Host: "here"}
+			before := add(t, task, Record{At: started, Payload: &called})
+			add(t, task, Record{At: started, Payload: &CallEnded{Call: before.ID, Outcome: callDied, Why: "it crashed", Usage: agent.Usage{Context: 150_000}}})
+			resumed := called
+			resumed.Fresh = false
+			left := add(t, task, Record{At: started, Payload: &resumed})
+			if c.wrote != never {
+				output, at := f.path("runs", task.Project(), task.ID(), left.ID+".jsonl"), time.Now().Add(-c.wrote)
+				if err := errors.Join(os.MkdirAll(filepath.Dir(output), 0o755), os.WriteFile(output, nil, 0o644), os.Chtimes(output, at, at)); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			a := watched(t)
+			hold(t, a.Fake, worked)
+			a.Then(agenttest.Returns(asks))
+			if err := f.driveWith(task, a); err != nil {
+				t.Fatal(err)
+			}
+			if spec := a.started[0]; spec.Resume != c.resumes || (spec.Session == worked) != c.resumes {
+				t.Errorf("the next call started in session %s with Resume %v, want it to resume %s: %v", spec.Session, spec.Resume, worked, c.resumes)
 			}
 		})
 	}

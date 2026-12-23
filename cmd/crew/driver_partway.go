@@ -4,6 +4,7 @@ package main
 // record (plans/worker-state-machine.md, "Stops partway").
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -85,6 +86,7 @@ func (d driver) pickUp(p taskPlace) error {
 		// crew leaves that to the next call rather than count it twice.
 		ended.Usage = agent.Usage{}
 	}
+	ended.LastActive = cmp.Or(lastWrote(spec.Output), call.At)
 	return d.finish(p, call, ended, got)
 }
 
@@ -150,7 +152,7 @@ func (d driver) awaitCall(p taskPlace, spec agent.Spec, said *callOutput) (endRe
 		if listErr != nil {
 			return nil, cantEndAll(listErr)
 		}
-		if len(running) == 0 || done && quietFor(spec.Output) >= settleFor {
+		if len(running) == 0 || done && time.Since(lastWrote(spec.Output)) >= settleFor {
 			return endReason, nil
 		}
 		if !done && !noted {
@@ -173,11 +175,12 @@ func (d driver) readLeft(spec agent.Spec, said *callOutput) error {
 	return nil
 }
 
-// quietFor is how long ago the file at path was last written.
-func quietFor(path string) time.Duration {
-	info, err := os.Stat(path)
+// lastWrote is when a call last wrote to its output, or the zero time when it
+// wrote none.
+func lastWrote(output string) time.Time {
+	info, err := os.Stat(output)
 	if err != nil {
-		return 0
+		return time.Time{}
 	}
-	return time.Since(info.ModTime())
+	return info.ModTime()
 }
