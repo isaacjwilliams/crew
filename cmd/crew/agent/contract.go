@@ -96,7 +96,7 @@ var Contract = []Check{
 	check("A19", "a call reads and writes files in the extra directories it's given", checkExtraDirs),
 	check("A20", "a call runs on the model it asks for", checkModel),
 	check("A21", "a failure the agent reports comes back as a failure, in its words", checkFailure),
-	check("A22", "an agent is told of background work that ends during a turn, in that turn or in one that starts after it", checkBackgroundInTurn),
+	check("A22", "an agent is told of background work that ends during a turn, in that turn or in one that starts after it", checkBackgroundInTurn, "./await"),
 	check("A23", "a call ended after its turn, while background work runs, starts no turn", checkEndedBetweenTurns, "./await"),
 }
 
@@ -430,16 +430,29 @@ func checkBackground(ctx context.Context, impl Implementation, dir string) error
 }
 
 // Contract: agent/A22
-// The background command ends while the turn waits for the other one. Whether
-// the turn takes that in, or a turn after it does, is up to the agent.
+// The turn's other command waits until the background one shows as ended, so
+// that end falls inside the turn. Whether the turn takes it in, or a turn after
+// it does, is up to the agent.
 func checkBackgroundInTurn(ctx context.Context, impl Implementation, dir string) error {
-	r, err := begin(impl.New(), dir, "", answerSchema, background("./hold 1"), foreground("./hold 5"), answers("done"))
+	r, err := begin(impl.New(), dir, "", answerSchema, background("./hold 1"), foreground("./await ended"), answers("done"))
 	if err != nil {
 		return err
 	}
 	defer r.end()
-	if _, err := r.turn(ctx); err != nil {
+	e, err := r.until(ctx, "its background command, or the turn, to end", func(e Event) bool {
+		b, ok := e.(Background)
+		return ok && len(b.Running) == 0 || isTurnEnded(e)
+	})
+	if err != nil {
 		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "ended"), nil, 0o666); err != nil {
+		return err
+	}
+	if !isTurnEnded(e) {
+		if _, err := r.turn(ctx); err != nil {
+			return err
+		}
 	}
 	if err := r.finish(ctx); err != nil {
 		return err
