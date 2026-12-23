@@ -262,7 +262,7 @@ func checkEvents(ctx context.Context, impl Implementation, dir string) error {
 		case Background:
 			ended = running && len(e.Running) == 0
 			running = running || len(e.Running) > 0
-			identified = identified && len(e.IDs) == len(e.Running)
+			identified = identified && len(e.IDs) == len(e.Running) && !slices.Contains(e.IDs, "")
 		}
 	}
 	for _, part := range []struct {

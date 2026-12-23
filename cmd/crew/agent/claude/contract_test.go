@@ -650,6 +650,7 @@ func TestAContractCheckFailsOnARecordingThatBreaksItsPromise(t *testing.T) {
 		{"A3", 2, lastTurnEnd, replace(`PELICAN`, `PENGUIN`), `not the answer "PELICAN"`},
 		{"A4", 1, every("system", "init"), drop, "no event showed a turn starting before the agent spoke in it"},
 		{"A4", 1, every("system", "background_tasks_changed"), drop, "no event showed background work"},
+		{"A4", 1, firstBackground, replace(`"run_id":"[^"]*",`, ``), "no event showed an ID for all its background work"},
 		{"A5", 1, every("command_lifecycle", ""), drop, "the turn ended before the message"},
 		{"A7", 1, lastTurnEnd, replace(`"finished"`, `"started"`), `not the answer "finished"`},
 		{"A22", 1, notices, drop, "no turn told the agent that its background work"},
@@ -706,6 +707,11 @@ func every(typ, subtype string) pick {
 		}
 		return picked
 	}
+}
+
+// firstBackground picks the line where background work first shows.
+func firstBackground(lines []claude.Line) []int {
+	return every("system", "background_tasks_changed")(lines)[:1]
 }
 
 // notices picks each line that tells the agent of background work's end.
