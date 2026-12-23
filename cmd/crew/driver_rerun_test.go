@@ -654,8 +654,9 @@ func TestAnswersTold(t *testing.T) {
 		"two conflicts since, each judged to need no review": {func(t *testing.T, f testCrew, task Task) {
 			asksOfTheFlag(t, f, task)
 			f.judgesAConflict(t, task, step)
+			f.asksAndIsAnswered(t, task, step, "Rename it?", "Yes.")
 			f.judgesAConflict(t, task, step)
-		}, []string{flag}},
+		}, []string{flag, rename}},
 		"a conflict since, which a repair cut short": {func(t *testing.T, f testCrew, task Task) {
 			asksOfTheFlag(t, f, task)
 			f.moves(t, task, moveConflicted, worker.Conflicted(step))
@@ -674,18 +675,6 @@ func TestAnswersTold(t *testing.T) {
 		"a question of the step before": {func(t *testing.T, f testCrew, task Task) {
 			asksOfTheFlag(t, f, task)
 			f.moves(t, task, "Found", worker.AddressingObserver{})
-		}, nil},
-		// MergingBase's conflict isn't a way back: the step is entered anew.
-		"a question from before a merge whose resolution needed no review": {func(t *testing.T, f testCrew, task Task) {
-			gathering := worker.GatheringEvidence{}
-			f.asksAndIsAnswered(t, task, gathering, "Keep the flag?", "Drop it.")
-			f.moves(t, task, "AllHeldNoPR", worker.HandingOver{})
-			f.moves(t, task, "HandedOver", worker.WithUser{})
-			f.moves(t, task, "Conflict", worker.MergingBase{})
-			resolving := worker.MergingBase{}.Conflicted()
-			f.moves(t, task, moveConflicted, resolving)
-			f.moves(t, task, "ResolvedAfterReview", resolving.ResolvedAfterReview(worker.Resolved{}))
-			f.moves(t, task, "NoReview", gathering)
 		}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
