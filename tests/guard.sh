@@ -667,14 +667,31 @@ check "the summary lists pre-existing findings in a section of their own after L
   "awk '/^\*\*Left for later\*\*/ {l=NR} /^\*\*Already on <base branch>\*\*/ {a=NR} /^\*\*Left for you\*\*/ {y=NR} END {exit !(l && a && y && l < a && a < y)}' $C/../templates/review-comment.md && grep -q 'deploy window' $C/../templates/review-comment.md"
 check "LEDGER.md has the pre-existing agreed severity, the proposal's bound and the cost of a must fix left for the user" \
   "grep -q 'pre-existing: <severity>' $REPO_DIR/LEDGER.md && grep -q 'proposal <file name>: its fix would <why it.s large>' $REPO_DIR/LEDGER.md && grep -q 'left for the user: <the cost>.: a must fix that only a deploy step' $REPO_DIR/LEDGER.md"
-check "a later review reads from the last reviewed head, and reads the whole PR when that head isn't an ancestor or the fork point moved" \
-  "grep -qF 'git merge-base --is-ancestor <last reviewed head> HEAD' $SK/SKILL.md && grep -q 'that review.s fork point is the first 12 characters of your fork point' $SK/SKILL.md && grep -q '^  Otherwise it.s the fork point, and this review reads the whole PR' $SK/SKILL.md && grep -q '^> Review .<from sha>..HEAD. in' $SK/SKILL.md && grep -q '^  > Rebuttal round <n> on .<from sha>..HEAD. in' $SK/SKILL.md && ! grep -q 'Review .<fork sha>..HEAD.' $SK/SKILL.md"
+check "the reviewers' prompts name the commits this review reads, not the whole change" \
+  "grep -q '^> Review .<from sha>..HEAD. in' $SK/SKILL.md && grep -q '^  > Rebuttal round <n> on .<from sha>..HEAD. in' $SK/SKILL.md && ! grep -q 'Review .<fork sha>..HEAD.' $SK/SKILL.md"
 check "the record's Range line says where the range starts and always names the fork point" \
   "grep -qF -- '- Range: \`<from sha>..<HEAD sha>\`, <count> commits on \`<branch>\` since <\`<base branch>\` | review <N>> (fork point \`<fork sha>\`)' $SK/SKILL.md && ! grep -q 'fork point from the PR.s base' $SK/SKILL.md && grep -q 'the fork point (.fork point <sha>.)' $REPO_DIR/LEDGER.md"
 check "the skill, rubric and reviewer name a later review's two scopes, and which each step uses" \
   "grep -q '^- \*\*the change\*\*, .<fork sha>..HEAD.' $SK/SKILL.md && grep -q '^- \*\*the new commits\*\*, .<from sha>..HEAD.' $SK/SKILL.md && grep -q '^- \*\*Reading\*\*: the reviewers read the new commits' $SK/SKILL.md && grep -q '^- \*\*Deriving intent\*\*: from the new commits' $SK/SKILL.md && grep -q '^- \*\*Comparing with stated intent\*\*: whether the new commits serve the stated intent of the change' $SK/SKILL.md && grep -q '^- \*\*The .pre-existing. tag\*\* (steps 5 and 7): against the fork point' $SK/SKILL.md && grep -q '^- \*\*the change\*\*: ' $SK/rubric.md && grep -q '^- \*\*the new commits\*\*: what you review' $SK/rubric.md && grep -q 'is not a divergence' $SK/rubric.md && grep -q 'A defect from an earlier commit of the change is the change.s own' $SK/rubric.md && grep -q 'the change, everything the PR does, and the new commits' $A/reviewer.md"
 check "the briefing keeps exactly its four headings: the earlier reviews are a file of their own" \
   "[[ \$(grep -o '^### .## [^\`]*.\$' $SK/SKILL.md | tr '\n' '|') == '### \`## Scope\`|### \`## How to verify\`|### \`## Hard constraints\`|### \`## Stated intent\`|' ]] && grep -q 'write .earlier-reviews.md. beside the briefing' $SK/SKILL.md && grep -q 'They go in a file of their own, not in the' $SK/SKILL.md"
+# crew's Go code follows two of the skill's rules too. Each sum changes with any edit to its rule: when one fails,
+# see whether the function it names needs the change, then put the new sum here. statedIntent differs on purpose in
+# two ways: it takes the PR's text from crew's records, not from GitHub, and it demotes headings in every part.
+check "the skill's range rule is unchanged since nextReviewRange (cmd/crew/driver_review_range.go) was last checked against it" \
+  "[[ \$(sed -n '/^- ..Find the last reviewed head/,/nothing new to read/p' $SK/SKILL.md | cksum) == '612844460 1145' ]]"
+check "the skill's stated-intent rule is unchanged since statedIntent (cmd/crew/driver_briefing.go) was last checked against it" \
+  "[[ \$(sed -n '/^### .## Stated intent/,/delete the sentence/p' $SK/SKILL.md | cksum) == '948590375 1559' ]]"
+# cmd/crew/driver_briefing.go writes the briefing in a raw string, each heading on a line of its own.
+BRIEFING=$REPO_DIR/cmd/crew/driver_briefing.go
+check "crew's own briefing has the skill's headings, in its order" \
+  "[[ \$(grep '^## ' $BRIEFING) == \$(sed -n 's/^### .\(## [^\`]*\).\$/\1/p' $SK/SKILL.md) ]]"
+check "crew's own briefing starts with the skill's first line" \
+  "grep -q 'return .Code review\$' $BRIEFING && grep -q '^.Code review.\. Then exactly these four' $SK/SKILL.md"
+check "crew's own briefing has the parts of the skill's stated intent, in its order" \
+  "[[ \$(grep -o '\"### [^\\\\]*' $BRIEFING | tr -d '\"') == \$(sed -n 's/^- .\(### [^\`]*\).:.*/\1/p' $SK/SKILL.md) ]]"
+check "the reviewer stops at the briefing's stated intent" \
+  "grep -q 'its sections up to .## Stated intent.\. Stop there' $A/reviewer.md"
 # The awk reads the first fenced block after "**The earlier reviews.**": its only "- " lines are Range, Finding,
 # Agreed severity, Outcome and a withdrawn finding's Round reply.
 check "the earlier-reviews file quotes only each finding's heading, Finding, agreed severity, outcome and the user's decision, and a withdrawn one's withdrawing reply, from the second review on" \
