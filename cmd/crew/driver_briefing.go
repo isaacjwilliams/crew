@@ -15,10 +15,10 @@ import (
 // "#" or "##" heading comes after it. The intent is in the user's own words and
 // the change's. The rest of the task file is the lead's or the worker's, and
 // stays out, so a reviewer doesn't take on their view of the change. The PR's
-// body goes in as published, though, and its Evidence list, where it has one,
-// names the acceptance criteria. It's all from the ledger and git, so a review
-// never waits on GitHub. It says the working tree is clean, which is for its
-// caller to check.
+// body goes in whole, though, as the next hand-over writes it, and its Evidence
+// list, where it has one, names the acceptance criteria. It's all from the
+// ledger and git, so a review never waits on GitHub. It says the working tree
+// is clean, which is for its caller to check.
 //
 // tests/guard.sh reads the first line and the headings from this source, to
 // check they're the skill's: keep each on a line of its own, unindented.
@@ -39,7 +39,7 @@ func reviewBriefing(p *Project, t Task, r reviewRange) (string, error) {
 
 ## How to verify
 
-The repo's AGENTS.md (or CLAUDE.md), at the review root, names the test, lint and run commands.
+Look in the repo's AGENTS.md (or CLAUDE.md), at the review root, for the test, lint and run commands.
 
 ## Hard constraints
 
@@ -125,7 +125,7 @@ func statedIntent(p *Project, t Task, r reviewRange) (string, error) {
 		body = "The PR's body isn't recorded."
 	}
 	parts = append(parts,
-		"### Pull request\n\n"+title+"\n\n"+strings.TrimSpace(body),
+		"### Pull request\n\nFrom crew's records: GitHub may still show an earlier text.\n\n"+title+"\n\n"+strings.TrimSpace(body),
 		"### Commits\n\n"+messages)
 	return demoteHeadings(strings.Join(parts, "\n\n")), nil
 }
