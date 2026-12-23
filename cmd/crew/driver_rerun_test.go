@@ -710,6 +710,69 @@ func TestDriverTellsACallItsAnswerFromBeforeAConflict(t *testing.T) {
 	})
 }
 
+// A step's next call is told the answers it got before its base check found a
+// conflict, when the resolution was judged to need no review too.
+func TestDriverTellsACallItsAnswersAfterAResolutionThatNeedsNoReview(t *testing.T) {
+	gathering := worker.GatheringEvidence{}
+	swapReading(t, func(s worker.Resolving) reading { // the three readings are still to come
+		return readAs(func(r worker.Resolved) stepMove {
+			return stepMove{"ResolvedAfterReview", s.ResolvedAfterReview(r)}
+		})
+	})
+	swapReading(t, func(s worker.JudgingResolution) reading {
+		return readAs(func(r worker.ResolutionJudged) stepMove { return stepMove{"NoReview", s.NoReview(r)} })
+	})
+	swapReading(t, func(s worker.GatheringEvidence) reading {
+		return readAs(func(r worker.Gathered) stepMove { return stepMove{"AllHeld", s.AllHeld(r)} })
+	})
+	judged := try{outcome: agenttest.Returns(`{"result":{"conflicts":"a.go","settled":"ours","needs_review":false,"why":"trivial"}}`)}
+	flag, rename := answerTold("Keep the flag?", "Drop it."), answerTold("Rename it?", "Yes.")
+	for name, c := range map[string]struct {
+		moves   func(t *testing.T, f testCrew, task Task) // since the step's first question, up to the conflict
+		asks    bool                                      // Resolving and JudgingResolution each ask first
+		answers []string
+		want    []string // what the step's call is told
+	}{
+		"one answer": {func(*testing.T, testCrew, Task) {}, false, nil, []string{flag}},
+		"two answers": {func(t *testing.T, f testCrew, task Task) {
+			f.asksAndIsAnswered(t, task, gathering, "Rename it?", "Yes.")
+		}, false, nil, []string{flag, rename}},
+		"a second conflict before the step's call": {func(t *testing.T, f testCrew, task Task) {
+			resolving := worker.Conflicted(gathering)
+			judging := resolving.ResolvedAfterReview(worker.Resolved{})
+			f.moves(t, task, moveConflicted, resolving)
+			f.moves(t, task, "ResolvedAfterReview", judging)
+			f.moves(t, task, "NoReview", judging.NoReview(worker.ResolutionJudged{}))
+		}, false, nil, []string{flag}},
+		"questions while the conflict was settled and judged": {
+			func(*testing.T, testCrew, Task) {},
+			true,
+			[]string{"Ours.", "No."},
+			[]string{flag},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, gathering)
+			f.asksAndIsAnswered(t, task, gathering, "Keep the flag?", "Drop it.")
+			c.moves(t, f, task)
+			f.moves(t, task, moveConflicted, worker.Conflicted(gathering))
+
+			head := gitRepo{t, task.Worktree()}.git("rev-parse", "HEAD")
+			tries := []try{{outcome: agenttest.Returns(`{"result":{"head":"` + head + `"}}`)}, judged, tryAsks}
+			if c.asks {
+				tries = []try{tryAsks, tries[0], tryAsks, judged, tryAsks}
+			}
+			calls := f.driveTries(t, task, tries, c.answers...)
+			// The step's call resumes the worker session, where Resolving's ran last.
+			want := made{"a", callReturned, told(gathering, c.want...)}
+			if got := calls[len(calls)-1]; got != want {
+				t.Errorf("the step's call is\n%q\nwant\n%q", got, want)
+			}
+		})
+	}
+}
+
 // settlesAConflict has step's base check find a conflict, and a call settle it
 // once a question of its own is answered.
 func (f testCrew) settlesAConflict(t *testing.T, task Task, step worker.BaseChecked) {
