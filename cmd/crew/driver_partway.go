@@ -110,7 +110,7 @@ var errStillWorking = errors.New("it was still working when it last wrote")
 
 // settleFor is how long a call that's done must have written nothing before
 // crew takes it to have exited, whatever it left running. In between, background
-// work that has just ended may start another turn.
+// work that ended during its last turn may start another.
 var settleFor = 10 * time.Second
 
 // lookEvery is how often the driver looks at a call that another driver left. Each

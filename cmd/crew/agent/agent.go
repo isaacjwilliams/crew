@@ -137,7 +137,8 @@ type (
 	// Taken is a message from Call.Send, taken in.
 	Taken struct{ ID string }
 	// Background is what runs in the background now, each by its description:
-	// none once it has all ended.
+	// none once it has all ended. When that's between turns, a turn starts next,
+	// if only one with nothing to do (InTurn), unless the call dies first.
 	Background struct{ Running []string }
 	// Diagnostic is something said about the call rather than by its agent:
 	// a warning beside its answer, or why the agent, or what starts it,

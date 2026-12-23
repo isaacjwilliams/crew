@@ -542,6 +542,10 @@ func (c *call) commandEnded(e ended) {
 	case inBackground:
 		delete(c.background, e.id)
 		c.write(agent.Background{Running: c.running()})
+		if c.turn == nil && c.later == "" { // a turn starts, with nothing to do
+			c.write(agent.InTurn{Now: true})
+			c.write(agent.InTurn{Now: false})
+		}
 	}
 }
 

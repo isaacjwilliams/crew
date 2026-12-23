@@ -82,7 +82,7 @@ var Contract = []Check{
 	check("A5", "a message sent into a call is taken in, under its ID, and one sent after its turn ended starts another", checkTaken),
 	check("A6", "an interrupt ends the turn and what it was running, and a call resuming the session carries on from it", checkInterrupt, "echo"),
 	check("A7", "a call whose input closes mid-turn finishes its turn or stops, and says which", checkInputClosed),
-	check("A8", "a call exits only once its background work is done", checkBackground, "touch"),
+	check("A8", "a call exits only once its background work is done, and starts a turn when that ends between turns", checkBackground, "touch"),
 	check("A9", "ending a call's group leaves nothing it started running, and the call exits with an error", checkGroup, "./leave"),
 	check("A10", "reading a running call's output in pieces gives the same events as reading it whole", checkPieces),
 	check("A11", "a call's events can be read before its turn ends", checkBeforeTurnEnds),
@@ -403,6 +403,21 @@ func checkBackground(ctx context.Context, impl Implementation, dir string) error
 	}
 	if _, err := os.Stat(filepath.Join(dir, "held")); err != nil {
 		return fmt.Errorf("the call exited before its background command ended: %w", err)
+	}
+	inTurn, running, due := false, false, false
+	for _, e := range r.events {
+		switch e := e.(type) {
+		case InTurn:
+			inTurn, due = e.Now, false
+		case TurnEnded:
+			inTurn = false
+		case Background:
+			due = due || !inTurn && running && len(e.Running) == 0
+			running = len(e.Running) > 0
+		}
+	}
+	if due {
+		return fmt.Errorf("no turn started once its background command had ended: %s", r.heard())
 	}
 	return nil
 }

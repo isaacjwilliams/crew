@@ -187,7 +187,7 @@ type callOutput struct {
 	offset     int64         // where the next read starts
 	last       *agent.Return // what its last turn to end returned, nil if none did
 	background bool          // background work runs, which may start another turn
-	inTurn     bool          // a turn is under way
+	turnDue    bool          // a turn is under way, or about to start
 }
 
 // turnsOver is whether a turn has ended, and no background work runs that may
@@ -196,8 +196,8 @@ type callOutput struct {
 func (o callOutput) turnsOver() bool { return o.last != nil && !o.background }
 
 // done is whether last is the call's last return: turnsOver, and no later turn
-// is under way.
-func (o callOutput) done() bool { return o.turnsOver() && !o.inTurn }
+// is under way or about to start.
+func (o callOutput) done() bool { return o.turnsOver() && !o.turnDue }
 
 // read reads what the call spec started has written since the last read. Each
 // Diagnostic's line goes to diagnostics, unless that's nil.
@@ -207,14 +207,17 @@ func (o *callOutput) read(a agent.Agent, spec agent.Spec, diagnostics io.Writer)
 	for _, e := range events {
 		switch e := e.(type) {
 		case agent.InTurn:
-			o.inTurn = e.Now
+			o.turnDue = e.Now
 		case agent.Background:
+			// The end of background work starts a turn. A call that was ended says
+			// that its work has ended too, but dies before that turn.
+			o.turnDue = o.turnDue || o.background && len(e.Running) == 0
 			o.background = len(e.Running) > 0
 		case agent.TurnEnded:
 			if o.last != nil && e.Return.Usage.Total().Tokens() == 0 {
 				e.Return.Usage = o.last.Usage
 			}
-			o.last, o.inTurn = &e.Return, false
+			o.last, o.turnDue = &e.Return, false
 		case agent.Diagnostic:
 			if diagnostics != nil {
 				fmt.Fprintln(diagnostics, e.Text)

@@ -278,8 +278,9 @@ func TestDriverRunsACallAgainThatDiedAfterAReturn(t *testing.T) {
 	done := make(chan struct{})
 	close(done)
 	for name, lost := range map[string]int{ // the events its output lacks
-		"in a later turn":        1, // the turn's end
-		"during background work": 3, // the work's end, and the whole turn after it
+		"in a later turn":                  1, // the turn's end
+		"as its background work was ended": 2, // the whole turn after the work's end
+		"during background work":           3, // the work's end too
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
@@ -654,8 +655,8 @@ func waitUntil(t *testing.T, what string, is func() bool) {
 	}
 }
 
-// A call is done once a turn has ended, with none under way and nothing left
-// that would start another.
+// A call is done once a turn has ended, with none under way or about to start,
+// and nothing left that would start another.
 func TestACallsOutputSaysWhenItIsDone(t *testing.T) {
 	ended := agent.TurnEnded{Return: agent.Return{Result: []byte(foundNone)}}
 	starts, nothingToDo := agent.InTurn{Now: true}, agent.InTurn{Now: false}
@@ -668,7 +669,8 @@ func TestACallsOutputSaysWhenItIsDone(t *testing.T) {
 		"a turn that goes on":                 {[]agent.Event{starts}, false},
 		"a turn that ended":                   {[]agent.Event{starts, ended}, true},
 		"background work that runs":           {[]agent.Event{starts, running, ended}, false},
-		"background work that ended":          {[]agent.Event{starts, running, ended, ran}, true},
+		"background work that ended":          {[]agent.Event{starts, running, ended, ran}, false},
+		"background work a turn waited for":   {[]agent.Event{starts, running, ran, ended}, true},
 		"a later turn that goes on":           {[]agent.Event{starts, running, ended, ran, starts}, false},
 		"a later turn that had nothing to do": {[]agent.Event{starts, running, ended, ran, starts, nothingToDo}, true},
 		"a later turn that ended":             {[]agent.Event{starts, ended, starts, ended}, true},

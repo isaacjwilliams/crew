@@ -485,10 +485,16 @@ func brokenFakes(t *testing.T) map[string]map[string]breakage {
 				}}
 			}}),
 		},
-		"a call exits only once its background work is done": {
+		"a call exits only once its background work is done, and starts a turn when that ends between turns": {
 			"exits only once": breaking(broken{call: func(c agent.Call, _ agent.Spec) agent.Call {
 				return brokenCall{Call: c, wait: func() error { return nil }}
 			}}),
+			"starts a turn": breaking(broken{read: eachEvent(func(e agent.Event) agent.Event {
+				if _, ok := e.(agent.InTurn); ok {
+					return nil
+				}
+				return e
+			})}),
 		},
 		"ending a call's group leaves nothing it started running, and the call exits with an error": {
 			"nothing running": breaking(broken{start: func(spec agent.Spec) agent.Spec {

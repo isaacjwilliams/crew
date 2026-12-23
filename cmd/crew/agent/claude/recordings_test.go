@@ -562,6 +562,30 @@ func TestAnEmptyResultEndsNoTurn(t *testing.T) {
 	}
 }
 
+// Background work that ends by itself after a turn has returned starts another,
+// even with the call's input closed. A call ended meanwhile says that its work
+// ended too, but starts no turn after it.
+func TestBackgroundWorkThatEndsStartsATurn(t *testing.T) {
+	rs := recorded(t, recordedCase{dir: "testdata/background-ends", role: agent.Implementer, model: "haiku", calls: []callCase{{
+		prompt: task + "Start this command with Bash, with run_in_background set to true: timeout 8 tail -f wait.log\n" +
+			`Don't wait for it: return the reply "started" at once. When you're told that it has ended, return the reply "ended".`,
+	}}})
+	returned, idle, started := false, false, false
+	for _, e := range rs[0].events(t) {
+		switch e := e.(type) {
+		case agent.TurnEnded:
+			returned = true
+		case agent.Background:
+			idle = returned && len(e.Running) == 0
+		case agent.InTurn:
+			started = started || idle && e.Now
+		}
+	}
+	if !started {
+		t.Error("no turn started once the background work ended after a return")
+	}
+}
+
 // The hook's exit status 2 blocks the prompt before any turn: the result line
 // has 0 turns, no terminal_reason and a null structured_output, and in result
 // the hook's message.
