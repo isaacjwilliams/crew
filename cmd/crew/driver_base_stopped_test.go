@@ -1,0 +1,517 @@
+package main
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
+)
+
+// kill is a crew killed at one point of a base check. From then on it writes
+// nothing to the ledger, and neither origin nor GitHub hears from it. The Go
+// code runs on to its end, so kill keeps it from doing what a killed crew can't.
+type kill struct {
+	f    testCrew
+	t    *testing.T
+	dead bool
+}
+
+// killAt has crew killed at the write that puts text in a ledger file: just
+// before it lands, or just after, when landed, before the ledger's commit.
+func (f testCrew) killAt(t *testing.T, text string, landed bool) *kill {
+	k := &kill{f: f, t: t}
+	t.Cleanup(func() { rename = os.Rename })
+	rename = func(old, new string) error {
+		if b, err := os.ReadFile(old); !k.dead && err == nil && strings.Contains(string(b), text) {
+			if landed {
+				if err := os.Rename(old, new); err != nil {
+					return err
+				}
+			}
+			k.now()
+			if landed {
+				return nil
+			}
+		}
+		if k.dead {
+			return errors.New("crew was killed")
+		}
+		return os.Rename(old, new)
+	}
+	return k
+}
+
+// now kills crew.
+func (k *kill) now() {
+	k.dead = true
+	cutOff(gitRepo{k.t, k.f.worktree()})
+	k.f.fakes.change(func() { k.f.fakes.gh.Down = true })
+	if err := os.WriteFile(k.ledgerLock(), nil, 0o644); err != nil {
+		k.t.Error(err)
+	}
+}
+
+// ledgerLock is git's own lock on the ledger's index: while it's there, nothing
+// is committed.
+func (k *kill) ledgerLock() string { return filepath.Join(k.f.Home, ".git", "index.lock") }
+
+// drive drives the task until crew is killed, before any call starts, then
+// clears the way for the next driver.
+func (k *kill) drive(task Task) {
+	k.t.Helper()
+	a := watched(k.t)
+	k.f.driveWith(task, a)
+	if !k.dead || len(a.started) != 0 {
+		k.t.Fatalf("crew was killed: %v, after %d call(s); want it killed before any", k.dead, len(a.started))
+	}
+	rename = os.Rename
+	k.f.reconnect(gitRepo{k.t, k.f.worktree()})
+	k.f.fakes.gh.Down, k.f.fakes.onRun = false, nil
+	if err := os.Remove(k.ledgerLock()); err != nil {
+		k.t.Fatal(err)
+	}
+}
+
+// A baseCheckStop is a point crew can be killed at in a base check that rebases
+// the branch onto onto, for base.
+type baseCheckStop struct {
+	name string
+	stop func(t *testing.T, f testCrew, task Task, onto, base string)
+	// rebased: the branch here had moved by then.
+	rebased bool
+	// onlyRetargets: only a check that retargets the PR gets there.
+	onlyRetargets bool
+}
+
+// leftBy is a stop in the middle of git's own work, which leaves the worktree as
+// leave does.
+func leftBy(leave func(t *testing.T, wt gitRepo, onto, cut string)) func(*testing.T, testCrew, Task, string, string) {
+	return func(t *testing.T, f testCrew, task Task, onto, base string) {
+		f.stoppedRestackBy(t, task, byCrewDrive, onto, base, leave)
+	}
+}
+
+// killedAtWrite is a stop just before the write that puts text in a ledger file,
+// where ONTO is the commit the branch is rebased onto.
+func killedAtWrite(text string) func(*testing.T, testCrew, Task, string, string) {
+	return func(t *testing.T, f testCrew, task Task, onto, _ string) {
+		f.killAt(t, strings.ReplaceAll(text, "ONTO", onto), false).drive(task)
+	}
+}
+
+var baseCheckStops = []baseCheckStop{
+	{name: "before the rebase", stop: leftBy(func(*testing.T, gitRepo, string, string) {})},
+	{name: "during the rebase", stop: leftBy(restackStops[0].stop)},
+	{name: "after the rebase, before the branch moved", stop: leftBy(restackStops[1].stop)},
+	{name: "before the base was recorded", rebased: true, stop: killedAtWrite("\nbase_sha: ONTO\n")},
+	{name: "before the rebase's end was recorded", rebased: true, stop: killedAtWrite(`"restack_ended"`)},
+	{name: "after the push", rebased: true, stop: func(t *testing.T, f testCrew, task Task, _, _ string) {
+		k := f.killAt(t, `"called"`, false)
+		f.whileRuns([]string{"gh", "pr", "edit"}, k.now)
+		k.drive(task)
+	}},
+	{name: "after the retarget", rebased: true, onlyRetargets: true, stop: killedAtWrite("\npr_base: main\n")},
+}
+
+// A stoppedMove is how a parent moves around a stop: before it, and perhaps
+// again after it, before the next base check.
+type stoppedMove struct {
+	name   string
+	before func(t *testing.T, f testCrew) (onto, base string)
+	after  func(t *testing.T, f testCrew) (onto, base string) // nil when it doesn't
+}
+
+func stoppedMoves() (moves []stoppedMove) {
+	for _, m := range allParentMoves {
+		moves = append(moves, stoppedMove{m.name, m.move, nil})
+	}
+	return append(moves, stoppedMove{"a parent that moved, and merged after the stop", parentMoves[0].move, func(t *testing.T, f testCrew) (string, string) {
+		f.pushFromElsewhere(t, "main", "parent3.go", "package a // the parent's third\n")
+		return parentMoves[1].move(t, f)
+	}})
+}
+
+// restacksDue is what a task whose base was old has recorded once a restack onto
+// onto was stopped, m was through, and the next base check was made: how many
+// restacks, and the bases before its last. made says the stopped restack's
+// rebase had been made.
+func (m stoppedMove) restacksDue(made bool, onto, old string) (restacks int, earlier string) {
+	switch {
+	case !made: // the stopped one is given up, and another made
+		return 2, old
+	case m.after != nil: // it's kept, and the parent's next move takes another
+		return 2, onto + " " + old
+	}
+	return 1, old
+}
+
+// awayFirst runs test with origin and GitHub answering the next base check, and
+// with that check finding neither, before one that finds both.
+func awayFirst(t *testing.T, test func(t *testing.T, away bool)) {
+	t.Run("answered", func(t *testing.T) { test(t, false) })
+	t.Run("away first", func(t *testing.T) { test(t, true) })
+}
+
+// Wherever crew was killed in a base check, the next one leaves what a check that
+// was never stopped leaves: the branch moved once for each move of the parent's,
+// with the task's own commits alone, here and on origin; the base and the PR to
+// match; and no restack open. With origin away, the step starts all the same.
+func TestBaseCheckFinishesOneThatWasKilled(t *testing.T) {
+	for _, s := range baseCheckStops {
+		for _, m := range stoppedMoves() {
+			t.Run(s.name+", "+m.name, func(t *testing.T) {
+				awayFirst(t, func(t *testing.T, away bool) {
+					f, task := baseCheckedTask(t, true)
+					old := task.Get("base_sha")
+					onto, base := m.before(t, f)
+					if s.onlyRetargets && base == parentBranch {
+						t.Skip("the PR stays on the parent's branch")
+					}
+					f.enter(t, task, worker.Observing{})
+					s.stop(t, f, task, onto, base)
+					moved := gitRepo{t, f.repo}.git("rev-parse", testBranch)
+					began, earlier := m.restacksDue(s.rebased, onto, old)
+					if m.after != nil {
+						onto, base = m.after(t, f)
+					}
+
+					if away {
+						comeBack := f.goAway(t)
+						if to := f.driveOn(t, task); to != "observing" {
+							t.Fatalf("with origin away, the driver came to the work of %q, want observing", to)
+						}
+						comeBack()
+						f.enter(t, task, worker.Observing{})
+					}
+					if to := f.driveOn(t, task); to != "observing" {
+						t.Fatalf("the driver came to the work of %q, want observing", to)
+					}
+					f.wantOn(t, task, onto, base, earlier, began)
+					f.wantOnOrigin(t, base)
+					if at := (gitRepo{t, f.repo}).git("rev-parse", testBranch); s.rebased && m.after == nil && at != moved {
+						t.Errorf("the branch moved again, to %s from %s", at, moved)
+					}
+				})
+			})
+		}
+	}
+}
+
+// Stopped anywhere, crew restack leaves its rebase here, on origin or nowhere.
+// The next base check keeps the one that was made, or makes one, and origin
+// never gets a second for the same move of the parent's. When only origin can
+// say, no step starts until it does, even if this clone's view of origin is
+// older than the push.
+func TestBaseCheckFinishesARestackThatWasStopped(t *testing.T) {
+	for _, s := range restackStops {
+		for _, m := range stoppedMoves() {
+			t.Run(s.name+", "+m.name, func(t *testing.T) {
+				awayFirst(t, func(t *testing.T, away bool) {
+					f, task := baseCheckedTask(t, true)
+					wt := gitRepo{t, f.worktree()}
+					old, was := task.Get("base_sha"), wt.git("rev-parse", "HEAD")
+					onto, base := m.before(t, f)
+					f.enter(t, task, worker.Observing{})
+					f.stoppedRestack(t, task, onto, base, s.stop)
+					pushes := countPushes(t, f)
+					began, earlier := m.restacksDue(s.pushes == 0, onto, old)
+					if m.after != nil {
+						onto, base = m.after(t, f)
+					}
+
+					if away {
+						comeBack := f.goAway(t)
+						wt.git("update-ref", "refs/remotes/origin/"+testBranch, was)
+						to, want := f.driveOn(t, task), ""
+						if s.movedHere {
+							want = "observing"
+						}
+						if to != want {
+							t.Fatalf("with origin away, the driver came to the work of %q, want %q", to, want)
+						}
+						if waits := "can't see whether origin has its rebase"; !s.movedHere && !strings.Contains(f.driveLog(t), waits) {
+							t.Errorf("drive.log doesn't say crew %s:\n%s", waits, f.driveLog(t))
+						}
+						comeBack()
+						f.enter(t, task, worker.Observing{})
+					}
+					if to := f.driveOn(t, task); to != "observing" {
+						t.Fatalf("the driver came to the work of %q, want observing", to)
+					}
+					f.wantOn(t, task, onto, base, earlier, began)
+					f.wantOnOrigin(t, base)
+					if n, want := pushes(), began-1; n != want { // origin had the first, or never gets it
+						t.Errorf("crew pushed %d time(s), want %d", n, want)
+					}
+				})
+			})
+		}
+	}
+}
+
+// A move out of the step is made once, whether crew was killed before it was
+// written or before it was committed, and leaves the branch as it was.
+func TestBaseCheckMovesOnceWhenItWasKilled(t *testing.T) {
+	for when, landed := range map[string]bool{"before the move was written": false, "before its commit": true} {
+		t.Run(when, func(t *testing.T) {
+			f, task := baseCheckedTask(t, true)
+			conflictingParent(t, f)
+			parentGetsCommits(t, f)
+			before := f.branchState(t)
+			f.enter(t, task, worker.Observing{})
+			f.killAt(t, `"Conflicted"`, landed).drive(task)
+			if to := f.driveOn(t, task); to != "resolving" {
+				t.Fatalf("the driver came to the work of %q, want resolving", to)
+			}
+			f.wantUntouched(t, task, before)
+			wantOneMove(t, task, "Conflicted")
+		})
+	}
+}
+
+// The lead is asked about an abandoned parent once, wherever crew was killed.
+func TestBaseCheckAsksOnceWhenItWasKilled(t *testing.T) {
+	for name, c := range map[string]struct {
+		text   string
+		landed bool
+	}{
+		"before the question was written": {`"AskedBase"`, false},
+		"before its commit":               {`"AskedBase"`, true},
+		"before it was listed":            {"- [ ] ", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task := baseCheckedTask(t, true)
+			before := f.branchState(t)
+			if err := f.parent().SetStatus(Abandoned, "test"); err != nil {
+				t.Fatal(err)
+			}
+			f.enter(t, task, worker.Observing{})
+			f.killAt(t, c.text, c.landed).drive(task)
+			if to := f.driveOn(t, task); to != "" {
+				t.Fatalf("the driver came to the work of %q, want it to wait on the lead", to)
+			}
+			if open, err := task.OpenQuestions(); err != nil || len(open) != 1 {
+				t.Errorf("the open questions are %+v (%v), want one", open, err)
+			}
+			f.wantUntouched(t, task, before)
+			wantOneMove(t, task, "AskedBase")
+		})
+	}
+}
+
+// wantOneMove checks that the task's records hold the move named once.
+func wantOneMove(t *testing.T, task Task, name string) {
+	t.Helper()
+	made := slices.DeleteFunc(recordsAfter(t, task, 0), func(r Record) bool { return r.Stepped() == nil || r.Stepped().Move != name })
+	if len(made) != 1 {
+		t.Errorf("the task made the move %s %d times, want once", name, len(made))
+	}
+}
+
+// A restack stopped before a step's call runs again is settled first, since
+// the call works in the worktree the restack left.
+func TestDriverSettlesARestackBeforeACallRunsAgain(t *testing.T) {
+	f, task := baseCheckedTask(t, true)
+	f.wantStarts(t, task, worker.Observing{})
+	onto, base := parentMoves[0].move(t, f)
+	f.stoppedRestack(t, task, onto, base, restackStops[2].stop)
+	old := task.Get("base_sha")
+	if to := f.driveOn(t, task); to != "observing" {
+		t.Fatalf("the driver came to the work of %q, want observing", to)
+	}
+	f.wantOn(t, task, onto, base, old, 1)
+}
+
+// When crew can't put the worktree back on the branch, or can't without losing
+// commits, no step starts, and the driver says what to look at.
+func TestDriverStopsWhenItCantSettleARestack(t *testing.T) {
+	for name, c := range map[string]struct {
+		by   string
+		stop int // of restackStops
+		then func(t *testing.T, wt gitRepo)
+		says string
+	}{
+		"git can't switch to the branch": {byCrewDrive, 1, lockIndex,
+			"couldn't check " + testBranch + " out again: read git status in "},
+		"git can't move the branch to origin's rebase": {"crew restack", 2, lockIndex,
+			"couldn't move " + testBranch + " here to origin's: read git status in "},
+		"the branch here has commits origin's rebase lacks": {"crew restack", 2, func(t *testing.T, wt gitRepo) {
+			wt.git("switch", "-q", testBranch)
+			wt.commit("since", "since.go", "package a // since\n")
+		}, testBranch + " here has commits made since: in "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task := baseCheckedTask(t, true)
+			onto, base := parentMoves[0].move(t, f)
+			f.enter(t, task, worker.Observing{})
+			f.stoppedRestackBy(t, task, c.by, onto, base, restackStops[c.stop].stop)
+			c.then(t, gitRepo{t, f.worktree()})
+			before := f.branchState(t)
+
+			a := watched(t)
+			err := f.driveWith(task, a)
+			if want := c.says + f.worktree(); err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("the driver says %v, want %q in it", err, want)
+			}
+			if at := lastStep(t, task); len(a.started) != 0 || at != "observing" {
+				t.Errorf("the driver started %d call(s), and the task is at %s; want none, at observing", len(a.started), at)
+			}
+			if after := f.branchState(t); after != before {
+				t.Errorf("the driver changed the branch or worktree to\n%s\nfrom\n%s", after, before)
+			}
+			if !task.restacking() {
+				t.Error("the restack was ended, want it left for the next base check")
+			}
+		})
+	}
+}
+
+// A machine that no longer runs the crew leaves the stopped restack as it is.
+func TestDriverSettlesNoRestackOnAMachineThatOnlyReads(t *testing.T) {
+	f, task := baseCheckedTask(t, true)
+	onto, base := parentMoves[0].move(t, f)
+	f.enter(t, task, worker.Observing{})
+	f.stoppedRestackBy(t, task, byCrewDrive, onto, base, restackStops[0].stop)
+	writeFile(t, f.Crew, "laptop\n", "host")
+	if err := f.driveWith(task, watched(t)); err == nil || !strings.HasPrefix(err.Error(), "crew runs on laptop") {
+		t.Errorf("the driver says %v, want that crew runs on laptop", err)
+	}
+	if !isDir((gitRepo{t, f.worktree()}).git("rev-parse", "--path-format=absolute", "--git-path", "rebase-merge")) {
+		t.Error("the rebase crew was stopped in is gone")
+	}
+}
+
+// A branch that merged its new base in holds the commit it's to be rebased onto
+// before any rebase: one crew was stopped before is still made.
+func TestBaseCheckMakesTheRebaseOfABranchThatMergedItsNewBase(t *testing.T) {
+	for _, by := range []string{byCrewDrive, "crew restack"} {
+		t.Run(by, func(t *testing.T) {
+			f, task := baseCheckedTask(t, true)
+			f.workers("done", false)
+			old := task.Get("base_sha")
+			onto, base := parentMoves[1].move(t, f)
+			wt := gitRepo{t, f.worktree()}
+			wt.git("fetch", "-q", "origin")
+			wt.git("merge", "-q", "--no-edit", "origin/main")
+			wt.git("push", "-q", "origin", testBranch)
+			f.enter(t, task, worker.Observing{})
+			f.stoppedRestackBy(t, task, by, onto, base, func(*testing.T, gitRepo, string, string) {})
+			if to := f.driveOn(t, task); to != "observing" {
+				t.Fatalf("the driver came to the work of %q, want observing", to)
+			}
+			f.wantOn(t, task, onto, base, old, 2)
+			f.wantOnOrigin(t, base)
+		})
+	}
+}
+
+// A stopped restack is settled only in the task's own worktree. While the task
+// file names another, no step starts and nothing changes in either: a rebase in
+// the other isn't crew's to abort.
+func TestDriverSettlesNoRestackWhileTheTaskNamesAnotherWorktree(t *testing.T) {
+	f, task := baseCheckedTask(t, true)
+	old := task.Get("base_sha")
+	onto, base := parentMoves[0].move(t, f)
+	f.enter(t, task, worker.Observing{})
+	f.stoppedRestackBy(t, task, byCrewDrive, onto, base, restackStops[0].stop)
+	elsewhere := gitRepo{t, filepath.Join(t.TempDir(), "elsewhere")}
+	gitRepo{t, f.repo}.git("worktree", "add", "-q", "-b", "elsewhere", elsewhere.repo, testBranch)
+	restackStops[0].stop(t, elsewhere, onto, "HEAD~1")
+	f.set(t, task, "worktree", elsewhere.repo)
+
+	a := watched(t)
+	err := f.driveWith(task, a)
+	if want := "only in the task's own worktree, " + f.worktree(); err == nil || !strings.Contains(err.Error(), want) || len(a.started) != 0 {
+		t.Errorf("the driver says %v, after %d call(s); want %q in it, and none", err, len(a.started), want)
+	}
+	for _, wt := range []gitRepo{{t, f.worktree()}, elsewhere} {
+		if !isDir(wt.git("rev-parse", "--path-format=absolute", "--git-path", "rebase-merge")) {
+			t.Errorf("the rebase in %s is gone", wt.repo)
+		}
+	}
+
+	f.set(t, task, "worktree", f.worktree())
+	if to := f.driveOn(t, task); to != "observing" {
+		t.Fatalf("with its worktree named again, the driver came to the work of %q, want observing", to)
+	}
+	f.wantOn(t, task, onto, base, old, 2)
+}
+
+// A settled restack is recorded as crew would have ended it: pushed, when crew
+// restack made its rebase, whatever was committed since; with no push, when none
+// was made, or when a base check made it.
+func TestBaseCheckRecordsWhetherAStoppedRestackWasPushed(t *testing.T) {
+	for name, c := range map[string]struct {
+		by     string
+		stop   int // of restackStops
+		pushed bool
+	}{
+		"crew restack's": {"crew restack", 3, true},
+		"crew restack's, never made, of a branch that merged its new base": {"crew restack", 0, false},
+		"a base check's": {byCrewDrive, 3, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task := baseCheckedTask(t, true)
+			f.workers("done", false)
+			onto, base := parentMoves[1].move(t, f)
+			wt := gitRepo{t, f.worktree()}
+			if c.stop == 0 {
+				wt.git("fetch", "-q", "origin")
+				wt.git("merge", "-q", "--no-edit", "origin/main")
+			}
+			f.enter(t, task, worker.Observing{})
+			f.stoppedRestackBy(t, task, c.by, onto, base, restackStops[c.stop].stop)
+			stopped, _ := openRestack(recordsAfter(t, task, 0))
+			if c.stop == 3 {
+				wt.commit("since", "since.go", "package a // since\n")
+				defer f.goAway(t)() // or the driver pushes that commit first
+			}
+			f.driveOn(t, task)
+			ended, ok := newest(recordsAfter(t, task, 0), func(r Record) bool {
+				return r.RestackEnded() != nil && r.RestackEnded().Restack == stopped.ID
+			})
+			if !ok || ended.RestackEnded().Pushed != c.pushed {
+				t.Errorf("the stopped restack ended: %v, as %+v; want it ended, with pushed %v", ok, ended.RestackEnded(), c.pushed)
+			}
+		})
+	}
+}
+
+// A task given another base once crew was stopped keeps it, and its branch goes
+// to be moved there from where the stopped rebase left the task's own commits.
+func TestBaseCheckKeepsABaseSetAfterItWasKilled(t *testing.T) {
+	f, task := baseCheckedTask(t, true)
+	gitRepo{t, f.repo}.git("push", "-q", "origin", "main:refs/heads/release")
+	onto, _ := parentMoves[0].move(t, f)
+	f.enter(t, task, worker.Observing{})
+	f.killAt(t, "\nbase_sha: "+onto+"\n", false).drive(task)
+	f.set(t, task, "base", "release")
+	f.wantToBeSettled(t, task, "the task's base is release now, and the branch doesn't start there: move it, keeping only the task's own commits, the ones after "+onto)
+	if task.Base() != "release" {
+		t.Errorf("the task's base is %s, want release, as it was set", task.Base())
+	}
+	restacks(t, task) // none left open
+}
+
+// A stopped rebase of a branch the task has left says nothing of where its
+// new branch starts.
+func TestBaseCheckRecordsNoBaseForABranchTheTaskLeft(t *testing.T) {
+	f, task := baseCheckedTask(t, true)
+	gitRepo{t, f.repo}.git("branch", "other", testBranch)
+	old := task.Get("base_sha")
+	onto, _ := parentMoves[1].move(t, f)
+	f.enter(t, task, worker.Observing{})
+	f.killAt(t, "\nbase_sha: "+onto+"\n", false).drive(task)
+	f.set(t, task, "branch", "other")
+	if to := f.driveOn(t, task); to != "resolving" {
+		t.Errorf("the driver came to the work of %q, want resolving", to)
+	}
+	if base, at := task.Base(), task.Get("base_sha"); base != parentBranch || at != old {
+		t.Errorf("the task's base is %s at %s, want %s at %s, where its new branch starts", base, at, parentBranch, old)
+	}
+	restacks(t, task) // none left open
+}

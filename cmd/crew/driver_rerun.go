@@ -84,12 +84,13 @@ func (d driver) askAtLimit(step worker.Caller, tried tries) error {
 	return nil
 }
 
-// The moves back into a step: its question was answered, or a call settled the
-// conflict its base check had sent to Resolving.
+// The moves back into a step: its question was answered, or the conflict its
+// base check had sent to Resolving was settled, with or without a judge's say.
 const (
 	moveAnswered   = "Answered"
 	moveConflicted = "Conflicted"
 	moveResolved   = "Resolved"
+	moveNoReview   = "NoReview"
 )
 
 // answered is the move out of a step that waits on the question with the ID
@@ -180,7 +181,8 @@ func answerTold(question, answer string) string {
 // the answers before them still count:
 //   - a question about the task's base: what its answer means for the step is in
 //     the base the lead set, not in its text;
-//   - a conflict its base check sent to Resolving, with whatever was asked there.
+//   - a conflict its base check sent to Resolving, once it's settled with no
+//     review needed, with whatever was asked on the way.
 //
 // A new way back, through Stopped say, has to be passed over here too, or the
 // answers before it are lost.
@@ -193,7 +195,9 @@ func answersTold(records []Record) []string {
 	}
 	var told, asked []string
 	for i := len(entries) - 1; i >= 0; i-- {
-		if entries[i].Stepped().Move == moveResolved {
+		// OpeningPR has a NoReview too. It goes to HandingOver, which makes no
+		// call, so matching it here changes nothing a call is told.
+		if move := entries[i].Stepped().Move; move == moveResolved || move == moveNoReview {
 			i = conflictSettledAt(entries, i)
 		}
 		q, waits := questionOf(records, entries[i])

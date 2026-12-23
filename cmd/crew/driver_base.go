@@ -23,13 +23,15 @@ import (
 //
 // It checks a step that makes a call only until the first one starts: a call
 // that runs again carries on from the last one's work, and from why crew
-// refused it.
+// refused it. A restack crew was stopped in is settled first either way
+// (settleRestack), since no call can work in the worktree it left.
 //
 // What crew couldn't read or do is left for the next base check, except in
 // HandingOver, which needs all of it: it waits for origin or GitHub, and fails
 // on anything else, such as a worktree that's off the task's branch.
 func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (leftStep bool, err error) {
-	if len(callsOn(place.records, func(c *Called) bool { return c.Step == place.at.ID })) > 0 {
+	calling := len(callsOn(place.records, func(c *Called) bool { return c.Step == place.at.ID })) > 0
+	if _, restacking := openRestack(place.records); calling && !restacking {
 		return false, nil
 	}
 	p, err := d.loadProject(d.task.Project())
@@ -41,6 +43,12 @@ func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (leftStep bo
 		return false, err
 	}
 	defer held.Close()
+	if err := d.settleRestack(p); err != nil {
+		return false, err
+	}
+	if calling {
+		return false, nil // the call carries on from the last one's work
+	}
 	baseSet := baseJustSet(place.records, place.at)
 	leftStep, undone, err := d.putOnBase(p, step, baseSet)
 	for errors.Is(err, errPlacementChanged) {
@@ -51,6 +59,122 @@ func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (leftStep bo
 	}
 	d.noteWait("the next base check has more to do", undone)
 	return leftStep, err
+}
+
+// settleRestack settles a restack that crew was stopped in, if one is open,
+// whether a base check or crew restack was making it. It keeps a rebase that was
+// made, and records the task's base for it. When none was, the branch is where it
+// was, and putOnBase makes the rebase if it's still due. The worktree is on a
+// branch again, or settleRestack fails. Call it with the task's worktree lock
+// held, and without the ledger lock.
+func (d driver) settleRestack(p *Project) error {
+	records, err := d.task.Records()
+	if err != nil {
+		return fail("%v", err)
+	}
+	stopped, open := openRestack(records)
+	if !open {
+		return nil
+	}
+	// It changes the worktree before it takes the ledger lock, which checks
+	// the host too late for that.
+	if err := d.requireHost(); err != nil {
+		return err
+	}
+	id, wt, rs := d.task.ID(), p.taskWorktree(d.task), stopped.Restack()
+	// The task file may name another worktree by now, where a rebase isn't
+	// crew's to abort, and where the step's call would start.
+	if !p.worktreeHere(d.task) {
+		return fail("crew was stopped in %s's restack, and can settle it only in the task's own worktree, %s: check that it's there, and that the task file names it", id, wt)
+	}
+	gitOK(wt, "rebase", "--abort") // what git was still making was never pushed
+	rebased, err := d.takeRebase(wt, stopped.Record)
+	if err != nil {
+		return err
+	}
+	here, _ := git(wt, "rev-parse", "--verify", "refs/heads/"+rs.Branch)
+	if !rs.reattach(wt, here) {
+		return fail("crew was stopped in %s's restack, and couldn't check %s out again: read git status in %s", id, rs.Branch, wt)
+	}
+
+	defer d.unlock()
+	if err := d.lock(); err != nil {
+		return err
+	}
+	if rebased {
+		if err := d.recordSettled(rs); err != nil {
+			return fail("crew was stopped in %s's restack, and couldn't record its base: %v", id, err)
+		}
+	}
+	// crew restack pushes its rebase before the branch here moves to it. A base
+	// check's rebase goes out later, with the driver's next push.
+	pushed := rebased && stopped.By != byCrewDrive
+	err = d.record("restack settled", func(add func(Payload) Record) error {
+		add(&RestackEnded{Restack: stopped.ID, Pushed: pushed})
+		return nil
+	})
+	if err != nil {
+		return fail("couldn't record how %s's restack ended: %v", id, err)
+	}
+	return nil
+}
+
+// takeRebase says whether the rebase that crew was stopped in was made. When
+// it's only on origin, it moves the branch here, checked out in the worktree wt,
+// to it. A driver pushes a rebase once the branch here is on it, but crew restack
+// pushes first. So when crew restack's isn't here, only origin can say, and
+// takeRebase waits for it: a second rebase could never be pushed over the first.
+func (d driver) takeRebase(wt string, stopped Record) (made bool, err error) {
+	id, rs := d.task.ID(), stopped.Restack()
+	branch := "refs/heads/" + rs.Branch
+	if rs.madeIn(wt, branch) {
+		return true, nil
+	}
+	if stopped.By == byCrewDrive {
+		return false, nil
+	}
+	if err := d.fetch(); err != nil {
+		// Still a wait when d.fetch's is: the next driver tries again.
+		return false, fmt.Errorf("crew was stopped in %s's restack, and can't see whether origin has its rebase: %w", id, err)
+	}
+	// onOrigin's own answer isn't enough: a branch that merged its new base in
+	// holds the commit it asks for.
+	there, _ := rs.onOrigin(wt)
+	if !rs.madeIn(wt, there) {
+		return false, nil
+	}
+	if !gitOK(wt, "merge-base", "--is-ancestor", branch, rs.From) {
+		return false, fail("crew was stopped in %s's restack after its push, and %s here has commits made since: in %s, move them onto origin/%s", id, rs.Branch, wt, rs.Branch)
+	}
+	if !rs.moveBranch(wt, there) {
+		return false, fail("crew was stopped in %s's restack after its push, and couldn't move %s here to origin's: read git status in %s", id, rs.Branch, wt)
+	}
+	return true, nil
+}
+
+// recordSettled records the base of rs, whose rebase was made: the task's own
+// commits start on the commit it moved the branch onto. That holds whatever
+// base the task has been given since, so a base set since stays, and only
+// base_sha moves. Call it with the ledger lock held.
+func (d driver) recordSettled(rs *Restack) error {
+	t := d.task
+	ls, err := t.read()
+	if err != nil {
+		return err
+	}
+	base, _ := lookupKey(ls, "base")
+	baseSHA, _ := lookupKey(ls, "base_sha")
+	if t.Branch() != rs.Branch {
+		return nil // rs says nothing of the branch the task has now
+	}
+	toRecord := *rs
+	if base != rs.Base {
+		toRecord.NewBase, toRecord.Retarget = base, ""
+	}
+	if base == toRecord.NewBase && baseSHA == rs.Onto {
+		return nil // recorded before crew was stopped
+	}
+	return toRecord.recordBase(t, ls, fmt.Sprintf("restack (%s): crew was stopped once it had rebased the branch onto %s at %s", rs.Reason, rs.NewBase, cut(rs.Onto, 12)))
 }
 
 // baseJustSet says whether at, the task's last step, was entered by the
@@ -174,7 +298,7 @@ func (d driver) readBases(p *Project) (unread, unfetched, err error) {
 	if err := d.lock(); err != nil {
 		return unread, unfetched, err
 	}
-	return unread, unfetched, d.noteBases(p, d.task, onGitHub, parentOnGitHub, "crew drive")
+	return unread, unfetched, d.noteBases(p, d.task, onGitHub, parentOnGitHub, byCrewDrive)
 }
 
 // noteRestacked records the task's base when the branch has been moved onto it
@@ -204,9 +328,9 @@ func (d driver) noteRestacked(p *Project) error {
 // the task's new base once it's made. stop says what stopped a rebase that
 // needs judgment, which leaves the branch and the worktree as they were. The
 // restack it records stays open only when crew couldn't put the branch back, or
-// couldn't finish the move. When the task isn't placed as it was once git is
-// done, it leaves the branch as it was, and fails with errPlacementChanged. Call
-// it without the ledger lock.
+// couldn't finish the move: the next base check settles it (settleRestack). When
+// the task isn't placed as it was once git is done, it leaves the branch as it
+// was, and fails with errPlacementChanged. Call it without the ledger lock.
 func (d driver) rebaseHere(p *Project, off offBase, placement branchPlacement) (stop rebaseStop, err error) {
 	t, r, wt := d.task, off.rebase, d.task.Worktree()
 	if stop, err := r.inTheWay(t, wt); stop.why != "" || err != nil {
@@ -252,14 +376,11 @@ func (d driver) rebaseHere(p *Project, off offBase, placement branchPlacement) (
 // Call it without the ledger lock.
 func (d driver) moveOnto(p *Project, wt string, rs *Restack, rebased string, placement branchPlacement) error {
 	t := d.task
-	moveTo := func(commit string) bool {
-		return switchTo(wt, "refs/heads/"+rs.Branch, commit, "-C", rs.Branch, commit)
-	}
-	if !moveTo(rebased) {
+	if !rs.moveBranch(wt, rebased) {
 		return fail("rebased %s, but couldn't move %s here to %s: read git status in %s", t.ID(), rs.Branch, cut(rebased, 12), wt)
 	}
 	err := d.recordMove(p, rs, placement)
-	if errors.Is(err, errPlacementChanged) && !moveTo(rs.From) {
+	if errors.Is(err, errPlacementChanged) && !rs.moveBranch(wt, rs.From) {
 		return fail("where %s's branch belongs changed while crew rebased it, and crew couldn't move %s here back to %s: read git status in %s", t.ID(), rs.Branch, cut(rs.From, 12), wt)
 	}
 	return err
