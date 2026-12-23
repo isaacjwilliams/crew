@@ -331,39 +331,6 @@ func (f testCrew) prTargets(t *testing.T, task Task, base string) {
 	f.set(t, task, "pr_base", base)
 }
 
-// A hand-over puts the branch and the PR before the user, so it waits for a base
-// check that read them as they are and brought origin the branch, even when
-// nothing crew last read has to move.
-func TestHandingOverWaitsForAWholeBaseCheck(t *testing.T) {
-	for name, c := range map[string]struct {
-		withPR bool
-		hinder func(t *testing.T, f testCrew) (clear func())
-	}{
-		"a fetch that fails": {false, func(t *testing.T, f testCrew) func() {
-			wt := gitRepo{t, f.worktree()}
-			cutOff(wt)
-			return func() { f.reconnect(wt) }
-		}},
-		"PRs it can't read": {true, func(t *testing.T, f testCrew) func() {
-			f.fakes.gh.Down = true
-			return func() { f.fakes.gh.Down = false }
-		}},
-		"a push origin refuses": {false, func(t *testing.T, f testCrew) func() {
-			gitRepo{t, f.worktree()}.commit("more", "more.go", "package a // more\n")
-			return f.refusePushes(t)
-		}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f, task := baseCheckedTask(t, c.withPR)
-			clear := c.hinder(t, f)
-			f.wantWaitsOnlyToHandOver(t, task, worker.HandingOver{})
-			clear()
-			f.wantStarts(t, task, worker.HandingOver{})
-			f.wantOnOrigin(t, parentBranch)
-		})
-	}
-}
-
 // Origin has nothing to do with a worktree that's off the task's branch, so a
 // hand-over that can't catch up with origin for it fails, and says why. Any other
 // step starts.

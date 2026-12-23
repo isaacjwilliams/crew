@@ -883,7 +883,7 @@ func staleReview(t Task, r AutomatedReview, repo string) string {
 func checkEvidence(t Task, repo string) error {
 	n := len(t.AcceptanceCriteria())
 	if n == 0 {
-		return refuse("RefusedCriteria", worker.HandingOver.RefusedCriteria,
+		return refuse(moveRefusedCriteria, worker.HandingOver.RefusedCriteria,
 			fail("## Acceptance criteria has no '- ' items to show evidence for: ask for them to be written that way"))
 	}
 	records, err := t.Records()

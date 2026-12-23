@@ -14,9 +14,7 @@ import (
 // driver can run no step's call, so it stops at the one the hand-over led to.
 func (f testCrew) handedOver(t *testing.T, task Task) *Stepped {
 	t.Helper()
-	read := readingOf
-	defer func() { readingOf = read }()
-	readingOf = func(worker.Step) reading { return nil }
+	swapReading(t, func(worker.Step) reading { return nil })
 
 	f.enter(t, task, worker.HandingOver{})
 	before := len(recordsAfter(t, task, 0))
@@ -304,17 +302,15 @@ func TestAHandOverWritesTheBodyAgainWhenTheRecordsChange(t *testing.T) {
 // handOverQuestion is the task's one open question, or nil when it has none.
 func handOverQuestion(t *testing.T, task Task) *Question {
 	t.Helper()
-	var open []*Question
-	for _, q := range items(recordsAfter(t, task, 0), kindQuestion) {
-		if q.Open() {
-			open = append(open, q.Question())
-		}
+	open, err := task.OpenQuestions()
+	if err != nil {
+		t.Fatal(err)
 	}
 	switch len(open) {
 	case 0:
 		return nil
 	case 1:
-		return open[0]
+		return open[0].Question()
 	}
 	t.Fatalf("the task has %d open questions, want one at most", len(open))
 	return nil
