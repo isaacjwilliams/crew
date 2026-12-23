@@ -286,7 +286,8 @@ func TestDriverRunsACallAgainThatDiedAfterAReturn(t *testing.T) {
 		// As Claude Code's output ends then: told of the work, with no turn after.
 		"as its group was ended during background work": func(lines []string) []string {
 			n := len(lines)
-			return []string{strings.Join(lines[:n-4], ""), lines[n-2], lines[n-4]}
+			workEnded, told := lines[n-4], lines[n-2]
+			return append(lines[:n-4:n-4], told, workEnded)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

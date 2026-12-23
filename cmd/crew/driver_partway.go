@@ -19,7 +19,8 @@ import (
 //   - when it was done, as if its own driver had waited for it;
 //   - when it wasn't, as if it had crashed under its own driver, so the step's
 //     next call carries on. A return it made before that may not be its last;
-//   - when crew has a reason to end it (reasonToEnd), as that says.
+//   - when crew has a reason to end it (reasonToEnd), as that says. But a call
+//     that was done still makes its move while its project is paused.
 //
 // Nothing goes on record until everything the call started has ended. When
 // something won't end, the driver exits, and the next one tries again.
@@ -33,15 +34,17 @@ func (d driver) pickUp(p taskPlace) error {
 	}
 	d.printf("%s: picking up call %s, which a driver before this one left\n", d.task.ID(), call.ID)
 	spec := d.spec(call)
-	if step, calls := p.step.(worker.Caller); calls { // what reads its return needs the schema
+	// What reads its return needs the schema. A stopped task's step has none, and
+	// its call's return is never taken.
+	if step, calls := p.step.(worker.Caller); calls {
 		spec.Schema = step.Call().Schema
 	}
 	var said callOutput
-	reason, err := d.awaitLastReturn(p, spec, &said)
-	// The call's input closed with its driver, so once it's done it exits by
-	// itself, and only what it left still runs. Any other call has died already,
-	// or crew ends it now.
-	exited := said.progress.Done()
+	endReason, err := d.awaitCall(p, spec, &said)
+	// The call's input closed with its driver, so a call that's done by now exits
+	// by itself, and only what it left still runs. Any other call has died
+	// already, or crew ends it now.
+	doneBefore := said.progress.Done()
 	if err == nil {
 		err = endAll(spec.Group)
 	}
@@ -52,12 +55,12 @@ func (d driver) pickUp(p taskPlace) error {
 		return d.noEnd(p.step, call, err)
 	}
 
+	doneNow := said.progress.Done()
 	var ended CallEnded
 	var got returned
 	switch {
-	// A pause lets a call that's done make its move. A stop never does.
-	case reason != nil && (!exited || reason.Outcome == callStopped):
-		ended = *reason
+	case endReason != nil && (!doneBefore || endReason.Outcome == callStopped):
+		ended = *endReason
 		if said.last != nil {
 			ended.Turns, ended.Usage = said.last.Turns, said.last.Usage
 		}
@@ -69,14 +72,14 @@ func (d driver) pickUp(p taskPlace) error {
 		if err != nil {
 			return err
 		}
-		var crash error
-		if !said.progress.Done() {
+		var crash error // makes read.end take the call as died, whatever it returned
+		if !doneNow {
 			crash = errStillWorking
 		}
 		ended, got = read.end(said.last, crash, spec)
 	}
-	ended.Exited = exited
-	if said.progress.Done() && !exited {
+	ended.Exited = doneBefore
+	if doneNow && !doneBefore {
 		// It may have exited by itself just before crew ended it, and nothing says
 		// whether it did. The session's later totals count what it spent if so, so
 		// crew leaves that to the next call rather than count it twice.
@@ -86,7 +89,8 @@ func (d driver) pickUp(p taskPlace) error {
 }
 
 // reasonToEnd is how a call ends that crew has a reason to end, with the task at
-// p: its Outcome and Why alone. It's nil when crew has none.
+// p: its Outcome and Why alone. It's nil when crew has none. A stop is a move,
+// which takes the driver lock, so none comes while this driver runs.
 func (d driver) reasonToEnd(p taskPlace) (*CallEnded, error) {
 	if _, stopped := p.step.(worker.Stopped); stopped {
 		return &CallEnded{Outcome: callStopped, Why: "the user stopped the task"}, nil
@@ -106,17 +110,18 @@ func (d driver) reasonToEnd(p taskPlace) (*CallEnded, error) {
 var errStillWorking = errors.New("it was still working when it last wrote")
 
 // settleFor is how long a call that's done must have written nothing before
-// crew ends what it left running: by then it has exited itself.
+// crew ends what it left running: by then it has exited itself. Tests shorten it.
 var settleFor = 10 * time.Second
 
 // lookEvery is how often the driver looks at a call that another driver left. Each
-// look lists every process on the machine, and the call may work for long.
+// look lists every process on the machine, and the call may work for long. Tests
+// shorten it.
 var lookEvery = 5 * time.Second
 
-// awaitLastReturn reads what a call wrote into said, and waits while it may
-// return again. It stops waiting once one of these holds:
+// awaitCall reads what a call wrote into said, and waits while it may return
+// again. It stops waiting once one of these holds:
 //   - the call never returned;
-//   - the call still works, and crew has a reason to end it;
+//   - the call isn't done, and crew has a reason to end it;
 //   - nothing of the call runs;
 //   - the call is done and quiet, whatever it left running.
 //
@@ -127,9 +132,9 @@ var lookEvery = 5 * time.Second
 // it left running then holds the task until that ends, or the project is
 // paused. So drive.log says that the driver waits. Once nothing of the call
 // runs, a call that isn't done has died.
-func (d driver) awaitLastReturn(p taskPlace, spec agent.Spec, said *callOutput) (*CallEnded, error) {
+func (d driver) awaitCall(p taskPlace, spec agent.Spec, said *callOutput) (endReason *CallEnded, err error) {
 	for noted := false; ; time.Sleep(lookEvery) {
-		reason, err := d.reasonToEnd(p)
+		endReason, err = d.reasonToEnd(p)
 		if err != nil {
 			return nil, err
 		}
@@ -139,14 +144,14 @@ func (d driver) awaitLastReturn(p taskPlace, spec agent.Spec, said *callOutput) 
 			return nil, err
 		}
 		done := said.progress.Done()
-		if said.last == nil || reason != nil && !done {
-			return reason, nil // whatever still runs
+		if said.last == nil || endReason != nil && !done {
+			return endReason, nil // whatever still runs
 		}
 		if listErr != nil {
 			return nil, cantEndAll(listErr)
 		}
 		if len(running) == 0 || done && quietFor(spec.Output) >= settleFor {
-			return reason, nil
+			return endReason, nil
 		}
 		if !done && !noted {
 			d.noteWait("waiting for a call another driver left", fmt.Errorf("%w%s", errStillWorking, seeOutput(spec)))

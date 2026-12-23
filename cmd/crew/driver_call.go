@@ -106,7 +106,7 @@ func (d driver) spec(call Record) agent.Spec {
 // A call that didn't return has its end on record only once nothing it started
 // runs, so no other call starts beside what it left. What a call that returned
 // leaves running, a dev server say, is left for the next call, even when crew
-// refused the return.
+// refused the return. (pickUp has ended what its call left by now.)
 func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) error {
 	ended.Call, ended.Usage = call.ID, spentAlone(p.records, call.Called().Session, ended.Usage)
 	ended = d.check(ended, got)
