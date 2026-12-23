@@ -25,13 +25,15 @@ func TestDriverStartsNoCallWhileItsProjectIsPaused(t *testing.T) {
 	answered := answerTold("Keep the old flag?\nI'd drop it.", "Drop it.")
 	for name, c := range map[string]struct {
 		intoPause func(t *testing.T, f testCrew, task Task, a *watchedAgent) error
-		want      []made // once resumed
+		paused    int    // calls made by the time the pause stops the driver
+		want      []made // all the calls, once resumed
 	}{
 		"before the driver starts": {
 			func(t *testing.T, f testCrew, task Task, a *watchedAgent) error {
 				pause(t, f, task.Project())
 				return f.driveWith(task, a)
 			},
+			0,
 			[]made{{"a", callReturned, told(step)}},
 		},
 		"as crew makes a move of its own": {
@@ -45,6 +47,7 @@ func TestDriverStartsNoCallWhileItsProjectIsPaused(t *testing.T) {
 				gitHook(t, f.Home, "post-commit", "echo 'by: crew pause' >projects/p/paused")
 				return f.driveWith(task, a)
 			},
+			1,
 			[]made{{"a", callReturned, told(step)}, {"a", callReturned, answered}},
 		},
 		"as the call is prepared": {
@@ -54,6 +57,7 @@ func TestDriverStartsNoCallWhileItsProjectIsPaused(t *testing.T) {
 					return testPrompt(s.Name())
 				})
 			},
+			0,
 			[]made{{"a", callReturned, told(step)}},
 		},
 		"after a call was refused": {
@@ -62,6 +66,7 @@ func TestDriverStartsNoCallWhileItsProjectIsPaused(t *testing.T) {
 				gitHook(t, f.Home, "post-commit", `case $(git log -1 --format=%s) in *"call refused") echo 'by: crew pause' >projects/p/paused ;; esac`)
 				return f.driveWith(task, a)
 			},
+			1,
 			[]made{{"a", callRefused, told(step)}, {"a", callReturned, refusalTold(noResult)}},
 		},
 	} {
@@ -74,9 +79,8 @@ func TestDriverStartsNoCallWhileItsProjectIsPaused(t *testing.T) {
 			if err := c.intoPause(t, f, task, a); err != nil {
 				t.Fatalf("a driver on a paused project = %v, want no failure", err)
 			}
-			before := len(c.want) - 1
-			if calls := callsMade(t, task, a); len(a.started) != before || len(calls) != before {
-				t.Errorf("paused, the driver started %d calls and recorded %d, want %d of each", len(a.started), len(calls), before)
+			if calls := callsMade(t, task, a); len(a.started) != c.paused || len(calls) != c.paused {
+				t.Errorf("paused, the driver started %d calls and recorded %d, want %d of each", len(a.started), len(calls), c.paused)
 			}
 			if at := lastStep(t, task); at != step.Name() {
 				t.Errorf("paused, the task is at %s, want it left at %s", at, step.Name())

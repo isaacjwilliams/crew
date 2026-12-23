@@ -69,8 +69,9 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 
 // mayCall fails with a wait while the task's project is paused, so no call goes
 // on record. Ask it with the ledger lock held, which crew pause marks the
-// project under, so no pause comes between the answer and the record. A pause
-// that comes after the record meets a running call.
+// project under, so no pause comes between the answer and the record. A call on
+// record counts as started: a pause that comes later doesn't keep it from
+// starting.
 func (d driver) mayCall() error {
 	p, err := d.ledgerProject(d.task.Project())
 	if err != nil {
