@@ -411,19 +411,13 @@ const prText = `{"result":{"title":"Push on exit","objective":"o","risk":"r","re
 // cantRunReviewing.
 func openingPRDoes(t *testing.T, work func(driver) error) {
 	t.Helper()
-	read := readingOf
-	t.Cleanup(func() { readingOf = read })
-	readingOf = func(step worker.Step) reading {
-		s, ok := step.(worker.OpeningPR)
-		if !ok {
-			return read(step)
-		}
+	swapReading(t, func(s worker.OpeningPR) reading {
 		return func(b json.RawMessage) (returned, error) {
 			got, err := readAs(func(r worker.PRText) stepMove { return stepMove{"Opened", s.Opened(r)} })(b)
 			got.work = work
 			return got, err
 		}
-	}
+	})
 }
 
 // listsPRs is a step's work that needs GitHub: it asks gh for the branch's PR.
