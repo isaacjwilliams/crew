@@ -81,7 +81,7 @@ The rest of this section is how crew keeps the rule, a sketch.
 | Step | What waits |
 |---|---|
 | `OpeningPR` | after its call's return: crew's push, pushing the evidence clone, and `gh pr create` |
-| `HandingOver` | the whole step: its base check reads a fresh fetch; the push, the PR body, the pass's summary and `gh pr ready` |
+| `HandingOver` | the whole step: its base check reads a fresh fetch; the push, the PR body, the pass's summary and `gh pr ready`. A fault on this machine fails it at once, also while origin or GitHub is out of reach |
 | `MergingBase`, `Restacking` | the whole step: a fetch of the base or the parent, and the push |
 | `Retargeting` | the whole step |
 | `FixingCI` | its call: crew reads the red run (`gh run view`) before the call starts; then the rerun and the CI comment |
@@ -158,7 +158,7 @@ Every step of every workflow in `agents/implementer.md`, as a step above or as w
 |---|---|
 | First run 1–3: read the task and the code, set up, design and plan | work within `Implementing`. They leave no trace crew could check, and "set up" is the repo's, in AGENTS.md. A spike branches at step 3 today; crew branches at dispatch instead, from `kind` |
 | 4: pin behaviour, or prove a fix's defect; implement, commit, push, run the checks | `Implementing`. The worker's pushes are a hedge against losing the machine mid-call; crew pushes ([When origin is out of reach](#when-origin-is-out-of-reach)) |
-| 4: check the base | work within each `BaseChecked` step, as it starts: crew checks the branch is on its base (`restackReason`, `refuseOffBase`), as origin's base last fetched ([When origin is out of reach](#when-origin-is-out-of-reach)), and makes a clean rebase and points the PR at the base. It makes the move `Conflicted` when moving the branch needs judgment: the rebase conflicts or would change the branch's own work, the worktree is off its branch or holds uncommitted changes, or the branch doesn't start on the base the lead set. It makes `AskedBase` when the task's parent was abandoned |
+| 4: check the base | work within each `BaseChecked` step, as it starts: crew checks the branch is on its base (`restackReason`, `refuseOffBase`), as origin's base last fetched ([When origin is out of reach](#when-origin-is-out-of-reach)), and makes a clean rebase and points the PR at the base. It makes the move `Conflicted` when moving the branch needs judgment: the rebase conflicts or would change the branch's own work, the worktree is off its branch or holds uncommitted changes, or the branch doesn't start on the base the lead set. It makes `AskedBase` when the task's parent was abandoned. With no move due, a worktree off the task's branch fails the step, and its call doesn't start |
 | 4: the exhale; the size check | `Exhaling`; `CheckingSize` |
 | Split proposal 1–2; 3 (at the size check, no summary) and 4 (ask); 4, "split as proposed" | `ProposingSplit`; `SizeQuestion`; `SplitChosen` |
 | 5: the observer, and acting on its findings | `Observing`, then `AddressingObserver` |
