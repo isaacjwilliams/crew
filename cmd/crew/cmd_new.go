@@ -811,7 +811,7 @@ func (c *Crew) offBase(p *Project, t Task) (offBase, error) {
 	return off, err
 }
 
-// staleReview says why r, the task's newest automated review, didn't read its
+// staleReview says why r, an automated review of the task, didn't read its
 // branch's own commits as they are now, or nothing: it read from another fork
 // point than the branch has on its base now, or up to a commit the branch no
 // longer holds. A rebase after the review does both. Commits after the review

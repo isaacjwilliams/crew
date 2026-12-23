@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
@@ -127,29 +128,31 @@ func answerTo(records []Record, id string) (question, answer string, ok bool) {
 // Every answer it tells is to a question from a step that has had a call. One
 // asked before a step's first call would need the step's prompt sent with its
 // answer.
-func (d driver) callPrompt(records []Record, step worker.Caller, session string, tried tries) (string, error) {
-	left, err := answersTold(records)
-	if err != nil {
-		return "", err
-	}
+func (d driver) callPrompt(records []Record, step worker.Caller, session string, tried tries) string {
+	left := answersTold(records)
 	if tried.refused != "" {
 		left = append(left, refusalTold(tried.refused))
 	}
 	if tried.cutShort {
 		left = append(left, cutShortTold)
 	}
-	if len(left) > 0 && lastReturned(records, session) {
-		return left[len(left)-1], nil
+	if len(left) > 0 && lastReturned(records, session, step.Name()) {
+		return left[len(left)-1]
 	}
-	return strings.Join(append([]string{d.prompt(step)}, left...), "\n\n"), nil
+	return strings.Join(append([]string{d.prompt(step)}, left...), "\n\n")
 }
 
-// lastReturned says whether the session's last call returned, refused or not. A
-// fresh session has none, and a call that ended otherwise may not have taken its
-// prompt in.
-func lastReturned(records []Record, session string) bool {
+// lastReturned says whether the session's last call was the step's and returned,
+// refused or not. A fresh session has none, and a call that ended otherwise may
+// not have taken its prompt in. Its last call was another step's when it settled
+// a conflict of this one, or when a repair (stepIn) put the task at a new one.
+func lastReturned(records []Record, session, step string) bool {
 	last, ok := newest(records, func(r Record) bool { c := r.Called(); return c != nil && c.Session == session })
 	if !ok {
+		return false
+	}
+	entered := records[slices.IndexFunc(records, func(r Record) bool { return r.ID == last.Called().Step })]
+	if entered.Stepped().Step != step {
 		return false
 	}
 	ended, ok := endOf(records, last.ID)
@@ -171,48 +174,105 @@ func answerTold(question, answer string) string {
 }
 
 // answersTold are the questions asked from the step the task is in, each with
-// its answer, oldest first. Each answer entered the step again, from the Blocked
-// entry before it. Two other ways back into the step are passed over, so the
-// answers before them still count:
+// its answer, oldest first. It walks back over the stepped records since the
+// task came to the step, and an answer still counts when crew can't load the
+// step it was given in. Two other ways back into the step are passed over, so
+// the answers before them still count:
 //   - a question about the task's base: what its answer means for the step is in
 //     the base the lead set, not in its text;
 //   - a conflict its base check sent to Resolving, with whatever was asked there.
 //
 // A new way back, through Stopped say, has to be passed over here too, or the
 // answers before it are lost.
-func answersTold(records []Record) ([]string, error) {
+func answersTold(records []Record) []string {
 	var entries []Record
 	for _, r := range records {
 		if r.Stepped() != nil {
 			entries = append(entries, r)
 		}
 	}
-	var told []string
-	for i := len(entries) - 1; i > 0; i-- {
+	// A merge of two clones' records may put a later one first.
+	slices.SortStableFunc(entries, func(a, b Record) int { return a.At.Compare(b.At) })
+	var told, asked []string
+	for i := len(entries) - 1; i >= 0; i-- {
 		if entries[i].Stepped().Move == moveResolved {
-			for i > 0 && entries[i].Stepped().Move != moveConflicted {
-				i--
-			}
-			continue // at the entry the conflict left
+			i = conflictSettledAt(entries, i)
 		}
-		if entries[i].Stepped().Move != moveAnswered {
+		q, waits := questionOf(records, entries[i])
+		// A repair may wait on the same question as the step it stands in for.
+		if waits && !slices.Contains(asked, q.ID) {
+			asked = append(asked, q.ID)
+			question, answer, ok := answerTo(records, q.ID)
+			if ok && q.Question().Kind != QuestionBase {
+				told = append(told, answerTold(question, answer))
+			}
+		}
+		if i == 0 {
 			break
 		}
-		step, err := entries[i-1].Stepped().Load()
-		if err != nil {
-			return nil, err
+		// The step's base check found a conflict, and the task has come back to it.
+		cameBack := entries[i].Stepped().Move == moveConflicted &&
+			entries[i-1].Stepped().Step == entries[len(entries)-1].Stepped().Step
+		if !cameBack && !sameStep(records, entries[i-1], entries[i]) {
+			break
 		}
-		switch waited := step.(type) {
-		case worker.Blocked:
-			question, answer, _ := answerTo(records, waited.Question) // the move answered it
-			told = append(told, answerTold(question, answer))
-		case worker.BaseQuestion:
-			// Nothing to tell.
-		default:
-			return nil, fmt.Errorf("its record %s was answered out of %s, which asked nothing", entries[i].ID, step.Name())
-		}
-		i-- // past the entry that waited, to the one that asked
 	}
 	slices.Reverse(told)
-	return told, nil
+	return told
+}
+
+// conflictSettledAt is the index of the entry that sent the task to settle the
+// conflict it came back from at entries[i], or i when there's none: a repair may
+// say any move.
+func conflictSettledAt(entries []Record, i int) int {
+	for c := i - 1; c >= 0; c-- {
+		if entries[c].Stepped().Move == moveConflicted {
+			return c
+		}
+	}
+	return i
+}
+
+// sameStep says whether the task was still at the step it's in now before the
+// second of two stepped records, one after the other: it asked a question from
+// there, came back with the answer, or was repaired.
+func sameStep(records []Record, first, second Record) bool {
+	// The step asked, and now waits.
+	if _, waits := questionOf(records, second); waits {
+		return true
+	}
+	// The step waited, and is back with its answer.
+	if _, waited := questionOf(records, first); waited && second.Stepped().Move == moveAnswered {
+		return true
+	}
+	// When crew can load both steps, the records above are all there is to go
+	// by. When it can't, a repair may have lost one of them. The task was then
+	// still at the step unless a call of the first returned, and so moved it on.
+	_, err1 := first.Stepped().Load()
+	_, err2 := second.Stepped().Load()
+	return (err1 != nil || err2 != nil) && !aCallReturned(records, first)
+}
+
+// aCallReturned says whether a call of the step entered at the record at
+// returned.
+func aCallReturned(records []Record, at Record) bool {
+	calls := callsOn(records, func(c *Called) bool { return c.Step == at.ID })
+	return slices.ContainsFunc(records, func(r Record) bool {
+		e := r.CallEnded()
+		return e != nil && calls[e.Call] && e.Outcome == callReturned
+	})
+}
+
+// questionOf is the question the step entered at the record at waits on, if it
+// waits on one. It's the one whose ID the step's data holds, whatever the field,
+// so crew needn't load the step. A step inside another one's data never waits on
+// a question, so the ID found is always the outer step's.
+func questionOf(records []Record, at Record) (Record, bool) {
+	i := slices.IndexFunc(records, func(r Record) bool {
+		return r.Question() != nil && strings.Contains(string(at.Stepped().Data), strconv.Quote(r.ID))
+	})
+	if i < 0 {
+		return Record{}, false
+	}
+	return records[i], true
 }

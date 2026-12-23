@@ -114,9 +114,26 @@ func TestMoves(t *testing.T) {
 // function that returns one step is a move, and has a row.
 func TestEveryMoveHasARow(t *testing.T) {
 	pkg := checkedPackage(t)
-	step := pkg.Scope().Lookup("Step").Type().Underlying().(*types.Interface)
+	declared := declaredMoves(pkg)
+	covered := map[string]bool{}
+	for _, m := range moves {
+		key, ok := moveKey(pkg, m)
+		if !ok {
+			t.Errorf("a row has %T.%s, which isn't a move", m.from, m.move)
+		}
+		covered[key] = true
+	}
+	for key := range declared {
+		if !covered[key] {
+			t.Errorf("%s has no row in moves", key)
+		}
+	}
+}
 
-	// Each move by where it's declared: "Type.Move", or "Move" for a function.
+// declaredMoves are the moves in the package's source, by where each is
+// declared: "Type.Move", or "Move" for a function.
+func declaredMoves(pkg *types.Package) map[string]bool {
+	step := pkg.Scope().Lookup("Step").Type().Underlying().(*types.Interface)
 	declared := map[string]bool{}
 	isMove := func(f *types.Func) bool {
 		res := f.Signature().Results()
@@ -136,20 +153,7 @@ func TestEveryMoveHasARow(t *testing.T) {
 			}
 		}
 	}
-
-	covered := map[string]bool{}
-	for _, m := range moves {
-		key, ok := moveKey(pkg, m)
-		if !ok {
-			t.Errorf("a row has %T.%s, which isn't a move", m.from, m.move)
-		}
-		covered[key] = true
-	}
-	for key := range declared {
-		if !covered[key] {
-			t.Errorf("%s has no row in moves", key)
-		}
-	}
+	return declared
 }
 
 // moveKey is where m's move is declared: on m.from's type or a type it

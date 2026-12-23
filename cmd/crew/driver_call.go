@@ -34,15 +34,12 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 	}
 	// The session is chosen by the call's other fields, set above.
 	called.Session, called.Fresh = d.sessionFor(p.records, *called)
-	prompt, err := d.callPrompt(p.records, step, called.Session, tried)
-	if err != nil {
-		return fail("%s stays at %s: %v", d.task.ID(), step.Name(), err)
-	}
+	prompt := d.callPrompt(p.records, step, called.Session, tried)
 	if err := os.MkdirAll(d.runsDir(), 0o755); err != nil {
 		return err
 	}
 	var call Record
-	err = d.write("call for "+step.Name(), func(add func(Payload) Record) error {
+	err := d.write("call for "+step.Name(), func(add func(Payload) Record) error {
 		call = add(called)
 		return nil
 	})
@@ -276,7 +273,7 @@ func (d driver) leave(step worker.Step, end *CallEnded, question *Question, move
 				asked = add(question)
 			}
 			made = moveFor(asked.ID)
-			stepped, err := d.stepped(made)
+			stepped, err := d.stepped(step, made)
 			if err != nil {
 				return err
 			}
@@ -294,8 +291,11 @@ func (d driver) leave(step worker.Step, end *CallEnded, question *Question, move
 	return nil
 }
 
-// stepped is the record of next's move, made at the worktree's head.
-func (d driver) stepped(next stepMove) (*Stepped, error) {
+// stepped is the record of next's move out of step, made at the worktree's head.
+func (d driver) stepped(step worker.Step, next stepMove) (*Stepped, error) {
+	if err := worker.CheckMoveFrom(step, next.name); err != nil {
+		return nil, err
+	}
 	head, err := git(d.task.Worktree(), "rev-parse", "HEAD")
 	if err != nil {
 		return nil, err

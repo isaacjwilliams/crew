@@ -1179,6 +1179,24 @@ func TestDriverSaysWhenItCantPutTheRecordsBack(t *testing.T) {
 	}
 }
 
+// The driver records no move its step doesn't have, though another step does.
+func TestDriverRefusesAnotherStepsMove(t *testing.T) {
+	swapReading(t, func(worker.Observing) reading {
+		return readAs(func(worker.Observed) stepMove { return stepMove{"Clean", worker.HandingOver{}} })
+	})
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Observing{})
+	err := f.driveWith(task, watched(t, agenttest.Returns(foundNone)))
+	if want := `couldn't record the move from observing: step observing has no move named "Clean"`; err == nil || !strings.HasSuffix(err.Error(), want) {
+		t.Errorf("the driver says %v, want it to end %q", err, want)
+	}
+	for _, r := range recordsAfter(t, task, 1) {
+		if r.Stepped() != nil {
+			t.Errorf("the driver recorded the move %+v", r.Stepped())
+		}
+	}
+}
+
 // A question's item and Log line come after its move is committed. When the
 // driver can't write them, the question is still asked, and the driver warns.
 func TestDriverAsksAQuestionItCantList(t *testing.T) {

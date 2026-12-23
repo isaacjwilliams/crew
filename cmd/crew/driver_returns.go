@@ -12,8 +12,8 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
-// A stepMove is a move the driver makes: its method in package worker, and the
-// step it enters.
+// A stepMove is a move the driver makes: the name its method in package worker
+// is stored under (worker.CheckMoveFrom), and the step it enters.
 type stepMove struct {
 	name string
 	to   worker.Step
