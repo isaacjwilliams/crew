@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -75,17 +76,25 @@ func (f testCrew) refusePushes(t *testing.T) (accept func()) {
 }
 
 // driveOn drives the task, and gives the step whose own work the driver came
-// to: observing's call, which a usage limit ends, or the work of a step crew
-// can't run yet. It's "" when the driver stopped to wait.
+// to: observing's call, which a usage limit ends, a hand-over, which makes a
+// move of its own, or the work of a step crew can't run yet. It's "" when the
+// driver stopped to wait.
 func (f testCrew) driveOn(t *testing.T, task Task) string {
 	t.Helper()
 	a := watched(t, agenttest.EndsWith(agent.UsageLimit{}))
+	before := len(recordsAfter(t, task, 0))
 	err := f.driveWith(task, a)
 	at := lastStep(t, task)
+	handsOver := slices.ContainsFunc(recordsAfter(t, task, before), func(r Record) bool {
+		s := r.Stepped()
+		return s != nil && (s.Move == moveHandedOver || strings.HasPrefix(s.Move, movesRefused))
+	})
 	if n := len(f.fakes.claude.Launches); n != 0 {
 		t.Errorf("crew started %d session(s), want none", n)
 	}
 	switch {
+	case handsOver && len(a.started) == 0:
+		return "handing-over"
 	case at == "observing" && len(a.started) == 1:
 		return at
 	case len(a.started) != 0:

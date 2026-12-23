@@ -83,6 +83,9 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 			return false, err
 		}
 	}
+	if s, handingOver := p.step.(worker.HandingOver); handingOver {
+		return false, d.handOver(s)
+	}
 	step, read, err := d.callOf(p.step)
 	if err != nil {
 		return false, err

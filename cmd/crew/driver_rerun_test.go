@@ -612,12 +612,13 @@ func TestDriverWaitsOnAQuestionAboutTheBase(t *testing.T) {
 
 	answerOpen(t, task, "I set it.")
 	answered := len(recordsAfter(t, task, 0))
-	if err := f.driveWith(task, a); err == nil || !strings.Contains(err.Error(), "can't run "+testTask+"'s step handing-over yet") {
-		t.Errorf("once it's answered, the driver says %v, want it to stop at handing-over", err)
+	// The task has no PR, so its hand-over leads to a step crew can't run yet.
+	if err := f.driveWith(task, a); err == nil || !strings.Contains(err.Error(), "can't run "+testTask+"'s step opening-pr yet") {
+		t.Errorf("once it's answered, the driver says %v, want it to hand over, and stop at opening-pr", err)
 	}
 	moves := recordsAfter(t, task, answered)
-	if len(moves) != 1 || moves[0].Stepped() == nil || moves[0].Stepped().Move != moveAnswered || moves[0].Stepped().Step != "handing-over" {
-		t.Errorf("the answer left the records %+v, want one move back to handing-over", moves)
+	if len(moves) != 2 || moves[0].Stepped() == nil || moves[0].Stepped().Move != moveAnswered || moves[0].Stepped().Step != "handing-over" {
+		t.Errorf("the answer left the records %+v, want one move back to handing-over, then the hand-over's own", moves)
 	}
 	if len(a.started) != 0 {
 		t.Errorf("the driver started %d calls, want none", len(a.started))
