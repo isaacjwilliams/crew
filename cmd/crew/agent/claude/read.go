@@ -33,6 +33,9 @@ func (a *Agent) Read(spec agent.Spec, offset int64) ([]agent.Event, int64, error
 			}
 			limit, known = before, true
 		}
+		if id := l.told(); id != "" {
+			events = append(events, agent.Told{ID: id})
+		}
 		events = append(events, l.events(spec, limit)...)
 	}
 	return events, next, err
@@ -50,18 +53,37 @@ func (l Line) events(spec agent.Spec, limit rateLimit) []agent.Event {
 		return l.toolsDone()
 	case l.Type == "command_lifecycle" && l.State == "started":
 		return []agent.Event{agent.Taken{ID: l.CommandUUID}}
+	case l.Type == "system" && l.Subtype == "init":
+		return []agent.Event{agent.InTurn{Now: true}}
 	case l.Type == "system" && l.Subtype == "background_tasks_changed":
-		var running []string
+		var b agent.Background
 		for _, t := range l.Tasks {
-			running = append(running, t.Description)
+			b.Running, b.IDs = append(b.Running, t.Description), append(b.IDs, t.RunID)
 		}
-		return []agent.Event{agent.Background{Running: running}}
+		return []agent.Event{b}
 	case l.Type == "": // none of Claude Code's JSON: see Line.Diagnostic
 		return []agent.Event{agent.Diagnostic{Text: l.Diagnostic}}
 	case l.EndsTurn():
 		return []agent.Event{agent.TurnEnded{Return: l.returned(spec, limit)}}
+	case l.Type == "result": // an empty one
+		return []agent.Event{agent.InTurn{Now: false}}
 	}
 	return nil
+}
+
+// told is the ID of the background task l says the agent knows has ended, or
+// "" for none. The agent is told by a notification: one that a turn takes in is
+// a user line, and one that starts a turn is on the result line ending it. A
+// task the agent stops gets no notification to take in, only the task's own
+// line.
+func (l Line) told() string {
+	switch {
+	case l.Origin.Kind == "task-notification":
+		return l.Origin.RunID
+	case l.Type == "system" && l.Subtype == "task_notification" && l.Status == "stopped":
+		return l.RunID
+	}
+	return ""
 }
 
 // said is an agent's text and tool calls. Its thinking comes through empty.

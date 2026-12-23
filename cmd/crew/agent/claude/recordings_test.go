@@ -529,7 +529,8 @@ func TestClaudeCodeAnswersInTextWithTheSummarysOptions(t *testing.T) {
 // A call cut while a background command runs leaves the command in its
 // session. The resume reports it stopped, then writes an empty result: 0
 // turns, no terminal_reason, a null structured_output and no result text.
-// Only the resume's own turn ends after that.
+// Only the resume's own turn ends after that. Both open with an init line, so
+// the empty result says that no turn is under way after all.
 func TestAnEmptyResultEndsNoTurn(t *testing.T) {
 	rs := recorded(t, recordedCase{dir: "testdata/empty-result", role: agent.Implementer, model: "haiku", calls: []callCase{{
 		prompt: task + "Start this command with Bash, with run_in_background set to true: timeout 120 tail -f wait.log\n" +
@@ -550,6 +551,137 @@ func TestAnEmptyResultEndsNoTurn(t *testing.T) {
 	if results != 2 || len(returns) != 1 || string(returns[0].Result) != `{"reply":"resumed"}` {
 		t.Errorf("got %+v from %d result lines, want only the reply \"resumed\" from 2", returns, results)
 	}
+	assertTurns(t, resumed.events(t), "turn starts", "nothing to do", "turn starts", "returns")
+
+	// The cut itself reports that the command ended, but starts no turn to say so.
+	assertTurns(t, rs[0].events(t), "turn starts", "1 running", "returns", "told", "0 running")
+}
+
+// Background work that ends by itself after a turn has returned starts
+// another, even with the call's input closed.
+func TestBackgroundWorkThatEndsStartsATurn(t *testing.T) {
+	r := recorded(t, recordedCase{dir: "testdata/background-ends", role: agent.Implementer, model: "haiku", calls: []callCase{{
+		prompt: task + "Start this command with Bash, with run_in_background set to true: timeout 8 tail -f wait.log\n" +
+			`Don't wait for it: return the reply "started" at once. When you're told that it has ended, return the reply "ended".`,
+	}}})[0]
+	assertTurns(t, r.events(t), "turn starts", "1 running", "returns", "0 running", "turn starts", "told", "returns")
+}
+
+// Two commands that end while a turn is busy, which takes neither end in, start
+// a turn each. The first of those had nothing to do.
+func TestEachBackgroundCommandThatEndsUntoldStartsATurn(t *testing.T) {
+	r := recorded(t, recordedCase{dir: "testdata/background-both-end", role: agent.Implementer, model: "haiku", calls: []callCase{{
+		prompt: task + "Start these two commands with Bash, both in one message, each with run_in_background set to true:\n" +
+			"timeout 6 tail -f wait.log\ntimeout 7 tail -f wait.log\n" +
+			"Don't wait for them. In your next message, write no text: call StructuredOutput at once, with a reply that counts " +
+			"from one to four hundred in English words, every number written out and none left out. " +
+			`Whenever you're told later that a command has ended, return the reply "ended".`,
+	}}})[0]
+	assertTurns(t, r.events(t), "turn starts", "1 running", "2 running", "1 running", "0 running", "returns",
+		"turn starts", "told", "nothing to do", "turn starts", "told", "returns")
+}
+
+// The agent knows of the end of a command it stops itself, so no turn starts to
+// tell it.
+func TestABackgroundCommandTheAgentStopsStartsNoTurn(t *testing.T) {
+	r := recorded(t, recordedCase{dir: "testdata/background-stopped", role: agent.Implementer, model: "haiku", calls: []callCase{{
+		prompt: task + "Start this command with Bash, with run_in_background set to true: timeout 60 tail -f wait.log\n" +
+			"Then stop it with the TaskStop tool (load it with ToolSearch if you need to), and run this one with Bash, in the foreground: timeout 2 tail -f wait.log\n" +
+			`Once that has ended, return the reply "done".`,
+	}}})[0]
+	assertTurns(t, r.events(t), "turn starts", "1 running", "told", "0 running", "returns")
+}
+
+// assertTurns fails t unless events hold want, in order: each turn's start and
+// end, how much background work runs whenever that changes, and each end the
+// agent is told of.
+func assertTurns(t *testing.T, events []agent.Event, want ...string) {
+	t.Helper()
+	var got []string
+	for _, e := range events {
+		switch e := e.(type) {
+		case agent.InTurn:
+			if e.Now {
+				got = append(got, "turn starts")
+			} else {
+				got = append(got, "nothing to do")
+			}
+		case agent.TurnEnded:
+			got = append(got, "returns")
+		case agent.Background:
+			got = append(got, fmt.Sprintf("%d running", len(e.Running)))
+		case agent.Told:
+			got = append(got, "told")
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// Each recorded call that returned and exited by itself reads as done. One that
+// never returned doesn't, nor does the one that was ended while its background
+// command ran.
+func TestARecordedCallIsDoneOnceItHasExitedByItself(t *testing.T) {
+	for _, rs := range everyRecording(t) {
+		for _, r := range rs {
+			want := len(r.returns(t)) > 0 && r.Exit != 143 // TERM
+			if got := progressOf(r.events(t)).Done(); got != want {
+				t.Errorf("%s: done is %v, want %v", r.output, got, want)
+			}
+		}
+	}
+}
+
+// A recorded call cut where another turn was under way, or due, doesn't read as
+// done, though it had returned.
+func TestARecordedCallIsntDoneWhileATurnIsUnderWayOrDue(t *testing.T) {
+	all := everyRecording(t)
+	returns, starts := every("result", "success"), every("system", "init")
+	background, messages := every("system", "background_tasks_changed"), every("command_lifecycle", "")
+	for _, tc := range []struct {
+		name, dir string
+		pick      pick
+		nth       int // which of the lines pick picks is the last before the cut, from 1
+	}{
+		{"its background command ended untold in the turn", "contract-a4", returns, 1},
+		{"its background command ended untold in the turn", "contract-a10", returns, 1},
+		{"its background command ended untold in the turn", "contract-a12", returns, 1},
+		{"its background command runs", "background-ends", returns, 1},
+		{"its background command has just ended", "background-ends", background, 2},
+		{"a later turn has said nothing yet", "background-ends", starts, 2},
+		{"two commands ended untold", "background-both-end", returns, 1},
+		{"one of the two is still untold", "background-both-end", returns, 2},
+		{"a message has just been taken in", "message-idle", messages, 2},
+	} {
+		t.Run(tc.dir+": "+tc.name, func(t *testing.T) {
+			r := all["testdata/"+tc.dir][0]
+			whole, err := os.ReadFile(r.output)
+			if err != nil {
+				t.Fatal(err)
+			}
+			end := tc.pick(r.lines(t))[tc.nth-1] + 1
+			r.output = filepath.Join(t.TempDir(), "cut.output")
+			if err := os.WriteFile(r.output, bytes.Join(bytes.SplitAfter(whole, []byte("\n"))[:end], nil), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if len(r.returns(t)) == 0 {
+				t.Fatal("the cut leaves no return")
+			}
+			if progressOf(r.events(t)).Done() {
+				t.Error("it reads as done")
+			}
+		})
+	}
+}
+
+// progressOf is how far a call has got, by its events.
+func progressOf(events []agent.Event) agent.Progress {
+	var p agent.Progress
+	for _, e := range events {
+		p.Add(e)
+	}
+	return p
 }
 
 // The hook's exit status 2 blocks the prompt before any turn: the result line

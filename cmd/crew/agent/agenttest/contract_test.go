@@ -156,19 +156,26 @@ func TestACheckFailsAsSoonAsItsCallExits(t *testing.T) {
 	t.Parallel()
 	requireGroups(t)
 	exits := func() agent.Agent { f := agenttest.New(); f.Then(agenttest.Exits()); return f }
+	exitsSilent := func() agent.Agent {
+		f := agenttest.New()
+		f.Then(agenttest.Exits())
+		return &broken{Fake: f, call: func(c agent.Call, spec agent.Spec) agent.Call {
+			return brokenCall{Call: c, wait: func() error { return errors.Join(c.Wait(), os.Truncate(spec.Output, 0)) }}
+		}}
+	}
 	exitsFirst := func() agent.Agent {
 		return &broken{Fake: agenttest.New(), call: func(c agent.Call, spec agent.Spec) agent.Call {
 			return exitingCall{Call: c, spec: spec}
 		}}
 	}
-	const crashed = `, with the error "the agent exited in the middle of its turn", and it wrote nothing`
+	const crashed = `, with the error "the agent exited in the middle of its turn", and `
 	for _, tc := range []struct {
 		name, obligation string
 		agent            func() agent.Agent
 		want             string
 	}{
-		{"waiting for an event", "A14", exits, "the call exited while the check waited for the turn to end" + crashed},
-		{"waiting for a pid", "A6", exits, "the call exited while the check waited for a command to write interrupted.pid" + crashed},
+		{"waiting for an event", "A14", exits, "the call exited while the check waited for the turn to end" + crashed + "the last line it wrote was: "},
+		{"waiting for a pid", "A6", exitsSilent, "the call exited while the check waited for a command to write interrupted.pid" + crashed + "it wrote nothing"},
 		{"before a message is sent", "A1", exitsFirst, "the call exited before the check could send it a message, with no error, and the last line it wrote was: "},
 		{"before an interrupt is sent", "A6", exitsFirst, `the call exited before the check could interrupt it, with the error "the call's group ended: `},
 		{"mid-turn, once its input has closed", "A7", func() agent.Agent {

@@ -262,6 +262,7 @@ type call struct {
 	lastInput  bool                   // whether inbox holds the last of the input
 	foreground string                 // the ID of the command the turn waits for, or ""
 	background map[string]string      // the commands and subagents running in the background, by ID
+	untold     []string               // the IDs of those that have ended, which the agent hasn't been told
 	pids       map[string]int         // each command's pid, once it has started
 	abandoned  map[string]bool        // commands to kill once they've started
 	later      string                 // what the turn after the background work is to return, or ""
@@ -345,9 +346,8 @@ func (c *call) act() error {
 			c.begin(c.takeIn(), 0)
 			continue
 		}
-		if c.turn == nil && len(c.background) == 0 && c.later != "" {
-			c.begin([]step{{kind: returnStep, arg: c.later}}, 0)
-			c.later = ""
+		if c.turn == nil && len(c.untold) > 0 {
+			c.beginTold()
 			continue
 		}
 		if c.turn == nil && c.lastInput && len(c.background) == 0 {
@@ -397,7 +397,25 @@ func (c *call) advance() error {
 
 func (c *call) begin(steps []step, size int) {
 	c.turn = &turn{steps: steps}
+	c.write(agent.InTurn{Now: true})
 	c.spend("", size, 0)
+}
+
+// beginTold starts a turn that tells the agent of the first background work to
+// end that it hasn't been told of. The turn has nothing to do, unless a step
+// gave the call one to take.
+func (c *call) beginTold() {
+	ended := c.untold[0]
+	c.untold = c.untold[1:]
+	if c.later == "" {
+		c.write(agent.InTurn{Now: true})
+		c.write(agent.Told{ID: ended})
+		c.write(agent.InTurn{Now: false})
+		return
+	}
+	c.begin([]step{{kind: returnStep, arg: c.later}}, 0)
+	c.write(agent.Told{ID: ended})
+	c.later = ""
 }
 
 // takeIn takes in the first message waiting, and returns its steps.
@@ -427,7 +445,7 @@ func (c *call) take(s step) error {
 		}
 		c.background[id] = s.arg
 		c.write(agent.ToolDone{ID: id, Output: "started in the background"})
-		c.write(agent.Background{Running: c.running()})
+		c.write(c.running())
 	case subagentStep:
 		id := c.toolCall("subagent", s.arg)
 		c.write(agent.Said{Agent: id, Text: s.arg})
@@ -508,7 +526,7 @@ func (c *call) startSubagent(done <-chan struct{}) {
 	id := c.toolCall("subagent", work)
 	c.background[id] = work
 	c.write(agent.ToolDone{ID: id, Output: "started in the background"})
-	c.write(agent.Background{Running: c.running()})
+	c.write(c.running())
 	go func() {
 		select {
 		case <-done:
@@ -533,14 +551,22 @@ func (c *call) commandStarted(s started) {
 	}
 }
 
+// commandEnded reports a command's or subagent's end. A turn that waited for a
+// command in the foreground goes on, told of the background work that ended
+// meanwhile.
 func (c *call) commandEnded(e ended) {
 	switch _, inBackground := c.background[e.id]; {
 	case e.id == c.foreground:
 		c.foreground = ""
 		c.write(agent.ToolDone{ID: e.id, Output: fmt.Sprintf("exited %d", e.status), Failed: e.status != 0})
+		for _, ended := range c.untold {
+			c.write(agent.Told{ID: ended})
+		}
+		c.untold = nil
 	case inBackground:
 		delete(c.background, e.id)
-		c.write(agent.Background{Running: c.running()})
+		c.untold = append(c.untold, e.id)
+		c.write(c.running())
 	}
 }
 
@@ -557,9 +583,13 @@ func (c *call) stopForeground() {
 	c.foreground = ""
 }
 
-// running lists what runs in the background.
-func (c *call) running() []string {
-	return slices.Sorted(maps.Values(c.background))
+// running is what runs in the background.
+func (c *call) running() agent.Background {
+	var b agent.Background
+	for _, id := range slices.Sorted(maps.Keys(c.background)) {
+		b.Running, b.IDs = append(b.Running, c.background[id]), append(b.IDs, id)
+	}
+	return b
 }
 
 // endTurn writes the turn's return, and ends it.

@@ -175,7 +175,7 @@ func lastReturn(a agent.Agent, call agent.Call, spec agent.Spec, diagnostics io.
 		case <-time.After(readEvery):
 		}
 		err = said.read(a, spec, diagnostics)
-		if said.turnsOver() || err != nil {
+		if said.progress.TurnsOver() || err != nil {
 			call.CloseInput()
 		}
 	}
@@ -184,14 +184,10 @@ func lastReturn(a agent.Agent, call agent.Call, spec agent.Spec, diagnostics io.
 
 // callOutput is what crew has read of a call's output so far.
 type callOutput struct {
-	offset     int64         // where the next read starts
-	last       *agent.Return // what its last turn to end returned, nil if none did
-	background bool          // background work runs, which may start another turn
+	offset   int64         // where the next read starts
+	last     *agent.Return // what its last turn to end returned, nil if none did
+	progress agent.Progress
 }
-
-// turnsOver is whether a turn has ended, and no background work runs that may
-// start another.
-func (o callOutput) turnsOver() bool { return o.last != nil && !o.background }
 
 // read reads what the call spec started has written since the last read. Each
 // Diagnostic's line goes to diagnostics, unless that's nil.
@@ -199,9 +195,8 @@ func (o *callOutput) read(a agent.Agent, spec agent.Spec, diagnostics io.Writer)
 	events, offset, err := a.Read(spec, o.offset)
 	o.offset = offset
 	for _, e := range events {
+		o.progress.Add(e)
 		switch e := e.(type) {
-		case agent.Background:
-			o.background = len(e.Running) > 0
 		case agent.TurnEnded:
 			if o.last != nil && e.Return.Usage.Total().Tokens() == 0 {
 				e.Return.Usage = o.last.Usage

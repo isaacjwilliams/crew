@@ -130,11 +130,22 @@ type (
 		Agent, ID, Output string
 		Failed            bool
 	}
+	// InTurn is whether the call's agent has a turn under way. Now is true when a
+	// turn starts, and false when that turn turns out to have nothing to do. A
+	// turn that does something ends with TurnEnded instead.
+	InTurn struct{ Now bool }
 	// Taken is a message from Call.Send, taken in.
 	Taken struct{ ID string }
 	// Background is what runs in the background now, each by its description:
-	// none once it has all ended.
-	Background struct{ Running []string }
+	// none once it has all ended. IDs are the same work's, in the same order.
+	// Work that ends starts a turn, if only one with nothing to do, unless its
+	// Told comes first.
+	Background struct{ Running, IDs []string }
+	// Told is background work the agent knows has ended, by its ID in
+	// Background: the turn under way told it, or it stopped the work itself. A
+	// call that's ended may say so of the work that ended with it, with no turn
+	// under way: no agent was told then.
+	Told struct{ ID string }
 	// Diagnostic is something said about the call rather than by its agent:
 	// a warning beside its answer, or why the agent, or what starts it,
 	// couldn't run.
@@ -146,8 +157,10 @@ type (
 func (Said) event()       {}
 func (ToolCall) event()   {}
 func (ToolDone) event()   {}
+func (InTurn) event()     {}
 func (Taken) event()      {}
 func (Background) event() {}
+func (Told) event()       {}
 func (Diagnostic) event() {}
 func (TurnEnded) event()  {}
 

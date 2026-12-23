@@ -22,10 +22,16 @@ const schema = `{"type":"object","properties":{"answer":{"type":"string"}},"requ
 // can tell when an outcome took the prompt's place.
 func start(t *testing.T, f *agenttest.Fake) (agent.Spec, agent.Call) {
 	t.Helper()
+	return startOn(t, f, "- Say exactly: the prompt's own step\n")
+}
+
+// startOn starts a call on f with prompt.
+func startOn(t *testing.T, f *agenttest.Fake, prompt string) (agent.Spec, agent.Call) {
+	t.Helper()
 	dir := t.TempDir()
 	spec := agent.Spec{
 		Session: "a-session",
-		Prompt:  "- Say exactly: the prompt's own step\n",
+		Prompt:  prompt,
 		Schema:  []byte(schema),
 		Output:  filepath.Join(dir, "call.out"),
 		Group:   group(dir),
@@ -65,8 +71,8 @@ func TestReturnsAGivenResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	ended := agent.TurnEnded{Return: agent.Return{Result: []byte(`{"answer":"yes"}`), Session: "a-session", Turns: 1}}
-	if len(events) != 1 || !sameReturn(events[0], ended) {
-		t.Errorf("the call wrote %+v, not just its turn's end with the result", events)
+	if !justOneTurn(events, ended) {
+		t.Errorf("the call wrote %+v, not just one turn that ended with the result", events)
 	}
 }
 
@@ -112,8 +118,8 @@ func TestEndsWithEachKindOfError(t *testing.T) {
 				t.Fatal(exitErr)
 			}
 			ended := agent.TurnEnded{Return: agent.Return{Session: "a-session", Turns: 1, Err: err}}
-			if len(events) != 1 || !sameReturn(events[0], ended) {
-				t.Errorf("the call wrote %+v, not just its turn's end with %#v", events, err)
+			if !justOneTurn(events, ended) {
+				t.Errorf("the call wrote %+v, not just one turn that ended with %#v", events, err)
 			}
 		})
 	}
@@ -128,8 +134,8 @@ func TestGivesUpWithAReason(t *testing.T) {
 		t.Fatal(err)
 	}
 	ended := agent.TurnEnded{Return: agent.Return{Err: agent.ErrNoResult, Message: "the branch is gone", Session: "a-session", Turns: 1}}
-	if len(events) != 1 || !sameReturn(events[0], ended) {
-		t.Errorf("the call wrote %+v, not just its turn's end with the reason", events)
+	if !justOneTurn(events, ended) {
+		t.Errorf("the call wrote %+v, not just one turn that ended with the reason", events)
 	}
 }
 
@@ -156,6 +162,62 @@ func TestReturnsAgainOnceItsBackgroundSubagentIsDone(t *testing.T) {
 				t.Error(err)
 			}
 		})
+	}
+}
+
+// Background work that ends between turns starts a turn with nothing to do, and
+// the call isn't done until that turn is over.
+func TestBackgroundWorkThatEndsBetweenTurnsStartsATurnWithNothingToDo(t *testing.T) {
+	requireGroups(t)
+	f := agenttest.New()
+	spec, call := startOn(t, f, "- Run this command in the background, and go on without waiting for it: sleep 0.2\n"+
+		"- Return, as the answer, just the word yes.\n")
+	err, events := finish(t, f, spec, call)
+	if err != nil {
+		t.Fatal(err)
+	}
+	returned := slices.IndexFunc(events, func(e agent.Event) bool { _, ok := e.(agent.TurnEnded); return ok })
+	var progress agent.Progress
+	for i, e := range events {
+		progress.Add(e)
+		if last := i == len(events)-1; progress.Done() != last {
+			t.Errorf("after event %d of %d, done is %v: %+v", i+1, len(events), progress.Done(), events)
+		}
+	}
+	if want := []agent.Event{agent.InTurn{Now: true}, agent.Told{ID: "tool-1"}, agent.InTurn{Now: false}}; !slices.Equal(events[returned+2:], want) {
+		t.Errorf("once the turn returned and the work ended, the call wrote %+v, want %+v", events[returned+2:], want)
+	}
+}
+
+// A turn that's interrupted takes in nothing, so the background work that ended
+// during it starts a turn.
+func TestBackgroundWorkThatEndsInAnInterruptedTurnStartsATurn(t *testing.T) {
+	requireGroups(t)
+	f := agenttest.New()
+	spec, call := startOn(t, f, "- Run this command in the background, and go on without waiting for it: sleep 0.2\n"+
+		"- Run this command in the foreground: sleep 60\n")
+	ended := func() bool {
+		events, _, err := f.Read(spec, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.ContainsFunc(events, func(e agent.Event) bool {
+			b, ok := e.(agent.Background)
+			return ok && len(b.Running) == 0
+		})
+	}
+	for deadline := time.Now().Add(10 * time.Second); !ended(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the background command didn't end")
+		}
+	}
+	if err := call.Interrupt(); err != nil {
+		t.Fatal(err)
+	}
+	_, events := finish(t, f, spec, call)
+	want := []agent.Event{agent.InTurn{Now: true}, agent.Told{ID: "tool-1"}, agent.InTurn{Now: false}}
+	if last := events[len(events)-3:]; !slices.Equal(last, want) {
+		t.Errorf("the call ended with %+v, want %+v", last, want)
 	}
 }
 
@@ -196,8 +258,8 @@ func TestExitsWithoutEndingItsTurn(t *testing.T) {
 	if err := call.Wait(); err == nil {
 		t.Error("Wait returned no error for a call that exited in the middle of its turn")
 	}
-	if events, _, err := f.Read(spec, 0); err != nil || len(events) != 0 {
-		t.Errorf("the call wrote %+v (%v), where it should have written nothing", events, err)
+	if events, _, err := f.Read(spec, 0); err != nil || !slices.Equal(events, []agent.Event{agent.InTurn{Now: true}}) {
+		t.Errorf("the call wrote %+v (%v), not just its turn's start", events, err)
 	}
 }
 
@@ -220,8 +282,8 @@ func TestAStartThatFailsLeavesNoSessionAndNoOutcomeTaken(t *testing.T) {
 		t.Fatal(err)
 	}
 	ended := agent.TurnEnded{Return: agent.Return{Result: []byte(`{"answer":"yes"}`), Session: "a-session", Turns: 1}}
-	if len(events) != 1 || !sameReturn(events[0], ended) {
-		t.Errorf("the call wrote %+v, not just its turn's end with the queued result", events)
+	if !justOneTurn(events, ended) {
+		t.Errorf("the call wrote %+v, not just one turn that ended with the queued result", events)
 	}
 }
 
@@ -303,15 +365,15 @@ func TestReadStopsBeforeAHalfWrittenLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	firstLine := bytes.IndexByte(whole, '\n') + 1
-	cut := firstLine + (len(whole)-firstLine)/2
+	lastLine := bytes.LastIndexByte(whole[:len(whole)-1], '\n') + 1
+	cut := lastLine + (len(whole)-lastLine)/2
 	spec.Output = filepath.Join(t.TempDir(), "call.out")
 	if err := os.WriteFile(spec.Output, whole[:cut], 0o644); err != nil {
 		t.Fatal(err)
 	}
 	events, next, err := f.Read(spec, 0)
-	if err != nil || len(events) != 1 || next != int64(firstLine) {
-		t.Fatalf("reading a line and a half gave %+v and %d (%v), not one event and %d", events, next, err, firstLine)
+	if err != nil || next != int64(lastLine) {
+		t.Fatalf("with its last line half written, reading gave %+v and %d (%v), not all before it and %d", events, next, err, lastLine)
 	}
 	if err := os.WriteFile(spec.Output, whole, 0o644); err != nil {
 		t.Fatal(err)
@@ -441,6 +503,12 @@ func showsACommand(t *testing.T, f *agenttest.Fake, spec agent.Spec) bool {
 	})
 }
 
+// justOneTurn says whether events are a turn that ends as want does, and
+// nothing else.
+func justOneTurn(events []agent.Event, want agent.TurnEnded) bool {
+	return len(events) == 2 && events[0] == agent.InTurn{Now: true} && sameReturn(events[1], want)
+}
+
 // sameReturn says whether e ends a turn as want does, with the same error,
 // whatever its usage.
 func sameReturn(e agent.Event, want agent.TurnEnded) bool {
@@ -480,7 +548,7 @@ func TestAFakeCantResumeASessionItDoesntHave(t *testing.T) {
 	t.Run("and takes no outcome", func(t *testing.T) {
 		spec, call := start(t, f)
 		_, events := finish(t, f, spec, call)
-		if len(events) != 1 || string(events[0].(agent.TurnEnded).Return.Result) != `{"answer":"yes"}` {
+		if got := results(events); !slices.Equal(got, []string{`{"answer":"yes"}`}) {
 			t.Errorf("the next call wrote %+v, not the queued result", events)
 		}
 	})
