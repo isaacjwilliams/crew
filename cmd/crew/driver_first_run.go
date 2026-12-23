@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
@@ -71,39 +72,30 @@ func checkExhaled(d driver, records []Record, r worker.Exhaled) error {
 	if r.Raised > 0 && strings.TrimSpace(r.Kept) == "" {
 		refuse("it says it raised %s, but not what it kept and what it reverted (kept)", plural(r.Raised, "finding"))
 	}
-	if r.Taken > 0 {
-		committed, err := exhaleCommitted(d.task.Worktree(), records)
-		if err != nil {
-			refuse("crew couldn't check whether the exhale committed anything: %w", err)
-		} else if !committed {
-			refuse("it says it took %s, but the exhale committed nothing", plural(r.Taken, "finding"))
-		}
+	if r.Taken > 0 && !exhaleCommitted(d.task.Worktree(), records) {
+		refuse("it says it took %s, but the exhale committed nothing", plural(r.Taken, "finding"))
 	}
 	return errors.Join(errs...)
 }
 
 // exhaleCommitted says whether a call of the exhale made a commit, the call
 // that returned or one before it: one crew refused, or one that asked a
-// question. It counts what each call added to the branch between its start and
-// its end, so a rebase between two calls is never taken for the exhale's work.
-// A call whose end has no head, since crew couldn't read it, counts for nothing.
-func exhaleCommitted(wt string, records []Record) (bool, error) {
+// question. It compares the branch's heads at each call's start and end, so a
+// rebase between two calls is never taken for the exhale's work. A call whose
+// end has no head, since crew couldn't read it, counts for nothing.
+func exhaleCommitted(wt string, records []Record) bool {
 	calls := callsOfStep(records, worker.Exhaling{})
-	for _, r := range records {
+	return slices.ContainsFunc(records, func(r Record) bool {
 		if !calls[r.ID] {
-			continue
+			return false
 		}
 		end, ok := endOf(records, r.ID)
 		if !ok || end.CallEnded().Head == "" {
-			continue
+			return false
 		}
-		added, err := git(wt, "rev-list", "--count", r.Called().Head+".."+end.CallEnded().Head)
-		if err != nil {
-			return false, err
-		}
-		if added != "0" {
-			return true, nil
-		}
-	}
-	return false, nil
+		from, to := r.Called().Head, end.CallEnded().Head
+		// A head that only went back added nothing. git can't say so of commits
+		// this clone lacks, which another machine's may have made: those count.
+		return from != to && !gitOK(wt, "merge-base", "--is-ancestor", to, from)
+	})
 }

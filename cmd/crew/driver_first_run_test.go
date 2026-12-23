@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -357,16 +358,50 @@ func TestExhaleCountsAreHeldToItsCommits(t *testing.T) {
 	}
 }
 
-// An exhale's counts have to agree with each other, and say what became of the
-// findings.
-func TestDriverRefusesAnExhaleThatDoesntAddUp(t *testing.T) {
-	for name, c := range map[string]struct{ ret, why string }{
-		"more taken than raised":  {exhaled(1, 2, "Kept both."), "it says it took 2 findings, but raised only 1\nit says it took 2 findings, but the exhale committed nothing"},
-		"nothing on what it kept": {exhaled(1, 0, " "), "it says it raised 1 finding, but not what it kept and what it reverted (kept)"},
+// An exhale's counts have to agree with each other, say what became of the
+// findings, and have a commit behind any it took. Each case gives the branch's
+// heads as each of the exhale's calls started and ended.
+func TestCheckExhaled(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t)
+	made := gitRepo{t, task.Worktree()}.commits("change", "simplify")
+	change, simplify := string(made[0]), string(made[1])
+	gone := strings.Repeat("a", 40)
+	const nothing = "it says it took 1 finding, but the exhale committed nothing"
+	for name, c := range map[string]struct {
+		calls [][2]string
+		ret   worker.Exhaled
+		whys  []string
+	}{
+		"more taken than raised": {[][2]string{{change, simplify}}, worker.Exhaled{Raised: 1, Taken: 2, Kept: "Kept both."},
+			[]string{"it says it took 2 findings, but raised only 1"}},
+		"nothing on what it kept": {[][2]string{{change, change}}, worker.Exhaled{Raised: 1, Kept: " "},
+			[]string{"it says it raised 1 finding, but not what it kept and what it reverted (kept)"}},
+		"one taken, and a commit dropped": {[][2]string{{simplify, change}}, worker.Exhaled{Raised: 1, Taken: 1, Kept: "Kept it."},
+			[]string{nothing}},
+		"one taken, in an earlier call's commit this clone lacks": {[][2]string{{change, gone}, {simplify, simplify}},
+			worker.Exhaled{Raised: 1, Taken: 1, Kept: "Kept it."}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := newTestCrew(t, "git")
-			f.wantRefused(t, f.taskAt(t, worker.Exhaling{}), worker.Exhaling{}, agenttest.Returns(c.ret), c.why)
+			records := []Record{{ID: "step", Payload: &Stepped{Step: worker.Exhaling{}.Name()}}}
+			for i, heads := range c.calls {
+				id := "c" + strconv.Itoa(i)
+				records = append(records, Record{ID: id, Payload: &Called{Step: "step", Head: heads[0]}}, Record{Payload: &CallEnded{Call: id, Head: heads[1]}})
+			}
+			wantRefusal(t, checkExhaled(driver{Crew: f.Crew, task: task}, records, c.ret), c.whys...)
 		})
+	}
+}
+
+// wantRefusal checks that a step's check gave whys, a line each, and nothing
+// when there are none.
+func wantRefusal(t *testing.T, err error, whys ...string) {
+	t.Helper()
+	got := ""
+	if err != nil {
+		got = err.Error()
+	}
+	if want := strings.Join(whys, "\n"); got != want {
+		t.Errorf("the check says %q, want %q", got, want)
 	}
 }
