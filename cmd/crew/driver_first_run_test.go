@@ -138,6 +138,15 @@ func TestDriverRefusesAnImplementingReturn(t *testing.T) {
 			return worker.Implemented{Head: head, NoPin: "the failing test", Proven: &worker.Proven{Test: head, Fix: head}},
 				[]string{notBefore("test", head, "its fix commit", head)}
 		}},
+		"a fix whose test is on a side the fix isn't built on": {KindFix, func(wt gitRepo) (worker.Implemented, []string) {
+			wt.git("checkout", "-q", "-b", "side")
+			fix := wt.commits("fix")[0]
+			wt.git("checkout", "-q", testBranch)
+			test := wt.commits("test")[0]
+			wt.git("merge", "-q", "--no-ff", "--no-edit", "side")
+			return worker.Implemented{Head: worker.Commit(wt.git("rev-parse", "HEAD")), NoPin: "the failing test", Proven: &worker.Proven{Test: test, Fix: fix}},
+				[]string{notBefore("test", test, "its fix commit", fix)}
+		}},
 		"a fix whose pin came after it": {KindFix, func(wt gitRepo) (worker.Implemented, []string) {
 			made := wt.commits("test", "fix", "pin", "more")
 			return worker.Implemented{Head: made[3], Pinned: &worker.Pinned{Commit: made[2], What: "paging"}, Proven: &worker.Proven{Test: made[0], Fix: made[1]}},

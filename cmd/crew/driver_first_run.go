@@ -3,50 +3,53 @@ package main
 import (
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
 // checkImplemented checks an implementing call's result against the branch
-// here: it names the branch's head, it says which commit pins the change's
-// behaviour or why none does, and a fix's test comes before the fix. Whether the
-// tests it names pass or fail is the agent's to say.
+// here: it names the branch's head; it says which commit, before the change,
+// pins behaviour, or why none does; and a fix's test comes before the fix.
+// Whether the tests it names pass or fail is the agent's to say.
 func checkImplemented(d driver, records []Record, r worker.Implemented) error {
 	var errs []error
 	refuse := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
 
-	// With no head on record, crew couldn't read it, and refuses the return already.
+	// The last record is this call's end. It has no head when crew couldn't read
+	// it, and driver.check refuses the return for that.
 	if head := records[len(records)-1].CallEnded().Head; head != "" && string(r.Head) != head {
 		refuse("it gives %s as the branch's head, which is %s", r.Head, head)
 	}
 
-	own, err := ownCommits(d.task)
-	if err != nil {
-		return errors.Join(append(errs, fmt.Errorf("crew couldn't list the branch's own commits: %w", err))...)
+	holds := func(at string, commit worker.Commit) bool {
+		return gitOK(d.task.Worktree(), "merge-base", "--is-ancestor", string(commit), at)
 	}
-	before := func(a, b worker.Commit) bool {
-		at := slices.Index(own, a)
-		return at >= 0 && at < slices.Index(own, b)
+	// ownBefore says whether commit is one of the branch's own, not its base's,
+	// and at was built on it.
+	ownBefore := func(commit, at worker.Commit) bool {
+		return commit != at && holds(string(at), commit) && !holds("refs/remotes/origin/"+d.task.Base(), commit)
 	}
+	// change is the commit that changes behaviour: a fix's fix, or else the head,
+	// since only the agent knows which of the others do.
 	change := r.Head
 	switch {
 	case r.Proven != nil:
 		change = r.Proven.Fix
-		if !before(r.Proven.Test, change) {
+		if !ownBefore(r.Proven.Test, change) {
 			refuse("its test commit, %s, isn't one of the branch's own commits before its fix commit, %s", r.Proven.Test, change)
 		}
 	case d.task.Kind() == KindFix:
 		refuse("the task is a fix, and it doesn't name the commit whose test fails on the defect and the one that fixes it (proven)")
 	}
-	switch noPin := strings.TrimSpace(r.NoPin) != ""; {
+	noPin := strings.TrimSpace(r.NoPin) != ""
+	switch {
 	case r.Pinned != nil && noPin:
 		refuse("it gives both a commit that pins behaviour (pinned) and why there's none (no_pin)")
 	case r.Pinned == nil && !noPin:
 		refuse("it gives neither a commit that pins behaviour (pinned) nor why there's none (no_pin)")
 	case r.Pinned != nil:
-		if !before(r.Pinned.Commit, change) {
+		if !ownBefore(r.Pinned.Commit, change) {
 			refuse("its pin commit, %s, isn't one of the branch's own commits before the change, %s", r.Pinned.Commit, change)
 		}
 		if strings.TrimSpace(r.Pinned.What) == "" {
@@ -83,6 +86,7 @@ func checkExhaled(d driver, records []Record, r worker.Exhaled) error {
 // that returned or one before it: one crew refused, or one that asked a
 // question. It counts what each call added to the branch between its start and
 // its end, so a rebase between two calls is never taken for the exhale's work.
+// A call whose end has no head, since crew couldn't read it, counts for nothing.
 func exhaleCommitted(wt string, records []Record) (bool, error) {
 	calls := callsOfStep(records, worker.Exhaling{})
 	for _, r := range records {
@@ -102,18 +106,4 @@ func exhaleCommitted(wt string, records []Record) (bool, error) {
 		}
 	}
 	return false, nil
-}
-
-// ownCommits are the commits of t's branch that its base lacks, as origin had
-// the base when crew last fetched, each after its parents.
-func ownCommits(t Task) ([]worker.Commit, error) {
-	out, err := git(t.Worktree(), "rev-list", "--reverse", "--topo-order", "refs/remotes/origin/"+t.Base()+"..refs/heads/"+t.Branch())
-	if err != nil {
-		return nil, err
-	}
-	var own []worker.Commit
-	for sha := range strings.FieldsSeq(out) {
-		own = append(own, worker.Commit(sha))
-	}
-	return own, nil
 }
