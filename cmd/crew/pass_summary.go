@@ -12,16 +12,16 @@ import (
 // passSummary is the summary of a pass of automated review, as
 // templates/review-comment.md asks for it, from the task's reviews alone
 // (Task.AutomatedReviews), oldest first. The pass is the reviews from number
-// first on. A pass starts after the last summary posted, so one that starts
-// after review 1 follows an earlier summary. base is the PR's base branch. It
-// fails on a finding of the pass with no outcome recorded, since a pass ends
+// first on. summarized says whether the PR has the summary of an earlier pass:
+// the reviews before first may never have had one. base is the PR's base branch.
+// It fails on a finding of the pass with no outcome recorded, since a pass ends
 // only once each has one, and on an outcome recorded in words.
-func passSummary(reviews []AutomatedReview, first int, base string) (string, error) {
+func passSummary(reviews []AutomatedReview, first int, summarized bool, base string) (string, error) {
 	i := slices.IndexFunc(reviews, func(r AutomatedReview) bool { return r.Number == first })
 	if i < 0 {
 		return "", fmt.Errorf("there's no review %d to start the pass", first)
 	}
-	p := reviewPass{before: reviews[:i], reviews: reviews[i:]}
+	p := reviewPass{before: reviews[:i], reviews: reviews[i:], summarized: summarized}
 	sections, err := p.findings(base)
 	if err != nil {
 		return "", err
@@ -34,10 +34,11 @@ func passSummary(reviews []AutomatedReview, first int, base string) (string, err
 	return out, nil
 }
 
-// A reviewPass is the reviews of a pass, oldest first, and the task's reviews
-// before them.
+// A reviewPass is the reviews of a pass, oldest first, the task's reviews before
+// them, and whether the PR has the summary of an earlier pass.
 type reviewPass struct {
 	before, reviews []AutomatedReview
+	summarized      bool
 }
 
 func (p reviewPass) single() bool { return len(p.reviews) == 1 }
@@ -79,7 +80,7 @@ func (p reviewPass) in(ns []int, all string) string {
 func (p reviewPass) opening() string {
 	n := len(p.reviews)
 	switch {
-	case p.reviews[0].Number > 1:
+	case p.summarized:
 		return plural(n, "more automated review") + " of this PR ran since the last summary."
 	case p.last().fixedMustOrShouldFix():
 		return plural(n, "automated review") + " ran on this PR."
