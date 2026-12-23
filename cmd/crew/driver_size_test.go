@@ -238,3 +238,18 @@ func TestDriverRefusesAMaxPRLinesItCantRead(t *testing.T) {
 		})
 	}
 }
+
+// wantOwnSize checks that crew counts handedOverOnAParent's task as the two
+// lines of its own commits, page.go's and sort.go's, and none of the parent's.
+func wantOwnSize(t *testing.T, task Task) {
+	t.Helper()
+	if got, err := branchSize(task); err != nil || got != 2 {
+		t.Errorf("crew counts %d lines (%v), want 2", got, err)
+	}
+}
+
+func TestBranchSizeOfAStackedTaskIsItsOwnCommits(t *testing.T) {
+	nothingLeftRunning(t)
+	_, task, _ := handedOverOnAParent(t)
+	wantOwnSize(t, task)
+}
