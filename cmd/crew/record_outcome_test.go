@@ -234,17 +234,13 @@ func TestStillOpenOutcomeNamesAnEarlierReview(t *testing.T) {
 		2: "it's still open from review 2, but its finding, f1, is in review 2, and only one from an earlier review is still open",
 		9: "it's still open from review 9, but its finding, f1, is in review 2, and only one from an earlier review is still open",
 	} {
-		stillOpen := FindingOutcome{Finding: "f1", Kind: OutcomeLeftForUser, Handling: worker.Handling{StillOpenFrom: from}}
-		returned := stillOpen
-		returned.Verdict, returned.Severity = VerdictAgree, SeverityMustFix
-		for _, o := range []FindingOutcome{stillOpen, returned} {
-			got := ""
-			if err := o.checkAmong(byID); err != nil {
-				got = err.Error()
-			}
-			if got != want {
-				t.Errorf("still open from review %d, verdict %q: %q, want %q", from, o.Verdict, got, want)
-			}
+		o := FindingOutcome{Finding: "f1", Kind: OutcomeLeftForUser, Handling: worker.Handling{StillOpenFrom: from}, Verdict: VerdictAgree, Severity: SeverityMustFix}
+		got := ""
+		if err := o.checkAmong(byID); err != nil {
+			got = err.Error()
+		}
+		if got != want {
+			t.Errorf("still open from review %d: %q, want %q", from, got, want)
 		}
 	}
 }

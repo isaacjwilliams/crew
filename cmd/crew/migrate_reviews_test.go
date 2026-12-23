@@ -158,6 +158,24 @@ func TestMigrateReviewsInOddForms(t *testing.T) {
 	}
 }
 
+// A task file can say a finding is still open from its own review, which crew
+// outcome refuses. crew migrate records it as it's written, and the task still
+// reads.
+func TestMigrateReviewsKeepsAStillOpenOutcomeOfItsOwnReview(t *testing.T) {
+	task := learnTask(t, "## Automated reviews\n### Automated review 1 — 2026-11-23 10:00\n\n- Reviewers: Claude reviewer\n\n"+
+		"#### 1. [must fix] a\n- Agreed severity: must fix\n- Outcome: left for the user: still open from review 1\n\n## Log\n")
+	if _, err := migrateReviews(task, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	records, err := task.Records()
+	if err != nil {
+		t.Fatalf("the task doesn't read after its migration: %v", err)
+	}
+	if got := recordedReviews(records)[0].Findings[0].Outcome.StillOpenFrom; got != 1 {
+		t.Errorf("still open from review %d, want 1", got)
+	}
+}
+
 func TestReviewedRange(t *testing.T) {
 	for line, want := range map[string][3]string{
 		// A review of the whole PR, in the record's form before 027 and after.
