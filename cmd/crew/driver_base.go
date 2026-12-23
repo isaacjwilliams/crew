@@ -53,18 +53,16 @@ func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (leftStep bo
 		d.noteWait("the next base check has more to do", undone)
 		return leftStep, err
 	}
-	offBranch := d.offBranchFault()
-	if _, handingOver := step.(worker.HandingOver); !handingOver || undone == nil {
-		d.noteWait("the next base check has more to do", undone)
-		return false, offBranch
-	}
-	// A hand-over fails on every fault in what's left undone, and otherwise waits.
-	faults := errors.Join(faultsIn(undone), offBranch)
-	if faults == nil {
-		return false, undone // drive logs the waits
+	fault := d.offBranchFault()
+	if _, handingOver := step.(worker.HandingOver); handingOver {
+		// A hand-over fails on every fault in what's left undone, and otherwise waits.
+		fault = errors.Join(faultsIn(undone), fault)
+		if fault == nil {
+			return false, undone // drive logs the waits
+		}
 	}
 	d.noteWait("the next base check has more to do", undone)
-	return false, faults
+	return false, fault
 }
 
 // offBranchFault is why no step may start in the task's worktree: it isn't on
