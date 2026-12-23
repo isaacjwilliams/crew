@@ -286,6 +286,9 @@ func TestAStackedTasksSizeIsItsOwnCommits(t *testing.T) {
 					}
 				}
 				fetch(t, f)
+				// After another task's fetch, the parent's branch is already gone here. The
+				// drive below moves this branch onto main, so the size is counted first.
+				wantOwnSize(t, task)
 				at := len(recordsAfter(t, f.enter(t, task, worker.CheckingSize{}), 0))
 				// A usage limit ends the next step's call, which is as far as the driver goes.
 				if err := f.driveWith(task, watched(t, agenttest.EndsWith(agent.UsageLimit{}))); err == nil || !strings.Contains(err.Error(), "usage limit") {
@@ -298,7 +301,6 @@ func TestAStackedTasksSizeIsItsOwnCommits(t *testing.T) {
 				if gitOK(f.repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+parentBranch) {
 					t.Error("the clone still has the parent's branch")
 				}
-				wantOwnSize(t, task) // the size check had only this to go by
 			})
 		}
 	}
