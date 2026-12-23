@@ -167,18 +167,6 @@ func TestWorkersAndGoalLeadsStartWithoutWhatTheyDontUseOfYours(t *testing.T) {
 	}
 }
 
-// fingerprintedCrew is a crew with one project, p, whose KEEP_LOADED is keep,
-// on a fake HOME with a setup like the user's own (fakeYourSetup).
-func fingerprintedCrew(t *testing.T, keep string) (c *Crew, home string) {
-	t.Helper()
-	home = fakeYourSetup(t)
-	c = &Crew{Home: t.TempDir(), Settings: Settings{"LEAD_PERMISSION_MODE": "auto", "WORKER_PERMISSION_MODE": "auto", "WORKER_AUTOCOMPACT_WINDOW": "400k", "REPO": t.TempDir()}}
-	writeFile(t, c, "{}", "config/worker-settings.json")
-	writeFile(t, c, "{}", "lead/.claude/settings.json")
-	writeFile(t, c, "KEEP_LOADED=\""+keep+"\"\n", "projects/p/project.env")
-	return c, home
-}
-
 // fingerprints are the fingerprints of what each session crew starts for
 // project p would load now, by the session.
 func fingerprints(t *testing.T, c *Crew) map[string]string {
@@ -221,29 +209,66 @@ func moved(before, after map[string]string) []string {
 	return names
 }
 
-var (
-	everySession   = []string{"goal lead", "lead", "project lead", "restack", "worker"}
-	workerSessions = []string{"restack", "worker"}
-)
+// Every session crew starts counts the settings it loads without your setup
+// (countedSettings) in its fingerprint. Each change builds on the one before.
+func TestEachSessionsFingerprintCountsCrewAndTheProjectButNotYourSetup(t *testing.T) {
+	home := fakeYourSetup(t)
+	c := &Crew{Home: t.TempDir(), Settings: Settings{"LEAD_PERMISSION_MODE": "auto", "WORKER_PERMISSION_MODE": "auto", "WORKER_AUTOCOMPACT_WINDOW": "400k", "REPO": t.TempDir()}}
+	writeFile(t, c, "{}", "config/worker-settings.json")
+	writeFile(t, c, "{}", "lead/.claude/settings.json")
+	writeFile(t, c, "", "projects/p/project.env")
+	t.Cleanup(func() { delete(bundledSkills, "new-in-claude-code") })
 
-// Your setup isn't crew's or the project's, so a change to it moves no
-// fingerprint, whether the project keeps what changed or not.
-func TestAChangeToYourSetupMovesNoFingerprint(t *testing.T) {
+	everySession := []string{"goal lead", "lead", "project lead", "restack", "worker"}
+	for _, change := range []struct {
+		what  string
+		apply func()
+		want  []string
+	}{
+		{"a skill of yours", func() { writeFile(t, &Crew{Home: home}, "", ".claude/skills/brand-new/SKILL.md") }, nil},
+		{"a CLAUDE.md of yours", func() { writeFile(t, &Crew{Home: home}, "Be brief.", ".claude/CLAUDE.md") }, nil},
+		{"a skill crew turns off for every role", func() { bundledSkills["new-in-claude-code"] = nil }, everySession},
+		{"a project's KEEP_LOADED", func() { writeFile(t, c, "KEEP_LOADED=chrome-devtools\n", "projects/p/project.env") }, everySession},
+		{"a project's worker settings", func() {
+			writeFile(t, c, `{"skillOverrides": {"deploy": "off"}}`, "projects/p/worker-settings.json")
+		}, []string{"restack", "worker"}},
+	} {
+		before := fingerprints(t, c)
+		change.apply()
+		if got := moved(before, fingerprints(t, c)); !slices.Equal(got, change.want) {
+			t.Errorf("%s moved the fingerprints of %q, want %q", change.what, got, change.want)
+		}
+	}
+}
+
+// counted is the settings a worker's fingerprint counts, when it starts with
+// settings and its project's KEEP_LOADED is named.
+func counted(t *testing.T, settings, named string) string {
+	t.Helper()
+	v, err := parseJSON([]byte(settings))
+	if err != nil {
+		t.Fatal(err)
+	}
+	encode := func(s *object) string { return encodeJSON(s, false) }
+	return newLaunchSettings(v.(*object), "implementer", keepList{named: strings.Fields(named)}, encode).counted
+}
+
+// Your setup isn't crew's or the project's, so a change to it never counts,
+// whether the project keeps what changed or not.
+func TestCountedSettingsStayTheSameWhenYourSetupChanges(t *testing.T) {
 	for _, keep := range []string{"", "codex-review docx standup stripe@claude-plugins-official figma"} {
-		c, home := fingerprintedCrew(t, keep)
+		home := fakeYourSetup(t)
 		for _, change := range []struct {
 			what, file, content string // content "" removes the file
 		}{
 			{"removing a skill", ".claude/skills/codex-review/SKILL.md", ""},
 			{"adding a skill", ".claude/skills/codex-review/SKILL.md", "Review it."},
-			{"editing a skill", ".claude/skills/codex-review/SKILL.md", "Review it well."},
 			{"removing a synced skill", ".claude/skills/synced/bucket/docx/SKILL.md", ""},
 			{"removing a command", ".claude/commands/standup.md", ""},
 			{"turning a plugin off", ".claude/settings.json", `{"enabledPlugins": {"frontend-design@claude-plugins-official": true}}`},
 			{"adding a server", ".claude.json", `{"mcpServers": {"chrome-devtools": {}, "figma": {}}}`},
-			{"adding a CLAUDE.md", ".claude/CLAUDE.md", "Be brief."},
 		} {
-			before := fingerprints(t, c)
+			before := counted(t, "{}", keep)
 			if change.content == "" {
 				if err := os.Remove(filepath.Join(home, change.file)); err != nil {
 					t.Fatal(err)
@@ -251,44 +276,32 @@ func TestAChangeToYourSetupMovesNoFingerprint(t *testing.T) {
 			} else {
 				writeFile(t, &Crew{Home: home}, change.content, change.file)
 			}
-			if got := moved(before, fingerprints(t, c)); got != nil {
-				t.Errorf("with KEEP_LOADED=%q, %s moved the fingerprints of %q, want none", keep, change.what, got)
+			if after := counted(t, "{}", keep); after != before {
+				t.Errorf("with KEEP_LOADED=%q, %s changed the counted settings from %s to %s", keep, change.what, before, after)
 			}
 		}
 	}
 }
 
-// What crew and the project have a session load or leave off counts in its
-// fingerprint, though it's set under the same keys as what's turned off of yours.
-// Each change builds on the one before.
-func TestAChangeToWhatCrewOrTheProjectTurnsOffMovesTheFingerprints(t *testing.T) {
-	c, _ := fingerprintedCrew(t, "")
-	keeps := func(names string) func() {
-		return func() { writeFile(t, c, "KEEP_LOADED=\""+names+"\"\n", "projects/p/project.env") }
-	}
-	workersGet := func(settings string) func() {
-		return func() { writeFile(t, c, settings, "projects/p/worker-settings.json") }
-	}
-	t.Cleanup(func() { delete(bundledSkills, "new-in-claude-code") })
-	for _, change := range []struct {
-		what  string
-		apply func()
-		want  []string
-	}{
-		{"a skill crew turns off for every role", func() { bundledSkills["new-in-claude-code"] = nil }, everySession},
-		{"a plugin of the project's workers", workersGet(`{"enabledPlugins": {"lsp@team": false}}`), workerSessions},
-		{"a skill of the project's workers", workersGet(`{"enabledPlugins": {"lsp@team": false}, "skillOverrides": {"deploy": "off"}}`), workerSessions},
-		{"a denied server of the project's workers", workersGet(`{"enabledPlugins": {"lsp@team": false}, "skillOverrides": {"deploy": "off"}, "deniedMcpServers": [{"serverName": "prod"}]}`), workerSessions},
-		{"KEEP_LOADED naming a server of yours", keeps("chrome-devtools"), everySession},
-		{"KEEP_LOADED naming the connectors", keeps("chrome-devtools " + connectorsKeep), everySession},
-		{"KEEP_LOADED naming a skill Claude Code ships", keeps("chrome-devtools " + connectorsKeep + " loop"), everySession},
-		{"KEEP_LOADED in another order", keeps("loop chrome-devtools " + connectorsKeep), nil},
+// A project's own entries count, though they're set under the same keys as
+// what's turned off of yours, and so does each name in KEEP_LOADED.
+func TestCountedSettingsChangeWithTheProjectsOwnSettingsAndKeepLoaded(t *testing.T) {
+	fakeYourSetup(t)
+	for _, project := range []struct{ what, settings, keep string }{
+		{"a plugin of its own", `{"enabledPlugins": {"lsp@team": false}}`, ""},
+		{"a skill of its own", `{"skillOverrides": {"deploy": "off"}}`, ""},
+		{"a denied server of its own", `{"deniedMcpServers": [{"serverName": "prod"}]}`, ""},
+		{"KEEP_LOADED naming a server of yours", "{}", "chrome-devtools"},
+		{"KEEP_LOADED naming a plugin you don't have", "{}", "figma@claude-plugins-official"},
+		{"KEEP_LOADED naming the connectors", "{}", connectorsKeep},
+		{"KEEP_LOADED naming a skill Claude Code ships", "{}", "loop"},
 	} {
-		before := fingerprints(t, c)
-		change.apply()
-		if got := moved(before, fingerprints(t, c)); !slices.Equal(got, change.want) {
-			t.Errorf("%s moved the fingerprints of %q, want %q", change.what, got, change.want)
+		if got := counted(t, project.settings, project.keep); got == counted(t, "{}", "") {
+			t.Errorf("a project with %s has the counted settings of one with nothing: %s", project.what, got)
 		}
+	}
+	if one, other := counted(t, "{}", "loop docx"), counted(t, "{}", "docx loop docx"); one != other {
+		t.Errorf("the same names in KEEP_LOADED in another order count as %s, want %s", other, one)
 	}
 }
 
