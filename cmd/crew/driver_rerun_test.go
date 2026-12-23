@@ -534,10 +534,9 @@ func TestDriverTellsNoAnswerFromAnEarlierStep(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			now := time.Now()
-			add(t, task, Record{At: now, Payload: next})
-			add(t, task, Record{At: now.Add(-2 * time.Minute), Payload: &Stepped{Step: "blocked", Move: "Asked", Data: data}})
-			add(t, task, Record{At: now.Add(-time.Minute), Payload: &Stepped{Step: "observing", Move: moveAnswered}})
+			moved := add(t, task, Record{Payload: next}).At
+			add(t, task, Record{At: moved.Add(-2 * time.Minute), Payload: &Stepped{Step: "blocked", Move: "Asked", Data: data}})
+			add(t, task, Record{At: moved.Add(-time.Minute), Payload: &Stepped{Step: "observing", Move: moveAnswered}})
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
