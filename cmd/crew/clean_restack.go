@@ -284,7 +284,8 @@ func finishRestack(t Task, push Record, wt, commit string) (onNewBase bool, err 
 }
 
 // onOrigin is origin's tip of the branch, as last fetched, and whether it holds
-// the commit rs moved onto: whether the push of rs went through.
+// the commit rs moved onto, as it does once the push of rs went through. A
+// branch that had merged its new base in held it before (madeIn).
 func (rs *Restack) onOrigin(repo string) (tip string, pushed bool) {
 	tip, _ = git(repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+rs.Branch)
 	return tip, tip != "" && gitOK(repo, "merge-base", "--is-ancestor", rs.Onto, tip)

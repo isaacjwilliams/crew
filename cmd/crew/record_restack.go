@@ -12,8 +12,8 @@ import "errors"
 // (settleRestack), so a restack crew was stopped in is never lost and never made
 // twice.
 //
-// It holds no rebased commit: once origin's branch holds Onto, origin has the
-// rebase, and the branch here moves to origin's tip.
+// It holds no rebased commit: once origin has the rebase, the branch here moves
+// to origin's tip. A branch that holds Onto may only have merged it (madeIn).
 type Restack struct {
 	Reason   string `json:"reason"`             // why it's needed: restackReason's answer
 	Branch   string `json:"branch"`             // the task's branch
