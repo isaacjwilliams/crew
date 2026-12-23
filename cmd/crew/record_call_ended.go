@@ -16,7 +16,7 @@ type CallEnded struct {
 	Call    string      `json:"call"` // the called record
 	Outcome CallOutcome `json:"outcome"`
 	// Why is every reason crew refused the return, the agent's error, or how
-	// the call died, was cut short or failed to start.
+	// the call died, was cut short, was stopped or failed to start.
 	Why string `json:"why,omitempty"`
 	// Until is when the usage limit that ended the call lifts, if the agent
 	// said. Nothing waits for it yet: the driver started again calls at once.
