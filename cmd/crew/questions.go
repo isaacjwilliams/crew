@@ -314,6 +314,8 @@ func (q Question) about() string {
 		return "red CI on " + q.Head
 	case QuestionRetryLimit:
 		return "step out of tries"
+	case QuestionHandOver:
+		return "refused hand-over"
 	case QuestionBase:
 		return "abandoned parent"
 	}

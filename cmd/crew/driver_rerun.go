@@ -125,10 +125,6 @@ func answerTo(records []Record, id string) (question, answer string, ok bool) {
 // what its earlier calls leave the next one to know. When the session's last
 // call returned, the session holds all but the newest part, so the call is told
 // that part alone. The step's own prompt would have it do the step again.
-//
-// Every answer it tells is to a question from a step that has had a call. One
-// asked before a step's first call would need the step's prompt sent with its
-// answer.
 func (d driver) callPrompt(records []Record, step worker.Caller, session string, tried tries) string {
 	left := answersTold(records)
 	if tried.refused != "" {
@@ -147,9 +143,17 @@ func (d driver) callPrompt(records []Record, step worker.Caller, session string,
 // refused or not. A fresh session has none, and a call that ended otherwise may
 // not have taken its prompt in. Its last call was another step's when it settled
 // a conflict of this one, or when a repair (stepIn) put the task at a new one.
+// One made before the task last came to be handed over is an earlier run's: the
+// hand-over crew refused since then has the step done again.
 func lastReturned(records []Record, session, step string) bool {
-	last, ok := newest(records, func(r Record) bool { c := r.Called(); return c != nil && c.Session == session })
-	if !ok {
+	last, ok := newest(records, func(r Record) bool {
+		if s := r.Stepped(); s != nil {
+			return s.Step == worker.HandingOver{}.Name()
+		}
+		c := r.Called()
+		return c != nil && c.Session == session
+	})
+	if !ok || last.Called() == nil {
 		return false
 	}
 	entered := records[slices.IndexFunc(records, func(r Record) bool { return r.ID == last.Called().Step })]
@@ -187,14 +191,7 @@ func answerTold(question, answer string) string {
 // A new way back, through Stopped say, has to be passed over here too, or the
 // answers before it are lost.
 func answersTold(records []Record) []string {
-	var entries []Record
-	for _, r := range records {
-		if r.Stepped() != nil {
-			entries = append(entries, r)
-		}
-	}
-	// A merge of two clones' records may put a later one first.
-	slices.SortStableFunc(entries, func(a, b Record) int { return a.At.Compare(b.At) })
+	entries := steppedInOrder(records)
 	var told, asked []string
 	for i := len(entries) - 1; i >= 0; i-- {
 		// OpeningPR has a NoReview too. It goes to HandingOver, which makes no
@@ -223,6 +220,19 @@ func answersTold(records []Record) []string {
 	}
 	slices.Reverse(told)
 	return told
+}
+
+// steppedInOrder are the task's stepped records, oldest first: a merge of two
+// clones' records may put a later one first.
+func steppedInOrder(records []Record) []Record {
+	var entries []Record
+	for _, r := range records {
+		if r.Stepped() != nil {
+			entries = append(entries, r)
+		}
+	}
+	slices.SortStableFunc(entries, func(a, b Record) int { return a.At.Compare(b.At) })
+	return entries
 }
 
 // conflictSettledAt is the index of the entry that sent the task to settle the

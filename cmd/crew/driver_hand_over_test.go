@@ -1,9 +1,11 @@
 package main
 
 import (
+	"os"
 	"strings"
 	"testing"
 
+	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
@@ -297,4 +299,116 @@ func TestAHandOverWritesTheBodyAgainWhenTheRecordsChange(t *testing.T) {
 	if body := f.fakes.gh.PRs[0].Body; !strings.Contains(body, "go test -race") {
 		t.Errorf("the PR's body lacks the newest evidence:\n%s", body)
 	}
+}
+
+// handOverQuestion is the task's one open question, or nil when it has none.
+func handOverQuestion(t *testing.T, task Task) *Question {
+	t.Helper()
+	var open []*Question
+	for _, q := range items(recordsAfter(t, task, 0), kindQuestion) {
+		if q.Open() {
+			open = append(open, q.Question())
+		}
+	}
+	switch len(open) {
+	case 0:
+		return nil
+	case 1:
+		return open[0]
+	}
+	t.Fatalf("the task has %d open questions, want one at most", len(open))
+	return nil
+}
+
+// The third refused hand-over asks the lead, before the step it leads to has a
+// call. A hand-over that passed, or an answer, starts the count again.
+func TestTheThirdRefusedHandOverAsksTheLead(t *testing.T) {
+	refused := func(t *testing.T, f testCrew, task Task) {
+		t.Helper()
+		if moved := f.handedOver(t, task); moved.Move != "RefusedEvidence" {
+			t.Fatalf("the hand-over made the move %s, want RefusedEvidence", moved.Move)
+		}
+	}
+	for name, c := range map[string]struct {
+		between func(t *testing.T, f testCrew, task Task) // after two refusals
+		asks    bool
+	}{
+		"three in a row":              {func(*testing.T, testCrew, Task) {}, true},
+		"a passing hand-over between": {func(t *testing.T, f testCrew, task Task) { f.moves(t, task, moveHandedOver, worker.WithUser{}) }, false},
+		"an answered question between": {func(t *testing.T, f testCrew, task Task) {
+			f.asksAndIsAnswered(t, task, worker.GatheringEvidence{}, "Which browser?", "Any.")
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, _ := prTask(t)
+			refused(t, f, task)
+			refused(t, f, task)
+			if q := handOverQuestion(t, task); q != nil {
+				t.Fatalf("crew asked %q after two refusals", q.Text)
+			}
+			c.between(t, f, task)
+			refused(t, f, task)
+
+			q := handOverQuestion(t, task)
+			if !c.asks {
+				if q != nil {
+					t.Errorf("crew asked %q, want no question", q.Text)
+				}
+				return
+			}
+			if q == nil || q.Kind != QuestionHandOver || q.For != "lead" || strings.Count(q.Text, "no evidence recorded for acceptance criteria 1, 2, 3 of 3") != 3 {
+				t.Fatalf("crew asked %+v, want the lead asked about the three refusals", q)
+			}
+			if at := lastStep(t, task); at != "blocked" {
+				t.Errorf("the task is at %s, want blocked, on the answer", at)
+			}
+		})
+	}
+}
+
+// Acceptance criteria that can't be shown to hold are the lead's to rewrite, so
+// crew asks at the first refusal. A goal's task asks its goal lead.
+func TestAHandOverRefusedForTheBriefAsksAtOnce(t *testing.T) {
+	for goal, asks := range map[string]string{"": "lead", "001-goal": "goal-lead"} {
+		t.Run(asks, func(t *testing.T) {
+			f, task, _ := prTask(t)
+			f.set(t, task, "goal", goal)
+			brief := strings.ReplaceAll(contents(t, task.Doc), "\n- ", "\n")
+			if err := os.WriteFile(task.Path, []byte(brief), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if moved := f.handedOver(t, task); moved.Move != moveRefusedCriteria || moved.Step != "gathering-evidence" {
+				t.Errorf("the hand-over made the move %s to %s, want %s to gathering-evidence", moved.Move, moved.Step, moveRefusedCriteria)
+			}
+			if q := handOverQuestion(t, task); q == nil || q.For != asks || !strings.Contains(q.Text, "has no '- ' items") {
+				t.Errorf("crew asked %+v, want the %s asked about the criteria", q, asks)
+			}
+		})
+	}
+}
+
+// The step a refused hand-over leads to is done again, so the call that gets the
+// lead's answer gets the step's own prompt with it, though the session it
+// resumes had that prompt before.
+func TestTheAnswerToARefusedHandOverComesWithTheStepsPrompt(t *testing.T) {
+	step := worker.GatheringEvidence{}
+	swapReading(t, func(s worker.GatheringEvidence) reading { // its own reading is still to come
+		return readAs(func(r worker.Gathered) stepMove { return stepMove{"AllHeldNoPR", s.AllHeldNoPR(r)} })
+	})
+	f, task, _ := prTask(t)
+	f.enter(t, task, step)
+	gathered := try{outcome: agenttest.Returns(`{"result":{"evidence":[]}}`)} // and records nothing, so each hand-over is refused
+	asks := try{outcome: agenttest.Returns(asks)}
+
+	calls := f.driveTries(t, task, []try{gathered, gathered, gathered, asks}, "Record it.")
+	refused := items(recordsAfter(t, task, 0), kindQuestion)[0].Question()
+	if refused.Kind != QuestionHandOver {
+		t.Fatalf("the first question is %+v, want the refused hand-over's", refused)
+	}
+	wantMade(t, calls, []made{
+		{"a", callReturned, told(step)},
+		{"a", callReturned, told(step)},
+		{"a", callReturned, told(step)},
+		{"a", callReturned, told(step, answerTold(refused.Text, "Record it."))},
+	})
 }
