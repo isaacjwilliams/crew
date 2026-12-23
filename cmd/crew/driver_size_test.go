@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
@@ -248,8 +249,73 @@ func wantOwnSize(t *testing.T, task Task) {
 	}
 }
 
-func TestBranchSizeOfAStackedTaskIsItsOwnCommits(t *testing.T) {
+// The ways a stacked task's parent can merge, its branch deleted from origin.
+var parentMerges = map[string][]func(t *testing.T, f testCrew){
+	"by a merge commit":         {parentMergeCommitted},
+	"squashed":                  {parentSquashMerged},
+	"rebased and then squashed": {parentRebased, parentSquashMerged},
+}
+
+// A stacked task's size is its own commits' with its parent's branch there, and
+// once origin has deleted it, whichever driver's fetch drops it from the clone
+// the tasks share. The driver leaves the size check by the move that size calls
+// for: counted with the parent's lines it would be past the limit of 2.
+func TestAStackedTasksSizeIsItsOwnCommits(t *testing.T) {
+	for name, merge := range parentMerges {
+		for fetcher, fetch := range map[string]func(t *testing.T, f testCrew){
+			"its own driver's fetch": func(*testing.T, testCrew) {},
+			"another task's fetch": func(t *testing.T, f testCrew) {
+				other := reportTask(t, f.Crew, "p", "002-other", false, "project: p", "status: working", "base: main", "branch: agent/other", "worktree: "+f.repo)
+				f.enter(t, other, worker.WithUser{})
+				if err := f.driveWith(other, watched(t)); err != nil {
+					t.Fatal(err)
+				}
+			},
+		} {
+			for limit, move := range map[string]string{"2": "Under", "1": "Over"} {
+				t.Run(name+", "+fetcher+", "+move, func(t *testing.T) {
+					nothingLeftRunning(t)
+					f, task, _ := handedOverOnAParent(t)
+					f.setting(t, "MAX_PR_LINES="+limit)
+					wantOwnSize(t, task)
+					for _, step := range merge {
+						step(t, f)
+						// The parent's branch is still there after its rebase.
+						if gitOK(f.origin, "rev-parse", "--verify", "--quiet", "refs/heads/"+parentBranch) {
+							gitRepo{t, f.repo}.git("fetch", "-q", "origin")
+							wantOwnSize(t, task)
+						}
+					}
+					fetch(t, f)
+					at := len(recordsAfter(t, f.enter(t, task, worker.CheckingSize{}), 0))
+					// A usage limit ends the next step's call, which is as far as the driver goes.
+					if err := f.driveWith(task, watched(t, agenttest.EndsWith(agent.UsageLimit{}))); err == nil || !strings.Contains(err.Error(), "usage limit") {
+						t.Fatal(err)
+					}
+					after := recordsAfter(t, task, at)
+					if len(after) == 0 || after[0].Stepped() == nil || after[0].Stepped().Move != move {
+						t.Errorf("the size check's records are %+v, want the move %s first", after, move)
+					}
+					if gitOK(f.repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+parentBranch) {
+						t.Error("the clone still has the parent's branch")
+					}
+				})
+			}
+		}
+	}
+}
+
+// With the parent's branch gone and no base_sha, nothing says where the task's
+// own work starts.
+func TestDriverCountsNoSizeWithNothingToSayWhereTheWorkStarts(t *testing.T) {
 	nothingLeftRunning(t)
-	_, task, _ := handedOverOnAParent(t)
-	wantOwnSize(t, task)
+	f, task, _ := handedOverOnAParent(t)
+	parentSquashMerged(t, f)
+	gitRepo{t, f.repo}.git("fetch", "-q", "--prune", "origin")
+	f.set(t, task, "base_sha", "")
+	err := f.driveWith(f.enter(t, task, worker.CheckingSize{}), watched(t))
+	want := testTask + " stays at checking-size: crew can't count the lines its branch changes: origin/" + parentBranch + " is gone, and no base_sha says where HEAD starts"
+	if err == nil || err.Error() != want {
+		t.Errorf("the driver says %v, want %s", err, want)
+	}
 }

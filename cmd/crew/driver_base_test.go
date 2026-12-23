@@ -552,10 +552,24 @@ func TestBaseCheckStartsOverWhenTheBaseChangesMeanwhile(t *testing.T) {
 	}
 }
 
-// parentGetsCommits and parentSquashMerged are parentMoves' first two moves,
-// for a test that doesn't need where they lead.
+// parentGetsCommits, parentSquashMerged and parentRebased are parentMoves'
+// moves, for a test that doesn't need where they lead.
 func parentGetsCommits(t *testing.T, f testCrew)  { parentMoves[0].move(t, f) }
 func parentSquashMerged(t *testing.T, f testCrew) { parentMoves[1].move(t, f) }
+func parentRebased(t *testing.T, f testCrew)      { parentMoves[2].move(t, f) }
+
+// parentMergeCommitted merges the parent into main with a merge commit, and
+// deletes its branch.
+func parentMergeCommitted(t *testing.T, f testCrew) {
+	t.Helper()
+	g := gitRepo{t, filepath.Join(t.TempDir(), "merger")}
+	runIn(t, f.origin, "git", "clone", "-q", "-b", "main", f.origin, g.repo)
+	g.git("merge", "-q", "--no-ff", "origin/"+parentBranch)
+	g.git("push", "-q", "origin", "main", ":"+parentBranch)
+	if err := f.parent().SetStatus(Merged, "crew sync"); err != nil {
+		t.Fatal(err)
+	}
+}
 
 // A task whose parent is abandoned while crew rebases it onto that parent
 // waits on the lead, as one whose parent was abandoned before, with its branch
@@ -685,14 +699,8 @@ func TestAStepStartsOnceItsRebaseIsSettled(t *testing.T) {
 		},
 		"on a merge commit": func(t *testing.T, f testCrew) (string, string) {
 			f.pushFromElsewhere(t, "main", "page.go", "package a // main pages its own way\n")
-			g := gitRepo{t, filepath.Join(t.TempDir(), "merger")}
-			runIn(t, f.origin, "git", "clone", "-q", "-b", "main", f.origin, g.repo)
-			g.git("merge", "-q", "--no-ff", "origin/"+parentBranch)
-			g.git("push", "-q", "origin", "main")
-			if err := f.parent().SetStatus(Merged, "crew sync"); err != nil {
-				t.Fatal(err)
-			}
-			return g.git("rev-parse", "HEAD"), "main"
+			parentMergeCommitted(t, f)
+			return gitRepo{t, f.origin}.git("rev-parse", "main"), "main"
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
