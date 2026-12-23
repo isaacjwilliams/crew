@@ -248,14 +248,20 @@ func (c *Crew) fromTemplate(name, path string, vals map[string]string) error {
 	if err != nil {
 		return err
 	}
-	text := strings.TrimRight(string(b), "\n")
-	for k, v := range vals {
-		text = strings.ReplaceAll(text, "{{"+k+"}}", v)
-	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(path, []byte(text+"\n"), 0o644)
+	return os.WriteFile(path, []byte(fillIn(string(b), vals)+"\n"), 0o644)
+}
+
+// fillIn is text with each {{KEY}} replaced by its value, and no line breaks at
+// its end.
+func fillIn(text string, vals map[string]string) string {
+	text = strings.TrimRight(text, "\n")
+	for k, v := range vals {
+		text = strings.ReplaceAll(text, "{{"+k+"}}", v)
+	}
+	return text
 }
 
 // nextNumber is one more than the highest NNN- among a project's tasks or goals.

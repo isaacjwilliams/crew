@@ -39,7 +39,10 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 	}
 	// The session is chosen by the call's other fields, set above.
 	called.Session, called.Fresh = d.sessionFor(p.records, *called)
-	prompt := d.callPrompt(p.records, step, called.Session, tried)
+	prompt, err := d.callPrompt(p.records, step, called.Session, tried)
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(d.runsDir(), 0o755); err != nil {
 		return err
 	}

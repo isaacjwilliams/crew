@@ -113,7 +113,7 @@ func (f testCrew) enter(t *testing.T, task Task, step worker.Step) Task {
 
 // driveWith runs the driver on the task, each call with its step's testPrompt.
 func (c *Crew) driveWith(task Task, a agent.Agent) error {
-	return c.drive(task, a, func(step worker.Caller) string { return testPrompt(step.Name()) })
+	return c.drive(task, a, func(_ Task, step worker.Caller) (string, error) { return testPrompt(step.Name()), nil })
 }
 
 // testPrompt is one the fake can take, for the step of that name.

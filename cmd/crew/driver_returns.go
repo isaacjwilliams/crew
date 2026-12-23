@@ -55,10 +55,9 @@ type reading func(json.RawMessage) (returned, error)
 // step it can't run yet. Each step is added here with its own checks, the
 // records its result becomes and its prompt (stepPrompt). Implementing and
 // Exhaling have theirs. The others are enough to run a task through several
-// moves, to a question. ProposingSplit's own checks of its
-// pieces are still to come, but its pieces name commits, which the checks every
-// return has to pass (check) read. Tests swap it, to run steps whose readings
-// are still to come.
+// moves, to a question. ProposingSplit's own checks of its pieces are still to
+// come, but its pieces name commits, which the checks every return has to pass
+// (check) read. Tests swap it, to run steps whose readings are still to come.
 var readingOf = func(step worker.Step) reading {
 	switch s := step.(type) {
 	case worker.Implementing:

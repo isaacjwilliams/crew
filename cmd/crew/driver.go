@@ -21,8 +21,12 @@ type driver struct {
 	*Crew
 	task   Task
 	agent  agent.Agent
-	prompt func(worker.Caller) string // what a step's call is asked to do
+	prompt prompter
 }
+
+// A prompter gives what a step's call is asked to do: stepPrompt, outside
+// tests.
+type prompter func(Task, worker.Caller) (string, error)
 
 // byCrewDrive is who a driver's records say wrote them.
 const byCrewDrive = "crew drive"
@@ -33,7 +37,7 @@ const byCrewDrive = "crew drive"
 // count. The driver fails when a call ends any other way with no move, and when
 // it can't record what it did. A wait is no failure: it goes in drive.log, and
 // the next driver tries again.
-func (c *Crew) drive(t Task, a agent.Agent, prompt func(worker.Caller) string) error {
+func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 	held, err := c.driverLock(t)
 	if err != nil {
 		return err

@@ -47,7 +47,7 @@ func takingTurns(t *testing.T, turns ...func() string) *watchedAgent {
 func (f testCrew) driveTurns(t *testing.T, task Task, a *watchedAgent) []agent.Spec {
 	t.Helper()
 	nothingLeftRunning(t)
-	err := f.driveWith(task, a)
+	err := f.drive(task, a, stepPrompt)
 	if err != nil && !strings.Contains(err.Error(), "usage limit") && !strings.Contains(err.Error(), "'s step "+lastStep(t, task)+" yet") {
 		t.Fatal(err)
 	}
@@ -199,9 +199,12 @@ func TestDriverRunsAFirstRunToItsSizeCheck(t *testing.T) {
 			if implement, exhale := calls[0], calls[1]; implement.Resume || !exhale.Resume || exhale.Session != implement.Session {
 				t.Errorf("the exhale ran in session %s (resumed: %t), want the implementing call's, %s", exhale.Session, exhale.Resume, implement.Session)
 			}
-			for i, step := range []string{"implementing", "exhaling"} {
-				if ends := endsOf(t, task, step); len(ends) != 1 || string(ends[0].Result) != returns[i] {
-					t.Errorf("%s's calls ended %+v, want one with the result %s", step, ends, returns[i])
+			for i, step := range []worker.Caller{worker.Implementing{}, worker.Exhaling{}} {
+				if ends := endsOf(t, task, step.Name()); len(ends) != 1 || string(ends[0].Result) != returns[i] {
+					t.Errorf("%s's calls ended %+v, want one with the result %s", step.Name(), ends, returns[i])
+				}
+				if prompt, err := stepPrompt(task, step); err != nil || calls[i].Prompt != prompt {
+					t.Errorf("%s's call was asked %q, want its step's prompt (%v)", step.Name(), calls[i].Prompt, err)
 				}
 			}
 		})

@@ -129,7 +129,7 @@ func answerTo(records []Record, id string) (question, answer string, ok bool) {
 // Every answer it tells is to a question from a step that has had a call. One
 // asked before a step's first call would need the step's prompt sent with its
 // answer.
-func (d driver) callPrompt(records []Record, step worker.Caller, session string, tried tries) string {
+func (d driver) callPrompt(records []Record, step worker.Caller, session string, tried tries) (string, error) {
 	left := answersTold(records)
 	if tried.refused != "" {
 		left = append(left, refusalTold(tried.refused))
@@ -138,9 +138,13 @@ func (d driver) callPrompt(records []Record, step worker.Caller, session string,
 		left = append(left, cutShortTold)
 	}
 	if len(left) > 0 && lastReturned(records, session, step.Name()) {
-		return left[len(left)-1]
+		return left[len(left)-1], nil
 	}
-	return strings.Join(append([]string{d.prompt(step)}, left...), "\n\n")
+	own, err := d.prompt(d.task, step)
+	if err != nil {
+		return "", err
+	}
+	return strings.Join(append([]string{own}, left...), "\n\n"), nil
 }
 
 // lastReturned says whether the session's last call was the step's and returned,
