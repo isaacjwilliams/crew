@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -38,83 +39,126 @@ func (f testCrew) handedOver(t *testing.T, task Task) *Stepped {
 // body for its PR and evidence on sha.
 func (f testCrew) recordAll(t *testing.T, task Task, sha string) {
 	t.Helper()
-	if err := cmdUserCheck(f.Crew, []string{testTask, "3", "Only the user can judge the look."}); err != nil {
+	if err := cmdPRBody(f.Crew, []string{testTask, bodyFile(t, "Adds paging.\n")}); err != nil {
 		t.Fatal(err)
 	}
-	if err := cmdPRBody(f.Crew, []string{testTask, bodyFile(t, "Adds paging.\n")}); err != nil {
+	f.recordAllButTheBody(t, task, sha)
+}
+
+// recordAllButTheBody records the user check and evidence on sha.
+func (f testCrew) recordAllButTheBody(t *testing.T, task Task, sha string) {
+	t.Helper()
+	if err := cmdUserCheck(f.Crew, []string{testTask, "3", "Only the user can judge the look."}); err != nil {
 		t.Fatal(err)
 	}
 	recordAllEvidence(t, task, sha, "go test ./...: ok")
 	f.unlock()
 }
 
-// Each thing crew hand-over refuses for a build leads to the step that settles
-// it, told what crew hand-over says, and leaves the PR as it was. That's so
-// whichever PR conventions the project follows.
-func TestARefusedHandOverLeadsToTheStepThatSettlesIt(t *testing.T) {
+// Each thing the hand-over's checks refuse leads to the step that settles it.
+func TestEachHandOverRefusalLeadsToTheStepThatSettlesIt(t *testing.T) {
 	for name, c := range map[string]struct {
 		breaks func(t *testing.T, f testCrew, task Task, sha string)
 		move   string
 		to     worker.Step
+		why    string // in the refusal
 	}{
-		"no evidence": {func(t *testing.T, f testCrew, task Task, _ string) {}, "RefusedEvidence", worker.GatheringEvidence{}},
+		"no criteria to show evidence for": {func(t *testing.T, f testCrew, task Task, _ string) {
+			brief := strings.ReplaceAll(contents(t, task.Doc), "\n- ", "\n")
+			if err := os.WriteFile(task.Path, []byte(brief), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, moveRefusedCriteria, worker.GatheringEvidence{}, "has no '- ' items"},
+		"no evidence": {func(*testing.T, testCrew, Task, string) {}, "RefusedEvidence", worker.GatheringEvidence{}, "no evidence recorded"},
 		"evidence not run, with no user check": {func(t *testing.T, f testCrew, task Task, sha string) {
 			recordAllEvidence(t, task, sha, "ok")
-		}, "RefusedEvidence", worker.GatheringEvidence{}},
-		"evidence on other work, with the branch's not pushed": {func(t *testing.T, f testCrew, task Task, sha string) {
+		}, "RefusedEvidence", worker.GatheringEvidence{}, "is recorded as not run"},
+		"evidence on other work": {func(t *testing.T, f testCrew, task Task, sha string) {
 			f.recordAll(t, task, sha)
-			gitRepo{t, f.worktree()}.commit("more", "b.go", "package a\n")
-		}, "RefusedEvidence", worker.GatheringEvidence{}},
+			wt := gitRepo{t, f.worktree()}
+			wt.commit("more", "b.go", "package a\n")
+			wt.git("push", "-q", "origin", "HEAD:"+testBranch)
+		}, "RefusedEvidence", worker.GatheringEvidence{}, "ran on other work"},
 		"no security review at high risk": {func(t *testing.T, f testCrew, task Task, sha string) {
 			f.recordAll(t, task, sha)
 			f.set(t, task, "risk", "high")
-		}, "RefusedSecurity", worker.SecurityReviewing{}},
+		}, "RefusedSecurity", worker.SecurityReviewing{}, "run /security-review"},
 		"no security review on a sensitive path": {func(t *testing.T, f testCrew, task Task, sha string) {
 			f.recordAll(t, task, sha)
 			f.setting(t, "SENSITIVE_PATHS=a.go")
-		}, "RefusedSecurity", worker.SecurityReviewing{}},
+		}, "RefusedSecurity", worker.SecurityReviewing{}, "run /security-review"},
 		"no automated review": {func(t *testing.T, f testCrew, task Task, sha string) {
 			f.recordAll(t, task, sha)
 			f.set(t, task, "auto_review", "1")
-		}, "RefusedNoReview", worker.Reviewing{Review: 1}},
+		}, "RefusedNoReview", worker.Reviewing{Review: 1}, "automated review hasn't run"},
 		"no PR": {func(t *testing.T, f testCrew, task Task, sha string) {
 			f.recordAll(t, task, sha)
 			f.set(t, task, "pr", "", "pr_mode", "ready")
-		}, "RefusedNoPR", worker.OpeningPR{}},
+		}, "RefusedNoPR", worker.OpeningPR{}, "task has no PR"},
 		"no PR body": {func(t *testing.T, f testCrew, task Task, sha string) {
-			if err := cmdUserCheck(f.Crew, []string{testTask, "3", "Only the user can judge the look."}); err != nil {
+			f.recordAllButTheBody(t, task, sha)
+		}, "RefusedNoText", worker.OpeningPR{TextOnly: true}, "no PR body recorded"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, sha := prTask(t)
+			c.breaks(t, f, task, sha)
+			f.unlock()
+			p, err := f.loadProject("p")
+			if err != nil {
 				t.Fatal(err)
 			}
-			recordAllEvidence(t, task, sha, "ok")
-		}, "RefusedNoText", worker.OpeningPR{TextOnly: true}},
-	} {
-		for _, conventions := range []string{"crew", "repo"} {
-			t.Run(name+", "+conventions+" conventions", func(t *testing.T) {
-				f, task, sha := prTask(t)
-				f.setting(t, "PR_CONVENTIONS="+conventions)
-				c.breaks(t, f, task, sha)
-				f.unlock()
-				pr, prBefore := task.PR(), f.fakes.gh.PRs[0].Body
+			if err := f.lock(); err != nil {
+				t.Fatal(err)
+			}
+			defer f.unlock()
 
-				moved := f.handedOver(t, task)
-				want, err := worker.Data(c.to)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if moved.Move != c.move || moved.Step != c.to.Name() || string(moved.Data) != string(want) {
-					t.Errorf("the hand-over made the move %s to %s %s, want %s to %s %s", moved.Move, moved.Step, moved.Data, c.move, c.to.Name(), want)
-				}
-				if err := cmdHandOver(f.Crew, []string{testTask}); err == nil || err.Error() != moved.Why {
-					t.Errorf("the step is told %q, want what crew hand-over says: %v", moved.Why, err)
-				}
-				if task.PR() != pr || f.fakes.gh.PRs[0].Body != prBefore {
-					t.Errorf("the task's PR is %q with the body %q, want them as they were", task.PR(), f.fakes.gh.PRs[0].Body)
-				}
-				if risk := task.Get("risk"); c.move == "RefusedSecurity" && risk != "high" {
-					t.Errorf("the task's risk is %s, want high", risk)
-				}
-			})
-		}
+			_, err = driver{Crew: f.Crew, task: task}.readyToHandOver(p)
+			refused, ok := errors.AsType[handOverRefusal](err)
+			if !ok || !strings.Contains(refused.Error(), c.why) {
+				t.Fatalf("the checks gave %v, want a refusal with %q in it", err, c.why)
+			}
+			if want := (stepMove{c.move, c.to}); refused.next != want {
+				t.Errorf("the refusal leads to %+v, want %+v", refused.next, want)
+			}
+		})
+	}
+}
+
+// A refused hand-over moves the task to the step its refusal leads to, told what
+// crew hand-over says, and leaves the PR as it was.
+func TestARefusedHandOverMovesTheTaskAndLeavesItsPR(t *testing.T) {
+	f, task, sha := prTask(t)
+	f.recordAllButTheBody(t, task, sha)
+	before := f.fakes.gh.PRs[0].Body
+
+	moved := f.handedOver(t, task)
+	want, err := worker.Data(worker.OpeningPR{TextOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if moved.Move != "RefusedNoText" || moved.Step != "opening-pr" || string(moved.Data) != string(want) {
+		t.Errorf("the hand-over made the move %s to %s %s, want RefusedNoText to opening-pr %s", moved.Move, moved.Step, moved.Data, want)
+	}
+	if err := cmdHandOver(f.Crew, []string{testTask}); err == nil || err.Error() != moved.Why {
+		t.Errorf("the step is told %q, want what crew hand-over says: %v", moved.Why, err)
+	}
+	if now := f.fakes.gh.PRs[0].Body; now != before {
+		t.Errorf("the refused hand-over wrote the PR body\n%s", now)
+	}
+}
+
+// A task whose pr_mode is none has no PR to write a body to, and needs none
+// recorded.
+func TestATaskWithNoPRIsHandedOverWithoutABody(t *testing.T) {
+	f, task, sha := prTask(t)
+	f.recordAllButTheBody(t, task, sha)
+	f.set(t, task, "pr", "", "pr_mode", "none")
+	before := f.fakes.gh.PRs[0].Body
+	if moved := f.handedOver(t, task); moved.Move != moveHandedOver || moved.Step != "with-user" {
+		t.Errorf("the hand-over made the move %s to %s: %s; want %s to with-user", moved.Move, moved.Step, moved.Why, moveHandedOver)
+	}
+	if now := f.fakes.gh.PRs[0].Body; now != before {
+		t.Errorf("the hand-over wrote the body\n%s\nto a PR that isn't the task's", now)
 	}
 }
 
