@@ -79,7 +79,7 @@ func TestStepPromptIsFilledInFromTheTask(t *testing.T) {
 func TestStepPromptsAgreeWithTheImplementersProfile(t *testing.T) {
 	profile := implementerMD(t)
 	_, after, _ := strings.Cut(profile, "**Write tests to the narrowest-layer rule.** ")
-	testRules, _, found := strings.Cut(after, "\n\n")
+	testRules, _, found := strings.Cut(after, "Then implement in logical commits")
 	if !found {
 		t.Fatal("agents/implementer.md has no test rules")
 	}
