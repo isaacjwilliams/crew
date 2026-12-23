@@ -23,8 +23,9 @@ import (
 // that runs again carries on from the last one's work, and from why crew
 // refused it.
 //
-// What crew couldn't read or do on origin or GitHub is left for the next base
-// check, except in HandingOver, which waits for all of it.
+// What crew couldn't read or do is left for the next base check, except in
+// HandingOver, which needs all of it: it waits for origin or GitHub, and fails
+// on anything else, such as a worktree that's off the task's branch.
 func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (leftStep bool, err error) {
 	if len(callsOn(place.records, func(c *Called) bool { return c.Step == place.at.ID })) > 0 {
 		return false, nil
@@ -40,7 +41,7 @@ func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (leftStep bo
 	defer held.Close()
 	leftStep, undone, err := d.putOnBase(p, step, baseJustSet(place.records, place.at))
 	if _, handingOver := step.(worker.HandingOver); handingOver && undone != nil && !leftStep && err == nil {
-		return false, wait{undone.Error()}
+		return false, undone
 	}
 	d.noteWait("the next base check has more to do", undone)
 	return leftStep, err
@@ -55,7 +56,7 @@ func baseJustSet(records []Record, at Record) bool {
 
 // putOnBase is checkBase's work on the branch and the PR. It goes by origin and
 // GitHub as they are now, or as crew last read them when they don't answer.
-// undone is what it couldn't read or do there, and why. baseSet says the lead
+// undone is what it couldn't read or do, and why. baseSet says the lead
 // has just set the task's base (baseJustSet).
 func (d driver) putOnBase(p *Project, step worker.BaseChecked, baseSet bool) (leftStep bool, undone, err error) {
 	unread, unfetched, err := d.readBases(p)

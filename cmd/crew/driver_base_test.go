@@ -355,6 +355,24 @@ func TestHandingOverWaitsForAWholeBaseCheck(t *testing.T) {
 	}
 }
 
+// Origin has nothing to do with a worktree that's off the task's branch, so a
+// hand-over that can't catch up with origin for it fails, and says why. Any other
+// step starts.
+func TestHandingOverFailsOnAWorktreeOffItsBranch(t *testing.T) {
+	f, task := baseCheckedTask(t, true)
+	f.pushFromElsewhere(t, testBranch, "theirs.go", "package a // pushed from elsewhere\n")
+	gitRepo{t, f.worktree()}.git("switch", "-q", "-c", "elsewhere")
+	f.wantStarts(t, task, worker.Observing{})
+
+	f.enter(t, task, worker.HandingOver{})
+	if err := f.driveWith(task, watched(t)); err == nil || !strings.Contains(err.Error(), "crew can't fast-forward "+testBranch) {
+		t.Errorf("the driver says %v, want that it can't fast-forward the branch", err)
+	}
+	if log := f.driveLog(t); strings.Contains(log, "handing-over waits") {
+		t.Errorf("drive.log says the hand-over waits:\n%s", log)
+	}
+}
+
 // A PR on another branch than the task's base is moved there, with nothing else
 // changed. While GitHub is away, a step starts all the same, but a hand-over,
 // which puts the PR before the user, waits for it.
