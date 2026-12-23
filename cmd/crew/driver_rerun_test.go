@@ -390,8 +390,7 @@ func TestDriverAsksAtTheRetryLimit(t *testing.T) {
 }
 
 // Only a call recorded as having died counts, not one crew cut short on
-// purpose, even when both say the same why. No driver cuts a call short on
-// purpose yet, so the test records one itself, after a call that died.
+// purpose, even when both say the same why.
 func TestDriverCountsNoCallCutShortOnPurpose(t *testing.T) {
 	const answer = "Try again."
 	step := worker.Observing{}
