@@ -202,7 +202,7 @@ A task whose `base` is another task's `branch` is stacked on that task, its pare
 | `worker_name` | `crew-<project>-<task-id>` | shows in agent view; the `SendMessage` target while the session is busy (mid-turn, or holding a prompt open). A copy gets a different name |
 | `worker_job` | short ID | used by `claude attach`, `claude logs`, and `claude stop`; `MAX_WORKERS` counts these |
 | `worker_session` | full UUID | used by `claude --resume` |
-| `worker_fingerprint` | 12 hex characters | a hash of the agent files, settings and launch flags the worker started with, without what they turn off of your own setup, and for a restack session its restack-only prompt; a followup that would load something else starts fresh |
+| `worker_fingerprint` | 12 hex characters | a hash of the agent files, settings and launch flags the worker started with, without what they turn off of your own setup, and for a restack session its restack-only prompt; a followup whose fingerprint would differ starts fresh |
 | `worker_model` | `sonnet` | the model the worker started on: the task's `model`, empty for the default, or `sonnet` for a restack session; a followup on another model starts fresh |
 | `worker_effort` | `medium` | the effort the worker started at: the task's `effort`, empty for the user's own setting, and always empty for a restack session; a followup at another effort starts fresh. A worker recorded before crew kept efforts has none, which counts as no effort |
 

@@ -100,6 +100,11 @@ func leanSettings(settings *object, role string, keep keepList) *object {
 // counts: the same settings as if you had no setup of your own, and the names
 // in KEEP_LOADED. So a change to your setup never moves a fingerprint, and a
 // change to those names always does, whether or not you have what they name.
+//
+// It leaves one gap: when crew, the project or its repo adds something that
+// shares a name with one of yours, a fresh session would load it, but the
+// fingerprint stays the same. So a session that's running keeps it off until it
+// next starts fresh. Counting those shared names would depend on your setup again.
 func countedSettings(settings *object, role string, keep keepList) *object {
 	counted := turnOffUnused(settings, role, keep, yourSetup{})
 	named := slices.Compact(slices.Sorted(slices.Values(keep.named)))
