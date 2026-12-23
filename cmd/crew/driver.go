@@ -172,7 +172,7 @@ func (d driver) crewsMove(step worker.Step) (*stepMove, error) {
 // nothing, so the next one makes the move again from git and the records.
 func (d driver) ownMove(step worker.Step, next stepMove) error {
 	err := d.write("from "+step.Name(), func(add func(Payload) Record) error {
-		stepped, err := d.stepped(next)
+		stepped, err := d.stepped(step, next)
 		if err != nil {
 			return err
 		}

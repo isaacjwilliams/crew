@@ -617,6 +617,28 @@ func TestDriverRecordsWhatACallItEndedSpent(t *testing.T) {
 	}
 }
 
+// The user may stop the task while the driver does the work of a call's return.
+// The driver then leaves the task where the user put it, and the next one
+// records that the call was stopped.
+func TestDriverMakesNoMoveFromAStepTheTaskHasLeft(t *testing.T) {
+	step := worker.OpeningPR{}
+	f := newTestCrew(t, "git")
+	nothingLeftRunning(t)
+	task := f.taskAt(t, step)
+	openingPRDoes(t, func(driver) error { f.enter(t, task, worker.Stop(step)); return nil })
+	a := watched(t, agenttest.Returns(prText))
+	err := f.driveWith(task, a)
+	const want = "couldn't record the move from opening-pr: the task is at stopped now"
+	if err == nil || !strings.HasSuffix(err.Error(), want) {
+		t.Errorf("the driver says %v, want it to end %q", err, want)
+	}
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	wantMade(t, callsMade(t, task, a), []made{{"a", callStopped, told(step)}})
+	wantMoves(t, task, "dispatch")
+}
+
 // pause pauses the task's project, as crew pause would.
 func pause(t *testing.T, f testCrew, task Task) {
 	t.Helper()

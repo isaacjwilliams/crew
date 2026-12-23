@@ -297,7 +297,7 @@ func (d driver) leave(step worker.Caller, end *CallEnded, question *Question, ne
 				// question's record, so it can't be made any sooner.
 				next = stepMove{"Asked", worker.Asked(step, asked.ID)}
 			}
-			stepped, err := d.stepped(next)
+			stepped, err := d.stepped(step, next)
 			if err != nil {
 				return err
 			}
@@ -315,8 +315,18 @@ func (d driver) leave(step worker.Caller, end *CallEnded, question *Question, ne
 	return nil
 }
 
-// stepped is the record of next's move, made at the worktree's head.
-func (d driver) stepped(next stepMove) (*Stepped, error) {
+// stepped is the record of next's move from step, made at the worktree's head.
+// It fails when the task has left step, as when the user stopped it meanwhile.
+// Ask for it with the ledger lock held, so nothing moves the task before the
+// record is written.
+func (d driver) stepped(step worker.Step, next stepMove) (*Stepped, error) {
+	now, err := d.current()
+	if err != nil {
+		return nil, err
+	}
+	if now.step.Name() != step.Name() {
+		return nil, fmt.Errorf("the task is at %s now", now.step.Name())
+	}
 	head, err := git(d.task.Worktree(), "rev-parse", "HEAD")
 	if err != nil {
 		return nil, err
