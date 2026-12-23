@@ -373,6 +373,32 @@ func TestHandingOverFailsOnAWorktreeOffItsBranch(t *testing.T) {
 	}
 }
 
+// While GitHub is out of reach too, the hand-over waits, and drive.log names the
+// fault in the worktree. It fails on that fault once GitHub answers.
+func TestHandingOverLogsALocalFaultWhileItWaits(t *testing.T) {
+	f, task := baseCheckedTask(t, true)
+	f.pushFromElsewhere(t, testBranch, "theirs.go", "package a // pushed from elsewhere\n")
+	gitRepo{t, f.worktree()}.git("switch", "-q", "-c", "elsewhere")
+	f.enter(t, task, worker.HandingOver{})
+	fault := "crew can't fast-forward " + testBranch
+
+	f.fakes.gh.Down = true
+	if err := f.driveWith(task, watched(t)); err != nil {
+		t.Errorf("the driver says %v while GitHub is out of reach, want it to wait", err)
+	}
+	// As it exits, the driver logs that fault again in an entry of its own.
+	_, waits, _ := strings.Cut(f.driveLog(t), "handing-over waits on origin or GitHub")
+	waits, _, _ = strings.Cut(waits, "the branch isn't level with origin")
+	if !strings.Contains(waits, fault) {
+		t.Errorf("drive.log doesn't say %q where the hand-over waits:\n%s", fault, f.driveLog(t))
+	}
+
+	f.fakes.gh.Down = false
+	if err := f.driveWith(task, watched(t)); err == nil || !strings.Contains(err.Error(), fault) {
+		t.Errorf("the driver says %v once GitHub answers, want %q", err, fault)
+	}
+}
+
 // A PR on another branch than the task's base is moved there, with nothing else
 // changed. While GitHub is away, a step starts all the same, but a hand-over,
 // which puts the PR before the user, waits for it.
