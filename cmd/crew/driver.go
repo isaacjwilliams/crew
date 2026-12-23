@@ -48,7 +48,7 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt func(worker.Caller) string) e
 		}
 		rests, err := d.advance(p)
 		if w, waits := errors.AsType[wait](err); waits {
-			d.noteWait(p.step.Name()+" waits on origin or GitHub", w)
+			d.noteWait(p.step.Name()+" waits on "+w.on, w)
 			return nil
 		}
 		if err != nil || rests {
