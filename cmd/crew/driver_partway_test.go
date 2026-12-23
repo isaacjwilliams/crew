@@ -370,7 +370,7 @@ func TestDriverPicksUpACallOnceItCanEndIt(t *testing.T) {
 		calls   []made
 	}{
 		"a call that won't end": {agenttest.Exits(), func() {
-			endCallGroup = func(proc.Group, time.Duration) ([]int, bool, error) { return []int{42}, true, nil }
+			endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return []int{42}, nil }
 		}, "crew couldn't end all it started: processes [42] still run", []made{
 			{"a", callDied, told(step)},
 			{"b", callReturned, told(step, cutShortTold)},
@@ -431,7 +431,7 @@ func TestDriverPicksUpACallAnotherWasPickingUp(t *testing.T) {
 				}
 			}
 			callGroupRunning = func(proc.Group) ([]int, error) { stopAfter("look"); return nil, nil }
-			endCallGroup = func(proc.Group, time.Duration) ([]int, bool, error) { stopAfter("end"); return nil, false, nil }
+			endCallGroup = func(proc.Group, time.Duration) ([]int, error) { stopAfter("end"); return nil, nil }
 			openingPRDoes(t, func(driver) error { stopAfter("work"); return nil })
 			task := f.taskAt(t, step)
 			a := watched(t, c.outcome, agenttest.Returns(prText))
@@ -466,11 +466,11 @@ func TestDriverEndsACallItStartsNoneAfter(t *testing.T) {
 	t.Cleanup(func() { close(never) })
 	stop := func(t *testing.T, f testCrew, task Task) { f.enter(t, task, worker.Stop(observing)) }
 	stopAsItEnds := func(t *testing.T, f testCrew, task Task) {
-		endCallGroup = func(proc.Group, time.Duration) ([]int, bool, error) {
+		endCallGroup = func(proc.Group, time.Duration) ([]int, error) {
 			if len(moves(t, task)) == 0 {
 				stop(t, f, task)
 			}
-			return nil, false, nil
+			return nil, nil
 		}
 	}
 	stopSoon := func(t *testing.T, f testCrew, task Task) {
@@ -536,43 +536,41 @@ func TestDriverEndsACallItStartsNoneAfter(t *testing.T) {
 }
 
 // What a session's calls record as spent adds up to what it did spend, when
-// crew picked one of them up. The session's later totals count that call only if
-// it exited by itself, even just as crew went to end it.
+// crew picked one of them up. That call had exited by itself, so the session's
+// later totals count it. When it returned only as crew went to end it, crew
+// can't tell that it did, so it leaves what it spent to the next call.
 func TestDriverRecordsWhatAPickedUpCallSpent(t *testing.T) {
 	addressing, observing := worker.AddressingObserver{}, worker.Observing{}
 	for name, c := range map[string]struct {
 		step    worker.Step
 		model   string
 		refused string
-		returns func(string) agenttest.Outcome
-		late    bool // its return comes as crew goes to end it
-		found   bool // crew found it still running then
+		late    bool // it returns as crew goes to end it
 	}{
-		"a worker call":                   {addressing, "opus", foundOne, agenttest.Returns, false, false},
-		"a side call":                     {observing, agent.Light, addressed, agenttest.Returns, false, false},
-		"a call that exits just in time":  {observing, agent.Light, addressed, agenttest.Returns, true, false},
-		"a call crew ends as it returned": {observing, agent.Light, addressed, agenttest.ReturnsThenDies, true, true},
+		"a worker call":                       {addressing, "opus", foundOne, false},
+		"a side call":                         {observing, agent.Light, addressed, false},
+		"a call that returns as crew ends it": {observing, agent.Light, addressed, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			nothingLeftRunning(t)
 			task := f.taskAt(t, c.step, "model: opus")
-			a := watched(t, c.returns(c.refused), agenttest.Returns(asks))
+			a := watched(t, agenttest.Returns(c.refused), agenttest.Returns(asks))
 			f.leaveAReturnedCall(t, task, a, false)
+			first := agenttest.Spent(len(testPrompt(c.step.Name())), len(c.refused))
+			second := agenttest.Spent(len(refusalTold(noResult)), len(asks))
+			want := []map[string]agent.Spend{{c.model: first}, {c.model: second}}
 			if c.late {
 				output := a.started[0].Output
 				whole, _ := os.ReadFile(output)
 				cutOutput(t, output, 1)
-				endCallGroup = func(proc.Group, time.Duration) ([]int, bool, error) {
-					return nil, c.found, os.WriteFile(output, whole, 0o644)
+				endCallGroup = func(proc.Group, time.Duration) ([]int, error) {
+					return nil, os.WriteFile(output, whole, 0o644)
 				}
+				want = []map[string]agent.Spend{{}, {c.model: first.Plus(second)}}
 			}
 			if err := f.driveWith(task, a); err != nil {
 				t.Fatal(err)
-			}
-			want := []map[string]agent.Spend{
-				{c.model: agenttest.Spent(len(testPrompt(c.step.Name())), len(c.refused))},
-				{c.model: agenttest.Spent(len(refusalTold(noResult)), len(asks))},
 			}
 			if spent := spentByCall(t, task); !sameSpends(spent, want) || !a.started[1].Resume {
 				t.Errorf("the calls' ends hold %+v, want %+v in one session", spent, want)
@@ -654,10 +652,7 @@ func TestDriverCutsShortACallFromAnotherHost(t *testing.T) {
 	add(t, task, Record{Payload: &Called{Step: recordsAfter(t, task, 0)[0].ID, Role: agent.Implementer, Worker: true, Session: "theirs", Fresh: true, Host: "elsewhere"}})
 	a := watched(t, agenttest.Returns(asks))
 	ends := endCallGroup
-	endCallGroup = func(proc.Group, time.Duration) ([]int, bool, error) {
-		t.Error("it ends a group here")
-		return nil, false, nil
-	}
+	endCallGroup = func(proc.Group, time.Duration) ([]int, error) { t.Error("it ends a group here"); return nil, nil }
 	t.Cleanup(func() { endCallGroup = ends })
 	if err := f.driveWith(task, a); err != nil {
 		t.Fatal(err)

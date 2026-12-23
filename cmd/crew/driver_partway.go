@@ -39,9 +39,12 @@ func (d driver) pickUp(p taskPlace) error {
 	}
 	var said callOutput
 	reason, err := d.awaitLastReturn(spec, &said)
-	doneBefore, found := said.done(), false
+	// The call's input closed with its driver, so once it's done it exits by
+	// itself, and only what it left still runs. Any other call has died already,
+	// or crew ends it now.
+	exited := said.done()
 	if err == nil {
-		found, err = endAll(spec.Group)
+		err = endAll(spec.Group)
 	}
 	if err == nil {
 		err = d.readLeft(spec, &said) // what it wrote as it ended
@@ -49,10 +52,6 @@ func (d driver) pickUp(p taskPlace) error {
 	if err != nil {
 		return d.noEnd(p.step, call, err)
 	}
-	// The call's input closed with its driver, so once it's done it exits by
-	// itself, and only what it left still runs. One that was done only afterwards
-	// exited by itself too if crew found nothing to end.
-	exited := said.done() && (doneBefore || !found)
 	// Ending it takes seconds, and the user may have stopped the task meanwhile.
 	if p, err = d.current(); err != nil {
 		return err
@@ -86,6 +85,12 @@ func (d driver) pickUp(p taskPlace) error {
 		ended, got = read.end(said.last, crash, spec)
 	}
 	ended.Exited = exited
+	if said.done() && !exited {
+		// It may have exited by itself just before crew ended it, and nothing says
+		// whether it did. The session's later totals count what it spent if so, so
+		// crew leaves that to the next call rather than count it twice.
+		ended.Usage = agent.Usage{}
+	}
 	return d.finish(p, call, ended, got)
 }
 

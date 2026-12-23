@@ -148,7 +148,7 @@ func TestDriverLeavesAnEndedTasksBranchAlone(t *testing.T) {
 func TestDriverMovesNoBranchUnderACallWithNoEnd(t *testing.T) {
 	f := newTestCrew(t, "git")
 	ends := endCallGroup
-	endCallGroup = func(proc.Group, time.Duration) ([]int, bool, error) { return []int{42}, true, nil }
+	endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return []int{42}, nil }
 	t.Cleanup(func() { endCallGroup = ends })
 	task := f.taskAt(t, worker.Observing{})
 	wt := gitRepo{t, task.Worktree()}

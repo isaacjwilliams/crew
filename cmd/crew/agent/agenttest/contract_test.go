@@ -480,7 +480,7 @@ func brokenFakes(t *testing.T) map[string]map[string]breakage {
 		"a call whose input closes mid-turn finishes its turn or stops, and says which": {
 			"finishes or stops": breaking(broken{call: func(c agent.Call, spec agent.Spec) agent.Call {
 				return brokenCall{Call: c, closeInput: func() error {
-					_, _, err := spec.Group.End(time.Second)
+					_, err := spec.Group.End(time.Second)
 					return err
 				}}
 			}}),

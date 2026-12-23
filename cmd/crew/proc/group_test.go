@@ -57,7 +57,7 @@ func helper(args []string) error {
 	case len(args) == 4 && args[0] == "start":
 		return Group{Name: args[1], Dir: args[2]}.Command("sh", "-c", `echo $$ > "$1"; exec sleep 300`, "sh", args[3]).Start()
 	case len(args) == 3 && args[0] == "end":
-		left, _, err := Group{Name: args[1], Dir: args[2]}.End(5 * time.Second)
+		left, err := Group{Name: args[1], Dir: args[2]}.End(5 * time.Second)
 		if err == nil && len(left) > 0 {
 			err = fmt.Errorf("End left %v running", left)
 		}
@@ -110,7 +110,7 @@ func TestGroupEndsEveryProcessItsCommandStarted(t *testing.T) {
 		t.Fatalf("listing the group: %v", err)
 	}
 
-	left, _, err := g.End(time.Second)
+	left, err := g.End(time.Second)
 	if err != nil || len(left) > 0 {
 		t.Errorf("End left %v running: %v", left, err)
 	}
@@ -168,7 +168,7 @@ func TestGroupEndedByAnotherProcess(t *testing.T) {
 	if running, err := g.Running(); err != nil || !slices.Contains(running, pid) {
 		t.Fatalf("the group's processes are %v (%v), want %d among them", running, err, pid)
 	}
-	if left, _, err := g.End(5 * time.Second); err != nil || len(left) > 0 {
+	if left, err := g.End(5 * time.Second); err != nil || len(left) > 0 {
 		t.Errorf("End left %v running: %v", left, err)
 	}
 	if !gone(pid) {
@@ -198,7 +198,7 @@ func TestGroupEndKillsWhatOutlivesItsMarkedProcesses(t *testing.T) {
 	pid := readPid(t, survivorPid)
 	killAtCleanup(t, pid)
 
-	left, _, err := g.End(time.Second)
+	left, err := g.End(time.Second)
 	if err != nil || len(left) > 0 {
 		t.Errorf("End left %v running: %v", left, err)
 	}
@@ -231,7 +231,7 @@ echo $$ > "$2"; exec sleep 300`, "sh", g.Dir, editorPid, helperPid)
 	killAtCleanup(t, readPid(t, helperPid))
 	readPid(t, editorPid)
 
-	if _, _, err := g.End(time.Second); err != nil {
+	if _, err := g.End(time.Second); err != nil {
 		t.Fatalf("End: %v", err)
 	}
 	if !stillRuns(editor.Process.Pid) {
@@ -320,7 +320,7 @@ func TestEndNamesWhatOutlivesIt(t *testing.T) {
 	var sent []syscall.Signal
 	stubborn := machine{signal: func(_ []int, sig syscall.Signal) { sent = append(sent, sig) }}
 	running := func() ([]int, error) { return []int{42}, nil }
-	left, _, err := stubborn.end(running, 0)
+	left, err := stubborn.end(running, 0)
 	if !slices.Equal(left, []int{42}) || err != nil {
 		t.Errorf("end = %v, %v; want [42]", left, err)
 	}
@@ -340,20 +340,12 @@ func TestEndKillsWhatStartedAfterTheTerm(t *testing.T) {
 		}
 		return f.machine().alive([]int{1, 3}), nil
 	}
-	left, found, err := f.machine().end(running, 0)
-	if len(left) > 0 || !found || err != nil {
-		t.Errorf("end = %v, %v, %v; want it to have found some and left none", left, found, err)
+	left, err := f.machine().end(running, 0)
+	if len(left) > 0 || err != nil {
+		t.Errorf("end = %v, %v; want nothing left", left, err)
 	}
 	if want := []string{"terminated [1]", "killed [3]"}; !slices.Equal(f.sent, want) {
 		t.Errorf("end sent %q, want %q", f.sent, want)
-	}
-}
-
-func TestEndSaysWhenItFindsNothing(t *testing.T) {
-	f := &fakeMachine{}
-	left, found, err := f.machine().end(func() ([]int, error) { return nil, nil }, 0)
-	if len(left) > 0 || found || err != nil || len(f.sent) > 0 {
-		t.Errorf("end = %v, %v, %v and sent %q; want it to find nothing and send nothing", left, found, err, f.sent)
 	}
 }
 
@@ -367,7 +359,7 @@ func TestEndFailsWhenItCantList(t *testing.T) {
 		return []int{42}, nil
 	}
 	f := &fakeMachine{live: map[int]bool{42: true}, ignoresTERM: map[int]bool{42: true}}
-	left, _, err := f.machine().end(running, 0)
+	left, err := f.machine().end(running, 0)
 	if left != nil || !errors.Is(err, unlisted) {
 		t.Errorf("end = %v, %v; want nothing and the listing's error", left, err)
 	}

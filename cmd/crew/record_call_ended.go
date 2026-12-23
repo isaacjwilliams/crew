@@ -27,7 +27,8 @@ type CallEnded struct {
 	// those include (see Exited).
 	Usage agent.Usage `json:"usage"`
 	// Exited is whether the call's process exited of its own accord. Only then
-	// do the session's later totals include what it spent.
+	// do the session's later totals include what it spent. When crew can't tell,
+	// it's false and the call has no Usage.
 	Exited bool            `json:"exited,omitempty"`
 	Result json.RawMessage `json:"result,omitempty"` // what the call returned, once crew's checks passed
 }

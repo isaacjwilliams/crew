@@ -75,7 +75,7 @@ func TestGroupUnreachableIsAnError(t *testing.T) {
 	if running, err := g.Running(); err == nil {
 		t.Errorf("Running = %v with no error", running)
 	}
-	if left, _, err := g.End(0); err == nil {
+	if left, err := g.End(0); err == nil {
 		t.Errorf("End = %v with no error", left)
 	}
 }
