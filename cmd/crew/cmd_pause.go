@@ -44,7 +44,8 @@ func (p *Project) PausedBy() string { return p.pauseMark().Get("by") }
 
 // refuseIfPaused holds back a command that would start a session for p while
 // it's paused. Session-starting commands call it before their first side effect,
-// and again under the ledger lock.
+// and again under the ledger lock. The driver calls it under that lock, before
+// it records a call.
 func refuseIfPaused(p *Project) error {
 	if p.Paused() {
 		return notYet("%s is paused; 'crew resume --project %s' lets its work go on", p.Name, p.Name)

@@ -27,12 +27,13 @@ type driver struct {
 // byCrewDrive is who a driver's records say wrote them.
 const byCrewDrive = "crew drive"
 
-// drive runs t's steps until t waits on someone or has ended, or a step's work
-// waits on origin or GitHub. A call that's refused, fails or dies runs again, up
-// to maxTries. One that couldn't resume its session runs again too, and doesn't
-// count. The driver fails when a call ends any other way with no move, and when
-// it can't record what it did. A wait is no failure: it goes in drive.log, and
-// the next driver tries again.
+// drive runs t's steps until t waits on someone or has ended, a step's work
+// waits on origin or GitHub, or t's project is paused, so no call may start. A
+// call that's refused, fails or dies runs again, up to maxTries. One that
+// couldn't resume its session runs again too, and doesn't count. The driver
+// fails when a call ends any other way with no move, and when it can't record
+// what it did. A wait is no failure: it goes in drive.log, and the next driver
+// tries again.
 func (c *Crew) drive(t Task, a agent.Agent, prompt func(worker.Caller) string) error {
 	held, err := c.driverLock(t)
 	if err != nil {
@@ -50,9 +51,9 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt func(worker.Caller) string) e
 			return err
 		}
 		rests, err := d.advance(p)
-		if _, waits := errors.AsType[wait](err); waits {
+		if w, waits := errors.AsType[wait](err); waits {
 			// All of err: it can hold a local fault beside the wait.
-			d.noteWait(p.step.Name()+" waits on origin or GitHub", err)
+			d.noteWait(p.step.Name()+" waits on "+w.on, err)
 			return nil
 		}
 		if err != nil || rests {
