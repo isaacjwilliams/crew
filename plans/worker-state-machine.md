@@ -285,7 +285,7 @@ claude -p --input-format stream-json --output-format stream-json --verbose \
   - A turn with `terminal_reason: completed`, `is_error: false` and a null `structured_output` is `ErrNoResult`, since that's what a schema the agent can't meet gives (L2). The agent's reason is in the line's `result` text. With `is_error: true`, the turn reports a failure: a `Failed`, with that text as its `Why` (A21).
   - An error the API returns ends the turn `api_error`, not `completed`, so it's a `Failed` with the line's `result` text as its `Why`. A model Claude Code doesn't know is one: its reason names the model (A21).
   - Usage comes from that same line's `modelUsage`: each model's tokens and its `costUSD`, kept apart by model, which add up to `total_cost_usd` (L1 and L8 say what each field covers). A resumed call starts from what Claude Code saved of the earlier calls' spend, and it saves that only when a process exits normally ([cost tracking](https://code.claude.com/docs/en/agent-sdk/cost-tracking), 2.1.277). So `Return.Usage` holds the session's totals, and the driver records the call's share in `call_ended`: those totals less what the session's earlier calls that exited normally recorded. `usage`'s `iterations[-1]` is the last request, whose input, cache write and cache read are `Usage.Context`.
-    - A call cut short before any turn ended records no usage, so any of its spend that Claude Code saved falls to the next call. What a resume restores after `Group.End` isn't checked.
+    - A call cut short before any turn ended records no usage, so any of its spend that Claude Code saved falls to the next call. So does a call that was done only as crew went to end it, since nothing says whether it exited by itself first. What a resume restores after `Group.End` isn't checked.
     - A result whose totals are all zero, as a crash's may be (the same page), says nothing. The driver keeps the totals of the `TurnEnded` before it, and with none the call records no usage.
 - **The group.** Every process the call starts runs in the call's group, `crew-call-<task>-<call>`, so crew can end them all ([below](#ending-a-call-and-everything-it-started)).
 
@@ -1592,9 +1592,9 @@ The driver commits twice for each call: `called`, before the process starts; the
 
 | What the tick finds | What it means | What crew does |
 |---|---|---|
-| a return in the run file (a `TurnEnded`, read with `Agent.Read`) | the call ended; crew stopped before it committed the move | reads it and makes the move, work and all |
+| a return in the run file (a `TurnEnded`, read with `Agent.Read`), the lock free | the call ended, or still works; crew stopped before it committed the move | a new driver waits for the call's last return ([below](#a-return-that-may-not-be-the-last)), ends what the call left running, then makes the move, work and all |
 | no return, the driver lock held | the call is running, and its driver waits for it | nothing |
-| no return, the lock free | the driver died, and its call died with it or still runs | a new driver, holding the lock, ends the call's group (`Group.End`): it finds the group by the name the `called` record gives, so it needs no pid. `End` returns what still runs after its SIGKILL, or that it couldn't list the processes. While anything does, the driver records nothing and starts no call: it exits, and the next tick tries again. Once nothing runs there, `call_ended` `died`, since the call was lost with its driver; the step's call runs again, resuming the same session with the step's prompt, then "A call of this step was cut short. Carry on from the branch and the task file, then return." |
+| no return, the lock free | the driver died, and its call died with it or still runs | a new driver, holding the lock, ends the call's group (`Group.End`): it finds the group by the name the `called` record gives, so it needs no pid. `End` returns what still runs after its SIGKILL, or that it couldn't list the processes. While anything does, the driver records nothing and starts no call: it exits, and the next tick tries again. Once nothing runs there, `call_ended` `died`, since the call was lost with its driver; the step's call runs again, resuming the same session (a side call starts fresh) with the step's prompt, then "A call of this step was cut short. Carry on from the branch and the task file, then return." |
 | a return with a `UsageLimit` | the call hit a limit | `call_ended` `usage_limited`, with the time the limit lifts if the return says it; no call starts for the project until then |
 | a `called` from another host | the task moved here | `call_ended` `cut_short`, by this host; the next call is fresh |
 | the task `Stopped`, its newest `called` with no `call_ended`, the lock free | the driver died after it committed the stop, before the call was ended | a new driver, as for one that died: it ends the call's group and records `call_ended` `stopped`. It makes no move, so the task stays `Stopped` |
@@ -1603,7 +1603,7 @@ A driver that dies mid-call closes the call's stdin with it, which ends the call
 
 When a call ends with no return crew can use while its driver lives, the driver ends the call's group before it records the end, whatever the call's process did. If it can't, the `called` record stays open, as in the third row.
 
-So only one call runs a task at a time: a new driver starts a call only once the old one is gone. The tick starts that driver even while the project is paused, or the task is `Stopped`; it ends the call and starts none.
+So only one call runs a task at a time: a new driver starts a call only once the old one is gone. The tick starts that driver even while the project is paused, or the task is `Stopped`; it ends the call and starts none. A pause that comes while the driver waits for a call counts too, since the driver looks for one each time it looks at the call. On a paused project, a call that's done still makes its move. One that isn't is `cut_short`, even if it has returned once, and runs again after the pause.
 
 Crew may have died after some of the step's work on GitHub, so the next driver may do it again. Every piece of it is safe to run twice:
 
@@ -1634,6 +1634,16 @@ Per kind of move:
 A merge or abandon while a call runs: the driver, which reads the ledger while it waits, ends the call (`cut_short`) and makes the move; if the driver had died, the next one does. An abandoned task's call isn't resumed. A merge or abandon of a `Stopped` task runs no call, so it only makes the move.
 
 A stop or a release is a move like the others: one commit, made by whoever holds the driver lock. The driver commits `Stopped` before it interrupts the call, so a crash between the two leaves a task nothing restarts, and the next driver ends the call (the row above).
+
+### A return that may not be the last
+
+Background work the agent reports starts another turn when it ends, whose return replaces the one before. So a new driver goes by the call's output, which says whether the call is done: no turn or such work is under way, and no turn is due.
+
+- **While the call isn't done and something of it runs,** the driver waits, however quiet the call is, and says so in `drive.log`.
+- **Once the call is done,** its last return counts. When it has written nothing for 10 seconds, the driver ends what it left running, a dev server say.
+- **When the call isn't done and nothing of it runs,** it died, and crew makes no move from the return it made. crew records `died`, or the usage limit or agent's error that return holds, as the call's own driver would have. After `died`, the step's call runs again, as in the third row.
+
+An agent that crashed while it worked, and left something running, looks like one that still works. The driver waits until that has ended, or the project is paused.
 
 ## Migration plan
 
