@@ -31,7 +31,8 @@ type CallEnded struct {
 	// it's false and the call has no Usage.
 	Exited bool `json:"exited,omitempty"`
 	// LastActive is when a call that another driver left last wrote anything, or
-	// when it started if it wrote nothing. Its end may go on record hours later.
+	// when it started if crew finds nothing it wrote. Its end may go on record
+	// hours later.
 	LastActive time.Time       `json:"last_active,omitzero"`
 	Result     json.RawMessage `json:"result,omitempty"` // what the call returned, once crew's checks passed
 }

@@ -672,7 +672,7 @@ func TestDriverCutsShortACallFromAnotherHost(t *testing.T) {
 	step := worker.AddressingObserver{}
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, step)
-	add(t, task, Record{Payload: &Called{Step: recordsAfter(t, task, 0)[0].ID, Role: agent.Implementer, Worker: true, Session: "theirs", Fresh: true, Host: "elsewhere"}})
+	left := add(t, task, Record{At: time.Now().Add(-3 * time.Hour), Payload: &Called{Step: recordsAfter(t, task, 0)[0].ID, Role: agent.Implementer, Worker: true, Session: "theirs", Fresh: true, Host: "elsewhere"}})
 	a := watched(t, agenttest.Returns(asks))
 	nothingLeftRunning(t)
 	endCallGroup = func(proc.Group, time.Duration) ([]int, error) { t.Error("it ends a group here"); return nil, nil }
@@ -683,8 +683,8 @@ func TestDriverCutsShortACallFromAnotherHost(t *testing.T) {
 		{"a", callCutShort, ""}, // whose prompt isn't on record
 		{"b", callReturned, told(step, cutShortTold)},
 	})
-	if end := callEnds(t, task)[0]; end.Why != "the task moved here from elsewhere" {
-		t.Errorf("the call ended %+v, want it cut short by the move", end)
+	if end := callEnds(t, task)[0]; end.Why != "the task moved here from elsewhere" || !end.LastActive.Equal(left.At) {
+		t.Errorf("the call ended %+v, want it cut short by the move, and last active when it started, at %s", end, left.At)
 	}
 }
 

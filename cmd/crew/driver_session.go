@@ -15,7 +15,7 @@ import (
 //
 // Neither resumes a session whose last call shows it shouldn't: the agent
 // couldn't resume it, it ran on another host or with another model, effort or
-// fingerprint, or the session has gone cold since it ended.
+// fingerprint, or the session has gone cold since that call was last active.
 //
 // The worker session's own last call is the one judged, not the task's newest:
 // that may be a side call, which says nothing of the worker's session.
