@@ -75,30 +75,46 @@ func (d driver) branchOnOrigin() error {
 	return d.pushBranch()
 }
 
-// fetch brings origin's branches here as they are now. The task's own branch
-// goes from the clone when origin has deleted it, so crew pushes it again.
-// Another task's stays as last fetched: the clone is shared, and a merged
-// parent's branch is what says where its children's own commits start
-// (noteBaseSHA).
+// fetch brings origin's branches here as they are now, and drops the ones origin
+// has deleted. The clone is shared, so a branch it moves or drops can be the
+// parent's of any task: crew notes first where they all start.
 func (d driver) fetch() error {
-	wt := d.task.Worktree()
-	if out, err := gitCombined(wt, "fetch", "--quiet", "--no-prune", "origin"); err != nil {
-		return waitOn(out, err)
-	}
-	_, there, err := d.tips()
-	if err != nil || there == "" {
+	if err := d.noteBaseSHAs(); err != nil {
 		return err
 	}
-	branch := "refs/heads/" + d.task.Branch()
-	out, err := gitCombined(wt, "ls-remote", "origin", branch)
+	if out, err := gitCombined(d.task.Worktree(), "fetch", "--quiet", "--prune", "origin"); err != nil {
+		return waitOn(out, err)
+	}
+	return nil
+}
+
+// noteBaseSHAs records where the branch of each of the project's stacked tasks
+// in flight starts on its parent's (noteBaseSHA), from origin's branches as last
+// fetched. It leaves out a task crew is restacking: its Restack record says where
+// its branch starts.
+func (d driver) noteBaseSHAs() error {
+	p, err := d.loadProject(d.task.Project())
 	if err != nil {
-		return waitOn(out, err)
+		return err
 	}
-	if strings.Contains(string(out), branch) {
-		return nil
+	defer d.unlock()
+	if err := d.lock(); err != nil {
+		return err
 	}
-	if out, err := gitCombined(wt, "update-ref", "-d", "refs/remotes/origin/"+d.task.Branch(), there); err != nil {
-		return waitOn(out, err)
+	idx, changed := d.branches(p.Name), false
+	for _, t := range d.tasks(p.Name) {
+		parent, stacked := idx.parentOf(t)
+		if !stacked || !t.Status().InFlight() || t.restacking() {
+			continue
+		}
+		moved, err := noteBaseSHA(t, parent, p.Repo())
+		if err != nil {
+			return fail("%s: can't record base_sha: %v", t.ID(), err)
+		}
+		changed = changed || moved
+	}
+	if changed {
+		d.commit("sync " + p.Name)
 	}
 	return nil
 }

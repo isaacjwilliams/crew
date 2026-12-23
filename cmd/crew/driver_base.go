@@ -121,22 +121,17 @@ func (d driver) putOnBase(p *Project, step worker.BaseChecked, baseSet bool) (le
 // stays as crew last read it: unread says why for the PRs, and unfetched for
 // origin.
 func (d driver) readBases(p *Project) (unread, unfetched, err error) {
-	note := func(onGitHub, parentOnGitHub *gitHubPR) error {
-		defer d.unlock()
-		if err := d.lock(); err != nil {
-			return err
-		}
-		return d.noteBases(p, d.task, onGitHub, parentOnGitHub, "crew drive")
+	onGitHub, parentOnGitHub, err := d.readTaskPRs(p, d.task)
+	if err != nil {
+		unread = wait{err.Error()}
 	}
-	// A call may have moved the branch onto its parent's newest commit. The fetch
-	// drops that commit from the parent's branch when the parent has been rebased
-	// since, so note base_sha first.
-	if err := note(nil, nil); err != nil {
-		return nil, nil, err
-	}
-	onGitHub, parentOnGitHub, unread := d.readTaskPRs(p, d.task)
 	unfetched = d.fetch()
-	return unread, unfetched, note(onGitHub, parentOnGitHub)
+
+	defer d.unlock()
+	if err := d.lock(); err != nil {
+		return unread, unfetched, err
+	}
+	return unread, unfetched, d.noteBases(p, d.task, onGitHub, parentOnGitHub, "crew drive")
 }
 
 // noteRestacked records the task's base when the branch has been moved onto it

@@ -492,16 +492,10 @@ func TestAStepStartsOnceItsRebaseIsSettled(t *testing.T) {
 			f.enter(t, task, worker.Observing{})
 			f.driveOn(t, task)
 			f.settleByCall(t, task, onto, old)
-			// Off a squash-merged parent, base_sha goes by way of where the branch
-			// leaves the parent's (noteBaseSHA).
-			earlier := old
-			if leaves := (gitRepo{t, f.worktree()}).git("merge-base", "origin/"+parentBranch, onto); leaves != onto && leaves != old {
-				earlier = leaves + " " + old
-			}
 			if to := f.driveOn(t, task); to != "observing" {
 				t.Fatalf("the driver came to the work of %q, want observing", to)
 			}
-			f.wantOn(t, task, onto, base, earlier, 1) // the rebase that conflicted
+			f.wantOn(t, task, onto, base, old, 1) // the rebase that conflicted
 			f.wantOnOrigin(t, base)
 		})
 	}
