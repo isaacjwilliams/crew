@@ -3,7 +3,8 @@ package agent
 import "testing"
 
 // A call's input can close once a turn has ended, with no background work
-// running and no message queued. The call is done once no turn is under way or due either.
+// running and no message queued. The call is done once no turn
+// is under way or due either.
 func TestACallsProgressSaysWhenItsInputCanCloseAndWhenItIsDone(t *testing.T) {
 	starts, nothingToDo, returns := TurnBegan{}, TurnEmpty{}, TurnEnded{}
 	none := Background{}
