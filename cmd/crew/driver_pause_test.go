@@ -4,6 +4,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
@@ -54,6 +55,27 @@ func TestDriverStartsNoCallWhileItsProjectIsPaused(t *testing.T) {
 			func(t *testing.T, f testCrew, task Task, a *watchedAgent) error {
 				return f.drive(task, a, func(s worker.Caller) string {
 					pause(t, f, task.Project())
+					return testPrompt(s.Name())
+				})
+			},
+			0,
+			[]made{{"a", callReturned, told(step)}},
+		},
+		"as crew waits for the ledger lock to record the call": {
+			func(t *testing.T, f testCrew, task Task, a *watchedAgent) error {
+				return f.drive(task, a, func(s worker.Caller) string {
+					// Another command holds the lock, and pauses the project
+					// while the driver waits for it.
+					lock, err := flock(f.path(".crew.lock"), 0, nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					f.fakes.change(func() {
+						f.fakes.onSleep = func(time.Duration) {
+							pause(t, f, task.Project())
+							lock.Close()
+						}
+					})
 					return testPrompt(s.Name())
 				})
 			},
