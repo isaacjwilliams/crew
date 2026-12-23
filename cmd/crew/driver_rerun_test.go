@@ -431,9 +431,9 @@ func TestDriverWaitsAtTheRetryLimitForAGoalsLead(t *testing.T) {
 	}
 }
 
-// asksAndIsAnswered has the task's step ask a question, and records the answer.
-// It gives back the question's ID, for the step that waited on it.
-func asksAndIsAnswered(t *testing.T, task Task, question, answer string) string {
+// answeredQuestion records a question the task's step asks, and its answer. It
+// gives back the question's ID, for a test that records the step's moves itself.
+func answeredQuestion(t *testing.T, task Task, question, answer string) string {
 	t.Helper()
 	asked, err := task.ask("test", Question{Kind: QuestionWorker, Asker: "worker", For: "user", Text: question})
 	if err != nil {
@@ -449,7 +449,7 @@ func asksAndIsAnswered(t *testing.T, task Task, question, answer string) string 
 func TestDriverStopsAtAStepItCantLoad(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
-	id := asksAndIsAnswered(t, task, "Keep the old flag?", "Drop it.")
+	id := answeredQuestion(t, task, "Keep the old flag?", "Drop it.")
 	f.enter(t, task, worker.Asked(worker.Observing{}, id))
 	addUnchecked(t, task, Stepped{Step: "waiting", Move: moveAnswered})
 	before := len(recordsAfter(t, task, 0))
@@ -488,7 +488,7 @@ func TestDriverGoesOnFromStepsItCantLoad(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			task := f.taskAt(t, worker.Observing{})
-			addUnchecked(t, task, before(asksAndIsAnswered(t, task, question, answer)))
+			addUnchecked(t, task, before(answeredQuestion(t, task, question, answer)))
 			add(t, task, Record{Payload: &Stepped{Step: "observing", Move: moveAnswered}})
 			wantMade(t, f.driveTries(t, task, []try{tryAsks}), []made{
 				{"a", callReturned, told(worker.Observing{}, answerTold(question, answer))},
@@ -502,10 +502,8 @@ func TestDriverGoesOnFromStepsItCantLoad(t *testing.T) {
 func TestDriverTellsEachAnswerOnceAfterARepair(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
-	first := asksAndIsAnswered(t, task, "Keep the old flag?", "Drop it.")
-	f.enter(t, task, worker.Asked(worker.Observing{}, first))
-	add(t, task, Record{Payload: &Stepped{Step: "observing", Move: moveAnswered}})
-	second := asksAndIsAnswered(t, task, "Keep its docs?", "Those too.")
+	f.asksAndIsAnswered(t, task, worker.Observing{}, "Keep the old flag?", "Drop it.")
+	second := answeredQuestion(t, task, "Keep its docs?", "Those too.")
 	addUnchecked(t, task, Stepped{Step: "waiting", Move: "Asked", Data: json.RawMessage(`{"question":"` + second + `"}`)})
 	f.enter(t, task, worker.Asked(worker.Observing{}, second))
 
@@ -514,15 +512,11 @@ func TestDriverTellsEachAnswerOnceAfterARepair(t *testing.T) {
 	})
 }
 
-// An answer given at an earlier step isn't told to the one after it.
+// An answer given at an earlier step isn't told to the one after it, even when
+// crew can't load that step, or its records come last in the file.
 func TestDriverTellsNoAnswerFromAnEarlierStep(t *testing.T) {
 	next := &Stepped{Step: "addressing-observer", Move: "Found"}
 	for name, leaves := range map[string]func(t *testing.T, f testCrew, task Task, answered string){
-		"one crew can load": func(t *testing.T, f testCrew, task Task, answered string) {
-			f.enter(t, task, worker.Asked(worker.Observing{}, answered))
-			add(t, task, Record{Payload: &Stepped{Step: "observing", Move: moveAnswered}})
-			add(t, task, Record{Payload: next})
-		},
 		"one crew can't load, whose call returned": func(t *testing.T, f testCrew, task Task, answered string) {
 			addUnchecked(t, task, Stepped{Step: "blocked", Move: "Asked", Data: json.RawMessage(`{"question":"` + answered + `","then":{"step":"skimming"}}`)})
 			back := addUnchecked(t, task, Stepped{Step: "skimming", Move: moveAnswered})
@@ -543,7 +537,7 @@ func TestDriverTellsNoAnswerFromAnEarlierStep(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			task := f.taskAt(t, worker.Observing{})
-			leaves(t, f, task, asksAndIsAnswered(t, task, "Keep the old flag?", "Drop it."))
+			leaves(t, f, task, answeredQuestion(t, task, "Keep the old flag?", "Drop it."))
 			calls := f.driveTries(t, task, []try{tryAsks})
 			if got, want := calls[len(calls)-1].prompt, told(worker.AddressingObserver{}); got != want {
 				t.Errorf("the next step's call is told\n%s\nwant\n%s", got, want)
