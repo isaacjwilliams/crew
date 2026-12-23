@@ -104,9 +104,9 @@ func (d driver) settleRestack(p *Project) error {
 		}
 	}
 	// A rebase that's only here goes out with the next push.
-	_, pushed := rs.onOrigin(wt)
+	there, _ := rs.onOrigin(wt)
 	err = d.record("restack settled", func(add func(Payload) Record) error {
-		add(&RestackEnded{Restack: stopped.ID, Pushed: pushed})
+		add(&RestackEnded{Restack: stopped.ID, Pushed: rs.madeIn(wt, there)})
 		return nil
 	})
 	if err != nil {
@@ -123,7 +123,7 @@ func (d driver) settleRestack(p *Project) error {
 func (d driver) takeRebase(wt string, stopped Record) (made bool, err error) {
 	id, rs := d.task.ID(), stopped.Restack()
 	branch := "refs/heads/" + rs.Branch
-	if gitOK(wt, "merge-base", "--is-ancestor", rs.Onto, branch) {
+	if rs.madeIn(wt, branch) {
 		return true, nil
 	}
 	if stopped.By == byCrewDrive {
@@ -133,8 +133,10 @@ func (d driver) takeRebase(wt string, stopped Record) (made bool, err error) {
 		// Still a wait when d.fetch's is: the next driver tries again.
 		return false, fmt.Errorf("crew was stopped in %s's restack, and can't see whether origin has its rebase: %w", id, err)
 	}
-	there, pushed := rs.onOrigin(wt)
-	if !pushed {
+	// onOrigin's own answer isn't enough: a branch that merged its new base in
+	// holds the commit it asks for.
+	there, _ := rs.onOrigin(wt)
+	if !rs.madeIn(wt, there) {
 		return false, nil
 	}
 	if !gitOK(wt, "merge-base", "--is-ancestor", branch, rs.From) {

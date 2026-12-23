@@ -290,6 +290,13 @@ func (rs *Restack) onOrigin(repo string) (tip string, pushed bool) {
 	return tip, tip != "" && gitOK(repo, "merge-base", "--is-ancestor", rs.Onto, tip)
 }
 
+// madeIn says whether rev, in repo, holds rs's rebase: the commit rs moved the
+// branch onto, without the branch's tip from before. A branch that merged its
+// new base in already holds that commit, with no rebase made.
+func (rs *Restack) madeIn(repo, rev string) bool {
+	return gitOK(repo, "merge-base", "--is-ancestor", rs.Onto, rev) && !gitOK(repo, "merge-base", "--is-ancestor", rs.From, rev)
+}
+
 // reattach checks the branch, which is at tip, out again in the worktree wt if
 // crew was stopped with HEAD detached there. It's false only when it can't.
 func (rs *Restack) reattach(wt, tip string) bool {

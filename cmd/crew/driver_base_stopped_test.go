@@ -385,6 +385,30 @@ func TestDriverSettlesNoRestackOnAMachineThatOnlyReads(t *testing.T) {
 	}
 }
 
+// A branch that merged its new base in holds the commit it's to be rebased onto
+// before any rebase: one crew was stopped before is still made.
+func TestBaseCheckMakesTheRebaseOfABranchThatMergedItsNewBase(t *testing.T) {
+	for _, by := range []string{byCrewDrive, "crew restack"} {
+		t.Run(by, func(t *testing.T) {
+			f, task := baseCheckedTask(t, true)
+			f.workers("done", false)
+			old := task.Get("base_sha")
+			onto, base := parentMoves[1].move(t, f)
+			wt := gitRepo{t, f.worktree()}
+			wt.git("fetch", "-q", "origin")
+			wt.git("merge", "-q", "--no-edit", "origin/main")
+			wt.git("push", "-q", "origin", testBranch)
+			f.enter(t, task, worker.Observing{})
+			f.stoppedRestackBy(t, task, by, onto, base, func(*testing.T, gitRepo, string, string) {})
+			if to := f.driveOn(t, task); to != "observing" {
+				t.Fatalf("the driver came to the work of %q, want observing", to)
+			}
+			f.wantOn(t, task, onto, base, old, 2)
+			f.wantOnOrigin(t, base)
+		})
+	}
+}
+
 // A rebase crew was stopped in is settled in the worktree it was made in, even
 // when the task file names another since: a rebase there isn't crew's.
 func TestBaseCheckSettlesARestackInTheTasksWorktree(t *testing.T) {
