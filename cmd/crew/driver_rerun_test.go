@@ -529,9 +529,9 @@ func TestDriverTellsNoAnswerFromAnEarlierStep(t *testing.T) {
 				t.Fatal(err)
 			}
 			moved := len(recordsAfter(t, task, 0))
-			follow(t, task, &Stepped{Step: "blocked", Move: "Asked", Data: data})
-			follow(t, task, &Stepped{Step: "observing", Move: moveAnswered})
-			follow(t, task, next)
+			add(t, task, Record{Payload: &Stepped{Step: "blocked", Move: "Asked", Data: data}})
+			add(t, task, Record{Payload: &Stepped{Step: "observing", Move: moveAnswered}})
+			add(t, task, Record{Payload: next})
 			records := recordsAfter(t, task, 0)
 			slices.Reverse(records[moved:])
 			rewriteRecords(t, task, records)

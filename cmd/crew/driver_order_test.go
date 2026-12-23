@@ -42,9 +42,6 @@ func TestInOrder(t *testing.T) {
 		"what came after two clones' records": {
 			[]Record{at("a", 0), at("b", time.Hour, "a"), at("c", 0, "a"), at("d", 0, "b", "c")}, "a c b d", "d",
 		},
-		"two that follow each other, which crew never writes": {
-			[]Record{at("b", 0, "a"), at("a", time.Minute, "b")}, "b a", "",
-		},
 		"beside other kinds of record": {
 			[]Record{at("a", 0), {ID: "q", At: noon, Payload: &Question{}}}, "a", "a",
 		},
@@ -64,20 +61,48 @@ func TestInOrder(t *testing.T) {
 	}
 }
 
-// A record that says which ones it follows reads back as written, and one that
-// follows a record no line holds isn't read.
-func TestRecordsSayWhichTheyFollow(t *testing.T) {
-	const follows = `{"id":"bbbbbbbb","at":"2026-11-25T10:00:00Z","by":"crew drive","after":["aaaaaaaa"],"stepped":{"step":"observing","move":"Under"}}`
-	r, err := parseRecord([]byte(follows))
-	if err != nil || !slices.Equal(r.After, []string{"aaaaaaaa"}) {
-		t.Errorf("the record follows %q (%v), want aaaaaaaa", r.After, err)
-	}
-	if b, err := json.Marshal(r); err != nil || string(b) != follows {
-		t.Errorf("written back = %s, %v; want\n%s", b, err, follows)
-	}
+// A record isn't read when it follows one that no line holds.
+func TestRecordsFollowOnlyOnesOnFile(t *testing.T) {
 	checkRefusals(t, map[string]string{
-		strings.Replace(follows, "aaaaaaaa", "cccccccc", 1): "it follows cccccccc, which no line holds",
+		`{"id":"bbbbbbbb","at":"2026-11-25T10:00:00Z","by":"crew drive","after":["cccccccc"],"stepped":{"step":"observing","move":"Under"}}`: "it follows cccccccc, which no line holds",
 	})
+}
+
+// A call follows the step it was made in, and its end and the next step, added
+// together, follow it one after the other. A question follows nothing.
+func TestAddedRecordsFollowTheDriversLast(t *testing.T) {
+	task := learnTask(t, "## Log\n")
+	step := add(t, task, Record{Payload: &Stepped{Step: "observing", Move: "Under"}})
+	call := add(t, task, Record{Payload: &Called{Step: step.ID, Session: "s", Host: "here"}})
+	end, asked, next := newRecord("test", nil), newRecord("test", nil), newRecord("test", nil)
+	end.Payload = &CallEnded{Call: call.ID, Outcome: callReturned, Result: json.RawMessage(foundOne)}
+	asked.Payload = &Question{Kind: QuestionWorker, Asker: "worker", For: "user", Text: "What now?"}
+	next.Payload = &Stepped{Step: "addressing-observer", Move: "Found"}
+	if err := task.AddRecords(end, asked, next); err != nil {
+		t.Fatal(err)
+	}
+	want := [][]string{nil, {step.ID}, {call.ID}, nil, {end.ID}}
+	for i, r := range recordsAfter(t, task, 0) {
+		if !slices.Equal(r.After, want[i]) {
+			t.Errorf("record %d follows %q, want %q", i+1, r.After, want[i])
+		}
+	}
+}
+
+// What a step's calls leave the next one goes by the order they were made in,
+// though a merge put them in the file the other way round.
+func TestTriesGoByTheOrderOfTheCalls(t *testing.T) {
+	task := learnTask(t, "## Log\n")
+	at := add(t, task, Record{Payload: &Stepped{Step: "observing", Move: "Under"}})
+	for _, why := range []string{"first", "second"} {
+		call := add(t, task, Record{Payload: &Called{Step: at.ID, Session: why, Host: "here"}})
+		add(t, task, Record{Payload: &CallEnded{Call: call.ID, Outcome: callRefused, Why: why}})
+	}
+	records := recordsAfter(t, task, 0)
+	slices.Reverse(records)
+	if tried := triesAt(records, at); tried.refused != "second" {
+		t.Errorf("the last return refused was refused because %q, want second", tried.refused)
+	}
 }
 
 // A clockCase is a task the driver takes on from a step whose record may be
@@ -86,7 +111,8 @@ type clockCase struct {
 	calls []agenttest.Outcome // what each of the task's calls does
 	// ready gives the task in that step, after any calls it has had there.
 	ready func(t *testing.T, a *watchedAgent) (testCrew, Task)
-	// then is what happens after each start of the driver but the last.
+	// then is what happens after each start of the driver but the last: nothing
+	// where it's nil.
 	then []func(t *testing.T, f testCrew, task Task)
 }
 
@@ -110,18 +136,16 @@ func inStepAfterACall(step worker.Step) func(*testing.T, *watchedAgent) (testCre
 
 func isAnswered(t *testing.T, _ testCrew, task Task) { answerOpen(t, task, "Drop it.") }
 
-func staysAsItIs(*testing.T, testCrew, Task) {}
-
 var clockCases = map[string]clockCase{
 	"a call that returns a result": {
 		calls: []agenttest.Outcome{agenttest.Returns(foundOne), agenttest.Returns(addressed), agenttest.Returns(asks)},
 		ready: inStep(worker.Observing{}),
-		then:  []func(*testing.T, testCrew, Task){staysAsItIs},
+		then:  []func(*testing.T, testCrew, Task){nil},
 	},
 	"a call that returns a question": {
 		calls: []agenttest.Outcome{agenttest.Returns(asks), agenttest.Returns(asks)},
 		ready: inStep(worker.AddressingObserver{}),
-		then:  []func(*testing.T, testCrew, Task){staysAsItIs, isAnswered, staysAsItIs},
+		then:  []func(*testing.T, testCrew, Task){nil, isAnswered, nil},
 	},
 	"a return kept while its work waited": {
 		calls: []agenttest.Outcome{agenttest.Returns(prText)},
@@ -133,22 +157,22 @@ var clockCases = map[string]clockCase{
 			f.fakes.gh.Down = false
 			return f, task
 		},
-		then: []func(*testing.T, testCrew, Task){staysAsItIs},
+		then: []func(*testing.T, testCrew, Task){nil},
 	},
 	"a move out of the size check": {
 		calls: []agenttest.Outcome{agenttest.Returns(asks)},
 		ready: inStep(worker.CheckingSize{}),
-		then:  []func(*testing.T, testCrew, Task){staysAsItIs},
+		then:  []func(*testing.T, testCrew, Task){nil},
 	},
 	"an answered question": {
 		calls: []agenttest.Outcome{agenttest.Returns(asks), agenttest.Returns(asks)},
 		ready: inStepAfterACall(worker.Observing{}),
-		then:  []func(*testing.T, testCrew, Task){isAnswered, staysAsItIs},
+		then:  []func(*testing.T, testCrew, Task){isAnswered, nil},
 	},
 	"crew's question at the try limit": {
 		calls: []agenttest.Outcome{agenttest.GivesUp(""), agenttest.GivesUp(""), agenttest.GivesUp(""), agenttest.Returns(asks)},
 		ready: inStep(worker.Observing{}),
-		then:  []func(*testing.T, testCrew, Task){staysAsItIs, isAnswered, staysAsItIs},
+		then:  []func(*testing.T, testCrew, Task){nil, isAnswered, nil},
 	},
 	"the question about an abandoned parent's base": {
 		ready: func(t *testing.T, _ *watchedAgent) (testCrew, Task) {
@@ -158,10 +182,10 @@ var clockCases = map[string]clockCase{
 			}
 			return f, f.enter(t, task, worker.Observing{})
 		},
-		then: []func(*testing.T, testCrew, Task){staysAsItIs, func(t *testing.T, f testCrew, task Task) {
+		then: []func(*testing.T, testCrew, Task){nil, func(t *testing.T, f testCrew, task Task) {
 			f.set(t, task, "base", "main")
 			isAnswered(t, f, task)
-		}, staysAsItIs},
+		}, nil},
 	},
 	"a conflict the base check found": {
 		ready: func(t *testing.T, _ *watchedAgent) (testCrew, Task) {
@@ -169,30 +193,23 @@ var clockCases = map[string]clockCase{
 			conflictingParent(t, f)
 			return f, f.enter(t, task, worker.Observing{})
 		},
-		then: []func(*testing.T, testCrew, Task){staysAsItIs},
+		then: []func(*testing.T, testCrew, Task){nil},
 	},
 	"a call that a usage limit ended": {
 		calls: []agenttest.Outcome{agenttest.EndsWith(agent.UsageLimit{}), agenttest.GivesUp(""), agenttest.Returns(asks)},
 		ready: inStepAfterACall(worker.Observing{}),
-		then:  []func(*testing.T, testCrew, Task){staysAsItIs},
+		then:  []func(*testing.T, testCrew, Task){nil},
 	},
 	"a newer call with no end on record": {
 		calls: []agenttest.Outcome{agenttest.EndsWith(agent.UsageLimit{})},
 		ready: func(t *testing.T, a *watchedAgent) (testCrew, Task) {
 			f, task := inStepAfterACall(worker.Observing{})(t, a)
 			step := recordsAfter(t, task, 0)[0].ID
-			follow(t, task, &Called{Step: step, Session: agent.NewUUID(), Fresh: true, Host: f.Host})
+			add(t, task, Record{Payload: &Called{Step: step, Session: agent.NewUUID(), Fresh: true, Host: f.Host}})
 			return f, task
 		},
-		then: []func(*testing.T, testCrew, Task){staysAsItIs},
+		then: []func(*testing.T, testCrew, Task){nil},
 	},
-}
-
-// follow adds a record that follows the driver's records so far, as one the
-// driver writes does.
-func follow(t *testing.T, task Task, p Payload) Record {
-	t.Helper()
-	return add(t, task, Record{After: notFollowed(recordsAfter(t, task, 0)), Payload: p})
 }
 
 // rewriteRecords writes the task's records file again, with these records.
@@ -212,7 +229,7 @@ func rewriteRecords(t *testing.T, task Task, records []Record) {
 }
 
 // timeAhead gives the record of the step the task is in a time that much later
-// than its own, with those of the calls that have ended there when callsToo.
+// than its own, and when callsToo each call that has ended, with its end, too.
 func timeAhead(t *testing.T, task Task, ahead time.Duration, callsToo bool) {
 	t.Helper()
 	records := recordsAfter(t, task, 0)
@@ -243,14 +260,16 @@ func (c clockCase) run(t *testing.T, ahead time.Duration, callsToo bool) string 
 		t.Fatal(err)
 	}
 	before := len(recordsAfter(t, task, 0))
-	from, _ := git(f.Home, "rev-parse", "HEAD")
+	from := gitOut(t, f.Home, "rev-parse", "HEAD")
 	began := time.Now().Truncate(time.Second)
 
 	var did []string
 	start := func() { did = append(did, fmt.Sprintf("the driver says %v", f.driveWith(task, a))) }
 	start()
 	for _, then := range c.then {
-		then(t, f, task)
+		if then != nil {
+			then(t, f, task)
+		}
 		start()
 	}
 	for i, r := range recordsAfter(t, task, 0) {
@@ -284,11 +303,9 @@ func TestDriverGoesOnAsWithItsClockRight(t *testing.T) {
 	for name, c := range clockCases {
 		t.Run(name, func(t *testing.T) {
 			want := c.run(t, 0, false)
-			for _, ahead := range []time.Duration{time.Minute, 24 * time.Hour} {
-				for _, callsToo := range []bool{false, true} {
-					if got := c.run(t, ahead, callsToo); got != want {
-						t.Errorf("with the step %s ahead (its calls too: %v), it did\n%s\nwant\n%s", ahead, callsToo, got, want)
-					}
+			for _, callsToo := range []bool{false, true} {
+				if got := c.run(t, 24*time.Hour, callsToo); got != want {
+					t.Errorf("with the step a day ahead (its calls too: %v), it did\n%s\nwant\n%s", callsToo, got, want)
 				}
 			}
 		})

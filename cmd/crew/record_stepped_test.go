@@ -116,7 +116,7 @@ func TestStuckBecause(t *testing.T) {
 func TestStuckBecauseOfTheLastStepWhateverTheTimes(t *testing.T) {
 	_, task, why := stuckTask(t)
 	timeAhead(t, task, time.Hour, false)
-	follow(t, task, &Stepped{Step: "observing", Move: "Under"})
+	add(t, task, Record{Payload: &Stepped{Step: "observing", Move: "Under"}})
 	if err := stuckBecause(task); err != nil {
 		t.Errorf("past a step crew lacks, the task is still stuck because %v", err)
 	}

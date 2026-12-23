@@ -32,7 +32,7 @@ type tries struct {
 func triesAt(records []Record, at Record) tries {
 	calls := callsOn(records, func(c *Called) bool { return c.Step == at.ID })
 	var tried tries
-	for _, r := range records {
+	for _, r := range inOrder(records) {
 		e := r.CallEnded()
 		if e == nil || !calls[e.Call] {
 			continue

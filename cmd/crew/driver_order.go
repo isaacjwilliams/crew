@@ -13,9 +13,22 @@ func (r Record) byDriver() bool {
 	return r.Stepped() != nil || r.Called() != nil || r.CallEnded() != nil
 }
 
-// notFollowed are the IDs of the driver's records that no other comes after:
-// the ones its next record follows. There's one, or one from each clone once
-// git has merged two that both added some.
+// afterThoseBefore are the added records, each of the driver's saying which ones
+// it comes after: among records, and among the added ones before it.
+func afterThoseBefore(records, added []Record) []Record {
+	all := slices.Clone(records)
+	for _, r := range added {
+		if r.byDriver() {
+			r.After = notFollowed(all)
+		}
+		all = append(all, r)
+	}
+	return all[len(records):]
+}
+
+// notFollowed are the IDs of the driver's records that no other comes after.
+// There's one, or one from each clone once git has merged two that both added
+// some.
 func notFollowed(records []Record) []string {
 	followed := map[string]bool{}
 	for _, r := range records {
@@ -36,26 +49,27 @@ func notFollowed(records []Record) []string {
 // leaves the order open, as between two clones' records, the earlier time comes
 // first, and on a tie the earlier line.
 func inOrder(records []Record) []Record {
-	var left []Record
-	for _, r := range records {
-		if r.byDriver() {
-			left = append(left, r)
-		}
-	}
-	slices.SortStableFunc(left, func(a, b Record) int { return a.At.Compare(b.At) })
-	waiting := map[string]bool{}
-	for _, r := range left {
-		waiting[r.ID] = true
+	byTime := slices.DeleteFunc(slices.Clone(records), func(r Record) bool { return !r.byDriver() })
+	slices.SortStableFunc(byTime, func(a, b Record) int { return a.At.Compare(b.At) })
+	unplaced := map[string]Record{}
+	for _, r := range byTime {
+		unplaced[r.ID] = r
 	}
 	var ordered []Record
-	for len(left) > 0 {
-		next := slices.IndexFunc(left, func(r Record) bool {
-			return !slices.ContainsFunc(r.After, func(id string) bool { return waiting[id] })
-		})
-		next = max(next, 0) // none is free only if the records follow each other in a circle, which crew never writes
-		ordered = append(ordered, left[next])
-		delete(waiting, left[next].ID)
-		left = slices.Delete(left, next, next+1)
+	var place func(id string)
+	place = func(id string) {
+		r, ok := unplaced[id]
+		if !ok {
+			return
+		}
+		delete(unplaced, id)
+		for _, before := range r.After {
+			place(before)
+		}
+		ordered = append(ordered, r)
+	}
+	for _, r := range byTime {
+		place(r.ID)
 	}
 	return ordered
 }

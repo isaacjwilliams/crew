@@ -16,7 +16,7 @@ import (
 // couldn't resume it, it ran on another host or with another model, effort or
 // fingerprint, or the session has gone cold since it ended.
 //
-// The worker session's own last call is the one judged, not the task's newest:
+// The worker session's own last call is the one judged, not the task's:
 // that may be a side call, which says nothing of the worker's session.
 func (d driver) sessionFor(records []Record, next Called) (session string, fresh bool) {
 	last, ok := lastMade(records, func(r Record) bool {
@@ -48,7 +48,7 @@ func endOf(records []Record, call string) (Record, bool) {
 	return lastMade(records, func(r Record) bool { e := r.CallEnded(); return e != nil && e.Call == call })
 }
 
-// lastContext is the context the session's last request sent, as the newest of
+// lastContext is the context the session's last request sent, as the last of
 // its calls to report one gave it. A call that ends with no usage reports none.
 func lastContext(records []Record, session string) int {
 	inSession := callsOn(records, func(c *Called) bool { return c.Session == session })

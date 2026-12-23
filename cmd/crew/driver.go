@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"slices"
 	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
@@ -209,12 +208,8 @@ func (d driver) record(msg string, change func(add func(Payload) Record) error) 
 	}
 	var added []Record
 	err = change(func(p Payload) Record {
-		all := slices.Concat(records, added)
-		r := newRecord("crew drive", all)
+		r := newRecord("crew drive", append(records, added...))
 		r.Payload = p
-		if r.byDriver() {
-			r.After = notFollowed(all)
-		}
 		added = append(added, r)
 		return r
 	})
