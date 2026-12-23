@@ -47,29 +47,21 @@ func latest(records []Record) []string {
 
 // inOrder are the driver's records, each behind those it comes after. Where
 // that leaves the order open, as between two clones' records, the earlier time
-// comes first, and on a tie the earlier line.
+// comes first, and on a tie the earlier line. A record that comes after all the
+// others goes last and leaves their order as it was, whatever its time.
 func inOrder(records []Record) []Record {
-	byTime := slices.DeleteFunc(slices.Clone(records), func(r Record) bool { return !r.isDriverKind() })
-	slices.SortStableFunc(byTime, func(a, b Record) int { return a.At.Compare(b.At) })
-	unplaced := map[string]Record{}
-	for _, r := range byTime {
-		unplaced[r.ID] = r
+	waiting := slices.DeleteFunc(slices.Clone(records), func(r Record) bool { return !r.isDriverKind() })
+	slices.SortStableFunc(waiting, func(a, b Record) int { return a.At.Compare(b.At) })
+	placed := map[string]bool{}
+	isNext := func(r Record) bool {
+		return !slices.ContainsFunc(r.After, func(id string) bool { return !placed[id] })
 	}
 	var ordered []Record
-	var place func(id string)
-	place = func(id string) {
-		r, ok := unplaced[id]
-		if !ok {
-			return
-		}
-		delete(unplaced, id)
-		for _, before := range r.After {
-			place(before)
-		}
-		ordered = append(ordered, r)
-	}
-	for _, r := range byTime {
-		place(r.ID)
+	for len(waiting) > 0 {
+		next := max(slices.IndexFunc(waiting, isNext), 0) // none is next only in a circle, which crew never writes
+		placed[waiting[next].ID] = true
+		ordered = append(ordered, waiting[next])
+		waiting = slices.Delete(waiting, next, next+1)
 	}
 	return ordered
 }

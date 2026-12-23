@@ -39,8 +39,12 @@ func TestInOrder(t *testing.T) {
 		"two clones' records, one's timed ahead": {
 			[]Record{at("a", 0), at("b", time.Hour, "a"), at("c", 0, "a")}, "a c b", "b c",
 		},
-		"what came after two clones' records": {
-			[]Record{at("a", 0), at("b", time.Hour, "a"), at("c", 0, "a"), at("d", 0, "b", "c")}, "a c b d", "d",
+		"two clones' records, two from one of them": {
+			[]Record{at("a", 0), at("b", time.Minute, "a"), at("d", 3*time.Minute, "b"), at("c", 2*time.Minute, "a")}, "a b c d", "d c",
+		},
+		// The one that joins the two clones' leaves the order of theirs as it was.
+		"and one after both, on a clock behind theirs": {
+			[]Record{at("a", 0), at("b", time.Minute, "a"), at("d", 3*time.Minute, "b"), at("c", 2*time.Minute, "a"), at("e", -time.Hour, "d", "c")}, "a b c d e", "e",
 		},
 		"beside other kinds of record": {
 			[]Record{at("a", 0), {ID: "q", At: noon, Payload: &Question{}}}, "a", "a",
