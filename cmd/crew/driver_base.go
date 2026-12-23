@@ -2,9 +2,11 @@ package main
 
 // The base check a BaseChecked step starts with: whether the task's branch and
 // its PR are where the task belongs now, and what crew does when they aren't.
-// It decides as crew check-base does (offBase), and moves the branch with crew
-// restack's rebase, but on the branch here: whether origin takes the push
-// holds up no step that doesn't need origin.
+// It reads where they are as crew check-base does (offBase), but has a branch
+// that starts off its base settled even when its PR needn't move, which
+// check-base lets through. It moves the branch with crew restack's rebase, but
+// on the branch here: whether origin takes the push holds up no step that
+// doesn't need origin.
 
 import (
 	"errors"
