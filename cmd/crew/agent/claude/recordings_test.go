@@ -581,6 +581,16 @@ func TestEachBackgroundCommandThatEndsUntoldStartsATurn(t *testing.T) {
 		"turn starts", "told", "nothing to do", "turn starts", "told", "returns")
 }
 
+// A Monitor watch starts a turn for each line its command writes while it runs,
+// as well as one for its end. Only that last one tells the agent it has ended.
+func TestAWatchThatStillRunsIsntToldOfAsEnded(t *testing.T) {
+	r := recorded(t, recordedCase{dir: "testdata/background-watch", role: agent.Implementer, model: "haiku", calls: []callCase{{
+		prompt: task + "Watch this command with the Monitor tool (load it with ToolSearch if you need to): timeout 30 sh -c 'sleep 6; echo one; sleep 10'\n" +
+			`Don't wait for it: return the reply "started" at once. Whenever you're told of the watch later, return the reply "told".`,
+	}}})[0]
+	assertTurns(t, r.events(t), "turn starts", "1 running", "returns", "turn starts", "returns", "0 running", "turn starts", "told", "returns")
+}
+
 // The agent knows of the end of a command it stops itself, so no turn starts to
 // tell it.
 func TestABackgroundCommandTheAgentStopsStartsNoTurn(t *testing.T) {
