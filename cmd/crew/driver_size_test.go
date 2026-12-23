@@ -101,7 +101,7 @@ var branchSizes = map[string]struct {
 	},
 }
 
-// branchSize counts what the worker counts.
+// branchSize counts what the worker counts, for a task that isn't stacked.
 func TestBranchSizeIsTheWorkersMeasure(t *testing.T) {
 	for name, c := range branchSizes {
 		t.Run(name, func(t *testing.T) {
