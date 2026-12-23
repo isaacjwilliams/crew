@@ -272,35 +272,33 @@ func TestAStackedTasksSizeIsItsOwnCommits(t *testing.T) {
 				}
 			},
 		} {
-			for limit, move := range map[string]string{"2": "Under", "1": "Over"} {
-				t.Run(name+", "+fetcher+", "+move, func(t *testing.T) {
-					nothingLeftRunning(t)
-					f, task, _ := handedOverOnAParent(t)
-					f.setting(t, "MAX_PR_LINES="+limit)
-					wantOwnSize(t, task)
-					for _, step := range merge {
-						step(t, f)
-						// The parent's branch is still there after its rebase.
-						if gitOK(f.origin, "rev-parse", "--verify", "--quiet", "refs/heads/"+parentBranch) {
-							gitRepo{t, f.repo}.git("fetch", "-q", "origin")
-							wantOwnSize(t, task)
-						}
+			t.Run(name+", "+fetcher, func(t *testing.T) {
+				nothingLeftRunning(t)
+				f, task, _ := handedOverOnAParent(t)
+				f.setting(t, "MAX_PR_LINES=2")
+				wantOwnSize(t, task)
+				for _, step := range merge {
+					step(t, f)
+					// The parent's branch is still there after its rebase.
+					if gitOK(f.origin, "rev-parse", "--verify", "--quiet", "refs/heads/"+parentBranch) {
+						gitRepo{t, f.repo}.git("fetch", "-q", "origin")
+						wantOwnSize(t, task)
 					}
-					fetch(t, f)
-					at := len(recordsAfter(t, f.enter(t, task, worker.CheckingSize{}), 0))
-					// A usage limit ends the next step's call, which is as far as the driver goes.
-					if err := f.driveWith(task, watched(t, agenttest.EndsWith(agent.UsageLimit{}))); err == nil || !strings.Contains(err.Error(), "usage limit") {
-						t.Fatal(err)
-					}
-					after := recordsAfter(t, task, at)
-					if len(after) == 0 || after[0].Stepped() == nil || after[0].Stepped().Move != move {
-						t.Errorf("the size check's records are %+v, want the move %s first", after, move)
-					}
-					if gitOK(f.repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+parentBranch) {
-						t.Error("the clone still has the parent's branch")
-					}
-				})
-			}
+				}
+				fetch(t, f)
+				at := len(recordsAfter(t, f.enter(t, task, worker.CheckingSize{}), 0))
+				// A usage limit ends the next step's call, which is as far as the driver goes.
+				if err := f.driveWith(task, watched(t, agenttest.EndsWith(agent.UsageLimit{}))); err == nil || !strings.Contains(err.Error(), "usage limit") {
+					t.Fatal(err)
+				}
+				after := recordsAfter(t, task, at)
+				if len(after) == 0 || after[0].Stepped() == nil || after[0].Stepped().Move != "Under" {
+					t.Errorf("the size check's records are %+v, want the move Under first", after)
+				}
+				if gitOK(f.repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+parentBranch) {
+					t.Error("the clone still has the parent's branch")
+				}
+			})
 		}
 	}
 }

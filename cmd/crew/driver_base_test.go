@@ -392,17 +392,23 @@ func (f testCrew) wantStopsOffBranch(t *testing.T, task Task, step worker.Step, 
 	}
 }
 
-// No step starts with the worktree off the task's branch and no rebase due, for
+// No step that checks its base starts with the worktree off the task's branch and no rebase due, for
 // any driver, until the worktree is back on it. Origin gets the task's own
 // commits meanwhile.
-func TestNoStepStartsOnAWorktreeOffItsBranch(t *testing.T) {
-	for name, origin := range map[string]func(t *testing.T, f testCrew, wt gitRepo){
-		"with origin level": func(*testing.T, testCrew, gitRepo) {},
-		"with origin behind": func(_ *testing.T, _ testCrew, wt gitRepo) {
-			wt.commit("more", "more.go", "package a // more\n")
+func TestNoBaseCheckedStepStartsOnAWorktreeOffItsBranch(t *testing.T) {
+	// Each moves one side of the branch, and returns what origin's is to hold:
+	// every commit made here, or what was pushed from elsewhere.
+	for name, origin := range map[string]func(t *testing.T, f testCrew, wt gitRepo) string{
+		"with origin level": func(_ *testing.T, _ testCrew, wt gitRepo) string {
+			return wt.git("rev-parse", "HEAD")
 		},
-		"with origin ahead": func(t *testing.T, f testCrew, _ gitRepo) {
+		"with origin behind": func(_ *testing.T, _ testCrew, wt gitRepo) string {
+			wt.commit("more", "more.go", "package a // more\n")
+			return wt.git("rev-parse", "HEAD")
+		},
+		"with origin ahead": func(t *testing.T, f testCrew, _ gitRepo) string {
 			f.pushFromElsewhere(t, testBranch, "theirs.go", "package a // pushed from elsewhere\n")
+			return f.originsBranch(t)
 		},
 	} {
 		for how, off := range offTheBranch {
@@ -410,12 +416,7 @@ func TestNoStepStartsOnAWorktreeOffItsBranch(t *testing.T) {
 				t.Run(step.Name()+", "+how+", "+name, func(t *testing.T) {
 					f, task := baseCheckedTask(t, true)
 					wt := gitRepo{t, f.worktree()}
-					origin(t, f, wt)
-					g := gitRepo{t, f.repo}
-					want := g.git("rev-parse", testBranch) // what origin's branch is to hold
-					if name == "with origin ahead" {
-						want = f.originsBranch(t)
-					}
+					want := origin(t, f, wt)
 					wt.git(off.leave...)
 					f.enter(t, task, step)
 					for range 2 {

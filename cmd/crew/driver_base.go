@@ -53,17 +53,16 @@ func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (leftStep bo
 		d.noteWait("the next base check has more to do", undone)
 		return leftStep, err
 	}
-	offBranch := d.offItsBranch()
 	if _, handingOver := step.(worker.HandingOver); handingOver && undone != nil {
 		// A fault on this machine fails at once, whatever else waits.
-		faults := errors.Join(faultsIn(undone), offBranch)
-		if faults == nil {
-			return false, undone
+		if faults := errors.Join(faultsIn(undone), d.offItsBranch()); faults != nil {
+			d.noteWait("the next base check has more to do", undone)
+			return false, faults
 		}
-		offBranch = faults
+		return false, undone
 	}
 	d.noteWait("the next base check has more to do", undone)
-	return false, offBranch
+	return false, d.offItsBranch()
 }
 
 // offItsBranch is why no step may start in the task's worktree: it isn't on the
@@ -74,8 +73,8 @@ func (d driver) offItsBranch() error {
 	if err == nil {
 		return nil
 	}
-	on, failed := git(wt, "rev-parse", "--abbrev-ref", "HEAD")
-	if failed != nil || on == "HEAD" { // detached
+	on, failed := git(wt, "symbolic-ref", "--quiet", "--short", "HEAD")
+	if failed != nil { // detached
 		on = "no branch"
 	}
 	return fail("%s goes no further: %v; %s is on %s", d.task.ID(), err, wt, on)
@@ -237,7 +236,7 @@ func (d driver) noteRestacked(p *Project) error {
 // done, it leaves the branch as it was, and fails with errPlacementChanged. Call
 // it without the ledger lock.
 func (d driver) rebaseHere(p *Project, off offBase, placement branchPlacement) (stop rebaseStop, err error) {
-	t, r, wt := d.task, off.rebase, d.task.Worktree()
+	t, r, wt := d.task, off.rebase, placement.worktree
 	if stop, err := r.inTheWay(t, wt); stop.why != "" || err != nil {
 		return stop, err
 	}
@@ -261,7 +260,7 @@ func (d driver) rebaseHere(p *Project, off offBase, placement branchPlacement) (
 		return rebaseStop{}, err
 	}
 	if err == nil && stop.why == "" {
-		if err = d.moveOnto(p, wt, rs, rebased, placement); err != nil && !errors.Is(err, errPlacementChanged) {
+		if err = d.moveOnto(p, rs, rebased, placement); err != nil && !errors.Is(err, errPlacementChanged) {
 			return rebaseStop{}, err
 		}
 	}
@@ -275,12 +274,12 @@ func (d driver) rebaseHere(p *Project, off offBase, placement branchPlacement) (
 	return stop, err
 }
 
-// moveOnto moves the branch to rebased, the result of rs, in the worktree wt it
-// was rebased in, and records the task's new base. When the task isn't placed as
+// moveOnto moves the branch to rebased, the result of rs, in the worktree it was
+// rebased in (placement's), and records the task's new base. When the task isn't placed as
 // it was, it puts the branch back instead, and fails with errPlacementChanged.
 // Call it without the ledger lock.
-func (d driver) moveOnto(p *Project, wt string, rs *Restack, rebased string, placement branchPlacement) error {
-	t := d.task
+func (d driver) moveOnto(p *Project, rs *Restack, rebased string, placement branchPlacement) error {
+	t, wt := d.task, placement.worktree
 	moveTo := func(commit string) bool {
 		return switchTo(wt, "refs/heads/"+rs.Branch, commit, "-C", rs.Branch, commit)
 	}
