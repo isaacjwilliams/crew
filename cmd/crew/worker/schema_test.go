@@ -73,6 +73,20 @@ func TestSchemaNeedsEachLabelOfAnOutcome(t *testing.T) {
 	}
 }
 
+// TestSchemaRefusesANegativeCount checks that an exhale's counts start at 0.
+func TestSchemaRefusesANegativeCount(t *testing.T) {
+	schema := Schema[Exhaled]()
+	for ret, takes := range map[string]bool{
+		`{"result":{"raised":0,"taken":0,"kept":""}}`:  true,
+		`{"result":{"raised":-1,"taken":0,"kept":""}}`: false,
+		`{"result":{"raised":0,"taken":-1,"kept":""}}`: false,
+	} {
+		if err := agenttest.MeetsSchema(schema, []byte(ret)); (err == nil) != takes {
+			t.Errorf("the schema gives %v for %s, want it taken: %t", err, ret, takes)
+		}
+	}
+}
+
 // TestSchemaTakesAFindingThatRepeatsAnother checks that a reviewer's finding
 // can name the earlier one it repeats, and needn't.
 func TestSchemaTakesAFindingThatRepeatsAnother(t *testing.T) {
