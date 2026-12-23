@@ -82,11 +82,11 @@ func TestEachHandOverRefusalLeadsToTheStepThatSettlesIt(t *testing.T) {
 		"no security review at high risk": {func(t *testing.T, f testCrew, task Task, sha string) {
 			f.recordAll(t, task, sha)
 			f.set(t, task, "risk", "high")
-		}, "RefusedSecurity", worker.SecurityReviewing{}, "high risk"},
+		}, "RefusedSecurity", worker.SecurityReviewing{}, "no security review recorded, and the task is high risk"},
 		"no security review on a sensitive path": {func(t *testing.T, f testCrew, task Task, sha string) {
 			f.recordAll(t, task, sha)
 			f.setting(t, "SENSITIVE_PATHS=a.go")
-		}, "RefusedSecurity", worker.SecurityReviewing{}, "high risk"},
+		}, "RefusedSecurity", worker.SecurityReviewing{}, "no security review recorded, and the task is high risk"},
 		"no automated review": {func(t *testing.T, f testCrew, task Task, sha string) {
 			f.recordAll(t, task, sha)
 			f.set(t, task, "auto_review", "1")
@@ -136,8 +136,9 @@ func TestARefusedHandOverMovesTheTaskAndLeavesItsPR(t *testing.T) {
 	before := f.fakes.gh.PRs[0].Body
 
 	moved := f.handedOver(t, task)
-	if moved.Move != "RefusedSecurity" || moved.Step != "security-reviewing" || moved.Why != "high risk" {
-		t.Errorf("the hand-over made the move %s to %s: %s; want RefusedSecurity to security-reviewing: high risk", moved.Move, moved.Step, moved.Why)
+	why := "no security review recorded, and the task is high risk"
+	if moved.Move != "RefusedSecurity" || moved.Step != "security-reviewing" || moved.Why != why {
+		t.Errorf("the hand-over made the move %s to %s: %s; want RefusedSecurity to security-reviewing: %s", moved.Move, moved.Step, moved.Why, why)
 	}
 	if now := f.fakes.gh.PRs[0].Body; now != before {
 		t.Errorf("the refused hand-over wrote the PR body\n%s", now)

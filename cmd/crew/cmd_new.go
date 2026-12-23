@@ -643,7 +643,7 @@ func (c *Crew) checkReadyForUser(p *Project, t Task) error {
 	}
 	if awaitsSecurity {
 		return refuse("RefusedSecurity", worker.HandingOver.RefusedSecurity,
-			"high risk", fmt.Sprintf(": run /security-review, act on its findings, record them with crew record-security-review %s '<what it found, and what you did about each>', then hand over again", t.ID()))
+			"no security review recorded, and the task is high risk", fmt.Sprintf(": run /security-review, act on its findings, record them with crew record-security-review %s '<what it found, and what you did about each>', then hand over again", t.ID()))
 	}
 	awaits, err := t.AwaitsAutomatedReview(p.Settings["AUTO_REVIEWS"])
 	if err != nil {
