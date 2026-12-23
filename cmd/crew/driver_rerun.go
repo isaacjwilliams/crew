@@ -143,17 +143,10 @@ func (d driver) callPrompt(records []Record, step worker.Caller, session string,
 // refused or not. A fresh session has none, and a call that ended otherwise may
 // not have taken its prompt in. Its last call was another step's when it settled
 // a conflict of this one, or when a repair (stepIn) put the task at a new one.
-// One made before the task last came to be handed over is an earlier run's: the
-// hand-over crew refused since then has the step done again.
+// A hand-over since that call was refused, and has the step done again.
 func lastReturned(records []Record, session, step string) bool {
-	last, ok := newest(records, func(r Record) bool {
-		if s := r.Stepped(); s != nil {
-			return s.Step == worker.HandingOver{}.Name()
-		}
-		c := r.Called()
-		return c != nil && c.Session == session
-	})
-	if !ok || last.Called() == nil {
+	last, ok := newest(records, func(r Record) bool { c := r.Called(); return c != nil && c.Session == session })
+	if !ok || handedOverSince(records, last) {
 		return false
 	}
 	entered := records[slices.IndexFunc(records, func(r Record) bool { return r.ID == last.Called().Step })]
@@ -162,6 +155,15 @@ func lastReturned(records []Record, session, step string) bool {
 	}
 	ended, ok := endOf(records, last.ID)
 	return ok && (ended.CallEnded().Outcome == callReturned || ended.CallEnded().Outcome == callRefused)
+}
+
+// handedOverSince is whether the task has entered HandingOver since the call.
+func handedOverSince(records []Record, call Record) bool {
+	last, _ := newest(records, func(r Record) bool {
+		s := r.Stepped()
+		return r.ID == call.ID || s != nil && s.Step == worker.HandingOver{}.Name()
+	})
+	return last.ID != call.ID
 }
 
 // refusalTold tells a call why crew refused the return before it.

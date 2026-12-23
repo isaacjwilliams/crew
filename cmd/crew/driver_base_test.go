@@ -87,7 +87,7 @@ func (f testCrew) driveOn(t *testing.T, task Task) string {
 	at := lastStep(t, task)
 	handsOver := slices.ContainsFunc(recordsAfter(t, task, before), func(r Record) bool {
 		s := r.Stepped()
-		return s != nil && (s.Move == moveHandedOver || strings.HasPrefix(s.Move, movesRefused))
+		return s != nil && (s.Move == moveHandedOver || isRefusal(s.Move))
 	})
 	if n := len(f.fakes.claude.Launches); n != 0 {
 		t.Errorf("crew started %d session(s), want none", n)

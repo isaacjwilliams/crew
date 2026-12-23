@@ -616,8 +616,9 @@ func handOverPR(c *Crew, t Task) (func() error, error) {
 }
 
 // checkReadyForUser makes the checks every hand-over of a build makes, whether
-// crew hand-over or the driver runs it, and refuses with a handOverRefusal. It
-// may raise the task's risk. Call it with the ledger lock held.
+// crew hand-over or the driver runs it. What a step can settle it refuses with a
+// handOverRefusal; any other error is a plain one. It may raise the task's risk.
+// Call it with the ledger lock held.
 func (c *Crew) checkReadyForUser(p *Project, t Task) error {
 	if t.PR() == "" && t.Get("pr_mode") != "none" {
 		return refuse("RefusedNoPR", worker.HandingOver.RefusedNoPR,
@@ -656,8 +657,7 @@ func (c *Crew) checkReadyForUser(p *Project, t Task) error {
 }
 
 // A handOverRefusal is a hand-over crew's checks refused, and the move that
-// takes the driver to the step that settles it. Any other error means crew
-// couldn't make its checks.
+// takes the driver to the step that settles it.
 type handOverRefusal struct {
 	error
 	next stepMove
@@ -945,8 +945,8 @@ func checkEvidence(t Task, repo string) error {
 		}
 	}
 	items := recorded.Naming(stale)
-	// Not a handOverRefusal: no step settles it, only a push, which the driver
-	// makes before it checks.
+	// Not a handOverRefusal: a push settles it, not a step. The driver has pushed
+	// by now, so only crew hand-over should come to this.
 	if items != "" && !staleHere && slices.ContainsFunc(work, branchWork.here) {
 		return fail("evidence for acceptance criteria %s ran on work the branch on origin doesn't have yet. Push the branch, then hand over again", items)
 	}
