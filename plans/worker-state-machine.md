@@ -712,8 +712,8 @@ type (
 		Fix  Commit `json:"fix"`
 	}
 	Exhaled struct {
-		Raised int    `json:"raised"`
-		Taken  int    `json:"taken"`
+		Raised int    `json:"raised" jsonschema:"minimum=0"`
+		Taken  int    `json:"taken" jsonschema:"minimum=0"`
 		Kept   string `json:"kept"`
 	}
 	Observed struct {
@@ -1475,7 +1475,7 @@ type Called struct {
 	Effort      string `json:"effort,omitempty"`
 	Fingerprint string `json:"fingerprint,omitempty"`
 	Host        string `json:"host"`
-	Head        string `json:"head"` // the branch's head as the call starts, in full
+	Head        string `json:"head,omitempty"` // the branch's head as the call starts, in full
 }
 
 // CallEnded: how a call ended, and what it cost.
@@ -1488,7 +1488,7 @@ type CallEnded struct {
 	Usage   agent.Usage     `json:"usage"`            // its tokens, its last request's context, its cost in dollars
 	Exited  bool            `json:"exited,omitempty"` // its process exited normally, so a resume restores its spend
 	Result  json.RawMessage `json:"result,omitempty"` // the return, once crew's checks pass
-	Head    string          `json:"head,omitempty"`   // the branch's head when the call returned, in full
+	Head    string          `json:"head,omitempty"`   // the branch's head as the call ended, in full
 }
 
 // EvidenceCommitted: crew evidence committed a file to crew's clone of the
