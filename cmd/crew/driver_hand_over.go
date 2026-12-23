@@ -60,7 +60,7 @@ func (d driver) handOver(step worker.HandingOver) error {
 		}
 		edit, err := d.readyToHandOver(p)
 		if refused, ok := errors.AsType[handOverRefusal](err); ok {
-			return d.ownMove(step, refused.next, refused.Error())
+			return d.ownMove(step, refused.next, refused.why)
 		}
 		if err != nil {
 			return err

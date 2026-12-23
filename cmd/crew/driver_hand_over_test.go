@@ -61,36 +61,36 @@ func TestEachHandOverRefusalLeadsToTheStepThatSettlesIt(t *testing.T) {
 		breaks func(t *testing.T, f testCrew, task Task, sha string)
 		move   string
 		to     worker.Step
-		why    string // in the refusal
+		why    string // all the step is told, SHA being the commit the evidence ran on
 	}{
 		"no criteria to show evidence for": {func(t *testing.T, f testCrew, task Task, _ string) {
 			brief := strings.ReplaceAll(contents(t, task.Doc), "\n- ", "\n")
 			if err := os.WriteFile(task.Path, []byte(brief), 0o644); err != nil {
 				t.Fatal(err)
 			}
-		}, moveRefusedCriteria, worker.GatheringEvidence{}, "has no '- ' items"},
-		"no evidence": {func(*testing.T, testCrew, Task, string) {}, "RefusedEvidence", worker.GatheringEvidence{}, "no evidence recorded"},
+		}, moveRefusedCriteria, worker.GatheringEvidence{}, "## Acceptance criteria has no '- ' items to show evidence for"},
+		"no evidence": {func(*testing.T, testCrew, Task, string) {}, "RefusedEvidence", worker.GatheringEvidence{}, "no evidence recorded for acceptance criteria 1, 2, 3 of 3"},
 		"evidence not run, with no user check": {func(t *testing.T, f testCrew, task Task, sha string) {
 			recordAllEvidence(t, task, sha, "ok")
-		}, "RefusedEvidence", worker.GatheringEvidence{}, "is recorded as not run"},
+		}, "RefusedEvidence", worker.GatheringEvidence{}, "evidence for acceptance criteria 3 is recorded as not run"},
 		"evidence on other work": {func(t *testing.T, f testCrew, task Task, sha string) {
 			f.recordAll(t, task, sha)
 			wt := gitRepo{t, f.worktree()}
 			wt.commit("more", "b.go", "package a\n")
 			wt.git("push", "-q", "origin", "HEAD:"+testBranch)
-		}, "RefusedEvidence", worker.GatheringEvidence{}, "ran on other work"},
+		}, "RefusedEvidence", worker.GatheringEvidence{}, "evidence for acceptance criteria 1 (on SHA), 2 (on SHA), 3 (on SHA) ran on other work than the branch has now, here and on origin"},
 		"no security review at high risk": {func(t *testing.T, f testCrew, task Task, sha string) {
 			f.recordAll(t, task, sha)
 			f.set(t, task, "risk", "high")
-		}, "RefusedSecurity", worker.SecurityReviewing{}, "run /security-review"},
+		}, "RefusedSecurity", worker.SecurityReviewing{}, "high risk"},
 		"no security review on a sensitive path": {func(t *testing.T, f testCrew, task Task, sha string) {
 			f.recordAll(t, task, sha)
 			f.setting(t, "SENSITIVE_PATHS=a.go")
-		}, "RefusedSecurity", worker.SecurityReviewing{}, "run /security-review"},
+		}, "RefusedSecurity", worker.SecurityReviewing{}, "high risk"},
 		"no automated review": {func(t *testing.T, f testCrew, task Task, sha string) {
 			f.recordAll(t, task, sha)
 			f.set(t, task, "auto_review", "1")
-		}, "RefusedNoReview", worker.Reviewing{Review: 1}, "automated review hasn't run"},
+		}, "RefusedNoReview", worker.Reviewing{Review: 1}, "automated review hasn't run for this task"},
 		"no PR": {func(t *testing.T, f testCrew, task Task, sha string) {
 			f.recordAll(t, task, sha)
 			f.set(t, task, "pr", "", "pr_mode", "ready")
@@ -114,8 +114,11 @@ func TestEachHandOverRefusalLeadsToTheStepThatSettlesIt(t *testing.T) {
 
 			_, err = driver{Crew: f.Crew, task: task}.readyToHandOver(p)
 			refused, ok := errors.AsType[handOverRefusal](err)
-			if !ok || !strings.Contains(refused.Error(), c.why) {
-				t.Fatalf("the checks gave %v, want a refusal with %q in it", err, c.why)
+			if !ok {
+				t.Fatalf("the checks gave %v, want a refusal", err)
+			}
+			if want := strings.ReplaceAll(c.why, "SHA", sha[:12]); refused.why != want {
+				t.Errorf("the step is told %q, want %q", refused.why, want)
 			}
 			if want := (stepMove{c.move, c.to}); refused.next != want {
 				t.Errorf("the refusal leads to %+v, want %+v", refused.next, want)
@@ -124,9 +127,8 @@ func TestEachHandOverRefusalLeadsToTheStepThatSettlesIt(t *testing.T) {
 	}
 }
 
-// A refused hand-over moves the task to the step its refusal leads to, told what
-// crew hand-over says, and leaves the PR as it was, though a body is recorded
-// for it.
+// A refused hand-over moves the task to the step its refusal leads to, told why,
+// and leaves the PR as it was, though a body is recorded for it.
 func TestARefusedHandOverMovesTheTaskAndLeavesItsPR(t *testing.T) {
 	f, task, sha := prTask(t)
 	f.recordAll(t, task, sha)
@@ -134,11 +136,8 @@ func TestARefusedHandOverMovesTheTaskAndLeavesItsPR(t *testing.T) {
 	before := f.fakes.gh.PRs[0].Body
 
 	moved := f.handedOver(t, task)
-	if moved.Move != "RefusedSecurity" || moved.Step != "security-reviewing" {
-		t.Errorf("the hand-over made the move %s to %s: %s; want RefusedSecurity to security-reviewing", moved.Move, moved.Step, moved.Why)
-	}
-	if err := cmdHandOver(f.Crew, []string{testTask}); err == nil || err.Error() != moved.Why {
-		t.Errorf("the step is told %q, want what crew hand-over says: %v", moved.Why, err)
+	if moved.Move != "RefusedSecurity" || moved.Step != "security-reviewing" || moved.Why != "high risk" {
+		t.Errorf("the hand-over made the move %s to %s: %s; want RefusedSecurity to security-reviewing: high risk", moved.Move, moved.Step, moved.Why)
 	}
 	if now := f.fakes.gh.PRs[0].Body; now != before {
 		t.Errorf("the refused hand-over wrote the PR body\n%s", now)
