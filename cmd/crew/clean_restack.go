@@ -263,8 +263,7 @@ func finishRestack(t Task, push Record, wt, commit string) (onNewBase bool, err 
 	if err != nil {
 		return false, cantRecord(err)
 	}
-	// git switch -C moves the branch to commit, and checks it out.
-	if !switchTo(wt, "refs/heads/"+rs.Branch, commit, "-C", rs.Branch, commit) {
+	if !rs.moveBranch(wt, commit) {
 		return false, fail("pushed %s's restack, but couldn't move %s here to %s: run git switch -C %s %s in %s, and crew tick records the restack", t.ID(), rs.Branch, cut(commit, 12), rs.Branch, commit, wt)
 	}
 	line := fmt.Sprintf("restack (%s): crew rebased the branch onto %s at %s and pushed it", rs.Reason, rs.NewBase, cut(rs.Onto, 12))
@@ -285,10 +284,18 @@ func finishRestack(t Task, push Record, wt, commit string) (onNewBase bool, err 
 }
 
 // onOrigin is origin's tip of the branch, as last fetched, and whether it holds
-// the commit rs moved onto: whether the push of rs went through.
+// the commit rs moved onto, as it does once the push of rs went through. A
+// branch that had merged its new base in held it before (madeIn).
 func (rs *Restack) onOrigin(repo string) (tip string, pushed bool) {
 	tip, _ = git(repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+rs.Branch)
 	return tip, tip != "" && gitOK(repo, "merge-base", "--is-ancestor", rs.Onto, tip)
+}
+
+// madeIn says whether rev, in repo, holds rs's rebase: the commit rs moved the
+// branch onto, without the branch's tip from before. A branch that merged its
+// new base in already holds that commit, with no rebase made.
+func (rs *Restack) madeIn(repo, rev string) bool {
+	return gitOK(repo, "merge-base", "--is-ancestor", rs.Onto, rev) && !gitOK(repo, "merge-base", "--is-ancestor", rs.From, rev)
 }
 
 // reattach checks the branch, which is at tip, out again in the worktree wt if
@@ -296,6 +303,12 @@ func (rs *Restack) onOrigin(repo string) (tip string, pushed bool) {
 func (rs *Restack) reattach(wt, tip string) bool {
 	on, _ := git(wt, "symbolic-ref", "--quiet", "HEAD")
 	return on != "" || switchTo(wt, "refs/heads/"+rs.Branch, tip, rs.Branch)
+}
+
+// moveBranch moves the branch here to commit, and checks it out in the worktree
+// wt. It's false when it can't.
+func (rs *Restack) moveBranch(wt, commit string) bool {
+	return switchTo(wt, "refs/heads/"+rs.Branch, commit, "-C", rs.Branch, commit)
 }
 
 // recordBase records in t's file, whose lines are ls, that its branch is on
