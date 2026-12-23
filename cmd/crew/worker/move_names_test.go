@@ -130,6 +130,23 @@ func TestMoveNamesAreThePinnedOnes(t *testing.T) {
 	}
 }
 
+// Any step's move has a name CheckMove takes, and so has a shared one.
+func TestCheckMove(t *testing.T) {
+	for name, want := range map[string]string{
+		"ReviewAnyway": "",
+		"dispatch":     "",
+		"Raised":       `no move is named "Raised"`,
+	} {
+		got := ""
+		if err := CheckMove(name); err != nil {
+			got = err.Error()
+		}
+		if got != want {
+			t.Errorf("CheckMove(%q) = %q, want %q", name, got, want)
+		}
+	}
+}
+
 // A name another step's move has is no name for this one's.
 func TestCheckMoveFrom(t *testing.T) {
 	for _, c := range []struct {
