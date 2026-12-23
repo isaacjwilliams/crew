@@ -134,6 +134,8 @@ type (
 	TurnBegan struct{}
 	// TurnEmpty ends a turn that had nothing to do, and returned nothing.
 	TurnEmpty struct{}
+	// Queued is a message from Call.Send that waits in the call to be taken in.
+	Queued struct{ ID string }
 	// Taken is a message from Call.Send, taken in.
 	Taken struct{ ID string }
 	// Background is what runs in the background now, each by its description:
@@ -159,6 +161,7 @@ func (ToolCall) event()   {}
 func (ToolDone) event()   {}
 func (TurnBegan) event()  {}
 func (TurnEmpty) event()  {}
+func (Queued) event()     {}
 func (Taken) event()      {}
 func (Background) event() {}
 func (Told) event()       {}

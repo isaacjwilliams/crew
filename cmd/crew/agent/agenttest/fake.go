@@ -356,6 +356,7 @@ func (c *call) act() error {
 		switch h := (<-c.happenings).(type) {
 		case message:
 			c.inbox = append(c.inbox, h)
+			c.write(agent.Queued{ID: h.id})
 		case interrupt:
 			if c.turn != nil {
 				c.stopForeground()

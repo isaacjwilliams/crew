@@ -12,7 +12,7 @@ Each obligation has a check that runs against any implementation, in a scratch d
 - **A2** A call that can't meet its schema ends its turn saying it has no result that meets the schema, and returns no result.
 - **A3** A call that resumes a session carries it on, in the same session, and its usage counts the earlier calls', for each model.
 - **A4** A call's events show each turn starting before the agent says or does anything in it, its text, its tool calls and their ends, a subagent's text under the tool call that started it, and background work starting and ending, each piece by an ID.
-- **A5** A message sent into a call is given an ID, and is taken in under that ID: one sent while a tool runs before the turn ends, and one sent after the turn has ended before it starts a new turn.
+- **A5** A message sent into a call is given an ID, and shows under that ID as queued, then as taken in: one sent while a tool runs before the turn ends, and one sent after the turn has ended before it starts a new turn.
 - **A6** An interrupt ends the turn, and what it was running, and the turn says it was interrupted. A call resuming the session carries on from what the interrupted turn did.
 - **A7** A call whose input closes mid-turn ends that turn before it exits: with its result, or saying it was interrupted.
 - **A8** A call whose input has closed exits only once its background work has ended. Work that ends between turns starts a turn, which tells the agent so, if only one with nothing to do.

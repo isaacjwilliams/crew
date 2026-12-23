@@ -255,7 +255,7 @@ claude -p --input-format stream-json --output-format stream-json --verbose \
 - **The prompt** carries the step's procedure, so the implementer's profile keeps only what applies to every step (item 20 of the review plan, `plans/review-findings.md`). It names the task file and what the step must return. It's the first message written to the call's stdin, as a stream-json user message (`{"type":"user","message":{"role":"user","content":"…"}}`), not an argument. No `initialize` control request is needed before it (L12).
 - **Input and output.** The call prints each event on stdout as it happens, one JSON line each: the worker's messages and tool calls, its subagents' (`--forward-subagent-text`, tagged with the `parent_tool_use_id` of the Agent call that started them), each message crew sent, echoed (`--replay-user-messages`), `command_lifecycle` events for each message sent with a `uuid`, tasks as they start and end (`task_started`, `task_notification`, `background_tasks_changed`), and a `result` line at the end of each turn. stdout goes straight to the run file, `runs/<project>/<task>/<call>.jsonl`, so the call writes it whether or not its driver is alive. The run file is in Claude Code's format, and only the implementation's `Read` decodes it, into crew's events. stdin is a pipe the driver holds, to send notes and the interrupt (see [Watching and steering a call](#watching-and-steering-a-call)). For `Read` (L12, L15):
   - A subagent's closing words are a text block of its own, under its `parent_tool_use_id`, so `Read` makes them the subagent's `Said` like the rest of its text. The spike saw them come as its `SubagentHandback` tool call's `message`; Claude Code 2.1.333 keeps that tool behind an opt-in, and in `-p` they came as text in every recording made since. Thinking blocks come through empty.
-  - `Call.Send` sets each message's `uuid`, so it knows the ID in advance, and Claude Code then gives `command_lifecycle` `queued`, `started` and `completed` events for it. `Taken` comes at `started`. The echo is no sign of its own: it's printed about when the message is taken in, and its `timestamp` is when the message was written.
+  - `Call.Send` sets each message's `uuid`, so it knows the ID in advance, and Claude Code then gives `command_lifecycle` `queued`, `started` and `completed` events for it. `Queued` comes at `queued`, and `Taken` at `started`. The echo is no sign of its own: it's printed about when the message is taken in, and its `timestamp` is when the message was written.
   - `Read` holds a `TurnEnded` back while a message has `started` and not yet reached `completed`, so the driver never closes stdin on one still being answered.
   - Foreground commands give a `task_started` too. Only `background_tasks_changed` lists the background work.
   - `rate_limit_event`, `system/thinking_tokens`, `keep_alive`, `tool_progress`, `system/task_progress` and `system/task_updated` lines can be skipped.
@@ -499,6 +499,7 @@ type (
 	}
 	TurnBegan  struct{}                        // comes before anything the agent says in the turn
 	TurnEmpty  struct{}                        // the turn had nothing to do
+	Queued     struct{ ID string }             // a message from Send that the call has yet to take in
 	Taken      struct{ ID string }             // a message from Send, taken in
 	Background struct{ Running, IDs []string } // what runs in the background now, by description and ID
 	Told       struct{ ID string }             // background work the agent knows has ended
@@ -510,6 +511,7 @@ func (ToolCall) event()   {}
 func (ToolDone) event()   {}
 func (TurnBegan) event()  {}
 func (TurnEmpty) event()  {}
+func (Queued) event()     {}
 func (Taken) event()      {}
 func (Background) event() {}
 func (Told) event()       {}

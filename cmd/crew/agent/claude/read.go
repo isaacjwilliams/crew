@@ -46,13 +46,15 @@ func (a *Agent) Read(spec agent.Spec, offset int64) ([]agent.Event, int64, error
 // events is what l tells crew of the call spec started, apart from what told
 // gives. It's read with limit, the last rate_limit_event before it. Most lines
 // tell crew nothing: the echo of a message crew sent, say, whose
-// command_lifecycle "started" line gives its Taken.
+// command_lifecycle lines give its Queued and its Taken.
 func (l Line) events(spec agent.Spec, limit rateLimit) []agent.Event {
 	switch {
 	case l.Type == "assistant":
 		return l.said()
 	case l.Type == "user" && !l.IsReplay:
 		return l.toolsDone()
+	case l.Type == "command_lifecycle" && l.State == "queued":
+		return []agent.Event{agent.Queued{ID: l.CommandUUID}}
 	case l.Type == "command_lifecycle" && l.State == "started":
 		return []agent.Event{agent.Taken{ID: l.CommandUUID}}
 	case l.Type == "system" && l.Subtype == "init":

@@ -81,6 +81,7 @@ func TestAFailedCheckSaysWhatItDidNotGet(t *testing.T) {
 		{"A22", "told", "no turn told the agent that its background work tool-1 had ended: "},
 		{"A23", "starts no turn", "a turn started once the call's group had ended: "},
 		{"A23", "while background work runs", "no event showed background work: "},
+		{"A5", "queued", "no event showed the message message-1 (sent while the tool ran) queued before it was taken in: "},
 		{"A5", "taken in", "the turn ended before the message message-1 (sent while the tool ran) was taken in"},
 		{"A5", "taken in after the turn", "the turn ended before the message message-2 (sent after the turn ended) was taken in"},
 		{"A5", "under its ID", "the turn ended before the message message-2 (sent after the turn ended) was taken in"},
@@ -463,7 +464,13 @@ func brokenFakes(t *testing.T) map[string]map[string]breakage {
 				return e
 			})}),
 		},
-		"a message sent into a call is taken in, under its ID, and one sent after its turn ended starts another": {
+		"a message sent into a call is queued and then taken in, under its ID, and one sent after its turn ended starts another": {
+			"queued": breaking(broken{read: eachEvent(func(e agent.Event) agent.Event {
+				if _, ok := e.(agent.Queued); ok {
+					return nil
+				}
+				return e
+			})}),
 			"taken in": breaking(broken{read: eachEvent(func(e agent.Event) agent.Event {
 				if _, ok := e.(agent.Taken); ok {
 					return nil

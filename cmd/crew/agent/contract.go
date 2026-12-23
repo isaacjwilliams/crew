@@ -79,7 +79,7 @@ var Contract = []Check{
 	check("A2", "a call that can't meet its schema returns no result", checkNoResult),
 	check("A3", "a resumed call carries on its session", checkResume),
 	check("A4", "a call's events show each turn starting before the agent speaks in it, its text, its tool calls, a subagent's text, and background work starting and ending", checkEvents),
-	check("A5", "a message sent into a call is taken in, under its ID, and one sent after its turn ended starts another", checkTaken),
+	check("A5", "a message sent into a call is queued and then taken in, under its ID, and one sent after its turn ended starts another", checkTaken),
 	check("A6", "an interrupt ends the turn and what it was running, and a call resuming the session carries on from it", checkInterrupt, "echo"),
 	check("A7", "a call whose input closes mid-turn finishes its turn or stops, and says which", checkInputClosed),
 	check("A8", "a call exits only once its background work is done, and starts a turn when that ends between turns", checkBackground, "./await", "touch"),
@@ -321,11 +321,13 @@ func checkTaken(ctx context.Context, impl Implementation, dir string) error {
 	return r.finish(ctx)
 }
 
-// wantTaken reads on until the message sent under id is taken in, which must
-// happen before the turn it falls in ends. sent says when it was sent, for the
+// wantTaken reads on until the message sent under id is queued, then taken in,
+// which must happen before the turn it falls in ends. sent says when it was sent, for the
 // error.
 func wantTaken(ctx context.Context, r *run, id, sent string) error {
+	queued := false
 	e, err := r.until(ctx, fmt.Sprintf("the message %s to be taken in, or the turn to end", id), func(e Event) bool {
+		queued = queued || e == Queued{ID: id}
 		_, ended := e.(TurnEnded)
 		return ended || e == Taken{ID: id}
 	})
@@ -334,6 +336,9 @@ func wantTaken(ctx context.Context, r *run, id, sent string) error {
 	}
 	if _, ended := e.(TurnEnded); ended {
 		return fmt.Errorf("the turn ended before the message %s (%s) was taken in", id, sent)
+	}
+	if !queued {
+		return fmt.Errorf("no event showed the message %s (%s) queued before it was taken in: %s", id, sent, r.heard())
 	}
 	return nil
 }

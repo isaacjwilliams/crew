@@ -650,6 +650,7 @@ func TestARecordedCallIsntDoneWhileATurnIsUnderWayOrDue(t *testing.T) {
 		{"a later turn has said nothing yet", "background-ends", starts, 2},
 		{"two commands ended untold", "background-both-end", returns, 1},
 		{"one of the two is still untold", "background-both-end", returns, 2},
+		{"a message is queued", "message-idle", messages, 1},
 		{"a message has just been taken in", "message-idle", messages, 2},
 	} {
 		t.Run(tc.dir+": "+tc.name, func(t *testing.T) {

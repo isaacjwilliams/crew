@@ -10,16 +10,23 @@ type Progress struct {
 	// told is whether the agent knows that each piece of background work so
 	// far has ended, by the work's ID.
 	told map[string]bool
+	// queued are the messages the call has yet to take in, by their IDs.
+	queued map[string]bool
 }
 
 // Add takes in the call's next event.
 func (p *Progress) Add(e Event) {
 	if p.told == nil {
-		p.told = map[string]bool{}
+		p.told, p.queued = map[string]bool{}, map[string]bool{}
 	}
 	switch e := e.(type) {
-	case TurnBegan, Taken:
+	case TurnBegan:
 		p.inTurn = true
+	case Queued:
+		p.queued[e.ID] = true
+	case Taken:
+		p.inTurn = true
+		delete(p.queued, e.ID)
 	case TurnEmpty:
 		p.inTurn = false
 	case TurnEnded:
@@ -46,10 +53,12 @@ func (p *Progress) Add(e Event) {
 func (p Progress) InputCanClose() bool { return p.returned && !p.running }
 
 // Done is whether the last turn to end is the call's last: no turn is under
-// way, and none is due. One is due for each piece of background work until the
-// agent knows that it has ended. So a call that died before such a turn never
-// reads as done.
-func (p Progress) Done() bool { return p.InputCanClose() && !p.inTurn && len(p.untold()) == 0 }
+// way, and none is due. One is due for each message until it's taken in, and for
+// each piece of background work until the agent knows that it has ended. So a
+// call that died before such a turn never reads as done.
+func (p Progress) Done() bool {
+	return p.InputCanClose() && !p.inTurn && len(p.queued) == 0 && len(p.untold()) == 0
+}
 
 // untold are the IDs of the background work so far that, as far as the agent
 // knows, still runs.
