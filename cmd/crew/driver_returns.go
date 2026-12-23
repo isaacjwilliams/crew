@@ -27,10 +27,10 @@ type returned struct {
 	question string
 	next     stepMove
 	commits  []worker.Commit // every commit its result names
-	// check is the step's own check of the result, nil when it has none or crew
+	// stepCheck is the step's own check of the result, nil when it has none or crew
 	// can't read the return. Its records are the task's, with this call's and its
 	// end as the last two. Its error is every reason to refuse the return.
-	check func(d driver, records []Record) error
+	stepCheck func(d driver, records []Record) error
 	// work is the step's own work with the result, nil when it has none. It
 	// may need origin or GitHub (driver.branchOnOrigin, driver.gh), and fails
 	// with a wait when it can't reach them: the move is then made later, from
@@ -89,7 +89,7 @@ var readingOf = func(step worker.Step) reading {
 // readAs reads a return whose result is an R, and makes next's move from it.
 func readAs[R any](next func(R) stepMove) reading { return readChecked(next, nil) }
 
-// readChecked is readAs for a step with a check of its own (returned.check).
+// readChecked is readAs for a step with a check of its own (returned.stepCheck).
 // A return it refuses still gives the commits it names, so they're checked too.
 func readChecked[R any](next func(R) stepMove, check func(driver, []Record, R) error) reading {
 	return func(b json.RawMessage) (returned, error) {
@@ -98,7 +98,7 @@ func readChecked[R any](next func(R) stepMove, check func(driver, []Record, R) e
 		if err == nil && ret.Result != nil {
 			got.next = next(*ret.Result)
 			if check != nil {
-				got.check = func(d driver, records []Record) error { return check(d, records, *ret.Result) }
+				got.stepCheck = func(d driver, records []Record) error { return check(d, records, *ret.Result) }
 			}
 		}
 		return got, err
@@ -168,15 +168,16 @@ func (read reading) take(ret agent.Return) (returned, error) {
 	return returned{}, fmt.Errorf("%w: %s", ret.Err, ret.Message)
 }
 
-// check is how a call ended, with the branch's head then, once crew has checked
-// its return's work: nothing
+// check is how a call ended, once crew has checked its return's work: nothing
 // the call did is left uncommitted, the worktree is on the task's branch, and
 // that branch here holds every commit the result names. Then come the step's own
-// checks (returned.check). Whether origin has the commits decides nothing, so
+// checks (returned.stepCheck). Whether origin has the commits decides nothing, so
 // origin out of reach refuses no return. A return that fails a check is refused,
 // with every reason at once: take's first, if it refused it too. A call that
 // didn't return ended as it did. records are the task's before the call.
 func (d driver) check(records []Record, call Record, ended CallEnded, got returned) CallEnded {
+	// Every call's end keeps the head, however it ended: what a call committed is
+	// counted from the heads at its start and its end (exhaleCommitted).
 	head, err := branchHead(d.task)
 	ended.Head = head
 	if ended.Outcome != callReturned && ended.Outcome != callRefused {
@@ -190,8 +191,8 @@ func (d driver) check(records []Record, call Record, ended CallEnded, got return
 	for _, commit := range got.commits {
 		err = errors.Join(err, branchHas(wt, branch, commit))
 	}
-	if got.check != nil {
-		err = errors.Join(err, got.check(d, append(slices.Clip(records), call, Record{Payload: &ended})))
+	if got.stepCheck != nil {
+		err = errors.Join(err, got.stepCheck(d, append(slices.Clip(records), call, Record{Payload: &ended})))
 	}
 	if err == nil {
 		return ended
