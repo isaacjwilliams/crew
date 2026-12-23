@@ -63,25 +63,66 @@ func addUnchecked(t *testing.T, task Task, s Stepped) Record {
 	return r
 }
 
-// crew show and crew status say why a task can go no further, and stop saying
-// so once a step crew has is on record. A step the task has left is no trouble.
-func TestShowAndStatusSayWhenCrewCantLoadATasksStep(t *testing.T) {
-	c, task := nowLedger(t)
-	const note = `crew can't load the step it's in: no step is named "waiting"`
-	shows := func(want bool) {
-		t.Helper()
-		text, _ := taskWithRecords(task.Path)
-		if got := strings.Contains(text, "## Step\n001-task goes no further: "+note+"\n"); got != want {
-			t.Errorf("crew show says so: %v, want %v, in\n%s", got, want, text)
+// A stepped record is read whole, whatever this crew lacks of what it names, and
+// the task still takes other records.
+func TestSteppedRecordsNamingWhatCrewLacksAreRead(t *testing.T) {
+	for lacks, s := range map[string]Stepped{
+		"the step":            {Step: "waiting", Move: "Implemented"},
+		"the move":            {Step: "observing", Move: "Raised"},
+		"a field of its data": {Step: "reviewing", Move: "Opened", Data: json.RawMessage(`{"round":1}`)},
+	} {
+		task := learnTask(t, "## Log\n")
+		addUnchecked(t, task, s)
+		if records, err := task.Records(); err != nil || len(records) != 1 || !reflect.DeepEqual(records[0].Stepped(), &s) {
+			t.Errorf("without %s, the records read as %v, %v; want %+v", lacks, records, err, s)
 		}
-		if row := rowText(t, reportOn(c), "001-task"); strings.Contains(row, note) != want {
-			t.Errorf("001's row = %q, want %q in it: %v", row, note, want)
+		if _, err := task.ask("test", Question{Kind: QuestionWorker, Asker: "worker", For: "user", Text: "What now?"}); err != nil {
+			t.Errorf("without %s, the task takes no question: %v", lacks, err)
 		}
 	}
+}
+
+// stuckTask is a task in a ledger, at a step crew can't load, and why it's stuck.
+func stuckTask(t *testing.T) (c *Crew, task Task, why string) {
+	t.Helper()
+	c, task = nowLedger(t)
 	addUnchecked(t, task, Stepped{Step: "waiting", Move: "Implemented"})
-	shows(true)
+	return c, task, `crew can't load the step it's in: no step is named "waiting"`
+}
+
+// Only the step the task is in now can hold it up, and only until it's finished.
+func TestStuckBecause(t *testing.T) {
+	_, task, why := stuckTask(t)
+	if err := stuckBecause(task); err == nil || err.Error() != why {
+		t.Errorf("at a step crew lacks, the task is stuck because %v, want %s", err, why)
+	}
+	if err := task.Set("status", string(Abandoned)); err != nil {
+		t.Fatal(err)
+	}
+	if err := stuckBecause(task); err != nil {
+		t.Errorf("once finished, the task is still stuck because %v", err)
+	}
+
+	_, task, _ = stuckTask(t)
 	add(t, task, Record{Payload: &Stepped{Step: "observing", Move: "Under"}})
-	shows(false)
+	if err := stuckBecause(task); err != nil {
+		t.Errorf("at a step crew has, the task is still stuck because %v", err)
+	}
+}
+
+func TestShowSaysWhyATaskIsStuck(t *testing.T) {
+	_, task, why := stuckTask(t)
+	text, err := taskWithRecords(task.Path)
+	if want := "## Step\n001-task goes no further: " + why + "\n"; err != nil || !strings.Contains(text, want) {
+		t.Errorf("crew show gives %v and\n%s\nwant %q in it", err, text, want)
+	}
+}
+
+func TestStatusSaysWhyATaskIsStuck(t *testing.T) {
+	c, _, why := stuckTask(t)
+	if row := rowText(t, reportOn(c), "001-task"); !strings.Contains(row, why) {
+		t.Errorf("001's row = %q, want %q in it", row, why)
+	}
 }
 
 // A stepped record gives back the step it was written for, with the step that
