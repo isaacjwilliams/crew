@@ -75,6 +75,11 @@ func TestAFailedCheckSaysWhatItDidNotGet(t *testing.T) {
 	breaks := brokenFakes(t)
 	for _, tc := range []struct{ obligation, part, want string }{
 		{"A4", "its tool calls", "no event showed a tool call: "},
+		{"A4", "each turn starting", "no event showed a turn starting before the agent spoke in it: "},
+		{"A8", "starts a turn", "no turn told the agent that its background work tool-1 had ended: "},
+		{"A22", "told", "no turn told the agent that its background work tool-1 had ended: "},
+		{"A23", "starts no turn", "a turn started once the call's group had ended: "},
+		{"A23", "while background work runs", "no event showed background work: "},
 		{"A5", "taken in", "the turn ended before the message message-1 (sent while the tool ran) was taken in"},
 		{"A5", "taken in after the turn", "the turn ended before the message message-2 (sent after the turn ended) was taken in"},
 		{"A5", "under its ID", "the turn ended before the message message-2 (sent after the turn ended) was taken in"},
@@ -433,7 +438,17 @@ func brokenFakes(t *testing.T) map[string]map[string]breakage {
 			"the usage of the calls before": breaking(broken{read: eachEvent(usageOfEachTurnAlone())}),
 			"each model's usage":            breaking(broken{read: eachEvent(usageUnderANewModelEachTurn())}),
 		},
-		"a call's events show its text, its tool calls, a subagent's text, and background work starting and ending": {
+		"a call's events show each turn starting before the agent speaks in it, its text, its tool calls, a subagent's text, and background work starting and ending": {
+			"each turn starting": breaking(broken{read: eachEvent(without(func(e agent.Event, returned bool) bool {
+				return e == agent.InTurn{Now: true} && !returned
+			}))}),
+			"background work by an ID": breaking(broken{read: eachEvent(func(e agent.Event) agent.Event {
+				if e, ok := e.(agent.Background); ok {
+					e.IDs = nil
+					return e
+				}
+				return e
+			})}),
 			"its tool calls": breaking(broken{read: eachEvent(func(e agent.Event) agent.Event {
 				if _, ok := e.(agent.ToolCall); ok {
 					return nil
@@ -479,10 +494,42 @@ func brokenFakes(t *testing.T) map[string]map[string]breakage {
 				}}
 			}}),
 		},
-		"a call exits only once its background work is done": {
+		"a call exits only once its background work is done, and starts a turn when that ends between turns": {
 			"exits only once": breaking(broken{call: func(c agent.Call, _ agent.Spec) agent.Call {
 				return brokenCall{Call: c, wait: func() error { return nil }}
 			}}),
+			// Its first turn takes a while, as a live one may.
+			"starts a turn": breaking(broken{start: func(spec agent.Spec) agent.Spec {
+				spec.Prompt = strings.Replace(spec.Prompt, "\n- Return", "\n- Run this command in the foreground: ./hold 3\n- Return", 1)
+				return spec
+			}, read: eachEvent(without(func(e agent.Event, returned bool) bool {
+				_, ok := e.(agent.InTurn)
+				return ok && returned
+			}))}),
+		},
+		"an agent is told of background work that ends during a turn, in that turn or in one that starts after it": {
+			"told": breaking(broken{read: eachEvent(without(func(e agent.Event, returned bool) bool {
+				_, ok := e.(agent.Told)
+				return ok && !returned
+			}))}),
+		},
+		"a call ended after its turn, while background work runs, starts no turn": {
+			"starts no turn": breaking(broken{call: func(c agent.Call, spec agent.Spec) agent.Call {
+				return brokenCall{Call: c, wait: func() error {
+					err := c.Wait()
+					out, openErr := os.OpenFile(spec.Output, os.O_APPEND|os.O_WRONLY, 0)
+					if openErr != nil {
+						return openErr
+					}
+					defer out.Close()
+					fmt.Fprintln(out, `{"in_turn":{"Now":true}}`)
+					return err
+				}}
+			}}),
+			"while background work runs": breaking(broken{read: eachEvent(without(func(e agent.Event, _ bool) bool {
+				_, ok := e.(agent.Background)
+				return ok
+			}))}),
 		},
 		"ending a call's group leaves nothing it started running, and the call exits with an error": {
 			"nothing running": breaking(broken{start: func(spec agent.Spec) agent.Spec {
@@ -649,6 +696,20 @@ func afterTheFirstTaken(change func(agent.Taken) agent.Event) func(agent.Event) 
 			return e
 		}
 		return change(t)
+	}
+}
+
+// without drops the events drops takes, given whether a turn has ended by then.
+func without(drops func(e agent.Event, returned bool) bool) func(agent.Event) agent.Event {
+	var ended atomic.Bool
+	return func(e agent.Event) agent.Event {
+		if _, ok := e.(agent.TurnEnded); ok {
+			ended.Store(true)
+		}
+		if drops(e, ended.Load()) {
+			return nil
+		}
+		return e
 	}
 }
 
