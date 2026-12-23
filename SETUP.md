@@ -214,7 +214,7 @@ To keep something of yours for one project's sessions, name it in `KEEP_LOADED` 
 KEEP_LOADED="stripe@claude-plugins-official chrome-devtools"
 ```
 
-Its workers and goal leads keep them, and so does its project lead and a lead for every project. A session that's running keeps what it started with. When what a session would load changes (you edit the list, or install a plugin or skill), the next time crew sends a worker or goal lead something it starts a fresh session, and a lead tells you to start a new one.
+Its workers and goal leads keep them, and so does its project lead and a lead for every project. A session that's running keeps what it started with. When you edit the list, the next time crew sends a worker or goal lead something it starts a fresh session, and a lead tells you to start a new one. A change to your own setup starts nothing fresh: a skill you install may stay on in a session that's already running, and is off in the next one crew starts. In the same way, when crew, the project or its repo gains a skill, plugin or server that shares a name with one of yours, a session that's already running may keep it off. The next one crew starts has it: `crew followup TASK --fresh --note "…"` starts a worker fresh.
 
 ## 4. AGENTS.md: how project conventions reach every agent
 

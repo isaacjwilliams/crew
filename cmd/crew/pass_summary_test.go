@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"testing"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
 // summaryRecords are the records of a task's reviews, each review run at its
@@ -34,11 +36,11 @@ func failing(r AutomatedReview, failed ...string) AutomatedReview { r.Failed = f
 func answering(r AutomatedReview, n int) AutomatedReview          { r.Rounds = n; return r }
 
 func fixed(severity Severity, title string) testFinding {
-	return testFinding{Finding{Severity: severity, Title: title}, "fixed in abc1234", ""}
+	return handled(Finding{Severity: severity, Title: title}, OutcomeFixed, inCommits("abc1234"))
 }
 
 func description(severity Severity, title string) testFinding {
-	return testFinding{Finding{Severity: severity, Title: title}, "fixed in the PR description", ""}
+	return handled(Finding{Severity: severity, Title: title}, OutcomeFixed, worker.Handling{InDescription: true})
 }
 
 const claude, codex = reviewerClaude, reviewerCodex
@@ -50,7 +52,7 @@ func TestPassSummary(t *testing.T) {
 	const top = "## Automated review\n\n"
 	for _, c := range []struct {
 		name    string
-		first   int
+		first   int // a pass after review 1 follows an earlier summary
 		reviews func(b *summaryRecords)
 		want    string
 	}{
@@ -142,37 +144,48 @@ func TestPassSummary(t *testing.T) {
 		{"each heading", 1, func(b *summaryRecords) {
 			b.review(wholePR(1, claude, codex),
 				fixed(SeverityMustFix, "a nil map"),
-				testFinding{Finding{Severity: SeverityShouldFix, Title: "an unclosed file"}, "fixed in def5678 (2 instances); proposal 015-close.md: its fix would cross criterion 3", ""},
-				testFinding{Finding{Severity: SeverityShouldFix, PreExisting: true, Title: "an old leak"}, "fixed in fed9876", ""},
-				testFinding{Finding{Severity: SeverityNitpick, Title: "a stale claim"}, "fixed in the PR description", ""},
-				testFinding{Finding{Severity: SeverityWithdrawn, Title: "a typo"}, "withdrawn in round 1", ""},
-				testFinding{Finding{Severity: SeverityMustFix, Split: true, Title: "an unchecked error"}, "not a defect: `e.go:5` checks it first", ""},
-				testFinding{Finding{Severity: SeverityFixLater, Title: "a long function"}, "proposal 013-split-it.md: its fix would take the PR past 1000 lines", ""},
-				testFinding{Finding{Severity: SeverityNitpick, Title: "a commit message"}, "recorded", ""},
-				testFinding{Finding{Severity: SeverityShouldFix, PreExisting: true, Title: "an old race"}, "proposal 014-race.md: its fix would change db/schema.rb, a sensitive path", ""},
-				testFinding{Finding{Severity: SeverityDisputed, Title: "a missing index"}, "left for the user", ""},
-				testFinding{Finding{Severity: SeverityUncertain, Title: "a slow query"}, "left for the user", ""},
-				testFinding{Finding{Severity: SeverityMustFix, Title: "a breaking rename"}, "left for the user: its fix would cross criterion 2", ""},
-				testFinding{Finding{Severity: SeverityFixLater, Title: "a cache"}, "left for the user: a day's work in the store", ""},
+				handled(Finding{Severity: SeverityShouldFix, Title: "an unclosed file"}, OutcomeFixed, worker.Handling{
+					Commits: inCommits("abc1234", "def5678").Commits, InDescription: true, Instances: 2, LeftUndone: worker.LeftUndone{Proposal: "015-close.md", Why: "its fix would cross criterion 3"}}),
+				handled(Finding{Severity: SeverityShouldFix, PreExisting: true, Title: "an old leak"}, OutcomeFixed, worker.Handling{
+					Commits: inCommits("fed9876").Commits, LeftUndone: worker.LeftUndone{Why: "also in the importer, which main has"}}),
+				handled(Finding{Severity: SeverityNitpick, Title: "a stale claim"}, OutcomeFixed, worker.Handling{InDescription: true}),
+				handled(Finding{Severity: SeverityFixLater, Title: "a long function"}, OutcomeProposal, worker.Handling{Proposal: "013-split-it.md", Why: "its fix would take the PR past 1000 lines"}),
+				handled(Finding{Severity: SeverityNitpick, Title: "a commit message"}, OutcomeRecorded, worker.Handling{}),
+				handled(Finding{Severity: SeverityShouldFix, PreExisting: true, Title: "an old race"}, OutcomeProposal, worker.Handling{Proposal: "014-race.md", Why: "its fix would change db/schema.rb, a sensitive path"}),
+				handled(Finding{Severity: SeverityDisputed, Title: "a missing index"}, OutcomeLeftForUser, worker.Handling{}),
+				handled(Finding{Severity: SeverityUncertain, Title: "a slow query"}, OutcomeLeftForUser, worker.Handling{}),
+				handled(Finding{Severity: SeverityMustFix, Title: "a breaking rename"}, OutcomeLeftForUser, worker.Handling{Why: "its fix would cross criterion 2"}),
+				handled(Finding{Severity: SeverityFixLater, Title: "a cache"}, OutcomeLeftForUser, worker.Handling{Why: "a day's work in the store"}),
 			)
-			b.review(sinceLast(2, claude, codex), testFinding{Finding{Severity: SeverityShouldFix, Flipped: true, Title: "a stale read"}, "left for the user: verdict changed since review 1", ""})
-			b.review(sinceLast(3, claude, codex), testFinding{Finding{Severity: SeverityDisputed, Title: "a leak"}, "left for the user: still open from review 2", ""})
+			b.review(sinceLast(2, claude, codex), handled(Finding{Severity: SeverityShouldFix, Flipped: true, Title: "a stale read"}, OutcomeLeftForUser, worker.Handling{Why: "verdict changed since review 1"}))
+			b.review(sinceLast(3, claude, codex), handled(Finding{Severity: SeverityDisputed, Title: "a leak"}, OutcomeLeftForUser, worker.Handling{StillOpenFrom: 2}))
 		}, top + "3 automated reviews ran before this PR was ready for you. Each was by a Claude reviewer and Codex. Review 1 read the whole PR, and the others only the commits since the last finished review. The last came back clean.\n\n" +
-			"**Fixed**\n- [must fix] a nil map (abc1234)\n- [should fix] an unclosed file (def5678)\n- [should fix] an old leak (fed9876)\n- [nitpick] a stale claim (PR description)\n\n" +
-			"**Set aside**\n- an unchecked error — `e.go:5` checks it first\n\n" +
+			"**Fixed**\n- [must fix] a nil map (abc1234)\n- [should fix] an unclosed file (abc1234, def5678, PR description)\n- [should fix] an old leak (fed9876)\n- [nitpick] a stale claim (PR description)\n\n" +
 			"**Left for later**\n- a long function — its fix would take the PR past 1000 lines\n\n" +
 			"**Already on main**\n- [should fix] an old race — its fix would change db/schema.rb, a sensitive path\n\n" +
-			"**Left for you**\n- a missing index — disputed\n- a slow query — couldn't be settled\n- a breaking rename — its fix would cross criterion 2\n- a cache — a day's work in the store\n" +
+			"**Left for you**\n- an old leak — also in the importer, which main has\n- a missing index — disputed\n- a slow query — couldn't be settled\n- a breaking rename — its fix would cross criterion 2\n- a cache — a day's work in the store\n" +
 			"- a stale read — reviews disagreed about it\n- a leak — still open from an earlier review\n"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			b := &summaryRecords{t: t}
 			c.reviews(b)
-			got, err := passSummary(recordedReviews(b.rs), c.first, "main")
+			got, err := passSummary(recordedReviews(b.rs), c.first, c.first > 1, "main")
 			if err != nil || got != c.want {
 				t.Errorf("passSummary = %v\n%s\nwant\n%s", err, got, c.want)
 			}
 		})
+	}
+}
+
+// A pass can start after reviews that never had a summary, so it doesn't say
+// it follows one.
+func TestPassSummaryAfterReviewsWithNoSummary(t *testing.T) {
+	b := &summaryRecords{t: t}
+	b.review(wholePR(1, claude))
+	b.review(sinceLast(2, claude))
+	want := "## Automated review\n\n1 automated review ran before this PR was ready for you. It was by a Claude reviewer. It read only the commits since review 1. It came back clean.\n"
+	if got, err := passSummary(recordedReviews(b.rs), 2, false, "main"); err != nil || got != want {
+		t.Errorf("passSummary = %v\n%s\nwant\n%s", err, got, want)
 	}
 }
 
@@ -181,34 +194,33 @@ func TestPassSummary(t *testing.T) {
 // pass shows in its own pass's summary.
 func TestPassSummaryShowsARepeatOnce(t *testing.T) {
 	b := &summaryRecords{t: t}
-	scan := b.review(wholePR(1, claude), testFinding{Finding{Severity: SeverityFixLater, Title: "a slow scan"}, "proposal 013-scan.md", ""})
-	b.review(sinceLast(2, claude), testFinding{Finding{Severity: SeverityShouldFix, Title: "a slow scan", Repeats: scan[0]}, "fixed in def5678", ""})
+	scan := b.review(wholePR(1, claude), handled(Finding{Severity: SeverityFixLater, Title: "a slow scan"}, OutcomeProposal, worker.Handling{Proposal: "013-scan.md", Why: "its fix would take the PR past 1000 lines"}))
+	b.review(sinceLast(2, claude), handled(Finding{Severity: SeverityShouldFix, Title: "a slow scan", Repeats: scan[0]}, OutcomeFixed, inCommits("def5678")))
 	b.review(sinceLast(3, claude))
 	want := "## Automated review\n\n3 automated reviews ran before this PR was ready for you. Each was by a Claude reviewer. Review 1 read the whole PR, and the others only the commits since the last finished review. The last came back clean.\n\n" +
 		"**Fixed**\n- [should fix] a slow scan (def5678)\n"
-	if got, err := passSummary(recordedReviews(b.rs), 1, "main"); err != nil || got != want {
+	if got, err := passSummary(recordedReviews(b.rs), 1, false, "main"); err != nil || got != want {
 		t.Errorf("passSummary = %v\n%s\nwant\n%s", err, got, want)
 	}
 	want = "## Automated review\n\n2 more automated reviews of this PR ran since the last summary. Each was by a Claude reviewer. Each read only the commits since the last finished review. The last came back clean.\n\n" +
 		"**Fixed**\n- [should fix] a slow scan (def5678)\n"
-	if got, err := passSummary(recordedReviews(b.rs), 2, "main"); err != nil || got != want {
+	if got, err := passSummary(recordedReviews(b.rs), 2, true, "main"); err != nil || got != want {
 		t.Errorf("passSummary from review 2 = %v\n%s\nwant\n%s", err, got, want)
 	}
 }
 
-// A repeat that settled nothing, because it was withdrawn or is still open
-// from a review of the pass, leaves the finding it repeats its own line.
+// A repeat that settled nothing, because it's still open from a review of the
+// pass, leaves the finding it repeats its own line.
 func TestPassSummaryKeepsTheLineARepeatDidntSettle(t *testing.T) {
 	b := &summaryRecords{t: t}
 	first := b.review(wholePR(1, claude, codex), fixed(SeverityMustFix, "a nil map"),
-		testFinding{Finding{Severity: SeverityMustFix, Title: "a breaking rename"}, "left for the user: its fix would cross criterion 2", ""})
+		handled(Finding{Severity: SeverityMustFix, Title: "a breaking rename"}, OutcomeLeftForUser, worker.Handling{Why: "its fix would cross criterion 2"}))
 	b.review(sinceLast(2, claude, codex),
-		testFinding{Finding{Severity: SeverityWithdrawn, Title: "a nil map", Repeats: first[0]}, "withdrawn in round 1", ""},
-		testFinding{Finding{Severity: SeverityMustFix, Title: "a breaking rename", Repeats: first[1]}, "left for the user: still open from review 1", ""})
+		handled(Finding{Severity: SeverityMustFix, Title: "a breaking rename", Repeats: first[1]}, OutcomeLeftForUser, worker.Handling{StillOpenFrom: 1}))
 	want := "## Automated review\n\n2 automated reviews ran before this PR was ready for you. Each was by a Claude reviewer and Codex. Review 1 read the whole PR, and the other only the commits since the last finished review. The last came back clean.\n\n" +
 		"**Fixed**\n- [must fix] a nil map (abc1234)\n\n" +
 		"**Left for you**\n- a breaking rename — its fix would cross criterion 2\n"
-	if got, err := passSummary(recordedReviews(b.rs), 1, "main"); err != nil || got != want {
+	if got, err := passSummary(recordedReviews(b.rs), 1, false, "main"); err != nil || got != want {
 		t.Errorf("passSummary = %v\n%s\nwant\n%s", err, got, want)
 	}
 }
@@ -218,16 +230,14 @@ func TestPassSummaryKeepsTheLineARepeatDidntSettle(t *testing.T) {
 func TestPassSummaryFollowsRepeatsThroughOnesThatSettledNothing(t *testing.T) {
 	b := &summaryRecords{t: t}
 	first := b.review(wholePR(1, claude, codex), fixed(SeverityMustFix, "a nil map"),
-		testFinding{Finding{Severity: SeverityMustFix, Title: "a breaking rename"}, "left for the user: its fix would cross criterion 2", ""})
+		handled(Finding{Severity: SeverityMustFix, Title: "a breaking rename"}, OutcomeLeftForUser, worker.Handling{Why: "its fix would cross criterion 2"}))
 	second := b.review(sinceLast(2, claude, codex),
-		testFinding{Finding{Severity: SeverityWithdrawn, Title: "a nil map", Repeats: first[0]}, "withdrawn in round 1", ""},
-		testFinding{Finding{Severity: SeverityMustFix, Title: "a breaking rename", Repeats: first[1]}, "left for the user: still open from review 1", ""})
+		handled(Finding{Severity: SeverityMustFix, Title: "a breaking rename", Repeats: first[1]}, OutcomeLeftForUser, worker.Handling{StillOpenFrom: 1}))
 	b.review(sinceLast(3, claude, codex),
-		testFinding{Finding{Severity: SeverityMustFix, Title: "a nil map", Repeats: second[0]}, "fixed in def5678", ""},
-		testFinding{Finding{Severity: SeverityMustFix, Title: "a breaking rename", Repeats: second[1]}, "fixed in def5678", ""})
+		handled(Finding{Severity: SeverityMustFix, Title: "a breaking rename", Repeats: second[0]}, OutcomeFixed, inCommits("def5678")))
 	want := "## Automated review\n\n3 automated reviews ran on this PR. Each was by a Claude reviewer and Codex. Review 1 read the whole PR, and the others only the commits since the last finished review. Review didn't settle after 3 reviews, so this PR isn't ready yet. The latest fixes haven't been reviewed again.\n\n" +
-		"**Fixed**\n- [must fix] a nil map (def5678)\n- [must fix] a breaking rename (def5678)\n"
-	if got, err := passSummary(recordedReviews(b.rs), 1, "main"); err != nil || got != want {
+		"**Fixed**\n- [must fix] a nil map (abc1234)\n- [must fix] a breaking rename (def5678)\n"
+	if got, err := passSummary(recordedReviews(b.rs), 1, false, "main"); err != nil || got != want {
 		t.Errorf("passSummary = %v\n%s\nwant\n%s", err, got, want)
 	}
 }
@@ -243,31 +253,37 @@ func TestPassSummaryTakesTheAuthorsJudgement(t *testing.T) {
 		testFinding{Finding: Finding{Severity: SeverityMustFix, Title: "a missing index"}},
 		testFinding{Finding: Finding{Severity: SeverityMustFix, Flipped: true, Title: "a race"}},
 		testFinding{Finding: Finding{Severity: SeverityMustFix, Flipped: true, Title: "a breaking rename"}})
-	judge := func(finding, words string, judged FindingOutcome) {
-		b.rs.judge(t, "2026-12-01 12:00", finding, words, judged)
+	judge := func(finding string, judged FindingOutcome) {
+		b.rs.judge(t, "2026-12-01 12:00", finding, judged)
 	}
-	judge(first[1], "proposal 013-split-it.md: its fix would take the PR past 1000 lines", FindingOutcome{Verdict: VerdictAgree, Severity: SeverityFixLater})
-	judge(second[0], "fixed in def5678", FindingOutcome{Verdict: VerdictAgree, Severity: SeverityNitpick})
-	judge(second[1], "left for the user", FindingOutcome{Verdict: VerdictDisagree, Severity: SeverityDisputed})
-	judge(second[2], "left for the user: verdict changed since review 1", FindingOutcome{Verdict: VerdictDisagree, Severity: SeverityDisputed, Flipped: true})
-	judge(second[3], "left for the user: its fix would cross criterion 2", FindingOutcome{Verdict: VerdictAgree, Severity: SeverityMustFix})
+	judge(first[1], FindingOutcome{Kind: OutcomeProposal, Handling: worker.Handling{Proposal: "013-split-it.md", Why: "its fix would take the PR past 1000 lines"}, Verdict: VerdictAgree, Severity: SeverityFixLater})
+	judge(second[0], FindingOutcome{Kind: OutcomeFixed, Handling: worker.Handling{Commits: inCommits("def5678").Commits, LeftUndone: worker.LeftUndone{Why: "also in the importer"}}, Verdict: VerdictAgree, Severity: SeverityNitpick})
+	judge(second[1], FindingOutcome{Kind: OutcomeLeftForUser, Verdict: VerdictDisagree, Severity: SeverityDisputed})
+	judge(second[2], FindingOutcome{Kind: OutcomeLeftForUser, Handling: worker.Handling{Why: "verdict changed since review 1"}, Verdict: VerdictDisagree, Severity: SeverityDisputed, Flipped: true})
+	judge(second[3], FindingOutcome{Kind: OutcomeLeftForUser, Handling: worker.Handling{Why: "its fix would cross criterion 2"}, Verdict: VerdictAgree, Severity: SeverityMustFix})
 	want := "## Automated review\n\n2 automated reviews ran before this PR was ready for you. Each was by a Claude reviewer. Review 1 read the whole PR, and the other only the commits since the last finished review. The last came back clean; the small improvement made after it hasn't been reviewed again.\n\n" +
 		"**Fixed**\n- [must fix] a nil map (abc1234)\n- [nitpick; its reviewer said must fix] another nil map (def5678)\n\n" +
 		"**Left for later**\n- a long function — its fix would take the PR past 1000 lines\n\n" +
-		"**Left for you**\n- [disputed; its reviewer said must fix] a missing index — disputed\n- [disputed; its reviewer said must fix] a race — disputed, reviews disagreed about it\n- a breaking rename — its fix would cross criterion 2\n"
-	if got, err := passSummary(recordedReviews(b.rs), 1, "main"); err != nil || got != want {
+		"**Left for you**\n- [nitpick; its reviewer said must fix] another nil map — also in the importer\n- [disputed; its reviewer said must fix] a missing index — disputed\n- [disputed; its reviewer said must fix] a race — disputed, reviews disagreed about it\n- a breaking rename — its fix would cross criterion 2\n"
+	if got, err := passSummary(recordedReviews(b.rs), 1, false, "main"); err != nil || got != want {
 		t.Errorf("passSummary = %v\n%s\nwant\n%s", err, got, want)
 	}
 }
 
 // A pass ends once each of its findings has an outcome, so a summary of one
-// that hasn't fails, as does one of a pass with no reviews.
+// that hasn't fails. So does one of an outcome recorded in words, whose parts
+// crew can't tell, and one of a pass with no reviews.
 func TestPassSummaryRefusals(t *testing.T) {
 	b := &summaryRecords{t: t}
 	b.review(wholePR(1, claude), testFinding{Finding{Severity: SeverityMustFix, Title: "a nil map"}, "", ""})
+	b.review(sinceLast(2, claude), testFinding{Finding{Severity: SeverityMustFix, Title: "a race"}, "fixed in abc1234", ""})
 	reviews := recordedReviews(b.rs)
-	for first, want := range map[int]string{1: "finding 1.1 has no outcome recorded yet", 2: "there's no review 2 to start the pass"} {
-		if _, err := passSummary(reviews, first, "main"); err == nil || err.Error() != want {
+	for first, want := range map[int]string{
+		1: "finding 1.1 has no outcome recorded yet",
+		2: "finding 2.1 has its outcome recorded only in words",
+		3: "there's no review 3 to start the pass",
+	} {
+		if _, err := passSummary(reviews, first, false, "main"); err == nil || err.Error() != want {
 			t.Errorf("passSummary from review %d: %v, want %s", first, err, want)
 		}
 	}

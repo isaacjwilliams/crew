@@ -47,9 +47,12 @@ func (d driver) branchIsTheDrivers() bool {
 	if d.task.Kind() == KindSpike {
 		return false
 	}
-	_, step, _, err := d.current()
-	_, ongoing := step.(worker.Ongoing)
-	return err == nil && ongoing
+	p, err := d.current()
+	if err != nil {
+		return false
+	}
+	_, ongoing := p.step.(worker.Ongoing)
+	return ongoing
 }
 
 // branchOnOrigin brings the task's branch here and origin's to the same
@@ -72,10 +75,44 @@ func (d driver) branchOnOrigin() error {
 	return d.pushBranch()
 }
 
-// fetch brings origin's branches here as they are now.
+// fetch brings origin's branches here as they are now, and drops the ones origin
+// has deleted. The clone is shared, so a branch it moves or drops can be the
+// parent's of any task: crew notes first where they all start.
 func (d driver) fetch() error {
+	if err := d.noteBaseSHAs(); err != nil {
+		return err
+	}
 	if out, err := gitCombined(d.task.Worktree(), "fetch", "--quiet", "--prune", "origin"); err != nil {
 		return waitOn(out, err)
+	}
+	return nil
+}
+
+// noteBaseSHAs records where the branch of each of the project's stacked tasks
+// in flight starts on its parent's (noteStart), from origin's branches as last
+// fetched.
+func (d driver) noteBaseSHAs() error {
+	p, err := d.loadProject(d.task.Project())
+	if err != nil {
+		return err
+	}
+	defer d.unlock()
+	if err := d.lock(); err != nil {
+		return err
+	}
+	idx, changed := d.branches(p.Name), false
+	for _, t := range d.tasks(p.Name) {
+		if !t.Status().InFlight() {
+			continue
+		}
+		moved, err := idx.noteStart(t, p.Repo())
+		if err != nil {
+			return fail("%s: can't record base_sha: %v", t.ID(), err)
+		}
+		changed = changed || moved
+	}
+	if changed {
+		d.commit("sync " + p.Name)
 	}
 	return nil
 }
@@ -211,7 +248,7 @@ func (d driver) noteWait(what string, why error) {
 	if why == nil {
 		return
 	}
-	log := d.path("runs", d.task.Project(), d.task.ID(), "drive.log")
+	log := filepath.Join(d.runsDir(), "drive.log")
 	f, err := openLog(log)
 	if err == nil {
 		_, err = fmt.Fprintf(f, "%s %s: %s\n", time.Now().Format(logTime), what, strings.TrimRight(why.Error(), "\n"))

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -466,24 +467,93 @@ func TestDriverWaitsOnAQuestionAboutTheBase(t *testing.T) {
 	}
 }
 
-// The lead answers a question about the base by setting it, so the step's next
-// call isn't told of the question. It's still told the answer to the step's own
-// earlier question.
-func TestDriverTellsACallNothingOfAQuestionAboutTheBase(t *testing.T) {
+// The answers told are the ones to the questions of the step the task is in,
+// since it came there, whatever its base check led to in between.
+func TestAnswersTold(t *testing.T) {
+	step := worker.Observing{}
+	flag, rename := answerTold("Keep the flag?", "Drop it."), answerTold("Rename it?", "Yes.")
+	asksOfTheFlag := func(t *testing.T, f testCrew, task Task) {
+		f.asksAndIsAnswered(t, task, step, "Keep the flag?", "Drop it.")
+	}
+	for name, c := range map[string]struct {
+		moves func(t *testing.T, f testCrew, task Task)
+		want  []string
+	}{
+		"no question": {func(*testing.T, testCrew, Task) {}, nil},
+		"two questions, oldest first": {func(t *testing.T, f testCrew, task Task) {
+			asksOfTheFlag(t, f, task)
+			f.asksAndIsAnswered(t, task, step, "Rename it?", "Yes.")
+		}, []string{flag, rename}},
+		"a question about the base since": {func(t *testing.T, f testCrew, task Task) {
+			asksOfTheFlag(t, f, task)
+			f.asksItsBase(t, task, step)
+			answerOpen(t, task, "I set it.")
+			f.moves(t, task, moveAnswered, step)
+		}, []string{flag}},
+		"a conflict since, settled by a call that asked too": {func(t *testing.T, f testCrew, task Task) {
+			asksOfTheFlag(t, f, task)
+			f.settlesAConflict(t, task, step)
+		}, []string{flag}},
+		"a question of the step before": {func(t *testing.T, f testCrew, task Task) {
+			asksOfTheFlag(t, f, task)
+			f.moves(t, task, "Found", worker.AddressingObserver{})
+		}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, step)
+			c.moves(t, f, task)
+			if told, err := answersTold(recordsAfter(t, task, 0)); err != nil || !slices.Equal(told, c.want) {
+				t.Errorf("answersTold = %q, %v; want %q", told, err, c.want)
+			}
+		})
+	}
+}
+
+// A step's next call is told the answer the step got before its base check found
+// a conflict.
+func TestDriverTellsACallItsAnswerFromBeforeAConflict(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
-	asked, err := task.ask("test", Question{Kind: QuestionWorker, Asker: "worker", For: "user", Text: "Keep the old flag?"})
+	f.asksAndIsAnswered(t, task, worker.Observing{}, "Keep the old flag?", "Drop it.")
+	f.settlesAConflict(t, task, worker.Observing{})
+
+	wantMade(t, f.driveTries(t, task, []try{tryAsks}), []made{
+		{"a", callReturned, told(worker.Observing{}, answerTold("Keep the old flag?", "Drop it."))},
+	})
+}
+
+// settlesAConflict has step's base check find a conflict, and a call settle it
+// once a question of its own is answered.
+func (f testCrew) settlesAConflict(t *testing.T, task Task, step worker.BaseChecked) {
+	t.Helper()
+	resolving := worker.Conflicted(step)
+	f.moves(t, task, moveConflicted, resolving)
+	f.asksAndIsAnswered(t, task, resolving, "Whose page wins?", "Ours.")
+	f.moves(t, task, moveResolved, resolving.Resolved(worker.Resolved{}))
+}
+
+// asksAndIsAnswered has the task's call at step ask question, and go back to the
+// step with the answer.
+func (f testCrew) asksAndIsAnswered(t *testing.T, task Task, step worker.Caller, question, answer string) {
+	t.Helper()
+	asked, err := task.ask("test", Question{Kind: QuestionWorker, Asker: "worker", For: "user", Text: question})
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.enter(t, task, worker.Asked(worker.Observing{}, asked[0].ID))
-	answerOpen(t, task, "Drop it.")
-	add(t, task, Record{Payload: &Stepped{Step: "observing", Move: moveAnswered}})
-	f.asksItsBase(t, task, worker.Observing{})
+	f.moves(t, task, "Asked", worker.Asked(step, asked[0].ID))
+	answerOpen(t, task, answer)
+	f.moves(t, task, moveAnswered, step)
+}
 
-	wantMade(t, f.driveTries(t, task, []try{tryAsks}, "I set it."), []made{
-		{"a", callReturned, told(worker.Observing{}, answerTold("Keep the old flag?", "Drop it."))},
-	})
+// moves records that move took the task to step.
+func (f testCrew) moves(t *testing.T, task Task, move string, step worker.Step) {
+	t.Helper()
+	data, err := worker.Data(step)
+	if err != nil {
+		t.Fatal(err)
+	}
+	add(t, task, Record{Payload: &Stepped{Step: step.Name(), Move: move, Data: data}})
 }
 
 // A call that runs again leaves no error to say how the one before it ended, so

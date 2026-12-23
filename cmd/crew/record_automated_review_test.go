@@ -101,10 +101,10 @@ func TestReviewLinesShowTheAuthorsSeverity(t *testing.T) {
 		testFinding{Finding: Finding{Severity: SeverityShouldFix, PreExisting: true, Title: "a leak"}},
 		testFinding{Finding: Finding{Severity: SeverityNitpick, Title: "a name"}})
 	at := "2026-12-01 11:00"
-	rs.judge(t, at, ids[0], "left for the user", FindingOutcome{Verdict: VerdictDisagree, Severity: SeverityDisputed})
-	rs.judge(t, at, ids[1], "left for the user", FindingOutcome{Verdict: VerdictDisagree, Severity: SeverityDisputed, Flipped: true})
-	rs.judge(t, at, ids[2], "fixed in abc1234", FindingOutcome{Verdict: VerdictAgree, Severity: SeverityShouldFix})
-	rs.judge(t, at, ids[3], "fixed in abc1234", FindingOutcome{Verdict: VerdictAgree, Severity: SeverityNitpick})
+	rs.judge(t, at, ids[0], FindingOutcome{Kind: OutcomeLeftForUser, Verdict: VerdictDisagree, Severity: SeverityDisputed})
+	rs.judge(t, at, ids[1], FindingOutcome{Kind: OutcomeLeftForUser, Verdict: VerdictDisagree, Severity: SeverityDisputed, Flipped: true})
+	rs.judge(t, at, ids[2], FindingOutcome{Kind: OutcomeFixed, Handling: inCommits("abc1234"), Verdict: VerdictAgree, Severity: SeverityShouldFix})
+	rs.judge(t, at, ids[3], FindingOutcome{Kind: OutcomeFixed, Handling: inCommits("abc1234"), Verdict: VerdictAgree, Severity: SeverityNitpick})
 	want := []string{
 		"  - 1.1 [disputed; its reviewer said must fix] a nil map: left for the user",
 		"  - 1.2 [flipped: disputed; its reviewer said flipped: must fix] a race: left for the user",

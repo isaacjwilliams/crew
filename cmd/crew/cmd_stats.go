@@ -112,8 +112,9 @@ type taskStats struct {
 	cleanAfter int // the reviews it took to come back clean, or 0 if none did
 
 	// The reviews' findings the user would ask about: those fixed, those the
-	// worker judged not a defect, and those left for the user (a disputed
-	// finding is both of the last two). Proposals, recorded nitpicks and
+	// worker judged not a defect, and those left for the user. A disputed finding
+	// is both of the last two, and one whose fix left something for the user is
+	// fixed and left for the user. Proposals, recorded nitpicks and
 	// withdrawn findings aren't reported.
 	fixed, setAside, leftForUser int
 
@@ -211,7 +212,7 @@ func statsOf(t Task, h history) (taskStats, error) {
 			if f.Outcome.Kind == OutcomeFixed {
 				s.fixed++
 			}
-			if f.Outcome.Kind == OutcomeLeftForUser {
+			if f.Outcome.leftForUser() {
 				s.leftForUser++
 			}
 			if f.SetAside() {

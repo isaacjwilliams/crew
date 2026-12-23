@@ -105,7 +105,7 @@ func reviewLines(reviews []recordedReview) []string {
 			finding, reviewers := f.judged(), f.Finding()
 			outcome := "no outcome yet"
 			if f.outcome != nil {
-				outcome = finding.Outcome.Text
+				outcome = finding.Outcome.sentence()
 			}
 			severity := besideReviewers(finding.agreed(), reviewers.agreed())
 			out = append(out, fmt.Sprintf("  - %d.%d [%s] %s: %s", r.Number, finding.Number, severity, finding.Title, outcome))

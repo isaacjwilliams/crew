@@ -1043,7 +1043,7 @@ func TestDriverWaitsForACallItCantRead(t *testing.T) {
 		t.Error("the driver let go of the task while its call ran")
 	}
 	id := onlyStarted(t, task)
-	want := testTask + " stays at observing, with no end on record for its call " + id + ": crew can't read what it did: a line that isn't JSON (its output is in " +
+	want := testTask + " stays at observing, with no end on record for its call " + id + ", since crew can't read what it did: a line that isn't JSON (its output is in " +
 		f.path("runs", "p", testTask, id+".jsonl") + ")"
 	if err == nil || err.Error() != want {
 		t.Errorf("the driver says %v, want %s", err, want)
@@ -1118,7 +1118,8 @@ func TestDriverStopsAtAWriteItCantMake(t *testing.T) {
 	for write, w := range driverWrites {
 		t.Run(write, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			task := f.taskAt(t, worker.Observing{})
+			// With its base on record, as dispatch leaves it, the base check writes nothing.
+			task := f.taskAt(t, worker.Observing{}, "base_sha: "+gitRepo{t, f.repo}.git("rev-parse", "main"))
 			_, err, why, started := f.driveFailingWrite(t, task, write, "the commit")
 			if err == nil || !strings.Contains(err.Error(), w.says) || !strings.Contains(err.Error(), why) {
 				t.Errorf("the driver says %v, want it to say %s and %s", err, w.says, why)

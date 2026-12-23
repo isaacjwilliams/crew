@@ -457,15 +457,9 @@ func TestStepWorkWaitsOnOrigin(t *testing.T) {
 			says: "gone",
 		},
 		"origin refuses the push": {
-			work: driver.branchOnOrigin,
-			ready: func(t *testing.T, f testCrew, wt gitRepo) func() {
-				hook := filepath.Join(f.origin, "hooks", "pre-receive")
-				if err := os.WriteFile(hook, []byte("#!/bin/sh\necho 'pushes are paused'\nexit 1\n"), 0o755); err != nil {
-					t.Fatal(err)
-				}
-				return func() { os.Remove(hook) }
-			},
-			says: "pushes are paused",
+			work:  driver.branchOnOrigin,
+			ready: func(t *testing.T, f testCrew, _ gitRepo) func() { return f.refusePushes(t) },
+			says:  "pushes are paused",
 		},
 		"gh can't reach GitHub": {
 			work: listsPRs,
@@ -532,6 +526,59 @@ func TestStepWorkWaitsOnOrigin(t *testing.T) {
 			}
 			if commits := f.recordCommits(t, task, from); !slices.Equal(commits, []string{"called ", "call_ended ", "stepped "}) {
 				t.Errorf("the ledger commits added %q, want the move made last, with no record but its own", commits)
+			}
+		})
+	}
+}
+
+// A fetch moves or drops the branches of the clone every task shares. Where a
+// child's own commits start on its parent's can be read only before it does, so
+// crew records that first, but not over a restack that's still open.
+func TestFetchNotesWhereEachChildStartsFirst(t *testing.T) {
+	for name, c := range map[string]struct {
+		change     func(origin gitRepo) // what happens to the parent's branch on origin
+		restacking bool
+	}{
+		"a parent's branch that's deleted":   {func(o gitRepo) { o.git("branch", "-D", parentBranch) }, false},
+		"a parent's branch that's rewritten": {func(o gitRepo) { o.git("branch", "-f", parentBranch, "main") }, false},
+		"a parent's branch that's replaced by one under its name": {func(o gitRepo) {
+			o.git("branch", "-D", parentBranch)
+			o.git("branch", parentBranch+"/again", "main")
+		}, false},
+		"a child being restacked": {func(o gitRepo) { o.git("branch", "-D", parentBranch) }, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			origin, here := gitRepo{t, f.origin}, gitRepo{t, f.repo}
+			start := origin.git("rev-parse", "main")
+			origin.git("branch", parentBranch, "main")
+			f.pushFromElsewhere(t, parentBranch, "parent.go", "package a // the parent's\n")
+			here.git("fetch", "-q", "origin")
+			parentTip := here.git("rev-parse", "origin/"+parentBranch)
+			here.git("branch", "agent/child", parentTip)
+			reportTask(t, f.Crew, "p", parentTask, false, "project: p", "status: pr-open", "base: main", "branch: "+parentBranch)
+			child := reportTask(t, f.Crew, "p", "002-child", false, "project: p", "status: working", "base: "+parentBranch, "branch: agent/child", "base_sha: "+start)
+			want := parentTip
+			if c.restacking {
+				want = start
+				if _, err := addRestackRecord(child, &Restack{Reason: parentTask + " moved", Branch: "agent/child", From: parentTip, Base: parentBranch, Cut: start, Onto: parentTip, NewBase: parentBranch}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			c.change(origin)
+
+			another := driver{Crew: f.Crew, task: f.task(t)}
+			if err := another.fetch(); err != nil {
+				t.Fatalf("fetch: %v", err)
+			}
+			if got := child.Get("base_sha"); got != want {
+				t.Errorf("the child's base_sha is %s, want %s", got, want)
+			}
+			refs := "--format=%(refname:lstrip=1) %(objectname)"
+			theirs := strings.ReplaceAll(origin.git("for-each-ref", refs, "refs/heads/"+parentBranch), "heads/", "origin/")
+			ours := strings.ReplaceAll(here.git("for-each-ref", refs, "refs/remotes/origin/"+parentBranch), "remotes/", "")
+			if ours != theirs {
+				t.Errorf("the clone has origin's branches at\n%s\nwant\n%s", ours, theirs)
 			}
 		})
 	}
