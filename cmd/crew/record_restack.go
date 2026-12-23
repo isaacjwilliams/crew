@@ -8,11 +8,12 @@ import "errors"
 // (driver.checkBase) once the branch here does. Either writes it under the
 // ledger lock before the rebase starts, and a restack_ended record settles it.
 // While it's open, no session starts in the task's worktree (launchSession),
-// and the next crew restack finishes it (finishCutShort), so a restack crew was
-// stopped in is never lost and never made twice.
+// and the next crew restack finishes it (finishCutShort), or the next base check
+// (settleRestack), so a restack crew was stopped in is never lost and never made
+// twice.
 //
-// It holds no rebased commit: once origin's branch holds Onto, origin has the
-// rebase, and the branch here moves to origin's tip.
+// It holds no rebased commit: once origin has the rebase, the branch here moves
+// to origin's tip. A branch that holds Onto may only have merged it (madeIn).
 type Restack struct {
 	Reason   string `json:"reason"`             // why it's needed: restackReason's answer
 	Branch   string `json:"branch"`             // the task's branch
@@ -80,8 +81,8 @@ func (e *RestackEnded) lines(r Record) []string {
 }
 
 // openRestack is the restack crew is making, or was stopped in, if there is
-// one. crew restack takes the task's restack lock before it starts one, and
-// settles any open one first, so there's at most one.
+// one. crew restack and a base check take the task's worktree lock before they
+// start one, and settle any open one first, so there's at most one.
 func openRestack(records []Record) (Item, bool) {
 	for _, i := range items(records, kindRestack) {
 		if i.Open() {
