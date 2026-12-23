@@ -298,6 +298,7 @@ func TestAStackedTasksSizeIsItsOwnCommits(t *testing.T) {
 				if gitOK(f.repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+parentBranch) {
 					t.Error("the clone still has the parent's branch")
 				}
+				wantOwnSize(t, task) // the size check had only this to go by
 			})
 		}
 	}
