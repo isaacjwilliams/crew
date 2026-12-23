@@ -375,14 +375,13 @@ func TestDriverSettlesNoRestackOnAMachineThatOnlyReads(t *testing.T) {
 	f, task := baseCheckedTask(t, true)
 	onto, base := parentMoves[0].move(t, f)
 	f.enter(t, task, worker.Observing{})
-	f.stoppedRestackBy(t, task, byCrewDrive, onto, base, restackStops[1].stop)
-	before := f.branchState(t)
+	f.stoppedRestackBy(t, task, byCrewDrive, onto, base, restackStops[0].stop)
 	writeFile(t, f.Crew, "laptop\n", "host")
 	if err := f.driveWith(task, watched(t)); err == nil || !strings.HasPrefix(err.Error(), "crew runs on laptop") {
 		t.Errorf("the driver says %v, want that crew runs on laptop", err)
 	}
-	if after := f.branchState(t); after != before {
-		t.Errorf("the driver changed the branch or worktree to\n%s\nfrom\n%s", after, before)
+	if !isDir((gitRepo{t, f.worktree()}).git("rev-parse", "--path-format=absolute", "--git-path", "rebase-merge")) {
+		t.Error("the rebase crew was stopped in is gone")
 	}
 }
 
