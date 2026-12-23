@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
 // sessionFor is the session a call made as next runs in, and whether it's a
@@ -71,6 +72,17 @@ func callsOn(records []Record, is func(*Called) bool) map[string]bool {
 		}
 	}
 	return calls
+}
+
+// callsOfStep are the IDs of the calls of step, each time the task was in it.
+func callsOfStep(records []Record, step worker.Step) map[string]bool {
+	entered := map[string]bool{}
+	for _, r := range records {
+		if s := r.Stepped(); s != nil && s.Step == step.Name() {
+			entered[r.ID] = true
+		}
+	}
+	return callsOn(records, func(c *Called) bool { return entered[c.Step] })
 }
 
 // spentAlone is what a call in session spent on its own, from totals, the
