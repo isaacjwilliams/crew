@@ -431,8 +431,9 @@ func checkBackground(ctx context.Context, impl Implementation, dir string) error
 
 // Contract: agent/A22
 // The turn's other command waits until the background one shows as ended, so
-// that end falls inside the turn. Whether the turn takes it in, or a turn after
-// it does, is up to the agent.
+// that end falls inside the turn, and either the turn takes it in or one after
+// it does. An agent that ends the turn without waiting passes too, if a turn
+// tells it of the end: then the case didn't come up.
 func checkBackgroundInTurn(ctx context.Context, impl Implementation, dir string) error {
 	r, err := begin(impl.New(), dir, "", answerSchema, background("./hold 1"), foreground("./await ended"), answers("done"))
 	if err != nil {
