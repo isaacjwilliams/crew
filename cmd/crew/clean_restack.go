@@ -399,7 +399,7 @@ func addRestackRecord(t Task, p Payload) (Record, error) {
 	if err != nil {
 		return Record{}, err
 	}
-	r := newRecord("crew restack", records)
+	r := newRecord(byCrewRestack, records)
 	r.Payload = p
 	return r, t.AddRecords(r)
 }

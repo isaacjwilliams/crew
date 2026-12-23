@@ -1460,6 +1460,12 @@ var restackStops = []struct {
 func (f testCrew) stoppedRestack(t *testing.T, task Task, onto, base string, stop func(t *testing.T, wt gitRepo, onto, cut string)) (reason string) {
 	t.Helper()
 	f.workers("done", false)
+	return f.stoppedRebase(t, task, byCrewRestack, onto, base, stop)
+}
+
+// stoppedRebase is stoppedRestack for a restack that the crew command by made.
+func (f testCrew) stoppedRebase(t *testing.T, task Task, by, onto, base string, stop func(t *testing.T, wt gitRepo, onto, cut string)) (reason string) {
+	t.Helper()
 	gitRepo{t, f.repo}.git("fetch", "-q", "origin")
 	reason = f.branches("p").restackReason(task, f.repo)
 	retarget := ""
@@ -1468,7 +1474,9 @@ func (f testCrew) stoppedRestack(t *testing.T, task Task, onto, base string, sto
 	}
 	wt := gitRepo{t, f.worktree()}
 	cut := task.Get("base_sha")
-	if _, err := addRestackRecord(task, &Restack{Reason: reason, Branch: testBranch, From: wt.git("rev-parse", "HEAD"), Base: parentBranch, Cut: cut, Onto: onto, NewBase: base, Retarget: retarget}); err != nil {
+	r := newRecord(by, recordsAfter(t, task, 0))
+	r.Payload = &Restack{Reason: reason, Branch: testBranch, From: wt.git("rev-parse", "HEAD"), Base: parentBranch, Cut: cut, Onto: onto, NewBase: base, Retarget: retarget}
+	if err := task.AddRecords(r); err != nil {
 		t.Fatal(err)
 	}
 	stop(t, wt, onto, cut)
