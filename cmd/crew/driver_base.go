@@ -106,8 +106,9 @@ func (d driver) settleRestack(p *Project) error {
 			return fail("crew was stopped in %s's restack, and couldn't record its base: %v", id, err)
 		}
 	}
-	// A rebase that's only here goes out with the next push.
-	pushed := rebased && gitOK(wt, "merge-base", "--is-ancestor", here, "refs/remotes/origin/"+rs.Branch)
+	// crew restack pushes its rebase before the branch here moves to it. A base
+	// check's rebase goes out later, with the driver's next push.
+	pushed := rebased && stopped.By != byCrewDrive
 	err = d.record("restack settled", func(add func(Payload) Record) error {
 		add(&RestackEnded{Restack: stopped.ID, Pushed: pushed})
 		return nil

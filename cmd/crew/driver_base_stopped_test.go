@@ -441,33 +441,34 @@ func TestDriverSettlesNoRestackWhileTheTaskNamesAnotherWorktree(t *testing.T) {
 	f.wantOn(t, task, onto, base, old, 2)
 }
 
-// A settled restack is recorded as pushed only when origin has its rebase. An
-// origin that's behind the branch here, and holds the new base from a merge of
-// it, has none.
-func TestBaseCheckRecordsWhetherOriginHasTheRebase(t *testing.T) {
+// A settled restack is recorded as crew would have ended it: pushed, when crew
+// restack made its rebase, whatever was committed since; with no push, when none
+// was made, or when a base check made it.
+func TestBaseCheckRecordsWhetherAStoppedRestackWasPushed(t *testing.T) {
 	for name, c := range map[string]struct {
 		by     string
 		stop   int // of restackStops
-		before func(wt gitRepo)
 		pushed bool
 	}{
-		"pushed": {"crew restack", 2, func(gitRepo) {}, true},
-		"never made, with the new base merged in": {byCrewDrive, 0, func(wt gitRepo) {
-			wt.git("fetch", "-q", "origin")
-			wt.git("merge", "-q", "--no-edit", "origin/main")
-			wt.git("push", "-q", "origin", testBranch)
-			wt.commit("since", "since.go", "package a // since\n")
-		}, false},
+		"crew restack's": {"crew restack", 3, true},
+		"crew restack's, never made, of a branch that merged its new base": {"crew restack", 0, false},
+		"a base check's": {byCrewDrive, 3, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task := baseCheckedTask(t, true)
+			f.workers("done", false)
 			onto, base := parentMoves[1].move(t, f)
-			c.before(gitRepo{t, f.worktree()})
+			wt := gitRepo{t, f.worktree()}
+			if c.stop == 0 {
+				wt.git("fetch", "-q", "origin")
+				wt.git("merge", "-q", "--no-edit", "origin/main")
+			}
 			f.enter(t, task, worker.Observing{})
 			f.stoppedRestackBy(t, task, c.by, onto, base, restackStops[c.stop].stop)
 			stopped, _ := openRestack(recordsAfter(t, task, 0))
-			if !c.pushed {
-				defer f.goAway(t)() // or the driver pushes the branch as it is first
+			if c.stop == 3 {
+				wt.commit("since", "since.go", "package a // since\n")
+				defer f.goAway(t)() // or the driver pushes that commit first
 			}
 			f.driveOn(t, task)
 			ended, ok := newest(recordsAfter(t, task, 0), func(r Record) bool {
