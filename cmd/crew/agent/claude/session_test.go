@@ -73,6 +73,23 @@ func TestFingerprintKeepsItsAnswerAndChangesWithEachInput(t *testing.T) {
 	}
 }
 
+// Settings that hold something of the user's own setup come with what counts
+// in their place, so only a change to that moves the fingerprint.
+func TestAnAgentsFingerprintCountsCountedSettingsInPlaceOfSettings(t *testing.T) {
+	fingerprint := func(settings, counted string) string {
+		return New(Config{Roles: map[agent.Role]Options{
+			agent.Implementer: {Settings: settings, CountedSettings: counted},
+		}}).Fingerprint(agent.Implementer)
+	}
+	before := fingerprint(`{"crews":1,"yours":1}`, `{"crews":1}`)
+	if after := fingerprint(`{"crews":1,"yours":2}`, `{"crews":1}`); after != before {
+		t.Errorf("a change to Settings alone moved the fingerprint from %s to %s", before, after)
+	}
+	if after := fingerprint(`{"crews":2,"yours":1}`, `{"crews":2}`); after == before {
+		t.Errorf("a change to CountedSettings left the fingerprint at %s", before)
+	}
+}
+
 // An agent's fingerprint for a role changes when the role's profile, a
 // subagent's profile or the flags every call starts with (its settings, say)
 // change. A call's model and effort aren't the agent's to hash: they come in

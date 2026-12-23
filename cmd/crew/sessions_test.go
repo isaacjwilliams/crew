@@ -167,9 +167,6 @@ func TestAWorkerWithoutAModelOrEffortLaunchesAsBefore(t *testing.T) {
 	if slices.Contains(unset.flags, "--model") || unset.model != "" {
 		t.Errorf("a worker without a model got one: %q, model %q", unset.flags, unset.model)
 	}
-	if want := claudecode.Fingerprint(unset.flags, c.agentFiles("implementer")...); unset.fingerprint != want {
-		t.Errorf("fingerprint = %s, want %s: only the flags and agent files count", unset.fingerprint, want)
-	}
 	// The model and effort are recorded and compared on their own, so they change neither.
 	if !slices.Equal(sonnet.flags, unset.flags) || sonnet.fingerprint != unset.fingerprint || sonnet.model != "sonnet" || sonnet.effort != "medium" {
 		t.Errorf("a model or effort changed the flags or fingerprint: %q %s, want %q %s", sonnet.flags, sonnet.fingerprint, unset.flags, unset.fingerprint)
@@ -605,10 +602,11 @@ func TestAgentFilesAreTheAgentsOwnAndEverySubagents(t *testing.T) {
 
 // Claude Code's agent, given the installed profiles and the home's subagents,
 // fingerprints an implementer as a worker's launcher does, so the fingerprints
-// tasks record still match once workers start through it.
+// tasks record still match once workers start through it. The implementer's
+// settings turn off what a worker's do of yours, and neither fingerprint counts it.
 func TestClaudeCodesFingerprintOfAnImplementerIsAWorkersLaunchers(t *testing.T) {
 	c := &Crew{Home: t.TempDir()}
-	t.Setenv("HOME", t.TempDir())
+	fakeYourSetup(t)
 	os.Mkdir(c.path("agents"), 0o755)
 	os.MkdirAll(installedAgents(), 0o755)
 	for _, a := range []string{"lead", "goal-lead", "implementer", "gardener", "reviewer", "casual-observer"} {
@@ -626,7 +624,11 @@ func TestClaudeCodesFingerprintOfAnImplementerIsAWorkersLaunchers(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	implementer := claudecode.Options{Profile: "implementer", PermissionMode: "auto", Autocompact: "400k", Settings: settings}
+	implementer := claudecode.Options{Profile: "implementer", PermissionMode: "auto", Autocompact: "400k",
+		Settings: settings.loaded, CountedSettings: settings.counted}
+	if !slices.Contains(launcher.flags, implementer.Settings) {
+		t.Errorf("a worker's launcher starts it with %q, want the settings Claude Code gives an implementer, %s", launcher.flags, implementer.Settings)
+	}
 	claudeCode := claudecode.New(claudecode.Config{Roles: map[agent.Role]claudecode.Options{agent.Implementer: implementer},
 		Profiles: installedAgents(), Subagents: c.subagents()})
 	if got := claudeCode.Fingerprint(agent.Implementer); got != launcher.fingerprint {
