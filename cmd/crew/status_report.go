@@ -871,7 +871,7 @@ func (s *statusView) notes(t Task) []wording {
 		}
 		notes = append(notes, goAheadNotes(t)...)
 	}
-	return slices.Concat(notes, s.waitedBy[t.Path], nowNote(t))
+	return slices.Concat(notes, stepNote(t), s.waitedBy[t.Path], nowNote(t))
 }
 
 // waitedFromElsewhere are notes on tasks, by file, naming the tasks in other

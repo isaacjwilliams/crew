@@ -1,7 +1,10 @@
 package main
 
 import (
+	"encoding/json"
+	"os"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
@@ -9,11 +12,117 @@ import (
 
 func TestSteppedRecordRefusals(t *testing.T) {
 	checkPayloadRefusals(t, map[string]string{
-		`"stepped":{"step":"","move":"Implemented"}`:                        "a stepped record needs its step and its move",
-		`"stepped":{"step":"exhaling","move":""}`:                           "a stepped record needs its step and its move",
-		`"stepped":{"step":"waiting","move":"Implemented"}`:                 `no step is named "waiting"`,
-		`"stepped":{"step":"reviewing","move":"Opened","data":{"round":1}}`: `step reviewing: json: unknown field "round"`,
+		`"stepped":{"step":"","move":"Implemented"}`: "a stepped record needs its step and its move",
+		`"stepped":{"step":"exhaling","move":""}`:    "a stepped record needs its step and its move",
 	})
+}
+
+// crew writes no stepped record it couldn't go on from.
+func TestWritingASteppedRecordRefusals(t *testing.T) {
+	cases := map[string]Stepped{
+		`no move is named "Raised"`:                   {Step: "observing", Move: "Raised"},
+		`no step is named "waiting"`:                  {Step: "waiting", Move: "Implemented"},
+		`step reviewing: json: unknown field "round"`: {Step: "reviewing", Move: "Opened", Data: json.RawMessage(`{"review":1,"round":1}`)},
+		`step resolving: no step is named "waiting"`:  {Step: "resolving", Move: "Conflicted", Data: json.RawMessage(`{"then":{"step":"waiting"}}`)},
+	}
+	for want, s := range cases {
+		task := learnTask(t, "## Log\n")
+		n := newRecord("test", nil)
+		n.Payload = &s
+		if err := task.AddRecords(n); err == nil || err.Error() != want {
+			t.Errorf("writing %+v = %v, want %s", s, err, want)
+		}
+		if records, err := task.Records(); err != nil || len(records) != 0 {
+			t.Errorf("after refusing %+v the task has the records %v, %v; want none", s, records, err)
+		}
+	}
+}
+
+// addUnchecked adds a stepped record this crew may refuse to write, as an
+// earlier or a newer crew wrote it.
+func addUnchecked(t *testing.T, task Task, s Stepped) Record {
+	t.Helper()
+	records, err := task.Records()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newRecord("test", records)
+	r.Payload = &s
+	line, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(task.RecordsPath(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.Write(append(line, '\n')); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// A stepped record is read whole, whatever this crew lacks of what it names, and
+// the task still takes other records.
+func TestSteppedRecordsNamingWhatCrewLacksAreRead(t *testing.T) {
+	for lacks, s := range map[string]Stepped{
+		"the step":            {Step: "waiting", Move: "Implemented"},
+		"the move":            {Step: "observing", Move: "Raised"},
+		"a field of its data": {Step: "reviewing", Move: "Opened", Data: json.RawMessage(`{"round":1}`)},
+	} {
+		task := learnTask(t, "## Log\n")
+		addUnchecked(t, task, s)
+		if records, err := task.Records(); err != nil || len(records) != 1 || !reflect.DeepEqual(records[0].Stepped(), &s) {
+			t.Errorf("without %s, the records read as %v, %v; want %+v", lacks, records, err, s)
+		}
+		if _, err := task.ask("test", Question{Kind: QuestionWorker, Asker: "worker", For: "user", Text: "What now?"}); err != nil {
+			t.Errorf("without %s, the task takes no question: %v", lacks, err)
+		}
+	}
+}
+
+// stuckTask is a task in a ledger, at a step crew can't load, and why it's stuck.
+func stuckTask(t *testing.T) (c *Crew, task Task, why string) {
+	t.Helper()
+	c, task = nowLedger(t)
+	addUnchecked(t, task, Stepped{Step: "waiting", Move: "Implemented"})
+	return c, task, `crew can't load the step it's in: no step is named "waiting"`
+}
+
+// Only the step the task is in now can hold it up, and only until it's finished.
+func TestStuckBecause(t *testing.T) {
+	_, task, why := stuckTask(t)
+	if err := stuckBecause(task); err == nil || err.Error() != why {
+		t.Errorf("at a step crew lacks, the task is stuck because %v, want %s", err, why)
+	}
+	if err := task.Set("status", string(Abandoned)); err != nil {
+		t.Fatal(err)
+	}
+	if err := stuckBecause(task); err != nil {
+		t.Errorf("once finished, the task is still stuck because %v", err)
+	}
+
+	_, task, _ = stuckTask(t)
+	add(t, task, Record{Payload: &Stepped{Step: "observing", Move: "Under"}})
+	if err := stuckBecause(task); err != nil {
+		t.Errorf("at a step crew has, the task is still stuck because %v", err)
+	}
+}
+
+func TestShowSaysWhyATaskIsStuck(t *testing.T) {
+	_, task, why := stuckTask(t)
+	text, err := taskWithRecords(task.Path)
+	if want := "## Step\n001-task goes no further: " + why + "\n"; err != nil || !strings.Contains(text, want) {
+		t.Errorf("crew show gives %v and\n%s\nwant %q in it", err, text, want)
+	}
+}
+
+func TestStatusSaysWhyATaskIsStuck(t *testing.T) {
+	c, _, why := stuckTask(t)
+	if row := rowText(t, reportOn(c), "001-task"); !strings.Contains(row, why) {
+		t.Errorf("001's row = %q, want %q in it", row, why)
+	}
 }
 
 // A stepped record gives back the step it was written for, with the step that

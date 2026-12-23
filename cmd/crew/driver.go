@@ -120,19 +120,22 @@ type taskPlace struct {
 	kept *CallEnded
 }
 
-// current is the task's place now. It refuses a task whose last call has no end
-// on record: something that call started may still run, and no other call can
-// start beside it.
+// current is the task's place now. It refuses a task in a step crew can't load,
+// and one whose last call has no end on record: something that call started may
+// still run, and no other call can start beside it.
 func (d driver) current() (taskPlace, error) {
 	records, err := d.task.Records()
 	if err != nil {
 		return taskPlace{}, fail("%v", err)
 	}
-	at, ok := newest(records, func(r Record) bool { return r.Stepped() != nil })
-	if !ok {
+	at, step, err := stepIn(records)
+	switch {
+	case err != nil:
+		return taskPlace{}, fail("%s goes no further: %v", d.task.ID(), err)
+	case step == nil:
 		return taskPlace{}, fail("%s is in no step", d.task.ID())
 	}
-	p := taskPlace{records: records, at: at}
+	p := taskPlace{records: records, at: at, step: step}
 	last, called := newest(records, func(r Record) bool { return r.Called() != nil })
 	end, ended := endOf(records, last.ID)
 	if called && !ended {
@@ -144,8 +147,7 @@ func (d driver) current() (taskPlace, error) {
 	if called && last.Called().Step == at.ID && end.CallEnded().Outcome == callReturned {
 		p.kept = end.CallEnded()
 	}
-	p.step, err = at.Stepped().Load()
-	return p, err
+	return p, nil
 }
 
 // crewsMove is the move crew makes itself out of step, with no call, or nil
@@ -169,7 +171,7 @@ func (d driver) crewsMove(step worker.Step) (*stepMove, error) {
 // is what the step it enters has to know, if anything.
 func (d driver) ownMove(step worker.Step, next stepMove, why string) error {
 	err := d.write("from "+step.Name(), func(add func(Payload) Record) error {
-		stepped, err := d.stepped(next)
+		stepped, err := d.stepped(step, next)
 		if err != nil {
 			return err
 		}

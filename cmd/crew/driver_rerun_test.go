@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
@@ -429,6 +431,161 @@ func TestDriverWaitsAtTheRetryLimitForAGoalsLead(t *testing.T) {
 	}
 }
 
+// answeredQuestion records a question the task's step asks, and its answer. It
+// gives back the question's ID, for a test that records the step's moves itself.
+func answeredQuestion(t *testing.T, task Task, question, answer string) string {
+	t.Helper()
+	asked, err := task.ask("test", Question{Kind: QuestionWorker, Asker: "worker", For: "user", Text: question})
+	if err != nil {
+		t.Fatal(err)
+	}
+	answerOpen(t, task, answer)
+	return asked[0].ID
+}
+
+// The driver makes no call and no move from a step crew can't load, and says
+// why. A repair, a record of a step crew has, is all it takes to go on, and the
+// step's next call is told the answer that none was told before.
+func TestDriverStopsAtAStepItCantLoad(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Observing{})
+	id := answeredQuestion(t, task, "Keep the old flag?", "Drop it.")
+	f.enter(t, task, worker.Asked(worker.Observing{}, id))
+	addUnchecked(t, task, Stepped{Step: "waiting", Move: moveAnswered})
+	before := len(recordsAfter(t, task, 0))
+
+	a := watched(t)
+	err := f.driveWith(task, a)
+	if want := testTask + " goes no further: crew can't load the step it's in: no step is named \"waiting\""; err == nil || err.Error() != want {
+		t.Errorf("the driver says %v, want %s", err, want)
+	}
+	if added := recordsAfter(t, task, before); len(a.started) != 0 || len(added) != 0 {
+		t.Errorf("the driver made %d calls and added %v, want neither", len(a.started), added)
+	}
+
+	add(t, task, Record{Payload: &Stepped{Step: "observing", Move: moveAnswered}})
+	wantMade(t, f.driveTries(t, task, []try{tryAsks}), []made{
+		{"a", callReturned, told(worker.Observing{}, answerTold("Keep the old flag?", "Drop it."))},
+	})
+}
+
+// Steps the task has left don't stop the driver, whatever became of them or
+// their moves. An answer given in one still reaches the next call.
+func TestDriverGoesOnFromStepsItCantLoad(t *testing.T) {
+	const question, answer = "Keep the old flag?", "Drop it."
+	waited := func(id, data string) Stepped {
+		return Stepped{Step: "blocked", Move: "Asked", Data: json.RawMessage(strings.ReplaceAll(data, "ID", id))}
+	}
+	for name, before := range map[string]func(id string) Stepped{
+		"a step crew lacks": func(id string) Stepped { s := waited(id, `{"question":"ID"}`); s.Step = "waiting"; return s },
+		"a move crew lacks": func(id string) Stepped {
+			s := waited(id, `{"question":"ID","then":{"step":"observing"}}`)
+			s.Move = "Raised"
+			return s
+		},
+		"a field crew lacks": func(id string) Stepped { return waited(id, `{"ask":"ID","then":{"step":"observing"}}`) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, worker.Observing{})
+			addUnchecked(t, task, before(answeredQuestion(t, task, question, answer)))
+			add(t, task, Record{Payload: &Stepped{Step: "observing", Move: moveAnswered}})
+			wantMade(t, f.driveTries(t, task, []try{tryAsks}), []made{
+				{"a", callReturned, told(worker.Observing{}, answerTold(question, answer))},
+			})
+		})
+	}
+}
+
+// A repair may say any move, and wait on the same question again: the answer
+// is told once, after any the step had before it.
+func TestDriverTellsEachAnswerOnceAfterARepair(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Observing{})
+	f.asksAndIsAnswered(t, task, worker.Observing{}, "Keep the old flag?", "Drop it.")
+	second := answeredQuestion(t, task, "Keep its docs?", "Those too.")
+	addUnchecked(t, task, Stepped{Step: "waiting", Move: "Asked", Data: json.RawMessage(`{"question":"` + second + `"}`)})
+	f.enter(t, task, worker.Asked(worker.Observing{}, second))
+
+	wantMade(t, f.driveTries(t, task, []try{tryAsks}), []made{
+		{"a", callReturned, told(worker.Observing{}, answerTold("Keep the old flag?", "Drop it."), answerTold("Keep its docs?", "Those too."))},
+	})
+}
+
+// An answer given at an earlier step isn't told to the one after it, even when
+// crew can't load that step, or its records come last in the file.
+func TestDriverTellsNoAnswerFromAnEarlierStep(t *testing.T) {
+	next := &Stepped{Step: "addressing-observer", Move: "Found"}
+	for name, leaves := range map[string]func(t *testing.T, f testCrew, task Task, answered string){
+		"one crew can't load, whose call returned": func(t *testing.T, f testCrew, task Task, answered string) {
+			addUnchecked(t, task, Stepped{Step: "blocked", Move: "Asked", Data: json.RawMessage(`{"question":"` + answered + `","then":{"step":"skimming"}}`)})
+			back := addUnchecked(t, task, Stepped{Step: "skimming", Move: moveAnswered})
+			call := add(t, task, Record{Payload: &Called{Step: back.ID, Role: agent.Observer, Session: "skimmed", Fresh: true, Host: f.Host}})
+			add(t, task, Record{Payload: &CallEnded{Call: call.ID, Outcome: callReturned, Result: json.RawMessage(foundOne)}})
+			add(t, task, Record{Payload: next})
+		},
+		"one whose records a merge put last": func(t *testing.T, f testCrew, task Task, answered string) {
+			data, err := worker.Data(worker.Asked(worker.Observing{}, answered))
+			if err != nil {
+				t.Fatal(err)
+			}
+			moved := add(t, task, Record{Payload: next}).At
+			add(t, task, Record{At: moved.Add(-2 * time.Minute), Payload: &Stepped{Step: "blocked", Move: "Asked", Data: data}})
+			add(t, task, Record{At: moved.Add(-time.Minute), Payload: &Stepped{Step: "observing", Move: moveAnswered}})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, worker.Observing{})
+			leaves(t, f, task, answeredQuestion(t, task, "Keep the old flag?", "Drop it."))
+			calls := f.driveTries(t, task, []try{tryAsks})
+			if got, want := calls[len(calls)-1].prompt, told(worker.AddressingObserver{}); got != want {
+				t.Errorf("the next step's call is told\n%s\nwant\n%s", got, want)
+			}
+		})
+	}
+}
+
+// swapReading has the driver read the return of an S's call with the reading of
+// gives for it.
+func swapReading[S worker.Step](t *testing.T, of func(S) reading) {
+	t.Helper()
+	read := readingOf
+	t.Cleanup(func() { readingOf = read })
+	readingOf = func(step worker.Step) reading {
+		if s, ok := step.(S); ok {
+			return of(s)
+		}
+		return read(step)
+	}
+}
+
+// A worker call resumes the session, but a repair that puts the task at another
+// step gives that step's own prompt: the session hasn't had it.
+func TestDriverGivesARepairedStepItsOwnPrompt(t *testing.T) {
+	swapReading(t, func(s worker.AddressingSecurity) reading { // its own reading is still to come
+		return readAs(func(r worker.Addressed) stepMove { return stepMove{"Addressed", s.Addressed(r)} })
+	})
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.AddressingObserver{})
+	a := watched(t, agenttest.Returns(asks), agenttest.Returns(asks))
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	answerOpen(t, task, "Drop it.")
+	asked := items(recordsAfter(t, task, 0), kindQuestion)[0]
+	addUnchecked(t, task, Stepped{Step: "waiting", Move: "Asked", Data: json.RawMessage(`{"question":"` + asked.ID + `"}`)})
+	add(t, task, Record{Payload: &Stepped{Step: "addressing-security", Move: "Found"}})
+
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	wantMade(t, callsMade(t, task, a), []made{
+		{"a", callReturned, told(worker.AddressingObserver{})},
+		{"a", callReturned, told(worker.AddressingSecurity{}, answerTold(asked.Question().Text, "Drop it."))},
+	})
+}
+
 // asksItsBase leaves the task waiting on a question about its base, from step.
 func (f testCrew) asksItsBase(t *testing.T, task Task, step worker.BaseChecked) {
 	t.Helper()
@@ -494,6 +651,21 @@ func TestAnswersTold(t *testing.T) {
 			asksOfTheFlag(t, f, task)
 			f.settlesAConflict(t, task, step)
 		}, []string{flag}},
+		"a conflict since, which a repair cut short": {func(t *testing.T, f testCrew, task Task) {
+			asksOfTheFlag(t, f, task)
+			f.moves(t, task, moveConflicted, worker.Conflicted(step))
+			addUnchecked(t, task, Stepped{Step: "waiting", Move: "Asked"})
+			f.moves(t, task, moveAnswered, step)
+		}, []string{flag}},
+		"a repair since, said to settle a conflict there never was": {func(t *testing.T, f testCrew, task Task) {
+			asksOfTheFlag(t, f, task)
+			addUnchecked(t, task, Stepped{Step: "waiting", Move: "Asked"})
+			f.moves(t, task, moveResolved, step)
+		}, []string{flag}},
+		"a question of the step whose conflict it's settling": {func(t *testing.T, f testCrew, task Task) {
+			asksOfTheFlag(t, f, task)
+			f.moves(t, task, moveConflicted, worker.Conflicted(step))
+		}, nil},
 		"a question of the step before": {func(t *testing.T, f testCrew, task Task) {
 			asksOfTheFlag(t, f, task)
 			f.moves(t, task, "Found", worker.AddressingObserver{})
@@ -503,8 +675,8 @@ func TestAnswersTold(t *testing.T) {
 			f := newTestCrew(t, "git")
 			task := f.taskAt(t, step)
 			c.moves(t, f, task)
-			if told, err := answersTold(recordsAfter(t, task, 0)); err != nil || !slices.Equal(told, c.want) {
-				t.Errorf("answersTold = %q, %v; want %q", told, err, c.want)
+			if told := answersTold(recordsAfter(t, task, 0)); !slices.Equal(told, c.want) {
+				t.Errorf("answersTold = %q, want %q", told, c.want)
 			}
 		})
 	}
