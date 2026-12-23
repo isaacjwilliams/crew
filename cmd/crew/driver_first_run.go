@@ -23,13 +23,11 @@ func checkImplemented(d driver, records []Record, r worker.Implemented) error {
 		refuse("it gives %s as the branch's head, which is %s", r.Head, head)
 	}
 
-	holds := func(at string, commit worker.Commit) bool {
-		return gitOK(d.task.Worktree(), "merge-base", "--is-ancestor", string(commit), at)
-	}
 	// ownBefore says whether commit is one of the branch's own, not its base's,
 	// and at was built on it.
 	ownBefore := func(commit, at worker.Commit) bool {
-		return commit != at && holds(string(at), commit) && !holds("refs/remotes/origin/"+d.task.Base(), commit)
+		wt := d.task.Worktree()
+		return commit != at && gitOK(wt, "merge-base", "--is-ancestor", string(commit), string(at)) && !heldByBase(d.task, wt, string(commit))
 	}
 	// change is the commit that changes behaviour: a fix's fix, or else the head,
 	// since only the agent knows which of the others do.

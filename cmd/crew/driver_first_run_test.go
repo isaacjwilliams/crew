@@ -177,6 +177,22 @@ func TestCheckImplemented(t *testing.T) {
 	}
 }
 
+// On a stacked task, the parent's commits aren't the branch's own, even once
+// the parent was rebased and origin no longer has them.
+func TestCheckImplementedRefusesAParentsCommitAsThePin(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t)
+	wt := gitRepo{t, task.Worktree()}
+	made := wt.commits("the parent's", "change")
+	if err := task.Set("base_sha", string(made[0])); err != nil {
+		t.Fatal(err)
+	}
+	ret := worker.Implemented{Head: made[1], Pinned: &worker.Pinned{Commit: made[0], What: "paging"}}
+	ended := Record{Payload: &CallEnded{Head: string(made[1])}}
+	wantRefusal(t, checkImplemented(driver{Crew: f.Crew, task: task}, []Record{ended}, ret),
+		"its pin commit, "+string(made[0])+", isn't one of the branch's own commits before the change, "+string(made[1]))
+}
+
 // wantRefusal checks that a step's check gave whys, a line each, and nothing
 // when there are none.
 func wantRefusal(t *testing.T, err error, whys ...string) {
