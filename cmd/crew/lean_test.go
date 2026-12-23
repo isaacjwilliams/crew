@@ -167,28 +167,132 @@ func TestWorkersAndGoalLeadsStartWithoutWhatTheyDontUseOfYours(t *testing.T) {
 	}
 }
 
-// What a session turns off of yours is in its fingerprint, so a skill you
-// install has crew start new sessions that leave it off.
-func TestInstallingASkillChangesWhatASessionLoads(t *testing.T) {
-	home := fakeYourSetup(t)
-	c := &Crew{Home: t.TempDir(), Settings: Settings{"LEAD_PERMISSION_MODE": "auto"}}
+// fingerprintedCrew is a crew with one project, p, whose KEEP_LOADED is keep,
+// on a fake HOME with a setup like the user's own (fakeYourSetup).
+func fingerprintedCrew(t *testing.T, keep string) (c *Crew, home string) {
+	t.Helper()
+	home = fakeYourSetup(t)
+	c = &Crew{Home: t.TempDir(), Settings: Settings{"LEAD_PERMISSION_MODE": "auto", "WORKER_PERMISSION_MODE": "auto", "WORKER_AUTOCOMPACT_WINDOW": "400k", "REPO": t.TempDir()}}
 	writeFile(t, c, "{}", "config/worker-settings.json")
-	p := &Project{Name: "p", Dir: t.TempDir(), Settings: Settings{"WORKER_AUTOCOMPACT_WINDOW": "400k", "REPO": t.TempDir()}}
-	fingerprints := func() (worker, lead string) {
-		w, err := c.launchWorker(p, "", "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		flags, err := c.leadFlags("")
-		if err != nil {
-			t.Fatal(err)
-		}
-		return w.fingerprint, c.leadFingerprint(flags)
+	writeFile(t, c, "{}", "lead/.claude/settings.json")
+	writeFile(t, c, "KEEP_LOADED=\""+keep+"\"\n", "projects/p/project.env")
+	return c, home
+}
+
+// fingerprints are the fingerprints of what each session crew starts for
+// project p would load now, by the session.
+func fingerprints(t *testing.T, c *Crew) map[string]string {
+	t.Helper()
+	p, err := c.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
 	}
-	worker, lead := fingerprints()
-	writeFile(t, &Crew{Home: home}, "", ".claude/skills/pdf/SKILL.md")
-	if w, l := fingerprints(); w == worker || l == lead {
-		t.Errorf("after installing a skill, the worker's fingerprint changed: %t, the lead's: %t", w != worker, l != lead)
+	taken := map[string]string{}
+	for session, proj := range map[string]string{"lead": "", "project lead": "p"} {
+		flags, err := c.leadFlags(proj)
+		if err != nil {
+			t.Fatal(err)
+		}
+		taken[session] = c.leadFingerprint(flags)
+	}
+	for session, launch := range map[string]func() (launcher, error){
+		"worker":    func() (launcher, error) { return c.launchWorker(p, "", "") },
+		"goal lead": func() (launcher, error) { return c.launchGoalLead(p) },
+		"restack":   func() (launcher, error) { return c.launchRestack(p) },
+	} {
+		l, err := launch()
+		if err != nil {
+			t.Fatal(err)
+		}
+		taken[session] = l.fingerprint
+	}
+	return taken
+}
+
+// moved names the sessions whose fingerprints differ between before and after.
+func moved(before, after map[string]string) []string {
+	var names []string
+	for session := range before {
+		if before[session] != after[session] {
+			names = append(names, session)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+var (
+	everySession   = []string{"goal lead", "lead", "project lead", "restack", "worker"}
+	workerSessions = []string{"restack", "worker"}
+)
+
+// What a session turns off of yours is in its fingerprint, so installing or
+// removing something has crew start new sessions, unless the project keeps it.
+func TestAChangeToYourSetupMovesTheFingerprintsThatTurnItOff(t *testing.T) {
+	for _, keep := range []string{"", "codex-review docx standup stripe@claude-plugins-official figma"} {
+		c, home := fingerprintedCrew(t, keep)
+		for _, change := range []struct {
+			what, file, content string // content "" removes the file
+			turnedOff           bool
+		}{
+			{"removing a skill", ".claude/skills/codex-review/SKILL.md", "", true},
+			{"adding a skill", ".claude/skills/codex-review/SKILL.md", "Review it.", true},
+			{"editing a skill", ".claude/skills/codex-review/SKILL.md", "Review it well.", false},
+			{"removing a synced skill", ".claude/skills/synced/bucket/docx/SKILL.md", "", true},
+			{"removing a command", ".claude/commands/standup.md", "", true},
+			{"turning a plugin off", ".claude/settings.json", `{"enabledPlugins": {"frontend-design@claude-plugins-official": true}}`, true},
+			{"adding a server", ".claude.json", `{"mcpServers": {"chrome-devtools": {}, "figma": {}}}`, true},
+			{"adding a CLAUDE.md", ".claude/CLAUDE.md", "Be brief.", false},
+		} {
+			before := fingerprints(t, c)
+			if change.content == "" {
+				if err := os.Remove(filepath.Join(home, change.file)); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				writeFile(t, &Crew{Home: home}, change.content, change.file)
+			}
+			var want []string
+			if change.turnedOff && keep == "" {
+				want = everySession
+			}
+			if got := moved(before, fingerprints(t, c)); !slices.Equal(got, want) {
+				t.Errorf("with KEEP_LOADED=%q, %s moved the fingerprints of %q, want %q", keep, change.what, got, want)
+			}
+		}
+	}
+}
+
+// What crew and the project have a session load or leave off counts in its
+// fingerprint, though it's set under the same keys as what's turned off of yours.
+func TestAChangeToWhatCrewOrTheProjectTurnsOffMovesTheFingerprints(t *testing.T) {
+	c, _ := fingerprintedCrew(t, "")
+	keeps := func(names string) func() {
+		return func() { writeFile(t, c, "KEEP_LOADED=\""+names+"\"\n", "projects/p/project.env") }
+	}
+	workersGet := func(settings string) func() {
+		return func() { writeFile(t, c, settings, "projects/p/worker-settings.json") }
+	}
+	t.Cleanup(func() { delete(bundledSkills, "new-in-claude-code") })
+	for _, change := range []struct {
+		what  string
+		apply func()
+		want  []string
+	}{
+		{"a skill crew turns off for every role", func() { bundledSkills["new-in-claude-code"] = nil }, everySession},
+		{"a plugin of the project's workers", workersGet(`{"enabledPlugins": {"lsp@team": false}}`), workerSessions},
+		{"a skill of the project's workers", workersGet(`{"enabledPlugins": {"lsp@team": false}, "skillOverrides": {"deploy": "off"}}`), workerSessions},
+		{"a denied server of the project's workers", workersGet(`{"enabledPlugins": {"lsp@team": false}, "skillOverrides": {"deploy": "off"}, "deniedMcpServers": [{"serverName": "prod"}]}`), workerSessions},
+		{"KEEP_LOADED naming a server of yours", keeps("chrome-devtools"), everySession},
+		{"KEEP_LOADED naming the connectors", keeps("chrome-devtools " + connectorsKeep), everySession},
+		{"KEEP_LOADED naming a skill Claude Code ships", keeps("chrome-devtools " + connectorsKeep + " loop"), everySession},
+		{"KEEP_LOADED in another order", keeps("loop chrome-devtools " + connectorsKeep), nil},
+	} {
+		before := fingerprints(t, c)
+		change.apply()
+		if got := moved(before, fingerprints(t, c)); !slices.Equal(got, change.want) {
+			t.Errorf("%s moved the fingerprints of %q, want %q", change.what, got, change.want)
+		}
 	}
 }
 
