@@ -81,9 +81,12 @@ func (d driver) settleRestack(p *Project) error {
 	if err := d.requireHost(); err != nil {
 		return err
 	}
-	// The worktree is named by the task's ID, as in rebaseHere: the task file
-	// may name another by now, where a rebase isn't crew's to abort.
 	id, wt, rs := d.task.ID(), p.taskWorktree(d.task), stopped.Restack()
+	// The task file may name another worktree by now, where a rebase isn't
+	// crew's to abort, and where the step's call would start.
+	if !p.worktreeHere(d.task) {
+		return fail("crew was stopped in %s's restack, and can settle it only in the task's own worktree, %s: check that it's there, and that the task file names it", id, wt)
+	}
 	gitOK(wt, "rebase", "--abort") // what git was still making was never pushed
 	rebased, err := d.takeRebase(wt, stopped.Record)
 	if err != nil {
@@ -328,7 +331,7 @@ func (d driver) noteRestacked(p *Project) error {
 // the task isn't placed as it was once git is done, it leaves the branch as it
 // was, and fails with errPlacementChanged. Call it without the ledger lock.
 func (d driver) rebaseHere(p *Project, off offBase, placement branchPlacement) (stop rebaseStop, err error) {
-	t, r, wt := d.task, off.rebase, p.taskWorktree(d.task)
+	t, r, wt := d.task, off.rebase, d.task.Worktree()
 	if stop, err := r.inTheWay(t, wt); stop.why != "" || err != nil {
 		return stop, err
 	}

@@ -409,29 +409,36 @@ func TestBaseCheckMakesTheRebaseOfABranchThatMergedItsNewBase(t *testing.T) {
 	}
 }
 
-// A rebase crew was stopped in is settled in the worktree it was made in, even
-// when the task file names another since: a rebase there isn't crew's.
-func TestBaseCheckSettlesARestackInTheTasksWorktree(t *testing.T) {
+// A stopped restack is settled only in the task's own worktree. While the task
+// file names another, no step starts and nothing changes in either: a rebase in
+// the other isn't crew's to abort.
+func TestDriverSettlesNoRestackWhileTheTaskNamesAnotherWorktree(t *testing.T) {
 	f, task := baseCheckedTask(t, true)
+	old := task.Get("base_sha")
 	onto, base := parentMoves[0].move(t, f)
 	f.enter(t, task, worker.Observing{})
 	f.stoppedRestackBy(t, task, byCrewDrive, onto, base, restackStops[0].stop)
 	elsewhere := gitRepo{t, filepath.Join(t.TempDir(), "elsewhere")}
 	gitRepo{t, f.repo}.git("worktree", "add", "-q", "-b", "elsewhere", elsewhere.repo, testBranch)
-	restackStops[0].stop(t, elsewhere, "origin/main", "HEAD~1")
+	restackStops[0].stop(t, elsewhere, onto, "HEAD~1")
 	f.set(t, task, "worktree", elsewhere.repo)
-	f.driveOn(t, task)
 
-	rebasing := func(wt gitRepo) bool {
-		return isDir(wt.git("rev-parse", "--path-format=absolute", "--git-path", "rebase-merge"))
+	a := watched(t)
+	err := f.driveWith(task, a)
+	if want := "only in the task's own worktree, " + f.worktree(); err == nil || !strings.Contains(err.Error(), want) || len(a.started) != 0 {
+		t.Errorf("the driver says %v, after %d call(s); want %q in it, and none", err, len(a.started), want)
 	}
-	wt := gitRepo{t, f.worktree()}
-	if on, _ := git(wt.repo, "symbolic-ref", "--short", "HEAD"); on != testBranch || rebasing(wt) {
-		t.Errorf("the task's worktree is on %q, rebasing: %v; want it on %s, with the rebase aborted", on, rebasing(wt), testBranch)
+	for _, wt := range []gitRepo{{t, f.worktree()}, elsewhere} {
+		if !isDir(wt.git("rev-parse", "--path-format=absolute", "--git-path", "rebase-merge")) {
+			t.Errorf("the rebase in %s is gone", wt.repo)
+		}
 	}
-	if !rebasing(elsewhere) {
-		t.Error("crew aborted the rebase in the other worktree")
+
+	f.set(t, task, "worktree", f.worktree())
+	if to := f.driveOn(t, task); to != "observing" {
+		t.Fatalf("with its worktree named again, the driver came to the work of %q, want observing", to)
 	}
+	f.wantOn(t, task, onto, base, old, 2)
 }
 
 // A task given another base once crew was stopped keeps it, and its branch goes
