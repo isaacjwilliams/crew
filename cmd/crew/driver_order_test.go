@@ -109,6 +109,28 @@ func TestTriesGoByTheOrderOfTheCalls(t *testing.T) {
 	}
 }
 
+// What a session's next call starts from is what its last one left, though a
+// merge put them in the file the other way round.
+func TestASessionsLastCallIsTheLastMade(t *testing.T) {
+	task := learnTask(t, "## Log\n")
+	at := add(t, task, Record{Payload: &Stepped{Step: "observing", Move: "Under"}})
+	for _, ended := range []CallEnded{
+		{Outcome: callRefused, Why: "no result", Usage: agent.Usage{Context: 10}},
+		{Outcome: callDied, Why: "killed", Usage: agent.Usage{Context: 20}},
+	} {
+		ended.Call = add(t, task, Record{Payload: &Called{Step: at.ID, Session: "s", Host: "here"}}).ID
+		add(t, task, Record{Payload: &ended})
+	}
+	records := recordsAfter(t, task, 0)
+	slices.Reverse(records)
+	if lastReturned(records, "s", "observing") {
+		t.Error("the session's last call is said to have returned, want the one that died")
+	}
+	if context := lastContext(records, "s"); context != 20 {
+		t.Errorf("the session's context is %d, want the last call's, 20", context)
+	}
+}
+
 // A clockCase is a task the driver takes on from a step whose record may be
 // timed ahead.
 type clockCase struct {
@@ -184,7 +206,8 @@ var clockCases = map[string]clockCase{
 			return f, f.enter(t, task, worker.Observing{})
 		},
 		answer: func(t *testing.T, f testCrew, task Task) {
-			f.set(t, task, "base", "main")
+			f.otherTask(t, "agent/other")
+			f.set(t, task, "base", "agent/other")
 			isAnswered(t, f, task)
 		},
 	},
