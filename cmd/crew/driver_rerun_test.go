@@ -689,6 +689,44 @@ func TestAnswersTold(t *testing.T) {
 	}
 }
 
+// A call is told the reason crew gave when the task came to its step, whatever
+// the step's base check led to since.
+func TestACallIsToldWhyTheTaskCameToItsStep(t *testing.T) {
+	step := worker.GatheringEvidence{}
+	conflict := func(t *testing.T, f testCrew, task Task) {
+		t.Helper()
+		if err := (driver{Crew: f.Crew, task: task}).conflicted(step, "page.go conflicts"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, c := range map[string]struct {
+		since func(t *testing.T, f testCrew, task Task)
+		at    worker.Caller
+		why   string
+	}{
+		"a refused hand-over": {func(*testing.T, testCrew, Task) {}, step, "no evidence"},
+		"a refused hand-over, and a conflict since": {func(t *testing.T, f testCrew, task Task) {
+			conflict(t, f, task)
+			f.moves(t, task, moveResolved, step)
+		}, step, "no evidence"},
+		"a conflict to settle": {conflict, worker.Conflicted(step), "page.go conflicts"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, worker.HandingOver{})
+			d := driver{Crew: f.Crew, task: task, prompt: func(s worker.Caller) string { return testPrompt(s.Name()) }}
+			if err := d.ownMove(worker.HandingOver{}, stepMove{"RefusedEvidence", step}, "no evidence"); err != nil {
+				t.Fatal(err)
+			}
+			c.since(t, f, task)
+			want := told(c.at, reasonTold(c.why))
+			if got := d.callPrompt(recordsAfter(t, task, 0), c.at, "a new session", tries{}); got != want {
+				t.Errorf("the call's prompt is\n%s\nwant\n%s", got, want)
+			}
+		})
+	}
+}
+
 // A step's next call is told the answer the step got before its base check found
 // a conflict.
 func TestDriverTellsACallItsAnswerFromBeforeAConflict(t *testing.T) {

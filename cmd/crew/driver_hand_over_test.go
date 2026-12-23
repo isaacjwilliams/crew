@@ -404,10 +404,10 @@ func TestAHandOverRefusedForTheBriefAsksAtOnce(t *testing.T) {
 	}
 }
 
-// The step a refused hand-over leads to is done again, so the call that gets the
-// lead's answer gets the step's own prompt with it, though the session it
-// resumes had that prompt before.
-func TestTheAnswerToARefusedHandOverComesWithTheStepsPrompt(t *testing.T) {
+// The step a refused hand-over leads to is done again, so its call gets the
+// step's own prompt, though the session it resumes had that before. With it come
+// what crew refused the hand-over for, and the lead's answer once there's one.
+func TestARefusedHandOversStepIsToldWhy(t *testing.T) {
 	step := worker.GatheringEvidence{}
 	swapReading(t, func(s worker.GatheringEvidence) reading { // its own reading is still to come
 		return readAs(func(r worker.Gathered) stepMove { return stepMove{"AllHeldNoPR", s.AllHeldNoPR(r)} })
@@ -418,14 +418,17 @@ func TestTheAnswerToARefusedHandOverComesWithTheStepsPrompt(t *testing.T) {
 	asks := try{outcome: agenttest.Returns(asks)}
 
 	calls := f.driveTries(t, task, []try{gathered, gathered, gathered, asks}, "Record it.")
-	refused := items(recordsAfter(t, task, 0), kindQuestion)[0].Question()
+	records := recordsAfter(t, task, 0)
+	refusal, _ := newest(records, func(r Record) bool { return r.Stepped() != nil && r.Stepped().Move == "RefusedEvidence" })
+	why := reasonTold(refusal.Stepped().Why)
+	refused := items(records, kindQuestion)[0].Question()
 	if refused.Kind != QuestionHandOver {
 		t.Fatalf("the first question is %+v, want the refused hand-over's", refused)
 	}
 	wantMade(t, calls, []made{
 		{"a", callReturned, told(step)},
-		{"a", callReturned, told(step)},
-		{"a", callReturned, told(step)},
-		{"a", callReturned, told(step, answerTold(refused.Text, "Record it."))},
+		{"a", callReturned, told(step, why)},
+		{"a", callReturned, told(step, why)},
+		{"a", callReturned, told(step, why, answerTold(refused.Text, "Record it."))},
 	})
 }
