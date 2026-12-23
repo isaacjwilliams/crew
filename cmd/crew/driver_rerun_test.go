@@ -651,6 +651,12 @@ func TestAnswersTold(t *testing.T) {
 			asksOfTheFlag(t, f, task)
 			f.settlesAConflict(t, task, step)
 		}, []string{flag}},
+		"two conflicts since, each judged to need no review": {func(t *testing.T, f testCrew, task Task) {
+			asksOfTheFlag(t, f, task)
+			f.judgesAConflict(t, task, step)
+			f.asksAndIsAnswered(t, task, step, "Rename it?", "Yes.")
+			f.judgesAConflict(t, task, step)
+		}, []string{flag, rename}},
 		"a conflict since, which a repair cut short": {func(t *testing.T, f testCrew, task Task) {
 			asksOfTheFlag(t, f, task)
 			f.moves(t, task, moveConflicted, worker.Conflicted(step))
@@ -695,6 +701,40 @@ func TestDriverTellsACallItsAnswerFromBeforeAConflict(t *testing.T) {
 	})
 }
 
+// The same when the resolution was judged to need no review. The call resumes
+// the worker session, where Resolving's call was the last one, so it's told its
+// whole prompt.
+func TestDriverTellsACallItsAnswerAfterAResolutionThatNeedsNoReview(t *testing.T) {
+	gathering := worker.GatheringEvidence{}
+	// These three steps have no readings yet, so the test gives them theirs.
+	swapReading(t, func(s worker.Resolving) reading {
+		return readAs(func(r worker.Resolved) stepMove {
+			return stepMove{"ResolvedAfterReview", s.ResolvedAfterReview(r)}
+		})
+	})
+	swapReading(t, func(s worker.JudgingResolution) reading {
+		return readAs(func(r worker.ResolutionJudged) stepMove { return stepMove{"NoReview", s.NoReview(r)} })
+	})
+	swapReading(t, func(s worker.GatheringEvidence) reading {
+		return readAs(func(r worker.Gathered) stepMove { return stepMove{"AllHeld", s.AllHeld(r)} })
+	})
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, gathering)
+	f.asksAndIsAnswered(t, task, gathering, "Keep the flag?", "Drop it.")
+	f.moves(t, task, moveConflicted, worker.Conflicted(gathering))
+
+	head := gitRepo{t, task.Worktree()}.git("rev-parse", "HEAD")
+	resolved := try{outcome: agenttest.Returns(`{"result":{"head":"` + head + `"}}`)}
+	judged := try{outcome: agenttest.Returns(`{"result":{"conflicts":"a.go","settled":"ours","needs_review":false,"why":"trivial"}}`)}
+	// The step's call asks, so that the drive ends.
+	calls := f.driveTries(t, task, []try{resolved, judged, tryAsks})
+
+	want := made{"a", callReturned, told(gathering, answerTold("Keep the flag?", "Drop it."))}
+	if got := calls[len(calls)-1]; got != want {
+		t.Errorf("the step's call is\n%q\nwant\n%q", got, want)
+	}
+}
+
 // settlesAConflict has step's base check find a conflict, and a call settle it
 // once a question of its own is answered.
 func (f testCrew) settlesAConflict(t *testing.T, task Task, step worker.BaseChecked) {
@@ -703,6 +743,20 @@ func (f testCrew) settlesAConflict(t *testing.T, task Task, step worker.BaseChec
 	f.moves(t, task, moveConflicted, resolving)
 	f.asksAndIsAnswered(t, task, resolving, "Whose page wins?", "Ours.")
 	f.moves(t, task, moveResolved, resolving.Resolved(worker.Resolved{}))
+}
+
+// judgesAConflict has step's base check find a conflict, a call resolve it, and
+// another judge that the resolution needs no review. Each asks a question of its
+// own first.
+func (f testCrew) judgesAConflict(t *testing.T, task Task, step worker.BaseChecked) {
+	t.Helper()
+	resolving := worker.Conflicted(step)
+	f.moves(t, task, moveConflicted, resolving)
+	f.asksAndIsAnswered(t, task, resolving, "Whose page wins?", "Ours.")
+	judging := resolving.ResolvedAfterReview(worker.Resolved{})
+	f.moves(t, task, "ResolvedAfterReview", judging)
+	f.asksAndIsAnswered(t, task, judging, "Is it trivial?", "Yes.")
+	f.moves(t, task, moveNoReview, judging.NoReview(worker.ResolutionJudged{}))
 }
 
 // asksAndIsAnswered has the task's call at step ask question, and go back to the
