@@ -766,6 +766,24 @@ func TestDriverTakesWorkOriginLacks(t *testing.T) {
 	}
 }
 
+// What a call that didn't return left running may commit until crew ends it, so
+// the call's end keeps the branch's head as it is after that.
+func TestDriverRecordsTheHeadOnceAllACallStartedHasEnded(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Observing{})
+	var late string
+	was := endCallGroup
+	endCallGroup = func(proc.Group, time.Duration) ([]int, error) {
+		late = gitRepo{t, task.Worktree()}.commit("late")
+		return nil, nil
+	}
+	t.Cleanup(func() { endCallGroup = was })
+	f.driveWith(task, watched(t, agenttest.EndsWith(agent.UsageLimit{})))
+	if ends := endsOf(t, task, worker.Observing{}); len(ends) != 1 || ends[0].Head != late {
+		t.Errorf("the calls ended %+v, want one with the head %s", ends, late)
+	}
+}
+
 // A usage limit stops the driver where it is, with how the call ended on record.
 // The task stays at its step, and the driver started again makes the step's next
 // call. Which ending a call's return and exit come to is

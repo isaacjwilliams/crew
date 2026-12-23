@@ -173,16 +173,11 @@ func (read reading) take(ret agent.Return) (returned, error) {
 // that branch here holds every commit the result names. Then come the step's own
 // checks (returned.stepCheck). Whether origin has the commits decides nothing, so
 // origin out of reach refuses no return. A return that fails a check is refused,
-// with every reason at once: take's first, if it refused it too. A call that
-// didn't return ended as it did. records are the task's before the call.
+// with every reason at once: take's first, if it refused it too. records are the
+// task's before the call.
 func (d driver) check(records []Record, call Record, ended CallEnded, got returned) CallEnded {
-	// Every call's end keeps the head, however it ended: what a call committed is
-	// counted from the heads at its start and its end (exhaleCommitted).
 	head, err := branchHead(d.task)
 	ended.Head = head
-	if ended.Outcome != callReturned && ended.Outcome != callRefused {
-		return ended
-	}
 	if err != nil {
 		err = fmt.Errorf("crew couldn't read the branch's head: %w", err)
 	}

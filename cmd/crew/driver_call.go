@@ -94,16 +94,19 @@ func (d driver) spec(call Record) agent.Spec {
 // refused the return.
 func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) error {
 	ended.Call, ended.Usage = call.ID, spentAlone(p.records, call.Called().Session, ended.Usage)
-	ended = d.check(p.records, call, ended, got)
 	switch ended.Outcome {
-	case callReturned:
-		return d.take(p.step.(worker.Caller), ended, got) // only a step with a call has a return
-	case callRefused:
-		// It returned all the same, so what it left running is left alone.
+	case callReturned, callRefused:
+		// It returned either way, so what it left running is left alone.
+		ended = d.check(p.records, call, ended, got)
 	default:
 		if err := endAll(d.spec(call).Group); err != nil {
 			return d.noEnd(p.step, call, err)
 		}
+		// Read only now, since what the call left could commit until it ended.
+		ended.Head, _ = branchHead(d.task)
+	}
+	if ended.Outcome == callReturned {
+		return d.take(p.step.(worker.Caller), ended, got) // only a step with a call has a return
 	}
 	return d.stay(p.step, ended)
 }
