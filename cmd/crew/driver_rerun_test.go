@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -466,35 +467,70 @@ func TestDriverWaitsOnAQuestionAboutTheBase(t *testing.T) {
 	}
 }
 
-// A step's next call is told the answer to the step's own question, whatever its
-// base check led to since: a question about the base, which the lead answers by
-// setting it, or a conflict settled by a call that asked a question of its own.
-// It's told nothing of those.
-func TestDriverTellsACallItsAnswerFromBeforeItsBaseMoved(t *testing.T) {
-	for name, moved := range map[string]func(t *testing.T, f testCrew, task Task) (answers []string){
-		"a question about the base": func(t *testing.T, f testCrew, task Task) []string {
-			f.asksItsBase(t, task, worker.Observing{})
-			return []string{"I set it."}
-		},
-		"a conflict": func(t *testing.T, f testCrew, task Task) []string {
-			resolving := worker.Conflicted(worker.Observing{})
-			f.moves(t, task, moveConflicted, resolving)
-			f.asksAndIsAnswered(t, task, resolving, "Whose page wins?", "Ours.")
-			f.moves(t, task, moveResolved, resolving.Resolved(worker.Resolved{}))
-			return nil
-		},
+// The answers told are the ones to the questions of the step the task is in,
+// since it came there, whatever its base check led to in between.
+func TestAnswersTold(t *testing.T) {
+	step := worker.Observing{}
+	flag, rename := answerTold("Keep the flag?", "Drop it."), answerTold("Rename it?", "Yes.")
+	asksOfTheFlag := func(t *testing.T, f testCrew, task Task) {
+		f.asksAndIsAnswered(t, task, step, "Keep the flag?", "Drop it.")
+	}
+	for name, c := range map[string]struct {
+		moves func(t *testing.T, f testCrew, task Task)
+		want  []string
+	}{
+		"no question": {func(*testing.T, testCrew, Task) {}, nil},
+		"two questions, oldest first": {func(t *testing.T, f testCrew, task Task) {
+			asksOfTheFlag(t, f, task)
+			f.asksAndIsAnswered(t, task, step, "Rename it?", "Yes.")
+		}, []string{flag, rename}},
+		"a question about the base since": {func(t *testing.T, f testCrew, task Task) {
+			asksOfTheFlag(t, f, task)
+			f.asksItsBase(t, task, step)
+			answerOpen(t, task, "I set it.")
+			f.moves(t, task, moveAnswered, step)
+		}, []string{flag}},
+		"a conflict since, settled by a call that asked too": {func(t *testing.T, f testCrew, task Task) {
+			asksOfTheFlag(t, f, task)
+			f.settlesAConflict(t, task, step)
+		}, []string{flag}},
+		"a question of the step before": {func(t *testing.T, f testCrew, task Task) {
+			asksOfTheFlag(t, f, task)
+			f.moves(t, task, "Found", worker.AddressingObserver{})
+		}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			task := f.taskAt(t, worker.Observing{})
-			f.asksAndIsAnswered(t, task, worker.Observing{}, "Keep the old flag?", "Drop it.")
-			answers := moved(t, f, task)
-
-			wantMade(t, f.driveTries(t, task, []try{tryAsks}, answers...), []made{
-				{"a", callReturned, told(worker.Observing{}, answerTold("Keep the old flag?", "Drop it."))},
-			})
+			task := f.taskAt(t, step)
+			c.moves(t, f, task)
+			if told, err := answersTold(recordsAfter(t, task, 0)); err != nil || !slices.Equal(told, c.want) {
+				t.Errorf("answersTold = %q, %v; want %q", told, err, c.want)
+			}
 		})
 	}
+}
+
+// A step's next call is told the answer the step got before its base check found
+// a conflict.
+func TestDriverTellsACallItsAnswerFromBeforeAConflict(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Observing{})
+	f.asksAndIsAnswered(t, task, worker.Observing{}, "Keep the old flag?", "Drop it.")
+	f.settlesAConflict(t, task, worker.Observing{})
+
+	wantMade(t, f.driveTries(t, task, []try{tryAsks}), []made{
+		{"a", callReturned, told(worker.Observing{}, answerTold("Keep the old flag?", "Drop it."))},
+	})
+}
+
+// settlesAConflict has step's base check find a conflict, and a call settle it
+// once a question of its own is answered.
+func (f testCrew) settlesAConflict(t *testing.T, task Task, step worker.BaseChecked) {
+	t.Helper()
+	resolving := worker.Conflicted(step)
+	f.moves(t, task, moveConflicted, resolving)
+	f.asksAndIsAnswered(t, task, resolving, "Whose page wins?", "Ours.")
+	f.moves(t, task, moveResolved, resolving.Resolved(worker.Resolved{}))
 }
 
 // asksAndIsAnswered has the task's call at step ask question, and go back to the
