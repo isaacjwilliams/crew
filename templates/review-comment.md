@@ -11,11 +11,13 @@
      outcome is "proposal …" was left for later, and its line says why its fix is large, as the
      outcome does: under "Already on <base branch>" when its severity is pre-existing, and under
      "Left for later" otherwise. Old instances a fixed finding's outcome also proposes aren't
-     listed.
+     listed. What it leaves for the user is: the finding goes under "Left for you" too, with why.
 
      crew's passSummary (cmd/crew/pass_summary.go) makes the same summary from the same records,
-     though nothing calls it yet: change it with these rules. It also shows the author's severity
-     beside the reviewer's where an outcome record's verdict changed it, which none does yet.
+     though nothing calls it yet: change it with these rules. It reads only outcomes recorded with
+     the author's verdict, which none is yet. So it has no "Set aside", since an author can't
+     give "not a defect" or "withdrawn", and it shows the author's severity beside the reviewer's
+     where the author changed it.
 
      <N> counts every review in this pass, including one whose reviewers failed. When the record
      has a "Summary posted" line before this pass's reviews, open instead of the line below with
