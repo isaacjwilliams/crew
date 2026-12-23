@@ -212,20 +212,13 @@ func (c *Crew) noteTasksInFlight(p *Project, say func(string, ...any)) (changed 
 				fmt.Printf("%s: %s\n", t.ID(), raised)
 			}
 		}
-		if parent, ok := idx.parentOf(t); ok {
-			// A restack crew is making, or was stopped in, records base_sha
-			// itself once origin has it, and only while base_sha is the one
-			// it started from (finishRestack).
-			if !t.restacking() {
-				if moved, err := noteBaseSHA(t, parent, p.Repo()); err != nil {
-					warn("%s: can't record base_sha: %v", t.ID(), err)
-				} else if moved {
-					changed = true
-				}
-			}
-			if reason := idx.restackReason(t, p.Repo()); reason != "" {
-				say("%s: needs a restack, %s (%s)", t.ID(), reason, mover(t))
-			}
+		if moved, err := idx.noteStart(t, p.Repo()); err != nil {
+			warn("%s: can't record base_sha: %v", t.ID(), err)
+		} else if moved {
+			changed = true
+		}
+		if reason := idx.restackReason(t, p.Repo()); reason != "" {
+			say("%s: needs a restack, %s (%s)", t.ID(), reason, mover(t))
 		}
 		if reason := idx.retargetReason(t, p.Repo()); reason != "" {
 			say("%s: %s (%s)", t.ID(), reason, mover(t))

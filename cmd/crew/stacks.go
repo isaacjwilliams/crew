@@ -486,6 +486,17 @@ func noteBaseSHA(t, parent Task, repo string) (bool, error) {
 	return true, nil
 }
 
+// noteStart is noteBaseSHA for t when it's stacked, except while crew restacks
+// it. A restack crew is making, or was stopped in, records base_sha itself, and
+// only while base_sha is the one it started from. Call it with the lock held.
+func (idx Branches) noteStart(t Task, repo string) (moved bool, err error) {
+	parent, stacked := idx.parentOf(t)
+	if !stacked || t.restacking() {
+		return false, nil
+	}
+	return noteBaseSHA(t, parent, repo)
+}
+
 // moveBaseSHA records to as the task's base_sha, and the one it moves from at
 // the front of earlier_base_shas, so evidence from before the move can still
 // be checked (workIn). Both keys are written in one step, so a failed write

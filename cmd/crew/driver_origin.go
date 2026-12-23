@@ -89,9 +89,8 @@ func (d driver) fetch() error {
 }
 
 // noteBaseSHAs records where the branch of each of the project's stacked tasks
-// in flight starts on its parent's (noteBaseSHA), from origin's branches as last
-// fetched. It leaves out a task crew is restacking: its Restack record says where
-// its branch starts.
+// in flight starts on its parent's (noteStart), from origin's branches as last
+// fetched.
 func (d driver) noteBaseSHAs() error {
 	p, err := d.loadProject(d.task.Project())
 	if err != nil {
@@ -103,11 +102,10 @@ func (d driver) noteBaseSHAs() error {
 	}
 	idx, changed := d.branches(p.Name), false
 	for _, t := range d.tasks(p.Name) {
-		parent, stacked := idx.parentOf(t)
-		if !stacked || !t.Status().InFlight() || t.restacking() {
+		if !t.Status().InFlight() {
 			continue
 		}
-		moved, err := noteBaseSHA(t, parent, p.Repo())
+		moved, err := idx.noteStart(t, p.Repo())
 		if err != nil {
 			return fail("%s: can't record base_sha: %v", t.ID(), err)
 		}
