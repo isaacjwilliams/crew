@@ -91,7 +91,7 @@ type baseCheckStop struct {
 // leave does.
 func leftBy(leave func(t *testing.T, wt gitRepo, onto, cut string)) func(*testing.T, testCrew, Task, string, string) {
 	return func(t *testing.T, f testCrew, task Task, onto, base string) {
-		f.stoppedRebase(t, task, byCrewDrive, onto, base, leave)
+		f.stoppedRestackBy(t, task, byCrewDrive, onto, base, leave)
 	}
 }
 
@@ -135,6 +135,20 @@ func stoppedMoves() (moves []stoppedMove) {
 	}})
 }
 
+// restacksDue is what a task whose base was old has recorded once a restack onto
+// onto was stopped, m was through, and the next base check was made: how many
+// restacks, and the bases before its last. made says the stopped restack's
+// rebase had been made.
+func (m stoppedMove) restacksDue(made bool, onto, old string) (restacks int, earlier string) {
+	switch {
+	case !made: // the stopped one is given up, and another made
+		return 2, old
+	case m.after != nil: // it's kept, and the parent's next move takes another
+		return 2, onto + " " + old
+	}
+	return 1, old
+}
+
 // awayFirst runs test with origin and GitHub answering the next base check, and
 // with that check finding neither, before one that finds both.
 func awayFirst(t *testing.T, test func(t *testing.T, away bool)) {
@@ -152,7 +166,7 @@ func TestBaseCheckFinishesOneThatWasKilled(t *testing.T) {
 			t.Run(s.name+", "+m.name, func(t *testing.T) {
 				awayFirst(t, func(t *testing.T, away bool) {
 					f, task := baseCheckedTask(t, true)
-					earlier := task.Get("base_sha")
+					old := task.Get("base_sha")
 					onto, base := m.before(t, f)
 					if s.onlyRetargets && base == parentBranch {
 						t.Skip("the PR stays on the parent's branch")
@@ -160,14 +174,8 @@ func TestBaseCheckFinishesOneThatWasKilled(t *testing.T) {
 					f.enter(t, task, worker.Observing{})
 					s.stop(t, f, task, onto, base)
 					moved := gitRepo{t, f.repo}.git("rev-parse", testBranch)
-					began := 1
-					if !s.rebased {
-						began = 2 // the one stopped, and the one made
-					}
+					began, earlier := m.restacksDue(s.rebased, onto, old)
 					if m.after != nil {
-						if s.rebased {
-							earlier, began = onto+" "+earlier, 2
-						}
 						onto, base = m.after(t, f)
 					}
 
@@ -205,16 +213,13 @@ func TestBaseCheckFinishesARestackThatWasStopped(t *testing.T) {
 				awayFirst(t, func(t *testing.T, away bool) {
 					f, task := baseCheckedTask(t, true)
 					wt := gitRepo{t, f.worktree()}
-					earlier, was := task.Get("base_sha"), wt.git("rev-parse", "HEAD")
+					old, was := task.Get("base_sha"), wt.git("rev-parse", "HEAD")
 					onto, base := m.before(t, f)
 					f.enter(t, task, worker.Observing{})
 					f.stoppedRestack(t, task, onto, base, s.stop)
-					pushes, wantPushes, began := countPushes(t, f), s.pushes, 1+s.pushes
+					pushes := countPushes(t, f)
+					began, earlier := m.restacksDue(s.pushes == 0, onto, old)
 					if m.after != nil {
-						if s.pushes == 0 {
-							earlier = onto + " " + earlier
-						}
-						wantPushes, began = 1, 2
 						onto, base = m.after(t, f)
 					}
 
@@ -239,8 +244,8 @@ func TestBaseCheckFinishesARestackThatWasStopped(t *testing.T) {
 					}
 					f.wantOn(t, task, onto, base, earlier, began)
 					f.wantOnOrigin(t, base)
-					if n := pushes(); n != wantPushes {
-						t.Errorf("crew pushed %d time(s), want %d", n, wantPushes)
+					if n, want := pushes(), began-1; n != want { // origin had the first, or never gets it
+						t.Errorf("crew pushed %d time(s), want %d", n, want)
 					}
 				})
 			})
@@ -343,7 +348,7 @@ func TestDriverStopsWhenItCantSettleARestack(t *testing.T) {
 			f, task := baseCheckedTask(t, true)
 			onto, base := parentMoves[0].move(t, f)
 			f.enter(t, task, worker.Observing{})
-			f.stoppedRebase(t, task, c.by, onto, base, restackStops[c.stop].stop)
+			f.stoppedRestackBy(t, task, c.by, onto, base, restackStops[c.stop].stop)
 			c.then(t, gitRepo{t, f.worktree()})
 			before := f.branchState(t)
 
@@ -362,6 +367,22 @@ func TestDriverStopsWhenItCantSettleARestack(t *testing.T) {
 				t.Error("the restack was ended, want it left for the next base check")
 			}
 		})
+	}
+}
+
+// A machine that no longer runs the crew leaves the stopped restack as it is.
+func TestDriverSettlesNoRestackOnAMachineThatOnlyReads(t *testing.T) {
+	f, task := baseCheckedTask(t, true)
+	onto, base := parentMoves[0].move(t, f)
+	f.enter(t, task, worker.Observing{})
+	f.stoppedRestackBy(t, task, byCrewDrive, onto, base, restackStops[1].stop)
+	before := f.branchState(t)
+	writeFile(t, f.Crew, "laptop\n", "host")
+	if err := f.driveWith(task, watched(t)); err == nil || !strings.HasPrefix(err.Error(), "crew runs on laptop") {
+		t.Errorf("the driver says %v, want that crew runs on laptop", err)
+	}
+	if after := f.branchState(t); after != before {
+		t.Errorf("the driver changed the branch or worktree to\n%s\nfrom\n%s", after, before)
 	}
 }
 

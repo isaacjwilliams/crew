@@ -1468,11 +1468,11 @@ func lockIndex(t *testing.T, wt gitRepo) {
 func (f testCrew) stoppedRestack(t *testing.T, task Task, onto, base string, stop func(t *testing.T, wt gitRepo, onto, cut string)) (reason string) {
 	t.Helper()
 	f.workers("done", false)
-	return f.stoppedRebase(t, task, "crew restack", onto, base, stop)
+	return f.stoppedRestackBy(t, task, "crew restack", onto, base, stop)
 }
 
-// stoppedRebase is stoppedRestack for a restack that the crew command by made.
-func (f testCrew) stoppedRebase(t *testing.T, task Task, by, onto, base string, stop func(t *testing.T, wt gitRepo, onto, cut string)) (reason string) {
+// stoppedRestackBy is stoppedRestack for a restack that the crew command by made.
+func (f testCrew) stoppedRestackBy(t *testing.T, task Task, by, onto, base string, stop func(t *testing.T, wt gitRepo, onto, cut string)) (reason string) {
 	t.Helper()
 	gitRepo{t, f.repo}.git("fetch", "-q", "origin")
 	reason = f.branches("p").restackReason(task, f.repo)

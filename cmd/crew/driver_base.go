@@ -43,8 +43,11 @@ func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (leftStep bo
 		return false, err
 	}
 	defer held.Close()
-	if err := d.settleRestack(); err != nil || calling {
+	if err := d.settleRestack(); err != nil {
 		return false, err
+	}
+	if calling {
+		return false, nil // the call carries on from the last one's work
 	}
 	baseSet := baseJustSet(place.records, place.at)
 	leftStep, undone, err := d.putOnBase(p, step, baseSet)
@@ -73,9 +76,14 @@ func (d driver) settleRestack() error {
 	if !open {
 		return nil
 	}
+	// It changes the worktree before it takes the ledger lock, which checks
+	// the host too late for that.
+	if err := d.requireHost(); err != nil {
+		return err
+	}
 	id, wt, rs := d.task.ID(), d.task.Worktree(), stopped.Restack()
 	gitOK(wt, "rebase", "--abort") // what git was still making was never pushed
-	rebased, err := d.keepRebase(stopped.Record)
+	rebased, err := d.takeRebase(stopped.Record)
 	if err != nil {
 		return err
 	}
@@ -93,6 +101,7 @@ func (d driver) settleRestack() error {
 			return fail("crew was stopped in %s's restack, and couldn't record its base: %v", id, err)
 		}
 	}
+	// A rebase that's only here goes out with the next push.
 	_, pushed := rs.onOrigin(wt)
 	err = d.record("restack settled", func(add func(Payload) Record) error {
 		add(&RestackEnded{Restack: stopped.ID, Pushed: pushed})
@@ -104,12 +113,12 @@ func (d driver) settleRestack() error {
 	return nil
 }
 
-// keepRebase says whether the restack crew was stopped in made its rebase, and
-// leaves the branch here on it. A driver pushes a rebase only once the branch
-// here is on it, but crew restack pushes first. So when crew restack's isn't
-// here, only origin can say, and keepRebase waits for it: a second rebase could
-// never be pushed over the first.
-func (d driver) keepRebase(stopped Record) (kept bool, err error) {
+// takeRebase says whether the rebase that crew was stopped in was made, and
+// moves the branch here to it if it's only on origin. A driver pushes a rebase
+// once the branch here is on it, but crew restack pushes first. So when crew
+// restack's isn't here, only origin can say, and takeRebase waits for it: a
+// second rebase could never be pushed over the first.
+func (d driver) takeRebase(stopped Record) (made bool, err error) {
 	id, wt, rs := d.task.ID(), d.task.Worktree(), stopped.Restack()
 	branch := "refs/heads/" + rs.Branch
 	if gitOK(wt, "merge-base", "--is-ancestor", rs.Onto, branch) {
@@ -119,6 +128,7 @@ func (d driver) keepRebase(stopped Record) (kept bool, err error) {
 		return false, nil
 	}
 	if err := d.fetch(); err != nil {
+		// Still a wait when d.fetch's is: the next driver tries again.
 		return false, fmt.Errorf("crew was stopped in %s's restack, and can't see whether origin has its rebase: %w", id, err)
 	}
 	there, pushed := rs.onOrigin(wt)
@@ -134,10 +144,10 @@ func (d driver) keepRebase(stopped Record) (kept bool, err error) {
 	return true, nil
 }
 
-// recordSettled records that the task's own commits start on the commit rs
-// moved the branch onto, unless crew recorded it before it was stopped. The
-// task moves to rs's new base too, unless it has been given another base since.
-// Call it with the ledger lock held.
+// recordSettled records the base of rs, whose rebase was made: the task's own
+// commits start on the commit it moved the branch onto. That holds whatever
+// base the task has been given since, so a base set since stays, and only
+// base_sha moves. Call it with the ledger lock held.
 func (d driver) recordSettled(rs *Restack) error {
 	t := d.task
 	ls, err := t.read()
@@ -146,14 +156,17 @@ func (d driver) recordSettled(rs *Restack) error {
 	}
 	base, _ := lookupKey(ls, "base")
 	baseSHA, _ := lookupKey(ls, "base_sha")
-	made := *rs
+	if t.Branch() != rs.Branch {
+		return nil // rs says nothing of the branch the task has now
+	}
+	toRecord := *rs
 	if base != rs.Base {
-		made.NewBase, made.Retarget = base, ""
+		toRecord.NewBase, toRecord.Retarget = base, ""
 	}
-	if t.Branch() != rs.Branch || base == made.NewBase && baseSHA == rs.Onto {
-		return nil
+	if base == toRecord.NewBase && baseSHA == rs.Onto {
+		return nil // recorded before crew was stopped
 	}
-	return made.recordBase(t, ls, fmt.Sprintf("restack (%s): crew was stopped once it had rebased the branch onto %s at %s", rs.Reason, rs.NewBase, cut(rs.Onto, 12)))
+	return toRecord.recordBase(t, ls, fmt.Sprintf("restack (%s): crew was stopped once it had rebased the branch onto %s at %s", rs.Reason, rs.NewBase, cut(rs.Onto, 12)))
 }
 
 // baseJustSet says whether at, the task's newest step, was entered by the
