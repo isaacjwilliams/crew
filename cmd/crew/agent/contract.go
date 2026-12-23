@@ -450,7 +450,7 @@ func (r *run) wantTold() error {
 	if len(p.told) == 0 {
 		return fmt.Errorf("no event showed background work: %s", r.heard())
 	}
-	if untold := p.Untold(); len(untold) > 0 {
+	if untold := p.untold(); len(untold) > 0 {
 		return fmt.Errorf("no turn told the agent that its background work %s had ended: %s", strings.Join(untold, ", "), r.heard())
 	}
 	return nil

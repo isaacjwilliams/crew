@@ -46,11 +46,11 @@ func (p Progress) TurnsOver() bool { return p.returned && !p.running }
 // way, and none is due. One is due for each piece of background work until the
 // agent knows that it has ended. So a call that died before such a turn never
 // reads as done.
-func (p Progress) Done() bool { return p.TurnsOver() && !p.inTurn && len(p.Untold()) == 0 }
+func (p Progress) Done() bool { return p.TurnsOver() && !p.inTurn && len(p.untold()) == 0 }
 
-// Untold are the IDs of the background work so far that, as far as the agent
+// untold are the IDs of the background work so far that, as far as the agent
 // knows, still runs.
-func (p Progress) Untold() []string {
+func (p Progress) untold() []string {
 	var ids []string
 	for id, told := range p.told {
 		if !told {
