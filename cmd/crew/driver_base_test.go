@@ -478,29 +478,46 @@ func TestBaseCheckStopsAtAWorktreeMovedMeanwhile(t *testing.T) {
 	}
 }
 
-// While GitHub is out of reach too, the hand-over waits, and drive.log names the
-// fault in the worktree. It fails on that fault once GitHub answers.
-func TestHandingOverLogsALocalFaultWhileItWaits(t *testing.T) {
-	f, task := baseCheckedTask(t, true)
-	f.pushFromElsewhere(t, testBranch, "theirs.go", "package a // pushed from elsewhere\n")
-	gitRepo{t, f.worktree()}.git("switch", "-q", "-c", "elsewhere")
-	f.enter(t, task, worker.HandingOver{})
-	fault := "crew can't fast-forward " + testBranch
+// A hand-over fails on every fault on this machine whether or not origin and
+// GitHub answer.
+func TestHandingOverFailsOnALocalFaultWhileOriginIsAway(t *testing.T) {
+	for name, fault := range map[string]func(t *testing.T, f testCrew, wt gitRepo){
+		"a worktree off its branch": func(_ *testing.T, _ testCrew, wt gitRepo) { wt.git("switch", "-q", "-c", "elsewhere") },
+		"a worktree off its branch, with origin ahead": func(t *testing.T, f testCrew, wt gitRepo) {
+			f.pushFromElsewhere(t, testBranch, "theirs.go", "package a // pushed from elsewhere\n")
+			wt.git("switch", "-q", "-c", "elsewhere")
+		},
+		"a branch that can't be fast-forwarded": func(t *testing.T, f testCrew, wt gitRepo) {
+			f.pushFromElsewhere(t, testBranch, "theirs.go", "package a // pushed from elsewhere\n")
+			wt.write("theirs.go", "package a // in the way\n")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task := baseCheckedTask(t, true)
+			wt := gitRepo{t, f.worktree()}
+			fault(t, f, wt)
+			wt.git("fetch", "-q", "origin")
+			f.enter(t, task, worker.HandingOver{})
 
-	f.fakes.gh.Down = true
-	if err := f.driveWith(task, watched(t)); err != nil {
-		t.Errorf("the driver says %v while GitHub is out of reach, want it to wait", err)
-	}
-	// As it exits, the driver logs that fault again in an entry of its own.
-	_, waits, _ := strings.Cut(f.driveLog(t), "handing-over waits on origin or GitHub")
-	waits, _, _ = strings.Cut(waits, "the branch isn't level with origin")
-	if !strings.Contains(waits, fault) {
-		t.Errorf("drive.log doesn't say %q where the hand-over waits:\n%s", fault, f.driveLog(t))
-	}
-
-	f.fakes.gh.Down = false
-	if err := f.driveWith(task, watched(t)); err == nil || !strings.Contains(err.Error(), fault) {
-		t.Errorf("the driver says %v once GitHub answers, want %q", err, fault)
+			err := f.driveWith(task, watched(t))
+			if err == nil || !strings.Contains(err.Error(), testBranch) {
+				t.Fatalf("with both there, the driver says %v, want the fault", err)
+			}
+			want := err.Error()
+			for away, both := range map[string]struct{ origin, github bool }{
+				"origin": {origin: true}, "GitHub": {github: true}, "both": {true, true},
+			} {
+				if both.origin {
+					cutOff(wt)
+				}
+				f.fakes.gh.Down = both.github
+				if err := f.driveWith(task, watched(t)); err == nil || err.Error() != want {
+					t.Errorf("with %s away, the driver says %v, want %s", away, err, want)
+				}
+				f.reconnect(wt)
+				f.fakes.gh.Down = false
+			}
+		})
 	}
 }
 

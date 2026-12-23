@@ -30,7 +30,7 @@ import (
 //
 // What crew couldn't read or do is left for the next base check, except in
 // HandingOver, which needs all of it: it waits for origin or GitHub, and fails
-// on anything else, such as a branch it can't fast-forward.
+// on anything else.
 func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (leftStep bool, err error) {
 	if len(callsOn(place.records, func(c *Called) bool { return c.Step == place.at.ID })) > 0 {
 		return false, nil
@@ -53,11 +53,17 @@ func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (leftStep bo
 		d.noteWait("the next base check has more to do", undone)
 		return leftStep, err
 	}
+	offBranch := d.offItsBranch()
 	if _, handingOver := step.(worker.HandingOver); handingOver && undone != nil {
-		return false, errors.Join(undone, d.offItsBranch())
+		// A fault on this machine fails at once, whatever else waits.
+		faults := errors.Join(faultsIn(undone), offBranch)
+		if faults == nil {
+			return false, undone
+		}
+		offBranch = faults
 	}
 	d.noteWait("the next base check has more to do", undone)
-	return false, d.offItsBranch()
+	return false, offBranch
 }
 
 // offItsBranch is why no step may start in the task's worktree: it isn't on the
@@ -139,7 +145,7 @@ func (d driver) putOnBase(p *Project, step worker.BaseChecked, baseSet bool) (le
 		return true, undone, d.askBase(step, off.abandoned)
 	case r.reason != "" && parentMerged && unfetched != nil && !r.holdsParentsWork(p.Repo()):
 		// A rebase now would drop the parent's work from the branch.
-		return false, errors.Join(undone, fmt.Errorf("%s, and crew couldn't fetch the merge to rebase onto it", r.reason)), nil
+		return false, errors.Join(undone, wait{r.reason + ", and crew couldn't fetch the merge to rebase onto it"}), nil
 	case off.astray, r.reason != "" && baseSet:
 		// The branch has to leave the commits it was built on, an abandoned
 		// parent's say, and its own work may need them: that takes judgment. On
