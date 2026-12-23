@@ -107,9 +107,9 @@ func (d driver) settleRestack(p *Project) error {
 		}
 	}
 	// A rebase that's only here goes out with the next push.
-	there, _ := rs.onOrigin(wt)
+	pushed := rebased && gitOK(wt, "merge-base", "--is-ancestor", here, "refs/remotes/origin/"+rs.Branch)
 	err = d.record("restack settled", func(add func(Payload) Record) error {
-		add(&RestackEnded{Restack: stopped.ID, Pushed: rs.madeIn(wt, there)})
+		add(&RestackEnded{Restack: stopped.ID, Pushed: pushed})
 		return nil
 	})
 	if err != nil {

@@ -441,6 +441,45 @@ func TestDriverSettlesNoRestackWhileTheTaskNamesAnotherWorktree(t *testing.T) {
 	f.wantOn(t, task, onto, base, old, 2)
 }
 
+// A settled restack is recorded as pushed only when origin has its rebase. An
+// origin that's behind the branch here, and holds the new base from a merge of
+// it, has none.
+func TestBaseCheckRecordsWhetherOriginHasTheRebase(t *testing.T) {
+	for name, c := range map[string]struct {
+		by     string
+		stop   int // of restackStops
+		before func(wt gitRepo)
+		pushed bool
+	}{
+		"pushed": {"crew restack", 2, func(gitRepo) {}, true},
+		"never made, with the new base merged in": {byCrewDrive, 0, func(wt gitRepo) {
+			wt.git("fetch", "-q", "origin")
+			wt.git("merge", "-q", "--no-edit", "origin/main")
+			wt.git("push", "-q", "origin", testBranch)
+			wt.commit("since", "since.go", "package a // since\n")
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task := baseCheckedTask(t, true)
+			onto, base := parentMoves[1].move(t, f)
+			c.before(gitRepo{t, f.worktree()})
+			f.enter(t, task, worker.Observing{})
+			f.stoppedRestackBy(t, task, c.by, onto, base, restackStops[c.stop].stop)
+			stopped, _ := openRestack(recordsAfter(t, task, 0))
+			if !c.pushed {
+				defer f.goAway(t)() // or the driver pushes the branch as it is first
+			}
+			f.driveOn(t, task)
+			ended, ok := newest(recordsAfter(t, task, 0), func(r Record) bool {
+				return r.RestackEnded() != nil && r.RestackEnded().Restack == stopped.ID
+			})
+			if !ok || ended.RestackEnded().Pushed != c.pushed {
+				t.Errorf("the stopped restack ended: %v, as %+v; want it ended, with pushed %v", ok, ended.RestackEnded(), c.pushed)
+			}
+		})
+	}
+}
+
 // A task given another base once crew was stopped keeps it, and its branch goes
 // to be moved there from where the stopped rebase left the task's own commits.
 func TestBaseCheckKeepsABaseSetAfterItWasKilled(t *testing.T) {
