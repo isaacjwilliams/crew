@@ -675,12 +675,21 @@ check "the skill, rubric and reviewer name a later review's two scopes, and whic
   "grep -q '^- \*\*the change\*\*, .<fork sha>..HEAD.' $SK/SKILL.md && grep -q '^- \*\*the new commits\*\*, .<from sha>..HEAD.' $SK/SKILL.md && grep -q '^- \*\*Reading\*\*: the reviewers read the new commits' $SK/SKILL.md && grep -q '^- \*\*Deriving intent\*\*: from the new commits' $SK/SKILL.md && grep -q '^- \*\*Comparing with stated intent\*\*: whether the new commits serve the stated intent of the change' $SK/SKILL.md && grep -q '^- \*\*The .pre-existing. tag\*\* (steps 5 and 7): against the fork point' $SK/SKILL.md && grep -q '^- \*\*the change\*\*: ' $SK/rubric.md && grep -q '^- \*\*the new commits\*\*: what you review' $SK/rubric.md && grep -q 'is not a divergence' $SK/rubric.md && grep -q 'A defect from an earlier commit of the change is the change.s own' $SK/rubric.md && grep -q 'the change, everything the PR does, and the new commits' $A/reviewer.md"
 check "the briefing keeps exactly its four headings: the earlier reviews are a file of their own" \
   "[[ \$(grep -o '^### .## [^\`]*.\$' $SK/SKILL.md | tr '\n' '|') == '### \`## Scope\`|### \`## How to verify\`|### \`## Hard constraints\`|### \`## Stated intent\`|' ]] && grep -q 'write .earlier-reviews.md. beside the briefing' $SK/SKILL.md && grep -q 'They go in a file of their own, not in the' $SK/SKILL.md"
+# nextReviewRange (cmd/crew/driver_review_range.go) has this rule too: change it with the skill, then this check.
+check "the skill's range rule is the one nextReviewRange has" \
+  "grep -q '^  Take the newest one that has all its findings recorded .* and in which the\$' $SK/SKILL.md && [[ \$(sed -n '/^- ..Choose where the range starts/,/^  Otherwise/p' $SK/SKILL.md | grep '^  - ') == '  - there is a last reviewed head;
+  - it'\\''s an ancestor of \`HEAD\` (\`git merge-base --is-ancestor <last reviewed head> HEAD\`);
+  - that review'\\''s fork point is the first 12 characters of your fork point;
+  - there are commits after it.' ]]"
 # cmd/crew/driver_briefing.go writes the briefing in a raw string, each heading on a line of its own.
 BRIEFING=$REPO_DIR/cmd/crew/driver_briefing.go
 check "crew's own briefing has the skill's headings, in its order" \
   "[[ \$(grep '^## ' $BRIEFING) == \$(sed -n 's/^### .\(## [^\`]*\).\$/\1/p' $SK/SKILL.md) ]]"
 check "crew's own briefing starts with the skill's first line" \
   "grep -q 'return .Code review\$' $BRIEFING && grep -q '^.Code review.\. Then exactly these four' $SK/SKILL.md"
+# statedIntent takes each part from where the skill says, and leaves out the same two when they're empty.
+check "crew's own briefing has the parts of the skill's stated intent, in its order" \
+  "[[ \$(grep -o '\"### [^\\\\]*' $BRIEFING | tr -d '\"') == \$(sed -n 's/^- .\(### [^\`]*\).:.*/\1/p' $SK/SKILL.md) ]] && [[ \$(grep -c 'Omit the subsection if' $SK/SKILL.md) == 2 ]]"
 check "the reviewer stops at the briefing's stated intent" \
   "grep -q 'its sections up to .## Stated intent.\. Stop there' $A/reviewer.md"
 # The awk reads the first fenced block after "**The earlier reviews.**": its only "- " lines are Range, Finding,
