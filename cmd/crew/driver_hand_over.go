@@ -30,7 +30,7 @@ func isRefusal(move string) bool { return strings.HasPrefix(move, "Refused") }
 //
 // GitHub can be slow to take a body, so crew writes it without the ledger lock,
 // then checks again. It hands the task over only once a check passes with the
-// body it wrote last still the one the records give.
+// body it wrote last still the one the records give, and the task on its base.
 //
 // It doesn't post the review summary or mark the PR ready yet.
 func (d driver) handOver(step worker.HandingOver) error {
@@ -51,6 +51,11 @@ func (d driver) handOver(step worker.HandingOver) error {
 	var written prBodyEdit // none yet, which is also what a task with no PR needs
 	for {
 		if err := d.lock(); err != nil {
+			return err
+		}
+		// Another command may have changed where the task belongs since the base
+		// check. With no move made, the driver starts the step again from there.
+		if off, err := d.offBase(p, d.task); err != nil || off != (offBase{}) {
 			return err
 		}
 		edit, err := d.readyToHandOver(p)

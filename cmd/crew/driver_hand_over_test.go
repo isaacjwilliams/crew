@@ -299,6 +299,27 @@ func TestAHandOverWritesTheBodyAgainWhenTheRecordsChange(t *testing.T) {
 	}
 }
 
+// The lead can change the task's base while GitHub takes the body. The base check
+// then runs again, so the user never gets a PR on the old base.
+func TestAHandOverChecksTheBaseAgainWhenItChanges(t *testing.T) {
+	f, task, sha := prTask(t)
+	f.recordAll(t, task, sha)
+	gitRepo{t, f.repo}.git("push", "-q", "origin", "main:refs/heads/release")
+	f.whileRuns([]string{"gh", "pr", "edit", testPR, "--body-file"}, func() {
+		other := f.another()
+		defer other.unlock()
+		if err := cmdSet(other, []string{testTask, "base", "release"}); err != nil {
+			t.Error(err)
+		}
+	})
+	if moved := f.handedOver(t, task); moved.Move != moveHandedOver {
+		t.Errorf("the hand-over made the move %s: %s; want %s", moved.Move, moved.Why, moveHandedOver)
+	}
+	if on := f.fakes.gh.PRs[0].Base; on != "release" {
+		t.Errorf("the task was handed over with its PR on %s, want release", on)
+	}
+}
+
 // handOverQuestion is the task's one open question, or nil when it has none.
 func handOverQuestion(t *testing.T, task Task) *Question {
 	t.Helper()
