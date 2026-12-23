@@ -94,7 +94,6 @@ func (d driver) spec(call Record) agent.Spec {
 // refused the return.
 func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) error {
 	ended.Call, ended.Usage = call.ID, spentAlone(p.records, call.Called().Session, ended.Usage)
-	ended.Head, _ = branchHead(d.task) // when git can't read it, check says so of a return
 	ended = d.check(p.records, call, ended, got)
 	switch ended.Outcome {
 	case callReturned:

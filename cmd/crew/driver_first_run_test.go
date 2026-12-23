@@ -11,14 +11,12 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
-// implemented is an implementing call's return.
-func implemented(r worker.Implemented) string { return returning(r) }
-
 // exhaled is an exhaling call's return.
 func exhaled(raised, taken int, kept string) string {
 	return returning(worker.Exhaled{Raised: raised, Taken: taken, Kept: kept})
 }
 
+// returning is a call's return whose result is result.
 func returning[R any](result R) string {
 	b, err := json.Marshal(worker.Return[R]{Result: &result})
 	if err != nil {
@@ -66,12 +64,13 @@ func movesOf(t *testing.T, task Task) (moves []string) {
 	return moves[1:]
 }
 
-// endsOf are how the calls of the step named ended, oldest first.
-func endsOf(t *testing.T, task Task, step string) (ends []CallEnded) {
+// endsOf are how step's calls ended, oldest first.
+func endsOf(t *testing.T, task Task, step worker.Step) (ends []CallEnded) {
 	t.Helper()
 	records := recordsAfter(t, task, 0)
+	calls := callsOfStep(records, step)
 	for _, r := range records {
-		if c := r.Called(); c != nil && records[slices.IndexFunc(records, func(at Record) bool { return at.ID == c.Step })].Stepped().Step == step {
+		if calls[r.ID] {
 			end, _ := endOf(records, r.ID)
 			ends = append(ends, *end.CallEnded())
 		}
@@ -149,7 +148,7 @@ func TestDriverRefusesAnImplementingReturn(t *testing.T) {
 			f := newTestCrew(t, "git")
 			task := f.taskAt(t, worker.Implementing{}, "kind: "+string(c.kind))
 			ret, why := c.ret(gitRepo{t, task.Worktree()})
-			f.wantRefused(t, task, worker.Implementing{}, agenttest.Returns(implemented(ret)), strings.Join(why, "\n"))
+			f.wantRefused(t, task, worker.Implementing{}, agenttest.Returns(returning(ret)), strings.Join(why, "\n"))
 		})
 	}
 }
@@ -187,7 +186,7 @@ func TestDriverRunsAFirstRunToItsSizeCheck(t *testing.T) {
 			var returns []string
 			turn := func(ret string) string { returns = append(returns, ret); return ret }
 			calls := f.driveTurns(t, task, takingTurns(t,
-				func() string { return turn(implemented(c.implement(wt))) },
+				func() string { return turn(returning(c.implement(wt))) },
 				func() string {
 					wt.commit("simplify")
 					return turn(exhaled(3, 1, "Kept the helper; reverted two renames."))
@@ -200,7 +199,7 @@ func TestDriverRunsAFirstRunToItsSizeCheck(t *testing.T) {
 				t.Errorf("the exhale ran in session %s (resumed: %t), want the implementing call's, %s", exhale.Session, exhale.Resume, implement.Session)
 			}
 			for i, step := range []worker.Caller{worker.Implementing{}, worker.Exhaling{}} {
-				if ends := endsOf(t, task, step.Name()); len(ends) != 1 || string(ends[0].Result) != returns[i] {
+				if ends := endsOf(t, task, step); len(ends) != 1 || string(ends[0].Result) != returns[i] {
 					t.Errorf("%s's calls ended %+v, want one with the result %s", step.Name(), ends, returns[i])
 				}
 				if prompt, err := stepPrompt(task, step); err != nil || calls[i].Prompt != prompt {
@@ -217,12 +216,12 @@ func TestDriverSkipsAnExhaleThatsOff(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Implementing{}, "pre_pr_review: no")
 	f.driveTurns(t, task, takingTurns(t, func() string {
-		return implemented(worker.Implemented{Head: gitRepo{t, task.Worktree()}.commits("change")[0], NoPin: "all new"})
+		return returning(worker.Implemented{Head: gitRepo{t, task.Worktree()}.commits("change")[0], NoPin: "all new"})
 	}))
 	if got, want := movesOf(t, task), []string{"Implemented", "Skipped", "Under"}; !slices.Equal(got, want) {
 		t.Errorf("the task moved by %q, want %q", got, want)
 	}
-	if ends := endsOf(t, task, "exhaling"); len(ends) != 0 {
+	if ends := endsOf(t, task, worker.Exhaling{}); len(ends) != 0 {
 		t.Errorf("the exhale made %d calls, want none", len(ends))
 	}
 }
@@ -240,7 +239,7 @@ func TestExhaleStartsOnABranchThatHoldsItsBase(t *testing.T) {
 			f.driveTurns(t, task, takingTurns(t,
 				func() string {
 					onto, _ = m.move(t, f)
-					return implemented(worker.Implemented{Head: wt.commits("change")[0], NoPin: "all new"})
+					return returning(worker.Implemented{Head: wt.commits("change")[0], NoPin: "all new"})
 				},
 				func() string {
 					holds = gitOK(wt.repo, "merge-base", "--is-ancestor", onto, "HEAD")
@@ -271,7 +270,7 @@ func TestExhaleWaitsForAConflictToBeSettled(t *testing.T) {
 	calls := f.driveTurns(t, task, takingTurns(t, func() string {
 		conflictingParent(t, f)
 		head = gitRepo{t, f.worktree()}.commits("change")[0]
-		return implemented(worker.Implemented{Head: head, NoPin: "all new"})
+		return returning(worker.Implemented{Head: head, NoPin: "all new"})
 	}))
 	if at := f.resolving(t, task); len(calls) != 1 || at.Then.Name() != "exhaling" {
 		t.Errorf("the driver made %d calls and went to settle a conflict for %s, want 1 call, and exhaling", len(calls), at.Then.Name())
@@ -336,7 +335,7 @@ func TestExhaleCountsAreHeldToItsCommits(t *testing.T) {
 				t.Fatal("crew rebased nothing before the exhale, so the case shows nothing")
 			}
 			var whys []string
-			for _, end := range endsOf(t, task, "exhaling") {
+			for _, end := range endsOf(t, task, worker.Exhaling{}) {
 				whys = append(whys, end.Why)
 			}
 			if !slices.Equal(whys, c.whys) {

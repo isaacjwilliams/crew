@@ -13,14 +13,12 @@ import (
 // here: it names the branch's head, it says which commit pins the change's
 // behaviour or why none does, and a fix's test comes before the fix. Whether the
 // tests it names pass or fail is the agent's to say.
-func checkImplemented(d driver, _ []Record, r worker.Implemented) error {
+func checkImplemented(d driver, records []Record, r worker.Implemented) error {
 	var errs []error
 	refuse := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
 
-	head, err := branchHead(d.task)
-	if err != nil {
-		refuse("crew couldn't read the branch's head: %w", err)
-	} else if string(r.Head) != head {
+	// With no head on record, crew couldn't read it, and refuses the return already.
+	if head := records[len(records)-1].CallEnded().Head; head != "" && string(r.Head) != head {
 		refuse("it gives %s as the branch's head, which is %s", r.Head, head)
 	}
 
@@ -86,24 +84,21 @@ func checkExhaled(d driver, records []Record, r worker.Exhaled) error {
 // question. It counts what each call added to the branch between its start and
 // its end, so a rebase between two calls is never taken for the exhale's work.
 func exhaleCommitted(wt string, records []Record) (bool, error) {
-	entered := map[string]bool{}
+	calls := callsOfStep(records, worker.Exhaling{})
 	for _, r := range records {
-		if s := r.Stepped(); s != nil && s.Step == (worker.Exhaling{}).Name() {
-			entered[r.ID] = true
-		}
-	}
-	for _, r := range records {
-		called := r.Called()
-		if called == nil || !entered[called.Step] {
+		if !calls[r.ID] {
 			continue
 		}
 		end, ok := endOf(records, r.ID)
 		if !ok || end.CallEnded().Head == "" {
 			continue
 		}
-		added, err := git(wt, "rev-list", "--count", called.Head+".."+end.CallEnded().Head)
-		if err != nil || added != "0" {
-			return err == nil, err
+		added, err := git(wt, "rev-list", "--count", r.Called().Head+".."+end.CallEnded().Head)
+		if err != nil {
+			return false, err
+		}
+		if added != "0" {
+			return true, nil
 		}
 	}
 	return false, nil

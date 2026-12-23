@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"os"
 	"strings"
 	"testing"
 
@@ -13,7 +12,7 @@ import (
 // them, so each step's prompt has an entry for every one.
 func TestStepPromptsExplainEveryField(t *testing.T) {
 	f := newTestCrew(t, "git")
-	task := f.taskAt(t, worker.Implementing{})
+	task := f.task(t)
 	for _, step := range []worker.Caller{worker.Implementing{}, worker.Exhaling{}} {
 		t.Run(step.Name(), func(t *testing.T) {
 			prompt, err := stepPrompt(task, step)
@@ -54,7 +53,7 @@ func (s schemaObject) fields() []string {
 // A prompt names the task it's for, its kind and its base.
 func TestStepPromptIsFilledInFromTheTask(t *testing.T) {
 	f := newTestCrew(t, "git")
-	task := f.taskAt(t, worker.Implementing{}, "kind: fix", "base: release")
+	task := f.task(t, "kind: fix", "base: release")
 	for step, says := range map[worker.Caller][]string{
 		worker.Implementing{}: {"`crew show " + testTask + "`", "This task's kind is `fix`."},
 		worker.Exhaling{}:     {"`git merge-base origin/release HEAD`"},
@@ -77,11 +76,7 @@ func TestStepPromptIsFilledInFromTheTask(t *testing.T) {
 // The implementing prompt gives the test rules as agents/implementer.md has
 // them, for as long as workers run from that file.
 func TestImplementingPromptHasTheImplementersTestRules(t *testing.T) {
-	profile, err := os.ReadFile("../../agents/implementer.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, after, _ := strings.Cut(string(profile), "**Write tests to the narrowest-layer rule.** ")
+	_, after, _ := strings.Cut(implementerMD(t), "**Write tests to the narrowest-layer rule.** ")
 	rules, _, found := strings.Cut(after, "\n\n")
 	if !found {
 		t.Fatal("agents/implementer.md has no test rules")

@@ -28,8 +28,8 @@ type returned struct {
 	next     stepMove
 	commits  []worker.Commit // every commit its result names
 	// check is the step's own check of the result, nil when it has none or crew
-	// can't read the return. Its records are the task's, this call's and its end
-	// included. Its error is every reason to refuse the return.
+	// can't read the return. Its records are the task's, with this call's and its
+	// end as the last two. Its error is every reason to refuse the return.
 	check func(d driver, records []Record) error
 	// work is the step's own work with the result, nil when it has none. It
 	// may need origin or GitHub (driver.branchOnOrigin, driver.gh), and fails
@@ -168,7 +168,8 @@ func (read reading) take(ret agent.Return) (returned, error) {
 	return returned{}, fmt.Errorf("%w: %s", ret.Err, ret.Message)
 }
 
-// check is how a call ended once crew has checked its return's work: nothing
+// check is how a call ended, with the branch's head then, once crew has checked
+// its return's work: nothing
 // the call did is left uncommitted, the worktree is on the task's branch, and
 // that branch here holds every commit the result names. Then come the step's own
 // checks (returned.check). Whether origin has the commits decides nothing, so
@@ -176,11 +177,16 @@ func (read reading) take(ret agent.Return) (returned, error) {
 // with every reason at once: take's first, if it refused it too. A call that
 // didn't return ended as it did. records are the task's before the call.
 func (d driver) check(records []Record, call Record, ended CallEnded, got returned) CallEnded {
+	head, err := branchHead(d.task)
+	ended.Head = head
 	if ended.Outcome != callReturned && ended.Outcome != callRefused {
 		return ended
 	}
+	if err != nil {
+		err = fmt.Errorf("crew couldn't read the branch's head: %w", err)
+	}
 	wt, branch := d.task.Worktree(), d.task.Branch()
-	err := errors.Join(clean(wt), onBranch(wt, branch))
+	err = errors.Join(err, clean(wt), onBranch(wt, branch))
 	for _, commit := range got.commits {
 		err = errors.Join(err, branchHas(wt, branch, commit))
 	}
