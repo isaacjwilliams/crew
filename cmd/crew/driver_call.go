@@ -239,25 +239,33 @@ func (d driver) move(step worker.Caller, ended CallEnded, got returned, kept boo
 		end = nil
 	}
 	var question *Question
+	moveFor := func(string) stepMove { return got.next }
 	if got.question != "" {
 		q := workersQuestion(d.task)
 		q.Text = got.question
-		question = &q
+		question, moveFor = &q, blockedOn(step)
 	}
-	if err := d.leave(step, end, question, got.next); err != nil {
+	if err := d.leave(step, end, question, moveFor); err != nil {
 		return fail("%s goes no further: its call %s returned, but crew couldn't record the move from %s: %v", d.task.ID(), ended.Call, step.Name(), err)
 	}
 	return nil
 }
 
+// blockedOn is the move that has step wait on its own question, given the ID of
+// the question's record.
+func blockedOn(step worker.Caller) func(question string) stepMove {
+	return func(question string) stepMove { return stepMove{"Asked", worker.Asked(step, question)} }
+}
+
 // leave records how the task leaves step, in one commit: the end of the step's
-// call, if there's one to record, and next's move. A question replaces next: it's
-// recorded with the move to waiting on it. leave lists the question after that
-// commit, under the same ledger lock, so no answer can settle the question
-// before its item is written.
-func (d driver) leave(step worker.Caller, end *CallEnded, question *Question, next stepMove) error {
+// call and the question it leaves to wait on, each if there's one to record,
+// and the move moveFor gives, from the ID of the question's record. leave lists
+// the question after that commit, under the same ledger lock, so no answer can
+// settle the question before its item is written.
+func (d driver) leave(step worker.Step, end *CallEnded, question *Question, moveFor func(question string) stepMove) error {
 	defer d.unlock()
 	var asked Record
+	var made stepMove
 	err := d.lock()
 	if err == nil {
 		err = d.record("from "+step.Name(), func(add func(Payload) Record) error {
@@ -266,11 +274,9 @@ func (d driver) leave(step worker.Caller, end *CallEnded, question *Question, ne
 			}
 			if question != nil {
 				asked = add(question)
-				// A question makes the same move from every step. It names the
-				// question's record, so it can't be made any sooner.
-				next = stepMove{"Asked", worker.Asked(step, asked.ID)}
 			}
-			stepped, err := d.stepped(next)
+			made = moveFor(asked.ID)
+			stepped, err := d.stepped(made)
 			if err != nil {
 				return err
 			}
@@ -284,7 +290,7 @@ func (d driver) leave(step worker.Caller, end *CallEnded, question *Question, ne
 	if question != nil {
 		d.list(asked)
 	}
-	d.printf("%s: %s, now %s\n", d.task.ID(), next.name, next.to.Name())
+	d.printf("%s: %s, now %s\n", d.task.ID(), made.name, made.to.Name())
 	return nil
 }
 

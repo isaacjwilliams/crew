@@ -322,6 +322,12 @@ func (idx Branches) onBase(t Task, repo string) bool {
 	if _, stacked := idx.parentOf(t); stacked {
 		return idx.restackReason(t, repo) == ""
 	}
+	return startsOnBase(t, repo)
+}
+
+// startsOnBase: base_sha, where the task's own commits start, is on
+// origin/<base>, as last fetched.
+func startsOnBase(t Task, repo string) bool {
 	bs := t.Get("base_sha")
 	return bs != "" && gitOK(repo, "merge-base", "--is-ancestor", bs, "refs/remotes/origin/"+t.Base())
 }
@@ -368,6 +374,47 @@ func (idx Branches) rebaseFor(t, parent Task, repo string) (rebase, error) {
 	// crew force-push it must not exist on origin yet.
 	r.lease, _ = git(repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+r.branch+"^{commit}")
 	return r, nil
+}
+
+// restackedOnto is where t's branch starts on its effective base, when it has
+// been moved there and t's base and base_sha don't say so yet: by a call that
+// settled a conflict, say. It's empty when there's nothing to record, and while
+// t is stacked on a task that hasn't merged, whose branch noteBaseSHA follows.
+func (idx Branches) restackedOnto(t Task, repo string) string {
+	branch, baseSHA := "refs/heads/"+t.Branch(), t.Get("base_sha")
+	parent, stacked := idx.parentOf(t)
+	if stacked && parent.Status() != Merged {
+		return ""
+	}
+	start, err := git(repo, "merge-base", "refs/remotes/origin/"+idx.effectiveBase(t), branch)
+	if err != nil {
+		return ""
+	}
+	isAncestor := func(commit, of string) bool { return gitOK(repo, "merge-base", "--is-ancestor", commit, of) }
+	leftBaseSHA := baseSHA == "" || !isAncestor(baseSHA, branch)
+	if !stacked {
+		if leftBaseSHA {
+			return start
+		}
+		return ""
+	}
+	// The parent merged. The branch is on the merge when it starts on a commit the
+	// parent's branch never had, and holds none of the parent's commits but those
+	// the base holds too: a squash merge brings none there, a merge commit all.
+	startsPastParent := baseSHA != "" && !isAncestor(start, baseSHA)
+	if startsPastParent && (leftBaseSHA || isAncestor(baseSHA, start)) {
+		return start
+	}
+	return ""
+}
+
+// holdsParentsWork says whether onto, origin's tip of the base as last fetched,
+// already holds the work of the parent that merged into it, however it was
+// merged: merging the parent's last commit into it changes nothing.
+func (r rebase) holdsParentsWork(repo string) bool {
+	merged, err := git(repo, "merge-tree", "--write-tree", r.onto, r.baseSHA)
+	tree, _ := git(repo, "rev-parse", r.onto+"^{tree}")
+	return err == nil && merged == tree
 }
 
 // steps tells a worker to run the rebase, then what it does next, and how to
@@ -437,6 +484,17 @@ func noteBaseSHA(t, parent Task, repo string) (bool, error) {
 		return false, err
 	}
 	return true, nil
+}
+
+// noteStart is noteBaseSHA for t when it's stacked, except while crew restacks
+// it. A restack crew is making, or was stopped in, records base_sha itself, and
+// only while base_sha is the one it started from. Call it with the lock held.
+func (idx Branches) noteStart(t Task, repo string) (moved bool, err error) {
+	parent, stacked := idx.parentOf(t)
+	if !stacked || t.restacking() {
+		return false, nil
+	}
+	return noteBaseSHA(t, parent, repo)
 }
 
 // moveBaseSHA records to as the task's base_sha, and the one it moves from at

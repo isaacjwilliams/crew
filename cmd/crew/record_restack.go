@@ -3,12 +3,13 @@ package main
 import "errors"
 
 // Restack, a restack record, is a clean restack crew has started: the rebase
-// it makes of the task's branch, on a detached HEAD, and what it records once
-// origin has the result. crew restack writes it under the ledger lock before
-// the rebase starts, and a restack_ended record settles it. While it's open,
-// no session starts in the task's worktree (launchSession), and the next crew
-// restack finishes it (finishCutShort), so a restack crew was stopped in is
-// never lost and never made twice.
+// it makes of the task's branch, on a detached HEAD, and what it records of the
+// result: crew restack once origin has it, and a step's base check
+// (driver.checkBase) once the branch here does. Either writes it under the
+// ledger lock before the rebase starts, and a restack_ended record settles it.
+// While it's open, no session starts in the task's worktree (launchSession),
+// and the next crew restack finishes it (finishCutShort), so a restack crew was
+// stopped in is never lost and never made twice.
 //
 // It holds no rebased commit: once origin's branch holds Onto, origin has the
 // rebase, and the branch here moves to origin's tip.
@@ -44,9 +45,10 @@ func (r *Restack) check() error {
 func (*Restack) adds() string { return kindRestack }
 
 // RestackEnded, a restack_ended record, settles a Restack: origin has its
-// rebase (Pushed), or it ended with no push, with the branch where it was.
-// When there was no push because git refused it, Refused holds what git said:
-// a pre-push hook's words, say. crew restack writes it.
+// rebase (Pushed), or it ended with no push. crew restack then left the branch
+// where it was; a base check may have moved it here, for the driver's next push
+// to take to origin. When there was no push because git refused crew restack's,
+// Refused holds what git said: a pre-push hook's words, say.
 type RestackEnded struct {
 	Restack string `json:"restack"` // the Restack record's ID
 	Pushed  bool   `json:"pushed,omitempty"`

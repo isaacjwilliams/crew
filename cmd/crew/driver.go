@@ -47,8 +47,9 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt func(worker.Caller) string) e
 			return err
 		}
 		rests, err := d.advance(p)
-		if w, waits := errors.AsType[wait](err); waits {
-			d.noteWait(p.step.Name()+" waits on origin or GitHub", w)
+		if _, waits := errors.AsType[wait](err); waits {
+			// All of err: it can hold a local fault beside the wait.
+			d.noteWait(p.step.Name()+" waits on origin or GitHub", err)
 			return nil
 		}
 		if err != nil || rests {
@@ -68,11 +69,16 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 		return false, err
 	}
 	if next != nil {
-		return false, d.ownMove(p.step, *next)
+		return false, d.ownMove(p.step, *next, "")
 	}
 	if _, ok := p.step.(worker.Resting); ok {
 		d.printf("%s is at %s, where crew has nothing to run\n", d.task.ID(), p.step.Name())
 		return true, nil
+	}
+	if s, checks := p.step.(worker.BaseChecked); checks {
+		if leftStep, err := d.checkBase(p, s); err != nil || leftStep {
+			return false, err
+		}
 	}
 	step, read, err := d.callOf(p.step)
 	if err != nil {
@@ -159,13 +165,15 @@ func (d driver) crewsMove(step worker.Step) (*stepMove, error) {
 
 // ownMove records next, the move crew made itself out of step, which makes no
 // call, in a commit of its own. A driver stopped before that commit has moved
-// nothing, so the next one makes the move again from git and the records.
-func (d driver) ownMove(step worker.Step, next stepMove) error {
+// nothing, so the next one makes the move again from git and the records. why
+// is what the step it enters has to know, if anything.
+func (d driver) ownMove(step worker.Step, next stepMove, why string) error {
 	err := d.write("from "+step.Name(), func(add func(Payload) Record) error {
 		stepped, err := d.stepped(next)
 		if err != nil {
 			return err
 		}
+		stepped.Why = why
 		add(stepped)
 		return nil
 	})
