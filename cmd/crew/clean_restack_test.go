@@ -101,6 +101,19 @@ var parentMoves = []struct {
 	}},
 }
 
+// allParentMoves is parentMoves, and a merge that leaves the parent's branch on
+// origin, where git still finds the task's branch starting on it.
+var allParentMoves = append(slices.Clone(parentMoves), struct {
+	name string
+	move func(t *testing.T, f testCrew) (onto, base string)
+}{"a parent squash-merged whose branch origin keeps", func(t *testing.T, f testCrew) (string, string) {
+	f.pushFromElsewhere(t, "main", "parent.go", "package a // the parent's first\n", "parent2.go", "package a // the parent's second\n")
+	if err := f.parent().SetStatus(Merged, "crew sync"); err != nil {
+		t.Fatal(err)
+	}
+	return gitRepo{t, f.origin}.git("rev-parse", "main"), "main"
+}})
+
 // restack runs crew restack on the task, and gives back the ledger lock it
 // may have kept.
 func (f testCrew) restack() error {
@@ -1480,18 +1493,8 @@ func countPushes(t *testing.T, f testCrew) func() int {
 // own meanwhile: a parent squash-merged while origin keeps its branch is the
 // case where it would.
 func TestATickFinishesARestackCrewWasStoppedIn(t *testing.T) {
-	moves := append(slices.Clone(parentMoves), struct {
-		name string
-		move func(t *testing.T, f testCrew) (onto, base string)
-	}{"a parent squash-merged whose branch origin keeps", func(t *testing.T, f testCrew) (string, string) {
-		f.pushFromElsewhere(t, "main", "parent.go", "package a // the parent's first\n", "parent2.go", "package a // the parent's second\n")
-		if err := f.parent().SetStatus(Merged, "crew sync"); err != nil {
-			t.Fatal(err)
-		}
-		return gitRepo{t, f.origin}.git("rev-parse", "main"), "main"
-	}})
 	for _, s := range restackStops {
-		for _, m := range moves {
+		for _, m := range allParentMoves {
 			t.Run(s.name+", "+m.name, func(t *testing.T) {
 				f, task, _ := handedOverOnAParent(t)
 				oldBaseSHA := task.Get("base_sha")
