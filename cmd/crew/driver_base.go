@@ -1,0 +1,352 @@
+package main
+
+// The base check a BaseChecked step starts with: whether the task's branch and
+// its PR are where the task belongs now, and what crew does when they aren't.
+// It reads where they are as crew check-base does (offBase), but has a branch
+// that starts off its base settled even when its PR needn't move, which
+// check-base lets through. It moves the branch with crew restack's rebase, but
+// on the branch here: whether origin takes the push holds up no step that
+// doesn't need origin.
+
+import (
+	"errors"
+	"fmt"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
+)
+
+// checkBase puts the task's branch, and its PR, on the task's base before step,
+// which place is at, starts. When it can't, it moves the task out of step
+// instead, and leftStep is true:
+//   - Conflicted, for a move of the branch that needs judgment;
+//   - AskedBase, when only the lead can say what the base is.
+//
+// It checks a step that makes a call only until the first one starts: a call
+// that runs again carries on from the last one's work, and from why crew
+// refused it.
+//
+// What crew couldn't read or do is left for the next base check, except in
+// HandingOver, which needs all of it: it waits for origin or GitHub, and fails
+// on anything else, such as a worktree that's off the task's branch.
+func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (leftStep bool, err error) {
+	if len(callsOn(place.records, func(c *Called) bool { return c.Step == place.at.ID })) > 0 {
+		return false, nil
+	}
+	p, err := d.loadProject(d.task.Project())
+	if err != nil {
+		return false, err
+	}
+	held, err := d.worktreeLock(p, d.task)
+	if err != nil {
+		return false, err
+	}
+	defer held.Close()
+	baseSet := baseJustSet(place.records, place.at)
+	leftStep, undone, err := d.putOnBase(p, step, baseSet)
+	for errors.Is(err, errPlacementChanged) {
+		leftStep, undone, err = d.putOnBase(p, step, baseSet)
+	}
+	if _, handingOver := step.(worker.HandingOver); handingOver && undone != nil && !leftStep && err == nil {
+		return false, undone
+	}
+	d.noteWait("the next base check has more to do", undone)
+	return leftStep, err
+}
+
+// baseJustSet says whether at, the task's newest step, was entered by the
+// lead's answer to a question about the task's base.
+func baseJustSet(records []Record, at Record) bool {
+	before, _ := newest(records, func(r Record) bool { return r.Stepped() != nil && r.ID != at.ID })
+	return before.Stepped() != nil && before.Stepped().Step == worker.BaseQuestion{}.Name()
+}
+
+// errPlacementChanged is a base check whose task got another placement while git
+// or GitHub worked, with the ledger lock let go: what it did was for the old
+// one, so it has to start over.
+var errPlacementChanged = errors.New("where the task's branch belongs changed during its base check")
+
+// A branchPlacement is what the ledger says of where a task's branch belongs,
+// which a base check decides by. Another crew command can change any of it while
+// git or GitHub works.
+type branchPlacement struct {
+	branch    string
+	base      string // the branch it belongs on (effectiveBase)
+	baseSHA   string // where it starts on that, as recorded
+	abandoned string // the task it's stacked on (abandonedParent), when that was abandoned
+}
+
+// branchPlacement is the task's placement now. Call it with the ledger lock held.
+func (d driver) branchPlacement(p *Project) branchPlacement {
+	t, idx := d.task, d.branches(p.Name)
+	now := branchPlacement{branch: t.Branch(), base: idx.effectiveBase(t), baseSHA: t.Get("base_sha")}
+	if gone, ok := idx.abandonedParent(t); ok {
+		now.abandoned = gone.ID()
+	}
+	return now
+}
+
+// putOnBase is checkBase's work on the branch and the PR. It goes by origin and
+// GitHub as they are now, or as crew last read them when they don't answer.
+// undone is what it couldn't read or do, and why. baseSet says the lead has
+// just set the task's base (baseJustSet). It fails with errPlacementChanged when
+// the task's placement changed meanwhile.
+func (d driver) putOnBase(p *Project, step worker.BaseChecked, baseSet bool) (leftStep bool, undone, err error) {
+	unread, unfetched, err := d.readBases(p)
+	if err != nil {
+		return false, nil, err
+	}
+	undone = errors.Join(unread, unfetched, d.catchUp())
+
+	defer d.unlock()
+	if err := d.lock(); err != nil {
+		return false, undone, err
+	}
+	if err := d.noteRestacked(p); err != nil {
+		return false, undone, err
+	}
+	off, err := d.offBase(p, d.task)
+	if err != nil {
+		return false, undone, err
+	}
+	t, r, idx := d.task, off.rebase, d.branches(p.Name)
+	placement := d.branchPlacement(p)
+	parentMerged := placement.base != t.Base()
+	switch {
+	case off.abandoned != "":
+		return true, undone, d.askBase(step, off.abandoned)
+	case r.reason != "" && parentMerged && unfetched != nil && !r.holdsParentsWork(p.Repo()):
+		// A rebase now would drop the parent's work from the branch.
+		return false, errors.Join(undone, fmt.Errorf("%s, and crew couldn't fetch the merge to rebase onto it", r.reason)), nil
+	case off.astray, r.reason != "" && baseSet:
+		// The branch has to leave the commits it was built on, an abandoned
+		// parent's say, and its own work may need them: that takes judgment. On
+		// another task's branch, one the lead has just set, a rebase can be due too.
+		if idx.restackTarget(t, p.Repo()) == "" {
+			return false, undone, fail("origin/%s doesn't exist, so there's nothing to move %s's branch onto", placement.base, t.ID())
+		}
+		return true, undone, d.conflicted(step, fmt.Sprintf("the task's base is %s now, and the branch doesn't start there: move it, keeping only the task's own commits, the ones after %s", placement.base, placement.baseSHA))
+	case r.reason != "":
+		d.unlock() // git runs the repo's hooks
+		stop, err := d.rebaseHere(p, off, placement)
+		if err != nil {
+			return false, undone, err
+		}
+		if err := d.lock(); err != nil {
+			return false, undone, err
+		}
+		if stop.why == "" {
+			placement.baseSHA = r.onto // the rebase was recorded
+		}
+		if d.branchPlacement(p) != placement {
+			return false, undone, errPlacementChanged
+		}
+		if stop.why != "" {
+			why := fmt.Sprintf("%s, and %s", r.reason, stop.why)
+			if stop.detail != "" {
+				why += ": " + stop.detail
+			}
+			return true, undone, d.conflicted(step, why)
+		}
+	}
+	d.unlock()
+	if unfetched == nil {
+		undone = errors.Join(undone, d.pushBranch())
+	}
+	err = d.retargetToBase(p, placement)
+	if w, waits := errors.AsType[wait](err); waits {
+		return false, errors.Join(undone, w), nil
+	}
+	return false, undone, err
+}
+
+// readBases records what GitHub says of the PRs of the task and its parent, and
+// where the branch starts on the parent's, after a fetch. What it can't read
+// stays as crew last read it: unread says why for the PRs, and unfetched for
+// origin.
+func (d driver) readBases(p *Project) (unread, unfetched, err error) {
+	onGitHub, parentOnGitHub, err := d.readTaskPRs(p, d.task)
+	if err != nil {
+		unread = originWait(err.Error())
+	}
+	unfetched = d.fetch()
+
+	defer d.unlock()
+	if err := d.lock(); err != nil {
+		return unread, unfetched, err
+	}
+	return unread, unfetched, d.noteBases(p, d.task, onGitHub, parentOnGitHub, "crew drive")
+}
+
+// noteRestacked records the task's base when the branch has been moved onto it
+// already (restackedOnto). Call it with the ledger lock held.
+func (d driver) noteRestacked(p *Project) error {
+	t, idx := d.task, d.branches(p.Name)
+	onto := idx.restackedOnto(t, p.Repo())
+	if onto == "" {
+		return nil
+	}
+	base := idx.effectiveBase(t)
+	rs := &Restack{Onto: onto, NewBase: base, Retarget: base}
+	ls, err := t.read()
+	if err == nil {
+		err = rs.recordBase(t, ls, fmt.Sprintf("restack: the branch is on %s at %s already", base, cut(onto, 12)))
+	}
+	if err == nil {
+		err = d.commitWrite("on its base")
+	}
+	if err != nil {
+		return fail("%s goes no further: crew couldn't record its base: %v", t.ID(), err)
+	}
+	return nil
+}
+
+// rebaseHere makes the rebase off says is due, on the branch here, and records
+// the task's new base once it's made. stop says what stopped a rebase that
+// needs judgment, which leaves the branch and the worktree as they were. The
+// restack it records stays open only when crew couldn't put the branch back, or
+// couldn't finish the move. When the task isn't placed as it was once git is
+// done, it leaves the branch as it was, and fails with errPlacementChanged. Call
+// it without the ledger lock.
+func (d driver) rebaseHere(p *Project, off offBase, placement branchPlacement) (stop rebaseStop, err error) {
+	t, r, wt := d.task, off.rebase, d.task.Worktree()
+	if stop, err := r.inTheWay(t, wt); stop.why != "" || err != nil {
+		return stop, err
+	}
+	tip, err := git(wt, "rev-parse", "HEAD")
+	if err != nil {
+		return rebaseStop{}, fail("can't rebase %s: git rev-parse HEAD failed in %s", t.ID(), wt)
+	}
+	_, retargetTo := r.afterPush(t, off.retarget)
+	rs := r.record(t, tip, retargetTo)
+	var started Record
+	err = d.write("rebase", func(add func(Payload) Record) error {
+		started = add(rs)
+		return nil
+	})
+	if err != nil {
+		return rebaseStop{}, fail("can't rebase %s: can't record it: %v", t.ID(), err)
+	}
+	noPush := func(string) error { return nil } // putOnBase pushes, once the branch here has moved
+	rebased, stop, err := r.run(t, wt, tip, noPush)
+	if _, left := errors.AsType[leftOffBranch](err); left {
+		return rebaseStop{}, err
+	}
+	if err == nil && stop.why == "" {
+		if err = d.moveOnto(p, wt, rs, rebased, placement); err != nil && !errors.Is(err, errPlacementChanged) {
+			return rebaseStop{}, err
+		}
+	}
+	ended := d.write("rebase ended", func(add func(Payload) Record) error {
+		add(&RestackEnded{Restack: started.ID})
+		return nil
+	})
+	if ended != nil {
+		return rebaseStop{}, fail("couldn't record how %s's rebase ended: %v", t.ID(), ended)
+	}
+	return stop, err
+}
+
+// moveOnto moves the branch to rebased, the result of rs, in the worktree wt it
+// was rebased in, and records the task's new base. When the task isn't placed as
+// it was, it puts the branch back instead, and fails with errPlacementChanged.
+// Call it without the ledger lock.
+func (d driver) moveOnto(p *Project, wt string, rs *Restack, rebased string, placement branchPlacement) error {
+	t := d.task
+	moveTo := func(commit string) bool {
+		return switchTo(wt, "refs/heads/"+rs.Branch, commit, "-C", rs.Branch, commit)
+	}
+	if !moveTo(rebased) {
+		return fail("rebased %s, but couldn't move %s here to %s: read git status in %s", t.ID(), rs.Branch, cut(rebased, 12), wt)
+	}
+	err := d.recordMove(p, rs, placement)
+	if errors.Is(err, errPlacementChanged) && !moveTo(rs.From) {
+		return fail("where %s's branch belongs changed while crew rebased it, and crew couldn't move %s here back to %s: read git status in %s", t.ID(), rs.Branch, cut(rs.From, 12), wt)
+	}
+	return err
+}
+
+// recordMove records that the task's branch is on rs's new base, unless the
+// task isn't placed as it was (errPlacementChanged).
+func (d driver) recordMove(p *Project, rs *Restack, placement branchPlacement) error {
+	defer d.unlock()
+	if err := d.lock(); err != nil {
+		return err
+	}
+	if d.branchPlacement(p) != placement {
+		return errPlacementChanged
+	}
+	t := d.task
+	ls, err := t.read()
+	if err == nil {
+		err = rs.recordBase(t, ls, fmt.Sprintf("restack (%s): crew rebased the branch here onto %s at %s", rs.Reason, rs.NewBase, cut(rs.Onto, 12)))
+	}
+	if err != nil {
+		return fail("rebased %s onto %s, but couldn't record its base: %v", t.ID(), rs.NewBase, err)
+	}
+	return nil
+}
+
+// conflicted moves the task from step to have its branch moved by a call, which
+// why tells what it faces. It lets go of the ledger lock.
+func (d driver) conflicted(step worker.BaseChecked, why string) error {
+	return d.ownMove(step, stepMove{moveConflicted, worker.Conflicted(step)}, why)
+}
+
+// askBase asks the lead what the task's base should be, now that parent, which
+// it's stacked on, was abandoned, and moves the task from step to wait on the
+// answer. It lets go of the ledger lock.
+func (d driver) askBase(step worker.BaseChecked, parent string) error {
+	q := Question{Kind: QuestionBase, Asker: "crew", For: "lead", Text: fmt.Sprintf(
+		"%s, the task this branch is stacked on, was abandoned, so the branch has nowhere to move. What should its base be? Set it with `crew set %s base <branch>` before you answer.", parent, d.task.ID())}
+	askedBase := func(question string) stepMove { return stepMove{"AskedBase", worker.AskedBase(step, question)} }
+	if err := d.leave(step, nil, &q, askedBase); err != nil {
+		return fail("%s goes no further: crew couldn't record its question about the task's base: %v", d.task.ID(), err)
+	}
+	return nil
+}
+
+// retargetToBase points the task's PR at its base, the one its branch is on
+// here, when it targets another branch. It waits until origin has the branch as
+// it is here, so the PR never shows commits that aren't the task's own, and
+// until GitHub takes it. It fails with errPlacementChanged when the task isn't
+// placed as it was, before GitHub moved the PR or after.
+func (d driver) retargetToBase(p *Project, placement branchPlacement) error {
+	defer d.unlock()
+	if err := d.lock(); err != nil {
+		return err
+	}
+	if d.branchPlacement(p) != placement {
+		return errPlacementChanged
+	}
+	t := d.task
+	reason := d.branches(p.Name).retargetReason(t, p.Repo())
+	if reason == "" {
+		return nil
+	}
+	here, _, err := d.tips()
+	if err != nil {
+		return err
+	}
+	if !d.originHolds(here) {
+		return originWait(fmt.Sprintf("%s, and origin doesn't have the branch on %s yet", reason, placement.base))
+	}
+	recorded, refused, err := d.retargetAndRecord(p, t, reason, placement.base)
+	if err != nil {
+		return err
+	}
+	if recorded {
+		t.Touch()
+		if err := d.commitWrite("retarget"); err != nil {
+			return fail("%s goes no further: crew couldn't record its PR's new base: %v", t.ID(), err)
+		}
+	}
+	switch {
+	case d.branchPlacement(p) != placement:
+		return errPlacementChanged
+	case refused != nil:
+		return originWait(refused.Error())
+	case !recorded:
+		return originWait("the task changed while GitHub moved its PR, so crew recorded no new base for the PR")
+	}
+	return nil
+}

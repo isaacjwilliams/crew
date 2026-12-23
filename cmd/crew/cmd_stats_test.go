@@ -386,3 +386,17 @@ func TestLowDrawsMoreComments(t *testing.T) {
 		}
 	}
 }
+
+// A finding whose fix left something for the user counts as fixed and as left
+// for them.
+func TestStatsCountWhatAFixLeft(t *testing.T) {
+	h := inCommits("abc1234")
+	h.LeftUndone.Why = "also at the fork point, f.go:9"
+	task := recordReviews(t, learnTask(t, "## Log\n"), testReview{"2026-11-12 09:00", nil, []testFinding{
+		handled(Finding{Severity: SeverityMustFix, Title: "h"}, OutcomeFixed, h),
+	}})
+	s, err := statsOf(task, history{})
+	if err != nil || s.fixed != 1 || s.leftForUser != 1 {
+		t.Errorf("statsOf: %d fixed, %d left for the user, %v; want 1 and 1", s.fixed, s.leftForUser, err)
+	}
+}

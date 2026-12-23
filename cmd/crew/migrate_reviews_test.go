@@ -2,10 +2,13 @@ package main
 
 import (
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
 // A task reviewed three times: review 1 before crew recorded reviews, so only
@@ -49,7 +52,7 @@ func TestMigrateReviewsFromEachPeriod(t *testing.T) {
 	f31 := rs.add(t, "2026-11-12 10:00", &Finding{Review: r3, Number: 1, Title: "b", Severity: SeverityDisputed})
 	f32 := rs.add(t, "2026-11-12 10:00", &Finding{Review: r3, Number: 2, Title: "f", Severity: SeverityMustFix})
 	f33 := rs.add(t, "2026-11-12 10:00", &Finding{Review: r3, Number: 3, Title: "g", Severity: SeverityShouldFix})
-	rs.add(t, "2026-11-12 11:00", &FindingOutcome{Finding: f31, Kind: OutcomeLeftForUser, StillOpenFrom: 1, Text: "left for the user: still open from review 1"})
+	rs.add(t, "2026-11-12 11:00", &FindingOutcome{Finding: f31, Kind: OutcomeLeftForUser, Handling: worker.Handling{StillOpenFrom: 1}, Text: "left for the user: still open from review 1"})
 	rs.add(t, "2026-11-12 11:00", &FindingOutcome{Finding: f32, Kind: OutcomeLeftForUser, Text: "left for the user: its fix would cross criterion 2"})
 	rs.add(t, "2026-11-12 11:30", &UserDecided{Finding: f32, Decision: "take it, fixed in fed4321"})
 	rs.add(t, "2026-11-12 11:00", &FindingOutcome{Finding: f33, Kind: OutcomeFixed, Text: "fixed in 1234abc"})
@@ -155,6 +158,24 @@ func TestMigrateReviewsInOddForms(t *testing.T) {
 	}
 }
 
+// A task file can say a finding is still open from its own review, which crew
+// outcome refuses. crew migrate records it as it's written, and the task still
+// reads.
+func TestMigrateReviewsKeepsAStillOpenOutcomeOfItsOwnReview(t *testing.T) {
+	task := learnTask(t, "## Automated reviews\n### Automated review 1 — 2026-11-23 10:00\n\n- Reviewers: Claude reviewer\n\n"+
+		"#### 1. [must fix] a\n- Agreed severity: must fix\n- Outcome: left for the user: still open from review 1\n\n## Log\n")
+	if _, err := migrateReviews(task, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	records, err := task.Records()
+	if err != nil {
+		t.Fatalf("the task doesn't read after its migration: %v", err)
+	}
+	if got := recordedReviews(records)[0].Findings[0].Outcome.StillOpenFrom; got != 1 {
+		t.Errorf("still open from review %d, want 1", got)
+	}
+}
+
 func TestReviewedRange(t *testing.T) {
 	for line, want := range map[string][3]string{
 		// A review of the whole PR, in the record's form before 027 and after.
@@ -184,7 +205,7 @@ func TestMigrateReadsLabelsAndDecisions(t *testing.T) {
 	} {
 		var f proseFinding
 		f.readSeverity(line)
-		if f.Finding != want {
+		if !reflect.DeepEqual(f.Finding, want) {
 			t.Errorf("readSeverity(%q) = %+v, want %+v", line, f.Finding, want)
 		}
 	}

@@ -35,15 +35,12 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 	}
 	// The session is chosen by the call's other fields, set above.
 	called.Session, called.Fresh = d.sessionFor(p.records, *called)
-	prompt, err := d.callPrompt(p.records, step, called.Session, tried)
-	if err != nil {
-		return fail("%s stays at %s: %v", d.task.ID(), step.Name(), err)
-	}
+	prompt := d.callPrompt(p.records, step, called.Session, tried)
 	if err := os.MkdirAll(d.runsDir(), 0o755); err != nil {
 		return err
 	}
 	var call Record
-	err = d.write("call for "+step.Name(), func(add func(Payload) Record) error {
+	err := d.write("call for "+step.Name(), func(add func(Payload) Record) error {
 		if err := d.mayCall(); err != nil {
 			return err
 		}
@@ -262,25 +259,33 @@ func (d driver) move(step worker.Caller, ended CallEnded, got returned, kept boo
 		end = nil
 	}
 	var question *Question
+	moveFor := func(string) stepMove { return got.next }
 	if got.question != "" {
 		q := workersQuestion(d.task)
 		q.Text = got.question
-		question = &q
+		question, moveFor = &q, blockedOn(step)
 	}
-	if err := d.leave(step, end, question, got.next); err != nil {
+	if err := d.leave(step, end, question, moveFor); err != nil {
 		return fail("%s goes no further: its call %s returned, but crew couldn't record the move from %s: %v", d.task.ID(), ended.Call, step.Name(), err)
 	}
 	return nil
 }
 
+// blockedOn is the move that has step wait on its own question, given the ID of
+// the question's record.
+func blockedOn(step worker.Caller) func(question string) stepMove {
+	return func(question string) stepMove { return stepMove{"Asked", worker.Asked(step, question)} }
+}
+
 // leave records how the task leaves step, in one commit: the end of the step's
-// call, if there's one to record, and next's move. A question replaces next: it's
-// recorded with the move to waiting on it. leave lists the question after that
-// commit, under the same ledger lock, so no answer can settle the question
-// before its item is written.
-func (d driver) leave(step worker.Caller, end *CallEnded, question *Question, next stepMove) error {
+// call and the question it leaves to wait on, each if there's one to record,
+// and the move moveFor gives, from the ID of the question's record. leave lists
+// the question after that commit, under the same ledger lock, so no answer can
+// settle the question before its item is written.
+func (d driver) leave(step worker.Step, end *CallEnded, question *Question, moveFor func(question string) stepMove) error {
 	defer d.unlock()
 	var asked Record
+	var made stepMove
 	err := d.lock()
 	if err == nil {
 		err = d.record("from "+step.Name(), func(add func(Payload) Record) error {
@@ -289,11 +294,9 @@ func (d driver) leave(step worker.Caller, end *CallEnded, question *Question, ne
 			}
 			if question != nil {
 				asked = add(question)
-				// A question makes the same move from every step. It names the
-				// question's record, so it can't be made any sooner.
-				next = stepMove{"Asked", worker.Asked(step, asked.ID)}
 			}
-			stepped, err := d.stepped(next)
+			made = moveFor(asked.ID)
+			stepped, err := d.stepped(step, made)
 			if err != nil {
 				return err
 			}
@@ -307,12 +310,15 @@ func (d driver) leave(step worker.Caller, end *CallEnded, question *Question, ne
 	if question != nil {
 		d.list(asked)
 	}
-	d.printf("%s: %s, now %s\n", d.task.ID(), next.name, next.to.Name())
+	d.printf("%s: %s, now %s\n", d.task.ID(), made.name, made.to.Name())
 	return nil
 }
 
-// stepped is the record of next's move, made at the worktree's head.
-func (d driver) stepped(next stepMove) (*Stepped, error) {
+// stepped is the record of next's move out of step, made at the worktree's head.
+func (d driver) stepped(step worker.Step, next stepMove) (*Stepped, error) {
+	if err := worker.CheckMoveFrom(step, next.name); err != nil {
+		return nil, err
+	}
 	head, err := git(d.task.Worktree(), "rev-parse", "HEAD")
 	if err != nil {
 		return nil, err

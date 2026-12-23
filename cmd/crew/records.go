@@ -13,7 +13,10 @@ package main
 //
 // Reading is strict: a line crew can't read, such as a field from a newer crew
 // or one typed by hand, fails the read, naming the line, so nothing decided
-// from records ever rests on part of them.
+// from records ever rests on part of them. The one thing let through is a step
+// or a move this crew doesn't have, in a stepped record that's otherwise whole:
+// the machine changes, and its old records don't. Whoever needs the step itself
+// loads it, and says when crew can't (stepIn). Writing refuses both.
 
 import (
 	"bytes"
@@ -49,6 +52,14 @@ type Record struct {
 type Payload interface {
 	// check says what's missing from the payload or wrong with it.
 	check() error
+}
+
+// A writeChecker is a payload crew refuses to write in some cases where it still
+// reads one on file: what it names may be gone since.
+type writeChecker interface {
+	// checkWrite says what's wrong with writing the payload, once check has
+	// passed it.
+	checkWrite() error
 }
 
 // The payload types by the key each is written under, and the keys by type.
@@ -410,6 +421,11 @@ func (d Doc) AddRecords(rs ...Record) error {
 	for _, r := range rs {
 		if err := r.check(); err != nil {
 			return err
+		}
+		if w, ok := r.Payload.(writeChecker); ok {
+			if err := w.checkWrite(); err != nil {
+				return err
+			}
 		}
 		b, err := json.Marshal(r)
 		if err != nil {

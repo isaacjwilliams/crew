@@ -12,16 +12,16 @@ import (
 // passSummary is the summary of a pass of automated review, as
 // templates/review-comment.md asks for it, from the task's reviews alone
 // (Task.AutomatedReviews), oldest first. The pass is the reviews from number
-// first on. A pass starts after the last summary posted, so one that starts
-// after review 1 follows an earlier summary. base is the PR's base branch. It
-// fails on a finding of the pass with no outcome recorded: a pass ends only
-// once each has one.
-func passSummary(reviews []AutomatedReview, first int, base string) (string, error) {
+// first on. summarized says whether the PR has the summary of an earlier pass:
+// the reviews before first may never have had one. base is the PR's base branch.
+// It fails on a finding of the pass with no outcome recorded, since a pass ends
+// only once each has one, and on an outcome recorded in words.
+func passSummary(reviews []AutomatedReview, first int, summarized bool, base string) (string, error) {
 	i := slices.IndexFunc(reviews, func(r AutomatedReview) bool { return r.Number == first })
 	if i < 0 {
 		return "", fmt.Errorf("there's no review %d to start the pass", first)
 	}
-	p := reviewPass{before: reviews[:i], reviews: reviews[i:]}
+	p := reviewPass{before: reviews[:i], reviews: reviews[i:], summarized: summarized}
 	sections, err := p.findings(base)
 	if err != nil {
 		return "", err
@@ -34,10 +34,11 @@ func passSummary(reviews []AutomatedReview, first int, base string) (string, err
 	return out, nil
 }
 
-// A reviewPass is the reviews of a pass, oldest first, and the task's reviews
-// before them.
+// A reviewPass is the reviews of a pass, oldest first, the task's reviews before
+// them, and whether the PR has the summary of an earlier pass.
 type reviewPass struct {
 	before, reviews []AutomatedReview
+	summarized      bool
 }
 
 func (p reviewPass) single() bool { return len(p.reviews) == 1 }
@@ -79,7 +80,7 @@ func (p reviewPass) in(ns []int, all string) string {
 func (p reviewPass) opening() string {
 	n := len(p.reviews)
 	switch {
-	case p.reviews[0].Number > 1:
+	case p.summarized:
 		return plural(n, "more automated review") + " of this PR ran since the last summary."
 	case p.last().fixedMustOrShouldFix():
 		return plural(n, "automated review") + " ran on this PR."
@@ -193,7 +194,7 @@ func (p reviewPass) ending() string {
 func (p reviewPass) improvements() string {
 	n := 0
 	for _, f := range p.last().Findings {
-		if f.Outcome.Kind == OutcomeFixed && !f.Outcome.InDescription {
+		if f.Outcome.fixedInCode() {
 			n++
 		}
 	}
@@ -218,12 +219,14 @@ type summarySection struct {
 }
 
 // findings are the pass's findings under the headings of their outcomes, in
-// the order the template gives them. A withdrawn finding is left out, as is a
-// recorded one, a nitpick about a commit message or the history. A
-// finding repeated in the pass shows once, with the latest outcome that
-// settled it: a repeat that was withdrawn, or is still open from a review of
-// the pass, settled nothing, so it stands for the line of the finding it
-// repeats.
+// the order the template gives them. A recorded one, a nitpick about a commit
+// message or the history, is left out. A finding repeated in the pass shows
+// once, with the latest outcome that settled it: a repeat that's still open
+// from a review of the pass settled nothing, so it stands for the line of the
+// finding it repeats.
+//
+// It refuses an outcome recorded in words. So none it lists is withdrawn or not
+// a defect: no severity an author gives goes with either (fitting).
 func (p reviewPass) findings(base string) ([]summarySection, error) {
 	// standsFor is the finding whose line each finding of the pass stands for.
 	standsFor, hidden := map[string]string{}, map[string]bool{}
@@ -233,7 +236,7 @@ func (p reviewPass) findings(base string) ([]summarySection, error) {
 			switch {
 			case !repeatsOneOfThePass:
 				standsFor[f.ID] = f.ID
-			case f.Outcome.Kind == OutcomeWithdrawn || f.StillOpen():
+			case f.StillOpen():
 				standsFor[f.ID] = earlier
 				hidden[f.ID] = true
 			default:
@@ -248,15 +251,20 @@ func (p reviewPass) findings(base string) ([]summarySection, error) {
 			switch {
 			case f.Outcome.Kind == OutcomeOpen:
 				return nil, fmt.Errorf("finding %d.%d has no outcome recorded yet", r.Number, f.Number)
-			case f.Outcome.Kind == OutcomeWithdrawn || f.Outcome.Kind == OutcomeRecorded || hidden[f.ID]:
+			case f.Outcome.inWords():
+				return nil, fmt.Errorf("finding %d.%d has its outcome recorded only in words", r.Number, f.Number)
+			case f.Outcome.Kind == OutcomeRecorded || hidden[f.ID]:
 				continue
 			}
 			heading, line := f.summaryLine(base)
 			lines[heading] = append(lines[heading], line)
+			if f.Outcome.Kind == OutcomeFixed && f.Outcome.leftForUser() {
+				lines["Left for you"] = append(lines["Left for you"], withWhy(f.summaryTitle(), f.Outcome.LeftUndone.Why))
+			}
 		}
 	}
 	var sections []summarySection
-	for _, heading := range []string{"Fixed", "Set aside", "Left for later", "Already on " + base, "Left for you"} {
+	for _, heading := range []string{"Fixed", "Left for later", "Already on " + base, "Left for you"} {
 		if lines[heading] != nil {
 			sections = append(sections, summarySection{heading, lines[heading]})
 		}
@@ -266,45 +274,40 @@ func (p reviewPass) findings(base string) ([]summarySection, error) {
 
 // summaryLine is the line in a summary of a finding with an outcome the
 // summary lists, and the heading it goes under. Under Fixed and Already on
-// <base> it starts with the finding's severity; under the others it does only
-// when the author changed the severity its reviewer gave.
+// <base> it starts with the finding's severity; under the others it starts with
+// summaryTitle.
 func (f Finding) summaryLine(base string) (heading, line string) {
 	o := f.Outcome
-	withSeverity := fmt.Sprintf("[%s] %s", besideReviewers(string(f.Severity), string(f.ReviewerSeverity)), f.Title)
-	title := f.Title
-	if f.Severity != f.ReviewerSeverity {
-		title = withSeverity
-	}
 	switch {
 	case o.Kind == OutcomeFixed:
-		return "Fixed", fmt.Sprintf("%s (%s)", withSeverity, o.fixedIn())
-	case o.Kind == OutcomeNotADefect:
-		return "Set aside", withWhy(title, o.words())
+		return "Fixed", fmt.Sprintf("%s (%s)", f.titleWithSeverity(), strings.Join(o.fixedIn("PR description"), ", "))
 	case o.Kind == OutcomeLeftForUser:
-		return "Left for you", withWhy(title, f.whyLeft())
+		return "Left for you", withWhy(f.summaryTitle(), f.whyLeft())
 	}
-	// A proposal: "<file>: <why its fix is large>".
-	_, why, _ := strings.Cut(o.words(), ": ")
+	// The one kind left: a proposal.
 	if f.PreExisting {
-		return "Already on " + base, withWhy(withSeverity, why)
+		return "Already on " + base, withWhy(f.titleWithSeverity(), o.Why)
 	}
-	return "Left for later", withWhy(title, why)
+	return "Left for later", withWhy(f.summaryTitle(), o.Why)
 }
 
-// fixedIn is what a fixed outcome was fixed in: the commit, or the PR
-// description, whose fix has none.
-func (o FindingOutcome) fixedIn() string {
-	if o.InDescription {
-		return "PR description"
+// summaryTitle is the finding's title, after its severity only when the author
+// changed the one its reviewer gave.
+func (f Finding) summaryTitle() string {
+	if f.Severity != f.ReviewerSeverity {
+		return f.titleWithSeverity()
 	}
-	sha, _, _ := strings.Cut(strings.TrimPrefix(o.words(), "in "), " ")
-	return strings.TrimSuffix(sha, ";")
+	return f.Title
+}
+
+func (f Finding) titleWithSeverity() string {
+	return fmt.Sprintf("[%s] %s", besideReviewers(string(f.Severity), string(f.ReviewerSeverity)), f.Title)
 }
 
 // whyLeft is why the finding was left for the user, in a few words. What the
 // author made of it comes before whether the reviews disagreed about it.
 func (f Finding) whyLeft() string {
-	why := f.Outcome.words()
+	why := f.Outcome.Why
 	if f.Flipped {
 		why = "reviews disagreed about it"
 	}
@@ -317,16 +320,6 @@ func (f Finding) whyLeft() string {
 		return "couldn't be settled"
 	}
 	return why
-}
-
-// words are what the outcome says after its kind. crew outcome takes an outcome
-// in the forms implementer.md's "Workflow: automated review" step 2 gives it,
-// such as "fixed in <sha> (<n> instances); proposal <file>: its fix would
-// <why it's large>", "fixed in the PR description", "proposal <file>: its fix
-// would <why it's large>", "not a defect: <evidence>" or "left for the user:
-// <why>". Of "left for the user: reviews disagree", they're "reviews disagree".
-func (o FindingOutcome) words() string {
-	return strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(o.Text, string(o.Kind)), ":"))
 }
 
 // withWhy is a finding's line, with why after a dash when there's a why.

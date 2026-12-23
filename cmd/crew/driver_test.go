@@ -1118,7 +1118,8 @@ func TestDriverStopsAtAWriteItCantMake(t *testing.T) {
 	for write, w := range driverWrites {
 		t.Run(write, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			task := f.taskAt(t, worker.Observing{})
+			// With its base on record, as dispatch leaves it, the base check writes nothing.
+			task := f.taskAt(t, worker.Observing{}, "base_sha: "+gitRepo{t, f.repo}.git("rev-parse", "main"))
 			_, err, why, started := f.driveFailingWrite(t, task, write, "the commit")
 			if err == nil || !strings.Contains(err.Error(), w.says) || !strings.Contains(err.Error(), why) {
 				t.Errorf("the driver says %v, want it to say %s and %s", err, w.says, why)
@@ -1174,6 +1175,24 @@ func TestDriverSaysWhenItCantPutTheRecordsBack(t *testing.T) {
 		"\ncrew couldn't put " + task.RecordsPath() + " back as it was: the write didn't land"
 	if err == nil || err.Error() != want {
 		t.Errorf("the driver says %v, want %s", err, want)
+	}
+}
+
+// The driver records no move its step doesn't have, though another step does.
+func TestDriverRefusesAnotherStepsMove(t *testing.T) {
+	swapReading(t, func(worker.Observing) reading {
+		return readAs(func(worker.Observed) stepMove { return stepMove{"Clean", worker.HandingOver{}} })
+	})
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Observing{})
+	err := f.driveWith(task, watched(t, agenttest.Returns(foundNone)))
+	if want := `couldn't record the move from observing: step observing has no move named "Clean"`; err == nil || !strings.HasSuffix(err.Error(), want) {
+		t.Errorf("the driver says %v, want it to end %q", err, want)
+	}
+	for _, r := range recordsAfter(t, task, 1) {
+		if r.Stepped() != nil {
+			t.Errorf("the driver recorded the move %+v", r.Stepped())
+		}
 	}
 }
 
