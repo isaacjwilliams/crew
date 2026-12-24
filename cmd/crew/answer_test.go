@@ -270,6 +270,33 @@ func TestLastReturnWaitsForBackgroundWork(t *testing.T) {
 	}
 }
 
+// slowToExit is a scripted call that takes a minute to exit.
+type slowToExit struct{ *scripted }
+
+func (c slowToExit) Wait() error { <-c.closed; time.Sleep(time.Minute); return nil }
+
+// Once look fails, the call's input closes, and lastReturn gives back why
+// without waiting for the call to exit: it may never.
+func TestLastReturnStopsWaitingOnceItsLookFails(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a := &scripted{reads: [][]agent.Event{{}, {}}, closed: make(chan struct{})}
+		failed, start := errors.New("can't end the call"), time.Now()
+		_, _, err := lastReturn(a, slowToExit{a}, agent.Spec{}, nil, func() error {
+			if a.read == 2 {
+				return failed
+			}
+			return nil
+		})
+		if waited := time.Since(start); err != failed || waited >= time.Minute {
+			t.Errorf("lastReturn says %v after %s, want %v before the call exits", err, waited, failed)
+		}
+		if a.closedAfter != 2 {
+			t.Errorf("the input closed after %d reads, want 2", a.closedAfter)
+		}
+		time.Sleep(time.Minute) // synctest needs the call to have exited
+	})
+}
+
 // A turn whose totals are all zero says nothing of what the call spent, so the
 // call keeps the totals of the turn before it.
 func TestLastReturnKeepsTheTotalsBeforeATurnWithNone(t *testing.T) {
