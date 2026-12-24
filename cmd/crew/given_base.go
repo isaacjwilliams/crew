@@ -9,9 +9,10 @@ import (
 )
 
 // givenOffParent is the base t was given last, while its branch still starts
-// where it did on another task's branch: it may hold commits of that task which
-// the base lacks. It's nil when t has its old base back, or when the driver found
-// the branch starting on the base t has now.
+// where it did on another task's branch: it may hold work of that task which
+// the base lacks. It's nil when t has its old base back, when the driver found
+// the branch starting on the base t has now, or when that task merged and a clean
+// restack onto the base loses none of its work.
 //
 // base_sha tells where the branch starts: every move of it leaves another.
 func (idx Branches) givenOffParent(t Task, records []Record, repo string) *Item {
@@ -25,23 +26,31 @@ func (idx Branches) givenOffParent(t Task, records []Record, repo string) *Item 
 	if len(since) == 0 {
 		return nil
 	}
-	builtOn, last := since[0].BaseGiven().From, since[len(since)-1]
-	if t.Base() == builtOn {
-		return nil // set back
+	builtOn := since[0].BaseGiven().From
+	if t.Base() == "" || t.Base() == builtOn {
+		return nil // cleared, or set back
 	}
-	if t.Base() == "" || t.Base() != last.BaseGiven().To {
-		return nil // cleared, or changed by no crew command
+	since = slices.DeleteFunc(since, func(g Item) bool { return g.BaseGiven().To != t.Base() })
+	if len(since) == 0 {
+		return nil // changed by no crew command
 	}
-	if _, stacked := idx.parentWith(t, builtOn); !stacked {
+	parent, stacked := idx.parentWith(t, builtOn)
+	if !stacked {
 		return nil // built on main, say: it holds no other task's commits
 	}
-	if slices.ContainsFunc(since, func(g Item) bool { return g.BaseGiven().To == t.Base() && g.seenOnBase() }) {
+	if slices.ContainsFunc(since, Item.seenOnBase) {
 		return nil
 	}
 	if !gitOK(repo, "merge-base", "--is-ancestor", start, "refs/heads/"+t.Branch()) {
 		return nil // someone has moved the branch
 	}
-	return &last
+	// crew restacks a branch itself only onto another task's: one that belongs on
+	// main, say, needs the call even when main has the work.
+	_, restacks := idx.parentOf(t)
+	if restacks && parent.Status() == Merged && (rebase{onto: idx.restackTarget(t, repo), baseSHA: start}).holdsParentsWork(repo) {
+		return nil
+	}
+	return &since[len(since)-1]
 }
 
 // seenOnBase says whether the driver has found the branch starting on the given
@@ -56,8 +65,8 @@ func (i Item) sentToACall() bool {
 }
 
 // offGivenBase is the base someone gave the task, while only a call can take the
-// branch there: the branch holds commits of the task it was stacked on that the
-// base lacks, and the task's own work may need them. It's still the
+// branch there: the branch holds commits of the task it was stacked on, and the
+// task's own work may need what the base lacks of them (givenOffParent). It's still the
 // answer when a call was sent (sentToACall) and left the branch off the base. It's
 // nil when crew can move the branch itself, if it has to move at all.
 //
