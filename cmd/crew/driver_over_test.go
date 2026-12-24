@@ -52,14 +52,13 @@ func dropsReturns(t *testing.T) {
 // What it returned is dropped, and the task makes its last move.
 func TestDriverEndsTheCallOfATaskThatsOver(t *testing.T) {
 	for name, ending := range endings {
-		for _, returned := range []bool{false, true} {
+		for _, hasReturned := range []bool{false, true} {
 			for _, died := range []bool{false, true} {
-				name := name + ", its call running"
-				outcome := agenttest.Holds()
-				if returned {
-					name += " no more"
-					outcome = agenttest.Returns(`{"result":{}}`)
+				call, outcome := ", its call running", agenttest.Holds()
+				if hasReturned {
+					call, outcome = ", its call returned", agenttest.Returns(`{"result":{}}`)
 				}
+				name := name + call
 				if died {
 					name += ", its driver dead"
 				}
@@ -76,12 +75,12 @@ func TestDriverEndsTheCallOfATaskThatsOver(t *testing.T) {
 					case died:
 						f.leaveACall(t, task, a, func() {
 							leaveSomething()
-							if returned {
+							if hasReturned {
 								<-a.exited
 							}
 						})
 						over()
-					case returned:
+					case hasReturned:
 						a.during = leaveSomething
 						a.exit = func(err error) error { over(); return err }
 					default:
@@ -109,7 +108,7 @@ func TestDriverEndsTheCallOfATaskThatsOver(t *testing.T) {
 // driver, with no call, whatever would hold its calls back. The move names the
 // branch's head, or none once crew cleanup has removed the worktree: never the
 // head of a branch of that name in the repo the driver was started in.
-func TestDriverMakesTheLastMoveOfATaskWithNoCall(t *testing.T) {
+func TestDriverMakesTheLastMoveOfATaskWithNoCallRunning(t *testing.T) {
 	at := func(step worker.Step) func(*testing.T, testCrew) Task {
 		return func(t *testing.T, f testCrew) Task { return f.taskAt(t, step) }
 	}
@@ -141,7 +140,7 @@ func TestDriverMakesTheLastMoveOfATaskWithNoCall(t *testing.T) {
 		place func(*testing.T, testCrew) Task
 		to    Status
 		then  func(*testing.T, testCrew, Task) // once the task is over
-		moves []string                         // but those that led to its place
+		moves []string                         // expected, not counting those that set up its place
 	}{
 		"waiting on a question":            {at(blocked), Merged, nil, []string{"Merged"}},
 		"with a kept return":               {keptReturn, Merged, nil, []string{"Merged"}},

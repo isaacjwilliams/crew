@@ -90,9 +90,9 @@ func (d driver) pickUp(p taskPlace) error {
 }
 
 // reasonToEnd is how a call ends that crew has a reason to end, with the task at
-// p: its Outcome and Why alone. It's nil when crew has none. A pause is no reason
-// once the call is done, so that one still makes its move. A stop is a move,
-// which takes the driver lock, so none comes while this driver runs.
+// p: its Outcome and Why alone. It's nil when crew has none. done is whether the
+// call is done. A stop is a move, which takes the driver lock, so none comes
+// while this driver runs.
 func (d driver) reasonToEnd(p taskPlace, done bool) (*CallEnded, error) {
 	over, err := d.overNow()
 	if err != nil {
@@ -105,7 +105,7 @@ func (d driver) reasonToEnd(p taskPlace, done bool) (*CallEnded, error) {
 		return &CallEnded{Outcome: callStopped, Why: "the user stopped the task"}, nil
 	}
 	if done {
-		return nil, nil
+		return nil, nil // it still makes its move while the project is paused
 	}
 	project, err := d.ledgerProject(d.task.Project())
 	if err != nil {

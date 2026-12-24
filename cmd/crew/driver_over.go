@@ -45,8 +45,9 @@ func (d driver) overNow() (*taskEnd, error) {
 	return endOfTask(records), nil
 }
 
-// refuseIfOver fails once the task is over. crew asks it before each call, move
-// and push but the last move: drive then looks at the task again, and makes that.
+// refuseIfOver fails once the task is over. mayCall, stepped and pushCommit ask
+// it, so no call, push or move but the last follows a merge or an abandon. drive
+// then looks at the task again, and makes its last move.
 func (d driver) refuseIfOver() error {
 	over, err := d.overNow()
 	if err == nil && over != nil {
@@ -59,17 +60,17 @@ func (d driver) refuseIfOver() error {
 // task is over. Tests shorten it.
 var overEvery = time.Second
 
-// endOnceOver ends everything in g, the group of a call that runs, once the task
+// endCallOnceOver ends everything in g, the group of a call that runs, once the task
 // is over. It goes on until stop, which returns once nothing more is being
 // ended: a call that has just started may join its group late. What it can't
 // read or end is left to finish, which fails on it once the call has exited.
-func (d driver) endOnceOver(g proc.Group) (stop func()) {
-	exited, stopped := make(chan struct{}), make(chan struct{})
+func (d driver) endCallOnceOver(g proc.Group) (stop func()) {
+	quit, done := make(chan struct{}), make(chan struct{})
 	go func() {
-		defer close(stopped)
+		defer close(done)
 		for {
 			select {
-			case <-exited:
+			case <-quit:
 				return
 			case <-time.After(overEvery):
 			}
@@ -78,5 +79,5 @@ func (d driver) endOnceOver(g proc.Group) (stop func()) {
 			}
 		}
 	}()
-	return func() { close(exited); <-stopped }
+	return func() { close(quit); <-done }
 }

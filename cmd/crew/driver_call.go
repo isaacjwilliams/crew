@@ -180,15 +180,15 @@ var endCallGroup = proc.Group.End
 
 // run starts the call spec describes, waits until it exits, and says how it
 // ended (reading.end), with what crew takes from its return. Once the task is
-// over, it ends the call rather than wait (endOnceOver). A call that can't start
-// has ended too: it failed. run fails only when crew can't read what the call
-// did, since then it can't say how the call ended.
+// over, it ends the call without waiting for it to return (endCallOnceOver). A
+// call that can't start has ended too: it failed. run fails only when crew can't
+// read what the call did, since then it can't say how the call ended.
 func (d driver) run(spec agent.Spec, read reading) (CallEnded, returned, error) {
 	call, err := d.agent.Start(spec)
 	if err != nil {
 		return CallEnded{Outcome: callFailed, Why: "it didn't start: " + err.Error()}, returned{}, nil
 	}
-	stopWatching := d.endOnceOver(spec.Group)
+	stopWatching := d.endCallOnceOver(spec.Group)
 	defer stopWatching()
 	last, crash, err := lastReturn(d.agent, call, spec, nil)
 	if err != nil {
@@ -360,14 +360,15 @@ func (d driver) stepped(step worker.Step, next stepMove) (*Stepped, error) {
 	if err := worker.CheckMoveFrom(step, next.name); err != nil {
 		return nil, err
 	}
-	head, err := branchHead(d.task)
-	if _, ongoing := next.to.(worker.Ongoing); ongoing {
-		if over := d.refuseIfOver(); over != nil {
-			return nil, over
-		}
-		if err != nil {
+	_, goesOn := next.to.(worker.Ongoing) // after any move but the last
+	if goesOn {
+		if err := d.refuseIfOver(); err != nil {
 			return nil, err
 		}
+	}
+	head, err := branchHead(d.task)
+	if err != nil && goesOn {
+		return nil, err
 	}
 	data, err := worker.Data(next.to)
 	if err != nil {

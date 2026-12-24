@@ -57,11 +57,14 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 			return err
 		}
 		rests, err := d.advance(p)
-		if err != nil && p.over == nil && d.refuseIfOver() != nil {
-			// The user ended the task meanwhile, so what failed is no longer to be
-			// done. The next look finds the task over, and fails if its last move does.
-			d.noteWait(p.step.Name()+" was left", err)
-			continue
+		if err != nil && p.over == nil {
+			// When the user ended the task during this step, whatever failed is no
+			// longer to be done. The next pass makes the last move, and drive returns
+			// any error from that.
+			if over, _ := d.overNow(); over != nil {
+				d.noteWait(p.step.Name()+" was left, since "+over.why, err)
+				continue
+			}
 		}
 		if w, waits := errors.AsType[wait](err); waits {
 			d.noteWait(p.step.Name()+" waits on "+w.on, err)
