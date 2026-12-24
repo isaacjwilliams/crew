@@ -171,10 +171,15 @@ func TestTheLiveViewReadsACallAgainstItsStepsSchema(t *testing.T) {
 func TestTheLiveViewSaysWhereAnotherHostsCallWrote(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Implementing{})
-	add(t, task, Record{Payload: &Called{Step: recordsAfter(t, task, 0)[0].ID, Role: agent.Implementer, Session: "s", Host: "elsewhere"}})
+	start := time.Now()
+	add(t, task, Record{At: start, Payload: &Called{Step: recordsAfter(t, task, 0)[0].ID, Role: agent.Implementer, Session: "s", Host: "elsewhere"}})
 	m := newAttachView(f.Crew, task, agenttest.New())
 	if got := strings.Join(uncoloredLines(m.lines), " "); !strings.Contains(got, "It ran on elsewhere, and what it wrote is there") {
 		t.Errorf("the view shows %q, want where the call's output is", got)
+	}
+	m.now = func() time.Time { return start.Add(time.Minute) }
+	if got, want := m.topLine(), testTask+" · implementing · call has run for 1m0s"; got != want {
+		t.Errorf("the top line is %q, want %q: the call's context and cost are there too", got, want)
 	}
 }
 

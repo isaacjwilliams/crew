@@ -197,6 +197,9 @@ func (m *attachView) topLine() string {
 		return top + "last call ran for " + ranFor(m.call.At, end.lastActive()) + usageText(end.CallEnded().Usage, "")
 	}
 	top += "call has run for " + ranFor(m.call.At, m.now())
+	if called.Host != m.d.Host {
+		return top // its context and cost are with its output, on that host
+	}
 	if m.output.last != nil {
 		return top + usageText(spentAlone(m.place.records, called.Session, m.output.last.Usage), " as of the end of its last turn")
 	}
