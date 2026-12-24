@@ -71,6 +71,27 @@ func TestReviewBudget(t *testing.T) {
 	}
 }
 
+// A review counts once all its findings are recorded, and once however often
+// it was recorded.
+func TestReviewBudgetCountsWholeReviews(t *testing.T) {
+	const at = "2026-12-01 12:00"
+	var p passRecords
+	p.add(t, at, &Stepped{Step: worker.OpeningPR{}.Name(), Move: moveOpened})
+	recorded := AutomatedReview{Number: 1, From: "f1", Fork: "f1", Head: "h1", Reviewers: reviewers, FindingCount: 1}
+	cutShort := p.add(t, at, &recorded)
+	nextIs := func(want int) {
+		t.Helper()
+		if review, _ := reviewBudget(setAfter(nil, p.testRecords), 3); review != want {
+			t.Errorf("the next review is %d, want %d", review, want)
+		}
+	}
+	nextIs(1) // its finding isn't recorded
+	recorded.Replaces = cutShort
+	again := p.add(t, at, &recorded)
+	p.add(t, at, &Finding{Review: again, Number: 1, Severity: SeverityNitpick, Title: "a finding"})
+	nextIs(2)
+}
+
 // The driver counts to the task's own AUTO_REVIEWS, and gives no count when it
 // can't read the task's records.
 func TestNextInPass(t *testing.T) {
@@ -85,19 +106,19 @@ func TestNextInPass(t *testing.T) {
 	}
 	for name, c := range map[string]struct {
 		keys   []string
-		move   string // the one on record, if any
+		move   string // the one on record, with a review after it, if any
 		review int
 		left   bool
 	}{
-		"no auto_review":                 {nil, moveOpened, 1, true},
-		"auto_review no":                 {[]string{"auto_review: no"}, moveOpened, 1, false},
-		"auto_review no, on a high risk": {[]string{"auto_review: no", "risk: high"}, moveOpened, 1, true},
-		"no pass on record":              {nil, "", 0, false},
+		"one of the project's two has run": {nil, moveOpened, 2, true},
+		"the task's own count is none":     {[]string{"auto_review: no"}, moveOpened, 2, false},
+		"no pass on record":                {nil, "", 0, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d, task := passTask(t, c.keys...)
 			if c.move != "" {
 				add(t, task, Record{Payload: &Stepped{Step: worker.GatheringEvidence{}.Name(), Move: c.move}})
+				add(t, task, Record{Payload: &AutomatedReview{Number: 1, From: "f1", Fork: "f1", Head: "h1", Reviewers: reviewers}})
 			}
 			if review, left, err := d.nextInPass(); err != nil || review != c.review || left != c.left {
 				t.Errorf("nextInPass() = %d, %t, %v; want %d, %t", review, left, err, c.review, c.left)
