@@ -365,6 +365,28 @@ func TestEditsLeftWhileGatheringWaitForTheLead(t *testing.T) {
 	}
 }
 
+// A call that failed may have been partway through its edits, so the next call
+// carries on from them, and the lead isn't asked.
+func TestEditsLeftByACallThatFailedStayForTheNext(t *testing.T) {
+	f, task, wt := gatheringTask(t)
+	a := watched(t, agenttest.EndsWith(agent.Failed{Why: overloaded}), agenttest.EndsWith(agent.UsageLimit{}))
+	a.starting = func(agent.Spec) error {
+		if len(a.started) == 0 {
+			wt.write("b.go", "package a // half a fix\n")
+		}
+		return nil
+	}
+	if calls := f.driveTurns(t, task, a); len(calls) != 2 {
+		t.Errorf("crew made %d calls, want a second after the one that failed", len(calls))
+	}
+	if open, err := task.OpenQuestions(); err != nil || len(open) != 0 {
+		t.Errorf("the open questions are %+v, %v, want none", open, err)
+	}
+	if left, err := os.ReadFile(filepath.Join(f.worktree(), "b.go")); err != nil || string(left) != "package a // half a fix\n" {
+		t.Errorf("the edit is %q now (%v), want it as the call left it", left, err)
+	}
+}
+
 // A call that both commits and leaves an edit still owes the commit a review,
 // once the lead has settled the edit.
 func TestACommitIsReviewedAfterItsEditIsSettled(t *testing.T) {
