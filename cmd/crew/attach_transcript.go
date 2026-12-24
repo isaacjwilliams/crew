@@ -134,7 +134,7 @@ func notIn(b, other agent.Background) []string {
 
 // mainInput is the part of a tool call's input that says most about it: its
 // first field that's text, such as the command run or the file read. Agents
-// give a tool's main field first, so it reads them in order, which a map would
+// usually give a tool's main field first, so it reads them in order, which a map would
 // lose. It's the whole input when no field is text.
 func mainInput(input string) string {
 	fields := json.NewDecoder(strings.NewReader(input))
