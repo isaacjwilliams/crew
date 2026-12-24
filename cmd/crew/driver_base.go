@@ -475,7 +475,7 @@ func (d driver) retargetToBase(p *Project, placement branchPlacement) error {
 	if reason == "" {
 		return nil
 	}
-	here, _, err := d.tips()
+	here, _, err := tips(placement.worktree, placement.branch)
 	if err != nil {
 		return err
 	}

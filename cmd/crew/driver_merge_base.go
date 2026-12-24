@@ -46,19 +46,25 @@ var errBranchMoved = errors.New("the branch moved while crew merged its base")
 
 // mergeCurrentBase is mergeBase's work with the base, branch and worktree the
 // task has now. It fails with errPlacementChanged when another command changed
-// where the branch belongs meanwhile. Only a push that had started by then
-// publishes the merge.
+// where the branch belongs meanwhile.
+//
+// It reads the base, branch and worktree once, and checks before the push that
+// they're still the task's. A change after that check can't stop the push: the
+// merge of the old base still goes to the branch the task had, never to another,
+// and crew starts over with what the task has now. That's accepted, since the
+// ledger can't be held during a push.
 func (d driver) mergeCurrentBase(p *Project, step worker.MergingBase) error {
 	defer d.unlock()
 	if err := d.lock(); err != nil {
 		return err
 	}
 	placement, base := d.branchPlacement(p), "origin/"+d.task.Base()
-	here, there, err := d.tips()
+	wt, branch := placement.worktree, placement.branch
+	here, there, err := tips(wt, branch)
 	if err != nil {
 		return err
 	}
-	if err := d.waitIfDiverged(here, there); err != nil {
+	if err := waitIfDiverged(wt, branch, here, there); err != nil {
 		return err
 	}
 	// git runs the repo's hooks, and a push can take long, so crew lets the
@@ -67,7 +73,9 @@ func (d driver) mergeCurrentBase(p *Project, step worker.MergingBase) error {
 		if err := d.lock(); err != nil {
 			return err
 		}
-		if d.branchPlacement(p) != placement {
+		// The placement's own base stays the same when a task whose parent has
+		// merged leaves the parent's branch, but the one merged here doesn't.
+		if d.branchPlacement(p) != placement || "origin/"+d.task.Base() != base {
 			return errPlacementChanged
 		}
 		return nil
@@ -83,10 +91,10 @@ func (d driver) mergeCurrentBase(p *Project, step worker.MergingBase) error {
 	}
 	if blocker == "" {
 		d.unlock()
-		if err := d.pushCommit(merged, there); err != nil {
+		if err := d.pushCommit(wt, branch, merged, there); err != nil {
 			return err
 		}
-		if blocker, err = moveToMerge(placement.worktree, placement.branch, base, merged); err != nil {
+		if blocker, err = moveToMerge(wt, branch, base, merged); err != nil {
 			return err
 		}
 		if err := relock(); err != nil {

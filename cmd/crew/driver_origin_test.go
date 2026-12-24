@@ -358,6 +358,30 @@ func TestPushingABranchThatsOnlyBehindOriginsDoesNothing(t *testing.T) {
 	}
 }
 
+// A task given another branch once crew has chosen what to push doesn't take the
+// push with it: the commit goes to the branch it was made for.
+func TestPushCommitGoesToTheBranchItWasMadeFor(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t)
+	wt := gitRepo{t, task.Worktree()}
+	started := f.originsBranch(t)
+	wt.git("branch", "other")
+	wt.git("push", "-q", "origin", "other")
+	wt.commit("ours", "ours.txt", "ours")
+	ours := wt.git("rev-parse", "HEAD")
+
+	f.set(t, task, "branch", "other")
+	if err := (driver{Crew: f.Crew, task: task}).pushCommit(wt.repo, testBranch, ours, started); err != nil {
+		t.Fatal(err)
+	}
+	if at := f.originsBranch(t); at != ours {
+		t.Errorf("origin's %s is at %s, want the commit made for it, %s", testBranch, at, ours)
+	}
+	if at := (gitRepo{t, f.origin}).git("rev-parse", "other"); at != started {
+		t.Errorf("origin's other moved to %s, want it left at %s", at, started)
+	}
+}
+
 // When origin's branch is at a commit the branch here never held, someone else
 // pushed it: crew pushes nothing over it, and says why in drive.log, and the
 // steps that don't need origin go on. Each case readies the branch here, after

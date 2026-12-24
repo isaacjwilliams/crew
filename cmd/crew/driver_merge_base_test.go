@@ -466,6 +466,25 @@ func TestMergingBaseStartsOverWhenTheBaseChangesMeanwhile(t *testing.T) {
 	}
 }
 
+// A task moved off its merged parent's branch while crew merges that one starts
+// over too, though the base it belongs on was the parent's own all along.
+func TestMergingBaseStartsOverWhenTheTaskLeavesAMergedParent(t *testing.T) {
+	f, task, wt := mergingBase(t)
+	wt.git("push", "-q", "origin", "main:refs/heads/agent/parent")
+	f.pushFromElsewhere(t, "agent/parent", "parent.go", "package a // the parent's\n")
+	f.pushFromElsewhere(t, testBranch, "theirs.go", "package a // theirs\n") // for the step to move up to first
+	reportTask(t, f.Crew, "p", "002-parent", false, "project: p", "status: merged", "base: main", "branch: agent/parent")
+	f.set(t, task, "base", "agent/parent")
+	done := f.changeWhile(t, holdMove, func() { f.set(t, task, "base", "main") })
+	if err := (driver{Crew: f.Crew, task: task}).mergeBase(worker.MergingBase{}); err != nil {
+		t.Error(err)
+	}
+	done()
+	wantOneMove(t, task, "Clean")
+	f.wantPublished(t, "base.go", true)
+	f.wantPublished(t, "parent.go", false)
+}
+
 // holdMove holds crew in the post-merge hook, once git has moved the branch,
 // until the test lets it go. It gives back a func that waits until it's there,
 // and one that lets it go.

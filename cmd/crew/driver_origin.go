@@ -139,10 +139,13 @@ func (d driver) noteBaseSHAs() error {
 	return nil
 }
 
-// tips are the commits the task's branch is at: here, and on origin as last
-// fetched, empty when origin has no such branch yet.
-func (d driver) tips() (here, there string, err error) {
-	wt, branch := d.task.Worktree(), d.task.Branch()
+// tips are the commits a branch is at in the worktree wt's repo: here, and on
+// origin as last fetched, empty when origin has no such branch yet.
+//
+// Another crew command can change the task's branch and worktree while git works.
+// So tips and the helpers below take the ones their caller read, once, and never
+// read them again: what was worked out for one branch never goes to another.
+func tips(wt, branch string) (here, there string, err error) {
 	here, err = git(wt, "rev-parse", "--verify", "refs/heads/"+branch)
 	if err != nil {
 		return "", "", fmt.Errorf("crew can't find the branch %s here: %w", branch, err)
@@ -154,11 +157,12 @@ func (d driver) tips() (here, there string, err error) {
 // catchUp fast-forwards the task's branch here to origin's, as last fetched,
 // when origin's holds every commit it has and more.
 func (d driver) catchUp() error {
-	here, there, err := d.tips()
-	if err != nil || there == here || !holds(d.task.Worktree(), there, here) {
+	wt, branch := d.task.Worktree(), d.task.Branch()
+	here, there, err := tips(wt, branch)
+	if err != nil || there == here || !holds(wt, there, here) {
 		return err
 	}
-	return fastForward(d.task.Worktree(), d.task.Branch(), there)
+	return fastForward(wt, branch, there)
 }
 
 // originHolds says whether origin's copy of the task's branch, as last fetched,
@@ -177,8 +181,7 @@ func holds(wt, tip, commit string) bool {
 // commits that origin's, at there, lacks, and origin's is at one the branch here
 // never held: crew can't tell how to bring the two together. It's nil when they
 // haven't diverged. here and there are tips'.
-func (d driver) waitIfDiverged(here, there string) error {
-	wt, branch := d.task.Worktree(), d.task.Branch()
+func waitIfDiverged(wt, branch, here, there string) error {
 	if there == "" || holds(wt, there, here) || held(wt, branch, there) {
 		return nil
 	}
@@ -188,21 +191,21 @@ func (d driver) waitIfDiverged(here, there string) error {
 // pushBranch pushes the task's branch when origin's, as last fetched, lacks
 // commits it has, unless the two have diverged.
 func (d driver) pushBranch() error {
-	here, there, err := d.tips()
+	wt, branch := d.task.Worktree(), d.task.Branch()
+	here, there, err := tips(wt, branch)
 	if err != nil {
 		return err
 	}
-	if err := d.waitIfDiverged(here, there); err != nil {
+	if err := waitIfDiverged(wt, branch, here, there); err != nil {
 		return err
 	}
-	return d.pushCommit(here, there)
+	return d.pushCommit(wt, branch, here, there)
 }
 
-// pushCommit moves origin's copy of the task's branch, at there as last fetched,
-// to commit, unless it holds commit already. commit needn't be on the branch
-// here yet.
-func (d driver) pushCommit(commit, there string) error {
-	wt, branch := d.task.Worktree(), d.task.Branch()
+// pushCommit moves origin's copy of branch, the task's when its caller read it
+// and at there as last fetched, to commit, unless it holds commit already. commit
+// needn't be on the branch here yet.
+func (d driver) pushCommit(wt, branch, commit, there string) error {
 	if holds(wt, there, commit) {
 		return nil
 	}
