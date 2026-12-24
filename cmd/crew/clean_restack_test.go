@@ -1577,7 +1577,7 @@ func TestACutShortRestackOfABranchThatMergedItsNewBase(t *testing.T) {
 			if err := f.restackTick(); err != nil {
 				t.Fatalf("restack --tick: %v", err)
 			}
-			if reached := s.pushes == 0; reached {
+			if s.pushes == 0 { // origin has the rebase
 				if task.Base() != base || task.Get("base_sha") != onto {
 					t.Errorf("the task's base is %s at %s, want %s at %s", task.Base(), task.Get("base_sha"), base, onto)
 				}

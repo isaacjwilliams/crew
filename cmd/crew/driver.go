@@ -76,10 +76,11 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 		return false, nil
 	}
 	// Before anything the step does: its call starts in the worktree the restack
-	// left, and crew's own moves read the branch.
+	// left, and crew's own moves read the branch. An ended
+	// task makes neither, and its branch is no longer crew's to move.
 	_, restacking := openRestack(p.records)
 	if _, ongoing := p.step.(worker.Ongoing); restacking && ongoing {
-		return false, d.settleStoppedRestack()
+		return false, d.lockAndSettleRestack()
 	}
 	// Before the check for a resting step: one that waits on a question rests
 	// only until it's answered.

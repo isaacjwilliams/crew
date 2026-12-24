@@ -57,10 +57,10 @@ func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (leftStep bo
 	return leftStep, err
 }
 
-// settleStoppedRestack is settleRestack for a caller that doesn't hold the
+// lockAndSettleRestack is settleRestack for a caller that doesn't hold the
 // task's worktree lock. A crew restack that's still at it does, and
-// settleStoppedRestack then fails with what holds it.
-func (d driver) settleStoppedRestack() error {
+// lockAndSettleRestack then fails with what holds it.
+func (d driver) lockAndSettleRestack() error {
 	p, err := d.loadProject(d.task.Project())
 	if err != nil {
 		return err
@@ -113,9 +113,7 @@ func (d driver) settleRestack(p *Project) error {
 			return fail("crew was stopped in %s's restack, and couldn't record its base: %v", id, err)
 		}
 	}
-	// crew restack pushes its rebase before the branch here moves to it. A base
-	// check's rebase goes out later, with the driver's next push.
-	pushed := rebased != "" && stopped.By != byCrewDrive
+	pushed := rebased != "" && pushesFirst(stopped.Record)
 	err = d.record("restack settled", func(add func(Payload) Record) error {
 		add(&RestackEnded{Restack: stopped.ID, Pushed: pushed})
 		return nil

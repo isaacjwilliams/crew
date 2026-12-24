@@ -331,9 +331,11 @@ func (rs *Restack) taskAsFound(ls []string) bool {
 // finishCutShort finishes stopped, a restack of t that crew was stopped in: one
 // it recorded and never ended, crew killed, say. It keeps a rebase that was made
 // (takeRebase), and records what that made true, with no second rebase or push
-// and no session: crew restack's pushed one as finishRestack does, and a base
-// check's, which is on the branch here first, as the next base check would
-// (recordSettled). Otherwise it gives the restack up, which is still due.
+// and no session. A crew restack's is recorded as that crew restack would have
+// (finishRestack), and a base check's as the next driver would (recordSettled):
+// finishRestack records a base only for a handed-over task, and a base check
+// comes before the hand-over. When no rebase was made, it gives the restack up,
+// which is still due.
 //
 // Call it with t's restack lock held, so that no crew restack is still at it,
 // and without the ledger lock. It returns holding the ledger lock, unless it
@@ -366,7 +368,7 @@ func (c *Crew) finishCutShort(p *Project, t Task, stopped Record) error {
 	switch {
 	case rebased == "":
 		t.Log(fmt.Sprintf("restack (%s): crew was stopped before its push went through, and gave it up", rs.Reason))
-	case stopped.By == byCrewDrive:
+	case !pushesFirst(stopped):
 		err = rs.recordSettled(t)
 	default:
 		_, err = finishRestack(t, stopped, wt, rebased)
@@ -382,28 +384,27 @@ func (c *Crew) finishCutShort(p *Project, t Task, stopped Record) error {
 // in, and leaves the worktree wt on the task's branch: at the rebase, whose tip
 // it returns, or where the branch was, when none was made. It then returns "".
 //
-// A rebase was made once the branch holds it, here or on origin as last fetched:
-// a base check moves the branch here first, and pushes later, while crew restack
-// pushes first. unfetched is why that last fetch failed, if it did. takeRebase
-// fails with it when only origin can say whether crew restack's push went
-// through: a second rebase could never be pushed over the first.
+// A rebase was made once the branch holds it, here or on origin as last fetched.
+// unfetched is why that last fetch failed, if it did. takeRebase fails with it
+// when only origin can say whether crew restack's push went through: a second
+// rebase could never be pushed over the first.
 //
-// It changes nothing until it knows, nor when the branch here has commits that
-// moving it to origin's would lose. Call it with t's worktree lock held.
+// It changes nothing until it knows, nor when the branch here has commits made
+// since the push. Call it with t's worktree lock held.
 func takeRebase(t Task, wt string, stopped Record, unfetched error) (rebased string, err error) {
 	id, rs := t.ID(), stopped.Restack()
 	here, _ := git(wt, "rev-parse", "--verify", "refs/heads/"+rs.Branch)
 	there := rs.tipOnOrigin(wt)
 	tip, move := here, fmt.Sprintf("check %s out again", rs.Branch)
 	switch onOrigin := rs.madeIn(wt, there); {
-	case onOrigin && rs.outdates(wt, here, there):
+	case onOrigin && rs.replacedBy(wt, here, there): // pushed, and the branch here is still the old one
 		rebased = there
 		tip, move = there, fmt.Sprintf("move %s here to origin's", rs.Branch)
-	case rs.madeIn(wt, here):
+	case rs.madeIn(wt, here): // the branch here moved, and may hold more than origin's
 		rebased = here
-	case onOrigin:
+	case onOrigin: // pushed, but the old branch here has gone on
 		return "", fail("crew was stopped in %s's restack after its push, and %s here has commits made since: in %s, move them onto origin/%s", id, rs.Branch, wt, rs.Branch)
-	case unfetched != nil && stopped.By != byCrewDrive:
+	case unfetched != nil && pushesFirst(stopped): // origin may have a rebase crew hasn't seen
 		return "", fmt.Errorf("crew was stopped in %s's restack, and can't see whether origin has its rebase: %w", id, unfetched)
 	}
 	gitOK(wt, "rebase", "--abort") // what git was still making was never pushed
@@ -413,13 +414,19 @@ func takeRebase(t Task, wt string, stopped Record, unfetched error) (rebased str
 	return rebased, nil
 }
 
-// outdates says whether there, origin's tip, which holds rs's rebase, holds all
-// the work of the branch here, whose tip is here: the branch hasn't moved since
-// the rebase started, or is an older copy, on a machine the crew moved to, say.
-// That machine may not even have the commit the rebase started from.
-func (rs *Restack) outdates(repo, here, there string) bool {
+// pushesFirst says whether whoever made restack pushes its rebase before the
+// branch here moves to it, as crew restack does. A base check moves the branch
+// here first, and the driver pushes it later.
+func pushesFirst(restack Record) bool { return restack.By != byCrewDrive }
+
+// replacedBy says whether there, origin's tip, which holds rs's rebase, takes
+// the place of here, the tip of the branch here: nothing was committed on here
+// since the rebase started.
+func (rs *Restack) replacedBy(repo, here, there string) bool {
 	return gitOK(repo, "merge-base", "--is-ancestor", here, rs.From) ||
 		gitOK(repo, "merge-base", "--is-ancestor", here, there) ||
+		// A clone without the commit the rebase started from holds an older copy
+		// of the branch: the task has gone on elsewhere, from what origin had.
 		!gitOK(repo, "cat-file", "-e", rs.From+"^{commit}")
 }
 
