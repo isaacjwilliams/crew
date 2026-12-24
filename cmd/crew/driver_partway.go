@@ -32,7 +32,10 @@ func (d driver) pickUp(p taskPlace) error {
 	call := *p.open
 	if host := call.Called().Host; host != d.Host {
 		ended := CallEnded{Call: call.ID, Outcome: callCutShort, Why: "the task moved here from " + host, LastActive: call.At}
-		if d.syncWithOrigin() { // the branch then holds what the call pushed
+		// drive's first sync has tried this already. Syncing again says whether
+		// the branch is level, and so holds what the call pushed.
+		level := d.syncWithOrigin()
+		if level {
 			ended.Head, _ = branchHead(d.task)
 		}
 		return d.stay(p.step, ended)
@@ -94,7 +97,7 @@ func (d driver) pickUp(p taskPlace) error {
 	if err := d.finish(p, call, ended, got); err != nil {
 		return err
 	}
-	d.syncWithOrigin() // drive's first sync left the branch alone while the call was open
+	d.syncWithOrigin() // drive's first sync left the branch alone while this host's call was open
 	return nil
 }
 

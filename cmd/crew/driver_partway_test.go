@@ -758,7 +758,7 @@ func TestDriverPicksUpACallFromAnotherHostByOriginsBranch(t *testing.T) {
 			task, wt, _ := f.leftElsewhere(t, step)
 			c.since(t, f, wt)
 			here, origins := wt.git("rev-parse", "HEAD"), f.originsBranch(t)
-			head := "" // what the branch here holds says nothing of the call
+			head := "" // a diverged branch's head says nothing of the call
 			if !c.diverged {
 				here, head = origins, origins
 			}
@@ -860,7 +860,7 @@ func TestDriverHoldsAnExhaleToWhatACallOnAnotherHostPushed(t *testing.T) {
 }
 
 // To see what a call on another host pushed, picking it up brings the branch
-// level with origin, which takes one fetch.
+// level with origin. That takes one fetch, and nothing syncs again after it.
 func TestPickingUpACallFromAnotherHostFetchesOnce(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task, _, _ := f.leftElsewhere(t, worker.AddressingObserver{})
