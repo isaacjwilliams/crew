@@ -14,7 +14,7 @@ unformatted=$(gofmt -l cmd)
 check "gofmt (unformatted: ${unformatted//$'\n'/ })" '[[ -z $unformatted ]]'
 check "go vet" 'go vet ./...'
 check "go vet for macOS" 'GOOS=darwin go vet ./...'
-check "go test" 'go test ./... >/dev/null'
+check "go test" 'go test -exec "$TESTS_DIR/side-by-side.sh" ./...'
 if command -v fish >/dev/null; then
   check "fish syntax of every file under fish/" "find fish -name '*.fish' -print0 | xargs -0 -n1 fish --no-execute"
 else echo "  (skipped fish syntax: fish not installed)"; fi
