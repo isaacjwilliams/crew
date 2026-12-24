@@ -19,7 +19,7 @@ type CallEnded struct {
 	// the call died, was cut short, was stopped or failed to start.
 	Why string `json:"why,omitempty"`
 	// Until is when the usage limit that ended the call lifts, if the agent
-	// said. Nothing waits for it yet: the driver started again calls at once.
+	// said. No call of the project starts before it (heldByLimit).
 	Until time.Time `json:"until,omitzero"`
 	Turns int       `json:"turns"` // the agent's count, as agent.Return gives it
 	// Usage is what this call spent, so a step's cost is the sum of its calls'.
@@ -58,6 +58,10 @@ const (
 var callOutcomes = []CallOutcome{callReturned, callRefused, callDied, callCutShort, callUsageLimited,
 	callCannotResume, callFailed, callStopped}
 
+// kindOpenLimit is a usage limit whose call_ended record gives no time it
+// lifts. It holds the project's calls until the user lifts it: crew resume.
+const kindOpenLimit = "a usage limit with no lift time"
+
 func init() { registerPayload("call_ended", &CallEnded{}) }
 
 func (r Record) CallEnded() *CallEnded { p, _ := r.Payload.(*CallEnded); return p }
@@ -83,3 +87,12 @@ func (c *CallEnded) check() error {
 }
 
 func (c *CallEnded) names() link { return link{c.Call, kindCall, "ends"} }
+
+// adds: only a usage limit with no lift time waits for a later record, the
+// limit_lifted one.
+func (c *CallEnded) adds() string {
+	if c.Outcome == callUsageLimited && c.Until.IsZero() {
+		return kindOpenLimit
+	}
+	return ""
+}
