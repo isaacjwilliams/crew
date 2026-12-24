@@ -220,21 +220,26 @@ func (f testCrew) setting(t *testing.T, line string) {
 	}
 }
 
-// pushFromElsewhere commits the files named, each with its text, to branch
-// in another clone of origin, and pushes it, as another machine, or a
-// suggestion applied on GitHub, would.
+// pushFromElsewhere puts a commit of the files named, each with its text, on
+// branch on origin, as a push from another machine, or a suggestion applied on
+// GitHub, would. git fast-import makes it in origin itself, in one process: a
+// clone, a commit and a push take a dozen, and starting processes is what's
+// slow on a Mac.
 func (f testCrew) pushFromElsewhere(t *testing.T, branch string, files ...string) {
 	t.Helper()
-	g := gitRepo{t, filepath.Join(t.TempDir(), "elsewhere")}
-	runIn(t, f.origin, "git", "clone", "-q", "-b", branch, f.origin, g.repo)
+	commit := "commit refs/heads/" + branch + "\ncommitter t <t@t> now\n" + importData("from elsewhere") + "from refs/heads/" + branch + "^0\n"
 	for i := 0; i < len(files); i += 2 {
-		if err := os.MkdirAll(filepath.Dir(filepath.Join(g.repo, files[i])), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		commit += "M 100644 inline " + files[i] + "\n" + importData(files[i+1])
 	}
-	g.commit("from elsewhere", files...)
-	g.git("push", "-q", "origin", "HEAD:"+branch)
+	cmd := exec.Command("git", "-C", f.origin, "fast-import", "--quiet", "--date-format=now")
+	cmd.Stdin = strings.NewReader(commit)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git fast-import: %v\n%s", err, out)
+	}
 }
+
+// importData is text as git fast-import reads it.
+func importData(text string) string { return fmt.Sprintf("data %d\n%s\n", len(text), text) }
 
 // worktree is where this machine keeps the task's worktree.
 func (f testCrew) worktree() string { return filepath.Join(f.work, "p", testTask) }
