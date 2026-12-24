@@ -107,7 +107,7 @@ func TestTheTranscriptOnlyGrowsAtItsEnd(t *testing.T) {
 	shown.tell(agent.ToolCall{ID: "1", Tool: "Agent", Input: `{"prompt":"Look"}`})
 	shown.tell(agent.Said{Text: "Meanwhile, I'll read on."})
 	shown.stands("It waits on the user.")
-	before := slices.Clone(shown.lines(26))
+	before := shown.lines(26)
 	shown.tell(agent.Said{Agent: "1", Text: "Looking."})
 	shown.tell(agent.Said{Text: "Done."})
 	want := append(uncoloredLines(before), "… Agent: Look", "  Looking.", "Done.")

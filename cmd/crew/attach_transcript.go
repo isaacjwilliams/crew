@@ -22,8 +22,7 @@ type callTranscript struct {
 	entries    []*entry
 	tools      map[string]*entry // the tool calls, by ID
 	background agent.Background  // what ran in the background at last word
-	stood      string            // where the task stood when that was last told
-	toldAt     int               // how many entries there were then
+	stood      string            // where the task stands, while that's the last thing told
 }
 
 // An entry is one line of what the transcript tells.
@@ -56,6 +55,7 @@ func (t *callTranscript) add(parent string, e entry) *entry {
 		t.backTo(call)
 		e.under = call
 	}
+	t.stood = ""
 	lines := strings.Split(printable(e.text), "\n")
 	if more := len(lines) - briefLines; e.brief && more > 0 {
 		lines = append(lines[:briefLines], "… "+plural(more, "more line"))
@@ -98,11 +98,11 @@ func (t *callTranscript) crewSaid(text string) {
 // stands tells where the task stands, unless it's the last thing told already.
 // where is "" while a call runs, and then it adds nothing.
 func (t *callTranscript) stands(where string) {
-	if where == "" || where == t.stood && len(t.entries) == t.toldAt {
+	if where == "" || where == t.stood {
 		return
 	}
 	t.add("", entry{text: "\n" + where, style: boldText})
-	t.stood, t.toldAt = where, len(t.entries)
+	t.stood = where
 }
 
 // tell adds what an event says of the call, if it says anything to a reader.
