@@ -9,7 +9,6 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -777,6 +776,10 @@ func TestAnswersToldToGatheringEvidence(t *testing.T) {
 			handsOver(t, f, task)
 			f.judgesAConflict(t, task, worker.HandingOver{}, moveNeedsReview)
 		}, nil},
+		"another step's conflict, where that step got an answer": {func(t *testing.T, f testCrew, task Task) {
+			f.asksAndIsAnswered(t, task, worker.Observing{}, "Keep the flag?", "Drop it.")
+			f.judgesAConflict(t, task, worker.Observing{}, moveNeedsReview)
+		}, nil},
 		"a merge's conflict":                   {fromUser(worker.MergingBase{}.Conflicted(), moveNeedsReview), nil},
 		"a restack's conflict":                 {fromUser(worker.Restacking{}.Conflicted(), moveNeedsReview), nil},
 		"a merge's conflict needing no review": {fromUser(worker.MergingBase{}.Conflicted(), moveNoReview), nil},
@@ -846,10 +849,10 @@ func TestDriverTellsACallItsAnswerFromBeforeAConflict(t *testing.T) {
 	})
 }
 
-// The same when the resolution was judged, whatever the verdict. The call
-// resumes the worker session, where Resolving's call was the last one, so it's
-// told its whole prompt.
-func TestDriverTellsACallItsAnswerAfterAJudgedResolution(t *testing.T) {
+// The same when the resolution was judged to need no review. The call resumes
+// the worker session, where Resolving's call was the last one, so it's told its
+// whole prompt.
+func TestDriverTellsACallItsAnswerAfterAResolutionThatNeedsNoReview(t *testing.T) {
 	gathering := worker.GatheringEvidence{}
 	// These three steps have no readings yet, so the test gives them theirs.
 	swapReading(t, func(s worker.Resolving) reading {
@@ -858,34 +861,25 @@ func TestDriverTellsACallItsAnswerAfterAJudgedResolution(t *testing.T) {
 		})
 	})
 	swapReading(t, func(s worker.JudgingResolution) reading {
-		return readAs(func(r worker.ResolutionJudged) stepMove {
-			if r.NeedsReview {
-				return stepMove{"NeedsReview", s.NeedsReview(r)}
-			}
-			return stepMove{"NoReview", s.NoReview(r)}
-		})
+		return readAs(func(r worker.ResolutionJudged) stepMove { return stepMove{"NoReview", s.NoReview(r)} })
 	})
 	swapReading(t, func(s worker.GatheringEvidence) reading {
 		return readAs(func(r worker.Gathered) stepMove { return stepMove{"AllHeld", s.AllHeld(r)} })
 	})
-	for name, needsReview := range map[string]bool{"needing no review": false, "needing a review": true} {
-		t.Run(name, func(t *testing.T) {
-			f := newTestCrew(t, "git")
-			task := f.taskAt(t, gathering)
-			f.asksAndIsAnswered(t, task, gathering, "Keep the flag?", "Drop it.")
-			f.moves(t, task, moveConflicted, worker.Conflicted(gathering))
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, gathering)
+	f.asksAndIsAnswered(t, task, gathering, "Keep the flag?", "Drop it.")
+	f.moves(t, task, moveConflicted, worker.Conflicted(gathering))
 
-			head := gitRepo{t, task.Worktree()}.git("rev-parse", "HEAD")
-			resolved := try{outcome: agenttest.Returns(`{"result":{"head":"` + head + `"}}`)}
-			judged := try{outcome: agenttest.Returns(`{"result":{"conflicts":"a.go","settled":"ours","needs_review":` + strconv.FormatBool(needsReview) + `,"why":"trivial"}}`)}
-			// The step's call asks, so that the drive ends.
-			calls := f.driveTries(t, task, []try{resolved, judged, tryAsks})
+	head := gitRepo{t, task.Worktree()}.git("rev-parse", "HEAD")
+	resolved := try{outcome: agenttest.Returns(`{"result":{"head":"` + head + `"}}`)}
+	judged := try{outcome: agenttest.Returns(`{"result":{"conflicts":"a.go","settled":"ours","needs_review":false,"why":"trivial"}}`)}
+	// The step's call asks, so that the drive ends.
+	calls := f.driveTries(t, task, []try{resolved, judged, tryAsks})
 
-			want := made{"a", callReturned, told(gathering, answerTold("Keep the flag?", "Drop it."))}
-			if got := calls[len(calls)-1]; got != want {
-				t.Errorf("the step's call is\n%q\nwant\n%q", got, want)
-			}
-		})
+	want := made{"a", callReturned, told(gathering, answerTold("Keep the flag?", "Drop it."))}
+	if got := calls[len(calls)-1]; got != want {
+		t.Errorf("the step's call is\n%q\nwant\n%q", got, want)
 	}
 }
 
