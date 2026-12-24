@@ -112,6 +112,33 @@ func TestWhereAMovedBranchIsOffItsBase(t *testing.T) {
 	}
 }
 
+// crew can try the move to a given base itself when the old parent merged and the
+// commit to rebase onto has its work, wherever origin's branch has gone since.
+func TestTakenBy(t *testing.T) {
+	r := newParentAndChild(t)
+	r.git("update-ref", "refs/remotes/origin/agent/other", r.squashed)
+	onto := func(commit string) rebase {
+		return rebase{reason: "001-parent merged", newBase: "agent/other", onto: commit, baseSHA: r.parent}
+	}
+	for _, c := range []struct {
+		name   string
+		parent Status
+		rebase rebase
+		want   bool
+	}{
+		{"its parent merged, and the base has the work", Merged, onto(r.squashed), true},
+		{"its parent merged, and the commit lacks the work", Merged, onto(r.start), false},
+		{"its parent is live", PROpen, onto(r.squashed), false},
+		{"its parent was abandoned", Abandoned, onto(r.squashed), false},
+		{"crew restacks nothing onto the base", Merged, rebase{}, false},
+	} {
+		given := givenBase{parent: stackTask(t, t.TempDir(), "001-parent", "status: "+string(c.parent), "branch: agent/parent")}
+		if got := given.takenBy(c.rebase, r.repo); got != c.want {
+			t.Errorf("%s: takenBy = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
 // Once a call left the branch off a given base, the task waits for a person, unless
 // crew can make the move itself and hasn't tried.
 func TestWaitsForSomeone(t *testing.T) {
