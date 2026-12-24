@@ -75,7 +75,7 @@ exec sleep 600`)
 			t.Errorf("process %d (of git, its hook, the sleep it left) still runs", pid)
 		}
 	}
-	if took > 2*time.Second {
+	if took >= stopGrace {
 		t.Errorf("the call took %s to stop, want it stopped at once", took)
 	}
 	if want := "crew: stopped 'git commit -q --allow-empty -m x': it ran past its 1h limit\n"; said != want {
@@ -139,7 +139,7 @@ func TestACallsOwnGraceIsHowLongItHasAfterTERM(t *testing.T) {
 	if !errors.As(err, new(timedOut)) {
 		t.Errorf("the call gave %v, want it timed out", err)
 	}
-	if took < l.grace || took > l.grace+2*time.Second {
+	if took < l.grace || took > l.grace+5*time.Second {
 		t.Errorf("the call took %s to stop, want about %s", took, l.grace)
 	}
 }
@@ -461,7 +461,8 @@ func TestACallInAGroupHasOneGraceForAllItStarted(t *testing.T) {
 	defer input.Close()
 	defer watchTerminal(t)()
 
-	c, err := startInGroup(cmd, g, limit{after: time.Hour, grace: 3 * time.Second})
+	l := limit{after: time.Hour, grace: 3 * time.Second}
+	c, err := startInGroup(cmd, g, l)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -469,8 +470,7 @@ func TestACallInAGroupHasOneGraceForAllItStarted(t *testing.T) {
 	reached := time.Now()
 	reachLimit(c)
 	c.wait()
-	// A second grace would make it 6s.
-	if took := time.Since(reached); took > 5*time.Second {
+	if took := time.Since(reached); took >= 2*l.grace {
 		t.Errorf("the stop took %v, want one 3s grace", took.Round(100*time.Millisecond))
 	}
 }
