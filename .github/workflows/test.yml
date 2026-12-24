@@ -54,8 +54,9 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      # The same command as lint.sh's. A Mac takes several times as long as Linux
-      # over cmd/crew: give it more than go test's 10 minutes.
+      # side-by-side.sh runs each package's tests in several processes, as in
+      # lint.sh. A Mac still takes several times as long as Linux over cmd/crew:
+      # give it more than go test's 10 minutes.
       - name: Go tests
         run: go test -timeout 18m -exec "$PWD/tests/side-by-side.sh" ./...
       # Again for the process groups' tests on real processes (those named

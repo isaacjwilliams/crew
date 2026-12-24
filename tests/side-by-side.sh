@@ -8,13 +8,15 @@
 # variables, which Go doesn't allow in parallel tests.
 #
 # Every process gets the flags go test gives the binary, -timeout's limit among
-# them. For -run or -coverprofile, use go test without this: it runs every test,
-# and the processes would overwrite each other's profile.
+# them. With -run or -coverprofile there's one process, as without this script.
 #
 # CI's Mac runs this too, with bash 3.2 and macOS's own awk and xargs.
 set -euo pipefail
 binary=$1
 shift
+case " $* " in
+  *" -test.run="* | *" -test.coverprofile="*) exec "$binary" "$@" ;;
+esac
 
 out=$(mktemp -d)
 export out

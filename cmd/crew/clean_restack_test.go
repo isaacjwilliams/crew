@@ -29,17 +29,21 @@ const (
 // was made, since its files name each other by their full paths.
 func handedOverOnAParent(t *testing.T) (testCrew, Task, string) {
 	t.Helper()
-	if startingStack.dir == "" {
+	startingStack.once.Do(func() {
 		dir, err := os.MkdirTemp("", "crew-starting-stack")
 		if err != nil {
 			t.Fatal(err)
 		}
+		startingStack.dir = dir
 		made := filepath.Join(dir, "test")
-		startingStack.pr = makeHandedOver(t, made)
+		pr := makeHandedOver(t, made)
 		if err := os.Rename(made, filepath.Join(dir, "kept")); err != nil {
 			t.Fatal(err)
 		}
-		startingStack.dir = dir
+		startingStack.pr = &pr
+	})
+	if startingStack.pr == nil {
+		t.Fatal("the starting stack wasn't made")
 	}
 	dir := filepath.Join(startingStack.dir, "test")
 	t.Cleanup(func() {
@@ -52,15 +56,17 @@ func handedOverOnAParent(t *testing.T) (testCrew, Task, string) {
 	}
 	f := testCrewIn(t, dir)
 	f.readSettings(t)
-	f.fakes.gh.PRs = []fakePR{startingStack.pr}
+	f.fakes.gh.PRs = []fakePR{*startingStack.pr}
 	return f, Task{Doc{f.path("projects", "p", "tasks", testTask+".md")}}, startingStack.pr.Body
 }
 
-// startingStack holds what handedOverOnAParent starts each test with: the files,
-// in dir's kept, and the PR. TestMain removes dir.
+// startingStack is what handedOverOnAParent starts each test with: the files
+// under dir/kept, and the PR, which is nil until they're made. TestMain removes
+// dir.
 var startingStack struct {
-	dir string
-	pr  fakePR
+	once sync.Once
+	dir  string
+	pr   *fakePR
 }
 
 // makeHandedOver makes handedOverOnAParent's files under dir, and gives back

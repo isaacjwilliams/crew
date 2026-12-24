@@ -12,7 +12,7 @@ CI (`.github/workflows/test.yml`) runs each suite as a check of its own on `ubun
 
 The suites run only on Linux: they use GNU and util-linux tools (`sed -i`, `stat -c`, `flock`, `setsid`, `script -qc`), and the stub `claude` reads `/proc`. On macOS, the Go tests run in CI, covering the logic both systems share; what crew assumes of launchd and macOS is under "Assumptions about outside tools" in `ARCHITECTURE.md`, and how to check on a real Mac what nobody has yet is in `MAC-CHECKS.md`.
 
-Both run the Go tests with `go test -exec "$PWD/tests/side-by-side.sh" ./...`, which splits each package's tests between several processes, two for each core. `cmd/crew`'s tests mostly wait on git, and run one at a time within a process. Plain `go test ./cmd/crew` works too, and takes several times as long. Use it for `-run` and `-coverprofile`.
+Both run the Go tests with `go test -exec "$PWD/tests/side-by-side.sh" ./...`, which splits each package's tests between several processes, two for each core. `cmd/crew`'s tests mostly wait on git, and run one at a time within a process. Plain `go test ./cmd/crew` works too, and takes several times as long.
 
 | Suite | What it covers |
 |---|---|
