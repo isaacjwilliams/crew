@@ -51,18 +51,24 @@ func endOf(records []Record, call string) (Record, bool) {
 	return lastDriverRecord(records, func(r Record) bool { e := r.CallEnded(); return e != nil && e.Call == call })
 }
 
-// lastContext is the context the session's last request sent, as the last of
-// its calls to report one gave it. A call that ends with no usage reports none.
+// lastContext is the context the session's last request sent, as contextFrom
+// gives it, or 0 when no call reported one.
 func lastContext(records []Record, session string) int {
-	inSession := callsOn(records, func(c *Called) bool { return c.Session == session })
-	last, ok := lastDriverRecord(records, func(r Record) bool {
-		e := r.CallEnded()
-		return e != nil && inSession[e.Call] && e.Usage.Context > 0
-	})
+	last, ok := contextFrom(records, session)
 	if !ok {
 		return 0
 	}
 	return last.CallEnded().Usage.Context
+}
+
+// contextFrom is the end of the last of the session's calls to report its
+// context. A call that ends with no usage reports none.
+func contextFrom(records []Record, session string) (Record, bool) {
+	inSession := callsOn(records, func(c *Called) bool { return c.Session == session })
+	return lastDriverRecord(records, func(r Record) bool {
+		e := r.CallEnded()
+		return e != nil && inSession[e.Call] && e.Usage.Context > 0
+	})
 }
 
 // callsOn are the IDs of the calls on record that is picks.
