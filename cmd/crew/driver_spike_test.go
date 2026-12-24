@@ -79,39 +79,38 @@ func TestDriverTellsNoNewsOfAConclusionItCouldntRecord(t *testing.T) {
 	}
 }
 
-// A return that would leave work or a pushed branch behind, or that concludes
-// nothing, is refused, and the call runs again.
-func TestDriverRefusesASpikesReturn(t *testing.T) {
-	const concluded = `{"result":{"conclusion":"yes"}}`
+func TestCheckConcluded(t *testing.T) {
+	onOrigin := "origin has the spike's branch, " + testBranch + ", and a spike is never pushed: ask for it to be deleted there"
+	const noConclusion = "it gives no conclusion (conclusion)"
+	push := func(wt gitRepo) { wt.git("push", "-q", "origin", testBranch) }
 	for name, c := range map[string]struct {
-		leaves func(wt gitRepo)
-		result string
-		why    string
+		leaves     func(wt gitRepo)
+		conclusion string
+		whys       []string
 	}{
-		"with its branch on origin": {func(wt gitRepo) { wt.git("push", "-q", "origin", testBranch) }, concluded,
-			"origin has the spike's branch, " + testBranch + ", and a spike is never pushed: ask for it to be deleted there"},
-		"with no conclusion": {func(gitRepo) {}, `{"result":{"conclusion":" \n"}}`, "it gives no conclusion (conclusion)"},
+		"a conclusion, its branch only here":      {func(gitRepo) {}, "yes", nil},
+		"its branch on origin":                    {push, "yes", []string{onOrigin}},
+		"no conclusion":                           {func(gitRepo) {}, " \n", []string{noConclusion}},
+		"no conclusion, and its branch on origin": {push, "", []string{noConclusion, onOrigin}},
+		// crew goes by origin as it last fetched it.
+		"origin out of reach": {cutOff, "yes", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			task := f.spikeAt(t)
 			c.leaves(gitRepo{t, task.Worktree()})
-			f.wantRefused(t, task, worker.Trying{}, agenttest.Returns(c.result), c.why)
-			if got := conclusionsOf(t, task); len(got) > 0 {
-				t.Errorf("crew recorded the conclusions %q from a return it refused", got)
-			}
+			wantRefusal(t, checkConcluded(driver{Crew: f.Crew, task: task}, nil, worker.Concluded{Conclusion: c.conclusion}), c.whys...)
 		})
 	}
 }
 
-// With origin out of reach, crew goes by origin as it last fetched it.
-func TestDriverTakesASpikesConclusionWithOriginAway(t *testing.T) {
+// A conclusion that fails its check isn't recorded, and the call runs again.
+func TestDriverRefusesASpikesReturn(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.spikeAt(t)
-	cutOff(gitRepo{t, task.Worktree()})
-	f.driveTurns(t, task, takingTurns(t, func() string { return returning(worker.Concluded{Conclusion: "yes"}) }))
-	if step := lastStep(t, task); step != "with-reader" {
-		t.Errorf("the spike is in %s, want its report waiting on its reader", step)
+	f.wantRefused(t, task, worker.Trying{}, agenttest.Returns(`{"result":{"conclusion":" \n"}}`), "it gives no conclusion (conclusion)")
+	if got := conclusionsOf(t, task); len(got) > 0 {
+		t.Errorf("crew recorded the conclusions %q from a return it refused", got)
 	}
 }
 
