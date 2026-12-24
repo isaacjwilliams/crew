@@ -42,13 +42,12 @@ func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (leftStep bo
 	}
 	defer held.Close()
 	ways := waysOut{
-		conflicted: func(why string) error { return d.conflicted(step, why) },
+		conflicted: func(why string, also ...Payload) error { return d.conflicted(step, why, also...) },
 		abandoned:  func(parent string) error { return d.askBase(step, parent) },
 	}
-	baseSet := baseJustSet(place.records, place.at)
 	var undone error
 	err = untilPlaced(func() (err error) {
-		leftStep, undone, err = d.readThenPutOnBase(p, ways, baseSet)
+		leftStep, undone, err = d.readThenPutOnBase(p, ways)
 		return err
 	})
 	if leftStep || err != nil {
@@ -166,13 +165,6 @@ func (d driver) settleRestack(p *Project) error {
 	return nil
 }
 
-// baseJustSet says whether at, the task's last step, was entered by the
-// lead's answer to a question about the task's base.
-func baseJustSet(records []Record, at Record) bool {
-	before, _ := lastDriverRecord(records, func(r Record) bool { return r.Stepped() != nil && r.ID != at.ID })
-	return before.Stepped() != nil && before.Stepped().Step == worker.BaseQuestion{}.Name()
-}
-
 // errPlacementChanged is work on the branch or the PR whose task got another
 // placement while git or GitHub worked, with the ledger lock let go: what it did
 // was for the old one, so it has to start over.
@@ -212,31 +204,31 @@ func (d driver) branchPlacement(p *Project) branchPlacement {
 // readThenPutOnBase is checkBase's work on the branch and the PR (putOnBase). It goes
 // by origin and GitHub as they are now, or as crew last read them when they
 // don't answer. undone is what it couldn't read or do, and why.
-func (d driver) readThenPutOnBase(p *Project, ways waysOut, baseSet bool) (leftStep bool, undone, err error) {
+func (d driver) readThenPutOnBase(p *Project, ways waysOut) (leftStep bool, undone, err error) {
 	unread, unfetched, err := d.readBases(p)
 	if err != nil {
 		return false, nil, err
 	}
 	behind := d.catchUp()
-	leftStep, undone, err = d.putOnBase(p, ways, baseSet, unfetched)
+	leftStep, undone, err = d.putOnBase(p, ways, unfetched)
 	return leftStep, errors.Join(unread, unfetched, behind, undone), err
 }
 
 // waysOut are the moves out of a step whose branch crew can't put on its base.
 // Each lets go of the ledger lock.
 type waysOut struct {
-	conflicted func(why string) error    // moving the branch takes a call's judgment: why tells it what it faces
-	abandoned  func(parent string) error // parent, the task it's stacked on, was abandoned, so the branch has nowhere to go
+	conflicted func(why string, also ...Payload) error // moving the branch takes a call's judgment: why tells it what it faces, and also goes on record with the move
+	abandoned  func(parent string) error               // parent, the task it's stacked on, was abandoned, so the branch has nowhere to go
 }
 
 // putOnBase moves the task's branch onto its base, pushes it, and points its PR
 // there, as far as each is due. When the branch can't go there, it moves the task
 // out of its step by one of ways instead, and leftStep is true. undone is what
-// waits, and why. baseSet says the lead has just set the task's base when crew
-// asked (baseJustSet). unfetched is why the last fetch failed, or nil: with no fetch,
+// waits, and why. unfetched is why the last fetch failed, or nil: with no fetch,
 // putOnBase pushes nothing. It fails with errPlacementChanged when the task's
-// placement changed meanwhile.
-func (d driver) putOnBase(p *Project, ways waysOut, baseSet bool, unfetched error) (leftStep bool, undone, err error) {
+// placement changed meanwhile, and with a wait (leftOffBase) when a call left the
+// branch off the base someone gave the task.
+func (d driver) putOnBase(p *Project, ways waysOut, unfetched error) (leftStep bool, undone, err error) {
 	defer d.unlock()
 	if err := d.lock(); err != nil {
 		return false, nil, err
@@ -249,6 +241,10 @@ func (d driver) putOnBase(p *Project, ways waysOut, baseSet bool, unfetched erro
 		return false, nil, err
 	}
 	t, r, idx := d.task, off.rebase, d.branches(p.Name)
+	given, err := d.givenForACall(p)
+	if err != nil {
+		return false, nil, err
+	}
 	placement := d.branchPlacement(p)
 	parentMerged := placement.base != t.Base()
 	switch {
@@ -257,14 +253,21 @@ func (d driver) putOnBase(p *Project, ways waysOut, baseSet bool, unfetched erro
 	case r.reason != "" && parentMerged && unfetched != nil && !r.holdsParentsWork(p.Repo()):
 		// A rebase now would drop the parent's work from the branch.
 		return false, originWait(r.reason + ", and crew couldn't fetch the merge to rebase onto it"), nil
-	case off.astray, r.reason != "" && (baseSet || idx.leavesUnmergedParent(t, p.Repo())):
+	case given != nil && !given.Open():
+		return false, nil, leftOffBase(t)
+	case given != nil && idx.restackTarget(t, p.Repo()) == "":
+		undone = originWait(fmt.Sprintf("origin has no branch %s, the task's base", placement.base))
+	case given != nil || off.astray:
 		// The branch has to leave the commits it was built on, an abandoned
-		// parent's say, and its own work may need them: that takes judgment. On
-		// another task's branch, one the lead has just set, a rebase can be due too.
+		// parent's say, and its own work may need them: that takes judgment.
 		if idx.restackTarget(t, p.Repo()) == "" {
 			return false, nil, fail("origin/%s doesn't exist, so there's nothing to move %s's branch onto", placement.base, t.ID())
 		}
-		return true, nil, ways.conflicted(fmt.Sprintf("the task's base is %s now, and the branch doesn't start there: move it, keeping only the task's own commits, the ones after %s", placement.base, placement.baseSHA))
+		var sent []Payload
+		if given != nil {
+			sent = append(sent, &BaseFollowed{Given: given.ID, ByCall: true})
+		}
+		return true, nil, ways.conflicted(fmt.Sprintf("the task's base is %s now, and the branch doesn't start there: move it, keeping only the task's own commits, the ones after %s", placement.base, placement.baseSHA), sent...)
 	case r.reason != "":
 		d.unlock() // git runs the repo's hooks
 		stop, err := d.rebaseHere(p, off, placement)
@@ -290,7 +293,7 @@ func (d driver) putOnBase(p *Project, ways waysOut, baseSet bool, unfetched erro
 	}
 	d.unlock()
 	if unfetched == nil {
-		undone = d.pushBranch()
+		undone = errors.Join(undone, d.pushBranch())
 	}
 	err = d.retargetToBase(p, placement)
 	if w, waits := errors.AsType[wait](err); waits {
@@ -425,9 +428,10 @@ func (d driver) recordMove(p *Project, rs *Restack, placement branchPlacement) e
 }
 
 // conflicted moves the task from step to have its branch moved by a call, which
-// why tells what it faces. It lets go of the ledger lock.
-func (d driver) conflicted(step worker.BaseChecked, why string) error {
-	return d.ownMove(step, stepMove{moveConflicted, worker.Conflicted(step)}, why)
+// why tells what it faces, and puts also on record with the move. It lets go of
+// the ledger lock.
+func (d driver) conflicted(step worker.BaseChecked, why string, also ...Payload) error {
+	return d.ownMove(step, stepMove{moveConflicted, worker.Conflicted(step)}, why, also...)
 }
 
 // askBase asks the lead what the task's base should be, now that parent, which

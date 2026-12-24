@@ -325,11 +325,14 @@ func (idx Branches) onBase(t Task, repo string) bool {
 	return startsOnBase(t, repo)
 }
 
-// startsOnBase: base_sha, where the task's own commits start, is on
-// origin/<base>, as last fetched.
-func startsOnBase(t Task, repo string) bool {
+// startsOnBase: the task's own commits start on its base (startsOn).
+func startsOnBase(t Task, repo string) bool { return startsOn(t, t.Base(), repo) }
+
+// startsOn: base_sha, where the task's own commits start, is on
+// origin/<branch>, as last fetched.
+func startsOn(t Task, branch, repo string) bool {
 	bs := t.Get("base_sha")
-	return bs != "" && gitOK(repo, "merge-base", "--is-ancestor", bs, "refs/remotes/origin/"+t.Base())
+	return bs != "" && gitOK(repo, "merge-base", "--is-ancestor", bs, "refs/remotes/origin/"+branch)
 }
 
 // prCanFollow: pointing t's PR at its base would bring only t's own commits
@@ -338,15 +341,6 @@ func startsOnBase(t Task, repo string) bool {
 // parent's own base. onBase alone lets a stacked branch with such commits through.
 func (idx Branches) prCanFollow(t Task, repo string) bool {
 	return idx.onBase(t, repo) && startsOnBase(t, repo)
-}
-
-// leavesUnmergedParent: t's base was set to another branch while its own still
-// holds the work of a task that hasn't merged, which the new base lacks. The sign
-// of it is t's PR, which still targets that task's branch as crew last read it. So
-// it doesn't show for a task with no PR, or once the PR was moved too.
-func (idx Branches) leavesUnmergedParent(t Task, repo string) bool {
-	was, ok := idx.parentWith(t, t.Get("pr_base"))
-	return ok && was.Branch() != idx.effectiveBase(t) && was.Status() != Merged && !startsOnBase(t, repo)
 }
 
 // restackTarget is the commit a stacked task's branch belongs on now: the tip of

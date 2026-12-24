@@ -860,7 +860,7 @@ func TestAStepLeavesAnAbandonedParent(t *testing.T) {
 					f.wantAsked(t, task)
 					answerOpen(t, task, "I set it.")
 				}
-				f.set(t, task, "base", c.base)
+				f.giveBase(t, task, c.base)
 				f.wantToBeSettled(t, task, "the task's base is "+c.base+" now, and the branch doesn't start there: move it, keeping only the task's own commits, the ones after "+old)
 				f.wantUntouched(t, task, before)
 				f.wantPR(t, parentBranch)
