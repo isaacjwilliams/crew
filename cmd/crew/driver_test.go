@@ -1375,8 +1375,12 @@ func TestReadingOfASecurityReview(t *testing.T) {
 		foundOne:  {"Found", worker.AddressingSecurity{}},
 		foundNone: {"Nothing", worker.GatheringEvidence{}},
 	} {
-		if got, err := readingOf(worker.SecurityReviewing{})([]byte(result)); err != nil || got.next != want {
-			t.Errorf("%s makes the move %+v, %v, want %+v", result, got.next, err, want)
+		got, err := readingOf(worker.SecurityReviewing{})([]byte(result))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if next, err := got.next(driver{}); err != nil || next != want {
+			t.Errorf("%s makes the move %+v, %v, want %+v", result, next, err, want)
 		}
 	}
 }

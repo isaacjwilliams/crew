@@ -21,13 +21,16 @@ type stepMove struct {
 }
 
 // returned is what crew takes from a call's return: the question it asks or,
-// with none, the move its result leads to, and the work its step does with the
-// result before that move.
+// with none, the move its result leads to, the records the result becomes, and
+// the work its step does with the result before that move.
 type returned struct {
 	question string
-	next     stepMove
-	asks     *resultQuestion // in place of next, for a result that has crew ask a question
-	commits  []worker.Commit // every commit its result names
+	// next is the move the result leads to. It's asked for as the move is made,
+	// since some steps' moves depend on the task too.
+	next    func(driver) (stepMove, error)
+	asks    *resultQuestion // in place of next, for a result that has crew ask a question
+	records []Payload       // what the result puts on record, with next's move
+	commits []worker.Commit // every commit its result names
 	// stepCheck is the step's own check of the result, nil when it has none or crew
 	// can't read the return. Its records are the task's, with this call's end as
 	// the last. Its error is every reason to refuse the return.
@@ -103,7 +106,9 @@ func readAs[R any](next func(R) stepMove) reading { return readChecked(next, nil
 
 // readChecked is readAs for a step with a check of its own (returned.stepCheck).
 func readChecked[R any](next func(R) stepMove, check func(driver, []Record, R) error) reading {
-	return readResult(check, func(got *returned, r R) { got.next = next(r) })
+	return readResult(check, func(got *returned, r R) {
+		got.next = func(driver) (stepMove, error) { return next(r), nil }
+	})
 }
 
 // readResult reads a return whose result is an R, with the step's own check of

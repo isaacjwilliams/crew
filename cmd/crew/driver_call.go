@@ -287,7 +287,8 @@ func (d driver) move(step worker.Caller, ended CallEnded, got returned, kept boo
 		return fail("%s goes no further: its call %s returned, but crew couldn't record the move from %s: %v", d.task.ID(), ended.Call, step.Name(), err)
 	}
 	var question *Question
-	moveFor := func(string) stepMove { return got.next }
+	var moveFor func(question string) stepMove
+	var results []Payload
 	switch {
 	case got.question != "":
 		q := workersQuestion(d.task)
@@ -299,8 +300,14 @@ func (d driver) move(step worker.Caller, ended CallEnded, got returned, kept boo
 			return cantRecord(err)
 		}
 		question, moveFor = &q, got.asks.move
+	default:
+		next, err := got.next(d)
+		if err != nil {
+			return cantRecord(err)
+		}
+		moveFor, results = func(string) stepMove { return next }, got.records
 	}
-	if err := d.leave(step, end, question, moveFor); err != nil {
+	if err := d.leave(step, end, question, moveFor, results...); err != nil {
 		return cantRecord(err)
 	}
 	return nil
@@ -313,11 +320,11 @@ func blockedOn(step worker.Caller) func(question string) stepMove {
 }
 
 // leave records how the task leaves step, in one commit: the end of the step's
-// call and the question it leaves to wait on, each if there's one to record,
-// and the move moveFor gives, from the ID of the question's record. leave lists
-// the question after that commit, under the same ledger lock, so no answer can
-// settle the question before its item is written.
-func (d driver) leave(step worker.Step, end *CallEnded, question *Question, moveFor func(question string) stepMove) error {
+// call, what its result puts on record and the question it leaves to wait on,
+// each if there's one to record, and the move moveFor gives, from the ID of the
+// question's record. leave lists the question after that commit, under the same
+// ledger lock, so no answer can settle the question before its item is written.
+func (d driver) leave(step worker.Step, end *CallEnded, question *Question, moveFor func(question string) stepMove, results ...Payload) error {
 	defer d.unlock()
 	var asked Record
 	var made stepMove
@@ -326,6 +333,9 @@ func (d driver) leave(step worker.Step, end *CallEnded, question *Question, move
 		err = d.record("from "+step.Name(), func(add func(Payload) Record) error {
 			if end != nil {
 				add(end)
+			}
+			for _, result := range results {
+				add(result)
 			}
 			if question != nil {
 				asked = add(question)
