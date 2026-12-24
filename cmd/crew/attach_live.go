@@ -129,7 +129,7 @@ func (m *attachView) read() {
 
 // readCall adds what the call has done since the last read.
 func (m *attachView) readCall() {
-	events, err := m.output.next(m.d.agent, m.d.spec(m.call))
+	events, err := m.output.next(m.d.agent, m.d.specToRead(m.place.records, m.call))
 	m.problem(err)
 	for _, e := range events {
 		m.shown.tell(e)
@@ -159,19 +159,17 @@ func (m *attachView) problem(err error) {
 // when that's not here.
 func (m *attachView) heading() string {
 	called := m.call.Called()
-	heading := fmt.Sprintf("Call %s: the %s, for %s, at %s", m.call.ID, called.Role, m.stepOf(called), m.call.At.Local().Format(logTime))
+	heading := fmt.Sprintf("Call %s: the %s, for %s, at %s", m.call.ID, called.Role, m.callsStep(), m.call.At.Local().Format(logTime))
 	if called.Host != m.d.Host {
 		heading += fmt.Sprintf(". It ran on %s, and what it wrote is there", called.Host)
 	}
 	return heading
 }
 
-// stepOf names the step the call was made in.
-func (m *attachView) stepOf(called *Called) string {
-	for _, r := range m.place.records {
-		if r.ID == called.Step && r.Stepped() != nil {
-			return r.Stepped().Step
-		}
+// callsStep names the step the call was made in.
+func (m *attachView) callsStep() string {
+	if step := stepOf(m.place.records, m.call); step != nil {
+		return step.Step
 	}
 	return "a step no longer on record"
 }
@@ -237,7 +235,7 @@ func (m *attachView) standing() string {
 	if ended := m.lastEnd().CallEnded(); ended.Outcome != callReturned {
 		how = howItEnded(*ended)
 	}
-	return fmt.Sprintf("At %s, %s.\n%s", m.stepOf(m.call.Called()), strings.TrimRight(how, ".\n"), m.waitsOn())
+	return fmt.Sprintf("At %s, %s.\n%s", m.callsStep(), strings.TrimRight(how, ".\n"), m.waitsOn())
 }
 
 // waitsOn is what has to happen for the task to go on.

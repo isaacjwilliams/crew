@@ -114,6 +114,30 @@ func (d driver) spec(call Record) agent.Spec {
 	}
 }
 
+// specToRead is the call's spec with the schema its return is read against:
+// that of the step it was made in. It has none when crew can't load that step.
+func (d driver) specToRead(records []Record, call Record) agent.Spec {
+	spec := d.spec(call)
+	if made := stepOf(records, call); made != nil {
+		if step, err := made.Load(); err == nil {
+			if caller, calls := step.(worker.Caller); calls {
+				spec.Schema = caller.Call().Schema
+			}
+		}
+	}
+	return spec
+}
+
+// stepOf is the step the call was made in, or nil when it's no longer on record.
+func stepOf(records []Record, call Record) *Stepped {
+	for _, r := range records {
+		if r.ID == call.Called().Step {
+			return r.Stepped()
+		}
+	}
+	return nil
+}
+
 // finish checks what a call that has ended did, and makes the move its return
 // leads to, or records that it makes none.
 //

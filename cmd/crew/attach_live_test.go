@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -118,6 +119,20 @@ func TestTheLiveViewSaysWhatItCannotRead(t *testing.T) {
 	a.readErr = nil
 	m.Update(beat{})
 	wantSays(t, m, "Reading.")
+}
+
+// The view reads a call's output against the schema of the step it was made in,
+// as the driver does, so it can tell when a turn ends without its result.
+func TestTheLiveViewReadsACallAgainstItsStepsSchema(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Implementing{})
+	f.startCall(t, task, "s", time.Now())
+	f.enter(t, task, worker.Stopped{Then: worker.Implementing{}})
+	a := watched(t)
+	newAttachView(f.Crew, task, a)
+	if want := (worker.Implementing{}).Call().Schema; !bytes.Equal(a.readAs.Schema, want) {
+		t.Errorf("the call's output was read against the schema %q, want implementing's", a.readAs.Schema)
+	}
 }
 
 func TestTheLiveViewSaysWhereAnotherHostsCallWrote(t *testing.T) {
