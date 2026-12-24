@@ -71,7 +71,11 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 // call. rests is whether there's nothing to do there.
 func (d driver) advance(p taskPlace) (rests bool, err error) {
 	if p.open != nil {
-		return false, d.pickUp(p)
+		if err := d.pickUp(p); err != nil {
+			return false, err
+		}
+		d.syncWithOrigin() // drive's first sync left the branch alone, with the call open
+		return false, nil
 	}
 	// Before the check for a resting step: one that waits on a question rests
 	// only until it's answered.

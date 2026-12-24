@@ -50,37 +50,61 @@ func waitOn(out []byte, err error) wait { return originWait(whatGitSaid(string(o
 
 // syncWithOrigin brings crew's clone of the evidence repo, and the task's
 // branch when it's the driver's to move, level with origin, as far as it can:
-// the driver does this before its first step, when it picks up a call and
-// whenever it exits. Whatever stops it, a wait or another error, holds up no
-// step: it goes in drive.log, and the next driver tries again. level is whether
-// the branch is level now. It's false for a branch that isn't the driver's.
-func (d driver) syncWithOrigin() (level bool) {
+// the driver does this before its first step, after it picks up a call and
+// whenever it exits. Whatever
+// stops it, a wait or another error, holds up no step: it goes in drive.log,
+// and the next driver tries again.
+func (d driver) syncWithOrigin() {
 	if d.branchIsTheDrivers() {
-		err := d.branchOnOrigin()
-		d.noteWait("the branch isn't level with origin", err)
-		level = err == nil
+		d.noteWait("the branch isn't level with origin", d.branchOnOrigin())
 	}
 	d.noteWait("the evidence clone isn't on origin", d.evidenceOnOrigin())
-	return level
 }
 
 // branchIsTheDrivers says whether the driver may move the task's branch, here
 // or on origin. A spike's stays off origin. An ended task's is no longer
 // crew's: GitHub deletes a merged PR's branch, and a push would bring it back.
-// Nor is a branch the driver's while the last call, if it was made on this host,
-// has no end on record, since what the call started may still be working in the
-// worktree. A call made on another host works in no worktree here. When current
-// fails, the branch stays as it is, and the driver's first step reports why.
+// Nor is a branch the driver's while the last call has no end on record, since
+// what the call started may still be working in the worktree: only picking up a
+// call made on another host, which works in no worktree here, moves it then
+// (levelForMovedCall). When current fails, the branch stays as it is, and the
+// driver's first step reports why.
 func (d driver) branchIsTheDrivers() bool {
-	if d.task.Kind() == KindSpike {
-		return false
-	}
 	p, err := d.current()
-	if err != nil {
-		return false
+	return err == nil && p.open == nil && d.crewsBranch(p.step)
+}
+
+// crewsBranch says whether the task's branch is crew's to move with the task at
+// step: it isn't a spike's, nor an ended task's.
+func (d driver) crewsBranch(step worker.Step) bool {
+	_, ongoing := step.(worker.Ongoing)
+	return ongoing && d.task.Kind() != KindSpike
+}
+
+// levelForMovedCall brings the branch of a task that moved here level with
+// origin, for a call that another host left open at step, and returns the head
+// that call left: origin's, as fetched before crew pushes any commit this host
+// held. It's empty when the branch can't be brought level, and when origin's
+// lacks started, the commit the call started on, since it isn't what the call
+// left then.
+func (d driver) levelForMovedCall(step worker.Step, started string) string {
+	if !d.crewsBranch(step) {
+		return ""
 	}
-	_, ongoing := p.step.(worker.Ongoing)
-	return ongoing && (p.open == nil || p.open.Called().Host != d.Host)
+	wt := d.task.Worktree()
+	var left string
+	err := d.fetch()
+	if err == nil {
+		_, left, err = tips(wt, d.task.Branch())
+	}
+	if err == nil {
+		err = d.levelFetched()
+	}
+	d.noteWait("the branch isn't level with origin", err)
+	if err != nil || !holds(wt, left, started) {
+		return ""
+	}
+	return left
 }
 
 // branchOnOrigin brings the task's branch here and origin's to the same
@@ -97,6 +121,11 @@ func (d driver) branchOnOrigin() error {
 	if err := d.fetch(); err != nil {
 		return err
 	}
+	return d.levelFetched()
+}
+
+// levelFetched is branchOnOrigin once origin's branches have been fetched.
+func (d driver) levelFetched() error {
 	if err := d.catchUp(); err != nil {
 		return err
 	}

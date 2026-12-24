@@ -32,12 +32,7 @@ func (d driver) pickUp(p taskPlace) error {
 	call := *p.open
 	if host := call.Called().Host; host != d.Host {
 		ended := CallEnded{Call: call.ID, Outcome: callCutShort, Why: "the task moved here from " + host, LastActive: call.At}
-		// drive's first sync has tried this already. Syncing again says whether
-		// the branch is level, and so holds what the call pushed.
-		level := d.syncWithOrigin()
-		if level {
-			ended.Head, _ = branchHead(d.task)
-		}
+		ended.Head = d.levelForMovedCall(p.step, call.Called().Head)
 		return d.stay(p.step, ended)
 	}
 	d.printf("%s: picking up call %s, which a driver before this one left\n", d.task.ID(), call.ID)
@@ -94,11 +89,7 @@ func (d driver) pickUp(p taskPlace) error {
 		ended.Usage = agent.Usage{}
 	}
 	ended.LastActive = cmp.Or(lastWrote(spec.Output), call.At)
-	if err := d.finish(p, call, ended, got); err != nil {
-		return err
-	}
-	d.syncWithOrigin() // drive's first sync left the branch alone while this host's call was open
-	return nil
+	return d.finish(p, call, ended, got)
 }
 
 // reasonToEnd is how a call ends that crew has a reason to end, with the task at
