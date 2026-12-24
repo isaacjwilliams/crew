@@ -424,7 +424,7 @@ func TestDriverChoosesEachCallsSession(t *testing.T) {
 				t.Fatal(err)
 			}
 			records := recordsAfter(t, task, 0)
-			called, _ := newest(records, func(r Record) bool { return r.Called() != nil })
+			called, _ := lastDriverRecord(records, func(r Record) bool { return r.Called() != nil })
 			spec := a.started[0]
 			if resumed := spec.Session == worked && spec.Resume; resumed != c.resumes || called.Called().Session != spec.Session || called.Called().Fresh == resumed {
 				t.Errorf("the call started in session %s with Resume %v, on record as %+v; want it to resume %s: %v",

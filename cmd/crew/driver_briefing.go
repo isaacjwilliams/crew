@@ -172,7 +172,7 @@ func userComments(rounds []ReviewRound) string {
 // for a PR a worker opened itself.
 func prTitle(records []Record) (string, bool) {
 	calls := callsOfStep(records, worker.OpeningPR{})
-	ended, ok := newest(records, func(r Record) bool {
+	ended, ok := lastDriverRecord(records, func(r Record) bool {
 		e := r.CallEnded()
 		return e != nil && calls[e.Call] && e.Outcome == callReturned
 	})

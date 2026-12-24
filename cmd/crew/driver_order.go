@@ -1,0 +1,77 @@
+package main
+
+import "slices"
+
+// The driver's own records, of the steps a task enters and the calls it makes,
+// each say which of them came before (Record.After). So their order doesn't
+// rest on clocks: a task may move here from a machine whose clock is fast, or
+// this machine's clock may be set back, and a record on file is then timed
+// later than the ones that come after it.
+
+// isDriverKind says whether the record is of a kind that says so, whichever
+// command wrote it.
+func (r Record) isDriverKind() bool {
+	return r.Stepped() != nil || r.Called() != nil || r.CallEnded() != nil
+}
+
+// setAfter gives added back with After set on each of the driver's: the latest
+// of those on file and of those added before it.
+func setAfter(onFile, added []Record) []Record {
+	all := slices.Clone(onFile)
+	for _, r := range added {
+		if r.isDriverKind() {
+			r.After = latest(all)
+		}
+		all = append(all, r)
+	}
+	return all[len(onFile):]
+}
+
+// latest are the IDs of the driver's records that no other says it comes after.
+// There's one, or several once git has merged two clones that both added some.
+func latest(records []Record) []string {
+	hasLater := map[string]bool{}
+	for _, r := range records {
+		for _, id := range r.After {
+			hasLater[id] = true
+		}
+	}
+	var ids []string
+	for _, r := range records {
+		if r.isDriverKind() && !hasLater[r.ID] {
+			ids = append(ids, r.ID)
+		}
+	}
+	return ids
+}
+
+// inOrder are the driver's records, each behind those it comes after. Where
+// that leaves the order open, as between two clones' records, the earlier time
+// comes first, and on a tie the earlier line. A record that comes after all the
+// others goes last and leaves their order as it was, whatever its time.
+func inOrder(records []Record) []Record {
+	waiting := slices.DeleteFunc(slices.Clone(records), func(r Record) bool { return !r.isDriverKind() })
+	slices.SortStableFunc(waiting, func(a, b Record) int { return a.At.Compare(b.At) })
+	placed := map[string]bool{}
+	isNext := func(r Record) bool {
+		return !slices.ContainsFunc(r.After, func(id string) bool { return !placed[id] })
+	}
+	var ordered []Record
+	for len(waiting) > 0 {
+		next := max(slices.IndexFunc(waiting, isNext), 0) // none is next only in a circle, which crew never writes
+		placed[waiting[next].ID] = true
+		ordered = append(ordered, waiting[next])
+		waiting = slices.Delete(waiting, next, next+1)
+	}
+	return ordered
+}
+
+// lastDriverRecord is the last of the driver's records that is picks, if there is one.
+func lastDriverRecord(records []Record, is func(Record) bool) (last Record, ok bool) {
+	for _, r := range slices.Backward(inOrder(records)) {
+		if is(r) {
+			return r, true
+		}
+	}
+	return Record{}, false
+}

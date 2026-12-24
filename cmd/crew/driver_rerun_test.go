@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
@@ -528,9 +527,13 @@ func TestDriverTellsNoAnswerFromAnEarlierStep(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			moved := add(t, task, Record{Payload: next}).At
-			add(t, task, Record{At: moved.Add(-2 * time.Minute), Payload: &Stepped{Step: "blocked", Move: "Asked", Data: data}})
-			add(t, task, Record{At: moved.Add(-time.Minute), Payload: &Stepped{Step: "observing", Move: moveAnswered}})
+			moved := len(recordsAfter(t, task, 0))
+			add(t, task, Record{Payload: &Stepped{Step: "blocked", Move: "Asked", Data: data}})
+			add(t, task, Record{Payload: &Stepped{Step: "observing", Move: moveAnswered}})
+			add(t, task, Record{Payload: next})
+			records := recordsAfter(t, task, 0)
+			slices.Reverse(records[moved:])
+			rewriteRecords(t, task, records)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

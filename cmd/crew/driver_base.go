@@ -207,10 +207,10 @@ func (d driver) recordSettled(rs *Restack) error {
 	return toRecord.recordBase(t, ls, fmt.Sprintf("restack (%s): crew was stopped once it had rebased the branch onto %s at %s", rs.Reason, rs.NewBase, cut(rs.Onto, 12)))
 }
 
-// baseJustSet says whether at, the task's newest step, was entered by the
+// baseJustSet says whether at, the task's last step, was entered by the
 // lead's answer to a question about the task's base.
 func baseJustSet(records []Record, at Record) bool {
-	before, _ := newest(records, func(r Record) bool { return r.Stepped() != nil && r.ID != at.ID })
+	before, _ := lastDriverRecord(records, func(r Record) bool { return r.Stepped() != nil && r.ID != at.ID })
 	return before.Stepped() != nil && before.Stepped().Step == worker.BaseQuestion{}.Name()
 }
 

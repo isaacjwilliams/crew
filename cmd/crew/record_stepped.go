@@ -11,7 +11,7 @@ import (
 // Stepped, a stepped record, says the task entered a step of the worker's
 // machine (package worker), by the move that made it. The move writes it, in
 // the same commit as the records its own work wrote. Its time is when the task
-// entered the step, and the newest one is the step the task is in.
+// entered the step, and the last one (lastDriverRecord) is the step the task is in.
 //
 // Only the driver writes a stepped, called or call_ended record, and no command
 // starts it yet.
@@ -63,13 +63,13 @@ func (s *Stepped) Load() (worker.Step, error) { return worker.Load(s.Step, s.Dat
 // adds a step, for the calls it makes to name.
 func (*Stepped) adds() string { return kindStep }
 
-// stepIn is the step the task is in, and the newest stepped record, which says
+// stepIn is the step the task is in, and the last stepped record, which says
 // so. The step is nil when no record says one, and it fails when this crew can't
 // load it: a newer crew wrote it, say, or the step has changed since. A repair
 // takes the task on from there: a new stepped record, of a step crew has. No
 // command writes one yet.
 func stepIn(records []Record) (at Record, step worker.Step, err error) {
-	at, ok := newest(records, func(r Record) bool { return r.Stepped() != nil })
+	at, ok := lastDriverRecord(records, func(r Record) bool { return r.Stepped() != nil })
 	if !ok {
 		return at, nil, nil
 	}
