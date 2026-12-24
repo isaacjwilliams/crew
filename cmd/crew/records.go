@@ -40,11 +40,13 @@ import (
 // kind has a file of its own, record_<kind>.go, which registers its payload
 // (registerPayload) and gives what it needs (check) and what it adds, follows
 // up or names (adder, follower, namer). A record is written as one JSON
-// object: its id, at and by, then its payload under the kind's key.
+// object: its id, at and by, and after if it has one, then its payload under
+// the kind's key.
 type Record struct {
 	ID      string
 	At      time.Time
-	By      string // the crew command that wrote it
+	By      string   // the crew command that wrote it
+	After   []string // for the driver's own records, the IDs of the ones it comes after: AddRecords sets it
 	Payload Payload
 }
 
@@ -117,14 +119,14 @@ type follower interface {
 	lines(r Record) []string
 }
 
-// MarshalJSON writes the record as one object: its id, at and by, then its
-// payload under its kind's key.
+// MarshalJSON writes the record as one object: its id, at and by, and after if
+// it has one, then its payload under its kind's key.
 func (r Record) MarshalJSON() ([]byte, error) {
 	key, ok := payloadKeys[reflect.TypeOf(r.Payload)]
 	if !ok {
 		return nil, fmt.Errorf("%T isn't a kind of record crew knows", r.Payload)
 	}
-	head, err := json.Marshal(recordHead{r.ID, r.At, r.By})
+	head, err := json.Marshal(recordHead{r.ID, r.At, r.By, r.After})
 	if err != nil {
 		return nil, err
 	}
@@ -137,9 +139,10 @@ func (r Record) MarshalJSON() ([]byte, error) {
 
 // recordHead is what every record has, whatever its kind.
 type recordHead struct {
-	ID string    `json:"id"`
-	At time.Time `json:"at"`
-	By string    `json:"by"`
+	ID    string    `json:"id"`
+	At    time.Time `json:"at"`
+	By    string    `json:"by"`
+	After []string  `json:"after,omitempty"`
 }
 
 // newRecord is a record by the command `by`, with an ID no other record in
@@ -208,6 +211,11 @@ func (d Doc) readRecords() ([]Record, error) {
 	for i, r := range records {
 		if l := r.names(); l.id != "" && adds[l.id] != l.kind {
 			return nil, fmt.Errorf("%s:%d: it %s %s, which no line adds as %s", name, i+1, l.verb, l.id, l.kind)
+		}
+		for _, id := range r.After {
+			if _, ok := adds[id]; !ok {
+				return nil, fmt.Errorf("%s:%d: it comes after %s, which no line holds", name, i+1, id)
+			}
 		}
 	}
 	byID := map[string]Record{}
@@ -364,6 +372,8 @@ func decodeRecord(object []byte) (r Record, payloads map[string]Payload, err err
 			err = json.Unmarshal(value, &r.At)
 		case "by":
 			err = json.Unmarshal(value, &r.By)
+		case "after":
+			err = json.Unmarshal(value, &r.After)
 		default:
 			var p Payload
 			if p, err = decodePayload(key, value); p != nil {
@@ -411,9 +421,16 @@ func (r Record) hasHead() bool { return r.ID != "" && !r.At.IsZero() && r.By != 
 func payloadCount(n int) error { return fmt.Errorf("a record holds exactly one payload, not %d", n) }
 
 // AddRecords adds records after the file's records, in one write, so a reader
-// never sees some of them without the rest. The caller holds the ledger lock and
-// commits.
+// never sees some of them without the rest. It has each of the driver's say which
+// ones it comes after. The caller holds the ledger lock and commits.
 func (d Doc) AddRecords(rs ...Record) error {
+	if slices.ContainsFunc(rs, Record.isDriverKind) {
+		records, err := d.readRecords()
+		if err != nil {
+			return err
+		}
+		rs = setAfter(records, rs)
+	}
 	lines, err := os.ReadFile(d.RecordsPath())
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err

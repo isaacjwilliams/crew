@@ -6,6 +6,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -883,6 +884,7 @@ func staleReview(t Task, r AutomatedReview, repo string) string {
 // evidence recorded through crew (recordedEvidence) alone, and refuses:
 //   - an acceptance criterion with no evidence recorded;
 //   - evidence recorded as not run, unless it's a user check (userChecks);
+//   - evidence whose check failed;
 //   - evidence that ran on other work than the branch has now. A restack, or a
 //     merge of the base that git made on its own, keeps evidence current
 //     (branchWork.unchangedSince).
@@ -901,19 +903,22 @@ func checkEvidence(t Task, repo string) error {
 		return fail("can't read the evidence recorded for this task: %v", err)
 	}
 	userChecked, _ := userChecks(t.AcceptanceCriteria(), records)
-	// Hand-over checks where the evidence ran, not what it shows, so only its
-	// commit goes into recorded: Gaps, Naming and the staleness check need no
-	// more.
+	// Only the evidence's commit goes into recorded: Gaps, Naming and the
+	// staleness check need no more.
 	recorded := Evidence{}
-	var notRun []int
-	for c, r := range recordedEvidence(records) {
+	var notRun, failed []int
+	evidence := recordedEvidence(records)
+	for _, c := range slices.Sorted(maps.Keys(evidence)) {
 		if c > n {
 			continue // a criterion the brief no longer has
 		}
-		e := r.Evidence()
+		e := evidence[c].Evidence()
 		recorded[c] = EvidenceItem{Commit: e.Commit}
 		if _, userCheck := userChecked[c]; !e.Ran && !userCheck {
 			notRun = append(notRun, c)
+		}
+		if e.Failed {
+			failed = append(failed, c)
 		}
 	}
 	if gaps := recorded.Gaps(n); len(gaps) > 0 {
@@ -921,9 +926,12 @@ func checkEvidence(t Task, repo string) error {
 			fmt.Sprintf(": run each one's check, and record it with crew record-evidence %s <n> --on <sha> --ran '<what ran and what it showed>'", t.ID()))
 	}
 	if len(notRun) > 0 {
-		slices.Sort(notRun)
 		return refuseEvidence(fmt.Sprintf("evidence for acceptance criteria %s is recorded as not run", numberList(notRun)),
 			". Run each check the ways the project's AGENTS.md, docs and memory give, and record it with --ran; if none works, ask with crew ask, saying what you tried, and set status needs-input. Only a user check may be left to the user: one the user agreed to, recorded with crew user-check")
+	}
+	if len(failed) > 0 {
+		return refuseEvidence(fmt.Sprintf("the newest evidence for acceptance criteria %s says the check failed", numberList(failed)),
+			fmt.Sprintf(": fix what each found, run its check again, and record it with crew record-evidence %s <n> --on <sha> --ran '<what ran and what it showed>'", t.ID()))
 	}
 	work, err := ownWork(t, repo)
 	if err != nil {

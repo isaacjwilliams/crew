@@ -120,7 +120,8 @@ func concluded(r Record) bool { return r.Concluded() != nil }
 // newest is the last record made of those is picks, if there is one: where a
 // later record replaces an earlier one, it's the one that stands. A merge of
 // two clones' records may put a later one first, so it goes by when each was
-// made. That's to the second, and on a tie the later line wins.
+// made. That's to the second, and on a tie the later line wins. The driver's
+// records don't go by their times: lastDriverRecord finds the last of those.
 func newest(records []Record, is func(Record) bool) (last Record, ok bool) {
 	for _, r := range records {
 		if is(r) && !r.At.Before(last.At) {

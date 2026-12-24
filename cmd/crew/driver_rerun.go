@@ -32,7 +32,7 @@ type tries struct {
 func triesAt(records []Record, at Record) tries {
 	calls := callsOn(records, func(c *Called) bool { return c.Step == at.ID })
 	var tried tries
-	for _, r := range records {
+	for _, r := range inOrder(records) {
 		e := r.CallEnded()
 		if e == nil || !calls[e.Call] {
 			continue
@@ -156,7 +156,7 @@ func (d driver) callPrompt(records []Record, step worker.Caller, session string,
 // repair (stepIn) put the task at a new one. It was an earlier stay's when a
 // refused hand-over has the step done again.
 func lastReturned(records []Record, session, step string) bool {
-	last, ok := newest(records, func(r Record) bool { c := r.Called(); return c != nil && c.Session == session })
+	last, ok := lastDriverRecord(records, func(r Record) bool { c := r.Called(); return c != nil && c.Session == session })
 	if !ok || !slices.ContainsFunc(sinceItCame(records), func(r Record) bool {
 		return r.ID == last.Called().Step && r.Stepped().Step == step
 	}) {
@@ -242,17 +242,9 @@ func sinceItCame(records []Record) []Record {
 	return since
 }
 
-// steppedInOrder are the task's stepped records, oldest first: a merge of two
-// clones' records may put a later one first.
+// steppedInOrder are the task's stepped records, oldest first.
 func steppedInOrder(records []Record) []Record {
-	var entries []Record
-	for _, r := range records {
-		if r.Stepped() != nil {
-			entries = append(entries, r)
-		}
-	}
-	slices.SortStableFunc(entries, func(a, b Record) int { return a.At.Compare(b.At) })
-	return entries
+	return slices.DeleteFunc(inOrder(records), func(r Record) bool { return r.Stepped() == nil })
 }
 
 // conflictSettledAt is the index of the entry that sent the task to settle the

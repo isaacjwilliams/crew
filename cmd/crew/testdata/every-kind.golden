@@ -65,5 +65,6 @@ a0000040 2026-11-25T11:02:00Z crew drive main.FindingOutcome{Finding:"a0000038",
 a0000041 2026-11-25T11:03:00Z crew drive main.Called{Step:"a000002c", Role:"", Session:"b2d4", Fresh:false, Worker:true, Model:"", Effort:"", Fingerprint:"", Host:"tower", Head:""}
 a0000042 2026-11-25T14:04:00Z crew drive main.CallEnded{Call:"a0000041", Outcome:"died", Why:"it hadn't returned when the next driver picked it up", Until:time.Date(1, time.January, 1, 0, 0, 0, 0, time.UTC), Turns:0, Usage:agent.Usage{Models:map[string]agent.Spend(nil), Context:0}, Exited:false, LastActive:time.Date(2026, time.November, 25, 11, 9, 0, 0, time.UTC), Result:"", Head:""}
 a0000043 2026-11-25T14:05:00Z crew resume main.LimitLifted{Limit:"a0000037"}
-a0000044 2026-11-25T14:06:00Z crew drive main.Question{Kind:"split", Asker:"worker", For:"user", Text:"Split it in two?", Head:""}
-a0000045 2026-11-25T14:07:00Z crew answer main.Answered{Question:"a0000044", Text:"With one change: piece 1 takes the docs too.", Choice:"split"}
+a0000044 2026-11-25T14:06:00Z crew drive after ["a0000033" "a0000037"] main.Stepped{Step:"observing", Move:"Under", Round:0, Head:"", Why:"", Data:""}
+a0000045 2026-11-25T14:07:00Z crew drive main.Question{Kind:"split", Asker:"worker", For:"user", Text:"Split it in two?", Head:""}
+a0000046 2026-11-25T14:08:00Z crew answer main.Answered{Question:"a0000045", Text:"With one change: piece 1 takes the docs too.", Choice:"split"}

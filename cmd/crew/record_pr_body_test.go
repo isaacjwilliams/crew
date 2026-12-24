@@ -62,7 +62,7 @@ func TestPRBodyHasNoEvidenceListUnderRepoConventions(t *testing.T) {
 // Each criterion with a record gets an item: its number and words, the commit,
 // then what the record shows, indented to the item's text so a fence or a
 // blank line in it stays in the item, and so does a published file's link.
-// One that didn't run says so first.
+// One that didn't run says so first, and one whose check failed isn't listed.
 func TestPREvidenceListHasAnItemForEachCriterionRecorded(t *testing.T) {
 	var criteria strings.Builder
 	for n := 1; n <= 10; n++ {
@@ -76,6 +76,7 @@ func TestPREvidenceListHasAnItemForEachCriterionRecorded(t *testing.T) {
 		{Criterion: 10, Commit: sha, Ran: true, Shows: "ok"},
 		{Criterion: 1, Commit: sha, Ran: true, Shows: "go test:\n\n```\nok\n```\n"},
 		{Criterion: 2, Commit: sha, Shows: "It needs a browser.\nTo try: open the list.\n" + shot},
+		{Criterion: 3, Commit: sha, Ran: true, Failed: true, Shows: "go test: FAIL"},
 	} {
 		r := newRecord("test", records)
 		r.Payload = &e
