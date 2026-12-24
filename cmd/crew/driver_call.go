@@ -75,10 +75,10 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 }
 
 // mayCall fails with a wait while the task's project is paused or at a usage
-// limit, so no call goes on record. Ask it with the ledger lock held, which crew
-// writes a pause and a limit under, so neither comes between the answer and the
-// record. A call on record counts as started: a pause or a limit that comes
-// later doesn't keep it from starting.
+// limit, or a restack of the task is open, so no call goes on record. Ask it with
+// the ledger lock held, which crew writes all three under, so none comes between
+// the answer and the record. A call on record counts as started: a pause, a limit
+// or a restack that comes later doesn't keep it from starting.
 func (d driver) mayCall() error {
 	p, err := d.ledgerProject(d.task.Project())
 	if err != nil {
@@ -86,6 +86,10 @@ func (d driver) mayCall() error {
 	}
 	if err := refuseIfPaused(p); err != nil {
 		return wait{"crew resume", err.Error()}
+	}
+	// advance settles one that was open before the call was prepared.
+	if d.task.restacking() {
+		return wait{"crew restack", fmt.Sprintf("crew is restacking %s, or was stopped while it did, so no call started", d.task.ID())}
 	}
 	return d.heldByLimit(p.Name)
 }

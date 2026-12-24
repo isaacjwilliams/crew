@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -201,6 +202,48 @@ func TestBaseCheckFinishesOneThatWasKilled(t *testing.T) {
 	}
 }
 
+// The next crew restack settles a base check's restack as the next base check
+// would, with --tick or without: a rebase the branch here holds is kept, with its
+// base recorded, though origin has never had it. With none made, the task stays as
+// it was and the restack due, which crew restack then makes. The driver after it
+// has only the push left to do.
+func TestCrewRestackSettlesABaseCheckThatWasKilled(t *testing.T) {
+	for _, s := range baseCheckStops[2:4] { // before the rebase was made, and after
+		for _, tick := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, with --tick %v", s.name, tick), func(t *testing.T) {
+				f, task := baseCheckedTask(t, true)
+				f.workers("done", false)
+				old := task.Get("base_sha")
+				onto, base := parentMoves[1].move(t, f)
+				f.enter(t, task, worker.Observing{})
+				before := f.branchState(t)
+				s.stop(t, f, task, onto, base)
+				began, _ := stoppedMove{}.restacksDue(s.rebased, onto, old)
+
+				restack := f.restack
+				if tick {
+					restack = f.restackTick
+				}
+				if err := restack(); err != nil {
+					t.Fatalf("restack: %v", err)
+				}
+				if s.rebased || !tick {
+					f.wantOn(t, task, onto, base, old, began)
+				} else {
+					f.wantUntouched(t, task, before)
+					f.wantDue(t, task, parentTask+" merged", old)
+				}
+
+				if to := f.driveOn(t, task); to != "observing" {
+					t.Fatalf("the driver came to the work of %q, want observing", to)
+				}
+				f.wantOn(t, task, onto, base, old, began)
+				f.wantOnOrigin(t, base)
+			})
+		}
+	}
+}
+
 // Stopped anywhere, crew restack leaves its rebase here, on origin or nowhere.
 // The next base check keeps the one that was made, or makes one, and origin
 // never gets a second for the same move of the parent's. When only origin can
@@ -394,10 +437,7 @@ func TestBaseCheckMakesTheRebaseOfABranchThatMergedItsNewBase(t *testing.T) {
 			f.workers("done", false)
 			old := task.Get("base_sha")
 			onto, base := parentMoves[1].move(t, f)
-			wt := gitRepo{t, f.worktree()}
-			wt.git("fetch", "-q", "origin")
-			wt.git("merge", "-q", "--no-edit", "origin/main")
-			wt.git("push", "-q", "origin", testBranch)
+			f.mergeMainIn(t)
 			f.enter(t, task, worker.Observing{})
 			f.stoppedRestackBy(t, task, by, onto, base, func(*testing.T, gitRepo, string, string) {})
 			if to := f.driveOn(t, task); to != "observing" {
@@ -442,8 +482,8 @@ func TestDriverSettlesNoRestackWhileTheTaskNamesAnotherWorktree(t *testing.T) {
 }
 
 // A settled restack is recorded as crew would have ended it: pushed, when crew
-// restack made its rebase, whatever was committed since; with no push, when none
-// was made, or when a base check made it.
+// restack's rebase reached origin, whatever was committed since; with no push,
+// when it didn't, when none was made, or when a base check made it.
 func TestBaseCheckRecordsWhetherAStoppedRestackWasPushed(t *testing.T) {
 	for name, c := range map[string]struct {
 		by     string
@@ -452,6 +492,7 @@ func TestBaseCheckRecordsWhetherAStoppedRestackWasPushed(t *testing.T) {
 	}{
 		"crew restack's": {"crew restack", 3, true},
 		"crew restack's, never made, of a branch that merged its new base": {"crew restack", 0, false},
+		"crew restack's, only on the branch here":                          {"crew restack", 1, false},
 		"a base check's": {byCrewDrive, 3, false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -466,6 +507,10 @@ func TestBaseCheckRecordsWhetherAStoppedRestackWasPushed(t *testing.T) {
 			f.enter(t, task, worker.Observing{})
 			f.stoppedRestackBy(t, task, c.by, onto, base, restackStops[c.stop].stop)
 			stopped, _ := openRestack(recordsAfter(t, task, 0))
+			if c.stop == 1 {
+				wt.git("switch", "-q", "-C", testBranch)
+				defer f.goAway(t)() // or the driver pushes the rebase first
+			}
 			if c.stop == 3 {
 				wt.commit("since", "since.go", "package a // since\n")
 				defer f.goAway(t)() // or the driver pushes that commit first
