@@ -593,6 +593,28 @@ func TestDriverEndsACallItCantReadWhenItsReturnIsDropped(t *testing.T) {
 	}
 }
 
+// While a project is paused, a call crew can't read may have returned something
+// that still makes its move, so it stays open until a driver can read it.
+func TestDriverKeepsAPausedProjectsCallItCantRead(t *testing.T) {
+	f := newTestCrew(t, "git")
+	nothingLeftRunning(t)
+	task := f.taskAt(t, worker.Observing{})
+	a := watched(t, agenttest.Returns(foundOne))
+	f.leaveAReturnedCall(t, task, a, false)
+	pause(t, f, task.Project())
+	a.readErr = errors.New("permission denied")
+	if err := f.driveWith(task, a); err == nil {
+		t.Error("the driver that can't read the call exits without failing")
+	}
+	onlyStarted(t, task)
+
+	a.readErr = nil
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	wantMoves(t, task, "Found")
+}
+
 // What a session's calls record as spent adds up to what it did spend, when
 // crew picked one of them up. That call had exited by itself, so the session's
 // later totals count it. When it returned only as crew went to end it, crew
