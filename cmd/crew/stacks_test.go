@@ -297,6 +297,7 @@ func TestLeavesUnmergedParent(t *testing.T) {
 		{"moved to a branch that holds them", Abandoned, "main", "agent/other", r.parent, "agent/parent", false},
 		{"moved once the parent merged", Merged, "main", "agent/other", r.start, "agent/parent", false},
 		{"still on a parent that was rebased", PROpen, "main", "agent/parent", r.start, "agent/parent", false},
+		{"on a parent that merged into another's branch, where GitHub moved the PR", Merged, "agent/other", "agent/parent", r.squashed, "agent/other", false},
 		{"with no PR to show it", Abandoned, "main", "agent/other", r.start, "", false},
 	} {
 		idx, child := r.childMoved(c.parent, c.parentBase, c.base, c.other, "pr_base: "+c.prsAt)

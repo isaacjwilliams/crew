@@ -341,12 +341,12 @@ func (idx Branches) prCanFollow(t Task, repo string) bool {
 }
 
 // leavesUnmergedParent: t's base was set to another branch while its own still
-// holds the work of a task that hasn't merged, which the new base lacks. t's PR
-// still targets that task's branch, as crew last read it, so a task with no PR
-// doesn't show it.
+// holds the work of a task that hasn't merged, which the new base lacks. The sign
+// of it is t's PR, which still targets that task's branch as crew last read it. So
+// it doesn't show for a task with no PR, or once the PR was moved too.
 func (idx Branches) leavesUnmergedParent(t Task, repo string) bool {
 	was, ok := idx.parentWith(t, t.Get("pr_base"))
-	return ok && was.Branch() != t.Base() && was.Status() != Merged && !startsOnBase(t, repo)
+	return ok && was.Branch() != idx.effectiveBase(t) && was.Status() != Merged && !startsOnBase(t, repo)
 }
 
 // restackTarget is the commit a stacked task's branch belongs on now: the tip of
