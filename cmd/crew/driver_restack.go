@@ -35,10 +35,14 @@ func (d driver) followBase(records []Record, step worker.WithUser) (*stepMove, e
 	if err := d.lock(); err != nil {
 		return nil, err
 	}
-	t, idx, repo := d.task, d.branches(p.Name), p.Repo()
-	if !t.Status().InFlight() {
+	if !d.task.Status().InFlight() {
 		return nil, nil // its PR merged, say, and GitHub deleted its branch
 	}
+	// Someone may have moved the branch there by hand: its PR can follow it then.
+	if err := d.noteRestacked(p); err != nil {
+		return nil, err
+	}
+	t, idx, repo := d.task, d.branches(p.Name), p.Repo()
 	waits := func(format string, args ...any) (*stepMove, error) {
 		d.noteWait("the move to the task's base waits", fmt.Errorf(format, args...))
 		return nil, nil

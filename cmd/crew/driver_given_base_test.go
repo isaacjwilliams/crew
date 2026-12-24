@@ -103,6 +103,29 @@ func TestAGivenBaseTakesNoCall(t *testing.T) {
 	}
 }
 
+// Someone can move the branch to the default branch by hand, before they give the
+// task that base or after. Its PR follows, with no call.
+func TestAPRFollowsABranchMovedToMainByHand(t *testing.T) {
+	for name, move := range map[string]func(t *testing.T, f testCrew, task Task){
+		"before its base was given": func(t *testing.T, f testCrew, task Task) {
+			f.moveBranch(t, task, "origin/main")
+			f.giveBase(t, task, "main")
+		},
+		"after its base was given": func(t *testing.T, f testCrew, task Task) {
+			f.giveBase(t, task, "main")
+			f.moveBranch(t, task, "origin/main")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, _ := handedOverOnAParent(t)
+			f.set(t, f.parent(), "status", string(Abandoned))
+			move(t, f, task)
+			f.followed(t, task, worker.WithUser{}, "BaseChanged", "Retargeted", moveHandedOver)
+			f.wantOwnCommitsOn(t, task, "main")
+		})
+	}
+}
+
 // wantOwnCommitsOn checks that the branch, here and on origin, holds the task's own
 // commits alone on base's tip, and that its PR and its file say so too.
 func (f testCrew) wantOwnCommitsOn(t *testing.T, task Task, base string) {
