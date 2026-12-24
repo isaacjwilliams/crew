@@ -25,12 +25,19 @@ type tries struct {
 	refused  string // every reason crew refused the last return it refused
 	failed   string // why the last call to fail did
 	died     string // how the last call to die did
-	cutShort bool   // whether a call died or crew cut one short, since crew last refused a return
+	cutShort string // what to tell of the last call to be cut short since crew last refused a return
 }
 
-// triesAt are the tries of the step entered at the record at.
+// triesAt are the tries of the step entered at the record at. A stop and its
+// release leave the step's tries as they were.
 func triesAt(records []Record, at Record) tries {
-	calls := callsOn(records, func(c *Called) bool { return c.Step == at.ID })
+	entries := steppedInOrder(records)
+	i := slices.IndexFunc(entries, func(r Record) bool { return r.ID == at.ID })
+	entered := map[string]bool{at.ID: true}
+	for ; i > 0 && stoppedOrReleased(entries[i-1], entries[i]); i-- {
+		entered[entries[i-1].ID] = true
+	}
+	calls := callsOn(records, func(c *Called) bool { return entered[c.Step] })
 	var tried tries
 	for _, r := range inOrder(records) {
 		e := r.CallEnded()
@@ -42,16 +49,18 @@ func triesAt(records []Record, at Record) tries {
 			tried.count++
 			tried.refused = e.Why
 			// A call that returned has carried on from any cut short before it.
-			tried.cutShort = false
+			tried.cutShort = ""
 		case callFailed:
 			tried.count++
 			tried.failed = e.Why
 		case callDied:
 			tried.count++
 			tried.died = e.Why
-			tried.cutShort = true
+			tried.cutShort = cutShortTold
 		case callCutShort:
-			tried.cutShort = true
+			tried.cutShort = cutShortTold
+		case callStopped:
+			tried.cutShort = stoppedTold
 		}
 	}
 	return tried
@@ -84,15 +93,25 @@ func (d driver) askAtLimit(step worker.Caller, tried tries) error {
 	return nil
 }
 
-// The moves back into a step: its question was answered, or what Conflicted had
-// sent to Resolving was settled, with or without a judge's say.
+// The moves back into a step: its question was answered, what Conflicted had sent
+// to Resolving was settled, with or without a judge's say, or the user released
+// the task they had stopped there.
 const (
 	moveAnswered    = "Answered"
 	moveConflicted  = "Conflicted"
 	moveResolved    = "Resolved"
 	moveNoReview    = "NoReview"
 	moveNeedsReview = "NeedsReview"
+	moveStop        = "Stop"
+	moveReleased    = "Released"
 )
+
+// stoppedOrReleased says whether the second of two stepped records, one after the
+// other, is the user's stop of the first's step, or the release from a stop.
+// Either way the task stays at the step it was stopped at.
+func stoppedOrReleased(first, second Record) bool {
+	return second.Stepped().Move == moveStop || first.Stepped().Step == worker.Stopped{}.Name()
+}
 
 // answered is the move out of a step that waits on the question with the ID
 // question, once it's answered: to back(answer), the step it was asked from.
@@ -122,11 +141,12 @@ func answerTo(records []Record, id string) (*Question, *Answered) {
 	return nil, nil
 }
 
-// callPrompt is the prompt of step's next call, in session: the step's own, then
-// why crew sent the task there, if crew did, and what the step's earlier calls
-// leave the next one to know. When the session's last
-// call returned, the session holds all but the newest part, so the call is told
-// that part alone. The step's own prompt would have it do the step again.
+// callPrompt is the prompt of step's next call, in session: the notes that wait
+// for a call, the step's own prompt, then why crew sent the task there, if crew
+// did, and what the step's earlier calls leave the next one to know. When the
+// session's last call returned, the session holds all of that but the notes and
+// the newest part, so the call is told those alone. The step's own prompt would
+// have it do the step again.
 func (d driver) callPrompt(records []Record, step worker.Caller, session string, tried tries) (string, error) {
 	var left []string
 	if why := sinceItCame(records)[0].Stepped().Why; why != "" {
@@ -136,17 +156,23 @@ func (d driver) callPrompt(records []Record, step worker.Caller, session string,
 	if tried.refused != "" {
 		left = append(left, refusalTold(tried.refused))
 	}
-	if tried.cutShort {
-		left = append(left, cutShortTold)
+	if tried.cutShort != "" {
+		left = append(left, tried.cutShort)
+	}
+	var parts []string
+	for _, note := range waitingNotes(records) {
+		parts = append(parts, noteTold(note.FollowedUp().Note))
 	}
 	if len(left) > 0 && lastReturned(records, session, step.Name()) {
-		return left[len(left)-1], nil
+		parts = append(parts, left[len(left)-1])
+	} else {
+		own, err := d.prompt(d.task, step)
+		if err != nil {
+			return "", err
+		}
+		parts = append(append(parts, own), left...)
 	}
-	own, err := d.prompt(d.task, step)
-	if err != nil {
-		return "", err
-	}
-	return strings.Join(append([]string{own}, left...), "\n\n"), nil
+	return strings.Join(parts, "\n\n"), nil
 }
 
 // lastReturned says whether the session's last call was the step's, made since
@@ -179,6 +205,9 @@ func refusalTold(why string) string {
 // crew, so what that one did may be there already.
 const cutShortTold = "A call of this step was cut short. Carry on from the branch and the task file, then return."
 
+// stoppedTold tells a call that the user stopped the one before it.
+const stoppedTold = "The user stopped your last call of this step. Carry on from the branch and the task file, then return."
+
 // answerTold tells a call what was asked at its step, and the answer to act on.
 func answerTold(question, answer string) string {
 	return "A question was asked at this step:\n" + question + "\n\nThe answer:\n" + answer + "\n\nCarry on with the step, then return."
@@ -208,12 +237,12 @@ func answersTold(records []Record) []string {
 // sinceItCame are the task's stepped records since it came to the step it's in,
 // oldest first. The task is still at the step while it waits on a question
 // asked there, even when crew can't load the step the answer took it back to.
-// So it is while a conflict the step's own base check found is settled, whether
-// or not a judge says the resolution needs a review. The records made on the way
-// are left out, since they're about settling the conflict.
+// So it is while the user has it stopped, and while a conflict the step's own
+// base check found is settled, whether or not a judge says the resolution needs a
+// review. The records made on the way are left out, since they're about settling
+// the conflict.
 //
-// A new way back, through Stopped say, has to be passed over here too, or what
-// came before it is lost.
+// A new way back has to be passed over here too, or what came before it is lost.
 func sinceItCame(records []Record) []Record {
 	entries := steppedInOrder(records)
 	var since []Record
@@ -261,8 +290,11 @@ func conflictSettledAt(entries []Record, i int) int {
 
 // sameStep says whether the task was still at the step it's in now before the
 // second of two stepped records, one after the other: it asked a question from
-// there, came back with the answer, or was repaired.
+// there, came back with the answer, was stopped or released, or was repaired.
 func sameStep(records []Record, first, second Record) bool {
+	if stoppedOrReleased(first, second) {
+		return true
+	}
 	// The step asked, and now waits.
 	if _, waits := questionOf(records, second); waits {
 		return true

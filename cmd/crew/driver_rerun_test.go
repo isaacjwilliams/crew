@@ -671,6 +671,11 @@ func TestAnswersTold(t *testing.T) {
 			addUnchecked(t, task, Stepped{Step: "waiting", Move: "Asked"})
 			f.moves(t, task, moveResolved, step)
 		}, []string{flag}},
+		"a stop and its release since": {func(t *testing.T, f testCrew, task Task) {
+			asksOfTheFlag(t, f, task)
+			f.moves(t, task, moveStop, worker.Stop(step))
+			f.moves(t, task, moveReleased, step)
+		}, []string{flag}},
 		"a question of the step whose conflict it's settling": {func(t *testing.T, f testCrew, task Task) {
 			asksOfTheFlag(t, f, task)
 			f.moves(t, task, moveConflicted, worker.Conflicted(step))

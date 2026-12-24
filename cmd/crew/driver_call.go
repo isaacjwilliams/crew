@@ -244,8 +244,7 @@ func (d driver) recordEnd(what string, ended CallEnded) error {
 				return err
 			}
 		}
-		add(&ended)
-		return nil
+		return d.addEnd(add, &ended)
 	})
 }
 
@@ -356,7 +355,9 @@ func (d driver) leave(step worker.Step, end *CallEnded, question *Question, move
 	if err == nil {
 		err = d.record("from "+step.Name(), func(add func(Payload) Record) error {
 			if end != nil {
-				add(end)
+				if err := d.addEnd(add, end); err != nil {
+					return err
+				}
 			}
 			if question != nil {
 				asked = add(question)
