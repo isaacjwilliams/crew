@@ -115,7 +115,7 @@ func mergeHere(placement branchPlacement, here, there, base string) (merged, blo
 	// branch" say. catchUp would fail the step where uncommitted changes are in
 	// the way, and a call can settle those.
 	if there != here && holds(wt, there, here) {
-		if blocker, err := advance(wt, branch, "origin/"+branch, here, there); blocker != "" || err != nil {
+		if blocker, err := moveToMerge(wt, branch, "origin/"+branch, here, there); blocker != "" || err != nil {
 			return here, blocker, err
 		}
 		here = there
@@ -153,17 +153,17 @@ func mergeIn(wt, branch, ours, theirs string) (merged, blocker string, err error
 			return ours, fmt.Sprintf("the merge of %s conflicts %s", theirs, conflict), nil
 		}
 	}
-	if blocker, err := advance(wt, branch, theirs, ours, merged); blocker != "" || err != nil {
+	if blocker, err := moveToMerge(wt, branch, theirs, ours, merged); blocker != "" || err != nil {
 		return ours, blocker, err
 	}
 	return merged, "", nil
 }
 
-// advance fast-forwards the branch checked out in the worktree wt from one
+// moveToMerge fast-forwards the branch checked out in the worktree wt from one
 // commit to another, which merges theirs into it. blocker is what git says is in
 // the way there. It fails with errBranchMoved, and leaves the branch where it is,
 // when that's no longer at from.
-func advance(wt, branch, theirs, from, to string) (blocker string, err error) {
+func moveToMerge(wt, branch, theirs, from, to string) (blocker string, err error) {
 	refused := moveUp(wt, branch, to)
 	if refused == nil {
 		return "", nil
