@@ -390,8 +390,7 @@ func TestDriverAsksAtTheRetryLimit(t *testing.T) {
 }
 
 // Only a call recorded as having died counts, not one crew cut short on
-// purpose, even when both say the same why. No driver cuts a call short on
-// purpose yet, so the test records one itself, after a call that died.
+// purpose, even when both say the same why.
 func TestDriverCountsNoCallCutShortOnPurpose(t *testing.T) {
 	const answer = "Try again."
 	step := worker.Observing{}
@@ -612,12 +611,13 @@ func TestDriverWaitsOnAQuestionAboutTheBase(t *testing.T) {
 
 	answerOpen(t, task, "I set it.")
 	answered := len(recordsAfter(t, task, 0))
-	if err := f.driveWith(task, a); err == nil || !strings.Contains(err.Error(), "can't run "+testTask+"'s step handing-over yet") {
-		t.Errorf("once it's answered, the driver says %v, want it to stop at handing-over", err)
+	// The task has no PR, so its hand-over leads to a step crew can't run yet.
+	if err := f.driveWith(task, a); err == nil || !strings.Contains(err.Error(), "can't run "+testTask+"'s step opening-pr yet") {
+		t.Errorf("once it's answered, the driver says %v, want it to hand over, and stop at opening-pr", err)
 	}
 	moves := recordsAfter(t, task, answered)
-	if len(moves) != 1 || moves[0].Stepped() == nil || moves[0].Stepped().Move != moveAnswered || moves[0].Stepped().Step != "handing-over" {
-		t.Errorf("the answer left the records %+v, want one move back to handing-over", moves)
+	if len(moves) != 2 || moves[0].Stepped() == nil || moves[0].Stepped().Move != moveAnswered || moves[0].Stepped().Step != "handing-over" {
+		t.Errorf("the answer left the records %+v, want one move back to handing-over, then the hand-over's own", moves)
 	}
 	if len(a.started) != 0 {
 		t.Errorf("the driver started %d calls, want none", len(a.started))
@@ -683,6 +683,44 @@ func TestAnswersTold(t *testing.T) {
 			c.moves(t, f, task)
 			if told := answersTold(recordsAfter(t, task, 0)); !slices.Equal(told, c.want) {
 				t.Errorf("answersTold = %q, want %q", told, c.want)
+			}
+		})
+	}
+}
+
+// A call is told the reason crew gave when the task came to its step, whatever
+// the step's base check led to since.
+func TestACallIsToldWhyTheTaskCameToItsStep(t *testing.T) {
+	step := worker.GatheringEvidence{}
+	conflict := func(t *testing.T, f testCrew, task Task) {
+		t.Helper()
+		if err := (driver{Crew: f.Crew, task: task}).conflicted(step, "page.go conflicts"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, c := range map[string]struct {
+		since func(t *testing.T, f testCrew, task Task)
+		at    worker.Caller
+		why   string
+	}{
+		"a refused hand-over": {func(*testing.T, testCrew, Task) {}, step, "no evidence"},
+		"a refused hand-over, and a conflict since": {func(t *testing.T, f testCrew, task Task) {
+			conflict(t, f, task)
+			f.moves(t, task, moveResolved, step)
+		}, step, "no evidence"},
+		"a conflict to settle": {conflict, worker.Conflicted(step), "page.go conflicts"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, worker.HandingOver{})
+			d := driver{Crew: f.Crew, task: task, prompt: func(s worker.Caller) string { return testPrompt(s.Name()) }}
+			if err := d.ownMove(worker.HandingOver{}, stepMove{"RefusedEvidence", step}, "no evidence"); err != nil {
+				t.Fatal(err)
+			}
+			c.since(t, f, task)
+			want := told(c.at, reasonTold(c.why))
+			if got := d.callPrompt(recordsAfter(t, task, 0), c.at, "a new session", tries{}); got != want {
+				t.Errorf("the call's prompt is\n%s\nwant\n%s", got, want)
 			}
 		})
 	}

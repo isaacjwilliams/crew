@@ -29,6 +29,9 @@ type watchedAgent struct {
 	started  []agent.Spec
 	starting func(agent.Spec) error // before each call starts; its error is Start's
 	during   func()                 // once, while a call runs, before a read
+	exited   chan struct{}          // closed once the newest call has exited
+	call     agent.Call             // the newest call
+	readAs   agent.Spec             // what the newest read was given
 	readErr  error                  // why crew can't read any call
 	exit     func(error) error      // what each call's Wait gives, from what the fake's gave
 	running  bool
@@ -59,6 +62,7 @@ func (a *watchedAgent) Start(spec agent.Spec) (agent.Call, error) {
 	a.started = append(a.started, spec)
 	call, err := a.Fake.Start(spec)
 	a.running = err == nil
+	a.call, a.exited = call, make(chan struct{})
 	return watchedCall{call, a}, err
 }
 
@@ -67,6 +71,7 @@ func (a *watchedAgent) Read(spec agent.Spec, offset int64) ([]agent.Event, int64
 		a.during = nil
 		during()
 	}
+	a.readAs = spec
 	events, next, err := a.Fake.Read(spec, offset)
 	if a.readErr != nil {
 		return nil, offset, a.readErr
@@ -77,6 +82,7 @@ func (a *watchedAgent) Read(spec agent.Spec, offset int64) ([]agent.Event, int64
 func (c watchedCall) Wait() error {
 	err := c.Call.Wait()
 	c.a.running = false
+	close(c.a.exited)
 	if c.a.exit != nil {
 		return c.a.exit(err)
 	}
@@ -532,10 +538,8 @@ func TestDriverTakesNothingOfAReplacedSessionOffItsSuccessor(t *testing.T) {
 func spentByCall(t *testing.T, task Task) []map[string]agent.Spend {
 	t.Helper()
 	var spent []map[string]agent.Spend
-	for _, r := range recordsAfter(t, task, 0) {
-		if e := r.CallEnded(); e != nil {
-			spent = append(spent, e.Usage.Models)
-		}
+	for _, end := range callEnds(t, task) {
+		spent = append(spent, end.Usage.Models)
 	}
 	return spent
 }
@@ -887,9 +891,10 @@ func TestAReadingSaysHowACallEnded(t *testing.T) {
 // nothingLeftRunning has the driver find nothing running in a call's group,
 // with no systemd to ask.
 func nothingLeftRunning(t *testing.T) {
-	was := endCallGroup
+	ends, running := endCallGroup, callGroupRunning
 	endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return nil, nil }
-	t.Cleanup(func() { endCallGroup = was })
+	callGroupRunning = func(proc.Group) ([]int, error) { return nil, nil }
+	t.Cleanup(func() { endCallGroup, callGroupRunning = ends, running })
 }
 
 // What a call that made no move left running is ended before its end goes on
@@ -910,23 +915,7 @@ func TestDriverEndsWhatACallLeftBeforeRecordingItsEnd(t *testing.T) {
 			a := watched(t, c.outcome)
 			a.exit = c.exit
 			a.starting = onlyOneStarts(a)
-			a.during = func() {
-				group := a.started[0].Group
-				detached := group.Command(sleepPath, "600")
-				if err := detached.Start(); err != nil {
-					t.Fatal(err)
-				}
-				go detached.Wait()
-				t.Cleanup(func() { group.End(0) })
-				for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-					if pids, _ := group.Running(); len(pids) > 0 {
-						return
-					}
-					if time.Now().After(deadline) {
-						t.Fatal("the call's group never held the process it started")
-					}
-				}
-			}
+			a.during = func() { runInGroup(t, a.started[0].Group) }
 			ends := endCallGroup
 			ended := false
 			endCallGroup = func(g proc.Group, grace time.Duration) ([]int, error) {
@@ -957,12 +946,13 @@ func TestDriverEndsWhatACallLeftBeforeRecordingItsEnd(t *testing.T) {
 }
 
 // allowGroups lets a test with a testCrew, whose PATH holds git alone, run real
-// groups. It skips the test where they can't run.
+// groups, and the fake agent's commands in them. It skips the test where they
+// can't run.
 func allowGroups(t *testing.T) {
 	t.Helper()
 	t.Setenv("PATH", goTestPath)
 	requireGroups(t)
-	onlyOnPath(t, append([]string{"git"}, groupTools...)...)
+	onlyOnPath(t, append([]string{"git", "sh", "perl", "sleep"}, groupTools...)...)
 }
 
 // A call's end stays off the record while crew can't be sure nothing it
@@ -1003,8 +993,8 @@ func wantNoEndKept(t *testing.T, f testCrew, task Task, err error, why string) {
 	again := watched(t)
 	again.starting = func(agent.Spec) error { t.Error("started again, the driver starts a call"); return nil }
 	err = f.driveWith(task, again)
-	if want := testTask + "'s call " + id + " has no end on record, and crew can't pick one up yet"; err == nil || err.Error() != want {
-		t.Errorf("started again, the driver says %v, want %s", err, want)
+	if err == nil || !strings.HasPrefix(err.Error(), want) {
+		t.Errorf("started again, the driver says %v, want %s…", err, want)
 	}
 }
 

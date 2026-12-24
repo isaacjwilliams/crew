@@ -122,15 +122,16 @@ func answerTo(records []Record, id string) (question, answer string, ok bool) {
 }
 
 // callPrompt is the prompt of step's next call, in session: the step's own, then
-// what its earlier calls leave the next one to know. When the session's last
+// why crew sent the task there, if crew did, and what the step's earlier calls
+// leave the next one to know. When the session's last
 // call returned, the session holds all but the newest part, so the call is told
 // that part alone. The step's own prompt would have it do the step again.
-//
-// Every answer it tells is to a question from a step that has had a call. One
-// asked before a step's first call would need the step's prompt sent with its
-// answer.
 func (d driver) callPrompt(records []Record, step worker.Caller, session string, tried tries) string {
-	left := answersTold(records)
+	var left []string
+	if why := sinceItCame(records)[0].Stepped().Why; why != "" {
+		left = append(left, reasonTold(why))
+	}
+	left = append(left, answersTold(records)...)
 	if tried.refused != "" {
 		left = append(left, refusalTold(tried.refused))
 	}
@@ -143,22 +144,26 @@ func (d driver) callPrompt(records []Record, step worker.Caller, session string,
 	return strings.Join(append([]string{d.prompt(step)}, left...), "\n\n")
 }
 
-// lastReturned says whether the session's last call was the step's and returned,
-// refused or not. A fresh session has none, and a call that ended otherwise may
-// not have taken its prompt in. Its last call was another step's when it settled
-// a conflict of this one, or when a repair (stepIn) put the task at a new one.
+// lastReturned says whether the session's last call was the step's, made since
+// the task came to it, and returned, refused or not. A fresh session has none,
+// and a call that ended otherwise may not have taken its prompt in. Its last
+// call was another step's when it settled a conflict of this one, or when a
+// repair (stepIn) put the task at a new one. It was an earlier stay's when a
+// refused hand-over has the step done again.
 func lastReturned(records []Record, session, step string) bool {
 	last, ok := newest(records, func(r Record) bool { c := r.Called(); return c != nil && c.Session == session })
-	if !ok {
-		return false
-	}
-	entered := records[slices.IndexFunc(records, func(r Record) bool { return r.ID == last.Called().Step })]
-	if entered.Stepped().Step != step {
+	if !ok || !slices.ContainsFunc(sinceItCame(records), func(r Record) bool {
+		return r.ID == last.Called().Step && r.Stepped().Step == step
+	}) {
 		return false
 	}
 	ended, ok := endOf(records, last.ID)
 	return ok && (ended.CallEnded().Outcome == callReturned || ended.CallEnded().Outcome == callRefused)
 }
+
+// reasonTold tells a call why crew sent the task to its step: what it refused a
+// hand-over for, or the conflict to settle.
+func reasonTold(why string) string { return "Why crew sent the task to this step:\n" + why }
 
 // refusalTold tells a call why crew refused the return before it.
 func refusalTold(why string) string {
@@ -174,42 +179,45 @@ func answerTold(question, answer string) string {
 	return "A question was asked at this step:\n" + question + "\n\nThe answer:\n" + answer + "\n\nCarry on with the step, then return."
 }
 
-// answersTold are the questions asked from the step the task is in, each with
-// its answer, oldest first. It walks back over the stepped records since the
-// task came to the step, and an answer still counts when crew can't load the
-// step it was given in. Two other ways back into the step are passed over, so
-// the answers before them still count:
-//   - a question about the task's base: what its answer means for the step is in
-//     the base the lead set, not in its text;
-//   - a conflict its base check sent to Resolving, once it's settled with no
-//     review needed, with whatever was asked on the way.
-//
-// A new way back, through Stopped say, has to be passed over here too, or the
-// answers before it are lost.
+// answersTold are the questions asked from the step since the task came to it,
+// each with its answer, oldest first. One about the task's base is left out:
+// what its answer means for the step is in the base the lead set, not in its
+// text.
 func answersTold(records []Record) []string {
-	var entries []Record
-	for _, r := range records {
-		if r.Stepped() != nil {
-			entries = append(entries, r)
+	var told, asked []string
+	for _, r := range sinceItCame(records) {
+		q, waits := questionOf(records, r)
+		// A repair may wait on the same question as the step it stands in for.
+		if !waits || slices.Contains(asked, q.ID) {
+			continue
+		}
+		asked = append(asked, q.ID)
+		question, answer, ok := answerTo(records, q.ID)
+		if ok && q.Question().Kind != QuestionBase {
+			told = append(told, answerTold(question, answer))
 		}
 	}
-	// A merge of two clones' records may put a later one first.
-	slices.SortStableFunc(entries, func(a, b Record) int { return a.At.Compare(b.At) })
-	var told, asked []string
+	return told
+}
+
+// sinceItCame are the task's stepped records since it came to the step it's in,
+// oldest first. The task is still at the step while it waits on a question
+// asked there, even when crew can't load the step the answer took it back to.
+// So it is while a conflict the step's base check found is settled, with no
+// review needed. The records made on the way are left out, since they're about
+// settling the conflict.
+//
+// A new way back, through Stopped say, has to be passed over here too, or what
+// came before it is lost.
+func sinceItCame(records []Record) []Record {
+	entries := steppedInOrder(records)
+	var since []Record
 	for i := len(entries) - 1; i >= 0; i-- {
+		since = append(since, entries[i])
 		// OpeningPR has a NoReview too. It goes to HandingOver, which makes no
 		// call, so matching it here changes nothing a call is told.
 		if move := entries[i].Stepped().Move; move == moveResolved || move == moveNoReview {
 			i = conflictSettledAt(entries, i)
-		}
-		q, waits := questionOf(records, entries[i])
-		// A repair may wait on the same question as the step it stands in for.
-		if waits && !slices.Contains(asked, q.ID) {
-			asked = append(asked, q.ID)
-			question, answer, ok := answerTo(records, q.ID)
-			if ok && q.Question().Kind != QuestionBase {
-				told = append(told, answerTold(question, answer))
-			}
 		}
 		if i == 0 {
 			break
@@ -221,8 +229,21 @@ func answersTold(records []Record) []string {
 			break
 		}
 	}
-	slices.Reverse(told)
-	return told
+	slices.Reverse(since)
+	return since
+}
+
+// steppedInOrder are the task's stepped records, oldest first: a merge of two
+// clones' records may put a later one first.
+func steppedInOrder(records []Record) []Record {
+	var entries []Record
+	for _, r := range records {
+		if r.Stepped() != nil {
+			entries = append(entries, r)
+		}
+	}
+	slices.SortStableFunc(entries, func(a, b Record) int { return a.At.Compare(b.At) })
+	return entries
 }
 
 // conflictSettledAt is the index of the entry that sent the task to settle the

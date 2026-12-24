@@ -133,7 +133,7 @@ For every call, crew checks that the return decodes into its result type (a work
 | `OpeningPR` | writes the PR's text, and changes no code | session writes the text; crew fills `templates/pr-body.md` from it and the evidence records, runs `gh pr create --draft`, and records `pr` | each field present | the text: crew assembles the body around it |
 | `Reviewing` | judges | side: role `reviewer`; Codex as crew's own process ([how](#a-review-pass)). crew records the `automated_review` and a `finding` for each finding before any code changes | the review read up to the head the call started on, from the fork point or the last review's head; its reviewers are ones crew knows, and whether the Claude reviewer reported; every finding has a severity crew knows and only the labels it can carry (the checks `crew finding` makes today). It changes nothing, so the head hasn't moved | the findings: they're the reviewers' reading |
 | `AddressingReview` | changes code, or settles a finding without a change | session; crew records an `outcome` for each finding | every finding of the review has a verdict and an outcome, whose fields fit its kind, and one still open from an earlier review names one before its finding's own (the `outcome` record's checks); each commit an outcome names is on the branch; a diagnosis where [The diagnosis](#a-review-pass) requires one | that a fix fixes its finding, which the next review reads; and the diagnosis's content |
-| `HandingOver` | crew's own | crew rewrites the PR body's Evidence from the `evidence` records when they've changed (`gh pr edit`), posts the summary of a pass that ended since the last hand-over, runs `crew hand-over`'s checks, and at the first hand-over runs `gh pr ready` when `pr_mode` is ready, unless the pass ended out of budget while still fixing ([decided](#whats-decided-and-whats-a-sketch)) | after `gh pr ready`, the PR isn't a draft | |
+| `HandingOver` | crew's own | crew runs `crew hand-over`'s checks, writes the PR's whole body from the records (`gh pr edit`), checks again in case they changed meanwhile, posts the summary of a pass that ended since the last hand-over, and at the first hand-over runs `gh pr ready` when `pr_mode` is ready, unless the pass ended out of budget while still fixing ([decided](#whats-decided-and-whats-a-sketch)) | after `gh pr ready`, the PR isn't a draft | |
 | `WithUser` | waits: pr-open | crew reads GitHub (`crew sync`, `crew feedback`), git and the ledger for its outside moves | | |
 | `MergingBase` | crew's own | crew merges `origin/<base>`, and commits and pushes a clean merge | | |
 | `FixingCI` | changes code, or settles red CI with a rerun and no change (a flaky job the branch didn't cause) | session diagnoses and fixes; crew reruns the failed jobs once (`gh run rerun --failed`, `gh run watch`) when the return says the branch didn't cause it, and posts `templates/ci-comment.md`, filled from the return, with `crew ci-summary`'s code | a fix moved the head; after a rerun, the checks' state from GitHub | `BranchCaused`: the diagnosis is judgment. A wrong "not the branch" costs one rerun, and CI fails again, so it can't hide a defect |
@@ -285,7 +285,7 @@ claude -p --input-format stream-json --output-format stream-json --verbose \
   - A turn with `terminal_reason: completed`, `is_error: false` and a null `structured_output` is `ErrNoResult`, since that's what a schema the agent can't meet gives (L2). The agent's reason is in the line's `result` text. With `is_error: true`, the turn reports a failure: a `Failed`, with that text as its `Why` (A21).
   - An error the API returns ends the turn `api_error`, not `completed`, so it's a `Failed` with the line's `result` text as its `Why`. A model Claude Code doesn't know is one: its reason names the model (A21).
   - Usage comes from that same line's `modelUsage`: each model's tokens and its `costUSD`, kept apart by model, which add up to `total_cost_usd` (L1 and L8 say what each field covers). A resumed call starts from what Claude Code saved of the earlier calls' spend, and it saves that only when a process exits normally ([cost tracking](https://code.claude.com/docs/en/agent-sdk/cost-tracking), 2.1.277). So `Return.Usage` holds the session's totals, and the driver records the call's share in `call_ended`: those totals less what the session's earlier calls that exited normally recorded. `usage`'s `iterations[-1]` is the last request, whose input, cache write and cache read are `Usage.Context`.
-    - A call cut short before any turn ended records no usage, so any of its spend that Claude Code saved falls to the next call. What a resume restores after `Group.End` isn't checked.
+    - A call cut short before any turn ended records no usage, so any of its spend that Claude Code saved falls to the next call. So does a call that was done only as crew went to end it, since nothing says whether it exited by itself first. What a resume restores after `Group.End` isn't checked.
     - A result whose totals are all zero, as a crash's may be (the same page), says nothing. The driver keeps the totals of the `TurnEnded` before it, and with none the call records no usage.
 - **The group.** Every process the call starts runs in the call's group, `crew-call-<task>-<call>`, so crew can end them all ([below](#ending-a-call-and-everything-it-started)).
 
@@ -577,7 +577,7 @@ The records hold only crew's words: `called` holds the role, model and effort cr
 |---|---|---|
 | `claude -p`'s flags, stream-json in and out, the interrupt request, `--replay-user-messages`, `command_lifecycle` and the message's `uuid`, `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`, `BASH_MAX_TIMEOUT_MS` | `claude.Start` and its `Call` | `Spec` in, events out |
 | the run file's format (stream-json lines) | `claude.Read`, its only reader | `crew attach` and the driver read events; the `called` record names the file and never reads it |
-| `coldResume`'s cache rule (idle past an hour, with 100k tokens of context) | `claude.Cold` | `sessionFor` passes the idle time from `call_ended`'s time and the context from its `Usage.Context`, so it no longer reads a transcript |
+| `coldResume`'s cache rule (idle past an hour, with 100k tokens of context) | `claude.Cold` | `sessionFor` passes the idle time from `call_ended`'s time, or its `last_active` for a call that another driver left, and the context from its `Usage.Context`, so it no longer reads a transcript |
 | the session fingerprint (`fingerprint`, of the launch flags and the agent file) | `claude.Fingerprint` | the `called` record keeps it as a string crew only compares |
 | the result line's fields, `is_error` and `subtype`, which result lines are empty, and what a usage limit looks like (L10) | `claude.Read`, into `Return` and the five error kinds | `call_ended`'s outcome is crew's word for the error's kind |
 | the prices: `apiRates` and the cache-write multipliers | package `claude`, which fills each model's `Dollars` from its `modelUsage` `costUSD`, Claude Code's own figure at list price; `crew costs` reads the table from there for the sessions it still prices from transcripts | costs per step add `Dollars` from `call_ended` |
@@ -916,7 +916,11 @@ type (
 		once
 		ReviewOwed bool
 	}
-	OpeningPR          struct{ once }
+	// TextOnly: the PR is open, and the hand-over found no text recorded for it.
+	OpeningPR struct {
+		once
+		TextOnly bool
+	}
 )
 
 // From the PR on.
@@ -962,7 +966,8 @@ type (
 		Then BaseChecked
 	}
 	// Blocked waits on an answer to a question asked from a step, by its call or
-	// by crew at a retry limit, then resumes that step with the answer in its prompt.
+	// by crew (at a retry limit, or for a refused hand-over that needs the lead),
+	// then resumes that step with the answer in its prompt.
 	Blocked struct {
 		once
 		Question string // the question record's ID
@@ -1108,6 +1113,10 @@ func (f FixingEvidence) FixedOutsideCode(Fixed) GatheringEvidence {
 func (OpeningPR) Opened(PRText) Reviewing     { return Reviewing{Review: 1} } // AUTO_REVIEWS is above 0: a pass starts
 func (OpeningPR) NoReview(PRText) HandingOver { return HandingOver{} }        // AUTO_REVIEWS is 0
 
+// With TextOnly, the text was all the hand-over lacked. It starts no pass: only
+// the user can ask for a review past the budget.
+func (OpeningPR) TextRecorded(PRText) HandingOver { return HandingOver{} }
+
 // The pass's three endings are the moves into HandingOver that name them.
 func (s Reviewing) Found(Reviewed) AddressingReview { return AddressingReview{Review: s.Review} } // the review holds findings
 func (s Reviewing) Clean(Reviewed) HandingOver      { return HandingOver{} }                      // ending 1: no findings, and the Claude reviewer reported
@@ -1134,9 +1143,16 @@ func (s AddressingReview) Incomplete(ReviewAddressed) HandingOver { return Handi
 // up to date.
 func (s HandingOver) HandedOver() WithUser { return WithUser{} }
 
-// crew hand-over's refusals, by what settles them. The checks refuse the
-// evidence: a criterion has none, or it names an older head than the branch's
-// own work, as after any step that moved the head.
+// crew hand-over's refusals, by what settles them. The task has no PR, though
+// its pr_mode asks for one.
+func (s HandingOver) RefusedNoPR(why string) OpeningPR { return OpeningPR{} }
+
+// The PR has no text recorded, as when it was opened by hand.
+func (s HandingOver) RefusedNoText(why string) OpeningPR { return OpeningPR{TextOnly: true} }
+
+// The checks refuse the evidence: a criterion has none, it's recorded as not
+// run and isn't a user check, or it names an older head than the branch's own
+// work, as after any step that moved the head.
 func (s HandingOver) RefusedEvidence(why string) GatheringEvidence { return GatheringEvidence{} }
 
 // AUTO_REVIEWS is above 0 and no automated review is recorded at all (today's
@@ -1144,8 +1160,14 @@ func (s HandingOver) RefusedEvidence(why string) GatheringEvidence { return Gath
 // branch refuses nothing: JudgingResolution judges a resolution instead.
 func (s HandingOver) RefusedNoReview(why string) Reviewing { return Reviewing{Review: 1} }
 
-// The hand-over raised the risk to high.
+// The task is high risk, which the hand-over may have raised it to, and has no
+// security review.
 func (s HandingOver) RefusedSecurity(why string) SecurityReviewing { return SecurityReviewing{} }
+
+// The brief's Acceptance criteria hold no "- " item to check evidence against.
+// Only the lead changes the brief, so crew asks the lead before the step's call,
+// as it does at a third refusal.
+func (s HandingOver) RefusedCriteria(why string) GatheringEvidence { return GatheringEvidence{} }
 
 // WithUser's moves are all outside moves.
 func (WithUser) Conflict() MergingBase            { return MergingBase{} }         // GitHub says the PR conflicts (mergeable), and the task isn't stacked
@@ -1211,7 +1233,8 @@ func (LostWork) Released(to Step, note string) Step { return to }
 func (Trying) Concluded(Concluded) Delivered { return Delivered{} } // the return has a conclusion, and nothing is pushed
 
 // Asked stops a step on a question: one its call returned in place of a
-// result, or crew's own once too many of its calls were refused or failed.
+// result, or crew's own once too many of its calls were refused or failed, or
+// after a refused hand-over the lead has to settle.
 // The answer resumes that same step. A step that makes no call can't be passed
 // in: the observer's, the security review's and the reviewers' results aren't
 // a Return, so they can't ask.
@@ -1293,7 +1316,7 @@ exit 1
 
 - **Reading a step back from its record.** A `stepped` record stores the step's name and its fields; `load` turns the name into a type with a `switch` and unmarshals the fields into it. A name or a field it doesn't know (a newer crew wrote it, or the step has changed since, say) stops the driver when it's in the task's newest `stepped` record. The records still read, and an older one stops nothing. Writing a `stepped` record refuses a step `load` couldn't read back, and a move the machine doesn't have. Types don't survive a file.
 - **Which of a step's moves to make.** The choice rests on values, as each move's comment says ([Move methods](#move-methods)). The driver's `switch` on the result picks the method; the method fixes the target.
-- **Outside moves into steps that share both halves of the run.** `Resolving`, `Blocked`, `BaseQuestion`, `SplitChosen`, `Stopped` and `LostWork` come before and after the PR, and so do `SecurityReviewing`, `AddressingSecurity`, `GatheringEvidence` and `FixingEvidence`, which a task comes back to with its PR open after a refused hand-over or a conflict with its base; so they have no `Merged`. A PR merged while its task is in one of them (the user merges while a round's question waits) is seen by the driver at run time: it ends the call if one runs, and records `Delivered` with the merge as its reason. Giving them a `withPR` twin each would double them for a case that happens rarely.
+- **Outside moves into steps that share both halves of the run.** `Resolving`, `Blocked`, `BaseQuestion`, `SplitChosen`, `Stopped` and `LostWork` come before and after the PR, and so do `SecurityReviewing`, `AddressingSecurity`, `GatheringEvidence`, `FixingEvidence` and `OpeningPR`, which a task comes back to with its PR open after a refused hand-over or a conflict with its base; so they have no `Merged`. A PR merged while its task is in one of them (the user merges while a round's question waits) is seen by the driver at run time: it ends the call if one runs, and records `Delivered` with the merge as its reason. Giving them a `withPR` twin each would double them for a case that happens rarely.
 - **Where `LostWork` goes back to.** A task can lose work in any step, and the step a person sends it back to is read from a `stepped` record, so its type is known only at run time.
 - **Which call a stop holds.** A stop that comes while crew runs a step of its own holds the next call ([Watching and steering a call](#watching-and-steering-a-call)). Which step makes it depends on the move crew makes, so the driver keeps the stop until it reaches a `Caller` and passes that one to `Stop`.
 - **A call's return.** Its JSON is held to the schema by the agent (`--json-schema`, for Claude Code), then decoded into the result type by crew. A return that fails that check ([The steps](#the-steps)) is refused, and the step's call runs again (see [What crew checks](#what-crew-checks-of-a-result)).
@@ -1438,7 +1461,7 @@ Every fact a move is decided from today, built from what `tickTask` (with `moved
 | it waits on background work (`readBackground`) | the transcript's task notifications | the newest `Background` event read from the run file (Claude Code's `background_tasks_changed`, L15), which [the end of a call](#how-a-call-runs) waits on |
 | a task the user stopped | (nothing today) | `Stopped`, with a `call_ended` `stopped`; `crew status` shows "stopped by you" |
 | quiet for `stallAfter` | the transcript | goes with the nudge. No step's call has a deadline, so none is ended for running long |
-| resume or fresh (`coldResume`) | `claude agents` and the transcript | `Agent.Cold`, given the time since the last `call_ended` and its `Usage.Context` ([How a call runs](#how-a-call-runs)) |
+| resume or fresh (`coldResume`) | `claude agents` and the transcript | `Agent.Cold`, given the time since the last `call_ended`, or since its `last_active`, and its `Usage.Context` ([How a call runs](#how-a-call-runs)) |
 | workers running, for `MAX_WORKERS` | `runningWorkers(c.agents())` | tasks with a call running, from the records ([Rules the design changes](#rules-the-design-changes)) |
 
 ## Where a task is
@@ -1453,7 +1476,7 @@ type Stepped struct {
 	Move  string `json:"move"`            // the method that made it ("Implemented"), or "dispatch" for the first
 	Round int    `json:"round,omitempty"` // the round the move took up
 	Head  string `json:"head,omitempty"`  // the branch's head when the move was made, in full
-	Why   string `json:"why,omitempty"`   // what stopped crew: why it refused a return, or couldn't move the branch onto its base
+	Why   string `json:"why,omitempty"`   // what stopped crew, when that's what led here: why it refused a hand-over, say, or couldn't move the branch onto its base
 	// The step's own fields (a review's number, a restack's target, the step a
 	// Resolving, Blocked or BaseQuestion goes back to), as the step marshals them.
 	// load reads them back through the step's type, a nested step through load
@@ -1477,15 +1500,16 @@ type Called struct {
 
 // CallEnded: how a call ended, and what it cost.
 type CallEnded struct {
-	Call    string          `json:"call"`    // the called record's ID
-	Outcome string          `json:"outcome"` // returned, refused, died, cut_short, usage_limited, cannot_resume, failed, stopped
-	Why     string          `json:"why,omitempty"`
-	Until   time.Time       `json:"until,omitzero"` // when the usage limit that ended the call lifts, if the return says
-	Turns   int             `json:"turns"`
-	Usage   agent.Usage     `json:"usage"`            // its tokens, its last request's context, its cost in dollars
-	Exited  bool            `json:"exited,omitempty"` // its process exited normally, so a resume restores its spend
-	Result  json.RawMessage `json:"result,omitempty"` // the return, once crew's checks pass
-	Head    string          `json:"head,omitempty"`   // the branch's head when the call returned, in full
+	Call       string          `json:"call"`    // the called record's ID
+	Outcome    string          `json:"outcome"` // returned, refused, died, cut_short, usage_limited, cannot_resume, failed, stopped
+	Why        string          `json:"why,omitempty"`
+	Until      time.Time       `json:"until,omitzero"` // when the usage limit that ended the call lifts, if the return says
+	Turns      int             `json:"turns"`
+	Usage      agent.Usage     `json:"usage"`                // its tokens, its last request's context, its cost in dollars
+	Exited     bool            `json:"exited,omitempty"`     // its process exited normally, so a resume restores its spend
+	LastActive time.Time       `json:"last_active,omitzero"` // when a call that another driver left last wrote anything
+	Result     json.RawMessage `json:"result,omitempty"`     // the return, once crew's checks pass
+	Head       string          `json:"head,omitempty"`       // the branch's head when the call returned, in full
 }
 
 // EvidenceCommitted: crew evidence committed a file to crew's clone of the
@@ -1582,7 +1606,7 @@ From these records alone:
 
 [The steps](#the-steps) says what crew checks of each step's result. This is what happens when a check fails.
 
-A return that fails a check isn't a move, and crew records nothing from it: not the evidence, nor the review or any of its findings. crew records `call_ended` with `refused` and the reasons, all of them at once, and calls again in the same session: "Your last call returned X, but Y. Do Z, then return." The session still holds the step's prompt, so the call isn't told that again; a call that starts afresh, or resumes after a call that didn't return, gets the step's prompt, then the reasons. A call that fails or dies is made again too, a side call in a fresh session. After three calls refused, failed or died in a step, counted together since its `stepped`, crew asks what to do instead, and the task is `Blocked` with the step as its `Then`. The question goes to whoever the worker's own would: a goal's lead, or else the user. A call that reached a usage limit, or couldn't resume its session, doesn't count, nor does one `cut_short`, which crew ended on purpose, for a pause say ([Stops partway](#stops-partway)). Each call after one that died or was `cut_short` is told it was cut short, and to carry on from the branch and the task file, until one returns or an answer runs the step again. An outage at the agent's end counts, as any other error of the agent's does. A loop between steps enters a new step each time round, which restarts that count, so crew counts the loop's moves apart, since the last `HandedOver` or answered question: the `stepped` records out of `HandingOver` with a `Refused…` move, and the `stepped` records into `FixingEvidence` ([A review pass](#a-review-pass)). At the third, crew makes the move as usual, then asks the lead from the step it leads to, before that step's call: `Asked(GatheringEvidence{}, q)` for an evidence refusal, `Asked(FixingEvidence{}, q)` with the criteria that failed each time. The answer resumes that step, with what went wrong and the answer in its prompt, and starts the count again. The step has had no call yet, so its own prompt goes with them, even when the call resumes a session. 078 found background workers act well on a refusal ([Claude Code behaviour it relies on](#claude-code-behaviour-it-relies-on)).
+A return that fails a check isn't a move, and crew records nothing from it: not the evidence, nor the review or any of its findings. crew records `call_ended` with `refused` and the reasons, all of them at once, and calls again in the same session: "Your last call returned X, but Y. Do Z, then return." The session still holds the step's prompt, so the call isn't told that again; a call that starts afresh, or resumes after a call that didn't return, gets the step's prompt, then the reasons. A step crew sent the task to for a refused hand-over or a conflict is told why too, after its own prompt. For a refused hand-over that's only what was wrong: what `crew hand-over` tells its caller to do about it is for today's worker, and the step has instructions of its own. A call that fails or dies is made again too, a side call in a fresh session. After three calls refused, failed or died in a step, counted together since its `stepped`, crew asks what to do instead, and the task is `Blocked` with the step as its `Then`. The question goes to whoever the worker's own would: a goal's lead, or else the user. A call that reached a usage limit, or couldn't resume its session, doesn't count, nor does one `cut_short`, which crew ended on purpose, for a pause say ([Stops partway](#stops-partway)). Each call after one that died or was `cut_short` is told it was cut short, and to carry on from the branch and the task file, until one returns or an answer runs the step again. An outage at the agent's end counts, as any other error of the agent's does. A loop between steps enters a new step each time round, which restarts that count, so crew counts the loop's moves apart, since the last `HandedOver` or answered question: the `stepped` records out of `HandingOver` with a `Refused…` move, and the `stepped` records into `FixingEvidence` ([A review pass](#a-review-pass)). At the third, crew makes the move as usual, then asks the lead from the step it leads to, before that step's call: `Asked(GatheringEvidence{}, q)` for an evidence refusal, `Asked(FixingEvidence{}, q)` with the criteria that failed each time. The answer resumes that step, with what went wrong and the answer in its prompt, and starts the count again. The step has had no call yet, so its own prompt goes with them, even when the call resumes a session. 078 found background workers act well on a refusal ([Claude Code behaviour it relies on](#claude-code-behaviour-it-relies-on)).
 
 ## Stops partway
 
@@ -1592,9 +1616,9 @@ The driver commits twice for each call: `called`, before the process starts; the
 
 | What the tick finds | What it means | What crew does |
 |---|---|---|
-| a return in the run file (a `TurnEnded`, read with `Agent.Read`) | the call ended; crew stopped before it committed the move | reads it and makes the move, work and all |
+| a return in the run file (a `TurnEnded`, read with `Agent.Read`), the lock free | the call ended, or still works; crew stopped before it committed the move | a new driver waits for the call's last return ([below](#a-return-that-may-not-be-the-last)), ends what the call left running, then makes the move, work and all |
 | no return, the driver lock held | the call is running, and its driver waits for it | nothing |
-| no return, the lock free | the driver died, and its call died with it or still runs | a new driver, holding the lock, ends the call's group (`Group.End`): it finds the group by the name the `called` record gives, so it needs no pid. `End` returns what still runs after its SIGKILL, or that it couldn't list the processes. While anything does, the driver records nothing and starts no call: it exits, and the next tick tries again. Once nothing runs there, `call_ended` `died`, since the call was lost with its driver; the step's call runs again, resuming the same session with the step's prompt, then "A call of this step was cut short. Carry on from the branch and the task file, then return." |
+| no return, the lock free | the driver died, and its call died with it or still runs | a new driver, holding the lock, ends the call's group (`Group.End`): it finds the group by the name the `called` record gives, so it needs no pid. `End` returns what still runs after its SIGKILL, or that it couldn't list the processes. While anything does, the driver records nothing and starts no call: it exits, and the next tick tries again. Once nothing runs there, `call_ended` `died`, since the call was lost with its driver; the step's call runs again, resuming the same session (a side call starts fresh) with the step's prompt, then "A call of this step was cut short. Carry on from the branch and the task file, then return." |
 | a return with a `UsageLimit` | the call hit a limit | `call_ended` `usage_limited`, with the time the limit lifts if the return says it; no call starts for the project until then |
 | a `called` from another host | the task moved here | `call_ended` `cut_short`, by this host; the next call is fresh |
 | the task `Stopped`, its newest `called` with no `call_ended`, the lock free | the driver died after it committed the stop, before the call was ended | a new driver, as for one that died: it ends the call's group and records `call_ended` `stopped`. It makes no move, so the task stays `Stopped` |
@@ -1603,7 +1627,7 @@ A driver that dies mid-call closes the call's stdin with it, which ends the call
 
 When a call ends with no return crew can use while its driver lives, the driver ends the call's group before it records the end, whatever the call's process did. If it can't, the `called` record stays open, as in the third row.
 
-So only one call runs a task at a time: a new driver starts a call only once the old one is gone. The tick starts that driver even while the project is paused, or the task is `Stopped`; it ends the call and starts none.
+So only one call runs a task at a time: a new driver starts a call only once the old one is gone. The tick starts that driver even while the project is paused, or the task is `Stopped`; it ends the call and starts none. A pause that comes while the driver waits for a call counts too, since the driver looks for one each time it looks at the call. On a paused project, a call that's done still makes its move. One that isn't is `cut_short`, even if it has returned once, and runs again after the pause.
 
 Crew may have died after some of the step's work on GitHub, so the next driver may do it again. Every piece of it is safe to run twice:
 
@@ -1634,6 +1658,16 @@ Per kind of move:
 A merge or abandon while a call runs: the driver, which reads the ledger while it waits, ends the call (`cut_short`) and makes the move; if the driver had died, the next one does. An abandoned task's call isn't resumed. A merge or abandon of a `Stopped` task runs no call, so it only makes the move.
 
 A stop or a release is a move like the others: one commit, made by whoever holds the driver lock. The driver commits `Stopped` before it interrupts the call, so a crash between the two leaves a task nothing restarts, and the next driver ends the call (the row above).
+
+### A return that may not be the last
+
+Background work the agent reports starts another turn when it ends, whose return replaces the one before. So a new driver goes by the call's output, which says whether the call is done: no turn or such work is under way, and no turn is due.
+
+- **While the call isn't done and something of it runs,** the driver waits, however quiet the call is, and says so in `drive.log`.
+- **Once the call is done,** its last return counts. When it has written nothing for 10 seconds, the driver ends what it left running, a dev server say.
+- **When the call isn't done and nothing of it runs,** it died, and crew makes no move from the return it made. crew records `died`, or the usage limit or agent's error that return holds, as the call's own driver would have. After `died`, the step's call runs again, as in the third row.
+
+An agent that crashed while it worked, and left something running, looks like one that still works. The driver waits until that has ended, or the project is paused.
 
 ## Migration plan
 
