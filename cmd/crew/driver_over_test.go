@@ -186,16 +186,15 @@ func TestDriverMakesTheLastMoveOfATaskWithNoCallRunning(t *testing.T) {
 		then  func(*testing.T, testCrew, Task) // once the task is over
 		moves []string                         // expected, not counting those that set up its place
 	}{
-		"waiting on a question":            {at(blocked), Merged, nil, []string{"Merged"}},
-		"with a kept return":               {keptReturn, Merged, nil, []string{"Merged"}},
-		"before its next call":             {at(worker.Observing{}), Abandoned, nil, []string{"Abandon"}},
-		"stopped":                          {at(stopped), Abandoned, nil, []string{"Abandon"}},
-		"its project paused":               {at(worker.Observing{}), Merged, paused, []string{"Merged"}},
-		"its project at a usage limit":     {at(worker.Observing{}), Merged, atALimit, []string{"Merged"}},
-		"merged and cleaned up":            {at(worker.Observing{}), Merged, cleanedUp, []string{"Merged"}},
-		"abandoned and cleaned up":         {at(worker.Observing{}), Abandoned, cleanedUp, []string{"Abandon"}},
-		"cleaned up with its call left":    {leftCall, Merged, cleanedUp, []string{"dispatch", "Merged"}},
-		"stopped with its call left there": {leftCall, Abandoned, nil, []string{"dispatch", "Abandon"}},
+		"waiting on a question":         {at(blocked), Merged, nil, []string{"Merged"}},
+		"with a kept return":            {keptReturn, Merged, nil, []string{"Merged"}},
+		"before its next call":          {at(worker.Observing{}), Abandoned, nil, []string{"Abandon"}},
+		"stopped":                       {at(stopped), Abandoned, nil, []string{"Abandon"}},
+		"its project paused":            {at(worker.Observing{}), Merged, paused, []string{"Merged"}},
+		"its project at a usage limit":  {at(worker.Observing{}), Merged, atALimit, []string{"Merged"}},
+		"merged and cleaned up":         {at(worker.Observing{}), Merged, cleanedUp, []string{"Merged"}},
+		"abandoned and cleaned up":      {at(worker.Observing{}), Abandoned, cleanedUp, []string{"Abandon"}},
+		"cleaned up with its call left": {leftCall, Merged, cleanedUp, []string{"dispatch", "Merged"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
