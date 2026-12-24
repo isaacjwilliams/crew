@@ -134,6 +134,8 @@ func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) 
 	if ended.Outcome == callReturned {
 		return d.take(p.step.(worker.Caller), ended, got) // only a step with a call has a return
 	}
+	// Edits left by a call that returned were left for good. One that didn't
+	// return may have been partway through, so the next call carries on from them.
 	if gathering, ok := p.step.(worker.GatheringEvidence); ok && ended.Outcome == callRefused {
 		if asked, err := d.askAboutEdits(gathering, call, ended, got); asked {
 			return err
@@ -198,16 +200,20 @@ func seeOutput(spec agent.Spec) string { return " (its output is in " + spec.Out
 
 // stay records the end of step's call, which leaves the task at its step. When
 // the call committed though its step changes no code, the step is entered again
-// in the same commit (afterCommit). When the call reached a usage limit, stay
+// in the same ledger commit, to owe a review (afterCall). When the call reached a usage limit, stay
 // fails with that; otherwise it returns nil, so drive's loop carries on.
 func (d driver) stay(step worker.Step, call Record, ended CallEnded) error {
 	err := d.write(step.Name()+"'s call "+string(ended.Outcome), func(add func(Payload) Record) error {
 		add(&ended)
-		again, committed := afterCommit(step, call, ended)
-		if !committed {
+		gathering, ok := step.(worker.GatheringEvidence)
+		if !ok {
 			return nil
 		}
-		stepped, err := d.stepped(step, stepMove{moveCommitted, again})
+		after := d.afterCall(gathering, call, ended)
+		if after == gathering { // it didn't commit, or a review was owed already
+			return nil
+		}
+		stepped, err := d.stepped(step, stepMove{moveCommitted, after})
 		if err != nil {
 			return err
 		}
@@ -294,22 +300,25 @@ func (d driver) move(step worker.Caller, ended CallEnded, got returned, kept boo
 	if kept {
 		end = nil
 	}
-	record := func() error {
-		if got.question != "" {
-			q := workersQuestion(d.task)
-			q.Text = got.question
-			return d.leave(step, end, &q, blockedOn(step))
-		}
-		next, err := got.next(d)
-		if err != nil {
-			return err
-		}
-		return d.leave(step, end, nil, func(string) stepMove { return next }, got.records...)
-	}
-	if err := record(); err != nil {
+	if err := d.leaveAsReturned(step, end, got); err != nil {
 		return fail("%s goes no further: its call %s returned, but crew couldn't record the move from %s: %v", d.task.ID(), ended.Call, step.Name(), err)
 	}
 	return nil
+}
+
+// leaveAsReturned records how the task leaves step (leave), as got, its call's
+// return, says: to wait on its question, or by the move its result leads to.
+func (d driver) leaveAsReturned(step worker.Caller, end *CallEnded, got returned) error {
+	if got.question != "" {
+		q := workersQuestion(d.task)
+		q.Text = got.question
+		return d.leave(step, end, &q, blockedOn(step))
+	}
+	next, err := got.next(d)
+	if err != nil {
+		return err
+	}
+	return d.leave(step, end, nil, func(string) stepMove { return next }, got.records...)
 }
 
 // blockedOn is the move that has step wait on its own question, given the ID of

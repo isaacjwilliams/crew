@@ -44,7 +44,7 @@ func failed(e worker.Evidence) bool { return e.Ran && !e.Held }
 
 // headStayed checks that a call of a step that changes no code left the branch's
 // head at from, where it started, and not at now. The next call is told this
-// once the step is entered again (afterCommit).
+// as why the return was refused.
 func headStayed(from, now string) error {
 	if now == "" || now == from { // driver.check refuses a head crew couldn't read
 		return nil
@@ -65,7 +65,7 @@ func checkGathered(d driver, records []Record, r worker.Gathered) error {
 		return errors.New("the brief's ## Acceptance criteria has no '- ' items to record evidence for: return a question that asks for them to be written that way")
 	}
 	userChecked, _ := userChecks(criteria, records)
-	given := Evidence{}
+	given := Evidence{} // which criteria the return has, for Gaps
 	var commits []worker.Commit
 	ranOn := map[worker.Commit][]int{} // the criteria whose evidence names each commit
 	for _, e := range r.Evidence {
@@ -104,7 +104,8 @@ func checkGathered(d driver, records []Record, r worker.Gathered) error {
 // checkRanOn checks that commit holds the branch's own work as it is here now,
 // so a check that ran on it shows what the user would merge. The hand-over
 // checks origin's branch too, once crew has pushed. A commit that isn't on the
-// branch at all is driver.check's to refuse.
+// branch at all is driver.check's to refuse. Its error carries on from "ran on
+// <commit>, ".
 func (d driver) checkRanOn(commit worker.Commit) error {
 	wt, branch := d.task.Worktree(), d.task.Branch()
 	if branchHas(wt, branch, commit) != nil {
@@ -113,19 +114,28 @@ func (d driver) checkRanOn(commit worker.Commit) error {
 	if heldByBase(d.task, wt, string(commit)) {
 		return fmt.Errorf("which holds none of the task's own work, only what its branch has from %s", d.task.Base())
 	}
-	now, err := workIn(d.task, wt, "refs/heads/"+branch)
-	then, thenErr := workIn(d.task, wt, string(commit))
-	unchanged := false
-	if err = errors.Join(err, thenErr); err == nil {
-		unchanged, err = now.unchangedSince(wt, then)
-	}
-	switch {
-	case err != nil:
+	same, err := sameWork(d.task, wt, "refs/heads/"+branch, string(commit))
+	if err != nil {
 		return fmt.Errorf("which crew couldn't compare with the branch: %w", err)
-	case !unchanged:
+	}
+	if !same {
 		return errors.New("which holds other work than the branch has now")
 	}
 	return nil
+}
+
+// sameWork says whether the task's own work at the commit then is what it is at
+// now, whatever its base has become in between.
+func sameWork(t Task, wt, now, then string) (bool, error) {
+	workNow, err := workIn(t, wt, now)
+	if err != nil {
+		return false, err
+	}
+	workThen, err := workIn(t, wt, then)
+	if err != nil {
+		return false, err
+	}
+	return workNow.unchangedSince(wt, workThen)
 }
 
 // afterGathering is the move out of step once crew has taken what its checks
@@ -136,7 +146,7 @@ func (d driver) afterGathering(step worker.GatheringEvidence, r worker.Gathered)
 	if slices.ContainsFunc(r.Evidence, failed) {
 		return stepMove{"SomeFailed", step.SomeFailed(r)}, nil
 	}
-	handOver := stepMove{"AllHeldNoPR", step.AllHeldNoPR(r)}
+	handOver := stepMove{"AllHeldNoPR", step.AllHeldNoPR(r)} // with the PR open too, when no review comes first
 	switch {
 	case d.task.Get("pr_mode") == "none":
 		return handOver, nil
@@ -152,17 +162,19 @@ func (d driver) afterGathering(step worker.GatheringEvidence, r worker.Gathered)
 	return stepMove{"AllHeldForReview", step.AllHeldForReview(r, review)}, nil
 }
 
-// afterCommit is the step entered again after its call, which crew took nothing
-// from, committed though the step changes no code: the new work is owed a
-// review. A head crew couldn't read may have moved, so it counts as a commit.
-// committed is false when there's nothing to change: for any other step, and
-// for one owed a review already.
-func afterCommit(step worker.Step, call Record, ended CallEnded) (again worker.GatheringEvidence, committed bool) {
-	gathering, ok := step.(worker.GatheringEvidence)
-	if !ok || gathering.ReviewOwed || ended.Head == call.Called().Head {
-		return gathering, false
+// afterCall is step as its call leaves it, once crew has taken nothing from the
+// call: it owes a review when the call committed, though the step changes no
+// code. When crew can't read the branch's head either, it may have moved, so
+// that counts as a commit.
+func (d driver) afterCall(step worker.GatheringEvidence, call Record, ended CallEnded) worker.GatheringEvidence {
+	head := ended.Head
+	if head == "" { // crew couldn't read it then, or the call ran on another host
+		head, _ = branchHead(d.task)
 	}
-	return gathering.Committed(), true
+	if head == call.Called().Head {
+		return step
+	}
+	return step.Committed()
 }
 
 // askAboutEdits asks the lead what to do with the uncommitted changes that
@@ -180,7 +192,7 @@ func (d driver) askAboutEdits(step worker.GatheringEvidence, call Record, ended 
 	if got.question != "" {
 		q.Text += "\nThe call asked a question too:\n" + got.question
 	}
-	step, _ = afterCommit(step, call, ended)
+	step = d.afterCall(step, call, ended) // a commit is owed its review once the edits are settled too
 	if err := d.leave(step, &ended, &q, blockedOn(step)); err != nil {
 		return true, fail("%s goes no further: crew couldn't record its question about the uncommitted changes: %v", d.task.ID(), err)
 	}

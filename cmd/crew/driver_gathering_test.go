@@ -266,6 +266,28 @@ func TestACommitWhileGatheringIsGatheredAgainAndReviewed(t *testing.T) {
 	}
 }
 
+// A gathering call cut short by the task's move to another host counts as
+// having committed only when the branch isn't where that call started.
+func TestAGatheringCallOnAnotherHostIsJudgedByTheBranch(t *testing.T) {
+	for name, c := range map[string]struct {
+		started string // where the call started
+		moves   []string
+	}{
+		"it committed nothing": {"HEAD", []string{"dispatch"}},
+		"it committed":         {"HEAD^", []string{"dispatch", moveCommitted}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, wt := gatheringTask(t)
+			entered := steppedInOrder(recordsAfter(t, task, 0))
+			add(t, task, Record{Payload: &Called{Step: entered[len(entered)-1].ID, Role: agent.Implementer, Worker: true, Session: "theirs", Fresh: true, Host: "elsewhere", Head: wt.git("rev-parse", c.started)}})
+			f.driveTurns(t, task, takingTurns(t))
+			if got := movesOf(t, task); !slices.Equal(got, c.moves) {
+				t.Errorf("the task made the moves %q, want %q", got, c.moves)
+			}
+		})
+	}
+}
+
 // Calls that keep committing run out of tries like any others that crew
 // refuses, and the step is entered again once.
 func TestCallsThatKeepCommittingRunOutOfTries(t *testing.T) {

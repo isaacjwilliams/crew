@@ -62,8 +62,8 @@ func prEvidenceList(t Task, records []Record) string {
 	for i, criterion := range t.AcceptanceCriteria() {
 		r, ok := evidence[i+1]
 		if !ok || r.Evidence().Failed {
-			// hand-over refuses a criterion with no evidence, or whose check
-			// failed, so only the reviewers' briefing lists the rest without it.
+			// Hand-over refuses a task with one of these, so this only affects the
+			// list in the reviewers' briefing.
 			continue
 		}
 		e := r.Evidence()

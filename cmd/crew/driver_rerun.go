@@ -29,7 +29,9 @@ type tries struct {
 }
 
 // triesAt are the tries of the step entered at the record at. When a call's own
-// commit entered it again (moveCommitted), the calls before that count too.
+// commit entered it again (moveCommitted), the calls before that count too. That
+// happens once at most: the step owes a review from then on, so a later commit
+// changes nothing.
 func triesAt(records []Record, at Record) tries {
 	entered := []string{at.ID}
 	if at.Stepped().Move == moveCommitted {
