@@ -246,8 +246,9 @@ given_settings() {
            | if .hooks.PostToolUse == [] then del(.hooks.PostToolUse) else . end end' "$HOME/claude-settings.last"; }
 
 # A task in flight, and its worker, made here and not by crew dispatch: for every check that needs one but
-# isn't of dispatch, of what the tick sends a worker, or of the nudge. A worker's flags and fingerprint are
-# crew's to work out, so a crew built with testdata/start_worker.go in it starts and records the worker.
+# isn't of dispatch, of what the tick sends a worker, or of the nudge. So a change to dispatch touches only the
+# checks of those. A worker's flags and fingerprint are crew's to work out, so a crew built with
+# testdata/start_worker.go in it starts and records the worker.
 jq -n --arg to "$REPO_DIR/cmd/crew/start_worker.go" --arg from "$TESTS_DIR/testdata/start_worker.go" '{Replace: {($to): $from}}' >"$SB/overlay.json"
 (cd "$REPO_DIR" && CGO_ENABLED=0 go build -trimpath -overlay "$SB/overlay.json" -o "$SB/crew-start-worker" ./cmd/crew) || exit 2
 # in_flight TASK: puts the task in flight, whatever its status: its worktree on a new branch from its base on
@@ -256,15 +257,15 @@ jq -n --arg to "$REPO_DIR/cmd/crew/start_worker.go" --arg from "$TESTS_DIR/testd
 in_flight() {
   local f p repo wt base job; f=$(crew path "$1"); p=$(crew get "$1" project); repo=$(crew config REPO --project "$p")
   wt=$HOME/agent-work/$p/$(basename "$f" .md); base=$(crew get "$1" base); job=$(crew get "$1" worker_job)
-  [[ -z $job ]] || env -u CLAUDECODE claude rm "$job"
+  [[ -z $job ]] || env -u CLAUDECODE claude rm "$job"   # the stub would take the variable for one crew leaked
   [[ ! -d $wt ]] || git -C "$repo" worktree remove --force "$wt"
   git -C "$repo" fetch -q origin "$base"
   git -C "$repo" worktree add -q --no-track -B "$(crew get "$1" branch)" "$wt" "origin/$base"
   CREW_HOME=$L "$SB/crew-start-worker" start-worker "$f" "$wt" "$(git -C "$wt" rev-parse HEAD)"
 }
 ready_task() { local f; f=$(crew new "$@"); fill "$f"; crew ready "$f" >/dev/null; echo "$f"; }  # crew new's arguments
-# new_in_flight, with crew new's arguments, makes a task and puts it in flight, once every other worker has ended
-# its turn, and prints its file.
+# new_in_flight, with crew new's arguments, makes a task, puts it in flight and prints its file. Every other
+# worker ends its turn first, so of them all only the new one counts against MAX_WORKERS.
 new_in_flight() { local f; f=$(ready_task "$@"); setstate "done" null; in_flight "$f"; echo "$f"; }
 
 crew project add >/dev/null
@@ -926,7 +927,7 @@ check "status shows neither a model nor automated review on the row of a task th
 crew set 1 model sonnet; crew set 1 auto_review no
 check "status shows the model, and that automated review is off, on the row of a task that sets them" '[[ $(row1) == *"  sonnet  "*"  automated review off"* ]]'
 crew set 1 model ""; crew set 1 auto_review ""; crew set 1 risk high
-setstate working 4242
+setstate working 4242   # 1's worker, whatever the followups above left it at
 check "running workers are counted by recorded job, whatever their name" '[[ $(crew status) == *"workers running: 1/"* ]]'
 setstate blocked null
 check "a worker that ended its turn on a question doesn't count as running" '[[ $(crew status) == *"workers running: 0/"* ]]'
@@ -1097,7 +1098,7 @@ echo 'flock -n "$CREW_HOME/.crew.lock" true && echo ledger-unlocked' >"$HOME/wt-
 out=$(crew dispatch 4 2>&1)
 check "worktrunk dispatch starts a worker" '[[ $(crew get 4 status) == working && -n $(crew get 4 worker_job) ]]'
 check "the dispatch after that cleanup starts the branch at origin's current tip, and records it" '[[ $(git -C "$WT4" rev-parse HEAD) == $(git rev-parse origin/main) && $(crew get 4 base_sha) == $(git rev-parse origin/main) ]]'
-git -C "$SB/webapp" fetch -q origin; git -C "$SB/webapp" merge -q --ff-only origin/main   # later steps push from main
+git -C "$SB/webapp" fetch -q origin; git -C "$SB/webapp" merge -q --ff-only origin/main   # later steps push from main; fetched here, so they don't rest on the dispatch above
 check "wt creates the worktree under WORK_ROOT on the task branch" '[[ $(crew get 4 worktree) == "$WT4" && $(git -C "$WT4" branch --show-current) == agent/instance-per-worktree ]]'
 check "wt switch gets --create, the base and the path" 'grep -F -- "switch --no-cd --format json --config-set worktree-path=\"$WT4\" --create --base origin/main agent/instance-per-worktree" "$HOME/wt-calls.log" >/dev/null'
 check "the pre-start hook ran" '[[ -f $WT4/.instance.yml ]] && grep -qx "pre-start agent/instance-per-worktree" "$HOME/wt-hooks.log"'
@@ -3340,7 +3341,7 @@ check "a worker started before its project had an mcp.json finds its servers whe
 # crew tick rebuilds them all, and one project's broken mcp.json holds back no other.
 echo '{"mcpServers": {"wiki": {"type": "http", "url": "https://wiki.example/mcp"}, "docs": {"type": "http", "url": "https://docs.example/mcp"}}}' >"$L/projects/$PJ/mcp.json"
 echo '{"mcpServers": {"tracker": {"command": "tracker-mcp", "env": {"TOKEN": "${NOT_SET}"}}}}' >"$M2"
-echo '{"mcpServers": {}}' >"$ML2"   # the one it keeps
+echo '{"mcpServers": {}}' >"$ML2"   # the one the tick must keep, set here so it doesn't rest on the resume above
 git -C "$L" add "$L/projects/$PJ/mcp.json" "$M2"; git -C "$L" commit -qm "mcp.json edits"
 err=$(crew tick 2>&1 >/dev/null); rc=$?
 check "crew tick brings mcp.local.json and the leads' servers up to date" \
@@ -3738,7 +3739,7 @@ stays_case() {  # task-file label reason: tick twice; what the output, the news 
   check "$label: held-back keeps one item to a line, and a lead hears the reason after the first tick but not the second" \
     '! grep -vP "^[^\t]+\t[^\t]+\$" "$L/news/held-back" && grep -qF "$PJ"$'"'"'\t'"'"'"$id: worktree stays: $why" "$L/news/held-back" && [[ $told == *"$HELD$NL- $PJ: $id: worktree stays: $why" && -z $again ]]'
 }
-in_flight "$GPT"   # or every tick below has it to dispatch, and to tell the leads of
+in_flight "$GPT"   # ready since the checks of the pause: in flight, no tick below dispatches it or tells a lead it waits
 SC1=$(new_in_flight "Stays dirty" --branch stays-dirty --project "$PJ")
 SW1=$(crew get "$SC1" worktree); echo x >"$SW1/uncommitted.txt"; crew set "$SC1" status merged >/dev/null
 stays_case "$SC1" "a merged task with uncommitted changes" "$SW1 has uncommitted changes (crew cleanup --force removes it)"
