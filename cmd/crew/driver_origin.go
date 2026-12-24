@@ -144,8 +144,9 @@ func (d driver) noteBaseSHAs() error {
 // origin as last fetched, empty when origin has no such branch yet.
 //
 // Another crew command can change the task's branch and worktree while git works.
-// So tips and the helpers below take the ones their caller read, once, and never
-// read them again: what was worked out for one branch never goes to another.
+// So a caller reads them once, at its start, and passes them to tips and to each
+// helper that takes them: what was worked out for one branch never goes to
+// another.
 func tips(wt, branch string) (here, there string, err error) {
 	here, err = git(wt, "rev-parse", "--verify", "refs/heads/"+branch)
 	if err != nil {
