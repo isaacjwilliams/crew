@@ -25,9 +25,12 @@ import (
 // that runs again carries on from the last one's work, and from why crew
 // refused it.
 //
+// When the check leaves the task at step, it still fails if the worktree is off
+// the task's branch, so no call starts in another branch's checkout.
+//
 // What crew couldn't read or do is left for the next base check, except in
 // HandingOver, which needs all of it: it waits for origin or GitHub, and fails
-// on anything else, such as a worktree that's off the task's branch.
+// on anything else.
 func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (leftStep bool, err error) {
 	if calling := callsOn(place.records, func(c *Called) bool { return c.Step == place.at.ID }); len(calling) > 0 {
 		return false, nil
@@ -50,11 +53,38 @@ func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (leftStep bo
 	for errors.Is(err, errPlacementChanged) {
 		leftStep, undone, err = d.putOnBase(p, step, baseSet)
 	}
-	if _, handingOver := step.(worker.HandingOver); handingOver && undone != nil && !leftStep && err == nil {
-		return false, undone
+	if leftStep || err != nil {
+		d.noteWait("the next base check has more to do", undone)
+		return leftStep, err
+	}
+	fault := d.offBranchFault()
+	if _, handingOver := step.(worker.HandingOver); handingOver {
+		// A hand-over fails on every fault in what's left undone, and otherwise waits.
+		fault = errors.Join(faultsIn(undone), fault)
+		if fault == nil {
+			return false, undone // drive logs the waits
+		}
 	}
 	d.noteWait("the next base check has more to do", undone)
-	return leftStep, err
+	return false, fault
+}
+
+// offBranchFault is why no step may start in the task's worktree: it isn't on
+// the task's branch. It's nil when it is.
+func (d driver) offBranchFault() error {
+	wt := d.task.Worktree()
+	on, unread := checkedOut(wt)
+	err := wrongBranch(d.task.Branch(), on, unread)
+	if err == nil {
+		return nil
+	}
+	if unread == nil {
+		if on == "" {
+			on = "no branch"
+		}
+		err = fmt.Errorf("%w; %s is on %s", err, wt, on)
+	}
+	return fail("%s goes no further: %v", d.task.ID(), err)
 }
 
 // lockAndSettleRestack is settleRestack for a caller that doesn't hold the
@@ -135,20 +165,21 @@ func baseJustSet(records []Record, at Record) bool {
 // one, so it has to start over.
 var errPlacementChanged = errors.New("where the task's branch belongs changed during its base check")
 
-// A branchPlacement is what the ledger says of where a task's branch belongs,
-// which a base check decides by. Another crew command can change any of it while
-// git or GitHub works.
+// A branchPlacement is what the ledger says of where a task's branch belongs, and
+// where it's worked on, which a base check decides by. Another crew command can
+// change any of it while git or GitHub works.
 type branchPlacement struct {
 	branch    string
 	base      string // the branch it belongs on (effectiveBase)
 	baseSHA   string // where it starts on that, as recorded
 	abandoned string // the task it's stacked on (abandonedParent), when that was abandoned
+	worktree  string
 }
 
 // branchPlacement is the task's placement now. Call it with the ledger lock held.
 func (d driver) branchPlacement(p *Project) branchPlacement {
 	t, idx := d.task, d.branches(p.Name)
-	now := branchPlacement{branch: t.Branch(), base: idx.effectiveBase(t), baseSHA: t.Get("base_sha")}
+	now := branchPlacement{branch: t.Branch(), base: idx.effectiveBase(t), baseSHA: t.Get("base_sha"), worktree: t.Worktree()}
 	if gone, ok := idx.abandonedParent(t); ok {
 		now.abandoned = gone.ID()
 	}
@@ -186,7 +217,7 @@ func (d driver) putOnBase(p *Project, step worker.BaseChecked, baseSet bool) (le
 		return true, undone, d.askBase(step, off.abandoned)
 	case r.reason != "" && parentMerged && unfetched != nil && !r.holdsParentsWork(p.Repo()):
 		// A rebase now would drop the parent's work from the branch.
-		return false, errors.Join(undone, fmt.Errorf("%s, and crew couldn't fetch the merge to rebase onto it", r.reason)), nil
+		return false, errors.Join(undone, originWait(r.reason+", and crew couldn't fetch the merge to rebase onto it")), nil
 	case off.astray, r.reason != "" && baseSet:
 		// The branch has to leave the commits it was built on, an abandoned
 		// parent's say, and its own work may need them: that takes judgment. On
@@ -279,7 +310,7 @@ func (d driver) noteRestacked(p *Project) error {
 // done, it leaves the branch as it was, and fails with errPlacementChanged. Call
 // it without the ledger lock.
 func (d driver) rebaseHere(p *Project, off offBase, placement branchPlacement) (stop rebaseStop, err error) {
-	t, r, wt := d.task, off.rebase, d.task.Worktree()
+	t, r, wt := d.task, off.rebase, placement.worktree
 	if stop, err := r.inTheWay(t, wt); stop.why != "" || err != nil {
 		return stop, err
 	}
@@ -303,7 +334,7 @@ func (d driver) rebaseHere(p *Project, off offBase, placement branchPlacement) (
 		return rebaseStop{}, err
 	}
 	if err == nil && stop.why == "" {
-		if err = d.moveOnto(p, wt, rs, rebased, placement); err != nil && !errors.Is(err, errPlacementChanged) {
+		if err = d.moveOnto(p, rs, rebased, placement); err != nil && !errors.Is(err, errPlacementChanged) {
 			return rebaseStop{}, err
 		}
 	}
@@ -317,12 +348,12 @@ func (d driver) rebaseHere(p *Project, off offBase, placement branchPlacement) (
 	return stop, err
 }
 
-// moveOnto moves the branch to rebased, the result of rs, in the worktree wt it
-// was rebased in, and records the task's new base. When the task isn't placed as
+// moveOnto moves the branch to rebased, the result of rs, in the worktree it was
+// rebased in (placement's), and records the task's new base. When the task isn't placed as
 // it was, it puts the branch back instead, and fails with errPlacementChanged.
 // Call it without the ledger lock.
-func (d driver) moveOnto(p *Project, wt string, rs *Restack, rebased string, placement branchPlacement) error {
-	t := d.task
+func (d driver) moveOnto(p *Project, rs *Restack, rebased string, placement branchPlacement) error {
+	t, wt := d.task, placement.worktree
 	if !rs.moveBranch(wt, rebased) {
 		return fail("rebased %s, but couldn't move %s here to %s: read git status in %s", t.ID(), rs.Branch, cut(rebased, 12), wt)
 	}

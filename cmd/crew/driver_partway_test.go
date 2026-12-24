@@ -167,6 +167,21 @@ func TestDriverTakesTheReturnOfACallAnotherLeft(t *testing.T) {
 	}
 }
 
+// An exhale's counts are held to what it committed under the driver that died.
+func TestDriverHoldsAnExhaleAnotherLeftToItsCommits(t *testing.T) {
+	f := newTestCrew(t, "git")
+	nothingLeftRunning(t)
+	task := f.taskAt(t, worker.Exhaling{})
+	f.leaveAReturnedCall(t, task, takingTurns(t, func() string {
+		gitRepo{t, task.Worktree()}.commit("simplify")
+		return exhaled(1, 1, "Kept the helper.")
+	}), false)
+	f.driveTurns(t, task, takingTurns(t))
+	if ends := endsOf(t, task, worker.Exhaling{}); len(ends) != 1 || ends[0].Outcome != callReturned {
+		t.Errorf("the exhale's calls ended %+v, want its one return taken", ends)
+	}
+}
+
 // While something a call started still runs, a driver that picks the call up
 // makes its move from the last return, once nothing of the call is left to
 // return. No call starts until nothing it started runs: a server it left, which
@@ -520,6 +535,7 @@ func TestDriverEndsACallItStartsNoneAfter(t *testing.T) {
 				t.Fatalf("the call has %d ends on record, want 1", len(ends))
 			}
 			c.want.Call, c.want.Turns, c.want.Usage, c.want.LastActive = ends[0].Call, ends[0].Turns, ends[0].Usage, ends[0].LastActive
+			c.want.Head = gitRepo{t, task.Worktree()}.git("rev-parse", "HEAD")
 			if !reflect.DeepEqual(*ends[0], c.want) {
 				t.Errorf("the call ended %+v, want %+v", *ends[0], c.want)
 			}

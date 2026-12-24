@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/proc"
@@ -24,6 +25,10 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 	if tried.count >= maxTries {
 		return d.askAtLimit(step, tried)
 	}
+	head, err := branchHead(d.task)
+	if err != nil {
+		return fail("no call started for %s's step %s, since crew couldn't read its branch's head: %v", d.task.ID(), step.Name(), err)
+	}
 	called := &Called{
 		Step:        p.at.ID,
 		Role:        asks.Role,
@@ -32,15 +37,19 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 		Effort:      d.task.Effort(),
 		Fingerprint: d.agent.Fingerprint(asks.Role),
 		Host:        d.Host,
+		Head:        head,
 	}
 	// The session is chosen by the call's other fields, set above.
 	called.Session, called.Fresh = d.sessionFor(p.records, *called)
-	prompt := d.callPrompt(p.records, step, called.Session, tried)
+	prompt, err := d.callPrompt(p.records, step, called.Session, tried)
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(d.runsDir(), 0o755); err != nil {
 		return err
 	}
 	var call Record
-	err := d.write("call for "+step.Name(), func(add func(Payload) Record) error {
+	err = d.write("call for "+step.Name(), func(add func(Payload) Record) error {
 		if err := d.mayCall(); err != nil {
 			return err
 		}
@@ -61,6 +70,7 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 	if err != nil {
 		return d.noEnd(step, call, err)
 	}
+	p.records = append(slices.Clip(p.records), call)
 	return d.finish(p, call, ended, got)
 }
 
@@ -113,16 +123,19 @@ func (d driver) spec(call Record) agent.Spec {
 // refused the return. (pickUp has ended what its call left by now.)
 func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) error {
 	ended.Call, ended.Usage = call.ID, spentAlone(p.records, call.Called().Session, ended.Usage)
-	ended = d.check(ended, got)
 	switch ended.Outcome {
-	case callReturned:
-		return d.take(p.step.(worker.Caller), ended, got) // only a step with a call has a return
-	case callRefused:
-		// It returned all the same, so what it left running is left alone.
+	case callReturned, callRefused:
+		// It returned either way, so what it left running is left alone.
+		ended = d.check(p.records, ended, got)
 	default:
 		if err := endAll(d.spec(call).Group); err != nil {
 			return d.noEnd(p.step, call, err)
 		}
+		// Read only now, since what the call left could commit until it ended.
+		ended.Head, _ = branchHead(d.task)
+	}
+	if ended.Outcome == callReturned {
+		return d.take(p.step.(worker.Caller), ended, got) // only a step with a call has a return
 	}
 	return d.stay(p.step, ended)
 }
