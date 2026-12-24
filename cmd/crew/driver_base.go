@@ -271,7 +271,7 @@ func (d driver) putOnBase(p *Project, step worker.BaseChecked, baseSet bool) (le
 		return true, undone, d.askBase(step, off.abandoned)
 	case r.reason != "" && parentMerged && unfetched != nil && !r.holdsParentsWork(p.Repo()):
 		// A rebase now would drop the parent's work from the branch.
-		return false, errors.Join(undone, wait{r.reason + ", and crew couldn't fetch the merge to rebase onto it"}), nil
+		return false, errors.Join(undone, originWait(r.reason+", and crew couldn't fetch the merge to rebase onto it")), nil
 	case off.astray, r.reason != "" && baseSet:
 		// The branch has to leave the commits it was built on, an abandoned
 		// parent's say, and its own work may need them: that takes judgment. On
