@@ -32,8 +32,8 @@ func (p *passRecords) review(t *testing.T, at time.Time) {
 // has at least one review.
 func TestReviewBudget(t *testing.T) {
 	noon := time.Date(2026, 12, 1, 12, 0, 0, 0, time.Local)
-	// How far ahead of the reviews since its start the earlier pass and the
-	// start are timed.
+	// Each case skews the clock on the earlier pass, or on the move that starts
+	// this one. The reviews after that move are always timed at noon.
 	clocks := map[string]struct{ earlier, start time.Duration }{
 		"on time":                           {0, 0},
 		"the start a minute ahead":          {0, time.Minute},
@@ -59,7 +59,8 @@ func TestReviewBudget(t *testing.T) {
 						p.move(t, noon, moves[1])
 					}
 					records := setAfter(nil, p.testRecords)
-					for limit, left := range map[int]bool{2: ran < 2, 0: asked && ran == 0} {
+					leftOfTwo, leftWhenTurnedOff := ran < 2, asked && ran == 0
+					for limit, left := range map[int]bool{2: leftOfTwo, 0: leftWhenTurnedOff} {
 						if review, got := reviewBudget(records, limit); review != ran+1 || got != left {
 							t.Errorf("AUTO_REVIEWS=%d: the next review is %d, left %t; want %d, %t", limit, review, got, ran+1, left)
 						}

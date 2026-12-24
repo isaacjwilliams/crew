@@ -2,9 +2,10 @@ package main
 
 import "slices"
 
-// The moves that start a pass of automated review, with moveNeedsReview: the PR
-// was opened, the user asked for a review, or a hand-over was refused for having
-// none.
+// The moves that start a pass of automated review: the PR was opened, the user
+// asked for a review, or a hand-over was refused for having none.
+// moveNeedsReview (driver_rerun.go), a judge's say that a conflict's resolution
+// needs a review, starts one too.
 const (
 	moveOpened          = "Opened"
 	moveReviewAsked     = "ReviewAsked"
@@ -36,7 +37,8 @@ func (d driver) nextInPass() (review int, left bool, err error) {
 }
 
 // reviewBudget is the number of the next review in the pass records leave the
-// task in, and whether the pass has one left. A pass runs up to limit reviews,
+// task in, and whether the pass has one left. Reviews are numbered from 1 in
+// each pass, unlike AutomatedReview.Number, which runs on across them. A pass runs up to limit reviews,
 // counted from the move that started it, and one the user or a judge asked for
 // runs at least one. With no start on record there's no pass, so none is left.
 func reviewBudget(records []Record, limit int) (review int, left bool) {
@@ -50,13 +52,16 @@ func reviewBudget(records []Record, limit int) (review int, left bool) {
 	if !ok {
 		return 0, false
 	}
-	if passStarts[start.Stepped().Move] {
+	if asked := passStarts[start.Stepped().Move]; asked {
 		limit = max(limit, 1)
 	}
+	// inOrder says what came after the start, and reviewRecords which of those
+	// are reviews: it needs the findings too, which have no order of their own.
 	ordered := inOrder(records)
 	since := ordered[slices.IndexFunc(ordered, func(r Record) bool { return r.ID == start.ID })+1:]
 	review = 1
 	for _, r := range reviewRecords(records) {
+		// A review with findings missing is recorded again, so it isn't one yet.
 		if r.whole() && slices.ContainsFunc(since, func(o Record) bool { return o.ID == r.ID }) {
 			review++
 		}

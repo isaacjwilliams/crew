@@ -2,25 +2,25 @@ package main
 
 import "slices"
 
-// The driver's records, of the steps a task enters and the calls it makes, each
-// say which of them came before (Record.After), and so do automated reviews,
-// which the driver counts in a pass. So their order doesn't rest on clocks: a
+// Some records are ordered by what each says it comes after (Record.After): the
+// driver's own, of the steps a task enters and the calls it makes, and the
+// automated reviews it counts in a pass. So their order doesn't rest on clocks: a
 // task may move here from a machine whose clock is fast, or this machine's clock
 // may be set back, and a record on file is then timed later than the ones that
 // come after it.
 
-// isDriverKind says whether the record is of a kind that says so, whichever
-// command wrote it.
-func (r Record) isDriverKind() bool {
+// isOrdered says whether the record is of one of those kinds, whichever command
+// wrote it.
+func (r Record) isOrdered() bool {
 	return r.Stepped() != nil || r.Called() != nil || r.CallEnded() != nil || r.AutomatedReview() != nil
 }
 
-// setAfter gives added back with After set on each of the driver's: the latest
+// setAfter gives added back with After set on each ordered record: the latest
 // of those on file and of those added before it.
 func setAfter(onFile, added []Record) []Record {
 	all := slices.Clone(onFile)
 	for _, r := range added {
-		if r.isDriverKind() {
+		if r.isOrdered() {
 			r.After = latest(all)
 		}
 		all = append(all, r)
@@ -28,7 +28,7 @@ func setAfter(onFile, added []Record) []Record {
 	return all[len(onFile):]
 }
 
-// latest are the IDs of the driver's records that no other says it comes after.
+// latest are the IDs of the ordered records that no other says it comes after.
 // There's one, or several once git has merged two clones that both added some,
 // or where reviews were recorded before they said what they came after.
 func latest(records []Record) []string {
@@ -40,19 +40,19 @@ func latest(records []Record) []string {
 	}
 	var ids []string
 	for _, r := range records {
-		if r.isDriverKind() && !hasLater[r.ID] {
+		if r.isOrdered() && !hasLater[r.ID] {
 			ids = append(ids, r.ID)
 		}
 	}
 	return ids
 }
 
-// inOrder are the driver's records, each behind those it comes after. Where
+// inOrder are the ordered records, each behind those it comes after. Where
 // that leaves the order open, as between two clones' records, the earlier time
 // comes first, and on a tie the earlier line. A record that comes after all the
 // others goes last and leaves their order as it was, whatever its time.
 func inOrder(records []Record) []Record {
-	waiting := slices.DeleteFunc(slices.Clone(records), func(r Record) bool { return !r.isDriverKind() })
+	waiting := slices.DeleteFunc(slices.Clone(records), func(r Record) bool { return !r.isOrdered() })
 	slices.SortStableFunc(waiting, func(a, b Record) int { return a.At.Compare(b.At) })
 	placed := map[string]bool{}
 	isNext := func(r Record) bool {
