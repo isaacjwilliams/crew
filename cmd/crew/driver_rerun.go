@@ -170,7 +170,8 @@ func (d driver) callPrompt(records []Record, step worker.Caller, session string,
 	if tried.refused != "" {
 		left = append(left, refusalTold(tried.refused))
 	}
-	if tried.cutShort {
+	// A cut-short reviewer left nothing to carry on from.
+	if _, reviews := step.(worker.Reviewing); tried.cutShort && !reviews {
 		left = append(left, cutShortTold)
 	}
 	if len(left) > 0 && lastReturned(records, session, step.Name()) {

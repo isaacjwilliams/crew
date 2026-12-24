@@ -148,6 +148,9 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 	if err != nil {
 		return false, err
 	}
+	if s, ok := p.step.(worker.Reviewing); ok {
+		return false, d.review(p, s)
+	}
 	if p.kept != nil {
 		return false, d.retake(step, *p.kept, read)
 	}

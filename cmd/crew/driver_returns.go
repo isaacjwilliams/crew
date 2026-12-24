@@ -99,6 +99,9 @@ var readingOf = func(step worker.Step) reading {
 		})
 	case worker.GatheringEvidence:
 		return readGathered(s)
+	case worker.Reviewing:
+		// The report makes no move of its own: finishReviewer keeps it.
+		return readResult(nil, func(*returned, worker.Report) {})
 	}
 	return nil
 }

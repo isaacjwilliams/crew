@@ -31,15 +31,13 @@ var endings = map[string]struct {
 	move   string
 	why    string
 }{
-	"a merge during a review": {worker.Reviewing{Review: 1}, `{"result":{"from":"` + aCommit + `","head":"` + aCommit + `","fork":"` + aCommit + `","reviewers":["claude"],"findings":[]}}`,
+	"a merge as it explains red CI": {worker.FixingCI{}, `{"result":{"branch_caused":true,"why":"a typo","done":"fixed it"}}`,
 		Merged, "Merged", "the task was merged"},
 	"a merge as it gathers its evidence": {worker.GatheringEvidence{}, `{"result":{"evidence":[]}}`,
 		Merged, "Merged", "the task was merged"},
 	"an abandon": {worker.AddressingObserver{}, `{"result":{"taken":[],"declined":[]}}`,
 		Abandoned, "Abandon", "the task was abandoned"},
 }
-
-var aCommit = strings.Repeat("a", 40)
 
 // movesTo is a returned.next that's always next.
 func movesTo(next stepMove) func(driver) (stepMove, error) {

@@ -549,9 +549,8 @@ func TestDriverReadsTheEvidenceCloneUnderItsLock(t *testing.T) {
 const prText = `{"result":{"title":"Push on exit","objective":"o","risk":"r","revert":"v","notes":""}}`
 
 // openingPRDoes gives OpeningPR, whose reading is still to come, one whose work
-// with the result is work, and whose move is Opened, into Reviewing. Reviewing
-// has no reading yet, so a driver that makes the move then stops, with
-// cantRunReviewing.
+// with the result is work, and whose move is Opened, into Reviewing. A driver
+// that makes the move then stops there (stopsAtReviewing).
 func openingPRDoes(t *testing.T, work func(driver) error) {
 	t.Helper()
 	swapReading(t, func(s worker.OpeningPR) reading {
@@ -561,6 +560,14 @@ func openingPRDoes(t *testing.T, work func(driver) error) {
 			return got, err
 		}
 	})
+	stopsAtReviewing(t)
+}
+
+// stopsAtReviewing has a driver run no reviewer: it stops at Reviewing, with
+// cantRunReviewing. It's for a test of how a task comes there.
+func stopsAtReviewing(t *testing.T) {
+	t.Helper()
+	swapReading(t, func(worker.Reviewing) reading { return nil })
 }
 
 // listsPRs is a step's work that needs GitHub: it asks gh for the branch's PR.

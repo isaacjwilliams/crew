@@ -1255,9 +1255,20 @@ type fakeCodex struct {
 	// Events are the lines `codex exec --json` prints, and Final its final message.
 	Events []string
 	Final  string
-	Exit   int    // `codex exec` exits with this status
-	Stalls bool   // `codex exec` goes quiet after its events, until crew stops it or a minute passes
-	Prompt string // what crew put on its stdin, once it has run
+	Exit   int  // `codex exec` exits with this status
+	Stalls bool // `codex exec` goes quiet after its events, until crew stops it or a minute passes
+	// Then is how each `codex exec` after the first goes, by the fields above. The
+	// last of them is how any more go too.
+	Then []fakeCodex
+	// Received is what crew gave each `codex exec` so far.
+	Received []codexReceived
+}
+
+// codexReceived is what crew gave one `codex exec`.
+type codexReceived struct {
+	Prompt string // on its stdin
+	Root   string // where it reads
+	Schema string // what its final message is held to
 }
 
 // run is every codex command but the one that starts a review.
@@ -1269,6 +1280,37 @@ func (x *fakeCodex) run(args []string) (bool, error) {
 		return true, fakeExit(1)
 	}
 	return true, nil
+}
+
+// optionalFields are the properties schema's objects leave out of their
+// "required". Codex 0.179.0 refuses a schema that has one.
+func optionalFields(schema string) []string {
+	var missing []string
+	var look func(at any)
+	look = func(at any) {
+		switch at := at.(type) {
+		case []any:
+			for _, v := range at {
+				look(v)
+			}
+		case map[string]any:
+			properties, _ := at["properties"].(map[string]any)
+			required, _ := at["required"].([]any)
+			for _, name := range slices.Sorted(maps.Keys(properties)) {
+				if !slices.Contains(required, any(name)) {
+					missing = append(missing, name)
+				}
+			}
+			for _, v := range at {
+				look(v)
+			}
+		}
+	}
+	var whole any
+	if json.Unmarshal([]byte(schema), &whole) == nil {
+		look(whole)
+	}
+	return missing
 }
 
 // fakeCodexRun is a running `codex exec`.
@@ -1296,8 +1338,17 @@ func (r *fakeCodexRun) kill() { close(r.stopped) }
 // start begins a review: Codex prints its events, writes its final message to
 // the file `-o` names, and then exits, or goes quiet.
 func (x *fakeCodex) start(cmd *exec.Cmd) (running, error) {
+	if n := len(x.Received); n > 0 && len(x.Then) > 0 {
+		next := x.Then[min(n, len(x.Then))-1]
+		x.Events, x.Final, x.Exit, x.Stalls = next.Events, next.Final, next.Exit, next.Stalls
+	}
 	prompt, _ := io.ReadAll(cmd.Stdin)
-	x.Prompt = string(prompt)
+	schema, _ := os.ReadFile(flagValue(cmd.Args, "--output-schema"))
+	x.Received = append(x.Received, codexReceived{Prompt: string(prompt), Root: flagValue(cmd.Args, "-C"), Schema: string(schema)})
+	if missing := optionalFields(string(schema)); len(missing) > 0 {
+		fmt.Fprintf(cmd.Stdout, `{"type":"error","message":"invalid_json_schema: 'required' is required to be supplied and to be an array including every key in properties. Missing '%s'."}`+"\n", missing[0])
+		return &fakeCodexRun{exit: fakeExit(1)}, nil
+	}
 	for _, e := range x.Events {
 		fmt.Fprintln(cmd.Stdout, e)
 	}
