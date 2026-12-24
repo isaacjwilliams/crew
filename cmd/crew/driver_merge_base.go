@@ -32,6 +32,10 @@ func (d driver) mergeBase(step worker.MergingBase) error {
 	if err := d.fetch(); err != nil {
 		return err
 	}
+	defer d.unlock()
+	if err := d.lock(); err != nil {
+		return err
+	}
 	base := "origin/" + d.task.Base()
 	blocker, err := d.mergeBaseHere(base)
 	if err != nil {
@@ -41,6 +45,7 @@ func (d driver) mergeBase(step worker.MergingBase) error {
 		why := fmt.Sprintf("crew couldn't bring the branch up to date with %s: %s", base, blocker)
 		return d.ownMove(step, stepMove{moveConflicted, step.Conflicted()}, why)
 	}
+	d.unlock() // the push can take long, and runs the repo's hooks
 	if err := d.pushBranch(); err != nil {
 		return err
 	}
@@ -50,7 +55,8 @@ func (d driver) mergeBase(step worker.MergingBase) error {
 // mergeBaseHere merges base, a branch of origin's as last fetched, into the
 // branch here, unless the branch and origin's have diverged. blocker is what
 // kept crew from it, for a call to settle: the merge it blocked leaves nothing in
-// the worktree.
+// the worktree. Call it with the ledger lock held, so the task keeps its base,
+// branch and worktree until the merge is made.
 func (d driver) mergeBaseHere(base string) (blocker string, err error) {
 	here, there, err := d.tips()
 	if err != nil {

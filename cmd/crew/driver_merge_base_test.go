@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -311,4 +312,29 @@ func TestMergingBaseFailsWhenItCantCommit(t *testing.T) {
 			f.wantUntouched(t, task, before)
 		})
 	}
+}
+
+// The task keeps its base, branch and worktree while crew merges: a command that
+// would change them waits until the branch has moved.
+func TestMergingBaseKeepsTheLedgerWhileItMerges(t *testing.T) {
+	f, task, wt := mergingBase(t)
+	hold, started, release := shellHold(t, "crew never moved the branch")
+	gitHook(t, f.repo, "post-checkout", hold)
+	own := wt.git("rev-parse", "HEAD")
+	locked := make(chan error, 1)
+	go func() {
+		defer close(locked)
+		defer release()
+		started()
+		held, err := flock(f.path(".crew.lock"), 0, nil)
+		if err == nil {
+			held.Close()
+		}
+		locked <- err
+	}()
+	f.driveOn(t, task)
+	if err := <-locked; !errors.Is(err, errLocked) {
+		t.Errorf("taking the ledger lock during the merge gives %v, want %v", err, errLocked)
+	}
+	f.wantMerged(t, task, own, "1")
 }
