@@ -4,7 +4,7 @@ import "testing"
 
 func TestQuestionRecordRefusals(t *testing.T) {
 	checkPayloadRefusals(t, map[string]string{
-		`"question":{"kind":"lead","asker":"crew","for":"user","text":"Q?"}`:                   `a question's kind is one of [worker split parked collaborator nudge red-ci retry-limit hand-over base], not "lead"`,
+		`"question":{"kind":"lead","asker":"crew","for":"user","text":"Q?"}`:                   `a question's kind is one of [worker split parked collaborator nudge red-ci retry-limit hand-over base edits], not "lead"`,
 		`"question":{"kind":"worker","asker":"crew","for":"user","text":"Q?"}`:                 `a worker question is asked by worker, not "crew"`,
 		`"question":{"kind":"parked","asker":"worker","for":"user","text":"Q?"}`:               `a parked question is asked by lead or goal-lead, not "worker"`,
 		`"question":{"kind":"collaborator","asker":"bob","for":"user","text":"Q?"}`:            `a collaborator's question is asked by an @login, not "bob"`,

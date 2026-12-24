@@ -31,7 +31,7 @@ import (
 func (d driver) pickUp(p taskPlace) error {
 	call := *p.open
 	if host := call.Called().Host; host != d.Host {
-		return d.stay(p.step, CallEnded{Call: call.ID, Outcome: callCutShort, Why: "the task moved here from " + host, LastActive: call.At})
+		return d.stay(p.step, call, CallEnded{Call: call.ID, Outcome: callCutShort, Why: "the task moved here from " + host, LastActive: call.At})
 	}
 	d.printf("%s: picking up call %s, which a driver before this one left\n", d.task.ID(), call.ID)
 	spec := d.spec(call)

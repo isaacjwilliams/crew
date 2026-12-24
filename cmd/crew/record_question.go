@@ -31,10 +31,11 @@ const (
 	QuestionRetryLimit   QuestionKind = "retry-limit"  // a step's calls keep ending refused or failed (the driver)
 	QuestionHandOver     QuestionKind = "hand-over"    // crew refused the hand-over too often, or for the brief (the driver)
 	QuestionBase         QuestionKind = "base"         // a step's base check found the task's parent abandoned (the driver)
+	QuestionEdits        QuestionKind = "edits"        // a call that changes no code left uncommitted changes (the driver)
 )
 
 var (
-	questionKinds = []QuestionKind{QuestionWorker, QuestionSplit, QuestionParked, QuestionCollaborator, QuestionNudge, QuestionRedCI, QuestionRetryLimit, QuestionHandOver, QuestionBase}
+	questionKinds = []QuestionKind{QuestionWorker, QuestionSplit, QuestionParked, QuestionCollaborator, QuestionNudge, QuestionRedCI, QuestionRetryLimit, QuestionHandOver, QuestionBase, QuestionEdits}
 	answerers     = []string{"user", "lead", "goal-lead"}
 	// askers are the roles that ask each kind of question; a collaborator asks
 	// by their @login.
@@ -47,6 +48,7 @@ var (
 		QuestionRetryLimit: {"crew"},
 		QuestionHandOver:   {"crew"},
 		QuestionBase:       {"crew"},
+		QuestionEdits:      {"crew"},
 	}
 )
 

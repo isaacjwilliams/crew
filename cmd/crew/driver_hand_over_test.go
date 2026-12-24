@@ -451,7 +451,7 @@ func TestAHandOverRefusedForTheBriefAsksAtOnce(t *testing.T) {
 // what crew refused the hand-over for, and the lead's answer once there's one.
 func TestARefusedHandOversStepIsToldWhy(t *testing.T) {
 	step := worker.GatheringEvidence{}
-	swapReading(t, func(s worker.GatheringEvidence) reading { // its own reading is still to come
+	swapReading(t, func(s worker.GatheringEvidence) reading { // its own would refuse to leave the evidence out
 		return readAs(func(r worker.Gathered) stepMove { return stepMove{"AllHeldNoPR", s.AllHeldNoPR(r)} })
 	})
 	f, task, _ := prTask(t)

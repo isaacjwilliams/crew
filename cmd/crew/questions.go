@@ -318,6 +318,8 @@ func (q Question) about() string {
 		return "refused hand-over"
 	case QuestionBase:
 		return "abandoned parent"
+	case QuestionEdits:
+		return "uncommitted changes"
 	}
 	return string(q.Kind)
 }

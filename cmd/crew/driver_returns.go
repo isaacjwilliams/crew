@@ -21,15 +21,18 @@ type stepMove struct {
 }
 
 // returned is what crew takes from a call's return: the question it asks or,
-// with none, the move its result leads to, and the work its step does with the
-// result before that move.
+// with none, the move its result leads to, the records the result becomes, and
+// the work its step does with the result before that move.
 type returned struct {
 	question string
-	next     stepMove
-	commits  []worker.Commit // every commit its result names
-	// stepCheck is the step's own check of the result, nil when it has none or crew
-	// can't read the return. Its records are the task's, with this call's end as
-	// the last. Its error is every reason to refuse the return.
+	// next is the move the result leads to. It's asked for as the move is made,
+	// since some steps' moves depend on the task too.
+	next    func(driver) (stepMove, error)
+	records []Payload       // what the result puts on record, with the move
+	commits []worker.Commit // every commit its result names
+	// stepCheck is the step's own check of the return, nil when it has none. Its
+	// records are the task's, with this call's end as the last. Its error is every
+	// reason to refuse the return.
 	stepCheck func(d driver, records []Record) error
 	// work is the step's own work with the result, nil when it has none. It
 	// may need origin or GitHub (driver.branchOnOrigin, driver.gh), and fails
@@ -53,11 +56,12 @@ type reading func(json.RawMessage) (returned, error)
 
 // readingOf is how the driver reads what step's call returns, or nil for a
 // step it can't run yet. Each step is added here with its own checks, the
-// records its result becomes and its prompt (stepPrompt). Implementing and
-// Exhaling have theirs. The others are enough to run a task through several
-// moves, to a question. ProposingSplit's own checks of its pieces are still to
-// come, but its pieces name commits, which the checks every return has to pass
-// (check) read. Tests swap it, to run steps whose readings are still to come.
+// records its result becomes and its prompt (stepPrompt). Implementing, Exhaling
+// and GatheringEvidence have theirs. The others are enough to run a task through
+// several moves, to a question. ProposingSplit's own checks of its pieces are
+// still to come, but its pieces name commits, which the checks every return has
+// to pass (check) read. Tests swap it, to run steps whose readings are still to
+// come.
 var readingOf = func(step worker.Step) reading {
 	switch s := step.(type) {
 	case worker.Implementing:
@@ -82,6 +86,8 @@ var readingOf = func(step worker.Step) reading {
 			}
 			return stepMove{"Nothing", s.Nothing(r)}
 		})
+	case worker.GatheringEvidence:
+		return readGathered(s)
 	}
 	return nil
 }
@@ -96,7 +102,7 @@ func readChecked[R any](next func(R) stepMove, check func(driver, []Record, R) e
 		ret, err := worker.ParseReturn[R](b)
 		got := returned{question: strings.TrimSpace(ret.Question), commits: ret.Commits()}
 		if err == nil && ret.Result != nil {
-			got.next = next(*ret.Result)
+			got.next = func(driver) (stepMove, error) { return next(*ret.Result), nil }
 			if check != nil {
 				got.stepCheck = func(d driver, records []Record) error { return check(d, records, *ret.Result) }
 			}

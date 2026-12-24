@@ -75,8 +75,11 @@ func (f testCrew) refusePushes(t *testing.T) (accept func()) {
 	}
 }
 
+// callSteps are the steps that check their base before a call the driver makes.
+var callSteps = []string{"observing", "exhaling", "gathering-evidence"}
+
 // driveOn drives the task, and gives the step whose own work the driver came
-// to: observing's or exhaling's call, which a usage limit ends, a hand-over,
+// to: a call of one of callSteps, which a usage limit ends, a hand-over,
 // which makes a move of its own, or the work of a step crew can't run yet. It's
 // "" when the driver stopped to wait.
 func (f testCrew) driveOn(t *testing.T, task Task) string {
@@ -93,9 +96,9 @@ func (f testCrew) driveOn(t *testing.T, task Task) string {
 		t.Errorf("crew started %d session(s), want none", n)
 	}
 	switch {
-	case handsOver && len(a.started) == 0:
+	case handsOver: // a refused one goes on to the call of the step it leads to
 		return "handing-over"
-	case (at == "observing" || at == "exhaling") && len(a.started) == 1:
+	case slices.Contains(callSteps, at) && len(a.started) == 1:
 		return at
 	case len(a.started) != 0:
 		t.Fatalf("the driver started %d call(s), and stopped at %s", len(a.started), at)

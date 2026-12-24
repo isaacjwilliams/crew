@@ -100,10 +100,7 @@ func (d driver) askAboutRefusedHandOver(p taskPlace, step worker.Caller) (asked 
 	if len(refused) < maxRefusals && move != moveRefusedCriteria {
 		return false, nil
 	}
-	q := Question{Kind: QuestionHandOver, Asker: "crew", For: "lead"}
-	if d.task.Goal() != "" {
-		q.For = "goal-lead"
-	}
+	q := d.leadsQuestion(QuestionHandOver)
 	q.Text = "crew refused to hand the task over, and won't start the step " + step.Name() + " until it has an answer. What should that step do?"
 	for _, r := range refused {
 		q.Text += "\nRefused: " + r.Stepped().Why
@@ -112,6 +109,16 @@ func (d driver) askAboutRefusedHandOver(p taskPlace, step worker.Caller) (asked 
 		return false, fail("%s goes no further: crew couldn't record its question about the refused hand-over: %v", d.task.ID(), err)
 	}
 	return true, nil
+}
+
+// leadsQuestion is a question of the given kind, still to be worded, that crew
+// asks the task's lead: the goal lead in a goal.
+func (d driver) leadsQuestion(kind QuestionKind) Question {
+	q := Question{Kind: kind, Asker: "crew", For: "lead"}
+	if d.task.Goal() != "" {
+		q.For = "goal-lead"
+	}
+	return q
 }
 
 // refusedHandOvers are the moves crew's refusals made since the last hand-over

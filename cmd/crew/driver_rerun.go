@@ -28,9 +28,17 @@ type tries struct {
 	cutShort bool   // whether a call died or crew cut one short, since crew last refused a return
 }
 
-// triesAt are the tries of the step entered at the record at.
+// triesAt are the tries of the step entered at the record at. When a call's own
+// commit entered it again (moveCommitted), the calls before that count too.
 func triesAt(records []Record, at Record) tries {
-	calls := callsOn(records, func(c *Called) bool { return c.Step == at.ID })
+	entered := []string{at.ID}
+	if at.Stepped().Move == moveCommitted {
+		entries := steppedInOrder(records)
+		if i := slices.IndexFunc(entries, func(r Record) bool { return r.ID == at.ID }); i > 0 {
+			entered = append(entered, entries[i-1].ID)
+		}
+	}
+	calls := callsOn(records, func(c *Called) bool { return slices.Contains(entered, c.Step) })
 	var tried tries
 	for _, r := range records {
 		e := r.CallEnded()
@@ -93,6 +101,9 @@ const (
 	moveNoReview    = "NoReview"
 	moveNeedsReview = "NeedsReview"
 )
+
+// moveCommitted enters GatheringEvidence again after its call committed.
+const moveCommitted = "Committed"
 
 // answered is the move out of a step that waits on the question with the ID
 // question, once it's answered: to back(answer), the step it was asked from.
@@ -269,8 +280,12 @@ func conflictSettledAt(entries []Record, i int) int {
 
 // sameStep says whether the task was still at the step it's in now before the
 // second of two stepped records, one after the other: it asked a question from
-// there, came back with the answer, or was repaired.
+// there, came back with the answer, entered it again after its call committed,
+// or was repaired.
 func sameStep(records []Record, first, second Record) bool {
+	if second.Stepped().Move == moveCommitted {
+		return true
+	}
 	// The step asked, and now waits.
 	if _, waits := questionOf(records, second); waits {
 		return true
