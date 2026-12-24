@@ -356,6 +356,9 @@ func (d driver) gh(args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
+// driveLog is the file crew's own lines about the task go in.
+func (d driver) driveLog() string { return filepath.Join(d.runsDir(), "drive.log") }
+
 // noteWait writes what waits, and why, in the task's drive.log, and says where
 // it wrote it. why is nil when nothing waits. drive.log is for people: crew
 // decides nothing from it.
@@ -363,7 +366,7 @@ func (d driver) noteWait(what string, why error) {
 	if why == nil {
 		return
 	}
-	log := filepath.Join(d.runsDir(), "drive.log")
+	log := d.driveLog()
 	f, err := openLog(log)
 	if err == nil {
 		_, err = fmt.Fprintf(f, "%s %s: %s\n", time.Now().Format(logTime), what, strings.TrimRight(why.Error(), "\n"))

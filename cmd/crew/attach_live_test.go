@@ -1,0 +1,338 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
+	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
+)
+
+// theReturn is what a call that returned gave. The view doesn't show it.
+var theReturn = json.RawMessage(`{}`)
+
+// startCall puts a call on record at that time, for the step the task is in, as
+// the driver does before it starts one.
+func (f testCrew) startCall(t *testing.T, task Task, session string, at time.Time) Record {
+	t.Helper()
+	place, err := driver{Crew: f.Crew, task: task}.current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return add(t, task, Record{At: at, Payload: &Called{Step: place.at.ID, Role: agent.Implementer, Session: session, Host: f.Host}})
+}
+
+// writes appends text to a file of the task's runs: a call's output, or
+// drive.log.
+func (f testCrew) writes(t *testing.T, file, text string) {
+	t.Helper()
+	log, err := openLog(f.path("runs", "p", testTask, file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	if _, err := log.WriteString(text); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// does writes the events to the call's output, as the call does.
+func (f testCrew) does(t *testing.T, call Record, events ...agent.Event) {
+	t.Helper()
+	for _, e := range events {
+		f.writes(t, call.ID+".jsonl", string(agenttest.Line(e)))
+	}
+}
+
+// says are the lines the view shows between its top line and its bar, without
+// the blank ones or the calls' headings.
+func (m *attachView) says() []string {
+	return slices.DeleteFunc(uncoloredLines(m.lines), func(l string) bool { return l == "" || strings.HasPrefix(l, "Call ") })
+}
+
+func wantSays(t *testing.T, m *attachView, want ...string) {
+	t.Helper()
+	if got := m.says(); !slices.Equal(got, want) {
+		t.Errorf("the view shows\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// The view shows what a call and crew write as they write it, and goes on to
+// the next call as it starts. It misses none that starts and ends between two
+// beats.
+func TestTheLiveViewFollowsATasksCalls(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Implementing{})
+	first := f.startCall(t, task, "s", time.Now())
+	f.writes(t, "drive.log", "synced\n")
+	f.does(t, first, agent.Said{Text: "Reading."})
+	m := newAttachView(f.Crew, task, agenttest.New())
+	wantSays(t, m, "crew: synced", "Reading.")
+
+	line := string(agenttest.Line(agent.Said{Text: "Writing."}))
+	f.writes(t, first.ID+".jsonl", line[:9])
+	f.writes(t, "drive.log", "holding ")
+	m.Update(beat{})
+	wantSays(t, m, "crew: synced", "Reading.")
+	f.writes(t, first.ID+".jsonl", line[9:])
+	f.writes(t, "drive.log", "on\n")
+	m.Update(beat{})
+	wantSays(t, m, "crew: synced", "Reading.", "Writing.", "crew: holding on")
+
+	f.does(t, first, agent.Said{Text: "Done."})
+	add(t, task, Record{Payload: &CallEnded{Call: first.ID, Outcome: callReturned, Result: theReturn}})
+	f.writes(t, "drive.log", "moved on\n")
+	second := f.startCall(t, task, "s2", time.Now())
+	f.does(t, second, agent.Said{Text: "Second."})
+	add(t, task, Record{Payload: &CallEnded{Call: second.ID, Outcome: callReturned, Result: theReturn}})
+	third := f.startCall(t, task, "s3", time.Now())
+	m.Update(beat{})
+	wantSays(t, m, "crew: synced", "Reading.", "Writing.", "crew: holding on", "Done.", "crew: moved on", "Second.")
+	f.does(t, third, agent.Said{Text: "Third."})
+	m.Update(beat{})
+	if got := m.says(); got[len(got)-1] != "Third." {
+		t.Errorf("the view ends with %q, want what the third call says as it runs", got[len(got)-1])
+	}
+}
+
+// When it can't read a call's output, the view says so and keeps what it shows.
+func TestTheLiveViewSaysWhatItCannotRead(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Implementing{})
+	call := f.startCall(t, task, "s", time.Now())
+	f.does(t, call, agent.Said{Text: "Reading."})
+	a := watched(t)
+	m := newAttachView(f.Crew, task, a)
+	a.readErr = errors.New("the disk is gone")
+	m.Update(beat{})
+	wantSays(t, m, "Reading.", "crew couldn't read all there is to show: the disk is gone")
+	a.readErr = nil
+	m.Update(beat{})
+	wantSays(t, m, "Reading.")
+}
+
+func TestTheLiveViewSaysWhereAnotherHostsCallWrote(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Implementing{})
+	add(t, task, Record{Payload: &Called{Step: recordsAfter(t, task, 0)[0].ID, Role: agent.Implementer, Session: "s", Host: "elsewhere"}})
+	m := newAttachView(f.Crew, task, agenttest.New())
+	if got := strings.Join(uncoloredLines(m.lines), " "); !strings.Contains(got, "It ran on elsewhere, and what it wrote is there") {
+		t.Errorf("the view shows %q, want where the call's output is", got)
+	}
+}
+
+// The top line says how long the call has run, and its context and cost as of
+// the last time the agent gave them.
+func TestTheLiveViewsTopLine(t *testing.T) {
+	start := time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)
+	usage := func(context int, dollars float64) agent.Usage {
+		return agent.Usage{Context: context, Models: map[string]agent.Spend{"m": {Input: context, Dollars: dollars}}}
+	}
+	turnEnds := agent.TurnEnded{Return: agent.Return{Usage: usage(84_000, 5)}}
+	const top = testTask + " · implementing · "
+	for name, c := range map[string]struct {
+		does    []agent.Event
+		resumes bool       // an earlier call of its session ended at 08:30
+		ended   *CallEnded // how it ended, at 09:12:04
+		want    string
+	}{
+		"a fresh session's first turn": {
+			want: "call has run for 5m3s · its context and cost come when its first turn ends",
+		},
+		"a resumed session's first turn": {
+			resumes: true,
+			want: "call has run for 5m3s · 60k tokens of context as of 2026-12-01 08:30, when its session's last call ended · " +
+				"its cost comes when its first turn ends",
+		},
+		"a turn has ended, in a session that had spent $2": {
+			does: []agent.Event{turnEnds, agent.Said{Text: "More."}}, resumes: true,
+			want: "call has run for 5m3s · 84k tokens of context · $3.00 as of the end of its last turn",
+		},
+		"the call has ended": {
+			does: []agent.Event{turnEnds}, ended: &CallEnded{Outcome: callReturned, Result: theReturn, Usage: usage(90_000, 6)},
+			want: "last call ran for 12m4s · 90k tokens of context · $6.00",
+		},
+		"the call died before any turn ended": {
+			ended: &CallEnded{Outcome: callDied, Why: "killed"},
+			want:  "last call ran for 12m4s · it reported no context or cost",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, worker.Implementing{})
+			if c.resumes {
+				earlier := f.startCall(t, task, "s", start.Add(-time.Hour))
+				add(t, task, Record{At: start.Add(-30 * time.Minute), Payload: &CallEnded{Call: earlier.ID, Outcome: callReturned, Result: theReturn, Exited: true, Usage: usage(60_000, 2)}})
+			}
+			call := f.startCall(t, task, "s", start)
+			f.does(t, call, c.does...)
+			if c.ended != nil {
+				c.ended.Call = call.ID
+				add(t, task, Record{At: start.Add(12*time.Minute + 4*time.Second), Payload: c.ended})
+			}
+			m := newAttachView(f.Crew, task, agenttest.New())
+			m.now = func() time.Time { return start.Add(5*time.Minute + 3*time.Second) }
+			if got := m.topLine(); got != top+c.want {
+				t.Errorf("the top line is\n%s\nwant\n%s", got, top+c.want)
+			}
+		})
+	}
+}
+
+// With no call running, the view ends with how the last one ended and what the
+// task waits on.
+func TestTheLiveViewSaysWhatTheTaskWaitsOn(t *testing.T) {
+	returned := &CallEnded{Outcome: callReturned, Result: theReturn}
+	for name, c := range map[string]struct {
+		ended *CallEnded                       // how implementing's call ended
+		then  func(*testing.T, testCrew, Task) // what happened since
+		want  string
+	}{
+		"no call yet": {
+			want: "Crew goes on from implementing. If something holds it up, its last line above says what.",
+		},
+		"a call that failed, to run again": {
+			ended: &CallEnded{Outcome: callFailed, Why: "no network"},
+			want:  "At implementing, its call failed: no network.\nCrew goes on from implementing. If something holds it up, its last line above says what.",
+		},
+		"a return whose work waits, whatever holds calls back": {
+			ended: returned,
+			then:  func(t *testing.T, f testCrew, task Task) { pause(t, f, "p") },
+			want:  "At implementing, its call returned.\nCrew has still to do what that return asks for. Its last line above says what that waits on.",
+		},
+		"a paused project": {
+			ended: &CallEnded{Outcome: callCutShort, Why: "a pause"},
+			then:  func(t *testing.T, f testCrew, task Task) { pause(t, f, "p") },
+			want:  "At implementing, its call was cut short: a pause.\nNo call can start for implementing: p is paused; 'crew resume --project p' lets its work go on.",
+		},
+		"a question": {
+			ended: returned,
+			then:  func(t *testing.T, f testCrew, task Task) { f.blockedOn(t, task) },
+			want:  "At implementing, its call returned.\nIt waits on the user to answer: Red or blue?",
+		},
+		"an answered question": {
+			ended: returned,
+			then: func(t *testing.T, f testCrew, task Task) {
+				add(t, task, Record{Payload: &Answered{Question: f.blockedOn(t, task).ID, Text: "Red."}})
+			},
+			want: "At implementing, its call returned.\nCrew goes on from blocked. If something holds it up, its last line above says what.",
+		},
+		"the user's review": {
+			ended: returned,
+			then:  func(t *testing.T, f testCrew, task Task) { f.enter(t, task, worker.WithUser{}) },
+			want:  "At implementing, its call returned.\nIt waits on the user, who has its work to review.",
+		},
+		"a split the lead has to make": {
+			ended: returned,
+			then:  func(t *testing.T, f testCrew, task Task) { f.enter(t, task, worker.SplitChosen{}) },
+			want:  "At implementing, its call returned.\nIt waits on the lead to open its pieces as tasks and abandon it.",
+		},
+		"a stopped task": {
+			ended: &CallEnded{Outcome: callStopped, Why: "crew attach"},
+			then: func(t *testing.T, f testCrew, task Task) {
+				f.enter(t, task, worker.Stopped{Then: worker.Implementing{}})
+			},
+			want: "At implementing, its call was stopped: crew attach.\nIt waits on the user, who stopped it, to release it.",
+		},
+		"an ended task": {
+			ended: returned,
+			then:  func(t *testing.T, f testCrew, task Task) { f.enter(t, task, worker.Delivered{}) },
+			want:  "At implementing, its call returned.\nThe task has ended.",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, worker.Implementing{})
+			if c.ended != nil {
+				c.ended.Call = f.startCall(t, task, "s", time.Now()).ID
+				add(t, task, Record{Payload: c.ended})
+			}
+			if c.then != nil {
+				c.then(t, f, task)
+			}
+			m := newAttachView(f.Crew, task, agenttest.New())
+			m.Update(tea.WindowSizeMsg{Width: 200, Height: 40})
+			wantSays(t, m, strings.Split(c.want, "\n")...)
+		})
+	}
+}
+
+// blockedOn has the task wait on a question for the user.
+func (f testCrew) blockedOn(t *testing.T, task Task) Record {
+	t.Helper()
+	q := add(t, task, Record{Payload: &Question{Kind: QuestionWorker, Asker: "worker", For: "user", Text: "Red or blue?"}})
+	f.enter(t, task, worker.Blocked{Question: q.ID, Then: worker.Implementing{}})
+	return q
+}
+
+// The screen stays at the end as lines come, unless the user has scrolled up.
+func TestTheLiveViewStaysAtTheEndUnlessScrolledUp(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Implementing{})
+	call := f.startCall(t, task, "s", time.Now())
+	m := newAttachView(f.Crew, task, agenttest.New())
+	m.Update(tea.WindowSizeMsg{Width: 200, Height: 5}) // the top line, three lines and the bar
+	key := func(k rune) { m.Update(tea.KeyPressMsg{Code: k, Text: string(k)}) }
+	wantBody := func(when, want string) {
+		t.Helper()
+		screen := uncoloredLines(strings.Split(m.View().Content, "\n"))
+		if got := strings.Join(screen[1:4], " "); len(screen) != 5 || got != want {
+			t.Errorf("%s, the screen shows %q, want %q", when, got, want)
+		}
+	}
+	f.does(t, call, agent.Said{Text: "1\n2\n3\n4"})
+	m.Update(beat{})
+	wantBody("as lines come", "2 3 4")
+	key('k')
+	f.does(t, call, agent.Said{Text: "5"})
+	m.Update(beat{})
+	wantBody("scrolled up", "1 2 3")
+	key('G')
+	f.does(t, call, agent.Said{Text: "6"})
+	m.Update(beat{})
+	wantBody("back at the end", "4 5 6")
+}
+
+// Watching a task leaves everything as it was, with no driver running: no
+// record, commit or file, and nothing that would keep a driver from starting.
+func TestWatchingATaskChangesNothing(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Implementing{})
+	f.does(t, f.startCall(t, task, "s", time.Now()), agent.Said{Text: "Reading."})
+	home := gitRepo{t, f.Home}
+	everything := func() string {
+		var files []string
+		err := filepath.WalkDir(f.Home, func(path string, _ os.DirEntry, err error) error {
+			files = append(files, path)
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(files, "\n") + ledgerFiles(t, task) + home.git("rev-parse", "HEAD") + home.git("status", "--short")
+	}
+	before := everything()
+
+	keys, typed := io.Pipe()
+	t.Cleanup(func() { keys.Close(); typed.Close() })
+	go io.WriteString(typed, "kq")
+	var drawn strings.Builder
+	if err := f.watchCalls(task, agenttest.New(), tea.WithInput(keys), tea.WithOutput(&drawn), tea.WithWindowSize(160, 40)); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(drawn.String(), "Reading.") {
+		t.Errorf("the view drew %q, want what the call said", drawn.String())
+	}
+	if after := everything(); after != before {
+		t.Errorf("after watching, the home holds\n%s\nwant it as it was:\n%s", after, before)
+	}
+}
