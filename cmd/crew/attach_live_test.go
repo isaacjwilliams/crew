@@ -161,7 +161,6 @@ func TestTheLiveViewReadsACallAgainstItsStepsSchema(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Implementing{})
 	f.startCall(t, task, "s", time.Now())
-	f.enter(t, task, worker.Stopped{Then: worker.Implementing{}})
 	a := watched(t)
 	newAttachView(f.Crew, task, a)
 	if want := (worker.Implementing{}).Call().Schema; !bytes.Equal(a.readAs.Schema, want) {
