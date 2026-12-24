@@ -294,11 +294,15 @@ func TestTheLiveViewSaysWhatTheTaskWaitsOn(t *testing.T) {
 		},
 		"a split, in a goal": {
 			ended: returned,
+			then:  func(t *testing.T, f testCrew, task Task) { f.splitChosen(t, task) },
+			want:  "At implementing, its call returned.\nIt waits on the goal lead to open its pieces as tasks and abandon it.",
+		},
+		"a split the lead handed on": {
+			ended: returned,
 			then: func(t *testing.T, f testCrew, task Task) {
-				f.set(t, task, "goal", "001-a-goal")
-				f.enter(t, task, worker.SplitChosen{})
+				add(t, task, Record{Payload: &HandedOn{Question: f.splitChosen(t, task).ID, Why: "It's a matter of taste."}})
 			},
-			want: "At implementing, its call returned.\nIt waits on the goal lead to open its pieces as tasks and abandon it.",
+			want: "At implementing, its call returned.\nIt waits on the user to open its pieces as tasks and abandon it.",
 		},
 		"a stopped task": {
 			ended: &CallEnded{Outcome: callStopped, Why: "crew attach"},
@@ -335,6 +339,14 @@ func (f testCrew) blockedOn(t *testing.T, task Task) Record {
 	t.Helper()
 	q := add(t, task, Record{Payload: &Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: "Red or blue?"}})
 	f.enter(t, task, worker.Blocked{Question: q.ID, Then: worker.Implementing{}})
+	return q
+}
+
+// splitChosen has the task wait on the goal lead to open the pieces of its split.
+func (f testCrew) splitChosen(t *testing.T, task Task) Record {
+	t.Helper()
+	q := add(t, task, Record{Payload: &Question{Kind: QuestionOpenPieces, Asker: "crew", For: "goal-lead", Text: "Open its pieces."}})
+	f.enter(t, task, worker.SplitChosen{})
 	return q
 }
 
