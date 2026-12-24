@@ -452,9 +452,17 @@ func (c *Crew) checkTaskSet(t Task, key, value string) (string, error) {
 			return "", err
 		}
 	}
-	if key == "status" && t.Kind() == KindSpike && Status(value) != Abandoned && t.Status() != Abandoned {
+	// Once a spike's step gives its status, crew set only abandons the spike, and
+	// takes it back to that status.
+	if key == "status" && t.Kind() == KindSpike && Status(value) != Abandoned {
 		if given := t.stepStatus(); given != "" {
-			return "", fail("%s's step makes it '%s', so crew set can only abandon it", t.ID(), given)
+			if t.Status() != Abandoned {
+				return "", fail("%s's step makes it '%s', so crew set can only abandon it", t.ID(), given)
+			}
+			if Status(value) != given {
+				return "", fail("%s was '%s' when it was abandoned, so that's the only status crew set can take it back to", t.ID(), given)
+			}
+			return value, nil
 		}
 	}
 	// done means a spike's conclusion is recorded, which crew hand-over checks.
