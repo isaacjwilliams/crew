@@ -653,9 +653,9 @@ func TestAnswersTold(t *testing.T) {
 		}, []string{flag}},
 		"two conflicts since, each judged to need no review": {func(t *testing.T, f testCrew, task Task) {
 			asksOfTheFlag(t, f, task)
-			f.judgesAConflict(t, task, step)
+			f.judgesAConflict(t, task, step, moveNoReview)
 			f.asksAndIsAnswered(t, task, step, "Rename it?", "Yes.")
-			f.judgesAConflict(t, task, step)
+			f.judgesAConflict(t, task, step, moveNoReview)
 		}, []string{flag, rename}},
 		"a conflict since, which a repair cut short": {func(t *testing.T, f testCrew, task Task) {
 			asksOfTheFlag(t, f, task)
@@ -688,6 +688,113 @@ func TestAnswersTold(t *testing.T) {
 	}
 }
 
+// resolution is a step that settles a conflict: Resolving or ResolvingRestack.
+type resolution interface {
+	worker.Step
+	ResolvedAfterReview(worker.Resolved) worker.JudgingResolution
+}
+
+// GatheringEvidence is told the answers it got since the task last came to it. A
+// resolution judged to need a review brings the task back there only when the
+// step's own base check found the conflict. After a fix, or another step's
+// conflict, the task comes to it anew.
+func TestAnswersToldToGatheringEvidence(t *testing.T) {
+	step := worker.GatheringEvidence{}
+	flag, rename := answerTold("Keep the flag?", "Drop it."), answerTold("Rename it?", "Yes.")
+	asksOfTheFlag := func(t *testing.T, f testCrew, task Task) {
+		f.asksAndIsAnswered(t, task, step, "Keep the flag?", "Drop it.")
+	}
+	needsReview := func(t *testing.T, f testCrew, task Task) {
+		f.judgesAConflict(t, task, step, moveNeedsReview)
+	}
+	needsNone := func(t *testing.T, f testCrew, task Task) {
+		f.judgesAConflict(t, task, step, moveNoReview)
+	}
+	failsAndIsFixed := func(t *testing.T, f testCrew, task Task) {
+		fixing := step.SomeFailed(worker.Gathered{})
+		f.moves(t, task, "SomeFailed", fixing)
+		f.moves(t, task, "Fixed", fixing.Fixed(worker.Fixed{}))
+	}
+	// handsOver moves the task on from the step it got its answer at.
+	handsOver := func(t *testing.T, f testCrew, task Task) {
+		asksOfTheFlag(t, f, task)
+		f.moves(t, task, "AllHeldNoPR", step.AllHeldNoPR(worker.Gathered{}))
+	}
+	withUser := func(t *testing.T, f testCrew, task Task) {
+		handsOver(t, f, task)
+		f.moves(t, task, "HandedOver", worker.HandingOver{}.HandedOver())
+	}
+	type moves = func(t *testing.T, f testCrew, task Task)
+	// fromUser has a merge or a restack conflict once the task is with the user,
+	// and has its resolution judged.
+	fromUser := func(resolving resolution, verdict string) moves {
+		return func(t *testing.T, f testCrew, task Task) {
+			withUser(t, f, task)
+			f.moves(t, task, moveConflicted, resolving)
+			f.judges(t, task, resolving.ResolvedAfterReview(worker.Resolved{}), verdict)
+		}
+	}
+	for name, c := range map[string]struct {
+		moves func(t *testing.T, f testCrew, task Task)
+		want  []string
+	}{
+		"the step's own conflict": {func(t *testing.T, f testCrew, task Task) {
+			asksOfTheFlag(t, f, task)
+			needsReview(t, f, task)
+		}, []string{flag}},
+		"two questions, then the step's own conflict": {func(t *testing.T, f testCrew, task Task) {
+			asksOfTheFlag(t, f, task)
+			f.asksAndIsAnswered(t, task, step, "Rename it?", "Yes.")
+			needsReview(t, f, task)
+		}, []string{flag, rename}},
+		"two conflicts, each needing a review": {func(t *testing.T, f testCrew, task Task) {
+			asksOfTheFlag(t, f, task)
+			needsReview(t, f, task)
+			needsReview(t, f, task)
+		}, []string{flag}},
+		"a conflict needing a review, then one needing none": {func(t *testing.T, f testCrew, task Task) {
+			asksOfTheFlag(t, f, task)
+			needsReview(t, f, task)
+			needsNone(t, f, task)
+		}, []string{flag}},
+		"a conflict needing no review, then one needing one": {func(t *testing.T, f testCrew, task Task) {
+			asksOfTheFlag(t, f, task)
+			needsNone(t, f, task)
+			needsReview(t, f, task)
+		}, []string{flag}},
+		"an earlier visit, before a fix": {func(t *testing.T, f testCrew, task Task) {
+			asksOfTheFlag(t, f, task)
+			failsAndIsFixed(t, f, task)
+		}, nil},
+		"an earlier visit, then the step's own conflict": {func(t *testing.T, f testCrew, task Task) {
+			asksOfTheFlag(t, f, task)
+			failsAndIsFixed(t, f, task)
+			f.asksAndIsAnswered(t, task, step, "Rename it?", "Yes.")
+			needsReview(t, f, task)
+		}, []string{rename}},
+		"the hand-over's conflict": {func(t *testing.T, f testCrew, task Task) {
+			handsOver(t, f, task)
+			f.judgesAConflict(t, task, worker.HandingOver{}, moveNeedsReview)
+		}, nil},
+		"another step's conflict, where that step got an answer": {func(t *testing.T, f testCrew, task Task) {
+			f.asksAndIsAnswered(t, task, worker.Observing{}, "Keep the flag?", "Drop it.")
+			f.judgesAConflict(t, task, worker.Observing{}, moveNeedsReview)
+		}, nil},
+		"a merge's conflict":                   {fromUser(worker.MergingBase{}.Conflicted(), moveNeedsReview), nil},
+		"a restack's conflict":                 {fromUser(worker.Restacking{}.Conflicted(), moveNeedsReview), nil},
+		"a merge's conflict needing no review": {fromUser(worker.MergingBase{}.Conflicted(), moveNoReview), nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, step)
+			c.moves(t, f, task)
+			if told := answersTold(recordsAfter(t, task, 0)); !slices.Equal(told, c.want) {
+				t.Errorf("answersTold = %q, want %q", told, c.want)
+			}
+		})
+	}
+}
+
 // A call is told the reason crew gave when the task came to its step, whatever
 // the step's base check led to since.
 func TestACallIsToldWhyTheTaskCameToItsStep(t *testing.T) {
@@ -707,6 +814,9 @@ func TestACallIsToldWhyTheTaskCameToItsStep(t *testing.T) {
 		"a refused hand-over, and a conflict since": {func(t *testing.T, f testCrew, task Task) {
 			conflict(t, f, task)
 			f.moves(t, task, moveResolved, step)
+		}, step, "no evidence"},
+		"a refused hand-over, and a conflict since that needs a review": {func(t *testing.T, f testCrew, task Task) {
+			f.judgesAConflict(t, task, step, moveNeedsReview)
 		}, step, "no evidence"},
 		"a conflict to settle": {conflict, worker.Conflicted(step), "page.go conflicts"},
 	} {
@@ -784,17 +894,27 @@ func (f testCrew) settlesAConflict(t *testing.T, task Task, step worker.BaseChec
 }
 
 // judgesAConflict has step's base check find a conflict, a call resolve it, and
-// another judge that the resolution needs no review. Each asks a question of its
-// own first.
-func (f testCrew) judgesAConflict(t *testing.T, task Task, step worker.BaseChecked) {
+// another judge the resolution, with the move verdict makes. Each call asks a
+// question of its own first.
+func (f testCrew) judgesAConflict(t *testing.T, task Task, step worker.BaseChecked, verdict string) {
 	t.Helper()
 	resolving := worker.Conflicted(step)
 	f.moves(t, task, moveConflicted, resolving)
 	f.asksAndIsAnswered(t, task, resolving, "Whose page wins?", "Ours.")
-	judging := resolving.ResolvedAfterReview(worker.Resolved{})
+	f.judges(t, task, resolving.ResolvedAfterReview(worker.Resolved{}), verdict)
+}
+
+// judges has a conflict's resolution judged, once judging asks a question of its
+// own, and makes the move verdict.
+func (f testCrew) judges(t *testing.T, task Task, judging worker.JudgingResolution, verdict string) {
+	t.Helper()
 	f.moves(t, task, "ResolvedAfterReview", judging)
 	f.asksAndIsAnswered(t, task, judging, "Is it trivial?", "Yes.")
-	f.moves(t, task, moveNoReview, judging.NoReview(worker.ResolutionJudged{}))
+	next := worker.Step(judging.NoReview(worker.ResolutionJudged{}))
+	if verdict == moveNeedsReview {
+		next = judging.NeedsReview(worker.ResolutionJudged{})
+	}
+	f.moves(t, task, verdict, next)
 }
 
 // asksAndIsAnswered has the task's call at step ask question, and go back to the

@@ -87,10 +87,11 @@ func (d driver) askAtLimit(step worker.Caller, tried tries) error {
 // The moves back into a step: its question was answered, or the conflict its
 // base check had sent to Resolving was settled, with or without a judge's say.
 const (
-	moveAnswered   = "Answered"
-	moveConflicted = "Conflicted"
-	moveResolved   = "Resolved"
-	moveNoReview   = "NoReview"
+	moveAnswered    = "Answered"
+	moveConflicted  = "Conflicted"
+	moveResolved    = "Resolved"
+	moveNoReview    = "NoReview"
+	moveNeedsReview = "NeedsReview"
 )
 
 // answered is the move out of a step that waits on the question with the ID
@@ -207,9 +208,9 @@ func answersTold(records []Record) []string {
 // sinceItCame are the task's stepped records since it came to the step it's in,
 // oldest first. The task is still at the step while it waits on a question
 // asked there, even when crew can't load the step the answer took it back to.
-// So it is while a conflict the step's base check found is settled, with no
-// review needed. The records made on the way are left out, since they're about
-// settling the conflict.
+// So it is while a conflict the step's own base check found is settled, whether
+// or not a judge says the resolution needs a review. The records made on the way
+// are left out, since they're about settling the conflict.
 //
 // A new way back, through Stopped say, has to be passed over here too, or what
 // came before it is lost.
@@ -220,7 +221,11 @@ func sinceItCame(records []Record) []Record {
 		since = append(since, entries[i])
 		// OpeningPR has a NoReview too. It goes to HandingOver, which makes no
 		// call, so matching it here changes nothing a call is told.
-		if move := entries[i].Stepped().Move; move == moveResolved || move == moveNoReview {
+		//
+		// NeedsReview goes to GatheringEvidence whichever step found the conflict.
+		// When it was another step, the cameBack test below ends the walk.
+		switch entries[i].Stepped().Move {
+		case moveResolved, moveNoReview, moveNeedsReview:
 			i = conflictSettledAt(entries, i)
 		}
 		if i == 0 {
