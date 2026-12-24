@@ -6,10 +6,12 @@ import "errors"
 // branch exists: with crew set, or through crew split, which gives what was
 // stacked on the split task its last piece. Neither moves the branch, so it may
 // still hold commits of the task it was stacked on that the new base lacks. The
-// driver takes it there from this record (driver.givenForACall).
+// driver takes it there from this record (driver.offGivenBase).
 //
-// The base crew records once a restack has moved the branch isn't one, and nor
-// is a draft's: its branch is cut from its base later.
+// The base crew records with its own restack isn't one, and nor is a draft's: its
+// branch is cut from its base later. A session that has moved the branch itself
+// records its base with crew set too. The branch no longer starts at Start then,
+// so the driver passes that record over.
 type BaseGiven struct {
 	From  string `json:"from,omitempty"` // the base it had, if any
 	To    string `json:"to,omitempty"`   // the one it was given; empty when its base was cleared
@@ -60,6 +62,15 @@ func (f *BaseFollowed) lines(r Record) []string {
 		return settledLines(r, "sent to a call that moves the branch there")
 	}
 	return settledLines(r, "the branch started there already")
+}
+
+// setAs sets a key of the task's to value, as someone told the crew command by
+// to. A base goes on record too (giveBase).
+func (t Task) setAs(by, key, value string) error {
+	if key == "base" {
+		return t.giveBase(by, value)
+	}
+	return t.Set(key, value)
 }
 
 // giveBase sets the task's base to another branch, as someone told the crew

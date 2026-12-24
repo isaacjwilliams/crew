@@ -3,7 +3,10 @@ package main
 // Whether a branch can follow a base someone gave its task (BaseGiven), or needs
 // a call to take it there.
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+)
 
 // givenOffParent is the base t was given last, while its branch still starts
 // where it did on another task's branch: it may hold commits of that task which
@@ -19,7 +22,7 @@ func (idx Branches) givenOffParent(t Task, records []Record, repo string) *Item 
 			since = append(since, g)
 		}
 	}
-	if len(since) == 0 || !gitOK(repo, "merge-base", "--is-ancestor", start, "refs/heads/"+t.Branch()) {
+	if len(since) == 0 {
 		return nil
 	}
 	builtOn, last := since[0].BaseGiven().From, since[len(since)-1]
@@ -27,10 +30,11 @@ func (idx Branches) givenOffParent(t Task, records []Record, repo string) *Item 
 	if !stacked || t.Base() == "" || t.Base() == builtOn || t.Base() != last.BaseGiven().To {
 		return nil
 	}
-	for _, g := range since {
-		if g.BaseGiven().To == t.Base() && g.startedThere() {
-			return nil
-		}
+	if slices.ContainsFunc(since, func(g Item) bool { return g.BaseGiven().To == t.Base() && g.startedThere() }) {
+		return nil
+	}
+	if !gitOK(repo, "merge-base", "--is-ancestor", start, "refs/heads/"+t.Branch()) {
+		return nil // someone has moved the branch
 	}
 	return &last
 }
@@ -38,24 +42,20 @@ func (idx Branches) givenOffParent(t Task, records []Record, repo string) *Item 
 // startedThere says whether the driver found the branch starting on the given
 // base i already.
 func (i Item) startedThere() bool {
-	for _, r := range i.Settled() {
-		if !r.BaseFollowed().ByCall {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(i.Settled(), func(r Record) bool { return !r.BaseFollowed().ByCall })
 }
 
-// givenForACall is the base someone gave the task that only a call can take its
-// branch to: the branch holds commits of the task it was stacked on that the base
-// lacks, and the task's own work may need them. It's settled once a call was sent
-// there. It's nil when crew can move the branch itself, if it has to move at all.
+// offGivenBase is the base someone gave the task, while only a call can take the
+// branch there: the branch holds commits of the task it was stacked on that the
+// base lacks, and the task's own work may need them. It's Open until a call is
+// sent, and still the answer when that call leaves the branch off the base. It's
+// nil when crew can move the branch itself, if it has to move at all.
 //
 // It records that the branch starts on the base when it does, so whatever the new
 // parent's branch drops later, in a squash merge say, takes only a clean restack.
 // Call it with the ledger lock held.
-func (d driver) givenForACall(p *Project) (*Item, error) {
-	t, idx, repo := d.task, d.branches(p.Name), p.Repo()
+func (d driver) offGivenBase(idx Branches, repo string) (*Item, error) {
+	t := d.task
 	records, err := t.Records()
 	if err != nil {
 		return nil, err

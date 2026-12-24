@@ -241,12 +241,13 @@ func (d driver) putOnBase(p *Project, ways waysOut, unfetched error) (leftStep b
 		return false, nil, err
 	}
 	t, r, idx := d.task, off.rebase, d.branches(p.Name)
-	given, err := d.givenForACall(p)
+	given, err := d.offGivenBase(idx, p.Repo())
 	if err != nil {
 		return false, nil, err
 	}
 	placement := d.branchPlacement(p)
 	parentMerged := placement.base != t.Base()
+	noTarget := idx.restackTarget(t, p.Repo()) == ""
 	switch {
 	case off.abandoned != "":
 		return true, nil, ways.abandoned(off.abandoned)
@@ -255,12 +256,12 @@ func (d driver) putOnBase(p *Project, ways waysOut, unfetched error) (leftStep b
 		return false, originWait(r.reason + ", and crew couldn't fetch the merge to rebase onto it"), nil
 	case given != nil && !given.Open():
 		return false, nil, leftOffBase(t)
-	case given != nil && idx.restackTarget(t, p.Repo()) == "":
+	case given != nil && noTarget:
 		undone = originWait(fmt.Sprintf("origin has no branch %s, the task's base", placement.base))
 	case given != nil || off.astray:
 		// The branch has to leave the commits it was built on, an abandoned
 		// parent's say, and its own work may need them: that takes judgment.
-		if idx.restackTarget(t, p.Repo()) == "" {
+		if noTarget {
 			return false, nil, fail("origin/%s doesn't exist, so there's nothing to move %s's branch onto", placement.base, t.ID())
 		}
 		var sent []Payload

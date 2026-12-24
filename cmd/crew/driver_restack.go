@@ -25,7 +25,7 @@ import (
 //     that someone gave the task its base.
 //
 // It never makes the last such move again (unlessLast), except for a base only a
-// call can take the branch to (givenForACall): one call goes to each.
+// call can take the branch to (offGivenBase): one call goes to each.
 func (d driver) followBase(records []Record, step worker.WithUser) (*stepMove, error) {
 	p, err := d.loadProject(d.task.Project())
 	if err != nil {
@@ -43,13 +43,13 @@ func (d driver) followBase(records []Record, step worker.WithUser) (*stepMove, e
 		d.noteWait("the move to the task's base waits", fmt.Errorf(format, args...))
 		return nil, nil
 	}
-	given, err := d.givenForACall(p)
+	given, err := d.offGivenBase(idx, repo)
 	if err != nil {
 		return nil, err
 	}
-	reason := idx.restackReason(t, repo)
-	if given != nil {
-		reason = "the task belongs on " + idx.effectiveBase(t) + " now"
+	reason := "the task belongs on " + idx.effectiveBase(t) + " now"
+	if given == nil {
+		reason = idx.restackReason(t, repo)
 	}
 	if reason != "" {
 		gone, abandoned := idx.abandonedParent(t)
@@ -62,7 +62,7 @@ func (d driver) followBase(records []Record, step worker.WithUser) (*stepMove, e
 		case idx.parentNeedsRestack(t, repo):
 			return waits("%s, and %s needs a restack of its own first", reason, t.Base())
 		case given != nil && !given.Open():
-			return waits("%v", leftOffBase(t))
+			return waits("%w", leftOffBase(t))
 		case given != nil: // sent once: its call goes on record
 			return &stepMove{"ParentMoved", step.ParentMoved(target)}, nil
 		}

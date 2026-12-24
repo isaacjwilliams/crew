@@ -122,13 +122,7 @@ func (m move) String() string {
 
 // apply writes the move, and says in its task's Log that t was split.
 func (m move) apply(t Task) error {
-	var err error
-	if m.key == "base" {
-		err = m.task.giveBase("crew split", m.to)
-	} else {
-		err = m.task.Set(m.key, m.to)
-	}
-	if err != nil {
+	if err := m.task.setAs("crew split", m.key, m.to); err != nil {
 		return err
 	}
 	if err := m.task.Touch(); err != nil {
@@ -198,7 +192,7 @@ func (c *Crew) waiterMoves(idx Branches, t Task, pieces []Task) ([]move, error) 
 				return nil, err
 			}
 			if _, err := w.Records(); err != nil {
-				return nil, err // its new base goes on record (giveBase)
+				return nil, err // its new base goes on record (setAs)
 			}
 			moves = append(moves, move{w, "base", w.Base(), last.Branch()})
 		}

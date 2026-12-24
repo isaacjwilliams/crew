@@ -117,22 +117,25 @@ func (f testCrew) wantAlone(t *testing.T, task Task, base string) {
 	f.wantOnOrigin(t, base)
 }
 
+func noTask(*testing.T, testCrew) Task       { return Task{} }
+func liveTask(t *testing.T, f testCrew) Task { return f.otherTask(t, otherBranch) }
+
 // The bases someone can give a task that lack the work of the parent it was built
 // on. ready makes the base's branch, and since is what happens to it after it's
 // given, before any driver runs.
 var basesOffTheParentsWork = []struct {
 	name  string
 	given string
-	ready func(t *testing.T, f testCrew)
-	since func(t *testing.T, f testCrew)
+	ready func(t *testing.T, f testCrew) Task // the task whose branch it is, if any
+	since func(t *testing.T, f testCrew, other Task)
 	onto  string // the branch the task belongs on then
 }{
-	{"main", "main", func(*testing.T, testCrew) {}, func(*testing.T, testCrew) {}, "main"},
-	{"another live task's branch", otherBranch, func(t *testing.T, f testCrew) { f.otherTask(t, otherBranch) }, func(*testing.T, testCrew) {}, otherBranch},
-	{"the branch of a task that has merged since", otherBranch, func(t *testing.T, f testCrew) { f.otherTask(t, otherBranch) }, func(t *testing.T, f testCrew) {
+	{"main", "main", noTask, func(*testing.T, testCrew, Task) {}, "main"},
+	{"another live task's branch", otherBranch, liveTask, func(*testing.T, testCrew, Task) {}, otherBranch},
+	{"the branch of a task that has merged since", otherBranch, liveTask, func(t *testing.T, f testCrew, other Task) {
 		f.pushFromElsewhere(t, "main", "other.go", "package a // another task's\n")
 		gitRepo{t, f.origin}.git("branch", "-D", otherBranch)
-		f.set(t, Task{Doc{f.path("projects", "p", "tasks", "002-other.md")}}, "status", string(Merged))
+		f.set(t, other, "status", string(Merged))
 	}, "main"},
 }
 
@@ -164,14 +167,14 @@ func TestAGivenBaseWithoutTheParentsWorkGoesToACall(t *testing.T) {
 						if target == "" {
 							f.set(t, task, "pr_mode", "none")
 						}
-						base.ready(t, f)
+						other := base.ready(t, f)
 						was.before(t, f)
 						f.giveBase(t, task, base.given)
 						if target != "" {
 							f.prTargets(t, task, target)
 						}
 						was.after(t, f)
-						base.since(t, f)
+						base.since(t, f, other)
 						before, start := f.branchState(t), task.Get("base_sha")
 
 						entered := f.followed(t, task, c.step, c.moves...)

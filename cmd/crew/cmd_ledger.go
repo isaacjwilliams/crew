@@ -421,10 +421,10 @@ func cmdSet(c *Crew, args []string) error {
 		err = d.setStatus(value)
 	case key == "status":
 		err = Task{d}.SetStatus(Status(value), "crew set")
-	case key == "base" && !isProposal(f):
-		err = Task{d}.giveBase("crew set", value)
-	default:
+	case isProposal(f):
 		err = d.Set(key, value)
+	default:
+		err = Task{d}.setAs("crew set", key, value)
 	}
 	if err != nil {
 		return err
