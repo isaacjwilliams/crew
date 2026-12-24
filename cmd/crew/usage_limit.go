@@ -1,9 +1,9 @@
 package main
 
-// A usage limit is the account's, so once a call reaches one, no call may start
-// for any task of its project until it lifts. Until then crew reads the limit
-// from the record of that call's end, wherever in the project that is. Unlike a
-// pause, it stops nothing that already runs.
+// Once a call reaches a usage limit, its project's other calls would reach it
+// too, so none starts for any of the project's tasks until it lifts. crew reads
+// the limit from the record of the call's end, in whichever task that is. Unlike
+// a pause, a limit stops nothing that already runs.
 
 import (
 	"bytes"
@@ -106,13 +106,13 @@ func (c *Crew) liftLimits(p *Project) (lifted bool, err error) {
 		fmt.Printf("lifted %s's usage limit with no lift time\n", p.Name)
 	}
 	held := c.heldByLimit(p.Name)
-	unread := faultsIn(held)
-	switch {
-	case !lifted || unread != nil:
-	case held != nil:
+	if unread := faultsIn(held); unread != nil || !lifted {
+		return lifted, errors.Join(err, unread)
+	}
+	if held != nil {
 		fmt.Println(held) // for another limit, with a lift time still to come
-	default:
+	} else {
 		fmt.Printf("%s's calls may start again\n", p.Name)
 	}
-	return lifted, errors.Join(err, unread)
+	return lifted, err
 }
