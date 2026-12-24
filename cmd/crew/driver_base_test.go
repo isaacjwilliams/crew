@@ -887,11 +887,11 @@ func TestAStepLeavesAnAbandonedParent(t *testing.T) {
 }
 
 // otherTask adds a task with a commit of its own on branch, off main.
-func (f testCrew) otherTask(t *testing.T, branch string) {
+func (f testCrew) otherTask(t *testing.T, branch string) Task {
 	t.Helper()
 	gitRepo{t, f.origin}.git("branch", branch, "main")
 	f.pushFromElsewhere(t, branch, "other.go", "package a // another task's\n")
-	reportTask(t, f.Crew, "p", "002-other", false, "project: p", "status: pr-open", "base: main", "branch: "+branch)
+	return reportTask(t, f.Crew, "p", "002-other", false, "project: p", "status: pr-open", "base: main", "branch: "+branch)
 }
 
 // wantAsked checks that the task, at observing, waits on a question for the
