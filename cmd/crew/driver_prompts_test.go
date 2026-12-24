@@ -58,10 +58,11 @@ func (s schemaObject) fields() []string {
 func TestStepPromptIsFilledInFromTheTask(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.task(t, "kind: fix", "base: release")
+	gitRepo{t, task.Worktree()}.git("update-ref", "refs/remotes/origin/release", "HEAD")
 	for step, says := range map[worker.Caller][]string{
 		worker.Implementing{}:   {"`crew show " + testTask + "`", "This task's kind is `fix`."},
 		worker.Exhaling{}:       {"`git merge-base origin/release HEAD`"},
-		worker.ProposingSplit{}: {"`crew config MAX_PR_LINES --project p`", " origin/release..HEAD`"},
+		worker.ProposingSplit{}: {"`crew config MAX_PR_LINES --project p`"},
 	} {
 		prompt, err := stepPrompt(task, step)
 		if err != nil {

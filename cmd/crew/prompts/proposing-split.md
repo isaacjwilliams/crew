@@ -11,7 +11,7 @@ Whoever answers has only your words, and may never open the branch or have seen 
 1. Work out what got in the way: the areas the branch's diff spans, and why they came to more than one PR's worth.
 2. Divide the branch into pieces: a sequence of smaller tasks that together replace this branch. Give each one concern, and keep it under `MAX_PR_LINES`, which `crew config MAX_PR_LINES --project {{PROJECT}}` prints. This branch stays on origin, so a piece starts from the code already written rather than rebuilding it.
 
-   `git log --reverse --format='%H %s' origin/{{BASE}}..HEAD` lists the branch's own commits. Every one of them goes in some piece. When a commit holds work for two pieces, put it in both, and say in each which part of it that piece takes.
+   `git log --reverse --format='%H %s' {{WORK_START}}..HEAD` lists the branch's own commits. Every one of them goes in some piece. When a commit holds work for two pieces, put it in both, and say in each which part of it that piece takes.
 3. Decide which answer you recommend. There are two:
    - split: the lead, or in a goal the goal lead, opens the pieces as tasks and abandons this one;
    - review: the branch goes on to its review as it is.

@@ -2,6 +2,8 @@ package main
 
 import (
 	"os"
+	"os/exec"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -37,6 +39,35 @@ func proposingOn(t *testing.T, fields ...string) (testCrew, Task, []worker.Commi
 		worker.Commit(wt.commit("Parse dates", "parse.go", linesOf(3))),
 		worker.Commit(wt.commit("Parse and show zones", "parse.go", linesOf(4), "page.go", linesOf(1))),
 		worker.Commit(wt.commit("Style the page", "page.go", linesOf(2))),
+	}
+}
+
+// The commits the prompt lists for the plan are the ones crew holds it to, on a
+// parent rebased on origin and on one whose branch is gone.
+func TestSplitPromptListsTheCommitsThePlanMustCarry(t *testing.T) {
+	for name, move := range map[string]func(t *testing.T, f testCrew){"rebased": parentRebased, "gone": parentSquashMerged} {
+		t.Run(name, func(t *testing.T) {
+			f, task, _ := handedOverOnAParent(t)
+			wt := gitRepo{t, task.Worktree()}
+			made := wt.git("log", "--reverse", "--format=%H %s", "origin/"+parentBranch+"..HEAD")
+			move(t, f)
+			wt.git("fetch", "-q", "--prune", "origin")
+
+			prompt, err := stepPrompt(task, worker.ProposingSplit{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			list := exec.Command("/bin/sh", "-c", regexp.MustCompile("`(git log .*?)`").FindStringSubmatch(prompt)[1])
+			list.Dir = wt.repo
+			listed, err := list.CombinedOutput()
+			if err != nil || strings.TrimSpace(string(listed)) != made {
+				t.Errorf("%s lists (%v)\n%s\nwant\n%s", list.Args[2], err, listed, made)
+			}
+			own, err := ownCommits(task)
+			if err != nil || len(own) != len(strings.Split(made, "\n")) {
+				t.Errorf("crew holds the plan to %q (%v), want the commits of\n%s", own, err, made)
+			}
+		})
 	}
 }
 
