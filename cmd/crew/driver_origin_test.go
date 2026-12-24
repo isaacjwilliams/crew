@@ -279,21 +279,17 @@ func TestDriverTakesBackCommitsTheBranchDropped(t *testing.T) {
 
 // Commits pushed to origin's branch from elsewhere, on top of the branch here,
 // come here, and the worktree with them, whether or not a fetch here has seen
-// them already, and whatever merge strategy the user's git config names.
+// them already.
 func TestDriverTakesCommitsPushedOnTopOfItsBranch(t *testing.T) {
-	for name, ready := range map[string]func(wt gitRepo){
-		"not yet fetched here": func(gitRepo) {},
-		"fetched here":         func(wt gitRepo) { wt.git("fetch", "-q", "origin") },
-		"a strategy that keeps only the branch's own": func(wt gitRepo) {
-			wt.git("config", "branch."+testBranch+".mergeOptions", "--strategy=ours")
-		},
-	} {
+	for name, fetched := range map[string]bool{"not yet fetched here": false, "fetched here": true} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			task := f.taskAt(t, worker.WithUser{})
 			wt := gitRepo{t, task.Worktree()}
 			f.pushFromElsewhere(t, testBranch, "theirs.txt", "theirs")
-			ready(wt)
+			if fetched {
+				wt.git("fetch", "-q", "origin")
+			}
 			if err := f.driveWith(task, watched(t)); err != nil {
 				t.Fatal(err)
 			}
@@ -302,6 +298,43 @@ func TestDriverTakesCommitsPushedOnTopOfItsBranch(t *testing.T) {
 			}
 			if b, err := os.ReadFile(filepath.Join(wt.repo, "theirs.txt")); err != nil || string(b) != "theirs" {
 				t.Errorf("the worktree's theirs.txt holds %q, %v; want the commit from elsewhere's", b, err)
+			}
+		})
+	}
+}
+
+// Whatever the user's git config asks of git merge, moving the branch up brings
+// all of the commit's changes, and leaves uncommitted ones in its way alone.
+func TestMoveUpIgnoresTheUsersMergeConfig(t *testing.T) {
+	for name, c := range map[string]struct {
+		key, value  string
+		uncommitted string // what a.txt holds, when it's in the way
+	}{
+		"a strategy for the branch":   {"branch." + testBranch + ".mergeOptions", "--strategy=ours", ""},
+		"a strategy for every branch": {"pull.twohead", "ours", ""},
+		"stashing what's in the way":  {"merge.autoStash", "true", "half done"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			wt := gitRepo{t, f.task(t).Worktree()}
+			wt.commit("A file", "a.txt", "ours")
+			wt.git("push", "-q", "origin", "HEAD:"+testBranch)
+			f.pushFromElsewhere(t, testBranch, "a.txt", "theirs")
+			wt.git("fetch", "-q", "origin")
+			wt.git("config", c.key, c.value)
+			want := "theirs"
+			if c.uncommitted != "" {
+				want = c.uncommitted
+				if err := os.WriteFile(filepath.Join(wt.repo, "a.txt"), []byte(want), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := moveUp(wt.repo, testBranch, f.originsBranch(t))
+			if refused := err != nil; refused != (c.uncommitted != "") {
+				t.Errorf("moveUp = %v", err)
+			}
+			if b, err := os.ReadFile(filepath.Join(wt.repo, "a.txt")); err != nil || string(b) != want {
+				t.Errorf("a.txt holds %q, %v; want %q", b, err, want)
 			}
 		})
 	}
