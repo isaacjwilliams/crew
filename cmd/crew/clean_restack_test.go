@@ -1650,6 +1650,16 @@ func TestACutShortRestackThatOriginHasIsFinishedFromOrigin(t *testing.T) {
 		{"with the worktree on an older commit of the branch", func(t *testing.T, f testCrew, wt gitRepo) {
 			wt.git("switch", "-q", "-C", testBranch, "HEAD~1")
 		}},
+		{"in a clone that never had the branch's newest commits", func(t *testing.T, f testCrew, wt gitRepo) {
+			from := wt.git("rev-parse", testBranch)
+			wt.git("switch", "-q", "-C", testBranch, from+"~1")
+			wt.git("reflog", "expire", "--expire=now", "--expire-unreachable=now", "--all")
+			gitOK(wt.repo, "update-ref", "-d", "ORIG_HEAD")
+			wt.git("prune", "--expire=now")
+			if gitOK(wt.repo, "cat-file", "-e", from) {
+				t.Fatal("the clone still has the commit the restack moved from")
+			}
+		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f, task, _ := handedOverOnAParent(t)
@@ -1676,6 +1686,24 @@ func TestACutShortRestackThatOriginHasIsFinishedFromOrigin(t *testing.T) {
 				t.Error("the restack is still open")
 			}
 		})
+	}
+}
+
+// When only origin can say whether a stopped restack was pushed, and crew can't
+// fetch, crew restack --tick changes nothing and leaves it to a later tick.
+func TestACutShortRestackWaitsForOrigin(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	onto, base := parentMoves[0].move(t, f)
+	f.stoppedRestack(t, task, onto, base, restackStops[1].stop)
+	f.goAway(t)
+	before, file := f.whereItIs(t, task), contents(t, task.Doc)
+
+	err := f.restackTick()
+	if want := "crew was stopped in 001-task's restack, and can't see whether origin has its rebase: git fetch failed"; exitCode(err) != exitNotYet || err.Error() != want {
+		t.Errorf("restack --tick = %v, want it to exit %d saying %q", err, exitNotYet, want)
+	}
+	if at := f.whereItIs(t, task); at != before || contents(t, task.Doc) != file || !task.restacking() {
+		t.Errorf("crew left the work at %s, with the restack open: %v; want nothing changed, and it open at %s", at, task.restacking(), before)
 	}
 }
 

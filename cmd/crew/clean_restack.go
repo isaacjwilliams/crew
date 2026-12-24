@@ -394,9 +394,11 @@ func takeRebase(t Task, wt string, stopped Record, unfetched error) (rebased str
 	id, rs := t.ID(), stopped.Restack()
 	here, _ := git(wt, "rev-parse", "--verify", "refs/heads/"+rs.Branch)
 	there := rs.tipOnOrigin(wt)
+	tip, move := here, fmt.Sprintf("check %s out again", rs.Branch)
 	switch onOrigin := rs.madeIn(wt, there); {
 	case onOrigin && rs.outdates(wt, here, there):
 		rebased = there
+		tip, move = there, fmt.Sprintf("move %s here to origin's", rs.Branch)
 	case rs.madeIn(wt, here):
 		rebased = here
 	case onOrigin:
@@ -405,11 +407,8 @@ func takeRebase(t Task, wt string, stopped Record, unfetched error) (rebased str
 		return "", fmt.Errorf("crew was stopped in %s's restack, and can't see whether origin has its rebase: %w", id, unfetched)
 	}
 	gitOK(wt, "rebase", "--abort") // what git was still making was never pushed
-	switch {
-	case rebased == "" && !rs.moveBranch(wt, here):
-		return "", fail("crew was stopped in %s's restack, and couldn't check %s out again: read git status in %s", id, rs.Branch, wt)
-	case rebased != "" && !rs.moveBranch(wt, rebased):
-		return "", fail("crew was stopped in %s's restack after its push, and couldn't move %s here to origin's: read git status in %s", id, rs.Branch, wt)
+	if !rs.moveBranch(wt, tip) {
+		return "", fail("crew was stopped in %s's restack, and couldn't %s: read git status in %s", id, move, wt)
 	}
 	return rebased, nil
 }
