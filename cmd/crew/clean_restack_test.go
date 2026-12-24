@@ -1667,7 +1667,7 @@ func (f testCrew) restackTick() error {
 // and never takes a commit off the branch here. Each case is where the restack
 // was stopped, and what happened to the branch here since.
 func TestTakeRebase(t *testing.T) {
-	const goneOn = "after its push, and " + testBranch + " here has commits made since: in "
+	const goneOn = "after its push, and " + testBranch + " here may hold changes that origin's doesn't"
 	since := func(wt gitRepo, tip string) { // the branch here goes on from tip
 		wt.git("switch", "-q", "-C", testBranch, tip)
 		wt.commit("since", "since.go", "package a // since\n")

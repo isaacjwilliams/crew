@@ -430,7 +430,7 @@ func takeRebase(t Task, wt string, stopped Record, unfetched error) (rebased str
 	case rs.madeIn(wt, here): // the branch here moved, and may hold more than origin's
 		rebased = here
 	case pushed:
-		return "", false, fail("crew was stopped in %s's restack after its push, and %s here has commits made since: in %s, move them onto origin/%s, or take origin's if they're only an older copy of its work", id, rs.Branch, wt, rs.Branch)
+		return "", false, fail("crew was stopped in %s's restack after its push, and %s here may hold changes that origin's doesn't. If %s here has commits made since: in %s, move them onto origin/%s. If it's only an older copy, take origin's", id, rs.Branch, rs.Branch, wt, rs.Branch)
 	case unfetched != nil && pushesFirst(stopped): // origin may have a rebase crew hasn't seen
 		return "", false, cantSeeOrigin(t, unfetched)
 	}
