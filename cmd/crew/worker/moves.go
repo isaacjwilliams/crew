@@ -136,10 +136,11 @@ func (WithUser) ReviewAsked() Reviewing               { return Reviewing{Review:
 func (WithUser) ParentMoved(target string) Restacking { return Restacking{Target: target} } // the parent's branch moved or merged
 func (WithUser) BaseChanged(base string) Retargeting  { return Retargeting{Base: base} }    // the task's base differs from the PR's
 
-func (MergingBase) Clean() HandingOver { return HandingOver{} } // the merge has no conflict
+func (MergingBase) Clean() HandingOver { return HandingOver{} } // the branch holds its base, here and on origin
 
-// The merge has a conflict. A resolved merge changes the branch's own work, so
-// the evidence is gathered again.
+// crew couldn't merge the base itself, over a conflict or uncommitted changes in
+// its way, say: the stepped record's why says which. What settles it may change
+// the branch's own work, so the evidence is gathered again.
 func (MergingBase) Conflicted() Resolving { return Resolving{Then: GatheringEvidence{}} }
 
 func (FixingCI) Explained(CIExplained) HandingOver { return HandingOver{} }
