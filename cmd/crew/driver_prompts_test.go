@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
@@ -19,20 +20,84 @@ func TestStepPromptsExplainEveryField(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var ret schemaObject
-			if err := json.Unmarshal(step.Call().Schema, &ret); err != nil {
+			explainsEveryField(t, prompt, step.Call().Schema)
+		})
+	}
+}
+
+// Each reviewer's prompt has an entry for every field of its own schema.
+func TestReviewersPromptsExplainEveryField(t *testing.T) {
+	for reviewer, schema := range map[string]json.RawMessage{
+		reviewerClaude: worker.Reviewing{}.Call().Schema, reviewerCodex: worker.CodexSchema()} {
+		t.Run(reviewer, func(t *testing.T) {
+			prompt, err := reviewerPrompt(reviewer, nil, "")
+			if err != nil {
 				t.Fatal(err)
 			}
-			fields := ret.fields()
-			if len(fields) < 3 {
-				t.Fatalf("the schema has the fields %q, want its result's and the question", fields)
-			}
-			for _, field := range fields {
-				if !strings.Contains(prompt, "\n`"+field+"`,") && !strings.Contains(prompt, "- `"+field+"`: ") {
-					t.Errorf("the prompt has no entry for the field %s", field)
-				}
-			}
+			explainsEveryField(t, prompt, schema)
 		})
+	}
+}
+
+// explainsEveryField checks that prompt has an entry for each field of schema.
+func explainsEveryField(t *testing.T, prompt string, schema json.RawMessage) {
+	t.Helper()
+	var ret schemaObject
+	if err := json.Unmarshal(schema, &ret); err != nil {
+		t.Fatal(err)
+	}
+	fields := ret.fields()
+	if len(fields) < 3 {
+		t.Fatalf("the schema has the fields %q, want its result's and the question", fields)
+	}
+	for _, field := range fields {
+		if !strings.Contains(prompt, "\n`"+field+"`,") && !strings.Contains(prompt, "- `"+field+"`: ") {
+			t.Errorf("the prompt has no entry for the field %s", field)
+		}
+	}
+}
+
+// The reviewers crew runs and the pr-review skill's judge by one rubric. Only
+// what it says of the report differs, since crew's reviewers return fields. This
+// goes with the skill.
+func TestReviewRubricIsTheSkillsButForItsReport(t *testing.T) {
+	read := func(b []byte, err error) string {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(strings.Fields(string(b)), " ")
+	}
+	ours, skills := read(prompts.ReadFile("prompts/review-rubric.md")), read(os.ReadFile("../../.claude/skills/pr-review/rubric.md"))
+	section := func(from, to string) string {
+		_, rest, _ := strings.Cut(skills, from)
+		body, _, _ := strings.Cut(rest, to)
+		return from + body
+	}
+	for _, change := range [][2]string{
+		{" Your report names the guides you read, or says that the project has none.", ""},
+		{section("## Review conclusion", "## Derived intent"), ""},
+		{"commit it to writing as `Derived intent` before", "write it down before"},
+		{"Record it as `Stated intent` and compare:", "Compare the two:"},
+		{"say so in one line.", "there's nothing to report."},
+		{"`earlier-reviews.md`, beside the briefing, holds its earlier reviews: each one's", "your prompt may name a file of its earlier reviews. It holds each one's"},
+		{"Mark it `Earlier: repeat of review <N> #<k>` when", "Mark it a repeat of `<N>.<k>` when"},
+		{"review N, and `Earlier: new` otherwise. When", "review N. When"},
+		{"With no earlier-reviews file, every finding is `new`.", "With no such file, no finding is a repeat."},
+		{" The same goes for findings you first raise in a rebuttal round.", ""},
+		{section("## Report", "\x00"), "## Report Your prompt gives your report's format. It holds your findings and nothing else: no intents, no conclusion and no list of what you read."},
+	} {
+		if strings.Count(skills, change[0]) != 1 {
+			t.Errorf("the skill's rubric doesn't say this once, so change what this test expects of it: %q", change[0])
+		}
+		skills = strings.Replace(skills, change[0], change[1], 1)
+	}
+	if ours != skills {
+		at := 0
+		for at < min(len(ours), len(skills)) && ours[at] == skills[at] {
+			at++
+		}
+		t.Errorf("crew's rubric and the skill's part at\n%.200q\nand\n%.200q", ours[max(0, at-40):], skills[max(0, at-40):])
 	}
 }
 
