@@ -31,14 +31,14 @@ type prompter func(Task, worker.Caller) (string, error)
 // byCrewDrive is who a driver's records say wrote them.
 const byCrewDrive = "crew drive"
 
-// drive runs t's steps until t waits on someone or has ended, a step's work
-// waits on origin or GitHub, or t's project is paused, so no call may start. It
-// first picks up a call that a driver before it left. A call that's refused,
-// fails or dies runs again, up to maxTries. One that couldn't resume its session
-// runs again too, and doesn't count. The driver fails when a call reaches a
-// usage limit, when it can't end what a call started, and when it can't record
-// what it did. A wait is no failure: it goes in drive.log, and the next driver
-// tries again.
+// drive runs t's steps until t waits on someone, has ended, or has to wait: for
+// origin or GitHub, for a pause to end, or for a usage limit to lift. It first
+// picks up a call that a driver before it left. A call that's refused, fails or
+// dies runs again, up to maxTries. One that couldn't resume its session runs
+// again too, and doesn't count. The driver fails when it can't end what a call
+// started, when it can't tell whether a usage limit holds the project, and when
+// it can't record what it did. A wait is no failure: it goes in drive.log, and
+// the next driver tries again.
 func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 	held, err := c.driverLock(t)
 	if err != nil {

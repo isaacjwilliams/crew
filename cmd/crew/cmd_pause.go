@@ -13,6 +13,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -123,8 +124,9 @@ func init() {
 		section: helpTasks,
 		order:   370,
 		usage:   `crew resume [--project P|--all]`,
-		text: `Let a paused project's work go on; the next tick
-follows up what the pause interrupted`,
+		text: `Let a project's work go on after a pause, or a usage
+limit with no lift time; the next tick follows up
+what a pause interrupted`,
 	})
 }
 
@@ -149,7 +151,22 @@ func cmdResume(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
-	return c.resume(projects)
+	if err := c.lock(); err != nil {
+		return err
+	}
+	defer c.unlock()
+	var liftErr error
+	var toResume []*Project
+	for _, p := range projects {
+		found, err := c.liftLimits(p)
+		liftErr = errors.Join(liftErr, err)
+		// resume would say of a project that only a usage limit held that it
+		// isn't paused.
+		if !found || p.Paused() {
+			toResume = append(toResume, p)
+		}
+	}
+	return errors.Join(c.resume(toResume), liftErr)
 }
 
 // scopeFlag is the flag that names scope on a command line: --project P, or
@@ -411,12 +428,10 @@ func plainDuration(secs int) string {
 }
 
 // resume removes the projects' pause marks. It starts no session: crew tick
-// follows up the work a pause interrupted.
+// follows up the work a pause interrupted. It lifts no usage limit, since crew
+// upgrade calls it too, and only the user's own crew resume may (cmdResume). The
+// caller holds the ledger lock.
 func (c *Crew) resume(projects []*Project) error {
-	if err := c.lock(); err != nil {
-		return err
-	}
-	defer c.unlock()
 	var resumed []string
 	for _, p := range projects {
 		if !p.Paused() {

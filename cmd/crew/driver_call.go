@@ -60,7 +60,7 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 		return w
 	}
 	if err != nil {
-		return fail("no call started for %s's step %s, since crew couldn't record it: %v", d.task.ID(), step.Name(), err)
+		return fail("no call started for %s's step %s: %v", d.task.ID(), step.Name(), err)
 	}
 	d.printf("%s: call %s for %s\n", d.task.ID(), call.ID, step.Name())
 
@@ -74,11 +74,11 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 	return d.finish(p, call, ended, got)
 }
 
-// mayCall fails with a wait while the task's project is paused, so no call goes
-// on record. Ask it with the ledger lock held, which crew pause marks the
-// project under, so no pause comes between the answer and the record. A call on
-// record counts as started: a pause that comes later doesn't keep it from
-// starting.
+// mayCall fails with a wait while the task's project is paused or at a usage
+// limit, so no call goes on record. Ask it with the ledger lock held, which crew
+// writes a pause and a limit under, so neither comes between the answer and the
+// record. A call on record counts as started: a pause or a limit that comes
+// later doesn't keep it from starting.
 func (d driver) mayCall() error {
 	p, err := d.ledgerProject(d.task.Project())
 	if err != nil {
@@ -87,7 +87,7 @@ func (d driver) mayCall() error {
 	if err := refuseIfPaused(p); err != nil {
 		return wait{"crew resume", err.Error()}
 	}
-	return nil
+	return d.heldByLimit(p.Name)
 }
 
 // runsDir holds the output of the task's calls, and its drive.log.
@@ -191,8 +191,9 @@ func cantRead(spec agent.Spec, err error) error {
 func seeOutput(spec agent.Spec) string { return " (its output is in " + spec.Output + ")" }
 
 // stay records the end of step's call, which makes no move. When the call
-// reached a usage limit, stay fails with that; otherwise it returns nil, so
-// drive's loop carries on.
+// reached a usage limit, stay fails with a wait, so the driver exits. It exits
+// even when the time the agent gave is already past, or it could run into the
+// limit again and again. Otherwise stay returns nil, so drive's loop carries on.
 func (d driver) stay(step worker.Step, ended CallEnded) error {
 	err := d.write(step.Name()+"'s call "+string(ended.Outcome), func(add func(Payload) Record) error {
 		add(&ended)
@@ -202,11 +203,11 @@ func (d driver) stay(step worker.Step, ended CallEnded) error {
 	if err != nil {
 		return fail("%s stays at %s, since %s (and crew couldn't record that: %v)", d.task.ID(), step.Name(), how, err)
 	}
-	stays := fail("%s stays at %s, since %s", d.task.ID(), step.Name(), how)
+	stays := fmt.Sprintf("%s stays at %s, since %s", d.task.ID(), step.Name(), how)
 	if ended.Outcome == callUsageLimited {
-		return stays
+		return wait{"the usage limit", stays}
 	}
-	d.printf("%v\n", stays)
+	d.printf("%s\n", stays)
 	return nil
 }
 

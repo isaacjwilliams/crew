@@ -105,6 +105,10 @@ var (
 	killed = errors.New("signal: killed")
 	// crashes says the call didn't exit of its own accord, however it exited.
 	crashes = func(error) error { return killed }
+
+	// limitOver is a usage limit that has lifted by the time the agent tells of
+	// it: it stops the driver that met it, and holds back no call after that.
+	limitOver = agent.UsageLimit{Until: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
 )
 
 // taskAt is a task whose newest record says it's in step, in a committed ledger.
@@ -800,9 +804,10 @@ func TestDriverRecordsTheHeadOnceAllACallStartedHasEnded(t *testing.T) {
 	}
 }
 
-// A usage limit stops the driver where it is, with how the call ended on record.
-// The task stays at its step, and the driver started again makes the step's next
-// call. Which ending a call's return and exit come to is
+// A usage limit stops the driver where it is, with how the call ended on record,
+// even when the limit has lifted since. That's no failure: the task stays at its
+// step, and once nothing holds the project's calls, the next driver makes the
+// step's next call. Which ending a call's return and exit come to is
 // TestAReadingSaysHowACallEnded's; here, each ending as the driver records and
 // says it.
 func TestDriverStopsWhenACallIsLimited(t *testing.T) {
@@ -813,7 +818,7 @@ func TestDriverStopsWhenACallIsLimited(t *testing.T) {
 		want    CallEnded // with the turns and usage of the agent's last return, when it gave one
 		says    string    // how the driver says it ended
 	}{
-		"a usage limit": {outcome: agenttest.EndsWith(agent.UsageLimit{Until: until}),
+		"a usage limit that has lifted": {outcome: agenttest.EndsWith(agent.UsageLimit{Until: until}),
 			want: CallEnded{Outcome: callUsageLimited, Until: until, Exited: true},
 			says: "its call reached a usage limit, which lifts at " + until.Local().Format(logTime)},
 		"a usage limit of no known time, then a bad exit": {outcome: agenttest.EndsWith(agent.UsageLimit{}), exit: crashes,
@@ -825,7 +830,9 @@ func TestDriverStopsWhenACallIsLimited(t *testing.T) {
 			task := f.taskAt(t, worker.Observing{})
 			a := watched(t, c.outcome)
 			a.exit = c.exit
-			err := f.driveWith(task, a)
+			if err := f.driveWith(task, a); err != nil {
+				t.Errorf("the driver fails with %v, want no failure", err)
+			}
 
 			records := recordsAfter(t, task, 0)
 			if len(records) != 3 || records[1].Called() == nil || records[2].CallEnded() == nil {
@@ -843,16 +850,23 @@ func TestDriverStopsWhenACallIsLimited(t *testing.T) {
 			if got := *records[2].CallEnded(); !reflect.DeepEqual(got, want) {
 				t.Errorf("the call ended %+v, want %+v", got, want)
 			}
-			says := testTask + " stays at observing, since " + c.says
-			if err == nil || err.Error() != says {
-				t.Errorf("the driver says %v, want %s", err, says)
+			says := "observing waits on the usage limit: " + testTask + " stays at observing, since " + c.says + "\n"
+			if log := f.driveLog(t); !strings.HasSuffix(log, says) {
+				t.Errorf("drive.log holds\n%s\nwant it to end with %q", log, says)
 			}
 
+			if c.want.Until.IsZero() {
+				add(t, task, Record{Payload: &LimitLifted{Limit: records[2].ID}})
+			}
 			again := watched(t, agenttest.Returns(asks))
 			if err := f.driveWith(task, again); err != nil {
 				t.Fatalf("started again, the driver says %v", err)
 			}
-			if next := recordsAfter(t, task, 3); len(again.started) != 1 || next[0].Called() == nil || next[0].Called().Step != at.ID {
+			next := recordsAfter(t, task, 3)
+			if c.want.Until.IsZero() {
+				next = next[1:] // the lift
+			}
+			if len(again.started) != 1 || next[0].Called() == nil || next[0].Called().Step != at.ID {
 				t.Errorf("started again, the driver made %d calls, the first on record as %+v, want one for step %s", len(again.started), next[0], at.ID)
 			}
 		})
@@ -1082,7 +1096,7 @@ var driverWrites = map[string]struct {
 	duringTheCall bool
 	says          string
 }{
-	"a call":                    {agenttest.Returns(foundOne), false, "no call started for " + testTask + "'s step observing, since crew couldn't record it: "},
+	"a call":                    {agenttest.Returns(foundOne), false, "no call started for " + testTask + "'s step observing: "},
 	"a call's end with no move": {agenttest.Returns(foundAndAsks), true, "since crew refused its call's return: it holds both a result and a question (and crew couldn't record that: "},
 	"a move":                    {agenttest.Returns(foundOne), true, "but crew couldn't record the move from observing: "},
 	"a question's move":         {agenttest.Returns(asks), true, "but crew couldn't record the move from observing: "},
