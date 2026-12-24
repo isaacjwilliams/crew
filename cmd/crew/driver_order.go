@@ -2,8 +2,9 @@ package main
 
 import "slices"
 
-// The driver's own records, of the steps a task enters and the calls it makes,
-// each say which of them came before (Record.After). So their order doesn't
+// The driver's own records, of the steps a task enters, the calls it makes and
+// the automated reviews of its passes, each say which of them came before
+// (Record.After). So their order doesn't
 // rest on clocks: a task may move here from a machine whose clock is fast, or
 // this machine's clock may be set back, and a record on file is then timed
 // later than the ones that come after it.
@@ -11,7 +12,7 @@ import "slices"
 // isDriverKind says whether the record is of a kind that says so, whichever
 // command wrote it.
 func (r Record) isDriverKind() bool {
-	return r.Stepped() != nil || r.Called() != nil || r.CallEnded() != nil
+	return r.Stepped() != nil || r.Called() != nil || r.CallEnded() != nil || r.AutomatedReview() != nil
 }
 
 // setAfter gives added back with After set on each of the driver's: the latest
