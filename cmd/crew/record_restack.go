@@ -7,13 +7,13 @@ import "errors"
 // result: crew restack once origin has it, and a step's base check
 // (driver.checkBase) once the branch here does. Either writes it under the
 // ledger lock before the rebase starts, and a restack_ended record settles it.
-// While it's open, no session starts in the task's worktree (launchSession),
-// and the next crew restack finishes it (finishCutShort), or the next base check
-// (settleRestack), so a restack crew was stopped in is never lost and never made
-// twice.
+// While it's open, no session starts in the task's worktree (launchSession), nor
+// does a step's call (mayCall). The next crew restack settles it
+// (finishCutShort), or the next driver (settleRestack), so a restack crew was
+// stopped in is never lost and never made twice.
 //
-// It holds no rebased commit: once origin has the rebase, the branch here moves
-// to origin's tip. A branch that holds Onto may only have merged it (madeIn).
+// It holds no rebased commit, and no word on how far crew got: both find that
+// out from the branch here and origin's (takeRebase).
 type Restack struct {
 	Reason   string `json:"reason"`             // why it's needed: restackReason's answer
 	Branch   string `json:"branch"`             // the task's branch
