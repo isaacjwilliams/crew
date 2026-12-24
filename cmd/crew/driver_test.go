@@ -121,12 +121,7 @@ func (f testCrew) taskAt(t *testing.T, step worker.Step, fields ...string) Task 
 func (f testCrew) enter(t *testing.T, task Task, step worker.Step) Task {
 	t.Helper()
 	f.inProcess = true
-	data, err := worker.Data(step)
-	if err != nil {
-		t.Fatal(err)
-	}
-	head, _ := branchHead(task) // a task whose worktree the test doesn't make has none
-	add(t, task, Record{Payload: &Stepped{Step: step.Name(), Move: "dispatch", Head: head, Data: data}})
+	f.moves(t, task, "dispatch", step)
 	if err := f.commitLedger("a task at " + step.Name()); err != nil {
 		t.Fatal(err)
 	}

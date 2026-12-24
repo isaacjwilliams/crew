@@ -941,7 +941,8 @@ func (f testCrew) moves(t *testing.T, task Task, move string, step worker.Step) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	add(t, task, Record{Payload: &Stepped{Step: step.Name(), Move: move, Data: data}})
+	head, _ := branchHead(task) // a task whose worktree the test doesn't make has none
+	add(t, task, Record{Payload: &Stepped{Step: step.Name(), Move: move, Head: head, Data: data}})
 }
 
 // A call that runs again leaves no error to say how the one before it ended, so
