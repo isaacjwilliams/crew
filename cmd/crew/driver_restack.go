@@ -41,8 +41,7 @@ func (d driver) followBase(records []Record, step worker.WithUser) (*stepMove, e
 		}
 		return unlessLast(records, stepMove{"ParentMoved", step.ParentMoved(target)}), nil
 	}
-	// A PR can only target its base once the branch starts there.
-	if idx.retargetReason(t, repo) == "" || !idx.onBase(t, repo) {
+	if idx.retargetReason(t, repo) == "" || !idx.prCanFollow(t, repo) {
 		return nil, nil
 	}
 	return unlessLast(records, stepMove{"BaseChanged", step.BaseChanged(idx.effectiveBase(t))}), nil
@@ -106,9 +105,9 @@ func (d driver) restackStep(step worker.Restacking) error {
 }
 
 // retargetStep is Retargeting's work: it points the task's PR at its base, once
-// origin has the branch as it is here. The hand-over comes next. It leaves the PR
-// alone when the branch no longer starts on its base, since the hand-over's base
-// check moves them both.
+// origin has the branch as it is here. The hand-over comes next. When the PR can't
+// follow the branch there yet (prCanFollow), it stays: the hand-over's base check
+// moves them both.
 func (d driver) retargetStep(step worker.Retargeting) error {
 	p, held, err := d.holdWorktree()
 	if err != nil {
@@ -123,21 +122,21 @@ func (d driver) retargetStep(step worker.Retargeting) error {
 		if err := errors.Join(behind, d.pushBranch()); err != nil {
 			return err
 		}
-		if err := d.retargetIfOnBase(p); err != nil {
+		if err := d.retargetIfReady(p); err != nil {
 			return err
 		}
 		return d.ownMove(step, stepMove{"Retargeted", step.Retargeted()}, "")
 	})
 }
 
-// retargetIfOnBase points the task's PR at its base (retargetToBase) if the
-// branch starts there.
-func (d driver) retargetIfOnBase(p *Project) error {
+// retargetIfReady points the task's PR at its base (retargetToBase) if that
+// brings only the task's own commits there (prCanFollow).
+func (d driver) retargetIfReady(p *Project) error {
 	defer d.unlock()
 	if err := d.lock(); err != nil {
 		return err
 	}
-	if !d.branches(p.Name).onBase(d.task, p.Repo()) {
+	if !d.branches(p.Name).prCanFollow(d.task, p.Repo()) {
 		return nil
 	}
 	return d.retargetToBase(p, d.branchPlacement(p))

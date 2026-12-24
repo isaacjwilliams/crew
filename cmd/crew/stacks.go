@@ -332,6 +332,14 @@ func startsOnBase(t Task, repo string) bool {
 	return bs != "" && gitOK(repo, "merge-base", "--is-ancestor", bs, "refs/remotes/origin/"+t.Base())
 }
 
+// prCanFollow: pointing t's PR at its base would bring only t's own commits
+// there. The branch needs no rebase (onBase), and holds no other commits its base
+// lacks (startsOnBase), such as an abandoned parent's once the task moved to that
+// parent's own base. onBase alone lets a stacked branch with such commits through.
+func (idx Branches) prCanFollow(t Task, repo string) bool {
+	return idx.onBase(t, repo) && startsOnBase(t, repo)
+}
+
 // restackTarget is the commit a stacked task's branch belongs on now: the tip of
 // its effective base on origin, as last fetched. Empty if that branch isn't on
 // origin.
