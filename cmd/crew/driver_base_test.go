@@ -331,47 +331,185 @@ func (f testCrew) prTargets(t *testing.T, task Task, base string) {
 	f.set(t, task, "pr_base", base)
 }
 
-// Origin has nothing to do with a worktree that's off the task's branch, so a
-// hand-over that can't catch up with origin for it fails, and says why. Any other
-// step starts.
-func TestHandingOverFailsOnAWorktreeOffItsBranch(t *testing.T) {
-	f, task := baseCheckedTask(t, true)
-	f.pushFromElsewhere(t, testBranch, "theirs.go", "package a // pushed from elsewhere\n")
-	gitRepo{t, f.worktree()}.git("switch", "-q", "-c", "elsewhere")
-	f.wantStarts(t, task, worker.Observing{})
+// The ways a worktree can be off the task's branch.
+var offTheBranch = map[string]struct {
+	leave []string // git's arguments
+	on    string   // what crew says the worktree is on
+}{
+	"on another branch":  {[]string{"switch", "-q", "-c", "elsewhere"}, "elsewhere"},
+	"on a detached HEAD": {[]string{"switch", "-q", "--detach"}, "no branch"},
+}
 
-	f.enter(t, task, worker.HandingOver{})
-	if err := f.driveWith(task, watched(t)); err == nil || !strings.Contains(err.Error(), "crew can't fast-forward "+testBranch) {
-		t.Errorf("the driver says %v, want that it can't fast-forward the branch", err)
+// offBranchSays is why the driver goes no further with the worktree wt on on.
+func offBranchSays(wt, on string) string {
+	return testTask + " goes no further: the worktree isn't on the task's branch, " + testBranch + "; " + wt + " is on " + on
+}
+
+// checkout is what the worktree wt has checked out, and its changes.
+func checkout(wt gitRepo) string {
+	return strings.Join([]string{wt.git("rev-parse", "--abbrev-ref", "HEAD"), wt.git("rev-parse", "HEAD"), wt.git("status", "--porcelain")}, "\n")
+}
+
+// wantStopsOffBranch drives the task, and checks that the driver starts no call,
+// leaves the task at step and the checkout wt as it was, and says wt is on on.
+func (f testCrew) wantStopsOffBranch(t *testing.T, task Task, step worker.Step, wt gitRepo, on string) {
+	t.Helper()
+	before := checkout(wt)
+	a := watched(t)
+	err := f.driveWith(task, a)
+	if want := offBranchSays(wt.repo, on); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("the driver says %v, want %s", err, want)
 	}
-	if log := f.driveLog(t); strings.Contains(log, "handing-over waits") {
-		t.Errorf("drive.log says the hand-over waits:\n%s", log)
+	if len(a.started) != 0 || lastStep(t, task) != step.Name() {
+		t.Errorf("the driver started %d call(s), and left the task at %s; want none, at %s", len(a.started), lastStep(t, task), step.Name())
+	}
+	if after := checkout(wt); after != before {
+		t.Errorf("the checkout changed to\n%s\nfrom\n%s", after, before)
 	}
 }
 
-// While GitHub is out of reach too, the hand-over waits, and drive.log names the
-// fault in the worktree. It fails on that fault once GitHub answers.
-func TestHandingOverLogsALocalFaultWhileItWaits(t *testing.T) {
+// With the worktree off the task's branch and no rebase due, no step that
+// checks its base starts, however often the task is driven, until the worktree
+// is back on it. Origin gets the task's own commits meanwhile.
+func TestNoBaseCheckedStepStartsOnAWorktreeOffItsBranch(t *testing.T) {
+	// Each moves one side of the branch, and returns what origin's is to hold:
+	// every commit made here, or what was pushed from elsewhere.
+	for name, origin := range map[string]func(t *testing.T, f testCrew, wt gitRepo) string{
+		"with origin level": func(_ *testing.T, _ testCrew, wt gitRepo) string {
+			return wt.git("rev-parse", "HEAD")
+		},
+		"with origin behind": func(_ *testing.T, _ testCrew, wt gitRepo) string {
+			wt.commit("more", "more.go", "package a // more\n")
+			return wt.git("rev-parse", "HEAD")
+		},
+		"with origin ahead": func(t *testing.T, f testCrew, _ gitRepo) string {
+			f.pushFromElsewhere(t, testBranch, "theirs.go", "package a // pushed from elsewhere\n")
+			return f.originsBranch(t)
+		},
+	} {
+		for how, off := range offTheBranch {
+			for _, step := range []worker.Step{worker.Observing{}, worker.HandingOver{}} {
+				t.Run(step.Name()+", "+how+", "+name, func(t *testing.T) {
+					f, task := baseCheckedTask(t, true)
+					wt := gitRepo{t, f.worktree()}
+					want := origin(t, f, wt)
+					wt.git(off.leave...)
+					f.enter(t, task, step)
+					for range 2 {
+						f.wantStopsOffBranch(t, task, step, wt, off.on)
+						if at := f.originsBranch(t); at != want {
+							t.Errorf("origin's branch is at %s, want %s", at, want)
+						}
+					}
+
+					wt.git("switch", "-q", testBranch)
+					if to := f.driveOn(t, task); to != step.Name() {
+						t.Errorf("back on its branch, the driver came to the work of %q, want %s", to, step.Name())
+					}
+				})
+			}
+		}
+	}
+}
+
+// When git can't say what the worktree is on, the driver doesn't either.
+func TestNoBaseCheckedStepStartsOnAHeadGitCantRead(t *testing.T) {
 	f, task := baseCheckedTask(t, true)
-	f.pushFromElsewhere(t, testBranch, "theirs.go", "package a // pushed from elsewhere\n")
-	gitRepo{t, f.worktree()}.git("switch", "-q", "-c", "elsewhere")
-	f.enter(t, task, worker.HandingOver{})
-	fault := "crew can't fast-forward " + testBranch
-
-	f.fakes.gh.Down = true
-	if err := f.driveWith(task, watched(t)); err != nil {
-		t.Errorf("the driver says %v while GitHub is out of reach, want it to wait", err)
+	wt := gitRepo{t, f.worktree()}
+	head := wt.git("rev-parse", "--path-format=absolute", "--git-path", "HEAD")
+	if err := os.WriteFile(head, []byte("ref: refs/heads/a..b\n"), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	// As it exits, the driver logs that fault again in an entry of its own.
-	_, waits, _ := strings.Cut(f.driveLog(t), "handing-over waits on origin or GitHub")
-	waits, _, _ = strings.Cut(waits, "the branch isn't level with origin")
-	if !strings.Contains(waits, fault) {
-		t.Errorf("drive.log doesn't say %q where the hand-over waits:\n%s", fault, f.driveLog(t))
+	err := f.driveWith(f.enter(t, task, worker.Observing{}), watched(t))
+	want := testTask + " goes no further: crew couldn't check that the worktree is on the task's branch: exit status 128"
+	if err == nil || err.Error() != want {
+		t.Errorf("the driver says %v, want %s", err, want)
 	}
+}
 
-	f.fakes.gh.Down = false
-	if err := f.driveWith(task, watched(t)); err == nil || !strings.Contains(err.Error(), fault) {
-		t.Errorf("the driver says %v once GitHub answers, want %q", err, fault)
+// A task pointed at a checkout of another branch while git or GitHub works for
+// its base check starts no step there. A rebase still due is a call's to make,
+// told the worktree is off the branch; otherwise every driver fails.
+func TestBaseCheckStopsAtAWorktreeMovedMeanwhile(t *testing.T) {
+	for name, c := range map[string]struct {
+		withPR bool
+		move   func(t *testing.T, f testCrew)
+		hold   func(t *testing.T, f testCrew) (started, release func())
+		due    bool // whether the rebase is still due, not made
+	}{
+		"while crew rebases":               {withPR: true, move: parentGetsCommits, hold: holdBranchRebase, due: true},
+		"while crew's rebase conflicts":    {withPR: true, move: conflictingParent, hold: holdBranchRebase, due: true},
+		"while crew pushes, before its PR": {withPR: false, move: parentGetsCommits, hold: holdPush, due: false},
+		"while GitHub retargets the PR":    {withPR: true, move: parentSquashMerged, hold: holdRetarget, due: false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task := baseCheckedTask(t, c.withPR)
+			elsewhere := gitRepo{t, filepath.Join(t.TempDir(), "elsewhere")}
+			gitRepo{t, f.repo}.git("worktree", "add", "-q", "-b", "elsewhere", elsewhere.repo)
+			before, was := f.branchState(t), checkout(elsewhere)
+			c.move(t, f)
+			done := f.changeWhile(t, c.hold, func() { f.set(t, task, "worktree", elsewhere.repo) })
+			f.enter(t, task, worker.Observing{})
+			if c.due {
+				f.wantToBeSettled(t, task, parentTask+" moved, and "+string(offItsBranch))
+				done()
+				// The branch is as it was in the worktree crew rebased it in.
+				f.wantUntouched(t, task, before)
+			} else {
+				f.wantStopsOffBranch(t, task, worker.Observing{}, elsewhere, "elsewhere")
+				done()
+				f.wantStopsOffBranch(t, task, worker.Observing{}, elsewhere, "elsewhere")
+				if here := (gitRepo{t, f.repo}).git("rev-parse", testBranch); f.originsBranch(t) != here {
+					t.Errorf("origin's branch is at %s, want it at %s, as here", f.originsBranch(t), here)
+				}
+			}
+			if now := checkout(elsewhere); now != was {
+				t.Errorf("the other checkout changed to\n%s\nfrom\n%s", now, was)
+			}
+		})
+	}
+}
+
+// A hand-over fails on every fault on this machine whether or not origin and
+// GitHub answer.
+func TestHandingOverFailsOnALocalFaultWhileOriginIsAway(t *testing.T) {
+	for name, fault := range map[string]func(t *testing.T, f testCrew, wt gitRepo){
+		"a worktree off its branch": func(_ *testing.T, _ testCrew, wt gitRepo) { wt.git("switch", "-q", "-c", "elsewhere") },
+		"a worktree off its branch, with origin ahead": func(t *testing.T, f testCrew, wt gitRepo) {
+			f.pushFromElsewhere(t, testBranch, "theirs.go", "package a // pushed from elsewhere\n")
+			wt.git("switch", "-q", "-c", "elsewhere")
+		},
+		"a branch that can't be fast-forwarded": func(t *testing.T, f testCrew, wt gitRepo) {
+			f.pushFromElsewhere(t, testBranch, "theirs.go", "package a // pushed from elsewhere\n")
+			wt.write("theirs.go", "package a // in the way\n")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task := baseCheckedTask(t, true)
+			wt := gitRepo{t, f.worktree()}
+			fault(t, f, wt)
+			wt.git("fetch", "-q", "origin")
+			f.enter(t, task, worker.HandingOver{})
+
+			err := f.driveWith(task, watched(t))
+			if err == nil || !strings.Contains(err.Error(), testBranch) {
+				t.Fatalf("with both there, the driver says %v, want the fault", err)
+			}
+			want := err.Error()
+			for away, both := range map[string]struct{ origin, github bool }{
+				"origin": {origin: true}, "GitHub": {github: true}, "both": {true, true},
+			} {
+				if both.origin {
+					cutOff(wt)
+				}
+				f.fakes.gh.Down = both.github
+				if err := f.driveWith(task, watched(t)); err == nil || err.Error() != want {
+					t.Errorf("with %s away, the driver says %v, want %s", away, err, want)
+				}
+				f.reconnect(wt)
+				f.fakes.gh.Down = false
+			}
+		})
 	}
 }
 
@@ -528,10 +666,24 @@ func TestBaseCheckStartsOverWhenTheBaseChangesMeanwhile(t *testing.T) {
 	}
 }
 
-// parentGetsCommits and parentSquashMerged are parentMoves' first two moves,
-// for a test that doesn't need where they lead.
+// parentGetsCommits, parentSquashMerged and parentRebased are parentMoves'
+// moves, for a test that doesn't need where they lead.
 func parentGetsCommits(t *testing.T, f testCrew)  { parentMoves[0].move(t, f) }
 func parentSquashMerged(t *testing.T, f testCrew) { parentMoves[1].move(t, f) }
+func parentRebased(t *testing.T, f testCrew)      { parentMoves[2].move(t, f) }
+
+// parentMergeCommitted merges the parent into main with a merge commit, and
+// deletes its branch.
+func parentMergeCommitted(t *testing.T, f testCrew) {
+	t.Helper()
+	g := gitRepo{t, filepath.Join(t.TempDir(), "merger")}
+	runIn(t, f.origin, "git", "clone", "-q", "-b", "main", f.origin, g.repo)
+	g.git("merge", "-q", "--no-ff", "origin/"+parentBranch)
+	g.git("push", "-q", "origin", "main", ":"+parentBranch)
+	if err := f.parent().SetStatus(Merged, "crew sync"); err != nil {
+		t.Fatal(err)
+	}
+}
 
 // A task whose parent is abandoned while crew rebases it onto that parent
 // waits on the lead, as one whose parent was abandoned before, with its branch
@@ -598,23 +750,6 @@ func TestBaseCheckKeepsNoRebaseOfABranchTheTaskHasLeft(t *testing.T) {
 	f.wantUntouched(t, task, before)
 }
 
-// A rebase moves the branch in the worktree it was made in, even when the task
-// file names another by the time it's done.
-func TestBaseCheckMovesTheBranchInTheWorktreeItRebasedIn(t *testing.T) {
-	f, task := baseCheckedTask(t, true)
-	old := task.Get("base_sha")
-	elsewhere := filepath.Join(t.TempDir(), "elsewhere")
-	gitRepo{t, f.repo}.git("worktree", "add", "-q", "-b", "elsewhere", elsewhere)
-	onto, base := parentMoves[0].move(t, f)
-	done := f.changeWhile(t, holdBranchRebase, func() { f.set(t, task, "worktree", elsewhere) })
-	f.wantStarts(t, task, worker.Observing{})
-	done()
-	f.wantOn(t, task, onto, base, old, 1)
-	if head := (gitRepo{t, elsewhere}).git("symbolic-ref", "--short", "HEAD"); head != "elsewhere" {
-		t.Errorf("the other worktree is on %s, want elsewhere", head)
-	}
-}
-
 // wantToBeSettled drives the task, and checks that it goes from observing to
 // resolving with no call, told why.
 func (f testCrew) wantToBeSettled(t *testing.T, task Task, why string) {
@@ -661,14 +796,8 @@ func TestAStepStartsOnceItsRebaseIsSettled(t *testing.T) {
 		},
 		"on a merge commit": func(t *testing.T, f testCrew) (string, string) {
 			f.pushFromElsewhere(t, "main", "page.go", "package a // main pages its own way\n")
-			g := gitRepo{t, filepath.Join(t.TempDir(), "merger")}
-			runIn(t, f.origin, "git", "clone", "-q", "-b", "main", f.origin, g.repo)
-			g.git("merge", "-q", "--no-ff", "origin/"+parentBranch)
-			g.git("push", "-q", "origin", "main")
-			if err := f.parent().SetStatus(Merged, "crew sync"); err != nil {
-				t.Fatal(err)
-			}
-			return g.git("rev-parse", "HEAD"), "main"
+			parentMergeCommitted(t, f)
+			return gitRepo{t, f.origin}.git("rev-parse", "main"), "main"
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

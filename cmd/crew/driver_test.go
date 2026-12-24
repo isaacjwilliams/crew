@@ -694,11 +694,12 @@ func TestDriverRefusesWorkItCouldLoseOrCantFind(t *testing.T) {
 			}
 			return foundNone, []string{"crew couldn't check that the worktree is clean: exit status 128"}
 		}},
-		"a HEAD git can't read": {worker.Observing{}, func(wt gitRepo) (string, []string) {
+		// Not a base-checked step, which would fail before its call starts.
+		"a HEAD git can't read": {worker.ProposingSplit{}, func(wt gitRepo) (string, []string) {
 			if err := os.WriteFile(wt.git("rev-parse", "--path-format=absolute", "--git-path", "HEAD"), []byte("ref: refs/heads/a..b\n"), 0o644); err != nil {
 				wt.t.Fatal(err)
 			}
-			return foundNone, []string{"crew couldn't check that the worktree is on the task's branch: exit status 128"}
+			return asks, []string{"crew couldn't check that the worktree is on the task's branch: exit status 128"}
 		}},
 		"a commit the branch doesn't hold, in a split's piece": {worker.ProposingSplit{}, func(wt gitRepo) (string, []string) {
 			stray := strayCommit(wt)

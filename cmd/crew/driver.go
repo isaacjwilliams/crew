@@ -57,7 +57,6 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 		}
 		rests, err := d.advance(p)
 		if w, waits := errors.AsType[wait](err); waits {
-			// All of err: it can hold a local fault beside the wait.
 			d.noteWait(p.step.Name()+" waits on "+w.on, err)
 			return nil
 		}
