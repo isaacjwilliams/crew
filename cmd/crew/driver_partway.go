@@ -91,7 +91,11 @@ func (d driver) pickUp(p taskPlace) error {
 		ended.Usage = agent.Usage{}
 	}
 	ended.LastActive = cmp.Or(lastWrote(spec.Output), call.At)
-	return d.finish(p, call, ended, got)
+	if err := d.finish(p, call, ended, got); err != nil {
+		return err
+	}
+	d.syncWithOrigin() // drive's first sync left the branch alone while the call was open
+	return nil
 }
 
 // reasonToEnd is how a call ends that crew has a reason to end, with the task at
