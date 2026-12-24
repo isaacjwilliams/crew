@@ -86,7 +86,6 @@ func (d driver) askAtLimit(step worker.Caller, tried tries) error {
 
 // The moves back into a step: its question was answered, or the conflict its
 // base check had sent to Resolving was settled, with or without a judge's say.
-// NeedsReview also enters GatheringEvidence after a conflict found elsewhere.
 const (
 	moveAnswered    = "Answered"
 	moveConflicted  = "Conflicted"
@@ -213,30 +212,23 @@ func answersTold(records []Record) []string {
 // came before it is lost.
 func sinceItCame(records []Record) []Record {
 	entries := steppedInOrder(records)
-	// ownConflict says whether entries[i] sent the task to settle a conflict
-	// that the base check of the step it's in now found.
-	ownConflict := func(i int) bool {
-		return i > 0 && entries[i].Stepped().Move == moveConflicted &&
-			entries[i-1].Stepped().Step == entries[len(entries)-1].Stepped().Step
-	}
 	var since []Record
 	for i := len(entries) - 1; i >= 0; i-- {
 		since = append(since, entries[i])
-		switch entries[i].Stepped().Move {
 		// OpeningPR has a NoReview too. It goes to HandingOver, which makes no
-		// call, so matching it here changes nothing a call is told.
-		case moveResolved, moveNoReview:
+		// call, so matching it here changes nothing a call is told. Any of the three
+		// may have settled another step's conflict: the check below stops there.
+		switch entries[i].Stepped().Move {
+		case moveResolved, moveNoReview, moveNeedsReview:
 			i = conflictSettledAt(entries, i)
-		// After another step's conflict, this move comes to the step anew.
-		case moveNeedsReview:
-			if c := conflictSettledAt(entries, i); ownConflict(c) {
-				i = c
-			}
 		}
 		if i == 0 {
 			break
 		}
-		if !ownConflict(i) && !sameStep(records, entries[i-1], entries[i]) {
+		// The step's base check found a conflict, and the task has come back to it.
+		cameBack := entries[i].Stepped().Move == moveConflicted &&
+			entries[i-1].Stepped().Step == entries[len(entries)-1].Stepped().Step
+		if !cameBack && !sameStep(records, entries[i-1], entries[i]) {
 			break
 		}
 	}

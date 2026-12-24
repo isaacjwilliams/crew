@@ -689,6 +689,12 @@ func TestAnswersTold(t *testing.T) {
 	}
 }
 
+// resolution is a step that settles a conflict: Resolving or ResolvingRestack.
+type resolution interface {
+	worker.Step
+	ResolvedAfterReview(worker.Resolved) worker.JudgingResolution
+}
+
 // A resolution judged to need a review brings the task back to the step it's in
 // only when that step's own base check found the conflict. From any other
 // conflict, the task comes to the step anew.
@@ -717,6 +723,16 @@ func TestAnswersToldAfterAResolutionThatNeedsReview(t *testing.T) {
 	withUser := func(t *testing.T, f testCrew, task Task) {
 		handsOver(t, f, task)
 		f.moves(t, task, "HandedOver", worker.HandingOver{}.HandedOver())
+	}
+	// fromUser has a move of the branch conflict once the task is with the user,
+	// and the resolution judged.
+	type moves = func(t *testing.T, f testCrew, task Task)
+	fromUser := func(resolving resolution, verdict string) moves {
+		return func(t *testing.T, f testCrew, task Task) {
+			withUser(t, f, task)
+			f.moves(t, task, moveConflicted, resolving)
+			f.judges(t, task, resolving.ResolvedAfterReview(worker.Resolved{}), verdict)
+		}
 	}
 	for name, c := range map[string]struct {
 		moves func(t *testing.T, f testCrew, task Task)
@@ -760,24 +776,9 @@ func TestAnswersToldAfterAResolutionThatNeedsReview(t *testing.T) {
 			handsOver(t, f, task)
 			f.judgesAConflict(t, task, worker.HandingOver{}, moveNeedsReview)
 		}, nil},
-		"a merge's conflict": {func(t *testing.T, f testCrew, task Task) {
-			withUser(t, f, task)
-			resolving := worker.MergingBase{}.Conflicted()
-			f.moves(t, task, moveConflicted, resolving)
-			f.judges(t, task, resolving.ResolvedAfterReview(worker.Resolved{}), moveNeedsReview)
-		}, nil},
-		"a restack's conflict": {func(t *testing.T, f testCrew, task Task) {
-			withUser(t, f, task)
-			resolving := worker.Restacking{}.Conflicted()
-			f.moves(t, task, moveConflicted, resolving)
-			f.judges(t, task, resolving.ResolvedAfterReview(worker.Resolved{}), moveNeedsReview)
-		}, nil},
-		"a merge's conflict needing no review": {func(t *testing.T, f testCrew, task Task) {
-			withUser(t, f, task)
-			resolving := worker.MergingBase{}.Conflicted()
-			f.moves(t, task, moveConflicted, resolving)
-			f.judges(t, task, resolving.ResolvedAfterReview(worker.Resolved{}), moveNoReview)
-		}, nil},
+		"a merge's conflict":                   {fromUser(worker.MergingBase{}.Conflicted(), moveNeedsReview), nil},
+		"a restack's conflict":                 {fromUser(worker.Restacking{}.Conflicted(), moveNeedsReview), nil},
+		"a merge's conflict needing no review": {fromUser(worker.MergingBase{}.Conflicted(), moveNoReview), nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
