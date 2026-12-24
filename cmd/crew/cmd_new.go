@@ -6,6 +6,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -906,11 +907,12 @@ func checkEvidence(t Task, repo string) error {
 	// staleness check need no more.
 	recorded := Evidence{}
 	var notRun, failed []int
-	for c, r := range recordedEvidence(records) {
+	evidence := recordedEvidence(records)
+	for _, c := range slices.Sorted(maps.Keys(evidence)) {
 		if c > n {
 			continue // a criterion the brief no longer has
 		}
-		e := r.Evidence()
+		e := evidence[c].Evidence()
 		recorded[c] = EvidenceItem{Commit: e.Commit}
 		if _, userCheck := userChecked[c]; !e.Ran && !userCheck {
 			notRun = append(notRun, c)
@@ -924,12 +926,10 @@ func checkEvidence(t Task, repo string) error {
 			fmt.Sprintf(": run each one's check, and record it with crew record-evidence %s <n> --on <sha> --ran '<what ran and what it showed>'", t.ID()))
 	}
 	if len(notRun) > 0 {
-		slices.Sort(notRun)
 		return refuseEvidence(fmt.Sprintf("evidence for acceptance criteria %s is recorded as not run", numberList(notRun)),
 			". Run each check the ways the project's AGENTS.md, docs and memory give, and record it with --ran; if none works, ask with crew ask, saying what you tried, and set status needs-input. Only a user check may be left to the user: one the user agreed to, recorded with crew user-check")
 	}
 	if len(failed) > 0 {
-		slices.Sort(failed)
 		return refuseEvidence(fmt.Sprintf("the newest evidence for acceptance criteria %s says the check failed", numberList(failed)),
 			fmt.Sprintf(": fix what each found, run its check again, and record it with crew record-evidence %s <n> --on <sha> --ran '<what ran and what it showed>'", t.ID()))
 	}
