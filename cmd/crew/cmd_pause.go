@@ -166,7 +166,6 @@ func cmdResume(c *Crew, args []string) error {
 			toResume = append(toResume, p)
 		}
 	}
-	// resume lets go of the ledger lock, so nothing is written after it.
 	return errors.Join(c.resume(toResume), liftErr)
 }
 
@@ -430,12 +429,9 @@ func plainDuration(secs int) string {
 
 // resume removes the projects' pause marks. It starts no session: crew tick
 // follows up the work a pause interrupted. It lifts no usage limit, since crew
-// upgrade calls it too, and only the user's own crew resume may (cmdResume).
+// upgrade calls it too, and only the user's own crew resume may (cmdResume). The
+// caller holds the ledger lock.
 func (c *Crew) resume(projects []*Project) error {
-	if err := c.lock(); err != nil {
-		return err
-	}
-	defer c.unlock()
 	var resumed []string
 	for _, p := range projects {
 		if !p.Paused() {
