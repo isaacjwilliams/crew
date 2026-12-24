@@ -186,7 +186,9 @@ type (
 	// WithReader is a spike that has concluded: its report waits on its reader.
 	WithReader struct {
 		ongoing
-		Reader string `json:"reader"` // who reads the report, as a question names who answers it: goal-lead or user
+		// Reader is who reads the report, as a question names who answers it:
+		// goal-lead or user. It's on record for people: crew decides nothing from it.
+		Reader string `json:"reader"`
 	}
 	Delivered struct{} // merged, or a spike whose reader is through with its report
 	Abandoned struct{}

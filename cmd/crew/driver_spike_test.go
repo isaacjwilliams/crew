@@ -112,13 +112,14 @@ func TestDriverLetsASpikesCallRunPastItsTimeBox(t *testing.T) {
 	working := make(chan struct{})
 	a := watched(t, agenttest.ReturnsThenAgain(returning(worker.Concluded{Conclusion: "half-way"}), returning(worker.Concluded{Conclusion: "yes"}), working))
 	a.starting = onlyOneStarts(a)
+	const enoughLooks = 5 // times the driver sees the call still running, and leaves it
 	looks := 0
 	var look func()
 	look = func() {
 		if looks++; looks == 1 {
 			startedHoursAgo(t, task)
 		}
-		if looks < 5 {
+		if looks < enoughLooks {
 			a.during = look
 			return
 		}
@@ -133,7 +134,7 @@ func TestDriverLetsASpikesCallRunPastItsTimeBox(t *testing.T) {
 	if err := f.drive(task, a, stepPrompt); err != nil {
 		t.Fatal(err)
 	}
-	if looks < 5 {
+	if looks < enoughLooks {
 		t.Fatalf("the driver looked at the call %d times, too few to see it work on", looks)
 	}
 	if !strings.Contains(a.started[0].Prompt, "Time box: one hour.") {

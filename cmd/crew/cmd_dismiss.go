@@ -18,11 +18,12 @@ used to settle its draft's item (used by leads)`,
 	})
 }
 
-// crew dismiss TASK: records that a lead is through with a done spike, so crew
-// status no longer lists it as waiting on the user. Nothing else dismisses
+// crew dismiss TASK: records that a lead is through with the report of a spike
+// that has concluded, whether it's done or reported. Nothing else dismisses
 // one: a spike stays until a lead has read its report with the user, or used
-// it to settle the item its draft still had to learn. A spike whose report waits
-// in the step WithReader moves on to Delivered in the same commit.
+// it to settle the item its draft still had to learn. crew status then no longer
+// lists a done spike as waiting on the user, and a reported one moves from
+// WithReader to Delivered in the same commit, which makes it done.
 func cmdDismiss(c *Crew, args []string) error {
 	if len(args) != 1 {
 		return usage(`crew dismiss TASK`)

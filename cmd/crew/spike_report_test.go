@@ -20,7 +20,7 @@ func TestWhatFollowsASpikeWaitsUntilItIsDelivered(t *testing.T) {
 		{"working, with no record of a step", func(*testing.T, testCrew, Task) {}, false},
 		{"done, with no record of a step", func(t *testing.T, f testCrew, spike Task) { f.set(t, spike, "status", "done") }, true},
 		{"in the wait for its reader", reportWaits, false},
-		{"in that wait, and done before it had a step", func(t *testing.T, f testCrew, spike Task) {
+		{"in that wait, though its front matter says done", func(t *testing.T, f testCrew, spike Task) {
 			f.set(t, spike, "status", "done")
 			reportWaits(t, f, spike)
 		}, false},

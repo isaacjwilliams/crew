@@ -83,6 +83,23 @@ func TestStepPromptIsFilledInFromTheTask(t *testing.T) {
 	}
 }
 
+// A Plan that writes one of the prompts' own keys, as crew's own briefs can,
+// reaches the call as it's written.
+func TestStepPromptKeepsAPlansWords(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t, "kind: spike")
+	if err := task.AppendToSection("## Plan", "Try {{WORK_START}} and {{TASK}} in a prompt."); err != nil {
+		t.Fatal(err)
+	}
+	prompt, err := stepPrompt(task, worker.Trying{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "<plan>\nTry {{WORK_START}} and {{TASK}} in a prompt.\n</plan>"; !strings.Contains(prompt, want) {
+		t.Errorf("the prompt lacks %q:\n%s", want, prompt)
+	}
+}
+
 // A step's prompt and agents/implementer.md give the same instructions, for as
 // long as workers run from that file. These are some that both word the same: when
 // one side changes its words, the other's need the same change.
