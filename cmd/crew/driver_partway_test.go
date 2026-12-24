@@ -556,6 +556,43 @@ func TestDriverEndsACallItStartsNoneAfter(t *testing.T) {
 	}
 }
 
+// A call whose return is to be dropped is ended even when crew can't read what
+// it wrote, so nothing goes on working for a task that's over or stopped.
+func TestDriverEndsACallItCantReadWhenItsReturnIsDropped(t *testing.T) {
+	observing := worker.Observing{}
+	for name, c := range map[string]struct {
+		then  func(testCrew, Task) // before the next driver starts
+		want  CallOutcome
+		moves []string
+	}{
+		"its task merged":  {func(_ testCrew, task Task) { end(t, task, Merged) }, callCutShort, []string{"Merged"}},
+		"its task stopped": {func(f testCrew, task Task) { f.enter(t, task, worker.Stop(observing)) }, callStopped, []string{"dispatch"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			nothingLeftRunning(t)
+			running := []int{42}
+			callGroupRunning = func(proc.Group) ([]int, error) { return running, nil }
+			endCallGroup = func(proc.Group, time.Duration) ([]int, error) { running = nil; return nil, nil }
+			task := f.taskAt(t, observing)
+			a := watched(t, agenttest.Returns(foundOne))
+			f.leaveAReturnedCall(t, task, a, false)
+			c.then(f, task)
+			a.readErr = errors.New("permission denied")
+			if err := f.driveWith(task, a); err != nil {
+				t.Fatal(err)
+			}
+			if running != nil {
+				t.Error("the call still runs")
+			}
+			if ends := callEnds(t, task); len(ends) != 1 || ends[0].Outcome != c.want {
+				t.Errorf("the call's ends are %+v, want one, %s", ends, c.want)
+			}
+			wantMoves(t, task, c.moves...)
+		})
+	}
+}
+
 // What a session's calls record as spent adds up to what it did spend, when
 // crew picked one of them up. That call had exited by itself, so the session's
 // later totals count it. When it returned only as crew went to end it, crew

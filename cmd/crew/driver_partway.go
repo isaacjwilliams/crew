@@ -50,6 +50,9 @@ func (d driver) pickUp(p taskPlace) error {
 	}
 	if err == nil {
 		err = d.readLeft(spec, &said) // what it wrote as it ended
+		if endReason != nil {
+			err = nil // what it returned is dropped, so only what it cost may be missing
+		}
 	}
 	if err != nil {
 		return d.noEnd(p.step, call, err)
@@ -90,10 +93,10 @@ func (d driver) pickUp(p taskPlace) error {
 }
 
 // reasonToEnd is how a call ends that crew has a reason to end, with the task at
-// p: its Outcome and Why alone. It's nil when crew has none. done is whether the
-// call is done. A stop is a move, which takes the driver lock, so none comes
-// while this driver runs.
-func (d driver) reasonToEnd(p taskPlace, done bool) (*CallEnded, error) {
+// p: its Outcome and Why alone. It's nil when crew has none. mayBeDone is whether
+// the call is done, as far as crew can tell. A stop is a move, which takes the
+// driver lock, so none comes while this driver runs.
+func (d driver) reasonToEnd(p taskPlace, mayBeDone bool) (*CallEnded, error) {
 	over, err := d.overNow()
 	if err != nil {
 		return nil, err
@@ -104,7 +107,7 @@ func (d driver) reasonToEnd(p taskPlace, done bool) (*CallEnded, error) {
 	if _, stopped := p.step.(worker.Stopped); stopped {
 		return &CallEnded{Outcome: callStopped, Why: "the user stopped the task"}, nil
 	}
-	if done {
+	if mayBeDone {
 		return nil, nil // it still makes its move while the project is paused
 	}
 	project, err := d.ledgerProject(d.task.Project())
@@ -138,7 +141,8 @@ var lookEvery = 5 * time.Second
 //   - the call is done and quiet, whatever it left running.
 //
 // It gives back crew's reason to end the call, if it has one. A pause, a merge or
-// an abandon may come while it waits, so it asks at each look.
+// an abandon may come while it waits, so it asks at each look. It fails when it
+// can't read what the call wrote, unless crew has a reason to end the call.
 //
 // An agent that crashed while it worked looks like one that still works. What
 // it left running then holds the task until that ends, or the project is
@@ -148,12 +152,13 @@ func (d driver) awaitCall(p taskPlace, spec agent.Spec, said *callOutput) (endRe
 	for noted := false; ; time.Sleep(lookEvery) {
 		// Listed before the read, so the output of a call that's gone is read whole.
 		running, listErr := callGroupRunning(spec.Group)
-		if err := d.readLeft(spec, said); err != nil {
+		readErr := d.readLeft(spec, said)
+		done := said.progress.Done()
+		if endReason, err = d.reasonToEnd(p, done || readErr != nil); err != nil {
 			return nil, err
 		}
-		done := said.progress.Done()
-		if endReason, err = d.reasonToEnd(p, done); err != nil {
-			return nil, err
+		if endReason == nil && readErr != nil {
+			return nil, readErr
 		}
 		if said.last == nil || endReason != nil && !done {
 			return endReason, nil // whatever still runs
