@@ -22,16 +22,16 @@ func readGathered(step worker.GatheringEvidence) reading {
 				Criterion: e.Criterion,
 				Commit:    string(e.Commit),
 				Ran:       e.Ran,
-				Failed:    failed(e),
+				Failed:    checkFailed(e),
 				Shows:     strings.TrimSpace(e.Shows),
 			})
 		}
 	})
 }
 
-// failed says whether a criterion's check ran and didn't hold. A user check
+// checkFailed says whether a criterion's check ran and didn't hold. A user check
 // that can't be run counts as held: it's the user's to make.
-func failed(e worker.Evidence) bool { return e.Ran && !e.Held }
+func checkFailed(e worker.Evidence) bool { return e.Ran && !e.Held }
 
 // headStayed checks that a call of a step that changes no code left the branch's
 // head at from, where it started, and not at now. The next call is told this
@@ -56,7 +56,7 @@ func checkGathered(d driver, records []Record, r worker.Gathered) error {
 		return errors.New("the brief's ## Acceptance criteria has no '- ' items to record evidence for: return a question that asks for them to be written that way")
 	}
 	userChecked, _ := userChecks(criteria, records)
-	given := Evidence{} // which criteria the return has, for Gaps
+	given := Evidence{} // only which criteria the return has, for Gaps
 	var commits []worker.Commit
 	ranOn := map[worker.Commit][]int{} // the criteria whose evidence names each commit
 	for _, e := range r.Evidence {
@@ -103,7 +103,7 @@ func (d driver) checkRanOn(commit worker.Commit) error {
 	}
 	wt, branch := d.task.Worktree(), d.task.Branch()
 	if branchHas(wt, branch, commit) != nil {
-		return nil
+		return nil // driver.check gives this as a reason already
 	}
 	if heldByBase(d.task, wt, string(commit)) {
 		return fmt.Errorf("which holds none of the task's own work, only what its branch has from %s", d.task.Base())
@@ -131,7 +131,7 @@ func (d driver) checkRanOn(commit worker.Commit) error {
 // on: to open its PR; to the review it's owed, while its pass has one left; or
 // to the hand-over.
 func (d driver) afterGathering(step worker.GatheringEvidence, r worker.Gathered) (stepMove, error) {
-	if slices.ContainsFunc(r.Evidence, failed) {
+	if slices.ContainsFunc(r.Evidence, checkFailed) {
 		return stepMove{"SomeFailed", step.SomeFailed(r)}, nil
 	}
 	handOver := stepMove{"AllHeldNoPR", step.AllHeldNoPR(r)} // with the PR open too, when no review comes first
@@ -144,22 +144,18 @@ func (d driver) afterGathering(step worker.GatheringEvidence, r worker.Gathered)
 		return handOver, nil
 	}
 	review, left, err := d.nextInPass()
-	if err != nil || !left {
-		return handOver, err
+	if err != nil {
+		return stepMove{}, err
+	}
+	if !left {
+		return handOver, nil
 	}
 	return stepMove{"AllHeldForReview", step.AllHeldForReview(r, review)}, nil
 }
 
-// afterCall is step as its call leaves it, once crew has taken nothing from the
-// call: it owes a review when the call committed, though the step changes no
-// code. When crew couldn't tell where the call left the branch, its end has no
-// head, and that counts as a commit.
-func afterCall(step worker.GatheringEvidence, call Record, ended CallEnded) worker.GatheringEvidence {
-	if ended.Head == call.Called().Head {
-		return step
-	}
-	return step.Committed()
-}
+// committed says whether the call committed. When crew couldn't tell where the
+// call left the branch, its end has no head, and that counts as a commit.
+func committed(call Record, ended CallEnded) bool { return ended.Head != call.Called().Head }
 
 // askAboutEdits asks the lead what to do with the uncommitted changes that
 // step's call left, or found, in the worktree, where crew leaves them: they may
@@ -176,7 +172,9 @@ func (d driver) askAboutEdits(step worker.GatheringEvidence, call Record, ended 
 	if got.question != "" {
 		q.Text += "\nThe call asked a question too:\n" + got.question
 	}
-	step = afterCall(step, call, ended) // a commit is owed its review once the edits are settled too
+	if committed(call, ended) { // the commit is owed its review once the edits are settled too
+		step = step.Committed()
+	}
 	if err := d.leave(step, &ended, &q, blockedOn(step)); err != nil {
 		return true, fail("%s goes no further: crew couldn't record its question about the uncommitted changes: %v", d.task.ID(), err)
 	}

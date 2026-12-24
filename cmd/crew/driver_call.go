@@ -203,8 +203,9 @@ func cantRead(spec agent.Spec, err error) error {
 func seeOutput(spec agent.Spec) string { return " (its output is in " + spec.Output + ")" }
 
 // stay records the end of step's call, which leaves the task at its step. When
-// the call committed though its step changes no code, the step is entered again
-// in the same ledger commit, to owe a review (afterCall).
+// a gathering call committed, though its step changes no code, the step is
+// entered again in the same ledger commit, to owe a review, unless it owes one
+// already.
 //
 // When the call reached a usage limit, stay fails with a wait, so the driver
 // exits. It exits even when the time the agent gave is already past, or it could
@@ -214,14 +215,10 @@ func (d driver) stay(step worker.Step, call Record, ended CallEnded) error {
 	err := d.write(step.Name()+"'s call "+string(ended.Outcome), func(add func(Payload) Record) error {
 		add(&ended)
 		gathering, ok := step.(worker.GatheringEvidence)
-		if !ok {
+		if !ok || !committed(call, ended) || gathering.ReviewOwed {
 			return nil
 		}
-		after := afterCall(gathering, call, ended)
-		if after == gathering { // it didn't commit, or a review was owed already
-			return nil
-		}
-		stepped, err := d.stepped(step, stepMove{moveCommitted, after})
+		stepped, err := d.stepped(step, stepMove{moveCommitted, gathering.Committed()})
 		if err != nil {
 			return err
 		}

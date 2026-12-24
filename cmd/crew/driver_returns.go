@@ -216,6 +216,7 @@ func (d driver) check(p taskPlace, call Record, ended CallEnded, got returned) C
 		}
 		err = errors.Join(err, branchHas(wt, branch, commit))
 	}
+	// Of the steps crew runs so far, only this one's result holds for one head alone.
 	if _, ok := p.step.(worker.GatheringEvidence); ok {
 		err = errors.Join(err, headStayed(call.Called().Head, head))
 	}

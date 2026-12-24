@@ -29,8 +29,8 @@ type tries struct {
 }
 
 // callsSince are the IDs of the calls made since the task entered its step at
-// the record at. A call's own commit enters the step again (moveCommitted) only
-// to owe a review, so the calls before that count too.
+// the record at. A Committed entry doesn't start the step afresh, so the calls
+// before it count too.
 func callsSince(records []Record, at Record) map[string]bool {
 	entries := steppedInOrder(records)
 	i := slices.IndexFunc(entries, func(r Record) bool { return r.ID == at.ID })
@@ -107,7 +107,8 @@ const (
 	moveNeedsReview = "NeedsReview"
 )
 
-// moveCommitted enters GatheringEvidence again after its call committed.
+// moveCommitted enters GatheringEvidence again after its call committed, to owe
+// a review. It isn't made when the step owes one already.
 const moveCommitted = "Committed"
 
 // answered is the move out of a step that waits on the question with the ID

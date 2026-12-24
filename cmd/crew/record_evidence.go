@@ -13,8 +13,7 @@ import (
 // acceptance criteria showed: the commit it ran on, whether it ran, whether it
 // failed, and what it shows. crew record-evidence writes it, for a criterion that
 // holds; the driver writes it from what a gathering call returns, a failed check
-// included, though no command starts the driver yet. A later record for the same
-// criterion replaces it.
+// included. A later record for the same criterion replaces it.
 type CriterionEvidence struct {
 	Criterion int    `json:"criterion"` // its number, from 1
 	Commit    string `json:"commit"`    // in full
