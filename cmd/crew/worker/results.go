@@ -256,7 +256,9 @@ type (
 		NeedsReview bool   `json:"needs_review"`
 		Why         string `json:"why"`
 	}
-	SplitPlan struct {
+	// SplitChoice answers whether to split a branch past MAX_PR_LINES.
+	SplitChoice string
+	SplitPlan   struct {
 		Pieces []Piece `json:"pieces"`
 	}
 	Piece struct {
@@ -267,4 +269,9 @@ type (
 	Concluded struct {
 		Conclusion string `json:"conclusion"`
 	}
+)
+
+const (
+	ChoseSplit  SplitChoice = "split"  // split it into the pieces proposed
+	ChoseReview SplitChoice = "review" // review it as it is
 )

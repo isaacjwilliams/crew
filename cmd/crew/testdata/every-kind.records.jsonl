@@ -65,3 +65,5 @@
 {"id":"a0000041","at":"2026-11-25T11:03:00Z","by":"crew drive","called":{"step":"a000002c","session":"b2d4","fresh":false,"worker":true,"host":"tower"}}
 {"id":"a0000042","at":"2026-11-25T14:04:00Z","by":"crew drive","call_ended":{"call":"a0000041","outcome":"died","why":"it hadn't returned when the next driver picked it up","turns":0,"usage":{"models":null,"context":0},"last_active":"2026-11-25T11:09:00Z"}}
 {"id":"a0000043","at":"2026-11-25T14:05:00Z","by":"crew resume","limit_lifted":{"limit":"a0000037"}}
+{"id":"a0000044","at":"2026-11-25T14:06:00Z","by":"crew drive","question":{"kind":"split","asker":"worker","for":"user","text":"Split it in two?"}}
+{"id":"a0000045","at":"2026-11-25T14:07:00Z","by":"crew answer","answered":{"question":"a0000044","text":"With one change: piece 1 takes the docs too.","choice":"split"}}
