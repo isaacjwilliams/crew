@@ -4,12 +4,12 @@ import "slices"
 
 // The moves that start a pass of automated review, by their names on record:
 // the PR was opened, the user asked for a review, a hand-over was refused for
-// having none, or a judge said a conflict's resolution needs one.
+// having none, or a judge said a conflict's resolution needs one
+// (moveNeedsReview).
 const (
 	moveOpened          = "Opened"
 	moveReviewAsked     = "ReviewAsked"
 	moveRefusedNoReview = "RefusedNoReview"
-	// and moveNeedsReview
 )
 
 // nextInPass is the number, in the task's pass of automated review, of the
@@ -40,8 +40,7 @@ func reviewBudget(records []Record, limit int) (review int, left bool) {
 	if start < 0 {
 		return 0, false
 	}
-	switch entries[start].Stepped().Move {
-	case moveReviewAsked, moveNeedsReview:
+	if move := entries[start].Stepped().Move; move == moveReviewAsked || move == moveNeedsReview {
 		limit = max(limit, 1)
 	}
 	review = 1

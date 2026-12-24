@@ -77,9 +77,8 @@ func withEvidence(t Task, ls []string) []string {
 }
 
 // evidenceLines are the evidence records as crew show prints them: each
-// criterion's newest, in order, with whether its check ran, whether it
-// failed, and what it shows,
-// then the newest security review. The security review is shown here too
+// criterion's newest, in order, with whether its check ran or failed and what it
+// shows, then the newest security review. The security review is shown here too
 // because it's part of the same ## Evidence section.
 func evidenceLines(t Task, records []Record) []string {
 	var out []string

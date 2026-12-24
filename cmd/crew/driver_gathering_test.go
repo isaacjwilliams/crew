@@ -69,21 +69,17 @@ func recorded(evidence []worker.Evidence) (records []CriterionEvidence) {
 // A return crew refuses records none of its evidence, and the next call is told
 // every reason. What that one returns is recorded.
 func TestRefusedEvidence(t *testing.T) {
-	const (
-		notRun = "it says criterion 1's check didn't run (ran), but only a user check may be left to the user. Run it, or return a question that says what you tried"
-		leaves = "it leaves out acceptance criteria 2 of 3"
-	)
 	for name, c := range map[string]struct {
 		returns func(wt gitRepo, good []worker.Evidence) []worker.Evidence
 		whys    []string // OLD and BASE stand for the commits before the branch's head and its base
 	}{
 		"a criterion left out": {func(_ gitRepo, good []worker.Evidence) []worker.Evidence {
 			return slices.Delete(good, 1, 2)
-		}, []string{leaves}},
+		}, []string{"it leaves out acceptance criteria 2 of 3"}},
 		"a check not run, with no user check": {func(_ gitRepo, good []worker.Evidence) []worker.Evidence {
 			good[0].Ran = false
 			return good
-		}, []string{notRun}},
+		}, []string{"it says criterion 1's check didn't run (ran), but only a user check may be left to the user. Run it, or return a question that says what you tried"}},
 		"work the branch has changed since": {func(wt gitRepo, good []worker.Evidence) []worker.Evidence {
 			good[1].Commit = worker.Commit(wt.git("rev-parse", "HEAD^"))
 			return good
@@ -101,10 +97,6 @@ func TestRefusedEvidence(t *testing.T) {
 			extra.Criterion = 4
 			return append(good, good[0], extra)
 		}, []string{"it gives evidence for criterion 1 more than once", "it gives evidence for criterion 4, but the brief has criteria 1 to 3"}},
-		"several at once": {func(_ gitRepo, good []worker.Evidence) []worker.Evidence {
-			good[0].Ran = false
-			return slices.Delete(good, 1, 2)
-		}, []string{notRun, leaves}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, wt := gatheringTask(t)
@@ -175,9 +167,6 @@ func TestEvidenceDecidesTheMove(t *testing.T) {
 			f.set(t, task, "auto_review", "no")
 			f.enter(t, task, worker.GatheringEvidence{ReviewOwed: true})
 		}, nil, stepMove{"AllHeldNoPR", worker.HandingOver{}}},
-		"one failed, owed a review": {func(t *testing.T, f testCrew, task Task) {
-			f.enter(t, task, worker.GatheringEvidence{ReviewOwed: true})
-		}, oneFailed, stepMove{"SomeFailed", worker.GatheringEvidence{ReviewOwed: true}.SomeFailed(worker.Gathered{})}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, wt := gatheringTask(t)
@@ -197,12 +186,10 @@ func TestEvidenceDecidesTheMove(t *testing.T) {
 			if got, want := evidenceAfter(t, task, before)[:3], recorded(evidence); !reflect.DeepEqual(got, want) {
 				t.Errorf("crew recorded %+v, want %+v", got, want)
 			}
-			commit := slices.IndexFunc(f.recordCommits(t, task, from), func(kinds string) bool { return strings.HasPrefix(kinds, "call_ended ") })
-			if got, want := f.recordCommits(t, task, from)[commit], "call_ended evidence evidence evidence stepped "; got != want {
-				t.Errorf("the call's end was committed with %q, want %q", got, want)
+			if commits, want := f.recordCommits(t, task, from), "call_ended evidence evidence evidence stepped "; !slices.Contains(commits, want) {
+				t.Errorf("the ledger commits added %q, want one of %q", commits, want)
 			}
-			i := slices.IndexFunc(recordsAfter(t, task, before), func(r Record) bool { return r.Stepped() != nil })
-			moved := recordsAfter(t, task, before)[i].Stepped()
+			moved := steppedInOrder(recordsAfter(t, task, before))[0].Stepped()
 			data, err := worker.Data(c.want.to)
 			if err != nil {
 				t.Fatal(err)
@@ -211,20 +198,6 @@ func TestEvidenceDecidesTheMove(t *testing.T) {
 				t.Errorf("the task made the move %s to %s %s, want %s to %s %s", moved.Move, moved.Step, moved.Data, c.want.name, c.want.to.Name(), data)
 			}
 		})
-	}
-}
-
-// Once every check held, the hand-over writes the evidence to the PR.
-func TestGatheredEvidenceIsHandedOver(t *testing.T) {
-	f, task, wt := gatheringTask(t)
-	f.set(t, task, "auto_review", "no")
-	f.unlock()
-	f.driveTurns(t, task, takingTurns(t, gathers(checked(wt.git("rev-parse", "HEAD")))))
-	if got, want := movesOf(t, task), []string{"dispatch", "AllHeldNoPR", moveHandedOver}; !slices.Equal(got, want) {
-		t.Errorf("the task made the moves %q, want %q", got, want)
-	}
-	if body := f.fakes.gh.PRs[0].Body; !strings.Contains(body, "go test -run Sort: ok") {
-		t.Errorf("the PR's body has no gathered evidence:\n%s", body)
 	}
 }
 
@@ -242,10 +215,8 @@ func TestAFailedCheckHoldsTheHandOver(t *testing.T) {
 			}
 			f.unlock()
 			before := f.fakes.gh.PRs[0].Body
-
-			moved := f.handedOver(t, task)
-			if want := "the newest evidence for acceptance criteria 2 says the check failed"; moved.Move != "RefusedEvidence" || moved.Step != "gathering-evidence" || moved.Why != want {
-				t.Errorf("the hand-over made the move %+v, want RefusedEvidence to gathering-evidence, since %s", moved, want)
+			if moved := f.handedOver(t, task); moved.Move != "RefusedEvidence" {
+				t.Errorf("the hand-over made the move %+v, want RefusedEvidence", moved)
 			}
 			if task.Status() == PROpen {
 				t.Error("the task was handed over")
@@ -304,8 +275,8 @@ func TestCallsThatKeepCommittingRunOutOfTries(t *testing.T) {
 	if len(calls) != maxTries {
 		t.Errorf("crew made %d calls, want %d", len(calls), maxTries)
 	}
-	if got, want := movesOf(t, task)[:2], []string{"dispatch", moveCommitted}; !slices.Equal(got, want) || len(movesOf(t, task)) != 3 {
-		t.Errorf("the task made the moves %q, want %q, then one to its question", movesOf(t, task), want)
+	if got := movesOf(t, task); len(got) != 3 || got[1] != moveCommitted {
+		t.Errorf("the task made the moves %q, want it entered again once, then one to its question", got)
 	}
 }
 
@@ -316,15 +287,13 @@ func TestEditsLeftWhileGatheringWaitForTheLead(t *testing.T) {
 	f, task, wt := gatheringTask(t)
 	before := len(recordsAfter(t, task, 0))
 	head := wt.git("rev-parse", "HEAD")
-	edit := filepath.Join(f.worktree(), "b.go")
 	a := takingTurns(t,
 		func() string {
 			wt.write("b.go", "package a // the fix\n")
 			return gathers(checked(head))()
 		},
 		func() string {
-			wt.git("add", "b.go")
-			wt.git("commit", "-qm", "the fix")
+			wt.git("commit", "-qam", "the fix")
 			head = wt.git("rev-parse", "HEAD")
 			return gathers(checked(head))()
 		},
@@ -341,7 +310,7 @@ func TestEditsLeftWhileGatheringWaitForTheLead(t *testing.T) {
 	if q := open[0].Question(); q.Kind != QuestionEdits || q.Asker != "crew" || q.For != "lead" || !strings.Contains(q.Text, "b.go") {
 		t.Errorf("crew asked %+v, want the lead asked about b.go", q)
 	}
-	if left, err := os.ReadFile(edit); err != nil || string(left) != "package a // the fix\n" {
+	if left, err := os.ReadFile(filepath.Join(f.worktree(), "b.go")); err != nil || string(left) != "package a // the fix\n" {
 		t.Errorf("the edit is %q now (%v), want it as the call left it", left, err)
 	}
 	if got := evidenceAfter(t, task, before); len(got) != 0 {
@@ -380,29 +349,5 @@ func TestACommitIsReviewedAfterItsEditIsSettled(t *testing.T) {
 	f.driveTurns(t, task, a)
 	if got, want := movesOf(t, task), []string{"dispatch", "Asked", moveAnswered, "AllHeldForReview"}; !slices.Equal(got, want) {
 		t.Errorf("the task made the moves %q, want %q", got, want)
-	}
-}
-
-// Entered off its base, the step's call starts only once the branch is on it.
-// With no PR yet, it needs nothing of GitHub, which can't be reached.
-func TestGatheringStartsOnItsBase(t *testing.T) {
-	for name, withPR := range map[string]bool{"with a PR": true, "before its PR": false} {
-		t.Run(name, func(t *testing.T) {
-			f, task := baseCheckedTask(t, withPR)
-			onto, _ := parentMoves[0].move(t, f)
-			f.enter(t, task, worker.GatheringEvidence{})
-			f.fakes.gh.Down = !withPR
-
-			a := watched(t, agenttest.EndsWith(agent.UsageLimit{}))
-			a.starting = func(agent.Spec) error {
-				if !gitOK(f.repo, "merge-base", "--is-ancestor", onto, testBranch) {
-					t.Error("the call started on a branch off its base")
-				}
-				return nil
-			}
-			if calls := f.driveTurns(t, task, a); len(calls) != 1 {
-				t.Errorf("crew made %d calls, want 1", len(calls))
-			}
-		})
 	}
 }

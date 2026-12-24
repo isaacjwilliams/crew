@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"testing"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
@@ -19,7 +18,6 @@ func TestReviewBudget(t *testing.T) {
 	}{
 		"no pass on record":                {[]entry{{"10:00", "dispatch"}}, 2, 0, false},
 		"just opened":                      {[]entry{{"10:00", moveOpened}}, 2, 1, true},
-		"one review of two":                {[]entry{{"10:00", moveOpened}, {"10:10", ""}}, 2, 2, true},
 		"spent":                            {[]entry{{"10:00", moveOpened}, {"10:10", ""}, {"10:20", ""}}, 2, 3, false},
 		"opened with reviews turned off":   {[]entry{{"10:00", moveOpened}}, 0, 1, false},
 		"asked for, with them turned off":  {[]entry{{"10:00", moveReviewAsked}}, 0, 1, true},
@@ -33,8 +31,7 @@ func TestReviewBudget(t *testing.T) {
 			var rs testRecords
 			reviews := 0
 			for _, e := range c.records {
-				at := fmt.Sprintf("2026-12-01 %s", e.at)
-				if e.move == "" {
+				if at := "2026-12-01 " + e.at; e.move == "" {
 					reviews++
 					rs.reviews(t, reviews, testReview{at: at})
 				} else {

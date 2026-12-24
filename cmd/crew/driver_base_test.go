@@ -85,8 +85,16 @@ var callSteps = []string{"observing", "exhaling", "gathering-evidence"}
 func (f testCrew) driveOn(t *testing.T, task Task) string {
 	t.Helper()
 	a := watched(t, agenttest.EndsWith(agent.UsageLimit{}))
+	var startedAt string
+	a.starting = func(agent.Spec) (err error) {
+		startedAt, err = branchHead(task)
+		return err
+	}
 	before := len(recordsAfter(t, task, 0))
 	err := f.driveWith(task, a)
+	if head, _ := branchHead(task); startedAt != "" && startedAt != head {
+		t.Errorf("the call started on %s, before crew moved the branch to %s", startedAt, head)
+	}
 	at := lastStep(t, task)
 	handsOver := slices.ContainsFunc(recordsAfter(t, task, before), func(r Record) bool {
 		s := r.Stepped()
@@ -218,7 +226,8 @@ func TestBaseCheckRebasesTheBranch(t *testing.T) {
 
 // Every step that checks its base does so each time it's entered: here it
 // starts on the first entry, on its parent's new commit, and on the next one
-// its rebase conflicts, which is settled for that step.
+// its rebase conflicts, which is settled for that step. With no PR yet, that
+// needs nothing of GitHub, which can't be reached.
 func TestEveryBaseCheckedStepChecksItsBaseOnEachEntry(t *testing.T) {
 	for _, step := range []worker.BaseChecked{worker.Exhaling{}, worker.Observing{}, worker.GatheringEvidence{}, worker.Reviewing{}, worker.HandingOver{}} {
 		for name, withPR := range map[string]bool{"with a PR": true, "before its PR": false} {
@@ -226,6 +235,7 @@ func TestEveryBaseCheckedStepChecksItsBaseOnEachEntry(t *testing.T) {
 				f, task := baseCheckedTask(t, withPR)
 				old := task.Get("base_sha")
 				onto, base := parentMoves[0].move(t, f)
+				f.fakes.gh.Down = !withPR
 				f.wantStarts(t, task, step)
 				f.wantOn(t, task, onto, base, old, 1)
 				f.wantOnOrigin(t, base)

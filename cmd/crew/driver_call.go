@@ -123,7 +123,7 @@ func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) 
 	switch ended.Outcome {
 	case callReturned, callRefused:
 		// It returned either way, so what it left running is left alone.
-		ended = d.check(p.records, ended, got)
+		ended = d.check(p, call, ended, got)
 	default:
 		if err := endAll(d.spec(call).Group); err != nil {
 			return d.noEnd(p.step, call, err)
@@ -294,22 +294,19 @@ func (d driver) move(step worker.Caller, ended CallEnded, got returned, kept boo
 	if kept {
 		end = nil
 	}
-	var question *Question
-	var moveFor func(question string) stepMove
-	var err error
-	if got.question != "" {
-		q := workersQuestion(d.task)
-		q.Text = got.question
-		question, moveFor = &q, blockedOn(step)
-	} else {
-		var next stepMove
-		next, err = got.next(d)
-		moveFor = func(string) stepMove { return next }
+	record := func() error {
+		if got.question != "" {
+			q := workersQuestion(d.task)
+			q.Text = got.question
+			return d.leave(step, end, &q, blockedOn(step))
+		}
+		next, err := got.next(d)
+		if err != nil {
+			return err
+		}
+		return d.leave(step, end, nil, func(string) stepMove { return next }, got.records...)
 	}
-	if err == nil {
-		err = d.leave(step, end, question, moveFor, got.records...)
-	}
-	if err != nil {
+	if err := record(); err != nil {
 		return fail("%s goes no further: its call %s returned, but crew couldn't record the move from %s: %v", d.task.ID(), ended.Call, step.Name(), err)
 	}
 	return nil

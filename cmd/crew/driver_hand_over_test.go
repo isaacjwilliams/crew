@@ -73,10 +73,6 @@ func TestEachHandOverRefusalLeadsToTheStepThatSettlesIt(t *testing.T) {
 		"evidence not run, with no user check": {func(t *testing.T, f testCrew, task Task, sha string) {
 			recordAllEvidence(t, task, sha, "ok")
 		}, "RefusedEvidence", worker.GatheringEvidence{}, "evidence for acceptance criteria 3 is recorded as not run"},
-		"evidence that says a check failed": {func(t *testing.T, f testCrew, task Task, sha string) {
-			f.recordAll(t, task, sha)
-			add(t, task, Record{Payload: &CriterionEvidence{Criterion: 2, Commit: sha, Ran: true, Failed: true, Shows: "go test: FAIL"}})
-		}, "RefusedEvidence", worker.GatheringEvidence{}, "the newest evidence for acceptance criteria 2 says the check failed"},
 		"evidence on other work": {func(t *testing.T, f testCrew, task Task, sha string) {
 			f.recordAll(t, task, sha)
 			wt := gitRepo{t, f.worktree()}

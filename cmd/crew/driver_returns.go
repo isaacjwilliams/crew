@@ -176,12 +176,12 @@ func (read reading) take(ret agent.Return) (returned, error) {
 
 // check is how a call ended, once crew has checked its return's work: nothing
 // the call did is left uncommitted, the worktree is on the task's branch, and
-// that branch here holds every commit the result names. Then come the step's own
-// checks (returned.stepCheck). Whether origin has the commits decides nothing, so
+// that branch here holds every commit the result names, and its head hasn't moved
+// if the step changes no code. Then come the step's own checks
+// (returned.stepCheck). Whether origin has the commits decides nothing, so
 // origin out of reach refuses no return. A return that fails a check is refused,
-// with every reason at once: take's first, if it refused it too. records are the
-// task's, with the call's own among them but not yet its end.
-func (d driver) check(records []Record, ended CallEnded, got returned) CallEnded {
+// with every reason at once: take's first, if it refused it too.
+func (d driver) check(p taskPlace, call Record, ended CallEnded, got returned) CallEnded {
 	head, err := branchHead(d.task)
 	ended.Head = head
 	if err != nil {
@@ -189,11 +189,14 @@ func (d driver) check(records []Record, ended CallEnded, got returned) CallEnded
 	}
 	wt, branch := d.task.Worktree(), d.task.Branch()
 	err = errors.Join(err, clean(wt), onBranch(wt, branch))
-	for _, commit := range got.commits {
+	for _, commit := range slices.Compact(slices.Clone(got.commits)) { // evidence mostly names one commit throughout
 		err = errors.Join(err, branchHas(wt, branch, commit))
 	}
+	if _, ok := p.step.(worker.GatheringEvidence); ok {
+		err = errors.Join(err, headStayed(call.Called().Head, head))
+	}
 	if got.stepCheck != nil {
-		err = errors.Join(err, got.stepCheck(d, append(slices.Clip(records), Record{Payload: &ended})))
+		err = errors.Join(err, got.stepCheck(d, append(slices.Clip(p.records), Record{Payload: &ended})))
 	}
 	if err == nil {
 		return ended

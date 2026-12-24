@@ -14,20 +14,16 @@ import (
 )
 
 // readGathered reads the return of step's call: what each criterion's check
-// showed. Even a return that only asks a question is refused when its call
-// changed the branch.
+// showed.
 func readGathered(step worker.GatheringEvidence) reading {
 	return func(b json.RawMessage) (returned, error) {
 		ret, err := worker.ParseReturn[worker.Gathered](b)
 		got := returned{question: strings.TrimSpace(ret.Question), commits: ret.Commits()}
 		if err != nil || ret.Result == nil {
-			got.stepCheck = checkHeadStayed
 			return got, err
 		}
 		gathered := *ret.Result
-		got.stepCheck = func(d driver, records []Record) error {
-			return errors.Join(checkHeadStayed(d, records), checkGathered(d, records, gathered))
-		}
+		got.stepCheck = func(d driver, records []Record) error { return checkGathered(d, records, gathered) }
 		got.next = func(d driver) (stepMove, error) { return d.afterGathering(step, gathered) }
 		for _, e := range gathered.Evidence {
 			got.records = append(got.records, &CriterionEvidence{
@@ -46,17 +42,14 @@ func readGathered(step worker.GatheringEvidence) reading {
 // that can't be run counts as held: it's the user's to make.
 func failed(e worker.Evidence) bool { return e.Ran && !e.Held }
 
-// checkHeadStayed checks that the call whose end is the last of records left
-// the branch's head where it was. The task's next call is told this, once the
-// step is entered again (afterCommit).
-func checkHeadStayed(_ driver, records []Record) error {
-	ended := records[len(records)-1].CallEnded()
-	call := records[slices.IndexFunc(records, func(r Record) bool { return r.ID == ended.Call })]
-	from := call.Called().Head
-	if ended.Head == "" || ended.Head == from { // driver.check refuses a head crew couldn't read
+// headStayed checks that a call of a step that changes no code left the branch's
+// head at from, where it started, and not at now. The next call is told this
+// once the step is entered again (afterCommit).
+func headStayed(from, now string) error {
+	if now == "" || now == from { // driver.check refuses a head crew couldn't read
 		return nil
 	}
-	return fmt.Errorf("the branch's head moved from %s to %s during the call, and this step changes no code. crew leaves the branch as it is now, so run every criterion's check again on that", from, ended.Head)
+	return fmt.Errorf("the branch's head moved from %s to %s during the call, and this step changes no code. crew leaves the branch as it is now, so run every criterion's check again on that", from, now)
 }
 
 // checkGathered checks what a call says of the criteria's checks: each
@@ -72,7 +65,7 @@ func checkGathered(d driver, records []Record, r worker.Gathered) error {
 		return errors.New("the brief's ## Acceptance criteria has no '- ' items to record evidence for: return a question that asks for them to be written that way")
 	}
 	userChecked, _ := userChecks(criteria, records)
-	given := map[int]bool{}
+	given := Evidence{}
 	var commits []worker.Commit
 	ranOn := map[worker.Commit][]int{} // the criteria whose evidence names each commit
 	for _, e := range r.Evidence {
@@ -81,11 +74,11 @@ func checkGathered(d driver, records []Record, r worker.Gathered) error {
 			refuse("it gives evidence for criterion %d, but the brief has criteria 1 to %d", n, len(criteria))
 			continue
 		}
-		if given[n] {
+		if _, twice := given[n]; twice {
 			refuse("it gives evidence for criterion %d more than once", n)
 			continue
 		}
-		given[n] = true
+		given[n] = EvidenceItem{}
 		if strings.TrimSpace(e.Shows) == "" {
 			refuse("it doesn't say what criterion %d's check showed, or why it can't run (shows)", n)
 		}
@@ -97,13 +90,7 @@ func checkGathered(d driver, records []Record, r worker.Gathered) error {
 		}
 		ranOn[e.Commit] = append(ranOn[e.Commit], n)
 	}
-	var missing []int
-	for n := range len(criteria) {
-		if !given[n+1] {
-			missing = append(missing, n+1)
-		}
-	}
-	if len(missing) > 0 {
+	if missing := given.Gaps(len(criteria)); len(missing) > 0 {
 		refuse("it leaves out acceptance criteria %s of %d", numberList(missing), len(criteria))
 	}
 	for _, commit := range commits {
@@ -127,18 +114,15 @@ func (d driver) checkRanOn(commit worker.Commit) error {
 		return fmt.Errorf("which holds none of the task's own work, only what its branch has from %s", d.task.Base())
 	}
 	now, err := workIn(d.task, wt, "refs/heads/"+branch)
-	if err != nil {
-		return fmt.Errorf("which crew couldn't compare with the branch: %w", err)
+	then, thenErr := workIn(d.task, wt, string(commit))
+	unchanged := false
+	if err = errors.Join(err, thenErr); err == nil {
+		unchanged, err = now.unchangedSince(wt, then)
 	}
-	then, err := workIn(d.task, wt, string(commit))
-	if err != nil {
+	switch {
+	case err != nil:
 		return fmt.Errorf("which crew couldn't compare with the branch: %w", err)
-	}
-	unchanged, err := now.unchangedSince(wt, then)
-	if err != nil {
-		return fmt.Errorf("which crew couldn't compare with the branch: %w", err)
-	}
-	if !unchanged {
+	case !unchanged:
 		return errors.New("which holds other work than the branch has now")
 	}
 	return nil
