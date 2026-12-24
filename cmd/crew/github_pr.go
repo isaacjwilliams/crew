@@ -6,7 +6,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
-	"os"
+	"io"
 	"strings"
 )
 
@@ -65,11 +65,12 @@ func (p *Project) readPR(url string, l limit) (gitHubPR, error) {
 }
 
 // editPRBody makes body the body of the PR at url. crew writes a PR's body
-// only at a hand-over, whole, and never reads one back (prBodyEdit).
-func (p *Project) editPRBody(url, body string) error {
+// only at a hand-over, whole, and never reads one back (prBodyEdit). What gh
+// says of a failure goes to said.
+func (p *Project) editPRBody(url, body string, said io.Writer) error {
 	cmd := p.gh("pr", "edit", url, "--body-file", "-")
 	cmd.Stdin = strings.NewReader(body)
-	cmd.Stderr = os.Stderr
+	cmd.Stderr = said
 	_, err := p.tools.output(cmd, ghLimit)
 	return err
 }

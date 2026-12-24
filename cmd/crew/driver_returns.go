@@ -28,8 +28,8 @@ type returned struct {
 	next     stepMove
 	commits  []worker.Commit // every commit its result names
 	// stepCheck is the step's own check of the result, nil when it has none or crew
-	// can't read the return. Its records are the task's, with this call's and its
-	// end as the last two. Its error is every reason to refuse the return.
+	// can't read the return. Its records are the task's, with this call's end as
+	// the last. Its error is every reason to refuse the return.
 	stepCheck func(d driver, records []Record) error
 	// work is the step's own work with the result, nil when it has none. It
 	// may need origin or GitHub (driver.branchOnOrigin, driver.gh), and fails
@@ -174,8 +174,8 @@ func (read reading) take(ret agent.Return) (returned, error) {
 // checks (returned.stepCheck). Whether origin has the commits decides nothing, so
 // origin out of reach refuses no return. A return that fails a check is refused,
 // with every reason at once: take's first, if it refused it too. records are the
-// task's before the call.
-func (d driver) check(records []Record, call Record, ended CallEnded, got returned) CallEnded {
+// task's, with the call's own among them but not yet its end.
+func (d driver) check(records []Record, ended CallEnded, got returned) CallEnded {
 	head, err := branchHead(d.task)
 	ended.Head = head
 	if err != nil {
@@ -187,7 +187,7 @@ func (d driver) check(records []Record, call Record, ended CallEnded, got return
 		err = errors.Join(err, branchHas(wt, branch, commit))
 	}
 	if got.stepCheck != nil {
-		err = errors.Join(err, got.stepCheck(d, append(slices.Clip(records), call, Record{Payload: &ended})))
+		err = errors.Join(err, got.stepCheck(d, append(slices.Clip(records), Record{Payload: &ended})))
 	}
 	if err == nil {
 		return ended

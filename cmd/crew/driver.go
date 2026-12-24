@@ -32,10 +32,11 @@ type prompter func(Task, worker.Caller) (string, error)
 const byCrewDrive = "crew drive"
 
 // drive runs t's steps until t waits on someone or has ended, a step's work
-// waits on origin or GitHub, or t's project is paused, so no call may start. A
-// call that's refused, fails or dies runs again, up to maxTries. One that
-// couldn't resume its session runs again too, and doesn't count. The driver
-// fails when a call ends any other way with no move, and when it can't record
+// waits on origin or GitHub, or t's project is paused, so no call may start. It
+// first picks up a call that a driver before it left. A call that's refused,
+// fails or dies runs again, up to maxTries. One that couldn't resume its session
+// runs again too, and doesn't count. The driver fails when a call reaches a
+// usage limit, when it can't end what a call started, and when it can't record
 // what it did. A wait is no failure: it goes in drive.log, and the next driver
 // tries again.
 func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
@@ -66,10 +67,17 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 	}
 }
 
-// advance does what the task's place calls for: it makes crew's own move, takes
-// a kept return or runs the step's call. rests is whether there's nothing to do
-// there.
+// advance does what the task's place calls for: it picks up a call another
+// driver left, makes crew's own move, takes a kept return or runs the step's
+// call. rests is whether there's nothing to do there.
 func (d driver) advance(p taskPlace) (rests bool, err error) {
+	if p.open != nil {
+		if err := d.pickUp(p); err != nil {
+			return false, err
+		}
+		d.syncWithOrigin() // drive's first sync left the branch alone, with the call open
+		return false, nil
+	}
 	// Before the check for a resting step: one that waits on a question rests
 	// only until it's answered.
 	next, err := d.crewsMove(p.step)
@@ -83,10 +91,20 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 		d.printf("%s is at %s, where crew has nothing to run\n", d.task.ID(), p.step.Name())
 		return true, nil
 	}
+	// Before the base check, which may ask a question of its own: the task would
+	// wait on that one, and the lead wouldn't hear of the refusals.
+	if caller, calls := p.step.(worker.Caller); calls {
+		if asked, err := d.askAboutRefusedHandOver(p, caller); err != nil || asked {
+			return false, err
+		}
+	}
 	if s, checks := p.step.(worker.BaseChecked); checks {
 		if leftStep, err := d.checkBase(p, s); err != nil || leftStep {
 			return false, err
 		}
+	}
+	if s, handingOver := p.step.(worker.HandingOver); handingOver {
+		return false, d.handOver(s)
 	}
 	step, read, err := d.callOf(p.step)
 	if err != nil {
@@ -123,14 +141,16 @@ type taskPlace struct {
 	records []Record // all the task's
 	at      Record   // the one that says which step
 	step    worker.Step
+	// open is the task's newest call while it has no end on record. The driver
+	// that made it is gone: this one holds the lock. Something the call started
+	// may still run, and no other call can start beside it.
+	open *Record
 	// kept is the end of the step's call when it returned but its move wasn't
 	// made, since its work waited.
 	kept *CallEnded
 }
 
-// current is the task's place now. It refuses a task in a step crew can't load,
-// and one whose last call has no end on record: something that call started may
-// still run, and no other call can start beside it.
+// current is the task's place now. It refuses a task in a step crew can't load.
 func (d driver) current() (taskPlace, error) {
 	records, err := d.task.Records()
 	if err != nil {
@@ -147,12 +167,12 @@ func (d driver) current() (taskPlace, error) {
 	last, called := newest(records, func(r Record) bool { return r.Called() != nil })
 	end, ended := endOf(records, last.ID)
 	if called && !ended {
-		return taskPlace{}, fail("%s's call %s has no end on record, and crew can't pick one up yet", d.task.ID(), last.ID)
+		p.open = &last
 	}
 	// A call that returned and made its move recorded its end in the move's
 	// commit, so a returned end with no move after it was kept: its step's
 	// work waited (take).
-	if called && last.Called().Step == at.ID && end.CallEnded().Outcome == callReturned {
+	if ended && last.Called().Step == at.ID && end.CallEnded().Outcome == callReturned {
 		p.kept = end.CallEnded()
 	}
 	return p, nil

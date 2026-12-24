@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
 // A branch name the lead picks. It also names the task's ID, its worktree and
@@ -595,35 +597,8 @@ func handOverPR(c *Crew, t Task) (func() error, error) {
 				return err
 			}
 		}
-		if t.PR() == "" && t.Get("pr_mode") != "none" {
-			return fail("task has no PR: record it with crew set %s pr <url>", t.ID())
-		}
-		if err := checkEvidence(t, p.Repo()); err != nil {
+		if err := c.checkReadyForUser(p, t); err != nil {
 			return err
-		}
-		// A raise stands even when the hand-over is refused below: the branch
-		// touches a sensitive path whatever happens next.
-		raised, err := raiseRisk(t, p, true)
-		if err != nil {
-			return fail("%v", err)
-		}
-		if raised != "" {
-			fmt.Println(raised)
-			c.commit("raise risk " + t.ID())
-		}
-		awaitsSecurity, err := t.AwaitsSecurityReview()
-		if err != nil {
-			return fail("can't tell whether this task's security review is recorded: %v", err)
-		}
-		if awaitsSecurity {
-			return fail("high risk: run /security-review, act on its findings, record them with crew record-security-review %s '<what it found, and what you did about each>', then hand over again", t.ID())
-		}
-		awaits, err := t.AwaitsAutomatedReview(p.Settings["AUTO_REVIEWS"])
-		if err != nil {
-			return fail("can't tell whether automated review has run for this task: %v", err)
-		}
-		if awaits {
-			return fail("automated review hasn't run for this task: run a pass of automated review, then hand over again")
 		}
 		// Any rebase before the first hand-over, onto a parent that moved or onto
 		// a base the branch conflicted with, leaves the last review on commits the
@@ -644,6 +619,66 @@ func handOverPR(c *Crew, t Task) (func() error, error) {
 		}
 		return nil
 	}, nil
+}
+
+// checkReadyForUser makes the checks every hand-over of a build makes, whether
+// crew hand-over or the driver runs it. What a step can settle it refuses with a
+// handOverRefusal; any other error is a plain one. It may raise the task's risk.
+// Call it with the ledger lock held.
+func (c *Crew) checkReadyForUser(p *Project, t Task) error {
+	if t.PR() == "" && t.Get("pr_mode") != "none" {
+		return refuse("RefusedNoPR", worker.HandingOver.RefusedNoPR,
+			"task has no PR", fmt.Sprintf(": record it with crew set %s pr <url>", t.ID()))
+	}
+	if err := checkEvidence(t, p.Repo()); err != nil {
+		return err
+	}
+	// A raise stands even when the hand-over is refused below: the branch
+	// touches a sensitive path whatever happens next.
+	raised, err := raiseRisk(t, p, true)
+	if err != nil {
+		return fail("%v", err)
+	}
+	if raised != "" {
+		c.printf("%s\n", raised)
+		c.commit("raise risk " + t.ID())
+	}
+	awaitsSecurity, err := t.AwaitsSecurityReview()
+	if err != nil {
+		return fail("can't tell whether this task's security review is recorded: %v", err)
+	}
+	if awaitsSecurity {
+		return refuse("RefusedSecurity", worker.HandingOver.RefusedSecurity,
+			"no security review recorded, and the task is high risk", fmt.Sprintf(": run /security-review, act on its findings, record them with crew record-security-review %s '<what it found, and what you did about each>', then hand over again", t.ID()))
+	}
+	awaits, err := t.AwaitsAutomatedReview(p.Settings["AUTO_REVIEWS"])
+	if err != nil {
+		return fail("can't tell whether automated review has run for this task: %v", err)
+	}
+	if awaits {
+		return refuse("RefusedNoReview", worker.HandingOver.RefusedNoReview,
+			"automated review hasn't run for this task", ": run a pass of automated review, then hand over again")
+	}
+	return nil
+}
+
+// A handOverRefusal is a hand-over crew's checks refused, and the move that
+// takes the driver to the step that settles it. The error is what crew hand-over
+// says: why, then what its caller should do. The driver passes on only why,
+// since the step it enters has instructions of its own.
+type handOverRefusal struct {
+	error
+	why  string
+	next stepMove
+}
+
+func (r handOverRefusal) Unwrap() error { return r.error }
+
+// refuse refuses a hand-over for why. whatToDo follows why in what crew
+// hand-over says, so it starts with the punctuation between them. enter is the
+// move the driver makes for the refusal, stored under the name move.
+func refuse[S worker.Step](move string, enter func(from worker.HandingOver, why string) S, why, whatToDo string) error {
+	return handOverRefusal{fail("%s", why+whatToDo), why, stepMove{move, enter(worker.HandingOver{}, why)}}
 }
 
 // prBodyEdit is a body for crew hand-over to write to a PR: the body its
@@ -671,14 +706,15 @@ func prBodyFor(p *Project, t Task) (prBodyEdit, error) {
 		if p.FollowsRepoPRConventions() {
 			how = "write it the way the repo's own PRs are written"
 		}
-		return prBodyEdit{}, fail("no PR body recorded: %s, and record it with crew pr-body %s <file>, then hand over again", how, t.ID())
+		return prBodyEdit{}, refuse("RefusedNoText", worker.HandingOver.RefusedNoText,
+			"no PR body recorded", fmt.Sprintf(": %s, and record it with crew pr-body %s <file>, then hand over again", how, t.ID()))
 	}
 	return prBodyEdit{p, t.PR(), body}, nil
 }
 
 // write writes the body to the PR. Call it without the ledger lock.
 func (e prBodyEdit) write() error {
-	if err := e.p.editPRBody(e.url, e.body); err != nil {
+	if err := e.p.editPRBody(e.url, e.body, os.Stderr); err != nil {
 		return fail("couldn't write the PR body: gh pr edit %s failed", e.url)
 	}
 	return nil
@@ -857,7 +893,8 @@ func staleReview(t Task, r AutomatedReview, repo string) string {
 func checkEvidence(t Task, repo string) error {
 	n := len(t.AcceptanceCriteria())
 	if n == 0 {
-		return fail("## Acceptance criteria has no '- ' items to show evidence for: ask for them to be written that way")
+		return refuse(moveRefusedCriteria, worker.HandingOver.RefusedCriteria,
+			"## Acceptance criteria has no '- ' items to show evidence for", ": ask for them to be written that way")
 	}
 	records, err := t.Records()
 	if err != nil {
@@ -880,12 +917,13 @@ func checkEvidence(t Task, repo string) error {
 		}
 	}
 	if gaps := recorded.Gaps(n); len(gaps) > 0 {
-		return fail("no evidence recorded for acceptance criteria %s of %d: run each one's check, and record it with crew record-evidence %s <n> --on <sha> --ran '<what ran and what it showed>'",
-			numberList(gaps), n, t.ID())
+		return refuseEvidence(fmt.Sprintf("no evidence recorded for acceptance criteria %s of %d", numberList(gaps), n),
+			fmt.Sprintf(": run each one's check, and record it with crew record-evidence %s <n> --on <sha> --ran '<what ran and what it showed>'", t.ID()))
 	}
 	if len(notRun) > 0 {
 		slices.Sort(notRun)
-		return fail("evidence for acceptance criteria %s is recorded as not run. Run each check the ways the project's AGENTS.md, docs and memory give, and record it with --ran; if none works, ask with crew ask, saying what you tried, and set status needs-input. Only a user check may be left to the user: one the user agreed to, recorded with crew user-check", numberList(notRun))
+		return refuseEvidence(fmt.Sprintf("evidence for acceptance criteria %s is recorded as not run", numberList(notRun)),
+			". Run each check the ways the project's AGENTS.md, docs and memory give, and record it with --ran; if none works, ask with crew ask, saying what you tried, and set status needs-input. Only a user check may be left to the user: one the user agreed to, recorded with crew user-check")
 	}
 	work, err := ownWork(t, repo)
 	if err != nil {
@@ -918,13 +956,21 @@ func checkEvidence(t Task, repo string) error {
 		}
 	}
 	items := recorded.Naming(stale)
+	// Not a handOverRefusal: a push settles it, not a step. The driver has pushed
+	// by now, so only crew hand-over should come to this.
 	if items != "" && !staleHere && slices.ContainsFunc(work, branchWork.here) {
 		return fail("evidence for acceptance criteria %s ran on work the branch on origin doesn't have yet. Push the branch, then hand over again", items)
 	}
 	if items != "" {
-		return fail("evidence for acceptance criteria %s ran on other work than the branch has now, here and on origin. Push the branch, run the evidence again, and record it with the commit it ran on", items)
+		return refuseEvidence(fmt.Sprintf("evidence for acceptance criteria %s ran on other work than the branch has now, here and on origin", items),
+			". Push the branch, run the evidence again, and record it with the commit it ran on")
 	}
 	return nil
+}
+
+// refuseEvidence refuses a hand-over whose evidence has to be gathered again.
+func refuseEvidence(why, whatToDo string) error {
+	return refuse("RefusedEvidence", worker.HandingOver.RefusedEvidence, why, whatToDo)
 }
 
 // numberList is the numbers ns, comma-separated.

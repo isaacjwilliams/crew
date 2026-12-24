@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/proc"
@@ -69,6 +70,7 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 	if err != nil {
 		return d.noEnd(step, call, err)
 	}
+	p.records = append(slices.Clip(p.records), call)
 	return d.finish(p, call, ended, got)
 }
 
@@ -114,13 +116,13 @@ func (d driver) spec(call Record) agent.Spec {
 // A call that didn't return has its end on record only once nothing it started
 // runs, so no other call starts beside what it left. What a call that returned
 // leaves running, a dev server say, is left for the next call, even when crew
-// refused the return.
+// refused the return. (pickUp has ended what its call left by now.)
 func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) error {
 	ended.Call, ended.Usage = call.ID, spentAlone(p.records, call.Called().Session, ended.Usage)
 	switch ended.Outcome {
 	case callReturned, callRefused:
 		// It returned either way, so what it left running is left alone.
-		ended = d.check(p.records, call, ended, got)
+		ended = d.check(p.records, ended, got)
 	default:
 		if err := endAll(d.spec(call).Group); err != nil {
 			return d.noEnd(p.step, call, err)
@@ -147,9 +149,14 @@ func endAll(g proc.Group) error {
 		err = fmt.Errorf("processes %v still run", left)
 	}
 	if err != nil {
-		return fmt.Errorf("crew couldn't end all it started: %w", err)
+		return cantEndAll(err)
 	}
 	return nil
+}
+
+// cantEndAll says that crew couldn't end everything a call started, since err.
+func cantEndAll(err error) error {
+	return fmt.Errorf("crew couldn't end all it started: %w", err)
 }
 
 // endCallGroup ends every process in a call's group, as proc.Group.End does.
@@ -183,10 +190,9 @@ func cantRead(spec agent.Spec, err error) error {
 // seeOutput ends a reason with where the output of the call spec started is.
 func seeOutput(spec agent.Spec) string { return " (its output is in " + spec.Output + ")" }
 
-// stay records the end of step's call, which makes no move. When the call was
-// refused, failed, died or couldn't resume its session, stay returns nil, so
-// drive's loop makes the step's next call; otherwise it fails with how the call
-// ended.
+// stay records the end of step's call, which makes no move. When the call
+// reached a usage limit, stay fails with that; otherwise it returns nil, so
+// drive's loop carries on.
 func (d driver) stay(step worker.Step, ended CallEnded) error {
 	err := d.write(step.Name()+"'s call "+string(ended.Outcome), func(add func(Payload) Record) error {
 		add(&ended)
@@ -197,12 +203,11 @@ func (d driver) stay(step worker.Step, ended CallEnded) error {
 		return fail("%s stays at %s, since %s (and crew couldn't record that: %v)", d.task.ID(), step.Name(), how, err)
 	}
 	stays := fail("%s stays at %s, since %s", d.task.ID(), step.Name(), how)
-	switch ended.Outcome {
-	case callRefused, callFailed, callDied, callCannotResume:
-		d.printf("%v\n", stays)
-		return nil
+	if ended.Outcome == callUsageLimited {
+		return stays
 	}
-	return stays
+	d.printf("%v\n", stays)
+	return nil
 }
 
 // howItEnded says how a call that made no move ended.
@@ -221,6 +226,10 @@ func howItEnded(ended CallEnded) string {
 		return "its call did nothing: " + ended.Why
 	case callDied:
 		return "its call died: " + ended.Why
+	case callCutShort:
+		return "its call was cut short: " + ended.Why
+	case callStopped:
+		return "its call was stopped: " + ended.Why
 	}
 	return "its call ended " + string(ended.Outcome)
 }
