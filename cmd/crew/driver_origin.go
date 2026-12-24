@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -185,6 +186,9 @@ func waitIfDiverged(wt, branch, here, there string) error {
 	if there == "" || holds(wt, there, here) || held(wt, branch, there) {
 		return nil
 	}
+	if mergePushedHere(wt, branch, there) {
+		return originWait(fmt.Sprintf("origin's %s has crew's own merge, %s, and a commit was made on the branch here meanwhile: merge origin/%s into it", branch, there, branch))
+	}
 	return originWait(fmt.Sprintf("origin's %s is at %s, a commit the branch here never held: someone else pushed it", branch, there))
 }
 
@@ -258,6 +262,16 @@ func held(wt, branch, commit string) bool {
 	// The commits in commit's history and in no tip's: none when a tip holds it.
 	notHeld, err := git(wt, append([]string{"rev-list", "-n1", commit, "--not"}, tips...)...)
 	return err == nil && notHeld == ""
+}
+
+// mergePushedHere says whether commit, which the branch never held here, is a
+// merge that was pushed to origin's copy of it from the worktree wt's repo, as
+// crew pushes its merge of the base before the branch here moves to it. git notes
+// each push in the reflog of its own copy of origin's branch.
+func mergePushedHere(wt, branch, commit string) bool {
+	pushes, _ := git(wt, "log", "--walk-reflogs", "--format=%H %gs", "refs/remotes/origin/"+branch)
+	return slices.Contains(strings.Split(pushes, "\n"), commit+" update by push") &&
+		gitOK(wt, "rev-parse", "--verify", "--quiet", commit+"^2")
 }
 
 // evidenceOnOrigin pushes crew's clone of the evidence repo when it holds

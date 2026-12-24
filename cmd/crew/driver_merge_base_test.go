@@ -222,6 +222,50 @@ func TestMergingBaseDropsAMergeItCantPush(t *testing.T) {
 	f.wantPublished(t, "base.go", false)
 }
 
+// A commit made here while crew pushes its merge leaves the two for a person to
+// bring together. Each run says whose merge origin has: crew's own.
+func TestMergingBaseWaitsOnACommitMadeDuringItsPush(t *testing.T) {
+	f, task, wt := mergingBase(t)
+	whilePushing(t, f, `git commit -q --allow-empty -m "Made meanwhile"`)
+	for range 2 {
+		f.wantWaits(t, task, "origin's "+testBranch+" has crew's own merge, ")
+	}
+	if log := f.driveLog(t); strings.Contains(log, "someone else") {
+		t.Errorf("drive.log blames someone else for crew's merge:\n%s", log)
+	}
+	if made := wt.git("log", "-1", "--format=%s"); made != "Made meanwhile" {
+		t.Errorf("the branch here is at %q, want the commit made meanwhile", made)
+	}
+}
+
+// A file that gets in the merge's way while crew pushes it sends the task to a
+// call, which is told to bring in the merge origin has, not to make another.
+func TestMergingBaseTellsACallThatOriginHasTheMerge(t *testing.T) {
+	f, task, _ := mergingBase(t)
+	whilePushing(t, f, "echo half done >base.go")
+	if to := f.driveOn(t, task); to != "resolving" {
+		t.Fatalf("the driver came to the work of %q, want resolving's call; drive.log holds\n%s", to, f.driveLog(t))
+	}
+	f.wantPublished(t, "base.go", true)
+	at, _ := newest(recordsAfter(t, task, 0), func(r Record) bool { return r.Stepped() != nil })
+	for _, want := range []string{"origin/" + testBranch + " has the merge of origin/main already", "base.go"} {
+		if told := at.Stepped().Why; !strings.Contains(told, want) {
+			t.Errorf("the call is told\n%s\nwant %q in it", told, want)
+		}
+	}
+}
+
+// whilePushing has a line of shell run in the task's worktree, once, while crew
+// pushes.
+func whilePushing(t *testing.T, f testCrew, line string) {
+	t.Helper()
+	ran := filepath.Join(t.TempDir(), "ran")
+	gitHook(t, f.repo, "pre-push", `[ -e "`+ran+`" ] && exit 0
+: >"`+ran+`"
+unset GIT_DIR
+cd "`+f.worktree()+`" && `+line+` >&2`)
+}
+
 // wantPublished checks whether origin's copy of the task's branch holds a file.
 func (f testCrew) wantPublished(t *testing.T, file string, want bool) {
 	t.Helper()

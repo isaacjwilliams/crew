@@ -16,7 +16,8 @@ import (
 // It waits, with no move made, when crew can't reach origin, and when the branch
 // here and origin's have diverged. It's safe to run again wherever crew was
 // stopped: the branch here moves to the merge only once origin has it, so until
-// then there's nothing to undo, and from then on origin's is just ahead.
+// then there's nothing to undo, and from then on origin's is just ahead. A
+// commit made here during the push makes the two diverge instead.
 func (d driver) mergeBase(step worker.MergingBase) error {
 	p, err := d.loadProject(d.task.Project())
 	if err != nil {
@@ -41,7 +42,9 @@ func (d driver) mergeBase(step worker.MergingBase) error {
 }
 
 // errBranchMoved is a merge of the base during which someone committed on the
-// branch, or checked out another: it has to start over from what's there now.
+// branch, or checked out another: it has to start over from what's there now. If
+// origin has the merge by then, starting over finds the branches diverged and
+// waits, or moves the branch here up to origin's.
 var errBranchMoved = errors.New("the branch moved while crew merged its base")
 
 // mergeCurrentBase is mergeBase's work with the base, branch and worktree the
@@ -94,7 +97,7 @@ func (d driver) mergeCurrentBase(p *Project, step worker.MergingBase) error {
 		if err := d.pushCommit(wt, branch, merged, there); err != nil {
 			return err
 		}
-		if blocker, err = moveToMerge(wt, branch, base, merged); err != nil {
+		if blocker, err = moveToMerge(wt, branch, merged); err != nil {
 			return err
 		}
 		if err := relock(); err != nil {
@@ -103,6 +106,13 @@ func (d driver) mergeCurrentBase(p *Project, step worker.MergingBase) error {
 	}
 	if blocker != "" {
 		why := fmt.Sprintf("crew couldn't bring the branch up to date with %s: %s", base, blocker)
+		// Origin has the merge when crew just pushed it, or an earlier run did and
+		// the branch here still lacks it. A call that merged the base again would
+		// make the two diverge.
+		pushed := merged != ""
+		if ours := "origin/" + branch; pushed || holds(wt, "refs/remotes/"+ours, "refs/remotes/"+base) {
+			why = fmt.Sprintf("%s has the merge of %s already, so merge %s into the branch here, not %s again. What stopped crew from doing that: %s", ours, base, ours, base, blocker)
+		}
 		return d.ownMove(step, stepMove{moveConflicted, step.Conflicted()}, why)
 	}
 	return d.ownMove(step, stepMove{"Clean", step.Clean()}, "")
@@ -131,7 +141,7 @@ func mergeFor(placement branchPlacement, here, there, base string) (merged, bloc
 	// branch" say. catchUp would fail the step where uncommitted changes are in
 	// the way, and a call can settle those.
 	if there != here && holds(wt, there, here) {
-		if blocker, err := moveToMerge(wt, branch, "origin/"+branch, there); blocker != "" || err != nil {
+		if blocker, err := moveToMerge(wt, branch, there); blocker != "" || err != nil {
 			return "", blocker, err
 		}
 		here = there
@@ -181,11 +191,11 @@ func mergeOf(wt, branch, ours, theirs string) (merged, blocker string, err error
 	return merged, "", nil
 }
 
-// moveToMerge fast-forwards the branch checked out in the worktree wt to a
-// commit on origin, which brings theirs into it. blocker is what git says is in
-// the way there. It fails with errBranchMoved when the branch has a commit that
+// moveToMerge fast-forwards the branch checked out in the worktree wt to the
+// commit origin's copy of it is at. blocker is what git says is in the way
+// there. It fails with errBranchMoved when the branch has a commit that
 // one lacks, or isn't the one checked out.
-func moveToMerge(wt, branch, theirs, commit string) (blocker string, err error) {
+func moveToMerge(wt, branch, commit string) (blocker string, err error) {
 	if onBranch(wt, branch) != nil {
 		return "", errBranchMoved
 	}
@@ -195,7 +205,7 @@ func moveToMerge(wt, branch, theirs, commit string) (blocker string, err error) 
 	case at == commit:
 		return "", nil // even if refused: a post-merge hook took too long, once git had moved the branch
 	case refused != nil && holds(wt, commit, at):
-		return stoppedMerge(theirs, refused.Error()), nil
+		return stoppedMerge("origin/"+branch, refused.Error()), nil
 	}
 	return "", errBranchMoved
 }
