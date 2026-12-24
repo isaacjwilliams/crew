@@ -155,14 +155,15 @@ func TestGoalFollowupSendsAReportThatWaitsOnce(t *testing.T) {
 		}
 		if dismissedFirst {
 			f.dismiss(t, spike)
-			followup()
-		} else {
-			followup()
+		}
+		followup()
+		sent := len(f.fakes.claude.Launches)
+		if !dismissedFirst {
 			f.dismiss(t, spike)
 		}
 		followup()
-		if n := len(f.fakes.claude.Launches); n != 1 || !strings.Contains(strings.Join(f.fakes.claude.Launches[0], " "), testTask+" reported: yes, by cursor") {
-			t.Errorf("dismissed first %v: followup twice launched %d time(s), %q; want the report sent once", dismissedFirst, n, f.fakes.claude.Launches)
+		if n := len(f.fakes.claude.Launches); sent != 1 || n != 1 || !strings.Contains(strings.Join(f.fakes.claude.Launches[0], " "), testTask+" reported: yes, by cursor") {
+			t.Errorf("dismissed first %v: the first followup launched %d time(s) and both %d, %q; want the report sent by the first alone", dismissedFirst, sent, n, f.fakes.claude.Launches)
 		}
 	}
 }
