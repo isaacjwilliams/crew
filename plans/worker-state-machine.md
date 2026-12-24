@@ -925,7 +925,8 @@ type (
 	AddressingSecurity struct{ once }
 	// ReviewOwed: the branch holds a change no review has read, owed one
 	// (an owed review rides on the step): a FixingEvidence or
-	// AddressingSecurity fix, or a resolution JudgingResolution sent for review.
+	// AddressingSecurity fix, a resolution JudgingResolution sent for review, or
+	// a commit made while evidence was gathered.
 	GatheringEvidence struct {
 		once
 		ReviewOwed bool
