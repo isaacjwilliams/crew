@@ -305,6 +305,28 @@ func TestBaseCheckDoesNotRunAgainAfterACallsCommit(t *testing.T) {
 	}
 }
 
+// Nor is it checked over edits the lead has just answered about: the step's next
+// call acts on the answer first.
+func TestBaseCheckLeavesEditsToTheCallToldTheAnswer(t *testing.T) {
+	f, task := baseCheckedTask(t, true)
+	f.enter(t, task, worker.GatheringEvidence{})
+	wt := gitRepo{t, f.worktree()}
+	head := wt.git("rev-parse", "HEAD")
+	a := takingTurns(t, func() string {
+		wt.write("page.go", "package a // half done\n")
+		return noResult
+	}, func() string { return asks })
+	f.driveTurns(t, task, a)
+	parentMoves[0].move(t, f)
+	answerOpen(t, task, "Drop it.")
+	if calls := f.driveTurns(t, task, a); len(calls) != 2 || !strings.Contains(calls[1].Prompt, "Drop it.") {
+		t.Errorf("crew made the calls %+v, want a second that's told the answer", calls)
+	}
+	if at, edits := wt.git("rev-parse", "HEAD"), wt.git("status", "--porcelain"); at != head || edits == "" {
+		t.Errorf("the branch is at %s with the changes %q, want it left at %s with the call's edit", at, edits, head)
+	}
+}
+
 // While origin refuses the push of a rebase, steps start and drivers run, with
 // no second rebase, and the PR stays where it is: retargeted now, it would show
 // commits that aren't the task's. Once origin takes the push, the PR moves.

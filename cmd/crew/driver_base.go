@@ -24,7 +24,8 @@ import (
 //
 // It checks a step that makes a call only until the first one starts: a call
 // that runs again carries on from the last one's work, and from why crew
-// refused it.
+// refused it. So does the first call after an answer about edits the last one
+// left uncommitted.
 //
 // When the check leaves the task at step, it still fails if the worktree is off
 // the task's branch, so no call starts in another branch's checkout.
@@ -33,7 +34,7 @@ import (
 // HandingOver, which needs all of it: it waits for origin or GitHub, and fails
 // on anything else.
 func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (leftStep bool, err error) {
-	if len(callsSince(place.records, place.at)) > 0 {
+	if len(callsSince(place.records, place.at)) > 0 || editsAnswered(place.records, place.at) {
 		return false, nil
 	}
 	p, held, err := d.holdWorktree()
@@ -169,8 +170,19 @@ func (d driver) settleRestack(p *Project) error {
 // baseJustSet says whether at, the task's last step, was entered by the
 // lead's answer to a question about the task's base.
 func baseJustSet(records []Record, at Record) bool {
-	before, _ := lastDriverRecord(records, func(r Record) bool { return r.Stepped() != nil && r.ID != at.ID })
+	before, _ := stepBefore(records, at)
 	return before.Stepped() != nil && before.Stepped().Step == worker.BaseQuestion{}.Name()
+}
+
+// editsAnswered says whether at, the task's last step, was entered by the lead's
+// answer about uncommitted edits (askAboutEdits). They may still be there.
+func editsAnswered(records []Record, at Record) bool {
+	before, _ := stepBefore(records, at)
+	if before.Stepped() == nil {
+		return false
+	}
+	q, waited := questionOf(records, before)
+	return waited && q.Question().Kind == QuestionEdits
 }
 
 // errPlacementChanged is work on the branch or the PR whose task got another

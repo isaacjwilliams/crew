@@ -29,16 +29,28 @@ type tries struct {
 }
 
 // callsSince are the IDs of the calls made since the task entered its step at
-// the record at. A Committed entry doesn't start the step afresh, so the calls
-// before it count too.
+// the record at.
 func callsSince(records []Record, at Record) map[string]bool {
+	_, since := stepBefore(records, at)
+	return callsOn(records, func(c *Called) bool {
+		return slices.ContainsFunc(since, func(r Record) bool { return r.ID == c.Step })
+	})
+}
+
+// stepBefore is the entry the task came from when it entered its step at the
+// record at, the zero Record when there's none, and its entries since. It passes
+// over Committed entries, which don't start the step afresh.
+func stepBefore(records []Record, at Record) (before Record, since []Record) {
 	entries := steppedInOrder(records)
 	i := slices.IndexFunc(entries, func(r Record) bool { return r.ID == at.ID })
-	entered := []string{at.ID}
-	for ; i > 0 && entries[i].Stepped().Move == moveCommitted; i-- {
-		entered = append(entered, entries[i-1].ID)
+	first := i
+	for first > 0 && entries[first].Stepped().Move == moveCommitted {
+		first--
 	}
-	return callsOn(records, func(c *Called) bool { return slices.Contains(entered, c.Step) })
+	if first > 0 {
+		before = entries[first-1]
+	}
+	return before, entries[first : i+1]
 }
 
 // triesAt are the tries of the step entered at the record at.
