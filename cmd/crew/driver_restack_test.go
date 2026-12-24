@@ -501,35 +501,19 @@ func TestARestackWhoseParentIsAbandonedAsksTheLead(t *testing.T) {
 
 // A task whose lead moved it off an unmerged parent, before crew asked for its
 // base, has the rebase judged by a call: the task's own work may need the
-// commits that parent made. When the new base holds them, nothing is left behind,
-// and crew restacks it.
-func TestARestackOffAnUnmergedParent(t *testing.T) {
-	for name, c := range map[string]struct {
-		startsAt string // where the new base's branch starts
-		moves    []string
-	}{
-		"to a branch without its commits": {"main", []string{"ParentMoved", moveConflicted}},
-		"to a branch with its commits":    {parentBranch, []string{"ParentMoved", "Clean", moveHandedOver}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f, task, _ := handedOverOnAParent(t)
-			leavesAbandonedParent(t, f, task, c.startsAt)
-			f.pushFromElsewhere(t, otherBranch, "other.go", "package a // another task's\n")
-			gitRepo{t, f.repo}.git("fetch", "-q", "origin")
-			before, old := f.branchState(t), task.Get("base_sha")
-			at := f.followed(t, task, worker.WithUser{}, c.moves...)
-			if at.Step != "resolving-restack" {
-				f.wantOn(t, task, gitRepo{t, f.origin}.git("rev-parse", otherBranch), otherBranch, old, 1)
-				f.wantOnOrigin(t, otherBranch)
-				return
-			}
-			if want := "the task's base is " + otherBranch + " now, and the branch doesn't start there: move it, keeping only the task's own commits, the ones after " + old; at.Why != want {
-				t.Errorf("the call is told %q, want %q", at.Why, want)
-			}
-			f.wantUntouched(t, task, before)
-			f.wantPR(t, parentBranch)
-		})
+// commits that parent made.
+func TestARestackOffAnUnmergedParentGoesToACall(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	leavesAbandonedParent(t, f, task, "main")
+	f.pushFromElsewhere(t, otherBranch, "other.go", "package a // another task's\n")
+	gitRepo{t, f.repo}.git("fetch", "-q", "origin")
+	before, old := f.branchState(t), task.Get("base_sha")
+	at := f.followed(t, task, worker.WithUser{}, "ParentMoved", moveConflicted)
+	if want := "the task's base is " + otherBranch + " now, and the branch doesn't start there: move it, keeping only the task's own commits, the ones after " + old; at.Why != want {
+		t.Errorf("the call is told %q, want %q", at.Why, want)
 	}
+	f.wantUntouched(t, task, before)
+	f.wantPR(t, parentBranch)
 }
 
 const otherBranch = "agent/other"

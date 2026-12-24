@@ -245,6 +245,67 @@ func TestRestackedOnto(t *testing.T) {
 	}
 }
 
+// childMoved is a ledger where the child is based on base, and its commits start
+// after its parent's. parent is that parent's status and base. agent/other is
+// another task's branch, at the commit other on origin.
+func (r parentAndChild) childMoved(parent Status, parentBase, base, other string, fields ...string) (Branches, Task) {
+	r.t.Helper()
+	r.git("update-ref", "refs/heads/agent/child", r.child)
+	r.git("update-ref", "refs/remotes/origin/main", r.start)
+	r.git("update-ref", "refs/remotes/origin/agent/other", other)
+	dir := r.t.TempDir()
+	stackTask(r.t, dir, "001-parent", "status: "+string(parent), "base: "+parentBase, "branch: agent/parent")
+	stackTask(r.t, dir, "002-other", "status: pr-open", "base: main", "branch: agent/other")
+	child := stackTask(r.t, dir, "003-child", append(fields, "status: pr-open", "base: "+base, "branch: agent/child", "base_sha: "+r.parent)...)
+	return (&Crew{Home: dir}).branches("p"), child
+}
+
+// A PR can follow its task to a base where only the task's own commits would show.
+func TestPRCanFollow(t *testing.T) {
+	r := newParentAndChild(t)
+	r.git("checkout", "-q", r.parent)
+	parentAndMore := r.commit("another's, on the parent", "other", "other\n")
+	for _, c := range []struct {
+		name, base, other string
+		want              bool
+	}{
+		{"to its parent", "agent/parent", r.start, true},
+		{"to a branch that holds the old parent's commits", "agent/other", r.parent, true},
+		{"to a branch the old parent's commits would show on", "agent/other", r.start, false},
+		{"to a branch with commits the task's lacks", "agent/other", parentAndMore, false},
+	} {
+		idx, child := r.childMoved(PROpen, "main", c.base, c.other)
+		if got := idx.prCanFollow(child, r.repo); got != c.want {
+			t.Errorf("%s: prCanFollow = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// A task leaves an unmerged parent only when its own base was moved, not when the
+// parent merged or moved.
+func TestLeavesUnmergedParent(t *testing.T) {
+	r := newParentAndChild(t)
+	r.git("update-ref", "refs/remotes/origin/agent/parent", r.squashed) // so it no longer holds the child's start
+	for _, c := range []struct {
+		name               string
+		parent             Status
+		parentBase         string
+		base, other, prsAt string
+		want               bool
+	}{
+		{"moved to a branch without the parent's commits", Abandoned, "main", "agent/other", r.start, "agent/parent", true},
+		{"moved to a branch that holds them", Abandoned, "main", "agent/other", r.parent, "agent/parent", false},
+		{"moved once the parent merged", Merged, "main", "agent/other", r.start, "agent/parent", false},
+		{"still on a parent that was rebased", PROpen, "main", "agent/parent", r.start, "agent/parent", false},
+		{"with no PR to show it", Abandoned, "main", "agent/other", r.start, "", false},
+	} {
+		idx, child := r.childMoved(c.parent, c.parentBase, c.base, c.other, "pr_base: "+c.prsAt)
+		if got := idx.leavesUnmergedParent(child, r.repo); got != c.want {
+			t.Errorf("%s: leavesUnmergedParent = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
 // A base holds a merged parent's work however the parent was merged, and
 // whatever came after. A base from before the merge doesn't.
 func TestHoldsParentsWork(t *testing.T) {
