@@ -262,6 +262,16 @@ func TestBaseCheckRunsOnlyAsAStepStarts(t *testing.T) {
 		t.Errorf("the driver came to the work of %q, want observing's next call", to)
 	}
 	f.wantUntouched(t, task, before)
+
+	for _, do := range []string{doStop, doRelease} {
+		if _, _, err := (driver{Crew: f.Crew, task: task}).carryOut(order{Do: do}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if to := f.driveOn(t, task); to != "observing" {
+		t.Errorf("once released, the driver came to the work of %q, want observing's next call", to)
+	}
+	f.wantUntouched(t, task, before)
 }
 
 // While origin refuses the push of a rebase, steps start and drivers run, with

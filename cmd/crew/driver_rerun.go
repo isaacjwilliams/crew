@@ -28,16 +28,21 @@ type tries struct {
 	cutShort string // what to tell of the last call to be cut short since crew last refused a return
 }
 
-// triesAt are the tries of the step entered at the record at. A stop and its
-// release leave the step's tries as they were.
-func triesAt(records []Record, at Record) tries {
+// callsAt are the IDs of the calls made since the task entered its step at the
+// record at. A stop and its release don't enter it anew.
+func callsAt(records []Record, at Record) map[string]bool {
 	entries := steppedInOrder(records)
 	i := slices.IndexFunc(entries, func(r Record) bool { return r.ID == at.ID })
 	entered := map[string]bool{at.ID: true}
 	for ; i > 0 && stoppedOrReleased(entries[i-1], entries[i]); i-- {
 		entered[entries[i-1].ID] = true
 	}
-	calls := callsOn(records, func(c *Called) bool { return entered[c.Step] })
+	return callsOn(records, func(c *Called) bool { return entered[c.Step] })
+}
+
+// triesAt are the tries of the step entered at the record at.
+func triesAt(records []Record, at Record) tries {
+	calls := callsAt(records, at)
 	var tried tries
 	for _, r := range inOrder(records) {
 		e := r.CallEnded()

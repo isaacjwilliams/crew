@@ -126,9 +126,6 @@ func (d driver) reasonToEnd(p taskPlace, mayBeDone bool) (*CallEnded, error) {
 // taken as final: another may come, or would have if the call hadn't died.
 var errStillWorking = errors.New("it was still working when it last wrote")
 
-// errInputClosed is why a call that another driver left takes no note in.
-var errInputClosed = errors.New("the call's input closed with its driver")
-
 // settleFor is how long a call that's done must have written nothing before
 // crew ends what it left running: by then it has exited itself. Tests shorten it.
 var settleFor = 10 * time.Second
@@ -176,7 +173,7 @@ func (d driver) awaitCall(p taskPlace, spec agent.Spec, said *callOutput) (endRe
 		if len(running) == 0 || done && time.Since(lastWrote(spec.Output)) >= settleFor {
 			return endReason, nil
 		}
-		if !done && d.hear(func(string) error { return errInputClosed }) {
+		if !done && d.hear(nil) {
 			return &stoppedByUser, nil
 		}
 		if !done && !noted {

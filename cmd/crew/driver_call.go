@@ -46,7 +46,7 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(d.runsDir(), 0o755); err != nil {
+	if err := os.MkdirAll(d.runsDir(d.task), 0o755); err != nil {
 		return err
 	}
 	var call Record
@@ -98,8 +98,11 @@ func (d driver) mayCall() error {
 	return d.heldByLimit(p.Name)
 }
 
-// runsDir holds the output of the task's calls, and its drive.log.
-func (d driver) runsDir() string { return d.path("runs", d.task.Project(), d.task.ID()) }
+// runsDir holds the output of t's calls, its driver's log and the driver's socket.
+func (c *Crew) runsDir(t Task) string { return c.path("runs", t.Project(), t.ID()) }
+
+// driveLog is the log t's driver writes.
+func (c *Crew) driveLog(t Task) string { return filepath.Join(c.runsDir(t), "drive.log") }
 
 // spec is what the call on record runs as, but for its prompt and its schema. It
 // comes from the call's record and the task, so a driver that didn't start the
@@ -113,7 +116,7 @@ func (d driver) spec(call Record) agent.Spec {
 		Model:   called.Model,
 		Effort:  called.Effort,
 		Dirs:    []string{d.Home},
-		Output:  filepath.Join(d.runsDir(), call.ID+".jsonl"),
+		Output:  filepath.Join(d.runsDir(d.task), call.ID+".jsonl"),
 		Group:   proc.Group{Name: "crew-call-" + d.task.ID() + "-" + call.ID, Dir: d.task.Worktree()},
 	}
 }
@@ -128,6 +131,9 @@ func (d driver) spec(call Record) agent.Spec {
 // leaves running, a dev server say, is left for the next call, even when crew
 // refused the return. (pickUp has ended what its call left by now.)
 func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) error {
+	if step, calls := p.step.(worker.Caller); calls && ended.Outcome == callStopped {
+		p.step = worker.Stop(step) // the stop came while the call ran
+	}
 	ended.Call, ended.Usage = call.ID, spentAlone(p.records, call.Called().Session, ended.Usage)
 	over, err := d.overNow()
 	if err != nil {
@@ -150,9 +156,6 @@ func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) 
 	}
 	if ended.Outcome == callReturned {
 		return d.take(p.step.(worker.Caller), ended, got) // only a step with a call has a return
-	}
-	if step, calls := p.step.(worker.Caller); calls && ended.Outcome == callStopped {
-		p.step = worker.Stop(step) // the stop came while the call ran
 	}
 	return d.stay(p.step, ended)
 }
@@ -201,19 +204,18 @@ func (d driver) run(spec agent.Spec, read reading) (CallEnded, returned, error) 
 		_, err := call.Send(noteTold(note))
 		return err
 	}
-	var stopped bool
-	var stoppedAt time.Time
+	var endBy time.Time // set once the user has stopped the call
 	var endErr error
 	last, crash, err := lastReturn(d.agent, call, spec, nil, func(said *callOutput) error {
 		endErr = d.endIfOver(spec.Group)
 		switch {
 		case endErr != nil:
-		case stopped:
-			endErr = endStopped(spec, said, stoppedAt)
+		case !endBy.IsZero():
+			endErr = endStopped(spec, said, endBy)
 		case !said.progress.Done() && d.hear(send): // one that's done exits by itself, and orders wait until it has
-			stopped = true
+			endBy = time.Now()
 			if call.Interrupt() == nil {
-				stoppedAt = time.Now() // when it can't be interrupted, its time is up already
+				endBy = endBy.Add(interruptedIn)
 			}
 		}
 		return endErr
@@ -225,7 +227,7 @@ func (d driver) run(spec agent.Spec, read reading) (CallEnded, returned, error) 
 		return CallEnded{}, returned{}, cantRead(spec, err)
 	}
 	ended, got := read.end(last, crash, spec)
-	if stopped {
+	if !endBy.IsZero() {
 		cut := stoppedByUser
 		cut.Turns, cut.Usage, cut.Exited = ended.Turns, ended.Usage, ended.Exited
 		return cut, returned{}, nil

@@ -368,7 +368,7 @@ func (d driver) noteWait(what string, why error) {
 	if why == nil {
 		return
 	}
-	log := filepath.Join(d.runsDir(), "drive.log")
+	log := d.driveLog(d.task)
 	f, err := openLog(log)
 	if err == nil {
 		_, err = fmt.Fprintf(f, "%s %s: %s\n", time.Now().Format(logTime), what, strings.TrimRight(why.Error(), "\n"))

@@ -19,14 +19,17 @@ import (
 
 const testNote = "Mind the gap."
 
-// steerNow is steer, for a task whose steer does its work within the test: no
-// driver runs it. It gives back what a refusal says in did's place.
-func (f testCrew) steerNow(task Task, a agent.Agent, do, note string) string {
-	did, err := f.steer(task, a, order{do, note})
+// said is what a command says of an order: what was done, or why nothing was.
+func said(did string, err error) string {
 	if err != nil {
 		return "refused: " + err.Error()
 	}
 	return did
+}
+
+// steerNow has the task steered, and gives back what the command says.
+func (f testCrew) steerNow(task Task, a agent.Agent, do, note string) string {
+	return said(f.steer(task, a, order{do, note}))
 }
 
 // orders gives the task's running driver an order, and gives back how to wait
@@ -37,13 +40,7 @@ func (f testCrew) orders(t *testing.T, task Task, do, note string) (reply func()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return func() string {
-		did, err := g.reply()
-		if err != nil {
-			return "refused: " + err.Error()
-		}
-		return did
-	}
+	return func() string { return said(g.reply()) }
 }
 
 func wantReply(t *testing.T, got, want string) {
@@ -322,40 +319,35 @@ func awaitNote(t *testing.T, a *watchedAgent, takesIn bool) {
 // A note to a task that's stopped, or waits on a question, starts no call. The
 // call that a release or the answer brings gets it, once.
 func TestANoteToATaskThatWaits(t *testing.T) {
-	step := worker.AddressingObserver{}
-	for name, goOn := range map[string]func(t *testing.T, f testCrew, task Task, a *watchedAgent) []string{
-		"stopped": func(t *testing.T, f testCrew, task Task, a *watchedAgent) []string {
-			f.steerNow(task, a, doRelease, "")
-			return []string{told(step)}
-		},
-		"asked": func(t *testing.T, f testCrew, task Task, a *watchedAgent) []string {
-			answerOpen(t, task, "Yes.")
-			return nil
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
+	for _, stopped := range []bool{true, false} {
+		t.Run(map[bool]string{true: "stopped", false: "asked"}[stopped], func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			nothingLeftRunning(t)
 			steps := recordSteps(t)
-			task, a := f.taskAt(t, step), watched(t, agenttest.Returns(asks))
-			if name == "stopped" {
+			task, a := f.taskAt(t, worker.AddressingObserver{}), watched(t, agenttest.Returns(asks))
+			drive := func() {
+				if err := f.driveWith(task, a); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if stopped {
 				f.steerNow(task, a, doStop, "")
-			} else if err := f.driveWith(task, a); err != nil {
-				t.Fatal(err)
+			} else {
+				drive()
 			}
 			before := len(a.started)
 			wantReply(t, f.steerNow(task, a, doNote, testNote), "the note waits for "+task.ID()+"'s next call")
-			if err := f.driveWith(task, a); err != nil {
-				t.Fatal(err)
-			}
+			drive()
 			if len(a.started) != before || len(steps()) > 0 {
 				t.Errorf("the note started %d calls, and the steps %q", len(a.started)-before, steps())
 			}
-			goOn(t, f, task, a)
-			a.Then(agenttest.Returns(asks))
-			if err := f.driveWith(task, a); err != nil {
-				t.Fatal(err)
+			if stopped {
+				f.steerNow(task, a, doRelease, "")
+			} else {
+				answerOpen(t, task, "Yes.")
+				a.Then(agenttest.Returns(asks))
 			}
+			drive()
 			prompt := a.started[before].Prompt
 			if !strings.HasPrefix(prompt, noteTold(testNote)+"\n\n") || strings.Count(prompt, testNote) != 1 {
 				t.Errorf("the next call's prompt is\n%s\nwant the note on top, once", prompt)

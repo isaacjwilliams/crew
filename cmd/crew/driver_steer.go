@@ -44,7 +44,7 @@ func (c *Crew) steer(t Task, a agent.Agent, o order) (did string, err error) {
 // startDriver starts `crew drive` for t in a session of its own, and doesn't wait
 // for it.
 func (c *Crew) startDriver(t Task) {
-	if err := startDetached(c.path("runs", t.Project(), t.ID(), "drive.log"), "drive", t.ID()); err != nil {
+	if err := startDetached(c.driveLog(t), "drive", t.ID()); err != nil {
 		c.warn("couldn't start %s's driver, so the task waits for the next crew tick: %v", t.ID(), err)
 	}
 }
@@ -95,15 +95,17 @@ func (d driver) carryOut(o order) (did string, released bool, err error) {
 		add(stepped)
 		return nil
 	})
-	switch {
-	case err != nil:
+	if err != nil {
 		return "", false, fail("crew couldn't record that for %s: %v", d.task.ID(), err)
-	case !released:
-		return "the note waits for " + d.task.ID() + "'s next call", false, nil
-	case o.Note != "":
-		return fmt.Sprintf("released %s to %s, with the note", d.task.ID(), stopped.Then.Name()), true, nil
 	}
-	return fmt.Sprintf("released %s to %s", d.task.ID(), stopped.Then.Name()), true, nil
+	if !released {
+		return "the note waits for " + d.task.ID() + "'s next call", false, nil
+	}
+	did = fmt.Sprintf("released %s to %s", d.task.ID(), stopped.Then.Name())
+	if o.Note != "" {
+		did += ", with the note"
+	}
+	return did, true, nil
 }
 
 // stop makes the move to Stopped from the place p, unless the task is there
@@ -123,22 +125,21 @@ func (d driver) stop(p taskPlace) error {
 	return d.ownMove(step, stepMove{moveStop, worker.Stop(step)}, "")
 }
 
-// answerNext carries out the next order the driver has, if there's one, while no
-// call of its own runs.
-func (d driver) answerNext() (answered bool) {
+// carryOutNext carries out the next order the driver has, if there's one, while
+// no call of its own runs.
+func (d driver) carryOutNext() (had bool) {
 	h, ok := d.inbox.next()
 	if ok {
 		did, _, err := d.carryOut(h.order)
-		h.answer(did, err)
+		d.inbox.answerNext(did, err)
 	}
 	return ok
 }
 
 // hear takes the orders that have come while a call runs. It carries out each
-// one but a stop, and sends a note into the call with send. For a stop, or a
-// note that's wanted now, it moves the task to Stopped and puts the order back.
-// It says so, for its caller to end the call: the order is carried out after
-// that.
+// one but a stop, and sends a note into the call with send, unless that's nil.
+// For a stop, or a note that's wanted now, it moves the task to Stopped and says
+// so, for its caller to end the call. The order is carried out after that.
 func (d driver) hear(send func(note string) error) (stopped bool) {
 	for {
 		h, ok := d.inbox.next()
@@ -151,31 +152,30 @@ func (d driver) hear(send func(note string) error) (stopped bool) {
 				err = d.stop(p)
 			}
 			if err == nil {
-				d.inbox.putBack(h)
 				return true
 			}
-			h.answer("", err)
+			d.inbox.answerNext("", err)
 			continue
 		}
 		did, _, err := d.carryOut(h.order)
-		if err == nil && send(h.Note) == nil {
+		if err == nil && send != nil && send(h.Note) == nil {
 			did = "sent the note into " + d.task.ID() + "'s call; if the call ends before it takes the note in, the next one gets it"
 		}
-		h.answer(did, err)
+		d.inbox.answerNext(did, err)
 	}
 }
 
-// interruptedIn is how long crew waits for the turn of a call the user stopped to
-// end, before it ends the call's group anyway. Tests shorten it.
+// interruptedIn is how long the turn of a call the user stopped has to end, before
+// crew ends the call's group anyway. Tests shorten it.
 var interruptedIn = 10 * time.Second
 
-// endStopped ends the call the user stopped at the time given: all it started, once
-// its turn has ended or has had interruptedIn to. A call with nothing in the
-// background exits by itself once its turn has ended, as lastReturn closes its
-// input, so it's left to: it then writes all that it cost.
-func endStopped(spec agent.Spec, said *callOutput, at time.Time) error {
+// endStopped ends a call the user stopped, with all it started, once its turn has
+// ended, or by the time given at the latest. A call with nothing in the background
+// exits by itself once its turn has ended, as lastReturn closes its input, so it's
+// left to: it then writes all that it cost.
+func endStopped(spec agent.Spec, said *callOutput, by time.Time) error {
 	exits := said.progress.InputCanClose()
-	if time.Since(at) < interruptedIn && (exits || !said.progress.BetweenTurns()) {
+	if time.Now().Before(by) && (exits || !said.progress.BetweenTurns()) {
 		return nil
 	}
 	return endAll(spec.Group)

@@ -41,18 +41,6 @@ type heard struct {
 	conn net.Conn
 }
 
-// answer replies with what the driver did, or err. A command that has left
-// misses the reply, but the order was carried out.
-func (h heard) answer(did string, err error) {
-	defer h.conn.Close()
-	reply := orderReply{Did: did}
-	if err != nil {
-		reply = orderReply{Refused: err.Error()}
-	}
-	h.conn.SetDeadline(time.Now().Add(driverHearsIn))
-	json.NewEncoder(h.conn).Encode(reply)
-}
-
 // inbox holds the orders a driver has heard and not yet answered, oldest first.
 // A nil inbox has none.
 type inbox struct {
@@ -96,7 +84,7 @@ const maxSocketPath = 103
 // driverSocket is the path of the socket t's driver listens on: beside its log,
 // or under a short name in the temporary directory when that's too long.
 func (c *Crew) driverSocket(t Task) string {
-	path := c.path("runs", t.Project(), t.ID(), "drive.sock")
+	path := filepath.Join(c.runsDir(t), "drive.sock")
 	if len(path) <= maxSocketPath {
 		return path
 	}
@@ -119,7 +107,8 @@ func (in *inbox) receive(conn net.Conn) {
 	in.orders = append(in.orders, h)
 }
 
-// next takes the oldest order out of the inbox, if there's one.
+// next is the oldest order in the inbox, if there's one. It stays there until
+// answerNext takes it out.
 func (in *inbox) next() (h heard, ok bool) {
 	if in == nil {
 		return heard{}, false
@@ -129,15 +118,24 @@ func (in *inbox) next() (h heard, ok bool) {
 	if len(in.orders) == 0 {
 		return heard{}, false
 	}
-	h, in.orders = in.orders[0], in.orders[1:]
-	return h, true
+	return in.orders[0], true
 }
 
-// putBack makes h the inbox's next order again.
-func (in *inbox) putBack(h heard) {
+// answerNext takes the oldest order out of the inbox, and replies to its command
+// with what the driver did, or err. A command that has left misses the reply, but
+// the order was carried out.
+func (in *inbox) answerNext(did string, err error) {
 	in.mu.Lock()
-	defer in.mu.Unlock()
-	in.orders = append([]heard{h}, in.orders...)
+	h := in.orders[0]
+	in.orders = in.orders[1:]
+	in.mu.Unlock()
+	defer h.conn.Close()
+	reply := orderReply{Did: did}
+	if err != nil {
+		reply = orderReply{Refused: err.Error()}
+	}
+	h.conn.SetDeadline(time.Now().Add(driverHearsIn))
+	json.NewEncoder(h.conn).Encode(reply)
 }
 
 // closeIfEmpty stops hearing orders, unless one waits: the driver has yet to

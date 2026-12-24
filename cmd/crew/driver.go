@@ -71,7 +71,8 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 			return err
 		}
 		// What it answers may give it more to do: a release does.
-		d.answerNext()
+		for d.carryOutNext() {
+		}
 	}
 }
 
@@ -178,7 +179,7 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 		return false, d.retake(step, *p.kept, read)
 	}
 	// Whatever it's asked may leave the task elsewhere, so look again.
-	if d.answerNext() {
+	if d.carryOutNext() {
 		return false, nil
 	}
 	return false, d.call(p, step, read)

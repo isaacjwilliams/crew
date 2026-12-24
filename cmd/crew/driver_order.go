@@ -4,10 +4,10 @@ import "slices"
 
 // Some records are ordered by what each says it comes after (Record.After): the
 // driver's own, of the steps a task enters, the calls it makes and the notes that
-// wait for one, and the automated reviews it counts in a pass. So their order doesn't rest on clocks: a
-// task may move here from a machine whose clock is fast, or this machine's clock
-// may be set back, and a record on file is then timed later than the ones that
-// come after it.
+// wait for one, and the automated reviews it counts in a pass. So their order
+// doesn't rest on clocks: a task may move here from a machine whose clock is
+// fast, or this machine's clock may be set back, and a record on file is then
+// timed later than the ones that come after it.
 
 // isOrdered says whether the record is of one of those kinds, whichever command
 // wrote it.

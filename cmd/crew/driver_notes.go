@@ -61,7 +61,7 @@ func (d driver) notesTaken(records []Record, call string) []Record {
 	tookPrompt, messages := takenIn(events)
 	var taken []Record
 	for _, note := range notes {
-		inPrompt := slices.IndexFunc(ordered, func(r Record) bool { return r.ID == note.ID }) < at
+		inPrompt := slices.ContainsFunc(ordered[:at], func(r Record) bool { return r.ID == note.ID })
 		switch {
 		case inPrompt && tookPrompt:
 			taken = append(taken, note)
