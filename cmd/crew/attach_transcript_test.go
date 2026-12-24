@@ -30,17 +30,18 @@ func TestTheTranscriptTellsWhatACallDid(t *testing.T) {
 			[]agent.Event{agent.ToolCall{ID: "1", Tool: "Pick", Input: `{"n":3}`}, agent.ToolDone{ID: "1", Output: "no 3", Failed: true}},
 			[]string{`Pick: {"n":3}`, "  failed: no 3"},
 		},
-		"a subagent's work, under the call that started it": {
+		"a subagent's work, under the call that started it, named again after other work": {
 			[]agent.Event{
 				agent.ToolCall{ID: "1", Tool: "Agent", Input: `{"prompt":"Look"}`},
 				agent.ToolCall{ID: "2", Tool: "Bash", Input: `{"command":"make"}`},
 				agent.Said{Agent: "1", Text: "Looking."},
 				agent.ToolCall{Agent: "1", ID: "3", Tool: "Read", Input: `{"file_path":"a.go"}`},
-				agent.ToolDone{ID: "2"},
+				agent.ToolDone{ID: "2", Output: "built"},
 				agent.ToolDone{Agent: "1", ID: "3", Output: "package a"},
 				agent.ToolDone{ID: "1", Output: "It's fine."},
 			},
-			[]string{"Agent: Look", "  Looking.", "  Read: a.go", "    package a", "  It's fine.", "Bash: make"},
+			[]string{"Agent: Look", "Bash: make", "… Agent: Look", "  Looking.", "  Read: a.go", "… Bash: make", "  built",
+				"… Agent: Look", "  … Read: a.go", "    package a", "  It's fine."},
 		},
 		"background work, as it starts and ends": {
 			[]agent.Event{
@@ -64,7 +65,7 @@ func TestTheTranscriptTellsWhatACallDid(t *testing.T) {
 			for _, e := range c.events {
 				shown.tell(e)
 			}
-			if got := uncoloredLines(treeLines(shown.entries, 26)); !slices.Equal(got, c.want) {
+			if got := uncoloredLines(shown.lines(26)); !slices.Equal(got, c.want) {
 				t.Errorf("the transcript shows\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(c.want, "\n"))
 			}
 		})

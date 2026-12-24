@@ -14,8 +14,9 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 )
 
-// A callTranscript is what the view has read so far, oldest first. What came of a
-// tool call is under it: its result, and what a subagent it started did.
+// A callTranscript is what the view has read so far, in the order it came: it
+// only grows at its end, so what's on the screen stays where it is. What came of
+// a tool call is under it: its result, and what a subagent it started did.
 type callTranscript struct {
 	entries    []*entry
 	tools      map[string]*entry // the tool calls, by ID
@@ -29,7 +30,7 @@ type entry struct {
 	// brief is whether it shows only the start of its text: briefLines lines at
 	// most, each cut to the screen's width. Otherwise it's all there, wrapped.
 	brief bool
-	under []*entry
+	under *entry // the tool call it came of, if it came of one
 
 	drawn    []string // its own lines, as last drawn
 	drawnFor int      // the width they were drawn for
@@ -46,17 +47,30 @@ var (
 	quietText   = lipgloss.NewStyle().Faint(true) // tool results, and what's said about the call
 )
 
-// add puts e at the end of what came of the tool call with the ID parent: its
-// result, or what the subagent it started did (an event's Agent). It goes at the
-// end of the transcript when that holds no such call, as for the ID "".
+// add puts e at the end, under the tool call with the ID parent when it came of
+// one: e is its result, or what the subagent it started did (an event's Agent).
 func (t *callTranscript) add(parent string, e entry) *entry {
 	e.text = printable(e.text)
 	if call, ok := t.tools[parent]; ok {
-		call.under = append(call.under, &e)
-	} else {
-		t.entries = append(t.entries, &e)
+		t.backTo(call)
+		e.under = call
 	}
+	t.entries = append(t.entries, &e)
 	return &e
+}
+
+// backTo repeats the tool call's line when something else came after it, so what
+// comes of it next is under it.
+func (t *callTranscript) backTo(call *entry) {
+	for e := t.entries[len(t.entries)-1]; e != nil; e = e.under {
+		if e == call {
+			return
+		}
+	}
+	if call.under != nil {
+		t.backTo(call.under)
+	}
+	t.entries = append(t.entries, &entry{text: "… " + call.text, style: quietText, brief: true, under: call.under})
 }
 
 // newCall starts a call's part of the transcript.
@@ -151,26 +165,40 @@ func printable(s string) string {
 	}, s)
 }
 
-// treeLines are the entries' lines on a screen of that width, each with what's
-// under it indented.
-func treeLines(entries []*entry, width int) []string {
-	const indent = "  "
+// lines are the transcript's on a screen of that width.
+func (t *callTranscript) lines(width int) []string {
 	var lines []string
-	for _, e := range entries {
+	for _, e := range t.entries {
 		lines = append(lines, e.lines(width)...)
-		for _, line := range treeLines(e.under, max(1, width-len(indent))) {
-			lines = append(lines, indent+line)
-		}
 	}
 	return lines
 }
 
-// lines are the entry's own lines. They're kept until the width changes, since
-// its text never does.
+// rewrapped is where a line of the transcript goes when the screen's width
+// changes from old to width: as far into its entry, while the entry is that long.
+func (t *callTranscript) rewrapped(line, old, width int) int {
+	at := 0
+	for _, e := range t.entries {
+		had, has := len(e.lines(old)), len(e.lines(width))
+		if line < had {
+			return at + min(line, has-1)
+		}
+		line, at = line-had, at+has
+	}
+	return at + line
+}
+
+// lines are the entry's, indented under the tool call it came of. They're kept
+// until the width changes, since its text never does.
 func (e *entry) lines(width int) []string {
 	if e.drawnFor == width {
 		return e.drawn
 	}
+	indent := ""
+	for call := e.under; call != nil; call = call.under {
+		indent += "  "
+	}
+	room := max(1, width-len(indent))
 	var lines []string
 	if e.brief {
 		lines = strings.Split(e.text, "\n")
@@ -178,13 +206,13 @@ func (e *entry) lines(width int) []string {
 			lines = append(lines[:briefLines], "… "+plural(more, "more line"))
 		}
 		for i, line := range lines {
-			lines[i] = cutWithEllipsis(line, width)
+			lines[i] = cutWithEllipsis(line, room)
 		}
 	} else {
-		lines = strings.Split(ansi.Wrap(e.text, width, ""), "\n")
+		lines = strings.Split(ansi.Wrap(e.text, room, ""), "\n")
 	}
 	for i, line := range lines {
-		lines[i] = e.style.Render(line)
+		lines[i] = indent + e.style.Render(line)
 	}
 	e.drawn, e.drawnFor = lines, width
 	return lines

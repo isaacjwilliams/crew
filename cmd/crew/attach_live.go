@@ -61,7 +61,9 @@ func (m *attachView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case beat:
 		m.read()
 	case tea.WindowSizeMsg:
-		m.width, m.height = max(1, msg.Width), msg.Height
+		width := max(1, msg.Width)
+		m.top = m.shown.rewrapped(m.top, m.width, width)
+		m.width, m.height = width, msg.Height
 		m.layOut()
 	case tea.MouseWheelMsg:
 		switch msg.Button {
@@ -268,11 +270,11 @@ func (m *attachView) waitsOn() string {
 	return "Crew goes on from " + step.Name() + ". If something holds it up, its last line above says what."
 }
 
-// layOut draws the top line and the lines for the screen's width, and keeps the screen where it
-// was, or at the end.
+// layOut draws the top line and the lines for the screen's width, and keeps the
+// screen where it was, or at the end.
 func (m *attachView) layOut() {
 	m.head = (&entry{text: m.topLine(), style: boldText}).lines(m.width)
-	m.lines = treeLines(m.shown.entries, m.width)
+	m.lines = m.shown.lines(m.width)
 	for _, said := range append([]string{m.standing()}, m.problems...) {
 		if said != "" {
 			m.lines = append(m.lines, "")

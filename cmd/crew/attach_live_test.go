@@ -293,6 +293,7 @@ func (f testCrew) blockedOn(t *testing.T, task Task) Record {
 }
 
 // The screen stays at the end as lines come, unless the user has scrolled up.
+// A subagent's lines come at the end too, however long ago its call started.
 func TestTheLiveViewStaysAtTheEndUnlessScrolledUp(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Implementing{})
@@ -307,17 +308,36 @@ func TestTheLiveViewStaysAtTheEndUnlessScrolledUp(t *testing.T) {
 			t.Errorf("%s, the screen shows %q, want %q", when, got, want)
 		}
 	}
-	f.does(t, call, agent.Said{Text: "1\n2\n3\n4"})
+	f.does(t, call, agent.ToolCall{ID: "1", Tool: "Agent", Input: `{"prompt":"Look"}`}, agent.Said{Text: "1\n2\n3\n4"})
 	m.Update(beat{})
 	wantBody("as lines come", "2 3 4")
 	key('k')
-	f.does(t, call, agent.Said{Text: "5"})
+	f.does(t, call, agent.Said{Agent: "1", Text: "5"})
 	m.Update(beat{})
 	wantBody("scrolled up", "1 2 3")
 	key('G')
-	f.does(t, call, agent.Said{Text: "6"})
+	f.does(t, call, agent.Said{Agent: "1", Text: "6"})
 	m.Update(beat{})
-	wantBody("back at the end", "4 5 6")
+	wantBody("back at the end", "… Agent: Look   5   6")
+}
+
+// Scrolled up, the screen still starts at the same line when the lines above it
+// wrap anew.
+func TestTheLiveViewKeepsItsPlaceAsItsWidthChanges(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Implementing{})
+	f.does(t, f.startCall(t, task, "s", time.Now()),
+		agent.Said{Text: strings.Repeat("a long line ", 12)}, agent.Said{Text: strings.Join(strings.Split("abcdefghijklmnopqrstuvwxyz", ""), "\n")})
+	m := newAttachView(f.Crew, task, agenttest.New())
+	m.Update(tea.WindowSizeMsg{Width: 200, Height: 12})
+	m.Update(tea.KeyPressMsg{Code: 'k', Text: "k"})
+	before := m.lines[m.top]
+	for _, width := range []int{40, 200} {
+		m.Update(tea.WindowSizeMsg{Width: width, Height: 12})
+		if got := m.lines[m.top]; got != before {
+			t.Errorf("at width %d, the screen starts at %q, want %q as before", width, got, before)
+		}
+	}
 }
 
 // Watching a task leaves everything as it was, with no driver running: no
