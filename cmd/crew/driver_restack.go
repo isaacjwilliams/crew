@@ -1,0 +1,176 @@
+package main
+
+// The steps that move a task that's with the user after its base: Restacking,
+// for its branch, and Retargeting, for its PR alone. crew does their work itself.
+// A call starts only for a rebase that needs judgment, in the step after.
+
+import (
+	"errors"
+	"fmt"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
+)
+
+// followBase is the move of a task that's with the user to where its base went,
+// or nil when it has nowhere to go for now. It goes by what crew last read of
+// origin and GitHub: the step it enters reads them again. The branch comes first,
+// since its restack takes the PR along, so a restack that has to wait keeps the
+// PR where it is too. A move waits, and drive.log says why:
+//   - while the parent waits for its own restack: the branch would move twice;
+//   - while origin has no branch to move onto;
+//   - when the parent was abandoned, until the lead gives the task another base;
+//   - when the PR can't follow the branch there (prCanFollow), as after most new
+//     bases given in an abandoned parent's place. Someone has to move the branch.
+//
+// It never makes the last such move again (unlessLast).
+func (d driver) followBase(records []Record, step worker.WithUser) (*stepMove, error) {
+	p, err := d.loadProject(d.task.Project())
+	if err != nil {
+		return nil, err
+	}
+	defer d.unlock()
+	if err := d.lock(); err != nil {
+		return nil, err
+	}
+	t, idx, repo := d.task, d.branches(p.Name), p.Repo()
+	if !t.Status().InFlight() {
+		return nil, nil // its PR merged, say, and GitHub deleted its branch
+	}
+	waits := func(format string, args ...any) (*stepMove, error) {
+		d.noteWait("the move to the task's base waits", fmt.Errorf(format, args...))
+		return nil, nil
+	}
+	if reason := idx.restackReason(t, repo); reason != "" {
+		gone, abandoned := idx.abandonedParent(t)
+		target := idx.restackTarget(t, repo)
+		switch {
+		case abandoned:
+			return waits("%s was abandoned; give the task another base with 'crew set %s base <branch>'", gone.ID(), t.ID())
+		case target == "":
+			return waits("%s, and origin has no branch %s", reason, idx.effectiveBase(t))
+		case idx.parentNeedsRestack(t, repo):
+			return waits("%s, and needs a restack of its own first", reason)
+		}
+		return unlessLast(records, stepMove{"ParentMoved", step.ParentMoved(target)}), nil
+	}
+	reason := idx.retargetReason(t, repo)
+	if reason == "" {
+		return nil, nil
+	}
+	if !idx.prCanFollow(t, repo) {
+		return waits("%s, but the branch holds commits %s lacks besides the task's own; moving it takes judgment", reason, t.Base())
+	}
+	return unlessLast(records, stepMove{"BaseChanged", step.BaseChanged(idx.effectiveBase(t))}), nil
+}
+
+// unlessLast is next, a move into Restacking or Retargeting, unless the last such
+// move had the same target. That one is over, so another would only repeat what
+// it couldn't settle (the branch of an abandoned parent, say), or undo what someone
+// has done since (point the PR elsewhere, say).
+func unlessLast(records []Record, next stepMove) *stepMove {
+	last, _ := lastDriverRecord(records, func(r Record) bool {
+		s := r.Stepped()
+		return s != nil && (s.Step == worker.Restacking{}.Name() || s.Step == worker.Retargeting{}.Name())
+	})
+	if s := last.Stepped(); s != nil {
+		if was, err := s.Load(); err == nil && was == next.to {
+			return nil
+		}
+	}
+	return &next
+}
+
+// restackStep is Restacking's work: it puts the branch on its base, on origin too,
+// and points the PR there. The hand-over comes next, or a call when moving the
+// branch needs judgment. What a driver before this one got done stays: only the
+// rest is still due.
+func (d driver) restackStep(step worker.Restacking) error {
+	p, held, err := d.holdWorktree()
+	if err != nil {
+		return err
+	}
+	defer held.Close()
+	clean := stepMove{"Clean", step.Clean()}
+	ways := waysOut{
+		conflicted: func(why string) error {
+			return d.ownMove(step, stepMove{moveConflicted, step.Conflicted()}, why)
+		},
+		// The hand-over's base check asks the lead for another base.
+		abandoned: func(parent string) error {
+			return d.ownMove(step, clean, parent+" was abandoned, so crew left the branch where it was")
+		},
+	}
+	const baseSet = false // no question of crew's leads here
+	var unfetched error   // none: readAfresh waits for the fetch
+	return untilPlaced(func() error {
+		if err := d.readAfresh(p); err != nil {
+			return err
+		}
+		// Uncommitted changes, say, can keep the branch from catching up. When the
+		// rebase is due, putOnBase leaves them to a call, and behind is dropped:
+		// syncWithOrigin puts it in drive.log.
+		behind := d.catchUp()
+		leftStep, undone, err := d.putOnBase(p, ways, baseSet, unfetched)
+		if leftStep || err != nil {
+			return err
+		}
+		if err := errors.Join(behind, undone); err != nil {
+			return err
+		}
+		return d.ownMove(step, clean, "")
+	})
+}
+
+// retargetStep is Retargeting's work: it points the task's PR at its base, once
+// origin has the branch as it is here. The hand-over comes next. When the PR can't
+// follow the branch there yet (prCanFollow), it stays: the hand-over's base check
+// moves them both.
+func (d driver) retargetStep(step worker.Retargeting) error {
+	p, held, err := d.holdWorktree()
+	if err != nil {
+		return err
+	}
+	defer held.Close()
+	return untilPlaced(func() error {
+		if err := d.readAfresh(p); err != nil {
+			return err
+		}
+		behind := d.catchUp()
+		if err := errors.Join(behind, d.pushBranch()); err != nil {
+			return err
+		}
+		if err := d.retargetIfReady(p); err != nil {
+			return err
+		}
+		return d.ownMove(step, stepMove{"Retargeted", step.Retargeted()}, "")
+	})
+}
+
+// retargetIfReady points the task's PR at its base (retargetToBase) if that
+// brings only the task's own commits there (prCanFollow).
+func (d driver) retargetIfReady(p *Project) error {
+	defer d.unlock()
+	if err := d.lock(); err != nil {
+		return err
+	}
+	if !d.branches(p.Name).prCanFollow(d.task, p.Repo()) {
+		return nil
+	}
+	return d.retargetToBase(p, d.branchPlacement(p))
+}
+
+// readAfresh reads where the task's branch and PR are, and belong, for a step
+// that does nothing until it has read them all (readBases). It waits too while
+// origin's branch and the one here have each gone their own way.
+func (d driver) readAfresh(p *Project) error {
+	unread, unfetched, err := d.readBases(p)
+	if err := errors.Join(err, unread, unfetched); err != nil {
+		return err
+	}
+	wt, branch := d.task.Worktree(), d.task.Branch()
+	here, there, err := tips(wt, branch)
+	if err != nil {
+		return err
+	}
+	return waitIfDiverged(wt, branch, here, there)
+}

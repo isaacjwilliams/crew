@@ -147,9 +147,13 @@ func (FixingCI) Explained(CIExplained) HandingOver { return HandingOver{} }
 func (Answering) Answered(Answered) HandingOver    { return HandingOver{} }
 func (Answering) SplitChosen(Answered) SplitChosen { return SplitChosen{} } // a comment chose the pieces proposed on the PR
 
-func (Restacking) Clean() HandingOver           { return HandingOver{} }      // the rebase applied
-func (Restacking) Conflicted() ResolvingRestack { return ResolvingRestack{} } // it didn't
-func (Retargeting) Retargeted() HandingOver     { return HandingOver{} }
+// Clean and Retargeted leave no call anything to do here: crew moved the branch or
+// the PR, or had nowhere to move it. The hand-over's base check settles the rest.
+func (Restacking) Clean() HandingOver       { return HandingOver{} }
+func (Retargeting) Retargeted() HandingOver { return HandingOver{} }
+
+// Conflicted is every rebase crew can't make itself, not only one with conflicts.
+func (Restacking) Conflicted() ResolvingRestack { return ResolvingRestack{} }
 
 // A resolution goes straight on when no automated review has read the
 // branch, or when it goes back to Reviewing, which reads it anyway. Otherwise
