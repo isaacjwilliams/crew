@@ -1,7 +1,5 @@
 package main
 
-import "slices"
-
 // The moves that start a pass of automated review: the PR was opened, the user
 // asked for a review, or a hand-over was refused for having none.
 // moveNeedsReview (driver_rerun.go), a judge's say that a conflict's resolution
@@ -38,33 +36,33 @@ func (d driver) nextInPass() (review int, left bool, err error) {
 
 // reviewBudget is the number of the next review in the pass records leave the
 // task in, and whether the pass has one left. Reviews are numbered from 1 in
-// each pass, unlike AutomatedReview.Number, which runs on across them. A pass runs up to limit reviews,
-// counted from the move that started it, and one the user or a judge asked for
-// runs at least one. With no start on record there's no pass, so none is left.
+// each pass, unlike AutomatedReview.Number, which runs on across them. A pass
+// runs up to limit reviews, counted from the move that started it, and one the
+// user or a judge asked for runs at least one. With no start on record there's
+// no pass, so none is left.
 func reviewBudget(records []Record, limit int) (review int, left bool) {
-	start, ok := lastDriverRecord(records, func(r Record) bool {
-		if r.Stepped() == nil {
-			return false
-		}
-		_, starts := passStarts[r.Stepped().Move]
-		return starts
-	})
-	if !ok {
-		return 0, false
-	}
-	if asked := passStarts[start.Stepped().Move]; asked {
-		limit = max(limit, 1)
-	}
-	// inOrder says what came after the start, and reviewRecords which of those
-	// are reviews: it needs the findings too, which have no order of their own.
-	ordered := inOrder(records)
-	since := ordered[slices.IndexFunc(ordered, func(r Record) bool { return r.ID == start.ID })+1:]
-	review = 1
+	// A review with findings missing is recorded again, so it isn't one yet.
+	// Which have them all takes the findings too, which have no order.
+	ran := map[string]bool{}
 	for _, r := range reviewRecords(records) {
-		// A review with findings missing is recorded again, so it isn't one yet.
-		if r.whole() && slices.ContainsFunc(since, func(o Record) bool { return o.ID == r.ID }) {
+		ran[r.ID] = r.whole()
+	}
+	started, asked := false, false
+	for _, r := range inOrder(records) {
+		if s := r.Stepped(); s != nil {
+			if byAsking, starts := passStarts[s.Move]; starts {
+				started, asked, review = true, byAsking, 1
+			}
+		}
+		if ran[r.ID] {
 			review++
 		}
+	}
+	if !started {
+		return 0, false
+	}
+	if asked {
+		limit = max(limit, 1)
 	}
 	return review, review <= limit
 }
