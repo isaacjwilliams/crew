@@ -87,28 +87,23 @@ func (d driver) settleRestack(p *Project) error {
 	if !p.worktreeHere(d.task) {
 		return fail("crew was stopped in %s's restack, and can settle it only in the task's own worktree, %s: check that it's there, and that the task file names it", id, wt)
 	}
-	gitOK(wt, "rebase", "--abort") // what git was still making was never pushed
-	rebased, err := d.takeRebase(wt, stopped.Record)
+	rebased, err := takeRebase(d.task, wt, stopped.Record, d.fetch())
 	if err != nil {
 		return err
-	}
-	here, _ := git(wt, "rev-parse", "--verify", "refs/heads/"+rs.Branch)
-	if !rs.reattach(wt, here) {
-		return fail("crew was stopped in %s's restack, and couldn't check %s out again: read git status in %s", id, rs.Branch, wt)
 	}
 
 	defer d.unlock()
 	if err := d.lock(); err != nil {
 		return err
 	}
-	if rebased {
-		if err := d.recordSettled(rs); err != nil {
+	if rebased != "" {
+		if err := rs.recordSettled(d.task); err != nil {
 			return fail("crew was stopped in %s's restack, and couldn't record its base: %v", id, err)
 		}
 	}
 	// crew restack pushes its rebase before the branch here moves to it. A base
 	// check's rebase goes out later, with the driver's next push.
-	pushed := rebased && stopped.By != byCrewDrive
+	pushed := rebased != "" && stopped.By != byCrewDrive
 	err = d.record("restack settled", func(add func(Payload) Record) error {
 		add(&RestackEnded{Restack: stopped.ID, Pushed: pushed})
 		return nil
@@ -117,62 +112,6 @@ func (d driver) settleRestack(p *Project) error {
 		return fail("couldn't record how %s's restack ended: %v", id, err)
 	}
 	return nil
-}
-
-// takeRebase says whether the rebase that crew was stopped in was made. When
-// it's only on origin, it moves the branch here, checked out in the worktree wt,
-// to it. A driver pushes a rebase once the branch here is on it, but crew restack
-// pushes first. So when crew restack's isn't here, only origin can say, and
-// takeRebase waits for it: a second rebase could never be pushed over the first.
-func (d driver) takeRebase(wt string, stopped Record) (made bool, err error) {
-	id, rs := d.task.ID(), stopped.Restack()
-	branch := "refs/heads/" + rs.Branch
-	if rs.madeIn(wt, branch) {
-		return true, nil
-	}
-	if stopped.By == byCrewDrive {
-		return false, nil
-	}
-	if err := d.fetch(); err != nil {
-		// Still a wait when d.fetch's is: the next driver tries again.
-		return false, fmt.Errorf("crew was stopped in %s's restack, and can't see whether origin has its rebase: %w", id, err)
-	}
-	there := rs.tipOnOrigin(wt)
-	if !rs.madeIn(wt, there) {
-		return false, nil
-	}
-	if !gitOK(wt, "merge-base", "--is-ancestor", branch, rs.From) {
-		return false, fail("crew was stopped in %s's restack after its push, and %s here has commits made since: in %s, move them onto origin/%s", id, rs.Branch, wt, rs.Branch)
-	}
-	if !rs.moveBranch(wt, there) {
-		return false, fail("crew was stopped in %s's restack after its push, and couldn't move %s here to origin's: read git status in %s", id, rs.Branch, wt)
-	}
-	return true, nil
-}
-
-// recordSettled records the base of rs, whose rebase was made: the task's own
-// commits start on the commit it moved the branch onto. That holds whatever
-// base the task has been given since, so a base set since stays, and only
-// base_sha moves. Call it with the ledger lock held.
-func (d driver) recordSettled(rs *Restack) error {
-	t := d.task
-	ls, err := t.read()
-	if err != nil {
-		return err
-	}
-	base, _ := lookupKey(ls, "base")
-	baseSHA, _ := lookupKey(ls, "base_sha")
-	if t.Branch() != rs.Branch {
-		return nil // rs says nothing of the branch the task has now
-	}
-	toRecord := *rs
-	if base != rs.Base {
-		toRecord.NewBase, toRecord.Retarget = base, ""
-	}
-	if base == toRecord.NewBase && baseSHA == rs.Onto {
-		return nil // recorded before crew was stopped
-	}
-	return toRecord.recordBase(t, ls, fmt.Sprintf("restack (%s): crew was stopped once it had rebased the branch onto %s at %s", rs.Reason, rs.NewBase, cut(rs.Onto, 12)))
 }
 
 // baseJustSet says whether at, the task's newest step, was entered by the

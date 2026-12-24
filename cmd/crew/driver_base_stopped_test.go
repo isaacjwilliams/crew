@@ -230,14 +230,6 @@ func TestATickSettlesABaseCheckThatWasKilled(t *testing.T) {
 					if err := f.restackTick(); err != nil {
 						t.Fatalf("restack --tick: %v", err)
 					}
-					// Wrong today: the rebase is on the branch here, yet the tick
-					// leaves the base unrecorded unless origin has it.
-					if s.name == "before the base was recorded" && !pushed {
-						if task.Get("base_sha") != old {
-							t.Errorf("base_sha is %s, want %s", task.Get("base_sha"), old)
-						}
-						return
-					}
 					if s.rebased {
 						f.wantOn(t, task, onto, base, old, 1)
 						if why := f.branches("p").restackReason(task, f.repo); why != "" {
