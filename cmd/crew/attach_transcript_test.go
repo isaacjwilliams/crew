@@ -21,7 +21,10 @@ func TestTheTranscriptTellsWhatACallDid(t *testing.T) {
 			[]agent.Event{agent.Said{Text: "I'll read the brief, then the code it names.\nThen I'll plan."}},
 			[]string{"I'll read the brief, then", "the code it names.", "Then I'll plan."},
 		},
-
+		"an indented address that's too long for a line, with no blank line before it": {
+			[]agent.Event{agent.Said{Text: "Read:\n    https://example.com/abcdefghijk"}},
+			[]string{"Read:", "https://example.com/abcdef", "ghijk"},
+		},
 		"a tool call by its input's first text, and the start of its result": {
 			[]agent.Event{
 				agent.ToolCall{ID: "1", Tool: "Bash", Input: `{"timeout":5,"command":"go test\n ./...","description":"Test"}`},
@@ -66,7 +69,10 @@ func TestTheTranscriptTellsWhatACallDid(t *testing.T) {
 			[]agent.Event{agent.Said{Text: "\x1b[2J\x1b[31mred\x1b[0m\ttab"}},
 			[]string{"red    tab"},
 		},
-
+		"the lines after a terminal code that's cut short": {
+			[]agent.Event{agent.Said{Text: "one \x1b]0;title\ntwo"}},
+			[]string{"one ", "two"},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var shown callTranscript

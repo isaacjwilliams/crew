@@ -185,15 +185,19 @@ func mainInput(input string) string {
 }
 
 // printable is s with nothing in it that would move the terminal's cursor or
-// change its colours, as a command's output may.
+// change its colours, as a command's output may. It goes line by line, so
+// a terminal code that's cut short hides only the rest of its own line.
 func printable(s string) string {
-	s = strings.ReplaceAll(strings.TrimRight(ansi.Strip(s), "\n"), "\t", "    ")
-	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) && r != '\n' {
-			return -1
-		}
-		return r
-	}, s)
+	lines := strings.Split(s, "\n")
+	for i, line := range lines {
+		lines[i] = strings.Map(func(r rune) rune {
+			if unicode.IsControl(r) {
+				return -1
+			}
+			return r
+		}, strings.ReplaceAll(ansi.Strip(line), "\t", "    "))
+	}
+	return strings.TrimRight(strings.Join(lines, "\n"), "\n")
 }
 
 // lines are the transcript's on a screen of that width.
@@ -269,6 +273,10 @@ func (e *entry) lines(width int) []string {
 	} else {
 		// Wrap lets some lines with hyphens or odd spaces run past the room.
 		lines = strings.Split(ansi.Hardwrap(ansi.Wrap(e.text, room, ""), room, true), "\n")
+		// It also puts a blank line before a long word that's indented.
+		if nonSpaces(e.text) > 0 {
+			lines = slices.DeleteFunc(lines, func(line string) bool { return nonSpaces(line) == 0 })
+		}
 	}
 	for i, line := range lines {
 		lines[i] = indent + e.style.Render(line)
