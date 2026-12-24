@@ -26,6 +26,23 @@ func (w wait) Error() string { return w.why }
 // do.
 func originWait(why string) wait { return wait{"origin or GitHub", why} }
 
+// faultsIn is what err holds besides waits: anything that isn't a wait is wrong
+// on this machine. It takes joined errors apart, but not one wrapped with %w, so
+// don't wrap a wait together with a fault that way.
+func faultsIn(err error) error {
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		var faults []error
+		for _, e := range joined.Unwrap() {
+			faults = append(faults, faultsIn(e))
+		}
+		return errors.Join(faults...)
+	}
+	if _, waits := errors.AsType[wait](err); waits {
+		return nil
+	}
+	return err
+}
+
 // waitOn is the wait for a git or gh command that failed, from its output.
 func waitOn(out []byte, err error) wait { return originWait(whatGitSaid(string(out), err)) }
 

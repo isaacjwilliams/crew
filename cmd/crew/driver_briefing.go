@@ -171,13 +171,7 @@ func userComments(rounds []ReviewRound) string {
 // wrote the PR's text holds. It's false when there's no such call on record, as
 // for a PR a worker opened itself.
 func prTitle(records []Record) (string, bool) {
-	steps := map[string]bool{}
-	for _, r := range records {
-		if s := r.Stepped(); s != nil && s.Step == (worker.OpeningPR{}).Name() {
-			steps[r.ID] = true
-		}
-	}
-	calls := callsOn(records, func(c *Called) bool { return steps[c.Step] })
+	calls := callsOfStep(records, worker.OpeningPR{})
 	ended, ok := lastDriverRecord(records, func(r Record) bool {
 		e := r.CallEnded()
 		return e != nil && calls[e.Call] && e.Outcome == callReturned

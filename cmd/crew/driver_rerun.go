@@ -87,10 +87,11 @@ func (d driver) askAtLimit(step worker.Caller, tried tries) error {
 // The moves back into a step: its question was answered, or the conflict its
 // base check had sent to Resolving was settled, with or without a judge's say.
 const (
-	moveAnswered   = "Answered"
-	moveConflicted = "Conflicted"
-	moveResolved   = "Resolved"
-	moveNoReview   = "NoReview"
+	moveAnswered    = "Answered"
+	moveConflicted  = "Conflicted"
+	moveResolved    = "Resolved"
+	moveNoReview    = "NoReview"
+	moveNeedsReview = "NeedsReview"
 )
 
 // answered is the move out of a step that waits on the question with the ID
@@ -126,7 +127,7 @@ func answerTo(records []Record, id string) (question, answer string, ok bool) {
 // leave the next one to know. When the session's last
 // call returned, the session holds all but the newest part, so the call is told
 // that part alone. The step's own prompt would have it do the step again.
-func (d driver) callPrompt(records []Record, step worker.Caller, session string, tried tries) string {
+func (d driver) callPrompt(records []Record, step worker.Caller, session string, tried tries) (string, error) {
 	var left []string
 	if why := sinceItCame(records)[0].Stepped().Why; why != "" {
 		left = append(left, reasonTold(why))
@@ -139,9 +140,13 @@ func (d driver) callPrompt(records []Record, step worker.Caller, session string,
 		left = append(left, cutShortTold)
 	}
 	if len(left) > 0 && lastReturned(records, session, step.Name()) {
-		return left[len(left)-1]
+		return left[len(left)-1], nil
 	}
-	return strings.Join(append([]string{d.prompt(step)}, left...), "\n\n")
+	own, err := d.prompt(d.task, step)
+	if err != nil {
+		return "", err
+	}
+	return strings.Join(append([]string{own}, left...), "\n\n"), nil
 }
 
 // lastReturned says whether the session's last call was the step's, made since
@@ -203,9 +208,9 @@ func answersTold(records []Record) []string {
 // sinceItCame are the task's stepped records since it came to the step it's in,
 // oldest first. The task is still at the step while it waits on a question
 // asked there, even when crew can't load the step the answer took it back to.
-// So it is while a conflict the step's base check found is settled, with no
-// review needed. The records made on the way are left out, since they're about
-// settling the conflict.
+// So it is while a conflict the step's own base check found is settled, whether
+// or not a judge says the resolution needs a review. The records made on the way
+// are left out, since they're about settling the conflict.
 //
 // A new way back, through Stopped say, has to be passed over here too, or what
 // came before it is lost.
@@ -216,7 +221,11 @@ func sinceItCame(records []Record) []Record {
 		since = append(since, entries[i])
 		// OpeningPR has a NoReview too. It goes to HandingOver, which makes no
 		// call, so matching it here changes nothing a call is told.
-		if move := entries[i].Stepped().Move; move == moveResolved || move == moveNoReview {
+		//
+		// NeedsReview goes to GatheringEvidence whichever step found the conflict.
+		// When it was another step, the cameBack test below ends the walk.
+		switch entries[i].Stepped().Move {
+		case moveResolved, moveNoReview, moveNeedsReview:
 			i = conflictSettledAt(entries, i)
 		}
 		if i == 0 {

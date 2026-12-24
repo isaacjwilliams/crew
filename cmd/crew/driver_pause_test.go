@@ -53,7 +53,7 @@ func TestDriverStartsNoCallWhileItsProjectIsPaused(t *testing.T) {
 		},
 		"as crew waits for the ledger lock to record the call": {
 			func(t *testing.T, f testCrew, task Task, a *watchedAgent) error {
-				return f.drive(task, a, func(s worker.Caller) string {
+				return f.drive(task, a, func(_ Task, s worker.Caller) (string, error) {
 					// Another command holds the lock, and pauses the project
 					// while the driver waits for it.
 					lock, err := flock(f.path(".crew.lock"), 0, nil)
@@ -66,7 +66,7 @@ func TestDriverStartsNoCallWhileItsProjectIsPaused(t *testing.T) {
 							lock.Close()
 						}
 					})
-					return testPrompt(s.Name())
+					return testPrompt(s.Name()), nil
 				})
 			},
 			0,

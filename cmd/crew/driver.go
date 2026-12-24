@@ -21,8 +21,12 @@ type driver struct {
 	*Crew
 	task   Task
 	agent  agent.Agent
-	prompt func(worker.Caller) string // what a step's call is asked to do
+	prompt prompter
 }
+
+// A prompter gives what a step's call is asked to do: stepPrompt, outside
+// tests.
+type prompter func(Task, worker.Caller) (string, error)
 
 // byCrewDrive is who a driver's records say wrote them.
 const byCrewDrive = "crew drive"
@@ -35,7 +39,7 @@ const byCrewDrive = "crew drive"
 // usage limit, when it can't end what a call started, and when it can't record
 // what it did. A wait is no failure: it goes in drive.log, and the next driver
 // tries again.
-func (c *Crew) drive(t Task, a agent.Agent, prompt func(worker.Caller) string) error {
+func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 	held, err := c.driverLock(t)
 	if err != nil {
 		return err
@@ -53,7 +57,6 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt func(worker.Caller) string) e
 		}
 		rests, err := d.advance(p)
 		if w, waits := errors.AsType[wait](err); waits {
-			// All of err: it can hold a local fault beside the wait.
 			d.noteWait(p.step.Name()+" waits on "+w.on, err)
 			return nil
 		}
@@ -178,6 +181,10 @@ func (d driver) current() (taskPlace, error) {
 // when it has none to make.
 func (d driver) crewsMove(step worker.Step) (*stepMove, error) {
 	switch s := step.(type) {
+	case worker.Exhaling:
+		if d.task.PrePRReviewOff() {
+			return &stepMove{"Skipped", s.Skipped()}, nil
+		}
 	case worker.CheckingSize:
 		next, err := d.checkSize(s)
 		return &next, err
