@@ -44,6 +44,37 @@ const (
 
 func newTestCrew(t *testing.T, tool string) testCrew {
 	t.Helper()
+	return newTestCrewIn(t, t.TempDir(), tool)
+}
+
+// newTestCrewIn makes a testCrew's home, repos and worktrees under dir.
+func newTestCrewIn(t *testing.T, dir, tool string) testCrew {
+	t.Helper()
+	f := testCrewIn(t, dir)
+	defaults, err := os.ReadFile("../../config/defaults.env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, f.Crew, string(defaults), "config", "defaults.env")
+	writeFile(t, f.Crew, "{}\n", "config", "worker-settings.json")
+	writeFile(t, f.Crew, "here\n", "host")
+	f.readSettings(t)
+
+	copyStartingRepos(t, dir)
+	if err := os.Mkdir(f.work, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, f.Crew, "REPO="+f.repo+"\nWORK_ROOT="+f.work+"\nDEFAULT_BRANCH=main\nWORKTREE_TOOL="+tool+"\n", "projects", "p", "project.env")
+	runIn(t, f.Home, "git", "init", "-q")
+	runIn(t, f.Home, "git", "add", "-A")
+	runIn(t, f.Home, "git", "commit", "-qm", "home")
+	return f
+}
+
+// testCrewIn is the testCrew whose files are under dir, or will be, with fakes
+// and an environment of its own.
+func testCrewIn(t *testing.T, dir string) testCrew {
+	t.Helper()
 	onlyOnPath(t, "git")
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
@@ -53,28 +84,22 @@ func newTestCrew(t *testing.T, tool string) testCrew {
 	for _, k := range []string{"GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"} {
 		t.Setenv(k, "t@t")
 	}
-
 	fakes := newFakes(t)
-	c := &Crew{Home: t.TempDir(), Host: "here", tools: tools{toolset: fakes}}
-	defaults, err := os.ReadFile("../../config/defaults.env")
-	if err != nil {
+	return testCrew{
+		Crew:   &Crew{Home: filepath.Join(dir, "home"), Host: "here", tools: tools{toolset: fakes}},
+		origin: filepath.Join(dir, "origin"),
+		repo:   filepath.Join(dir, "repo"),
+		work:   filepath.Join(dir, "work"),
+		fakes:  fakes,
+	}
+}
+
+func (f testCrew) readSettings(t *testing.T) {
+	t.Helper()
+	var err error
+	if f.Settings, err = sharedSettings(f.Home); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, c, string(defaults), "config", "defaults.env")
-	writeFile(t, c, "{}\n", "config", "worker-settings.json")
-	writeFile(t, c, "here\n", "host")
-	if c.Settings, err = sharedSettings(c.Home); err != nil {
-		t.Fatal(err)
-	}
-
-	origin, repo := copyStartingRepos(t)
-
-	f := testCrew{Crew: c, origin: origin, repo: repo, work: t.TempDir(), fakes: fakes}
-	writeFile(t, c, "REPO="+repo+"\nWORK_ROOT="+f.work+"\nDEFAULT_BRANCH=main\nWORKTREE_TOOL="+tool+"\n", "projects", "p", "project.env")
-	runIn(t, c.Home, "git", "init", "-q")
-	runIn(t, c.Home, "git", "add", "-A")
-	runIn(t, c.Home, "git", "commit", "-qm", "home")
-	return f
 }
 
 // startingRepos holds the origin and the clone of it that every testCrew starts
@@ -84,11 +109,11 @@ var startingRepos struct {
 	dir  string
 }
 
-// copyStartingRepos copies startingRepos for one test, and points the clone at
-// its copy of origin. That takes one git process where making the repos takes
+// copyStartingRepos copies startingRepos into dir, and points the clone at its
+// copy of origin. That takes one git process where making the repos takes
 // several, a push and a fetch among them, and starting processes is what's slow
 // on a Mac.
-func copyStartingRepos(t *testing.T) (origin, repo string) {
+func copyStartingRepos(t *testing.T, dir string) {
 	t.Helper()
 	startingRepos.once.Do(func() {
 		dir, err := os.MkdirTemp("", "crew-starting-repos")
@@ -108,13 +133,10 @@ func copyStartingRepos(t *testing.T) (origin, repo string) {
 	if startingRepos.dir == "" {
 		t.Fatal("the starting repos weren't made")
 	}
-	root := t.TempDir()
-	if err := os.CopyFS(root, os.DirFS(startingRepos.dir)); err != nil {
+	if err := os.CopyFS(dir, os.DirFS(startingRepos.dir)); err != nil {
 		t.Fatal(err)
 	}
-	origin, repo = filepath.Join(root, "origin"), filepath.Join(root, "repo")
-	runIn(t, repo, "git", "remote", "set-url", "origin", origin)
-	return origin, repo
+	runIn(t, filepath.Join(dir, "repo"), "git", "remote", "set-url", "origin", filepath.Join(dir, "origin"))
 }
 
 // goTestPath is the PATH go test ran with.
