@@ -1785,7 +1785,9 @@ func TestLiveStatusPullsALedgerSlowerThanPlainStatusWaitsFor(t *testing.T) {
 	if took := time.Since(started); took <= statusReadLimit.after {
 		t.Fatalf("the pull took %s, want it longer than plain status's %s", took, statusReadLimit)
 	}
-	until(t, m, msgs, func(msg tea.Msg) bool { _, ok := msg.(reportBuilt); return ok })
+	// A build that read the ledger before the pull may end after it: the view
+	// then starts another.
+	until(t, m, msgs, func(msg tea.Msg) bool { _, ok := msg.(reportBuilt); return ok && !m.building.running })
 	if lineOf(m, "016-pulled") < 0 {
 		t.Error("once the pull is in, the view doesn't show the task it brought")
 	}
