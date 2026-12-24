@@ -82,10 +82,10 @@ func (d driver) crewsBranch(step worker.Step) bool {
 
 // fastForwardForMovedCall fast-forwards the branch of a task that moved here to
 // origin's, for a call that another host left open at step, and returns the
-// head that call left. It's empty unless the branch here is then at origin's
-// commit, and that commit holds started, the one the call started on. It pushes
-// nothing: until the call's end is on record, origin's branch is what says what
-// the call did, and the sync after the pick-up does the rest.
+// head that call left: origin's. It's empty unless the branch here then holds
+// that commit, and that commit holds started, the one the call started on. It
+// pushes nothing: until the call's end is on record, origin's branch is what
+// says what the call did, and the sync after the pick-up does the rest.
 func (d driver) fastForwardForMovedCall(step worker.Step, started string) string {
 	if !d.crewsBranch(step) {
 		return ""
@@ -99,7 +99,7 @@ func (d driver) fastForwardForMovedCall(step worker.Step, started string) string
 		here, there, err = tips(d.task.Worktree(), d.task.Branch())
 	}
 	d.noteWait("the branch isn't level with origin", err)
-	if err != nil || here != there || !holds(d.task.Worktree(), there, started) {
+	if err != nil || !holds(d.task.Worktree(), here, there) || !holds(d.task.Worktree(), there, started) {
 		return ""
 	}
 	return there

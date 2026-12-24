@@ -746,7 +746,7 @@ func TestDriverPicksUpACallFromAnotherHostByOriginsBranch(t *testing.T) {
 		"it pushed nothing": {since: func(*testing.T, testCrew, gitRepo) {}, named: true},
 		"a commit here that origin lacks": {since: func(t *testing.T, _ testCrew, wt gitRepo) {
 			wt.commit("ours", "ours.txt", "ours")
-		}},
+		}, named: true},
 		"the commit it started on never reached origin": {since: func(t *testing.T, f testCrew, wt gitRepo) {
 			gitRepo{t, f.origin}.git("update-ref", "refs/heads/"+testBranch, testBranch+"~")
 			wt.git("reset", "-q", "--hard", "HEAD~")
@@ -864,6 +864,11 @@ func TestDriverHoldsAnExhaleToWhatACallOnAnotherHostPushed(t *testing.T) {
 			f.pushFromElsewhere(t, testBranch, "theirs.txt", "theirs")
 		}, callReturned},
 		"it pushed nothing": {func(*testing.T, testCrew, gitRepo) {}, callRefused},
+		"it pushed commits, and a commit here on top": {func(t *testing.T, f testCrew, wt gitRepo) {
+			f.pushFromElsewhere(t, testBranch, "theirs.txt", "theirs")
+			wt.git("pull", "-q", "origin", testBranch)
+			wt.commit("ours", "ours.txt", "ours")
+		}, callReturned},
 		"a commit here that origin lacks": {func(t *testing.T, _ testCrew, wt gitRepo) {
 			wt.commit("ours", "ours.txt", "ours")
 		}, callRefused},
