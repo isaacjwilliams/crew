@@ -15,7 +15,7 @@ import (
 // checked out, at which commit, and the base on record.
 func (f testCrew) whereCallsStart(t *testing.T, task Task) (starts []string, err error) {
 	t.Helper()
-	a := watched(t, agenttest.EndsWith(agent.UsageLimit{}))
+	a := watched(t, agenttest.EndsWith(limitOver))
 	a.starting = func(agent.Spec) error {
 		starts = append(starts, f.whereItIs(t, task))
 		return nil
@@ -93,23 +93,38 @@ func TestDriverSettlesNoRestackOfAnEndedTask(t *testing.T) {
 }
 
 // A restack that opens, and is stopped, after the driver read the task's place
-// is settled by the base check itself, before it makes a rebase of its own.
-func TestBaseCheckSettlesARestackOpenedSinceTheDriverLooked(t *testing.T) {
-	f, task := baseCheckedTask(t, true)
-	old := task.Get("base_sha")
-	onto, base := parentMoves[0].move(t, f)
-	f.enter(t, task, worker.Observing{})
-	d := driver{Crew: f.Crew, task: task}
-	place, err := d.current()
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.stoppedRestack(t, task, onto, base, restackStops[2].stop)
+// is settled by the step's own work on the branch, before it rebases or merges.
+func TestStepsThatMoveTheBranchSettleARestackOpenedSinceTheDriverLooked(t *testing.T) {
+	for name, c := range map[string]struct {
+		step worker.Step
+		work func(driver, taskPlace) error
+	}{
+		"a base check": {worker.Observing{}, func(d driver, place taskPlace) error {
+			_, err := d.checkBase(place, worker.Observing{})
+			return err
+		}},
+		"a merge of the base": {worker.MergingBase{}, func(d driver, _ taskPlace) error {
+			return d.mergeBase(worker.MergingBase{})
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task := baseCheckedTask(t, true)
+			old := task.Get("base_sha")
+			onto, base := parentMoves[0].move(t, f)
+			f.enter(t, task, c.step)
+			d := driver{Crew: f.Crew, task: task}
+			place, err := d.current()
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.stoppedRestack(t, task, onto, base, restackStops[2].stop)
 
-	if _, err := d.checkBase(place, worker.Observing{}); err != nil {
-		t.Fatalf("the base check: %v", err)
+			if err := c.work(d, place); err != nil {
+				t.Fatal(err)
+			}
+			f.wantOn(t, task, onto, base, old, 1) // crew restack's, and no second one
+		})
 	}
-	f.wantOn(t, task, onto, base, old, 1) // crew restack's, and no second one
 }
 
 // While only origin can say whether a stopped restack was pushed, and it's out

@@ -394,6 +394,7 @@ Transcripts aren't a documented interface, and crew reads them for whether a wor
 ### git
 
 - A fetch from a remote that never answers waits with no limit of its own.
+- A push moves the clone's own copy of the remote's branch, and notes it in that ref's reflog as `update by push`, where a fetch notes `fetch`. If that wording changes, crew says someone else pushed a merge that was its own (`mergePushedHere`), and waits as before.
 - With `GIT_TERMINAL_PROMPT=0`, git fails at once where it would ask the terminal for a username or password, saying `terminal prompts disabled`. An empty `GIT_ASKPASS` stops git running an askpass program, whether `core.askPass` or `SSH_ASKPASS` names one. A configured credential helper still answers. ssh (OpenSSH 8.4 or later) with `SSH_ASKPASS_REQUIRE=never` and no terminal can't ask for a passphrase or to trust a new host key, so it fails.
 
 ### GitHub

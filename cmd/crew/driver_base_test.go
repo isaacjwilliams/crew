@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
@@ -81,7 +80,7 @@ func (f testCrew) refusePushes(t *testing.T) (accept func()) {
 // "" when the driver stopped to wait.
 func (f testCrew) driveOn(t *testing.T, task Task) string {
 	t.Helper()
-	a := watched(t, agenttest.EndsWith(agent.UsageLimit{}))
+	a := watched(t, agenttest.EndsWith(limitOver))
 	before := len(recordsAfter(t, task, 0))
 	err := f.driveWith(task, a)
 	at := lastStep(t, task)

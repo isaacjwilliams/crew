@@ -135,7 +135,7 @@ For every call, crew checks that the return decodes into its result type (a work
 | `AddressingReview` | changes code, or settles a finding without a change | session; crew records an `outcome` for each finding | every finding of the review has a verdict and an outcome, whose fields fit its kind, and one still open from an earlier review names one before its finding's own (the `outcome` record's checks); each commit an outcome names is on the branch; a diagnosis where [The diagnosis](#a-review-pass) requires one | that a fix fixes its finding, which the next review reads; and the diagnosis's content |
 | `HandingOver` | crew's own | crew runs `crew hand-over`'s checks, writes the PR's whole body from the records (`gh pr edit`), checks again in case they changed meanwhile, posts the summary of a pass that ended since the last hand-over, and at the first hand-over runs `gh pr ready` when `pr_mode` is ready, unless the pass ended out of budget while still fixing ([decided](#whats-decided-and-whats-a-sketch)) | after `gh pr ready`, the PR isn't a draft | |
 | `WithUser` | waits: pr-open | crew reads GitHub (`crew sync`, `crew feedback`), git and the ledger for its outside moves | | |
-| `MergingBase` | crew's own | crew merges `origin/<base>`, and commits and pushes a clean merge | | |
+| `MergingBase` | crew's own | crew takes any commits only origin's copy of the branch has, merges `origin/<base>`, and commits and pushes a clean merge. What it can't merge itself goes to `Resolving` with why, and nothing published: a conflict, uncommitted changes in the way, a worktree off its branch, a merge left half-made. When origin's copy is ahead then, as it is when something gets in the way only while crew pushes, the call is told to bring that in first. It makes the merge commit outside the worktree, so the repo's commit hooks don't run on it, and moves the branch here to it only once origin has it. When the task gets another base before the push starts, crew drops the merge and starts over with the new one. A commit made here during the push leaves the two branches diverged, for a person | | |
 | `FixingCI` | changes code, or settles red CI with a rerun and no change (a flaky job the branch didn't cause) | session diagnoses and fixes; crew reruns the failed jobs once (`gh run rerun --failed`, `gh run watch`) when the return says the branch didn't cause it, and posts `templates/ci-comment.md`, filled from the return, with `crew ci-summary`'s code | a fix moved the head; after a rerun, the checks' state from GitHub | `BranchCaused`: the diagnosis is judgment. A wrong "not the branch" costs one rerun, and CI fails again, so it can't hide a defect |
 | `Answering` | changes code, or settles a comment without a change | session; crew posts the return's replies when `REPLY_TO_THREADS` is yes, each tagged with its comment's ID, and records a `user_decided` for each decision | a reply for every comment in the round, or none when `REPLY_TO_THREADS` is off (the prompt says which); each decision names a finding left for the user; a `Split`'s pieces are on the branch and cover its commits | that each reply is right; `crew react` 🚀 sent as work started |
 | `Restacking` | crew's own | crew, in the worktree once it's clean: the rebase, then crew's push, with a lease and only over commits the branch here has held ([Who pushes](#when-origin-is-out-of-reach)), a retarget and `base` when the restack needs them | `git log <onto>..HEAD` holds only the task's commits; origin has the rebased head | |
@@ -1189,10 +1189,11 @@ func (WithUser) ReviewAsked() Reviewing           { return Reviewing{Review: 1} 
 func (WithUser) ParentMoved(t string) Restacking  { return Restacking{Target: t} } // the parent's branch moved or merged (restackReason, from git)
 func (WithUser) BaseChanged(b string) Retargeting { return Retargeting{Base: b} }  // the task's base differs from the PR's (retargetReason)
 
-func (MergingBase) Clean() HandingOver { return HandingOver{} } // the merge has no conflict
+func (MergingBase) Clean() HandingOver { return HandingOver{} } // the branch holds its base, here and on origin
 
-// The merge has a conflict. A resolved merge changed the branch's own work, so
-// the evidence is run again.
+// crew couldn't merge the base itself, over a conflict or uncommitted changes in
+// its way, say: the stepped record's why says which. What settles it may change
+// the branch's own work, so the evidence is run again.
 func (MergingBase) Conflicted() Resolving { return Resolving{Then: GatheringEvidence{}} }
 
 // FixingCI and Answering go on to the hand-over with no automated review.
@@ -1488,7 +1489,7 @@ type Stepped struct {
 	Move  string `json:"move"`            // the method that made it ("Implemented"), or "dispatch" for the first
 	Round int    `json:"round,omitempty"` // the round the move took up
 	Head  string `json:"head,omitempty"`  // the branch's head when the move was made, in full
-	Why   string `json:"why,omitempty"`   // what stopped crew, when that's what led here: why it refused a hand-over, say, or couldn't move the branch onto its base
+	Why   string `json:"why,omitempty"`   // what stopped crew, when that's what led here: why it refused a hand-over, say
 	// The step's own fields (a review's number, a restack's target, the step a
 	// Resolving, Blocked or BaseQuestion goes back to), as the step marshals them.
 	// load reads them back through the step's type, a nested step through load
@@ -1632,7 +1633,7 @@ The driver commits twice for each call: `called`, before the process starts; the
 | a return in the run file (a `TurnEnded`, read with `Agent.Read`), the lock free | the call ended, or still works; crew stopped before it committed the move | a new driver waits for the call's last return ([below](#a-return-that-may-not-be-the-last)), ends what the call left running, then makes the move, work and all |
 | no return, the driver lock held | the call is running, and its driver waits for it | nothing |
 | no return, the lock free | the driver died, and its call died with it or still runs | a new driver, holding the lock, ends the call's group (`Group.End`): it finds the group by the name the `called` record gives, so it needs no pid. `End` returns what still runs after its SIGKILL, or that it couldn't list the processes. While anything does, the driver records nothing and starts no call: it exits, and the next tick tries again. Once nothing runs there, `call_ended` `died`, since the call was lost with its driver; the step's call runs again, resuming the same session (a side call starts fresh) with the step's prompt, then "A call of this step was cut short. Carry on from the branch and the task file, then return." |
-| a return with a `UsageLimit` | the call hit a limit | `call_ended` `usage_limited`, with the time the limit lifts if the return says it; no call starts for the project until then |
+| a return with a `UsageLimit` | the call hit a limit | `call_ended` `usage_limited`, with the time the limit lifts if the return says it; no call starts for the project until then. With no time, none starts until the user runs `crew resume --project <p>`, which writes a `limit_lifted` record beside each such limit, in its task's own records. Until then `crew status` says so on the project's line. Neither hold is a pause: what already runs carries on. A driver held back exits |
 | a `called` from another host | the task moved here | `call_ended` `cut_short`, by this host; the next call is fresh |
 | the task `Stopped`, its newest `called` with no `call_ended`, the lock free | the driver died after it committed the stop, before the call was ended | a new driver, as for one that died: it ends the call's group and records `call_ended` `stopped`. It makes no move, so the task stays `Stopped` |
 
