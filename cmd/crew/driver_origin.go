@@ -166,15 +166,14 @@ func (d driver) originHolds(commit string) bool {
 	return gitOK(d.task.Worktree(), "merge-base", "--is-ancestor", commit, "refs/remotes/origin/"+d.task.Branch())
 }
 
-// waitIfDiverged is the wait for a person when the branch here holds commits that
-// origin's, as last fetched, lacks, and origin's is at one the branch here never
-// held: crew can't tell how to bring the two together. It's nil when they haven't
-// diverged.
-func (d driver) waitIfDiverged() error {
+// waitIfDiverged is the wait for a person when the branch here, at here, holds
+// commits that origin's, at there, lacks, and origin's is at one the branch here
+// never held: crew can't tell how to bring the two together. It's nil when they
+// haven't diverged. here and there are tips'.
+func (d driver) waitIfDiverged(here, there string) error {
 	wt, branch := d.task.Worktree(), d.task.Branch()
-	here, there, err := d.tips()
-	if err != nil || there == "" || d.originHolds(here) || held(wt, branch, there) {
-		return err
+	if there == "" || d.originHolds(here) || held(wt, branch, there) {
+		return nil
 	}
 	return originWait(fmt.Sprintf("origin's %s is at %s, a commit the branch here never held: someone else pushed it", branch, there))
 }
@@ -187,7 +186,7 @@ func (d driver) pushBranch() error {
 	if err != nil || d.originHolds(here) {
 		return err
 	}
-	if err := d.waitIfDiverged(); err != nil {
+	if err := d.waitIfDiverged(here, there); err != nil {
 		return err
 	}
 	p, err := d.loadProject(d.task.Project())
@@ -208,8 +207,22 @@ func fastForward(wt, branch, commit string) error {
 	if err := onBranch(wt, branch); err != nil {
 		return fmt.Errorf("crew can't fast-forward %s to origin's: %w", branch, err)
 	}
-	if out, err := gitCombined(wt, "merge", "--ff-only", "--quiet", commit); err != nil {
-		return fmt.Errorf("crew couldn't fast-forward %s to origin's: %s", branch, whatGitSaid(string(out), err))
+	if err := moveUp(wt, branch, commit); err != nil {
+		return fmt.Errorf("crew couldn't fast-forward %s to origin's: %w", branch, err)
+	}
+	return nil
+}
+
+// moveUp moves the branch checked out in the worktree wt to commit, which holds
+// every commit the branch has. Uncommitted changes stay as they are, and stop
+// the move when they're in its way: the error is git's words.
+//
+// It isn't git merge --ff-only, which makes a merge commit all the same when the
+// user's config names a merge strategy.
+func moveUp(wt, branch, commit string) error {
+	out, err := gitCombined(wt, "switch", "--quiet", "-C", branch, commit)
+	if err != nil && !headIs(wt, "refs/heads/"+branch, commit) {
+		return errors.New(whatGitSaid(string(out), err))
 	}
 	return nil
 }

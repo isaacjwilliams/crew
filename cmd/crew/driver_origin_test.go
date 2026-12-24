@@ -279,17 +279,21 @@ func TestDriverTakesBackCommitsTheBranchDropped(t *testing.T) {
 
 // Commits pushed to origin's branch from elsewhere, on top of the branch here,
 // come here, and the worktree with them, whether or not a fetch here has seen
-// them already.
+// them already, and whatever merge strategy the user's git config names.
 func TestDriverTakesCommitsPushedOnTopOfItsBranch(t *testing.T) {
-	for name, fetched := range map[string]bool{"not yet fetched here": false, "fetched here": true} {
+	for name, ready := range map[string]func(wt gitRepo){
+		"not yet fetched here": func(gitRepo) {},
+		"fetched here":         func(wt gitRepo) { wt.git("fetch", "-q", "origin") },
+		"a strategy that keeps only the branch's own": func(wt gitRepo) {
+			wt.git("config", "branch."+testBranch+".mergeOptions", "--strategy=ours")
+		},
+	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			task := f.taskAt(t, worker.WithUser{})
 			wt := gitRepo{t, task.Worktree()}
 			f.pushFromElsewhere(t, testBranch, "theirs.txt", "theirs")
-			if fetched {
-				wt.git("fetch", "-q", "origin")
-			}
+			ready(wt)
 			if err := f.driveWith(task, watched(t)); err != nil {
 				t.Fatal(err)
 			}

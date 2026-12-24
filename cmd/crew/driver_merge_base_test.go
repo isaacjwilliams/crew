@@ -43,6 +43,9 @@ func (f testCrew) wantMerged(t *testing.T, task Task, before string, merges stri
 			t.Errorf("the branch lacks %s, %s", what, commit)
 		}
 	}
+	if got := wt.git("show", here+":base.go"); got != "package a // the base's" {
+		t.Errorf("the branch's base.go holds %q, want the base's", got)
+	}
 	if n := wt.git("rev-list", "--merges", "--count", before+".."+here); n != merges {
 		t.Errorf("the branch gained %s merge commits, want %s", n, merges)
 	}
@@ -87,8 +90,14 @@ func TestMergingBasePushesACleanMerge(t *testing.T) {
 				}
 			}
 		}, "1"},
-		"a git config that squashes merges": {func(_ *testing.T, _ testCrew, wt gitRepo) {
-			wt.git("config", "branch."+testBranch+".mergeOptions", "--squash")
+		"staged changes out of its way": {func(_ *testing.T, _ testCrew, wt gitRepo) {
+			wt.write("a.go", "package a // half done\n")
+		}, "1"},
+		"a git config whose merge strategy drops the base's changes": {func(_ *testing.T, _ testCrew, wt gitRepo) {
+			wt.git("config", "branch."+testBranch+".mergeOptions", "--strategy=ours")
+		}, "1"},
+		"a hook that fails once the branch has moved": {func(t *testing.T, f testCrew, _ gitRepo) {
+			gitHook(t, f.repo, "post-checkout", "exit 1")
 		}, "1"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -119,19 +128,15 @@ func TestMergingBaseSendsAMergeItCantMakeToACall(t *testing.T) {
 		"uncommitted changes in the base's way": {func(t *testing.T, _ testCrew, wt gitRepo) {
 			wt.write("base.go", "package a // half done\n")
 			wt.git("reset", "-q")
-		}, []string{cant + "git stopped the merge of origin/main: ", "would be overwritten by merge", "base.go"}},
-		"staged changes, with a git config that stashes them": {func(_ *testing.T, _ testCrew, wt gitRepo) {
-			wt.git("config", "merge.autoStash", "true")
-			wt.write("a.go", "package a // half done\n")
-		}, []string{cant + "git stopped the merge of origin/main: ", "would be overwritten by merge", "a.go"}},
+		}, []string{cant + "git stopped the merge of origin/main: ", "would be overwritten by checkout", "base.go"}},
+		"staged changes in the base's way": {func(_ *testing.T, _ testCrew, wt gitRepo) {
+			wt.write("base.go", "package a // half done\n")
+		}, []string{cant + "git stopped the merge of origin/main: ", "would be overwritten by checkout", "base.go"}},
 		"uncommitted changes in the way of origin's own commits": {func(t *testing.T, f testCrew, wt gitRepo) {
 			f.pushFromElsewhere(t, testBranch, "theirs.go", "package a // theirs\n")
 			wt.write("theirs.go", "package a // half done\n")
 			wt.git("reset", "-q")
-		}, []string{cant + "git stopped the merge of origin/" + testBranch + ": ", "would be overwritten by merge", "theirs.go"}},
-		"a hook that refuses the merge": {func(t *testing.T, f testCrew, _ gitRepo) {
-			gitHook(t, f.repo, "pre-merge-commit", "echo 'no merges today'; exit 1")
-		}, []string{cant + "git stopped the merge of origin/main: no merges today"}},
+		}, []string{cant + "git stopped the merge of origin/" + testBranch + ": ", "would be overwritten by checkout", "theirs.go"}},
 		"a worktree off its branch": {func(_ *testing.T, _ testCrew, wt gitRepo) {
 			wt.git("switch", "-q", "--detach")
 		}, []string{cant + "the worktree isn't on the task's branch, " + testBranch}},
@@ -261,4 +266,49 @@ func TestMergingBaseSettlesARestackFirst(t *testing.T) {
 	}
 	const rebases = 1 // the one crew was stopped in
 	f.wantOn(t, task, onto, base, old, rebases)
+}
+
+// A driver stopped while git moved the branch can leave the base's changes in
+// the worktree, staged, with the branch where it was. The next one makes the
+// merge.
+func TestMergingBaseFinishesAMoveGitWasStoppedIn(t *testing.T) {
+	f, task, wt := mergingBase(t)
+	own := wt.git("rev-parse", "HEAD")
+	wt.git("fetch", "-q", "origin")
+	wt.git("merge", "-q", "--squash", "origin/main") // staged, with nothing to say a merge is open
+	f.driveOn(t, task)
+	f.wantMerged(t, task, own, "1")
+	if left := wt.git("status", "--porcelain"); left != "" {
+		t.Errorf("the worktree holds uncommitted changes:\n%s", left)
+	}
+}
+
+// What stops the merge commit from being made at all, and isn't a conflict, is
+// nothing a call on the branch can settle: the step fails, and says why.
+func TestMergingBaseFailsWhenItCantCommit(t *testing.T) {
+	for name, c := range map[string]struct {
+		ready func(t *testing.T, f testCrew, task Task, wt gitRepo)
+		why   string
+	}{
+		"a base origin doesn't have": {func(t *testing.T, f testCrew, task Task, _ gitRepo) {
+			f.set(t, task, "base", "release")
+		}, "origin/release doesn't exist"},
+		"a commit the user's config says to sign, with nothing to sign it": {func(_ *testing.T, _ testCrew, _ Task, wt gitRepo) {
+			wt.git("config", "commit.gpgSign", "true")
+			wt.git("config", "gpg.program", "false")
+		}, "gpg failed to sign"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, wt := mergingBase(t)
+			c.ready(t, f, task, wt)
+			before := f.branchState(t)
+			if err := f.driveWith(task, watched(t)); err == nil || !strings.Contains(err.Error(), c.why) {
+				t.Errorf("the driver says %v, want %q in it", err, c.why)
+			}
+			if at := lastStep(t, task); at != "merging-base" {
+				t.Errorf("the task is at %s, want it left at merging-base", at)
+			}
+			f.wantUntouched(t, task, before)
+		})
+	}
 }
