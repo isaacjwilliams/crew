@@ -162,12 +162,13 @@ func TestMergingBaseSendsAMergeItCantMakeToACall(t *testing.T) {
 }
 
 // wantWaits drives the task, and checks that it's left at MergingBase, waiting
-// for why.
+// for why, with nothing written in the ledger.
 func (f testCrew) wantWaits(t *testing.T, task Task, why string) {
 	t.Helper()
+	before := ledgerFiles(t, task)
 	f.driveOn(t, task)
-	if at := lastStep(t, task); at != "merging-base" {
-		t.Errorf("the task is at %s, want it left at merging-base", at)
+	if after := ledgerFiles(t, task); after != before {
+		t.Errorf("the ledger holds\n%s\nwant it as it was\n%s", after, before)
 	}
 	if want := "merging-base waits on origin or GitHub: "; !strings.Contains(f.driveLog(t), want) || !strings.Contains(f.driveLog(t), why) {
 		t.Errorf("drive.log holds\n%s\nwant %q and %q in it", f.driveLog(t), want, why)
