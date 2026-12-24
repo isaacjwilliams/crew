@@ -63,3 +63,33 @@ func TestCommitsAreEveryCommitAResultNames(t *testing.T) {
 		}
 	}
 }
+
+// Only a message with every field is a report.
+func TestParseCodexReportTakesOnlyAWholeReport(t *testing.T) {
+	const finding = `{"title":"T","severity":"nitpick","pre_existing":true,"repeats":"1.2","place":"a.go:1","text":"must fix: \"W\""}`
+	got, err := ParseCodexReport([]byte(`{"findings":[` + finding + `],"could_not_review":""}`))
+	want := CodexReport{Report: Report{Findings: []Reported{
+		{Title: "T", Severity: "nitpick", PreExisting: true, Repeats: "1.2", Place: "a.go:1", Text: `must fix: "W"`},
+	}}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("ParseCodexReport gives %+v, %v, want %+v", got, err, want)
+	}
+	for name, message := range map[string]string{
+		"empty":                    ``,
+		"words":                    `No findings.`,
+		"cut off":                  `{"findings":[` + finding,
+		"no fields":                `{}`,
+		"null":                     `null`,
+		"no findings field":        `{"could_not_review":""}`,
+		"null findings":            `{"findings":null,"could_not_review":""}`,
+		"a null finding":           `{"findings":[null],"could_not_review":""}`,
+		"no could_not_review":      `{"findings":[]}`,
+		"a finding without fields": `{"findings":[{"title":"T","severity":"nitpick"}],"could_not_review":""}`,
+		"a field of its own":       `{"findings":[],"could_not_review":"","verdict":"fine"}`,
+		"words after it":           `{"findings":[],"could_not_review":""} Nothing else.`,
+	} {
+		if got, err := ParseCodexReport([]byte(message)); err == nil {
+			t.Errorf("%s: ParseCodexReport takes %q as %+v", name, message, got)
+		}
+	}
+}

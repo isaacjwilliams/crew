@@ -35,6 +35,31 @@ func ParseReturn[R any](b []byte) (Return[R], error) {
 	return r, nil
 }
 
+// ParseCodexReport reads Codex's final message. No one else checks that Codex
+// kept to CodexSchema, so a field that's missing or null is refused, not read as
+// empty: a broken report could pass for a review that found nothing. It doesn't
+// check a severity's words.
+func ParseCodexReport(b []byte) (CodexReport, error) {
+	var r CodexReport
+	if err := decode(b, &r); err != nil {
+		return r, err
+	}
+	if r.Findings == nil {
+		return r, errors.New("it has no list of findings")
+	}
+	// Written out again, r holds every field, so one that differs from the message
+	// is one the message left out or gave as null.
+	var gave, holds any
+	again, err := json.Marshal(r)
+	if err := errors.Join(err, json.Unmarshal(b, &gave), json.Unmarshal(again, &holds)); err != nil {
+		return r, err
+	}
+	if !reflect.DeepEqual(gave, holds) {
+		return r, errors.New("it leaves out a field, or gives one as null")
+	}
+	return r, nil
+}
+
 // A Commit is a commit a result names, which the agent must give in full.
 // crew checks that it is, and that the task's branch here holds it. Commits finds a result's
 // commits by this type, so every field that names a commit is a Commit: one
@@ -80,9 +105,16 @@ func commitsIn(v reflect.Value) []Commit {
 // A field with an enum takes only its words: the agent is told of any other
 // within its turn.
 // It's made afresh for each call, which is cheap beside the call itself.
-func Schema[R any]() []byte {
+func Schema[R any]() []byte { return schemaOf(new(Return[R])) }
+
+// CodexSchema is the JSON Schema Codex's final message is held to. Codex takes
+// none that leaves a field of an object out of its required ones, so the
+// message is a bare CodexReport: Return's fields are each left out at times.
+func CodexSchema() []byte { return schemaOf(new(CodexReport)) }
+
+func schemaOf(v any) []byte {
 	r := jsonschema.Reflector{DoNotReference: true, Anonymous: true}
-	s := r.Reflect(new(Return[R]))
+	s := r.Reflect(v)
 	s.Version = ""
 	b, err := json.Marshal(s)
 	if err != nil {
@@ -155,25 +187,43 @@ type (
 		Revert    string `json:"revert"`
 		Notes     string `json:"notes"`
 	}
-	Reviewed struct { // what Reviewing returns, which crew records before any fix
+	// Report is what a reviewer returns: the findings it wrote, none when it
+	// found nothing wrong. crew adds the rest of what Reviewed holds itself.
+	Report struct {
+		Findings []Reported `json:"findings"`
+	}
+	// Reported is a finding as its reviewer wrote it. Every field is required, so
+	// one the reviewer left out isn't read as its zero value.
+	Reported struct {
+		Title       string `json:"title"`
+		Severity    string `json:"severity" jsonschema:"enum=must fix,enum=should fix,enum=fix later,enum=nitpick"`
+		PreExisting bool   `json:"pre_existing"`
+		Repeats     string `json:"repeats"` // the earlier finding it's marked a repeat of, as "<review>.<finding>", or ""
+		Place       string `json:"place"`   // where it points: a path and line
+		Text        string `json:"text"`
+	}
+	// CodexReport is what Codex returns. Codex can't ask a question, so it says
+	// here what kept it from reviewing.
+	CodexReport struct {
+		Report
+		CouldNotReview string `json:"could_not_review"` // "" when it reviewed
+	}
+	// Reviewed is what Reviewing's reviewers return between them, which crew
+	// records before any fix. crew puts it together: no agent returns it.
+	Reviewed struct {
 		From Commit `json:"from"` // the commits the reviewers read, in full
 		Head Commit `json:"head"`
 		Fork Commit `json:"fork"`
-		// Reviewers are those that ran.
-		Reviewers []string `json:"reviewers" jsonschema:"enum=claude,enum=codex"`
-		// Failed are the reviewers that didn't report.
-		Failed   []string  `json:"failed,omitempty" jsonschema:"enum=claude,enum=codex"`
-		Findings []Finding `json:"findings"` // in the order the review numbers them; none: nothing wrong
+		// Reviewers are those that ran, and Failed those of them that didn't report.
+		Reviewers []string  `json:"reviewers"`
+		Failed    []string  `json:"failed,omitempty"`
+		Findings  []Finding `json:"findings"` // in the order the review numbers them; none: nothing wrong
 	}
+	// Finding is one reviewer's finding, with what crew adds to it.
 	Finding struct {
-		// Each reviewer's report is recorded as it is, with the severity it gave.
-		Reviewer string `json:"reviewer" jsonschema:"enum=claude,enum=codex"`
-		Severity string `json:"severity" jsonschema:"enum=must fix,enum=should fix,enum=fix later,enum=nitpick"`
-
-		Title       string `json:"title"`
-		Flipped     bool   `json:"flipped,omitempty"`
-		PreExisting bool   `json:"pre_existing,omitempty"`
-		Repeats     string `json:"repeats,omitempty"` // the earlier finding its reviewer marked it a repeat of, as "<review>.<finding>"
+		Reviewer string `json:"reviewer"`
+		Flipped  bool   `json:"flipped,omitempty"` // an earlier review settled it as not a defect
+		Reported
 	}
 	// ReviewAddressed is what AddressingReview returns: the author's verdict and
 	// the outcome of each finding.

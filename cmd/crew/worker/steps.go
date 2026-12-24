@@ -244,10 +244,11 @@ func (SecurityReviewing) Call() Call {
 	return Call{Role: agent.Implementer, Session: SideSession, Schema: Schema[SecurityReviewed]()}
 }
 
-// Reviewing's call is the Claude reviewer's. Codex, when it's on, runs as
-// crew's own process beside it, not through the agent.
+// Reviewing's call is the Claude reviewer's, which returns its own report. Codex,
+// when it's on, runs as crew's own process beside it, not through the agent. crew
+// makes the Reviewed that the step's moves take from the two reports.
 func (Reviewing) Call() Call {
-	return Call{Role: agent.Reviewer, Session: SideSession, Schema: Schema[Reviewed]()}
+	return Call{Role: agent.Reviewer, Session: SideSession, Schema: Schema[Report]()}
 }
 
 // ResolvingRestack is today's restack session: a fresh one, on a light model.
