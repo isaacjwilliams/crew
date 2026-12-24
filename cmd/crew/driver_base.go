@@ -23,15 +23,13 @@ import (
 //
 // It checks a step that makes a call only until the first one starts: a call
 // that runs again carries on from the last one's work, and from why crew
-// refused it. A restack crew was stopped in is settled first either way
-// (settleRestack), since no call can work in the worktree it left.
+// refused it.
 //
 // What crew couldn't read or do is left for the next base check, except in
 // HandingOver, which needs all of it: it waits for origin or GitHub, and fails
 // on anything else, such as a worktree that's off the task's branch.
 func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (leftStep bool, err error) {
-	calling := len(callsOn(place.records, func(c *Called) bool { return c.Step == place.at.ID })) > 0
-	if _, restacking := openRestack(place.records); calling && !restacking {
+	if calling := callsOn(place.records, func(c *Called) bool { return c.Step == place.at.ID }); len(calling) > 0 {
 		return false, nil
 	}
 	p, err := d.loadProject(d.task.Project())
@@ -43,11 +41,9 @@ func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (leftStep bo
 		return false, err
 	}
 	defer held.Close()
+	// One may have opened, and been left, since advance looked for it.
 	if err := d.settleRestack(p); err != nil {
 		return false, err
-	}
-	if calling {
-		return false, nil // the call carries on from the last one's work
 	}
 	baseSet := baseJustSet(place.records, place.at)
 	leftStep, undone, err := d.putOnBase(p, step, baseSet)
@@ -61,12 +57,28 @@ func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (leftStep bo
 	return leftStep, err
 }
 
+// settleStoppedRestack is settleRestack for a caller that doesn't hold the
+// task's worktree lock. A crew restack that's still at it does, and
+// settleStoppedRestack then fails with what holds it.
+func (d driver) settleStoppedRestack() error {
+	p, err := d.loadProject(d.task.Project())
+	if err != nil {
+		return err
+	}
+	held, err := d.worktreeLock(p, d.task)
+	if err != nil {
+		return err
+	}
+	defer held.Close()
+	return d.settleRestack(p)
+}
+
 // settleRestack settles a restack that crew was stopped in, if one is open,
 // whether a base check or crew restack was making it. It keeps a rebase that was
 // made, and records the task's base for it. When none was, the branch is where it
-// was, and putOnBase makes the rebase if it's still due. The worktree is on a
-// branch again, or settleRestack fails. Call it with the task's worktree lock
-// held, and without the ledger lock.
+// was, and the next base check makes the rebase if it's still due. The worktree
+// is on a branch again, or settleRestack fails. Call it with the task's worktree
+// lock held, and without the ledger lock.
 func (d driver) settleRestack(p *Project) error {
 	records, err := d.task.Records()
 	if err != nil {

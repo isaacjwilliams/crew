@@ -28,7 +28,8 @@ type driver struct {
 const byCrewDrive = "crew drive"
 
 // drive runs t's steps until t waits on someone or has ended, a step's work
-// waits on origin or GitHub, or t's project is paused, so no call may start. It
+// waits on origin or GitHub, or no call may start: t's project is paused, or a
+// restack of t opened just before the call. It
 // first picks up a call that a driver before it left. A call that's refused,
 // fails or dies runs again, up to maxTries. One that couldn't resume its session
 // runs again too, and doesn't count. The driver fails when a call reaches a
@@ -64,8 +65,8 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt func(worker.Caller) string) e
 }
 
 // advance does what the task's place calls for: it picks up a call another
-// driver left, makes crew's own move, takes a kept return or runs the step's
-// call. rests is whether there's nothing to do there.
+// driver left, settles a restack crew was stopped in, makes crew's own move,
+// takes a kept return or runs the step's call. rests is whether there's nothing to do there.
 func (d driver) advance(p taskPlace) (rests bool, err error) {
 	if p.open != nil {
 		if err := d.pickUp(p); err != nil {
@@ -73,6 +74,12 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 		}
 		d.syncWithOrigin() // drive's first sync left the branch alone, with the call open
 		return false, nil
+	}
+	// Before anything the step does: its call starts in the worktree the restack
+	// left, and crew's own moves read the branch.
+	_, restacking := openRestack(p.records)
+	if _, ongoing := p.step.(worker.Ongoing); restacking && ongoing {
+		return false, d.settleStoppedRestack()
 	}
 	// Before the check for a resting step: one that waits on a question rests
 	// only until it's answered.
