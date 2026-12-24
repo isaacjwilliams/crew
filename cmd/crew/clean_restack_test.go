@@ -1242,6 +1242,29 @@ func TestACleanRestackRecordsNothingForATaskThatChangedMeanwhile(t *testing.T) {
 	}
 }
 
+// A task given another branch by the time origin has a clean restack's push has
+// its worktree put on that one, and keeps its base.
+func TestACleanRestackPutsATaskOnItsNewBranch(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	f.workers("done", false)
+	old := task.Get("base_sha")
+	parentMoves[0].move(t, f)
+	done := f.changeWhile(t, holdPush, func() {
+		gitRepo{t, f.repo}.git("branch", "renamed", testBranch)
+		f.set(t, task, "branch", "renamed")
+	})
+	if err := f.restack(); err != nil {
+		t.Fatalf("restack: %v", err)
+	}
+	done()
+	if on := (gitRepo{t, f.worktree()}).git("symbolic-ref", "--short", "HEAD"); on != "renamed" {
+		t.Errorf("the worktree is on %s, want renamed", on)
+	}
+	if at := task.Get("base_sha"); at != old {
+		t.Errorf("base_sha is %s, want it left at %s", at, old)
+	}
+}
+
 // A clean restack moves the branch in the worktree it rebased in, even when
 // the task file names another by the time origin has the push.
 func TestACleanRestackMovesTheBranchInTheWorktreeItRebasedIn(t *testing.T) {
@@ -1821,21 +1844,66 @@ func TestTakeRebaseKeepsAChangeMadeAgainHere(t *testing.T) {
 	}
 }
 
-// A worktree that's on another branch since the stop, one the task's was renamed
-// to say, stays there when no rebase was made.
-func TestTakeRebaseLeavesAWorktreeOnAnotherBranch(t *testing.T) {
-	f, task, _ := handedOverOnAParent(t)
-	onto, base := parentMoves[1].move(t, f)
-	f.stoppedRestackBy(t, task, byCrewDrive, onto, base, func(*testing.T, gitRepo, string, string) {})
-	wt := gitRepo{t, f.worktree()}
-	wt.git("branch", "-m", "renamed")
+// A task given another branch since the stop keeps its worktree on that one,
+// whether the rebase was made or not, and whether the old branch is still here.
+func TestTakeRebaseLeavesATaskOnItsNewBranch(t *testing.T) {
+	for name, c := range map[string]struct {
+		stop   int // of restackStops
+		onto   []string
+		pushed bool
+	}{
+		"renamed, with no rebase made":            {1, []string{"branch", "-m", "renamed"}, false},
+		"renamed, with the rebase on origin":      {2, []string{"branch", "-m", "renamed"}, true},
+		"started from the old, with it on origin": {2, []string{"switch", "-q", "-c", "renamed"}, true},
+		"started beside the detached worktree":    {2, []string{"branch", "renamed", testBranch}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, _ := handedOverOnAParent(t)
+			onto, base := parentMoves[1].move(t, f)
+			f.stoppedRestackBy(t, task, "crew restack", onto, base, restackStops[c.stop].stop)
+			wt := gitRepo{t, f.worktree()}
+			if c.onto[1] != "renamed" {
+				wt.git("switch", "-q", testBranch)
+			}
+			wt.git(c.onto...)
+			tip := wt.git("rev-parse", "renamed")
+			f.set(t, task, "branch", "renamed")
 
-	stopped, _ := openRestack(recordsAfter(t, task, 0))
-	if rebased, _, err := takeRebase(task, wt.repo, stopped.Record, nil); rebased != "" || err != nil {
-		t.Errorf("takeRebase = %q, %v; want no rebase", rebased, err)
+			stopped, _ := openRestack(recordsAfter(t, task, 0))
+			if _, pushed, err := takeRebase(task, wt.repo, stopped.Record, nil); pushed != c.pushed || err != nil {
+				t.Errorf("takeRebase says pushed %v, %v; want pushed %v", pushed, err, c.pushed)
+			}
+			if on, at := wt.git("symbolic-ref", "--short", "HEAD"), wt.git("rev-parse", "HEAD"); on != "renamed" || at != tip {
+				t.Errorf("the worktree is on %s at %s, want it on renamed at %s", on, at, tip)
+			}
+		})
+	}
+}
+
+// A task given another branch once crew restack had pushed the old one's rebase
+// keeps its worktree on the new one, and its base: crew restack --tick ends the
+// restack, and records nothing else.
+func TestACutShortRestackLeavesATaskOnItsNewBranch(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	old := task.Get("base_sha")
+	onto, base := parentMoves[1].move(t, f)
+	f.stoppedRestack(t, task, onto, base, restackStops[2].stop)
+	wt := gitRepo{t, f.worktree()}
+	wt.git("switch", "-q", testBranch)
+	wt.git("switch", "-q", "-c", "renamed")
+	f.set(t, task, "branch", "renamed")
+
+	if err := f.restackTick(); err != nil {
+		t.Fatalf("restack --tick: %v", err)
 	}
 	if on := wt.git("symbolic-ref", "--short", "HEAD"); on != "renamed" {
 		t.Errorf("the worktree is on %s, want it left on renamed", on)
+	}
+	if at := task.Get("base_sha"); at != old || task.Base() != parentBranch {
+		t.Errorf("the task's base is %s at %s, want %s at %s", task.Base(), at, parentBranch, old)
+	}
+	if task.restacking() {
+		t.Error("the restack is still open")
 	}
 }
 

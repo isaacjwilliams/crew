@@ -250,11 +250,12 @@ func (c *Crew) retargetRestacked(p *Project, t Task, reason, base string) error 
 
 // finishRestack records what the push of a restack made true, once origin has
 // the rebase, commit: the branch here moves to it, in the worktree wt, and the
-// task to its new base. It records the base only while the task is as the
-// restack found it (taskAsFound): a task abandoned, set back or moved
-// meanwhile keeps its own, and its log says why. It says whether the task is
-// on the restack's new base now. Call it with the ledger lock held; the caller
-// ends the restack once it's done with it.
+// task to its new base. A task given another branch meanwhile has its worktree
+// left on one instead (reattach). It records the base only while the task is as
+// the restack found it (taskAsFound): a task abandoned, set back or moved
+// meanwhile keeps its own, and its log says why. It says whether the task is on
+// the restack's new base now. Call it with the ledger lock held; the caller ends
+// the restack once it's done with it.
 func finishRestack(t Task, push Record, wt, commit string) (onNewBase bool, err error) {
 	rs := push.Restack()
 	cantRecord := func(err error) error {
@@ -264,7 +265,11 @@ func finishRestack(t Task, push Record, wt, commit string) (onNewBase bool, err 
 	if err != nil {
 		return false, cantRecord(err)
 	}
-	if !rs.moveBranch(wt, commit) {
+	left := t.Branch() != rs.Branch
+	switch {
+	case left && !reattach(t, wt):
+		return false, fail("pushed %s's restack, but couldn't check out its new branch, %s: run git switch %s in %s, and crew tick records the restack", t.ID(), t.Branch(), t.Branch(), wt)
+	case !left && !rs.moveBranch(wt, commit):
 		return false, fail("pushed %s's restack, but couldn't move %s here to %s: run git switch -C %s %s in %s, and crew tick records the restack", t.ID(), rs.Branch, cut(commit, 12), rs.Branch, commit, wt)
 	}
 	line := fmt.Sprintf("restack (%s): crew rebased the branch onto %s at %s and pushed it", rs.Reason, rs.NewBase, cut(rs.Onto, 12))
@@ -303,12 +308,16 @@ func (rs *Restack) madeIn(repo, rev string) bool {
 	return slices.Contains(strings.Fields(builtOn), rs.Onto)
 }
 
-// reattach checks the branch, which is at tip, out again in the worktree wt when
-// HEAD is detached there. A worktree that's on a branch stays on it, whichever
-// it is. It's false when it can't.
-func (rs *Restack) reattach(wt, tip string) bool {
-	on, _ := git(wt, "symbolic-ref", "--quiet", "HEAD")
-	return on != "" || switchTo(wt, "refs/heads/"+rs.Branch, tip, rs.Branch)
+// reattach checks t's branch out in the worktree wt when HEAD is detached there.
+// A worktree that's on a branch stays on it, whichever it is. It's false when it
+// can't.
+func reattach(t Task, wt string) bool {
+	if on, _ := git(wt, "symbolic-ref", "--quiet", "HEAD"); on != "" {
+		return true
+	}
+	branch := "refs/heads/" + t.Branch()
+	tip, err := git(wt, "rev-parse", "--verify", "--quiet", branch)
+	return err == nil && switchTo(wt, branch, tip, t.Branch())
 }
 
 // moveBranch moves the branch here to commit, and checks it out in the worktree
@@ -397,9 +406,10 @@ func (c *Crew) finishCutShort(p *Project, t Task, stopped Record) error {
 }
 
 // takeRebase finds the rebase of stopped, a restack of t that crew was stopped
-// in, and leaves the worktree wt on a branch. rebased is the tip of the branch
-// here, when that holds the rebase now, or "" when none was made and the branch
-// is where it was. pushed says that origin has the rebase, as last fetched.
+// in, and leaves the worktree wt on a branch. rebased is the tip that holds the
+// rebase, or "" when none was made. pushed says that origin has it, as last
+// fetched. The branch here moves to rebased, unless t has another branch by now:
+// then neither branch moves, and the worktree stays on the one it's on.
 //
 // It never drops work: when origin has the rebase, and the branch here may hold
 // changes that origin's doesn't, takeRebase fails, and changes nothing.
@@ -413,8 +423,9 @@ func takeRebase(t Task, wt string, stopped Record, unfetched error) (rebased str
 	here, _ := git(wt, "rev-parse", "--verify", "--quiet", "refs/heads/"+rs.Branch)
 	there := rs.tipOnOrigin(wt)
 	pushed = rs.madeIn(wt, there)
+	left := t.Branch() != rs.Branch
 	switch {
-	case pushed && replaces(wt, stopped, there, here):
+	case pushed && (left || replaces(wt, stopped, there, here)):
 		rebased = there
 	case rs.madeIn(wt, here): // the branch here moved, and may hold more than origin's
 		rebased = here
@@ -424,14 +435,14 @@ func takeRebase(t Task, wt string, stopped Record, unfetched error) (rebased str
 		return "", false, cantSeeOrigin(t, unfetched)
 	}
 	gitOK(wt, "rebase", "--abort") // what git was still making was never pushed
-	if rebased != "" && rebased != here {
-		if !rs.moveBranch(wt, rebased) {
-			return "", false, fail("crew was stopped in %s's restack after its push, and couldn't move %s here to origin's: read git status in %s", id, rs.Branch, wt)
+	if left || rebased == "" || rebased == here {
+		if !reattach(t, wt) {
+			return "", false, fail("crew was stopped in %s's restack, and couldn't check %s out again: read git status in %s", id, t.Branch(), wt)
 		}
 		return rebased, pushed, nil
 	}
-	if !rs.reattach(wt, here) {
-		return "", false, fail("crew was stopped in %s's restack, and couldn't check %s out again: read git status in %s", id, rs.Branch, wt)
+	if !rs.moveBranch(wt, rebased) {
+		return "", false, fail("crew was stopped in %s's restack after its push, and couldn't move %s here to origin's: read git status in %s", id, rs.Branch, wt)
 	}
 	return rebased, pushed, nil
 }
