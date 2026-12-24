@@ -15,7 +15,8 @@ import (
 //
 // It waits, with no move made, when crew can't reach origin, and when the branch
 // here and origin's have diverged. It's safe to run again wherever crew was
-// stopped: git merges and pushes only what's missing.
+// stopped: the branch here moves to the merge only once origin has it, so until
+// then there's nothing to undo, and from then on origin's is just ahead.
 func (d driver) mergeBase(step worker.MergingBase) error {
 	p, err := d.loadProject(d.task.Project())
 	if err != nil {
@@ -40,12 +41,13 @@ func (d driver) mergeBase(step worker.MergingBase) error {
 }
 
 // errBranchMoved is a merge of the base during which someone committed on the
-// branch: it has to start over, with their commit.
+// branch, or checked out another: it has to start over from what's there now.
 var errBranchMoved = errors.New("the branch moved while crew merged its base")
 
 // mergeCurrentBase is mergeBase's work with the base, branch and worktree the
 // task has now. It fails with errPlacementChanged when another command changed
-// where the branch belongs meanwhile. A merge not pushed by then is taken back.
+// where the branch belongs meanwhile. Only a push that had started by then
+// publishes the merge.
 func (d driver) mergeCurrentBase(p *Project, step worker.MergingBase) error {
 	defer d.unlock()
 	if err := d.lock(); err != nil {
@@ -59,144 +61,141 @@ func (d driver) mergeCurrentBase(p *Project, step worker.MergingBase) error {
 	if err := d.waitIfDiverged(here, there); err != nil {
 		return err
 	}
+	// git runs the repo's hooks, and a push can take long, so crew lets the
+	// ledger go for them.
+	relock := func() error {
+		if err := d.lock(); err != nil {
+			return err
+		}
+		if d.branchPlacement(p) != placement {
+			return errPlacementChanged
+		}
+		return nil
+	}
 
-	d.unlock() // git runs the repo's hooks
-	merged, blocker, err := mergeHere(placement, here, there, base)
+	d.unlock()
+	merged, blocker, err := mergeFor(placement, here, there, base)
 	if err != nil {
 		return err
 	}
-	if err := d.lock(); err != nil {
+	if err := relock(); err != nil {
 		return err
 	}
-	if d.branchPlacement(p) != placement {
+	if blocker == "" {
 		d.unlock()
-		if err := takeBack(placement, merged, here); err != nil {
-			return fail("where %s's branch belongs changed while crew merged %s into it, and crew couldn't take the merge back: %v", d.task.ID(), base, err)
+		if err := d.pushCommit(merged, there); err != nil {
+			return err
 		}
-		return errPlacementChanged
+		if blocker, err = moveToMerge(placement.worktree, placement.branch, base, merged); err != nil {
+			return err
+		}
+		if err := relock(); err != nil {
+			return err
+		}
 	}
 	if blocker != "" {
 		why := fmt.Sprintf("crew couldn't bring the branch up to date with %s: %s", base, blocker)
 		return d.ownMove(step, stepMove{moveConflicted, step.Conflicted()}, why)
 	}
-
-	d.unlock() // the push can take long, and runs the repo's hooks too
-	if err := d.pushBranch(); err != nil {
-		return err
-	}
-	if err := d.lock(); err != nil {
-		return err
-	}
-	if d.branchPlacement(p) != placement {
-		return errPlacementChanged
-	}
 	return d.ownMove(step, stepMove{"Clean", step.Clean()}, "")
 }
 
-// mergeHere merges base, a branch of origin's as last fetched, into the branch
-// here. here and there are the commits the branch is at here and on origin,
-// which haven't diverged. merged is the commit it leaves the branch at. blocker
-// is what kept crew from the merge, for a call to settle: the merge it blocked
-// leaves nothing in the worktree. Call it without the ledger lock.
-func mergeHere(placement branchPlacement, here, there, base string) (merged, blocker string, err error) {
+// mergeFor makes the commit that merges base, a branch of origin's as last
+// fetched, into the task's branch, for crew to push. here and there are the
+// commits the branch is at here and on origin, which haven't diverged: when
+// origin's is ahead, the branch here moves up to it first. blocker is what keeps
+// crew from the merge, for a call to settle: nothing of the merge is in the
+// worktree. Call it without the ledger lock.
+func mergeFor(placement branchPlacement, here, there, base string) (merged, blocker string, err error) {
 	wt, branch := placement.worktree, placement.branch
 	on, err := checkedOut(wt)
 	if err != nil {
-		return here, "", fail("crew couldn't read which branch %s is on: %v", wt, err)
+		return "", "", fail("crew couldn't read which branch %s is on: %v", wt, err)
 	}
 	// A call can settle a worktree on the wrong branch, but not one crew can't read.
 	if err := wrongBranch(branch, on, nil); err != nil {
-		return here, err.Error(), nil
+		return "", err.Error(), nil
 	}
 	if gitOK(wt, "rev-parse", "--verify", "--quiet", "MERGE_HEAD") {
-		return here, "the worktree holds a merge that was never finished", nil
+		return "", "the worktree holds a merge that was never finished", nil
 	}
 	// First the commits only origin's copy of the branch has, GitHub's "Update
 	// branch" say. catchUp would fail the step where uncommitted changes are in
 	// the way, and a call can settle those.
 	if there != here && holds(wt, there, here) {
-		if blocker, err := moveToMerge(wt, branch, "origin/"+branch, here, there); blocker != "" || err != nil {
-			return here, blocker, err
+		if blocker, err := moveToMerge(wt, branch, "origin/"+branch, there); blocker != "" || err != nil {
+			return "", blocker, err
 		}
 		here = there
 	}
-	return mergeIn(wt, branch, here, base)
+	return mergeOf(wt, branch, here, base)
 }
 
-// mergeIn merges theirs, a branch of origin's, into the branch checked out in
-// the worktree wt, which is at ours. It does nothing when the branch holds
-// theirs already, and fast-forwards when theirs holds the branch. merged is the
-// commit it leaves the branch at. blocker is why git couldn't make the merge on
-// its own, which leaves the branch and the worktree as they were.
+// mergeOf is the commit that merges theirs, a branch of origin's, into the
+// branch checked out in the worktree wt, which is at ours. It's ours when the
+// branch holds theirs already, and theirs' own tip when that holds the branch.
+// blocker is why git can't make the merge on its own, or can't bring it into the
+// worktree. It fails with errBranchMoved when the branch has left ours by then.
 //
-// It makes the merge commit first, outside the worktree, and then moves the
-// branch to it. So crew stopped partway leaves no half-made merge there, and no
-// option for git merge in the user's config, a strategy say, changes what's
-// merged. As with GitHub's "Update branch", the repo's commit hooks don't run.
-func mergeIn(wt, branch, ours, theirs string) (merged, blocker string, err error) {
+// It changes neither the branch nor the worktree, so crew stopped partway leaves
+// nothing half-made, and no option for git merge in the user's config, a strategy
+// say, changes what's merged. As with GitHub's "Update branch", the repo's commit
+// hooks don't run.
+func mergeOf(wt, branch, ours, theirs string) (merged, blocker string, err error) {
 	// Read once: a fetch for another task can move origin's branches meanwhile.
 	tip, err := git(wt, "rev-parse", "--verify", "--quiet", "refs/remotes/"+theirs)
 	if err != nil {
-		return ours, "", fail("%s doesn't exist, so there's nothing to merge into %s", theirs, branch)
+		return "", "", fail("%s doesn't exist, so there's nothing to merge into %s", theirs, branch)
 	}
-	if holds(wt, ours, tip) {
+	switch {
+	case holds(wt, ours, tip):
 		return ours, "", nil
-	}
-	merged = tip
-	if !holds(wt, tip, ours) {
+	case holds(wt, tip, ours):
+		merged = tip
+	default:
 		var conflict string
 		merged, conflict, err = mergeCommit(wt, ours, tip, fmt.Sprintf("Merge remote-tracking branch '%s' into %s", theirs, branch))
 		if err != nil {
-			return ours, "", err
+			return "", "", err
 		}
 		if conflict != "" {
-			return ours, fmt.Sprintf("the merge of %s conflicts %s", theirs, conflict), nil
+			return "", fmt.Sprintf("the merge of %s conflicts %s", theirs, conflict), nil
 		}
 	}
-	if blocker, err := moveToMerge(wt, branch, theirs, ours, merged); blocker != "" || err != nil {
-		return ours, blocker, err
+	if at, _ := git(wt, "rev-parse", "HEAD"); at != ours || onBranch(wt, branch) != nil {
+		return "", "", errBranchMoved
+	}
+	// Asked before the push, since a merge that can't come here isn't published.
+	gitOK(wt, "update-index", "-q", "--refresh") // read-tree refuses files the index is behind on
+	if out, err := gitCombined(wt, "read-tree", "--dry-run", "-m", "-u", ours, merged); err != nil {
+		return "", stoppedMerge(theirs, whatGitSaid(string(out), err)), nil
 	}
 	return merged, "", nil
 }
 
-// moveToMerge fast-forwards the branch checked out in the worktree wt from one
-// commit to another, which merges theirs into it. blocker is what git says is in
-// the way there. It fails with errBranchMoved, and leaves the branch where it is,
-// when that's no longer at from.
-func moveToMerge(wt, branch, theirs, from, to string) (blocker string, err error) {
-	refused := moveUp(wt, branch, to)
-	if refused == nil {
-		return "", nil
+// moveToMerge fast-forwards the branch checked out in the worktree wt to a
+// commit on origin, which brings theirs into it. blocker is what git says is in
+// the way there. It fails with errBranchMoved when the branch has a commit that
+// one lacks, or isn't the one checked out.
+func moveToMerge(wt, branch, theirs, commit string) (blocker string, err error) {
+	if onBranch(wt, branch) != nil {
+		return "", errBranchMoved
 	}
-	switch at, _ := git(wt, "rev-parse", "HEAD"); at {
-	case to:
-		return "", nil // a post-merge hook took too long, once git had moved the branch
-	case from:
-		return fmt.Sprintf("git stopped the merge of %s: %v", theirs, refused), nil
+	refused := moveUp(wt, branch, commit)
+	at, _ := git(wt, "rev-parse", "refs/heads/"+branch)
+	switch {
+	case at == commit:
+		return "", nil // even if refused: a post-merge hook took too long, once git had moved the branch
+	case refused != nil && holds(wt, commit, at):
+		return stoppedMerge(theirs, refused.Error()), nil
 	}
 	return "", errBranchMoved
 }
 
-// takeBack takes a merge crew hasn't pushed off the branch again, which returns
-// from merged to before, and the worktree with it. Uncommitted changes stay as
-// they are. It fails, and leaves the merge, when they're in the way, or when
-// someone has committed on the branch since.
-func takeBack(placement branchPlacement, merged, before string) error {
-	wt, branch := placement.worktree, "refs/heads/"+placement.branch
-	if merged == before {
-		return nil
-	}
-	// git reset would drop a commit made on the branch since. update-ref moves
-	// the branch only while it's still at merged.
-	if out, err := gitCombined(wt, "update-ref", branch, before, merged); err != nil {
-		return errors.New(whatGitSaid(string(out), err))
-	}
-	gitOK(wt, "update-index", "-q", "--refresh") // read-tree refuses files the index is behind on
-	if out, err := gitCombined(wt, "read-tree", "-m", "-u", merged, before); err != nil {
-		gitOK(wt, "update-ref", branch, merged, before)
-		return errors.New(whatGitSaid(string(out), err))
-	}
-	return nil
+// stoppedMerge is what a call is told of a merge of theirs that git couldn't
+// bring into the worktree.
+func stoppedMerge(theirs, said string) string {
+	return fmt.Sprintf("git stopped the merge of %s: %s", theirs, said)
 }
 
 // mergeCommit makes the commit that merges theirs into ours, both commits in the

@@ -188,21 +188,30 @@ func (d driver) waitIfDiverged(here, there string) error {
 // pushBranch pushes the task's branch when origin's, as last fetched, lacks
 // commits it has, unless the two have diverged.
 func (d driver) pushBranch() error {
-	wt, branch := d.task.Worktree(), d.task.Branch()
 	here, there, err := d.tips()
-	if err != nil || d.originHolds(here) {
+	if err != nil {
 		return err
 	}
 	if err := d.waitIfDiverged(here, there); err != nil {
 		return err
+	}
+	return d.pushCommit(here, there)
+}
+
+// pushCommit moves origin's copy of the task's branch, at there as last fetched,
+// to commit, unless it holds commit already. commit needn't be on the branch
+// here yet.
+func (d driver) pushCommit(commit, there string) error {
+	wt, branch := d.task.Worktree(), d.task.Branch()
+	if holds(wt, there, commit) {
+		return nil
 	}
 	p, err := d.loadProject(d.task.Project())
 	if err != nil {
 		return err
 	}
 	var said bytes.Buffer
-	const branchHere = "" // what forcePush pushes when it's given no commit
-	if err := d.forcePush(p, d.task, wt, branch, branchHere, there, &said); err != nil {
+	if err := d.forcePush(p, d.task, wt, branch, commit, there, &said); err != nil {
 		return waitOn(said.Bytes(), err)
 	}
 	return nil
