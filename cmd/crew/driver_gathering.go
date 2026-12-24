@@ -157,27 +157,33 @@ func (d driver) afterGathering(step worker.GatheringEvidence, r worker.Gathered)
 	return stepMove{"AllHeldForReview", step.AllHeldForReview(r, review)}, nil
 }
 
-// committedWhileGathering says whether the branch has a commit made since the
-// task's last call at GatheringEvidence started: the call's own, though the step
-// changes no code, or one made after it, while a question was open say. It's
-// false until the task has made a call since it came to the step. A commit crew
-// can't rule out counts, but a clean restack or merge of the base doesn't. Call
-// it with no call open.
+// committedWhileGathering says whether the branch's own work has changed since the
+// task came to GatheringEvidence, which changes no code: a call committed, or
+// someone did while a question was open, say. A change crew can't rule out
+// counts, but a clean restack or merge of the base changes none of the work.
+// Call it with no call open.
 func (d driver) committedWhileGathering(records []Record) bool {
-	call, called := lastDriverRecord(records, func(r Record) bool { return r.Called() != nil })
-	if !called || !slices.ContainsFunc(sinceItCame(records), func(r Record) bool { return r.ID == call.Called().Step }) {
-		return false
+	entries := steppedInOrder(records)
+	i := len(entries) - 1
+	for i > 0 && (wasStopped(entries[i]) || sameStep(records, entries[i-1], entries[i])) {
+		i--
 	}
-	end, _ := endOf(records, call.ID)
-	left := end.CallEnded().Head // where the call left the branch, or "" when crew couldn't tell
-	if left != call.Called().Head {
-		return true
+	for _, r := range slices.Backward(inOrder(records)) {
+		if r.ID == entries[i].ID {
+			break
+		}
+		if r.CallEnded() != nil && r.CallEnded().Head == "" {
+			return true // crew couldn't tell where the call left the branch
+		}
 	}
-	if now, err := branchHead(d.task); err == nil && now == left {
-		return false
-	}
-	same, err := d.workUnchangedSince(left)
+	same, err := d.workUnchangedSince(entries[i].Stepped().Head)
 	return err != nil || !same
+}
+
+// wasStopped says whether the user stopping the task, or releasing it to the
+// step it was stopped in, made the stepped record at.
+func wasStopped(at Record) bool {
+	return at.Stepped().Move == moveStop || at.Stepped().Move == moveReleased
 }
 
 // askAboutEdits asks the lead what to do with the uncommitted changes that

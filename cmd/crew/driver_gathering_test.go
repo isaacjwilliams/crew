@@ -276,8 +276,9 @@ func TestAGatheringCallOnAnotherHostIsJudgedByOriginsBranch(t *testing.T) {
 				f.pushFromElsewhere(t, testBranch, "b.go", "package a\n")
 				wt.git("fetch", "-q", "origin")
 			}
-			entered := steppedInOrder(recordsAfter(t, task, 0))
-			add(t, task, Record{Payload: &Called{Step: entered[len(entered)-1].ID, Role: agent.Implementer, Worker: true, Session: "theirs", Fresh: true, Host: "elsewhere", Head: wt.git("rev-parse", c.started)}})
+			started := wt.git("rev-parse", c.started)
+			entered := add(t, task, Record{Payload: &Stepped{Step: "gathering-evidence", Move: "dispatch", Head: started}})
+			add(t, task, Record{Payload: &Called{Step: entered.ID, Role: agent.Implementer, Worker: true, Session: "theirs", Fresh: true, Host: "elsewhere", Head: started}})
 			if c.offline {
 				wt.git("remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone"))
 			}
@@ -288,7 +289,7 @@ func TestAGatheringCallOnAnotherHostIsJudgedByOriginsBranch(t *testing.T) {
 				return gathers(checked(head))()
 			}))
 
-			want := []string{"dispatch"}
+			want := []string{"dispatch", "dispatch"}
 			if c.committed {
 				want = append(want, moveCommitted)
 			}
@@ -395,26 +396,30 @@ func TestEditsLeftByACallThatDidNotReturnStayForTheNext(t *testing.T) {
 }
 
 // Whatever was committed by the time the lead answers about a call's edits owes
-// a review, whoever committed it. A clean merge of the base owes none.
+// a review, whoever committed it. A commit reverted since, or a clean merge
+// of the base, owes none.
 func TestCommitsAroundTheEditsQuestionAreReviewed(t *testing.T) {
+	fix := func(wt gitRepo) { wt.commit("a fix", "b.go", "package a\n") }
+	drop := []string{"reset", "-q", "--hard"}
 	for name, c := range map[string]struct {
-		callCommits bool
-		settles     func(wt gitRepo) // before the lead answers
-		moves       []string         // from the answer on
+		commits func(wt gitRepo) // what the call does before its edit, when it isn't nil
+		settles []string         // git's arguments, before the lead answers
+		moves   []string         // from the answer on
 	}{
-		"the call's own": {true, func(wt gitRepo) { wt.git("reset", "-q", "--hard") }, []string{moveCommitted, "AllHeldForReview"}},
-		"the lead's":     {false, func(wt gitRepo) { wt.git("commit", "-qam", "the fix") }, []string{moveCommitted, "AllHeldForReview"}},
-		"a merge of the base": {false, func(wt gitRepo) {
-			wt.git("reset", "-q", "--hard")
-			wt.mergeNewBase()
-		}, []string{"AllHeldNoPR"}},
+		"the call's own": {fix, drop, []string{moveCommitted, "AllHeldForReview"}},
+		"the lead's":     {nil, []string{"commit", "-qam", "the fix"}, []string{moveCommitted, "AllHeldForReview"}},
+		"the call's own, reverted": {func(wt gitRepo) {
+			fix(wt)
+			wt.git("revert", "--no-edit", "HEAD")
+		}, drop, []string{"AllHeldNoPR"}},
+		"the call's merge of the base": {gitRepo.mergeNewBase, drop, []string{"AllHeldNoPR"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, wt := gatheringTask(t)
 			a := takingTurns(t,
 				func() string {
-					if c.callCommits {
-						wt.commit("a fix", "b.go", "package a\n")
+					if c.commits != nil {
+						c.commits(wt)
 					}
 					wt.write("b.go", "package a // more\n")
 					return gathers(checked(wt.git("rev-parse", "HEAD")))()
@@ -422,7 +427,7 @@ func TestCommitsAroundTheEditsQuestionAreReviewed(t *testing.T) {
 				func() string { return gathers(checked(wt.git("rev-parse", "HEAD")))() },
 			)
 			f.driveTurns(t, task, a)
-			c.settles(wt)
+			wt.git(c.settles...)
 			answerOpen(t, task, "It's settled.")
 			f.driveTurns(t, task, a)
 			want := append([]string{"dispatch", "Asked", moveAnswered}, c.moves...)
@@ -430,6 +435,23 @@ func TestCommitsAroundTheEditsQuestionAreReviewed(t *testing.T) {
 				t.Errorf("the task made the moves %q, want them to start with %q", got, want)
 			}
 		})
+	}
+}
+
+// A commit made while crew waits for an answer before the step's first call owes
+// a review too.
+func TestACommitBeforeTheFirstGatheringCallIsReviewed(t *testing.T) {
+	f, task, _ := prTask(t)
+	brief := strings.ReplaceAll(contents(t, task.Doc), "\n- ", "\n")
+	if err := os.WriteFile(task.Path, []byte(brief), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.handedOver(t, task)
+	gitRepo{t, f.worktree()}.commit("a fix", "b.go", "package a\n")
+	answerOpen(t, task, "I fixed the brief.")
+	f.driveTurns(t, task, watched(t, agenttest.EndsWith(limitOver)))
+	if moves := movesOf(t, task); !slices.Equal(moves[len(moves)-2:], []string{moveAnswered, moveCommitted}) {
+		t.Errorf("the task made the moves %q, want the last to be %s", moves, moveCommitted)
 	}
 }
 

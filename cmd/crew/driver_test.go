@@ -125,7 +125,8 @@ func (f testCrew) enter(t *testing.T, task Task, step worker.Step) Task {
 	if err != nil {
 		t.Fatal(err)
 	}
-	add(t, task, Record{Payload: &Stepped{Step: step.Name(), Move: "dispatch", Data: data}})
+	head, _ := branchHead(task) // a task whose worktree the test doesn't make has none
+	add(t, task, Record{Payload: &Stepped{Step: step.Name(), Move: "dispatch", Head: head, Data: data}})
 	if err := f.commitLedger("a task at " + step.Name()); err != nil {
 		t.Fatal(err)
 	}
