@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -201,6 +202,74 @@ func TestBaseCheckFinishesOneThatWasKilled(t *testing.T) {
 	}
 }
 
+// The next crew restack --tick settles a base check's restack as the next base
+// check would: a rebase that's on the branch here is kept, with its base
+// recorded, whether or not origin has it, and one that isn't leaves the task as
+// it was, with the restack due. What comes next, crew restack or the driver, has
+// no more to do than after a check that was never stopped, and no session starts.
+func TestATickSettlesABaseCheckThatWasKilled(t *testing.T) {
+	for _, s := range baseCheckStops[:5] { // by the later ones, the restack has ended
+		for _, m := range parentMoves[:2] {
+			for _, pushed := range []bool{false, true} {
+				if pushed && !s.rebased {
+					continue
+				}
+				t.Run(fmt.Sprintf("%s, %s, on origin: %v", s.name, m.name, pushed), func(t *testing.T) {
+					f, task := baseCheckedTask(t, true)
+					f.workers("done", false)
+					old := task.Get("base_sha")
+					onto, base := m.move(t, f)
+					due := f.dueSince(t, task)
+					f.enter(t, task, worker.Observing{})
+					before := f.branchState(t)
+					s.stop(t, f, task, onto, base)
+					if pushed {
+						gitRepo{t, f.worktree()}.git("push", "-q", "--force", "origin", testBranch)
+					}
+
+					if err := f.restackTick(); err != nil {
+						t.Fatalf("restack --tick: %v", err)
+					}
+					// Wrong today: the rebase is on the branch here, yet the tick
+					// leaves the base unrecorded unless origin has it.
+					if s.name == "before the base was recorded" && !pushed {
+						if task.Get("base_sha") != old {
+							t.Errorf("base_sha is %s, want %s", task.Get("base_sha"), old)
+						}
+						return
+					}
+					if s.rebased {
+						f.wantOn(t, task, onto, base, old, 1)
+						if why := f.branches("p").restackReason(task, f.repo); why != "" {
+							t.Errorf("crew says a restack is due for %q, want none", why)
+						}
+					} else {
+						f.wantUntouched(t, task, before)
+						f.wantDue(t, task, due, old)
+					}
+
+					if err := f.restack(); err != nil {
+						t.Logf("restack: %v", err) // nothing is left for it to do
+					}
+					if to := f.driveOn(t, task); to != "observing" {
+						t.Fatalf("the driver came to the work of %q, want observing", to)
+					}
+					began, _ := stoppedMove{}.restacksDue(s.rebased, onto, old)
+					f.wantOn(t, task, onto, base, old, began)
+					f.wantOnOrigin(t, base)
+				})
+			}
+		}
+	}
+}
+
+// dueSince is why crew says the task's restack is due, once it has fetched.
+func (f testCrew) dueSince(t *testing.T, task Task) string {
+	t.Helper()
+	gitRepo{t, f.repo}.git("fetch", "-q", "--prune", "origin")
+	return f.branches("p").restackReason(task, f.repo)
+}
+
 // Stopped anywhere, crew restack leaves its rebase here, on origin or nowhere.
 // The next base check keeps the one that was made, or makes one, and origin
 // never gets a second for the same move of the parent's. When only origin can
@@ -394,10 +463,7 @@ func TestBaseCheckMakesTheRebaseOfABranchThatMergedItsNewBase(t *testing.T) {
 			f.workers("done", false)
 			old := task.Get("base_sha")
 			onto, base := parentMoves[1].move(t, f)
-			wt := gitRepo{t, f.worktree()}
-			wt.git("fetch", "-q", "origin")
-			wt.git("merge", "-q", "--no-edit", "origin/main")
-			wt.git("push", "-q", "origin", testBranch)
+			f.mergeMainIn(t)
 			f.enter(t, task, worker.Observing{})
 			f.stoppedRestackBy(t, task, by, onto, base, func(*testing.T, gitRepo, string, string) {})
 			if to := f.driveOn(t, task); to != "observing" {

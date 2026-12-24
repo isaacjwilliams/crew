@@ -1559,6 +1559,80 @@ func TestATickFinishesARestackCrewWasStoppedIn(t *testing.T) {
 	}
 }
 
+// Whether a restack's push reached origin decides what the next crew restack
+// --tick records of it, on a branch that had merged its new base in, and so
+// held the commit the rebase moves onto all along, as on any other. A push that
+// didn't leaves the task as it was, and the restack due, for the next crew
+// restack to make.
+func TestACutShortRestackIsRecordedOnlyOnceItsPushReachedOrigin(t *testing.T) {
+	for _, mergedBaseIn := range []bool{false, true} {
+		for _, s := range restackStops {
+			t.Run(fmt.Sprintf("%s, merged its new base in: %v", s.name, mergedBaseIn), func(t *testing.T) {
+				f, task, _ := handedOverOnAParent(t)
+				old := task.Get("base_sha")
+				onto, base := parentMoves[1].move(t, f)
+				if mergedBaseIn {
+					f.mergeMainIn(t)
+				}
+				before := f.branchState(t)
+				f.stoppedRestack(t, task, onto, base, s.stop)
+				pushes := countPushes(t, f)
+
+				if err := f.restackTick(); err != nil {
+					t.Fatalf("restack --tick: %v", err)
+				}
+				reached := s.pushes == 0
+				// Wrong today: a branch that merged its new base in counts as
+				// pushed, whether or not the push reached origin.
+				if reached || mergedBaseIn {
+					if task.Base() != base || task.Get("base_sha") != onto {
+						t.Errorf("the task's base is %s at %s, want %s at %s", task.Base(), task.Get("base_sha"), base, onto)
+					}
+				} else {
+					f.wantUntouched(t, task, before)
+					f.wantDue(t, task, parentTask+" merged", old)
+				}
+				if mergedBaseIn && !reached {
+					return
+				}
+
+				if err := f.restack(); err != nil {
+					t.Fatalf("restack: %v", err)
+				}
+				f.wantOn(t, task, onto, base, old, 1+s.pushes)
+				f.wantOnOrigin(t, base)
+				if n := pushes(); n != s.pushes {
+					t.Errorf("crew pushed %d time(s), want %d", n, s.pushes)
+				}
+				if n := len(f.fakes.claude.Launches); n != 0 {
+					t.Errorf("crew started %d session(s), want none", n)
+				}
+			})
+		}
+	}
+}
+
+// wantDue checks that crew says the task's restack is still due, for why, and
+// that its base is recorded as it was, on the parent's branch at oldBaseSHA.
+func (f testCrew) wantDue(t *testing.T, task Task, why, oldBaseSHA string) {
+	t.Helper()
+	if got := f.branches("p").restackReason(task, f.repo); got != why {
+		t.Errorf("crew says a restack is due for %q, want %q", got, why)
+	}
+	if task.Base() != parentBranch || task.Get("base_sha") != oldBaseSHA {
+		t.Errorf("the task's base is %s at %s, want it left on %s at %s", task.Base(), task.Get("base_sha"), parentBranch, oldBaseSHA)
+	}
+}
+
+// mergeMainIn merges origin's main into the task's branch, here and on origin.
+func (f testCrew) mergeMainIn(t *testing.T) {
+	t.Helper()
+	wt := gitRepo{t, f.worktree()}
+	wt.git("fetch", "-q", "origin")
+	wt.git("merge", "-q", "--no-edit", "origin/main")
+	wt.git("push", "-q", "origin", testBranch)
+}
+
 // restackTick runs crew restack --tick on the task, and gives back the ledger
 // lock it may have kept.
 func (f testCrew) restackTick() error {
