@@ -143,7 +143,7 @@ func answerOf(a agent.Agent, q question, dirs []string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	last, crash, err := lastReturn(a, call, spec, q.diagnostics)
+	last, crash, err := lastReturn(a, call, spec, q.diagnostics, nil)
 	if last == nil {
 		last = &agent.Return{Err: errors.New("the call exited before its turn ended")}
 	}
@@ -164,7 +164,10 @@ func answerOf(a agent.Agent, q question, dirs []string) (string, error) {
 // ended and no background work runs, and at once when it can't read what the
 // call does. What the call wrote just before it exited is read after it has.
 // Each Diagnostic's line goes to diagnostics as it's read, unless that's nil.
-func lastReturn(a agent.Agent, call agent.Call, spec agent.Spec, diagnostics io.Writer) (last *agent.Return, crash, err error) {
+//
+// look, unless it's nil, is called every readEvery while the call runs. Once it
+// fails, lastReturn waits no longer, and err is what it failed with.
+func lastReturn(a agent.Agent, call agent.Call, spec agent.Spec, diagnostics io.Writer, look func() error) (last *agent.Return, crash, err error) {
 	exited := make(chan error, 1)
 	go func() { exited <- call.Wait() }()
 	var said callOutput
@@ -173,6 +176,13 @@ func lastReturn(a agent.Agent, call agent.Call, spec agent.Spec, diagnostics io.
 		case crash = <-exited:
 			running = false
 		case <-time.After(readEvery):
+			if look == nil {
+				break
+			}
+			if err := look(); err != nil {
+				call.CloseInput()
+				return said.last, nil, err
+			}
 		}
 		err = said.read(a, spec, diagnostics)
 		if said.progress.InputCanClose() || err != nil {

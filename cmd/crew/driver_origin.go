@@ -61,33 +61,34 @@ func (d driver) syncWithOrigin() {
 }
 
 // branchIsTheDrivers says whether the driver may move the task's branch, here
-// or on origin. A spike's stays off origin. An ended task's is no longer
-// crew's: GitHub deletes a merged PR's branch, and a push would bring it back.
-// Nor is a branch the driver's while the last call has no end on record, since
-// what the call started may still be working in the worktree: only picking up a
-// call made on another host, which works in no worktree here, fast-forwards it
-// then (fastForwardForMovedCall). When current fails, the branch stays as it
-// is, and the driver's first step reports why.
+// or on origin. A spike's stays off origin. Once a task is over, its last move
+// made or not, its branch is no longer crew's: GitHub deletes a merged PR's
+// branch, and a push would bring it back. Nor is a branch the driver's while the
+// last call has no end on record, since what the call started may still be
+// working in the worktree: only picking up a call made on another host, which
+// works in no worktree here, fast-forwards it then (fastForwardForMovedCall).
+// When current fails, the branch stays as it is, and the driver's first step
+// reports why.
 func (d driver) branchIsTheDrivers() bool {
 	p, err := d.current()
-	return err == nil && p.open == nil && d.crewsBranch(p.step)
+	return err == nil && p.open == nil && d.crewsBranch(p)
 }
 
 // crewsBranch says whether the task's branch is crew's to move with the task at
-// step: it isn't a spike's, nor an ended task's.
-func (d driver) crewsBranch(step worker.Step) bool {
-	_, ongoing := step.(worker.Ongoing)
-	return ongoing && d.task.Kind() != KindSpike
+// p: it isn't a spike's, nor that of a task that's over.
+func (d driver) crewsBranch(p taskPlace) bool {
+	_, ongoing := p.step.(worker.Ongoing)
+	return ongoing && p.over == nil && d.task.Kind() != KindSpike
 }
 
 // fastForwardForMovedCall fast-forwards the branch of a task that moved here to
-// origin's, for a call that another host left open at step, and returns the
+// origin's, for a call that another host left open at p, and returns the
 // head that call left: origin's. It's empty unless the branch here then holds
 // that commit, and that commit holds started, the one the call started on. It
 // pushes nothing: until the call's end is on record, origin's branch is what
 // says what the call did, and the sync after the pick-up does the rest.
-func (d driver) fastForwardForMovedCall(step worker.Step, started string) string {
-	if !d.crewsBranch(step) {
+func (d driver) fastForwardForMovedCall(p taskPlace, started string) string {
+	if !d.crewsBranch(p) {
 		return ""
 	}
 	err := d.fetch()
@@ -242,10 +243,14 @@ func (d driver) pushBranch() error {
 
 // pushCommit moves origin's copy of branch, the task's when its caller read it
 // and at there as last fetched, to commit, unless it holds commit already. commit
-// needn't be on the branch here yet.
+// needn't be on the branch here yet. It pushes nothing once the task is over,
+// which it may be since its caller looked: a fetch or a merge can take long.
 func (d driver) pushCommit(wt, branch, commit, there string) error {
 	if holds(wt, there, commit) {
 		return nil
+	}
+	if err := d.refuseIfOver(); err != nil {
+		return err
 	}
 	p, err := d.loadProject(d.task.Project())
 	if err != nil {
