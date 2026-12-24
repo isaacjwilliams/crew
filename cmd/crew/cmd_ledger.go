@@ -452,7 +452,7 @@ func (c *Crew) checkTaskSet(t Task, key, value string) (string, error) {
 			return "", err
 		}
 	}
-	if key == "status" && t.Kind() == KindSpike && Status(value) != Abandoned {
+	if key == "status" && t.Kind() == KindSpike && Status(value) != Abandoned && t.Status() != Abandoned {
 		if given := t.stepStatus(); given != "" {
 			return "", fail("%s's step makes it '%s', so crew set can only abandon it", t.ID(), given)
 		}

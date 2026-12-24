@@ -334,7 +334,7 @@ func TestCrewSetRefusesReported(t *testing.T) {
 }
 
 // Once a spike's step gives its status, one that crew set gave would change
-// nothing. Only an abandon still counts.
+// nothing. Only an abandon still counts, and crew set can lift it.
 func TestCrewSetOnlyAbandonsASpikeWhoseStepGivesItsStatus(t *testing.T) {
 	for want, step := range map[Status]worker.Step{Reported: worker.WithReader{Reader: "user"}, Done: worker.Delivered{}} {
 		t.Run(string(want), func(t *testing.T) {
@@ -346,6 +346,9 @@ func TestCrewSetOnlyAbandonsASpikeWhoseStepGivesItsStatus(t *testing.T) {
 			}
 			if err := cmdSet(f.Crew, []string{spike.Path, "status", "abandoned"}); err != nil || spike.Status() != Abandoned {
 				t.Errorf("crew set status abandoned = %v, and the spike is %s", err, spike.Status())
+			}
+			if err := cmdSet(f.Crew, []string{spike.Path, "status", "working"}); err != nil || spike.Status() != want {
+				t.Errorf("crew set status working on the abandoned spike = %v, and the spike is %s, want %s", err, spike.Status(), want)
 			}
 		})
 	}
