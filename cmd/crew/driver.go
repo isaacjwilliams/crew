@@ -22,6 +22,9 @@ type driver struct {
 	task   Task
 	agent  agent.Agent
 	prompt prompter
+	// inbox holds what commands ask of the driver as it runs. A command that
+	// carries out its own order, with no driver running, has none.
+	inbox *inbox
 }
 
 // A prompter gives what a step's call is asked to do: stepPrompt, outside
@@ -41,17 +44,40 @@ const byCrewDrive = "crew drive"
 // when it can't tell whether a usage limit holds the project, and when it can't
 // record what it did. A wait is no failure: it goes in drive.log, and the next
 // driver tries again.
+//
+// While it runs, it carries out the orders that commands send it (steer), and it
+// exits only once it has answered them all.
 func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 	held, err := c.driverLock(t)
+	if errors.Is(err, errLocked) {
+		return notYet("another driver is running %s already", t.ID())
+	}
 	if err != nil {
 		return err
 	}
 	defer held.Close()
-	d := driver{Crew: c, task: t, agent: a, prompt: prompt}
+	in, err := c.listen(t)
+	if err != nil {
+		return fail("%s's driver can't listen for commands: %v", t.ID(), err)
+	}
+	d := driver{Crew: c, task: t, agent: a, prompt: prompt, inbox: in}
 	// Before the first step, so its work starts from what origin has; and on
 	// every way out, so no step's work stays only on this machine.
 	d.syncWithOrigin()
-	defer d.syncWithOrigin()
+	for {
+		err := d.takeSteps()
+		d.syncWithOrigin()
+		if d.inbox.closeIfEmpty() {
+			return err
+		}
+		// What it answers may give it more to do: a release does.
+		d.answerNext()
+	}
+}
+
+// takeSteps runs the task's steps until none can be run, for now or for good, as
+// drive says.
+func (d driver) takeSteps() error {
 	for {
 		p, err := d.current()
 		if err != nil {
@@ -151,6 +177,10 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 	if p.kept != nil {
 		return false, d.retake(step, *p.kept, read)
 	}
+	// Whatever it's asked may leave the task elsewhere, so look again.
+	if d.answerNext() {
+		return false, nil
+	}
 	return false, d.call(p, step, read)
 }
 
@@ -164,14 +194,11 @@ func (d driver) callOf(step worker.Step) (worker.Caller, reading, error) {
 	return caller, read, nil
 }
 
-// driverLock takes t's driver lock, without waiting: one driver runs a task at
-// a time. Close the file to let it go.
+// driverLock takes t's driver lock, without waiting, and fails with errLocked when
+// another process holds it: one driver runs a task at a time. Close the file to
+// let it go.
 func (c *Crew) driverLock(t Task) (*os.File, error) {
-	held, err := flock(c.path(".crew-drive-"+t.Project()+"-"+t.ID()+".lock"), 0, time.Sleep)
-	if errors.Is(err, errLocked) {
-		return nil, notYet("another driver is running %s already", t.ID())
-	}
-	return held, err
+	return flock(c.path(".crew-drive-"+t.Project()+"-"+t.ID()+".lock"), 0, time.Sleep)
 }
 
 // A taskPlace is where the task's records say it is.

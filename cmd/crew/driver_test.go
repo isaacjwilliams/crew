@@ -29,6 +29,7 @@ type watchedAgent struct {
 	started  []agent.Spec
 	starting func(agent.Spec) error // before each call starts; its error is Start's
 	during   func()                 // once, while a call runs, before a read
+	cut      func() error           // in place of a call's Interrupt
 	exited   chan struct{}          // closed once the newest call has exited
 	call     agent.Call             // the newest call
 	readAs   agent.Spec             // what the newest read was given
@@ -88,6 +89,13 @@ func (a *watchedAgent) Read(spec agent.Spec, offset int64) ([]agent.Event, int64
 		return nil, offset, a.readErr
 	}
 	return events, next, err
+}
+
+func (c watchedCall) Interrupt() error {
+	if c.a.cut != nil {
+		return c.a.cut()
+	}
+	return c.Call.Interrupt()
 }
 
 func (c watchedCall) Wait() error {

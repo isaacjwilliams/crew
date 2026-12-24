@@ -151,6 +151,9 @@ func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) 
 	if ended.Outcome == callReturned {
 		return d.take(p.step.(worker.Caller), ended, got) // only a step with a call has a return
 	}
+	if step, calls := p.step.(worker.Caller); calls && ended.Outcome == callStopped {
+		p.step = worker.Stop(step) // the stop came while the call ran
+	}
 	return d.stay(p.step, ended)
 }
 
@@ -184,17 +187,35 @@ var endCallGroup = proc.Group.End
 
 // run starts the call spec describes, waits until it exits, and says how it
 // ended (reading.end), with what crew takes from its return. Once the task is
-// over, it ends the call without waiting for it to return (endIfOver). A call
-// that can't start has ended too: it failed. run fails only when crew can't read
-// what the call did, or can't end it, since then it can't say how it ended.
+// over, it ends the call without waiting for it to return (endIfOver). While the
+// call runs, run also carries out the orders that come (hear): a stop has it
+// interrupt the call and end it (endStopped), and drops what the call returns. A
+// call that can't start has ended too: it failed. run fails only when crew can't
+// read what the call did, or can't end it, since then it can't say how it ended.
 func (d driver) run(spec agent.Spec, read reading) (CallEnded, returned, error) {
 	call, err := d.agent.Start(spec)
 	if err != nil {
 		return CallEnded{Outcome: callFailed, Why: "it didn't start: " + err.Error()}, returned{}, nil
 	}
+	send := func(note string) error {
+		_, err := call.Send(noteTold(note))
+		return err
+	}
+	var stopped bool
+	var stoppedAt time.Time
 	var endErr error
-	last, crash, err := lastReturn(d.agent, call, spec, nil, func() error {
+	last, crash, err := lastReturn(d.agent, call, spec, nil, func(said *callOutput) error {
 		endErr = d.endIfOver(spec.Group)
+		switch {
+		case endErr != nil:
+		case stopped:
+			endErr = endStopped(spec, said, stoppedAt)
+		case !said.progress.Done() && d.hear(send): // one that's done exits by itself, and orders wait until it has
+			stopped = true
+			if call.Interrupt() == nil {
+				stoppedAt = time.Now() // when it can't be interrupted, its time is up already
+			}
+		}
 		return endErr
 	})
 	if endErr != nil {
@@ -204,6 +225,11 @@ func (d driver) run(spec agent.Spec, read reading) (CallEnded, returned, error) 
 		return CallEnded{}, returned{}, cantRead(spec, err)
 	}
 	ended, got := read.end(last, crash, spec)
+	if stopped {
+		cut := stoppedByUser
+		cut.Turns, cut.Usage, cut.Exited = ended.Turns, ended.Usage, ended.Exited
+		return cut, returned{}, nil
+	}
 	return ended, got, nil
 }
 

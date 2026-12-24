@@ -96,8 +96,8 @@ func (d driver) pickUp(p taskPlace) error {
 
 // reasonToEnd is how a call ends that crew has a reason to end, with the task at
 // p: its Outcome and Why alone. It's nil when crew has none. mayBeDone is whether
-// the call is done, as far as crew can tell. A stop is a move, which takes the
-// driver lock, so none comes while this driver runs.
+// the call is done, as far as crew can tell. p is from before the call was picked
+// up, so a stop that comes since is awaitCall's to hear.
 func (d driver) reasonToEnd(p taskPlace, mayBeDone bool) (*CallEnded, error) {
 	over, err := d.overNow()
 	if err != nil {
@@ -107,7 +107,7 @@ func (d driver) reasonToEnd(p taskPlace, mayBeDone bool) (*CallEnded, error) {
 		return &CallEnded{Outcome: callCutShort, Why: over.why}, nil
 	}
 	if _, stopped := p.step.(worker.Stopped); stopped {
-		return &CallEnded{Outcome: callStopped, Why: "the user stopped the task"}, nil
+		return &stoppedByUser, nil
 	}
 	if mayBeDone {
 		return nil, nil // it still makes its move while the project is paused
@@ -126,6 +126,9 @@ func (d driver) reasonToEnd(p taskPlace, mayBeDone bool) (*CallEnded, error) {
 // taken as final: another may come, or would have if the call hadn't died.
 var errStillWorking = errors.New("it was still working when it last wrote")
 
+// errInputClosed is why a call that another driver left takes no note in.
+var errInputClosed = errors.New("the call's input closed with its driver")
+
 // settleFor is how long a call that's done must have written nothing before
 // crew ends what it left running: by then it has exited itself. Tests shorten it.
 var settleFor = 10 * time.Second
@@ -143,8 +146,10 @@ var lookEvery = 5 * time.Second
 //   - the call is done and quiet, whatever it left running.
 //
 // It gives back crew's reason to end the call, if it has one. A pause, a merge or
-// an abandon may come while it waits, so it asks at each look. It fails when it
-// can't read what the call wrote, unless crew has a reason to end the call.
+// an abandon may come while it waits, so it asks at each look, and it carries out
+// the orders that have come (hear). The call's input closed with its driver, so
+// it takes no note in. It fails when it can't read what the call wrote, unless
+// crew has a reason to end the call.
 //
 // An agent that crashed while it worked looks like one that still works. What
 // it left running then holds the task until that ends, or the project is
@@ -170,6 +175,9 @@ func (d driver) awaitCall(p taskPlace, spec agent.Spec, said *callOutput) (endRe
 		}
 		if len(running) == 0 || done && time.Since(lastWrote(spec.Output)) >= settleFor {
 			return endReason, nil
+		}
+		if !done && d.hear(func(string) error { return errInputClosed }) {
+			return &stoppedByUser, nil
 		}
 		if !done && !noted {
 			d.noteWait("waiting for a call another driver left", fmt.Errorf("%w%s", errStillWorking, seeOutput(spec)))
