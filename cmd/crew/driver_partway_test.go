@@ -704,6 +704,32 @@ func TestDriverCutsShortACallFromAnotherHost(t *testing.T) {
 	}
 }
 
+// To see what a call on another host pushed, picking it up brings the branch
+// level with origin, which takes one fetch.
+func TestPickingUpACallFromAnotherHostFetchesOnce(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.AddressingObserver{})
+	add(t, task, Record{Payload: &Called{Step: recordsAfter(t, task, 0)[0].ID, Role: agent.Implementer, Worker: true, Session: "theirs", Fresh: true, Host: "elsewhere"}})
+	d := driver{Crew: f.Crew, task: task}
+	p, err := d.current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := logCalls(t, f.fakes)
+	if _, err := d.advance(p); err != nil {
+		t.Fatal(err)
+	}
+	var fetches []string
+	for _, call := range calls.next(t) {
+		if strings.Contains(call, " fetch ") {
+			fetches = append(fetches, call)
+		}
+	}
+	if len(fetches) != 1 {
+		t.Errorf("picking up the call fetched %q, want one fetch", fetches)
+	}
+}
+
 // runInGroup runs a command in the group that never ends by itself.
 func runInGroup(t *testing.T, g proc.Group) {
 	t.Helper()
