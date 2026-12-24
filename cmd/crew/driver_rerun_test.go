@@ -76,8 +76,7 @@ type made struct {
 
 // driveTries drives the task, each call going as the next of tries, until the
 // tries or the answers run out: each question gets the next answer, and a
-// driver that a usage limit stopped is started again. It gives back the calls
-// made.
+// usage limit that stopped the driver is lifted. It gives back the calls made.
 func (f testCrew) driveTries(t *testing.T, task Task, tries []try, answers ...string) []made {
 	t.Helper()
 	nothingLeftRunning(t)
@@ -106,9 +105,10 @@ func (f testCrew) driveTries(t *testing.T, task Task, tries []try, answers ...st
 	}
 	for {
 		if err := f.driveWith(task, a); err != nil {
-			if !strings.Contains(err.Error(), "usage limit") {
-				t.Fatal(err)
-			}
+			t.Fatal(err)
+		}
+		if records := recordsAfter(t, task, 0); len(standingLimits(records)) > 0 {
+			f.resumed(t)
 			continue
 		}
 		if len(answers) == 0 {
