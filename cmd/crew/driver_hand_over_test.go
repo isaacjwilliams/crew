@@ -1,0 +1,472 @@
+package main
+
+import (
+	"errors"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
+)
+
+// handedOver has the task enter HandingOver and drives it once. It gives back
+// the move the hand-over made, and fails the test if it started a call. The
+// driver can run no step's call, so it stops at the one the hand-over led to.
+func (f testCrew) handedOver(t *testing.T, task Task) *Stepped {
+	t.Helper()
+	swapReading(t, func(worker.Step) reading { return nil })
+
+	f.enter(t, task, worker.HandingOver{})
+	before := len(recordsAfter(t, task, 0))
+	a := watched(t)
+	if err := f.driveWith(task, a); err != nil && !strings.HasSuffix(err.Error(), "'s step "+lastStep(t, task)+" yet") {
+		t.Fatal(err)
+	}
+	if len(a.started) != 0 {
+		t.Errorf("the driver started %d call(s), want none", len(a.started))
+	}
+	for _, r := range recordsAfter(t, task, before) {
+		if s := r.Stepped(); s != nil {
+			return s
+		}
+	}
+	t.Fatalf("the hand-over made no move; drive.log holds\n%s", f.driveLog(t))
+	return nil
+}
+
+// recordAll records what a hand-over of prTask's task needs: the user check, a
+// body for its PR and evidence on sha.
+func (f testCrew) recordAll(t *testing.T, task Task, sha string) {
+	t.Helper()
+	if err := cmdPRBody(f.Crew, []string{testTask, bodyFile(t, "Adds paging.\n")}); err != nil {
+		t.Fatal(err)
+	}
+	f.recordAllButTheBody(t, task, sha)
+}
+
+// recordAllButTheBody records the user check and evidence on sha.
+func (f testCrew) recordAllButTheBody(t *testing.T, task Task, sha string) {
+	t.Helper()
+	if err := cmdUserCheck(f.Crew, []string{testTask, "3", "Only the user can judge the look."}); err != nil {
+		t.Fatal(err)
+	}
+	recordAllEvidence(t, task, sha, "go test ./...: ok")
+	f.unlock()
+}
+
+// Each thing the hand-over's checks refuse leads to the step that settles it.
+func TestEachHandOverRefusalLeadsToTheStepThatSettlesIt(t *testing.T) {
+	for name, c := range map[string]struct {
+		breaks func(t *testing.T, f testCrew, task Task, sha string)
+		move   string
+		to     worker.Step
+		why    string // all the step is told, SHA being the commit the evidence ran on
+	}{
+		"no criteria to show evidence for": {func(t *testing.T, f testCrew, task Task, _ string) {
+			brief := strings.ReplaceAll(contents(t, task.Doc), "\n- ", "\n")
+			if err := os.WriteFile(task.Path, []byte(brief), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, moveRefusedCriteria, worker.GatheringEvidence{}, "## Acceptance criteria has no '- ' items to show evidence for"},
+		"no evidence": {func(*testing.T, testCrew, Task, string) {}, "RefusedEvidence", worker.GatheringEvidence{}, "no evidence recorded for acceptance criteria 1, 2, 3 of 3"},
+		"evidence not run, with no user check": {func(t *testing.T, f testCrew, task Task, sha string) {
+			recordAllEvidence(t, task, sha, "ok")
+		}, "RefusedEvidence", worker.GatheringEvidence{}, "evidence for acceptance criteria 3 is recorded as not run"},
+		"evidence on other work": {func(t *testing.T, f testCrew, task Task, sha string) {
+			f.recordAll(t, task, sha)
+			wt := gitRepo{t, f.worktree()}
+			wt.commit("more", "b.go", "package a\n")
+			wt.git("push", "-q", "origin", "HEAD:"+testBranch)
+		}, "RefusedEvidence", worker.GatheringEvidence{}, "evidence for acceptance criteria 1 (on SHA), 2 (on SHA), 3 (on SHA) ran on other work than the branch has now, here and on origin"},
+		"no security review at high risk": {func(t *testing.T, f testCrew, task Task, sha string) {
+			f.recordAll(t, task, sha)
+			f.set(t, task, "risk", "high")
+		}, "RefusedSecurity", worker.SecurityReviewing{}, "no security review recorded, and the task is high risk"},
+		"no security review on a sensitive path": {func(t *testing.T, f testCrew, task Task, sha string) {
+			f.recordAll(t, task, sha)
+			f.setting(t, "SENSITIVE_PATHS=a.go")
+		}, "RefusedSecurity", worker.SecurityReviewing{}, "no security review recorded, and the task is high risk"},
+		"no automated review": {func(t *testing.T, f testCrew, task Task, sha string) {
+			f.recordAll(t, task, sha)
+			f.set(t, task, "auto_review", "1")
+		}, "RefusedNoReview", worker.Reviewing{Review: 1}, "automated review hasn't run for this task"},
+		"no PR": {func(t *testing.T, f testCrew, task Task, sha string) {
+			f.recordAll(t, task, sha)
+			f.set(t, task, "pr", "", "pr_mode", "ready")
+		}, "RefusedNoPR", worker.OpeningPR{}, "task has no PR"},
+		"no PR body": {func(t *testing.T, f testCrew, task Task, sha string) {
+			f.recordAllButTheBody(t, task, sha)
+		}, "RefusedNoText", worker.OpeningPR{TextOnly: true}, "no PR body recorded"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, sha := prTask(t)
+			c.breaks(t, f, task, sha)
+			f.unlock()
+			p, err := f.loadProject("p")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := f.lock(); err != nil {
+				t.Fatal(err)
+			}
+			defer f.unlock()
+
+			_, err = driver{Crew: f.Crew, task: task}.readyToHandOver(p)
+			refused, ok := errors.AsType[handOverRefusal](err)
+			if !ok {
+				t.Fatalf("the checks gave %v, want a refusal", err)
+			}
+			if want := strings.ReplaceAll(c.why, "SHA", sha[:12]); refused.why != want {
+				t.Errorf("the step is told %q, want %q", refused.why, want)
+			}
+			if want := (stepMove{c.move, c.to}); refused.next != want {
+				t.Errorf("the refusal leads to %+v, want %+v", refused.next, want)
+			}
+		})
+	}
+}
+
+// A refused hand-over moves the task to the step its refusal leads to, told why,
+// and leaves the PR as it was, though a body is recorded for it.
+func TestARefusedHandOverMovesTheTaskAndLeavesItsPR(t *testing.T) {
+	f, task, sha := prTask(t)
+	f.recordAll(t, task, sha)
+	f.set(t, task, "risk", "high")
+	before := f.fakes.gh.PRs[0].Body
+
+	moved := f.handedOver(t, task)
+	why := "no security review recorded, and the task is high risk"
+	if moved.Move != "RefusedSecurity" || moved.Step != "security-reviewing" || moved.Why != why {
+		t.Errorf("the hand-over made the move %s to %s: %s; want RefusedSecurity to security-reviewing: %s", moved.Move, moved.Step, moved.Why, why)
+	}
+	if now := f.fakes.gh.PRs[0].Body; now != before {
+		t.Errorf("the refused hand-over wrote the PR body\n%s", now)
+	}
+}
+
+// A task whose pr_mode is none has no PR to write a body to, and needs none
+// recorded.
+func TestATaskWithNoPRIsHandedOverWithoutABody(t *testing.T) {
+	f, task, sha := prTask(t)
+	f.recordAllButTheBody(t, task, sha)
+	f.set(t, task, "pr", "", "pr_mode", "none")
+	if moved := f.handedOver(t, task); moved.Move != moveHandedOver || moved.Step != "with-user" {
+		t.Errorf("the hand-over made the move %s to %s: %s; want %s to with-user", moved.Move, moved.Step, moved.Why, moveHandedOver)
+	}
+}
+
+// A hand-over that passes puts the branch and the evidence clone on origin,
+// writes the PR's whole body, the one crew hand-over writes from the same
+// records, and gives the task to the user. A review that read an earlier commit
+// is enough.
+func TestAHandOverThatPassesWritesCrewHandOversBody(t *testing.T) {
+	for conventions, lists := range map[string]int{"crew": 1, "repo": 0} {
+		t.Run(conventions, func(t *testing.T) {
+			f, task, _ := prTask(t)
+			f.setting(t, "PR_CONVENTIONS="+conventions)
+			f.set(t, task, "auto_review", "1")
+			recordReviews(t, task, testReview{"2026-12-08 10:00", nil, nil})
+			wt := gitRepo{t, f.worktree()}
+			sha := wt.commit("reworked", "a.go", "package a // reworked\n")
+			f.recordAll(t, task, sha)
+			remote, clone := f.evidenceRepo(t)
+			published := clone.commit(testTask+": shot.png", "shot.png", "PNG")
+
+			if moved := f.handedOver(t, task); moved.Move != moveHandedOver || moved.Step != "with-user" {
+				t.Errorf("the hand-over made the move %s to %s: %s; want %s to with-user", moved.Move, moved.Step, moved.Why, moveHandedOver)
+			}
+			if on := (gitRepo{t, f.origin}).git("rev-parse", testBranch); on != sha {
+				t.Errorf("origin's branch is at %s, want %s", on, sha)
+			}
+			if on := (gitRepo{t, remote}).git("rev-parse", "main"); on != published {
+				t.Errorf("origin's evidence repo is at %s, want %s", on, published)
+			}
+			pr := f.fakes.gh.PRs[0]
+			if pr.Base != "main" {
+				t.Errorf("the PR targets %s, want main", pr.Base)
+			}
+			f.fakes.gh.PRs[0].Body = ""
+			f.set(t, task, "auto_review", "no") // a first crew hand-over still refuses the review's commit
+			if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
+				t.Fatal(err)
+			}
+			if want := f.fakes.gh.PRs[0].Body; pr.Body != want {
+				t.Errorf("the driver wrote the body\n%s\nwant crew hand-over's\n%s", pr.Body, want)
+			}
+			if n := strings.Count(pr.Body, evidenceHeading); n != lists {
+				t.Errorf("the body has %d Evidence lists, want %d:\n%s", n, lists, pr.Body)
+			}
+		})
+	}
+}
+
+// A hand-over that git or GitHub keeps from going through waits, however often
+// it's tried: it makes no move, so it never counts as a refusal. It goes through
+// once they answer.
+func TestHandOverWaitsAsLongAsGitOrGitHubFails(t *testing.T) {
+	const parentPR = "https://github.com/o/r/pull/11"
+	noEdits := func(t *testing.T, f testCrew) func() {
+		f.fakes.gh.NoEdits = true
+		return func() { f.fakes.gh.NoEdits = false }
+	}
+	for name, c := range map[string]struct {
+		hinder func(t *testing.T, f testCrew) (clear func())
+		says   string // in drive.log, what git or gh said
+	}{
+		"the body write": {noEdits, "Resource not accessible"},
+		"the retarget": {func(t *testing.T, f testCrew) func() {
+			f.fakes.gh.PRs[0].Base = "agent/old"
+			return noEdits(t, f)
+		}, "Resource not accessible"},
+		"the read of its PR": {func(t *testing.T, f testCrew) func() {
+			f.fakes.gh.Down = true
+			return func() { f.fakes.gh.Down = false }
+		}, "couldn't read the PR"},
+		"the read of its parent's PR": {func(t *testing.T, f testCrew) func() {
+			f.set(t, f.parent(), "pr", parentPR) // GitHub has no such PR yet
+			return func() {
+				f.fakes.gh.PRs = append(f.fakes.gh.PRs, fakePR{URL: parentPR, Branch: parentBranch, State: "OPEN", Base: "main"})
+			}
+		}, "couldn't read " + parentTask + "'s PR"},
+		"the fetch": {func(t *testing.T, f testCrew) func() {
+			wt := gitRepo{t, f.worktree()}
+			cutOff(wt)
+			return func() { f.reconnect(wt) }
+		}, "gone"},
+		"the push of the branch": {func(t *testing.T, f testCrew) func() {
+			gitRepo{t, f.worktree()}.git("commit", "-q", "--allow-empty", "-m", "not pushed")
+			return f.refusePushes(t)
+		}, "pushes are paused"},
+		"the push of the evidence": {func(t *testing.T, f testCrew) func() {
+			remote, clone := f.evidenceRepo(t)
+			clone.commit(testTask+": shot.png", "shot.png", "PNG")
+			cutOff(clone)
+			return func() { clone.git("remote", "set-url", "origin", remote) }
+		}, "gone"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, body := handedOverOnAParent(t)
+			f.fakes.gh.PRs[0].Body = "as it was"
+			clear := c.hinder(t, f)
+			f.enter(t, task, worker.HandingOver{})
+			before, a := len(recordsAfter(t, task, 0)), watched(t)
+
+			for range 10 {
+				if err := f.driveWith(task, a); err != nil {
+					t.Fatalf("a hand-over that has to wait = %v, want no failure", err)
+				}
+			}
+			if added := recordsAfter(t, task, before); len(added) != 0 {
+				t.Errorf("the waiting hand-over recorded %+v, want nothing", added)
+			}
+			if pr := f.fakes.gh.PRs[0]; pr.Body != "as it was" {
+				t.Errorf("the waiting hand-over wrote the PR body\n%s", pr.Body)
+			}
+			if log := f.driveLog(t); !strings.Contains(log, "handing-over waits on origin or GitHub: ") || !strings.Contains(log, c.says) {
+				t.Errorf("drive.log holds\n%s\nwant the hand-over's wait, with %q in it", log, c.says)
+			}
+
+			clear()
+			if err := f.driveWith(task, a); err != nil {
+				t.Fatal(err)
+			}
+			if at := lastStep(t, task); at != "with-user" {
+				t.Errorf("once they answer, the task is at %s, want with-user; drive.log holds\n%s", at, f.driveLog(t))
+			}
+			if pr := f.fakes.gh.PRs[0]; pr.Body != body || pr.Base != parentBranch {
+				t.Errorf("the PR targets %s, with the body\n%s\nwant %s, with\n%s", pr.Base, pr.Body, parentBranch, body)
+			}
+			if len(a.started) != 0 {
+				t.Errorf("the driver started %d call(s), want none", len(a.started))
+			}
+		})
+	}
+}
+
+// A driver stopped once GitHub has the body, before its move is committed,
+// leaves the next one the move to make, and the body as one hand-over writes it.
+func TestAHandOverStoppedBeforeItsMoveIsMadeOnce(t *testing.T) {
+	for _, conventions := range []string{"crew", "repo"} {
+		t.Run(conventions, func(t *testing.T) {
+			f, task, _ := handedOverOnAParent(t)
+			f.setting(t, "PR_CONVENTIONS="+conventions)
+			f.set(t, task, "status", "working")
+			if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
+				t.Fatal(err)
+			}
+			f.unlock()
+			body := f.fakes.gh.PRs[0].Body
+			f.fakes.gh.PRs[0].Body = "as it was"
+			f.enter(t, task, worker.HandingOver{})
+			entered := len(recordsAfter(t, task, 0))
+
+			f.whileRuns([]string{"gh", "pr", "edit"}, func() { failWrite(t, task.RecordsPath(), 1) })
+			if err := f.driveWith(task, watched(t)); err == nil || !strings.Contains(err.Error(), "couldn't record its move from handing-over") {
+				t.Fatalf("the driver says %v, want that it couldn't record its move", err)
+			}
+			if got := f.fakes.gh.PRs[0].Body; got != body {
+				t.Fatalf("the driver was stopped with the PR's body\n%s\nwant it written\n%s", got, body)
+			}
+
+			if err := f.driveWith(task, watched(t)); err != nil {
+				t.Fatal(err)
+			}
+			moves := recordsAfter(t, task, entered)
+			if len(moves) != 1 || moves[0].Stepped() == nil || moves[0].Stepped().Move != moveHandedOver {
+				t.Errorf("the two runs recorded %+v, want the one move %s", moves, moveHandedOver)
+			}
+			if got := f.fakes.gh.PRs[0].Body; got != body {
+				t.Errorf("the PR's body is\n%s\nwant\n%s", got, body)
+			}
+		})
+	}
+}
+
+// The body follows the records: evidence recorded while GitHub takes the body
+// is in the one the task is handed over with.
+func TestAHandOverWritesTheBodyAgainWhenTheRecordsChange(t *testing.T) {
+	f, task, sha := prTask(t)
+	f.recordAll(t, task, sha)
+	f.whileRuns([]string{"gh", "pr", "edit"}, func() { recordAllEvidence(t, task, sha, "go test -race ./...: ok") })
+	if moved := f.handedOver(t, task); moved.Move != moveHandedOver {
+		t.Errorf("the hand-over made the move %s, want %s", moved.Move, moveHandedOver)
+	}
+	if body := f.fakes.gh.PRs[0].Body; !strings.Contains(body, "go test -race") {
+		t.Errorf("the PR's body lacks the newest evidence:\n%s", body)
+	}
+}
+
+// The lead can change the task's base while GitHub takes the body. The base check
+// then runs again, so the user never gets a PR on the old base.
+func TestAHandOverChecksTheBaseAgainWhenItChanges(t *testing.T) {
+	f, task, sha := prTask(t)
+	f.recordAll(t, task, sha)
+	gitRepo{t, f.repo}.git("push", "-q", "origin", "main:refs/heads/release")
+	f.whileRuns([]string{"gh", "pr", "edit", testPR, "--body-file"}, func() {
+		other := f.another()
+		defer other.unlock()
+		if err := cmdSet(other, []string{testTask, "base", "release"}); err != nil {
+			t.Error(err)
+		}
+	})
+	if moved := f.handedOver(t, task); moved.Move != moveHandedOver {
+		t.Errorf("the hand-over made the move %s: %s; want %s", moved.Move, moved.Why, moveHandedOver)
+	}
+	if on := f.fakes.gh.PRs[0].Base; on != "release" {
+		t.Errorf("the task was handed over with its PR on %s, want release", on)
+	}
+}
+
+// handOverQuestion is the task's one open question, or nil when it has none.
+func handOverQuestion(t *testing.T, task Task) *Question {
+	t.Helper()
+	open, err := task.OpenQuestions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	switch len(open) {
+	case 0:
+		return nil
+	case 1:
+		return open[0].Question()
+	}
+	t.Fatalf("the task has %d open questions, want one at most", len(open))
+	return nil
+}
+
+// The third refused hand-over asks the lead, before the step it leads to has a
+// call. A hand-over that passed, or an answer, starts the count again.
+func TestTheThirdRefusedHandOverAsksTheLead(t *testing.T) {
+	refused := func(t *testing.T, f testCrew, task Task) {
+		t.Helper()
+		if moved := f.handedOver(t, task); moved.Move != "RefusedEvidence" {
+			t.Fatalf("the hand-over made the move %s, want RefusedEvidence", moved.Move)
+		}
+	}
+	for name, c := range map[string]struct {
+		between func(t *testing.T, f testCrew, task Task) // after two refusals
+		asks    bool
+	}{
+		"three in a row":              {func(*testing.T, testCrew, Task) {}, true},
+		"a passing hand-over between": {func(t *testing.T, f testCrew, task Task) { f.moves(t, task, moveHandedOver, worker.WithUser{}) }, false},
+		"an answered question between": {func(t *testing.T, f testCrew, task Task) {
+			f.asksAndIsAnswered(t, task, worker.GatheringEvidence{}, "Which browser?", "Any.")
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, _ := prTask(t)
+			refused(t, f, task)
+			refused(t, f, task)
+			if q := handOverQuestion(t, task); q != nil {
+				t.Fatalf("crew asked %q after two refusals", q.Text)
+			}
+			c.between(t, f, task)
+			refused(t, f, task)
+
+			q := handOverQuestion(t, task)
+			if !c.asks {
+				if q != nil {
+					t.Errorf("crew asked %q, want no question", q.Text)
+				}
+				return
+			}
+			if q == nil || q.Kind != QuestionHandOver || q.For != "lead" || strings.Count(q.Text, "no evidence recorded for acceptance criteria 1, 2, 3 of 3") != 3 {
+				t.Fatalf("crew asked %+v, want the lead asked about the three refusals", q)
+			}
+			if at := lastStep(t, task); at != "blocked" {
+				t.Errorf("the task is at %s, want blocked, on the answer", at)
+			}
+		})
+	}
+}
+
+// Acceptance criteria that can't be shown to hold are the lead's to rewrite, so
+// crew asks at the first refusal. A goal's task asks its goal lead.
+func TestAHandOverRefusedForTheBriefAsksAtOnce(t *testing.T) {
+	for goal, asks := range map[string]string{"": "lead", "001-goal": "goal-lead"} {
+		t.Run(asks, func(t *testing.T) {
+			f, task, _ := prTask(t)
+			f.set(t, task, "goal", goal)
+			brief := strings.ReplaceAll(contents(t, task.Doc), "\n- ", "\n")
+			if err := os.WriteFile(task.Path, []byte(brief), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if moved := f.handedOver(t, task); moved.Move != moveRefusedCriteria || moved.Step != "gathering-evidence" {
+				t.Errorf("the hand-over made the move %s to %s, want %s to gathering-evidence", moved.Move, moved.Step, moveRefusedCriteria)
+			}
+			if q := handOverQuestion(t, task); q == nil || q.For != asks || !strings.Contains(q.Text, "has no '- ' items") {
+				t.Errorf("crew asked %+v, want the %s asked about the criteria", q, asks)
+			}
+		})
+	}
+}
+
+// The step a refused hand-over leads to is done again, so its call gets the
+// step's own prompt, though the session it resumes had that before. With it come
+// what crew refused the hand-over for, and the lead's answer once there's one.
+func TestARefusedHandOversStepIsToldWhy(t *testing.T) {
+	step := worker.GatheringEvidence{}
+	swapReading(t, func(s worker.GatheringEvidence) reading { // its own reading is still to come
+		return readAs(func(r worker.Gathered) stepMove { return stepMove{"AllHeldNoPR", s.AllHeldNoPR(r)} })
+	})
+	f, task, _ := prTask(t)
+	f.enter(t, task, step)
+	gathered := try{outcome: agenttest.Returns(`{"result":{"evidence":[]}}`)} // and records nothing, so each hand-over is refused
+	asks := try{outcome: agenttest.Returns(asks)}
+
+	calls := f.driveTries(t, task, []try{gathered, gathered, gathered, asks}, "Record it.")
+	records := recordsAfter(t, task, 0)
+	refusal, _ := newest(records, func(r Record) bool { return r.Stepped() != nil && r.Stepped().Move == "RefusedEvidence" })
+	why := reasonTold(refusal.Stepped().Why)
+	refused := items(records, kindQuestion)[0].Question()
+	if refused.Kind != QuestionHandOver {
+		t.Fatalf("the first question is %+v, want the refused hand-over's", refused)
+	}
+	wantMade(t, calls, []made{
+		{"a", callReturned, told(step)},
+		{"a", callReturned, told(step, why)},
+		{"a", callReturned, told(step, why)},
+		{"a", callReturned, told(step, why, answerTold(refused.Text, "Record it."))},
+	})
+}

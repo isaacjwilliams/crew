@@ -86,6 +86,10 @@ func (f FixingEvidence) FixedOutsideCode(Fixed) GatheringEvidence {
 func (OpeningPR) Opened(PRText) Reviewing     { return Reviewing{Review: 1} } // AUTO_REVIEWS is above 0: a pass starts
 func (OpeningPR) NoReview(PRText) HandingOver { return HandingOver{} }        // AUTO_REVIEWS is 0
 
+// With TextOnly, the text was all the hand-over lacked. It starts no pass: only
+// the user can ask for a review past the budget.
+func (OpeningPR) TextRecorded(PRText) HandingOver { return HandingOver{} }
+
 // A pass's three endings are the moves into HandingOver that name them.
 func (s Reviewing) Found(Reviewed) AddressingReview { return AddressingReview{Review: s.Review} } // the review holds findings
 func (Reviewing) Clean(Reviewed) HandingOver        { return HandingOver{} }                      // no findings, and the Claude reviewer reported
@@ -110,12 +114,19 @@ func (AddressingReview) Incomplete(ReviewAddressed) HandingOver { return Handing
 // crew hand-over's checks pass.
 func (HandingOver) HandedOver() WithUser { return WithUser{} }
 
-// crew hand-over's refusals, by what settles them: the evidence is missing or
-// older than the branch's own work; no automated review is recorded while
-// AUTO_REVIEWS is above 0; the hand-over raised the risk to high.
+// crew hand-over's refusals, by what settles them: the task has no PR; its PR
+// has no text recorded; the evidence is missing, wasn't run, or is older than the
+// branch's own work; no automated review is recorded while AUTO_REVIEWS is above
+// 0; the task is high risk, and has no security review.
+func (HandingOver) RefusedNoPR(why string) OpeningPR             { return OpeningPR{} }
+func (HandingOver) RefusedNoText(why string) OpeningPR           { return OpeningPR{TextOnly: true} }
 func (HandingOver) RefusedEvidence(why string) GatheringEvidence { return GatheringEvidence{} }
 func (HandingOver) RefusedNoReview(why string) Reviewing         { return Reviewing{Review: 1} }
 func (HandingOver) RefusedSecurity(why string) SecurityReviewing { return SecurityReviewing{} }
+
+// The brief has no criteria crew can check evidence against. Only the lead
+// changes the brief, so crew asks the lead before the step's call.
+func (HandingOver) RefusedCriteria(why string) GatheringEvidence { return GatheringEvidence{} }
 
 // WithUser's moves are all outside moves, from GitHub, git or the ledger.
 func (WithUser) Conflict() MergingBase                { return MergingBase{} }              // the PR conflicts with its base, and the task isn't stacked
@@ -178,7 +189,8 @@ func (s Stopped) Released(note string) Caller { return s.Then }
 func (Trying) Concluded(Concluded) Delivered { return Delivered{} } // the return has a conclusion, and nothing is pushed
 
 // Asked stops a step on a question: one its call returned in place of a
-// result, or crew's own once too many of its calls were refused or failed.
+// result, or crew's own once too many of its calls were refused or failed, or
+// after a refused hand-over the lead has to settle.
 // The answer resumes that same step. Only a step that makes a call can ask.
 // question is the ID of the question's record.
 func Asked[S Caller](s S, question string) Blocked { return Blocked{Question: question, Then: s} }

@@ -133,7 +133,7 @@ For every call, crew checks that the return decodes into its result type (a work
 | `OpeningPR` | writes the PR's text, and changes no code | session writes the text; crew fills `templates/pr-body.md` from it and the evidence records, runs `gh pr create --draft`, and records `pr` | each field present | the text: crew assembles the body around it |
 | `Reviewing` | judges | side: role `reviewer`; Codex as crew's own process ([how](#a-review-pass)). crew records the `automated_review` and a `finding` for each finding before any code changes | the review read up to the head the call started on, from the fork point or the last review's head; its reviewers are ones crew knows, and whether the Claude reviewer reported; every finding has a severity crew knows and only the labels it can carry (the checks `crew finding` makes today). It changes nothing, so the head hasn't moved | the findings: they're the reviewers' reading |
 | `AddressingReview` | changes code, or settles a finding without a change | session; crew records an `outcome` for each finding | every finding of the review has a verdict and an outcome, whose fields fit its kind, and one still open from an earlier review names one before its finding's own (the `outcome` record's checks); each commit an outcome names is on the branch; a diagnosis where [The diagnosis](#a-review-pass) requires one | that a fix fixes its finding, which the next review reads; and the diagnosis's content |
-| `HandingOver` | crew's own | crew rewrites the PR body's Evidence from the `evidence` records when they've changed (`gh pr edit`), posts the summary of a pass that ended since the last hand-over, runs `crew hand-over`'s checks, and at the first hand-over runs `gh pr ready` when `pr_mode` is ready, unless the pass ended out of budget while still fixing ([decided](#whats-decided-and-whats-a-sketch)) | after `gh pr ready`, the PR isn't a draft | |
+| `HandingOver` | crew's own | crew runs `crew hand-over`'s checks, writes the PR's whole body from the records (`gh pr edit`), checks again in case they changed meanwhile, posts the summary of a pass that ended since the last hand-over, and at the first hand-over runs `gh pr ready` when `pr_mode` is ready, unless the pass ended out of budget while still fixing ([decided](#whats-decided-and-whats-a-sketch)) | after `gh pr ready`, the PR isn't a draft | |
 | `WithUser` | waits: pr-open | crew reads GitHub (`crew sync`, `crew feedback`), git and the ledger for its outside moves | | |
 | `MergingBase` | crew's own | crew merges `origin/<base>`, and commits and pushes a clean merge | | |
 | `FixingCI` | changes code, or settles red CI with a rerun and no change (a flaky job the branch didn't cause) | session diagnoses and fixes; crew reruns the failed jobs once (`gh run rerun --failed`, `gh run watch`) when the return says the branch didn't cause it, and posts `templates/ci-comment.md`, filled from the return, with `crew ci-summary`'s code | a fix moved the head; after a rerun, the checks' state from GitHub | `BranchCaused`: the diagnosis is judgment. A wrong "not the branch" costs one rerun, and CI fails again, so it can't hide a defect |
@@ -916,7 +916,11 @@ type (
 		once
 		ReviewOwed bool
 	}
-	OpeningPR          struct{ once }
+	// TextOnly: the PR is open, and the hand-over found no text recorded for it.
+	OpeningPR struct {
+		once
+		TextOnly bool
+	}
 )
 
 // From the PR on.
@@ -962,7 +966,8 @@ type (
 		Then BaseChecked
 	}
 	// Blocked waits on an answer to a question asked from a step, by its call or
-	// by crew at a retry limit, then resumes that step with the answer in its prompt.
+	// by crew (at a retry limit, or for a refused hand-over that needs the lead),
+	// then resumes that step with the answer in its prompt.
 	Blocked struct {
 		once
 		Question string // the question record's ID
@@ -1108,6 +1113,10 @@ func (f FixingEvidence) FixedOutsideCode(Fixed) GatheringEvidence {
 func (OpeningPR) Opened(PRText) Reviewing     { return Reviewing{Review: 1} } // AUTO_REVIEWS is above 0: a pass starts
 func (OpeningPR) NoReview(PRText) HandingOver { return HandingOver{} }        // AUTO_REVIEWS is 0
 
+// With TextOnly, the text was all the hand-over lacked. It starts no pass: only
+// the user can ask for a review past the budget.
+func (OpeningPR) TextRecorded(PRText) HandingOver { return HandingOver{} }
+
 // The pass's three endings are the moves into HandingOver that name them.
 func (s Reviewing) Found(Reviewed) AddressingReview { return AddressingReview{Review: s.Review} } // the review holds findings
 func (s Reviewing) Clean(Reviewed) HandingOver      { return HandingOver{} }                      // ending 1: no findings, and the Claude reviewer reported
@@ -1134,9 +1143,16 @@ func (s AddressingReview) Incomplete(ReviewAddressed) HandingOver { return Handi
 // up to date.
 func (s HandingOver) HandedOver() WithUser { return WithUser{} }
 
-// crew hand-over's refusals, by what settles them. The checks refuse the
-// evidence: a criterion has none, or it names an older head than the branch's
-// own work, as after any step that moved the head.
+// crew hand-over's refusals, by what settles them. The task has no PR, though
+// its pr_mode asks for one.
+func (s HandingOver) RefusedNoPR(why string) OpeningPR { return OpeningPR{} }
+
+// The PR has no text recorded, as when it was opened by hand.
+func (s HandingOver) RefusedNoText(why string) OpeningPR { return OpeningPR{TextOnly: true} }
+
+// The checks refuse the evidence: a criterion has none, it's recorded as not
+// run and isn't a user check, or it names an older head than the branch's own
+// work, as after any step that moved the head.
 func (s HandingOver) RefusedEvidence(why string) GatheringEvidence { return GatheringEvidence{} }
 
 // AUTO_REVIEWS is above 0 and no automated review is recorded at all (today's
@@ -1144,8 +1160,14 @@ func (s HandingOver) RefusedEvidence(why string) GatheringEvidence { return Gath
 // branch refuses nothing: JudgingResolution judges a resolution instead.
 func (s HandingOver) RefusedNoReview(why string) Reviewing { return Reviewing{Review: 1} }
 
-// The hand-over raised the risk to high.
+// The task is high risk, which the hand-over may have raised it to, and has no
+// security review.
 func (s HandingOver) RefusedSecurity(why string) SecurityReviewing { return SecurityReviewing{} }
+
+// The brief's Acceptance criteria hold no "- " item to check evidence against.
+// Only the lead changes the brief, so crew asks the lead before the step's call,
+// as it does at a third refusal.
+func (s HandingOver) RefusedCriteria(why string) GatheringEvidence { return GatheringEvidence{} }
 
 // WithUser's moves are all outside moves.
 func (WithUser) Conflict() MergingBase            { return MergingBase{} }         // GitHub says the PR conflicts (mergeable), and the task isn't stacked
@@ -1211,7 +1233,8 @@ func (LostWork) Released(to Step, note string) Step { return to }
 func (Trying) Concluded(Concluded) Delivered { return Delivered{} } // the return has a conclusion, and nothing is pushed
 
 // Asked stops a step on a question: one its call returned in place of a
-// result, or crew's own once too many of its calls were refused or failed.
+// result, or crew's own once too many of its calls were refused or failed, or
+// after a refused hand-over the lead has to settle.
 // The answer resumes that same step. A step that makes no call can't be passed
 // in: the observer's, the security review's and the reviewers' results aren't
 // a Return, so they can't ask.
@@ -1293,7 +1316,7 @@ exit 1
 
 - **Reading a step back from its record.** A `stepped` record stores the step's name and its fields; `load` turns the name into a type with a `switch` and unmarshals the fields into it. A name or a field it doesn't know (a newer crew wrote it, or the step has changed since, say) stops the driver when it's in the task's newest `stepped` record. The records still read, and an older one stops nothing. Writing a `stepped` record refuses a step `load` couldn't read back, and a move the machine doesn't have. Types don't survive a file.
 - **Which of a step's moves to make.** The choice rests on values, as each move's comment says ([Move methods](#move-methods)). The driver's `switch` on the result picks the method; the method fixes the target.
-- **Outside moves into steps that share both halves of the run.** `Resolving`, `Blocked`, `BaseQuestion`, `SplitChosen`, `Stopped` and `LostWork` come before and after the PR, and so do `SecurityReviewing`, `AddressingSecurity`, `GatheringEvidence` and `FixingEvidence`, which a task comes back to with its PR open after a refused hand-over or a conflict with its base; so they have no `Merged`. A PR merged while its task is in one of them (the user merges while a round's question waits) is seen by the driver at run time: it ends the call if one runs, and records `Delivered` with the merge as its reason. Giving them a `withPR` twin each would double them for a case that happens rarely.
+- **Outside moves into steps that share both halves of the run.** `Resolving`, `Blocked`, `BaseQuestion`, `SplitChosen`, `Stopped` and `LostWork` come before and after the PR, and so do `SecurityReviewing`, `AddressingSecurity`, `GatheringEvidence`, `FixingEvidence` and `OpeningPR`, which a task comes back to with its PR open after a refused hand-over or a conflict with its base; so they have no `Merged`. A PR merged while its task is in one of them (the user merges while a round's question waits) is seen by the driver at run time: it ends the call if one runs, and records `Delivered` with the merge as its reason. Giving them a `withPR` twin each would double them for a case that happens rarely.
 - **Where `LostWork` goes back to.** A task can lose work in any step, and the step a person sends it back to is read from a `stepped` record, so its type is known only at run time.
 - **Which call a stop holds.** A stop that comes while crew runs a step of its own holds the next call ([Watching and steering a call](#watching-and-steering-a-call)). Which step makes it depends on the move crew makes, so the driver keeps the stop until it reaches a `Caller` and passes that one to `Stop`.
 - **A call's return.** Its JSON is held to the schema by the agent (`--json-schema`, for Claude Code), then decoded into the result type by crew. A return that fails that check ([The steps](#the-steps)) is refused, and the step's call runs again (see [What crew checks](#what-crew-checks-of-a-result)).
@@ -1453,7 +1476,7 @@ type Stepped struct {
 	Move  string `json:"move"`            // the method that made it ("Implemented"), or "dispatch" for the first
 	Round int    `json:"round,omitempty"` // the round the move took up
 	Head  string `json:"head,omitempty"`  // the branch's head when the move was made, in full
-	Why   string `json:"why,omitempty"`   // what stopped crew: why it refused a return, or couldn't move the branch onto its base
+	Why   string `json:"why,omitempty"`   // what stopped crew, when that's what led here: why it refused a hand-over, say, or couldn't move the branch onto its base
 	// The step's own fields (a review's number, a restack's target, the step a
 	// Resolving, Blocked or BaseQuestion goes back to), as the step marshals them.
 	// load reads them back through the step's type, a nested step through load
@@ -1583,7 +1606,7 @@ From these records alone:
 
 [The steps](#the-steps) says what crew checks of each step's result. This is what happens when a check fails.
 
-A return that fails a check isn't a move, and crew records nothing from it: not the evidence, nor the review or any of its findings. crew records `call_ended` with `refused` and the reasons, all of them at once, and calls again in the same session: "Your last call returned X, but Y. Do Z, then return." The session still holds the step's prompt, so the call isn't told that again; a call that starts afresh, or resumes after a call that didn't return, gets the step's prompt, then the reasons. A call that fails or dies is made again too, a side call in a fresh session. After three calls refused, failed or died in a step, counted together since its `stepped`, crew asks what to do instead, and the task is `Blocked` with the step as its `Then`. The question goes to whoever the worker's own would: a goal's lead, or else the user. A call that reached a usage limit, or couldn't resume its session, doesn't count, nor does one `cut_short`, which crew ended on purpose, for a pause say ([Stops partway](#stops-partway)). Each call after one that died or was `cut_short` is told it was cut short, and to carry on from the branch and the task file, until one returns or an answer runs the step again. An outage at the agent's end counts, as any other error of the agent's does. A loop between steps enters a new step each time round, which restarts that count, so crew counts the loop's moves apart, since the last `HandedOver` or answered question: the `stepped` records out of `HandingOver` with a `Refused…` move, and the `stepped` records into `FixingEvidence` ([A review pass](#a-review-pass)). At the third, crew makes the move as usual, then asks the lead from the step it leads to, before that step's call: `Asked(GatheringEvidence{}, q)` for an evidence refusal, `Asked(FixingEvidence{}, q)` with the criteria that failed each time. The answer resumes that step, with what went wrong and the answer in its prompt, and starts the count again. The step has had no call yet, so its own prompt goes with them, even when the call resumes a session. 078 found background workers act well on a refusal ([Claude Code behaviour it relies on](#claude-code-behaviour-it-relies-on)).
+A return that fails a check isn't a move, and crew records nothing from it: not the evidence, nor the review or any of its findings. crew records `call_ended` with `refused` and the reasons, all of them at once, and calls again in the same session: "Your last call returned X, but Y. Do Z, then return." The session still holds the step's prompt, so the call isn't told that again; a call that starts afresh, or resumes after a call that didn't return, gets the step's prompt, then the reasons. A step crew sent the task to for a refused hand-over or a conflict is told why too, after its own prompt. For a refused hand-over that's only what was wrong: what `crew hand-over` tells its caller to do about it is for today's worker, and the step has instructions of its own. A call that fails or dies is made again too, a side call in a fresh session. After three calls refused, failed or died in a step, counted together since its `stepped`, crew asks what to do instead, and the task is `Blocked` with the step as its `Then`. The question goes to whoever the worker's own would: a goal's lead, or else the user. A call that reached a usage limit, or couldn't resume its session, doesn't count, nor does one `cut_short`, which crew ended on purpose, for a pause say ([Stops partway](#stops-partway)). Each call after one that died or was `cut_short` is told it was cut short, and to carry on from the branch and the task file, until one returns or an answer runs the step again. An outage at the agent's end counts, as any other error of the agent's does. A loop between steps enters a new step each time round, which restarts that count, so crew counts the loop's moves apart, since the last `HandedOver` or answered question: the `stepped` records out of `HandingOver` with a `Refused…` move, and the `stepped` records into `FixingEvidence` ([A review pass](#a-review-pass)). At the third, crew makes the move as usual, then asks the lead from the step it leads to, before that step's call: `Asked(GatheringEvidence{}, q)` for an evidence refusal, `Asked(FixingEvidence{}, q)` with the criteria that failed each time. The answer resumes that step, with what went wrong and the answer in its prompt, and starts the count again. The step has had no call yet, so its own prompt goes with them, even when the call resumes a session. 078 found background workers act well on a refusal ([Claude Code behaviour it relies on](#claude-code-behaviour-it-relies-on)).
 
 ## Stops partway
 

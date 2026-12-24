@@ -87,10 +87,20 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 		d.printf("%s is at %s, where crew has nothing to run\n", d.task.ID(), p.step.Name())
 		return true, nil
 	}
+	// Before the base check, which may ask a question of its own: the task would
+	// wait on that one, and the lead wouldn't hear of the refusals.
+	if caller, calls := p.step.(worker.Caller); calls {
+		if asked, err := d.askAboutRefusedHandOver(p, caller); err != nil || asked {
+			return false, err
+		}
+	}
 	if s, checks := p.step.(worker.BaseChecked); checks {
 		if leftStep, err := d.checkBase(p, s); err != nil || leftStep {
 			return false, err
 		}
+	}
+	if s, handingOver := p.step.(worker.HandingOver); handingOver {
+		return false, d.handOver(s)
 	}
 	step, read, err := d.callOf(p.step)
 	if err != nil {
