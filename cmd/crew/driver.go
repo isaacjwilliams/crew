@@ -79,7 +79,7 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 	}
 	// Before the check for a resting step: one that waits on a question rests
 	// only until it's answered.
-	next, err := d.crewsMove(p.step)
+	next, err := d.crewsMove(p)
 	if err != nil {
 		return false, err
 	}
@@ -102,8 +102,13 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 			return false, err
 		}
 	}
-	if s, handingOver := p.step.(worker.HandingOver); handingOver {
+	switch s := p.step.(type) {
+	case worker.HandingOver:
 		return false, d.handOver(s)
+	case worker.Restacking:
+		return false, d.restackStep(s)
+	case worker.Retargeting:
+		return false, d.retargetStep(s)
 	}
 	step, read, err := d.callOf(p.step)
 	if err != nil {
@@ -177,10 +182,10 @@ func (d driver) current() (taskPlace, error) {
 	return p, nil
 }
 
-// crewsMove is the move crew makes itself out of step, with no call, or nil
-// when it has none to make.
-func (d driver) crewsMove(step worker.Step) (*stepMove, error) {
-	switch s := step.(type) {
+// crewsMove is the move crew makes itself out of the step place is at, with no
+// call and no work of the step's own, or nil when it has none to make.
+func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
+	switch s := place.step.(type) {
 	case worker.Exhaling:
 		if d.task.PrePRReviewOff() {
 			return &stepMove{"Skipped", s.Skipped()}, nil
@@ -192,6 +197,8 @@ func (d driver) crewsMove(step worker.Step) (*stepMove, error) {
 		return d.answered(s.Question, func(answer string) worker.Step { return s.Answered(answer) })
 	case worker.BaseQuestion:
 		return d.answered(s.Question, func(string) worker.Step { return s.Answered() })
+	case worker.WithUser:
+		return d.followBase(place.records, s)
 	}
 	return nil, nil
 }
