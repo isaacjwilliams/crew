@@ -115,12 +115,12 @@ func wantMoves(t *testing.T, task Task, want ...string) {
 	}
 }
 
-// watchSoon has the driver look at its call, or one it only watches, as often as a
-// test can wait for, and take it to be over as soon.
+// watchSoon has the driver look at a call it only watches as often as a test
+// can wait for, and take it to be over as soon.
 func watchSoon(t *testing.T) {
-	look, over, settle := lookEvery, overEvery, settleFor
-	lookEvery, overEvery, settleFor = 10*time.Millisecond, 10*time.Millisecond, 200*time.Millisecond
-	t.Cleanup(func() { lookEvery, overEvery, settleFor = look, over, settle })
+	look, settle := lookEvery, settleFor
+	lookEvery, settleFor = 10*time.Millisecond, 200*time.Millisecond
+	t.Cleanup(func() { lookEvery, settleFor = look, settle })
 }
 
 // A call that returned before its driver died ends as it would have under that

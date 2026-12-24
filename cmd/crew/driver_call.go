@@ -180,17 +180,22 @@ var endCallGroup = proc.Group.End
 
 // run starts the call spec describes, waits until it exits, and says how it
 // ended (reading.end), with what crew takes from its return. Once the task is
-// over, it ends the call without waiting for it to return (endCallOnceOver). A
-// call that can't start has ended too: it failed. run fails only when crew can't
-// read what the call did, since then it can't say how the call ended.
+// over, it ends the call without waiting for it to return (endIfOver). A call
+// that can't start has ended too: it failed. run fails only when crew can't read
+// what the call did, or can't end it, since then it can't say how it ended.
 func (d driver) run(spec agent.Spec, read reading) (CallEnded, returned, error) {
 	call, err := d.agent.Start(spec)
 	if err != nil {
 		return CallEnded{Outcome: callFailed, Why: "it didn't start: " + err.Error()}, returned{}, nil
 	}
-	stopWatching := d.endCallOnceOver(spec.Group)
-	defer stopWatching()
-	last, crash, err := lastReturn(d.agent, call, spec, nil)
+	var endErr error
+	last, crash, err := lastReturn(d.agent, call, spec, nil, func() error {
+		endErr = d.endIfOver(spec.Group)
+		return endErr
+	})
+	if endErr != nil {
+		return CallEnded{}, returned{}, endErr
+	}
 	if err != nil {
 		return CallEnded{}, returned{}, cantRead(spec, err)
 	}

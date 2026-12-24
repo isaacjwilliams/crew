@@ -6,7 +6,6 @@ package main
 
 import (
 	"errors"
-	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
@@ -45,9 +44,8 @@ func (d driver) overNow() (*taskEnd, error) {
 	return endOfTask(records), nil
 }
 
-// refuseIfOver fails once the task is over. mayCall, stepped and pushCommit ask
-// it, so no call, push or move but the last follows a merge or an abandon. drive
-// then looks at the task again, and makes its last move.
+// refuseIfOver fails once the task is over. drive then looks at the task again,
+// ends any call it still has, and makes its last move.
 func (d driver) refuseIfOver() error {
 	over, err := d.overNow()
 	if err == nil && over != nil {
@@ -56,28 +54,13 @@ func (d driver) refuseIfOver() error {
 	return err
 }
 
-// overEvery is how often the driver checks, while its call runs, whether the
-// task is over. Tests shorten it.
-var overEvery = time.Second
-
-// endCallOnceOver ends everything in g, the group of a call that runs, once the task
-// is over. It goes on until stop, which returns once nothing more is being
-// ended: a call that has just started may join its group late. What it can't
-// read or end is left to finish, which fails on it once the call has exited.
-func (d driver) endCallOnceOver(g proc.Group) (stop func()) {
-	quit, done := make(chan struct{}), make(chan struct{})
-	go func() {
-		defer close(done)
-		for {
-			select {
-			case <-quit:
-				return
-			case <-time.After(overEvery):
-			}
-			if over, err := d.overNow(); err == nil && over != nil {
-				endAll(g)
-			}
-		}
-	}()
-	return func() { close(quit); <-done }
+// endIfOver ends everything in g, the group of a call that runs, once the task
+// is over. run asks it as long as the call runs, since a call that has just
+// started may join its group late. While crew can't read whether the task is
+// over, the call works on: finish fails on that once the call has exited.
+func (d driver) endIfOver(g proc.Group) error {
+	if over, err := d.overNow(); err != nil || over == nil {
+		return nil
+	}
+	return endAll(g)
 }

@@ -261,7 +261,7 @@ func TestLastReturnWaitsForBackgroundWork(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) { // the call's exit comes before the next poll
 				a := &scripted{reads: c.reads, closed: make(chan struct{})}
-				last, _, _ := lastReturn(a, a, agent.Spec{}, nil)
+				last, _, _ := lastReturn(a, a, agent.Spec{}, nil, nil)
 				if a.closedAfter != c.closedAfter || !reflect.DeepEqual(last, &c.want.Return) {
 					t.Errorf("the input closed after %d reads and the call returned %+v, want %d and %+v", a.closedAfter, last, c.closedAfter, c.want)
 				}
@@ -280,7 +280,7 @@ func TestLastReturnKeepsTheTotalsBeforeATurnWithNone(t *testing.T) {
 	second := agent.TurnEnded{Return: agent.Return{Turns: 2, Usage: none}}
 	synctest.Test(t, func(t *testing.T) {
 		a := &scripted{reads: [][]agent.Event{{working, first}, {idle}, {second}}, closed: make(chan struct{})}
-		last, _, _ := lastReturn(a, a, agent.Spec{}, nil)
+		last, _, _ := lastReturn(a, a, agent.Spec{}, nil, nil)
 		want := agent.Return{Turns: 2, Usage: spent}
 		if !reflect.DeepEqual(last, &want) {
 			t.Errorf("the call returned %+v, want %+v", last, want)

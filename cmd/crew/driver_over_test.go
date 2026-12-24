@@ -2,12 +2,14 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
+	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
@@ -21,17 +23,23 @@ func end(t *testing.T, task Task, to Status) {
 
 // endings are the ways a user ends a task whose call runs: a merge in a step
 // that has the machine's Merged move, one in a step that doesn't, and an
-// abandon.
+// abandon. Each step's call returns result, unless it's still running.
 var endings = map[string]struct {
-	step worker.Step
-	to   Status
-	move string
-	why  string
+	step   worker.Step
+	result string
+	to     Status
+	move   string
+	why    string
 }{
-	"a merge during a review":            {worker.Reviewing{Review: 1}, Merged, "Merged", "the task was merged"},
-	"a merge as it gathers its evidence": {worker.GatheringEvidence{}, Merged, "Merged", "the task was merged"},
-	"an abandon":                         {worker.AddressingObserver{}, Abandoned, "Abandon", "the task was abandoned"},
+	"a merge during a review": {worker.Reviewing{Review: 1}, `{"result":{"from":"` + aCommit + `","head":"` + aCommit + `","fork":"` + aCommit + `","reviewers":["claude"],"findings":[]}}`,
+		Merged, "Merged", "the task was merged"},
+	"a merge as it gathers its evidence": {worker.GatheringEvidence{}, `{"result":{"evidence":[]}}`,
+		Merged, "Merged", "the task was merged"},
+	"an abandon": {worker.AddressingObserver{}, `{"result":{"taken":[],"declined":[]}}`,
+		Abandoned, "Abandon", "the task was abandoned"},
 }
+
+var aCommit = strings.Repeat("a", 40)
 
 // dropsReturns gives every step a reading whose work fails the test, for calls
 // whose returns are to be dropped.
@@ -47,6 +55,14 @@ func dropsReturns(t *testing.T) {
 	})
 }
 
+// wantNoneRunning fails the test while anything of a's first call runs.
+func wantNoneRunning(t *testing.T, a *watchedAgent) {
+	t.Helper()
+	if pids, err := a.started[0].Group.Running(); err != nil || len(pids) > 0 {
+		t.Errorf("processes %v of the call still run (%v)", pids, err)
+	}
+}
+
 // Once the user ends a task, its call ends with everything it started, by its
 // own driver or by the next one, whether it still runs or has just returned.
 // What it returned is dropped, and the task makes its last move.
@@ -56,7 +72,7 @@ func TestDriverEndsTheCallOfATaskThatsOver(t *testing.T) {
 			for _, died := range []bool{false, true} {
 				call, outcome := ", its call running", agenttest.Holds()
 				if hasReturned {
-					call, outcome = ", its call returned", agenttest.Returns(`{"result":{}}`)
+					call, outcome = ", its call returned", agenttest.Returns(ending.result)
 				}
 				name := name + call
 				if died {
@@ -94,14 +110,42 @@ func TestDriverEndsTheCallOfATaskThatsOver(t *testing.T) {
 					if ended := callEnds(t, task)[0]; ended.Why != ending.why || ended.Result != nil {
 						t.Errorf("the call ended %+v, want no result, since %s", ended, ending.why)
 					}
-					if pids, err := a.started[0].Group.Running(); err != nil || len(pids) > 0 {
-						t.Errorf("processes %v of the call still run (%v)", pids, err)
-					}
+					wantNoneRunning(t, a)
 					wantMoves(t, task, ending.move)
 				})
 			}
 		}
 	}
+}
+
+// While crew can't end the call of a task that's over, the driver doesn't wait
+// for it: it exits with the call's end not on record, and a later one tries again.
+func TestDriverLeavesTheCallOfAnOverTaskItCantEnd(t *testing.T) {
+	f := newTestCrew(t, "git")
+	allowGroups(t)
+	watchSoon(t)
+	task := f.taskAt(t, worker.Observing{})
+	a := watched(t, agenttest.Holds())
+	a.during = func() { end(t, task, Merged) }
+	ends := endCallGroup
+	t.Cleanup(func() { endCallGroup = ends; endAll(a.started[0].Group) })
+	endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return nil, errors.New("systemd is gone") }
+
+	if err := f.driveWith(task, a); err == nil || !strings.Contains(err.Error(), "crew couldn't end all it started: systemd is gone") {
+		t.Errorf("the driver says %v, want that it couldn't end the call", err)
+	}
+	if ended := callEnds(t, task); len(ended) > 0 {
+		t.Errorf("the call ended %+v while it still ran", ended[0])
+	}
+	wantMoves(t, task)
+
+	endCallGroup = ends
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	wantMade(t, callsMade(t, task, a), []made{{"a", callCutShort, told(worker.Observing{})}})
+	wantNoneRunning(t, a)
+	wantMoves(t, task, "Merged")
 }
 
 // A task the user ends where no call runs makes its last move at the next
