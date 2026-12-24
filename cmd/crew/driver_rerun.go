@@ -119,9 +119,9 @@ const (
 	moveNeedsReview = "NeedsReview"
 )
 
-// The moves that leave a task at the step it was in: GatheringEvidence is entered
-// again to owe a review for a commit (committedWhileGathering), and any step is
-// once the user releases a task they stopped.
+// The moves that enter a step again: GatheringEvidence, to owe a review for a
+// commit (committedWhileGathering), and any step, once the user releases a task
+// they stopped.
 const (
 	moveCommitted = "Committed"
 	moveStop      = "Stop"
@@ -246,7 +246,8 @@ func answersTold(records []Record) []string {
 // or not a judge says the resolution needs a review. The records made on the way
 // are left out, since they're about settling the conflict.
 //
-// A new way back has to be passed over here too, or what came before it is lost.
+// A new way back, through Stopped say, has to be passed over here too, or what
+// came before it is lost.
 func sinceItCame(records []Record) []Record {
 	entries := steppedInOrder(records)
 	var since []Record
@@ -294,11 +295,10 @@ func conflictSettledAt(entries []Record, i int) int {
 
 // sameStep says whether the task was still at the step it's in now before the
 // second of two stepped records, one after the other: it asked a question from
-// there, came back with the answer, entered it again to owe a review, was stopped
-// or released, or was repaired.
+// there, came back with the answer, entered it again to owe a review, or was
+// repaired.
 func sameStep(records []Record, first, second Record) bool {
-	switch second.Stepped().Move {
-	case moveCommitted, moveStop, moveReleased:
+	if second.Stepped().Move == moveCommitted {
 		return true
 	}
 	// The step asked, and now waits.
