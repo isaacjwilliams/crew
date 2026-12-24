@@ -222,8 +222,13 @@ func (d driver) check(records []Record, ended CallEnded, got returned) CallEnded
 	return ended
 }
 
-// branchHead is the head of t's branch here, in full.
+// branchHead is the head of t's branch here, in full. It fails once crew cleanup
+// has emptied t's worktree key: git given no directory reads whatever repo crew
+// runs in.
 func branchHead(t Task) (string, error) {
+	if t.Worktree() == "" {
+		return "", fmt.Errorf("%s has no worktree", t.ID())
+	}
 	return git(t.Worktree(), "rev-parse", "--verify", "refs/heads/"+t.Branch())
 }
 

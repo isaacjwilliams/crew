@@ -34,7 +34,8 @@ const byCrewDrive = "crew drive"
 // drive runs t's steps until t waits on someone, has ended, or has to wait: for
 // origin or GitHub, for a pause to end, for a usage limit to lift, or for a
 // restack of t that opened just before a call to be settled. It first picks up a
-// call that a driver before it left. A call that's refused, fails or dies runs
+// call that a driver before it left. Once the user has merged or abandoned t, it
+// makes t's last move, and no call. A call that's refused, fails or dies runs
 // again, up to maxTries. One that couldn't resume its session runs again too,
 // and doesn't count. The driver fails when it can't end what a call started,
 // when it can't tell whether a usage limit holds the project, and when it can't
@@ -57,6 +58,15 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 			return err
 		}
 		rests, err := d.advance(p)
+		if err != nil && p.over == nil {
+			// When the user ended the task during this step, whatever failed is no
+			// longer to be done. The next pass makes the last move, and drive returns
+			// any error from that.
+			if over, _ := d.overNow(); over != nil {
+				d.noteWait(p.step.Name()+" was left, since "+over.why, err)
+				continue
+			}
+		}
 		// An error that holds a fault too is no wait: the next driver would only
 		// meet the fault again.
 		if w, waits := errors.AsType[wait](err); waits && faultsIn(err) == nil {
@@ -70,9 +80,9 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 }
 
 // advance does what the task's place calls for: it picks up a call another
-// driver left, settles a restack crew was stopped in, makes crew's own move,
-// takes a kept return or runs the step's call. rests is whether there's nothing
-// to do there.
+// driver left, makes the last move of a task that's over, settles a restack crew
+// was stopped in, makes a move of crew's own, takes a kept return or runs the
+// step's call. rests is whether there's nothing to do there.
 func (d driver) advance(p taskPlace) (rests bool, err error) {
 	if p.open != nil {
 		if err := d.pickUp(p); err != nil {
@@ -81,11 +91,15 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 		d.syncWithOrigin() // drive's first sync left the branch alone, with the call open
 		return false, nil
 	}
+	_, ongoing := p.step.(worker.Ongoing)
+	// Before a restack is settled: the branch of a task that's over is no longer
+	// crew's to move.
+	if ongoing && p.over != nil {
+		return false, d.ownMove(p.step, p.over.next, "")
+	}
 	// Before anything the step does: its call starts in the worktree the restack
-	// left, and crew's own moves read the branch. An ended task makes neither, and
-	// its branch is no longer crew's to move.
-	_, restacking := openRestack(p.records)
-	if _, ongoing := p.step.(worker.Ongoing); restacking && ongoing {
+	// left, and crew's own moves read the branch.
+	if _, restacking := openRestack(p.records); ongoing && restacking {
 		return false, d.lockAndSettleRestack()
 	}
 	// Apart from crewsMove, whose moves ask nothing: the choice to split has crew
@@ -172,6 +186,8 @@ type taskPlace struct {
 	// kept is the end of the step's call when it returned but its move wasn't
 	// made, since its work waited.
 	kept *CallEnded
+	// over is how the user ended the task, or nil while they haven't.
+	over *taskEnd
 }
 
 // current is the task's place now. It refuses a task in a step crew can't load.
@@ -187,7 +203,7 @@ func (d driver) current() (taskPlace, error) {
 	case step == nil:
 		return taskPlace{}, fail("%s is in no step", d.task.ID())
 	}
-	p := taskPlace{records: records, at: at, step: step}
+	p := taskPlace{records: records, at: at, step: step, over: endOfTask(records)}
 	last, called := lastDriverRecord(records, func(r Record) bool { return r.Called() != nil })
 	end, ended := endOf(records, last.ID)
 	if called && !ended {

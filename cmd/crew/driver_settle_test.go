@@ -75,20 +75,34 @@ func TestDriverSettlesARestackBeforeAStepThatChecksNoBase(t *testing.T) {
 	}
 }
 
-// An ended task's branch is no longer crew's to move: a driver leaves a restack
-// that was stopped before the task ended, and the worktree, as they are.
-func TestDriverSettlesNoRestackOfAnEndedTask(t *testing.T) {
-	f, task := baseCheckedTask(t, true)
-	onto, base := parentMoves[1].move(t, f)
-	f.enter(t, task, worker.Delivered{})
-	f.stoppedRestackBy(t, task, byCrewDrive, onto, base, restackStops[1].stop)
-	before := f.whereItIs(t, task)
+// The branch of a task that's over is no longer crew's to move, its last move made
+// or not: a driver leaves a restack that was stopped before the task ended, and
+// the worktree, as they are.
+func TestDriverSettlesNoRestackOfATaskThatsOver(t *testing.T) {
+	for name, over := range map[string]func(*testing.T, testCrew, Task){
+		"before its last move": func(t *testing.T, f testCrew, task Task) {
+			f.enter(t, task, worker.Observing{})
+			end(t, task, Merged)
+		},
+		"after its last move": func(t *testing.T, f testCrew, task Task) { f.enter(t, task, worker.Delivered{}) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task := baseCheckedTask(t, true)
+			onto, base := parentMoves[1].move(t, f)
+			f.stoppedRestackBy(t, task, byCrewDrive, onto, base, restackStops[1].stop)
+			over(t, f, task)
+			before := f.whereItIs(t, task)
 
-	if _, err := f.whereCallsStart(t, task); err != nil {
-		t.Fatalf("the driver: %v", err)
-	}
-	if after := f.whereItIs(t, task); after != before || !task.restacking() {
-		t.Errorf("the driver left the work at %q, with the restack open: %v; want it left at %q, open", after, task.restacking(), before)
+			if _, err := f.whereCallsStart(t, task); err != nil {
+				t.Fatalf("the driver: %v", err)
+			}
+			if after := f.whereItIs(t, task); after != before || !task.restacking() {
+				t.Errorf("the driver left the work at %q, with the restack open: %v; want it left at %q, open", after, task.restacking(), before)
+			}
+			if at := lastStep(t, task); at != (worker.Delivered{}).Name() {
+				t.Errorf("the task is at %s, want it to have made its last move", at)
+			}
+		})
 	}
 }
 
