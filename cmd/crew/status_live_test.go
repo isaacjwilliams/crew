@@ -1139,6 +1139,8 @@ func (oneFrame) Init() tea.Cmd { return tea.Quit }
 // width by height whose terminal shows no colour, as it writes to the terminal.
 func drawnWithoutColour(t *testing.T, m *liveStatus, width, height int) string {
 	t.Helper()
+	// The program may quit, and draw the view, before its own size message comes.
+	m.Update(tea.WindowSizeMsg{Width: width, Height: height})
 	var out strings.Builder
 	p := tea.NewProgram(oneFrame{m}, tea.WithInput(nil), tea.WithOutput(&out), tea.WithWindowSize(width, height),
 		tea.WithEnvironment([]string{"NO_COLOR=1", "TTY_FORCE=1", "TERM=xterm-256color"}))
@@ -1783,7 +1785,9 @@ func TestLiveStatusPullsALedgerSlowerThanPlainStatusWaitsFor(t *testing.T) {
 	if took := time.Since(started); took <= statusReadLimit.after {
 		t.Fatalf("the pull took %s, want it longer than plain status's %s", took, statusReadLimit)
 	}
-	until(t, m, msgs, func(msg tea.Msg) bool { _, ok := msg.(reportBuilt); return ok })
+	// A build that read the ledger before the pull may end after it: the view
+	// then starts another.
+	until(t, m, msgs, func(msg tea.Msg) bool { _, ok := msg.(reportBuilt); return ok && !m.building.running })
 	if lineOf(m, "016-pulled") < 0 {
 		t.Error("once the pull is in, the view doesn't show the task it brought")
 	}

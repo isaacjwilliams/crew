@@ -196,11 +196,11 @@ var clockCases = map[string]clockCase{
 		},
 	},
 	"a call that a usage limit ended": {
-		calls: []agenttest.Outcome{agenttest.EndsWith(agent.UsageLimit{}), agenttest.GivesUp(""), agenttest.Returns(asks)},
+		calls: []agenttest.Outcome{agenttest.EndsWith(limitOver), agenttest.GivesUp(""), agenttest.Returns(asks)},
 		ready: inStepAfterACall(worker.Observing{}),
 	},
 	"a newer call with no end on record": {
-		calls: []agenttest.Outcome{agenttest.EndsWith(agent.UsageLimit{})},
+		calls: []agenttest.Outcome{agenttest.EndsWith(limitOver)},
 		ready: func(t *testing.T, a *watchedAgent) (testCrew, Task) {
 			f, task := inStepAfterACall(worker.Observing{})(t, a)
 			step := recordsAfter(t, task, 0)[0].ID
@@ -329,8 +329,12 @@ func (c clockCase) run(t *testing.T, ahead time.Duration) string {
 func TestDriverDoesTheSameWithAStepTimedAhead(t *testing.T) {
 	for name, c := range clockCases {
 		t.Run(name, func(t *testing.T) {
-			want := c.run(t, 0)
-			if got := c.run(t, 24*time.Hour); got != want {
+			// A test each: only one at a time may have the stack that
+			// handedOverOnAParent gives.
+			var want, got string
+			t.Run("clocks right", func(t *testing.T) { want = c.run(t, 0) })
+			t.Run("a day ahead", func(t *testing.T) { got = c.run(t, 24*time.Hour) })
+			if got != want {
 				t.Errorf("with the step and its calls a day ahead, it did\n%s\nwant\n%s", got, want)
 			}
 		})

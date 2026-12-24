@@ -214,14 +214,14 @@ func baseJustSet(records []Record, at Record) bool {
 	return before.Stepped() != nil && before.Stepped().Step == worker.BaseQuestion{}.Name()
 }
 
-// errPlacementChanged is a base check whose task got another placement while git
-// or GitHub worked, with the ledger lock let go: what it did was for the old
-// one, so it has to start over.
-var errPlacementChanged = errors.New("where the task's branch belongs changed during its base check")
+// errPlacementChanged is a base check, or a merge of the base, whose task got
+// another placement while git or GitHub worked, with the ledger lock let go:
+// what it did was for the old one, so it has to start over.
+var errPlacementChanged = errors.New("where the task's branch belongs changed while crew worked on it")
 
 // A branchPlacement is what the ledger says of where a task's branch belongs, and
-// where it's worked on, which a base check decides by. Another crew command can
-// change any of it while git or GitHub works.
+// where it's worked on, which a base check and a merge of the base decide by.
+// Another crew command can change any of it while git or GitHub works.
 type branchPlacement struct {
 	branch    string
 	base      string // the branch it belongs on (effectiveBase)
@@ -475,7 +475,7 @@ func (d driver) retargetToBase(p *Project, placement branchPlacement) error {
 	if reason == "" {
 		return nil
 	}
-	here, _, err := d.tips()
+	here, _, err := tips(placement.worktree, placement.branch)
 	if err != nil {
 		return err
 	}

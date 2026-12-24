@@ -303,6 +303,43 @@ func TestDriverTakesCommitsPushedOnTopOfItsBranch(t *testing.T) {
 	}
 }
 
+// Whatever the user's git config asks of git merge, moving the branch up brings
+// all of the commit's changes, and leaves uncommitted ones in its way alone.
+func TestMoveUpIgnoresTheUsersMergeConfig(t *testing.T) {
+	for name, c := range map[string]struct {
+		key, value  string
+		uncommitted string // what a.txt holds, when it's in the way
+	}{
+		"a strategy for the branch":   {"branch." + testBranch + ".mergeOptions", "--strategy=ours", ""},
+		"a strategy for every branch": {"pull.twohead", "ours", ""},
+		"stashing what's in the way":  {"merge.autoStash", "true", "half done"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			wt := gitRepo{t, f.task(t).Worktree()}
+			wt.commit("A file", "a.txt", "ours")
+			wt.git("push", "-q", "origin", "HEAD:"+testBranch)
+			f.pushFromElsewhere(t, testBranch, "a.txt", "theirs")
+			wt.git("fetch", "-q", "origin")
+			wt.git("config", c.key, c.value)
+			want := "theirs"
+			if c.uncommitted != "" {
+				want = c.uncommitted
+				if err := os.WriteFile(filepath.Join(wt.repo, "a.txt"), []byte(want), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := moveUp(wt.repo, testBranch, f.originsBranch(t))
+			if refused := err != nil; refused != (c.uncommitted != "") {
+				t.Errorf("moveUp = %v", err)
+			}
+			if b, err := os.ReadFile(filepath.Join(wt.repo, "a.txt")); err != nil || string(b) != want {
+				t.Errorf("a.txt holds %q, %v; want %q", b, err, want)
+			}
+		})
+	}
+}
+
 // A branch that's only behind origin's has nothing to push, whether or not it
 // has caught up yet: nobody else's commits are in the way.
 func TestPushingABranchThatsOnlyBehindOriginsDoesNothing(t *testing.T) {
@@ -318,6 +355,59 @@ func TestPushingABranchThatsOnlyBehindOriginsDoesNothing(t *testing.T) {
 	}
 	if f.originsBranch(t) != theirs {
 		t.Errorf("origin's branch moved from %s to %s", theirs, f.originsBranch(t))
+	}
+}
+
+// A task given another branch once crew has chosen what to push doesn't take the
+// push with it: the commit goes to the branch it was made for.
+func TestPushCommitGoesToTheBranchItWasMadeFor(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t)
+	wt := gitRepo{t, task.Worktree()}
+	started := f.originsBranch(t)
+	wt.git("branch", "other")
+	wt.git("push", "-q", "origin", "other")
+	wt.commit("ours", "ours.txt", "ours")
+	ours := wt.git("rev-parse", "HEAD")
+
+	f.set(t, task, "branch", "other")
+	if err := (driver{Crew: f.Crew, task: task}).pushCommit(wt.repo, testBranch, ours, started); err != nil {
+		t.Fatal(err)
+	}
+	if at := f.originsBranch(t); at != ours {
+		t.Errorf("origin's %s is at %s, want the commit made for it, %s", testBranch, at, ours)
+	}
+	if at := (gitRepo{t, f.origin}).git("rev-parse", "other"); at != started {
+		t.Errorf("origin's other moved to %s, want it left at %s", at, started)
+	}
+}
+
+// Only a merge pushed from this clone is crew's own: not one GitHub made, nor a
+// commit that isn't a merge.
+func TestMergePushedHere(t *testing.T) {
+	for name, c := range map[string]struct {
+		push func(t *testing.T, f testCrew, wt gitRepo)
+		want bool
+	}{
+		"a merge pushed from here": {func(_ *testing.T, _ testCrew, wt gitRepo) {
+			wt.git("fetch", "-q", "origin")
+			merged := wt.git("commit-tree", "-p", "HEAD", "-p", "origin/main", "-m", "Merge", "origin/main^{tree}")
+			wt.git("push", "-q", "origin", merged+":refs/heads/"+testBranch)
+		}, true},
+		"a merge made on GitHub": {func(t *testing.T, f testCrew, _ gitRepo) { f.updateBranch(t) }, false},
+		"another commit pushed from here": {func(_ *testing.T, _ testCrew, wt gitRepo) {
+			made := wt.git("commit-tree", "-p", "HEAD", "-m", "Not a merge", "HEAD^{tree}")
+			wt.git("push", "-q", "origin", made+":refs/heads/"+testBranch)
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, _, wt := mergingBase(t)
+			c.push(t, f, wt)
+			wt.git("fetch", "-q", "origin")
+			if got := mergePushedHere(wt.repo, testBranch, f.originsBranch(t)); got != c.want {
+				t.Errorf("mergePushedHere = %v, want %v", got, c.want)
+			}
+		})
 	}
 }
 

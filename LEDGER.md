@@ -182,6 +182,8 @@ A proposal from the misses agent may target a file outside the project: your `~/
 
 A session that's mid-turn when the pause starts gets `interrupted` set on its task or goal file, is told to record where it is and end its turn, and is stopped if it's still mid-turn after `WRAP_UP_SECONDS`. One idle then that starts a turn during the pause gets `interrupted` from the hook that tells it to stop. `--force` stops every worker and goal lead of the project at once instead, even one whose task or goal is finished. Every session a pause stops gets `interrupted` too, unless its task or goal is finished. `crew resume [--project P|--all]` removes the file, and the next `crew tick` follows up each worker and goal lead whose file has `interrupted`, telling it to carry on.
 
+A usage limit with no lift time holds a project too, but isn't a pause, and writes no `paused` file. It holds back only the calls the driver starts, and no command starts the driver yet. `crew status` shows the hold on the project's line. `crew resume` lifts it, with a record beside the limit in its task's records.
+
 ## Stacked tasks
 
 A task whose `base` is another task's `branch` is stacked on that task, its parent. `crew new --on TASK` sets that up (and adds the parent to `depends_on`); `crew set TASK base <branch>` does the same for an existing task. There is no other marker.

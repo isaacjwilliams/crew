@@ -299,7 +299,7 @@ func projectLines(p projectReport) statusLine {
 	return l
 }
 
-// projectLine is the project's name, and says when it's paused or full. A
+// projectLine is the project's name, and says when it's paused, held or full. A
 // project out of scope has no counts above it, so its line says what waits on
 // the user there, as the text's line under elsewhereHeading does. A project
 // that can't dispatch, or whose MAX_WORKERS isn't a number, says so with its
@@ -311,6 +311,12 @@ func projectLine(p projectReport) string {
 	}
 	if p.Paused {
 		line += "  paused (crew resume --project " + p.Name + ")"
+	}
+	if p.HeldUntilResume {
+		line += "  held for a usage limit with no lift time (crew resume --project " + p.Name + ")"
+	}
+	if p.LimitsErr != nil {
+		line += "  " + oneLine(p.LimitsErr.Error())
 	}
 	if p.WorkersErr != nil {
 		line += "  " + p.WorkersErr.Error()

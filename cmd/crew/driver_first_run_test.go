@@ -34,7 +34,7 @@ func takingTurns(t *testing.T, turns ...func() string) *watchedAgent {
 		if len(a.started) < len(turns) {
 			a.Then(agenttest.Returns(turns[len(a.started)]()))
 		} else {
-			a.Then(agenttest.EndsWith(agent.UsageLimit{}))
+			a.Then(agenttest.EndsWith(limitOver))
 		}
 		return nil
 	}
@@ -47,7 +47,7 @@ func (f testCrew) driveTurns(t *testing.T, task Task, a *watchedAgent) []agent.S
 	t.Helper()
 	nothingLeftRunning(t)
 	err := f.drive(task, a, stepPrompt)
-	if err != nil && !strings.Contains(err.Error(), "usage limit") && !strings.Contains(err.Error(), "'s step "+lastStep(t, task)+" yet") {
+	if err != nil && !strings.Contains(err.Error(), "'s step "+lastStep(t, task)+" yet") {
 		t.Fatal(err)
 	}
 	return a.started

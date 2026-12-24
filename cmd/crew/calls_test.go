@@ -54,28 +54,31 @@ exec sleep 600`)
 
 	cmd := exec.Command("git", "-C", repo, "-c", "core.hooksPath="+hooks,
 		"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x")
-	started := time.Now()
-	ran := make(chan error)
-	go func() { ran <- runWithin(cmd, limit{after: time.Second}) }()
+	c, err := startWithin(cmd, limit{after: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
 	pids := waitForPids(t, pidsFile) // git, its hook, the sleep it left
-	t.Logf("running, %s after the start:\n%s", time.Since(started).Round(time.Millisecond), psOf(pids))
-	err := <-ran
-	took := time.Since(started)
-	t.Logf("stopped, %s after the start:\n%s", took.Round(time.Millisecond), psOf(pids))
+	t.Logf("running:\n%s", psOf(pids))
+	reached := time.Now()
+	reachLimit(c)
+	err = c.wait()
+	took := time.Since(reached)
+	t.Logf("stopped, %s after its limit:\n%s", took.Round(time.Millisecond), psOf(pids))
 	said := terminal()
 
-	if !errors.As(err, new(timedOut)) || err.Error() != "timed out after 1s" {
-		t.Errorf("the call gave %v, want it timed out after 1s", err)
+	if !errors.As(err, new(timedOut)) || err.Error() != "timed out after 1h" {
+		t.Errorf("the call gave %v, want it timed out after 1h", err)
 	}
 	for _, pid := range pids {
 		if processRuns(pid) {
 			t.Errorf("process %d (of git, its hook, the sleep it left) still runs", pid)
 		}
 	}
-	if took > 3*time.Second {
-		t.Errorf("the call took %s to stop, want about a second", took)
+	if took >= stopGrace {
+		t.Errorf("the call took %s to stop, want it stopped at once", took)
 	}
-	if want := "crew: stopped 'git commit -q --allow-empty -m x': it ran past its 1s limit\n"; said != want {
+	if want := "crew: stopped 'git commit -q --allow-empty -m x': it ran past its 1h limit\n"; said != want {
 		t.Errorf("crew said %q, want %q", said, want)
 	}
 }
@@ -86,13 +89,21 @@ func TestWhatAStoppedCallStartsAfterTERMIsStoppedToo(t *testing.T) {
 	was := stopGrace
 	stopGrace = 500 * time.Millisecond
 	t.Cleanup(func() { stopGrace = was })
-	pidsFile := filepath.Join(t.TempDir(), "pids")
+	dir := t.TempDir()
+	trapSet, pidsFile := filepath.Join(dir, "trap-set"), filepath.Join(dir, "pids")
 	cmd := exec.Command("sh", "-c", `trap '/bin/sleep 600 & echo $! > `+pidsFile+`; wait' TERM
 /bin/sleep 600 &
+echo $$ > `+trapSet+`
 wait`)
 	t.Cleanup(quietStops())
 
-	err := runWithin(cmd, limit{after: 300 * time.Millisecond})
+	c, err := startWithin(cmd, limit{after: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForPids(t, trapSet)
+	reachLimit(c)
+	err = c.wait()
 	pids, readErr := readPids(pidsFile)
 	if readErr != nil {
 		t.Fatalf("the TERM handler started nothing: %v", readErr)
@@ -100,10 +111,8 @@ wait`)
 	if !errors.As(err, new(timedOut)) {
 		t.Errorf("the call gave %v, want it timed out", err)
 	}
-	if processRuns(pids[0]) {
-		syscall.Kill(pids[0], syscall.SIGKILL)
-		t.Errorf("the sleep the TERM handler started still runs")
-	}
+	killAtCleanup(t, pids[0])
+	waitUntil(t, "the sleep the TERM handler started ended", func() bool { return !processRuns(pids[0]) })
 }
 
 // A call whose limit gives it a grace of its own gets the KILL that long after
@@ -113,18 +122,25 @@ func TestACallsOwnGraceIsHowLongItHasAfterTERM(t *testing.T) {
 	stopGrace = 50 * time.Millisecond
 	t.Cleanup(func() { stopGrace = was })
 	t.Cleanup(quietStops())
-	cmd := exec.Command("sh", "-c", `trap '' TERM; sleep 600`)
-	l := limit{after: 100 * time.Millisecond, grace: time.Second}
+	trapSet := filepath.Join(t.TempDir(), "trap-set")
+	cmd := exec.Command("sh", "-c", `trap '' TERM; echo $$ > `+trapSet+`; sleep 600`)
+	l := limit{after: time.Hour, grace: time.Second}
 
-	started := time.Now()
-	err := runWithin(cmd, l)
-	took := time.Since(started)
+	c, err := startWithin(cmd, l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForPids(t, trapSet)
+	reached := time.Now()
+	reachLimit(c)
+	err = c.wait()
+	took := time.Since(reached)
 
 	if !errors.As(err, new(timedOut)) {
 		t.Errorf("the call gave %v, want it timed out", err)
 	}
-	if want := l.after + l.grace; took < want || took > want+2*time.Second {
-		t.Errorf("the call took %s to stop, want about %s", took, want)
+	if took < l.grace || took > l.grace+5*time.Second {
+		t.Errorf("the call took %s to stop, want about %s", took, l.grace)
 	}
 }
 
@@ -133,15 +149,28 @@ func TestACallsOwnGraceIsHowLongItHasAfterTERM(t *testing.T) {
 func TestAFetchPastItsLimitIsStoppedWithItsRemoteHelper(t *testing.T) {
 	repo := t.TempDir()
 	gitOut(t, repo, "init", "-q")
-	url := "http://" + silentServer(t) + "/r.git"
+	server, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	url := "http://" + server.Addr().String() + "/r.git"
 	t.Cleanup(quietStops())
 
-	ran := make(chan error)
-	go func() {
-		ran <- runWithin(exec.Command("git", "-C", repo, "fetch", "--quiet", url), limit{after: time.Second})
-	}()
+	c, err := startWithin(exec.Command("git", "-C", repo, "fetch", "--quiet", url), limit{after: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Until the helper has connected, it would end by itself once git does.
+	server.SetDeadline(time.Now().Add(10 * time.Second))
+	conn, err := server.Accept()
+	if err != nil {
+		t.Fatalf("the fetch never reached its remote: %v", err)
+	}
+	defer conn.Close()
 	pids := processesNaming(t, url, 2) // git fetch, and git remote-http
-	err := <-ran
+	reachLimit(c)
+	err = c.wait()
 
 	if !errors.As(err, new(timedOut)) {
 		t.Errorf("the fetch gave %v, want it timed out", err)
@@ -166,7 +195,7 @@ func TestOutputWithinKeepsAFailuresStderr(t *testing.T) {
 // own result, crew says nothing, and what it started is left running.
 func TestACallsLimitEndsWhenItExits(t *testing.T) {
 	grace := stopGrace
-	stopGrace = time.Second
+	stopGrace = 2 * time.Second
 	t.Cleanup(func() { stopGrace = grace })
 	for _, code := range []int{0, 3} {
 		pidsFile := filepath.Join(t.TempDir(), "pids")
@@ -177,7 +206,7 @@ func TestACallsLimitEndsWhenItExits(t *testing.T) {
 			}
 		})
 		terminal := watchTerminal(t)
-		_, err := outputWithin(cmd, limit{after: 300 * time.Millisecond})
+		_, err := outputWithin(cmd, limit{after: time.Second})
 		if x, ok := err.(*exec.ExitError); code == 0 && err != nil || code != 0 && (!ok || x.ExitCode() != code) {
 			t.Errorf("a call that exited %d gave %v, want its own result", code, err)
 		}
@@ -244,14 +273,16 @@ func TestACallStoppedAloneLeavesWhatItStarted(t *testing.T) {
 	t.Run("at its limit", func(t *testing.T) {
 		pidsFile := filepath.Join(t.TempDir(), "pids")
 		terminal := watchTerminal(t)
-		started := time.Now()
-		ran := make(chan error)
-		go func() { ran <- runWithin(startsASleep(pidsFile), limit{after: time.Second, stopAlone: true}) }()
+		c, err := startWithin(startsASleep(pidsFile), limit{after: time.Hour, stopAlone: true})
+		if err != nil {
+			t.Fatal(err)
+		}
 		pids := waitForPids(t, pidsFile) // the call, and the sleep it started
 		killAtCleanup(t, pids...)
-		t.Logf("running, %s after the start:\n%s", time.Since(started).Round(time.Millisecond), psOf(pids))
-		err := <-ran
-		t.Logf("stopped, %s after the start:\n%s", time.Since(started).Round(time.Millisecond), psOf(pids))
+		t.Logf("running:\n%s", psOf(pids))
+		reachLimit(c)
+		err = c.wait()
+		t.Logf("stopped:\n%s", psOf(pids))
 
 		if !errors.As(err, new(timedOut)) {
 			t.Errorf("the call gave %v, want it timed out", err)
@@ -356,7 +387,7 @@ func TestACallInAGroupPastItsLimitIsStoppedWithAllItStarted(t *testing.T) {
 	defer input.Close()
 	terminal := watchTerminal(t)
 
-	c, err := tools{}.startInGroup(cmd, g, limit{after: time.Second})
+	c, err := startInGroup(cmd, g, limit{after: time.Hour})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -364,6 +395,7 @@ func TestACallInAGroupPastItsLimitIsStoppedWithAllItStarted(t *testing.T) {
 	killAtCleanup(t, pids...)
 	running, err := g.Running()
 	t.Logf("running, in the group %v (%v):\n%s", running, err, psOf(pids))
+	reachLimit(c)
 	err = c.wait()
 	left, errLeft := g.Running()
 	t.Logf("stopped, in the group %v (%v):\n%s", left, errLeft, psOf(pids))
@@ -380,10 +412,10 @@ func TestACallInAGroupPastItsLimitIsStoppedWithAllItStarted(t *testing.T) {
 	if errLeft != nil || len(left) > 0 {
 		t.Errorf("the group holds %v after the stop (%v), want nothing", left, errLeft)
 	}
-	if !errors.As(err, new(timedOut)) || err.Error() != "timed out after 1s" {
-		t.Errorf("the call gave %v, want it timed out after 1s", err)
+	if !errors.As(err, new(timedOut)) || err.Error() != "timed out after 1h" {
+		t.Errorf("the call gave %v, want it timed out after 1h", err)
 	}
-	if want := "crew: stopped 'claude -p --input-format stream-json': it ran past its 1s limit\n"; said != want {
+	if want := "crew: stopped 'claude -p --input-format stream-json': it ran past its 1h limit\n"; said != want {
 		t.Errorf("crew said %q, want %q", said, want)
 	}
 }
@@ -429,23 +461,22 @@ func TestACallInAGroupHasOneGraceForAllItStarted(t *testing.T) {
 	defer input.Close()
 	defer watchTerminal(t)()
 
-	l := limit{after: time.Second, grace: 3 * time.Second}
-	started := time.Now()
-	c, err := tools{}.startInGroup(cmd, g, l)
+	l := limit{after: time.Hour, grace: 3 * time.Second}
+	c, err := startInGroup(cmd, g, l)
 	if err != nil {
 		t.Fatal(err)
 	}
 	killAtCleanup(t, waitForPids(t, pidsFile)...)
+	reached := time.Now()
+	reachLimit(c)
 	c.wait()
-	// One grace is 4s from the start; a second would make it 7.
-	if took := time.Since(started); took > 6*time.Second {
-		t.Errorf("the stop took %v from the start, want the 1s limit and one 3s grace", took.Round(100*time.Millisecond))
+	if took := time.Since(reached); took >= 2*l.grace {
+		t.Errorf("the stop took %v, want one 3s grace", took.Round(100*time.Millisecond))
 	}
 }
 
 // A call in a group with no limit runs until it ends, however long that is:
-// here until its input closes, well past the second the call above was
-// stopped at.
+// here until its input closes, three seconds on.
 func TestACallInAGroupWithNoLimitRunsUntilItEnds(t *testing.T) {
 	requireGroups(t)
 	g := testGroup(t, "no-limit")
@@ -968,6 +999,11 @@ func writeScript(t *testing.T, path, body string) {
 		t.Fatal(err)
 	}
 }
+
+// reachLimit makes c reach its limit now. A test calls it once c has started
+// what the test looks at: with a short limit instead, a busy machine could stop
+// c before then.
+func reachLimit(c *call) { c.timer.Reset(0) }
 
 // waitForPids waits for a process to write its pids to path, and reads them.
 func waitForPids(t *testing.T, path string) []int {

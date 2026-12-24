@@ -49,18 +49,20 @@ const (
 // is set only for a project the report holds in full: one in scope, or one
 // Folded.
 type projectReport struct {
-	Name          string
-	Waiting       waitingOnUser
-	InScope       bool // status was asked for it: its counts sit above every project, and it starts open
-	Folded        bool // out of scope, but held in full: the live view lists it closed
-	Paused        bool
-	Workers       slots // against this project's MAX_WORKERS
-	WorkersErr    error
-	Goals         []goalReport
-	Rows          []taskRow // the tasks outside a goal, folded drafts included
-	OpenProposals int
-	ToReview      []Task // the PRs waiting on the user, cheapest look first (toReview)
-	ToRead        []Task // the done spikes waiting on the user (toRead)
+	Name            string
+	Waiting         waitingOnUser
+	InScope         bool // status was asked for it: its counts sit above every project, and it starts open
+	Folded          bool // out of scope, but held in full: the live view lists it closed
+	Paused          bool
+	HeldUntilResume bool  // by a usage limit with no lift time (usageLimits)
+	LimitsErr       error // why crew can't tell whether a usage limit holds it, if it can't
+	Workers         slots // against this project's MAX_WORKERS
+	WorkersErr      error
+	Goals           []goalReport
+	Rows            []taskRow // the tasks outside a goal, folded drafts included
+	OpenProposals   int
+	ToReview        []Task // the PRs waiting on the user, cheapest look first (toReview)
+	ToRead          []Task // the done spikes waiting on the user (toRead)
 }
 
 // waitingOnUser counts what waits on the user in a project: tasks with open
@@ -462,11 +464,12 @@ func (s *statusView) waiting(project string, tasks []Task) waitingOnUser {
 	return w
 }
 
-// project works out one project in full: whether it's paused or full, its goals
-// and tasks, and what waits on the user.
+// project works out one project in full: whether it's paused, held or full, its
+// goals and tasks, and what waits on the user.
 func (s *statusView) project(name string) projectReport {
 	tasks := s.tasks(name)
 	r := projectReport{Name: name, Waiting: s.waiting(name, tasks)}
+	r.HeldUntilResume, _, r.LimitsErr = usageLimits(name, tasks)
 	s.branches = s.Crew.branches(name)
 	s.settings, s.prs = s.settingsOf(name), s.reads.prs[name]
 	if p, err := s.ledgerProject(name); err == nil {
