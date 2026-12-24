@@ -482,8 +482,8 @@ func TestDriverSettlesNoRestackWhileTheTaskNamesAnotherWorktree(t *testing.T) {
 }
 
 // A settled restack is recorded as crew would have ended it: pushed, when crew
-// restack made its rebase, whatever was committed since; with no push, when none
-// was made, or when a base check made it.
+// restack's rebase reached origin, whatever was committed since; with no push,
+// when it didn't, when none was made, or when a base check made it.
 func TestBaseCheckRecordsWhetherAStoppedRestackWasPushed(t *testing.T) {
 	for name, c := range map[string]struct {
 		by     string
@@ -492,6 +492,7 @@ func TestBaseCheckRecordsWhetherAStoppedRestackWasPushed(t *testing.T) {
 	}{
 		"crew restack's": {"crew restack", 3, true},
 		"crew restack's, never made, of a branch that merged its new base": {"crew restack", 0, false},
+		"crew restack's, only on the branch here":                          {"crew restack", 1, false},
 		"a base check's": {byCrewDrive, 3, false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -506,6 +507,10 @@ func TestBaseCheckRecordsWhetherAStoppedRestackWasPushed(t *testing.T) {
 			f.enter(t, task, worker.Observing{})
 			f.stoppedRestackBy(t, task, c.by, onto, base, restackStops[c.stop].stop)
 			stopped, _ := openRestack(recordsAfter(t, task, 0))
+			if c.stop == 1 {
+				wt.git("switch", "-q", "-C", testBranch)
+				defer f.goAway(t)() // or the driver pushes the rebase first
+			}
 			if c.stop == 3 {
 				wt.commit("since", "since.go", "package a // since\n")
 				defer f.goAway(t)() // or the driver pushes that commit first
