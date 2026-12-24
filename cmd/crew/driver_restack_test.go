@@ -77,48 +77,55 @@ func TestATaskWithTheUserRetargetsItsPR(t *testing.T) {
 }
 
 // Where a restack would be wasted, or has nowhere to go, the task stays with the
-// user, and so does a PR whose branch doesn't start on its base.
+// user, and so does a PR whose branch doesn't start on its base. drive.log says
+// what the move waits for.
 func TestATaskWithTheUserStaysWhile(t *testing.T) {
-	for name, ready := range map[string]func(t *testing.T, f testCrew, task Task){
-		"it's on its base": func(*testing.T, testCrew, Task) {},
-		"its parent needs a restack of its own": func(t *testing.T, f testCrew, task Task) {
+	for name, c := range map[string]struct {
+		ready func(t *testing.T, f testCrew, task Task)
+		waits string // for what, as drive.log says; empty when no move is due
+	}{
+		"it's on its base": {func(*testing.T, testCrew, Task) {}, ""},
+		"its parent needs a restack of its own": {func(t *testing.T, f testCrew, task Task) {
 			parentGetsCommits(t, f)
 			f.otherTask(t, "main")
 			f.pushFromElsewhere(t, otherBranch, "other.go", "package a // another task's\n")
 			f.set(t, f.parent(), "base", otherBranch)
 			gitRepo{t, f.repo}.git("fetch", "-q", "origin")
 			gitRepo{t, f.repo}.git("branch", parentBranch, "origin/"+parentBranch)
-		},
-		"its parent is abandoned": func(t *testing.T, f testCrew, task Task) {
+		}, "needs a restack of its own first"},
+		"its parent is abandoned": {func(t *testing.T, f testCrew, task Task) {
 			f.prTargets(t, task, "main") // the PR waits with the branch
 			if err := f.parent().SetStatus(Abandoned, "test"); err != nil {
 				t.Fatal(err)
 			}
-		},
-		"origin lacks the branch its parent merged into": func(t *testing.T, f testCrew, task Task) {
+		}, "was abandoned; give the task another base"},
+		"origin lacks the branch its parent merged into": {func(t *testing.T, f testCrew, task Task) {
 			parentSquashMerged(t, f)
 			f.set(t, f.parent(), "base", "agent/gone")
-		},
-		"its PR's new base isn't where its branch starts": func(t *testing.T, f testCrew, task Task) {
+		}, "origin has no branch agent/gone"},
+		"its PR's new base isn't where its branch starts": {func(t *testing.T, f testCrew, task Task) {
 			f.set(t, task, "base", "main")
-		},
-		"its branch holds an abandoned parent's commits its base lacks": func(t *testing.T, f testCrew, task Task) {
+		}, "the branch holds commits main lacks"},
+		"its branch holds an abandoned parent's commits its base lacks": {func(t *testing.T, f testCrew, task Task) {
 			leavesAbandonedParent(t, f, task, parentBranch+"~1")
-		},
-		"its own PR has merged": func(t *testing.T, f testCrew, task Task) {
+		}, "the branch holds commits " + otherBranch + " lacks"},
+		"its own PR has merged": {func(t *testing.T, f testCrew, task Task) {
 			parentGetsCommits(t, f)
 			if err := task.SetStatus(Merged, "crew sync"); err != nil {
 				t.Fatal(err)
 			}
-		},
+		}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, _ := handedOverOnAParent(t)
-			ready(t, f, task)
+			c.ready(t, f, task)
 			before, target := f.branchState(t), f.fakes.gh.PRs[0].Base
 			f.followed(t, task, worker.WithUser{})
 			f.wantUntouched(t, task, before)
 			f.wantPR(t, target)
+			if log := f.driveLog(t); c.waits == "" && log != "" || !strings.Contains(log, c.waits) {
+				t.Errorf("drive.log says\n%s\nwant what the move waits for: %q", log, c.waits)
+			}
 		})
 	}
 }

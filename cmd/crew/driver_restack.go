@@ -6,6 +6,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
@@ -14,10 +15,12 @@ import (
 // or nil when it has nowhere to go for now. It goes by what crew last read of
 // origin and GitHub: the step it enters reads them again. The branch comes first,
 // since its restack takes the PR along, so a restack that has to wait keeps the
-// PR where it is too. A restack waits:
+// PR where it is too. A move waits, and drive.log says why:
 //   - while the parent waits for its own restack: the branch would move twice;
-//   - when the parent was abandoned, or origin has no branch to move it onto,
-//     until the lead gives the task another base.
+//   - while origin has no branch to move onto;
+//   - when the parent was abandoned, until the lead gives the task another base;
+//   - when the PR can't follow the branch there (prCanFollow), as after most new
+//     bases given in an abandoned parent's place. Someone has to move the branch.
 //
 // It never makes the last such move again (unlessLast).
 func (d driver) followBase(records []Record, step worker.WithUser) (*stepMove, error) {
@@ -33,16 +36,29 @@ func (d driver) followBase(records []Record, step worker.WithUser) (*stepMove, e
 	if !t.Status().InFlight() {
 		return nil, nil // its PR merged, say, and GitHub deleted its branch
 	}
-	if idx.restackReason(t, repo) != "" {
-		_, abandoned := idx.abandonedParent(t)
+	waits := func(format string, args ...any) (*stepMove, error) {
+		d.noteWait("the move to the task's base waits", fmt.Errorf(format, args...))
+		return nil, nil
+	}
+	if reason := idx.restackReason(t, repo); reason != "" {
+		gone, abandoned := idx.abandonedParent(t)
 		target := idx.restackTarget(t, repo)
-		if abandoned || target == "" || idx.parentNeedsRestack(t, repo) {
-			return nil, nil
+		switch {
+		case abandoned:
+			return waits("%s was abandoned; give the task another base with 'crew set %s base <branch>'", gone.ID(), t.ID())
+		case target == "":
+			return waits("%s, and origin has no branch %s", reason, idx.effectiveBase(t))
+		case idx.parentNeedsRestack(t, repo):
+			return waits("%s, and needs a restack of its own first", reason)
 		}
 		return unlessLast(records, stepMove{"ParentMoved", step.ParentMoved(target)}), nil
 	}
-	if idx.retargetReason(t, repo) == "" || !idx.prCanFollow(t, repo) {
+	reason := idx.retargetReason(t, repo)
+	if reason == "" {
 		return nil, nil
+	}
+	if !idx.prCanFollow(t, repo) {
+		return waits("%s, but the branch holds commits %s lacks besides the task's own; moving it takes judgment", reason, t.Base())
 	}
 	return unlessLast(records, stepMove{"BaseChanged", step.BaseChanged(idx.effectiveBase(t))}), nil
 }
@@ -91,7 +107,8 @@ func (d driver) restackStep(step worker.Restacking) error {
 			return err
 		}
 		// Uncommitted changes, say, can keep the branch from catching up. When the
-		// rebase is due, putOnBase leaves them to a call.
+		// rebase is due, putOnBase leaves them to a call, and behind is dropped:
+		// syncWithOrigin puts it in drive.log.
 		behind := d.catchUp()
 		leftStep, undone, err := d.putOnBase(p, ways, baseSet, unfetched)
 		if leftStep || err != nil {
