@@ -1489,7 +1489,7 @@ type Stepped struct {
 	Move  string `json:"move"`            // the method that made it ("Implemented"), or "dispatch" for the first
 	Round int    `json:"round,omitempty"` // the round the move took up
 	Head  string `json:"head,omitempty"`  // the branch's head when the move was made, in full
-	Why   string `json:"why,omitempty"`   // what stopped crew, when that's what led here: why it refused a hand-over, say, or couldn't move the branch onto its base, or merge the base into it
+	Why   string `json:"why,omitempty"`   // what stopped crew, when that's what led here: why it refused a hand-over, say
 	// The step's own fields (a review's number, a restack's target, the step a
 	// Resolving, Blocked or BaseQuestion goes back to), as the step marshals them.
 	// load reads them back through the step's type, a nested step through load

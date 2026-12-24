@@ -57,17 +57,13 @@ func (d driver) mergeBaseHere() (stopped string, err error) {
 	if err != nil {
 		return "", fail("crew couldn't read which branch %s is on: %v", wt, err)
 	}
-	if on != branch {
-		return "the worktree isn't on the task's branch, " + branch, nil
+	if err := wrongBranch(branch, on, nil); err != nil {
+		return err.Error(), nil
 	}
 	if gitOK(wt, "rev-parse", "--verify", "--quiet", "MERGE_HEAD") {
 		return "the worktree holds a merge that was never finished", nil
 	}
-	here, _, err := d.tips()
-	if err != nil {
-		return "", err
-	}
-	if d.originHolds(here) {
+	if d.originHolds("HEAD") {
 		if stopped, err := mergeIn(wt, "origin/"+branch); stopped != "" || err != nil {
 			return stopped, err
 		}

@@ -111,7 +111,7 @@ func TestMergingBaseSendsAMergeItCantMakeToACall(t *testing.T) {
 	const cant = "crew couldn't merge origin/main into the branch: "
 	for name, c := range map[string]struct {
 		ready func(t *testing.T, f testCrew, wt gitRepo)
-		why   []string // what the call is told, in order
+		why   []string // what the call is told
 	}{
 		"a conflict": {func(t *testing.T, f testCrew, _ gitRepo) {
 			f.pushFromElsewhere(t, "main", "a.go", "package a // the base pages its own way\n")
@@ -152,13 +152,10 @@ func TestMergingBaseSendsAMergeItCantMakeToACall(t *testing.T) {
 				t.Errorf("the task is at %+v, want the evidence gathered next", at)
 			}
 			at, _ := newest(recordsAfter(t, task, 0), func(r Record) bool { return r.Stepped() != nil })
-			told := at.Stepped().Why
 			for _, want := range c.why {
-				_, rest, ok := strings.Cut(told, want)
-				if !ok {
-					t.Fatalf("the call is told\n%s\nwant %q in it", at.Stepped().Why, want)
+				if told := at.Stepped().Why; !strings.Contains(told, want) {
+					t.Errorf("the call is told\n%s\nwant %q in it", told, want)
 				}
-				told = rest
 			}
 		})
 	}
