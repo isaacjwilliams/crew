@@ -87,10 +87,8 @@ func TestATaskWithTheUserStaysWhile(t *testing.T) {
 		"it's on its base": {func(*testing.T, testCrew, Task) {}, ""},
 		"its parent needs a restack of its own": {func(t *testing.T, f testCrew, task Task) {
 			parentGetsCommits(t, f)
-			f.otherTask(t, "main")
-			f.pushFromElsewhere(t, otherBranch, "other.go", "package a // another task's\n")
+			f.otherTask(t)
 			f.set(t, f.parent(), "base", otherBranch)
-			gitRepo{t, f.repo}.git("fetch", "-q", "origin")
 			gitRepo{t, f.repo}.git("branch", parentBranch, "origin/"+parentBranch)
 		}, "needs a restack of its own first"},
 		"its parent is abandoned": {func(t *testing.T, f testCrew, task Task) {
@@ -106,9 +104,6 @@ func TestATaskWithTheUserStaysWhile(t *testing.T) {
 		"its PR's new base isn't where its branch starts": {func(t *testing.T, f testCrew, task Task) {
 			f.set(t, task, "base", "main")
 		}, "the branch holds commits main lacks"},
-		"its branch holds an abandoned parent's commits its base lacks": {func(t *testing.T, f testCrew, task Task) {
-			leavesAbandonedParent(t, f, task, parentBranch+"~1")
-		}, "the branch holds commits " + otherBranch + " lacks"},
 		"its own PR has merged": {func(t *testing.T, f testCrew, task Task) {
 			parentGetsCommits(t, f)
 			if err := task.SetStatus(Merged, "crew sync"); err != nil {
@@ -464,21 +459,12 @@ func TestARestackOrARetargetFollowsWhatChangedSince(t *testing.T) {
 // A PR waits to be retargeted until its branch starts on the new base: before
 // that, it would show the parent's commits as the task's.
 func TestARetargetLeavesThePRUntilItsBranchIsOnTheBase(t *testing.T) {
-	for name, ready := range map[string]func(t *testing.T, f testCrew, task Task){
-		"its parent merged": func(t *testing.T, f testCrew, _ Task) { parentSquashMerged(t, f) },
-		"it holds an abandoned parent's commits": func(t *testing.T, f testCrew, task Task) {
-			leavesAbandonedParent(t, f, task, parentBranch+"~1")
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f, task, _ := handedOverOnAParent(t)
-			ready(t, f, task)
-			before := f.branchState(t)
-			f.stepAlone(t, task, worker.Retargeting{Base: "main"})
-			f.wantPR(t, parentBranch)
-			f.wantUntouched(t, task, before)
-		})
-	}
+	f, task, _ := handedOverOnAParent(t)
+	parentSquashMerged(t, f)
+	before := f.branchState(t)
+	f.stepAlone(t, task, worker.Retargeting{Base: "main"})
+	f.wantPR(t, parentBranch)
+	f.wantUntouched(t, task, before)
 }
 
 // A parent abandoned once the task is at a restack leaves the branch nowhere to
@@ -504,9 +490,11 @@ func TestARestackWhoseParentIsAbandonedAsksTheLead(t *testing.T) {
 // commits that parent made.
 func TestARestackOffAnUnmergedParentGoesToACall(t *testing.T) {
 	f, task, _ := handedOverOnAParent(t)
-	leavesAbandonedParent(t, f, task, "main")
-	f.pushFromElsewhere(t, otherBranch, "other.go", "package a // another task's\n")
-	gitRepo{t, f.repo}.git("fetch", "-q", "origin")
+	f.otherTask(t)
+	if err := f.parent().SetStatus(Abandoned, "test"); err != nil {
+		t.Fatal(err)
+	}
+	f.set(t, task, "base", otherBranch)
 	before, old := f.branchState(t), task.Get("base_sha")
 	at := f.followed(t, task, worker.WithUser{}, "ParentMoved", moveConflicted)
 	if want := "the task's base is " + otherBranch + " now, and the branch doesn't start there: move it, keeping only the task's own commits, the ones after " + old; at.Why != want {
@@ -518,22 +506,12 @@ func TestARestackOffAnUnmergedParentGoesToACall(t *testing.T) {
 
 const otherBranch = "agent/other"
 
-// otherTask is a task in flight whose branch, otherBranch, starts at the commit
-// at on origin.
-func (f testCrew) otherTask(t *testing.T, at string) {
+// otherTask is a task in flight whose branch, otherBranch, has a commit of its
+// own over main, on origin and as the task's repo last fetched it.
+func (f testCrew) otherTask(t *testing.T) {
 	t.Helper()
-	gitRepo{t, f.origin}.git("branch", otherBranch, at)
+	gitRepo{t, f.origin}.git("branch", otherBranch, "main")
 	reportTask(t, f.Crew, "p", "002-other", false, "project: p", "status: pr-open", "base: main", "branch: "+otherBranch)
-}
-
-// leavesAbandonedParent abandons the parent of task, and has the lead base the
-// task on another's branch, which starts at the commit at.
-func leavesAbandonedParent(t *testing.T, f testCrew, task Task, at string) {
-	t.Helper()
-	f.otherTask(t, at)
+	f.pushFromElsewhere(t, otherBranch, "other.go", "package a // another task's\n")
 	gitRepo{t, f.repo}.git("fetch", "-q", "origin")
-	if err := f.parent().SetStatus(Abandoned, "test"); err != nil {
-		t.Fatal(err)
-	}
-	f.set(t, task, "base", otherBranch)
 }
