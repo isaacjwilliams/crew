@@ -86,11 +86,13 @@ func (d driver) askAtLimit(step worker.Caller, tried tries) error {
 
 // The moves back into a step: its question was answered, or the conflict its
 // base check had sent to Resolving was settled, with or without a judge's say.
+// NeedsReview also enters GatheringEvidence after a conflict found elsewhere.
 const (
-	moveAnswered   = "Answered"
-	moveConflicted = "Conflicted"
-	moveResolved   = "Resolved"
-	moveNoReview   = "NoReview"
+	moveAnswered    = "Answered"
+	moveConflicted  = "Conflicted"
+	moveResolved    = "Resolved"
+	moveNoReview    = "NoReview"
+	moveNeedsReview = "NeedsReview"
 )
 
 // answered is the move out of a step that waits on the question with the ID
@@ -203,29 +205,38 @@ func answersTold(records []Record) []string {
 // sinceItCame are the task's stepped records since it came to the step it's in,
 // oldest first. The task is still at the step while it waits on a question
 // asked there, even when crew can't load the step the answer took it back to.
-// So it is while a conflict the step's base check found is settled, with no
-// review needed. The records made on the way are left out, since they're about
-// settling the conflict.
+// So it is while a conflict the step's own base check found is settled, whether
+// or not a judge says the resolution needs a review. The records made on the way
+// are left out, since they're about settling the conflict.
 //
 // A new way back, through Stopped say, has to be passed over here too, or what
 // came before it is lost.
 func sinceItCame(records []Record) []Record {
 	entries := steppedInOrder(records)
+	// ownConflict says whether entries[i] sent the task to settle a conflict
+	// that the base check of the step it's in now found.
+	ownConflict := func(i int) bool {
+		return i > 0 && entries[i].Stepped().Move == moveConflicted &&
+			entries[i-1].Stepped().Step == entries[len(entries)-1].Stepped().Step
+	}
 	var since []Record
 	for i := len(entries) - 1; i >= 0; i-- {
 		since = append(since, entries[i])
+		switch entries[i].Stepped().Move {
 		// OpeningPR has a NoReview too. It goes to HandingOver, which makes no
 		// call, so matching it here changes nothing a call is told.
-		if move := entries[i].Stepped().Move; move == moveResolved || move == moveNoReview {
+		case moveResolved, moveNoReview:
 			i = conflictSettledAt(entries, i)
+		// After another step's conflict, this move comes to the step anew.
+		case moveNeedsReview:
+			if c := conflictSettledAt(entries, i); ownConflict(c) {
+				i = c
+			}
 		}
 		if i == 0 {
 			break
 		}
-		// The step's base check found a conflict, and the task has come back to it.
-		cameBack := entries[i].Stepped().Move == moveConflicted &&
-			entries[i-1].Stepped().Step == entries[len(entries)-1].Stepped().Step
-		if !cameBack && !sameStep(records, entries[i-1], entries[i]) {
+		if !ownConflict(i) && !sameStep(records, entries[i-1], entries[i]) {
 			break
 		}
 	}

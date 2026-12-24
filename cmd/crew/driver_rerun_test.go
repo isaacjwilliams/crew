@@ -694,11 +694,12 @@ func TestAnswersTold(t *testing.T) {
 // conflict, the task comes to the step anew.
 func TestAnswersToldAfterAResolutionThatNeedsReview(t *testing.T) {
 	step := worker.GatheringEvidence{}
+	flag, rename := answerTold("Keep the flag?", "Drop it."), answerTold("Rename it?", "Yes.")
 	asksOfTheFlag := func(t *testing.T, f testCrew, task Task) {
 		f.asksAndIsAnswered(t, task, step, "Keep the flag?", "Drop it.")
 	}
 	needsReview := func(t *testing.T, f testCrew, task Task) {
-		f.judgesAConflict(t, task, step, "NeedsReview")
+		f.judgesAConflict(t, task, step, moveNeedsReview)
 	}
 	needsNone := func(t *testing.T, f testCrew, task Task) {
 		f.judgesAConflict(t, task, step, moveNoReview)
@@ -724,27 +725,27 @@ func TestAnswersToldAfterAResolutionThatNeedsReview(t *testing.T) {
 		"the step's own conflict": {func(t *testing.T, f testCrew, task Task) {
 			asksOfTheFlag(t, f, task)
 			needsReview(t, f, task)
-		}, nil},
+		}, []string{flag}},
 		"two questions, then the step's own conflict": {func(t *testing.T, f testCrew, task Task) {
 			asksOfTheFlag(t, f, task)
 			f.asksAndIsAnswered(t, task, step, "Rename it?", "Yes.")
 			needsReview(t, f, task)
-		}, nil},
+		}, []string{flag, rename}},
 		"two conflicts, each needing a review": {func(t *testing.T, f testCrew, task Task) {
 			asksOfTheFlag(t, f, task)
 			needsReview(t, f, task)
 			needsReview(t, f, task)
-		}, nil},
+		}, []string{flag}},
 		"a conflict needing a review, then one needing none": {func(t *testing.T, f testCrew, task Task) {
 			asksOfTheFlag(t, f, task)
 			needsReview(t, f, task)
 			needsNone(t, f, task)
-		}, nil},
+		}, []string{flag}},
 		"a conflict needing no review, then one needing one": {func(t *testing.T, f testCrew, task Task) {
 			asksOfTheFlag(t, f, task)
 			needsNone(t, f, task)
 			needsReview(t, f, task)
-		}, nil},
+		}, []string{flag}},
 		"an earlier visit, before a fix": {func(t *testing.T, f testCrew, task Task) {
 			asksOfTheFlag(t, f, task)
 			failsAndIsFixed(t, f, task)
@@ -754,22 +755,22 @@ func TestAnswersToldAfterAResolutionThatNeedsReview(t *testing.T) {
 			failsAndIsFixed(t, f, task)
 			f.asksAndIsAnswered(t, task, step, "Rename it?", "Yes.")
 			needsReview(t, f, task)
-		}, nil},
+		}, []string{rename}},
 		"the hand-over's conflict": {func(t *testing.T, f testCrew, task Task) {
 			handsOver(t, f, task)
-			f.judgesAConflict(t, task, worker.HandingOver{}, "NeedsReview")
+			f.judgesAConflict(t, task, worker.HandingOver{}, moveNeedsReview)
 		}, nil},
 		"a merge's conflict": {func(t *testing.T, f testCrew, task Task) {
 			withUser(t, f, task)
 			resolving := worker.MergingBase{}.Conflicted()
 			f.moves(t, task, moveConflicted, resolving)
-			f.judges(t, task, resolving.ResolvedAfterReview(worker.Resolved{}), "NeedsReview")
+			f.judges(t, task, resolving.ResolvedAfterReview(worker.Resolved{}), moveNeedsReview)
 		}, nil},
 		"a restack's conflict": {func(t *testing.T, f testCrew, task Task) {
 			withUser(t, f, task)
 			resolving := worker.Restacking{}.Conflicted()
 			f.moves(t, task, moveConflicted, resolving)
-			f.judges(t, task, resolving.ResolvedAfterReview(worker.Resolved{}), "NeedsReview")
+			f.judges(t, task, resolving.ResolvedAfterReview(worker.Resolved{}), moveNeedsReview)
 		}, nil},
 		"a merge's conflict needing no review": {func(t *testing.T, f testCrew, task Task) {
 			withUser(t, f, task)
@@ -810,8 +811,8 @@ func TestACallIsToldWhyTheTaskCameToItsStep(t *testing.T) {
 			f.moves(t, task, moveResolved, step)
 		}, step, "no evidence"},
 		"a refused hand-over, and a conflict since that needs a review": {func(t *testing.T, f testCrew, task Task) {
-			f.judgesAConflict(t, task, step, "NeedsReview")
-		}, step, ""},
+			f.judgesAConflict(t, task, step, moveNeedsReview)
+		}, step, "no evidence"},
 		"a conflict to settle": {conflict, worker.Conflicted(step), "page.go conflicts"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -823,9 +824,6 @@ func TestACallIsToldWhyTheTaskCameToItsStep(t *testing.T) {
 			}
 			c.since(t, f, task)
 			want := told(c.at, reasonTold(c.why))
-			if c.why == "" {
-				want = told(c.at)
-			}
 			if got := d.callPrompt(recordsAfter(t, task, 0), c.at, "a new session", tries{}); got != want {
 				t.Errorf("the call's prompt is\n%s\nwant\n%s", got, want)
 			}
@@ -881,11 +879,7 @@ func TestDriverTellsACallItsAnswerAfterAJudgedResolution(t *testing.T) {
 			// The step's call asks, so that the drive ends.
 			calls := f.driveTries(t, task, []try{resolved, judged, tryAsks})
 
-			answers := []string{answerTold("Keep the flag?", "Drop it.")}
-			if needsReview {
-				answers = nil
-			}
-			want := made{"a", callReturned, told(gathering, answers...)}
+			want := made{"a", callReturned, told(gathering, answerTold("Keep the flag?", "Drop it."))}
 			if got := calls[len(calls)-1]; got != want {
 				t.Errorf("the step's call is\n%q\nwant\n%q", got, want)
 			}
@@ -920,7 +914,7 @@ func (f testCrew) judges(t *testing.T, task Task, judging worker.JudgingResoluti
 	f.moves(t, task, "ResolvedAfterReview", judging)
 	f.asksAndIsAnswered(t, task, judging, "Is it trivial?", "Yes.")
 	next := worker.Step(judging.NoReview(worker.ResolutionJudged{}))
-	if verdict == "NeedsReview" {
+	if verdict == moveNeedsReview {
 		next = judging.NeedsReview(worker.ResolutionJudged{})
 	}
 	f.moves(t, task, verdict, next)
