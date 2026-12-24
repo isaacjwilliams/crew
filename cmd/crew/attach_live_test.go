@@ -14,6 +14,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
@@ -150,9 +151,11 @@ func TestTheLiveViewSaysWhatItCannotRead(t *testing.T) {
 	a.readErr = errors.New("the disk is gone")
 	m.Update(beat{})
 	wantSays(t, m, "Reading.", "crew couldn't read all there is to show: the disk is gone")
+	m.Update(beat{}) // it's told once, not at each beat
 	a.readErr = nil
+	f.does(t, call, agent.Said{Text: "Writing."})
 	m.Update(beat{})
-	wantSays(t, m, "Reading.")
+	wantSays(t, m, "Reading.", "crew couldn't read all there is to show: the disk is gone", "Writing.")
 }
 
 // The view reads a call's output against the schema of the step it was made in,
@@ -276,14 +279,14 @@ func TestTheLiveViewSaysWhatTheTaskWaitsOn(t *testing.T) {
 		"a question handed on to the user": {
 			ended: returned,
 			then: func(t *testing.T, f testCrew, task Task) {
-				add(t, task, Record{Payload: &HandedOn{Question: f.blockedOn(t, task).ID, Why: "It's a matter of taste."}})
+				add(t, task, Record{Payload: &HandedOn{Question: f.blockedOn(t, task, "Red or blue?").ID, Why: "It's a matter of taste."}})
 			},
 			want: "At implementing, its call returned.\nIt waits on the user to answer: Red or blue?",
 		},
 		"an answered question": {
 			ended: returned,
 			then: func(t *testing.T, f testCrew, task Task) {
-				add(t, task, Record{Payload: &Answered{Question: f.blockedOn(t, task).ID, Text: "Red."}})
+				add(t, task, Record{Payload: &Answered{Question: f.blockedOn(t, task, "Red or blue?").ID, Text: "Red."}})
 			},
 			want: "At implementing, its call returned.\nCrew goes on from blocked.",
 		},
@@ -335,9 +338,9 @@ func TestTheLiveViewSaysWhatTheTaskWaitsOn(t *testing.T) {
 }
 
 // blockedOn has the task wait on a question for the goal lead.
-func (f testCrew) blockedOn(t *testing.T, task Task) Record {
+func (f testCrew) blockedOn(t *testing.T, task Task, question string) Record {
 	t.Helper()
-	q := add(t, task, Record{Payload: &Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: "Red or blue?"}})
+	q := add(t, task, Record{Payload: &Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: question}})
 	f.enter(t, task, worker.Blocked{Question: q.ID, Then: worker.Implementing{}})
 	return q
 }
@@ -382,26 +385,37 @@ func TestTheLiveViewStaysAtTheEndUnlessScrolledUp(t *testing.T) {
 // Scrolled up, the screen keeps its place in the text however often its width
 // changes, as it does while a window is dragged.
 func TestTheLiveViewKeepsItsPlaceAsItsWidthChanges(t *testing.T) {
-	f := newTestCrew(t, "git")
-	task := f.taskAt(t, worker.Implementing{})
 	var words []string
 	for i := range 200 {
 		words = append(words, fmt.Sprintf("word%d", i))
 	}
-	f.does(t, f.startCall(t, task, "s", time.Now()), agent.Said{Text: strings.Join(words, " ")})
-	m := newAttachView(f.Crew, task, agenttest.New())
-	m.Update(tea.WindowSizeMsg{Width: 60, Height: 12})
-	m.Update(tea.KeyPressMsg{Code: 'k', Text: "k"})
-	before := m.lines[m.top]
-	first, _, _ := strings.Cut(before, " ")
-	for _, width := range []int{52, 47, 41, 33, 29, 45, 60} {
-		m.Update(tea.WindowSizeMsg{Width: width, Height: 12})
-		if got := m.lines[m.top]; !strings.Contains(got+" ", first+" ") {
-			t.Errorf("at width %d, the screen starts at %q, want the line with %s", width, got, first)
-		}
-	}
-	if got := m.lines[m.top]; got != before {
-		t.Errorf("back at its first width, the screen starts at %q, want %q", got, before)
+	text := strings.Join(words, " ")
+	for name, show := range map[string]func(testCrew, Task){
+		"in what the worker said": func(f testCrew, task Task) {
+			f.does(t, f.startCall(t, task, "s", time.Now()), agent.Said{Text: text})
+		},
+		"in the question it waits on": func(f testCrew, task Task) { f.blockedOn(t, task, text) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, worker.Implementing{})
+			show(f, task)
+			m := newAttachView(f.Crew, task, agenttest.New())
+			m.Update(tea.WindowSizeMsg{Width: 60, Height: 12})
+			m.Update(tea.KeyPressMsg{Code: 'k', Text: "k"})
+			top := func() string { return ansi.Strip(m.lines[m.top]) }
+			before := top()
+			first, _, _ := strings.Cut(before, " ")
+			for _, width := range []int{52, 47, 41, 33, 29, 45, 60} {
+				m.Update(tea.WindowSizeMsg{Width: width, Height: 12})
+				if !strings.Contains(top()+" ", first+" ") {
+					t.Errorf("at width %d, the screen starts at %q, want the line with %s", width, top(), first)
+				}
+			}
+			if top() != before {
+				t.Errorf("back at its first width, the screen starts at %q, want %q", top(), before)
+			}
+		})
 	}
 }
 

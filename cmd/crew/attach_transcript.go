@@ -1,7 +1,7 @@
 package main
 
 // The transcript the live view of a task's calls shows: what each call did, as
-// its events tell it, and crew's own lines.
+// its events tell it, crew's own lines, and where the task stands between calls.
 
 import (
 	"encoding/json"
@@ -15,13 +15,15 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 )
 
-// A callTranscript is what the view has read so far, in the order it came: it
+// A callTranscript is all the view has told so far, in the order it came: it
 // only grows at its end, so what's on the screen stays where it is. What came of
 // a tool call is under it: its result, and what a subagent it started did.
 type callTranscript struct {
 	entries    []*entry
 	tools      map[string]*entry // the tool calls, by ID
 	background agent.Background  // what ran in the background at last word
+	stood      string            // where the task stood when that was last told
+	toldAt     int               // how many entries there were then
 }
 
 // An entry is one line of what the transcript tells.
@@ -91,6 +93,16 @@ func (t *callTranscript) crewSaid(text string) {
 	for line := range strings.Lines(text) {
 		t.add("", entry{text: "crew: " + line, style: crewsLines})
 	}
+}
+
+// stands tells where the task stands, unless it's the last thing told already. It
+// says nothing while a call runs.
+func (t *callTranscript) stands(where string) {
+	if where == "" || where == t.stood && len(t.entries) == t.toldAt {
+		return
+	}
+	t.add("", entry{text: "\n" + where, style: boldText})
+	t.stood, t.toldAt = where, len(t.entries)
 }
 
 // tell adds what an event says of the call, if it says anything to a reader.
@@ -184,8 +196,8 @@ func (t *callTranscript) lines(width int) []string {
 // A transcriptPlace is where a line of the transcript starts in its text, which
 // stays the same however wide the screen is.
 type transcriptPlace struct {
-	entry int // which entry it's in, or how many there are when the line is after them all
-	past  int // how much of the entry's text comes before it, or how many lines after the entries it is
+	entry int // which entry it's in
+	past  int // how much of the entry's text comes before it
 }
 
 // placeOf is the place of a line, drawn for that width.
@@ -201,7 +213,7 @@ func (t *callTranscript) placeOf(line, width int) transcriptPlace {
 		}
 		line -= len(drawn)
 	}
-	return transcriptPlace{len(t.entries), line}
+	return transcriptPlace{} // there's nothing in it yet
 }
 
 // lineOf is the line that holds a place, when drawn for that width.
@@ -211,7 +223,7 @@ func (t *callTranscript) lineOf(p transcriptPlace, width int) int {
 		line += len(e.lines(width))
 	}
 	if p.entry >= len(t.entries) {
-		return line + p.past
+		return line // it has started afresh since, or there's nothing in it yet
 	}
 	for i, drawn := range t.entries[p.entry].lines(width) {
 		if p.past -= letters(drawn); p.past < 0 {

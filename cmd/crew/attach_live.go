@@ -40,10 +40,11 @@ type attachView struct {
 	logOffset int        // how much of drive.log it has read
 	shown     callTranscript
 	problems  []string // why it couldn't read all there is, at the latest beat
+	before    []string // and at the one before
 
 	width, height int
 	head          []string        // the top line, on as many screen lines as it takes
-	lines         []string        // the transcript's, and where the task stands
+	lines         []string        // the transcript's
 	top           int             // the first line on the screen
 	atEnd         bool            // it stays at the end as lines come
 	scrolledTo    transcriptPlace // where the first line was when last scrolled
@@ -102,7 +103,7 @@ func (m *attachView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // minute they came, and what a call did holds no time at all. So those lines go
 // before a call that starts, and otherwise after what the calls did.
 func (m *attachView) read() {
-	m.problems = nil
+	m.before, m.problems = m.problems, nil
 	defer m.layOut()
 	place, err := m.d.current()
 	if err != nil {
@@ -116,6 +117,7 @@ func (m *attachView) read() {
 		// It's opening, or the call it followed is off the record: the driver puts
 		// the records back when it can't commit them.
 		m.call, m.output, m.logOffset, m.shown = Record{}, callOutput{}, 0, callTranscript{}
+		m.before, m.atEnd = nil, true
 		from = max(0, len(calls)-1)
 	}
 	for _, call := range calls[from:] {
@@ -131,6 +133,7 @@ func (m *attachView) read() {
 		m.readCall()
 	}
 	m.readCrewsLines()
+	m.shown.stands(m.standing())
 }
 
 // readCall adds what the call has done since the last read.
@@ -153,12 +156,17 @@ func (m *attachView) readCrewsLines() {
 	m.shown.crewSaid(string(whole))
 }
 
-// problem keeps why something couldn't be read, to show. A file that isn't
-// there is no problem: nothing has been written to it yet.
+// problem tells why something couldn't be read, once for as long as it lasts. A
+// file that isn't there is no problem: nothing has been written to it yet.
 func (m *attachView) problem(err error) {
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		m.problems = append(m.problems, "crew couldn't read all there is to show: "+err.Error())
+	if err == nil || errors.Is(err, fs.ErrNotExist) {
+		return
 	}
+	why := "crew couldn't read all there is to show: " + err.Error()
+	if !slices.Contains(m.before, why) && !slices.Contains(m.problems, why) {
+		m.shown.add("", entry{text: why, style: boldText})
+	}
+	m.problems = append(m.problems, why)
 }
 
 // heading says which call the lines under it are from, and where its output is
@@ -290,12 +298,6 @@ func (m *attachView) waitsOn() string {
 func (m *attachView) layOut() {
 	m.head = (&entry{text: m.topLine(), style: boldText}).lines(m.width)
 	m.lines = m.shown.lines(m.width)
-	for _, said := range append([]string{m.standing()}, m.problems...) {
-		if said != "" {
-			m.lines = append(m.lines, "")
-			m.lines = append(m.lines, (&entry{text: printable(said), style: boldText}).lines(m.width)...)
-		}
-	}
 	if m.atEnd {
 		m.top = len(m.lines)
 	}

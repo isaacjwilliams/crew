@@ -87,18 +87,30 @@ func TestAPlaceInTheTranscriptHoldsAtAnyWidth(t *testing.T) {
 	from := uncoloredLines(shown.lines(26))
 	for _, width := range []int{14, 26, 80} {
 		to := uncoloredLines(shown.lines(width))
-		for i, line := range append(from, "", "") { // two lines come after the transcript
+		for i, line := range from {
 			at := shown.lineOf(shown.placeOf(i, 26), width)
-			if past := i - len(from); past >= 0 {
-				if at != len(to)+past {
-					t.Errorf("at width %d, line %d after the transcript is line %d, want %d", width, past, at, len(to)+past)
-				}
-				continue
-			}
 			first, _, _ := strings.Cut(strings.TrimSpace(line), " ")
 			if !strings.Contains(to[at], first) || (first == "") != (to[at] == "") {
 				t.Errorf("at width %d, the line %q is at %q", width, line, to[at])
 			}
 		}
+	}
+}
+
+// Where the task stands is the last thing told while no call runs: again when it
+// changes, and after anything else that comes.
+func TestTheTranscriptEndsWithWhereTheTaskStands(t *testing.T) {
+	var shown callTranscript
+	for range 2 {
+		shown.stands("It waits on the user.")
+	}
+	shown.crewSaid("synced\n")
+	shown.stands("It waits on the user.")
+	shown.stands("Crew goes on.")
+	shown.newCall("Call 2")
+	shown.stands("")
+	want := []string{"", "It waits on the user.", "crew: synced", "", "It waits on the user.", "", "Crew goes on.", "Call 2"}
+	if got := uncoloredLines(shown.lines(80)); !slices.Equal(got, want) {
+		t.Errorf("the transcript is %q, want %q", got, want)
 	}
 }
