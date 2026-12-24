@@ -68,7 +68,8 @@ func inOrder(records []Record) []Record {
 	return ordered
 }
 
-// lastDriverRecord is the last of the driver's records that is picks, if there is one.
+// lastDriverRecord is the last of the ordered records that is picks, if there is
+// one.
 func lastDriverRecord(records []Record, is func(Record) bool) (last Record, ok bool) {
 	for _, r := range slices.Backward(inOrder(records)) {
 		if is(r) {
