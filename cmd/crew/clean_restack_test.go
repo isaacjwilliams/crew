@@ -1652,7 +1652,8 @@ func TestTakeRebase(t *testing.T) {
 	for name, c := range map[string]struct {
 		by       string
 		stop     int                                     // of restackStops
-		then     func(wt gitRepo, from, onOrigin string) // from: the branch's tip before the restack
+		before   func(wt gitRepo)                        // what's done before the restack
+		then     func(wt gitRepo, from, onOrigin string) // from: origin's tip before the restack
 		away     bool                                    // origin can't be fetched
 		from     string                                  // whose tip the branch is left at: "here" or "origin"
 		rebased  bool
@@ -1688,6 +1689,22 @@ func TestTakeRebase(t *testing.T) {
 			wt.git("switch", "-q", "-C", testBranch, from+"~1")
 			forget(wt, from)
 		}},
+		"an older clone, on an older copy of its base's work": {by: "crew restack", stop: 2, from: "origin", rebased: true, pushed: true, then: func(wt gitRepo, from, _ string) {
+			wt.git("switch", "-q", "-C", testBranch, from+"~4")
+			wt.commit("the first, earlier", "parent.go", "package a // the parent's first\n")
+			wt.commit("the second, earlier", "parent2.go", "package a // the parent's second\n")
+			wt.git("cherry-pick", from+"~1", from)
+		}},
+		"an older clone, on other work than its base's": {by: "crew restack", stop: 2, refusing: goneOn, then: func(wt gitRepo, from, _ string) {
+			wt.git("switch", "-q", "-C", testBranch, from+"~4")
+			wt.commit("the parent's work", "parent.go", "package a // the parent's draft\n")
+			wt.git("cherry-pick", from+"~1", from)
+		}},
+		"a base check's, of commits origin lacks": {by: byCrewDrive, stop: 2, refusing: goneOn, before: func(wt gitRepo) {
+			wt.commit("unpushed", "unpushed.go", "package a // unpushed\n")
+		}, then: func(wt gitRepo, from, onOrigin string) {
+			wt.git("push", "-q", "--force", "origin", onOrigin+"~1:"+testBranch)
+		}},
 		"an older clone, whose old branch went on": {by: "crew restack", stop: 2, refusing: goneOn, then: func(wt gitRepo, from, _ string) {
 			since(wt, from+"~1")
 			forget(wt, from)
@@ -1700,9 +1717,12 @@ func TestTakeRebase(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f, task, _ := handedOverOnAParent(t)
 			from := f.originsBranch(t)
+			wt := gitRepo{t, f.worktree()}
+			if c.before != nil {
+				c.before(wt)
+			}
 			onto, base := parentMoves[1].move(t, f)
 			f.stoppedRestackBy(t, task, c.by, onto, base, restackStops[c.stop].stop)
-			wt := gitRepo{t, f.worktree()}
 			if c.then != nil {
 				c.then(wt, from, f.originsBranch(t))
 			}
@@ -1773,6 +1793,31 @@ func TestTakeRebaseKeepsACommitOriginLacksOfABranchThatMergedItsNewBase(t *testi
 	}
 	if at := wt.git("rev-parse", testBranch); at != tip {
 		t.Errorf("the branch is at %s, want it left at %s", at, tip)
+	}
+}
+
+// Work that was on the branch, taken out and pushed, then made again here since
+// the stop has the same patch as a commit origin holds, and origin's tip lacks
+// it. takeRebase doesn't move the branch off it.
+func TestTakeRebaseKeepsAChangeMadeAgainHere(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	wt := gitRepo{t, f.worktree()}
+	made := wt.git("rev-parse", "HEAD")
+	wt.git("revert", "--no-edit", made)
+	wt.git("push", "-q", "origin", testBranch)
+	onto, base := parentMoves[1].move(t, f)
+	f.stoppedRestackBy(t, task, "crew restack", onto, base, restackStops[2].stop)
+	wt.git("switch", "-q", testBranch)
+	wt.git("cherry-pick", made)
+	again := wt.git("rev-parse", "HEAD")
+
+	stopped, _ := openRestack(recordsAfter(t, task, 0))
+	_, _, err := takeRebase(task, wt.repo, stopped.Record, nil)
+	if want := testBranch + " here has commits made since: in "; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("takeRebase says %v, want %q in it", err, want)
+	}
+	if at := wt.git("rev-parse", testBranch); at != again {
+		t.Errorf("the branch is at %s, want it left at %s", at, again)
 	}
 }
 

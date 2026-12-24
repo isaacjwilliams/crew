@@ -401,8 +401,8 @@ func (c *Crew) finishCutShort(p *Project, t Task, stopped Record) error {
 // here, when that holds the rebase now, or "" when none was made and the branch
 // is where it was. pushed says that origin has the rebase, as last fetched.
 //
-// It never drops a commit: when origin has the rebase, and the branch here isn't
-// on it but has commits of its own, takeRebase fails, and changes nothing.
+// It never drops work: when origin has the rebase, and the branch here may hold
+// changes that origin's doesn't, takeRebase fails, and changes nothing.
 //
 // unfetched is why origin couldn't be fetched, if it couldn't. takeRebase fails
 // with it when only origin can say whether crew restack's push went through: a
@@ -414,12 +414,12 @@ func takeRebase(t Task, wt string, stopped Record, unfetched error) (rebased str
 	there := rs.tipOnOrigin(wt)
 	pushed = rs.madeIn(wt, there)
 	switch {
-	case pushed && rs.replaces(wt, there, here):
+	case pushed && replaces(wt, stopped, there, here):
 		rebased = there
 	case rs.madeIn(wt, here): // the branch here moved, and may hold more than origin's
 		rebased = here
 	case pushed:
-		return "", false, fail("crew was stopped in %s's restack after its push, and %s here has commits made since: in %s, move them onto origin/%s", id, rs.Branch, wt, rs.Branch)
+		return "", false, fail("crew was stopped in %s's restack after its push, and %s here has commits made since: in %s, move them onto origin/%s, or take origin's if they're only an older copy of its work", id, rs.Branch, wt, rs.Branch)
 	case unfetched != nil && pushesFirst(stopped): // origin may have a rebase crew hasn't seen
 		return "", false, cantSeeOrigin(t, unfetched)
 	}
@@ -447,16 +447,17 @@ func cantSeeOrigin(t Task, why error) error {
 // here first, and the driver pushes it later.
 func pushesFirst(restack Record) bool { return restack.By != byCrewDrive }
 
-// replaces says whether there, origin's tip, which holds rs's rebase, can take
-// the place of here, the tip of the branch here, with no commit lost: here has
-// only what the rebase started from, or commits that there holds too, as they
-// are or rebased.
-func (rs *Restack) replaces(repo, there, here string) bool {
-	if here == "" || gitOK(repo, "merge-base", "--is-ancestor", here, rs.From) {
+// replaces says whether there, origin's tip, which holds the rebase of stopped,
+// can take the place of here, the tip of the branch here, with no work lost.
+// crew restack starts only once origin has what it rebases, so its rebase holds
+// all of that. Whatever else is here, a commit made since or an older copy of
+// the branch, has to be in origin's too (holdsEach).
+func replaces(repo string, stopped Record, there, here string) bool {
+	if here == "" || pushesFirst(stopped) && gitOK(repo, "merge-base", "--is-ancestor", here, stopped.Restack().From) {
 		return true
 	}
-	lost, err := git(repo, "rev-list", "--cherry-pick", "--right-only", there+"..."+here, "^"+rs.Cut)
-	return err == nil && lost == ""
+	shared, _ := git(repo, "merge-base", there, here)
+	return shared != "" && holdsEach(repo, there, shared, here)
 }
 
 // recordSettled records the base of rs, whose rebase was made: the task's own
