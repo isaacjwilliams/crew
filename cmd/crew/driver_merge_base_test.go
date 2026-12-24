@@ -374,6 +374,60 @@ echo signature
 	wt.git("config", "gpg.program", signer)
 }
 
+// A merge that conflicts makes no commit, and says where: the files, or what git
+// said when it names none.
+func TestMergeCommitSaysWhereItConflicts(t *testing.T) {
+	for name, c := range map[string]struct {
+		ready func(t *testing.T, f testCrew, wt gitRepo)
+		where string
+	}{
+		"in two files": {func(t *testing.T, f testCrew, wt gitRepo) {
+			wt.commit("Ours", "base.go", "package a // ours\n")
+			f.pushFromElsewhere(t, "main", "a.go", "package a // the base pages its own way\n")
+		}, "in a.go, base.go"},
+		"in no one file": {splitDirectory, "in no one file: CONFLICT (directory rename split)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, _, wt := mergingBase(t)
+			c.ready(t, f, wt)
+			wt.git("fetch", "-q", "origin")
+			commit, conflict, err := mergeCommit(wt.repo, "HEAD", "origin/main", "Merge")
+			if commit != "" || err != nil || !strings.HasPrefix(conflict, c.where) {
+				t.Errorf("mergeCommit = %q, %q, %v; want no commit, and a conflict %s", commit, conflict, err, c.where)
+			}
+		})
+	}
+}
+
+// splitDirectory gives the branch a new file in a directory whose others the
+// base moves to two places, half to each, so git can't tell where the new one
+// belongs. git names no file in that conflict.
+func splitDirectory(t *testing.T, f testCrew, wt gitRepo) {
+	t.Helper()
+	g := gitRepo{t, filepath.Join(t.TempDir(), "elsewhere")}
+	runIn(t, f.origin, "git", "clone", "-q", "-b", "main", f.origin, g.repo)
+	for _, dir := range []string{"old", "left", "right"} {
+		if err := os.Mkdir(filepath.Join(g.repo, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"1", "2", "3", "4"} {
+		g.write("old/"+name, strings.Repeat(name+"\n", 20))
+	}
+	g.git("commit", "-q", "-m", "A directory")
+	g.git("push", "-q", "origin", "main")
+
+	wt.git("fetch", "-q", "origin")
+	wt.git("merge", "-q", "--no-edit", "origin/main")
+	wt.commit("A file in the directory", "old/new", "new\n")
+	wt.git("push", "-q", "origin", "HEAD:"+testBranch)
+
+	g.git("mv", "old/1", "old/2", "left")
+	g.git("mv", "old/3", "old/4", "right")
+	g.git("commit", "-q", "-m", "Split the directory")
+	g.git("push", "-q", "origin", "main")
+}
+
 // A task given another base while crew merges, which keeps no other crew command
 // from the ledger, isn't moved on by the merge of the old one: the merge starts
 // over with the new base. Only a push that had started publishes the old one.
