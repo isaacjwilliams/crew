@@ -19,18 +19,11 @@ import (
 // then there's nothing to undo, and from then on origin's is just ahead. A
 // commit made here during the push makes the two diverge instead.
 func (d driver) mergeBase(step worker.MergingBase) error {
-	p, err := d.loadProject(d.task.Project())
-	if err != nil {
-		return err
-	}
-	held, err := d.worktreeLock(p, d.task)
+	p, held, err := d.holdWorktree()
 	if err != nil {
 		return err
 	}
 	defer held.Close()
-	if err := d.settleRestack(p); err != nil {
-		return err
-	}
 	if err := d.fetch(); err != nil {
 		return err
 	}
