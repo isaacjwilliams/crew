@@ -71,3 +71,34 @@ func TestTheTranscriptTellsWhatACallDid(t *testing.T) {
 		})
 	}
 }
+
+// A line's place in the transcript is on the line with the same text at any
+// width, however the text before it wraps.
+func TestAPlaceInTheTranscriptHoldsAtAnyWidth(t *testing.T) {
+	var shown callTranscript
+	shown.newCall("Call 1")
+	for _, e := range []agent.Event{
+		agent.Said{Text: "one two three four five six seven eight nine ten\neleven\n\ntwelve"},
+		agent.ToolCall{ID: "1", Tool: "Bash", Input: `{"command":"thirteen fourteen fifteen sixteen"}`},
+		agent.ToolDone{ID: "1", Output: "seventeen\neighteen nineteen twenty\ntwenty-one\ntwenty-two"},
+	} {
+		shown.tell(e)
+	}
+	from := uncoloredLines(shown.lines(26))
+	for _, width := range []int{14, 26, 80} {
+		to := uncoloredLines(shown.lines(width))
+		for i, line := range append(from, "", "") { // two lines come after the transcript
+			at := shown.lineOf(shown.placeOf(i, 26), width)
+			if past := i - len(from); past >= 0 {
+				if at != len(to)+past {
+					t.Errorf("at width %d, line %d after the transcript is line %d, want %d", width, past, at, len(to)+past)
+				}
+				continue
+			}
+			first, _, _ := strings.Cut(strings.TrimSpace(line), " ")
+			if !strings.Contains(to[at], first) || (first == "") != (to[at] == "") {
+				t.Errorf("at width %d, the line %q is at %q", width, line, to[at])
+			}
+		}
+	}
+}

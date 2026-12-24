@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -23,20 +24,18 @@ type callTranscript struct {
 	background agent.Background  // what ran in the background at last word
 }
 
-// An entry is one thing the transcript tells.
+// An entry is one line of what the transcript tells.
 type entry struct {
 	text  string
 	style lipgloss.Style
-	// brief is whether it shows only the start of its text: briefLines lines at
-	// most, each cut to the screen's width. Otherwise it's all there, wrapped.
-	brief bool
+	brief bool   // whether it's cut to the screen's width, and not wrapped
 	under *entry // the tool call it came of, if it came of one
 
 	drawn    []string // its own lines, as last drawn
 	drawnFor int      // the width they were drawn for
 }
 
-// briefLines is how many lines a brief entry shows of its text.
+// briefLines is how many lines are shown of a text that's told in brief.
 const briefLines = 3
 
 // The view's styles. What an agent says has none.
@@ -47,16 +46,24 @@ var (
 	quietText   = lipgloss.NewStyle().Faint(true) // tool results, and what's said about the call
 )
 
-// add puts e at the end, under the tool call with the ID parent when it came of
-// one: e is its result, or what the subagent it started did (an event's Agent).
+// add puts e's text at the end, an entry a line, and returns the last one. It goes
+// under the tool call with the ID parent when it came of one: it's the call's
+// result, or what the subagent it started did (an event's Agent).
 func (t *callTranscript) add(parent string, e entry) *entry {
-	e.text = printable(e.text)
 	if call, ok := t.tools[parent]; ok {
 		t.backTo(call)
 		e.under = call
 	}
-	t.entries = append(t.entries, &e)
-	return &e
+	lines := strings.Split(printable(e.text), "\n")
+	if more := len(lines) - briefLines; e.brief && more > 0 {
+		lines = append(lines[:briefLines], "… "+plural(more, "more line"))
+	}
+	for _, line := range lines {
+		added := e
+		added.text = line
+		t.entries = append(t.entries, &added)
+	}
+	return t.entries[len(t.entries)-1]
 }
 
 // backTo repeats the tool call's line when something else came after it, so what
@@ -174,18 +181,50 @@ func (t *callTranscript) lines(width int) []string {
 	return lines
 }
 
-// rewrapped is where a line of the transcript goes when the screen's width
-// changes from old to width: as far into its entry, while the entry is that long.
-func (t *callTranscript) rewrapped(line, old, width int) int {
-	at := 0
-	for _, e := range t.entries {
-		had, has := len(e.lines(old)), len(e.lines(width))
-		if line < had {
-			return at + min(line, has-1)
+// A transcriptPlace is where a line of the transcript starts in its text, which
+// stays the same however wide the screen is.
+type transcriptPlace struct {
+	entry int // which entry it's in, or how many there are when the line is after them all
+	past  int // how much of the entry's text comes before it, or how many lines after the entries it is
+}
+
+// placeOf is the place of a line, drawn for that width.
+func (t *callTranscript) placeOf(line, width int) transcriptPlace {
+	for i, e := range t.entries {
+		drawn := e.lines(width)
+		if line < len(drawn) {
+			past := 0
+			for _, before := range drawn[:line] {
+				past += letters(before)
+			}
+			return transcriptPlace{i, past}
 		}
-		line, at = line-had, at+has
+		line -= len(drawn)
 	}
-	return at + line
+	return transcriptPlace{len(t.entries), line}
+}
+
+// lineOf is the line that holds a place, when drawn for that width.
+func (t *callTranscript) lineOf(p transcriptPlace, width int) int {
+	line := 0
+	for _, e := range t.entries[:min(p.entry, len(t.entries))] {
+		line += len(e.lines(width))
+	}
+	if p.entry >= len(t.entries) {
+		return line + p.past
+	}
+	for i, drawn := range t.entries[p.entry].lines(width) {
+		if p.past -= letters(drawn); p.past < 0 {
+			return line + i
+		}
+	}
+	return line // it's blank
+}
+
+// letters is how many characters a line shows, but for its spaces, which are all
+// that wrapping adds or drops.
+func letters(line string) int {
+	return utf8.RuneCountInString(strings.Join(strings.Fields(ansi.Strip(line)), ""))
 }
 
 // lines are the entry's, indented under the tool call it came of. They're kept
@@ -199,16 +238,8 @@ func (e *entry) lines(width int) []string {
 		indent += "  "
 	}
 	room := max(1, width-len(indent))
-	var lines []string
-	if e.brief {
-		lines = strings.Split(e.text, "\n")
-		if more := len(lines) - briefLines; more > 0 {
-			lines = append(lines[:briefLines], "… "+plural(more, "more line"))
-		}
-		for i, line := range lines {
-			lines[i] = cutWithEllipsis(line, room)
-		}
-	} else {
+	lines := []string{cutWithEllipsis(e.text, room)}
+	if !e.brief {
 		lines = strings.Split(ansi.Wrap(e.text, room, ""), "\n")
 	}
 	for i, line := range lines {

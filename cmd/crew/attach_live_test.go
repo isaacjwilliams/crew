@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -367,22 +368,29 @@ func TestTheLiveViewStaysAtTheEndUnlessScrolledUp(t *testing.T) {
 	wantBody("back at the end", "… Agent: Look   5   6")
 }
 
-// Scrolled up, the screen still starts at the same line when the lines above it
-// wrap anew.
+// Scrolled up, the screen keeps its place in the text however often its width
+// changes, as it does while a window is dragged.
 func TestTheLiveViewKeepsItsPlaceAsItsWidthChanges(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Implementing{})
-	f.does(t, f.startCall(t, task, "s", time.Now()),
-		agent.Said{Text: strings.Repeat("a long line ", 12)}, agent.Said{Text: strings.Join(strings.Split("abcdefghijklmnopqrstuvwxyz", ""), "\n")})
+	var words []string
+	for i := range 200 {
+		words = append(words, fmt.Sprintf("word%d", i))
+	}
+	f.does(t, f.startCall(t, task, "s", time.Now()), agent.Said{Text: strings.Join(words, " ")})
 	m := newAttachView(f.Crew, task, agenttest.New())
-	m.Update(tea.WindowSizeMsg{Width: 200, Height: 12})
+	m.Update(tea.WindowSizeMsg{Width: 60, Height: 12})
 	m.Update(tea.KeyPressMsg{Code: 'k', Text: "k"})
 	before := m.lines[m.top]
-	for _, width := range []int{40, 200} {
+	first, _, _ := strings.Cut(before, " ")
+	for _, width := range []int{52, 47, 41, 33, 29, 45, 60} {
 		m.Update(tea.WindowSizeMsg{Width: width, Height: 12})
-		if got := m.lines[m.top]; got != before {
-			t.Errorf("at width %d, the screen starts at %q, want %q as before", width, got, before)
+		if got := m.lines[m.top]; !strings.Contains(got+" ", first+" ") {
+			t.Errorf("at width %d, the screen starts at %q, want the line with %s", width, got, first)
 		}
+	}
+	if got := m.lines[m.top]; got != before {
+		t.Errorf("back at its first width, the screen starts at %q, want %q", got, before)
 	}
 }
 

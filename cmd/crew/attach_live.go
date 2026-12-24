@@ -42,10 +42,11 @@ type attachView struct {
 	problems  []string // why it couldn't read all there is, at the latest beat
 
 	width, height int
-	head          []string // the top line, on as many screen lines as it takes
-	lines         []string // the transcript's, and where the task stands
-	top           int      // the first line on the screen
-	atEnd         bool     // it stays at the end as lines come
+	head          []string        // the top line, on as many screen lines as it takes
+	lines         []string        // the transcript's, and where the task stands
+	top           int             // the first line on the screen
+	atEnd         bool            // it stays at the end as lines come
+	scrolledTo    transcriptPlace // where the first line was when last scrolled
 }
 
 func newAttachView(c *Crew, t Task, a agent.Agent) *attachView {
@@ -62,7 +63,7 @@ func (m *attachView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.read()
 	case tea.WindowSizeMsg:
 		width := max(1, msg.Width)
-		m.top = m.shown.rewrapped(m.top, m.width, width)
+		m.top = m.shown.lineOf(m.scrolledTo, width)
 		m.width, m.height = width, msg.Height
 		m.layOut()
 	case tea.MouseWheelMsg:
@@ -303,6 +304,7 @@ func (m *attachView) scroll(by int) {
 	m.top = min(max(0, m.top+by), last)
 	if by != 0 {
 		m.atEnd = m.top == last
+		m.scrolledTo = m.shown.placeOf(m.top, m.width)
 	}
 }
 
