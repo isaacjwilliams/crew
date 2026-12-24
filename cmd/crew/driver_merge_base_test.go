@@ -108,14 +108,14 @@ func TestMergingBasePushesACleanMerge(t *testing.T) {
 // What git can't merge on its own goes to a call, which is told why. crew
 // publishes nothing, and leaves the branch and the worktree as they were.
 func TestMergingBaseSendsAMergeItCantMakeToACall(t *testing.T) {
-	const cant = "crew couldn't merge origin/main into the branch: "
+	const cant = "crew couldn't bring the branch up to date with origin/main: "
 	for name, c := range map[string]struct {
 		ready func(t *testing.T, f testCrew, wt gitRepo)
 		why   []string // what the call is told
 	}{
 		"a conflict": {func(t *testing.T, f testCrew, _ gitRepo) {
 			f.pushFromElsewhere(t, "main", "a.go", "package a // the base pages its own way\n")
-		}, []string{cant + "it conflicts in a.go"}},
+		}, []string{cant + "the merge of origin/main conflicts in a.go"}},
 		"uncommitted changes in the base's way": {func(t *testing.T, _ testCrew, wt gitRepo) {
 			wt.write("base.go", "package a // half done\n")
 			wt.git("reset", "-q")
@@ -250,12 +250,14 @@ func TestMergingBaseStoppedBeforeItsMovesCommit(t *testing.T) {
 // before the merge: until then, the branch here seems to have diverged.
 func TestMergingBaseSettlesARestackFirst(t *testing.T) {
 	f, task := baseCheckedTask(t, true)
-	onto, base := parentMoves[1].move(t, f)
-	f.stoppedRestack(t, task, onto, base, restackStops[2].stop)
+	squashMerged, onceOriginHadIt := parentMoves[1], restackStops[2]
+	onto, base := squashMerged.move(t, f)
+	f.stoppedRestack(t, task, onto, base, onceOriginHadIt.stop)
 	old := task.Get("base_sha")
 	f.enter(t, task, worker.MergingBase{})
 	if to := f.driveOn(t, task); to != "handing-over" {
 		t.Fatalf("the driver came to the work of %q, want handing-over; drive.log holds\n%s", to, f.driveLog(t))
 	}
-	f.wantOn(t, task, onto, base, old, 1)
+	const rebases = 1 // the one crew was stopped in
+	f.wantOn(t, task, onto, base, old, rebases)
 }
