@@ -121,7 +121,7 @@ Bash is governed instead by the permission mode, which is auto by default for th
 
 Some files depend on each other where no compiler sees it: wording one writes and another matches, a field one writes and another reads, the shape of what an outside tool prints. When you change one side, find and change every other side. Each is kept in one of these ways:
 
-- a test that fails when the sides disagree: `tests/guard.sh` checks the agent prompts against crew and the settings, and the Go tests check the ledger's statuses, kinds and tiers against `LEDGER.md`, and the gardener's cleanup proposals against `crew promote`, and the proposals it closes or pairs against `crew proposals` and `crew status`;
+- a test that fails when the sides disagree: `tests/guard.sh` checks the agent prompts against crew and the settings, and the Go tests check the ledger's statuses, kinds and tiers against `LEDGER.md`, and the gardener's cleanup proposals against `crew promote`, and the proposals it closes or pairs against `crew proposals` and `crew status`, and the driver's review rubric (`cmd/crew/prompts/review-rubric.md`) against the `pr-review` skill's;
 - for an outside tool, a fake in `cmd/crew/fakes_test.go` or a stub in `tests/stubs/` that prints what the tool prints, and the assumption about it in [Assumptions](#assumptions-about-outside-tools);
 - a comment at a side that names the other sides.
 
@@ -426,6 +426,7 @@ Transcripts aren't a documented interface, and crew reads them for whether a wor
 As of `codex-cli` 0.167.0:
 
 - `codex exec` takes `-c key=<TOML>`, `-m`, `--skip-git-repo-check`, `--json`, `-o <file>` for its last message, `-C <dir>`, and `-` to read the prompt on stdin. With `--json` it prints one event a line, each `{"type": …}`, and a turn's usage (`input_tokens`, which includes `cached_input_tokens`, and `output_tokens`) comes only in its `turn.completed` event.
+- As of 0.179.0, `codex exec --output-schema <file>` holds the last message to a JSON Schema. It refuses a schema in which an object leaves any of its properties out of `required`: the run exits 1, with an `invalid_json_schema` error. So `worker.CodexSchema` requires every field, and its test checks that.
 - `codex login status` fails when signed out. `CODEX_HOME` is where Codex finds its `config.toml`, `auth.json` and global instructions (`AGENTS.override.md`, else `AGENTS.md`, through a symlink too), and a repo's `.codex/config.toml` loads only for a project the user's config trusts.
 
 ### Worktrunk
