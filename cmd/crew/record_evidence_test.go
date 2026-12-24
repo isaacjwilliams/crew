@@ -108,6 +108,12 @@ func TestTaskWithRecordsEvidence(t *testing.T) {
 			"### Security review\nRecorded 2026-11-25 11:00 by crew record-security-review:\nNothing found.\n\n"+
 			typedEntries)
 	})
+	t.Run("a check that failed", func(t *testing.T) {
+		task := recorded(t, evidence("aaaaaaaa", at, CriterionEvidence{Criterion: 1, Ran: true, Failed: true, Shows: "go test: FAIL"}))
+		shows(t, task, "# A\n\n"+criteria+evidenceComment+
+			"### 1. It pages. (on abc1234abc12)\nRan, and failed; recorded 2026-11-25 10:00 by crew record-evidence:\ngo test: FAIL\n\n"+
+			typedEntries)
+	})
 	t.Run("a criterion the brief no longer has", func(t *testing.T) {
 		task := recorded(t, evidence("aaaaaaaa", at, CriterionEvidence{Criterion: 3, Ran: true, Shows: "ok"}))
 		shows(t, task, "# A\n\n"+criteria+evidenceComment+

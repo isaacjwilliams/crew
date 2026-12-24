@@ -61,8 +61,10 @@ func prEvidenceList(t Task, records []Record) string {
 	b.WriteString(evidenceHeading + "\n")
 	for i, criterion := range t.AcceptanceCriteria() {
 		r, ok := evidence[i+1]
-		if !ok {
-			continue // hand-over refuses a criterion with none, so it writes no list then
+		if !ok || r.Evidence().Failed {
+			// Hand-over refuses a task with one of these, so this only affects the
+			// list in the reviewers' briefing.
+			continue
 		}
 		e := r.Evidence()
 		marker := fmt.Sprintf("%d. ", i+1)
