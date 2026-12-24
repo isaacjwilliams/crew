@@ -491,11 +491,11 @@ func TestWorkerSchemasTakeCrewsWords(t *testing.T) {
 		schema []byte
 		want   map[string]string // a field's path → its words
 	}{
-		{"Reviewed", worker.Schema[worker.Reviewed](), map[string]string{
-			"/result/reviewers/*":         orList(reviewers),
-			"/result/failed/*":            orList(reviewers),
-			"/result/findings/*/reviewer": orList(reviewers),
+		{"the Claude reviewer's Report", worker.Schema[worker.Report](), map[string]string{
 			"/result/findings/*/severity": orList(heldSeverities),
+		}},
+		{"CodexReport", worker.CodexSchema(), map[string]string{
+			"/findings/*/severity": orList(heldSeverities),
 		}},
 		{"ReviewAddressed", worker.Schema[worker.ReviewAddressed](), map[string]string{
 			"/result/outcomes/*/verdict":          orList(verdicts),

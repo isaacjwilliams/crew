@@ -3,6 +3,7 @@ package worker
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -87,14 +88,31 @@ func TestSchemaRefusesANegativeCount(t *testing.T) {
 	}
 }
 
-// TestSchemaTakesAFindingThatRepeatsAnother checks that a reviewer's finding
-// can name the earlier one it repeats, and needn't.
-func TestSchemaTakesAFindingThatRepeatsAnother(t *testing.T) {
-	schema := Schema[Reviewed]()
-	for _, repeats := range []string{`,"repeats":"1.2"`, ``} {
-		ret := `{"result":{"from":"a","head":"b","fork":"a","reviewers":["claude"],"findings":[{"reviewer":"claude","severity":"must fix","title":"T"` + repeats + `}]}}`
-		if err := agenttest.MeetsSchema(schema, []byte(ret)); err != nil {
-			t.Errorf("the schema refuses %s: %v", ret, err)
+// TestAReviewersSchemaNeedsEveryFieldOfAFinding checks that neither reviewer can
+// leave out a field crew would then read as empty.
+func TestAReviewersSchemaNeedsEveryFieldOfAFinding(t *testing.T) {
+	const finding = `{"title":"T","severity":"must fix","pre_existing":true,"repeats":"1.2","place":"a.go:1","text":"W"}`
+	for name, tt := range map[string]struct {
+		schema        []byte
+		before, after string
+	}{
+		"claude": {Schema[Report](), `{"result":{"findings":[`, `]}}`},
+		"codex":  {CodexSchema(), `{"could_not_review":"","findings":[`, `]}`},
+	} {
+		if err := agenttest.MeetsSchema(tt.schema, []byte(tt.before+finding+tt.after)); err != nil {
+			t.Errorf("%s's schema refuses a finding with every field: %v", name, err)
+		}
+		var fields map[string]any
+		if err := json.Unmarshal([]byte(finding), &fields); err != nil {
+			t.Fatal(err)
+		}
+		for field := range fields {
+			others := maps.Clone(fields)
+			delete(others, field)
+			without, _ := json.Marshal(others)
+			if err := agenttest.MeetsSchema(tt.schema, []byte(tt.before+string(without)+tt.after)); !errors.Is(err, agent.ErrNoResult) {
+				t.Errorf("%s's schema gives %v, not that it refuses, for a finding without %s", name, err, field)
+			}
 		}
 	}
 }
@@ -114,12 +132,16 @@ func TestEachCallsSchemaTakesTheResultItsMovesTake(t *testing.T) {
 			t.Errorf("%s's moves take %d result types, not one: %v", c.Name(), len(results), results)
 			continue
 		}
-		ret, err := json.Marshal(map[string]any{"result": filled(results[0], "text").Interface()})
+		result := results[0]
+		if result == reflect.TypeFor[Reviewed]() {
+			result = reflect.TypeFor[Report]() // crew makes the Reviewed from the reviewers' reports
+		}
+		ret, err := json.Marshal(map[string]any{"result": filled(result, "text").Interface()})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if err := agenttest.MeetsSchema(c.Call().Schema, ret); err != nil {
-			t.Errorf("%s's schema refuses a %s: %v", c.Name(), results[0].Name(), err)
+			t.Errorf("%s's schema refuses a %s: %v", c.Name(), result.Name(), err)
 		}
 		other := []byte(`{"result":{"answer":"yes"}}`)
 		if err := agenttest.MeetsSchema(c.Call().Schema, other); !errors.Is(err, agent.ErrNoResult) {
