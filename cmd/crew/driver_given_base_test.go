@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"strings"
 	"testing"
 
@@ -160,76 +161,67 @@ func (f testCrew) wantOwnCommitsOn(t *testing.T, task Task, base string) {
 	f.wantOnOrigin(t, base)
 }
 
-func noTask(*testing.T, testCrew) Task       { return Task{} }
-func liveTask(t *testing.T, f testCrew) Task { return f.otherTask(t, otherBranch) }
-
-// The bases someone can give a task that lack the work of the parent it was built
-// on. ready makes the base's branch, and since is what happens to it after it's
-// given, before any driver runs.
-var basesOffTheParentsWork = []struct {
-	name  string
-	given string
-	ready func(t *testing.T, f testCrew) Task // the task whose branch it is, if any
-	since func(t *testing.T, f testCrew, other Task)
-	onto  string // the branch the task belongs on then
-}{
-	{"main", "main", noTask, func(*testing.T, testCrew, Task) {}, "main"},
-	{"another live task's branch", otherBranch, liveTask, func(*testing.T, testCrew, Task) {}, otherBranch},
-	{"the branch of a task that has merged since", otherBranch, liveTask, func(t *testing.T, f testCrew, other Task) {
-		f.pushFromElsewhere(t, "main", "other.go", "package a // another task's\n")
-		gitRepo{t, f.origin}.git("branch", "-D", otherBranch)
-		f.set(t, other, "status", string(Merged))
-	}, "main"},
-}
-
 // A task given a base that lacks the work of the parent it was built on goes to
 // a call, which is told what to keep: the task's own work may need the parent's.
 // It does whatever became of the parent, and wherever the PR is, and crew leaves
-// the branch and the PR as they were for the call.
+// the branch and the PR as they were for the call. TestAStepLeavesAnAbandonedParent
+// has the steps whose parent was abandoned.
 func TestAGivenBaseWithoutTheParentsWorkGoesToACall(t *testing.T) {
 	abandon := func(t *testing.T, f testCrew) { f.set(t, f.parent(), "status", string(Abandoned)) }
-	nothing := func(*testing.T, testCrew) {}
-	for _, base := range basesOffTheParentsWork {
-		for parent, was := range map[string]struct {
-			before, after func(t *testing.T, f testCrew)
-		}{
-			"abandoned first": {abandon, nothing},
-			"abandoned since": {nothing, abandon},
-			"still live":      {nothing, nothing},
-		} {
-			for pr, target := range map[string]string{"no PR": "", "its PR on the parent": parentBranch, "its PR moved too": base.given} {
-				for at, c := range map[string]struct {
-					step  worker.Step
-					moves []string
-				}{
-					"with the user": {worker.WithUser{}, []string{"ParentMoved", moveConflicted}},
-					"at a step":     {worker.Observing{}, []string{moveConflicted}},
-				} {
-					t.Run(strings.Join([]string{base.name, "parent " + parent, pr, at}, "/"), func(t *testing.T) {
-						f, task := baseCheckedTask(t, target != "")
-						if target == "" {
-							f.set(t, task, "pr_mode", "none")
-						}
-						other := base.ready(t, f)
-						was.before(t, f)
-						f.giveBase(t, task, base.given)
-						if target != "" {
-							f.prTargets(t, task, target)
-						}
-						was.after(t, f)
-						base.since(t, f, other)
-						before, start := f.branchState(t), task.Get("base_sha")
-
-						entered := f.followed(t, task, c.step, c.moves...)
-						if want := "the task's base is " + base.onto + " now, and the branch doesn't start there: move it, keeping only the task's own commits, the ones after " + start; entered.Why != want {
-							t.Errorf("the call is told %q, want %q", entered.Why, want)
-						}
-						f.wantUntouched(t, task, before)
-						f.wantPR(t, target)
-					})
-				}
+	give := func(base string) func(t *testing.T, f testCrew, task Task) {
+		return func(t *testing.T, f testCrew, task Task) { f.giveBase(t, task, base) }
+	}
+	for name, c := range map[string]struct {
+		given func(t *testing.T, f testCrew, task Task)
+		step  worker.Step // WithUser when nil
+		onto  string      // the branch the task belongs on then; main when empty
+	}{
+		"while its parent is live": {given: give("main")},
+		"when its parent was abandoned before": {given: func(t *testing.T, f testCrew, task Task) {
+			abandon(t, f)
+			f.giveBase(t, task, "main")
+		}},
+		"when its parent was abandoned since": {given: func(t *testing.T, f testCrew, task Task) {
+			f.giveBase(t, task, "main")
+			abandon(t, f)
+		}},
+		"at a step": {given: give("main"), step: worker.Observing{}},
+		"with no PR": {given: func(t *testing.T, f testCrew, task Task) {
+			f.fakes.gh.PRs = nil
+			f.set(t, task, "pr", "", "pr_base", "", "pr_state", "", "pr_mode", "none")
+			f.giveBase(t, task, "main")
+		}},
+		"with its PR moved there too": {given: func(t *testing.T, f testCrew, task Task) {
+			f.giveBase(t, task, "main")
+			f.prTargets(t, task, "main")
+		}},
+		"when it's another live task's branch": {given: func(t *testing.T, f testCrew, task Task) {
+			f.otherTask(t, otherBranch)
+			f.giveBase(t, task, otherBranch)
+		}, onto: otherBranch},
+		"when it's the branch of a task that has merged since": {given: func(t *testing.T, f testCrew, task Task) {
+			other := f.otherTask(t, otherBranch)
+			f.giveBase(t, task, otherBranch)
+			f.mergeCommit(t, otherBranch)
+			f.set(t, other, "status", string(Merged))
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, _ := handedOverOnAParent(t)
+			c.given(t, f, task)
+			before, start, target := f.branchState(t), task.Get("base_sha"), task.Get("pr_base")
+			step, moves := worker.Step(worker.WithUser{}), []string{"ParentMoved", moveConflicted}
+			if c.step != nil {
+				step, moves = c.step, []string{moveConflicted}
 			}
-		}
+
+			entered := f.followed(t, task, step, moves...)
+			if want := "the task's base is " + cmp.Or(c.onto, "main") + " now, and the branch doesn't start there: move it, keeping only the task's own commits, the ones after " + start; entered.Why != want {
+				t.Errorf("the call is told %q, want %q", entered.Why, want)
+			}
+			f.wantUntouched(t, task, before)
+			f.wantPR(t, target)
+		})
 	}
 }
 
