@@ -26,7 +26,9 @@ const (
 //
 // Making it takes about a hundred git processes, so the first test that needs
 // it makes it, and each test gets a copy. The copy is always put where the first
-// was made, since its files name each other by their full paths.
+// was made, since its files name each other by their full paths. A test gets
+// only those files and the PR: whatever else making them leaves in the fakes or
+// the environment is lost.
 func handedOverOnAParent(t *testing.T) (testCrew, Task, string) {
 	t.Helper()
 	startingStack.once.Do(func() {

@@ -1139,7 +1139,7 @@ func (oneFrame) Init() tea.Cmd { return tea.Quit }
 // width by height whose terminal shows no colour, as it writes to the terminal.
 func drawnWithoutColour(t *testing.T, m *liveStatus, width, height int) string {
 	t.Helper()
-	// The program sends the size too, but may quit before it does.
+	// The program may quit, and draw the view, before its own size message comes.
 	m.Update(tea.WindowSizeMsg{Width: width, Height: height})
 	var out strings.Builder
 	p := tea.NewProgram(oneFrame{m}, tea.WithInput(nil), tea.WithOutput(&out), tea.WithWindowSize(width, height),

@@ -8,7 +8,11 @@
 # variables, which Go doesn't allow in parallel tests.
 #
 # Every process gets the flags go test gives the binary, -timeout's limit among
-# them. With -run or -coverprofile there's one process, as without this script.
+# them. With -run or -coverprofile there's one process, as without this script:
+# each process here needs a -run of its own, and they'd all write one profile.
+#
+# The output comes once every process has ended. And go test caches no result
+# with -exec, so every test runs each time.
 #
 # CI's Mac runs this too, with bash 3.2 and macOS's own awk and xargs.
 set -euo pipefail
@@ -32,11 +36,16 @@ awk -v n="$processes" '
   { names[NR % n] = names[NR % n] "|" $0 }
   END { for (i in names) print "^(" substr(names[i], 2) ")$" }' "$out/tests" >"$out/patterns"
 
-# xargs rather than bash's &, whose processes ignore the interrupt that some
-# tests send. Each writes to a file of its own, so their output doesn't mix.
+# Runs a command with its output in a file of its own, so that it doesn't mix
+# with the others'.
+to_a_file() { "$@" >"$(mktemp "$out/output.XXXXXX")" 2>&1; }
+export -f to_a_file
+
+# xargs adds one pattern after -test.run in each process. It's xargs rather than
+# bash's &, whose processes ignore the interrupt that some tests send.
 status=0
-# shellcheck disable=SC2016  # the inner bash expands these
-xargs -n 1 -P "$processes" bash -c '"$@" >"$(mktemp "$out/output.XXXXXX")" 2>&1' run \
+# shellcheck disable=SC2016  # the inner bash expands $@
+xargs -n 1 -P "$processes" bash -c 'to_a_file "$@"' bash \
   "$binary" "$@" -test.run <"$out/patterns" || status=1
 cat "$out"/output.*
 exit "$status"
