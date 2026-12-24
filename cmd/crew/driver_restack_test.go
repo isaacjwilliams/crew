@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
@@ -87,7 +88,7 @@ func TestATaskWithTheUserStaysWhile(t *testing.T) {
 		"it's on its base": {func(*testing.T, testCrew, Task) {}, ""},
 		"its parent needs a restack of its own": {func(t *testing.T, f testCrew, task Task) {
 			parentGetsCommits(t, f)
-			f.otherTask(t)
+			f.otherTask(t, otherBranch)
 			f.set(t, f.parent(), "base", otherBranch)
 			gitRepo{t, f.repo}.git("branch", parentBranch, "origin/"+parentBranch)
 		}, "needs a restack of its own first"},
@@ -160,6 +161,19 @@ func TestATaskWithTheUserIsSentToATargetOnce(t *testing.T) {
 			f.followed(t, task, worker.WithUser{}, c.want...)
 		})
 	}
+}
+
+// The last restack or retarget is the one recorded last, though an earlier one is
+// timed after it: it came from a machine whose clock was fast, say.
+func TestTheLastTargetSentGoesByTheOrderNotTheTimes(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	f.prTargets(t, task, "main")
+	f.enter(t, task, worker.Retargeting{Base: parentBranch})
+	f.enter(t, task, worker.Restacking{Target: "1234567"})
+	dateAhead(t, task, 24*time.Hour, func(_ []Record, r Record) bool {
+		return r.Stepped() != nil && r.Stepped().Step == worker.Retargeting{}.Name()
+	})
+	f.followed(t, task, worker.WithUser{}, "BaseChanged", "Retargeted", moveHandedOver)
 }
 
 // A restack that needs judgment goes to a call, told what it faces, with the
@@ -477,7 +491,7 @@ func TestARestackWhoseParentIsAbandonedAsksTheLead(t *testing.T) {
 	}
 	before := f.branchState(t)
 	f.followed(t, task, worker.Restacking{}, "Clean", "AskedBase")
-	entered, _ := newest(recordsAfter(t, task, 0), func(r Record) bool { return r.Stepped() != nil && r.Stepped().Move == "Clean" })
+	entered, _ := lastDriverRecord(recordsAfter(t, task, 0), func(r Record) bool { return r.Stepped() != nil && r.Stepped().Move == "Clean" })
 	if want := parentTask + " was abandoned, so crew left the branch where it was"; entered.Stepped().Why != want {
 		t.Errorf("the hand-over was entered because %q, want %q", entered.Stepped().Why, want)
 	}
@@ -490,7 +504,7 @@ func TestARestackWhoseParentIsAbandonedAsksTheLead(t *testing.T) {
 // commits that parent made.
 func TestARestackOffAnUnmergedParentGoesToACall(t *testing.T) {
 	f, task, _ := handedOverOnAParent(t)
-	f.otherTask(t)
+	f.otherTask(t, otherBranch)
 	if err := f.parent().SetStatus(Abandoned, "test"); err != nil {
 		t.Fatal(err)
 	}
@@ -505,13 +519,3 @@ func TestARestackOffAnUnmergedParentGoesToACall(t *testing.T) {
 }
 
 const otherBranch = "agent/other"
-
-// otherTask is a task in flight whose branch, otherBranch, has a commit of its
-// own over main, on origin and as the task's repo last fetched it.
-func (f testCrew) otherTask(t *testing.T) {
-	t.Helper()
-	gitRepo{t, f.origin}.git("branch", otherBranch, "main")
-	reportTask(t, f.Crew, "p", "002-other", false, "project: p", "status: pr-open", "base: main", "branch: "+otherBranch)
-	f.pushFromElsewhere(t, otherBranch, "other.go", "package a // another task's\n")
-	gitRepo{t, f.repo}.git("fetch", "-q", "origin")
-}

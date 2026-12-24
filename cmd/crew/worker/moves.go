@@ -115,9 +115,9 @@ func (AddressingReview) Incomplete(ReviewAddressed) HandingOver { return Handing
 func (HandingOver) HandedOver() WithUser { return WithUser{} }
 
 // crew hand-over's refusals, by what settles them: the task has no PR; its PR
-// has no text recorded; the evidence is missing, wasn't run, or is older than the
-// branch's own work; no automated review is recorded while AUTO_REVIEWS is above
-// 0; the task is high risk, and has no security review.
+// has no text recorded; the evidence is missing, wasn't run, says its check
+// failed, or is older than the branch's own work; no automated review is recorded
+// while AUTO_REVIEWS is above 0; the task is high risk, and has no security review.
 func (HandingOver) RefusedNoPR(why string) OpeningPR             { return OpeningPR{} }
 func (HandingOver) RefusedNoText(why string) OpeningPR           { return OpeningPR{TextOnly: true} }
 func (HandingOver) RefusedEvidence(why string) GatheringEvidence { return GatheringEvidence{} }

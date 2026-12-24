@@ -68,7 +68,7 @@ func (d driver) followBase(records []Record, step worker.WithUser) (*stepMove, e
 // it couldn't settle (the branch of an abandoned parent, say), or undo what someone
 // has done since (point the PR elsewhere, say).
 func unlessLast(records []Record, next stepMove) *stepMove {
-	last, _ := newest(records, func(r Record) bool {
+	last, _ := lastDriverRecord(records, func(r Record) bool {
 		s := r.Stepped()
 		return s != nil && (s.Step == worker.Restacking{}.Name() || s.Step == worker.Retargeting{}.Name())
 	})

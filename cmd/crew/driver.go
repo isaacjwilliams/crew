@@ -32,13 +32,14 @@ type prompter func(Task, worker.Caller) (string, error)
 const byCrewDrive = "crew drive"
 
 // drive runs t's steps until t waits on someone, has ended, or has to wait: for
-// origin or GitHub, for a pause to end, or for a usage limit to lift. It first
-// picks up a call that a driver before it left. A call that's refused, fails or
-// dies runs again, up to maxTries. One that couldn't resume its session runs
-// again too, and doesn't count. The driver fails when it can't end what a call
-// started, when it can't tell whether a usage limit holds the project, and when
-// it can't record what it did. A wait is no failure: it goes in drive.log, and
-// the next driver tries again.
+// origin or GitHub, for a pause to end, for a usage limit to lift, or for a
+// restack of t that opened just before a call to be settled. It first picks up a
+// call that a driver before it left. A call that's refused, fails or dies runs
+// again, up to maxTries. One that couldn't resume its session runs again too,
+// and doesn't count. The driver fails when it can't end what a call started,
+// when it can't tell whether a usage limit holds the project, and when it can't
+// record what it did. A wait is no failure: it goes in drive.log, and the next
+// driver tries again.
 func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 	held, err := c.driverLock(t)
 	if err != nil {
@@ -69,8 +70,9 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 }
 
 // advance does what the task's place calls for: it picks up a call another
-// driver left, makes crew's own move, takes a kept return or runs the step's
-// call. rests is whether there's nothing to do there.
+// driver left, settles a restack crew was stopped in, makes crew's own move,
+// takes a kept return or runs the step's call. rests is whether there's nothing
+// to do there.
 func (d driver) advance(p taskPlace) (rests bool, err error) {
 	if p.open != nil {
 		if err := d.pickUp(p); err != nil {
@@ -78,6 +80,13 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 		}
 		d.syncWithOrigin() // drive's first sync left the branch alone, with the call open
 		return false, nil
+	}
+	// Before anything the step does: its call starts in the worktree the restack
+	// left, and crew's own moves read the branch. An ended task makes neither, and
+	// its branch is no longer crew's to move.
+	_, restacking := openRestack(p.records)
+	if _, ongoing := p.step.(worker.Ongoing); restacking && ongoing {
+		return false, d.lockAndSettleRestack()
 	}
 	// Before the check for a resting step: one that waits on a question rests
 	// only until it's answered.
@@ -149,7 +158,7 @@ type taskPlace struct {
 	records []Record // all the task's
 	at      Record   // the one that says which step
 	step    worker.Step
-	// open is the task's newest call while it has no end on record. The driver
+	// open is the task's last call while it has no end on record. The driver
 	// that made it is gone: this one holds the lock. Something the call started
 	// may still run, and no other call can start beside it.
 	open *Record
@@ -172,7 +181,7 @@ func (d driver) current() (taskPlace, error) {
 		return taskPlace{}, fail("%s is in no step", d.task.ID())
 	}
 	p := taskPlace{records: records, at: at, step: step}
-	last, called := newest(records, func(r Record) bool { return r.Called() != nil })
+	last, called := lastDriverRecord(records, func(r Record) bool { return r.Called() != nil })
 	end, ended := endOf(records, last.ID)
 	if called && !ended {
 		p.open = &last

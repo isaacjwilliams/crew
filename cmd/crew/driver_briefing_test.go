@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
@@ -195,6 +196,14 @@ func TestPRTitle(t *testing.T) {
 		"one that asked a question first": {
 			calls: func(t *testing.T, task Task) {
 				returnedCall(t, task, worker.OpeningPR{}, asked)
+				returnedCall(t, task, worker.OpeningPR{}, titled("Cache search"))
+			},
+			title: "Cache search", ok: true,
+		},
+		"one timed ahead that asked, before it": {
+			calls: func(t *testing.T, task Task) {
+				returnedCall(t, task, worker.OpeningPR{}, asked)
+				dateAhead(t, task, time.Hour, endedCall)
 				returnedCall(t, task, worker.OpeningPR{}, titled("Cache search"))
 			},
 			title: "Cache search", ok: true,

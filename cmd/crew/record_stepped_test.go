@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
@@ -47,7 +48,7 @@ func addUnchecked(t *testing.T, task Task, s Stepped) Record {
 		t.Fatal(err)
 	}
 	r := newRecord("test", records)
-	r.Payload = &s
+	r.Payload, r.After = &s, latest(records)
 	line, err := json.Marshal(r)
 	if err != nil {
 		t.Fatal(err)
@@ -107,6 +108,23 @@ func TestStuckBecause(t *testing.T) {
 	add(t, task, Record{Payload: &Stepped{Step: "observing", Move: "Under"}})
 	if err := stuckBecause(task); err != nil {
 		t.Errorf("at a step crew has, the task is still stuck because %v", err)
+	}
+}
+
+// It's the step the task entered last that counts, though an earlier one's
+// record is timed later.
+func TestStuckBecauseOfTheLastStepWhateverTheTimes(t *testing.T) {
+	_, task, why := stuckTask(t)
+	dateAhead(t, task, time.Hour, currentStep)
+	add(t, task, Record{Payload: &Stepped{Step: "observing", Move: "Under"}})
+	if err := stuckBecause(task); err != nil {
+		t.Errorf("past a step crew lacks, the task is still stuck because %v", err)
+	}
+
+	dateAhead(t, task, 2*time.Hour, currentStep)
+	addUnchecked(t, task, Stepped{Step: "waiting", Move: "Implemented"})
+	if err := stuckBecause(task); err == nil || err.Error() != why {
+		t.Errorf("back at a step crew lacks, the task is stuck because %v, want %s", err, why)
 	}
 }
 
