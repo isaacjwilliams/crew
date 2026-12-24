@@ -335,12 +335,12 @@ func (d driver) leave(step worker.Step, end *CallEnded, question *Question, move
 	return nil
 }
 
-// stepped is the record of next's move out of step, made at the worktree's head.
+// stepped is the record of next's move out of step, made at the branch's head.
 func (d driver) stepped(step worker.Step, next stepMove) (*Stepped, error) {
 	if err := worker.CheckMoveFrom(step, next.name); err != nil {
 		return nil, err
 	}
-	head, err := git(d.task.Worktree(), "rev-parse", "HEAD")
+	head, err := branchHead(d.task)
 	if err != nil {
 		return nil, err
 	}
