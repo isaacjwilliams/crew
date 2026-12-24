@@ -133,3 +133,28 @@ func splitQuestion(d driver, p worker.SplitPlan) (Question, error) {
 	q.Kind, q.Text = QuestionSplit, strings.Join(text, "\n")
 	return q, nil
 }
+
+// takeChoice moves the task on from s once its question is answered, by the
+// choice the answer records and never its words: to the observer, or to wait on
+// the lead, whom it asks to open the pieces. chosen is false while there's no
+// choice.
+func (d driver) takeChoice(records []Record, s worker.SizeQuestion) (chosen bool, err error) {
+	_, answer := answerTo(records, s.Question)
+	if answer == nil {
+		return false, nil
+	}
+	switch answer.Choice {
+	case worker.ChoseReview:
+		return true, d.ownMove(s, stepMove{"ReviewAnyway", s.ReviewAnyway()}, "")
+	case worker.ChoseSplit:
+		q := Question{Kind: QuestionOpenPieces, Asker: "crew", For: leadOf(d.task), Text: "Split as question " + s.Question + " proposes: open its pieces as tasks and abandon this one."}
+		if answer.Text != "" {
+			q.Text += "\nWhat was said with the choice:\n" + answer.Text
+		}
+		if err := d.leave(s, nil, &q, func(string) stepMove { return stepMove{"Split", s.Split()} }); err != nil {
+			return false, fail("%s goes no further: crew couldn't ask the lead to open the pieces: %v", d.task.ID(), err)
+		}
+		return true, nil
+	}
+	return false, nil
+}

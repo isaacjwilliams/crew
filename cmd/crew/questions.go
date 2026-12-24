@@ -316,6 +316,8 @@ func (q Question) about() string {
 		return "step out of tries"
 	case QuestionHandOver:
 		return "refused hand-over"
+	case QuestionOpenPieces:
+		return "chosen split"
 	case QuestionBase:
 		return "abandoned parent"
 	}

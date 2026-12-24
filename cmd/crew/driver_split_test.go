@@ -1,9 +1,12 @@
 package main
 
 import (
+	"os"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
@@ -175,5 +178,127 @@ Give the choice, and in quotes after it anything you want to say:
 				t.Errorf("the open question let %d calls start", len(calls))
 			}
 		})
+	}
+}
+
+// answerSplit answers the split question with given, through crew answer.
+func answerSplit(t *testing.T, f testCrew, q Item, given ...string) {
+	t.Helper()
+	done := watchTerminal(t)
+	err := cmdAnswer(f.Crew, append([]string{testTask, q.ID}, given...))
+	if done(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The recorded choice alone moves the task, whatever words came with it: to
+// the observer, or to wait on an ask to open the pieces.
+func TestDriverMovesByTheSplitChoice(t *testing.T) {
+	for name, c := range map[string]struct {
+		given []string
+		at    string
+		words string // what the ask to open the pieces passes on
+	}{
+		"split":                         {[]string{"--split"}, "split-chosen", ""},
+		"split, with a change":          {[]string{"--split", "with one change: piece 1 takes\nthe help text."}, "split-chosen", "with one change: piece 1 takes\nthe help text."},
+		"split, with words against it":  {[]string{"--split", "no, review it as it is"}, "split-chosen", "no, review it as it is"},
+		"review":                        {[]string{"--review"}, "observing", ""},
+		"review, with words against it": {[]string{"--review", "yes, split it"}, "observing", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, q := proposed(t, "goal: 004-dates")
+			answerSplit(t, f, q, c.given...)
+			f.driveTurns(t, task, takingTurns(t))
+			if at := lastStep(t, task); at != c.at {
+				t.Errorf("the task is at %s, want %s", at, c.at)
+			}
+			asks := items(recordsAfter(t, task, 0), kindQuestion)[1:]
+			if c.at == "observing" {
+				if len(asks) > 0 {
+					t.Errorf("the choice to review left the asks %+v", asks)
+				}
+				return
+			}
+			text := "Split as question " + q.ID + " proposes: open its pieces as tasks and abandon this one."
+			if c.words != "" {
+				text += "\nWhat was said with the choice:\n" + c.words
+			}
+			if want := (Question{Kind: QuestionOpenPieces, Asker: "crew", For: "goal-lead", Text: text}); len(asks) != 1 || !asks[0].Open() || *asks[0].Question() != want {
+				t.Errorf("the choice to split left the asks %+v, want one open: %+v", asks, want)
+			}
+		})
+	}
+}
+
+// splitStops stop a driver as it asks about a split, and say whether the
+// question and the move that waits on it are then on record. The question's
+// item, for people, is written once they are.
+var splitStops = map[string]struct {
+	at    func(*testing.T, testCrew, Task) string
+	moved bool
+}{
+	"writing the records":    {driverWriteFailures["a write"], false},
+	"committing the records": {driverWriteFailures["the commit"], false},
+	"writing the question's item": {func(t *testing.T, _ testCrew, task Task) string {
+		failWrite(t, task.Path, 1)
+		return ""
+	}, true},
+}
+
+// However a driver is stopped as it asks whether to split, or asks to open the
+// pieces, the question and the move that waits on it are on record together or
+// not at all. The next driver asks what wasn't asked, and nothing twice.
+func TestDriverStartedAgainAsksAboutASplitOnce(t *testing.T) {
+	for asking, c := range map[string]struct {
+		ready     func(t *testing.T) (testCrew, Task, *watchedAgent)
+		inCall    bool // the driver asks once a call has returned
+		from, to  string
+		questions []QuestionKind
+	}{
+		"whether to split": {func(t *testing.T) (testCrew, Task, *watchedAgent) {
+			f, task, made := proposingOn(t)
+			return f, task, watched(t, agenttest.Returns(returning(splitInTwo(made))))
+		}, true, "proposing-split", "size-question", []QuestionKind{QuestionSplit}},
+		"to open the pieces": {func(t *testing.T) (testCrew, Task, *watchedAgent) {
+			f, task, q := proposed(t)
+			answerSplit(t, f, q, "--split")
+			return f, task, watched(t)
+		}, false, "size-question", "split-chosen", []QuestionKind{QuestionSplit, QuestionOpenPieces}},
+	} {
+		for stop, s := range splitStops {
+			t.Run(asking+", stopped "+stop, func(t *testing.T) {
+				nothingLeftRunning(t)
+				f, task, a := c.ready(t)
+				if c.inCall {
+					a.during = func() { s.at(t, f, task) }
+				} else {
+					s.at(t, f, task)
+				}
+				check := func(when, at string, questions []QuestionKind) {
+					t.Helper()
+					var asked []QuestionKind
+					for _, q := range items(recordsAfter(t, task, 0), kindQuestion) {
+						asked = append(asked, q.Question().Kind)
+					}
+					if is := lastStep(t, task); is != at || !slices.Equal(asked, questions) {
+						t.Errorf("%s, the task is at %s with the questions %q, want %s with %q", when, is, asked, at, questions)
+					}
+				}
+
+				if err := f.driveWith(task, a); (err == nil) != s.moved {
+					t.Errorf("the driver says %v, want an error: %t", err, !s.moved)
+				}
+				if s.moved {
+					check("stopped", c.to, c.questions)
+				} else {
+					check("stopped", c.from, c.questions[:len(c.questions)-1])
+				}
+				os.Remove(f.path(".git", "hooks", "pre-commit"))
+				if err := f.driveWith(task, watched(t)); err != nil {
+					t.Fatal(err)
+				}
+				check("driven again", c.to, c.questions)
+			})
+		}
 	}
 }

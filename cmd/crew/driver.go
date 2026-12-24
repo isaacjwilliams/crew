@@ -79,6 +79,11 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 	}
 	// Before the check for a resting step: one that waits on a question rests
 	// only until it's answered.
+	if s, waits := p.step.(worker.SizeQuestion); waits {
+		if chosen, err := d.takeChoice(p.records, s); err != nil || chosen {
+			return false, err
+		}
+	}
 	next, err := d.crewsMove(p.step)
 	if err != nil {
 		return false, err
