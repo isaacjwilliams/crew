@@ -247,7 +247,10 @@ func TestDriverRunsACallAgainWhoseDriverDied(t *testing.T) {
 			untilLeft := func() { <-a.exited }
 			if c.runs {
 				allowGroups(t)
-				untilLeft = func() { waitForGroup(t, a.started[0].Group) }
+				untilLeft = func() {
+					endAtCleanup(t, a)
+					waitForGroup(t, a.started[0].Group)
+				}
 			} else {
 				nothingLeftRunning(t)
 			}
@@ -698,6 +701,23 @@ func runInGroup(t *testing.T, g proc.Group) {
 	go cmd.Wait()
 	t.Cleanup(func() { g.End(0) })
 	waitForGroup(t, g)
+}
+
+// endAtCleanup ends the agent's newest call once t ends, unless it has exited.
+// It ends the call's group again and again, since the call may join it late.
+func endAtCleanup(t *testing.T, a *watchedAgent) {
+	g, exited := a.started[len(a.started)-1].Group, a.exited
+	t.Cleanup(func() {
+		waitUntil(t, "the call exited", func() bool {
+			select {
+			case <-exited:
+				return true
+			default:
+				g.End(0)
+				return false
+			}
+		})
+	})
 }
 
 // waitForGroup waits until something runs in the group.
