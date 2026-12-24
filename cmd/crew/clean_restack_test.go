@@ -1559,50 +1559,45 @@ func TestATickFinishesARestackCrewWasStoppedIn(t *testing.T) {
 	}
 }
 
-// Whether a restack's push reached origin decides what the next crew restack
-// --tick records of it, on a branch that had merged its new base in, and so
-// held the commit the rebase moves onto all along, as on any other. A push that
-// didn't leaves the task as it was, and the restack due, for the next crew
-// restack to make.
-func TestACutShortRestackIsRecordedOnlyOnceItsPushReachedOrigin(t *testing.T) {
-	for _, mergedBaseIn := range []bool{false, true} {
-		for _, s := range restackStops {
-			t.Run(fmt.Sprintf("%s, merged its new base in: %v", s.name, mergedBaseIn), func(t *testing.T) {
-				f, task, _ := handedOverOnAParent(t)
-				old := task.Get("base_sha")
-				onto, base := parentMoves[1].move(t, f)
-				if mergedBaseIn {
-					f.mergeMainIn(t)
-				}
-				before := f.branchState(t)
-				f.stoppedRestack(t, task, onto, base, s.stop)
-				pushes := countPushes(t, f)
+// A branch that had merged its new base in held the commit the rebase moves onto
+// all along. The next crew restack --tick still records a restack of it only
+// when its push reached origin. Otherwise the task stays as it was, and the
+// restack due, for the next crew restack to make.
+func TestACutShortRestackOfABranchThatMergedItsNewBase(t *testing.T) {
+	for _, s := range restackStops {
+		t.Run(s.name, func(t *testing.T) {
+			f, task, _ := handedOverOnAParent(t)
+			old := task.Get("base_sha")
+			onto, base := parentMoves[1].move(t, f)
+			f.mergeMainIn(t)
+			before := f.branchState(t)
+			f.stoppedRestack(t, task, onto, base, s.stop)
+			pushes := countPushes(t, f)
 
-				if err := f.restackTick(); err != nil {
-					t.Fatalf("restack --tick: %v", err)
+			if err := f.restackTick(); err != nil {
+				t.Fatalf("restack --tick: %v", err)
+			}
+			if reached := s.pushes == 0; reached {
+				if task.Base() != base || task.Get("base_sha") != onto {
+					t.Errorf("the task's base is %s at %s, want %s at %s", task.Base(), task.Get("base_sha"), base, onto)
 				}
-				if reached := s.pushes == 0; reached {
-					if task.Base() != base || task.Get("base_sha") != onto {
-						t.Errorf("the task's base is %s at %s, want %s at %s", task.Base(), task.Get("base_sha"), base, onto)
-					}
-				} else {
-					f.wantUntouched(t, task, before)
-					f.wantDue(t, task, parentTask+" merged", old)
-				}
+			} else {
+				f.wantUntouched(t, task, before)
+				f.wantDue(t, task, parentTask+" merged", old)
+			}
 
-				if err := f.restack(); err != nil {
-					t.Fatalf("restack: %v", err)
-				}
-				f.wantOn(t, task, onto, base, old, 1+s.pushes)
-				f.wantOnOrigin(t, base)
-				if n := pushes(); n != s.pushes {
-					t.Errorf("crew pushed %d time(s), want %d", n, s.pushes)
-				}
-				if n := len(f.fakes.claude.Launches); n != 0 {
-					t.Errorf("crew started %d session(s), want none", n)
-				}
-			})
-		}
+			if err := f.restack(); err != nil {
+				t.Fatalf("restack: %v", err)
+			}
+			f.wantOn(t, task, onto, base, old, 1+s.pushes)
+			f.wantOnOrigin(t, base)
+			if n := pushes(); n != s.pushes {
+				t.Errorf("crew pushed %d time(s), want %d", n, s.pushes)
+			}
+			if n := len(f.fakes.claude.Launches); n != 0 {
+				t.Errorf("crew started %d session(s), want none", n)
+			}
+		})
 	}
 }
 

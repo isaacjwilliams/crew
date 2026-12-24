@@ -29,13 +29,12 @@ const byCrewDrive = "crew drive"
 
 // drive runs t's steps until t waits on someone or has ended, a step's work
 // waits on origin or GitHub, or no call may start: t's project is paused, or a
-// restack of t opened just before the call. It
-// first picks up a call that a driver before it left. A call that's refused,
-// fails or dies runs again, up to maxTries. One that couldn't resume its session
-// runs again too, and doesn't count. The driver fails when a call reaches a
-// usage limit, when it can't end what a call started, and when it can't record
-// what it did. A wait is no failure: it goes in drive.log, and the next driver
-// tries again.
+// restack of t opened just before the call. It first picks up a call that a
+// driver before it left. A call that's refused, fails or dies runs again, up to
+// maxTries. One that couldn't resume its session runs again too, and doesn't
+// count. The driver fails when a call reaches a usage limit, when it can't end
+// what a call started, and when it can't record what it did. A wait is no
+// failure: it goes in drive.log, and the next driver tries again.
 func (c *Crew) drive(t Task, a agent.Agent, prompt func(worker.Caller) string) error {
 	held, err := c.driverLock(t)
 	if err != nil {
@@ -66,7 +65,8 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt func(worker.Caller) string) e
 
 // advance does what the task's place calls for: it picks up a call another
 // driver left, settles a restack crew was stopped in, makes crew's own move,
-// takes a kept return or runs the step's call. rests is whether there's nothing to do there.
+// takes a kept return or runs the step's call. rests is whether there's nothing
+// to do there.
 func (d driver) advance(p taskPlace) (rests bool, err error) {
 	if p.open != nil {
 		if err := d.pickUp(p); err != nil {

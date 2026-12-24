@@ -28,7 +28,13 @@ func (f testCrew) whereCallsStart(t *testing.T, task Task) (starts []string, err
 func (f testCrew) whereItIs(t *testing.T, task Task) string {
 	t.Helper()
 	wt := gitRepo{t, f.worktree()}
-	return fmt.Sprintf("%s at %s, on %s at %s", wt.git("rev-parse", "--abbrev-ref", "HEAD"), wt.git("rev-parse", "HEAD"), task.Base(), task.Get("base_sha"))
+	return workAt(wt.git("rev-parse", "--abbrev-ref", "HEAD"), wt.git("rev-parse", "HEAD"), task.Base(), task.Get("base_sha"))
+}
+
+// workAt is how whereItIs says that a worktree has branch checked out, at tip,
+// with the task's base on record as base, at baseSHA.
+func workAt(branch, tip, base, baseSHA string) string {
+	return fmt.Sprintf("%s at %s, on %s at %s", branch, tip, base, baseSHA)
 }
 
 // wantOneStart checks that one call started, with the task's work where want
@@ -46,8 +52,8 @@ func wantOneStart(t *testing.T, task Task, starts []string, want string) {
 // made or where it was, with the base on record to match.
 func TestDriverSettlesARestackBeforeAStepThatChecksNoBase(t *testing.T) {
 	for _, by := range []string{byCrewDrive, "crew restack"} {
-		for i, s := range restackStops {
-			if by == byCrewDrive && i == 2 {
+		for _, s := range restackStops {
+			if onlyOnOrigin := s.pushes == 0 && !s.movedHere; onlyOnOrigin && by == byCrewDrive {
 				continue // a base check moves the branch here before it pushes
 			}
 			t.Run(by+", stopped "+s.name, func(t *testing.T) {
@@ -57,7 +63,7 @@ func TestDriverSettlesARestackBeforeAStepThatChecksNoBase(t *testing.T) {
 				f.enter(t, task, worker.AddressingObserver{})
 				f.stoppedRestackBy(t, task, by, onto, base, s.stop)
 				if s.pushes == 0 { // the rebase was made
-					want = fmt.Sprintf("%s at %s, on %s at %s", testBranch, f.originsBranch(t), base, onto)
+					want = workAt(testBranch, f.originsBranch(t), base, onto)
 				}
 
 				starts, _ := f.whereCallsStart(t, task)
@@ -93,7 +99,7 @@ func TestDriverWaitsForOriginToSettleARestack(t *testing.T) {
 
 	comeBack()
 	starts, _ = f.whereCallsStart(t, task)
-	wantOneStart(t, task, starts, fmt.Sprintf("%s at %s, on %s at %s", testBranch, f.originsBranch(t), base, onto))
+	wantOneStart(t, task, starts, workAt(testBranch, f.originsBranch(t), base, onto))
 }
 
 // No call starts while a crew restack is still at work. The driver leaves the
@@ -118,7 +124,7 @@ func TestNoCallStartsWhileCrewRestackIsAtWork(t *testing.T) {
 		t.Fatalf("restack: %v", err)
 	}
 	starts, _ = f.whereCallsStart(t, task)
-	wantOneStart(t, task, starts, fmt.Sprintf("%s at %s, on %s at %s", testBranch, f.originsBranch(t), base, onto))
+	wantOneStart(t, task, starts, workAt(testBranch, f.originsBranch(t), base, onto))
 }
 
 // A restack that opens while the driver prepares a call keeps the call from
