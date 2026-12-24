@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 )
 
@@ -290,11 +291,24 @@ func (rs *Restack) tipOnOrigin(repo string) string {
 	return tip
 }
 
-// madeIn says whether rev, in repo, holds rs's rebase: the commit rs moved the
-// branch onto, without the branch's tip from before. A branch that merged its
-// new base in already holds that commit, with no rebase made.
+// madeIn says whether rev, in repo, holds rs's rebase: it's built on the commit
+// rs moved the branch onto, without the branch's tip from before. A branch that
+// merged its new base in holds that commit with no rebase made, but only as a
+// merge's second parent.
 func (rs *Restack) madeIn(repo, rev string) bool {
-	return gitOK(repo, "merge-base", "--is-ancestor", rs.Onto, rev) && !gitOK(repo, "merge-base", "--is-ancestor", rs.From, rev)
+	if rev == "" || gitOK(repo, "merge-base", "--is-ancestor", rs.From, rev) {
+		return false
+	}
+	builtOn, _ := git(repo, "rev-list", "--first-parent", rev)
+	return slices.Contains(strings.Fields(builtOn), rs.Onto)
+}
+
+// reattach checks the branch, which is at tip, out again in the worktree wt when
+// HEAD is detached there. A worktree that's on a branch stays on it, whichever
+// it is. It's false when it can't.
+func (rs *Restack) reattach(wt, tip string) bool {
+	on, _ := git(wt, "symbolic-ref", "--quiet", "HEAD")
+	return on != "" || switchTo(wt, "refs/heads/"+rs.Branch, tip, rs.Branch)
 }
 
 // moveBranch moves the branch here to commit, and checks it out in the worktree
@@ -331,11 +345,14 @@ func (rs *Restack) taskAsFound(ls []string) bool {
 // finishCutShort finishes stopped, a restack of t that crew was stopped in: one
 // it recorded and never ended, crew killed, say. It keeps a rebase that was made
 // (takeRebase), and records what that made true, with no second rebase or push
-// and no session. A crew restack's is recorded as that crew restack would have
-// (finishRestack), and a base check's as the next driver would (recordSettled):
-// finishRestack records a base only for a handed-over task, and a base check
-// comes before the hand-over. When no rebase was made, it gives the restack up,
-// which is still due.
+// and no session:
+//   - a crew restack's counts only once origin has it, and is recorded as that
+//     crew restack would have (finishRestack);
+//   - a base check's counts once the branch here has it, and is recorded as the
+//     next driver would (recordSettled): finishRestack records a base only for a
+//     handed-over task, and a base check comes before the hand-over.
+//
+// Otherwise it gives the restack up, which is still due.
 //
 // Call it with t's restack lock held, so that no crew restack is still at it,
 // and without the ledger lock. It returns holding the ledger lock, unless it
@@ -353,11 +370,10 @@ func (c *Crew) finishCutShort(p *Project, t Task, stopped Record) error {
 	// The worktree is the one makeMissingWorktree made sure of, named by the
 	// task's ID. The task file may name another by the time the fetch is done.
 	wt := p.taskWorktree(t)
-	var unfetched error
-	if !gitOK(p.Repo(), "fetch", "--quiet", "origin") {
-		unfetched = notYet("git fetch failed")
+	if !gitOK(p.Repo(), "fetch", "--quiet", "origin") && pushesFirst(stopped) {
+		return cantSeeOrigin(t, notYet("git fetch failed"))
 	}
-	rebased, err := takeRebase(t, wt, stopped, unfetched)
+	rebased, pushed, err := takeRebase(t, wt, stopped, nil)
 	if err != nil {
 		return err
 	}
@@ -366,13 +382,13 @@ func (c *Crew) finishCutShort(p *Project, t Task, stopped Record) error {
 	}
 	ended := RestackEnded{}
 	switch {
-	case rebased == "":
-		t.Log(fmt.Sprintf("restack (%s): crew was stopped before its push went through, and gave it up", rs.Reason))
-	case !pushesFirst(stopped):
-		err = rs.recordSettled(t)
-	default:
+	case pushesFirst(stopped) && pushed:
 		_, err = finishRestack(t, stopped, wt, rebased)
 		ended.Pushed = true
+	case !pushesFirst(stopped) && rebased != "":
+		err = rs.recordSettled(t)
+	default:
+		t.Log(fmt.Sprintf("restack (%s): crew was stopped before its push went through, and gave it up", rs.Reason))
 	}
 	if err != nil {
 		return err
@@ -381,37 +397,49 @@ func (c *Crew) finishCutShort(p *Project, t Task, stopped Record) error {
 }
 
 // takeRebase finds the rebase of stopped, a restack of t that crew was stopped
-// in, and leaves the worktree wt on the task's branch: at the rebase, whose tip
-// it returns, or where the branch was, when none was made. It then returns "".
+// in, and leaves the worktree wt on a branch. rebased is the tip of the branch
+// here, when that holds the rebase now, or "" when none was made and the branch
+// is where it was. pushed says that origin has the rebase, as last fetched.
 //
-// A rebase was made once the branch holds it, here or on origin as last fetched.
-// unfetched is why that last fetch failed, if it did. takeRebase fails with it
-// when only origin can say whether crew restack's push went through: a second
-// rebase could never be pushed over the first.
+// It never drops a commit: when origin has the rebase, and the branch here isn't
+// on it but has commits of its own, takeRebase fails, and changes nothing.
 //
-// It changes nothing until it knows, nor when the branch here has commits made
-// since the push. Call it with t's worktree lock held.
-func takeRebase(t Task, wt string, stopped Record, unfetched error) (rebased string, err error) {
+// unfetched is why origin couldn't be fetched, if it couldn't. takeRebase fails
+// with it when only origin can say whether crew restack's push went through: a
+// second rebase could never be pushed over the first. Call it with t's worktree
+// lock held.
+func takeRebase(t Task, wt string, stopped Record, unfetched error) (rebased string, pushed bool, err error) {
 	id, rs := t.ID(), stopped.Restack()
-	here, _ := git(wt, "rev-parse", "--verify", "refs/heads/"+rs.Branch)
+	here, _ := git(wt, "rev-parse", "--verify", "--quiet", "refs/heads/"+rs.Branch)
 	there := rs.tipOnOrigin(wt)
-	tip, move := here, fmt.Sprintf("check %s out again", rs.Branch)
-	switch onOrigin := rs.madeIn(wt, there); {
-	case onOrigin && rs.replacedBy(wt, here, there): // pushed, and the branch here is still the old one
+	pushed = rs.madeIn(wt, there)
+	switch {
+	case pushed && rs.replaces(wt, there, here):
 		rebased = there
-		tip, move = there, fmt.Sprintf("move %s here to origin's", rs.Branch)
 	case rs.madeIn(wt, here): // the branch here moved, and may hold more than origin's
 		rebased = here
-	case onOrigin: // pushed, but the old branch here has gone on
-		return "", fail("crew was stopped in %s's restack after its push, and %s here has commits made since: in %s, move them onto origin/%s", id, rs.Branch, wt, rs.Branch)
+	case pushed:
+		return "", false, fail("crew was stopped in %s's restack after its push, and %s here has commits made since: in %s, move them onto origin/%s", id, rs.Branch, wt, rs.Branch)
 	case unfetched != nil && pushesFirst(stopped): // origin may have a rebase crew hasn't seen
-		return "", fmt.Errorf("crew was stopped in %s's restack, and can't see whether origin has its rebase: %w", id, unfetched)
+		return "", false, cantSeeOrigin(t, unfetched)
 	}
 	gitOK(wt, "rebase", "--abort") // what git was still making was never pushed
-	if !rs.moveBranch(wt, tip) {
-		return "", fail("crew was stopped in %s's restack, and couldn't %s: read git status in %s", id, move, wt)
+	if rebased != "" && rebased != here {
+		if !rs.moveBranch(wt, rebased) {
+			return "", false, fail("crew was stopped in %s's restack after its push, and couldn't move %s here to origin's: read git status in %s", id, rs.Branch, wt)
+		}
+		return rebased, pushed, nil
 	}
-	return rebased, nil
+	if !rs.reattach(wt, here) {
+		return "", false, fail("crew was stopped in %s's restack, and couldn't check %s out again: read git status in %s", id, rs.Branch, wt)
+	}
+	return rebased, pushed, nil
+}
+
+// cantSeeOrigin is the wait for origin to say whether the crew restack of t that
+// crew was stopped in was pushed. why is what kept crew from asking it.
+func cantSeeOrigin(t Task, why error) error {
+	return fmt.Errorf("crew was stopped in %s's restack, and can't see whether origin has its rebase: %w", t.ID(), why)
 }
 
 // pushesFirst says whether whoever made restack pushes its rebase before the
@@ -419,15 +447,16 @@ func takeRebase(t Task, wt string, stopped Record, unfetched error) (rebased str
 // here first, and the driver pushes it later.
 func pushesFirst(restack Record) bool { return restack.By != byCrewDrive }
 
-// replacedBy says whether there, origin's tip, which holds rs's rebase, takes
-// the place of here, the tip of the branch here: nothing was committed on here
-// since the rebase started.
-func (rs *Restack) replacedBy(repo, here, there string) bool {
-	return gitOK(repo, "merge-base", "--is-ancestor", here, rs.From) ||
-		gitOK(repo, "merge-base", "--is-ancestor", here, there) ||
-		// A clone without the commit the rebase started from holds an older copy
-		// of the branch: the task has gone on elsewhere, from what origin had.
-		!gitOK(repo, "cat-file", "-e", rs.From+"^{commit}")
+// replaces says whether there, origin's tip, which holds rs's rebase, can take
+// the place of here, the tip of the branch here, with no commit lost: here has
+// only what the rebase started from, or commits that there holds too, as they
+// are or rebased.
+func (rs *Restack) replaces(repo, there, here string) bool {
+	if here == "" || gitOK(repo, "merge-base", "--is-ancestor", here, rs.From) {
+		return true
+	}
+	lost, err := git(repo, "rev-list", "--cherry-pick", "--right-only", there+"..."+here, "^"+rs.Cut)
+	return err == nil && lost == ""
 }
 
 // recordSettled records the base of rs, whose rebase was made: the task's own

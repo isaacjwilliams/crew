@@ -46,11 +46,10 @@ func (r *Restack) check() error {
 func (*Restack) adds() string { return kindRestack }
 
 // RestackEnded, a restack_ended record, settles a Restack. Pushed is only for a
-// crew restack's, whose push reached origin: without it, crew restack left the
-// branch where it was. A base check's never says Pushed: the branch here may be
-// on its rebase, which the driver pushes on its own. When there was no push
-// because git refused crew restack's, Refused holds what git said: a pre-push
-// hook's words, say.
+// crew restack's, once crew has seen its rebase on origin. A base check's never
+// says Pushed: the branch here may be on its rebase, which the driver pushes on
+// its own. When there was no push because git refused crew restack's, Refused
+// holds what git said: a pre-push hook's words, say.
 type RestackEnded struct {
 	Restack string `json:"restack"` // the Restack record's ID
 	Pushed  bool   `json:"pushed,omitempty"`

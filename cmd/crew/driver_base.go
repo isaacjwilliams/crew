@@ -99,7 +99,7 @@ func (d driver) settleRestack(p *Project) error {
 	if !p.worktreeHere(d.task) {
 		return fail("crew was stopped in %s's restack, and can settle it only in the task's own worktree, %s: check that it's there, and that the task file names it", id, wt)
 	}
-	rebased, err := takeRebase(d.task, wt, stopped.Record, d.fetch())
+	rebased, pushed, err := takeRebase(d.task, wt, stopped.Record, d.fetch())
 	if err != nil {
 		return err
 	}
@@ -113,9 +113,8 @@ func (d driver) settleRestack(p *Project) error {
 			return fail("crew was stopped in %s's restack, and couldn't record its base: %v", id, err)
 		}
 	}
-	pushed := rebased != "" && pushesFirst(stopped.Record)
 	err = d.record("restack settled", func(add func(Payload) Record) error {
-		add(&RestackEnded{Restack: stopped.ID, Pushed: pushed})
+		add(&RestackEnded{Restack: stopped.ID, Pushed: pushed && pushesFirst(stopped.Record)})
 		return nil
 	})
 	if err != nil {
