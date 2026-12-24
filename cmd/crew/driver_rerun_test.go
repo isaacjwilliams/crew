@@ -107,7 +107,7 @@ func (f testCrew) driveTries(t *testing.T, task Task, tries []try, answers ...st
 		if err := f.driveWith(task, a); err != nil {
 			t.Fatal(err)
 		}
-		if records := recordsAfter(t, task, 0); len(standingLimits(records)) > 0 {
+		if records := recordsAfter(t, task, 0); len(openLimits(records)) > 0 {
 			f.resumed(t)
 			continue
 		}

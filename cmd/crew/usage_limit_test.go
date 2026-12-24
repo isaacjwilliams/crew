@@ -38,8 +38,9 @@ func limited(t *testing.T, f testCrew, task Task, limit agent.UsageLimit) Record
 	return end
 }
 
-// passes makes the time the task's usage limits lift at a past one.
-func passes(t *testing.T, task Task, until time.Time) {
+// expireLimit has the time come at which the task's usage limits lift: it makes
+// that time a past one in the records, since crew reads the real clock.
+func expireLimit(t *testing.T, task Task, until time.Time) {
 	t.Helper()
 	b, err := os.ReadFile(task.RecordsPath())
 	if err != nil {
@@ -90,7 +91,7 @@ func TestAUsageLimitHoldsItsProjectsCalls(t *testing.T) {
 		says string // a held driver, in drive.log
 	}{
 		"which lifts at a time": {agent.UsageLimit{Until: until},
-			func(t *testing.T, _ testCrew, task Task) { passes(t, task, until) },
+			func(t *testing.T, _ testCrew, task Task) { expireLimit(t, task, until) },
 			"waits on the usage limit: p is at a usage limit, which lifts at " + until.Local().Format(logTime) + "\n"},
 		"with no lift time": {agent.UsageLimit{},
 			func(t *testing.T, f testCrew, _ Task) { f.resumed(t) },
@@ -109,10 +110,10 @@ func TestAUsageLimitHoldsItsProjectsCalls(t *testing.T) {
 				writeFile(t, f.Crew, string(env), "projects", "q", "project.env")
 				elsewhere := f.taskIn(t, "q", "003-elsewhere", worker.Observing{})
 
-				a := watched(t, agenttest.EndsWith(limit.UsageLimit), agenttest.EndsWith(limit.UsageLimit), agenttest.Returns(asks))
+				firstAgent := watched(t, agenttest.EndsWith(limit.UsageLimit), agenttest.EndsWith(limit.UsageLimit), agenttest.Returns(asks))
 				if driver == "its driver dead" {
-					f.leaveAReturnedCall(t, first, a, false)
-					a.during = nil
+					f.leaveAReturnedCall(t, first, firstAgent, false)
+					firstAgent.during = nil
 				}
 				drive := func(task Task, a agent.Agent) {
 					t.Helper()
@@ -122,17 +123,17 @@ func TestAUsageLimitHoldsItsProjectsCalls(t *testing.T) {
 				}
 
 				// The limit comes while the second task's call runs.
-				b := watched(t, agenttest.Returns(foundOne), agenttest.Returns(asks))
-				b.during = func() {
-					b.during = nil
-					drive(first, a)
+				secondAgent := watched(t, agenttest.Returns(foundOne), agenttest.Returns(asks))
+				secondAgent.during = func() {
+					secondAgent.during = nil
+					drive(first, firstAgent)
 				}
-				drive(second, b)
+				drive(second, secondAgent)
 				wantMoves(t, second, "Found")
 				wantCalls := func(when string, ofFirst, ofSecond int) {
 					t.Helper()
-					if len(a.started) != ofFirst || len(b.started) != ofSecond {
-						t.Fatalf("%s, the tasks had made %d and %d calls, want %d and %d", when, len(a.started), len(b.started), ofFirst, ofSecond)
+					if len(firstAgent.started) != ofFirst || len(secondAgent.started) != ofSecond {
+						t.Fatalf("%s, the tasks had made %d and %d calls, want %d and %d", when, len(firstAgent.started), len(secondAgent.started), ofFirst, ofSecond)
 					}
 				}
 				wantCalls("at the limit", 1, 1)
@@ -140,26 +141,28 @@ func TestAUsageLimitHoldsItsProjectsCalls(t *testing.T) {
 					ends[0].Outcome != callUsageLimited || !ends[0].Until.Equal(limit.Until) {
 					t.Fatalf("the first task's calls ended %+v, want one usage_limited until %s", ends, limit.Until)
 				}
-				drive(first, a)
-				drive(second, b)
+				drive(first, firstAgent)
+				drive(second, secondAgent)
 				wantCalls("before it lifted", 1, 1)
 				if log := f.driveLog(t); !strings.HasSuffix(log, limit.says) {
 					t.Errorf("drive.log holds\n%s\nwant it to end with %q", log, limit.says)
 				}
-				c := watched(t, agenttest.Returns(asks))
-				if drive(elsewhere, c); len(c.started) != 1 {
-					t.Errorf("the other project made %d calls, want 1", len(c.started))
+				otherAgent := watched(t, agenttest.Returns(asks))
+				if drive(elsewhere, otherAgent); len(otherAgent.started) != 1 {
+					t.Errorf("the other project made %d calls, want 1", len(otherAgent.started))
 				}
 
+				// Once it lifts, both tasks' calls start, and the first's reaches
+				// another limit.
 				limit.lift(t, f, first)
-				drive(second, b)
+				drive(second, secondAgent)
 				wantCalls("once it lifted", 1, 2)
-				drive(first, a)
+				drive(first, firstAgent)
 				wantCalls("once it lifted", 2, 2)
-				drive(first, a)
+				drive(first, firstAgent)
 				wantCalls("at the next limit", 2, 2)
 				limit.lift(t, f, first)
-				drive(first, a)
+				drive(first, firstAgent)
 				wantCalls("once that lifted", 3, 2)
 				wantMoves(t, first, "Asked")
 			})
@@ -171,7 +174,7 @@ func TestAUsageLimitHoldsItsProjectsCalls(t *testing.T) {
 // both have lifted, each in its own way.
 func TestEachUsageLimitLiftsInItsOwnWay(t *testing.T) {
 	until := inAnHour()
-	timeUp := func(t *testing.T, _ testCrew, second Task) { passes(t, second, until) }
+	timeUp := func(t *testing.T, _ testCrew, second Task) { expireLimit(t, second, until) }
 	resume := func(says string) func(*testing.T, testCrew, Task) {
 		return func(t *testing.T, f testCrew, _ Task) {
 			if got := f.resumed(t); got != says {
@@ -324,8 +327,8 @@ func TestARecordsFileCrewCantReadHoldsItsProjectsCalls(t *testing.T) {
 	if want := "lifted p's usage limit with no lift time\n"; says != want {
 		t.Errorf("crew resume says %q, want %q", says, want)
 	}
-	if standing := standingLimits(recordsAfter(t, task, 0)); len(standing) != 0 {
-		t.Errorf("crew resume left %+v standing in the task it could read", standing)
+	if open := openLimits(recordsAfter(t, task, 0)); len(open) != 0 {
+		t.Errorf("crew resume left %+v open in the task it could read", open)
 	}
 	wantHeld()
 }

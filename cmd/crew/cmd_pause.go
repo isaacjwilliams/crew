@@ -155,17 +155,19 @@ func cmdResume(c *Crew, args []string) error {
 		return err
 	}
 	defer c.unlock()
-	var held error
-	var paused []*Project
+	var liftErr error
+	var toResume []*Project
 	for _, p := range projects {
-		lifted, err := c.liftLimits(p)
-		held = errors.Join(held, err)
-		// One that only a usage limit held needs no word that it isn't paused.
-		if !lifted || p.Paused() {
-			paused = append(paused, p)
+		found, err := c.liftLimits(p)
+		liftErr = errors.Join(liftErr, err)
+		// resume would say of a project that only a usage limit held that it
+		// isn't paused.
+		if !found || p.Paused() {
+			toResume = append(toResume, p)
 		}
 	}
-	return errors.Join(c.resume(paused), held)
+	// resume lets go of the ledger lock, so nothing is written after it.
+	return errors.Join(c.resume(toResume), liftErr)
 }
 
 // scopeFlag is the flag that names scope on a command line: --project P, or

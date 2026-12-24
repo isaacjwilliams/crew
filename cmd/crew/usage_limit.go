@@ -15,22 +15,22 @@ import (
 	"time"
 )
 
-// standingLimits are the usage limits with no lift time that nobody has lifted.
-func standingLimits(records []Record) []Record {
-	var standing []Record
+// openLimits are the usage limits with no lift time that nobody has lifted.
+func openLimits(records []Record) []Record {
+	var open []Record
 	for _, limit := range items(records, kindOpenLimit) {
 		if limit.Open() {
-			standing = append(standing, limit.Record)
+			open = append(open, limit.Record)
 		}
 	}
-	return standing
+	return open
 }
 
-// limitRecords are the task's records when they tell of a usage limit, and nil
-// when they don't. Few tasks ever reach one, so crew parses only the files that
-// name it: a driver reads every task's with the ledger lock held. So a file
+// recordsIfLimited are the task's records when they tell of a usage limit, and
+// nil when they don't. Few tasks ever reach one, so crew parses only the files
+// that name it: a driver reads every task's with the ledger lock held. So a file
 // crew can't read holds the project's calls back only when it names a limit.
-func limitRecords(t Task) ([]Record, error) {
+func recordsIfLimited(t Task) ([]Record, error) {
 	b, err := os.ReadFile(t.RecordsPath())
 	if errors.Is(err, fs.ErrNotExist) || err == nil && !bytes.Contains(b, []byte(callUsageLimited)) {
 		return nil, nil
@@ -46,12 +46,12 @@ func limitRecords(t Task) ([]Record, error) {
 // can't read.
 func (c *Crew) heldByLimit(project string) error {
 	var unread error
-	standing := false
+	open := false       // whether one with no lift time holds
 	var lifts time.Time // when the last limit with a lift time lifts
 	for _, t := range c.tasks(project) {
-		records, err := limitRecords(t)
+		records, err := recordsIfLimited(t)
 		unread = errors.Join(unread, err)
-		standing = standing || len(standingLimits(records)) > 0
+		open = open || len(openLimits(records)) > 0
 		for _, r := range records {
 			if end := r.CallEnded(); end != nil && end.Until.After(lifts) {
 				lifts = end.Until
@@ -61,7 +61,7 @@ func (c *Crew) heldByLimit(project string) error {
 	switch {
 	case unread != nil:
 		return fmt.Errorf("crew can't tell whether a usage limit holds %s's calls back: %w", project, unread)
-	case standing:
+	case open:
 		return wait{"crew resume", fmt.Sprintf("%s is held for a usage limit with no lift time; 'crew resume %s' lets its calls start", project, scopeFlag(project))}
 	case time.Now().Before(lifts):
 		return wait{"the usage limit", fmt.Sprintf("%s is at a usage limit, which lifts at %s", project, lifts.Local().Format(logTime))}
@@ -74,45 +74,46 @@ func (c *Crew) heldByLimit(project string) error {
 // records can't be read: a driver and crew resume say so (heldByLimit).
 func heldUntilResume(tasks []Task) bool {
 	return slices.ContainsFunc(tasks, func(t Task) bool {
-		records, _ := limitRecords(t)
-		return len(standingLimits(records)) > 0
+		records, _ := recordsIfLimited(t)
+		return len(openLimits(records)) > 0
 	})
 }
 
 // liftLimits lifts every usage limit with no lift time that holds p's calls
-// back, and says whether there was one. It fails, once it has lifted those it
-// can, when it can't read or write a task's records. The caller holds the
-// ledger lock.
-func (c *Crew) liftLimits(p *Project) (lifted bool, err error) {
+// back, and says whether there was one. It fails when it can't write a lift, or
+// can't read a task's records, once it has lifted the others. The caller holds
+// the ledger lock.
+func (c *Crew) liftLimits(p *Project) (found bool, err error) {
 	for _, t := range c.tasks(p.Name) {
-		records, _ := limitRecords(t) // heldByLimit, below, fails with what it can't read
+		records, _ := recordsIfLimited(t) // heldByLimit, below, fails with what it can't read
 		var lifts []Record
-		for _, limit := range standingLimits(records) {
+		for _, limit := range openLimits(records) {
 			r := newRecord("crew resume", append(records, lifts...))
 			r.Payload = &LimitLifted{Limit: limit.ID}
 			lifts = append(lifts, r)
 		}
-		if len(lifts) == 0 {
-			continue
+		if len(lifts) > 0 {
+			found = true
+			err = errors.Join(err, t.AddRecords(lifts...))
 		}
-		if unwritten := t.AddRecords(lifts...); unwritten != nil {
-			err = errors.Join(err, unwritten)
-			continue
-		}
-		lifted = true
 	}
-	if lifted {
+	if found {
 		c.commit("lift the usage limit of " + p.Name)
+	}
+	if found && err == nil {
 		fmt.Printf("lifted %s's usage limit with no lift time\n", p.Name)
 	}
+
+	// Once those are lifted, only a limit with a lift time can still hold p.
 	held := c.heldByLimit(p.Name)
-	if unread := faultsIn(held); unread != nil || !lifted {
-		return lifted, errors.Join(err, unread)
-	}
-	if held != nil {
-		fmt.Println(held) // for another limit, with a lift time still to come
-	} else {
+	err = errors.Join(err, faultsIn(held))
+	switch {
+	case !found || err != nil:
+		return found, err
+	case held != nil:
+		fmt.Println(held)
+	default:
 		fmt.Printf("%s's calls may start again\n", p.Name)
 	}
-	return lifted, err
+	return found, nil
 }

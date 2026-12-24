@@ -312,7 +312,7 @@ func projectLine(p projectReport) string {
 	if p.Paused {
 		line += "  paused (crew resume --project " + p.Name + ")"
 	}
-	if p.Held {
+	if p.HeldUntilResume {
 		line += "  held for a usage limit with no lift time (crew resume --project " + p.Name + ")"
 	}
 	if p.WorkersErr != nil {
