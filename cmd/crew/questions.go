@@ -4,8 +4,9 @@ package main
 // commands write. crew ask opens a worker's question or split proposal, or a
 // lead's on a draft it parks; crew feedback opens a collaborator's PR comment
 // for the user, crew ci-fix red CI past MAX_CI_FIXES, crew nudge a stalled
-// worker for the lead, and the driver a step that has had its tries, or, for
-// the lead, a task's base once its parent is abandoned. crew hand-on leaves a
+// worker for the lead, and the driver whether to split a branch past the size
+// limit, a step that has had its tries, or, for the lead, a split's pieces to
+// open or a task's base once its parent is abandoned. crew hand-on leaves a
 // question for the user, and crew answer settles one with its answer; crew
 // settle settles a nudge question once the worker moves on.
 //
