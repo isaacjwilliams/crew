@@ -80,6 +80,7 @@ func (f testCrew) leaveACall(t *testing.T, task Task, a *watchedAgent, meanwhile
 		runtime.Goexit()
 	}
 	f.driveUntilDead(task, a)
+	a.left = true
 	onlyStarted(t, task)
 }
 
@@ -251,7 +252,6 @@ func TestDriverRunsACallAgainWhoseDriverDied(t *testing.T) {
 				nothingLeftRunning(t)
 			}
 			f.leaveACall(t, task, a, untilLeft)
-			a.starting = func(agent.Spec) error { <-a.exited; return nil }
 			if err := f.driveWith(task, a); err != nil {
 				t.Fatal(err)
 			}

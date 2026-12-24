@@ -111,10 +111,8 @@ wait`)
 	if !errors.As(err, new(timedOut)) {
 		t.Errorf("the call gave %v, want it timed out", err)
 	}
-	if processRuns(pids[0]) {
-		syscall.Kill(pids[0], syscall.SIGKILL)
-		t.Errorf("the sleep the TERM handler started still runs")
-	}
+	killAtCleanup(t, pids[0])
+	waitUntil(t, "the sleep the TERM handler started ended", func() bool { return !processRuns(pids[0]) })
 }
 
 // A call whose limit gives it a grace of its own gets the KILL that long after

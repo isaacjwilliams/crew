@@ -35,6 +35,7 @@ type watchedAgent struct {
 	readErr  error                  // why crew can't read any call
 	exit     func(error) error      // what each call's Wait gives, from what the fake's gave
 	running  bool
+	left     bool // the newest call's driver died while it ran (leaveACall)
 }
 
 type watchedCall struct {
@@ -51,13 +52,22 @@ func watched(t *testing.T, outcomes ...agenttest.Outcome) *watchedAgent {
 }
 
 func (a *watchedAgent) Start(spec agent.Spec) (agent.Call, error) {
-	if a.running {
-		a.t.Errorf("a call started in session %s while another ran", spec.Session)
-	}
 	if a.starting != nil {
 		if err := a.starting(spec); err != nil {
 			return nil, err
 		}
+	}
+	if a.left {
+		// This driver saw the call's processes end. The dead one's Wait,
+		// which says the call isn't running, may return a little later.
+		select {
+		case <-a.exited:
+		case <-time.After(10 * time.Second):
+		}
+		a.left = false
+	}
+	if a.running {
+		a.t.Errorf("a call started in session %s while another ran", spec.Session)
 	}
 	a.started = append(a.started, spec)
 	call, err := a.Fake.Start(spec)
