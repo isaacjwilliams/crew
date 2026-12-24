@@ -119,14 +119,19 @@ func branchCommit(t Task, checkout, on string) (string, error) {
 	if !onBranch {
 		return "", fail("%s isn't on the task's branch %s, here or on origin: record the evidence on a commit of the branch", on, branch)
 	}
-	// The task's own work comes after its base, and after each commit crew
-	// recorded it starting from: base_sha, and the earlier_base_shas a restack
-	// moved it from, which a rebased parent no longer has.
-	bases := append([]string{"refs/remotes/origin/" + t.Base()}, strings.Fields(t.Get("base_sha")+" "+t.Get("earlier_base_shas"))...)
-	if slices.ContainsFunc(bases, func(base string) bool { return gitOK(checkout, "merge-base", "--is-ancestor", sha, base) }) {
+	if heldByBase(t, checkout, sha) {
 		return "", fail("%s holds none of the task's own work, only what its branch has from %s: record the evidence on a commit of the branch's own", on, t.Base())
 	}
 	return sha, nil
+}
+
+// heldByBase says whether the task's branch has commit sha only from its base. The
+// task's own work comes after its base, and after each commit crew recorded it
+// starting from: base_sha, and the earlier_base_shas a restack moved it from,
+// which a rebased parent no longer has.
+func heldByBase(t Task, checkout, sha string) bool {
+	bases := append([]string{"refs/remotes/origin/" + t.Base()}, strings.Fields(t.Get("base_sha")+" "+t.Get("earlier_base_shas"))...)
+	return slices.ContainsFunc(bases, func(base string) bool { return gitOK(checkout, "merge-base", "--is-ancestor", sha, base) })
 }
 
 func init() {

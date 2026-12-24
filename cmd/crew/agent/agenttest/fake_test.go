@@ -62,6 +62,22 @@ func finish(t *testing.T, f *agenttest.Fake, spec agent.Spec, call agent.Call) (
 	return err, events
 }
 
+// A scripted outcome takes the prompt's place, so the prompt may be any text,
+// a line that looks like a step the Fake doesn't know included.
+func TestAScriptedCallTakesAnyPrompt(t *testing.T) {
+	f := agenttest.New()
+	f.Then(agenttest.Returns(`{"answer":"yes"}`))
+	dir := t.TempDir()
+	spec := agent.Spec{Session: "a-session", Prompt: "- Fix the bug.\n", Schema: []byte(schema), Output: filepath.Join(dir, "call.out"), Group: group(dir)}
+	call, err := f.Start(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err, _ := finish(t, f, spec, call); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestReturnsAGivenResult(t *testing.T) {
 	f := agenttest.New()
 	f.Then(agenttest.Returns(`{"answer":"yes"}`))

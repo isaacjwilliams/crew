@@ -126,7 +126,7 @@ func answerTo(records []Record, id string) (question, answer string, ok bool) {
 // leave the next one to know. When the session's last
 // call returned, the session holds all but the newest part, so the call is told
 // that part alone. The step's own prompt would have it do the step again.
-func (d driver) callPrompt(records []Record, step worker.Caller, session string, tried tries) string {
+func (d driver) callPrompt(records []Record, step worker.Caller, session string, tried tries) (string, error) {
 	var left []string
 	if why := sinceItCame(records)[0].Stepped().Why; why != "" {
 		left = append(left, reasonTold(why))
@@ -139,9 +139,13 @@ func (d driver) callPrompt(records []Record, step worker.Caller, session string,
 		left = append(left, cutShortTold)
 	}
 	if len(left) > 0 && lastReturned(records, session, step.Name()) {
-		return left[len(left)-1]
+		return left[len(left)-1], nil
 	}
-	return strings.Join(append([]string{d.prompt(step)}, left...), "\n\n")
+	own, err := d.prompt(d.task, step)
+	if err != nil {
+		return "", err
+	}
+	return strings.Join(append([]string{own}, left...), "\n\n"), nil
 }
 
 // lastReturned says whether the session's last call was the step's, made since

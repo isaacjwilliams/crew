@@ -28,6 +28,7 @@ type Called struct {
 	// loads something else, so the next call starts a fresh session.
 	Fingerprint string `json:"fingerprint,omitempty"`
 	Host        string `json:"host"`
+	Head        string `json:"head,omitempty"` // the branch's head as the call starts, in full
 }
 
 func init() { registerPayload("called", &Called{}) }

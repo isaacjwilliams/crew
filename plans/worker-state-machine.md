@@ -118,8 +118,8 @@ For every call, crew checks that the return decodes into its result type (a work
 
 | Step | Kind | How it runs | crew checks | On the agent's word |
 |---|---|---|---|---|
-| `Implementing` | changes code | session, a new one at dispatch; role `implementer` | the head the return names is the branch's; for a fix, a test commit before the fix commit, and pin commits before the change | that the pinned tests passed and the fix's test failed first, and that the project's checks pass: what they are and how to run them is the project's AGENTS.md, which crew doesn't parse. CI checks the PR later. Reading, setup and the plan leave nothing to check |
-| `Exhaling` | changes code, with its own small judgment about its own edits | session: `/simplify`, with its agents on Sonnet | `Taken` > 0 means a new commit | `Raised` and `Kept`: `/simplify`'s changes that were reverted leave no trace |
+| `Implementing` | changes code | session, a new one at dispatch; role `implementer` | the head the return names is the branch's; for a fix, a test commit before the fix commit; and a pin commit before the change, or why there's none | that the pinned tests passed and the fix's test failed first, and that the project's checks pass: what they are and how to run them is the project's AGENTS.md, which crew doesn't parse. CI checks the PR later. Reading, setup and the plan leave nothing to check |
+| `Exhaling` | changes code, with its own small judgment about its own edits | session: `/simplify`, with its agents on Sonnet | `Taken` > 0 means a commit made by one of the exhale's calls, one refused or that asked a question included. crew counts between each call's heads (`called`, `call_ended`), so its own rebases never count | `Raised` and `Kept`: `/simplify`'s changes that were reverted leave no trace |
 | `CheckingSize` | crew's own | crew: the branch's insertions plus deletions against `MAX_PR_LINES` | | |
 | `ProposingSplit` | changes no code, and judges nothing: it returns a plan | session | each piece's commits are on the branch; the pieces cover the branch's commits | that each piece is one concern: judgment |
 | `SizeQuestion` | waits | crew asks the question (`crew ask --split`'s record) | an `answered` record on it | |
@@ -162,7 +162,7 @@ Every step of every workflow in `agents/implementer.md`, as a step above or as w
 | 4: the exhale; the size check | `Exhaling`; `CheckingSize` |
 | Split proposal 1–2; 3 (at the size check, no summary) and 4 (ask); 4, "split as proposed" | `ProposingSplit`; `SizeQuestion`; `SplitChosen` |
 | 5: the observer, and acting on its findings | `Observing`, then `AddressingObserver` |
-| 5: the repo's own review agents | work within `Implementing`. crew can't know a repo's agents; the return's summary names them for the Log |
+| 5: the repo's own review agents | work within `Implementing`. crew can't know a repo's agents; the return's summary names them |
 | 5: the security review, and acting on its findings | `SecurityReviewing`, then `AddressingSecurity` |
 | 6: record the evidence; fix a failed gate | `GatheringEvidence`; `FixingEvidence` |
 | 7: open the PR | `OpeningPR` |
@@ -276,7 +276,7 @@ claude -p --input-format stream-json --output-format stream-json --verbose \
   }
   ```
 
-  `Schema[Exhaled]()` gives, in the scratch module below: `{"properties":{"result":{"properties":{"raised":{"type":"integer"},"taken":{"type":"integer"},"kept":{"type":"string"}},"additionalProperties":false,"type":"object","required":["raised","taken","kept"]},"question":{"type":"string"}},"additionalProperties":false,"type":"object"}`. That exactly one of `result` and `question` is set stays crew's check, at decode.
+  `Schema[Exhaled]()` gives, in the scratch module below: `{"properties":{"result":{"properties":{"raised":{"type":"integer","minimum":0},"taken":{"type":"integer","minimum":0},"kept":{"type":"string"}},"additionalProperties":false,"type":"object","required":["raised","taken","kept"]},"question":{"type":"string"}},"additionalProperties":false,"type":"object"}`. That exactly one of `result` and `question` is set stays crew's check, at decode.
 - **The session.** crew chooses a fresh session's ID before it starts (`--session-id`, L4), so the `called` record names the session before there is one (review-plan item 13's "a session is on record before it starts"). Whether a worker call resumes the task's worker session or starts it afresh is one function, `sessionFor`, over the `called` and `call_ended` records: afresh when there's none yet, it can't be resumed, the last call ran on another host, the model, effort or fingerprint (`Agent.Fingerprint`) changed, or it's cold (`Agent.Cold`, which for Claude Code is today's `coldResume` rule: [What's Claude Code's](#whats-claude-codes-and-where-it-lives-now)). A side call (the observer, the security review, the reviewers, a restack's conflict) starts a fresh session of its own. Only when crew refuses its return does the step's next call resume that session, by the same rules, so the work it did isn't paid for twice (Isaac, 2026-12-17).
 - **The end of a call.** The driver closes the call's stdin (`Call.CloseInput`) once it has a return (a `TurnEnded`), every message it sent has been taken in (`Taken`), and no background task is running (the newest `background_tasks_changed`, L15). It checks again at each later event, since no further result may come. A closed stdin tells a `-p` run that no more input comes: it exits once the background work it started is done ([headless.md, "Background tasks at exit"](https://code.claude.com/docs/en/headless#background-tasks-at-exit)). No step's call has a deadline, a spike's included: it runs as long as its work does (Isaac, 2026-12-11). So the implementation sets `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` to 0, and the run waits for a background subagent or workflow however long it takes, where its 10-minute idle cap would drop the result. A Monitor watch and a single command keep limits of their own, which [ARCHITECTURE.md's assumptions about a call](../ARCHITECTURE.md#claude-code-a-call-through-the-agent-interface) give. The agent may give a command up to 4 hours (`BASH_MAX_TIMEOUT_MS`), half a workday, past which the worker has to shorten it (Isaac, 2026-12-17); a call may run several such commands, one after another.
 - **The return** is the run file's last `result` line that isn't empty. Claude Code ends each turn with one, holding `structured_output` (the result, held to the schema) and the fields L1 lists, which `Read` turns into an `agent.Return`. crew reads it from the run file, not a pipe, so it survives crew stopping first.
@@ -706,12 +706,24 @@ type Commit string
 // type's JSON schema, and decodes the return into it.
 type (
 	Implemented struct {
-		Head    Commit `json:"head"`    // the branch's head when the worker returned
-		Summary string `json:"summary"` // for the Log
+		Head Commit `json:"head"` // the branch's head when the worker returned
+		// Exactly one of Pinned and NoPin is given.
+		Pinned  *Pinned `json:"pinned,omitempty"`
+		NoPin   string  `json:"no_pin,omitempty"` // why no commit pins the change's behaviour
+		Proven  *Proven `json:"proven,omitempty"` // a fix task's always
+		Summary string  `json:"summary"`
+	}
+	Pinned struct {
+		Commit Commit `json:"commit"`
+		What   string `json:"what"`
+	}
+	Proven struct { // the commit whose test fails on the defect, then the one that fixes it
+		Test Commit `json:"test"`
+		Fix  Commit `json:"fix"`
 	}
 	Exhaled struct {
-		Raised int    `json:"raised"`
-		Taken  int    `json:"taken"`
+		Raised int    `json:"raised" jsonschema:"minimum=0"`
+		Taken  int    `json:"taken" jsonschema:"minimum=0"`
 		Kept   string `json:"kept"`
 	}
 	Observed struct {
@@ -1496,6 +1508,7 @@ type Called struct {
 	Effort      string `json:"effort,omitempty"`
 	Fingerprint string `json:"fingerprint,omitempty"`
 	Host        string `json:"host"`
+	Head        string `json:"head,omitempty"` // the branch's head as the call starts, in full
 }
 
 // CallEnded: how a call ended, and what it cost.
@@ -1509,7 +1522,7 @@ type CallEnded struct {
 	Exited     bool            `json:"exited,omitempty"`     // its process exited normally, so a resume restores its spend
 	LastActive time.Time       `json:"last_active,omitzero"` // when a call that another driver left last wrote anything
 	Result     json.RawMessage `json:"result,omitempty"`     // the return, once crew's checks pass
-	Head       string          `json:"head,omitempty"`       // the branch's head when the call returned, in full
+	Head       string          `json:"head,omitempty"`       // the branch's head as the call ended, in full
 }
 
 // EvidenceCommitted: crew evidence committed a file to crew's clone of the

@@ -119,7 +119,7 @@ func (f testCrew) enter(t *testing.T, task Task, step worker.Step) Task {
 
 // driveWith runs the driver on the task, each call with its step's testPrompt.
 func (c *Crew) driveWith(task Task, a agent.Agent) error {
-	return c.drive(task, a, func(step worker.Caller) string { return testPrompt(step.Name()) })
+	return c.drive(task, a, func(_ Task, step worker.Caller) (string, error) { return testPrompt(step.Name()), nil })
 }
 
 // testPrompt is one the fake can take, for the step of that name.
@@ -261,6 +261,7 @@ func TestDriverAsksACallsQuestion(t *testing.T) {
 func TestDriverRecordsACallBeforeItStarts(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{}, "model: opus", "effort: high")
+	head := gitRepo{t, task.Worktree()}.git("rev-parse", "HEAD")
 	a := watched(t, agenttest.Returns(foundOne), agenttest.Returns(asks))
 	var calls []Called
 	a.starting = func(spec agent.Spec) error {
@@ -285,8 +286,11 @@ func TestDriverRecordsACallBeforeItStarts(t *testing.T) {
 		if !reflect.DeepEqual(spec, want) {
 			t.Errorf("the call started from %+v, want %+v", spec, want)
 		}
+		if called.Head != head {
+			t.Errorf("the call is on record from %s, want the branch's head, %s", called.Head, head)
+		}
 		c := *called
-		c.Step, c.Session = "", ""
+		c.Step, c.Session, c.Head = "", "", ""
 		calls = append(calls, c)
 		return nil
 	}
@@ -614,7 +618,7 @@ func (f testCrew) wantRefused(t *testing.T, task Task, step worker.Step, outcome
 	}
 	records := recordsAfter(t, task, before)
 	called, ended := records[0], *records[1].CallEnded()
-	ended.Turns, ended.Usage = 0, agent.Usage{}
+	ended.Turns, ended.Usage, ended.Head = 0, agent.Usage{}, ""
 	if want := (CallEnded{Call: called.ID, Outcome: callRefused, Why: why, Exited: true}); !reflect.DeepEqual(ended, want) {
 		t.Errorf("the call ended %+v, want %+v", ended, want)
 	}
@@ -766,6 +770,24 @@ func TestDriverTakesWorkOriginLacks(t *testing.T) {
 	}
 }
 
+// What a call that didn't return left running may commit until crew ends it, so
+// the call's end keeps the branch's head as it is after that.
+func TestDriverRecordsTheHeadOnceAllACallStartedHasEnded(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Observing{})
+	var late string
+	was := endCallGroup
+	endCallGroup = func(proc.Group, time.Duration) ([]int, error) {
+		late = gitRepo{t, task.Worktree()}.commit("late")
+		return nil, nil
+	}
+	t.Cleanup(func() { endCallGroup = was })
+	f.driveWith(task, watched(t, agenttest.EndsWith(agent.UsageLimit{})))
+	if ends := endsOf(t, task, worker.Observing{}); len(ends) != 1 || ends[0].Head != late {
+		t.Errorf("the calls ended %+v, want one with the head %s", ends, late)
+	}
+}
+
 // A usage limit stops the driver where it is, with how the call ended on record.
 // The task stays at its step, and the driver started again makes the step's next
 // call. Which ending a call's return and exit come to is
@@ -799,7 +821,7 @@ func TestDriverStopsWhenACallIsLimited(t *testing.T) {
 			}
 			at, call := records[0], records[1]
 			want := c.want
-			want.Call = call.ID
+			want.Call, want.Head = call.ID, call.Called().Head
 			events, _, _ := a.Read(a.started[0], 0)
 			for _, e := range events {
 				if ended, ok := e.(agent.TurnEnded); ok {
@@ -1323,10 +1345,10 @@ func TestReadingOfASecurityReview(t *testing.T) {
 
 func TestDriverRefusesAStepItCantRun(t *testing.T) {
 	f := newTestCrew(t, "git")
-	task := f.taskAt(t, worker.Implementing{})
+	task := f.taskAt(t, worker.OpeningPR{})
 	a := watched(t)
 	err := f.driveWith(task, a)
-	if want := "crew can't run " + testTask + "'s step implementing yet"; err == nil || err.Error() != want || len(a.started) != 0 {
+	if want := "crew can't run " + testTask + "'s step opening-pr yet"; err == nil || err.Error() != want || len(a.started) != 0 {
 		t.Errorf("the driver says %v after %d calls, want %s and no call", err, len(a.started), want)
 	}
 }

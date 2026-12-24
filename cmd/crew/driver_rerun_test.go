@@ -713,14 +713,14 @@ func TestACallIsToldWhyTheTaskCameToItsStep(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			task := f.taskAt(t, worker.HandingOver{})
-			d := driver{Crew: f.Crew, task: task, prompt: func(s worker.Caller) string { return testPrompt(s.Name()) }}
+			d := driver{Crew: f.Crew, task: task, prompt: func(_ Task, s worker.Caller) (string, error) { return testPrompt(s.Name()), nil }}
 			if err := d.ownMove(worker.HandingOver{}, stepMove{"RefusedEvidence", step}, "no evidence"); err != nil {
 				t.Fatal(err)
 			}
 			c.since(t, f, task)
 			want := told(c.at, reasonTold(c.why))
-			if got := d.callPrompt(recordsAfter(t, task, 0), c.at, "a new session", tries{}); got != want {
-				t.Errorf("the call's prompt is\n%s\nwant\n%s", got, want)
+			if got, err := d.callPrompt(recordsAfter(t, task, 0), c.at, "a new session", tries{}); err != nil || got != want {
+				t.Errorf("the call's prompt is\n%s\n(%v)\nwant\n%s", got, err, want)
 			}
 		})
 	}
