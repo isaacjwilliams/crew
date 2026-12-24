@@ -11,9 +11,10 @@ func TestEvidenceRecordRefusals(t *testing.T) {
 	const want = "an evidence record needs its criterion, its commit in full and what it shows"
 	sha := strings.Repeat("a", 40)
 	checkPayloadRefusals(t, map[string]string{
-		`"evidence":{"criterion":0,"commit":"` + sha + `","ran":true,"shows":"ok"}`: want,
-		`"evidence":{"criterion":1,"commit":"abc1234","ran":true,"shows":"ok"}`:     want,
-		`"evidence":{"criterion":1,"commit":"` + sha + `","ran":false,"shows":" "}`: want,
+		`"evidence":{"criterion":0,"commit":"` + sha + `","ran":true,"shows":"ok"}`:                want,
+		`"evidence":{"criterion":1,"commit":"abc1234","ran":true,"shows":"ok"}`:                    want,
+		`"evidence":{"criterion":1,"commit":"` + sha + `","ran":false,"shows":" "}`:                want,
+		`"evidence":{"criterion":1,"commit":"` + sha + `","ran":false,"failed":true,"shows":"ok"}`: "an evidence record can't say a check failed that didn't run",
 	})
 }
 
@@ -106,6 +107,12 @@ func TestTaskWithRecordsEvidence(t *testing.T) {
 			"### 1. It pages. (on abc1234abc12)\nRan; recorded 2026-11-25 11:00 by crew record-evidence:\ngo test: ok\n![the list](https://example.com/list.png)\n\n"+
 			"### 2. User check: it looks right. (on abc1234abc12)\nNot run; recorded 2026-11-25 10:00 by crew record-evidence:\nIt needs a browser.\nTo try: open the list.\n\n"+
 			"### Security review\nRecorded 2026-11-25 11:00 by crew record-security-review:\nNothing found.\n\n"+
+			typedEntries)
+	})
+	t.Run("a check that failed", func(t *testing.T) {
+		task := recorded(t, evidence("aaaaaaaa", at, CriterionEvidence{Criterion: 1, Ran: true, Failed: true, Shows: "go test: FAIL"}))
+		shows(t, task, "# A\n\n"+criteria+evidenceComment+
+			"### 1. It pages. (on abc1234abc12)\nRan, and failed; recorded 2026-11-25 10:00 by crew record-evidence:\ngo test: FAIL\n\n"+
 			typedEntries)
 	})
 	t.Run("a criterion the brief no longer has", func(t *testing.T) {

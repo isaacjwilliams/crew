@@ -20,6 +20,20 @@ func TestCheckEvidenceRefusesBeforeMigrate(t *testing.T) {
 	}
 }
 
+// Evidence that says a check failed is refused until newer evidence says it held.
+func TestCheckEvidenceRefusesAFailedCheck(t *testing.T) {
+	f, task, sha := prTask(t)
+	f.recordAllButTheBody(t, task, sha)
+	add(t, task, Record{Payload: &CriterionEvidence{Criterion: 2, Commit: sha, Ran: true, Failed: true, Shows: "go test: FAIL"}})
+	if err := checkEvidence(task, f.repo); err == nil || !strings.HasPrefix(err.Error(), "the newest evidence for acceptance criteria 2 says the check failed") {
+		t.Errorf("checkEvidence with criterion 2's check failed = %v; want it refused for 2", err)
+	}
+	add(t, task, Record{Payload: &CriterionEvidence{Criterion: 2, Commit: sha, Ran: true, Shows: "go test: ok"}})
+	if err := checkEvidence(task, f.repo); err != nil {
+		t.Errorf("checkEvidence once criterion 2's check held = %v; want it accepted", err)
+	}
+}
+
 // crew check-base notes the merge of a first run's parent that crew sync hasn't
 // seen yet, recording the change of status as its own. Before crew migrate it
 // can't tell whether the task has been handed over, so it refuses and leaves

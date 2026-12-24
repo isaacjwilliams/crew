@@ -243,10 +243,10 @@ func TestDriverPushesOnceOriginTakesPushes(t *testing.T) {
 	}
 }
 
-// lastStep is the step the task's newest stepped record puts it in.
+// lastStep is the step the task's last stepped record puts it in.
 func lastStep(t *testing.T, task Task) string {
 	t.Helper()
-	at, ok := newest(recordsAfter(t, task, 0), func(r Record) bool { return r.Stepped() != nil })
+	at, ok := lastDriverRecord(recordsAfter(t, task, 0), func(r Record) bool { return r.Stepped() != nil })
 	if !ok {
 		t.Fatal("the task is in no step")
 	}

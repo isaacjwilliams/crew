@@ -9,14 +9,19 @@ import (
 	"strings"
 )
 
-// CriterionEvidence, an evidence record, shows one of a task's acceptance
-// criteria holds: the commit its check ran on, whether it ran, and what it
-// shows. crew record-evidence writes it. A later record for the same criterion
-// replaces it.
+// CriterionEvidence, an evidence record, is what the check of one of a task's
+// acceptance criteria showed: the commit it ran on, whether it ran, whether it
+// failed, and what it shows. crew record-evidence writes it, for a criterion that
+// holds. Nothing records a failed check yet: the worker state machine's
+// GatheringEvidence step will (plans/worker-state-machine.md). A later record for
+// the same criterion replaces it.
 type CriterionEvidence struct {
 	Criterion int    `json:"criterion"` // its number, from 1
 	Commit    string `json:"commit"`    // in full
 	Ran       bool   `json:"ran"`
+	// The check ran, and the criterion doesn't hold: the task isn't handed over
+	// until a later record says it does.
+	Failed bool `json:"failed,omitempty"`
 	// What ran and what it showed, or what was seen and how. For a check that
 	// didn't run, why it couldn't, and what to try.
 	Shows string `json:"shows"`
@@ -32,6 +37,9 @@ func (r Record) Evidence() *CriterionEvidence { p, _ := r.Payload.(*CriterionEvi
 func (e *CriterionEvidence) check() error {
 	if e.Criterion < 1 || !fullSHA.MatchString(e.Commit) || strings.TrimSpace(e.Shows) == "" {
 		return errors.New("an evidence record needs its criterion, its commit in full and what it shows")
+	}
+	if e.Failed && !e.Ran {
+		return errors.New("an evidence record can't say a check failed that didn't run")
 	}
 	return nil
 }
@@ -73,8 +81,8 @@ func withEvidence(t Task, ls []string) []string {
 }
 
 // evidenceLines are the evidence records as crew show prints them: each
-// criterion's newest, in order, with whether its check ran and what it shows,
-// then the newest security review. The security review is shown here too
+// criterion's newest, in order, with whether its check ran or failed and what it
+// shows, then the newest security review. The security review is shown here too
 // because it's part of the same ## Evidence section.
 func evidenceLines(t Task, records []Record) []string {
 	var out []string
@@ -94,8 +102,11 @@ func evidenceLines(t Task, records []Record) []string {
 		}
 		e := r.Evidence()
 		ran := "Ran"
-		if !e.Ran {
+		switch {
+		case !e.Ran:
 			ran = "Not run"
+		case e.Failed:
+			ran = "Ran, and failed"
 		}
 		entry(fmt.Sprintf("### %d. %s (on %s)", n, criterion, cut(e.Commit, 12)),
 			fmt.Sprintf("%s; recorded %s:", ran, stamp(r)), e.Shows)

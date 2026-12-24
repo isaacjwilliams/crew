@@ -152,7 +152,7 @@ type taskPlace struct {
 	records []Record // all the task's
 	at      Record   // the one that says which step
 	step    worker.Step
-	// open is the task's newest call while it has no end on record. The driver
+	// open is the task's last call while it has no end on record. The driver
 	// that made it is gone: this one holds the lock. Something the call started
 	// may still run, and no other call can start beside it.
 	open *Record
@@ -175,7 +175,7 @@ func (d driver) current() (taskPlace, error) {
 		return taskPlace{}, fail("%s is in no step", d.task.ID())
 	}
 	p := taskPlace{records: records, at: at, step: step}
-	last, called := newest(records, func(r Record) bool { return r.Called() != nil })
+	last, called := lastDriverRecord(records, func(r Record) bool { return r.Called() != nil })
 	end, ended := endOf(records, last.ID)
 	if called && !ended {
 		p.open = &last

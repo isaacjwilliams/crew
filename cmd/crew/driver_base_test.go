@@ -763,7 +763,7 @@ func (f testCrew) wantSettling(t *testing.T, task Task, to, why string) {
 	if to != "resolving" || f.resolving(t, task).Then.Name() != "observing" {
 		t.Fatalf("the driver came to the work of %q, want resolving, for observing", to)
 	}
-	at, _ := newest(recordsAfter(t, task, 0), func(r Record) bool { return r.Stepped() != nil })
+	at, _ := lastDriverRecord(recordsAfter(t, task, 0), func(r Record) bool { return r.Stepped() != nil })
 	if s := at.Stepped(); s.Move != "Conflicted" || s.Why != why {
 		t.Errorf("the move is %s, told %q; want Conflicted, told %q", s.Move, s.Why, why)
 	}
@@ -831,11 +831,7 @@ func TestAStepLeavesAnAbandonedParent(t *testing.T) {
 		"for a base that moved on": {"main", func(t *testing.T, f testCrew) {
 			f.pushFromElsewhere(t, "main", "main.go", "package a // main moved on\n")
 		}, false},
-		"for another task": {other, func(t *testing.T, f testCrew) {
-			gitRepo{t, f.origin}.git("branch", other, "main")
-			f.pushFromElsewhere(t, other, "other.go", "package a // another task's\n")
-			reportTask(t, f.Crew, "p", "002-other", false, "project: p", "status: pr-open", "base: main", "branch: "+other)
-		}, false},
+		"for another task": {other, func(t *testing.T, f testCrew) { f.otherTask(t, other) }, false},
 		"for the task the parent was itself on": {other, func(t *testing.T, f testCrew) {
 			gitRepo{t, f.origin}.git("branch", other, parentBranch+"~1")
 			reportTask(t, f.Crew, "p", "002-other", false, "project: p", "status: pr-open", "base: main", "branch: "+other)
@@ -888,6 +884,14 @@ func TestAStepLeavesAnAbandonedParent(t *testing.T) {
 			})
 		})
 	}
+}
+
+// otherTask adds a task with a commit of its own on branch, off main.
+func (f testCrew) otherTask(t *testing.T, branch string) {
+	t.Helper()
+	gitRepo{t, f.origin}.git("branch", branch, "main")
+	f.pushFromElsewhere(t, branch, "other.go", "package a // another task's\n")
+	reportTask(t, f.Crew, "p", "002-other", false, "project: p", "status: pr-open", "base: main", "branch: "+branch)
 }
 
 // wantAsked checks that the task, at observing, waits on a question for the

@@ -53,7 +53,7 @@ func add(t *testing.T, task Task, r Record) Record {
 // set and left out, reads to the records in testdata/every-kind.golden, and
 // each record written back is its line, byte for byte. crew wrote the file, and
 // the golden file holds what crew read from it: at 0f3f11c, and for a kind
-// added since, when it was added.
+// or a field added since, when it was added.
 func TestRecordsReadAndWriteAsTheyAlwaysHave(t *testing.T) {
 	d := Doc{"testdata/every-kind.md"}
 	records, err := d.readRecords()
@@ -82,10 +82,14 @@ func TestRecordsReadAndWriteAsTheyAlwaysHave(t *testing.T) {
 	}
 }
 
-// dumpRecord is everything a record holds, in one line: its id, at and by, and
-// its payload with the value of each of its fields.
+// dumpRecord is everything a record holds, in one line: its id, at and by, the
+// ones it comes after if it says so, and its payload with the value of each of its fields.
 func dumpRecord(r Record) string {
-	return r.ID + " " + r.At.Format(time.RFC3339Nano) + " " + r.By + " " + dumpPayload(r.Payload)
+	head := r.ID + " " + r.At.Format(time.RFC3339Nano) + " " + r.By
+	if r.After != nil {
+		head += fmt.Sprintf(" after %q", r.After)
+	}
+	return head + " " + dumpPayload(r.Payload)
 }
 
 // dumpPayload is a payload as %#v prints it, but with raw JSON as its text:

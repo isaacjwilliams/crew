@@ -63,7 +63,7 @@ func (d driver) syncWithOrigin() {
 // branchIsTheDrivers says whether the driver may move the task's branch, here
 // or on origin. A spike's stays off origin. An ended task's is no longer
 // crew's: GitHub deletes a merged PR's branch, and a push would bring it back.
-// Nor is a branch the driver's while the newest call has no end on record, since
+// Nor is a branch the driver's while the last call has no end on record, since
 // what the call started may still be working in the worktree. When current
 // fails, the branch stays as it is, and the driver's first step reports why.
 func (d driver) branchIsTheDrivers() bool {
