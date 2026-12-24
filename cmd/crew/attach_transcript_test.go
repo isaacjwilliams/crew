@@ -64,7 +64,7 @@ func TestTheTranscriptTellsWhatACallDid(t *testing.T) {
 			for _, e := range c.events {
 				shown.tell(e)
 			}
-			if got := uncoloredLines(shown.lines(26)); !slices.Equal(got, c.want) {
+			if got := uncoloredLines(treeLines(shown.entries, 26)); !slices.Equal(got, c.want) {
 				t.Errorf("the transcript shows\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(c.want, "\n"))
 			}
 		})

@@ -7,10 +7,8 @@ package main
 
 import (
 	"bytes"
-	"cmp"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"slices"
@@ -40,11 +38,12 @@ type attachView struct {
 	place    taskPlace
 	call     Record     // the call it follows; its ID is "" before the first
 	said     callOutput // what that call has written
-	logRead  int64      // how much of drive.log it has read
+	logRead  int        // how much of drive.log it has read
 	shown    callTranscript
 	problems []string // why it couldn't read all there is, at the latest beat
 
 	width, height int
+	head          []string // the top line, on as many screen lines as it takes
 	lines         []string // the transcript's, and where the task stands
 	top           int      // the first line on the screen
 	atEnd         bool     // it stays at the end as lines come
@@ -68,9 +67,9 @@ func (m *attachView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.MouseWheelMsg:
 		switch msg.Button {
 		case tea.MouseWheelUp:
-			m.scroll(-wheelStep)
+			m.scroll(-min(wheelStep, m.bodyHeight()))
 		case tea.MouseWheelDown:
-			m.scroll(wheelStep)
+			m.scroll(min(wheelStep, m.bodyHeight()))
 		}
 	case tea.KeyPressMsg:
 		switch msg.String() {
@@ -97,8 +96,9 @@ func (m *attachView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // the call it follows wrote, then each later call in turn, and crew's own
 // lines. It opens on the task's last call.
 //
-// The records say what order the calls come in, but not when crew's lines came.
-// So those go before a call that starts, and otherwise after what the calls did.
+// The records say what order the calls come in, but crew's lines hold only the
+// minute they came, and what a call did holds no time at all. So those lines go
+// before a call that starts, and otherwise after what the calls did.
 func (m *attachView) read() {
 	m.problems = nil
 	defer m.layOut()
@@ -128,43 +128,30 @@ func (m *attachView) read() {
 	m.readCrewsLines()
 }
 
-// readCall adds what the call has done since the last read. A call that has
-// written nothing yet has no output file.
+// readCall adds what the call has done since the last read.
 func (m *attachView) readCall() {
 	events, err := m.said.next(m.d.agent, m.d.spec(m.call))
-	if !errors.Is(err, fs.ErrNotExist) {
-		m.problem(err)
-	}
+	m.problem(err)
 	for _, e := range events {
 		m.shown.tell(e)
 	}
 }
 
 // readCrewsLines adds the whole lines crew has written in drive.log since the
-// last read.
+// last read. The file stays small: crew writes a line there now and then.
 func (m *attachView) readCrewsLines() {
-	f, err := os.Open(m.d.driveLog())
-	if errors.Is(err, fs.ErrNotExist) {
-		return
-	}
-	if err != nil {
-		m.problem(err)
-		return
-	}
-	defer f.Close()
-	if _, err = f.Seek(m.logRead, io.SeekStart); err != nil {
-		m.problem(err)
-		return
-	}
-	b, err := io.ReadAll(f)
+	b, err := os.ReadFile(m.d.driveLog())
 	m.problem(err)
+	b = b[min(m.logRead, len(b)):]
 	whole := b[:bytes.LastIndexByte(b, '\n')+1]
-	m.logRead += int64(len(whole))
+	m.logRead += len(whole)
 	m.shown.crewSaid(string(whole))
 }
 
+// problem keeps why something couldn't be read, to show. A file that isn't
+// there is no problem: nothing has been written to it yet.
 func (m *attachView) problem(err error) {
-	if err != nil {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		m.problems = append(m.problems, "crew couldn't read all there is to show: "+err.Error())
 	}
 }
@@ -204,8 +191,7 @@ func (m *attachView) topLine() string {
 	}
 	if m.place.open == nil {
 		end, _ := endOf(m.place.records, m.call.ID)
-		ended := end.CallEnded()
-		return top + "last call ran for " + ranFor(m.call.At, cmp.Or(ended.LastActive, end.At)) + spent(ended.Usage, "")
+		return top + "last call ran for " + ranFor(m.call.At, end.lastActive()) + spent(end.CallEnded().Usage, "")
 	}
 	top += "call has run for " + ranFor(m.call.At, m.now())
 	if m.said.last != nil {
@@ -213,7 +199,7 @@ func (m *attachView) topLine() string {
 	}
 	if last, ok := contextFrom(m.place.records, called.Session); ok {
 		return top + fmt.Sprintf(" · %s as of %s, when its session's last call ended · its cost comes when its first turn ends",
-			contextOf(last.CallEnded().Usage), last.At.Local().Format(logTime))
+			contextSize(last.CallEnded().Usage.Context), last.lastActive().Local().Format(logTime))
 	}
 	return top + " · its context and cost come when its first turn ends"
 }
@@ -228,11 +214,7 @@ func spent(u agent.Usage, asOf string) string {
 	if u.Total().Tokens() == 0 {
 		return " · it reported no context or cost"
 	}
-	return " · " + contextOf(u) + " · " + formatDollars(u.Total().Dollars) + asOf
-}
-
-func contextOf(u agent.Usage) string {
-	return fmt.Sprintf("%dk tokens of context", (u.Context+500)/1000)
+	return " · " + contextSize(u.Context) + " · " + formatDollars(u.Total().Dollars) + asOf
 }
 
 // standing says how the last call ended and what the task waits on, or nothing
@@ -255,9 +237,10 @@ func (m *attachView) standing() string {
 // waitsOn is what has to happen for the task to go on.
 func (m *attachView) waitsOn() string {
 	records, step := m.place.records, m.place.step
-	if q, waits := questionOf(records, m.place.at); waits {
-		if _, answer := answerTo(records, q.ID); answer == nil {
-			return fmt.Sprintf("It waits on the %s to answer: %s", q.Question().For, q.Question().Text)
+	asked, _ := questionOf(records, m.place.at)
+	for _, q := range items(records, kindQuestion) {
+		if q.ID == asked.ID && q.Open() {
+			return fmt.Sprintf("It waits on the %s to answer: %s", roleName(q.WaitsOn()), q.Question().Text)
 		}
 	}
 	switch step.(type) {
@@ -280,10 +263,11 @@ func (m *attachView) waitsOn() string {
 	return "Crew goes on from " + step.Name() + ". If something holds it up, its last line above says what."
 }
 
-// layOut draws the lines for the screen's width, and keeps the screen where it
+// layOut draws the top line and the lines for the screen's width, and keeps the screen where it
 // was, or at the end.
 func (m *attachView) layOut() {
-	m.lines = m.shown.lines(m.width)
+	m.head = strings.Split(ansi.Wrap(m.topLine(), m.width, ""), "\n")
+	m.lines = treeLines(m.shown.entries, m.width)
 	for _, said := range append([]string{m.standing()}, m.problems...) {
 		if said != "" {
 			m.lines = append(m.lines, "")
@@ -305,17 +289,12 @@ func (m *attachView) scroll(by int) {
 	}
 }
 
-// head is the top line, on as many screen lines as it takes.
-func (m *attachView) head() []string {
-	return strings.Split(ansi.Wrap(m.topLine(), m.width, ""), "\n")
-}
-
 // bodyHeight is how many lines are on the screen between the head and the bar.
-func (m *attachView) bodyHeight() int { return max(1, m.height-len(m.head())-1) }
+func (m *attachView) bodyHeight() int { return max(1, m.height-len(m.head)-1) }
 
 func (m *attachView) View() tea.View {
 	var screen []string
-	for _, line := range m.head() {
+	for _, line := range m.head {
 		screen = append(screen, boldText.Render(line))
 	}
 	body := make([]string, m.bodyHeight())

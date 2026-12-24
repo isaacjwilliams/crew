@@ -147,10 +147,8 @@ func printable(s string) string {
 	}, s)
 }
 
-// lines are the transcript's lines on a screen of that width.
-func (t *callTranscript) lines(width int) []string { return treeLines(t.entries, width) }
-
-// treeLines are the lines of the entries, each with what's under it indented.
+// treeLines are the entries' lines on a screen of that width, each with what's
+// under it indented.
 func treeLines(entries []*entry, width int) []string {
 	const indent = "  "
 	var lines []string
@@ -169,19 +167,21 @@ func (e *entry) lines(width int) []string {
 	if e.drawnFor == width {
 		return e.drawn
 	}
-	e.drawn, e.drawnFor = nil, width
+	var lines []string
 	if e.brief {
-		lines := strings.Split(e.text, "\n")
-		for _, line := range lines[:min(briefLines, len(lines))] {
-			e.drawn = append(e.drawn, e.style.Render(cutWithEllipsis(line, width)))
-		}
+		lines = strings.Split(e.text, "\n")
 		if more := len(lines) - briefLines; more > 0 {
-			e.drawn = append(e.drawn, e.style.Render(cutWithEllipsis("… "+plural(more, "more line"), width)))
+			lines = append(lines[:briefLines], "… "+plural(more, "more line"))
 		}
-		return e.drawn
+		for i, line := range lines {
+			lines[i] = cutWithEllipsis(line, width)
+		}
+	} else {
+		lines = strings.Split(ansi.Wrap(e.text, width, ""), "\n")
 	}
-	for line := range strings.SplitSeq(ansi.Wrap(e.text, width, ""), "\n") {
-		e.drawn = append(e.drawn, e.style.Render(line))
+	for i, line := range lines {
+		lines[i] = e.style.Render(line)
 	}
-	return e.drawn
+	e.drawn, e.drawnFor = lines, width
+	return lines
 }

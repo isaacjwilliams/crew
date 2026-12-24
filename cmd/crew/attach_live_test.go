@@ -171,7 +171,8 @@ func TestTheLiveViewsTopLine(t *testing.T) {
 			task := f.taskAt(t, worker.Implementing{})
 			if c.resumes {
 				earlier := f.startCall(t, task, "s", start.Add(-time.Hour))
-				add(t, task, Record{At: start.Add(-30 * time.Minute), Payload: &CallEnded{Call: earlier.ID, Outcome: callReturned, Result: theReturn, Exited: true, Usage: usage(60_000, 2)}})
+				add(t, task, Record{At: start.Add(-time.Minute), Payload: &CallEnded{Call: earlier.ID, Outcome: callReturned, Result: theReturn,
+					Exited: true, Usage: usage(60_000, 2), LastActive: start.Add(-30 * time.Minute)}})
 			}
 			call := f.startCall(t, task, "s", start)
 			f.does(t, call, c.does...)
@@ -214,10 +215,12 @@ func TestTheLiveViewSaysWhatTheTaskWaitsOn(t *testing.T) {
 			then:  func(t *testing.T, f testCrew, task Task) { pause(t, f, "p") },
 			want:  "At implementing, its call was cut short: a pause.\nNo call can start for implementing: p is paused; 'crew resume --project p' lets its work go on.",
 		},
-		"a question": {
+		"a question handed on to the user": {
 			ended: returned,
-			then:  func(t *testing.T, f testCrew, task Task) { f.blockedOn(t, task) },
-			want:  "At implementing, its call returned.\nIt waits on the user to answer: Red or blue?",
+			then: func(t *testing.T, f testCrew, task Task) {
+				add(t, task, Record{Payload: &HandedOn{Question: f.blockedOn(t, task).ID, Why: "It's a matter of taste."}})
+			},
+			want: "At implementing, its call returned.\nIt waits on the user to answer: Red or blue?",
 		},
 		"an answered question": {
 			ended: returned,
@@ -266,10 +269,10 @@ func TestTheLiveViewSaysWhatTheTaskWaitsOn(t *testing.T) {
 	}
 }
 
-// blockedOn has the task wait on a question for the user.
+// blockedOn has the task wait on a question for the goal lead.
 func (f testCrew) blockedOn(t *testing.T, task Task) Record {
 	t.Helper()
-	q := add(t, task, Record{Payload: &Question{Kind: QuestionWorker, Asker: "worker", For: "user", Text: "Red or blue?"}})
+	q := add(t, task, Record{Payload: &Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: "Red or blue?"}})
 	f.enter(t, task, worker.Blocked{Question: q.ID, Then: worker.Implementing{}})
 	return q
 }

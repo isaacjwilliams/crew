@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
@@ -36,7 +35,7 @@ func (d driver) sessionFor(records []Record, next Called) (session string, fresh
 		return agent.NewUUID(), true
 	}
 	was, outcome := last.Called(), ended.CallEnded().Outcome
-	idle := time.Since(cmp.Or(ended.CallEnded().LastActive, ended.At))
+	idle := time.Since(ended.lastActive())
 	redoesRefused := was.Step == next.Step && outcome == callRefused
 	if !next.Worker && !redoesRefused || outcome == callCannotResume ||
 		was.Host != next.Host || was.Model != next.Model || was.Effort != next.Effort || was.Fingerprint != next.Fingerprint ||
