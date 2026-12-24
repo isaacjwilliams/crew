@@ -12,8 +12,9 @@ import (
 // CriterionEvidence, an evidence record, is what the check of one of a task's
 // acceptance criteria showed: the commit it ran on, whether it ran, whether it
 // failed, and what it shows. crew record-evidence writes it, for a criterion that
-// holds: nothing records a failed check yet. A later record for the same
-// criterion replaces it.
+// holds. Nothing records a failed check yet: the worker state machine's
+// GatheringEvidence step will (plans/worker-state-machine.md). A later record for
+// the same criterion replaces it.
 type CriterionEvidence struct {
 	Criterion int    `json:"criterion"` // its number, from 1
 	Commit    string `json:"commit"`    // in full
@@ -36,6 +37,9 @@ func (r Record) Evidence() *CriterionEvidence { p, _ := r.Payload.(*CriterionEvi
 func (e *CriterionEvidence) check() error {
 	if e.Criterion < 1 || !fullSHA.MatchString(e.Commit) || strings.TrimSpace(e.Shows) == "" {
 		return errors.New("an evidence record needs its criterion, its commit in full and what it shows")
+	}
+	if e.Failed && !e.Ran {
+		return errors.New("an evidence record can't say a check failed that didn't run")
 	}
 	return nil
 }

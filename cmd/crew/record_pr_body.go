@@ -53,8 +53,11 @@ func prBody(p *Project, t Task, records []Record) (string, bool) {
 // prEvidenceList is the Evidence section crew hand-over writes at the end of a
 // task's PR body: for each acceptance criterion, in order, an item with the
 // criterion and the commit its newest evidence record names, and what that
-// record shows indented under it. A check that didn't run says so first. The PR
-// is for the user's collaborators too, so the list names nothing of crew's.
+// record shows indented under it. A check that didn't run says so first. A
+// criterion with no evidence, or whose check failed, gets no item: the PR never
+// shows a failed check's output. Hand-over refuses a task with either, so only
+// the reviewers' briefing can lack one. The PR is for the user's collaborators
+// too, so the list names nothing of crew's.
 func prEvidenceList(t Task, records []Record) string {
 	evidence := recordedEvidence(records)
 	var b strings.Builder
@@ -62,8 +65,6 @@ func prEvidenceList(t Task, records []Record) string {
 	for i, criterion := range t.AcceptanceCriteria() {
 		r, ok := evidence[i+1]
 		if !ok || r.Evidence().Failed {
-			// Hand-over refuses a task with one of these, so this only affects the
-			// list in the reviewers' briefing.
 			continue
 		}
 		e := r.Evidence()
