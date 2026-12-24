@@ -92,6 +92,15 @@ func workersQuestion(t Task) Question {
 	return q
 }
 
+// leadOf is the lead who runs t, as a question's For names them: the goal lead
+// of a task in a goal, and the lead otherwise.
+func leadOf(t Task) string {
+	if t.Goal() != "" {
+		return "goal-lead"
+	}
+	return "lead"
+}
+
 func init() {
 	addCommand("hand-on", cmdHandOn)
 	addHelp(helpEntry{
