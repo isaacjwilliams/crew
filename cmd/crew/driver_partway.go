@@ -33,7 +33,7 @@ func (d driver) pickUp(p taskPlace) error {
 	if host := call.Called().Host; host != d.Host {
 		ended := CallEnded{Call: call.ID, Outcome: callCutShort, Why: "the task moved here from " + host, LastActive: call.At}
 		ended.Head = d.fastForwardForMovedCall(p.step, call.Called().Head)
-		return d.stay(p.step, ended)
+		return d.stay(p.step, call, ended)
 	}
 	d.printf("%s: picking up call %s, which a driver before this one left\n", d.task.ID(), call.ID)
 	spec := d.spec(call)

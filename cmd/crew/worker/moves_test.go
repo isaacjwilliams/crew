@@ -52,6 +52,7 @@ var moves = []move{
 	{GatheringEvidence{}, "AllHeldNoPR", GatheringEvidence{}.AllHeldNoPR(Gathered{}), HandingOver{}},
 	{GatheringEvidence{}, "SomeFailed", GatheringEvidence{}.SomeFailed(Gathered{}), FixingEvidence{}},
 	{GatheringEvidence{ReviewOwed: true}, "SomeFailed", GatheringEvidence{ReviewOwed: true}.SomeFailed(Gathered{}), FixingEvidence{ReviewOwed: true}},
+	{GatheringEvidence{}, "Committed", GatheringEvidence{}.Committed(), GatheringEvidence{ReviewOwed: true}},
 	{FixingEvidence{}, "Fixed", FixingEvidence{}.Fixed(Fixed{}), GatheringEvidence{ReviewOwed: true}},
 	{FixingEvidence{}, "FixedOutsideCode", FixingEvidence{}.FixedOutsideCode(Fixed{}), GatheringEvidence{}},
 	{FixingEvidence{ReviewOwed: true}, "FixedOutsideCode", FixingEvidence{ReviewOwed: true}.FixedOutsideCode(Fixed{}), GatheringEvidence{ReviewOwed: true}},

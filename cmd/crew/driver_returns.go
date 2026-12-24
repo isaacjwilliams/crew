@@ -64,10 +64,10 @@ type reading func(json.RawMessage) (returned, error)
 
 // readingOf is how the driver reads what step's call returns, or nil for a
 // step it can't run yet. Each step is added here with its own checks, the
-// records its result becomes and its prompt (stepPrompt). Implementing, Exhaling
-// and ProposingSplit have theirs. The others are enough to run a task through
-// several moves, to a question. Tests swap it, to run steps whose readings are
-// still to come.
+// records its result becomes and its prompt (stepPrompt). Implementing, Exhaling,
+// ProposingSplit and GatheringEvidence have theirs. The others are enough to run
+// a task through several moves, to a question. Tests swap it, to run steps whose
+// readings are still to come.
 var readingOf = func(step worker.Step) reading {
 	switch s := step.(type) {
 	case worker.Implementing:
@@ -97,6 +97,8 @@ var readingOf = func(step worker.Step) reading {
 			}
 			return stepMove{"Nothing", s.Nothing(r)}
 		})
+	case worker.GatheringEvidence:
+		return readGathered(s)
 	}
 	return nil
 }
@@ -194,12 +196,12 @@ func (read reading) take(ret agent.Return) (returned, error) {
 
 // check is how a call ended, once crew has checked its return's work: nothing
 // the call did is left uncommitted, the worktree is on the task's branch, and
-// that branch here holds every commit the result names. Then come the step's own
-// checks (returned.stepCheck). Whether origin has the commits decides nothing, so
+// that branch here holds every commit the result names, and its head hasn't moved
+// if the step changes no code. Then come the step's own checks
+// (returned.stepCheck). Whether origin has the commits decides nothing, so
 // origin out of reach refuses no return. A return that fails a check is refused,
-// with every reason at once: take's first, if it refused it too. records are the
-// task's, with the call's own among them but not yet its end.
-func (d driver) check(records []Record, ended CallEnded, got returned) CallEnded {
+// with every reason at once: take's first, if it refused it too.
+func (d driver) check(p taskPlace, call Record, ended CallEnded, got returned) CallEnded {
 	head, err := branchHead(d.task)
 	ended.Head = head
 	if err != nil {
@@ -214,8 +216,11 @@ func (d driver) check(records []Record, ended CallEnded, got returned) CallEnded
 		}
 		err = errors.Join(err, branchHas(wt, branch, commit))
 	}
+	if _, ok := p.step.(worker.GatheringEvidence); ok {
+		err = errors.Join(err, headStayed(call.Called().Head, head))
+	}
 	if got.stepCheck != nil {
-		err = errors.Join(err, got.stepCheck(d, append(slices.Clip(records), Record{Payload: &ended})))
+		err = errors.Join(err, got.stepCheck(d, append(slices.Clip(p.records), Record{Payload: &ended})))
 	}
 	if err == nil {
 		return ended

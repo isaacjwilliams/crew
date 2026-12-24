@@ -115,7 +115,8 @@ func (d driver) spec(call Record) agent.Spec {
 }
 
 // finish checks what a call that has ended did, and makes the move its return
-// leads to, or records that it makes none.
+// leads to. When crew takes nothing from the call, the task stays at its step
+// (stay), or waits on the lead about what the call left (askAboutEdits).
 //
 // A call that didn't return has its end on record only once nothing it started
 // runs, so no other call starts beside what it left. What a call that returned
@@ -126,7 +127,7 @@ func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) 
 	switch ended.Outcome {
 	case callReturned, callRefused:
 		// It returned either way, so what it left running is left alone.
-		ended = d.check(p.records, ended, got)
+		ended = d.check(p, call, ended, got)
 	default:
 		if err := endAll(d.spec(call).Group); err != nil {
 			return d.noEnd(p.step, call, err)
@@ -137,7 +138,14 @@ func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) 
 	if ended.Outcome == callReturned {
 		return d.take(p.step.(worker.Caller), ended, got) // only a step with a call has a return
 	}
-	return d.stay(p.step, ended)
+	// Edits left by a call that returned were left for good. One that didn't
+	// return may have been partway through, so the next call carries on from them.
+	if gathering, ok := p.step.(worker.GatheringEvidence); ok && ended.Outcome == callRefused {
+		if asked, err := d.askAboutEdits(gathering, call, ended, got); asked {
+			return err
+		}
+	}
+	return d.stay(p.step, call, ended)
 }
 
 // noEnd fails with why crew can't say that a call has ended.
@@ -194,13 +202,30 @@ func cantRead(spec agent.Spec, err error) error {
 // seeOutput ends a reason with where the output of the call spec started is.
 func seeOutput(spec agent.Spec) string { return " (its output is in " + spec.Output + ")" }
 
-// stay records the end of step's call, which makes no move. When the call
-// reached a usage limit, stay fails with a wait, so the driver exits. It exits
-// even when the time the agent gave is already past, or it could run into the
-// limit again and again. Otherwise stay returns nil, so drive's loop carries on.
-func (d driver) stay(step worker.Step, ended CallEnded) error {
+// stay records the end of step's call, which leaves the task at its step. When
+// the call committed though its step changes no code, the step is entered again
+// in the same ledger commit, to owe a review (afterCall).
+//
+// When the call reached a usage limit, stay fails with a wait, so the driver
+// exits. It exits even when the time the agent gave is already past, or it could
+// run into the limit again and again. Otherwise stay returns nil, so drive's loop
+// carries on.
+func (d driver) stay(step worker.Step, call Record, ended CallEnded) error {
 	err := d.write(step.Name()+"'s call "+string(ended.Outcome), func(add func(Payload) Record) error {
 		add(&ended)
+		gathering, ok := step.(worker.GatheringEvidence)
+		if !ok {
+			return nil
+		}
+		after := afterCall(gathering, call, ended)
+		if after == gathering { // it didn't commit, or a review was owed already
+			return nil
+		}
+		stepped, err := d.stepped(step, stepMove{moveCommitted, after})
+		if err != nil {
+			return err
+		}
+		add(stepped)
 		return nil
 	})
 	how := howItEnded(ended)

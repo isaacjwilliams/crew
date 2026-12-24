@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
@@ -74,15 +75,26 @@ func (f testCrew) refusePushes(t *testing.T) (accept func()) {
 	}
 }
 
+// callSteps are the steps that check their base before a call the driver makes.
+var callSteps = []string{"observing", "exhaling", "gathering-evidence"}
+
 // driveOn drives the task, and gives the step whose own work the driver came
-// to: observing's or exhaling's call, which a usage limit ends, a hand-over,
+// to: a call of one of callSteps, which a usage limit ends, a hand-over,
 // which makes a move of its own, or the work of a step crew can't run yet. It's
 // "" when the driver stopped to wait.
 func (f testCrew) driveOn(t *testing.T, task Task) string {
 	t.Helper()
 	a := watched(t, agenttest.EndsWith(limitOver))
+	var startedAt string
+	a.starting = func(agent.Spec) (err error) {
+		startedAt, err = branchHead(task)
+		return err
+	}
 	before := len(recordsAfter(t, task, 0))
 	err := f.driveWith(task, a)
+	if head, _ := branchHead(task); startedAt != "" && startedAt != head {
+		t.Errorf("the call started on %s, before crew moved the branch to %s", startedAt, head)
+	}
 	at := lastStep(t, task)
 	handsOver := slices.ContainsFunc(recordsAfter(t, task, before), func(r Record) bool {
 		s := r.Stepped()
@@ -92,9 +104,9 @@ func (f testCrew) driveOn(t *testing.T, task Task) string {
 		t.Errorf("crew started %d session(s), want none", n)
 	}
 	switch {
-	case handsOver && len(a.started) == 0:
+	case handsOver: // a refused one goes on to the call of the step it leads to
 		return "handing-over"
-	case (at == "observing" || at == "exhaling") && len(a.started) == 1:
+	case slices.Contains(callSteps, at) && len(a.started) == 1:
 		return at
 	case len(a.started) != 0:
 		t.Fatalf("the driver started %d call(s), and stopped at %s", len(a.started), at)
@@ -214,7 +226,8 @@ func TestBaseCheckRebasesTheBranch(t *testing.T) {
 
 // Every step that checks its base does so each time it's entered: here it
 // starts on the first entry, on its parent's new commit, and on the next one
-// its rebase conflicts, which is settled for that step.
+// its rebase conflicts, which is settled for that step. With no PR yet, that
+// needs nothing of GitHub, which can't be reached.
 func TestEveryBaseCheckedStepChecksItsBaseOnEachEntry(t *testing.T) {
 	for _, step := range []worker.BaseChecked{worker.Exhaling{}, worker.Observing{}, worker.GatheringEvidence{}, worker.Reviewing{}, worker.HandingOver{}} {
 		for name, withPR := range map[string]bool{"with a PR": true, "before its PR": false} {
@@ -222,6 +235,7 @@ func TestEveryBaseCheckedStepChecksItsBaseOnEachEntry(t *testing.T) {
 				f, task := baseCheckedTask(t, withPR)
 				old := task.Get("base_sha")
 				onto, base := parentMoves[0].move(t, f)
+				f.fakes.gh.Down = !withPR
 				f.wantStarts(t, task, step)
 				f.wantOn(t, task, onto, base, old, 1)
 				f.wantOnOrigin(t, base)
