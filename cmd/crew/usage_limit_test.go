@@ -16,6 +16,10 @@ import (
 // untimed is what crew status and a held driver call a limit with no lift time.
 const untimed = "held for a usage limit with no lift time"
 
+// cantTell is how crew begins when 002-second's records file can't be read, and
+// names a usage limit.
+const cantTell = "crew can't tell whether a usage limit holds p's calls back: 002-second.records.jsonl:1: "
+
 // taskIn is another working task, at the step, in the project, with a worktree
 // of its own.
 func (f testCrew) taskIn(t *testing.T, project, id string, step worker.Step) Task {
@@ -53,22 +57,30 @@ func expireLimit(t *testing.T, task Task, until time.Time) {
 	}
 }
 
-// resume runs crew resume on project p, and gives back what it prints.
-func (f testCrew) resume(t *testing.T) (string, error) {
+// resume runs crew resume on the scope, and gives back what it prints.
+func (f testCrew) resume(t *testing.T, scope ...string) (string, error) {
 	t.Helper()
 	said := watchTerminal(t)
-	err := cmdResume(f.another(), []string{"--project", "p"})
+	err := cmdResume(f.another(), scope)
 	return said(), err
 }
 
-// resumed is resume, which mustn't fail.
+// resumed is crew resume on project p, which mustn't fail.
 func (f testCrew) resumed(t *testing.T) string {
 	t.Helper()
-	out, err := f.resume(t)
+	out, err := f.resume(t, "--project", "p")
 	if err != nil {
 		t.Fatal(err)
 	}
 	return out
+}
+
+// garble leaves the task's records file holding only a line that isn't a record.
+func garble(t *testing.T, task Task, line string) {
+	t.Helper()
+	if err := os.WriteFile(task.RecordsPath(), []byte(line+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // statusLine is crew status's line for project p.
@@ -103,11 +115,7 @@ func TestAUsageLimitHoldsItsProjectsCalls(t *testing.T) {
 				nothingLeftRunning(t)
 				first := f.taskAt(t, worker.AddressingObserver{})
 				second := f.taskIn(t, "p", "002-second", worker.Observing{})
-				env, err := os.ReadFile(f.path("projects", "p", "project.env"))
-				if err != nil {
-					t.Fatal(err)
-				}
-				writeFile(t, f.Crew, string(env), "projects", "q", "project.env")
+				writeFile(t, f.Crew, contents(t, Doc{f.path("projects", "p", "project.env")}), "projects", "q", "project.env")
 				elsewhere := f.taskIn(t, "q", "003-elsewhere", worker.Observing{})
 
 				firstAgent := watched(t, agenttest.EndsWith(limit.UsageLimit), agenttest.EndsWith(limit.UsageLimit), agenttest.Returns(asks))
@@ -170,71 +178,127 @@ func TestAUsageLimitHoldsItsProjectsCalls(t *testing.T) {
 	}
 }
 
-// A limit with a lift time and one without, in two tasks, hold the project until
-// both have lifted, each in its own way.
-func TestEachUsageLimitLiftsInItsOwnWay(t *testing.T) {
-	until := inAnHour()
-	timeUp := func(t *testing.T, _ testCrew, second Task) { expireLimit(t, second, until) }
-	resume := func(says string) func(*testing.T, testCrew, Task) {
-		return func(t *testing.T, f testCrew, _ Task) {
-			if got := f.resumed(t); got != says {
-				t.Errorf("crew resume says %q, want %q", got, says)
-			}
-		}
+// A project's calls are held until every usage limit in it has lifted: one with
+// a lift time once that time has passed, and one without once it's lifted.
+func TestAProjectIsHeldUntilItsLastUsageLimitLifts(t *testing.T) {
+	type met struct {
+		agent.UsageLimit
+		lifted bool
 	}
-	const lifted = "lifted p's usage limit with no lift time\n"
-	for name, lifts := range map[string][]func(*testing.T, testCrew, Task){
-		"crew resume, then the time": {
-			resume(lifted + "p is at a usage limit, which lifts at " + until.Local().Format(logTime) + "\n"), timeUp},
-		"the time, then crew resume": {timeUp, resume(lifted + "p's calls may start again\n")},
+	soon := inAnHour()
+	later := soon.Add(time.Hour)
+	atALimit := func(until time.Time) error {
+		return wait{"the usage limit", "p is at a usage limit, which lifts at " + until.Local().Format(logTime)}
+	}
+	untilResume := wait{"crew resume", "p is " + untimed + "; 'crew resume --project p' lets its calls start"}
+	for name, c := range map[string]struct {
+		first, second met
+		want          error
+	}{
+		"the later time in the second task": {met{UsageLimit: agent.UsageLimit{Until: soon}}, met{UsageLimit: agent.UsageLimit{Until: later}}, atALimit(later)},
+		"the later time in the first task":  {met{UsageLimit: agent.UsageLimit{Until: later}}, met{UsageLimit: agent.UsageLimit{Until: soon}}, atALimit(later)},
+		"one time passed":                   {met{UsageLimit: limitOver}, met{UsageLimit: agent.UsageLimit{Until: soon}}, atALimit(soon)},
+		"both times passed":                 {met{UsageLimit: limitOver}, met{UsageLimit: limitOver}, nil},
+		"no lift time, and a time to come":  {met{}, met{UsageLimit: agent.UsageLimit{Until: soon}}, untilResume},
+		"no lift time, and a time passed":   {met{}, met{UsageLimit: limitOver}, untilResume},
+		"one of two lifted":                 {met{lifted: true}, met{}, untilResume},
+		"both lifted":                       {met{lifted: true}, met{lifted: true}, nil},
+		"one lifted, and a time to come":    {met{lifted: true}, met{UsageLimit: agent.UsageLimit{Until: soon}}, atALimit(soon)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			first := f.taskAt(t, worker.Observing{})
-			second := f.taskIn(t, "p", "002-second", worker.Observing{})
-			limited(t, f, first, agent.UsageLimit{})
-			limited(t, f, second, agent.UsageLimit{Until: until})
-
-			a := watched(t, agenttest.Returns(asks))
-			for i, lift := range lifts {
-				lift(t, f, second)
-				if err := f.another().driveWith(first, a); err != nil {
-					t.Fatal(err)
+			for id, limit := range map[string]met{"001-first": c.first, "002-second": c.second} {
+				task := f.enter(t, reportTask(t, f.Crew, "p", id, false), worker.Observing{})
+				if end := limited(t, f, task, limit.UsageLimit); limit.lifted {
+					add(t, task, Record{Payload: &LimitLifted{Limit: end.ID}})
 				}
-				if both := i == len(lifts)-1; (len(a.started) == 1) != both {
-					t.Fatalf("after lift %d of %d, the driver had made %d calls", i+1, len(lifts), len(a.started))
-				}
+			}
+			if got := f.heldByLimit("p"); got != c.want {
+				t.Errorf("the project is held by %v, want %v", got, c.want)
 			}
 		})
 	}
 }
 
-// crew status says when a usage limit holds the project's calls until crew
-// resume, which lifts every such limit in it, once each. One with a lift time
-// lifts by itself, so neither says a word of it.
-func TestResumeLiftsEveryUsageLimitWithNoLiftTime(t *testing.T) {
-	const (
-		heldLine = "  " + untimed + " (crew resume --project p)"
-		lifted   = "lifted p's usage limit with no lift time\np's calls may start again\n"
-	)
+// A records file crew can't read holds its project's calls back only when it
+// names a usage limit, since that limit may still stand.
+func TestAnUnreadableRecordsFileHoldsAProjectOnlyWhenItNamesAUsageLimit(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := reportTask(t, f.Crew, "p", "002-second", false)
+	garble(t, task, "no record")
+	if err := f.heldByLimit("p"); err != nil {
+		t.Errorf("the project is held by %v, though the file names no usage limit", err)
+	}
+	garble(t, task, "usage_limited, but no record")
+	if err := f.heldByLimit("p"); err == nil || !strings.HasPrefix(err.Error(), cantTell) {
+		t.Errorf("the project is held by %v, want %s…", err, cantTell)
+	}
+}
+
+// A driver that can't tell whether a usage limit holds the project starts no
+// call, and fails saying why: unlike a limit, that needs someone to look.
+func TestDriverFailsWhenItCantTellOfAUsageLimit(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Observing{})
+	garble(t, reportTask(t, f.Crew, "p", "002-second", false), "usage_limited, but no record")
+	a := watched(t, agenttest.Returns(asks))
+	err := f.driveWith(task, a)
+	want := "no call started for " + testTask + "'s step observing: " + cantTell
+	if err == nil || !strings.HasPrefix(err.Error(), want) || len(a.started) > 0 {
+		t.Errorf("the driver made %d calls and says %v, want no call and %s…", len(a.started), err, want)
+	}
+}
+
+// crew status says on the project's line when a usage limit holds it until crew
+// resume. A limit with a lift time lifts by itself, so status doesn't mention it.
+func TestStatusSaysWhenAUsageLimitHoldsAProject(t *testing.T) {
+	const held = "  " + untimed + " (crew resume --project p)"
 	for name, c := range map[string]struct {
 		limit  agent.UsageLimit
 		paused bool
-		line   string // the project's, in crew status
-		says   string // crew resume
-		lifts  int    // the records it adds to each task
+		want   string
 	}{
-		"no lift time": {line: "p" + heldLine, says: lifted, lifts: 1},
-		"no lift time, in a paused project": {paused: true, line: "p  paused (crew resume --project p)" + heldLine, lifts: 1,
-			says: lifted + "resumed p\nthe next crew tick follows up the work the pause interrupted\n"},
-		"a lift time": {limit: agent.UsageLimit{Until: inAnHour()}, line: "p", says: "p isn't paused\n"},
+		"no lift time":                      {want: "p" + held},
+		"no lift time, in a paused project": {paused: true, want: "p  paused (crew resume --project p)" + held},
+		"a lift time":                       {limit: agent.UsageLimit{Until: inAnHour()}, want: "p"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			limited(t, f, f.taskAt(t, worker.Observing{}), c.limit)
+			if c.paused {
+				pause(t, f, "p")
+			}
+			if got := f.statusLine(); got != c.want {
+				t.Errorf("crew status says %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+// crew resume lifts every usage limit in the project that has no lift time, with
+// a record beside each, and says calls may start again only when no other limit
+// holds them.
+func TestResumeLiftsEveryUsageLimitWithNoLiftTime(t *testing.T) {
+	const lifted = "lifted p's usage limit with no lift time\n"
+	timed := agent.UsageLimit{Until: inAnHour()}
+	for name, c := range map[string]struct {
+		limits [2]agent.UsageLimit // each task's
+		paused bool
+		says   string
+	}{
+		"in two tasks": {says: lifted + "p's calls may start again\n"},
+		"in a paused project": {paused: true,
+			says: lifted + "p's calls may start again\nresumed p\nthe next crew tick follows up the work the pause interrupted\n"},
+		"beside one with a lift time": {limits: [2]agent.UsageLimit{{}, timed},
+			says: lifted + "p is at a usage limit, which lifts at " + timed.Until.Local().Format(logTime) + "\n"},
+		"but none with a lift time": {limits: [2]agent.UsageLimit{timed, timed}, says: "p isn't paused\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			tasks := []Task{f.taskAt(t, worker.Observing{}), f.taskIn(t, "p", "002-second", worker.Observing{})}
 			var limits []Record
-			for _, task := range tasks {
-				limits = append(limits, limited(t, f, task, c.limit))
+			for i, task := range tasks {
+				limits = append(limits, limited(t, f, task, c.limits[i]))
 			}
 			if c.paused {
 				pause(t, f, "p")
@@ -243,33 +307,51 @@ func TestResumeLiftsEveryUsageLimitWithNoLiftTime(t *testing.T) {
 				}
 			}
 
-			if got := f.statusLine(); got != c.line {
-				t.Errorf("crew status says %q, want %q", got, c.line)
-			}
 			if got := f.resumed(t); got != c.says {
 				t.Errorf("crew resume says %q, want %q", got, c.says)
 			}
-			if got := f.statusLine(); got != "p" {
-				t.Errorf("after it, crew status says %q, want p alone", got)
-			}
 			for i, task := range tasks {
 				added := recordsAfter(t, task, 3)
-				if len(added) != c.lifts {
-					t.Fatalf("crew resume added %d records to %s, want %d", len(added), task.ID(), c.lifts)
-				}
-				for _, r := range added {
-					if l, ok := r.Payload.(*LimitLifted); !ok || l.Limit != limits[i].ID || r.By != "crew resume" {
-						t.Errorf("crew resume added %+v to %s, want it to lift %s", r, task.ID(), limits[i].ID)
+				if !c.limits[i].Until.IsZero() {
+					if len(added) != 0 {
+						t.Errorf("crew resume added %+v to %s, whose limit lifts by itself", added, task.ID())
 					}
+					continue
+				}
+				if len(added) != 1 {
+					t.Fatalf("crew resume added %d records to %s, want 1", len(added), task.ID())
+				}
+				if l, ok := added[0].Payload.(*LimitLifted); !ok || l.Limit != limits[i].ID || added[0].By != "crew resume" {
+					t.Errorf("crew resume added %+v to %s, want it to lift %s", added[0], task.ID(), limits[i].ID)
 				}
 			}
 			if changed := (gitRepo{t, f.Home}).git("status", "--porcelain", "projects"); changed != "" {
 				t.Errorf("crew resume left uncommitted\n%s", changed)
 			}
-			if got := f.resumed(t); got != "p isn't paused\n" {
-				t.Errorf("run again, crew resume says %q", got)
-			}
 		})
+	}
+}
+
+// When crew resume can't read a records file that names a usage limit, it fails
+// naming the file, and says nothing of calls starting. It still lifts the limits
+// it can read, and resumes the other projects.
+func TestResumeCarriesOnPastARecordsFileItCantRead(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Observing{})
+	limited(t, f, task, agent.UsageLimit{})
+	garble(t, reportTask(t, f.Crew, "p", "002-second", false), "usage_limited, but no record")
+	writeFile(t, f.Crew, "", "projects", "q", "project.env")
+	pause(t, f, "q")
+
+	says, err := f.resume(t, "--all")
+	if err == nil || !strings.HasPrefix(err.Error(), cantTell) {
+		t.Errorf("crew resume fails with %v, want %s…", err, cantTell)
+	}
+	if want := "lifted p's usage limit with no lift time\nresumed q\nthe next crew tick follows up the work the pause interrupted\n"; says != want {
+		t.Errorf("crew resume says %q, want %q", says, want)
+	}
+	if open := openLimits(recordsAfter(t, task, 0)); len(open) != 0 {
+		t.Errorf("crew resume left %+v open in the task it could read", open)
 	}
 }
 
@@ -294,56 +376,5 @@ func TestUpgradesResumeLiftsNoUsageLimit(t *testing.T) {
 	}
 	if added := recordsAfter(t, task, 3); len(added) != 0 {
 		t.Errorf("crew upgrade added %+v, want nothing", added)
-	}
-}
-
-// A records file that names a usage limit and can't be read may hold one that
-// stands. So no call starts for the project, and crew resume, which lifts the
-// limits it can read, fails naming the file.
-func TestARecordsFileCrewCantReadHoldsItsProjectsCalls(t *testing.T) {
-	f := newTestCrew(t, "git")
-	task := f.taskAt(t, worker.Observing{})
-	limited(t, f, task, agent.UsageLimit{})
-	other := reportTask(t, f.Crew, "p", "002-second", false)
-	if err := os.WriteFile(other.RecordsPath(), []byte("usage_limited, but no record\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	const cantTell = "crew can't tell whether a usage limit holds p's calls back: 002-second.records.jsonl:1: "
-	wantHeld := func() {
-		t.Helper()
-		a := watched(t, agenttest.Returns(asks))
-		err := f.another().driveWith(task, a)
-		want := "no call started for " + testTask + "'s step observing: " + cantTell
-		if err == nil || !strings.HasPrefix(err.Error(), want) || len(a.started) > 0 {
-			t.Errorf("the driver made %d calls and says %v, want no call and %s…", len(a.started), err, want)
-		}
-	}
-	wantHeld()
-	says, err := f.resume(t)
-	if err == nil || !strings.HasPrefix(err.Error(), cantTell) {
-		t.Errorf("crew resume fails with %v, want %s…", err, cantTell)
-	}
-	if want := "lifted p's usage limit with no lift time\n"; says != want {
-		t.Errorf("crew resume says %q, want %q", says, want)
-	}
-	if open := openLimits(recordsAfter(t, task, 0)); len(open) != 0 {
-		t.Errorf("crew resume left %+v open in the task it could read", open)
-	}
-	wantHeld()
-}
-
-// A records file crew can't read that names no usage limit holds nothing back.
-func TestAnUnreadableRecordsFileWithNoUsageLimitHoldsNothing(t *testing.T) {
-	f := newTestCrew(t, "git")
-	other := reportTask(t, f.Crew, "p", "002-second", false)
-	if err := os.WriteFile(other.RecordsPath(), []byte("no record\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.heldByLimit("p"); err != nil {
-		t.Errorf("the project's calls are held back: %v", err)
-	}
-	if got := f.resumed(t); got != "p isn't paused\n" {
-		t.Errorf("crew resume says %q", got)
 	}
 }
