@@ -6,14 +6,12 @@ import "errors"
 // branch exists: with crew set, or through crew split, which gives what was
 // stacked on the split task its last piece. Neither moves the branch, so it may
 // still hold commits of the task it was stacked on that the new base lacks. The
-// driver takes it there from this record (driver.offGivenBase).
+// driver takes it there from this record (driver.noteStart).
 //
 // The base crew records with its own restack isn't one, and nor is a draft's: its
 // branch is cut from its base later. A session that has moved the branch itself
-// records its base with crew set too. The branch no longer starts at Start then,
-// so the driver passes that record over. When the branch was moved onto newer
-// commits of its old parent's instead, it's still off its base, and the driver gives
-// it that base again from there (movedWithOldParent).
+// records its base with crew set too. The driver finds that branch starting on the
+// base, whichever came first.
 type BaseGiven struct {
 	From  string `json:"from,omitempty"` // the base it had, if any
 	To    string `json:"to,omitempty"`   // the one it was given; empty when its base was cleared
@@ -38,14 +36,16 @@ func (g *BaseGiven) check() error {
 
 func (*BaseGiven) adds() string { return kindBaseGiven }
 
-// BaseFollowed, a base_followed record, settles a BaseGiven: the driver found
-// the branch starting on that base, or sent it to a call to be moved
-// there (ByCall). A branch that starts there keeps its clean restacks, whatever
-// its new parent's branch drops later. One that a call left off its base goes to
-// no other call.
+// BaseFollowed, a base_followed record, settles a BaseGiven: the driver found the
+// branch starting on that base, or sent it to a call to be moved there (ByCall).
+// A branch found there has followed its base for good. It keeps its clean restacks,
+// whatever its new parent's branch drops later, and what becomes of its old
+// parent's no longer matters. One that a call left off its base goes to no other
+// call.
 type BaseFollowed struct {
 	Given  string `json:"given"` // the BaseGiven record's ID
 	ByCall bool   `json:"by_call,omitempty"`
+	Start  string `json:"start,omitempty"` // where the task's own commits started when it went to the call
 }
 
 func (r Record) BaseFollowed() *BaseFollowed { p, _ := r.Payload.(*BaseFollowed); return p }
@@ -53,6 +53,9 @@ func (r Record) BaseFollowed() *BaseFollowed { p, _ := r.Payload.(*BaseFollowed)
 func (f *BaseFollowed) check() error {
 	if f.Given == "" {
 		return errors.New("a base_followed record needs its base_given")
+	}
+	if f.ByCall != (f.Start != "") {
+		return errors.New("a base_followed record has the commit the task's own work started at when a call was sent, and only then")
 	}
 	return nil
 }

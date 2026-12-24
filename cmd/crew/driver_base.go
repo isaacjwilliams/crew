@@ -233,7 +233,8 @@ func (d driver) putOnBase(p *Project, ways waysOut, unfetched error) (leftStep b
 	if err := d.lock(); err != nil {
 		return false, nil, err
 	}
-	if err := d.noteRestacked(p); err != nil {
+	given, err := d.noteStart(p)
+	if err != nil {
 		return false, nil, err
 	}
 	off, err := d.offBase(p, d.task)
@@ -241,16 +242,12 @@ func (d driver) putOnBase(p *Project, ways waysOut, unfetched error) (leftStep b
 		return false, nil, err
 	}
 	t, r, idx := d.task, off.rebase, d.branches(p.Name)
-	given, err := d.offGivenBase(idx, p.Repo())
-	if err != nil {
-		return false, nil, err
-	}
 	placement := d.branchPlacement(p)
 	parentMerged := placement.base != t.Base()
 	noTarget := idx.restackTarget(t, p.Repo()) == ""
 	var sent []Payload // goes on record with a move to a call
 	if given != nil {
-		sent = append(sent, &BaseFollowed{Given: given.ID, ByCall: true})
+		sent = append(sent, &BaseFollowed{Given: given.ID, ByCall: true, Start: given.start})
 	}
 	switch {
 	case off.abandoned != "":
@@ -322,30 +319,11 @@ func (d driver) readBases(p *Project) (unread, unfetched, err error) {
 	return unread, unfetched, d.noteBases(p, d.task, onGitHub, parentOnGitHub, byCrewDrive)
 }
 
-// noteRestacked records where the branch starts once someone has moved it: on its
-// base (restackedOnto), or still on its old parent (movedWithOldParent). Call it
-// with the ledger lock held.
+// noteRestacked records the task's base, and where its branch starts there, once
+// someone has moved the branch onto it (restackedOnto). Call it with the ledger lock
+// held.
 func (d driver) noteRestacked(p *Project) error {
 	t, idx := d.task, d.branches(p.Name)
-	records, err := t.Records()
-	if err != nil {
-		return err
-	}
-	if again := idx.movedWithOldParent(t, records, p.Repo()); again != nil {
-		// The record goes first: base_sha without it would say the branch is
-		// off no old parent.
-		err := d.record("moved with its old parent", func(add func(Payload) Record) error {
-			add(again)
-			return nil
-		})
-		if err == nil {
-			err = moveBaseSHA(t, again.Start)
-		}
-		if err == nil {
-			err = d.commitWrite("where its branch starts")
-		}
-		return err
-	}
 	onto := idx.restackedOnto(t, p.Repo())
 	if onto == "" {
 		return nil

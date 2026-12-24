@@ -28,7 +28,8 @@ func TestGivenOffParent(t *testing.T) {
 		{name: "its base cleared", given: []*BaseGiven{given(parent, "")}},
 		{name: "its base changed since by no crew command", given: toOther, base: "main"},
 		{name: "a later base recorded and never written", given: []*BaseGiven{given(parent, other), given(other, "main")}, base: other, want: 1},
-		{name: "given it when the branch started elsewhere", given: []*BaseGiven{{From: parent, To: other, Start: r.start}}, base: other},
+		{name: "a base given again, since it wasn't written", given: []*BaseGiven{given(parent, other), given(other, "main"), given(other, "main")}, base: "main", want: 3},
+		{name: "its base changed by crew's own restack in between", given: []*BaseGiven{given(parent, other), {From: "main", To: other, Start: r.start}}, base: other, branch: moved},
 		{name: "found starting there", given: toOther, seenOn: 1, base: other},
 		{name: "found starting on the base before", given: []*BaseGiven{given(parent, other), given(other, "main")}, seenOn: 1, base: "main", want: 2},
 		{name: "its branch moved by someone", given: toOther, base: other, branch: moved},
@@ -36,19 +37,13 @@ func TestGivenOffParent(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			idx, child := r.childMoved(PROpen, "main", c.base, r.start)
 			r.git("update-ref", "refs/heads/agent/child", cmp.Or(c.branch, r.child))
-			var records []Record
-			add := func(p Payload) string {
-				added := newRecord("test", records)
-				added.Payload = p
-				records = append(records, added)
-				return added.ID
-			}
+			var records testRecords
 			places := map[string]int{}
 			for i, g := range c.given {
-				id := add(g)
+				id := records.add(t, "2026-12-24 10:00", g)
 				places[id] = i + 1
 				if c.seenOn == i+1 {
-					add(&BaseFollowed{Given: id})
+					records.add(t, "2026-12-24 10:00", &BaseFollowed{Given: id})
 				}
 			}
 			got := 0
@@ -62,42 +57,56 @@ func TestGivenOffParent(t *testing.T) {
 	}
 }
 
-// A branch someone moved is off its base again when it starts on commits of its old
-// parent's that neither it nor its base had before.
-func TestMovedWithOldParent(t *testing.T) {
+// A branch someone has moved is still off its base when it starts on newer commits
+// of its old parent's, and that's where a move to the base has to cut.
+func TestWhereAMovedBranchIsOffItsBase(t *testing.T) {
 	const parent, other = "agent/parent", "agent/other"
 	r := newParentAndChild(t)
+	toOther := []*BaseGiven{{From: parent, To: other, Start: r.parent}}
 	for _, c := range []struct {
-		name     string
-		base     string // the task's base now; other when empty
-		status   Status // the old parent's; pr-open when empty
-		parentAt string // origin's agent/parent
-		otherAt  string // origin's agent/other; the same as main when empty
-		onto     string // where the branch was moved
-		baseSHA  string // the task's; where the branch started when it was given the base, when empty
-		want     string
+		name       string
+		given      []*BaseGiven // oldest first; toOther when empty
+		sentFrom   string       // where the branch started when the first one was sent to a call, if it was
+		parentBase string       // the old parent's; main when empty
+		parentAt   string       // origin's agent/parent; where it was when empty
+		otherAt    string       // origin's agent/other; the same as main when empty
+		onto       string       // where the branch was moved
+		want       string
 	}{
-		{name: "onto its old parent's new tip", parentAt: r.squashed, onto: r.squashed, want: r.squashed},
-		{name: "onto that tip, when the base has it", parentAt: r.squashed, otherAt: r.squashed, onto: r.squashed},
-		{name: "onto that tip, when it started on work that had it", parentAt: r.squashed, onto: r.squashed, baseSHA: r.childOn(r.squashed)},
-		{name: "onto that tip, with its old base back, whose task has merged", base: parent, status: Merged, parentAt: r.squashed, onto: r.squashed},
-		{name: "keeping some of its old parent's commits", parentAt: r.parent, onto: r.parent + "~1", baseSHA: r.start},
+		{name: "on its old parent's newer commits", given: []*BaseGiven{{From: parent, To: other, Start: r.start}}, onto: r.parent, want: r.parent},
+		{name: "on its old parent's rebased commits", parentAt: r.squashed, onto: r.squashed, want: r.squashed},
+		{name: "on commits its base has too", parentAt: r.squashed, otherAt: r.squashed, onto: r.squashed},
+		{name: "on some of the commits it had", onto: r.parent + "~1"},
+		{name: "on its old parent's, rebased again since a call got it", sentFrom: r.squashed, onto: r.squashed, want: r.squashed},
+		{name: "on its old parent's, with its start noted on the base before",
+			given:    []*BaseGiven{{From: parent, To: other, Start: r.parent}, {From: other, To: "main", Start: r.start}},
+			parentAt: r.squashed, onto: r.squashed, want: r.squashed},
+		{name: "on the base before, which was rebased since",
+			given: []*BaseGiven{{From: parent, To: other, Start: r.parent}, {From: other, To: "main", Start: r.squashed}},
+			onto:  r.squashed, want: r.squashed},
+		{name: "with its old parent stacked on it now", parentBase: "agent/child", parentAt: r.childOn(r.squashed), onto: r.squashed},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			idx, child := r.childMoved(cmp.Or(c.status, PROpen), "main", cmp.Or(c.base, other), cmp.Or(c.otherAt, r.start))
-			r.git("update-ref", "refs/remotes/origin/agent/parent", c.parentAt)
-			r.git("update-ref", "refs/heads/agent/child", r.childOn(c.onto))
-			if err := child.Set("base_sha", cmp.Or(c.baseSHA, r.parent)); err != nil {
-				t.Fatal(err)
+			if c.given == nil {
+				c.given = toOther
 			}
-			given := newRecord("test", nil)
-			given.Payload = &BaseGiven{From: parent, To: other, Start: r.parent}
+			base := c.given[len(c.given)-1].To
+			idx, child := r.childMoved(PROpen, cmp.Or(c.parentBase, "main"), base, cmp.Or(c.otherAt, r.start))
+			r.git("update-ref", "refs/remotes/origin/agent/parent", cmp.Or(c.parentAt, r.parent))
+			r.git("update-ref", "refs/heads/agent/child", r.childOn(c.onto))
+			var records testRecords
+			for i, g := range c.given {
+				id := records.add(t, "2026-12-24 10:00", g)
+				if i == 0 && c.sentFrom != "" {
+					records.add(t, "2026-12-24 10:00", &BaseFollowed{Given: id, ByCall: true, Start: c.sentFrom})
+				}
+			}
 			got := ""
-			if again := idx.movedWithOldParent(child, []Record{given}, r.repo); again != nil {
-				got = again.Start
+			if given := idx.givenOffParent(child, records, r.repo); given != nil {
+				got = given.start
 			}
 			if got != c.want {
-				t.Errorf("it's given its base again from %q, want %q", got, c.want)
+				t.Errorf("off its base from %q, want %q", got, c.want)
 			}
 		})
 	}

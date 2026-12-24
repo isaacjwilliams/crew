@@ -241,16 +241,30 @@ func TestAGivenBaseWithoutTheParentsWorkGoesToACall(t *testing.T) {
 
 // A branch someone has moved onto its old parent's rebased commits is still off the
 // base its task was given: it goes to a call, told where its own commits start now,
-// and the PR stays put.
+// and the PR stays put. It does too when a driver stopped partway, or when crew sync
+// noted its start on that base and the task was then given yet another.
 func TestABranchMovedWithItsOldParentGoesToACall(t *testing.T) {
-	for _, base := range []string{"main", otherBranch} {
+	for name, since := range map[string]func(t *testing.T, f testCrew, task Task){
+		"": func(t *testing.T, f testCrew, task Task) {},
+		", and a driver stopped once it had noted its start": func(t *testing.T, f testCrew, task Task) {
+			f.set(t, task, "base_sha", f.tipOf(t, parentBranch))
+		},
+		", then another": func(t *testing.T, f testCrew, task Task) {
+			gitRepo{t, f.worktree()}.git("fetch", "-q", "origin")
+			if moved, err := f.branches("p").noteStart(task, f.repo); !moved || err != nil {
+				t.Fatalf("noteStart = %v, %v; want base_sha noted on the base given first", moved, err)
+			}
+			f.giveBase(t, task, "main")
+		},
+	} {
 		for at, step := range map[string]worker.Step{"with the user": worker.WithUser{}, "at a step": worker.Observing{}} {
-			t.Run("given "+base+", "+at, func(t *testing.T) {
+			t.Run("given a base"+name+", "+at, func(t *testing.T) {
 				f, task, _ := handedOverOnAParent(t)
 				f.otherTask(t, otherBranch)
-				f.giveBase(t, task, base)
+				f.giveBase(t, task, otherBranch)
 				parentRebased(t, f)
 				f.moveBranch(t, task, "origin/"+parentBranch)
+				since(t, f, task)
 				before, moves := f.branchState(t), []string{moveConflicted}
 				if at == "with the user" {
 					moves = []string{"ParentMoved", moveConflicted}
@@ -267,7 +281,8 @@ func TestABranchMovedWithItsOldParentGoesToACall(t *testing.T) {
 }
 
 // Once the call has moved the branch of a task that was with the user, crew
-// points the PR at the new base, and the task is back with the user.
+// points the PR at the new base, and the task is back with the user. It stays there,
+// even once its old parent takes in its branch.
 func TestATaskWhoseCallReachedItsGivenBaseIsBackWithTheUser(t *testing.T) {
 	f, task, _ := handedOverOnAParent(t)
 	f.set(t, f.parent(), "status", string(Abandoned))
@@ -277,6 +292,11 @@ func TestATaskWhoseCallReachedItsGivenBaseIsBackWithTheUser(t *testing.T) {
 	f.followed(t, task, worker.ResolvingRestack{}.Resolved(worker.Resolved{}), moveHandedOver)
 	f.wantOwnCommitsOn(t, task, "main")
 	f.followed(t, task, worker.WithUser{})
+	origin := gitRepo{t, f.origin}
+	origin.git("branch", "-f", parentBranch, testBranch)
+	f.pushFromElsewhere(t, parentBranch, "parent.go", "package a // the parent's, on the task's\n")
+	f.followed(t, task, worker.WithUser{})
+	f.wantOwnCommitsOn(t, task, "main")
 }
 
 // A call can leave the branch off the base the task was given. The drivers that

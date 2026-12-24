@@ -69,7 +69,7 @@ a0000044 2026-11-25T14:06:00Z crew drive after ["a0000033" "a0000037"] main.Step
 a0000045 2026-11-25T14:07:00Z crew drive main.Question{Kind:"split", Asker:"worker", For:"user", Text:"Split it in two?", Head:""}
 a0000046 2026-11-25T14:08:00Z crew answer main.Answered{Question:"a0000045", Text:"With one change: piece 1 takes the docs too.", Choice:"split"}
 a0000047 2026-11-25T14:09:00Z crew set main.BaseGiven{From:"agent/a", To:"main", Start:"1111111"}
-a0000048 2026-11-25T14:10:00Z crew drive main.BaseFollowed{Given:"a0000047", ByCall:true}
+a0000048 2026-11-25T14:10:00Z crew drive main.BaseFollowed{Given:"a0000047", ByCall:true, Start:"1111111"}
 a0000049 2026-11-25T14:11:00Z crew set main.BaseGiven{From:"main", To:"", Start:"1111111"}
 a0000050 2026-11-25T14:12:00Z crew set main.BaseGiven{From:"", To:"agent/b", Start:"1111111"}
-a0000051 2026-11-25T14:13:00Z crew drive main.BaseFollowed{Given:"a0000050", ByCall:false}
+a0000051 2026-11-25T14:13:00Z crew drive main.BaseFollowed{Given:"a0000050", ByCall:false, Start:""}

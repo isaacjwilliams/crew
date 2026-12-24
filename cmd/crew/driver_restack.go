@@ -25,7 +25,7 @@ import (
 //     someone gave the task is on record: someone has to move the branch.
 //
 // It never makes the last such move again (unlessLast), except for a base only a
-// call can take the branch to (offGivenBase): one call goes to each.
+// call can take the branch to (givenOffParent): one call goes to each.
 func (d driver) followBase(records []Record, step worker.WithUser) (*stepMove, error) {
 	p, err := d.loadProject(d.task.Project())
 	if err != nil {
@@ -39,17 +39,14 @@ func (d driver) followBase(records []Record, step worker.WithUser) (*stepMove, e
 		return nil, nil // its PR merged, say, and GitHub deleted its branch
 	}
 	// Someone may have moved the branch there by hand: its PR can follow it then.
-	if err := d.noteRestacked(p); err != nil {
+	given, err := d.noteStart(p)
+	if err != nil {
 		return nil, err
 	}
 	t, idx, repo := d.task, d.branches(p.Name), p.Repo()
 	waits := func(format string, args ...any) (*stepMove, error) {
 		d.noteWait("the move to the task's base waits", fmt.Errorf(format, args...))
 		return nil, nil
-	}
-	given, err := d.offGivenBase(idx, repo)
-	if err != nil {
-		return nil, err
 	}
 	var reason string
 	if given != nil {

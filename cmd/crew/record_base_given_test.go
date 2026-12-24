@@ -6,11 +6,14 @@ import (
 
 func TestBaseGivenRecordRefusals(t *testing.T) {
 	const refusal = "a base_given record needs another base than the task had, and the commit its own work starts at"
+	const starts = "a base_followed record has the commit the task's own work started at when a call was sent, and only then"
 	checkPayloadRefusals(t, map[string]string{
-		`"base_given":{"from":"agent/a","to":"main"}`:                refusal,
-		`"base_given":{"from":"main","to":"main","start":"1111111"}`: refusal,
-		`"base_followed":{"given":""}`:                               "a base_followed record needs its base_given",
-		`"base_followed":{"given":"aaaaaaaa","by_call":true}`:        "it follows aaaaaaaa, which no line adds as a given base",
+		`"base_given":{"from":"agent/a","to":"main"}`:                           refusal,
+		`"base_given":{"from":"main","to":"main","start":"1111111"}`:            refusal,
+		`"base_followed":{"given":"aaaaaaaa","by_call":true}`:                   starts,
+		`"base_followed":{"given":"aaaaaaaa","start":"1111111"}`:                starts,
+		`"base_followed":{"given":""}`:                                          "a base_followed record needs its base_given",
+		`"base_followed":{"given":"aaaaaaaa","by_call":true,"start":"1111111"}`: "it follows aaaaaaaa, which no line adds as a given base",
 	})
 }
 
