@@ -439,17 +439,11 @@ func (c *Crew) endRestack(p *Project, t Task, push Record, ended RestackEnded) e
 const uncommittedChanges = "An earlier session left changes uncommitted in your worktree. Read git status and git diff before you act, and carry on from them: don't redo or discard them."
 
 // switchTo runs git switch with args in wt, and says whether HEAD is then on
-// head at commit (headIs). The words of a post-checkout hook go to crew's output.
+// head (a branch's full ref, or "" for a detached HEAD) at commit. It reads
+// where HEAD is, not git's exit status: a post-checkout hook that fails makes
+// switch fail once the switch is made. The hook's words go to crew's output.
 func switchTo(wt, head, commit string, args ...string) bool {
 	gitRun(wt, append([]string{"switch", "--quiet"}, args...)...)
-	return headIs(wt, head, commit)
-}
-
-// headIs says whether HEAD in wt is on head (a branch's full ref, or "" for a
-// detached HEAD) at commit. It says whether a git switch was made, which git's
-// exit status doesn't: a post-checkout hook that fails makes switch fail once
-// the switch is made.
-func headIs(wt, head, commit string) bool {
 	on, _ := git(wt, "symbolic-ref", "--quiet", "HEAD")
 	at, _ := git(wt, "rev-parse", "HEAD")
 	return on == head && at == commit

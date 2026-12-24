@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -98,7 +97,7 @@ func TestMergingBasePushesACleanMerge(t *testing.T) {
 			wt.git("config", "branch."+testBranch+".mergeOptions", "--strategy=ours")
 		}, "1"},
 		"a hook that fails once the branch has moved": {func(t *testing.T, f testCrew, _ gitRepo) {
-			gitHook(t, f.repo, "post-checkout", "exit 1")
+			gitHook(t, f.repo, "post-merge", "exit 1")
 		}, "1"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -126,18 +125,20 @@ func TestMergingBaseSendsAMergeItCantMakeToACall(t *testing.T) {
 		"a conflict": {func(t *testing.T, f testCrew, _ gitRepo) {
 			f.pushFromElsewhere(t, "main", "a.go", "package a // the base pages its own way\n")
 		}, []string{cant + "the merge of origin/main conflicts in a.go"}},
+		"a conflict in no one file": {splitDirectory,
+			[]string{cant + "the merge of origin/main conflicts in no one file: ", "CONFLICT (directory rename split)"}},
 		"uncommitted changes in the base's way": {func(t *testing.T, _ testCrew, wt gitRepo) {
 			wt.write("base.go", "package a // half done\n")
 			wt.git("reset", "-q")
-		}, []string{cant + "git stopped the merge of origin/main: ", "would be overwritten by checkout", "base.go"}},
+		}, []string{cant + "git stopped the merge of origin/main: ", "would be overwritten by merge", "base.go"}},
 		"staged changes in the base's way": {func(_ *testing.T, _ testCrew, wt gitRepo) {
 			wt.write("base.go", "package a // half done\n")
-		}, []string{cant + "git stopped the merge of origin/main: ", "would be overwritten by checkout", "base.go"}},
+		}, []string{cant + "git stopped the merge of origin/main: ", "would be overwritten by merge", "base.go"}},
 		"uncommitted changes in the way of origin's own commits": {func(t *testing.T, f testCrew, wt gitRepo) {
 			f.pushFromElsewhere(t, testBranch, "theirs.go", "package a // theirs\n")
 			wt.write("theirs.go", "package a // half done\n")
 			wt.git("reset", "-q")
-		}, []string{cant + "git stopped the merge of origin/" + testBranch + ": ", "would be overwritten by checkout", "theirs.go"}},
+		}, []string{cant + "git stopped the merge of origin/" + testBranch + ": ", "would be overwritten by merge", "theirs.go"}},
 		"a worktree off its branch": {func(_ *testing.T, _ testCrew, wt gitRepo) {
 			wt.git("switch", "-q", "--detach")
 		}, []string{cant + "the worktree isn't on the task's branch, " + testBranch}},
@@ -314,27 +315,131 @@ func TestMergingBaseFailsWhenItCantCommit(t *testing.T) {
 	}
 }
 
-// The task keeps its base, branch and worktree while crew merges: a command that
-// would change them waits until the branch has moved.
-func TestMergingBaseKeepsTheLedgerWhileItMerges(t *testing.T) {
+// A commit someone makes on the branch while crew makes the merge stays on it:
+// crew starts over, and merges with that commit.
+func TestMergingBaseKeepsACommitMadeMeanwhile(t *testing.T) {
 	f, task, wt := mergingBase(t)
-	hold, started, release := shellHold(t, "crew never moved the branch")
-	gitHook(t, f.repo, "post-checkout", hold)
 	own := wt.git("rev-parse", "HEAD")
-	locked := make(chan error, 1)
-	go func() {
-		defer close(locked)
-		defer release()
-		started()
-		held, err := flock(f.path(".crew.lock"), 0, nil)
-		if err == nil {
-			held.Close()
-		}
-		locked <- err
-	}()
-	f.driveOn(t, task)
-	if err := <-locked; !errors.Is(err, errLocked) {
-		t.Errorf("taking the ledger lock during the merge gives %v, want %v", err, errLocked)
+	dir := t.TempDir()
+	signer := filepath.Join(dir, "gpg") // git runs it while it makes the merge commit
+	script := `#!/bin/sh
+if [ ! -e "` + dir + `/committed" ]; then
+	: >"` + dir + `/committed"
+	git -C "` + wt.repo + `" -c commit.gpgSign=false commit -q --allow-empty -m "Made meanwhile" >&2 || exit 1
+fi
+/bin/cat >/dev/null
+echo "[GNUPG:] SIG_CREATED " >&2
+echo signature
+`
+	if err := os.WriteFile(signer, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
 	}
+	wt.git("config", "commit.gpgSign", "true")
+	wt.git("config", "gpg.program", signer)
+	f.driveOn(t, task)
 	f.wantMerged(t, task, own, "1")
+	if log := wt.git("log", "--format=%s", own+"..HEAD"); !strings.Contains(log, "Made meanwhile") {
+		t.Errorf("the branch gained\n%s\nwant the commit made meanwhile in it", log)
+	}
+}
+
+// A merge crew can't take back safely stays, and what was in the way with it.
+func TestTakeBackLeavesAMergeItCantTakeBack(t *testing.T) {
+	for name, meanwhile := range map[string]func(wt gitRepo){
+		"a commit made on it":             func(wt gitRepo) { wt.commit("Theirs", "theirs.go", "package a // theirs\n") },
+		"changes to a file it brought in": func(wt gitRepo) { wt.write("base.go", "package a // half done\n") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, wt := mergingBase(t)
+			before := wt.git("rev-parse", "HEAD")
+			wt.git("fetch", "-q", "origin")
+			wt.git("merge", "-q", "--no-edit", "origin/main")
+			merged := wt.git("rev-parse", "HEAD")
+			meanwhile(wt)
+			state := f.branchState(t)
+			if err := takeBack(branchPlacement{branch: testBranch, worktree: task.Worktree()}, merged, before); err == nil {
+				t.Error("takeBack says it took the merge back")
+			}
+			f.wantUntouched(t, task, state)
+		})
+	}
+}
+
+// splitDirectory gives the branch a new file in a directory whose others the
+// base moves to two places, half to each, so git can't tell where the new one
+// belongs. git names no file in that conflict.
+func splitDirectory(t *testing.T, f testCrew, wt gitRepo) {
+	t.Helper()
+	g := gitRepo{t, filepath.Join(t.TempDir(), "elsewhere")}
+	runIn(t, f.origin, "git", "clone", "-q", "-b", "main", f.origin, g.repo)
+	for _, dir := range []string{"old", "left", "right"} {
+		if err := os.Mkdir(filepath.Join(g.repo, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"1", "2", "3", "4"} {
+		g.write("old/"+name, strings.Repeat(name+"\n", 20))
+	}
+	g.git("commit", "-q", "-m", "A directory")
+	g.git("push", "-q", "origin", "main")
+
+	wt.git("fetch", "-q", "origin")
+	wt.git("merge", "-q", "--no-edit", "origin/main")
+	wt.commit("A file in the directory", "old/new", "new\n")
+	wt.git("push", "-q", "origin", "HEAD:"+testBranch)
+
+	g.git("mv", "old/1", "old/2", "left")
+	g.git("mv", "old/3", "old/4", "right")
+	g.git("commit", "-q", "-m", "Split the directory")
+	g.git("push", "-q", "origin", "main")
+}
+
+// A task given another base while crew merges, which keeps no other crew command
+// from the ledger, isn't moved on by the merge of the old one: the merge starts
+// over with the new base. Only a push that had started publishes the old one.
+func TestMergingBaseStartsOverWhenTheBaseChangesMeanwhile(t *testing.T) {
+	for name, c := range map[string]struct {
+		ready     func(t *testing.T, f testCrew)
+		hold      func(t *testing.T, f testCrew) (started, release func())
+		published bool
+	}{
+		"while crew moves the branch": {func(*testing.T, testCrew) {}, holdMerge, false},
+		"before crew finds a conflict": {func(t *testing.T, f testCrew) {
+			f.pushFromElsewhere(t, testBranch, "theirs.go", "package a // theirs\n") // whose fast-forward runs the hook
+			f.pushFromElsewhere(t, "main", "a.go", "package a // the base pages its own way\n")
+		}, holdMerge, false},
+		"while crew pushes": {func(*testing.T, testCrew) {}, holdPush, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, wt := mergingBase(t)
+			wt.git("push", "-q", "origin", "main:refs/heads/release")
+			f.pushFromElsewhere(t, "release", "release.go", "package a // the release's\n")
+			c.ready(t, f)
+			wt.write("notes.txt", "to do\n")
+			done := f.changeWhile(t, c.hold, func() { f.set(t, task, "base", "release") })
+			f.driveOn(t, task)
+			done()
+			wantOneMove(t, task, "Clean")
+			published := gitRepo{t, f.origin}.git("ls-tree", "-r", "--name-only", testBranch)
+			if !strings.Contains(published, "release.go") {
+				t.Errorf("origin's branch holds\n%s\nwant the new base's release.go in it", published)
+			}
+			if got := strings.Contains(published, "base.go"); got != c.published {
+				t.Errorf("origin's branch holds the old base's file: %v, want %v", got, c.published)
+			}
+			if left := wt.git("status", "--porcelain"); left != "A  notes.txt" {
+				t.Errorf("the worktree's uncommitted changes are\n%s\nwant only notes.txt's, as they were", left)
+			}
+		})
+	}
+}
+
+// holdMerge holds crew in the post-merge hook, once git has moved the branch,
+// until the test lets it go. It gives back a func that waits until it's there,
+// and one that lets it go.
+func holdMerge(t *testing.T, f testCrew) (started, release func()) {
+	t.Helper()
+	hold, started, release := shellHold(t, "crew never moved the branch")
+	gitHook(t, f.repo, "post-merge", hold)
+	return started, release
 }

@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -154,7 +155,7 @@ func (d driver) tips() (here, there string, err error) {
 // when origin's holds every commit it has and more.
 func (d driver) catchUp() error {
 	here, there, err := d.tips()
-	if err != nil || there == here || !d.originHolds(here) {
+	if err != nil || there == here || !holds(d.task.Worktree(), there, here) {
 		return err
 	}
 	return fastForward(d.task.Worktree(), d.task.Branch(), there)
@@ -163,7 +164,13 @@ func (d driver) catchUp() error {
 // originHolds says whether origin's copy of the task's branch, as last fetched,
 // holds commit. It's false when origin has no such branch.
 func (d driver) originHolds(commit string) bool {
-	return gitOK(d.task.Worktree(), "merge-base", "--is-ancestor", commit, "refs/remotes/origin/"+d.task.Branch())
+	return holds(d.task.Worktree(), "refs/remotes/origin/"+d.task.Branch(), commit)
+}
+
+// holds says whether tip, in the worktree wt's repo, holds commit. It's false
+// when either doesn't exist.
+func holds(wt, tip, commit string) bool {
+	return gitOK(wt, "merge-base", "--is-ancestor", commit, tip)
 }
 
 // waitIfDiverged is the wait for a person when the branch here, at here, holds
@@ -172,7 +179,7 @@ func (d driver) originHolds(commit string) bool {
 // haven't diverged. here and there are tips'.
 func (d driver) waitIfDiverged(here, there string) error {
 	wt, branch := d.task.Worktree(), d.task.Branch()
-	if there == "" || d.originHolds(here) || held(wt, branch, there) {
+	if there == "" || holds(wt, there, here) || held(wt, branch, there) {
 		return nil
 	}
 	return originWait(fmt.Sprintf("origin's %s is at %s, a commit the branch here never held: someone else pushed it", branch, there))
@@ -213,15 +220,16 @@ func fastForward(wt, branch, commit string) error {
 	return nil
 }
 
-// moveUp moves the branch checked out in the worktree wt to commit, which holds
-// every commit the branch has. Uncommitted changes stay as they are, and stop
-// the move when they're in its way: the error is git's words.
+// moveUp fast-forwards the branch checked out in the worktree wt to commit, and
+// fails with git's words when git refuses: the branch has a commit that commit
+// lacks, or uncommitted changes are in the way, which stay as they are.
 //
-// It isn't git merge --ff-only, which makes a merge commit all the same when the
-// user's config names a merge strategy.
+// The user's git config can name a merge strategy, or ask to squash or stash.
+// git goes by those even with --ff-only, so moveUp turns them off.
 func moveUp(wt, branch, commit string) error {
-	out, err := gitCombined(wt, "switch", "--quiet", "-C", branch, commit)
-	if err != nil && !headIs(wt, "refs/heads/"+branch, commit) {
+	cmd := exec.Command("git", "-C", wt, "-c", "branch."+branch+".mergeOptions=",
+		"merge", "--ff-only", "--quiet", "--no-autostash", "--strategy=ort", commit)
+	if out, err := combinedOutputWithin(cmd, gitLimitOf([]string{"merge"})); err != nil {
 		return errors.New(whatGitSaid(string(out), err))
 	}
 	return nil
