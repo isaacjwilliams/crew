@@ -258,13 +258,13 @@ func (c *Crew) fromTemplate(name, path string, vals map[string]string) error {
 }
 
 // fillIn is text with each {{KEY}} replaced by its value, and no line breaks at
-// its end.
+// its end. A {{KEY}} inside a value stays as it is.
 func fillIn(text string, vals map[string]string) string {
-	text = strings.TrimRight(text, "\n")
+	var pairs []string
 	for k, v := range vals {
-		text = strings.ReplaceAll(text, "{{"+k+"}}", v)
+		pairs = append(pairs, "{{"+k+"}}", v)
 	}
-	return text
+	return strings.NewReplacer(pairs...).Replace(strings.TrimRight(text, "\n"))
 }
 
 // nextNumber is one more than the highest NNN- among a project's tasks or goals.

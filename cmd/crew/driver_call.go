@@ -279,9 +279,9 @@ func (d driver) retake(step worker.Caller, ended CallEnded, read reading) error 
 // move makes the move the return of step's call leads to, with the call's end
 // unless that's on record already (kept).
 func (d driver) move(step worker.Caller, ended CallEnded, got returned, kept bool) error {
-	end := &ended
-	if kept {
-		end = nil
+	var first []Payload
+	if !kept {
+		first = append(first, &ended)
 	}
 	cantRecord := func(err error) error {
 		return fail("%s goes no further: its call %s returned, but crew couldn't record the move from %s: %v", d.task.ID(), ended.Call, step.Name(), err)
@@ -300,7 +300,13 @@ func (d driver) move(step worker.Caller, ended CallEnded, got returned, kept boo
 		}
 		question, moveFor = &q, got.asks.move
 	}
-	if err := d.leave(step, end, question, moveFor); err != nil {
+	first = append(first, got.records...)
+	// The news comes before the move: a driver stopped in between makes the move
+	// again and tells it twice, where one stopped after the move never would.
+	if got.news != "" {
+		d.recordNews(taskProjectDir(d.task), d.task.ID()+": "+got.news)
+	}
+	if err := d.leave(step, first, question, moveFor); err != nil {
 		return cantRecord(err)
 	}
 	return nil
@@ -312,20 +318,20 @@ func blockedOn(step worker.Caller) func(question string) stepMove {
 	return func(question string) stepMove { return stepMove{"Asked", worker.Asked(step, question)} }
 }
 
-// leave records how the task leaves step, in one commit: the end of the step's
-// call and the question it leaves to wait on, each if there's one to record,
-// and the move moveFor gives, from the ID of the question's record. leave lists
-// the question after that commit, under the same ledger lock, so no answer can
-// settle the question before its item is written.
-func (d driver) leave(step worker.Step, end *CallEnded, question *Question, moveFor func(question string) stepMove) error {
+// leave records how the task leaves step, in one commit: what comes first (the
+// end of the step's call and what its result is recorded as, say), the question
+// it leaves to wait on, if any, and the move moveFor gives, from the ID of the
+// question's record. leave lists the question after that commit, under the same
+// ledger lock, so no answer can settle the question before its item is written.
+func (d driver) leave(step worker.Step, first []Payload, question *Question, moveFor func(question string) stepMove) error {
 	defer d.unlock()
 	var asked Record
 	var made stepMove
 	err := d.lock()
 	if err == nil {
 		err = d.record("from "+step.Name(), func(add func(Payload) Record) error {
-			if end != nil {
-				add(end)
+			for _, p := range first {
+				add(p)
 			}
 			if question != nil {
 				asked = add(question)

@@ -143,7 +143,7 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 // callOf is step as one that makes a call, and how crew reads what it returns.
 func (d driver) callOf(step worker.Step) (worker.Caller, reading, error) {
 	caller, calls := step.(worker.Caller)
-	read := readingOf(step)
+	read := readingOf(d.task, step)
 	if !calls || read == nil {
 		return nil, nil, fail("crew can't run %s's step %s yet", d.task.ID(), step.Name())
 	}

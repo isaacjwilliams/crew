@@ -554,11 +554,11 @@ func swapReading[S worker.Step](t *testing.T, of func(S) reading) {
 	t.Helper()
 	read := readingOf
 	t.Cleanup(func() { readingOf = read })
-	readingOf = func(step worker.Step) reading {
+	readingOf = func(t Task, step worker.Step) reading {
 		if s, ok := step.(S); ok {
 			return of(s)
 		}
-		return read(step)
+		return read(t, step)
 	}
 }
 

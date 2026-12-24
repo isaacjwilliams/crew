@@ -27,6 +27,8 @@ type returned struct {
 	question string
 	next     stepMove
 	asks     *resultQuestion // in place of next, for a result that has crew ask a question
+	records  []Payload       // what its result is recorded as, in next's commit
+	news     string          // what leads hear of the task once next is made, if anything
 	commits  []worker.Commit // every commit its result names
 	// stepCheck is the step's own check of the result, nil when it has none or crew
 	// can't read the return. Its records are the task's, with this call's end as
@@ -59,13 +61,13 @@ func (got returned) do(d driver) error {
 // A reading decodes a step's return, or says why it isn't one.
 type reading func(json.RawMessage) (returned, error)
 
-// readingOf is how the driver reads what step's call returns, or nil for a
-// step it can't run yet. Each step is added here with its own checks, the
-// records its result becomes and its prompt (stepPrompt). Implementing, Exhaling
-// and ProposingSplit have theirs. The others are enough to run a task through
+// readingOf is how the driver reads what the call of t's step returns, or nil for
+// a step it can't run yet. Each step is added here with its own checks, the
+// records its result becomes and its prompt (stepPrompt). Implementing, Exhaling,
+// ProposingSplit and Trying have theirs. The others are enough to run a task through
 // several moves, to a question. Tests swap it, to run steps whose readings are
 // still to come.
-var readingOf = func(step worker.Step) reading {
+var readingOf = func(t Task, step worker.Step) reading {
 	switch s := step.(type) {
 	case worker.Implementing:
 		return readChecked(func(r worker.Implemented) stepMove { return stepMove{"Implemented", s.Implemented(r)} }, checkImplemented)
@@ -93,6 +95,12 @@ var readingOf = func(step worker.Step) reading {
 				return stepMove{"Found", s.Found(r)}
 			}
 			return stepMove{"Nothing", s.Nothing(r)}
+		})
+	case worker.Trying:
+		return readResult(checkConcluded, func(got *returned, r worker.Concluded) {
+			got.next = stepMove{"Concluded", s.Concluded(r, reportsTo(t))}
+			got.records = []Payload{&Concluded{Conclusion: oneLine(r.Conclusion)}}
+			got.news = fmt.Sprintf("handed over (%s)", Reported)
 		})
 	}
 	return nil

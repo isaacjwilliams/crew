@@ -31,7 +31,8 @@ func stepPrompt(t Task, step worker.Caller) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	text := fillIn(string(b), map[string]string{"TASK": t.ID(), "PROJECT": t.Project(), "BASE": t.Base(), "KIND": string(t.Kind())})
+	text := fillIn(string(b), map[string]string{"TASK": t.ID(), "PROJECT": t.Project(), "BASE": t.Base(), "KIND": string(t.Kind()),
+		"PLAN": t.Section("## Plan")})
 	if !strings.Contains(text, "{{WORK_START}}") {
 		return text, nil
 	}

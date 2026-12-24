@@ -1,0 +1,185 @@
+package main
+
+import (
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
+)
+
+// spikeAt is a spike in Trying, whose branch only this machine has.
+func (f testCrew) spikeAt(t *testing.T, fields ...string) Task {
+	t.Helper()
+	task := f.taskAt(t, worker.Trying{}, append([]string{"kind: spike"}, fields...)...)
+	gitRepo{t, task.Worktree()}.git("push", "-q", "origin", "--delete", testBranch)
+	return task
+}
+
+// conclusionsOf are the conclusions the task's records hold, oldest first.
+func conclusionsOf(t *testing.T, task Task) (conclusions []string) {
+	t.Helper()
+	for _, r := range recordsAfter(t, task, 0) {
+		if c := r.Concluded(); c != nil {
+			conclusions = append(conclusions, c.Conclusion)
+		}
+	}
+	return conclusions
+}
+
+// A spike's conclusion goes on record with the move to the step where its report
+// waits, which names its reader, and the lead hears that it's handed over.
+func TestDriverTakesASpikesConclusion(t *testing.T) {
+	for name, c := range map[string]struct {
+		spike  func(t *testing.T, f testCrew) Task
+		reader string
+	}{
+		"a goal's spike": {func(t *testing.T, f testCrew) Task { f.goalTask(t); return f.spikeAt(t, "goal: 001-g") }, "goal-lead"},
+		"any other":      {func(t *testing.T, f testCrew) Task { return f.spikeAt(t) }, "user"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := c.spike(t, f)
+			began := time.Now()
+			from, _ := git(f.Home, "rev-parse", "HEAD")
+			f.driveTurns(t, task, takingTurns(t, func() string {
+				gitRepo{t, task.Worktree()}.commit("try it", "try.txt", "tried")
+				return returning(worker.Concluded{Conclusion: "yes,\n by cursor "})
+			}))
+			if got, want := f.recordCommits(t, task, from), []string{"called ", "call_ended concluded stepped "}; !slices.Equal(got, want) {
+				t.Errorf("the ledger commits added %q, want %q", got, want)
+			}
+			if got := conclusionsOf(t, task); !slices.Equal(got, []string{"yes, by cursor"}) {
+				t.Errorf("crew recorded the conclusions %q, want the returned one in a line", got)
+			}
+			if _, step, err := stepIn(recordsAfter(t, task, 0)); err != nil || step != (worker.WithReader{Reader: c.reader}) {
+				t.Errorf("the spike is in %#v (%v), want its report waiting on %s", step, err, c.reader)
+			}
+			if news := f.newsSince(began); len(news) != 1 || news[0].text != testTask+": handed over (reported)" {
+				t.Errorf("the news is %v, want the hand-over once", news)
+			}
+		})
+	}
+}
+
+// A return that would leave work or a pushed branch behind, or that concludes
+// nothing, is refused, and the call runs again.
+func TestDriverRefusesASpikesReturn(t *testing.T) {
+	const concluded = `{"result":{"conclusion":"yes"}}`
+	for name, c := range map[string]struct {
+		leaves func(wt gitRepo)
+		result string
+		why    string
+	}{
+		"with its branch on origin": {func(wt gitRepo) { wt.git("push", "-q", "origin", testBranch) }, concluded,
+			"origin has the spike's branch, " + testBranch + ", and a spike is never pushed: ask for it to be deleted there"},
+		"with no conclusion": {func(gitRepo) {}, `{"result":{"conclusion":" \n"}}`, "it gives no conclusion (conclusion)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.spikeAt(t)
+			c.leaves(gitRepo{t, task.Worktree()})
+			f.wantRefused(t, task, worker.Trying{}, agenttest.Returns(c.result), c.why)
+			if got := conclusionsOf(t, task); len(got) > 0 {
+				t.Errorf("crew recorded the conclusions %q from a return it refused", got)
+			}
+		})
+	}
+}
+
+// With origin out of reach, crew goes by origin as it last fetched it.
+func TestDriverTakesASpikesConclusionWithOriginAway(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.spikeAt(t)
+	cutOff(gitRepo{t, task.Worktree()})
+	f.driveTurns(t, task, takingTurns(t, func() string { return returning(worker.Concluded{Conclusion: "yes"}) }))
+	if step := lastStep(t, task); step != "with-reader" {
+		t.Errorf("the spike is in %s, want its report waiting on its reader", step)
+	}
+}
+
+// crew sets a spike's call no limit. One that started hours ago, and works on in
+// the background after its turn, goes on until it returns for the last time.
+func TestDriverLetsASpikesCallRunPastItsTimeBox(t *testing.T) {
+	f := newTestCrew(t, "git")
+	nothingLeftRunning(t)
+	task := f.spikeAt(t)
+	if err := task.AppendToSection("## Plan", "Page through the API. Time box: one hour."); err != nil {
+		t.Fatal(err)
+	}
+	working := make(chan struct{})
+	a := watched(t, agenttest.ReturnsThenAgain(returning(worker.Concluded{Conclusion: "half-way"}), returning(worker.Concluded{Conclusion: "yes"}), working))
+	a.starting = onlyOneStarts(a)
+	looks := 0
+	var look func()
+	look = func() {
+		if looks++; looks == 1 {
+			startedHoursAgo(t, task)
+		}
+		if looks < 5 {
+			a.during = look
+			return
+		}
+		if !a.running {
+			t.Error("the call ended while it worked on")
+		}
+		onlyStarted(t, task)
+		close(working)
+	}
+	a.during = look
+
+	if err := f.drive(task, a, stepPrompt); err != nil {
+		t.Fatal(err)
+	}
+	if looks < 5 {
+		t.Fatalf("the driver looked at the call %d times, too few to see it work on", looks)
+	}
+	if !strings.Contains(a.started[0].Prompt, "Time box: one hour.") {
+		t.Errorf("the call's prompt doesn't give the brief's time box:\n%s", a.started[0].Prompt)
+	}
+	if wait := a.started[0].BackgroundWait; wait != 0 {
+		t.Errorf("the call's background work is given %s, want no limit", wait)
+	}
+	if got := conclusionsOf(t, task); !slices.Equal(got, []string{"yes"}) {
+		t.Errorf("crew recorded the conclusions %q, want only the last return's", got)
+	}
+}
+
+// startedHoursAgo changes the record of the task's newest call to say that it
+// started five hours ago.
+func startedHoursAgo(t *testing.T, task Task) {
+	t.Helper()
+	records := recordsAfter(t, task, 0)
+	id, ago := records[len(records)-1].ID, time.Now().Add(-5*time.Hour).Format(time.RFC3339)
+	b, err := os.ReadFile(task.RecordsPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.SplitAfter(string(b), "\n")
+	for i, line := range lines {
+		if strings.Contains(line, `"id":"`+id+`"`) {
+			lines[i] = regexp.MustCompile(`"at":"[^"]*"`).ReplaceAllString(line, `"at":"`+ago+`"`)
+		}
+	}
+	if err := os.WriteFile(task.RecordsPath(), []byte(strings.Join(lines, "")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if at := recordsAfter(t, task, 0)[len(records)-1].At; time.Since(at) < 4*time.Hour {
+		t.Fatalf("the call's record says it started at %s, want hours ago", at)
+	}
+}
+
+// A spike that asks a question waits for its answer, as from any step, with no
+// conclusion on record.
+func TestDriverAsksASpikesQuestion(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.spikeAt(t)
+	f.driveTurns(t, task, takingTurns(t, func() string { return asks }))
+	if got := movesOf(t, task); !slices.Equal(got, []string{"Asked"}) || len(conclusionsOf(t, task)) > 0 {
+		t.Errorf("the spike made the moves %q with the conclusions %q, want only Asked", got, conclusionsOf(t, task))
+	}
+}

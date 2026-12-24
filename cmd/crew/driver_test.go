@@ -939,7 +939,7 @@ func TestAReadingSaysHowACallEnded(t *testing.T) {
 			want: CallEnded{Outcome: callRefused, Why: agent.ErrNoResult.Error(), Turns: turns, Usage: usage, Exited: true}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, _ := readingOf(worker.Observing{}).end(c.last, c.crash, agent.Spec{Resume: c.resume, Output: "run.jsonl"})
+			got, _ := readingOf(Task{}, worker.Observing{}).end(c.last, c.crash, agent.Spec{Resume: c.resume, Output: "run.jsonl"})
 			if !reflect.DeepEqual(got, c.want) {
 				t.Errorf("the call ended %+v, want %+v", got, c.want)
 			}
@@ -1375,7 +1375,7 @@ func TestReadingOfASecurityReview(t *testing.T) {
 		foundOne:  {"Found", worker.AddressingSecurity{}},
 		foundNone: {"Nothing", worker.GatheringEvidence{}},
 	} {
-		if got, err := readingOf(worker.SecurityReviewing{})([]byte(result)); err != nil || got.next != want {
+		if got, err := readingOf(Task{}, worker.SecurityReviewing{})([]byte(result)); err != nil || got.next != want {
 			t.Errorf("%s makes the move %+v, %v, want %+v", result, got.next, err, want)
 		}
 	}

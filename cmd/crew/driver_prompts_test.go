@@ -13,7 +13,7 @@ import (
 func TestStepPromptsExplainEveryField(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.task(t)
-	for _, step := range []worker.Caller{worker.Implementing{}, worker.Exhaling{}, worker.ProposingSplit{}} {
+	for _, step := range []worker.Caller{worker.Implementing{}, worker.Exhaling{}, worker.ProposingSplit{}, worker.Trying{}} {
 		t.Run(step.Name(), func(t *testing.T) {
 			prompt, err := stepPrompt(task, step)
 			if err != nil {
@@ -58,11 +58,15 @@ func (s schemaObject) fields() []string {
 func TestStepPromptIsFilledInFromTheTask(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.task(t, "kind: fix", "base: release")
+	if err := task.AppendToSection("## Plan", "1. Page through the API.\n2. Time box: two hours."); err != nil {
+		t.Fatal(err)
+	}
 	gitRepo{t, task.Worktree()}.git("update-ref", "refs/remotes/origin/release", "HEAD")
 	for step, says := range map[worker.Caller][]string{
 		worker.Implementing{}:   {"`crew show " + testTask + "`", "This task's kind is `fix`."},
 		worker.Exhaling{}:       {"`git merge-base origin/release HEAD`"},
 		worker.ProposingSplit{}: {"`crew config MAX_PR_LINES --project p`"},
+		worker.Trying{}:         {"`crew show " + testTask + "`", "<plan>\n1. Page through the API.\n2. Time box: two hours.\n</plan>"},
 	} {
 		prompt, err := stepPrompt(task, step)
 		if err != nil {
@@ -109,6 +113,18 @@ func TestStepPromptsAgreeWithTheImplementersProfile(t *testing.T) {
 			"what a person gets from it, described as the task's Goal would, not by what the code changes",
 			"a piece starts from the code already written rather than rebuilding it",
 			"why it should come back clean on its own: it has one concern, and it's under `MAX_PR_LINES`",
+		},
+		// All of the profile's spike workflow but its two crew commands.
+		"trying": {
+			"A spike answers a question that another task's objective or gates rest on, by trying a path. Its code is thrown away: what lasts is your report in the task file, which whoever owns that draft (the task's `informs`) reads beside any other spikes' conclusions. The brief's Plan says what to try and its time box; its Acceptance criteria say what would answer the question.",
+			"in your worktree, within the time box.",
+			"Commit as you go, but only locally: never push. A spike leaves nothing in the shared repo. Write the quickest code that answers the question. Tests, the observer, a PR, automated review and `## Evidence` are for builds, so skip them. If the time box runs out, stop and report what you have.",
+			"a `## Report` section in your task file, before `## Automated reviews` (or before `## Log` if that's missing): what you tried, the evidence (the commands you ran and their output, trimmed to what shows the result), what it means for the task it informs, and anything that surprised you.",
+			"the spike's answer to its question",
+			"in a line",
+			"`yes, the API pages by cursor, 100 rows a page`",
+			"`not answered in the time box: …`",
+			"with a pointer to",
 		},
 	} {
 		name := "prompts/" + step + ".md"
