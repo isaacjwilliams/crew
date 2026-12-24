@@ -46,7 +46,7 @@ type Record struct {
 	ID      string
 	At      time.Time
 	By      string   // the crew command that wrote it
-	After   []string // for the driver's own records, the IDs of the ones it comes after: AddRecords sets it
+	After   []string // for an ordered record, the IDs of the ones it comes after: AddRecords sets it
 	Payload Payload
 }
 
@@ -421,10 +421,10 @@ func (r Record) hasHead() bool { return r.ID != "" && !r.At.IsZero() && r.By != 
 func payloadCount(n int) error { return fmt.Errorf("a record holds exactly one payload, not %d", n) }
 
 // AddRecords adds records after the file's records, in one write, so a reader
-// never sees some of them without the rest. It has each of the driver's say which
-// ones it comes after. The caller holds the ledger lock and commits.
+// never sees some of them without the rest. It has each ordered record say which
+// ones it comes after (isOrdered). The caller holds the ledger lock and commits.
 func (d Doc) AddRecords(rs ...Record) error {
-	if slices.ContainsFunc(rs, Record.isDriverKind) {
+	if slices.ContainsFunc(rs, Record.isOrdered) {
 		records, err := d.readRecords()
 		if err != nil {
 			return err
