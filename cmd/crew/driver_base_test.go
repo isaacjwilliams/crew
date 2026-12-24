@@ -278,6 +278,33 @@ func TestBaseCheckRunsOnlyAsAStepStarts(t *testing.T) {
 	f.wantUntouched(t, task, before)
 }
 
+// A call's own commit enters its step again, but the next call still carries on
+// from what the last one left, so the base isn't checked before it either.
+func TestBaseCheckDoesNotRunAgainAfterACallsCommit(t *testing.T) {
+	f, task := baseCheckedTask(t, true)
+	f.enter(t, task, worker.GatheringEvidence{})
+	wt := gitRepo{t, f.worktree()}
+	head := ""
+	a := watched(t, agenttest.Exits(), agenttest.EndsWith(limitOver))
+	a.starting = func(agent.Spec) error {
+		if len(a.started) == 0 {
+			head = wt.commit("a fix", "page.go", "package a\n")
+			wt.write("page.go", "package a // half done\n")
+			parentMoves[0].move(t, f)
+		}
+		return nil
+	}
+	if calls := f.driveTurns(t, task, a); len(calls) != 2 {
+		t.Errorf("crew made %d calls, want a second after the one that committed", len(calls))
+	}
+	if moves := movesOf(t, task); moves[len(moves)-1] != moveCommitted {
+		t.Errorf("the task made the moves %q, want the last to be %s", moves, moveCommitted)
+	}
+	if at, edits := wt.git("rev-parse", "HEAD"), wt.git("status", "--porcelain"); at != head || edits == "" {
+		t.Errorf("the branch is at %s with the changes %q, want it left at %s with the call's edit", at, edits, head)
+	}
+}
+
 // While origin refuses the push of a rebase, steps start and drivers run, with
 // no second rebase, and the PR stays where it is: retargeted now, it would show
 // commits that aren't the task's. Once origin takes the push, the PR moves.

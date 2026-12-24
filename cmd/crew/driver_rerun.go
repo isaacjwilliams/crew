@@ -28,19 +28,22 @@ type tries struct {
 	cutShort bool   // whether a call died or crew cut one short, since crew last refused a return
 }
 
-// triesAt are the tries of the step entered at the record at. When a call's own
-// commit entered it again (moveCommitted), the calls before that count too. That
-// happens once at most: the step owes a review from then on, so a later commit
-// changes nothing.
-func triesAt(records []Record, at Record) tries {
+// callsSince are the IDs of the calls made since the task entered its step at
+// the record at. A call's own commit enters the step again (moveCommitted) only
+// to owe a review, so the calls before that count too.
+func callsSince(records []Record, at Record) map[string]bool {
+	entries := steppedInOrder(records)
+	i := slices.IndexFunc(entries, func(r Record) bool { return r.ID == at.ID })
 	entered := []string{at.ID}
-	if at.Stepped().Move == moveCommitted {
-		entries := steppedInOrder(records)
-		if i := slices.IndexFunc(entries, func(r Record) bool { return r.ID == at.ID }); i > 0 {
-			entered = append(entered, entries[i-1].ID)
-		}
+	for ; i > 0 && entries[i].Stepped().Move == moveCommitted; i-- {
+		entered = append(entered, entries[i-1].ID)
 	}
-	calls := callsOn(records, func(c *Called) bool { return slices.Contains(entered, c.Step) })
+	return callsOn(records, func(c *Called) bool { return slices.Contains(entered, c.Step) })
+}
+
+// triesAt are the tries of the step entered at the record at.
+func triesAt(records []Record, at Record) tries {
+	calls := callsSince(records, at)
 	var tried tries
 	for _, r := range inOrder(records) {
 		e := r.CallEnded()

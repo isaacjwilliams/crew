@@ -33,7 +33,7 @@ import (
 // HandingOver, which needs all of it: it waits for origin or GitHub, and fails
 // on anything else.
 func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (leftStep bool, err error) {
-	if calling := callsOn(place.records, func(c *Called) bool { return c.Step == place.at.ID }); len(calling) > 0 {
+	if len(callsSince(place.records, place.at)) > 0 {
 		return false, nil
 	}
 	p, held, err := d.holdWorktree()
