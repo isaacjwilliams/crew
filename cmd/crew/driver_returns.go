@@ -68,8 +68,9 @@ var readingOf = func(step worker.Step) reading {
 	case worker.Exhaling:
 		return readChecked(func(r worker.Exhaled) stepMove { return stepMove{"Exhaled", s.Exhaled(r)} }, checkExhaled)
 	case worker.ProposingSplit:
-		return readAsking(checkSplitPlan, splitQuestion, func(r worker.SplitPlan, question string) stepMove {
-			return stepMove{"Proposed", s.Proposed(r, question)}
+		return readResult(checkSplitPlan, func(got *returned, r worker.SplitPlan) {
+			got.asks = func(d driver) (Question, error) { return splitQuestion(d, r) }
+			got.waits = func(question string) stepMove { return stepMove{"Proposed", s.Proposed(r, question)} }
 		})
 	case worker.Observing:
 		return readAs(func(r worker.Observed) stepMove {
@@ -95,22 +96,13 @@ var readingOf = func(step worker.Step) reading {
 func readAs[R any](next func(R) stepMove) reading { return readChecked(next, nil) }
 
 // readChecked is readAs for a step with a check of its own (returned.stepCheck).
-// A return it refuses still gives the commits it names, so they're checked too.
 func readChecked[R any](next func(R) stepMove, check func(driver, []Record, R) error) reading {
 	return readResult(check, func(got *returned, r R) { got.next = next(r) })
 }
 
-// readAsking is readChecked for a step whose result has crew ask a question,
-// which ask makes from it. waits is the step's move, from the result and the question's ID.
-func readAsking[R any](check func(driver, []Record, R) error, ask func(driver, R) (Question, error), waits func(result R, question string) stepMove) reading {
-	return readResult(check, func(got *returned, r R) {
-		got.asks = func(d driver) (Question, error) { return ask(d, r) }
-		got.waits = func(question string) stepMove { return waits(r, question) }
-	})
-}
-
 // readResult reads a return whose result is an R, with the step's own check of
-// it, if any. leadTo sets where the result leads.
+// it, if any. leadTo sets where the result leads. A return it refuses still
+// gives the commits it names, so they're checked too.
 func readResult[R any](check func(driver, []Record, R) error, leadTo func(*returned, R)) reading {
 	return func(b json.RawMessage) (returned, error) {
 		ret, err := worker.ParseReturn[R](b)

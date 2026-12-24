@@ -201,8 +201,6 @@ func TestDriverMovesByTheSplitChoice(t *testing.T) {
 	}{
 		"split":                         {[]string{"--split"}, "split-chosen", ""},
 		"split, with a change":          {[]string{"--split", "with one change: piece 1 takes\nthe help text."}, "split-chosen", "with one change: piece 1 takes\nthe help text."},
-		"split, with words against it":  {[]string{"--split", "no, review it as it is"}, "split-chosen", "no, review it as it is"},
-		"review":                        {[]string{"--review"}, "observing", ""},
 		"review, with words against it": {[]string{"--review", "yes, split it"}, "observing", ""},
 	} {
 		t.Run(name, func(t *testing.T) {

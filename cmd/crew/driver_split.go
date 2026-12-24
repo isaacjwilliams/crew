@@ -31,7 +31,6 @@ func checkSplitPlan(d driver, _ []Record, p worker.SplitPlan) error {
 	if oneLine(p.InTheWay) == "" {
 		refuse("it doesn't say what got in the way (in_the_way)")
 	}
-	left := own
 	for i, piece := range p.Pieces {
 		for _, said := range []struct{ field, text string }{
 			{"title", piece.Title}, {"gives", piece.Gives}, {"takes", piece.Takes}, {"why_clean", piece.WhyClean},
@@ -49,27 +48,23 @@ func checkSplitPlan(d driver, _ []Record, p worker.SplitPlan) error {
 				refuse("piece %d names commit %s, which isn't one of the branch's own", i+1, commit)
 			}
 		}
-		left = slices.DeleteFunc(slices.Clone(left), func(c worker.Commit) bool { return slices.Contains(piece.Commits, c) })
-
-		buildsOn := oneLine(piece.BuildsOn)
+		isBase := func(earlier worker.Piece) bool { return oneLine(earlier.Title) == oneLine(piece.BuildsOn) }
+		if oneLine(piece.BuildsOn) != "" && !slices.ContainsFunc(p.Pieces[:i], isBase) {
+			refuse("piece %d builds on %q, which isn't an earlier piece's title", i+1, oneLine(piece.BuildsOn))
+		}
 		for e, earlier := range p.Pieces[:i] {
-			title := oneLine(earlier.Title)
-			if title == buildsOn {
-				buildsOn = ""
-			}
-			if title == oneLine(piece.Title) {
+			if oneLine(earlier.Title) == oneLine(piece.Title) {
 				refuse("pieces %d and %d have the same title", e+1, i+1)
 			}
 			if sameCommits(earlier, piece) && oneLine(earlier.Takes) == oneLine(piece.Takes) {
 				refuse("pieces %d and %d carry the same commits, and don't tell apart what each takes (takes)", e+1, i+1)
 			}
 		}
-		if buildsOn != "" {
-			refuse("piece %d builds on %q, which isn't an earlier piece's title", i+1, buildsOn)
-		}
 	}
-	for _, commit := range left {
-		refuse("no piece carries the branch's commit %s", commit)
+	for _, commit := range own {
+		if !slices.ContainsFunc(p.Pieces, func(piece worker.Piece) bool { return slices.Contains(piece.Commits, commit) }) {
+			refuse("no piece carries the branch's commit %s", commit)
+		}
 	}
 	return errors.Join(errs...)
 }
