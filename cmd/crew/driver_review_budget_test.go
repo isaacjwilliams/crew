@@ -77,18 +77,27 @@ func TestReviewBudgetCountsWholeReviews(t *testing.T) {
 	const at = "2026-12-01 12:00"
 	var p passRecords
 	p.add(t, at, &Stepped{Step: worker.OpeningPR{}.Name(), Move: moveOpened})
-	recorded := AutomatedReview{Number: 1, From: "f1", Fork: "f1", Head: "h1", Reviewers: reviewers, FindingCount: 1}
-	cutShort := p.add(t, at, &recorded)
 	nextIs := func(want int) {
 		t.Helper()
 		if review, _ := reviewBudget(setAfter(nil, p.testRecords), 3); review != want {
 			t.Errorf("the next review is %d, want %d", review, want)
 		}
 	}
+	// record records the review of one finding, without the finding.
+	record := func(replaces string) (review string) {
+		return p.add(t, at, &AutomatedReview{Number: 1, From: "f1", Fork: "f1", Head: "h1", Reviewers: reviewers,
+			FindingCount: 1, Replaces: replaces})
+	}
+	finding := func(review string) {
+		p.add(t, at, &Finding{Review: review, Number: 1, Severity: SeverityNitpick, Title: "a finding"})
+	}
+	first := record("")
 	nextIs(1) // its finding isn't recorded
-	recorded.Replaces = cutShort
-	again := p.add(t, at, &recorded)
-	p.add(t, at, &Finding{Review: again, Number: 1, Severity: SeverityNitpick, Title: "a finding"})
+	finding(first)
+	nextIs(2)
+	again := record(first)
+	nextIs(1)
+	finding(again)
 	nextIs(2)
 }
 
