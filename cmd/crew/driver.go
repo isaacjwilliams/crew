@@ -74,7 +74,7 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 		if err := d.pickUp(p); err != nil {
 			return false, err
 		}
-		d.syncWithOrigin() // drive's first sync left the branch alone, with the call open
+		d.syncWithOrigin() // drive's first sync left the branch alone while a call was open here
 		return false, nil
 	}
 	// Before the check for a resting step: one that waits on a question rests

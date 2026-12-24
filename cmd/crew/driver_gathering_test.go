@@ -266,20 +266,33 @@ func TestACommitWhileGatheringIsGatheredAgainAndReviewed(t *testing.T) {
 	}
 }
 
-// A gathering call cut short by the task's move to another host counts as
-// having committed only when the branch isn't where that call started.
-func TestAGatheringCallOnAnotherHostIsJudgedByTheBranch(t *testing.T) {
+// A gathering call cut short by the task's move here from another host counts
+// as having committed when origin's branch isn't where that call started,
+// wherever the branch here was, and when crew can't bring the two level.
+func TestAGatheringCallOnAnotherHostIsJudgedByOriginsBranch(t *testing.T) {
+	const pushed = "refs/remotes/origin/" + testBranch
 	for name, c := range map[string]struct {
+		behind  bool   // origin has a commit the branch here lacks
 		started string // where the call started
+		offline bool
 		moves   []string
 	}{
-		"it committed nothing": {"HEAD", []string{"dispatch"}},
-		"it committed":         {"HEAD^", []string{"dispatch", moveCommitted}},
+		"it committed nothing":                         {started: testBranch, moves: []string{"dispatch"}},
+		"it committed nothing, and we're behind":       {behind: true, started: pushed, moves: []string{"dispatch"}},
+		"it committed, and we're behind":               {behind: true, started: testBranch, moves: []string{"dispatch", moveCommitted}},
+		"it may have committed, and origin is offline": {started: testBranch, offline: true, moves: []string{"dispatch", moveCommitted}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, wt := gatheringTask(t)
+			if c.behind {
+				f.pushFromElsewhere(t, testBranch, "b.go", "package a\n")
+				wt.git("fetch", "-q", "origin")
+			}
 			entered := steppedInOrder(recordsAfter(t, task, 0))
 			add(t, task, Record{Payload: &Called{Step: entered[len(entered)-1].ID, Role: agent.Implementer, Worker: true, Session: "theirs", Fresh: true, Host: "elsewhere", Head: wt.git("rev-parse", c.started)}})
+			if c.offline {
+				wt.git("remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone"))
+			}
 			f.driveTurns(t, task, takingTurns(t))
 			if got := movesOf(t, task); !slices.Equal(got, c.moves) {
 				t.Errorf("the task made the moves %q, want %q", got, c.moves)

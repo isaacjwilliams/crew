@@ -164,14 +164,10 @@ func (d driver) afterGathering(step worker.GatheringEvidence, r worker.Gathered)
 
 // afterCall is step as its call leaves it, once crew has taken nothing from the
 // call: it owes a review when the call committed, though the step changes no
-// code. When crew can't read the branch's head either, it may have moved, so
-// that counts as a commit.
-func (d driver) afterCall(step worker.GatheringEvidence, call Record, ended CallEnded) worker.GatheringEvidence {
-	head := ended.Head
-	if head == "" { // crew couldn't read it then, or the call ran on another host
-		head, _ = branchHead(d.task)
-	}
-	if head == call.Called().Head {
+// code. When crew couldn't tell where the call left the branch, its end has no
+// head, and that counts as a commit.
+func afterCall(step worker.GatheringEvidence, call Record, ended CallEnded) worker.GatheringEvidence {
+	if ended.Head == call.Called().Head {
 		return step
 	}
 	return step.Committed()
@@ -192,7 +188,7 @@ func (d driver) askAboutEdits(step worker.GatheringEvidence, call Record, ended 
 	if got.question != "" {
 		q.Text += "\nThe call asked a question too:\n" + got.question
 	}
-	step = d.afterCall(step, call, ended) // a commit is owed its review once the edits are settled too
+	step = afterCall(step, call, ended) // a commit is owed its review once the edits are settled too
 	if err := d.leave(step, &ended, &q, blockedOn(step)); err != nil {
 		return true, fail("%s goes no further: crew couldn't record its question about the uncommitted changes: %v", d.task.ID(), err)
 	}

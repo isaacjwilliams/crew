@@ -209,7 +209,7 @@ func (d driver) stay(step worker.Step, call Record, ended CallEnded) error {
 		if !ok {
 			return nil
 		}
-		after := d.afterCall(gathering, call, ended)
+		after := afterCall(gathering, call, ended)
 		if after == gathering { // it didn't commit, or a review was owed already
 			return nil
 		}

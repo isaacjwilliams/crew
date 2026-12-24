@@ -27,11 +27,15 @@ import (
 // something won't end, the driver exits, and the next one tries again.
 //
 // What a call on another host started, and what it wrote, are out of reach
-// here: it was cut short when the task moved.
+// here, but for the commits it pushed: it was cut short when the task moved.
 func (d driver) pickUp(p taskPlace) error {
 	call := *p.open
 	if host := call.Called().Host; host != d.Host {
-		return d.stay(p.step, call, CallEnded{Call: call.ID, Outcome: callCutShort, Why: "the task moved here from " + host, LastActive: call.At})
+		ended := CallEnded{Call: call.ID, Outcome: callCutShort, Why: "the task moved here from " + host, LastActive: call.At}
+		if d.syncWithOrigin() { // the branch then holds what the call pushed
+			ended.Head, _ = branchHead(d.task)
+		}
+		return d.stay(p.step, call, ended)
 	}
 	d.printf("%s: picking up call %s, which a driver before this one left\n", d.task.ID(), call.ID)
 	spec := d.spec(call)
