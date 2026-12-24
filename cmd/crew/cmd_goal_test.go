@@ -198,6 +198,14 @@ func TestGoalFollowupSendsADoneSpikeOnceDismissedOrNot(t *testing.T) {
 	}
 }
 
+func TestAGoalFinishesOnceItsSpikeIsDelivered(t *testing.T) {
+	eachSpike(t, func(t *testing.T, f testCrew, g Goal, _ Task, delivered bool) {
+		if finished := f.goalFinished(g); finished != delivered {
+			t.Errorf("its goal is finished: %v, want %v", finished, delivered)
+		}
+	})
+}
+
 // When claude agents can't list the sessions, crew can't tell whether the goal
 // lead is busy, so goal followup sends it nothing and records nothing.
 func TestGoalFollowupRefusesWhileClaudeCantListTheSessions(t *testing.T) {

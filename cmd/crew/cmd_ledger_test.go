@@ -43,6 +43,15 @@ func TestWithoutDelivered(t *testing.T) {
 	}
 }
 
+func TestWithoutDeliveredKeepsASpikeWhoseReportWaits(t *testing.T) {
+	f := newTestCrew(t, "git")
+	reportWaits(t, f, f.task(t, "kind: spike"))
+	waiting := taskOnMain(t, f.Crew, "002-waiting", Ready)
+	if got := f.withoutDelivered(waiting, testTask); got != testTask {
+		t.Errorf("withoutDelivered(%q) = %q, want it kept", testTask, got)
+	}
+}
+
 // What crew decides from a task's statuses, on changes crew's own commands
 // made: crew set, and crew hand-over's change to pr-open (crew set refuses it).
 func TestStatusAnswersFromChangesCrewCommandsMake(t *testing.T) {

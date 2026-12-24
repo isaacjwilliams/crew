@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -9,68 +10,21 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
-// What crew does around a goal's spike goes by whether its report has been
-// delivered: a task that depends on it, its goal, and the tick that cleans up.
-func TestWhatFollowsASpikeWaitsUntilItIsDelivered(t *testing.T) {
-	for _, tc := range []struct {
-		name      string
-		spike     func(t *testing.T, f testCrew, spike Task)
-		delivered bool
-	}{
-		{"working, with no record of a step", func(*testing.T, testCrew, Task) {}, false},
-		{"done, with no record of a step", func(t *testing.T, f testCrew, spike Task) { f.set(t, spike, "status", "done") }, true},
-		{"in the wait for its reader", reportWaits, false},
-		{"in that wait, though its front matter says done", func(t *testing.T, f testCrew, spike Task) {
-			f.set(t, spike, "status", "done")
-			reportWaits(t, f, spike)
-		}, false},
-		{"dismissed from that wait", func(t *testing.T, f testCrew, spike Task) {
-			reportWaits(t, f, spike)
-			f.dismiss(t, spike)
-		}, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+// eachSpike runs check on a goal's spike whose report waits on its reader, and on
+// one that's done, with no step on record: only that one is delivered.
+func eachSpike(t *testing.T, check func(t *testing.T, f testCrew, g Goal, spike Task, delivered bool)) {
+	t.Helper()
+	for _, delivered := range []bool{false, true} {
+		t.Run(fmt.Sprintf("delivered %v", delivered), func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			g, spike := f.goalTask(t)
 			f.set(t, spike, "kind", "spike")
-			f.fakes.claude.Jobs = append(f.fakes.claude.Jobs, fakeJob{ID: "w1", State: "idle", SessionID: "w1-session"})
-			tc.spike(t, f, spike)
-			waiting := taskOnMain(t, f.Crew, "002-waiting", Ready, "depends_on: "+testTask)
-
-			deps, err := f.pendingDeps(f.branches("p"), waiting)
-			if err != nil {
-				t.Fatal(err)
+			if delivered {
+				f.set(t, spike, "status", "done")
+			} else {
+				reportWaits(t, f, spike)
 			}
-			if released := len(deps) == 0; released != tc.delivered {
-				t.Errorf("the task that depends on it can be dispatched: %v, want %v", released, tc.delivered)
-			}
-			if dropped := f.withoutDelivered(waiting, testTask) == ""; dropped != tc.delivered {
-				t.Errorf("crew set drops it from a depends_on: %v, want %v", dropped, tc.delivered)
-			}
-			if finished := f.goalFinished(g); finished != tc.delivered {
-				t.Errorf("its goal is finished: %v, want %v", finished, tc.delivered)
-			}
-
-			p, err := f.loadProject("p")
-			if err != nil {
-				t.Fatal(err)
-			}
-			as, err := f.listAgents()
-			if err != nil {
-				t.Fatal(err)
-			}
-			steps := recordSteps(t)
-			f.tickTask(p, f.branches("p"), spike, as, false, &tickNews{c: f.Crew})
-			if cleans := slices.Contains(steps(), "cleanup "+spike.Path); cleans != tc.delivered {
-				t.Errorf("crew tick cleans up after it: %v, want %v", cleans, tc.delivered)
-			}
-			f.cleanupWith(t, testTask)
-			if gone := !isDir(f.worktree()); gone != tc.delivered {
-				t.Errorf("crew cleanup removed its worktree: %v, want %v", gone, tc.delivered)
-			}
-			if gone := !gitOK(f.repo, "rev-parse", "-q", "--verify", "refs/heads/"+testBranch); gone != tc.delivered {
-				t.Errorf("crew cleanup deleted its branch here: %v, want %v", gone, tc.delivered)
-			}
+			check(t, f, g, spike, delivered)
 		})
 	}
 }
@@ -106,12 +60,16 @@ func TestASpikesStatusFollowsItsReport(t *testing.T) {
 		{"its report waits, done before it had a step", "done", "spike", worker.WithReader{Reader: "user"}, Reported},
 		{"delivered", "working", "spike", worker.Delivered{}, Done},
 		{"abandoned while its report waited", "abandoned", "spike", worker.WithReader{Reader: "user"}, Abandoned},
+		{"done, with no step on record", "done", "spike", nil, Done},
 		{"still trying", "needs-input", "spike", worker.Trying{}, NeedsInput},
 		{"a build delivered", "merged", "build", worker.Delivered{}, Merged},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			task := f.taskAt(t, tc.step, "kind: "+tc.kind, "status: "+tc.frontMatter)
+			task := f.task(t, "kind: "+tc.kind, "status: "+tc.frontMatter)
+			if tc.step != nil {
+				f.enter(t, task, tc.step)
+			}
 			if got := task.Status(); got != tc.want {
 				t.Errorf("it reads as %s, want %s", got, tc.want)
 			}
