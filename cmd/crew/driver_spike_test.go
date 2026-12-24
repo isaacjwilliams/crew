@@ -1,8 +1,6 @@
 package main
 
 import (
-	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -149,28 +147,11 @@ func TestDriverLetsASpikesCallRunPastItsTimeBox(t *testing.T) {
 	}
 }
 
-// startedHoursAgo changes the record of the task's newest call to say that it
-// started five hours ago.
+// startedHoursAgo has the task's newest record, its call's, say that it was made
+// five hours ago.
 func startedHoursAgo(t *testing.T, task Task) {
 	t.Helper()
-	records := recordsAfter(t, task, 0)
-	id, ago := records[len(records)-1].ID, time.Now().Add(-5*time.Hour).Format(time.RFC3339)
-	b, err := os.ReadFile(task.RecordsPath())
-	if err != nil {
-		t.Fatal(err)
-	}
-	lines := strings.SplitAfter(string(b), "\n")
-	for i, line := range lines {
-		if strings.Contains(line, `"id":"`+id+`"`) {
-			lines[i] = regexp.MustCompile(`"at":"[^"]*"`).ReplaceAllString(line, `"at":"`+ago+`"`)
-		}
-	}
-	if err := os.WriteFile(task.RecordsPath(), []byte(strings.Join(lines, "")), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if at := recordsAfter(t, task, 0)[len(records)-1].At; time.Since(at) < 4*time.Hour {
-		t.Fatalf("the call's record says it started at %s, want hours ago", at)
-	}
+	dateAhead(t, task, -5*time.Hour, func(records []Record, r Record) bool { return r.ID == records[len(records)-1].ID })
 }
 
 // A spike that asks a question waits for its answer, as from any step, with no

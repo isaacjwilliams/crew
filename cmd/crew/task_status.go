@@ -36,8 +36,11 @@ var taskStatuses = []Status{Draft, Ready, Working, NeedsInput, PROpen, Addressin
 // Delivered, until it's abandoned. A spike whose records crew can't read keeps
 // its front matter's.
 func (t Task) Status() Status {
-	status := Status(t.Get("status"))
-	if status == Abandoned || t.Kind() != KindSpike {
+	frontMatter := t.lines()
+	value, _ := lookupKey(frontMatter, "status")
+	kind, _ := lookupKey(frontMatter, "kind")
+	status := Status(value)
+	if status == Abandoned || Kind(kind) != KindSpike {
 		return status
 	}
 	records, _ := t.Records()

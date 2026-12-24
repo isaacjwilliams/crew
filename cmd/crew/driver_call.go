@@ -304,7 +304,7 @@ func (d driver) move(step worker.Caller, ended CallEnded, got returned, kept boo
 	// The news comes before the move: a driver stopped in between makes the move
 	// again and tells it twice, where one stopped after the move never would.
 	if got.news != "" {
-		d.recordNews(taskProjectDir(d.task), d.task.ID()+": "+got.news)
+		d.recordNews(taskProjectDir(d.task), got.news)
 	}
 	if err := d.leave(step, first, question, moveFor); err != nil {
 		return cantRecord(err)

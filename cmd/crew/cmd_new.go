@@ -472,11 +472,17 @@ func cmdHandOver(c *Crew, args []string) error {
 	t.Touch()
 	t.Log("handed over")
 	if inWorkerOrGoalLead() {
-		c.recordNews(taskProjectDir(t), fmt.Sprintf("%s: handed over (%s)", t.ID(), rules.handedOver))
+		c.recordNews(taskProjectDir(t), handedOverNews(t, rules.handedOver))
 	}
 	c.commit("hand over " + t.ID())
 	fmt.Printf("handed over: %s (%s)\n", t.ID(), rules.handedOver)
 	return nil
+}
+
+// handedOverNews is what leads hear once t is handed over, with the status it
+// has now.
+func handedOverNews(t Task, now Status) string {
+	return fmt.Sprintf("%s: handed over (%s)", t.ID(), now)
 }
 
 // checkHandOver makes crew hand-over's checks, with the ledger lock held: the

@@ -100,7 +100,7 @@ var readingOf = func(t Task, step worker.Step) reading {
 		return readResult(checkConcluded, func(got *returned, r worker.Concluded) {
 			got.next = stepMove{"Concluded", s.Concluded(r, reportsTo(t))}
 			got.records = []Payload{&Concluded{Conclusion: oneLine(r.Conclusion)}}
-			got.news = fmt.Sprintf("handed over (%s)", Reported)
+			got.news = handedOverNews(t, Reported)
 		})
 	}
 	return nil

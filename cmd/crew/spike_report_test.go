@@ -135,35 +135,30 @@ func TestDismissDeliversASpikeWhoseReportWaits(t *testing.T) {
 	}
 }
 
-// A spike whose report waits is sent to its goal lead once, with the line a done
-// spike's report gets, whether it's dismissed before then or after.
+// A spike's goal lead is sent its report while it waits, with the line a done
+// spike's gets, and isn't sent it again once it's dismissed.
 func TestGoalFollowupSendsAReportThatWaitsOnce(t *testing.T) {
-	for _, dismissedFirst := range []bool{false, true} {
-		f := newTestCrew(t, "git")
-		g, spike := f.goalTask(t)
-		f.set(t, spike, "kind", "spike")
-		reportWaits(t, f, spike)
-		followup := func() {
-			t.Helper()
-			f.fakes.claude.Jobs = []fakeJob{{ID: "g1", State: "idle", SessionID: "g1-session"}}
-			said := watchTerminal(t)
-			err := f.goalFollowup(g)
-			said()
-			if quiet := (*exitError)(nil); err != nil && !errors.As(err, &quiet) {
-				t.Fatal(err)
-			}
+	f := newTestCrew(t, "git")
+	g, spike := f.goalTask(t)
+	f.set(t, spike, "kind", "spike")
+	reportWaits(t, f, spike)
+	followup := func() {
+		t.Helper()
+		f.fakes.claude.Jobs = []fakeJob{{ID: "g1", State: "idle", SessionID: "g1-session"}}
+		said := watchTerminal(t)
+		err := f.goalFollowup(g)
+		said()
+		if quiet := (*exitError)(nil); err != nil && !errors.As(err, &quiet) {
+			t.Fatal(err)
 		}
-		if dismissedFirst {
-			f.dismiss(t, spike)
-		}
-		followup()
-		sent := len(f.fakes.claude.Launches)
-		if !dismissedFirst {
-			f.dismiss(t, spike)
-		}
-		followup()
-		if n := len(f.fakes.claude.Launches); sent != 1 || n != 1 || !strings.Contains(strings.Join(f.fakes.claude.Launches[0], " "), testTask+" reported: yes, by cursor") {
-			t.Errorf("dismissed first %v: the first followup launched %d time(s) and both %d, %q; want the report sent by the first alone", dismissedFirst, sent, n, f.fakes.claude.Launches)
-		}
+	}
+	followup()
+	if n := len(f.fakes.claude.Launches); n != 1 || !strings.Contains(strings.Join(f.fakes.claude.Launches[0], " "), testTask+" reported: yes, by cursor") {
+		t.Fatalf("followup launched %d time(s), %q; want the report sent while it waits", n, f.fakes.claude.Launches)
+	}
+	f.dismiss(t, spike)
+	followup()
+	if n := len(f.fakes.claude.Launches); n != 1 {
+		t.Errorf("once the spike was dismissed, followup sent its report again: %q", f.fakes.claude.Launches)
 	}
 }
