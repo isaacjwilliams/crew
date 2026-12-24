@@ -200,8 +200,9 @@ func seeOutput(spec agent.Spec) string { return " (its output is in " + spec.Out
 
 // stay records the end of step's call, which leaves the task at its step. When
 // the call committed though its step changes no code, the step is entered again
-// in the same ledger commit, to owe a review (afterCall). When the call reached a usage limit, stay
-// fails with that; otherwise it returns nil, so drive's loop carries on.
+// in the same ledger commit, to owe a review (afterCall). When the call reached a
+// usage limit, stay fails with that; otherwise it returns nil, so drive's loop
+// carries on.
 func (d driver) stay(step worker.Step, call Record, ended CallEnded) error {
 	err := d.write(step.Name()+"'s call "+string(ended.Outcome), func(add func(Payload) Record) error {
 		add(&ended)
