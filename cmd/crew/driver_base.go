@@ -274,9 +274,10 @@ func (d driver) noteRestacked(p *Project) error {
 // the task's new base once it's made. stop says what stopped a rebase that
 // needs judgment, which leaves the branch and the worktree as they were. The
 // restack it records stays open only when crew couldn't put the branch back, or
-// couldn't finish the move: the next base check settles it (settleRestack). When
-// the task isn't placed as it was once git is done, it leaves the branch as it
-// was, and fails with errPlacementChanged. Call it without the ledger lock.
+// couldn't finish the move: the next driver (settleRestack) or crew restack
+// (finishCutShort) settles it. When the task isn't placed as it was once git is
+// done, it leaves the branch as it was, and fails with errPlacementChanged. Call
+// it without the ledger lock.
 func (d driver) rebaseHere(p *Project, off offBase, placement branchPlacement) (stop rebaseStop, err error) {
 	t, r, wt := d.task, off.rebase, d.task.Worktree()
 	if stop, err := r.inTheWay(t, wt); stop.why != "" || err != nil {
