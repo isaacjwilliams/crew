@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -82,5 +83,49 @@ func TestAskLogsTheQuestion(t *testing.T) {
 	want := " — Asked the user: Which tier?" + questionMarker(strings.TrimSpace(id))
 	if last := log[len(log)-1]; !strings.HasSuffix(last, want) {
 		t.Errorf("crew ask logged %q, want it to end %q", last, want)
+	}
+}
+
+// crew answer takes any words for a question crew ask opened, a split proposal
+// too, words that look like an option among them, and records them whole.
+func TestAnswerTakesAnyWordsForAQuestionCrewAskOpened(t *testing.T) {
+	for _, ask := range [][]string{{testTask, "Which tier?"}, {testTask, "--split", "Split it in two?"}} {
+		for _, answer := range []string{"yes, split it", "no", "--split", "--review", "Split as proposed.\nPiece 1 takes the docs too."} {
+			r := newRecorder(t, ledgerFormat)
+			if err := r.task.Set("status", "working"); err != nil {
+				t.Fatal(err)
+			}
+			id, err := r.run(t, cmdAsk, slices.Clone(ask)...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			id = strings.TrimSpace(id)
+			out, err := r.run(t, cmdAnswer, testTask, id, answer)
+			if want := "settled " + id + "; 0 question(s) still open\n"; err != nil || out != want {
+				t.Errorf("crew answer %q to %q printed %q, %v, want %q", answer, ask, out, err, want)
+				continue
+			}
+			records := recordsAfter(t, r.task, 0)
+			if got := *records[len(records)-1].Answered(); got != (Answered{Question: id, Text: answer}) {
+				t.Errorf("crew answer %q to %q recorded %+v, want the words whole", answer, ask, got)
+			}
+		}
+	}
+}
+
+// Words after an option were never part of an answer, so crew answer refuses
+// them for a question crew ask opened.
+func TestAnswerToAQuestionCrewAskOpenedIsOneArgument(t *testing.T) {
+	r := newRecorder(t, ledgerFormat)
+	if err := r.task.Set("status", "working"); err != nil {
+		t.Fatal(err)
+	}
+	id, err := r.run(t, cmdAsk, testTask, "--split", "Split it in two?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = r.run(t, cmdAnswer, testTask, strings.TrimSpace(id), "--split", "with one change")
+	if want := usage(`crew answer TASK QUESTION "<answer>"`).Error(); err == nil || err.Error() != want {
+		t.Errorf("crew answer with an option and words = %v, want %s", err, want)
 	}
 }
