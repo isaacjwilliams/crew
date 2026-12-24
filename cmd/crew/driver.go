@@ -77,13 +77,15 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 		d.syncWithOrigin() // drive's first sync left the branch alone, with the call open
 		return false, nil
 	}
-	// Before the check for a resting step: one that waits on a question rests
-	// only until it's answered.
+	// Apart from crewsMove, whose moves ask nothing: the choice to split has crew
+	// ask the lead to open the pieces.
 	if s, waits := p.step.(worker.SizeQuestion); waits {
 		if chosen, err := d.takeChoice(p.records, s); err != nil || chosen {
 			return false, err
 		}
 	}
+	// Before the check for a resting step: one that waits on a question rests
+	// only until it's answered.
 	next, err := d.crewsMove(p.step)
 	if err != nil {
 		return false, err

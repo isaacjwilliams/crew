@@ -28,9 +28,11 @@ func (CheckingSize) Under() Observing     { return Observing{} }      // the siz
 func (CheckingSize) Over() ProposingSplit { return ProposingSplit{} } // the size is past MAX_PR_LINES
 func (CheckingSize) Skipped() Observing   { return Observing{} }      // MAX_PR_LINES is 0
 
+// Proposed waits on crew's question, whose text gives the plan.
 func (ProposingSplit) Proposed(_ SplitPlan, question string) SizeQuestion {
 	return SizeQuestion{Question: question}
-}                                            // crew asked, with the plan in its text
+}
+
 func (SizeQuestion) Split() SplitChosen      { return SplitChosen{} } // the answer's choice is ChoseSplit
 func (SizeQuestion) ReviewAnyway() Observing { return Observing{} }   // the answer's choice is ChoseReview
 

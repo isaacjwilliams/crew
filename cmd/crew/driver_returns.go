@@ -26,11 +26,8 @@ type stepMove struct {
 type returned struct {
 	question string
 	next     stepMove
-	// asks is the question the result has crew ask, nil when it has none. The
-	// step then makes the move waits gives from the question's ID, not next.
-	asks    func(driver) (Question, error)
-	waits   func(question string) stepMove
-	commits []worker.Commit // every commit its result names
+	asks     *resultQuestion // in place of next, for a result that has crew ask a question
+	commits  []worker.Commit // every commit its result names
 	// stepCheck is the step's own check of the result, nil when it has none or crew
 	// can't read the return. Its records are the task's, with this call's end as
 	// the last. Its error is every reason to refuse the return.
@@ -41,6 +38,13 @@ type returned struct {
 	// the result on record. No step's reading has work yet: each step's work
 	// comes with the step.
 	work func(driver) error
+}
+
+// resultQuestion is the question crew makes from a result, and the move that
+// waits on it, given the ID of the question's record.
+type resultQuestion struct {
+	make func(driver) (Question, error)
+	move func(question string) stepMove
 }
 
 // do does the step's work with the result, when it has some: a question
@@ -69,8 +73,10 @@ var readingOf = func(step worker.Step) reading {
 		return readChecked(func(r worker.Exhaled) stepMove { return stepMove{"Exhaled", s.Exhaled(r)} }, checkExhaled)
 	case worker.ProposingSplit:
 		return readResult(checkSplitPlan, func(got *returned, r worker.SplitPlan) {
-			got.asks = func(d driver) (Question, error) { return splitQuestion(d, r) }
-			got.waits = func(question string) stepMove { return stepMove{"Proposed", s.Proposed(r, question)} }
+			got.asks = &resultQuestion{
+				make: func(d driver) (Question, error) { return splitQuestion(d, r) },
+				move: func(question string) stepMove { return stepMove{"Proposed", s.Proposed(r, question)} },
+			}
 		})
 	case worker.Observing:
 		return readAs(func(r worker.Observed) stepMove {
@@ -101,14 +107,15 @@ func readChecked[R any](next func(R) stepMove, check func(driver, []Record, R) e
 }
 
 // readResult reads a return whose result is an R, with the step's own check of
-// it, if any. leadTo sets where the result leads. A return it refuses still
-// gives the commits it names, so they're checked too.
-func readResult[R any](check func(driver, []Record, R) error, leadTo func(*returned, R)) reading {
+// it, if any. take sets what the result leads to: a move, as readChecked's
+// does, or a question. A return it refuses still gives the commits it names,
+// so they're checked too.
+func readResult[R any](check func(driver, []Record, R) error, take func(got *returned, r R)) reading {
 	return func(b json.RawMessage) (returned, error) {
 		ret, err := worker.ParseReturn[R](b)
 		got := returned{question: strings.TrimSpace(ret.Question), commits: ret.Commits()}
 		if err == nil && ret.Result != nil {
-			leadTo(&got, *ret.Result)
+			take(&got, *ret.Result)
 			if check != nil {
 				got.stepCheck = func(d driver, records []Record) error { return check(d, records, *ret.Result) }
 			}

@@ -161,8 +161,8 @@ const answerUse = `crew answer TASK QUESTION "<answer>"`
 // questions. The driver's split question takes a choice, --split or --review,
 // and any words with it (answerGiven).
 //
-// Nothing asks that question before the cutover, so crew help and the fish
-// completions don't name its options yet.
+// Nothing a user runs starts the driver yet, so nothing asks that question, and
+// crew help and the fish completions don't name its options.
 func cmdAnswer(c *Crew, args []string) error {
 	if len(args) != 3 && len(args) != 4 {
 		return usage(answerUse)
@@ -220,8 +220,9 @@ func answerGiven(t Task, q Item, given []string) (*Answered, error) {
 	return &Answered{Question: q.ID, Text: words}, nil
 }
 
-// wantsChoice says whether q is a split question the driver asked, not one a
-// worker asked with crew ask --split.
+// wantsChoice says whether q is a split question the driver asked, which it
+// moves the task by. A worker asks one too, with crew ask --split, but reads its
+// answer itself, so that one takes any words. Only who wrote the record differs.
 func (q Item) wantsChoice() bool {
 	return q.Question().Kind == QuestionSplit && q.By == byCrewDrive
 }

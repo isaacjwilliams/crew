@@ -122,6 +122,7 @@ func splitQuestion(d driver, p worker.SplitPlan) (Question, error) {
 			"  Why it should come back clean: "+oneLine(piece.WhyClean))
 	}
 	recommends := map[worker.SplitChoice]string{worker.ChoseSplit: "splitting it", worker.ChoseReview: "reviewing it as it is"}
+	// The question has no ID until its record is made, so its text can't give it.
 	text = append(text, "The worker recommends "+recommends[p.Recommends]+".",
 		howToChoose(d.task, "<this question's ID>"))
 	q := workersQuestion(d.task)
@@ -140,6 +141,8 @@ func (d driver) takeChoice(records []Record, s worker.SizeQuestion) (chosen bool
 	}
 	switch answer.Choice {
 	case worker.ChoseReview:
+		// No call is told what was said with it yet: that comes with the
+		// observer's own step, before anything a user runs asks this question.
 		return true, d.ownMove(s, stepMove{"ReviewAnyway", s.ReviewAnyway()}, "")
 	case worker.ChoseSplit:
 		q := Question{Kind: QuestionOpenPieces, Asker: "crew", For: leadOf(d.task), Text: "Split as question " + s.Question + " proposes: open its pieces as tasks and abandon this one."}

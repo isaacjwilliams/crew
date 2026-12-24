@@ -31,7 +31,7 @@ func (a *Answered) check() error {
 		return fmt.Errorf("an answer's choice is %s or %s, not %q", worker.ChoseSplit, worker.ChoseReview, a.Choice)
 	}
 	if a.Question == "" || a.said() == "" {
-		return errors.New("an answered record needs its question and its text")
+		return errors.New("an answered record needs its question, and its text or a choice")
 	}
 	return nil
 }
@@ -40,8 +40,11 @@ func (a *Answered) check() error {
 // words.
 func (a *Answered) said() string {
 	words := strings.TrimSpace(a.Text)
-	if a.Choice == "" || words == "" {
-		return string(a.Choice) + words
+	switch {
+	case a.Choice == "":
+		return words
+	case words == "":
+		return string(a.Choice)
 	}
 	return string(a.Choice) + ": " + words
 }
