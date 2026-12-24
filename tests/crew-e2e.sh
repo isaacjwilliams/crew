@@ -245,10 +245,10 @@ given_settings() {
            .hooks.PostToolUse |= map(select(.hooks[0].command | endswith(" pause --hook") | not))
            | if .hooks.PostToolUse == [] then del(.hooks.PostToolUse) else . end end' "$HOME/claude-settings.last"; }
 
-# A task in flight, and its worker, made here and not by crew dispatch: for every check that needs one but
-# isn't of dispatch, of what the tick sends a worker, or of the nudge. So a change to dispatch touches only the
-# checks of those. A worker's flags and fingerprint are crew's to work out, so a crew built with
-# testdata/start_worker.go in it starts and records the worker.
+# A task in flight, and its worker, made here and not by crew dispatch: for every check that needs one but isn't
+# of dispatch itself, by hand or by the tick. So a change to dispatch touches only its own checks. A worker's
+# flags and fingerprint are crew's to work out, so a crew built with testdata/start_worker.go in it starts and
+# records the worker.
 jq -n --arg to "$REPO_DIR/cmd/crew/start_worker.go" --arg from "$TESTS_DIR/testdata/start_worker.go" '{Replace: {($to): $from}}' >"$SB/overlay.json"
 (cd "$REPO_DIR" && CGO_ENABLED=0 go build -trimpath -overlay "$SB/overlay.json" -o "$SB/crew-start-worker" ./cmd/crew) || exit 2
 # in_flight TASK: puts the task in flight, whatever its status: its worktree on a new branch from its base on
