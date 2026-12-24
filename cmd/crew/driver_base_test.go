@@ -327,6 +327,24 @@ func TestBaseCheckLeavesEditsToTheCallToldTheAnswer(t *testing.T) {
 	}
 }
 
+// The answer starts no call on a worktree off the task's branch.
+func TestAnAnswerAboutEditsStartsNothingOffTheBranch(t *testing.T) {
+	for how, off := range offTheBranch {
+		t.Run(how, func(t *testing.T) {
+			f, task := baseCheckedTask(t, true)
+			f.enter(t, task, worker.GatheringEvidence{})
+			wt := gitRepo{t, f.worktree()}
+			f.driveTurns(t, task, takingTurns(t, func() string {
+				wt.write("page.go", "package a // half done\n")
+				return noResult
+			}))
+			wt.git(off.leave...)
+			answerOpen(t, task, "Drop it.")
+			f.wantStopsOffBranch(t, task, worker.GatheringEvidence{}, wt, off.on)
+		})
+	}
+}
+
 // While origin refuses the push of a rebase, steps start and drivers run, with
 // no second rebase, and the PR stays where it is: retargeted now, it would show
 // commits that aren't the task's. Once origin takes the push, the PR moves.
