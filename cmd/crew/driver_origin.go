@@ -166,11 +166,11 @@ func (d driver) originHolds(commit string) bool {
 	return gitOK(d.task.Worktree(), "merge-base", "--is-ancestor", commit, "refs/remotes/origin/"+d.task.Branch())
 }
 
-// diverged is the wait for a person to bring the branch here, at here, and
+// divergedWait is the wait for a person to bring the branch here, at here, and
 // origin's, at there as last fetched, together: each has commits the other lacks,
 // and the branch here never held origin's. It's nil when crew can move one to the
 // other.
-func (d driver) diverged(here, there string) error {
+func (d driver) divergedWait(here, there string) error {
 	branch := d.task.Branch()
 	if there == "" || d.originHolds(here) || held(d.task.Worktree(), branch, there) {
 		return nil
@@ -186,7 +186,7 @@ func (d driver) pushBranch() error {
 	if err != nil || d.originHolds(here) {
 		return err
 	}
-	if err := d.diverged(here, there); err != nil {
+	if err := d.divergedWait(here, there); err != nil {
 		return err
 	}
 	p, err := d.loadProject(d.task.Project())

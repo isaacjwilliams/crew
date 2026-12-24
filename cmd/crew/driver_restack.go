@@ -50,7 +50,8 @@ func (d driver) followBase(records []Record, step worker.WithUser) (*stepMove, e
 
 // unlessLast is next, a move into Restacking or Retargeting, unless the last such
 // move had the same target. That one is over, so another would only repeat what
-// it couldn't settle, or undo what someone has done since.
+// it couldn't settle (the branch of an abandoned parent, say), or undo what someone
+// has done since (point the PR elsewhere, say).
 func unlessLast(records []Record, next stepMove) *stepMove {
 	last, _ := newest(records, func(r Record) bool {
 		s := r.Stepped()
@@ -84,6 +85,8 @@ func (d driver) restackStep(step worker.Restacking) error {
 			return d.ownMove(step, clean, parent+" was abandoned, so crew left the branch where it was")
 		},
 	}
+	const baseSet = false // the parent moved: the lead's answer enters another step
+	var unfetched error   // none: readAfresh waits for the fetch
 	return untilPlaced(func() error {
 		if err := d.readAfresh(p); err != nil {
 			return err
@@ -91,7 +94,7 @@ func (d driver) restackStep(step worker.Restacking) error {
 		// Uncommitted changes, say, can keep the branch from catching up. When the
 		// rebase is due, putOnBase leaves them to a call.
 		behind := d.catchUp()
-		leftStep, undone, err := d.putOnBase(p, ways, false, nil)
+		leftStep, undone, err := d.putOnBase(p, ways, baseSet, unfetched)
 		if leftStep || err != nil {
 			return err
 		}
@@ -116,19 +119,20 @@ func (d driver) retargetStep(step worker.Retargeting) error {
 		if err := d.readAfresh(p); err != nil {
 			return err
 		}
-		if err := errors.Join(d.catchUp(), d.pushBranch()); err != nil {
+		behind := d.catchUp()
+		if err := errors.Join(behind, d.pushBranch()); err != nil {
 			return err
 		}
-		if err := d.retargetOnBase(p); err != nil {
+		if err := d.retargetIfOnBase(p); err != nil {
 			return err
 		}
 		return d.ownMove(step, stepMove{"Retargeted", step.Retargeted()}, "")
 	})
 }
 
-// retargetOnBase points the task's PR at its base (retargetToBase) if the
+// retargetIfOnBase points the task's PR at its base (retargetToBase) if the
 // branch starts there.
-func (d driver) retargetOnBase(p *Project) error {
+func (d driver) retargetIfOnBase(p *Project) error {
 	defer d.unlock()
 	if err := d.lock(); err != nil {
 		return err
@@ -151,5 +155,5 @@ func (d driver) readAfresh(p *Project) error {
 	if err != nil {
 		return err
 	}
-	return d.diverged(here, there)
+	return d.divergedWait(here, there)
 }

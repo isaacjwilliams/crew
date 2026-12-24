@@ -420,33 +420,34 @@ func TestARestackOrARetargetFollowsWhatChangedSince(t *testing.T) {
 		step    worker.Step
 		changes func(t *testing.T, f testCrew, task Task) (onto, base string)
 		moves   []string
+		rebases int
 	}{
 		"the parent moved again before a restack": {worker.Restacking{Target: "1234567"}, func(t *testing.T, f testCrew, _ Task) (string, string) {
 			return parentMoves[0].move(t, f)
-		}, []string{"Clean", moveHandedOver}},
+		}, []string{"Clean", moveHandedOver}, 1},
 		"the parent merged before a retarget": {worker.Retargeting{Base: parentBranch}, func(t *testing.T, f testCrew, task Task) (string, string) {
 			f.prTargets(t, task, "release")
 			return parentMoves[1].move(t, f)
-		}, []string{"Retargeted", moveHandedOver}},
+		}, []string{"Retargeted", moveHandedOver}, 1},
 		"the parent merged while crew restacked": {worker.Restacking{}, func(t *testing.T, f testCrew, _ Task) (string, string) {
 			parentGetsCommits(t, f)
 			f.pushFromElsewhere(t, "main", "parent.go", "package a // the parent's first\n", "parent2.go", "package a // the parent's second\n", "parent3.go", "package a // the parent's third\n")
 			mergesWhile(t, f, holdBranchRebase)
 			return gitRepo{t, f.origin}.git("rev-parse", "main"), "main"
-		}, []string{"Clean", moveHandedOver}},
+		}, []string{"Clean", moveHandedOver}, 2},
 		"the parent merged while GitHub retargeted the PR": {worker.Retargeting{Base: parentBranch}, func(t *testing.T, f testCrew, task Task) (string, string) {
 			f.prTargets(t, task, "release")
 			f.pushFromElsewhere(t, "main", "parent.go", "package a // the parent's first\n", "parent2.go", "package a // the parent's second\n")
 			mergesWhile(t, f, holdRetarget)
 			return gitRepo{t, f.origin}.git("rev-parse", "main"), "main"
-		}, []string{"Retargeted", moveHandedOver}},
+		}, []string{"Retargeted", moveHandedOver}, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, _ := handedOverOnAParent(t)
 			old := task.Get("base_sha")
 			onto, base := c.changes(t, f, task)
 			f.followed(t, task, c.step, c.moves...)
-			f.wantOn(t, task, onto, base, old, restacks(t, task))
+			f.wantOn(t, task, onto, base, old, c.rebases)
 			f.wantOnOrigin(t, base)
 		})
 	}

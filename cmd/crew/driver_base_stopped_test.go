@@ -103,8 +103,8 @@ func killedAtWrite(text string) func(*testing.T, testCrew, Task, string, string)
 	}
 }
 
-// killedAtPREdit is a stop as crew edits the PR, or, when it doesn't, just before
-// the write that puts text in a ledger file.
+// killedAtPREdit kills the driver at its gh pr edit. A driver that makes none is
+// killed just before it writes text to a ledger file.
 func killedAtPREdit(text string) func(*testing.T, testCrew, Task, string, string) {
 	return func(t *testing.T, f testCrew, task Task, _, _ string) {
 		k := f.killAt(t, text, false)

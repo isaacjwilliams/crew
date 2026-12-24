@@ -53,7 +53,7 @@ func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (leftStep bo
 	baseSet := baseJustSet(place.records, place.at)
 	var undone error
 	err = untilPlaced(func() (err error) {
-		leftStep, undone, err = d.checkOnBase(p, ways, baseSet)
+		leftStep, undone, err = d.readThenPutOnBase(p, ways, baseSet)
 		return err
 	})
 	if leftStep || err != nil {
@@ -232,9 +232,9 @@ func baseJustSet(records []Record, at Record) bool {
 	return before.Stepped() != nil && before.Stepped().Step == worker.BaseQuestion{}.Name()
 }
 
-// errPlacementChanged is work on the branch or the PR whose task got another placement while git
-// or GitHub worked, with the ledger lock let go: what it did was for the old
-// one, so it has to start over.
+// errPlacementChanged is work on the branch or the PR whose task got another
+// placement while git or GitHub worked, with the ledger lock let go: what it did
+// was for the old one, so it has to start over.
 var errPlacementChanged = errors.New("where the task's branch belongs changed while crew worked on it")
 
 // untilPlaced does work, and again each time the task's placement changed
@@ -268,10 +268,10 @@ func (d driver) branchPlacement(p *Project) branchPlacement {
 	return now
 }
 
-// checkOnBase is checkBase's work on the branch and the PR (putOnBase). It goes
+// readThenPutOnBase is checkBase's work on the branch and the PR (putOnBase). It goes
 // by origin and GitHub as they are now, or as crew last read them when they
 // don't answer. undone is what it couldn't read or do, and why.
-func (d driver) checkOnBase(p *Project, ways waysOut, baseSet bool) (leftStep bool, undone, err error) {
+func (d driver) readThenPutOnBase(p *Project, ways waysOut, baseSet bool) (leftStep bool, undone, err error) {
 	unread, unfetched, err := d.readBases(p)
 	if err != nil {
 		return false, nil, err
