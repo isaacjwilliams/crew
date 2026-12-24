@@ -245,9 +245,12 @@ func (d driver) putOnBase(p *Project, ways waysOut, unfetched error) (leftStep b
 	placement := d.branchPlacement(p)
 	parentMerged := placement.base != t.Base()
 	noTarget := idx.restackTarget(t, p.Repo()) == ""
-	var sent []Payload // goes on record with a move to a call
-	if given != nil {
-		sent = append(sent, &BaseFollowed{Given: given.ID, ByCall: true, Start: given.start})
+	// toCall makes the move to a call, which goes on record for a given base.
+	toCall := func(why string, stopped bool) error {
+		if given == nil {
+			return ways.conflicted(why)
+		}
+		return ways.conflicted(why, &BaseFollowed{Given: given.ID, ByCall: true, Start: given.start, Stopped: stopped})
 	}
 	switch {
 	case off.abandoned != "":
@@ -255,7 +258,7 @@ func (d driver) putOnBase(p *Project, ways waysOut, unfetched error) (leftStep b
 	case r.reason != "" && parentMerged && unfetched != nil && !r.holdsParentsWork(p.Repo()):
 		// A rebase now would drop the parent's work from the branch.
 		return false, originWait(r.reason + ", and crew couldn't fetch the merge to rebase onto it"), nil
-	case given != nil && given.sentToACall():
+	case given != nil && given.waitsForSomeone(r, p.Repo()):
 		return false, nil, leftOffBase(t)
 	case given != nil && noTarget:
 		// The branch stays where it is until origin has the base, as a split's last
@@ -266,7 +269,7 @@ func (d driver) putOnBase(p *Project, ways waysOut, unfetched error) (leftStep b
 	case given != nil && !given.takenBy(r, p.Repo()) || off.astray:
 		// The branch has to leave the commits it was built on, an abandoned
 		// parent's say, and its own work may need them: that takes judgment.
-		return true, nil, ways.conflicted(fmt.Sprintf("the task's base is %s now, and the branch doesn't start there: move it, keeping only the task's own commits, the ones after %s", placement.base, placement.baseSHA), sent...)
+		return true, nil, toCall(fmt.Sprintf("the task's base is %s now, and the branch doesn't start there: move it, keeping only the task's own commits, the ones after %s", placement.base, placement.baseSHA), false)
 	case r.reason != "":
 		d.unlock() // git runs the repo's hooks
 		stop, err := d.rebaseHere(p, off, placement)
@@ -287,7 +290,7 @@ func (d driver) putOnBase(p *Project, ways waysOut, unfetched error) (leftStep b
 			if stop.detail != "" {
 				why += ": " + stop.detail
 			}
-			return true, nil, ways.conflicted(why, sent...)
+			return true, nil, toCall(why, true)
 		}
 	}
 	d.unlock()

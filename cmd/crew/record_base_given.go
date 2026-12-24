@@ -40,12 +40,13 @@ func (*BaseGiven) adds() string { return kindBaseGiven }
 // branch starting on that base, or sent it to a call to be moved there (ByCall).
 // A branch found there has followed its base for good. It keeps its clean restacks,
 // whatever its new parent's branch drops later, and what becomes of its old
-// parent's no longer matters. One that a call left off its base goes to no other
-// call.
+// parent's no longer matters. One that a call left off its base goes to another
+// call only when crew has since tried the rebase there itself, and it stopped.
 type BaseFollowed struct {
-	Given  string `json:"given"` // the BaseGiven record's ID
-	ByCall bool   `json:"by_call,omitempty"`
-	Start  string `json:"start,omitempty"` // where the task's own commits started when it went to the call
+	Given   string `json:"given"` // the BaseGiven record's ID
+	ByCall  bool   `json:"by_call,omitempty"`
+	Start   string `json:"start,omitempty"`   // where the task's own commits started when it went to the call
+	Stopped bool   `json:"stopped,omitempty"` // it went there because crew's own rebase onto the base stopped
 }
 
 func (r Record) BaseFollowed() *BaseFollowed { p, _ := r.Payload.(*BaseFollowed); return p }
@@ -56,6 +57,9 @@ func (f *BaseFollowed) check() error {
 	}
 	if f.ByCall != (f.Start != "") {
 		return errors.New("a base_followed record has the commit the task's own work started at when a call was sent, and only then")
+	}
+	if f.Stopped && !f.ByCall {
+		return errors.New("a base_followed record says crew's rebase stopped only when a call was sent")
 	}
 	return nil
 }

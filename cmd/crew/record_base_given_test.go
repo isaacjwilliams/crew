@@ -12,6 +12,7 @@ func TestBaseGivenRecordRefusals(t *testing.T) {
 		`"base_given":{"from":"main","to":"main","start":"1111111"}`:            refusal,
 		`"base_followed":{"given":"aaaaaaaa","by_call":true}`:                   starts,
 		`"base_followed":{"given":"aaaaaaaa","start":"1111111"}`:                starts,
+		`"base_followed":{"given":"aaaaaaaa","stopped":true}`:                   "a base_followed record says crew's rebase stopped only when a call was sent",
 		`"base_followed":{"given":""}`:                                          "a base_followed record needs its base_given",
 		`"base_followed":{"given":"aaaaaaaa","by_call":true,"start":"1111111"}`: "it follows aaaaaaaa, which no line adds as a given base",
 	})

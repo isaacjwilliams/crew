@@ -24,8 +24,9 @@ import (
 //   - when the PR can't follow the branch there (prCanFollow), and no base
 //     someone gave the task is on record: someone has to move the branch.
 //
-// It never makes the last such move again (unlessLast), except for a base only a
-// call can take the branch to (givenOffParent): one call goes to each.
+// It never makes the last such move again (unlessLast), except to a base someone
+// gave the task while its branch is off it (givenOffParent): the calls on record say
+// when that move has to wait.
 func (d driver) followBase(records []Record, step worker.WithUser) (*stepMove, error) {
 	p, err := d.loadProject(d.task.Project())
 	if err != nil {
@@ -64,11 +65,16 @@ func (d driver) followBase(records []Record, step worker.WithUser) (*stepMove, e
 			return waits("%s, and origin has no branch %s", reason, idx.effectiveBase(t))
 		case idx.parentNeedsRestack(t, repo):
 			return waits("%s, and %s needs a restack of its own first", reason, t.Base())
-		case given != nil && given.sentToACall():
-			return waits("%w", leftOffBase(t))
 		case given != nil:
-			// It needs no unlessLast: whether crew moves the branch or a call does,
-			// that goes on record (BaseFollowed).
+			off, err := d.offBase(p, t)
+			if err != nil {
+				return nil, err
+			}
+			if given.waitsForSomeone(off.rebase, repo) {
+				return waits("%w", leftOffBase(t))
+			}
+			// It needs no unlessLast: the step ends with the branch on its base, or
+			// with a call on record (BaseFollowed), which waitsForSomeone reads.
 			return &stepMove{"ParentMoved", step.ParentMoved(target)}, nil
 		}
 		return unlessLast(records, stepMove{"ParentMoved", step.ParentMoved(target)}), nil

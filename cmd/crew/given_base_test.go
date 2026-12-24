@@ -111,3 +111,33 @@ func TestWhereAMovedBranchIsOffItsBase(t *testing.T) {
 		})
 	}
 }
+
+// Once a call left the branch off a given base, the task waits for a person, unless
+// crew can make the move itself and hasn't tried.
+func TestWaitsForSomeone(t *testing.T) {
+	r := newParentAndChild(t)
+	const sent, stopped = "a call was sent", "a call was sent once crew's own rebase stopped"
+	for _, c := range []struct {
+		name   string
+		called []string // the calls sent to take the branch there, oldest first
+		parent Status
+		want   bool
+	}{
+		{"no call yet", nil, PROpen, false},
+		{"left off by a call", []string{sent}, PROpen, true},
+		{"left off by a call, and crew can move it now", []string{sent}, Merged, false},
+		{"left off by a call, and crew's own rebase stops", []string{sent, stopped}, Merged, true},
+		{"left off by a call for crew's own rebase", []string{stopped}, Merged, true},
+	} {
+		var records testRecords
+		id := records.add(t, "2026-12-24 10:00", &BaseGiven{From: "agent/parent", To: "agent/other", Start: r.parent})
+		for _, call := range c.called {
+			records.add(t, "2026-12-24 10:00", &BaseFollowed{Given: id, ByCall: true, Start: r.parent, Stopped: call == stopped})
+		}
+		given := givenBase{Item: items(records, kindBaseGiven)[0], parent: stackTask(t, t.TempDir(), "001-parent", "status: "+string(c.parent), "branch: agent/parent")}
+		rebase := rebase{reason: "001-parent merged", onto: r.squashed, baseSHA: r.parent}
+		if got := given.waitsForSomeone(rebase, r.repo); got != c.want {
+			t.Errorf("%s: waitsForSomeone = %v, want %v", c.name, got, c.want)
+		}
+	}
+}

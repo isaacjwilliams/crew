@@ -360,6 +360,27 @@ func TestABranchACallLeftOffItsGivenBaseWaits(t *testing.T) {
 	}
 }
 
+// A branch a call left off its given base moves there once crew can do that itself:
+// the old parent has merged, and the base has its work.
+func TestABranchACallLeftOffFollowsItsMergedParentsWork(t *testing.T) {
+	for at, moves := range map[worker.Step][]string{
+		worker.WithUser{}:    {"ParentMoved", "Clean", moveHandedOver},
+		worker.HandingOver{}: {moveHandedOver},
+	} {
+		t.Run(at.Name(), func(t *testing.T) {
+			f, task, _ := handedOverOnAParent(t)
+			f.otherTask(t, otherBranch)
+			f.giveBase(t, task, otherBranch)
+			f.followed(t, task, worker.WithUser{}, "ParentMoved", moveConflicted)
+			f.followed(t, task, worker.WithUser{})
+			parentSquashMerged(t, f)
+			f.pushFromElsewhere(t, otherBranch, "parent.go", "package a // the parent's first\n", "parent2.go", "package a // the parent's second\n")
+			f.followed(t, task, at, moves...)
+			f.wantOwnCommitsOn(t, task, otherBranch)
+		})
+	}
+}
+
 // Given yet another base, a task whose branch a call left off the last one goes
 // to a call for that one.
 func TestATaskLeftOffAGivenBaseGoesToACallForTheNext(t *testing.T) {

@@ -106,6 +106,13 @@ func (g givenBase) takenBy(r rebase, repo string) bool {
 	return r.reason != "" && g.parent.Status() == Merged && r.holdsParentsWork(repo)
 }
 
+// waitsForSomeone says whether only a person can take the branch to the base: a call
+// left it off, and crew can't try r, the rebase there, or its try already stopped.
+func (g givenBase) waitsForSomeone(r rebase, repo string) bool {
+	tried := func(r Record) bool { return r.BaseFollowed().Stopped }
+	return g.sentToACall() && (slices.ContainsFunc(g.Settled(), tried) || !g.takenBy(r, repo))
+}
+
 // starts are the commits the branch is known to have started at after the task was
 // given the base i, and before it moved there.
 func (i Item) starts() []string {
@@ -133,7 +140,7 @@ func (i Item) sentToACall() bool {
 // the base someone gave the task while the branch is off it (givenOffParent): the
 // task's own work may need what the base lacks of its old parent's, so only a call can
 // take the branch there, unless a clean rebase loses nothing (takenBy). It's still the
-// answer when a call was sent (sentToACall) and left the branch off the base.
+// answer when a call was sent and left the branch off the base (waitsForSomeone).
 //
 // Once the branch starts on the base, that goes on record, so whatever the new
 // parent's branch drops later, in a squash merge say, takes only a clean restack, and
@@ -171,7 +178,8 @@ func (d driver) noteStart(p *Project) (*givenBase, error) {
 }
 
 // leftOffBase is the wait of a task whose branch a call was to take to its base,
-// and left off it. Another call would face the same, so crew starts none.
+// and left off it. Another call would face the same, so crew starts none
+// (waitsForSomeone).
 func leftOffBase(t Task) wait {
 	return wait{"someone to move the branch", fmt.Sprintf(
 		"a call left the branch off %s, the task's base; move it there, or give the task another base with 'crew set %s base <branch>'", t.Base(), t.ID())}
