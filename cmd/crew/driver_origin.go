@@ -8,7 +8,9 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -138,10 +140,14 @@ func (d driver) noteBaseSHAs() error {
 	return nil
 }
 
-// tips are the commits the task's branch is at: here, and on origin as last
-// fetched, empty when origin has no such branch yet.
-func (d driver) tips() (here, there string, err error) {
-	wt, branch := d.task.Worktree(), d.task.Branch()
+// tips are the commits a branch is at in the worktree wt's repo: here, and on
+// origin as last fetched, empty when origin has no such branch yet.
+//
+// Another crew command can change the task's branch and worktree while git works.
+// So a caller reads them once, at its start, and passes them to tips and to each
+// helper that takes them: what was worked out for one branch never goes to
+// another.
+func tips(wt, branch string) (here, there string, err error) {
 	here, err = git(wt, "rev-parse", "--verify", "refs/heads/"+branch)
 	if err != nil {
 		return "", "", fmt.Errorf("crew can't find the branch %s here: %w", branch, err)
@@ -153,49 +159,73 @@ func (d driver) tips() (here, there string, err error) {
 // catchUp fast-forwards the task's branch here to origin's, as last fetched,
 // when origin's holds every commit it has and more.
 func (d driver) catchUp() error {
-	here, there, err := d.tips()
-	if err != nil || there == here || !d.originHolds(here) {
+	wt, branch := d.task.Worktree(), d.task.Branch()
+	here, there, err := tips(wt, branch)
+	if err != nil || !ahead(wt, there, here) {
 		return err
 	}
-	return fastForward(d.task.Worktree(), d.task.Branch(), there)
+	return fastForward(wt, branch, there)
 }
 
 // originHolds says whether origin's copy of the task's branch, as last fetched,
 // holds commit. It's false when origin has no such branch.
 func (d driver) originHolds(commit string) bool {
-	return gitOK(d.task.Worktree(), "merge-base", "--is-ancestor", commit, "refs/remotes/origin/"+d.task.Branch())
+	return holds(d.task.Worktree(), "refs/remotes/origin/"+d.task.Branch(), commit)
 }
 
-// divergedWait is the wait for a person to bring the branch here, at here, and
-// origin's, at there as last fetched, together: each has commits the other lacks,
-// and the branch here never held origin's. It's nil when crew can move one to the
-// other.
-func (d driver) divergedWait(here, there string) error {
-	branch := d.task.Branch()
-	if there == "" || d.originHolds(here) || held(d.task.Worktree(), branch, there) {
+// holds says whether tip, in the worktree wt's repo, holds commit. It's false
+// when either doesn't exist.
+func holds(wt, tip, commit string) bool {
+	return gitOK(wt, "merge-base", "--is-ancestor", commit, tip)
+}
+
+// ahead says whether origin's copy of a branch, at there, holds every commit the
+// branch here, at here, has and more. there and here are tips'.
+func ahead(wt, there, here string) bool {
+	return there != here && holds(wt, there, here)
+}
+
+// waitIfDiverged is the wait for a person when the branch here, at here, holds
+// commits that origin's, at there, lacks, and origin's is at one the branch here
+// never held: crew can't tell how to bring the two together. It's nil when they
+// haven't diverged. here and there are tips'.
+func waitIfDiverged(wt, branch, here, there string) error {
+	if there == "" || holds(wt, there, here) || held(wt, branch, there) {
 		return nil
+	}
+	if mergePushedHere(wt, branch, there) {
+		return originWait(fmt.Sprintf("origin's %s has crew's own merge, %s, and a commit was made on the branch here meanwhile: merge origin/%s into it", branch, there, branch))
 	}
 	return originWait(fmt.Sprintf("origin's %s is at %s, a commit the branch here never held: someone else pushed it", branch, there))
 }
 
 // pushBranch pushes the task's branch when origin's, as last fetched, lacks
-// commits it has, unless origin's is at a commit the branch here never held.
+// commits it has, unless the two have diverged.
 func (d driver) pushBranch() error {
 	wt, branch := d.task.Worktree(), d.task.Branch()
-	here, there, err := d.tips()
-	if err != nil || d.originHolds(here) {
+	here, there, err := tips(wt, branch)
+	if err != nil {
 		return err
 	}
-	if err := d.divergedWait(here, there); err != nil {
+	if err := waitIfDiverged(wt, branch, here, there); err != nil {
 		return err
+	}
+	return d.pushCommit(wt, branch, here, there)
+}
+
+// pushCommit moves origin's copy of branch, the task's when its caller read it
+// and at there as last fetched, to commit, unless it holds commit already. commit
+// needn't be on the branch here yet.
+func (d driver) pushCommit(wt, branch, commit, there string) error {
+	if holds(wt, there, commit) {
+		return nil
 	}
 	p, err := d.loadProject(d.task.Project())
 	if err != nil {
 		return err
 	}
 	var said bytes.Buffer
-	const branchHere = "" // what forcePush pushes when it's given no commit
-	if err := d.forcePush(p, d.task, wt, branch, branchHere, there, &said); err != nil {
+	if err := d.forcePush(p, d.task, wt, branch, commit, there, &said); err != nil {
 		return waitOn(said.Bytes(), err)
 	}
 	return nil
@@ -207,8 +237,23 @@ func fastForward(wt, branch, commit string) error {
 	if err := onBranch(wt, branch); err != nil {
 		return fmt.Errorf("crew can't fast-forward %s to origin's: %w", branch, err)
 	}
-	if out, err := gitCombined(wt, "merge", "--ff-only", "--quiet", commit); err != nil {
-		return fmt.Errorf("crew couldn't fast-forward %s to origin's: %s", branch, whatGitSaid(string(out), err))
+	if err := moveUp(wt, branch, commit); err != nil {
+		return fmt.Errorf("crew couldn't fast-forward %s to origin's: %w", branch, err)
+	}
+	return nil
+}
+
+// moveUp fast-forwards the branch checked out in the worktree wt to commit, and
+// fails with git's words when git refuses: the branch has a commit that commit
+// lacks, or uncommitted changes are in the way, which stay as they are.
+//
+// The user's git config can name a merge strategy, or ask to squash or stash.
+// git goes by those even with --ff-only, so moveUp turns them off.
+func moveUp(wt, branch, commit string) error {
+	cmd := exec.Command("git", "-C", wt, "-c", "branch."+branch+".mergeOptions=",
+		"merge", "--ff-only", "--quiet", "--no-autostash", "--strategy=ort", commit)
+	if out, err := combinedOutputWithin(cmd, gitLimitOf([]string{"merge"})); err != nil {
+		return errors.New(whatGitSaid(string(out), err))
 	}
 	return nil
 }
@@ -224,6 +269,16 @@ func held(wt, branch, commit string) bool {
 	// The commits in commit's history and in no tip's: none when a tip holds it.
 	notHeld, err := git(wt, append([]string{"rev-list", "-n1", commit, "--not"}, tips...)...)
 	return err == nil && notHeld == ""
+}
+
+// mergePushedHere says whether commit, which the branch never held here, is a
+// merge that was pushed to origin's copy of it from the worktree wt's repo, as
+// crew pushes its merge of the base before the branch here moves to it. git notes
+// each push in the reflog of its own copy of origin's branch.
+func mergePushedHere(wt, branch, commit string) bool {
+	pushes, _ := git(wt, "log", "--walk-reflogs", "--format=%H %gs", "refs/remotes/origin/"+branch)
+	return slices.Contains(strings.Split(pushes, "\n"), commit+" update by push") &&
+		gitOK(wt, "rev-parse", "--verify", "--quiet", commit+"^2")
 }
 
 // evidenceOnOrigin pushes crew's clone of the evidence repo when it holds

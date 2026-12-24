@@ -248,8 +248,8 @@ func untilPlaced(work func() error) error {
 }
 
 // A branchPlacement is what the ledger says of where a task's branch belongs, and
-// where it's worked on, which a base check decides by. Another crew command can
-// change any of it while git or GitHub works.
+// where it's worked on, which a base check and a merge of the base decide by.
+// Another crew command can change any of it while git or GitHub works.
 type branchPlacement struct {
 	branch    string
 	base      string // the branch it belongs on (effectiveBase)
@@ -519,7 +519,7 @@ func (d driver) retargetToBase(p *Project, placement branchPlacement) error {
 	if reason == "" {
 		return nil
 	}
-	here, _, err := d.tips()
+	here, _, err := tips(placement.worktree, placement.branch)
 	if err != nil {
 		return err
 	}

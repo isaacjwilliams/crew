@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
@@ -291,7 +290,7 @@ func TestAStackedTasksSizeIsItsOwnCommits(t *testing.T) {
 				wantOwnSize(t, task)
 				at := len(recordsAfter(t, f.enter(t, task, worker.CheckingSize{}), 0))
 				// A usage limit ends the next step's call, which is as far as the driver goes.
-				if err := f.driveWith(task, watched(t, agenttest.EndsWith(agent.UsageLimit{}))); err == nil || !strings.Contains(err.Error(), "usage limit") {
+				if err := f.driveWith(task, watched(t, agenttest.EndsWith(limitOver))); err != nil {
 					t.Fatal(err)
 				}
 				after := recordsAfter(t, task, at)

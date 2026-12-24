@@ -167,9 +167,10 @@ func (d driver) readAfresh(p *Project) error {
 	if err := errors.Join(err, unread, unfetched); err != nil {
 		return err
 	}
-	here, there, err := d.tips()
+	wt, branch := d.task.Worktree(), d.task.Branch()
+	here, there, err := tips(wt, branch)
 	if err != nil {
 		return err
 	}
-	return d.divergedWait(here, there)
+	return waitIfDiverged(wt, branch, here, there)
 }

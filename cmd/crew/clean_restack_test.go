@@ -23,9 +23,59 @@ const (
 // branch holds the parent's two commits and two of its own, all pushed, with
 // evidence recorded on its own work, and its open PR targets the parent's
 // branch with the body the hand-over wrote. It gives back that body.
+//
+// Making it takes about a hundred git processes, so the first test that needs
+// it makes it, and each test gets a copy. The copy is always put where the first
+// was made, since its files name each other by their full paths. A test gets
+// only those files and the PR: whatever else making them leaves in the fakes or
+// the environment is lost.
 func handedOverOnAParent(t *testing.T) (testCrew, Task, string) {
 	t.Helper()
-	f := newTestCrew(t, "git")
+	startingStack.once.Do(func() {
+		dir, err := os.MkdirTemp("", "crew-starting-stack")
+		if err != nil {
+			t.Fatal(err)
+		}
+		startingStack.dir = dir
+		made := filepath.Join(dir, "test")
+		pr := makeHandedOver(t, made)
+		if err := os.Rename(made, filepath.Join(dir, "kept")); err != nil {
+			t.Fatal(err)
+		}
+		startingStack.pr = &pr
+	})
+	if startingStack.pr == nil {
+		t.Fatal("the starting stack wasn't made")
+	}
+	dir := filepath.Join(startingStack.dir, "test")
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := os.CopyFS(dir, os.DirFS(filepath.Join(startingStack.dir, "kept"))); err != nil {
+		t.Fatal(err)
+	}
+	f := testCrewIn(t, dir)
+	f.readSettings(t)
+	f.fakes.gh.PRs = []fakePR{*startingStack.pr}
+	return f, Task{Doc{f.path("projects", "p", "tasks", testTask+".md")}}, startingStack.pr.Body
+}
+
+// startingStack is what handedOverOnAParent starts each test with: the files
+// under dir/kept, and the PR, which is nil until they're made. TestMain removes
+// dir.
+var startingStack struct {
+	once sync.Once
+	dir  string
+	pr   *fakePR
+}
+
+// makeHandedOver makes handedOverOnAParent's files under dir, and gives back
+// its PR.
+func makeHandedOver(t *testing.T, dir string) fakePR {
+	t.Helper()
+	f := newTestCrewIn(t, dir, "git")
 	g := gitRepo{t, f.repo}
 	g.git("push", "-q", "origin", "main:refs/heads/"+parentBranch)
 	f.pushFromElsewhere(t, parentBranch, "parent.go", "package a // the parent's first\n")
@@ -65,7 +115,7 @@ func handedOverOnAParent(t *testing.T) (testCrew, Task, string) {
 		t.Fatalf("hand-over: %v", err)
 	}
 	f.unlock()
-	return f, task, f.fakes.gh.PRs[0].Body
+	return f.fakes.gh.PRs[0]
 }
 
 // parent is handedOverOnAParent's parent task.
