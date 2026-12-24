@@ -13,7 +13,7 @@ import (
 func TestStepPromptsExplainEveryField(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.task(t)
-	for _, step := range []worker.Caller{worker.Implementing{}, worker.Exhaling{}} {
+	for _, step := range []worker.Caller{worker.Implementing{}, worker.Exhaling{}, worker.GatheringEvidence{}} {
 		t.Run(step.Name(), func(t *testing.T) {
 			prompt, err := stepPrompt(task, step)
 			if err != nil {
@@ -39,13 +39,18 @@ func TestStepPromptsExplainEveryField(t *testing.T) {
 // A schemaObject is as much of a JSON Schema as says which fields it has.
 type schemaObject struct {
 	Properties map[string]schemaObject `json:"properties"`
+	Items      *schemaObject           `json:"items"` // what an array holds
 }
 
-// fields are the names of the object's fields, and of those inside them.
+// fields are the names of the object's fields, and of those inside them, in
+// an array's items too.
 func (s schemaObject) fields() []string {
 	var names []string
 	for name, field := range s.Properties {
 		names = append(append(names, name), field.fields()...)
+	}
+	if s.Items != nil {
+		names = append(names, s.Items.fields()...)
 	}
 	return names
 }
@@ -55,8 +60,9 @@ func TestStepPromptIsFilledInFromTheTask(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.task(t, "kind: fix", "base: release")
 	for step, says := range map[worker.Caller][]string{
-		worker.Implementing{}: {"`crew show " + testTask + "`", "This task's kind is `fix`."},
-		worker.Exhaling{}:     {"`git merge-base origin/release HEAD`"},
+		worker.Implementing{}:      {"`crew show " + testTask + "`", "This task's kind is `fix`."},
+		worker.Exhaling{}:          {"`git merge-base origin/release HEAD`"},
+		worker.GatheringEvidence{}: {"`/tmp/crew-evidence/p/" + testTask + "/`"},
 	} {
 		prompt, err := stepPrompt(task, step)
 		if err != nil {
@@ -97,6 +103,15 @@ func TestStepPromptsAgreeWithTheImplementersProfile(t *testing.T) {
 			"start each one with `model: \"sonnet\"`. This is for these agents only.",
 			"anything that changes behaviour, touches lines your branch didn't change, or crosses a bound",
 			"commit what's left on its own (`Simplify …`, in the project's commit style)",
+		},
+		"gathering-evidence": {
+			"run what shows it holds on your committed branch (what shows it needn't be a test the suite keeps)",
+			"So write it as you would on the PR: never mention the ledger, task files, agents or crew, and never give a path on your disk.",
+			"then `To try:` and exactly what to try",
+			"is yours to run, however hard it is to reach. When you can't, try the ways the project's AGENTS.md, docs and memory give (a clone, a dev server, a browser tool, say). If none works, never",
+			"Screenshots, and other files a reviewer should open, never go on your branch.",
+			"`crew evidence` publishes nothing from anywhere else.",
+			"put each Markdown line it prints in the evidence it shows, as it is: an image's line shows it on the PR.",
 		},
 	} {
 		name := "prompts/" + step + ".md"
