@@ -16,7 +16,6 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
@@ -35,12 +34,12 @@ type attachView struct {
 	d   driver
 	now func() time.Time
 
-	place    taskPlace
-	call     Record     // the call it follows; its ID is "" before the first
-	said     callOutput // what that call has written
-	logRead  int        // how much of drive.log it has read
-	shown    callTranscript
-	problems []string // why it couldn't read all there is, at the latest beat
+	place     taskPlace
+	call      Record     // the call it follows; its ID is "" before the first
+	output    callOutput // what it has read of that call's output
+	logOffset int        // how much of drive.log it has read
+	shown     callTranscript
+	problems  []string // why it couldn't read all there is, at the latest beat
 
 	width, height int
 	head          []string // the top line, on as many screen lines as it takes
@@ -120,7 +119,7 @@ func (m *attachView) read() {
 			if m.call.ID != "" || place.open != nil {
 				m.readCrewsLines()
 			}
-			m.call, m.said = call, callOutput{}
+			m.call, m.output = call, callOutput{}
 			m.shown.newCall(m.heading())
 		}
 		m.readCall()
@@ -130,7 +129,7 @@ func (m *attachView) read() {
 
 // readCall adds what the call has done since the last read.
 func (m *attachView) readCall() {
-	events, err := m.said.next(m.d.agent, m.d.spec(m.call))
+	events, err := m.output.next(m.d.agent, m.d.spec(m.call))
 	m.problem(err)
 	for _, e := range events {
 		m.shown.tell(e)
@@ -142,9 +141,9 @@ func (m *attachView) readCall() {
 func (m *attachView) readCrewsLines() {
 	b, err := os.ReadFile(m.d.driveLog())
 	m.problem(err)
-	b = b[min(m.logRead, len(b)):]
+	b = b[min(m.logOffset, len(b)):]
 	whole := b[:bytes.LastIndexByte(b, '\n')+1]
-	m.logRead += len(whole)
+	m.logOffset += len(whole)
 	m.shown.crewSaid(string(whole))
 }
 
@@ -179,7 +178,8 @@ func (m *attachView) stepOf(called *Called) string {
 
 // topLine says which step the task is in, how long its call has run, and the
 // context and cost so far. The agent gives those only as each turn ends, so it
-// says as of when they are.
+// says as of when they are. A call with no end on record counts as running: the
+// view can't tell when its driver has died.
 func (m *attachView) topLine() string {
 	if m.place.step == nil {
 		return m.d.task.ID()
@@ -190,18 +190,25 @@ func (m *attachView) topLine() string {
 		return top + "no call yet"
 	}
 	if m.place.open == nil {
-		end, _ := endOf(m.place.records, m.call.ID)
-		return top + "last call ran for " + ranFor(m.call.At, end.lastActive()) + spent(end.CallEnded().Usage, "")
+		end := m.lastEnd()
+		return top + "last call ran for " + ranFor(m.call.At, end.lastActive()) + usageText(end.CallEnded().Usage, "")
 	}
 	top += "call has run for " + ranFor(m.call.At, m.now())
-	if m.said.last != nil {
-		return top + spent(spentAlone(m.place.records, called.Session, m.said.last.Usage), " as of the end of its last turn")
+	if m.output.last != nil {
+		return top + usageText(spentAlone(m.place.records, called.Session, m.output.last.Usage), " as of the end of its last turn")
 	}
-	if last, ok := contextFrom(m.place.records, called.Session); ok {
+	if last, ok := lastContextEnd(m.place.records, called.Session); ok {
 		return top + fmt.Sprintf(" · %s as of %s, when its session's last call ended · its cost comes when its first turn ends",
 			contextSize(last.CallEnded().Usage.Context), last.lastActive().Local().Format(logTime))
 	}
 	return top + " · its context and cost come when its first turn ends"
+}
+
+// lastEnd is the end of the last call. There is one whenever a call was made
+// and none is open.
+func (m *attachView) lastEnd() Record {
+	end, _ := endOf(m.place.records, m.call.ID)
+	return end
 }
 
 // ranFor is how long a call that started at start ran, or has run: "12m4s".
@@ -209,8 +216,8 @@ func ranFor(start, end time.Time) string {
 	return max(0, end.Sub(start)).Truncate(time.Second).String()
 }
 
-// spent is a call's context and cost, for the top line, and as of when.
-func spent(u agent.Usage, asOf string) string {
+// usageText is a call's context and cost, for the top line, and as of when.
+func usageText(u agent.Usage, asOf string) string {
 	if u.Total().Tokens() == 0 {
 		return " · it reported no context or cost"
 	}
@@ -226,9 +233,8 @@ func (m *attachView) standing() string {
 	if m.call.Called() == nil {
 		return m.waitsOn()
 	}
-	end, _ := endOf(m.place.records, m.call.ID)
 	how := "its call returned"
-	if ended := end.CallEnded(); ended.Outcome != callReturned {
+	if ended := m.lastEnd().CallEnded(); ended.Outcome != callReturned {
 		how = howItEnded(*ended)
 	}
 	return fmt.Sprintf("At %s, %s.\n%s", m.stepOf(m.call.Called()), strings.TrimRight(how, ".\n"), m.waitsOn())
@@ -260,13 +266,14 @@ func (m *attachView) waitsOn() string {
 			return "No call can start for " + step.Name() + ": " + why.Error() + "."
 		}
 	}
+	// The step's call can start, or crew does the step itself.
 	return "Crew goes on from " + step.Name() + ". If something holds it up, its last line above says what."
 }
 
 // layOut draws the top line and the lines for the screen's width, and keeps the screen where it
 // was, or at the end.
 func (m *attachView) layOut() {
-	m.head = strings.Split(ansi.Wrap(m.topLine(), m.width, ""), "\n")
+	m.head = (&entry{text: m.topLine(), style: boldText}).lines(m.width)
 	m.lines = treeLines(m.shown.entries, m.width)
 	for _, said := range append([]string{m.standing()}, m.problems...) {
 		if said != "" {
@@ -274,13 +281,13 @@ func (m *attachView) layOut() {
 			m.lines = append(m.lines, (&entry{text: printable(said), style: boldText}).lines(m.width)...)
 		}
 	}
-	m.scroll(0)
 	if m.atEnd {
-		m.scroll(len(m.lines))
+		m.top = len(m.lines)
 	}
+	m.scroll(0)
 }
 
-// scroll moves the screen by that many lines, and not past either end.
+// scroll moves the screen by that many lines, and keeps it within the transcript.
 func (m *attachView) scroll(by int) {
 	last := max(0, len(m.lines)-m.bodyHeight())
 	m.top = min(max(0, m.top+by), last)
@@ -293,13 +300,9 @@ func (m *attachView) scroll(by int) {
 func (m *attachView) bodyHeight() int { return max(1, m.height-len(m.head)-1) }
 
 func (m *attachView) View() tea.View {
-	var screen []string
-	for _, line := range m.head {
-		screen = append(screen, boldText.Render(line))
-	}
 	body := make([]string, m.bodyHeight())
 	copy(body, m.lines[m.top:])
-	screen = append(append(screen, body...), cutWithEllipsis("↑↓ scroll · end newest · q quit", m.width))
+	screen := slices.Concat(m.head, body, []string{cutWithEllipsis("↑↓ scroll · end newest · q quit", m.width)})
 	v := tea.NewView(strings.Join(screen, "\n"))
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion

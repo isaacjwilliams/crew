@@ -36,11 +36,11 @@ func TestTheTranscriptTellsWhatACallDid(t *testing.T) {
 				agent.ToolCall{ID: "2", Tool: "Bash", Input: `{"command":"make"}`},
 				agent.Said{Agent: "1", Text: "Looking."},
 				agent.ToolCall{Agent: "1", ID: "3", Tool: "Read", Input: `{"file_path":"a.go"}`},
-				agent.ToolDone{ID: "2", Output: "made"},
+				agent.ToolDone{ID: "2"},
 				agent.ToolDone{Agent: "1", ID: "3", Output: "package a"},
 				agent.ToolDone{ID: "1", Output: "It's fine."},
 			},
-			[]string{"Agent: Look", "  Looking.", "  Read: a.go", "    package a", "  It's fine.", "Bash: make", "  made"},
+			[]string{"Agent: Look", "  Looking.", "  Read: a.go", "    package a", "  It's fine.", "Bash: make"},
 		},
 		"background work, as it starts and ends": {
 			[]agent.Event{

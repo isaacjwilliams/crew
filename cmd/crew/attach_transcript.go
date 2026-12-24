@@ -42,15 +42,16 @@ const briefLines = 3
 var (
 	callHeading = lipgloss.NewStyle().Reverse(true)
 	crewsLines  = lipgloss.NewStyle().Italic(true)
-	boldText    = lipgloss.NewStyle().Bold(true)  // tool calls, and where the task stands
+	boldText    = lipgloss.NewStyle().Bold(true)  // the top line, tool calls, and where the task stands
 	quietText   = lipgloss.NewStyle().Faint(true) // tool results, and what's said about the call
 )
 
-// add puts e at the end of what came of the tool call with the ID tool, or at
-// the end of the transcript when it holds no such call, as for the ID "".
-func (t *callTranscript) add(tool string, e entry) *entry {
+// add puts e at the end of what came of the tool call with the ID parent: its
+// result, or what the subagent it started did (an event's Agent). It goes at the
+// end of the transcript when that holds no such call, as for the ID "".
+func (t *callTranscript) add(parent string, e entry) *entry {
 	e.text = printable(e.text)
-	if call, ok := t.tools[tool]; ok {
+	if call, ok := t.tools[parent]; ok {
 		call.under = append(call.under, &e)
 	} else {
 		t.entries = append(t.entries, &e)
@@ -86,7 +87,9 @@ func (t *callTranscript) tell(e agent.Event) {
 		if e.Failed {
 			text = "failed: " + text
 		}
-		t.add(e.ID, entry{text: text, style: quietText, brief: true})
+		if text != "" {
+			t.add(e.ID, entry{text: text, style: quietText, brief: true})
+		}
 	case agent.Background:
 		for _, started := range notIn(e, t.background) {
 			t.add("", entry{text: "started in the background: " + started, style: quietText})
@@ -116,8 +119,9 @@ func notIn(b, other agent.Background) []string {
 }
 
 // mainInput is the part of a tool call's input that says most about it: its
-// first field that's text, such as the command run or the file read. It's the
-// whole input when it has none.
+// first field that's text, such as the command run or the file read. Agents
+// give a tool's main field first, so it reads them in order, which a map would
+// lose. It's the whole input when no field is text.
 func mainInput(input string) string {
 	fields := json.NewDecoder(strings.NewReader(input))
 	if start, err := fields.Token(); err != nil || start != json.Delim('{') {

@@ -69,8 +69,7 @@ func init() { registerPayload("call_ended", &CallEnded{}) }
 
 func (r Record) CallEnded() *CallEnded { p, _ := r.Payload.(*CallEnded); return p }
 
-// lastActive is when the call that r ended last did anything, as far as crew
-// knows.
+// lastActive is when the call that r ended last did anything, for all crew knows.
 func (r Record) lastActive() time.Time { return cmp.Or(r.CallEnded().LastActive, r.At) }
 
 func (c *CallEnded) check() error {
