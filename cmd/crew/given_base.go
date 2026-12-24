@@ -99,9 +99,9 @@ func (idx Branches) baseHolds(t Task, base, commit, repo string) bool {
 	return isOn(base) || stacked && parent.Status() == Merged && isOn(idx.effectiveBase(parent))
 }
 
-// takenBy says whether r, the rebase onto the base, needs no call: the old parent
-// merged, and r loses none of its work. It's false when r is the zero rebase, as it
-// is for a base that's no task's branch: crew restacks nothing onto one.
+// takenBy says whether crew can try r, the rebase onto the base, itself: the old
+// parent merged, and r loses none of its work. It's false when r is the zero rebase,
+// as it is for a base that's no task's branch: crew restacks nothing onto one.
 func (g givenBase) takenBy(r rebase, repo string) bool {
 	return r.reason != "" && g.parent.Status() == Merged && r.holdsParentsWork(repo)
 }

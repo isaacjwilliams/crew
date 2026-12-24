@@ -161,12 +161,12 @@ func (f testCrew) wantOwnCommitsOn(t *testing.T, task Task, base string) {
 	f.wantOnOrigin(t, base)
 }
 
-// A task given a base that lacks the work of the parent it was built on goes to
-// a call, which is told what to keep: the task's own work may need the parent's.
-// It does whatever became of the parent, and wherever the PR is, and crew leaves
-// the branch and the PR as they were for the call. TestAStepLeavesAnAbandonedParent
-// has the steps whose parent was abandoned.
-func TestAGivenBaseWithoutTheParentsWorkGoesToACall(t *testing.T) {
+// A task given a base while its branch is off it goes to a call, which is told what
+// to keep: the task's own work may need the old parent's. TestAGivenBaseTakesNoCall
+// has when crew tries the move itself. The call comes whatever became of the parent,
+// and wherever the PR is, and crew leaves the branch and the PR as they were for it.
+// TestAStepLeavesAnAbandonedParent has the steps whose parent was abandoned.
+func TestAGivenBaseGoesToACall(t *testing.T) {
 	abandon := func(t *testing.T, f testCrew) { f.set(t, f.parent(), "status", string(Abandoned)) }
 	give := func(base string) func(t *testing.T, f testCrew, task Task) {
 		return func(t *testing.T, f testCrew, task Task) { f.giveBase(t, task, base) }
