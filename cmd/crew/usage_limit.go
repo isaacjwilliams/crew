@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"slices"
 	"time"
 )
 
@@ -41,42 +40,39 @@ func recordsIfLimited(t Task) ([]Record, error) {
 	return t.Records()
 }
 
-// heldByLimit fails with a wait while a usage limit holds the project's calls
-// back. It fails otherwise when it can't tell, naming every records file it
-// can't read.
-func (c *Crew) heldByLimit(project string) error {
-	var unread error
-	open := false       // whether one with no lift time holds
-	var lifts time.Time // when the last limit with a lift time lifts
-	for _, t := range c.tasks(project) {
+// usageLimits are the limits the project's tasks tell of: whether one with no
+// lift time still stands, and when the last of the others lifts. unread names
+// every records file crew can't read, which may hold a limit too.
+func usageLimits(project string, tasks []Task) (untimed bool, lifts time.Time, unread error) {
+	for _, t := range tasks {
 		records, err := recordsIfLimited(t)
 		unread = errors.Join(unread, err)
-		open = open || len(openLimits(records)) > 0
+		untimed = untimed || len(openLimits(records)) > 0
 		for _, r := range records {
 			if end := r.CallEnded(); end != nil && end.Until.After(lifts) {
 				lifts = end.Until
 			}
 		}
 	}
+	if unread != nil {
+		unread = fmt.Errorf("crew can't tell whether a usage limit holds %s's calls back: %w", project, unread)
+	}
+	return untimed, lifts, unread
+}
+
+// heldByLimit fails with a wait while a usage limit holds the project's calls
+// back, and otherwise when crew can't tell.
+func (c *Crew) heldByLimit(project string) error {
+	untimed, lifts, unread := usageLimits(project, c.tasks(project))
 	switch {
 	case unread != nil:
-		return fmt.Errorf("crew can't tell whether a usage limit holds %s's calls back: %w", project, unread)
-	case open:
+		return unread
+	case untimed:
 		return wait{"crew resume", fmt.Sprintf("%s is held for a usage limit with no lift time; 'crew resume %s' lets its calls start", project, scopeFlag(project))}
 	case time.Now().Before(lifts):
 		return wait{"the usage limit", fmt.Sprintf("%s is at a usage limit, which lifts at %s", project, lifts.Local().Format(logTime))}
 	}
 	return nil
-}
-
-// heldUntilResume is whether a usage limit with no lift time holds back the
-// calls of the project whose tasks these are. It passes over a task whose
-// records can't be read: a driver and crew resume say so (heldByLimit).
-func heldUntilResume(tasks []Task) bool {
-	return slices.ContainsFunc(tasks, func(t Task) bool {
-		records, _ := recordsIfLimited(t)
-		return len(openLimits(records)) > 0
-	})
 }
 
 // liftLimits lifts every usage limit with no lift time that holds p's calls

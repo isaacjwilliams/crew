@@ -315,6 +315,9 @@ func projectLine(p projectReport) string {
 	if p.HeldUntilResume {
 		line += "  held for a usage limit with no lift time (crew resume --project " + p.Name + ")"
 	}
+	if p.LimitsErr != nil {
+		line += "  " + oneLine(p.LimitsErr.Error())
+	}
 	if p.WorkersErr != nil {
 		line += "  " + p.WorkersErr.Error()
 	} else if p.Workers.full() {

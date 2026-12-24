@@ -54,7 +54,8 @@ type projectReport struct {
 	InScope         bool // status was asked for it: its counts sit above every project, and it starts open
 	Folded          bool // out of scope, but held in full: the live view lists it closed
 	Paused          bool
-	HeldUntilResume bool  // by a usage limit with no lift time (heldUntilResume)
+	HeldUntilResume bool  // by a usage limit with no lift time (usageLimits)
+	LimitsErr       error // why crew can't tell whether a usage limit holds it, if it can't
 	Workers         slots // against this project's MAX_WORKERS
 	WorkersErr      error
 	Goals           []goalReport
@@ -467,7 +468,8 @@ func (s *statusView) waiting(project string, tasks []Task) waitingOnUser {
 // goals and tasks, and what waits on the user.
 func (s *statusView) project(name string) projectReport {
 	tasks := s.tasks(name)
-	r := projectReport{Name: name, Waiting: s.waiting(name, tasks), HeldUntilResume: heldUntilResume(tasks)}
+	r := projectReport{Name: name, Waiting: s.waiting(name, tasks)}
+	r.HeldUntilResume, _, r.LimitsErr = usageLimits(name, tasks)
 	s.branches = s.Crew.branches(name)
 	s.settings, s.prs = s.settingsOf(name), s.reads.prs[name]
 	if p, err := s.ledgerProject(name); err == nil {

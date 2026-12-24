@@ -250,7 +250,8 @@ func TestDriverFailsWhenItCantTellOfAUsageLimit(t *testing.T) {
 }
 
 // crew status says on the project's line when a usage limit holds it until crew
-// resume. A limit with a lift time lifts by itself, so status doesn't mention it.
+// resume, or when crew can't tell. A limit with a lift time lifts by itself, so
+// status doesn't mention it.
 func TestStatusSaysWhenAUsageLimitHoldsAProject(t *testing.T) {
 	const held = "  " + untimed + " (crew resume --project p)"
 	for name, c := range map[string]struct {
@@ -273,6 +274,13 @@ func TestStatusSaysWhenAUsageLimitHoldsAProject(t *testing.T) {
 			}
 		})
 	}
+	t.Run("the records of a merged task that crew can't read", func(t *testing.T) {
+		f := newTestCrew(t, "git")
+		garble(t, reportTask(t, f.Crew, "p", "002-second", false, "status: merged"), "usage_limited, but no record")
+		if got := f.statusLine(); !strings.HasPrefix(got, "p  "+cantTell) {
+			t.Errorf("crew status says %q, want p  %s…", got, cantTell)
+		}
+	})
 }
 
 // crew resume lifts every usage limit in the project that has no lift time, with
