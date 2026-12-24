@@ -69,11 +69,7 @@ func askedOn(t Task, split bool) (Question, error) {
 	case st == Draft && split:
 		return Question{}, fail("%s is a draft: only a worker proposes to split its branch", t.ID())
 	case st == Draft:
-		q := Question{Kind: QuestionParked, Asker: "lead", For: "user"}
-		if t.Goal() != "" {
-			q.Asker = "goal-lead"
-		}
-		return q, nil
+		return Question{Kind: QuestionParked, Asker: leadOf(t), For: "user"}, nil
 	case !st.InFlight():
 		return Question{}, fail("%s is '%s': a question is asked on a draft, to park it, or by the worker of a task in flight", t.ID(), st)
 	}
@@ -94,8 +90,8 @@ func workersQuestion(t Task) Question {
 	return q
 }
 
-// leadOf is the lead who runs t, as a question's For names them: the goal lead
-// of a task in a goal, and the lead otherwise.
+// leadOf is the lead who runs t, as a question names them: the goal lead of a
+// task in a goal, and the lead otherwise.
 func leadOf(t Task) string {
 	if t.Goal() != "" {
 		return "goal-lead"
