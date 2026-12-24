@@ -746,7 +746,7 @@ func TestDriverPicksUpACallFromAnotherHostByOriginsBranch(t *testing.T) {
 		"it pushed nothing": {since: func(*testing.T, testCrew, gitRepo) {}, named: true},
 		"a commit here that origin lacks": {since: func(t *testing.T, _ testCrew, wt gitRepo) {
 			wt.commit("ours", "ours.txt", "ours")
-		}, named: true},
+		}},
 		"the commit it started on never reached origin": {since: func(t *testing.T, f testCrew, wt gitRepo) {
 			gitRepo{t, f.origin}.git("update-ref", "refs/heads/"+testBranch, testBranch+"~")
 			wt.git("reset", "-q", "--hard", "HEAD~")
@@ -877,6 +877,28 @@ func TestDriverHoldsAnExhaleToWhatACallOnAnotherHostPushed(t *testing.T) {
 				t.Errorf("the exhale's return ended %+v, want it %s", end, c.want)
 			}
 		})
+	}
+}
+
+// Picking up a call pushes nothing before its end is on record, so a pick-up
+// that couldn't record it leaves the next one the same origin to judge the call
+// by.
+func TestDriverPushesNothingOfThisHostsBeforeAMovedCallsEndIsRecorded(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task, wt, started := f.leftElsewhere(t, worker.Exhaling{})
+	wt.commit("ours", "ours.txt", "ours")
+	gitHook(t, f.Home, "pre-commit", "exit 1")
+	if err := f.driveWith(task, watched(t)); err == nil {
+		t.Fatal("the driver says nothing, want it to say it couldn't record the call's end")
+	}
+	if o := f.originsBranch(t); o != started {
+		t.Errorf("origin's branch is at %s, want it still at %s", o, started)
+	}
+
+	os.Remove(f.path(".git", "hooks", "pre-commit"))
+	f.driveTurns(t, task, takingTurns(t, func() string { return exhaled(1, 1, "Kept the helper.") }))
+	if end := endsOf(t, task, worker.Exhaling{})[1]; end.Outcome != callRefused {
+		t.Errorf("the exhale's return ended %+v, want it %s", end, callRefused)
 	}
 }
 

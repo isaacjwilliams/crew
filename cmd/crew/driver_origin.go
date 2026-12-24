@@ -51,9 +51,8 @@ func waitOn(out []byte, err error) wait { return originWait(whatGitSaid(string(o
 // syncWithOrigin brings crew's clone of the evidence repo, and the task's
 // branch when it's the driver's to move, level with origin, as far as it can:
 // the driver does this before its first step, after it picks up a call and
-// whenever it exits. Whatever
-// stops it, a wait or another error, holds up no step: it goes in drive.log,
-// and the next driver tries again.
+// whenever it exits. Whatever stops it, a wait or another error, holds up no
+// step: it goes in drive.log, and the next driver tries again.
 func (d driver) syncWithOrigin() {
 	if d.branchIsTheDrivers() {
 		d.noteWait("the branch isn't level with origin", d.branchOnOrigin())
@@ -66,9 +65,9 @@ func (d driver) syncWithOrigin() {
 // crew's: GitHub deletes a merged PR's branch, and a push would bring it back.
 // Nor is a branch the driver's while the last call has no end on record, since
 // what the call started may still be working in the worktree: only picking up a
-// call made on another host, which works in no worktree here, moves it then
-// (levelForMovedCall). When current fails, the branch stays as it is, and the
-// driver's first step reports why.
+// call made on another host, which works in no worktree here, fast-forwards it
+// then (fastForwardForMovedCall). When current fails, the branch stays as it
+// is, and the driver's first step reports why.
 func (d driver) branchIsTheDrivers() bool {
 	p, err := d.current()
 	return err == nil && p.open == nil && d.crewsBranch(p.step)
@@ -81,30 +80,29 @@ func (d driver) crewsBranch(step worker.Step) bool {
 	return ongoing && d.task.Kind() != KindSpike
 }
 
-// levelForMovedCall brings the branch of a task that moved here level with
-// origin, for a call that another host left open at step, and returns the head
-// that call left: origin's, as fetched before crew pushes any commit this host
-// held. It's empty when the branch can't be brought level, and when origin's
-// lacks started, the commit the call started on, since it isn't what the call
-// left then.
-func (d driver) levelForMovedCall(step worker.Step, started string) string {
+// fastForwardForMovedCall fast-forwards the branch of a task that moved here to
+// origin's, for a call that another host left open at step, and returns the
+// head that call left. It's empty unless the branch here is then at origin's
+// commit, and that commit holds started, the one the call started on. It pushes
+// nothing: until the call's end is on record, origin's branch is what says what
+// the call did, and the sync after the pick-up does the rest.
+func (d driver) fastForwardForMovedCall(step worker.Step, started string) string {
 	if !d.crewsBranch(step) {
 		return ""
 	}
-	wt := d.task.Worktree()
-	var left string
 	err := d.fetch()
 	if err == nil {
-		_, left, err = tips(wt, d.task.Branch())
+		err = d.catchUp()
 	}
+	var here, there string
 	if err == nil {
-		err = d.levelFetched()
+		here, there, err = tips(d.task.Worktree(), d.task.Branch())
 	}
 	d.noteWait("the branch isn't level with origin", err)
-	if err != nil || !holds(wt, left, started) {
+	if err != nil || here != there || !holds(d.task.Worktree(), there, started) {
 		return ""
 	}
-	return left
+	return there
 }
 
 // branchOnOrigin brings the task's branch here and origin's to the same
@@ -121,11 +119,6 @@ func (d driver) branchOnOrigin() error {
 	if err := d.fetch(); err != nil {
 		return err
 	}
-	return d.levelFetched()
-}
-
-// levelFetched is branchOnOrigin once origin's branches have been fetched.
-func (d driver) levelFetched() error {
 	if err := d.catchUp(); err != nil {
 		return err
 	}

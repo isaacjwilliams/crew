@@ -37,9 +37,9 @@ type CallEnded struct {
 	Result     json.RawMessage `json:"result,omitempty"` // what the call returned, once crew's checks passed
 	// Head is the branch's head as the call ended, in full: the commits since
 	// its called record's are the call's own. For a call on another host, it's
-	// origin's head as crew fetched it, before pushing any commit this host held.
-	// It's empty when crew couldn't bring the branch here level with origin, or
-	// when origin's lacked the commit the call started on.
+	// origin's head, once fast-forwarding the branch here to it has left the two
+	// at one commit. It's empty when that didn't, and when origin's lacked the
+	// commit the call started on.
 	Head string `json:"head,omitempty"`
 }
 
