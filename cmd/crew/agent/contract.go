@@ -124,14 +124,14 @@ func checkResult(ctx context.Context, impl Implementation, dir string) error {
 	if spent := first.Usage.Total(); first.Turns < 1 || spent.Output < 1 || spent.Dollars <= 0 {
 		return fmt.Errorf("the turn returned no turns, no output tokens or no cost: %+v", first)
 	}
-	if _, err := r.send(prompt("", answers("again"))); err != nil {
+	if _, err := r.send(prompt("", answers("walrus"))); err != nil {
 		return err
 	}
 	second, err := r.turn(ctx)
 	if err != nil {
 		return err
 	}
-	if err := wantAnswer(second, "again"); err != nil {
+	if err := wantAnswer(second, "walrus"); err != nil {
 		return err
 	}
 	if err := countsAll(second.Usage, first.Usage); err != nil {
@@ -304,7 +304,7 @@ func checkTaken(ctx context.Context, impl Implementation, dir string) error {
 		return err
 	}
 	// The call's turn has ended: a message now starts another.
-	id, err = r.call.Send(prompt("", answers("again")))
+	id, err = r.call.Send(prompt("", answers("walrus")))
 	if err != nil {
 		return err
 	}
@@ -315,7 +315,7 @@ func checkTaken(ctx context.Context, impl Implementation, dir string) error {
 	if err != nil {
 		return err
 	}
-	if err := wantAnswer(ret, "again"); err != nil {
+	if err := wantAnswer(ret, "walrus"); err != nil {
 		return err
 	}
 	return r.finish(ctx)
@@ -674,7 +674,7 @@ func checkDiagnostic(ctx context.Context, impl Implementation, dir string) error
 	if err := first.finish(ctx); err != nil {
 		return err
 	}
-	spec := specIn(dir, answerSchema, answers("again"))
+	spec := specIn(dir, answerSchema, answers("walrus"))
 	spec.Session = first.spec.Session
 	r, err := start(a, spec)
 	if err != nil {
@@ -1441,7 +1441,8 @@ func returns(result string) string { return "- Return this result: " + result }
 
 // answers asks for a result whose answer is word, as answerSchema holds it.
 // Asked to return {"answer":"ok"} instead, Haiku returns that JSON as the
-// answer.
+// answer. Where a session asks for a second answer, word is a plain noun:
+// asked for "again", Haiku has given the answer before it instead.
 func answers(word string) string { return "- Return, as the answer, just the word " + word + "." }
 
 const returnRemembered = "- Return, as the answer, the word you were asked to remember."
