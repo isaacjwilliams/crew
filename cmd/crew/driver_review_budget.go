@@ -11,6 +11,15 @@ const (
 	moveRefusedNoReview = "RefusedNoReview"
 )
 
+// passStarts are the moves that start a pass, each with whether the user or a
+// judge asked for the pass.
+var passStarts = map[string]bool{
+	moveOpened:          false,
+	moveReviewAsked:     true,
+	moveRefusedNoReview: false,
+	moveNeedsReview:     true,
+}
+
 // nextInPass is the number, in the task's pass of automated review, of the
 // next review, and whether the pass has one left (reviewBudget).
 func (d driver) nextInPass() (review int, left bool, err error) {
@@ -31,29 +40,24 @@ func (d driver) nextInPass() (review int, left bool, err error) {
 // counted from the move that started it, and one the user or a judge asked for
 // runs at least one. With no start on record there's no pass, so none is left.
 func reviewBudget(records []Record, limit int) (review int, left bool) {
-	ordered := inOrder(records)
-	start, asked := -1, false
-	for i, r := range slices.Backward(ordered) {
+	start, ok := lastDriverRecord(records, func(r Record) bool {
 		if r.Stepped() == nil {
-			continue
+			return false
 		}
-		move := r.Stepped().Move
-		asked = move == moveReviewAsked || move == moveNeedsReview
-		if asked || move == moveOpened || move == moveRefusedNoReview {
-			start = i
-			break
-		}
-	}
-	if start < 0 {
+		_, starts := passStarts[r.Stepped().Move]
+		return starts
+	})
+	if !ok {
 		return 0, false
 	}
-	if asked {
+	if passStarts[start.Stepped().Move] {
 		limit = max(limit, 1)
 	}
+	ordered := inOrder(records)
+	since := ordered[slices.IndexFunc(ordered, func(r Record) bool { return r.ID == start.ID })+1:]
 	review = 1
 	for _, r := range reviewRecords(records) {
-		since := slices.ContainsFunc(ordered[start+1:], func(o Record) bool { return o.ID == r.ID })
-		if since && r.whole() {
+		if r.whole() && slices.ContainsFunc(since, func(o Record) bool { return o.ID == r.ID }) {
 			review++
 		}
 	}

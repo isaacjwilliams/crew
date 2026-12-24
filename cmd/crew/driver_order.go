@@ -2,12 +2,12 @@ package main
 
 import "slices"
 
-// The driver's own records, of the steps a task enters, the calls it makes and
-// the automated reviews of its passes, each say which of them came before
-// (Record.After). So their order doesn't
-// rest on clocks: a task may move here from a machine whose clock is fast, or
-// this machine's clock may be set back, and a record on file is then timed
-// later than the ones that come after it.
+// The driver's records, of the steps a task enters and the calls it makes, each
+// say which of them came before (Record.After), and so do automated reviews,
+// which the driver counts in a pass. So their order doesn't rest on clocks: a
+// task may move here from a machine whose clock is fast, or this machine's clock
+// may be set back, and a record on file is then timed later than the ones that
+// come after it.
 
 // isDriverKind says whether the record is of a kind that says so, whichever
 // command wrote it.
@@ -29,7 +29,8 @@ func setAfter(onFile, added []Record) []Record {
 }
 
 // latest are the IDs of the driver's records that no other says it comes after.
-// There's one, or several once git has merged two clones that both added some.
+// There's one, or several once git has merged two clones that both added some,
+// or where reviews were recorded before they said what they came after.
 func latest(records []Record) []string {
 	hasLater := map[string]bool{}
 	for _, r := range records {
