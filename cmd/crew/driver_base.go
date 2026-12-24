@@ -137,9 +137,7 @@ func (d driver) takeRebase(wt string, stopped Record) (made bool, err error) {
 		// Still a wait when d.fetch's is: the next driver tries again.
 		return false, fmt.Errorf("crew was stopped in %s's restack, and can't see whether origin has its rebase: %w", id, err)
 	}
-	// onOrigin's own answer isn't enough: a branch that merged its new base in
-	// holds the commit it asks for.
-	there, _ := rs.onOrigin(wt)
+	there := rs.tipOnOrigin(wt)
 	if !rs.madeIn(wt, there) {
 		return false, nil
 	}

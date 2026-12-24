@@ -1581,19 +1581,13 @@ func TestACutShortRestackIsRecordedOnlyOnceItsPushReachedOrigin(t *testing.T) {
 				if err := f.restackTick(); err != nil {
 					t.Fatalf("restack --tick: %v", err)
 				}
-				reached := s.pushes == 0
-				// Wrong today: a branch that merged its new base in counts as
-				// pushed, whether or not the push reached origin.
-				if reached || mergedBaseIn {
+				if reached := s.pushes == 0; reached {
 					if task.Base() != base || task.Get("base_sha") != onto {
 						t.Errorf("the task's base is %s at %s, want %s at %s", task.Base(), task.Get("base_sha"), base, onto)
 					}
 				} else {
 					f.wantUntouched(t, task, before)
 					f.wantDue(t, task, parentTask+" merged", old)
-				}
-				if mergedBaseIn && !reached {
-					return
 				}
 
 				if err := f.restack(); err != nil {

@@ -283,12 +283,11 @@ func finishRestack(t Task, push Record, wt, commit string) (onNewBase bool, err 
 	return true, nil
 }
 
-// onOrigin is origin's tip of the branch, as last fetched, and whether it holds
-// the commit rs moved onto, as it does once the push of rs went through. A
-// branch that had merged its new base in held it before (madeIn).
-func (rs *Restack) onOrigin(repo string) (tip string, pushed bool) {
-	tip, _ = git(repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+rs.Branch)
-	return tip, tip != "" && gitOK(repo, "merge-base", "--is-ancestor", rs.Onto, tip)
+// tipOnOrigin is the tip of the branch on origin, as last fetched, or "" when
+// origin has no such branch.
+func (rs *Restack) tipOnOrigin(repo string) string {
+	tip, _ := git(repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+rs.Branch)
+	return tip
 }
 
 // madeIn says whether rev, in repo, holds rs's rebase: the commit rs moved the
@@ -338,10 +337,10 @@ func (rs *Restack) taskAsFound(ls []string) bool {
 
 // finishCutShort finishes a restack crew was stopped in: one it recorded and
 // never ended, crew killed, say. origin decides how it ends. Once origin's
-// branch holds the commit the restack moved onto, the push went through: the
-// branch here moves to origin's, and crew records what the push made true
-// (finishRestack), with no second push and no session. Otherwise crew puts the
-// branch back where it was, gives the restack up, and the restack is still due.
+// branch holds the rebase (madeIn), the push went through: the branch here moves
+// to origin's, and crew records what the push made true (finishRestack), with no
+// second push and no session. Otherwise crew puts the branch back where it was,
+// gives the restack up, and the restack is still due.
 // Call it with t's restack lock held, so that no crew restack is still at it,
 // and without the ledger lock. It returns holding the ledger lock, unless it
 // fails.
@@ -367,7 +366,8 @@ func (c *Crew) finishCutShort(p *Project, t Task, push Record) error {
 	// Neither the worktree's HEAD nor the branch here says whether the push
 	// went through: a worktree made again starts from the branch here, which
 	// may be older than origin's.
-	tip, pushed := rs.onOrigin(p.Repo())
+	tip := rs.tipOnOrigin(p.Repo())
+	pushed := rs.madeIn(p.Repo(), tip)
 	if !pushed && !rs.reattach(wt, rs.From) {
 		return fail("crew was stopped in %s's restack before its push went through, and couldn't check %s out again: run git switch %s in %s", t.ID(), rs.Branch, rs.Branch, wt)
 	}
