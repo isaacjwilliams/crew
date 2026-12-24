@@ -362,9 +362,10 @@ func unsentReport(t Task) bool {
 
 // reportLine is what the goal lead is told of a spike that has concluded: its
 // recorded conclusion, and the draft it informs. Neither a hand-over nor the
-// driver goes on without one, so such a spike has one unless its ledger was edited by hand: its records
-// since, or its report before crew migrate. Then it's reported without one,
-// never with an empty one. It fails when crew can't read the conclusion.
+// driver goes on without one, so such a spike has one unless its ledger was
+// edited by hand: its records since, or its report before crew migrate. Then
+// it's reported without one, never with an empty one. It fails when crew can't
+// read the conclusion.
 func reportLine(t Task) (string, error) {
 	conclusion, err := t.Conclusion()
 	if err != nil {
