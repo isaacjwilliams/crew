@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
@@ -127,9 +128,6 @@ func TestMergingBaseSendsAMergeItCantMakeToACall(t *testing.T) {
 			wt.write("base.go", "package a // half done\n")
 			wt.git("reset", "-q")
 		}, []string{cant + "git stopped the merge of origin/main: ", "would be overwritten by merge", "base.go"}},
-		"staged changes in the base's way": {func(_ *testing.T, _ testCrew, wt gitRepo) {
-			wt.write("base.go", "package a // half done\n")
-		}, []string{cant + "git stopped the merge of origin/main: ", "would be overwritten by merge", "base.go"}},
 		"uncommitted changes in the way of origin's own commits": {func(t *testing.T, f testCrew, wt gitRepo) {
 			f.pushFromElsewhere(t, testBranch, "theirs.go", "package a // theirs\n")
 			wt.write("theirs.go", "package a // half done\n")
@@ -238,20 +236,34 @@ func TestMergingBaseWaitsOnACommitMadeDuringItsPush(t *testing.T) {
 	}
 }
 
-// A file that gets in the merge's way while crew pushes it sends the task to a
-// call, which is told to bring in the merge origin has, not to make another.
+// A file in the way of a merge that origin has already sends the task to a call,
+// which is told to bring that merge in, not to make another.
 func TestMergingBaseTellsACallThatOriginHasTheMerge(t *testing.T) {
-	f, task, _ := mergingBase(t)
-	whilePushing(t, f, "echo half done >base.go")
-	if to := f.driveOn(t, task); to != "resolving" {
-		t.Fatalf("the driver came to the work of %q, want resolving's call; drive.log holds\n%s", to, f.driveLog(t))
-	}
-	f.wantPublished(t, "base.go", true)
-	at, _ := newest(recordsAfter(t, task, 0), func(r Record) bool { return r.Stepped() != nil })
-	for _, want := range []string{"origin/" + testBranch + " has the merge of origin/main already", "base.go"} {
-		if told := at.Stepped().Why; !strings.Contains(told, want) {
-			t.Errorf("the call is told\n%s\nwant %q in it", told, want)
-		}
+	for name, ready := range map[string]func(t *testing.T, f testCrew){
+		"crew's own, with the base moved again during its push": func(t *testing.T, f testCrew) {
+			whilePushing(t, f, `echo half done >base.go && git update-ref refs/remotes/origin/main "$(git commit-tree -p origin/main -m Later origin/main^{tree})"`)
+		},
+		"one from before this run": func(t *testing.T, f testCrew) {
+			f.updateBranch(t)
+			if err := os.WriteFile(filepath.Join(f.worktree(), "base.go"), []byte("half done\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, _ := mergingBase(t)
+			ready(t, f)
+			if to := f.driveOn(t, task); to != "resolving" {
+				t.Fatalf("the driver came to the work of %q, want resolving's call; drive.log holds\n%s", to, f.driveLog(t))
+			}
+			f.wantPublished(t, "base.go", true)
+			at, _ := newest(recordsAfter(t, task, 0), func(r Record) bool { return r.Stepped() != nil })
+			for _, want := range []string{"origin/" + testBranch + " has the merge of origin/main already", "base.go"} {
+				if told := at.Stepped().Why; !strings.Contains(told, want) {
+					t.Errorf("the call is told\n%s\nwant %q in it", told, want)
+				}
+			}
+		})
 	}
 }
 
@@ -380,22 +392,6 @@ func TestMergingBaseKeepsACommitMadeMeanwhile(t *testing.T) {
 	}
 }
 
-// A branch someone checks out while crew makes the merge isn't moved, and the
-// merge isn't published: the call is told the worktree is off the task's branch.
-func TestMergingBaseLeavesABranchCheckedOutMeanwhile(t *testing.T) {
-	f, task, wt := mergingBase(t)
-	own := wt.git("rev-parse", "HEAD")
-	whileSigning(t, wt, "switch -q -c side")
-	if to := f.driveOn(t, task); to != "resolving" {
-		t.Errorf("the driver came to the work of %q, want resolving's call", to)
-	}
-	for what, at := range map[string]string{"side": wt.git("rev-parse", "side"), "origin's branch": f.originsBranch(t)} {
-		if at != own {
-			t.Errorf("%s moved to %s, want it left at %s", what, at, own)
-		}
-	}
-}
-
 // whileSigning has git run a git command in the worktree, once, while crew makes
 // its merge commit: git calls the program that signs it.
 func whileSigning(t *testing.T, wt gitRepo, command string) {
@@ -416,6 +412,98 @@ echo signature
 	}
 	wt.git("config", "commit.gpgSign", "true")
 	wt.git("config", "gpg.program", signer)
+}
+
+// mergeOf gives the commit crew can publish, or why it can't be, and leaves the
+// branch and the worktree as they were.
+func TestMergeOf(t *testing.T) {
+	onto := func(t *testing.T, wt gitRepo) { wt.git("merge", "-q", "--no-edit", "origin/main") }
+	for name, c := range map[string]struct {
+		ready   func(t *testing.T, wt gitRepo) // before crew reads where the branch is
+		then    func(t *testing.T, wt gitRepo) // after
+		merged  string                         // how the commit relates to the branch's
+		blocker string
+		err     error
+	}{
+		"a base with commits of its own": {merged: "a merge"},
+		"a base the branch holds":        {ready: onto, merged: "the branch's"},
+		"a base that holds the branch": {ready: func(t *testing.T, wt gitRepo) {
+			wt.git("reset", "-q", "--hard", "origin/main~1")
+		}, merged: "the base's"},
+		"a staged file in the way": {ready: func(t *testing.T, wt gitRepo) {
+			wt.write("base.go", "package a // half done\n")
+		}, blocker: "git stopped the merge of origin/main: "},
+		"a commit made meanwhile": {then: func(t *testing.T, wt gitRepo) {
+			wt.commit("Meanwhile", "ours.go", "package a // ours\n")
+		}, err: errBranchMoved},
+		"another branch checked out meanwhile": {then: func(t *testing.T, wt gitRepo) {
+			wt.git("switch", "-q", "-c", "side")
+		}, err: errBranchMoved},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, _, wt := mergingBase(t)
+			wt.git("fetch", "-q", "origin")
+			if c.ready != nil {
+				c.ready(t, wt)
+			}
+			ours, base := wt.git("rev-parse", "HEAD"), wt.git("rev-parse", "origin/main")
+			if c.then != nil {
+				c.then(t, wt)
+			}
+			before := f.branchState(t)
+			merged, blocker, err := mergeOf(wt.repo, testBranch, ours, "origin/main")
+			if after := f.branchState(t); after != before {
+				t.Errorf("mergeOf left the branch and the worktree at\n%s\nwant them as they were\n%s", after, before)
+			}
+			if err != c.err || !strings.HasPrefix(blocker, c.blocker) || (blocker == "") != (c.blocker == "") {
+				t.Errorf("mergeOf's blocker is %q and its error %v, want %q and %v", blocker, err, c.blocker, c.err)
+			}
+			kind := ""
+			switch {
+			case merged == ours:
+				kind = "the branch's"
+			case merged == base:
+				kind = "the base's"
+			case merged != "" && wt.git("log", "-1", "--format=%P", merged) == ours+" "+base:
+				kind = "a merge"
+			}
+			if kind != c.merged {
+				t.Errorf("mergeOf gave the commit %q, %q; want %q", merged, kind, c.merged)
+			}
+		})
+	}
+}
+
+// A file that was touched but holds what it did isn't in the merge's way. Nothing
+// here may run git status or git diff first: both would refresh the index.
+func TestMergeOfTakesATouchedFileAsUnchanged(t *testing.T) {
+	_, _, wt := mergingBase(t)
+	wt.git("fetch", "-q", "origin")
+	wt.git("reset", "-q", "--hard", "origin/main")
+	ours := wt.commit("Ours", "ours.go", "package a // ours\n")
+	wt.git("update-ref", "refs/remotes/origin/main", wt.git("commit-tree", "-p", "origin/main", "-m", "Drop base.go", "origin/main~1^{tree}"))
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(filepath.Join(wt.repo, "base.go"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	if merged, blocker, err := mergeOf(wt.repo, testBranch, ours, "origin/main"); merged == "" || blocker != "" || err != nil {
+		t.Errorf("mergeOf = %q, %q, %v; want a merge", merged, blocker, err)
+	}
+}
+
+// Another branch someone checked out while crew pushed isn't moved to the merge.
+func TestMoveToMergeLeavesAnotherBranchAlone(t *testing.T) {
+	_, _, wt := mergingBase(t)
+	wt.git("fetch", "-q", "origin")
+	wt.git("switch", "-q", "-c", "side")
+	at := wt.git("rev-parse", "HEAD")
+	merged := wt.git("commit-tree", "-p", at, "-p", "origin/main", "-m", "Merge", "origin/main^{tree}")
+	if blocker, err := moveToMerge(wt.repo, testBranch, merged); blocker != "" || err != errBranchMoved {
+		t.Errorf("moveToMerge = %q, %v; want %v", blocker, err, errBranchMoved)
+	}
+	if now := wt.git("rev-parse", "side"); now != at {
+		t.Errorf("side moved from %s to %s", at, now)
+	}
 }
 
 // A merge that conflicts makes no commit, and says where: the files, or what git
