@@ -3,8 +3,8 @@ package main
 import "slices"
 
 // Some records are ordered by what each says it comes after (Record.After): the
-// driver's own, of the steps a task enters and the calls it makes, and the
-// automated reviews it counts in a pass. So their order doesn't rest on clocks: a
+// driver's own, of the steps a task enters, the calls it makes and the notes that
+// wait for one, and the automated reviews it counts in a pass. So their order doesn't rest on clocks: a
 // task may move here from a machine whose clock is fast, or this machine's clock
 // may be set back, and a record on file is then timed later than the ones that
 // come after it.
@@ -12,7 +12,7 @@ import "slices"
 // isOrdered says whether the record is of one of those kinds, whichever command
 // wrote it.
 func (r Record) isOrdered() bool {
-	return r.Stepped() != nil || r.Called() != nil || r.CallEnded() != nil || r.AutomatedReview() != nil
+	return r.Stepped() != nil || r.Called() != nil || r.CallEnded() != nil || r.AutomatedReview() != nil || r.FollowedUp().waits()
 }
 
 // setAfter gives added back with After set on each ordered record: the latest

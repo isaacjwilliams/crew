@@ -46,3 +46,26 @@ func TestWorkerMovedOnWithNoKnownHead(t *testing.T) {
 		t.Errorf("WorkerMovedOn with no known head = %q, %v; want none", by, err)
 	}
 }
+
+// A note that waits for a call hasn't reached the worker. Once a call has taken
+// it in, it has.
+func TestWorkerMovedOnOnlyOnceItsNoteArrives(t *testing.T) {
+	task := learnTask(t, "## Log\n")
+	recordAt(t, task, 10, &Nudged{})
+	recordAt(t, task, 20, &FollowedUp{Note: "Go on."})
+	if by, err := task.WorkerMovedOn(""); err != nil || by != "" {
+		t.Errorf("WorkerMovedOn while a note waits = %q, %v; want none", by, err)
+	}
+	records := recordsAfter(t, task, 0)
+	step := newRecord("test", records)
+	step.Payload = &Stepped{Step: "implementing", Move: "dispatch"}
+	call := newRecord("test", append(records, step))
+	call.Payload = &Called{Step: step.ID, Session: "s1", Host: "tower"}
+	if err := task.AddRecords(step, call); err != nil {
+		t.Fatal(err)
+	}
+	recordAt(t, task, 30, &FollowedUp{Delivers: records[1].ID, Call: call.ID})
+	if by, err := task.WorkerMovedOn(""); err != nil || by != "a followup to its worker" {
+		t.Errorf("WorkerMovedOn once a call took the note in = %q, %v; want a followup", by, err)
+	}
+}

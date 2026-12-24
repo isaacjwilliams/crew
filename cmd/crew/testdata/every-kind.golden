@@ -21,7 +21,7 @@ a0000014 2026-11-25T10:19:00Z crew automated-review main.AutomatedReview{Number:
 a0000015 2026-11-25T10:20:00Z crew automated-review main.AutomatedReview{Number:2, At:time.Date(1, time.January, 1, 0, 0, 0, 0, time.UTC), From:"2222222222222222222222222222222222222222", Fork:"0000000000000000000000000000000000000000", Head:"3333333333333333333333333333333333333333", Reviewers:[]string{"claude"}, Failed:[]string(nil), Rounds:0, FindingCount:1, Replaces:"a0000014", Findings:[]main.Finding(nil)}
 a0000016 2026-11-25T10:21:00Z crew finding main.Finding{ID:"", Review:"a0000015", Number:1, Title:"Flipped", Severity:"should fix", Split:false, Flipped:true, PreExisting:false, Repeats:"", ReviewerSeverity:"", Outcome:main.FindingOutcome{Finding:"", Kind:"", Handling:worker.Handling{StillOpenFrom:0, Commits:[]worker.Commit(nil), InDescription:false, Instances:0, LeftUndone:worker.LeftUndone{Proposal:"", Why:""}, Proposal:"", Why:"", Approach:worker.Approach{Decided:"", Why:""}}, Text:"", Verdict:"", Severity:"", Flipped:false, PreExisting:false, Repeat:false}, Decided:false}
 a0000017 2026-11-25T10:22:00Z crew hand-over main.StatusChanged{To:"pr-open"}
-a0000018 2026-11-25T10:23:00Z crew nudge main.FollowedUp{}
+a0000018 2026-11-25T10:23:00Z crew nudge main.FollowedUp{Note:"", Delivers:"", Call:""}
 a0000019 2026-11-25T10:23:00Z crew nudge main.Nudged{Head:"abc1234", Resumed:true}
 a000001a 2026-11-25T10:24:00Z crew nudge main.Nudged{Head:"abc1234", Resumed:false}
 a000001b 2026-11-25T10:25:00Z crew nudge main.Nudged{Head:"", Resumed:false}
@@ -68,3 +68,5 @@ a0000043 2026-11-25T14:05:00Z crew resume main.LimitLifted{Limit:"a0000037"}
 a0000044 2026-11-25T14:06:00Z crew drive after ["a0000033" "a0000037"] main.Stepped{Step:"observing", Move:"Under", Round:0, Head:"", Why:"", Data:""}
 a0000045 2026-11-25T14:07:00Z crew drive main.Question{Kind:"split", Asker:"worker", For:"user", Text:"Split it in two?", Head:""}
 a0000046 2026-11-25T14:08:00Z crew answer main.Answered{Question:"a0000045", Text:"With one change: piece 1 takes the docs too.", Choice:"split"}
+a0000047 2026-11-25T14:09:00Z crew drive after ["a0000044"] main.FollowedUp{Note:"Keep the flag.", Delivers:"", Call:""}
+a0000048 2026-11-25T14:10:00Z crew drive main.FollowedUp{Note:"", Delivers:"a0000047", Call:"a0000041"}

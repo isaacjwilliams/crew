@@ -68,8 +68,8 @@ func (t Task) NudgedWithoutProgress(head string) (bool, error) {
 // nudge asked the lead, or "" when nothing does. Any of these is enough: the
 // branch's head (head, empty when unknown) isn't the commit it asked at; the
 // task's status changed to anything but needs-input, which crew tick sets for
-// the question itself; or the worker was sent a followup, the lead's answer
-// among them.
+// the question itself; or a followup reached the worker, the lead's answer
+// among them. A note that still waits for a call hasn't reached it.
 func (t Task) WorkerMovedOn(head string) (string, error) {
 	records, err := t.Records()
 	if err != nil {
@@ -87,7 +87,7 @@ func (t Task) WorkerMovedOn(head string) (string, error) {
 			return "", nil
 		case s != nil && s.To != NeedsInput:
 			return "status " + string(s.To), nil
-		case r.FollowedUp() != nil:
+		case r.FollowedUp() != nil && !r.FollowedUp().waits():
 			return "a followup to its worker", nil
 		}
 	}
