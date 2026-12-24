@@ -11,7 +11,9 @@ import "errors"
 // The base crew records with its own restack isn't one, and nor is a draft's: its
 // branch is cut from its base later. A session that has moved the branch itself
 // records its base with crew set too. The branch no longer starts at Start then,
-// so the driver passes that record over.
+// so the driver passes that record over. When the branch was moved onto newer
+// commits of its old parent's instead, it's still off its base, and the driver gives
+// it that base again from there (movedWithOldParent).
 type BaseGiven struct {
 	From  string `json:"from,omitempty"` // the base it had, if any
 	To    string `json:"to,omitempty"`   // the one it was given; empty when its base was cleared

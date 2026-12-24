@@ -23,26 +23,22 @@ type givenBase struct {
 // base_sha tells where the branch starts: every move of it leaves another.
 func (idx Branches) givenOffParent(t Task, records []Record, repo string) *givenBase {
 	start := t.Get("base_sha")
-	var since []Item // the bases t was given while its branch started where it does
+	from := builtOn(records, start)
+	parent, stacked := idx.parentWith(t, from)
+	if !stacked {
+		return nil // built on main, say: it holds no other task's commits
+	}
+	if t.Base() == "" || t.Base() == from {
+		return nil // cleared, or set back
+	}
+	var since []Item // t's base, each time it was given while the branch started where it does
 	for _, g := range items(records, kindBaseGiven) {
-		if g.BaseGiven().Start == start {
+		if g.BaseGiven().Start == start && g.BaseGiven().To == t.Base() {
 			since = append(since, g)
 		}
 	}
 	if len(since) == 0 {
-		return nil
-	}
-	builtOn := since[0].BaseGiven().From
-	if t.Base() == "" || t.Base() == builtOn {
-		return nil // cleared, or set back
-	}
-	since = slices.DeleteFunc(since, func(g Item) bool { return g.BaseGiven().To != t.Base() })
-	if len(since) == 0 {
 		return nil // changed by no crew command
-	}
-	parent, stacked := idx.parentWith(t, builtOn)
-	if !stacked {
-		return nil // built on main, say: it holds no other task's commits
 	}
 	if slices.ContainsFunc(since, Item.seenOnBase) {
 		return nil
@@ -51,6 +47,45 @@ func (idx Branches) givenOffParent(t Task, records []Record, repo string) *given
 		return nil // someone has moved the branch
 	}
 	return &givenBase{since[len(since)-1], parent}
+}
+
+// builtOn is the base a task had when its branch started at start, before anyone
+// gave it another. It's empty when nobody has.
+func builtOn(records []Record, start string) string {
+	for _, g := range items(records, kindBaseGiven) {
+		if g.BaseGiven().Start == start {
+			return g.BaseGiven().From
+		}
+	}
+	return ""
+}
+
+// movedWithOldParent is t's base, to be given again from where its branch starts
+// now, when someone has moved the branch along with its old parent's since: onto
+// that parent's rebased commits, say. The branch has left the commit it started at,
+// but it's still off its base. It's nil when there's nothing to give again.
+func (idx Branches) movedWithOldParent(t Task, records []Record, repo string) *BaseGiven {
+	given := items(records, kindBaseGiven)
+	if len(given) == 0 {
+		return nil
+	}
+	was := given[len(given)-1].BaseGiven().Start
+	from := builtOn(records, was)
+	if _, stacked := idx.parentWith(t, from); !stacked || t.Base() == "" || t.Base() == from {
+		return nil
+	}
+	start, err := git(repo, "merge-base", "refs/remotes/origin/"+from, "refs/heads/"+t.Branch())
+	if err != nil {
+		return nil
+	}
+	// The old parent's commits up to start are news only when they're in none of
+	// these: a call may have kept some that were there before.
+	for _, known := range []string{was, t.Get("base_sha"), "refs/remotes/origin/" + idx.effectiveBase(t)} {
+		if gitOK(repo, "merge-base", "--is-ancestor", start, known) {
+			return nil
+		}
+	}
+	return &BaseGiven{From: from, To: t.Base(), Start: start}
 }
 
 // takenBy says whether r, the rebase onto the base, needs no call: the old parent

@@ -322,10 +322,30 @@ func (d driver) readBases(p *Project) (unread, unfetched, err error) {
 	return unread, unfetched, d.noteBases(p, d.task, onGitHub, parentOnGitHub, byCrewDrive)
 }
 
-// noteRestacked records the task's base when the branch has been moved onto it
-// already (restackedOnto). Call it with the ledger lock held.
+// noteRestacked records where the branch starts once someone has moved it: on its
+// base (restackedOnto), or still on its old parent (movedWithOldParent). Call it
+// with the ledger lock held.
 func (d driver) noteRestacked(p *Project) error {
 	t, idx := d.task, d.branches(p.Name)
+	records, err := t.Records()
+	if err != nil {
+		return err
+	}
+	if again := idx.movedWithOldParent(t, records, p.Repo()); again != nil {
+		// The record goes first: base_sha without it would say the branch is
+		// off no old parent.
+		err := d.record("moved with its old parent", func(add func(Payload) Record) error {
+			add(again)
+			return nil
+		})
+		if err == nil {
+			err = moveBaseSHA(t, again.Start)
+		}
+		if err == nil {
+			err = d.commitWrite("where its branch starts")
+		}
+		return err
+	}
 	onto := idx.restackedOnto(t, p.Repo())
 	if onto == "" {
 		return nil

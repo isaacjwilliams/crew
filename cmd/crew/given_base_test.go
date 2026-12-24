@@ -61,3 +61,43 @@ func TestGivenOffParent(t *testing.T) {
 		})
 	}
 }
+
+// A branch someone moved is off its base again when it starts on commits of its old
+// parent's that neither it nor its base had before.
+func TestMovedWithOldParent(t *testing.T) {
+	const parent, other = "agent/parent", "agent/other"
+	r := newParentAndChild(t)
+	for _, c := range []struct {
+		name     string
+		base     string // the task's base now; other when empty
+		parentAt string // origin's agent/parent
+		otherAt  string // origin's agent/other; the same as main when empty
+		onto     string // where the branch was moved
+		baseSHA  string // the task's; where the branch started when it was given the base, when empty
+		want     string
+	}{
+		{name: "onto its old parent's new tip", parentAt: r.squashed, onto: r.squashed, want: r.squashed},
+		{name: "onto that tip, when the base has it", parentAt: r.squashed, otherAt: r.squashed, onto: r.squashed},
+		{name: "onto that tip, when it started on work that had it", parentAt: r.squashed, onto: r.squashed, baseSHA: r.childOn(r.squashed)},
+		{name: "onto that tip, with its old base back", base: parent, parentAt: r.squashed, onto: r.squashed},
+		{name: "keeping some of its old parent's commits", parentAt: r.parent, onto: r.parent + "~1"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			idx, child := r.childMoved(PROpen, "main", cmp.Or(c.base, other), cmp.Or(c.otherAt, r.start))
+			r.git("update-ref", "refs/remotes/origin/agent/parent", c.parentAt)
+			r.git("update-ref", "refs/heads/agent/child", r.childOn(c.onto))
+			if err := child.Set("base_sha", cmp.Or(c.baseSHA, r.parent)); err != nil {
+				t.Fatal(err)
+			}
+			given := newRecord("test", nil)
+			given.Payload = &BaseGiven{From: parent, To: other, Start: r.parent}
+			got := ""
+			if again := idx.movedWithOldParent(child, []Record{given}, r.repo); again != nil {
+				got = again.Start
+			}
+			if got != c.want {
+				t.Errorf("it's given its base again from %q, want %q", got, c.want)
+			}
+		})
+	}
+}

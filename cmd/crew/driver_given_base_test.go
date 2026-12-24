@@ -239,6 +239,33 @@ func TestAGivenBaseWithoutTheParentsWorkGoesToACall(t *testing.T) {
 	}
 }
 
+// A branch someone has moved onto its old parent's rebased commits is still off the
+// base its task was given: it goes to a call, told where its own commits start now,
+// and the PR stays put.
+func TestABranchMovedWithItsOldParentGoesToACall(t *testing.T) {
+	for _, base := range []string{"main", otherBranch} {
+		for at, step := range map[string]worker.Step{"with the user": worker.WithUser{}, "at a step": worker.Observing{}} {
+			t.Run("given "+base+", "+at, func(t *testing.T) {
+				f, task, _ := handedOverOnAParent(t)
+				f.otherTask(t, otherBranch)
+				f.giveBase(t, task, base)
+				parentRebased(t, f)
+				f.moveBranch(t, task, "origin/"+parentBranch)
+				before, moves := f.branchState(t), []string{moveConflicted}
+				if at == "with the user" {
+					moves = []string{"ParentMoved", moveConflicted}
+				}
+				entered := f.followed(t, task, step, moves...)
+				if start := f.tipOf(t, parentBranch); !strings.HasSuffix(entered.Why, "the ones after "+start) || task.Get("base_sha") != start {
+					t.Errorf("the call is told %q, and base_sha is %s; want the task's own commits to start at %s", entered.Why, task.Get("base_sha"), start)
+				}
+				f.wantUntouched(t, task, before)
+				f.wantPR(t, parentBranch)
+			})
+		}
+	}
+}
+
 // Once the call has moved the branch of a task that was with the user, crew
 // points the PR at the new base, and the task is back with the user.
 func TestATaskWhoseCallReachedItsGivenBaseIsBackWithTheUser(t *testing.T) {
