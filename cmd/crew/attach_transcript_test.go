@@ -21,6 +21,7 @@ func TestTheTranscriptTellsWhatACallDid(t *testing.T) {
 			[]agent.Event{agent.Said{Text: "I'll read the brief, then the code it names.\nThen I'll plan."}},
 			[]string{"I'll read the brief, then", "the code it names.", "Then I'll plan."},
 		},
+
 		"a tool call by its input's first text, and the start of its result": {
 			[]agent.Event{
 				agent.ToolCall{ID: "1", Tool: "Bash", Input: `{"timeout":5,"command":"go test\n ./...","description":"Test"}`},
@@ -31,6 +32,10 @@ func TestTheTranscriptTellsWhatACallDid(t *testing.T) {
 		"a tool call whose input has no text, and a result that failed": {
 			[]agent.Event{agent.ToolCall{ID: "1", Tool: "Pick", Input: `{"n":3}`}, agent.ToolDone{ID: "1", Output: "no 3", Failed: true}},
 			[]string{`Pick: {"n":3}`, "  failed: no 3"},
+		},
+		"a tool call that gave nothing": {
+			[]agent.Event{agent.ToolCall{ID: "1", Tool: "Bash", Input: `{"command":"true"}`}, agent.ToolDone{ID: "1"}},
+			[]string{"Bash: true"},
 		},
 		"a subagent's work, under the call that started it, named again after other work": {
 			[]agent.Event{
@@ -61,6 +66,7 @@ func TestTheTranscriptTellsWhatACallDid(t *testing.T) {
 			[]agent.Event{agent.Said{Text: "\x1b[2J\x1b[31mred\x1b[0m\ttab"}},
 			[]string{"red    tab"},
 		},
+
 	} {
 		t.Run(name, func(t *testing.T) {
 			var shown callTranscript
@@ -78,6 +84,9 @@ func TestTheTranscriptTellsWhatACallDid(t *testing.T) {
 // width, however the text before it wraps.
 func TestAPlaceInTheTranscriptHoldsAtAnyWidth(t *testing.T) {
 	var shown callTranscript
+	if at := shown.lineOf(shown.placeOf(0, 26), 26); at != 0 {
+		t.Errorf("before anything is told, the place is at line %d", at)
+	}
 	shown.newCall("Call 1")
 	for _, e := range []agent.Event{
 		agent.Said{Text: "one two three four five six seven eight nine ten\neleven\n\ntwelve"},
@@ -97,6 +106,9 @@ func TestAPlaceInTheTranscriptHoldsAtAnyWidth(t *testing.T) {
 				t.Errorf("at width %d, the line %q is at %q", width, line, to[at])
 			}
 		}
+	}
+	if at := shown.lineOf(transcriptPlace{entry: 99}, 26); at != len(from) {
+		t.Errorf("a place from a longer transcript is at line %d, want the end, %d", at, len(from))
 	}
 }
 
@@ -128,7 +140,8 @@ func TestWhatAnAgentWritesCannotDisturbTheScreen(t *testing.T) {
 		shown.tell(agent.ToolDone{Agent: parent, ID: id, Output: text})
 		parent = id
 	}
-	for width := 12; width <= 60; width++ {
+	// From wide to narrow, so lines still wrapped for the last width would run past.
+	for width := 60; width >= 12; width-- {
 		for _, line := range shown.lines(width) {
 			if ansi.StringWidth(line) > width {
 				t.Errorf("at width %d, a line runs past it: %q", width, line)
@@ -147,12 +160,25 @@ func TestTheTranscriptEndsWithWhereTheTaskStands(t *testing.T) {
 	for range 2 {
 		shown.stands("It waits on the user.")
 	}
-	shown.crewSaid("synced\n")
+	shown.crewSaid("synced\nrestacked\n")
 	shown.stands("It waits on the user.")
 	shown.stands("Crew goes on.")
 	shown.newCall("Call 2")
 	shown.stands("")
-	want := []string{"", "It waits on the user.", "crew: synced", "", "It waits on the user.", "", "Crew goes on.", "Call 2"}
+	want := []string{"", "It waits on the user.", "crew: synced", "crew: restacked", "", "It waits on the user.", "", "Crew goes on.", "Call 2"}
+	if got := uncoloredLines(shown.lines(80)); !slices.Equal(got, want) {
+		t.Errorf("the transcript is %q, want %q", got, want)
+	}
+}
+
+// Work a call left in the background isn't told as ending in the next call, which
+// never had it.
+func TestACallStartsWithNothingInTheBackground(t *testing.T) {
+	var shown callTranscript
+	shown.tell(agent.Background{Running: []string{"a server"}, IDs: []string{"1"}})
+	shown.newCall("Call 2")
+	shown.tell(agent.Background{})
+	want := []string{"started in the background: a server", "Call 2"}
 	if got := uncoloredLines(shown.lines(80)); !slices.Equal(got, want) {
 		t.Errorf("the transcript is %q, want %q", got, want)
 	}
