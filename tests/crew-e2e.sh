@@ -1097,8 +1097,9 @@ check "cleanup --force removes the worktree a failed dispatch left, and the bran
 echo 'flock -n "$CREW_HOME/.crew.lock" true && echo ledger-unlocked' >"$HOME/wt-hook-cmd"
 out=$(crew dispatch 4 2>&1)
 check "worktrunk dispatch starts a worker" '[[ $(crew get 4 status) == working && -n $(crew get 4 worker_job) ]]'
+git fetch -q origin   # or a dispatch that fetched nothing would match an origin/main as stale as its own
 check "the dispatch after that cleanup starts the branch at origin's current tip, and records it" '[[ $(git -C "$WT4" rev-parse HEAD) == $(git rev-parse origin/main) && $(crew get 4 base_sha) == $(git rev-parse origin/main) ]]'
-git -C "$SB/webapp" fetch -q origin; git -C "$SB/webapp" merge -q --ff-only origin/main   # later steps push from main; fetched here, so they don't rest on the dispatch above
+git -C "$SB/webapp" merge -q --ff-only origin/main   # later steps push from main
 check "wt creates the worktree under WORK_ROOT on the task branch" '[[ $(crew get 4 worktree) == "$WT4" && $(git -C "$WT4" branch --show-current) == agent/instance-per-worktree ]]'
 check "wt switch gets --create, the base and the path" 'grep -F -- "switch --no-cd --format json --config-set worktree-path=\"$WT4\" --create --base origin/main agent/instance-per-worktree" "$HOME/wt-calls.log" >/dev/null'
 check "the pre-start hook ran" '[[ -f $WT4/.instance.yml ]] && grep -qx "pre-start agent/instance-per-worktree" "$HOME/wt-hooks.log"'
