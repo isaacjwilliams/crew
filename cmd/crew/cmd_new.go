@@ -657,7 +657,7 @@ func (c *Crew) checkReadyForUser(p *Project, t Task) error {
 		return fail("can't tell whether automated review has run for this task: %v", err)
 	}
 	if awaits {
-		return refuse("RefusedNoReview", worker.HandingOver.RefusedNoReview,
+		return refuse(moveRefusedNoReview, worker.HandingOver.RefusedNoReview,
 			"automated review hasn't run for this task", ": run a pass of automated review, then hand over again")
 	}
 	return nil
