@@ -45,7 +45,8 @@ func briefReviewer(p *Project, t Task, reviewer string, r reviewRange, dir, earl
 }
 
 // reviewerPrompt is what reviewer is asked to do, with the scope and the files in
-// paths. Both reviewers get the same but for how to return. earlier is as
+// paths. Both reviewers get the same but for how to return. It says what the
+// prompts in the pr-review skill's step 4 do: change both. earlier is as
 // briefReviewer has it.
 func reviewerPrompt(reviewer string, paths map[string]string, earlier string) (string, error) {
 	var parts [3]string

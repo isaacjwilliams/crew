@@ -131,7 +131,7 @@ For every call, crew checks that the return decodes into its result type (a work
 | `GatheringEvidence` | judges: runs each criterion's check, and never commits | session | an item per criterion, naming a commit that holds the branch's own work as it is now (`crew hand-over`'s checks, run early), and `Held` for each; a user check only where a `user_check` record allows one; the head hasn't moved: a call whose commit changed the branch's own work enters the step again (`Committed`), and one that returned leaving an uncommitted change waits for the lead's answer about it. crew records an `evidence` record for each criterion, in the commit with the move, and one whose check failed says so | that the output is what the command printed, and that `Held` is true: crew doesn't rerun checks. The PR shows the output for the user to judge |
 | `FixingEvidence` | changes code | session, with what each failed check showed | a head that didn't move needs a `Summary` saying what was done instead (a service restarted, say), and owes no review of its own (`FixedOutsideCode`) | that the fix makes the check hold: `GatheringEvidence` runs it again |
 | `OpeningPR` | writes the PR's text, and changes no code | session writes the text; crew fills `templates/pr-body.md` from it and the evidence records, runs `gh pr create --draft`, and records `pr` | each field present | the text: crew assembles the body around it |
-| `Reviewing` | judges | side: role `reviewer`; Codex as crew's own process ([how](#a-review-pass)). crew records the `automated_review` and a `finding` for each finding before any code changes | the review read up to the head the call started on, from the fork point or the last review's head; its reviewers are ones crew knows, and whether the Claude reviewer reported; every finding has a severity crew knows and only the labels it can carry (the checks `crew finding` makes today). It changes nothing, so the head hasn't moved | the findings: they're the reviewers' reading |
+| `Reviewing` | judges | side: role `reviewer`; Codex as crew's own process ([how](#a-review-pass)). crew records the `automated_review` and a `finding` for each finding before any code changes | the review read up to the head the call started on, from the fork point or the last review's head; its reviewers are ones crew knows, and whether the Claude reviewer reported; every finding has a severity crew knows and only the labels it can carry (the checks `crew finding` makes today). The reviewers work in copies, so what they change isn't checked | the findings: they're the reviewers' reading |
 | `AddressingReview` | changes code, or settles a finding without a change | session; crew records an `outcome` for each finding | every finding of the review has a verdict and an outcome, whose fields fit its kind, and one still open from an earlier review names one before its finding's own (the `outcome` record's checks); each commit an outcome names is on the branch; a diagnosis where [The diagnosis](#a-review-pass) requires one | that a fix fixes its finding, which the next review reads; and the diagnosis's content |
 | `HandingOver` | crew's own | crew runs `crew hand-over`'s checks, writes the PR's whole body from the records (`gh pr edit`), checks again in case they changed meanwhile, posts the summary of a pass that ended since the last hand-over, and at the first hand-over runs `gh pr ready` when `pr_mode` is ready, unless the pass ended out of budget while still fixing ([decided](#whats-decided-and-whats-a-sketch)) | after `gh pr ready`, the PR isn't a draft | |
 | `WithUser` | waits: pr-open | crew reads GitHub (`crew sync`, `crew feedback`), git and the ledger for its outside moves | | |
@@ -225,7 +225,9 @@ A pass goes on through `AddressingReview.ReviewAgain`, and through `GatheringEvi
 | `repo` | yes | the pass's summary comment: its ending lists the commits and carries the diagnosis. Each later hand-over edits that comment when the list has changed (a second post in the same pass edits the first, as `crew review-summary` does today), so a fix after the pass ends is on it too |
 | `repo` | no | the hand-over's notice (`crew status`, and the lead's report), with the PR left alone ([decided](#whats-decided-and-whats-a-sketch)): the body is the repo's own, byte for byte, and the project wants no summary comment, so no place on the PR fits |
 
-**Who writes the briefing, and how Codex runs.** crew writes the reviewers' briefing (`reviewBriefing`), as it does the observer's: a template with the headings of the skill's step 3, whose scope names the range and whose stated intent holds, verbatim and no more, the user's quoted request, the user's recorded decisions, the user's review comments, the PR's title and body as crew has them on record, which may differ from what GitHub shows, and the commits' messages. The brief's objective, gates and Context stay out, so a reviewer doesn't inherit the lead's framing; the gates still show in the PR body's Evidence list, where it has one. For how to verify, it points at the repo's AGENTS.md, where the skill quotes the commands: picking them out takes judgment, and no call writes it. It's made from the records, the task file and git, and says so when the request, the PR's title or its body isn't there. The title is only in `OpeningPR`'s return, so a PR opened before the cutover has none. The rubric goes in the reviewers' prompts, as the skill has it. Later reviews also get the earlier-reviews file the skill describes, read after the reviewer's own findings. **crew picks the review's range by the rule in the `pr-review` skill's step 2** (`nextReviewRange`: from the last reviewed head when it is an ancestor of the branch with commits after it and the fork point is the same, otherwise from the fork point). It's deterministic, so no call makes it. `Reviewing` has no worker. Codex, when it's turned on, runs as crew's own process in the worktree, through `crew codex`'s code, not through the agent interface, as the skill runs it today. Both reviewers read the branch cold. A reviewer that fails to report is run again once inside the step.
+**Who writes the briefing, and how Codex runs.** crew writes the reviewers' briefing (`reviewBriefing`), as it does the observer's: a template with the headings of the skill's step 3, whose scope names the range and whose stated intent holds, verbatim and no more, the user's quoted request, the user's recorded decisions, the user's review comments, the PR's title and body as crew has them on record, which may differ from what GitHub shows, and the commits' messages. The brief's objective, gates and Context stay out, so a reviewer doesn't inherit the lead's framing; the gates still show in the PR body's Evidence list, where it has one. For how to verify, it points at the repo's AGENTS.md, where the skill quotes the commands: picking them out takes judgment, and no call writes it. It's made from the records, the task file and git, and says so when the request, the PR's title or its body isn't there. The title is only in `OpeningPR`'s return, so a PR opened before the cutover has none. Each reviewer's prompt names files of its own that hold the briefing and the rubric (`driver_reviewer_brief.go`). The rubric is crew's copy of the skill's, whose section on the report's shape gives way to the prompt's: a reviewer returns fields, not Markdown. A test keeps the two the same but for that. Later reviews also get the earlier-reviews file the skill describes, read after the reviewer's own findings. **crew picks the review's range by the rule in the `pr-review` skill's step 2** (`nextReviewRange`: from the last reviewed head when it is an ancestor of the branch with commits after it and the fork point is the same, otherwise from the fork point). It's deterministic, so no call makes it. `Reviewing` has no worker. Codex, when it's turned on, runs as crew's own process, through `crew codex`'s code, not through the agent interface, as the skill runs it today, and beside the Claude reviewer's call, held to a schema as that call is. Both reviewers read the branch cold, each in a clone of its own at the head under review: it has no remote, it's made anew for each run, and it's gone after the review. So a reviewer that edits, commits or pushes changes nothing of the task's. The clone holds only what's committed: no installed dependencies, and no `origin/…` refs.
+
+A reviewer that fails to report is run again once inside the step. A report crew can't read whole counts as none, never as one with no findings. The Claude reviewer's calls are on record, so its limit is counted from there, and the next driver takes a report it left. Its usage limit ends the review with no return, as any call's does, and the next driver runs the reviewers again. Codex's runs aren't on record: a limit of its own counts as a run that didn't report, and a driver that takes over runs it again.
 
 **Who matches the findings.** No call between the reviewers and `AddressingReview` ([decided](#whats-decided-and-whats-a-sketch), 2026-12-14). crew records every finding with the severity its reviewer gave, and joins no findings that are one defect. `AddressingReview` then does the author's part (the skill's steps 5 and 7): it matches the findings that are one defect, checks each against the code, gives each a verdict and the severity it holds it at, settles `PreExisting` against the fork point, and acts. crew marks a finding flipped when it records the review, by reading the earlier reviews' records.
 
@@ -762,20 +764,31 @@ type (
 		Notes     string `json:"notes"`
 	}
 	Reviewed struct { // what Reviewing returns, which crew records before any fix
-		From      Commit    `json:"from"` // the commits the reviewers read, in full
-		Head      Commit    `json:"head"`
-		Fork      Commit    `json:"fork"`
-		Reviewers []string  `json:"reviewers"`        // claude, and codex when it ran
-		Failed    []string  `json:"failed,omitempty"` // those that didn't report
-		Findings  []Finding `json:"findings"`         // in the order the review numbers them; none: nothing wrong
+		From      Commit     `json:"from"` // the commits the reviewers read, in full
+		Head      Commit     `json:"head"`
+		Fork      Commit     `json:"fork"`
+		Reviewers []string   `json:"reviewers"`            // claude, and codex when it ran
+		Failed    []string   `json:"failed,omitempty"`     // those that didn't report
+		CodexRuns []CodexRun `json:"codex_runs,omitempty"` // each run's cost, and why it didn't report if so
+		Findings  []Finding  `json:"findings"`             // in the order the review numbers them; none: nothing wrong
 	}
 	Finding struct {
-		Reviewer    string `json:"reviewer"` // claude or codex: each report is recorded as it is
-		Severity    string `json:"severity"` // the severity its reviewer gave, in the rubric's words
+		Reviewer string `json:"reviewer"`          // claude or codex: each report is recorded as it is
+		Flipped  bool   `json:"flipped,omitempty"` // an earlier review settled it as not a defect and this one holds it at must or should fix; crew works it out from the earlier reviews' records
+		Reported
+	}
+	// Report is what each reviewer returns. Codex's holds could_not_review too,
+	// since it can't ask a question.
+	Report struct {
+		Findings []Reported `json:"findings"`
+	}
+	Reported struct { // a finding as its reviewer wrote it
 		Title       string `json:"title"`
-		Flipped     bool   `json:"flipped,omitempty"` // an earlier review settled it as not a defect and this one holds it at must or should fix; crew works it out from the earlier reviews' records
-		PreExisting bool   `json:"pre_existing,omitempty"`
-		Repeats     string `json:"repeats,omitempty"` // the earlier finding its reviewer marked it a repeat of, as "<review>.<finding>"
+		Severity    string `json:"severity"` // in the rubric's words
+		PreExisting bool   `json:"pre_existing"`
+		Repeats     string `json:"repeats"` // the earlier finding its reviewer marked it a repeat of, as "<review>.<finding>", or ""
+		Place       string `json:"place"`   // where it points
+		Text        string `json:"text"`
 	}
 	// ReviewAddressed is what AddressingReview returns: the author's verdict and
 	// the outcome of each finding.
