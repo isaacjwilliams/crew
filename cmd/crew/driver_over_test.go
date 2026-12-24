@@ -250,19 +250,50 @@ func TestDriverStartsNoCallForATaskThatsJustOver(t *testing.T) {
 	wantMoves(t, task, "Abandon")
 }
 
-// A task the user ends while crew does the work of a return, before its move is
-// on record, makes its last move instead of that one.
+// A task the user ends while crew takes its call's return, however crew gets on
+// with it, drops the return and makes its last move, and no other. Its call
+// counts as cut short, and ends with everything it started.
 func TestDriverMakesNoOtherMoveForATaskThatsJustOver(t *testing.T) {
-	f := newTestCrew(t, "git")
-	nothingLeftRunning(t)
-	task := f.taskAt(t, worker.OpeningPR{})
-	openingPRDoes(t, func(driver) error { end(t, task, Merged); return nil })
-	a := watched(t, agenttest.Returns(prText))
-	if err := f.driveWith(task, a); err != nil {
-		t.Fatal(err)
+	observed := stepMove{"Nothing", worker.Exhaling{}}
+	for name, c := range map[string]struct {
+		step   worker.Step
+		result string
+		take   func(end func()) returned // what crew takes from the return, calling end on the way
+	}{
+		"crew refuses it": {worker.Observing{}, foundNone, func(end func()) returned {
+			return returned{next: observed, stepCheck: func(driver, []Record) error { end(); return errors.New("refused") }}
+		}},
+		"its work fails": {worker.Observing{}, foundNone, func(end func()) returned {
+			return returned{next: observed, work: func(driver) error { end(); return errors.New("GitHub is down") }}
+		}},
+		"its work is done": {worker.Observing{}, foundNone, func(end func()) returned {
+			return returned{next: observed, work: func(driver) error { end(); return nil }}
+		}},
+		"its work is done, and a spike has concluded": {worker.Trying{}, `{"result":{"conclusion":"yes"}}`, func(end func()) returned {
+			return returned{next: stepMove{"Concluded", worker.Delivered{}}, work: func(driver) error { end(); return nil }}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			allowGroups(t)
+			watchSoon(t)
+			task := f.taskAt(t, c.step)
+			a := watched(t, agenttest.Returns(c.result))
+			a.during = func() { runInGroup(t, a.started[0].Group) }
+			swapReading(t, func(worker.Step) reading {
+				return func(json.RawMessage) (returned, error) {
+					return c.take(func() { end(t, task, Abandoned) }), nil
+				}
+			})
+
+			if err := f.driveWith(task, a); err != nil {
+				t.Fatal(err)
+			}
+			wantMade(t, callsMade(t, task, a), []made{{"a", callCutShort, told(c.step)}})
+			wantNoneRunning(t, a)
+			wantMoves(t, task, "Abandon")
+		})
 	}
-	wantMade(t, callsMade(t, task, a), []made{{"a", callCutShort, told(worker.OpeningPR{})}})
-	wantMoves(t, task, "Merged")
 }
 
 // Once a task has made its last move, a driver has nothing left to do for it.

@@ -217,10 +217,7 @@ func seeOutput(spec agent.Spec) string { return " (its output is in " + spec.Out
 // even when the time the agent gave is already past, or it could run into the
 // limit again and again. Otherwise stay returns nil, so drive's loop carries on.
 func (d driver) stay(step worker.Step, ended CallEnded) error {
-	err := d.write(step.Name()+"'s call "+string(ended.Outcome), func(add func(Payload) Record) error {
-		add(&ended)
-		return nil
-	})
+	err := d.recordEnd(step.Name()+"'s call "+string(ended.Outcome), ended)
 	how := howItEnded(ended)
 	if err != nil {
 		return fail("%s stays at %s, since %s (and crew couldn't record that: %v)", d.task.ID(), step.Name(), how, err)
@@ -231,6 +228,21 @@ func (d driver) stay(step worker.Step, ended CallEnded) error {
 	}
 	d.printf("%s\n", stays)
 	return nil
+}
+
+// recordEnd records the end of a call that makes no move, in a commit that says
+// what. Once the task is over, a call only ends cut short, with nothing it
+// started left running: any other end is refused, and pickUp ends the call.
+func (d driver) recordEnd(what string, ended CallEnded) error {
+	return d.write(what, func(add func(Payload) Record) error {
+		if ended.Outcome != callCutShort {
+			if err := d.refuseIfOver(); err != nil {
+				return err
+			}
+		}
+		add(&ended)
+		return nil
+	})
 }
 
 // howItEnded says how a call that made no move ended.
@@ -270,10 +282,7 @@ func (d driver) take(step worker.Caller, ended CallEnded, got returned) error {
 // keep records the end of step's call, which returned but whose work failed
 // with why, and fails with why.
 func (d driver) keep(step worker.Caller, ended CallEnded, why error) error {
-	err := d.write(step.Name()+"'s call returned; its work waits", func(add func(Payload) Record) error {
-		add(&ended)
-		return nil
-	})
+	err := d.recordEnd(step.Name()+"'s call returned; its work waits", ended)
 	if err != nil {
 		return fail("%s goes no further: its call %s returned, but crew couldn't do its work (%v), nor record its end: %v", d.task.ID(), ended.Call, why, err)
 	}
@@ -365,14 +374,16 @@ func (d driver) stepped(step worker.Step, next stepMove) (*Stepped, error) {
 	if err := worker.CheckMoveFrom(step, next.name); err != nil {
 		return nil, err
 	}
-	_, goesOn := next.to.(worker.Ongoing) // after any move but the last
-	if goesOn {
-		if err := d.refuseIfOver(); err != nil {
-			return nil, err
-		}
+	over, err := d.overNow()
+	if err != nil {
+		return nil, err
+	}
+	last := over != nil && next.name == over.next.name
+	if over != nil && !last {
+		return nil, errors.New(over.why)
 	}
 	head, err := branchHead(d.task)
-	if err != nil && goesOn {
+	if err != nil && !last {
 		return nil, err
 	}
 	data, err := worker.Data(next.to)
