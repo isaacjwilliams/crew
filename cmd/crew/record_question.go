@@ -23,18 +23,19 @@ type QuestionKind string
 
 const (
 	QuestionWorker       QuestionKind = "worker"       // a worker needs a decision (crew ask)
-	QuestionSplit        QuestionKind = "split"        // a worker proposes smaller pieces for its branch (crew ask --split)
+	QuestionSplit        QuestionKind = "split"        // a worker proposes smaller pieces for its branch (crew ask --split, or the driver)
 	QuestionParked       QuestionKind = "parked"       // a lead parks a draft for the user (crew ask)
 	QuestionCollaborator QuestionKind = "collaborator" // a collaborator commented on the PR (crew feedback)
 	QuestionNudge        QuestionKind = "nudge"        // a worker stalled again, or its worktree is gone (crew nudge)
 	QuestionRedCI        QuestionKind = "red-ci"       // CI is still red past MAX_CI_FIXES (crew ci-fix)
 	QuestionRetryLimit   QuestionKind = "retry-limit"  // a step's calls keep ending refused or failed (the driver)
 	QuestionHandOver     QuestionKind = "hand-over"    // crew refused the hand-over too often, or for the brief (the driver)
+	QuestionOpenPieces   QuestionKind = "open-pieces"  // a split was chosen: open its pieces and abandon the task (the driver)
 	QuestionBase         QuestionKind = "base"         // a step's base check found the task's parent abandoned (the driver)
 )
 
 var (
-	questionKinds = []QuestionKind{QuestionWorker, QuestionSplit, QuestionParked, QuestionCollaborator, QuestionNudge, QuestionRedCI, QuestionRetryLimit, QuestionHandOver, QuestionBase}
+	questionKinds = []QuestionKind{QuestionWorker, QuestionSplit, QuestionParked, QuestionCollaborator, QuestionNudge, QuestionRedCI, QuestionRetryLimit, QuestionHandOver, QuestionOpenPieces, QuestionBase}
 	answerers     = []string{"user", "lead", "goal-lead"}
 	// askers are the roles that ask each kind of question; a collaborator asks
 	// by their @login.
@@ -46,6 +47,7 @@ var (
 		QuestionRedCI:      {"crew"},
 		QuestionRetryLimit: {"crew"},
 		QuestionHandOver:   {"crew"},
+		QuestionOpenPieces: {"crew"},
 		QuestionBase:       {"crew"},
 	}
 )

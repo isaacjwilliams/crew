@@ -102,24 +102,24 @@ func (d driver) answered(question string, back func(answer string) worker.Step) 
 	if err != nil {
 		return nil, fail("%v", err)
 	}
-	_, answer, ok := answerTo(records, question)
-	if !ok {
+	_, answer := answerTo(records, question)
+	if answer == nil {
 		return nil, nil
 	}
 	// The step doesn't hold the answer: callPrompt reads it from the records.
-	return &stepMove{moveAnswered, back(answer)}, nil
+	return &stepMove{moveAnswered, back(answer.Text)}, nil
 }
 
-// answerTo is the text of the question on record with the ID id, and its latest
-// answer. ok is false while it has none.
-func answerTo(records []Record, id string) (question, answer string, ok bool) {
+// answerTo is the question on record with the ID id, and its latest answer.
+// Both are nil while it has none.
+func answerTo(records []Record, id string) (*Question, *Answered) {
 	for _, q := range items(records, kindQuestion) {
 		if q.ID == id && !q.Open() {
 			settled := q.Settled()
-			return q.Question().Text, settled[len(settled)-1].Answered().Text, true
+			return q.Question(), settled[len(settled)-1].Answered()
 		}
 	}
-	return "", "", false
+	return nil, nil
 }
 
 // callPrompt is the prompt of step's next call, in session: the step's own, then
@@ -197,9 +197,9 @@ func answersTold(records []Record) []string {
 			continue
 		}
 		asked = append(asked, q.ID)
-		question, answer, ok := answerTo(records, q.ID)
-		if ok && q.Question().Kind != QuestionBase {
-			told = append(told, answerTold(question, answer))
+		question, answer := answerTo(records, q.ID)
+		if answer != nil && question.Kind != QuestionBase {
+			told = append(told, answerTold(question.Text, answer.Text))
 		}
 	}
 	return told

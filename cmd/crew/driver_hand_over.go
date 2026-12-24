@@ -100,10 +100,7 @@ func (d driver) askAboutRefusedHandOver(p taskPlace, step worker.Caller) (asked 
 	if len(refused) < maxRefusals && move != moveRefusedCriteria {
 		return false, nil
 	}
-	q := Question{Kind: QuestionHandOver, Asker: "crew", For: "lead"}
-	if d.task.Goal() != "" {
-		q.For = "goal-lead"
-	}
+	q := Question{Kind: QuestionHandOver, Asker: "crew", For: leadOf(d.task)}
 	q.Text = "crew refused to hand the task over, and won't start the step " + step.Name() + " until it has an answer. What should that step do?"
 	for _, r := range refused {
 		q.Text += "\nRefused: " + r.Stepped().Why

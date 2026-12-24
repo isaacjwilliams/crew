@@ -3,7 +3,9 @@ package main
 import (
 	"embed"
 	"errors"
+	"fmt"
 	"io/fs"
+	"strings"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
@@ -19,7 +21,8 @@ var prompts embed.FS
 
 // stepPrompt is what step's call is asked to do: the step's procedure, and what
 // each field of its result means, which the call's schema doesn't say. It fails
-// for a step whose prompt is still to come.
+// for a step whose prompt is still to come, or when git can't give what the
+// prompt names.
 func stepPrompt(t Task, step worker.Caller) (string, error) {
 	b, err := prompts.ReadFile("prompts/" + step.Name() + ".md")
 	if errors.Is(err, fs.ErrNotExist) {
@@ -28,5 +31,15 @@ func stepPrompt(t Task, step worker.Caller) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return fillIn(string(b), map[string]string{"TASK": t.ID(), "BASE": t.Base(), "KIND": string(t.Kind())}), nil
+	text := fillIn(string(b), map[string]string{"TASK": t.ID(), "PROJECT": t.Project(), "BASE": t.Base(), "KIND": string(t.Kind())})
+	if !strings.Contains(text, "{{WORK_START}}") {
+		return text, nil
+	}
+	// A parent rebased or deleted on origin leaves origin/<base> no guide to
+	// where the task's own work starts, so the prompt names the commit.
+	own, err := workIn(t, t.Worktree(), "HEAD")
+	if err != nil {
+		return "", fmt.Errorf("crew can't tell where the branch's own commits start: %w", err)
+	}
+	return fillIn(text, map[string]string{"WORK_START": own.since}), nil
 }
