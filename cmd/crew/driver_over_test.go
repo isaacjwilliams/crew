@@ -361,3 +361,24 @@ func TestDriverPushesNoBranchOnceItsTaskIsOver(t *testing.T) {
 		})
 	}
 }
+
+// A call left open on another host is cut short once its task is over too, but
+// the branch here stays where it is, whatever the call pushed.
+func TestDriverMovesNoBranchForAnOverTasksCallFromAnotherHost(t *testing.T) {
+	f := newTestCrew(t, "git")
+	nothingLeftRunning(t)
+	task, wt, started := f.leftElsewhere(t, worker.AddressingObserver{})
+	f.pushFromElsewhere(t, testBranch, "theirs.txt", "theirs")
+	end(t, task, Merged)
+
+	if err := f.driveWith(task, watched(t)); err != nil {
+		t.Fatal(err)
+	}
+	if ended := callEnds(t, task)[0]; ended.Outcome != callCutShort || ended.Head != "" {
+		t.Errorf("the call ended %+v, want it %s, with no head", ended, callCutShort)
+	}
+	if here := wt.git("rev-parse", "HEAD"); here != started {
+		t.Errorf("the branch here is at %s, want it left at %s", here, started)
+	}
+	wantMoves(t, task, "Merged")
+}

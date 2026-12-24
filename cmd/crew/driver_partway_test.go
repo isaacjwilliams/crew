@@ -775,6 +775,206 @@ func TestDriverCutsShortACallFromAnotherHost(t *testing.T) {
 	}
 }
 
+// leftElsewhere puts the task in step, with a call open that another host
+// started on the branch's head, which origin has.
+func (f testCrew) leftElsewhere(t *testing.T, step worker.Step) (task Task, wt gitRepo, started string) {
+	t.Helper()
+	task = f.taskAt(t, step)
+	wt = gitRepo{t, task.Worktree()}
+	started = wt.commit("before the call", "a.txt", "a")
+	wt.git("push", "-q", "origin", "HEAD:"+testBranch)
+	add(t, task, Record{Payload: &Called{Step: recordsAfter(t, task, 0)[0].ID, Role: agent.Implementer, Worker: true, Session: "theirs", Fresh: true, Host: "elsewhere", Head: started}})
+	return task, wt, started
+}
+
+// calledHeads are the heads the task's calls started on, oldest first.
+func calledHeads(t *testing.T, task Task) (heads []string) {
+	t.Helper()
+	for _, r := range recordsAfter(t, task, 0) {
+		if c := r.Called(); c != nil {
+			heads = append(heads, c.Head)
+		}
+	}
+	return heads
+}
+
+// Of a call made on another host, only what it pushed can be reached here. Each
+// case says what became of the branch, here and on origin, since it started.
+func TestDriverPicksUpACallFromAnotherHostByOriginsBranch(t *testing.T) {
+	step := worker.AddressingObserver{}
+	for name, c := range map[string]struct {
+		since func(t *testing.T, f testCrew, wt gitRepo)
+		// named is whether the call's end names the head origin had, and diverged
+		// whether the two branches went different ways, so neither moves.
+		named, diverged bool
+	}{
+		"it pushed commits": {since: func(t *testing.T, f testCrew, _ gitRepo) {
+			f.pushFromElsewhere(t, testBranch, "theirs.txt", "theirs")
+		}, named: true},
+		"it pushed nothing": {since: func(*testing.T, testCrew, gitRepo) {}, named: true},
+		"a commit here that origin lacks": {since: func(t *testing.T, _ testCrew, wt gitRepo) {
+			wt.commit("ours", "ours.txt", "ours")
+		}, named: true},
+		"the commit it started on never reached origin": {since: func(t *testing.T, f testCrew, wt gitRepo) {
+			gitRepo{t, f.origin}.git("update-ref", "refs/heads/"+testBranch, testBranch+"~")
+			wt.git("reset", "-q", "--hard", "HEAD~")
+		}},
+		"commits here and on origin": {since: func(t *testing.T, f testCrew, wt gitRepo) {
+			wt.commit("ours", "ours.txt", "ours")
+			f.pushFromElsewhere(t, testBranch, "theirs.txt", "theirs")
+		}, diverged: true},
+		"an amended commit pushed over the one it started on": {since: func(t *testing.T, f testCrew, _ gitRepo) {
+			origin := gitRepo{t, f.origin}
+			amended := origin.git("commit-tree", "-p", testBranch+"~", "-m", "amended", testBranch+"^{tree}")
+			origin.git("update-ref", "refs/heads/"+testBranch, amended)
+		}, diverged: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			nothingLeftRunning(t)
+			task, wt, _ := f.leftElsewhere(t, step)
+			c.since(t, f, wt)
+			here, origins := wt.git("rev-parse", "HEAD"), f.originsBranch(t)
+			head := ""
+			if c.named {
+				head = origins
+			}
+			if !c.diverged {
+				// Both end at whichever of the two holds the other.
+				if holds(wt.repo, here, origins) {
+					origins = here
+				}
+				here = origins
+			}
+			a := watched(t, agenttest.Returns(asks))
+			if err := f.driveWith(task, a); err != nil {
+				t.Fatal(err)
+			}
+			wantMade(t, callsMade(t, task, a), []made{
+				{"a", callCutShort, ""},
+				{"b", callReturned, told(step, cutShortTold)},
+			})
+			if h, o := wt.git("rev-parse", "HEAD"), f.originsBranch(t); h != here || o != origins {
+				t.Errorf("the branch is at %s here and %s on origin, want %s and %s", h, o, here, origins)
+			}
+			if named := callEnds(t, task)[0].Head; named != head {
+				t.Errorf("the call's end names the head %q, want %q", named, head)
+			}
+			if next := calledHeads(t, task)[1]; next != here {
+				t.Errorf("the next call started on %s, want %s", next, here)
+			}
+			if said := strings.Contains(f.driveLog(t), "someone else pushed it"); said != c.diverged {
+				t.Errorf("drive.log holds\n%s\nwant it to say someone else pushed: %v", f.driveLog(t), c.diverged)
+			}
+		})
+	}
+}
+
+// With origin out of reach, what a call on another host pushed can't be known,
+// so the next call starts from the branch as it is here. A later driver that
+// reaches origin brings the two together, unless that next call committed.
+func TestDriverPicksUpACallFromAnotherHostWithOriginOutOfReach(t *testing.T) {
+	for name, commits := range map[string]bool{"the next call commits nothing": false, "the next call commits": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			nothingLeftRunning(t)
+			task, wt, started := f.leftElsewhere(t, worker.AddressingObserver{})
+			f.pushFromElsewhere(t, testBranch, "theirs.txt", "theirs")
+			theirs := f.originsBranch(t)
+			cutOff(wt)
+			a := watched(t, agenttest.Returns(asks))
+			a.starting = func(agent.Spec) error {
+				if commits {
+					wt.commit("ours", "ours.txt", "ours")
+				}
+				return nil
+			}
+			if err := f.driveWith(task, a); err != nil {
+				t.Fatal(err)
+			}
+			if head := callEnds(t, task)[0].Head; head != "" {
+				t.Errorf("the call's end names the head %q, want none", head)
+			}
+			if next := calledHeads(t, task)[1]; next != started {
+				t.Errorf("the next call started on %s, want the branch as it was here, %s", next, started)
+			}
+			if !strings.Contains(f.driveLog(t), "the branch isn't level with origin: ") {
+				t.Errorf("drive.log holds\n%s\nwant it to say the branch isn't level", f.driveLog(t))
+			}
+
+			here := wt.git("rev-parse", "HEAD")
+			f.reconnect(wt)
+			if err := f.driveWith(task, watched(t)); err != nil {
+				t.Fatal(err)
+			}
+			origins := theirs
+			if !commits {
+				here = theirs
+			}
+			if h, o := wt.git("rev-parse", "HEAD"), f.originsBranch(t); h != here || o != origins {
+				t.Errorf("the branch is at %s here and %s on origin, want %s and %s", h, o, here, origins)
+			}
+			if said := strings.Contains(f.driveLog(t), "someone else pushed it"); said != commits {
+				t.Errorf("drive.log holds\n%s\nwant it to say someone else pushed: %v", f.driveLog(t), commits)
+			}
+		})
+	}
+}
+
+// An exhale's counts are held to what it committed, a call on another host's
+// commits too. Commits this host held are none of that call's.
+func TestDriverHoldsAnExhaleToWhatACallOnAnotherHostPushed(t *testing.T) {
+	for name, c := range map[string]struct {
+		since func(t *testing.T, f testCrew, wt gitRepo)
+		want  CallOutcome
+	}{
+		"it pushed commits": {func(t *testing.T, f testCrew, _ gitRepo) {
+			f.pushFromElsewhere(t, testBranch, "theirs.txt", "theirs")
+		}, callReturned},
+		"it pushed nothing": {func(*testing.T, testCrew, gitRepo) {}, callRefused},
+		"it pushed commits, and a commit here on top": {func(t *testing.T, f testCrew, wt gitRepo) {
+			f.pushFromElsewhere(t, testBranch, "theirs.txt", "theirs")
+			wt.git("pull", "-q", "origin", testBranch)
+			wt.commit("ours", "ours.txt", "ours")
+		}, callReturned},
+		"a commit here that origin lacks": {func(t *testing.T, _ testCrew, wt gitRepo) {
+			wt.commit("ours", "ours.txt", "ours")
+		}, callRefused},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task, wt, _ := f.leftElsewhere(t, worker.Exhaling{})
+			c.since(t, f, wt)
+			f.driveTurns(t, task, takingTurns(t, func() string { return exhaled(1, 1, "Kept the helper.") }))
+			if end := endsOf(t, task, worker.Exhaling{})[1]; end.Outcome != c.want {
+				t.Errorf("the exhale's return ended %+v, want it %s", end, c.want)
+			}
+		})
+	}
+}
+
+// Picking up a call pushes nothing before its end is on record, so a pick-up
+// that couldn't record it leaves the next one the same origin to judge the call
+// by.
+func TestDriverPushesNothingOfThisHostsBeforeAMovedCallsEndIsRecorded(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task, wt, started := f.leftElsewhere(t, worker.Exhaling{})
+	wt.commit("ours", "ours.txt", "ours")
+	gitHook(t, f.Home, "pre-commit", "exit 1")
+	if err := f.driveWith(task, watched(t)); err == nil {
+		t.Fatal("the driver says nothing, want it to say it couldn't record the call's end")
+	}
+	if o := f.originsBranch(t); o != started {
+		t.Errorf("origin's branch is at %s, want it still at %s", o, started)
+	}
+
+	os.Remove(f.path(".git", "hooks", "pre-commit"))
+	f.driveTurns(t, task, takingTurns(t, func() string { return exhaled(1, 1, "Kept the helper.") }))
+	if end := endsOf(t, task, worker.Exhaling{})[1]; end.Outcome != callRefused {
+		t.Errorf("the exhale's return ended %+v, want it %s", end, callRefused)
+	}
+}
+
 // runInGroup runs a command in the group that never ends by itself.
 func runInGroup(t *testing.T, g proc.Group) {
 	t.Helper()

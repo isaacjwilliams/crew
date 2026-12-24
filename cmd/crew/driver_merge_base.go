@@ -28,6 +28,7 @@ func (d driver) mergeBase(step worker.MergingBase) error {
 		return err
 	}
 	defer held.Close()
+	// One may have opened, and been left, since advance looked for it.
 	if err := d.settleRestack(p); err != nil {
 		return err
 	}
