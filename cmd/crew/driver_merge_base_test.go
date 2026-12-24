@@ -236,32 +236,53 @@ func TestMergingBaseWaitsOnACommitMadeDuringItsPush(t *testing.T) {
 	}
 }
 
-// A file in the way of a merge that origin has already sends the task to a call,
-// which is told to bring that merge in, not to make another.
-func TestMergingBaseTellsACallThatOriginHasTheMerge(t *testing.T) {
-	for name, ready := range map[string]func(t *testing.T, f testCrew){
-		"crew's own, with the base moved again during its push": func(t *testing.T, f testCrew) {
-			whilePushing(t, f, `echo half done >base.go && git update-ref refs/remotes/origin/main "$(git commit-tree -p origin/main -m Later origin/main^{tree})"`)
-		},
-		"one from before this run": func(t *testing.T, f testCrew) {
+// A call told of a blocker is also told to bring origin's commits in first, but
+// only while origin's branch is ahead: merging the base alone would then make
+// the two diverge.
+func TestMergingBaseTellsACallWhenOriginIsAhead(t *testing.T) {
+	inTheWay := func(t *testing.T, f testCrew) {
+		if err := os.WriteFile(filepath.Join(f.worktree(), "base.go"), []byte("half done\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mergedHereToo := func(wt gitRepo) {
+		wt.git("fetch", "-q", "origin")
+		wt.git("merge", "-q", "--no-edit", "origin/main")
+		wt.git("push", "-q", "origin", "HEAD:"+testBranch)
+	}
+	for name, c := range map[string]struct {
+		ready func(t *testing.T, f testCrew, wt gitRepo)
+		ahead bool
+	}{
+		"a file in the way of the merge crew just pushed": {func(t *testing.T, f testCrew, _ gitRepo) {
+			whilePushing(t, f, "echo half done >base.go")
+		}, true},
+		"a file in the way of an earlier merge, and the base has moved since": {func(t *testing.T, f testCrew, _ gitRepo) {
 			f.updateBranch(t)
-			if err := os.WriteFile(filepath.Join(f.worktree(), "base.go"), []byte("half done\n"), 0o644); err != nil {
-				t.Fatal(err)
-			}
-		},
+			f.pushFromElsewhere(t, "main", "more.go", "package a // more\n")
+			inTheWay(t, f)
+		}, true},
+		"a worktree off a branch that's level with origin's": {func(_ *testing.T, _ testCrew, wt gitRepo) {
+			mergedHereToo(wt)
+			wt.git("switch", "-q", "--detach")
+		}, false},
+		"a branch rewritten here without the merge origin has": {func(t *testing.T, f testCrew, wt gitRepo) {
+			mergedHereToo(wt)
+			wt.git("reset", "-q", "--hard", "HEAD~1")
+			wt.commit("Ours", "base.go", "package a // ours\n")
+			f.refusePushes(t)
+		}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f, task, _ := mergingBase(t)
-			ready(t, f)
+			f, task, wt := mergingBase(t)
+			c.ready(t, f, wt)
 			if to := f.driveOn(t, task); to != "resolving" {
 				t.Fatalf("the driver came to the work of %q, want resolving's call; drive.log holds\n%s", to, f.driveLog(t))
 			}
-			f.wantPublished(t, "base.go", true)
 			at, _ := newest(recordsAfter(t, task, 0), func(r Record) bool { return r.Stepped() != nil })
-			for _, want := range []string{"origin/" + testBranch + " has the merge of origin/main already", "base.go"} {
-				if told := at.Stepped().Why; !strings.Contains(told, want) {
-					t.Errorf("the call is told\n%s\nwant %q in it", told, want)
-				}
+			told := at.Stepped().Why
+			if got := strings.Contains(told, "origin/"+testBranch+" is ahead of the branch here"); got != c.ahead {
+				t.Errorf("the call is told origin's branch is ahead: %v, want %v; it's told\n%s", got, c.ahead, told)
 			}
 		})
 	}

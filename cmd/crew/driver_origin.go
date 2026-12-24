@@ -160,7 +160,7 @@ func tips(wt, branch string) (here, there string, err error) {
 func (d driver) catchUp() error {
 	wt, branch := d.task.Worktree(), d.task.Branch()
 	here, there, err := tips(wt, branch)
-	if err != nil || there == here || !holds(wt, there, here) {
+	if err != nil || !ahead(wt, there, here) {
 		return err
 	}
 	return fastForward(wt, branch, there)
@@ -176,6 +176,12 @@ func (d driver) originHolds(commit string) bool {
 // when either doesn't exist.
 func holds(wt, tip, commit string) bool {
 	return gitOK(wt, "merge-base", "--is-ancestor", commit, tip)
+}
+
+// ahead says whether origin's copy of a branch, at there, holds every commit the
+// branch here, at here, has and more. there and here are tips'.
+func ahead(wt, there, here string) bool {
+	return there != here && holds(wt, there, here)
 }
 
 // waitIfDiverged is the wait for a person when the branch here, at here, holds

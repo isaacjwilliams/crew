@@ -106,12 +106,14 @@ func (d driver) mergeCurrentBase(p *Project, step worker.MergingBase) error {
 	}
 	if blocker != "" {
 		why := fmt.Sprintf("crew couldn't bring the branch up to date with %s: %s", base, blocker)
-		// Origin has the merge when crew just pushed it, or an earlier run did and
-		// the branch here still lacks it. A call that merged the base again would
-		// make the two diverge.
-		pushed := merged != ""
-		if ours := "origin/" + branch; pushed || holds(wt, "refs/remotes/"+ours, "refs/remotes/"+base) {
-			why = fmt.Sprintf("%s has the merge of %s already, so merge %s into the branch here, not %s again. What stopped crew from doing that: %s", ours, base, ours, base, blocker)
+		here, there, err := tips(wt, branch)
+		if err != nil {
+			return err
+		}
+		// As when a file got in the way during crew's push. A call that merged the
+		// base alone would make the two diverge.
+		if ahead(wt, there, here) {
+			why += fmt.Sprintf("\norigin/%s is ahead of the branch here, so bring it in first, and merge %s only if the branch still lacks it then", branch, base)
 		}
 		return d.ownMove(step, stepMove{moveConflicted, step.Conflicted()}, why)
 	}
@@ -140,7 +142,7 @@ func mergeFor(placement branchPlacement, here, there, base string) (merged, bloc
 	// First the commits only origin's copy of the branch has, GitHub's "Update
 	// branch" say. catchUp would fail the step where uncommitted changes are in
 	// the way, and a call can settle those.
-	if there != here && holds(wt, there, here) {
+	if ahead(wt, there, here) {
 		if blocker, err := moveToMerge(wt, branch, there); blocker != "" || err != nil {
 			return "", blocker, err
 		}
@@ -193,8 +195,8 @@ func mergeOf(wt, branch, ours, theirs string) (merged, blocker string, err error
 
 // moveToMerge fast-forwards the branch checked out in the worktree wt to the
 // commit origin's copy of it is at. blocker is what git says is in the way
-// there. It fails with errBranchMoved when the branch has a commit that
-// one lacks, or isn't the one checked out.
+// there. It fails with errBranchMoved when the branch has a commit that one
+// lacks, or isn't the one checked out.
 func moveToMerge(wt, branch, commit string) (blocker string, err error) {
 	if onBranch(wt, branch) != nil {
 		return "", errBranchMoved
