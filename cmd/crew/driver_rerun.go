@@ -216,8 +216,10 @@ func sinceItCame(records []Record) []Record {
 	for i := len(entries) - 1; i >= 0; i-- {
 		since = append(since, entries[i])
 		// OpeningPR has a NoReview too. It goes to HandingOver, which makes no
-		// call, so matching it here changes nothing a call is told. Any of the three
-		// may have settled another step's conflict: the check below stops there.
+		// call, so matching it here changes nothing a call is told.
+		//
+		// NeedsReview goes to GatheringEvidence whichever step found the conflict.
+		// When it was another step, the cameBack test below ends the walk.
 		switch entries[i].Stepped().Move {
 		case moveResolved, moveNoReview, moveNeedsReview:
 			i = conflictSettledAt(entries, i)

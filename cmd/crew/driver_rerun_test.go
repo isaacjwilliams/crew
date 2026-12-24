@@ -695,10 +695,11 @@ type resolution interface {
 	ResolvedAfterReview(worker.Resolved) worker.JudgingResolution
 }
 
-// A resolution judged to need a review brings the task back to the step it's in
-// only when that step's own base check found the conflict. From any other
-// conflict, the task comes to the step anew.
-func TestAnswersToldAfterAResolutionThatNeedsReview(t *testing.T) {
+// GatheringEvidence is told the answers it got since the task last came to it. A
+// resolution judged to need a review brings the task back there only when the
+// step's own base check found the conflict. After a fix, or another step's
+// conflict, the task comes to it anew.
+func TestAnswersToldToGatheringEvidence(t *testing.T) {
 	step := worker.GatheringEvidence{}
 	flag, rename := answerTold("Keep the flag?", "Drop it."), answerTold("Rename it?", "Yes.")
 	asksOfTheFlag := func(t *testing.T, f testCrew, task Task) {
@@ -724,9 +725,9 @@ func TestAnswersToldAfterAResolutionThatNeedsReview(t *testing.T) {
 		handsOver(t, f, task)
 		f.moves(t, task, "HandedOver", worker.HandingOver{}.HandedOver())
 	}
-	// fromUser has a move of the branch conflict once the task is with the user,
-	// and the resolution judged.
 	type moves = func(t *testing.T, f testCrew, task Task)
+	// fromUser has a merge or a restack conflict once the task is with the user,
+	// and has its resolution judged.
 	fromUser := func(resolving resolution, verdict string) moves {
 		return func(t *testing.T, f testCrew, task Task) {
 			withUser(t, f, task)
@@ -899,7 +900,8 @@ func (f testCrew) settlesAConflict(t *testing.T, task Task, step worker.BaseChec
 }
 
 // judgesAConflict has step's base check find a conflict, a call resolve it, and
-// another judge the resolution, with the move verdict makes.
+// another judge the resolution, with the move verdict makes. Each call asks a
+// question of its own first.
 func (f testCrew) judgesAConflict(t *testing.T, task Task, step worker.BaseChecked, verdict string) {
 	t.Helper()
 	resolving := worker.Conflicted(step)
