@@ -291,8 +291,8 @@ type waysOut struct {
 // putOnBase moves the task's branch onto its base, pushes it, and points its PR
 // there, as far as each is due. When the branch can't go there, it moves the task
 // out of its step by one of ways instead, and leftStep is true. undone is what
-// waits, and why. baseSet says the lead has just set the task's base
-// (baseJustSet). unfetched is why the last fetch failed, or nil: with no fetch,
+// waits, and why. baseSet says the lead has just set the task's base when crew
+// asked (baseJustSet). unfetched is why the last fetch failed, or nil: with no fetch,
 // putOnBase pushes nothing. It fails with errPlacementChanged when the task's
 // placement changed meanwhile.
 func (d driver) putOnBase(p *Project, ways waysOut, baseSet bool, unfetched error) (leftStep bool, undone, err error) {
@@ -316,7 +316,7 @@ func (d driver) putOnBase(p *Project, ways waysOut, baseSet bool, unfetched erro
 	case r.reason != "" && parentMerged && unfetched != nil && !r.holdsParentsWork(p.Repo()):
 		// A rebase now would drop the parent's work from the branch.
 		return false, originWait(r.reason + ", and crew couldn't fetch the merge to rebase onto it"), nil
-	case off.astray, r.reason != "" && baseSet:
+	case off.astray, r.reason != "" && (baseSet || idx.leavesUnmergedParent(t, p.Repo())):
 		// The branch has to leave the commits it was built on, an abandoned
 		// parent's say, and its own work may need them: that takes judgment. On
 		// another task's branch, one the lead has just set, a rebase can be due too.

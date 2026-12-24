@@ -84,7 +84,7 @@ func (d driver) restackStep(step worker.Restacking) error {
 			return d.ownMove(step, clean, parent+" was abandoned, so crew left the branch where it was")
 		},
 	}
-	const baseSet = false // the parent moved: the lead's answer enters another step
+	const baseSet = false // no question of crew's leads here
 	var unfetched error   // none: readAfresh waits for the fetch
 	return untilPlaced(func() error {
 		if err := d.readAfresh(p); err != nil {
