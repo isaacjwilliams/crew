@@ -166,16 +166,29 @@ func (d driver) originHolds(commit string) bool {
 	return gitOK(d.task.Worktree(), "merge-base", "--is-ancestor", commit, "refs/remotes/origin/"+d.task.Branch())
 }
 
+// diverged is the wait for a person when the branch here holds commits that
+// origin's, as last fetched, lacks, and origin's is at one the branch here never
+// held: crew can't tell how to bring the two together. It's nil when they haven't
+// diverged.
+func (d driver) diverged() error {
+	wt, branch := d.task.Worktree(), d.task.Branch()
+	here, there, err := d.tips()
+	if err != nil || there == "" || d.originHolds(here) || held(wt, branch, there) {
+		return err
+	}
+	return originWait(fmt.Sprintf("origin's %s is at %s, a commit the branch here never held: someone else pushed it", branch, there))
+}
+
 // pushBranch pushes the task's branch when origin's, as last fetched, lacks
-// commits it has, unless origin's is at a commit the branch here never held.
+// commits it has, unless the two have diverged.
 func (d driver) pushBranch() error {
 	wt, branch := d.task.Worktree(), d.task.Branch()
 	here, there, err := d.tips()
 	if err != nil || d.originHolds(here) {
 		return err
 	}
-	if there != "" && !held(wt, branch, there) {
-		return originWait(fmt.Sprintf("origin's %s is at %s, a commit the branch here never held: someone else pushed it", branch, there))
+	if err := d.diverged(); err != nil {
+		return err
 	}
 	p, err := d.loadProject(d.task.Project())
 	if err != nil {
