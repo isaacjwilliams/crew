@@ -105,6 +105,39 @@ func TestTheLiveViewFollowsATasksCalls(t *testing.T) {
 	}
 }
 
+// The driver puts the records back when it can't commit a call's. The view then
+// shows the task as it was before the call, and each call once.
+func TestTheLiveViewLetsGoOfACallOffTheRecord(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Implementing{})
+	startAndUndo := func(m *attachView) {
+		t.Helper()
+		before, err := os.ReadFile(task.RecordsPath())
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.startCall(t, task, "s", time.Now())
+		m.Update(beat{})
+		if err := replaceFile(task.RecordsPath(), before); err != nil {
+			t.Fatal(err)
+		}
+		m.Update(beat{})
+	}
+	m := newAttachView(f.Crew, task, agenttest.New())
+	startAndUndo(m)
+	if want := testTask + " · implementing · no call yet"; m.topLine() != want {
+		t.Errorf("the top line is %q, want %q", m.topLine(), want)
+	}
+
+	call := f.startCall(t, task, "s", time.Now())
+	f.does(t, call, agent.Said{Text: "Reading."})
+	add(t, task, Record{Payload: &CallEnded{Call: call.ID, Outcome: callFailed, Why: "no network"}})
+	m.Update(beat{})
+	before := m.says()
+	startAndUndo(m)
+	wantSays(t, m, before...)
+}
+
 // When it can't read a call's output, the view says so and keeps what it shows.
 func TestTheLiveViewSaysWhatItCannotRead(t *testing.T) {
 	f := newTestCrew(t, "git")

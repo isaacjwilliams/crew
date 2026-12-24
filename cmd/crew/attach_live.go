@@ -112,6 +112,9 @@ func (m *attachView) read() {
 	calls := slices.DeleteFunc(inOrder(place.records), func(r Record) bool { return r.Called() == nil })
 	from := slices.IndexFunc(calls, func(r Record) bool { return r.ID == m.call.ID })
 	if from < 0 {
+		// It's opening, or the call it followed is off the record: the driver puts
+		// the records back when it can't commit them.
+		m.call, m.output, m.logOffset, m.shown = Record{}, callOutput{}, 0, callTranscript{}
 		from = max(0, len(calls)-1)
 	}
 	for _, call := range calls[from:] {
