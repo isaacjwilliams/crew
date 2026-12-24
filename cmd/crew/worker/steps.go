@@ -82,7 +82,7 @@ type (
 	ProposingSplit struct{ ongoing }
 	SizeQuestion   struct {
 		ongoing
-		Plan SplitPlan `json:"plan"`
+		Question string `json:"question"` // the split question's ID
 	}
 	Observing          struct{ ongoing }
 	AddressingObserver struct{ ongoing }

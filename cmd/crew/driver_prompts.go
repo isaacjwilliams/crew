@@ -28,5 +28,5 @@ func stepPrompt(t Task, step worker.Caller) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return fillIn(string(b), map[string]string{"TASK": t.ID(), "BASE": t.Base(), "KIND": string(t.Kind())}), nil
+	return fillIn(string(b), map[string]string{"TASK": t.ID(), "PROJECT": t.Project(), "BASE": t.Base(), "KIND": string(t.Kind())}), nil
 }

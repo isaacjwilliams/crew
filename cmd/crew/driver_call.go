@@ -280,13 +280,22 @@ func (d driver) move(step worker.Caller, ended CallEnded, got returned, kept boo
 		end = nil
 	}
 	var question *Question
+	var err error
 	moveFor := func(string) stepMove { return got.next }
-	if got.question != "" {
+	switch {
+	case got.question != "":
 		q := workersQuestion(d.task)
 		q.Text = got.question
 		question, moveFor = &q, blockedOn(step)
+	case got.asks != nil:
+		var q Question
+		q, err = got.asks(d)
+		question, moveFor = &q, got.waits
 	}
-	if err := d.leave(step, end, question, moveFor); err != nil {
+	if err == nil {
+		err = d.leave(step, end, question, moveFor)
+	}
+	if err != nil {
 		return fail("%s goes no further: its call %s returned, but crew couldn't record the move from %s: %v", d.task.ID(), ended.Call, step.Name(), err)
 	}
 	return nil

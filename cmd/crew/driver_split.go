@@ -1,0 +1,135 @@
+package main
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
+)
+
+// checkSplitPlan checks a split plan against the branch here. It has two pieces
+// or more, each says all the split question gives, each carries some of the
+// branch's own commits, and together they carry all of them. A piece builds
+// only on an earlier one, so no two share a title, and two that carry the same
+// commits say which part each takes. Whether the parts fit together is for
+// whoever answers the question to judge.
+func checkSplitPlan(d driver, _ []Record, p worker.SplitPlan) error {
+	var errs []error
+	refuse := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
+
+	wt, branch := d.task.Worktree(), d.task.Branch()
+	own, err := ownCommits(d.task)
+	if err != nil {
+		return fmt.Errorf("crew couldn't list the branch's own commits: %w", err)
+	}
+	if len(p.Pieces) < 2 {
+		refuse("it proposes %s, and a split takes two or more", plural(len(p.Pieces), "piece"))
+	}
+	if oneLine(p.InTheWay) == "" {
+		refuse("it doesn't say what got in the way (in_the_way)")
+	}
+	left := own
+	for i, piece := range p.Pieces {
+		for _, said := range []struct{ field, text string }{
+			{"title", piece.Title}, {"gives", piece.Gives}, {"takes", piece.Takes}, {"why_clean", piece.WhyClean},
+		} {
+			if oneLine(said.text) == "" {
+				refuse("piece %d leaves %s empty", i+1, said.field)
+			}
+		}
+		if len(piece.Commits) == 0 {
+			refuse("piece %d carries none of the branch's commits", i+1)
+		}
+		for _, commit := range piece.Commits {
+			// driver.check gives the reason for a commit that isn't on the branch.
+			if !slices.Contains(own, commit) && branchHas(wt, branch, commit) == nil {
+				refuse("piece %d names commit %s, which isn't one of the branch's own", i+1, commit)
+			}
+		}
+		left = slices.DeleteFunc(slices.Clone(left), func(c worker.Commit) bool { return slices.Contains(piece.Commits, c) })
+
+		buildsOn := oneLine(piece.BuildsOn)
+		for e, earlier := range p.Pieces[:i] {
+			title := oneLine(earlier.Title)
+			if title == buildsOn {
+				buildsOn = ""
+			}
+			if title == oneLine(piece.Title) {
+				refuse("pieces %d and %d have the same title", e+1, i+1)
+			}
+			if sameCommits(earlier, piece) && oneLine(earlier.Takes) == oneLine(piece.Takes) {
+				refuse("pieces %d and %d carry the same commits, and don't tell apart what each takes (takes)", e+1, i+1)
+			}
+		}
+		if buildsOn != "" {
+			refuse("piece %d builds on %q, which isn't an earlier piece's title", i+1, buildsOn)
+		}
+	}
+	for _, commit := range left {
+		refuse("no piece carries the branch's commit %s", commit)
+	}
+	return errors.Join(errs...)
+}
+
+// ownCommits are the commits of t's branch that its base lacks, oldest first:
+// the ones branchSize counts.
+func ownCommits(t Task) ([]worker.Commit, error) {
+	own, err := workIn(t, t.Worktree(), "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	out, err := git(t.Worktree(), "rev-list", "--reverse", own.since+".."+own.tip)
+	var commits []worker.Commit
+	for _, sha := range strings.Fields(out) {
+		commits = append(commits, worker.Commit(sha))
+	}
+	return commits, err
+}
+
+// sameCommits says whether two pieces carry the same commits, in any order.
+func sameCommits(a, b worker.Piece) bool {
+	set := func(p worker.Piece) []worker.Commit { return slices.Compact(slices.Sorted(slices.Values(p.Commits))) }
+	return slices.Equal(set(a), set(b))
+}
+
+// splitQuestion asks whether to split the branch into p's pieces. Its text has
+// all it takes to answer without opening the branch: the branch's size, all the
+// plan says, and how to give the choice crew moves the task from.
+func splitQuestion(d driver, p worker.SplitPlan) (Question, error) {
+	size, err := branchSize(d.task)
+	if err != nil {
+		return Question{}, fmt.Errorf("crew can't count the lines the branch changes: %w", err)
+	}
+	text := []string{
+		fmt.Sprintf("The branch changes %s, past MAX_PR_LINES. Split it into these %d pieces, or review it as it is?", plural(size, "line"), len(p.Pieces)),
+		"What got in the way: " + oneLine(p.InTheWay),
+	}
+	for i, piece := range p.Pieces {
+		args := []string{"log", "--no-walk=unsorted", "--format=    %h %s"}
+		for _, commit := range piece.Commits {
+			args = append(args, string(commit))
+		}
+		commits, err := git(d.task.Worktree(), args...)
+		if err != nil {
+			return Question{}, fmt.Errorf("crew can't read the commits of piece %d: %w", i+1, err)
+		}
+		text = append(text,
+			fmt.Sprintf("Piece %d: %s", i+1, oneLine(piece.Title)),
+			"  What a person gets: "+oneLine(piece.Gives),
+			"  Commits:",
+			"    "+strings.TrimSpace(commits),
+			"  Takes: "+oneLine(piece.Takes),
+			"  Still to write: "+cmp.Or(oneLine(piece.ToWrite), "nothing"),
+			"  Builds on: "+cmp.Or(oneLine(piece.BuildsOn), "no other piece"),
+			"  Why it should come back clean: "+oneLine(piece.WhyClean))
+	}
+	recommends := map[worker.SplitChoice]string{worker.ChoseSplit: "splitting it", worker.ChoseReview: "reviewing it as it is"}
+	text = append(text, "The worker recommends "+recommends[p.Recommends]+".",
+		howToChoose(d.task, "<this question's ID>"))
+	q := workersQuestion(d.task)
+	q.Kind, q.Text = QuestionSplit, strings.Join(text, "\n")
+	return q, nil
+}

@@ -35,9 +35,9 @@ var moves = []move{
 	{CheckingSize{}, "Under", CheckingSize{}.Under(), Observing{}},
 	{CheckingSize{}, "Over", CheckingSize{}.Over(), ProposingSplit{}},
 	{CheckingSize{}, "Skipped", CheckingSize{}.Skipped(), Observing{}},
-	{ProposingSplit{}, "Proposed", ProposingSplit{}.Proposed(plan), SizeQuestion{Plan: plan}},
-	{SizeQuestion{Plan: plan}, "Split", SizeQuestion{Plan: plan}.Split(), SplitChosen{}},
-	{SizeQuestion{Plan: plan}, "ReviewAnyway", SizeQuestion{Plan: plan}.ReviewAnyway(), Observing{}},
+	{ProposingSplit{}, "Proposed", ProposingSplit{}.Proposed(SplitPlan{}, "q1"), SizeQuestion{Question: "q1"}},
+	{SizeQuestion{}, "Split", SizeQuestion{}.Split(), SplitChosen{}},
+	{SizeQuestion{}, "ReviewAnyway", SizeQuestion{}.ReviewAnyway(), Observing{}},
 	{Observing{}, "Found", Observing{}.Found(Observed{}), AddressingObserver{}},
 	{Observing{}, "Nothing", Observing{}.Nothing(Observed{}), SecurityReviewing{}},
 	{Observing{}, "Skipped", Observing{}.Skipped(), SecurityReviewing{}},
@@ -103,8 +103,6 @@ var moves = []move{
 	{HandingOver{}, "AskedBase", AskedBase(HandingOver{}, "q1"), BaseQuestion{Question: "q1", Then: HandingOver{}}},
 	{FixingCI{}, "Stop", Stop(FixingCI{}), Stopped{Then: FixingCI{}}},
 }
-
-var plan = SplitPlan{Pieces: []Piece{{Title: "Types", Commits: []Commit{"abc123"}}}}
 
 func TestMoves(t *testing.T) {
 	for _, m := range moves {

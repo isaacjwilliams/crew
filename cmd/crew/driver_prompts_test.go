@@ -13,7 +13,7 @@ import (
 func TestStepPromptsExplainEveryField(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.task(t)
-	for _, step := range []worker.Caller{worker.Implementing{}, worker.Exhaling{}} {
+	for _, step := range []worker.Caller{worker.Implementing{}, worker.Exhaling{}, worker.ProposingSplit{}} {
 		t.Run(step.Name(), func(t *testing.T) {
 			prompt, err := stepPrompt(task, step)
 			if err != nil {
@@ -39,24 +39,29 @@ func TestStepPromptsExplainEveryField(t *testing.T) {
 // A schemaObject is as much of a JSON Schema as says which fields it has.
 type schemaObject struct {
 	Properties map[string]schemaObject `json:"properties"`
+	Items      *schemaObject           `json:"items"` // a list's
 }
 
 // fields are the names of the object's fields, and of those inside them.
 func (s schemaObject) fields() []string {
 	var names []string
+	if s.Items != nil {
+		names = s.Items.fields()
+	}
 	for name, field := range s.Properties {
 		names = append(append(names, name), field.fields()...)
 	}
 	return names
 }
 
-// A prompt names the task it's for, its kind and its base.
+// A prompt names the task it's for, its kind, its project and its base.
 func TestStepPromptIsFilledInFromTheTask(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.task(t, "kind: fix", "base: release")
 	for step, says := range map[worker.Caller][]string{
-		worker.Implementing{}: {"`crew show " + testTask + "`", "This task's kind is `fix`."},
-		worker.Exhaling{}:     {"`git merge-base origin/release HEAD`"},
+		worker.Implementing{}:   {"`crew show " + testTask + "`", "This task's kind is `fix`."},
+		worker.Exhaling{}:       {"`git merge-base origin/release HEAD`"},
+		worker.ProposingSplit{}: {"`crew config MAX_PR_LINES --project p`", " origin/release..HEAD`"},
 	} {
 		prompt, err := stepPrompt(task, step)
 		if err != nil {
@@ -97,6 +102,12 @@ func TestStepPromptsAgreeWithTheImplementersProfile(t *testing.T) {
 			"start each one with `model: \"sonnet\"`. This is for these agents only.",
 			"anything that changes behaviour, touches lines your branch didn't change, or crosses a bound",
 			"commit what's left on its own (`Simplify …`, in the project's commit style)",
+		},
+		"proposing-split": {
+			"a sequence of smaller tasks that together replace this branch",
+			"what a person gets from it, described as the task's Goal would, not by what the code changes",
+			"a piece starts from the code already written rather than rebuilding it",
+			"why it should come back clean on its own: it has one concern, and it's under `MAX_PR_LINES`",
 		},
 	} {
 		name := "prompts/" + step + ".md"

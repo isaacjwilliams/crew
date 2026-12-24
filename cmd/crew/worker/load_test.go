@@ -19,7 +19,7 @@ var steps = []struct {
 	{Exhaling{}, "exhaling", ``},
 	{CheckingSize{}, "checking-size", ``},
 	{ProposingSplit{}, "proposing-split", ``},
-	{SizeQuestion{Plan: plan}, "size-question", `{"plan":{"pieces":[{"title":"Types","commits":["abc123"],"builds_on":""}]}}`},
+	{SizeQuestion{Question: "q1"}, "size-question", `{"question":"q1"}`},
 	{Observing{}, "observing", ``},
 	{AddressingObserver{}, "addressing-observer", ``},
 	{SecurityReviewing{}, "security-reviewing", ``},

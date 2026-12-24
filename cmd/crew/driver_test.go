@@ -649,13 +649,23 @@ func onlyOneStarts(a *watchedAgent) func(agent.Spec) error {
 	}
 }
 
-// splitNaming is a split plan's return, whose one piece names commits.
+// splitNaming is a split plan's return, whose one piece names commits. The
+// driver takes it with uncheckedSplits.
 func splitNaming(commits ...string) string {
-	b, err := json.Marshal(commits)
-	if err != nil {
-		panic(err)
+	piece := worker.Piece{Commits: []worker.Commit{}}
+	for _, c := range commits {
+		piece.Commits = append(piece.Commits, worker.Commit(c))
 	}
-	return `{"result":{"pieces":[{"title":"Docs","commits":` + string(b) + `,"builds_on":""}]}}`
+	return returning(worker.SplitPlan{Pieces: []worker.Piece{piece}, Recommends: worker.ChoseSplit})
+}
+
+// uncheckedSplits has the driver take any split plan, asking nothing, so a test
+// sees only what it does with every return that names commits.
+func uncheckedSplits(t *testing.T) {
+	t.Helper()
+	swapReading(t, func(s worker.ProposingSplit) reading {
+		return readAs(func(r worker.SplitPlan) stepMove { return stepMove{"Proposed", s.Proposed(r, "unasked")} })
+	})
 }
 
 // strayCommit is a commit the worktree's repo holds that isn't on its branch.
@@ -753,6 +763,7 @@ func TestDriverRefusesWorkItCouldLoseOrCantFind(t *testing.T) {
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
+			uncheckedSplits(t)
 			f := newTestCrew(t, "git")
 			task := f.taskAt(t, c.step)
 			ret, why := c.ready(gitRepo{t, task.Worktree()})
@@ -770,6 +781,7 @@ func TestDriverTakesWorkOriginLacks(t *testing.T) {
 		"origin out of reach":      cutOff,
 	} {
 		t.Run(name, func(t *testing.T) {
+			uncheckedSplits(t)
 			f := newTestCrew(t, "git")
 			task := f.taskAt(t, worker.ProposingSplit{})
 			wt := gitRepo{t, task.Worktree()}

@@ -1,0 +1,179 @@
+package main
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
+)
+
+// splitInTwo is a plan for a branch of three commits, whose pieces each take a
+// part of the second.
+func splitInTwo(made []worker.Commit) worker.SplitPlan {
+	return worker.SplitPlan{
+		InTheWay: "The parser and the page\nit feeds came together.",
+		Pieces: []worker.Piece{
+			{Title: "Read dates in any format", Gives: "People paste dates as they have them.", Commits: []worker.Commit{made[0], made[1]},
+				Takes: "parse.go, and parse.go's part of the second commit", WhyClean: "It's the parser alone, in 200 lines."},
+			{Title: "Show the date's zone", Gives: "People see which zone a date is in.", Commits: []worker.Commit{made[1], made[2]},
+				Takes: "page.go, and page.go's part of the second commit", ToWrite: "The page's help text.", BuildsOn: "Read dates in any format", WhyClean: "It's one page, in 150 lines."},
+		},
+		Recommends: worker.ChoseSplit,
+	}
+}
+
+// proposingOn is a task at ProposingSplit, past a MAX_PR_LINES of 4, whose
+// branch has three commits of its own.
+func proposingOn(t *testing.T, fields ...string) (testCrew, Task, []worker.Commit) {
+	t.Helper()
+	f := newTestCrew(t, "git")
+	f.setting(t, "MAX_PR_LINES=4")
+	task := f.taskAt(t, worker.ProposingSplit{}, fields...)
+	wt := gitRepo{t, task.Worktree()}
+	return f, task, []worker.Commit{
+		worker.Commit(wt.commit("Parse dates", "parse.go", linesOf(3))),
+		worker.Commit(wt.commit("Parse and show zones", "parse.go", linesOf(4), "page.go", linesOf(1))),
+		worker.Commit(wt.commit("Style the page", "page.go", linesOf(2))),
+	}
+}
+
+// Each case changes a plan crew takes into one it refuses, and gives the
+// reasons.
+func TestDriverRefusesASplitPlan(t *testing.T) {
+	for name, c := range map[string]func(p *worker.SplitPlan, made []worker.Commit, base worker.Commit) []string{
+		"one piece": func(p *worker.SplitPlan, made []worker.Commit, _ worker.Commit) []string {
+			p.Pieces = p.Pieces[:1]
+			p.Pieces[0].Commits = made
+			return []string{"it proposes 1 piece, and a split takes two or more"}
+		},
+		"no pieces": func(p *worker.SplitPlan, made []worker.Commit, _ worker.Commit) []string {
+			p.Pieces = []worker.Piece{}
+			return []string{"it proposes 0 pieces, and a split takes two or more", "no piece carries the branch's commit " + string(made[0]),
+				"no piece carries the branch's commit " + string(made[1]), "no piece carries the branch's commit " + string(made[2])}
+		},
+		"a commit of the base's": func(p *worker.SplitPlan, _ []worker.Commit, base worker.Commit) []string {
+			p.Pieces[0].Commits = append(p.Pieces[0].Commits, base)
+			return []string{"piece 1 names commit " + string(base) + ", which isn't one of the branch's own"}
+		},
+		"a commit two pieces name that isn't on the branch": func(p *worker.SplitPlan, _ []worker.Commit, _ worker.Commit) []string {
+			unknown := worker.Commit(strings.Repeat("0123456789", 4))
+			p.Pieces[0].Commits = append(p.Pieces[0].Commits, unknown)
+			p.Pieces[1].Commits = append(p.Pieces[1].Commits, unknown)
+			return []string{"it names commit " + string(unknown) + ", which isn't on the task's branch"}
+		},
+		"a commit left out": func(p *worker.SplitPlan, made []worker.Commit, _ worker.Commit) []string {
+			p.Pieces[1].Commits = made[1:2]
+			return []string{"no piece carries the branch's commit " + string(made[2])}
+		},
+		"a piece with no commit and nothing to write": func(p *worker.SplitPlan, _ []worker.Commit, _ worker.Commit) []string {
+			p.Pieces = append(p.Pieces, worker.Piece{Title: "Docs", Gives: "A guide.", Commits: []worker.Commit{}, Takes: "nothing", WhyClean: "It's short."})
+			return []string{"piece 3 carries none of the branch's commits"}
+		},
+		"a piece with no commit, all still to write": func(p *worker.SplitPlan, _ []worker.Commit, _ worker.Commit) []string {
+			p.Pieces = append(p.Pieces, worker.Piece{Title: "Docs", Gives: "A guide.", Commits: []worker.Commit{}, Takes: "nothing", ToWrite: "All of it.", WhyClean: "It's short."})
+			return []string{"piece 3 carries none of the branch's commits"}
+		},
+		"the same commits, with nothing to tell apart what each takes": func(p *worker.SplitPlan, made []worker.Commit, _ worker.Commit) []string {
+			p.Pieces[0].Commits = made
+			p.Pieces[1].Commits = []worker.Commit{made[2], made[0], made[1]}
+			p.Pieces[1].Takes = " " + p.Pieces[0].Takes + "\n"
+			return []string{"pieces 1 and 2 carry the same commits, and don't tell apart what each takes (takes)"}
+		},
+		"a piece that builds on a later one": func(p *worker.SplitPlan, _ []worker.Commit, _ worker.Commit) []string {
+			p.Pieces[0].BuildsOn, p.Pieces[1].BuildsOn = p.Pieces[1].Title, ""
+			return []string{`piece 1 builds on "Show the date's zone", which isn't an earlier piece's title`}
+		},
+		"two pieces of one title": func(p *worker.SplitPlan, _ []worker.Commit, _ worker.Commit) []string {
+			p.Pieces[1].Title = p.Pieces[0].Title
+			return []string{"pieces 1 and 2 have the same title"}
+		},
+		"nothing said": func(p *worker.SplitPlan, _ []worker.Commit, _ worker.Commit) []string {
+			p.InTheWay = " "
+			piece := &p.Pieces[1]
+			piece.Title, piece.Gives, piece.Takes, piece.WhyClean = "", "", "", ""
+			return []string{"it doesn't say what got in the way (in_the_way)", "piece 2 leaves title empty", "piece 2 leaves gives empty",
+				"piece 2 leaves takes empty", "piece 2 leaves why_clean empty"}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, made := proposingOn(t)
+			base := worker.Commit(gitRepo{t, task.Worktree()}.git("rev-parse", "origin/main"))
+			plan := splitInTwo(made)
+			why := strings.Join(c(&plan, made, base), "\n")
+
+			calls := f.driveTurns(t, task, takingTurns(t, func() string { return returning(plan) }))
+			if ends := endsOf(t, task, worker.ProposingSplit{}); ends[0].Outcome != callRefused || ends[0].Why != why {
+				t.Errorf("the call ended %s for\n%s\nwant it refused for\n%s", ends[0].Outcome, ends[0].Why, why)
+			}
+			if len(calls) != 2 || !strings.Contains(calls[1].Prompt, why) {
+				t.Errorf("the calls were %+v, want a second told\n%s", calls, why)
+			}
+			if at := lastStep(t, task); at != "proposing-split" {
+				t.Errorf("the task is at %s, want it still at proposing-split", at)
+			}
+		})
+	}
+}
+
+// proposed is proposingOn once crew has taken splitInTwo and asked about it,
+// with the question.
+func proposed(t *testing.T, fields ...string) (testCrew, Task, Item) {
+	t.Helper()
+	f, task, made := proposingOn(t, fields...)
+	f.driveTurns(t, task, takingTurns(t, func() string { return returning(splitInTwo(made)) }))
+	questions := items(recordsAfter(t, task, 0), kindQuestion)
+	if at := lastStep(t, task); at != "size-question" || len(questions) != 1 {
+		t.Fatalf("the task is at %s with the questions %+v, want one at size-question", at, questions)
+	}
+	return f, task, questions[0]
+}
+
+// The question holds the branch's size and all the plan says, with each
+// commit's subject. It waits on whoever leads the task's goal, or on the user,
+// and until it's answered no call starts.
+func TestDriverAsksWhetherToSplit(t *testing.T) {
+	for name, c := range map[string]struct {
+		fields    []string
+		waitsOn   string
+		opensThem string
+	}{
+		"outside a goal": {nil, "user", "lead"},
+		"in a goal":      {[]string{"goal: 004-dates"}, "goal-lead", "goal lead"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, q := proposed(t, c.fields...)
+			short := strings.Fields(gitRepo{t, task.Worktree()}.git("log", "--reverse", "--format=%h", "origin/main..HEAD"))
+			answer := "crew answer " + testTask + " <this question's ID> "
+			want := `The branch changes 6 lines, past MAX_PR_LINES. Split it into these 2 pieces, or review it as it is?
+What got in the way: The parser and the page it feeds came together.
+Piece 1: Read dates in any format
+  What a person gets: People paste dates as they have them.
+  Commits:
+    ` + short[0] + ` Parse dates
+    ` + short[1] + ` Parse and show zones
+  Takes: parse.go, and parse.go's part of the second commit
+  Still to write: nothing
+  Builds on: no other piece
+  Why it should come back clean: It's the parser alone, in 200 lines.
+Piece 2: Show the date's zone
+  What a person gets: People see which zone a date is in.
+  Commits:
+    ` + short[1] + ` Parse and show zones
+    ` + short[2] + ` Style the page
+  Takes: page.go, and page.go's part of the second commit
+  Still to write: The page's help text.
+  Builds on: Read dates in any format
+  Why it should come back clean: It's one page, in 150 lines.
+The worker recommends splitting it.
+Give the choice, and in quotes after it anything you want to say:
+` + answer + `--split: the ` + c.opensThem + ` opens the pieces as tasks and abandons this one. What you say reaches the ` + c.opensThem + `.
+` + answer + `--review: the branch is reviewed as it is. What you say is for its worker.`
+			if got := *q.Question(); got != (Question{Kind: QuestionSplit, Asker: "worker", For: c.waitsOn, Text: want}) {
+				t.Errorf("crew asked %s of %s:\n%s\nwant it asked of %s:\n%s", got.Kind, got.For, got.Text, c.waitsOn, want)
+			}
+			if calls := f.driveTurns(t, task, takingTurns(t)); len(calls) > 0 {
+				t.Errorf("the open question let %d calls start", len(calls))
+			}
+		})
+	}
+}

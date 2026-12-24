@@ -34,7 +34,7 @@ func TestSchemaHoldsAReturnToItsResultType(t *testing.T) {
 	schema := Schema[Answered]()
 	for _, ret := range []string{
 		`{"result":{"replies":[{"comment":"c1","text":"Done in abc123."}]}}`,
-		`{"result":{"replies":[],"split":{"pieces":[{"title":"Docs","commits":["abc123"],"builds_on":""}]},"split_chosen":true}}`,
+		`{"result":{"replies":[],"split":{"in_the_way":"","pieces":[{"title":"Docs","gives":"","commits":["abc123"],"takes":"","to_write":"","builds_on":"","why_clean":""}],"recommends":"split"},"split_chosen":true}}`,
 		`{"question":"Split it in two, or review it as it is? I'd split it."}`,
 	} {
 		if err := agenttest.MeetsSchema(schema, []byte(ret)); err != nil {

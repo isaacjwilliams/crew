@@ -61,6 +61,7 @@ func TestDriverPushesTheBranchOnEveryWayOut(t *testing.T) {
 			return watched(t)
 		}},
 		"a call that moved": {worker.ProposingSplit{}, func(t *testing.T, f testCrew, wt gitRepo) *watchedAgent {
+			uncheckedSplits(t)
 			made := wt.commit("the call's", "a.txt", "a")
 			return watched(t, agenttest.Returns(splitNaming(made)))
 		}},
@@ -215,6 +216,7 @@ func TestDriverMovesNoBranchUnderACallAnotherLeft(t *testing.T) {
 // A push origin refuses holds up no move, and goes in drive.log; the next
 // driver pushes once origin takes pushes.
 func TestDriverPushesOnceOriginTakesPushes(t *testing.T) {
+	uncheckedSplits(t)
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.ProposingSplit{})
 	wt := gitRepo{t, task.Worktree()}
@@ -430,6 +432,7 @@ func TestDriverNeverPushesPastSomeoneElsesCommits(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			uncheckedSplits(t)
 			f := newTestCrew(t, "git")
 			task := f.taskAt(t, worker.ProposingSplit{})
 			wt := gitRepo{t, task.Worktree()}
@@ -475,6 +478,7 @@ func (f testCrew) evidenceRepo(t *testing.T) (string, gitRepo) {
 // when it holds commits origin lacks, and once origin takes pushes, when it
 // doesn't at first. Its push holds up no move.
 func TestDriverPushesTheEvidenceClone(t *testing.T) {
+	uncheckedSplits(t)
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.ProposingSplit{})
 	remote, clone := f.evidenceRepo(t)

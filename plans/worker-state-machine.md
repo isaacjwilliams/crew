@@ -121,9 +121,9 @@ For every call, crew checks that the return decodes into its result type (a work
 | `Implementing` | changes code | session, a new one at dispatch; role `implementer` | the head the return names is the branch's; for a fix, a test commit before the fix commit; and a pin commit before the change, or why there's none | that the pinned tests passed and the fix's test failed first, and that the project's checks pass: what they are and how to run them is the project's AGENTS.md, which crew doesn't parse. CI checks the PR later. Reading, setup and the plan leave nothing to check |
 | `Exhaling` | changes code, with its own small judgment about its own edits | session: `/simplify`, with its agents on Sonnet | `Taken` > 0 means a commit made by one of the exhale's calls, one refused or that asked a question included. crew counts between each call's heads (`called`, `call_ended`), so its own rebases never count | `Raised` and `Kept`: `/simplify`'s changes that were reverted leave no trace |
 | `CheckingSize` | crew's own | crew: the branch's insertions plus deletions against `MAX_PR_LINES` | | |
-| `ProposingSplit` | changes no code, and judges nothing: it returns a plan | session | each piece's commits are on the branch; the pieces cover the branch's commits | that each piece is one concern: judgment |
-| `SizeQuestion` | waits | crew asks the question (`crew ask --split`'s record) | an `answered` record on it | |
-| `SplitChosen` | waits | crew asks the lead to open the pieces and abandon this task | nothing: the lead's abandon ends it | |
+| `ProposingSplit` | changes no code, and judges nothing: it returns a plan | session | there are two pieces or more; each says what the split question gives and carries some of the branch's own commits, and together they carry all of them; two that carry the same commits say which part each takes; a piece builds only on an earlier one | that each piece is one concern, and which part of a shared commit each takes: whoever answers the question judges |
+| `SizeQuestion` | waits | crew asks the question (`crew ask --split`'s record), with the branch's size and all the plan says | the choice in the `answered` record on it, never its words | |
+| `SplitChosen` | waits | crew asks the lead, or in a goal its goal lead, to open the pieces and abandon this task, and passes on what was said with the choice | nothing: the lead's abandon ends it | |
 | `Observing` | judges | side: role `casual-observer`, model `Light`, given the base ref and the summary `Implementing` returned | the return decodes | the findings: they're the observer's reading |
 | `AddressingObserver` | changes code | session | each finding is taken or declined; a taken one moved the head. crew logs "Pre-PR review: raised, taken" itself | that a declined finding's reason is right: the user reads the reasons in the PR |
 | `SecurityReviewing` | judges; high risk only | side: role `implementer`, `/security-review` | the return decodes; crew records the `security_review` from it before any fix | its content |
@@ -857,12 +857,18 @@ type (
 		Why         string `json:"why"`
 	}
 	SplitPlan struct {
-		Pieces []Piece `json:"pieces"`
+		InTheWay   string      `json:"in_the_way"` // what made the branch too big
+		Pieces     []Piece     `json:"pieces"`     // in the order they build on each other
+		Recommends SplitChoice `json:"recommends"` // ChoseSplit or ChoseReview
 	}
 	Piece struct {
 		Title    string   `json:"title"`
-		Commits  []Commit `json:"commits"`
-		BuildsOn string   `json:"builds_on"`
+		Gives    string   `json:"gives"`     // what a person gets from it
+		Commits  []Commit `json:"commits"`   // two pieces may each take a part of one
+		Takes    string   `json:"takes"`     // the paths, and the parts of its commits, it carries over
+		ToWrite  string   `json:"to_write"`  // "" when nothing is
+		BuildsOn string   `json:"builds_on"` // an earlier piece's title, or ""
+		WhyClean string   `json:"why_clean"` // why its review should come back clean
 	}
 	Concluded struct {
 		Conclusion string `json:"conclusion"`
@@ -911,7 +917,7 @@ type (
 	ProposingSplit struct{ once }
 	SizeQuestion   struct {
 		once
-		Plan SplitPlan
+		Question string // the ID of the question, whose text has the plan
 	}
 	Observing          struct{ once }
 	AddressingObserver struct{ once }
@@ -1063,9 +1069,10 @@ func (s Exhaling) Skipped() CheckingSize        { return CheckingSize{} } // PRE
 
 func (CheckingSize) Under() Observing                    { return Observing{} }      // the size is within MAX_PR_LINES, or MAX_PR_LINES is 0, or a split question is answered already
 func (CheckingSize) Over() ProposingSplit                { return ProposingSplit{} } // the size is past MAX_PR_LINES
-func (ProposingSplit) Proposed(p SplitPlan) SizeQuestion { return SizeQuestion{Plan: p} }
-func (SizeQuestion) Split() SplitChosen                  { return SplitChosen{} } // outside: the answer is "split as proposed"
-func (SizeQuestion) ReviewAnyway() Observing             { return Observing{} }   // outside: either other answer
+
+func (ProposingSplit) Proposed(_ SplitPlan, question string) SizeQuestion { return SizeQuestion{Question: question} } // crew asked, with the plan in its text
+func (SizeQuestion) Split() SplitChosen                                   { return SplitChosen{} }                    // outside: the answer's choice is ChoseSplit
+func (SizeQuestion) ReviewAnyway() Observing                              { return Observing{} }                      // outside: the answer's choice is ChoseReview
 
 // The rule (a step judges or changes code) says what picks these.
 func (s Observing) Found(Observed) AddressingObserver  { return AddressingObserver{} } // the return holds findings
@@ -1384,7 +1391,7 @@ Every way crew starts, resumes, interrupts or stops a worker session, from the c
 | a fresh session after a restack session | `followup`'s `afterRestack` | goes: `ResolvingRestack` runs in a side session, so the next worker call resumes the worker's own |
 | a restack | `crew restack` → `startRestack` → `relaunch`, fresh, Sonnet, for a conflict or once git has refused crew's push for 10 ticks | `WithUser.ParentMoved`, crew's; a session only for `Restacking.Conflicted`, a side one. A refused push is a wait on origin ([When origin is out of reach](#when-origin-is-out-of-reach)) |
 | a retarget | the same, with the retarget in the note | `WithUser.BaseChanged`, crew's alone |
-| a split answer | the answer, then followup | `SizeQuestion`'s moves; at the end of a pass there is no question, and the user's comment on the PR is a round for `Answering` ([A review pass](#a-review-pass)) |
+| a split answer | the answer, then followup | `SizeQuestion`'s moves, by the choice given: `crew answer <task> <question> --split` or `--review`, with any words after it. An answer with no choice records nothing and says how to give one; at the end of a pass there is no question, and the user's comment on the PR is a round for `Answering` ([A review pass](#a-review-pass)) |
 | a pause | `pause` → `markPaused` (busy sessions `interrupted`), `waitForTurnsToEnd`, then `stopSessions` → `stopJobs`; with `--force`, no wait, and `endBackgroundWork` | drivers start no call while the mark is there. `crew pause` tells each driver over its socket, so it doesn't wait for its next read of the ledger. The driver sends its running call a message to wrap up (L13), gives it `WRAP_UP_SECONDS` (none with `--force`), then interrupts it and ends it as a stop does, background work included. A call whose driver died is ended by the next driver, which a pause doesn't stop from doing that (see [Stops partway](#stops-partway)). Its `call_ended` says `cut_short`. |
 | the pause hook | `pauseHook`, a PostToolUse hook in worker settings | goes ([Other hooks](#other-hooks)) |
 | the `interrupted` key | `pauseHook` sets it through `markInterrupted`; `markPaused` and `stopSessions` set it too | goes: `call_ended` with `cut_short` replaces it |
@@ -1706,7 +1713,7 @@ One release cuts over ([decided](#whats-decided-and-whats-a-sketch)). The driver
 | 7b | The first run: automated review and hand-over | `Reviewing`'s pass and `AddressingReview`, the pass's endings and the PR's list of fixes no review read ([A review pass](#a-review-pass)), the first `HandingOver` and `gh pr ready` | ~700 | none |
 | 7c | Spikes | `Trying` and its conclusion | ~300 | none |
 | 8 | Watching and steering | `crew attach`'s live view (its model and keys), the socket's client, and stop, release and notes in the driver | ~600 | none |
-| 9a | The cutover | register `crew drive`, `crew stop` and `crew release`; `crew attach` and `crew followup` switch to the driver; dispatch and tick start drivers; pause and stand-down go through the socket; `crew status` shows steps and waits on origin, the tick's news a fault that doesn't clear, and `crew doctor` whether origin and `gh` answer; `crew host up --take` makes `Lost` and `crew release --to` takes a task out of `LostWork`, `crew host down` counts the evidence clone's unpushed commits and no spike's, and `crew evidence` merges origin into its clone and writes `evidence_committed` ([When origin is out of reach](#when-origin-is-out-of-reach)); `implementer.md` shrinks to what applies to every step, `agents/reviewer.md` loses its rebuttal-round text, and `lead.md` loses its busy-worker and `SendMessage` advice; the pr-review skill is retired with the recording commands in 10b (its step 6 goes with it, and `AUTO_REVIEW_REBUTTALS` in 10b), since its step 8 records through them and its round text no longer matches the reviewer's profile: a manual review is `crew review`, which runs `Reviewing` through the driver; `crew nudge` goes. After it, nothing starts or resumes a worker with `--bg` | ~1000: it may split at the prompts | M1 ([below](#the-upgrade)) |
+| 9a | The cutover | register `crew drive`, `crew stop` and `crew release`; `crew answer`'s help and completions gain `--split` and `--review`; `crew attach` and `crew followup` switch to the driver; dispatch and tick start drivers; pause and stand-down go through the socket; `crew status` shows steps and waits on origin, the tick's news a fault that doesn't clear, and `crew doctor` whether origin and `gh` answer; `crew host up --take` makes `Lost` and `crew release --to` takes a task out of `LostWork`, `crew host down` counts the evidence clone's unpushed commits and no spike's, and `crew evidence` merges origin into its clone and writes `evidence_committed` ([When origin is out of reach](#when-origin-is-out-of-reach)); `implementer.md` shrinks to what applies to every step, `agents/reviewer.md` loses its rebuttal-round text, and `lead.md` loses its busy-worker and `SendMessage` advice; the pr-review skill is retired with the recording commands in 10b (its step 6 goes with it, and `AUTO_REVIEW_REBUTTALS` in 10b), since its step 8 records through them and its round text no longer matches the reviewer's profile: a manual review is `crew review`, which runs `Reviewing` through the driver; `crew nudge` goes. After it, nothing starts or resumes a worker with `--bg` | ~1000: it may split at the prompts | M1 ([below](#the-upgrade)) |
 | 9b | The rules | ARCHITECTURE.md's principles, Sessions, Main flows and Assumptions, CLAUDE.md, LEDGER.md and SETUP.md say what the machine does. SETUP.md's `crew stats` says that a finding fixed only in part counts as left for you too, when the rest is yours to decide: only an outcome told in fields does | docs only | none |
 | 10a | Delete the old path | `stalled`, `markInterrupted`, `readBackground`, followup's resume path, the restack note and its `tests/guard.sh` check, the readers of the keys [Keys and other facts](#keys-and-other-facts) marks retired, and the pause hook | ~700, mostly deletion | none |
 | 10b | Delete the recording commands | `crew record-evidence`, `crew record-security-review`, `crew automated-review`, `crew finding`, `crew outcome` and `crew user-decided`, with their tests and completions, the `pr-review` skill and `AUTO_REVIEW_REBUTTALS`: after the cutover crew records what they did from the steps' returns | ~1,900, all deletion. It's past `MAX_PR_LINES`, which counts deletions; whole files deleted read quickly, so I'd take it whole when the split question comes | none |
