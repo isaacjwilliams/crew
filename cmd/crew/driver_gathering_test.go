@@ -247,9 +247,7 @@ func TestACommitWhileGatheringIsGatheredAgainAndReviewed(t *testing.T) {
 			}
 			f.driveTurns(t, task, a)
 
-			if got, want := movesOf(t, task), []string{"dispatch", moveCommitted, "AllHeldForReview"}; !slices.Equal(got, want) {
-				t.Errorf("the task made the moves %q, want %q", got, want)
-			}
+			wantMoves(t, task, moveOpened, "dispatch", moveCommitted, "AllHeldForReview")
 			if got, want := evidenceAfter(t, task, before), recorded(checked(head)); !reflect.DeepEqual(got, want) {
 				t.Errorf("crew recorded %+v, want %+v", got, want)
 			}
@@ -364,9 +362,7 @@ func TestEditsLeftWhileGatheringWaitForTheLead(t *testing.T) {
 	if !strings.Contains(a.started[1].Prompt, "Commit it.") {
 		t.Errorf("the next call isn't told the answer:\n%s", a.started[1].Prompt)
 	}
-	if got, want := movesOf(t, task), []string{"dispatch", "Asked", moveAnswered, moveCommitted, "AllHeldForReview"}; !slices.Equal(got, want) {
-		t.Errorf("the task made the moves %q, want %q", got, want)
-	}
+	wantMoves(t, task, moveOpened, "dispatch", "Asked", moveAnswered, moveCommitted, "AllHeldForReview")
 	if got, want := evidenceAfter(t, task, before), recorded(checked(head)); !reflect.DeepEqual(got, want) {
 		t.Errorf("crew recorded %+v, want %+v", got, want)
 	}
@@ -420,7 +416,5 @@ func TestACommitIsReviewedAfterItsEditIsSettled(t *testing.T) {
 	wt.git("reset", "-q", "--hard")
 	answerOpen(t, task, "I dropped it.")
 	f.driveTurns(t, task, a)
-	if got, want := movesOf(t, task), []string{"dispatch", "Asked", moveAnswered, "AllHeldForReview"}; !slices.Equal(got, want) {
-		t.Errorf("the task made the moves %q, want %q", got, want)
-	}
+	wantMoves(t, task, moveOpened, "dispatch", "Asked", moveAnswered, "AllHeldForReview")
 }

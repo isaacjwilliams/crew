@@ -313,7 +313,6 @@ func (d driver) move(step worker.Caller, ended CallEnded, got returned, kept boo
 	}
 	var question *Question
 	var moveFor func(question string) stepMove
-	var results []Payload
 	switch {
 	case got.question != "":
 		q := workersQuestion(d.task)
@@ -330,9 +329,9 @@ func (d driver) move(step worker.Caller, ended CallEnded, got returned, kept boo
 		if err != nil {
 			return cantRecord(err)
 		}
-		moveFor, results = func(string) stepMove { return next }, got.records
+		moveFor = func(string) stepMove { return next }
 	}
-	if err := d.leave(step, end, question, moveFor, results...); err != nil {
+	if err := d.leave(step, end, question, moveFor, got.records...); err != nil {
 		return cantRecord(err)
 	}
 	return nil
