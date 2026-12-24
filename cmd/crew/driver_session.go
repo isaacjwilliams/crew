@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
@@ -14,7 +15,7 @@ import (
 //
 // Neither resumes a session whose last call shows it shouldn't: the agent
 // couldn't resume it, it ran on another host or with another model, effort or
-// fingerprint, or the session has gone cold since it ended.
+// fingerprint, or the session has gone cold since that call was last active.
 //
 // The worker session's own last call is the one judged, not the task's newest:
 // that may be a side call, which says nothing of the worker's session.
@@ -34,10 +35,11 @@ func (d driver) sessionFor(records []Record, next Called) (session string, fresh
 		return agent.NewUUID(), true
 	}
 	was, outcome := last.Called(), ended.CallEnded().Outcome
+	idle := time.Since(cmp.Or(ended.CallEnded().LastActive, ended.At))
 	redoesRefused := was.Step == next.Step && outcome == callRefused
 	if !next.Worker && !redoesRefused || outcome == callCannotResume ||
 		was.Host != next.Host || was.Model != next.Model || was.Effort != next.Effort || was.Fingerprint != next.Fingerprint ||
-		d.agent.Cold(time.Since(ended.At), lastContext(records, was.Session)) {
+		d.agent.Cold(idle, lastContext(records, was.Session)) {
 		return agent.NewUUID(), true
 	}
 	return was.Session, false
