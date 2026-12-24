@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
 func TestWithoutDelivered(t *testing.T) {
@@ -328,6 +330,24 @@ func TestCrewSetRefusesReported(t *testing.T) {
 	want := "nobody sets reported: a spike is reported once its driver has its conclusion, until crew dismiss " + testTask
 	if err == nil || err.Error() != want {
 		t.Errorf("crew set status reported = %v, want %q", err, want)
+	}
+}
+
+// Once a spike's step gives its status, one that crew set gave would change
+// nothing. Only an abandon still counts.
+func TestCrewSetOnlyAbandonsASpikeWhoseStepGivesItsStatus(t *testing.T) {
+	for want, step := range map[Status]worker.Step{Reported: worker.WithReader{Reader: "user"}, Done: worker.Delivered{}} {
+		t.Run(string(want), func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			spike := f.taskAt(t, step, "kind: spike", "status: working")
+			err := cmdSet(f.Crew, []string{spike.Path, "status", "needs-input"})
+			if why := testTask + "'s step makes it '" + string(want) + "', so crew set can only abandon it"; err == nil || err.Error() != why {
+				t.Errorf("crew set status needs-input = %v, want %q", err, why)
+			}
+			if err := cmdSet(f.Crew, []string{spike.Path, "status", "abandoned"}); err != nil || spike.Status() != Abandoned {
+				t.Errorf("crew set status abandoned = %v, and the spike is %s", err, spike.Status())
+			}
+		})
 	}
 }
 

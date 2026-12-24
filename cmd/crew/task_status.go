@@ -31,10 +31,8 @@ const (
 
 var taskStatuses = []Status{Draft, Ready, Working, NeedsInput, PROpen, AddressingFeedback, Reported, Merged, Done, Abandoned}
 
-// Status is the status in the task's front matter, but for a spike whose driver
-// has its conclusion: that one's follows the step it's in, WithReader or
-// Delivered, until it's abandoned. A spike whose records crew can't read keeps
-// its front matter's.
+// Status is the status in the task's front matter, but for a spike whose step
+// gives it one (stepStatus), until it's abandoned.
 func (t Task) Status() Status {
 	frontMatter := t.lines()
 	value, _ := lookupKey(frontMatter, "status")
@@ -43,6 +41,16 @@ func (t Task) Status() Status {
 	if status == Abandoned || Kind(kind) != KindSpike {
 		return status
 	}
+	if given := t.stepStatus(); given != "" {
+		return given
+	}
+	return status
+}
+
+// stepStatus is the status a spike's step gives it once its driver has its
+// conclusion, in WithReader or Delivered. It's empty before then, and when crew
+// can't read the spike's records.
+func (t Task) stepStatus() Status {
 	records, _ := t.Records()
 	_, step, _ := stepIn(records)
 	switch step.(type) {
@@ -51,7 +59,7 @@ func (t Task) Status() Status {
 	case worker.Delivered:
 		return Done
 	}
-	return status
+	return ""
 }
 
 func (s Status) InFlight() bool {
