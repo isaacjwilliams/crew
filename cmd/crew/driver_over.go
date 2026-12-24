@@ -45,15 +45,12 @@ func (d driver) overNow() (*taskEnd, error) {
 	return endOfTask(records), nil
 }
 
-// errTaskOver is work crew leaves undone, since the task was over by the time it
-// came to it. drive then looks at the task again, and makes its last move.
-var errTaskOver = errors.New("the task is over")
-
-// refuseIfOver fails with errTaskOver once the task is over.
+// refuseIfOver fails once the task is over. crew asks it before each call, move
+// and push but the last move: drive then looks at the task again, and makes that.
 func (d driver) refuseIfOver() error {
 	over, err := d.overNow()
 	if err == nil && over != nil {
-		err = errTaskOver
+		err = errors.New(over.why)
 	}
 	return err
 }
@@ -76,7 +73,7 @@ func (d driver) endOnceOver(g proc.Group) (stop func()) {
 				return
 			case <-time.After(overEvery):
 			}
-			if d.refuseIfOver() == errTaskOver {
+			if over, err := d.overNow(); err == nil && over != nil {
 				endAll(g)
 			}
 		}

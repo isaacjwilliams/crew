@@ -207,6 +207,21 @@ func TestDriverStartsNoCallForATaskThatsJustOver(t *testing.T) {
 	wantMoves(t, task, "Abandon")
 }
 
+// A task the user ends while crew does the work of a return, before its move is
+// on record, makes its last move instead of that one.
+func TestDriverMakesNoOtherMoveForATaskThatsJustOver(t *testing.T) {
+	f := newTestCrew(t, "git")
+	nothingLeftRunning(t)
+	task := f.taskAt(t, worker.OpeningPR{})
+	openingPRDoes(t, func(driver) error { end(t, task, Merged); return nil })
+	a := watched(t, agenttest.Returns(prText))
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	wantMade(t, callsMade(t, task, a), []made{{"a", callCutShort, told(worker.OpeningPR{})}})
+	wantMoves(t, task, "Merged")
+}
+
 // Once a task has made its last move, a driver has nothing left to do for it.
 func TestDriverDoesNothingAfterTheLastMove(t *testing.T) {
 	f := newTestCrew(t, "git")

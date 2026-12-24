@@ -57,9 +57,6 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 		call = add(called)
 		return nil
 	})
-	if errors.Is(err, errTaskOver) {
-		return err
-	}
 	if w, waits := errors.AsType[wait](err); waits {
 		return w
 	}
@@ -78,7 +75,7 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 	return d.finish(p, call, ended, got)
 }
 
-// mayCall fails with errTaskOver once the task is over, and with a wait while its
+// mayCall fails once the task is over (refuseIfOver), and with a wait while its
 // project is paused or at a usage limit, so no call goes on record. Ask it with
 // the ledger lock held, which crew writes all of those under, so none comes
 // between the answer and the record. A call on record counts as started: what
@@ -355,16 +352,22 @@ func (d driver) leave(step worker.Step, end *CallEnded, question *Question, move
 	return nil
 }
 
-// stepped is the record of next's move out of step, made at the branch's head. A
-// task's last move does without one crew can't read: crew cleanup may have
-// removed the worktree and the branch by then.
+// stepped is the record of next's move out of step, made at the branch's head.
+// Once the task is over, its last move is the only one left to make. That one
+// does without a head crew can't read: crew cleanup may have removed the
+// worktree and the branch by then. Call it with the ledger lock held, as mayCall.
 func (d driver) stepped(step worker.Step, next stepMove) (*Stepped, error) {
 	if err := worker.CheckMoveFrom(step, next.name); err != nil {
 		return nil, err
 	}
 	head, err := branchHead(d.task)
-	if _, ongoing := next.to.(worker.Ongoing); err != nil && ongoing {
-		return nil, err
+	if _, ongoing := next.to.(worker.Ongoing); ongoing {
+		if over := d.refuseIfOver(); over != nil {
+			return nil, over
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
 	data, err := worker.Data(next.to)
 	if err != nil {

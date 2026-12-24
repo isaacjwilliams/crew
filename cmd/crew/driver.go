@@ -57,7 +57,10 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 			return err
 		}
 		rests, err := d.advance(p)
-		if errors.Is(err, errTaskOver) {
+		if err != nil && p.over == nil && d.refuseIfOver() != nil {
+			// The user ended the task meanwhile, so what failed is no longer to be
+			// done. The next look finds the task over, and fails if its last move does.
+			d.noteWait(p.step.Name()+" was left", err)
 			continue
 		}
 		if w, waits := errors.AsType[wait](err); waits {
@@ -82,7 +85,7 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 		d.syncWithOrigin() // drive's first sync left the branch alone, with the call open
 		return false, nil
 	}
-	if p.over != nil {
+	if _, ongoing := p.step.(worker.Ongoing); ongoing && p.over != nil {
 		return false, d.ownMove(p.step, p.over.next, "")
 	}
 	// Before the check for a resting step: one that waits on a question rests
@@ -158,7 +161,7 @@ type taskPlace struct {
 	// kept is the end of the step's call when it returned but its move wasn't
 	// made, since its work waited.
 	kept *CallEnded
-	// over is how the user ended the task, while its last move is still to make.
+	// over is how the user ended the task, or nil while they haven't.
 	over *taskEnd
 }
 
@@ -175,7 +178,7 @@ func (d driver) current() (taskPlace, error) {
 	case step == nil:
 		return taskPlace{}, fail("%s is in no step", d.task.ID())
 	}
-	p := taskPlace{records: records, at: at, step: step}
+	p := taskPlace{records: records, at: at, step: step, over: endOfTask(records)}
 	last, called := lastDriverRecord(records, func(r Record) bool { return r.Called() != nil })
 	end, ended := endOf(records, last.ID)
 	if called && !ended {
@@ -186,9 +189,6 @@ func (d driver) current() (taskPlace, error) {
 	// work waited (take).
 	if ended && last.Called().Step == at.ID && end.CallEnded().Outcome == callReturned {
 		p.kept = end.CallEnded()
-	}
-	if _, ongoing := step.(worker.Ongoing); ongoing {
-		p.over = endOfTask(records)
 	}
 	return p, nil
 }
