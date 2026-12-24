@@ -1129,11 +1129,20 @@ func TestLiveStatusMarksWhatWaitsOnTheUser(t *testing.T) {
 	}
 }
 
-// oneFrame is the live view in a program that quits as it starts, once it has
-// drawn the view.
+// oneFrame is the live view in a program that quits as soon as the view knows
+// the screen's size, and draws it as it does. Quitting from Init could come
+// before the size, and draw the view for the screen it had before.
 type oneFrame struct{ *liveStatus }
 
-func (oneFrame) Init() tea.Cmd { return tea.Quit }
+func (oneFrame) Init() tea.Cmd { return nil }
+
+func (o oneFrame) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	o.liveStatus.Update(msg)
+	if _, ok := msg.(tea.WindowSizeMsg); ok {
+		return o, tea.Quit
+	}
+	return o, nil
+}
 
 // drawnWithoutColour is what a program shows of the view, on a screen of
 // width by height whose terminal shows no colour, as it writes to the terminal.
