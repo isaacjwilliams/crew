@@ -13,8 +13,9 @@ import (
 // the same commit as the records its own work wrote. Its time is when the task
 // entered the step, and the last one (lastDriverRecord) is the step the task is in.
 //
-// Only the driver writes a stepped, called or call_ended record, and no command
-// starts it yet.
+// Only the driver writes a called or call_ended record, and no command starts it
+// yet. It writes the stepped ones too, but for the move out of WithReader, which
+// is crew dismiss's: that makes none for a task with no step on record.
 type Stepped struct {
 	Step  string `json:"step"`            // the step's Name
 	Move  string `json:"move"`            // the move's name ("Implemented"), or "dispatch" for the first (worker.CheckMove)
@@ -24,6 +25,19 @@ type Stepped struct {
 	// The step's own fields, as worker.Data gives them: a review's number, a
 	// restack's target, the step a Resolving, Blocked or BaseQuestion goes back to.
 	Data json.RawMessage `json:"data,omitempty"`
+}
+
+// newStepped is the record of next's move out of step, made with the branch at
+// head.
+func newStepped(step worker.Step, next stepMove, head string) (*Stepped, error) {
+	if err := worker.CheckMoveFrom(step, next.name); err != nil {
+		return nil, err
+	}
+	data, err := worker.Data(next.to)
+	if err != nil {
+		return nil, err
+	}
+	return &Stepped{Step: next.to.Name(), Move: next.name, Head: head, Data: data}, nil
 }
 
 func init() {

@@ -5,7 +5,8 @@ import "fmt"
 // Dismissed, a dismissed record, takes a done spike off crew status. A lead
 // dismisses it once its report has been talked over with the user, or used to
 // settle its draft's item. crew dismiss writes it, and crew migrate writes one
-// for each spike that was done before crew kept them.
+// for each spike that was done before crew kept them. For a spike in WithReader,
+// crew dismiss writes it with the move to Delivered.
 type Dismissed struct{}
 
 func init() { registerPayload("dismissed", &Dismissed{}) }

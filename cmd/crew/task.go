@@ -19,7 +19,6 @@ var efforts = []string{"low", "medium", "high", "xhigh", "max"}
 
 type Task struct{ Doc }
 
-func (t Task) Status() Status    { return Status(t.Get("status")) }
 func (t Task) Project() string   { return t.Get("project") }
 func (t Task) Branch() string    { return t.Get("branch") }
 func (t Task) Base() string      { return t.Get("base") }

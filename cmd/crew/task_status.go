@@ -7,10 +7,13 @@ import (
 	"fmt"
 	"slices"
 	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
 // A task's status. "In flight" means working, needs-input, addressing-feedback
-// or pr-open.
+// or pr-open. Reported is neither in flight nor finished: a spike's worker is
+// through, and its report waits on its reader.
 type Status string
 
 const (
@@ -20,12 +23,33 @@ const (
 	NeedsInput         Status = "needs-input"
 	PROpen             Status = "pr-open"
 	AddressingFeedback Status = "addressing-feedback"
+	Reported           Status = "reported"
 	Merged             Status = "merged"
 	Done               Status = "done"
 	Abandoned          Status = "abandoned"
 )
 
-var taskStatuses = []Status{Draft, Ready, Working, NeedsInput, PROpen, AddressingFeedback, Merged, Done, Abandoned}
+var taskStatuses = []Status{Draft, Ready, Working, NeedsInput, PROpen, AddressingFeedback, Reported, Merged, Done, Abandoned}
+
+// Status is the status in the task's front matter, but for a spike whose driver
+// has its conclusion: that one's follows the step it's in, WithReader or
+// Delivered, until it's abandoned. A spike whose records crew can't read keeps
+// its front matter's.
+func (t Task) Status() Status {
+	status := Status(t.Get("status"))
+	if status == Abandoned || t.Kind() != KindSpike {
+		return status
+	}
+	records, _ := t.Records()
+	_, step, _ := stepIn(records)
+	switch step.(type) {
+	case worker.WithReader:
+		return Reported
+	case worker.Delivered:
+		return Done
+	}
+	return status
+}
 
 func (s Status) InFlight() bool {
 	return s == Working || s == NeedsInput || s == AddressingFeedback || s == PROpen

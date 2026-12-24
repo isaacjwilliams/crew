@@ -11,8 +11,8 @@ package worker
 import "github.com/isaacjwilliams/crew/cmd/crew/agent"
 
 // A Step is where a task is. A step named for an action (Exhaling, Answering)
-// is crew or an agent at work; any other name (WithUser, SizeQuestion,
-// BaseQuestion, Blocked) is the task waiting on someone, or done.
+// is crew or an agent at work; any other name (WithUser, WithReader,
+// SizeQuestion, BaseQuestion, Blocked) is the task waiting on someone, or done.
 type Step interface {
 	Name() string // as a stepped record stores it
 }
@@ -182,8 +182,13 @@ type (
 		Then Caller
 	}
 	// Trying is a spike's one call.
-	Trying    struct{ ongoing }
-	Delivered struct{} // merged, or a spike concluded
+	Trying struct{ ongoing }
+	// WithReader is a spike that has concluded: its report waits on its reader.
+	WithReader struct {
+		ongoing
+		Reader string `json:"reader"` // who reads the report, as a question names who answers it: goal-lead or user
+	}
+	Delivered struct{} // merged, or a spike whose reader is through with its report
 	Abandoned struct{}
 )
 
@@ -216,6 +221,7 @@ func (BaseQuestion) Name() string       { return "base-question" }
 func (SplitChosen) Name() string        { return "split-chosen" }
 func (Stopped) Name() string            { return "stopped" }
 func (Trying) Name() string             { return "trying" }
+func (WithReader) Name() string         { return "with-reader" }
 func (Delivered) Name() string          { return "delivered" }
 func (Abandoned) Name() string          { return "abandoned" }
 
@@ -285,5 +291,6 @@ func (BaseQuestion) resting() {}
 func (SplitChosen) resting()  {}
 func (Stopped) resting()      {}
 func (WithUser) resting()     {}
+func (WithReader) resting()   {}
 func (Delivered) resting()    {}
 func (Abandoned) resting()    {}

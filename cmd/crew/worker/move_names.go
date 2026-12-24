@@ -38,6 +38,7 @@ var moveNames = map[string][]string{
 	"base-question":       {"Answered"},
 	"stopped":             {"Released"},
 	"trying":              {"Concluded"},
+	"with-reader":         {"Dismissed"},
 }
 
 // sharedMoveNames are the names of the moves that leave no one step: dispatch,

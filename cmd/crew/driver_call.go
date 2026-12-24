@@ -351,18 +351,11 @@ func (d driver) leave(step worker.Step, end *CallEnded, question *Question, move
 
 // stepped is the record of next's move out of step, made at the worktree's head.
 func (d driver) stepped(step worker.Step, next stepMove) (*Stepped, error) {
-	if err := worker.CheckMoveFrom(step, next.name); err != nil {
-		return nil, err
-	}
 	head, err := git(d.task.Worktree(), "rev-parse", "HEAD")
 	if err != nil {
 		return nil, err
 	}
-	data, err := worker.Data(next.to)
-	if err != nil {
-		return nil, err
-	}
-	return &Stepped{Step: next.to.Name(), Move: next.name, Head: head, Data: data}, nil
+	return newStepped(step, next, head)
 }
 
 // list writes a question the driver has recorded under Open questions, and in

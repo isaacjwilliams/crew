@@ -456,6 +456,9 @@ func (c *Crew) checkTaskSet(t Task, key, value string) (string, error) {
 	if key == "status" && Status(value) == Done {
 		return "", fail("only crew hand-over sets done, once the spike's conclusion is recorded: crew hand-over %s", t.ID())
 	}
+	if key == "status" && Status(value) == Reported {
+		return "", fail("nobody sets reported: a spike is reported once its driver has its conclusion, until crew dismiss %s", t.ID())
+	}
 	if key == "status" && Status(value) == PROpen {
 		return "", fail("use crew hand-over %s: it checks the evidence, the risk tier and the security review before the PR goes to the user", t.ID())
 	}

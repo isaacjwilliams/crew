@@ -37,7 +37,7 @@ var everyStep = []Step{
 	GatheringEvidence{}, FixingEvidence{}, OpeningPR{},
 	Reviewing{}, AddressingReview{}, HandingOver{}, WithUser{}, MergingBase{},
 	FixingCI{}, Answering{}, Restacking{}, ResolvingRestack{}, JudgingResolution{}, Retargeting{},
-	Resolving{}, Blocked{}, BaseQuestion{}, SplitChosen{}, Stopped{}, Trying{}, Delivered{}, Abandoned{},
+	Resolving{}, Blocked{}, BaseQuestion{}, SplitChosen{}, Stopped{}, Trying{}, WithReader{}, Delivered{}, Abandoned{},
 }
 
 // Load reads a step back from its name and its Data. It refuses a name it

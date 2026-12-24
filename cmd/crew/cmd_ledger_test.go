@@ -311,6 +311,17 @@ func TestCrewSetRefusesAStatusItCantRecord(t *testing.T) {
 	}
 }
 
+// Reported comes from the step a spike's in, so crew set can't give it.
+func TestCrewSetRefusesReported(t *testing.T) {
+	f := newTestCrew(t, "git")
+	spike := f.task(t, "kind: spike", "status: working")
+	err := cmdSet(f.Crew, []string{spike.Path, "status", "reported"})
+	want := "nobody sets reported: a spike is reported once its driver has its conclusion, until crew dismiss " + testTask
+	if err == nil || err.Error() != want {
+		t.Errorf("crew set status reported = %v, want %q", err, want)
+	}
+}
+
 // A spike's tie to its draft's item is a record in the draft's records, so
 // crew set refuses to move the spike to another draft, or to none.
 func TestCrewSetRefusesToChangeTheDraftASpikeInforms(t *testing.T) {
