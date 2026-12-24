@@ -254,16 +254,17 @@ func (d driver) putOnBase(p *Project, ways waysOut, unfetched error) (leftStep b
 	case r.reason != "" && parentMerged && unfetched != nil && !r.holdsParentsWork(p.Repo()):
 		// A rebase now would drop the parent's work from the branch.
 		return false, originWait(r.reason + ", and crew couldn't fetch the merge to rebase onto it"), nil
-	case given != nil && !given.Open():
+	case given != nil && given.sentToACall():
 		return false, nil, leftOffBase(t)
 	case given != nil && noTarget:
+		// The branch stays where it is until origin has the base, as a split's last
+		// piece will once its worker pushes. What the task has is still pushed below.
 		undone = originWait(fmt.Sprintf("origin has no branch %s, the task's base", placement.base))
+	case off.astray && noTarget:
+		return false, nil, fail("origin/%s doesn't exist, so there's nothing to move %s's branch onto", placement.base, t.ID())
 	case given != nil || off.astray:
 		// The branch has to leave the commits it was built on, an abandoned
 		// parent's say, and its own work may need them: that takes judgment.
-		if noTarget {
-			return false, nil, fail("origin/%s doesn't exist, so there's nothing to move %s's branch onto", placement.base, t.ID())
-		}
 		var sent []Payload
 		if given != nil {
 			sent = append(sent, &BaseFollowed{Given: given.ID, ByCall: true})

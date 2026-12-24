@@ -191,8 +191,10 @@ func (c *Crew) waiterMoves(idx Branches, t Task, pieces []Task) ([]move, error) 
 			if err := c.checkStacks(w, "base", last.Branch()); err != nil {
 				return nil, err
 			}
+			// Its new base goes on record (setAs). Records crew can't read refuse the
+			// split here, before anything is written.
 			if _, err := w.Records(); err != nil {
-				return nil, err // its new base goes on record (setAs)
+				return nil, err
 			}
 			moves = append(moves, move{w, "base", w.Base(), last.Branch()})
 		}

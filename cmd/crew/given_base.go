@@ -26,11 +26,16 @@ func (idx Branches) givenOffParent(t Task, records []Record, repo string) *Item 
 		return nil
 	}
 	builtOn, last := since[0].BaseGiven().From, since[len(since)-1]
-	_, stacked := idx.parentWith(t, builtOn)
-	if !stacked || t.Base() == "" || t.Base() == builtOn || t.Base() != last.BaseGiven().To {
-		return nil
+	if t.Base() == builtOn {
+		return nil // set back
 	}
-	if slices.ContainsFunc(since, func(g Item) bool { return g.BaseGiven().To == t.Base() && g.startedThere() }) {
+	if t.Base() == "" || t.Base() != last.BaseGiven().To {
+		return nil // cleared, or changed by no crew command
+	}
+	if _, stacked := idx.parentWith(t, builtOn); !stacked {
+		return nil // built on main, say: it holds no other task's commits
+	}
+	if slices.ContainsFunc(since, func(g Item) bool { return g.BaseGiven().To == t.Base() && g.seenOnBase() }) {
 		return nil
 	}
 	if !gitOK(repo, "merge-base", "--is-ancestor", start, "refs/heads/"+t.Branch()) {
@@ -39,16 +44,21 @@ func (idx Branches) givenOffParent(t Task, records []Record, repo string) *Item 
 	return &last
 }
 
-// startedThere says whether the driver found the branch starting on the given
-// base i already.
-func (i Item) startedThere() bool {
+// seenOnBase says whether the driver has found the branch starting on the given
+// base i.
+func (i Item) seenOnBase() bool {
 	return slices.ContainsFunc(i.Settled(), func(r Record) bool { return !r.BaseFollowed().ByCall })
+}
+
+// sentToACall says whether a call was sent to take the branch to the given base i.
+func (i Item) sentToACall() bool {
+	return slices.ContainsFunc(i.Settled(), func(r Record) bool { return r.BaseFollowed().ByCall })
 }
 
 // offGivenBase is the base someone gave the task, while only a call can take the
 // branch there: the branch holds commits of the task it was stacked on that the
-// base lacks, and the task's own work may need them. It's Open until a call is
-// sent, and still the answer when that call leaves the branch off the base. It's
+// base lacks, and the task's own work may need them. It's still the
+// answer when a call was sent (sentToACall) and left the branch off the base. It's
 // nil when crew can move the branch itself, if it has to move at all.
 //
 // It records that the branch starts on the base when it does, so whatever the new

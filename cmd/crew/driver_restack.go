@@ -21,8 +21,8 @@ import (
 //   - when the parent was abandoned, until the lead gives the task another base;
 //   - when a call left the branch off the base someone gave the task
 //     (leftOffBase);
-//   - when the PR can't follow the branch there (prCanFollow), and nothing says
-//     that someone gave the task its base.
+//   - when the PR can't follow the branch there (prCanFollow), and no base
+//     someone gave the task is on record: someone has to move the branch.
 //
 // It never makes the last such move again (unlessLast), except for a base only a
 // call can take the branch to (offGivenBase): one call goes to each.
@@ -47,8 +47,10 @@ func (d driver) followBase(records []Record, step worker.WithUser) (*stepMove, e
 	if err != nil {
 		return nil, err
 	}
-	reason := "the task belongs on " + idx.effectiveBase(t) + " now"
-	if given == nil {
+	var reason string
+	if given != nil {
+		reason = "the task belongs on " + idx.effectiveBase(t) + " now"
+	} else {
 		reason = idx.restackReason(t, repo)
 	}
 	if reason != "" {
@@ -61,9 +63,11 @@ func (d driver) followBase(records []Record, step worker.WithUser) (*stepMove, e
 			return waits("%s, and origin has no branch %s", reason, idx.effectiveBase(t))
 		case idx.parentNeedsRestack(t, repo):
 			return waits("%s, and %s needs a restack of its own first", reason, t.Base())
-		case given != nil && !given.Open():
+		case given != nil && given.sentToACall():
 			return waits("%w", leftOffBase(t))
-		case given != nil: // sent once: its call goes on record
+		case given != nil:
+			// It needs no unlessLast: the move to a call goes on record (BaseFollowed),
+			// so crew sends one call for each base given.
 			return &stepMove{"ParentMoved", step.ParentMoved(target)}, nil
 		}
 		return unlessLast(records, stepMove{"ParentMoved", step.ParentMoved(target)}), nil

@@ -41,7 +41,7 @@ func (f testCrew) moveBranch(t *testing.T, task Task, commit string) {
 // A base someone gave the task needs no call when the branch holds none of its
 // old parent's work that the base lacks: crew follows the base as it follows any
 // parent.
-func TestAGivenBaseIsFollowedAlone(t *testing.T) {
+func TestAGivenBaseTakesNoCall(t *testing.T) {
 	onOther := func(move func(t *testing.T, f testCrew, task Task)) func(t *testing.T, f testCrew, task Task) string {
 		return func(t *testing.T, f testCrew, task Task) string {
 			f.otherTask(t, otherBranch)
@@ -72,11 +72,11 @@ func TestAGivenBaseIsFollowedAlone(t *testing.T) {
 		}),
 		"when it was given before the branch was made": onOther(func(t *testing.T, f testCrew, task Task) {
 			cut := task.Get("base_sha")
-			f.set(t, task, "base_sha", "")
+			f.set(t, task, "base_sha", "") // as before crew dispatch makes the branch, on the base given
 			f.giveBase(t, task, otherBranch)
 			f.set(t, task, "base_sha", cut)
 			f.moveBranch(t, task, f.tipOf(t, otherBranch))
-			f.set(t, task, "base_sha", f.tipOf(t, otherBranch), "earlier_base_shas", cut) // the evidence ran there
+			f.set(t, task, "base_sha", f.tipOf(t, otherBranch), "earlier_base_shas", cut) // the fixture recorded its evidence on the old start
 		}),
 		"when the branch starts there": func(t *testing.T, f testCrew, task Task) string {
 			holdsTheParent(t, f)
@@ -98,14 +98,14 @@ func TestAGivenBaseIsFollowedAlone(t *testing.T) {
 			f, task, _ := handedOverOnAParent(t)
 			base := given(t, f, task)
 			f.followed(t, task, worker.WithUser{}, "ParentMoved", "Clean", moveHandedOver)
-			f.wantAlone(t, task, base)
+			f.wantOwnCommitsOn(t, task, base)
 		})
 	}
 }
 
-// wantAlone checks that the branch, here and on origin, holds the task's own
+// wantOwnCommitsOn checks that the branch, here and on origin, holds the task's own
 // commits alone on base's tip, and that its PR and its file say so too.
-func (f testCrew) wantAlone(t *testing.T, task Task, base string) {
+func (f testCrew) wantOwnCommitsOn(t *testing.T, task Task, base string) {
 	t.Helper()
 	onto := f.tipOf(t, base)
 	if own := (gitRepo{t, f.worktree()}).git("log", "--format=%s", onto+".."+testBranch); own != "sort\npage" {
@@ -199,7 +199,7 @@ func TestATaskWhoseCallReachedItsGivenBaseIsBackWithTheUser(t *testing.T) {
 	f.followed(t, task, worker.WithUser{}, "ParentMoved", moveConflicted)
 	gitRepo{t, f.worktree()}.git("rebase", "-q", "--onto", "origin/main", task.Get("base_sha"))
 	f.followed(t, task, worker.ResolvingRestack{}.Resolved(worker.Resolved{}), moveHandedOver)
-	f.wantAlone(t, task, "main")
+	f.wantOwnCommitsOn(t, task, "main")
 	f.followed(t, task, worker.WithUser{})
 }
 

@@ -37,8 +37,8 @@ func (g *BaseGiven) check() error {
 func (*BaseGiven) adds() string { return kindBaseGiven }
 
 // BaseFollowed, a base_followed record, settles a BaseGiven: the driver found
-// the branch starting on that base already, or sent it to a call to be moved
-// there (ByCall). A branch that started there keeps its clean restacks, whatever
+// the branch starting on that base, or sent it to a call to be moved
+// there (ByCall). A branch that starts there keeps its clean restacks, whatever
 // its new parent's branch drops later. One that a call left off its base goes to
 // no other call.
 type BaseFollowed struct {
@@ -61,7 +61,7 @@ func (f *BaseFollowed) lines(r Record) []string {
 	if f.ByCall {
 		return settledLines(r, "sent to a call that moves the branch there")
 	}
-	return settledLines(r, "the branch started there already")
+	return settledLines(r, "the branch starts there")
 }
 
 // setAs sets a key of the task's to value, as someone told the crew command by
