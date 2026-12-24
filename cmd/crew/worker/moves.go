@@ -28,9 +28,13 @@ func (CheckingSize) Under() Observing     { return Observing{} }      // the siz
 func (CheckingSize) Over() ProposingSplit { return ProposingSplit{} } // the size is past MAX_PR_LINES
 func (CheckingSize) Skipped() Observing   { return Observing{} }      // MAX_PR_LINES is 0
 
-func (ProposingSplit) Proposed(p SplitPlan) SizeQuestion { return SizeQuestion{Plan: p} }
-func (SizeQuestion) Split() SplitChosen                  { return SplitChosen{} } // the answer is "split as proposed"
-func (SizeQuestion) ReviewAnyway() Observing             { return Observing{} }   // either other answer
+// Proposed waits on crew's question, whose text gives the plan.
+func (ProposingSplit) Proposed(_ SplitPlan, question string) SizeQuestion {
+	return SizeQuestion{Question: question}
+}
+
+func (SizeQuestion) Split() SplitChosen      { return SplitChosen{} } // the answer's choice is ChoseSplit
+func (SizeQuestion) ReviewAnyway() Observing { return Observing{} }   // the answer's choice is ChoseReview
 
 func (Observing) Found(Observed) AddressingObserver  { return AddressingObserver{} } // the return holds findings
 func (Observing) Nothing(Observed) SecurityReviewing { return SecurityReviewing{} }  // it holds none
@@ -147,9 +151,13 @@ func (FixingCI) Explained(CIExplained) HandingOver { return HandingOver{} }
 func (Answering) Answered(Answered) HandingOver    { return HandingOver{} }
 func (Answering) SplitChosen(Answered) SplitChosen { return SplitChosen{} } // a comment chose the pieces proposed on the PR
 
-func (Restacking) Clean() HandingOver           { return HandingOver{} }      // the rebase applied
-func (Restacking) Conflicted() ResolvingRestack { return ResolvingRestack{} } // it didn't
-func (Retargeting) Retargeted() HandingOver     { return HandingOver{} }
+// Clean and Retargeted leave no call anything to do here: crew moved the branch or
+// the PR, or had nowhere to move it. The hand-over's base check settles the rest.
+func (Restacking) Clean() HandingOver       { return HandingOver{} }
+func (Retargeting) Retargeted() HandingOver { return HandingOver{} }
+
+// Conflicted is every rebase crew can't make itself, not only one with conflicts.
+func (Restacking) Conflicted() ResolvingRestack { return ResolvingRestack{} }
 
 // A resolution goes straight on when no automated review has read the
 // branch, or when it goes back to Reviewing, which reads it anyway. Otherwise

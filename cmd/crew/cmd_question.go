@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
 func init() {
@@ -67,11 +69,7 @@ func askedOn(t Task, split bool) (Question, error) {
 	case st == Draft && split:
 		return Question{}, fail("%s is a draft: only a worker proposes to split its branch", t.ID())
 	case st == Draft:
-		q := Question{Kind: QuestionParked, Asker: "lead", For: "user"}
-		if t.Goal() != "" {
-			q.Asker = "goal-lead"
-		}
-		return q, nil
+		return Question{Kind: QuestionParked, Asker: leadOf(t), For: "user"}, nil
 	case !st.InFlight():
 		return Question{}, fail("%s is '%s': a question is asked on a draft, to park it, or by the worker of a task in flight", t.ID(), st)
 	}
@@ -90,6 +88,15 @@ func workersQuestion(t Task) Question {
 		q.For = "goal-lead"
 	}
 	return q
+}
+
+// leadOf is the lead who runs t, as a question names them: the goal lead of a
+// task in a goal, and the lead otherwise.
+func leadOf(t Task) string {
+	if t.Goal() != "" {
+		return "goal-lead"
+	}
+	return "lead"
 }
 
 func init() {
@@ -147,41 +154,105 @@ func init() {
 	})
 }
 
+const answerUse = `crew answer TASK QUESTION "<answer>"`
+
 // crew answer TASK QUESTION "<answer>": settles an open question with its
 // answer, which may run to several lines, and ticks its item under Open
-// questions.
+// questions. The driver's split question takes a choice, --split or --review,
+// and any words with it (answerGiven).
+//
+// Nothing a user runs starts the driver yet, so nothing asks that question, and
+// crew help and the fish completions don't name its options.
 func cmdAnswer(c *Crew, args []string) error {
-	if len(args) != 3 {
-		return usage(`crew answer TASK QUESTION "<answer>"`)
+	if len(args) != 3 && len(args) != 4 {
+		return usage(answerUse)
 	}
 	t, err := c.resolveTask(args[0])
 	if err != nil {
 		return err
 	}
-	id, answer := args[1], strings.TrimSpace(args[2])
-	if answer == "" {
-		return fail("give the answer that settles %s", id)
-	}
+	id := args[1]
 	if err := c.lock(); err != nil {
 		return err
 	}
-	records, _, err := t.openQuestion(id)
+	records, q, err := t.openQuestion(id)
+	if err != nil {
+		return err
+	}
+	answer, err := answerGiven(t, q, args[2:])
 	if err != nil {
 		return err
 	}
 	r := newRecord("crew answer", records)
-	r.Payload = &Answered{Question: id, Text: answer}
+	r.Payload = answer
 	if err := t.AddRecords(r); err != nil {
 		return err
 	}
 	if err := t.tickQuestion(id); err != nil {
 		return err
 	}
-	first, _, _ := strings.Cut(answer, "\n")
+	first, _, _ := strings.Cut(answer.said(), "\n")
 	t.Log("Answered question " + id + ": " + first)
 	c.commit("answer " + t.ID())
 	fmt.Printf("settled %s; %d question(s) still open\n", id, openItems(items(append(records, r), kindQuestion)))
 	return nil
+}
+
+// answerGiven is the answer to t's question q that given holds, crew answer's
+// arguments after the question's ID. Every question takes any words, in one
+// argument, but the driver's split question. That one takes a choice, with or
+// without words, and crew never works the choice out from the words.
+func answerGiven(t Task, q Item, given []string) (*Answered, error) {
+	if q.wantsChoice() {
+		choice, words := choiceIn(given)
+		if choice == "" {
+			return nil, fail("%s asks whether to split the branch, and this answer doesn't say which it chooses. Nothing is recorded, and the question still waits. %s", q.ID, howToChoose(t, q.ID))
+		}
+		return &Answered{Question: q.ID, Text: words, Choice: choice}, nil
+	}
+	if len(given) != 1 {
+		return nil, usage(answerUse)
+	}
+	words := strings.TrimSpace(given[0])
+	if words == "" {
+		return nil, fail("give the answer that settles %s", q.ID)
+	}
+	return &Answered{Question: q.ID, Text: words}, nil
+}
+
+// wantsChoice says whether q is a split question the driver asked, which it
+// moves the task by. A worker asks one too, with crew ask --split, but reads its
+// answer itself, so that one takes any words. Only who wrote the record differs.
+func (q Item) wantsChoice() bool {
+	return q.Question().Kind == QuestionSplit && q.By == byCrewDrive
+}
+
+// choiceOptions are crew answer's options for the driver's split question.
+var choiceOptions = map[string]worker.SplitChoice{"--split": worker.ChoseSplit, "--review": worker.ChoseReview}
+
+// choiceIn is the choice given makes and the words beside it. The choice is
+// empty when given makes none, or more than one.
+func choiceIn(given []string) (choice worker.SplitChoice, words string) {
+	for _, arg := range given {
+		switch option, ok := choiceOptions[arg]; {
+		case !ok:
+			words = strings.TrimSpace(arg)
+		case choice != "":
+			return "", ""
+		default:
+			choice = option
+		}
+	}
+	return choice, words
+}
+
+// howToChoose tells whoever answers the driver's split question, with the ID
+// question, what the choices are and how to give one.
+func howToChoose(t Task, question string) string {
+	answer, lead := "crew answer "+t.ID()+" "+question, roleName(leadOf(t))
+	return "Give the choice, and in quotes after it anything you want to say:\n" +
+		answer + " --split: the " + lead + " opens the pieces as tasks and abandons this one. What you say reaches the " + lead + ".\n" +
+		answer + " --review: the branch is reviewed as it is. What you say is for its worker."
 }
 
 // openQuestion is the task's records and its question id, which is still open.

@@ -26,6 +26,7 @@ type stepMove struct {
 type returned struct {
 	question string
 	next     stepMove
+	asks     *resultQuestion // in place of next, for a result that has crew ask a question
 	commits  []worker.Commit // every commit its result names
 	// stepCheck is the step's own check of the result, nil when it has none or crew
 	// can't read the return. Its records are the task's, with this call's end as
@@ -37,6 +38,13 @@ type returned struct {
 	// the result on record. No step's reading has work yet: each step's work
 	// comes with the step.
 	work func(driver) error
+}
+
+// resultQuestion is the question crew makes from a result, and the move that
+// waits on it, given the ID of the question's record.
+type resultQuestion struct {
+	make func(driver) (Question, error)
+	move func(question string) stepMove
 }
 
 // do does the step's work with the result, when it has some: a question
@@ -53,11 +61,10 @@ type reading func(json.RawMessage) (returned, error)
 
 // readingOf is how the driver reads what step's call returns, or nil for a
 // step it can't run yet. Each step is added here with its own checks, the
-// records its result becomes and its prompt (stepPrompt). Implementing and
-// Exhaling have theirs. The others are enough to run a task through several
-// moves, to a question. ProposingSplit's own checks of its pieces are still to
-// come, but its pieces name commits, which the checks every return has to pass
-// (check) read. Tests swap it, to run steps whose readings are still to come.
+// records its result becomes and its prompt (stepPrompt). Implementing, Exhaling
+// and ProposingSplit have theirs. The others are enough to run a task through
+// several moves, to a question. Tests swap it, to run steps whose readings are
+// still to come.
 var readingOf = func(step worker.Step) reading {
 	switch s := step.(type) {
 	case worker.Implementing:
@@ -65,7 +72,12 @@ var readingOf = func(step worker.Step) reading {
 	case worker.Exhaling:
 		return readChecked(func(r worker.Exhaled) stepMove { return stepMove{"Exhaled", s.Exhaled(r)} }, checkExhaled)
 	case worker.ProposingSplit:
-		return readAs(func(r worker.SplitPlan) stepMove { return stepMove{"Proposed", s.Proposed(r)} })
+		return readResult(checkSplitPlan, func(got *returned, r worker.SplitPlan) {
+			got.asks = &resultQuestion{
+				make: func(d driver) (Question, error) { return splitQuestion(d, r) },
+				move: func(question string) stepMove { return stepMove{"Proposed", s.Proposed(r, question)} },
+			}
+		})
 	case worker.Observing:
 		return readAs(func(r worker.Observed) stepMove {
 			if len(r.Findings) > 0 {
@@ -90,13 +102,20 @@ var readingOf = func(step worker.Step) reading {
 func readAs[R any](next func(R) stepMove) reading { return readChecked(next, nil) }
 
 // readChecked is readAs for a step with a check of its own (returned.stepCheck).
-// A return it refuses still gives the commits it names, so they're checked too.
 func readChecked[R any](next func(R) stepMove, check func(driver, []Record, R) error) reading {
+	return readResult(check, func(got *returned, r R) { got.next = next(r) })
+}
+
+// readResult reads a return whose result is an R, with the step's own check of
+// it, if any. take sets what the result leads to: a move, as readChecked's
+// does, or a question. A return it refuses still gives the commits it names,
+// so they're checked too.
+func readResult[R any](check func(driver, []Record, R) error, take func(got *returned, r R)) reading {
 	return func(b json.RawMessage) (returned, error) {
 		ret, err := worker.ParseReturn[R](b)
 		got := returned{question: strings.TrimSpace(ret.Question), commits: ret.Commits()}
 		if err == nil && ret.Result != nil {
-			got.next = next(*ret.Result)
+			take(&got, *ret.Result)
 			if check != nil {
 				got.stepCheck = func(d driver, records []Record) error { return check(d, records, *ret.Result) }
 			}
@@ -183,7 +202,11 @@ func (d driver) check(records []Record, ended CallEnded, got returned) CallEnded
 	}
 	wt, branch := d.task.Worktree(), d.task.Branch()
 	err = errors.Join(err, clean(wt), onBranch(wt, branch))
-	for _, commit := range got.commits {
+	for i, commit := range got.commits {
+		// A split's pieces may each take a part of one commit.
+		if slices.Contains(got.commits[:i], commit) {
+			continue
+		}
 		err = errors.Join(err, branchHas(wt, branch, commit))
 	}
 	if got.stepCheck != nil {

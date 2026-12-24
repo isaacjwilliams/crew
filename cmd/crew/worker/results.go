@@ -256,15 +256,31 @@ type (
 		NeedsReview bool   `json:"needs_review"`
 		Why         string `json:"why"`
 	}
+	// SplitChoice answers whether to split a branch past MAX_PR_LINES.
+	SplitChoice string
+
+	// SplitPlan proposes smaller pieces for a branch, with what someone needs to
+	// decide on them without opening it.
 	SplitPlan struct {
-		Pieces []Piece `json:"pieces"`
+		InTheWay   string      `json:"in_the_way"` // what made the branch too big
+		Pieces     []Piece     `json:"pieces"`     // in the order they build on each other
+		Recommends SplitChoice `json:"recommends" jsonschema:"enum=split,enum=review"`
 	}
 	Piece struct {
 		Title    string   `json:"title"`
-		Commits  []Commit `json:"commits"`
-		BuildsOn string   `json:"builds_on"`
+		Gives    string   `json:"gives"`     // what a person gets from it
+		Commits  []Commit `json:"commits"`   // two pieces may each take a part of one
+		Takes    string   `json:"takes"`     // the paths, and the parts of its commits, it carries over
+		ToWrite  string   `json:"to_write"`  // "" when nothing is
+		BuildsOn string   `json:"builds_on"` // an earlier piece's title, or ""
+		WhyClean string   `json:"why_clean"` // why its review should come back clean
 	}
 	Concluded struct {
 		Conclusion string `json:"conclusion"`
 	}
+)
+
+const (
+	ChoseSplit  SplitChoice = "split"  // split it into the pieces proposed
+	ChoseReview SplitChoice = "review" // review it as it is
 )
