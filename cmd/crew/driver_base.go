@@ -321,7 +321,7 @@ func (d driver) putOnBase(p *Project, step worker.BaseChecked, baseSet bool) (le
 func (d driver) readBases(p *Project) (unread, unfetched, err error) {
 	onGitHub, parentOnGitHub, err := d.readTaskPRs(p, d.task)
 	if err != nil {
-		unread = wait{err.Error()}
+		unread = originWait(err.Error())
 	}
 	unfetched = d.fetch()
 
@@ -480,7 +480,7 @@ func (d driver) retargetToBase(p *Project, placement branchPlacement) error {
 		return err
 	}
 	if !d.originHolds(here) {
-		return wait{fmt.Sprintf("%s, and origin doesn't have the branch on %s yet", reason, placement.base)}
+		return originWait(fmt.Sprintf("%s, and origin doesn't have the branch on %s yet", reason, placement.base))
 	}
 	recorded, refused, err := d.retargetAndRecord(p, t, reason, placement.base)
 	if err != nil {
@@ -496,9 +496,9 @@ func (d driver) retargetToBase(p *Project, placement branchPlacement) error {
 	case d.branchPlacement(p) != placement:
 		return errPlacementChanged
 	case refused != nil:
-		return wait{refused.Error()}
+		return originWait(refused.Error())
 	case !recorded:
-		return wait{"the task changed while GitHub moved its PR, so crew recorded no new base for the PR"}
+		return originWait("the task changed while GitHub moved its PR, so crew recorded no new base for the PR")
 	}
 	return nil
 }

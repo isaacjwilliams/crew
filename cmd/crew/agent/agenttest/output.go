@@ -17,8 +17,12 @@ type line struct {
 	Said       *agent.Said       `json:"said,omitempty"`
 	ToolCall   *agent.ToolCall   `json:"tool_call,omitempty"`
 	ToolDone   *agent.ToolDone   `json:"tool_done,omitempty"`
+	TurnBegan  *agent.TurnBegan  `json:"turn_began,omitempty"`
+	TurnEmpty  *agent.TurnEmpty  `json:"turn_empty,omitempty"`
+	Queued     *agent.Queued     `json:"queued,omitempty"`
 	Taken      *agent.Taken      `json:"taken,omitempty"`
 	Background *agent.Background `json:"background,omitempty"`
+	Told       *agent.Told       `json:"told,omitempty"`
 	Diagnostic *agent.Diagnostic `json:"diagnostic,omitempty"`
 	TurnEnded  *turnEnded        `json:"turn_ended,omitempty"`
 }
@@ -47,10 +51,18 @@ func encode(e agent.Event) line {
 		return line{ToolCall: &e}
 	case agent.ToolDone:
 		return line{ToolDone: &e}
+	case agent.TurnBegan:
+		return line{TurnBegan: &e}
+	case agent.TurnEmpty:
+		return line{TurnEmpty: &e}
+	case agent.Queued:
+		return line{Queued: &e}
 	case agent.Taken:
 		return line{Taken: &e}
 	case agent.Background:
 		return line{Background: &e}
+	case agent.Told:
+		return line{Told: &e}
 	case agent.Diagnostic:
 		return line{Diagnostic: &e}
 	case agent.TurnEnded:
@@ -85,10 +97,18 @@ func decode(l line) (agent.Event, error) {
 		return *l.ToolCall, nil
 	case l.ToolDone != nil:
 		return *l.ToolDone, nil
+	case l.TurnBegan != nil:
+		return *l.TurnBegan, nil
+	case l.TurnEmpty != nil:
+		return *l.TurnEmpty, nil
+	case l.Queued != nil:
+		return *l.Queued, nil
 	case l.Taken != nil:
 		return *l.Taken, nil
 	case l.Background != nil:
 		return *l.Background, nil
+	case l.Told != nil:
+		return *l.Told, nil
 	case l.Diagnostic != nil:
 		return *l.Diagnostic, nil
 	case l.TurnEnded != nil:

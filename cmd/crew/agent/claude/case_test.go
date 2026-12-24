@@ -90,7 +90,7 @@ func (t trigger) shows(l claude.Line) bool {
 	if t == commandRuns {
 		return l.Type == "system" && l.Subtype == "task_started"
 	}
-	return l.EndsTurn()
+	return l.Returns()
 }
 
 func send(text string) func(agent.Call) error {

@@ -130,24 +130,41 @@ type (
 		Agent, ID, Output string
 		Failed            bool
 	}
+	// TurnBegan comes before anything the call's agent says in a turn.
+	TurnBegan struct{}
+	// TurnEmpty ends a turn that had nothing to do, and returned nothing.
+	TurnEmpty struct{}
+	// Queued is a message from Call.Send that waits in the call to be taken in.
+	Queued struct{ ID string }
 	// Taken is a message from Call.Send, taken in.
 	Taken struct{ ID string }
 	// Background is what runs in the background now, each by its description:
-	// none once it has all ended.
-	Background struct{ Running []string }
+	// none once it has all ended. IDs are the same work's, in the same order.
+	Background struct{ Running, IDs []string }
+	// Told is background work the agent now knows has ended, by its ID in
+	// Background: it was told in the turn under way, or stopped the work itself.
+	// Work that ends untold starts a turn that tells it. Told comes before the
+	// event that ends its turn. One that comes between turns told no agent: a
+	// call that's being ended may write it.
+	Told struct{ ID string }
 	// Diagnostic is something said about the call rather than by its agent:
 	// a warning beside its answer, or why the agent, or what starts it,
 	// couldn't run.
 	Diagnostic struct{ Text string }
-	// TurnEnded ends each turn. A later turn's return replaces an earlier one's.
+	// TurnEnded ends each turn that isn't empty. A later turn's return replaces
+	// an earlier one's.
 	TurnEnded struct{ Return Return }
 )
 
 func (Said) event()       {}
 func (ToolCall) event()   {}
 func (ToolDone) event()   {}
+func (TurnBegan) event()  {}
+func (TurnEmpty) event()  {}
+func (Queued) event()     {}
 func (Taken) event()      {}
 func (Background) event() {}
+func (Told) event()       {}
 func (Diagnostic) event() {}
 func (TurnEnded) event()  {}
 
