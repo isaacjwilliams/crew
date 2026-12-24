@@ -382,6 +382,35 @@ func TestPushCommitGoesToTheBranchItWasMadeFor(t *testing.T) {
 	}
 }
 
+// Only a merge pushed from this clone is crew's own: not one GitHub made, nor a
+// commit that isn't a merge.
+func TestMergePushedHere(t *testing.T) {
+	for name, c := range map[string]struct {
+		push func(t *testing.T, f testCrew, wt gitRepo)
+		want bool
+	}{
+		"a merge pushed from here": {func(_ *testing.T, _ testCrew, wt gitRepo) {
+			wt.git("fetch", "-q", "origin")
+			merged := wt.git("commit-tree", "-p", "HEAD", "-p", "origin/main", "-m", "Merge", "origin/main^{tree}")
+			wt.git("push", "-q", "origin", merged+":refs/heads/"+testBranch)
+		}, true},
+		"a merge made on GitHub": {func(t *testing.T, f testCrew, _ gitRepo) { f.updateBranch(t) }, false},
+		"another commit pushed from here": {func(_ *testing.T, _ testCrew, wt gitRepo) {
+			made := wt.git("commit-tree", "-p", "HEAD", "-m", "Not a merge", "HEAD^{tree}")
+			wt.git("push", "-q", "origin", made+":refs/heads/"+testBranch)
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, _, wt := mergingBase(t)
+			c.push(t, f, wt)
+			wt.git("fetch", "-q", "origin")
+			if got := mergePushedHere(wt.repo, testBranch, f.originsBranch(t)); got != c.want {
+				t.Errorf("mergePushedHere = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
 // When origin's branch is at a commit the branch here never held, someone else
 // pushed it: crew pushes nothing over it, and says why in drive.log, and the
 // steps that don't need origin go on. Each case readies the branch here, after

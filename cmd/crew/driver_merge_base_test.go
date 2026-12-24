@@ -512,6 +512,23 @@ func TestMergeOfTakesATouchedFileAsUnchanged(t *testing.T) {
 	}
 }
 
+// A file in the way stops the move, and what stopped it names origin's copy of
+// the branch, whose commits those are.
+func TestMoveToMergeSaysWhatIsInTheWay(t *testing.T) {
+	f, _, wt := mergingBase(t)
+	f.updateBranch(t)
+	wt.git("fetch", "-q", "origin")
+	wt.write("base.go", "package a // half done\n")
+	before := f.branchState(t)
+	blocker, err := moveToMerge(wt.repo, testBranch, f.originsBranch(t))
+	if want := "git stopped the merge of origin/" + testBranch + ": "; err != nil || !strings.HasPrefix(blocker, want) || !strings.Contains(blocker, "base.go") {
+		t.Errorf("moveToMerge = %q, %v; want %q and the file in the way", blocker, err, want)
+	}
+	if after := f.branchState(t); after != before {
+		t.Errorf("the branch and the worktree are at\n%s\nwant them as they were\n%s", after, before)
+	}
+}
+
 // Another branch someone checked out while crew pushed isn't moved to the merge.
 func TestMoveToMergeLeavesAnotherBranchAlone(t *testing.T) {
 	_, _, wt := mergingBase(t)
