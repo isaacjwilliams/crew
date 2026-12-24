@@ -152,6 +152,16 @@ func TestEvidenceHoldsAcrossACleanMergeOfTheBase(t *testing.T) {
 	}
 }
 
+// mergeNewBase gives the base a commit on origin, and merges it into the branch.
+func (g gitRepo) mergeNewBase() {
+	g.git("checkout", "-q", "--detach", "origin/main")
+	g.commit("theirs", "theirs.go", "package a\n")
+	g.git("push", "-q", "origin", "HEAD:main")
+	g.git("checkout", "-q", testBranch)
+	g.git("fetch", "-q", "origin")
+	g.git("merge", "-q", "--no-edit", "origin/main")
+}
+
 // What the checks showed goes on record in one commit with the move, and
 // decides the move: any that failed to be fixed, and all held to what's next. A
 // user check that wasn't run counts as held.
@@ -399,22 +409,58 @@ func TestEditsLeftByACallThatDidNotReturnStayForTheNext(t *testing.T) {
 	}
 }
 
-// A call that both commits and leaves an edit still owes the commit a review,
-// once the lead has settled the edit.
-func TestACommitIsReviewedAfterItsEditIsSettled(t *testing.T) {
-	f, task, wt := gatheringTask(t)
-	head := ""
-	a := takingTurns(t,
-		func() string {
-			head = wt.commit("a fix", "b.go", "package a\n")
-			wt.write("b.go", "package a // more\n")
-			return gathers(checked(head))()
-		},
-		func() string { return gathers(checked(head))() },
-	)
+// Whatever was committed by the time the lead answers about a call's edits owes
+// a review, whoever committed it. A clean merge of the base owes none.
+func TestCommitsAroundTheEditsQuestionAreReviewed(t *testing.T) {
+	for name, c := range map[string]struct {
+		callCommits bool
+		settles     func(wt gitRepo) // before the lead answers
+		moves       []string         // from the answer on
+	}{
+		"the call's own": {true, func(wt gitRepo) { wt.git("reset", "-q", "--hard") }, []string{moveCommitted, "AllHeldForReview"}},
+		"the lead's":     {false, func(wt gitRepo) { wt.git("commit", "-qam", "the fix") }, []string{moveCommitted, "AllHeldForReview"}},
+		"a merge of the base": {false, func(wt gitRepo) {
+			wt.git("reset", "-q", "--hard")
+			wt.mergeNewBase()
+		}, []string{"AllHeldNoPR"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, wt := gatheringTask(t)
+			a := takingTurns(t,
+				func() string {
+					if c.callCommits {
+						wt.commit("a fix", "b.go", "package a\n")
+					}
+					wt.write("b.go", "package a // more\n")
+					return gathers(checked(wt.git("rev-parse", "HEAD")))()
+				},
+				func() string { return gathers(checked(wt.git("rev-parse", "HEAD")))() },
+			)
+			f.driveTurns(t, task, a)
+			c.settles(wt)
+			answerOpen(t, task, "It's settled.")
+			f.driveTurns(t, task, a)
+			want := append([]string{"dispatch", "Asked", moveAnswered}, c.moves...)
+			if got := movesOf(t, task); len(got) < len(want) || !slices.Equal(got[:len(want)], want) {
+				t.Errorf("the task made the moves %q, want them to start with %q", got, want)
+			}
+		})
+	}
+}
+
+// What a call committed before the user stopped its task owes a review once
+// they release it.
+func TestACommitIsReviewedAfterAStop(t *testing.T) {
+	f := newTestCrew(t, "git")
+	nothingLeftRunning(t)
+	task := f.taskAt(t, worker.GatheringEvidence{})
+	a := watched(t, agenttest.Exits(), agenttest.EndsWith(limitOver))
+	f.leaveACall(t, task, a, func() { gitRepo{t, task.Worktree()}.commit("a fix", "b.go", "package a\n") })
+	f.moves(t, task, moveStop, worker.Stop(worker.GatheringEvidence{}))
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	f.moves(t, task, moveReleased, worker.GatheringEvidence{})
 	f.driveTurns(t, task, a)
-	wt.git("reset", "-q", "--hard")
-	answerOpen(t, task, "I dropped it.")
-	f.driveTurns(t, task, a)
-	wantMoves(t, task, moveOpened, "dispatch", "Asked", moveAnswered, "AllHeldForReview")
+	wantMoves(t, task, moveStop, moveReleased, moveCommitted)
 }

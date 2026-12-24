@@ -210,6 +210,10 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 		if d.task.PrePRReviewOff() {
 			return &stepMove{"Skipped", s.Skipped()}, nil
 		}
+	case worker.GatheringEvidence:
+		if !s.ReviewOwed && d.committedWhileGathering(place.records) {
+			return &stepMove{moveCommitted, s.Committed()}, nil
+		}
 	case worker.CheckingSize:
 		next, err := d.checkSize(s)
 		return &next, err

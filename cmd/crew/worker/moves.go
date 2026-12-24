@@ -77,9 +77,9 @@ func (g GatheringEvidence) SomeFailed(Gathered) FixingEvidence {
 	return FixingEvidence{ReviewOwed: g.ReviewOwed}
 }
 
-// The step's call committed a change, though the step changes no code, so crew
-// took nothing from it. Every check runs again on the new work, which is owed a
-// review as a FixingEvidence fix is.
+// The branch got a commit while the task was at the step: its call's own, though
+// the step changes no code, or one made while a question was open. Every check
+// runs on the new work, which is owed a review as a FixingEvidence fix is.
 func (GatheringEvidence) Committed() GatheringEvidence { return GatheringEvidence{ReviewOwed: true} }
 
 // Every fix goes back to have every check run again, so a review only reads a

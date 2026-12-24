@@ -98,9 +98,6 @@ func checkGathered(d driver, records []Record, r worker.Gathered) error {
 // branch at all is driver.check's to refuse. Its error carries on from "ran on
 // <commit>, ".
 func (d driver) checkRanOn(commit worker.Commit) error {
-	cantCompare := func(err error) error {
-		return fmt.Errorf("which crew couldn't compare with the branch: %w", err)
-	}
 	wt, branch := d.task.Worktree(), d.task.Branch()
 	if branchHas(wt, branch, commit) != nil {
 		return nil // driver.check gives this as a reason already
@@ -108,22 +105,29 @@ func (d driver) checkRanOn(commit worker.Commit) error {
 	if heldByBase(d.task, wt, string(commit)) {
 		return fmt.Errorf("which holds none of the task's own work, only what its branch has from %s", d.task.Base())
 	}
-	now, err := workIn(d.task, wt, "refs/heads/"+branch)
+	same, err := d.workUnchangedSince(string(commit))
 	if err != nil {
-		return cantCompare(err)
-	}
-	then, err := workIn(d.task, wt, string(commit))
-	if err != nil {
-		return cantCompare(err)
-	}
-	same, err := now.unchangedSince(wt, then)
-	if err != nil {
-		return cantCompare(err)
+		return fmt.Errorf("which crew couldn't compare with the branch: %w", err)
 	}
 	if !same {
 		return errors.New("which holds other work than the branch has now")
 	}
 	return nil
+}
+
+// workUnchangedSince says whether the branch's own work here is what commit
+// holds, wherever each starts.
+func (d driver) workUnchangedSince(commit string) (bool, error) {
+	wt := d.task.Worktree()
+	now, err := workIn(d.task, wt, "refs/heads/"+d.task.Branch())
+	if err != nil {
+		return false, err
+	}
+	then, err := workIn(d.task, wt, commit)
+	if err != nil {
+		return false, err
+	}
+	return now.unchangedSince(wt, then)
 }
 
 // afterGathering is the move out of step once crew has taken what its checks
@@ -153,15 +157,34 @@ func (d driver) afterGathering(step worker.GatheringEvidence, r worker.Gathered)
 	return stepMove{"AllHeldForReview", step.AllHeldForReview(r, review)}, nil
 }
 
-// committed says whether the call committed. When crew couldn't tell where the
-// call left the branch, its end has no head, and that counts as a commit.
-func committed(call Record, ended CallEnded) bool { return ended.Head != call.Called().Head }
+// committedWhileGathering says whether the branch has a commit made since the
+// task's last call at GatheringEvidence started: the call's own, though the step
+// changes no code, or one made after it, while a question was open say. It's
+// false until the task has made a call since it came to the step. A commit crew
+// can't rule out counts, but a clean restack or merge of the base doesn't. Call
+// it with no call open.
+func (d driver) committedWhileGathering(records []Record) bool {
+	call, called := lastDriverRecord(records, func(r Record) bool { return r.Called() != nil })
+	if !called || !slices.ContainsFunc(sinceItCame(records), func(r Record) bool { return r.ID == call.Called().Step }) {
+		return false
+	}
+	end, _ := endOf(records, call.ID)
+	left := end.CallEnded().Head // where the call left the branch, or "" when crew couldn't tell
+	if left != call.Called().Head {
+		return true
+	}
+	if now, err := branchHead(d.task); err == nil && now == left {
+		return false
+	}
+	same, err := d.workUnchangedSince(left)
+	return err != nil || !same
+}
 
 // askAboutEdits asks the lead what to do with the uncommitted changes that
 // step's call left, or found, in the worktree, where crew leaves them: they may
 // be work nobody else has. It records the call's end too. asked is false when
 // there are none.
-func (d driver) askAboutEdits(step worker.GatheringEvidence, call Record, ended CallEnded, got returned) (asked bool, err error) {
+func (d driver) askAboutEdits(step worker.GatheringEvidence, ended CallEnded, got returned) (asked bool, err error) {
 	edits, err := uncommitted(d.task.Worktree())
 	if err != nil || edits == "" {
 		return false, nil // ended.Why says when crew couldn't look
@@ -171,9 +194,6 @@ func (d driver) askAboutEdits(step worker.GatheringEvidence, call Record, ended 
 		step.Name(), d.task.Worktree(), edits, ended.Why)
 	if got.question != "" {
 		q.Text += "\nThe call asked a question too:\n" + got.question
-	}
-	if committed(call, ended) { // the commit is owed its review once the edits are settled too
-		step = step.Committed()
 	}
 	if err := d.leave(step, &ended, &q, blockedOn(step)); err != nil {
 		return true, fail("%s goes no further: crew couldn't record its question about the uncommitted changes: %v", d.task.ID(), err)
