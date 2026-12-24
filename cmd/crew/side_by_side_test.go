@@ -9,11 +9,11 @@ import (
 	"testing"
 )
 
-// lint and CI's Mac run the Go tests through tests/side-by-side.sh, so a test
-// it left out, or a failure it didn't pass on, would go unseen.
+// lint and CI's Mac run the Go tests through tests/side-by-side.sh. A test it
+// left out, or a failure it didn't pass on, would go unseen.
+
 func TestSideBySideRunsEveryTestOnce(t *testing.T) {
-	const failing = "Test7"
-	tests := []string{"FuzzSeeds", "Example"}
+	names := []string{"FuzzSeeds", "Example"}
 	source := `package a
 
 import (
@@ -30,44 +30,17 @@ func Example() {
 `
 	// More tests than the script starts processes.
 	for i := range 300 {
-		name, body := fmt.Sprintf("Test%d", i), ""
-		if name == failing {
-			body = `t.Error("why it failed")`
-		}
-		tests = append(tests, name)
-		source += fmt.Sprintf("func %s(t *testing.T) { %s }\n", name, body)
-	}
-	script, err := filepath.Abs("../../tests/side-by-side.sh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	module := t.TempDir()
-	for name, text := range map[string]string{
-		"go.mod":    "module a\n\ngo 1.24\n",
-		"a.go":      "package a\n",
-		"a_test.go": source,
-	} {
-		if err := os.WriteFile(filepath.Join(module, name), []byte(text), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	goTest := func(flags ...string) (out string, err error) {
-		cmd := exec.Command("go", append([]string{"test", "-v", "-exec", script}, flags...)...)
-		cmd.Dir = module
-		text, err := cmd.CombinedOutput()
-		return string(text), err
+		name := fmt.Sprintf("Test%d", i)
+		names = append(names, name)
+		source += "func " + name + "(*testing.T) {}\n"
 	}
 
-	out, err := goTest()
-	if err == nil {
-		t.Errorf("go test passed, want it to fail as %s does", failing)
+	out, err := goTestSideBySide(t, source)
+
+	if err != nil {
+		t.Errorf("go test: %v", err)
 	}
-	for _, want := range []string{"--- FAIL: " + failing + " ", "why it failed"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("go test's output doesn't say %q", want)
-		}
-	}
-	for _, name := range tests {
+	for _, name := range names {
 		if n := strings.Count(out, "=== RUN   "+name+"\n"); n != 1 {
 			t.Errorf("%s ran %d times, want once", name, n)
 		}
@@ -75,14 +48,69 @@ func Example() {
 	if t.Failed() {
 		t.Logf("go test said:\n%s", out)
 	}
+}
 
-	// Someone's own -run still chooses the tests, and a profile is still written.
-	profile := filepath.Join(module, "profile")
-	out, err = goTest("-run", "^Test8$", "-coverprofile", profile)
-	if err != nil || strings.Count(out, "=== RUN ") != 1 || !strings.Contains(out, "--- PASS: Test8 ") {
-		t.Errorf("go test -run ^Test8$: %v, want Test8 alone to run and pass\n%s", err, out)
+func TestSideBySideFailsWhenOneTestDoes(t *testing.T) {
+	out, err := goTestSideBySide(t, `package a
+
+import "testing"
+
+func TestFails(t *testing.T) { t.Error("why it failed") }
+func TestPasses(*testing.T)  {}
+`)
+
+	if err == nil || !strings.Contains(out, "--- FAIL: TestFails ") || !strings.Contains(out, "why it failed") {
+		t.Errorf("go test: %v, want it to fail and say why TestFails did\n%s", err, out)
 	}
-	if _, err := os.Stat(profile); err != nil {
-		t.Error(err)
+}
+
+// testsOfOneAndTwo each cover a function of their own.
+const testsOfOneAndTwo = `package a
+
+import "testing"
+
+func TestOne(*testing.T) { one() }
+func TestTwo(*testing.T) { two() }
+`
+
+func TestSideBySideRunsOnlyTheTestsRunNames(t *testing.T) {
+	out, err := goTestSideBySide(t, testsOfOneAndTwo, "-run", "^TestTwo$")
+
+	if err != nil || strings.Contains(out, "=== RUN   TestOne\n") || !strings.Contains(out, "--- PASS: TestTwo ") {
+		t.Errorf("go test -run ^TestTwo$: %v, want TestTwo alone to run\n%s", err, out)
 	}
+}
+
+// Processes that wrote one profile together would lose coverage only now and
+// then, so this counts them: each prints the coverage it found.
+func TestSideBySideProfilesInOneProcess(t *testing.T) {
+	out, err := goTestSideBySide(t, testsOfOneAndTwo, "-coverprofile", filepath.Join(t.TempDir(), "profile"))
+
+	if err != nil || strings.Count(out, "\ncoverage: ") != 1 || !strings.Contains(out, "\ncoverage: 100.0% ") {
+		t.Errorf("go test -coverprofile: %v, want one process to cover both functions\n%s", err, out)
+	}
+}
+
+// goTestSideBySide runs go test -v with flags, through side-by-side.sh, on a
+// package whose tests are testSource, and returns what it printed.
+func goTestSideBySide(t *testing.T, testSource string, flags ...string) (out string, err error) {
+	t.Helper()
+	script, err := filepath.Abs("../../tests/side-by-side.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	module := t.TempDir()
+	for name, text := range map[string]string{
+		"go.mod":    "module a\n\ngo 1.24\n",
+		"a.go":      "package a\n\nfunc one() int { return 1 }\nfunc two() int { return 2 }\n",
+		"a_test.go": testSource,
+	} {
+		if err := os.WriteFile(filepath.Join(module, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("go", append([]string{"test", "-v", "-exec", script}, flags...)...)
+	cmd.Dir = module
+	text, err := cmd.CombinedOutput()
+	return string(text), err
 }
