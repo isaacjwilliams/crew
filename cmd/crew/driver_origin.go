@@ -15,15 +15,19 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
-// A wait is work that needs origin or GitHub, which crew couldn't do: what git
-// or gh said when it failed. It's nobody's failure: the task stays where it
-// is, and the next driver tries again.
-type wait struct{ said string }
+// A wait is why the task can't go on for now: what it waits on, and why. It's
+// nobody's failure: the task stays where it is, and the next driver tries
+// again.
+type wait struct{ on, why string }
 
-func (w wait) Error() string { return w.said }
+func (w wait) Error() string { return w.why }
+
+// originWait is the wait for what needs origin or GitHub, which crew couldn't
+// do.
+func originWait(why string) wait { return wait{"origin or GitHub", why} }
 
 // waitOn is the wait for a git or gh command that failed, from its output.
-func waitOn(out []byte, err error) wait { return wait{whatGitSaid(string(out), err)} }
+func waitOn(out []byte, err error) wait { return originWait(whatGitSaid(string(out), err)) }
 
 // syncWithOrigin brings crew's clone of the evidence repo, and the task's
 // branch when it's the driver's to move, level with origin, as far as it can:
@@ -40,9 +44,9 @@ func (d driver) syncWithOrigin() {
 // branchIsTheDrivers says whether the driver may move the task's branch, here
 // or on origin. A spike's stays off origin. An ended task's is no longer
 // crew's: GitHub deletes a merged PR's branch, and a push would bring it back.
-// And current refuses a task whose last call has no end on record, since what
-// the call started may still be working in the worktree. Whatever current
-// refuses, the branch stays as it is, and the driver's first step reports why.
+// Nor is a branch the driver's while the last call has no end on record, since
+// what the call started may still be working in the worktree. When current
+// fails, the branch stays as it is, and the driver's first step reports why.
 func (d driver) branchIsTheDrivers() bool {
 	if d.task.Kind() == KindSpike {
 		return false
@@ -52,7 +56,7 @@ func (d driver) branchIsTheDrivers() bool {
 		return false
 	}
 	_, ongoing := p.step.(worker.Ongoing)
-	return ongoing
+	return ongoing && p.open == nil
 }
 
 // branchOnOrigin brings the task's branch here and origin's to the same
@@ -154,7 +158,7 @@ func (d driver) pushBranch() error {
 		return err
 	}
 	if there != "" && !held(wt, branch, there) {
-		return wait{fmt.Sprintf("origin's %s is at %s, a commit the branch here never held: someone else pushed it", branch, there)}
+		return originWait(fmt.Sprintf("origin's %s is at %s, a commit the branch here never held: someone else pushed it", branch, there))
 	}
 	p, err := d.loadProject(d.task.Project())
 	if err != nil {

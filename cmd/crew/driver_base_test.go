@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -75,17 +76,25 @@ func (f testCrew) refusePushes(t *testing.T) (accept func()) {
 }
 
 // driveOn drives the task, and gives the step whose own work the driver came
-// to: observing's call, which a usage limit ends, or the work of a step crew
-// can't run yet. It's "" when the driver stopped to wait.
+// to: observing's call, which a usage limit ends, a hand-over, which makes a
+// move of its own, or the work of a step crew can't run yet. It's "" when the
+// driver stopped to wait.
 func (f testCrew) driveOn(t *testing.T, task Task) string {
 	t.Helper()
 	a := watched(t, agenttest.EndsWith(agent.UsageLimit{}))
+	before := len(recordsAfter(t, task, 0))
 	err := f.driveWith(task, a)
 	at := lastStep(t, task)
+	handsOver := slices.ContainsFunc(recordsAfter(t, task, before), func(r Record) bool {
+		s := r.Stepped()
+		return s != nil && (s.Move == moveHandedOver || isRefusal(s.Move))
+	})
 	if n := len(f.fakes.claude.Launches); n != 0 {
 		t.Errorf("crew started %d session(s), want none", n)
 	}
 	switch {
+	case handsOver && len(a.started) == 0:
+		return "handing-over"
 	case at == "observing" && len(a.started) == 1:
 		return at
 	case len(a.started) != 0:
@@ -320,39 +329,6 @@ func (f testCrew) prTargets(t *testing.T, task Task, base string) {
 	t.Helper()
 	f.fakes.gh.PRs[0].Base = base
 	f.set(t, task, "pr_base", base)
-}
-
-// A hand-over puts the branch and the PR before the user, so it waits for a base
-// check that read them as they are and brought origin the branch, even when
-// nothing crew last read has to move.
-func TestHandingOverWaitsForAWholeBaseCheck(t *testing.T) {
-	for name, c := range map[string]struct {
-		withPR bool
-		hinder func(t *testing.T, f testCrew) (clear func())
-	}{
-		"a fetch that fails": {false, func(t *testing.T, f testCrew) func() {
-			wt := gitRepo{t, f.worktree()}
-			cutOff(wt)
-			return func() { f.reconnect(wt) }
-		}},
-		"PRs it can't read": {true, func(t *testing.T, f testCrew) func() {
-			f.fakes.gh.Down = true
-			return func() { f.fakes.gh.Down = false }
-		}},
-		"a push origin refuses": {false, func(t *testing.T, f testCrew) func() {
-			gitRepo{t, f.worktree()}.commit("more", "more.go", "package a // more\n")
-			return f.refusePushes(t)
-		}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f, task := baseCheckedTask(t, c.withPR)
-			clear := c.hinder(t, f)
-			f.wantWaitsOnlyToHandOver(t, task, worker.HandingOver{})
-			clear()
-			f.wantStarts(t, task, worker.HandingOver{})
-			f.wantOnOrigin(t, parentBranch)
-		})
-	}
 }
 
 // Origin has nothing to do with a worktree that's off the task's branch, so a

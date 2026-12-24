@@ -163,6 +163,55 @@ func TestDriverMovesNoBranchUnderACallWithNoEnd(t *testing.T) {
 	}
 }
 
+// While a call another driver left still works, the driver that waits for it
+// leaves the branch as it is, here and on origin, whichever of them is ahead.
+// The step's next call starts with the two level again.
+func TestDriverMovesNoBranchUnderACallAnotherLeft(t *testing.T) {
+	for name, commit := range map[string]func(f testCrew, wt gitRepo) string{
+		"origin's is ahead": func(f testCrew, wt gitRepo) string {
+			f.pushFromElsewhere(wt.t, testBranch, "theirs.txt", "theirs")
+			return f.originsBranch(wt.t)
+		},
+		"the one here is ahead": func(f testCrew, wt gitRepo) string { return wt.commit("the call's", "a.txt", "a") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			nothingLeftRunning(t)
+			watchSoon(t)
+			task := f.taskAt(t, worker.Observing{})
+			again := make(chan struct{})
+			a := watched(t, agenttest.ReturnsThenAgain(foundNone, `{"result":{}}`, again), agenttest.Returns(asks))
+			f.leaveAReturnedCall(t, task, a, true)
+
+			wt := gitRepo{t, task.Worktree()}
+			ahead := commit(f, wt)
+			wantHeads := func(when, here, origins string) {
+				if h, o := wt.git("rev-parse", "HEAD"), f.originsBranch(t); h != here || o != origins {
+					t.Errorf("%s, the branch is at %s here and %s on origin, want %s and %s", when, h, o, here, origins)
+				}
+			}
+			here, origins, looks := wt.git("rev-parse", "HEAD"), f.originsBranch(t), 0
+			callGroupRunning = func(proc.Group) ([]int, error) {
+				wantHeads("while the driver waits", here, origins)
+				if looks++; looks == 1 {
+					return []int{42}, nil
+				}
+				close(again)
+				<-a.exited
+				return nil, nil
+			}
+			a.starting = func(agent.Spec) error { wantHeads("as the next call starts", ahead, ahead); return nil }
+			if err := f.driveWith(task, a); err != nil {
+				t.Fatal(err)
+			}
+			wantMade(t, callsMade(t, task, a), []made{
+				{"a", callRefused, told(worker.Observing{})},
+				{"a", callReturned, refusalTold(noResult)},
+			})
+		})
+	}
+}
+
 // A push origin refuses holds up no move, and goes in drive.log; the next
 // driver pushes once origin takes pushes.
 func TestDriverPushesOnceOriginTakesPushes(t *testing.T) {

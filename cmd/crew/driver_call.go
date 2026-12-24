@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -40,9 +41,15 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 	}
 	var call Record
 	err := d.write("call for "+step.Name(), func(add func(Payload) Record) error {
+		if err := d.mayCall(); err != nil {
+			return err
+		}
 		call = add(called)
 		return nil
 	})
+	if w, waits := errors.AsType[wait](err); waits {
+		return w
+	}
 	if err != nil {
 		return fail("no call started for %s's step %s, since crew couldn't record it: %v", d.task.ID(), step.Name(), err)
 	}
@@ -55,6 +62,22 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 		return d.noEnd(step, call, err)
 	}
 	return d.finish(p, call, ended, got)
+}
+
+// mayCall fails with a wait while the task's project is paused, so no call goes
+// on record. Ask it with the ledger lock held, which crew pause marks the
+// project under, so no pause comes between the answer and the record. A call on
+// record counts as started: a pause that comes later doesn't keep it from
+// starting.
+func (d driver) mayCall() error {
+	p, err := d.ledgerProject(d.task.Project())
+	if err != nil {
+		return err
+	}
+	if err := refuseIfPaused(p); err != nil {
+		return wait{"crew resume", err.Error()}
+	}
+	return nil
 }
 
 // runsDir holds the output of the task's calls, and its drive.log.
@@ -83,7 +106,7 @@ func (d driver) spec(call Record) agent.Spec {
 // A call that didn't return has its end on record only once nothing it started
 // runs, so no other call starts beside what it left. What a call that returned
 // leaves running, a dev server say, is left for the next call, even when crew
-// refused the return.
+// refused the return. (pickUp has ended what its call left by now.)
 func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) error {
 	ended.Call, ended.Usage = call.ID, spentAlone(p.records, call.Called().Session, ended.Usage)
 	ended = d.check(ended, got)
@@ -113,9 +136,14 @@ func endAll(g proc.Group) error {
 		err = fmt.Errorf("processes %v still run", left)
 	}
 	if err != nil {
-		return fmt.Errorf("crew couldn't end all it started: %w", err)
+		return cantEndAll(err)
 	}
 	return nil
+}
+
+// cantEndAll says that crew couldn't end everything a call started, since err.
+func cantEndAll(err error) error {
+	return fmt.Errorf("crew couldn't end all it started: %w", err)
 }
 
 // endCallGroup ends every process in a call's group, as proc.Group.End does.
@@ -149,10 +177,9 @@ func cantRead(spec agent.Spec, err error) error {
 // seeOutput ends a reason with where the output of the call spec started is.
 func seeOutput(spec agent.Spec) string { return " (its output is in " + spec.Output + ")" }
 
-// stay records the end of step's call, which makes no move. When the call was
-// refused, failed, died or couldn't resume its session, stay returns nil, so
-// drive's loop makes the step's next call; otherwise it fails with how the call
-// ended.
+// stay records the end of step's call, which makes no move. When the call
+// reached a usage limit, stay fails with that; otherwise it returns nil, so
+// drive's loop carries on.
 func (d driver) stay(step worker.Step, ended CallEnded) error {
 	err := d.write(step.Name()+"'s call "+string(ended.Outcome), func(add func(Payload) Record) error {
 		add(&ended)
@@ -163,12 +190,11 @@ func (d driver) stay(step worker.Step, ended CallEnded) error {
 		return fail("%s stays at %s, since %s (and crew couldn't record that: %v)", d.task.ID(), step.Name(), how, err)
 	}
 	stays := fail("%s stays at %s, since %s", d.task.ID(), step.Name(), how)
-	switch ended.Outcome {
-	case callRefused, callFailed, callDied, callCannotResume:
-		d.printf("%v\n", stays)
-		return nil
+	if ended.Outcome == callUsageLimited {
+		return stays
 	}
-	return stays
+	d.printf("%v\n", stays)
+	return nil
 }
 
 // howItEnded says how a call that made no move ended.
@@ -187,6 +213,10 @@ func howItEnded(ended CallEnded) string {
 		return "its call did nothing: " + ended.Why
 	case callDied:
 		return "its call died: " + ended.Why
+	case callCutShort:
+		return "its call was cut short: " + ended.Why
+	case callStopped:
+		return "its call was stopped: " + ended.Why
 	}
 	return "its call ended " + string(ended.Outcome)
 }

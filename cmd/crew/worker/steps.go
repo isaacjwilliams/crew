@@ -86,7 +86,6 @@ type (
 	}
 	Observing          struct{ ongoing }
 	AddressingObserver struct{ ongoing }
-	OpeningPR          struct{ ongoing }
 )
 
 // From the PR on.
@@ -126,7 +125,7 @@ type (
 // Steps that come both before the PR and after it. They have no Merged: the
 // driver sees a merge while a task is in one of them at run time.
 type (
-	// A task comes back to these four with its PR open after a refused
+	// A task comes back to these five with its PR open after a refused
 	// hand-over or a conflict with its base.
 	SecurityReviewing  struct{ ongoing }
 	AddressingSecurity struct{ ongoing }
@@ -144,6 +143,13 @@ type (
 		ongoing
 		ReviewOwed bool `json:"review_owed,omitempty"`
 	}
+	// OpeningPR writes the PR's text, and crew opens the PR with it. TextOnly
+	// says the PR is open, and the hand-over found no text recorded for it. The
+	// driver can't run this step yet.
+	OpeningPR struct {
+		ongoing
+		TextOnly bool `json:"text_only,omitempty"`
+	}
 	// Resolving settles a conflict in a call, then goes back to the step that
 	// found it.
 	Resolving struct {
@@ -151,8 +157,8 @@ type (
 		Then BaseChecked
 	}
 	// Blocked waits on an answer to a question asked from a step, by its call or
-	// by crew at a retry limit, then resumes that step with the answer in its
-	// prompt.
+	// by crew (at a retry limit, or for a refused hand-over that needs the lead),
+	// then resumes that step with the answer in its prompt.
 	Blocked struct {
 		ongoing
 		Question string // the question record's ID

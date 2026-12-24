@@ -270,9 +270,9 @@ var madeUp = regexp.MustCompile(`\b([0-9a-f]{40}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0
 
 // run takes the task on from its step, whose record is timed ahead by ahead, as
 // are the calls that ended there. It gives all that the driver said, recorded,
-// committed and started, but for the records' times, and with each ID, session
-// and commit numbered as it first comes. It checks that each record made
-// meanwhile has the time it was made.
+// committed and started, but for the times in the records, and with each ID,
+// session and commit numbered as it first comes. It checks that each record
+// made meanwhile has the time it was made.
 func (c clockCase) run(t *testing.T, ahead time.Duration) string {
 	t.Helper()
 	nothingLeftRunning(t)
@@ -301,6 +301,9 @@ func (c clockCase) run(t *testing.T, ahead time.Duration) string {
 			t.Errorf("%s is timed %s, not when it was made", dumpRecord(r), r.At)
 		}
 		r.At = time.Time{}
+		if ended := r.CallEnded(); ended != nil {
+			ended.LastActive = time.Time{}
+		}
 		b, err := json.Marshal(r)
 		if err != nil {
 			t.Fatal(err)
