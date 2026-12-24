@@ -675,13 +675,20 @@ func parentRebased(t *testing.T, f testCrew)      { parentMoves[2].move(t, f) }
 // deletes its branch.
 func parentMergeCommitted(t *testing.T, f testCrew) {
 	t.Helper()
-	g := gitRepo{t, filepath.Join(t.TempDir(), "merger")}
-	runIn(t, f.origin, "git", "clone", "-q", "-b", "main", f.origin, g.repo)
-	g.git("merge", "-q", "--no-ff", "origin/"+parentBranch)
-	g.git("push", "-q", "origin", "main", ":"+parentBranch)
+	f.mergeCommit(t, parentBranch)
 	if err := f.parent().SetStatus(Merged, "crew sync"); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// mergeCommit merges branch into origin's main with a merge commit, and deletes
+// the branch there.
+func (f testCrew) mergeCommit(t *testing.T, branch string) {
+	t.Helper()
+	g := gitRepo{t, filepath.Join(t.TempDir(), "merger")}
+	runIn(t, f.origin, "git", "clone", "-q", "-b", "main", f.origin, g.repo)
+	g.git("merge", "-q", "--no-ff", "origin/"+branch)
+	g.git("push", "-q", "origin", "main", ":"+branch)
 }
 
 // A task whose parent is abandoned while crew rebases it onto that parent

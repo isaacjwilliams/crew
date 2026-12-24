@@ -59,7 +59,7 @@ func TestAGivenBaseTakesNoCall(t *testing.T) {
 			f.otherTask(t, otherBranch)
 			f.giveBase(t, task, otherBranch)
 			f.giveBase(t, task, parentBranch)
-			parentGetsCommits(t, f)
+			parentRebased(t, f)
 			return parentBranch
 		},
 		"when the branch had moved there already": onOther(func(t *testing.T, f testCrew, task Task) {
@@ -92,6 +92,26 @@ func TestAGivenBaseTakesNoCall(t *testing.T) {
 			gitRepo{t, f.origin}.git("branch", "-D", otherBranch)
 			f.set(t, other, "status", string(Merged))
 			return "main"
+		},
+		"when the branch started there, and that parent was squash-merged before any driver ran": func(t *testing.T, f testCrew, task Task) string {
+			other := holdsTheParent(t, f)
+			f.giveBase(t, task, otherBranch)
+			f.pushFromElsewhere(t, "main", "parent.go", "package a // the parent's first\n", "parent2.go", "package a // the parent's second\n")
+			f.set(t, other, "status", string(Merged))
+			return "main"
+		},
+		"when the branch started there, and that parent was merged with a merge commit before any driver ran": func(t *testing.T, f testCrew, task Task) string {
+			other := holdsTheParent(t, f)
+			f.giveBase(t, task, otherBranch)
+			f.mergeCommit(t, otherBranch) // before any fetch, so crew never saw the branch on origin
+			f.set(t, other, "status", string(Merged))
+			return "main"
+		},
+		"when that parent had merged, and the base holds its work": func(t *testing.T, f testCrew, task Task) string {
+			parentSquashMerged(t, f)
+			f.otherTask(t, otherBranch)
+			f.giveBase(t, task, otherBranch)
+			return otherBranch
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

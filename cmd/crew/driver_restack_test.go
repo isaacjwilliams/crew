@@ -92,6 +92,12 @@ func TestATaskWithTheUserStaysWhile(t *testing.T) {
 			f.set(t, f.parent(), "base", otherBranch)
 			gitRepo{t, f.repo}.git("branch", parentBranch, "origin/"+parentBranch)
 		}, "needs a restack of its own first"},
+		"the base it was given needs a restack of its own": {func(t *testing.T, f testCrew, task Task) {
+			other := f.otherTask(t, otherBranch)
+			gitRepo{t, f.repo}.git("branch", otherBranch, "origin/main")
+			f.set(t, other, "base", parentBranch)
+			f.giveBase(t, task, otherBranch)
+		}, "needs a restack of its own first"},
 		"its parent is abandoned": {func(t *testing.T, f testCrew, task Task) {
 			f.prTargets(t, task, "main") // the PR waits with the branch
 			if err := f.parent().SetStatus(Abandoned, "test"); err != nil {
