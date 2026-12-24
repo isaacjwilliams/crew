@@ -1,0 +1,42 @@
+package main
+
+// start-worker is for crew-e2e.sh alone: it builds this file into a crew of its
+// own, so no crew under test has the command. It puts a task in flight in a
+// worktree the suite made: it starts a fresh worker there, as crew starts any,
+// and records what crew dispatch would.
+//
+// crew start-worker TASK WORKTREE BASE_SHA
+func init() {
+	addCommand("start-worker", func(c *Crew, args []string) error {
+		t, err := c.resolveTask(args[0])
+		if err != nil {
+			return err
+		}
+		p, err := c.loadProject(t.Project())
+		if err != nil {
+			return err
+		}
+		start, err := c.launchWorker(p, t.Model(), t.Effort())
+		if err != nil {
+			return err
+		}
+		if err := c.lock(); err != nil {
+			return err
+		}
+		t.Set("worktree", args[1])
+		t.Set("base_sha", args[2])
+		t.Set("worker_name", "crew-"+p.Name+"-"+t.ID())
+		l, err := c.launchSession(start, t.Doc, args[1], "You are the implementer for task "+t.ID()+" in project "+p.Name+".", false)
+		if err != nil {
+			return err
+		}
+		l.record(t.Doc)
+		// The suite's last checks hold every status record to the commands that make them.
+		if err := t.SetStatus(Working, "crew dispatch"); err != nil {
+			return err
+		}
+		t.Log("in flight: worker " + l.job + " in " + args[1])
+		c.commit("in flight " + p.Name + "/" + t.ID())
+		return nil
+	})
+}

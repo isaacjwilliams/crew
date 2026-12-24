@@ -148,12 +148,11 @@ open_questions() {
 }
 # The ID of the last question of a kind that the task's records leave open.
 open_question() { open_questions "$1" "$2" | tail -n 1; }
-# Records a change of the task's status, as if crew set, or the command given, had made it at the time given:
-# task-file "YYYY-MM-DD HH:MM" status [command].
+# Records a change of the task's status, as if crew set had made it at the time given: task-file "YYYY-MM-DD HH:MM" status.
 # The time is written as crew writes it, with Z for UTC, so it sorts with crew's own records.
 status_at() {
-  printf '{"id":"%s","at":"%s","by":"%s","status":{"to":"%s"}}\n' "$(printf '%s' "$*" | sha1sum | cut -c1-8)" \
-    "$(date -d "$2" -Iseconds | sed 's/+00:00$/Z/')" "${4:-crew set}" "$3" >>"${1%.md}.records.jsonl"
+  printf '{"id":"%s","at":"%s","by":"crew set","status":{"to":"%s"}}\n' "$(printf '%s' "$*" | sha1sum | cut -c1-8)" \
+    "$(date -d "$2" -Iseconds | sed 's/+00:00$/Z/')" "$3" >>"${1%.md}.records.jsonl"
 }
 # Gives the task a hand-over in its history without the PR a real one takes: task-file. It writes the Log line too,
 # since a check at the end compares every task's status records with its Log.
@@ -247,50 +246,26 @@ given_settings() {
            | if .hooks.PostToolUse == [] then del(.hooks.PostToolUse) else . end end' "$HOME/claude-settings.last"; }
 
 # A task in flight, and its worker, made here and not by crew dispatch: for every check that needs one but
-# isn't of dispatch, of what the tick sends a worker, or of the nudge. A worker's launch flags and fingerprint
-# are crew's to work out, so a crew built with testdata/worker_launch.go prints them.
-jq -n --arg to "$REPO_DIR/cmd/crew/worker_launch.go" --arg from "$TESTS_DIR/testdata/worker_launch.go" '{Replace: {($to): $from}}' >"$SB/overlay.json"
-(cd "$REPO_DIR" && CGO_ENABLED=0 go build -overlay "$SB/overlay.json" -o "$SB/crew-worker-launch" ./cmd/crew) || exit 2
-# set_keys TASK-FILE KEY VALUE…: sets each front-matter key, which every task file has, to its value.
-set_keys() {
-  local f=$1; shift
-  while (($#)); do sed -i "s|^$1:.*|$1: $2|" "$f"; shift 2; done
-}
-# start_worker TASK: gives the task a --bg worker in its worktree, launched as crew launches one.
-start_worker() {
-  local f p id name model effort job launch; f=$(crew path "$1"); p=$(crew get "$1" project); id=$(basename "$f" .md)
-  name=crew-$p-$id; name=${name:0:80}; model=$(crew get "$1" model); effort=$(crew get "$1" effort)
-  mapfile -d '' -t launch < <(CREW_HOME=$L "$SB/crew-worker-launch" worker-launch "$1")
-  job=$(cd "$(crew get "$1" worktree)" && env -u CLAUDECODE claude --name "$name" --add-dir "$L" --bg "${launch[@]:1}" \
-    ${model:+--model "$model"} ${effort:+--effort "$effort"} "You are the implementer for task $id in project $p." |
-    sed 's/\x1b\[[0-9]*m//g' | awk '{print $3}')
-  set_keys "$f" worker_name "$name" worker_job "$job" worker_session "$job-stub" worker_fingerprint "${launch[0]}" \
-    worker_model "$model" worker_effort "$effort"
-}
+# isn't of dispatch, of what the tick sends a worker, or of the nudge. A worker's flags and fingerprint are
+# crew's to work out, so a crew built with testdata/start_worker.go in it starts and records the worker.
+jq -n --arg to "$REPO_DIR/cmd/crew/start_worker.go" --arg from "$TESTS_DIR/testdata/start_worker.go" '{Replace: {($to): $from}}' >"$SB/overlay.json"
+(cd "$REPO_DIR" && CGO_ENABLED=0 go build -trimpath -overlay "$SB/overlay.json" -o "$SB/crew-start-worker" ./cmd/crew) || exit 2
 # in_flight TASK: puts the task in flight, whatever its status: its worktree on a new branch from its base on
-# origin, a worker, and the working status with its history. It replaces the worktree, branch and worker that a
-# check of crew dispatch left the task.
+# origin, a worker, and the working status. It replaces the worktree, branch and worker that a check of crew
+# dispatch left the task.
 in_flight() {
-  local f p repo wt base branch job; f=$(crew path "$1"); p=$(crew get "$1" project); repo=$(crew config REPO --project "$p")
-  wt=$HOME/agent-work/$p/$(basename "$f" .md); base=$(crew get "$1" base); branch=$(crew get "$1" branch); job=$(crew get "$1" worker_job)
+  local f p repo wt base job; f=$(crew path "$1"); p=$(crew get "$1" project); repo=$(crew config REPO --project "$p")
+  wt=$HOME/agent-work/$p/$(basename "$f" .md); base=$(crew get "$1" base); job=$(crew get "$1" worker_job)
   [[ -z $job ]] || env -u CLAUDECODE claude rm "$job"
   [[ ! -d $wt ]] || git -C "$repo" worktree remove --force "$wt"
   git -C "$repo" fetch -q origin "$base"
-  git -C "$repo" worktree add -q --no-track -B "$branch" "$wt" "origin/$base"
-  set_keys "$f" worktree "$wt" base_sha "$(git -C "$wt" rev-parse HEAD)"
-  start_worker "$1"
-  if [[ $(crew get "$1" status) != working ]]; then
-    set_keys "$f" status working; status_at "$f" now working "crew dispatch"
-    printf -- '- %s — status → working\n' "$(date '+%F %H:%M')" >>"$f"
-  fi
-  crew log "$1" "in flight: worker $(crew get "$1" worker_job) in $wt on $branch"
+  git -C "$repo" worktree add -q --no-track -B "$(crew get "$1" branch)" "$wt" "origin/$base"
+  CREW_HOME=$L "$SB/crew-start-worker" start-worker "$f" "$wt" "$(git -C "$wt" rev-parse HEAD)"
 }
-# new_in_flight TITLE [crew new's options]: makes a task and puts it in flight, once every other worker has
-# ended its turn, and prints its file.
-new_in_flight() {
-  local f; f=$(crew new "$@"); fill "$f"; crew ready "$f" >/dev/null; setstate "done" null
-  in_flight "$f"; echo "$f"
-}
+ready_task() { local f; f=$(crew new "$@"); fill "$f"; crew ready "$f" >/dev/null; echo "$f"; }  # crew new's arguments
+# new_in_flight, with crew new's arguments, makes a task and puts it in flight, once every other worker has ended
+# its turn, and prints its file.
+new_in_flight() { local f; f=$(ready_task "$@"); setstate "done" null; in_flight "$f"; echo "$f"; }
 
 crew project add >/dev/null
 PE=$(ls "$L"/projects/*/project.env); PD=$(dirname "$PE"); P=$(basename "$PD")
@@ -1870,7 +1845,7 @@ rm -f "$HOME/rm-fail"
 rm -f "$HOME/gh-pr-state"
 
 # Failover: a task whose worktree isn't on this machine, as on one the task moved to.
-echo OPEN >"$HOME/gh-pr-state"; setstate "done" null
+echo OPEN >"$HOME/gh-pr-state"
 F16=$(new_in_flight "Moved task" --branch moved-task)
 WT16=$(crew get "$F16" worktree); work "$WT16" m.txt; T16=$(tip moved-task)
 git -C "$SB/webapp" worktree remove --force "$WT16"; git -C "$SB/webapp" branch -q -D agent/moved-task
@@ -2473,7 +2448,6 @@ echo OPEN >"$HOME/gh-pr-state"; setstate "done" null
 pr_task() {
   local f; f=$(new_in_flight "$1")
   crew set "$f" pr https://github.com/isaac/webapp/pull/12; crew set "$f" feedback_since 2099-01-01T00:00:00Z; echo "$f"; }
-ready_task() { local f; f=$(crew new "$1"); fill "$f"; crew ready "$f" >/dev/null; echo "$f"; }
 WA=$(ready_task "Waited on"); TWA=$(basename "$WA" .md)
 WB=$(ready_task "Waits for pr-open"); TWB=$(basename "$WB" .md)
 crew set "$WB" go_ahead "$(num "$WA") pr-open"
@@ -2484,7 +2458,7 @@ check "status says what a ready task's go-ahead waits for, where it said dispatc
 check "status shows the priority of a task with a go-ahead, which orders tick's dispatch, and not of one dispatched by hand" '[[ $(row "$TWB") == *"  priority 2"* && $(row "$TWA") != *priority* ]]'
 out=$(crew tick 2>&1)
 check "tick doesn't dispatch a task whose go-ahead isn't met yet" '[[ $out != *"$TWB: dispatched"* && $(crew get "$WB" status) == ready && $(crew get "$WA" status) == ready ]]'
-setstate "done" null; in_flight "$WA"
+in_flight "$WA"
 crew set "$WA" pr https://github.com/isaac/webapp/pull/12; crew set "$WA" feedback_since 2099-01-01T00:00:00Z; hand_over "$WA"
 echo "MAX_WORKERS=0" >>"$L/config/crew.env"; setstate "done" null
 out=$(crew tick 2>&1)
