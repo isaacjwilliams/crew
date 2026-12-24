@@ -258,7 +258,7 @@ func (m *attachView) waitsOn() string {
 	case worker.WithUser:
 		return "It waits on the user, who has its work to review."
 	case worker.SplitChosen:
-		return "It waits on the lead to open its pieces as tasks and abandon it."
+		return "It waits on the " + roleName(leadOf(m.d.task)) + " to open its pieces as tasks and abandon it."
 	case worker.Stopped:
 		return "It waits on the user, who stopped it, to release it."
 	case worker.Caller:

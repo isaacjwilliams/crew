@@ -282,10 +282,13 @@ func TestTheLiveViewSaysWhatTheTaskWaitsOn(t *testing.T) {
 			then:  func(t *testing.T, f testCrew, task Task) { f.enter(t, task, worker.WithUser{}) },
 			want:  "At implementing, its call returned.\nIt waits on the user, who has its work to review.",
 		},
-		"a split the lead has to make": {
+		"a split, in a goal": {
 			ended: returned,
-			then:  func(t *testing.T, f testCrew, task Task) { f.enter(t, task, worker.SplitChosen{}) },
-			want:  "At implementing, its call returned.\nIt waits on the lead to open its pieces as tasks and abandon it.",
+			then: func(t *testing.T, f testCrew, task Task) {
+				f.set(t, task, "goal", "001-a-goal")
+				f.enter(t, task, worker.SplitChosen{})
+			},
+			want: "At implementing, its call returned.\nIt waits on the goal lead to open its pieces as tasks and abandon it.",
 		},
 		"a stopped task": {
 			ended: &CallEnded{Outcome: callStopped, Why: "crew attach"},
