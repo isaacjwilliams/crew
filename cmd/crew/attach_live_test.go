@@ -247,16 +247,21 @@ func TestTheLiveViewSaysWhatTheTaskWaitsOn(t *testing.T) {
 		want  string
 	}{
 		"no call yet": {
-			want: "Crew goes on from implementing. If something holds it up, its last line above says what.",
+			want: "Crew goes on from implementing.",
 		},
 		"a call that failed, to run again": {
 			ended: &CallEnded{Outcome: callFailed, Why: "no network"},
-			want:  "At implementing, its call failed: no network.\nCrew goes on from implementing. If something holds it up, its last line above says what.",
+			want:  "At implementing, its call failed: no network.\nCrew goes on from implementing.",
 		},
 		"a return whose work waits, whatever holds calls back": {
 			ended: returned,
 			then:  func(t *testing.T, f testCrew, task Task) { pause(t, f, "p") },
-			want:  "At implementing, its call returned.\nCrew has still to do what that return asks for. Its last line above says what that waits on.",
+			want:  "At implementing, its call returned.\nCrew has still to do what that return asks for.",
+		},
+		"a return whose work waits, as crew noted": {
+			ended: returned,
+			then:  func(t *testing.T, f testCrew, task Task) { f.writes(t, "drive.log", "no network\n") },
+			want:  "crew: no network\nAt implementing, its call returned.\nCrew has still to do what that return asks for. Its last line above may say what holds it up.",
 		},
 		"a paused project": {
 			ended: &CallEnded{Outcome: callCutShort, Why: "a pause"},
@@ -275,7 +280,7 @@ func TestTheLiveViewSaysWhatTheTaskWaitsOn(t *testing.T) {
 			then: func(t *testing.T, f testCrew, task Task) {
 				add(t, task, Record{Payload: &Answered{Question: f.blockedOn(t, task).ID, Text: "Red."}})
 			},
-			want: "At implementing, its call returned.\nCrew goes on from blocked. If something holds it up, its last line above says what.",
+			want: "At implementing, its call returned.\nCrew goes on from blocked.",
 		},
 		"the user's review": {
 			ended: returned,

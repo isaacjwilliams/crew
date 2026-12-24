@@ -252,6 +252,7 @@ func (m *attachView) waitsOn() string {
 			return fmt.Sprintf("It waits on the %s to answer: %s", roleName(q.WaitsOn()), q.Question().Text)
 		}
 	}
+	crewGoesOn := "Crew goes on from " + step.Name() + "."
 	switch step.(type) {
 	case worker.Delivered, worker.Abandoned:
 		return "The task has ended."
@@ -263,14 +264,17 @@ func (m *attachView) waitsOn() string {
 		return "It waits on the user, who stopped it, to release it."
 	case worker.Caller:
 		if m.place.kept != nil {
-			return "Crew has still to do what that return asks for. Its last line above says what that waits on."
-		}
-		if why := m.d.mayCall(); why != nil {
+			crewGoesOn = "Crew has still to do what that return asks for."
+		} else if why := m.d.mayCall(); why != nil {
 			return "No call can start for " + step.Name() + ": " + why.Error() + "."
 		}
 	}
-	// The step's call can start, or crew does the step itself.
-	return "Crew goes on from " + step.Name() + ". If something holds it up, its last line above says what."
+	// Only drive.log tells what holds crew up, and not always: a fault that stops
+	// the driver isn't in it, and its last line may be about something else.
+	if m.logOffset > 0 {
+		crewGoesOn += " Its last line above may say what holds it up."
+	}
+	return crewGoesOn
 }
 
 // layOut draws the top line and the lines for the screen's width, and keeps the
