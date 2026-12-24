@@ -248,6 +248,10 @@ func (d driver) putOnBase(p *Project, ways waysOut, unfetched error) (leftStep b
 	placement := d.branchPlacement(p)
 	parentMerged := placement.base != t.Base()
 	noTarget := idx.restackTarget(t, p.Repo()) == ""
+	var sent []Payload // goes on record with a move to a call
+	if given != nil {
+		sent = append(sent, &BaseFollowed{Given: given.ID, ByCall: true})
+	}
 	switch {
 	case off.abandoned != "":
 		return true, nil, ways.abandoned(off.abandoned)
@@ -262,13 +266,9 @@ func (d driver) putOnBase(p *Project, ways waysOut, unfetched error) (leftStep b
 		undone = originWait(fmt.Sprintf("origin has no branch %s, the task's base", placement.base))
 	case off.astray && noTarget:
 		return false, nil, fail("origin/%s doesn't exist, so there's nothing to move %s's branch onto", placement.base, t.ID())
-	case given != nil || off.astray:
+	case given != nil && !given.takenBy(r, p.Repo()) || off.astray:
 		// The branch has to leave the commits it was built on, an abandoned
 		// parent's say, and its own work may need them: that takes judgment.
-		var sent []Payload
-		if given != nil {
-			sent = append(sent, &BaseFollowed{Given: given.ID, ByCall: true})
-		}
 		return true, nil, ways.conflicted(fmt.Sprintf("the task's base is %s now, and the branch doesn't start there: move it, keeping only the task's own commits, the ones after %s", placement.base, placement.baseSHA), sent...)
 	case r.reason != "":
 		d.unlock() // git runs the repo's hooks
@@ -290,7 +290,7 @@ func (d driver) putOnBase(p *Project, ways waysOut, unfetched error) (leftStep b
 			if stop.detail != "" {
 				why += ": " + stop.detail
 			}
-			return true, nil, ways.conflicted(why)
+			return true, nil, ways.conflicted(why, sent...)
 		}
 	}
 	d.unlock()

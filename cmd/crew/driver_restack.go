@@ -70,8 +70,8 @@ func (d driver) followBase(records []Record, step worker.WithUser) (*stepMove, e
 		case given != nil && given.sentToACall():
 			return waits("%w", leftOffBase(t))
 		case given != nil:
-			// It needs no unlessLast: the move to a call goes on record (BaseFollowed),
-			// so crew sends one call for each base given.
+			// It needs no unlessLast: whether crew moves the branch or a call does,
+			// that goes on record (BaseFollowed).
 			return &stepMove{"ParentMoved", step.ParentMoved(target)}, nil
 		}
 		return unlessLast(records, stepMove{"ParentMoved", step.ParentMoved(target)}), nil

@@ -205,6 +205,20 @@ func TestAGivenBaseWithoutTheParentsWorkGoesToACall(t *testing.T) {
 			f.mergeCommit(t, otherBranch)
 			f.set(t, other, "status", string(Merged))
 		}},
+		"when its parent has merged, and the base lacks its work": {given: func(t *testing.T, f testCrew, task Task) {
+			f.otherTask(t, otherBranch)
+			parentSquashMerged(t, f)
+			f.giveBase(t, task, otherBranch)
+		}, onto: otherBranch},
+		"when its parent has merged, and the base has its work but is no task's branch": {given: func(t *testing.T, f testCrew, task Task) {
+			parentSquashMerged(t, f)
+			f.giveBase(t, task, "main")
+		}},
+		"when the base has the work of a parent that hasn't merged": {given: func(t *testing.T, f testCrew, task Task) {
+			f.otherTask(t, otherBranch)
+			f.pushFromElsewhere(t, otherBranch, "parent.go", "package a // the parent's first\n", "parent2.go", "package a // the parent's second\n")
+			f.giveBase(t, task, otherBranch)
+		}, onto: otherBranch},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, _ := handedOverOnAParent(t)
@@ -242,19 +256,29 @@ func TestATaskWhoseCallReachedItsGivenBaseIsBackWithTheUser(t *testing.T) {
 // follow keep what it left, call nobody else, and hand nothing over: drive.log
 // says who the task waits for.
 func TestABranchACallLeftOffItsGivenBaseWaits(t *testing.T) {
+	mergesTheBase := func(wt gitRepo) {
+		wt.git("merge", "-q", "--no-edit", "-X", "ours", "origin/"+otherBranch)
+	}
 	for left, c := range map[string]struct {
-		base string
-		call func(t *testing.T, f testCrew, wt gitRepo)
+		base   string
+		before func(t *testing.T, f testCrew) // what became of the old parent before the base was given
+		call   func(wt gitRepo)
 	}{
-		"with a commit more": {"main", func(t *testing.T, f testCrew, wt gitRepo) { wt.commit("more", "more.go", "package a // more\n") }},
-		"merged with the base": {otherBranch, func(t *testing.T, f testCrew, wt gitRepo) {
-			wt.git("merge", "-q", "--no-edit", "origin/"+otherBranch)
-		}},
+		"with a commit more":   {base: "main", call: func(wt gitRepo) { wt.commit("more", "more.go", "package a // more\n") }},
+		"merged with the base": {base: otherBranch, call: mergesTheBase},
+		"merged with a base that has a merged parent's work, and conflicts": {base: otherBranch, before: func(t *testing.T, f testCrew) {
+			parentSquashMerged(t, f)
+			gitRepo{t, f.origin}.git("branch", "-f", otherBranch, "main")
+			f.pushFromElsewhere(t, otherBranch, "page.go", "package a // the other's pages\n")
+		}, call: mergesTheBase},
 	} {
 		for at, step := range map[string]worker.Step{"with the user": worker.WithUser{}, "at a step": worker.Observing{}} {
 			t.Run(left+"/"+at, func(t *testing.T) {
 				f, task, _ := handedOverOnAParent(t)
 				f.otherTask(t, otherBranch)
+				if c.before != nil {
+					c.before(t, f)
+				}
 				f.giveBase(t, task, c.base)
 				var resolved worker.Step
 				if _, withUser := step.(worker.WithUser); withUser {
@@ -265,7 +289,7 @@ func TestABranchACallLeftOffItsGivenBaseWaits(t *testing.T) {
 					resolved = f.resolving(t, task).Resolved(worker.Resolved{})
 				}
 				wt := gitRepo{t, f.worktree()}
-				c.call(t, f, wt)
+				c.call(wt)
 				leftAt := wt.git("rev-parse", "HEAD")
 				f.enter(t, task, resolved)
 				for n := range 3 {
