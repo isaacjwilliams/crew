@@ -1,0 +1,264 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
+)
+
+// mergingBase is a task handed over before, with evidence recorded on its own
+// work, that has come to MergingBase. A file on origin's main, base.go, has been
+// added since crew last fetched it. It gives back the task's worktree too.
+func mergingBase(t *testing.T) (testCrew, Task, gitRepo) {
+	t.Helper()
+	nothingLeftRunning(t)
+	f, task, sha := prTask(t)
+	f.recordAll(t, task, sha)
+	f.pushFromElsewhere(t, "main", "base.go", "package a // the base's\n")
+	f.enter(t, task, worker.MergingBase{})
+	return f, task, gitRepo{t, f.worktree()}
+}
+
+// originsMain is the commit origin's main is at.
+func (f testCrew) originsMain(t *testing.T) string {
+	return gitRepo{t, f.origin}.git("rev-parse", "main")
+}
+
+// wantMerged checks that the branch here and origin's are one commit, which
+// holds origin's main and the commits before had, with `merges` merge commits
+// more, and that the task was handed over, as it is only while its evidence is
+// current.
+func (f testCrew) wantMerged(t *testing.T, task Task, before string, merges string) {
+	t.Helper()
+	wt := gitRepo{t, f.worktree()}
+	here := wt.git("rev-parse", "refs/heads/"+testBranch)
+	if f.originsBranch(t) != here {
+		t.Errorf("origin's branch is at %s, want it at %s, as here", f.originsBranch(t), here)
+	}
+	for what, commit := range map[string]string{"the base's tip": f.originsMain(t), "the task's own commits": before} {
+		if !gitOK(wt.repo, "merge-base", "--is-ancestor", commit, here) {
+			t.Errorf("the branch lacks %s, %s", what, commit)
+		}
+	}
+	if n := wt.git("rev-list", "--merges", "--count", before+".."+here); n != merges {
+		t.Errorf("the branch gained %s merge commits, want %s", n, merges)
+	}
+	if at := lastStep(t, task); at != "with-user" {
+		t.Errorf("the task is at %s, want it handed over; drive.log holds\n%s", at, f.driveLog(t))
+	}
+	wantOneMove(t, task, "Clean")
+}
+
+// updateBranch merges main into the task's branch on origin, as GitHub's
+// "Update branch" does.
+func (f testCrew) updateBranch(t *testing.T) {
+	t.Helper()
+	g := gitRepo{t, filepath.Join(t.TempDir(), "github")}
+	runIn(t, f.origin, "git", "clone", "-q", "-b", testBranch, f.origin, g.repo)
+	g.git("merge", "-q", "--no-edit", "origin/main")
+	g.git("push", "-q", "origin", "HEAD:"+testBranch)
+}
+
+// A base that merges cleanly reaches origin in one merge commit, and the task
+// is handed over with the evidence it had.
+func TestMergingBasePushesACleanMerge(t *testing.T) {
+	for name, c := range map[string]struct {
+		ready  func(t *testing.T, f testCrew, wt gitRepo)
+		merges string
+	}{
+		"a base that moved since the last fetch": {func(*testing.T, testCrew, gitRepo) {}, "1"},
+		"a base the branch holds already": {func(t *testing.T, f testCrew, wt gitRepo) {
+			wt.git("fetch", "-q", "origin")
+			wt.git("merge", "-q", "--no-edit", "origin/main")
+			wt.git("push", "-q", "origin", "HEAD:"+testBranch)
+		}, "0"},
+		"a branch updated on GitHub": {func(t *testing.T, f testCrew, _ gitRepo) { f.updateBranch(t) }, "1"},
+		"a branch updated on GitHub before the base moved again": {func(t *testing.T, f testCrew, _ gitRepo) {
+			f.updateBranch(t)
+			f.pushFromElsewhere(t, "main", "base2.go", "package a // the base's second\n")
+		}, "2"},
+		"uncommitted changes out of its way": {func(t *testing.T, _ testCrew, wt gitRepo) {
+			for file, text := range map[string]string{"a.go": "package a // half done\n", "notes.txt": "to do\n"} {
+				if err := os.WriteFile(filepath.Join(wt.repo, file), []byte(text), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}, "1"},
+		"a git config that squashes merges": {func(_ *testing.T, _ testCrew, wt gitRepo) {
+			wt.git("config", "branch."+testBranch+".mergeOptions", "--squash")
+		}, "1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, wt := mergingBase(t)
+			c.ready(t, f, wt)
+			before := wt.git("rev-parse", "HEAD")
+			uncommitted := wt.git("status", "--porcelain") + wt.git("diff")
+			f.driveOn(t, task)
+			f.wantMerged(t, task, before, c.merges)
+			if after := wt.git("status", "--porcelain") + wt.git("diff"); after != uncommitted {
+				t.Errorf("the worktree's uncommitted changes are\n%s\nwant\n%s", after, uncommitted)
+			}
+		})
+	}
+}
+
+// What git can't merge on its own goes to a call, which is told why. crew
+// publishes nothing, and leaves the branch and the worktree as they were.
+func TestMergingBaseSendsAMergeItCantMakeToACall(t *testing.T) {
+	const cant = "crew couldn't merge origin/main into the branch: "
+	for name, c := range map[string]struct {
+		ready func(t *testing.T, f testCrew, wt gitRepo)
+		why   []string // what the call is told, in order
+	}{
+		"a conflict": {func(t *testing.T, f testCrew, _ gitRepo) {
+			f.pushFromElsewhere(t, "main", "a.go", "package a // the base pages its own way\n")
+		}, []string{cant + "it conflicts in a.go"}},
+		"uncommitted changes in the base's way": {func(t *testing.T, _ testCrew, wt gitRepo) {
+			wt.write("base.go", "package a // half done\n")
+			wt.git("reset", "-q")
+		}, []string{cant + "git stopped the merge of origin/main: ", "would be overwritten by merge", "base.go"}},
+		"staged changes, with a git config that stashes them": {func(_ *testing.T, _ testCrew, wt gitRepo) {
+			wt.git("config", "merge.autoStash", "true")
+			wt.write("a.go", "package a // half done\n")
+		}, []string{cant + "git stopped the merge of origin/main: ", "would be overwritten by merge", "a.go"}},
+		"uncommitted changes in the way of origin's own commits": {func(t *testing.T, f testCrew, wt gitRepo) {
+			f.pushFromElsewhere(t, testBranch, "theirs.go", "package a // theirs\n")
+			wt.write("theirs.go", "package a // half done\n")
+			wt.git("reset", "-q")
+		}, []string{cant + "git stopped the merge of origin/" + testBranch + ": ", "would be overwritten by merge", "theirs.go"}},
+		"a hook that refuses the merge": {func(t *testing.T, f testCrew, _ gitRepo) {
+			gitHook(t, f.repo, "pre-merge-commit", "echo 'no merges today'; exit 1")
+		}, []string{cant + "git stopped the merge of origin/main: no merges today"}},
+		"a worktree off its branch": {func(_ *testing.T, _ testCrew, wt gitRepo) {
+			wt.git("switch", "-q", "--detach")
+		}, []string{cant + "the worktree isn't on the task's branch, " + testBranch}},
+		"a merge left half-made": {func(_ *testing.T, _ testCrew, wt gitRepo) {
+			wt.git("fetch", "-q", "origin")
+			wt.git("merge", "-q", "--no-commit", "origin/main")
+		}, []string{cant + "the worktree holds a merge that was never finished"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, wt := mergingBase(t)
+			c.ready(t, f, wt)
+			before := f.branchState(t)
+			if to := f.driveOn(t, task); to != "resolving" {
+				t.Fatalf("the driver came to the work of %q, want resolving's call", to)
+			}
+			f.wantUntouched(t, task, before)
+			if at := f.resolving(t, task); at != (worker.Resolving{Then: worker.GatheringEvidence{}}) {
+				t.Errorf("the task is at %+v, want the evidence gathered next", at)
+			}
+			at, _ := newest(recordsAfter(t, task, 0), func(r Record) bool { return r.Stepped() != nil })
+			told := at.Stepped().Why
+			for _, want := range c.why {
+				_, rest, ok := strings.Cut(told, want)
+				if !ok {
+					t.Fatalf("the call is told\n%s\nwant %q in it", at.Stepped().Why, want)
+				}
+				told = rest
+			}
+		})
+	}
+}
+
+// wantWaits drives the task, and checks that it's left at MergingBase, waiting
+// for why.
+func (f testCrew) wantWaits(t *testing.T, task Task, why string) {
+	t.Helper()
+	f.driveOn(t, task)
+	if at := lastStep(t, task); at != "merging-base" {
+		t.Errorf("the task is at %s, want it left at merging-base", at)
+	}
+	if want := "merging-base waits on origin or GitHub: "; !strings.Contains(f.driveLog(t), want) || !strings.Contains(f.driveLog(t), why) {
+		t.Errorf("drive.log holds\n%s\nwant %q and %q in it", f.driveLog(t), want, why)
+	}
+}
+
+// A branch that has diverged from origin's waits for a person: crew merges
+// nothing into it, and pushes nothing over origin's.
+func TestMergingBaseLeavesADivergedBranch(t *testing.T) {
+	f, task, wt := mergingBase(t)
+	wt.commit("ours", "ours.go", "package a // ours\n")
+	f.pushFromElsewhere(t, testBranch, "theirs.go", "package a // theirs\n")
+	before := f.branchState(t)
+	f.wantWaits(t, task, "a commit the branch here never held")
+	f.wantUntouched(t, task, before)
+}
+
+// With origin out of reach nothing merges, and the next driver that reaches it
+// makes the move.
+func TestMergingBaseWaitsForTheBase(t *testing.T) {
+	f, task, wt := mergingBase(t)
+	own := wt.git("rev-parse", "HEAD")
+	before := f.branchState(t)
+	comeBack := f.goAway(t)
+	f.wantWaits(t, task, "does not appear to be a git repository")
+	f.wantUntouched(t, task, before)
+	comeBack()
+	f.driveOn(t, task)
+	f.wantMerged(t, task, own, "1")
+}
+
+// A merge whose push origin refuses stays here, however many drivers try, until
+// one gets it through.
+func TestMergingBaseKeepsAMergeItCantPush(t *testing.T) {
+	f, task, wt := mergingBase(t)
+	own := wt.git("rev-parse", "HEAD")
+	accept := f.refusePushes(t)
+	for range 2 {
+		f.wantWaits(t, task, "pushes are paused")
+	}
+	if f.originsBranch(t) != own {
+		t.Fatalf("origin's branch moved to %s with its pushes refused", f.originsBranch(t))
+	}
+	accept()
+	f.driveOn(t, task)
+	f.wantMerged(t, task, own, "1")
+}
+
+// A driver stopped just before the step's move is written, or before it's
+// committed, leaves the next one to end where it would have.
+func TestMergingBaseStoppedBeforeItsMovesCommit(t *testing.T) {
+	for name, landed := range map[string]bool{"before the move is written": false, "before it's committed": true} {
+		t.Run("a clean merge, "+name, func(t *testing.T) {
+			f, task, wt := mergingBase(t)
+			own := wt.git("rev-parse", "HEAD")
+			f.killAt(t, `"Clean"`, landed).drive(task)
+			pushed := f.originsBranch(t)
+			pushes := countPushes(t, f)
+			f.driveOn(t, task)
+			f.wantMerged(t, task, own, "1")
+			if f.originsBranch(t) != pushed || pushes() != 0 {
+				t.Errorf("the next driver pushed %d time(s), and left origin's branch at %s, want it at %s with no push", pushes(), f.originsBranch(t), pushed)
+			}
+		})
+		t.Run("a conflict, "+name, func(t *testing.T) {
+			f, task, _ := mergingBase(t)
+			f.pushFromElsewhere(t, "main", "a.go", "package a // the base pages its own way\n")
+			before := f.branchState(t)
+			f.killAt(t, `"Conflicted"`, landed).drive(task)
+			if to := f.driveOn(t, task); to != "resolving" {
+				t.Errorf("the driver came to the work of %q, want resolving's call", to)
+			}
+			f.wantUntouched(t, task, before)
+			wantOneMove(t, task, moveConflicted)
+		})
+	}
+}
+
+// A restack that crew was stopped in once origin had its rebase is settled
+// before the merge: until then, the branch here seems to have diverged.
+func TestMergingBaseSettlesARestackFirst(t *testing.T) {
+	f, task := baseCheckedTask(t, true)
+	onto, base := parentMoves[1].move(t, f)
+	f.stoppedRestack(t, task, onto, base, restackStops[2].stop)
+	old := task.Get("base_sha")
+	f.enter(t, task, worker.MergingBase{})
+	if to := f.driveOn(t, task); to != "handing-over" {
+		t.Fatalf("the driver came to the work of %q, want handing-over; drive.log holds\n%s", to, f.driveLog(t))
+	}
+	f.wantOn(t, task, onto, base, old, 1)
+}

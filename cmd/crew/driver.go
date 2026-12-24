@@ -105,6 +105,9 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 	if s, handingOver := p.step.(worker.HandingOver); handingOver {
 		return false, d.handOver(s)
 	}
+	if s, merging := p.step.(worker.MergingBase); merging {
+		return false, d.mergeBase(s)
+	}
 	step, read, err := d.callOf(p.step)
 	if err != nil {
 		return false, err
