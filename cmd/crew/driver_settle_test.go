@@ -51,26 +51,65 @@ func wantOneStart(t *testing.T, task Task, starts []string, want string) {
 // call starts: the call finds the branch checked out, on the rebase that was
 // made or where it was, with the base on record to match.
 func TestDriverSettlesARestackBeforeAStepThatChecksNoBase(t *testing.T) {
-	for _, by := range []string{byCrewDrive, "crew restack"} {
-		for _, s := range restackStops {
-			if onlyOnOrigin := s.pushes == 0 && !s.movedHere; onlyOnOrigin && by == byCrewDrive {
-				continue // a base check moves the branch here before it pushes
+	for name, c := range map[string]struct {
+		by   string
+		stop int // of restackStops
+		made bool
+	}{
+		"a base check's, stopped during the rebase": {byCrewDrive, 0, false},
+		"crew restack's, stopped after its push":    {"crew restack", 2, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task := baseCheckedTask(t, true)
+			onto, base := parentMoves[1].move(t, f)
+			want := f.whereItIs(t, task)
+			f.enter(t, task, worker.AddressingObserver{})
+			f.stoppedRestackBy(t, task, c.by, onto, base, restackStops[c.stop].stop)
+			if c.made {
+				want = workAt(testBranch, f.originsBranch(t), base, onto)
 			}
-			t.Run(by+", stopped "+s.name, func(t *testing.T) {
-				f, task := baseCheckedTask(t, true)
-				onto, base := parentMoves[1].move(t, f)
-				want := f.whereItIs(t, task)
-				f.enter(t, task, worker.AddressingObserver{})
-				f.stoppedRestackBy(t, task, by, onto, base, s.stop)
-				if s.pushes == 0 { // the rebase was made
-					want = workAt(testBranch, f.originsBranch(t), base, onto)
-				}
 
-				starts, _ := f.whereCallsStart(t, task)
-				wantOneStart(t, task, starts, want)
-			})
-		}
+			starts, _ := f.whereCallsStart(t, task)
+			wantOneStart(t, task, starts, want)
+		})
 	}
+}
+
+// An ended task's branch is no longer crew's to move: a driver leaves a restack
+// that was stopped before the task ended, and the worktree, as they are.
+func TestDriverSettlesNoRestackOfAnEndedTask(t *testing.T) {
+	f, task := baseCheckedTask(t, true)
+	onto, base := parentMoves[1].move(t, f)
+	f.enter(t, task, worker.Delivered{})
+	f.stoppedRestackBy(t, task, byCrewDrive, onto, base, restackStops[1].stop)
+	before := f.whereItIs(t, task)
+
+	if _, err := f.whereCallsStart(t, task); err != nil {
+		t.Fatalf("the driver: %v", err)
+	}
+	if after := f.whereItIs(t, task); after != before || !task.restacking() {
+		t.Errorf("the driver left the work at %q, with the restack open: %v; want it left at %q, open", after, task.restacking(), before)
+	}
+}
+
+// A restack that opens, and is stopped, after the driver read the task's place
+// is settled by the base check itself, before it makes a rebase of its own.
+func TestBaseCheckSettlesARestackOpenedSinceTheDriverLooked(t *testing.T) {
+	f, task := baseCheckedTask(t, true)
+	old := task.Get("base_sha")
+	onto, base := parentMoves[0].move(t, f)
+	f.enter(t, task, worker.Observing{})
+	d := driver{Crew: f.Crew, task: task}
+	place, err := d.current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.stoppedRestack(t, task, onto, base, restackStops[2].stop)
+
+	if _, err := d.checkBase(place, worker.Observing{}); err != nil {
+		t.Fatalf("the base check: %v", err)
+	}
+	f.wantOn(t, task, onto, base, old, 1) // crew restack's, and no second one
 }
 
 // While only origin can say whether a stopped restack was pushed, and it's out

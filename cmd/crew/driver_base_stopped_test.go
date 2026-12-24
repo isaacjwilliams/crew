@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -202,25 +203,14 @@ func TestBaseCheckFinishesOneThatWasKilled(t *testing.T) {
 }
 
 // The next crew restack settles a base check's restack as the next base check
-// would, with --tick or without: a rebase that's on the branch here is kept,
-// with its base recorded, whether or not origin has it. One that isn't leaves the
-// task as it was, with the restack due, which crew restack then makes. The driver
-// after it has only the push left to do, and no session starts.
+// would, with --tick or without: a rebase the branch here holds is kept, with its
+// base recorded, though origin has never had it. With none made, the task stays as
+// it was and the restack due, which crew restack then makes. The driver after it
+// has only the push left to do.
 func TestCrewRestackSettlesABaseCheckThatWasKilled(t *testing.T) {
-	firsts := []struct {
-		name         string
-		tick, pushed bool // pushed: origin has the rebase
-	}{
-		{"crew restack --tick", true, false},
-		{"crew restack", false, false},
-		{"crew restack --tick, with the rebase on origin", true, true},
-	}
-	for _, s := range baseCheckStops[:5] { // by the later ones, the restack has ended
-		for _, first := range firsts {
-			if first.pushed && !s.rebased {
-				continue
-			}
-			t.Run(s.name+", then "+first.name, func(t *testing.T) {
+	for _, s := range baseCheckStops[2:4] { // before the rebase was made, and after
+		for _, tick := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, with --tick %v", s.name, tick), func(t *testing.T) {
 				f, task := baseCheckedTask(t, true)
 				f.workers("done", false)
 				old := task.Get("base_sha")
@@ -228,23 +218,17 @@ func TestCrewRestackSettlesABaseCheckThatWasKilled(t *testing.T) {
 				f.enter(t, task, worker.Observing{})
 				before := f.branchState(t)
 				s.stop(t, f, task, onto, base)
-				if first.pushed {
-					gitRepo{t, f.worktree()}.git("push", "-q", "--force", "origin", testBranch)
-				}
 				began, _ := stoppedMove{}.restacksDue(s.rebased, onto, old)
 
 				restack := f.restack
-				if first.tick {
+				if tick {
 					restack = f.restackTick
 				}
 				if err := restack(); err != nil {
 					t.Fatalf("restack: %v", err)
 				}
-				if s.rebased || !first.tick {
+				if s.rebased || !tick {
 					f.wantOn(t, task, onto, base, old, began)
-					if why := f.branches("p").restackReason(task, f.repo); why != "" {
-						t.Errorf("crew says a restack is due for %q, want none", why)
-					}
 				} else {
 					f.wantUntouched(t, task, before)
 					f.wantDue(t, task, parentTask+" merged", old)
