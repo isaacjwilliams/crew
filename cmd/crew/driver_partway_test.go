@@ -115,12 +115,12 @@ func wantMoves(t *testing.T, task Task, want ...string) {
 	}
 }
 
-// watchSoon has the driver look at a call it only watches as often as a test
-// can wait for, and take it to be over as soon.
+// watchSoon has the driver look at its call, or one it only watches, as often as a
+// test can wait for, and take it to be over as soon.
 func watchSoon(t *testing.T) {
-	look, settle := lookEvery, settleFor
-	lookEvery, settleFor = 10*time.Millisecond, 200*time.Millisecond
-	t.Cleanup(func() { lookEvery, settleFor = look, settle })
+	look, over, settle := lookEvery, overEvery, settleFor
+	lookEvery, overEvery, settleFor = 10*time.Millisecond, 10*time.Millisecond, 200*time.Millisecond
+	t.Cleanup(func() { lookEvery, overEvery, settleFor = look, over, settle })
 }
 
 // A call that returned before its driver died ends as it would have under that
@@ -482,9 +482,9 @@ func TestDriverPicksUpACallAnotherWasPickingUp(t *testing.T) {
 }
 
 // A driver may find a call left open that isn't to run again for now: its
-// project is paused, even while the driver waits for the call, or the user had
-// stopped the task. It ends the call, and starts none. Only what a call that was
-// done returned still makes its move, and only on a pause.
+// project is paused or its task is over, even while the driver waits for the
+// call, or the user had stopped the task. It ends the call, and starts none. Only
+// what a call that was done returned still makes its move, and only on a pause.
 func TestDriverEndsACallItStartsNoneAfter(t *testing.T) {
 	observing := worker.Observing{}
 	never := make(chan struct{})
@@ -493,6 +493,10 @@ func TestDriverEndsACallItStartsNoneAfter(t *testing.T) {
 	paused := func(t *testing.T, f testCrew, task Task) { pause(t, f, task.Project()) }
 	pausedSoon := func(t *testing.T, f testCrew, task Task) {
 		callGroupRunning = func(proc.Group) ([]int, error) { paused(t, f, task); return []int{42}, nil }
+	}
+	merged := func(t *testing.T, _ testCrew, task Task) { end(t, task, Merged) }
+	mergedSoon := func(t *testing.T, f testCrew, task Task) {
+		callGroupRunning = func(proc.Group) ([]int, error) { merged(t, f, task); return []int{42}, nil }
 	}
 	for name, c := range map[string]struct {
 		outcome agenttest.Outcome
@@ -515,6 +519,11 @@ func TestDriverEndsACallItStartsNoneAfter(t *testing.T) {
 			CallEnded{Outcome: callStopped, Why: "the user stopped the task"}, []string{"dispatch"}},
 		"its task stopped after it returned": {agenttest.Returns(foundOne), false, stop,
 			CallEnded{Outcome: callStopped, Why: "the user stopped the task", Exited: true}, []string{"dispatch"}},
+		"its task merged while the driver waits for it to work": {agenttest.ReturnsThenAgain(foundOne, foundNone, never), true, mergedSoon,
+			CallEnded{Outcome: callCutShort, Why: "the task was merged"}, []string{"Merged"}},
+		"its task stopped, then merged": {agenttest.Returns(foundOne), false,
+			func(t *testing.T, f testCrew, task Task) { stop(t, f, task); merged(t, f, task) },
+			CallEnded{Outcome: callCutShort, Why: "the task was merged", Exited: true}, []string{"dispatch", "Merged"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")

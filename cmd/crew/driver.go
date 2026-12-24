@@ -33,8 +33,9 @@ const byCrewDrive = "crew drive"
 
 // drive runs t's steps until t waits on someone, has ended, or has to wait: for
 // origin or GitHub, for a pause to end, or for a usage limit to lift. It first
-// picks up a call that a driver before it left. A call that's refused, fails or
-// dies runs again, up to maxTries. One that couldn't resume its session runs
+// picks up a call that a driver before it left. Once the user has merged or
+// abandoned t, it makes t's last move, and no call. A call that's refused, fails
+// or dies runs again, up to maxTries. One that couldn't resume its session runs
 // again too, and doesn't count. The driver fails when it can't end what a call
 // started, when it can't tell whether a usage limit holds the project, and when
 // it can't record what it did. A wait is no failure: it goes in drive.log, and
@@ -56,6 +57,9 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 			return err
 		}
 		rests, err := d.advance(p)
+		if errors.Is(err, errTaskOver) {
+			continue
+		}
 		if w, waits := errors.AsType[wait](err); waits {
 			d.noteWait(p.step.Name()+" waits on "+w.on, err)
 			return nil
@@ -67,8 +71,9 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 }
 
 // advance does what the task's place calls for: it picks up a call another
-// driver left, makes crew's own move, takes a kept return or runs the step's
-// call. rests is whether there's nothing to do there.
+// driver left, makes the last move of a task that's over or a move of crew's
+// own, takes a kept return or runs the step's call. rests is whether there's
+// nothing to do there.
 func (d driver) advance(p taskPlace) (rests bool, err error) {
 	if p.open != nil {
 		if err := d.pickUp(p); err != nil {
@@ -76,6 +81,9 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 		}
 		d.syncWithOrigin() // drive's first sync left the branch alone, with the call open
 		return false, nil
+	}
+	if p.over != nil {
+		return false, d.ownMove(p.step, p.over.next, "")
 	}
 	// Before the check for a resting step: one that waits on a question rests
 	// only until it's answered.
@@ -150,6 +158,8 @@ type taskPlace struct {
 	// kept is the end of the step's call when it returned but its move wasn't
 	// made, since its work waited.
 	kept *CallEnded
+	// over is how the user ended the task, while its last move is still to make.
+	over *taskEnd
 }
 
 // current is the task's place now. It refuses a task in a step crew can't load.
@@ -176,6 +186,9 @@ func (d driver) current() (taskPlace, error) {
 	// work waited (take).
 	if ended && last.Called().Step == at.ID && end.CallEnded().Outcome == callReturned {
 		p.kept = end.CallEnded()
+	}
+	if _, ongoing := step.(worker.Ongoing); ongoing {
+		p.over = endOfTask(records)
 	}
 	return p, nil
 }

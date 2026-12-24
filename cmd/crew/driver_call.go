@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/proc"
@@ -56,6 +57,9 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 		call = add(called)
 		return nil
 	})
+	if errors.Is(err, errTaskOver) {
+		return err
+	}
 	if w, waits := errors.AsType[wait](err); waits {
 		return w
 	}
@@ -74,12 +78,15 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 	return d.finish(p, call, ended, got)
 }
 
-// mayCall fails with a wait while the task's project is paused or at a usage
-// limit, so no call goes on record. Ask it with the ledger lock held, which crew
-// writes a pause and a limit under, so neither comes between the answer and the
-// record. A call on record counts as started: a pause or a limit that comes
-// later doesn't keep it from starting.
+// mayCall fails with errTaskOver once the task is over, and with a wait while its
+// project is paused or at a usage limit, so no call goes on record. Ask it with
+// the ledger lock held, which crew writes all of those under, so none comes
+// between the answer and the record. A call on record counts as started: what
+// comes later doesn't keep it from starting.
 func (d driver) mayCall() error {
+	if err := d.refuseIfOver(); err != nil {
+		return err
+	}
 	p, err := d.ledgerProject(d.task.Project())
 	if err != nil {
 		return err
@@ -111,7 +118,9 @@ func (d driver) spec(call Record) agent.Spec {
 }
 
 // finish checks what a call that has ended did, and makes the move its return
-// leads to, or records that it makes none.
+// leads to, or records that it makes none. Once the task is over, the call counts
+// as cut short however it ended, and what it returned is dropped: its step's
+// work, a push say, could bring back a branch GitHub deleted.
 //
 // A call that didn't return has its end on record only once nothing it started
 // runs, so no other call starts beside what it left. What a call that returned
@@ -119,6 +128,14 @@ func (d driver) spec(call Record) agent.Spec {
 // refused the return. (pickUp has ended what its call left by now.)
 func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) error {
 	ended.Call, ended.Usage = call.ID, spentAlone(p.records, call.Called().Session, ended.Usage)
+	over, err := d.overNow()
+	if err != nil {
+		return d.noEnd(p.step, call, err)
+	}
+	if over != nil {
+		ended.Outcome, ended.Why = callCutShort, over.why
+		ended.Result, ended.Until = nil, time.Time{}
+	}
 	switch ended.Outcome {
 	case callReturned, callRefused:
 		// It returned either way, so what it left running is left alone.
@@ -165,14 +182,17 @@ func cantEndAll(err error) error {
 var endCallGroup = proc.Group.End
 
 // run starts the call spec describes, waits until it exits, and says how it
-// ended (reading.end), with what crew takes from its return. A call that can't
-// start has ended too: it failed. run fails only when crew can't read what the
-// call did, since then it can't say how the call ended.
+// ended (reading.end), with what crew takes from its return. Once the task is
+// over, it ends the call rather than wait (endOnceOver). A call that can't start
+// has ended too: it failed. run fails only when crew can't read what the call
+// did, since then it can't say how the call ended.
 func (d driver) run(spec agent.Spec, read reading) (CallEnded, returned, error) {
 	call, err := d.agent.Start(spec)
 	if err != nil {
 		return CallEnded{Outcome: callFailed, Why: "it didn't start: " + err.Error()}, returned{}, nil
 	}
+	stopWatching := d.endOnceOver(spec.Group)
+	defer stopWatching()
 	last, crash, err := lastReturn(d.agent, call, spec, nil)
 	if err != nil {
 		return CallEnded{}, returned{}, cantRead(spec, err)
@@ -335,13 +355,15 @@ func (d driver) leave(step worker.Step, end *CallEnded, question *Question, move
 	return nil
 }
 
-// stepped is the record of next's move out of step, made at the branch's head.
+// stepped is the record of next's move out of step, made at the branch's head. A
+// task's last move does without one crew can't read: crew cleanup may have
+// removed the worktree and the branch by then.
 func (d driver) stepped(step worker.Step, next stepMove) (*Stepped, error) {
 	if err := worker.CheckMoveFrom(step, next.name); err != nil {
 		return nil, err
 	}
 	head, err := branchHead(d.task)
-	if err != nil {
+	if _, ongoing := next.to.(worker.Ongoing); err != nil && ongoing {
 		return nil, err
 	}
 	data, err := worker.Data(next.to)

@@ -61,11 +61,12 @@ func (d driver) syncWithOrigin() {
 }
 
 // branchIsTheDrivers says whether the driver may move the task's branch, here
-// or on origin. A spike's stays off origin. An ended task's is no longer
-// crew's: GitHub deletes a merged PR's branch, and a push would bring it back.
-// Nor is a branch the driver's while the last call has no end on record, since
-// what the call started may still be working in the worktree. When current
-// fails, the branch stays as it is, and the driver's first step reports why.
+// or on origin. A spike's stays off origin. Once a task is over, its last move
+// made or not, its branch is no longer crew's: GitHub deletes a merged PR's
+// branch, and a push would bring it back. Nor is a branch the driver's while the
+// last call has no end on record, since what the call started may still be
+// working in the worktree. When current fails, the branch stays as it is, and
+// the driver's first step reports why.
 func (d driver) branchIsTheDrivers() bool {
 	if d.task.Kind() == KindSpike {
 		return false
@@ -75,7 +76,7 @@ func (d driver) branchIsTheDrivers() bool {
 		return false
 	}
 	_, ongoing := p.step.(worker.Ongoing)
-	return ongoing && p.open == nil
+	return ongoing && p.over == nil && p.open == nil
 }
 
 // branchOnOrigin brings the task's branch here and origin's to the same
@@ -215,10 +216,14 @@ func (d driver) pushBranch() error {
 
 // pushCommit moves origin's copy of branch, the task's when its caller read it
 // and at there as last fetched, to commit, unless it holds commit already. commit
-// needn't be on the branch here yet.
+// needn't be on the branch here yet. It pushes nothing once the task is over,
+// which it may be since its caller looked: a fetch or a merge can take long.
 func (d driver) pushCommit(wt, branch, commit, there string) error {
 	if holds(wt, there, commit) {
 		return nil
+	}
+	if err := d.refuseIfOver(); err != nil {
+		return err
 	}
 	p, err := d.loadProject(d.task.Project())
 	if err != nil {

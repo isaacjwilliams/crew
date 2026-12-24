@@ -1,0 +1,275 @@
+package main
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
+	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
+)
+
+// end records that the user merged or abandoned the task.
+func end(t *testing.T, task Task, to Status) {
+	t.Helper()
+	if err := task.SetStatus(to, "test"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// endings are the ways a user ends a task whose call runs: a merge in a step
+// that has the machine's Merged move, one in a step that doesn't, and an
+// abandon.
+var endings = map[string]struct {
+	step worker.Step
+	to   Status
+	move string
+	why  string
+}{
+	"a merge during a review":            {worker.Reviewing{Review: 1}, Merged, "Merged", "the task was merged"},
+	"a merge as it gathers its evidence": {worker.GatheringEvidence{}, Merged, "Merged", "the task was merged"},
+	"an abandon":                         {worker.AddressingObserver{}, Abandoned, "Abandon", "the task was abandoned"},
+}
+
+// dropsReturns gives every step a reading whose work fails the test, for calls
+// whose returns are to be dropped.
+func dropsReturns(t *testing.T) {
+	t.Helper()
+	swapReading(t, func(worker.Step) reading {
+		return func(json.RawMessage) (returned, error) {
+			return returned{next: stepMove{"Stop", worker.Stop(worker.Observing{})}, work: func(driver) error {
+				t.Error("the driver did the work of a return it should drop")
+				return nil
+			}}, nil
+		}
+	})
+}
+
+// Once the user ends a task, its call ends with everything it started, by its
+// own driver or by the next one, whether it still runs or has just returned.
+// What it returned is dropped, and the task makes its last move.
+func TestDriverEndsTheCallOfATaskThatsOver(t *testing.T) {
+	for name, ending := range endings {
+		for _, returned := range []bool{false, true} {
+			for _, died := range []bool{false, true} {
+				name := name + ", its call running"
+				outcome := agenttest.Holds()
+				if returned {
+					name += " no more"
+					outcome = agenttest.Returns(`{"result":{}}`)
+				}
+				if died {
+					name += ", its driver dead"
+				}
+				t.Run(name, func(t *testing.T) {
+					f := newTestCrew(t, "git")
+					allowGroups(t)
+					watchSoon(t)
+					dropsReturns(t)
+					task := f.taskAt(t, ending.step)
+					a := watched(t, outcome)
+					leaveSomething := func() { runInGroup(t, a.started[0].Group) }
+					over := func() { end(t, task, ending.to) }
+					switch {
+					case died:
+						f.leaveACall(t, task, a, func() {
+							leaveSomething()
+							if returned {
+								<-a.exited
+							}
+						})
+						over()
+					case returned:
+						a.during = leaveSomething
+						a.exit = func(err error) error { over(); return err }
+					default:
+						a.during = func() { leaveSomething(); over() }
+					}
+
+					if err := f.driveWith(task, a); err != nil {
+						t.Fatal(err)
+					}
+					wantMade(t, callsMade(t, task, a), []made{{"a", callCutShort, told(ending.step)}})
+					if ended := callEnds(t, task)[0]; ended.Why != ending.why || ended.Result != nil {
+						t.Errorf("the call ended %+v, want no result, since %s", ended, ending.why)
+					}
+					if pids, err := a.started[0].Group.Running(); err != nil || len(pids) > 0 {
+						t.Errorf("processes %v of the call still run (%v)", pids, err)
+					}
+					wantMoves(t, task, ending.move)
+				})
+			}
+		}
+	}
+}
+
+// A task the user ends where no call runs makes its last move at the next
+// driver, with no call, whatever would hold its calls back. The move names the
+// branch's head, or none once crew cleanup has removed the worktree: never the
+// head of a branch of that name in the repo the driver was started in.
+func TestDriverMakesTheLastMoveOfATaskWithNoCall(t *testing.T) {
+	at := func(step worker.Step) func(*testing.T, testCrew) Task {
+		return func(t *testing.T, f testCrew) Task { return f.taskAt(t, step) }
+	}
+	keptReturn := func(t *testing.T, f testCrew) Task {
+		task := f.taskAt(t, worker.OpeningPR{})
+		openingPRDoes(t, listsPRs)
+		f.fakes.gh.Down = true
+		if err := f.driveWith(task, watched(t, agenttest.Returns(prText))); err != nil {
+			t.Fatal(err)
+		}
+		return task
+	}
+	leftCall := func(t *testing.T, f testCrew) Task {
+		task := f.taskAt(t, worker.Observing{})
+		f.leaveAReturnedCall(t, task, watched(t, agenttest.Returns(foundOne)), false)
+		return f.enter(t, task, worker.Stop(worker.Observing{}))
+	}
+	paused := func(t *testing.T, f testCrew, task Task) { pause(t, f, task.Project()) }
+	atALimit := func(t *testing.T, f testCrew, _ Task) {
+		limited(t, f, f.taskIn(t, "p", "002-second", worker.Observing{}), agent.UsageLimit{Until: time.Now().Add(time.Hour)})
+	}
+	cleanedUp := func(t *testing.T, f testCrew, _ Task) {
+		if out, stays := f.cleanupWith(t, testTask); stays {
+			t.Fatalf("cleanup left the worktree: %s", out)
+		}
+	}
+	stopped, blocked := worker.Stop(worker.Observing{}), worker.Asked(worker.Observing{}, "aaaaaaaa")
+	for name, c := range map[string]struct {
+		place func(*testing.T, testCrew) Task
+		to    Status
+		then  func(*testing.T, testCrew, Task) // once the task is over
+		moves []string                         // but those that led to its place
+	}{
+		"waiting on a question":            {at(blocked), Merged, nil, []string{"Merged"}},
+		"with a kept return":               {keptReturn, Merged, nil, []string{"Merged"}},
+		"before its next call":             {at(worker.Observing{}), Abandoned, nil, []string{"Abandon"}},
+		"stopped":                          {at(stopped), Abandoned, nil, []string{"Abandon"}},
+		"its project paused":               {at(worker.Observing{}), Merged, paused, []string{"Merged"}},
+		"its project at a usage limit":     {at(worker.Observing{}), Merged, atALimit, []string{"Merged"}},
+		"merged and cleaned up":            {at(worker.Observing{}), Merged, cleanedUp, []string{"Merged"}},
+		"abandoned and cleaned up":         {at(worker.Observing{}), Abandoned, cleanedUp, []string{"Abandon"}},
+		"cleaned up with its call left":    {leftCall, Merged, cleanedUp, []string{"dispatch", "Merged"}},
+		"stopped with its call left there": {leftCall, Abandoned, nil, []string{"dispatch", "Abandon"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			nothingLeftRunning(t)
+			elsewhere := gitRepo{t, t.TempDir()}
+			elsewhere.git("init", "-q")
+			elsewhere.commit("another repo's")
+			elsewhere.git("branch", testBranch)
+			t.Chdir(elsewhere.repo)
+			task := c.place(t, f)
+			head := gitRepo{t, task.Worktree()}.commit("the task's", "a.txt", "a")
+			end(t, task, c.to)
+			if c.then != nil {
+				c.then(t, f, task)
+			}
+			if task.Worktree() == "" {
+				head = ""
+			}
+
+			a := watched(t)
+			if err := f.driveWith(task, a); err != nil {
+				t.Fatal(err)
+			}
+			if len(a.started) > 0 {
+				t.Error("the driver made a call")
+			}
+			wantMoves(t, task, c.moves...)
+			records := recordsAfter(t, task, 0)
+			if last := records[len(records)-1].Stepped(); last == nil || last.Head != head {
+				t.Errorf("the last move is %+v, want it made at %q", last, head)
+			}
+		})
+	}
+}
+
+// A task the user ends once the driver has looked where it is, but before its
+// call is on record, makes its last move instead of the call.
+func TestDriverStartsNoCallForATaskThatsJustOver(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Observing{})
+	a := watched(t)
+	err := f.drive(task, a, func(Task, worker.Caller) (string, error) {
+		end(t, task, Abandoned)
+		return testPrompt("observing"), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls := callsMade(t, task, a); len(calls) > 0 {
+		t.Errorf("the driver made the calls %q", calls)
+	}
+	wantMoves(t, task, "Abandon")
+}
+
+// Once a task has made its last move, a driver has nothing left to do for it.
+func TestDriverDoesNothingAfterTheLastMove(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Observing{})
+	end(t, task, Merged)
+	a := watched(t)
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	wantMoves(t, task, "Merged")
+	before := ledgerFiles(t, task)
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	if after := ledgerFiles(t, task); after != before {
+		t.Errorf("a driver after the last move changed the task's files to\n%s\nfrom\n%s", after, before)
+	}
+}
+
+// Once a task is over, no driver brings back the branch GitHub deleted from
+// origin, whatever work the branch here holds, and however far the driver had
+// come when the task ended. What the evidence clone holds still reaches origin.
+func TestDriverPushesNoBranchOnceItsTaskIsOver(t *testing.T) {
+	for name, c := range map[string]struct {
+		step  worker.Step
+		agent *watchedAgent
+		merge func(t *testing.T, a *watchedAgent, merge func()) // has merge run at its time
+	}{
+		"with no call": {worker.Observing{}, watched(t),
+			func(_ *testing.T, _ *watchedAgent, merge func()) { merge() }},
+		"while its call ran": {worker.Observing{}, watched(t, agenttest.Returns(foundOne)),
+			func(_ *testing.T, a *watchedAgent, merge func()) { a.during = merge }},
+		"while crew did its return's work": {worker.OpeningPR{}, watched(t, agenttest.Returns(prText)),
+			func(t *testing.T, _ *watchedAgent, merge func()) {
+				openingPRDoes(t, func(d driver) error { merge(); return d.branchOnOrigin() })
+			}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			nothingLeftRunning(t)
+			remote, clone := f.evidenceRepo(t)
+			task := f.taskAt(t, c.step)
+			var published string
+			c.merge(t, c.agent, func() {
+				gitRepo{t, task.Worktree()}.commit("unpushed", "a.txt", "a")
+				published = clone.commit(testTask+": shot.png", "shot.png", "PNG")
+				runIn(t, f.origin, "git", "branch", "-q", "-D", testBranch)
+				end(t, task, Merged)
+			})
+
+			if err := f.driveWith(task, c.agent); err != nil {
+				t.Fatal(err)
+			}
+			wantMoves(t, task, "Merged")
+			if at := f.originsBranch(t); at != "" {
+				t.Errorf("origin has the branch again, at %s", at)
+			}
+			if log := f.driveLog(t); strings.Contains(log, "the branch isn't level with origin") {
+				t.Errorf("the driver still tried to bring the branch level with origin's:\n%s", log)
+			}
+			if at := gitOut(t, remote, "rev-parse", "main"); at != published {
+				t.Errorf("the evidence repo's main is at %s, want the clone's commit %s", at, published)
+			}
+		})
+	}
+}
