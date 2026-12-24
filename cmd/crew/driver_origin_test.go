@@ -141,10 +141,10 @@ func TestDriverLeavesAnEndedTasksBranchAlone(t *testing.T) {
 	}
 }
 
-// While a call has no end on record, what it started may still be working in
-// the worktree, so no driver moves the branch: not the call's own as it exits,
-// nor the next. Here the call leaves a process crew can't end, and commits
-// pushed on top of the branch from elsewhere wait for it.
+// While a call made here has no end on record, what it started may still be
+// working in the worktree, so no driver moves the branch: not the call's own as
+// it exits, nor the next. Here the call leaves a process crew can't end, and
+// commits pushed on top of the branch from elsewhere wait for it.
 func TestDriverMovesNoBranchUnderACallWithNoEnd(t *testing.T) {
 	f := newTestCrew(t, "git")
 	ends := endCallGroup

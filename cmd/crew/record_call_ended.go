@@ -36,8 +36,9 @@ type CallEnded struct {
 	LastActive time.Time       `json:"last_active,omitzero"`
 	Result     json.RawMessage `json:"result,omitempty"` // what the call returned, once crew's checks passed
 	// Head is the branch's head as the call ended, in full: the commits since
-	// its called record's are the call's own. It's empty when crew couldn't read
-	// it, as for a call on another host.
+	// its called record's are the call's own. For a call on another host,
+	// it's the head once crew has brought the branch here level with origin. It's
+	// empty when crew couldn't do that, or couldn't read it.
 	Head string `json:"head,omitempty"`
 }
 

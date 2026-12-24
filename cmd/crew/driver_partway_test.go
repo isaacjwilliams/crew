@@ -758,8 +758,9 @@ func TestDriverPicksUpACallFromAnotherHostByOriginsBranch(t *testing.T) {
 			task, wt, _ := f.leftElsewhere(t, step)
 			c.since(t, f, wt)
 			here, origins := wt.git("rev-parse", "HEAD"), f.originsBranch(t)
+			head := "" // what the branch here holds says nothing of the call
 			if !c.diverged {
-				here = origins
+				here, head = origins, origins
 			}
 			a := watched(t, agenttest.Returns(asks))
 			if err := f.driveWith(task, a); err != nil {
@@ -772,8 +773,8 @@ func TestDriverPicksUpACallFromAnotherHostByOriginsBranch(t *testing.T) {
 			if h, o := wt.git("rev-parse", "HEAD"), f.originsBranch(t); h != here || o != origins {
 				t.Errorf("the branch is at %s here and %s on origin, want %s and %s", h, o, here, origins)
 			}
-			if head := callEnds(t, task)[0].Head; head != "" {
-				t.Errorf("the call's end names the head %q, want none", head)
+			if named := callEnds(t, task)[0].Head; named != head {
+				t.Errorf("the call's end names the head %q, want %q", named, head)
 			}
 			if next := calledHeads(t, task)[1]; next != here {
 				t.Errorf("the next call started on %s, want %s", next, here)
@@ -847,10 +848,39 @@ func TestDriverHoldsAnExhaleToWhatACallOnAnotherHostPushed(t *testing.T) {
 				f.pushFromElsewhere(t, testBranch, "theirs.txt", "theirs")
 			}
 			f.driveTurns(t, task, takingTurns(t, func() string { return exhaled(1, 1, "Kept the helper.") }))
-			if end := endsOf(t, task, worker.Exhaling{})[1]; end.Outcome != callRefused {
-				t.Errorf("the exhale's return ended %+v, want it refused", end)
+			want := callRefused
+			if pushed {
+				want = callReturned
+			}
+			if end := endsOf(t, task, worker.Exhaling{})[1]; end.Outcome != want {
+				t.Errorf("the exhale's return ended %+v, want it %s", end, want)
 			}
 		})
+	}
+}
+
+// To see what a call on another host pushed, picking it up brings the branch
+// level with origin, which takes one fetch.
+func TestPickingUpACallFromAnotherHostFetchesOnce(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task, _, _ := f.leftElsewhere(t, worker.AddressingObserver{})
+	d := driver{Crew: f.Crew, task: task}
+	p, err := d.current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := logCalls(t, f.fakes)
+	if _, err := d.advance(p); err != nil {
+		t.Fatal(err)
+	}
+	var fetches []string
+	for _, call := range calls.next(t) {
+		if strings.Contains(call, " fetch ") {
+			fetches = append(fetches, call)
+		}
+	}
+	if len(fetches) != 1 {
+		t.Errorf("picking up the call fetched %q, want one fetch", fetches)
 	}
 }
 

@@ -80,7 +80,7 @@ func checkExhaled(d driver, records []Record, r worker.Exhaled) error {
 // that returned or one before it: one crew refused, or one that asked a
 // question. It compares the branch's heads at each call's start and end, so a
 // rebase between two calls is never taken for the exhale's work. A call whose
-// end has no head, since crew couldn't read it, counts for nothing.
+// end has no head, since crew couldn't tell it, counts for nothing.
 func exhaleCommitted(wt string, records []Record) bool {
 	calls := callsOfStep(records, worker.Exhaling{})
 	return slices.ContainsFunc(records, func(r Record) bool {
