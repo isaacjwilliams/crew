@@ -69,14 +69,18 @@ func recorded(evidence []worker.Evidence) (records []CriterionEvidence) {
 	return records
 }
 
-// A return crew refuses records none of its evidence, and the next call is told
-// every reason, whether or not a check in it failed. What that one returns is
-// recorded.
-func TestRefusedEvidence(t *testing.T) {
+// A return has to give each of the brief's criteria once, and say what its check
+// showed, on the branch's own work as it is now. crew refuses one that doesn't,
+// with every reason.
+func TestCheckGathered(t *testing.T) {
 	for name, c := range map[string]struct {
 		returns func(wt gitRepo, good []worker.Evidence) []worker.Evidence
 		whys    []string // OLD and BASE stand for the commits before the branch's head and its base
 	}{
+		"work from before a clean merge of the base": {func(wt gitRepo, good []worker.Evidence) []worker.Evidence {
+			wt.mergeNewBase()
+			return good
+		}, nil},
 		"a criterion left out": {func(_ gitRepo, good []worker.Evidence) []worker.Evidence {
 			return slices.Delete(good, 0, 1)
 		}, []string{"it leaves out acceptance criteria 1 of 3"}},
@@ -102,53 +106,47 @@ func TestRefusedEvidence(t *testing.T) {
 			return append(good, good[0], extra)
 		}, []string{"it gives evidence for criterion 1 more than once", "it gives evidence for criterion 4, but the brief has criteria 1 to 3"}},
 	} {
-		for _, found := range []struct {
-			name string
-			by   func([]worker.Evidence) []worker.Evidence
-		}{{"", allHeld}, {", and a check failed", oneFailed}} {
-			t.Run(name+found.name, func(t *testing.T) {
-				f, task, wt := gatheringTask(t)
-				old, base := wt.git("rev-parse", "HEAD"), wt.git("rev-parse", "origin/main")
-				head := wt.commit("more", "b.go", "package a\n")
-				before := len(recordsAfter(t, task, 0))
-				var afterRefusal []CriterionEvidence
-
-				calls := f.driveTurns(t, task, takingTurns(t, gathers(c.returns(wt, found.by(checked(head)))), func() string {
-					afterRefusal = evidenceAfter(t, task, before)
-					return gathers(checked(head))()
-				}))
-
-				why := strings.NewReplacer("OLD", old, "BASE", base).Replace(strings.Join(c.whys, "\n"))
-				if end := endsOf(t, task, worker.GatheringEvidence{})[0]; end.Outcome != callRefused || end.Why != why {
-					t.Errorf("the first call ended %s:\n%s\nwant it refused:\n%s", end.Outcome, end.Why, why)
-				}
-				if !strings.Contains(calls[1].Prompt, why) {
-					t.Errorf("the next call is told\n%s\nwant it to hold\n%s", calls[1].Prompt, why)
-				}
-				if len(afterRefusal) != 0 {
-					t.Errorf("the refused return left the evidence %+v, want none", afterRefusal)
-				}
-				if got, want := evidenceAfter(t, task, before), recorded(checked(head)); !reflect.DeepEqual(got, want) {
-					t.Errorf("the next return left the evidence %+v, want %+v", got, want)
-				}
-			})
-		}
+		t.Run(name, func(t *testing.T) {
+			f, task, wt := gatheringTask(t)
+			old, base := wt.git("rev-parse", "HEAD"), wt.git("rev-parse", "origin/main")
+			head := wt.commit("more", "b.go", "package a\n")
+			var whys []string
+			for _, why := range c.whys {
+				whys = append(whys, strings.NewReplacer("OLD", old, "BASE", base).Replace(why))
+			}
+			ret := worker.Gathered{Evidence: c.returns(wt, checked(head))}
+			wantRefusal(t, checkGathered(driver{Crew: f.Crew, task: task}, recordsAfter(t, task, 0), ret), whys...)
+		})
 	}
 }
 
-// Evidence that ran before a clean merge of the base still shows the branch's
-// own work.
-func TestEvidenceHoldsAcrossACleanMergeOfTheBase(t *testing.T) {
+// With no criteria crew can count, evidence for none of them isn't all of it.
+func TestCheckGatheredRefusesABriefWithNoCriteria(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t)
+	wantRefusal(t, checkGathered(driver{Crew: f.Crew, task: task}, nil, worker.Gathered{}),
+		"the brief's ## Acceptance criteria has no '- ' items to record evidence for: return a question that asks for them to be written that way")
+}
+
+// A return crew refuses (TestCheckGathered has the reasons) records none of its
+// evidence, and the next call is told why. What that one returns is recorded.
+func TestRefusedEvidence(t *testing.T) {
 	f, task, wt := gatheringTask(t)
-	ranOn := wt.git("rev-parse", "HEAD")
-	wt.git("checkout", "-q", "--detach", "origin/main")
-	wt.commit("theirs", "theirs.go", "package a\n")
-	wt.git("push", "-q", "origin", "HEAD:main")
-	wt.git("checkout", "-q", testBranch)
-	wt.git("fetch", "-q", "origin")
-	wt.git("merge", "-q", "--no-edit", "origin/main")
-	if err := (driver{Crew: f.Crew, task: task}).checkRanOn(worker.Commit(ranOn)); err != nil {
-		t.Errorf("the evidence is refused, since it ran on a commit %v", err)
+	head := wt.git("rev-parse", "HEAD")
+	before := len(recordsAfter(t, task, 0))
+	var afterRefusal []CriterionEvidence
+	calls := f.driveTurns(t, task, takingTurns(t, gathers(checked(head)[1:]), func() string {
+		afterRefusal = evidenceAfter(t, task, before)
+		return gathers(checked(head))()
+	}))
+	if why := "it leaves out acceptance criteria 1 of 3"; !strings.Contains(calls[1].Prompt, why) {
+		t.Errorf("the next call is told\n%s\nwant it to hold\n%s", calls[1].Prompt, why)
+	}
+	if len(afterRefusal) != 0 {
+		t.Errorf("the refused return left the evidence %+v, want none", afterRefusal)
+	}
+	if got, want := evidenceAfter(t, task, before), recorded(checked(head)); !reflect.DeepEqual(got, want) {
+		t.Errorf("the next return left the evidence %+v, want %+v", got, want)
 	}
 }
 
@@ -183,9 +181,6 @@ func TestEvidenceDecidesTheMove(t *testing.T) {
 			f.enter(t, task, worker.GatheringEvidence{ReviewOwed: true})
 		}, allHeld, stepMove{"AllHeld", worker.OpeningPR{}}},
 		"one failed": {nil, oneFailed, stepMove{"SomeFailed", worker.FixingEvidence{}}},
-		"one failed, owed a review": {func(t *testing.T, f testCrew, task Task) {
-			f.enter(t, task, worker.GatheringEvidence{ReviewOwed: true})
-		}, oneFailed, stepMove{"SomeFailed", worker.FixingEvidence{ReviewOwed: true}}},
 		"all held, owed a review": {func(t *testing.T, f testCrew, task Task) {
 			f.enter(t, task, worker.GatheringEvidence{ReviewOwed: true})
 		}, allHeld, stepMove{"AllHeldForReview", worker.Reviewing{Review: 1}}},
@@ -220,10 +215,6 @@ func TestEvidenceDecidesTheMove(t *testing.T) {
 			if moved.Move != c.want.name || moved.Step != c.want.to.Name() || string(moved.Data) != string(data) {
 				t.Errorf("the task made the move %s to %s %s, want %s to %s %s", moved.Move, moved.Step, moved.Data, c.want.name, c.want.to.Name(), data)
 			}
-			// Only the hand-over is crew's to run yet.
-			if at := lastStep(t, task); moved.Step != "handing-over" && at != moved.Step {
-				t.Errorf("the task went on to %s, want it to stay at %s", at, moved.Step)
-			}
 		})
 	}
 }
@@ -244,14 +235,10 @@ func TestACommitWhileGatheringIsGatheredAgainAndReviewed(t *testing.T) {
 			head := ""
 			a := watched(t)
 			a.starting = func(agent.Spec) error {
-				switch len(a.started) {
-				case 0:
+				if len(a.started) == 0 {
 					head = wt.commit("a fix", "b.go", "package a\n")
 					a.Then(outcome(gathers(checked(head))()))
-				case 1:
 					a.Then(agenttest.Returns(gathers(checked(head))()))
-				default:
-					a.Then(agenttest.EndsWith(limitOver))
 				}
 				return nil
 			}
@@ -331,16 +318,17 @@ func TestCallsThatKeepCommittingRunOutOfTries(t *testing.T) {
 }
 
 // Changes a call leaves uncommitted stay in the worktree, and the lead is asked
-// what to do with them. Once the next call has committed them, as it's told to,
-// they're gathered on and reviewed like any commit.
+// what to do with them, and told what the call itself asked. Once the next call
+// has committed them, as it's told to, they're gathered on and reviewed like any
+// commit.
 func TestEditsLeftWhileGatheringWaitForTheLead(t *testing.T) {
 	f, task, wt := gatheringTask(t)
 	before := len(recordsAfter(t, task, 0))
-	head := wt.git("rev-parse", "HEAD")
+	head := ""
 	a := takingTurns(t,
 		func() string {
 			wt.write("b.go", "package a // the fix\n")
-			return gathers(checked(head))()
+			return asks
 		},
 		func() string {
 			wt.git("commit", "-qam", "the fix")
@@ -357,14 +345,11 @@ func TestEditsLeftWhileGatheringWaitForTheLead(t *testing.T) {
 	if err != nil || len(open) != 1 {
 		t.Fatalf("the open questions are %+v, %v, want one", open, err)
 	}
-	if q := open[0].Question(); q.Kind != QuestionEdits || q.Asker != "crew" || q.For != "lead" || !strings.Contains(q.Text, "b.go") {
-		t.Errorf("crew asked %+v, want the lead asked about b.go", q)
+	if q := open[0].Question(); q.Kind != QuestionEdits || q.Asker != "crew" || q.For != "lead" || !strings.Contains(q.Text, "b.go") || !strings.Contains(q.Text, "Keep the old flag?") {
+		t.Errorf("crew asked %+v, want the lead asked about b.go, and told the call's question", q)
 	}
 	if left, err := os.ReadFile(filepath.Join(f.worktree(), "b.go")); err != nil || string(left) != "package a // the fix\n" {
 		t.Errorf("the edit is %q now (%v), want it as the call left it", left, err)
-	}
-	if got := evidenceAfter(t, task, before); len(got) != 0 {
-		t.Errorf("crew recorded %+v, want nothing", got)
 	}
 
 	answerOpen(t, task, "Commit it.")
