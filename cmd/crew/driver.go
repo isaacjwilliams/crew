@@ -56,7 +56,9 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 			return err
 		}
 		rests, err := d.advance(p)
-		if w, waits := errors.AsType[wait](err); waits {
+		// An error that holds a fault too is no wait: the next driver would only
+		// meet the fault again.
+		if w, waits := errors.AsType[wait](err); waits && faultsIn(err) == nil {
 			d.noteWait(p.step.Name()+" waits on "+w.on, err)
 			return nil
 		}

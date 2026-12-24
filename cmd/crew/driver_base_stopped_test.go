@@ -103,17 +103,23 @@ func killedAtWrite(text string) func(*testing.T, testCrew, Task, string, string)
 	}
 }
 
+// killedAtPREdit is a stop as crew edits the PR, or, when it doesn't, just before
+// the write that puts text in a ledger file.
+func killedAtPREdit(text string) func(*testing.T, testCrew, Task, string, string) {
+	return func(t *testing.T, f testCrew, task Task, _, _ string) {
+		k := f.killAt(t, text, false)
+		f.whileRuns([]string{"gh", "pr", "edit"}, k.now)
+		k.drive(task)
+	}
+}
+
 var baseCheckStops = []baseCheckStop{
 	{name: "before the rebase", stop: leftBy(func(*testing.T, gitRepo, string, string) {})},
 	{name: "during the rebase", stop: leftBy(restackStops[0].stop)},
 	{name: "after the rebase, before the branch moved", stop: leftBy(restackStops[1].stop)},
 	{name: "before the base was recorded", rebased: true, stop: killedAtWrite("\nbase_sha: ONTO\n")},
 	{name: "before the rebase's end was recorded", rebased: true, stop: killedAtWrite(`"restack_ended"`)},
-	{name: "after the push", rebased: true, stop: func(t *testing.T, f testCrew, task Task, _, _ string) {
-		k := f.killAt(t, `"called"`, false)
-		f.whileRuns([]string{"gh", "pr", "edit"}, k.now)
-		k.drive(task)
-	}},
+	{name: "after the push", rebased: true, stop: killedAtPREdit(`"called"`)},
 	{name: "after the retarget", rebased: true, onlyRetargets: true, stop: killedAtWrite("\npr_base: main\n")},
 }
 

@@ -51,10 +51,11 @@ func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (leftStep bo
 		abandoned:  func(parent string) error { return d.askBase(step, parent) },
 	}
 	baseSet := baseJustSet(place.records, place.at)
-	leftStep, undone, err := d.checkOnBase(p, ways, baseSet)
-	for errors.Is(err, errPlacementChanged) {
+	var undone error
+	err = untilPlaced(func() (err error) {
 		leftStep, undone, err = d.checkOnBase(p, ways, baseSet)
-	}
+		return err
+	})
 	if leftStep || err != nil {
 		d.noteWait("the next base check has more to do", undone)
 		return leftStep, err
@@ -231,10 +232,20 @@ func baseJustSet(records []Record, at Record) bool {
 	return before.Stepped() != nil && before.Stepped().Step == worker.BaseQuestion{}.Name()
 }
 
-// errPlacementChanged is a base check whose task got another placement while git
+// errPlacementChanged is work on the branch or the PR whose task got another placement while git
 // or GitHub worked, with the ledger lock let go: what it did was for the old
 // one, so it has to start over.
-var errPlacementChanged = errors.New("where the task's branch belongs changed during its base check")
+var errPlacementChanged = errors.New("where the task's branch belongs changed while crew worked on it")
+
+// untilPlaced does work, and again each time the task's placement changed
+// meanwhile (errPlacementChanged).
+func untilPlaced(work func() error) error {
+	for {
+		if err := work(); !errors.Is(err, errPlacementChanged) {
+			return err
+		}
+	}
+}
 
 // A branchPlacement is what the ledger says of where a task's branch belongs, and
 // where it's worked on, which a base check decides by. Another crew command can

@@ -43,15 +43,6 @@ func faultsIn(err error) error {
 	return err
 }
 
-// faultsFirst is what stops a step that needs everything undone holds: its
-// faults, or its waits when it holds nothing else.
-func faultsFirst(undone error) error {
-	if faults := faultsIn(undone); faults != nil {
-		return faults
-	}
-	return undone
-}
-
 // waitOn is the wait for a git or gh command that failed, from its output.
 func waitOn(out []byte, err error) wait { return originWait(whatGitSaid(string(out), err)) }
 
@@ -175,14 +166,14 @@ func (d driver) originHolds(commit string) bool {
 	return gitOK(d.task.Worktree(), "merge-base", "--is-ancestor", commit, "refs/remotes/origin/"+d.task.Branch())
 }
 
-// diverged is the wait for a person to bring the branch here and origin's, as
-// last fetched, together: each has commits the other lacks, and origin's is at
-// one the branch here never held. It's nil when crew can move one to the other.
-func (d driver) diverged() error {
-	wt, branch := d.task.Worktree(), d.task.Branch()
-	here, there, err := d.tips()
-	if err != nil || there == "" || d.originHolds(here) || held(wt, branch, there) {
-		return err
+// diverged is the wait for a person to bring the branch here, at here, and
+// origin's, at there as last fetched, together: each has commits the other lacks,
+// and the branch here never held origin's. It's nil when crew can move one to the
+// other.
+func (d driver) diverged(here, there string) error {
+	branch := d.task.Branch()
+	if there == "" || d.originHolds(here) || held(d.task.Worktree(), branch, there) {
+		return nil
 	}
 	return originWait(fmt.Sprintf("origin's %s is at %s, a commit the branch here never held: someone else pushed it", branch, there))
 }
@@ -195,7 +186,7 @@ func (d driver) pushBranch() error {
 	if err != nil || d.originHolds(here) {
 		return err
 	}
-	if err := d.diverged(); err != nil {
+	if err := d.diverged(here, there); err != nil {
 		return err
 	}
 	p, err := d.loadProject(d.task.Project())

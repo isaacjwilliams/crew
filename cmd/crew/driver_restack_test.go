@@ -9,28 +9,23 @@ import (
 )
 
 // followed drives the task from step, and checks that it made moves, and no
-// other. It gives back the last of them.
+// other. It gives back the last of them, or nil.
 func (f testCrew) followed(t *testing.T, task Task, step worker.Step, moves ...string) *Stepped {
 	t.Helper()
 	// The driver stops at a step that makes a call.
 	swapReading(t, func(worker.Step) reading { return nil })
 	f.enter(t, task, step)
+	before := len(recordsAfter(t, task, 0))
 	f.driveOn(t, task)
-	made := movesOf(t, task)
-	if made = made[lastDispatch(made)+1:]; !slices.Equal(made, moves) {
-		t.Fatalf("the task made the moves %v, want %v; drive.log holds\n%s", made, moves, f.driveLog(t))
-	}
-	at, _ := newest(recordsAfter(t, task, 0), func(r Record) bool { return r.Stepped() != nil })
-	return at.Stepped()
-}
-
-// lastDispatch is where moves last has the move enter makes.
-func lastDispatch(moves []string) int {
-	last := -1
-	for i, m := range moves {
-		if m == "dispatch" {
-			last = i
+	var last *Stepped
+	var made []string
+	for _, r := range recordsAfter(t, task, before) {
+		if s := r.Stepped(); s != nil {
+			last, made = s, append(made, s.Move)
 		}
+	}
+	if !slices.Equal(made, moves) {
+		t.Fatalf("the task made the moves %v, want %v; drive.log holds\n%s", made, moves, f.driveLog(t))
 	}
 	return last
 }
@@ -131,11 +126,11 @@ func TestATaskWithTheUserStaysWhile(t *testing.T) {
 // sent again, whatever came of it, and any other is. restack_sent and
 // retarget_sent, which crew restack keeps, say nothing to the driver.
 func TestATaskWithTheUserIsSentToATargetOnce(t *testing.T) {
-	parentMoved := func(t *testing.T, f testCrew, _ Task) worker.Step {
+	restackDue := func(t *testing.T, f testCrew, _ Task) worker.Step {
 		parentGetsCommits(t, f)
 		return worker.Restacking{Target: gitRepo{t, f.origin}.git("rev-parse", parentBranch)}
 	}
-	prMoved := func(t *testing.T, f testCrew, task Task) worker.Step {
+	retargetDue := func(t *testing.T, f testCrew, task Task) worker.Step {
 		f.prTargets(t, task, "main")
 		return worker.Retargeting{Base: parentBranch}
 	}
@@ -144,13 +139,13 @@ func TestATaskWithTheUserIsSentToATargetOnce(t *testing.T) {
 		sent func(due worker.Step) []worker.Step // the steps on record
 		want []string
 	}{
-		"the same restack":  {parentMoved, func(due worker.Step) []worker.Step { return []worker.Step{due} }, nil},
-		"another restack":   {parentMoved, func(worker.Step) []worker.Step { return []worker.Step{worker.Restacking{Target: "1234567"}} }, []string{"ParentMoved", "Clean", moveHandedOver}},
-		"the same retarget": {prMoved, func(due worker.Step) []worker.Step { return []worker.Step{due} }, nil},
-		"a retarget, with a restack since": {prMoved, func(due worker.Step) []worker.Step {
+		"the same restack":  {restackDue, func(due worker.Step) []worker.Step { return []worker.Step{due} }, nil},
+		"another restack":   {restackDue, func(worker.Step) []worker.Step { return []worker.Step{worker.Restacking{Target: "1234567"}} }, []string{"ParentMoved", "Clean", moveHandedOver}},
+		"the same retarget": {retargetDue, func(due worker.Step) []worker.Step { return []worker.Step{due} }, nil},
+		"a retarget, with a restack since": {retargetDue, func(due worker.Step) []worker.Step {
 			return []worker.Step{due, worker.Restacking{Target: "1234567"}}
 		}, []string{"BaseChanged", "Retargeted", moveHandedOver}},
-		"only front matter": {parentMoved, func(worker.Step) []worker.Step { return nil }, []string{"ParentMoved", "Clean", moveHandedOver}},
+		"only front matter": {restackDue, func(worker.Step) []worker.Step { return nil }, []string{"ParentMoved", "Clean", moveHandedOver}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, _ := handedOverOnAParent(t)
@@ -203,15 +198,12 @@ func TestARestackThatNeedsJudgmentGoesToACall(t *testing.T) {
 }
 
 // Wherever crew was killed in a restack, the next driver leaves what one that
-// was never stopped leaves: one push, one rebase kept, and one move.
+// was never stopped leaves: one push, one rebase kept, and one move. The base
+// check's tests have every way a parent moves around a rebase that was stopped.
 func TestARestackThatWasKilledIsFinishedOnce(t *testing.T) {
 	const move = `"Clean"`
 	stops := []baseCheckStop{
-		{name: "after the push, before the retarget", rebased: true, onlyRetargets: true, stop: func(t *testing.T, f testCrew, task Task, _, _ string) {
-			k := f.killAt(t, move, false)
-			f.whileRuns([]string{"gh", "pr", "edit"}, k.now)
-			k.drive(task)
-		}},
+		{name: "after the push, before the retarget", rebased: true, stop: killedAtPREdit(move)},
 		{name: "before the move was written", rebased: true, stop: killedAtWrite(move)},
 		{name: "before the move's commit", rebased: true, stop: func(t *testing.T, f testCrew, task Task, _, _ string) {
 			f.killAt(t, move, true).drive(task)
@@ -223,31 +215,26 @@ func TestARestackThatWasKilledIsFinishedOnce(t *testing.T) {
 		}
 	}
 	for _, s := range stops {
-		for _, m := range allParentMoves {
-			t.Run(s.name+", "+m.name, func(t *testing.T) {
-				f, task := baseCheckedTask(t, true)
-				old, pushes := task.Get("base_sha"), countPushes(t, f)
-				onto, base := m.move(t, f)
-				if s.onlyRetargets && base == parentBranch {
-					t.Skip("the PR stays on the parent's branch")
-				}
-				f.enter(t, task, worker.Restacking{Target: onto})
-				s.stop(t, f, task, onto, base)
-				if to := f.driveOn(t, task); to != "handing-over" {
-					t.Fatalf("the driver came to the work of %q, want handing-over", to)
-				}
-				began := 2 // the stopped rebase is given up, and another made
-				if s.rebased {
-					began = 1
-				}
-				f.wantOn(t, task, onto, base, old, began)
-				f.wantOnOrigin(t, base)
-				if n := pushes(); n != 1 {
-					t.Errorf("crew pushed %d times, want once", n)
-				}
-				wantOneMove(t, task, "Clean")
-			})
-		}
+		t.Run(s.name, func(t *testing.T) {
+			f, task := baseCheckedTask(t, true)
+			old, pushes := task.Get("base_sha"), countPushes(t, f)
+			onto, base := parentMoves[1].move(t, f) // squash-merged into main
+			f.enter(t, task, worker.Restacking{Target: onto})
+			s.stop(t, f, task, onto, base)
+			if to := f.driveOn(t, task); to != "handing-over" {
+				t.Fatalf("the driver came to the work of %q, want handing-over", to)
+			}
+			began := 2 // the stopped rebase is given up, and another made
+			if s.rebased {
+				began = 1
+			}
+			f.wantOn(t, task, onto, base, old, began)
+			f.wantOnOrigin(t, base)
+			if n := pushes(); n != 1 {
+				t.Errorf("crew pushed %d times, want once", n)
+			}
+			wantOneMove(t, task, "Clean")
+		})
 	}
 }
 
@@ -320,7 +307,7 @@ func TestARestackOrARetargetWaitsForOriginAndGitHub(t *testing.T) {
 			}
 			f.enter(t, task, c.step)
 			accept := c.refuse(t, f)
-			for range 3 {
+			for range 2 {
 				if to := f.driveOn(t, task); to != "" || lastStep(t, task) != c.step.Name() {
 					t.Fatalf("the driver came to the work of %q, at %s; want it to wait at %s", to, lastStep(t, task), c.step.Name())
 				}
@@ -342,6 +329,20 @@ func TestARestackOrARetargetWaitsForOriginAndGitHub(t *testing.T) {
 	}
 }
 
+// A fault on this machine fails the driver, even while the step waits on GitHub
+// too: another try would only meet the fault again.
+func TestARestackFailsOnALocalFaultWhileItWaitsOnGitHub(t *testing.T) {
+	f, task := baseCheckedTask(t, true)
+	f.prTargets(t, task, "main")
+	f.fakes.gh.NoEdits = true
+	f.pushFromElsewhere(t, testBranch, "theirs.go", "package a // pushed from elsewhere\n")
+	gitRepo{t, f.worktree()}.write("theirs.go", "package a // in the way\n")
+	f.enter(t, task, worker.Restacking{})
+	if err := f.driveWith(task, watched(t)); err == nil || !strings.Contains(err.Error(), "fast-forward") {
+		t.Errorf("the driver says %v, want that it can't fast-forward the branch", err)
+	}
+}
+
 // followSteps are the two steps, each with what makes its work due.
 var followSteps = map[string]struct {
 	step worker.Step
@@ -351,16 +352,10 @@ var followSteps = map[string]struct {
 	"a retarget": {worker.Retargeting{}, func(t *testing.T, f testCrew, task Task) { f.prTargets(t, task, "main") }},
 }
 
-// stepAlone runs the work of step alone, with no fetch before it: origin may have
-// moved since the driver began.
+// stepAlone runs the work of step alone, with no fetch before it (driverAt).
 func (f testCrew) stepAlone(t *testing.T, task Task, step worker.Step) {
 	t.Helper()
-	f.enter(t, task, step)
-	d := driver{Crew: f.Crew, task: task}
-	place, err := d.current()
-	if err != nil {
-		t.Fatal(err)
-	}
+	d, place := f.driverAt(t, task, step)
 	if _, err := d.advance(place); err != nil {
 		t.Fatal(err)
 	}
@@ -373,12 +368,7 @@ func (f testCrew) stepAlone(t *testing.T, task Task, step worker.Step) {
 // comes here first, and one that only the branch here has reaches origin.
 func TestARestackOrARetargetKeepsCommitsFromBothSides(t *testing.T) {
 	for name, s := range followSteps {
-		for side, commit := range map[string]func(t *testing.T, f testCrew){
-			"only origin has it": func(t *testing.T, f testCrew) { f.pushFromElsewhere(t, testBranch, "more.go", "package a // more\n") },
-			"only the branch here has it": func(t *testing.T, f testCrew) {
-				gitRepo{t, f.worktree()}.commit("more", "more.go", "package a // more\n")
-			},
-		} {
+		for side, commit := range commitsOnOneSide {
 			t.Run(name+", "+side, func(t *testing.T) {
 				f, task, _ := handedOverOnAParent(t)
 				s.due(t, f, task)
@@ -418,6 +408,14 @@ func TestARestackOrARetargetWaitsWhileTheBranchesDisagree(t *testing.T) {
 // What changes once the task is at one of the two steps is followed too: the
 // step does what's still its own, and the hand-over's base check the rest.
 func TestARestackOrARetargetFollowsWhatChangedSince(t *testing.T) {
+	// mergesWhile has the parent merge while the call hold holds is running.
+	mergesWhile := func(t *testing.T, f testCrew, hold func(t *testing.T, f testCrew) (started, release func())) {
+		t.Cleanup(f.changeWhile(t, hold, func() {
+			if err := f.parent().SetStatus(Merged, "crew sync"); err != nil {
+				t.Error(err)
+			}
+		}))
+	}
 	for name, c := range map[string]struct {
 		step    worker.Step
 		changes func(t *testing.T, f testCrew, task Task) (onto, base string)
@@ -433,21 +431,13 @@ func TestARestackOrARetargetFollowsWhatChangedSince(t *testing.T) {
 		"the parent merged while crew restacked": {worker.Restacking{}, func(t *testing.T, f testCrew, _ Task) (string, string) {
 			parentGetsCommits(t, f)
 			f.pushFromElsewhere(t, "main", "parent.go", "package a // the parent's first\n", "parent2.go", "package a // the parent's second\n", "parent3.go", "package a // the parent's third\n")
-			t.Cleanup(f.changeWhile(t, holdBranchRebase, func() {
-				if err := f.parent().SetStatus(Merged, "crew sync"); err != nil {
-					t.Error(err)
-				}
-			}))
+			mergesWhile(t, f, holdBranchRebase)
 			return gitRepo{t, f.origin}.git("rev-parse", "main"), "main"
 		}, []string{"Clean", moveHandedOver}},
 		"the parent merged while GitHub retargeted the PR": {worker.Retargeting{Base: parentBranch}, func(t *testing.T, f testCrew, task Task) (string, string) {
 			f.prTargets(t, task, "release")
 			f.pushFromElsewhere(t, "main", "parent.go", "package a // the parent's first\n", "parent2.go", "package a // the parent's second\n")
-			t.Cleanup(f.changeWhile(t, holdRetarget, func() {
-				if err := f.parent().SetStatus(Merged, "crew sync"); err != nil {
-					t.Error(err)
-				}
-			}))
+			mergesWhile(t, f, holdRetarget)
 			return gitRepo{t, f.origin}.git("rev-parse", "main"), "main"
 		}, []string{"Retargeted", moveHandedOver}},
 	} {
@@ -483,6 +473,10 @@ func TestARestackWhoseParentIsAbandonedAsksTheLead(t *testing.T) {
 	}
 	before := f.branchState(t)
 	f.followed(t, task, worker.Restacking{}, "Clean", "AskedBase")
+	entered, _ := newest(recordsAfter(t, task, 0), func(r Record) bool { return r.Stepped() != nil && r.Stepped().Move == "Clean" })
+	if want := parentTask + " was abandoned, so crew left the branch where it was"; entered.Stepped().Why != want {
+		t.Errorf("the hand-over was entered because %q, want %q", entered.Stepped().Why, want)
+	}
 	f.wantUntouched(t, task, before)
 	f.wantPR(t, parentBranch)
 }

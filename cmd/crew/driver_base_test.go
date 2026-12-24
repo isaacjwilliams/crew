@@ -913,30 +913,41 @@ func (f testCrew) wantAsked(t *testing.T, task Task) {
 	}
 }
 
-// passBaseCheck makes one base check of the task, as observing starts, with no
-// fetch before it: origin may have moved since the driver began.
-func (f testCrew) passBaseCheck(t *testing.T, task Task) {
+// driverAt is a driver of the task, which has just entered step, and its place
+// there. It has fetched nothing: origin may have moved since it began.
+func (f testCrew) driverAt(t *testing.T, task Task, step worker.Step) (driver, taskPlace) {
 	t.Helper()
-	f.enter(t, task, worker.Observing{})
+	f.enter(t, task, step)
 	d := driver{Crew: f.Crew, task: task}
 	place, err := d.current()
 	if err != nil {
 		t.Fatal(err)
 	}
+	return d, place
+}
+
+// passBaseCheck makes one base check of the task, as observing starts, with no
+// fetch before it (driverAt).
+func (f testCrew) passBaseCheck(t *testing.T, task Task) {
+	t.Helper()
+	d, place := f.driverAt(t, task, worker.Observing{})
 	if leftStep, err := d.checkBase(place, place.step.(worker.BaseChecked)); leftStep || err != nil {
 		t.Fatalf("the base check moved the task (%v), and says %v; want neither", leftStep, err)
 	}
 }
 
+// commitsOnOneSide add a commit of more.go to the task's branch on one side alone.
+var commitsOnOneSide = map[string]func(t *testing.T, f testCrew){
+	"only origin has it": func(t *testing.T, f testCrew) { f.pushFromElsewhere(t, testBranch, "more.go", "package a // more\n") },
+	"only the branch here has it": func(t *testing.T, f testCrew) {
+		gitRepo{t, f.worktree()}.commit("more", "more.go", "package a // more\n")
+	},
+}
+
 // A rebase loses no commit: one that only origin's branch has, as it is now,
 // comes here first, and one that only the branch here has reaches origin.
 func TestBaseCheckRebasesCommitsFromBothSides(t *testing.T) {
-	for name, unsettle := range map[string]func(t *testing.T, f testCrew){
-		"only origin has it": func(t *testing.T, f testCrew) { f.pushFromElsewhere(t, testBranch, "more.go", "package a // more\n") },
-		"only the branch here has it": func(t *testing.T, f testCrew) {
-			gitRepo{t, f.worktree()}.commit("more", "more.go", "package a // more\n")
-		},
-	} {
+	for name, unsettle := range commitsOnOneSide {
 		t.Run(name, func(t *testing.T) {
 			f, task := baseCheckedTask(t, true)
 			unsettle(t, f)

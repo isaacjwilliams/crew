@@ -74,40 +74,32 @@ func (d driver) restackStep(step worker.Restacking) error {
 		return err
 	}
 	defer held.Close()
-	clean := func() error { return d.ownMove(step, stepMove{"Clean", step.Clean()}, "") }
+	clean := stepMove{"Clean", step.Clean()}
 	ways := waysOut{
 		conflicted: func(why string) error {
 			return d.ownMove(step, stepMove{moveConflicted, step.Conflicted()}, why)
 		},
 		// The hand-over's base check asks the lead for another base.
-		abandoned: func(string) error { return clean() },
+		abandoned: func(parent string) error {
+			return d.ownMove(step, clean, parent+" was abandoned, so crew left the branch where it was")
+		},
 	}
-	for {
+	return untilPlaced(func() error {
 		if err := d.readAfresh(p); err != nil {
 			return err
 		}
-		if behind := d.catchUp(); behind != nil {
-			// Uncommitted changes, or another branch checked out, can keep the
-			// branch from catching up. putOnBase then leaves them to a call.
-			stop, err := rebase{branch: d.task.Branch()}.inTheWay(d.task, d.task.Worktree())
-			if err != nil {
-				return err
-			}
-			if stop.why == "" {
-				return behind
-			}
-		}
+		// Uncommitted changes, say, can keep the branch from catching up. When the
+		// rebase is due, putOnBase leaves them to a call.
+		behind := d.catchUp()
 		leftStep, undone, err := d.putOnBase(p, ways, false, nil)
-		switch {
-		case errors.Is(err, errPlacementChanged):
-			continue
-		case err != nil || leftStep:
+		if leftStep || err != nil {
 			return err
-		case undone != nil:
-			return faultsFirst(undone)
 		}
-		return clean()
-	}
+		if err := errors.Join(behind, undone); err != nil {
+			return err
+		}
+		return d.ownMove(step, clean, "")
+	})
 }
 
 // retargetStep is Retargeting's work: it points the task's PR at its base, once
@@ -120,21 +112,18 @@ func (d driver) retargetStep(step worker.Retargeting) error {
 		return err
 	}
 	defer held.Close()
-	for {
+	return untilPlaced(func() error {
 		if err := d.readAfresh(p); err != nil {
 			return err
 		}
 		if err := errors.Join(d.catchUp(), d.pushBranch()); err != nil {
-			return faultsFirst(err)
+			return err
 		}
-		switch err := d.retargetOnBase(p); {
-		case errors.Is(err, errPlacementChanged):
-			continue
-		case err != nil:
+		if err := d.retargetOnBase(p); err != nil {
 			return err
 		}
 		return d.ownMove(step, stepMove{"Retargeted", step.Retargeted()}, "")
-	}
+	})
 }
 
 // retargetOnBase points the task's PR at its base (retargetToBase) if the
@@ -156,7 +145,11 @@ func (d driver) retargetOnBase(p *Project) error {
 func (d driver) readAfresh(p *Project) error {
 	unread, unfetched, err := d.readBases(p)
 	if err := errors.Join(err, unread, unfetched); err != nil {
-		return faultsFirst(err)
+		return err
 	}
-	return d.diverged()
+	here, there, err := d.tips()
+	if err != nil {
+		return err
+	}
+	return d.diverged(here, there)
 }
