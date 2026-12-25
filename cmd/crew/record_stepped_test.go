@@ -99,7 +99,7 @@ func stuckTask(t *testing.T) (c *Crew, task Task, why string) {
 }
 
 // Only the step the task is in now can hold it up, and only until it's finished.
-func TestStuckBecause(t *testing.T) {
+func TestATaskIsStuckOnlyAtAStepCrewLacks(t *testing.T) {
 	_, task, why := stuckTask(t)
 	if _, err := task.readStatus(); err == nil || err.Error() != why {
 		t.Errorf("at a step crew lacks, the task is stuck because %v, want %s", err, why)
@@ -118,7 +118,7 @@ func TestStuckBecause(t *testing.T) {
 
 // It's the step the task entered last that counts, though an earlier one's
 // record is timed later.
-func TestStuckBecauseOfTheLastStepWhateverTheTimes(t *testing.T) {
+func TestTheLastStepOnRecordSaysWhetherATaskIsStuck(t *testing.T) {
 	_, task, why := stuckTask(t)
 	dateAhead(t, task, time.Hour, currentStep)
 	add(t, task, Record{Payload: &Stepped{Step: "observing", Move: "Under"}})
