@@ -43,6 +43,22 @@ func (e *CriterionEvidence) check() error {
 	return nil
 }
 
+// criterion is the criterion the evidence is for, by its number and its first
+// line in criteria, the brief's.
+func (e *CriterionEvidence) criterion(criteria []string) string {
+	line := "(a criterion the brief no longer has)" // its criteria were edited since
+	if e.Criterion <= len(criteria) {
+		line = criteria[e.Criterion-1]
+	}
+	return fmt.Sprintf("%d. %s", e.Criterion, line)
+}
+
+// heading heads the evidence where crew prints it: its criterion, and the commit
+// its check ran on.
+func (e *CriterionEvidence) heading(criteria []string) string {
+	return fmt.Sprintf("### %s (on %s)", e.criterion(criteria), cut(e.Commit, 12))
+}
+
 // fullSHA is a commit's SHA as git gives it in full.
 var fullSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
@@ -95,10 +111,6 @@ func evidenceLines(t Task, records []Record) []string {
 	evidence := recordedEvidence(records)
 	for _, n := range slices.Sorted(maps.Keys(evidence)) {
 		r := evidence[n]
-		criterion := "(a criterion the brief no longer has)" // its criteria were edited since
-		if n <= len(criteria) {
-			criterion = criteria[n-1]
-		}
 		e := r.Evidence()
 		ran := "Ran"
 		switch {
@@ -107,8 +119,7 @@ func evidenceLines(t Task, records []Record) []string {
 		case e.Failed:
 			ran = "Ran, and failed"
 		}
-		entry(fmt.Sprintf("### %d. %s (on %s)", n, criterion, cut(e.Commit, 12)),
-			fmt.Sprintf("%s; recorded %s:", ran, stamp(r)), e.Shows)
+		entry(e.heading(criteria), fmt.Sprintf("%s; recorded %s:", ran, stamp(r)), e.Shows)
 	}
 	if r, ok := securityReviewRecord(records); ok {
 		entry(securityReview, fmt.Sprintf("Recorded %s:", stamp(r)), r.SecurityReview().Findings)

@@ -134,6 +134,11 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 			return false, err
 		}
 	}
+	if s, fixes := p.step.(worker.FixingEvidence); fixes {
+		if asked, err := d.askAboutFailedChecks(p.records, s); err != nil || asked {
+			return false, err
+		}
+	}
 	if s, checks := p.step.(worker.BaseChecked); checks {
 		if leftStep, err := d.checkBase(p, s); err != nil || leftStep {
 			return false, err

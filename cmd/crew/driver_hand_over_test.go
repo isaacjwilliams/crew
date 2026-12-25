@@ -360,8 +360,8 @@ func TestAHandOverChecksTheBaseAgainWhenItChanges(t *testing.T) {
 	}
 }
 
-// handOverQuestion is the task's one open question, or nil when it has none.
-func handOverQuestion(t *testing.T, task Task) *Question {
+// openQuestion is the task's one open question, or nil when it has none.
+func openQuestion(t *testing.T, task Task) *Question {
 	t.Helper()
 	open, err := task.OpenQuestions()
 	if err != nil {
@@ -400,13 +400,13 @@ func TestTheThirdRefusedHandOverAsksTheLead(t *testing.T) {
 			f, task, _ := prTask(t)
 			refused(t, f, task)
 			refused(t, f, task)
-			if q := handOverQuestion(t, task); q != nil {
+			if q := openQuestion(t, task); q != nil {
 				t.Fatalf("crew asked %q after two refusals", q.Text)
 			}
 			c.between(t, f, task)
 			refused(t, f, task)
 
-			q := handOverQuestion(t, task)
+			q := openQuestion(t, task)
 			if !c.asks {
 				if q != nil {
 					t.Errorf("crew asked %q, want no question", q.Text)
@@ -437,7 +437,7 @@ func TestAHandOverRefusedForTheBriefAsksAtOnce(t *testing.T) {
 			if moved := f.handedOver(t, task); moved.Move != moveRefusedCriteria || moved.Step != "gathering-evidence" {
 				t.Errorf("the hand-over made the move %s to %s, want %s to gathering-evidence", moved.Move, moved.Step, moveRefusedCriteria)
 			}
-			if q := handOverQuestion(t, task); q == nil || q.For != asks || !strings.Contains(q.Text, "has no '- ' items") {
+			if q := openQuestion(t, task); q == nil || q.For != asks || !strings.Contains(q.Text, "has no '- ' items") {
 				t.Errorf("crew asked %+v, want the %s asked about the criteria", q, asks)
 			}
 		})

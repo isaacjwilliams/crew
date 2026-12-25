@@ -157,8 +157,8 @@ type (
 		Then BaseChecked
 	}
 	// Blocked waits on an answer to a question asked from a step, by its call or
-	// by crew (at a retry limit, or for a refused hand-over that needs the lead),
-	// then resumes that step with the answer in its prompt.
+	// by crew (at a retry limit, or for a refused hand-over or failed checks that
+	// need the lead), then resumes that step with the answer in its prompt.
 	Blocked struct {
 		ongoing
 		Question string // the question record's ID

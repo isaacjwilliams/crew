@@ -14,9 +14,9 @@ import (
 // The schema a call is held to names its result's fields but doesn't explain
 // them, so each step's prompt has an entry for every one.
 func TestStepPromptsExplainEveryField(t *testing.T) {
-	f := newTestCrew(t, "git")
-	task := f.task(t)
-	for _, step := range []worker.Caller{worker.Implementing{}, worker.Exhaling{}, worker.ProposingSplit{}, worker.GatheringEvidence{}, worker.Answering{}, worker.Trying{}} {
+	f, task, _ := gatheringTask(t)
+	f.failsChecks(t, task, worker.FixingEvidence{}, 2) // which FixingEvidence's prompt gives
+	for _, step := range []worker.Caller{worker.Implementing{}, worker.Exhaling{}, worker.ProposingSplit{}, worker.GatheringEvidence{}, worker.FixingEvidence{}, worker.Answering{}, worker.Trying{}} {
 		t.Run(step.Name(), func(t *testing.T) {
 			prompt, err := stepPrompt(task, step)
 			if err != nil {
@@ -151,11 +151,13 @@ func TestStepPromptIsFilledInFromTheTask(t *testing.T) {
 	if err := task.AppendToSection("## Plan", "1. Page through the API.\n2. Time box: two hours."); err != nil {
 		t.Fatal(err)
 	}
+	f.failsChecks(t, task, worker.FixingEvidence{}, 1) // which FixingEvidence's prompt gives
 	gitRepo{t, task.Worktree()}.git("update-ref", "refs/remotes/origin/release", "HEAD")
 	for step, says := range map[worker.Caller][]string{
 		worker.Implementing{}:      {"`crew show " + testTask + "`", "This task's kind is `fix`."},
 		worker.Exhaling{}:          {"`git merge-base origin/release HEAD`"},
 		worker.ProposingSplit{}:    {"`crew config MAX_PR_LINES --project p`"},
+		worker.FixingEvidence{}:    {"`crew show " + testTask + "`", "### 1. ", "\n\nthe check of 1: FAIL"},
 		worker.GatheringEvidence{}: {"`/tmp/crew-evidence/p/" + testTask + "/`"},
 		worker.Answering{}:         {"`crew react " + testTask + " rocket <id>`"},
 		worker.Trying{}:            {"`crew show " + testTask + "`", "<plan>\n1. Page through the API.\n2. Time box: two hours.\n</plan>"},
@@ -179,35 +181,39 @@ func TestStepPromptIsFilledInFromTheTask(t *testing.T) {
 // long as workers run from that file. These are some that both word the same: when
 // one side changes its words, the other's need the same change.
 func TestStepPromptsAgreeWithTheImplementersProfile(t *testing.T) {
+	f, task, _ := gatheringTask(t)
+	f.failsChecks(t, task, worker.FixingEvidence{}, 2) // which FixingEvidence's prompt gives
 	profile := implementerMD(t)
 	_, after, _ := strings.Cut(profile, "**Write tests to the narrowest-layer rule.** ")
 	testRules, _, found := strings.Cut(after, "Then implement in logical commits")
 	if !found {
 		t.Fatal("agents/implementer.md has no test rules")
 	}
-	for step, shared := range map[string][]string{
-		"implementing": append(strings.Split(testRules, "\n"),
-			"your first commit adds tests that pass on the code as it is",
-			"whose assertions later commits update so the diff shows what changed. Run them and see them pass before you commit.",
-			"Commit a test that reproduces the defect and fails on the code as it is, before the fix commit: run it and keep the failing output. The fix commit then makes it pass.",
-			"it still comes before the fix commit",
-			"`git push -u origin HEAD` the first time and `git push` after that",
-			"AGENTS.md has you run a review agent of the project's own",
-		),
-		"exhaling": {
+	changingCode := append(strings.Split(testRules, "\n"),
+		"your first commit adds tests that pass on the code as it is",
+		"whose assertions later commits update so the diff shows what changed. Run them and see them pass before you commit.",
+		"Commit a test that reproduces the defect and fails on the code as it is, before the fix commit: run it and keep the failing output. The fix commit then makes it pass.",
+		"failing test takes the place of pinning the defective behaviour",
+		"`git push -u origin HEAD` the first time and `git push` after that",
+		"AGENTS.md has you run a review agent of the project's own",
+	)
+	for step, shared := range map[worker.Caller][]string{
+		worker.Implementing{}:   append(changingCode, "it still comes before the fix commit"),
+		worker.FixingEvidence{}: changingCode,
+		worker.Exhaling{}: {
 			"`/simplify the changes in <fork>..HEAD`",
 			"start each one with `model: \"sonnet\"`. This is for these agents only.",
 			"anything that changes behaviour, touches lines your branch didn't change, or crosses a bound",
 			"commit what's left on its own (`Simplify …`, in the project's commit style)",
 		},
-		"proposing-split": {
+		worker.ProposingSplit{}: {
 			"a sequence of smaller tasks that together replace this branch",
 			"what a person gets from it, described as the task's Goal would, not by what the code changes",
 			"a piece starts from the code already written rather than rebuilding it",
 			"why it should come back clean on its own: it has one concern, and it's under `MAX_PR_LINES`",
 		},
 		// All of the profile's spike workflow but its two crew commands.
-		"trying": {
+		worker.Trying{}: {
 			"A spike answers a question that another task's objective or gates rest on, by trying a path. Its code is thrown away: what lasts is your report in the task file, which whoever owns that draft (the task's `informs`) reads beside any other spikes' conclusions. The brief's Plan says what to try and its time box; its Acceptance criteria say what would answer the question.",
 			"in your worktree, within the time box.",
 			"Commit as you go, but only locally: never push. A spike leaves nothing in the shared repo. Write the quickest code that answers the question. Tests, the observer, a PR, automated review and `## Evidence` are for builds, so skip them. If the time box runs out, stop and report what you have.",
@@ -218,7 +224,7 @@ func TestStepPromptsAgreeWithTheImplementersProfile(t *testing.T) {
 			"`not answered in the time box: …`",
 			"with a pointer to",
 		},
-		"gathering-evidence": {
+		worker.GatheringEvidence{}: {
 			"run what shows it holds on your committed branch (what shows it needn't be a test the suite keeps)",
 			"So write it as you would on the PR: never mention the ledger, task files, agents or crew, and never give a path on your disk.",
 			"then `To try:` and exactly what to try",
@@ -227,7 +233,7 @@ func TestStepPromptsAgreeWithTheImplementersProfile(t *testing.T) {
 			"`crew evidence` publishes nothing from anywhere else.",
 			"put each Markdown line it prints in the evidence it shows, as it is: an image's line shows it on the PR.",
 		},
-		"answering": {
+		worker.Answering{}: {
 			"make the change: once you've decided to, and before you start on it, react 🚀 with `crew react ",
 			"if it's praise or otherwise asks for nothing, enjoy it and thank them in your reply.",
 			"A comment that decides a finding of automated review that you didn't fix is recorded on it too",
@@ -235,14 +241,14 @@ func TestStepPromptsAgreeWithTheImplementersProfile(t *testing.T) {
 			"what you changed and the short SHA, why you didn't change anything, or a short, genuine thank-you for praise",
 		},
 	} {
-		name := "prompts/" + step + ".md"
-		prompt, err := prompts.ReadFile(name)
+		name := step.Name() + "'s prompt"
+		prompt, err := stepPrompt(task, step)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, words := range shared {
 			words = strings.TrimSpace(words)
-			for file, text := range map[string]string{name: string(prompt), "agents/implementer.md": profile} {
+			for file, text := range map[string]string{name: prompt, "agents/implementer.md": profile} {
 				if !strings.Contains(text, words) {
 					t.Errorf("%s lacks %q: change %s and agents/implementer.md together", file, words, name)
 				}
