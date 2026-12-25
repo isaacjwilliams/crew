@@ -115,8 +115,11 @@ func (m *attachView) read() {
 		return
 	}
 	m.place = place
-	m.last, _ = lastDriverRecord(place.records, func(r Record) bool { return r.Called() != nil })
 	calls := slices.DeleteFunc(inOrder(place.records), func(r Record) bool { return r.Called() == nil })
+	m.last = Record{}
+	if len(calls) > 0 {
+		m.last = calls[len(calls)-1]
+	}
 	if m.call.ID != "" && !slices.ContainsFunc(calls, m.follows) {
 		m.startOver()
 	}
