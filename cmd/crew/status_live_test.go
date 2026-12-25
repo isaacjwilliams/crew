@@ -1669,39 +1669,29 @@ func TestLiveStatusRefreshesWhileASummaryCallHangs(t *testing.T) {
 	}
 }
 
-// Time passing alone brings the live view's report up to date: with every read
-// still hanging and no key pressed, it builds the report again.
-func TestTheLiveViewBuildsItsReportAgainAsTimePasses(t *testing.T) {
-	hang := make(chan struct{})
-	t.Cleanup(func() { close(hang) })
-	feed := workersOnlyFeed(t, statusLedger(t))
-	feed.listWorkers = func() *workerList { <-hang; return nil }
-	build, builds := feed.build, make(chan struct{}, 10)
-	feed.build = func(reads statusReads) (statusReport, error) {
-		builds <- struct{}{}
-		return build(reads)
+// beatCounter is a view that quits at its second beat, and starts nothing itself.
+type beatCounter struct{ beats int }
+
+func (*beatCounter) Init() tea.Cmd  { return nil }
+func (*beatCounter) View() tea.View { return tea.NewView("") }
+
+func (m *beatCounter) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if _, ok := msg.(beat); ok {
+		m.beats++
 	}
-	keys, typed := io.Pipe()
-	t.Cleanup(func() { keys.Close(); typed.Close() })
-	built := 0
-	// It quits the view once it has seen a second build, or waited too long for
-	// one. The view returns only after that, so built is safe to read then.
-	go func() {
-		defer io.WriteString(typed, "q")
-		for deadline := time.After(10 * buildEvery); built < 2; {
-			select {
-			case <-builds:
-				built++
-			case <-deadline:
-				return
-			}
-		}
-	}()
-	if err := watchStatus(feed, tea.WithInput(keys), tea.WithOutput(io.Discard), tea.WithWindowSize(160, 40)); err != nil {
-		t.Fatal(err)
+	if m.beats == 2 {
+		return m, tea.Quit
 	}
-	if built < 2 {
-		t.Errorf("the live view built its report %d times in %s, want it built again", built, 10*buildEvery)
+	return m, nil
+}
+
+// A live view gets its beats as time passes, with no key pressed.
+func TestRunViewBeatsAsTimePasses(t *testing.T) {
+	limit, cancel := context.WithTimeout(t.Context(), 10*beatEvery)
+	defer cancel()
+	m := &beatCounter{}
+	if err := runView(m, tea.WithContext(limit), tea.WithInput(nil), tea.WithOutput(io.Discard)); err != nil {
+		t.Errorf("after %d beats: %v", m.beats, err)
 	}
 }
 
