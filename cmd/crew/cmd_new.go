@@ -361,7 +361,7 @@ func cmdReady(c *Crew, args []string) error {
 			return fail("%v: crew set %s %s <value>", err, t.ID(), key)
 		}
 	}
-	if st := t.Status(); st != Draft && st != Ready {
+	if st := t.Status(); !st.BeforeDispatch() {
 		return fail("task is '%s', not draft", st)
 	}
 	if err := t.SetStatus(Ready, "crew ready"); err != nil {
