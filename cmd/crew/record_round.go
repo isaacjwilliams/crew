@@ -114,11 +114,11 @@ func withRounds(t Task, ls []string) []string {
 	if unread != nil {
 		return withRecordedAbove(ls, roundsHeading, []string{"crew can't read the review rounds it recorded: " + unread.Error()})
 	}
-	words := ciWordsByHead(records)
+	words, answers := ciWordsByHead(records), answersByComment(records)
 	var shown []string
 	for _, r := range records {
 		if round := r.Round(); round != nil {
-			shown = append(shown, round.shownLines(r.At, words[round.RedCI.Head])...)
+			shown = append(shown, round.shownLines(r.At, words[round.RedCI.Head], answers)...)
 		}
 	}
 	if len(shown) > 0 {
@@ -131,11 +131,12 @@ func withRounds(t Task, ls []string) []string {
 
 // shownLines are the round as crew show lists it, recorded at time at: its
 // number and time, whether it holds the user's feedback or only crew's report,
-// and under it what it holds, each comment with its text quoted. Its red CI
+// and under it what it holds, each comment with its text quoted, then the
+// worker's answer to it, if answers has one by the comment's key. Its red CI
 // says whether it counts toward MAX_CI_FIXES, and lists the worker's words on
 // it. It's a summary for reading, so unlike the round's text (text), it has no
 // checkboxes or links.
-func (r *Round) shownLines(at time.Time, words CIWords) []string {
+func (r *Round) shownLines(at time.Time, words CIWords, answers map[string]string) []string {
 	holds := "only crew's report"
 	if r.Feedback() {
 		holds = "the user's feedback"
@@ -154,18 +155,30 @@ func (r *Round) shownLines(at time.Time, words CIWords) []string {
 	}
 	for _, cm := range r.Comments {
 		out = append(out, "  - "+cm.shownName())
-		// Quoted one level deeper than the round's text does (quoted), and
-		// with no trailing space on a blank line.
-		if quote := blockquote(cm.Text); quote != "" {
-			for _, l := range strings.Split(quote, "\n") {
-				out = append(out, strings.TrimRight("    "+l, " "))
-			}
+		// Quoted one level deeper than the round's text does (quoted).
+		out = append(out, shownQuote("    ", cm.Text)...)
+		if answer := answers[cm.key()]; answer != "" {
+			out = append(append(out, "    - the worker's answer:"), shownQuote("      ", answer)...)
 		}
 	}
 	for _, source := range r.ReviewRequests {
 		out = append(out, "  - a request for another automated review ("+source+")")
 	}
 	return out
+}
+
+// shownQuote is text quoted for crew show, each line behind indent, and with no
+// trailing space on a blank one.
+func shownQuote(indent, text string) []string {
+	quote := blockquote(text)
+	if quote == "" {
+		return nil
+	}
+	lines := strings.Split(quote, "\n")
+	for i, l := range lines {
+		lines[i] = strings.TrimRight(indent+l, " ")
+	}
+	return lines
 }
 
 // shownName is the comment as crew show names it: "review 7 (changes

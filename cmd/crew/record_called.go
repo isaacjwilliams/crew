@@ -29,6 +29,8 @@ type Called struct {
 	Fingerprint string `json:"fingerprint,omitempty"`
 	Host        string `json:"host"`
 	Head        string `json:"head,omitempty"` // the branch's head as the call starts, in full
+	// Range is what a reviewer's call was asked to read, none for any other call.
+	Range reviewRange `json:"range,omitzero"`
 }
 
 func init() { registerPayload("called", &Called{}) }

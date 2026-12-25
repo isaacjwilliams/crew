@@ -1,10 +1,13 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
 // filled is the template at path with its placeholders filled in, as for a new
@@ -80,6 +83,30 @@ func TestShownHeaderHasADrivenTasksStatus(t *testing.T) {
 	_, stuck, _ := stuckTask(t)
 	if got, err := shownTask(stuck.Path); err != nil || !strings.Contains(got, "\nstatus: unknown\n") {
 		t.Errorf("the stuck task shows as\n%s (%v)\nwant status: unknown", got, err)
+	}
+}
+
+// Of a driven task, only the file's own comments are left out. A <!-- that a
+// person or the worker wrote in what crew recorded hides nothing, closed or not.
+func TestShownDrivenTaskKeepsCommentsInRecords(t *testing.T) {
+	task := learnTask(t, "---\nid: 001-a\n---\n# A\n<!-- Guidance. -->\n\n## Goal\nPage it. <!-- aside -->\n\n## Log\n- x\n")
+	commented(t, task, 1, convo("5", "Is <!-- a --> read?"), convo("6", "Why?"))
+	answeringEnded(t, task, 1, CallEnded{Outcome: callReturned, Result: json.RawMessage(returning(worker.Answered{Replies: []worker.Reply{
+		{Comment: "comment 5", Text: "It drops <!-- and the rest."}, {Comment: "comment 6", Text: "Renamed."}}}))})
+
+	got, err := shownTask(task.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"# A\n\n## Goal\nPage it.\n",
+		"    > Is <!-- a --> read?\n    - the worker's answer:\n      > It drops <!-- and the rest.\n",
+		"    > Why?\n    - the worker's answer:\n      > Renamed.\n",
+		"## Log\n- x\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the task shows as\n%s\nwant it to hold\n%s", got, want)
+		}
 	}
 }
 

@@ -186,10 +186,16 @@ func taskWithRecords(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return t.withRecords(ls), nil
+}
+
+// withRecords is ls, lines of the task's file, with what its records say put in
+// by the views.
+func (t Task) withRecords(ls []string) string {
 	for _, heading := range slices.Sorted(maps.Keys(views)) {
 		ls = views[heading](t, ls)
 	}
-	return strings.Join(ls, "\n") + "\n", nil
+	return strings.Join(ls, "\n") + "\n"
 }
 
 // views put what a task's records say into its file's lines for crew show, by

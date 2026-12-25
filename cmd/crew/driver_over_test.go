@@ -31,7 +31,7 @@ var endings = map[string]struct {
 	move   string
 	why    string
 }{
-	"a merge during a review": {worker.Reviewing{Review: 1}, `{"result":{"findings":[]}}`,
+	"a merge as it explains red CI": {worker.FixingCI{}, `{"result":{"branch_caused":true,"why":"a typo","done":"fixed it"}}`,
 		Merged, "Merged", "the task was merged"},
 	"a merge as it gathers its evidence": {worker.GatheringEvidence{}, `{"result":{"evidence":[]}}`,
 		Merged, "Merged", "the task was merged"},

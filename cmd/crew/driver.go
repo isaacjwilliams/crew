@@ -22,10 +22,11 @@ type driver struct {
 	task   Task
 	agent  agent.Agent
 	prompt prompter
+	reads  reviewRange // what a reviewer's call is asked to read, set by claudeReport
 }
 
 // A prompter gives what a step's call is asked to do: stepPrompt, outside
-// tests.
+// tests, but for a reviewer's call, which claudeReport gives its own.
 type prompter func(Task, worker.Caller) (string, error)
 
 // byCrewDrive is who a driver's records say wrote them.
@@ -95,6 +96,10 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 	// Before a restack is settled: the branch of a task that's over is no longer
 	// crew's to move.
 	if ongoing && p.over != nil {
+		// A review cut short leaves its copies for the next, and none comes now.
+		if err := d.dropReviewCopies(); err != nil {
+			return false, err
+		}
 		return false, d.ownMove(p.step, p.over.next, "")
 	}
 	// Before anything the step does: its call starts in the worktree the restack
@@ -153,6 +158,10 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 	if err != nil {
 		return false, err
 	}
+	// Before the kept return is taken again: a reviewer's makes no move.
+	if s, ok := p.step.(worker.Reviewing); ok {
+		return false, d.review(p, s)
+	}
 	if p.kept != nil {
 		return false, d.retake(step, *p.kept, read)
 	}
@@ -189,7 +198,7 @@ type taskPlace struct {
 	// may still run, and no other call can start beside it.
 	open *Record
 	// kept is the end of the step's call when it returned but its move wasn't
-	// made, since its work waited.
+	// made, since its work waited, or the review it's part of isn't done.
 	kept *CallEnded
 	// over is how the user ended the task, or nil while they haven't.
 	over *taskEnd
@@ -216,7 +225,7 @@ func (d driver) current() (taskPlace, error) {
 	}
 	// A call that returned and made its move recorded its end in the move's
 	// commit, so a returned end with no move after it was kept: its step's
-	// work waited (take).
+	// work waited (take), or it's a reviewer's report (finishReviewer).
 	if ended && last.Called().Step == at.ID && end.CallEnded().Outcome == callReturned {
 		p.kept = end.CallEnded()
 	}
