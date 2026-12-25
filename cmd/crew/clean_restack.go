@@ -528,19 +528,24 @@ func addRestackRecord(t Task, p Payload) (Record, error) {
 	return r, t.AddRecords(r)
 }
 
-// addRestackEnd adds the records that end push (endOfRestack), its end last: until
-// that's there, push is open, and gets finished again.
+// addRestackEnd adds the records that end push (endOfRestack), all in one write.
+// Call it with the ledger lock held.
 func addRestackEnd(t Task, push Record, ended RestackEnded, onNewBase bool) error {
+	records, err := t.Records()
+	if err != nil {
+		return err
+	}
 	ends, err := t.endOfRestack(push, ended, onNewBase)
 	if err != nil {
 		return err
 	}
+	before := len(records)
 	for _, end := range ends {
-		if _, err := addRestackRecord(t, end); err != nil {
-			return err
-		}
+		r := newRecord("crew restack", records)
+		r.Payload = end
+		records = append(records, r)
 	}
-	return nil
+	return t.AddRecords(records[before:]...)
 }
 
 // endRestack settles push as ended says: whether origin has its rebase, or
