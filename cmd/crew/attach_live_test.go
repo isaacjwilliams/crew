@@ -116,60 +116,27 @@ func TestTheLiveViewFollowsATasksCalls(t *testing.T) {
 	}
 }
 
-// The view opens on the last call alone. What crew wrote on its way to the call
-// is above it, and what it has written since is under what the call did.
+// The view opens on the last call alone, under all that crew has written so far,
+// even since the call.
 func TestTheLiveViewOpensOnTheLastCall(t *testing.T) {
-	start := time.Date(2026, 12, 1, 10, 0, 30, 0, time.Local)
-	crews := []string{"2026-12-01 09:59 it waits: no network", "Try again.", "2026-12-01 10:00 it waits: no disk", "2026-12-01 10:01 it waits: no base"}
-	stands := []string{"", "At implementing, its call returned.",
-		"Crew goes on from implementing, to do what that return asks for. Its last line above may say what holds it up."}
-	for name, c := range map[string]struct {
-		ranFor time.Duration // 0 while it runs
-		above  int           // how many of crew's lines are above the call
-		stands []string
-	}{
-		"it runs":                         {above: 3},
-		"it ended in a later minute":      {ranFor: 45 * time.Second, above: 3, stands: stands},
-		"it ended in the minute it began": {ranFor: 15 * time.Second, above: 2, stands: stands},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newTestCrew(t, "git")
-			task := f.taskAt(t, worker.Implementing{})
-			f.writes(t, "drive.log", strings.Join(crews, "\n")+"\n")
-			first := f.startCall(t, task, "s", start.Add(-time.Hour))
-			f.does(t, first, agent.Said{Text: "First."})
-			add(t, task, Record{At: start.Add(-time.Minute), Payload: &CallEnded{Call: first.ID, Outcome: callReturned, Result: theReturn}})
-			last := f.startCall(t, task, "s", start)
-			f.does(t, last, agent.Said{Text: "Second."})
-			if c.ranFor > 0 {
-				add(t, task, Record{At: start.Add(c.ranFor), Payload: &CallEnded{Call: last.ID, Outcome: callReturned, Result: theReturn}})
-			}
-			m := newAttachView(f.Crew, task, agenttest.New())
-			m.Update(tea.WindowSizeMsg{Width: 200, Height: 40})
-			var want []string
-			for _, l := range crews {
-				want = append(want, "crew: "+l)
-			}
-			want = slices.Insert(want, c.above, "Call "+last.ID+": the implementer, for implementing, at 2026-12-01 10:00", "Second.")
-			want = append(want, c.stands...)
-			if got := uncoloredLines(m.lines); !slices.Equal(got, want) {
-				t.Errorf("the view opens with\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
-			}
-		})
-	}
-}
-
-// A call that ends while the view opens has what crew wrote since under it.
-func TestTheLiveViewOpensAsItsCallEnds(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Implementing{})
-	start := time.Date(2026, 12, 1, 10, 0, 30, 0, time.Local)
-	call := f.startCall(t, task, "s", start)
-	m := newAttachView(f.Crew, task, agenttest.New()) // its records have the call running
-	add(t, task, Record{At: start.Add(15 * time.Second), Payload: &CallEnded{Call: call.ID, Outcome: callReturned, Result: theReturn}})
-	if got, want := m.firstMinuteAfter(call), start.Truncate(time.Minute); !got.Equal(want) {
-		t.Errorf("crew's lines go under the call from %s, want from %s", got, want)
+	start := time.Date(2026, 12, 1, 10, 0, 0, 0, time.Local)
+	returns := func(call Record) {
+		add(t, task, Record{At: call.At.Add(time.Minute), Payload: &CallEnded{Call: call.ID, Outcome: callReturned, Result: theReturn}})
 	}
+	first := f.startCall(t, task, "s", start.Add(-time.Hour))
+	f.does(t, first, agent.Said{Text: "First."})
+	returns(first)
+	last := f.startCall(t, task, "s", start)
+	f.does(t, last, agent.Said{Text: "Second."})
+	returns(last)
+	f.writes(t, "drive.log", "2026-12-01 09:59 it waits: no network\n2026-12-01 10:05 it waits: no disk\n")
+	m := newAttachView(f.Crew, task, agenttest.New())
+	m.Update(tea.WindowSizeMsg{Width: 200, Height: 40})
+	wantSays(t, m, "crew: 2026-12-01 09:59 it waits: no network", "crew: 2026-12-01 10:05 it waits: no disk", "Second.",
+		"At implementing, its call returned.",
+		"Crew goes on from implementing, to do what that return asks for. Its last line may say what holds it up: 2026-12-01 10:05 it waits: no disk")
 }
 
 // A view opened before the task's first call shows every call that comes, even
@@ -391,11 +358,6 @@ func TestTheLiveViewSaysWhatTheTaskWaitsOn(t *testing.T) {
 			then:  func(t *testing.T, f testCrew, task Task) { pause(t, f, "p") },
 			want:  "At implementing, its call returned.\nCrew goes on from implementing, to do what that return asks for.",
 		},
-		"a return whose work waits, as crew noted": {
-			ended: returned,
-			then:  func(t *testing.T, f testCrew, task Task) { f.writes(t, "drive.log", "no network\n") },
-			want:  "crew: no network\nAt implementing, its call returned.\nCrew goes on from implementing, to do what that return asks for. Its last line above may say what holds it up.",
-		},
 		"a paused project": {
 			ended: &CallEnded{Outcome: callCutShort, Why: "a pause"},
 			then:  func(t *testing.T, f testCrew, task Task) { pause(t, f, "p") },
@@ -418,10 +380,10 @@ func TestTheLiveViewSaysWhatTheTaskWaitsOn(t *testing.T) {
 			ended: returned,
 			then: func(t *testing.T, f testCrew, task Task) {
 				f.enter(t, task, worker.HandingOver{})
-				f.writes(t, "drive.log", "handing-over waits on origin or GitHub: no network\n")
+				f.writes(t, "drive.log", "2026-12-01 10:00 handing-over waits on origin or GitHub: no network\nTry again.\n")
 			},
-			want: "crew: handing-over waits on origin or GitHub: no network\nAt implementing, its call returned.\n" +
-				"Crew goes on from handing-over. Its last line above may say what holds it up.",
+			want: "crew: 2026-12-01 10:00 handing-over waits on origin or GitHub: no network\ncrew: Try again.\nAt implementing, its call returned.\n" +
+				"Crew goes on from handing-over. Its last line may say what holds it up: 2026-12-01 10:00 handing-over waits on origin or GitHub: no network",
 		},
 		"a question for the lead": {
 			ended: returned,
