@@ -15,7 +15,7 @@ import (
 // them, so each step's prompt has an entry for every one.
 func TestStepPromptsExplainEveryField(t *testing.T) {
 	f, task, _ := gatheringTask(t)
-	f.failsChecks(t, task, worker.FixingEvidence{}, 2)
+	f.failsChecks(t, task, worker.FixingEvidence{}, 2) // which FixingEvidence's prompt gives
 	for _, step := range []worker.Caller{worker.Implementing{}, worker.Exhaling{}, worker.ProposingSplit{}, worker.GatheringEvidence{}, worker.FixingEvidence{}, worker.Trying{}} {
 		t.Run(step.Name(), func(t *testing.T) {
 			prompt, err := stepPrompt(task, step)
@@ -144,7 +144,7 @@ func TestStepPromptIsFilledInFromTheTask(t *testing.T) {
 	if err := task.AppendToSection("## Plan", "1. Page through the API.\n2. Time box: two hours."); err != nil {
 		t.Fatal(err)
 	}
-	f.failsChecks(t, task, worker.FixingEvidence{}, 1)
+	f.failsChecks(t, task, worker.FixingEvidence{}, 1) // which FixingEvidence's prompt gives
 	gitRepo{t, task.Worktree()}.git("update-ref", "refs/remotes/origin/release", "HEAD")
 	for step, says := range map[worker.Caller][]string{
 		worker.Implementing{}:      {"`crew show " + testTask + "`", "This task's kind is `fix`."},
@@ -174,7 +174,7 @@ func TestStepPromptIsFilledInFromTheTask(t *testing.T) {
 // one side changes its words, the other's need the same change.
 func TestStepPromptsAgreeWithTheImplementersProfile(t *testing.T) {
 	f, task, _ := gatheringTask(t)
-	f.failsChecks(t, task, worker.FixingEvidence{}, 2)
+	f.failsChecks(t, task, worker.FixingEvidence{}, 2) // which FixingEvidence's prompt gives
 	profile := implementerMD(t)
 	_, after, _ := strings.Cut(profile, "**Write tests to the narrowest-layer rule.** ")
 	testRules, _, found := strings.Cut(after, "Then implement in logical commits")

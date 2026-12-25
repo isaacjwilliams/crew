@@ -75,17 +75,17 @@ func TestAFixIsJudgedByTheBranchsOwnWork(t *testing.T) {
 		summary string
 		owed    bool // before the fix
 		budget  string
-		want    string // the move, or why the return is refused
+		move    string // "" when crew refuses the return, for want of a summary
 	}{
-		"a fix":                               {work: commitsAFix, want: "Fixed: " + owed},
-		"a fix with no reviews in the budget": {work: commitsAFix, budget: "no", want: "Fixed: " + owed},
-		"no commit":                           {work: commitsNothing, summary: "Restarted it.", want: "FixedOutsideCode: " + nothingOwed},
-		"no commit, with a review owed":       {work: commitsNothing, summary: "Restarted it.", owed: true, want: "FixedOutsideCode: " + owed},
-		"an empty commit":                     {work: commitsNoChange, summary: "Restarted it.", want: "FixedOutsideCode: " + nothingOwed},
-		"a merge of the base":                 {work: gitRepo.mergeNewBase, summary: "Restarted it.", want: "FixedOutsideCode: " + nothingOwed},
-		"no commit and no summary":            {work: commitsNothing, summary: " ", want: noSummary},
-		"an empty commit and no summary":      {work: commitsNoChange, want: noSummary},
-		"a merge of the base and no summary":  {work: gitRepo.mergeNewBase, want: noSummary},
+		"a fix":                               {work: commitsAFix, move: "Fixed: " + owed},
+		"a fix with no reviews in the budget": {work: commitsAFix, budget: "no", move: "Fixed: " + owed},
+		"no commit":                           {work: commitsNothing, summary: "Restarted it.", move: "FixedOutsideCode: " + nothingOwed},
+		"no commit, with a review owed":       {work: commitsNothing, summary: "Restarted it.", owed: true, move: "FixedOutsideCode: " + owed},
+		"an empty commit":                     {work: commitsNoChange, summary: "Restarted it.", move: "FixedOutsideCode: " + nothingOwed},
+		"a merge of the base":                 {work: gitRepo.mergeNewBase, summary: "Restarted it.", move: "FixedOutsideCode: " + nothingOwed},
+		"no commit and no summary":            {work: commitsNothing, summary: " "},
+		"an empty commit and no summary":      {work: commitsNoChange},
+		"a merge of the base and no summary":  {work: gitRepo.mergeNewBase},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, wt := fixingTask(t, c.owed)
@@ -96,14 +96,14 @@ func TestAFixIsJudgedByTheBranchsOwnWork(t *testing.T) {
 			before := len(recordsAfter(t, task, 0))
 			calls := f.driveTurns(t, task, takingTurns(t, fixes(wt, c.work, c.summary)))
 			steps := stepsSince(t, task, before)
-			if c.want == noSummary {
+			if c.move == "" { // the call after a refused return is told why
 				if len(steps) != 0 || !strings.Contains(calls[1].Prompt, noSummary) {
 					t.Errorf("the task made the moves %q, and the next call is told\n%s\nwant no move, and it told %s", steps, calls[1].Prompt, noSummary)
 				}
 				return
 			}
-			if !slices.Equal(steps, []string{c.want}) {
-				t.Errorf("the task made the moves %q, want %q", steps, c.want)
+			if !slices.Equal(steps, []string{c.move}) {
+				t.Errorf("the task made the moves %q, want %q", steps, c.move)
 			}
 		})
 	}
@@ -149,19 +149,20 @@ func TestAFailedCheckIsFixedAndGatheredAgainBeforeItsReview(t *testing.T) {
 }
 
 // The failed checks ran on the head the task came with, so a fixing call starts
-// on that, even off the task's base. The base check waits for the next gathering.
-func TestAFixStartsOnTheHeadItsChecksRanOn(t *testing.T) {
+// on that, even when the task's parent has moved since. The base check waits for
+// the next gathering.
+func TestAFixingCallStartsWithoutABaseCheck(t *testing.T) {
 	f, task := baseCheckedTask(t, true)
 	wt := gitRepo{t, f.worktree()}
 	f.failsChecks(t, task, worker.FixingEvidence{}, 1)
 	head := wt.git("rev-parse", "HEAD")
-	onto, _ := parentMoves[0].move(t, f)
+	onto, _ := parentMoves[0].move(t, f) // the parent gets new commits
 	f.driveTurns(t, task, takingTurns(t, fixes(wt, commitsNothing, "Restarted it.")))
 	heads := calledHeads(t, task)
 	if len(heads) != 2 || heads[0] != head {
 		t.Fatalf("the calls started on %q, want the fix's on %s, then the gathering's", heads, head)
 	}
-	wt.git("merge-base", "--is-ancestor", onto, heads[1]) // fails unless the gathering's base check rebased it
+	wt.git("merge-base", "--is-ancestor", onto, heads[1]) // or the gathering's base check didn't rebase it
 }
 
 // A fixing call that died is made again for the same failed checks. The next one

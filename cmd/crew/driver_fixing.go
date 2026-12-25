@@ -30,11 +30,11 @@ func readFixed(step worker.FixingEvidence) reading {
 			if err != nil {
 				return stepMove{}, err
 			}
-			same, err := d.unchangedSinceFailing(records)
+			unchanged, err := d.unchangedSinceFailing(records)
 			if err != nil {
 				return stepMove{}, err
 			}
-			if same {
+			if unchanged {
 				return stepMove{"FixedOutsideCode", step.FixedOutsideCode(r)}, nil
 			}
 			return stepMove{"Fixed", step.Fixed(r)}, nil
@@ -47,11 +47,11 @@ func readFixed(step worker.FixingEvidence) reading {
 // instead. Whether the fix makes the checks hold is for the next gathering to show.
 func checkFixed(d driver, records []Record, r worker.Fixed) error {
 	err := namesHead(records, r.Head)
-	same, unread := d.unchangedSinceFailing(records)
+	unchanged, compareErr := d.unchangedSinceFailing(records)
 	switch {
-	case unread != nil:
-		err = errors.Join(err, fmt.Errorf("crew couldn't compare the branch's work with what the failed checks ran on: %w", unread))
-	case same && strings.TrimSpace(r.Summary) == "":
+	case compareErr != nil:
+		err = errors.Join(err, fmt.Errorf("crew couldn't compare the branch's work with what the failed checks ran on: %w", compareErr))
+	case unchanged && strings.TrimSpace(r.Summary) == "":
 		err = errors.Join(err, errors.New("the branch's own work is still what the failed checks ran on, and it doesn't say what was done instead of a code change (summary)"))
 	}
 	return err
@@ -80,7 +80,8 @@ func checksToFix(records []Record) []*CriterionEvidence {
 }
 
 // failedWith are the failed checks that made the move someFailed, by criterion.
-// Their evidence went on record in the same write, just before it.
+// driver.leave wrote them together: the gathering call's end, its evidence, then
+// the move, so the evidence is what lies between the end and the move.
 func failedWith(records []Record, someFailed Record) []*CriterionEvidence {
 	at := slices.IndexFunc(records, func(r Record) bool { return r.ID == someFailed.ID })
 	var failed []*CriterionEvidence
@@ -120,7 +121,7 @@ func failedChecks(t Task) (string, error) {
 // maxFailedGathers times, whichever criteria they were for. It asks from step,
 // before its call. asked is false when there's nothing to ask.
 func (d driver) askAboutFailedChecks(records []Record, step worker.FixingEvidence) (asked bool, err error) {
-	failures := movesSinceSettled(records, func(move string) bool { return move == moveSomeFailed })
+	failures := movesSinceHandOverOrAnswer(records, func(move string) bool { return move == moveSomeFailed })
 	if len(failures) < maxFailedGathers {
 		return false, nil
 	}
