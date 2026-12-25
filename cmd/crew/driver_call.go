@@ -118,6 +118,24 @@ func (d driver) spec(call Record) agent.Spec {
 	}
 }
 
+// specToRead is the call's spec with the schema its return is read against:
+// that of the step it was made in. It has none when crew can't load that step.
+func (d driver) specToRead(records []Record, call Record) agent.Spec {
+	spec := d.spec(call)
+	step, _ := stepOf(records, call).Load() // nil when crew can't load it
+	if caller, calls := step.(worker.Caller); calls {
+		spec.Schema = caller.Call().Schema
+	}
+	return spec
+}
+
+// stepOf is the step the call was made in. It's always among the task's records:
+// readRecords refuses a call that names a step they don't hold.
+func stepOf(records []Record, call Record) *Stepped {
+	made := slices.IndexFunc(records, func(r Record) bool { return r.ID == call.Called().Step })
+	return records[made].Stepped()
+}
+
 // finish checks what a call that has ended did, and makes the move its return
 // leads to. When crew takes nothing from the call, the task stays at its step
 // (stay), or waits on the lead about what the call left (askAboutEdits). Once the

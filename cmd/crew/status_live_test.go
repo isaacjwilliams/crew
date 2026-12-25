@@ -1669,6 +1669,32 @@ func TestLiveStatusRefreshesWhileASummaryCallHangs(t *testing.T) {
 	}
 }
 
+// beatCounter is a view that quits at its second beat, and starts nothing itself.
+type beatCounter struct{ beats int }
+
+func (*beatCounter) Init() tea.Cmd  { return nil }
+func (*beatCounter) View() tea.View { return tea.NewView("") }
+
+func (m *beatCounter) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if _, ok := msg.(beat); ok {
+		m.beats++
+	}
+	if m.beats == 2 {
+		return m, tea.Quit
+	}
+	return m, nil
+}
+
+// A live view gets its beats as time passes, with no key pressed.
+func TestRunViewBeatsAsTimePasses(t *testing.T) {
+	limit, cancel := context.WithTimeout(t.Context(), 10*beatEvery)
+	defer cancel()
+	m := &beatCounter{}
+	if err := runView(m, tea.WithContext(limit), tea.WithInput(nil), tea.WithOutput(io.Discard)); err != nil {
+		t.Errorf("after %d beats: %v", m.beats, err)
+	}
+}
+
 // Quitting the view ends a summary call that hangs: crew status returns only
 // once the call has ended, so no claude process outlives the view.
 func TestQuittingTheLiveViewEndsItsSummaryCalls(t *testing.T) {

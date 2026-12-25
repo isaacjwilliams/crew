@@ -43,6 +43,16 @@ type failure struct {
 	Why   string    `json:"why,omitempty"`
 }
 
+// Line is e as a call's output holds it, for a test that writes the output
+// itself.
+func Line(e agent.Event) []byte {
+	b, err := json.Marshal(encode(e))
+	if err != nil {
+		panic(err) // every event encodes
+	}
+	return append(b, '\n')
+}
+
 func encode(e agent.Event) line {
 	switch e := e.(type) {
 	case agent.Said:

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -67,6 +68,10 @@ const kindOpenLimit = "a usage limit with no lift time"
 func init() { registerPayload("call_ended", &CallEnded{}) }
 
 func (r Record) CallEnded() *CallEnded { p, _ := r.Payload.(*CallEnded); return p }
+
+// lastActive is when the call whose end r records was last active, for all crew
+// knows.
+func (r Record) lastActive() time.Time { return cmp.Or(r.CallEnded().LastActive, r.At) }
 
 func (c *CallEnded) check() error {
 	switch {
