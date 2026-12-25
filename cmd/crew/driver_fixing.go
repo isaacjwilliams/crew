@@ -47,11 +47,7 @@ func checkFixed(d driver, step worker.FixingEvidence, records []Record, r worker
 // branch's own work, whatever its commits, is owed a review. One that didn't has
 // to say what was done instead, or it's no fix.
 func (d driver) afterFixing(step worker.FixingEvidence, records []Record, r worker.Fixed) (stepMove, error) {
-	unchanged, err := d.unchangedSinceFailing(records)
-	if err != nil {
-		return stepMove{}, fmt.Errorf("crew couldn't compare the branch's work with what the failed checks ran on: %w", err)
-	}
-	if !unchanged {
+	if d.changedSinceFailing(records) {
 		return stepMove{"Fixed", step.Fixed(r)}, nil
 	}
 	if strings.TrimSpace(r.Summary) == "" {
@@ -60,16 +56,18 @@ func (d driver) afterFixing(step worker.FixingEvidence, records []Record, r work
 	return stepMove{"FixedOutsideCode", step.FixedOutsideCode(r)}, nil
 }
 
-// unchangedSinceFailing says whether the branch's own work here is still what the
-// failed checks ran on. It compares with that and not with where the call
-// started, since a call before it may have committed the fix and died.
-func (d driver) unchangedSinceFailing(records []Record) (bool, error) {
+// changedSinceFailing says whether the branch's own work here has changed since
+// the failed checks ran on it. It compares with that and not with where the call
+// started, since a call before it may have committed the fix and died. A change
+// crew can't rule out counts, as when this clone lacks the commit they ran on.
+func (d driver) changedSinceFailing(records []Record) bool {
 	failed := checksToFix(records)
 	if len(failed) == 0 {
-		return false, errors.New("no failed check is on record")
+		return true
 	}
 	// Any will do: crew takes evidence only from commits that hold the same work.
-	return d.workUnchangedSince(failed[0].Commit)
+	same, err := d.workUnchangedSince(failed[0].Commit)
+	return err != nil || !same
 }
 
 // checksToFix are the failed checks that sent the task to FixingEvidence last.

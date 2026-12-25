@@ -109,6 +109,21 @@ func TestAFixIsJudgedByTheBranchsOwnWork(t *testing.T) {
 	}
 }
 
+// Checks that failed on a commit this clone lacks leave crew nothing to compare
+// the fix with, so it counts as a change to the code.
+func TestAFixCrewCantCompareIsOwedAReview(t *testing.T) {
+	f, task, wt := gatheringTask(t)
+	for _, e := range recorded(failedOn(checked(strings.Repeat("a", 40)), 2)) {
+		add(t, task, Record{Payload: &e})
+	}
+	f.moves(t, task, moveSomeFailed, worker.FixingEvidence{})
+	before := len(recordsAfter(t, task, 0))
+	f.driveTurns(t, task, takingTurns(t, fixes(wt, commitsNothing, "")))
+	if got, want := stepsSince(t, task, before), []string{"Fixed: gathering-evidence {\"review_owed\":true}"}; !slices.Equal(got, want) {
+		t.Errorf("the task made the moves %q, want %q", got, want)
+	}
+}
+
 // A fix names the branch's head, so crew and the call mean the same work.
 func TestCheckFixedRefusesACommitBeforeTheHead(t *testing.T) {
 	f, task, wt := fixingTask(t, false)
