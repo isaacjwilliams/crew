@@ -6,10 +6,10 @@ import (
 )
 
 // StatusChanged, a status record, says a task's status changed to To.
-// Task.SetStatus writes one for every change a command makes, under the
-// command's name. A task's status history (StatusHistory) comes from these, and
-// from its steps once a driver runs it. crew migrate made the records of a task
-// older than them from its Log.
+// Task.SetStatus writes one, under the name of the command that made the change.
+// A change made by a step has none: once a driver runs a task, its status history
+// (StatusHistory) comes from its steps as well as from these. crew migrate made
+// the records of a task older than them from its Log.
 type StatusChanged struct {
 	To Status `json:"to"`
 }

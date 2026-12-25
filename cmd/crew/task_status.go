@@ -72,11 +72,12 @@ func (s Status) Delivered() bool { return s == Merged || s == Done }
 const statusLogged = "status → "
 
 // SetStatus records a change of the task's status, made by the crew command
-// `by`, then writes the status and logs the change. Every change a command
-// makes goes through it, so each has a record and a line in the Log. A driver's
-// moves change the status without it (drivenHistory). It records first, so a
-// task whose records it can't write, in a ledger not yet migrated, say, keeps
-// its status. Setting the status the task already has changes nothing.
+// `by`, then writes the status and logs the change. A step changes the status
+// without it, whether a driver or crew dismiss wrote the step (drivenHistory).
+// Every other change goes through it, so each has a record and a line in the
+// Log. It records first, so a task whose records it can't write, in a ledger not
+// yet migrated, say, keeps its status. Setting the status the task already has
+// changes nothing.
 //
 // A go-ahead lasts only while the task is ready, so any other status ends it.
 // No command writes a finished task's review rounds, so before it finishes,
@@ -124,7 +125,7 @@ func (t Task) canRecordStatus() error {
 // StatusHistory is the task's status changes, oldest first, each as a status
 // record. They're the records SetStatus wrote, and those crew migrate made from
 // the Log of a task older than them. A driven task's also come from its steps,
-// whose changes no command records (drivenHistory). Its times may then run
+// whose changes have no status record (drivenHistory). Its times may then run
 // backwards where a clock was wrong.
 func (t Task) StatusHistory() ([]Record, error) {
 	records, err := t.Records()
