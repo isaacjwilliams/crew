@@ -38,7 +38,7 @@ func TestWhatEndsARestack(t *testing.T) {
 		return Record{ID: id, By: "crew test", At: localTime(t, "2026-12-24 10:00"), Payload: p}
 	}
 	base := since(given, &BaseGiven{From: "agent/a", To: "agent/b", Start: "s"})
-	rebase := since(restack, &Restack{Reason: "r", Branch: "agent/task", From: "agent/a", Base: "s", Cut: "s", Onto: "o", NewBase: "agent/b"})
+	rebase := since(restack, &Restack{Reason: "r", Branch: "agent/task", From: "f", Base: "agent/a", Cut: "s", Onto: "o", NewBase: "agent/b"})
 	ended, followed := &RestackEnded{Restack: restack, Pushed: true}, &BaseFollowed{Given: given}
 	for _, c := range []struct {
 		name      string
