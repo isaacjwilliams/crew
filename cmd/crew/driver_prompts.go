@@ -35,12 +35,14 @@ func stepPrompt(t Task, step worker.Caller) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	testRules, err := prompts.ReadFile("prompts/shared/test-rules.md")
-	if err != nil {
-		return "", err
+	vals := map[string]string{"TASK": t.ID(), "PROJECT": t.Project(), "BASE": t.Base(), "KIND": string(t.Kind()), "PLAN": t.Section("## Plan")}
+	for name, file := range map[string]string{"TEST_RULES": "test-rules.md", "PUSHING": "pushing.md"} {
+		shared, err := prompts.ReadFile("prompts/shared/" + file)
+		if err != nil {
+			return "", err
+		}
+		vals[name] = strings.TrimSpace(string(shared))
 	}
-	vals := map[string]string{"TASK": t.ID(), "PROJECT": t.Project(), "BASE": t.Base(), "KIND": string(t.Kind()), "PLAN": t.Section("## Plan"),
-		"TEST_RULES": strings.TrimSpace(string(testRules))}
 	if strings.Contains(string(b), "{{WORK_START}}") {
 		// A parent rebased or deleted on origin leaves origin/<base> no guide to
 		// where the task's own work starts, so the prompt names the commit.

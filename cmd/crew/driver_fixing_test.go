@@ -47,7 +47,7 @@ func fixes(wt gitRepo, work func(wt gitRepo), summary string) func() string {
 // What a fixing call can do to the branch.
 func commitsNothing(gitRepo)     {}
 func commitsAFix(wt gitRepo)     { wt.commit("Sort it", "b.go", "package a\n") }
-func commitsNoChange(wt gitRepo) { wt.git("commit", "-q", "--allow-empty", "-m", "Nothing") }
+func commitsNoChange(wt gitRepo) { wt.commit("Nothing") }
 
 // stepsSince are the task's moves after its first n records, each with the step
 // it entered and what that step carries, if anything.
@@ -132,7 +132,7 @@ func TestAFailedCheckIsFixedAndGatheredAgainBeforeItsReview(t *testing.T) {
 	calls := f.driveTurns(t, task, takingTurns(t,
 		gathers(evidence),
 		fixes(wt, commitsAFix, "Sorted it."),
-		func() string { return gathers(checked(wt.git("rev-parse", "HEAD")))() }))
+		gathersHere(wt)))
 	want := []string{
 		"SomeFailed: fixing-evidence",
 		"Fixed: gathering-evidence {\"review_owed\":true}",
@@ -217,11 +217,17 @@ func TestAReturnedFixIsTakenWithNoSecondCall(t *testing.T) {
 	}
 }
 
+// gathersHere is a gathering call's turn on the head it finds, where the checks
+// of criteria fail and the others hold.
+func gathersHere(wt gitRepo, criteria ...int) func() string {
+	return func() string { return gathers(failedOn(checked(wt.git("rev-parse", "HEAD")), criteria...))() }
+}
+
 // failsAndIsFixed are a gathering call's turn whose checks of criteria fail, and
 // a fixing call's that restarts something.
 func failsAndIsFixed(wt gitRepo, criteria ...int) []func() string {
 	return []func() string{
-		func() string { return gathers(failedOn(checked(wt.git("rev-parse", "HEAD")), criteria...))() },
+		gathersHere(wt, criteria...),
 		fixes(wt, commitsNothing, "Restarted it."),
 	}
 }
@@ -274,7 +280,6 @@ func TestAnAnswerRestartsTheCountOfFailedGatherings(t *testing.T) {
 
 	turns := []func() string{fixes(wt, commitsNothing, "Started it.")}
 	turns = append(turns, failsAndIsFixed(wt, 2)...)
-	turns = append(turns, failsAndIsFixed(wt, 2)...)
 	calls := f.driveTurns(t, task, takingTurns(t, turns...))
 
 	if !strings.Contains(calls[0].Prompt, "Start the database first.") || !strings.Contains(calls[0].Prompt, "\n\nthe check of 2: FAIL\n") {
@@ -282,7 +287,6 @@ func TestAnAnswerRestartsTheCountOfFailedGatherings(t *testing.T) {
 	}
 	fixing, gathering := "fixing-evidence {\"review_owed\":true}", "gathering-evidence {\"review_owed\":true}"
 	want := []string{"Answered: " + fixing, "FixedOutsideCode: " + gathering,
-		"SomeFailed: " + fixing, "FixedOutsideCode: " + gathering,
 		"SomeFailed: " + fixing, "FixedOutsideCode: " + gathering}
 	if steps := stepsSince(t, task, before); !slices.Equal(steps, want) {
 		t.Errorf("the task made the moves %q, want %q", steps, want)

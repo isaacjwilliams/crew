@@ -181,23 +181,17 @@ func TestStepPromptsAgreeWithTheImplementersProfile(t *testing.T) {
 	if !found {
 		t.Fatal("agents/implementer.md has no test rules")
 	}
+	changingCode := append(strings.Split(testRules, "\n"),
+		"your first commit adds tests that pass on the code as it is",
+		"whose assertions later commits update so the diff shows what changed. Run them and see them pass before you commit.",
+		"Commit a test that reproduces the defect and fails on the code as it is, before the fix commit: run it and keep the failing output. The fix commit then makes it pass.",
+		"failing test takes the place of pinning the defective behaviour",
+		"`git push -u origin HEAD` the first time and `git push` after that",
+		"AGENTS.md has you run a review agent of the project's own",
+	)
 	for step, shared := range map[worker.Caller][]string{
-		worker.Implementing{}: append(strings.Split(testRules, "\n"),
-			"your first commit adds tests that pass on the code as it is",
-			"whose assertions later commits update so the diff shows what changed. Run them and see them pass before you commit.",
-			"Commit a test that reproduces the defect and fails on the code as it is, before the fix commit: run it and keep the failing output. The fix commit then makes it pass.",
-			"it still comes before the fix commit",
-			"`git push -u origin HEAD` the first time and `git push` after that",
-			"AGENTS.md has you run a review agent of the project's own",
-		),
-		worker.FixingEvidence{}: append(strings.Split(testRules, "\n"),
-			"your first commit adds tests that pass on the code as it is",
-			"whose assertions later commits update so the diff shows what changed. Run them and see them pass before you commit.",
-			"ommit a test that reproduces the defect and fails on the code as it is, before the fix commit: run it and keep the failing output. The fix commit then makes it pass.",
-			"failing test takes the place of pinning the defective behaviour",
-			"`git push -u origin HEAD` the first time and `git push` after that",
-			"AGENTS.md has you run a review agent of the project's own",
-		),
+		worker.Implementing{}:   append(changingCode, "it still comes before the fix commit"),
+		worker.FixingEvidence{}: changingCode,
 		worker.Exhaling{}: {
 			"`/simplify the changes in <fork>..HEAD`",
 			"start each one with `model: \"sonnet\"`. This is for these agents only.",

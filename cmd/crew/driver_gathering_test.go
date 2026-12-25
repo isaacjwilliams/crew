@@ -41,10 +41,7 @@ func checked(commit string) []worker.Evidence {
 func allHeld(evidence []worker.Evidence) []worker.Evidence { return evidence }
 
 // oneFailed is evidence, but its second check ran and didn't hold.
-func oneFailed(evidence []worker.Evidence) []worker.Evidence {
-	evidence[1].Held, evidence[1].Shows = false, "go test -run Sort: FAIL"
-	return evidence
-}
+func oneFailed(evidence []worker.Evidence) []worker.Evidence { return failedOn(evidence, 2) }
 
 // failedOn is evidence, but the check of each of criteria ran and didn't hold.
 func failedOn(evidence []worker.Evidence, criteria ...int) []worker.Evidence {

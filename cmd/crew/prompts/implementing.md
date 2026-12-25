@@ -15,7 +15,7 @@ crew now does some of what your profile asks of you. It checks the branch agains
 7. Run the project's tests, linters and type checks as AGENTS.md describes. Everything must pass before you return a result.
 8. When AGENTS.md has you run a review agent of the project's own at this point, run it, and report it in `summary`.
 
-You may push as you go, with `git push -u origin HEAD` the first time and `git push` after that. A push after every commit means your work never exists only on this machine. crew checks none of your pushes. When one is refused, leave it: crew pushes the branch itself, and a refused push is crew's to retry.
+{{PUSHING}}
 
 ## Pin behaviour first
 

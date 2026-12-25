@@ -1,0 +1,1 @@
+You may push as you go, with `git push -u origin HEAD` the first time and `git push` after that. A push after every commit means your work never exists only on this machine. crew checks none of your pushes. When one is refused, leave it: crew pushes the branch itself, and a refused push is crew's to retry.

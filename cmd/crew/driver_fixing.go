@@ -30,7 +30,7 @@ func readFixed(step worker.FixingEvidence) reading {
 			if err != nil {
 				return stepMove{}, err
 			}
-			same, err := d.workStillFails(records)
+			same, err := d.unchangedSinceFailing(records)
 			if err != nil {
 				return stepMove{}, err
 			}
@@ -47,7 +47,7 @@ func readFixed(step worker.FixingEvidence) reading {
 // instead. Whether the fix makes the checks hold is for the next gathering to show.
 func checkFixed(d driver, records []Record, r worker.Fixed) error {
 	err := namesHead(records, r.Head)
-	same, unread := d.workStillFails(records)
+	same, unread := d.unchangedSinceFailing(records)
 	switch {
 	case unread != nil:
 		err = errors.Join(err, fmt.Errorf("crew couldn't compare the branch's work with what the failed checks ran on: %w", unread))
@@ -57,10 +57,10 @@ func checkFixed(d driver, records []Record, r worker.Fixed) error {
 	return err
 }
 
-// workStillFails says whether the branch's own work here is still what the
-// checks being fixed ran on. It compares with that and not with where the call
+// unchangedSinceFailing says whether the branch's own work here is still what the
+// failed checks ran on. It compares with that and not with where the call
 // started, since a call before it may have committed the fix and died.
-func (d driver) workStillFails(records []Record) (bool, error) {
+func (d driver) unchangedSinceFailing(records []Record) (bool, error) {
 	failed := checksToFix(records)
 	if len(failed) == 0 {
 		return false, errors.New("no failed check is on record")
