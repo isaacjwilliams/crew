@@ -53,15 +53,22 @@ func addUnchecked(t *testing.T, task Task, s Stepped) Record {
 	if err != nil {
 		t.Fatal(err)
 	}
+	addLine(t, task, string(line))
+	return r
+}
+
+// addLine puts a line in the task's records file as it is, such as one a newer
+// crew wrote.
+func addLine(t *testing.T, task Task, line string) {
+	t.Helper()
 	f, err := os.OpenFile(task.RecordsPath(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	if _, err := f.Write(append(line, '\n')); err != nil {
+	if _, err := f.WriteString(line + "\n"); err != nil {
 		t.Fatal(err)
 	}
-	return r
 }
 
 // A stepped record is read whole, whatever this crew lacks of what it names, and

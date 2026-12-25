@@ -208,3 +208,40 @@ func TestStatusesMatchLedgerDoc(t *testing.T) {
 		t.Errorf("goal statuses in LEDGER.md %v, in crew %v", documented, known)
 	}
 }
+
+// A task that was never on the worker machine has the status in its file, whether
+// or not crew can read its records.
+func TestATaskWithNoStepKeepsItsFilesStatus(t *testing.T) {
+	for name, spoil := range map[string]func(*testing.T, Task){
+		"its records read": func(*testing.T, Task) {},
+		"a record from a newer crew": func(t *testing.T, task Task) {
+			addLine(t, task, `{"id":"0000000a","at":"2026-12-25T10:00:00Z","by":"crew set","from_a_newer_crew":{}}`)
+		},
+		"a ledger not migrated": func(t *testing.T, task Task) {
+			if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.task(t)
+			if err := task.SetStatus(PROpen, "crew hand-over"); err != nil {
+				t.Fatal(err)
+			}
+			spoil(t, task)
+			if got := task.Status(); got != PROpen {
+				t.Errorf("it reads as %s, want pr-open", got)
+			}
+			if got := crewPrints(t, f.Crew, "get", testTask, "status"); got != "pr-open" {
+				t.Errorf("crew get status prints %q, want pr-open", got)
+			}
+			if got := crewPrints(t, f.Crew, "list", "--project", "p", "--status", "pr-open"); !strings.Contains(got, testTask) {
+				t.Errorf("crew list --status pr-open prints %q, want %s in it", got, testTask)
+			}
+			if got := crewPrints(t, f.Crew, "show", testTask); !strings.Contains(got, "\nstatus: pr-open\n") {
+				t.Errorf("crew show prints\n%s\nwant its status, pr-open", got)
+			}
+		})
+	}
+}
