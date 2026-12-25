@@ -223,16 +223,27 @@ func TestTheLiveViewSaysWhatItCannotReadYet(t *testing.T) {
 	m.now = func() time.Time { return start.Add(time.Minute) }
 	f.does(t, first, agent.Said{Text: "Done."})
 	add(t, task, Record{Payload: &CallEnded{Call: first.ID, Outcome: callReturned, Result: theReturn}})
-	f.does(t, f.startCall(t, task, "s2", start), agent.Said{Text: "Second."})
+	f.enter(t, task, worker.Exhaling{})
+	second := f.startCall(t, task, "s2", start)
+	f.does(t, second, agent.Said{Text: "Second."})
 	a.readErr = errors.New("the disk is gone")
-	m.Update(beat{})
-	if got, want := m.topLine(), testTask+" · implementing · call has run for 1m0s"; got != want {
-		t.Errorf("the top line is %q, want %q", got, want)
+	wantTop := func(want string) {
+		t.Helper()
+		m.Update(beat{})
+		if got := m.topLine(); got != testTask+" · exhaling · "+want {
+			t.Errorf("the top line is %q, want it to end %q", got, want)
+		}
 	}
-	m.Update(beat{})
+	wantTop("call has run for 1m0s")
+	add(t, task, Record{At: start.Add(2 * time.Minute), Payload: &CallEnded{Call: second.ID, Outcome: callFailed, Why: "no network",
+		Usage: agent.Usage{Context: 9_000, Models: map[string]agent.Spend{"m": {Input: 9_000, Dollars: 4}}}}})
+	wantTop("last call ran for 2m0s · 9k tokens of context · $4.00")
+	unread := []string{"Reading.", "crew couldn't read all there is to show: the disk is gone"}
+	stands := []string{"At exhaling, its call failed: no network.", "Crew goes on from exhaling."}
+	wantSays(t, m, slices.Concat(unread, stands)...)
 	a.readErr = nil
 	m.Update(beat{})
-	wantSays(t, m, "Reading.", "crew couldn't read all there is to show: the disk is gone", "Done.", "Second.")
+	wantSays(t, m, slices.Concat(unread, stands, []string{"Done.", "Second."}, stands)...)
 }
 
 // When the call it follows goes off the record, the view opens afresh: at the
