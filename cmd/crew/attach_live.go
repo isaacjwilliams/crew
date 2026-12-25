@@ -41,6 +41,7 @@ type attachView struct {
 	output       callOutput // what it has read of that call's output
 	logOffset    int        // how much of drive.log it has read
 	lastNote     string     // the last thing crew wrote there: a line that starts with its time, and any after it
+	notedAt      time.Time  // when that was, by the file: its line gives only the minute, in local time
 	transcript   callTranscript
 	problems     []string // why it couldn't read all there is, at the latest beat
 	lastProblems []string // and at the one before
@@ -173,6 +174,9 @@ func (m *attachView) readCall() bool {
 // tellCrewsLines adds the whole lines crew has written in drive.log since it was
 // last read. The file stays small: crew writes a line there now and then.
 func (m *attachView) tellCrewsLines() {
+	if log, err := os.Stat(m.d.driveLog()); err == nil { // before the read, so no note seems newer than it is
+		m.notedAt = log.ModTime()
+	}
 	b, err := os.ReadFile(m.d.driveLog())
 	m.problem(err)
 	b = b[min(m.logOffset, len(b)):]
@@ -304,10 +308,7 @@ func (m *attachView) waitsOn() string {
 
 // openQuestion is the question the task's step waits on, while it has no answer.
 func (m *attachView) openQuestion() (Item, bool) {
-	asked, waits := questionOf(m.place.records, m.place.at)
-	if !waits {
-		return Item{}, false
-	}
+	asked, _ := questionOf(m.place.records, m.place.at) // with no ID when it waits on none, so none matches
 	questions := items(m.place.records, kindQuestion)
 	i := slices.IndexFunc(questions, func(q Item) bool { return q.ID == asked.ID && q.Open() })
 	if i < 0 {
@@ -341,9 +342,9 @@ func (m *attachView) crewGoesOn() string {
 	}
 	goesOn += "."
 	// Only drive.log tells what holds crew up, and not always: a fault that stops
-	// the driver isn't in it, and its last note may be about something else. One
-	// from before the last call is about a wait that's over. Its time sorts as text.
-	if m.lastNote >= m.last.At.Local().Format(logTime) {
+	// the driver isn't in it, and its last note may be about something else. A
+	// wait noted before the last call ended is over.
+	if m.lastNote != "" && !m.notedAt.Before(m.lastEnd().At) {
 		goesOn += " Its last note may say what holds it up: " + strings.TrimSpace(m.lastNote)
 	}
 	return goesOn

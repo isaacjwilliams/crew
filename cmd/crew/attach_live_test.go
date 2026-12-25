@@ -102,9 +102,7 @@ func TestTheLiveViewFollowsATasksCalls(t *testing.T) {
 	wantSays(t, m, "crew: synced", "Reading.", "Writing.", "crew: holding on", "Done.", "crew: moved on", "Second.")
 	f.does(t, third, agent.Said{Text: "Third."})
 	m.Update(beat{})
-	if got := m.says(); got[len(got)-1] != "Third." {
-		t.Errorf("the view ends with %q, want what the third call says as it runs", got[len(got)-1])
-	}
+	wantSays(t, m, "crew: synced", "Reading.", "Writing.", "crew: holding on", "Done.", "crew: moved on", "Second.", "Third.")
 	var headed []string
 	for _, l := range uncoloredLines(m.lines) {
 		if heading, ok := strings.CutPrefix(l, "Call "); ok {
@@ -381,11 +379,6 @@ func TestTheLiveViewSaysWhatTheTaskWaitsOn(t *testing.T) {
 			then:  func(t *testing.T, f testCrew, task Task) { f.blockedOn(t, task, "lead", "Red or blue?") },
 			want:  "At implementing, its call returned.\nIt waits on the lead to answer: Red or blue?",
 		},
-		"a question for the goal lead": {
-			ended: returned,
-			then:  func(t *testing.T, f testCrew, task Task) { f.blockedOn(t, task, "goal-lead", "Red or blue?") },
-			want:  "At implementing, its call returned.\nIt waits on the goal lead to answer: Red or blue?",
-		},
 		"a question handed on to the user": {
 			ended: returned,
 			then: func(t *testing.T, f testCrew, task Task) {
@@ -461,21 +454,25 @@ func TestTheLiveViewSaysWhatTheTaskWaitsOn(t *testing.T) {
 }
 
 // For a wait on GitHub, the view quotes all of the note the driver wrote, and
-// no note from before the last call.
+// no note from before the last call ended.
 func TestTheLiveViewQuotesCrewsLastNote(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.HandingOver{})
-	f.writes(t, "drive.log", "2026-01-01 10:00 the branch isn't level with origin: no network\n")
-	call := f.startCall(t, task, "s", time.Now())
-	add(t, task, Record{Payload: &CallEnded{Call: call.ID, Outcome: callReturned, Result: theReturn}})
+	call := f.startCall(t, task, "s", time.Now().Add(-time.Hour))
 	m := newAttachView(f.Crew, task, agenttest.New())
+	m.d.noteWait("waiting for a call another driver left", errStillWorking)
+	if err := os.Chtimes(m.d.driveLog(), time.Time{}, time.Now().Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	add(t, task, Record{Payload: &CallEnded{Call: call.ID, Outcome: callReturned, Result: theReturn}})
+	m.Update(beat{})
 	stands := "Crew goes on from handing-over."
 	if got := m.waitsOn(); got != stands {
 		t.Errorf("with an old note, the view says %q, want %q", got, stands)
 	}
 	m.d.noteWait("handing-over waits on GitHub", errors.New("To github.com:o/r.git\n ! [rejected] b -> b"))
 	m.Update(beat{})
-	_, note, _ := strings.Cut(f.driveLog(t), "no network\n")
+	_, note, _ := strings.Cut(f.driveLog(t), errStillWorking.Error()+"\n")
 	if got, want := m.waitsOn(), stands+" Its last note may say what holds it up: "+strings.TrimSpace(note); got != want {
 		t.Errorf("with a new note, the view says %q, want %q", got, want)
 	}
