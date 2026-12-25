@@ -55,7 +55,11 @@ func stepsSince(t *testing.T, task Task, n int) (steps []string) {
 	t.Helper()
 	for _, r := range recordsAfter(t, task, n) {
 		if s := r.Stepped(); s != nil {
-			steps = append(steps, strings.TrimSuffix(fmt.Sprintf("%s: %s %s", s.Move, s.Step, s.Data), " null"))
+			step := s.Move + ": " + s.Step
+			if len(s.Data) > 0 {
+				step += " " + string(s.Data)
+			}
+			steps = append(steps, step)
 		}
 	}
 	return steps
