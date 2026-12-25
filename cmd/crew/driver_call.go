@@ -378,16 +378,11 @@ func (d driver) move(step worker.Caller, ended CallEnded, got returned, kept boo
 		}
 		question, moveFor = &q, got.asks.move
 	default:
-		next, err := got.next(d)
+		next, records, err := got.next(d)
 		if err != nil {
 			return cantRecord(err)
 		}
-		moveFor = func(string) stepMove { return next }
-		if got.records != nil {
-			if results, err = got.records(d); err != nil {
-				return cantRecord(err)
-			}
-		}
+		moveFor, results = func(string) stepMove { return next }, records
 	}
 	if err := d.leave(step, end, question, moveFor, results...); err != nil {
 		return cantRecord(err)

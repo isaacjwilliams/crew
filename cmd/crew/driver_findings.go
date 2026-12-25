@@ -34,8 +34,7 @@ func readSecurityReviewed(step worker.SecurityReviewing) reading {
 		if len(r.Findings) > 0 {
 			next, record = stepMove{"Found", step.Found(r)}, &SecurityFindings{Findings: r.Findings}
 		}
-		got.next = func(driver) (stepMove, error) { return next, nil }
-		got.records = func(driver) ([]Payload, error) { return []Payload{record}, nil }
+		got.next = func(driver) (stepMove, []Payload, error) { return next, []Payload{record}, nil }
 	})
 }
 
@@ -43,21 +42,20 @@ func readSecurityReviewed(step worker.SecurityReviewing) reading {
 // security review: each finding, with what was done about it.
 func readSecurityAddressed(step worker.AddressingSecurity) reading {
 	return readResult(checkAddressed(securityFindings), func(got *returned, r worker.Addressed) {
-		got.next = func(d driver) (stepMove, error) { return d.afterSecurity(step, r) }
-		got.records = func(d driver) ([]Payload, error) {
+		got.next = func(d driver) (stepMove, []Payload, error) {
 			records, err := d.task.Records()
-			return []Payload{&SecurityReview{Findings: findingsHandled(securityFindings(records), r)}}, err
+			if err != nil {
+				return stepMove{}, nil, err
+			}
+			next, err := d.afterSecurity(records, step, r)
+			return next, []Payload{&SecurityReview{Findings: findingsHandled(securityFindings(records), r)}}, err
 		}
 	})
 }
 
 // afterSecurity is the move out of step, whose call did r. A branch whose own
 // work the step changed is owed a review, whether or not a finding was taken.
-func (d driver) afterSecurity(step worker.AddressingSecurity, r worker.Addressed) (stepMove, error) {
-	records, err := d.task.Records()
-	if err != nil {
-		return stepMove{}, err
-	}
+func (d driver) afterSecurity(records []Record, step worker.AddressingSecurity, r worker.Addressed) (stepMove, error) {
 	same, err := d.workUnchangedSince(sinceItCame(records)[0].Stepped().Head)
 	if err != nil {
 		return stepMove{}, err

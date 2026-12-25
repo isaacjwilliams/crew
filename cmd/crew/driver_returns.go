@@ -25,13 +25,11 @@ type stepMove struct {
 // the work its step does with the result before that move.
 type returned struct {
 	question string
-	// next is the move the result leads to. It's asked for as the move is made,
-	// since some steps' moves depend on the task too.
-	next func(driver) (stepMove, error)
-	asks *resultQuestion // in place of next, for a result that has crew ask a question
-	// records are what the result puts on record with next's move, nil for
-	// nothing. They're asked for as the move is made, as next is.
-	records func(driver) ([]Payload, error)
+	// next is the move the result leads to, and the records it puts on record with
+	// that move, if any. It's asked for as the move is made, since some steps'
+	// depend on the task too.
+	next    func(driver) (stepMove, []Payload, error)
+	asks    *resultQuestion // in place of next, for a result that has crew ask a question
 	commits []worker.Commit // every commit its result names
 	// stepCheck is the step's own check of the result, nil when it has none or crew
 	// can't read the return. Its records are the task's, with this call's end as
@@ -104,7 +102,7 @@ var readingOf = func(step worker.Step) reading {
 // it (returned.stepCheck), and makes next's move from it.
 func readChecked[R any](next func(R) stepMove, check func(driver, []Record, R) error) reading {
 	return readResult(check, func(got *returned, r R) {
-		got.next = func(driver) (stepMove, error) { return next(r), nil }
+		got.next = func(driver) (stepMove, []Payload, error) { return next(r), nil, nil }
 	})
 }
 

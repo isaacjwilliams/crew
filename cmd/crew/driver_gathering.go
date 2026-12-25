@@ -17,8 +17,7 @@ import (
 // showed.
 func readGathered(step worker.GatheringEvidence) reading {
 	return readResult(checkGathered, func(got *returned, r worker.Gathered) {
-		got.next = func(d driver) (stepMove, error) { return d.afterGathering(step, r) }
-		got.records = func(driver) ([]Payload, error) {
+		got.next = func(d driver) (stepMove, []Payload, error) {
 			var records []Payload
 			for _, e := range r.Evidence {
 				records = append(records, &CriterionEvidence{
@@ -29,7 +28,8 @@ func readGathered(step worker.GatheringEvidence) reading {
 					Shows:     strings.TrimSpace(e.Shows),
 				})
 			}
-			return records, nil
+			next, err := d.afterGathering(step, r)
+			return next, records, err
 		}
 	})
 }

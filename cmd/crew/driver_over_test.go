@@ -42,8 +42,8 @@ var endings = map[string]struct {
 var aCommit = strings.Repeat("a", 40)
 
 // movesTo is a returned.next that's always next.
-func movesTo(next stepMove) func(driver) (stepMove, error) {
-	return func(driver) (stepMove, error) { return next, nil }
+func movesTo(next stepMove) func(driver) (stepMove, []Payload, error) {
+	return func(driver) (stepMove, []Payload, error) { return next, nil, nil }
 }
 
 // dropsReturns gives every step a reading whose work fails the test, for calls

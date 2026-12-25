@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"slices"
 	"strconv"
@@ -104,40 +105,44 @@ func TestCheckImplemented(t *testing.T) {
 	}{
 		"a head that isn't the branch's": {KindBuild, func(wt gitRepo) (worker.Implemented, []string) {
 			made := wt.commits("change", "more")
-			return worker.Implemented{Purpose: "paging", Head: made[0], NoPin: "all new"},
+			return worker.Implemented{Head: made[0], NoPin: "all new"},
 				[]string{"it gives " + string(made[0]) + " as the branch's head, which is " + string(made[1])}
 		}},
 		"no word on a pin": {KindBuild, func(wt gitRepo) (worker.Implemented, []string) {
-			return worker.Implemented{Purpose: "paging", Head: wt.commits("change")[0], NoPin: " "},
+			return worker.Implemented{Head: wt.commits("change")[0], NoPin: " "},
 				[]string{"it gives neither a commit that pins behaviour (pinned) nor why there's none (no_pin)"}
+		}},
+		"no word on what the change is for": {KindBuild, func(wt gitRepo) (worker.Implemented, []string) {
+			return worker.Implemented{Purpose: " ", Head: wt.commits("change")[0], NoPin: "all new"},
+				[]string{"it doesn't say what the change is for (purpose)"}
 		}},
 		"a pin, and why there's none": {KindBuild, func(wt gitRepo) (worker.Implemented, []string) {
 			made := wt.commits("pin", "change")
-			return worker.Implemented{Purpose: "paging", Head: made[1], Pinned: &worker.Pinned{Commit: made[0], What: "paging"}, NoPin: "all new"},
+			return worker.Implemented{Head: made[1], Pinned: &worker.Pinned{Commit: made[0], What: "paging"}, NoPin: "all new"},
 				[]string{"it gives both a commit that pins behaviour (pinned) and why there's none (no_pin)"}
 		}},
 		"a pin with nothing after it, that says nothing": {KindBuild, func(wt gitRepo) (worker.Implemented, []string) {
 			head := wt.commits("change", "pin")[1]
-			return worker.Implemented{Purpose: "paging", Head: head, Pinned: &worker.Pinned{Commit: head}},
+			return worker.Implemented{Head: head, Pinned: &worker.Pinned{Commit: head}},
 				[]string{notBefore("pin", head, "the change", head), "it doesn't say what its pin commit pins"}
 		}},
 		"a pin of the base's": {KindBuild, func(wt gitRepo) (worker.Implemented, []string) {
 			base := worker.Commit(wt.git("rev-parse", "origin/main"))
 			head := wt.commits("change")[0]
-			return worker.Implemented{Purpose: "paging", Head: head, Pinned: &worker.Pinned{Commit: base, What: "paging"}},
+			return worker.Implemented{Head: head, Pinned: &worker.Pinned{Commit: base, What: "paging"}},
 				[]string{notBefore("pin", base, "the change", head)}
 		}},
 		"a fix with no proof": {KindFix, func(wt gitRepo) (worker.Implemented, []string) {
-			return worker.Implemented{Purpose: "paging", Head: wt.commits("fix")[0], NoPin: "the failing test"}, []string{noProof}
+			return worker.Implemented{Head: wt.commits("fix")[0], NoPin: "the failing test"}, []string{noProof}
 		}},
 		"a fix whose test came after it": {KindFix, func(wt gitRepo) (worker.Implemented, []string) {
 			made := wt.commits("fix", "test")
-			return worker.Implemented{Purpose: "paging", Head: made[1], NoPin: "the failing test", Proven: &worker.Proven{Test: made[1], Fix: made[0]}},
+			return worker.Implemented{Head: made[1], NoPin: "the failing test", Proven: &worker.Proven{Test: made[1], Fix: made[0]}},
 				[]string{notBefore("test", made[1], "its fix commit", made[0])}
 		}},
 		"a fix whose test is in the same commit": {KindFix, func(wt gitRepo) (worker.Implemented, []string) {
 			head := wt.commits("fix and test")[0]
-			return worker.Implemented{Purpose: "paging", Head: head, NoPin: "the failing test", Proven: &worker.Proven{Test: head, Fix: head}},
+			return worker.Implemented{Head: head, NoPin: "the failing test", Proven: &worker.Proven{Test: head, Fix: head}},
 				[]string{notBefore("test", head, "its fix commit", head)}
 		}},
 		"a fix whose test is on a side the fix isn't built on": {KindFix, func(wt gitRepo) (worker.Implemented, []string) {
@@ -146,24 +151,24 @@ func TestCheckImplemented(t *testing.T) {
 			wt.git("checkout", "-q", testBranch)
 			test := wt.commits("test")[0]
 			wt.git("merge", "-q", "--no-ff", "--no-edit", "side")
-			return worker.Implemented{Purpose: "paging", Head: worker.Commit(wt.git("rev-parse", "HEAD")), NoPin: "the failing test", Proven: &worker.Proven{Test: test, Fix: fix}},
+			return worker.Implemented{Head: worker.Commit(wt.git("rev-parse", "HEAD")), NoPin: "the failing test", Proven: &worker.Proven{Test: test, Fix: fix}},
 				[]string{notBefore("test", test, "its fix commit", fix)}
 		}},
 		"a fix whose pin came after it": {KindFix, func(wt gitRepo) (worker.Implemented, []string) {
 			made := wt.commits("test", "fix", "pin", "more")
-			return worker.Implemented{Purpose: "paging", Head: made[3], Pinned: &worker.Pinned{Commit: made[2], What: "paging"}, Proven: &worker.Proven{Test: made[0], Fix: made[1]}},
+			return worker.Implemented{Head: made[3], Pinned: &worker.Pinned{Commit: made[2], What: "paging"}, Proven: &worker.Proven{Test: made[0], Fix: made[1]}},
 				[]string{notBefore("pin", made[2], "the change", made[1])}
 		}},
 		"a change with a pin": {KindBuild, func(wt gitRepo) (worker.Implemented, []string) {
 			made := wt.commits("pin", "change", "more")
-			return worker.Implemented{Purpose: "paging", Head: made[2], Pinned: &worker.Pinned{Commit: made[0], What: "paging"}}, nil
+			return worker.Implemented{Head: made[2], Pinned: &worker.Pinned{Commit: made[0], What: "paging"}}, nil
 		}},
 		"a change with no pin": {KindBuild, func(wt gitRepo) (worker.Implemented, []string) {
-			return worker.Implemented{Purpose: "paging", Head: wt.commits("change")[0], NoPin: "TestPages covers it"}, nil
+			return worker.Implemented{Head: wt.commits("change")[0], NoPin: "TestPages covers it"}, nil
 		}},
 		"a fix with no pin": {KindFix, func(wt gitRepo) (worker.Implemented, []string) {
 			made := wt.commits("test", "fix")
-			return worker.Implemented{Purpose: "paging", Head: made[1], NoPin: "the failing test", Proven: &worker.Proven{Test: made[0], Fix: made[1]}}, nil
+			return worker.Implemented{Head: made[1], NoPin: "the failing test", Proven: &worker.Proven{Test: made[0], Fix: made[1]}}, nil
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -171,6 +176,7 @@ func TestCheckImplemented(t *testing.T) {
 			task := f.task(t, "kind: "+string(c.kind))
 			wt := gitRepo{t, task.Worktree()}
 			ret, whys := c.ret(wt)
+			ret.Purpose = cmp.Or(ret.Purpose, "paging")
 			ended := Record{Payload: &CallEnded{Head: wt.git("rev-parse", "HEAD")}}
 			wantRefusal(t, checkImplemented(driver{Crew: f.Crew, task: task}, []Record{ended}, ret), whys...)
 		})
