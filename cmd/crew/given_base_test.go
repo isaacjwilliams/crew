@@ -1,6 +1,7 @@
 package main
 
 import (
+	"reflect"
 	"testing"
 )
 
@@ -69,6 +70,75 @@ func TestWhetherABranchMovedSinceItsBaseWasGiven(t *testing.T) {
 		r.git("update-ref", "refs/remotes/origin/agent/parent", c.parentAt)
 		if got := idx.givenBase(child, records, r.repo).moved; got != c.want {
 			t.Errorf("%s: moved = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// The branch has nothing to leave when it holds no commit of its old parent's that its
+// base lacks. crew can't tell once someone has moved it.
+func TestWhenABranchHasNothingToLeave(t *testing.T) {
+	r := newParentAndChild(t)
+	moved := r.childOn(r.start)
+	for _, c := range []struct {
+		name           string
+		head, branch   string // the branch when its base was given, and now
+		other          string // origin's agent/other
+		merged, goBack bool   // the base's task has merged into main; the task got its first base back
+		want           bool
+	}{
+		{name: "the base lacks its old parent's commits", head: r.child, branch: r.child, other: r.start},
+		{name: "the base holds them", head: r.child, branch: r.child, other: r.parent, want: true},
+		{name: "the base has merged, and main holds them", head: r.child, branch: r.child, other: r.start, merged: true, want: true},
+		{name: "it has its first base back", head: r.child, branch: r.child, other: r.start, goBack: true, want: true},
+		{name: "it was moved off them before", head: moved, branch: moved, other: r.start, want: true},
+		{name: "it was moved since", head: r.child, branch: moved, other: r.parent},
+	} {
+		var since []Payload
+		if c.goBack {
+			since = append(since, &BaseGiven{From: "agent/other", To: "agent/parent", Start: r.parent, Head: c.head})
+		}
+		idx, child, records := r.givenOther(PROpen, c.other, since...)
+		records[0].BaseGiven().Head = c.head
+		r.git("update-ref", "refs/heads/agent/child", c.branch)
+		if c.goBack {
+			r.git("update-ref", "refs/remotes/origin/agent/parent", r.squashed) // rewritten meanwhile
+			if err := child.Set("base", "agent/parent"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if c.merged {
+			r.git("update-ref", "refs/remotes/origin/main", r.merged)
+			other, _ := idx.parentWith(child, "agent/other")
+			if err := other.Set("status", string(Merged)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := idx.nothingToLeave(child, idx.givenBase(child, records, r.repo), r.repo); got != c.want {
+			t.Errorf("%s: nothingToLeave = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// A call is recorded with the commits it's to leave: the last ones the branch has of
+// its other bases that the new one lacks.
+func TestWhatACallIsToLeave(t *testing.T) {
+	r := newParentAndChild(t)
+	first := r.git("rev-parse", r.parent+"~1")
+	for _, c := range []struct {
+		name, onto, parentAt string
+		start                string // where the branch started when the base was given
+		want                 []string
+	}{
+		{"its old parent's", r.start, r.parent, r.parent, []string{r.parent}},
+		{"where it started then and since, once its old parent was rewritten", r.start, r.squashed, first, []string{r.parent, first}},
+		{"none, as the base holds them", r.parent, r.parent, r.parent, nil},
+	} {
+		idx, child, records := r.givenOther(PROpen, c.onto)
+		records[0].BaseGiven().Start = c.start
+		r.git("update-ref", "refs/remotes/origin/agent/parent", c.parentAt)
+		got := idx.sentToACall(child, idx.givenBase(child, records, r.repo), c.onto, true, r.repo)
+		if want := (&BaseCall{Given: records[0].ID, Onto: c.onto, Leaves: c.want, Stopped: true}); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: the call is %+v, want %+v", c.name, got, want)
 		}
 	}
 }

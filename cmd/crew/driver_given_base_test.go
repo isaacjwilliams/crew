@@ -43,40 +43,13 @@ func (f testCrew) moveBranch(t *testing.T, task Task, commit string) {
 
 // A base someone gave the task needs no call when the branch holds none of its
 // old parent's work that the base lacks: crew follows the base as it follows any
-// parent.
+// parent. TestWhenABranchHasNothingToLeave has the rule.
 func TestAGivenBaseTakesNoCall(t *testing.T) {
-	onOther := func(move func(t *testing.T, f testCrew, task Task)) func(t *testing.T, f testCrew, task Task) string {
-		return func(t *testing.T, f testCrew, task Task) string {
-			f.otherTask(t, otherBranch)
-			move(t, f, task)
-			otherGetsCommits(t, f)
-			return otherBranch
-		}
-	}
 	holdsTheParent := func(t *testing.T, f testCrew) Task {
 		gitRepo{t, f.origin}.git("branch", otherBranch, parentBranch)
 		return reportTask(t, f.Crew, "p", "002-other", false, "project: p", "status: pr-open", "base: main", "branch: "+otherBranch)
 	}
 	for name, given := range map[string]func(t *testing.T, f testCrew, task Task) (base string){
-		"when it was set back since": func(t *testing.T, f testCrew, task Task) string {
-			f.otherTask(t, otherBranch)
-			f.giveBase(t, task, otherBranch)
-			f.giveBase(t, task, parentBranch)
-			parentRebased(t, f)
-			return parentBranch
-		},
-		"when the branch had moved there already": onOther(func(t *testing.T, f testCrew, task Task) {
-			f.moveBranch(t, task, f.tipOf(t, otherBranch))
-			f.giveBase(t, task, otherBranch)
-		}),
-		"when it was given before the branch was made": onOther(func(t *testing.T, f testCrew, task Task) {
-			cut := task.Get("base_sha")
-			f.set(t, task, "base_sha", "") // as before crew dispatch makes the branch, on the base given
-			f.giveBase(t, task, otherBranch)
-			f.set(t, task, "base_sha", cut)
-			f.moveBranch(t, task, f.tipOf(t, otherBranch))
-			f.set(t, task, "base_sha", f.tipOf(t, otherBranch), "earlier_base_shas", cut) // the fixture recorded its evidence on the old start
-		}),
 		"when the branch starts there": func(t *testing.T, f testCrew, task Task) string {
 			holdsTheParent(t, f)
 			f.giveBase(t, task, otherBranch)
@@ -89,20 +62,6 @@ func TestAGivenBaseTakesNoCall(t *testing.T) {
 			f.followed(t, task, worker.WithUser{}, "BaseChanged", "Retargeted", moveHandedOver)
 			f.pushFromElsewhere(t, "main", "parent.go", "package a // the parent's first\n", "parent2.go", "package a // the parent's second\n")
 			gitRepo{t, f.origin}.git("branch", "-D", otherBranch)
-			f.set(t, other, "status", string(Merged))
-			return "main"
-		},
-		"when the branch started there, and that parent was squash-merged before any driver ran": func(t *testing.T, f testCrew, task Task) string {
-			other := holdsTheParent(t, f)
-			f.giveBase(t, task, otherBranch)
-			f.pushFromElsewhere(t, "main", "parent.go", "package a // the parent's first\n", "parent2.go", "package a // the parent's second\n")
-			f.set(t, other, "status", string(Merged))
-			return "main"
-		},
-		"when the branch started there, and that parent was merged with a merge commit before any driver ran": func(t *testing.T, f testCrew, task Task) string {
-			other := holdsTheParent(t, f)
-			f.giveBase(t, task, otherBranch)
-			f.mergeCommit(t, otherBranch) // before any fetch, so crew never saw the branch on origin
 			f.set(t, other, "status", string(Merged))
 			return "main"
 		},
