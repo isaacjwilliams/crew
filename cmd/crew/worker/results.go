@@ -37,8 +37,8 @@ func ParseReturn[R any](b []byte) (Return[R], error) {
 
 // ParseCodexReport reads Codex's final message. No one else checks that Codex
 // kept to CodexSchema, so a field that's missing or null is refused, not read as
-// empty: a broken report could pass for a review that found nothing. A
-// severity's words are checked when crew records the finding.
+// empty: a broken report could pass for a review that found nothing. Whether
+// crew knows each severity is for its caller to check.
 func ParseCodexReport(b []byte) (CodexReport, error) {
 	var r CodexReport
 	if err := decode(b, &r); err != nil {
@@ -215,9 +215,16 @@ type (
 		Head Commit `json:"head"`
 		Fork Commit `json:"fork"`
 		// Reviewers are those that ran, and Failed those of them that didn't report.
-		Reviewers []string  `json:"reviewers"`
-		Failed    []string  `json:"failed,omitempty"`
-		Findings  []Finding `json:"findings"` // in the order the review numbers them; none: nothing wrong
+		Reviewers []string   `json:"reviewers"`
+		Failed    []string   `json:"failed,omitempty"`
+		CodexRuns []CodexRun `json:"codex_runs,omitempty"` // each run of Codex by the driver that finished the review, in order
+		Findings  []Finding  `json:"findings"`             // in the order the review numbers them; none: nothing wrong
+	}
+	// CodexRun is one run of Codex. It's no agent call, so no call_ended record
+	// says what it cost.
+	CodexRun struct {
+		Cost   string `json:"cost"`             // its tokens, time, model and effort; what crew couldn't read is "not reported", with why
+		Failed string `json:"failed,omitempty"` // why its report wasn't taken, or "" when it was
 	}
 	// Finding is one reviewer's finding, with what crew adds to it.
 	Finding struct {

@@ -22,6 +22,7 @@ const maxTries = 3
 // does any other error.
 type tries struct {
 	count    int
+	noReturn int    // how many of those failed or died
 	refused  string // every reason crew refused the last return it refused
 	failed   string // why the last call to fail did
 	died     string // how the last call to die did
@@ -53,13 +54,14 @@ func stepBefore(records []Record, at Record) (before Record, since []Record) {
 	return before, entries[first : i+1]
 }
 
-// triesAt are the tries of the step entered at the record at.
-func triesAt(records []Record, at Record) tries {
+// triesAt are the tries of the step entered at the record at. A reviewer's count
+// only for the range it was asked to read, reads, which is zero at other steps.
+func triesAt(records []Record, at Record, reads reviewRange) tries {
 	calls := callsSince(records, at)
 	var tried tries
 	for _, r := range inOrder(records) {
 		e := r.CallEnded()
-		if e == nil || !calls[e.Call] {
+		if e == nil || !calls[e.Call] || rangeOfCall(records, e.Call) != reads {
 			continue
 		}
 		switch e.Outcome {
@@ -70,9 +72,11 @@ func triesAt(records []Record, at Record) tries {
 			tried.cutShort = false
 		case callFailed:
 			tried.count++
+			tried.noReturn++
 			tried.failed = e.Why
 		case callDied:
 			tried.count++
+			tried.noReturn++
 			tried.died = e.Why
 			tried.cutShort = true
 		case callCutShort:
@@ -170,7 +174,8 @@ func (d driver) callPrompt(records []Record, step worker.Caller, session string,
 	if tried.refused != "" {
 		left = append(left, refusalTold(tried.refused))
 	}
-	if tried.cutShort {
+	// A cut-short reviewer left nothing to carry on from.
+	if _, reviews := step.(worker.Reviewing); tried.cutShort && !reviews {
 		left = append(left, cutShortTold)
 	}
 	if len(left) > 0 && lastReturned(records, session, step.Name()) {

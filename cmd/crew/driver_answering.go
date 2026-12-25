@@ -40,6 +40,29 @@ func commentsTold(t Task) (string, error) {
 	return strings.Join(told, "\n"), nil
 }
 
+// answersByComment is what Answering's calls said was done about each comment, or
+// why nothing was, by the comment's key. It reads the returns crew took, which are
+// on record before the move they lead to, and before any reply is posted.
+func answersByComment(records []Record) map[string]string {
+	answers := map[string]string{}
+	calls := callsOfStep(records, worker.Answering{})
+	for _, r := range records {
+		ended := r.CallEnded()
+		if ended == nil || !calls[ended.Call] || ended.Outcome != callReturned {
+			continue
+		}
+		// crew parsed the result before it took the return. It's nil for a question.
+		ret, err := worker.ParseReturn[worker.Answered](ended.Result)
+		if err != nil || ret.Result == nil {
+			continue
+		}
+		for _, reply := range ret.Result.Replies {
+			answers[reply.Comment] = reply.Text
+		}
+	}
+	return answers
+}
+
 // checkAnswered checks that a return replies once to each comment in hand, and
 // to no other. Whether a reply is right is the agent's to say. It refuses the
 // fields crew does nothing with yet, so what the user asked for isn't lost there.

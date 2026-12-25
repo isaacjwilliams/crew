@@ -5,10 +5,12 @@ import "slices"
 // A reviewRange is what an automated review reads: the new commits, From..Head,
 // of the change, Fork..Head. Each is a full SHA.
 type reviewRange struct {
-	Fork, From, Head string
+	Fork string `json:"fork"`
+	From string `json:"from"`
+	Head string `json:"head"`
 	// SinceReview is the number of the review that read up to From, or 0 when
 	// this one reads the whole change, from its fork point.
-	SinceReview int
+	SinceReview int `json:"since_review,omitempty"`
 }
 
 // nextReviewRange is the range t's next automated review reads, by the rule in

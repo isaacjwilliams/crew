@@ -15,9 +15,13 @@ import (
 
 // commentedPR is withUserTask's, with a round of the user's comments that crew
 // feedback read from its PR: a review, two inline comments in one thread, and a
-// conversation comment.
+// conversation comment. Calls run without crew's 👀, which would read the PR in
+// the background as a test changes it.
 func commentedPR(t *testing.T) (testCrew, Task, gitRepo) {
 	t.Helper()
+	run := besideTheCall
+	t.Cleanup(func() { besideTheCall = run })
+	besideTheCall = func(func()) {}
 	f, task, wt := withUserTask(t)
 	if err := task.InsertBefore("## Log", roundsHeading+"\n"); err != nil {
 		t.Fatal(err)

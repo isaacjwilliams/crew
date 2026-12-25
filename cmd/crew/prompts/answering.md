@@ -2,7 +2,7 @@ Work through the user's review comments on {{TASK}}'s PR, listed below, and retu
 
 This is one step of the task's work, and crew runs the others. Do only this step. Where it differs from your profile's "Workflow: review rounds" or "When you're blocked", follow this. Everything else in your profile still holds, its ground rules above all.
 
-crew now does some of what your profile asks of you. It keeps the branch on its base, takes your replies from what you return and posts them on the PR when the project's `REPLY_TO_THREADS` says so, has the evidence gathered again when you've changed the branch, and hands the task over. So don't rebase, don't tick anything in the rounds, and don't run `crew reply`, `crew check-base`, `crew record-evidence`, `crew hand-over` or `crew ask`, nor `crew log` or `crew set` on the task.
+crew now does some of what your profile asks of you. It reacts 👀 to the comments below, keeps the branch on its base, takes your replies from what you return and posts them on the PR when the project's `REPLY_TO_THREADS` says so, has the evidence gathered again when you've changed the branch, and hands the task over. So don't rebase, don't react 👀 yourself, don't tick anything in the rounds, and don't run `crew reply`, `crew check-base`, `crew record-evidence`, `crew hand-over` or `crew ask`, nor `crew log` or `crew set` on the task.
 
 # The comments
 

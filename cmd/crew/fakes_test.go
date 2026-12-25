@@ -15,6 +15,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -889,10 +890,11 @@ type fakeGH struct {
 	// GitHub takes it. nil takes every one.
 	Refuses func(body string) string
 	// Posted runs once a comment is posted, before gh says so.
-	Posted  func()
-	NoEdits bool     // gh pr edit fails, of a body or a base, as for an account that can't edit the PR
-	Opened  []string // the PRs gh pr view --web opened in the browser
-	Browser string   // the browser gh's config names, which gh config get browser prints
+	Posted    func()
+	NoEdits   bool     // gh pr edit fails, of a body or a base, as for an account that can't edit the PR
+	Reactions []string // each reaction crew added, as "EYES IC_5": its content and its comment's node ID
+	Opened    []string // the PRs gh pr view --web opened in the browser
+	Browser   string   // the browser gh's config names, which gh config get browser prints
 }
 
 // fakeComment is a conversation comment, a review or an inline comment as the
@@ -919,7 +921,7 @@ func (c fakeComment) json() map[string]any {
 		association = "COLLABORATOR"
 	}
 	at := c.At.UTC().Format(time.RFC3339)
-	v := map[string]any{"id": c.ID, "body": c.Body, "user": map[string]any{"login": c.Login, "type": "User"},
+	v := map[string]any{"id": c.ID, "node_id": c.nodeID(), "body": c.Body, "user": map[string]any{"login": c.Login, "type": "User"},
 		"author_association": association, "html_url": fmt.Sprintf("u%d", c.ID), "created_at": at}
 	if c.State != "" {
 		v["state"], v["submitted_at"] = c.State, at
@@ -936,6 +938,19 @@ func (c fakeComment) json() map[string]any {
 		}
 	}
 	return v
+}
+
+// nodeID is the comment's ID in GraphQL, which says its kind too: a review's
+// has a State, an inline comment's a Path.
+func (c fakeComment) nodeID() string {
+	kind := "IC"
+	switch {
+	case c.State != "":
+		kind = "PRR"
+	case c.Path != "":
+		kind = "PRRC"
+	}
+	return fmt.Sprintf("%s_%d", kind, c.ID)
 }
 
 // fakePR is a PR with what `gh pr view --json` reports of it.
@@ -1132,8 +1147,9 @@ func (w *fakeWT) run(args []string, stdout, stderr io.Writer) (bool, error) {
 }
 
 // runAPI answers `gh api`: who is signed in, listing a PR's reviews, inline
-// comments or conversation comments, reading a conversation comment, posting or
-// editing one, and replying in an inline comment's thread.
+// comments or conversation comments, reading one of any of them, posting or
+// editing a conversation comment, replying in an inline comment's thread, and
+// reacting to any.
 func (g *fakeGH) runAPI(args []string, stdin io.Reader, stdout, stderr io.Writer) (bool, error) {
 	if took, ok := match(args, "api", "--silent", "*", "-F", "body=@-"); ok {
 		return true, g.post(took[0], stdin, stderr)
@@ -1162,20 +1178,30 @@ func (g *fakeGH) runAPI(args []string, stdin io.Reader, stdout, stderr io.Writer
 		}
 		return true, nil
 	}
-	// One comment by its ID: a conversation comment's, or an inline comment's,
-	// which the fake never has.
+	// One comment or review by its ID.
 	if took, ok := match(args, "api", "*"); ok {
-		if strings.Contains(took[0], "/pulls/comments/") {
-			return true, fakeExit(1)
+		var list []fakeComment
+		of, id := path.Split(took[0])
+		switch {
+		case strings.HasSuffix(of, "/pulls/comments/"):
+			list = g.Inline
+		case strings.HasSuffix(of, "/issues/comments/"):
+			list = g.Comments
+		case strings.HasSuffix(of, "/reviews/"):
+			list = g.Reviews
+		default:
+			return false, nil
 		}
-		if _, id, found := strings.Cut(took[0], "/issues/comments/"); found {
-			for _, c := range g.Comments {
-				if fmt.Sprint(c.ID) == id {
-					return true, json.NewEncoder(stdout).Encode(c.json())
-				}
+		for _, c := range list {
+			if fmt.Sprint(c.ID) == id {
+				return true, json.NewEncoder(stdout).Encode(c.json())
 			}
-			return true, fakeExit(1)
 		}
+		return true, fakeExit(1)
+	}
+	if took, ok := match(args, "api", "graphql", "--silent", "-f", "*", "-f", "*", "-f", "*"); ok && strings.Contains(took[0], "addReaction") {
+		g.Reactions = append(g.Reactions, strings.TrimPrefix(took[2], "content=")+" "+strings.TrimPrefix(took[1], "subject="))
+		return true, nil
 	}
 	if took, ok := match(args, "api", "--silent", "*", "-f", "*"); ok && strings.HasSuffix(took[0], "/comments") {
 		body, _ := strings.CutPrefix(took[1], "body=")
@@ -1301,10 +1327,20 @@ type fakeCodex struct {
 	// Events are the lines `codex exec --json` prints, and Final its final message.
 	Events []string
 	Final  string
-	Exit   int    // `codex exec` exits with this status
-	Stalls bool   // `codex exec` goes quiet after its events, until crew stops it or a minute passes
-	Prompt string // what crew put on its stdin, once it has run
-	Schema string // what its final message is held to, once it has run, or "" for nothing
+	Exit   int  // `codex exec` exits with this status
+	Stalls bool // `codex exec` goes quiet after its events, until crew stops it or a minute passes
+	// Then is how each `codex exec` after the first goes, by the fields above. The
+	// last of them is how any more go.
+	Then []fakeCodex
+	// Received is what crew gave each `codex exec`.
+	Received []codexReceived
+}
+
+// codexReceived is what crew gave one `codex exec`.
+type codexReceived struct {
+	Prompt string // on its stdin
+	Root   string // where it reads
+	Schema string // what its final message is held to, or "" for nothing
 }
 
 // run is every codex command but the one that starts a review.
@@ -1343,26 +1379,31 @@ func (r *fakeCodexRun) kill() { close(r.stopped) }
 // start begins a review: Codex prints its events, writes its final message to
 // the file `-o` names, and then exits, or goes quiet.
 func (x *fakeCodex) start(cmd *exec.Cmd) (running, error) {
+	goes := *x
+	if n := len(x.Received); n > 0 && len(x.Then) > 0 {
+		goes = x.Then[min(n, len(x.Then))-1]
+	}
 	prompt, _ := io.ReadAll(cmd.Stdin)
-	x.Prompt = string(prompt)
+	received := codexReceived{Prompt: string(prompt), Root: flagValue(cmd.Args, "-C")}
 	if file := flagValue(cmd.Args, "--output-schema"); file != "" {
 		schema, err := os.ReadFile(file)
 		if err != nil {
 			return nil, err
 		}
-		x.Schema = string(schema)
+		received.Schema = string(schema)
 	}
-	for _, e := range x.Events {
+	x.Received = append(x.Received, received)
+	for _, e := range goes.Events {
 		fmt.Fprintln(cmd.Stdout, e)
 	}
 	if out := flagValue(cmd.Args, "-o"); out != "" {
-		if err := os.WriteFile(out, []byte(x.Final), 0o644); err != nil {
+		if err := os.WriteFile(out, []byte(goes.Final), 0o644); err != nil {
 			return nil, err
 		}
 	}
-	r := &fakeCodexRun{stopped: make(chan struct{}), stalls: x.Stalls}
-	if x.Exit != 0 {
-		r.exit = fakeExit(x.Exit)
+	r := &fakeCodexRun{stopped: make(chan struct{}), stalls: goes.Stalls}
+	if goes.Exit != 0 {
+		r.exit = fakeExit(goes.Exit)
 	}
 	return r, nil
 }

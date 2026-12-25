@@ -15,7 +15,8 @@ import (
 //
 // Neither resumes a session whose last call shows it shouldn't: the agent
 // couldn't resume it, it ran on another host or with another model, effort or
-// fingerprint, or the session has gone cold since that call was last active.
+// fingerprint, it reviewed another range, or the session has gone cold since that
+// call was last active.
 //
 // The worker session's own last call is the one judged, not the task's:
 // that may be a side call, which says nothing of the worker's session.
@@ -38,7 +39,7 @@ func (d driver) sessionFor(records []Record, next Called) (session string, fresh
 	idle := time.Since(ended.lastActive())
 	redoesRefused := was.Step == next.Step && outcome == callRefused
 	if !next.Worker && !redoesRefused || outcome == callCannotResume ||
-		was.Host != next.Host || was.Model != next.Model || was.Effort != next.Effort || was.Fingerprint != next.Fingerprint ||
+		was.Host != next.Host || was.Model != next.Model || was.Effort != next.Effort || was.Fingerprint != next.Fingerprint || was.Range != next.Range ||
 		d.agent.Cold(idle, lastContext(records, was.Session)) {
 		return agent.NewUUID(), true
 	}
