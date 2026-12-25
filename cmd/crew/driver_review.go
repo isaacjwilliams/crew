@@ -36,8 +36,7 @@ func (d driver) review(p taskPlace, step worker.Reviewing) error {
 // instead, by asking a question say, or once the user has ended the task.
 //
 // The Claude reviewer's report is on record, so it's there for the next driver
-// when this one stops. Codex's isn't: the next driver runs Codex again, and its
-// review gives what the runs of both drivers cost.
+// when this one stops. Codex's isn't, so the next driver runs Codex again.
 func (d driver) runReviewers(p taskPlace, step worker.Reviewing, earlier string) (reviewed *worker.Reviewed, err error) {
 	// Before anything starts. A call asks again as it goes on record.
 	if err := d.mayCall(); err != nil {
@@ -55,10 +54,18 @@ func (d driver) runReviewers(p taskPlace, step worker.Reviewing, earlier string)
 	if project.Settings["CODEX_REVIEW"] == "yes" {
 		running = append(running, reviewerCodex)
 	}
+	if err := os.MkdirAll(d.runsDir(), 0o755); err != nil {
+		return nil, err
+	}
+	// New each time, so a Codex that outlived the driver before this one can't
+	// write to this one's files.
+	dir, err := os.MkdirTemp(d.runsDir(), "review-"+p.at.ID+"-")
+	if err != nil {
+		return nil, err
+	}
 	briefs := map[string]reviewerBrief{}
 	for _, reviewer := range running {
-		dir := filepath.Join(d.runsDir(), "review-"+p.at.ID, reviewer)
-		if briefs[reviewer], err = briefReviewer(project, d.task, reviewer, r, dir, earlier); err != nil {
+		if briefs[reviewer], err = briefReviewer(project, d.task, reviewer, r, filepath.Join(dir, reviewer), earlier); err != nil {
 			return nil, err
 		}
 	}
@@ -70,15 +77,13 @@ func (d driver) runReviewers(p taskPlace, step worker.Reviewing, earlier string)
 			err = errors.Join(err, d.dropReviewCopies())
 		}
 	}()
-	beside := d
-	beside.Crew = d.withOwnLock() // both reviewers' runs go on record
 	var codex codexReview
 	codexDone := make(chan struct{})
 	ctx, stop := context.WithCancel(context.Background())
 	go func() {
 		defer close(codexDone)
 		if given, on := briefs[reviewerCodex]; on {
-			codex = beside.reviewWithCodex(ctx, p.at, given, project.Settings)
+			codex = d.reviewWithCodex(ctx, given, project.Settings)
 		}
 	}()
 	// Deferred after the copies' removal, so it comes before it: Codex reads one.
@@ -91,14 +96,9 @@ func (d driver) runReviewers(p taskPlace, step worker.Reviewing, earlier string)
 	if err := d.waitUnlessOver(codexDone); err != nil {
 		return nil, err
 	}
-	if codex.err != nil {
-		return nil, codex.err
-	}
 
-	// p was read before this driver ran Codex, so its records hold only earlier
-	// drivers' runs.
 	reviewed = &worker.Reviewed{From: worker.Commit(r.From), Head: worker.Commit(r.Head), Fork: worker.Commit(r.Fork),
-		Reviewers: running, CodexRuns: append(d.earlierCodexRuns(p.records), codex.runs...), Findings: []worker.Finding{}}
+		Reviewers: running, CodexRuns: codex.runs, Findings: []worker.Finding{}}
 	reports := map[string]*worker.Report{reviewerClaude: claude, reviewerCodex: codex.report}
 	for _, reviewer := range running {
 		if reports[reviewer] == nil {

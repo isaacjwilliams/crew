@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
@@ -18,37 +17,24 @@ import (
 type codexReview struct {
 	report *worker.Report // nil when Codex gave none
 	runs   []worker.CodexRun
-	err    error // why crew couldn't record a run, so it made no more
 }
 
-// reviewWithCodex runs Codex on what given has it read, in the step entered at
-// the record at. It stops once Codex reports, has had its tries, or ctx is done.
-func (d driver) reviewWithCodex(ctx context.Context, at Record, given reviewerBrief, settings Settings) (got codexReview) {
-	started := CodexStarted{Step: at.ID, Host: d.Host, Model: settings["CODEX_MODEL"], Effort: settings["CODEX_MODEL_EFFORT"]}
+// reviewWithCodex runs Codex on what given has it read, until it reports, has had
+// its tries, or ctx is done.
+func (d driver) reviewWithCodex(ctx context.Context, given reviewerBrief, settings Settings) (got codexReview) {
 	for got.report == nil && len(got.runs) < reviewerTries && ctx.Err() == nil {
-		var run Record
-		err := d.write("Codex reviews", func(add func(Payload) Record) error {
-			if err := d.refuseIfOver(); err != nil {
-				return err
-			}
-			run = add(&started)
-			return nil
-		})
-		if err != nil {
-			got.err = fail("crew didn't run Codex on %s: %v", d.task.ID(), err)
-			return got
-		}
-		ended, report := d.runCodexOn(ctx, given, run)
+		call := codexCall{root: given.root(), model: settings["CODEX_MODEL"], effort: settings["CODEX_MODEL_EFFORT"],
+			prompt: filepath.Join(given.dir, "prompt.md"), schema: filepath.Join(given.dir, "schema.json"),
+			out: filepath.Join(given.dir, fmt.Sprintf("run-%d", len(got.runs)+1))}
+		ended, report := d.runCodexOn(ctx, given, call)
 		got.runs, got.report = append(got.runs, ended), report
 	}
 	return got
 }
 
-// runCodexOn makes the run of Codex that run records, and gives its report, nil
-// when it gave none.
-func (d driver) runCodexOn(ctx context.Context, given reviewerBrief, run Record) (worker.CodexRun, *worker.Report) {
-	call := d.codexCallOf(run)
-	call.root, call.prompt, call.schema = given.root(), filepath.Join(given.dir, "prompt.md"), filepath.Join(given.dir, "schema.json")
+// runCodexOn makes call, which runs Codex on given, and gives its report, nil when
+// it gave none.
+func (d driver) runCodexOn(ctx context.Context, given reviewerBrief, call codexCall) (worker.CodexRun, *worker.Report) {
 	err := errors.Join(given.freshCopy(), os.WriteFile(call.prompt, []byte(given.prompt), 0o644), os.WriteFile(call.schema, worker.CodexSchema(), 0o644))
 	var ran codexRun
 	if err == nil {
@@ -67,45 +53,6 @@ func (d driver) runCodexOn(ctx context.Context, given reviewerBrief, run Record)
 		return ended, nil
 	}
 	return ended, report
-}
-
-// codexCallOf is the run of Codex that run records, but for what it was given to
-// read. The record's ID names the run's files, so a driver that didn't start it
-// can find them, and no later run writes to them.
-func (d driver) codexCallOf(run Record) codexCall {
-	started := run.CodexStarted()
-	return codexCall{out: filepath.Join(d.runsDir(), run.ID), model: started.Model, effort: started.Effort}
-}
-
-// earlierCodexRuns are the runs of Codex that records hold since the task came to
-// its step, oldest first. records are from before a review starts, so the reviews
-// these runs were part of weren't finished. Why one of them failed isn't on
-// record: what they cost is all that's left of them.
-func (d driver) earlierCodexRuns(records []Record) []worker.CodexRun {
-	stay := sinceItCame(records)
-	var runs []worker.CodexRun
-	for _, r := range records {
-		started := r.CodexStarted()
-		if started == nil || !slices.ContainsFunc(stay, func(entry Record) bool { return entry.ID == started.Step }) {
-			continue
-		}
-		runs = append(runs, worker.CodexRun{Cost: d.costOnRecord(r), Failed: "the review it was part of wasn't finished"})
-	}
-	return runs
-}
-
-// costOnRecord is what the run of Codex that run records cost, by the files it
-// left. Codex writes its last event as it ends, which says how long it took.
-func (d driver) costOnRecord(run Record) string {
-	call := d.codexCallOf(run)
-	if host := run.CodexStarted().Host; host != d.Host {
-		return "not reported: it ran on " + host
-	}
-	events, err := os.Stat(call.events())
-	if err != nil {
-		return "not reported: " + err.Error()
-	}
-	return codexCost(call.cost(events.ModTime().Sub(run.At)), call)
 }
 
 // codexCost is what the run call made cost, and why its tokens are missing when

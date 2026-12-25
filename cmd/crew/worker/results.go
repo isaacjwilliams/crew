@@ -217,7 +217,7 @@ type (
 		// Reviewers are those that ran, and Failed those of them that didn't report.
 		Reviewers []string   `json:"reviewers"`
 		Failed    []string   `json:"failed,omitempty"`
-		CodexRuns []CodexRun `json:"codex_runs,omitempty"` // every run of Codex the review took, oldest first
+		CodexRuns []CodexRun `json:"codex_runs,omitempty"` // each run of Codex by the driver that finished the review, in order
 		Findings  []Finding  `json:"findings"`             // in the order the review numbers them; none: nothing wrong
 	}
 	// CodexRun is one run of Codex. It's no agent call, so no call_ended record
