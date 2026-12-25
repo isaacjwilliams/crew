@@ -65,16 +65,12 @@ func (d driver) readPRComments() (prComments, error) {
 		inlineComment: "repos/{owner}/{repo}/pulls/" + num + "/comments",
 		convoComment:  "repos/{owner}/{repo}/issues/" + num + "/comments",
 	} {
-		out, err := d.gh("api", endpoint, "--paginate", "--jq", ".[]")
-		if err != nil {
-			return prComments{}, err
-		}
-		comments, err := commentsIn(endpoint, []byte(out))
+		comments, err := d.ghList(endpoint)
 		if err != nil {
 			return prComments{}, err
 		}
 		for _, cm := range comments {
-			onPR.byKey[cm.roundComment(kind).key()] = prComment{cm, kind}
+			onPR.byKey[commentKey(kind, cm.ID.String())] = prComment{cm, kind}
 		}
 	}
 	return onPR, nil
@@ -113,14 +109,14 @@ func (d driver) postReply(onPR prComments, r worker.Reply) error {
 	if cm.kind == inlineComment {
 		// Once the comment that opened the thread is deleted, GitHub has nothing to
 		// take the reply under, so it goes in the conversation.
-		root := UserComment{Kind: inlineComment, ID: cm.threadRoot()}
-		if _, there := onPR.byKey[root.key()]; there {
-			endpoint = "repos/{owner}/{repo}/pulls/" + num + "/comments/" + root.ID + "/replies"
+		root := cm.threadRoot()
+		if _, there := onPR.byKey[commentKey(inlineComment, root)]; there {
+			endpoint = "repos/{owner}/{repo}/pulls/" + num + "/comments/" + root + "/replies"
 		}
 	}
 	text := cm.linkedQuote(cm.kind) + "\n\n" + r.Text + d.changedIn(r.Commits)
 	body := commentBody(text, replyTag(r.Comment))
-	_, err := d.ghGiven(body, "api", "--silent", endpoint, "-F", "body=@-")
+	_, err := d.ghWithStdin(body, "api", "--silent", endpoint, "-F", "body=@-")
 	if err == nil {
 		return nil
 	}

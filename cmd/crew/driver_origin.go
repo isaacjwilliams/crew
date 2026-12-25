@@ -346,11 +346,11 @@ func (d driver) evidenceOnOrigin() error {
 
 // gh runs gh in the project's clone, for a step's work that needs GitHub, and
 // returns what it printed. A gh that fails is a wait, with what gh said.
-func (d driver) gh(args ...string) (string, error) { return d.ghGiven("", args...) }
+func (d driver) gh(args ...string) (string, error) { return d.ghWithStdin("", args...) }
 
-// ghGiven is gh with stdin to read. A comment's text goes there: Linux takes no
+// ghWithStdin is gh with stdin to read. A comment's text goes there: Linux takes no
 // single argument past 128 KB.
-func (d driver) ghGiven(stdin string, args ...string) (string, error) {
+func (d driver) ghWithStdin(stdin string, args ...string) (string, error) {
 	p, err := d.loadProject(d.task.Project())
 	if err != nil {
 		return "", err
@@ -364,6 +364,16 @@ func (d driver) ghGiven(stdin string, args ...string) (string, error) {
 		return "", waitOn(said.Bytes(), err)
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// ghList reads every comment at a gh API endpoint that lists them, as
+// Project.ghList does, but a gh that fails is a wait.
+func (d driver) ghList(endpoint string) ([]ghComment, error) {
+	out, err := d.gh("api", endpoint, "--paginate", "--jq", ".[]")
+	if err != nil {
+		return nil, err
+	}
+	return commentsIn(endpoint, []byte(out))
 }
 
 // driveLog is the file crew's own lines about the task go in.

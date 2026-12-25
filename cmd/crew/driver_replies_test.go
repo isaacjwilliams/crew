@@ -46,6 +46,12 @@ func repliesToAll() []worker.Reply {
 	}
 }
 
+// replyTo is the one of replies that answers comment, to change.
+func replyTo(replies []worker.Reply, comment string) *worker.Reply {
+	i := slices.IndexFunc(replies, func(r worker.Reply) bool { return r.Comment == comment })
+	return &replies[i]
+}
+
 // returningAnswers is a turn that returns repliesToAll.
 func returningAnswers() string { return returning(worker.Answered{Replies: repliesToAll()}) }
 
@@ -77,11 +83,11 @@ func (f testCrew) wantPosted(t *testing.T, want ...string) {
 }
 
 // Each reply says which comment it answers, what was done, and in which commits.
-func TestARepliesText(t *testing.T) {
+func TestAReplyQuotesItsCommentAndNamesItsCommits(t *testing.T) {
 	f, task, wt := commentedPR(t)
 	replies := repliesToAll()
 	head := wt.git("rev-parse", "HEAD")
-	replies[1].Commits = []worker.Commit{worker.Commit(head)}
+	replyTo(replies, "inline comment 9").Commits = []worker.Commit{worker.Commit(head)}
 	f.driveTurns(t, task, takingTurns(t, func() string { return returning(worker.Answered{Replies: replies}) }))
 
 	f.wantPosted(t, allPosted...)
@@ -95,8 +101,10 @@ func TestARepliesText(t *testing.T) {
 		reply("[Comment](u10): Why?", "It keeps the pages short.", "comment 10"),
 	}
 	var got []string
-	for _, cm := range slices.Concat(f.fakes.gh.Inline[2:], f.fakes.gh.Comments[1:]) {
-		got = append(got, cm.Body)
+	for _, cm := range slices.Concat(f.fakes.gh.Inline, f.fakes.gh.Comments) {
+		if strings.Contains(cm.Body, "<!-- crew reply: ") {
+			got = append(got, cm.Body)
+		}
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("the replies are\n%s\nwant\n%s", strings.Join(got, "\n---\n"), strings.Join(want, "\n---\n"))
@@ -153,6 +161,7 @@ func TestRepliesWaitForGitHub(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, _ := commentedPR(t)
+			// On the PR already, and in no round until commented records one below.
 			f.fakes.gh.Comments = append(f.fakes.gh.Comments, fakeComment{ID: 12, Login: "me", Body: "And this?"})
 			a := takingTurns(t, func() string {
 				c.outage(&f.fakes.gh)
@@ -168,7 +177,7 @@ func TestRepliesWaitForGitHub(t *testing.T) {
 			f.fakes.gh.Down, f.fakes.gh.Refuses = false, nil
 			calls := f.driveTurns(t, task, a)
 
-			f.wantPosted(t, slices.Insert(slices.Clone(allPosted), 1, "comment 12 in the conversation")...)
+			f.wantPosted(t, slices.Sorted(slices.Values(append([]string{"comment 12 in the conversation"}, allPosted...)))...)
 			if len(calls) != 2 {
 				t.Errorf("crew made %d calls, want one for each round", len(calls))
 			}
@@ -182,16 +191,18 @@ func TestRepliesWaitForGitHub(t *testing.T) {
 func TestAReplyGitHubNeverTakesHoldsUpNothing(t *testing.T) {
 	notNine := []string{allPosted[0], allPosted[1], allPosted[3]}
 	for name, c := range map[string]struct {
-		refused func(gh *fakeGH, nine *worker.Reply)
+		refused func(gh *fakeGH, replies []worker.Reply)
 		posted  []string
 		comment string // the first one given up
 		why     string
 	}{
-		"its comment deleted": {func(gh *fakeGH, _ *worker.Reply) { gh.Comments = nil },
+		"its comment deleted": {func(gh *fakeGH, _ []worker.Reply) { gh.Comments = nil },
 			allPosted[1:], "comment 10", "the comment is no longer on the PR"},
-		"its text too long": {func(_ *fakeGH, nine *worker.Reply) { nine.Text = strings.Repeat("界", 65536) },
+		"its text too long": {func(_ *fakeGH, replies []worker.Reply) {
+			replyTo(replies, "inline comment 9").Text = strings.Repeat("界", 65536)
+		},
 			notNine, "inline comment 9", "characters long, and GitHub takes 65536"},
-		"the conversation locked": {func(gh *fakeGH, _ *worker.Reply) {
+		"the conversation locked": {func(gh *fakeGH, _ []worker.Reply) {
 			gh.Locked = true
 			gh.Refuses = func(string) string { return "gh: Forbidden (HTTP 403)" }
 		}, nil, "inline comment 9", "the PR's conversation is locked"},
@@ -200,7 +211,7 @@ func TestAReplyGitHubNeverTakesHoldsUpNothing(t *testing.T) {
 			f, task, _ := commentedPR(t)
 			f.driveTurns(t, task, takingTurns(t, func() string {
 				replies := repliesToAll()
-				c.refused(&f.fakes.gh, &replies[1])
+				c.refused(&f.fakes.gh, replies)
 				return returning(worker.Answered{Replies: replies})
 			}))
 			f.wantPosted(t, c.posted...)
@@ -263,7 +274,7 @@ func TestRepliesWaitForTheBranchOnOrigin(t *testing.T) {
 					putRight = block(t, f, wt)
 				}
 				replies := repliesToAll()
-				replies[1].Commits = []worker.Commit{worker.Commit(head)}
+				replyTo(replies, "inline comment 9").Commits = []worker.Commit{worker.Commit(head)}
 				return returning(worker.Answered{Replies: replies})
 			})
 			f.fakes.gh.Posted = func() {
@@ -305,7 +316,7 @@ func TestARefusedReturnPostsNoReply(t *testing.T) {
 	missing := strings.Repeat("a", 40)
 	calls := f.driveTurns(t, task, takingTurns(t, func() string {
 		replies := repliesToAll()
-		replies[3].Commits = []worker.Commit{worker.Commit(missing)}
+		replyTo(replies, "comment 10").Commits = []worker.Commit{worker.Commit(missing)}
 		return returning(worker.Answered{Replies: replies})
 	}, func() string {
 		f.wantPosted(t)
