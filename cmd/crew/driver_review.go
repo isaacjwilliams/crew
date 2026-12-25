@@ -20,14 +20,18 @@ import (
 // start over with each driver.
 const reviewerTries = 2
 
-// review runs the reviewers of the task at p, which is at step. crew can't
-// record what they return yet, so the task goes no further.
+// review runs the reviewers of the task at p, which is at step, and records what
+// they return with the move it leads to.
 func (d driver) review(p taskPlace, step worker.Reviewing) error {
-	reviewed, err := d.runReviewers(p, step, "") // the earlier reviews come with recording them
+	earlier, err := d.writeEarlierReviews(p)
+	if err != nil {
+		return err
+	}
+	reviewed, err := d.runReviewers(p, step, earlier)
 	if err != nil || reviewed == nil {
 		return err
 	}
-	return fail("%s stays at %s: its reviewers are done, but crew can't record a review yet", d.task.ID(), step.Name())
+	return d.recordReview(step, *reviewed)
 }
 
 // runReviewers has the task's reviewers read its next range: the Claude

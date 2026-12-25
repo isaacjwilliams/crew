@@ -32,10 +32,7 @@ func (t Task) AutomatedReviews() ([]AutomatedReview, error) {
 // stops before it has.
 func recordedReviews(records []Record) []AutomatedReview {
 	var reviews []AutomatedReview
-	for _, rr := range reviewRecords(records) {
-		if !rr.whole() {
-			continue
-		}
+	for _, rr := range wholeReviews(records) {
 		review := *rr.AutomatedReview()
 		review.At = rr.At
 		for _, f := range rr.findings {
@@ -44,6 +41,12 @@ func recordedReviews(records []Record) []AutomatedReview {
 		reviews = append(reviews, review)
 	}
 	return reviews
+}
+
+// wholeReviews are the reviews on record whose findings are all recorded, in
+// the order of their numbers.
+func wholeReviews(records []Record) []recordedReview {
+	return slices.DeleteFunc(reviewRecords(records), func(r recordedReview) bool { return !r.whole() })
 }
 
 // A recordedReview is a review's record, with its findings'.
