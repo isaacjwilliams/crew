@@ -357,32 +357,33 @@ func parseRecord(line []byte) (Record, error) {
 // doesn't know, in the record or in a payload.
 func decodeRecord(object []byte) (r Record, payloads map[string]Payload, err error) {
 	dec := json.NewDecoder(bytes.NewReader(object))
+	dec.DisallowUnknownFields()
 	if t, _ := dec.Token(); t != json.Delim('{') {
 		return r, nil, errors.New("a record is a JSON object")
 	}
 	payloads = map[string]Payload{}
 	for dec.More() {
 		t, _ := dec.Token() // parseRecord has read the object, so each key is a string
-		key := t.(string)
-		var value json.RawMessage
-		if err := dec.Decode(&value); err != nil {
-			return r, nil, err
-		}
-		switch key {
+		switch key := t.(string); key {
 		case "id":
-			err = json.Unmarshal(value, &r.ID)
+			err = dec.Decode(&r.ID)
 		case "at":
-			err = json.Unmarshal(value, &r.At)
+			err = dec.Decode(&r.At)
 		case "by":
-			err = json.Unmarshal(value, &r.By)
+			err = dec.Decode(&r.By)
 		case "after":
-			err = json.Unmarshal(value, &r.After)
+			err = dec.Decode(&r.After)
 		default:
-			var p Payload
-			if p, err = decodePayload(key, value); p != nil {
-				payloads[key] = p
-			} else {
+			kind, ok := payloadTypes[key]
+			if !ok {
+				return r, nil, fmt.Errorf("json: unknown field %q", key)
+			}
+			p := reflect.New(kind) // points to the payload's own pointer, which a null leaves nil
+			err = dec.Decode(p.Interface())
+			if p.Elem().IsNil() {
 				delete(payloads, key) // a later null clears it, as it would a field
+			} else {
+				payloads[key] = p.Elem().Interface().(Payload)
 			}
 		}
 		if err != nil {
@@ -390,22 +391,6 @@ func decodeRecord(object []byte) (r Record, payloads map[string]Payload, err err
 		}
 	}
 	return r, payloads, nil
-}
-
-// decodePayload is the payload of the kind written under key, or nil for a
-// payload written as null.
-func decodePayload(key string, value json.RawMessage) (Payload, error) {
-	t, ok := payloadTypes[key]
-	if !ok {
-		return nil, fmt.Errorf("json: unknown field %q", key)
-	}
-	if string(value) == "null" {
-		return nil, nil
-	}
-	p := reflect.New(t.Elem()).Interface().(Payload)
-	dec := json.NewDecoder(bytes.NewReader(value))
-	dec.DisallowUnknownFields()
-	return p, dec.Decode(p)
 }
 
 // check says what's missing from a record or wrong with it.

@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"runtime"
 	"sync"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
@@ -157,11 +156,12 @@ func (c *statusCache) of(t Task) stepStatus {
 	return r.status()
 }
 
-// warmStatuses reads the status of every task into stepStatuses, many at
-// a time, for a command about to ask for them all.
+// warmStatuses reads the status of every task into stepStatuses, for a command
+// about to ask for them all. It reads four at a time: more take as long, and
+// use twice the CPU.
 func (c *Crew) warmStatuses() {
 	var wg sync.WaitGroup
-	slots := make(chan struct{}, runtime.GOMAXPROCS(0))
+	slots := make(chan struct{}, 4)
 	for _, t := range c.tasks("") {
 		slots <- struct{}{}
 		wg.Go(func() {
