@@ -80,10 +80,20 @@ func (t Task) recordCICause(head string, branchCaused bool) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if caused, said := ciWordsByHead(records)[head].latest(); said && caused == branchCaused {
+	cause := newCICause(records, head, branchCaused)
+	if cause == nil {
 		return false, nil
 	}
 	r := newRecord("crew ci-summary", records)
-	r.Payload = &CICause{Head: head, BranchCaused: branchCaused}
+	r.Payload = cause
 	return true, t.AddRecords(r)
+}
+
+// newCICause is the word to record on the red CI on head, or nil when the latest
+// word on it says so already.
+func newCICause(records []Record, head string, branchCaused bool) *CICause {
+	if caused, said := ciWordsByHead(records)[head].latest(); said && caused == branchCaused {
+		return nil
+	}
+	return &CICause{Head: head, BranchCaused: branchCaused}
 }

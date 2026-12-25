@@ -7,6 +7,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -42,13 +43,11 @@ func (p *Project) gh(args ...string) *exec.Cmd {
 	return cmd
 }
 
-// ghOutput runs gh and returns its output, leaving its errors on crew's stderr.
-func (p *Project) ghOutput(args ...string) ([]byte, error) { return p.ghSaying(os.Stderr, args...) }
-
-// ghSaying is ghOutput with gh's errors written to said.
-func (p *Project) ghSaying(said io.Writer, args ...string) ([]byte, error) {
+// ghOutput runs gh and returns its output, leaving its errors on crew's stderr,
+// or in p.ghErrs.
+func (p *Project) ghOutput(args ...string) ([]byte, error) {
 	cmd := p.gh(args...)
-	cmd.Stderr = said
+	cmd.Stderr = cmp.Or[io.Writer](p.ghErrs, os.Stderr)
 	return p.tools.output(cmd, ghLimitOf(args))
 }
 
@@ -217,9 +216,9 @@ func (t Task) askOnce(by string, qs []Question) ([]Record, error) {
 }
 
 // ghList reads every page of a list endpoint: one object per line, as
-// `--paginate --jq '.[]'` prints them. What gh says of a failure goes to said.
-func (p *Project) ghList(said io.Writer, endpoint string) ([]ghComment, error) {
-	out, err := p.ghSaying(said, "api", endpoint, "--paginate", "--jq", ".[]")
+// `--paginate --jq '.[]'` prints them.
+func (p *Project) ghList(endpoint string) ([]ghComment, error) {
+	out, err := p.ghOutput("api", endpoint, "--paginate", "--jq", ".[]")
 	if err != nil {
 		return nil, quietly(err)
 	}
@@ -336,7 +335,7 @@ func (c *Crew) feedback(p *Project, t Task, since, by, note string) ([]Record, e
 	}
 	stamp := time.Now().UTC().Format("2006-01-02T15:04:05Z")
 
-	allReviews, err := p.ghList(os.Stderr, "repos/{owner}/{repo}/pulls/"+num+"/reviews")
+	allReviews, err := p.ghList("repos/{owner}/{repo}/pulls/" + num + "/reviews")
 	if err != nil {
 		return nil, err
 	}
@@ -345,7 +344,7 @@ func (c *Crew) feedback(p *Project, t Task, since, by, note string) ([]Record, e
 	for _, r := range allReviews {
 		reviewOf[r.ID.String()] = r
 	}
-	allInline, err := p.ghList(os.Stderr, "repos/{owner}/{repo}/pulls/"+num+"/comments")
+	allInline, err := p.ghList("repos/{owner}/{repo}/pulls/" + num + "/comments")
 	if err != nil {
 		return nil, err
 	}
@@ -364,7 +363,7 @@ func (c *Crew) feedback(p *Project, t Task, since, by, note string) ([]Record, e
 		}
 		return (r == nil || r.State != "PENDING") && at > since
 	})
-	allConvo, err := p.ghList(os.Stderr, "repos/{owner}/{repo}/issues/"+num+"/comments")
+	allConvo, err := p.ghList("repos/{owner}/{repo}/issues/" + num + "/comments")
 	if err != nil {
 		return nil, err
 	}
@@ -868,7 +867,7 @@ func cmdReviewSummary(c *Crew, args []string) error {
 		return err
 	}
 	num := t.PRNumber()
-	edited, err := p.postOrEditComment(os.Stderr, num, me, summaryMarker(review), text)
+	edited, err := p.postOrEditComment(num, me, summaryMarker(review), text)
 	if err != nil {
 		return err
 	}
@@ -904,23 +903,22 @@ func commentBody(text string, markers ...string) string {
 // postOrEditComment posts text on PR #num, tagged with marker, which finds it
 // again, and with replyMarker, which keeps crew feedback from reading it back as
 // the user's feedback. When this GitHub account (me) has a comment with that
-// marker there already, it edits that one to text instead, and says so. What gh
-// says of a failure goes to said.
-func (p *Project) postOrEditComment(said io.Writer, num, me, marker, text string) (edited bool, err error) {
+// marker there already, it edits that one to text instead, and says so.
+func (p *Project) postOrEditComment(num, me, marker, text string) (edited bool, err error) {
 	body := commentBody(text, marker)
-	comments, err := p.ghList(said, "repos/{owner}/{repo}/issues/"+num+"/comments")
+	comments, err := p.ghList("repos/{owner}/{repo}/issues/" + num + "/comments")
 	if err != nil {
 		return false, err
 	}
 	for _, cm := range comments {
 		if cm.whose(me) == "me" && strings.Contains(cm.Body, marker) {
-			if _, err := p.ghSaying(said, "api", "--silent", "--method", "PATCH", "repos/{owner}/{repo}/issues/comments/"+cm.ID.String(), "-f", "body="+body); err != nil {
+			if _, err := p.ghOutput("api", "--silent", "--method", "PATCH", "repos/{owner}/{repo}/issues/comments/"+cm.ID.String(), "-f", "body="+body); err != nil {
 				return false, quietly(err)
 			}
 			return true, nil
 		}
 	}
-	if _, err := p.ghSaying(said, "api", "--silent", "repos/{owner}/{repo}/issues/"+num+"/comments", "-f", "body="+body); err != nil {
+	if _, err := p.ghOutput("api", "--silent", "repos/{owner}/{repo}/issues/"+num+"/comments", "-f", "body="+body); err != nil {
 		return false, quietly(err)
 	}
 	return false, nil

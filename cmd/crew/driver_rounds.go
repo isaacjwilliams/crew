@@ -12,12 +12,15 @@ import "github.com/isaacjwilliams/crew/cmd/crew/worker"
 // holds, when some of it is pending: red CI, so far. Each other kind comes with
 // its step. The move's record names the newest round it takes up.
 func (d driver) takeUpRound(records []Record, step worker.WithUser) (took bool, err error) {
-	_, upTo := takenUp(records, worker.FixingCI{})
 	red := redCIRounds(records)
-	if len(red) == 0 || red[len(red)-1].Number <= upTo {
+	if len(red) == 0 {
 		return false, nil
 	}
-	return true, d.makeMove(step, stepMove{"CIRed", step.CIRed()}, func(s *Stepped) { s.Round = red[len(red)-1].Number })
+	newest := red[len(red)-1].Number
+	if _, upTo := takenUp(records, worker.FixingCI{}); newest <= upTo {
+		return false, nil
+	}
+	return true, d.makeMove(step, stepMove{"CIRed", step.CIRed()}, func(s *Stepped) { s.Round = newest })
 }
 
 // takenUp is the numbers between which the last move into step took up rounds:

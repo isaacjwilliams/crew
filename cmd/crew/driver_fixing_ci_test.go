@@ -20,8 +20,7 @@ func redTask(t *testing.T) (testCrew, Task, gitRepo) {
 	t.Helper()
 	f, task, sha := prTask(t)
 	f.fakes.gh.Login = "crewbot"
-	doc := strings.Replace(contents(t, task.Doc), "## Log\n", "## Review rounds\n\n## Log\n", 1)
-	if err := os.WriteFile(task.Path, []byte(doc), 0o644); err != nil {
+	if err := task.AppendToSection("## Review rounds", ""); err != nil {
 		t.Fatal(err)
 	}
 	f.recordAll(t, task, sha)
@@ -421,5 +420,26 @@ func TestCheckCIExplained(t *testing.T) {
 		noWhy + "\nit says the branch caused the red CI (branch_caused), but not what fixed it (done)\n" + uncommitted, uncommitted, ""}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("crew says of the returns\n%q\nwant\n%q", got, want)
+	}
+}
+
+// The CI comment crew posts is laid out and worded as templates/ci-comment.md,
+// which an agent fills in for crew ci-summary, has it.
+func TestCICommentFollowsItsTemplate(t *testing.T) {
+	file, err := os.ReadFile("../../templates/ci-comment.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := strings.Join(strings.Fields(string(file)), " ")
+	for _, said := range []string{rerunPassed, rerunFailed, needsRerun} {
+		if !strings.Contains(template, notTheBranch+said) {
+			t.Errorf("the template doesn't have %q", notTheBranch+said)
+		}
+	}
+	_, layout, _ := strings.Cut(string(file), "-->\n")
+	got := ciComment(RedCI{Head: "<short sha>", Checks: []string{"<check>", "<check>"}},
+		"<the cause, in a sentence or two: what the log showed>", "<from the list above>")
+	if got != layout {
+		t.Errorf("ciComment writes:\n%s\nthe template has:\n%s", got, layout)
 	}
 }

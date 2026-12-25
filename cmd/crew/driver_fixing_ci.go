@@ -147,25 +147,37 @@ func (d driver) settleRedCI(r worker.CIExplained) error {
 	why, done := strings.TrimSpace(r.Why), strings.TrimSpace(r.Done)
 	comments := make([]string, len(red))
 	for i, ci := range red {
-		if comments[i] = done; !r.BranchCaused {
-			rerun, err := d.rerunRedCI(ci.Head)
-			if err != nil {
-				return err
-			}
-			what := strings.TrimSpace(rerun + " " + done)
-			comments[i] = "Nothing in this PR caused it. " + cmp.Or(what, needsRerun)
+		if r.BranchCaused {
+			comments[i] = ciComment(ci, why, done)
+			continue
 		}
+		rerun, err := d.rerunRedCI(ci.Head)
+		if err != nil {
+			return err
+		}
+		what := strings.TrimSpace(rerun + " " + done)
+		comments[i] = ciComment(ci, why, notTheBranch+cmp.Or(what, needsRerun))
+	}
+	me, err := d.ghLogin()
+	if err != nil {
+		return waitOn(nil, err)
 	}
 	p, err := d.loadProject(d.task.Project())
 	if err != nil {
 		return err
 	}
+	var said bytes.Buffer
+	p.ghErrs = &said
 	for i, ci := range red {
-		var said bytes.Buffer
-		if _, err := d.postCISummary(&said, p, d.task, ci.Head, ciComment(ci, why, comments[i])); err != nil {
+		if _, err := p.postOrEditComment(d.task.PRNumber(), me, ciSummaryMarker(ci.Head), comments[i]); err != nil {
 			return waitOn(said.Bytes(), err)
 		}
-		if err := d.recordCISummary(d.task, ci.Head, r.BranchCaused); err != nil {
+		cause := newCICause(records, ci.Head, r.BranchCaused)
+		if cause == nil {
+			continue
+		}
+		err := d.write("cause of red CI on "+ci.Head, func(add func(Payload) Record) error { add(cause); return nil })
+		if err != nil {
 			return err
 		}
 	}
@@ -173,14 +185,20 @@ func (d driver) settleRedCI(r worker.CIExplained) error {
 }
 
 // ciComment is why CI was red on a commit, and what was done, as crew says it on
-// the PR: templates/ci-comment.md, filled in.
+// the PR, laid out and worded as templates/ci-comment.md has it.
 func ciComment(ci RedCI, why, done string) string {
 	return fmt.Sprintf("## CI was red\n\n**What failed:** %s on %s.\n\n**Why:** %s\n\n**What was done:** %s\n",
 		strings.Join(ci.Checks, ", "), ci.Head, why, done)
 }
 
-// needsRerun is what the PR is told of red CI that crew can't have run again.
-const needsRerun = "It needs someone to rerun it."
+// What the PR is told was done about red CI the branch didn't cause, in
+// templates/ci-comment.md's words.
+const (
+	notTheBranch = "Nothing in this PR caused it. "
+	rerunPassed  = "A rerun of the failed jobs passed."
+	rerunFailed  = "The rerun failed again, so it's waiting on a person."
+	needsRerun   = "It needs someone to rerun it."
+)
 
 // rerunRedCI has GitHub run the failed jobs on the red commit head again, and
 // says how that went, for the PR. It says nothing when no GitHub Actions run is
@@ -201,28 +219,31 @@ func (d driver) rerunRedCI(head string) (string, error) {
 	}
 	firstRed := func(r ciRun) bool { return r.Attempt == 1 && r.failed() }
 	var refused error
-	for _, r := range runsOn(runs, head, firstRed) {
-		_, err := d.gh("run", "rerun", fmt.Sprint(r.ID), "--failed")
-		refused = errors.Join(refused, err)
+	if red := runsOn(runs, head, firstRed); len(red) > 0 {
+		for _, r := range red {
+			_, err := d.gh("run", "rerun", fmt.Sprint(r.ID), "--failed")
+			refused = errors.Join(refused, err)
+		}
+		// What GitHub took is running now. What it didn't is still red on its
+		// first attempt.
+		if runs, err = d.ciRuns(); err != nil {
+			return "", err
+		}
 	}
-	// What GitHub took is running now. What it didn't is still red on its first
-	// attempt, if GitHub can be read: it's this step's wait when it can't.
-	if runs, err = d.ciRuns(); err != nil {
-		return "", err
-	}
+	notRerun := len(runsOn(runs, head, firstRed)) > 0
 	reran := runsOn(runs, head, func(r ciRun) bool { return r.Attempt > 1 })
 	switch {
 	case len(runsOn(runs, head, ciRun.going)) > 0:
 		return "", wait{"CI", "GitHub Actions is still running jobs on " + head}
-	case len(runsOn(runs, head, firstRed)) > 0 && refused == nil:
+	case notRerun && refused == nil:
 		return "", wait{"CI", "GitHub Actions hasn't started the rerun on " + head + " yet"}
-	case len(runsOn(runs, head, firstRed)) > 0:
+	case notRerun:
 		d.noteWait("GitHub didn't rerun the failed jobs on "+head, refused)
 		return needsRerun, nil
 	case slices.ContainsFunc(reran, func(r ciRun) bool { return !r.passed() }):
-		return "The rerun failed again, so it's waiting on a person.", nil
+		return rerunFailed, nil
 	case len(reran) > 0:
-		return "A rerun of the failed jobs passed.", nil
+		return rerunPassed, nil
 	}
 	return "", nil
 }

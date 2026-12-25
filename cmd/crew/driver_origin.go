@@ -352,9 +352,8 @@ func (d driver) gh(args ...string) (string, error) {
 		return "", err
 	}
 	var said bytes.Buffer
-	cmd := p.gh(args...)
-	cmd.Stderr = &said
-	out, err := p.tools.output(cmd, ghLimitOf(args))
+	p.ghErrs = &said
+	out, err := p.ghOutput(args...)
 	if err != nil {
 		return "", waitOn(said.Bytes(), err)
 	}

@@ -10,8 +10,6 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
-	"io"
-	"os"
 	"slices"
 	"strings"
 )
@@ -287,35 +285,24 @@ func cmdCISummary(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
-	edited, err := c.postCISummary(os.Stderr, p, t, head, text)
+	me, err := c.ghLogin()
+	if err != nil {
+		return err
+	}
+	num := t.PRNumber()
+	edited, err := p.postOrEditComment(num, me, ciSummaryMarker(head), text)
 	if err != nil {
 		return err
 	}
 	if edited {
-		fmt.Printf("updated the CI summary for %s on PR #%s\n", head, t.PRNumber())
+		fmt.Printf("updated the CI summary for %s on PR #%s\n", head, num)
 	} else {
-		fmt.Printf("posted the CI summary for %s on PR #%s\n", head, t.PRNumber())
+		fmt.Printf("posted the CI summary for %s on PR #%s\n", head, num)
 	}
-	return c.recordCISummary(t, head, branchCaused)
-}
-
-// postCISummary posts text on t's PR as why CI was red on head, or edits the
-// comment that says so already. What gh says of a failure goes to said.
-func (c *Crew) postCISummary(said io.Writer, p *Project, t Task, head, text string) (edited bool, err error) {
-	me, err := c.ghLogin()
-	if err != nil {
-		return false, err
-	}
-	return p.postOrEditComment(said, t.PRNumber(), me, ciSummaryMarker(head), text)
-}
-
-// recordCISummary records whether t's branch caused the red CI on head, once
-// the summary is posted. It records only what the latest word on head doesn't
-// say already, and commits the ledger even then, so after a write that failed, or
-// a stop, doing both again edits the same comment and records and commits what's
-// missing.
-func (c *Crew) recordCISummary(t Task, head string, branchCaused bool) error {
-	defer c.unlock()
+	// What the worker found is recorded only when its latest word doesn't say
+	// so already, and the ledger is committed even when it does, so if the
+	// write fails after the post, or the run stops, running the command again
+	// edits the same comment and records and commits what's missing.
 	if err := c.lock(); err != nil {
 		return err
 	}
@@ -326,6 +313,6 @@ func (c *Crew) recordCISummary(t Task, head string, branchCaused bool) error {
 	if recorded {
 		t.Touch()
 	}
-	c.commit("ci-summary " + t.Project() + "/" + t.ID())
+	c.commit("ci-summary " + p.Name + "/" + t.ID())
 	return nil
 }

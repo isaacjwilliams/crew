@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -107,7 +108,8 @@ type Project struct {
 	Dir      string
 	Home     string // the crew home it's in
 	Settings Settings
-	tools    tools // the tools of the Crew that loaded it
+	tools    tools     // the tools of the Crew that loaded it
+	ghErrs   io.Writer // where ghOutput leaves gh's errors: crew's stderr when nil
 }
 
 func (p *Project) Repo() string          { return p.Settings["REPO"] }

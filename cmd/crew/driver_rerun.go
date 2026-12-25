@@ -158,19 +158,12 @@ func answerTo(records []Record, id string) (*Question, *Answered) {
 
 // callPrompt is the prompt of step's next call, in session: the step's own, then
 // the red CI a FixingCI call settles, why crew sent the task there, if crew did,
-// and what the step's earlier calls leave the next one to know. It's a wait when
-// GitHub is out of reach for the red CI. When the session's last call returned,
-// the session holds all but the newest part, so the call is told that part
-// alone. The step's own prompt would have it do the step again.
+// and what the step's earlier calls leave the next one to know. When the
+// session's last call returned, the session holds all but the newest part, so the
+// call is told that part alone. The step's own prompt would have it do the step
+// again. The red CI is read from GitHub, so it's a wait when that's out of reach.
 func (d driver) callPrompt(records []Record, step worker.Caller, session string, tried tries) (string, error) {
 	var left []string
-	if _, fixing := step.(worker.FixingCI); fixing {
-		red, err := d.redCITold(records)
-		if err != nil {
-			return "", err
-		}
-		left = append(left, red)
-	}
 	if why := sinceItCame(records)[0].Stepped().Why; why != "" {
 		left = append(left, reasonTold(why))
 	}
@@ -188,7 +181,15 @@ func (d driver) callPrompt(records []Record, step worker.Caller, session string,
 	if err != nil {
 		return "", err
 	}
-	return strings.Join(append([]string{own}, left...), "\n\n"), nil
+	told := []string{own}
+	if _, fixing := step.(worker.FixingCI); fixing {
+		red, err := d.redCITold(records)
+		if err != nil {
+			return "", err
+		}
+		told = append(told, red)
+	}
+	return strings.Join(append(told, left...), "\n\n"), nil
 }
 
 // lastReturned says whether the session's last call was the step's, made since
