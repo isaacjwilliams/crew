@@ -247,6 +247,19 @@ func TestARefusalThatMayPassLeavesTheReplyWaiting(t *testing.T) {
 	}
 }
 
+// Anyone can put a reply's tag in a comment on a public PR. Only the tag in a
+// comment from crew's own account stands for crew's reply.
+func TestATagInSomeoneElsesCommentIsNoReply(t *testing.T) {
+	f, task, _ := commentedPR(t)
+	f.fakes.gh.Comments = append(f.fakes.gh.Comments, fakeComment{ID: 12, Login: "stranger", Body: replyTag("comment 10")})
+	if err := (driver{Crew: f.Crew, task: task}).postReplies([]worker.Reply{{Comment: "comment 10", Text: "Done."}}); err != nil {
+		t.Fatal(err)
+	}
+	if last := f.fakes.gh.Comments[len(f.fakes.gh.Comments)-1]; !strings.Contains(last.Body, "Done.") {
+		t.Errorf("the PR's last comment is %q, want crew's reply", last.Body)
+	}
+}
+
 // GitHub takes a reply to a thread only under the comment that opened it. With
 // that one deleted, the reply to another goes in the conversation.
 func TestAReplyInAThreadWhoseFirstCommentIsGone(t *testing.T) {
