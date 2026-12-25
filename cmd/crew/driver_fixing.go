@@ -21,40 +21,43 @@ const maxFailedGathers = 3
 // FixingEvidence. No other move does.
 const moveSomeFailed = "SomeFailed"
 
-// readFixed reads the return of step's call. Whether it changed the branch's own
-// work, whatever its commits, decides whether the fix is owed a review.
+// readFixed reads the return of step's call.
 func readFixed(step worker.FixingEvidence) reading {
-	return readResult(checkFixed, func(got *returned, r worker.Fixed) {
+	check := func(d driver, records []Record, r worker.Fixed) error { return checkFixed(d, step, records, r) }
+	return readResult(check, func(got *returned, r worker.Fixed) {
 		got.next = func(d driver) (stepMove, error) {
 			records, err := d.task.Records()
 			if err != nil {
 				return stepMove{}, err
 			}
-			unchanged, err := d.unchangedSinceFailing(records)
-			if err != nil {
-				return stepMove{}, err
-			}
-			if unchanged {
-				return stepMove{"FixedOutsideCode", step.FixedOutsideCode(r)}, nil
-			}
-			return stepMove{"Fixed", step.Fixed(r)}, nil
+			return d.afterFixing(step, records, r)
 		}
 	})
 }
 
-// checkFixed checks that a fixing call names the branch's head and, when the
-// branch's own work is still what the failed checks ran on, says what was done
-// instead. Whether the fix makes the checks hold is for the next gathering to show.
-func checkFixed(d driver, records []Record, r worker.Fixed) error {
-	err := namesHead(records, r.Head)
-	unchanged, compareErr := d.unchangedSinceFailing(records)
-	switch {
-	case compareErr != nil:
-		err = errors.Join(err, fmt.Errorf("crew couldn't compare the branch's work with what the failed checks ran on: %w", compareErr))
-	case unchanged && strings.TrimSpace(r.Summary) == "":
-		err = errors.Join(err, errors.New("the branch's own work is still what the failed checks ran on, and it doesn't say what was done instead of a code change (summary)"))
+// checkFixed checks that a call of step names the branch's head, and that its fix
+// has a move to make. Whether the fix makes the checks hold is for the next
+// gathering to show.
+func checkFixed(d driver, step worker.FixingEvidence, records []Record, r worker.Fixed) error {
+	_, err := d.afterFixing(step, records, r)
+	return errors.Join(namesHead(records, r.Head), err)
+}
+
+// afterFixing is the move out of step after the fix r. One that changed the
+// branch's own work, whatever its commits, is owed a review. One that didn't has
+// to say what was done instead, or it's no fix.
+func (d driver) afterFixing(step worker.FixingEvidence, records []Record, r worker.Fixed) (stepMove, error) {
+	unchanged, err := d.unchangedSinceFailing(records)
+	if err != nil {
+		return stepMove{}, fmt.Errorf("crew couldn't compare the branch's work with what the failed checks ran on: %w", err)
 	}
-	return err
+	if !unchanged {
+		return stepMove{"Fixed", step.Fixed(r)}, nil
+	}
+	if strings.TrimSpace(r.Summary) == "" {
+		return stepMove{}, errors.New("the branch's own work is still what the failed checks ran on, and it doesn't say what was done instead of a code change (summary)")
+	}
+	return stepMove{"FixedOutsideCode", step.FixedOutsideCode(r)}, nil
 }
 
 // unchangedSinceFailing says whether the branch's own work here is still what the

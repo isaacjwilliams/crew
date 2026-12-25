@@ -116,7 +116,7 @@ func TestCheckFixedRefusesACommitBeforeTheHead(t *testing.T) {
 	commitsAFix(wt)
 	head := wt.git("rev-parse", "HEAD")
 	records := append(recordsAfter(t, task, 0), Record{Payload: &CallEnded{Head: head}})
-	wantRefusal(t, checkFixed(driver{Crew: f.Crew, task: task}, records, worker.Fixed{Head: worker.Commit(old), Summary: "Sorted it."}),
+	wantRefusal(t, checkFixed(driver{Crew: f.Crew, task: task}, worker.FixingEvidence{}, records, worker.Fixed{Head: worker.Commit(old), Summary: "Sorted it."}),
 		"it gives "+old+" as the branch's head, which is "+head)
 }
 
