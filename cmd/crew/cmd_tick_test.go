@@ -609,7 +609,7 @@ func TestTickDoesItsOtherWorkBeforeItFailsWithSyncsLastLine(t *testing.T) {
 // A question on a task that's with the user, from a red CI round past the limit
 // say, waits on the user beside its PR: the task stays pr-open, and no tick tries
 // to set another status.
-func TestTickLeavesATaskOnTheWorkerMachineItsStatus(t *testing.T) {
+func TestTickLeavesADrivenTaskItsStatus(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.WithUser{}, "pr: "+testPR)
 	f.fakes.gh.PRs = []fakePR{prOpen()}

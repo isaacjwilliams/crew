@@ -1375,7 +1375,7 @@ exit 1
 - **Which call a stop holds.** A stop that comes while crew runs a step of its own holds the next call ([Watching and steering a call](#watching-and-steering-a-call)). Which step makes it depends on the move crew makes, so the driver keeps the stop until it reaches a `Caller` and passes that one to `Stop`.
 - **A call's return.** Its JSON is held to the schema by the agent (`--json-schema`, for Claude Code), then decoded into the result type by crew. A return that fails that check ([The steps](#the-steps)) is refused, and the step's call runs again (see [What crew checks](#what-crew-checks-of-a-result)).
 - **The rules around dispatch:** paused, `MAX_WORKERS`, a goal's slots, dependencies and go-aheads stay where they are, in `dispatchChecks`. They decide whether `Implementing` starts at all, from values.
-- **Status changes by hand.** `crew set TASK status` stays for the lead's own statuses (draft, ready, abandoned). For a task the machine holds, it abandons the task, takes an abandon back until the driver has made its last move, and marks as merged a task with the user that has no PR (`checkSetOnMachine`). It refuses anything else, and says what to use instead.
+- **Status changes by hand.** `crew set TASK status` stays for the lead's own statuses (draft, ready, abandoned). For a task the machine holds, it abandons the task, takes an abandon back until the driver has made its last move, and marks as merged a task with the user that has no PR (`checkSetDriven`). It refuses anything else, and says what to use instead.
 
 ### How each move is tested
 

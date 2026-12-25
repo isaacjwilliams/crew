@@ -1,8 +1,8 @@
 package main
 
-// The status a task on the worker machine has: the one its step gives it, until
-// the user merges or abandons it. Nobody sets it, and the status in the task's
-// file says nothing of it (plans/worker-state-machine.md, "Statuses").
+// The status of a driven task, one with a step on record: the one its step gives
+// it, until the user merges or abandons it. Nobody sets it, and the status in the
+// task's file says nothing of it (plans/worker-state-machine.md, "Statuses").
 
 import (
 	"bytes"
@@ -49,11 +49,11 @@ func statusAt(step worker.Step, move string, handedOver bool) (Status, error) {
 }
 
 // A stepStatus is what a task's records say of its status. The zero one is of a
-// task that isn't on the worker machine.
+// task no driver has run.
 type stepStatus struct {
-	onMachine bool
-	status    Status // Unknown when crew can't tell it, which err explains
-	err       error
+	driven bool
+	status Status // Unknown when crew can't tell it, which err explains
+	err    error
 }
 
 // statusFromRecords is the status of the task with these records. A merge or an
@@ -61,7 +61,7 @@ type stepStatus struct {
 // last move only later.
 func statusFromRecords(records []Record) stepStatus {
 	s := statusOfStep(records)
-	if over := endOfTask(records); s.onMachine && over != nil {
+	if over := endOfTask(records); s.driven && over != nil {
 		return stepStatus{true, over.status, nil}
 	}
 	return s
@@ -82,7 +82,7 @@ func statusOfStep(records []Record) stepStatus {
 }
 
 // handedOverIn: a task with these records has been handed over to the user, by
-// its driver or, before it was on the worker machine, by crew hand-over.
+// its driver or, before it had one, by crew hand-over.
 func handedOverIn(records []Record) bool {
 	for _, r := range records {
 		if s := r.Stepped(); s != nil && s.Step == (worker.WithUser{}).Name() {
@@ -95,7 +95,7 @@ func handedOverIn(records []Record) bool {
 // stepStatus is what the task's records say of its status now.
 func (t Task) stepStatus() stepStatus {
 	s := stepStatuses.of(t)
-	if s.onMachine {
+	if s.driven {
 		// Not kept with the rest: crew migrate changes it, and not the records.
 		if err := checkLedgerFormat(t.projectDir()); err != nil {
 			return stepStatus{true, Unknown, err}
@@ -104,10 +104,10 @@ func (t Task) stepStatus() stepStatus {
 	return s
 }
 
-// readStepStatus reads the task's records for its status. Records crew can't
-// read hide the status of a task on the machine, which any line with a stepped
-// record's key shows it is. crew writes that key nowhere else, and a quotation
-// mark in a record's text has a backslash before it.
+// readStepStatus reads the task's records for its status. When crew can't read
+// them, it still has to know whether the task is driven. It is when the file has
+// the key of a stepped record anywhere: text in a record can't look like the key,
+// since its quotation marks are escaped.
 func readStepStatus(t Task) stepStatus {
 	b, err := os.ReadFile(t.RecordsPath())
 	switch {
@@ -128,16 +128,16 @@ func readStepStatus(t Task) stepStatus {
 // stepStatuses keeps each task's stepStatus for as long as its records file stays
 // as it is. crew status asks for every task's status many times over, and a
 // driven task's records take a few milliseconds to read.
-var stepStatuses = statusCache{read: map[string]statusRead{}}
+var stepStatuses = statusCache{read: map[string]cachedStatus{}}
 
 type statusCache struct {
 	mu   sync.Mutex
-	read map[string]statusRead // by the records file's path
+	read map[string]cachedStatus // by the records file's path
 }
 
-// A statusRead is a stepStatus read once, when first asked for, from a records
+// A cachedStatus is a stepStatus read once, when first asked for, from a records
 // file as it was then.
-type statusRead struct {
+type cachedStatus struct {
 	file   os.FileInfo
 	status func() stepStatus
 }
@@ -150,16 +150,16 @@ func (c *statusCache) of(t Task) stepStatus {
 	c.mu.Lock()
 	r, ok := c.read[t.RecordsPath()]
 	if !ok || !sameVersion(r.file, file) {
-		r = statusRead{file, sync.OnceValue(func() stepStatus { return readStepStatus(t) })}
+		r = cachedStatus{file, sync.OnceValue(func() stepStatus { return readStepStatus(t) })}
 		c.read[t.RecordsPath()] = r
 	}
 	c.mu.Unlock()
 	return r.status()
 }
 
-// readStatuses reads the status of every task into stepStatuses, many at
+// warmStatuses reads the status of every task into stepStatuses, many at
 // a time, for a command about to ask for them all.
-func (c *Crew) readStatuses() {
+func (c *Crew) warmStatuses() {
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, runtime.GOMAXPROCS(0))
 	for _, t := range c.tasks("") {

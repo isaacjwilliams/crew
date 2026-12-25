@@ -226,6 +226,8 @@ func TestCrewRestackSettlesABaseCheckThatWasKilled(t *testing.T) {
 				s.stop(t, f, task, onto, base)
 				began, _ := stoppedMove{}.restacksDue(s.rebased, onto, old)
 
+				// The task is still working, so crew restack makes no new
+				// restack, and says so when it's run by hand.
 				if tick {
 					if err := f.restackTick(); err != nil {
 						t.Fatalf("restack: %v", err)

@@ -29,13 +29,13 @@ const (
 
 var taskStatuses = []Status{Draft, Ready, Working, NeedsInput, PROpen, AddressingFeedback, Reported, Merged, Done, Abandoned}
 
-// Unknown is the status of a task on the worker machine when crew can't tell
-// which its step gives it: a newer crew wrote the step, say, or the records can't
+// Unknown is the status of a driven task when crew can't tell which its step
+// gives it: a newer crew wrote the step, say, or the records can't
 // be read. It's no status a task is given, so taskStatuses leaves it out.
 const Unknown Status = "unknown"
 
-// Status is the task's status now: what its step gives it on the worker machine
-// (stepStatus), else the one in its file. It's Unknown when readStatus fails.
+// Status is the task's status now: what its step gives a driven one (stepStatus),
+// else the one in its file. It's Unknown when readStatus fails.
 func (t Task) Status() Status {
 	s, _ := t.readStatus()
 	return s
@@ -43,7 +43,7 @@ func (t Task) Status() Status {
 
 // readStatus is Status, with why it's Unknown when it is.
 func (t Task) readStatus() (Status, error) {
-	if s := t.stepStatus(); s.onMachine {
+	if s := t.stepStatus(); s.driven {
 		return s.status, s.err
 	}
 	return Status(t.Get("status")), nil

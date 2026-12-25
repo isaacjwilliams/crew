@@ -101,17 +101,17 @@ func stuckTask(t *testing.T) (c *Crew, task Task, why string) {
 // Only the step the task is in now can hold it up, and only until it's finished.
 func TestStuckBecause(t *testing.T) {
 	_, task, why := stuckTask(t)
-	if err := stuckBecause(task); err == nil || err.Error() != why {
+	if _, err := task.readStatus(); err == nil || err.Error() != why {
 		t.Errorf("at a step crew lacks, the task is stuck because %v, want %s", err, why)
 	}
 	end(t, task, Abandoned)
-	if err := stuckBecause(task); err != nil {
+	if _, err := task.readStatus(); err != nil {
 		t.Errorf("once finished, the task is still stuck because %v", err)
 	}
 
 	_, task, _ = stuckTask(t)
 	add(t, task, Record{Payload: &Stepped{Step: "observing", Move: "Under"}})
-	if err := stuckBecause(task); err != nil {
+	if _, err := task.readStatus(); err != nil {
 		t.Errorf("at a step crew has, the task is still stuck because %v", err)
 	}
 }
@@ -122,13 +122,13 @@ func TestStuckBecauseOfTheLastStepWhateverTheTimes(t *testing.T) {
 	_, task, why := stuckTask(t)
 	dateAhead(t, task, time.Hour, currentStep)
 	add(t, task, Record{Payload: &Stepped{Step: "observing", Move: "Under"}})
-	if err := stuckBecause(task); err != nil {
+	if _, err := task.readStatus(); err != nil {
 		t.Errorf("past a step crew lacks, the task is still stuck because %v", err)
 	}
 
 	dateAhead(t, task, 2*time.Hour, currentStep)
 	addUnchecked(t, task, Stepped{Step: "waiting", Move: "Implemented"})
-	if err := stuckBecause(task); err == nil || err.Error() != why {
+	if _, err := task.readStatus(); err == nil || err.Error() != why {
 		t.Errorf("back at a step crew lacks, the task is stuck because %v, want %s", err, why)
 	}
 }

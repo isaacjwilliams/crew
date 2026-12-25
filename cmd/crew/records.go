@@ -331,10 +331,11 @@ func openItems(items []Item) int {
 // the object one field at a time. It refuses what a struct with a field for
 // each kind refused, in the same order, and records_test.go pins each message.
 func parseRecord(line []byte) (Record, error) {
-	if !json.Valid(line) { // the decoder is slower, and says what's wrong
+	if !json.Valid(line) { // quicker than the decoder, which says what's wrong
 		if err := json.NewDecoder(bytes.NewReader(line)).Decode(new(json.RawMessage)); err != nil {
 			return Record{}, fmt.Errorf("not a record crew can read: %v", err)
 		}
+		// The first value is fine, so it's what follows that isn't.
 		return Record{}, errors.New("not a record crew can read: more than one value on the line")
 	}
 	r, payloads, err := decodeRecord(line)

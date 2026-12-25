@@ -401,9 +401,9 @@ func (c *Crew) tickTask(p *Project, idx Branches, t Task, as Agents, paused bool
 	if busy { // it may still be answering its open questions
 		return
 	}
-	// A task on the worker machine reads as waiting on the user when its step
-	// does, and one that's with the user stays theirs to review meanwhile.
-	if t.stepStatus().onMachine {
+	// The status set below isn't for a driven task: its step says when it waits on
+	// the user, and one that's with the user stays theirs to review meanwhile.
+	if t.stepStatus().driven {
 		return
 	}
 	// Read the status again: the task may have been merged or abandoned while

@@ -334,10 +334,10 @@ func TestCrewSetRefusesReported(t *testing.T) {
 	}
 }
 
-// On the worker machine a task's status comes from its step, so crew set takes
-// only what the task's user or lead can still decide, and says what to use for
-// the rest. What it refuses changes nothing. Each case tries every status.
-func TestCrewSetOnATaskOnTheWorkerMachine(t *testing.T) {
+// A driven task's status comes from its step, so crew set takes only what the
+// task's user or lead can still decide, and says what to use for the rest. What
+// it refuses changes nothing. Each case tries every status.
+func TestCrewSetOnADrivenTask(t *testing.T) {
 	at := func(step worker.Step, then ...Status) func(*testing.T, testCrew, Task) {
 		return func(t *testing.T, f testCrew, task Task) {
 			f.enter(t, task, step)
@@ -347,10 +347,10 @@ func TestCrewSetOnATaskOnTheWorkerMachine(t *testing.T) {
 		}
 	}
 	const (
-		only  = testTask + "'s step makes it "
-		sync  = ", so crew set can only abandon it; crew sync marks it merged once its PR is"
-		final = ", and that's final: open another task for more work on it, with crew new"
-		back  = ", so that's the only status crew set can take it back to"
+		only      = testTask + "'s step makes it "
+		untilSync = ", so crew set can only abandon it; crew sync marks it merged once its PR is"
+		final     = ", and that's final: open another task for more work on it, with crew new"
+		back      = ", so that's the only status crew set can take it back to"
 	)
 	build, spike, withPR := []string(nil), []string{"kind: spike"}, []string{"pr: " + testPR}
 	reported := worker.WithReader{Reader: "user"}
@@ -364,9 +364,9 @@ func TestCrewSetOnATaskOnTheWorkerMachine(t *testing.T) {
 		takes  []Status
 		says   string // refusing any other status
 	}{
-		"at work":                 {build, at(worker.Observing{}), Working, []Status{Abandoned}, only + "'working'" + sync},
-		"waiting on an answer":    {build, at(worker.Asked(worker.Observing{}, "aaaaaaaa")), NeedsInput, []Status{Abandoned}, only + "'needs-input'" + sync},
-		"its PR with the user":    {withPR, at(worker.WithUser{}), PROpen, []Status{Abandoned}, only + "'pr-open'" + sync},
+		"at work":                 {build, at(worker.Observing{}), Working, []Status{Abandoned}, only + "'working'" + untilSync},
+		"waiting on an answer":    {build, at(worker.Asked(worker.Observing{}, "aaaaaaaa")), NeedsInput, []Status{Abandoned}, only + "'needs-input'" + untilSync},
+		"its PR with the user":    {withPR, at(worker.WithUser{}), PROpen, []Status{Abandoned}, only + "'pr-open'" + untilSync},
 		"with the user and no PR": {build, at(worker.WithUser{}), PROpen, []Status{Abandoned, Merged}, only + "'pr-open', so crew set can only abandon it or, as it has no PR, mark it merged"},
 		"a spike at work":         {spike, at(worker.Trying{}), Working, []Status{Abandoned}, only + "'working', so crew set can only abandon it"},
 		"a spike whose report waits": {spike, at(reported), Reported, []Status{Abandoned},
@@ -413,7 +413,7 @@ func TestCrewSetOnATaskOnTheWorkerMachine(t *testing.T) {
 				}
 			}
 			for _, to := range c.takes {
-				task := f.task(t, c.fields...)
+				task := f.task(t, c.fields...) // afresh, with none of the last one's records
 				if err := os.Remove(task.RecordsPath()); err != nil {
 					t.Fatal(err)
 				}

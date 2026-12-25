@@ -121,7 +121,7 @@ func TestAStatusFollowsTheRecords(t *testing.T) {
 }
 
 // A task is handed over from its first move into WithUser, or from the pr-open that crew
-// hand-over records for a task that isn't on the machine.
+// hand-over records for a task that isn't driven.
 func TestHandedOverFromTheFirstMoveIntoWithUser(t *testing.T) {
 	step := func(name string) Record { return Record{Payload: &Stepped{Step: name, Move: "Under"}} }
 	opened := Record{At: time.Now(), Payload: &StatusChanged{To: PROpen}}
@@ -129,10 +129,10 @@ func TestHandedOverFromTheFirstMoveIntoWithUser(t *testing.T) {
 		records []Record
 		want    bool
 	}{
-		"never":                        {[]Record{step("observing")}, false},
-		"with the user":                {[]Record{step("observing"), step("with-user")}, true},
-		"in a round since":             {[]Record{step("with-user"), step("fixing-ci")}, true},
-		"before it was on the machine": {[]Record{opened, step("fixing-ci")}, true},
+		"never":                {[]Record{step("observing")}, false},
+		"with the user":        {[]Record{step("observing"), step("with-user")}, true},
+		"in a round since":     {[]Record{step("with-user"), step("fixing-ci")}, true},
+		"before it was driven": {[]Record{opened, step("fixing-ci")}, true},
 	} {
 		if got := handedOverIn(c.records); got != c.want {
 			t.Errorf("%s: handed over is %t, want %t", name, got, c.want)

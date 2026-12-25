@@ -429,15 +429,15 @@ func (d driver) stepped(step worker.Step, next stepMove) (*Stepped, error) {
 	if err != nil {
 		return nil, err
 	}
-	last := next.name == moveMerged || next.name == moveAbandon
+	endsTask := next.name == moveMerged || next.name == moveAbandon // moveDismissed is crew dismiss's
 	switch {
 	case over != nil && next.name != over.next.name:
 		return nil, errors.New(over.why)
-	case over == nil && last:
+	case over == nil && endsTask:
 		return nil, errors.New("the user took the abandon back")
 	}
 	head, err := branchHead(d.task)
-	if err != nil && !last {
+	if err != nil && !endsTask {
 		return nil, err
 	}
 	return newStepped(step, next, head)

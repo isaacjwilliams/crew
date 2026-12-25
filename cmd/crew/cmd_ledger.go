@@ -361,7 +361,7 @@ func cmdGet(c *Crew, args []string) error {
 	if len(args) < 2 || args[1] == "" {
 		return fail("key required")
 	}
-	if s := t.stepStatus(); args[1] == "status" && s.onMachine {
+	if s := t.stepStatus(); args[1] == "status" && s.driven {
 		if s.err != nil {
 			return fail("%s: %v", t.ID(), s.err)
 		}
@@ -462,8 +462,8 @@ func (c *Crew) checkTaskSet(t Task, key, value string) (string, error) {
 			return "", err
 		}
 	}
-	if key == "status" && t.stepStatus().onMachine {
-		return value, checkSetOnMachine(t, Status(value))
+	if key == "status" && t.stepStatus().driven {
+		return value, checkSetDriven(t, Status(value))
 	}
 	// done means a spike's conclusion is recorded, which crew hand-over checks.
 	if key == "status" && Status(value) == Done {
@@ -487,31 +487,32 @@ func (c *Crew) checkTaskSet(t Task, key, value string) (string, error) {
 	return value, nil
 }
 
-// checkSetOnMachine refuses a status crew set can't give t, a task on the worker
-// machine. crew set abandons such a task, and takes an abandon back until the
-// driver has made the last move for it. It also marks as merged a task that's
-// with the user and has no PR for crew sync to see merged.
-func checkSetOnMachine(t Task, s Status) error {
+// checkSetDriven refuses a status crew set can't give t, a driven task. crew set
+// abandons such a task, and takes an abandon back until the driver has made the
+// last move for it. It also marks as merged a task that's with the user and has
+// no PR for crew sync to see merged.
+func checkSetDriven(t Task, s Status) error {
 	records, err := t.Records()
 	if err != nil {
 		return err
 	}
-	id, now, step := t.ID(), statusFromRecords(records).status, statusOfStep(records)
+	id, now, atStep := t.ID(), statusFromRecords(records).status, statusOfStep(records)
+	lastMoveMade := atStep.status.Finished()
 	switch {
-	case now == Abandoned && !step.status.Finished():
-		if s == Abandoned || s == step.status && step.err == nil {
+	case now == Abandoned && !lastMoveMade:
+		if s == Abandoned || s == atStep.status && atStep.err == nil {
 			return nil
 		}
-		if step.err != nil {
-			return fail("%s was abandoned, and crew can't tell which status to take it back to: %v", id, step.err)
+		if atStep.err != nil {
+			return fail("%s was abandoned, and crew can't tell which status to take it back to: %v", id, atStep.err)
 		}
-		return fail("%s was '%s' when it was abandoned, so that's the only status crew set can take it back to", id, step.status)
+		return fail("%s was '%s' when it was abandoned, so that's the only status crew set can take it back to", id, atStep.status)
 	case now.Finished():
 		return fail("%s is %s, and that's final: open another task for more work on it, with crew new", id, now)
 	case s == Abandoned:
 		return nil
-	case step.err != nil:
-		return fail("crew set can only abandon %s: %v", id, step.err)
+	case atStep.err != nil:
+		return fail("crew set can only abandon %s: %v", id, atStep.err)
 	}
 	only := fmt.Sprintf("%s's step makes it '%s', so crew set can only abandon it", id, now)
 	switch {

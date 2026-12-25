@@ -209,7 +209,7 @@ func TestStatusesMatchLedgerDoc(t *testing.T) {
 	}
 }
 
-// A task that was never on the worker machine has the status in its file, whether
+// A task no driver has run has the status in its file, whether
 // or not crew can read its records.
 func TestATaskWithNoStepKeepsItsFilesStatus(t *testing.T) {
 	for name, spoil := range map[string]func(*testing.T, Task){

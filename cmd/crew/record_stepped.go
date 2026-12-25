@@ -43,7 +43,7 @@ func newStepped(step worker.Step, next stepMove, head string) (*Stepped, error) 
 
 func init() {
 	registerPayload("stepped", &Stepped{})
-	registerView(stepHeading, withStepCrewCantLoad)
+	registerView(stepHeading, withStatusUnknown)
 }
 
 const (
@@ -94,18 +94,10 @@ func stepIn(records []Record) (at Record, step worker.Step, err error) {
 	return at, step, nil
 }
 
-// stuckBecause is why crew can't tell where a task on the worker machine is: it
-// can't load its step, or read its records. It's nil when crew can, and for a
-// finished task, which goes no further anyway.
-func stuckBecause(t Task) error {
+// withStatusUnknown says under ## Step, just before the Log, why crew can't tell
+// the task's status from its step. A task whose status it can tell has none.
+func withStatusUnknown(t Task, ls []string) []string {
 	_, err := t.readStatus()
-	return err
-}
-
-// withStepCrewCantLoad says why under ## Step, just before the Log. A task whose
-// step crew can load has no such section.
-func withStepCrewCantLoad(t Task, ls []string) []string {
-	err := stuckBecause(t)
 	if err == nil {
 		return ls
 	}
@@ -115,7 +107,7 @@ func withStepCrewCantLoad(t Task, ls []string) []string {
 // stepNote is a note that crew can't load the step the task is in. When it can't
 // read the task's records at all, questionsNote says so.
 func stepNote(t Task) []wording {
-	err := stuckBecause(t)
+	_, err := t.readStatus()
 	if err == nil {
 		return nil
 	}

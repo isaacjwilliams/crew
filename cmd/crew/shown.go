@@ -32,7 +32,7 @@ func shownTask(path string) (string, error) {
 	}
 	ls := splitLines(text)
 	// The file still has the status it was left with.
-	if s := (Task{Doc{path}}).stepStatus(); s.onMachine {
+	if s := (Task{Doc{path}}).stepStatus(); s.driven {
 		ls = setKey(ls, "status", string(s.status))
 	}
 	return focusedText(ls), nil
