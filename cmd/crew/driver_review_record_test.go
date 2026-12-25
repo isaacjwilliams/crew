@@ -188,10 +188,10 @@ func TestARepeatIsFlipped(t *testing.T) {
 	}
 }
 
-// A repeat is recorded as one of the latest finding of its defect, and is flipped by
-// how that one was settled. A finding of a review that was never all recorded isn't
-// that one: the new review takes that review's place.
-func TestARepeatIsRecordedAsOneOfTheLatestWholeFinding(t *testing.T) {
+// A finding marked a repeat is recorded as repeating the latest finding of its defect,
+// and is flipped by how that one was settled. A review that was never all recorded
+// doesn't count: the new review takes its place.
+func TestARepeatIsRecordedAgainstTheLatestFinding(t *testing.T) {
 	f, task := taskToReview(t, "no")
 	raised := func(repeats, outcome string) testFinding {
 		return testFinding{Finding: Finding{Title: "Raised before", Severity: SeverityMustFix, Repeats: repeats}, outcome: outcome}
