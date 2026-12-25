@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -42,6 +43,14 @@ func allHeld(evidence []worker.Evidence) []worker.Evidence { return evidence }
 // oneFailed is evidence, but its second check ran and didn't hold.
 func oneFailed(evidence []worker.Evidence) []worker.Evidence {
 	evidence[1].Held, evidence[1].Shows = false, "go test -run Sort: FAIL"
+	return evidence
+}
+
+// failedOn is evidence, but the check of each of criteria ran and didn't hold.
+func failedOn(evidence []worker.Evidence, criteria ...int) []worker.Evidence {
+	for _, n := range criteria {
+		evidence[n-1].Held, evidence[n-1].Shows = false, fmt.Sprintf("the check of %d: FAIL", n)
+	}
 	return evidence
 }
 

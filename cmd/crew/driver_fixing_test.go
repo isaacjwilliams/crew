@@ -1,0 +1,306 @@
+package main
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
+)
+
+// failsChecks puts on record that the checks of criteria failed on the branch as
+// it is, as a gathering call's return does, and sends the task to fix them at step.
+func (f testCrew) failsChecks(t *testing.T, task Task, step worker.FixingEvidence, criteria ...int) {
+	t.Helper()
+	head, err := branchHead(task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range recorded(failedOn(checked(head), criteria...)) {
+		add(t, task, Record{Payload: &e})
+	}
+	f.moves(t, task, moveSomeFailed, step)
+}
+
+// fixingTask is gatheringTask's, sent to fix its second criterion, with a review
+// owed or not.
+func fixingTask(t *testing.T, owed bool) (testCrew, Task, gitRepo) {
+	t.Helper()
+	f, task, wt := gatheringTask(t)
+	f.failsChecks(t, task, worker.FixingEvidence{ReviewOwed: owed}, 2)
+	if err := f.commitLedger("a failed check"); err != nil {
+		t.Fatal(err)
+	}
+	return f, task, wt
+}
+
+// fixes is a turn that does work in wt, then returns the head it leaves.
+func fixes(wt gitRepo, work func(wt gitRepo), summary string) func() string {
+	return func() string {
+		work(wt)
+		return returning(worker.Fixed{Head: worker.Commit(wt.git("rev-parse", "HEAD")), Summary: summary})
+	}
+}
+
+// What a fixing call can do to the branch.
+func commitsNothing(gitRepo)     {}
+func commitsAFix(wt gitRepo)     { wt.commit("Sort it", "b.go", "package a\n") }
+func commitsNoChange(wt gitRepo) { wt.git("commit", "-q", "--allow-empty", "-m", "Nothing") }
+
+// stepsSince are the task's moves after its first n records, each with the step
+// it entered and what that step carries, if anything.
+func stepsSince(t *testing.T, task Task, n int) (steps []string) {
+	t.Helper()
+	for _, r := range recordsAfter(t, task, n) {
+		if s := r.Stepped(); s != nil {
+			steps = append(steps, strings.TrimSuffix(fmt.Sprintf("%s: %s %s", s.Move, s.Step, s.Data), " null"))
+		}
+	}
+	return steps
+}
+
+// An accepted fix has the evidence gathered again. It's owed a review when it
+// changed the branch's own work, whatever the review budget says; otherwise it
+// has to say what was done instead, and what was owed stays as it was.
+func TestAFixIsJudgedByTheBranchsOwnWork(t *testing.T) {
+	const (
+		owed        = "gathering-evidence {\"review_owed\":true}"
+		nothingOwed = "gathering-evidence"
+		noSummary   = "the branch's own work is still what the failed checks ran on, and it doesn't say what was done instead of a code change (summary)"
+	)
+	for name, c := range map[string]struct {
+		work    func(wt gitRepo)
+		summary string
+		owed    bool // before the fix
+		budget  string
+		want    string // the move, or why the return is refused
+	}{
+		"a fix":                               {work: commitsAFix, want: "Fixed: " + owed},
+		"a fix with no reviews in the budget": {work: commitsAFix, budget: "no", want: "Fixed: " + owed},
+		"no commit":                           {work: commitsNothing, summary: "Restarted it.", want: "FixedOutsideCode: " + nothingOwed},
+		"no commit, with a review owed":       {work: commitsNothing, summary: "Restarted it.", owed: true, want: "FixedOutsideCode: " + owed},
+		"an empty commit":                     {work: commitsNoChange, summary: "Restarted it.", want: "FixedOutsideCode: " + nothingOwed},
+		"a merge of the base":                 {work: gitRepo.mergeNewBase, summary: "Restarted it.", want: "FixedOutsideCode: " + nothingOwed},
+		"no commit and no summary":            {work: commitsNothing, summary: " ", want: noSummary},
+		"an empty commit and no summary":      {work: commitsNoChange, want: noSummary},
+		"a merge of the base and no summary":  {work: gitRepo.mergeNewBase, want: noSummary},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, wt := fixingTask(t, c.owed)
+			if c.budget != "" {
+				f.set(t, task, "auto_review", c.budget)
+				f.unlock()
+			}
+			before := len(recordsAfter(t, task, 0))
+			calls := f.driveTurns(t, task, takingTurns(t, fixes(wt, c.work, c.summary)))
+			steps := stepsSince(t, task, before)
+			if c.want == noSummary {
+				if len(steps) != 0 || !strings.Contains(calls[1].Prompt, noSummary) {
+					t.Errorf("the task made the moves %q, and the next call is told\n%s\nwant no move, and it told %s", steps, calls[1].Prompt, noSummary)
+				}
+				return
+			}
+			if !slices.Equal(steps, []string{c.want}) {
+				t.Errorf("the task made the moves %q, want %q", steps, c.want)
+			}
+		})
+	}
+}
+
+// A fix names the branch's head, so crew and the call mean the same work.
+func TestCheckFixedRefusesACommitBeforeTheHead(t *testing.T) {
+	f, task, wt := fixingTask(t, false)
+	old := wt.git("rev-parse", "HEAD")
+	commitsAFix(wt)
+	head := wt.git("rev-parse", "HEAD")
+	records := append(recordsAfter(t, task, 0), Record{Payload: &CallEnded{Head: head}})
+	wantRefusal(t, checkFixed(driver{Crew: f.Crew, task: task}, records, worker.Fixed{Head: worker.Commit(old), Summary: "Sorted it."}),
+		"it gives "+old+" as the branch's head, which is "+head)
+}
+
+// A failed check goes round through its fix to a review: the fixing call gets
+// what failed, as crew recorded it, and the evidence is gathered again on its fix
+// before the review it's owed.
+func TestAFailedCheckIsFixedAndGatheredAgainBeforeItsReview(t *testing.T) {
+	f, task, wt := gatheringTask(t)
+	head := wt.git("rev-parse", "HEAD")
+	before := len(recordsAfter(t, task, 0))
+	evidence := failedOn(checked(head), 1, 2)
+	evidence[1].Shows = "go test -run Sort: FAIL\nwant {{TASK}}, got \"\""
+	calls := f.driveTurns(t, task, takingTurns(t,
+		gathers(evidence),
+		fixes(wt, commitsAFix, "Sorted it."),
+		func() string { return gathers(checked(wt.git("rev-parse", "HEAD")))() }))
+	want := []string{
+		"SomeFailed: fixing-evidence",
+		"Fixed: gathering-evidence {\"review_owed\":true}",
+		"AllHeldForReview: reviewing {\"review\":1}",
+	}
+	if steps := stepsSince(t, task, before); !slices.Equal(steps, want) {
+		t.Errorf("the task made the moves %q, want %q", steps, want)
+	}
+	_, told, _ := strings.Cut(calls[1].Prompt, "# The checks that failed\n")
+	failed := fmt.Sprintf("### 1. It pages. (on %s)\n\nthe check of 1: FAIL\n\n### 2. It sorts. (on %[1]s)\n\n%s", head[:12], evidence[1].Shows)
+	if !strings.HasSuffix(strings.TrimSpace(told), "\n\n"+failed) || strings.Contains(told, "### 3.") {
+		t.Errorf("the fixing call is told of the checks\n%s\nwant\n%s", told, failed)
+	}
+}
+
+// The failed checks ran on the head the task came with, so a fixing call starts
+// on that, even off the task's base. The base check waits for the next gathering.
+func TestAFixStartsOnTheHeadItsChecksRanOn(t *testing.T) {
+	f, task := baseCheckedTask(t, true)
+	wt := gitRepo{t, f.worktree()}
+	f.failsChecks(t, task, worker.FixingEvidence{}, 1)
+	head := wt.git("rev-parse", "HEAD")
+	onto, _ := parentMoves[0].move(t, f)
+	f.driveTurns(t, task, takingTurns(t, fixes(wt, commitsNothing, "Restarted it.")))
+	heads := calledHeads(t, task)
+	if len(heads) != 2 || heads[0] != head {
+		t.Fatalf("the calls started on %q, want the fix's on %s, then the gathering's", heads, head)
+	}
+	wt.git("merge-base", "--is-ancestor", onto, heads[1]) // fails unless the gathering's base check rebased it
+}
+
+// A fixing call that died is made again for the same failed checks. The next one
+// finds the first's commits on the branch, and may return them as the fix.
+func TestAFixingCallThatDiedAfterItsFixIsMadeAgain(t *testing.T) {
+	for name, pushes := range map[string]bool{"pushed": true, "not pushed": false} {
+		t.Run(name, func(t *testing.T) {
+			f, task, wt := fixingTask(t, false)
+			nothingLeftRunning(t)
+			before := len(recordsAfter(t, task, 0))
+			a := watched(t, agenttest.Exits())
+			f.leaveACall(t, task, a, func() {
+				<-a.exited
+				commitsAFix(wt)
+				if pushes {
+					wt.git("push", "-q", "origin", "HEAD:"+testBranch)
+				}
+			})
+			fix := wt.git("rev-parse", "HEAD")
+			a.Then(agenttest.Returns(fixes(wt, commitsNothing, "")()))
+			a.Then(agenttest.EndsWith(limitOver))
+			calls := f.driveTurns(t, task, a)
+
+			if got, want := stepsSince(t, task, before), []string{"Fixed: gathering-evidence {\"review_owed\":true}"}; !slices.Equal(got, want) {
+				t.Errorf("the task made the moves %q, want %q", got, want)
+			}
+			if !strings.Contains(calls[1].Prompt, "\n\nthe check of 2: FAIL\n") || !strings.Contains(calls[1].Prompt, cutShortTold) {
+				t.Errorf("the second fixing call is told\n%s\nwant the failed check, and that the first was cut short", calls[1].Prompt)
+			}
+			if head := wt.git("rev-parse", "HEAD"); head != fix {
+				t.Errorf("the branch is at %s, want it at the first call's fix, %s", head, fix)
+			}
+			if evidence := evidenceAfter(t, task, before); len(evidence) != 0 {
+				t.Errorf("crew recorded the evidence %+v before the fix was in", evidence)
+			}
+		})
+	}
+}
+
+// A fix that was returned when the driver died makes its move from that return.
+func TestAReturnedFixIsTakenWithNoSecondCall(t *testing.T) {
+	f, task, wt := fixingTask(t, false)
+	nothingLeftRunning(t)
+	before := len(recordsAfter(t, task, 0))
+	a := watched(t, agenttest.Returns(fixes(wt, commitsAFix, "Sorted it.")()), agenttest.EndsWith(limitOver))
+	f.leaveAReturnedCall(t, task, a, false)
+	f.driveTurns(t, task, a)
+	if got, want := stepsSince(t, task, before), []string{"Fixed: gathering-evidence {\"review_owed\":true}"}; !slices.Equal(got, want) {
+		t.Errorf("the task made the moves %q, want %q", got, want)
+	}
+	if made := callsOfStep(recordsAfter(t, task, 0), worker.FixingEvidence{}); len(made) != 1 {
+		t.Errorf("crew made %d fixing calls, want one", len(made))
+	}
+}
+
+// failsAndIsFixed are a gathering call's turn whose checks of criteria fail, and
+// a fixing call's that restarts something.
+func failsAndIsFixed(wt gitRepo, criteria ...int) []func() string {
+	return []func() string{
+		func() string { return gathers(failedOn(checked(wt.git("rev-parse", "HEAD")), criteria...))() },
+		fixes(wt, commitsNothing, "Restarted it."),
+	}
+}
+
+// The third gathering to show a failed check asks the lead, whichever criteria
+// failed and whether or not there's a PR. The question lists what failed each time.
+func TestTheThirdFailedGatheringAsksTheLead(t *testing.T) {
+	for name, c := range map[string]struct {
+		pr     string
+		failed [3][]int
+		says   string
+	}{
+		"one criterion each time": {testPR, [3][]int{{2}, {2}, {2}}, "\nFailed: 2. It sorts.\nFailed: 2. It sorts.\nFailed: 2. It sorts."},
+		"criteria taking turns":   {testPR, [3][]int{{2}, {1}, {1, 2}}, "\nFailed: 2. It sorts.\nFailed: 1. It pages.\nFailed: 1. It pages.; 2. It sorts."},
+		"before the PR":           {"", [3][]int{{2}, {2}, {2}}, "\nFailed: 2. It sorts.\nFailed: 2. It sorts.\nFailed: 2. It sorts."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, wt := gatheringTask(t)
+			f.set(t, task, "pr", c.pr)
+			f.unlock()
+			var turns []func() string
+			for _, criteria := range c.failed {
+				turns = append(turns, failsAndIsFixed(wt, criteria...)...)
+			}
+			calls := f.driveTurns(t, task, takingTurns(t, turns...))
+			if len(calls) != 5 {
+				t.Errorf("crew made %d calls, want 5: no fix after the third gathering", len(calls))
+			}
+			q := openQuestion(t, task)
+			if q == nil || q.Kind != QuestionFailedChecks || q.For != "lead" || !strings.HasSuffix(q.Text, c.says) {
+				t.Fatalf("crew asked %+v, want the lead asked, with%s", q, c.says)
+			}
+			if at := lastStep(t, task); at != "blocked" {
+				t.Errorf("the task is at %s, want blocked, on the answer", at)
+			}
+		})
+	}
+}
+
+// The lead's answer resumes the step and starts the count again. A review owed
+// when crew asked is still owed after a fix that changed no code.
+func TestAnAnswerRestartsTheCountOfFailedGatherings(t *testing.T) {
+	f, task, wt := gatheringTask(t)
+	for range 3 {
+		f.failsChecks(t, task, worker.FixingEvidence{ReviewOwed: true}, 2)
+	}
+	f.driveTurns(t, task, takingTurns(t))
+	answerOpen(t, task, "Start the database first.")
+	before := len(recordsAfter(t, task, 0))
+
+	turns := []func() string{fixes(wt, commitsNothing, "Started it.")}
+	turns = append(turns, failsAndIsFixed(wt, 2)...)
+	turns = append(turns, failsAndIsFixed(wt, 2)...)
+	calls := f.driveTurns(t, task, takingTurns(t, turns...))
+
+	if !strings.Contains(calls[0].Prompt, "Start the database first.") || !strings.Contains(calls[0].Prompt, "\n\nthe check of 2: FAIL\n") {
+		t.Errorf("the call after the answer is told\n%s\nwant the answer and the failed check", calls[0].Prompt)
+	}
+	fixing, gathering := "fixing-evidence {\"review_owed\":true}", "gathering-evidence {\"review_owed\":true}"
+	want := []string{"Answered: " + fixing, "FixedOutsideCode: " + gathering,
+		"SomeFailed: " + fixing, "FixedOutsideCode: " + gathering,
+		"SomeFailed: " + fixing, "FixedOutsideCode: " + gathering}
+	if steps := stepsSince(t, task, before); !slices.Equal(steps, want) {
+		t.Errorf("the task made the moves %q, want %q", steps, want)
+	}
+}
+
+// Failures in an earlier round don't count in this one.
+func TestAHandOverRestartsTheCountOfFailedGatherings(t *testing.T) {
+	f, task, wt := gatheringTask(t)
+	f.failsChecks(t, task, worker.FixingEvidence{}, 2)
+	f.failsChecks(t, task, worker.FixingEvidence{}, 2)
+	f.moves(t, task, moveHandedOver, worker.WithUser{})
+	f.enter(t, task, worker.GatheringEvidence{})
+	calls := f.driveTurns(t, task, takingTurns(t, failsAndIsFixed(wt, 2)...))
+	if q := openQuestion(t, task); q != nil {
+		t.Errorf("crew asked %q, want no question", q.Text)
+	}
+	if len(calls) < 2 {
+		t.Errorf("crew made %d calls, want the failed check fixed", len(calls))
+	}
+}

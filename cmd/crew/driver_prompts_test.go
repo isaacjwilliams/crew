@@ -14,9 +14,9 @@ import (
 // The schema a call is held to names its result's fields but doesn't explain
 // them, so each step's prompt has an entry for every one.
 func TestStepPromptsExplainEveryField(t *testing.T) {
-	f := newTestCrew(t, "git")
-	task := f.task(t)
-	for _, step := range []worker.Caller{worker.Implementing{}, worker.Exhaling{}, worker.ProposingSplit{}, worker.GatheringEvidence{}, worker.Trying{}} {
+	f, task, _ := gatheringTask(t)
+	f.failsChecks(t, task, worker.FixingEvidence{}, 2)
+	for _, step := range []worker.Caller{worker.Implementing{}, worker.Exhaling{}, worker.ProposingSplit{}, worker.GatheringEvidence{}, worker.FixingEvidence{}, worker.Trying{}} {
 		t.Run(step.Name(), func(t *testing.T) {
 			prompt, err := stepPrompt(task, step)
 			if err != nil {
@@ -144,11 +144,13 @@ func TestStepPromptIsFilledInFromTheTask(t *testing.T) {
 	if err := task.AppendToSection("## Plan", "1. Page through the API.\n2. Time box: two hours."); err != nil {
 		t.Fatal(err)
 	}
+	f.failsChecks(t, task, worker.FixingEvidence{}, 1)
 	gitRepo{t, task.Worktree()}.git("update-ref", "refs/remotes/origin/release", "HEAD")
 	for step, says := range map[worker.Caller][]string{
 		worker.Implementing{}:      {"`crew show " + testTask + "`", "This task's kind is `fix`."},
 		worker.Exhaling{}:          {"`git merge-base origin/release HEAD`"},
 		worker.ProposingSplit{}:    {"`crew config MAX_PR_LINES --project p`"},
+		worker.FixingEvidence{}:    {"`crew show " + testTask + "`", "### 1. ", "\n\nthe check of 1: FAIL"},
 		worker.GatheringEvidence{}: {"`/tmp/crew-evidence/p/" + testTask + "/`"},
 		worker.Trying{}:            {"`crew show " + testTask + "`", "<plan>\n1. Page through the API.\n2. Time box: two hours.\n</plan>"},
 	} {
@@ -171,8 +173,8 @@ func TestStepPromptIsFilledInFromTheTask(t *testing.T) {
 // long as workers run from that file. These are some that both word the same: when
 // one side changes its words, the other's need the same change.
 func TestStepPromptsAgreeWithTheImplementersProfile(t *testing.T) {
-	f := newTestCrew(t, "git")
-	task := f.task(t)
+	f, task, _ := gatheringTask(t)
+	f.failsChecks(t, task, worker.FixingEvidence{}, 2)
 	profile := implementerMD(t)
 	_, after, _ := strings.Cut(profile, "**Write tests to the narrowest-layer rule.** ")
 	testRules, _, found := strings.Cut(after, "Then implement in logical commits")
@@ -185,6 +187,14 @@ func TestStepPromptsAgreeWithTheImplementersProfile(t *testing.T) {
 			"whose assertions later commits update so the diff shows what changed. Run them and see them pass before you commit.",
 			"Commit a test that reproduces the defect and fails on the code as it is, before the fix commit: run it and keep the failing output. The fix commit then makes it pass.",
 			"it still comes before the fix commit",
+			"`git push -u origin HEAD` the first time and `git push` after that",
+			"AGENTS.md has you run a review agent of the project's own",
+		),
+		worker.FixingEvidence{}: append(strings.Split(testRules, "\n"),
+			"your first commit adds tests that pass on the code as it is",
+			"whose assertions later commits update so the diff shows what changed. Run them and see them pass before you commit.",
+			"ommit a test that reproduces the defect and fails on the code as it is, before the fix commit: run it and keep the failing output. The fix commit then makes it pass.",
+			"failing test takes the place of pinning the defective behaviour",
 			"`git push -u origin HEAD` the first time and `git push` after that",
 			"AGENTS.md has you run a review agent of the project's own",
 		),

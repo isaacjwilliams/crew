@@ -25,8 +25,8 @@ var prompts embed.FS
 
 // stepPrompt is what step's call is asked to do: the step's procedure, and what
 // each field of its result means, which the call's schema doesn't say. It fails
-// for a step whose prompt is still to come, or when git can't give what the
-// prompt names.
+// for a step whose prompt is still to come, or when git or the records can't give
+// what the prompt names.
 func stepPrompt(t Task, step worker.Caller) (string, error) {
 	b, err := prompts.ReadFile("prompts/" + step.Name() + ".md")
 	if errors.Is(err, fs.ErrNotExist) {
@@ -49,6 +49,11 @@ func stepPrompt(t Task, step worker.Caller) (string, error) {
 			return "", fmt.Errorf("crew can't tell where the branch's own commits start: %w", err)
 		}
 		vals["WORK_START"] = own.since
+	}
+	if strings.Contains(string(b), "{{FAILED_CHECKS}}") {
+		if vals["FAILED_CHECKS"], err = failedChecks(t); err != nil {
+			return "", err
+		}
 	}
 	return fillIn(string(b), vals), nil
 }
