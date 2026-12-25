@@ -356,6 +356,27 @@ func TestANoteToATaskThatWaits(t *testing.T) {
 	}
 }
 
+// A call that failed before it took its prompt in leaves the note in it to wait,
+// so the next call is told it too.
+func TestANoteWaitsUntilAPromptIsTakenIn(t *testing.T) {
+	f := newTestCrew(t, "git")
+	allowGroups(t)
+	task := f.taskAt(t, worker.AddressingObserver{})
+	a := watched(t, agenttest.EndsWith(errors.New("overloaded")), agenttest.Returns(asks))
+	f.steerNow(task, a, doNote, testNote)
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	calls := callsMade(t, task, a)
+	if len(calls) != 2 || strings.Count(calls[0].prompt, testNote) != 1 || strings.Count(calls[1].prompt, testNote) != 1 {
+		t.Errorf("the calls are %+v, want two, each with the note once", calls)
+	}
+	want := strings.TrimSuffix(filepath.Base(a.started[1].Output), ".jsonl")
+	if _, reached := notesOnRecord(t, task); !slices.Equal(reached, []string{want}) {
+		t.Errorf("the note reached the calls %q, want only the second, %s", reached, want)
+	}
+}
+
 // A note that's wanted now ends the call that runs, and the same driver resumes
 // the session with it.
 func TestANoteNowEndsTheCallAndResumesIt(t *testing.T) {
