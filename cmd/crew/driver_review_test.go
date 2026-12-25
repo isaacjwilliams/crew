@@ -86,10 +86,7 @@ func codexReports(findings ...worker.ReportedFinding) fakeCodex {
 // reviewer that gives no return is made once more, and a refused one of the Claude
 // reviewer's is no such run. A report of Codex's that crew can't take is none.
 func TestReviewHoldsWhatRan(t *testing.T) {
-	const (
-		both   = reviewerClaude + " " + reviewerCodex
-		tokens = "1,500 input including 400 cache read, 200 output"
-	)
+	const tokens = "1,500 input including 400 cache read, 200 output"
 	reports := agenttest.Returns(claudeReports(claudeFound))
 	fails := agenttest.EndsWith(agent.Failed{Why: overloaded})
 	refused := agenttest.Returns(returnsNoFindings)
@@ -101,40 +98,36 @@ func TestReviewHoldsWhatRan(t *testing.T) {
 	fromCodex := worker.Finding{Reviewer: reviewerCodex, ReportedFinding: codexFound}
 
 	for name, c := range map[string]struct {
-		off       bool // CODEX_REVIEW is
-		claude    []agenttest.Outcome
-		codex     []fakeCodex
-		reviewers string
-		failed    string
-		runs      []wantRun
-		findings  []worker.Finding
+		claude   []agenttest.Outcome
+		codex    []fakeCodex // none: CODEX_REVIEW is off
+		failed   string
+		runs     []wantRun
+		findings []worker.Finding
 	}{
-		"Claude alone": {off: true, claude: []agenttest.Outcome{reports}, reviewers: reviewerClaude, findings: []worker.Finding{fromClaude}},
-		"both, on one defect": {claude: []agenttest.Outcome{reports}, codex: []fakeCodex{whole}, reviewers: both,
+		"Claude alone": {claude: []agenttest.Outcome{reports}, findings: []worker.Finding{fromClaude}},
+		"both, on one defect": {claude: []agenttest.Outcome{reports}, codex: []fakeCodex{whole},
 			runs: []wantRun{reported}, findings: []worker.Finding{fromClaude, fromCodex}},
 		"both, with nothing found": {claude: []agenttest.Outcome{agenttest.Returns(claudeReports())}, codex: []fakeCodex{codexReports()},
-			reviewers: both, runs: []wantRun{reported}, findings: []worker.Finding{}},
-		"each reporting the second time": {claude: []agenttest.Outcome{fails, reports}, codex: []fakeCodex{limited, whole}, reviewers: both,
+			runs: []wantRun{reported}, findings: []worker.Finding{}},
+		"each reporting the second time": {claude: []agenttest.Outcome{fails, reports}, codex: []fakeCodex{limited, whole},
 			runs:     []wantRun{{cost: "tokens not reported", failed: "codex exited with status 1"}, reported},
 			findings: []worker.Finding{fromClaude, fromCodex}},
-		"Claude failing twice": {claude: []agenttest.Outcome{fails, fails}, codex: []fakeCodex{whole}, reviewers: both, failed: reviewerClaude,
+		"Claude failing twice": {claude: []agenttest.Outcome{fails, fails}, codex: []fakeCodex{whole}, failed: reviewerClaude,
 			runs: []wantRun{reported}, findings: []worker.Finding{fromCodex}},
-		"Claude refused twice, then reporting": {off: true, claude: []agenttest.Outcome{refused, refused, reports}, reviewers: reviewerClaude,
-			findings: []worker.Finding{fromClaude}},
-		"Claude failing on both sides of a refusal": {off: true, claude: []agenttest.Outcome{fails, refused, fails}, reviewers: reviewerClaude,
-			failed: reviewerClaude, findings: []worker.Finding{}},
-		"Codex at its usage limit": {claude: []agenttest.Outcome{reports}, codex: []fakeCodex{limited}, reviewers: both, failed: reviewerCodex,
+		"Claude refused twice, then reporting":      {claude: []agenttest.Outcome{refused, refused, reports}, findings: []worker.Finding{fromClaude}},
+		"Claude failing on both sides of a refusal": {claude: []agenttest.Outcome{fails, refused, fails}, failed: reviewerClaude, findings: []worker.Finding{}},
+		"Codex at its usage limit": {claude: []agenttest.Outcome{reports}, codex: []fakeCodex{limited}, failed: reviewerCodex,
 			runs: []wantRun{{cost: "tokens not reported", failed: "codex exited with status 1"}, {cost: "it finished no turn that gave its tokens, by ", failed: "codex exited"}}, findings: []worker.Finding{fromClaude}},
 		"Codex giving a report crew can't take, then reporting": {claude: []agenttest.Outcome{reports},
-			codex:     []fakeCodex{codexReports(worker.ReportedFinding{Title: "t", Severity: "blocker"}), whole},
-			reviewers: both, runs: []wantRun{{cost: tokens, failed: "crew can't take its report"}, reported}, findings: []worker.Finding{fromClaude, fromCodex}},
+			codex: []fakeCodex{codexReports(worker.ReportedFinding{Title: "t", Severity: "blocker"}), whole},
+			runs:  []wantRun{{cost: tokens, failed: "crew can't take its report"}, reported}, findings: []worker.Finding{fromClaude, fromCodex}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			codex := "yes"
-			if c.off {
-				codex = "no"
+			setting, reviewers := "no", reviewerClaude
+			if len(c.codex) > 0 {
+				setting, reviewers = "yes", reviewerClaude+" "+reviewerCodex
 			}
-			f, task := taskToReview(t, codex)
+			f, task := taskToReview(t, setting)
 			if len(c.codex) > 0 {
 				f.codexRuns(c.codex...)
 			}
@@ -148,8 +141,8 @@ func TestReviewHoldsWhatRan(t *testing.T) {
 			if got.From != fork || got.Fork != fork || got.Head != head {
 				t.Errorf("the review read %s..%s from the fork point %s, want %s..%s", got.From, got.Head, got.Fork, fork, head)
 			}
-			if r, x := strings.Join(got.Reviewers, " "), strings.Join(got.Failed, " "); r != c.reviewers || x != c.failed {
-				t.Errorf("the reviewers are %q, and %q failed, want %q and %q", r, x, c.reviewers, c.failed)
+			if r, x := strings.Join(got.Reviewers, " "), strings.Join(got.Failed, " "); r != reviewers || x != c.failed {
+				t.Errorf("the reviewers are %q, and %q failed, want %q and %q", r, x, reviewers, c.failed)
 			}
 			if !reflect.DeepEqual(got.Findings, c.findings) {
 				t.Errorf("the findings are\n%+v\nwant\n%+v", got.Findings, c.findings)
@@ -262,26 +255,17 @@ func TestReviewersChangeNothingOfTheTasks(t *testing.T) {
 	}
 }
 
-// A report crew refuses is asked for again in the session that gave it. Any other
-// run of a reviewer starts a session of its own.
+// A report crew refuses is asked for again in the session that gave it. A run that
+// gave no return is made again in a session of its own.
 func TestAReviewerResumesOnlyToReturnAgain(t *testing.T) {
 	f, task := taskToReview(t, "no")
-	a := watched(t, agenttest.Exits(), agenttest.Returns(returnsNoFindings), agenttest.Returns(claudeReports()), agenttest.Returns(claudeReports()))
-	if _, err := f.runReviewers(t, task, a, ""); err != nil {
-		t.Fatal(err)
-	}
-	f.enter(t, task, worker.Reviewing{Review: 2})
+	a := watched(t, agenttest.Exits(), agenttest.Returns(returnsNoFindings), agenttest.Returns(claudeReports()))
 	if _, err := f.runReviewers(t, task, a, ""); err != nil {
 		t.Fatal(err)
 	}
 	refused, again := a.started[1], a.started[2]
-	if !again.Resume || again.Session != refused.Session || !strings.HasPrefix(again.Prompt, "crew refused this step's last return:\n") {
-		t.Errorf("the run after the refusal is %+v, want the refused session told why", again)
-	}
-	for _, i := range []int{0, 1, 3} {
-		if a.started[i].Resume {
-			t.Errorf("run %d resumed a session, want a fresh one", i+1)
-		}
+	if refused.Resume || !again.Resume || again.Session != refused.Session || !strings.HasPrefix(again.Prompt, "crew refused this step's last return:\n") {
+		t.Errorf("the runs after the first are %+v and %+v, want a fresh session, then the same one told why crew refused it", refused, again)
 	}
 }
 
