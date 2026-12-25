@@ -8,8 +8,8 @@ import (
 )
 
 // An automated_review record is an AutomatedReview (automated_reviews.go), as crew
-// automated-review records it: the text under ## Automated reviews reads to
-// the same type. Replaces names the record of the same review that a
+// automated-review and the driver record it: the text under ## Automated reviews
+// reads to the same type. Replaces names the record of the same review that a
 // pr-review step 8 cut short recorded first.
 func init() {
 	registerPayload("automated_review", &AutomatedReview{})
@@ -49,6 +49,8 @@ func (r *AutomatedReview) check() error {
 		return errors.New("an automated_review record can't have fewer than no rounds")
 	case r.Rounds > 0 && !(r.reported(reviewerCodex) && r.reported(reviewerClaude)):
 		return errors.New("an automated_review record has rounds only when both reviewers ran it and reported")
+	case len(r.CodexRuns) > 0 && !slices.Contains(r.Reviewers, reviewerCodex):
+		return errors.New("an automated_review record has runs of Codex only when Codex ran it")
 	}
 	return nil
 }
@@ -89,7 +91,8 @@ func withReviews(t Task, ls []string) []string {
 
 // reviewLines are the reviews as Markdown: each review, the commits it read
 // and its reviewers, and under it each finding with its severity and outcome,
-// and the user's decision. The severity is the author's once it has given a
+// and the user's decision. A review the driver ran has no text in the task file,
+// so what Codex's runs cost and each finding's words are shown too. The severity is the author's once it has given a
 // verdict, with the reviewer's beside it when they or their labels differ.
 func reviewLines(reviews []recordedReview) []string {
 	var out []string
@@ -101,6 +104,13 @@ func reviewLines(reviews []recordedReview) []string {
 		}
 		out = append(out, fmt.Sprintf("- Review %d, %s: `%s..%s` (fork point `%s`), by %s",
 			r.Number, review.At.Local().Format(logTime), cut(r.From, 12), cut(r.Head, 12), cut(r.Fork, 12), who))
+		for _, run := range r.CodexRuns {
+			cost := "  - a run of Codex cost: " + run.Cost
+			if run.Failed != "" {
+				cost += "; its report wasn't taken: " + oneLine(run.Failed)
+			}
+			out = append(out, cost)
+		}
 		for _, f := range review.findings {
 			finding, reviewers := f.judged(), f.Finding()
 			outcome := "no outcome yet"
@@ -109,6 +119,12 @@ func reviewLines(reviews []recordedReview) []string {
 			}
 			severity := besideReviewers(finding.agreed(), reviewers.agreed())
 			out = append(out, fmt.Sprintf("  - %d.%d [%s] %s: %s", r.Number, finding.Number, severity, finding.Title, outcome))
+			if finding.Reviewer != "" {
+				out = append(out, fmt.Sprintf("    - %s, at %s:", finding.Reviewer, oneLine(finding.Place)))
+				for l := range strings.SplitSeq(blockquote(finding.Text), "\n") {
+					out = append(out, "      "+l)
+				}
+			}
 			if f.decided != nil {
 				out = append(out, "    - the user decided: "+f.decided.UserDecided().Decision)
 			}

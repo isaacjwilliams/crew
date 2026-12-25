@@ -8,19 +8,22 @@ import (
 
 func TestFindingRecordRefusals(t *testing.T) {
 	checkPayloadRefusals(t, map[string]string{
-		`"finding":{"review":"","number":1,"title":"T","severity":"must fix"}`:                                     "a finding record needs its review, its number and its title",
-		`"finding":{"review":"aaaaaaaa","number":0,"title":"T","severity":"must fix"}`:                             "a finding record needs its review, its number and its title",
-		`"finding":{"review":"aaaaaaaa","number":1,"title":"","severity":"must fix"}`:                              "a finding record needs its review, its number and its title",
-		`"finding":{"review":"aaaaaaaa","number":1,"title":"T","severity":"urgent"}`:                               "'urgent' isn't a severity crew knows: give one of must fix, should fix, fix later, nitpick, withdrawn, disputed or uncertain",
-		`"finding":{"review":"aaaaaaaa","number":1,"title":"T","severity":"withdrawn","split":true}`:               "a withdrawn finding isn't held at a severity, so it can't be split, flipped or pre-existing",
-		`"finding":{"review":"aaaaaaaa","number":1,"title":"T","severity":"must fix","flipped":true,"split":true}`: "a flipped finding's split or pre-existing label goes on its Verdict line, not its severity",
-		`"finding":{"review":"aaaaaaaa","number":1,"title":"T","severity":"nitpick","flipped":true}`:               "only a finding held at must fix or should fix is flipped, not one at nitpick",
-		`"finding":{"review":"aaaaaaaa","number":1,"title":"T","severity":"must fix"}`:                             "it names aaaaaaaa, which no line adds as an automated review",
+		`"finding":{"review":"","number":1,"title":"T","severity":"must fix"}`:                                          "a finding record needs its review, its number and its title",
+		`"finding":{"review":"aaaaaaaa","number":0,"title":"T","severity":"must fix"}`:                                  "a finding record needs its review, its number and its title",
+		`"finding":{"review":"aaaaaaaa","number":1,"title":"","severity":"must fix"}`:                                   "a finding record needs its review, its number and its title",
+		`"finding":{"review":"aaaaaaaa","number":1,"title":"T","severity":"urgent"}`:                                    "'urgent' isn't a severity crew knows: give one of must fix, should fix, fix later, nitpick, withdrawn, disputed or uncertain",
+		`"finding":{"review":"aaaaaaaa","number":1,"title":"T","severity":"withdrawn","split":true}`:                    "a withdrawn finding isn't held at a severity, so it can't be split, flipped or pre-existing",
+		`"finding":{"review":"aaaaaaaa","number":1,"title":"T","severity":"must fix","flipped":true,"split":true}`:      "a flipped finding's split or pre-existing label goes on its Verdict line, not its severity",
+		`"finding":{"review":"aaaaaaaa","number":1,"title":"T","severity":"nitpick","flipped":true}`:                    "only a finding held at must fix or should fix is flipped, not one at nitpick",
+		`"finding":{"review":"aaaaaaaa","number":1,"title":"T","severity":"must fix","text":"W"}`:                       "a finding record that holds a reviewer's words needs the reviewer",
+		`"finding":{"review":"aaaaaaaa","number":1,"title":"T","severity":"disputed","reviewer":"claude"}`:              "a reviewer gives a finding one of must fix, should fix, fix later or nitpick, not disputed",
+		`"finding":{"review":"aaaaaaaa","number":1,"title":"T","severity":"must fix","reviewer":"claude","split":true}`: "a finding as one reviewer reported it can't be split",
+		`"finding":{"review":"aaaaaaaa","number":1,"title":"T","severity":"must fix"}`:                                  "it names aaaaaaaa, which no line adds as an automated review",
 	})
 }
 
-// A finding's labels go on a severity a reviewer holds it at, and flipped goes
-// alone, on must fix or should fix.
+// A finding's labels go on a severity a reviewer holds it at, and flipped goes on
+// must fix or should fix: alone, unless the finding is as its reviewer reported it.
 func TestFindingRefusesLabelsItsSeverityCantCarry(t *testing.T) {
 	for _, c := range []struct {
 		f    Finding
@@ -39,11 +42,25 @@ func TestFindingRefusesLabelsItsSeverityCantCarry(t *testing.T) {
 	for _, f := range []Finding{
 		{Severity: SeverityShouldFix, Split: true, PreExisting: true},
 		{Severity: SeverityShouldFix, Flipped: true},
+		{Severity: SeverityMustFix, Flipped: true, PreExisting: true, Reviewer: reviewerClaude},
 	} {
 		f.Review, f.Number, f.Title = "aaaaaaaa", 1, "a"
 		if err := f.check(); err != nil {
 			t.Errorf("%+v: %v", f, err)
 		}
+	}
+}
+
+// Only a reviewer that reported in a review raised a finding of it.
+func TestFindingNamesAReviewerThatReported(t *testing.T) {
+	review := AutomatedReview{Number: 2, Reviewers: reviewers, Failed: []string{reviewerCodex}}
+	byID := map[string]Record{"r2": {ID: "r2", Payload: &review}}
+	if err := (&Finding{Review: "r2", Reviewer: reviewerClaude}).checkAmong(byID); err != nil {
+		t.Errorf("a finding of the reviewer that reported: %v", err)
+	}
+	const want = "'codex' raised it, but didn't report in review 2"
+	if err := (&Finding{Review: "r2", Reviewer: reviewerCodex}).checkAmong(byID); err == nil || err.Error() != want {
+		t.Errorf("a finding of the one that failed: %v, want %q", err, want)
 	}
 }
 
