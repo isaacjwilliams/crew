@@ -479,3 +479,23 @@ func TestNoSessionStartsInTheWorktreeCleanupRemoves(t *testing.T) {
 		}
 	}
 }
+
+// A spike's worktree, and its branch here, go once its report is dismissed.
+func TestCleanupKeepsASpikeUntilItsReportIsDismissed(t *testing.T) {
+	eachSpike(t, func(t *testing.T, f testCrew, _ Goal, spike Task, delivered bool) {
+		wantGone := func(when string, want bool) {
+			t.Helper()
+			f.cleanupWith(t, testTask)
+			worktree := !isDir(f.worktree())
+			branch := !gitOK(f.repo, "rev-parse", "-q", "--verify", "refs/heads/"+testBranch)
+			if worktree != want || branch != want {
+				t.Errorf("%s, cleanup removed its worktree: %v, and its branch: %v; want %v", when, worktree, branch, want)
+			}
+		}
+		if !delivered {
+			wantGone("while its report waits", false)
+			f.dismiss(t, spike)
+		}
+		wantGone("once it's delivered", true)
+	})
+}

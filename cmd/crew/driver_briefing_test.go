@@ -89,7 +89,7 @@ func TestReviewBriefing(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err := reviewBriefing(p, task, r)
+		got, err := reviewBriefing(p, task, r, task.Worktree())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -163,7 +163,7 @@ func TestReviewBriefingSaysWhatIsNotRecorded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := reviewBriefing(p, task, r)
+	got, err := reviewBriefing(p, task, r, task.Worktree())
 	if err != nil {
 		t.Fatal(err)
 	}

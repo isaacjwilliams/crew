@@ -4,6 +4,7 @@ package main
 // the only way crew runs Codex.
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -75,62 +76,102 @@ func cmdCodex(c *Crew, args []string) error {
 		}
 	}
 
-	argv := append([]string{"exec"}, codexReadOnly...)
-	argv = append(argv, "-m", settings["CODEX_MODEL"], "-c", fmt.Sprintf("model_reasoning_effort=%q", settings["CODEX_MODEL_EFFORT"]),
-		"--skip-git-repo-check", "--json", "-o", out+".md", "-C", root, "-")
-	events := out + ".events.jsonl"
-	began := time.Now()
-	home, err := newReviewCodexHome()
+	call := codexCall{root: root, prompt: prompt, out: out, model: settings["CODEX_MODEL"], effort: settings["CODEX_MODEL_EFFORT"]}
+	run, err := c.tools.runCodex(context.Background(), call)
 	if err != nil {
 		return err
 	}
-	defer home.remove()
-	status, stalled, err := c.tools.runCodex(argv, home, root, prompt, events)
-	if err != nil {
-		return err
-	}
-	cost := runCost{took: time.Since(began), tokens: codexTokens(events),
-		models: []string{settings["CODEX_MODEL"]}, efforts: []string{settings["CODEX_MODEL_EFFORT"]}}
 	// The review is Codex's report and status: a cost that can't be kept
 	// mustn't change them.
-	if err := os.WriteFile(out+".cost", []byte(cost.String()+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(out+".cost", []byte(run.cost.String()+"\n"), 0o644); err != nil {
 		warn("can't keep what the run cost: %v", err)
 	}
-	switch {
-	case stalled:
-		warn("Codex wrote nothing for %s and was stopped", codexStallLimit)
-		status = exitCodexStalled
-	case status != 0:
-		warn("codex exited with status %d; see %s", status, events)
+	if run.failed != "" {
+		warn("%s", run.failed)
 	}
-	fmt.Printf("final message: %s.md\ncost: %s\n", out, cost)
-	if status != 0 {
-		return exitQuietly(status)
+	fmt.Printf("final message: %s\ncost: %s\n", call.message(), run.cost)
+	if run.status != 0 {
+		return exitQuietly(run.status)
 	}
 	return nil
 }
 
-// runCodex runs codex with argv in root, the prompt file on its stdin and its
-// events written to the events file, and returns its exit status. It stops
-// Codex, and says it stalled, when codexStallLimit passes without an event.
-func (t tools) runCodex(argv []string, home reviewCodexHome, root, prompt, events string) (status int, stalled bool, err error) {
-	in, err := os.Open(prompt)
+// codexCall is what one run of Codex starts from.
+type codexCall struct {
+	root          string // where it reads
+	prompt        string // the file on its stdin
+	out           string // what the files it leaves start with: <out>.md, its final message, and <out>.events.jsonl
+	schema        string // the file with the JSON Schema its final message is held to, or "" for none
+	model, effort string
+}
+
+func (call codexCall) message() string { return call.out + ".md" }
+func (call codexCall) events() string  { return call.out + ".events.jsonl" }
+
+func (call codexCall) args() []string {
+	args := append([]string{"exec"}, codexReadOnly...)
+	args = append(args, "-m", call.model, "-c", fmt.Sprintf("model_reasoning_effort=%q", call.effort),
+		"--skip-git-repo-check", "--json", "-o", call.message())
+	if call.schema != "" {
+		args = append(args, "--output-schema", call.schema)
+	}
+	return append(args, "-C", call.root, "-")
+}
+
+// codexRun is how a run of Codex ended.
+type codexRun struct {
+	status int    // its exit status, or exitCodexStalled
+	failed string // why its status isn't 0
+	cost   runCost
+}
+
+// runCodex runs Codex as call has it, in a home made for the run. It stops Codex
+// when codexStallLimit passes without an event, and once ctx is done. Its error
+// is for a run crew couldn't make. A run that ended badly is no error: its
+// codexRun says why.
+func (t tools) runCodex(ctx context.Context, call codexCall) (codexRun, error) {
+	began := time.Now()
+	home, err := newReviewCodexHome()
+	if err != nil {
+		return codexRun{}, err
+	}
+	defer home.remove()
+	status, stalled, err := t.waitForCodex(ctx, call, home)
+	if err != nil {
+		return codexRun{}, err
+	}
+	run := codexRun{status: status, cost: runCost{took: time.Since(began), tokens: codexTokens(call.events()),
+		models: []string{call.model}, efforts: []string{call.effort}}}
+	switch {
+	case stalled:
+		run.status = exitCodexStalled
+		run.failed = fmt.Sprintf("Codex wrote nothing for %s and was stopped", codexStallLimit)
+	case status != 0:
+		run.failed = fmt.Sprintf("codex exited with status %d; see %s", status, call.events())
+	}
+	return run, nil
+}
+
+// waitForCodex starts Codex and waits until it exits, for runCodex, and returns
+// its exit status and whether it stalled.
+func (t tools) waitForCodex(ctx context.Context, call codexCall, home reviewCodexHome) (status int, stalled bool, err error) {
+	in, err := os.Open(call.prompt)
 	if err != nil {
 		return 0, false, err
 	}
 	defer in.Close()
-	if err := os.MkdirAll(filepath.Dir(events), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(call.out), 0o755); err != nil {
 		return 0, false, err
 	}
-	log, err := os.Create(events)
+	log, err := os.Create(call.events())
 	if err != nil {
 		return 0, false, err
 	}
 	defer log.Close()
 
 	wrote := make(chan struct{}, 1)
-	cmd := exec.Command("codex", argv...)
-	cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = root, in, notifyingWriter{log, wrote}, os.Stderr
+	cmd := exec.Command("codex", call.args()...)
+	cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = call.root, in, notifyingWriter{log, wrote}, os.Stderr
 	// Codex isn't part of the Claude Code session that runs crew: a claude that
 	// Codex ran would otherwise take itself for a nested session and refuse.
 	cmd.Env = home.environ("CLAUDECODE")
@@ -142,8 +183,12 @@ func (t tools) runCodex(argv []string, home reviewCodexHome, root, prompt, event
 	go func() { done <- proc.wait() }()
 	quiet := time.NewTimer(codexStallLimit)
 	defer quiet.Stop()
+	stop := ctx.Done()
 	for {
 		select {
+		case <-stop:
+			stop = nil // so it's stopped once, while crew waits for it to exit
+			proc.kill()
 		case <-wrote:
 			quiet.Reset(codexStallLimit)
 		case <-quiet.C:

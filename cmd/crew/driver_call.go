@@ -367,6 +367,9 @@ func (d driver) move(step worker.Caller, ended CallEnded, got returned, kept boo
 	if err := d.leave(step, end, question, moveFor, got.records...); err != nil {
 		return cantRecord(err)
 	}
+	if got.news != nil {
+		d.recordNews(taskProjectDir(d.task), got.news(d.task))
+	}
 	return nil
 }
 
@@ -423,9 +426,6 @@ func (d driver) leave(step worker.Step, end *CallEnded, question *Question, move
 // does without a head crew can't read: crew cleanup may have removed the
 // worktree and the branch by then. Call it with the ledger lock held, as mayCall.
 func (d driver) stepped(step worker.Step, next stepMove) (*Stepped, error) {
-	if err := worker.CheckMoveFrom(step, next.name); err != nil {
-		return nil, err
-	}
 	over, err := d.overNow()
 	if err != nil {
 		return nil, err
@@ -438,11 +438,10 @@ func (d driver) stepped(step worker.Step, next stepMove) (*Stepped, error) {
 	if err != nil && !last {
 		return nil, err
 	}
-	data, err := worker.Data(next.to)
+	made, err := newStepped(step, next, head)
 	if err != nil {
 		return nil, err
 	}
-	made := &Stepped{Step: next.to.Name(), Move: next.name, Head: head, Data: data}
 	if _, withUser := step.(worker.WithUser); withUser {
 		records, err := d.task.Records()
 		if err != nil {

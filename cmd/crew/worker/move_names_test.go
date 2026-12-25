@@ -90,6 +90,7 @@ var pinnedMoves = map[string]string{
 	"BaseQuestion.Answered":                "Answered",
 	"Stopped.Released":                     "Released",
 	"Trying.Concluded":                     "Concluded",
+	"WithReader.Dismissed":                 "Dismissed",
 }
 
 // A move that's renamed or removed in Go is found here, whoever makes it.

@@ -147,7 +147,8 @@ For every call, crew checks that the return decodes into its result type (a work
 | `BaseQuestion` | waits | crew records the question: a step's base check, as it starts, found the task's parent abandoned. The status follows from the step | an `answered` record on the question. The lead sets the base (`crew set <task> base`) before answering: the step checks it again, and asks again when it hasn't changed | |
 | `Stopped` | waits: nothing restarts it, and its status is needs-input ("stopped by you") | | | |
 | `LostWork` | waits: a person picks the step it goes back to, and its status is needs-input ("lost work with <host>") | | | |
-| `Trying` | changes code, thrown away; its conclusion is a report, not a judgment of the branch | session, a new one at dispatch; the time box is in the call's prompt, and crew sets the call no limit (Isaac, 2026-12-11). crew records `concluded` from the return | nothing pushed: origin has no branch for it; a conclusion | the report and the conclusion: a spike's answer is its judgment |
+| `Trying` | changes code, thrown away; its conclusion is a report, not a judgment of the branch | session, a new one at dispatch; the time box is in the call's prompt, and crew sets the call no limit (Isaac, 2026-12-11). crew records `concluded` from the return | nothing pushed: origin, as last fetched, has no branch for it; a conclusion | the report and the conclusion: a spike's answer is its judgment |
+| `WithReader` | waits: reported | crew tells the report's reader: the goal lead for a goal's spike, through `crew goal followup`, else the user. The worktree and the local branch stay. `crew dismiss`, once its reader is through with the report, moves it to `Delivered` | | |
 | `Delivered`, `Abandoned` | ends the task | | | |
 
 ### Where implementer.md's steps go
@@ -175,7 +176,7 @@ Every step of every workflow in `agents/implementer.md`, as a step above or as w
 | 10: the report (and review rounds' 11, restack 7) | the return's summary, which crew writes to the Log |
 | Spike 1: try the path, within the time box | `Trying` |
 | Spike 2: write the report | work within `Trying`: the report is the task file's context, and crew doesn't read prose |
-| Spike 3–4: record the conclusion, hand over | the move `Trying.Concluded`; the worktree is clean, as `crew hand-over` checks today |
+| Spike 3–4: record the conclusion, hand over | the move `Trying.Concluded`, to `WithReader`; the worktree is clean, as `crew hand-over` checks today |
 | Review rounds 1: react 👀 | work within the move out of `WithUser`: crew, through `crew react`'s code |
 | 2: read the rounds and the decisions | work within the round's call |
 | 3: a conflict with the base | `MergingBase`; a conflict goes to `Resolving`, then to `JudgingResolution` when a review has read the branch |
@@ -225,7 +226,7 @@ A pass goes on through `AddressingReview.ReviewAgain`, and through `GatheringEvi
 | `repo` | yes | the pass's summary comment: its ending lists the commits and carries the diagnosis. Each later hand-over edits that comment when the list has changed (a second post in the same pass edits the first, as `crew review-summary` does today), so a fix after the pass ends is on it too |
 | `repo` | no | the hand-over's notice (`crew status`, and the lead's report), with the PR left alone ([decided](#whats-decided-and-whats-a-sketch)): the body is the repo's own, byte for byte, and the project wants no summary comment, so no place on the PR fits |
 
-**Who writes the briefing, and how Codex runs.** crew writes the reviewers' briefing (`reviewBriefing`), as it does the observer's: a template with the headings of the skill's step 3, whose scope names the range and whose stated intent holds, verbatim and no more, the user's quoted request, the user's recorded decisions, the user's review comments, the PR's title and body as crew has them on record, which may differ from what GitHub shows, and the commits' messages. The brief's objective, gates and Context stay out, so a reviewer doesn't inherit the lead's framing; the gates still show in the PR body's Evidence list, where it has one. For how to verify, it points at the repo's AGENTS.md, where the skill quotes the commands: picking them out takes judgment, and no call writes it. It's made from the records, the task file and git, and says so when the request, the PR's title or its body isn't there. The title is only in `OpeningPR`'s return, so a PR opened before the cutover has none. The rubric goes in the reviewers' prompts, as the skill has it. Later reviews also get the earlier-reviews file the skill describes, read after the reviewer's own findings. **crew picks the review's range by the rule in the `pr-review` skill's step 2** (`nextReviewRange`: from the last reviewed head when it is an ancestor of the branch with commits after it and the fork point is the same, otherwise from the fork point). It's deterministic, so no call makes it. `Reviewing` has no worker. Codex, when it's turned on, runs as crew's own process in the worktree, through `crew codex`'s code, not through the agent interface, as the skill runs it today. Both reviewers read the branch cold. A reviewer that fails to report is run again once inside the step.
+**Who writes the briefing, and how Codex runs.** crew writes the reviewers' briefing (`reviewBriefing`), as it does the observer's: a template with the headings of the skill's step 3, whose scope names the range and whose stated intent holds, verbatim and no more, the user's quoted request, the user's recorded decisions, the user's review comments, the PR's title and body as crew has them on record, which may differ from what GitHub shows, and the commits' messages. The brief's objective, gates and Context stay out, so a reviewer doesn't inherit the lead's framing; the gates still show in the PR body's Evidence list, where it has one. For how to verify, it points at the repo's AGENTS.md, where the skill quotes the commands: picking them out takes judgment, and no call writes it. It's made from the records, the task file and git, and says so when the request, the PR's title or its body isn't there. The title is only in `OpeningPR`'s return, so a PR opened before the cutover has none. Each reviewer's prompt points it to the rubric, which is the skill's but for how to report, and says what every field of its report means. Later reviews also get the earlier-reviews file the skill describes, read after the reviewer's own findings. **crew picks the review's range by the rule in the `pr-review` skill's step 2** (`nextReviewRange`: from the last reviewed head when it is an ancestor of the branch with commits after it and the fork point is the same, otherwise from the fork point). It's deterministic, so no call makes it. `Reviewing` has no worker. Codex, when it's turned on, runs as crew's own process, through `crew codex`'s code, not through the agent interface, as the skill runs it today. Its final message is held to a JSON schema of its own (`CodexReport`). Both reviewers read the branch cold, each in a copy of its own: a clone at the review's head, beside the worktree, with no remote and only what's committed. So nothing a reviewer does there reaches the task's work or the other reviewer. Each run of a reviewer starts from a fresh copy (`freshCopy`), and crew removes the copies once the review is over (`reviewCopies`). A reviewer that fails to report is run again once inside the step.
 
 **Who matches the findings.** No call between the reviewers and `AddressingReview` ([decided](#whats-decided-and-whats-a-sketch), 2026-12-14). crew records every finding with the severity its reviewer gave, and joins no findings that are one defect. `AddressingReview` then does the author's part (the skill's steps 5 and 7): it matches the findings that are one defect, checks each against the code, gives each a verdict and the severity it holds it at, settles `PreExisting` against the fork point, and acts. crew marks a finding flipped when it records the review, by reading the earlier reviews' records.
 
@@ -652,7 +653,7 @@ The checks run at once; what a run costs and how long it takes are in [Measureme
 
 The types live in a package of their own, `cmd/crew/worker`, so the compiler holds every caller to them. It imports `agent` for a call's role and model, and nothing of Claude Code's. The code below is quoted from a scratch module, not committed, that `go vet` and `go build` passed before Isaac's decisions of 2026-12-12; the steps and moves they add (the judging and fixing steps, `AddressingReview`, `FixingEvidence`, `AddressingSecurity`) are written the same way and haven't been compiled, so item 4 builds them first; the one file it leaves out gives each step its `Name()`, and each step that makes a call its `Call()`: the role, the session and the model its row in [The steps](#the-steps) names. The comments on the move methods, which say what picks each move, were added here. The Go is a sketch: it shows one way to meet the decisions and invariants ([What's decided](#whats-decided-and-whats-a-sketch)), and where it disagrees with them, they win.
 
-A step named for an action (`Exhaling`, `Answering`) is crew or an agent at work; any other name (`WithUser`, `SizeQuestion`, `BaseQuestion`, `Blocked`) is the task waiting on someone, or done.
+A step named for an action (`Exhaling`, `Answering`) is crew or an agent at work; any other name (`WithUser`, `WithReader`, `SizeQuestion`, `BaseQuestion`, `Blocked`) is the task waiting on someone, or done.
 
 ### Steps, calls and returns
 
@@ -761,7 +762,22 @@ type (
 		Revert    string `json:"revert"`
 		Notes     string `json:"notes"`
 	}
-	Reviewed struct { // what Reviewing returns, which crew records before any fix
+	Report struct { // what a reviewer returns: the fields only it can know
+		Findings []ReportedFinding `json:"findings"` // none: nothing wrong
+	}
+	ReportedFinding struct {
+		Title       string `json:"title"`
+		Severity    string `json:"severity"` // in the rubric's words
+		PreExisting bool   `json:"pre_existing"`
+		Repeats     string `json:"repeats"` // the earlier finding it's marked a repeat of, as "<review>.<finding>", or ""
+		Place       string `json:"place"`   // where it points: a path and line
+		Text        string `json:"text"`
+	}
+	CodexReport struct { // what Codex returns, which can't ask a question
+		Report
+		CouldNotReview string `json:"could_not_review"` // what kept it from reviewing, or ""
+	}
+	Reviewed struct { // what crew makes of Reviewing's reports, and records before any fix: no agent returns it
 		From      Commit    `json:"from"` // the commits the reviewers read, in full
 		Head      Commit    `json:"head"`
 		Fork      Commit    `json:"fork"`
@@ -769,13 +785,10 @@ type (
 		Failed    []string  `json:"failed,omitempty"` // those that didn't report
 		Findings  []Finding `json:"findings"`         // in the order the review numbers them; none: nothing wrong
 	}
-	Finding struct {
-		Reviewer    string `json:"reviewer"` // claude or codex: each report is recorded as it is
-		Severity    string `json:"severity"` // the severity its reviewer gave, in the rubric's words
-		Title       string `json:"title"`
-		Flipped     bool   `json:"flipped,omitempty"` // an earlier review settled it as not a defect and this one holds it at must or should fix; crew works it out from the earlier reviews' records
-		PreExisting bool   `json:"pre_existing,omitempty"`
-		Repeats     string `json:"repeats,omitempty"` // the earlier finding its reviewer marked it a repeat of, as "<review>.<finding>"
+	Finding struct { // a reviewer's finding as it wrote it, with what crew adds
+		Reviewer string `json:"reviewer"`          // claude or codex
+		Flipped  bool   `json:"flipped,omitempty"` // an earlier review settled it as not a defect and this one holds it at must or should fix; crew works it out from the earlier reviews' records
+		ReportedFinding
 	}
 	// ReviewAddressed is what AddressingReview returns: the author's verdict and
 	// the outcome of each finding.
@@ -894,7 +907,7 @@ A worker still runs a crew command for what isn't its step's result: `crew evide
 
 **Evidence is gathered in one step, and never commits.** A step that moves the head (`AddressingReview`, `FixingEvidence`, `FixingCI` or `Answering`) doesn't rerun the evidence. After a refused hand-over the evidence is gathered again (`HandingOver.RefusedEvidence`, then `GatheringEvidence.AllHeldNoPR`). So a pass whose two reviews each fix something gathers the evidence once, where implementer.md has it rerun after each review. It costs one more call boundary for each hand-over whose head moved. The fix moves the head, so every criterion's check runs again.
 
-**A result and its record are declared once.** Where a result holds just what a record stores (`Concluded`), the record's payload embeds the result type. Its fields are declared once, and its JSON is unchanged. `Evidence` isn't one: it says whether the check `Held`, while the `evidence` record says whether it `failed`, so that a record written before the machine, which says neither, counts as held. crew fills the record from the result. `SecurityReviewed` isn't one either: the `security_review` record keeps its one text field, which crew writes as the findings, one to a line, or "none found" when there are none, so the record's `check` still has a text to accept. After `AddressingSecurity`, crew writes the record again with what was done about each finding under it; a later record replaces the earlier, as today. No migration is needed. Where crew adds to the result (a finding's number and review, the record an outcome's finding has), the record keeps its own type, and crew fills it from the result. The two can still share a part: an outcome's `Handling`, what was done about the finding, is embedded in both. crew never reads a returned outcome's words. Where a person reads the outcome, crew writes the sentence from the fields, in the style of implementer.md's forms. A record `crew outcome` wrote has no verdict, and keeps its words and what crew read from them then.
+**A result and its record are declared once.** Where a result holds just what a record stores (`Concluded`), the record's payload is declared from the result type. Its fields are declared once, and its JSON is unchanged. `Evidence` isn't one: it says whether the check `Held`, while the `evidence` record says whether it `failed`, so that a record written before the machine, which says neither, counts as held. crew fills the record from the result. `SecurityReviewed` isn't one either: the `security_review` record keeps its one text field, which crew writes as the findings, one to a line, or "none found" when there are none, so the record's `check` still has a text to accept. After `AddressingSecurity`, crew writes the record again with what was done about each finding under it; a later record replaces the earlier, as today. No migration is needed. Where crew adds to the result (a finding's number and review, the record an outcome's finding has), the record keeps its own type, and crew fills it from the result. The two can still share a part: an outcome's `Handling`, what was done about the finding, is embedded in both. crew never reads a returned outcome's words. Where a person reads the outcome, crew writes the sentence from the fields, in the style of implementer.md's forms. A record `crew outcome` wrote has no verdict, and keeps its words and what crew read from them then.
 
 ### Step types
 
@@ -1025,8 +1038,13 @@ type (
 		Step     string // the Name() of the step that made it, which crew release --to takes
 	}
 	// Trying is a spike's one call.
-	Trying    struct{ once }
-	Delivered struct{} // merged, or a spike concluded
+	Trying struct{ once }
+	// WithReader is a spike that has concluded: its report waits on its reader.
+	WithReader struct {
+		once
+		Reader string // who reads the report, as a question names who answers it: goal-lead or user
+	}
+	Delivered struct{} // merged, or a spike whose reader is through with its report
 	Abandoned struct{}
 )
 
@@ -1261,7 +1279,12 @@ func (s Stopped) Released(note string) Caller { return s.Then }
 // next call starts fresh, with the missing commits and the note on top.
 func (LostWork) Released(to Step, note string) Step { return to }
 
-func (Trying) Concluded(Concluded) Delivered { return Delivered{} } // the return has a conclusion, and nothing is pushed
+// The return has a conclusion, and origin has no branch for the spike. reader is
+// who the report waits on: the goal lead for a goal's spike, else the user.
+func (Trying) Concluded(_ Concluded, reader string) WithReader { return WithReader{Reader: reader} }
+
+// The reader is through with the report (crew dismiss).
+func (WithReader) Dismissed() Delivered { return Delivered{} }
 
 // Asked stops a step on a question: one its call returned in place of a
 // result, or crew's own once too many of its calls were refused or failed, or
@@ -1409,7 +1432,7 @@ Every way crew starts, resumes, interrupts or stops a worker session, from the c
 | stand-down and host down | `standDown`, `hostDown` → `stopCrewJobs` | stop every driver on this host (over its socket, or SIGTERM to the pid in each held lock's file that says `drive`), and each driver ends its call first; then end each call whose driver had died, as the next driver would. A call that won't stop fails the stand-down before the services go off, so the next tick tries again, as `standDown` does today. Each call's `call_ended` says `cut_short`. The host that takes over sees calls named for another host, and runs them again fresh. Host down still refuses while a task's branch holds commits origin lacks, or the evidence clone does |
 | a session refused because it's busy | `closeSession` | the driver lock, which keeps the invariant of one call per task ([What's decided](#whats-decided-and-whats-a-sketch)) |
 | the old job removed when a fresh one starts | `launchSession` → `removeSession` | goes: `-p` leaves no job to remove |
-| cleanup of a merged or done task | `crew cleanup` → `removeSession`, then the worktree | the worktree and the task's run files go; there's no job to stop |
+| cleanup of a merged or done task | `crew cleanup` → `removeSession`, then the worktree | at `Delivered`: the worktree and the task's run files go; there's no job to stop. A spike in `WithReader` keeps its worktree until `crew dismiss` |
 | a goal lead | `cmd_goal.go`: its start, followups, `retireGoal` | out of scope. The same machine could run a goal lead's steps later; until then it keeps `--bg` |
 
 ## Facts
@@ -1425,8 +1448,9 @@ Every fact a move is decided from today, built from what `tickTask` (with `moved
 | needs-input | `status` record, from the worker or tick's "waiting on you" | worked out: `Blocked`, `BaseQuestion`, `SizeQuestion`, `SplitChosen`, `Stopped` ("stopped by you") and `LostWork` ("lost work with <host>") |
 | pr-open | `status` record, from `crew hand-over` | worked out: `WithUser` |
 | addressing-feedback | `status` record, from followup | worked out: any step after the first hand-over but `WithUser` and the questions |
+| reported | none: a spike goes from working to done | worked out: `WithReader`. Neither in flight nor finished: the worker is through, and nothing that follows the spike may go yet |
 | merged | `status` record, from `crew sync` | worked out: `Delivered`, from a merge |
-| done | `status` record, from a spike's hand-over | worked out: `Delivered`, from `Trying` |
+| done | `status` record, from a spike's hand-over | worked out: `Delivered`, from `WithReader` |
 | abandoned | `status` record, the lead's | the lead's `status` record, which is also the move `Abandon` |
 
 `Status()` reads the newest of the lead's `status` records and the `stepped` records. For a task in the machine, no command writes a `status` record, so there is one place each status comes from.
@@ -1722,7 +1746,7 @@ One release cuts over ([decided](#whats-decided-and-whats-a-sketch)). The driver
 | 6b | Rounds: comments and review requests | `Answering` (with a split asked for on the PR), `Reviewing` and `AddressingReview` for a requested pass, `GatheringEvidence.AllHeldNoPR` and `FixingEvidence`; crew posts replies (tagged per comment, so a second run posts none) and summaries, and records the evidence, the review with its findings' outcomes, and the user's decisions from the returns ([Results that crew records](#results-that-crew-records)) | ~1,100: it may split at `Reviewing` | none |
 | 7a | The first run, to the PR | `Implementing` to `OpeningPR` as calls and crew's steps: the judging steps (`Observing`, `SecurityReviewing`, `GatheringEvidence`) each with the fixing step that follows (`AddressingObserver`, `AddressingSecurity`, `FixingEvidence`), the `security_review` recorded from the judging return, what's said with `--review` told to the worker's next call, which isn't the observer's, and the step prompts as new files: `implementer.md` stays as it is until the cutover (review-plan item 20) | ~1,050: it may split at the observer | none |
 | 7b | The first run: automated review and hand-over | `Reviewing`'s pass and `AddressingReview`, the pass's endings and the PR's list of fixes no review read ([A review pass](#a-review-pass)), the first `HandingOver` and `gh pr ready` | ~700 | none |
-| 7c | Spikes | `Trying` and its conclusion | ~300 | none |
+| 7c | Spikes | `Trying` and its conclusion, and `WithReader`, which `crew dismiss` ends | ~300 | none |
 | 8 | Watching and steering | `crew attach`'s live view (its model and keys), the socket's client, and stop, release and notes in the driver | ~600 | none |
 | 9a | The cutover | register `crew drive`, `crew stop` and `crew release`; `crew answer`'s help and completions gain `--split` and `--review`; `crew attach` and `crew followup` switch to the driver; dispatch and tick start drivers; pause and stand-down go through the socket; `crew status` shows steps and waits on origin, the tick's news a fault that doesn't clear, and `crew doctor` whether origin and `gh` answer; `crew host up --take` makes `Lost` and `crew release --to` takes a task out of `LostWork`, `crew host down` counts the evidence clone's unpushed commits and no spike's, and `crew evidence` merges origin into its clone and writes `evidence_committed` ([When origin is out of reach](#when-origin-is-out-of-reach)); `implementer.md` shrinks to what applies to every step, `agents/reviewer.md` loses its rebuttal-round text, and `lead.md` loses its busy-worker and `SendMessage` advice; the pr-review skill is retired with the recording commands in 10b (its step 6 goes with it, and `AUTO_REVIEW_REBUTTALS` in 10b), since its step 8 records through them and its round text no longer matches the reviewer's profile: a manual review is `crew review`, which runs `Reviewing` through the driver; `crew nudge` goes. After it, nothing starts or resumes a worker with `--bg` | ~1000: it may split at the prompts | M1 ([below](#the-upgrade)) |
 | 9b | The rules | ARCHITECTURE.md's principles, Sessions, Main flows and Assumptions, CLAUDE.md, LEDGER.md and SETUP.md say what the machine does. SETUP.md's `crew stats` says that a finding fixed only in part counts as left for you too, when the rest is yours to decide: only an outcome told in fields does | docs only | none |
@@ -1758,11 +1782,13 @@ R2 is the one upgrade that changes how a task in flight runs. Isaac plans it, an
 2. `crew pause --all`. It waits up to `WRAP_UP_SECONDS` for each worker to end its turn, then stops every job. Your own pause outlives `crew upgrade`, which lifts only the one it makes, so the crew stays paused until you've looked.
 3. `crew upgrade`. It merges R2, installs it and runs `crew migrate`, which is M1.
 
-**What M1 does to each task.** It writes one `stepped` record per task in flight, from its status and its records, then drops the keys [Keys and other facts](#keys-and-other-facts) marks retired. A second run finds every task in flight has a `stepped` record and does nothing.
+**What M1 does to each task.** It writes one `stepped` record per task in flight, and per done spike whose report still waits on its reader, from its status and its records, then drops the keys [Keys and other facts](#keys-and-other-facts) marks retired. A second run finds each of those has a `stepped` record and does nothing.
 
 | Status before | `stepped` record M1 writes | What happens next |
 |---|---|---|
-| draft, ready, merged, done, abandoned | none | as before: the machine starts at dispatch |
+| draft, ready, merged, abandoned | none | as before: the machine starts at dispatch |
+| done, a spike `crew dismiss` has been run on | none | as before: it reads as done |
+| done, a spike whose report still waits | `with-reader`, whose reader is the goal lead for a goal's spike, else the user | `crew dismiss` moves it to `Delivered`. `crew tick` may have removed its worktree and local branch already |
 | pr-open | `with-user`, whose round is `last_round_sent` | the next round goes through the driver |
 | addressing-feedback | `with-user`, whose round is the one before `last_round_sent` | the round was cut short by the pause, so the driver sends it again: `Answering`, `FixingCI` or `MergingBase`. Replies posted before the upgrade carry today's one tag, not the comment's, so a comment answered before it may get a second reply |
 | working, no PR yet | `implementing` (`trying` for a spike) | its call starts fresh (below) and returns once the implementation is committed, so work already done isn't redone. The pre-PR steps after it run again even if the worker had done them: an exhale, and an observer ([Measurements](#measurements): the casual observer) |

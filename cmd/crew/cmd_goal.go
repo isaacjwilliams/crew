@@ -348,18 +348,24 @@ func unroutedQuestions(t Task) ([]string, error) {
 	return ids, err
 }
 
-// unsentReport: a spike of the goal is done, and the goal lead hasn't been sent
-// its report. Only a spike's hand-over sets done. report_sent records that it
-// was sent.
+// unsentReport: a spike of the goal has concluded, and the goal lead hasn't been
+// sent its report. It's reported while the report waits in the step WithReader,
+// and done from its hand-over or once dismissed from there. report_sent records
+// that it was sent.
 func unsentReport(t Task) bool {
-	return t.Status() == Done && t.Get("report_sent") != "yes"
+	if t.Get("report_sent") == "yes" {
+		return false
+	}
+	st := t.Status()
+	return st == Reported || st == Done
 }
 
-// reportLine is what the goal lead is told of a done spike: its recorded
-// conclusion, and the draft it informs. Hand-over needs a conclusion recorded,
-// so a done spike has one unless its ledger was edited by hand: its records
-// since, or its report before crew migrate. Then it's reported without one,
-// never with an empty one. It fails when crew can't read the conclusion.
+// reportLine is what the goal lead is told of a spike that has concluded: its
+// recorded conclusion, and the draft it informs. Neither a hand-over nor the
+// driver goes on without one, so such a spike has one unless its ledger was
+// edited by hand: its records since, or its report before crew migrate. Then
+// it's reported without one, never with an empty one. It fails when crew can't
+// read the conclusion.
 func reportLine(t Task) (string, error) {
 	conclusion, err := t.Conclusion()
 	if err != nil {

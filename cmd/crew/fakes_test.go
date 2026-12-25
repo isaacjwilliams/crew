@@ -1258,6 +1258,7 @@ type fakeCodex struct {
 	Exit   int    // `codex exec` exits with this status
 	Stalls bool   // `codex exec` goes quiet after its events, until crew stops it or a minute passes
 	Prompt string // what crew put on its stdin, once it has run
+	Schema string // what its final message is held to, once it has run, or "" for nothing
 }
 
 // run is every codex command but the one that starts a review.
@@ -1298,6 +1299,13 @@ func (r *fakeCodexRun) kill() { close(r.stopped) }
 func (x *fakeCodex) start(cmd *exec.Cmd) (running, error) {
 	prompt, _ := io.ReadAll(cmd.Stdin)
 	x.Prompt = string(prompt)
+	if file := flagValue(cmd.Args, "--output-schema"); file != "" {
+		schema, err := os.ReadFile(file)
+		if err != nil {
+			return nil, err
+		}
+		x.Schema = string(schema)
+	}
 	for _, e := range x.Events {
 		fmt.Fprintln(cmd.Stdout, e)
 	}

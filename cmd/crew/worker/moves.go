@@ -201,7 +201,12 @@ func (b BaseQuestion) Answered() BaseChecked { return b.Then }
 // session, with the user's note on top.
 func (s Stopped) Released(note string) Caller { return s.Then }
 
-func (Trying) Concluded(Concluded) Delivered { return Delivered{} } // the return has a conclusion, and nothing is pushed
+// The return has a conclusion, and origin has no branch for the spike. reader is
+// who the report waits on: the goal lead for a goal's spike, else the user.
+func (Trying) Concluded(_ Concluded, reader string) WithReader { return WithReader{Reader: reader} }
+
+// The reader is through with the report (crew dismiss).
+func (WithReader) Dismissed() Delivered { return Delivered{} }
 
 // Asked stops a step on a question: one its call returned in place of a
 // result, or crew's own once too many of its calls were refused or failed, or

@@ -28,9 +28,10 @@ type returned struct {
 	// next is the move the result leads to. It's asked for as the move is made,
 	// since some steps' moves depend on the task too.
 	next    func(driver) (stepMove, error)
-	asks    *resultQuestion // in place of next, for a result that has crew ask a question
-	records []Payload       // what the result puts on record, with next's move
-	commits []worker.Commit // every commit its result names
+	asks    *resultQuestion   // in place of next, for a result that has crew ask a question
+	records []Payload         // what the result puts on record, with next's move
+	news    func(Task) string // what leads hear of the task once next is made, nil for nothing
+	commits []worker.Commit   // every commit its result names
 	// stepCheck is the step's own check of the result, nil when it has none or crew
 	// can't read the return. Its records are the task's, with this call's end as
 	// the last. Its error is every reason to refuse the return.
@@ -65,8 +66,8 @@ type reading func(json.RawMessage) (returned, error)
 // readingOf is how the driver reads what step's call returns, or nil for a
 // step it can't run yet. Each step is added here with its own checks, the
 // records its result becomes and its prompt (stepPrompt). Implementing, Exhaling,
-// ProposingSplit, GatheringEvidence and Answering have theirs. The others are
-// enough to run a task through several moves, to a question. Tests swap it, to
+// ProposingSplit, GatheringEvidence, Answering and Trying have theirs. The others
+// are enough to run a task through several moves, to a question. Tests swap it, to
 // run steps whose readings are still to come.
 var readingOf = func(step worker.Step) reading {
 	switch s := step.(type) {
@@ -101,6 +102,14 @@ var readingOf = func(step worker.Step) reading {
 		return readGathered(s)
 	case worker.Answering:
 		return readChecked(func(r worker.Answered) stepMove { return stepMove{"Answered", s.Answered(r)} }, checkAnswered)
+	case worker.Trying:
+		return readResult(checkConcluded, func(got *returned, r worker.Concluded) {
+			got.next = func(d driver) (stepMove, error) {
+				return stepMove{"Concluded", s.Concluded(r, reportsTo(d.task))}, nil
+			}
+			got.records = []Payload{&Concluded{Conclusion: oneLine(r.Conclusion)}}
+			got.news = func(t Task) string { return handedOverNews(t, Reported) }
+		})
 	}
 	return nil
 }

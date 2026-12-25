@@ -10,11 +10,14 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
-// prompts are the steps' prompts, prompts/<step>.md. They're built into the
+// prompts are the steps' prompts, prompts/<step>.md, and what a review's
+// reviewers are given (briefReviewer), prompts/review-*.md. They're built into the
 // binary, so a prompt always explains the result type its call is held to.
-// Each repeats the instructions agents/implementer.md gives for its step, for as
-// long as workers run from that file: change both together. A test compares
-// some of the words they share, not all.
+//
+// Each step's prompt repeats the instructions agents/implementer.md gives for it,
+// for as long as workers run from that file: change both together. A test
+// compares some of the words they share, not all. The reviewers' files repeat the
+// pr-review skill's in the same way.
 //
 //go:embed prompts/*.md
 var prompts embed.FS
@@ -31,23 +34,20 @@ func stepPrompt(t Task, step worker.Caller) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	text := fillIn(string(b), map[string]string{"TASK": t.ID(), "PROJECT": t.Project(), "BASE": t.Base(), "KIND": string(t.Kind())})
-	if strings.Contains(text, "{{WORK_START}}") {
+	vals := map[string]string{"TASK": t.ID(), "PROJECT": t.Project(), "BASE": t.Base(), "KIND": string(t.Kind()), "PLAN": t.Section("## Plan")}
+	if strings.Contains(string(b), "{{WORK_START}}") {
 		// A parent rebased or deleted on origin leaves origin/<base> no guide to
 		// where the task's own work starts, so the prompt names the commit.
 		own, err := workIn(t, t.Worktree(), "HEAD")
 		if err != nil {
 			return "", fmt.Errorf("crew can't tell where the branch's own commits start: %w", err)
 		}
-		text = fillIn(text, map[string]string{"WORK_START": own.since})
+		vals["WORK_START"] = own.since
 	}
-	if strings.Contains(text, "{{COMMENTS}}") {
-		comments, err := commentsTold(t)
-		if err != nil {
+	if strings.Contains(string(b), "{{COMMENTS}}") {
+		if vals["COMMENTS"], err = commentsTold(t); err != nil {
 			return "", err
 		}
-		// Last, so a key that a comment quotes is left as the user wrote it.
-		text = fillIn(text, map[string]string{"COMMENTS": comments})
 	}
-	return text, nil
+	return fillIn(string(b), vals), nil
 }

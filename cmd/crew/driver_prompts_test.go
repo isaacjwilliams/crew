@@ -2,6 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"os"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,33 +16,113 @@ import (
 func TestStepPromptsExplainEveryField(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.task(t)
-	for _, step := range []worker.Caller{worker.Implementing{}, worker.Exhaling{}, worker.ProposingSplit{}, worker.GatheringEvidence{}, worker.Answering{}} {
+	for _, step := range []worker.Caller{worker.Implementing{}, worker.Exhaling{}, worker.ProposingSplit{}, worker.GatheringEvidence{}, worker.Answering{}, worker.Trying{}} {
 		t.Run(step.Name(), func(t *testing.T) {
 			prompt, err := stepPrompt(task, step)
 			if err != nil {
 				t.Fatal(err)
 			}
-			var ret schemaObject
-			if err := json.Unmarshal(step.Call().Schema, &ret); err != nil {
+			explainsEveryField(t, prompt, step.Call().Schema)
+		})
+	}
+}
+
+// Each reviewer's prompt has an entry for every field of its own schema.
+func TestReviewersPromptsExplainEveryField(t *testing.T) {
+	for reviewer, schema := range map[string]json.RawMessage{
+		reviewerClaude: worker.Reviewing{}.Call().Schema, reviewerCodex: worker.CodexSchema()} {
+		t.Run(reviewer, func(t *testing.T) {
+			prompt, err := reviewerPrompt(reviewer, nil, "")
+			if err != nil {
 				t.Fatal(err)
 			}
-			// A field the prompt says to leave out needs no word on those inside it.
-			result := ret.Properties["result"].Properties
-			for name := range result {
-				if strings.Contains(prompt, "- `"+name+"`: leave it out") {
-					result[name] = schemaObject{}
-				}
-			}
-			fields := ret.fields()
-			if len(fields) < 3 {
-				t.Fatalf("the schema has the fields %q, want its result's and the question", fields)
-			}
-			for _, field := range fields {
-				if !strings.Contains(prompt, "\n`"+field+"`,") && !strings.Contains(prompt, "- `"+field+"`: ") {
-					t.Errorf("the prompt has no entry for the field %s", field)
-				}
-			}
+			explainsEveryField(t, prompt, schema)
 		})
+	}
+}
+
+// explainsEveryField checks that prompt has an entry for each field of schema.
+func explainsEveryField(t *testing.T, prompt string, schema json.RawMessage) {
+	t.Helper()
+	var ret schemaObject
+	if err := json.Unmarshal(schema, &ret); err != nil {
+		t.Fatal(err)
+	}
+	// A field the prompt says to leave out needs no word on those inside it.
+	result := ret.Properties["result"].Properties
+	for name := range result {
+		if strings.Contains(prompt, "- `"+name+"`: leave it out") {
+			result[name] = schemaObject{}
+		}
+	}
+	fields := ret.fields()
+	if len(fields) < 3 {
+		t.Fatalf("the schema has the fields %q, want at least 3", fields)
+	}
+	for _, field := range fields {
+		if !strings.Contains(prompt, "\n`"+field+"`,") && !strings.Contains(prompt, "- `"+field+"`: ") {
+			t.Errorf("the prompt has no entry for the field %s", field)
+		}
+	}
+}
+
+// A reviewer's prompt and its rubric mean the same by each severity.
+func TestReviewFindingsTakesTheRubricsSeverities(t *testing.T) {
+	severities := func(file string) []string {
+		t.Helper()
+		b, err := prompts.ReadFile("prompts/" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return regexp.MustCompile("- `(must fix|should fix|fix later|nitpick)`: .+").FindAllString(string(b), -1)
+	}
+	prompt, rubric := severities("review-findings.md"), severities("review-rubric.md")
+	if len(rubric) != 4 || !slices.Equal(prompt, rubric) {
+		t.Errorf("the prompt says %q of the severities, and the rubric %q", prompt, rubric)
+	}
+}
+
+// The reviewers crew runs and the pr-review skill's judge by one rubric. Only
+// what it says of the report differs, since crew's reviewers return fields.
+// Delete this test when the skill is removed.
+func TestReviewRubricIsTheSkillsButForItsReport(t *testing.T) {
+	read := func(b []byte, err error) string {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(strings.Fields(string(b)), " ")
+	}
+	ours, skills := read(prompts.ReadFile("prompts/review-rubric.md")), read(os.ReadFile("../../.claude/skills/pr-review/rubric.md"))
+	from := func(heading string) string { // the skill's rubric from heading on
+		return skills[strings.Index(skills, heading):]
+	}
+	conclusion, _, _ := strings.Cut(from("## Review conclusion"), "## Derived intent")
+	// Each is one difference crew's rubric may have.
+	for _, change := range []struct{ skill, ours string }{
+		{" Your report names the guides you read, or says that the project has none.", ""},
+		{conclusion, ""},
+		{"commit it to writing as `Derived intent` before", "write it down before"},
+		{"Record it as `Stated intent` and compare:", "Compare the two:"},
+		{"say so in one line.", "there's nothing to report."},
+		{"`earlier-reviews.md`, beside the briefing, holds its earlier reviews: each one's", "your prompt may name a file of its earlier reviews. It holds each one's"},
+		{"Mark it `Earlier: repeat of review <N> #<k>` when", "Mark it a repeat of `<N>.<k>` when"},
+		{"review N, and `Earlier: new` otherwise. When", "review N. When"},
+		{"With no earlier-reviews file, every finding is `new`.", "With no such file, no finding is a repeat."},
+		{" The same goes for findings you first raise in a rebuttal round.", ""},
+		{from("## Report"), "## Report Your prompt gives your report's format. It holds your findings and nothing else: no intents, no conclusion and no list of what you read."},
+	} {
+		if strings.Count(skills, change.skill) != 1 {
+			t.Errorf("the skill's rubric doesn't say this once, so change what this test expects of it: %q", change.skill)
+		}
+		skills = strings.Replace(skills, change.skill, change.ours, 1)
+	}
+	if ours != skills {
+		at := 0
+		for at < min(len(ours), len(skills)) && ours[at] == skills[at] {
+			at++
+		}
+		t.Errorf("crew's rubric and the skill's part at\n%.200q\nand\n%.200q", ours[max(0, at-40):], skills[max(0, at-40):])
 	}
 }
 
@@ -65,6 +148,9 @@ func (s schemaObject) fields() []string {
 func TestStepPromptIsFilledInFromTheTask(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.task(t, "kind: fix", "base: release")
+	if err := task.AppendToSection("## Plan", "1. Page through the API.\n2. Time box: two hours."); err != nil {
+		t.Fatal(err)
+	}
 	gitRepo{t, task.Worktree()}.git("update-ref", "refs/remotes/origin/release", "HEAD")
 	for step, says := range map[worker.Caller][]string{
 		worker.Implementing{}:      {"`crew show " + testTask + "`", "This task's kind is `fix`."},
@@ -72,6 +158,7 @@ func TestStepPromptIsFilledInFromTheTask(t *testing.T) {
 		worker.ProposingSplit{}:    {"`crew config MAX_PR_LINES --project p`"},
 		worker.GatheringEvidence{}: {"`/tmp/crew-evidence/p/" + testTask + "/`"},
 		worker.Answering{}:         {"`crew react " + testTask + " rocket <id>`"},
+		worker.Trying{}:            {"`crew show " + testTask + "`", "<plan>\n1. Page through the API.\n2. Time box: two hours.\n</plan>"},
 	} {
 		prompt, err := stepPrompt(task, step)
 		if err != nil {
@@ -118,6 +205,18 @@ func TestStepPromptsAgreeWithTheImplementersProfile(t *testing.T) {
 			"what a person gets from it, described as the task's Goal would, not by what the code changes",
 			"a piece starts from the code already written rather than rebuilding it",
 			"why it should come back clean on its own: it has one concern, and it's under `MAX_PR_LINES`",
+		},
+		// All of the profile's spike workflow but its two crew commands.
+		"trying": {
+			"A spike answers a question that another task's objective or gates rest on, by trying a path. Its code is thrown away: what lasts is your report in the task file, which whoever owns that draft (the task's `informs`) reads beside any other spikes' conclusions. The brief's Plan says what to try and its time box; its Acceptance criteria say what would answer the question.",
+			"in your worktree, within the time box.",
+			"Commit as you go, but only locally: never push. A spike leaves nothing in the shared repo. Write the quickest code that answers the question. Tests, the observer, a PR, automated review and `## Evidence` are for builds, so skip them. If the time box runs out, stop and report what you have.",
+			"a `## Report` section in your task file, before `## Automated reviews` (or before `## Log` if that's missing): what you tried, the evidence (the commands you ran and their output, trimmed to what shows the result), what it means for the task it informs, and anything that surprised you.",
+			"the spike's answer to its question",
+			"in a line",
+			"`yes, the API pages by cursor, 100 rows a page`",
+			"`not answered in the time box: …`",
+			"with a pointer to",
 		},
 		"gathering-evidence": {
 			"run what shows it holds on your committed branch (what shows it needn't be a test the suite keeps)",
