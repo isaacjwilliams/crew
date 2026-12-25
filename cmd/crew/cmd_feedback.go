@@ -613,32 +613,43 @@ func (p *Project) prComment(num, id string) (ghComment, commentKind, error) {
 	if !commentID.MatchString(id) {
 		return ghComment{}, "", fail("comment id must be a number, not '%s'", id)
 	}
-	get := func(endpoint string) (ghComment, bool) {
-		var cm ghComment
-		out, err := p.ghQuiet("api", endpoint)
+	for _, kind := range []commentKind{inlineComment, convoComment, reviewSummary} {
+		cm, err := p.commentOfKind(kind, num, id)
 		if err != nil {
-			return cm, false
+			continue
 		}
-		dec := json.NewDecoder(bytes.NewReader(out))
-		dec.UseNumber()
-		return cm, dec.Decode(&cm) == nil
-	}
-	if cm, ok := get("repos/{owner}/{repo}/pulls/comments/" + id); ok {
-		if !strings.HasSuffix(cm.PullRequestURL, "/pulls/"+num) {
+		if (kind == inlineComment && !strings.HasSuffix(cm.PullRequestURL, "/pulls/"+num)) ||
+			(kind == convoComment && !strings.HasSuffix(cm.IssueURL, "/issues/"+num)) {
 			return cm, "", fail("comment %s isn't on PR #%s", id, num)
 		}
-		return cm, inlineComment, nil
-	}
-	if cm, ok := get("repos/{owner}/{repo}/issues/comments/" + id); ok {
-		if !strings.HasSuffix(cm.IssueURL, "/issues/"+num) {
-			return cm, "", fail("comment %s isn't on PR #%s", id, num)
-		}
-		return cm, convoComment, nil
-	}
-	if cm, ok := get("repos/{owner}/{repo}/pulls/" + num + "/reviews/" + id); ok {
-		return cm, reviewSummary, nil
+		return cm, kind, nil
 	}
 	return ghComment{}, "", fail("%s isn't a review comment, conversation comment or review on PR #%s", id, num)
+}
+
+// commentOfKind looks up a comment or review of a known kind by its ID. Only a
+// review is looked up on PR #num: GitHub finds the others by their ID alone,
+// whichever PR they're on.
+func (p *Project) commentOfKind(kind commentKind, num, id string) (ghComment, error) {
+	var endpoint string
+	switch kind {
+	case inlineComment:
+		endpoint = "pulls/comments/" + id
+	case convoComment:
+		endpoint = "issues/comments/" + id
+	case reviewSummary:
+		endpoint = "pulls/" + num + "/reviews/" + id
+	default:
+		return ghComment{}, fmt.Errorf("a %s isn't on GitHub", kind)
+	}
+	var cm ghComment
+	out, err := p.ghQuiet("api", "repos/{owner}/{repo}/"+endpoint)
+	if err != nil {
+		return cm, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(out))
+	dec.UseNumber()
+	return cm, dec.Decode(&cm)
 }
 
 func init() {
@@ -779,7 +790,7 @@ func cmdReact(c *Crew, args []string) error {
 		return err
 	}
 	num := t.PRNumber()
-	var subjects []string
+	var comments []ghComment
 	for _, id := range ids {
 		cm, kind, err := p.prComment(num, id)
 		if err != nil {
@@ -788,18 +799,23 @@ func cmdReact(c *Crew, args []string) error {
 		if cm.whose(me) != "me" {
 			return fail("%s %s on PR #%s isn't by %s; crew reacts only to the user's own comments", kind, id, num, me)
 		}
-		subjects = append(subjects, cm.NodeID)
+		comments = append(comments, cm)
 	}
-	// GraphQL's addReaction takes all three kinds; REST has no reactions for a
-	// review summary.
-	const mutation = `mutation($subject: ID!, $content: ReactionContent!) { addReaction(input: {subjectId: $subject, content: $content}) { clientMutationId } }`
-	for _, subject := range subjects {
-		if _, err := p.ghOutput("api", "graphql", "--silent", "-f", "query="+mutation, "-f", "subject="+subject, "-f", "content="+content); err != nil {
+	for _, cm := range comments {
+		if err := p.addReaction(cm, content); err != nil {
 			return quietly(err)
 		}
 	}
-	fmt.Printf("reacted %s to %d comment(s) on PR #%s\n", name, len(subjects), num)
+	fmt.Printf("reacted %s to %d comment(s) on PR #%s\n", name, len(comments), num)
 	return nil
+}
+
+// addReaction reacts to a comment of any kind that's on GitHub. It uses GraphQL,
+// since REST has no reactions for a review summary.
+func (p *Project) addReaction(cm ghComment, content string) error {
+	const mutation = `mutation($subject: ID!, $content: ReactionContent!) { addReaction(input: {subjectId: $subject, content: $content}) { clientMutationId } }`
+	_, err := p.ghOutput("api", "graphql", "--silent", "-f", "query="+mutation, "-f", "subject="+cm.NodeID, "-f", "content="+content)
+	return err
 }
 
 // summaryMarker tags the automated-review summary a worker posts on its PR with
