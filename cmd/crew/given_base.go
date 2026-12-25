@@ -198,19 +198,24 @@ func (d driver) settleGivenBase(p *Project) (*givenBase, error) {
 	} else if start = idx.startAfterCall(t, g, repo); start == "" {
 		return g, d.noteFirstStart(g)
 	}
-	if start != "" {
-		if err := d.recordOnBase(idx, start); err != nil {
+	// With no base to follow (g is nil), one can still be open: crew set recorded it and
+	// never set it, or it was cleared. It's settled only if the branch was just found on
+	// the task's base.
+	if followed := followedBase(records); followed != nil && (g != nil || start != "") {
+		// Settle it before the task's base is recorded. That can change the base, and a
+		// driver stopped in between would leave an older one given open, for a second call.
+		err := d.record("on its base", func(add func(Payload) Record) error {
+			add(followed)
+			return nil
+		})
+		if err != nil {
 			return nil, err
 		}
 	}
-	followed := followedBase(records)
-	if followed == nil || g == nil && start == "" {
+	if start == "" {
 		return nil, nil
 	}
-	return nil, d.record("on its base", func(add func(Payload) Record) error {
-		add(followed)
-		return nil
-	})
+	return nil, d.recordOnBase(idx, start)
 }
 
 // noteFirstStart records where the task's own commits started when the first base in g

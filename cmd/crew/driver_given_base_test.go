@@ -132,6 +132,39 @@ func TestABaseRecordedAndNeverSetTakesNoCallOnceItsParentMerges(t *testing.T) {
 	f.wantOwnCommitsOn(t, task, "main")
 }
 
+// crew can be stopped as it records that a call reached the given base. The next driver
+// hands the task over, with no second call.
+func TestADriverStoppedAsItSettlesAGivenBaseTakesNoSecondCall(t *testing.T) {
+	resolved := worker.ResolvingRestack{}.Resolved(worker.Resolved{})
+	for name, other := range map[string]struct {
+		merges bool
+		base   string // where the call takes the branch
+	}{
+		"on that base":                    {false, otherBranch},
+		"on main, where that base merged": {true, "main"},
+	} {
+		for write, text := range map[string]string{"base": "\nbase_sha: ONTO\n", "given base's end": `"base_followed"`} {
+			t.Run(name+", before the "+write+" is written", func(t *testing.T) {
+				f, task, _ := handedOverOnAParent(t)
+				f.giveBase(t, task, "main")
+				otherTask := f.otherTask(t, otherBranch)
+				f.giveBase(t, task, otherBranch)
+				if other.merges {
+					f.mergeCommit(t, otherBranch)
+					f.set(t, otherTask, "status", string(Merged))
+				}
+				f.followed(t, task, worker.WithUser{}, "ParentMoved", moveConflicted)
+				f.moveBranch(t, task, "origin/"+other.base)
+				f.enter(t, task, resolved)
+				f.killAt(t, strings.ReplaceAll(text, "ONTO", f.tipOf(t, other.base)), false).drive(task)
+
+				f.followed(t, task, resolved, moveHandedOver)
+				f.wantOwnCommitsOn(t, task, other.base)
+			})
+		}
+	}
+}
+
 // A task whose base was cleared has none to follow. The base it's given next still goes
 // to a call: the branch holds its old parent's commits, whatever a driver found between.
 func TestABaseGivenAfterOneWasClearedGoesToACall(t *testing.T) {
