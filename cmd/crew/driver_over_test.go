@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -384,4 +385,36 @@ func TestDriverMovesNoBranchForAnOverTasksCallFromAnotherHost(t *testing.T) {
 		t.Errorf("the branch here is at %s, want it left at %s", here, started)
 	}
 	wantMoves(t, task, "Merged")
+}
+
+// An abandon the user takes back while the driver waits for the ledger lock, to
+// make the last move, holds: the task stays at its step.
+func TestDriverMakesNoLastMoveOnceTheAbandonIsTakenBack(t *testing.T) {
+	f := newTestCrew(t, "git")
+	stopped := worker.Stop(worker.Observing{})
+	task := f.taskAt(t, stopped)
+	end(t, task, Abandoned)
+	user := f.another()
+	if err := user.lock(); err != nil {
+		t.Fatal(err)
+	}
+	var once sync.Once
+	f.fakes.onSleep = func(time.Duration) {
+		once.Do(func() {
+			if err := cmdSet(user, []string{testTask, "status", "needs-input"}); err != nil {
+				t.Error(err)
+			}
+			user.unlock()
+		})
+	}
+
+	if err := f.driveWith(task, watched(t)); err != nil {
+		t.Fatal(err)
+	}
+	if moves := movesOf(t, task); len(moves) > 0 || task.Status() != NeedsInput {
+		t.Errorf("the task made the moves %q and is %s, want none, and needs-input", moves, task.Status())
+	}
+	if want := stopped.Name() + " goes on, since the user took the abandon back"; !strings.Contains(f.driveLog(t), want) {
+		t.Errorf("drive.log holds\n%s\nwant %q in it", f.driveLog(t), want)
+	}
 }

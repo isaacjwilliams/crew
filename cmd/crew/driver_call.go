@@ -420,17 +420,21 @@ func (d driver) leave(step worker.Step, end *CallEnded, question *Question, move
 }
 
 // stepped is the record of next's move out of step, made at the branch's head.
-// Once the task is over, its last move is the only one left to make. That one
-// does without a head crew can't read: crew cleanup may have removed the
-// worktree and the branch by then. Call it with the ledger lock held, as mayCall.
+// Once the task is over, its last move is the only one left to make, until the
+// user takes an abandon back. The last move does without a head crew can't read:
+// crew cleanup may have removed the worktree and the branch by then. Call it with
+// the ledger lock held, as mayCall.
 func (d driver) stepped(step worker.Step, next stepMove) (*Stepped, error) {
 	over, err := d.overNow()
 	if err != nil {
 		return nil, err
 	}
-	last := over != nil && next.name == over.next.name
-	if over != nil && !last {
+	last := next.name == moveMerged || next.name == moveAbandon
+	switch {
+	case over != nil && next.name != over.next.name:
 		return nil, errors.New(over.why)
+	case over == nil && last:
+		return nil, errors.New("the user took the abandon back")
 	}
 	head, err := branchHead(d.task)
 	if err != nil && !last {
