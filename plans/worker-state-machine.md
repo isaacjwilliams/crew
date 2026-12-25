@@ -1758,7 +1758,7 @@ R2 is the one upgrade that changes how a task in flight runs. Isaac plans it, an
 2. `crew pause --all`. It waits up to `WRAP_UP_SECONDS` for each worker to end its turn, then stops every job. Your own pause outlives `crew upgrade`, which lifts only the one it makes, so the crew stays paused until you've looked.
 3. `crew upgrade`. It merges R2, installs it and runs `crew migrate`, which is M1.
 
-**What M1 does to each task.** It writes one `stepped` record per task in flight, from its status and its records, then drops the keys [Keys and other facts](#keys-and-other-facts) marks retired. A second run finds every task in flight has a `stepped` record and does nothing.
+**What M1 does to each task.** It writes the `stepped` record the table gives each task in flight (three for a task that asked about a round), from its status and its records, then drops the keys [Keys and other facts](#keys-and-other-facts) marks retired. A second run finds every task in flight has a `stepped` record and does nothing.
 
 | Status before | `stepped` record M1 writes | What happens next |
 |---|---|---|
@@ -1767,7 +1767,8 @@ R2 is the one upgrade that changes how a task in flight runs. Isaac plans it, an
 | addressing-feedback | `with-user`, whose round is the one before `last_round_sent` | the round was cut short by the pause, so the driver sends it again: `Answering`, `FixingCI` or `MergingBase`. Replies posted before the upgrade carry today's one tag, not the comment's, so a comment answered before it may get a second reply |
 | working, no PR yet | `implementing` (`trying` for a spike) | its call starts fresh (below) and returns once the implementation is committed, so work already done isn't redone. The pre-PR steps after it run again even if the worker had done them: an exhale, and an observer ([Measurements](#measurements): the casual observer) |
 | working, PR open, before the first hand-over | `handing-over` | crew's hand-over checks send it to the step it's missing (`GatheringEvidence` or `Reviewing`), or hand it over |
-| needs-input | `blocked`, on its open question. Its `Then` is the step a working row gives it before its first hand-over, or its round's step after | the answer resumes that step |
+| needs-input, before the first hand-over | `blocked`, on its open question. Its `Then` is the step a working row gives it | the answer resumes that step |
+| needs-input, on a round | three, written together: `with-user`, whose round is the one before `last_round_sent`; the round's step, whose round is `last_round_sent`; and `blocked`, on its open question, whose `Then` is that step | the answer resumes that step, which still has its round in hand. Without the first two, the step would find no round to work on, and every earlier round would count as pending |
 
 A pass's summary takes only outcomes told in fields, and those of the reviews a worker ran before the upgrade are in words. So the driver's first pass on a task starts at the first review the driver runs, and `HandingOver` posts no summary for the reviews before it. The PR may have an earlier summary, which the worker posted, or none, so the driver tells `passSummary` which: only a summary that follows another opens with "since the last summary". A worker that the pause stopped between its last review and its summary never posts that one: `crew show` still lists its findings and outcomes.
 
