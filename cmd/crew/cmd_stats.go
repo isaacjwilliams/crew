@@ -159,15 +159,19 @@ func (s taskStats) cleanAfterText() string {
 // statsOf measures a task from its file and its records, and from the
 // project's history for its later fixes and reverts.
 func statsOf(t Task, h history) (taskStats, error) {
-	changes, err := t.StatusHistory()
+	records, err := t.Records()
 	if err != nil {
 		return taskStats{}, err
 	}
+	changes, questions := statusHistory(records), items(records, kindQuestion)
 	rounds, err := t.ReviewRounds()
 	if err != nil {
 		return taskStats{}, err
 	}
 	events := statusEvents(changes)
+	if isDriven(records) {
+		events = needingInputWhileAsked(events, questions)
+	}
 	s := taskStats{
 		task:   t,
 		merged: mergedAt(changes),
@@ -181,17 +185,13 @@ func statsOf(t Task, h history) (taskStats, error) {
 	if t.Goal() != "" {
 		// The goal lead answers most of its tasks' workers' questions itself, so
 		// a question waits on the user only from when it's put to them.
-		questions, err := t.Questions()
-		if err != nil {
-			return s, err
-		}
 		events = withQuestionsForTheUser(events, questions)
 		asked = event.putToUser
 	}
 	// A question is answered when the task leaves needs-input, or merges.
-	// crew tick marks it needs-input only once its worker is idle, so the
-	// worker's own changes before then (a review round sent, say) answer
-	// nothing.
+	// crew tick marks a task no driver has run needs-input only once its worker
+	// is idle, so the worker's own changes before then (a review round sent,
+	// say) answer nothing.
 	answered := func(from, to Status) bool { return from == NeedsInput && to != NeedsInput || to == Merged }
 	s.questionWait = waited(events, asked, answered)
 	s.laterFixes, s.reverts = tally(h.causedBy(t))
@@ -246,23 +246,72 @@ func statusEvents(changes []Record) []event {
 	return events
 }
 
+// needingInputWhileAsked has a driven task's events read as needs-input while a
+// question waits on the user, as crew tick sets the status of a task no driver
+// has run. A driven task keeps its step's status when a collaborator comments or
+// its CI stays red: pr-open, or addressing-feedback in a round. So its questions'
+// own records say when it waited.
+func needingInputWhileAsked(events []event, questions []Item) []event {
+	type turn struct {
+		at    time.Time
+		to    Status // the status the task changed to, or "" when a question changed
+		asked int    // how many more questions wait on the user
+	}
+	var turns []turn
+	for _, e := range events {
+		turns = append(turns, turn{at: e.at, to: e.to})
+	}
+	for _, q := range questions {
+		put := putToUserAt(q)
+		if len(put) == 0 {
+			continue
+		}
+		turns = append(turns, turn{at: put[0], asked: 1})
+		if settled := q.Settled(); len(settled) > 0 {
+			turns = append(turns, turn{at: asLogged(settled[0].At), asked: -1})
+		}
+	}
+	slices.SortStableFunc(turns, func(a, b turn) int { return a.at.Compare(b.at) })
+	var out []event
+	var status Status
+	asked := 0
+	for _, turn := range turns {
+		status = cmp.Or(turn.to, status)
+		asked += turn.asked
+		reads := status
+		if asked > 0 && status.InFlight() {
+			reads = NeedsInput
+		}
+		if reads != "" && (len(out) == 0 || out[len(out)-1].to != reads) {
+			out = append(out, event{turn.at, reads})
+		}
+	}
+	return out
+}
+
+// putToUserAt is each time a question was put to the user: when it was opened
+// for them (a collaborator's comment, or red CI past MAX_CI_FIXES), or when a
+// goal lead handed it on. A parked draft's question isn't counted: the draft has
+// no worker to wait. Each is timed as the changes of status are (statusEvents).
+func putToUserAt(q Item) []time.Time {
+	var at []time.Time
+	if q.Question().For == "user" && q.Question().Kind != QuestionParked {
+		at = append(at, asLogged(q.At))
+	}
+	for _, r := range q.FollowUps {
+		if r.HandedOn() != nil {
+			at = append(at, asLogged(r.At))
+		}
+	}
+	return at
+}
+
 // withQuestionsForTheUser adds an event for each time a question was put to
-// the user: when it was opened for them (a collaborator's comment, or red CI
-// past MAX_CI_FIXES), or when a goal lead handed it on. A parked draft's
-// question isn't counted: the draft has no worker to wait. Each is timed as
-// the changes of status are (statusEvents), and goes after those of the same
-// minute.
+// the user (putToUserAt), after the changes of status of the same minute.
 func withQuestionsForTheUser(events []event, questions []Item) []event {
 	var at []time.Time
 	for _, q := range questions {
-		if q.Question().For == "user" && q.Question().Kind != QuestionParked {
-			at = append(at, asLogged(q.At))
-		}
-		for _, r := range q.FollowUps {
-			if r.HandedOn() != nil {
-				at = append(at, asLogged(r.At))
-			}
-		}
+		at = append(at, putToUserAt(q)...)
 	}
 	out := slices.Clone(events)
 	for _, a := range at {
