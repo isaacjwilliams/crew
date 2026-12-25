@@ -498,11 +498,20 @@ func TestAReviewersCopyStaysWhileItMayStillRun(t *testing.T) {
 
 // A report that comes in as the user ends the task makes no review.
 func TestAReviewStopsOnceItsTaskIsOver(t *testing.T) {
-	f, task := taskToReview(t, "no")
-	a := watched(t, agenttest.Returns(claudeReports(claudeFound)))
-	a.exit = func(err error) error { end(t, task, Merged); return err }
-	if got, err := f.runReviewers(t, task, a, ""); got != nil || err != nil || len(a.started) != 1 {
-		t.Errorf("the review = %+v, %v after %d runs of Claude, want none after one", got, err, len(a.started))
+	untitled := claudeFound
+	untitled.Title = ""
+	for name, found := range map[string]worker.ReportedFinding{"a sound report": claudeFound, "one crew can't record": untitled} {
+		t.Run(name, func(t *testing.T) {
+			f, task := taskToReview(t, "no")
+			a := watched(t, agenttest.Returns(claudeReports(found)))
+			a.exit = func(err error) error { end(t, task, Merged); return err }
+			if got, err := f.runReviewers(t, task, a, ""); got != nil || err != nil || len(a.started) != 1 {
+				t.Errorf("the review = %+v, %v after %d runs of Claude, want none after one", got, err, len(a.started))
+			}
+			if ends := callEnds(t, task); len(ends) != 1 || ends[0].Outcome != callCutShort {
+				t.Errorf("Claude's run ended %+v, want it cut short", ends)
+			}
+		})
 	}
 }
 

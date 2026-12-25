@@ -203,7 +203,7 @@ func (d driver) finishReviewer(p taskPlace, step worker.Reviewing, call Record, 
 		return d.noEnd(step, call, err)
 	}
 	ended.Head, _ = branchHead(d.task)
-	if got.stepCheck != nil { // it returned a report, which finish leaves to be checked here
+	if ended.Outcome == callReturned && got.stepCheck != nil { // finish leaves a report to be checked here
 		ended = refuseReturn(ended, errors.Join(readToItsHead(*call.Called()), got.stepCheck(d, p.records)))
 	}
 	switch {
