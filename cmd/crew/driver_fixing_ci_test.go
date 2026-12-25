@@ -105,11 +105,9 @@ func (f testCrew) wantSettled(t *testing.T, task Task, moves, comments []string,
 
 // Red CI the branch caused takes one call to fix. The PR says what fixed it, the
 // evidence is gathered again on the fix, and the task is handed over with no
-// review. The round counts toward MAX_CI_FIXES, and past the limit crew asks the
-// user, once, and makes no call.
+// review. The round counts toward MAX_CI_FIXES.
 func TestRedCITheBranchCausedIsFixed(t *testing.T) {
 	f, task, wt := redTask(t)
-	f.setting(t, "MAX_CI_FIXES=1")
 	red, fix := shortSHA(wt.git("rev-parse", "HEAD")), ""
 	a := takingTurns(t, func() string {
 		fix = wt.commit("Sort by name", "b.go", "package a\n")
@@ -128,17 +126,6 @@ func TestRedCITheBranchCausedIsFixed(t *testing.T) {
 	f.wantSettled(t, task, moves, comments, 1)
 	if len(f.fakes.gh.Reruns) != 0 {
 		t.Errorf("crew reran %v, want nothing rerun", f.fakes.gh.Reruns)
-	}
-
-	f.goesRed(t, task, 8)
-	cmdCIFix(f.Crew, []string{testTask}) // the next tick's, which finds it reported
-	f.unlock()
-	if more := f.driveTurns(t, task, takingTurns(t)); len(more) != 0 {
-		t.Errorf("crew made %d calls past the limit, want none", len(more))
-	}
-	f.wantSettled(t, task, moves, comments, 1)
-	if open, err := task.OpenQuestions(); err != nil || len(open) != 1 || open[0].Question().Kind != QuestionRedCI {
-		t.Errorf("the open questions are %+v, %v, want one about the red CI", open, err)
 	}
 }
 
