@@ -117,7 +117,7 @@ func TestTriesGoByTheOrderOfTheCalls(t *testing.T) {
 		add(t, task, Record{Payload: &CallEnded{Call: call.ID, Outcome: callRefused, Why: why}})
 	}
 	records := turnedRound(t, task)
-	if tried := triesAt(records, at); tried.refused != "second" {
+	if tried := triesAt(records, at, reviewRange{}); tried.refused != "second" {
 		t.Errorf("the last return refused was refused because %q, want second", tried.refused)
 	}
 }
