@@ -239,7 +239,8 @@ func TestRedCITakesUpEveryRoundOfItsKindOnce(t *testing.T) {
 	f, task, wt := redTask(t)
 	older := shortSHA(wt.git("rev-parse", "HEAD"))
 	other := func() {
-		if _, err := task.addRound("test", Round{PR: "12", ReviewRequests: []string{"crew review"}}); err != nil {
+		if _, err := task.addRound("test", Round{PR: "12", ReviewRequests: []string{"crew review"},
+			Conflict: BaseConflict{Base: "main", At: "abc1234"}, Comments: []UserComment{{Kind: leadNote, ID: "1", Text: "Shorter, please."}}}); err != nil {
 			t.Fatal(err)
 		}
 	}
