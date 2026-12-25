@@ -160,19 +160,15 @@ func (c *statusCache) of(t Task) stepStatus {
 // readStatuses reads the status of every task into stepStatuses, many at
 // a time, for a command about to ask for them all.
 func (c *Crew) readStatuses() {
-	tasks := make(chan Task)
 	var wg sync.WaitGroup
-	for range runtime.GOMAXPROCS(0) {
+	slots := make(chan struct{}, runtime.GOMAXPROCS(0))
+	for _, t := range c.tasks("") {
+		slots <- struct{}{}
 		wg.Go(func() {
-			for t := range tasks {
-				stepStatuses.of(t)
-			}
+			stepStatuses.of(t)
+			<-slots
 		})
 	}
-	for _, t := range c.tasks("") {
-		tasks <- t
-	}
-	close(tasks)
 	wg.Wait()
 }
 

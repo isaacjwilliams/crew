@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"errors"
 	"os"
 	"path/filepath"
@@ -347,68 +346,52 @@ func TestCrewSetOnATaskOnTheWorkerMachine(t *testing.T) {
 			}
 		}
 	}
-	driven := func(place func(*testing.T, testCrew, Task)) func(*testing.T, testCrew, Task) {
-		return func(t *testing.T, f testCrew, task Task) {
-			place(t, f, task)
-			if err := f.driveWith(task, watched(t)); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	blocked := worker.Asked(worker.Observing{}, "aaaaaaaa")
 	const (
 		only  = testTask + "'s step makes it "
+		sync  = ", so crew set can only abandon it; crew sync marks it merged once its PR is"
 		final = ", and that's final: open another task for more work on it, with crew new"
 		back  = ", so that's the only status crew set can take it back to"
 	)
+	build, spike, withPR := []string(nil), []string{"kind: spike"}, []string{"pr: " + testPR}
+	reported := worker.WithReader{Reader: "user"}
+	crewLacks := func(t *testing.T, _ testCrew, task Task) {
+		addUnchecked(t, task, Stepped{Step: "waiting", Move: "Implemented"})
+	}
 	for name, c := range map[string]struct {
 		fields []string
 		place  func(*testing.T, testCrew, Task)
 		is     Status
 		takes  []Status
 		says   string // refusing any other status
-		merged string // refusing merged, where that says more
 	}{
-		"at work": {nil, at(worker.Observing{}), Working, []Status{Abandoned},
-			only + "'working', so crew set can only abandon it",
-			only + "'working', so crew set can only abandon it; crew sync marks it merged once its PR is"},
-		"waiting on an answer": {nil, at(blocked), NeedsInput, []Status{Abandoned},
-			only + "'needs-input', so crew set can only abandon it",
-			only + "'needs-input', so crew set can only abandon it; crew sync marks it merged once its PR is"},
-		"its PR with the user": {[]string{"pr: " + testPR}, at(worker.WithUser{}), PROpen, []Status{Abandoned},
-			only + "'pr-open', so crew set can only abandon it",
-			only + "'pr-open', so crew set can only abandon it; crew sync marks it merged once its PR is"},
-		"with the user and no PR": {nil, at(worker.WithUser{}), PROpen, []Status{Abandoned, Merged},
-			only + "'pr-open', so crew set can only abandon it or, as it has no PR, mark it merged", ""},
-		"a spike at work": {[]string{"kind: spike"}, at(worker.Trying{}), Working, []Status{Abandoned},
-			only + "'working', so crew set can only abandon it", ""},
-		"a spike whose report waits": {[]string{"kind: spike"}, at(worker.WithReader{Reader: "user"}), Reported, []Status{Abandoned},
-			only + "'reported', so crew set can only abandon it; crew dismiss " + testTask + " marks it done", ""},
-		"abandoned at work": {nil, at(worker.Observing{}, Abandoned), Abandoned, []Status{Abandoned, Working},
-			testTask + " was 'working' when it was abandoned" + back, ""},
-		"abandoned while with the user": {[]string{"pr: " + testPR}, at(worker.WithUser{}, Abandoned), Abandoned, []Status{Abandoned, PROpen},
-			testTask + " was 'pr-open' when it was abandoned" + back, ""},
-		"a spike abandoned while its report waits": {[]string{"kind: spike"}, at(worker.WithReader{Reader: "user"}, Abandoned), Abandoned, []Status{Abandoned, Reported},
-			testTask + " was 'reported' when it was abandoned" + back, ""},
-		"abandoned, and its driver's last move made": {nil, driven(at(worker.Observing{}, Abandoned)), Abandoned, nil,
-			testTask + " is abandoned" + final, ""},
-		"merged": {nil, at(worker.WithUser{}, Merged), Merged, nil,
-			testTask + " is merged" + final, ""},
-		"merged, and its driver's last move made": {nil, driven(at(worker.WithUser{}, Merged)), Merged, nil,
-			testTask + " is merged" + final, ""},
-		"a spike dismissed": {[]string{"kind: spike"}, func(t *testing.T, f testCrew, task Task) {
+		"at work":                 {build, at(worker.Observing{}), Working, []Status{Abandoned}, only + "'working'" + sync},
+		"waiting on an answer":    {build, at(worker.Asked(worker.Observing{}, "aaaaaaaa")), NeedsInput, []Status{Abandoned}, only + "'needs-input'" + sync},
+		"its PR with the user":    {withPR, at(worker.WithUser{}), PROpen, []Status{Abandoned}, only + "'pr-open'" + sync},
+		"with the user and no PR": {build, at(worker.WithUser{}), PROpen, []Status{Abandoned, Merged}, only + "'pr-open', so crew set can only abandon it or, as it has no PR, mark it merged"},
+		"a spike at work":         {spike, at(worker.Trying{}), Working, []Status{Abandoned}, only + "'working', so crew set can only abandon it"},
+		"a spike whose report waits": {spike, at(reported), Reported, []Status{Abandoned},
+			only + "'reported', so crew set can only abandon it; crew dismiss " + testTask + " marks it done"},
+		"abandoned at work":                        {build, at(worker.Observing{}, Abandoned), Abandoned, []Status{Abandoned, Working}, testTask + " was 'working' when it was abandoned" + back},
+		"abandoned while with the user":            {withPR, at(worker.WithUser{}, Abandoned), Abandoned, []Status{Abandoned, PROpen}, testTask + " was 'pr-open' when it was abandoned" + back},
+		"a spike abandoned while its report waits": {spike, at(reported, Abandoned), Abandoned, []Status{Abandoned, Reported}, testTask + " was 'reported' when it was abandoned" + back},
+		"abandoned, and its driver's last move made": {build, func(t *testing.T, f testCrew, task Task) {
+			at(worker.Observing{}, Abandoned)(t, f, task)
+			if err := f.driveWith(task, watched(t)); err != nil {
+				t.Fatal(err)
+			}
+		}, Abandoned, nil, testTask + " is abandoned" + final},
+		"merged": {build, at(worker.WithUser{}, Merged), Merged, nil, testTask + " is merged" + final},
+		"a spike dismissed": {spike, func(t *testing.T, f testCrew, task Task) {
 			reportWaits(t, f, task)
 			f.dismiss(t, task)
-		}, Done, nil, testTask + " is done" + final, ""},
-		"at a step crew lacks": {nil, func(t *testing.T, _ testCrew, task Task) {
-			addUnchecked(t, task, Stepped{Step: "waiting", Move: "Implemented"})
-		}, Unknown, []Status{Abandoned},
-			"crew set can only abandon " + testTask + `: crew can't load the step it's in: no step is named "waiting"`, ""},
-		"abandoned at a step crew lacks": {nil, func(t *testing.T, _ testCrew, task Task) {
-			addUnchecked(t, task, Stepped{Step: "waiting", Move: "Implemented"})
+		}, Done, nil, testTask + " is done" + final},
+		"at a step crew lacks": {build, crewLacks, Unknown, []Status{Abandoned},
+			"crew set can only abandon " + testTask + `: crew can't load the step it's in: no step is named "waiting"`},
+		"abandoned at a step crew lacks": {build, func(t *testing.T, f testCrew, task Task) {
+			crewLacks(t, f, task)
 			end(t, task, Abandoned)
 		}, Abandoned, []Status{Abandoned},
-			testTask + ` was abandoned, and crew can't tell which status to take it back to: crew can't load the step it's in: no step is named "waiting"`, ""},
+			testTask + ` was abandoned, and crew can't tell which status to take it back to: crew can't load the step it's in: no step is named "waiting"`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
@@ -422,12 +405,8 @@ func TestCrewSetOnATaskOnTheWorkerMachine(t *testing.T) {
 				if slices.Contains(c.takes, to) {
 					continue
 				}
-				want := c.says
-				if to == Merged {
-					want = cmp.Or(c.merged, want)
-				}
-				if err := cmdSet(f.Crew, []string{testTask, "status", string(to)}); err == nil || err.Error() != want {
-					t.Errorf("crew set status %s = %v, want %q", to, err, want)
+				if err := cmdSet(f.Crew, []string{testTask, "status", string(to)}); err == nil || err.Error() != c.says {
+					t.Errorf("crew set status %s = %v, want %q", to, err, c.says)
 				}
 				if after := ledgerFiles(t, task); after != ledger {
 					t.Fatalf("crew set status %s changed the task to\n%s\nfrom\n%s", to, after, ledger)

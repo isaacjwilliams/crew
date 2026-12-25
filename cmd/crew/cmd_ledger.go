@@ -361,12 +361,11 @@ func cmdGet(c *Crew, args []string) error {
 	if len(args) < 2 || args[1] == "" {
 		return fail("key required")
 	}
-	if args[1] == "status" && t.stepStatus().onMachine {
-		st, err := t.readStatus()
-		if err != nil {
-			return fail("%s: %v", t.ID(), err)
+	if s := t.stepStatus(); args[1] == "status" && s.onMachine {
+		if s.err != nil {
+			return fail("%s: %v", t.ID(), s.err)
 		}
-		fmt.Println(st)
+		fmt.Println(s.status)
 		return nil
 	}
 	if v, ok := t.Lookup(args[1]); ok {
@@ -523,10 +522,10 @@ func checkSetOnMachine(t Task, s Status) error {
 		return fail("%s or, as it has no PR, mark it merged", only)
 	case now == Reported:
 		return fail("%s; crew dismiss %s marks it done", only, id)
-	case s == Merged && t.Kind() != KindSpike:
-		return fail("%s; crew sync marks it merged once its PR is", only)
+	case t.Kind() == KindSpike:
+		return fail("%s", only)
 	}
-	return fail("%s", only)
+	return fail("%s; crew sync marks it merged once its PR is", only)
 }
 
 // withoutDelivered is a depends_on value without its merged tasks and done

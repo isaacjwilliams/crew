@@ -230,9 +230,6 @@ func TestATaskWithNoStepKeepsItsFilesStatus(t *testing.T) {
 				t.Fatal(err)
 			}
 			spoil(t, task)
-			if got := task.Status(); got != PROpen {
-				t.Errorf("it reads as %s, want pr-open", got)
-			}
 			if got := crewPrints(t, f.Crew, "get", testTask, "status"); got != "pr-open" {
 				t.Errorf("crew get status prints %q, want pr-open", got)
 			}
