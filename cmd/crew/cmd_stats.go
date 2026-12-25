@@ -159,41 +159,28 @@ func (s taskStats) cleanAfterText() string {
 // statsOf measures a task from its file and its records, and from the
 // project's history for its later fixes and reverts.
 func statsOf(t Task, h history) (taskStats, error) {
-	changes, err := t.StatusHistory()
+	records, err := t.Records()
 	if err != nil {
 		return taskStats{}, err
 	}
+	changes, questions := statusHistory(records), items(records, kindQuestion)
 	rounds, err := t.ReviewRounds()
 	if err != nil {
 		return taskStats{}, err
 	}
-	events := statusEvents(changes)
 	s := taskStats{
 		task:   t,
 		merged: mergedAt(changes),
 		rounds: feedbackRounds(rounds),
-		prWait: waited(events, changedTo(PROpen), anyChange),
 	}
 	for _, r := range rounds {
 		s.comments += len(r.Comments)
 	}
-	asked := changedTo(NeedsInput)
-	if t.Goal() != "" {
-		// The goal lead answers most of its tasks' workers' questions itself, so
-		// a question waits on the user only from when it's put to them.
-		questions, err := t.Questions()
-		if err != nil {
-			return s, err
-		}
-		events = withQuestionsForTheUser(events, questions)
-		asked = event.putToUser
+	waits := waitsByStatus
+	if isDriven(records) {
+		waits = drivenWaits
 	}
-	// A question is answered when the task leaves needs-input, or merges.
-	// crew tick marks it needs-input only once its worker is idle, so the
-	// worker's own changes before then (a review round sent, say) answer
-	// nothing.
-	answered := func(from, to Status) bool { return from == NeedsInput && to != NeedsInput || to == Merged }
-	s.questionWait = waited(events, asked, answered)
+	s.prWait, s.questionWait = waits(changes, questions, t.Goal() != "")
 	s.laterFixes, s.reverts = tally(h.causedBy(t))
 
 	reviews, err := t.AutomatedReviews()
@@ -246,23 +233,96 @@ func statusEvents(changes []Record) []event {
 	return events
 }
 
+// waitsByStatus is how long the PR of a task no driver has run waited on the
+// user, and how long its questions did, by its changes of status: crew tick sets
+// needs-input while one is open.
+func waitsByStatus(changes []Record, questions []Item, inGoal bool) (pr, question time.Duration) {
+	events := statusEvents(changes)
+	pr = waited(events, changedTo(PROpen), anyChange)
+	asked := changedTo(NeedsInput)
+	if inGoal {
+		// The goal lead answers most of its tasks' workers' questions itself, so
+		// a question waits on the user only from when it's put to them.
+		events = withQuestionsForTheUser(events, questions)
+		asked = event.putToUser
+	}
+	// A question is answered when the task leaves needs-input, or merges. crew
+	// tick marks a task needs-input only once its worker is idle, so the
+	// worker's own changes before then (a review round sent, say) answer
+	// nothing.
+	answered := func(from, to Status) bool { return from == NeedsInput && to != NeedsInput || to == Merged }
+	return pr, waited(events, asked, answered)
+}
+
+// drivenWaits is waitsByStatus for a task a driver has run. It keeps its step's
+// status when a collaborator comments or its CI stays red: pr-open, or
+// addressing-feedback in a round. So its questions' own records say when they
+// waited, and its PR waits only while none does. A step that needs input waits
+// on the user too, unless the task is in a goal: the goal lead has it then,
+// until a question is put to the user.
+//
+// A wait is time on the clock, so the changes go by their times here, even where
+// the history has them in another order.
+func drivenWaits(changes []Record, questions []Item, inGoal bool) (pr, question time.Duration) {
+	type moment struct {
+		at      time.Time
+		to      Status // the task's new status, or "" when a question's wait starts or ends
+		waiting int    // 1 when a question starts to wait on the user, -1 when it's settled
+	}
+	var moments []moment
+	for _, e := range statusEvents(changes) {
+		moments = append(moments, moment{at: e.at, to: e.to})
+	}
+	for _, q := range questions {
+		put := putToUserAt(q)
+		if len(put) == 0 {
+			continue
+		}
+		// Put to the user again, it's still the one wait, from the first time.
+		moments = append(moments, moment{at: put[0], waiting: 1})
+		if settled := q.Settled(); len(settled) > 0 {
+			moments = append(moments, moment{at: asLogged(settled[0].At), waiting: -1})
+		}
+	}
+	slices.SortStableFunc(moments, func(a, b moment) int { return a.at.Compare(b.at) })
+	var since time.Time
+	var status Status
+	waiting := 0 // how many questions wait on the user
+	for _, m := range moments {
+		switch {
+		case waiting > 0 && status.InFlight(), status == NeedsInput && !inGoal:
+			question += m.at.Sub(since)
+		case status == PROpen:
+			pr += m.at.Sub(since)
+		}
+		since, status, waiting = m.at, cmp.Or(m.to, status), waiting+m.waiting
+	}
+	return pr, question
+}
+
+// putToUserAt is each time a question was put to the user: when it was opened
+// for them (a collaborator's comment, or red CI past MAX_CI_FIXES), or when a
+// goal lead handed it on. A parked draft's question isn't counted: the draft has
+// no worker to wait. Each is timed as the changes of status are (statusEvents).
+func putToUserAt(q Item) []time.Time {
+	var at []time.Time
+	if q.Question().For == "user" && q.Question().Kind != QuestionParked {
+		at = append(at, asLogged(q.At))
+	}
+	for _, r := range q.FollowUps {
+		if r.HandedOn() != nil {
+			at = append(at, asLogged(r.At))
+		}
+	}
+	return at
+}
+
 // withQuestionsForTheUser adds an event for each time a question was put to
-// the user: when it was opened for them (a collaborator's comment, or red CI
-// past MAX_CI_FIXES), or when a goal lead handed it on. A parked draft's
-// question isn't counted: the draft has no worker to wait. Each is timed as
-// the changes of status are (statusEvents), and goes after those of the same
-// minute.
+// the user (putToUserAt), after the changes of status of the same minute.
 func withQuestionsForTheUser(events []event, questions []Item) []event {
 	var at []time.Time
 	for _, q := range questions {
-		if q.Question().For == "user" && q.Question().Kind != QuestionParked {
-			at = append(at, asLogged(q.At))
-		}
-		for _, r := range q.FollowUps {
-			if r.HandedOn() != nil {
-				at = append(at, asLogged(r.At))
-			}
-		}
+		at = append(at, putToUserAt(q)...)
 	}
 	out := slices.Clone(events)
 	for _, a := range at {

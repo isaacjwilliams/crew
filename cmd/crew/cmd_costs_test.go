@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
 // costsDay is the local time at "YYYY-MM-DD HH:MM".
@@ -305,6 +307,38 @@ func finishedTask(t *testing.T, id, created, merged string) Task {
 	task := taskFile(t, id, "---\nstatus: merged\ncreated: "+costsDay(t, created).Format(time.RFC3339)+"\n---\n## Log\n")
 	recordStatus(t, task, Merged, costsDay(t, merged))
 	return task
+}
+
+// A driven spike finished when it reported. Neither its dismissal nor an abandon
+// taken back moves that, or the finish of one that was done before a driver took
+// it on.
+func TestADrivenSpikeFinishedWhenItReported(t *testing.T) {
+	trying := movedAt(t, "09:00", "dispatch", worker.Trying{})
+	done := timed(t, "09:30", "crew hand-over", &StatusChanged{To: Done})
+	reports := movedAt(t, "10:00", "Concluded", worker.WithReader{Reader: "user"})
+	abandoned := timed(t, "10:30", "crew set", &StatusChanged{To: Abandoned})
+	takenBack := timed(t, "10:40", "crew set", &StatusChanged{To: Reported})
+	dismissed := movedAt(t, "11:00", moveDismissed, worker.Delivered{})
+	for name, c := range map[string]struct {
+		records []Record
+		want    string
+	}{
+		"still at work":                      {[]Record{trying}, ""},
+		"its report waits":                   {[]Record{trying, reports}, "10:00"},
+		"dismissed":                          {[]Record{trying, reports, dismissed}, "10:00"},
+		"an abandon taken back":              {[]Record{trying, reports, abandoned, takenBack}, "10:00"},
+		"done before, its report waits":      {[]Record{done, reports}, "09:30"},
+		"done before, and dismissed":         {[]Record{done, reports, dismissed}, "09:30"},
+		"done before, an abandon taken back": {[]Record{done, reports, abandoned, takenBack, dismissed}, "09:30"},
+	} {
+		task := learnTask(t, "---\nkind: spike\nstatus: done\n---\n## Log\n")
+		if err := task.AddRecords(c.records...); err != nil {
+			t.Fatal(err)
+		}
+		if finish, err := finishOf(task); err != nil || finish.ID != c.want {
+			t.Errorf("%s: it finished at %q (%v), want %q", name, finish.ID, err, c.want)
+		}
+	}
 }
 
 // migratedFinish is a task created and merged at the local times given, as

@@ -37,8 +37,23 @@ func nowLine(r Record) bool { return r.NowLine() != nil }
 // currentNowLine is the line a task's worker last recorded, unless the task's
 // status changed after it: a line from an earlier stage would be out of date.
 func currentNowLine(records []Record) (Record, bool) {
-	r, ok := newest(records, func(r Record) bool { return nowLine(r) || r.StatusChanged() != nil })
-	return r, ok && nowLine(r)
+	history := statusHistory(records)
+	// By its ID, since a driven task's change is made by a step's record.
+	changesStatus := func(r Record) bool {
+		return slices.ContainsFunc(history, func(change Record) bool { return change.ID == r.ID })
+	}
+	said := slices.DeleteFunc(slices.Clone(records), func(r Record) bool { return !nowLine(r) && !changesStatus(r) })
+	if len(said) == 0 {
+		return Record{}, false
+	}
+	// A merge of two clones' records may put a later one first. A driven task's
+	// go by the lines of the file even so, as its history does (statusesAndSteps),
+	// since a clock may be wrong.
+	if !isDriven(records) {
+		slices.SortStableFunc(said, func(a, b Record) int { return a.At.Compare(b.At) })
+	}
+	last := said[len(said)-1]
+	return last, nowLine(last)
 }
 
 // nowNote is a note on what the task's worker said it's doing, with how long
