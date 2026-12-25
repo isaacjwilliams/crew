@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
@@ -367,40 +368,39 @@ func TestWhatAReviewerLeftRunningEndsBeforeItsReportIsOnRecord(t *testing.T) {
 	}
 }
 
-// Once the user ends the task, no reviewer runs again, a Codex that still works
-// is stopped, the copies go, and there's no review.
+// A report that comes in as the user ends the task makes no review.
 func TestAReviewStopsOnceItsTaskIsOver(t *testing.T) {
-	for name, codexEndsIt := range map[string]bool{"as Claude returns": false, "once Claude has reported": true} {
-		t.Run(name, func(t *testing.T) {
-			f, task := taskToReview(t, "yes")
-			f.fakes.codex = fakeCodex{Stalls: true}
-			a := watched(t, agenttest.Returns(claudeReports(claudeFound)))
-			started := make(chan struct{})
-			f.fakes.onRun = func(args []string) {
-				if args[0] != "codex" {
-					return
-				}
-				close(started)
-				if codexEndsIt {
-					waitUntil(t, "Claude's report was on record", func() bool { return len(callEnds(t, task)) > 0 })
-					end(t, task, Merged)
-				}
-			}
-			if !codexEndsIt {
-				a.exit = func(err error) error { <-started; end(t, task, Merged); return err }
-			}
-			if err := f.drive(task, a, stepPrompt); err != nil {
-				t.Fatal(err)
-			}
-			if claude, codex := len(a.started), len(f.fakes.codex.Received); claude != 1 || codex != 1 {
-				t.Errorf("Claude ran %d times and Codex %d, want each once", claude, codex)
-			}
-			if exists(reviewCopies(task)) {
-				t.Errorf("the reviewers' copies are still at %s", reviewCopies(task))
-			}
-			wantMoves(t, task, "Merged")
-		})
+	f, task := taskToReview(t, "no")
+	a := watched(t, agenttest.Returns(claudeReports(claudeFound)))
+	a.exit = func(err error) error { end(t, task, Merged); return err }
+	if got, err := f.runReviewers(t, task, a, ""); got != nil || err != nil || len(a.started) != 1 {
+		t.Errorf("the review = %+v, %v after %d runs of Claude, want none after one", got, err, len(a.started))
 	}
+}
+
+// Once the user ends the task while the review waits for Codex alone, Codex is
+// stopped, the copies go, and there's no review.
+func TestAReviewStopsWaitingForCodexOnceItsTaskIsOver(t *testing.T) {
+	f, task := taskToReview(t, "no")
+	a := watched(t, agenttest.Returns(claudeReports(claudeFound)))
+	f.leaveACall(t, task, a, func() { <-a.exited })
+	f.setting(t, "CODEX_REVIEW=yes")
+	f.fakes.codex = fakeCodex{Stalls: true}
+	synctest.Test(t, func(t *testing.T) {
+		f.fakes.onRun = func(args []string) {
+			if args[0] == "codex" {
+				synctest.Wait() // until the driver has Claude's report, and only waits
+				end(t, task, Merged)
+			}
+		}
+		if err := f.drive(task, a, stepPrompt); err != nil || len(f.fakes.codex.Received) != 1 {
+			t.Errorf("the driver = %v after %d runs of Codex, want it done after one", err, len(f.fakes.codex.Received))
+		}
+	})
+	if exists(reviewCopies(task)) {
+		t.Errorf("the reviewers' copies are still at %s", reviewCopies(task))
+	}
+	wantMoves(t, task, "Merged")
 }
 
 // The next driver takes the report of a Claude reviewer that returned as its own
