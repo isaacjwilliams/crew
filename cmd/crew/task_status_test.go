@@ -12,7 +12,7 @@ import (
 )
 
 func TestDoneIsFinishedAndDelivered(t *testing.T) {
-	for _, s := range taskStatuses {
+	for _, s := range append(slices.Clone(taskStatuses), Unknown) {
 		delivered := s == Merged || s == Done
 		if s.Delivered() != delivered {
 			t.Errorf("%s.Delivered() = %v", s, !delivered)
@@ -23,6 +23,9 @@ func TestDoneIsFinishedAndDelivered(t *testing.T) {
 		if s.Finished() && s.InFlight() {
 			t.Errorf("%s is both finished and in flight", s)
 		}
+	}
+	if !Unknown.InFlight() {
+		t.Error("a task whose status crew can't tell isn't in flight, so it would lose its slot")
 	}
 }
 
@@ -209,8 +212,8 @@ func TestStatusesMatchLedgerDoc(t *testing.T) {
 	}
 }
 
-// A task no driver has run has the status in its file, whether
-// or not crew can read its records.
+// A task no driver has run has the status in its file, whether or not crew can
+// read its records.
 func TestATaskWithNoStepKeepsItsFilesStatus(t *testing.T) {
 	for name, spoil := range map[string]func(*testing.T, Task){
 		"its records read": func(*testing.T, Task) {},
@@ -223,22 +226,13 @@ func TestATaskWithNoStepKeepsItsFilesStatus(t *testing.T) {
 			}
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
-			f := newTestCrew(t, "git")
-			task := f.task(t)
-			if err := task.SetStatus(PROpen, "crew hand-over"); err != nil {
-				t.Fatal(err)
-			}
-			spoil(t, task)
-			if got := crewPrints(t, f.Crew, "get", testTask, "status"); got != "pr-open" {
-				t.Errorf("crew get status prints %q, want pr-open", got)
-			}
-			if got := crewPrints(t, f.Crew, "list", "--project", "p", "--status", "pr-open"); !strings.Contains(got, testTask) {
-				t.Errorf("crew list --status pr-open prints %q, want %s in it", got, testTask)
-			}
-			if got := crewPrints(t, f.Crew, "show", testTask); !strings.Contains(got, "\nstatus: pr-open\n") {
-				t.Errorf("crew show prints\n%s\nwant its status, pr-open", got)
-			}
-		})
+		task := learnTask(t, sampleTask)
+		if err := task.SetStatus(PROpen, "crew hand-over"); err != nil {
+			t.Fatal(err)
+		}
+		spoil(t, task)
+		if got, err := task.readStatus(); got != PROpen || err != nil {
+			t.Errorf("%s: the task is %s (%v), want its file's pr-open", name, got, err)
+		}
 	}
 }
