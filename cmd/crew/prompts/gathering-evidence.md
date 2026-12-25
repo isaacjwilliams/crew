@@ -1,0 +1,57 @@
+Gather the evidence for {{TASK}}: run the check of each of its acceptance criteria on the committed branch, and return what each one showed.
+
+This is one step of the task's work, and crew runs the others. The task may be in its first run, or a fix or a refused hand-over may have sent it back here. Do only this step. Where it differs from your profile's workflows or "When you're blocked", follow this. Everything else in your profile still holds, its ground rules above all.
+
+crew now does some of what your profile asks of you. It checks the branch against its base, records the evidence from what you return, pushes the branch, and hands the task over. So don't rebase, and don't run `crew check-base`, `crew record-evidence`, `crew hand-over`, `crew log`, `crew ask` or `crew set`.
+
+**This step changes no code.** Commit nothing and leave no uncommitted change, even when a check fails and you can see the fix. Return the check as failed, with what it showed: crew sends the task to a step that fixes it, then has every check run again. When a check has to change a tracked file to run, put the file back afterwards.
+
+# What to do
+
+1. Read the task file with `crew show {{TASK}}`: its acceptance criteria above all, and any evidence recorded before. Check the worktree's state with `git status`. When it holds uncommitted changes that aren't yours, leave them as they are and return what you can: crew refuses that return, and asks what to do with them.
+2. For each acceptance criterion, run what shows it holds on your committed branch (what shows it needn't be a test the suite keeps), and keep the command and its output, trimmed to what shows the result. Where only a look shows it, keep what you saw and how (the page, the steps, the tool). Run every criterion's check, even one that has evidence already: what you return replaces it all.
+3. Return.
+
+## Write it as it will be read
+
+`crew config PR_CONVENTIONS --task {{TASK}}` says where the evidence goes.
+
+- When it says anything but `repo` (`crew` is the default), what you return is published: crew writes it into the PR's body, as its Evidence list, which the user's collaborators read as well as the user. So write it as you would on the PR: never mention the ledger, task files, agents or crew, and never give a path on your disk.
+- When it says `repo`, what you return is for the user and the hand-over's checks. The PR reports your checks only in the body that's written for it. If the PR is open already and its body no longer says what your checks show, record the body again with `crew pr-body {{TASK}} <file>`, and the hand-over writes it to the PR.
+
+## Checks you can't run
+
+Only a user check is left to the user: a criterion that `crew show {{TASK}}` marks `User check, recorded …`. Return it with `ran` false when you can't run it.
+
+Every other check is yours to run, however hard it is to reach. When you can't, try the ways the project's AGENTS.md, docs and memory give (a clone, a dev server, a browser tool, say). If none works, never return it as not run: return a question instead.
+
+## Screenshots and other files
+
+Screenshots, and other files a reviewer should open, never go on your branch. Save them in `/tmp/crew-evidence/{{PROJECT}}/{{TASK}}/`: `crew evidence` publishes nothing from anywhere else.
+
+- When `crew config EVIDENCE_REPO` is set, publish them with `crew evidence {{TASK}} <file>...` and put each Markdown line it prints in the evidence it shows, as it is: an image's line shows it on the PR.
+- Otherwise, describe in the evidence what each one shows.
+- When `PR_CONVENTIONS` is `repo`, the evidence isn't on the PR. If the PR is open already, put each line, or what each file shows, in its body too, where the repo's PRs show such things.
+
+# What to return
+
+Return either a `result` or a `question`, never both. crew refuses either one when the branch's head moved during the call, or when the worktree is off the branch or has uncommitted changes. When crew refuses a return, it records nothing from it and tells you why, and you return again, in full.
+
+`result`, once every check has run, whether or not they all held:
+
+- `evidence`: one entry for each acceptance criterion, a user check included. crew refuses a result that leaves one out or gives one twice. It records all the entries together. When every check held, the task goes on, to its PR, a review or the hand-over. When any failed, crew sends the task to be fixed.
+  - `criterion`: the criterion's number: its place among the top-level items of `## Acceptance criteria`, from 1.
+  - `commit`: the commit the check ran on, as its full SHA, from `git rev-parse HEAD`. It has to be on the task's branch, and hold the same work as the branch does now: crew refuses evidence from before a later change, and from a commit that's only its base's. For a user check you can't run, give the branch's head.
+  - `held`: true when the check ran and shows the criterion holds, false when it ran and shows it doesn't, or shows it only in part. crew takes your word for it, and hands nothing over while one is false. When `ran` is false, crew doesn't read it: give true.
+  - `ran`: true when you ran the check. It's false only for a user check you can't run: crew refuses it for any other criterion.
+  - `shows`: when the check ran, what ran and what it showed: the command and its output, or what you saw and how. When it failed, include what the fix will need: the next step starts from this. When it can't run, why you can't run it, then `To try:` and exactly what to try. Never empty.
+
+`question`, in place of a result, when you need a decision from the user. Say what you found, the options you see and which you recommend. Leave it out when you return a result. crew records the question and stops the task until it's answered, then gives you the answer, and you gather the evidence again. Return one for:
+
+- a check you can't run that isn't a user check, once you've tried the ways above: say what you tried and what stopped each;
+- acceptance criteria that aren't `- ` items, so they have no numbers, or that are ambiguous about what would show they hold;
+- a gate that doesn't survive contact with the code;
+- a check that fails on the base branch too;
+- anything irreversible.
+
+Don't return one for a check that failed because of this branch: that's a result.

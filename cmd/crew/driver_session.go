@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
@@ -36,7 +35,7 @@ func (d driver) sessionFor(records []Record, next Called) (session string, fresh
 		return agent.NewUUID(), true
 	}
 	was, outcome := last.Called(), ended.CallEnded().Outcome
-	idle := time.Since(cmp.Or(ended.CallEnded().LastActive, ended.At))
+	idle := time.Since(ended.lastActive())
 	redoesRefused := was.Step == next.Step && outcome == callRefused
 	if !next.Worker && !redoesRefused || outcome == callCannotResume ||
 		was.Host != next.Host || was.Model != next.Model || was.Effort != next.Effort || was.Fingerprint != next.Fingerprint ||
@@ -52,17 +51,22 @@ func endOf(records []Record, call string) (Record, bool) {
 }
 
 // lastContext is the context the session's last request sent, as the last of
-// its calls to report one gave it. A call that ends with no usage reports none.
+// its calls to report one gave it, or 0 when none did.
 func lastContext(records []Record, session string) int {
+	if last, ok := lastContextReport(records, session); ok {
+		return last.CallEnded().Usage.Context
+	}
+	return 0
+}
+
+// lastContextReport is the call_ended record of the last of the session's calls
+// to report its context. A call that ends with no usage reports none.
+func lastContextReport(records []Record, session string) (Record, bool) {
 	inSession := callsOn(records, func(c *Called) bool { return c.Session == session })
-	last, ok := lastDriverRecord(records, func(r Record) bool {
+	return lastDriverRecord(records, func(r Record) bool {
 		e := r.CallEnded()
 		return e != nil && inSession[e.Call] && e.Usage.Context > 0
 	})
-	if !ok {
-		return 0
-	}
-	return last.CallEnded().Usage.Context
 }
 
 // callsOn are the IDs of the calls on record that is picks.

@@ -121,11 +121,7 @@ func (f testCrew) taskAt(t *testing.T, step worker.Step, fields ...string) Task 
 func (f testCrew) enter(t *testing.T, task Task, step worker.Step) Task {
 	t.Helper()
 	f.inProcess = true
-	data, err := worker.Data(step)
-	if err != nil {
-		t.Fatal(err)
-	}
-	add(t, task, Record{Payload: &Stepped{Step: step.Name(), Move: "dispatch", Data: data}})
+	f.moves(t, task, "dispatch", step)
 	if err := f.commitLedger("a task at " + step.Name()); err != nil {
 		t.Fatal(err)
 	}
@@ -939,7 +935,7 @@ func TestAReadingSaysHowACallEnded(t *testing.T) {
 			want: CallEnded{Outcome: callRefused, Why: agent.ErrNoResult.Error(), Turns: turns, Usage: usage, Exited: true}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, _ := readingOf(Task{}, worker.Observing{}).end(c.last, c.crash, agent.Spec{Resume: c.resume, Output: "run.jsonl"})
+			got, _ := readingOf(worker.Observing{}).end(c.last, c.crash, agent.Spec{Resume: c.resume, Output: "run.jsonl"})
 			if !reflect.DeepEqual(got, c.want) {
 				t.Errorf("the call ended %+v, want %+v", got, c.want)
 			}
@@ -1375,8 +1371,12 @@ func TestReadingOfASecurityReview(t *testing.T) {
 		foundOne:  {"Found", worker.AddressingSecurity{}},
 		foundNone: {"Nothing", worker.GatheringEvidence{}},
 	} {
-		if got, err := readingOf(Task{}, worker.SecurityReviewing{})([]byte(result)); err != nil || got.next != want {
-			t.Errorf("%s makes the move %+v, %v, want %+v", result, got.next, err, want)
+		got, err := readingOf(worker.SecurityReviewing{})([]byte(result))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if next, err := got.next(driver{}); err != nil || next != want {
+			t.Errorf("%s makes the move %+v, %v, want %+v", result, next, err, want)
 		}
 	}
 }

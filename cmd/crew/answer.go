@@ -202,21 +202,28 @@ type callOutput struct {
 // read reads what the call spec started has written since the last read. Each
 // Diagnostic's line goes to diagnostics, unless that's nil.
 func (o *callOutput) read(a agent.Agent, spec agent.Spec, diagnostics io.Writer) error {
+	events, err := o.readEvents(a, spec)
+	for _, e := range events {
+		if said, ok := e.(agent.Diagnostic); ok && diagnostics != nil {
+			fmt.Fprintln(diagnostics, said.Text)
+		}
+	}
+	return err
+}
+
+// readEvents reads what the call spec started has written since the last read,
+// and gives the events in it.
+func (o *callOutput) readEvents(a agent.Agent, spec agent.Spec) ([]agent.Event, error) {
 	events, offset, err := a.Read(spec, o.offset)
 	o.offset = offset
 	for _, e := range events {
 		o.progress.Add(e)
-		switch e := e.(type) {
-		case agent.TurnEnded:
+		if e, ok := e.(agent.TurnEnded); ok {
 			if o.last != nil && e.Return.Usage.Total().Tokens() == 0 {
 				e.Return.Usage = o.last.Usage
 			}
 			o.last = &e.Return
-		case agent.Diagnostic:
-			if diagnostics != nil {
-				fmt.Fprintln(diagnostics, e.Text)
-			}
 		}
 	}
-	return err
+	return events, err
 }

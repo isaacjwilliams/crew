@@ -13,7 +13,7 @@ import (
 func TestStepPromptsExplainEveryField(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.task(t)
-	for _, step := range []worker.Caller{worker.Implementing{}, worker.Exhaling{}, worker.ProposingSplit{}, worker.Trying{}} {
+	for _, step := range []worker.Caller{worker.Implementing{}, worker.Exhaling{}, worker.ProposingSplit{}, worker.GatheringEvidence{}, worker.Trying{}} {
 		t.Run(step.Name(), func(t *testing.T) {
 			prompt, err := stepPrompt(task, step)
 			if err != nil {
@@ -63,10 +63,11 @@ func TestStepPromptIsFilledInFromTheTask(t *testing.T) {
 	}
 	gitRepo{t, task.Worktree()}.git("update-ref", "refs/remotes/origin/release", "HEAD")
 	for step, says := range map[worker.Caller][]string{
-		worker.Implementing{}:   {"`crew show " + testTask + "`", "This task's kind is `fix`."},
-		worker.Exhaling{}:       {"`git merge-base origin/release HEAD`"},
-		worker.ProposingSplit{}: {"`crew config MAX_PR_LINES --project p`"},
-		worker.Trying{}:         {"`crew show " + testTask + "`", "<plan>\n1. Page through the API.\n2. Time box: two hours.\n</plan>"},
+		worker.Implementing{}:      {"`crew show " + testTask + "`", "This task's kind is `fix`."},
+		worker.Exhaling{}:          {"`git merge-base origin/release HEAD`"},
+		worker.ProposingSplit{}:    {"`crew config MAX_PR_LINES --project p`"},
+		worker.GatheringEvidence{}: {"`/tmp/crew-evidence/p/" + testTask + "/`"},
+		worker.Trying{}:            {"`crew show " + testTask + "`", "<plan>\n1. Page through the API.\n2. Time box: two hours.\n</plan>"},
 	} {
 		prompt, err := stepPrompt(task, step)
 		if err != nil {
@@ -125,6 +126,15 @@ func TestStepPromptsAgreeWithTheImplementersProfile(t *testing.T) {
 			"`yes, the API pages by cursor, 100 rows a page`",
 			"`not answered in the time box: …`",
 			"with a pointer to",
+		},
+		"gathering-evidence": {
+			"run what shows it holds on your committed branch (what shows it needn't be a test the suite keeps)",
+			"So write it as you would on the PR: never mention the ledger, task files, agents or crew, and never give a path on your disk.",
+			"then `To try:` and exactly what to try",
+			"is yours to run, however hard it is to reach. When you can't, try the ways the project's AGENTS.md, docs and memory give (a clone, a dev server, a browser tool, say). If none works, never",
+			"Screenshots, and other files a reviewer should open, never go on your branch.",
+			"`crew evidence` publishes nothing from anywhere else.",
+			"put each Markdown line it prints in the evidence it shows, as it is: an image's line shows it on the PR.",
 		},
 	} {
 		name := "prompts/" + step + ".md"

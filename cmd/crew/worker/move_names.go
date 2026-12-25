@@ -19,7 +19,7 @@ var moveNames = map[string][]string{
 	"addressing-observer": {"Addressed"},
 	"security-reviewing":  {"Found", "Nothing", "Skipped"},
 	"addressing-security": {"Addressed", "AllDeclined"},
-	"gathering-evidence":  {"AllHeld", "AllHeldForReview", "AllHeldNoPR", "SomeFailed"},
+	"gathering-evidence":  {"AllHeld", "AllHeldForReview", "AllHeldNoPR", "SomeFailed", "Committed"},
 	"fixing-evidence":     {"Fixed", "FixedOutsideCode"},
 	"opening-pr":          {"Opened", "NoReview", "TextRecorded"},
 	"reviewing":           {"Found", "Clean", "Incomplete"},

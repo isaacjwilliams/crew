@@ -118,10 +118,30 @@ func (d driver) spec(call Record) agent.Spec {
 	}
 }
 
+// specToRead is the call's spec with the schema its return is read against:
+// that of the step it was made in. It has none when crew can't load that step.
+func (d driver) specToRead(records []Record, call Record) agent.Spec {
+	spec := d.spec(call)
+	step, _ := stepOf(records, call).Load() // nil when crew can't load it
+	if caller, calls := step.(worker.Caller); calls {
+		spec.Schema = caller.Call().Schema
+	}
+	return spec
+}
+
+// stepOf is the step the call was made in. It's always among the task's records:
+// readRecords refuses a call that names a step they don't hold.
+func stepOf(records []Record, call Record) *Stepped {
+	made := slices.IndexFunc(records, func(r Record) bool { return r.ID == call.Called().Step })
+	return records[made].Stepped()
+}
+
 // finish checks what a call that has ended did, and makes the move its return
-// leads to, or records that it makes none. Once the task is over, the call counts
-// as cut short however it ended, and what it returned is dropped: its step's
-// work, a push say, could bring back a branch GitHub deleted.
+// leads to. When crew takes nothing from the call, the task stays at its step
+// (stay), or waits on the lead about what the call left (askAboutEdits). Once the
+// task is over, the call counts as cut short however it ended, and what it
+// returned is dropped: its step's work, a push say, could bring back a branch
+// GitHub deleted.
 //
 // A call that didn't return has its end on record only once nothing it started
 // runs, so no other call starts beside what it left. What a call that returned
@@ -140,7 +160,7 @@ func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) 
 	switch ended.Outcome {
 	case callReturned, callRefused:
 		// It returned either way, so what it left running is left alone.
-		ended = d.check(p.records, ended, got)
+		ended = d.check(p, call, ended, got)
 	default:
 		if err := endAll(d.spec(call).Group); err != nil {
 			return d.noEnd(p.step, call, err)
@@ -150,6 +170,13 @@ func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) 
 	}
 	if ended.Outcome == callReturned {
 		return d.take(p.step.(worker.Caller), ended, got) // only a step with a call has a return
+	}
+	// Edits left by a call that returned were left for good. One that didn't
+	// return may have been partway through, so the next call carries on from them.
+	if gathering, ok := p.step.(worker.GatheringEvidence); ok && ended.Outcome == callRefused {
+		if asked, err := d.askAboutEdits(gathering, ended, got); asked {
+			return err
+		}
 	}
 	return d.stay(p.step, ended)
 }
@@ -310,15 +337,15 @@ func (d driver) retake(step worker.Caller, ended CallEnded, read reading) error 
 // move makes the move the return of step's call leads to, with the call's end
 // unless that's on record already (kept).
 func (d driver) move(step worker.Caller, ended CallEnded, got returned, kept bool) error {
-	var before []Payload
-	if !kept {
-		before = append(before, &ended)
+	end := &ended
+	if kept {
+		end = nil
 	}
 	cantRecord := func(err error) error {
 		return fail("%s goes no further: its call %s returned, but crew couldn't record the move from %s: %v", d.task.ID(), ended.Call, step.Name(), err)
 	}
 	var question *Question
-	moveFor := func(string) stepMove { return got.next }
+	var moveFor func(question string) stepMove
 	switch {
 	case got.question != "":
 		q := workersQuestion(d.task)
@@ -330,13 +357,18 @@ func (d driver) move(step worker.Caller, ended CallEnded, got returned, kept boo
 			return cantRecord(err)
 		}
 		question, moveFor = &q, got.asks.move
+	default:
+		next, err := got.next(d)
+		if err != nil {
+			return cantRecord(err)
+		}
+		moveFor = func(string) stepMove { return next }
 	}
-	before = append(before, got.records...)
-	if err := d.leave(step, before, question, moveFor); err != nil {
+	if err := d.leave(step, end, question, moveFor, got.records...); err != nil {
 		return cantRecord(err)
 	}
-	if got.news != "" {
-		d.recordNews(taskProjectDir(d.task), got.news)
+	if got.news != nil {
+		d.recordNews(taskProjectDir(d.task), got.news(d.task))
 	}
 	return nil
 }
@@ -347,21 +379,23 @@ func blockedOn(step worker.Caller) func(question string) stepMove {
 	return func(question string) stepMove { return stepMove{"Asked", worker.Asked(step, question)} }
 }
 
-// leave records how the task leaves step, in one commit: what comes before the
-// move (the end of the step's call and what its result is recorded as, say), the
-// question it leaves to wait on, if any, and the move moveFor gives, from the ID
-// of the question's record. leave lists the question after that commit, under the
-// same ledger lock, so no answer can settle the question before its item is
-// written.
-func (d driver) leave(step worker.Step, before []Payload, question *Question, moveFor func(question string) stepMove) error {
+// leave records how the task leaves step, in one commit: the end of the step's
+// call, what its result puts on record and the question it leaves to wait on,
+// each if there's one to record, and the move moveFor gives, from the ID of the
+// question's record. leave lists the question after that commit, under the same
+// ledger lock, so no answer can settle the question before its item is written.
+func (d driver) leave(step worker.Step, end *CallEnded, question *Question, moveFor func(question string) stepMove, results ...Payload) error {
 	defer d.unlock()
 	var asked Record
 	var made stepMove
 	err := d.lock()
 	if err == nil {
 		err = d.record("from "+step.Name(), func(add func(Payload) Record) error {
-			for _, p := range before {
-				add(p)
+			if end != nil {
+				add(end)
+			}
+			for _, result := range results {
+				add(result)
 			}
 			if question != nil {
 				asked = add(question)

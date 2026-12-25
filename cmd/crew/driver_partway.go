@@ -35,12 +35,7 @@ func (d driver) pickUp(p taskPlace) error {
 		return d.stay(p.step, ended)
 	}
 	d.printf("%s: picking up call %s, which a driver before this one left\n", d.task.ID(), call.ID)
-	spec := d.spec(call)
-	// What reads its return needs the schema. A stopped task's step has none, and
-	// its call's return is never taken.
-	if step, calls := p.step.(worker.Caller); calls {
-		spec.Schema = step.Call().Schema
-	}
+	spec := d.specToRead(p.records, call)
 	var said callOutput
 	endReason, err := d.awaitCall(p, spec, &said)
 	// The call's input closed with its driver, so a call that's done by now exits

@@ -46,6 +46,7 @@ var pinnedMoves = map[string]string{
 	"GatheringEvidence.AllHeldForReview":   "AllHeldForReview",
 	"GatheringEvidence.AllHeldNoPR":        "AllHeldNoPR",
 	"GatheringEvidence.SomeFailed":         "SomeFailed",
+	"GatheringEvidence.Committed":          "Committed",
 	"FixingEvidence.Fixed":                 "Fixed",
 	"FixingEvidence.FixedOutsideCode":      "FixedOutsideCode",
 	"OpeningPR.Opened":                     "Opened",

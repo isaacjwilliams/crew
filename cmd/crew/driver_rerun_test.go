@@ -554,11 +554,11 @@ func swapReading[S worker.Step](t *testing.T, of func(S) reading) {
 	t.Helper()
 	read := readingOf
 	t.Cleanup(func() { readingOf = read })
-	readingOf = func(t Task, step worker.Step) reading {
+	readingOf = func(step worker.Step) reading {
 		if s, ok := step.(S); ok {
 			return of(s)
 		}
-		return read(t, step)
+		return read(step)
 	}
 }
 
@@ -857,7 +857,8 @@ func TestDriverTellsACallItsAnswerFromBeforeAConflict(t *testing.T) {
 // whole prompt.
 func TestDriverTellsACallItsAnswerAfterAResolutionThatNeedsNoReview(t *testing.T) {
 	gathering := worker.GatheringEvidence{}
-	// These three steps have no readings yet, so the test gives them theirs.
+	// Resolving and JudgingResolution have no readings yet, so the test gives them
+	// theirs. GatheringEvidence's own needs a brief with criteria and evidence.
 	swapReading(t, func(s worker.Resolving) reading {
 		return readAs(func(r worker.Resolved) stepMove {
 			return stepMove{"ResolvedAfterReview", s.ResolvedAfterReview(r)}
@@ -940,7 +941,8 @@ func (f testCrew) moves(t *testing.T, task Task, move string, step worker.Step) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	add(t, task, Record{Payload: &Stepped{Step: step.Name(), Move: move, Data: data}})
+	head, _ := branchHead(task) // a task whose worktree the test doesn't make has none
+	add(t, task, Record{Payload: &Stepped{Step: step.Name(), Move: move, Head: head, Data: data}})
 }
 
 // A call that runs again leaves no error to say how the one before it ended, so

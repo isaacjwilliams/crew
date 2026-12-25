@@ -168,6 +168,30 @@ func TestDriverTakesTheReturnOfACallAnotherLeft(t *testing.T) {
 	}
 }
 
+// A call's return is read against the schema of the step the call was made in,
+// wherever the task has gone since. It has none when crew can't load that step.
+func TestDriverReadsACallAgainstTheStepItWasMadeIn(t *testing.T) {
+	step := worker.Implementing{}
+	for name, c := range map[string]struct {
+		made Stepped
+		want []byte
+	}{
+		"a step crew has":        {Stepped{Step: step.Name()}, step.Call().Schema},
+		"a step crew can't load": {Stepped{Step: "retired"}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			made := Record{ID: "a", Payload: &c.made}
+			call := Record{ID: "b", Payload: &Called{Step: made.ID, Role: agent.Implementer}}
+			since := Record{ID: "c", Payload: &Stepped{Step: worker.Observing{}.Name()}}
+			d := driver{Crew: f.Crew, task: f.taskAt(t, step)}
+			if got := d.specToRead([]Record{made, call, since}, call).Schema; !bytes.Equal(got, c.want) {
+				t.Errorf("the call is read against the schema %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
 // An exhale's counts are held to what it committed under the driver that died.
 func TestDriverHoldsAnExhaleAnotherLeftToItsCommits(t *testing.T) {
 	f := newTestCrew(t, "git")

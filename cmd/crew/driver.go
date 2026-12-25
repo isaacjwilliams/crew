@@ -157,7 +157,7 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 // callOf is step as one that makes a call, and how crew reads what it returns.
 func (d driver) callOf(step worker.Step) (worker.Caller, reading, error) {
 	caller, calls := step.(worker.Caller)
-	read := readingOf(d.task, step)
+	read := readingOf(step)
 	if !calls || read == nil {
 		return nil, nil, fail("crew can't run %s's step %s yet", d.task.ID(), step.Name())
 	}
@@ -225,6 +225,10 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 	case worker.Exhaling:
 		if d.task.PrePRReviewOff() {
 			return &stepMove{"Skipped", s.Skipped()}, nil
+		}
+	case worker.GatheringEvidence:
+		if !s.ReviewOwed && d.committedWhileGathering(place.records) {
+			return &stepMove{moveCommitted, s.Committed()}, nil
 		}
 	case worker.CheckingSize:
 		next, err := d.checkSize(s)
