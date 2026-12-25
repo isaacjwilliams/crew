@@ -7,27 +7,13 @@ import (
 	"time"
 )
 
-// waitUntil waits until done, for up to 10 seconds, asking with the fakes
-// locked. It fails t when it gives up, saying what it waited for.
-func (f testCrew) waitUntil(t *testing.T, what string, done func() bool) {
-	t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
-		ok := false
-		f.fakes.change(func() { ok = done() })
-		if ok {
-			return
-		}
-	}
-	t.Errorf("10 seconds on, still waiting for %s", what)
-}
-
 // wantReactions waits until crew has added as many reactions as want, and
 // checks that they are want.
 func (f testCrew) wantReactions(t *testing.T, want ...string) {
 	t.Helper()
 	var got []string
-	f.waitUntil(t, strings.Join(want, ", "), func() bool {
-		got = slices.Clone(f.fakes.gh.Reactions)
+	waitUntil(t, "crew reacted "+strings.Join(want, ", "), func() bool {
+		f.fakes.change(func() { got = slices.Clone(f.fakes.gh.Reactions) })
 		return len(got) >= len(want)
 	})
 	if !slices.Equal(got, want) {
@@ -114,7 +100,10 @@ func TestACallWaitsForNoReaction(t *testing.T) {
 			c.out(f)
 			began := time.Now()
 			f.driveTurns(t, task, takingTurns(t, func() string {
-				f.waitUntil(t, "crew to ask GitHub", func() bool { return c.asked(f) })
+				waitUntil(t, "crew asked GitHub", func() (asked bool) {
+					f.fakes.change(func() { asked = c.asked(f) })
+					return asked
+				})
 				return replying("5")()
 			}))
 			if took := time.Since(began); took >= ghLimit.after {

@@ -32,6 +32,8 @@ func shownTask(path string) (string, error) {
 		return "", err
 	}
 	s := t.stepStatus()
+	// What crew show prints of a task no driver runs stays as it was, comments in
+	// its records left out too, until a driver runs every task.
 	if !s.driven {
 		return focusedText(splitLines(t.withRecords(ls))), nil
 	}

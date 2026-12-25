@@ -42,17 +42,17 @@ func commentsTold(t Task) (string, error) {
 
 // answersByComment is what Answering's calls said was done about each comment, or
 // why nothing was, by the comment's key. It reads the returns crew took, which are
-// on record before the move they lead to, and before any reply is posted. Each
-// comment is in one such return alone (checkAnswered).
+// on record before the move they lead to, and before any reply is posted.
 func answersByComment(records []Record) map[string]string {
 	answers := map[string]string{}
-	for call := range callsOfStep(records, worker.Answering{}) {
-		end, ended := endOf(records, call)
-		if !ended || end.CallEnded().Outcome != callReturned {
+	calls := callsOfStep(records, worker.Answering{})
+	for _, r := range records {
+		ended := r.CallEnded()
+		if ended == nil || !calls[ended.Call] || ended.Outcome != callReturned {
 			continue
 		}
 		// crew parsed the result before it took the return. It's nil for a question.
-		ret, err := worker.ParseReturn[worker.Answered](end.CallEnded().Result)
+		ret, err := worker.ParseReturn[worker.Answered](ended.Result)
 		if err != nil || ret.Result == nil {
 			continue
 		}
