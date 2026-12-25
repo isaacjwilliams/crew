@@ -282,7 +282,7 @@ func needingInputWhileAsked(events []event, questions []Item) []event {
 		if asked > 0 && status.InFlight() {
 			reads = NeedsInput
 		}
-		if reads != "" && (len(out) == 0 || out[len(out)-1].to != reads) {
+		if reads != "" {
 			out = append(out, event{turn.at, reads})
 		}
 	}

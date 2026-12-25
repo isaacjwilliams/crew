@@ -102,11 +102,7 @@ func TestHandedOverFromTheFirstMoveIntoWithUser(t *testing.T) {
 // timed is a record made at a clock time, "10:05", which is also its ID.
 func timed(t *testing.T, clock, by string, what Payload) Record {
 	t.Helper()
-	at, err := time.ParseInLocation(logTime, "2026-12-02 "+clock, time.Local)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return Record{ID: clock, At: at, By: by, Payload: what}
+	return Record{ID: clock, At: localTime(t, "2026-12-02 "+clock), By: by, Payload: what}
 }
 
 // movedAt records at a clock time that move took the task to step.

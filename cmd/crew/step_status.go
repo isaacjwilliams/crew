@@ -83,14 +83,12 @@ func statusOfStep(records []Record) stepStatus {
 
 // handedOverIn: a task with these records has been handed over to the user, by
 // its driver or, before it had one, by crew hand-over.
-func handedOverIn(records []Record) bool {
-	return slices.ContainsFunc(records, func(r Record) bool {
-		step, change := r.Stepped(), r.StatusChanged()
-		return step != nil && step.intoWithUser() || change != nil && change.To == PROpen
-	})
-}
+func handedOverIn(records []Record) bool { return slices.ContainsFunc(records, handsOver) }
 
-func (s *Stepped) intoWithUser() bool { return s.Step == (worker.WithUser{}).Name() }
+func handsOver(r Record) bool {
+	step, change := r.Stepped(), r.StatusChanged()
+	return step != nil && step.Step == (worker.WithUser{}).Name() || change != nil && change.To == PROpen
+}
 
 // drivenHistory is a driven task's status history: a status record for each
 // change, timed and signed as the record that made it. The task's own status
@@ -106,22 +104,22 @@ func drivenHistory(records []Record) []Record {
 	statuses, steps := statusRecords(records), steppedInOrder(records)
 	var history []Record
 	var recorded, given Status // by the last status record, and by the last step
-	handedOver := false
+	handedOver, ended := false, false
 	for _, r := range records {
 		switch {
 		case r.StatusChanged() != nil:
 			r, statuses = statuses[0], statuses[1:]
-			recorded = r.StatusChanged().To
-			handedOver = handedOver || recorded == PROpen
+			recorded, ended = r.StatusChanged().To, endOfTask([]Record{r}) != nil
+			handedOver = handedOver || handsOver(r)
 		case r.Stepped() != nil:
 			r, steps = steps[0], steps[1:]
-			handedOver = handedOver || r.Stepped().intoWithUser()
+			handedOver = handedOver || handsOver(r)
 			given = r.Stepped().status(handedOver)
 		default:
 			continue
 		}
 		status := given
-		if given == "" || recorded == Merged || recorded == Abandoned {
+		if given == "" || ended {
 			status = recorded
 		}
 		if len(history) == 0 || history[len(history)-1].StatusChanged().To != status {
