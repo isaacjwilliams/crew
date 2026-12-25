@@ -759,7 +759,7 @@ func leavesStack(t, parent Task) bool {
 // finished spikes too, which a row still shows but which have nothing left to
 // tell the draft.
 func (s *statusView) folds(t Task) bool {
-	if t.Status() != Draft || t.MayHaveOpenQuestions() || s.waitedOnElsewhere(t) || s.hasUnfinishedSpike(t) {
+	if t.Status() != Draft || t.MayHaveOpenQuestions() || s.waitedOnElsewhere(t) || s.awaitsSpike(t) {
 		return false
 	}
 	if items, err := t.StillToLearn(); err != nil || openItems(items) > 0 {
@@ -773,9 +773,9 @@ func (s *statusView) folds(t Task) bool {
 	return true
 }
 
-// hasUnfinishedSpike: a spike that informs the draft has no conclusion yet and
+// awaitsSpike: a spike that informs the draft has no conclusion yet and
 // isn't abandoned, so it may still have something to tell the draft.
-func (s *statusView) hasUnfinishedSpike(t Task) bool {
+func (s *statusView) awaitsSpike(t Task) bool {
 	for _, sp := range s.spikes[t.ID()] {
 		if !sp.Status().WorkEnded() {
 			return true

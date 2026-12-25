@@ -133,7 +133,9 @@ func TestStatusShowsAReportedSpikeAsADoneOne(t *testing.T) {
 	}{
 		{name: "in a goal, informing its draft", fields: []string{"goal: 001-g", "informs: 010-goal-draft"}},
 		{name: "in no goal"},
+		// The draft folds into the count of drafts, as it has no spike to wait for.
 		{name: "informing a draft with nothing else to learn", fields: []string{"informs: 011-draft"}},
+		// Its row says nothing of the dependency.
 		{name: "dispatched ahead of a task it depends on", fields: []string{"depends_on: 012-ready"}},
 		{name: "with an open question", asks: true},
 	} {
@@ -141,7 +143,7 @@ func TestStatusShowsAReportedSpikeAsADoneOne(t *testing.T) {
 			// shown is what status prints, each run of spaces as one.
 			shown := func(status string) string {
 				f := newTestCrew(t, "git")
-				f.goalTask(t)
+				f.goalTask(t) // for its goal: the spike replaces its task
 				reportTask(t, f.Crew, "p", "010-goal-draft", false, "status: draft", "goal: 001-g")
 				reportTask(t, f.Crew, "p", "011-draft", false, "status: draft")
 				reportTask(t, f.Crew, "p", "012-ready", false, "status: ready")
@@ -182,7 +184,7 @@ func TestAReportedSpikeLeavesStatusOnceItsWaitEnds(t *testing.T) {
 	} {
 		t.Run(tc.status, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			f.goalTask(t)
+			f.goalTask(t) // for its goal: the spike replaces its task
 			reportTask(t, f.Crew, "p", "010-draft", false, "status: draft", "goal: 001-g")
 			spike := f.taskAt(t, worker.WithReader{Reader: "user"}, "kind: spike", "goal: 001-g", "informs: 010-draft")
 			if err := tc.end(f, spike); err != nil {

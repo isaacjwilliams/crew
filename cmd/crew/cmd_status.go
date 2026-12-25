@@ -22,14 +22,14 @@ the next ones in dispatch order; stacked tasks are
 listed under their parent. An open PR's row says
 the look it needs. Above the projects come each
 one's PRs awaiting review, cheapest look first,
-then its done spikes to read or dismiss, its memory
-suggestions and open proposals. A done spike stays
-until a lead dismisses it. For one project, it ends
-with counts of what's open in the others. In a
-terminal it stays open, as a tree
-you can fold, keeps itself up to date and
-opens the PR you're on; ? lists its keys.
---plain prints the text instead`,
+then its spikes to read or dismiss, its memory
+suggestions and open proposals. A spike with its
+report in stays until a lead dismisses it or it's
+abandoned. For one project, it ends with counts
+of what's open in the others. In a terminal it
+stays open, as a tree you can fold, keeps itself
+up to date and opens the PR you're on; ? lists its
+keys. --plain prints the text instead`,
 	})
 }
 

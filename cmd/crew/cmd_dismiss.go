@@ -25,8 +25,8 @@ const moveDismissed = "Dismissed"
 // that has concluded, whether it's done or reported. Nothing else dismisses
 // one: a spike stays until a lead has read its report with the user, or used
 // it to settle the item its draft still had to learn. crew status then no longer
-// lists a done spike as waiting on the user, and a reported one moves from
-// WithReader to Delivered in the same commit, which makes it done.
+// lists it as waiting on the user, and a reported one moves from WithReader to
+// Delivered in the same commit, which makes it done.
 func cmdDismiss(c *Crew, args []string) error {
 	if len(args) != 1 {
 		return usage(`crew dismiss TASK`)
