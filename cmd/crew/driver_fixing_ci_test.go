@@ -155,7 +155,8 @@ func TestRedCITheBranchDidntCauseIsRerunOnce(t *testing.T) {
 	}{
 		"and the rerun passes":            {nil, "success", "", "A rerun of the failed jobs passed."},
 		"and the rerun fails":             {nil, "failure", "", "The rerun failed again, so it's waiting on a person."},
-		"and the rerun is cancelled":      {nil, "cancelled", "", "The rerun failed again, so it's waiting on a person."},
+		"and the rerun is cancelled":      {nil, "cancelled", "", "The rerun didn't finish, so it's waiting on a person."},
+		"and the rerun needs approval":    {func(gh *fakeGH) { r := &gh.Runs[0]; r.Attempt, r.Status, r.Conclusion = 2, "waiting", "" }, "", "", "The rerun didn't finish, so it's waiting on a person."},
 		"and the base is red too":         {nil, "failure", "main fails the same way, so it needs a fix there.", "The rerun failed again, so it's waiting on a person. main fails the same way, so it needs a fix there."},
 		"and GitHub refuses the rerun":    {func(gh *fakeGH) { gh.NoReruns = true }, "", "", "It needs someone to rerun it."},
 		"and it was rerun already":        {func(gh *fakeGH) { gh.Runs[0].Attempt = 2 }, "", "", "The rerun failed again, so it's waiting on a person."},
@@ -431,7 +432,7 @@ func TestCICommentFollowsItsTemplate(t *testing.T) {
 		t.Fatal(err)
 	}
 	template := strings.Join(strings.Fields(string(file)), " ")
-	for _, said := range []string{rerunPassed, rerunFailed, needsRerun} {
+	for _, said := range []string{rerunPassed, rerunFailed, rerunUnfinished, needsRerun} {
 		if !strings.Contains(template, notTheBranch+said) {
 			t.Errorf("the template doesn't have %q", notTheBranch+said)
 		}

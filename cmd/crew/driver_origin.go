@@ -347,17 +347,27 @@ func (d driver) evidenceOnOrigin() error {
 // gh runs gh in the project's clone, for a step's work that needs GitHub, and
 // returns what it printed. A gh that fails is a wait, with what gh said.
 func (d driver) gh(args ...string) (string, error) {
-	p, err := d.loadProject(d.task.Project())
+	p, said, err := d.ghProject()
 	if err != nil {
 		return "", err
 	}
-	var said bytes.Buffer
-	p.ghErrs = &said
 	out, err := p.ghOutput(args...)
 	if err != nil {
 		return "", waitOn(said.Bytes(), err)
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// ghProject is the task's project for work on GitHub. What gh says when it fails
+// goes in said, for the wait to tell: the error itself holds only gh's exit code.
+func (d driver) ghProject() (p *Project, said *bytes.Buffer, err error) {
+	p, err = d.loadProject(d.task.Project())
+	if err != nil {
+		return nil, nil, err
+	}
+	said = new(bytes.Buffer)
+	p.ghErrs = said
+	return p, said, nil
 }
 
 // driveLog is the file crew's own lines about the task go in.

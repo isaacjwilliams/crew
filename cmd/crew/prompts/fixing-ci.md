@@ -2,7 +2,7 @@ Settle red CI: find out why CI is red on {{TASK}}'s PR, fix it if the branch cau
 
 This is one step of the task's work, and crew runs the others. Do only this step. Where it differs from your profile's "Workflow: review rounds" or "When you're blocked", follow this. Everything else in your profile still holds, its ground rules above all.
 
-The task is with the user, and CI has gone red on its PR since. The end of this prompt names each commit CI is red on, its failed checks, and its red GitHub Actions runs. Once you return, crew pushes the branch, reruns failed GitHub Actions jobs when the branch didn't cause them, says on the PR what happened, has the evidence gathered again if your fix changed the branch's own work, and hands the task over. So don't run `gh run rerun`, `crew ci-summary`, `crew record-evidence`, `crew hand-over`, `crew log`, `crew ask` or `crew set`. The PR may also have comments, a review request or a conflict with `{{BASE}}`: leave those, since crew takes them up in steps of their own.
+The task is with the user, and CI has gone red on its PR since. Below, after these instructions, crew names each commit CI is red on, its failed checks, and its red GitHub Actions runs. Once you return, crew pushes the branch, reruns failed GitHub Actions jobs when the branch didn't cause them, says on the PR what happened, has the evidence gathered again if your fix changed the branch's own work, and hands the task over. So don't run `gh run rerun`, `crew ci-summary`, `crew record-evidence`, `crew hand-over`, `crew log`, `crew ask` or `crew set`. The PR may also have comments, a review request or a conflict with `{{BASE}}`: leave those, since crew takes them up in steps of their own.
 
 # What to do
 

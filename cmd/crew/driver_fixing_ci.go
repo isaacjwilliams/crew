@@ -7,7 +7,6 @@ package main
 // the PR why CI was red and what was done, once for each red commit.
 
 import (
-	"bytes"
 	"cmp"
 	"encoding/json"
 	"errors"
@@ -54,9 +53,15 @@ func (d driver) ciRuns() ([]ciRun, error) {
 	return runs, nil
 }
 
-// runsOn are the runs on the commit head, a short SHA, that is says yes to.
-func runsOn(runs []ciRun, head string, is func(ciRun) bool) []ciRun {
-	return slices.DeleteFunc(slices.Clone(runs), func(r ciRun) bool { return !strings.HasPrefix(r.Head, head) || !is(r) })
+// runsOn are the runs on the commit head, a short SHA, that keep says yes to.
+func runsOn(runs []ciRun, head string, keep func(ciRun) bool) []ciRun {
+	var on []ciRun
+	for _, r := range runs {
+		if strings.HasPrefix(r.Head, head) && keep(r) {
+			on = append(on, r)
+		}
+	}
+	return on
 }
 
 // redCITakenUp is the red CI the task came to FixingCI for, oldest first.
@@ -120,8 +125,8 @@ func checkCIExplained(d driver, records []Record, r worker.CIExplained) error {
 		errs = append(errs, errors.New("it says the branch caused the red CI (branch_caused), but not what fixed it (done)"))
 	}
 	newest := red[len(red)-1].Head
-	head, err := branchHead(d.task)
-	if err == nil && strings.HasPrefix(head, newest) { // driver.check refuses a head crew couldn't read
+	// A branch crew can't read is refused already, by driver.check.
+	if head, err := branchHead(d.task); err == nil && strings.HasPrefix(head, newest) {
 		errs = append(errs, fmt.Errorf("it says the branch caused the red CI (branch_caused), but the branch is still at %s, where CI is red: commit the fix", newest))
 	}
 	return errors.Join(errs...)
@@ -144,30 +149,18 @@ func (d driver) settleRedCI(r worker.CIExplained) error {
 	if err := d.branchOnOrigin(); err != nil {
 		return err
 	}
-	why, done := strings.TrimSpace(r.Why), strings.TrimSpace(r.Done)
-	comments := make([]string, len(red))
-	for i, ci := range red {
-		if r.BranchCaused {
-			comments[i] = ciComment(ci, why, done)
-			continue
-		}
-		rerun, err := d.rerunRedCI(ci.Head)
-		if err != nil {
-			return err
-		}
-		what := strings.TrimSpace(rerun + " " + done)
-		comments[i] = ciComment(ci, why, notTheBranch+cmp.Or(what, needsRerun))
+	comments, err := d.redCIComments(red, r)
+	if err != nil {
+		return err
 	}
 	me, err := d.ghLogin()
 	if err != nil {
 		return waitOn(nil, err)
 	}
-	p, err := d.loadProject(d.task.Project())
+	p, said, err := d.ghProject()
 	if err != nil {
 		return err
 	}
-	var said bytes.Buffer
-	p.ghErrs = &said
 	for i, ci := range red {
 		if _, err := p.postOrEditComment(d.task.PRNumber(), me, ciSummaryMarker(ci.Head), comments[i]); err != nil {
 			return waitOn(said.Bytes(), err)
@@ -184,6 +177,26 @@ func (d driver) settleRedCI(r worker.CIExplained) error {
 	return nil
 }
 
+// redCIComments are the PR's comments on the red commits, one for each. It has
+// GitHub run the failed jobs again for them first, and is a wait until every
+// rerun has finished, so nothing is posted before all of them can be.
+func (d driver) redCIComments(red []RedCI, r worker.CIExplained) ([]string, error) {
+	why, done := strings.TrimSpace(r.Why), strings.TrimSpace(r.Done)
+	var comments []string
+	for _, ci := range red {
+		what := done
+		if !r.BranchCaused {
+			rerun, err := d.rerunRedCI(ci.Head)
+			if err != nil {
+				return nil, err
+			}
+			what = notTheBranch + cmp.Or(strings.TrimSpace(rerun+" "+done), needsRerun)
+		}
+		comments = append(comments, ciComment(ci, why, what))
+	}
+	return comments, nil
+}
+
 // ciComment is why CI was red on a commit, and what was done, as crew says it on
 // the PR, laid out and worded as templates/ci-comment.md has it.
 func ciComment(ci RedCI, why, done string) string {
@@ -194,17 +207,20 @@ func ciComment(ci RedCI, why, done string) string {
 // What the PR is told was done about red CI the branch didn't cause, in
 // templates/ci-comment.md's words.
 const (
-	notTheBranch = "Nothing in this PR caused it. "
-	rerunPassed  = "A rerun of the failed jobs passed."
-	rerunFailed  = "The rerun failed again, so it's waiting on a person."
-	needsRerun   = "It needs someone to rerun it."
+	notTheBranch    = "Nothing in this PR caused it. "
+	rerunPassed     = "A rerun of the failed jobs passed."
+	rerunFailed     = "The rerun failed again, so it's waiting on a person."
+	rerunUnfinished = "The rerun didn't finish, so it's waiting on a person."
+	needsRerun      = "It needs someone to rerun it."
 )
 
+// firstRed: the run is red on its first attempt, so it can have its one rerun.
+func (r ciRun) firstRed() bool { return r.Attempt == 1 && r.failed() }
+
 // rerunRedCI has GitHub run the failed jobs on the red commit head again, and
-// says how that went, for the PR. It says nothing when no GitHub Actions run is
-// red there. It waits until the rerun has finished: a later driver reads how it
-// went. It reruns only a run's first attempt, so no run is rerun twice, whoever
-// asked for the rerun, and nothing on a commit the branch has moved on from.
+// returns how that went, for the PR (rerunOutcome). It reruns only a run's first
+// attempt, so no run is rerun twice, whoever asked for the rerun, and nothing on
+// a commit the branch has moved on from.
 func (d driver) rerunRedCI(head string) (string, error) {
 	now, err := branchHead(d.task)
 	if err != nil {
@@ -217,31 +233,40 @@ func (d driver) rerunRedCI(head string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	firstRed := func(r ciRun) bool { return r.Attempt == 1 && r.failed() }
-	var refused error
-	if red := runsOn(runs, head, firstRed); len(red) > 0 {
-		for _, r := range red {
-			_, err := d.gh("run", "rerun", fmt.Sprint(r.ID), "--failed")
-			refused = errors.Join(refused, err)
-		}
-		// What GitHub took is running now. What it didn't is still red on its
-		// first attempt.
-		if runs, err = d.ciRuns(); err != nil {
-			return "", err
-		}
+	red := runsOn(runs, head, ciRun.firstRed)
+	if len(red) == 0 {
+		return d.rerunOutcome(head, runs, nil)
 	}
-	notRerun := len(runsOn(runs, head, firstRed)) > 0
+	var refused error
+	for _, r := range red {
+		_, err := d.gh("run", "rerun", fmt.Sprint(r.ID), "--failed")
+		refused = errors.Join(refused, err)
+	}
+	if runs, err = d.ciRuns(); err != nil {
+		return "", err
+	}
+	return d.rerunOutcome(head, runs, refused)
+}
+
+// rerunOutcome is how the reruns on head went, for the PR, from the runs as they
+// are now and why GitHub refused to rerun some, if it did. It's empty when no
+// run there was rerun or needs it, as when CI runs elsewhere. Until the reruns
+// have finished it returns a wait, and a later driver reads how they went.
+func (d driver) rerunOutcome(head string, runs []ciRun, refused error) (string, error) {
+	notRerun := len(runsOn(runs, head, ciRun.firstRed)) > 0
 	reran := runsOn(runs, head, func(r ciRun) bool { return r.Attempt > 1 })
 	switch {
 	case len(runsOn(runs, head, ciRun.going)) > 0:
 		return "", wait{"CI", "GitHub Actions is still running jobs on " + head}
-	case notRerun && refused == nil:
+	case notRerun && refused == nil: // GitHub took the rerun, and doesn't list it yet
 		return "", wait{"CI", "GitHub Actions hasn't started the rerun on " + head + " yet"}
 	case notRerun:
 		d.noteWait("GitHub didn't rerun the failed jobs on "+head, refused)
 		return needsRerun, nil
-	case slices.ContainsFunc(reran, func(r ciRun) bool { return !r.passed() }):
+	case slices.ContainsFunc(reran, ciRun.failed):
 		return rerunFailed, nil
+	case slices.ContainsFunc(reran, func(r ciRun) bool { return !r.passed() }): // cancelled, or held for approval
+		return rerunUnfinished, nil
 	case len(reran) > 0:
 		return rerunPassed, nil
 	}

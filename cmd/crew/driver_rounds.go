@@ -23,10 +23,10 @@ func (d driver) takeUpRound(records []Record, step worker.WithUser) (took bool, 
 	return true, d.makeMove(step, stepMove{"CIRed", step.CIRed()}, func(s *Stepped) { s.Round = newest })
 }
 
-// takenUp is the numbers between which the last move into step took up rounds:
-// those after the first number, up to the second. It took up what step is for
-// from each of them. A move to WithUser that names a round took up all that the
-// rounds up to it hold, whatever the step.
+// takenUp is which rounds the last move into step took up what step is for from:
+// those whose number n has after < n <= upTo. A task put with the user as it
+// comes onto the machine names a round too, on its move to WithUser: all that the
+// rounds up to it hold was dealt with before, whatever the step.
 func takenUp(records []Record, step worker.Step) (after, upTo int) {
 	for _, r := range steppedInOrder(records) {
 		s := r.Stepped()
