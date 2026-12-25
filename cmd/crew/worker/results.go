@@ -292,6 +292,10 @@ type (
 	Reply struct {
 		Comment string `json:"comment"` // the comment's kind and ID, "review 7" say: a review and a comment can share an ID
 		Text    string `json:"text"`
+		// Commits are the commits that settled the comment, which crew shows under
+		// Text. It checks that the branch holds each, as it does every Commit in a
+		// return. It wouldn't check one named in Text.
+		Commits []Commit `json:"commits,omitempty"`
 	}
 	Decided struct {
 		Finding  string `json:"finding"` // N.k

@@ -238,7 +238,8 @@ func TestStepPromptsAgreeWithTheImplementersProfile(t *testing.T) {
 			"if it's praise or otherwise asks for nothing, enjoy it and thank them in your reply.",
 			"A comment that decides a finding of automated review that you didn't fix is recorded on it too",
 			"one commit per comment or per coherent group, with messages that reference what they address",
-			"what you changed and the short SHA, why you didn't change anything, or a short, genuine thank-you for praise",
+			// The profile has the worker name its commit there; crew names it itself.
+			"why you didn't change anything, or a short, genuine thank-you for praise",
 		},
 	} {
 		name := step.Name() + "'s prompt"
