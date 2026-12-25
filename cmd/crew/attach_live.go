@@ -104,8 +104,8 @@ func (m *attachView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // them. While it can't read a call's output, it goes on to no later call.
 //
 // Crew's new lines go before a call that starts, and otherwise after what the
-// calls did. As the view opens, only those from before the last call's minute go
-// before it: drive.log tells no more than the minute.
+// calls did. As the view opens, which side of the last call they go on is told
+// by when crew wrote them (firstMinuteAfter).
 func (m *attachView) read() {
 	m.lastProblems, m.problems = m.problems, nil
 	defer m.layOut()
@@ -124,7 +124,7 @@ func (m *attachView) read() {
 		if !m.follows(call) {
 			lines := m.newCrewsLines()
 			if !m.opened {
-				lines = linesBefore(lines, call.At)
+				lines = linesBefore(lines, m.firstMinuteAfter(call))
 			}
 			m.tellCrewsLines(lines)
 			m.call, m.output = call, callOutput{}
@@ -185,13 +185,25 @@ func (m *attachView) tellCrewsLines(lines string) {
 	m.transcript.crewSaid(lines)
 }
 
-// linesBefore are drive.log's lines up to the first that crew wrote in at's
+// firstMinuteAfter is the first minute whose lines in drive.log go after what
+// the call did. The file tells no more than the minute. In the minute a call
+// starts, crew writes on its way to the call, and is then held up by it. When
+// the call ended in that minute too, what crew wrote may be about the wait since.
+func (m *attachView) firstMinuteAfter(call Record) time.Time {
+	started := call.At.Truncate(time.Minute)
+	if end, ended := endOf(m.place.records, call.ID); ended && end.At.Truncate(time.Minute).Equal(started) {
+		return started
+	}
+	return started.Add(time.Minute)
+}
+
+// linesBefore are drive.log's lines up to the first that crew wrote in that
 // minute or later. A line with no time of its own goes with the one before it.
-func linesBefore(lines string, at time.Time) string {
+func linesBefore(lines string, minute time.Time) string {
 	end := 0
 	for line := range strings.Lines(lines) {
 		wrote, err := time.ParseInLocation(logTime, line[:min(len(logTime), len(line))], time.Local)
-		if err == nil && !wrote.Before(at.Truncate(time.Minute)) {
+		if err == nil && !wrote.Before(minute) {
 			break
 		}
 		end += len(line)

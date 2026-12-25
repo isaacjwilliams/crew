@@ -116,33 +116,46 @@ func TestTheLiveViewFollowsATasksCalls(t *testing.T) {
 	}
 }
 
-// The view opens on the last call alone. Crew's lines from before its minute
-// are above it, and those since are under what it did.
+// The view opens on the last call alone. What crew wrote on its way to the call
+// is above it, and what it has written since is under what the call did.
 func TestTheLiveViewOpensOnTheLastCall(t *testing.T) {
-	f := newTestCrew(t, "git")
-	task := f.taskAt(t, worker.Implementing{})
-	start := time.Date(2026, 12, 1, 9, 0, 30, 0, time.Local)
-	var last Record
-	for i, said := range []string{"First.", "Second."} {
-		last = f.startCall(t, task, "s", start.Add(time.Duration(i)*time.Hour))
-		f.does(t, last, agent.Said{Text: said})
-		add(t, task, Record{Payload: &CallEnded{Call: last.ID, Outcome: callReturned, Result: theReturn}})
-	}
-	f.writes(t, "drive.log", "2026-12-01 09:59 it waits: no network\nTry again.\n2026-12-01 10:00 it waits: no disk\n")
-	m := newAttachView(f.Crew, task, agenttest.New())
-	m.Update(tea.WindowSizeMsg{Width: 200, Height: 40})
-	want := []string{
-		"crew: 2026-12-01 09:59 it waits: no network",
-		"crew: Try again.",
-		"Call " + last.ID + ": the implementer, for implementing, at 2026-12-01 10:00",
-		"Second.",
-		"crew: 2026-12-01 10:00 it waits: no disk",
-		"",
-		"At implementing, its call returned.",
-		"Crew goes on from implementing, to do what that return asks for. Its last line above may say what holds it up.",
-	}
-	if got := uncoloredLines(m.lines); !slices.Equal(got, want) {
-		t.Errorf("the view opens with\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	start := time.Date(2026, 12, 1, 10, 0, 30, 0, time.Local)
+	crews := []string{"2026-12-01 09:59 it waits: no network", "Try again.", "2026-12-01 10:00 it waits: no disk", "2026-12-01 10:01 it waits: no base"}
+	stands := []string{"", "At implementing, its call returned.",
+		"Crew goes on from implementing, to do what that return asks for. Its last line above may say what holds it up."}
+	for name, c := range map[string]struct {
+		ranFor time.Duration // 0 while it runs
+		above  int           // how many of crew's lines are above the call
+		stands []string
+	}{
+		"it runs":                         {above: 3},
+		"it ended in a later minute":      {ranFor: 45 * time.Second, above: 3, stands: stands},
+		"it ended in the minute it began": {ranFor: 15 * time.Second, above: 2, stands: stands},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, worker.Implementing{})
+			f.writes(t, "drive.log", strings.Join(crews, "\n")+"\n")
+			first := f.startCall(t, task, "s", start.Add(-time.Hour))
+			f.does(t, first, agent.Said{Text: "First."})
+			add(t, task, Record{At: start.Add(-time.Minute), Payload: &CallEnded{Call: first.ID, Outcome: callReturned, Result: theReturn}})
+			last := f.startCall(t, task, "s", start)
+			f.does(t, last, agent.Said{Text: "Second."})
+			if c.ranFor > 0 {
+				add(t, task, Record{At: start.Add(c.ranFor), Payload: &CallEnded{Call: last.ID, Outcome: callReturned, Result: theReturn}})
+			}
+			m := newAttachView(f.Crew, task, agenttest.New())
+			m.Update(tea.WindowSizeMsg{Width: 200, Height: 40})
+			var want []string
+			for _, l := range crews {
+				want = append(want, "crew: "+l)
+			}
+			want = slices.Insert(want, c.above, "Call "+last.ID+": the implementer, for implementing, at 2026-12-01 10:00", "Second.")
+			want = append(want, c.stands...)
+			if got := uncoloredLines(m.lines); !slices.Equal(got, want) {
+				t.Errorf("the view opens with\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+			}
+		})
 	}
 }
 
