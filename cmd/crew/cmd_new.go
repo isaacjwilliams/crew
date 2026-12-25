@@ -634,6 +634,16 @@ func (c *Crew) checkReadyForUser(p *Project, t Task) error {
 	if err := checkEvidence(t, p.Repo()); err != nil {
 		return err
 	}
+	// Whatever the task's risk is now: the review that found them ran.
+	records, err := t.Records()
+	if err != nil {
+		return fail("can't tell whether this task's security review left findings open: %v", err)
+	}
+	if open := openSecurityFindings(records); open != nil {
+		return refuse("RefusedSecurity", worker.HandingOver.RefusedSecurity,
+			"its security review found "+plural(len(open), "problem")+", and nothing on record says what was done about it",
+			fmt.Sprintf(": act on each, record what you did with crew record-security-review %s '<what it found, and what you did about each>', then hand over again", t.ID()))
+	}
 	// A raise stands even when the hand-over is refused below: the branch
 	// touches a sensitive path whatever happens next.
 	raised, err := raiseRisk(t, p, true)

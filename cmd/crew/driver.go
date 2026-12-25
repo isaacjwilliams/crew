@@ -221,6 +221,9 @@ func (d driver) current() (taskPlace, error) {
 // crewsMove is the move crew makes itself out of the step place is at, with no
 // call and no work of the step's own, or nil when it has none to make.
 func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
+	if s, raisable := place.step.(worker.Raisable); raisable && d.passesTurnedBackOn(place.records) {
+		return &stepMove{moveRiskRaised, s.RiskRaised()}, nil
+	}
 	switch s := place.step.(type) {
 	case worker.Exhaling:
 		if d.task.PrePRReviewOff() {
@@ -231,12 +234,23 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 			return &stepMove{moveSkipped, s.Skipped()}, nil
 		}
 	case worker.SecurityReviewing:
+		// Findings on record need fixing, not another review.
+		if open := openSecurityFindings(place.records); open != nil {
+			return &stepMove{"Found", s.Found(worker.SecurityReviewed{Findings: open})}, nil
+		}
 		if d.task.Risk() != RiskHigh {
 			return &stepMove{moveSkipped, s.Skipped()}, nil
 		}
 	case worker.GatheringEvidence:
+		if d.owesSecurity(place.records) {
+			return &stepMove{"SecurityOwed", s.SecurityOwed()}, nil
+		}
 		if !s.ReviewOwed && d.committedWhileGathering(place.records) {
 			return &stepMove{moveCommitted, s.Committed()}, nil
+		}
+	case worker.OpeningPR:
+		if d.owesSecurity(place.records) {
+			return &stepMove{"SecurityOwed", s.SecurityOwed()}, nil
 		}
 	case worker.CheckingSize:
 		next, err := d.checkSize(s)

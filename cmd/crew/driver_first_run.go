@@ -112,5 +112,41 @@ func headsMoved(records []Record, calls map[string]bool) []headMove {
 	return moves
 }
 
-// moveSkipped leaves a pre-PR pass the task doesn't run.
-const moveSkipped = "Skipped"
+// moveSkipped leaves a pre-PR pass the task doesn't run, and moveRiskRaised goes
+// back to the ones it skipped.
+const (
+	moveSkipped    = "Skipped"
+	moveRiskRaised = "RiskRaised"
+)
+
+// passesTurnedBackOn says whether the task skipped its exhale or its observer,
+// and now has to run them, since its risk was raised to high, say. It never does
+// once its PR is open: they're for before it.
+func (d driver) passesTurnedBackOn(records []Record) bool {
+	if d.task.PR() != "" || d.task.PrePRReviewOff() {
+		return false
+	}
+	skipped := false
+	entries := steppedInOrder(records)
+	for i, entry := range entries[1:] {
+		switch move := entry.Stepped().Move; entries[i].Stepped().Step {
+		case worker.Exhaling{}.Name(): // the first of the two, so it starts them again
+			skipped = move == moveSkipped
+		case worker.Observing{}.Name():
+			skipped = skipped || move == moveSkipped
+		}
+	}
+	return skipped
+}
+
+// owesSecurity says whether the task has to go back to its security review
+// before it goes on to its PR: a finding is still open, or it's high risk with no
+// review, as when it was raised since. With its PR open, the hand-over asks for a
+// missing review.
+func (d driver) owesSecurity(records []Record) bool {
+	if openSecurityFindings(records) != nil {
+		return true
+	}
+	_, reviewed := securityReviewRecord(records)
+	return !reviewed && d.task.Risk() == RiskHigh && d.task.PR() == ""
+}

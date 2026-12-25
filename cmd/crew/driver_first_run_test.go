@@ -252,7 +252,7 @@ func TestDriverRunsAFirstRunToItsObserver(t *testing.T) {
 }
 
 // Between implementing and evidence, a task's pre_pr_review and its risk say
-// which passes run. When
+// which passes run: a high-risk task has them all, whatever its key says. When
 // the observer finds nothing, nobody is asked to act on it.
 func TestDriverRunsThePassesATaskAsksFor(t *testing.T) {
 	for name, c := range map[string]struct {
@@ -262,6 +262,7 @@ func TestDriverRunsThePassesATaskAsksFor(t *testing.T) {
 	}{
 		"off, below high risk": {[]string{"risk: medium", "pre_pr_review: no"}, []string{"Implemented", "Skipped", "Under", "Skipped", "Skipped"}, []string{"implementing", "gathering-evidence"}},
 		"on, below high risk":  {[]string{"risk: medium", "pre_pr_review: yes"}, []string{"Implemented", "Exhaled", "Under", "Nothing", "Skipped"}, []string{"implementing", "exhaling", "observing", "gathering-evidence"}},
+		"off, at high risk":    {[]string{"risk: high", "pre_pr_review: no"}, []string{"Implemented", "Exhaled", "Under", "Nothing", "Nothing"}, []string{"implementing", "exhaling", "observing", "security-reviewing", "gathering-evidence"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
@@ -307,6 +308,35 @@ func stepsCalled(t *testing.T, task Task) (steps []string) {
 		}
 	}
 	return steps
+}
+
+// A task raised to high once it has skipped its passes runs them before its PR
+// opens, wherever it had got to. Once its PR is open it doesn't go back.
+func TestARaiseToHighRunsThePassesATaskSkipped(t *testing.T) {
+	for name, c := range map[string]struct {
+		at    worker.Step
+		pr    string
+		moves []string
+	}{
+		"at the security review": {worker.SecurityReviewing{}, "", []string{"RiskRaised", "Exhaled", "Under", "Nothing", "Nothing"}},
+		"at evidence":            {worker.GatheringEvidence{}, "", []string{"RiskRaised", "Exhaled", "Under", "Nothing", "Nothing"}},
+		"about to open its PR":   {worker.OpeningPR{}, "", []string{"RiskRaised", "Exhaled", "Under", "Nothing", "Nothing"}},
+		"at evidence, with a PR": {worker.GatheringEvidence{}, testPR, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, worker.Implementing{}, "risk: medium", "pre_pr_review: no")
+			f.driveTurns(t, task, passing(t, task))
+			f.fakes.gh.PRs = []fakePR{prOpen()}
+			f.set(t, task, "risk", "high", "pr", c.pr)
+			f.enter(t, task, c.at)
+			before := len(movesOf(t, task))
+			f.driveTurns(t, task, passing(t, task))
+			if got := movesOf(t, task)[before:]; !slices.Equal(got, c.moves) || lastStep(t, task) != "gathering-evidence" {
+				t.Errorf("the task moved by %q to %s, want %q to gathering-evidence", got, lastStep(t, task), c.moves)
+			}
+		})
+	}
 }
 
 // An exhale's call starts on a branch that holds the base, even when the base

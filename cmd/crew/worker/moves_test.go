@@ -28,6 +28,7 @@ var moves = []move{
 	// A move every step embeds is made from one of them.
 	{Implementing{}, "Abandon", Implementing{}.Abandon(), Abandoned{}},
 	{WithUser{}, "Merged", WithUser{}.Merged(), Delivered{}},
+	{OpeningPR{}, "RiskRaised", OpeningPR{}.RiskRaised(), Exhaling{}},
 
 	{Implementing{}, "Implemented", Implementing{}.Implemented(Implemented{}), Exhaling{}},
 	{Exhaling{}, "Exhaled", Exhaling{}.Exhaled(Exhaled{}), CheckingSize{}},
@@ -53,12 +54,14 @@ var moves = []move{
 	{GatheringEvidence{}, "SomeFailed", GatheringEvidence{}.SomeFailed(Gathered{}), FixingEvidence{}},
 	{GatheringEvidence{ReviewOwed: true}, "SomeFailed", GatheringEvidence{ReviewOwed: true}.SomeFailed(Gathered{}), FixingEvidence{ReviewOwed: true}},
 	{GatheringEvidence{}, "Committed", GatheringEvidence{}.Committed(), GatheringEvidence{ReviewOwed: true}},
+	{GatheringEvidence{ReviewOwed: true}, "SecurityOwed", GatheringEvidence{ReviewOwed: true}.SecurityOwed(), SecurityReviewing{}},
 	{FixingEvidence{}, "Fixed", FixingEvidence{}.Fixed(Fixed{}), GatheringEvidence{ReviewOwed: true}},
 	{FixingEvidence{}, "FixedOutsideCode", FixingEvidence{}.FixedOutsideCode(Fixed{}), GatheringEvidence{}},
 	{FixingEvidence{ReviewOwed: true}, "FixedOutsideCode", FixingEvidence{ReviewOwed: true}.FixedOutsideCode(Fixed{}), GatheringEvidence{ReviewOwed: true}},
 	{OpeningPR{}, "Opened", OpeningPR{}.Opened(PRText{}), Reviewing{Review: 1}},
 	{OpeningPR{}, "NoReview", OpeningPR{}.NoReview(PRText{}), HandingOver{}},
 	{OpeningPR{TextOnly: true}, "TextRecorded", OpeningPR{TextOnly: true}.TextRecorded(PRText{}), HandingOver{}},
+	{OpeningPR{}, "SecurityOwed", OpeningPR{}.SecurityOwed(), SecurityReviewing{}},
 	{Reviewing{Review: 2}, "Found", Reviewing{Review: 2}.Found(Reviewed{}), AddressingReview{Review: 2}},
 	{Reviewing{Review: 2}, "Clean", Reviewing{Review: 2}.Clean(Reviewed{}), HandingOver{}},
 	{Reviewing{Review: 2}, "Incomplete", Reviewing{Review: 2}.Incomplete(Reviewed{}), HandingOver{}},

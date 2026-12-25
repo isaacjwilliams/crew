@@ -81,7 +81,8 @@ func withEvidence(t Task, ls []string) []string {
 
 // evidenceLines are the evidence records as crew show prints them: each
 // criterion's newest, in order, with whether its check ran or failed and what it
-// shows, then the newest security review. The security review is shown here too
+// shows, then the newest security review, or what it found while that's still to
+// be dealt with. The security review is shown here too
 // because it's part of the same ## Evidence section.
 func evidenceLines(t Task, records []Record) []string {
 	var out []string
@@ -110,7 +111,9 @@ func evidenceLines(t Task, records []Record) []string {
 		entry(fmt.Sprintf("### %d. %s (on %s)", n, criterion, cut(e.Commit, 12)),
 			fmt.Sprintf("%s; recorded %s:", ran, stamp(r)), e.Shows)
 	}
-	if r, ok := securityReviewRecord(records); ok {
+	if open := openSecurityFindings(records); open != nil {
+		entry(securityReview, "Found, with nothing recorded about what was done:", numbered(open))
+	} else if r, ok := securityReviewRecord(records); ok {
 		entry(securityReview, fmt.Sprintf("Recorded %s:", stamp(r)), r.SecurityReview().Findings)
 	}
 	return out

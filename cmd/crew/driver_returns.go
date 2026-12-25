@@ -91,12 +91,9 @@ var readingOf = func(step worker.Step) reading {
 	case worker.AddressingObserver:
 		return readChecked(func(r worker.Addressed) stepMove { return stepMove{"Addressed", s.Addressed(r)} }, checkAddressed(observersFindings))
 	case worker.SecurityReviewing:
-		return readChecked(func(r worker.SecurityReviewed) stepMove {
-			if len(r.Findings) > 0 {
-				return stepMove{"Found", s.Found(r)}
-			}
-			return stepMove{"Nothing", s.Nothing(r)}
-		}, nil)
+		return readSecurityReviewed(s)
+	case worker.AddressingSecurity:
+		return readSecurityAddressed(s)
 	case worker.GatheringEvidence:
 		return readGathered(s)
 	}
@@ -230,8 +227,7 @@ func (d driver) check(p taskPlace, call Record, ended CallEnded, got returned) C
 		}
 		err = errors.Join(err, branchHas(wt, branch, commit))
 	}
-	// Of the steps crew runs so far, only this one's result holds for one head alone.
-	if _, ok := p.step.(worker.GatheringEvidence); ok {
+	if _, ok := p.step.(worker.ChangesNoCode); ok {
 		err = errors.Join(err, headStayed(call.Called().Head, head))
 	}
 	if got.stepCheck != nil {

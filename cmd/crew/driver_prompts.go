@@ -68,6 +68,7 @@ var worked = map[string]func(Task) (string, error){
 		return implemented.Purpose, nil
 	},
 	"OBSERVERS_FINDINGS": listOf(observersFindings),
+	"SECURITY_FINDINGS":  listOf(securityFindings),
 }
 
 // listOf is the value that lists what findings finds in the task's records, with

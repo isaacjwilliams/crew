@@ -19,6 +19,10 @@ func (ongoing) Abandon() Abandoned { return Abandoned{} }
 // Merged: GitHub says the PR merged.
 func (withPR) Merged() Delivered { return Delivered{} }
 
+// RiskRaised: the task's risk was raised to high before its PR opened, and the
+// task had skipped the exhale or the observer, which a high-risk task doesn't.
+func (raisable) RiskRaised() Exhaling { return Exhaling{} }
+
 func (Implementing) Implemented(Implemented) Exhaling { return Exhaling{} }
 
 func (Exhaling) Exhaled(Exhaled) CheckingSize { return CheckingSize{} }
@@ -54,6 +58,13 @@ func (AddressingSecurity) Addressed(Addressed) GatheringEvidence {
 
 // Every finding was declined, so the head didn't move and no review is owed.
 func (AddressingSecurity) AllDeclined(Addressed) GatheringEvidence { return GatheringEvidence{} }
+
+// SecurityOwed: a finding of the security review is still open, or the task's
+// risk was raised to high before its PR opened, and it has no security review.
+// Once the PR is open, a missing review waits for the hand-over's
+// RefusedSecurity, so a review of the code that's owed isn't lost here.
+func (GatheringEvidence) SecurityOwed() SecurityReviewing { return SecurityReviewing{} }
+func (OpeningPR) SecurityOwed() SecurityReviewing         { return SecurityReviewing{} }
 
 // Every criterion's check held, there's no PR yet, and pr_mode isn't none,
 // whatever ReviewOwed says: any review that opening the PR leads to reads the

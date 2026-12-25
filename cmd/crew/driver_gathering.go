@@ -1,7 +1,8 @@
 package main
 
 // What the driver does with a call of GatheringEvidence, the step that runs
-// each acceptance criterion's check and changes no code.
+// each acceptance criterion's check, and what any step that changes no code is
+// held to.
 
 import (
 	"errors"
@@ -44,7 +45,7 @@ func headStayed(from, now string) error {
 	if now == "" || now == from { // driver.check refuses a head crew couldn't read
 		return nil
 	}
-	return fmt.Errorf("the branch's head moved from %s to %s during the call, and this step changes no code. crew leaves the branch as it is now, so run every criterion's check again on that", from, now)
+	return fmt.Errorf("the branch's head moved from %s to %s during the call, and this step changes no code. crew leaves the branch as it is now, so do the step again on that", from, now)
 }
 
 // checkGathered checks what a call says of the criteria's checks: each
@@ -194,7 +195,7 @@ func wasStopped(at Record) bool {
 // step's call left, or found, in the worktree, where crew leaves them: they may
 // be work nobody else has. It records the call's end too. asked is false when
 // there are none.
-func (d driver) askAboutEdits(step worker.GatheringEvidence, ended CallEnded, got returned) (asked bool, err error) {
+func (d driver) askAboutEdits(step worker.ChangesNoCode, ended CallEnded, got returned) (asked bool, err error) {
 	edits, err := uncommitted(d.task.Worktree())
 	if err != nil || edits == "" {
 		return false, nil // ended.Why says when crew couldn't look

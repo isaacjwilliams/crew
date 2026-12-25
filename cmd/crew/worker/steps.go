@@ -74,6 +74,24 @@ type Ongoing interface {
 // WithUser, with no PR.
 type withPR struct{ ongoing }
 
+// raisable is embedded in every step at which the driver looks for the passes
+// a raised risk turns back on, and gives each RiskRaised.
+type raisable struct{ ongoing }
+
+// Raisable is a step a task goes back to Exhaling from, when a raise to high
+// before its PR opens turns back on the exhale and the observer it skipped.
+type Raisable interface {
+	Step
+	RiskRaised() Exhaling
+}
+
+// ChangesNoCode is a step whose call works in the task's worktree and must
+// leave the branch's head where it found it: what it returns is about that head.
+type ChangesNoCode interface {
+	Caller
+	changesNoCode()
+}
+
 // The first run.
 type (
 	Implementing   struct{ ongoing }
@@ -84,7 +102,7 @@ type (
 		ongoing
 		Question string `json:"question"` // the split question's ID
 	}
-	Observing          struct{ ongoing }
+	Observing          struct{ raisable }
 	AddressingObserver struct{ ongoing }
 )
 
@@ -127,14 +145,14 @@ type (
 type (
 	// A task comes back to these five with its PR open after a refused
 	// hand-over or a conflict with its base.
-	SecurityReviewing  struct{ ongoing }
+	SecurityReviewing  struct{ raisable }
 	AddressingSecurity struct{ ongoing }
 	// GatheringEvidence runs every criterion's check. ReviewOwed says the
 	// branch holds a change that no review has read and that is owed one: a
 	// FixingEvidence or AddressingSecurity fix, a resolution JudgingResolution
 	// sent for review, or a commit made while evidence was gathered (Committed).
 	GatheringEvidence struct {
-		ongoing
+		raisable
 		ReviewOwed bool `json:"review_owed,omitempty"`
 	}
 	// FixingEvidence fixes a failed gate, and keeps the review owed through
@@ -147,7 +165,7 @@ type (
 	// says the PR is open, and the hand-over found no text recorded for it. The
 	// driver can't run this step yet.
 	OpeningPR struct {
-		ongoing
+		raisable
 		TextOnly bool `json:"text_only,omitempty"`
 	}
 	// Resolving settles a conflict in a call, then goes back to the step that
@@ -276,6 +294,9 @@ func (HandingOver) baseChecked()       {}
 // FixingEvidence, AddressingReview and AddressingSecurity aren't BaseChecked:
 // each works on the head the judging step before it read, so a rebase inside
 // it would move the head under the findings or failed checks it was given.
+
+func (SecurityReviewing) changesNoCode() {}
+func (GatheringEvidence) changesNoCode() {}
 
 // The steps that wait on someone, then the two that end a task.
 

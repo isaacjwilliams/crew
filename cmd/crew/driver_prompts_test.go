@@ -14,7 +14,7 @@ func TestStepPromptsExplainEveryField(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.implemented(t, f.task(t))
 	for _, step := range []worker.Caller{worker.Implementing{}, worker.Exhaling{}, worker.ProposingSplit{}, worker.Observing{}, worker.AddressingObserver{},
-		worker.GatheringEvidence{}} {
+		worker.SecurityReviewing{}, worker.AddressingSecurity{}, worker.GatheringEvidence{}} {
 		t.Run(step.Name(), func(t *testing.T) {
 			prompt, err := stepPrompt(task, step)
 			if err != nil {
@@ -64,6 +64,7 @@ func TestStepPromptIsFilledInFromTheTask(t *testing.T) {
 		worker.Implementing{}:      {"`crew show " + testTask + "`", "This task's kind is `fix`."},
 		worker.Exhaling{}:          {"`git merge-base origin/release HEAD`"},
 		worker.ProposingSplit{}:    {"`crew config MAX_PR_LINES --project p`"},
+		worker.SecurityReviewing{}: {"`git diff " + gitRepo{t, task.Worktree()}.git("rev-parse", "HEAD") + "..HEAD`"},
 		worker.GatheringEvidence{}: {"`/tmp/crew-evidence/p/" + testTask + "/`"},
 	} {
 		prompt, err := stepPrompt(task, step)
@@ -113,6 +114,13 @@ func TestStepPromptsAgreeWithTheImplementersProfile(t *testing.T) {
 			"why it should come back clean on its own: it has one concern, and it's under `MAX_PR_LINES`",
 		},
 		"addressing-observer": {
+			"If it's right, fix it (a separate commit is fine).",
+			"If it's right but its fix would cross a bound",
+			"naming the finding and the bound",
+			"If you disagree, don't change the code",
+			"with your reason from the code",
+		},
+		"addressing-security": {
 			"If it's right, fix it (a separate commit is fine).",
 			"If it's right but its fix would cross a bound",
 			"naming the finding and the bound",

@@ -16,13 +16,14 @@ const onFile = "records on file hold the old name and may still be decided from"
 // adds its name. When a move is renamed in Go, change its key and keep its name:
 // records are never rewritten.
 var pinnedMoves = map[string]string{
-	"dispatch":        "dispatch", // crew dispatch's move, which no step or function makes
-	"ongoing.Abandon": "Abandon",
-	"withPR.Merged":   "Merged",
-	"Asked":           "Asked",
-	"Conflicted":      "Conflicted",
-	"AskedBase":       "AskedBase",
-	"Stop":            "Stop",
+	"dispatch":            "dispatch", // crew dispatch's move, which no step or function makes
+	"ongoing.Abandon":     "Abandon",
+	"withPR.Merged":       "Merged",
+	"raisable.RiskRaised": "RiskRaised",
+	"Asked":               "Asked",
+	"Conflicted":          "Conflicted",
+	"AskedBase":           "AskedBase",
+	"Stop":                "Stop",
 
 	"Implementing.Implemented":             "Implemented",
 	"Exhaling.Exhaled":                     "Exhaled",
@@ -47,11 +48,13 @@ var pinnedMoves = map[string]string{
 	"GatheringEvidence.AllHeldNoPR":        "AllHeldNoPR",
 	"GatheringEvidence.SomeFailed":         "SomeFailed",
 	"GatheringEvidence.Committed":          "Committed",
+	"GatheringEvidence.SecurityOwed":       "SecurityOwed",
 	"FixingEvidence.Fixed":                 "Fixed",
 	"FixingEvidence.FixedOutsideCode":      "FixedOutsideCode",
 	"OpeningPR.Opened":                     "Opened",
 	"OpeningPR.NoReview":                   "NoReview",
 	"OpeningPR.TextRecorded":               "TextRecorded",
+	"OpeningPR.SecurityOwed":               "SecurityOwed",
 	"Reviewing.Found":                      "Found",
 	"Reviewing.Clean":                      "Clean",
 	"Reviewing.Incomplete":                 "Incomplete",

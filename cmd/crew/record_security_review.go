@@ -7,7 +7,9 @@ import (
 
 // SecurityReview, a security_review record, is a high-risk task's
 // /security-review: what it found, and what was done about each finding. crew
-// record-security-review writes it. A later record replaces it.
+// record-security-review writes it, and so does crew's driver, once the findings
+// are dealt with (SecurityFindings) or when there are none. A later record
+// replaces it.
 type SecurityReview struct {
 	Findings string `json:"findings"`
 }
@@ -23,9 +25,10 @@ func (s *SecurityReview) check() error {
 	return nil
 }
 
-// AwaitsSecurityReview: the task is high risk and no security review is
-// recorded for it. It fails for a high-risk task whose records it can't read,
-// before crew migrate say, rather than take there to be none.
+// AwaitsSecurityReview: the task is high risk, and either no security review is
+// recorded for it or a finding of its newest one is still open. It fails for a
+// high-risk task whose records it can't read, before crew migrate say, rather
+// than take there to be none.
 func (t Task) AwaitsSecurityReview() (bool, error) {
 	if t.Risk() != RiskHigh {
 		return false, nil
@@ -35,7 +38,7 @@ func (t Task) AwaitsSecurityReview() (bool, error) {
 		return false, err
 	}
 	_, reviewed := securityReviewRecord(records)
-	return !reviewed, nil
+	return !reviewed || openSecurityFindings(records) != nil, nil
 }
 
 // securityReviewRecord is the newest security review recorded through crew,
