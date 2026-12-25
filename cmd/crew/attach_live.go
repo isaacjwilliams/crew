@@ -34,14 +34,14 @@ type attachView struct {
 	d   driver
 	now func() time.Time
 
-	opened    bool // whether it has shown where the task is
-	place     taskPlace
-	call      Record     // the call it follows; its ID is "" before the first
-	output    callOutput // what it has read of that call's output
-	logOffset int        // how much of drive.log it has read
-	shown     callTranscript
-	problems  []string // why it couldn't read all there is, at the latest beat
-	before    []string // and at the one before
+	opened       bool // whether it has shown where the task is
+	place        taskPlace
+	call         Record     // the call it follows; its ID is "" before the first
+	output       callOutput // what it has read of that call's output
+	logOffset    int        // how much of drive.log it has read
+	transcript   callTranscript
+	problems     []string // why it couldn't read all there is, at the latest beat
+	lastProblems []string // and at the one before
 
 	width, height int
 	head          []string        // the top line, on as many screen lines as it takes
@@ -65,7 +65,7 @@ func (m *attachView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.read()
 	case tea.WindowSizeMsg:
 		width := max(1, msg.Width)
-		m.top = m.shown.lineOf(m.scrolledTo, width)
+		m.top = m.transcript.lineOf(m.scrolledTo, width)
 		m.width, m.height = width, msg.Height
 		m.layOut()
 	case tea.MouseWheelMsg:
@@ -106,7 +106,7 @@ func (m *attachView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // minute they came, and what a call did holds no time at all. So those lines go
 // before a call that starts, and otherwise after what the calls did.
 func (m *attachView) read() {
-	m.before, m.problems = m.problems, nil
+	m.lastProblems, m.problems = m.problems, nil
 	defer m.layOut()
 	place, err := m.d.current()
 	if err != nil {
@@ -115,30 +115,45 @@ func (m *attachView) read() {
 	}
 	m.place = place
 	calls := slices.DeleteFunc(inOrder(place.records), func(r Record) bool { return r.Called() == nil })
-	followed := slices.IndexFunc(calls, func(r Record) bool { return r.ID == m.call.ID })
-	if followed < 0 && m.call.ID != "" {
-		m.call, m.output, m.logOffset, m.shown = Record{}, callOutput{}, 0, callTranscript{}
-		m.before, m.atEnd, m.opened = nil, true, false
+	if m.call.ID != "" && !slices.ContainsFunc(calls, m.follows) {
+		m.startOver()
 	}
-	from := max(0, followed) // with none followed yet, every call is new
-	if !m.opened {
-		from = max(0, len(calls)-1)
-	}
-	for _, call := range calls[from:] {
-		if call.ID != m.call.ID {
-			// On opening, the lines so far may be about the wait since the last
-			// call, so they go before it only when it's running.
+	for _, call := range m.toRead(calls) {
+		if !m.follows(call) {
+			// On opening, crew's lines so far go before the last call only when
+			// it's still running. Otherwise they may be about the wait since.
 			if m.opened || place.open != nil {
 				m.readCrewsLines()
 			}
 			m.call, m.output = call, callOutput{}
-			m.shown.newCall(m.heading())
+			m.transcript.newCall(m.heading())
 		}
 		m.readCall()
 	}
 	m.readCrewsLines()
-	m.shown.stands(m.standing())
+	m.transcript.stands(m.standing())
 	m.opened = true
+}
+
+// follows is whether the call is the one the view follows.
+func (m *attachView) follows(call Record) bool { return call.ID == m.call.ID }
+
+// startOver empties the transcript, for the view to open afresh. What it can't
+// read is then told again.
+func (m *attachView) startOver() {
+	m.call, m.output, m.logOffset = Record{}, callOutput{}, 0
+	m.transcript, m.lastProblems = callTranscript{}, nil
+	m.opened, m.atEnd = false, true
+}
+
+// toRead are the calls that may have something new to show: only the last as
+// the view opens, and from then on the one it follows and each later one.
+func (m *attachView) toRead(calls []Record) []Record {
+	if !m.opened {
+		return calls[max(0, len(calls)-1):]
+	}
+	// It follows none until the task's first call, and then they're all new.
+	return calls[max(0, slices.IndexFunc(calls, m.follows)):]
 }
 
 // readCall adds what the call has done since the last read.
@@ -146,7 +161,7 @@ func (m *attachView) readCall() {
 	events, err := m.output.readEvents(m.d.agent, m.d.specToRead(m.place.records, m.call))
 	m.problem(err)
 	for _, e := range events {
-		m.shown.tell(e)
+		m.transcript.tell(e)
 	}
 }
 
@@ -158,7 +173,7 @@ func (m *attachView) readCrewsLines() {
 	b = b[min(m.logOffset, len(b)):]
 	whole := b[:bytes.LastIndexByte(b, '\n')+1]
 	m.logOffset += len(whole)
-	m.shown.crewSaid(string(whole))
+	m.transcript.crewSaid(string(whole))
 }
 
 // problem tells why something couldn't be read, once for as long as it lasts. A
@@ -168,8 +183,8 @@ func (m *attachView) problem(err error) {
 		return
 	}
 	why := "crew couldn't read all there is to show: " + err.Error()
-	if !slices.Contains(m.before, why) && !slices.Contains(m.problems, why) {
-		m.shown.add("", entry{text: why, style: boldText})
+	if !slices.Contains(m.lastProblems, why) && !slices.Contains(m.problems, why) {
+		m.transcript.add("", entry{text: why, style: boldText})
 	}
 	m.problems = append(m.problems, why)
 }
@@ -257,18 +272,13 @@ func (m *attachView) standing() string {
 
 // waitsOn is what has to happen for the task to go on.
 func (m *attachView) waitsOn() string {
-	records, step := m.place.records, m.place.step
 	if over := m.place.over; over != nil {
 		return "The task has ended: " + over.why + "."
 	}
-	asked, _ := questionOf(records, m.place.at)
-	for _, q := range items(records, kindQuestion) {
-		if q.ID == asked.ID && q.Open() {
-			return fmt.Sprintf("It waits on the %s to answer: %s", roleName(q.WaitsOn()), q.Question().Text)
-		}
+	if q, ok := m.openQuestion(); ok {
+		return fmt.Sprintf("It waits on the %s to answer: %s", roleName(q.WaitsOn()), q.Question().Text)
 	}
-	crewGoesOn := "Crew goes on from " + step.Name() + "."
-	switch step := step.(type) {
+	switch step := m.place.step.(type) {
 	case worker.Delivered, worker.Abandoned:
 		return "The task has ended."
 	case worker.WithUser:
@@ -276,46 +286,80 @@ func (m *attachView) waitsOn() string {
 	case worker.WithReader:
 		return "It waits on the " + roleName(step.Reader) + ", who has its report to read."
 	case worker.SplitChosen:
-		who := leadOf(m.d.task)
-		for _, q := range ofKind(items(records, kindQuestion), QuestionOpenPieces) {
-			who = q.WaitsOn() // the lead may have handed it on
-		}
-		return "It waits on the " + roleName(who) + " to open its pieces as tasks and abandon it."
+		return "It waits on the " + roleName(m.whoOpensPieces()) + " to open its pieces as tasks and abandon it."
 	case worker.Stopped:
 		return "It waits on the user, who stopped it, to release it."
-	case worker.Caller:
+	}
+	return m.crewGoesOn()
+}
+
+// openQuestion is the question the task's step waits on, while it has no answer.
+func (m *attachView) openQuestion() (Item, bool) {
+	asked, waits := questionOf(m.place.records, m.place.at)
+	if !waits {
+		return Item{}, false
+	}
+	questions := items(m.place.records, kindQuestion)
+	i := slices.IndexFunc(questions, func(q Item) bool { return q.ID == asked.ID && q.Open() })
+	if i < 0 {
+		return Item{}, false
+	}
+	return questions[i], true
+}
+
+// whoOpensPieces is who the pieces of a chosen split wait on. The step doesn't
+// name the question that asks for them, so it's the latest of that kind, which
+// the lead may have handed on.
+func (m *attachView) whoOpensPieces() string {
+	asked := ofKind(items(m.place.records, kindQuestion), QuestionOpenPieces)
+	if len(asked) == 0 {
+		return leadOf(m.d.task)
+	}
+	return asked[len(asked)-1].WaitsOn()
+}
+
+// crewGoesOn says which step crew goes on from by itself, or what its next call
+// waits for.
+func (m *attachView) crewGoesOn() string {
+	step := m.place.step
+	goesOn := "Crew goes on from " + step.Name()
+	if _, calls := step.(worker.Caller); calls {
 		if m.place.kept != nil {
-			crewGoesOn = "Crew goes on from " + step.Name() + ", to do what that return asks for."
-		} else if why := m.d.mayCall(); why != nil {
+			goesOn += ", to do what that return asks for"
+		} else if why := m.d.mayCall(); why != nil { // with no ledger lock: the next beat asks again
 			return "The next call, for " + step.Name() + ", waits: " + why.Error() + "."
 		}
 	}
+	goesOn += "."
 	// Only drive.log tells what holds crew up, and not always: a fault that stops
 	// the driver isn't in it, and its last line may be about something else.
 	if m.logOffset > 0 {
-		crewGoesOn += " Its last line above may say what holds it up."
+		goesOn += " Its last line above may say what holds it up."
 	}
-	return crewGoesOn
+	return goesOn
 }
 
 // layOut draws the top line and the lines for the screen's width, and keeps the
 // screen where it was, or at the end.
 func (m *attachView) layOut() {
+	// An entry wraps its text to the width.
 	m.head = (&entry{text: m.topLine(), style: boldText}).lines(m.width)
-	m.lines = m.shown.lines(m.width)
+	m.lines = m.transcript.lines(m.width)
 	if m.atEnd {
 		m.top = len(m.lines)
 	}
 	m.scroll(0)
 }
 
-// scroll moves the screen by that many lines, and keeps it within the transcript.
+// scroll moves the screen by that many lines, and keeps it within the
+// transcript. Only a move of the user's sets the place the screen keeps: set
+// again at each new width, it would drift.
 func (m *attachView) scroll(by int) {
 	last := max(0, len(m.lines)-m.bodyHeight())
 	m.top = min(max(0, m.top+by), last)
 	if by != 0 {
 		m.atEnd = m.top == last
-		m.scrolledTo = m.shown.placeOf(m.top, m.width)
+		m.scrolledTo = m.transcript.placeOf(m.top, m.width)
 	}
 }
 
