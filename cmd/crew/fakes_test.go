@@ -1255,10 +1255,20 @@ type fakeCodex struct {
 	// Events are the lines `codex exec --json` prints, and Final its final message.
 	Events []string
 	Final  string
-	Exit   int    // `codex exec` exits with this status
-	Stalls bool   // `codex exec` goes quiet after its events, until crew stops it or a minute passes
-	Prompt string // what crew put on its stdin, once it has run
-	Schema string // what its final message is held to, once it has run, or "" for nothing
+	Exit   int  // `codex exec` exits with this status
+	Stalls bool // `codex exec` goes quiet after its events, until crew stops it or a minute passes
+	// Then is how each `codex exec` after the first goes, by the fields above. The
+	// last of them is how any more go.
+	Then []fakeCodex
+	// Received is what crew gave each `codex exec`.
+	Received []codexReceived
+}
+
+// codexReceived is what crew gave one `codex exec`.
+type codexReceived struct {
+	Prompt string // on its stdin
+	Root   string // where it reads
+	Schema string // what its final message is held to, or "" for nothing
 }
 
 // run is every codex command but the one that starts a review.
@@ -1297,26 +1307,31 @@ func (r *fakeCodexRun) kill() { close(r.stopped) }
 // start begins a review: Codex prints its events, writes its final message to
 // the file `-o` names, and then exits, or goes quiet.
 func (x *fakeCodex) start(cmd *exec.Cmd) (running, error) {
+	goes := *x
+	if n := len(x.Received); n > 0 && len(x.Then) > 0 {
+		goes = x.Then[min(n, len(x.Then))-1]
+	}
 	prompt, _ := io.ReadAll(cmd.Stdin)
-	x.Prompt = string(prompt)
+	received := codexReceived{Prompt: string(prompt), Root: flagValue(cmd.Args, "-C")}
 	if file := flagValue(cmd.Args, "--output-schema"); file != "" {
 		schema, err := os.ReadFile(file)
 		if err != nil {
 			return nil, err
 		}
-		x.Schema = string(schema)
+		received.Schema = string(schema)
 	}
-	for _, e := range x.Events {
+	x.Received = append(x.Received, received)
+	for _, e := range goes.Events {
 		fmt.Fprintln(cmd.Stdout, e)
 	}
 	if out := flagValue(cmd.Args, "-o"); out != "" {
-		if err := os.WriteFile(out, []byte(x.Final), 0o644); err != nil {
+		if err := os.WriteFile(out, []byte(goes.Final), 0o644); err != nil {
 			return nil, err
 		}
 	}
-	r := &fakeCodexRun{stopped: make(chan struct{}), stalls: x.Stalls}
-	if x.Exit != 0 {
-		r.exit = fakeExit(x.Exit)
+	r := &fakeCodexRun{stopped: make(chan struct{}), stalls: goes.Stalls}
+	if goes.Exit != 0 {
+		r.exit = fakeExit(goes.Exit)
 	}
 	return r, nil
 }
