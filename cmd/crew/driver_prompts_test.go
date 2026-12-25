@@ -13,7 +13,7 @@ import (
 func TestStepPromptsExplainEveryField(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.task(t)
-	for _, step := range []worker.Caller{worker.Implementing{}, worker.Exhaling{}, worker.ProposingSplit{}, worker.GatheringEvidence{}} {
+	for _, step := range []worker.Caller{worker.Implementing{}, worker.Exhaling{}, worker.ProposingSplit{}, worker.GatheringEvidence{}, worker.Answering{}} {
 		t.Run(step.Name(), func(t *testing.T) {
 			prompt, err := stepPrompt(task, step)
 			if err != nil {
@@ -22,6 +22,13 @@ func TestStepPromptsExplainEveryField(t *testing.T) {
 			var ret schemaObject
 			if err := json.Unmarshal(step.Call().Schema, &ret); err != nil {
 				t.Fatal(err)
+			}
+			// A field the prompt says to leave out needs no word on those inside it.
+			result := ret.Properties["result"].Properties
+			for name := range result {
+				if strings.Contains(prompt, "- `"+name+"`: leave it out") {
+					result[name] = schemaObject{}
+				}
 			}
 			fields := ret.fields()
 			if len(fields) < 3 {
@@ -64,6 +71,7 @@ func TestStepPromptIsFilledInFromTheTask(t *testing.T) {
 		worker.Exhaling{}:          {"`git merge-base origin/release HEAD`"},
 		worker.ProposingSplit{}:    {"`crew config MAX_PR_LINES --project p`"},
 		worker.GatheringEvidence{}: {"`/tmp/crew-evidence/p/" + testTask + "/`"},
+		worker.Answering{}:         {"`crew react " + testTask + " rocket <id>`"},
 	} {
 		prompt, err := stepPrompt(task, step)
 		if err != nil {
@@ -119,6 +127,13 @@ func TestStepPromptsAgreeWithTheImplementersProfile(t *testing.T) {
 			"Screenshots, and other files a reviewer should open, never go on your branch.",
 			"`crew evidence` publishes nothing from anywhere else.",
 			"put each Markdown line it prints in the evidence it shows, as it is: an image's line shows it on the PR.",
+		},
+		"answering": {
+			"make the change: once you've decided to, and before you start on it, react 🚀 with `crew react ",
+			"if it's praise or otherwise asks for nothing, enjoy it and thank them in your reply.",
+			"A comment that decides a finding of automated review that you didn't fix is recorded on it too",
+			"one commit per comment or per coherent group, with messages that reference what they address",
+			"what you changed and the short SHA, why you didn't change anything, or a short, genuine thank-you for praise",
 		},
 	} {
 		name := "prompts/" + step + ".md"

@@ -32,14 +32,22 @@ func stepPrompt(t Task, step worker.Caller) (string, error) {
 		return "", err
 	}
 	text := fillIn(string(b), map[string]string{"TASK": t.ID(), "PROJECT": t.Project(), "BASE": t.Base(), "KIND": string(t.Kind())})
-	if !strings.Contains(text, "{{WORK_START}}") {
-		return text, nil
+	if strings.Contains(text, "{{WORK_START}}") {
+		// A parent rebased or deleted on origin leaves origin/<base> no guide to
+		// where the task's own work starts, so the prompt names the commit.
+		own, err := workIn(t, t.Worktree(), "HEAD")
+		if err != nil {
+			return "", fmt.Errorf("crew can't tell where the branch's own commits start: %w", err)
+		}
+		text = fillIn(text, map[string]string{"WORK_START": own.since})
 	}
-	// A parent rebased or deleted on origin leaves origin/<base> no guide to
-	// where the task's own work starts, so the prompt names the commit.
-	own, err := workIn(t, t.Worktree(), "HEAD")
-	if err != nil {
-		return "", fmt.Errorf("crew can't tell where the branch's own commits start: %w", err)
+	if strings.Contains(text, "{{COMMENTS}}") {
+		comments, err := commentsTold(t)
+		if err != nil {
+			return "", err
+		}
+		// Last, so a key that a comment quotes is left as the user wrote it.
+		text = fillIn(text, map[string]string{"COMMENTS": comments})
 	}
-	return fillIn(text, map[string]string{"WORK_START": own.since}), nil
+	return text, nil
 }
