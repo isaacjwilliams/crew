@@ -68,6 +68,16 @@ func TestShownHeader(t *testing.T) {
 	}
 }
 
+// The header has the status a driven task's step gives it, not the one in its
+// file.
+func TestShownHeaderHasADrivenTasksStatus(t *testing.T) {
+	task := learnTask(t, "---\nid: 001-a\nstatus: working\n---\n# A\n")
+	add(t, task, Record{Payload: &Stepped{Step: "with-user", Move: "HandedOver"}})
+	if got, err := shownTask(task.Path); err != nil || !strings.Contains(got, "\nstatus: pr-open\n") {
+		t.Errorf("the task shows as\n%s (%v)\nwant status: pr-open", got, err)
+	}
+}
+
 // With every section filled and every kind of record, crew show prints all that
 // the file and the records say, less the comments and the bookkeeping.
 func TestShownTaskWithEverything(t *testing.T) {

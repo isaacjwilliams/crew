@@ -559,3 +559,33 @@ func TestShowPrintsTheFocusedView(t *testing.T) {
 		}
 	}
 }
+
+// crew get gives the status a driven task's step gives it, or no status and why
+// when crew can't tell, and never the one in its file.
+func TestGetGivesADrivenTasksStatus(t *testing.T) {
+	c, task := nowLedger(t)
+	add(t, task, Record{Payload: &Stepped{Step: "with-user", Move: "HandedOver"}})
+	if got := crewPrints(t, c, "get", "001-task", "status"); got != "pr-open" {
+		t.Errorf("crew get prints %q, want pr-open", got)
+	}
+
+	c, _, why := stuckTask(t)
+	if out, err := runCrew(t, c, "get", "001-task", "status"); err == nil || !strings.Contains(err.Error(), why) || out != "" {
+		t.Errorf("crew get prints %q and fails with %v, want no status, and why: %s", out, err, why)
+	}
+}
+
+// crew list goes by the status a driven task's step gives it, and says why when
+// crew can't tell.
+func TestListGoesByADrivenTasksStatus(t *testing.T) {
+	c, task := nowLedger(t)
+	add(t, task, Record{Payload: &Stepped{Step: "with-user", Move: "HandedOver"}})
+	if out := crewPrints(t, c, "list", "--project", "p", "--status", "pr-open"); !strings.Contains(out, "001-task") {
+		t.Errorf("crew list --status pr-open leaves out 001-task:\n%s", out)
+	}
+
+	c, _, why := stuckTask(t)
+	if out := crewPrints(t, c, "list", "--project", "p", "--status", "unknown"); !strings.Contains(out, " unknown") || !strings.Contains(out, why) {
+		t.Errorf("crew list --status unknown prints\n%s\nwant 001-task as unknown, and why: %s", out, why)
+	}
+}

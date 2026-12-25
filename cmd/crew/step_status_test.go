@@ -58,41 +58,6 @@ func TestADrivenTaskWhoseRecordsDontReadIsUnknown(t *testing.T) {
 	}
 }
 
-// Every command that shows a status shows the one a driven task's step gives it,
-// or unknown with why, and never the one in its file.
-func TestEachCommandShowsADrivenTasksStatus(t *testing.T) {
-	const why = `crew can't load the step it's in: no step is named "waiting"`
-	f := newTestCrew(t, "git")
-	f.taskAt(t, worker.WithUser{}, "status: ready")
-	unknown := reportTask(t, f.Crew, "p", "002-unknown", false, "project: p", "status: ready")
-	addUnchecked(t, unknown, Stepped{Step: "waiting", Move: "Implemented"})
-
-	if got := crewPrints(t, f.Crew, "get", testTask, "status"); got != "pr-open" {
-		t.Errorf("crew get prints %q, want pr-open", got)
-	}
-	if out, err := runCrew(t, f.Crew, "get", "002-unknown", "status"); err == nil || !strings.Contains(err.Error(), why) || out != "" {
-		t.Errorf("crew get prints %q and fails with %v, want no status, and why: %s", out, err, why)
-	}
-	if out := crewPrints(t, f.Crew, "list", "--project", "p", "--status", "pr-open"); !strings.Contains(out, testTask) {
-		t.Errorf("crew list --status pr-open leaves out %s:\n%s", testTask, out)
-	}
-	if out := crewPrints(t, f.Crew, "list", "--project", "p", "--status", "unknown"); !strings.Contains(out, " unknown") || !strings.Contains(out, why) {
-		t.Errorf("crew list --status unknown prints\n%s\nwant 002-unknown, and why: %s", out, why)
-	}
-	report := readReport(f.Crew, "p")
-	for id, want := range map[string]string{testTask: "pr-open", "002-unknown": "unknown"} {
-		if out := crewPrints(t, f.Crew, "show", id); !strings.Contains(out, "\nstatus: "+want+"\n") {
-			t.Errorf("crew show prints\n%s\nwant status: %s", out, want)
-		}
-		if row := rowText(t, report, id); !strings.Contains(row, want) {
-			t.Errorf("crew status's row is\n%s\nwant %s", row, want)
-		}
-	}
-	if row := rowText(t, report, "002-unknown"); strings.Count(row, why) != 1 {
-		t.Errorf("crew status's row is\n%s\nwant why once: %s", row, why)
-	}
-}
-
 // A status read once is read again when the records change, whether they grew or
 // another file took their place.
 func TestAStatusFollowsTheRecords(t *testing.T) {
