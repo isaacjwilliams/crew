@@ -102,7 +102,7 @@ var readingOf = func(step worker.Step) reading {
 		return readGathered(s)
 	case worker.Reviewing:
 		// The report makes no move of its own: finishReviewer keeps it.
-		return readResult(nil, func(*returned, worker.Report) {})
+		return readResult(checkReport, func(*returned, worker.Report) {})
 	case worker.Answering:
 		return readChecked(func(r worker.Answered) stepMove { return stepMove{"Answered", s.Answered(r)} }, checkAnswered)
 	case worker.Trying:
@@ -237,6 +237,12 @@ func (d driver) check(p taskPlace, call Record, ended CallEnded, got returned) C
 	if got.stepCheck != nil {
 		err = errors.Join(err, got.stepCheck(d, append(slices.Clip(p.records), Record{Payload: &ended})))
 	}
+	return refuseReturn(ended, err)
+}
+
+// refuseReturn is ended, refused for every reason in err, after any it was refused for
+// already. With no err, it's ended as it was.
+func refuseReturn(ended CallEnded, err error) CallEnded {
 	if err == nil {
 		return ended
 	}
