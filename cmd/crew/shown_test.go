@@ -68,13 +68,18 @@ func TestShownHeader(t *testing.T) {
 	}
 }
 
-// The header has the status a driven task's step gives it, not the one in its
-// file.
+// The header has the status a driven task's step gives it, or unknown when crew
+// can't tell, and never the one in its file.
 func TestShownHeaderHasADrivenTasksStatus(t *testing.T) {
 	task := learnTask(t, "---\nid: 001-a\nstatus: working\n---\n# A\n")
 	add(t, task, Record{Payload: &Stepped{Step: "with-user", Move: "HandedOver"}})
 	if got, err := shownTask(task.Path); err != nil || !strings.Contains(got, "\nstatus: pr-open\n") {
 		t.Errorf("the task shows as\n%s (%v)\nwant status: pr-open", got, err)
+	}
+
+	_, stuck, _ := stuckTask(t)
+	if got, err := shownTask(stuck.Path); err != nil || !strings.Contains(got, "\nstatus: unknown\n") {
+		t.Errorf("the stuck task shows as\n%s (%v)\nwant status: unknown", got, err)
 	}
 }
 
