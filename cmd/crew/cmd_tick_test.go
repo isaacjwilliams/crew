@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
 func TestTickHoldsAStackedTaskBackUntilItsParentHandsOver(t *testing.T) {
@@ -602,4 +604,23 @@ func TestTickDoesItsOtherWorkBeforeItFailsWithSyncsLastLine(t *testing.T) {
 	if _, err := os.Stat(merged); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the merged task's worktree is still there (%v), want the tick to have cleaned it up", err)
 	}
+}
+
+// A question on a task that's with the user, from a red CI round past the limit
+// say, waits on the user beside its PR: the task stays pr-open, and no tick tries
+// to set another status.
+func TestTickLeavesATaskOnTheWorkerMachineItsStatus(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.WithUser{}, "pr: "+testPR)
+	f.fakes.gh.PRs = []fakePR{prOpen()}
+	opened(t, task, Question{Kind: QuestionRedCI, Asker: "crew", For: "user", Text: "CI is still red. What now?", Head: "0a1b2c3"})
+	for range 2 {
+		if refused := f.tick(t); refused != "" {
+			t.Errorf("a step of the tick was refused: %s", refused)
+		}
+	}
+	if set := statusHistory(recordsAfter(t, task, 0)); len(set) > 0 {
+		t.Errorf("the ticks recorded the statuses %+v, want none", set)
+	}
+	showsStatus(t, f.Crew, task, "with a question open", PROpen, "1 task(s) with open questions, 1 PR(s) awaiting review")
 }

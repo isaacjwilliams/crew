@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,52 +10,39 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
-// Each step's status before the task is first handed over, and after, as in the
-// plan's table (plans/worker-state-machine.md, "Statuses").
-var statusOfEachStep = map[string][2]Status{
-	"implementing":        {Working, AddressingFeedback},
-	"exhaling":            {Working, AddressingFeedback},
-	"checking-size":       {Working, AddressingFeedback},
-	"proposing-split":     {Working, AddressingFeedback},
-	"observing":           {Working, AddressingFeedback},
-	"addressing-observer": {Working, AddressingFeedback},
-	"security-reviewing":  {Working, AddressingFeedback},
-	"addressing-security": {Working, AddressingFeedback},
-	"gathering-evidence":  {Working, AddressingFeedback},
-	"fixing-evidence":     {Working, AddressingFeedback},
-	"opening-pr":          {Working, AddressingFeedback},
-	"reviewing":           {Working, AddressingFeedback},
-	"addressing-review":   {Working, AddressingFeedback},
-	"handing-over":        {Working, AddressingFeedback},
-	"merging-base":        {Working, AddressingFeedback},
-	"fixing-ci":           {Working, AddressingFeedback},
-	"answering":           {Working, AddressingFeedback},
-	"restacking":          {Working, AddressingFeedback},
-	"resolving-restack":   {Working, AddressingFeedback},
-	"judging-resolution":  {Working, AddressingFeedback},
-	"retargeting":         {Working, AddressingFeedback},
-	"resolving":           {Working, AddressingFeedback},
-	"trying":              {Working, AddressingFeedback},
-	"size-question":       {NeedsInput, NeedsInput},
-	"blocked":             {NeedsInput, NeedsInput},
-	"base-question":       {NeedsInput, NeedsInput},
-	"split-chosen":        {NeedsInput, NeedsInput},
-	"stopped":             {NeedsInput, NeedsInput},
-	"with-user":           {PROpen, PROpen},
-	"with-reader":         {Reported, Reported},
-	"delivered":           {Merged, Merged},
-	"abandoned":           {Abandoned, Abandoned},
+// The plan's table (plans/worker-state-machine.md, "Statuses"): the steps with
+// each status, before the task is first handed over and after.
+var stepsWithStatus = []struct {
+	before, after Status
+	steps         string
+}{
+	{Working, AddressingFeedback, `implementing exhaling checking-size proposing-split
+		observing addressing-observer security-reviewing addressing-security
+		gathering-evidence fixing-evidence opening-pr reviewing addressing-review
+		handing-over merging-base fixing-ci answering restacking resolving-restack
+		judging-resolution retargeting resolving trying`},
+	{NeedsInput, NeedsInput, "size-question blocked base-question split-chosen stopped"},
+	{PROpen, PROpen, "with-user"},
+	{Reported, Reported, "with-reader"},
+	{Merged, Merged, "delivered"},
+	{Abandoned, Abandoned, "abandoned"},
 }
 
 func TestEachStepHasTheStatusOfThePlansTable(t *testing.T) {
+	want := map[string][2]Status{}
+	for _, row := range stepsWithStatus {
+		for _, name := range strings.Fields(row.steps) {
+			want[name] = [2]Status{row.before, row.after}
+		}
+	}
 	for _, step := range worker.EveryStep {
-		want, ok := statusOfEachStep[step.Name()]
+		statuses, ok := want[step.Name()]
 		if !ok {
 			t.Errorf("the table has no status for the step %s", step.Name())
 		}
 		for i, handedOver := range []bool{false, true} {
-			if got, err := statusAt(step, "", handedOver); err != nil || got != want[i] {
-				t.Errorf("at %s, handed over %t, a task is %s (%v), want %s", step.Name(), handedOver, got, err, want[i])
+			if got, err := statusAt(step, "", handedOver); err != nil || got != statuses[i] {
+				t.Errorf("at %s, handed over %t, a task is %s (%v), want %s", step.Name(), handedOver, got, err, statuses[i])
 			}
 		}
 	}
@@ -167,5 +155,96 @@ func TestHandedOverFromTheFirstMoveIntoWithUser(t *testing.T) {
 				t.Errorf("HandedOver() = %t, %v, want %t", got, err, c.want)
 			}
 		})
+	}
+}
+
+// showsStatus checks that the task has the status want wherever crew shows it, and
+// that crew status says waiting of what waits on the user.
+func showsStatus(t *testing.T, c *Crew, task Task, at string, want Status, waiting string) {
+	t.Helper()
+	if got := crewPrints(t, c, "get", task.ID(), "status"); got != string(want) {
+		t.Errorf("%s: crew get prints %q, want %s", at, got, want)
+	}
+	if out := crewPrints(t, c, "list", "--project", "p", "--status", string(want)); !strings.Contains(out, task.ID()) {
+		t.Errorf("%s: crew list --status %s leaves the task out:\n%s", at, want, out)
+	}
+	if out := crewPrints(t, c, "show", task.ID()); !strings.Contains(out, "\nstatus: "+string(want)+"\n") {
+		t.Errorf("%s: crew show prints\n%s\nwant status: %s", at, out, want)
+	}
+	report := readReport(c, "p")
+	if got := report.Projects[0].Waiting.String(); got != waiting {
+		t.Errorf("%s: crew status says %q waits on the user, want %q", at, got, waiting)
+	}
+	if want.Finished() {
+		return // crew status has no row for it
+	}
+	if row := rowText(t, report, task.ID()); !strings.Contains(row, string(want)) {
+		t.Errorf("%s: crew status's row is\n%s\nwant %s", at, row, want)
+	}
+}
+
+// Drivers take a task from its first step through a question and its answer, a
+// hand-over, a round, a second hand-over and its merge. At each point it has its
+// step's status, and nobody has set one. The readings of opening-pr and
+// answering, still to come, are the test's, and so is the move into the round.
+func TestADrivenTaskHasItsStepsStatusFromItsFirstStepToItsMerge(t *testing.T) {
+	f, task, sha := evidenceCrew(t)
+	f.recordAll(t, task, sha) // its user check, and the body of its PR
+	f.set(t, task, "risk", "medium", "pr_mode", "ready", "pre_pr_review", "no")
+	nothingLeftRunning(t)
+	wt := gitRepo{t, f.worktree()}
+	swapReading(t, func(s worker.OpeningPR) reading {
+		return func(b json.RawMessage) (returned, error) {
+			got, err := readAs(func(r worker.PRText) stepMove { return stepMove{"NoReview", s.NoReview(r)} })(b)
+			got.work = func(d driver) error {
+				f.fakes.gh.PRs = []fakePR{prOpen()}
+				f.set(t, task, "pr", testPR)
+				return nil
+			}
+			return got, err
+		}
+	})
+	swapReading(t, func(s worker.Answering) reading {
+		return readAs(func(r worker.Answered) stepMove { return stepMove{"Answered", s.Answered(r)} })
+	})
+	drive := func(turns ...func() string) {
+		t.Helper()
+		if err := f.driveWith(task, takingTurns(t, turns...)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	during := func(at string, want Status, returns string) func() string {
+		return func() string {
+			showsStatus(t, f.another(), task, at, want, "")
+			return returns
+		}
+	}
+
+	f.enter(t, task, worker.Implementing{})
+	showsStatus(t, f.Crew, task, "at its first step", Working, "")
+	drive(func() string {
+		return returning(worker.Implemented{Head: worker.Commit(wt.git("rev-parse", "HEAD")), NoPin: "all new"})
+	}, during("in its first run", Working, asks))
+	showsStatus(t, f.Crew, task, "at its question", NeedsInput, "1 task(s) with open questions")
+
+	answerOpen(t, task, "Drop it.")
+	drive(during("once it's answered", Working, foundNone), during("in its first run", Working, foundNone),
+		gathers(checked(sha)), during("before its hand-over", Working, prText))
+	showsStatus(t, f.Crew, task, "handed over", PROpen, "1 PR(s) awaiting review")
+
+	f.enter(t, task, worker.Answering{})
+	drive(during("in a round", AddressingFeedback, returning(worker.Answered{Replies: []worker.Reply{}})))
+	showsStatus(t, f.Crew, task, "handed over again", PROpen, "1 PR(s) awaiting review")
+
+	f.fakes.gh.PRs[0].State = "MERGED"
+	f.sync(t)
+	showsStatus(t, f.Crew, task, "merged", Merged, "")
+	drive()
+	showsStatus(t, f.Crew, task, "after its driver's last move", Merged, "")
+	if at := lastStep(t, task); at != "delivered" {
+		t.Errorf("the task ends at %s, want delivered", at)
+	}
+	if set := statusHistory(recordsAfter(t, task, 0)); len(set) != 1 || set[0].StatusChanged().To != Merged {
+		t.Errorf("the statuses on record are %+v, want crew sync's merged alone", set)
 	}
 }
