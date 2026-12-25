@@ -16,9 +16,9 @@ import (
 //
 // Each step's prompt repeats the instructions agents/implementer.md gives for it,
 // for as long as workers run from that file: change both together. A test
-// compares some of the words they share, not all. What several steps' prompts say
-// word for word is in prompts/shared. The reviewers' files repeat the pr-review
-// skill's in the same way.
+// compares some of the words they share, not all. The rules for tests and for
+// pushing, which more than one step's prompt gives, are in prompts/shared. The
+// reviewers' files repeat the pr-review skill's in the same way.
 //
 //go:embed prompts/*.md prompts/shared/*.md
 var prompts embed.FS
