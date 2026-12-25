@@ -49,12 +49,12 @@ func (d driver) runReviewers(p taskPlace, step worker.Reviewing, earlier string)
 	if err != nil {
 		return nil, err
 	}
-	reviewers := []string{reviewerClaude}
+	running := []string{reviewerClaude}
 	if project.Settings["CODEX_REVIEW"] == "yes" {
-		reviewers = append(reviewers, reviewerCodex)
+		running = append(running, reviewerCodex)
 	}
 	briefs := map[string]reviewerBrief{}
-	for _, reviewer := range reviewers {
+	for _, reviewer := range running {
 		dir := filepath.Join(d.runsDir(), "review-"+p.at.ID, reviewer)
 		if briefs[reviewer], err = briefReviewer(project, d.task, reviewer, r, dir, earlier); err != nil {
 			return nil, err
@@ -68,11 +68,8 @@ func (d driver) runReviewers(p taskPlace, step worker.Reviewing, earlier string)
 			err = errors.Join(err, d.dropReviewCopies())
 		}
 	}()
-	// A Crew holds one ledger lock, and both reviewers' runs go on record.
-	own := *d.Crew
-	own.ledgerLock = nil
 	beside := d
-	beside.Crew = &own
+	beside.Crew = d.withOwnLock() // both reviewers' runs go on record
 	var codex codexReview
 	codexDone := make(chan struct{})
 	ctx, stop := context.WithCancel(context.Background())
@@ -96,9 +93,9 @@ func (d driver) runReviewers(p taskPlace, step worker.Reviewing, earlier string)
 	}
 
 	reviewed = &worker.Reviewed{From: worker.Commit(r.From), Head: worker.Commit(r.Head), Fork: worker.Commit(r.Fork),
-		Reviewers: reviewers, CodexRuns: append(d.unfinishedCodexRuns(p.records), codex.runs...), Findings: []worker.Finding{}}
+		Reviewers: running, CodexRuns: append(d.unfinishedCodexRuns(p.records), codex.runs...), Findings: []worker.Finding{}}
 	reports := map[string]*worker.Report{reviewerClaude: claude, reviewerCodex: codex.report}
-	for _, reviewer := range reviewers {
+	for _, reviewer := range running {
 		if reports[reviewer] == nil {
 			reviewed.Failed = append(reviewed.Failed, reviewer)
 			continue

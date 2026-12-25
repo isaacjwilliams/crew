@@ -67,7 +67,7 @@ func reviewerPrompt(reviewer string, scope map[string]string, earlier string) (s
 
 // root is the copy of the branch the reviewer reads. Its path is the same each
 // time, since a session of the agent's resumes only where it started.
-func (b reviewerBrief) root() string { return filepath.Join(reviewCopies(b.task), b.reviewer) }
+func (b reviewerBrief) root() string { return reviewCopy(b.task, b.reviewer) }
 
 // freshCopy makes the reviewer's copy, in place of one that a run before it may
 // have changed.
@@ -81,6 +81,8 @@ func (b reviewerBrief) freshCopy() error {
 // reviewCopies holds the copies of t's branch that its reviewers read, beside its
 // worktree. Whoever runs the reviewers removes it once the review is over.
 func reviewCopies(t Task) string { return t.Worktree() + ".review" }
+
+func reviewCopy(t Task, reviewer string) string { return filepath.Join(reviewCopies(t), reviewer) }
 
 // copyForReview makes dir a clone of the repo the worktree wt is in, at head and
 // off any branch, in place of what's there. The clone has no remote, so a plain

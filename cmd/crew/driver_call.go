@@ -108,7 +108,7 @@ func (d driver) spec(call Record) agent.Spec {
 	called := call.Called()
 	dir := d.task.Worktree()
 	if called.Role == agent.Reviewer {
-		dir = reviewerBrief{reviewer: reviewerClaude, task: d.task}.root()
+		dir = reviewCopy(d.task, reviewerClaude)
 	}
 	return agent.Spec{
 		Role:    called.Role,

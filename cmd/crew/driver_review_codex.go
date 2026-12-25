@@ -104,8 +104,7 @@ func (d driver) costOnRecord(run Record) string {
 	if err != nil {
 		return "not reported: " + err.Error()
 	}
-	return codexCost(runCost{tokens: codexTokens(call.events()), took: events.ModTime().Sub(run.At),
-		models: []string{call.model}, efforts: []string{call.effort}}, call)
+	return codexCost(call.cost(events.ModTime().Sub(run.At)), call)
 }
 
 // codexCost is what the run call made cost, and why its tokens are missing when

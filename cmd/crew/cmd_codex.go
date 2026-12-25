@@ -108,6 +108,11 @@ type codexCall struct {
 func (call codexCall) message() string { return call.out + ".md" }
 func (call codexCall) events() string  { return call.out + ".events.jsonl" }
 
+// cost is what a run of call that took took cost, by the events it left.
+func (call codexCall) cost(took time.Duration) runCost {
+	return runCost{took: took, tokens: codexTokens(call.events()), models: []string{call.model}, efforts: []string{call.effort}}
+}
+
 func (call codexCall) args() []string {
 	args := append([]string{"exec"}, codexReadOnly...)
 	args = append(args, "-m", call.model, "-c", fmt.Sprintf("model_reasoning_effort=%q", call.effort),
@@ -140,8 +145,7 @@ func (t tools) runCodex(ctx context.Context, call codexCall) (codexRun, error) {
 	if err != nil {
 		return codexRun{}, err
 	}
-	run := codexRun{status: status, cost: runCost{took: time.Since(began), tokens: codexTokens(call.events()),
-		models: []string{call.model}, efforts: []string{call.effort}}}
+	run := codexRun{status: status, cost: call.cost(time.Since(began))}
 	switch {
 	case stalled:
 		run.status = exitCodexStalled
