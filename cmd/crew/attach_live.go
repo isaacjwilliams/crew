@@ -40,7 +40,7 @@ type attachView struct {
 	call         Record     // the call it follows: the last, once it has read those before
 	output       callOutput // what it has read of that call's output
 	logOffset    int        // how much of drive.log it has read
-	crewsLast    string     // the last line there that starts with a time: git's own words may follow it
+	lastNote     string     // the last thing crew wrote there: a line that starts with its time, and any after it
 	transcript   callTranscript
 	problems     []string // why it couldn't read all there is, at the latest beat
 	lastProblems []string // and at the one before
@@ -179,8 +179,9 @@ func (m *attachView) tellCrewsLines() {
 	lines := string(b[:bytes.LastIndexByte(b, '\n')+1])
 	for line := range strings.Lines(lines) {
 		if _, err := time.Parse(logTime, line[:min(len(logTime), len(line))]); err == nil {
-			m.crewsLast = strings.TrimSpace(line)
+			m.lastNote = ""
 		}
+		m.lastNote += line
 	}
 	m.logOffset += len(lines)
 	m.transcript.crewSaid(lines)
@@ -340,9 +341,10 @@ func (m *attachView) crewGoesOn() string {
 	}
 	goesOn += "."
 	// Only drive.log tells what holds crew up, and not always: a fault that stops
-	// the driver isn't in it, and its last line may be about something else.
-	if m.crewsLast != "" {
-		goesOn += " Its last line may say what holds it up: " + m.crewsLast
+	// the driver isn't in it, and its last note may be about something else. One
+	// from before the last call is about a wait that's over. Its time sorts as text.
+	if m.lastNote >= m.last.At.Local().Format(logTime) {
+		goesOn += " Its last note may say what holds it up: " + strings.TrimSpace(m.lastNote)
 	}
 	return goesOn
 }

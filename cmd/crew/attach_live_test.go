@@ -136,7 +136,7 @@ func TestTheLiveViewOpensOnTheLastCall(t *testing.T) {
 	m.Update(tea.WindowSizeMsg{Width: 200, Height: 40})
 	wantSays(t, m, "crew: 2026-12-01 09:59 it waits: no network", "crew: 2026-12-01 10:05 it waits: no disk", "Second.",
 		"At implementing, its call returned.",
-		"Crew goes on from implementing, to do what that return asks for. Its last line may say what holds it up: 2026-12-01 10:05 it waits: no disk")
+		"Crew goes on from implementing, to do what that return asks for. Its last note may say what holds it up: 2026-12-01 10:05 it waits: no disk")
 }
 
 // A view opened before the task's first call shows every call that comes, even
@@ -376,15 +376,6 @@ func TestTheLiveViewSaysWhatTheTaskWaitsOn(t *testing.T) {
 			want: "At implementing, its call failed: no network.\n" +
 				"The next call, for implementing, waits: crew is restacking " + testTask + ", or was stopped while it did, so no call started.",
 		},
-		"GitHub, in a step that makes no call": {
-			ended: returned,
-			then: func(t *testing.T, f testCrew, task Task) {
-				f.enter(t, task, worker.HandingOver{})
-				f.writes(t, "drive.log", "2026-12-01 10:00 handing-over waits on origin or GitHub: no network\nTry again.\n")
-			},
-			want: "crew: 2026-12-01 10:00 handing-over waits on origin or GitHub: no network\ncrew: Try again.\nAt implementing, its call returned.\n" +
-				"Crew goes on from handing-over. Its last line may say what holds it up: 2026-12-01 10:00 handing-over waits on origin or GitHub: no network",
-		},
 		"a question for the lead": {
 			ended: returned,
 			then:  func(t *testing.T, f testCrew, task Task) { f.blockedOn(t, task, "lead", "Red or blue?") },
@@ -466,6 +457,27 @@ func TestTheLiveViewSaysWhatTheTaskWaitsOn(t *testing.T) {
 			m.Update(tea.WindowSizeMsg{Width: 200, Height: 40})
 			wantSays(t, m, strings.Split(c.want, "\n")...)
 		})
+	}
+}
+
+// For a wait on GitHub, the view quotes all of the note the driver wrote, and
+// no note from before the last call.
+func TestTheLiveViewQuotesCrewsLastNote(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.HandingOver{})
+	f.writes(t, "drive.log", "2026-01-01 10:00 the branch isn't level with origin: no network\n")
+	call := f.startCall(t, task, "s", time.Now())
+	add(t, task, Record{Payload: &CallEnded{Call: call.ID, Outcome: callReturned, Result: theReturn}})
+	m := newAttachView(f.Crew, task, agenttest.New())
+	stands := "Crew goes on from handing-over."
+	if got := m.waitsOn(); got != stands {
+		t.Errorf("with an old note, the view says %q, want %q", got, stands)
+	}
+	m.d.noteWait("handing-over waits on GitHub", errors.New("To github.com:o/r.git\n ! [rejected] b -> b"))
+	m.Update(beat{})
+	_, note, _ := strings.Cut(f.driveLog(t), "no network\n")
+	if got, want := m.waitsOn(), stands+" Its last note may say what holds it up: "+strings.TrimSpace(note); got != want {
+		t.Errorf("with a new note, the view says %q, want %q", got, want)
 	}
 }
 
