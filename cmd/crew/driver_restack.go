@@ -25,7 +25,7 @@ import (
 //     someone gave the task is on record: someone has to move the branch.
 //
 // It never makes the last such move again (unlessLast), except to a base someone
-// gave the task while its branch is off it (givenOffParent): the calls on record say
+// gave the task while its branch is off it (baseToFollow): the calls on record say
 // when that move has to wait.
 func (d driver) followBase(records []Record, step worker.WithUser) (*stepMove, error) {
 	p, err := d.loadProject(d.task.Project())
@@ -40,7 +40,7 @@ func (d driver) followBase(records []Record, step worker.WithUser) (*stepMove, e
 		return nil, nil // its PR merged, say, and GitHub deleted its branch
 	}
 	// Someone may have moved the branch there by hand: its PR can follow it then.
-	given, err := d.noteStart(p)
+	given, err := d.baseToFollow(p)
 	if err != nil {
 		return nil, err
 	}
@@ -49,11 +49,9 @@ func (d driver) followBase(records []Record, step worker.WithUser) (*stepMove, e
 		d.noteWait("the move to the task's base waits", fmt.Errorf(format, args...))
 		return nil, nil
 	}
-	var reason string
-	if given != nil {
+	reason := idx.restackReason(t, repo)
+	if given != nil && given.mayHoldOthersWork() {
 		reason = "the task belongs on " + idx.effectiveBase(t) + " now"
-	} else {
-		reason = idx.restackReason(t, repo)
 	}
 	if reason != "" {
 		gone, abandoned := idx.abandonedParent(t)
@@ -67,7 +65,7 @@ func (d driver) followBase(records []Record, step worker.WithUser) (*stepMove, e
 			return waits("%s, and %s needs a restack of its own first", reason, t.Base())
 		case given != nil:
 			off, err := d.offBase(p, t)
-			if err != nil {
+			if err != nil && !given.moved { // a call finds out where a moved branch starts
 				return nil, err
 			}
 			if given.waitsForSomeone(off.rebase, repo) {

@@ -187,7 +187,7 @@ A usage limit with no lift time holds a project too, but isn't a pause, and writ
 
 ## Stacked tasks
 
-A task whose `base` is another task's `branch` is stacked on that task, its parent. `crew new --on TASK` sets that up (and adds the parent to `depends_on`); `crew set TASK base <branch>` does the same for an existing task. There is no other marker. Once the task has a branch, a base given with `crew set` or `crew split` also goes in its records, with where the branch started then, since the branch may still hold the old parent's commits.
+A task whose `base` is another task's `branch` is stacked on that task, its parent. `crew new --on TASK` sets that up (and adds the parent to `depends_on`); `crew set TASK base <branch>` does the same for an existing task. There is no other marker. Once the task has a branch, a base given with `crew set` or `crew split` also goes in its records, with where the branch started and its latest commit then, since the branch may still hold the old parent's commits.
 
 - A task **needs** the tasks its `depends_on` names and the one it's stacked on. It's **on** that one, its parent, and comes **after** the rest. It can be dispatched once each task it needs is merged (a spike, done), or is below it in its own stack and has handed over for the first time, since its branch starts with that task's work.
 - A parent is in the task's own project, since `base` is a branch of the project's repo. A `depends_on` entry in another project only holds the dispatch back until that task merges.

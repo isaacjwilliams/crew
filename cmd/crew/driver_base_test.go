@@ -949,11 +949,11 @@ func TestAStepLeavesAnAbandonedParent(t *testing.T) {
 					answerOpen(t, task, "I set it.")
 				}
 				f.giveBase(t, task, c.base)
-				f.wantToBeSettled(t, task, "the task's base is "+c.base+" now, and the branch doesn't start there: move it, keeping only the task's own commits, the ones after "+old)
+				onto := f.tipOf(t, c.base)
+				f.wantToBeSettled(t, task, "the task's base is "+c.base+" now, and the branch doesn't start there: move it onto "+onto+", keeping only the task's own commits, which come after "+old)
 				f.wantUntouched(t, task, before)
 				f.wantPR(t, parentBranch)
 
-				onto := gitRepo{t, f.origin}.git("rev-parse", c.base)
 				f.settleByCall(t, task, onto, old)
 				if to := f.driveOn(t, task); to != "observing" {
 					t.Fatalf("the driver came to the work of %q, want observing", to)

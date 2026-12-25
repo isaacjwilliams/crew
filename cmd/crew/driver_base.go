@@ -248,42 +248,44 @@ func (d driver) putOnBase(p *Project, ways waysOut, unfetched error) (leftStep b
 	if err := d.lock(); err != nil {
 		return false, nil, err
 	}
-	given, err := d.noteStart(p)
+	given, err := d.baseToFollow(p)
 	if err != nil {
 		return false, nil, err
 	}
 	off, err := d.offBase(p, d.task)
-	if err != nil {
+	if err != nil && (given == nil || !given.moved) { // a call finds out where a moved branch starts
 		return false, nil, err
 	}
 	t, r, idx := d.task, off.rebase, d.branches(p.Name)
 	placement := d.branchPlacement(p)
 	parentMerged := placement.base != t.Base()
-	noTarget := idx.restackTarget(t, p.Repo()) == ""
+	onto := idx.restackTarget(t, p.Repo())
 	// toCall makes the move to a call, which goes on record for a given base.
 	toCall := func(why string, stopped bool) error {
 		if given == nil {
 			return ways.conflicted(why)
 		}
-		return ways.conflicted(why, &BaseFollowed{Given: given.ID, ByCall: true, Start: given.start, Stopped: stopped})
+		return ways.conflicted(why, idx.sentToACall(t, given, onto, stopped, p.Repo()))
 	}
 	switch {
 	case off.abandoned != "":
 		return true, nil, ways.abandoned(off.abandoned)
-	case r.reason != "" && parentMerged && unfetched != nil && !r.holdsParentsWork(p.Repo()):
+	case parentMerged && unfetched != nil && !r.holdsParentsWork(p.Repo()):
 		// A rebase now would drop the parent's work from the branch.
-		return false, originWait(r.reason + ", and crew couldn't fetch the merge to rebase onto it"), nil
+		return false, originWait(idx.restackReason(t, p.Repo()) + ", and crew couldn't fetch the merge to rebase onto it"), nil
 	case given != nil && given.waitsForSomeone(r, p.Repo()):
 		return false, nil, leftOffBase(t)
-	case given != nil && noTarget:
+	case given != nil && given.mayHoldOthersWork() && onto == "":
 		// The branch stays where it is until origin has the base, as a split's last
 		// piece will once its worker pushes. What the task has is still pushed below.
 		undone = originWait(fmt.Sprintf("origin has no branch %s, the task's base", placement.base))
-	case off.astray && noTarget:
+	case off.astray && onto == "":
 		return false, nil, fail("origin/%s doesn't exist, so there's nothing to move %s's branch onto", placement.base, t.ID())
-	case given != nil && !given.takenBy(r, p.Repo()) || off.astray:
+	case given != nil && !given.takenBy(r, p.Repo()):
 		// The branch has to leave the commits it was built on, an abandoned
 		// parent's say, and its own work may need them: that takes judgment.
+		return true, nil, toCall(given.moveTo(placement.base, onto), false)
+	case off.astray:
 		return true, nil, toCall(fmt.Sprintf("the task's base is %s now, and the branch doesn't start there: move it, keeping only the task's own commits, the ones after %s", placement.base, placement.baseSHA), false)
 	case r.reason != "":
 		d.unlock() // git runs the repo's hooks
@@ -341,16 +343,24 @@ func (d driver) readBases(p *Project) (unread, unfetched, err error) {
 // someone has moved the branch onto it (restackedOnto). Call it with the ledger lock
 // held.
 func (d driver) noteRestacked(p *Project) error {
-	t, idx := d.task, d.branches(p.Name)
-	onto := idx.restackedOnto(t, p.Repo())
-	if onto == "" {
+	if start := d.branches(p.Name).restackedOnto(d.task, p.Repo()); start != "" {
+		return d.recordOnBase(p, start)
+	}
+	return nil
+}
+
+// recordOnBase records that the task's branch is on the task's base, and starts there at
+// start. Call it with the ledger lock held.
+func (d driver) recordOnBase(p *Project, start string) error {
+	t := d.task
+	base := d.branches(p.Name).effectiveBase(t)
+	if start == t.Get("base_sha") && base == t.Base() {
 		return nil
 	}
-	base := idx.effectiveBase(t)
-	rs := &Restack{Onto: onto, NewBase: base, Retarget: base}
+	rs := &Restack{Onto: start, NewBase: base, Retarget: base}
 	ls, err := t.read()
 	if err == nil {
-		err = rs.recordBase(t, ls, fmt.Sprintf("restack: the branch is on %s at %s already", base, cut(onto, 12)))
+		err = rs.recordBase(t, ls, fmt.Sprintf("restack: the branch is on %s at %s already", base, cut(start, 12)))
 	}
 	if err == nil {
 		err = d.commitWrite("on its base")

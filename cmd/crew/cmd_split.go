@@ -64,7 +64,7 @@ func cmdSplit(c *Crew, args []string) error {
 		return err
 	}
 	for _, m := range moves {
-		if err := m.apply(t); err != nil {
+		if err := c.apply(m, t); err != nil {
 			return err
 		}
 		fmt.Printf("%s %s\n", namedFrom(t, m.task, m.task.ID()), m)
@@ -121,8 +121,14 @@ func (m move) String() string {
 }
 
 // apply writes the move, and says in its task's Log that t was split.
-func (m move) apply(t Task) error {
-	if err := m.task.setAs("crew split", m.key, m.to); err != nil {
+func (c *Crew) apply(m move, t Task) error {
+	var err error
+	if m.key == "base" {
+		err = c.giveBase(m.task, "crew split", m.to)
+	} else {
+		err = m.task.Set(m.key, m.to)
+	}
+	if err != nil {
 		return err
 	}
 	if err := m.task.Touch(); err != nil {
@@ -191,7 +197,7 @@ func (c *Crew) waiterMoves(idx Branches, t Task, pieces []Task) ([]move, error) 
 			if err := c.checkStacks(w, "base", last.Branch()); err != nil {
 				return nil, err
 			}
-			// Its new base goes on record (setAs). Records crew can't read refuse the
+			// Its new base goes on record (giveBase). Records crew can't read refuse the
 			// split here, before anything is written.
 			if _, err := w.Records(); err != nil {
 				return nil, err

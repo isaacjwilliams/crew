@@ -1,178 +1,194 @@
 package main
 
-// Whether a branch can follow a base someone gave its task (BaseGiven), or needs
-// a call to take it there.
+// Taking a task's branch to a base someone gave the task (BaseGiven): whether the
+// branch is there, and whether crew can move it itself or that takes a call.
 
 import (
 	"fmt"
 	"slices"
 )
 
-// givenBase is a base someone gave a task whose branch still starts on the branch
-// of its old parent: the record of it, that parent, and the last of that parent's
-// commits in the task's branch.
+// givenBase is the base someone gave a task last (the Item), while its branch isn't
+// known to be on it.
 type givenBase struct {
 	Item
-	parent Task
-	start  string
+	given []Item // every base given since the branch was last known to be on its base, oldest first
+	// parent is the task whose branch it was built on then, if it was stacked on one.
+	parent  Task
+	stacked bool
+	// moved says someone has moved the branch since the first of those bases was given.
+	// crew can't tell then where the task's own commits start.
+	moved bool
 }
 
-// givenOffParent is the base t was given last, while its branch still starts on
-// another task's branch: it may hold work of that task which the base lacks. It's
-// nil when t has its old base back, or its branch starts on the base it has now.
-//
-// t may have been given several bases before any driver ran, and someone may have
-// moved its branch at any point. So it follows the branch from the base it was built
-// on, through each base given, for as far as the branch went along.
-func (idx Branches) givenOffParent(t Task, records []Record, repo string) *givenBase {
-	pending := basesToFollow(t, records)
-	if len(pending) == 0 || t.Base() == "" {
+// givenBase is the base t was given last, or nil when nobody gave it one since a
+// driver found its branch on its base, or a rebase of crew's own put it there.
+func (idx Branches) givenBase(t Task, records []Record, repo string) *givenBase {
+	since := 0
+	for i, r := range records {
+		followed, rebased := r.BaseFollowed(), r.Restack()
+		if followed != nil && !followed.ByCall || rebased != nil && rebased.Onto == t.Get("base_sha") {
+			since = i + 1
+		}
+	}
+	given := items(records[since:], kindBaseGiven)
+	if len(given) == 0 || t.Base() == "" {
 		return nil
 	}
-	on, start := pending[0].BaseGiven().From, ""
-	var known []string // commits the branch started at while it was built on that base
-	for _, i := range pending {
-		g := i.BaseGiven()
-		known = append(known, i.starts()...)
-		start = startsAt(t, on, known, repo)
-		if start == "" || idx.baseHolds(t, g.To, start, repo) {
-			on, known = g.To, nil
-		}
-	}
-	parent, stacked := idx.parentWith(t, on)
-	if !stacked || on == t.Base() || idx.below(parent, t) {
-		return nil // built on main, say, or under the task that was its parent
-	}
-	return &givenBase{pending[len(pending)-1], parent, start}
+	g := &givenBase{Item: given[len(given)-1], given: given}
+	first := g.first()
+	g.parent, g.stacked = idx.parentWith(t, first.From)
+	gained := func(commit string) bool { return !isAncestor(repo, commit, first.Head) }
+	g.moved = !isAncestor(repo, first.Head, "refs/heads/"+t.Branch()) ||
+		slices.ContainsFunc(idx.fromOtherBases(t, g, repo), gained)
+	return g
 }
 
-// basesToFollow are the bases someone gave t one after another, oldest first, since
-// its branch was last known to start on its base. The last is the base t has now.
-func basesToFollow(t Task, records []Record) []Item {
-	var bases []Item
-	given := items(records, kindBaseGiven)
-	for len(given) > 0 && given[len(given)-1].BaseGiven().To != t.Base() {
-		given = given[:len(given)-1] // recorded, and never written
+func (g *givenBase) first() *BaseGiven { return g.given[0].BaseGiven() }
+
+// fromOtherBases are the last commits t's branch has of each other base t has had
+// since the first one in g. It skips a task stacked on t, whose branch holds t's own.
+func (idx Branches) fromOtherBases(t Task, g *givenBase, repo string) []string {
+	bases := []string{g.first().From}
+	for _, i := range g.given {
+		bases = append(bases, i.BaseGiven().To)
 	}
-	for _, i := range given {
-		g := i.BaseGiven()
-		// A base another one wasn't given in place of was never written, or crew
-		// has moved the branch, and the task's base with it, since.
-		for len(bases) > 0 && bases[len(bases)-1].BaseGiven().To != g.From {
-			bases = bases[:len(bases)-1]
+	var commits []string
+	for _, base := range bases {
+		other, ok := idx.parentWith(t, base)
+		if base == t.Base() || ok && idx.below(other, t) {
+			continue
 		}
-		bases = append(bases, i)
-		first := bases[0].BaseGiven()
-		if setBack := g.To == first.From && g.Start == first.Start; setBack || i.seenOnBase() {
-			bases = nil
+		if commit := lastCommitOf(t, base, repo); commit != "" {
+			commits = append(commits, commit)
 		}
 	}
-	return bases
+	return commits
 }
 
-// startsAt is the last commit of the branch on that t's branch holds, when t's own
-// commits still start there. known are the commits they started at before, while they
-// were built on that branch. It's empty once t's branch has left them, and holds
-// nothing newer of that branch's: a call may have kept some older ones.
-func startsAt(t Task, on string, known []string, repo string) string {
-	branch := "refs/heads/" + t.Branch()
-	isAncestor := func(commit, of string) bool { return gitOK(repo, "merge-base", "--is-ancestor", commit, of) }
-	start, _ := git(repo, "merge-base", "refs/remotes/origin/"+on, branch)
-	if slices.ContainsFunc(known, func(k string) bool { return isAncestor(start, k) }) {
-		start = ""
+// nothingToLeave says whether t's branch, which nobody moved, can stay a clean
+// restack away from its base: t has the base it was built on back, or its base holds
+// the commit its own commits start at.
+func (idx Branches) nothingToLeave(t Task, g *givenBase, repo string) bool {
+	start := g.first().Start
+	holds := func(base string) bool { return isAncestor(repo, start, "refs/remotes/origin/"+base) }
+	return !g.moved && (g.first().From == t.Base() || !isAncestor(repo, start, "refs/heads/"+t.Branch()) ||
+		holds(t.Base()) || holds(idx.effectiveBase(t)))
+}
+
+// startAfterCall is where t's own commits start once a call has put its branch on
+// the base g. It's empty while no call has: the branch lacks the commit the call was
+// to move it to, or still holds one the call was to leave.
+func (idx Branches) startAfterCall(t Task, g *givenBase, repo string) string {
+	calls := g.calls()
+	if len(calls) == 0 {
+		return ""
 	}
-	for _, k := range known {
-		if isAncestor(k, branch) && (start == "" || !isAncestor(k, start)) {
-			start = k
+	call, branch := calls[len(calls)-1], "refs/heads/"+t.Branch()
+	start := lastCommitOf(t, idx.effectiveBase(t), repo)
+	if !isAncestor(repo, call.Onto, start) {
+		if isAncestor(repo, call.Onto, branch) {
+			start = call.Onto // the base's branch has dropped it since
+		} else if start != idx.restackTarget(t, repo) {
+			return ""
 		}
+	}
+	stillHeld := func(commit string) bool {
+		return isAncestor(repo, commit, branch) && !isAncestor(repo, commit, start)
+	}
+	if slices.ContainsFunc(call.Leaves, stillHeld) {
+		return ""
 	}
 	return start
 }
 
-// baseHolds says whether commit is on origin's branch base, as last fetched, or, once
-// that branch's task has merged, on the one it merged into.
-func (idx Branches) baseHolds(t Task, base, commit, repo string) bool {
-	isOn := func(branch string) bool {
-		return gitOK(repo, "merge-base", "--is-ancestor", commit, "refs/remotes/origin/"+branch)
+// sentToACall is the record that a call was sent to move t's branch to onto, the
+// latest commit of the base g. stopped says crew's own rebase there stopped first.
+func (idx Branches) sentToACall(t Task, g *givenBase, onto string, stopped bool, repo string) *BaseFollowed {
+	sent := &BaseFollowed{Given: g.ID, ByCall: true, Onto: onto, Stopped: stopped}
+	others := append(idx.fromOtherBases(t, g, repo), t.Get("base_sha"))
+	for _, i := range g.given {
+		others = append(others, i.BaseGiven().Start)
 	}
-	parent, stacked := idx.parentWith(t, base)
-	return isOn(base) || stacked && parent.Status() == Merged && isOn(idx.effectiveBase(parent))
+	for _, commit := range others {
+		if isAncestor(repo, commit, "refs/heads/"+t.Branch()) && !isAncestor(repo, commit, onto) && !slices.Contains(sent.Leaves, commit) {
+			sent.Leaves = append(sent.Leaves, commit)
+		}
+	}
+	return sent
 }
 
-// takenBy says whether crew can try r, the rebase onto the base, itself: the old
-// parent merged, and r loses none of its work. It's false when r is the zero rebase,
-// as it is for a base that's no task's branch: crew restacks nothing onto one.
-func (g givenBase) takenBy(r rebase, repo string) bool {
-	return r.reason != "" && g.parent.Status() == Merged && r.holdsParentsWork(repo)
+// calls are the calls sent to move the branch to the base, oldest first.
+func (g *givenBase) calls() []*BaseFollowed {
+	var calls []*BaseFollowed
+	for _, r := range g.Settled() {
+		calls = append(calls, r.BaseFollowed()) // each is ByCall: any other ends the base's turn (givenBase)
+	}
+	return calls
+}
+
+// mayHoldOthersWork says whether the branch may hold another task's commits that the
+// base lacks, which the task's own work may need.
+func (g *givenBase) mayHoldOthersWork() bool { return g.stacked || g.moved }
+
+// takenBy says whether crew can try r, the rebase onto the base, itself: it loses no
+// work of another task's. It's false when r is the zero rebase, as it is for a base
+// that's no task's branch: crew restacks nothing onto one.
+func (g *givenBase) takenBy(r rebase, repo string) bool {
+	return r.reason != "" && !g.moved && (!g.stacked || g.parent.Status() == Merged && r.holdsParentsWork(repo))
 }
 
 // waitsForSomeone says whether only a person can take the branch to the base: a call
 // left it off, and crew can't try r, the rebase there, or its try already stopped.
-func (g givenBase) waitsForSomeone(r rebase, repo string) bool {
-	tried := func(r Record) bool { return r.BaseFollowed().Stopped }
-	return g.sentToACall() && (slices.ContainsFunc(g.Settled(), tried) || !g.takenBy(r, repo))
+func (g *givenBase) waitsForSomeone(r rebase, repo string) bool {
+	calls := g.calls()
+	stopped := slices.ContainsFunc(calls, func(f *BaseFollowed) bool { return f.Stopped })
+	return len(calls) > 0 && (stopped || !g.takenBy(r, repo))
 }
 
-// starts are the commits the branch is known to have started at after the task was
-// given the base i, and before it moved there.
-func (i Item) starts() []string {
-	starts := []string{i.BaseGiven().Start}
-	for _, r := range i.Settled() {
-		if start := r.BaseFollowed().Start; start != "" {
-			starts = append(starts, start)
-		}
+// moveTo tells a call what it takes to move the branch to onto, the latest commit of
+// base, the task's base now.
+func (g *givenBase) moveTo(base, onto string) string {
+	if g.moved {
+		return fmt.Sprintf("the task's base is %s now: move the branch onto %s, keeping only the task's own commits. Someone has moved the branch since the task was given another base, so crew can't tell which commits those are", base, onto)
 	}
-	return starts
+	return fmt.Sprintf("the task's base is %s now, and the branch doesn't start there: move it onto %s, keeping only the task's own commits, which come after %s", base, onto, g.first().Start)
 }
 
-// seenOnBase says whether the driver has found the branch starting on the given
-// base i.
-func (i Item) seenOnBase() bool {
-	return slices.ContainsFunc(i.Settled(), func(r Record) bool { return !r.BaseFollowed().ByCall })
-}
-
-// sentToACall says whether a call was sent to take the branch to the given base i.
-func (i Item) sentToACall() bool {
-	return slices.ContainsFunc(i.Settled(), func(r Record) bool { return r.BaseFollowed().ByCall })
-}
-
-// noteStart records where the branch starts, when someone has moved it, and returns
-// the base someone gave the task while the branch is off it (givenOffParent): the
-// task's own work may need what the base lacks of its old parent's, so only a call can
-// take the branch there, unless a clean rebase loses nothing (takenBy). It's still the
-// answer when a call was sent and left the branch off the base (waitsForSomeone).
+// baseToFollow is the base someone gave the task, while its branch isn't there yet,
+// or nil. It notes where the branch starts, and puts it on record once it's on the
+// base: from then on, whatever the new parent's branch drops, in a squash merge say,
+// takes only a clean restack, and what becomes of the old parent's takes nothing.
 //
-// Once the branch starts on the base, that goes on record, so whatever the new
-// parent's branch drops later, in a squash merge say, takes only a clean restack, and
-// whatever becomes of the old parent's branch takes nothing. Choose the commit to
-// rebase onto after it, never before: origin's branches can move in between. Call it
-// with the ledger lock held.
-func (d driver) noteStart(p *Project) (*givenBase, error) {
-	t, idx := d.task, d.branches(p.Name)
+// Choose the commit to rebase onto after it, never before: origin's branches can move
+// in between. Call it with the ledger lock held.
+func (d driver) baseToFollow(p *Project) (*givenBase, error) {
+	t, idx, repo := d.task, d.branches(p.Name), p.Repo()
 	records, err := t.Records()
 	if err != nil {
 		return nil, err
 	}
-	if given := idx.givenOffParent(t, records, p.Repo()); given != nil {
-		if given.start == t.Get("base_sha") {
-			return given, nil
-		}
-		// Someone moved the branch along with its old parent's.
-		err := moveBaseSHA(t, given.start)
-		if err == nil {
-			err = d.commitWrite("where its branch starts")
-		}
-		return given, err
+	g := idx.givenBase(t, records, repo)
+	if g == nil {
+		return nil, d.noteRestacked(p)
 	}
-	base, pending := t.Base(), basesToFollow(t, records)
-	if err := d.noteRestacked(p); err != nil {
+	if idx.nothingToLeave(t, g, repo) {
+		err = d.noteRestacked(p)
+	} else if start := idx.startAfterCall(t, g, repo); start != "" {
+		err = d.recordOnBase(p, start)
+	} else {
+		if start := g.first().Start; !g.moved && start != t.Get("base_sha") {
+			if err = moveBaseSHA(t, start); err == nil {
+				err = d.commitWrite("where its branch starts")
+			}
+		}
+		return g, err
+	}
+	if err != nil {
 		return nil, err
 	}
-	if len(pending) == 0 || !idx.baseHolds(t, base, t.Get("base_sha"), p.Repo()) {
-		return nil, nil
-	}
-	return nil, d.record("starts on its base", func(add func(Payload) Record) error {
-		add(&BaseFollowed{Given: pending[len(pending)-1].ID})
+	return nil, d.record("on its base", func(add func(Payload) Record) error {
+		add(&BaseFollowed{Given: g.ID})
 		return nil
 	})
 }

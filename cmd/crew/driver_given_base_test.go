@@ -67,10 +67,6 @@ func TestAGivenBaseTakesNoCall(t *testing.T) {
 			f.moveBranch(t, task, f.tipOf(t, otherBranch))
 			f.giveBase(t, task, otherBranch)
 		}),
-		"when the branch was moved there since": onOther(func(t *testing.T, f testCrew, task Task) {
-			f.giveBase(t, task, otherBranch)
-			f.moveBranch(t, task, f.tipOf(t, otherBranch))
-		}),
 		"when it was given before the branch was made": onOther(func(t *testing.T, f testCrew, task Task) {
 			cut := task.Get("base_sha")
 			f.set(t, task, "base_sha", "") // as before crew dispatch makes the branch, on the base given
@@ -124,27 +120,15 @@ func TestAGivenBaseTakesNoCall(t *testing.T) {
 	}
 }
 
-// Someone can move the branch to the default branch by hand, before they give the
-// task that base or after. Its PR follows, with no call.
+// Someone can move the branch to the default branch by hand before they give the
+// task that base. Its PR follows, with no call.
 func TestAPRFollowsABranchMovedToMainByHand(t *testing.T) {
-	for name, move := range map[string]func(t *testing.T, f testCrew, task Task){
-		"before its base was given": func(t *testing.T, f testCrew, task Task) {
-			f.moveBranch(t, task, "origin/main")
-			f.giveBase(t, task, "main")
-		},
-		"after its base was given": func(t *testing.T, f testCrew, task Task) {
-			f.giveBase(t, task, "main")
-			f.moveBranch(t, task, "origin/main")
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f, task, _ := handedOverOnAParent(t)
-			f.set(t, f.parent(), "status", string(Abandoned))
-			move(t, f, task)
-			f.followed(t, task, worker.WithUser{}, "BaseChanged", "Retargeted", moveHandedOver)
-			f.wantOwnCommitsOn(t, task, "main")
-		})
-	}
+	f, task, _ := handedOverOnAParent(t)
+	f.set(t, f.parent(), "status", string(Abandoned))
+	f.moveBranch(t, task, "origin/main")
+	f.giveBase(t, task, "main")
+	f.followed(t, task, worker.WithUser{}, "BaseChanged", "Retargeted", moveHandedOver)
+	f.wantOwnCommitsOn(t, task, "main")
 }
 
 // wantOwnCommitsOn checks that the branch, here and on origin, holds the task's own
@@ -219,6 +203,15 @@ func TestAGivenBaseGoesToACall(t *testing.T) {
 			f.pushFromElsewhere(t, otherBranch, "parent.go", "package a // the parent's first\n", "parent2.go", "package a // the parent's second\n")
 			f.giveBase(t, task, otherBranch)
 		}, onto: otherBranch},
+		"when its parent was put on the task's branch": {given: func(t *testing.T, f testCrew, task Task) {
+			f.otherTask(t, otherBranch)
+			f.giveBase(t, task, otherBranch)
+			f.giveBase(t, f.parent(), testBranch)
+		}, onto: otherBranch},
+		"when it's main, and its parent was put on the task's branch": {given: func(t *testing.T, f testCrew, task Task) {
+			f.giveBase(t, task, "main")
+			f.giveBase(t, f.parent(), testBranch)
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, _ := handedOverOnAParent(t)
@@ -230,7 +223,8 @@ func TestAGivenBaseGoesToACall(t *testing.T) {
 			}
 
 			entered := f.followed(t, task, step, moves...)
-			if want := "the task's base is " + cmp.Or(c.onto, "main") + " now, and the branch doesn't start there: move it, keeping only the task's own commits, the ones after " + start; entered.Why != want {
+			onto := cmp.Or(c.onto, "main")
+			if want := "the task's base is " + onto + " now, and the branch doesn't start there: move it onto " + f.tipOf(t, onto) + ", keeping only the task's own commits, which come after " + start; entered.Why != want {
 				t.Errorf("the call is told %q, want %q", entered.Why, want)
 			}
 			f.wantUntouched(t, task, before)
@@ -239,39 +233,43 @@ func TestAGivenBaseGoesToACall(t *testing.T) {
 	}
 }
 
-// A branch someone has moved onto its old parent's rebased commits is still off the
-// base its task was given: it goes to a call, told where its own commits start now,
-// and the PR stays put. It does too when a driver stopped partway, or when crew sync
-// noted its start on that base and the task was then given yet another.
-func TestABranchMovedWithItsOldParentGoesToACall(t *testing.T) {
-	for name, since := range map[string]func(t *testing.T, f testCrew, task Task){
-		"": func(t *testing.T, f testCrew, task Task) {},
-		", and a driver stopped once it had noted its start": func(t *testing.T, f testCrew, task Task) {
+// A branch someone has moved since its task was given another base goes to a call
+// where they left it, wherever that is: crew can't tell which commits are the task's
+// own, and the call is told so.
+func TestABranchMovedSinceItsBaseWasGivenGoesToACall(t *testing.T) {
+	for name, c := range map[string]struct {
+		move func(t *testing.T, f testCrew, task Task)
+		onto string // the branch the task belongs on then
+	}{
+		"onto that base": {func(t *testing.T, f testCrew, task Task) {
+			f.giveBase(t, task, otherBranch)
+			f.moveBranch(t, task, f.tipOf(t, otherBranch))
+		}, otherBranch},
+		"with its old parent, rewritten again since a driver noted where it starts": {func(t *testing.T, f testCrew, task Task) {
+			f.giveBase(t, task, otherBranch)
+			parentRebased(t, f)
+			f.moveBranch(t, task, "origin/"+parentBranch)
 			f.set(t, task, "base_sha", f.tipOf(t, parentBranch))
-		},
-		", then another": func(t *testing.T, f testCrew, task Task) {
-			gitRepo{t, f.worktree()}.git("fetch", "-q", "origin")
-			if moved, err := f.branches("p").noteStart(task, f.repo); !moved || err != nil {
-				t.Fatalf("noteStart = %v, %v; want base_sha noted on the base given first", moved, err)
-			}
-			f.giveBase(t, task, "main")
-		},
+			parentRebased(t, f)
+		}, otherBranch},
+		"onto that base, which was then set back": {func(t *testing.T, f testCrew, task Task) {
+			f.giveBase(t, task, otherBranch)
+			f.moveBranch(t, task, f.tipOf(t, otherBranch))
+			f.giveBase(t, task, parentBranch)
+		}, parentBranch},
 	} {
 		for at, step := range map[string]worker.Step{"with the user": worker.WithUser{}, "at a step": worker.Observing{}} {
-			t.Run("given a base"+name+", "+at, func(t *testing.T) {
+			t.Run(name+"/"+at, func(t *testing.T) {
 				f, task, _ := handedOverOnAParent(t)
 				f.otherTask(t, otherBranch)
-				f.giveBase(t, task, otherBranch)
-				parentRebased(t, f)
-				f.moveBranch(t, task, "origin/"+parentBranch)
-				since(t, f, task)
+				c.move(t, f, task)
 				before, moves := f.branchState(t), []string{moveConflicted}
 				if at == "with the user" {
 					moves = []string{"ParentMoved", moveConflicted}
 				}
 				entered := f.followed(t, task, step, moves...)
-				if start := f.tipOf(t, parentBranch); !strings.HasSuffix(entered.Why, "the ones after "+start) || task.Get("base_sha") != start {
-					t.Errorf("the call is told %q, and base_sha is %s; want the task's own commits to start at %s", entered.Why, task.Get("base_sha"), start)
+				if want := "the task's base is " + c.onto + " now: move the branch onto " + f.tipOf(t, c.onto) + ", keeping only the task's own commits. Someone has moved the branch since the task was given another base, so crew can't tell which commits those are"; entered.Why != want {
+					t.Errorf("the call is told %q, want %q", entered.Why, want)
 				}
 				f.wantUntouched(t, task, before)
 				f.wantPR(t, parentBranch)

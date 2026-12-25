@@ -6,15 +6,15 @@ import (
 
 func TestBaseGivenRecordRefusals(t *testing.T) {
 	const refusal = "a base_given record needs another base than the task had, and the commit its own work starts at"
-	const starts = "a base_followed record has the commit the task's own work started at when a call was sent, and only then"
+	const call = "a base_followed record has the commit the branch was to move to when a call was sent, and says no more of a call when none was"
 	checkPayloadRefusals(t, map[string]string{
-		`"base_given":{"from":"agent/a","to":"main"}`:                           refusal,
-		`"base_given":{"from":"main","to":"main","start":"1111111"}`:            refusal,
-		`"base_followed":{"given":"aaaaaaaa","by_call":true}`:                   starts,
-		`"base_followed":{"given":"aaaaaaaa","start":"1111111"}`:                starts,
-		`"base_followed":{"given":"aaaaaaaa","stopped":true}`:                   "a base_followed record says crew's rebase stopped only when a call was sent",
-		`"base_followed":{"given":""}`:                                          "a base_followed record needs its base_given",
-		`"base_followed":{"given":"aaaaaaaa","by_call":true,"start":"1111111"}`: "it follows aaaaaaaa, which no line adds as a given base",
+		`"base_given":{"from":"agent/a","to":"main"}`:                          refusal,
+		`"base_given":{"from":"main","to":"main","start":"1111111"}`:           refusal,
+		`"base_followed":{"given":"aaaaaaaa","by_call":true}`:                  call,
+		`"base_followed":{"given":"aaaaaaaa","onto":"1111111"}`:                call,
+		`"base_followed":{"given":"aaaaaaaa","stopped":true}`:                  call,
+		`"base_followed":{"given":""}`:                                         "a base_followed record needs its base_given",
+		`"base_followed":{"given":"aaaaaaaa","by_call":true,"onto":"1111111"}`: "it follows aaaaaaaa, which no line adds as a given base",
 	})
 }
 
@@ -40,8 +40,9 @@ func TestCrewSetRecordsABaseGivenToABranch(t *testing.T) {
 	}
 	f.set(t, task, "base_sha", start)
 	f.giveBase(t, task, "main")
-	if bases := given(); len(bases) != 1 || bases[0] != (BaseGiven{From: "release", To: "main", Start: start}) {
-		t.Errorf("crew recorded %+v, want the move from release to main at %s", bases, start)
+	want := BaseGiven{From: "release", To: "main", Start: start, Head: gitRepo{t, f.worktree()}.git("rev-parse", "HEAD")}
+	if bases := given(); len(bases) != 1 || bases[0] != want {
+		t.Errorf("crew recorded %+v, want %+v", bases, want)
 	}
 	if task.Base() != "main" {
 		t.Errorf("the task's base is %s, want main", task.Base())

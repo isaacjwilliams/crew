@@ -68,8 +68,8 @@
 {"id":"a0000044","at":"2026-11-25T14:06:00Z","by":"crew drive","after":["a0000033","a0000037"],"stepped":{"step":"observing","move":"Under"}}
 {"id":"a0000045","at":"2026-11-25T14:07:00Z","by":"crew drive","question":{"kind":"split","asker":"worker","for":"user","text":"Split it in two?"}}
 {"id":"a0000046","at":"2026-11-25T14:08:00Z","by":"crew answer","answered":{"question":"a0000045","text":"With one change: piece 1 takes the docs too.","choice":"split"}}
-{"id":"a0000047","at":"2026-11-25T14:09:00Z","by":"crew set","base_given":{"from":"agent/a","to":"main","start":"1111111"}}
-{"id":"a0000048","at":"2026-11-25T14:10:00Z","by":"crew drive","base_followed":{"given":"a0000047","by_call":true,"start":"1111111"}}
+{"id":"a0000047","at":"2026-11-25T14:09:00Z","by":"crew set","base_given":{"from":"agent/a","to":"main","start":"1111111","head":"2222222"}}
+{"id":"a0000048","at":"2026-11-25T14:10:00Z","by":"crew drive","base_followed":{"given":"a0000047","by_call":true,"onto":"3333333","leaves":["1111111"]}}
 {"id":"a0000049","at":"2026-11-25T14:11:00Z","by":"crew set","base_given":{"from":"main","start":"1111111"}}
 {"id":"a0000050","at":"2026-11-25T14:12:00Z","by":"crew set","base_given":{"to":"agent/b","start":"1111111"}}
 {"id":"a0000051","at":"2026-11-25T14:13:00Z","by":"crew drive","base_followed":{"given":"a0000050"}}
