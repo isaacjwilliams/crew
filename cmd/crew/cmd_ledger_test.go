@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
 func TestWithoutDelivered(t *testing.T) {
@@ -333,16 +331,18 @@ func TestCrewSetRefusesReported(t *testing.T) {
 	}
 }
 
-// stepsWithStatus is each status a spike's step gives it, with such a step.
-var stepsWithStatus = map[Status]worker.Step{Reported: worker.WithReader{Reader: "user"}, Done: worker.Delivered{}}
+// concludedSpikes puts a spike where its step gives it each status it has once its
+// driver has its conclusion.
+var concludedSpikes = map[Status]func(*testing.T, testCrew, Task){Reported: reportWaits, Done: reportDismissed}
 
-// Once a spike's step gives its status, one that crew set gave would change
-// nothing. Only an abandon still counts.
-func TestCrewSetOnlyAbandonsASpikeWhoseStepGivesItsStatus(t *testing.T) {
-	for given, step := range stepsWithStatus {
+// Once a spike's driver has its conclusion, a status that crew set gave would
+// change nothing. Only an abandon still counts.
+func TestCrewSetOnlyAbandonsASpikeWithItsConclusion(t *testing.T) {
+	for given, place := range concludedSpikes {
 		t.Run(string(given), func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			spike := f.taskAt(t, step, "kind: spike", "status: working")
+			spike := f.task(t, "kind: spike")
+			place(t, f, spike)
 			err := cmdSet(f.Crew, []string{spike.Path, "status", "needs-input"})
 			if want := testTask + "'s step makes it '" + string(given) + "', so crew set can only abandon it"; err == nil || err.Error() != want {
 				t.Errorf("crew set status needs-input = %v, want %q", err, want)
@@ -357,10 +357,12 @@ func TestCrewSetOnlyAbandonsASpikeWhoseStepGivesItsStatus(t *testing.T) {
 // Lifting an abandon takes the status the spike goes back to, so its status
 // history never holds one it didn't have.
 func TestCrewSetTakesAnAbandonedSpikeBackOnlyToItsStepsStatus(t *testing.T) {
-	for given, step := range stepsWithStatus {
+	for given, place := range concludedSpikes {
 		t.Run(string(given), func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			spike := f.taskAt(t, step, "kind: spike", "status: abandoned")
+			spike := f.task(t, "kind: spike")
+			place(t, f, spike)
+			end(t, spike, Abandoned)
 			err := cmdSet(f.Crew, []string{spike.Path, "status", "working"})
 			if want := testTask + " was '" + string(given) + "' when it was abandoned, so that's the only status crew set can take it back to"; err == nil || err.Error() != want {
 				t.Errorf("crew set status working = %v, want %q", err, want)
@@ -488,5 +490,35 @@ func TestShowPrintsTheFocusedView(t *testing.T) {
 		if got := printed(); err != nil || got != "---\nid: 001-a\n---\n# A\n" {
 			t.Errorf("show %s = %q, %v", kind, got, err)
 		}
+	}
+}
+
+// crew get gives the status a driven task's step gives it, or no status and why
+// when crew can't tell, and never the one in its file.
+func TestGetGivesADrivenTasksStatus(t *testing.T) {
+	c, task := nowLedger(t)
+	add(t, task, Record{Payload: &Stepped{Step: "with-user", Move: "HandedOver"}})
+	if got := crewPrints(t, c, "get", "001-task", "status"); got != "pr-open" {
+		t.Errorf("crew get prints %q, want pr-open", got)
+	}
+
+	c, _, why := stuckTask(t)
+	if out, err := runCrew(t, c, "get", "001-task", "status"); err == nil || !strings.Contains(err.Error(), why) || out != "" {
+		t.Errorf("crew get prints %q and fails with %v, want no status, and why: %s", out, err, why)
+	}
+}
+
+// crew list goes by the status a driven task's step gives it, and says why when
+// crew can't tell.
+func TestListGoesByADrivenTasksStatus(t *testing.T) {
+	c, task := nowLedger(t)
+	add(t, task, Record{Payload: &Stepped{Step: "with-user", Move: "HandedOver"}})
+	if out := crewPrints(t, c, "list", "--project", "p", "--status", "pr-open"); !strings.Contains(out, "001-task") {
+		t.Errorf("crew list --status pr-open leaves out 001-task:\n%s", out)
+	}
+
+	c, _, why := stuckTask(t)
+	if out := crewPrints(t, c, "list", "--project", "p", "--status", "unknown"); !strings.Contains(out, " unknown") || !strings.Contains(out, why) {
+		t.Errorf("crew list --status unknown prints\n%s\nwant 001-task as unknown, and why: %s", out, why)
 	}
 }

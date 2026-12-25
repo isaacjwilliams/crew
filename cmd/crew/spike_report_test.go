@@ -37,6 +37,13 @@ func reportWaits(t *testing.T, f testCrew, spike Task) {
 	f.enter(t, spike, worker.WithReader{Reader: "goal-lead"})
 }
 
+// reportDismissed records that the spike's reader is through with its report.
+func reportDismissed(t *testing.T, f testCrew, spike Task) {
+	t.Helper()
+	reportWaits(t, f, spike)
+	f.dismiss(t, spike)
+}
+
 // dismiss runs crew dismiss on the spike.
 func (f testCrew) dismiss(t *testing.T, spike Task) {
 	t.Helper()
@@ -48,28 +55,22 @@ func (f testCrew) dismiss(t *testing.T, spike Task) {
 }
 
 // A spike whose driver has its conclusion reads as reported until its reader is
-// through with it, then as done, whatever its front matter says. Only an abandon
-// comes before that.
+// through with it, then as done, whatever its front matter says.
 func TestASpikesStatusFollowsItsReport(t *testing.T) {
 	for _, tc := range []struct {
-		name, frontMatter, kind string
-		step                    worker.Step
-		want                    Status
+		name, frontMatter string
+		place             func(*testing.T, testCrew, Task)
+		want              Status
 	}{
-		{"its report waits", "working", "spike", worker.WithReader{Reader: "user"}, Reported},
-		{"its report waits, done before it had a step", "done", "spike", worker.WithReader{Reader: "user"}, Reported},
-		{"delivered", "working", "spike", worker.Delivered{}, Done},
-		{"abandoned while its report waited", "abandoned", "spike", worker.WithReader{Reader: "user"}, Abandoned},
-		{"done, with no step on record", "done", "spike", nil, Done},
-		{"still trying", "needs-input", "spike", worker.Trying{}, NeedsInput},
-		{"a build delivered", "merged", "build", worker.Delivered{}, Merged},
+		{"its report waits", "working", reportWaits, Reported},
+		{"its report waits, done before it had a step", "done", reportWaits, Reported},
+		{"dismissed", "working", reportDismissed, Done},
+		{"done, with no step on record", "done", func(*testing.T, testCrew, Task) {}, Done},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			task := f.task(t, "kind: "+tc.kind, "status: "+tc.frontMatter)
-			if tc.step != nil {
-				f.enter(t, task, tc.step)
-			}
+			task := f.task(t, "kind: spike", "status: "+tc.frontMatter)
+			tc.place(t, f, task)
 			if got := task.Status(); got != tc.want {
 				t.Errorf("it reads as %s, want %s", got, tc.want)
 			}

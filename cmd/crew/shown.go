@@ -30,7 +30,12 @@ func shownTask(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return focusedText(splitLines(text)), nil
+	ls := splitLines(text)
+	// The file still has the status it was left with.
+	if s := (Task{Doc{path}}).stepStatus(); s.driven {
+		ls = setKey(ls, "status", string(s.status))
+	}
+	return focusedText(ls), nil
 }
 
 // shownDoc is a goal or proposal as crew show prints it.

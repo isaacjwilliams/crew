@@ -498,7 +498,7 @@ func (s *statusView) project(name string) projectReport {
 	for _, t := range tasks {
 		// A finished task waits on the user only as a done spike no lead has
 		// dismissed (waitingOf), so that's the one --done doesn't hide.
-		if !s.shown(t.Get("status")) && !waitsOnUser(t) {
+		if !s.shown(string(t.Status())) && !waitsOnUser(t) {
 			continue
 		}
 		if p, ok := s.branches.liveParent(t); ok && !p.Status().Finished() && !leavesStack(t, p) {

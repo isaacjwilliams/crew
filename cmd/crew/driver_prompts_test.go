@@ -16,7 +16,7 @@ import (
 func TestStepPromptsExplainEveryField(t *testing.T) {
 	f, task, _ := gatheringTask(t)
 	f.failsChecks(t, task, worker.FixingEvidence{}, 2) // which FixingEvidence's prompt gives
-	for _, step := range []worker.Caller{worker.Implementing{}, worker.Exhaling{}, worker.ProposingSplit{}, worker.GatheringEvidence{}, worker.FixingEvidence{}, worker.Trying{}} {
+	for _, step := range []worker.Caller{worker.Implementing{}, worker.Exhaling{}, worker.ProposingSplit{}, worker.GatheringEvidence{}, worker.FixingEvidence{}, worker.Answering{}, worker.Trying{}} {
 		t.Run(step.Name(), func(t *testing.T) {
 			prompt, err := stepPrompt(task, step)
 			if err != nil {
@@ -47,6 +47,13 @@ func explainsEveryField(t *testing.T, prompt string, schema json.RawMessage) {
 	var ret schemaObject
 	if err := json.Unmarshal(schema, &ret); err != nil {
 		t.Fatal(err)
+	}
+	// A field the prompt says to leave out needs no word on those inside it.
+	result := ret.Properties["result"].Properties
+	for name := range result {
+		if strings.Contains(prompt, "- `"+name+"`: leave it out") {
+			result[name] = schemaObject{}
+		}
 	}
 	fields := ret.fields()
 	if len(fields) < 3 {
@@ -152,6 +159,7 @@ func TestStepPromptIsFilledInFromTheTask(t *testing.T) {
 		worker.ProposingSplit{}:    {"`crew config MAX_PR_LINES --project p`"},
 		worker.FixingEvidence{}:    {"`crew show " + testTask + "`", "### 1. ", "\n\nthe check of 1: FAIL"},
 		worker.GatheringEvidence{}: {"`/tmp/crew-evidence/p/" + testTask + "/`"},
+		worker.Answering{}:         {"`crew react " + testTask + " rocket <id>`"},
 		worker.Trying{}:            {"`crew show " + testTask + "`", "<plan>\n1. Page through the API.\n2. Time box: two hours.\n</plan>"},
 	} {
 		prompt, err := stepPrompt(task, step)
@@ -224,6 +232,13 @@ func TestStepPromptsAgreeWithTheImplementersProfile(t *testing.T) {
 			"Screenshots, and other files a reviewer should open, never go on your branch.",
 			"`crew evidence` publishes nothing from anywhere else.",
 			"put each Markdown line it prints in the evidence it shows, as it is: an image's line shows it on the PR.",
+		},
+		worker.Answering{}: {
+			"make the change: once you've decided to, and before you start on it, react 🚀 with `crew react ",
+			"if it's praise or otherwise asks for nothing, enjoy it and thank them in your reply.",
+			"A comment that decides a finding of automated review that you didn't fix is recorded on it too",
+			"one commit per comment or per coherent group, with messages that reference what they address",
+			"what you changed and the short SHA, why you didn't change anything, or a short, genuine thank-you for praise",
 		},
 	} {
 		name := step.Name() + "'s prompt"

@@ -40,6 +40,11 @@ func (t Task) ReviewRounds() ([]ReviewRound, error) {
 	if err != nil {
 		return nil, err
 	}
+	return reviewRounds(records), nil
+}
+
+// reviewRounds are the review rounds in records, a task's, in round order.
+func reviewRounds(records []Record) []ReviewRound {
 	var rounds []ReviewRound
 	for _, r := range records {
 		if round := r.Round(); round != nil {
@@ -47,7 +52,7 @@ func (t Task) ReviewRounds() ([]ReviewRound, error) {
 		}
 	}
 	slices.SortStableFunc(rounds, func(a, b ReviewRound) int { return cmp.Compare(a.Number, b.Number) })
-	return rounds, nil
+	return rounds
 }
 
 // FeedbackRounds counts the review rounds that hold the user's feedback

@@ -137,7 +137,7 @@ For every call, crew checks that the return decodes into its result type (a work
 | `WithUser` | waits: pr-open | crew reads GitHub (`crew sync`, `crew feedback`), git and the ledger for its outside moves | | |
 | `MergingBase` | crew's own | crew takes any commits only origin's copy of the branch has, merges `origin/<base>`, and commits and pushes a clean merge. What it can't merge itself goes to `Resolving` with why, and nothing published: a conflict, uncommitted changes in the way, a worktree off its branch, a merge left half-made. When origin's copy is ahead then, as it is when something gets in the way only while crew pushes, the call is told to bring that in first. It makes the merge commit outside the worktree, so the repo's commit hooks don't run on it, and moves the branch here to it only once origin has it. When the task gets another base before the push starts, crew drops the merge and starts over with the new one. A commit made here during the push leaves the two branches diverged, for a person | | |
 | `FixingCI` | changes code, or settles red CI with a rerun and no change (a flaky job the branch didn't cause) | session diagnoses and fixes; crew reruns the failed jobs once (`gh run rerun --failed`, `gh run watch`) when the return says the branch didn't cause it, and posts `templates/ci-comment.md`, filled from the return, with `crew ci-summary`'s code | a fix moved the head; after a rerun, the checks' state from GitHub | `BranchCaused`: the diagnosis is judgment. A wrong "not the branch" costs one rerun, and CI fails again, so it can't hide a defect |
-| `Answering` | changes code, or settles a comment without a change | session; crew posts the return's replies when `REPLY_TO_THREADS` is yes, each tagged with its comment's ID, and records a `user_decided` for each decision | a reply for every comment in the round, or none when `REPLY_TO_THREADS` is off (the prompt says which); each decision names a finding left for the user; a `Split`'s pieces are on the branch and cover its commits | that each reply is right; `crew react` 🚀 sent as work started |
+| `Answering` | changes code, or settles a comment without a change | session; crew posts the return's replies when `REPLY_TO_THREADS` is yes, each tagged with its comment's kind and ID, and records a `user_decided` for each decision | a reply for every comment in the rounds it took up, whatever `REPLY_TO_THREADS` says; each decision names a finding left for the user; a `Split`'s pieces are on the branch and cover its commits | that each reply is right; `crew react` 🚀 sent as work started |
 | `Restacking` | crew's own | crew, in the worktree once it's clean: the rebase, then crew's push, with a lease and only over commits the branch here has held ([Who pushes](#when-origin-is-out-of-reach)), a retarget and `base` when the restack needs them | `git log <onto>..HEAD` holds only the task's commits; origin has the rebased head | |
 | `ResolvingRestack` | changes code | side: role `implementer`, model `Light`, as today's restack session | the head is on the new base; no conflict markers in the diff | that the resolution keeps both sides' behaviour, and that the project's checks pass: CI checks them, and `JudgingResolution` judges the resolution when a review has read the branch |
 | `JudgingResolution` | judges | side: no role, model `Light`, with its instructions in the prompt: no agent definition fits so narrow a look. It reads only the resolution: the merge's remerge-diff (`git show --remerge-diff`), or the rebase's range-diff against the head before it. crew posts its verdict on the PR from the return: what conflicted, how it was settled, and review or not, and why | it changes nothing, so the head hasn't moved; `Conflicts`, `Settled` and `Why` aren't empty | `NeedsReview`: whether the resolution needs a review is the step's judgment. A wrong "no review" is on the PR in the verdict, where the user reads it |
@@ -187,7 +187,7 @@ Every step of every workflow in `agents/implementer.md`, as a step above or as w
 | 7: reply | work within the move out of `Answering`; crew checks each reply is on the PR |
 | 8: automated review requested | `WithUser.ReviewAsked` |
 | 9: close proposals | work within `Answering`: the worker runs `crew set` on its proposals, on its word, since whether a round did a proposal's work is judgment |
-| 10: tick the rounds and hand over | `HandingOver`. The round is recorded as addressed by the `stepped` record that left it |
+| 10: tick the rounds and hand over | `HandingOver`. The `stepped` record into a round's step names the last round it took up, so it takes up each round once |
 | When the user decides a finding | work within `Answering` |
 | Split proposal, at the end of a pass | work within `Answering`, then the move `Answering.SplitChosen` ([A review pass](#a-review-pass)) |
 | Stacked tasks: the parent moved, before hand-over | each `BaseChecked` step's base check, as for first-run step 4 |
@@ -370,7 +370,7 @@ A driver runs only while its task has a move to make, so an idle crew runs no pr
 
 `crew attach TASK` is crew's own view of a call rather than a hand-off to Claude Code, and it sends commands to the driver ([decided](#whats-decided-and-whats-a-sketch)). `crew followup`, `crew stop` and `crew release` send the same commands from any terminal.
 
-**Watching.** The view and its keys below are a sketch. `crew attach TASK` opens a live view, built like `crew status`'s (bubbletea). It follows the call's run file as the call writes it, through `Agent.Read`: the worker's text, each tool call on a line (`Bash  go test ./...`), its result cut to a few lines, and each subagent's messages indented under the Agent call that started it. Background commands and subagents show as they start and end. Between the call's lines come crew's own, from `drive.log`: "base: on main", "size: 640 lines, under 1000", "posted 2 replies". The top line holds the step, since when, how long the call has run, its context and its cost so far. When no call runs, the view shows how the last one ended and what the task waits on. Reading needs no driver, any number of views can watch one call, and leaving the view (`q`) changes nothing. Its keys send the commands below: `s` stop (after a yes or no), `n` a note, `N` a note now, `r` release.
+**Watching.** The view and its keys below are a sketch. `crew attach TASK` opens a live view, built like `crew status`'s (bubbletea). It follows the call's run file as the call writes it, through `Agent.Read`: the worker's text, each tool call on a line (`Bash: go test ./...`), its result cut to a few lines, and each subagent's messages indented under the Agent call that started it, whose line comes again when something else came between. Background commands and subagents show as they start and end. Between the call's lines come crew's own, from `drive.log`: "base: on main", "size: 640 lines, under 1000", "posted 2 replies". The top line holds the step, how long the call has run, its context and its cost so far. The agent gives those two only as a turn ends, so the line says as of when they are, and in a resumed session's first turn it shows the context the session's last call left. When no call runs, the view shows how the last one ended and what the task waits on. Reading needs no driver, any number of views can watch one call, and leaving the view (`q`) changes nothing. Its keys send the commands below: `s` stop (after a yes or no), `n` a note, `N` a note now, `r` release.
 
 **Stop** (`crew stop TASK`, or `s`). The call's turn is interrupted as Ctrl-C interrupts one, so the transcript ends cleanly, and then the call ends with everything it started. The driver:
 
@@ -846,7 +846,7 @@ type (
 		SplitChosen bool       `json:"split_chosen,omitempty"` // a comment chose them
 	}
 	Reply struct {
-		Comment string `json:"comment"` // the comment's ID
+		Comment string `json:"comment"` // the comment's kind and ID, "review 7" say: a review and a comment can share an ID
 		Text    string `json:"text"`
 	}
 	Decided struct {
@@ -1444,16 +1444,18 @@ Every fact a move is decided from today, built from what `tickTask` (with `moved
 | Status | Today | In the design |
 |---|---|---|
 | draft, ready | `status` records, the lead's | the same: they come before the machine |
-| working | `status` record, from dispatch, followup, restack | worked out from the step: any first-run step, `Trying`, `Resolving` and `JudgingResolution` before hand-over |
+| working | `status` record, from dispatch, followup, restack | worked out from the step: any step at work before the first hand-over |
 | needs-input | `status` record, from the worker or tick's "waiting on you" | worked out: `Blocked`, `BaseQuestion`, `SizeQuestion`, `SplitChosen`, `Stopped` ("stopped by you") and `LostWork` ("lost work with <host>") |
 | pr-open | `status` record, from `crew hand-over` | worked out: `WithUser` |
-| addressing-feedback | `status` record, from followup | worked out: any step after the first hand-over but `WithUser` and the questions |
+| addressing-feedback | `status` record, from followup | worked out: any step at work after the first hand-over |
 | reported | none: a spike goes from working to done | worked out: `WithReader`. Neither in flight nor finished: the worker is through, and nothing that follows the spike may go yet |
-| merged | `status` record, from `crew sync` | worked out: `Delivered`, from a merge |
-| done | `status` record, from a spike's hand-over | worked out: `Delivered`, from `WithReader` |
-| abandoned | `status` record, the lead's | the lead's `status` record, which is also the move `Abandon` |
+| merged | `status` record, from `crew sync` | the same record, then `Delivered`, by the move `Merged` |
+| done | `status` record, from a spike's hand-over | worked out: `Delivered`, by the move `Dismissed` |
+| abandoned | `status` record, the lead's | the same record, then `Abandoned`, by the move `Abandon` |
 
-`Status()` reads the newest of the lead's `status` records and the `stepped` records. For a task in the machine, no command writes a `status` record, so there is one place each status comes from.
+`Status()` works out the status of a task on the machine from its records each time (`statusFromRecords`). A merge or an abandon on record comes first: it counts from when it's recorded, and the driver makes the task's last move only later. Otherwise the newest `stepped` record gives the status. Those two ends are the only `status` records such a task's status goes by: `crew sync` writes a merge, and `crew set` an abandon.
+
+When crew can't load the step, or read the records, the status is `unknown`, and crew shows why. It counts as in flight.
 
 ### Keys and other facts
 
@@ -1529,7 +1531,7 @@ Four record kinds, written only by crew, in the task's records file like the oth
 type Stepped struct {
 	Step  string `json:"step"`            // the Step's Name()
 	Move  string `json:"move"`            // the method that made it ("Implemented"), or "dispatch" for the first
-	Round int    `json:"round,omitempty"` // the round the move took up
+	Round int    `json:"round,omitempty"` // the last round the move took up
 	Head  string `json:"head,omitempty"`  // the branch's head when the move was made, in full
 	Why   string `json:"why,omitempty"`   // what stopped crew, when that's what led here: why it refused a hand-over, say
 	// The step's own fields (a review's number, a restack's target, the step a
@@ -1641,7 +1643,7 @@ That afternoon the user leaves two comments, and `crew feedback` records round 1
 {"at":"14:21","stepped":{"step":"answering","move":"Comments","round":1}}                 # s16; crew reacted 👀
 {"at":"14:21","called":{"step":"s16","session":"b2d4…","fresh":true,"worker":true, …}}    # c11, cold: see below
 {"at":"14:33","call_ended":{"call":"c11","outcome":"returned", …}}                        # crew posts the two replies
-{"at":"14:33","stepped":{"step":"handing-over","move":"Answered","round":1}}              # s17
+{"at":"14:33","stepped":{"step":"handing-over","move":"Answered"}}                        # s17
 {"at":"14:33","stepped":{"step":"gathering-evidence","move":"RefusedEvidence"}}           # s18: the change moved the head
 {"at":"14:33","called":{"step":"s18","session":"b2d4…","worker":true, …}}                 # c12
 {"at":"14:40","call_ended":{"call":"c12","outcome":"returned", …}}
@@ -1690,7 +1692,7 @@ Crew may have died after some of the step's work on GitHub, so the next driver m
 | Move's work | Why running it twice is safe |
 |---|---|
 | reactions | GitHub keeps one reaction of each kind per person |
-| replies | crew tags each reply with its comment's ID and looks for the tag on the PR before posting. Today's `crew reply` does neither (one tag for every reply, posted unconditionally), so item 6b adds both |
+| replies | crew tags each reply with its comment's kind and ID and looks for the tag on the PR before posting. Today's `crew reply` does neither (one tag for every reply, posted unconditionally), so item 6b adds both |
 | the review summary | `crew review-summary` edits the pass's comment rather than post another |
 | the PR body's Evidence | it's written whole from the records, so a second write changes nothing |
 | the CI comment | one per sha: crew looks for its own on that sha first |
