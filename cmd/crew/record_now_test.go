@@ -29,7 +29,8 @@ func recordNow(t *testing.T, task Task, line string, at time.Time) {
 }
 
 // The latest line stands until the task's status changes. A line and a change
-// made in the same second go by their order in the file.
+// made in the same second go by their order in the file, and a driven task's
+// always do.
 func TestCurrentNowLineIsTheLatestSinceTheStatusChanged(t *testing.T) {
 	at := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
 	line := func(text string, at time.Time) Record {
@@ -54,6 +55,8 @@ func TestCurrentNowLineIsTheLatestSinceTheStatusChanged(t *testing.T) {
 		{"a line, then a driven task's hand-over", []Record{working, line("running the gates", at.Add(time.Minute)), handedOver}, ""},
 		{"a line, then a driven task's move to a step of the same status", []Record{working, line("running the gates", at.Add(time.Minute)), exhaling}, "running the gates"},
 		{"a line, then a change, then a driven task's on a clock set back", []Record{line("running the gates", at.Add(-time.Minute)), change, clockSetBack}, ""},
+		{"a line, then a driven task's hand-over on a clock set back", []Record{working, line("running the gates", at.Add(time.Hour)), handedOver}, ""},
+		{"a driven task's hand-over, then a line on a clock set back", []Record{working, handedOver, line("waiting for CI", at)}, "waiting for CI"},
 		{"a driven task's hand-over, then a line", []Record{working, handedOver, line("waiting for CI", at.Add(6*time.Minute))}, "waiting for CI"},
 	} {
 		r, ok := currentNowLine(c.records)
