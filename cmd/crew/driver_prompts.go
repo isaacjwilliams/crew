@@ -49,5 +49,18 @@ func stepPrompt(t Task, step worker.Caller) (string, error) {
 			return "", err
 		}
 	}
+	if strings.Contains(string(b), "{{FINDINGS}}") {
+		records, err := t.Records()
+		if err != nil {
+			return "", err
+		}
+		if vals["FINDINGS"], err = findingsTold(records); err != nil {
+			return "", err
+		}
+		vals["PR_BODY"] = "None is on record."
+		if body, ok := prBodyRecord(records); ok {
+			vals["PR_BODY"] = blockquote(body.PRBody().Text)
+		}
+	}
 	return fillIn(string(b), vals), nil
 }

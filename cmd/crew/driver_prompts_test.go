@@ -14,9 +14,8 @@ import (
 // The schema a call is held to names its result's fields but doesn't explain
 // them, so each step's prompt has an entry for every one.
 func TestStepPromptsExplainEveryField(t *testing.T) {
-	f := newTestCrew(t, "git")
-	task := f.task(t)
-	for _, step := range []worker.Caller{worker.Implementing{}, worker.Exhaling{}, worker.ProposingSplit{}, worker.GatheringEvidence{}, worker.Answering{}, worker.Trying{}} {
+	_, task, _ := addressingTask(t, nil, everyKind...)
+	for _, step := range []worker.Caller{worker.Implementing{}, worker.Exhaling{}, worker.ProposingSplit{}, worker.GatheringEvidence{}, worker.AddressingReview{}, worker.Answering{}, worker.Trying{}} {
 		t.Run(step.Name(), func(t *testing.T) {
 			prompt, err := stepPrompt(task, step)
 			if err != nil {
@@ -152,11 +151,13 @@ func TestStepPromptIsFilledInFromTheTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	gitRepo{t, task.Worktree()}.git("update-ref", "refs/remotes/origin/release", "HEAD")
+	recordReviews(t, task, testReview{"2026-12-08 10:00", nil, []testFinding{{Finding: Finding{Reviewer: reviewerClaude, Severity: SeverityMustFix, Title: "Old pages stay"}}}})
 	for step, says := range map[worker.Caller][]string{
 		worker.Implementing{}:      {"`crew show " + testTask + "`", "This task's kind is `fix`."},
 		worker.Exhaling{}:          {"`git merge-base origin/release HEAD`"},
 		worker.ProposingSplit{}:    {"`crew config MAX_PR_LINES --project p`"},
 		worker.GatheringEvidence{}: {"`/tmp/crew-evidence/p/" + testTask + "/`"},
+		worker.AddressingReview{}:  {"`crew show " + testTask + "`", "#### 1. [must fix] Old pages stay", "None is on record."},
 		worker.Answering{}:         {"`crew react " + testTask + " rocket <id>`"},
 		worker.Trying{}:            {"`crew show " + testTask + "`", "<plan>\n1. Page through the API.\n2. Time box: two hours.\n</plan>"},
 	} {
@@ -226,6 +227,19 @@ func TestStepPromptsAgreeWithTheImplementersProfile(t *testing.T) {
 			"Screenshots, and other files a reviewer should open, never go on your branch.",
 			"`crew evidence` publishes nothing from anywhere else.",
 			"put each Markdown line it prints in the evidence it shows, as it is: an image's line shows it on the PR.",
+		},
+		"addressing-review": {
+			"fix every instance of the finding's class that fails because of this change: the ones the reviewer listed, and any others you find (`git grep`, read the callers), in lines the change adds or in old code it newly reaches.",
+			"An instance that already failed the same way at the fork point isn't this change's doing. Unless a pre-existing finding covers it, handle it as the pre-existing bullet says, in the same commit when you fix it. When you propose it instead,",
+			"Only a code change that removes the failure fixes a must fix. A deploy step, a note in the docs or a paragraph in the PR description doesn't. If one of those is the only remedy you see",
+			"what fails, for whom, and for how long",
+			"Before you fix a finding, look at where it sits. When it's a new hole in the mechanism that an earlier review's fix in this pass added or changed (`git blame` shows whose lines), first ask whether the objective can be met without that mechanism: patching only grows it, and the next review finds the next hole.",
+			"A plain bug in your fix, which a correction settles, isn't this: fix it and carry on.",
+			"changes no sensitive file the PR doesn't already change",
+			"its fix would <take the PR past MAX_PR_LINES | change <file>, a sensitive file | cross <the bound>>",
+			"fix it when its fix is small, or when it's in lines this PR changed and crosses no bound",
+			"about a commit message or the commit history is only `recorded`: the branch isn't rewritten for it.",
+			"act on the repeat at the severity",
 		},
 		"answering": {
 			"make the change: once you've decided to, and before you start on it, react 🚀 with `crew react ",

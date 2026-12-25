@@ -70,10 +70,11 @@ func (f testCrew) driveUntilDead(task Task, a *watchedAgent) {
 	<-dead
 }
 
-// leaveACall has a driver make the task's first call and die while it runs,
+// leaveACall has a driver make the task's next call and die while it runs,
 // after meanwhile. The call's input closes with its driver.
 func (f testCrew) leaveACall(t *testing.T, task Task, a *watchedAgent, meanwhile func()) {
 	t.Helper()
+	before := len(recordsAfter(t, task, 0))
 	a.during = func() {
 		a.call.CloseInput()
 		meanwhile()
@@ -81,7 +82,7 @@ func (f testCrew) leaveACall(t *testing.T, task Task, a *watchedAgent, meanwhile
 	}
 	f.driveUntilDead(task, a)
 	a.left = true
-	onlyStarted(t, task)
+	startedAfter(t, task, before)
 }
 
 // leaveAReturnedCall is leaveACall with a driver that dies once the call has

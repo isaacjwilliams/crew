@@ -1057,7 +1057,13 @@ func wantNoEndKept(t *testing.T, f testCrew, task Task, err error, why string) {
 // end, and gives back its ID.
 func onlyStarted(t *testing.T, task Task) string {
 	t.Helper()
-	records := recordsAfter(t, task, 1)
+	return startedAfter(t, task, 1)
+}
+
+// startedAfter is onlyStarted for a task that had n records before the call.
+func startedAfter(t *testing.T, task Task, n int) string {
+	t.Helper()
+	records := recordsAfter(t, task, n)
 	if len(records) != 1 || records[0].Called() == nil {
 		t.Fatalf("the call left %+v, want only its start", records)
 	}
