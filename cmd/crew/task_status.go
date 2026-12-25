@@ -62,6 +62,10 @@ func (s Status) WorkersTurn() bool { return s == Working || s == AddressingFeedb
 // Finished is merged, done or abandoned: nothing more happens to the task.
 func (s Status) Finished() bool { return s.Delivered() || s == Abandoned }
 
+// WorkEnded: no worker has anything left to do on the task. It's finished, or
+// it's a spike whose report waits on its reader.
+func (s Status) WorkEnded() bool { return s.Finished() || s == Reported }
+
 // Delivered is merged or done: what the task was for is in, on the default
 // branch or in its report, so nothing is left to merge and its worktree and
 // local branch can go.

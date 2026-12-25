@@ -171,7 +171,7 @@ A spike leaves nothing in the shared repo. Its worker commits only locally, neve
 
 In a goal, crew sends the goal lead each spike's conclusion once. Outside one, `crew status` shows a draft's open items and its spikes on its row. Whoever owns the draft, the lead or the goal lead, puts the conclusions side by side and settles the item: workers never edit other tasks, and weighing several answers is a judgment.
 
-A done spike stays in `crew status`, waiting on the user like a PR to review, until a lead dismisses it with `crew dismiss`: its report may hold something the user should hear even once its item is settled. A lead dismisses it once the report has been talked over with the user, or used to settle the draft's item. Nothing else dismisses one, so a spike leaves status only on a lead's call. Dismissal is a record of its own rather than a status, since done already means the conclusion is recorded, and it changes nothing else: the goal lead is still sent the conclusion once, and the draft's row still lists the spike as done.
+A done spike, or a `reported` one, stays in `crew status`, waiting on the user like a PR to review, until a lead dismisses it with `crew dismiss`: its report may hold something the user should hear even once its item is settled. A lead dismisses it once the report has been talked over with the user, or used to settle the draft's item. Nothing else dismisses one, so a spike leaves status only on a lead's call. Dismissal is a record of its own rather than a status, since done already means the conclusion is recorded, and it changes nothing else: the goal lead is still sent the conclusion once, and the draft's row still lists the spike as done.
 
 ### Fixes
 

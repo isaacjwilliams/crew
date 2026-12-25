@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -119,5 +120,93 @@ func TestGoalFollowupSendsAReportThatWaitsOnce(t *testing.T) {
 	followup()
 	if n := len(f.fakes.claude.Launches); n != 1 {
 		t.Errorf("once the spike was dismissed, followup sent its report again: %q", f.fakes.claude.Launches)
+	}
+}
+
+// crew status shows a spike the driver ran as it does one with no step on record:
+// as a report to read until it's dismissed or abandoned, and then only with
+// --done. While the report waits, the two differ only in their status word.
+func TestStatusListsAReportedSpikeLikeADoneOne(t *testing.T) {
+	ends := map[string]func(*testing.T, testCrew, Task){
+		"dismissed": func(t *testing.T, f testCrew, spike Task) { f.dismiss(t, spike) },
+		"abandoned": func(t *testing.T, f testCrew, spike Task) {
+			if err := cmdSet(f.Crew, []string{spike.ID(), "status", "abandoned"}); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	for _, tc := range []struct {
+		name   string
+		fields []string // the spike's front matter
+		asks   bool     // the spike has an open question
+	}{
+		{name: "in a goal, informing its draft", fields: []string{"goal: 001-g", "informs: 010-goal-draft"}},
+		{name: "in no goal"},
+		{name: "informing a draft with nothing else to learn", fields: []string{"informs: 011-draft"}},
+		{name: "dispatched ahead of a task it depends on", fields: []string{"depends_on: 012-ready"}},
+		{name: "with an open question", asks: true},
+	} {
+		for ended, end := range ends {
+			t.Run(tc.name+", then "+ended, func(t *testing.T) {
+				// shown is what status prints while the report waits, once the wait
+				// has ended, and then with --done, each run of spaces as one.
+				shown := func(driven bool) (waiting, after, withDone string) {
+					f := newTestCrew(t, "git")
+					f.goalTask(t)
+					reportTask(t, f.Crew, "p", "010-goal-draft", false, "status: draft", "goal: 001-g")
+					reportTask(t, f.Crew, "p", "011-draft", false, "status: draft")
+					reportTask(t, f.Crew, "p", "012-ready", false, "status: ready")
+					spike := f.task(t, append([]string{"kind: spike"}, tc.fields...)...)
+					if tc.asks {
+						opened(t, spike, Question{Kind: QuestionWorker, Asker: "worker", For: "user", Text: "Which way?"})
+					}
+					if driven {
+						f.enter(t, spike, worker.WithReader{Reader: "user"})
+					} else {
+						f.set(t, spike, "status", "done")
+					}
+					status := func(doneToo bool) string {
+						text := plainText(buildReport(f.Crew, []string{"p"}, othersWaiting, doneToo, statusReads{}))
+						return regexp.MustCompile(` +`).ReplaceAllString(text, " ")
+					}
+					waiting = status(false)
+					end(t, f, spike)
+					return waiting, status(false), status(true)
+				}
+				waiting, after, withDone := shown(true)
+				wantWaiting, wantAfter, wantWithDone := shown(false)
+				if !strings.Contains(waiting, testTask+" reported ") || !strings.Contains(waiting, "spikes to read or dismiss in p: ") {
+					t.Errorf("while its report waits, status doesn't list it as a report to read:\n%s", waiting)
+				}
+				if got := strings.ReplaceAll(waiting, " reported", " done"); got != wantWaiting {
+					t.Errorf("while its report waits, status prints\n%s\nwant, but for the word reported,\n%s", waiting, wantWaiting)
+				}
+				if strings.Contains(after, testTask) || strings.Contains(after, "spikes to read") {
+					t.Errorf("once it's %s, status still lists it:\n%s", ended, after)
+				}
+				if after != wantAfter {
+					t.Errorf("once it's %s, status prints\n%s\nwant\n%s", ended, after, wantAfter)
+				}
+				if withDone != wantWithDone {
+					t.Errorf("once it's %s, status --done prints\n%s\nwant\n%s", ended, withDone, wantWithDone)
+				}
+			})
+		}
+	}
+}
+
+// A spike dispatched ahead of what it depends on no longer waits for it once its
+// report waits: no other task's row says it does, and it holds up nothing.
+func TestAReportedSpikeWaitsForNoTask(t *testing.T) {
+	f := newTestCrew(t, "git")
+	writeFile(t, f.Crew, "", "projects", "q", "project.env")
+	reportTask(t, f.Crew, "q", "020-elsewhere", false, "status: ready")
+	spike := f.taskAt(t, worker.WithReader{Reader: "user"}, "kind: spike", "depends_on: q/020-elsewhere")
+	view := statusView{Crew: f.Crew}
+	if notes := view.waitedFromElsewhere(); len(notes) > 0 {
+		t.Errorf("status says a task in q is waited on: %v", notes)
+	}
+	if ahead := newDependencies(f.Crew, f.branches("p")).ahead(spike); len(ahead) > 0 {
+		t.Errorf("%v stand between the spike and its dispatch, want nothing", ahead)
 	}
 }

@@ -4,7 +4,7 @@ import "fmt"
 
 // Dismissed, a dismissed record, says a lead is through with a spike's report:
 // it has been talked over with the user, or used to settle its draft's item. It
-// takes a done spike off crew status. crew dismiss writes it, for a reported
+// takes the spike off crew status. crew dismiss writes it, for a reported
 // spike with the move from WithReader to Delivered, and crew migrate writes one
 // for each spike that was done before crew kept them.
 type Dismissed struct{}
@@ -15,12 +15,12 @@ func (r Record) Dismissed() *Dismissed { p, _ := r.Payload.(*Dismissed); return 
 
 func (*Dismissed) check() error { return nil }
 
-// AwaitsDismissal: the task is a done spike no lead has dismissed yet, so
-// crew status keeps it as waiting on the user. It reads the records again on
-// each call, as OpenQuestions does: status asks a few times for each one, which
-// costs a few small reads.
+// AwaitsDismissal: the task is a done or reported spike no lead has dismissed
+// yet, so crew status keeps it as waiting on the user. It reads the records
+// again on each call, as OpenQuestions does: status asks a few times for each
+// one, which costs a few small reads.
 func (t Task) AwaitsDismissal() (bool, error) {
-	if t.Kind() != KindSpike || t.Status() != Done {
+	if st := t.Status(); t.Kind() != KindSpike || st != Done && st != Reported {
 		return false, nil
 	}
 	records, err := t.Records()

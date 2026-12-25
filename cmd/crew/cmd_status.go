@@ -349,7 +349,7 @@ func draftsLine(folded []taskRow, project string) string {
 	return fmt.Sprintf("%d draft(s)  (crew list --project %s --status draft)", n, project)
 }
 
-// counts are the project's PRs awaiting review, done spikes to read, memory
+// counts are the project's PRs awaiting review, spikes to read, memory
 // suggestions and open proposals, each only when there are some, and each
 // naming the project, as they sit above every project's tasks. Memory
 // suggestions crew can't count say why instead.
@@ -402,12 +402,12 @@ func toReviewLine(open []Task, project string) string {
 	return "awaiting review in " + project + ": " + strings.Join(items, ", ")
 }
 
-// toReadLine words a project's done spikes waiting on the user, each with the
-// question it answers if crew kept it: "spikes to read or dismiss in p: 041 on
-// "Does it page?", 042". Each one's row says how to dismiss it.
-func toReadLine(done []Task, project string) string {
-	spikes := make([]string, len(done))
-	for i, t := range done {
+// toReadLine words a project's spikes to read, each with the question it
+// answers if crew kept it: "spikes to read or dismiss in p: 041 on "Does it
+// page?", 042". Each one's row says how to dismiss it.
+func toReadLine(toRead []Task, project string) string {
+	spikes := make([]string, len(toRead))
+	for i, t := range toRead {
 		q, err := onQuestionOf(t)
 		if err != nil {
 			q = " (" + err.Error() + ")"

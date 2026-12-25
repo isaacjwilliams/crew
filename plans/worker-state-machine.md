@@ -1455,7 +1455,7 @@ Every fact a move is decided from today, built from what `tickTask` (with `moved
 | needs-input | `status` record, from the worker or tick's "waiting on you" | worked out: `Blocked`, `BaseQuestion`, `SizeQuestion`, `SplitChosen`, `Stopped` ("stopped by you") and `LostWork` ("lost work with <host>") |
 | pr-open | `status` record, from `crew hand-over` | worked out: `WithUser` |
 | addressing-feedback | `status` record, from followup | worked out: any step at work after the first hand-over |
-| reported | none: a spike goes from working to done | worked out: `WithReader`. Neither in flight nor finished: the worker is through, and nothing that follows the spike may go yet |
+| reported | none: a spike goes from working to done | worked out: `WithReader`. Neither in flight nor finished: the worker is through, and nothing that follows the spike may go yet. `crew status` lists it as a report to read, as it does a done spike not dismissed yet, until `crew dismiss` or until it's abandoned |
 | merged | `status` record, from `crew sync` | the same record, then `Delivered`, by the move `Merged` |
 | done | `status` record, from a spike's hand-over | worked out: `Delivered`, by the move `Dismissed` |
 | abandoned | `status` record, the lead's | the same record, then `Abandoned`, by the move `Abandon` |
