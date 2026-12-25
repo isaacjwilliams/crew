@@ -165,16 +165,27 @@ func (d driver) settleRedCI(r worker.CIExplained) error {
 		if _, err := p.postOrEditComment(d.task.PRNumber(), me, ciSummaryMarker(ci.Head), comments[i]); err != nil {
 			return waitOn(said.Bytes(), err)
 		}
-		cause := newCICause(records, ci.Head, r.BranchCaused)
-		if cause == nil {
-			continue
-		}
-		err := d.write("cause of red CI on "+ci.Head, func(add func(Payload) Record) error { add(cause); return nil })
-		if err != nil {
+		if err := d.recordCause(ci.Head, r.BranchCaused); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// recordCause records whether the branch caused the red CI on head, unless the
+// latest word on it says so already. It reads that word under the ledger lock,
+// since crew ci-summary may have recorded another meanwhile.
+func (d driver) recordCause(head string, branchCaused bool) error {
+	return d.write("cause of red CI on "+head, func(add func(Payload) Record) error {
+		records, err := d.task.Records()
+		if err != nil {
+			return err
+		}
+		if cause := newCICause(records, head, branchCaused); cause != nil {
+			add(cause)
+		}
+		return nil
+	})
 }
 
 // redCIComments are the PR's comments on the red commits, one for each. It has

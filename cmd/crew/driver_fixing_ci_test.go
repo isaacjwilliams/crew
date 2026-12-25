@@ -219,6 +219,20 @@ func TestRedCIWaitsForGitHub(t *testing.T) {
 	}
 }
 
+// Someone may record another cause with crew ci-summary while crew is commenting.
+// The last word on record is still the one crew's comment gives.
+func TestTheCauseOnRecordIsTheOneCrewCommented(t *testing.T) {
+	f, task, wt := redTask(t)
+	red := shortSHA(wt.git("rev-parse", "HEAD"))
+	add(t, task, Record{Payload: &CICause{Head: red, BranchCaused: false}})
+	f.fakes.change(func() { f.fakes.gh.Runs = nil })
+	f.whileRuns([]string{"gh", "api"}, func() { add(t, task, Record{Payload: &CICause{Head: red, BranchCaused: true}}) })
+	f.driveTurns(t, task, takingTurns(t, explains(false, flaky, "")))
+	if words, want := ciWordsByHead(recordsAfter(t, task, 0))[red], (CIWords{false, true, false}); !slices.Equal(words, want) {
+		t.Errorf("the causes on record are %v, want %v", words, want)
+	}
+}
+
 // One call settles every round of red CI so far, and takes up nothing else that
 // came before, between or beside them. One that asks a question first still
 // takes them up once.
