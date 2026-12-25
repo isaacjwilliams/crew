@@ -49,9 +49,7 @@ func (d driver) recordReview(step worker.Reviewing, reviewed worker.Reviewed) er
 				if err != nil {
 					return err
 				}
-				latest := latestOfDefect(reviews, named)
-				finding.Repeats = latest.ID
-				finding.Flipped = finding.mustOrShouldFix() && settledNotADefect(latest.judged())
+				finding = finding.repeating(latestOfDefect(reviews, named))
 			}
 			add(&finding)
 		}
@@ -93,10 +91,13 @@ func latestOfDefect(reviews []recordedReview, named recordedFinding) recordedFin
 	return latest
 }
 
-// settledNotADefect: the finding's review settled it as not a defect, so one that
-// repeats it and holds it at must fix or should fix is flipped.
-func settledNotADefect(f Finding) bool {
-	return f.Outcome.Kind == OutcomeNotADefect || f.Severity == SeverityWithdrawn
+// repeating is the finding f as a repeat of earlier. It's flipped when it's held at
+// must fix or should fix after earlier was settled as not a defect.
+func (f Finding) repeating(earlier recordedFinding) Finding {
+	was := earlier.judged()
+	f.Repeats = earlier.ID
+	f.Flipped = f.mustOrShouldFix() && (was.Outcome.Kind == OutcomeNotADefect || was.Severity == SeverityWithdrawn)
+	return f
 }
 
 // writeEarlierReviews writes the file of the PR's earlier reviews that the review
