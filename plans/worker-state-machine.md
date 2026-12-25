@@ -124,10 +124,10 @@ For every call, crew checks that the return decodes into its result type (a work
 | `ProposingSplit` | changes no code, and judges nothing: it returns a plan | session | there are two pieces or more; each says what the split question gives and carries some of the branch's own commits, and together they carry all of them; two that carry the same commits say which part each takes; a piece builds only on an earlier one | that each piece is one concern, and which part of a shared commit each takes: whoever answers the question judges |
 | `SizeQuestion` | waits | crew asks the question (`crew ask --split`'s record), with the branch's size and all the plan says | the choice in the `answered` record on it, never its words | |
 | `SplitChosen` | waits | crew asks the lead, or in a goal its goal lead, to open the pieces and abandon this task, and passes on what was said with the choice | nothing: the lead's abandon ends it | |
-| `Observing` | judges | side: role `casual-observer`, model `Light`, given the base ref and the summary `Implementing` returned | the return decodes | the findings: they're the observer's reading |
-| `AddressingObserver` | changes code | session | each finding is taken or declined; a taken one moved the head. crew logs "Pre-PR review: raised, taken" itself | that a declined finding's reason is right: the user reads the reasons in the PR |
-| `SecurityReviewing` | judges; high risk only | side: role `implementer`, `/security-review` | the return decodes; crew records the `security_review` from it before any fix | its content |
-| `AddressingSecurity` | changes code | session | each finding is taken or declined; a taken one moved the head, and owes a review (`Addressed`), while every finding declined moved none and owes none (`AllDeclined`). crew records what was done about each as the `security_review`'s outcome | that a declined finding's reason is right: the user reads the reasons in the PR |
+| `Observing` | judges | side: role `casual-observer`, model `Light`, in a clone of the branch made for the call, given the base ref and the purpose `Implementing` returned, and not its summary, which can hold the worker's reasoning | no finding is empty. Its commits and edits go with the clone | the findings: they're the observer's reading |
+| `AddressingObserver` | changes code | session | each finding is named once, taken in a commit a call of this step made or declined with a reason. The counts and the reasons are in the return the `call_ended` keeps | that a declined finding's reason is right: the user reads the reasons in the PR |
+| `SecurityReviewing` | judges; high risk only | side: role `implementer`, `/security-review` | no finding is empty, and the head and the worktree are as they were. crew records what it found (`security_findings`) before any fix, or a clean `security_review` | its content |
+| `AddressingSecurity` | changes code | session | each finding is named once, as for `AddressingObserver`; a taken one moved the head, and owes a review (`Addressed`), while every finding declined moved none and owes none (`AllDeclined`). crew records each finding with what was done about it as the `security_review` | that a declined finding's reason is right: the user reads the reasons in the PR |
 | `GatheringEvidence` | judges: runs each criterion's check, and never commits | session | an item per criterion, naming a commit that holds the branch's own work as it is now (`crew hand-over`'s checks, run early), and `Held` for each; a user check only where a `user_check` record allows one; the head hasn't moved: a call whose commit changed the branch's own work enters the step again (`Committed`), and one that returned leaving an uncommitted change waits for the lead's answer about it. crew records an `evidence` record for each criterion, in the commit with the move, and one whose check failed says so | that the output is what the command printed, and that `Held` is true: crew doesn't rerun checks. The PR shows the output for the user to judge |
 | `FixingEvidence` | changes code | session, with what each failed check showed | a head that didn't move needs a `Summary` saying what was done instead (a service restarted, say), and owes no review of its own (`FixedOutsideCode`) | that the fix makes the check hold: `GatheringEvidence` runs it again |
 | `OpeningPR` | writes the PR's text, and changes no code | session writes the text; crew fills `templates/pr-body.md` from it and the evidence records, runs `gh pr create --draft`, and records `pr` | each field present | the text: crew assembles the body around it |
@@ -711,6 +711,7 @@ type (
 		Pinned  *Pinned `json:"pinned,omitempty"`
 		NoPin   string  `json:"no_pin,omitempty"` // why no commit pins the change's behaviour
 		Proven  *Proven `json:"proven,omitempty"` // a fix task's always
+		Purpose string  `json:"purpose"`          // what the change is for, in a sentence: all the observer is told of it
 		Summary string  `json:"summary"`
 	}
 	Pinned struct {
@@ -730,8 +731,12 @@ type (
 		Findings []string `json:"findings"` // none: nothing wrong
 	}
 	Addressed struct { // the observer's findings, or the security review's
-		Taken    []int      `json:"taken"`
+		Taken    []Taken    `json:"taken"`
 		Declined []Declined `json:"declined"`
+	}
+	Taken struct {
+		Finding int    `json:"finding"`
+		Commit  Commit `json:"commit"` // the one that fixed it
 	}
 	Declined struct {
 		Finding int    `json:"finding"`
@@ -894,7 +899,7 @@ A worker still runs a crew command for what isn't its step's result: `crew evide
 
 **Evidence is gathered in one step, and never commits.** A step that moves the head (`AddressingReview`, `FixingEvidence`, `FixingCI` or `Answering`) doesn't rerun the evidence. After a refused hand-over the evidence is gathered again (`HandingOver.RefusedEvidence`, then `GatheringEvidence.AllHeldNoPR`). So a pass whose two reviews each fix something gathers the evidence once, where implementer.md has it rerun after each review. It costs one more call boundary for each hand-over whose head moved. The fix moves the head, so every criterion's check runs again.
 
-**A result and its record are declared once.** Where a result holds just what a record stores (`Concluded`), the record's payload embeds the result type. Its fields are declared once, and its JSON is unchanged. `Evidence` isn't one: it says whether the check `Held`, while the `evidence` record says whether it `failed`, so that a record written before the machine, which says neither, counts as held. crew fills the record from the result. `SecurityReviewed` isn't one either: the `security_review` record keeps its one text field, which crew writes as the findings, one to a line, or "none found" when there are none, so the record's `check` still has a text to accept. After `AddressingSecurity`, crew writes the record again with what was done about each finding under it; a later record replaces the earlier, as today. No migration is needed. Where crew adds to the result (a finding's number and review, the record an outcome's finding has), the record keeps its own type, and crew fills it from the result. The two can still share a part: an outcome's `Handling`, what was done about the finding, is embedded in both. crew never reads a returned outcome's words. Where a person reads the outcome, crew writes the sentence from the fields, in the style of implementer.md's forms. A record `crew outcome` wrote has no verdict, and keeps its words and what crew read from them then.
+**A result and its record are declared once.** Where a result holds just what a record stores (`Concluded`), the record's payload embeds the result type. Its fields are declared once, and its JSON is unchanged. `Evidence` isn't one: it says whether the check `Held`, while the `evidence` record says whether it `failed`, so that a record written before the machine, which says neither, counts as held. crew fills the record from the result. `SecurityReviewed` isn't one either: a review that found something writes a `security_findings` record, whose findings stay open until a later `security_review` says what was done about each. `AddressingSecurity`'s return writes that one, and a clean review writes it at once. While a finding is open, the task goes neither to its evidence nor to its hand-over. The `security_review` record keeps its one text field. No migration is needed. Where crew adds to the result (a finding's number and review, the record an outcome's finding has), the record keeps its own type, and crew fills it from the result. The two can still share a part: an outcome's `Handling`, what was done about the finding, is embedded in both. crew never reads a returned outcome's words. Where a person reads the outcome, crew writes the sentence from the fields, in the style of implementer.md's forms. A record `crew outcome` wrote has no verdict, and keeps its words and what crew read from them then.
 
 ### Step types
 
@@ -1081,6 +1086,16 @@ func (s Observing) Nothing(Observed) SecurityReviewing { return SecurityReviewin
 func (s Observing) Skipped() SecurityReviewing         { return SecurityReviewing{} }  // PRE_PR_REVIEW is no
 
 func (AddressingObserver) Addressed(Addressed) SecurityReviewing { return SecurityReviewing{} }
+
+// RiskRaised: the task's risk was raised to high before its PR opened, and the
+// task had skipped the exhale or the observer, which a high-risk task doesn't.
+// raisable is in Observing, SecurityReviewing, GatheringEvidence and OpeningPR.
+func (raisable) RiskRaised() Exhaling { return Exhaling{} }
+
+// SecurityOwed: a finding of the security review is still open, or the task was
+// raised to high before its PR opened, and it has no security review.
+func (GatheringEvidence) SecurityOwed() SecurityReviewing { return SecurityReviewing{} }
+func (OpeningPR) SecurityOwed() SecurityReviewing         { return SecurityReviewing{} }
 
 func (SecurityReviewing) Found(SecurityReviewed) AddressingSecurity  { return AddressingSecurity{} } // the return holds findings
 func (SecurityReviewing) Nothing(SecurityReviewed) GatheringEvidence { return GatheringEvidence{} }  // it holds none
@@ -1436,7 +1451,7 @@ Every fact a move is decided from today, built from what `tickTask` (with `moved
 | Fact | Read today by | Record that holds it | Decides |
 |---|---|---|---|
 | `kind` | dispatch (the spike branch is the worker's) | front matter, the brief's | dispatch or dispatch a spike; a fix's checks in `Implementing` |
-| `risk` | the worker, through `crew config` | front matter, the brief's | `SecurityReviewing.Skipped` |
+| `risk` | the worker, through `crew config` | front matter, the brief's | `SecurityReviewing.Skipped`, `RiskRaised`, `SecurityOwed` |
 | `pre_pr_review` | the worker, through `crew config` | front matter, the brief's | `Exhaling.Skipped`, `Observing.Skipped` |
 | `pr_mode` | the worker | front matter, the brief's | `GatheringEvidence.AllHeld` or `AllHeldNoPR`; `gh pr ready` at the first hand-over |
 | `auto_review` | the worker, through `crew config` | front matter, the lead's | the reviews a pass may run (`AUTO_REVIEWS`): `AddressingReview.ReviewAgain` or `OutOfBudget`, `GatheringEvidence.AllHeldForReview`, `OpeningPR.NoReview` |
@@ -1480,7 +1495,7 @@ Every fact a move is decided from today, built from what `tickTask` (with `moved
 | evidence | `crew hand-over` | `evidence` records (goal 002), from `GatheringEvidence`'s return | `GatheringEvidence`'s moves, `HandingOver` |
 | user checks | `crew hand-over` | `user_check` records | the same |
 | automated reviews, findings, outcomes | `crew hand-over`, the worker | `automated_review` and `finding` records, from `Reviewing`'s return, and `outcome` records, from `AddressingReview`'s | `Reviewing`'s moves, `AddressingReview`'s, and [the review budget](#a-review-pass) |
-| security review | `crew hand-over` | `security_review` records, from `SecurityReviewing`'s return and then `AddressingSecurity`'s | `SecurityReviewing`'s moves, `HandingOver` |
+| security review | `crew hand-over` | `security_findings` records, from `SecurityReviewing`'s return, and `security_review` records, from its return when it's clean and from `AddressingSecurity`'s | `SecurityReviewing`'s moves, `SecurityOwed`, `HandingOver` |
 
 ### Liveness
 
@@ -1685,7 +1700,7 @@ Per kind of move:
 | crew's own (`CheckingSize`, `MergingBase`, `Restacking`, `Retargeting`, `HandingOver`) | crew finishes the move it's making: none waits on a model, and each takes seconds | | the next driver makes the move again: each starts from git and the records | |
 | outside moves (dispatch, answer, merge, abandon, round) | dispatch waits; the rest are recorded and made after the resume | | the record that triggers them is still there, so the next tick sees it again | |
 
-**A fixing call that dies partway loses no finding and reviews nothing twice.** A judging step's move is made, with its records (the review, its findings, the `security_review`, the evidence, with each check that failed), before the fixing step's call starts. If `AddressingReview`, `AddressingObserver`, `AddressingSecurity` or `FixingEvidence` is cut short, crashes or hits a usage limit, the findings or failed criteria are on record, and the step's call runs again as for any cut-short call above, with them in its prompt: it carries on from the branch (a commit it made is a fix it can see). The reviewers don't run again, and no review is recorded twice. Only a review cut short itself, before its move, starts again: its reviewers run again, as for any side call. A finding crew has recorded and an outcome not yet recorded is the normal state of a task in `AddressingReview`.
+**A fixing call that dies partway loses no finding and reviews nothing twice.** A judging step's move is made, with its records (the review, its findings, the `security_findings`, the evidence, with each check that failed), before the fixing step's call starts. If `AddressingReview`, `AddressingObserver`, `AddressingSecurity` or `FixingEvidence` is cut short, crashes or hits a usage limit, the findings or failed criteria are on record, and the step's call runs again as for any cut-short call above, with them in its prompt: it carries on from the branch (a commit it made is a fix it can see). The reviewers don't run again, and no review is recorded twice. Only a review cut short itself, before its move, starts again: its reviewers run again, as for any side call. A finding crew has recorded and an outcome not yet recorded is the normal state of a task in `AddressingReview`.
 
 A merge or abandon while a call runs: the driver, which reads the ledger while it waits, ends the call (`cut_short`) and makes the move; if the driver had died, the next one does. What the call returned is dropped, since its work, a push say, could bring back a branch GitHub deleted. An abandoned task's call isn't resumed. A merge or abandon of a `Stopped` task runs no call, so it only makes the move.
 
