@@ -684,15 +684,6 @@ func TestStatusRowHasADrivenTasksStatus(t *testing.T) {
 	}
 }
 
-// A task its step has finished has no row, whatever its file says.
-func TestStatusLeavesOutATaskItsStepHasFinished(t *testing.T) {
-	c, task := nowLedger(t)
-	add(t, task, Record{Payload: &Stepped{Step: "abandoned", Move: "Abandon"}})
-	if text := plainText(reportOn(c)); strings.Contains(text, "001-task") {
-		t.Errorf("crew status shows the finished 001-task:\n%s", text)
-	}
-}
-
 // A task's row says what its worker last said it's doing, and how long ago:
 // in its notes in the plain text, and in the live view only in the strip, when
 // the cursor is on it.

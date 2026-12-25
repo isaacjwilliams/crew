@@ -106,6 +106,15 @@ func TestWaitingOf(t *testing.T) {
 	}
 }
 
+// The report leaves out a task its step has finished, whatever its file says.
+func TestReportLeavesOutATaskItsStepHasFinished(t *testing.T) {
+	c, task := nowLedger(t)
+	add(t, task, Record{Payload: &Stepped{Step: "abandoned", Move: "Abandon"}})
+	if rows := reportOn(c).Projects[0].Rows; len(rows) != 0 {
+		t.Errorf("the report has rows for %v, want none", rowIDs(rows))
+	}
+}
+
 func TestWaitingOnUserWording(t *testing.T) {
 	for _, tc := range []struct {
 		w    waitingOnUser
