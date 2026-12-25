@@ -10,11 +10,14 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
-// prompts are the steps' prompts, prompts/<step>.md. They're built into the
+// prompts are the steps' prompts, prompts/<step>.md, and what a review's
+// reviewers are given (briefReviewer), prompts/review-*.md. They're built into the
 // binary, so a prompt always explains the result type its call is held to.
-// Each repeats the instructions agents/implementer.md gives for its step, for as
-// long as workers run from that file: change both together. A test compares
-// some of the words they share, not all.
+//
+// Each step's prompt repeats the instructions agents/implementer.md gives for it,
+// for as long as workers run from that file: change both together. A test
+// compares some of the words they share, not all. The reviewers' files repeat the
+// pr-review skill's in the same way.
 //
 //go:embed prompts/*.md
 var prompts embed.FS

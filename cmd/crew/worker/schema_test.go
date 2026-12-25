@@ -87,16 +87,50 @@ func TestSchemaRefusesANegativeCount(t *testing.T) {
 	}
 }
 
-// TestSchemaTakesAFindingThatRepeatsAnother checks that a reviewer's finding
-// can name the earlier one it repeats, and needn't.
-func TestSchemaTakesAFindingThatRepeatsAnother(t *testing.T) {
-	schema := Schema[Reviewed]()
-	for _, repeats := range []string{`,"repeats":"1.2"`, ``} {
-		ret := `{"result":{"from":"a","head":"b","fork":"a","reviewers":["claude"],"findings":[{"reviewer":"claude","severity":"must fix","title":"T"` + repeats + `}]}}`
-		if err := agenttest.MeetsSchema(schema, []byte(ret)); err != nil {
-			t.Errorf("the schema refuses %s: %v", ret, err)
+// TestReviewersSchemasRequireEveryFieldOfAReport checks that neither reviewer can
+// leave out a field crew would then read as empty. Codex takes no schema with an
+// optional field, wherever it is, so only the Claude reviewer's return has any.
+func TestReviewersSchemasRequireEveryFieldOfAReport(t *testing.T) {
+	for name, tt := range map[string]struct {
+		schema   []byte
+		optional []string
+	}{
+		"claude": {Schema[Report](), []string{"question", "result"}},
+		"codex":  {CodexSchema(), nil},
+	} {
+		var schema any
+		if err := json.Unmarshal(tt.schema, &schema); err != nil {
+			t.Fatal(err)
+		}
+		if got := optionalFields(schema); !slices.Equal(got, tt.optional) {
+			t.Errorf("%s's schema leaves %q out of its objects' required fields, want %q", name, got, tt.optional)
 		}
 	}
+}
+
+// optionalFields are the properties that the objects in schema, at any depth,
+// don't require.
+func optionalFields(schema any) []string {
+	var optional []string
+	switch s := schema.(type) {
+	case []any:
+		for _, v := range s {
+			optional = append(optional, optionalFields(v)...)
+		}
+	case map[string]any:
+		properties, _ := s["properties"].(map[string]any)
+		required, _ := s["required"].([]any)
+		for name := range properties {
+			if !slices.Contains(required, any(name)) {
+				optional = append(optional, name)
+			}
+		}
+		for _, v := range s {
+			optional = append(optional, optionalFields(v)...)
+		}
+	}
+	slices.Sort(optional)
+	return optional
 }
 
 // TestEachCallsSchemaTakesTheResultItsMovesTake checks each call's schema
@@ -114,12 +148,16 @@ func TestEachCallsSchemaTakesTheResultItsMovesTake(t *testing.T) {
 			t.Errorf("%s's moves take %d result types, not one: %v", c.Name(), len(results), results)
 			continue
 		}
-		ret, err := json.Marshal(map[string]any{"result": filled(results[0], "text").Interface()})
+		result := results[0]
+		if result == reflect.TypeFor[Reviewed]() {
+			result = reflect.TypeFor[Report]() // crew makes the Reviewed from the reviewers' reports
+		}
+		ret, err := json.Marshal(map[string]any{"result": filled(result, "text").Interface()})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if err := agenttest.MeetsSchema(c.Call().Schema, ret); err != nil {
-			t.Errorf("%s's schema refuses a %s: %v", c.Name(), results[0].Name(), err)
+			t.Errorf("%s's schema refuses a %s: %v", c.Name(), result.Name(), err)
 		}
 		other := []byte(`{"result":{"answer":"yes"}}`)
 		if err := agenttest.MeetsSchema(c.Call().Schema, other); !errors.Is(err, agent.ErrNoResult) {

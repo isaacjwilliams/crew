@@ -177,6 +177,8 @@ The Claude reviewer always runs. Codex runs alongside it when `crew config CODEX
 `project`) prints `yes`; that's the only thing the setting decides. Launch Codex first, so the two run at the same time.
 They're isolated: pass nothing from one to the other while both run.
 
+<!-- cmd/crew/prompts/review-change.md says the same to the reviewers crew's driver runs: change both. -->
+
 **Codex.** Write this prompt to `codex-prompt-0.md` in the briefing's directory, with both paths written out in full:
 
 > Adversarially review the work described in `<briefing path>`. Follow the rubric at `${CLAUDE_SKILL_DIR}/rubric.md`

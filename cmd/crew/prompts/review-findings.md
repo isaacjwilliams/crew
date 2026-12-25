@@ -1,0 +1,11 @@
+- `findings`: one entry for each defect, with all its instances in that entry. None (`[]`) means you found nothing wrong. crew keeps each entry as you wrote it, under your name, beside the other reviewer's when there is one: it joins, drops and rewords none.
+  - `title`: the defect in a few words.
+  - `severity`: how much it matters, as one of these. crew takes no other word.
+    - `must fix`: correctness, data loss, security, authorization, production failure, or material regression.
+    - `should fix`: substantial maintainability, testing, performance, or design issue that belongs in the current work.
+    - `fix later`: valid improvement beyond what this change needs to be complete.
+    - `nitpick`: low-impact clarity or consistency issue.
+  - `pre_existing`: true when the rubric has you tag the finding `pre-existing`: it already fails the same way at the fork point. Otherwise false. It doesn't change the severity.
+  - `repeats`: the finding of an earlier review that this one repeats, as `<review>.<finding>`: `2.1` for finding 1 of review 2. Give `""` when it repeats none, and always when this prompt names no earlier reviews.
+  - `place`: where it points, as `path:line`, with the path from the top of the repo. When it isn't about a line, say what it's about: the PR's description, say.
+  - `text`: the rest of the finding, as the rubric's `Findings` section asks for it: the failure or cost, the code path, the causal chain, the smallest correction, the class of defect and each instance. crew takes the severity, the tag and the repeat from their own fields alone, whatever the words here say.
