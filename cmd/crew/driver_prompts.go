@@ -44,5 +44,10 @@ func stepPrompt(t Task, step worker.Caller) (string, error) {
 		}
 		vals["WORK_START"] = own.since
 	}
+	if strings.Contains(string(b), "{{COMMENTS}}") {
+		if vals["COMMENTS"], err = commentsTold(t); err != nil {
+			return "", err
+		}
+	}
 	return fillIn(string(b), vals), nil
 }

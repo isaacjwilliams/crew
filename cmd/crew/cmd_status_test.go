@@ -672,6 +672,18 @@ func reportOn(c *Crew) statusReport {
 	return buildReport(c, []string{"p"}, othersWaiting, false, statusReads{})
 }
 
+// A driven task's row has the status its step gives it, not the one in its file.
+func TestStatusRowHasADrivenTasksStatus(t *testing.T) {
+	c, task := nowLedger(t)
+	add(t, task, Record{Payload: &Stepped{Step: "with-user", Move: "HandedOver"}})
+	stuck, _, _ := stuckTask(t)
+	for want, c := range map[string]*Crew{"pr-open": c, "unknown": stuck} {
+		if row := rowText(t, reportOn(c), "001-task"); !strings.Contains(row, "001-task  "+want) {
+			t.Errorf("001's row = %q, want its status to be %s", row, want)
+		}
+	}
+}
+
 // A task's row says what its worker last said it's doing, and how long ago:
 // in its notes in the plain text, and in the live view only in the strip, when
 // the cursor is on it.

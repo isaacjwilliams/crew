@@ -29,9 +29,9 @@ func Data(s Step) (json.RawMessage, error) {
 	return b, nil
 }
 
-// everyStep holds one of each step, for Load to find by its name. A step
+// EveryStep holds one of each step: Load finds one here by its name. A step
 // missing here fails TestEveryStepIsStoredAndLoadsBackAsItself.
-var everyStep = []Step{
+var EveryStep = []Step{
 	Implementing{}, Exhaling{}, CheckingSize{}, ProposingSplit{}, SizeQuestion{},
 	Observing{}, AddressingObserver{}, SecurityReviewing{}, AddressingSecurity{},
 	GatheringEvidence{}, FixingEvidence{}, OpeningPR{},
@@ -43,14 +43,14 @@ var everyStep = []Step{
 // Load reads a step back from its name and its Data. It refuses a name it
 // doesn't know, as from a newer crew, and fields its step doesn't have.
 func Load(name string, data json.RawMessage) (Step, error) {
-	i := slices.IndexFunc(everyStep, func(s Step) bool { return s.Name() == name })
+	i := slices.IndexFunc(EveryStep, func(s Step) bool { return s.Name() == name })
 	if i < 0 {
 		return nil, fmt.Errorf("no step is named %q", name)
 	}
 	if len(data) == 0 {
 		data = json.RawMessage("{}") // so a step that goes back to another refuses to have none
 	}
-	s := reflect.New(reflect.TypeOf(everyStep[i]))
+	s := reflect.New(reflect.TypeOf(EveryStep[i]))
 	if err := decode(data, s.Interface()); err != nil {
 		return nil, fmt.Errorf("step %s: %w", name, err)
 	}

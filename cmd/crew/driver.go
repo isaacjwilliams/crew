@@ -238,7 +238,13 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 	case worker.BaseQuestion:
 		return d.answered(s.Question, func(string) worker.Step { return s.Answered() })
 	case worker.WithUser:
-		return d.followBase(place.records, s)
+		// The base first, so a round's work starts from where the branch belongs.
+		if next, err := d.followBase(place.records, s); err != nil || next != nil {
+			return next, err
+		}
+		if len(pendingRounds(place.records, worker.Answering{})) > 0 {
+			return &stepMove{"Comments", s.Comments()}, nil
+		}
 	}
 	return nil, nil
 }

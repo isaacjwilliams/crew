@@ -42,7 +42,7 @@ The coordination state for the crew: the `lead`, `implementer` workers, `casual-
 
 `crew show` prints a file you'd read without your typing its path: a type word, then what names the file. `crew show task 7` (or `crew show 7`), `proposal <id>`, `goal <id>`, `memory`, `memory-suggestions`, and `file <name>` for a file in `reports/`, `logs/`, or `news/` (`crew help` lists them all). `crew path` takes the same and prints the path.
 
-A task, goal or proposal shows as what it says and what crew recorded of it. HTML comments are left out, as is any section with nothing under it, and the front matter is cut to the fields a reader acts on (`status`, `kind`, `risk`, `pr`, `depends_on` and the like), not crew's bookkeeping, such as a worker's session or a SHA. To read the whole file, open the one `crew path` names; `crew get` reads any one field. The other kinds print as they are on disk.
+A task, goal or proposal shows as what it says and what crew recorded of it. HTML comments are left out, as is any section with nothing under it, and the front matter is cut to the fields a reader acts on (`status`, `kind`, `risk`, `pr`, `depends_on` and the like), not crew's bookkeeping, such as a worker's session or a SHA. To read the whole file, open the one `crew path` names; `crew get` reads any one field. For a task a driver runs, both give the `status` its step gives it, not the file's. The other kinds print as they are on disk.
 
 Worktrees live outside both the ledger and the repo, at `$WORK_ROOT/<project>/<task-id>` (default `~/agent-work`). A task's `worktree` is this machine's path: when the task moves to another machine, `crew followup` makes the worktree there, from the branch on origin, and records the new path. A goal's goal lead reads the code in a detached checkout beside them, `$WORK_ROOT/<project>/_goal-<goal-id>`, and the lead in `$WORK_ROOT/<project>/_lead`, which `crew checkout <project>` brings up to date.
 
@@ -65,9 +65,13 @@ Only the machine named in `host` changes the ledger. On any other, `crew` reads 
 | `done` | a spike's conclusion is recorded (see Kinds of task) | `crew hand-over` |
 | `abandoned` | dropped | you or the lead via `crew set` |
 
+A task a driver runs has the status its step gives it, worked out from its `stepped` records, until its merge or abandon is on record. The `status` in its file is only what it was left with. No command starts a driver yet.
+
+When crew can't tell the step's status, because it can't read the task's records or a newer crew wrote the step, the task shows as `unknown`, and `crew status` and `crew show` say why. That's no status a task is given: nothing writes it.
+
 Every change of status, whichever command makes it, adds a line `status → <status>` to the task's Log (see Log); setting the status a task already has adds none.
 
-"In flight" means `working`, `needs-input`, `addressing-feedback`, or `pr-open`. "Finished" means `merged`, `done` or `abandoned`; `crew cleanup --merged` and `crew tick` remove the worktree and local branch of a `merged` or `done` task. `MAX_WORKERS` caps how many worker sessions can be running at once, and a goal's `max_in_flight` caps how many of its tasks can be in flight at once (see Goals).
+"In flight" means `working`, `needs-input`, `addressing-feedback`, `pr-open` or `unknown`. "Finished" means `merged`, `done` or `abandoned`; `crew cleanup --merged` and `crew tick` remove the worktree and local branch of a `merged` or `done` task. `MAX_WORKERS` caps how many worker sessions can be running at once, and a goal's `max_in_flight` caps how many of its tasks can be in flight at once (see Goals).
 
 ## Kinds of task
 

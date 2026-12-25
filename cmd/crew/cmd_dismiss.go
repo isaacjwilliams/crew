@@ -18,6 +18,9 @@ used to settle its draft's item (used by leads)`,
 	})
 }
 
+// moveDismissed is the move that ends a reported spike, which crew dismiss makes.
+const moveDismissed = "Dismissed"
+
 // crew dismiss TASK: records that a lead is through with the report of a spike
 // that has concluded, whether it's done or reported. Nothing else dismisses
 // one: a spike stays until a lead has read its report with the user, or used
@@ -62,7 +65,7 @@ func cmdDismiss(c *Crew, args []string) error {
 		// The head is for people: a worktree that's gone holds up no dismissal.
 		head, _ := branchHead(t)
 		r := newRecord("crew dismiss", append(records, dismissed...))
-		if r.Payload, err = newStepped(waiting, stepMove{"Dismissed", waiting.Dismissed()}, head); err != nil {
+		if r.Payload, err = newStepped(waiting, stepMove{moveDismissed, waiting.Dismissed()}, head); err != nil {
 			return fail("%v", err)
 		}
 		dismissed = append(dismissed, r)

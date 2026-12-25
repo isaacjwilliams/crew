@@ -252,10 +252,10 @@ func (c *Crew) retargetRestacked(p *Project, t Task, reason, base string) error 
 // the rebase, commit: the branch here moves to it, in the worktree wt, and the
 // task to its new base. A task given another branch meanwhile has its worktree
 // left on one instead (reattach). It records the base only while the task is as
-// the restack found it (taskAsFound): a task abandoned, set back or moved
-// meanwhile keeps its own, and its log says why. It says whether the task is on
-// the restack's new base now. Call it with the ledger lock held; the caller ends
-// the restack once it's done with it.
+// the restack found it (pr-open, and branchAsFound): a task abandoned, set back
+// or moved meanwhile keeps its own, and its log says why. It says whether the
+// task is on the restack's new base now. Call it with the ledger lock held; the
+// caller ends the restack once it's done with it.
 func finishRestack(t Task, push Record, wt, commit string) (onNewBase bool, err error) {
 	rs := push.Restack()
 	cantRecord := func(err error) error {
@@ -279,7 +279,7 @@ func finishRestack(t Task, push Record, wt, commit string) (onNewBase bool, err 
 	case base == rs.NewBase && baseSHA == rs.Onto:
 		// Recorded, Log line and all, before crew was stopped.
 		return true, nil
-	case !rs.taskAsFound(ls):
+	case t.Status() != PROpen || !rs.branchAsFound(ls):
 		t.Log(line + ", but the task changed meanwhile, so crew recorded no new base")
 		return false, nil
 	}
@@ -340,15 +340,14 @@ func (rs *Restack) recordBase(t Task, ls []string, line string) error {
 	return nil
 }
 
-// taskAsFound says whether the task, whose file's lines are ls, is as the
-// restack found it: pr-open, on its branch, its base and the base_sha the
-// restack moves from.
-func (rs *Restack) taskAsFound(ls []string) bool {
-	status, _ := lookupKey(ls, "status")
+// branchAsFound says whether the task, whose file's lines are ls, is where the
+// restack found it: on its branch, its base and the base_sha the restack moves
+// from.
+func (rs *Restack) branchAsFound(ls []string) bool {
 	branch, _ := lookupKey(ls, "branch")
 	base, _ := lookupKey(ls, "base")
 	baseSHA, _ := lookupKey(ls, "base_sha")
-	return Status(status) == PROpen && branch == rs.Branch && base == rs.Base && baseSHA == rs.Cut
+	return branch == rs.Branch && base == rs.Base && baseSHA == rs.Cut
 }
 
 // finishCutShort finishes stopped, a restack of t that crew was stopped in: one

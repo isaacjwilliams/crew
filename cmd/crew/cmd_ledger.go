@@ -127,8 +127,11 @@ func cmdList(c *Crew, args []string) error {
 		return err
 	}
 	for _, t := range c.tasks(scope) {
-		st := t.Get("status")
-		if want != "" && st != want {
+		st, err := t.readStatus()
+		if err != nil {
+			warn("%s: %v", t.ID(), err)
+		}
+		if want != "" && string(st) != want {
 			continue
 		}
 		fmt.Printf("%-14s %-34s %-20s %s\n", cut(t.Project(), 14), cut(t.ID(), 34), st, t.Get("title"))
@@ -358,6 +361,13 @@ func cmdGet(c *Crew, args []string) error {
 	if len(args) < 2 || args[1] == "" {
 		return fail("key required")
 	}
+	if s := t.stepStatus(); args[1] == "status" && s.driven {
+		if s.err != nil {
+			return fail("%s: %v", t.ID(), s.err)
+		}
+		fmt.Println(s.status)
+		return nil
+	}
 	if v, ok := t.Lookup(args[1]); ok {
 		fmt.Println(v)
 	}
@@ -454,10 +464,11 @@ func (c *Crew) checkTaskSet(t Task, key, value string) (string, error) {
 			return "", err
 		}
 	}
-	// Once a spike's step gives its status, crew set only abandons the spike, and
-	// takes it back to that status.
+	// Once a spike's driver has its conclusion, crew set only abandons the spike,
+	// and takes it back to the status its step gives.
 	if key == "status" && t.Kind() == KindSpike && Status(value) != Abandoned {
-		if given := t.stepStatus(); given != "" {
+		records, _ := t.Records() // SetStatus refuses when they can't be read
+		if given := statusOfStep(records).status; given == Reported || given.Delivered() {
 			if t.Status() != Abandoned {
 				return "", fail("%s's step makes it '%s', so crew set can only abandon it", t.ID(), given)
 			}
