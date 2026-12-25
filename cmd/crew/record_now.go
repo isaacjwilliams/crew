@@ -37,12 +37,12 @@ func nowLine(r Record) bool { return r.NowLine() != nil }
 // currentNowLine is the line a task's worker last recorded, unless the task's
 // status changed after it: a line from an earlier stage would be out of date.
 func currentNowLine(records []Record) (Record, bool) {
+	history := statusHistory(records)
 	// By its ID, since a driven task's change is made by a step's record.
-	lastChangeID := ""
-	if history := statusHistory(records); len(history) > 0 {
-		lastChangeID = history[len(history)-1].ID
+	changesStatus := func(r Record) bool {
+		return slices.ContainsFunc(history, func(change Record) bool { return change.ID == r.ID })
 	}
-	r, ok := newest(records, func(r Record) bool { return nowLine(r) || r.ID == lastChangeID })
+	r, ok := newest(records, func(r Record) bool { return nowLine(r) || changesStatus(r) })
 	return r, ok && nowLine(r)
 }
 
