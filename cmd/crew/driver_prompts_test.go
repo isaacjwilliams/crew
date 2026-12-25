@@ -171,14 +171,16 @@ func TestStepPromptIsFilledInFromTheTask(t *testing.T) {
 // long as workers run from that file. These are some that both word the same: when
 // one side changes its words, the other's need the same change.
 func TestStepPromptsAgreeWithTheImplementersProfile(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t)
 	profile := implementerMD(t)
 	_, after, _ := strings.Cut(profile, "**Write tests to the narrowest-layer rule.** ")
 	testRules, _, found := strings.Cut(after, "Then implement in logical commits")
 	if !found {
 		t.Fatal("agents/implementer.md has no test rules")
 	}
-	for step, shared := range map[string][]string{
-		"implementing": append(strings.Split(testRules, "\n"),
+	for step, shared := range map[worker.Caller][]string{
+		worker.Implementing{}: append(strings.Split(testRules, "\n"),
 			"your first commit adds tests that pass on the code as it is",
 			"whose assertions later commits update so the diff shows what changed. Run them and see them pass before you commit.",
 			"Commit a test that reproduces the defect and fails on the code as it is, before the fix commit: run it and keep the failing output. The fix commit then makes it pass.",
@@ -186,20 +188,20 @@ func TestStepPromptsAgreeWithTheImplementersProfile(t *testing.T) {
 			"`git push -u origin HEAD` the first time and `git push` after that",
 			"AGENTS.md has you run a review agent of the project's own",
 		),
-		"exhaling": {
+		worker.Exhaling{}: {
 			"`/simplify the changes in <fork>..HEAD`",
 			"start each one with `model: \"sonnet\"`. This is for these agents only.",
 			"anything that changes behaviour, touches lines your branch didn't change, or crosses a bound",
 			"commit what's left on its own (`Simplify …`, in the project's commit style)",
 		},
-		"proposing-split": {
+		worker.ProposingSplit{}: {
 			"a sequence of smaller tasks that together replace this branch",
 			"what a person gets from it, described as the task's Goal would, not by what the code changes",
 			"a piece starts from the code already written rather than rebuilding it",
 			"why it should come back clean on its own: it has one concern, and it's under `MAX_PR_LINES`",
 		},
 		// All of the profile's spike workflow but its two crew commands.
-		"trying": {
+		worker.Trying{}: {
 			"A spike answers a question that another task's objective or gates rest on, by trying a path. Its code is thrown away: what lasts is your report in the task file, which whoever owns that draft (the task's `informs`) reads beside any other spikes' conclusions. The brief's Plan says what to try and its time box; its Acceptance criteria say what would answer the question.",
 			"in your worktree, within the time box.",
 			"Commit as you go, but only locally: never push. A spike leaves nothing in the shared repo. Write the quickest code that answers the question. Tests, the observer, a PR, automated review and `## Evidence` are for builds, so skip them. If the time box runs out, stop and report what you have.",
@@ -210,7 +212,7 @@ func TestStepPromptsAgreeWithTheImplementersProfile(t *testing.T) {
 			"`not answered in the time box: …`",
 			"with a pointer to",
 		},
-		"gathering-evidence": {
+		worker.GatheringEvidence{}: {
 			"run what shows it holds on your committed branch (what shows it needn't be a test the suite keeps)",
 			"So write it as you would on the PR: never mention the ledger, task files, agents or crew, and never give a path on your disk.",
 			"then `To try:` and exactly what to try",
@@ -220,14 +222,14 @@ func TestStepPromptsAgreeWithTheImplementersProfile(t *testing.T) {
 			"put each Markdown line it prints in the evidence it shows, as it is: an image's line shows it on the PR.",
 		},
 	} {
-		name := "prompts/" + step + ".md"
-		prompt, err := prompts.ReadFile(name)
+		name := step.Name() + "'s prompt"
+		prompt, err := stepPrompt(task, step)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, words := range shared {
 			words = strings.TrimSpace(words)
-			for file, text := range map[string]string{name: string(prompt), "agents/implementer.md": profile} {
+			for file, text := range map[string]string{name: prompt, "agents/implementer.md": profile} {
 				if !strings.Contains(text, words) {
 					t.Errorf("%s lacks %q: change %s and agents/implementer.md together", file, words, name)
 				}

@@ -16,10 +16,11 @@ import (
 //
 // Each step's prompt repeats the instructions agents/implementer.md gives for it,
 // for as long as workers run from that file: change both together. A test
-// compares some of the words they share, not all. The reviewers' files repeat the
-// pr-review skill's in the same way.
+// compares some of the words they share, not all. What several steps' prompts say
+// word for word is in prompts/shared. The reviewers' files repeat the pr-review
+// skill's in the same way.
 //
-//go:embed prompts/*.md
+//go:embed prompts/*.md prompts/shared/*.md
 var prompts embed.FS
 
 // stepPrompt is what step's call is asked to do: the step's procedure, and what
@@ -34,7 +35,12 @@ func stepPrompt(t Task, step worker.Caller) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	vals := map[string]string{"TASK": t.ID(), "PROJECT": t.Project(), "BASE": t.Base(), "KIND": string(t.Kind()), "PLAN": t.Section("## Plan")}
+	testRules, err := prompts.ReadFile("prompts/shared/test-rules.md")
+	if err != nil {
+		return "", err
+	}
+	vals := map[string]string{"TASK": t.ID(), "PROJECT": t.Project(), "BASE": t.Base(), "KIND": string(t.Kind()), "PLAN": t.Section("## Plan"),
+		"TEST_RULES": strings.TrimSpace(string(testRules))}
 	if strings.Contains(string(b), "{{WORK_START}}") {
 		// A parent rebased or deleted on origin leaves origin/<base> no guide to
 		// where the task's own work starts, so the prompt names the commit.
