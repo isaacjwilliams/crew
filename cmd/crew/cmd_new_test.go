@@ -462,6 +462,15 @@ func draftToLearn(t *testing.T) (r recorder, open, settled Record) {
 	return r, open, settled
 }
 
+// A value that holds a {{KEY}} of its own goes in as it is, so what one value
+// says never pulls in another.
+func TestFillInLeavesAKeyInsideAValue(t *testing.T) {
+	got := fillIn("{{A}} and {{B}}\n", map[string]string{"A": "a {{B}}", "B": "a {{A}}"})
+	if want := "a {{B}} and a {{A}}"; got != want {
+		t.Errorf("the template is filled in as %q, want %q", got, want)
+	}
+}
+
 // A spike opened for a draft's item is tied to it by a record in the draft's
 // records, which leaves the item open.
 func TestNewTiesASpikeToTheItemItAnswers(t *testing.T) {
