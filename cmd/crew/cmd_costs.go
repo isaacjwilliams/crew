@@ -633,7 +633,7 @@ type taskSpend struct {
 	unrated bool
 }
 
-// wholeTasks are the tasks that merged or were done from one time to another
+// wholeTasks are the tasks that finished (finishOf) from one time to another
 // whose spend this machine's transcripts hold whole, by task ID
 // ("<project>/<task>"), each with nothing spent yet, and how many it left out.
 // A task begun before the transcripts are complete may have lost sessions to
@@ -691,15 +691,26 @@ func latestFinish(finish Record, other tenure) time.Time {
 	return at
 }
 
-// finishOf is the task's last change of status to merged or done, or a zero
-// Record if it isn't merged or done.
+// finishOf is the change of status that finished the task, or a zero Record if
+// it isn't finished: its last to merged or done. A spike a driver ran finished
+// when it reported, since dismissing its report takes no work. One that was done
+// before a driver took it on had finished by then.
 func finishOf(t Task) (Record, error) {
-	if !t.Status().Delivered() {
+	if st := t.Status(); !st.Delivered() && st != Reported {
 		return Record{}, nil
 	}
 	changes, err := t.StatusHistory()
 	if err != nil {
 		return Record{}, err
+	}
+	for i, r := range slices.Backward(changes) {
+		if r.StatusChanged().To != Reported {
+			continue
+		}
+		if i > 0 && changes[i-1].StatusChanged().To == Done {
+			return changes[i-1], nil
+		}
+		return r, nil
 	}
 	finish, _ := lastChange(changes, Status.Delivered)
 	return finish, nil
