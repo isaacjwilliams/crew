@@ -30,12 +30,12 @@ func readFixed(step worker.FixingEvidence) reading {
 		var once sync.Once
 		var move stepMove
 		var refusal error
-		got.next = func(d driver) (stepMove, error) {
+		got.next = func(d driver) (stepMove, []Payload, error) {
 			once.Do(func() { move, refusal = d.afterFixing(step, r) })
-			return move, refusal
+			return move, nil, refusal
 		}
 		got.stepCheck = func(d driver, records []Record) error {
-			_, err := got.next(d)
+			_, _, err := got.next(d)
 			return errors.Join(namesHead(records, r.Head), err)
 		}
 	})

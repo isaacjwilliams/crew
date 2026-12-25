@@ -1395,7 +1395,7 @@ func TestReadingOfASecurityReview(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if next, err := got.next(driver{}); err != nil || next != want {
+		if next, _, err := got.next(driver{}); err != nil || next != want {
 			t.Errorf("%s makes the move %+v, %v, want %+v", result, next, err, want)
 		}
 	}

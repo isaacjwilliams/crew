@@ -21,15 +21,15 @@ type stepMove struct {
 }
 
 // returned is what crew takes from a call's return: the question it asks or,
-// with none, the move its result leads to, the records the result becomes, and
-// the work its step does with the result before that move.
+// with none, the move its result leads to with the records the result becomes,
+// and the work its step does with the result before that move.
 type returned struct {
 	question string
-	// next is the move the result leads to. It's asked for as the move is made,
-	// since some steps' moves depend on the task too.
-	next    func(driver) (stepMove, error)
+	// next is the move the result leads to, and what the result puts on record
+	// with it. It's asked for as the move is made, since some steps' moves and
+	// records depend on the task too.
+	next    func(driver) (stepMove, []Payload, error)
 	asks    *resultQuestion   // in place of next, for a result that has crew ask a question
-	records []Payload         // what the result puts on record, with next's move
 	news    func(Task) string // what leads hear of the task once next is made, nil for nothing
 	commits []worker.Commit   // every commit its result names
 	// stepCheck is the step's own check of the result, nil when it has none or crew
@@ -105,20 +105,19 @@ var readingOf = func(step worker.Step) reading {
 		return readResult(checkReport, func(*returned, worker.Report) {})
 	case worker.Answering:
 		return readResult(checkAnswered, func(got *returned, r worker.Answered) {
-			got.next = func(driver) (stepMove, error) { return stepMove{"Answered", s.Answered(r)}, nil }
+			got.next = func(driver) (stepMove, []Payload, error) { return stepMove{"Answered", s.Answered(r)}, nil, nil }
 			got.work = func(d driver) error { return d.postReplies(r.Replies) }
 		})
 	case worker.FixingCI:
 		return readResult(checkCIExplained, func(got *returned, r worker.CIExplained) {
-			got.next = func(driver) (stepMove, error) { return stepMove{"Explained", s.Explained(r)}, nil }
+			got.next = func(driver) (stepMove, []Payload, error) { return stepMove{"Explained", s.Explained(r)}, nil, nil }
 			got.work = func(d driver) error { return d.settleRedCI(r) }
 		})
 	case worker.Trying:
 		return readResult(checkConcluded, func(got *returned, r worker.Concluded) {
-			got.next = func(d driver) (stepMove, error) {
-				return stepMove{"Concluded", s.Concluded(r, reportsTo(d.task))}, nil
+			got.next = func(d driver) (stepMove, []Payload, error) {
+				return stepMove{"Concluded", s.Concluded(r, reportsTo(d.task))}, []Payload{&Concluded{Conclusion: oneLine(r.Conclusion)}}, nil
 			}
-			got.records = []Payload{&Concluded{Conclusion: oneLine(r.Conclusion)}}
 			got.news = func(t Task) string { return handedOverNews(t, Reported) }
 		})
 	}
@@ -131,7 +130,7 @@ func readAs[R any](next func(R) stepMove) reading { return readChecked(next, nil
 // readChecked is readAs for a step with a check of its own (returned.stepCheck).
 func readChecked[R any](next func(R) stepMove, check func(driver, []Record, R) error) reading {
 	return readResult(check, func(got *returned, r R) {
-		got.next = func(driver) (stepMove, error) { return next(r), nil }
+		got.next = func(driver) (stepMove, []Payload, error) { return next(r), nil, nil }
 	})
 }
 
