@@ -168,34 +168,19 @@ func statsOf(t Task, h history) (taskStats, error) {
 	if err != nil {
 		return taskStats{}, err
 	}
-	events := statusEvents(changes)
-	if isDriven(records) {
-		events = needingInputWhileAsked(events, questions)
-	}
 	s := taskStats{
 		task:   t,
 		merged: mergedAt(changes),
 		rounds: feedbackRounds(rounds),
-		prWait: waited(events, changedTo(PROpen), anyChange),
 	}
 	for _, r := range rounds {
 		s.comments += len(r.Comments)
 	}
-	asked := changedTo(NeedsInput)
-	if t.Goal() != "" {
-		// The goal lead answers most of its tasks' workers' questions itself, so
-		// a question waits on the user only from when it's put to them. For a
-		// driven task, these events start each wait, and needingInputWhileAsked's
-		// end it.
-		events = withQuestionsForTheUser(events, questions)
-		asked = event.putToUser
+	waits := waitsByStatus
+	if isDriven(records) {
+		waits = drivenWaits
 	}
-	// A question is answered when the task leaves needs-input, or merges.
-	// crew tick marks a task no driver has run needs-input only once its worker
-	// is idle, so the worker's own changes before then (a review round sent,
-	// say) answer nothing.
-	answered := func(from, to Status) bool { return from == NeedsInput && to != NeedsInput || to == Merged }
-	s.questionWait = waited(events, asked, answered)
+	s.prWait, s.questionWait = waits(changes, questions, t.Goal() != "")
 	s.laterFixes, s.reverts = tally(h.causedBy(t))
 
 	reviews, err := t.AutomatedReviews()
@@ -248,23 +233,45 @@ func statusEvents(changes []Record) []event {
 	return events
 }
 
-// needingInputWhileAsked has a driven task's events read as needs-input while a
-// question waits on the user, as crew tick sets the status of a task no driver
-// has run. A driven task keeps its step's status when a collaborator comments or
-// its CI stays red: pr-open, or addressing-feedback in a round. So its questions'
-// own records say when it waited.
+// waitsByStatus is how long the PR of a task no driver has run waited on the
+// user, and how long its questions did, by its changes of status: crew tick sets
+// needs-input while one is open.
+func waitsByStatus(changes []Record, questions []Item, inGoal bool) (pr, question time.Duration) {
+	events := statusEvents(changes)
+	pr = waited(events, changedTo(PROpen), anyChange)
+	asked := changedTo(NeedsInput)
+	if inGoal {
+		// The goal lead answers most of its tasks' workers' questions itself, so
+		// a question waits on the user only from when it's put to them.
+		events = withQuestionsForTheUser(events, questions)
+		asked = event.putToUser
+	}
+	// A question is answered when the task leaves needs-input, or merges. crew
+	// tick marks a task needs-input only once its worker is idle, so the
+	// worker's own changes before then (a review round sent, say) answer
+	// nothing.
+	answered := func(from, to Status) bool { return from == NeedsInput && to != NeedsInput || to == Merged }
+	return pr, waited(events, asked, answered)
+}
+
+// drivenWaits is waitsByStatus for a task a driver has run. It keeps its step's
+// status when a collaborator comments or its CI stays red: pr-open, or
+// addressing-feedback in a round. So its questions' own records say when they
+// waited, and its PR waits only while none does. A step that needs input waits
+// on the user too, unless the task is in a goal: the goal lead has it then,
+// until a question is put to the user.
 //
 // A wait is time on the clock, so the changes go by their times here, even where
-// the history has a driven task's in another order.
-func needingInputWhileAsked(events []event, questions []Item) []event {
-	type change struct {
+// the history has them in another order.
+func drivenWaits(changes []Record, questions []Item, inGoal bool) (pr, question time.Duration) {
+	type moment struct {
 		at      time.Time
 		to      Status // the task's new status, or "" when a question's wait starts or ends
 		waiting int    // 1 when a question starts to wait on the user, -1 when it's settled
 	}
-	var changes []change
-	for _, e := range events {
-		changes = append(changes, change{at: e.at, to: e.to})
+	var moments []moment
+	for _, e := range statusEvents(changes) {
+		moments = append(moments, moment{at: e.at, to: e.to})
 	}
 	for _, q := range questions {
 		put := putToUserAt(q)
@@ -272,26 +279,25 @@ func needingInputWhileAsked(events []event, questions []Item) []event {
 			continue
 		}
 		// Put to the user again, it's still the one wait, from the first time.
-		changes = append(changes, change{at: put[0], waiting: 1})
+		moments = append(moments, moment{at: put[0], waiting: 1})
 		if settled := q.Settled(); len(settled) > 0 {
-			changes = append(changes, change{at: asLogged(settled[0].At), waiting: -1})
+			moments = append(moments, moment{at: asLogged(settled[0].At), waiting: -1})
 		}
 	}
-	slices.SortStableFunc(changes, func(a, b change) int { return a.at.Compare(b.at) })
-	var out []event
-	var status Status // the task's own
-	waiting := 0      // how many questions wait on the user
-	for _, c := range changes {
-		status = cmp.Or(c.to, status)
-		waiting += c.waiting
+	slices.SortStableFunc(moments, func(a, b moment) int { return a.at.Compare(b.at) })
+	var since time.Time
+	var status Status
+	waiting := 0 // how many questions wait on the user
+	for _, m := range moments {
 		switch {
-		case waiting > 0 && status.InFlight():
-			out = append(out, event{c.at, NeedsInput})
-		case status != "":
-			out = append(out, event{c.at, status})
+		case waiting > 0 && status.InFlight(), status == NeedsInput && !inGoal:
+			question += m.at.Sub(since)
+		case status == PROpen:
+			pr += m.at.Sub(since)
 		}
+		since, status, waiting = m.at, cmp.Or(m.to, status), waiting+m.waiting
 	}
-	return out
+	return pr, question
 }
 
 // putToUserAt is each time a question was put to the user: when it was opened

@@ -139,6 +139,8 @@ func TestStatsOfADrivenTasksWaits(t *testing.T) {
 	answer := func(clock, question string) Record {
 		return timed(t, clock, "crew answer", &Answered{Question: question, Text: "Leave it."})
 	}
+	answeredAtOnce := answer("11:00", "11:00")
+	answeredAtOnce.ID = "11:00, once asked"
 	handedOver := moved("10:00", "HandedOver", worker.WithUser{})
 	merged := timed(t, "15:00", "crew sync", &StatusChanged{To: Merged})
 	const task, goalTask = "---\ngoal:\n---\n## Log\n", "---\ngoal: 001-g\n---\n## Log\n"
@@ -166,10 +168,21 @@ func TestStatsOfADrivenTasksWaits(t *testing.T) {
 				answer("08:40", "08:10"), moved("08:41", moveAnswered, worker.Implementing{}),
 				handedOver, merged,
 			},
-			5 * time.Hour, 11 * time.Minute},
+			5 * time.Hour, 10 * time.Minute},
+		{"a comment answered while the goal lead has the worker's question", []string{goalTask},
+			[]Record{
+				handedOver, ask("11:00", comment), moved("11:10", "Comments", worker.Answering{}),
+				ask("11:20", Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead"}), moved("11:21", "Asked", worker.Asked(worker.Answering{}, "11:20")),
+				answer("11:40", "11:00"), answer("13:00", "11:20"), moved("13:01", moveAnswered, worker.Answering{}),
+				moved("14:00", "HandedOver", worker.WithUser{}), merged,
+			},
+			2 * time.Hour, 40 * time.Minute},
 		{"a comment whose answer starts no round", either,
 			[]Record{handedOver, ask("11:00", comment), answer("13:00", "11:00"), merged},
 			3 * time.Hour, 2 * time.Hour},
+		{"a comment answered within the minute", either,
+			[]Record{handedOver, ask("11:00", comment), answeredAtOnce, merged},
+			5 * time.Hour, 0},
 		{"red CI whose answer starts a round", either,
 			[]Record{
 				handedOver, ask("11:00", redCI), answer("13:00", "11:00"),
