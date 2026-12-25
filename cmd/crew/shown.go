@@ -24,18 +24,22 @@ var shownKeys = []string{
 }
 
 // shownTask is a task as crew show prints it (focusedText), with what crew
-// recorded of it (taskWithRecords).
+// recorded of it (withRecords).
 func shownTask(path string) (string, error) {
-	text, err := taskWithRecords(path)
+	t := Task{Doc{path}}
+	ls, err := t.read()
 	if err != nil {
 		return "", err
 	}
-	ls := splitLines(text)
-	// The file still has the status it was left with.
-	if s := (Task{Doc{path}}).stepStatus(); s.driven {
-		ls = setKey(ls, "status", string(s.status))
+	s := t.stepStatus()
+	if !s.driven {
+		return focusedText(splitLines(t.withRecords(ls))), nil
 	}
-	return focusedText(ls), nil
+	// The file still has the status it was left with.
+	header, body := shortHeader(setKey(ls, "status", string(s.status)))
+	// Only the file's own comments go: a <!-- in what crew recorded, such as an
+	// answer to one of the user's comments, is text that someone wrote.
+	return joinShown(header, splitLines(t.withRecords(withoutComments(body)))), nil
 }
 
 // shownDoc is a goal or proposal as crew show prints it.
@@ -51,8 +55,13 @@ func shownDoc(path string) (string, error) {
 // front matter, then its body without comments and empty sections.
 func focusedText(ls []string) string {
 	header, body := shortHeader(ls)
-	out := append(header, withoutEmptySections(withoutComments(body))...)
-	return strings.Join(trimBlankEnd(out), "\n") + "\n"
+	return joinShown(header, withoutComments(body))
+}
+
+// joinShown is the text of a header and the body under it, less the body's empty
+// sections.
+func joinShown(header, body []string) string {
+	return strings.Join(trimBlankEnd(append(header, withoutEmptySections(body)...)), "\n") + "\n"
 }
 
 // shortHeader is the front matter cut to the shownKeys that have a value, and

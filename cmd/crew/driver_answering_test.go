@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"slices"
@@ -248,5 +249,76 @@ func TestARoundWithALeadsNoteIsNotAnsweredYet(t *testing.T) {
 	}
 	if len(a.started) != 0 {
 		t.Errorf("crew made the calls %+v, want none", a.started)
+	}
+}
+
+// crew show gives what the worker said of each comment a call answered, under
+// the comment in its round, of whatever kind it is and whatever REPLY_TO_THREADS
+// says: for the two rounds one call answers, and for one recorded while a
+// question waits, whose own call answers it.
+func TestCrewShowGivesTheAnswerToEachComment(t *testing.T) {
+	for _, replies := range []string{"yes", "no"} {
+		t.Run("REPLY_TO_THREADS="+replies, func(t *testing.T) {
+			f, task, _ := withUserTask(t)
+			f.setting(t, "REPLY_TO_THREADS="+replies)
+			answering := func(replies ...worker.Reply) func() string {
+				return func() string { return returning(worker.Answered{Replies: replies}) }
+			}
+			a := takingTurns(t,
+				func() string { return asks },
+				answering(
+					worker.Reply{Comment: "review 9", Text: "Renamed both."},
+					worker.Reply{Comment: "inline comment 5", Text: "Renamed in abc1234.\n\nThe test too."},
+					worker.Reply{Comment: "comment 5", Text: "Nothing changed: the API needs it."}),
+				replying("7"))
+
+			commented(t, task, 1,
+				UserComment{Kind: reviewSummary, ID: "9", State: "changes_requested", Text: "Two names."},
+				UserComment{Kind: inlineComment, ID: "5", Path: "a.go", Line: 3, Text: "Rename it."})
+			commented(t, task, 2, convo("5", "Why?"))
+			f.driveTurns(t, task, a)
+			commented(t, task, 3, convo("7", "And this?"))
+			answerOpen(t, task, "Drop it.")
+			f.driveTurns(t, task, a)
+
+			wantShown(t, task, "- Round 1, 2026-12-20 16:00: the user's feedback\n"+
+				"  - review 9 (changes requested)\n    > Two names.\n"+
+				"    - the worker's answer:\n      > Renamed both.\n"+
+				"  - inline comment 5 on `a.go:3`\n    > Rename it.\n"+
+				"    - the worker's answer:\n      > Renamed in abc1234.\n      >\n      > The test too.\n"+
+				"- Round 2, 2026-12-20 16:00: the user's feedback\n"+
+				"  - conversation comment 5\n    > Why?\n"+
+				"    - the worker's answer:\n      > Nothing changed: the API needs it.\n"+
+				"- Round 3, 2026-12-20 16:00: the user's feedback\n"+
+				"  - conversation comment 7\n    > And this?\n"+
+				"    - the worker's answer:\n      > Done for 7.\n")
+		})
+	}
+}
+
+// An answer shows once crew has taken the return, while the step's work still
+// waits on GitHub and the task stays in the step.
+func TestCrewShowGivesAnAnswerThatWaitsOnGitHub(t *testing.T) {
+	f, task, _ := withUserTask(t)
+	swapReading(t, func(s worker.Answering) reading {
+		return func(b json.RawMessage) (returned, error) {
+			got, err := readAs(func(r worker.Answered) stepMove { return stepMove{"Answered", s.Answered(r)} })(b)
+			got.work = listsPRs
+			return got, err
+		}
+	})
+	f.fakes.gh.Down = true
+	commented(t, task, 1, convo("5", "Why?"))
+	f.driveTurns(t, task, takingTurns(t, replying("5")))
+
+	wantSteps(t, task, "answering 1")
+	wantShown(t, task, "    > Why?\n    - the worker's answer:\n      > Done for 5.\n")
+}
+
+// wantShown checks that crew show prints want of the task.
+func wantShown(t *testing.T, task Task, want string) {
+	t.Helper()
+	if got, err := shownTask(task.Path); err != nil || !strings.Contains(got, want) {
+		t.Errorf("crew show prints\n%s (%v)\nwant it to hold\n%s", got, err, want)
 	}
 }
