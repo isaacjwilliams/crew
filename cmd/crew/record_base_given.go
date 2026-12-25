@@ -6,7 +6,7 @@ import "errors"
 // branch exists: with crew set, or through crew split, which gives what was
 // stacked on the split task its last piece. Neither moves the branch, so it may
 // still hold commits of the task it was stacked on that the new base lacks. The
-// driver takes it there from this record (driver.baseToFollow).
+// driver takes it there from this record (driver.settleGivenBase).
 //
 // The base crew records with its own restack isn't one, and nor is a draft's: its
 // branch is cut from its base later. A session that has moved the branch itself
@@ -16,11 +16,12 @@ type BaseGiven struct {
 	From  string `json:"from,omitempty"` // the base it had, if any
 	To    string `json:"to,omitempty"`   // the one it was given; empty when its base was cleared
 	Start string `json:"start"`          // where the task's own commits started then
-	Head  string `json:"head,omitempty"` // the branch's latest commit then; empty when crew couldn't read it
+	Head  string `json:"head,omitempty"` // the branch's latest commit then; empty when crew couldn't read it, and then crew takes the branch as moved
 }
 
 func init() {
 	registerPayload("base_given", &BaseGiven{})
+	registerPayload("base_call", &BaseCall{})
 	registerPayload("base_followed", &BaseFollowed{})
 }
 
@@ -37,39 +38,50 @@ func (g *BaseGiven) check() error {
 
 func (*BaseGiven) adds() string { return kindBaseGiven }
 
-// BaseFollowed, a base_followed record, settles a BaseGiven: the driver found the
-// branch on that base, or sent it to a call to be moved there (Onto). A branch
-// found there has followed its base for good: it keeps its clean restacks, whatever
-// its new parent's branch drops later, and what becomes of its old parent's no longer
-// matters. One that a call left off its base goes to another call only when crew has
-// since tried the rebase there itself, and it stopped.
-type BaseFollowed struct {
+// BaseCall, a base_call record, is a call sent to move the branch to a given base.
+// The base is still to be followed: the call may leave the branch off it.
+type BaseCall struct {
 	Given   string   `json:"given"`             // the BaseGiven record's ID
-	Onto    string   `json:"onto,omitempty"`    // the commit a call was sent to move the branch to; empty when it was there
+	Onto    string   `json:"onto"`              // the commit the call was to move the branch to
 	Leaves  []string `json:"leaves,omitempty"`  // the commits it was to leave: the last ones the branch had of the other bases
 	Stopped bool     `json:"stopped,omitempty"` // the call came because crew's own rebase onto the base stopped
 }
 
-func (r Record) BaseFollowed() *BaseFollowed { p, _ := r.Payload.(*BaseFollowed); return p }
+func (r Record) BaseCall() *BaseCall { p, _ := r.Payload.(*BaseCall); return p }
 
-func (f *BaseFollowed) byCall() bool { return f.Onto != "" }
+func (c *BaseCall) check() error {
+	if c.Given == "" || c.Onto == "" {
+		return errors.New("a base_call record needs its base_given, and the commit the branch was to move to")
+	}
+	return nil
+}
+
+func (c *BaseCall) names() link { return link{c.Given, kindBaseGiven, "follows"} }
+func (*BaseCall) settles() bool { return false }
+func (*BaseCall) lines(r Record) []string {
+	return []string{"sent to a call that moves the branch there " + stamp(r)}
+}
+
+// BaseFollowed, a base_followed record, settles a BaseGiven: the driver found the
+// branch on that base. The branch has followed it for good: it keeps its clean
+// restacks, whatever its new parent's branch drops later, and what becomes of its old
+// parent's no longer matters.
+type BaseFollowed struct {
+	Given string `json:"given"` // the BaseGiven record's ID
+}
+
+func (r Record) BaseFollowed() *BaseFollowed { p, _ := r.Payload.(*BaseFollowed); return p }
 
 func (f *BaseFollowed) check() error {
 	if f.Given == "" {
 		return errors.New("a base_followed record needs its base_given")
-	}
-	if !f.byCall() && (f.Leaves != nil || f.Stopped) {
-		return errors.New("a base_followed record of a call needs the commit the branch was to move to")
 	}
 	return nil
 }
 
 func (f *BaseFollowed) names() link { return link{f.Given, kindBaseGiven, "follows"} }
 func (*BaseFollowed) settles() bool { return true }
-func (f *BaseFollowed) lines(r Record) []string {
-	if f.byCall() {
-		return settledLines(r, "sent to a call that moves the branch there")
-	}
+func (*BaseFollowed) lines(r Record) []string {
 	return settledLines(r, "the branch is there")
 }
 
@@ -79,7 +91,7 @@ func (f *BaseFollowed) lines(r Record) []string {
 // the driver finds it there. Call it with the ledger lock held.
 func (c *Crew) giveBase(t Task, by, to string) error {
 	from := t.Base()
-	if to != from && t.Get("base_sha") != "" {
+	if to != from && t.Get("base_sha") != "" { // it has one once crew made its branch
 		records, err := t.Records()
 		if err != nil {
 			return err

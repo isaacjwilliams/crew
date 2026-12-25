@@ -12,8 +12,11 @@ func (r parentAndChild) givenOther(parent Status, other string, since ...Payload
 	var records testRecords
 	id := records.add(r.t, "2026-12-24 10:00", &BaseGiven{From: "agent/parent", To: "agent/other", Start: r.parent, Head: r.child})
 	for _, p := range since {
-		if f, ok := p.(*BaseFollowed); ok {
-			f.Given = id
+		switch p := p.(type) {
+		case *BaseCall:
+			p.Given = id
+		case *BaseFollowed:
+			p.Given = id
 		}
 		records.add(r.t, "2026-12-24 10:00", p)
 	}
@@ -29,7 +32,7 @@ func TestAGivenBaseIsFollowedOnce(t *testing.T) {
 		since Payload
 		want  bool
 	}{
-		{"a call was sent", &BaseFollowed{Onto: r.start}, true},
+		{"a call was sent", &BaseCall{Onto: r.start}, true},
 		{"its branch was found there", &BaseFollowed{}, false},
 		{"crew rebased its branch", &Restack{Onto: r.parent, NewBase: "agent/other"}, false},
 		{"crew began a rebase that didn't last", &Restack{Onto: r.squashed, NewBase: "agent/other"}, true},
@@ -97,7 +100,7 @@ func TestWhereABranchStartsAfterACall(t *testing.T) {
 		{"merged with the base, its old parent's commits kept", baseMerged, onto, ""},
 		{"moved onto a base that has taken in its old parent", r.childOn(withParent), withParent, withParent},
 	} {
-		idx, child, records := r.givenOther(PROpen, c.other, &BaseFollowed{Onto: onto, Leaves: []string{r.parent}})
+		idx, child, records := r.givenOther(PROpen, c.other, &BaseCall{Onto: onto, Leaves: []string{r.parent}})
 		r.git("update-ref", "refs/heads/agent/child", c.branch)
 		if got := idx.startAfterCall(child, idx.givenBase(child, records, r.repo), r.repo); got != c.want {
 			t.Errorf("%s: the branch starts at %q, want %q", c.name, got, c.want)
@@ -108,7 +111,7 @@ func TestWhereABranchStartsAfterACall(t *testing.T) {
 // crew can try the move to a given base itself when nobody has moved the branch, the
 // old parent merged, and the commit to rebase onto has its work, wherever origin's
 // branch has gone since.
-func TestTakenBy(t *testing.T) {
+func TestWhenCrewCanRebase(t *testing.T) {
 	r := newParentAndChild(t)
 	r.git("update-ref", "refs/remotes/origin/agent/other", r.squashed)
 	onto := func(commit string) rebase {
@@ -133,8 +136,8 @@ func TestTakenBy(t *testing.T) {
 		if given.stacked {
 			given.parent = stackTask(t, t.TempDir(), "001-parent", "status: "+string(c.parent), "branch: agent/parent")
 		}
-		if got := given.takenBy(c.rebase, r.repo); got != c.want {
-			t.Errorf("%s: takenBy = %v, want %v", c.name, got, c.want)
+		if got := given.crewCanRebase(c.rebase, r.repo); got != c.want {
+			t.Errorf("%s: crewCanRebase = %v, want %v", c.name, got, c.want)
 		}
 	}
 }
@@ -143,7 +146,7 @@ func TestTakenBy(t *testing.T) {
 // crew can make the move itself and hasn't tried.
 func TestWaitsForSomeone(t *testing.T) {
 	r := newParentAndChild(t)
-	sent, stopped := &BaseFollowed{Onto: r.squashed}, &BaseFollowed{Onto: r.squashed, Stopped: true}
+	sent, stopped := &BaseCall{Onto: r.squashed}, &BaseCall{Onto: r.squashed, Stopped: true}
 	for _, c := range []struct {
 		name   string
 		calls  []Payload // the calls sent to take the branch there, oldest first

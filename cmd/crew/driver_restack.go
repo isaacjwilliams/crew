@@ -25,7 +25,7 @@ import (
 //     someone gave the task is on record: someone has to move the branch.
 //
 // It never makes the last such move again (unlessLast), except to a base someone
-// gave the task while its branch is off it (baseToFollow): the calls on record say
+// gave the task while its branch is off it (settleGivenBase): the calls on record say
 // when that move has to wait.
 func (d driver) followBase(records []Record, step worker.WithUser) (*stepMove, error) {
 	p, err := d.loadProject(d.task.Project())
@@ -40,7 +40,7 @@ func (d driver) followBase(records []Record, step worker.WithUser) (*stepMove, e
 		return nil, nil // its PR merged, say, and GitHub deleted its branch
 	}
 	// Someone may have moved the branch there by hand: its PR can follow it then.
-	given, err := d.baseToFollow(p)
+	given, err := d.settleGivenBase(p)
 	if err != nil {
 		return nil, err
 	}
@@ -50,7 +50,8 @@ func (d driver) followBase(records []Record, step worker.WithUser) (*stepMove, e
 		return nil, nil
 	}
 	reason := idx.restackReason(t, repo)
-	if given != nil && (given.stacked || given.moved) { // the branch may hold another task's commits
+	// A branch that may hold another task's commits has to move, stacked or not.
+	if given != nil && (given.stacked || given.moved) {
 		reason = "the task belongs on " + idx.effectiveBase(t) + " now"
 	}
 	if reason != "" {
@@ -72,7 +73,7 @@ func (d driver) followBase(records []Record, step worker.WithUser) (*stepMove, e
 				return waits("%w", leftOffBase(t))
 			}
 			// It needs no unlessLast: the step ends with the branch on its base, or
-			// with a call on record (BaseFollowed), which waitsForSomeone reads.
+			// with a call on record (BaseCall), which waitsForSomeone reads.
 			return &stepMove{"ParentMoved", step.ParentMoved(target)}, nil
 		}
 		return unlessLast(records, stepMove{"ParentMoved", step.ParentMoved(target)}), nil

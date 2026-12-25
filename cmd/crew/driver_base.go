@@ -248,7 +248,7 @@ func (d driver) putOnBase(p *Project, ways waysOut, unfetched error) (leftStep b
 	if err := d.lock(); err != nil {
 		return false, nil, err
 	}
-	given, err := d.baseToFollow(p)
+	given, err := d.settleGivenBase(p)
 	if err != nil {
 		return false, nil, err
 	}
@@ -267,6 +267,8 @@ func (d driver) putOnBase(p *Project, ways waysOut, unfetched error) (leftStep b
 		}
 		return ways.conflicted(why, idx.sentToACall(t, given, onto, stopped, p.Repo()))
 	}
+	// The order counts: each case takes it that none before it holds. A rebase crew makes
+	// comes last, and it and a base origin lacks go on to the push below.
 	switch {
 	case off.abandoned != "":
 		return true, nil, ways.abandoned(off.abandoned)
@@ -277,11 +279,11 @@ func (d driver) putOnBase(p *Project, ways waysOut, unfetched error) (leftStep b
 		return false, nil, leftOffBase(t)
 	case given != nil && onto == "":
 		// The branch stays where it is until origin has the base, as a split's last
-		// piece will once its worker pushes. What the task has is still pushed below.
+		// piece will once its worker pushes.
 		undone = originWait(fmt.Sprintf("origin has no branch %s, the task's base", placement.base))
 	case off.astray && onto == "":
 		return false, nil, fail("origin/%s doesn't exist, so there's nothing to move %s's branch onto", placement.base, t.ID())
-	case given != nil && !given.takenBy(r, p.Repo()):
+	case given != nil && !given.crewCanRebase(r, p.Repo()):
 		// The branch has to leave the commits it was built on, an abandoned
 		// parent's say, and its own work may need them: that takes judgment.
 		return true, nil, toCall(given.moveTo(placement.base, onto), false)

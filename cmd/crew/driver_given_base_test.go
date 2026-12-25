@@ -147,7 +147,7 @@ func (f testCrew) wantOwnCommitsOn(t *testing.T, task Task, base string) {
 
 // A task given a base while its branch is off it goes to a call, which is told what
 // to keep: the task's own work may need the old parent's. The call comes wherever the
-// PR is, and crew leaves the branch and the PR as they were for it. TestTakenBy has
+// PR is, and crew leaves the branch and the PR as they were for it. TestWhenCrewCanRebase has
 // when crew tries the move itself.
 func TestAGivenBaseGoesToACall(t *testing.T) {
 	give := func(base string) func(t *testing.T, f testCrew, task Task) {
