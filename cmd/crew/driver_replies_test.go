@@ -203,8 +203,7 @@ func TestAReplyGitHubNeverTakesHoldsUpNothing(t *testing.T) {
 		},
 			notNine, "inline comment 9", "characters long, and GitHub takes 65536"},
 		"the conversation locked": {func(gh *fakeGH, _ []worker.Reply) {
-			gh.Locked = true
-			gh.Refuses = func(string) string { return "gh: Forbidden (HTTP 403)" }
+			gh.Refuses = func(string) string { return "gh: Unable to create comment because issue is locked. (HTTP 403)" }
 		}, nil, "inline comment 9", "the PR's conversation is locked"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -226,22 +225,18 @@ func TestAReplyGitHubNeverTakesHoldsUpNothing(t *testing.T) {
 // A refusal GitHub may take back leaves the reply waiting, even one with the
 // status of a refusal for good.
 func TestARefusalThatMayPassLeavesTheReplyWaiting(t *testing.T) {
-	for name, c := range map[string]struct {
-		said   string
-		locked bool
-	}{
-		"GitHub fails": {"gh: Bad Gateway (HTTP 502)", false},
-		"it finds something else wrong with a short reply":    {"gh: Validation Failed (HTTP 422)", false},
-		"crew's token can't post":                             {"gh: Resource not accessible by personal access token (HTTP 403)", false},
-		"a rate limit, on a locked PR crew can still post on": {"gh: You have exceeded a secondary rate limit. (HTTP 403)", true},
+	for name, said := range map[string]string{
+		"GitHub fails": "gh: Bad Gateway (HTTP 502)",
+		"it finds something else wrong with a short reply": "gh: Validation Failed (HTTP 422)",
+		"crew's token can't post":                          "gh: Resource not accessible by personal access token (HTTP 403)",
+		"crew has posted too often":                        "gh: You have exceeded a secondary rate limit. (HTTP 403)",
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, _ := commentedPR(t)
-			f.fakes.gh.Locked = c.locked
-			f.fakes.gh.Refuses = func(string) string { return c.said }
+			f.fakes.gh.Refuses = func(string) string { return said }
 			err := driver{Crew: f.Crew, task: task}.postReplies(repliesToAll())
-			if err == nil || faultsIn(err) != nil || !strings.Contains(err.Error(), c.said) {
-				t.Errorf("posting the replies = %v, want a wait that says %q", err, c.said)
+			if err == nil || faultsIn(err) != nil || !strings.Contains(err.Error(), said) {
+				t.Errorf("posting the replies = %v, want a wait that says %q", err, said)
 			}
 		})
 	}

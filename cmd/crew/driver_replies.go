@@ -120,7 +120,7 @@ func (d driver) postReply(onPR prComments, r worker.Reply) error {
 	if err == nil {
 		return nil
 	}
-	if why := d.neverTaken(body, err); why != "" {
+	if why := neverTaken(body, err); why != "" {
 		return giveUp(why)
 	}
 	return err
@@ -147,17 +147,15 @@ const maxCommentLength = 65536
 
 // neverTaken is why GitHub will never take the comment body, which it refused
 // with refusal. It's empty when GitHub may take it later, or crew can't tell.
-func (d driver) neverTaken(body string, refusal error) string {
+func neverTaken(body string, refusal error) string {
 	said := refusal.Error()
 	if length := utf8.RuneCountInString(body); strings.Contains(said, "(HTTP 422)") && length > maxCommentLength {
 		return fmt.Sprintf("it's %d characters long, and GitHub takes %d", length, maxCommentLength)
 	}
-	// GitHub answers 403 to an account that has made too many requests too.
-	if strings.Contains(said, "(HTTP 403)") && !strings.Contains(said, "rate limit") {
-		locked, err := d.gh("api", "repos/{owner}/{repo}/issues/"+d.task.PRNumber(), "--jq", ".locked")
-		if err == nil && locked == "true" {
-			return "the PR's conversation is locked"
-		}
+	// GitHub answers 403 to a token that can't post, and to too many requests,
+	// too. Only its words tell a locked conversation from those.
+	if strings.Contains(said, "(HTTP 403)") && strings.Contains(said, "locked") {
+		return "the PR's conversation is locked"
 	}
 	return ""
 }

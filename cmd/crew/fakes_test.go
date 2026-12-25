@@ -885,7 +885,6 @@ type fakeGH struct {
 	Reviews  []fakeComment // the reviews on every PR
 	Inline   []fakeComment // the inline review comments on every PR
 	Down     bool          // GitHub can't be reached
-	Locked   bool          // every PR's conversation is locked
 	// Refuses is what gh says as it fails to post body as a comment, "" when
 	// GitHub takes it. nil takes every one.
 	Refuses func(body string) string
@@ -1134,15 +1133,10 @@ func (w *fakeWT) run(args []string, stdout, stderr io.Writer) (bool, error) {
 
 // runAPI answers `gh api`: who is signed in, listing a PR's reviews, inline
 // comments or conversation comments, reading a conversation comment, posting or
-// editing one, replying in an inline comment's thread, and whether a PR's
-// conversation is locked.
+// editing one, and replying in an inline comment's thread.
 func (g *fakeGH) runAPI(args []string, stdin io.Reader, stdout, stderr io.Writer) (bool, error) {
 	if took, ok := match(args, "api", "--silent", "*", "-F", "body=@-"); ok {
 		return true, g.post(took[0], stdin, stderr)
-	}
-	if _, ok := match(args, "api", "*", "--jq", ".locked"); ok {
-		fmt.Fprintln(stdout, g.Locked)
-		return true, nil
 	}
 	if _, ok := match(args, "api", "user", "--jq", ".login"); ok {
 		fmt.Fprintln(stdout, g.Login)
