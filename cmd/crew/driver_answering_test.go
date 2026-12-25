@@ -25,7 +25,7 @@ func commented(t *testing.T, task Task, number int, comments ...UserComment) {
 	recordRounds(t, task, testRound{"2026-12-20 16:00", Round{Number: number, Comments: comments}})
 }
 
-// repliesTo are replies to the comments with these IDs.
+// repliesTo are replies to the conversation comments with these IDs.
 func repliesTo(ids ...string) (replies []worker.Reply) {
 	for _, id := range ids {
 		replies = append(replies, worker.Reply{Comment: id, Text: "Done for " + id + "."})
@@ -33,59 +33,56 @@ func repliesTo(ids ...string) (replies []worker.Reply) {
 	return replies
 }
 
-// replying is a turn that returns replies to the comments with these IDs.
+// replying is a turn that returns replies to the conversation comments with
+// these IDs.
 func replying(ids ...string) func() string {
 	return func() string { return returning(worker.Answered{Replies: repliesTo(ids...)}) }
 }
 
-// Every kind of comment on the PR gets a reply, even when the project shows none
-// there. The call is given each comment as the user wrote it, a {{TASK}} in it
-// included. A return that leaves one out, or answers another, is refused, and the
-// next call's replies are on record.
-func TestEachCommentOfARoundIsAnswered(t *testing.T) {
-	inline := func(id, thread string) UserComment {
-		return UserComment{Kind: inlineComment, ID: id, Path: "a.go", Line: 3, Thread: thread, URL: "u" + id, Text: "Rename {{TASK}}.\nIt's vague."}
-	}
-	const inlineText = "\n  > Rename {{TASK}}.\n  > It's vague."
-	for name, c := range map[string]struct {
-		comments []UserComment
-		told     string
-		leftOut  string // the last comment, as the refusal names it
-	}{
-		"an inline comment": {[]UserComment{inline("9", "")},
-			"- `a.go:3` — comment 9 — [link](u9)" + inlineText, "inline comment 9 on `a.go:3`"},
-		"two in one thread": {[]UserComment{inline("9", ""), inline("11", "9")},
-			"- `a.go:3` — comment 9 — [link](u9)" + inlineText + "\n- `a.go:3` — comment 11 (in thread 9) — [link](u11)" + inlineText, "inline comment 11 on `a.go:3`"},
-		"a conversation comment": {[]UserComment{convo("10", "Why?")},
-			"- comment 10 — [link](u10)\n  > Why?", "conversation comment 10"},
-		"a review with no text": {[]UserComment{{Kind: reviewSummary, ID: "7", State: "approved"}},
-			"- review 7 (approved)", "review 7 (approved)"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f, task, _ := withUserTask(t)
-			f.setting(t, "REPLY_TO_THREADS=no")
-			commented(t, task, 1, c.comments...)
-			var ids []string
-			for _, cm := range c.comments {
-				ids = append(ids, cm.ID)
-			}
+// The call is told each comment as its round lists it.
+func TestCommentsTold(t *testing.T) {
+	task := newTestCrew(t, "git").task(t)
+	commented(t, task, 1,
+		UserComment{Kind: reviewSummary, ID: "9", State: "approved"},
+		UserComment{Kind: inlineComment, ID: "9", Path: "a.go", Line: 3, URL: "u9", Text: "Rename it.\nIt's vague."},
+		UserComment{Kind: inlineComment, ID: "11", Path: "a.go", Line: 3, Thread: "9", URL: "u11", Text: "Or drop it."},
+		convo("10", "Why?"))
+	add(t, task, Record{Payload: &Stepped{Step: "answering", Move: "Comments", Round: 1}})
 
-			calls := f.driveTurns(t, task, takingTurns(t, replying(append(slices.Clone(ids[:len(ids)-1]), "99")...), replying(ids...)))
-
-			if len(calls) != 2 {
-				t.Fatalf("crew made %d calls, want 2", len(calls))
-			}
-			if want := "each with its ID:\n\n" + c.told + "\n\n"; !strings.Contains(calls[0].Prompt, want) {
-				t.Errorf("the call is told\n%s\nwant it to hold\n%s", calls[0].Prompt, want)
-			}
-			for _, why := range []string{`it replies to "99", which isn't the ID of a comment this step was given`, "it has no reply to " + c.leftOut} {
-				if !strings.Contains(calls[1].Prompt, why) {
-					t.Errorf("the next call is told\n%s\nwant it to hold\n%s", calls[1].Prompt, why)
-				}
-			}
-			wantAnswered(t, task, ids)
-		})
+	got, err := commentsTold(task)
+	if err != nil {
+		t.Fatal(err)
 	}
+	want := "- review 9 (approved)\n" +
+		"- `a.go:3` — comment 9 — [link](u9)\n  > Rename it.\n  > It's vague.\n" +
+		"- `a.go:3` — comment 11 (in thread 9) — [link](u11)\n  > Or drop it.\n" +
+		"- comment 10 — [link](u10)\n  > Why?"
+	if got != want {
+		t.Errorf("the call is told\n%s\nwant\n%s", got, want)
+	}
+}
+
+// Every comment gets a reply, even when the project shows none on the PR. The
+// call is told the comment as the user wrote it, a {{TASK}} in it included. A
+// return that's refused runs the call again, told why, and the replies crew takes
+// are on record.
+func TestARoundOfCommentsRunsACallUntilEachIsAnswered(t *testing.T) {
+	f, task, _ := withUserTask(t)
+	f.setting(t, "REPLY_TO_THREADS=no")
+	commented(t, task, 1, convo("5", "Rename {{TASK}}."), convo("6", "Why?"))
+
+	calls := f.driveTurns(t, task, takingTurns(t, replying("5"), replying("5", "6")))
+
+	if len(calls) != 2 {
+		t.Fatalf("crew made %d calls, want 2", len(calls))
+	}
+	if want := "> Rename {{TASK}}."; !strings.Contains(calls[0].Prompt, want) {
+		t.Errorf("the call is told\n%s\nwant it to hold %q", calls[0].Prompt, want)
+	}
+	if want := "it has no reply to conversation comment 6"; !strings.Contains(calls[1].Prompt, want) {
+		t.Errorf("the next call is told\n%s\nwant it to hold %q", calls[1].Prompt, want)
+	}
+	wantAnswered(t, task, []string{"5", "6"})
 }
 
 // wantAnswered checks the replies on record: those of each call of Answering
@@ -115,25 +112,28 @@ func wantAnswered(t *testing.T, task Task, want ...[]string) {
 }
 
 func TestCheckAnswered(t *testing.T) {
+	both := repliesTo("5", "6")
 	for name, c := range map[string]struct {
 		result worker.Answered
 		whys   []string
 	}{
-		"a reply to each":    {worker.Answered{Replies: repliesTo("6", "5")}, nil},
-		"none":               {worker.Answered{}, []string{"it has no reply to conversation comment 5", "it has no reply to conversation comment 6"}},
-		"two to one comment": {worker.Answered{Replies: repliesTo("5", "6", "5")}, []string{"it replies to comment 5 more than once"}},
-		"an empty one": {worker.Answered{Replies: []worker.Reply{{Comment: "5", Text: " "}, {Comment: "6", Text: "Done."}}},
+		"a reply to each":    {worker.Answered{Replies: both}, nil},
+		"none":               {worker.Answered{}, []string{"it has no reply to conversation comment 5", "it has no reply to inline comment 6 on `a.go:?`"}},
+		"two to one comment": {worker.Answered{Replies: append(repliesTo("5"), both...)}, []string{"it replies to comment 5 more than once"}},
+		"one to another comment": {worker.Answered{Replies: append(repliesTo("99"), both...)},
+			[]string{`it replies to "99", which isn't the ID of a comment this step was given`}},
+		"an empty one": {worker.Answered{Replies: append([]worker.Reply{{Comment: "5", Text: " "}}, repliesTo("6")...)},
 			[]string{"its reply to comment 5 is empty (text)"}},
-		"a decision on a finding": {worker.Answered{Replies: repliesTo("5", "6"), Decided: []worker.Decided{{Finding: "1.2", Decision: "take it"}}},
+		"a decision on a finding": {worker.Answered{Replies: both, Decided: []worker.Decided{{Finding: "1.2", Decision: "take it"}}},
 			[]string{"it sets decided, which crew does nothing with yet. Record the user's decision with crew user-decided, and leave decided out"}},
-		"a split": {worker.Answered{Replies: repliesTo("5", "6"), Split: &worker.SplitPlan{}},
+		"a split": {worker.Answered{Replies: both, Split: &worker.SplitPlan{}},
 			[]string{"it sets split or split_chosen, which crew does nothing with yet. Return a question about the split instead"}},
-		"a split chosen": {worker.Answered{Replies: repliesTo("5", "6"), SplitChosen: true},
+		"a split chosen": {worker.Answered{Replies: both, SplitChosen: true},
 			[]string{"it sets split or split_chosen, which crew does nothing with yet. Return a question about the split instead"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			records := []Record{
-				{Payload: &Round{Number: 1, Comments: []UserComment{convo("5", "Why?"), convo("6", "Rename it.")}}},
+				{Payload: &Round{Number: 1, Comments: []UserComment{convo("5", "Why?"), {Kind: inlineComment, ID: "6", Path: "a.go", Text: "Rename it."}}}},
 				{Payload: &Stepped{Step: "answering", Move: "Comments", Round: 1}},
 			}
 			wantRefusal(t, checkAnswered(driver{}, records, c.result), c.whys...)
