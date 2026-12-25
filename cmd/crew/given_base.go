@@ -16,6 +16,9 @@ import (
 //     takes over;
 //   - otherwise a call moves the branch. If it leaves the branch off the base, the task
 //     waits for a person (waitsForSomeone).
+//
+// A task that's with the user waits for a person at once when its PR can't follow, if it
+// was built on no task's branch and nobody has moved its branch since (followBase).
 type givenBase struct {
 	since []Item // the bases given since the branch was last known to be on its base, oldest first
 	// parent is the task whose branch it was built on then, if it was stacked on one.

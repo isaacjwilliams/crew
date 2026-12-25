@@ -21,8 +21,9 @@ import (
 //   - when the parent was abandoned, until the lead gives the task another base;
 //   - when a call left the branch off the base someone gave the task
 //     (leftOffBase);
-//   - when the PR can't follow the branch there (prCanFollow), and no base
-//     someone gave the task is on record: someone has to move the branch.
+//   - when the PR can't follow the branch there (prCanFollow): someone has to
+//     move the branch. A given base goes to a call instead when the task had
+//     another task's branch as its base, or its branch has moved since.
 //
 // It never makes the last such move again (unlessLast), except to a base someone
 // gave the task while its branch is off it (settleGivenBase): the calls on record say
