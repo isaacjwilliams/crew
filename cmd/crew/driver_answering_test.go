@@ -253,66 +253,55 @@ func TestARoundWithALeadsNoteIsNotAnsweredYet(t *testing.T) {
 }
 
 // crew show gives what the worker said of each comment a call answered, under
-// the comment in its round, of whatever kind it is and whatever REPLY_TO_THREADS
-// says: for the two rounds one call answers, and for one recorded while a
-// question waits, whose own call answers it.
+// the comment in its round, whatever its kind and though the call answered two
+// rounds. A question and a refused return answer nothing. The last answers show
+// though the task hasn't moved on, as when work on GitHub holds it up.
 func TestCrewShowGivesTheAnswerToEachComment(t *testing.T) {
-	for _, replies := range []string{"yes", "no"} {
-		t.Run("REPLY_TO_THREADS="+replies, func(t *testing.T) {
-			f, task, _ := withUserTask(t)
-			f.setting(t, "REPLY_TO_THREADS="+replies)
-			answering := func(replies ...worker.Reply) func() string {
-				return func() string { return returning(worker.Answered{Replies: replies}) }
-			}
-			a := takingTurns(t,
-				func() string { return asks },
-				answering(
-					worker.Reply{Comment: "review 9", Text: "Renamed both."},
-					worker.Reply{Comment: "inline comment 5", Text: "Renamed in abc1234.\n\nThe test too."},
-					worker.Reply{Comment: "comment 5", Text: "Nothing changed: the API needs it."}),
-				replying("7"))
+	task := learnTask(t, "# A\n\n## Review rounds\n\n## Log\n")
+	commented(t, task, 1,
+		UserComment{Kind: reviewSummary, ID: "9", State: "changes_requested", Text: "Two names."},
+		UserComment{Kind: inlineComment, ID: "5", Path: "a.go", Line: 3, Text: "Rename it."})
+	commented(t, task, 2, convo("5", "Why?"))
+	answeringEnded(t, task, 1, CallEnded{Outcome: callReturned, Result: json.RawMessage(asks)})
+	commented(t, task, 3, convo("7", "And this?"))
+	answeringEnded(t, task, 1, CallEnded{Outcome: callReturned, Result: json.RawMessage(returning(worker.Answered{Replies: []worker.Reply{
+		{Comment: "review 9", Text: "Renamed both."},
+		{Comment: "inline comment 5", Text: "Renamed in abc1234.\n\nThe test too."},
+		{Comment: "comment 5", Text: "Nothing changed: the API needs it."}}}))})
+	answeringEnded(t, task, 3, CallEnded{Outcome: callRefused, Why: "it has no reply to comment 7"})
 
-			commented(t, task, 1,
-				UserComment{Kind: reviewSummary, ID: "9", State: "changes_requested", Text: "Two names."},
-				UserComment{Kind: inlineComment, ID: "5", Path: "a.go", Line: 3, Text: "Rename it."})
-			commented(t, task, 2, convo("5", "Why?"))
-			f.driveTurns(t, task, a)
-			commented(t, task, 3, convo("7", "And this?"))
-			answerOpen(t, task, "Drop it.")
-			f.driveTurns(t, task, a)
+	rounds := "- Round 1, 2026-12-20 16:00: the user's feedback\n" +
+		"  - review 9 (changes requested)\n    > Two names.\n" +
+		"    - the worker's answer:\n      > Renamed both.\n" +
+		"  - inline comment 5 on `a.go:3`\n    > Rename it.\n" +
+		"    - the worker's answer:\n      > Renamed in abc1234.\n      >\n      > The test too.\n" +
+		"- Round 2, 2026-12-20 16:00: the user's feedback\n" +
+		"  - conversation comment 5\n    > Why?\n" +
+		"    - the worker's answer:\n      > Nothing changed: the API needs it.\n" +
+		"- Round 3, 2026-12-20 16:00: the user's feedback\n" +
+		"  - conversation comment 7\n    > And this?\n"
+	wantShown(t, task, rounds+"\n")
 
-			wantShown(t, task, "- Round 1, 2026-12-20 16:00: the user's feedback\n"+
-				"  - review 9 (changes requested)\n    > Two names.\n"+
-				"    - the worker's answer:\n      > Renamed both.\n"+
-				"  - inline comment 5 on `a.go:3`\n    > Rename it.\n"+
-				"    - the worker's answer:\n      > Renamed in abc1234.\n      >\n      > The test too.\n"+
-				"- Round 2, 2026-12-20 16:00: the user's feedback\n"+
-				"  - conversation comment 5\n    > Why?\n"+
-				"    - the worker's answer:\n      > Nothing changed: the API needs it.\n"+
-				"- Round 3, 2026-12-20 16:00: the user's feedback\n"+
-				"  - conversation comment 7\n    > And this?\n"+
-				"    - the worker's answer:\n      > Done for 7.\n")
-		})
-	}
+	answeringEnded(t, task, 3, CallEnded{Outcome: callReturned, Result: json.RawMessage(replying("7")())})
+	wantShown(t, task, rounds+"    - the worker's answer:\n      > Done for 7.\n")
 }
 
-// An answer shows once crew has taken the return, while the step's work still
-// waits on GitHub and the task stays in the step.
-func TestCrewShowGivesAnAnswerThatWaitsOnGitHub(t *testing.T) {
+// What a call returned to the driver is what crew show gives.
+func TestCrewShowGivesTheAnswerOfADrivenCall(t *testing.T) {
 	f, task, _ := withUserTask(t)
-	swapReading(t, func(s worker.Answering) reading {
-		return func(b json.RawMessage) (returned, error) {
-			got, err := readAs(func(r worker.Answered) stepMove { return stepMove{"Answered", s.Answered(r)} })(b)
-			got.work = listsPRs // needs GitHub, so the task can't move on without it
-			return got, err
-		}
-	})
-	f.fakes.gh.Down = true
 	commented(t, task, 1, convo("5", "Why?"))
 	f.driveTurns(t, task, takingTurns(t, replying("5")))
-
-	wantSteps(t, task, "answering 1")
 	wantShown(t, task, "    > Why?\n    - the worker's answer:\n      > Done for 5.\n")
+}
+
+// answeringEnded records a call that answers from the round on, and how it ended.
+func answeringEnded(t *testing.T, task Task, round int, ended CallEnded) {
+	t.Helper()
+	head := strings.Repeat("a", 40)
+	step := add(t, task, Record{Payload: &Stepped{Step: "answering", Move: "Comments", Round: round}})
+	call := add(t, task, Record{Payload: &Called{Step: step.ID, Role: "implementer", Session: "s", Fresh: true, Worker: true, Host: "here", Head: head}})
+	ended.Call, ended.Turns, ended.Exited, ended.Head = call.ID, 1, true, head
+	add(t, task, Record{Payload: &ended})
 }
 
 // wantShown checks that crew show prints want of the task.

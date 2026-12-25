@@ -91,11 +91,8 @@ func TestShownHeaderHasADrivenTasksStatus(t *testing.T) {
 func TestShownDrivenTaskKeepsCommentsInRecords(t *testing.T) {
 	task := learnTask(t, "---\nid: 001-a\n---\n# A\n<!-- Guidance. -->\n\n## Goal\nPage it. <!-- aside -->\n\n## Log\n- x\n")
 	commented(t, task, 1, convo("5", "Is <!-- a --> read?"), convo("6", "Why?"))
-	step := add(t, task, Record{Payload: &Stepped{Step: "answering", Move: "Comments", Round: 1}})
-	call := add(t, task, Record{Payload: &Called{Step: step.ID, Role: "implementer", Session: "s", Fresh: true, Worker: true, Host: "here", Head: strings.Repeat("a", 40)}})
-	add(t, task, Record{Payload: &CallEnded{Call: call.ID, Outcome: callReturned, Turns: 1, Exited: true, Head: strings.Repeat("a", 40),
-		Result: json.RawMessage(returning(worker.Answered{Replies: []worker.Reply{
-			{Comment: "comment 5", Text: "It drops <!-- and the rest."}, {Comment: "comment 6", Text: "Renamed."}}}))}})
+	answeringEnded(t, task, 1, CallEnded{Outcome: callReturned, Result: json.RawMessage(returning(worker.Answered{Replies: []worker.Reply{
+		{Comment: "comment 5", Text: "It drops <!-- and the rest."}, {Comment: "comment 6", Text: "Renamed."}}}))})
 
 	got, err := shownTask(task.Path)
 	if err != nil {
