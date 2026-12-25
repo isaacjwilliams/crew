@@ -67,12 +67,17 @@ func TestCommitsAreEveryCommitAResultNames(t *testing.T) {
 // Only a message with every field is a report.
 func TestParseCodexReportTakesOnlyAWholeReport(t *testing.T) {
 	const finding = `{"title":"T","severity":"nitpick","pre_existing":true,"repeats":"1.2","place":"a.go:1","text":"must fix: \"W\""}`
-	got, err := ParseCodexReport([]byte(`{"findings":[` + finding + `],"could_not_review":""}`))
-	want := CodexReport{Report: Report{Findings: []ReportedFinding{
-		{Title: "T", Severity: "nitpick", PreExisting: true, Repeats: "1.2", Place: "a.go:1", Text: `must fix: "W"`},
-	}}}
-	if err != nil || !reflect.DeepEqual(got, want) {
-		t.Errorf("ParseCodexReport gives %+v, %v, want %+v", got, err, want)
+	none := Report{Findings: []ReportedFinding{}}
+	for message, want := range map[string]CodexReport{
+		`{"findings":[` + finding + `],"could_not_review":""}`: {Report: Report{Findings: []ReportedFinding{
+			{Title: "T", Severity: "nitpick", PreExisting: true, Repeats: "1.2", Place: "a.go:1", Text: `must fix: "W"`},
+		}}},
+		`{"findings":[],"could_not_review":""}`:                      {Report: none},
+		`{"findings":[],"could_not_review":"The commits are gone."}`: {Report: none, CouldNotReview: "The commits are gone."},
+	} {
+		if got, err := ParseCodexReport([]byte(message)); err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("ParseCodexReport reads %s as %+v, %v, want %+v", message, got, err, want)
+		}
 	}
 	for name, message := range map[string]string{
 		"empty":                    ``,
