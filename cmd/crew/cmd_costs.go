@@ -704,17 +704,17 @@ func finishOf(t Task) (Record, error) {
 	if err != nil {
 		return Record{}, err
 	}
-	for i, r := range slices.Backward(changes) {
-		if r.StatusChanged().To != Reported {
-			continue
-		}
-		if i > 0 && changes[i-1].StatusChanged().To == Done {
-			return changes[i-1], nil
-		}
-		return r, nil
+	// The first, since a spike set back to reported after an abandon reports
+	// nothing new.
+	reported := slices.IndexFunc(changes, func(r Record) bool { return r.StatusChanged().To == Reported })
+	switch {
+	case reported < 0:
+		finish, _ := lastChange(changes, Status.Delivered)
+		return finish, nil
+	case reported > 0 && changes[reported-1].StatusChanged().To == Done:
+		return changes[reported-1], nil
 	}
-	finish, _ := lastChange(changes, Status.Delivered)
-	return finish, nil
+	return changes[reported], nil
 }
 
 // print writes the report: a row for each step, with its total, its share of
