@@ -105,6 +105,15 @@ func TestTheLiveViewFollowsATasksCalls(t *testing.T) {
 	if got := m.says(); got[len(got)-1] != "Third." {
 		t.Errorf("the view ends with %q, want what the third call says as it runs", got[len(got)-1])
 	}
+	var headed []string
+	for _, l := range uncoloredLines(m.lines) {
+		if heading, ok := strings.CutPrefix(l, "Call "); ok {
+			headed = append(headed, heading[:len(first.ID)])
+		}
+	}
+	if want := []string{first.ID, second.ID, third.ID}; !slices.Equal(headed, want) {
+		t.Errorf("the view has headings for the calls %q, want %q", headed, want)
+	}
 }
 
 // The view opens on the last call alone. Crew's lines from before its minute
@@ -151,26 +160,30 @@ func TestTheLiveViewShowsEachCallSinceItOpened(t *testing.T) {
 	wantSays(t, m, "Crew goes on from implementing.", "First.", "Second.")
 }
 
+// putsBack starts a call, does then, and puts the task's records back, as the
+// driver does when it can't commit a call's.
+func (f testCrew) putsBack(t *testing.T, task Task, then func()) {
+	t.Helper()
+	before, err := os.ReadFile(task.RecordsPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.startCall(t, task, "s", time.Now())
+	then()
+	if err := replaceFile(task.RecordsPath(), before); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // The driver puts the records back when it can't commit a call's. The view then
 // shows the task as it was before the call, and each call once.
 func TestTheLiveViewLetsGoOfACallOffTheRecord(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Implementing{})
-	startAndUndo := func(m *attachView) {
-		t.Helper()
-		before, err := os.ReadFile(task.RecordsPath())
-		if err != nil {
-			t.Fatal(err)
-		}
-		f.startCall(t, task, "s", time.Now())
-		m.Update(beat{})
-		if err := replaceFile(task.RecordsPath(), before); err != nil {
-			t.Fatal(err)
-		}
-		m.Update(beat{})
-	}
 	m := newAttachView(f.Crew, task, agenttest.New())
-	startAndUndo(m)
+	see := func() { m.Update(beat{}) }
+	f.putsBack(t, task, see)
+	see()
 	if want := testTask + " · implementing · no call yet"; m.topLine() != want {
 		t.Errorf("the top line is %q, want %q", m.topLine(), want)
 	}
@@ -178,8 +191,9 @@ func TestTheLiveViewLetsGoOfACallOffTheRecord(t *testing.T) {
 	call := f.startCall(t, task, "s", time.Now())
 	f.does(t, call, agent.Said{Text: "Reading."})
 	add(t, task, Record{Payload: &CallEnded{Call: call.ID, Outcome: callFailed, Why: "no network"}})
-	m.Update(beat{})
-	startAndUndo(m)
+	see()
+	f.putsBack(t, task, see)
+	see()
 	wantSays(t, m, "Reading.", "At implementing, its call failed: no network.", "Crew goes on from implementing.")
 }
 
@@ -206,6 +220,29 @@ func TestTheLiveViewSaysWhatItCannotReadYet(t *testing.T) {
 	a.readErr = nil
 	m.Update(beat{})
 	wantSays(t, m, "Reading.", "crew couldn't read all there is to show: the disk is gone", "Done.", "Second.")
+}
+
+// When the call it follows goes off the record, the view opens afresh: at the
+// end, though the user had scrolled up, and saying again what it can't read.
+func TestTheLiveViewOpensAfreshAtTheEnd(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Implementing{})
+	a := watched(t)
+	a.readErr = errors.New("the disk is gone")
+	call := f.startCall(t, task, "s", time.Now())
+	add(t, task, Record{Payload: &CallEnded{Call: call.ID, Outcome: callFailed, Why: "no network"}})
+	var m *attachView
+	f.putsBack(t, task, func() {
+		m = newAttachView(f.Crew, task, a)
+		m.Update(tea.WindowSizeMsg{Width: 200, Height: 3})
+		m.Update(tea.KeyPressMsg{Code: 'k', Text: "k"})
+	})
+	m.Update(beat{})
+	wantSays(t, m, "crew couldn't read all there is to show: the disk is gone",
+		"At implementing, its call failed: no network.", "Crew goes on from implementing.")
+	if screen := ansi.Strip(m.View().Content); !strings.Contains(screen, "Crew goes on from implementing.") {
+		t.Errorf("the screen shows %q, want the end of the transcript", screen)
+	}
 }
 
 // The view reads a call's output against the schema of the step it was made in,
@@ -472,6 +509,10 @@ func TestTheLiveViewStaysAtTheEndUnlessScrolledUp(t *testing.T) {
 	f.does(t, call, agent.Said{Agent: "1", Text: "5"})
 	m.Update(beat{})
 	wantBody("scrolled up", "1 2 3")
+	m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelDown})
+	wantBody("wheeled down", "4 … Agent: Look   5")
+	m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelUp})
+	wantBody("wheeled up", "1 2 3")
 	key('G')
 	f.does(t, call, agent.Said{Agent: "1", Text: "6"})
 	m.Update(beat{})
