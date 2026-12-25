@@ -20,7 +20,10 @@ func (*Dismissed) check() error { return nil }
 // again on each call, as OpenQuestions does: status asks a few times for each
 // one, which costs a few small reads.
 func (t Task) AwaitsDismissal() (bool, error) {
-	if st := t.Status(); t.Kind() != KindSpike || st != Done && st != Reported {
+	if t.Kind() != KindSpike {
+		return false, nil
+	}
+	if st := t.Status(); st != Done && st != Reported {
 		return false, nil
 	}
 	records, err := t.Records()

@@ -49,6 +49,9 @@ func (t Task) readStatus() (Status, error) {
 	return Status(t.Get("status")), nil
 }
 
+// BeforeDispatch is draft or ready: no worker has started on the task.
+func (s Status) BeforeDispatch() bool { return s == Draft || s == Ready }
+
 // InFlight counts an Unknown status, since the task may be at work: it keeps
 // its slot in its goal, and nothing goes ahead as if it were over.
 func (s Status) InFlight() bool {

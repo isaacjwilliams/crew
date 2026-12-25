@@ -123,18 +123,9 @@ func TestGoalFollowupSendsAReportThatWaitsOnce(t *testing.T) {
 	}
 }
 
-// crew status shows a spike the driver ran as it does one with no step on record:
-// as a report to read until it's dismissed or abandoned, and then only with
-// --done. While the report waits, the two differ only in their status word.
-func TestStatusListsAReportedSpikeLikeADoneOne(t *testing.T) {
-	ends := map[string]func(*testing.T, testCrew, Task){
-		"dismissed": func(t *testing.T, f testCrew, spike Task) { f.dismiss(t, spike) },
-		"abandoned": func(t *testing.T, f testCrew, spike Task) {
-			if err := cmdSet(f.Crew, []string{spike.ID(), "status", "abandoned"}); err != nil {
-				t.Fatal(err)
-			}
-		},
-	}
+// While the report of a spike the driver ran waits, crew status shows it as it
+// does a done spike with no step on record, but for its status word.
+func TestStatusShowsAReportedSpikeAsADoneOne(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		fields []string // the spike's front matter
@@ -146,52 +137,73 @@ func TestStatusListsAReportedSpikeLikeADoneOne(t *testing.T) {
 		{name: "dispatched ahead of a task it depends on", fields: []string{"depends_on: 012-ready"}},
 		{name: "with an open question", asks: true},
 	} {
-		for ended, end := range ends {
-			t.Run(tc.name+", then "+ended, func(t *testing.T) {
-				// shown is what status prints while the report waits, once the wait
-				// has ended, and then with --done, each run of spaces as one.
-				shown := func(driven bool) (waiting, after, withDone string) {
-					f := newTestCrew(t, "git")
-					f.goalTask(t)
-					reportTask(t, f.Crew, "p", "010-goal-draft", false, "status: draft", "goal: 001-g")
-					reportTask(t, f.Crew, "p", "011-draft", false, "status: draft")
-					reportTask(t, f.Crew, "p", "012-ready", false, "status: ready")
-					spike := f.task(t, append([]string{"kind: spike"}, tc.fields...)...)
-					if tc.asks {
-						opened(t, spike, Question{Kind: QuestionWorker, Asker: "worker", For: "user", Text: "Which way?"})
-					}
-					if driven {
-						f.enter(t, spike, worker.WithReader{Reader: "user"})
-					} else {
-						f.set(t, spike, "status", "done")
-					}
-					status := func(doneToo bool) string {
-						text := plainText(buildReport(f.Crew, []string{"p"}, othersWaiting, doneToo, statusReads{}))
-						return regexp.MustCompile(` +`).ReplaceAllString(text, " ")
-					}
-					waiting = status(false)
-					end(t, f, spike)
-					return waiting, status(false), status(true)
+		t.Run(tc.name, func(t *testing.T) {
+			// shown is what status prints, each run of spaces as one.
+			shown := func(status string) string {
+				f := newTestCrew(t, "git")
+				f.goalTask(t)
+				reportTask(t, f.Crew, "p", "010-goal-draft", false, "status: draft", "goal: 001-g")
+				reportTask(t, f.Crew, "p", "011-draft", false, "status: draft")
+				reportTask(t, f.Crew, "p", "012-ready", false, "status: ready")
+				spike := f.task(t, append([]string{"kind: spike"}, tc.fields...)...)
+				if tc.asks {
+					opened(t, spike, Question{Kind: QuestionWorker, Asker: "worker", For: "user", Text: "Which way?"})
 				}
-				waiting, after, withDone := shown(true)
-				wantWaiting, wantAfter, wantWithDone := shown(false)
-				if !strings.Contains(waiting, testTask+" reported ") || !strings.Contains(waiting, "spikes to read or dismiss in p: ") {
-					t.Errorf("while its report waits, status doesn't list it as a report to read:\n%s", waiting)
+				if status == "reported" {
+					f.enter(t, spike, worker.WithReader{Reader: "user"})
+				} else {
+					f.set(t, spike, "status", status)
 				}
-				if got := strings.ReplaceAll(waiting, " reported", " done"); got != wantWaiting {
-					t.Errorf("while its report waits, status prints\n%s\nwant, but for the word reported,\n%s", waiting, wantWaiting)
+				text := plainText(buildReport(f.Crew, []string{"p"}, othersWaiting, false, statusReads{}))
+				return regexp.MustCompile(` +`).ReplaceAllString(text, " ")
+			}
+			reported, done := shown("reported"), shown("done")
+			if !strings.Contains(reported, testTask+" reported ") {
+				t.Errorf("status has no row for the reported spike:\n%s", reported)
+			}
+			if strings.ReplaceAll(reported, " reported", " done") != done {
+				t.Errorf("status prints\n%s\nwant, but for the word reported,\n%s", reported, done)
+			}
+		})
+	}
+}
+
+// Once a reported spike is dismissed or abandoned, status lists it only with
+// --done. The draft it informs still names it, with its status.
+func TestAReportedSpikeLeavesStatusOnceItsWaitEnds(t *testing.T) {
+	for _, tc := range []struct {
+		status string // the spike's, once its wait has ended
+		end    func(testCrew, Task) error
+	}{
+		{"done", func(f testCrew, spike Task) error { return cmdDismiss(f.Crew, []string{spike.ID()}) }},
+		{"abandoned", func(f testCrew, spike Task) error {
+			return cmdSet(f.Crew, []string{spike.ID(), "status", "abandoned"})
+		}},
+	} {
+		t.Run(tc.status, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			f.goalTask(t)
+			reportTask(t, f.Crew, "p", "010-draft", false, "status: draft", "goal: 001-g")
+			spike := f.taskAt(t, worker.WithReader{Reader: "user"}, "kind: spike", "goal: 001-g", "informs: 010-draft")
+			if err := tc.end(f, spike); err != nil {
+				t.Fatal(err)
+			}
+			status := func(doneToo bool) string {
+				return plainText(buildReport(f.Crew, []string{"p"}, othersWaiting, doneToo, statusReads{}))
+			}
+			text := status(false)
+			for _, gone := range []string{testTask, "to read"} {
+				if strings.Contains(text, gone) {
+					t.Errorf("status still says %q:\n%s", gone, text)
 				}
-				if strings.Contains(after, testTask) || strings.Contains(after, "spikes to read") {
-					t.Errorf("once it's %s, status still lists it:\n%s", ended, after)
-				}
-				if after != wantAfter {
-					t.Errorf("once it's %s, status prints\n%s\nwant\n%s", ended, after, wantAfter)
-				}
-				if withDone != wantWithDone {
-					t.Errorf("once it's %s, status --done prints\n%s\nwant\n%s", ended, withDone, wantWithDone)
-				}
-			})
-		}
+			}
+			if !strings.Contains(text, "001 "+tc.status) {
+				t.Errorf("the draft doesn't name its spike as %s:\n%s", tc.status, text)
+			}
+			if text := status(true); !strings.Contains(text, testTask) {
+				t.Errorf("status --done doesn't list the spike:\n%s", text)
+			}
+		})
 	}
 }
 

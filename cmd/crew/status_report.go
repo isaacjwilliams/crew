@@ -853,7 +853,7 @@ func (s *statusView) notes(t Task) []wording {
 	if p, ok := s.branches.liveParent(t); ok && leavesStack(t, p) {
 		notes = append(notes, stripOnly("on "+taskNumber(p)))
 	}
-	if !st.InFlight() && !st.WorkEnded() {
+	if st.BeforeDispatch() {
 		if next, err := s.deps.next(t); err != nil {
 			notes = append(notes, forUser(err.Error(), "waits?"))
 		} else if len(next) > 0 {
@@ -891,7 +891,7 @@ func (s *statusView) waitedFromElsewhere() map[string][]wording {
 		notes[on.Path] = append(notes[on.Path], stripOnly(note))
 	}
 	for _, w := range s.tasks("") {
-		if st := w.Status(); st.InFlight() || st.WorkEnded() {
+		if !w.Status().BeforeDispatch() {
 			continue
 		}
 		here := taskProjectDir(w)
@@ -1119,7 +1119,7 @@ func (d *dependencies) ahead(t Task) map[string]bool {
 	var visit func(t Task)
 	visit = func(t Task) {
 		// A task that's been dispatched, or never will be, holds nothing up.
-		if st := t.Status(); seen[t.Path] || st.InFlight() || st.WorkEnded() {
+		if seen[t.Path] || !t.Status().BeforeDispatch() {
 			return
 		}
 		seen[t.Path] = true
