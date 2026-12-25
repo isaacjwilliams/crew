@@ -285,6 +285,9 @@ type (
 	Reply struct {
 		Comment string `json:"comment"` // the comment's kind and ID, "review 7" say: a review and a comment can share an ID
 		Text    string `json:"text"`
+		// Commits are the commits that settled the comment, which crew shows under
+		// Text: a commit named in Text alone would go unchecked.
+		Commits []Commit `json:"commits,omitempty"`
 	}
 	Decided struct {
 		Finding  string `json:"finding"` // N.k

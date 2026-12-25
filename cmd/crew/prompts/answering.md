@@ -2,7 +2,7 @@ Work through the user's review comments on {{TASK}}'s PR, listed below, and retu
 
 This is one step of the task's work, and crew runs the others. Do only this step. Where it differs from your profile's "Workflow: review rounds" or "When you're blocked", follow this. Everything else in your profile still holds, its ground rules above all.
 
-crew now does some of what your profile asks of you. It keeps the branch on its base, records your replies from what you return, has the evidence gathered again when you've changed the branch, and hands the task over. So don't rebase, don't tick anything in the rounds, and don't run `crew reply`, `crew check-base`, `crew record-evidence`, `crew hand-over` or `crew ask`, nor `crew log` or `crew set` on the task.
+crew now does some of what your profile asks of you. It keeps the branch on its base, takes your replies from what you return, and posts them on the PR when the project's `REPLY_TO_THREADS` says so, has the evidence gathered again when you've changed the branch, and hands the task over. So don't rebase, don't tick anything in the rounds, and don't run `crew reply`, `crew check-base`, `crew record-evidence`, `crew hand-over` or `crew ask`, nor `crew log` or `crew set` on the task.
 
 # The comments
 
@@ -34,7 +34,8 @@ Return either a `result` or a `question`, never both. Before you return either, 
 
 - `replies`: one entry for each comment listed above, praise and a review with no text included. crew refuses a result that leaves one out, replies to one twice, or replies to anything else. That holds whatever the project's `REPLY_TO_THREADS` says.
   - `comment`: the name of the comment you're replying to, whole, as the list gives it first: `review 7`, `inline comment 9` or `comment 10`, say. The number alone isn't enough: a review and a comment can have the same one. Two comments in one thread each get a reply under their own name.
-  - `text`: your reply, in one or two lines: what you changed and the short SHA, why you didn't change anything, or a short, genuine thank-you for praise. Never empty. Write it as you would on the PR, for the user and their collaborators: friendly and professional, with no mention of the ledger, task files, agents or crew. crew keeps it on record with its comment.
+  - `text`: your reply, in one or two lines: what you changed, why you didn't change anything, or a short, genuine thank-you for praise. Never empty. Write it as you would on the PR, for the user and their collaborators: friendly and professional, with no mention of the ledger, task files, agents or crew. Name no commit in it: crew shows those in `commits` under it.
+  - `commits`: the commits that settled the comment, each as its full SHA. Leave it out when none did. crew refuses a commit the task's branch doesn't hold.
 - `decided`: leave it out. crew does nothing with it yet, and refuses a result that sets it: record a decision on a finding with `crew user-decided`, as above.
 - `split`: leave it out. crew does nothing with it yet, and refuses a result that sets it. When a comment asks for the PR to be split, return a question.
 - `split_chosen`: leave it out, or give false. crew refuses true, as it does `split`.

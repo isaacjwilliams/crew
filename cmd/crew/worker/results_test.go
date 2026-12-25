@@ -55,6 +55,7 @@ func TestCommitsAreEveryCommitAResultNames(t *testing.T) {
 		"each piece's commits":           {Return[SplitPlan]{Result: pieces}.Commits(), []Commit{"a", "b", "c"}},
 		"each outcome's commits":         {Return[ReviewAddressed]{Result: &ReviewAddressed{Outcomes: []Outcome{{Handling: Handling{Commits: []Commit{"a", "b"}}}, {Handling: Handling{Commits: []Commit{"c"}}}}}}.Commits(), []Commit{"a", "b", "c"}},
 		"an answer's split's":            {Return[Answered]{Result: &Answered{Split: pieces}}.Commits(), []Commit{"a", "b", "c"}},
+		"each reply's commits":           {Return[Answered]{Result: &Answered{Replies: []Reply{{Commits: []Commit{"a", "b"}}, {Commits: []Commit{"c"}}}}}.Commits(), []Commit{"a", "b", "c"}},
 		"an answer with no split":        {Return[Answered]{Result: &Answered{Replies: []Reply{{Comment: "a", Text: "b"}}}}.Commits(), nil},
 		"a question":                     {Return[Implemented]{Question: "Which?"}.Commits(), nil},
 	} {
