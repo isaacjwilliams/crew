@@ -956,6 +956,10 @@ type fakePR struct {
 }
 
 func (g *fakeGH) run(args []string, dir string, stdin io.Reader, stdout, stderr io.Writer) (bool, error) {
+	if g.Down && (args[0] == "api" || args[0] == "pr") {
+		fmt.Fprintln(stderr, "error connecting to api.github.com")
+		return true, fakeExit(1)
+	}
 	if known, err := g.runAPI(args, stdin, stdout, stderr); known {
 		return true, err
 	}
@@ -974,10 +978,6 @@ func (g *fakeGH) run(args []string, dir string, stdin io.Reader, stdout, stderr 
 	editing := editingBody || retargeting // args[2] is the PR either way
 	if !list && !viewing && !browsing && !editing {
 		return false, nil
-	}
-	if g.Down {
-		fmt.Fprintln(stderr, "error connecting to api.github.com")
-		return true, fakeExit(1)
 	}
 	for i, pr := range g.PRs {
 		switch {
@@ -1137,10 +1137,6 @@ func (w *fakeWT) run(args []string, stdout, stderr io.Writer) (bool, error) {
 // editing one, replying in an inline comment's thread, and whether a PR's
 // conversation is locked.
 func (g *fakeGH) runAPI(args []string, stdin io.Reader, stdout, stderr io.Writer) (bool, error) {
-	if g.Down && args[0] == "api" {
-		fmt.Fprintln(stderr, "error connecting to api.github.com")
-		return true, fakeExit(1)
-	}
 	if took, ok := match(args, "api", "--silent", "*", "-F", "body=@-"); ok {
 		return true, g.post(took[0], stdin, stderr)
 	}
@@ -1189,8 +1185,7 @@ func (g *fakeGH) runAPI(args []string, stdin io.Reader, stdout, stderr io.Writer
 	}
 	if took, ok := match(args, "api", "--silent", "*", "-f", "*"); ok && strings.HasSuffix(took[0], "/comments") {
 		body, _ := strings.CutPrefix(took[1], "body=")
-		g.Comments = append(g.Comments, fakeComment{ID: 100 + len(g.Comments), Login: g.Login, Body: body, At: time.Now()})
-		return true, nil
+		return true, g.post(took[0], strings.NewReader(body), stderr)
 	}
 	if took, ok := match(args, "api", "--silent", "--method", "PATCH", "*", "-f", "*"); ok {
 		_, id, _ := strings.Cut(took[0], "/issues/comments/")
@@ -1205,18 +1200,18 @@ func (g *fakeGH) runAPI(args []string, stdin io.Reader, stdout, stderr io.Writer
 	return false, nil
 }
 
-// post posts the comment on stdin at endpoint: the conversation's, or the
+// post posts the comment text holds at endpoint: the conversation's, or the
 // replies to an inline comment. GitHub takes no more than 65,536 characters.
-func (g *fakeGH) post(endpoint string, stdin io.Reader, stderr io.Writer) error {
-	text, err := io.ReadAll(stdin)
+func (g *fakeGH) post(endpoint string, text io.Reader, stderr io.Writer) error {
+	read, err := io.ReadAll(text)
 	if err != nil {
 		return err
 	}
-	body, said := string(text), ""
+	body, said := string(read), ""
 	if g.Refuses != nil {
 		said = g.Refuses(body)
 	}
-	if utf8.RuneCount(text) > 65536 {
+	if utf8.RuneCount(read) > 65536 {
 		said = "gh: Validation Failed (HTTP 422)"
 	}
 	posted := fakeComment{ID: 100 + len(g.Comments) + len(g.Inline), Login: g.Login, Body: body, At: time.Now()}

@@ -137,21 +137,11 @@ func TestAStopWhilePostingPostsNoReplyTwice(t *testing.T) {
 // replies it doesn't take are posted once it does. A round recorded meanwhile
 // waits for a call of its own.
 func TestRepliesWaitForGitHub(t *testing.T) {
-	refuseAll := func(said string) func(string) string { return func(string) string { return said } }
 	for name, c := range map[string]struct {
 		outage func(gh *fakeGH)
 		posted []string // meanwhile
 	}{
-		"out of reach":                   {func(gh *fakeGH) { gh.Down = true }, nil},
-		"failing to post":                {func(gh *fakeGH) { gh.Refuses = refuseAll("gh: Bad Gateway (HTTP 502)") }, nil},
-		"refusing a reply of any length": {func(gh *fakeGH) { gh.Refuses = refuseAll("gh: Validation Failed (HTTP 422)") }, nil},
-		"at its rate limit, on a locked PR crew can still post on": {func(gh *fakeGH) {
-			gh.Locked = true
-			gh.Refuses = refuseAll("gh: You have exceeded a secondary rate limit. (HTTP 403)")
-		}, nil},
-		"refusing crew's token": {func(gh *fakeGH) {
-			gh.Refuses = refuseAll("gh: Resource not accessible by personal access token (HTTP 403)")
-		}, nil},
+		"out of reach": {func(gh *fakeGH) { gh.Down = true }, nil},
 		"failing to post one": {func(gh *fakeGH) {
 			gh.Refuses = func(body string) string {
 				if strings.Contains(body, replyTag("inline comment 9")) {
@@ -217,6 +207,30 @@ func TestAReplyGitHubNeverTakesHoldsUpNothing(t *testing.T) {
 			wantSteps(t, task, "answering 1", "handing-over", "with-user")
 			if log := f.driveLog(t); !strings.Contains(log, "crew gave up on posting the reply to "+c.comment+": ") || !strings.Contains(log, c.why) {
 				t.Errorf("drive.log holds\n%s\nwant it to say crew gave up on the reply to %s, since %s", log, c.comment, c.why)
+			}
+		})
+	}
+}
+
+// A refusal GitHub may take back leaves the reply waiting, even one with the
+// status of a refusal for good.
+func TestARefusalThatMayPassLeavesTheReplyWaiting(t *testing.T) {
+	for name, c := range map[string]struct {
+		said   string
+		locked bool
+	}{
+		"GitHub fails": {"gh: Bad Gateway (HTTP 502)", false},
+		"it finds something else wrong with a short reply":    {"gh: Validation Failed (HTTP 422)", false},
+		"crew's token can't post":                             {"gh: Resource not accessible by personal access token (HTTP 403)", false},
+		"a rate limit, on a locked PR crew can still post on": {"gh: You have exceeded a secondary rate limit. (HTTP 403)", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, _ := commentedPR(t)
+			f.fakes.gh.Locked = c.locked
+			f.fakes.gh.Refuses = func(string) string { return c.said }
+			err := driver{Crew: f.Crew, task: task}.postReplies(repliesToAll())
+			if err == nil || faultsIn(err) != nil || !strings.Contains(err.Error(), c.said) {
+				t.Errorf("posting the replies = %v, want a wait that says %q", err, c.said)
 			}
 		})
 	}
@@ -319,13 +333,11 @@ func TestFeedbackReadsNoPostedReply(t *testing.T) {
 	if err := cmdFeedback(f.Crew, []string{testTask, "--since", "1970-01-01T00:00:00Z"}); exitCode(err) != 3 {
 		t.Errorf("crew feedback = %v, want exit 3 for nothing new", err)
 	}
-	rounds := 0
-	for _, r := range recordsAfter(t, task, 0) {
-		if r.Round() != nil {
-			rounds++
-		}
+	rounds, err := task.ReviewRounds()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if rounds != 1 {
-		t.Errorf("the task holds %d rounds, want only the one the replies answer", rounds)
+	if len(rounds) != 1 {
+		t.Errorf("the task holds %d rounds, want only the one the replies answer", len(rounds))
 	}
 }
