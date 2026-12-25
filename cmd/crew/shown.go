@@ -23,8 +23,8 @@ var shownKeys = []string{
 	"source", "revisit_when", "size", "task", "duplicate_of", "nits",
 }
 
-// shownTask is a task as crew show prints it (focusedText), with what crew
-// recorded of it (withRecords).
+// shownTask is a task as crew show prints it: a short header, then its body with
+// what crew recorded of it (withRecords), without comments and empty sections.
 func shownTask(path string) (string, error) {
 	t := Task{Doc{path}}
 	ls, err := t.read()
@@ -32,15 +32,15 @@ func shownTask(path string) (string, error) {
 		return "", err
 	}
 	s := t.stepStatus()
-	// What crew show prints of a task no driver runs stays as it was, comments in
-	// its records left out too, until a driver runs every task.
+	// The records' lines go in first, so a <!-- in one of them counts as a comment
+	// too. That's kept as it was until a driver runs every task.
 	if !s.driven {
 		return focusedText(splitLines(t.withRecords(ls))), nil
 	}
 	// The file still has the status it was left with.
 	header, body := shortHeader(setKey(ls, "status", string(s.status)))
-	// Only the file's own comments go: a <!-- in what crew recorded, such as an
-	// answer to one of the user's comments, is text that someone wrote.
+	// The file's comments come out first, so a <!-- in what crew recorded, such as
+	// an answer to one of the user's comments, shows and hides nothing.
 	return joinShown(header, splitLines(t.withRecords(withoutComments(body)))), nil
 }
 

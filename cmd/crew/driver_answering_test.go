@@ -303,7 +303,7 @@ func TestCrewShowGivesAnAnswerThatWaitsOnGitHub(t *testing.T) {
 	swapReading(t, func(s worker.Answering) reading {
 		return func(b json.RawMessage) (returned, error) {
 			got, err := readAs(func(r worker.Answered) stepMove { return stepMove{"Answered", s.Answered(r)} })(b)
-			got.work = listsPRs
+			got.work = listsPRs // needs GitHub, so the task can't move on without it
 			return got, err
 		}
 	})

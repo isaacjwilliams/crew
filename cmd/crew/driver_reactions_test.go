@@ -75,7 +75,7 @@ func TestARoundRecordedWhileAQuestionWaitsGetsEyesFromItsOwnCall(t *testing.T) {
 // With GitHub out of reach, the call starts without its 👀, and the round goes on
 // to its hand-over. A gh that never answers isn't waited out: each request would
 // take a minute (ghLimit).
-func TestACallWaitsForNoReaction(t *testing.T) {
+func TestACallDoesNotWaitForItsReactions(t *testing.T) {
 	for name, c := range map[string]struct {
 		out   func(f testCrew)
 		asked func(f testCrew) bool // whether crew has asked GitHub to no avail
@@ -84,12 +84,14 @@ func TestACallWaitsForNoReaction(t *testing.T) {
 		"gh fails at once": {
 			out:   func(f testCrew) { f.fakes.gh.Down = true },
 			asked: func(f testCrew) bool { return slices.Contains(f.fakes.ran, "gh api user --jq .login") },
-			want:  []string{"answering 1", "handing-over"}, // which needs GitHub itself
+			// The hand-over needs GitHub itself, so the task waits there.
+			want: []string{"answering 1", "handing-over"},
 		},
 		"gh never answers": {
 			out:   func(f testCrew) { f.fakes.hung = [][]string{{"gh", "api"}} },
 			asked: func(f testCrew) bool { return len(f.fakes.standInPids()) > 0 },
-			want:  []string{"answering 1", "handing-over", "with-user"},
+			// Only gh api hangs, so the hand-over goes through.
+			want: []string{"answering 1", "handing-over", "with-user"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
