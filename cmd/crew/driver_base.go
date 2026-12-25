@@ -275,7 +275,7 @@ func (d driver) putOnBase(p *Project, ways waysOut, unfetched error) (leftStep b
 		return false, originWait(idx.restackReason(t, p.Repo()) + ", and crew couldn't fetch the merge to rebase onto it"), nil
 	case given != nil && given.waitsForSomeone(r, p.Repo()):
 		return false, nil, leftOffBase(t)
-	case given != nil && (given.stacked || given.moved) && onto == "":
+	case given != nil && onto == "":
 		// The branch stays where it is until origin has the base, as a split's last
 		// piece will once its worker pushes. What the task has is still pushed below.
 		undone = originWait(fmt.Sprintf("origin has no branch %s, the task's base", placement.base))

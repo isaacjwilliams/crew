@@ -405,7 +405,7 @@ func TestABaseGivenByASplit(t *testing.T) {
 // A hand-over waits for the branch of a base the task was given to reach origin:
 // until then the task isn't on its base, and crew can't tell what the move takes.
 func TestAHandOverWaitsForAGivenBaseToReachOrigin(t *testing.T) {
-	for _, builtOn := range []string{parentBranch} {
+	for _, builtOn := range []string{parentBranch, "main"} {
 		t.Run("built on "+builtOn, func(t *testing.T) {
 			f, task, _ := handedOverOnAParent(t)
 			if builtOn == "main" {
