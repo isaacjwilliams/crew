@@ -290,8 +290,8 @@ func TestAReviewerRefusedUpToTheLimitStopsTheTask(t *testing.T) {
 }
 
 // A usage limit that stops the Claude reviewer ends the review with no return, and
-// stops Codex. The next driver runs both again, and the limited run isn't one of
-// the two the Claude reviewer has.
+// stops Codex, and the copies go. The next driver runs both again, Codex with files
+// of its own, and the limited run isn't one of the two the Claude reviewer has.
 func TestAUsageLimitOnClaudeLeavesTheReviewToTheNextDriver(t *testing.T) {
 	for name, first := range map[string]fakeCodex{
 		"once Codex has reported": codexReports(codexFound),
@@ -301,22 +301,29 @@ func TestAUsageLimitOnClaudeLeavesTheReviewToTheNextDriver(t *testing.T) {
 			f, task := taskToReview(t, "yes")
 			f.codexRuns(first, codexReports(codexFound))
 			a := watched(t, agenttest.EndsWith(limitOver), agenttest.Exits(), agenttest.Returns(claudeReports(claudeFound)))
+			firstRuns := func() int { // how many drivers' first run of Codex left its message
+				written, _ := filepath.Glob(f.path("runs", "p", testTask, "review-*", reviewerCodex, "run-1.md"))
+				return len(written)
+			}
 			a.starting = func(agent.Spec) error {
-				waitUntil(t, "Codex had written its message", func() bool {
-					written, _ := filepath.Glob(f.path("runs", "p", testTask, "review-*", reviewerCodex, "run-1.md"))
-					return len(written) > 0
-				})
+				waitUntil(t, "Codex had written its message", func() bool { return firstRuns() > 0 })
 				return nil
 			}
 			got, err := f.runReviewers(t, task, a, "")
 			if _, waits := errors.AsType[wait](err); got != nil || !waits || len(f.fakes.codex.Received) != 1 {
 				t.Fatalf("the review = %+v, %v after %d runs of Codex, want none, and a wait for the limit, after one", got, err, len(f.fakes.codex.Received))
 			}
+			if exists(reviewCopies(task)) {
+				t.Errorf("the reviewers' copies are still at %s", reviewCopies(task))
+			}
 
 			a.starting = nil
 			got, err = f.runReviewers(t, task, a, "")
 			if err != nil || len(got.Failed) > 0 || len(got.Findings) != 2 || len(f.fakes.codex.Received) != 2 {
 				t.Errorf("the next driver's review = %+v, %v after %d runs of Codex, want both reviewers' reports after two", got, err, len(f.fakes.codex.Received))
+			}
+			if n := firstRuns(); n != 2 {
+				t.Errorf("the two drivers' runs of Codex left %d messages, want one each", n)
 			}
 		})
 	}
@@ -352,6 +359,16 @@ func TestWhatAReviewerLeftRunningEndsBeforeItsReportIsOnRecord(t *testing.T) {
 	}
 }
 
+// While crew can't tell that what a reviewer left running has ended, its copy
+// stays.
+func TestAReviewersCopyStaysWhileItMayStillRun(t *testing.T) {
+	f, task := taskToReview(t, "no")
+	endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return nil, errors.New("no answer") } // taskToReview puts it back
+	if _, err := f.runReviewers(t, task, watched(t, agenttest.Returns(claudeReports())), ""); err == nil || !exists(reviewCopy(task, reviewerClaude)) {
+		t.Errorf("the review = %v, want it to fail and leave the reviewer's copy", err)
+	}
+}
+
 // A report that comes in as the user ends the task makes no review.
 func TestAReviewStopsOnceItsTaskIsOver(t *testing.T) {
 	f, task := taskToReview(t, "no")
@@ -362,21 +379,47 @@ func TestAReviewStopsOnceItsTaskIsOver(t *testing.T) {
 	}
 }
 
-// Once the user ends the task while the review waits for Codex alone, Codex is
-// stopped, the copies go, and there's no review.
-func TestAReviewStopsWaitingForCodexOnceItsTaskIsOver(t *testing.T) {
+// waitsForCodex is a task whose Claude reviewer has reported. Its next review's run
+// of Codex does as codex, after meanwhile, which it calls once the driver only waits.
+func waitsForCodex(t *testing.T, codex fakeCodex, meanwhile func(Task)) (testCrew, Task, *watchedAgent) {
+	t.Helper()
 	f, task := taskToReview(t, "no")
 	a := watched(t, agenttest.Returns(claudeReports(claudeFound)))
-	f.leaveACall(t, task, a, func() { <-a.exited })
+	if _, err := f.runReviewers(t, task, a, ""); err != nil {
+		t.Fatal(err)
+	}
 	f.setting(t, "CODEX_REVIEW=yes")
-	f.fakes.codex = fakeCodex{Stalls: true}
-	synctest.Test(t, func(t *testing.T) {
-		f.fakes.onRun = func(args []string) {
-			if args[0] == "codex" {
-				synctest.Wait() // until the driver has Claude's report, and only waits
-				end(t, task, Merged)
-			}
+	f.fakes.codex = codex
+	f.fakes.onRun = func(args []string) {
+		if args[0] == "codex" {
+			synctest.Wait()
+			meanwhile(task)
 		}
+	}
+	return f, task, a
+}
+
+// The review holds the report of a Codex that ends after the Claude reviewer.
+func TestAReviewWaitsForCodex(t *testing.T) {
+	f, task, a := waitsForCodex(t, codexReports(codexFound), func(Task) {})
+	synctest.Test(t, func(t *testing.T) {
+		if got, err := f.runReviewers(t, task, a, ""); err != nil || len(got.Failed) > 0 || len(got.Findings) != 2 {
+			t.Errorf("the review = %+v, %v, want both reviewers' reports", got, err)
+		}
+	})
+}
+
+// Once the user ends the task while the review waits for Codex alone, Codex is
+// stopped, the copies go once it has ended, and there's no review.
+func TestAReviewStopsWaitingForCodexOnceItsTaskIsOver(t *testing.T) {
+	f, task, a := waitsForCodex(t, fakeCodex{Stalls: true}, func(task Task) {
+		end(t, task, Merged)
+		time.Sleep(10 * readEvery) // the driver has seen it by now
+		if !exists(reviewCopies(task)) {
+			t.Error("the copies went while Codex still ran")
+		}
+	})
+	synctest.Test(t, func(t *testing.T) {
 		if err := f.drive(task, a, stepPrompt); err != nil || len(f.fakes.codex.Received) != 1 {
 			t.Errorf("the driver = %v after %d runs of Codex, want it done after one", err, len(f.fakes.codex.Received))
 		}
