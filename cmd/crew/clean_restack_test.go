@@ -1666,6 +1666,29 @@ func TestARestackOntoAGivenBaseFollowsIt(t *testing.T) {
 	}
 }
 
+// A restack's end and the given base it settles go on record together, or not at all.
+func TestARestackEndsInOneWrite(t *testing.T) {
+	t.Cleanup(func() { rename = os.Rename })
+	task := learnTask(t, "---\nbranch: agent/task\n---\n")
+	given := Record{ID: "aaaaaaaa", By: "crew set", At: localTime(t, "2026-12-24 10:00"), Payload: &BaseGiven{From: "agent/a", To: "agent/b", Start: "s"}}
+	restack := Record{ID: "bbbbbbbb", By: "crew restack", At: localTime(t, "2026-12-24 10:01"), Payload: &Restack{Reason: "r", Branch: "agent/task", From: "f", Base: "agent/a", Cut: "s", Onto: "o", NewBase: "agent/b"}}
+	if err := task.AddRecords(given, restack); err != nil {
+		t.Fatal(err)
+	}
+	rename = func(old, new string) error {
+		if b, err := os.ReadFile(old); err == nil && strings.Contains(string(b), "restack_ended") {
+			return errors.New("the write didn't land")
+		}
+		return os.Rename(old, new)
+	}
+	if err := addRestackEnd(task, restack, RestackEnded{Pushed: true}, true); err == nil {
+		t.Fatal("the restack's end was written, want its write to fail")
+	}
+	if left := recordsAfter(t, task, 2); len(left) != 0 {
+		t.Errorf("the write that failed left %+v on record, want nothing", left)
+	}
+}
+
 // A branch that had merged its new base in held the commit the rebase moves onto
 // all along. crew restack --tick still gives up a restack of it whose push never
 // reached origin, and leaves the restack due, for the next crew restack to make.
