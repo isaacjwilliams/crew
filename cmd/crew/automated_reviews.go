@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
 // AutomatedReviews is the task's automated reviews, oldest first, each with its
@@ -188,6 +190,9 @@ type AutomatedReview struct {
 	// Rounds is how many rounds the reviewers ran, answering each other's
 	// findings. Only a review both reviewers reported in has any.
 	Rounds int `json:"rounds,omitempty"`
+	// CodexRuns is what each run of Codex cost, in a review the driver ran. No
+	// call_ended record says it, since Codex is no agent call.
+	CodexRuns []worker.CodexRun `json:"codex_runs,omitempty"`
 	// FindingCount is how many findings the review has. Until all of them are
 	// recorded, the review doesn't count (recordedReviews).
 	FindingCount int `json:"finding_count"`
@@ -231,6 +236,13 @@ type Finding struct {
 	Number   int      `json:"number"`
 	Title    string   `json:"title"`
 	Severity Severity `json:"severity"`
+	// Reviewer raised it, in a review the driver ran, whose record keeps what the
+	// reviewer wrote: Place is where the finding points, and Text its words. A
+	// finding crew finding recorded has none of them: its words are in the task
+	// file, and its severity is what its reviewers agreed on.
+	Reviewer string `json:"reviewer,omitempty"`
+	Place    string `json:"place,omitempty"`
+	Text     string `json:"text,omitempty"`
 	// The labels a severity can carry: one reviewer refutes the finding (Split),
 	// an earlier review settled it as not a defect (Flipped), or the same failure
 	// happens at the fork point (PreExisting).
