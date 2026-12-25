@@ -17,10 +17,8 @@ func checkImplemented(d driver, records []Record, r worker.Implemented) error {
 	var errs []error
 	refuse := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
 
-	// The last record is this call's end. It has no head when crew couldn't read
-	// it, and driver.check refuses the return for that.
-	if head := records[len(records)-1].CallEnded().Head; head != "" && string(r.Head) != head {
-		refuse("it gives %s as the branch's head, which is %s", r.Head, head)
+	if err := namesHead(records, r.Head); err != nil {
+		errs = append(errs, err)
 	}
 
 	// ownBefore says whether commit is one of the branch's own, not its base's,
@@ -56,6 +54,16 @@ func checkImplemented(d driver, records []Record, r worker.Implemented) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// namesHead checks that head, which a call gives as the branch's, is where the
+// call left it. The last record is the call's end: it has no head when crew
+// couldn't read it, and driver.check refuses the return for that.
+func namesHead(records []Record, head worker.Commit) error {
+	if left := records[len(records)-1].CallEnded().Head; left != "" && string(head) != left {
+		return fmt.Errorf("it gives %s as the branch's head, which is %s", head, left)
+	}
+	return nil
 }
 
 // checkExhaled checks an exhale's counts: it takes no more findings than it

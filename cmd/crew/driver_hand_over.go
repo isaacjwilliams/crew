@@ -96,7 +96,7 @@ func (d driver) askAboutRefusedHandOver(p taskPlace, step worker.Caller) (asked 
 	if !isRefusal(move) {
 		return false, nil
 	}
-	refused := refusedHandOvers(p.records)
+	refused := movesSinceSettled(p.records, isRefusal)
 	if len(refused) < maxRefusals && move != moveRefusedCriteria {
 		return false, nil
 	}
@@ -111,19 +111,19 @@ func (d driver) askAboutRefusedHandOver(p taskPlace, step worker.Caller) (asked 
 	return true, nil
 }
 
-// refusedHandOvers are the moves crew's refusals made since the last hand-over
+// movesSinceSettled are the moves that counted picks out since the last hand-over
 // that passed or the last answered question, oldest first. Answering, the step
 // for the user's comments, has a move named Answered too: it changes nothing
 // here, since that step only follows a hand-over that passed.
-func refusedHandOvers(records []Record) []Record {
-	var refused []Record
+func movesSinceSettled(records []Record, counted func(move string) bool) []Record {
+	var moves []Record
 	for _, r := range steppedInOrder(records) {
 		switch move := r.Stepped().Move; {
-		case isRefusal(move):
-			refused = append(refused, r)
+		case counted(move):
+			moves = append(moves, r)
 		case move == moveHandedOver || move == moveAnswered:
-			refused = nil
+			moves = nil
 		}
 	}
-	return refused
+	return moves
 }
