@@ -258,13 +258,13 @@ func (c *Crew) fromTemplate(name, path string, vals map[string]string) error {
 }
 
 // fillIn is text with each {{KEY}} replaced by its value, and no line breaks at
-// its end.
+// its end. A {{KEY}} inside a value stays as it is.
 func fillIn(text string, vals map[string]string) string {
-	text = strings.TrimRight(text, "\n")
+	var pairs []string
 	for k, v := range vals {
-		text = strings.ReplaceAll(text, "{{"+k+"}}", v)
+		pairs = append(pairs, "{{"+k+"}}", v)
 	}
-	return text
+	return strings.NewReplacer(pairs...).Replace(strings.TrimRight(text, "\n"))
 }
 
 // nextNumber is one more than the highest NNN- among a project's tasks or goals.
@@ -472,11 +472,17 @@ func cmdHandOver(c *Crew, args []string) error {
 	t.Touch()
 	t.Log("handed over")
 	if inWorkerOrGoalLead() {
-		c.recordNews(taskProjectDir(t), fmt.Sprintf("%s: handed over (%s)", t.ID(), rules.handedOver))
+		c.recordNews(taskProjectDir(t), handedOverNews(t, rules.handedOver))
 	}
 	c.commit("hand over " + t.ID())
 	fmt.Printf("handed over: %s (%s)\n", t.ID(), rules.handedOver)
 	return nil
+}
+
+// handedOverNews is what leads hear once t is handed over, with the status it
+// has now.
+func handedOverNews(t Task, now Status) string {
+	return fmt.Sprintf("%s: handed over (%s)", t.ID(), now)
 }
 
 // checkHandOver makes crew hand-over's checks, with the ledger lock held: the

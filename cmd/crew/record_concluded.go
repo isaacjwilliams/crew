@@ -3,14 +3,15 @@ package main
 import (
 	"errors"
 	"strings"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
 // Concluded, a concluded record, is a spike's conclusion, its answer to its
-// question, in a line. crew conclude writes it. A spike may record a better one
-// before its hand-over, so the last one stands.
-type Concluded struct {
-	Conclusion string `json:"conclusion"`
-}
+// question, in a line. crew conclude writes it, or the spike's driver, from what
+// its call returned. A spike may record a better one before its hand-over, so the
+// last one stands.
+type Concluded worker.Concluded
 
 func init() {
 	registerPayload("concluded", &Concluded{})

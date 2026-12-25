@@ -193,6 +193,19 @@ func TestDispatchHoldsADependentTaskBackThoughItsDependencyHasHandedOver(t *test
 	}
 }
 
+func TestATaskThatDependsOnASpikeWaitsForItsDelivery(t *testing.T) {
+	eachSpike(t, func(t *testing.T, f testCrew, _ Goal, _ Task, delivered bool) {
+		waiting := taskOnMain(t, f.Crew, "002-waiting", Ready, "depends_on: "+testTask)
+		deps, err := f.pendingDeps(f.branches("p"), waiting)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if released := len(deps) == 0; released != delivered {
+			t.Errorf("it can be dispatched: %v, want %v", released, delivered)
+		}
+	})
+}
+
 // GitHub deletes a merged PR's branch, which crew may not have synced yet.
 func TestDispatchHoldsBackAStackedTaskWhoseParentsBranchItCantFetch(t *testing.T) {
 	f := newTestCrew(t, "git")
