@@ -485,7 +485,6 @@ func TestWatchingATaskChangesNothing(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Implementing{})
 	f.does(t, f.startCall(t, task, "s", time.Now()), agent.Said{Text: "Reading."})
-	home := gitRepo{t, f.Home}
 	everything := func() string {
 		var files []string
 		err := filepath.WalkDir(f.Home, func(path string, _ os.DirEntry, err error) error {
@@ -495,7 +494,7 @@ func TestWatchingATaskChangesNothing(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return strings.Join(files, "\n") + ledgerFiles(t, task) + home.git("rev-parse", "HEAD") + home.git("status", "--short")
+		return strings.Join(files, "\n") + ledgerFiles(t, task) + homeState(t, f.Crew)
 	}
 	before := everything()
 

@@ -178,7 +178,7 @@ func (m *attachView) problem(err error) {
 // when that's not here.
 func (m *attachView) heading() string {
 	called := m.call.Called()
-	heading := fmt.Sprintf("Call %s: the %s, for %s, at %s", m.call.ID, called.Role, m.callsStep(), m.call.At.Local().Format(logTime))
+	heading := fmt.Sprintf("Call %s: the %s, for %s, at %s", m.call.ID, roleName(string(called.Role)), m.callsStep(), m.call.At.Local().Format(logTime))
 	if called.Host != m.d.Host {
 		heading += fmt.Sprintf(". It ran on %s, and what it wrote is there", called.Host)
 	}
