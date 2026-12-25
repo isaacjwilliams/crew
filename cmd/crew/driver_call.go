@@ -39,6 +39,7 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 		Fingerprint: d.agent.Fingerprint(asks.Role),
 		Host:        d.Host,
 		Head:        head,
+		Range:       d.reads,
 	}
 	// The session is chosen by the call's other fields, set above.
 	called.Session, called.Fresh = d.sessionFor(p.records, *called)

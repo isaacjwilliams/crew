@@ -11,7 +11,7 @@ import (
 type reviewerBrief struct {
 	reviewer string
 	task     Task
-	head     string // the commit it reads up to
+	reads    reviewRange
 	dir      string // holds the briefing and the rubric its prompt names
 	prompt   string
 }
@@ -21,7 +21,7 @@ type reviewerBrief struct {
 // reviewer needs a fresh one (freshCopy), while one brief does for them all.
 // earlier is the file of the PR's earlier reviews, or "" for none.
 func briefReviewer(p *Project, t Task, reviewer string, r reviewRange, dir, earlier string) (reviewerBrief, error) {
-	given := reviewerBrief{reviewer: reviewer, task: t, head: r.Head, dir: dir}
+	given := reviewerBrief{reviewer: reviewer, task: t, reads: r, dir: dir}
 	briefing, err := reviewBriefing(p, t, r, given.root())
 	if err != nil {
 		return given, err
@@ -72,7 +72,7 @@ func (b reviewerBrief) root() string { return reviewCopy(b.task, b.reviewer) }
 // freshCopy makes the reviewer's copy, in place of one that a run before it may
 // have changed.
 func (b reviewerBrief) freshCopy() error {
-	if err := copyForReview(b.task.Worktree(), b.root(), b.head); err != nil {
+	if err := copyForReview(b.task.Worktree(), b.root(), b.reads.Head); err != nil {
 		return fail("crew can't make %s's copy of %s's branch to review: %v", b.reviewer, b.task.ID(), err)
 	}
 	return nil

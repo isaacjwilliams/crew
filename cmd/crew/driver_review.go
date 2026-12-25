@@ -141,12 +141,12 @@ func (d driver) waitUnlessOver(done <-chan struct{}) error {
 // claudeReport is the Claude reviewer's report on what given has it read, or nil
 // when reviewerTries of its runs gave no return. noReview says that there's no
 // review to go on with: a call of it took the task out of step, or the user ended
-// the task. A report an earlier driver put on record is returned without a new
-// run, unless the branch has moved since.
+// the task. A report already on record for the same range is returned without a new
+// run.
 func (d driver) claudeReport(step worker.Reviewing, given reviewerBrief) (report *worker.Report, noReview bool, err error) {
 	// Each call here is asked for its brief, not the step's prompt.
 	d.prompt = func(Task, worker.Caller) (string, error) { return given.prompt, nil }
-	ranHere := false
+	d.reads = given.reads
 	for {
 		p, err := d.current()
 		if err != nil {
@@ -155,9 +155,7 @@ func (d driver) claudeReport(step worker.Reviewing, given reviewerBrief) (report
 		if p.over != nil || p.step != worker.Step(step) {
 			return nil, true, nil
 		}
-		// This driver's own run read given's copy. An earlier driver's may have read
-		// an older commit.
-		if p.kept != nil && (ranHere || headAtCall(p.records, p.kept.Call) == given.head) {
+		if p.kept != nil && rangeOfCall(p.records, p.kept.Call) == given.reads {
 			ret, err := worker.ParseReturn[worker.Report](p.kept.Result)
 			if err != nil {
 				return nil, false, fail("crew can't read the report of %s's call %s again: %v", d.task.ID(), p.kept.Call, err)
@@ -173,15 +171,13 @@ func (d driver) claudeReport(step worker.Reviewing, given reviewerBrief) (report
 		if err := d.call(p, step, readingOf(step)); err != nil {
 			return nil, false, err
 		}
-		ranHere = true
 	}
 }
 
-// headAtCall is the head the task's branch had when the call with the ID id
-// started.
-func headAtCall(records []Record, id string) string {
+// rangeOfCall is what the call with the ID id was asked to review.
+func rangeOfCall(records []Record, id string) reviewRange {
 	i := slices.IndexFunc(records, func(r Record) bool { return r.ID == id })
-	return records[i].Called().Head // readRecords refuses an end that names no call
+	return records[i].Called().Range // readRecords refuses an end that names no call
 }
 
 // finishReviewer records how the Claude reviewer's call ended, for claudeReport

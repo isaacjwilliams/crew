@@ -366,11 +366,10 @@ func TestAReviewStopsOnceItsTaskIsOver(t *testing.T) {
 }
 
 // The next driver takes the report of a Claude reviewer that returned as its own
-// driver died, and doesn't run it again until the branch has moved on. No move is
-// made of it yet.
+// driver died, and doesn't run it again. No move is made of it yet.
 func TestTheNextDriverTakesTheReportADeadOneLeft(t *testing.T) {
 	f, task := taskToReview(t, "no")
-	a := watched(t, agenttest.Returns(claudeReports(claudeFound)), agenttest.Returns(claudeReports()))
+	a := watched(t, agenttest.Returns(claudeReports(claudeFound)))
 	f.leaveACall(t, task, a, func() { <-a.exited })
 	const cantRecord = testTask + " stays at reviewing: its reviewers are done, but crew can't record a review yet"
 	if err := f.drive(task, a, stepPrompt); err == nil || err.Error() != cantRecord {
@@ -383,9 +382,60 @@ func TestTheNextDriverTakesTheReportADeadOneLeft(t *testing.T) {
 	if len(a.started) != 1 || lastStep(t, task) != "reviewing" {
 		t.Errorf("the reviewer ran %d times, and the task is at %s, want once, and at reviewing", len(a.started), lastStep(t, task))
 	}
-	gitRepo{t, task.Worktree()}.commit("Expire the cache", "cache.go", "package b\n")
-	if got, err := f.runReviewers(t, task, a, ""); err != nil || len(got.Findings) > 0 || len(a.started) != 2 {
-		t.Errorf("once the branch has moved, the review = %+v, %v after %d runs, want a second run's", got, err, len(a.started))
+}
+
+// Once the range to review has moved, no run made for the old one counts: a fresh
+// session is given the new range's brief, and the review holds its report alone.
+func TestAReviewHoldsOnlyAReportOnItsOwnRange(t *testing.T) {
+	const old = "a report on the old range"
+	reportsOld := agenttest.Returns(claudeReports(worker.ReportedFinding{Title: old, Severity: "must fix"}))
+	move := func(wt gitRepo) { wt.commit("Expire the cache", "cache.go", "package b\n") }
+	reviewed := func(t *testing.T, f testCrew, task Task, a *watchedAgent) {
+		if got, err := f.runReviewers(t, task, a, ""); err != nil || len(got.Findings) != 1 || got.Findings[0].Title != old {
+			t.Fatalf("the first review = %+v, %v, want the report on the old range", got, err)
+		}
+	}
+	for name, c := range map[string]struct {
+		before []agenttest.Outcome // the runs made for the old range
+		first  func(t *testing.T, f testCrew, task Task, a *watchedAgent)
+	}{
+		"the branch moved after a report": {[]agenttest.Outcome{reportsOld}, func(t *testing.T, f testCrew, task Task, a *watchedAgent) {
+			reviewed(t, f, task, a)
+			move(gitRepo{t, task.Worktree()})
+		}},
+		"the branch moved after a refused return": {[]agenttest.Outcome{agenttest.Returns(returnsNoFindings)}, func(t *testing.T, f testCrew, task Task, a *watchedAgent) {
+			f.leaveACall(t, task, a, func() { <-a.exited })
+			move(gitRepo{t, task.Worktree()})
+			if err := f.drive(task, a, stepPrompt); err == nil {
+				t.Error("the review was recorded, want the driver to stop once its reviewers are done")
+			}
+		}},
+		"the branch moved between two runs": {[]agenttest.Outcome{agenttest.Exits(), reportsOld}, func(t *testing.T, f testCrew, task Task, a *watchedAgent) {
+			a.exit = func(err error) error { a.exit = nil; move(gitRepo{t, task.Worktree()}); return err }
+			reviewed(t, f, task, a)
+		}},
+		"the base moved under the same head": {[]agenttest.Outcome{reportsOld}, func(t *testing.T, f testCrew, task Task, a *watchedAgent) {
+			wt := gitRepo{t, task.Worktree()}
+			move(wt)
+			reviewed(t, f, task, a)
+			wt.git("push", "-q", "origin", "HEAD~1:main")
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task := taskToReview(t, "no")
+			a := watched(t, append(c.before, agenttest.Returns(claudeReports(claudeFound)))...)
+			c.first(t, f, task, a)
+			got, err := f.runReviewers(t, task, a, "")
+			if err != nil || !reflect.DeepEqual(got.Findings, []worker.Finding{{Reviewer: reviewerClaude, ReportedFinding: claudeFound}}) {
+				t.Errorf("the review = %+v, %v, want the report on the new range", got, err)
+			}
+			if len(a.started) != len(c.before)+1 {
+				t.Fatalf("the reviewer ran %d times, want %d", len(a.started), len(c.before)+1)
+			}
+			if last := a.started[len(c.before)]; last.Resume || !strings.Contains(last.Prompt, "# Review a change") {
+				t.Errorf("the run for the new range is %+v, want a fresh session with its brief", last)
+			}
+		})
 	}
 }
 

@@ -22,6 +22,8 @@ type driver struct {
 	task   Task
 	agent  agent.Agent
 	prompt prompter
+	// reads is what a reviewer's call is asked to read. claudeReport sets it.
+	reads reviewRange
 }
 
 // A prompter gives what a step's call is asked to do: stepPrompt, outside
