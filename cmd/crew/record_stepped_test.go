@@ -148,6 +148,17 @@ func TestStatusSaysWhyATaskIsStuck(t *testing.T) {
 	}
 }
 
+// Records that don't read hide both the task's step and its questions. The row
+// gives the reason once, not for each.
+func TestStatusSaysOnceThatADrivenTasksRecordsDontRead(t *testing.T) {
+	c, task := nowLedger(t)
+	add(t, task, Record{Payload: &Stepped{Step: "observing", Move: "Under"}})
+	addLine(t, task, `{"id": 7}`)
+	if row := rowText(t, reportOn(c), "001-task"); strings.Count(row, "not a record crew can read") != 1 {
+		t.Errorf("001's row = %q, want it to say once that its records don't read", row)
+	}
+}
+
 // A stepped record gives back the step it was written for, with the step that
 // one goes back to.
 func TestASteppedRecordLoadsTheStepItWasWrittenFor(t *testing.T) {
