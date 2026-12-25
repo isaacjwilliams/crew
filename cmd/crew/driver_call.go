@@ -122,23 +122,18 @@ func (d driver) spec(call Record) agent.Spec {
 // that of the step it was made in. It has none when crew can't load that step.
 func (d driver) specToRead(records []Record, call Record) agent.Spec {
 	spec := d.spec(call)
-	if made := stepOf(records, call); made != nil {
-		step, _ := made.Load() // nil when crew can't load it
-		if caller, calls := step.(worker.Caller); calls {
-			spec.Schema = caller.Call().Schema
-		}
+	step, _ := stepOf(records, call).Load() // nil when crew can't load it
+	if caller, calls := step.(worker.Caller); calls {
+		spec.Schema = caller.Call().Schema
 	}
 	return spec
 }
 
-// stepOf is the step the call was made in, or nil when it's no longer on record.
+// stepOf is the step the call was made in. It's always among the task's records:
+// readRecords refuses a call that names a step they don't hold.
 func stepOf(records []Record, call Record) *Stepped {
-	for _, r := range records {
-		if r.ID == call.Called().Step {
-			return r.Stepped()
-		}
-	}
-	return nil
+	made := slices.IndexFunc(records, func(r Record) bool { return r.ID == call.Called().Step })
+	return records[made].Stepped()
 }
 
 // finish checks what a call that has ended did, and makes the move its return
