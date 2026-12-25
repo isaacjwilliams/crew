@@ -11,7 +11,7 @@ import (
 type reviewerBrief struct {
 	reviewer string
 	task     Task
-	head     string // the commit it reads up to
+	reads    reviewRange
 	dir      string // holds the briefing and the rubric its prompt names
 	prompt   string
 }
@@ -21,7 +21,7 @@ type reviewerBrief struct {
 // reviewer needs a fresh one (freshCopy), while one brief does for them all.
 // earlier is the file of the PR's earlier reviews, or "" for none.
 func briefReviewer(p *Project, t Task, reviewer string, r reviewRange, dir, earlier string) (reviewerBrief, error) {
-	given := reviewerBrief{reviewer: reviewer, task: t, head: r.Head, dir: dir}
+	given := reviewerBrief{reviewer: reviewer, task: t, reads: r, dir: dir}
 	briefing, err := reviewBriefing(p, t, r, given.root())
 	if err != nil {
 		return given, err
@@ -67,12 +67,12 @@ func reviewerPrompt(reviewer string, scope map[string]string, earlier string) (s
 
 // root is the copy of the branch the reviewer reads. Its path is the same each
 // time, since a session of the agent's resumes only where it started.
-func (b reviewerBrief) root() string { return filepath.Join(reviewCopies(b.task), b.reviewer) }
+func (b reviewerBrief) root() string { return reviewCopy(b.task, b.reviewer) }
 
 // freshCopy makes the reviewer's copy, in place of one that a run before it may
 // have changed.
 func (b reviewerBrief) freshCopy() error {
-	if err := copyForReview(b.task.Worktree(), b.root(), b.head); err != nil {
+	if err := copyForReview(b.task.Worktree(), b.root(), b.reads.Head); err != nil {
 		return fail("crew can't make %s's copy of %s's branch to review: %v", b.reviewer, b.task.ID(), err)
 	}
 	return nil
@@ -81,6 +81,8 @@ func (b reviewerBrief) freshCopy() error {
 // reviewCopies holds the copies of t's branch that its reviewers read, beside its
 // worktree. Whoever runs the reviewers removes it once the review is over.
 func reviewCopies(t Task) string { return t.Worktree() + ".review" }
+
+func reviewCopy(t Task, reviewer string) string { return filepath.Join(reviewCopies(t), reviewer) }
 
 // copyForReview makes dir a clone of the repo the worktree wt is in, at head and
 // off any branch, in place of what's there. The clone has no remote, so a plain

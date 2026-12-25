@@ -42,10 +42,12 @@ func takingTurns(t *testing.T, turns ...func() string) *watchedAgent {
 }
 
 // driveTurns drives the task until it waits, a call ends at a usage limit or
-// it's in a step crew can't run yet. It gives back the calls a has started.
+// it's in a step crew can't run yet, or at Reviewing. It gives back the calls a
+// has started.
 func (f testCrew) driveTurns(t *testing.T, task Task, a *watchedAgent) []agent.Spec {
 	t.Helper()
 	nothingLeftRunning(t)
+	stopsAtReviewing(t)
 	err := f.drive(task, a, stepPrompt)
 	if err != nil && !strings.Contains(err.Error(), "'s step "+lastStep(t, task)+" yet") {
 		t.Fatal(err)

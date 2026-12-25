@@ -22,7 +22,7 @@ import (
 // A step that has had its tries gets no call: crew asks what to do instead.
 func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 	asks := step.Call()
-	tried := triesAt(p.records, p.at)
+	tried := triesAt(p.records, p.at, d.reads)
 	if tried.count >= maxTries {
 		return d.askAtLimit(step, tried)
 	}
@@ -39,6 +39,7 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 		Fingerprint: d.agent.Fingerprint(asks.Role),
 		Host:        d.Host,
 		Head:        head,
+		Range:       d.reads,
 	}
 	// The session is chosen by the call's other fields, set above.
 	called.Session, called.Fresh = d.sessionFor(p.records, *called)
@@ -106,6 +107,12 @@ func (d driver) runsDir() string { return d.path("runs", d.task.Project(), d.tas
 // call can find its output and its processes too.
 func (d driver) spec(call Record) agent.Spec {
 	called := call.Called()
+	dir := d.task.Worktree()
+	if called.Role == agent.Reviewer {
+		// A reviewer works in its copy, where its brief says to read. Codex's is no
+		// agent call, so this one is Claude's.
+		dir = reviewCopy(d.task, reviewerClaude)
+	}
 	return agent.Spec{
 		Role:    called.Role,
 		Session: called.Session,
@@ -114,7 +121,7 @@ func (d driver) spec(call Record) agent.Spec {
 		Effort:  called.Effort,
 		Dirs:    []string{d.Home},
 		Output:  filepath.Join(d.runsDir(), call.ID+".jsonl"),
-		Group:   proc.Group{Name: "crew-call-" + d.task.ID() + "-" + call.ID, Dir: d.task.Worktree()},
+		Group:   proc.Group{Name: "crew-call-" + d.task.ID() + "-" + call.ID, Dir: dir},
 	}
 }
 
@@ -156,6 +163,9 @@ func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) 
 	if over != nil {
 		ended.Outcome, ended.Why = callCutShort, over.why
 		ended.Result, ended.Until = nil, time.Time{}
+	}
+	if s, ok := p.step.(worker.Reviewing); ok {
+		return d.finishReviewer(s, call, ended, got)
 	}
 	switch ended.Outcome {
 	case callReturned, callRefused:

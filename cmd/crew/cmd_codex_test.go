@@ -194,7 +194,7 @@ func TestCodexReadsTheTokensFromTheEventsItWrote(t *testing.T) {
 	f.fakes.codex = fakeCodex{
 		Events: []string{
 			`{"type":"thread.started","thread_id":"0199a3b2"}`,
-			`{"type":"turn.completed","usage":{"input_tokens":1500,"cached_input_tokens":400,"output_tokens":200}}`,
+			codexTurn,
 			`{"type":"turn.completed","usage":{"input_tokens":500,"cached_input_tokens":100,"output_tokens":50}}`,
 		},
 		Final: "Looks fine.\n",
@@ -213,7 +213,7 @@ func TestCodexReadsTheTokensFromTheEventsItWrote(t *testing.T) {
 	if !strings.Contains(string(cost), "2,000 input including 500 cache read, 250 output") {
 		t.Errorf("cost = %q; want the two turns added up", cost)
 	}
-	if got := f.fakes.codex.Prompt; got != "Review this.\n" {
+	if got := f.fakes.codex.Received[0].Prompt; got != "Review this.\n" {
 		t.Errorf("Codex was given the prompt %q", got)
 	}
 }
@@ -286,7 +286,7 @@ func TestRunCodexHoldsItsFinalMessageToASchema(t *testing.T) {
 	if _, err := f.tools.runCodex(t.Context(), call); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.fakes.codex.Schema; got != `{"type":"object"}` {
+	if got := f.fakes.codex.Received[0].Schema; got != `{"type":"object"}` {
 		t.Errorf("Codex was held to the schema %q", got)
 	}
 }
