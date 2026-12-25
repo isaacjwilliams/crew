@@ -1462,6 +1462,13 @@ Every fact a move is decided from today, built from what `tickTask` (with `moved
 
 `Status()` works out the status of a task on the machine from its records each time (`statusFromRecords`). A merge or an abandon on record comes first: it counts from when it's recorded, and the driver makes the task's last move only later. Otherwise the newest `stepped` record gives the status. Those two ends are the only `status` records such a task's status goes by: `crew sync` writes a merge, and `crew set` an abandon.
 
+When a status changed is worked out the same way (`StatusHistory`): the task's `status` records up to its first step, then each step that gave it another status, and then the record of its merge or abandon. A move between two steps of one status is no change, and nor is the driver's last move, which can come many minutes after the merge. Go-aheads, `crew stats`, `crew costs`, the gardener and the "now" line on a task's row all go by this history.
+
+Two of those also need more than the history:
+
+- **`crew stats`** counts a question's wait and not the PR's while a question for the user is open, as today. Today the tick marks such a task `needs-input`; on the machine it stays `pr-open`, or `addressing-feedback` in a round, so the question's own records say when it was put to the user and answered.
+- **`crew costs`** takes a spike's finish from when it became `reported`, not from its dismissal. A spike that was `done` before it came onto the machine keeps that finish.
+
 When crew can't load the step, or read the records, the status is `unknown`, and crew shows why. It counts as in flight.
 
 ### Keys and other facts
