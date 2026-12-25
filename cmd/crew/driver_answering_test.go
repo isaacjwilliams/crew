@@ -64,6 +64,20 @@ func TestCommentsTold(t *testing.T) {
 	}
 }
 
+// crew reacts 👀 as the call starts, so the prompt takes that off the worker, whose
+// profile asks for it.
+func TestTheAnsweringPromptLeavesEyesToCrew(t *testing.T) {
+	prompt, err := stepPrompt(newTestCrew(t, "git").task(t), worker.Answering{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"It reacts 👀 to the comments below", "don't react 👀 yourself"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("Answering's prompt lacks %q", want)
+		}
+	}
+}
+
 // Every comment gets a reply, even when the project shows none on the PR. The
 // call is told the comment as the user wrote it, a {{TASK}} in it included. A
 // return that's refused runs the call again, told why, and the replies crew takes
