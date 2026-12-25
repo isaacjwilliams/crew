@@ -46,9 +46,9 @@ func briefReviewer(p *Project, t Task, reviewer string, r reviewRange, dir, earl
 }
 
 // reviewerPrompt is what reviewer is asked to do. scope holds the commit it reads
-// from, where it reads, and its briefing and rubric. Both reviewers get the same but for how to return. It says what the
-// prompts in the pr-review skill's step 4 do: change both. earlier is as
-// briefReviewer has it.
+// from, where it reads, and its briefing and rubric. Both reviewers get the same
+// but for how to return. It says what the prompts in the pr-review skill's step 4
+// do: change both. earlier is as briefReviewer has it.
 func reviewerPrompt(reviewer string, scope map[string]string, earlier string) (string, error) {
 	change, err1 := prompts.ReadFile("prompts/review-change.md")
 	returns, err2 := prompts.ReadFile("prompts/review-return-" + reviewer + ".md")
