@@ -1669,6 +1669,40 @@ func TestLiveStatusRefreshesWhileASummaryCallHangs(t *testing.T) {
 	}
 }
 
+// Time passing alone brings the live view's report up to date: with every read
+// still hanging and no key pressed, it builds the report again.
+func TestTheLiveViewBuildsItsReportAgainAsTimePasses(t *testing.T) {
+	hang := make(chan struct{})
+	t.Cleanup(func() { close(hang) })
+	feed := workersOnlyFeed(t, statusLedger(t))
+	feed.listWorkers = func() *workerList { <-hang; return nil }
+	build, builds := feed.build, make(chan struct{}, 10)
+	feed.build = func(reads statusReads) (statusReport, error) {
+		builds <- struct{}{}
+		return build(reads)
+	}
+	keys, typed := io.Pipe()
+	t.Cleanup(func() { keys.Close(); typed.Close() })
+	built := 0
+	go func() {
+		defer io.WriteString(typed, "q")
+		for deadline := time.After(10 * buildEvery); built < 2; {
+			select {
+			case <-builds:
+				built++
+			case <-deadline:
+				return
+			}
+		}
+	}()
+	if err := watchStatus(feed, tea.WithInput(keys), tea.WithOutput(io.Discard), tea.WithWindowSize(160, 40)); err != nil {
+		t.Fatal(err)
+	}
+	if built < 2 {
+		t.Errorf("the live view built its report %d times in %s, want it built again", built, 10*buildEvery)
+	}
+}
+
 // Quitting the view ends a summary call that hangs: crew status returns only
 // once the call has ended, so no claude process outlives the view.
 func TestQuittingTheLiveViewEndsItsSummaryCalls(t *testing.T) {
