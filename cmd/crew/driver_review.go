@@ -170,8 +170,12 @@ func (d driver) claudeReport(step worker.Reviewing, given reviewerBrief) (report
 		if triesAt(p.records, p.at, d.reads).noReturn >= reviewerTries {
 			return nil, false, nil
 		}
-		if next, err := nextReviewRange(d.task); err != nil || next != given.reads {
-			return nil, true, err
+		next, err := nextReviewRange(d.task)
+		if err != nil {
+			return nil, false, err
+		}
+		if next != given.reads {
+			return nil, true, nil // Codex was given the old range too, so both start over
 		}
 		if err := given.freshCopy(); err != nil {
 			return nil, false, err
@@ -199,7 +203,7 @@ func (d driver) finishReviewer(p taskPlace, step worker.Reviewing, call Record, 
 		return d.noEnd(step, call, err)
 	}
 	ended.Head, _ = branchHead(d.task)
-	if got.stepCheck != nil {
+	if got.stepCheck != nil { // it returned a report, which finish leaves to be checked here
 		ended = refuseReturn(ended, errors.Join(readToItsHead(*call.Called()), got.stepCheck(d, p.records)))
 	}
 	switch {
@@ -215,7 +219,8 @@ func (d driver) finishReviewer(p taskPlace, step worker.Reviewing, call Record, 
 }
 
 // readToItsHead checks that a reviewer's call was asked to read the change up to
-// the head the branch had when the call started.
+// the head the branch had when the call started. The branch can move after crew
+// picks the range and before it starts the call.
 func readToItsHead(call Called) error {
 	if call.Range.Head == call.Head {
 		return nil
@@ -226,6 +231,7 @@ func readToItsHead(call Called) error {
 // checkReport checks that crew can record a reviewer's report, given the task's
 // records. It fails with every reason crew can't, each naming its finding.
 func checkReport(d driver, records []Record, report worker.Report) error {
+	reviews := wholeReviews(records)
 	var refused []error
 	for i, f := range report.Findings {
 		refuse := func(format string, args ...any) {
@@ -238,7 +244,7 @@ func checkReport(d driver, records []Record, report worker.Report) error {
 			refuse("%q isn't a severity: crew takes %s", f.Severity, orList(heldSeverities))
 		}
 		if f.Repeats != "" {
-			if _, err := findingRecord(d.task, records, f.Repeats); err != nil {
+			if _, err := findingRecord(d.task, reviews, f.Repeats); err != nil {
 				refuse("crew can't find the finding it repeats: %w", err)
 			}
 		}

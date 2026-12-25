@@ -40,17 +40,18 @@ func (d driver) recordReview(step worker.Reviewing, reviewed worker.Reviewed) er
 				review.Number, review.Replaces = newest.AutomatedReview().Number, newest.ID
 			}
 		}
-		id := add(&review).ID
+		id, reviews := add(&review).ID, wholeReviews(records)
 		for i, f := range reviewed.Findings {
 			finding := Finding{Review: id, Number: i + 1, Title: oneLine(f.Title), Severity: Severity(f.Severity),
 				Reviewer: f.Reviewer, Place: f.Place, Text: f.Text, PreExisting: f.PreExisting}
 			if f.Repeats != "" {
-				named, err := findingRecord(d.task, records, f.Repeats)
+				named, err := findingRecord(d.task, reviews, f.Repeats)
 				if err != nil {
 					return err
 				}
-				latest := latestOfDefect(records, named)
-				finding.Repeats, finding.Flipped = latest.ID, finding.mustOrShouldFix() && settledNotADefect(latest.judged())
+				latest := latestOfDefect(reviews, named)
+				finding.Repeats = latest.ID
+				finding.Flipped = finding.mustOrShouldFix() && settledNotADefect(latest.judged())
 			}
 			add(&finding)
 		}
@@ -70,13 +71,15 @@ func reviewMove(step worker.Reviewing, reviewed worker.Reviewed) stepMove {
 	return stepMove{"Clean", step.Clean(reviewed)}
 }
 
-// latestOfDefect is the finding in the latest review on record that's of the same
-// defect as named: they repeat the same first finding. It's named itself when no
-// later review has one.
-func latestOfDefect(records []Record, named recordedFinding) recordedFinding {
+// latestOfDefect is the last finding raised of the defect that named is about, since
+// how that one was settled is what stands. It returns named when no later review
+// has one. Findings that lead back, repeat by repeat, to the same first finding are
+// of one defect. A mark the author rejected doesn't count: judged leaves it out.
+// reviews go oldest first, so what a finding repeats is always in first already.
+func latestOfDefect(reviews []recordedReview, named recordedFinding) recordedFinding {
 	first := map[string]string{} // a finding's ID → the first finding of its defect
 	latest := named
-	for _, review := range wholeReviews(records) {
+	for _, review := range reviews {
 		for _, f := range review.findings {
 			first[f.ID] = f.ID
 			if repeats := f.judged().Repeats; repeats != "" {
@@ -113,8 +116,9 @@ func (d driver) writeEarlierReviews(p taskPlace) (string, error) {
 
 // earlierReviews tells of each whole review in records, oldest first: its findings in
 // their reviewers' words, and how each was settled. A finding crew finding recorded
-// has no words here, since they're only in the task file. The pr-review skill's
-// step 3 gives the same format to the reviewers it runs.
+// has no words here, since they're only in the task file. The format is the one the
+// pr-review skill's step 3 gives, less a withdrawn finding's replies, which no
+// record holds: change both.
 func earlierReviews(records []Record) string {
 	var reviews []string
 	for _, r := range wholeReviews(records) {

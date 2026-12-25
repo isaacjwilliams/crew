@@ -24,14 +24,14 @@ type codexReview struct {
 // one whose report crew couldn't take is told why in its prompt. records are the
 // task's.
 func (d driver) reviewWithCodex(ctx context.Context, given reviewerBrief, settings Settings, records []Record) (got codexReview) {
-	brief := given.prompt
+	basePrompt := given.prompt
 	for got.report == nil && len(got.runs) < reviewerTries && ctx.Err() == nil {
 		call := codexCall{root: given.root(), model: settings["CODEX_MODEL"], effort: settings["CODEX_MODEL_EFFORT"],
 			prompt: filepath.Join(given.dir, "prompt.md"), schema: filepath.Join(given.dir, "schema.json"),
 			out: filepath.Join(given.dir, fmt.Sprintf("run-%d", len(got.runs)+1))}
 		ended, report, refused := d.runCodexOn(ctx, given, call, records)
 		got.runs, got.report = append(got.runs, ended), report
-		given.prompt = brief
+		given.prompt = basePrompt
 		if refused != nil {
 			given.prompt += "\n\ncrew refused the report of this review's last run:\n" + refused.Error() + "\n\nPut that right in yours."
 		}
