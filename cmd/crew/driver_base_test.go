@@ -756,13 +756,20 @@ func parentRebased(t *testing.T, f testCrew)      { parentMoves[2].move(t, f) }
 // deletes its branch.
 func parentMergeCommitted(t *testing.T, f testCrew) {
 	t.Helper()
-	g := gitRepo{t, filepath.Join(t.TempDir(), "merger")}
-	runIn(t, f.origin, "git", "clone", "-q", "-b", "main", f.origin, g.repo)
-	g.git("merge", "-q", "--no-ff", "origin/"+parentBranch)
-	g.git("push", "-q", "origin", "main", ":"+parentBranch)
+	f.mergeCommit(t, parentBranch)
 	if err := f.parent().SetStatus(Merged, "crew sync"); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// mergeCommit merges branch into origin's main with a merge commit, and deletes
+// the branch there.
+func (f testCrew) mergeCommit(t *testing.T, branch string) {
+	t.Helper()
+	g := gitRepo{t, filepath.Join(t.TempDir(), "merger")}
+	runIn(t, f.origin, "git", "clone", "-q", "-b", "main", f.origin, g.repo)
+	g.git("merge", "-q", "--no-ff", "origin/"+branch)
+	g.git("push", "-q", "origin", "main", ":"+branch)
 }
 
 // A task whose parent is abandoned while crew rebases it onto that parent
@@ -941,12 +948,12 @@ func TestAStepLeavesAnAbandonedParent(t *testing.T) {
 					f.wantAsked(t, task)
 					answerOpen(t, task, "I set it.")
 				}
-				f.set(t, task, "base", c.base)
-				f.wantToBeSettled(t, task, "the task's base is "+c.base+" now, and the branch doesn't start there: move it, keeping only the task's own commits, the ones after "+old)
+				f.giveBase(t, task, c.base)
+				onto := f.tipOf(t, c.base)
+				f.wantToBeSettled(t, task, "the task's base is "+c.base+" now, and the branch doesn't start there: move it onto "+onto+", keeping only the task's own commits, which come after "+old)
 				f.wantUntouched(t, task, before)
 				f.wantPR(t, parentBranch)
 
-				onto := gitRepo{t, f.origin}.git("rev-parse", c.base)
 				f.settleByCall(t, task, onto, old)
 				if to := f.driveOn(t, task); to != "observing" {
 					t.Fatalf("the driver came to the work of %q, want observing", to)
@@ -968,11 +975,11 @@ func TestAStepLeavesAnAbandonedParent(t *testing.T) {
 }
 
 // otherTask adds a task with a commit of its own on branch, off main.
-func (f testCrew) otherTask(t *testing.T, branch string) {
+func (f testCrew) otherTask(t *testing.T, branch string) Task {
 	t.Helper()
 	gitRepo{t, f.origin}.git("branch", branch, "main")
 	f.pushFromElsewhere(t, branch, "other.go", "package a // another task's\n")
-	reportTask(t, f.Crew, "p", "002-other", false, "project: p", "status: pr-open", "base: main", "branch: "+branch)
+	return reportTask(t, f.Crew, "p", "002-other", false, "project: p", "status: pr-open", "base: main", "branch: "+branch)
 }
 
 // wantAsked checks that the task, at observing, waits on a question for the

@@ -261,8 +261,9 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 // ownMove records next, the move crew made itself out of step, which makes no
 // call, in a commit of its own. A driver stopped before that commit has moved
 // nothing, so the next one makes the move again from git and the records. why
-// is what the step it enters has to know, if anything.
-func (d driver) ownMove(step worker.Step, next stepMove, why string) error {
+// is what the step it enters has to know, if anything. also is what else the move
+// puts on record.
+func (d driver) ownMove(step worker.Step, next stepMove, why string, also ...Payload) error {
 	err := d.write("from "+step.Name(), func(add func(Payload) Record) error {
 		stepped, err := d.stepped(step, next)
 		if err != nil {
@@ -270,6 +271,9 @@ func (d driver) ownMove(step worker.Step, next stepMove, why string) error {
 		}
 		stepped.Why = why
 		add(stepped)
+		for _, p := range also {
+			add(p)
+		}
 		return nil
 	})
 	if err != nil {

@@ -328,8 +328,19 @@ func (idx Branches) onBase(t Task, repo string) bool {
 // startsOnBase: base_sha, where the task's own commits start, is on
 // origin/<base>, as last fetched.
 func startsOnBase(t Task, repo string) bool {
-	bs := t.Get("base_sha")
-	return bs != "" && gitOK(repo, "merge-base", "--is-ancestor", bs, "refs/remotes/origin/"+t.Base())
+	return isAncestor(repo, t.Get("base_sha"), "refs/remotes/origin/"+t.Base())
+}
+
+// isAncestor: commit is one of's commits. It's false when either is empty.
+func isAncestor(repo, commit, of string) bool {
+	return commit != "" && of != "" && gitOK(repo, "merge-base", "--is-ancestor", commit, of)
+}
+
+// lastCommitOf is the last commit of origin/<base>, as last fetched, that t's branch
+// has, or empty when origin has no such branch.
+func lastCommitOf(t Task, base, repo string) string {
+	commit, _ := git(repo, "merge-base", "refs/remotes/origin/"+base, "refs/heads/"+t.Branch())
+	return commit
 }
 
 // prCanFollow: pointing t's PR at its base would bring only t's own commits
@@ -338,15 +349,6 @@ func startsOnBase(t Task, repo string) bool {
 // parent's own base. onBase alone lets a stacked branch with such commits through.
 func (idx Branches) prCanFollow(t Task, repo string) bool {
 	return idx.onBase(t, repo) && startsOnBase(t, repo)
-}
-
-// leavesUnmergedParent: t's base was set to another branch while its own still
-// holds the work of a task that hasn't merged, which the new base lacks. The sign
-// of it is t's PR, which still targets that task's branch as crew last read it. So
-// it doesn't show for a task with no PR, or once the PR was moved too.
-func (idx Branches) leavesUnmergedParent(t Task, repo string) bool {
-	was, ok := idx.parentWith(t, t.Get("pr_base"))
-	return ok && was.Branch() != idx.effectiveBase(t) && was.Status() != Merged && !startsOnBase(t, repo)
 }
 
 // restackTarget is the commit a stacked task's branch belongs on now: the tip of
@@ -403,12 +405,11 @@ func (idx Branches) restackedOnto(t Task, repo string) string {
 	if stacked && parent.Status() != Merged {
 		return ""
 	}
-	start, err := git(repo, "merge-base", "refs/remotes/origin/"+idx.effectiveBase(t), branch)
-	if err != nil {
+	start := lastCommitOf(t, idx.effectiveBase(t), repo)
+	if start == "" {
 		return ""
 	}
-	isAncestor := func(commit, of string) bool { return gitOK(repo, "merge-base", "--is-ancestor", commit, of) }
-	leftBaseSHA := baseSHA == "" || !isAncestor(baseSHA, branch)
+	leftBaseSHA := !isAncestor(repo, baseSHA, branch)
 	if !stacked {
 		if leftBaseSHA {
 			return start
@@ -418,8 +419,8 @@ func (idx Branches) restackedOnto(t Task, repo string) string {
 	// The parent merged. The branch is on the merge when it starts on a commit the
 	// parent's branch never had, and holds none of the parent's commits but those
 	// the base holds too: a squash merge brings none there, a merge commit all.
-	startsPastParent := baseSHA != "" && !isAncestor(start, baseSHA)
-	if startsPastParent && (leftBaseSHA || isAncestor(baseSHA, start)) {
+	startsPastParent := baseSHA != "" && !isAncestor(repo, start, baseSHA)
+	if startsPastParent && (leftBaseSHA || isAncestor(repo, baseSHA, start)) {
 		return start
 	}
 	return ""
@@ -489,18 +490,23 @@ func (idx Branches) parentNeedsRestack(t Task, repo string) bool {
 // long as the task's branch still contains it. It reports whether it moved
 // base_sha (moveBaseSHA). Call it with the lock held.
 func noteBaseSHA(t, parent Task, repo string) (bool, error) {
-	old, branch := t.Get("base_sha"), "refs/heads/"+t.Branch()
-	mb, err := git(repo, "merge-base", "refs/remotes/origin/"+parent.Branch(), branch)
-	if err != nil || mb == old {
+	start := startOn(t, parent.Branch(), repo)
+	if start == t.Get("base_sha") {
 		return false, nil
 	}
-	if old != "" && gitOK(repo, "merge-base", "--is-ancestor", old, branch) && !gitOK(repo, "merge-base", "--is-ancestor", old, mb) {
-		return false, nil
+	return true, moveBaseSHA(t, start)
+}
+
+// startOn is where t's own commits start while its branch is built on base: the
+// newest commit of origin/<base> it has, or base_sha while the branch still has that
+// and origin/<base> has dropped it.
+func startOn(t Task, base, repo string) string {
+	old := t.Get("base_sha")
+	start := lastCommitOf(t, base, repo)
+	if start == "" || isAncestor(repo, old, "refs/heads/"+t.Branch()) && !isAncestor(repo, old, start) {
+		return old
 	}
-	if err := moveBaseSHA(t, mb); err != nil {
-		return false, err
-	}
-	return true, nil
+	return start
 }
 
 // noteStart is noteBaseSHA for t when it's stacked, except while crew restacks
