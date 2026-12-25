@@ -1,0 +1,425 @@
+package main
+
+import (
+	"errors"
+	"os"
+	"reflect"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
+	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
+)
+
+// redTask is prTask's, handed over with evidence on its head, where CI has gone
+// red since: crew ci-fix has recorded the round, and GitHub Actions run 7 failed.
+func redTask(t *testing.T) (testCrew, Task, gitRepo) {
+	t.Helper()
+	f, task, sha := prTask(t)
+	f.fakes.gh.Login = "crewbot"
+	doc := strings.Replace(contents(t, task.Doc), "## Log\n", "## Review rounds\n\n## Log\n", 1)
+	if err := os.WriteFile(task.Path, []byte(doc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.recordAll(t, task, sha)
+	f.enter(t, task, worker.WithUser{})
+	f.goesRed(t, task, 7)
+	return f, task, gitRepo{t, f.worktree()}
+}
+
+// goesRed has CI fail on the branch's head in the GitHub Actions run with the ID
+// run, and crew ci-fix report it.
+func (f testCrew) goesRed(t *testing.T, task Task, run int) {
+	t.Helper()
+	head, err := branchHead(task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.set(t, task, "status", string(PROpen))
+	f.fakes.change(func() {
+		f.fakes.gh.PRs[0].Head, f.fakes.gh.PRs[0].Failed = head, []string{"test"}
+		f.fakes.gh.Runs = append(f.fakes.gh.Runs, ciRun{ID: run, Workflow: "suites", Head: head, Attempt: 1, Status: "completed", Conclusion: "failure"})
+	})
+	defer f.unlock()
+	if err := cmdCIFix(f.Crew, []string{testTask}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// finishes has GitHub Actions finish each run that's still going.
+func (f testCrew) finishes(conclusion string) {
+	f.fakes.change(func() {
+		for i := range f.fakes.gh.Runs {
+			if r := &f.fakes.gh.Runs[i]; r.going() {
+				r.Status, r.Conclusion = "completed", conclusion
+			}
+		}
+	})
+}
+
+// explains is a turn that returns what it says of the red CI.
+func explains(caused bool, why, done string) func() string {
+	return func() string {
+		return returning(worker.CIExplained{BranchCaused: caused, Why: why, Done: done})
+	}
+}
+
+const flaky = "A test timed out waiting for a port."
+
+// ciComments are what crew said on the PR of red CI, without the lines crew
+// adds to every comment.
+func (f testCrew) ciComments(t *testing.T) (comments []string) {
+	t.Helper()
+	for _, c := range f.fakes.gh.Comments {
+		_, text, found := strings.Cut(c.Body, "## CI was red\n\n")
+		if !found {
+			t.Errorf("crew commented\n%s\nwant only why CI was red", c.Body)
+		}
+		text, _, _ = strings.Cut(text, "\n\n<!-- crew ci-summary:")
+		comments = append(comments, text)
+	}
+	return comments
+}
+
+// ciComment's text, as ciComments gives it.
+func aCIComment(head, why, done string) string {
+	return "**What failed:** test on " + head + ".\n\n**Why:** " + why + "\n\n**What was done:** " + done
+}
+
+// wantSettled checks that the task was handed over after moves, that crew said
+// comments on its PR, and how many rounds of red CI count toward MAX_CI_FIXES.
+func (f testCrew) wantSettled(t *testing.T, task Task, moves, comments []string, counted int) {
+	t.Helper()
+	if got := movesOf(t, task); !slices.Equal(got, moves) {
+		t.Errorf("the task made the moves %q, want %q; drive.log holds\n%s", got, moves, f.driveLog(t))
+	}
+	if got := f.ciComments(t); !slices.Equal(got, comments) {
+		t.Errorf("crew commented %q, want %q", got, comments)
+	}
+	if n := ciFixes(recordsAfter(t, task, 0)); n != counted {
+		t.Errorf("%d rounds count toward MAX_CI_FIXES, want %d", n, counted)
+	}
+}
+
+// Red CI the branch caused takes one call to fix. The PR says what fixed it, the
+// evidence is gathered again on the fix, and the task is handed over with no
+// review. The round counts toward MAX_CI_FIXES, and past the limit crew asks the
+// user, once, and makes no call.
+func TestRedCITheBranchCausedIsFixed(t *testing.T) {
+	f, task, wt := redTask(t)
+	f.setting(t, "MAX_CI_FIXES=1")
+	red, fix := shortSHA(wt.git("rev-parse", "HEAD")), ""
+	a := takingTurns(t, func() string {
+		fix = wt.commit("Sort by name", "b.go", "package a\n")
+		return explains(true, "The list was unsorted.", "Fixed in "+shortSHA(fix)+": it's sorted.")()
+	}, func() string { return gathers(checked(fix))() })
+	started := f.driveTurns(t, task, a)
+
+	if len(started) != 2 {
+		t.Fatalf("crew made %d calls, want the fix's and the evidence's", len(started))
+	}
+	if told := "- " + red + ": test. Red GitHub Actions runs: 7 (suites)."; !strings.Contains(started[0].Prompt, told) {
+		t.Errorf("the call was told\n%s\nwant it to name the red CI: %q", started[0].Prompt, told)
+	}
+	moves := []string{"CIRed", "Explained", "RefusedEvidence", "AllHeldNoPR", moveHandedOver}
+	comments := []string{aCIComment(red, "The list was unsorted.", "Fixed in "+shortSHA(fix)+": it's sorted.")}
+	f.wantSettled(t, task, moves, comments, 1)
+	if len(f.fakes.gh.Reruns) != 0 {
+		t.Errorf("crew reran %v, want nothing rerun", f.fakes.gh.Reruns)
+	}
+
+	f.goesRed(t, task, 8)
+	cmdCIFix(f.Crew, []string{testTask}) // the next tick's, which finds it reported
+	f.unlock()
+	if more := f.driveTurns(t, task, takingTurns(t)); len(more) != 0 {
+		t.Errorf("crew made %d calls past the limit, want none", len(more))
+	}
+	f.wantSettled(t, task, moves, comments, 1)
+	if open, err := task.OpenQuestions(); err != nil || len(open) != 1 || open[0].Question().Kind != QuestionRedCI {
+		t.Errorf("the open questions are %+v, %v, want one about the red CI", open, err)
+	}
+}
+
+// Red CI the branch didn't cause changes no code. crew reruns a failed GitHub
+// Actions run once, waits for it with no call at work, and says on the PR how it
+// went, with what the call adds. The task is handed over at once, and the round
+// doesn't count.
+func TestRedCITheBranchDidntCauseIsRerunOnce(t *testing.T) {
+	for name, c := range map[string]struct {
+		ready func(gh *fakeGH) // GitHub, before the call returns
+		ends  string           // how the rerun ends; empty when there's none
+		done  string           // what the call says
+		says  string           // what the PR is told was done
+	}{
+		"and the rerun passes":            {nil, "success", "", "A rerun of the failed jobs passed."},
+		"and the rerun fails":             {nil, "failure", "", "The rerun failed again, so it's waiting on a person."},
+		"and the rerun is cancelled":      {nil, "cancelled", "", "The rerun failed again, so it's waiting on a person."},
+		"and the base is red too":         {nil, "failure", "main fails the same way, so it needs a fix there.", "The rerun failed again, so it's waiting on a person. main fails the same way, so it needs a fix there."},
+		"and GitHub refuses the rerun":    {func(gh *fakeGH) { gh.NoReruns = true }, "", "", "It needs someone to rerun it."},
+		"and it was rerun already":        {func(gh *fakeGH) { gh.Runs[0].Attempt = 2 }, "", "", "The rerun failed again, so it's waiting on a person."},
+		"on other CI, which passed again": {func(gh *fakeGH) { gh.Runs = nil }, "", "A rerun of the failed build passed.", "A rerun of the failed build passed."},
+		"on other CI, which nobody reran": {func(gh *fakeGH) { gh.Runs = nil }, "", "", "It needs someone to rerun it."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, wt := redTask(t)
+			if c.ready != nil {
+				f.fakes.change(func() { c.ready(&f.fakes.gh) })
+			}
+			a := takingTurns(t, explains(false, flaky, c.done))
+			f.driveTurns(t, task, a)
+			var reruns []int
+			if c.ends != "" {
+				reruns = []int{7}
+				if said := f.ciComments(t); len(said) != 0 || lastStep(t, task) != "fixing-ci" {
+					t.Errorf("crew said %q and is at %s, want it to wait for the rerun", said, lastStep(t, task))
+				}
+				f.finishes(c.ends)
+				f.driveTurns(t, task, a)
+			}
+			if len(a.started) != 1 {
+				t.Errorf("crew made %d calls, want one", len(a.started))
+			}
+			if got := f.fakes.gh.Reruns; !slices.Equal(got, reruns) {
+				t.Errorf("crew reran the runs %v, want %v", got, reruns)
+			}
+			red := shortSHA(wt.git("rev-parse", "HEAD"))
+			f.wantSettled(t, task, []string{"CIRed", "Explained", moveHandedOver},
+				[]string{aCIComment(red, flaky, "Nothing in this PR caused it. "+c.says)}, 0)
+		})
+	}
+}
+
+// While GitHub is out of reach no call starts, since crew can't tell it which
+// runs are red. Once a call has returned, its return is kept, and crew reruns and
+// comments when GitHub is back, with no second call.
+func TestRedCIWaitsForGitHub(t *testing.T) {
+	f, task, _ := redTask(t)
+	down := func(down bool) { f.fakes.change(func() { f.fakes.gh.Down = down }) }
+	a := takingTurns(t, func() string {
+		down(true)
+		return explains(false, flaky, "")()
+	})
+	waits := func(calls int) {
+		t.Helper()
+		f.driveTurns(t, task, a)
+		if len(a.started) != calls || lastStep(t, task) != "fixing-ci" || !strings.Contains(f.driveLog(t), "error connecting to api.github.com") {
+			t.Errorf("crew made %d calls and is at %s, want %d and to wait at fixing-ci; drive.log holds\n%s", len(a.started), lastStep(t, task), calls, f.driveLog(t))
+		}
+	}
+	down(true)
+	waits(0)
+	if slices.ContainsFunc(recordsAfter(t, task, 0), func(r Record) bool { return r.Called() != nil }) {
+		t.Error("crew recorded a call it didn't start")
+	}
+	down(false)
+	waits(1)
+	waits(1)
+	down(false)
+	f.driveTurns(t, task, a) // reruns
+	down(true)
+	f.finishes("success")
+	waits(1)
+	down(false)
+	f.driveTurns(t, task, a)
+	if len(a.started) != 1 || !slices.Equal(f.fakes.gh.Reruns, []int{7}) || len(f.ciComments(t)) != 1 {
+		t.Errorf("crew made %d calls, reran %v and commented %q, want one of each", len(a.started), f.fakes.gh.Reruns, f.ciComments(t))
+	}
+	if at := lastStep(t, task); at != "with-user" {
+		t.Errorf("the task is at %s, want it handed over", at)
+	}
+}
+
+// One call settles every round of red CI so far, and takes up nothing else that
+// came before, between or beside them. One that asks a question first still
+// takes them up once.
+func TestRedCITakesUpEveryRoundOfItsKindOnce(t *testing.T) {
+	f, task, wt := redTask(t)
+	older := shortSHA(wt.git("rev-parse", "HEAD"))
+	other := func() {
+		if _, err := task.addRound("test", Round{PR: "12", ReviewRequests: []string{"crew review"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	other() // round 2
+	newer := shortSHA(wt.commit("More", "c.go", "package a\n"))
+	f.recordAllButTheBody(t, task, wt.git("rev-parse", "HEAD"))
+	f.goesRed(t, task, 8)
+	other() // round 4
+
+	a := takingTurns(t, func() string { return asks }, explains(false, flaky, ""))
+	f.driveTurns(t, task, a)
+	answerOpen(t, task, "It's flaky.")
+	f.driveTurns(t, task, a)
+	f.finishes("success")
+	f.driveTurns(t, task, a)
+	f.driveTurns(t, task, a) // finds nothing more to take up
+
+	if len(a.started) != 2 {
+		t.Fatalf("crew made %d calls, want the one that asked and the one that settled it", len(a.started))
+	}
+	for _, head := range []string{older, newer} {
+		if !strings.Contains(a.started[0].Prompt, "- "+head+": test.") {
+			t.Errorf("the call wasn't told of the red CI on %s", head)
+		}
+	}
+	f.wantSettled(t, task, []string{"CIRed", "Asked", moveAnswered, "Explained", moveHandedOver}, []string{
+		aCIComment(older, flaky, "Nothing in this PR caused it. The branch has newer commits since, and CI runs on those."),
+		aCIComment(newer, flaky, "Nothing in this PR caused it. A rerun of the failed jobs passed."),
+	}, 0)
+	records := recordsAfter(t, task, 0)
+	if _, upTo := takenUp(records, worker.FixingCI{}); upTo != 3 {
+		t.Errorf("red CI is taken up to round %d, want 3", upTo)
+	}
+	for _, step := range []worker.Step{worker.MergingBase{}, worker.Answering{}, worker.Reviewing{}} {
+		if _, upTo := takenUp(records, step); upTo != 0 {
+			t.Errorf("what %s is for is taken up to round %d, want every round pending", step.Name(), upTo)
+		}
+	}
+}
+
+// A move takes up its own step's kind from the rounds up to the one it names. A
+// task put with the user at a round has every kind taken up to there.
+func TestTakenUp(t *testing.T) {
+	into := func(step worker.Step, round int) Record {
+		return Record{Payload: &Stepped{Step: step.Name(), Round: round}}
+	}
+	fixing, withUser := worker.FixingCI{}, worker.WithUser{}
+	for name, c := range map[string]struct {
+		records     []Record
+		after, upTo int
+	}{
+		"no move":                           {nil, 0, 0},
+		"one move":                          {[]Record{into(fixing, 2)}, 0, 2},
+		"a second move":                     {[]Record{into(fixing, 2), into(withUser, 0), into(fixing, 5)}, 2, 5},
+		"back from a question":              {[]Record{into(fixing, 2), into(worker.Blocked{}, 0), into(fixing, 0)}, 0, 2},
+		"another kind's move":               {[]Record{into(fixing, 2), into(worker.Answering{}, 4)}, 0, 2},
+		"put with the user at a round":      {[]Record{into(withUser, 3)}, 0, 3},
+		"a move after it was put there":     {[]Record{into(withUser, 3), into(fixing, 4)}, 3, 4},
+		"another kind's move, then its own": {[]Record{into(worker.Answering{}, 4), into(fixing, 3)}, 0, 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if after, upTo := takenUp(c.records, fixing); after != c.after || upTo != c.upTo {
+				t.Errorf("takenUp gives %d, %d, want %d, %d", after, upTo, c.after, c.upTo)
+			}
+		})
+	}
+}
+
+// Wherever a driver stops on its way through a round of red CI, the next one
+// carries on: no finished call runs again, no run is rerun twice, the PR gets
+// one comment, and the round's cause is recorded once.
+func TestRedCICarriesOnAfterAStop(t *testing.T) {
+	dies := func(args ...string) func(*testing.T, testCrew, Task) {
+		return func(_ *testing.T, f testCrew, _ Task) { f.whileRuns(args, runtime.Goexit) }
+	}
+	comment := "repos/{owner}/{repo}/issues/12/comments"
+	fails := func(nth int) func(*testing.T, testCrew, Task) {
+		return func(t *testing.T, _ testCrew, task Task) { failWrite(t, task.RecordsPath(), nth) }
+	}
+	for name, c := range map[string]struct {
+		rerun bool // the first driver has had the run rerun, and it has passed
+		stop  func(*testing.T, testCrew, Task)
+	}{
+		"before the move to the step":           {false, fails(1)},
+		"before the call":                       {false, dies("gh", "run", "list")},
+		"before the rerun":                      {false, dies("gh", "run", "rerun")},
+		"before the comment":                    {true, dies("gh", "api", comment)},
+		"before the comment is posted":          {true, dies("gh", "api", "--silent", comment)},
+		"before the round's cause is on record": {true, fails(1)},
+		"before the move to the hand-over":      {true, fails(2)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, _ := redTask(t)
+			a := takingTurns(t, explains(false, flaky, ""))
+			if c.rerun {
+				f.driveTurns(t, task, a)
+				f.finishes("success")
+			}
+			c.stop(t, f, task)
+			err, stopped := errors.New("it died"), make(chan struct{})
+			go func() {
+				defer close(stopped)
+				err = f.drive(task, a, stepPrompt)
+			}()
+			if <-stopped; err == nil {
+				t.Fatal("the driver didn't stop")
+			}
+			f.fakes.change(func() { f.fakes.onRun = nil })
+			f.driveTurns(t, task, a)
+			f.finishes("success")
+			f.driveTurns(t, task, a)
+
+			causes := 0
+			for _, r := range recordsAfter(t, task, 0) {
+				if r.CICause() != nil {
+					causes++
+				}
+			}
+			if len(a.started) != 1 || !slices.Equal(f.fakes.gh.Reruns, []int{7}) || causes != 1 {
+				t.Errorf("crew made %d calls, reran %v and recorded %d causes, want one of each", len(a.started), f.fakes.gh.Reruns, causes)
+			}
+			if said := f.ciComments(t); len(said) != 1 {
+				t.Errorf("crew commented %q, want one comment", said)
+			}
+			if at := lastStep(t, task); at != "with-user" {
+				t.Errorf("the task is at %s, want it handed over; drive.log holds\n%s", at, f.driveLog(t))
+			}
+		})
+	}
+}
+
+// A call that was at work when its driver died is carried on by the step's next
+// call, which is told of the red CI again and that one was cut short.
+func TestACutShortCallOnRedCIIsCarriedOn(t *testing.T) {
+	nothingLeftRunning(t)
+	f, task, _ := redTask(t)
+	a := watched(t, agenttest.Exits())
+	a.during = func() {
+		a.call.CloseInput()
+		<-a.exited
+		runtime.Goexit()
+	}
+	f.driveUntilDead(task, a)
+	a.left = true
+	a.starting = func(agent.Spec) error {
+		a.Then(agenttest.Returns(explains(false, flaky, "")()))
+		return nil
+	}
+	f.driveTurns(t, task, a)
+	if len(a.started) != 2 {
+		t.Fatalf("crew made %d calls, want the one cut short and the next", len(a.started))
+	}
+	for _, told := range []string{"Red GitHub Actions runs: 7 (suites).", cutShortTold} {
+		if !strings.Contains(a.started[1].Prompt, told) {
+			t.Errorf("the next call was told\n%s\nwant %q in it", a.started[1].Prompt, told)
+		}
+	}
+}
+
+// A return has to say why CI was red. One that says the branch caused it has to
+// say what fixed it, on a branch that has moved on from the red commit.
+func TestCheckCIExplained(t *testing.T) {
+	f, task, wt := redTask(t)
+	red := shortSHA(wt.git("rev-parse", "HEAD"))
+	add(t, task, Record{Payload: &Stepped{Step: "fixing-ci", Move: "CIRed", Round: 1}})
+	check := func(caused bool, why, done string) string {
+		err := checkCIExplained(driver{Crew: f.Crew, task: task}, recordsAfter(t, task, 0), worker.CIExplained{BranchCaused: caused, Why: why, Done: done})
+		if err == nil {
+			return ""
+		}
+		return err.Error()
+	}
+	const noWhy = "it doesn't say why CI was red (why)"
+	uncommitted := "it says the branch caused the red CI (branch_caused), but the branch is still at " + red + ", where CI is red: commit the fix"
+	got := []string{check(false, flaky, ""), check(false, " ", ""), check(true, "", " "), check(true, "It broke.", "Fixed.")}
+	wt.commit("A fix", "b.go", "package a\n")
+	got = append(got, check(true, "It broke.", "Fixed."))
+	want := []string{"", noWhy,
+		noWhy + "\nit says the branch caused the red CI (branch_caused), but not what fixed it (done)\n" + uncommitted, uncommitted, ""}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("crew says of the returns\n%q\nwant\n%q", got, want)
+	}
+}

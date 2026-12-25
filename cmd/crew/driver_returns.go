@@ -39,8 +39,8 @@ type returned struct {
 	// work is the step's own work with the result, nil when it has none. It
 	// may need origin or GitHub (driver.branchOnOrigin, driver.gh), and fails
 	// with a wait when it can't reach them: the move is then made later, from
-	// the result on record. No step's reading has work yet: each step's work
-	// comes with the step.
+	// the result on record. A driver may stop partway through it, so the next
+	// has to be able to do it all again. FixingCI's is settleRedCI.
 	work func(driver) error
 }
 
@@ -66,9 +66,9 @@ type reading func(json.RawMessage) (returned, error)
 // readingOf is how the driver reads what step's call returns, or nil for a
 // step it can't run yet. Each step is added here with its own checks, the
 // records its result becomes and its prompt (stepPrompt). Implementing, Exhaling,
-// ProposingSplit, GatheringEvidence and Trying have theirs. The others are enough
-// to run a task through several moves, to a question. Tests swap it, to run steps
-// whose readings are still to come.
+// ProposingSplit, GatheringEvidence, FixingCI and Trying have theirs. The others
+// are enough to run a task through several moves, to a question. Tests swap it, to
+// run steps whose readings are still to come.
 var readingOf = func(step worker.Step) reading {
 	switch s := step.(type) {
 	case worker.Implementing:
@@ -100,6 +100,11 @@ var readingOf = func(step worker.Step) reading {
 		})
 	case worker.GatheringEvidence:
 		return readGathered(s)
+	case worker.FixingCI:
+		return readResult(checkCIExplained, func(got *returned, r worker.CIExplained) {
+			got.next = func(driver) (stepMove, error) { return stepMove{"Explained", s.Explained(r)}, nil }
+			got.work = func(d driver) error { return d.settleRedCI(r) }
+		})
 	case worker.Trying:
 		return readResult(checkConcluded, func(got *returned, r worker.Concluded) {
 			got.next = func(d driver) (stepMove, error) {

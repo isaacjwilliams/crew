@@ -118,6 +118,13 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 	if next != nil {
 		return false, d.ownMove(p.step, *next, "")
 	}
+	// After crewsMove: a branch goes to where its base went first, so a round's
+	// work starts from there.
+	if s, withUser := p.step.(worker.WithUser); withUser {
+		if took, err := d.takeUpRound(p.records, s); err != nil || took {
+			return false, err
+		}
+	}
 	if _, ok := p.step.(worker.Resting); ok {
 		d.printf("%s is at %s, where crew has nothing to run\n", d.task.ID(), p.step.Name())
 		return true, nil
@@ -248,12 +255,17 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 // nothing, so the next one makes the move again from git and the records. why
 // is what the step it enters has to know, if anything.
 func (d driver) ownMove(step worker.Step, next stepMove, why string) error {
+	return d.makeMove(step, next, func(s *Stepped) { s.Why = why })
+}
+
+// makeMove is ownMove, with what note adds to the move's record.
+func (d driver) makeMove(step worker.Step, next stepMove, note func(*Stepped)) error {
 	err := d.write("from "+step.Name(), func(add func(Payload) Record) error {
 		stepped, err := d.stepped(step, next)
 		if err != nil {
 			return err
 		}
-		stepped.Why = why
+		note(stepped)
 		add(stepped)
 		return nil
 	})

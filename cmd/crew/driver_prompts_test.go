@@ -16,7 +16,7 @@ import (
 func TestStepPromptsExplainEveryField(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.task(t)
-	for _, step := range []worker.Caller{worker.Implementing{}, worker.Exhaling{}, worker.ProposingSplit{}, worker.GatheringEvidence{}, worker.Trying{}} {
+	for _, step := range []worker.Caller{worker.Implementing{}, worker.Exhaling{}, worker.ProposingSplit{}, worker.GatheringEvidence{}, worker.FixingCI{}, worker.Trying{}} {
 		t.Run(step.Name(), func(t *testing.T) {
 			prompt, err := stepPrompt(task, step)
 			if err != nil {
@@ -150,6 +150,7 @@ func TestStepPromptIsFilledInFromTheTask(t *testing.T) {
 		worker.Exhaling{}:          {"`git merge-base origin/release HEAD`"},
 		worker.ProposingSplit{}:    {"`crew config MAX_PR_LINES --project p`"},
 		worker.GatheringEvidence{}: {"`/tmp/crew-evidence/p/" + testTask + "/`"},
+		worker.FixingCI{}:          {"CI is red on " + testTask + "'s PR", "a conflict with `release`"},
 		worker.Trying{}:            {"`crew show " + testTask + "`", "<plan>\n1. Page through the API.\n2. Time box: two hours.\n</plan>"},
 	} {
 		prompt, err := stepPrompt(task, step)
@@ -218,6 +219,11 @@ func TestStepPromptsAgreeWithTheImplementersProfile(t *testing.T) {
 			"Screenshots, and other files a reviewer should open, never go on your branch.",
 			"`crew evidence` publishes nothing from anywhere else.",
 			"put each Markdown line it prints in the evidence it shows, as it is: an image's line shows it on the PR.",
+		},
+		"fixing-ci": {
+			"`gh run view <run> --log-failed` shows what failed. For any other CI, read its logs the way the project's AGENTS.md or memory says. When nothing says how, reproduce the failure locally from the CI config in the repo.",
+			"If your branch caused it, fix it, run the checks",
+			"If it didn't (a flaky test, a problem with the CI service, the base branch already red), change no code.",
 		},
 	} {
 		name := "prompts/" + step + ".md"
