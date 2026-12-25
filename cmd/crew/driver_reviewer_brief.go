@@ -1,10 +1,10 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
-
-	"github.com/isaacjwilliams/crew/cmd/crew/worker"
+	"strings"
 )
 
 // reviewerBrief is what crew gives one reviewer.
@@ -49,24 +49,25 @@ func briefReviewer(p *Project, t Task, reviewer string, r reviewRange, dir, earl
 // prompts in the pr-review skill's step 4 do: change both. earlier is as
 // briefReviewer has it.
 func reviewerPrompt(reviewer string, paths map[string]string, earlier string) (string, error) {
-	var parts [3]string
-	for i, name := range []string{worker.Reviewing{}.Name(), "review-return-" + reviewer, "review-findings"} {
-		b, err := prompts.ReadFile("prompts/" + name + ".md")
-		if err != nil {
-			return "", err
-		}
-		parts[i] = fillIn(string(b), paths)
+	change, err1 := prompts.ReadFile("prompts/review-change.md")
+	returns, err2 := prompts.ReadFile("prompts/review-return-" + reviewer + ".md")
+	findings, err3 := prompts.ReadFile("prompts/review-findings.md")
+	if err := errors.Join(err1, err2, err3); err != nil {
+		return "", err
 	}
 	if earlier != "" {
 		earlier = "\nEarlier reviews of this PR are in `" + earlier + "`. Don't read it until you have written your findings. " +
 			"Then mark each finding as the rubric's `Earlier reviews` section says.\n"
 	}
-	returns := fillIn(parts[1], map[string]string{"FINDINGS": parts[2]})
-	return fillIn(parts[0], map[string]string{"EARLIER": earlier, "RETURN": returns}), nil
+	return fillIn(fillIn(string(change), paths), map[string]string{
+		"EARLIER": earlier,
+		"RETURN":  fillIn(string(returns), map[string]string{"FINDINGS": strings.TrimRight(string(findings), "\n")}),
+	}), nil
 }
 
-// root is the copy of the branch the reviewer reads.
-func (b reviewerBrief) root() string { return reviewCopy(b.task, b.reviewer) }
+// root is the copy of the branch the reviewer reads. Its path is the same each
+// time, since a session of the agent's resumes only where it started.
+func (b reviewerBrief) root() string { return filepath.Join(reviewCopies(b.task), b.reviewer) }
 
 // freshCopy makes the reviewer's copy, in place of one that a run before it may
 // have changed.
@@ -80,10 +81,6 @@ func (b reviewerBrief) freshCopy() error {
 // reviewCopies holds the copies of t's branch that its reviewers read, beside its
 // worktree. They're thrown away once the review is over.
 func reviewCopies(t Task) string { return t.Worktree() + ".review" }
-
-// reviewCopy is reviewer's own. Its path is the same each time, since a session of
-// the agent's resumes only where it started.
-func reviewCopy(t Task, reviewer string) string { return filepath.Join(reviewCopies(t), reviewer) }
 
 // copyForReview makes dir a clone of the repo the worktree wt is in, at head and
 // off any branch, in place of what's there. The clone has no remote, so what a

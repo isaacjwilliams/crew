@@ -76,8 +76,8 @@ func cmdCodex(c *Crew, args []string) error {
 		}
 	}
 
-	run, err := c.tools.runCodex(context.Background(), codexCall{root: root, prompt: prompt, out: out,
-		model: settings["CODEX_MODEL"], effort: settings["CODEX_MODEL_EFFORT"]})
+	call := codexCall{root: root, prompt: prompt, out: out, model: settings["CODEX_MODEL"], effort: settings["CODEX_MODEL_EFFORT"]}
+	run, err := c.tools.runCodex(context.Background(), call)
 	if err != nil {
 		return err
 	}
@@ -89,7 +89,7 @@ func cmdCodex(c *Crew, args []string) error {
 	if run.failed != "" {
 		warn("%s", run.failed)
 	}
-	fmt.Printf("final message: %s.md\ncost: %s\n", out, run.cost)
+	fmt.Printf("final message: %s\ncost: %s\n", call.message(), run.cost)
 	if run.status != 0 {
 		return exitQuietly(run.status)
 	}
@@ -127,8 +127,8 @@ type codexRun struct {
 
 // runCodex runs Codex as call has it, in a home made for the run. It stops Codex
 // when codexStallLimit passes without an event, and once ctx is done. Its error
-// is for a run crew couldn't make: how one that Codex failed ended is in the
-// codexRun.
+// is for a run crew couldn't make. A run that ended badly is no error: its
+// codexRun says why.
 func (t tools) runCodex(ctx context.Context, call codexCall) (codexRun, error) {
 	began := time.Now()
 	home, err := newReviewCodexHome()

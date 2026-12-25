@@ -14,7 +14,8 @@ import (
 // binary, so a prompt always explains the result type its call is held to.
 // Each repeats the instructions agents/implementer.md gives for its step, for as
 // long as workers run from that file: change both together. A test compares
-// some of the words they share, not all.
+// some of the words they share, not all. The review-*.md files are what
+// reviewerPrompt and briefReviewer give a review's reviewers.
 //
 //go:embed prompts/*.md
 var prompts embed.FS

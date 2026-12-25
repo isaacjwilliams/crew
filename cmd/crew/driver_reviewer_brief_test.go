@@ -8,8 +8,8 @@ import (
 )
 
 // briefedReviewers briefs both reviewers of f's task on the commits since its
-// base, with earlier as the file of its earlier reviews, and makes their copies.
-func briefedReviewers(t *testing.T, f testCrew, earlier string) (claude, codex reviewerBrief) {
+// base, with no earlier review.
+func briefedReviewers(t *testing.T, f testCrew) (claude, codex reviewerBrief) {
 	t.Helper()
 	p, err := f.loadProject("p")
 	if err != nil {
@@ -21,11 +21,8 @@ func briefedReviewers(t *testing.T, f testCrew, earlier string) (claude, codex r
 		t.Fatal(err)
 	}
 	brief := func(reviewer string) reviewerBrief {
-		b, err := briefReviewer(p, task, reviewer, r, filepath.Join(t.TempDir(), reviewer), earlier)
+		b, err := briefReviewer(p, task, reviewer, r, filepath.Join(t.TempDir(), reviewer), "")
 		if err != nil {
-			t.Fatal(err)
-		}
-		if err := b.freshCopy(); err != nil {
 			t.Fatal(err)
 		}
 		return b
@@ -41,7 +38,7 @@ func TestReviewersAreSentToTheirOwnCopies(t *testing.T) {
 	wt := gitRepo{t, f.worktree()}
 	fork := wt.git("rev-parse", "HEAD")
 	wt.commit("Add a cache")
-	claude, codex := briefedReviewers(t, f, "")
+	claude, codex := briefedReviewers(t, f)
 	if claude.root() == codex.root() {
 		t.Fatalf("both reviewers read %s", claude.root())
 	}
@@ -97,7 +94,12 @@ func TestAReviewersCopyIsItsOwn(t *testing.T) {
 	f.task(t)
 	wt := gitRepo{t, f.worktree()}
 	head := wt.commit("Add a cache", "cache.go", "package cache\n")
-	claude, codex := briefedReviewers(t, f, "")
+	claude, codex := briefedReviewers(t, f)
+	for _, b := range []reviewerBrief{claude, codex} {
+		if err := b.freshCopy(); err != nil {
+			t.Fatal(err)
+		}
+	}
 	mine, others := gitRepo{t, claude.root()}, gitRepo{t, codex.root()}
 	holds := func(g gitRepo) string {
 		return g.git("rev-parse", "HEAD") + "\n" + g.git("status", "--porcelain") + g.git("diff", "HEAD")
