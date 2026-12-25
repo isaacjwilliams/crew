@@ -2,6 +2,10 @@ package main
 
 import "github.com/isaacjwilliams/crew/cmd/crew/worker"
 
+// besideTheCall runs work in the background, and the call doesn't wait for it.
+// Tests swap it, to know when the work is done.
+var besideTheCall = func(work func()) { go work() }
+
 // reactEyes shows the user, on the PR, that the call about to run at p has
 // picked up their comments: it reacts 👀 to each one the call answers. It returns
 // at once and reacts in the background. Nothing waits for a reaction, so one that
@@ -19,7 +23,7 @@ func (d driver) reactEyes(p taskPlace) {
 	// ghLogin keeps the login it finds on its Crew. The driver goes on using d's
 	// meanwhile, so the background work gets a Crew of its own.
 	own := &Crew{tools: d.tools, login: d.login}
-	go func() {
+	besideTheCall(func() {
 		me, err := own.ghLogin()
 		if err != nil {
 			return
@@ -30,5 +34,5 @@ func (d driver) reactEyes(p taskPlace) {
 				project.addReaction(found, reactionContent["eyes"])
 			}
 		}
-	}()
+	})
 }

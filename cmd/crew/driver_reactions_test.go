@@ -2,22 +2,28 @@ package main
 
 import (
 	"slices"
-	"strings"
+	"sync"
 	"testing"
 	"time"
 )
 
-// wantReactions waits until crew has added as many reactions as want, and
-// checks that they are want.
-func (f testCrew) wantReactions(t *testing.T, want ...string) {
-	t.Helper()
-	var got []string
-	waitUntil(t, "crew reacted "+strings.Join(want, ", "), func() bool {
+// watchReactions follows what the driver does in the background. The function it
+// returns waits until all of it is done, then checks that the reactions crew has
+// added so far are want, and no others.
+func (f testCrew) watchReactions(t *testing.T) func(want ...string) {
+	run := besideTheCall
+	t.Cleanup(func() { besideTheCall = run })
+	var working sync.WaitGroup
+	besideTheCall = func(work func()) { working.Go(work) }
+
+	return func(want ...string) {
+		t.Helper()
+		working.Wait()
+		var got []string
 		f.fakes.change(func() { got = slices.Clone(f.fakes.gh.Reactions) })
-		return len(got) >= len(want)
-	})
-	if !slices.Equal(got, want) {
-		t.Errorf("crew reacted %q, want %q", got, want)
+		if !slices.Equal(got, want) {
+			t.Errorf("crew reacted %q, want %q", got, want)
+		}
 	}
 }
 
@@ -28,6 +34,7 @@ func (f testCrew) wantReactions(t *testing.T, want ...string) {
 func TestTheUsersCommentsGetEyesWhileACallAnswersThem(t *testing.T) {
 	f, task, _ := withUserTask(t)
 	f.setting(t, "REPLY_TO_THREADS=no")
+	wantReactions := f.watchReactions(t)
 	gh := &f.fakes.gh
 	gh.Login = "isaac"
 	gh.Reviews = []fakeComment{{ID: 9, Login: "isaac", State: "COMMENTED"}}
@@ -40,7 +47,7 @@ func TestTheUsersCommentsGetEyesWhileACallAnswersThem(t *testing.T) {
 	commented(t, task, 2, convo("5", "Why?"), convo("6", "Kim's."), convo("10", "And this?"))
 
 	f.driveTurns(t, task, takingTurns(t, func() string {
-		f.wantReactions(t, "EYES PRR_9", "EYES PRRC_5", "EYES IC_5", "EYES IC_10")
+		wantReactions("EYES PRR_9", "EYES PRRC_5", "EYES IC_5", "EYES IC_10")
 		return asks
 	}))
 }
@@ -51,9 +58,10 @@ func TestARoundRecordedWhileAQuestionWaitsGetsEyesFromItsOwnCall(t *testing.T) {
 	f, task, _ := withUserTask(t)
 	f.fakes.gh.Login = "isaac"
 	f.fakes.gh.Comments = []fakeComment{{ID: 5, Login: "isaac"}, {ID: 7, Login: "isaac"}}
+	wantReactions := f.watchReactions(t)
 	sees := func(turn func() string, want ...string) func() string {
 		return func() string {
-			f.wantReactions(t, want...)
+			wantReactions(want...)
 			return turn()
 		}
 	}
@@ -112,7 +120,6 @@ func TestACallDoesNotWaitForItsReactions(t *testing.T) {
 				t.Errorf("the round took %s, so it waited out a request to GitHub", took)
 			}
 			wantSteps(t, task, c.want...)
-			f.wantReactions(t)
 		})
 	}
 }
