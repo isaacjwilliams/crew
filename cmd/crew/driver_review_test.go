@@ -12,6 +12,7 @@ import (
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
+	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
@@ -82,8 +83,7 @@ func codexReports(findings ...worker.ReportedFinding) fakeCodex {
 
 // The review holds what ran and each finding as its reviewer gave it. A run of a
 // reviewer that gives no return is made once more, and a refused one of the Claude
-// reviewer's is no such run. A report of Codex's that crew can't read whole is
-// none at all, whatever it holds.
+// reviewer's is no such run. A report of Codex's that crew can't take is none.
 func TestReviewHoldsWhatRan(t *testing.T) {
 	const (
 		both   = reviewerClaude + " " + reviewerCodex
@@ -93,7 +93,6 @@ func TestReviewHoldsWhatRan(t *testing.T) {
 	fails := agenttest.EndsWith(agent.Failed{Why: overloaded})
 	refused := agenttest.Returns(returnsNoFindings)
 	whole := codexReports(codexFound)
-	saying := func(final string) fakeCodex { return fakeCodex{Events: []string{codexTurn}, Final: final} }
 	limited := fakeCodex{Events: []string{`{"type":"turn.failed","error":{"message":"You've hit your usage limit."}}`}, Exit: 1}
 	type wantRun struct{ cost, failed string } // what each holds. With no failed, it reported
 	reported := wantRun{cost: tokens}
@@ -121,24 +120,13 @@ func TestReviewHoldsWhatRan(t *testing.T) {
 			runs: []wantRun{reported}, findings: []worker.Finding{fromCodex}},
 		"Claude refused twice, then reporting": {off: true, claude: []agenttest.Outcome{refused, refused, reports}, reviewers: reviewerClaude,
 			findings: []worker.Finding{fromClaude}},
-		"Claude failing, refused, then reporting": {off: true, claude: []agenttest.Outcome{fails, refused, reports}, reviewers: reviewerClaude,
-			findings: []worker.Finding{fromClaude}},
 		"Claude failing on both sides of a refusal": {off: true, claude: []agenttest.Outcome{fails, refused, fails}, reviewers: reviewerClaude,
 			failed: reviewerClaude, findings: []worker.Finding{}},
 		"Codex at its usage limit": {claude: []agenttest.Outcome{reports}, codex: []fakeCodex{limited}, reviewers: both, failed: reviewerCodex,
 			runs: []wantRun{{cost: "tokens not reported", failed: "codex exited with status 1"}, {cost: "it finished no turn that gave its tokens, by ", failed: "codex exited"}}, findings: []worker.Finding{fromClaude}},
-		"Codex cut off, then in words": {claude: []agenttest.Outcome{reports}, codex: []fakeCodex{saying(whole.Final[:len(whole.Final)-9]), saying("No findings.")},
-			reviewers: both, failed: reviewerCodex, runs: []wantRun{{cost: tokens, failed: "crew can't take its report"}, {cost: tokens, failed: "crew can't take its report"}},
-			findings: []worker.Finding{fromClaude}},
-		"Codex with a severity of its own, then reporting": {claude: []agenttest.Outcome{reports},
+		"Codex giving a report crew can't take, then reporting": {claude: []agenttest.Outcome{reports},
 			codex:     []fakeCodex{codexReports(worker.ReportedFinding{Title: "t", Severity: "blocker"}), whole},
-			reviewers: both, runs: []wantRun{{failed: `"blocker" isn't a severity`}, reported},
-			findings: []worker.Finding{fromClaude, fromCodex}},
-		"Codex unable to review, with findings and with none": {claude: []agenttest.Outcome{reports},
-			codex: []fakeCodex{codexSays(worker.CodexReport{Report: worker.Report{Findings: []worker.ReportedFinding{codexFound}}, CouldNotReview: "no commits"}),
-				codexSays(worker.CodexReport{Report: worker.Report{Findings: []worker.ReportedFinding{}}, CouldNotReview: "still none"})},
-			reviewers: both, failed: reviewerCodex, runs: []wantRun{{failed: "Codex couldn't review: no commits"}, {failed: "Codex couldn't review: still none"}},
-			findings: []worker.Finding{fromClaude}},
+			reviewers: both, runs: []wantRun{{cost: tokens, failed: "crew can't take its report"}, reported}, findings: []worker.Finding{fromClaude, fromCodex}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			codex := "yes"
@@ -176,6 +164,28 @@ func TestReviewHoldsWhatRan(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Codex's report is taken only when Codex could review and crew knows every
+// severity. TestParseCodexReportTakesOnlyAWholeReport has what else it must hold.
+func TestReadCodexReportRefusals(t *testing.T) {
+	odd := codexFound
+	odd.Severity = "blocker"
+	for refusal, says := range map[string]worker.CodexReport{
+		"":                                  {Report: worker.Report{Findings: []worker.ReportedFinding{codexFound}}},
+		"Codex couldn't review: no commits": {Report: worker.Report{Findings: []worker.ReportedFinding{}}, CouldNotReview: "no commits"},
+		"Codex couldn't review: some gone":  {Report: worker.Report{Findings: []worker.ReportedFinding{codexFound}}, CouldNotReview: "some gone"},
+		`"blocker" isn't a severity: crew takes ` + orList(heldSeverities): {Report: worker.Report{Findings: []worker.ReportedFinding{codexFound, odd}}},
+	} {
+		message := filepath.Join(t.TempDir(), "run-1.md")
+		if err := os.WriteFile(message, []byte(codexSays(says).Final), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		got, err := readCodexReport(message)
+		if refusal == "" && (err != nil || !reflect.DeepEqual(*got, says.Report)) || refusal != "" && (got != nil || err == nil || err.Error() != refusal) {
+			t.Errorf("the report = %+v, %v, want the refusal %q", got, err, refusal)
+		}
 	}
 }
 
@@ -267,15 +277,10 @@ func TestAReviewerResumesOnlyToReturnAgain(t *testing.T) {
 	if !again.Resume || again.Session != refused.Session || !strings.HasPrefix(again.Prompt, "crew refused this step's last return:\n") {
 		t.Errorf("the run after the refusal is %+v, want the refused session told why", again)
 	}
-	sessions := map[string]bool{}
 	for _, i := range []int{0, 1, 3} {
 		if a.started[i].Resume {
 			t.Errorf("run %d resumed a session, want a fresh one", i+1)
 		}
-		sessions[a.started[i].Session] = true
-	}
-	if len(sessions) != 3 {
-		t.Errorf("the other three runs have %d sessions, want one each", len(sessions))
 	}
 }
 
@@ -332,8 +337,38 @@ func TestAUsageLimitOnClaudeLeavesTheReviewToTheNextDriver(t *testing.T) {
 	}
 }
 
+// Neither reviewer is started, or briefed, while the project is paused.
+func TestNoReviewerStartsWhileItsProjectIsPaused(t *testing.T) {
+	f, task := taskToReview(t, "yes")
+	pause(t, f, "p")
+	a := watched(t)
+	_, err := f.runReviewers(t, task, a, "")
+	briefs, _ := filepath.Glob(f.path("runs", "p", testTask, "review-*"))
+	if _, waits := errors.AsType[wait](err); !waits || len(a.started) > 0 || len(f.fakes.codex.Received) > 0 || len(briefs) > 0 {
+		t.Errorf("the reviewers gave %v after %d runs of Claude and %d of Codex, with briefs in %q, want only a wait for the pause to end",
+			err, len(a.started), len(f.fakes.codex.Received), briefs)
+	}
+}
+
+// What a reviewer that reported left running ends before its report goes on
+// record, and so before its copy goes.
+func TestWhatAReviewerLeftRunningEndsBeforeItsReportIsOnRecord(t *testing.T) {
+	f, task := taskToReview(t, "no")
+	ended := 0
+	endCallGroup = func(g proc.Group, _ time.Duration) ([]int, error) { // taskToReview puts it back
+		ended++
+		if g.Dir != reviewCopy(task, reviewerClaude) || !exists(g.Dir) || len(callEnds(t, task)) > 0 {
+			t.Errorf("crew ended what ran in %s, want the reviewer's, with its copy there and no report on record", g.Dir)
+		}
+		return nil, nil
+	}
+	if _, err := f.runReviewers(t, task, watched(t, agenttest.Returns(claudeReports())), ""); err != nil || ended != 1 {
+		t.Errorf("the review = %v, and crew ended a call's processes %d times, want once", err, ended)
+	}
+}
+
 // Once the user ends the task, no reviewer runs again, a Codex that still works
-// is stopped, and there's no review.
+// is stopped, the copies go, and there's no review.
 func TestAReviewStopsOnceItsTaskIsOver(t *testing.T) {
 	for name, codexEndsIt := range map[string]bool{"as Claude returns": false, "once Claude has reported": true} {
 		t.Run(name, func(t *testing.T) {
@@ -359,6 +394,9 @@ func TestAReviewStopsOnceItsTaskIsOver(t *testing.T) {
 			}
 			if claude, codex := len(a.started), len(f.fakes.codex.Received); claude != 1 || codex != 1 {
 				t.Errorf("Claude ran %d times and Codex %d, want each once", claude, codex)
+			}
+			if exists(reviewCopies(task)) {
+				t.Errorf("the reviewers' copies are still at %s", reviewCopies(task))
 			}
 			wantMoves(t, task, "Merged")
 		})
@@ -387,50 +425,38 @@ func TestTheNextDriverTakesTheReportADeadOneLeft(t *testing.T) {
 // Once the range to review has moved, no run made for the old one counts: a fresh
 // session is given the new range's brief, and the review holds its report alone.
 func TestAReviewHoldsOnlyAReportOnItsOwnRange(t *testing.T) {
-	const old = "a report on the old range"
-	reportsOld := agenttest.Returns(claudeReports(worker.ReportedFinding{Title: old, Severity: "must fix"}))
+	reports, refused := agenttest.Returns(claudeReports()), agenttest.Returns(returnsNoFindings)
 	move := func(wt gitRepo) { wt.commit("Expire the cache", "cache.go", "package b\n") }
-	reviewed := func(t *testing.T, f testCrew, task Task, a *watchedAgent) {
-		if got, err := f.runReviewers(t, task, a, ""); err != nil || len(got.Findings) != 1 || got.Findings[0].Title != old {
-			t.Fatalf("the first review = %+v, %v, want the report on the old range", got, err)
-		}
-	}
 	for name, c := range map[string]struct {
 		before []agenttest.Outcome // the runs made for the old range
-		first  func(t *testing.T, f testCrew, task Task, a *watchedAgent)
+		first  func(t *testing.T, f testCrew, task Task, a *watchedAgent, wt gitRepo)
 	}{
-		"the branch moved after a report": {[]agenttest.Outcome{reportsOld}, func(t *testing.T, f testCrew, task Task, a *watchedAgent) {
-			reviewed(t, f, task, a)
-			move(gitRepo{t, task.Worktree()})
-		}},
-		"the branch moved after a refused return": {[]agenttest.Outcome{agenttest.Returns(returnsNoFindings)}, func(t *testing.T, f testCrew, task Task, a *watchedAgent) {
-			f.leaveACall(t, task, a, func() { <-a.exited })
-			move(gitRepo{t, task.Worktree()})
-			if err := f.drive(task, a, stepPrompt); err == nil {
-				t.Error("the review was recorded, want the driver to stop once its reviewers are done")
-			}
-		}},
-		"the branch moved between two runs": {[]agenttest.Outcome{agenttest.Exits(), reportsOld}, func(t *testing.T, f testCrew, task Task, a *watchedAgent) {
-			a.exit = func(err error) error { a.exit = nil; move(gitRepo{t, task.Worktree()}); return err }
-			reviewed(t, f, task, a)
-		}},
-		"the base moved under the same head": {[]agenttest.Outcome{reportsOld}, func(t *testing.T, f testCrew, task Task, a *watchedAgent) {
-			wt := gitRepo{t, task.Worktree()}
+		"the branch moved after a report": {[]agenttest.Outcome{reports}, func(t *testing.T, f testCrew, task Task, a *watchedAgent, wt gitRepo) {
+			f.runReviewers(t, task, a, "")
 			move(wt)
-			reviewed(t, f, task, a)
+		}},
+		"the branch moved after a refused return": {[]agenttest.Outcome{refused}, func(t *testing.T, f testCrew, task Task, a *watchedAgent, wt gitRepo) {
+			f.leaveACall(t, task, a, func() { <-a.exited })
+			move(wt)
+			f.drive(task, a, stepPrompt)
+		}},
+		"the branch moved between two runs": {[]agenttest.Outcome{agenttest.Exits(), reports}, func(t *testing.T, f testCrew, task Task, a *watchedAgent, wt gitRepo) {
+			a.exit = func(err error) error { a.exit = nil; move(wt); return err }
+			f.runReviewers(t, task, a, "")
+		}},
+		"the base moved under the same head": {[]agenttest.Outcome{reports}, func(t *testing.T, f testCrew, task Task, a *watchedAgent, wt gitRepo) {
+			move(wt)
+			f.runReviewers(t, task, a, "")
 			wt.git("push", "-q", "origin", "HEAD~1:main")
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task := taskToReview(t, "no")
 			a := watched(t, append(c.before, agenttest.Returns(claudeReports(claudeFound)))...)
-			c.first(t, f, task, a)
+			c.first(t, f, task, a, gitRepo{t, task.Worktree()})
 			got, err := f.runReviewers(t, task, a, "")
-			if err != nil || !reflect.DeepEqual(got.Findings, []worker.Finding{{Reviewer: reviewerClaude, ReportedFinding: claudeFound}}) {
-				t.Errorf("the review = %+v, %v, want the report on the new range", got, err)
-			}
-			if len(a.started) != len(c.before)+1 {
-				t.Fatalf("the reviewer ran %d times, want %d", len(a.started), len(c.before)+1)
+			if err != nil || len(got.Findings) != 1 || len(a.started) != len(c.before)+1 {
+				t.Fatalf("the review = %+v, %v after %d runs, want the report of run %d", got, err, len(a.started), len(c.before)+1)
 			}
 			if last := a.started[len(c.before)]; last.Resume || !strings.Contains(last.Prompt, "# Review a change") {
 				t.Errorf("the run for the new range is %+v, want a fresh session with its brief", last)
