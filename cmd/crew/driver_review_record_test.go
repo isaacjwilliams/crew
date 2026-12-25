@@ -75,118 +75,113 @@ func TestAReviewIsRecordedWholeWithItsMove(t *testing.T) {
 
 // Any finding, whatever its severity, sends the task to AddressingReview. With none
 // it goes to the hand-over, by a move that says whether the Claude reviewer
-// reported. The next driver goes on from there, and runs no reviewer.
-func TestAReviewsReturnAloneMakesItsMove(t *testing.T) {
-	later, nit := claudeFound, claudeFound
-	later.Severity, nit.Severity = "fix later", "nitpick"
-	exits := []agenttest.Outcome{agenttest.Exits(), agenttest.Exits()}
+// reported.
+func TestReviewMove(t *testing.T) {
+	step := worker.Reviewing{Review: 1}
+	nitpick := []worker.Finding{{Reviewer: reviewerCodex, ReportedFinding: worker.ReportedFinding{Title: "A typo", Severity: "nitpick"}}}
 	for name, c := range map[string]struct {
-		claude   []agenttest.Outcome
-		codex    fakeCodex
+		findings []worker.Finding
+		failed   []string
 		move, to string
-		next     []string // each finding's next step
 	}{
-		"nothing found":                 {[]agenttest.Outcome{agenttest.Returns(claudeReports())}, codexReports(), "Clean", "handing-over", nil},
-		"only small findings":           {[]agenttest.Outcome{agenttest.Returns(claudeReports(later, nit))}, codexReports(), "Found", "addressing-review", []string{"fix later", "nitpick"}},
-		"Claude failed, Codex found":    {exits, codexReports(codexFound), "Found", "addressing-review", []string{"should fix"}},
-		"Claude failed, nothing found":  {exits, codexReports(), "Incomplete", "handing-over", nil},
-		"neither of the two reported":   {exits, fakeCodex{Exit: 1}, "Incomplete", "handing-over", nil},
-		"only Codex failed, none found": {[]agenttest.Outcome{agenttest.Returns(claudeReports())}, fakeCodex{Exit: 1}, "Clean", "handing-over", nil},
+		"nothing found":                {nil, nil, "Clean", "handing-over"},
+		"only a nitpick":               {nitpick, nil, "Found", "addressing-review"},
+		"Claude failed, Codex found":   {nitpick, []string{reviewerClaude}, "Found", "addressing-review"},
+		"Claude failed, nothing found": {nil, []string{reviewerClaude}, "Incomplete", "handing-over"},
+		"neither reported":             {nil, reviewers, "Incomplete", "handing-over"},
+		"Codex failed, nothing found":  {nil, []string{reviewerCodex}, "Clean", "handing-over"},
+	} {
+		if got := reviewMove(step, worker.Reviewed{Reviewers: reviewers, Failed: c.failed, Findings: c.findings}); got.name != c.move || got.to.Name() != c.to {
+			t.Errorf("%s: the review leads to %s, by %s, want %s, by %s", name, got.to.Name(), got.name, c.to, c.move)
+		}
+	}
+}
+
+// Once a review's move is on record, the next driver goes on from there, and runs no
+// reviewer.
+func TestAReviewOnRecordIsntRunAgain(t *testing.T) {
+	f, task := taskToReview(t, "yes")
+	f.codexRuns(codexReports())
+	f.advanceOnce(t, task, watched(t, agenttest.Returns(claudeReports(claudeFound))))
+	before, codexRan := len(recordsAfter(t, task, 0)), len(f.fakes.codex.Received)
+	if to := f.driveOn(t, task); to != "addressing-review" {
+		t.Errorf("the next driver came to the work of %q, want addressing-review", to)
+	}
+	for _, r := range recordsAfter(t, task, before) {
+		if r.Called() != nil && r.Called().Role == agent.Reviewer {
+			t.Errorf("the next driver ran the Claude reviewer again: %+v", r.Called())
+		}
+	}
+	if n := len(f.fakes.codex.Received); n != codexRan {
+		t.Errorf("the next driver ran Codex %d time(s), want none", n-codexRan)
+	}
+}
+
+// The latest finding of a defect is the last one raised whose repeats lead back to
+// the same first finding, leaving out a repeat its author found is none.
+func TestLatestOfDefect(t *testing.T) {
+	// Repeats here names a finding, 1.1 say, in place of its record's ID.
+	raised := func(repeats string) testFinding {
+		return handled(Finding{Severity: SeverityMustFix, Repeats: repeats}, OutcomeFixed, inCommits("abc1234"))
+	}
+	notARepeat := raised("1.1")
+	notARepeat.Outcome.Repeat = false
+	for name, c := range map[string]struct {
+		since       [][]testFinding // the findings of reviews 2, 3, …, after 1.1
+		named, want string
+	}{
+		"raised once":                       {nil, "1.1", "1.1"},
+		"another defect raised since":       {[][]testFinding{{raised("")}}, "1.1", "1.1"},
+		"raised again":                      {[][]testFinding{{raised(""), raised("1.1")}}, "1.1", "2.2"},
+		"a repeat of a repeat":              {[][]testFinding{{raised("1.1")}, {raised("2.1")}}, "1.1", "3.1"},
+		"two repeats of the first":          {[][]testFinding{{raised("1.1")}, {raised("1.1")}}, "2.1", "3.1"},
+		"a repeat its author found is none": {[][]testFinding{{notARepeat}}, "1.1", "1.1"},
+		"the second of two in one review":   {[][]testFinding{{raised("1.1"), raised("1.1")}}, "2.2", "2.2"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f, task := taskToReview(t, "yes")
-			f.codexRuns(c.codex)
-			f.advanceOnce(t, task, watched(t, c.claude...))
-			wantMoves(t, task, c.move)
-			if to := lastStep(t, task); to != c.to {
-				t.Errorf("the task is at %s, want %s", to, c.to)
-			}
-			reviews, err := task.AutomatedReviews()
-			if err != nil || len(reviews) != 1 {
-				t.Fatalf("the task's reviews are %+v, %v, want one", reviews, err)
-			}
-			var open []string
-			for _, finding := range reviews[0].Findings {
-				if finding.Outcome.Kind == OutcomeOpen {
-					open = append(open, string(finding.Severity))
+			var rs testRecords
+			ids := map[string]string{} // by the finding's name
+			for i, findings := range append([][]testFinding{{raised("")}}, c.since...) {
+				for k := range findings {
+					findings[k].Repeats = ids[findings[k].Repeats]
+				}
+				for k, id := range rs.review(t, "2026-11-20 10:00", AutomatedReview{Number: i + 1, Reviewers: reviewers}, findings...) {
+					ids[fmt.Sprintf("%d.%d", i+1, k+1)] = id
 				}
 			}
-			if !slices.Equal(open, c.next) {
-				t.Errorf("the findings with no outcome yet are %q, want %q", open, c.next)
+			reviews := reviewRecords(rs)
+			named, err := findingRecord(Task{}, reviews, c.named)
+			if err != nil {
+				t.Fatal(err)
 			}
-
-			before, codexRan := len(recordsAfter(t, task, 0)), len(f.fakes.codex.Received)
-			if to := f.driveOn(t, task); to != c.to {
-				t.Errorf("the next driver came to the work of %q, want %s", to, c.to)
-			}
-			for _, r := range recordsAfter(t, task, before) {
-				if r.Called() != nil && r.Called().Role == agent.Reviewer {
-					t.Errorf("the next driver ran the Claude reviewer again: %+v", r.Called())
-				}
-			}
-			if n := len(f.fakes.codex.Received); n != codexRan {
-				t.Errorf("the next driver ran Codex %d time(s), want none", n-codexRan)
+			if got := latestOfDefect(reviews, named).ID; got != ids[c.want] {
+				t.Errorf("the latest finding of %s's defect is %s, want %s of %v", c.named, got, c.want, ids)
 			}
 		})
 	}
 }
 
-// A finding marked a repeat names the latest finding of its defect. It's flipped
-// when that one was settled as not a defect and this one is held at must fix or
-// should fix.
-func TestARepeatNamesTheLatestFindingOfItsDefect(t *testing.T) {
-	notADefect := testFinding{Finding: Finding{Title: "Raised before", Severity: SeverityMustFix}, outcome: "not a defect: `a.go:1` checks it"}
-	left := testFinding{Finding: Finding{Title: "Raised before", Severity: SeverityMustFix}, outcome: "left for the user: a cost"}
-	fixed := testFinding{Finding: Finding{Title: "Raised before", Severity: SeverityMustFix}, outcome: "fixed in abc1234"}
-	notARepeat := fixed
-	notARepeat.outcome, notARepeat.Outcome = "", FindingOutcome{Kind: OutcomeFixed, Handling: worker.Handling{Commits: []worker.Commit{worker.Commit(strings.Repeat("a", 40))}},
-		Verdict: VerdictAgree, Severity: SeverityMustFix} // its author found that it isn't one, whatever its mark
+// A repeat is flipped when the finding it repeats was settled as not a defect and
+// it's held at must fix or should fix.
+func TestARepeatIsFlipped(t *testing.T) {
+	notADefect := testFinding{Finding: Finding{Severity: SeverityMustFix}, outcome: "not a defect: `a.go:1` checks it"}
 	for name, c := range map[string]struct {
-		first       testFinding   // 1.1
-		later       []testFinding // 2.1, 2.2, …, each marked a repeat of 1.1
-		marks       string        // "" is 1.1
-		severity    Severity
-		preExisting bool
-		repeats     string
-		flipped     bool
+		earlier  testFinding
+		severity Severity
+		want     bool
 	}{
-		"not a defect, then fixed":                  {first: notADefect, later: []testFinding{fixed}, severity: SeverityMustFix, repeats: "2.1"},
-		"not a defect, held at must fix":            {first: notADefect, severity: SeverityMustFix, repeats: "1.1", flipped: true},
-		"not a defect, held at should fix":          {first: notADefect, severity: SeverityShouldFix, repeats: "1.1", flipped: true},
-		"not a defect, held at fix later":           {first: notADefect, severity: SeverityFixLater, repeats: "1.1"},
-		"not a defect, held as pre-existing":        {first: notADefect, severity: SeverityMustFix, preExisting: true, repeats: "1.1", flipped: true},
-		"withdrawn, held at must fix":               {first: testFinding{Finding: Finding{Title: "Raised before", Severity: SeverityWithdrawn}, outcome: "withdrawn in round 1"}, severity: SeverityMustFix, repeats: "1.1", flipped: true},
-		"left for the user":                         {first: left, severity: SeverityMustFix, repeats: "1.1"},
-		"fixed, then not a defect":                  {first: fixed, later: []testFinding{notADefect}, severity: SeverityMustFix, repeats: "2.1", flipped: true},
-		"a later one its author found is no repeat": {first: notADefect, later: []testFinding{notARepeat}, severity: SeverityMustFix, repeats: "1.1", flipped: true},
-		"the second of two in the latest review":    {first: notADefect, later: []testFinding{notADefect, fixed}, marks: "2.2", severity: SeverityMustFix, repeats: "2.2"},
+		"not a defect, held at must fix":   {notADefect, SeverityMustFix, true},
+		"not a defect, held at should fix": {notADefect, SeverityShouldFix, true},
+		"not a defect, held at fix later":  {notADefect, SeverityFixLater, false},
+		"withdrawn":                        {testFinding{Finding: Finding{Severity: SeverityWithdrawn}, outcome: "withdrawn in round 1"}, SeverityMustFix, true},
+		"left for the user":                {testFinding{Finding: Finding{Severity: SeverityMustFix}, outcome: "left for the user: a cost"}, SeverityMustFix, false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f, task := taskToReview(t, "no")
 			var rs testRecords
-			first := rs.review(t, "2026-11-20 10:00", AutomatedReview{Number: 1, Reviewers: reviewers}, c.first)[0]
-			ids := map[string]string{first: "1.1"}
-			if len(c.later) > 0 {
-				for i := range c.later {
-					c.later[i].Repeats = first
-				}
-				for i, id := range rs.review(t, "2026-11-20 11:00", AutomatedReview{Number: 2, Reviewers: reviewers}, c.later...) {
-					ids[id] = fmt.Sprintf("2.%d", i+1)
-				}
-			}
-			if err := task.AddRecords(rs...); err != nil {
-				t.Fatal(err)
-			}
-			mark := c.marks
-			if mark == "" {
-				mark = "1.1"
-			}
-			before := len(recordsAfter(t, task, 0))
-			f.advanceOnce(t, task, watched(t, agenttest.Returns(claudeReports(worker.ReportedFinding{Title: "Held again", Severity: string(c.severity), PreExisting: c.preExisting, Repeats: mark}))))
-			got := *ofReviews(recordsAfter(t, task, before))[1].(*Finding)
-			if ids[got.Repeats] != c.repeats || got.Flipped != c.flipped || got.PreExisting != c.preExisting || got.Severity != c.severity {
-				t.Errorf("the finding repeats %s, flipped %v, pre-existing %v, at %s; want %s, %v, %v, %s",
-					ids[got.Repeats], got.Flipped, got.PreExisting, got.Severity, c.repeats, c.flipped, c.preExisting, c.severity)
+			rs.review(t, "2026-11-20 10:00", AutomatedReview{Number: 1, Reviewers: reviewers}, c.earlier)
+			earlier := reviewRecords(rs)[0].findings[0]
+			if got := (Finding{Severity: c.severity, PreExisting: true}).repeating(earlier); got.Flipped != c.want || got.Repeats != earlier.ID || !got.PreExisting {
+				t.Errorf("it's recorded as %+v, want it flipped: %v, a repeat of %s and still pre-existing", got, c.want, earlier.ID)
 			}
 		})
 	}
@@ -196,7 +191,7 @@ func TestARepeatNamesTheLatestFindingOfItsDefect(t *testing.T) {
 // new review takes that one's place.
 func TestARepeatNamesNoFindingOfAReviewThatIsntWhole(t *testing.T) {
 	f, task := taskToReview(t, "no")
-	raised := testFinding{Finding: Finding{Title: "Raised before", Severity: SeverityMustFix}, outcome: "fixed in abc1234"}
+	raised := testFinding{Finding: Finding{Title: "Raised before", Severity: SeverityMustFix}, outcome: "not a defect: `a.go:1` checks it"}
 	var rs testRecords
 	first := rs.review(t, "2026-11-20 10:00", AutomatedReview{Number: 1, Reviewers: reviewers}, raised)[0]
 	partial := rs.add(t, "2026-11-20 11:00", &AutomatedReview{Number: 2, Reviewers: reviewers, FindingCount: 2})
@@ -206,8 +201,8 @@ func TestARepeatNamesNoFindingOfAReviewThatIsntWhole(t *testing.T) {
 	}
 	before := len(recordsAfter(t, task, 0))
 	f.advanceOnce(t, task, watched(t, agenttest.Returns(claudeReports(worker.ReportedFinding{Title: "Held again", Severity: "must fix", Repeats: "1.1"}))))
-	if got := ofReviews(recordsAfter(t, task, before))[1].(*Finding); got.Repeats != first {
-		t.Errorf("the finding repeats %s, want 1.1, %s", got.Repeats, first)
+	if got := ofReviews(recordsAfter(t, task, before))[1].(*Finding); got.Repeats != first || !got.Flipped {
+		t.Errorf("the finding repeats %s, flipped %v, want 1.1, %s, flipped", got.Repeats, got.Flipped, first)
 	}
 }
 
