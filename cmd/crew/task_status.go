@@ -124,7 +124,8 @@ func (t Task) canRecordStatus() error {
 // StatusHistory is the task's status changes, oldest first, each as a status
 // record. They're the records SetStatus wrote, and those crew migrate made from
 // the Log of a task older than them. A driven task's also come from its steps,
-// whose changes no command records (drivenHistory).
+// whose changes no command records (drivenHistory). Its times may then run
+// backwards where a clock was wrong.
 func (t Task) StatusHistory() ([]Record, error) {
 	records, err := t.Records()
 	if err != nil {

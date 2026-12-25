@@ -692,9 +692,10 @@ func latestFinish(finish Record, other tenure) time.Time {
 }
 
 // finishOf is the change of status that finished the task, or a zero Record if
-// it isn't finished: its last to merged or done. A spike a driver ran finished
-// when it reported, since dismissing its report takes no work. One that was done
-// before a driver took it on had finished by then.
+// it isn't finished: its last to merged or done. A spike a driver ran, the only
+// task that's ever reported, finished when it reported: dismissing its report
+// takes no work. One that was done before a driver took it on had finished by
+// then.
 func finishOf(t Task) (Record, error) {
 	if st := t.Status(); !st.Delivered() && st != Reported {
 		return Record{}, nil

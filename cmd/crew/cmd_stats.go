@@ -184,7 +184,9 @@ func statsOf(t Task, h history) (taskStats, error) {
 	asked := changedTo(NeedsInput)
 	if t.Goal() != "" {
 		// The goal lead answers most of its tasks' workers' questions itself, so
-		// a question waits on the user only from when it's put to them.
+		// a question waits on the user only from when it's put to them. For a
+		// driven task, these events start each wait, and needingInputWhileAsked's
+		// end it.
 		events = withQuestionsForTheUser(events, questions)
 		asked = event.putToUser
 	}
@@ -251,39 +253,42 @@ func statusEvents(changes []Record) []event {
 // has run. A driven task keeps its step's status when a collaborator comments or
 // its CI stays red: pr-open, or addressing-feedback in a round. So its questions'
 // own records say when it waited.
+//
+// A wait is time on the clock, so the changes go by their times here, even where
+// the history has a driven task's in another order.
 func needingInputWhileAsked(events []event, questions []Item) []event {
-	type turn struct {
-		at    time.Time
-		to    Status // the status the task changed to, or "" when a question changed
-		asked int    // how many more questions wait on the user
+	type change struct {
+		at      time.Time
+		to      Status // the task's new status, or "" when a question's wait starts or ends
+		waiting int    // 1 when a question starts to wait on the user, -1 when it's settled
 	}
-	var turns []turn
+	var changes []change
 	for _, e := range events {
-		turns = append(turns, turn{at: e.at, to: e.to})
+		changes = append(changes, change{at: e.at, to: e.to})
 	}
 	for _, q := range questions {
 		put := putToUserAt(q)
 		if len(put) == 0 {
 			continue
 		}
-		turns = append(turns, turn{at: put[0], asked: 1})
+		// Put to the user again, it's still the one wait, from the first time.
+		changes = append(changes, change{at: put[0], waiting: 1})
 		if settled := q.Settled(); len(settled) > 0 {
-			turns = append(turns, turn{at: asLogged(settled[0].At), asked: -1})
+			changes = append(changes, change{at: asLogged(settled[0].At), waiting: -1})
 		}
 	}
-	slices.SortStableFunc(turns, func(a, b turn) int { return a.at.Compare(b.at) })
+	slices.SortStableFunc(changes, func(a, b change) int { return a.at.Compare(b.at) })
 	var out []event
-	var status Status
-	asked := 0
-	for _, turn := range turns {
-		status = cmp.Or(turn.to, status)
-		asked += turn.asked
-		reads := status
-		if asked > 0 && status.InFlight() {
-			reads = NeedsInput
-		}
-		if reads != "" {
-			out = append(out, event{turn.at, reads})
+	var status Status // the task's own
+	waiting := 0      // how many questions wait on the user
+	for _, c := range changes {
+		status = cmp.Or(c.to, status)
+		waiting += c.waiting
+		switch {
+		case waiting > 0 && status.InFlight():
+			out = append(out, event{c.at, NeedsInput})
+		case status != "":
+			out = append(out, event{c.at, status})
 		}
 	}
 	return out

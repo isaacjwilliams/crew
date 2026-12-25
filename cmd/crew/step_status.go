@@ -6,6 +6,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -92,34 +93,23 @@ func handsOver(r Record) bool {
 
 // drivenHistory is a driven task's status history: a status record for each
 // change, timed and signed as the record that made it. The task's own status
-// records make its changes up to its first step, and then its merge or abandon.
-// In between, the steps do. The driver's last move, once the task has ended,
-// changes nothing.
-//
-// A clock may be wrong, so whether a step or a status record came first goes by
-// their lines in the file, not their times. Status records keep the order of
-// their times among themselves, and steps the driver's (inOrder), as Status()
-// reads them.
+// records make its changes up to its first step, and from then on its steps do.
+// A later status record counts only when it merges or abandons the task. The
+// driver's last move, made after that, changes nothing, and a record that takes
+// an abandon back returns the task to its step's status.
 func drivenHistory(records []Record) []Record {
-	statuses, steps := statusRecords(records), steppedInOrder(records)
 	var history []Record
-	var recorded, given Status // by the last status record, and by the last step
-	handedOver, ended := false, false
-	for _, r := range records {
-		switch {
-		case r.StatusChanged() != nil:
-			r, statuses = statuses[0], statuses[1:]
-			recorded, ended = r.StatusChanged().To, endOfTask([]Record{r}) != nil
-			handedOver = handedOver || handsOver(r)
-		case r.Stepped() != nil:
-			r, steps = steps[0], steps[1:]
-			handedOver = handedOver || handsOver(r)
-			given = r.Stepped().status(handedOver)
-		default:
-			continue
+	var recorded, stepped Status // from the last status record, and the last step
+	handedOver := false
+	for _, r := range statusesAndSteps(records) {
+		handedOver = handedOver || handsOver(r)
+		if r.Stepped() != nil {
+			stepped = r.Stepped().status(handedOver)
+		} else {
+			recorded = r.StatusChanged().To
 		}
-		status := given
-		if given == "" || ended {
+		status := cmp.Or(stepped, recorded)
+		if endBy(recorded) != nil {
 			status = recorded
 		}
 		if len(history) == 0 || history[len(history)-1].StatusChanged().To != status {
@@ -128,6 +118,25 @@ func drivenHistory(records []Record) []Record {
 		}
 	}
 	return history
+}
+
+// statusesAndSteps are the task's status and stepped records, in the order they
+// were made. Status records go by their times and steps by the driver's order
+// (inOrder), as Status() reads them. Which kind came first goes by the lines of
+// the file, since a clock may be wrong: a line that holds a status record gets
+// the next of those, and one that holds a step the next step.
+func statusesAndSteps(records []Record) []Record {
+	statuses, steps := statusRecords(records), steppedInOrder(records)
+	var both []Record
+	for _, r := range records {
+		switch {
+		case r.StatusChanged() != nil:
+			both, statuses = append(both, statuses[0]), statuses[1:]
+		case r.Stepped() != nil:
+			both, steps = append(both, steps[0]), steps[1:]
+		}
+	}
+	return both
 }
 
 // status is the status the step gave the task when it entered it, or Unknown
