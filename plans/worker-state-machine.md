@@ -100,7 +100,7 @@ The worker may still push as it goes, so a machine lost mid-call loses less. cre
 
 **Partial failures.** When fetches work and pushes are refused, base checks read a fresh base, the steps that don't need origin go on, and the steps that need it wait on the push. When git works and GitHub's API doesn't, work reaches origin as it's made, `crew sync` and `crew feedback` fail as tick carries on, and the steps that call `gh` wait.
 
-**Evidence and reactions.** `crew evidence` commits a file to crew's clone of the evidence repo, writes an `evidence_committed` record with the commit, and prints its line, pinned to that commit, whether or not the clone's push goes through. The clone keeps the commits origin lacks: it merges origin's branch into its own, never resets to it or rebases onto it, so each line's commit is the one that reaches origin. `OpeningPR` and `HandingOver` push the clone before any of its lines reach the PR, so a link on the PR opens. Reactions are courtesies: crew's 👀 and the worker's 🚀 are skipped when GitHub doesn't answer, and nothing waits on them.
+**Evidence and reactions.** `crew evidence` commits a file to crew's clone of the evidence repo, writes an `evidence_committed` record with the commit, and prints its line, pinned to that commit, whether or not the clone's push goes through. The clone keeps the commits origin lacks: it merges origin's branch into its own, never resets to it or rebases onto it, so each line's commit is the one that reaches origin. `OpeningPR` and `HandingOver` push the clone before any of its lines reach the PR, so a link on the PR opens. Reactions are courtesies: crew's 👀 and the worker's 🚀 are skipped when GitHub doesn't answer, and nothing waits on them. While a call of `Answering` runs, crew reacts 👀 to the comments it answers.
 
 **What the user sees.** A task waiting keeps its status and its step. `crew status` adds "waits on origin since 10:12" (or on GitHub), and "3 commits only on this machine" when the branch holds commits origin lacks. A wait began at a record: the `call_ended` with no move after it, or the `stepped` into a step that waits before any call (one crew runs itself, or `FixingCI`). How long work has been only on this machine comes from git: the commit time of the oldest commit origin lacks. What git or `gh` last said comes from `drive.log`, to be shown, never decided from.
 
@@ -177,7 +177,7 @@ Every step of every workflow in `agents/implementer.md`, as a step above or as w
 | Spike 1: try the path, within the time box | `Trying` |
 | Spike 2: write the report | work within `Trying`: the report is the task file's context, and crew doesn't read prose |
 | Spike 3–4: record the conclusion, hand over | the move `Trying.Concluded`, to `WithReader`; the worktree is clean, as `crew hand-over` checks today |
-| Review rounds 1: react 👀 | work within the move out of `WithUser`: crew, through `crew react`'s code |
+| Review rounds 1: react 👀 | crew, beside each of `Answering`'s calls, through `crew react`'s code |
 | 2: read the rounds and the decisions | work within the round's call |
 | 3: a conflict with the base | `MergingBase`; a conflict goes to `Resolving`, then to `JudgingResolution` when a review has read the branch |
 | 4: red CI | `FixingCI` |
@@ -1640,7 +1640,7 @@ That afternoon the user leaves two comments, and `crew feedback` records round 1
 
 ```jsonl
 {"at":"14:20","round":{"number":1,"comments":[{"id":"881", …},{"id":"882", …}], …}}       # goal 002's round record
-{"at":"14:21","stepped":{"step":"answering","move":"Comments","round":1}}                 # s16; crew reacted 👀
+{"at":"14:21","stepped":{"step":"answering","move":"Comments","round":1}}                 # s16; crew reacts 👀 as the call starts
 {"at":"14:21","called":{"step":"s16","session":"b2d4…","fresh":true,"worker":true, …}}    # c11, cold: see below
 {"at":"14:33","call_ended":{"call":"c11","outcome":"returned", …}}                        # crew posts the two replies
 {"at":"14:33","stepped":{"step":"handing-over","move":"Answered"}}                        # s17
