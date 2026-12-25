@@ -114,7 +114,7 @@ func TestEveryMoveHasAPinnedName(t *testing.T) {
 // no fewer.
 func TestMoveNamesAreThePinnedOnes(t *testing.T) {
 	stepNames := map[string]string{} // by type
-	for _, s := range everyStep {
+	for _, s := range EveryStep {
 		stepNames[reflect.TypeOf(s).Name()] = s.Name()
 	}
 	pinned := map[string][]string{} // by the step's stored name, or "" for the shared ones

@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"slices"
 	"time"
-
-	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
 // A task's status. "In flight" means working, needs-input, addressing-feedback
@@ -31,39 +29,30 @@ const (
 
 var taskStatuses = []Status{Draft, Ready, Working, NeedsInput, PROpen, AddressingFeedback, Reported, Merged, Done, Abandoned}
 
-// Status is the status in the task's front matter, but for a spike whose step
-// gives it one (stepStatus), until it's abandoned.
+// Unknown is the status of a driven task when crew can't tell which its step
+// gives it: a newer crew wrote the step, say, or the records can't
+// be read. It's no status a task is given, so taskStatuses leaves it out.
+const Unknown Status = "unknown"
+
+// Status is the task's status now: what its step gives a driven one (stepStatus),
+// else the one in its file. It's Unknown when readStatus fails.
 func (t Task) Status() Status {
-	frontMatter := t.lines()
-	value, _ := lookupKey(frontMatter, "status")
-	kind, _ := lookupKey(frontMatter, "kind")
-	status := Status(value)
-	if status == Abandoned || Kind(kind) != KindSpike {
-		return status
-	}
-	if given := t.stepStatus(); given != "" {
-		return given
-	}
-	return status
+	s, _ := t.readStatus()
+	return s
 }
 
-// stepStatus is the status a spike's step gives it once its driver has its
-// conclusion, in WithReader or Delivered. It's empty before then, and when crew
-// can't read the spike's records.
-func (t Task) stepStatus() Status {
-	records, _ := t.Records()
-	_, step, _ := stepIn(records)
-	switch step.(type) {
-	case worker.WithReader:
-		return Reported
-	case worker.Delivered:
-		return Done
+// readStatus is Status, with why it's Unknown when it is.
+func (t Task) readStatus() (Status, error) {
+	if s := t.stepStatus(); s.driven {
+		return s.status, s.err
 	}
-	return ""
+	return Status(t.Get("status")), nil
 }
 
+// InFlight counts an Unknown status, since the task may be at work: it keeps
+// its slot in its goal, and nothing goes ahead as if it were over.
 func (s Status) InFlight() bool {
-	return s == Working || s == NeedsInput || s == AddressingFeedback || s == PROpen
+	return s == Working || s == NeedsInput || s == AddressingFeedback || s == PROpen || s == Unknown
 }
 
 // WorkersTurn is working or addressing-feedback: the worker has the task. The
@@ -191,12 +180,11 @@ func (d Doc) setStatus(s string) error {
 	return d.Log(statusLogged + s)
 }
 
-// HandedOver: the task has been in pr-open, which only crew hand-over moves it
-// to. Until then, its first run is still making the branch. It reads the status
-// history, not the status: a task back at work on a review round, or waiting on
-// an answer after one, was handed over all the same. It fails when it can't
-// read the history.
+// HandedOver: the task has been handed over to the user, whatever it's doing now.
+// Until then, its first run is still making the branch. A task back at work on a
+// review round, or waiting on an answer after one, was handed over all the same.
+// It fails when it can't read the records.
 func (t Task) HandedOver() (bool, error) {
-	at, err := t.firstChangeTo(PROpen)
-	return !at.IsZero(), err
+	records, err := t.Records()
+	return handedOverIn(records), err
 }

@@ -70,6 +70,7 @@ func cmdStatus(c *Crew, args []string) error {
 		var reads statusReads
 		var wg sync.WaitGroup
 		wg.Go(func() { c.catchUpLedger(statusReadLimit) })
+		wg.Go(c.warmStatuses)
 		wg.Go(func() { reads.prs = feed.readPRs() })
 		wg.Go(func() { reads.workers = feed.listWorkers() })
 		wg.Go(func() { reads.branches = feed.readBranches() })

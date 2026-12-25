@@ -11,11 +11,12 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
-// A taskEnd is how the user ended a task: the last move that makes, and why any
-// call it had was cut short.
+// A taskEnd is how the user ended a task: the status that gives it, the last move
+// that makes, and why any call it had was cut short.
 type taskEnd struct {
-	why  string
-	next stepMove
+	status Status
+	why    string
+	next   stepMove
 }
 
 // endOfTask is how the user ended the task with these records, or nil while
@@ -27,9 +28,9 @@ func endOfTask(records []Record) *taskEnd {
 	}
 	switch status.StatusChanged().To {
 	case Merged:
-		return &taskEnd{"the task was merged", stepMove{"Merged", worker.Delivered{}}}
+		return &taskEnd{Merged, "the task was merged", stepMove{"Merged", worker.Delivered{}}}
 	case Abandoned:
-		return &taskEnd{"the task was abandoned", stepMove{"Abandon", worker.Abandoned{}}}
+		return &taskEnd{Abandoned, "the task was abandoned", stepMove{"Abandon", worker.Abandoned{}}}
 	}
 	return nil
 }

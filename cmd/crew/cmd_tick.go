@@ -133,7 +133,16 @@ func (c *Crew) tickProjects(scope string, news *tickNews) {
 		if err != nil {
 			continue // sync has said why it couldn't sync it
 		}
-		idx, tasks := c.branches(name), c.tasks(name)
+		idx := c.branches(name)
+		var tasks []Task
+		for _, t := range c.tasks(name) {
+			// Every step below goes by the task's status.
+			if _, err := t.readStatus(); err != nil {
+				news.heldBack(name, "%s: crew tick does nothing for it, since crew can't tell its status: %v", t.ID(), err)
+				continue
+			}
+			tasks = append(tasks, t)
+		}
 		// What only records goes first, and goes on whatever the listing says.
 		for _, t := range tasks {
 			c.tickRecords(p, idx, t, news)
@@ -390,6 +399,11 @@ func (c *Crew) tickTask(p *Project, idx Branches, t Task, as Agents, paused bool
 		news.did(p.Name, "%s: %s", id, send.asked)
 	}
 	if busy { // it may still be answering its open questions
+		return
+	}
+	// The status set below isn't for a driven task: its step says when it waits on
+	// the user, and one that's with the user stays theirs to review meanwhile.
+	if t.stepStatus().driven {
 		return
 	}
 	// Read the status again: the task may have been merged or abandoned while

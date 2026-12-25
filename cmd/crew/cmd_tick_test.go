@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
 func TestTickHoldsAStackedTaskBackUntilItsParentHandsOver(t *testing.T) {
@@ -601,5 +603,43 @@ func TestTickDoesItsOtherWorkBeforeItFailsWithSyncsLastLine(t *testing.T) {
 	}
 	if _, err := os.Stat(merged); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the merged task's worktree is still there (%v), want the tick to have cleaned it up", err)
+	}
+}
+
+// A question on a task that's with the user, from a red CI round past the limit
+// say, waits on the user beside its PR: the task stays pr-open, and no tick tries
+// to set another status.
+func TestTickLeavesADrivenTaskItsStatus(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.WithUser{}, "pr: "+testPR)
+	f.fakes.gh.PRs = []fakePR{prOpen()}
+	opened(t, task, Question{Kind: QuestionRedCI, Asker: "crew", For: "user", Text: "CI is still red. What now?", Head: "0a1b2c3"})
+	for range 2 {
+		if refused := f.tick(t); refused != "" {
+			t.Errorf("a step of the tick was refused: %s", refused)
+		}
+	}
+	if set := statusHistory(recordsAfter(t, task, 0)); len(set) > 0 {
+		t.Errorf("the ticks recorded the statuses %+v, want none", set)
+	}
+	if got := task.Status(); got != PROpen {
+		t.Errorf("the task reads as %s, want pr-open", got)
+	}
+}
+
+// The tick does nothing for a driven task whose status crew can't tell, and says
+// why.
+func TestTickLeavesATaskWhoseStatusItCantTell(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.WithUser{}, "pr: "+testPR)
+	addUnchecked(t, task, Stepped{Step: "waiting", Move: "Implemented"})
+	before := ledgerFiles(t, task)
+	said := watchTerminal(t)
+	f.tick(t)
+	if out, want := said(), testTask+`: crew tick does nothing for it, since crew can't tell its status: crew can't load the step it's in: no step is named "waiting"`; !strings.Contains(out, want) {
+		t.Errorf("crew tick says\n%s\nwant %s", out, want)
+	}
+	if after := ledgerFiles(t, task); after != before {
+		t.Errorf("crew tick changed the task to\n%s\nfrom\n%s", after, before)
 	}
 }
