@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"runtime"
@@ -222,20 +223,17 @@ func TestAReplyGitHubNeverTakesHoldsUpNothing(t *testing.T) {
 	}
 }
 
-// A refusal GitHub may take back leaves the reply waiting, even one with the
-// status of a refusal for good.
-func TestARefusalThatMayPassLeavesTheReplyWaiting(t *testing.T) {
+// A refusal GitHub may take back isn't taken for one it never will, even one
+// with the same status.
+func TestARefusalThatMayPassIsNotForGood(t *testing.T) {
 	for name, said := range map[string]string{
-		"it finds something else wrong with a short reply": "gh: Validation Failed (HTTP 422)",
-		"crew's token can't post":                          "gh: Resource not accessible by personal access token (HTTP 403)",
-		"crew has posted too often":                        "gh: You have exceeded a secondary rate limit. (HTTP 403)",
+		"something else is wrong with a short reply": "gh: Validation Failed (HTTP 422)",
+		"crew's token can't post":                    "gh: Resource not accessible by personal access token (HTTP 403)",
+		"crew has posted too often":                  "gh: You have exceeded a secondary rate limit and have been temporarily blocked from content creation. Please retry your request again later. (HTTP 403)",
 	} {
 		t.Run(name, func(t *testing.T) {
-			f, task, _ := commentedPR(t)
-			f.fakes.gh.Refuses = func(string) string { return said }
-			err := driver{Crew: f.Crew, task: task}.postReplies(repliesToAll())
-			if err == nil || faultsIn(err) != nil || !strings.Contains(err.Error(), said) {
-				t.Errorf("posting the replies = %v, want a wait that says %q", err, said)
+			if why := neverTaken("Renamed it.", errors.New(said)); why != "" {
+				t.Errorf("crew gives the reply up, since %s, want it left waiting", why)
 			}
 		})
 	}

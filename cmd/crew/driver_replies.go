@@ -154,7 +154,7 @@ func neverTaken(body string, refusal error) string {
 	}
 	// GitHub answers 403 to a token that can't post, and to too many requests,
 	// too. Only its words tell a locked conversation from those.
-	if strings.Contains(said, "(HTTP 403)") && strings.Contains(said, "locked") {
+	if strings.Contains(said, "(HTTP 403)") && strings.Contains(said, "issue is locked") {
 		return "the PR's conversation is locked"
 	}
 	return ""
