@@ -37,8 +37,8 @@ func ParseReturn[R any](b []byte) (Return[R], error) {
 
 // ParseCodexReport reads Codex's final message. No one else checks that Codex
 // kept to CodexSchema, so a field that's missing or null is refused, not read as
-// empty: a broken report could pass for a review that found nothing. A
-// severity's words are checked when crew records the finding.
+// empty: a broken report could pass for a review that found nothing. Whether
+// crew knows each severity is for its caller to check.
 func ParseCodexReport(b []byte) (CodexReport, error) {
 	var r CodexReport
 	if err := decode(b, &r); err != nil {
