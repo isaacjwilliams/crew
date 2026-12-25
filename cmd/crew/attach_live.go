@@ -36,7 +36,8 @@ type attachView struct {
 
 	opened       bool // whether it has shown where the task is
 	place        taskPlace
-	call         Record     // the call it follows; its ID is "" before the first
+	last         Record     // the task's last call; its ID is "" before the first
+	call         Record     // the call it follows: the last, once it has read those before
 	output       callOutput // what it has read of that call's output
 	logOffset    int        // how much of drive.log it has read
 	transcript   callTranscript
@@ -100,7 +101,7 @@ func (m *attachView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // the call it follows wrote, then each later call in turn, and crew's own
 // lines. It opens on the task's last call. When the call it follows goes off the
 // record, it opens afresh: the driver puts the records back when it can't commit
-// them.
+// them. While it can't read a call's output, it goes on to no later call.
 //
 // The records say what order the calls come in, but crew's lines hold only the
 // minute they came, and what a call did holds no time at all. So those lines go
@@ -114,6 +115,7 @@ func (m *attachView) read() {
 		return
 	}
 	m.place = place
+	m.last, _ = lastDriverRecord(place.records, func(r Record) bool { return r.Called() != nil })
 	calls := slices.DeleteFunc(inOrder(place.records), func(r Record) bool { return r.Called() == nil })
 	if m.call.ID != "" && !slices.ContainsFunc(calls, m.follows) {
 		m.startOver()
@@ -128,7 +130,9 @@ func (m *attachView) read() {
 			m.call, m.output = call, callOutput{}
 			m.transcript.newCall(m.heading())
 		}
-		m.readCall()
+		if !m.readCall() {
+			break
+		}
 	}
 	m.readCrewsLines()
 	m.transcript.stands(m.standing())
@@ -156,13 +160,14 @@ func (m *attachView) toRead(calls []Record) []Record {
 	return calls[max(0, slices.IndexFunc(calls, m.follows)):]
 }
 
-// readCall adds what the call has done since the last read.
-func (m *attachView) readCall() {
+// readCall adds what the call has done since the last read, and says whether it
+// could read it.
+func (m *attachView) readCall() bool {
 	events, err := m.output.readEvents(m.d.agent, m.d.specToRead(m.place.records, m.call))
-	m.problem(err)
 	for _, e := range events {
 		m.transcript.tell(e)
 	}
+	return !m.problem(err)
 }
 
 // readCrewsLines adds the whole lines crew has written in drive.log since the
@@ -176,32 +181,30 @@ func (m *attachView) readCrewsLines() {
 	m.transcript.crewSaid(string(whole))
 }
 
-// problem tells why something couldn't be read, once for as long as it lasts. A
+// problem says whether err is one, and tells it once for as long as it lasts. A
 // file that isn't there is no problem: nothing has been written to it yet.
-func (m *attachView) problem(err error) {
+func (m *attachView) problem(err error) bool {
 	if err == nil || errors.Is(err, fs.ErrNotExist) {
-		return
+		return false
 	}
 	why := "crew couldn't read all there is to show: " + err.Error()
 	if !slices.Contains(m.lastProblems, why) && !slices.Contains(m.problems, why) {
 		m.transcript.add("", entry{text: why, style: boldText})
 	}
 	m.problems = append(m.problems, why)
+	return true
 }
 
 // heading says which call the lines under it are from, and where its output is
 // when that's not here.
 func (m *attachView) heading() string {
 	called := m.call.Called()
-	heading := fmt.Sprintf("Call %s: the %s, for %s, at %s", m.call.ID, roleName(string(called.Role)), m.callsStep(), m.call.At.Local().Format(logTime))
+	heading := fmt.Sprintf("Call %s: the %s, for %s, at %s", m.call.ID, roleName(string(called.Role)), stepOf(m.place.records, m.call).Step, m.call.At.Local().Format(logTime))
 	if called.Host != m.d.Host {
 		heading += fmt.Sprintf(". It ran on %s, and what it wrote is there", called.Host)
 	}
 	return heading
 }
-
-// callsStep names the step the call was made in.
-func (m *attachView) callsStep() string { return stepOf(m.place.records, m.call).Step }
 
 // topLine says which step the task is in, how long its call has run, and the
 // context and cost so far. The agent gives those only as each turn ends, so it
@@ -212,17 +215,17 @@ func (m *attachView) topLine() string {
 		return m.d.task.ID()
 	}
 	top := m.d.task.ID() + " · " + m.place.step.Name() + " · "
-	called := m.call.Called()
+	called := m.last.Called()
 	if called == nil {
 		return top + "no call yet"
 	}
 	if m.place.open == nil {
 		end := m.lastEnd()
-		return top + "last call ran for " + ranFor(m.call.At, end.lastActive()) + usageText(end.CallEnded().Usage, "")
+		return top + "last call ran for " + ranFor(m.last.At, end.lastActive()) + usageText(end.CallEnded().Usage, "")
 	}
-	top += "call has run for " + ranFor(m.call.At, m.now())
-	if called.Host != m.d.Host {
-		return top // its context and cost are with its output, on that host
+	top += "call has run for " + ranFor(m.last.At, m.now())
+	if called.Host != m.d.Host || !m.follows(m.last) {
+		return top // its context and cost are in its output, which is on that host or not read yet
 	}
 	if m.output.last != nil {
 		return top + usageText(spentAlone(m.place.records, called.Session, m.output.last.Usage), " as of the end of its last turn")
@@ -237,7 +240,7 @@ func (m *attachView) topLine() string {
 // lastEnd is the end of the last call. There is one whenever a call was made
 // and none is open.
 func (m *attachView) lastEnd() Record {
-	end, _ := endOf(m.place.records, m.call.ID)
+	end, _ := endOf(m.place.records, m.last.ID)
 	return end
 }
 
@@ -260,14 +263,14 @@ func (m *attachView) standing() string {
 	if m.place.step == nil || m.place.open != nil {
 		return ""
 	}
-	if m.call.Called() == nil {
+	if m.last.Called() == nil {
 		return m.waitsOn()
 	}
 	how := "its call returned"
 	if ended := m.lastEnd().CallEnded(); ended.Outcome != callReturned {
 		how = howItEnded(*ended)
 	}
-	return fmt.Sprintf("At %s, %s.\n%s", m.callsStep(), strings.TrimRight(how, ".\n"), m.waitsOn())
+	return fmt.Sprintf("At %s, %s.\n%s", stepOf(m.place.records, m.last).Step, strings.TrimRight(how, ".\n"), m.waitsOn())
 }
 
 // waitsOn is what has to happen for the task to go on.

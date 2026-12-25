@@ -153,22 +153,29 @@ func TestTheLiveViewLetsGoOfACallOffTheRecord(t *testing.T) {
 	wantSays(t, m, "Reading.", "At implementing, its call failed: no network.", "Crew goes on from implementing.")
 }
 
-// When it can't read a call's output, the view says so and keeps what it shows.
-func TestTheLiveViewSaysWhatItCannotRead(t *testing.T) {
+// When it can't read a call's output, the view says so once and stays at that
+// call, so it shows all of it before the next. Its top line is about the last.
+func TestTheLiveViewSaysWhatItCannotReadYet(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Implementing{})
-	call := f.startCall(t, task, "s", time.Now())
-	f.does(t, call, agent.Said{Text: "Reading."})
+	start := time.Now()
+	first := f.startCall(t, task, "s", start.Add(-time.Hour))
+	f.does(t, first, agent.TurnEnded{}, agent.Said{Text: "Reading."})
 	a := watched(t)
 	m := newAttachView(f.Crew, task, a)
+	m.now = func() time.Time { return start.Add(time.Minute) }
+	f.does(t, first, agent.Said{Text: "Done."})
+	add(t, task, Record{Payload: &CallEnded{Call: first.ID, Outcome: callReturned, Result: theReturn}})
+	f.does(t, f.startCall(t, task, "s2", start), agent.Said{Text: "Second."})
 	a.readErr = errors.New("the disk is gone")
 	m.Update(beat{})
-	wantSays(t, m, "Reading.", "crew couldn't read all there is to show: the disk is gone")
-	m.Update(beat{}) // it's told once, not at each beat
-	a.readErr = nil
-	f.does(t, call, agent.Said{Text: "Writing."})
+	if got, want := m.topLine(), testTask+" · implementing · call has run for 1m0s"; got != want {
+		t.Errorf("the top line is %q, want %q", got, want)
+	}
 	m.Update(beat{})
-	wantSays(t, m, "Reading.", "crew couldn't read all there is to show: the disk is gone", "Writing.")
+	a.readErr = nil
+	m.Update(beat{})
+	wantSays(t, m, "Reading.", "crew couldn't read all there is to show: the disk is gone", "Done.", "Second.")
 }
 
 // The view reads a call's output against the schema of the step it was made in,
