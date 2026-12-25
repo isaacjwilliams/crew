@@ -184,7 +184,7 @@ func TestARepeatIsFlipped(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var rs testRecords
 			rs.review(t, "2026-11-20 10:00", AutomatedReview{Number: 1, Reviewers: reviewers}, c.earlier)
-			earlier := reviewRecords(rs)[0].findings[0]
+			earlier := reviewRecords(rs)[0].defects()[0]
 			if got := (Finding{Severity: c.severity, PreExisting: true}).repeating(earlier); got.Flipped != c.want || got.Repeats != earlier.ID || !got.PreExisting {
 				t.Errorf("it's recorded as %+v, want it flipped: %v, a repeat of %s and still pre-existing", got, c.want, earlier.ID)
 			}

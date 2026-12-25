@@ -14,7 +14,9 @@ import (
 // The schema a call is held to names its result's fields but doesn't explain
 // them, so each step's prompt has an entry for every one.
 func TestStepPromptsExplainEveryField(t *testing.T) {
-	_, task, _ := addressingTask(t, nil, everyKind...)
+	f := newTestCrew(t, "git")
+	task := f.task(t)
+	recordReviews(t, task, testReview{"2026-12-08 10:00", nil, []testFinding{{Finding: Finding{Reviewer: reviewerClaude, Severity: SeverityMustFix, Title: "Old pages stay"}}}})
 	for _, step := range []worker.Caller{worker.Implementing{}, worker.Exhaling{}, worker.ProposingSplit{}, worker.GatheringEvidence{}, worker.AddressingReview{}, worker.Answering{}, worker.Trying{}} {
 		t.Run(step.Name(), func(t *testing.T) {
 			prompt, err := stepPrompt(task, step)

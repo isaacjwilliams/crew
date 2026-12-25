@@ -67,16 +67,15 @@ func (r recordedReview) judged() AutomatedReview {
 	return review
 }
 
-// defects are the review's findings with those the author matched joined: each is
-// the first finding of its defect, and holds the others in matched.
-func (r recordedReview) defects() []recordedFinding {
-	var defects []recordedFinding
+// defects are the review's findings, with those the author matched joined.
+func (r recordedReview) defects() []recordedDefect {
+	var defects []recordedDefect
 	at := map[string]int{} // a finding's ID → its defect's place in defects
 	for _, f := range r.findings {
 		i, matched := at[f.sameAs()]
 		if !matched {
 			i = len(defects)
-			defects = append(defects, f)
+			defects = append(defects, recordedDefect{recordedFinding: f})
 		} else {
 			defects[i].matched = append(defects[i].matched, f)
 		}
@@ -85,37 +84,25 @@ func (r recordedReview) defects() []recordedFinding {
 	return defects
 }
 
-// A recordedFinding is a finding's record, with its review's number and the
-// records of its outcome and the user's decision, when it has them.
-type recordedFinding struct {
-	Record
-	reviewNumber     int
-	outcome, decided *Record
-	// matched are the review's later findings of the same defect, in a finding that
-	// stands for its defect (recordedReview.defects).
+// A recordedDefect is a review's first finding of a defect, with the later ones
+// the author matched with it.
+type recordedDefect struct {
+	recordedFinding
 	matched []recordedFinding
 }
 
-// sameAs is the ID of the earlier finding the author matched this one with, or "".
-func (f recordedFinding) sameAs() string {
-	if f.outcome == nil {
-		return ""
-	}
-	return f.outcome.Outcome().SameAs
+// raised are the findings of the defect, in order.
+func (d recordedDefect) raised() []recordedFinding {
+	return append([]recordedFinding{d.recordedFinding}, d.matched...)
 }
 
-// ofDefect is the finding, and those matched with it.
-func (f recordedFinding) ofDefect() []recordedFinding {
-	return append([]recordedFinding{f}, f.matched...)
-}
-
-// judged is the finding with what followed it (alone). One that stands for its
-// defect takes in the findings matched with it: a label the author kept on any of
-// them counts for all, and so do the finding one repeats and a decision of the user's.
-func (f recordedFinding) judged() Finding {
-	finding := f.alone()
-	for _, m := range f.matched {
-		other := m.alone()
+// judged is the defect's first finding, as judged, with those matched with it: a
+// label the author kept on any of them counts for all, and so do the finding one
+// repeats and a decision of the user's.
+func (d recordedDefect) judged() Finding {
+	finding := d.recordedFinding.judged()
+	for _, m := range d.matched {
+		other := m.judged()
 		finding.Matched = append(finding.Matched, other)
 		finding.Repeats = cmp.Or(finding.Repeats, other.Repeats)
 		finding.Outcome.StillOpenFrom = cmp.Or(finding.Outcome.StillOpenFrom, other.Outcome.StillOpenFrom)
@@ -126,11 +113,27 @@ func (f recordedFinding) judged() Finding {
 	return finding
 }
 
-// alone is the finding with what followed it: its outcome, and whether the
+// A recordedFinding is a finding's record, with its review's number and the
+// records of its outcome and the user's decision, when it has them.
+type recordedFinding struct {
+	Record
+	reviewNumber     int
+	outcome, decided *Record
+}
+
+// sameAs is the ID of the earlier finding the author matched this one with, or "".
+func (f recordedFinding) sameAs() string {
+	if f.outcome == nil {
+		return ""
+	}
+	return f.outcome.Outcome().SameAs
+}
+
+// judged is the finding with what followed it: its outcome, and whether the
 // user decided it. When the outcome has the author's verdict, the author's
 // severity and the labels it kept replace the reviewer's, so code that reads a
 // finding from here needs no rule of its own for whose to take.
-func (f recordedFinding) alone() Finding {
+func (f recordedFinding) judged() Finding {
 	finding := *f.Finding()
 	finding.ID, finding.ReviewerSeverity, finding.Decided = f.ID, finding.Severity, f.decided != nil
 	if f.outcome == nil {

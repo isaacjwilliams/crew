@@ -102,6 +102,20 @@ func (f testCrew) leaveAReturnedCall(t *testing.T, task Task, a *watchedAgent, s
 	})
 }
 
+// wantMoved checks the first move on the task's records but the first n, and the
+// step it led to.
+func wantMoved(t *testing.T, task Task, n int, want stepMove) {
+	t.Helper()
+	moved := steppedInOrder(recordsAfter(t, task, n))[0].Stepped()
+	data, err := worker.Data(want.to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if moved.Move != want.name || moved.Step != want.to.Name() || string(moved.Data) != string(data) {
+		t.Errorf("the task made the move %s to %s %s, want %s to %s %s", moved.Move, moved.Step, moved.Data, want.name, want.to.Name(), data)
+	}
+}
+
 // wantMoves checks the moves on the task's records since it entered its step.
 func wantMoves(t *testing.T, task Task, want ...string) {
 	t.Helper()

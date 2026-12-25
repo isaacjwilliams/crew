@@ -27,9 +27,10 @@ func readReviewAddressed(step worker.AddressingReview) reading {
 			if err != nil {
 				return stepMove{}, nil, err
 			}
+			ids := review.findingIDs()
 			var results []Payload
 			for _, o := range r.Outcomes {
-				results = append(results, returnedOutcome(review.findingIDs(), o))
+				results = append(results, returnedOutcome(ids, o))
 			}
 			next, err := d.afterAddressing(step, r, reviewsWith(records, results))
 			if r.PRBody != "" {
@@ -140,17 +141,9 @@ func checkReviewAddressed(d driver, records []Record, r worker.ReviewAddressed) 
 			refuse("findings %d and %d are one defect, but their outcomes differ: give both the same verdict, severity and kind, and say the same was done", o.SameAs, n)
 		}
 	}
-	reviews := reviewsWith(records, outcomes)
-	for _, err := range checkWhoSettles(reviews) {
-		refuse("%w", err)
-	}
-	for _, err := range d.checkFixedAfter(review.AutomatedReview().Head, r) {
-		refuse("%w", err)
-	}
-	if err := d.checkNewBody(r); err != nil {
-		refuse("%w", err)
-	}
-	return errors.Join(errs...)
+	errs = append(errs, checkWhoSettles(reviewsWith(records, outcomes))...)
+	errs = append(errs, d.checkFixedAfter(review.AutomatedReview().Head, r)...)
+	return errors.Join(append(errs, d.checkNewBody(r))...)
 }
 
 // settledAlike says whether the outcomes of two findings of one defect say the
@@ -176,8 +169,8 @@ func checkWhoSettles(reviews []recordedReview) []error {
 		if defect.outcome == nil {
 			continue // checkReviewAddressed says so
 		}
-		for _, one := range defect.ofDefect() {
-			kept := one.alone()
+		for _, one := range defect.raised() {
+			kept := one.judged()
 			if one.Finding().Flipped && !kept.Flipped && kept.Repeats != "" && kept.mustOrShouldFix() {
 				refuse("finding %d: it drops the label flipped, but keeps the label repeat at %s, and a repeat held there of a finding that was settled as not a defect is flipped", kept.Number, kept.Severity)
 			}
@@ -196,13 +189,13 @@ func checkWhoSettles(reviews []recordedReview) []error {
 }
 
 // raisedDefects are the defects of a task's reviews, by the ID of each finding of theirs.
-type raisedDefects map[string]recordedFinding
+type raisedDefects map[string]recordedDefect
 
 func defectsByFinding(reviews []recordedReview) raisedDefects {
 	defects := raisedDefects{}
 	for _, r := range reviews {
 		for _, defect := range r.defects() {
-			for _, f := range defect.ofDefect() {
+			for _, f := range defect.raised() {
 				defects[f.ID] = defect
 			}
 		}
@@ -213,7 +206,7 @@ func defectsByFinding(reviews []recordedReview) raisedDefects {
 // userDecided says whether the user has decided the defect, on it or on the one it
 // repeats. When that one was only still open from a review before it, the decision
 // may be on the one left for the user there.
-func (defects raisedDefects) userDecided(defect recordedFinding) bool {
+func (defects raisedDefects) userDecided(defect recordedDefect) bool {
 	f := defect.judged()
 	earlier, repeats := defects[f.Repeats]
 	if f.Decided || !repeats {
@@ -225,7 +218,7 @@ func (defects raisedDefects) userDecided(defect recordedFinding) bool {
 
 // stillOpenFrom is the number of the earlier review that left the defect for the
 // user, who hasn't decided it since, or 0.
-func (defects raisedDefects) stillOpenFrom(defect recordedFinding) int {
+func (defects raisedDefects) stillOpenFrom(defect recordedDefect) int {
 	earlier, repeats := defects[defect.judged().Repeats]
 	if !repeats || earlier.judged().Outcome.Kind != OutcomeLeftForUser || defects.userDecided(defect) {
 		return 0
@@ -252,10 +245,10 @@ func findingsTold(records []Record) (string, error) {
 		}
 		if earlier, repeats := defects[finding.Repeats]; repeats {
 			told += "- Repeats: " + earlier.settledAs()
-			switch openFrom := defects.stillOpenFrom(f); {
+			switch openFrom := defects.stillOpenFrom(defects[f.ID]); {
 			case openFrom > 0:
 				told += fmt.Sprintf(" The user hasn't decided it, so this one is still theirs: `still_open_from` is %d.", openFrom)
-			case defects.userDecided(f):
+			case defects.userDecided(defects[f.ID]):
 				told += " The user has decided it."
 			}
 			told += "\n"
@@ -279,14 +272,15 @@ func (f Finding) labels() []string {
 	return labels
 }
 
-// settledAs says which finding of an earlier review this is, and how it was settled.
-func (f recordedFinding) settledAs() string {
-	was := f.judged()
-	told := fmt.Sprintf("finding %d of review %d, \"%s\", held at %s.", was.Number, f.reviewNumber, was.Title, was.agreed())
-	if f.outcome != nil {
+// settledAs says which finding of an earlier review raised the defect, and how it
+// was settled.
+func (d recordedDefect) settledAs() string {
+	was := d.judged()
+	told := fmt.Sprintf("finding %d of review %d, \"%s\", held at %s.", was.Number, d.reviewNumber, was.Title, was.agreed())
+	if d.outcome != nil {
 		told += " Its outcome: " + strings.TrimSuffix(was.Outcome.sentence(), ".") + "."
 	}
-	for _, one := range f.ofDefect() {
+	for _, one := range d.raised() {
 		if one.decided != nil {
 			told += " The user decided: " + strings.TrimSuffix(one.decided.UserDecided().Decision, ".") + "."
 		}
@@ -301,7 +295,7 @@ func (d driver) checkFixedAfter(head string, r worker.ReviewAddressed) []error {
 	wt, branch := d.task.Worktree(), d.task.Branch()
 	for _, o := range r.Outcomes {
 		for _, c := range o.Commits {
-			if branchHas(wt, branch, c) == nil && (string(c) == head || !gitOK(wt, "merge-base", "--is-ancestor", head, string(c))) {
+			if branchHas(wt, branch, c) == nil && (string(c) == head || !holds(wt, string(c), head)) {
 				errs = append(errs, fmt.Errorf("finding %d: it names commit %s as its fix, which doesn't come after %s, the last commit the review read", o.Finding, c, head))
 			}
 		}

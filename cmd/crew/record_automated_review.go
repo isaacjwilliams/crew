@@ -114,7 +114,7 @@ func reviewLines(reviews []recordedReview) []string {
 			out = append(out, cost)
 		}
 		for _, defect := range review.defects() {
-			finding, raised := defect.judged(), defect.ofDefect()
+			finding, raised := defect.judged(), defect.raised()
 			outcome := "no outcome yet"
 			if defect.outcome != nil {
 				outcome = finding.Outcome.sentence()

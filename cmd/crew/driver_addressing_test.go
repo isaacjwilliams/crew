@@ -67,11 +67,6 @@ func agrees(severity Severity, kind Outcome, h worker.Handling) worker.Outcome {
 	return worker.Outcome{Verdict: string(VerdictAgree), Severity: string(severity), Kind: string(kind), Handling: h}
 }
 
-// fixedIn is what was done about a finding a commit fixed.
-func fixedIn(sha string) worker.Handling {
-	return worker.Handling{Commits: []worker.Commit{worker.Commit(sha)}}
-}
-
 // settling is a return that gives the findings outcomes, in order.
 func settling(outcomes ...worker.Outcome) worker.ReviewAddressed {
 	for i := range outcomes {
@@ -102,16 +97,16 @@ func everyKindAddressed(sha string) worker.ReviewAddressed {
 		o.Flipped, o.PreExisting, o.Repeat = flipped, preExisting, repeat
 		return o
 	}
-	matched := agrees(SeverityMustFix, OutcomeFixed, fixedIn(sha))
+	matched := agrees(SeverityMustFix, OutcomeFixed, inCommits(sha))
 	matched.SameAs = 1
 	r := settling(
-		agrees(SeverityMustFix, OutcomeFixed, fixedIn(sha)),
+		agrees(SeverityMustFix, OutcomeFixed, inCommits(sha)),
 		matched, // drops pre-existing
 		labelled(agrees(SeverityMustFix, OutcomeLeftForUser, worker.Handling{StillOpenFrom: 1}), false, false, true),
 		labelled(agrees(SeverityMustFix, OutcomeLeftForUser, worker.Handling{Why: "verdict changed since review 1"}), true, false, true),
-		labelled(agrees(SeverityMustFix, OutcomeFixed, fixedIn(sha)), false, false, true),
-		labelled(agrees(SeverityMustFix, OutcomeFixed, fixedIn(sha)), true, true, true),
-		agrees(SeverityNitpick, OutcomeFixed, fixedIn(sha)), // drops flipped and its repeat mark
+		labelled(agrees(SeverityMustFix, OutcomeFixed, inCommits(sha)), false, false, true),
+		labelled(agrees(SeverityMustFix, OutcomeFixed, inCommits(sha)), true, true, true),
+		agrees(SeverityNitpick, OutcomeFixed, inCommits(sha)), // drops flipped and its repeat mark
 		labelled(agrees(SeverityMustFix, OutcomeProposal, worker.Handling{Proposal: "013-h.md", Why: "its fix is large"}), false, true, false),
 		worker.Outcome{Verdict: "disagree", Severity: "disputed", Kind: "left for the user", Handling: worker.Handling{Why: "a.go:9 locks it"}},
 		worker.Outcome{Verdict: "uncertain", Severity: "uncertain", Kind: "left for the user"},
@@ -213,7 +208,7 @@ func TestAReturnThatDoesntSettleTheFindingsIsRefused(t *testing.T) {
 		"crew pr-body would refuse the new body": {func(r *worker.ReviewAddressed, _ string) { r.PRBody += "\n## Evidence\n\n1. Mine.\n" }, []string{
 			"the PR's new body (pr_body) has an ## Evidence section of its own: leave it out, since crew hand-over adds the Evidence list from the recorded evidence"}},
 		"a fix isn't after the review": {func(r *worker.ReviewAddressed, head string) {
-			r.Outcomes[4].Handling = fixedIn(head)
+			r.Outcomes[4].Handling = inCommits(head)
 		}, []string{
 			"finding 5: it names commit <head> as its fix, which doesn't come after <head>, the last commit the review read"}},
 		"matched findings are settled apart": {settle(2, OutcomeLeftForUser, leftForThem), []string{
@@ -272,16 +267,16 @@ func TestAnAddressedReviewsMove(t *testing.T) {
 		want     stepMove
 	}{
 		"a must fix fixed, with a review left": {nil, "2", []Finding{bad}, func(sha string) worker.ReviewAddressed {
-			return settling(agrees(SeverityMustFix, OutcomeFixed, fixedIn(sha)))
+			return settling(agrees(SeverityMustFix, OutcomeFixed, inCommits(sha)))
 		}, stepMove{"ReviewAgain", worker.Reviewing{Review: 2}}},
 		"a must fix fixed, with none left": {nil, "1", []Finding{bad}, func(sha string) worker.ReviewAddressed {
-			return settling(agrees(SeverityMustFix, OutcomeFixed, fixedIn(sha)))
+			return settling(agrees(SeverityMustFix, OutcomeFixed, inCommits(sha)))
 		}, stepMove{"OutOfBudget", worker.HandingOver{}}},
 		"a must fix the author holds at nitpick, fixed": {nil, "2", []Finding{bad}, func(sha string) worker.ReviewAddressed {
-			return settling(agrees(SeverityNitpick, OutcomeFixed, fixedIn(sha)))
+			return settling(agrees(SeverityNitpick, OutcomeFixed, inCommits(sha)))
 		}, stepMove{"Clean", worker.HandingOver{}}},
 		"a nitpick and a fix later fixed": {nil, "2", []Finding{typo, typo}, func(sha string) worker.ReviewAddressed {
-			return settling(agrees(SeverityNitpick, OutcomeFixed, fixedIn(sha)), agrees(SeverityFixLater, OutcomeFixed, fixedIn(sha)))
+			return settling(agrees(SeverityNitpick, OutcomeFixed, inCommits(sha)), agrees(SeverityFixLater, OutcomeFixed, inCommits(sha)))
 		}, stepMove{"Clean", worker.HandingOver{}}},
 		"a must fix fixed in the description": {nil, "2", []Finding{bad}, func(string) worker.ReviewAddressed {
 			r := settling(agrees(SeverityMustFix, OutcomeFixed, inBody))
@@ -289,7 +284,7 @@ func TestAnAddressedReviewsMove(t *testing.T) {
 			return r
 		}, stepMove{"Clean", worker.HandingOver{}}},
 		"Claude failed, a nitpick fixed": {[]string{reviewerClaude}, "2", []Finding{typo}, func(sha string) worker.ReviewAddressed {
-			return settling(agrees(SeverityNitpick, OutcomeFixed, fixedIn(sha)))
+			return settling(agrees(SeverityNitpick, OutcomeFixed, inCommits(sha)))
 		}, stepMove{"Incomplete", worker.HandingOver{}}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -299,14 +294,7 @@ func TestAnAddressedReviewsMove(t *testing.T) {
 			f.advanceOnce(t, task, takingTurns(t, func() string {
 				return returning(c.returns(wt.commit("Fix it", "fix.go", "package a\n")))
 			}))
-			moved := steppedInOrder(recordsAfter(t, task, before))[0].Stepped()
-			data, err := worker.Data(c.want.to)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if moved.Move != c.want.name || moved.Step != c.want.to.Name() || string(moved.Data) != string(data) {
-				t.Errorf("the task made the move %s to %s %s, want %s to %s %s", moved.Move, moved.Step, moved.Data, c.want.name, c.want.to.Name(), data)
-			}
+			wantMoved(t, task, before, c.want)
 		})
 	}
 }
@@ -358,7 +346,7 @@ func TestAStoppedAddressingCallIsMadeAgainOnTheSameFindings(t *testing.T) {
 						wt.git("push", "-q", "origin", "HEAD:"+testBranch)
 					}
 				} else {
-					a.Then(agenttest.Returns(returning(settling(agrees(SeverityMustFix, OutcomeFixed, fixedIn(fix))))))
+					a.Then(agenttest.Returns(returning(settling(agrees(SeverityMustFix, OutcomeFixed, inCommits(fix))))))
 				}
 				return nil
 			}
@@ -385,7 +373,7 @@ func TestAReturnedAddressingCallIsRecordedByTheNextDriver(t *testing.T) {
 	stopsAtReviewing(t)
 	before := len(recordsAfter(t, task, 0))
 	a := takingTurns(t, func() string {
-		return returning(settling(agrees(SeverityMustFix, OutcomeFixed, fixedIn(wt.commit("Expire the cache", "cache.go", "package a\n")))))
+		return returning(settling(agrees(SeverityMustFix, OutcomeFixed, inCommits(wt.commit("Expire the cache", "cache.go", "package a\n")))))
 	})
 	f.leaveAReturnedCall(t, task, a, false)
 	f.driveWith(task, a)

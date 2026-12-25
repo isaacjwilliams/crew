@@ -207,14 +207,7 @@ func TestEvidenceDecidesTheMove(t *testing.T) {
 			if commits, want := f.recordCommits(t, task, from), "call_ended evidence evidence evidence stepped "; !slices.Contains(commits, want) {
 				t.Errorf("the ledger commits added %q, want one of %q", commits, want)
 			}
-			moved := steppedInOrder(recordsAfter(t, task, before))[0].Stepped()
-			data, err := worker.Data(c.want.to)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if moved.Move != c.want.name || moved.Step != c.want.to.Name() || string(moved.Data) != string(data) {
-				t.Errorf("the task made the move %s to %s %s, want %s to %s %s", moved.Move, moved.Step, moved.Data, c.want.name, c.want.to.Name(), data)
-			}
+			wantMoved(t, task, before, c.want)
 		})
 	}
 }

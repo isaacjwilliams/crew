@@ -75,16 +75,15 @@ func reviewMove(step worker.Reviewing, reviewed worker.Reviewed) stepMove {
 // are those the author matched. A mark the author rejected doesn't count: judged
 // leaves it out.
 // reviews go oldest first, so what a finding repeats is always in first already.
-func latestOfDefect(reviews []recordedReview, named recordedFinding) recordedFinding {
+func latestOfDefect(reviews []recordedReview, named recordedFinding) (latest recordedDefect) {
 	first := map[string]string{} // a finding's ID → the first finding of its defect
-	latest := named
 	for _, review := range reviews {
 		for _, defect := range review.defects() {
 			raisedFirst := defect.ID
 			if repeats := defect.judged().Repeats; repeats != "" {
 				raisedFirst = first[repeats]
 			}
-			for _, f := range defect.ofDefect() {
+			for _, f := range defect.raised() {
 				first[f.ID] = raisedFirst
 			}
 			if raisedFirst == first[named.ID] {
@@ -97,7 +96,7 @@ func latestOfDefect(reviews []recordedReview, named recordedFinding) recordedFin
 
 // repeating is the finding f as a repeat of earlier. It's flipped when it's held at
 // must fix or should fix after earlier was settled as not a defect.
-func (f Finding) repeating(earlier recordedFinding) Finding {
+func (f Finding) repeating(earlier recordedDefect) Finding {
 	was := earlier.judged()
 	f.Repeats = earlier.ID
 	f.Flipped = f.mustOrShouldFix() && (was.Outcome.Kind == OutcomeNotADefect || was.Severity == SeverityWithdrawn)
