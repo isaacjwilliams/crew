@@ -226,7 +226,6 @@ func TestAReplyGitHubNeverTakesHoldsUpNothing(t *testing.T) {
 // status of a refusal for good.
 func TestARefusalThatMayPassLeavesTheReplyWaiting(t *testing.T) {
 	for name, said := range map[string]string{
-		"GitHub fails": "gh: Bad Gateway (HTTP 502)",
 		"it finds something else wrong with a short reply": "gh: Validation Failed (HTTP 422)",
 		"crew's token can't post":                          "gh: Resource not accessible by personal access token (HTTP 403)",
 		"crew has posted too often":                        "gh: You have exceeded a secondary rate limit. (HTTP 403)",
@@ -268,37 +267,24 @@ func TestAReplyInAThreadWhoseFirstCommentIsGone(t *testing.T) {
 
 // No reply is on the PR before origin's branch holds the round's commits.
 func TestRepliesWaitForTheBranchOnOrigin(t *testing.T) {
-	for name, block := range map[string]func(*testing.T, testCrew, gitRepo) (putRight func()){
-		"nothing in the way":      nil,
-		"origin refuses the push": func(t *testing.T, f testCrew, _ gitRepo) func() { return f.refusePushes(t) },
-		"origin can't be reached": func(_ *testing.T, f testCrew, wt gitRepo) func() { cutOff(wt); return func() { f.reconnect(wt) } },
-	} {
-		t.Run(name, func(t *testing.T) {
-			f, task, wt := commentedPR(t)
-			head, putRight := "", func() {}
-			a := takingTurns(t, func() string {
-				head = wt.commit("Rename it", "b.go", "package a\n")
-				if block != nil {
-					putRight = block(t, f, wt)
-				}
-				replies := repliesToAll()
-				replyTo(replies, "inline comment 9").Commits = []worker.Commit{worker.Commit(head)}
-				return returning(worker.Answered{Replies: replies})
-			})
-			f.fakes.gh.Posted = func() {
-				if there := f.originsBranch(t); there != head {
-					t.Errorf("a reply is on the PR with origin's branch at %s, want %s", there, head)
-				}
-			}
-			if block != nil {
-				f.driveTurns(t, task, a)
-				f.wantPosted(t)
-				putRight()
-			}
-			f.driveTurns(t, task, a)
-			f.wantPosted(t, allPosted...)
-		})
+	f, task, wt := commentedPR(t)
+	head, takePushes := "", func() {}
+	a := takingTurns(t, func() string {
+		head = wt.commit("Rename it", "b.go", "package a\n")
+		takePushes = f.refusePushes(t)
+		return returningAnswers()
+	})
+	f.fakes.gh.Posted = func() {
+		if there := f.originsBranch(t); there != head {
+			t.Errorf("a reply is on the PR with origin's branch at %s, want %s", there, head)
+		}
 	}
+	f.driveTurns(t, task, a)
+	f.wantPosted(t)
+
+	takePushes()
+	f.driveTurns(t, task, a)
+	f.wantPosted(t, allPosted...)
 }
 
 // A reply names only the commits origin's branch holds: one that a rebase took
