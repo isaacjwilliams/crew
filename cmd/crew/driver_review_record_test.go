@@ -136,7 +136,8 @@ func TestLatestOfDefect(t *testing.T) {
 		"a repeat of a repeat":              {[][]testFinding{{raised("1.1")}, {raised("2.1")}}, "1.1", "3.1"},
 		"two repeats of the first":          {[][]testFinding{{raised("1.1")}, {raised("1.1")}}, "2.1", "3.1"},
 		"a repeat its author found is none": {[][]testFinding{{notARepeat}}, "1.1", "1.1"},
-		"the second of two in one review":   {[][]testFinding{{raised("1.1"), raised("1.1")}}, "2.2", "2.2"},
+		"the second of two in one review":   {[][]testFinding{{raised("1.1"), raised("1.1")}}, "1.1", "2.2"},
+		"named by the first of those two":   {[][]testFinding{{raised("1.1"), raised("1.1")}}, "2.1", "2.2"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var rs testRecords
