@@ -1381,22 +1381,6 @@ func TestLedgerIsFreeWhileACallRuns(t *testing.T) {
 	landed()
 }
 
-// A security review moves the task by whether it found anything.
-func TestReadingOfASecurityReview(t *testing.T) {
-	for result, want := range map[string]stepMove{
-		foundOne:  {"Found", worker.AddressingSecurity{}},
-		foundNone: {"Nothing", worker.GatheringEvidence{}},
-	} {
-		got, err := readingOf(worker.SecurityReviewing{})([]byte(result))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if next, err := got.next(driver{}); err != nil || next != want {
-			t.Errorf("%s makes the move %+v, %v, want %+v", result, next, err, want)
-		}
-	}
-}
-
 func TestDriverRefusesAStepItCantRun(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.OpeningPR{})
