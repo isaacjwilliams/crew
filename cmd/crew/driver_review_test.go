@@ -168,23 +168,19 @@ func TestReviewHoldsWhatRan(t *testing.T) {
 	}
 }
 
-// Codex's report is taken only when Codex could review and crew can record it
-// (TestCheckReportGivesEveryReason). TestParseCodexReportTakesOnlyAWholeReport has
-// what else it must hold.
+// Codex's report is taken only when Codex could review.
+// TestParseCodexReportTakesOnlyAWholeReport has what else it must hold.
 func TestReadCodexReportRefusals(t *testing.T) {
-	disputed := codexFound
-	disputed.Severity = "disputed"
 	for refusal, says := range map[string]worker.CodexReport{
 		"":                                  {Report: worker.Report{Findings: []worker.ReportedFinding{codexFound}}},
 		"Codex couldn't review: no commits": {Report: worker.Report{Findings: []worker.ReportedFinding{}}, CouldNotReview: "no commits"},
 		"Codex couldn't review: some gone":  {Report: worker.Report{Findings: []worker.ReportedFinding{codexFound}}, CouldNotReview: "some gone"},
-		`finding 2, "Stale entries [nitpick]": "disputed" isn't a severity: crew takes ` + orList(heldSeverities): {Report: worker.Report{Findings: []worker.ReportedFinding{codexFound, disputed}}},
 	} {
 		message := filepath.Join(t.TempDir(), "run-1.md")
 		if err := os.WriteFile(message, []byte(codexSays(says).Final), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		got, err := driver{}.readCodexReport(message, nil)
+		got, err := readCodexReport(message)
 		if refusal == "" && (err != nil || !reflect.DeepEqual(*got, says.Report)) || refusal != "" && (got != nil || err == nil || err.Error() != refusal) {
 			t.Errorf("the report = %+v, %v, want the refusal %q", got, err, refusal)
 		}
@@ -268,6 +264,28 @@ func TestOnlyTheReviewerCrewRefusedIsAskedAgain(t *testing.T) {
 			}
 			if prompt, follows := c.again(a, f); !follows || !strings.Contains(prompt, why) {
 				t.Errorf("the second run was told\n%s\nwant what the first was, or its session, and\n%s", prompt, why)
+			}
+		})
+	}
+}
+
+// A run of Codex that gave no report was refused nothing, so the next is asked just
+// what it was.
+func TestCodexThatGaveNoReportIsAskedTheSameAgain(t *testing.T) {
+	for name, first := range map[string]fakeCodex{
+		"it couldn't review":            codexSays(worker.CodexReport{Report: worker.Report{Findings: []worker.ReportedFinding{}}, CouldNotReview: "no commits"}),
+		"its message was no report":     {Final: "All good."},
+		"it exited in an error instead": {Exit: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task := taskToReview(t, "yes")
+			f.codexRuns(first, codexReports(codexFound))
+			got, err := f.runReviewers(t, task, watched(t, agenttest.Returns(claudeReports())), "")
+			if err != nil || len(got.Failed) > 0 {
+				t.Fatalf("the review = %+v, %v, want both reviewers' reports", got, err)
+			}
+			if runs := f.fakes.codex.Received; len(runs) != 2 || runs[1].Prompt != runs[0].Prompt {
+				t.Errorf("Codex's runs were %+v, want two with one prompt", runs)
 			}
 		})
 	}
