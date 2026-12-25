@@ -72,11 +72,11 @@ func (s Status) Delivered() bool { return s == Merged || s == Done }
 const statusLogged = "status → "
 
 // SetStatus records a change of the task's status, made by the crew command
-// `by`, then writes the status and logs the change. Every change of a task's
-// status goes through it, so its records hold the task's status history and
-// the Log has a line for each. It records first, so a task whose records it
-// can't write, in a ledger not yet migrated, say, keeps its status. Setting
-// the status the task already has changes nothing.
+// `by`, then writes the status and logs the change. Every change a command
+// makes goes through it, so each has a record and a line in the Log. A driver's
+// moves change the status without it (drivenHistory). It records first, so a
+// task whose records it can't write, in a ledger not yet migrated, say, keeps
+// its status. Setting the status the task already has changes nothing.
 //
 // A go-ahead lasts only while the task is ready, so any other status ends it.
 // No command writes a finished task's review rounds, so before it finishes,
