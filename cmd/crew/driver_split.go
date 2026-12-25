@@ -141,9 +141,8 @@ func (d driver) takeChoice(records []Record, s worker.SizeQuestion) (chosen bool
 	}
 	switch answer.Choice {
 	case worker.ChoseReview:
-		// No call is told what was said with it yet: that comes with the
-		// observer's own step, before anything a user runs asks this question.
-		return true, d.ownMove(s, stepMove{"ReviewAnyway", s.ReviewAnyway()}, "")
+		// The worker's next call is told what was said with it (choiceTold).
+		return true, d.ownMove(s, stepMove{moveReviewAnyway, s.ReviewAnyway()}, "")
 	case worker.ChoseSplit:
 		q := Question{Kind: QuestionOpenPieces, Asker: "crew", For: leadOf(d.task), Text: "Split as question " + s.Question + " proposes: open its pieces as tasks and abandon this one."}
 		if answer.Text != "" {
@@ -155,4 +154,41 @@ func (d driver) takeChoice(records []Record, s worker.SizeQuestion) (chosen bool
 		return true, nil
 	}
 	return false, nil
+}
+
+// moveReviewAnyway takes a branch past its size limit on to its review.
+const moveReviewAnyway = "ReviewAnyway"
+
+// choiceTold tells a call of the worker's session what was said with the last
+// choice to review the branch as it is. It's "" when nothing was, or once a call
+// of that session has returned since: that one was told.
+func choiceTold(records []Record) string {
+	ordered := inOrder(records)
+	chosen := -1
+	for i, r := range ordered {
+		if r.Stepped() != nil && r.Stepped().Move == moveReviewAnyway {
+			chosen = i
+		}
+	}
+	if chosen < 0 {
+		return ""
+	}
+	since := callsOn(ordered[chosen:], func(c *Called) bool { return c.Worker })
+	if slices.ContainsFunc(ordered[chosen:], func(r Record) bool {
+		e := r.CallEnded()
+		return e != nil && since[e.Call] && (e.Outcome == callReturned || e.Outcome == callRefused)
+	}) {
+		return ""
+	}
+	asked, _ := stepBefore(records, ordered[chosen])
+	question, waited := questionOf(records, asked)
+	if !waited {
+		return ""
+	}
+	_, answer := answerTo(records, question.ID)
+	if answer == nil || strings.TrimSpace(answer.Text) == "" {
+		return ""
+	}
+	return "The branch is past its project's size limit, and the answer was to review it as it is. What was said with that answer:\n" +
+		strings.TrimSpace(answer.Text) + "\n\nDo what it asks of this step. crew won't repeat it, so keep in mind what it asks of a later one."
 }

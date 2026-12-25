@@ -331,3 +331,34 @@ func TestDriverStartedAgainAsksAboutASplitOnce(t *testing.T) {
 		}
 	}
 }
+
+// What was said with the choice to review the branch as it is reaches the
+// worker once, in its first call after that, whichever step makes it. The
+// observer isn't told.
+func TestWordsWithReviewAnywayReachTheWorkerOnce(t *testing.T) {
+	const words = "say in the PR why it's over the limit"
+	for name, c := range map[string]struct {
+		turns []func() string
+		steps []string // of the calls after the answer, the second of them told
+	}{
+		"the observer found something": {[]func() string{replies(foundOne), replies(declined)}, []string{"observing", "addressing-observer", "gathering-evidence"}},
+		"the observer found nothing":   {[]func() string{replies(foundNone), replies(`{}`)}, []string{"observing", "gathering-evidence", "gathering-evidence"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, made := proposingOn(t)
+			a := takingTurns(t, append([]func() string{replies(returning(splitInTwo(made)))}, c.turns...)...)
+			f.driveTurns(t, task, a)
+			answerSplit(t, f, items(recordsAfter(t, task, 0), kindQuestion)[0], "--review", words)
+			calls := f.driveTurns(t, task, a)[1:]
+			steps := stepsCalled(t, task)
+			if steps = steps[len(steps)-len(calls):]; !slices.Equal(steps, c.steps) {
+				t.Fatalf("the calls after the answer were of %q, want %q", steps, c.steps)
+			}
+			for i, call := range calls {
+				if told := strings.Contains(call.Prompt, words); told != (i == 1) {
+					t.Errorf("%s's call was told what was said: %t, want %t:\n%s", steps[i], told, i == 1, call.Prompt)
+				}
+			}
+		})
+	}
+}

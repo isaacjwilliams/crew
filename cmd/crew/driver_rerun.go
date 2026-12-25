@@ -157,12 +157,18 @@ func answerTo(records []Record, id string) (*Question, *Answered) {
 }
 
 // callPrompt is the prompt of step's next call, in session: the step's own, then
-// why crew sent the task there, if crew did, and what the step's earlier calls
-// leave the next one to know. When the session's last
-// call returned, the session holds all but the newest part, so the call is told
-// that part alone. The step's own prompt would have it do the step again.
+// what the worker has yet to be told of the answer to its split question, why
+// crew sent the task there, if crew did, and what the step's earlier calls leave
+// the next one to know. When the session's last call returned, the session holds
+// all but the newest part, so the call is told that part alone. The step's own
+// prompt would have it do the step again.
 func (d driver) callPrompt(records []Record, step worker.Caller, session string, tried tries) (string, error) {
 	var left []string
+	if step.Call().Session == worker.WorkerSession {
+		if told := choiceTold(records); told != "" {
+			left = append(left, told)
+		}
+	}
 	if why := sinceItCame(records)[0].Stepped().Why; why != "" {
 		left = append(left, reasonTold(why))
 	}
