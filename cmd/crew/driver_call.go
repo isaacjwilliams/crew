@@ -417,8 +417,8 @@ func (d driver) leave(step worker.Step, end *CallEnded, question *Question, move
 }
 
 // stepped is the record of next's move out of step, made at the branch's head.
-// A move from the user takes up every round pending for the step it enters. One
-// back into that step, once a question is answered, is still on the same rounds.
+// A move from the user names the last round pending for the step it enters. One
+// back into that step after a question names none: it keeps the rounds it had.
 // Once the task is over, its last move is the only one left to make. That one
 // does without a head crew can't read: crew cleanup may have removed the
 // worktree and the branch by then. Call it with the ledger lock held, as mayCall.

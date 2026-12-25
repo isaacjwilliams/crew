@@ -22,7 +22,8 @@ func commentsInHand(records []Record) []UserComment {
 
 // commentsTold lists the comments Answering's call has to answer, as their
 // rounds list them in the task file. It fails for a note the lead passed on,
-// which isn't on GitHub: crew has no way to answer one yet.
+// which isn't on GitHub: crew has no way to answer one yet. The task then stays
+// in Answering, as it does in any step crew can't run yet.
 func commentsTold(t Task) (string, error) {
 	records, err := t.Records()
 	if err != nil {
@@ -46,18 +47,18 @@ func checkAnswered(_ driver, records []Record, r worker.Answered) error {
 	refuse := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
 
 	comments := commentsInHand(records)
-	replied := map[string]bool{} // by the ID of each comment in hand
+	replied := map[string]bool{} // each comment in hand, by ID, and whether it has a reply yet
 	for _, cm := range comments {
 		replied[cm.ID] = false
 	}
 	for _, reply := range r.Replies {
 		id := reply.Comment
-		done, inHand := replied[id]
+		already, inHand := replied[id]
 		if !inHand {
 			refuse("it replies to %q, which isn't the ID of a comment this step was given", id)
 			continue
 		}
-		if done {
+		if already {
 			refuse("it replies to comment %s more than once", id)
 			continue
 		}

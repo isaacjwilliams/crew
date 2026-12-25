@@ -39,8 +39,9 @@ func replying(ids ...string) func() string {
 }
 
 // Every kind of comment on the PR gets a reply, even when the project shows none
-// there. The call is given each comment. A return that leaves one out,
-// or answers another, is refused, and the next call's replies are on record.
+// there. The call is given each comment as the user wrote it, a {{TASK}} in it
+// included. A return that leaves one out, or answers another, is refused, and the
+// next call's replies are on record.
 func TestEachCommentOfARoundIsAnswered(t *testing.T) {
 	inline := func(id, thread string) UserComment {
 		return UserComment{Kind: inlineComment, ID: id, Path: "a.go", Line: 3, Thread: thread, URL: "u" + id, Text: "Rename {{TASK}}.\nIt's vague."}

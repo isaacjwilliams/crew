@@ -4,8 +4,11 @@ package main
 // now. A round can hold work for several steps, each of which takes up its own
 // part. A move from the user into a round's step names the last round it took up
 // (Stepped.Round). It took up the earlier ones with work for that step too, and
-// nothing meant for another step. A move to the user that names a round says
-// that all of them up to it are done, whatever they hold.
+// nothing meant for another step.
+//
+// A move to the user that names a round says that all of them up to it are done,
+// whatever they hold. The driver never makes one: it's for a task that had rounds
+// before the driver took it over, and nothing writes it yet.
 
 import (
 	"math"
@@ -30,7 +33,7 @@ func (r *Round) hasWorkFor(step worker.Step) bool {
 // pendingRounds are the rounds with work for step that it hasn't taken up, oldest
 // first.
 func pendingRounds(records []Record, step worker.Step) []ReviewRound {
-	return roundsBetween(records, step, lastTakenUp(steppedInOrder(records), step), math.MaxInt)
+	return roundsBetween(records, step, takenUpThrough(steppedInOrder(records), step), math.MaxInt)
 }
 
 // roundsBetween are the rounds with work for step that come after the round
@@ -52,26 +55,27 @@ func lastPending(records []Record, step worker.Step) int {
 }
 
 // roundsInHand are the rounds step took up when the task last came to it from
-// the user, oldest first. One recorded since isn't among them.
+// the user, oldest first. One recorded since isn't among them. A move back into
+// the step after a question names no round, so it's passed over.
 func roundsInHand(records []Record, step worker.Step) []ReviewRound {
 	entries := steppedInOrder(records)
 	for i, e := range slices.Backward(entries) {
 		s := e.Stepped()
 		if s.Step == step.Name() && s.Round != 0 {
-			return roundsBetween(records, step, lastTakenUp(entries[:i], step), s.Round)
+			return roundsBetween(records, step, takenUpThrough(entries[:i], step), s.Round)
 		}
 	}
 	return nil
 }
 
-// lastTakenUp is the number of the last round with work for step that's taken up
-// by entries, stepped records, or 0 when none is.
-func lastTakenUp(entries []Record, step worker.Step) int {
-	last := 0
+// takenUpThrough is the number of the round up to which entries, stepped records,
+// leave step nothing to take up, or 0 when they've taken up none.
+func takenUpThrough(entries []Record, step worker.Step) int {
+	through := 0
 	for _, e := range entries {
 		if s := e.Stepped(); s.Step == step.Name() || s.Step == (worker.WithUser{}).Name() {
-			last = max(last, s.Round)
+			through = max(through, s.Round)
 		}
 	}
-	return last
+	return through
 }
