@@ -138,7 +138,7 @@ func optionalFields(schema any) []string {
 // of the type they take, with every field set, meets it, and one with none of
 // that type's fields doesn't, as it would were the call given no schema.
 func TestEachCallsSchemaTakesTheResultItsMovesTake(t *testing.T) {
-	for _, s := range everyStep {
+	for _, s := range EveryStep {
 		c, ok := s.(Caller)
 		if !ok {
 			continue

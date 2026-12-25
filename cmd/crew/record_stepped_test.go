@@ -53,15 +53,22 @@ func addUnchecked(t *testing.T, task Task, s Stepped) Record {
 	if err != nil {
 		t.Fatal(err)
 	}
+	addLine(t, task, string(line))
+	return r
+}
+
+// addLine puts a line in the task's records file as it is, such as one a newer
+// crew wrote.
+func addLine(t *testing.T, task Task, line string) {
+	t.Helper()
 	f, err := os.OpenFile(task.RecordsPath(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	if _, err := f.Write(append(line, '\n')); err != nil {
+	if _, err := f.WriteString(line + "\n"); err != nil {
 		t.Fatal(err)
 	}
-	return r
 }
 
 // A stepped record is read whole, whatever this crew lacks of what it names, and
@@ -92,38 +99,36 @@ func stuckTask(t *testing.T) (c *Crew, task Task, why string) {
 }
 
 // Only the step the task is in now can hold it up, and only until it's finished.
-func TestStuckBecause(t *testing.T) {
+func TestATaskIsStuckOnlyAtAStepCrewLacks(t *testing.T) {
 	_, task, why := stuckTask(t)
-	if err := stuckBecause(task); err == nil || err.Error() != why {
+	if _, err := task.readStatus(); err == nil || err.Error() != why {
 		t.Errorf("at a step crew lacks, the task is stuck because %v, want %s", err, why)
 	}
-	if err := task.Set("status", string(Abandoned)); err != nil {
-		t.Fatal(err)
-	}
-	if err := stuckBecause(task); err != nil {
+	end(t, task, Abandoned)
+	if _, err := task.readStatus(); err != nil {
 		t.Errorf("once finished, the task is still stuck because %v", err)
 	}
 
 	_, task, _ = stuckTask(t)
 	add(t, task, Record{Payload: &Stepped{Step: "observing", Move: "Under"}})
-	if err := stuckBecause(task); err != nil {
+	if _, err := task.readStatus(); err != nil {
 		t.Errorf("at a step crew has, the task is still stuck because %v", err)
 	}
 }
 
 // It's the step the task entered last that counts, though an earlier one's
 // record is timed later.
-func TestStuckBecauseOfTheLastStepWhateverTheTimes(t *testing.T) {
+func TestTheLastStepOnRecordSaysWhetherATaskIsStuck(t *testing.T) {
 	_, task, why := stuckTask(t)
 	dateAhead(t, task, time.Hour, currentStep)
 	add(t, task, Record{Payload: &Stepped{Step: "observing", Move: "Under"}})
-	if err := stuckBecause(task); err != nil {
+	if _, err := task.readStatus(); err != nil {
 		t.Errorf("past a step crew lacks, the task is still stuck because %v", err)
 	}
 
 	dateAhead(t, task, 2*time.Hour, currentStep)
 	addUnchecked(t, task, Stepped{Step: "waiting", Move: "Implemented"})
-	if err := stuckBecause(task); err == nil || err.Error() != why {
+	if _, err := task.readStatus(); err == nil || err.Error() != why {
 		t.Errorf("back at a step crew lacks, the task is stuck because %v, want %s", err, why)
 	}
 }
@@ -140,6 +145,17 @@ func TestStatusSaysWhyATaskIsStuck(t *testing.T) {
 	c, _, why := stuckTask(t)
 	if row := rowText(t, reportOn(c), "001-task"); !strings.Contains(row, why) {
 		t.Errorf("001's row = %q, want %q in it", row, why)
+	}
+}
+
+// Records that don't read hide both the task's step and its questions. The row
+// gives the reason once, not for each.
+func TestStatusSaysOnceThatADrivenTasksRecordsDontRead(t *testing.T) {
+	c, task := nowLedger(t)
+	add(t, task, Record{Payload: &Stepped{Step: "observing", Move: "Under"}})
+	addLine(t, task, `{"id": 7}`)
+	if row := rowText(t, reportOn(c), "001-task"); strings.Count(row, "not a record crew can read") != 1 {
+		t.Errorf("001's row = %q, want it to say once that its records don't read", row)
 	}
 }
 

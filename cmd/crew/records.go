@@ -25,7 +25,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -193,11 +192,16 @@ func (d Doc) readRecords() ([]Record, error) {
 	if err != nil {
 		return nil, err
 	}
+	return d.parseRecords(b)
+}
+
+// parseRecords are the records in b, what the file's records file holds.
+func (d Doc) parseRecords(b []byte) ([]Record, error) {
 	name := filepath.Base(d.RecordsPath())
 	var records []Record
 	adds := map[string]string{} // what the record with each ID adds, if anything
-	for i, line := range strings.Split(strings.TrimSuffix(string(b), "\n"), "\n") {
-		r, err := parseRecord([]byte(line))
+	for i, line := range bytes.Split(bytes.TrimSuffix(b, []byte("\n")), []byte("\n")) {
+		r, err := parseRecord(line)
 		if _, taken := adds[r.ID]; err == nil && taken {
 			err = fmt.Errorf("id %s is already taken by an earlier line", r.ID)
 		}
@@ -327,15 +331,14 @@ func openItems(items []Item) int {
 // the object one field at a time. It refuses what a struct with a field for
 // each kind refused, in the same order, and records_test.go pins each message.
 func parseRecord(line []byte) (Record, error) {
-	var raw json.RawMessage
-	dec := json.NewDecoder(bytes.NewReader(line))
-	if err := dec.Decode(&raw); err != nil {
-		return Record{}, fmt.Errorf("not a record crew can read: %v", err)
-	}
-	if _, err := dec.Token(); err != io.EOF {
+	if !json.Valid(line) { // quicker than the decoder, which says what's wrong
+		if err := json.NewDecoder(bytes.NewReader(line)).Decode(new(json.RawMessage)); err != nil {
+			return Record{}, fmt.Errorf("not a record crew can read: %v", err)
+		}
+		// The first value is fine, so it's what follows that isn't.
 		return Record{}, errors.New("not a record crew can read: more than one value on the line")
 	}
-	r, payloads, err := decodeRecord(raw)
+	r, payloads, err := decodeRecord(line)
 	if err != nil {
 		return r, fmt.Errorf("not a record crew can read: %v", err)
 	}
@@ -354,32 +357,33 @@ func parseRecord(line []byte) (Record, error) {
 // doesn't know, in the record or in a payload.
 func decodeRecord(object []byte) (r Record, payloads map[string]Payload, err error) {
 	dec := json.NewDecoder(bytes.NewReader(object))
+	dec.DisallowUnknownFields()
 	if t, _ := dec.Token(); t != json.Delim('{') {
 		return r, nil, errors.New("a record is a JSON object")
 	}
 	payloads = map[string]Payload{}
 	for dec.More() {
 		t, _ := dec.Token() // parseRecord has read the object, so each key is a string
-		key := t.(string)
-		var value json.RawMessage
-		if err := dec.Decode(&value); err != nil {
-			return r, nil, err
-		}
-		switch key {
+		switch key := t.(string); key {
 		case "id":
-			err = json.Unmarshal(value, &r.ID)
+			err = dec.Decode(&r.ID)
 		case "at":
-			err = json.Unmarshal(value, &r.At)
+			err = dec.Decode(&r.At)
 		case "by":
-			err = json.Unmarshal(value, &r.By)
+			err = dec.Decode(&r.By)
 		case "after":
-			err = json.Unmarshal(value, &r.After)
+			err = dec.Decode(&r.After)
 		default:
-			var p Payload
-			if p, err = decodePayload(key, value); p != nil {
-				payloads[key] = p
-			} else {
+			kind, ok := payloadTypes[key]
+			if !ok {
+				return r, nil, fmt.Errorf("json: unknown field %q", key)
+			}
+			p := reflect.New(kind) // points to the payload's own pointer, which a null leaves nil
+			err = dec.Decode(p.Interface())
+			if p.Elem().IsNil() {
 				delete(payloads, key) // a later null clears it, as it would a field
+			} else {
+				payloads[key] = p.Elem().Interface().(Payload)
 			}
 		}
 		if err != nil {
@@ -387,22 +391,6 @@ func decodeRecord(object []byte) (r Record, payloads map[string]Payload, err err
 		}
 	}
 	return r, payloads, nil
-}
-
-// decodePayload is the payload of the kind written under key, or nil for a
-// payload written as null.
-func decodePayload(key string, value json.RawMessage) (Payload, error) {
-	t, ok := payloadTypes[key]
-	if !ok {
-		return nil, fmt.Errorf("json: unknown field %q", key)
-	}
-	if string(value) == "null" {
-		return nil, nil
-	}
-	p := reflect.New(t.Elem()).Interface().(Payload)
-	dec := json.NewDecoder(bytes.NewReader(value))
-	dec.DisallowUnknownFields()
-	return p, dec.Decode(p)
 }
 
 // check says what's missing from a record or wrong with it.

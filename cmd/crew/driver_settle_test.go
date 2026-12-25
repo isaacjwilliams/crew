@@ -176,10 +176,11 @@ func TestNoCallStartsWhileCrewRestackIsAtWork(t *testing.T) {
 	f, task := baseCheckedTask(t, true)
 	f.workers("done", false)
 	onto, base := parentMoves[0].move(t, f)
-	f.enter(t, task, worker.AddressingObserver{})
+	f.enter(t, task, worker.WithUser{}) // crew restack moves only a pr-open task
 	started, release := holdPush(t, f)
 	restacked := f.restackInBackground()
 	started()
+	f.enter(t, task, worker.AddressingObserver{})
 
 	other := f
 	other.Crew = f.another()

@@ -12,7 +12,7 @@ import (
 )
 
 func TestDoneIsFinishedAndDelivered(t *testing.T) {
-	for _, s := range taskStatuses {
+	for _, s := range append(slices.Clone(taskStatuses), Unknown) {
 		delivered := s == Merged || s == Done
 		if s.Delivered() != delivered {
 			t.Errorf("%s.Delivered() = %v", s, !delivered)
@@ -23,6 +23,9 @@ func TestDoneIsFinishedAndDelivered(t *testing.T) {
 		if s.Finished() && s.InFlight() {
 			t.Errorf("%s is both finished and in flight", s)
 		}
+	}
+	if !Unknown.InFlight() {
+		t.Error("a task whose status crew can't tell isn't in flight, so it would lose its slot")
 	}
 }
 
@@ -206,5 +209,30 @@ func TestStatusesMatchLedgerDoc(t *testing.T) {
 	}
 	if strings.Join(documented, " ") != strings.Join(known, " ") {
 		t.Errorf("goal statuses in LEDGER.md %v, in crew %v", documented, known)
+	}
+}
+
+// A task no driver has run has the status in its file, whether or not crew can
+// read its records.
+func TestATaskWithNoStepKeepsItsFilesStatus(t *testing.T) {
+	for name, spoil := range map[string]func(*testing.T, Task){
+		"its records read": func(*testing.T, Task) {},
+		"a record from a newer crew": func(t *testing.T, task Task) {
+			addLine(t, task, `{"id":"0000000a","at":"2026-12-25T10:00:00Z","by":"crew set","from_a_newer_crew":{}}`)
+		},
+		"a ledger not migrated": func(t *testing.T, task Task) {
+			if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		task := learnTask(t, sampleTask)
+		if err := task.SetStatus(PROpen, "crew hand-over"); err != nil {
+			t.Fatal(err)
+		}
+		spoil(t, task)
+		if got, err := task.readStatus(); got != PROpen || err != nil {
+			t.Errorf("%s: the task is %s (%v), want its file's pr-open", name, got, err)
+		}
 	}
 }
