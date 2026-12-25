@@ -460,7 +460,7 @@ func TestTheLiveViewQuotesCrewsLastNote(t *testing.T) {
 	task := f.taskAt(t, worker.HandingOver{})
 	call := f.startCall(t, task, "s", time.Now().Add(-time.Hour))
 	m := newAttachView(f.Crew, task, agenttest.New())
-	m.d.noteUndone("waiting for a call another driver left", errStillWorking)
+	m.d.noteWait("waiting for a call another driver left", errStillWorking)
 	if err := os.Chtimes(m.d.driveLog(), time.Time{}, time.Now().Add(-time.Minute)); err != nil {
 		t.Fatal(err)
 	}
@@ -470,7 +470,7 @@ func TestTheLiveViewQuotesCrewsLastNote(t *testing.T) {
 	if got := m.waitsOn(); got != stands {
 		t.Errorf("with an old note, the view says %q, want %q", got, stands)
 	}
-	m.d.noteUndone("handing-over waits on GitHub", errors.New("To github.com:o/r.git\n ! [rejected] b -> b"))
+	m.d.noteWait("handing-over waits on GitHub", errors.New("To github.com:o/r.git\n ! [rejected] b -> b"))
 	m.Update(beat{})
 	_, note, _ := strings.Cut(f.driveLog(t), errStillWorking.Error()+"\n")
 	if got, want := m.waitsOn(), stands+" Its last note may say what holds it up: "+strings.TrimSpace(note); got != want {

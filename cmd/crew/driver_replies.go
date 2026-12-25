@@ -97,7 +97,7 @@ func replyTag(key string) string { return "<!-- crew reply: " + key + " -->" }
 // other failure is a wait.
 func (d driver) postReply(onPR prComments, r worker.Reply) error {
 	giveUp := func(why string) error {
-		d.noteUndone("crew gave up on posting the reply to "+r.Comment, errors.New(why))
+		d.note("crew gave up on posting the reply to "+r.Comment, why)
 		return nil
 	}
 	cm, there := onPR.byKey[r.Comment]
