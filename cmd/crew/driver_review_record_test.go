@@ -188,22 +188,26 @@ func TestARepeatIsFlipped(t *testing.T) {
 	}
 }
 
-// A finding of a review that was never all recorded isn't one a repeat names: the
-// new review takes that one's place.
-func TestARepeatNamesNoFindingOfAReviewThatIsntWhole(t *testing.T) {
+// A repeat is recorded as one of the latest finding of its defect, and is flipped by
+// how that one was settled. A finding of a review that was never all recorded isn't
+// that one: the new review takes that review's place.
+func TestARepeatIsRecordedAsOneOfTheLatestWholeFinding(t *testing.T) {
 	f, task := taskToReview(t, "no")
-	raised := testFinding{Finding: Finding{Title: "Raised before", Severity: SeverityMustFix}, outcome: "not a defect: `a.go:1` checks it"}
+	raised := func(repeats, outcome string) testFinding {
+		return testFinding{Finding: Finding{Title: "Raised before", Severity: SeverityMustFix, Repeats: repeats}, outcome: outcome}
+	}
 	var rs testRecords
-	first := rs.review(t, "2026-11-20 10:00", AutomatedReview{Number: 1, Reviewers: reviewers}, raised)[0]
-	partial := rs.add(t, "2026-11-20 11:00", &AutomatedReview{Number: 2, Reviewers: reviewers, FindingCount: 2})
-	rs.add(t, "2026-11-20 11:00", &Finding{Review: partial, Number: 1, Title: "Raised again", Severity: SeverityMustFix, Repeats: first})
+	first := rs.review(t, "2026-11-20 10:00", AutomatedReview{Number: 1, Reviewers: reviewers}, raised("", "fixed in abc1234"))[0]
+	latest := rs.review(t, "2026-11-20 11:00", AutomatedReview{Number: 2, Reviewers: reviewers}, raised(first, "not a defect: `a.go:1` checks it"))[0]
+	partial := rs.add(t, "2026-11-20 12:00", &AutomatedReview{Number: 3, Reviewers: reviewers, FindingCount: 2})
+	rs.add(t, "2026-11-20 12:00", &Finding{Review: partial, Number: 1, Title: "Raised again", Severity: SeverityMustFix, Repeats: latest})
 	if err := task.AddRecords(rs...); err != nil {
 		t.Fatal(err)
 	}
 	before := len(recordsAfter(t, task, 0))
 	f.advanceOnce(t, task, watched(t, agenttest.Returns(claudeReports(worker.ReportedFinding{Title: "Held again", Severity: "must fix", Repeats: "1.1"}))))
-	if got := ofReviews(recordsAfter(t, task, before))[1].(*Finding); got.Repeats != first || !got.Flipped {
-		t.Errorf("the finding repeats %s, flipped %v, want 1.1, %s, flipped", got.Repeats, got.Flipped, first)
+	if got := ofReviews(recordsAfter(t, task, before))[1].(*Finding); got.Repeats != latest || !got.Flipped {
+		t.Errorf("the finding repeats %s, flipped %v, want 2.1, %s, flipped", got.Repeats, got.Flipped, latest)
 	}
 }
 
