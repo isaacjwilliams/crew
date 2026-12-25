@@ -22,6 +22,7 @@ const maxTries = 3
 // does any other error.
 type tries struct {
 	count    int
+	noReturn int    // how many of those failed or died
 	refused  string // every reason crew refused the last return it refused
 	failed   string // why the last call to fail did
 	died     string // how the last call to die did
@@ -70,9 +71,11 @@ func triesAt(records []Record, at Record) tries {
 			tried.cutShort = false
 		case callFailed:
 			tried.count++
+			tried.noReturn++
 			tried.failed = e.Why
 		case callDied:
 			tried.count++
+			tried.noReturn++
 			tried.died = e.Why
 			tried.cutShort = true
 		case callCutShort:
@@ -170,7 +173,8 @@ func (d driver) callPrompt(records []Record, step worker.Caller, session string,
 	if tried.refused != "" {
 		left = append(left, refusalTold(tried.refused))
 	}
-	if tried.cutShort {
+	// A cut-short reviewer left nothing to carry on from.
+	if _, reviews := step.(worker.Reviewing); tried.cutShort && !reviews {
 		left = append(left, cutShortTold)
 	}
 	if len(left) > 0 && lastReturned(records, session, step.Name()) {

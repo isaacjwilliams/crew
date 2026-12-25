@@ -25,7 +25,7 @@ type driver struct {
 }
 
 // A prompter gives what a step's call is asked to do: stepPrompt, outside
-// tests.
+// tests, but for a reviewer's call, which claudeReport gives its own.
 type prompter func(Task, worker.Caller) (string, error)
 
 // byCrewDrive is who a driver's records say wrote them.
@@ -95,6 +95,10 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 	// Before a restack is settled: the branch of a task that's over is no longer
 	// crew's to move.
 	if ongoing && p.over != nil {
+		// A review cut short leaves its copies for the next, and none comes now.
+		if err := d.dropReviewCopies(); err != nil {
+			return false, err
+		}
 		return false, d.ownMove(p.step, p.over.next, "")
 	}
 	// Before anything the step does: its call starts in the worktree the restack
@@ -147,6 +151,9 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 	step, read, err := d.callOf(p.step)
 	if err != nil {
 		return false, err
+	}
+	if s, ok := p.step.(worker.Reviewing); ok {
+		return false, d.review(p, s)
 	}
 	if p.kept != nil {
 		return false, d.retake(step, *p.kept, read)

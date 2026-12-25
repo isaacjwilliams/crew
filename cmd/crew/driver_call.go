@@ -106,6 +106,10 @@ func (d driver) runsDir() string { return d.path("runs", d.task.Project(), d.tas
 // call can find its output and its processes too.
 func (d driver) spec(call Record) agent.Spec {
 	called := call.Called()
+	dir := d.task.Worktree()
+	if called.Role == agent.Reviewer {
+		dir = reviewerBrief{reviewer: reviewerClaude, task: d.task}.root()
+	}
 	return agent.Spec{
 		Role:    called.Role,
 		Session: called.Session,
@@ -114,7 +118,7 @@ func (d driver) spec(call Record) agent.Spec {
 		Effort:  called.Effort,
 		Dirs:    []string{d.Home},
 		Output:  filepath.Join(d.runsDir(), call.ID+".jsonl"),
-		Group:   proc.Group{Name: "crew-call-" + d.task.ID() + "-" + call.ID, Dir: d.task.Worktree()},
+		Group:   proc.Group{Name: "crew-call-" + d.task.ID() + "-" + call.ID, Dir: dir},
 	}
 }
 
@@ -156,6 +160,9 @@ func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) 
 	if over != nil {
 		ended.Outcome, ended.Why = callCutShort, over.why
 		ended.Result, ended.Until = nil, time.Time{}
+	}
+	if s, ok := p.step.(worker.Reviewing); ok {
+		return d.finishReviewer(s, call, ended, got)
 	}
 	switch ended.Outcome {
 	case callReturned, callRefused:
