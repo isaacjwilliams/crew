@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -54,6 +56,22 @@ func explainsEveryField(t *testing.T, prompt string, schema json.RawMessage) {
 		if !strings.Contains(prompt, "\n`"+field+"`,") && !strings.Contains(prompt, "- `"+field+"`: ") {
 			t.Errorf("the prompt has no entry for the field %s", field)
 		}
+	}
+}
+
+// A reviewer's prompt and its rubric mean the same by each severity.
+func TestReviewFindingsTakesTheRubricsSeverities(t *testing.T) {
+	severities := func(file string) []string {
+		t.Helper()
+		b, err := prompts.ReadFile("prompts/" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return regexp.MustCompile("- `(must fix|should fix|fix later|nitpick)`: .+").FindAllString(string(b), -1)
+	}
+	prompt, rubric := severities("review-findings.md"), severities("review-rubric.md")
+	if len(rubric) != 4 || !slices.Equal(prompt, rubric) {
+		t.Errorf("the prompt says %q of the severities, and the rubric %q", prompt, rubric)
 	}
 }
 
