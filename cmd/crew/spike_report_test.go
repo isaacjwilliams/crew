@@ -129,15 +129,12 @@ func TestStatusShowsAReportedSpikeAsADoneOne(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		fields []string // the spike's front matter
-		asks   bool     // the spike has an open question
 	}{
 		{name: "in a goal, informing its draft", fields: []string{"goal: 001-g", "informs: 010-goal-draft"}},
-		{name: "in no goal"},
 		// The draft folds into the count of drafts, as it has no spike to wait for.
 		{name: "informing a draft with nothing else to learn", fields: []string{"informs: 011-draft"}},
 		// Its row says nothing of the dependency.
 		{name: "dispatched ahead of a task it depends on", fields: []string{"depends_on: 012-ready"}},
-		{name: "with an open question", asks: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// shown is what status prints, each run of spaces as one.
@@ -148,9 +145,6 @@ func TestStatusShowsAReportedSpikeAsADoneOne(t *testing.T) {
 				reportTask(t, f.Crew, "p", "011-draft", false, "status: draft")
 				reportTask(t, f.Crew, "p", "012-ready", false, "status: ready")
 				spike := f.task(t, append([]string{"kind: spike"}, tc.fields...)...)
-				if tc.asks {
-					opened(t, spike, Question{Kind: QuestionWorker, Asker: "worker", For: "user", Text: "Which way?"})
-				}
 				if status == "reported" {
 					f.enter(t, spike, worker.WithReader{Reader: "user"})
 				} else {

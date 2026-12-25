@@ -29,6 +29,24 @@ func TestDoneIsFinishedAndDelivered(t *testing.T) {
 	}
 }
 
+// Every status is one of three: before dispatch, in flight or work ended. A
+// reported spike's work has ended, though the spike isn't finished.
+func TestEachStatusIsBeforeDispatchInFlightOrWorkEnded(t *testing.T) {
+	before := []Status{Draft, Ready}
+	ended := []Status{Reported, Merged, Done, Abandoned}
+	for _, s := range append(slices.Clone(taskStatuses), Unknown) {
+		if want := slices.Contains(before, s); s.BeforeDispatch() != want {
+			t.Errorf("%s.BeforeDispatch() = %v", s, !want)
+		}
+		if want := slices.Contains(ended, s); s.WorkEnded() != want {
+			t.Errorf("%s.WorkEnded() = %v", s, !want)
+		}
+		if want := !slices.Contains(before, s) && !slices.Contains(ended, s); s.InFlight() != want {
+			t.Errorf("%s.InFlight() = %v", s, !want)
+		}
+	}
+}
+
 func TestSetStatusRecordsAndLogsTheChange(t *testing.T) {
 	task := learnTask(t, sampleTask)
 	before := time.Now().Truncate(time.Second)
