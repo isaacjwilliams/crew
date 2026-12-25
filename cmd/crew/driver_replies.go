@@ -114,7 +114,7 @@ func (d driver) postReply(onPR prComments, r worker.Reply) error {
 			endpoint = "repos/{owner}/{repo}/pulls/" + num + "/comments/" + root + "/replies"
 		}
 	}
-	text := cm.linkedQuote(cm.kind) + "\n\n" + r.Text + d.changedIn(r.Commits)
+	text := cm.linkedQuote(cm.kind) + "\n\n" + r.Text + changedIn(d.onOrigin(r.Commits))
 	body := commentBody(text, replyTag(r.Comment))
 	_, err := d.ghWithStdin(body, "api", "--silent", endpoint, "-F", "body=@-")
 	if err == nil {
@@ -126,20 +126,29 @@ func (d driver) postReply(onPR prComments, r worker.Reply) error {
 	return err
 }
 
-// changedIn is the line under a reply that names the commits that settled its
-// comment, empty when there are none. It leaves out a commit that origin's
-// branch doesn't hold, as when the branch was rebased while the reply waited.
-func (d driver) changedIn(commits []worker.Commit) string {
-	var held []string
+// onOrigin are those of commits that origin's branch holds. It lacks one when
+// the branch was rebased while the reply waited, say.
+func (d driver) onOrigin(commits []worker.Commit) []worker.Commit {
+	var held []worker.Commit
 	for _, commit := range commits {
 		if d.originHolds(string(commit)) {
-			held = append(held, string(commit))
+			held = append(held, commit)
 		}
 	}
-	if len(held) == 0 {
+	return held
+}
+
+// changedIn is the line under a reply that names the commits that settled its
+// comment, empty when there are none.
+func changedIn(commits []worker.Commit) string {
+	if len(commits) == 0 {
 		return ""
 	}
-	return "\n\nChanged in " + strings.Join(held, ", ") + "."
+	var shas []string
+	for _, commit := range commits {
+		shas = append(shas, string(commit))
+	}
+	return "\n\nChanged in " + strings.Join(shas, ", ") + "."
 }
 
 // maxCommentLength is how many characters GitHub takes in a comment.

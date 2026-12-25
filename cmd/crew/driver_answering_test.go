@@ -267,8 +267,8 @@ func TestARoundWithALeadsNoteIsNotAnsweredYet(t *testing.T) {
 }
 
 // crew show gives what the worker said of each comment a call answered, under
-// the comment in its round, whatever its kind and though the call answered two
-// rounds. A question answers nothing. The last answers show though the task hasn't
+// the comment in its round, with the commits that settled it, whatever its kind and
+// though the call answered two rounds. A question answers nothing. The last answers show though the task hasn't
 // moved on, as when work on GitHub holds it up.
 func TestCrewShowGivesTheAnswerToEachComment(t *testing.T) {
 	task := learnTask(t, "# A\n\n## Review rounds\n\n## Log\n")
@@ -280,14 +280,14 @@ func TestCrewShowGivesTheAnswerToEachComment(t *testing.T) {
 	commented(t, task, 3, convo("7", "And this?"))
 	answeringEnded(t, task, 1, CallEnded{Outcome: callReturned, Result: json.RawMessage(returning(worker.Answered{Replies: []worker.Reply{
 		{Comment: "review 9", Text: "Renamed both."},
-		{Comment: "inline comment 5", Text: "Renamed in abc1234.\n\nThe test too."},
+		{Comment: "inline comment 5", Text: "Renamed.\n\nThe test too.", Commits: []worker.Commit{"abc1234", "def5678"}},
 		{Comment: "comment 5", Text: "Nothing changed: the API needs it."}}}))})
 
 	rounds := "- Round 1, 2026-12-20 16:00: the user's feedback\n" +
 		"  - review 9 (changes requested)\n    > Two names.\n" +
 		"    - the worker's answer:\n      > Renamed both.\n" +
 		"  - inline comment 5 on `a.go:3`\n    > Rename it.\n" +
-		"    - the worker's answer:\n      > Renamed in abc1234.\n      >\n      > The test too.\n" +
+		"    - the worker's answer:\n      > Renamed.\n      >\n      > The test too.\n      >\n      > Changed in abc1234, def5678.\n" +
 		"- Round 2, 2026-12-20 16:00: the user's feedback\n" +
 		"  - conversation comment 5\n    > Why?\n" +
 		"    - the worker's answer:\n      > Nothing changed: the API needs it.\n" +
