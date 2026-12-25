@@ -654,11 +654,7 @@ func (c *call) update(change func(*session)) {
 // write writes an event to the output, in two pieces with a pause between, so
 // a reader may find half a line.
 func (c *call) write(e agent.Event) {
-	b, err := json.Marshal(encode(e))
-	if err != nil {
-		panic(err) // every event encodes
-	}
-	b = append(b, '\n')
+	b := Line(e)
 	for _, piece := range [][]byte{b[:len(b)/2], b[len(b)/2:]} {
 		if _, err := c.out.Write(piece); err != nil && c.writeErr == nil {
 			c.writeErr = err
