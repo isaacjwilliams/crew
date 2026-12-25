@@ -346,13 +346,18 @@ func (d driver) evidenceOnOrigin() error {
 
 // gh runs gh in the project's clone, for a step's work that needs GitHub, and
 // returns what it printed. A gh that fails is a wait, with what gh said.
-func (d driver) gh(args ...string) (string, error) {
+func (d driver) gh(args ...string) (string, error) { return d.ghGiven("", args...) }
+
+// ghGiven is gh with stdin to read. A comment's text goes there: Linux takes no
+// single argument past 128 KB.
+func (d driver) ghGiven(stdin string, args ...string) (string, error) {
 	p, err := d.loadProject(d.task.Project())
 	if err != nil {
 		return "", err
 	}
 	var said bytes.Buffer
 	cmd := p.gh(args...)
+	cmd.Stdin = strings.NewReader(stdin)
 	cmd.Stderr = &said
 	out, err := p.tools.output(cmd, ghLimitOf(args))
 	if err != nil {

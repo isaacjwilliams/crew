@@ -39,8 +39,7 @@ type returned struct {
 	// work is the step's own work with the result, nil when it has none. It
 	// may need origin or GitHub (driver.branchOnOrigin, driver.gh), and fails
 	// with a wait when it can't reach them: the move is then made later, from
-	// the result on record. No step's reading has work yet: each step's work
-	// comes with the step.
+	// the result on record, by a driver that does the work again.
 	work func(driver) error
 }
 
@@ -101,7 +100,10 @@ var readingOf = func(step worker.Step) reading {
 	case worker.GatheringEvidence:
 		return readGathered(s)
 	case worker.Answering:
-		return readChecked(func(r worker.Answered) stepMove { return stepMove{"Answered", s.Answered(r)} }, checkAnswered)
+		return readResult(checkAnswered, func(got *returned, r worker.Answered) {
+			got.next = func(driver) (stepMove, error) { return stepMove{"Answered", s.Answered(r)}, nil }
+			got.work = func(d driver) error { return d.postReplies(r.Replies) }
+		})
 	case worker.Trying:
 		return readResult(checkConcluded, func(got *returned, r worker.Concluded) {
 			got.next = func(d driver) (stepMove, error) {

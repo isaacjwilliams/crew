@@ -17,10 +17,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
@@ -883,9 +885,15 @@ type fakeGH struct {
 	Reviews  []fakeComment // the reviews on every PR
 	Inline   []fakeComment // the inline review comments on every PR
 	Down     bool          // GitHub can't be reached
-	NoEdits  bool          // gh pr edit fails, of a body or a base, as for an account that can't edit the PR
-	Opened   []string      // the PRs gh pr view --web opened in the browser
-	Browser  string        // the browser gh's config names, which gh config get browser prints
+	Locked   bool          // every PR's conversation is locked
+	// Refuses is what gh says as it fails to post body as a comment, "" when
+	// GitHub takes it. nil takes every one.
+	Refuses func(body string) string
+	// Posted runs once a comment is posted, before gh says so.
+	Posted  func()
+	NoEdits bool     // gh pr edit fails, of a body or a base, as for an account that can't edit the PR
+	Opened  []string // the PRs gh pr view --web opened in the browser
+	Browser string   // the browser gh's config names, which gh config get browser prints
 }
 
 // fakeComment is a conversation comment, a review or an inline comment as the
@@ -948,7 +956,7 @@ type fakePR struct {
 }
 
 func (g *fakeGH) run(args []string, dir string, stdin io.Reader, stdout, stderr io.Writer) (bool, error) {
-	if known, err := g.runAPI(args, stdout); known {
+	if known, err := g.runAPI(args, stdin, stdout, stderr); known {
 		return true, err
 	}
 	if _, ok := match(args, "config", "get", "browser"); ok {
@@ -1125,9 +1133,21 @@ func (w *fakeWT) run(args []string, stdout, stderr io.Writer) (bool, error) {
 }
 
 // runAPI answers `gh api`: who is signed in, listing a PR's reviews, inline
-// comments or conversation comments, reading a conversation comment, and
-// posting or editing one.
-func (g *fakeGH) runAPI(args []string, stdout io.Writer) (bool, error) {
+// comments or conversation comments, reading a conversation comment, posting or
+// editing one, replying in an inline comment's thread, and whether a PR's
+// conversation is locked.
+func (g *fakeGH) runAPI(args []string, stdin io.Reader, stdout, stderr io.Writer) (bool, error) {
+	if g.Down && args[0] == "api" {
+		fmt.Fprintln(stderr, "error connecting to api.github.com")
+		return true, fakeExit(1)
+	}
+	if took, ok := match(args, "api", "--silent", "*", "-F", "body=@-"); ok {
+		return true, g.post(took[0], stdin, stderr)
+	}
+	if _, ok := match(args, "api", "*", "--jq", ".locked"); ok {
+		fmt.Fprintln(stdout, g.Locked)
+		return true, nil
+	}
 	if _, ok := match(args, "api", "user", "--jq", ".login"); ok {
 		fmt.Fprintln(stdout, g.Login)
 		return true, nil
@@ -1183,6 +1203,43 @@ func (g *fakeGH) runAPI(args []string, stdout io.Writer) (bool, error) {
 		return true, nil
 	}
 	return false, nil
+}
+
+// post posts the comment on stdin at endpoint: the conversation's, or the
+// replies to an inline comment. GitHub takes no more than 65,536 characters.
+func (g *fakeGH) post(endpoint string, stdin io.Reader, stderr io.Writer) error {
+	text, err := io.ReadAll(stdin)
+	if err != nil {
+		return err
+	}
+	body, said := string(text), ""
+	if g.Refuses != nil {
+		said = g.Refuses(body)
+	}
+	if utf8.RuneCount(text) > 65536 {
+		said = "gh: Validation Failed (HTTP 422)"
+	}
+	posted := fakeComment{ID: 100 + len(g.Comments) + len(g.Inline), Login: g.Login, Body: body, At: time.Now()}
+	_, thread, inThread := strings.Cut(endpoint, "/comments/")
+	if inThread {
+		posted.InReplyTo, _ = strconv.Atoi(strings.TrimSuffix(thread, "/replies"))
+		if !slices.ContainsFunc(g.Inline, func(c fakeComment) bool { return c.ID == posted.InReplyTo && c.InReplyTo == 0 }) {
+			said = "gh: Not Found (HTTP 404)"
+		}
+	}
+	switch {
+	case said != "":
+		fmt.Fprintln(stderr, said)
+		return fakeExit(1)
+	case inThread:
+		g.Inline = append(g.Inline, posted)
+	default:
+		g.Comments = append(g.Comments, posted)
+	}
+	if g.Posted != nil {
+		g.Posted()
+	}
+	return nil
 }
 
 // remove is `wt remove [flags] <path>`, which ends in the worktree's path.
