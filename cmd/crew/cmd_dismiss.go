@@ -1,6 +1,10 @@
 package main
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
+)
 
 func init() {
 	addCommand("dismiss", cmdDismiss)
@@ -14,10 +18,12 @@ used to settle its draft's item (used by leads)`,
 	})
 }
 
-// crew dismiss TASK: records that a lead is through with a done spike, so crew
-// status no longer lists it as waiting on the user. Nothing else dismisses
+// crew dismiss TASK: records that a lead is through with the report of a spike
+// that has concluded, whether it's done or reported. Nothing else dismisses
 // one: a spike stays until a lead has read its report with the user, or used
-// it to settle the item its draft still had to learn.
+// it to settle the item its draft still had to learn. crew status then no longer
+// lists a done spike as waiting on the user, and a reported one moves from
+// WithReader to Delivered in the same commit, which makes it done.
 func cmdDismiss(c *Crew, args []string) error {
 	if len(args) != 1 {
 		return usage(`crew dismiss TASK`)
@@ -35,7 +41,7 @@ func cmdDismiss(c *Crew, args []string) error {
 	if t.Kind() != KindSpike {
 		return fail("%s is a %s: only a done spike waits to be dismissed", t.ID(), t.Kind())
 	}
-	if st := t.Status(); st != Done {
+	if st := t.Status(); st != Done && st != Reported {
 		return fail("%s is '%s': a spike waits to be dismissed only once it's done", t.ID(), st)
 	}
 	records, err := t.Records()
@@ -47,7 +53,21 @@ func cmdDismiss(c *Crew, args []string) error {
 	}
 	r := newRecord("crew dismiss", records)
 	r.Payload = &Dismissed{}
-	if err := t.AddRecords(r); err != nil {
+	dismissed := []Record{r}
+	_, step, err := stepIn(records)
+	if err != nil {
+		return fail("%v", err)
+	}
+	if waiting, ok := step.(worker.WithReader); ok {
+		// The head is for people: a worktree that's gone holds up no dismissal.
+		head, _ := branchHead(t)
+		r := newRecord("crew dismiss", append(records, dismissed...))
+		if r.Payload, err = newStepped(waiting, stepMove{"Dismissed", waiting.Dismissed()}, head); err != nil {
+			return fail("%v", err)
+		}
+		dismissed = append(dismissed, r)
+	}
+	if err := t.AddRecords(dismissed...); err != nil {
 		return err
 	}
 	c.commit("dismiss " + t.ID())

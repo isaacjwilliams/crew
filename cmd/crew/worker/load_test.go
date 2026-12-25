@@ -46,6 +46,7 @@ var steps = []struct {
 	{SplitChosen{}, "split-chosen", ``},
 	{Stopped{Then: AddressingReview{Review: 2}}, "stopped", `{"then":{"step":"addressing-review","data":{"review":2}}}`},
 	{Trying{}, "trying", ``},
+	{WithReader{Reader: "goal-lead"}, "with-reader", `{"reader":"goal-lead"}`},
 	{Delivered{}, "delivered", ``},
 	{Abandoned{}, "abandoned", ``},
 }

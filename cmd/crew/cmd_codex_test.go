@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"maps"
 	"os"
@@ -245,6 +246,63 @@ func TestCodexExitStatus(t *testing.T) {
 				t.Error("the run left no .cost file")
 			}
 		})
+	}
+}
+
+// crew codex says that it stopped a Codex gone quiet, and prints the cost it
+// wrote down.
+func TestCodexSaysItStoppedAStalledRun(t *testing.T) {
+	defer func(limit time.Duration) { codexStallLimit = limit }(codexStallLimit)
+	codexStallLimit = 50 * time.Millisecond
+	f := newTestCrew(t, "git")
+	f.fakes.codex = fakeCodex{Stalls: true}
+	said := watchTerminal(t)
+	out, _ := runFakeCodex(t, f)
+	got := said()
+	cost, err := os.ReadFile(out + ".cost")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "crew: Codex wrote nothing for 50ms and was stopped\nfinal message: " + out + ".md\ncost: " + string(cost)
+	if got != want {
+		t.Errorf("crew codex said:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// startsCodex is a run of Codex that a test starts itself, with a prompt.
+func startsCodex(t *testing.T) codexCall {
+	t.Helper()
+	t.Setenv("CODEX_HOME", t.TempDir())
+	dir := t.TempDir()
+	addFiles(t, dir, map[string]string{"prompt.md": "Review this.\n"})
+	return codexCall{root: dir, prompt: filepath.Join(dir, "prompt.md"), out: filepath.Join(dir, "answer"), model: "m", effort: "high"}
+}
+
+func TestRunCodexHoldsItsFinalMessageToASchema(t *testing.T) {
+	f := newTestCrew(t, "git")
+	call := startsCodex(t)
+	call.schema = filepath.Join(call.root, "schema.json")
+	addFiles(t, call.root, map[string]string{"schema.json": `{"type":"object"}`})
+	if _, err := f.tools.runCodex(t.Context(), call); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.fakes.codex.Schema; got != `{"type":"object"}` {
+		t.Errorf("Codex was held to the schema %q", got)
+	}
+}
+
+func TestRunCodexStopsWhenItsContextIsDone(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.fakes.codex = fakeCodex{Stalls: true} // for a minute, unless it's stopped
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	began := time.Now()
+	run, err := f.tools.runCodex(ctx, startsCodex(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(began); took > 10*time.Second || run.status == exitCodexStalled {
+		t.Errorf("runCodex came back after %s with %+v; want Codex stopped at once, and not for going quiet", took, run)
 	}
 }
 

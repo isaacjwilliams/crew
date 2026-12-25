@@ -153,6 +153,24 @@ func TestTickHoldsADependentTaskBackThoughItsDependencyHasHandedOver(t *testing.
 	}
 }
 
+func TestTickCleansUpASpikeOnceItIsDelivered(t *testing.T) {
+	eachSpike(t, func(t *testing.T, f testCrew, _ Goal, spike Task, delivered bool) {
+		p, err := f.loadProject("p")
+		if err != nil {
+			t.Fatal(err)
+		}
+		as, err := f.listAgents()
+		if err != nil {
+			t.Fatal(err)
+		}
+		steps := recordSteps(t)
+		f.tickTask(p, f.branches("p"), spike, as, false, &tickNews{c: f.Crew})
+		if cleans := slices.Contains(steps(), "cleanup "+spike.Path); cleans != delivered {
+			t.Errorf("crew tick cleans up after it: %v, want %v", cleans, delivered)
+		}
+	})
+}
+
 func TestTickDispatchesAStackedTaskWhoseParentHasHandedOver(t *testing.T) {
 	for name, history := range parentsHandedOver {
 		t.Run(name, func(t *testing.T) {

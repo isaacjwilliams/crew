@@ -12,9 +12,8 @@ import (
 // CriterionEvidence, an evidence record, is what the check of one of a task's
 // acceptance criteria showed: the commit it ran on, whether it ran, whether it
 // failed, and what it shows. crew record-evidence writes it, for a criterion that
-// holds. Nothing records a failed check yet: the worker state machine's
-// GatheringEvidence step will (plans/worker-state-machine.md). A later record for
-// the same criterion replaces it.
+// holds; the driver writes it from what a gathering call returns, a failed check
+// included. A later record for the same criterion replaces it.
 type CriterionEvidence struct {
 	Criterion int    `json:"criterion"` // its number, from 1
 	Commit    string `json:"commit"`    // in full

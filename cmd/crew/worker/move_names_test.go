@@ -46,6 +46,7 @@ var pinnedMoves = map[string]string{
 	"GatheringEvidence.AllHeldForReview":   "AllHeldForReview",
 	"GatheringEvidence.AllHeldNoPR":        "AllHeldNoPR",
 	"GatheringEvidence.SomeFailed":         "SomeFailed",
+	"GatheringEvidence.Committed":          "Committed",
 	"FixingEvidence.Fixed":                 "Fixed",
 	"FixingEvidence.FixedOutsideCode":      "FixedOutsideCode",
 	"OpeningPR.Opened":                     "Opened",
@@ -89,6 +90,7 @@ var pinnedMoves = map[string]string{
 	"BaseQuestion.Answered":                "Answered",
 	"Stopped.Released":                     "Released",
 	"Trying.Concluded":                     "Concluded",
+	"WithReader.Dismissed":                 "Dismissed",
 }
 
 // A move that's renamed or removed in Go is found here, whoever makes it.

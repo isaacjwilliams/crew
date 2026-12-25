@@ -77,6 +77,12 @@ func (g GatheringEvidence) SomeFailed(Gathered) FixingEvidence {
 	return FixingEvidence{ReviewOwed: g.ReviewOwed}
 }
 
+// The branch's own work changed while the task was at the step: its call
+// committed, though the step changes no code, or someone did while a question was
+// open. Every check runs on the new work, which is owed a review as a
+// FixingEvidence fix is.
+func (GatheringEvidence) Committed() GatheringEvidence { return GatheringEvidence{ReviewOwed: true} }
+
 // Every fix goes back to have every check run again, so a review only reads a
 // head whose checks hold. A fix that moved the head is owed a review.
 func (FixingEvidence) Fixed(Fixed) GatheringEvidence { return GatheringEvidence{ReviewOwed: true} }
@@ -195,7 +201,12 @@ func (b BaseQuestion) Answered() BaseChecked { return b.Then }
 // session, with the user's note on top.
 func (s Stopped) Released(note string) Caller { return s.Then }
 
-func (Trying) Concluded(Concluded) Delivered { return Delivered{} } // the return has a conclusion, and nothing is pushed
+// The return has a conclusion, and origin has no branch for the spike. reader is
+// who the report waits on: the goal lead for a goal's spike, else the user.
+func (Trying) Concluded(_ Concluded, reader string) WithReader { return WithReader{Reader: reader} }
+
+// The reader is through with the report (crew dismiss).
+func (WithReader) Dismissed() Delivered { return Delivered{} }
 
 // Asked stops a step on a question: one its call returned in place of a
 // result, or crew's own once too many of its calls were refused or failed, or

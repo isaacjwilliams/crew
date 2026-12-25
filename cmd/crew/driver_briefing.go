@@ -17,13 +17,14 @@ import (
 // stays out, so a reviewer doesn't take on their view of the change. The PR's
 // body goes in whole, though, as the next hand-over writes it, and its Evidence
 // list, where it has one, names the acceptance criteria. It's all from the
-// ledger and git, so a review never waits on GitHub. It says the working tree
-// is clean, which is for its caller to check.
+// ledger and git, so a review never waits on GitHub. root is where the reviewer
+// reads. It says the working tree there is clean, which is for its caller to
+// check.
 //
 // tests/guard.sh reads the first line and the headings from this source, to
 // check they're the skill's: keep each on a line of its own, unindented.
-func reviewBriefing(p *Project, t Task, r reviewRange) (string, error) {
-	scope, err := reviewScope(t, r)
+func reviewBriefing(p *Project, t Task, r reviewRange, root string) (string, error) {
+	scope, err := reviewScope(t, r, root)
 	if err != nil {
 		return "", fail("crew can't count the commits %s's review reads: %v", t.ID(), err)
 	}
@@ -52,7 +53,7 @@ None recorded.
 
 // reviewScope says where the reviewers read, the change under review and which
 // of its commits are new to them.
-func reviewScope(t Task, r reviewRange) (string, error) {
+func reviewScope(t Task, r reviewRange, root string) (string, error) {
 	commits := func(from string) (string, error) {
 		out, err := git(t.Worktree(), "rev-list", "--count", from+".."+r.Head)
 		if err != nil {
@@ -77,7 +78,7 @@ func reviewScope(t Task, r reviewRange) (string, error) {
 		"- The change: `%s..HEAD`, %s from the fork point `%s` on `%s` to HEAD, `%s`.\n"+
 		"- The new commits: %s\n"+
 		"- The working tree is clean, so only the commits are in scope.",
-		t.Worktree(), r.Fork, change, r.Fork, t.Base(), r.Head, newCommits), nil
+		root, r.Fork, change, r.Fork, t.Base(), r.Head, newCommits), nil
 }
 
 // statedIntent is what the user and the change say it's for, each part under a

@@ -168,6 +168,30 @@ func TestDriverTakesTheReturnOfACallAnotherLeft(t *testing.T) {
 	}
 }
 
+// A call's return is read against the schema of the step the call was made in,
+// wherever the task has gone since. It has none when crew can't load that step.
+func TestDriverReadsACallAgainstTheStepItWasMadeIn(t *testing.T) {
+	step := worker.Implementing{}
+	for name, c := range map[string]struct {
+		made Stepped
+		want []byte
+	}{
+		"a step crew has":        {Stepped{Step: step.Name()}, step.Call().Schema},
+		"a step crew can't load": {Stepped{Step: "retired"}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			made := Record{ID: "a", Payload: &c.made}
+			call := Record{ID: "b", Payload: &Called{Step: made.ID, Role: agent.Implementer}}
+			since := Record{ID: "c", Payload: &Stepped{Step: worker.Observing{}.Name()}}
+			d := driver{Crew: f.Crew, task: f.taskAt(t, step)}
+			if got := d.specToRead([]Record{made, call, since}, call).Schema; !bytes.Equal(got, c.want) {
+				t.Errorf("the call is read against the schema %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
 // An exhale's counts are held to what it committed under the driver that died.
 func TestDriverHoldsAnExhaleAnotherLeftToItsCommits(t *testing.T) {
 	f := newTestCrew(t, "git")
@@ -482,9 +506,9 @@ func TestDriverPicksUpACallAnotherWasPickingUp(t *testing.T) {
 }
 
 // A driver may find a call left open that isn't to run again for now: its
-// project is paused, even while the driver waits for the call, or the user had
-// stopped the task. It ends the call, and starts none. Only what a call that was
-// done returned still makes its move, and only on a pause.
+// project is paused or its task is over, even while the driver waits for the
+// call, or the user had stopped the task. It ends the call, and starts none. Only
+// what a call that was done returned still makes its move, and only on a pause.
 func TestDriverEndsACallItStartsNoneAfter(t *testing.T) {
 	observing := worker.Observing{}
 	never := make(chan struct{})
@@ -493,6 +517,10 @@ func TestDriverEndsACallItStartsNoneAfter(t *testing.T) {
 	paused := func(t *testing.T, f testCrew, task Task) { pause(t, f, task.Project()) }
 	pausedSoon := func(t *testing.T, f testCrew, task Task) {
 		callGroupRunning = func(proc.Group) ([]int, error) { paused(t, f, task); return []int{42}, nil }
+	}
+	merged := func(t *testing.T, _ testCrew, task Task) { end(t, task, Merged) }
+	mergedSoon := func(t *testing.T, f testCrew, task Task) {
+		callGroupRunning = func(proc.Group) ([]int, error) { merged(t, f, task); return []int{42}, nil }
 	}
 	for name, c := range map[string]struct {
 		outcome agenttest.Outcome
@@ -515,6 +543,11 @@ func TestDriverEndsACallItStartsNoneAfter(t *testing.T) {
 			CallEnded{Outcome: callStopped, Why: "the user stopped the task"}, []string{"dispatch"}},
 		"its task stopped after it returned": {agenttest.Returns(foundOne), false, stop,
 			CallEnded{Outcome: callStopped, Why: "the user stopped the task", Exited: true}, []string{"dispatch"}},
+		"its task merged while the driver waits for it to work": {agenttest.ReturnsThenAgain(foundOne, foundNone, never), true, mergedSoon,
+			CallEnded{Outcome: callCutShort, Why: "the task was merged"}, []string{"Merged"}},
+		"its task stopped, then merged": {agenttest.Returns(foundOne), false,
+			func(t *testing.T, f testCrew, task Task) { stop(t, f, task); merged(t, f, task) },
+			CallEnded{Outcome: callCutShort, Why: "the task was merged", Exited: true}, []string{"dispatch", "Merged"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
@@ -545,6 +578,65 @@ func TestDriverEndsACallItStartsNoneAfter(t *testing.T) {
 			wantMoves(t, task, c.moves...)
 		})
 	}
+}
+
+// A call whose return is to be dropped is ended even when crew can't read what
+// it wrote, so nothing goes on working for a task that's over or stopped.
+func TestDriverEndsACallItCantReadWhenItsReturnIsDropped(t *testing.T) {
+	observing := worker.Observing{}
+	for name, c := range map[string]struct {
+		then  func(testCrew, Task) // before the next driver starts
+		want  CallOutcome
+		moves []string
+	}{
+		"its task merged":  {func(_ testCrew, task Task) { end(t, task, Merged) }, callCutShort, []string{"Merged"}},
+		"its task stopped": {func(f testCrew, task Task) { f.enter(t, task, worker.Stop(observing)) }, callStopped, []string{"dispatch"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			nothingLeftRunning(t)
+			running := []int{42}
+			callGroupRunning = func(proc.Group) ([]int, error) { return running, nil }
+			endCallGroup = func(proc.Group, time.Duration) ([]int, error) { running = nil; return nil, nil }
+			task := f.taskAt(t, observing)
+			a := watched(t, agenttest.Returns(foundOne))
+			f.leaveAReturnedCall(t, task, a, false)
+			c.then(f, task)
+			a.readErr = errors.New("permission denied")
+			if err := f.driveWith(task, a); err != nil {
+				t.Fatal(err)
+			}
+			if running != nil {
+				t.Error("the call still runs")
+			}
+			if ends := callEnds(t, task); len(ends) != 1 || ends[0].Outcome != c.want {
+				t.Errorf("the call's ends are %+v, want one, %s", ends, c.want)
+			}
+			wantMoves(t, task, c.moves...)
+		})
+	}
+}
+
+// While a project is paused, a call crew can't read may have returned something
+// that still makes its move, so it stays open until a driver can read it.
+func TestDriverKeepsAPausedProjectsCallItCantRead(t *testing.T) {
+	f := newTestCrew(t, "git")
+	nothingLeftRunning(t)
+	task := f.taskAt(t, worker.Observing{})
+	a := watched(t, agenttest.Returns(foundOne))
+	f.leaveAReturnedCall(t, task, a, false)
+	pause(t, f, task.Project())
+	a.readErr = errors.New("permission denied")
+	if err := f.driveWith(task, a); err == nil {
+		t.Error("the driver that can't read the call exits without failing")
+	}
+	onlyStarted(t, task)
+
+	a.readErr = nil
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	wantMoves(t, task, "Found")
 }
 
 // What a session's calls record as spent adds up to what it did spend, when

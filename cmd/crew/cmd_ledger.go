@@ -454,9 +454,25 @@ func (c *Crew) checkTaskSet(t Task, key, value string) (string, error) {
 			return "", err
 		}
 	}
+	// Once a spike's step gives its status, crew set only abandons the spike, and
+	// takes it back to that status.
+	if key == "status" && t.Kind() == KindSpike && Status(value) != Abandoned {
+		if given := t.stepStatus(); given != "" {
+			if t.Status() != Abandoned {
+				return "", fail("%s's step makes it '%s', so crew set can only abandon it", t.ID(), given)
+			}
+			if Status(value) != given {
+				return "", fail("%s was '%s' when it was abandoned, so that's the only status crew set can take it back to", t.ID(), given)
+			}
+			return value, nil
+		}
+	}
 	// done means a spike's conclusion is recorded, which crew hand-over checks.
 	if key == "status" && Status(value) == Done {
 		return "", fail("only crew hand-over sets done, once the spike's conclusion is recorded: crew hand-over %s", t.ID())
+	}
+	if key == "status" && Status(value) == Reported {
+		return "", fail("nobody sets reported: a spike is reported once its driver has its conclusion, until crew dismiss %s", t.ID())
 	}
 	if key == "status" && Status(value) == PROpen {
 		return "", fail("use crew hand-over %s: it checks the evidence, the risk tier and the security review before the PR goes to the user", t.ID())

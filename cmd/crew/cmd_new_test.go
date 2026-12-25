@@ -752,3 +752,10 @@ func TestOffBase(t *testing.T) {
 		})
 	}
 }
+
+func TestFillInKeepsAKeyInsideAValue(t *testing.T) {
+	got := fillIn("{{TASK}}: {{PLAN}}\n", map[string]string{"TASK": "001 {{PLAN}}", "PLAN": "try {{TASK}}"})
+	if want := "001 {{PLAN}}: try {{TASK}}"; got != want {
+		t.Errorf("fillIn = %q, want %q", got, want)
+	}
+}

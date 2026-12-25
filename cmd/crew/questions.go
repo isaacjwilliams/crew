@@ -321,6 +321,8 @@ func (q Question) about() string {
 		return "chosen split"
 	case QuestionBase:
 		return "abandoned parent"
+	case QuestionEdits:
+		return "uncommitted changes"
 	}
 	return string(q.Kind)
 }

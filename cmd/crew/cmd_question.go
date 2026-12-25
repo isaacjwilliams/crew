@@ -80,14 +80,18 @@ func askedOn(t Task, split bool) (Question, error) {
 	return q, nil
 }
 
-// workersQuestion is a question from t's worker, for the goal lead of a task in
-// a goal and the user otherwise. The caller gives its text.
+// workersQuestion is a question from t's worker. The caller gives its text.
 func workersQuestion(t Task) Question {
-	q := Question{Kind: QuestionWorker, Asker: "worker", For: "user"}
+	return Question{Kind: QuestionWorker, Asker: "worker", For: reportsTo(t)}
+}
+
+// reportsTo is who hears what t's worker asks, and reads a spike's report: the
+// goal lead of a task in a goal, and the user otherwise.
+func reportsTo(t Task) string {
 	if t.Goal() != "" {
-		q.For = "goal-lead"
+		return "goal-lead"
 	}
-	return q
+	return "user"
 }
 
 // leadOf is the lead who runs t, as a question names them: the goal lead of a

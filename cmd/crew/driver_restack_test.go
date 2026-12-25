@@ -111,12 +111,6 @@ func TestATaskWithTheUserStaysWhile(t *testing.T) {
 		"its branch doesn't start on its base, and nobody gave it that one": {func(t *testing.T, f testCrew, task Task) {
 			f.set(t, task, "base", "main")
 		}, "the branch holds commits main lacks"},
-		"its own PR has merged": {func(t *testing.T, f testCrew, task Task) {
-			parentGetsCommits(t, f)
-			if err := task.SetStatus(Merged, "crew sync"); err != nil {
-				t.Fatal(err)
-			}
-		}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, _ := handedOverOnAParent(t)
@@ -130,6 +124,20 @@ func TestATaskWithTheUserStaysWhile(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A task whose PR has merged no longer follows its parent: it makes its last move,
+// and crew leaves its branch and its PR as they were.
+func TestAMergedTaskDoesntFollowItsParent(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	parentGetsCommits(t, f)
+	if err := task.SetStatus(Merged, "crew sync"); err != nil {
+		t.Fatal(err)
+	}
+	before, target := f.branchState(t), f.fakes.gh.PRs[0].Base
+	f.followed(t, task, worker.WithUser{}, "Merged")
+	f.wantUntouched(t, task, before)
+	f.wantPR(t, target)
 }
 
 // Only the task's records say what was sent: the last restack or retarget isn't

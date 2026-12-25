@@ -7,10 +7,13 @@ import (
 	"fmt"
 	"slices"
 	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
 // A task's status. "In flight" means working, needs-input, addressing-feedback
-// or pr-open.
+// or pr-open. Reported is neither in flight nor finished: a spike's worker is
+// through, and its report waits on its reader.
 type Status string
 
 const (
@@ -20,12 +23,44 @@ const (
 	NeedsInput         Status = "needs-input"
 	PROpen             Status = "pr-open"
 	AddressingFeedback Status = "addressing-feedback"
+	Reported           Status = "reported"
 	Merged             Status = "merged"
 	Done               Status = "done"
 	Abandoned          Status = "abandoned"
 )
 
-var taskStatuses = []Status{Draft, Ready, Working, NeedsInput, PROpen, AddressingFeedback, Merged, Done, Abandoned}
+var taskStatuses = []Status{Draft, Ready, Working, NeedsInput, PROpen, AddressingFeedback, Reported, Merged, Done, Abandoned}
+
+// Status is the status in the task's front matter, but for a spike whose step
+// gives it one (stepStatus), until it's abandoned.
+func (t Task) Status() Status {
+	frontMatter := t.lines()
+	value, _ := lookupKey(frontMatter, "status")
+	kind, _ := lookupKey(frontMatter, "kind")
+	status := Status(value)
+	if status == Abandoned || Kind(kind) != KindSpike {
+		return status
+	}
+	if given := t.stepStatus(); given != "" {
+		return given
+	}
+	return status
+}
+
+// stepStatus is the status a spike's step gives it once its driver has its
+// conclusion, in WithReader or Delivered. It's empty before then, and when crew
+// can't read the spike's records.
+func (t Task) stepStatus() Status {
+	records, _ := t.Records()
+	_, step, _ := stepIn(records)
+	switch step.(type) {
+	case worker.WithReader:
+		return Reported
+	case worker.Delivered:
+		return Done
+	}
+	return ""
+}
 
 func (s Status) InFlight() bool {
 	return s == Working || s == NeedsInput || s == AddressingFeedback || s == PROpen

@@ -143,7 +143,7 @@ func answerOf(a agent.Agent, q question, dirs []string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	last, crash, err := lastReturn(a, call, spec, q.diagnostics)
+	last, crash, err := lastReturn(a, call, spec, q.diagnostics, nil)
 	if last == nil {
 		last = &agent.Return{Err: errors.New("the call exited before its turn ended")}
 	}
@@ -164,7 +164,10 @@ func answerOf(a agent.Agent, q question, dirs []string) (string, error) {
 // ended and no background work runs, and at once when it can't read what the
 // call does. What the call wrote just before it exited is read after it has.
 // Each Diagnostic's line goes to diagnostics as it's read, unless that's nil.
-func lastReturn(a agent.Agent, call agent.Call, spec agent.Spec, diagnostics io.Writer) (last *agent.Return, crash, err error) {
+//
+// look, unless it's nil, is called every readEvery while the call runs. Once it
+// fails, lastReturn waits no longer, and err is what it failed with.
+func lastReturn(a agent.Agent, call agent.Call, spec agent.Spec, diagnostics io.Writer, look func() error) (last *agent.Return, crash, err error) {
 	exited := make(chan error, 1)
 	go func() { exited <- call.Wait() }()
 	var said callOutput
@@ -173,6 +176,13 @@ func lastReturn(a agent.Agent, call agent.Call, spec agent.Spec, diagnostics io.
 		case crash = <-exited:
 			running = false
 		case <-time.After(readEvery):
+			if look == nil {
+				break
+			}
+			if err := look(); err != nil {
+				call.CloseInput()
+				return said.last, nil, err
+			}
 		}
 		err = said.read(a, spec, diagnostics)
 		if said.progress.InputCanClose() || err != nil {
@@ -192,21 +202,28 @@ type callOutput struct {
 // read reads what the call spec started has written since the last read. Each
 // Diagnostic's line goes to diagnostics, unless that's nil.
 func (o *callOutput) read(a agent.Agent, spec agent.Spec, diagnostics io.Writer) error {
+	events, err := o.readEvents(a, spec)
+	for _, e := range events {
+		if said, ok := e.(agent.Diagnostic); ok && diagnostics != nil {
+			fmt.Fprintln(diagnostics, said.Text)
+		}
+	}
+	return err
+}
+
+// readEvents reads what the call spec started has written since the last read,
+// and gives the events in it.
+func (o *callOutput) readEvents(a agent.Agent, spec agent.Spec) ([]agent.Event, error) {
 	events, offset, err := a.Read(spec, o.offset)
 	o.offset = offset
 	for _, e := range events {
 		o.progress.Add(e)
-		switch e := e.(type) {
-		case agent.TurnEnded:
+		if e, ok := e.(agent.TurnEnded); ok {
 			if o.last != nil && e.Return.Usage.Total().Tokens() == 0 {
 				e.Return.Usage = o.last.Usage
 			}
 			o.last = &e.Return
-		case agent.Diagnostic:
-			if diagnostics != nil {
-				fmt.Fprintln(diagnostics, e.Text)
-			}
 		}
 	}
-	return err
+	return events, err
 }

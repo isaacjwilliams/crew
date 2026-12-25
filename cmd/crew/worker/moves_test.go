@@ -52,6 +52,7 @@ var moves = []move{
 	{GatheringEvidence{}, "AllHeldNoPR", GatheringEvidence{}.AllHeldNoPR(Gathered{}), HandingOver{}},
 	{GatheringEvidence{}, "SomeFailed", GatheringEvidence{}.SomeFailed(Gathered{}), FixingEvidence{}},
 	{GatheringEvidence{ReviewOwed: true}, "SomeFailed", GatheringEvidence{ReviewOwed: true}.SomeFailed(Gathered{}), FixingEvidence{ReviewOwed: true}},
+	{GatheringEvidence{}, "Committed", GatheringEvidence{}.Committed(), GatheringEvidence{ReviewOwed: true}},
 	{FixingEvidence{}, "Fixed", FixingEvidence{}.Fixed(Fixed{}), GatheringEvidence{ReviewOwed: true}},
 	{FixingEvidence{}, "FixedOutsideCode", FixingEvidence{}.FixedOutsideCode(Fixed{}), GatheringEvidence{}},
 	{FixingEvidence{ReviewOwed: true}, "FixedOutsideCode", FixingEvidence{ReviewOwed: true}.FixedOutsideCode(Fixed{}), GatheringEvidence{ReviewOwed: true}},
@@ -95,7 +96,8 @@ var moves = []move{
 	{Blocked{Question: "q1", Then: Answering{}}, "Answered", Blocked{Question: "q1", Then: Answering{}}.Answered("yes"), Answering{}},
 	{BaseQuestion{Question: "q1", Then: HandingOver{}}, "Answered", BaseQuestion{Question: "q1", Then: HandingOver{}}.Answered(), HandingOver{}},
 	{Stopped{Then: AddressingReview{Review: 2}}, "Released", Stopped{Then: AddressingReview{Review: 2}}.Released("go on"), AddressingReview{Review: 2}},
-	{Trying{}, "Concluded", Trying{}.Concluded(Concluded{}), Delivered{}},
+	{Trying{}, "Concluded", Trying{}.Concluded(Concluded{}, "goal-lead"), WithReader{Reader: "goal-lead"}},
+	{WithReader{Reader: "goal-lead"}, "Dismissed", WithReader{Reader: "goal-lead"}.Dismissed(), Delivered{}},
 
 	// The moves any step of a kind can make.
 	{Exhaling{}, "Asked", Asked(Exhaling{}, "q1"), Blocked{Question: "q1", Then: Exhaling{}}},

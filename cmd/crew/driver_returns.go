@@ -21,13 +21,17 @@ type stepMove struct {
 }
 
 // returned is what crew takes from a call's return: the question it asks or,
-// with none, the move its result leads to, and the work its step does with the
-// result before that move.
+// with none, the move its result leads to, the records the result becomes, and
+// the work its step does with the result before that move.
 type returned struct {
 	question string
-	next     stepMove
-	asks     *resultQuestion // in place of next, for a result that has crew ask a question
-	commits  []worker.Commit // every commit its result names
+	// next is the move the result leads to. It's asked for as the move is made,
+	// since some steps' moves depend on the task too.
+	next    func(driver) (stepMove, error)
+	asks    *resultQuestion   // in place of next, for a result that has crew ask a question
+	records []Payload         // what the result puts on record, with next's move
+	news    func(Task) string // what leads hear of the task once next is made, nil for nothing
+	commits []worker.Commit   // every commit its result names
 	// stepCheck is the step's own check of the result, nil when it has none or crew
 	// can't read the return. Its records are the task's, with this call's end as
 	// the last. Its error is every reason to refuse the return.
@@ -61,10 +65,10 @@ type reading func(json.RawMessage) (returned, error)
 
 // readingOf is how the driver reads what step's call returns, or nil for a
 // step it can't run yet. Each step is added here with its own checks, the
-// records its result becomes and its prompt (stepPrompt). Implementing, Exhaling
-// and ProposingSplit have theirs. The others are enough to run a task through
-// several moves, to a question. Tests swap it, to run steps whose readings are
-// still to come.
+// records its result becomes and its prompt (stepPrompt). Implementing, Exhaling,
+// ProposingSplit, GatheringEvidence and Trying have theirs. The others are enough
+// to run a task through several moves, to a question. Tests swap it, to run steps
+// whose readings are still to come.
 var readingOf = func(step worker.Step) reading {
 	switch s := step.(type) {
 	case worker.Implementing:
@@ -94,6 +98,16 @@ var readingOf = func(step worker.Step) reading {
 			}
 			return stepMove{"Nothing", s.Nothing(r)}
 		})
+	case worker.GatheringEvidence:
+		return readGathered(s)
+	case worker.Trying:
+		return readResult(checkConcluded, func(got *returned, r worker.Concluded) {
+			got.next = func(d driver) (stepMove, error) {
+				return stepMove{"Concluded", s.Concluded(r, reportsTo(d.task))}, nil
+			}
+			got.records = []Payload{&Concluded{Conclusion: oneLine(r.Conclusion)}}
+			got.news = func(t Task) string { return handedOverNews(t, Reported) }
+		})
 	}
 	return nil
 }
@@ -103,7 +117,9 @@ func readAs[R any](next func(R) stepMove) reading { return readChecked(next, nil
 
 // readChecked is readAs for a step with a check of its own (returned.stepCheck).
 func readChecked[R any](next func(R) stepMove, check func(driver, []Record, R) error) reading {
-	return readResult(check, func(got *returned, r R) { got.next = next(r) })
+	return readResult(check, func(got *returned, r R) {
+		got.next = func(driver) (stepMove, error) { return next(r), nil }
+	})
 }
 
 // readResult reads a return whose result is an R, with the step's own check of
@@ -189,12 +205,12 @@ func (read reading) take(ret agent.Return) (returned, error) {
 
 // check is how a call ended, once crew has checked its return's work: nothing
 // the call did is left uncommitted, the worktree is on the task's branch, and
-// that branch here holds every commit the result names. Then come the step's own
-// checks (returned.stepCheck). Whether origin has the commits decides nothing, so
+// that branch here holds every commit the result names, and its head hasn't moved
+// if the step changes no code. Then come the step's own checks
+// (returned.stepCheck). Whether origin has the commits decides nothing, so
 // origin out of reach refuses no return. A return that fails a check is refused,
-// with every reason at once: take's first, if it refused it too. records are the
-// task's, with the call's own among them but not yet its end.
-func (d driver) check(records []Record, ended CallEnded, got returned) CallEnded {
+// with every reason at once: take's first, if it refused it too.
+func (d driver) check(p taskPlace, call Record, ended CallEnded, got returned) CallEnded {
 	head, err := branchHead(d.task)
 	ended.Head = head
 	if err != nil {
@@ -209,8 +225,12 @@ func (d driver) check(records []Record, ended CallEnded, got returned) CallEnded
 		}
 		err = errors.Join(err, branchHas(wt, branch, commit))
 	}
+	// Of the steps crew runs so far, only this one's result holds for one head alone.
+	if _, ok := p.step.(worker.GatheringEvidence); ok {
+		err = errors.Join(err, headStayed(call.Called().Head, head))
+	}
 	if got.stepCheck != nil {
-		err = errors.Join(err, got.stepCheck(d, append(slices.Clip(records), Record{Payload: &ended})))
+		err = errors.Join(err, got.stepCheck(d, append(slices.Clip(p.records), Record{Payload: &ended})))
 	}
 	if err == nil {
 		return ended
@@ -222,8 +242,13 @@ func (d driver) check(records []Record, ended CallEnded, got returned) CallEnded
 	return ended
 }
 
-// branchHead is the head of t's branch here, in full.
+// branchHead is the head of t's branch here, in full. It fails once crew cleanup
+// has emptied t's worktree key: git given no directory reads whatever repo crew
+// runs in.
 func branchHead(t Task) (string, error) {
+	if t.Worktree() == "" {
+		return "", fmt.Errorf("%s has no worktree", t.ID())
+	}
 	return git(t.Worktree(), "rev-parse", "--verify", "refs/heads/"+t.Branch())
 }
 
