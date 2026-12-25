@@ -137,7 +137,7 @@ For every call, crew checks that the return decodes into its result type (a work
 | `WithUser` | waits: pr-open | crew reads GitHub (`crew sync`, `crew feedback`), git and the ledger for its outside moves | | |
 | `MergingBase` | crew's own | crew takes any commits only origin's copy of the branch has, merges `origin/<base>`, and commits and pushes a clean merge. What it can't merge itself goes to `Resolving` with why, and nothing published: a conflict, uncommitted changes in the way, a worktree off its branch, a merge left half-made. When origin's copy is ahead then, as it is when something gets in the way only while crew pushes, the call is told to bring that in first. It makes the merge commit outside the worktree, so the repo's commit hooks don't run on it, and moves the branch here to it only once origin has it. When the task gets another base before the push starts, crew drops the merge and starts over with the new one. A commit made here during the push leaves the two branches diverged, for a person | | |
 | `FixingCI` | changes code, or settles red CI with a rerun and no change (a flaky job the branch didn't cause) | session diagnoses and fixes; crew reruns the failed jobs once (`gh run rerun --failed`, `gh run watch`) when the return says the branch didn't cause it, and posts `templates/ci-comment.md`, filled from the return, with `crew ci-summary`'s code | a fix moved the head; after a rerun, the checks' state from GitHub | `BranchCaused`: the diagnosis is judgment. A wrong "not the branch" costs one rerun, and CI fails again, so it can't hide a defect |
-| `Answering` | changes code, or settles a comment without a change | session; crew posts the return's replies when `REPLY_TO_THREADS` is yes, each tagged with its comment's ID, and records a `user_decided` for each decision | a reply for every comment in the rounds it took up, whatever `REPLY_TO_THREADS` says; each decision names a finding left for the user; a `Split`'s pieces are on the branch and cover its commits | that each reply is right; `crew react` 🚀 sent as work started |
+| `Answering` | changes code, or settles a comment without a change | session; crew posts the return's replies when `REPLY_TO_THREADS` is yes, each tagged with its comment's kind and ID, and records a `user_decided` for each decision | a reply for every comment in the rounds it took up, whatever `REPLY_TO_THREADS` says; each decision names a finding left for the user; a `Split`'s pieces are on the branch and cover its commits | that each reply is right; `crew react` 🚀 sent as work started |
 | `Restacking` | crew's own | crew, in the worktree once it's clean: the rebase, then crew's push, with a lease and only over commits the branch here has held ([Who pushes](#when-origin-is-out-of-reach)), a retarget and `base` when the restack needs them | `git log <onto>..HEAD` holds only the task's commits; origin has the rebased head | |
 | `ResolvingRestack` | changes code | side: role `implementer`, model `Light`, as today's restack session | the head is on the new base; no conflict markers in the diff | that the resolution keeps both sides' behaviour, and that the project's checks pass: CI checks them, and `JudgingResolution` judges the resolution when a review has read the branch |
 | `JudgingResolution` | judges | side: no role, model `Light`, with its instructions in the prompt: no agent definition fits so narrow a look. It reads only the resolution: the merge's remerge-diff (`git show --remerge-diff`), or the rebase's range-diff against the head before it. crew posts its verdict on the PR from the return: what conflicted, how it was settled, and review or not, and why | it changes nothing, so the head hasn't moved; `Conflicts`, `Settled` and `Why` aren't empty | `NeedsReview`: whether the resolution needs a review is the step's judgment. A wrong "no review" is on the PR in the verdict, where the user reads it |
@@ -833,7 +833,7 @@ type (
 		SplitChosen bool       `json:"split_chosen,omitempty"` // a comment chose them
 	}
 	Reply struct {
-		Comment string `json:"comment"` // the comment's ID
+		Comment string `json:"comment"` // the comment's kind and ID, "review 7" say: a review and a comment can share an ID
 		Text    string `json:"text"`
 	}
 	Decided struct {
@@ -1666,7 +1666,7 @@ Crew may have died after some of the step's work on GitHub, so the next driver m
 | Move's work | Why running it twice is safe |
 |---|---|
 | reactions | GitHub keeps one reaction of each kind per person |
-| replies | crew tags each reply with its comment's ID and looks for the tag on the PR before posting. Today's `crew reply` does neither (one tag for every reply, posted unconditionally), so item 6b adds both |
+| replies | crew tags each reply with its comment's kind and ID and looks for the tag on the PR before posting. Today's `crew reply` does neither (one tag for every reply, posted unconditionally), so item 6b adds both |
 | the review summary | `crew review-summary` edits the pass's comment rather than post another |
 | the PR body's Evidence | it's written whole from the records, so a second write changes nothing |
 | the CI comment | one per sha: crew looks for its own on that sha first |

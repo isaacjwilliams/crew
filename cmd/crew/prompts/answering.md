@@ -6,7 +6,7 @@ crew now does some of what your profile asks of you. It keeps the branch on its 
 
 # The comments
 
-These are all this step's comments, each with its ID:
+These are all this step's comments, each after its name:
 
 {{COMMENTS}}
 
@@ -16,7 +16,7 @@ The task's rounds may hold more: red CI, a conflict with the base, a request for
 
 1. Read what the comments are judged against with `crew show {{TASK}}`: the Goal, Acceptance criteria, Out of scope and Decisions. Read the code they're about.
 2. Address every comment. For each one:
-   - make the change: once you've decided to, and before you start on it, react 🚀 with `crew react {{TASK}} rocket <id>` (name several IDs at once when you start on them together), or
+   - make the change: once you've decided to, and before you start on it, react 🚀 with `crew react {{TASK}} rocket <id>` (`<id>` is the number in its name; give several at once when you start on them together), or
    - if you believe the comment is mistaken or would cross a bound (your profile's "Stay in scope"), don't change the code: explain why in your reply, or
    - if it's praise or otherwise asks for nothing, enjoy it and thank them in your reply.
 
@@ -33,7 +33,7 @@ Return either a `result` or a `question`, never both. Before you return either, 
 `result`, once you've addressed every comment:
 
 - `replies`: one entry for each comment listed above, praise and a review with no text included. crew refuses a result that leaves one out, replies to one twice, or replies to anything else. That holds whatever the project's `REPLY_TO_THREADS` says.
-  - `comment`: the ID of the comment you're replying to, as the list gives it: only the number, `9` for `comment 9` and `7` for `review 7`. Two comments in one thread each get a reply under their own ID, never the thread's.
+  - `comment`: the name of the comment you're replying to, whole, as the list gives it first: `review 7`, `inline comment 9` or `comment 10`, say. The number alone isn't enough: a review and a comment can have the same one. Two comments in one thread each get a reply under their own name.
   - `text`: your reply, in one or two lines: what you changed and the short SHA, why you didn't change anything, or a short, genuine thank-you for praise. Never empty. Write it as you would on the PR, for the user and their collaborators: friendly and professional, with no mention of the ledger, task files, agents or crew. crew keeps it on record with its comment.
 - `decided`: leave it out. crew does nothing with it yet, and refuses a result that sets it: record a decision on a finding with `crew user-decided`, as above.
 - `split`: leave it out. crew does nothing with it yet, and refuses a result that sets it. When a comment asks for the PR to be split, return a question.

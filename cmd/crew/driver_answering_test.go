@@ -28,7 +28,7 @@ func commented(t *testing.T, task Task, number int, comments ...UserComment) {
 // repliesTo are replies to the conversation comments with these IDs.
 func repliesTo(ids ...string) (replies []worker.Reply) {
 	for _, id := range ids {
-		replies = append(replies, worker.Reply{Comment: id, Text: "Done for " + id + "."})
+		replies = append(replies, worker.Reply{Comment: "comment " + id, Text: "Done for " + id + "."})
 	}
 	return replies
 }
@@ -39,7 +39,8 @@ func replying(ids ...string) func() string {
 	return func() string { return returning(worker.Answered{Replies: repliesTo(ids...)}) }
 }
 
-// The call is told each comment as its round lists it.
+// The call is told each comment's name, which tells apart two that share an ID,
+// and the comment as its round lists it.
 func TestCommentsTold(t *testing.T) {
 	task := newTestCrew(t, "git").task(t)
 	commented(t, task, 1,
@@ -53,10 +54,10 @@ func TestCommentsTold(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "- review 9 (approved)\n" +
-		"- `a.go:3` — comment 9 — [link](u9)\n  > Rename it.\n  > It's vague.\n" +
-		"- `a.go:3` — comment 11 (in thread 9) — [link](u11)\n  > Or drop it.\n" +
-		"- comment 10 — [link](u10)\n  > Why?"
+	want := "- `review 9`: review 9 (approved)\n" +
+		"- `inline comment 9`: `a.go:3` — comment 9 — [link](u9)\n  > Rename it.\n  > It's vague.\n" +
+		"- `inline comment 11`: `a.go:3` — comment 11 (in thread 9) — [link](u11)\n  > Or drop it.\n" +
+		"- `comment 10`: comment 10 — [link](u10)\n  > Why?"
 	if got != want {
 		t.Errorf("the call is told\n%s\nwant\n%s", got, want)
 	}
@@ -79,7 +80,7 @@ func TestARoundOfCommentsRunsACallUntilEachIsAnswered(t *testing.T) {
 	if want := "> Rename {{TASK}}."; !strings.Contains(calls[0].Prompt, want) {
 		t.Errorf("the call is told\n%s\nwant it to hold %q", calls[0].Prompt, want)
 	}
-	if want := "it has no reply to conversation comment 6"; !strings.Contains(calls[1].Prompt, want) {
+	if want := "it has no reply to comment 6"; !strings.Contains(calls[1].Prompt, want) {
 		t.Errorf("the next call is told\n%s\nwant it to hold %q", calls[1].Prompt, want)
 	}
 	wantAnswered(t, task, []string{"5", "6"})
@@ -111,18 +112,22 @@ func wantAnswered(t *testing.T, task Task, want ...[]string) {
 	}
 }
 
+// The comments in hand are a conversation comment and an inline one that share
+// an ID.
 func TestCheckAnswered(t *testing.T) {
-	both := repliesTo("5", "6")
+	inline := worker.Reply{Comment: "inline comment 5", Text: "Renamed."}
+	both := append(repliesTo("5"), inline)
 	for name, c := range map[string]struct {
 		result worker.Answered
 		whys   []string
 	}{
-		"a reply to each":    {worker.Answered{Replies: both}, nil},
-		"none":               {worker.Answered{}, []string{"it has no reply to conversation comment 5", "it has no reply to inline comment 6 on `a.go:?`"}},
-		"two to one comment": {worker.Answered{Replies: append(repliesTo("5"), both...)}, []string{"it replies to comment 5 more than once"}},
+		"a reply to each":        {worker.Answered{Replies: both}, nil},
+		"none":                   {worker.Answered{}, []string{"it has no reply to comment 5", "it has no reply to inline comment 5"}},
+		"one, to the ID of both": {worker.Answered{Replies: repliesTo("5")}, []string{"it has no reply to inline comment 5"}},
+		"two to one comment":     {worker.Answered{Replies: append(repliesTo("5"), both...)}, []string{"it replies to comment 5 more than once"}},
 		"one to another comment": {worker.Answered{Replies: append(repliesTo("99"), both...)},
-			[]string{`it replies to "99", which isn't the ID of a comment this step was given`}},
-		"an empty one": {worker.Answered{Replies: append([]worker.Reply{{Comment: "5", Text: " "}}, repliesTo("6")...)},
+			[]string{`it replies to "comment 99", which isn't the name of a comment this step was given`}},
+		"an empty one": {worker.Answered{Replies: []worker.Reply{{Comment: "comment 5", Text: " "}, inline}},
 			[]string{"its reply to comment 5 is empty (text)"}},
 		"a decision on a finding": {worker.Answered{Replies: both, Decided: []worker.Decided{{Finding: "1.2", Decision: "take it"}}},
 			[]string{"it sets decided, which crew does nothing with yet. Record the user's decision with crew user-decided, and leave decided out"}},
@@ -133,7 +138,7 @@ func TestCheckAnswered(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			records := []Record{
-				{Payload: &Round{Number: 1, Comments: []UserComment{convo("5", "Why?"), {Kind: inlineComment, ID: "6", Path: "a.go", Text: "Rename it."}}}},
+				{Payload: &Round{Number: 1, Comments: []UserComment{convo("5", "Why?"), {Kind: inlineComment, ID: "5", Path: "a.go", Text: "Rename it."}}}},
 				{Payload: &Stepped{Step: "answering", Move: "Comments", Round: 1}},
 			}
 			wantRefusal(t, checkAnswered(driver{}, records, c.result), c.whys...)

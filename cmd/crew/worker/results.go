@@ -233,7 +233,7 @@ type (
 		SplitChosen bool       `json:"split_chosen,omitempty"` // a comment chose them
 	}
 	Reply struct {
-		Comment string `json:"comment"` // the comment's ID
+		Comment string `json:"comment"` // the comment's kind and ID, "review 7" say: a review and a comment can share an ID
 		Text    string `json:"text"`
 	}
 	Decided struct {
