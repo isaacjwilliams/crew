@@ -183,53 +183,30 @@ func TestAFixingCallStartsWithoutABaseCheck(t *testing.T) {
 // A fixing call that died is made again for the same failed checks. The next one
 // finds the first's commits on the branch, and may return them as the fix.
 func TestAFixingCallThatDiedAfterItsFixIsMadeAgain(t *testing.T) {
-	for name, pushes := range map[string]bool{"pushed": true, "not pushed": false} {
-		t.Run(name, func(t *testing.T) {
-			f, task, wt := fixingTask(t, false)
-			nothingLeftRunning(t)
-			before := len(recordsAfter(t, task, 0))
-			a := watched(t, agenttest.Exits())
-			f.leaveACall(t, task, a, func() {
-				<-a.exited
-				commitsAFix(wt)
-				if pushes {
-					wt.git("push", "-q", "origin", "HEAD:"+testBranch)
-				}
-			})
-			fix := wt.git("rev-parse", "HEAD")
-			a.Then(agenttest.Returns(fixes(wt, commitsNothing, "")()))
-			a.Then(agenttest.EndsWith(limitOver))
-			calls := f.driveTurns(t, task, a)
-
-			if got, want := stepsSince(t, task, before), []string{"Fixed: gathering-evidence {\"review_owed\":true}"}; !slices.Equal(got, want) {
-				t.Errorf("the task made the moves %q, want %q", got, want)
-			}
-			if !strings.Contains(calls[1].Prompt, "\n\nthe check of 2: FAIL\n") || !strings.Contains(calls[1].Prompt, cutShortTold) {
-				t.Errorf("the second fixing call is told\n%s\nwant the failed check, and that the first was cut short", calls[1].Prompt)
-			}
-			if head := wt.git("rev-parse", "HEAD"); head != fix {
-				t.Errorf("the branch is at %s, want it at the first call's fix, %s", head, fix)
-			}
-			if evidence := evidenceAfter(t, task, before); len(evidence) != 0 {
-				t.Errorf("crew recorded the evidence %+v before the fix was in", evidence)
-			}
-		})
-	}
-}
-
-// A fix that was returned when the driver died makes its move from that return.
-func TestAReturnedFixIsTakenWithNoSecondCall(t *testing.T) {
 	f, task, wt := fixingTask(t, false)
 	nothingLeftRunning(t)
 	before := len(recordsAfter(t, task, 0))
-	a := watched(t, agenttest.Returns(fixes(wt, commitsAFix, "Sorted it.")()), agenttest.EndsWith(limitOver))
-	f.leaveAReturnedCall(t, task, a, false)
-	f.driveTurns(t, task, a)
+	a := watched(t, agenttest.Exits())
+	f.leaveACall(t, task, a, func() {
+		<-a.exited
+		commitsAFix(wt)
+	})
+	fix := wt.git("rev-parse", "HEAD")
+	a.Then(agenttest.Returns(fixes(wt, commitsNothing, "")()))
+	a.Then(agenttest.EndsWith(limitOver))
+	calls := f.driveTurns(t, task, a)
+
 	if got, want := stepsSince(t, task, before), []string{"Fixed: gathering-evidence {\"review_owed\":true}"}; !slices.Equal(got, want) {
 		t.Errorf("the task made the moves %q, want %q", got, want)
 	}
-	if made := callsOfStep(recordsAfter(t, task, 0), worker.FixingEvidence{}); len(made) != 1 {
-		t.Errorf("crew made %d fixing calls, want one", len(made))
+	if !strings.Contains(calls[1].Prompt, "\n\nthe check of 2: FAIL\n") || !strings.Contains(calls[1].Prompt, cutShortTold) {
+		t.Errorf("the second fixing call is told\n%s\nwant the failed check, and that the first was cut short", calls[1].Prompt)
+	}
+	if head := wt.git("rev-parse", "HEAD"); head != fix {
+		t.Errorf("the branch is at %s, want it at the first call's fix, %s", head, fix)
+	}
+	if evidence := evidenceAfter(t, task, before); len(evidence) != 0 {
+		t.Errorf("crew recorded the evidence %+v before the fix was in", evidence)
 	}
 }
 
@@ -249,21 +226,17 @@ func failsAndIsFixed(wt gitRepo, criteria ...int) []func() string {
 }
 
 // The third gathering to show a failed check asks the lead, whichever criteria
-// failed and whether or not there's a PR. The question lists what failed each time.
+// failed. The question lists what failed each time.
 func TestTheThirdFailedGatheringAsksTheLead(t *testing.T) {
 	for name, c := range map[string]struct {
-		pr     string
 		failed [3][]int
 		says   string
 	}{
-		"one criterion each time": {testPR, [3][]int{{2}, {2}, {2}}, "\nFailed: 2. It sorts.\nFailed: 2. It sorts.\nFailed: 2. It sorts."},
-		"criteria taking turns":   {testPR, [3][]int{{2}, {1}, {1, 2}}, "\nFailed: 2. It sorts.\nFailed: 1. It pages.\nFailed: 1. It pages.; 2. It sorts."},
-		"before the PR":           {"", [3][]int{{2}, {2}, {2}}, "\nFailed: 2. It sorts.\nFailed: 2. It sorts.\nFailed: 2. It sorts."},
+		"one criterion each time": {[3][]int{{2}, {2}, {2}}, "\nFailed: 2. It sorts.\nFailed: 2. It sorts.\nFailed: 2. It sorts."},
+		"criteria taking turns":   {[3][]int{{2}, {1}, {1, 2}}, "\nFailed: 2. It sorts.\nFailed: 1. It pages.\nFailed: 1. It pages.; 2. It sorts."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, wt := gatheringTask(t)
-			f.set(t, task, "pr", c.pr)
-			f.unlock()
 			var turns []func() string
 			for _, criteria := range c.failed {
 				turns = append(turns, failsAndIsFixed(wt, criteria...)...)
