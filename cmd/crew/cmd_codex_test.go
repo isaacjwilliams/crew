@@ -248,6 +248,26 @@ func TestCodexExitStatus(t *testing.T) {
 	}
 }
 
+// crew codex says that it stopped a Codex gone quiet, and prints the cost it
+// wrote down.
+func TestCodexSaysItStoppedAStalledRun(t *testing.T) {
+	defer func(limit time.Duration) { codexStallLimit = limit }(codexStallLimit)
+	codexStallLimit = 50 * time.Millisecond
+	f := newTestCrew(t, "git")
+	f.fakes.codex = fakeCodex{Stalls: true}
+	said := watchTerminal(t)
+	out, _ := runFakeCodex(t, f)
+	got := said()
+	cost, err := os.ReadFile(out + ".cost")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "crew: Codex wrote nothing for 50ms and was stopped\nfinal message: " + out + ".md\ncost: " + string(cost)
+	if got != want {
+		t.Errorf("crew codex said:\n%s\nwant:\n%s", got, want)
+	}
+}
+
 // A Codex stopped at its limit has no status of its own, so it exits 1, like
 // one ended by a signal.
 func TestExitStatusOfACodexStoppedAtItsLimit(t *testing.T) {
