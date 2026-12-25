@@ -121,7 +121,11 @@ func reviewLines(reviews []recordedReview) []string {
 			severity := besideReviewers(finding.agreed(), reviewers.agreed())
 			out = append(out, fmt.Sprintf("  - %d.%d [%s] %s: %s", r.Number, finding.Number, severity, finding.Title, outcome))
 			if finding.Reviewer != "" {
-				out = append(out, fmt.Sprintf("    - %s, at %s:", finding.Reviewer, oneLine(finding.Place)))
+				raised := "    - " + finding.Reviewer
+				if finding.Place != "" {
+					raised += ", at " + oneLine(finding.Place)
+				}
+				out = append(out, raised+":")
 				for l := range strings.SplitSeq(blockquote(finding.Text), "\n") {
 					out = append(out, "      "+l)
 				}

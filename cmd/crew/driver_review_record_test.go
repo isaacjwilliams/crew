@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -137,9 +138,9 @@ func TestARepeatNamesTheLatestFindingOfItsDefect(t *testing.T) {
 	notADefect := testFinding{Finding: Finding{Title: "Raised before", Severity: SeverityMustFix}, outcome: "not a defect: `a.go:1` checks it"}
 	left := testFinding{Finding: Finding{Title: "Raised before", Severity: SeverityMustFix}, outcome: "left for the user: a cost"}
 	fixed := testFinding{Finding: Finding{Title: "Raised before", Severity: SeverityMustFix}, outcome: "fixed in abc1234"}
-	unlike := fixed
-	unlike.outcome, unlike.Outcome = "", FindingOutcome{Kind: OutcomeFixed, Handling: worker.Handling{Commits: []worker.Commit{worker.Commit(strings.Repeat("a", 40))}},
-		Verdict: VerdictAgree, Severity: SeverityMustFix} // the author didn't keep its mark as a repeat
+	notARepeat := fixed
+	notARepeat.outcome, notARepeat.Outcome = "", FindingOutcome{Kind: OutcomeFixed, Handling: worker.Handling{Commits: []worker.Commit{worker.Commit(strings.Repeat("a", 40))}},
+		Verdict: VerdictAgree, Severity: SeverityMustFix} // its author found that it isn't one, whatever its mark
 	for name, c := range map[string]struct {
 		first       testFinding   // 1.1
 		later       []testFinding // 2.1, 2.2, …, each marked a repeat of 1.1
@@ -157,7 +158,7 @@ func TestARepeatNamesTheLatestFindingOfItsDefect(t *testing.T) {
 		"withdrawn, held at must fix":               {first: testFinding{Finding: Finding{Title: "Raised before", Severity: SeverityWithdrawn}, outcome: "withdrawn in round 1"}, severity: SeverityMustFix, repeats: "1.1", flipped: true},
 		"left for the user":                         {first: left, severity: SeverityMustFix, repeats: "1.1"},
 		"fixed, then not a defect":                  {first: fixed, later: []testFinding{notADefect}, severity: SeverityMustFix, repeats: "2.1", flipped: true},
-		"a later one its author found is no repeat": {first: notADefect, later: []testFinding{unlike}, severity: SeverityMustFix, repeats: "1.1", flipped: true},
+		"a later one its author found is no repeat": {first: notADefect, later: []testFinding{notARepeat}, severity: SeverityMustFix, repeats: "1.1", flipped: true},
 		"the second of two in the latest review":    {first: notADefect, later: []testFinding{notADefect, fixed}, marks: "2.2", severity: SeverityMustFix, repeats: "2.2"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -170,7 +171,7 @@ func TestARepeatNamesTheLatestFindingOfItsDefect(t *testing.T) {
 					c.later[i].Repeats = first
 				}
 				for i, id := range rs.review(t, "2026-11-20 11:00", AutomatedReview{Number: 2, Reviewers: reviewers}, c.later...) {
-					ids[id] = "2." + string(rune('1'+i))
+					ids[id] = fmt.Sprintf("2.%d", i+1)
 				}
 			}
 			if err := task.AddRecords(rs...); err != nil {
@@ -264,12 +265,14 @@ func TestTheNextReviewIsGivenTheEarlierOnes(t *testing.T) {
 	if err := task.AddRecords(rs...); err != nil {
 		t.Fatal(err)
 	}
+	// The driver's review takes review 3's place. One of its two findings gets an outcome.
 	f.codexRuns(codexReports(codexFound))
 	f.advanceOnce(t, task, watched(t, agenttest.Returns(claudeReports(claudeFound))))
 	records := recordsAfter(t, task, 0)
 	review := newestReview(records)
 	add(t, task, Record{Payload: &FindingOutcome{Finding: review.findings[0].ID, Kind: OutcomeLeftForUser, Verdict: VerdictDisagree, Severity: SeverityDisputed}})
 
+	// The next review, whose reviewers are given the file.
 	f.enter(t, task, worker.Reviewing{Review: 2})
 	wt := gitRepo{t, task.Worktree()}
 	wt.commit("Expire the cache", "cache.go", "package b\n")

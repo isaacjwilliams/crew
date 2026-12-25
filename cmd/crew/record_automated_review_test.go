@@ -125,7 +125,8 @@ func TestReviewLinesShowAReviewersWords(t *testing.T) {
 	var rs testRecords
 	rs.review(t, "2026-12-01 10:00", AutomatedReview{Number: 1, From: "f0", Fork: "f0", Head: "h1", Reviewers: reviewers,
 		CodexRuns: []worker.CodexRun{{Cost: "9 tokens", Failed: "crew can't take it:\nno title"}, {Cost: "12 tokens"}}},
-		testFinding{Finding: Finding{Severity: SeverityMustFix, Title: "a nil map", Reviewer: reviewerCodex, Place: "b.go:7", Text: "It panics.\n\n## Fix\nMake it."}})
+		testFinding{Finding: Finding{Severity: SeverityMustFix, Title: "a nil map", Reviewer: reviewerCodex, Place: "b.go:7", Text: "It panics.\n\n## Fix\nMake it."}},
+		testFinding{Finding: Finding{Severity: SeverityNitpick, Title: "a long name", Reviewer: reviewerClaude, Text: "It wraps."}})
 	want := []string{
 		"  - a run of Codex cost: 9 tokens; its report wasn't taken: crew can't take it: no title",
 		"  - a run of Codex cost: 12 tokens",
@@ -135,6 +136,9 @@ func TestReviewLinesShowAReviewersWords(t *testing.T) {
 		"      > ",
 		"      > ## Fix",
 		"      > Make it.",
+		"  - 1.2 [nitpick] a long name: no outcome yet",
+		"    - claude:",
+		"      > It wraps.",
 	}
 	if got := reviewLines(reviewRecords(rs))[1:]; !slices.Equal(got, want) {
 		t.Errorf("reviewLines =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

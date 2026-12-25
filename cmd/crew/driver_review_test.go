@@ -199,6 +199,7 @@ func TestCheckReportGivesEveryReason(t *testing.T) {
 	d := driver{Crew: f.Crew, task: f.task(t)}
 	rs := testRecords{}
 	rs.review(t, "2026-11-20 10:00", AutomatedReview{Number: 1}, testFinding{Finding: Finding{Severity: SeverityMustFix}})
+	rs.add(t, "2026-11-20 11:00", &AutomatedReview{Number: 2, Reviewers: reviewers, FindingCount: 1}) // its finding was never recorded
 	held := " isn't a severity: crew takes " + orList(heldSeverities)
 	for name, c := range map[string]struct {
 		findings []worker.ReportedFinding
