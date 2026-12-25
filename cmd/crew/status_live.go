@@ -140,11 +140,17 @@ func runOffScreen(t tools, cmd *exec.Cmd, l limit) error {
 func watchStatus(feed statusFeed, opts ...tea.ProgramOption) error {
 	m := newLiveStatus(feed)
 	defer m.summarizer.stop()
+	return runView(m, opts...)
+}
+
+// runView runs a live view until the user quits, and sends it a beat every
+// beatEvery.
+func runView(m tea.Model, opts ...tea.ProgramOption) error {
 	// The view has the terminal: a read it runs that times out shows only as
 	// that read failing.
 	defer quietStops()()
 	// bubbletea takes Ctrl-C and TERM to quit the view, and restores the
-	// terminal. crew status then returns, and crew ends the view's calls as it
+	// terminal. The command then returns, and crew ends the view's calls as it
 	// exits after any command.
 	defer lendSignals(syscall.SIGINT, syscall.SIGTERM)()
 	p := tea.NewProgram(m, opts...)
