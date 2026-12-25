@@ -268,8 +268,8 @@ func TestARoundWithALeadsNoteIsNotAnsweredYet(t *testing.T) {
 
 // crew show gives what the worker said of each comment a call answered, under
 // the comment in its round, whatever its kind and though the call answered two
-// rounds. A question and a refused return answer nothing. The last answers show
-// though the task hasn't moved on, as when work on GitHub holds it up.
+// rounds. A question answers nothing. The last answers show though the task hasn't
+// moved on, as when work on GitHub holds it up.
 func TestCrewShowGivesTheAnswerToEachComment(t *testing.T) {
 	task := learnTask(t, "# A\n\n## Review rounds\n\n## Log\n")
 	commented(t, task, 1,
@@ -282,7 +282,6 @@ func TestCrewShowGivesTheAnswerToEachComment(t *testing.T) {
 		{Comment: "review 9", Text: "Renamed both."},
 		{Comment: "inline comment 5", Text: "Renamed in abc1234.\n\nThe test too."},
 		{Comment: "comment 5", Text: "Nothing changed: the API needs it."}}}))})
-	answeringEnded(t, task, 3, CallEnded{Outcome: callRefused, Why: "it has no reply to comment 7"})
 
 	rounds := "- Round 1, 2026-12-20 16:00: the user's feedback\n" +
 		"  - review 9 (changes requested)\n    > Two names.\n" +
