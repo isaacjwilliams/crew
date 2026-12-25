@@ -21,26 +21,20 @@ const maxFailedGathers = 3
 // FixingEvidence. No other move does.
 const moveSomeFailed = "SomeFailed"
 
-// readFixed reads the return of step's call.
+// readFixed reads the return of step's call. Its check works out the move the fix
+// leads to, and refuses a fix that has none. next hands that move on: this step
+// has no work of its own, so its return is never taken without its check
+// (driver.retake). Whether the failed checks hold now is for the next gathering
+// to show.
 func readFixed(step worker.FixingEvidence) reading {
-	check := func(d driver, records []Record, r worker.Fixed) error { return checkFixed(d, step, records, r) }
-	return readResult(check, func(got *returned, r worker.Fixed) {
-		got.next = func(d driver) (stepMove, error) {
-			records, err := d.task.Records()
-			if err != nil {
-				return stepMove{}, err
-			}
-			return d.afterFixing(step, records, r)
+	return readResult(nil, func(got *returned, r worker.Fixed) {
+		var move stepMove
+		got.stepCheck = func(d driver, records []Record) (err error) {
+			move, err = d.afterFixing(step, records, r)
+			return errors.Join(namesHead(records, r.Head), err)
 		}
+		got.next = func(driver) (stepMove, error) { return move, nil }
 	})
-}
-
-// checkFixed checks that a call of step names the branch's head, and that its fix
-// has a move to make. Whether the fix makes the checks hold is for the next
-// gathering to show.
-func checkFixed(d driver, step worker.FixingEvidence, records []Record, r worker.Fixed) error {
-	_, err := d.afterFixing(step, records, r)
-	return errors.Join(namesHead(records, r.Head), err)
 }
 
 // afterFixing is the move out of step after the fix r. One that changed the

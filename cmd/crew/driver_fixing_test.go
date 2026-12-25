@@ -129,13 +129,17 @@ func TestAFixCrewCantCompareIsOwedAReview(t *testing.T) {
 }
 
 // A fix names the branch's head, so crew and the call mean the same work.
-func TestCheckFixedRefusesACommitBeforeTheHead(t *testing.T) {
+func TestAFixThatNamesACommitBeforeTheHeadIsRefused(t *testing.T) {
 	f, task, wt := fixingTask(t, false)
 	old := wt.git("rev-parse", "HEAD")
 	commitsAFix(wt)
 	head := wt.git("rev-parse", "HEAD")
 	records := append(recordsAfter(t, task, 0), Record{Payload: &CallEnded{Head: head}})
-	wantRefusal(t, checkFixed(driver{Crew: f.Crew, task: task}, worker.FixingEvidence{}, records, worker.Fixed{Head: worker.Commit(old), Summary: "Sorted it."}),
+	got, err := readFixed(worker.FixingEvidence{})([]byte(returning(worker.Fixed{Head: worker.Commit(old), Summary: "Sorted it."})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRefusal(t, got.stepCheck(driver{Crew: f.Crew, task: task}, records),
 		"it gives "+old+" as the branch's head, which is "+head)
 }
 
