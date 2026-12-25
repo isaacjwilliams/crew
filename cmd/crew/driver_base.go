@@ -252,8 +252,8 @@ func (d driver) putOnBase(p *Project, ways waysOut, unfetched error) (leftStep b
 	if err != nil {
 		return false, nil, err
 	}
-	off, err := d.offBase(p, d.task)
-	if err != nil && (given == nil || !given.moved) { // a call finds out where a moved branch starts
+	off, err := d.offBaseGiven(p, given)
+	if err != nil {
 		return false, nil, err
 	}
 	t, r, idx := d.task, off.rebase, d.branches(p.Name)
@@ -275,7 +275,7 @@ func (d driver) putOnBase(p *Project, ways waysOut, unfetched error) (leftStep b
 		return false, originWait(idx.restackReason(t, p.Repo()) + ", and crew couldn't fetch the merge to rebase onto it"), nil
 	case given != nil && given.waitsForSomeone(r, p.Repo()):
 		return false, nil, leftOffBase(t)
-	case given != nil && given.mayHoldOthersWork() && onto == "":
+	case given != nil && (given.stacked || given.moved) && onto == "":
 		// The branch stays where it is until origin has the base, as a split's last
 		// piece will once its worker pushes. What the task has is still pushed below.
 		undone = originWait(fmt.Sprintf("origin has no branch %s, the task's base", placement.base))
@@ -342,18 +342,18 @@ func (d driver) readBases(p *Project) (unread, unfetched, err error) {
 // noteRestacked records the task's base, and where its branch starts there, once
 // someone has moved the branch onto it (restackedOnto). Call it with the ledger lock
 // held.
-func (d driver) noteRestacked(p *Project) error {
-	if start := d.branches(p.Name).restackedOnto(d.task, p.Repo()); start != "" {
-		return d.recordOnBase(p, start)
+func (d driver) noteRestacked(p *Project, idx Branches) error {
+	if start := idx.restackedOnto(d.task, p.Repo()); start != "" {
+		return d.recordOnBase(idx, start)
 	}
 	return nil
 }
 
 // recordOnBase records that the task's branch is on the task's base, and starts there at
 // start. Call it with the ledger lock held.
-func (d driver) recordOnBase(p *Project, start string) error {
+func (d driver) recordOnBase(idx Branches, start string) error {
 	t := d.task
-	base := d.branches(p.Name).effectiveBase(t)
+	base := idx.effectiveBase(t)
 	if start == t.Get("base_sha") && base == t.Base() {
 		return nil
 	}

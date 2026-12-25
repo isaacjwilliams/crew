@@ -405,8 +405,8 @@ func (idx Branches) restackedOnto(t Task, repo string) string {
 	if stacked && parent.Status() != Merged {
 		return ""
 	}
-	start, err := git(repo, "merge-base", "refs/remotes/origin/"+idx.effectiveBase(t), branch)
-	if err != nil {
+	start := lastCommitOf(t, idx.effectiveBase(t), repo)
+	if start == "" {
 		return ""
 	}
 	leftBaseSHA := !isAncestor(repo, baseSHA, branch)

@@ -38,27 +38,28 @@ func (g *BaseGiven) check() error {
 func (*BaseGiven) adds() string { return kindBaseGiven }
 
 // BaseFollowed, a base_followed record, settles a BaseGiven: the driver found the
-// branch on that base, or sent it to a call to be moved there (ByCall). A branch
+// branch on that base, or sent it to a call to be moved there (Onto). A branch
 // found there has followed its base for good: it keeps its clean restacks, whatever
 // its new parent's branch drops later, and what becomes of its old parent's no longer
 // matters. One that a call left off its base goes to another call only when crew has
 // since tried the rebase there itself, and it stopped.
 type BaseFollowed struct {
-	Given   string   `json:"given"` // the BaseGiven record's ID
-	ByCall  bool     `json:"by_call,omitempty"`
-	Onto    string   `json:"onto,omitempty"`    // the commit the call was to move the branch to
+	Given   string   `json:"given"`             // the BaseGiven record's ID
+	Onto    string   `json:"onto,omitempty"`    // the commit a call was sent to move the branch to; empty when it was there
 	Leaves  []string `json:"leaves,omitempty"`  // the commits it was to leave: the last ones the branch had of the other bases
 	Stopped bool     `json:"stopped,omitempty"` // the call came because crew's own rebase onto the base stopped
 }
 
 func (r Record) BaseFollowed() *BaseFollowed { p, _ := r.Payload.(*BaseFollowed); return p }
 
+func (f *BaseFollowed) byCall() bool { return f.Onto != "" }
+
 func (f *BaseFollowed) check() error {
 	if f.Given == "" {
 		return errors.New("a base_followed record needs its base_given")
 	}
-	if f.ByCall != (f.Onto != "") || !f.ByCall && (f.Leaves != nil || f.Stopped) {
-		return errors.New("a base_followed record has the commit the branch was to move to when a call was sent, and says no more of a call when none was")
+	if !f.byCall() && (f.Leaves != nil || f.Stopped) {
+		return errors.New("a base_followed record of a call needs the commit the branch was to move to")
 	}
 	return nil
 }
@@ -66,7 +67,7 @@ func (f *BaseFollowed) check() error {
 func (f *BaseFollowed) names() link { return link{f.Given, kindBaseGiven, "follows"} }
 func (*BaseFollowed) settles() bool { return true }
 func (f *BaseFollowed) lines(r Record) []string {
-	if f.ByCall {
+	if f.byCall() {
 		return settledLines(r, "sent to a call that moves the branch there")
 	}
 	return settledLines(r, "the branch is there")

@@ -24,10 +24,10 @@ type givenBase struct {
 // givenBase is the base t was given last, or nil when nobody gave it one since a
 // driver found its branch on its base, or a rebase of crew's own put it there.
 func (idx Branches) givenBase(t Task, records []Record, repo string) *givenBase {
-	since := 0
+	since, start := 0, t.Get("base_sha")
 	for i, r := range records {
 		followed, rebased := r.BaseFollowed(), r.Restack()
-		if followed != nil && !followed.ByCall || rebased != nil && rebased.Onto == t.Get("base_sha") {
+		if followed != nil && !followed.byCall() || rebased != nil && rebased.Onto == start {
 			since = i + 1
 		}
 	}
@@ -93,25 +93,28 @@ func (idx Branches) startAfterCall(t Task, g *givenBase, repo string) string {
 			return ""
 		}
 	}
-	stillHeld := func(commit string) bool {
-		return isAncestor(repo, commit, branch) && !isAncestor(repo, commit, start)
-	}
+	stillHeld := func(commit string) bool { return heldPast(t, commit, start, repo) }
 	if slices.ContainsFunc(call.Leaves, stillHeld) {
 		return ""
 	}
 	return start
 }
 
+// heldPast says whether t's branch holds commit, and start doesn't.
+func heldPast(t Task, commit, start, repo string) bool {
+	return isAncestor(repo, commit, "refs/heads/"+t.Branch()) && !isAncestor(repo, commit, start)
+}
+
 // sentToACall is the record that a call was sent to move t's branch to onto, the
 // latest commit of the base g. stopped says crew's own rebase there stopped first.
 func (idx Branches) sentToACall(t Task, g *givenBase, onto string, stopped bool, repo string) *BaseFollowed {
-	sent := &BaseFollowed{Given: g.ID, ByCall: true, Onto: onto, Stopped: stopped}
+	sent := &BaseFollowed{Given: g.ID, Onto: onto, Stopped: stopped}
 	others := append(idx.fromOtherBases(t, g, repo), t.Get("base_sha"))
 	for _, i := range g.given {
 		others = append(others, i.BaseGiven().Start)
 	}
 	for _, commit := range others {
-		if isAncestor(repo, commit, "refs/heads/"+t.Branch()) && !isAncestor(repo, commit, onto) && !slices.Contains(sent.Leaves, commit) {
+		if heldPast(t, commit, onto, repo) && !slices.Contains(sent.Leaves, commit) {
 			sent.Leaves = append(sent.Leaves, commit)
 		}
 	}
@@ -122,14 +125,10 @@ func (idx Branches) sentToACall(t Task, g *givenBase, onto string, stopped bool,
 func (g *givenBase) calls() []*BaseFollowed {
 	var calls []*BaseFollowed
 	for _, r := range g.Settled() {
-		calls = append(calls, r.BaseFollowed()) // each is ByCall: any other ends the base's turn (givenBase)
+		calls = append(calls, r.BaseFollowed()) // each is byCall: any other ends the base's turn (givenBase)
 	}
 	return calls
 }
-
-// mayHoldOthersWork says whether the branch may hold another task's commits that the
-// base lacks, which the task's own work may need.
-func (g *givenBase) mayHoldOthersWork() bool { return g.stacked || g.moved }
 
 // takenBy says whether crew can try r, the rebase onto the base, itself: it loses no
 // work of another task's. It's false when r is the zero rebase, as it is for a base
@@ -170,12 +169,12 @@ func (d driver) baseToFollow(p *Project) (*givenBase, error) {
 	}
 	g := idx.givenBase(t, records, repo)
 	if g == nil {
-		return nil, d.noteRestacked(p)
+		return nil, d.noteRestacked(p, idx)
 	}
 	if idx.nothingToLeave(t, g, repo) {
-		err = d.noteRestacked(p)
+		err = d.noteRestacked(p, idx)
 	} else if start := idx.startAfterCall(t, g, repo); start != "" {
-		err = d.recordOnBase(p, start)
+		err = d.recordOnBase(idx, start)
 	} else {
 		if start := g.first().Start; !g.moved && start != t.Get("base_sha") {
 			if err = moveBaseSHA(t, start); err == nil {
@@ -191,6 +190,17 @@ func (d driver) baseToFollow(p *Project) (*givenBase, error) {
 		add(&BaseFollowed{Given: g.ID})
 		return nil
 	})
+}
+
+// offBaseGiven is offBase for the task given the base given, if any. When someone has
+// moved the branch, crew may find no start to rebase from: the call it goes to finds
+// out where that is.
+func (d driver) offBaseGiven(p *Project, given *givenBase) (offBase, error) {
+	off, err := d.offBase(p, d.task)
+	if given != nil && given.moved {
+		err = nil
+	}
+	return off, err
 }
 
 // leftOffBase is the wait of a task whose branch a call was to take to its base,

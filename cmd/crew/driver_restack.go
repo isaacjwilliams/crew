@@ -50,7 +50,7 @@ func (d driver) followBase(records []Record, step worker.WithUser) (*stepMove, e
 		return nil, nil
 	}
 	reason := idx.restackReason(t, repo)
-	if given != nil && given.mayHoldOthersWork() {
+	if given != nil && (given.stacked || given.moved) { // the branch may hold another task's commits
 		reason = "the task belongs on " + idx.effectiveBase(t) + " now"
 	}
 	if reason != "" {
@@ -64,8 +64,8 @@ func (d driver) followBase(records []Record, step worker.WithUser) (*stepMove, e
 		case idx.parentNeedsRestack(t, repo):
 			return waits("%s, and %s needs a restack of its own first", reason, t.Base())
 		case given != nil:
-			off, err := d.offBase(p, t)
-			if err != nil && !given.moved { // a call finds out where a moved branch starts
+			off, err := d.offBaseGiven(p, given)
+			if err != nil {
 				return nil, err
 			}
 			if given.waitsForSomeone(off.rebase, repo) {

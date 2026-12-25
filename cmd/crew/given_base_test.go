@@ -29,7 +29,7 @@ func TestAGivenBaseIsFollowedOnce(t *testing.T) {
 		since Payload
 		want  bool
 	}{
-		{"a call was sent", &BaseFollowed{ByCall: true, Onto: r.start}, true},
+		{"a call was sent", &BaseFollowed{Onto: r.start}, true},
 		{"its branch was found there", &BaseFollowed{}, false},
 		{"crew rebased its branch", &Restack{Onto: r.parent, NewBase: "agent/other"}, false},
 		{"crew began a rebase that didn't last", &Restack{Onto: r.squashed, NewBase: "agent/other"}, true},
@@ -97,7 +97,7 @@ func TestWhereABranchStartsAfterACall(t *testing.T) {
 		{"merged with the base, its old parent's commits kept", baseMerged, onto, ""},
 		{"moved onto a base that has taken in its old parent", r.childOn(withParent), withParent, withParent},
 	} {
-		idx, child, records := r.givenOther(PROpen, c.other, &BaseFollowed{ByCall: true, Onto: onto, Leaves: []string{r.parent}})
+		idx, child, records := r.givenOther(PROpen, c.other, &BaseFollowed{Onto: onto, Leaves: []string{r.parent}})
 		r.git("update-ref", "refs/heads/agent/child", c.branch)
 		if got := idx.startAfterCall(child, idx.givenBase(child, records, r.repo), r.repo); got != c.want {
 			t.Errorf("%s: the branch starts at %q, want %q", c.name, got, c.want)
@@ -143,7 +143,7 @@ func TestTakenBy(t *testing.T) {
 // crew can make the move itself and hasn't tried.
 func TestWaitsForSomeone(t *testing.T) {
 	r := newParentAndChild(t)
-	sent, stopped := &BaseFollowed{ByCall: true, Onto: r.squashed}, &BaseFollowed{ByCall: true, Onto: r.squashed, Stopped: true}
+	sent, stopped := &BaseFollowed{Onto: r.squashed}, &BaseFollowed{Onto: r.squashed, Stopped: true}
 	for _, c := range []struct {
 		name   string
 		calls  []Payload // the calls sent to take the branch there, oldest first

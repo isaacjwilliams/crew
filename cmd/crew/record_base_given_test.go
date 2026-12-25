@@ -6,15 +6,14 @@ import (
 
 func TestBaseGivenRecordRefusals(t *testing.T) {
 	const refusal = "a base_given record needs another base than the task had, and the commit its own work starts at"
-	const call = "a base_followed record has the commit the branch was to move to when a call was sent, and says no more of a call when none was"
+	const call = "a base_followed record of a call needs the commit the branch was to move to"
 	checkPayloadRefusals(t, map[string]string{
-		`"base_given":{"from":"agent/a","to":"main"}`:                          refusal,
-		`"base_given":{"from":"main","to":"main","start":"1111111"}`:           refusal,
-		`"base_followed":{"given":"aaaaaaaa","by_call":true}`:                  call,
-		`"base_followed":{"given":"aaaaaaaa","onto":"1111111"}`:                call,
-		`"base_followed":{"given":"aaaaaaaa","stopped":true}`:                  call,
-		`"base_followed":{"given":""}`:                                         "a base_followed record needs its base_given",
-		`"base_followed":{"given":"aaaaaaaa","by_call":true,"onto":"1111111"}`: "it follows aaaaaaaa, which no line adds as a given base",
+		`"base_given":{"from":"agent/a","to":"main"}`:                refusal,
+		`"base_given":{"from":"main","to":"main","start":"1111111"}`: refusal,
+		`"base_followed":{"given":"aaaaaaaa","stopped":true}`:        call,
+		`"base_followed":{"given":"aaaaaaaa","leaves":["1111111"]}`:  call,
+		`"base_followed":{"given":""}`:                               "a base_followed record needs its base_given",
+		`"base_followed":{"given":"aaaaaaaa","onto":"1111111"}`:      "it follows aaaaaaaa, which no line adds as a given base",
 	})
 }
 

@@ -146,12 +146,10 @@ func (f testCrew) wantOwnCommitsOn(t *testing.T, task Task, base string) {
 }
 
 // A task given a base while its branch is off it goes to a call, which is told what
-// to keep: the task's own work may need the old parent's. TestAGivenBaseTakesNoCall
-// has when crew tries the move itself. The call comes whatever became of the parent,
-// and wherever the PR is, and crew leaves the branch and the PR as they were for it.
-// TestAStepLeavesAnAbandonedParent has the steps whose parent was abandoned.
+// to keep: the task's own work may need the old parent's. The call comes wherever the
+// PR is, and crew leaves the branch and the PR as they were for it. TestTakenBy has
+// when crew tries the move itself.
 func TestAGivenBaseGoesToACall(t *testing.T) {
-	abandon := func(t *testing.T, f testCrew) { f.set(t, f.parent(), "status", string(Abandoned)) }
 	give := func(base string) func(t *testing.T, f testCrew, task Task) {
 		return func(t *testing.T, f testCrew, task Task) { f.giveBase(t, task, base) }
 	}
@@ -161,15 +159,7 @@ func TestAGivenBaseGoesToACall(t *testing.T) {
 		onto  string      // the branch the task belongs on then; main when empty
 	}{
 		"while its parent is live": {given: give("main")},
-		"when its parent was abandoned before": {given: func(t *testing.T, f testCrew, task Task) {
-			abandon(t, f)
-			f.giveBase(t, task, "main")
-		}},
-		"when its parent was abandoned since": {given: func(t *testing.T, f testCrew, task Task) {
-			f.giveBase(t, task, "main")
-			abandon(t, f)
-		}},
-		"at a step": {given: give("main"), step: worker.Observing{}},
+		"at a step":                {given: give("main"), step: worker.Observing{}},
 		"with no PR": {given: func(t *testing.T, f testCrew, task Task) {
 			f.fakes.gh.PRs = nil
 			f.set(t, task, "pr", "", "pr_base", "", "pr_state", "", "pr_mode", "none")
@@ -189,20 +179,6 @@ func TestAGivenBaseGoesToACall(t *testing.T) {
 			f.mergeCommit(t, otherBranch)
 			f.set(t, other, "status", string(Merged))
 		}},
-		"when its parent has merged, and the base lacks its work": {given: func(t *testing.T, f testCrew, task Task) {
-			f.otherTask(t, otherBranch)
-			parentSquashMerged(t, f)
-			f.giveBase(t, task, otherBranch)
-		}, onto: otherBranch},
-		"when its parent has merged, and the base has its work but is no task's branch": {given: func(t *testing.T, f testCrew, task Task) {
-			parentSquashMerged(t, f)
-			f.giveBase(t, task, "main")
-		}},
-		"when the base has the work of a parent that hasn't merged": {given: func(t *testing.T, f testCrew, task Task) {
-			f.otherTask(t, otherBranch)
-			f.pushFromElsewhere(t, otherBranch, "parent.go", "package a // the parent's first\n", "parent2.go", "package a // the parent's second\n")
-			f.giveBase(t, task, otherBranch)
-		}, onto: otherBranch},
 		"when its parent was put on the task's branch": {given: func(t *testing.T, f testCrew, task Task) {
 			f.otherTask(t, otherBranch)
 			f.giveBase(t, task, otherBranch)
@@ -258,23 +234,18 @@ func TestABranchMovedSinceItsBaseWasGivenGoesToACall(t *testing.T) {
 			f.giveBase(t, task, parentBranch)
 		}, parentBranch},
 	} {
-		for at, step := range map[string]worker.Step{"with the user": worker.WithUser{}, "at a step": worker.Observing{}} {
-			t.Run(name+"/"+at, func(t *testing.T) {
-				f, task, _ := handedOverOnAParent(t)
-				f.otherTask(t, otherBranch)
-				c.move(t, f, task)
-				before, moves := f.branchState(t), []string{moveConflicted}
-				if at == "with the user" {
-					moves = []string{"ParentMoved", moveConflicted}
-				}
-				entered := f.followed(t, task, step, moves...)
-				if want := "the task's base is " + c.onto + " now: move the branch onto " + f.tipOf(t, c.onto) + ", keeping only the task's own commits. Someone has moved the branch since the task was given another base, so crew can't tell which commits those are"; entered.Why != want {
-					t.Errorf("the call is told %q, want %q", entered.Why, want)
-				}
-				f.wantUntouched(t, task, before)
-				f.wantPR(t, parentBranch)
-			})
-		}
+		t.Run(name, func(t *testing.T) {
+			f, task, _ := handedOverOnAParent(t)
+			f.otherTask(t, otherBranch)
+			c.move(t, f, task)
+			before := f.branchState(t)
+			entered := f.followed(t, task, worker.WithUser{}, "ParentMoved", moveConflicted)
+			if want := "the task's base is " + c.onto + " now: move the branch onto " + f.tipOf(t, c.onto) + ", keeping only the task's own commits. Someone has moved the branch since the task was given another base, so crew can't tell which commits those are"; entered.Why != want {
+				t.Errorf("the call is told %q, want %q", entered.Why, want)
+			}
+			f.wantUntouched(t, task, before)
+			f.wantPR(t, parentBranch)
+		})
 	}
 }
 
@@ -301,60 +272,57 @@ func TestATaskWhoseCallReachedItsGivenBaseIsBackWithTheUser(t *testing.T) {
 // follow keep what it left, call nobody else, and hand nothing over: drive.log
 // says who the task waits for.
 func TestABranchACallLeftOffItsGivenBaseWaits(t *testing.T) {
-	mergesTheBase := func(wt gitRepo) {
-		wt.git("merge", "-q", "--no-edit", "-X", "ours", "origin/"+otherBranch)
-	}
+	commitsMore := func(wt gitRepo) { wt.commit("more", "more.go", "package a // more\n") }
 	for left, c := range map[string]struct {
 		base   string
+		step   worker.Step                    // WithUser when nil
 		before func(t *testing.T, f testCrew) // what became of the old parent before the base was given
 		call   func(wt gitRepo)
 	}{
-		"with a commit more":   {base: "main", call: func(wt gitRepo) { wt.commit("more", "more.go", "package a // more\n") }},
-		"merged with the base": {base: otherBranch, call: mergesTheBase},
+		"with a commit more":            {base: "main", call: commitsMore},
+		"with a commit more, at a step": {base: "main", step: worker.Observing{}, call: commitsMore},
 		"merged with a base that has a merged parent's work, and conflicts": {base: otherBranch, before: func(t *testing.T, f testCrew) {
 			parentSquashMerged(t, f)
 			gitRepo{t, f.origin}.git("branch", "-f", otherBranch, "main")
 			f.pushFromElsewhere(t, otherBranch, "page.go", "package a // the other's pages\n")
-		}, call: mergesTheBase},
+		}, call: func(wt gitRepo) { wt.git("merge", "-q", "--no-edit", "-X", "ours", "origin/"+otherBranch) }},
 	} {
-		for at, step := range map[string]worker.Step{"with the user": worker.WithUser{}, "at a step": worker.Observing{}} {
-			t.Run(left+"/"+at, func(t *testing.T) {
-				f, task, _ := handedOverOnAParent(t)
-				f.otherTask(t, otherBranch)
-				if c.before != nil {
-					c.before(t, f)
+		t.Run(left, func(t *testing.T) {
+			f, task, _ := handedOverOnAParent(t)
+			f.otherTask(t, otherBranch)
+			if c.before != nil {
+				c.before(t, f)
+			}
+			f.giveBase(t, task, c.base)
+			var resolved worker.Step
+			if c.step == nil {
+				f.followed(t, task, worker.WithUser{}, "ParentMoved", moveConflicted)
+				resolved = worker.ResolvingRestack{}.Resolved(worker.Resolved{})
+			} else {
+				f.followed(t, task, c.step, moveConflicted)
+				resolved = f.resolving(t, task).Resolved(worker.Resolved{})
+			}
+			wt := gitRepo{t, f.worktree()}
+			c.call(wt)
+			leftAt := wt.git("rev-parse", "HEAD")
+			f.enter(t, task, resolved)
+			for n := range 3 {
+				records, logged := len(recordsAfter(t, task, 0)), len(f.driveLog(t))
+				if to := f.driveOn(t, task); to != "" {
+					t.Fatalf("driver %d came to the work of %q, want it to wait", n+1, to)
 				}
-				f.giveBase(t, task, c.base)
-				var resolved worker.Step
-				if _, withUser := step.(worker.WithUser); withUser {
-					f.followed(t, task, step, "ParentMoved", moveConflicted)
-					resolved = worker.ResolvingRestack{}.Resolved(worker.Resolved{})
-				} else {
-					f.followed(t, task, step, moveConflicted)
-					resolved = f.resolving(t, task).Resolved(worker.Resolved{})
+				if added := recordsAfter(t, task, records); len(added) != 0 {
+					t.Errorf("driver %d recorded %+v, want nothing", n+1, added)
 				}
-				wt := gitRepo{t, f.worktree()}
-				c.call(wt)
-				leftAt := wt.git("rev-parse", "HEAD")
-				f.enter(t, task, resolved)
-				for n := range 3 {
-					records, logged := len(recordsAfter(t, task, 0)), len(f.driveLog(t))
-					if to := f.driveOn(t, task); to != "" {
-						t.Fatalf("driver %d came to the work of %q, want it to wait", n+1, to)
-					}
-					if added := recordsAfter(t, task, records); len(added) != 0 {
-						t.Errorf("driver %d recorded %+v, want nothing", n+1, added)
-					}
-					if here := wt.git("rev-parse", testBranch); here != leftAt || f.originsBranch(t) != leftAt {
-						t.Errorf("after driver %d the branch is at %s here and %s on origin, want %s, where the call left it", n+1, here, f.originsBranch(t), leftAt)
-					}
-					f.wantPR(t, parentBranch)
-					if log := f.driveLog(t)[logged:]; !strings.Contains(log, resolved.Name()+" waits on someone to move the branch") || !strings.Contains(log, "left the branch off "+c.base) {
-						t.Errorf("driver %d's drive.log says\n%s\nwant whom the task waits on, and why", n+1, log)
-					}
+				if here := wt.git("rev-parse", testBranch); here != leftAt || f.originsBranch(t) != leftAt {
+					t.Errorf("after driver %d the branch is at %s here and %s on origin, want %s, where the call left it", n+1, here, f.originsBranch(t), leftAt)
 				}
-			})
-		}
+				f.wantPR(t, parentBranch)
+				if log := f.driveLog(t)[logged:]; !strings.Contains(log, resolved.Name()+" waits on someone to move the branch") || !strings.Contains(log, "left the branch off "+c.base) {
+					t.Errorf("driver %d's drive.log says\n%s\nwant whom the task waits on, and why", n+1, log)
+				}
+			}
+		})
 	}
 }
 
@@ -437,12 +405,21 @@ func TestABaseGivenByASplit(t *testing.T) {
 // A hand-over waits for the branch of a base the task was given to reach origin:
 // until then the task isn't on its base, and crew can't tell what the move takes.
 func TestAHandOverWaitsForAGivenBaseToReachOrigin(t *testing.T) {
-	f, task, _ := handedOverOnAParent(t)
-	reportTask(t, f.Crew, "p", "002-other", false, "project: p", "status: working", "base: main", "branch: "+otherBranch)
-	f.giveBase(t, task, otherBranch)
-	f.followed(t, task, worker.HandingOver{})
-	if log := f.driveLog(t); !strings.Contains(log, "origin has no branch "+otherBranch) {
-		t.Errorf("drive.log says\n%s\nwant what the hand-over waits for", log)
+	for _, builtOn := range []string{parentBranch} {
+		t.Run("built on "+builtOn, func(t *testing.T) {
+			f, task, _ := handedOverOnAParent(t)
+			if builtOn == "main" {
+				f.moveBranch(t, task, "origin/main")
+				f.set(t, task, "base", "main", "base_sha", f.tipOf(t, "main"))
+				f.prTargets(t, task, "main")
+			}
+			reportTask(t, f.Crew, "p", "002-other", false, "project: p", "status: working", "base: main", "branch: "+otherBranch)
+			f.giveBase(t, task, otherBranch)
+			f.followed(t, task, worker.HandingOver{})
+			if log := f.driveLog(t); !strings.Contains(log, "origin has no branch "+otherBranch) {
+				t.Errorf("drive.log says\n%s\nwant what the hand-over waits for", log)
+			}
+			f.wantPR(t, builtOn)
+		})
 	}
-	f.wantPR(t, parentBranch)
 }
