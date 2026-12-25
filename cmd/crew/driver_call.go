@@ -22,7 +22,7 @@ import (
 // A step that has had its tries gets no call: crew asks what to do instead.
 func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 	asks := step.Call()
-	tried := triesAt(p.records, p.at)
+	tried := triesAt(p.records, p.at, d.reads)
 	if tried.count >= maxTries {
 		return d.askAtLimit(step, tried)
 	}

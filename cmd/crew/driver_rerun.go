@@ -54,13 +54,14 @@ func stepBefore(records []Record, at Record) (before Record, since []Record) {
 	return before, entries[first : i+1]
 }
 
-// triesAt are the tries of the step entered at the record at.
-func triesAt(records []Record, at Record) tries {
+// triesAt are the tries of the step entered at the record at. A reviewer's count
+// only for the range it was asked to read, reads, which is zero at other steps.
+func triesAt(records []Record, at Record, reads reviewRange) tries {
 	calls := callsSince(records, at)
 	var tried tries
 	for _, r := range inOrder(records) {
 		e := r.CallEnded()
-		if e == nil || !calls[e.Call] {
+		if e == nil || !calls[e.Call] || rangeOfCall(records, e.Call) != reads {
 			continue
 		}
 		switch e.Outcome {

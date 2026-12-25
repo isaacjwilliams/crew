@@ -15,8 +15,8 @@ import (
 // review goes on without it. A Claude reviewer that did return, but whose return
 // crew refused, is asked again up to maxTries, as at any step. Codex has no
 // session to ask again in, so a report of its that crew can't take is no return.
-// The Claude reviewer's runs are counted across drivers. Codex's start over with
-// each driver.
+// The Claude reviewer's runs for one range are counted across drivers. Codex's
+// start over with each driver.
 const reviewerTries = 2
 
 // review runs the reviewers of the task at p, which is at step. crew can't
@@ -161,7 +161,7 @@ func (d driver) claudeReport(step worker.Reviewing, given reviewerBrief) (report
 			}
 			return ret.Result, false, nil
 		}
-		if triesAt(p.records, p.at).noReturn >= reviewerTries {
+		if triesAt(p.records, p.at, d.reads).noReturn >= reviewerTries {
 			return nil, false, nil
 		}
 		if err := given.freshCopy(); err != nil {

@@ -402,7 +402,7 @@ func TestDriverMakesACallThatNeverStarted(t *testing.T) {
 			}
 			wantMade(t, callsMade(t, task, a), want)
 			records := recordsAfter(t, task, 0)
-			if tried := triesAt(records, records[0]); tried.count != 1 {
+			if tried := triesAt(records, records[0], reviewRange{}); tried.count != 1 {
 				t.Errorf("the calls count as %d tries, want 1", tried.count)
 			}
 		})

@@ -427,14 +427,16 @@ func TestTheNextDriverTakesTheReportADeadOneLeft(t *testing.T) {
 func TestAReviewHoldsOnlyAReportOnItsOwnRange(t *testing.T) {
 	reports, refused := agenttest.Returns(claudeReports()), agenttest.Returns(returnsNoFindings)
 	move := func(wt gitRepo) { wt.commit("Expire the cache", "cache.go", "package b\n") }
+	reviewThenMove := func(t *testing.T, f testCrew, task Task, a *watchedAgent, wt gitRepo) {
+		f.runReviewers(t, task, a, "")
+		move(wt)
+	}
 	for name, c := range map[string]struct {
 		before []agenttest.Outcome // the runs made for the old range
 		first  func(t *testing.T, f testCrew, task Task, a *watchedAgent, wt gitRepo)
 	}{
-		"the branch moved after a report": {[]agenttest.Outcome{reports}, func(t *testing.T, f testCrew, task Task, a *watchedAgent, wt gitRepo) {
-			f.runReviewers(t, task, a, "")
-			move(wt)
-		}},
+		"the branch moved after a report":                {[]agenttest.Outcome{reports}, reviewThenMove},
+		"the branch moved after its runs gave no return": {[]agenttest.Outcome{agenttest.Exits(), agenttest.Exits()}, reviewThenMove},
 		"the branch moved after a refused return": {[]agenttest.Outcome{refused}, func(t *testing.T, f testCrew, task Task, a *watchedAgent, wt gitRepo) {
 			f.leaveACall(t, task, a, func() { <-a.exited })
 			move(wt)
@@ -458,8 +460,8 @@ func TestAReviewHoldsOnlyAReportOnItsOwnRange(t *testing.T) {
 			if err != nil || len(got.Findings) != 1 || len(a.started) != len(c.before)+1 {
 				t.Fatalf("the review = %+v, %v after %d runs, want the report of run %d", got, err, len(a.started), len(c.before)+1)
 			}
-			if last := a.started[len(c.before)]; last.Resume || !strings.Contains(last.Prompt, "# Review a change") {
-				t.Errorf("the run for the new range is %+v, want a fresh session with its brief", last)
+			if last := a.started[len(c.before)]; last.Resume || !strings.Contains(last.Prompt, "# Review a change") || strings.Contains(last.Prompt, "crew refused") {
+				t.Errorf("the run for the new range is %+v, want a fresh session with its brief alone", last)
 			}
 		})
 	}
