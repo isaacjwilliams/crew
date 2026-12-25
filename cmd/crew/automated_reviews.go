@@ -227,9 +227,9 @@ func (r AutomatedReview) reported(reviewer string) bool {
 func (r AutomatedReview) noneReported() bool { return len(r.Failed) == len(r.Reviewers) }
 
 // A finding of an automated review: its number in the review, the severity the
-// review agreed on and the labels on it, then what the worker did about it. It
-// is also the payload of a finding record, which holds what the review agreed
-// on and names the review's record. What the worker did, and the user's
+// review gave it and the labels on it, then what the worker did about it. It
+// is also the payload of a finding record, which holds what the review gave
+// and names the review's record. What the worker did, and the user's
 // decision, are records of their own (FindingOutcome, UserDecided). Read with
 // them (recordedFinding.judged), its severity and labels are the author's once
 // the author has given a verdict.
@@ -257,7 +257,7 @@ type Finding struct {
 	// stands.
 	Repeats string `json:"repeats,omitempty"`
 
-	// ReviewerSeverity is the severity the review agreed on, even when Severity
+	// ReviewerSeverity is the severity the review gave it, even when Severity
 	// is the author's. recordedFinding.judged sets it: it's empty on a record's
 	// own Finding, whose Severity is the reviewer's.
 	ReviewerSeverity Severity `json:"-"`
@@ -268,9 +268,9 @@ type Finding struct {
 	Decided bool `json:"-"`
 }
 
-// The agreed severity of a finding, as pr-review's SKILL.md step 7 settles it:
-// one that a reviewer holds it at, or how it stands when no reviewer does
-// (withdrawn) or the user has to settle it (disputed, uncertain).
+// The severity of a finding: one that a reviewer holds it at or, as pr-review's
+// SKILL.md step 7 settles it, how it stands when no reviewer does (withdrawn) or
+// the user has to settle it (disputed, uncertain).
 type Severity string
 
 const (
