@@ -1,0 +1,333 @@
+package main
+
+// The live view of a task's calls: what the running call does, as it does it,
+// and what the task waits on between calls. It only reads, so it works whether
+// or not a driver runs the task. No command opens it yet:
+// plans/worker-state-machine.md says when crew attach will.
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
+)
+
+// watchCalls shows t's calls until the user quits. a made them. Tests give it
+// options, for a program with no terminal.
+func (c *Crew) watchCalls(t Task, a agent.Agent, opts ...tea.ProgramOption) error {
+	return runView(newAttachView(c, t, a), opts...)
+}
+
+// attachView is the live view of a task's calls. Each beat reads what's new and
+// adds it to the transcript.
+type attachView struct {
+	// d knows where the task is and where its calls write. The view only asks it:
+	// it takes no driver lock and makes no move.
+	d   driver
+	now func() time.Time
+
+	opened    bool // whether it has shown where the task is
+	place     taskPlace
+	call      Record     // the call it follows; its ID is "" before the first
+	output    callOutput // what it has read of that call's output
+	logOffset int        // how much of drive.log it has read
+	shown     callTranscript
+	problems  []string // why it couldn't read all there is, at the latest beat
+	before    []string // and at the one before
+
+	width, height int
+	head          []string        // the top line, on as many screen lines as it takes
+	lines         []string        // the transcript's
+	top           int             // the first line on the screen
+	atEnd         bool            // it stays at the end as lines come
+	scrolledTo    transcriptPlace // where the first line was when last scrolled
+}
+
+func newAttachView(c *Crew, t Task, a agent.Agent) *attachView {
+	m := &attachView{d: driver{Crew: c, task: t, agent: a}, now: time.Now, width: 80, height: 24, atEnd: true}
+	m.read()
+	return m
+}
+
+func (m *attachView) Init() tea.Cmd { return nil }
+
+func (m *attachView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case beat:
+		m.read()
+	case tea.WindowSizeMsg:
+		width := max(1, msg.Width)
+		m.top = m.shown.lineOf(m.scrolledTo, width)
+		m.width, m.height = width, msg.Height
+		m.layOut()
+	case tea.MouseWheelMsg:
+		switch msg.Button {
+		case tea.MouseWheelUp:
+			m.scroll(-min(wheelStep, m.bodyHeight()))
+		case tea.MouseWheelDown:
+			m.scroll(min(wheelStep, m.bodyHeight()))
+		}
+	case tea.KeyPressMsg:
+		switch msg.String() {
+		case "up", "k":
+			m.scroll(-1)
+		case "down", "j":
+			m.scroll(1)
+		case "pgup":
+			m.scroll(-m.bodyHeight())
+		case "pgdown":
+			m.scroll(m.bodyHeight())
+		case "home", "g":
+			m.scroll(-len(m.lines))
+		case "end", "G":
+			m.scroll(len(m.lines))
+		case "q", "ctrl+c":
+			return m, tea.Quit
+		}
+	}
+	return m, nil
+}
+
+// read adds what's new since the last read to the transcript: the rest of what
+// the call it follows wrote, then each later call in turn, and crew's own
+// lines. It opens on the task's last call. When the call it follows goes off the
+// record, it opens afresh: the driver puts the records back when it can't commit
+// them.
+//
+// The records say what order the calls come in, but crew's lines hold only the
+// minute they came, and what a call did holds no time at all. So those lines go
+// before a call that starts, and otherwise after what the calls did.
+func (m *attachView) read() {
+	m.before, m.problems = m.problems, nil
+	defer m.layOut()
+	place, err := m.d.current()
+	if err != nil {
+		m.problem(err)
+		return
+	}
+	m.place = place
+	calls := slices.DeleteFunc(inOrder(place.records), func(r Record) bool { return r.Called() == nil })
+	followed := slices.IndexFunc(calls, func(r Record) bool { return r.ID == m.call.ID })
+	if followed < 0 && m.call.ID != "" {
+		m.call, m.output, m.logOffset, m.shown = Record{}, callOutput{}, 0, callTranscript{}
+		m.before, m.atEnd, m.opened = nil, true, false
+	}
+	from := max(0, followed) // with none followed yet, every call is new
+	if !m.opened {
+		from = max(0, len(calls)-1)
+	}
+	for _, call := range calls[from:] {
+		if call.ID != m.call.ID {
+			// On opening, the lines so far may be about the wait since the last
+			// call, so they go before it only when it's running.
+			if m.opened || place.open != nil {
+				m.readCrewsLines()
+			}
+			m.call, m.output = call, callOutput{}
+			m.shown.newCall(m.heading())
+		}
+		m.readCall()
+	}
+	m.readCrewsLines()
+	m.shown.stands(m.standing())
+	m.opened = true
+}
+
+// readCall adds what the call has done since the last read.
+func (m *attachView) readCall() {
+	events, err := m.output.readEvents(m.d.agent, m.d.specToRead(m.place.records, m.call))
+	m.problem(err)
+	for _, e := range events {
+		m.shown.tell(e)
+	}
+}
+
+// readCrewsLines adds the whole lines crew has written in drive.log since the
+// last read. The file stays small: crew writes a line there now and then.
+func (m *attachView) readCrewsLines() {
+	b, err := os.ReadFile(m.d.driveLog())
+	m.problem(err)
+	b = b[min(m.logOffset, len(b)):]
+	whole := b[:bytes.LastIndexByte(b, '\n')+1]
+	m.logOffset += len(whole)
+	m.shown.crewSaid(string(whole))
+}
+
+// problem tells why something couldn't be read, once for as long as it lasts. A
+// file that isn't there is no problem: nothing has been written to it yet.
+func (m *attachView) problem(err error) {
+	if err == nil || errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	why := "crew couldn't read all there is to show: " + err.Error()
+	if !slices.Contains(m.before, why) && !slices.Contains(m.problems, why) {
+		m.shown.add("", entry{text: why, style: boldText})
+	}
+	m.problems = append(m.problems, why)
+}
+
+// heading says which call the lines under it are from, and where its output is
+// when that's not here.
+func (m *attachView) heading() string {
+	called := m.call.Called()
+	heading := fmt.Sprintf("Call %s: the %s, for %s, at %s", m.call.ID, called.Role, m.callsStep(), m.call.At.Local().Format(logTime))
+	if called.Host != m.d.Host {
+		heading += fmt.Sprintf(". It ran on %s, and what it wrote is there", called.Host)
+	}
+	return heading
+}
+
+// callsStep names the step the call was made in.
+func (m *attachView) callsStep() string { return stepOf(m.place.records, m.call).Step }
+
+// topLine says which step the task is in, how long its call has run, and the
+// context and cost so far. The agent gives those only as each turn ends, so it
+// says as of when they are. A call with no end on record counts as running: the
+// view can't tell when its driver has died.
+func (m *attachView) topLine() string {
+	if m.place.step == nil {
+		return m.d.task.ID()
+	}
+	top := m.d.task.ID() + " · " + m.place.step.Name() + " · "
+	called := m.call.Called()
+	if called == nil {
+		return top + "no call yet"
+	}
+	if m.place.open == nil {
+		end := m.lastEnd()
+		return top + "last call ran for " + ranFor(m.call.At, end.lastActive()) + usageText(end.CallEnded().Usage, "")
+	}
+	top += "call has run for " + ranFor(m.call.At, m.now())
+	if called.Host != m.d.Host {
+		return top // its context and cost are with its output, on that host
+	}
+	if m.output.last != nil {
+		return top + usageText(spentAlone(m.place.records, called.Session, m.output.last.Usage), " as of the end of its last turn")
+	}
+	if last, ok := lastContextReport(m.place.records, called.Session); ok {
+		return top + fmt.Sprintf(" · %s as of %s, when its session's last call ended · its cost comes when its first turn ends",
+			contextSize(last.CallEnded().Usage.Context), last.lastActive().Local().Format(logTime))
+	}
+	return top + " · its context and cost come when its first turn ends"
+}
+
+// lastEnd is the end of the last call. There is one whenever a call was made
+// and none is open.
+func (m *attachView) lastEnd() Record {
+	end, _ := endOf(m.place.records, m.call.ID)
+	return end
+}
+
+// ranFor is how long a call that started at start ran, or has run: "12m4s".
+func ranFor(start, end time.Time) string {
+	return max(0, end.Sub(start)).Truncate(time.Second).String()
+}
+
+// usageText is a call's context and cost, for the top line, and as of when.
+func usageText(u agent.Usage, asOf string) string {
+	if u.Total().Tokens() == 0 {
+		return " · it reported no context or cost"
+	}
+	return " · " + contextSize(u.Context) + " · " + formatDollars(u.Total().Dollars) + asOf
+}
+
+// standing says how the last call ended and what the task waits on, or nothing
+// while a call runs.
+func (m *attachView) standing() string {
+	if m.place.step == nil || m.place.open != nil {
+		return ""
+	}
+	if m.call.Called() == nil {
+		return m.waitsOn()
+	}
+	how := "its call returned"
+	if ended := m.lastEnd().CallEnded(); ended.Outcome != callReturned {
+		how = howItEnded(*ended)
+	}
+	return fmt.Sprintf("At %s, %s.\n%s", m.callsStep(), strings.TrimRight(how, ".\n"), m.waitsOn())
+}
+
+// waitsOn is what has to happen for the task to go on.
+func (m *attachView) waitsOn() string {
+	records, step := m.place.records, m.place.step
+	if over := m.place.over; over != nil {
+		return "The task has ended: " + over.why + "."
+	}
+	asked, _ := questionOf(records, m.place.at)
+	for _, q := range items(records, kindQuestion) {
+		if q.ID == asked.ID && q.Open() {
+			return fmt.Sprintf("It waits on the %s to answer: %s", roleName(q.WaitsOn()), q.Question().Text)
+		}
+	}
+	crewGoesOn := "Crew goes on from " + step.Name() + "."
+	switch step := step.(type) {
+	case worker.Delivered, worker.Abandoned:
+		return "The task has ended."
+	case worker.WithUser:
+		return "It waits on the user, who has its work to review."
+	case worker.WithReader:
+		return "It waits on the " + roleName(step.Reader) + ", who has its report to read."
+	case worker.SplitChosen:
+		who := leadOf(m.d.task)
+		for _, q := range ofKind(items(records, kindQuestion), QuestionOpenPieces) {
+			who = q.WaitsOn() // the lead may have handed it on
+		}
+		return "It waits on the " + roleName(who) + " to open its pieces as tasks and abandon it."
+	case worker.Stopped:
+		return "It waits on the user, who stopped it, to release it."
+	case worker.Caller:
+		if m.place.kept != nil {
+			crewGoesOn = "Crew goes on from " + step.Name() + ", to do what that return asks for."
+		} else if why := m.d.mayCall(); why != nil {
+			return "The next call, for " + step.Name() + ", waits: " + why.Error() + "."
+		}
+	}
+	// Only drive.log tells what holds crew up, and not always: a fault that stops
+	// the driver isn't in it, and its last line may be about something else.
+	if m.logOffset > 0 {
+		crewGoesOn += " Its last line above may say what holds it up."
+	}
+	return crewGoesOn
+}
+
+// layOut draws the top line and the lines for the screen's width, and keeps the
+// screen where it was, or at the end.
+func (m *attachView) layOut() {
+	m.head = (&entry{text: m.topLine(), style: boldText}).lines(m.width)
+	m.lines = m.shown.lines(m.width)
+	if m.atEnd {
+		m.top = len(m.lines)
+	}
+	m.scroll(0)
+}
+
+// scroll moves the screen by that many lines, and keeps it within the transcript.
+func (m *attachView) scroll(by int) {
+	last := max(0, len(m.lines)-m.bodyHeight())
+	m.top = min(max(0, m.top+by), last)
+	if by != 0 {
+		m.atEnd = m.top == last
+		m.scrolledTo = m.shown.placeOf(m.top, m.width)
+	}
+}
+
+// bodyHeight is how many lines are on the screen between the head and the bar.
+func (m *attachView) bodyHeight() int { return max(1, m.height-len(m.head)-1) }
+
+func (m *attachView) View() tea.View {
+	body := make([]string, m.bodyHeight())
+	copy(body, m.lines[m.top:])
+	screen := slices.Concat(m.head, body, []string{cutWithEllipsis("↑↓ scroll · end newest · q quit", m.width)})
+	v := tea.NewView(strings.Join(screen, "\n"))
+	v.AltScreen = true
+	v.MouseMode = tea.MouseModeCellMotion
+	return v
+}

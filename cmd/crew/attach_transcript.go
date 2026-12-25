@@ -45,7 +45,7 @@ const briefLines = 3
 var (
 	callHeading = lipgloss.NewStyle().Reverse(true)
 	crewsLines  = lipgloss.NewStyle().Italic(true)
-	boldText    = lipgloss.NewStyle().Bold(true)  // tool calls, and where the task stands
+	boldText    = lipgloss.NewStyle().Bold(true)  // tool calls, where the task stands, and what the view itself says
 	quietText   = lipgloss.NewStyle().Faint(true) // tool results, and what's said about the call
 )
 
