@@ -1707,7 +1707,7 @@ Crew may have died after some of the step's work on GitHub, so the next driver m
 | opening the PR | `gh pr list --head <branch>` first; an open PR is recorded, not opened again |
 | `gh pr ready`, `gh pr edit --base` | the same state twice is no change |
 | a crew rebase or merge | it starts from the branch here, and pushes with a lease on origin's branch, only over commits the branch here has held ([Who pushes](#when-origin-is-out-of-reach)); a push refused because origin moved holds up only what needs origin, as [the wait](#when-origin-is-out-of-reach) says |
-| rerunning CI | crew reruns a run's failed jobs only while the run is on its first attempt (`gh run list --json attempt`), so at most once per run; a `rerun_asked` record says GitHub took the rerun, which the list may show later, or counts the times it didn't, up to 10 |
+| rerunning CI | crew reruns a run's failed jobs only while the run is on its first attempt (`gh run list --json attempt`), so at most once per run. A `rerun_asked` record goes before each request, and another once GitHub took it. One it took is never made again; any other is made again only when the list still shows no rerun 10 minutes later, up to 3 in all |
 | the records | a move's records, its `call_ended` and its `stepped` are one commit, written together or not at all. That includes the evidence, the review and its outcomes a call returned. The exception is a wait on origin, whose `call_ended` goes first ([the wait](#when-origin-is-out-of-reach)) |
 
 Per kind of move:

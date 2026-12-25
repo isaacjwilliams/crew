@@ -68,5 +68,5 @@ a0000043 2026-11-25T14:05:00Z crew resume main.LimitLifted{Limit:"a0000037"}
 a0000044 2026-11-25T14:06:00Z crew drive after ["a0000033" "a0000037"] main.Stepped{Step:"observing", Move:"Under", Round:0, Head:"", Why:"", Data:""}
 a0000045 2026-11-25T14:07:00Z crew drive main.Question{Kind:"split", Asker:"worker", For:"user", Text:"Split it in two?", Head:""}
 a0000046 2026-11-25T14:08:00Z crew answer main.Answered{Question:"a0000045", Text:"With one change: piece 1 takes the docs too.", Choice:"split"}
-a0000047 2026-11-25T14:09:00Z crew drive main.RerunAsked{Run:20031187652, Refused:""}
-a0000048 2026-11-25T14:10:00Z crew drive main.RerunAsked{Run:20031187652, Refused:"HTTP 502: Bad Gateway"}
+a0000047 2026-11-25T14:09:00Z crew drive main.RerunAsked{Run:20031187652, Taken:false}
+a0000048 2026-11-25T14:10:00Z crew drive main.RerunAsked{Run:20031187652, Taken:true}

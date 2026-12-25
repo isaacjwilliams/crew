@@ -417,7 +417,7 @@ Transcripts aren't a documented interface, and crew reads them for whether a wor
 - A tag push's `GITHUB_SHA` is the tagged commit.
 - `gh run list --workflow <workflow> --branch main --event push --commit <sha>` lists only the run a push to `main` started on that commit, not a run a tag started on the same commit, with its latest attempt's status and its conclusion, empty until it finishes.
 - `gh run list --branch <branch> --json databaseId,workflowName,headSha,attempt,status,conclusion` lists the branch's runs, newest first, each as its latest attempt: a run whose status isn't `completed` or `waiting` goes on by itself, and its conclusion is a check's, in lower case.
-- `gh run rerun <id> --failed` starts the run's next attempt, under the same ID, and fails when GitHub refuses it.
+- `gh run rerun <id> --failed` starts the run's next attempt, under the same ID, and fails when GitHub refuses it. `gh run list` shows that attempt within 10 minutes.
 - `gh release create --notes-from-tag` reads the annotated tag's message from the local clone, so the release fetches the tag first.
 - A job whose `needs` was skipped or failed is skipped too, unless its `if:` says otherwise, as `!cancelled()` does. A job GitHub cancels for lack of a runner doesn't make `cancelled()` true.
 - A job that never got a runner has `runner_id` 0 in the REST API.

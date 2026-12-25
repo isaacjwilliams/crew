@@ -885,6 +885,7 @@ type fakeGH struct {
 	Runs     []ciRun       // the GitHub Actions runs on every branch
 	Reruns   []int         // the IDs of the runs gh run rerun ran again
 	Refuse   int           // how many more times gh run rerun fails, as for an account that can't rerun a run
+	Silent   bool          // gh run rerun fails though GitHub took the rerun, as when its answer is lost
 	Behind   []ciRun       // what gh run list lists while it's behind Runs
 	Down     bool          // GitHub can't be reached
 	NoEdits  bool          // gh pr edit fails, of a body or a base, as for an account that can't edit the PR
@@ -976,6 +977,10 @@ func (g *fakeGH) run(args []string, dir string, stdin io.Reader, stdout, stderr 
 		g.Reruns = append(g.Reruns, g.Runs[i].ID)
 		g.Runs[i].Attempt++
 		g.Runs[i].Status, g.Runs[i].Conclusion = "queued", ""
+		if g.Silent {
+			fmt.Fprintln(stderr, "unexpected EOF")
+			return true, fakeExit(1)
+		}
 		return true, nil
 	}
 	if _, ok := match(args, "config", "get", "browser"); ok {

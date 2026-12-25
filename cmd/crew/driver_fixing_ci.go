@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
@@ -243,10 +244,15 @@ const (
 	newerCommits    = "The branch has newer commits since, and CI runs on those."
 )
 
-// rerunTries is how many times crew asks GitHub for a rerun it doesn't take, one
-// for each driver, before the PR is told it needs a person. GitHub may be failing
-// for a while, or may refuse for good, and crew can't always tell which.
-const rerunTries = 10
+// rerunTries is how many times crew asks GitHub for a rerun it isn't known to have
+// taken, before the PR is told it needs a person. GitHub may be failing for a
+// while, or may refuse for good, and crew can't always tell which.
+const rerunTries = 3
+
+// rerunShows is how long GitHub has to list a rerun it took. When its answer is
+// lost, crew asks again only once that has passed with no rerun listed, so it
+// doesn't have a run rerun twice.
+var rerunShows = 10 * time.Minute
 
 // firstRed: the run is red on its first attempt, so it can have its one rerun.
 func (r ciRun) firstRed() bool { return r.Attempt == 1 && r.failed() }
@@ -270,10 +276,11 @@ func (d driver) rerunRedCI(records []Record, head string) (string, error) {
 	}
 	var waits error
 	for _, r := range runsOn(runs, head, ciRun.firstRed) {
-		taken, refused := rerunAsked(records, r.ID)
-		if taken {
-			waits = errors.Join(waits, wait{"CI", fmt.Sprintf("GitHub took the rerun of run %d, and doesn't list it yet", r.ID)})
-		} else if refused < rerunTries {
+		asks, taken := rerunAsked(records, r.ID)
+		switch {
+		case taken || len(asks) > 0 && time.Since(asks[len(asks)-1]) < rerunShows:
+			waits = errors.Join(waits, wait{"CI", fmt.Sprintf("crew asked GitHub to run the failed jobs of run %d again, and GitHub doesn't list that yet", r.ID)})
+		case len(asks) < rerunTries:
 			err := d.askForRerun(r.ID)
 			if faultsIn(err) != nil {
 				return "", err
@@ -290,23 +297,25 @@ func (d driver) rerunRedCI(records []Record, head string) (string, error) {
 	return rerunOutcome(runs, head), nil
 }
 
-// askForRerun asks GitHub to run the failed jobs of run again, and records what
-// came of it. What it returns is never nil: the wait for the rerun, or to ask
-// again, or why crew couldn't ask or record it.
+// askForRerun asks GitHub to run the failed jobs of run again, with the request on
+// record before it's sent. What it returns is never nil: the wait for the rerun,
+// or to ask again, or why crew couldn't ask or record it.
 func (d driver) askForRerun(run int) error {
-	_, err := d.gh("run", "rerun", fmt.Sprint(run), "--failed")
-	if faultsIn(err) != nil {
+	record := func(asked *RerunAsked) error {
+		return d.write(fmt.Sprintf("rerun of run %d", run), func(add func(Payload) Record) error { add(asked); return nil })
+	}
+	if err := record(&RerunAsked{Run: run}); err != nil {
 		return err
 	}
-	asked, waits := &RerunAsked{Run: run}, wait{"CI", fmt.Sprintf("GitHub Actions is running the failed jobs of run %d again", run)}
-	if err != nil {
-		asked.Refused = err.Error()
-		waits.why = fmt.Sprintf("GitHub didn't rerun the failed jobs of run %d: %v", run, err)
+	if _, err := d.gh("run", "rerun", fmt.Sprint(run), "--failed"); faultsIn(err) != nil {
+		return err
+	} else if err != nil {
+		return wait{"CI", fmt.Sprintf("GitHub didn't rerun the failed jobs of run %d: %v", run, err)}
 	}
-	if err := d.write(fmt.Sprintf("asked for a rerun of run %d", run), func(add func(Payload) Record) error { add(asked); return nil }); err != nil {
+	if err := record(&RerunAsked{Run: run, Taken: true}); err != nil {
 		return err
 	}
-	return waits
+	return wait{"CI", fmt.Sprintf("GitHub Actions is running the failed jobs of run %d again", run)}
 }
 
 // rerunOutcome is how the reruns on head went, for the PR, from the runs there,
@@ -315,7 +324,7 @@ func (d driver) askForRerun(run int) error {
 func rerunOutcome(runs []ciRun, head string) string {
 	reran := runsOn(runs, head, func(r ciRun) bool { return r.Attempt > 1 })
 	switch {
-	case len(runsOn(runs, head, ciRun.firstRed)) > 0: // GitHub never took its rerun
+	case len(runsOn(runs, head, ciRun.firstRed)) > 0: // GitHub lists no rerun of it
 		return needsRerun
 	case slices.ContainsFunc(reran, ciRun.failed):
 		return rerunFailed

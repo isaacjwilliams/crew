@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
@@ -223,57 +224,99 @@ func TestRedCIWaitsForGitHub(t *testing.T) {
 	}
 }
 
-// A rerun GitHub doesn't take is asked for again by later drivers, in case GitHub
-// was only failing. Past rerunTries the PR is told it needs a person.
-func TestARerunGitHubDoesntTakeIsAskedForAgain(t *testing.T) {
+// A rerun GitHub refuses is asked for again by a later driver, in case GitHub was
+// only failing.
+func TestARerunGitHubRefusesIsAskedForAgain(t *testing.T) {
+	listsRerunsWithin(t, 0)
+	f, task, _, red := redTask(t)
+	f.fakes.change(func() { f.fakes.gh.Refuse = 1 })
+	a := takingTurns(t, explains(flakyOn(red)))
+	f.driveTurns(t, task, a)
+	if said := f.ciComments(t); len(said) != 0 || !strings.Contains(f.driveLog(t), "run 7 cannot be rerun; Must have admin rights to Repository.") {
+		t.Errorf("crew said %q, want it to wait; drive.log holds\n%s\nwant what gh said", said, f.driveLog(t))
+	}
+	f.driveTurns(t, task, a)
+	f.finishes("success")
+	f.driveTurns(t, task, a)
+	if !slices.Equal(f.fakes.gh.Reruns, []int{7}) {
+		t.Errorf("GitHub reran %v, want run 7", f.fakes.gh.Reruns)
+	}
+	f.wantSettled(t, task, []string{"CIRed", "Explained", moveHandedOver},
+		[]string{aCIComment(red, flaky, "Nothing in this PR caused it. A rerun of the failed jobs passed.")}, 0)
+}
+
+// While GitHub lists no rerun of a run, crew asks for one again only when it
+// isn't known to have taken one, and has had rerunShows to list it. Past
+// rerunTries, the PR is told it needs a person.
+func TestWhenARerunIsAskedForAgain(t *testing.T) {
 	for name, c := range map[string]struct {
-		refuse int
+		asks   int
+		ago    time.Duration // how long ago each was
+		taken  bool
 		reruns []int
-		says   string
+		says   string // empty while crew waits
 	}{
-		"until it takes it": {rerunTries - 1, []int{7}, "A rerun of the failed jobs passed."},
-		"up to rerunTries":  {rerunTries, nil, "It needs someone to rerun it."},
+		"GitHub may still list it":     {1, rerunShows - time.Minute, false, nil, ""},
+		"GitHub would have by now":     {1, rerunShows, false, []int{7}, ""},
+		"GitHub took it":               {1, 6 * rerunShows, true, nil, ""},
+		"crew asked for the last time": {rerunTries, rerunShows, false, nil, "It needs someone to rerun it."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, _, red := redTask(t)
-			f.fakes.change(func() { f.fakes.gh.Refuse = c.refuse })
-			a := takingTurns(t, explains(flakyOn(red)))
-			for try := range rerunTries {
-				f.driveTurns(t, task, a)
-				if said := f.ciComments(t); len(said) != 0 {
-					t.Fatalf("crew said %q after asking %d times, want it to wait", said, try+1)
-				}
+			at := time.Now().Add(-c.ago)
+			for range c.asks {
+				add(t, task, Record{At: at, Payload: &RerunAsked{Run: 7}})
 			}
-			if !strings.Contains(f.driveLog(t), "run 7 cannot be rerun; Must have admin rights to Repository.") {
-				t.Errorf("drive.log holds\n%s\nwant what gh said", f.driveLog(t))
+			if c.taken {
+				add(t, task, Record{At: at, Payload: &RerunAsked{Run: 7, Taken: true}})
 			}
-			f.finishes("success")
-			f.driveTurns(t, task, a)
-			if got := f.fakes.gh.Reruns; !slices.Equal(got, c.reruns) {
-				t.Errorf("GitHub reran %v, want %v", got, c.reruns)
+			f.driveTurns(t, task, takingTurns(t, explains(flakyOn(red))))
+			var says []string
+			if c.says != "" {
+				says = []string{aCIComment(red, flaky, "Nothing in this PR caused it. "+c.says)}
 			}
-			f.wantSettled(t, task, []string{"CIRed", "Explained", moveHandedOver},
-				[]string{aCIComment(red, flaky, "Nothing in this PR caused it. "+c.says)}, 0)
+			if got := f.ciComments(t); !slices.Equal(got, says) || !slices.Equal(f.fakes.gh.Reruns, c.reruns) {
+				t.Errorf("crew said %q and reran %v, want %q and %v", got, f.fakes.gh.Reruns, says, c.reruns)
+			}
 		})
 	}
 }
 
+// listsRerunsWithin has GitHub list a rerun it took within that long, in the test.
+func listsRerunsWithin(t *testing.T, within time.Duration) {
+	was := rerunShows
+	t.Cleanup(func() { rerunShows = was })
+	rerunShows = within
+}
+
 // GitHub may list a run as it was before the rerun it took, even once the rerun
-// has failed. crew waits for the list to catch up, and doesn't rerun it again.
+// has failed. crew waits for the list to catch up, and doesn't rerun it again,
+// whether or not it heard that GitHub took the first.
 func TestARerunGitHubDoesntListYetIsWaitedFor(t *testing.T) {
-	f, task, _, red := redTask(t)
-	f.fakes.change(func() { f.fakes.gh.Behind = slices.Clone(f.fakes.gh.Runs) })
-	a := takingTurns(t, explains(flakyOn(red)))
-	f.driveTurns(t, task, a)
-	f.finishes("failure")
-	f.driveTurns(t, task, a)
-	if said := f.ciComments(t); len(said) != 0 || !slices.Equal(f.fakes.gh.Reruns, []int{7}) {
-		t.Errorf("crew said %q and reran %v, want it to wait for the one rerun", said, f.fakes.gh.Reruns)
+	for name, lose := range map[string]func(t *testing.T, f testCrew, task Task){
+		"GitHub's answer is on record": func(*testing.T, testCrew, Task) {},
+		"its answer was lost":          func(_ *testing.T, f testCrew, _ Task) { f.fakes.change(func() { f.fakes.gh.Silent = true }) },
+		"the answer's record was lost": func(t *testing.T, f testCrew, task Task) {
+			f.whileRuns([]string{"gh", "run", "rerun"}, func() { failWrite(t, task.RecordsPath(), 1) })
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, _, red := redTask(t)
+			f.fakes.change(func() { f.fakes.gh.Behind = slices.Clone(f.fakes.gh.Runs) })
+			lose(t, f, task)
+			a := takingTurns(t, explains(flakyOn(red)))
+			f.drive(task, a, stepPrompt) // fails when the record is lost
+			f.finishes("failure")
+			f.driveTurns(t, task, a)
+			if said := f.ciComments(t); len(said) != 0 || !slices.Equal(f.fakes.gh.Reruns, []int{7}) {
+				t.Errorf("crew said %q and reran %v, want it to wait for the one rerun", said, f.fakes.gh.Reruns)
+			}
+			f.fakes.change(func() { f.fakes.gh.Behind = nil })
+			f.driveTurns(t, task, a)
+			f.wantSettled(t, task, []string{"CIRed", "Explained", moveHandedOver},
+				[]string{aCIComment(red, flaky, "Nothing in this PR caused it. The rerun failed again, so it's waiting on a person.")}, 0)
+		})
 	}
-	f.fakes.change(func() { f.fakes.gh.Behind = nil })
-	f.driveTurns(t, task, a)
-	f.wantSettled(t, task, []string{"CIRed", "Explained", moveHandedOver},
-		[]string{aCIComment(red, flaky, "Nothing in this PR caused it. The rerun failed again, so it's waiting on a person.")}, 0)
 }
 
 // CI runs on the branch's newer commits, so crew reruns nothing on one it has
@@ -380,6 +423,7 @@ func TestTakenUp(t *testing.T) {
 // carries on: no finished call runs again, no run is rerun twice, the PR gets
 // one comment, and the round's cause is recorded once.
 func TestRedCICarriesOnAfterAStop(t *testing.T) {
+	listsRerunsWithin(t, 0)
 	dies := func(args ...string) func(*testing.T, testCrew, Task) {
 		return func(_ *testing.T, f testCrew, _ Task) { f.whileRuns(args, runtime.Goexit) }
 	}
@@ -394,7 +438,7 @@ func TestRedCICarriesOnAfterAStop(t *testing.T) {
 		"before the move to the step": {false, fails(1)},
 		"before the call":             {false, dies("gh", "run", "list")},
 		"before the rerun":            {false, dies("gh", "run", "rerun")},
-		"before the rerun is on record": {false, func(t *testing.T, f testCrew, task Task) {
+		"before GitHub's answer is on record": {false, func(t *testing.T, f testCrew, task Task) {
 			f.whileRuns([]string{"gh", "run", "rerun"}, func() { failWrite(t, task.RecordsPath(), 1) })
 		}},
 		"before the comment":                    {true, dies("gh", "api", comment)},
