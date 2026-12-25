@@ -212,6 +212,7 @@ const (
 	rerunFailed     = "The rerun failed again, so it's waiting on a person."
 	rerunUnfinished = "The rerun didn't finish, so it's waiting on a person."
 	needsRerun      = "It needs someone to rerun it."
+	newerCommits    = "The branch has newer commits since, and CI runs on those."
 )
 
 // firstRed: the run is red on its first attempt, so it can have its one rerun.
@@ -227,7 +228,7 @@ func (d driver) rerunRedCI(head string) (string, error) {
 		return "", err
 	}
 	if !strings.HasPrefix(now, head) {
-		return "The branch has newer commits since, and CI runs on those.", nil
+		return newerCommits, nil
 	}
 	runs, err := d.ciRuns()
 	if err != nil {

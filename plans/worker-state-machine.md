@@ -1529,7 +1529,7 @@ Four record kinds, written only by crew, in the task's records file like the oth
 type Stepped struct {
 	Step  string `json:"step"`            // the Step's Name()
 	Move  string `json:"move"`            // the method that made it ("Implemented"), or "dispatch" for the first
-	Round int    `json:"round,omitempty"` // the round the move took up
+	Round int    `json:"round,omitempty"` // the newest round the move took up its step's kind from
 	Head  string `json:"head,omitempty"`  // the branch's head when the move was made, in full
 	Why   string `json:"why,omitempty"`   // what stopped crew, when that's what led here: why it refused a hand-over, say
 	// The step's own fields (a review's number, a restack's target, the step a

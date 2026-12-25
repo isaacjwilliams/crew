@@ -420,7 +420,7 @@ func TestCICommentFollowsItsTemplate(t *testing.T) {
 		t.Fatal(err)
 	}
 	template := strings.Join(strings.Fields(string(file)), " ")
-	for _, said := range []string{rerunPassed, rerunFailed, rerunUnfinished, needsRerun} {
+	for _, said := range []string{rerunPassed, rerunFailed, rerunUnfinished, needsRerun, newerCommits} {
 		if !strings.Contains(template, notTheBranch+said) {
 			t.Errorf("the template doesn't have %q", notTheBranch+said)
 		}
