@@ -63,14 +63,14 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 			// longer to be done. The next pass makes the last move, and drive returns
 			// any error from that.
 			if over, _ := d.overNow(); over != nil {
-				d.noteWait(p.step.Name()+" was left, since "+over.why, err)
+				d.noteUndone(p.step.Name()+" was left, since "+over.why, err)
 				continue
 			}
 		}
 		// An error that holds a fault too is no wait: the next driver would only
 		// meet the fault again.
 		if w, waits := errors.AsType[wait](err); waits && faultsIn(err) == nil {
-			d.noteWait(p.step.Name()+" waits on "+w.on, err)
+			d.noteUndone(p.step.Name()+" waits on "+w.on, err)
 			return nil
 		}
 		if err != nil || rests {

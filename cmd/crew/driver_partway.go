@@ -167,7 +167,7 @@ func (d driver) awaitCall(p taskPlace, spec agent.Spec, said *callOutput) (endRe
 			return endReason, nil
 		}
 		if !done && !noted {
-			d.noteWait("waiting for a call another driver left", fmt.Errorf("%w%s", errStillWorking, seeOutput(spec)))
+			d.noteUndone("waiting for a call another driver left", fmt.Errorf("%w%s", errStillWorking, seeOutput(spec)))
 			noted = true
 		}
 	}

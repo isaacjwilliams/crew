@@ -56,7 +56,7 @@ func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (leftStep bo
 		return err
 	})
 	if leftStep || err != nil {
-		d.noteWait("the next base check has more to do", undone)
+		d.noteUndone("the next base check has more to do", undone)
 		return leftStep, err
 	}
 	fault := d.offBranchFault()
@@ -67,7 +67,7 @@ func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (leftStep bo
 			return false, undone // drive logs the waits
 		}
 	}
-	d.noteWait("the next base check has more to do", undone)
+	d.noteUndone("the next base check has more to do", undone)
 	return false, fault
 }
 

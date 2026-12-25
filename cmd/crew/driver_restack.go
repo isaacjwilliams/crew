@@ -37,7 +37,7 @@ func (d driver) followBase(records []Record, step worker.WithUser) (*stepMove, e
 		return nil, nil // its PR merged, say, and GitHub deleted its branch
 	}
 	waits := func(format string, args ...any) (*stepMove, error) {
-		d.noteWait("the move to the task's base waits", fmt.Errorf(format, args...))
+		d.noteUndone("the move to the task's base waits", fmt.Errorf(format, args...))
 		return nil, nil
 	}
 	if reason := idx.restackReason(t, repo); reason != "" {

@@ -55,9 +55,9 @@ func waitOn(out []byte, err error) wait { return originWait(whatGitSaid(string(o
 // step: it goes in drive.log, and the next driver tries again.
 func (d driver) syncWithOrigin() {
 	if d.branchIsTheDrivers() {
-		d.noteWait("the branch isn't level with origin", d.branchOnOrigin())
+		d.noteUndone("the branch isn't level with origin", d.branchOnOrigin())
 	}
-	d.noteWait("the evidence clone isn't on origin", d.evidenceOnOrigin())
+	d.noteUndone("the evidence clone isn't on origin", d.evidenceOnOrigin())
 }
 
 // branchIsTheDrivers says whether the driver may move the task's branch, here
@@ -99,7 +99,7 @@ func (d driver) fastForwardForMovedCall(p taskPlace, started string) string {
 	if err == nil {
 		here, there, err = tips(d.task.Worktree(), d.task.Branch())
 	}
-	d.noteWait("the branch isn't level with origin", err)
+	d.noteUndone("the branch isn't level with origin", err)
 	if err != nil || !holds(d.task.Worktree(), here, there) || !holds(d.task.Worktree(), there, started) {
 		return ""
 	}
@@ -364,10 +364,10 @@ func (d driver) gh(args ...string) (string, error) {
 // driveLog is the file crew's own lines about the task go in.
 func (d driver) driveLog() string { return filepath.Join(d.runsDir(), "drive.log") }
 
-// noteWait writes what waits, and why, in the task's drive.log, and says where
-// it wrote it. why is nil when nothing waits. drive.log is for people: crew
-// decides nothing from it.
-func (d driver) noteWait(what string, why error) {
+// noteUndone writes what crew left undone, for now or for good, and why, in the
+// task's drive.log, and says where it wrote it. why is nil when nothing was.
+// drive.log is for people: crew decides nothing from it.
+func (d driver) noteUndone(what string, why error) {
 	if why == nil {
 		return
 	}
