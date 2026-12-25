@@ -2,6 +2,8 @@ package main
 
 import (
 	"cmp"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -118,6 +120,27 @@ func TestAGivenBaseTakesNoCall(t *testing.T) {
 			f.wantOwnCommitsOn(t, task, base)
 		})
 	}
+}
+
+// Once crew's own rebase has put the branch on a given base, the branch has followed it
+// for good: a call that later moves it to that base's new commits is the last.
+func TestAGivenBaseCrewReachedItselfIsFollowedForGood(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	parentSquashMerged(t, f)
+	f.otherTask(t, otherBranch)
+	f.giveBase(t, task, otherBranch)
+	f.followed(t, task, worker.WithUser{}, "ParentMoved", "Clean", moveHandedOver)
+
+	otherGetsCommits(t, f)
+	wt := gitRepo{t, f.worktree()}
+	if err := os.WriteFile(filepath.Join(f.worktree(), "page.go"), []byte("package a // not committed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.followed(t, task, worker.WithUser{}, "ParentMoved", moveConflicted)
+	wt.git("checkout", "--", "page.go")
+	f.moveBranch(t, task, "origin/"+otherBranch)
+	f.followed(t, task, worker.ResolvingRestack{}.Resolved(worker.Resolved{}), moveHandedOver)
+	f.wantOwnCommitsOn(t, task, otherBranch)
 }
 
 // Someone can move the branch to the default branch by hand before they give the

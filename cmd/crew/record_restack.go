@@ -1,6 +1,9 @@
 package main
 
-import "errors"
+import (
+	"errors"
+	"slices"
+)
 
 // Restack, a restack record, is a clean restack crew has started: the rebase
 // it makes of the task's branch, on a detached HEAD, and what it records of the
@@ -78,6 +81,27 @@ func (e *RestackEnded) lines(r Record) []string {
 		return settledLines(r, "push refused: "+refusal(e.Refused))
 	}
 	return settledLines(r, "ended with no push")
+}
+
+// endOfRestack is what goes on record when restack, a rebase crew started of t's
+// branch, ends as ended says. onNewBase says the task is on restack's new base: the
+// branch has then followed the last base someone gave the task before restack
+// (BaseFollowed), but not one given since.
+func (t Task) endOfRestack(restack Record, ended RestackEnded, onNewBase bool) ([]Payload, error) {
+	ended.Restack = restack.ID
+	if !onNewBase || t.Branch() != restack.Restack().Branch {
+		return []Payload{&ended}, nil
+	}
+	records, err := t.Records()
+	if err != nil {
+		return nil, err
+	}
+	began := slices.IndexFunc(records, func(r Record) bool { return r.ID == restack.ID })
+	given := items(records[:began], kindBaseGiven)
+	if n := len(given); n > 0 && given[n-1].Open() {
+		return []Payload{&BaseFollowed{Given: given[n-1].ID}, &ended}, nil
+	}
+	return []Payload{&ended}, nil
 }
 
 // openRestack is the restack crew is making, or was stopped in, if there is

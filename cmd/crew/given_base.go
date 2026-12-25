@@ -26,17 +26,16 @@ type givenBase struct {
 	moved bool
 }
 
-// givenBase is the base t was given last, or nil when nobody gave it one since a
-// driver found its branch on its base, or a rebase of crew's own put it there.
+// givenBase is the base t was given last, or nil when its branch has followed the last
+// one it was given (BaseFollowed), or nobody gave it one.
 func (idx Branches) givenBase(t Task, records []Record, repo string) *givenBase {
-	from, start := 0, t.Get("base_sha")
-	for i, r := range records {
-		rebased := r.Restack()
-		if r.BaseFollowed() != nil || rebased != nil && rebased.Onto == start {
-			from = i + 1
+	given := items(records, kindBaseGiven)
+	for i, item := range slices.Backward(given) {
+		if !item.Open() {
+			given = given[i+1:]
+			break
 		}
 	}
-	given := items(records[from:], kindBaseGiven)
 	if len(given) == 0 || t.Base() == "" {
 		return nil
 	}

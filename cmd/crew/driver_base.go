@@ -160,8 +160,8 @@ func (d driver) settleRestack(p *Project) error {
 		}
 	}
 	err = d.record("restack settled", func(add func(Payload) Record) error {
-		add(&RestackEnded{Restack: stopped.ID, Pushed: pushed && pushesFirst(stopped.Record)})
-		return nil
+		ended := RestackEnded{Pushed: pushed && pushesFirst(stopped.Record)}
+		return d.endRestack(stopped.Record, ended, rebased != "", add)
 	})
 	if err != nil {
 		return fail("couldn't record how %s's restack ended: %v", id, err)
@@ -410,14 +410,23 @@ func (d driver) rebaseHere(p *Project, off offBase, placement branchPlacement) (
 			return rebaseStop{}, err
 		}
 	}
+	onNewBase := err == nil && stop.why == ""
 	ended := d.write("rebase ended", func(add func(Payload) Record) error {
-		add(&RestackEnded{Restack: started.ID})
-		return nil
+		return d.endRestack(started, RestackEnded{}, onNewBase, add)
 	})
 	if ended != nil {
 		return rebaseStop{}, fail("couldn't record how %s's rebase ended: %v", t.ID(), ended)
 	}
 	return stop, err
+}
+
+// endRestack adds, with add, what goes on record as restack ends (endOfRestack).
+func (d driver) endRestack(restack Record, ended RestackEnded, onNewBase bool, add func(Payload) Record) error {
+	ends, err := d.task.endOfRestack(restack, ended, onNewBase)
+	for _, p := range ends {
+		add(p)
+	}
+	return err
 }
 
 // moveOnto moves the branch to rebased, the result of rs, in the worktree it was

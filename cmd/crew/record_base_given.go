@@ -63,7 +63,7 @@ func (*BaseCall) lines(r Record) []string {
 }
 
 // BaseFollowed, a base_followed record, settles a BaseGiven: the driver found the
-// branch on that base. The branch has followed it for good: it keeps its clean
+// branch on that base, or a rebase of crew's own put it there. The branch has followed it for good: it keeps its clean
 // restacks, whatever its new parent's branch drops later, and what becomes of its old
 // parent's no longer matters.
 type BaseFollowed struct {

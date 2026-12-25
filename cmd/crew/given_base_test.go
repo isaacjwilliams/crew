@@ -23,8 +23,8 @@ func (r parentAndChild) givenOther(parent Status, other string, since ...Payload
 	return idx, child, records
 }
 
-// A given base is still to be followed until the branch was found there, or a
-// rebase of crew's own took it there. A call that was sent settles neither.
+// A given base is still to be followed until it's on record that the branch has. A
+// call sent there doesn't settle it.
 func TestAGivenBaseIsFollowedOnce(t *testing.T) {
 	r := newParentAndChild(t)
 	for _, c := range []struct {
@@ -34,11 +34,10 @@ func TestAGivenBaseIsFollowedOnce(t *testing.T) {
 	}{
 		{"a call was sent", &BaseCall{Onto: r.start}, true},
 		{"its branch was found there", &BaseFollowed{}, false},
-		{"crew rebased its branch", &Restack{Onto: r.parent, NewBase: "agent/other"}, false},
-		{"crew began a rebase that didn't last", &Restack{Onto: r.squashed, NewBase: "agent/other"}, true},
 	} {
 		idx, child, records := r.givenOther(PROpen, r.start, c.since)
-		if got := idx.givenBase(child, records, r.repo) != nil; got != c.want {
+		given := idx.givenBase(child, records, r.repo)
+		if got := given != nil && given.latest().ID == records[0].ID; got != c.want {
 			t.Errorf("%s: still to be followed = %v, want %v", c.name, got, c.want)
 		}
 	}

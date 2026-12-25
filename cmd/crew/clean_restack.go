@@ -75,7 +75,7 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 	case left:
 		return "", err
 	case refused != nil:
-		if err := c.endRestack(p, t, push, RestackEnded{Refused: whatGitSaid(said.String(), refused)}); err != nil { // takes the lock back
+		if err := c.endRestack(p, t, push, RestackEnded{Refused: whatGitSaid(said.String(), refused)}, false); err != nil { // takes the lock back
 			warn("%v", err)
 		} else if run, held := refusedRestack(t, p.Repo()); held && run.ticks >= refusedPushTicks {
 			return run.faces(), nil
@@ -83,7 +83,7 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 		return "", fail("couldn't push %s's restack: %v. The branch is where it was, so the restack is still due", t.ID(), refused)
 	case err != nil || stop.why != "":
 		// Nothing was pushed, and the branch is back where it was.
-		if ended := c.endRestack(p, t, push, RestackEnded{}); ended != nil {
+		if ended := c.endRestack(p, t, push, RestackEnded{}, false); ended != nil {
 			return "", ended
 		}
 		return stop.faces(r.branch), err
@@ -101,7 +101,7 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 		}
 	}
 	// The restack ends last, so no session starts while GitHub answers.
-	if err := c.endRestack(p, t, push, RestackEnded{Pushed: true}); err != nil {
+	if err := c.endRestack(p, t, push, RestackEnded{Pushed: true}, onNewBase); err != nil {
 		return "", err
 	}
 	fmt.Printf("%s restacked onto %s, with no session\n", t.ID(), r.newBase)
@@ -389,20 +389,20 @@ func (c *Crew) finishCutShort(p *Project, t Task, stopped Record) error {
 	if err := c.lock(); err != nil {
 		return err
 	}
-	ended := RestackEnded{}
+	ended, onNewBase := RestackEnded{}, false
 	switch {
 	case pushesFirst(stopped) && pushed:
-		_, err = finishRestack(t, stopped, wt, rebased)
+		onNewBase, err = finishRestack(t, stopped, wt, rebased)
 		ended.Pushed = true
 	case !pushesFirst(stopped) && rebased != "":
-		err = rs.recordSettled(t)
+		onNewBase, err = true, rs.recordSettled(t)
 	default:
 		t.Log(fmt.Sprintf("restack (%s): crew was stopped before its push went through, and gave it up", rs.Reason))
 	}
 	if err != nil {
 		return err
 	}
-	return c.endRestack(p, t, stopped, ended)
+	return c.endRestack(p, t, stopped, ended, onNewBase)
 }
 
 // takeRebase finds the rebase of stopped, a restack of t that crew was stopped
@@ -528,15 +528,30 @@ func addRestackRecord(t Task, p Payload) (Record, error) {
 	return r, t.AddRecords(r)
 }
 
+// addRestackEnd adds the records that end push (endOfRestack), its end last: until
+// that's there, push is open, and gets finished again.
+func addRestackEnd(t Task, push Record, ended RestackEnded, onNewBase bool) error {
+	ends, err := t.endOfRestack(push, ended, onNewBase)
+	if err != nil {
+		return err
+	}
+	for _, end := range ends {
+		if _, err := addRestackRecord(t, end); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // endRestack settles push as ended says: whether origin has its rebase, or
-// what git said when it refused the push. It commits the ledger, and takes
-// the ledger lock, if the caller doesn't hold it. When it can't record the
-// end, the restack stays open, and the next crew restack finishes it.
-func (c *Crew) endRestack(p *Project, t Task, push Record, ended RestackEnded) error {
-	ended.Restack = push.ID
+// what git said when it refused the push. onNewBase says the task is on push's
+// new base (endOfRestack). It commits the ledger, and takes the ledger lock, if
+// the caller doesn't hold it. When it can't record the end, the restack stays
+// open, and the next crew restack finishes it.
+func (c *Crew) endRestack(p *Project, t Task, push Record, ended RestackEnded, onNewBase bool) error {
 	err := c.lock()
 	if err == nil {
-		_, err = addRestackRecord(t, &ended)
+		err = addRestackEnd(t, push, ended, onNewBase)
 	}
 	if err != nil {
 		return fail("couldn't record how %s's restack ended (%v); the next crew restack finds out", t.ID(), err)
