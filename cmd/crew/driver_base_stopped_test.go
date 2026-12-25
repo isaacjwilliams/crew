@@ -211,8 +211,8 @@ func TestBaseCheckFinishesOneThatWasKilled(t *testing.T) {
 // The next crew restack settles a base check's restack as the next base check
 // would, with --tick or without: a rebase the branch here holds is kept, with its
 // base recorded, though origin has never had it. With none made, the task stays as
-// it was and the restack due, which crew restack then makes. The driver after it
-// has only the push left to do.
+// it was and the restack due. The driver after it does what's left: the push, or
+// the whole restack.
 func TestCrewRestackSettlesABaseCheckThatWasKilled(t *testing.T) {
 	for _, s := range baseCheckStops[2:4] { // before the rebase was made, and after
 		for _, tick := range []bool{true, false} {
@@ -226,14 +226,14 @@ func TestCrewRestackSettlesABaseCheckThatWasKilled(t *testing.T) {
 				s.stop(t, f, task, onto, base)
 				began, _ := stoppedMove{}.restacksDue(s.rebased, onto, old)
 
-				restack := f.restack
 				if tick {
-					restack = f.restackTick
+					if err := f.restackTick(); err != nil {
+						t.Fatalf("restack: %v", err)
+					}
+				} else if err := f.restack(); exitCode(err) != exitNotYet {
+					t.Fatalf("restack: %v, want it to wait for the hand-over", err)
 				}
-				if err := restack(); err != nil {
-					t.Fatalf("restack: %v", err)
-				}
-				if s.rebased || !tick {
+				if s.rebased {
 					f.wantOn(t, task, onto, base, old, began)
 				} else {
 					f.wantUntouched(t, task, before)

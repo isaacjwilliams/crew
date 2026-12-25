@@ -1,9 +1,11 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -333,42 +335,130 @@ func TestCrewSetRefusesReported(t *testing.T) {
 	}
 }
 
-// stepsWithStatus is each status a spike's step gives it, with such a step.
-var stepsWithStatus = map[Status]worker.Step{Reported: worker.WithReader{Reader: "user"}, Done: worker.Delivered{}}
-
-// Once a spike's step gives its status, one that crew set gave would change
-// nothing. Only an abandon still counts.
-func TestCrewSetOnlyAbandonsASpikeWhoseStepGivesItsStatus(t *testing.T) {
-	for given, step := range stepsWithStatus {
-		t.Run(string(given), func(t *testing.T) {
-			f := newTestCrew(t, "git")
-			spike := f.taskAt(t, step, "kind: spike", "status: working")
-			err := cmdSet(f.Crew, []string{spike.Path, "status", "needs-input"})
-			if want := testTask + "'s step makes it '" + string(given) + "', so crew set can only abandon it"; err == nil || err.Error() != want {
-				t.Errorf("crew set status needs-input = %v, want %q", err, want)
+// On the worker machine a task's status comes from its step, so crew set takes
+// only what the task's user or lead can still decide, and says what to use for
+// the rest. What it refuses changes nothing. Each case tries every status.
+func TestCrewSetOnATaskOnTheWorkerMachine(t *testing.T) {
+	at := func(step worker.Step, then ...Status) func(*testing.T, testCrew, Task) {
+		return func(t *testing.T, f testCrew, task Task) {
+			f.enter(t, task, step)
+			for _, s := range then {
+				end(t, task, s)
 			}
-			if err := cmdSet(f.Crew, []string{spike.Path, "status", "abandoned"}); err != nil || spike.Status() != Abandoned {
-				t.Errorf("crew set status abandoned = %v, and the spike is %s", err, spike.Status())
+		}
+	}
+	driven := func(place func(*testing.T, testCrew, Task)) func(*testing.T, testCrew, Task) {
+		return func(t *testing.T, f testCrew, task Task) {
+			place(t, f, task)
+			if err := f.driveWith(task, watched(t)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	blocked := worker.Asked(worker.Observing{}, "aaaaaaaa")
+	const (
+		only  = testTask + "'s step makes it "
+		final = ", and that's final: open another task for more work on it, with crew new"
+		back  = ", so that's the only status crew set can take it back to"
+	)
+	for name, c := range map[string]struct {
+		fields []string
+		place  func(*testing.T, testCrew, Task)
+		is     Status
+		takes  []Status
+		says   string // refusing any other status
+		merged string // refusing merged, where that says more
+	}{
+		"at work": {nil, at(worker.Observing{}), Working, []Status{Abandoned},
+			only + "'working', so crew set can only abandon it",
+			only + "'working', so crew set can only abandon it; crew sync marks it merged once its PR is"},
+		"waiting on an answer": {nil, at(blocked), NeedsInput, []Status{Abandoned},
+			only + "'needs-input', so crew set can only abandon it",
+			only + "'needs-input', so crew set can only abandon it; crew sync marks it merged once its PR is"},
+		"its PR with the user": {[]string{"pr: " + testPR}, at(worker.WithUser{}), PROpen, []Status{Abandoned},
+			only + "'pr-open', so crew set can only abandon it",
+			only + "'pr-open', so crew set can only abandon it; crew sync marks it merged once its PR is"},
+		"with the user and no PR": {nil, at(worker.WithUser{}), PROpen, []Status{Abandoned, Merged},
+			only + "'pr-open', so crew set can only abandon it or, as it has no PR, mark it merged", ""},
+		"a spike at work": {[]string{"kind: spike"}, at(worker.Trying{}), Working, []Status{Abandoned},
+			only + "'working', so crew set can only abandon it", ""},
+		"a spike whose report waits": {[]string{"kind: spike"}, at(worker.WithReader{Reader: "user"}), Reported, []Status{Abandoned},
+			only + "'reported', so crew set can only abandon it; crew dismiss " + testTask + " marks it done", ""},
+		"abandoned at work": {nil, at(worker.Observing{}, Abandoned), Abandoned, []Status{Abandoned, Working},
+			testTask + " was 'working' when it was abandoned" + back, ""},
+		"abandoned while with the user": {[]string{"pr: " + testPR}, at(worker.WithUser{}, Abandoned), Abandoned, []Status{Abandoned, PROpen},
+			testTask + " was 'pr-open' when it was abandoned" + back, ""},
+		"a spike abandoned while its report waits": {[]string{"kind: spike"}, at(worker.WithReader{Reader: "user"}, Abandoned), Abandoned, []Status{Abandoned, Reported},
+			testTask + " was 'reported' when it was abandoned" + back, ""},
+		"abandoned, and its driver's last move made": {nil, driven(at(worker.Observing{}, Abandoned)), Abandoned, nil,
+			testTask + " is abandoned" + final, ""},
+		"merged": {nil, at(worker.WithUser{}, Merged), Merged, nil,
+			testTask + " is merged" + final, ""},
+		"merged, and its driver's last move made": {nil, driven(at(worker.WithUser{}, Merged)), Merged, nil,
+			testTask + " is merged" + final, ""},
+		"a spike dismissed": {[]string{"kind: spike"}, func(t *testing.T, f testCrew, task Task) {
+			reportWaits(t, f, task)
+			f.dismiss(t, task)
+		}, Done, nil, testTask + " is done" + final, ""},
+		"at a step crew lacks": {nil, func(t *testing.T, _ testCrew, task Task) {
+			addUnchecked(t, task, Stepped{Step: "waiting", Move: "Implemented"})
+		}, Unknown, []Status{Abandoned},
+			"crew set can only abandon " + testTask + `: crew can't load the step it's in: no step is named "waiting"`, ""},
+		"abandoned at a step crew lacks": {nil, func(t *testing.T, _ testCrew, task Task) {
+			addUnchecked(t, task, Stepped{Step: "waiting", Move: "Implemented"})
+			end(t, task, Abandoned)
+		}, Abandoned, []Status{Abandoned},
+			testTask + ` was abandoned, and crew can't tell which status to take it back to: crew can't load the step it's in: no step is named "waiting"`, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.task(t, c.fields...)
+			c.place(t, f, task)
+			ledger := ledgerFiles(t, task)
+			if got := task.Status(); got != c.is {
+				t.Fatalf("the task reads as %s, want %s", got, c.is)
+			}
+			for _, to := range taskStatuses {
+				if slices.Contains(c.takes, to) {
+					continue
+				}
+				want := c.says
+				if to == Merged {
+					want = cmp.Or(c.merged, want)
+				}
+				if err := cmdSet(f.Crew, []string{testTask, "status", string(to)}); err == nil || err.Error() != want {
+					t.Errorf("crew set status %s = %v, want %q", to, err, want)
+				}
+				if after := ledgerFiles(t, task); after != ledger {
+					t.Fatalf("crew set status %s changed the task to\n%s\nfrom\n%s", to, after, ledger)
+				}
+			}
+			for _, to := range c.takes {
+				task := f.task(t, c.fields...)
+				if err := os.Remove(task.RecordsPath()); err != nil {
+					t.Fatal(err)
+				}
+				c.place(t, f, task)
+				if err := cmdSet(f.Crew, []string{testTask, "status", string(to)}); err != nil || task.Status() != to {
+					t.Errorf("crew set status %s = %v, and the task reads as %s", to, err, task.Status())
+				}
 			}
 		})
 	}
 }
 
-// Lifting an abandon takes the status the spike goes back to, so its status
-// history never holds one it didn't have.
-func TestCrewSetTakesAnAbandonedSpikeBackOnlyToItsStepsStatus(t *testing.T) {
-	for given, step := range stepsWithStatus {
-		t.Run(string(given), func(t *testing.T) {
-			f := newTestCrew(t, "git")
-			spike := f.taskAt(t, step, "kind: spike", "status: abandoned")
-			err := cmdSet(f.Crew, []string{spike.Path, "status", "working"})
-			if want := testTask + " was '" + string(given) + "' when it was abandoned, so that's the only status crew set can take it back to"; err == nil || err.Error() != want {
-				t.Errorf("crew set status working = %v, want %q", err, want)
-			}
-			if err := cmdSet(f.Crew, []string{spike.Path, "status", string(given)}); err != nil || spike.Status() != given {
-				t.Errorf("crew set status %s = %v, and the spike is %s", given, err, spike.Status())
-			}
-		})
+// Taking an abandon back puts the task under its step again: the status it's
+// given is no longer its own, and changes with its next step.
+func TestATaskTakenBackFollowsItsSteps(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Observing{})
+	end(t, task, Abandoned)
+	if err := cmdSet(f.Crew, []string{testTask, "status", "working"}); err != nil {
+		t.Fatal(err)
+	}
+	f.moves(t, task, "Asked", worker.Asked(worker.Observing{}, "aaaaaaaa"))
+	if got := task.Status(); got != NeedsInput {
+		t.Errorf("at its next step the task reads as %s, want needs-input", got)
 	}
 }
 

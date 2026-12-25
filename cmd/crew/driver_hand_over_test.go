@@ -188,6 +188,7 @@ func TestAHandOverThatPassesWritesCrewHandOversBody(t *testing.T) {
 			}
 			f.fakes.gh.PRs[0].Body = ""
 			f.set(t, task, "auto_review", "no") // a first crew hand-over still refuses the review's commit
+			f.enter(t, task, worker.HandingOver{})
 			if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
 				t.Fatal(err)
 			}

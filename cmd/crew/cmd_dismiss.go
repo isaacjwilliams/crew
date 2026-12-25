@@ -62,7 +62,7 @@ func cmdDismiss(c *Crew, args []string) error {
 		// The head is for people: a worktree that's gone holds up no dismissal.
 		head, _ := branchHead(t)
 		r := newRecord("crew dismiss", append(records, dismissed...))
-		if r.Payload, err = newStepped(waiting, stepMove{"Dismissed", waiting.Dismissed()}, head); err != nil {
+		if r.Payload, err = newStepped(waiting, stepMove{moveDismissed, waiting.Dismissed()}, head); err != nil {
 			return fail("%v", err)
 		}
 		dismissed = append(dismissed, r)

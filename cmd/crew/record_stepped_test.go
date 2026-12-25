@@ -104,9 +104,7 @@ func TestStuckBecause(t *testing.T) {
 	if err := stuckBecause(task); err == nil || err.Error() != why {
 		t.Errorf("at a step crew lacks, the task is stuck because %v, want %s", err, why)
 	}
-	if err := task.Set("status", string(Abandoned)); err != nil {
-		t.Fatal(err)
-	}
+	end(t, task, Abandoned)
 	if err := stuckBecause(task); err != nil {
 		t.Errorf("once finished, the task is still stuck because %v", err)
 	}

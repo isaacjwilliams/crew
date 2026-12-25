@@ -94,16 +94,11 @@ func stepIn(records []Record) (at Record, step worker.Step, err error) {
 	return at, step, nil
 }
 
-// stuckBecause is why crew can't load the step the task is in, or nil when it
-// can. It's nil too for a finished task, which goes no further anyway, and for
-// one whose records crew can't read: the rest of crew show and crew status says
-// so.
+// stuckBecause is why crew can't tell where a task on the worker machine is: it
+// can't load its step, or read its records. It's nil when crew can, and for a
+// finished task, which goes no further anyway.
 func stuckBecause(t Task) error {
-	if t.Status().Finished() {
-		return nil
-	}
-	records, _ := t.Records()
-	_, _, err := stepIn(records)
+	_, err := t.readStatus()
 	return err
 }
 
@@ -117,10 +112,15 @@ func withStepCrewCantLoad(t Task, ls []string) []string {
 	return withRecorded(ls, stepHeading, []string{fmt.Sprintf("%s goes no further: %v", t.ID(), err)}, "")
 }
 
-// stepNote is a note that crew can't load the step the task is in.
+// stepNote is a note that crew can't load the step the task is in. When it can't
+// read the task's records at all, questionsNote says so.
 func stepNote(t Task) []wording {
-	if err := stuckBecause(t); err != nil {
-		return []wording{forUser(err.Error(), "step?")}
+	err := stuckBecause(t)
+	if err == nil {
+		return nil
 	}
-	return nil
+	if _, unreadable := t.Records(); unreadable != nil {
+		return nil
+	}
+	return []wording{forUser(err.Error(), "step?")}
 }

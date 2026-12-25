@@ -30,7 +30,18 @@ func shownTask(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return focusedText(splitLines(text)), nil
+	return focusedText(withStatusNow(Task{Doc{path}}, splitLines(text))), nil
+}
+
+// withStatusNow is the task file's lines with the status its step gives a task on
+// the worker machine, in place of the one the file was left with.
+func withStatusNow(t Task, ls []string) []string {
+	if s := t.stepStatus(); s.onMachine {
+		if i := slices.IndexFunc(ls, func(l string) bool { return strings.HasPrefix(l, "status:") }); i >= 0 {
+			ls[i] = "status: " + string(s.status)
+		}
+	}
+	return ls
 }
 
 // shownDoc is a goal or proposal as crew show prints it.
