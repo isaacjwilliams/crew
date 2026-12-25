@@ -17,11 +17,7 @@ import (
 // Reviewing, its whole review, up to the commit of the move the review leads to.
 func (f testCrew) advanceOnce(t *testing.T, task Task, a agent.Agent) {
 	t.Helper()
-	d := driver{Crew: f.Crew, task: task, agent: a, prompt: stepPrompt}
-	p, err := d.current()
-	if err != nil {
-		t.Fatal(err)
-	}
+	d, p := f.driverOf(t, task, a)
 	if _, err := d.advance(p); err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +39,7 @@ func ofReviews(records []Record) []Payload {
 func TestAReviewIsRecordedWholeWithItsMove(t *testing.T) {
 	f, task := taskToReview(t, "yes")
 	f.codexRuns(fakeCodex{Exit: 1}, codexReports(codexFound))
-	before := len(recordsAfter(t, task, 0))
+	before, from := len(recordsAfter(t, task, 0)), gitRepo{t, f.Home}.git("rev-parse", "HEAD")
 	f.advanceOnce(t, task, watched(t, agenttest.Returns(claudeReports(claudeFound))))
 
 	records := recordsAfter(t, task, before)
@@ -61,7 +57,7 @@ func TestAReviewIsRecordedWholeWithItsMove(t *testing.T) {
 	if want := (AutomatedReview{Number: 1, From: fork, Fork: fork, Head: head, Reviewers: reviewers, FindingCount: 2}); !reflect.DeepEqual(review, want) {
 		t.Errorf("the review is recorded as\n%+v\nwant\n%+v", review, want)
 	}
-	id := records[slices.IndexFunc(records, func(r Record) bool { return r.AutomatedReview() != nil })].ID
+	id := newestReview(records).ID
 	for i, want := range []Finding{
 		{Review: id, Number: 1, Reviewer: reviewerClaude, Title: claudeFound.Title, Severity: SeverityMustFix, Place: claudeFound.Place, Text: claudeFound.Text},
 		{Review: id, Number: 2, Reviewer: reviewerCodex, Title: codexFound.Title, Severity: SeverityShouldFix, PreExisting: true, Place: codexFound.Place, Text: codexFound.Text},
@@ -71,13 +67,8 @@ func TestAReviewIsRecordedWholeWithItsMove(t *testing.T) {
 		}
 	}
 
-	path, err := filepath.Rel(f.Home, task.RecordsPath())
-	if err != nil {
-		t.Fatal(err)
-	}
-	home := gitRepo{t, f.Home}
-	if was := home.git("show", "HEAD~1:"+path); strings.Contains(was, `"automated_review"`) || home.git("status", "--porcelain", path) != "" {
-		t.Errorf("the ledger's commit before the last holds\n%s\nwant the review only in the last one, with nothing uncommitted", was)
+	if got, want := f.recordCommits(t, task, from), []string{"called ", "call_ended ", "automated_review finding finding stepped "}; !slices.Equal(got, want) {
+		t.Errorf("the ledger's commits added %q, want %q", got, want)
 	}
 }
 

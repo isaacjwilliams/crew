@@ -34,12 +34,19 @@ func taskToReview(t *testing.T, codex string) (testCrew, Task) {
 // runReviewers runs the reviewers of a task that's at Reviewing.
 func (f testCrew) runReviewers(t *testing.T, task Task, a agent.Agent, earlier string) (*worker.Reviewed, error) {
 	t.Helper()
+	d, p := f.driverOf(t, task, a)
+	return d.runReviewers(p, p.step.(worker.Reviewing), earlier)
+}
+
+// driverOf is a driver of the task that runs its calls on a, and where the task is.
+func (f testCrew) driverOf(t *testing.T, task Task, a agent.Agent) (driver, taskPlace) {
+	t.Helper()
 	d := driver{Crew: f.Crew, task: task, agent: a, prompt: stepPrompt}
 	p, err := d.current()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return d.runReviewers(p, p.step.(worker.Reviewing), earlier)
+	return d, p
 }
 
 // codexRuns has the runs of Codex go as runs, in order. The last is how any more
