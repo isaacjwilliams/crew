@@ -1684,6 +1684,8 @@ func TestTheLiveViewBuildsItsReportAgainAsTimePasses(t *testing.T) {
 	keys, typed := io.Pipe()
 	t.Cleanup(func() { keys.Close(); typed.Close() })
 	built := 0
+	// It quits the view once it has seen a second build, or waited too long for
+	// one. The view returns only after that, so built is safe to read then.
 	go func() {
 		defer io.WriteString(typed, "q")
 		for deadline := time.After(10 * buildEvery); built < 2; {

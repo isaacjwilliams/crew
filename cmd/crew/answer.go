@@ -202,7 +202,7 @@ type callOutput struct {
 // read reads what the call spec started has written since the last read. Each
 // Diagnostic's line goes to diagnostics, unless that's nil.
 func (o *callOutput) read(a agent.Agent, spec agent.Spec, diagnostics io.Writer) error {
-	events, err := o.next(a, spec)
+	events, err := o.readEvents(a, spec)
 	for _, e := range events {
 		if said, ok := e.(agent.Diagnostic); ok && diagnostics != nil {
 			fmt.Fprintln(diagnostics, said.Text)
@@ -211,9 +211,9 @@ func (o *callOutput) read(a agent.Agent, spec agent.Spec, diagnostics io.Writer)
 	return err
 }
 
-// next reads on in the output of the call spec started, and gives the events
-// since the last read.
-func (o *callOutput) next(a agent.Agent, spec agent.Spec) ([]agent.Event, error) {
+// readEvents reads what the call spec started has written since the last read,
+// and gives the events in it.
+func (o *callOutput) readEvents(a agent.Agent, spec agent.Spec) ([]agent.Event, error) {
 	events, offset, err := a.Read(spec, o.offset)
 	o.offset = offset
 	for _, e := range events {

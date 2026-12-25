@@ -50,18 +50,18 @@ func endOf(records []Record, call string) (Record, bool) {
 	return lastDriverRecord(records, func(r Record) bool { e := r.CallEnded(); return e != nil && e.Call == call })
 }
 
-// lastContext is the context the session's last request sent, as lastContextEnd
-// finds it, or 0 when no call reported one.
+// lastContext is the context the session's last request sent, as the last of
+// its calls to report one gave it, or 0 when none did.
 func lastContext(records []Record, session string) int {
-	if last, ok := lastContextEnd(records, session); ok {
+	if last, ok := lastContextReport(records, session); ok {
 		return last.CallEnded().Usage.Context
 	}
 	return 0
 }
 
-// lastContextEnd is the end of the last of the session's calls to report its
-// context. A call that ends with no usage reports none.
-func lastContextEnd(records []Record, session string) (Record, bool) {
+// lastContextReport is the call_ended record of the last of the session's calls
+// to report its context. A call that ends with no usage reports none.
+func lastContextReport(records []Record, session string) (Record, bool) {
 	inSession := callsOn(records, func(c *Called) bool { return c.Session == session })
 	return lastDriverRecord(records, func(r Record) bool {
 		e := r.CallEnded()
