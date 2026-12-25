@@ -341,16 +341,6 @@ func (d driver) readBases(p *Project) (unread, unfetched, err error) {
 	return unread, unfetched, d.noteBases(p, d.task, onGitHub, parentOnGitHub, byCrewDrive)
 }
 
-// noteRestacked records the task's base, and where its branch starts there, once
-// someone has moved the branch onto it (restackedOnto). Call it with the ledger lock
-// held.
-func (d driver) noteRestacked(p *Project, idx Branches) error {
-	if start := idx.restackedOnto(d.task, p.Repo()); start != "" {
-		return d.recordOnBase(idx, start)
-	}
-	return nil
-}
-
 // recordOnBase records that the task's branch is on the task's base, and starts there at
 // start. Call it with the ledger lock held.
 func (d driver) recordOnBase(idx Branches, start string) error {

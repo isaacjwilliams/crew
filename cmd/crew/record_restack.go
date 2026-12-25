@@ -97,9 +97,8 @@ func (t Task) endOfRestack(restack Record, ended RestackEnded, onNewBase bool) (
 		return nil, err
 	}
 	began := slices.IndexFunc(records, func(r Record) bool { return r.ID == restack.ID })
-	given := items(records[:began], kindBaseGiven)
-	if n := len(given); n > 0 && given[n-1].Open() {
-		return []Payload{&BaseFollowed{Given: given[n-1].ID}, &ended}, nil
+	if followed := followedBase(records[:began]); followed != nil {
+		return []Payload{followed, &ended}, nil
 	}
 	return []Payload{&ended}, nil
 }

@@ -192,22 +192,23 @@ func (d driver) settleGivenBase(p *Project) (*givenBase, error) {
 		return nil, err
 	}
 	g := idx.givenBase(t, records, repo)
-	if g == nil {
-		return nil, d.noteRestacked(p, idx)
-	}
-	switch start := idx.startAfterCall(t, g, repo); {
-	case idx.nothingToLeave(t, g, repo):
-		err = d.noteRestacked(p, idx)
-	case start != "":
-		err = d.recordOnBase(idx, start)
-	default:
+	var start string
+	if g == nil || idx.nothingToLeave(t, g, repo) {
+		start = idx.restackedOnto(t, repo)
+	} else if start = idx.startAfterCall(t, g, repo); start == "" {
 		return g, d.noteFirstStart(g)
 	}
-	if err != nil {
-		return nil, err
+	if start != "" {
+		if err := d.recordOnBase(idx, start); err != nil {
+			return nil, err
+		}
+	}
+	followed := followedBase(records)
+	if followed == nil || g == nil && start == "" {
+		return nil, nil
 	}
 	return nil, d.record("on its base", func(add func(Payload) Record) error {
-		add(&BaseFollowed{Given: g.latest().ID})
+		add(followed)
 		return nil
 	})
 }

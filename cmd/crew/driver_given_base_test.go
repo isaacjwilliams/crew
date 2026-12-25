@@ -41,6 +41,20 @@ func (f testCrew) moveBranch(t *testing.T, task Task, commit string) {
 	wt.git("push", "-q", "--force", "origin", testBranch)
 }
 
+// restackedByACall takes the task from the user to a call, which clears an edit left
+// in the worktree and moves the branch to the latest commit of base. The task is then
+// back with the user, with no other call.
+func (f testCrew) restackedByACall(t *testing.T, task Task, base string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(f.worktree(), "page.go"), []byte("package a // not committed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.followed(t, task, worker.WithUser{}, "ParentMoved", moveConflicted)
+	gitRepo{t, f.worktree()}.git("checkout", "--", "page.go")
+	f.moveBranch(t, task, "origin/"+base)
+	f.followed(t, task, worker.ResolvingRestack{}.Resolved(worker.Resolved{}), moveHandedOver)
+}
+
 // A base someone gave the task needs no call when the branch holds none of its
 // old parent's work that the base lacks: crew follows the base as it follows any
 // parent. TestWhenABranchHasNothingToLeave has the rule.
@@ -91,14 +105,7 @@ func TestAGivenBaseCrewReachedItselfIsFollowedForGood(t *testing.T) {
 	f.followed(t, task, worker.WithUser{}, "ParentMoved", "Clean", moveHandedOver)
 
 	otherGetsCommits(t, f)
-	wt := gitRepo{t, f.worktree()}
-	if err := os.WriteFile(filepath.Join(f.worktree(), "page.go"), []byte("package a // not committed\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	f.followed(t, task, worker.WithUser{}, "ParentMoved", moveConflicted)
-	wt.git("checkout", "--", "page.go")
-	f.moveBranch(t, task, "origin/"+otherBranch)
-	f.followed(t, task, worker.ResolvingRestack{}.Resolved(worker.Resolved{}), moveHandedOver)
+	f.restackedByACall(t, task, otherBranch)
 	f.wantOwnCommitsOn(t, task, otherBranch)
 }
 
@@ -112,6 +119,27 @@ func TestAGivenBaseAStoppedRebaseReachedIsFollowed(t *testing.T) {
 	f.stoppedRestackBy(t, task, byCrewDrive, f.tipOf(t, otherBranch), otherBranch, restackStops[3].stop)
 	f.followed(t, task, worker.WithUser{}, "BaseChanged", "Retargeted", moveHandedOver)
 	f.wantOwnCommitsOn(t, task, otherBranch)
+}
+
+// crew set can be stopped once it has recorded a base, before it sets it. The task can
+// still get to that base with its parent's merge, and takes no other call there.
+func TestABaseRecordedAndNeverSetTakesNoCallOnceItsParentMerges(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	f.giveBase(t, task, "main")
+	f.set(t, task, "base", parentBranch) // as it was before crew set wrote it
+	parentSquashMerged(t, f)
+	f.restackedByACall(t, task, "main")
+	f.wantOwnCommitsOn(t, task, "main")
+}
+
+// A task whose base was cleared has none to follow. The base it's given next still goes
+// to a call: the branch holds its old parent's commits, whatever a driver found between.
+func TestABaseGivenAfterOneWasClearedGoesToACall(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	f.giveBase(t, task, "")
+	f.followed(t, task, worker.WithUser{})
+	f.giveBase(t, task, "main")
+	f.followed(t, task, worker.WithUser{}, "ParentMoved", moveConflicted)
 }
 
 // Someone can move the branch to the default branch by hand before they give the

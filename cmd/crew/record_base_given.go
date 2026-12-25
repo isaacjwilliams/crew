@@ -62,10 +62,10 @@ func (*BaseCall) lines(r Record) []string {
 	return []string{"sent to a call that moves the branch there " + stamp(r)}
 }
 
-// BaseFollowed, a base_followed record, settles a BaseGiven: the driver found the
-// branch on that base, or a rebase of crew's own put it there. The branch has followed it for good: it keeps its clean
-// restacks, whatever its new parent's branch drops later, and what becomes of its old
-// parent's no longer matters.
+// BaseFollowed, a base_followed record, settles a BaseGiven and those before it: the
+// driver found the branch on the task's base, or a rebase of crew's own put it there.
+// That holds for good: the branch keeps its clean restacks, whatever its new parent's
+// branch drops later, and what becomes of its old parent's no longer matters.
 type BaseFollowed struct {
 	Given string `json:"given"` // the BaseGiven record's ID
 }
@@ -82,7 +82,17 @@ func (f *BaseFollowed) check() error {
 func (f *BaseFollowed) names() link { return link{f.Given, kindBaseGiven, "follows"} }
 func (*BaseFollowed) settles() bool { return true }
 func (*BaseFollowed) lines(r Record) []string {
-	return settledLines(r, "the branch is there")
+	return settledLines(r, "the branch is on the task's base")
+}
+
+// followedBase settles the last base in records that someone gave the task, now that
+// the branch is on the task's base. It's nil when nobody gave it one, or that's settled.
+func followedBase(records []Record) *BaseFollowed {
+	given := items(records, kindBaseGiven)
+	if n := len(given); n > 0 && given[n-1].Open() {
+		return &BaseFollowed{Given: given[n-1].ID}
+	}
+	return nil
 }
 
 // giveBase sets t's base to another branch, as someone told the crew command by to,
