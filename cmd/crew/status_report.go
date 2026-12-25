@@ -752,12 +752,11 @@ func leavesStack(t, parent Task) bool {
 }
 
 // folds: a draft outside a goal, and every draft stacked on it, has no open
-// question, nothing still to learn (no open item, and every spike finished) and
-// no task in another project waiting on it, so the plain text counts the stack
-// in one line rather than listing it. A draft whose items or questions can't be
-// read doesn't fold, so its row can say why. It doesn't ask learning: that names
-// finished spikes too, which a row still shows but which have nothing left to
-// tell the draft.
+// question, nothing still to learn (no open item, and no spike it awaits) and no
+// task in another project waiting on it, so the plain text counts the stack in
+// one line rather than listing it. A draft whose items or questions can't be
+// read doesn't fold, so its row can say why. It doesn't ask learning: that also
+// names the spikes with nothing left to tell the draft, which a row still shows.
 func (s *statusView) folds(t Task) bool {
 	if t.Status() != Draft || t.MayHaveOpenQuestions() || s.waitedOnElsewhere(t) || s.awaitsSpike(t) {
 		return false
@@ -773,8 +772,8 @@ func (s *statusView) folds(t Task) bool {
 	return true
 }
 
-// awaitsSpike: a spike that informs the draft has no conclusion yet and
-// isn't abandoned, so it may still have something to tell the draft.
+// awaitsSpike: a spike that informs the draft has no conclusion yet and isn't
+// abandoned, so it may still have something to tell the draft.
 func (s *statusView) awaitsSpike(t Task) bool {
 	for _, sp := range s.spikes[t.ID()] {
 		if !sp.Status().WorkEnded() {

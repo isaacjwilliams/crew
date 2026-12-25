@@ -12,7 +12,7 @@ func init() {
 		section: helpTasks,
 		order:   81,
 		usage:   `crew dismiss TASK`,
-		text: `Take a done spike off crew status, once its
+		text: `Take a spike off crew status, once its
 report has been talked over with the user or
 used to settle its draft's item (used by leads)`,
 	})
