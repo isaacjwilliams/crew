@@ -123,10 +123,9 @@ func (d driver) spec(call Record) agent.Spec {
 func (d driver) specToRead(records []Record, call Record) agent.Spec {
 	spec := d.spec(call)
 	if made := stepOf(records, call); made != nil {
-		if step, err := made.Load(); err == nil {
-			if caller, calls := step.(worker.Caller); calls {
-				spec.Schema = caller.Call().Schema
-			}
+		step, _ := made.Load() // nil when crew can't load it
+		if caller, calls := step.(worker.Caller); calls {
+			spec.Schema = caller.Call().Schema
 		}
 	}
 	return spec
