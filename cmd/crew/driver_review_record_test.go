@@ -126,6 +126,7 @@ func TestLatestOfDefect(t *testing.T) {
 	}
 	notARepeat := raised("1.1")
 	notARepeat.Outcome.Repeat = false
+	matched := func(repeats string) testFinding { return raised(repeats).sameAs(1) }
 	for name, c := range map[string]struct {
 		since       [][]testFinding // the findings of reviews 2, 3, …, after 1.1
 		named, want string
@@ -138,6 +139,9 @@ func TestLatestOfDefect(t *testing.T) {
 		"a repeat its author found is none": {[][]testFinding{{notARepeat}}, "1.1", "1.1"},
 		"the second of two in one review":   {[][]testFinding{{raised("1.1"), raised("1.1")}}, "1.1", "2.2"},
 		"named by the first of those two":   {[][]testFinding{{raised("1.1"), raised("1.1")}}, "2.1", "2.2"},
+		"matched with one that repeats it":  {[][]testFinding{{raised("1.1"), matched("")}}, "1.1", "2.1"},
+		"a repeat its match alone marks":    {[][]testFinding{{raised(""), matched("1.1")}}, "1.1", "2.1"},
+		"a repeat of a matched finding":     {[][]testFinding{{raised(""), matched("")}, {raised("2.2")}}, "2.1", "3.1"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var rs testRecords

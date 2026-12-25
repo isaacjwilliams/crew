@@ -220,7 +220,8 @@ type summarySection struct {
 
 // findings are the pass's findings under the headings of their outcomes, in
 // the order the template gives them. A recorded one, a nitpick about a commit
-// message or the history, is left out. A finding repeated in the pass shows
+// message or the history, is left out. A defect the author matched several findings
+// to is one of the review's findings already. A finding repeated in the pass shows
 // once, with the latest outcome that settled it: a repeat that's still open
 // from a review of the pass settled nothing, so it stands for the line of the
 // finding it repeats.
@@ -297,11 +298,27 @@ func (f Finding) summaryTitle() string {
 	if f.Severity != f.ReviewerSeverity {
 		return f.titleWithSeverity()
 	}
-	return f.Title
+	return f.titleWithReviewers()
 }
 
 func (f Finding) titleWithSeverity() string {
-	return fmt.Sprintf("[%s] %s", besideReviewers(string(f.Severity), string(f.ReviewerSeverity)), f.Title)
+	given := []string{string(f.ReviewerSeverity)}
+	for _, m := range f.Matched {
+		given = append(given, string(m.ReviewerSeverity))
+	}
+	return fmt.Sprintf("[%s] %s", besideReviewers(string(f.Severity), given...), f.titleWithReviewers())
+}
+
+// titleWithReviewers is the finding's title, with both reviewers when each raised
+// the defect.
+func (f Finding) titleWithReviewers() string {
+	raisedBy := func(reviewer string) bool {
+		return f.Reviewer == reviewer || slices.ContainsFunc(f.Matched, func(m Finding) bool { return m.Reviewer == reviewer })
+	}
+	if raisedBy(reviewerClaude) && raisedBy(reviewerCodex) {
+		return f.Title + ", raised by the Claude reviewer and Codex"
+	}
+	return f.Title
 }
 
 // whyLeft is why the finding was left for the user, in a few words. What the

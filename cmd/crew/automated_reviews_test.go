@@ -6,6 +6,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -28,6 +29,13 @@ type testReview struct {
 type testFinding struct {
 	Finding
 	outcome, decision string
+}
+
+// sameAs is the finding, matched by its author with the review's finding of that
+// number.
+func (f testFinding) sameAs(number int) testFinding {
+	f.Outcome.SameAs = fmt.Sprint(number) // review puts the finding's ID in its place
+	return f
 }
 
 // reviews adds the records of each review, numbered on from first, as crew's
@@ -65,6 +73,9 @@ func (rs *testRecords) review(t *testing.T, at string, r AutomatedReview, findin
 		}
 		if o.Kind != OutcomeOpen {
 			o.Finding = id
+			if n, err := strconv.Atoi(o.SameAs); err == nil {
+				o.SameAs = ids[n-1]
+			}
 			rs.add(t, at, &o)
 		}
 		if tf.decision != "" {
@@ -334,6 +345,38 @@ func TestJudgedKeepsTheLabelsItsAuthorKept(t *testing.T) {
 			t.Errorf("%s: split %v, flipped %v, pre-existing %v, repeats %q; want %v, %v, %v, %q", c.name,
 				got.Split, got.Flipped, got.PreExisting, got.Repeats, c.want.Split, c.want.Flipped, c.want.PreExisting, c.want.Repeats)
 		}
+	}
+}
+
+// Findings the author matched are read as one, the first, however many of them the
+// author matched. A repeat mark, a label or the user's decision on any of them
+// counts for it.
+func TestMatchedFindingsAreReadAsOne(t *testing.T) {
+	var rs testRecords
+	left := func(f Finding) testFinding {
+		return handled(f, OutcomeLeftForUser, worker.Handling{Why: "its fix is large"})
+	}
+	earlier := rs.review(t, "2026-12-01 10:00", AutomatedReview{Number: 1, Reviewers: reviewers}, left(Finding{Severity: SeverityMustFix, Title: "an old leak"}))[0]
+	flipped := left(Finding{Severity: SeverityMustFix, Title: "the same leak", Flipped: true, Repeats: earlier}).sameAs(1)
+	flipped.Outcome.StillOpenFrom = 1
+	flipped.decision = "leave it"
+	rs.review(t, "2026-12-01 11:00", AutomatedReview{Number: 2, Reviewers: reviewers},
+		left(Finding{Severity: SeverityMustFix, Title: "a leak"}), left(Finding{Severity: SeverityMustFix, Title: "a race"}),
+		flipped, left(Finding{Severity: SeverityMustFix, Title: "that leak too"}).sameAs(3))
+	review := recordedReviews(rs)[1]
+	var got []string
+	for _, f := range review.Findings {
+		got = append(got, fmt.Sprintf("%s, with %d more, repeats the earlier one %t, still open %t, flipped %t, decided %t", f.Title, len(f.Matched), f.Repeats == earlier, f.StillOpen(), f.Flipped, f.Decided))
+	}
+	want := []string{
+		"a leak, with 2 more, repeats the earlier one true, still open true, flipped true, decided true",
+		"a race, with 0 more, repeats the earlier one false, still open false, flipped false, decided false",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("the review's findings are\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if n := review.AwaitingUser(); n != 1 {
+		t.Errorf("%d findings wait on the user, want only the race", n)
 	}
 }
 

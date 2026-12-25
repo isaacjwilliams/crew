@@ -71,20 +71,24 @@ func reviewMove(step worker.Reviewing, reviewed worker.Reviewed) stepMove {
 
 // latestOfDefect is the last finding raised of the defect that named, a finding of
 // reviews, is about, since how that one was settled is what stands. Findings that
-// lead back, repeat by repeat, to the same first finding are of one defect. A mark
-// the author rejected doesn't count: judged leaves it out.
+// lead back, repeat by repeat, to the same first finding are of one defect, and so
+// are those the author matched. A mark the author rejected doesn't count: judged
+// leaves it out.
 // reviews go oldest first, so what a finding repeats is always in first already.
 func latestOfDefect(reviews []recordedReview, named recordedFinding) recordedFinding {
 	first := map[string]string{} // a finding's ID → the first finding of its defect
 	latest := named
 	for _, review := range reviews {
-		for _, f := range review.findings {
-			first[f.ID] = f.ID
-			if repeats := f.judged().Repeats; repeats != "" {
-				first[f.ID] = first[repeats]
+		for _, defect := range review.defects() {
+			raisedFirst := defect.ID
+			if repeats := defect.judged().Repeats; repeats != "" {
+				raisedFirst = first[repeats]
 			}
-			if first[f.ID] == first[named.ID] {
-				latest = f
+			for _, f := range defect.ofDefect() {
+				first[f.ID] = raisedFirst
+			}
+			if raisedFirst == first[named.ID] {
+				latest = defect
 			}
 		}
 	}

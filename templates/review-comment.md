@@ -17,7 +17,7 @@
      though nothing calls it yet: change it with these rules. It reads only outcomes recorded with
      the author's verdict, which none is yet. So it has no "Set aside", since an author can't
      give "not a defect" or "withdrawn", and it shows the author's severity beside the reviewer's
-     where the author changed it.
+     where the author changed it. It also names both reviewers of a finding that each of them raised.
 
      <N> counts every review in this pass, including one whose reviewers failed. When the record
      has a "Summary posted" line before this pass's reviews, open instead of the line below with

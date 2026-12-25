@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"reflect"
 	"testing"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
@@ -267,6 +268,30 @@ func TestPassSummaryTakesTheAuthorsJudgement(t *testing.T) {
 		"**Left for you**\n- [nitpick; its reviewer said must fix] another nil map — also in the importer\n- [disputed; its reviewer said must fix] a missing index — disputed\n- [disputed; its reviewer said must fix] a race — disputed, reviews disagreed about it\n- a breaking rename — its fix would cross criterion 2\n"
 	if got, err := passSummary(recordedReviews(b.rs), 1, false, "main"); err != nil || got != want {
 		t.Errorf("passSummary = %v\n%s\nwant\n%s", err, got, want)
+	}
+}
+
+// A defect both reviewers raised is one line, which names them both, with the
+// severities they gave when the author's differs from either.
+func TestPassSummaryShowsAMatchedDefectOnce(t *testing.T) {
+	b := &summaryRecords{t: t}
+	by := func(reviewer string, f testFinding) testFinding {
+		f.Reviewer = reviewer
+		return f
+	}
+	lower := by(claude, fixed(SeverityNitpick, "a slow scan"))
+	lower.Finding.Severity = SeverityShouldFix
+	b.review(wholePR(1, claude, codex), by(claude, fixed(SeverityMustFix, "a nil map")), lower,
+		by(codex, fixed(SeverityMustFix, "a panic on start")).sameAs(1), by(codex, fixed(SeverityNitpick, "a full scan")).sameAs(2),
+		by(codex, fixed(SeverityNitpick, "a name")), by(codex, fixed(SeverityNitpick, "that name again")).sameAs(5))
+	want := []summarySection{{"Fixed", []string{
+		"[must fix] a nil map, raised by the Claude reviewer and Codex (abc1234)",
+		"[nitpick; its reviewers said nitpick and should fix] a slow scan, raised by the Claude reviewer and Codex (abc1234)",
+		"[nitpick] a name (abc1234)",
+	}}}
+	got, err := reviewPass{reviews: recordedReviews(b.rs)}.findings("main")
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("the pass's findings are %q, %v; want %q", got, err, want)
 	}
 }
 
