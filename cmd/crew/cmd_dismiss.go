@@ -44,7 +44,7 @@ func cmdDismiss(c *Crew, args []string) error {
 	if t.Kind() != KindSpike {
 		return fail("%s is a %s: only a done spike waits to be dismissed", t.ID(), t.Kind())
 	}
-	if st := t.Status(); st != Done && st != Reported {
+	if st := t.Status(); !st.Concluded() {
 		return fail("%s is '%s': a spike waits to be dismissed only once it's done", t.ID(), st)
 	}
 	records, err := t.Records()

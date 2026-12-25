@@ -70,6 +70,10 @@ func (s Status) Finished() bool { return s.Delivered() || s == Abandoned }
 // its worktree, and what depends on it waits.
 func (s Status) WorkEnded() bool { return s.Finished() || s == Reported }
 
+// Concluded is reported or done, for a spike: its conclusion is in, whether or
+// not its reader is through with the report.
+func (s Status) Concluded() bool { return s == Reported || s == Done }
+
 // Delivered is merged or done: what the task was for is in, on the default
 // branch or in its report, so nothing is left to merge and its worktree and
 // local branch can go.

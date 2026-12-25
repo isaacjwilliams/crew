@@ -23,7 +23,7 @@ func (t Task) AwaitsDismissal() (bool, error) {
 	if t.Kind() != KindSpike {
 		return false, nil
 	}
-	if st := t.Status(); st != Done && st != Reported {
+	if !t.Status().Concluded() {
 		return false, nil
 	}
 	records, err := t.Records()
