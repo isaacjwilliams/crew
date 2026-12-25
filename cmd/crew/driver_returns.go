@@ -27,9 +27,11 @@ type returned struct {
 	question string
 	// next is the move the result leads to. It's asked for as the move is made,
 	// since some steps' moves depend on the task too.
-	next    func(driver) (stepMove, error)
-	asks    *resultQuestion // in place of next, for a result that has crew ask a question
-	records []Payload       // what the result puts on record, with next's move
+	next func(driver) (stepMove, error)
+	asks *resultQuestion // in place of next, for a result that has crew ask a question
+	// records are what the result puts on record with next's move, nil for
+	// nothing. They're asked for as the move is made, as next is.
+	records func(driver) ([]Payload, error)
 	commits []worker.Commit // every commit its result names
 	// stepCheck is the step's own check of the result, nil when it has none or crew
 	// can't read the return. Its records are the task's, with this call's end as

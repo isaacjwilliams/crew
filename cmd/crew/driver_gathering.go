@@ -17,14 +17,18 @@ import (
 func readGathered(step worker.GatheringEvidence) reading {
 	return readResult(checkGathered, func(got *returned, r worker.Gathered) {
 		got.next = func(d driver) (stepMove, error) { return d.afterGathering(step, r) }
-		for _, e := range r.Evidence {
-			got.records = append(got.records, &CriterionEvidence{
-				Criterion: e.Criterion,
-				Commit:    string(e.Commit),
-				Ran:       e.Ran,
-				Failed:    checkFailed(e),
-				Shows:     strings.TrimSpace(e.Shows),
-			})
+		got.records = func(driver) ([]Payload, error) {
+			var records []Payload
+			for _, e := range r.Evidence {
+				records = append(records, &CriterionEvidence{
+					Criterion: e.Criterion,
+					Commit:    string(e.Commit),
+					Ran:       e.Ran,
+					Failed:    checkFailed(e),
+					Shows:     strings.TrimSpace(e.Shows),
+				})
+			}
+			return records, nil
 		}
 	})
 }
