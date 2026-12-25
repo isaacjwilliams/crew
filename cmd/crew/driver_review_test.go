@@ -537,16 +537,14 @@ func TestTheNextDriverTakesTheReportADeadOneLeft(t *testing.T) {
 	f, task := taskToReview(t, "no")
 	a := watched(t, agenttest.Returns(claudeReports(claudeFound)))
 	f.leaveACall(t, task, a, func() { <-a.exited })
-	const cantRecord = testTask + " stays at reviewing: its reviewers are done, but crew can't record a review yet"
-	if err := f.drive(task, a, stepPrompt); err == nil || err.Error() != cantRecord {
-		t.Errorf("the next driver = %v, want %q", err, cantRecord)
+	f.advanceOnce(t, task, a) // it takes the call's report
+	f.advanceOnce(t, task, a) // it goes on to record the review
+	reviews, err := task.AutomatedReviews()
+	if err != nil || len(reviews) != 1 || len(reviews[0].Findings) != 1 || reviews[0].Findings[0].Title != claudeFound.Title || len(reviews[0].Failed) > 0 {
+		t.Errorf("the reviews on record are %+v, %v, want one, with the report the call left", reviews, err)
 	}
-	got, err := f.runReviewers(t, task, a, "")
-	if err != nil || !reflect.DeepEqual(got.Findings, []worker.Finding{{Reviewer: reviewerClaude, ReportedFinding: claudeFound}}) || len(got.Failed) > 0 {
-		t.Errorf("the review = %+v, %v, want the report the call left", got, err)
-	}
-	if len(a.started) != 1 || lastStep(t, task) != "reviewing" {
-		t.Errorf("the reviewer ran %d times, and the task is at %s, want once, and at reviewing", len(a.started), lastStep(t, task))
+	if len(a.started) != 1 {
+		t.Errorf("the reviewer ran %d times, want once", len(a.started))
 	}
 }
 
@@ -568,7 +566,7 @@ func TestAReviewHoldsOnlyAReportOnItsOwnRange(t *testing.T) {
 		"the branch moved after a refused return": {[]agenttest.Outcome{refused}, func(t *testing.T, f testCrew, task Task, a *watchedAgent, wt gitRepo) {
 			f.leaveACall(t, task, a, func() { <-a.exited })
 			move(wt)
-			f.drive(task, a, stepPrompt)
+			f.advanceOnce(t, task, a) // it refuses the return
 		}},
 		"the branch moved between two runs": {[]agenttest.Outcome{agenttest.Exits()}, func(t *testing.T, f testCrew, task Task, a *watchedAgent, wt gitRepo) {
 			a.exit = func(err error) error { a.exit = nil; move(wt); return err }
@@ -605,10 +603,11 @@ func TestAReviewersQuestionStopsTheTask(t *testing.T) {
 		t.Fatalf("the driver = %v, with the task at %s, want it blocked", err, lastStep(t, task))
 	}
 	answerOpen(t, task, "Drop it.")
-	if err := f.drive(task, a, stepPrompt); err == nil {
-		t.Error("the review was recorded, want the driver to stop once its reviewers are done")
+	f.drive(task, a, stepPrompt)
+	if reviews, err := task.AutomatedReviews(); err != nil || len(reviews) != 1 {
+		t.Errorf("the reviews on record are %+v, %v, want the one started again", reviews, err)
 	}
-	if len(a.started) != 2 || a.started[1].Resume || !strings.Contains(a.started[1].Prompt, "# Review a change") || !strings.Contains(a.started[1].Prompt, "Drop it.") {
+	if len(a.started) < 2 || a.started[1].Resume || !strings.Contains(a.started[1].Prompt, "# Review a change") || !strings.Contains(a.started[1].Prompt, "Drop it.") {
 		t.Errorf("the reviewer ran as %+v, want a fresh session with the review's prompt and the answer", a.started)
 	}
 }

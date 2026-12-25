@@ -263,7 +263,16 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 // nothing, so the next one makes the move again from git and the records. why
 // is what the step it enters has to know, if anything.
 func (d driver) ownMove(step worker.Step, next stepMove, why string) error {
+	return d.ownMoveWith(step, next, why, func(func(Payload) Record) error { return nil })
+}
+
+// ownMoveWith is ownMove with what records adds, in the same commit before the
+// move.
+func (d driver) ownMoveWith(step worker.Step, next stepMove, why string, records func(add func(Payload) Record) error) error {
 	err := d.write("from "+step.Name(), func(add func(Payload) Record) error {
+		if err := records(add); err != nil {
+			return err
+		}
 		stepped, err := d.stepped(step, next)
 		if err != nil {
 			return err
