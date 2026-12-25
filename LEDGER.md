@@ -65,7 +65,7 @@ Only the machine named in `host` changes the ledger. On any other, `crew` reads 
 | `done` | a spike's conclusion is recorded (see Kinds of task) | `crew hand-over` |
 | `abandoned` | dropped | you or the lead via `crew set` |
 
-A task a driver runs has the status its step gives it, worked out from its `stepped` records, and nobody sets it. The `status` in its file is only what it was left with. `crew set` can still abandon the task, take that back until the driver has made its last move, and mark a `pr-open` task that has no PR as merged. No command starts a driver yet.
+A task a driver runs has the status its step gives it, worked out from its `stepped` records, until its merge or abandon is on record. The `status` in its file is only what it was left with. No command starts a driver yet.
 
 When crew can't tell the step's status, because it can't read the task's records or a newer crew wrote the step, the task shows as `unknown`, and `crew status` and `crew show` say why. That's no status a task is given: nothing writes it.
 

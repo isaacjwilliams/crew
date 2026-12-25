@@ -18,6 +18,9 @@ used to settle its draft's item (used by leads)`,
 	})
 }
 
+// moveDismissed is the move that ends a reported spike, which crew dismiss makes.
+const moveDismissed = "Dismissed"
+
 // crew dismiss TASK: records that a lead is through with the report of a spike
 // that has concluded, whether it's done or reported. Nothing else dismisses
 // one: a spike stays until a lead has read its report with the user, or used

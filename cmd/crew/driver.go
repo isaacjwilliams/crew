@@ -58,19 +58,12 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 			return err
 		}
 		rests, err := d.advance(p)
-		if err != nil {
-			// When the user ended the task during this step, or took an abandon back,
-			// whatever failed is no longer to be done. The next pass goes by what the
-			// user did, and drive returns any error from that.
-			over, readErr := d.overNow() // when it can't be read, err stands
-			endedSince := over != nil && (p.over == nil || over.status != p.over.status)
-			takenBack := readErr == nil && over == nil && p.over != nil
-			switch {
-			case endedSince:
+		if err != nil && p.over == nil {
+			// When the user ended the task during this step, whatever failed is no
+			// longer to be done. The next pass makes the last move, and drive returns
+			// any error from that.
+			if over, _ := d.overNow(); over != nil {
 				d.noteWait(p.step.Name()+" was left, since "+over.why, err)
-				continue
-			case takenBack:
-				d.noteWait(p.step.Name()+" goes on, since the user took the abandon back", err)
 				continue
 			}
 		}

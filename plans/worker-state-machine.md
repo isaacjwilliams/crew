@@ -1375,7 +1375,7 @@ exit 1
 - **Which call a stop holds.** A stop that comes while crew runs a step of its own holds the next call ([Watching and steering a call](#watching-and-steering-a-call)). Which step makes it depends on the move crew makes, so the driver keeps the stop until it reaches a `Caller` and passes that one to `Stop`.
 - **A call's return.** Its JSON is held to the schema by the agent (`--json-schema`, for Claude Code), then decoded into the result type by crew. A return that fails that check ([The steps](#the-steps)) is refused, and the step's call runs again (see [What crew checks](#what-crew-checks-of-a-result)).
 - **The rules around dispatch:** paused, `MAX_WORKERS`, a goal's slots, dependencies and go-aheads stay where they are, in `dispatchChecks`. They decide whether `Implementing` starts at all, from values.
-- **Status changes by hand.** `crew set TASK status` stays for the lead's own statuses (draft, ready, abandoned). For a task the machine holds, it abandons the task, takes an abandon back until the driver has made its last move, and marks as merged a task with the user that has no PR (`checkSetDriven`). It refuses anything else, and says what to use instead.
+- **Status changes by hand.** `crew set TASK status` stays for the lead's own statuses (draft, ready, abandoned). For a task the machine holds, it's refused with the move to use instead.
 
 ### How each move is tested
 
@@ -1453,7 +1453,7 @@ Every fact a move is decided from today, built from what `tickTask` (with `moved
 | done | `status` record, from a spike's hand-over | worked out: `Delivered`, by the move `Dismissed` |
 | abandoned | `status` record, the lead's | the same record, then `Abandoned`, by the move `Abandon` |
 
-`Status()` works out the status of a task on the machine from its records each time (`statusFromRecords`). A merge or an abandon on record comes first: it counts from when it's recorded, and the driver makes the task's last move only later. Otherwise the newest `stepped` record gives the status. Those two ends are the only `status` records commands write for such a task: `crew sync` a merge, and `crew set` an abandon, an abandon taken back, or the merge of a task with no PR.
+`Status()` works out the status of a task on the machine from its records each time (`statusFromRecords`). A merge or an abandon on record comes first: it counts from when it's recorded, and the driver makes the task's last move only later. Otherwise the newest `stepped` record gives the status. Those two ends are the only `status` records such a task's status goes by: `crew sync` writes a merge, and `crew set` an abandon.
 
 When crew can't load the step, or read the records, the status is `unknown`, and crew shows why. It counts as in flight.
 
