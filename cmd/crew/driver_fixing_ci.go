@@ -244,14 +244,9 @@ const (
 	newerCommits    = "The branch has newer commits since, and CI runs on those."
 )
 
-// rerunTries is how many times crew asks GitHub for a rerun it isn't known to have
-// taken, before the PR is told it needs a person. GitHub may be failing for a
-// while, or may refuse for good, and crew can't always tell which.
-const rerunTries = 3
-
-// rerunShows is how long GitHub has to list a rerun it took. When its answer is
-// lost, crew asks again only once that has passed with no rerun listed, so it
-// doesn't have a run rerun twice.
+// rerunShows is how long GitHub has to list a rerun crew asked for. After that
+// the PR is told it needs a person: GitHub may have refused it, or crew may have
+// stopped before the request was sent.
 var rerunShows = 10 * time.Minute
 
 // firstRed: the run is red on its first attempt, so it can have its one rerun.
@@ -259,9 +254,11 @@ func (r ciRun) firstRed() bool { return r.Attempt == 1 && r.failed() }
 
 // rerunRedCI has GitHub run the failed jobs on the red commit head again, and
 // returns how that went, for the PR (rerunOutcome). Until the reruns have
-// finished it returns a wait, and a later driver reads how they went. It reruns
-// only a run's first attempt, so no run is rerun twice, whoever asked for the
-// rerun, and nothing on a commit the branch has moved on from.
+// finished it returns a wait, and a later driver reads how they went. It asks for
+// a run's rerun once, and only while the run is on its first attempt. It never
+// asks again, even when it can't tell whether GitHub took the request, so it
+// doesn't have a run rerun twice. It reruns nothing on a commit the branch has
+// moved on from.
 func (d driver) rerunRedCI(records []Record, head string) (string, error) {
 	now, err := branchHead(d.task)
 	if err != nil {
@@ -276,16 +273,15 @@ func (d driver) rerunRedCI(records []Record, head string) (string, error) {
 	}
 	var waits error
 	for _, r := range runsOn(runs, head, ciRun.firstRed) {
-		asks, taken := rerunAsked(records, r.ID)
-		switch {
-		case taken || len(asks) > 0 && time.Since(asks[len(asks)-1]) < rerunShows:
-			waits = errors.Join(waits, wait{"CI", fmt.Sprintf("crew asked GitHub to run the failed jobs of run %d again, and GitHub doesn't list that yet", r.ID)})
-		case len(asks) < rerunTries:
+		asked := rerunAsked(records, r.ID)
+		if asked.IsZero() {
 			err := d.askForRerun(r.ID)
 			if faultsIn(err) != nil {
 				return "", err
 			}
 			waits = errors.Join(waits, err)
+		} else if time.Since(asked) < rerunShows {
+			waits = errors.Join(waits, wait{"CI", fmt.Sprintf("crew asked GitHub to run the failed jobs of run %d again, and GitHub doesn't list that yet", r.ID)})
 		}
 	}
 	if len(runsOn(runs, head, ciRun.going)) > 0 {
@@ -299,21 +295,19 @@ func (d driver) rerunRedCI(records []Record, head string) (string, error) {
 
 // askForRerun asks GitHub to run the failed jobs of run again, with the request on
 // record before it's sent. What it returns is never nil: the wait for the rerun,
-// or to ask again, or why crew couldn't ask or record it.
+// or why crew couldn't record or make the request.
 func (d driver) askForRerun(run int) error {
-	record := func(asked *RerunAsked) error {
-		return d.write(fmt.Sprintf("rerun of run %d", run), func(add func(Payload) Record) error { add(asked); return nil })
-	}
-	if err := record(&RerunAsked{Run: run}); err != nil {
+	err := d.write(fmt.Sprintf("rerun of run %d", run), func(add func(Payload) Record) error {
+		add(&RerunAsked{Run: run})
+		return nil
+	})
+	if err != nil {
 		return err
 	}
 	if _, err := d.gh("run", "rerun", fmt.Sprint(run), "--failed"); faultsIn(err) != nil {
 		return err
 	} else if err != nil {
-		return wait{"CI", fmt.Sprintf("GitHub didn't rerun the failed jobs of run %d: %v", run, err)}
-	}
-	if err := record(&RerunAsked{Run: run, Taken: true}); err != nil {
-		return err
+		return wait{"CI", fmt.Sprintf("GitHub didn't say it's running the failed jobs of run %d again: %v", run, err)}
 	}
 	return wait{"CI", fmt.Sprintf("GitHub Actions is running the failed jobs of run %d again", run)}
 }

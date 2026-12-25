@@ -69,4 +69,3 @@
 {"id":"a0000045","at":"2026-11-25T14:07:00Z","by":"crew drive","question":{"kind":"split","asker":"worker","for":"user","text":"Split it in two?"}}
 {"id":"a0000046","at":"2026-11-25T14:08:00Z","by":"crew answer","answered":{"question":"a0000045","text":"With one change: piece 1 takes the docs too.","choice":"split"}}
 {"id":"a0000047","at":"2026-11-25T14:09:00Z","by":"crew drive","rerun_asked":{"run":20031187652}}
-{"id":"a0000048","at":"2026-11-25T14:10:00Z","by":"crew drive","rerun_asked":{"run":20031187652,"taken":true}}
