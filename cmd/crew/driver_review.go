@@ -15,12 +15,14 @@ import (
 // review goes on without it. A Claude reviewer that did return, but whose return
 // crew refused, is asked again up to maxTries, as at any step. Codex has no
 // session to ask again in, so a report of its that crew can't take is no return.
+// The Claude reviewer's runs are counted across drivers. Codex's start over with
+// each driver.
 const reviewerTries = 2
 
 // review runs the reviewers of the task at p, which is at step. crew can't
 // record what they return yet, so the task goes no further.
 func (d driver) review(p taskPlace, step worker.Reviewing) error {
-	reviewed, err := d.runReviewers(p, step, "")
+	reviewed, err := d.runReviewers(p, step, "") // the earlier reviews come with recording them
 	if err != nil || reviewed == nil {
 		return err
 	}
@@ -79,10 +81,11 @@ func (d driver) runReviewers(p taskPlace, step worker.Reviewing, earlier string)
 			codex = beside.reviewWithCodex(ctx, p.at, given, project.Settings)
 		}
 	}()
+	// Deferred after the copies' removal, so it comes before it: Codex reads one.
 	defer func() { stop(); <-codexDone }()
 
-	claude, left, err := d.claudeReport(step, briefs[reviewerClaude])
-	if err != nil || left {
+	claude, noReview, err := d.claudeReport(step, briefs[reviewerClaude])
+	if err != nil || noReview {
 		return nil, err
 	}
 	if err := d.waitUnlessOver(codexDone); err != nil {
@@ -92,8 +95,10 @@ func (d driver) runReviewers(p taskPlace, step worker.Reviewing, earlier string)
 		return nil, codex.err
 	}
 
+	// p was read before this driver ran Codex, so its records hold only earlier
+	// drivers' runs.
 	reviewed = &worker.Reviewed{From: worker.Commit(r.From), Head: worker.Commit(r.Head), Fork: worker.Commit(r.Fork),
-		Reviewers: running, CodexRuns: append(d.unfinishedCodexRuns(p.records), codex.runs...), Findings: []worker.Finding{}}
+		Reviewers: running, CodexRuns: append(d.earlierCodexRuns(p.records), codex.runs...), Findings: []worker.Finding{}}
 	reports := map[string]*worker.Report{reviewerClaude: claude, reviewerCodex: codex.report}
 	for _, reviewer := range running {
 		if reports[reviewer] == nil {
@@ -134,12 +139,15 @@ func (d driver) waitUnlessOver(done <-chan struct{}) error {
 }
 
 // claudeReport is the Claude reviewer's report on what given has it read, or nil
-// when reviewerTries of its runs gave no return. left says that there's no review
-// to go on with: a call of it took the task out of step, or the user ended the
-// task. A report an earlier driver kept does, unless the branch has moved since.
-func (d driver) claudeReport(step worker.Reviewing, given reviewerBrief) (report *worker.Report, left bool, err error) {
+// when reviewerTries of its runs gave no return. noReview says that there's no
+// review to go on with: a call of it took the task out of step, or the user ended
+// the task. A report an earlier driver put on record is returned without a new
+// run, unless the branch has moved since.
+func (d driver) claudeReport(step worker.Reviewing, given reviewerBrief) (report *worker.Report, noReview bool, err error) {
+	// Each call here is asked for its brief, not the step's prompt.
 	d.prompt = func(Task, worker.Caller) (string, error) { return given.prompt, nil }
-	for called := false; ; called = true {
+	ranHere := false
+	for {
 		p, err := d.current()
 		if err != nil {
 			return nil, false, err
@@ -147,7 +155,9 @@ func (d driver) claudeReport(step worker.Reviewing, given reviewerBrief) (report
 		if p.over != nil || p.step != worker.Step(step) {
 			return nil, true, nil
 		}
-		if p.kept != nil && (called || headAtCall(p.records, p.kept.Call) == given.head) {
+		// This driver's own run read given's copy. An earlier driver's may have read
+		// an older commit.
+		if p.kept != nil && (ranHere || headAtCall(p.records, p.kept.Call) == given.head) {
 			ret, err := worker.ParseReturn[worker.Report](p.kept.Result)
 			if err != nil {
 				return nil, false, fail("crew can't read the report of %s's call %s again: %v", d.task.ID(), p.kept.Call, err)
@@ -163,6 +173,7 @@ func (d driver) claudeReport(step worker.Reviewing, given reviewerBrief) (report
 		if err := d.call(p, step, readingOf(step)); err != nil {
 			return nil, false, err
 		}
+		ranHere = true
 	}
 }
 

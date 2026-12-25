@@ -108,6 +108,8 @@ func (d driver) spec(call Record) agent.Spec {
 	called := call.Called()
 	dir := d.task.Worktree()
 	if called.Role == agent.Reviewer {
+		// A reviewer works in its copy, where its brief says to read. Codex's is no
+		// agent call, so this one is Claude's.
 		dir = reviewCopy(d.task, reviewerClaude)
 	}
 	return agent.Spec{

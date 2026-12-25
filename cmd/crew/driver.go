@@ -152,6 +152,7 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 	if err != nil {
 		return false, err
 	}
+	// Before the kept return is taken again: a reviewer's makes no move.
 	if s, ok := p.step.(worker.Reviewing); ok {
 		return false, d.review(p, s)
 	}
@@ -191,7 +192,7 @@ type taskPlace struct {
 	// may still run, and no other call can start beside it.
 	open *Record
 	// kept is the end of the step's call when it returned but its move wasn't
-	// made, since its work waited.
+	// made, since its work waited, or the review it's part of isn't done.
 	kept *CallEnded
 	// over is how the user ended the task, or nil while they haven't.
 	over *taskEnd
@@ -218,7 +219,7 @@ func (d driver) current() (taskPlace, error) {
 	}
 	// A call that returned and made its move recorded its end in the move's
 	// commit, so a returned end with no move after it was kept: its step's
-	// work waited (take).
+	// work waited (take), or it's a reviewer's report (finishReviewer).
 	if ended && last.Called().Step == at.ID && end.CallEnded().Outcome == callReturned {
 		p.kept = end.CallEnded()
 	}

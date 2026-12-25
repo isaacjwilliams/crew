@@ -97,6 +97,8 @@ func TestReviewHoldsWhatRan(t *testing.T) {
 	whole := codexReports(codexFound)
 	saying := func(final string) fakeCodex { return fakeCodex{Events: []string{codexTurn}, Final: final} }
 	limited := fakeCodex{Events: []string{`{"type":"turn.failed","error":{"message":"You've hit your usage limit."}}`}, Exit: 1}
+	type wantRun struct{ cost, failed string } // what each holds. With no failed, it reported
+	reported := wantRun{cost: tokens}
 	fromClaude := worker.Finding{Reviewer: reviewerClaude, ReportedFinding: claudeFound}
 	fromCodex := worker.Finding{Reviewer: reviewerCodex, ReportedFinding: codexFound}
 
@@ -106,19 +108,19 @@ func TestReviewHoldsWhatRan(t *testing.T) {
 		codex     []fakeCodex
 		reviewers string
 		failed    string
-		runs      []string // for each run of Codex, what its cost holds, and after a "|" why it failed
+		runs      []wantRun
 		findings  []worker.Finding
 	}{
 		"Claude alone": {off: true, claude: []agenttest.Outcome{reports}, reviewers: reviewerClaude, findings: []worker.Finding{fromClaude}},
 		"both, on one defect": {claude: []agenttest.Outcome{reports}, codex: []fakeCodex{whole}, reviewers: both,
-			runs: []string{tokens}, findings: []worker.Finding{fromClaude, fromCodex}},
+			runs: []wantRun{reported}, findings: []worker.Finding{fromClaude, fromCodex}},
 		"both, with nothing found": {claude: []agenttest.Outcome{agenttest.Returns(claudeReports())}, codex: []fakeCodex{codexReports()},
-			reviewers: both, runs: []string{tokens}, findings: []worker.Finding{}},
+			reviewers: both, runs: []wantRun{reported}, findings: []worker.Finding{}},
 		"each reporting the second time": {claude: []agenttest.Outcome{fails, reports}, codex: []fakeCodex{limited, whole}, reviewers: both,
-			runs:     []string{"tokens not reported|codex exited with status 1", tokens},
+			runs:     []wantRun{{cost: "tokens not reported", failed: "codex exited with status 1"}, reported},
 			findings: []worker.Finding{fromClaude, fromCodex}},
 		"Claude failing twice": {claude: []agenttest.Outcome{fails, fails}, codex: []fakeCodex{whole}, reviewers: both, failed: reviewerClaude,
-			runs: []string{tokens}, findings: []worker.Finding{fromCodex}},
+			runs: []wantRun{reported}, findings: []worker.Finding{fromCodex}},
 		"Claude refused twice, then reporting": {off: true, claude: []agenttest.Outcome{refused, refused, reports}, reviewers: reviewerClaude,
 			findings: []worker.Finding{fromClaude}},
 		"Claude failing, refused, then reporting": {off: true, claude: []agenttest.Outcome{fails, refused, reports}, reviewers: reviewerClaude,
@@ -126,18 +128,18 @@ func TestReviewHoldsWhatRan(t *testing.T) {
 		"Claude failing on both sides of a refusal": {off: true, claude: []agenttest.Outcome{fails, refused, fails}, reviewers: reviewerClaude,
 			failed: reviewerClaude, findings: []worker.Finding{}},
 		"Codex at its usage limit": {claude: []agenttest.Outcome{reports}, codex: []fakeCodex{limited}, reviewers: both, failed: reviewerCodex,
-			runs: []string{"tokens not reported|codex exited with status 1", "it finished no turn that gave its tokens, by |codex exited"}, findings: []worker.Finding{fromClaude}},
+			runs: []wantRun{{cost: "tokens not reported", failed: "codex exited with status 1"}, {cost: "it finished no turn that gave its tokens, by ", failed: "codex exited"}}, findings: []worker.Finding{fromClaude}},
 		"Codex cut off, then in words": {claude: []agenttest.Outcome{reports}, codex: []fakeCodex{saying(whole.Final[:len(whole.Final)-9]), saying("No findings.")},
-			reviewers: both, failed: reviewerCodex, runs: []string{tokens + "|crew can't take its report", tokens + "|crew can't take its report"},
+			reviewers: both, failed: reviewerCodex, runs: []wantRun{{cost: tokens, failed: "crew can't take its report"}, {cost: tokens, failed: "crew can't take its report"}},
 			findings: []worker.Finding{fromClaude}},
 		"Codex with a severity of its own, then reporting": {claude: []agenttest.Outcome{reports},
 			codex:     []fakeCodex{codexReports(worker.ReportedFinding{Title: "t", Severity: "blocker"}), whole},
-			reviewers: both, runs: []string{`|"blocker" isn't a severity`, tokens},
+			reviewers: both, runs: []wantRun{{failed: `"blocker" isn't a severity`}, reported},
 			findings: []worker.Finding{fromClaude, fromCodex}},
 		"Codex unable to review, with findings and with none": {claude: []agenttest.Outcome{reports},
 			codex: []fakeCodex{codexSays(worker.CodexReport{Report: worker.Report{Findings: []worker.ReportedFinding{codexFound}}, CouldNotReview: "no commits"}),
 				codexSays(worker.CodexReport{Report: worker.Report{Findings: []worker.ReportedFinding{}}, CouldNotReview: "still none"})},
-			reviewers: both, failed: reviewerCodex, runs: []string{"|Codex couldn't review: no commits", "|Codex couldn't review: still none"},
+			reviewers: both, failed: reviewerCodex, runs: []wantRun{{failed: "Codex couldn't review: no commits"}, {failed: "Codex couldn't review: still none"}},
 			findings: []worker.Finding{fromClaude}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -170,9 +172,9 @@ func TestReviewHoldsWhatRan(t *testing.T) {
 					len(a.started), len(f.fakes.codex.Received), len(got.CodexRuns), len(c.claude), len(c.runs))
 			}
 			for i, run := range got.CodexRuns {
-				cost, failed, _ := strings.Cut(c.runs[i], "|")
-				if !strings.Contains(run.Cost, cost) || !strings.Contains(run.Failed, failed) || (failed == "") != (run.Failed == "") {
-					t.Errorf("run %d of Codex is %+v, want a cost with %q and a failure with %q", i+1, run, cost, failed)
+				want := c.runs[i]
+				if !strings.Contains(run.Cost, want.cost) || !strings.Contains(run.Failed, want.failed) || (want.failed == "") != (run.Failed == "") {
+					t.Errorf("run %d of Codex is %+v, want one that holds %+v", i+1, run, want)
 				}
 			}
 		})

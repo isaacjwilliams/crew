@@ -77,10 +77,11 @@ func (d driver) codexCallOf(run Record) codexCall {
 	return codexCall{out: filepath.Join(d.runsDir(), run.ID), model: started.Model, effort: started.Effort}
 }
 
-// unfinishedCodexRuns are the runs of Codex on record since the task came to its
-// step, oldest first, for a review about to start. The reviews they were part of
-// weren't finished, so what they cost is all that's left of them.
-func (d driver) unfinishedCodexRuns(records []Record) []worker.CodexRun {
+// earlierCodexRuns are the runs of Codex that records hold since the task came to
+// its step, oldest first. records are from before a review starts, so the reviews
+// these runs were part of weren't finished. Why one of them failed isn't on
+// record: what they cost is all that's left of them.
+func (d driver) earlierCodexRuns(records []Record) []worker.CodexRun {
 	stay := sinceItCame(records)
 	var runs []worker.CodexRun
 	for _, r := range records {
