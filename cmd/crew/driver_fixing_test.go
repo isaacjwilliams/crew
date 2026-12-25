@@ -143,6 +143,20 @@ func TestAFixThatNamesACommitBeforeTheHeadIsRefused(t *testing.T) {
 		"it gives "+old+" as the branch's head, which is "+head)
 }
 
+// A return's move rests on nothing its check did: a return a driver kept is read
+// again and moved on without one (driver.retake).
+func TestAFixLeadsToItsMoveWithoutItsCheck(t *testing.T) {
+	f, task, wt := fixingTask(t, false)
+	got, err := readFixed(worker.FixingEvidence{})([]byte(fixes(wt, commitsAFix, "")()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := got.next(driver{Crew: f.Crew, task: task})
+	if want := (stepMove{"Fixed", worker.GatheringEvidence{ReviewOwed: true}}); err != nil || next != want {
+		t.Errorf("the fix leads to %+v (%v), want %+v", next, err, want)
+	}
+}
+
 // A failed check goes round through its fix to a review: the fixing call gets
 // what failed, as crew recorded it, and the evidence is gathered again on its fix
 // before the review it's owed.

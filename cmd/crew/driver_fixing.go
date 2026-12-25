@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
@@ -21,26 +22,33 @@ const maxFailedGathers = 3
 // FixingEvidence. No other move does.
 const moveSomeFailed = "SomeFailed"
 
-// readFixed reads the return of step's call. Its check works out the move the fix
-// leads to, and refuses a fix that has none. next hands that move on: this step
-// has no work of its own, so its return is never taken without its check
-// (driver.retake). Whether the failed checks hold now is for the next gathering
-// to show.
+// readFixed reads the return of step's call. Its check refuses a fix that leads
+// to no move. The check and next share one answer, worked out for whichever asks
+// first. Whether the failed checks hold now is for the next gathering to show.
 func readFixed(step worker.FixingEvidence) reading {
 	return readResult(nil, func(got *returned, r worker.Fixed) {
+		var once sync.Once
 		var move stepMove
-		got.stepCheck = func(d driver, records []Record) (err error) {
-			move, err = d.afterFixing(step, records, r)
+		var refusal error
+		got.next = func(d driver) (stepMove, error) {
+			once.Do(func() { move, refusal = d.afterFixing(step, r) })
+			return move, refusal
+		}
+		got.stepCheck = func(d driver, records []Record) error {
+			_, err := got.next(d)
 			return errors.Join(namesHead(records, r.Head), err)
 		}
-		got.next = func(driver) (stepMove, error) { return move, nil }
 	})
 }
 
 // afterFixing is the move out of step after the fix r. One that changed the
 // branch's own work, whatever its commits, is owed a review. One that didn't has
 // to say what was done instead, or it's no fix.
-func (d driver) afterFixing(step worker.FixingEvidence, records []Record, r worker.Fixed) (stepMove, error) {
+func (d driver) afterFixing(step worker.FixingEvidence, r worker.Fixed) (stepMove, error) {
+	records, err := d.task.Records()
+	if err != nil {
+		return stepMove{}, err
+	}
 	if d.changedSinceFailing(records) {
 		return stepMove{"Fixed", step.Fixed(r)}, nil
 	}
