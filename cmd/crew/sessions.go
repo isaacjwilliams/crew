@@ -570,7 +570,12 @@ func coldResume(session string, now time.Time) string {
 	if !claudecode.Cold(idle, tokens) {
 		return ""
 	}
-	return fmt.Sprintf("idle %s, with %dk tokens of context", roughly(idle), (tokens+500)/1000)
+	return fmt.Sprintf("idle %s, with %s", roughly(idle), contextSize(tokens))
+}
+
+// contextSize is a context of that many tokens, in words.
+func contextSize(tokens int) string {
+	return fmt.Sprintf("%dk tokens of context", (tokens+500)/1000)
 }
 
 // lastRequest finds the session's own last request in the transcript at path:
