@@ -103,9 +103,9 @@ func (m *attachView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // record, it opens afresh: the driver puts the records back when it can't commit
 // them. While it can't read a call's output, it goes on to no later call.
 //
-// The records say what order the calls come in, but crew's lines hold only the
-// minute they came, and what a call did holds no time at all. So those lines go
-// before a call that starts, and otherwise after what the calls did.
+// Crew's new lines go before a call that starts, and otherwise after what the
+// calls did. As the view opens, only those from before the last call's minute go
+// before it: drive.log tells no more than the minute.
 func (m *attachView) read() {
 	m.lastProblems, m.problems = m.problems, nil
 	defer m.layOut()
@@ -122,11 +122,11 @@ func (m *attachView) read() {
 	}
 	for _, call := range m.toRead(calls) {
 		if !m.follows(call) {
-			// On opening, crew's lines so far go before the last call only when
-			// it's still running. Otherwise they may be about the wait since.
-			if m.opened || place.open != nil {
-				m.readCrewsLines()
+			lines := m.newCrewsLines()
+			if !m.opened {
+				lines = linesBefore(lines, call.At)
 			}
+			m.tellCrewsLines(lines)
 			m.call, m.output = call, callOutput{}
 			m.transcript.newCall(m.heading())
 		}
@@ -134,7 +134,7 @@ func (m *attachView) read() {
 			break
 		}
 	}
-	m.readCrewsLines()
+	m.tellCrewsLines(m.newCrewsLines())
 	m.transcript.stands(m.standing())
 	m.opened = true
 }
@@ -170,15 +170,33 @@ func (m *attachView) readCall() bool {
 	return !m.problem(err)
 }
 
-// readCrewsLines adds the whole lines crew has written in drive.log since the
-// last read. The file stays small: crew writes a line there now and then.
-func (m *attachView) readCrewsLines() {
+// newCrewsLines are the whole lines crew has written in drive.log that aren't
+// told yet. The file stays small: crew writes a line there now and then.
+func (m *attachView) newCrewsLines() string {
 	b, err := os.ReadFile(m.d.driveLog())
 	m.problem(err)
 	b = b[min(m.logOffset, len(b)):]
-	whole := b[:bytes.LastIndexByte(b, '\n')+1]
-	m.logOffset += len(whole)
-	m.transcript.crewSaid(string(whole))
+	return string(b[:bytes.LastIndexByte(b, '\n')+1])
+}
+
+// tellCrewsLines adds the first of the new lines, or all of them.
+func (m *attachView) tellCrewsLines(lines string) {
+	m.logOffset += len(lines)
+	m.transcript.crewSaid(lines)
+}
+
+// linesBefore are drive.log's lines up to the first that crew wrote in at's
+// minute or later. A line with no time of its own goes with the one before it.
+func linesBefore(lines string, at time.Time) string {
+	end := 0
+	for line := range strings.Lines(lines) {
+		wrote, err := time.ParseInLocation(logTime, line[:min(len(logTime), len(line))], time.Local)
+		if err == nil && !wrote.Before(at.Truncate(time.Minute)) {
+			break
+		}
+		end += len(line)
+	}
+	return lines[:end]
 }
 
 // problem says whether err is one, and tells it once for as long as it lasts. A

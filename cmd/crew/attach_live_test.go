@@ -107,6 +107,36 @@ func TestTheLiveViewFollowsATasksCalls(t *testing.T) {
 	}
 }
 
+// The view opens on the last call alone. Crew's lines from before its minute
+// are above it, and those since are under what it did.
+func TestTheLiveViewOpensOnTheLastCall(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Implementing{})
+	start := time.Date(2026, 12, 1, 9, 0, 30, 0, time.Local)
+	var last Record
+	for i, said := range []string{"First.", "Second."} {
+		last = f.startCall(t, task, "s", start.Add(time.Duration(i)*time.Hour))
+		f.does(t, last, agent.Said{Text: said})
+		add(t, task, Record{Payload: &CallEnded{Call: last.ID, Outcome: callReturned, Result: theReturn}})
+	}
+	f.writes(t, "drive.log", "2026-12-01 09:59 it waits: no network\nTry again.\n2026-12-01 10:00 it waits: no disk\n")
+	m := newAttachView(f.Crew, task, agenttest.New())
+	m.Update(tea.WindowSizeMsg{Width: 200, Height: 40})
+	want := []string{
+		"crew: 2026-12-01 09:59 it waits: no network",
+		"crew: Try again.",
+		"Call " + last.ID + ": the implementer, for implementing, at 2026-12-01 10:00",
+		"Second.",
+		"crew: 2026-12-01 10:00 it waits: no disk",
+		"",
+		"At implementing, its call returned.",
+		"Crew goes on from implementing, to do what that return asks for. Its last line above may say what holds it up.",
+	}
+	if got := uncoloredLines(m.lines); !slices.Equal(got, want) {
+		t.Errorf("the view opens with\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
 // A view opened before the task's first call shows every call that comes, even
 // when several do between two beats.
 func TestTheLiveViewShowsEachCallSinceItOpened(t *testing.T) {
