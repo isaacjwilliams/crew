@@ -36,6 +36,11 @@ func (idx Branches) givenBase(t Task, records []Record, repo string) *givenBase 
 			break
 		}
 	}
+	// giveBase records a base before it sets it. crew was stopped in between for one that
+	// comes last and isn't t's base, so t never had it.
+	for len(given) > 0 && given[len(given)-1].BaseGiven().To != t.Base() {
+		given = given[:len(given)-1]
+	}
 	if len(given) == 0 || t.Base() == "" {
 		return nil
 	}

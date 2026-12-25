@@ -24,7 +24,7 @@ func (r parentAndChild) givenOther(parent Status, other string, since ...Payload
 }
 
 // A given base is still to be followed until it's on record that the branch has. A
-// call sent there doesn't settle it.
+// call sent there doesn't settle it, and nor does a base crew recorded and never set.
 func TestAGivenBaseIsFollowedOnce(t *testing.T) {
 	r := newParentAndChild(t)
 	for _, c := range []struct {
@@ -34,6 +34,7 @@ func TestAGivenBaseIsFollowedOnce(t *testing.T) {
 	}{
 		{"a call was sent", &BaseCall{Onto: r.start}, true},
 		{"its branch was found there", &BaseFollowed{}, false},
+		{"crew was stopped as it gave it another", &BaseGiven{From: "agent/other", To: "main", Start: r.parent, Head: r.child}, true},
 	} {
 		idx, child, records := r.givenOther(PROpen, r.start, c.since)
 		given := idx.givenBase(child, records, r.repo)
