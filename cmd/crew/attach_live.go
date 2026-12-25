@@ -192,9 +192,15 @@ func (m *attachView) tellCrewsLines(lines string) {
 // the call did. The file tells no more than the minute. In the minute a call
 // starts, crew writes on its way to the call, and is then held up by it. When
 // the call ended in that minute too, what crew wrote may be about the wait since.
+//
+// It reads the records again, once drive.log has been read: crew records a
+// call's end before it writes about the wait, so this finds the end behind any
+// such line.
 func (m *attachView) firstMinuteAfter(call Record) time.Time {
+	records, err := m.d.task.Records()
+	m.problem(err)
 	started := call.At.Truncate(time.Minute)
-	if end, ended := endOf(m.place.records, call.ID); ended && end.At.Truncate(time.Minute).Equal(started) {
+	if end, ended := endOf(records, call.ID); ended && end.At.Truncate(time.Minute).Equal(started) {
 		return started
 	}
 	return started.Add(time.Minute)

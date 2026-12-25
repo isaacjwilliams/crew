@@ -159,6 +159,19 @@ func TestTheLiveViewOpensOnTheLastCall(t *testing.T) {
 	}
 }
 
+// A call that ends while the view opens has what crew wrote since under it.
+func TestTheLiveViewOpensAsItsCallEnds(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Implementing{})
+	start := time.Date(2026, 12, 1, 10, 0, 30, 0, time.Local)
+	call := f.startCall(t, task, "s", start)
+	m := newAttachView(f.Crew, task, agenttest.New()) // its records have the call running
+	add(t, task, Record{At: start.Add(15 * time.Second), Payload: &CallEnded{Call: call.ID, Outcome: callReturned, Result: theReturn}})
+	if got, want := m.firstMinuteAfter(call), start.Truncate(time.Minute); !got.Equal(want) {
+		t.Errorf("crew's lines go under the call from %s, want from %s", got, want)
+	}
+}
+
 // A view opened before the task's first call shows every call that comes, even
 // when several do between two beats.
 func TestTheLiveViewShowsEachCallSinceItOpened(t *testing.T) {
