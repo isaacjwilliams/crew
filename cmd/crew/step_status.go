@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"slices"
 	"sync"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
@@ -83,12 +84,63 @@ func statusOfStep(records []Record) stepStatus {
 // handedOverIn: a task with these records has been handed over to the user, by
 // its driver or, before it had one, by crew hand-over.
 func handedOverIn(records []Record) bool {
+	return slices.ContainsFunc(records, func(r Record) bool {
+		step, change := r.Stepped(), r.StatusChanged()
+		return step != nil && step.intoWithUser() || change != nil && change.To == PROpen
+	})
+}
+
+func (s *Stepped) intoWithUser() bool { return s.Step == (worker.WithUser{}).Name() }
+
+// drivenHistory is a driven task's status history: a status record for each
+// change, timed and signed as the record that made it. The task's own status
+// records make its changes up to its first step, and then its merge or abandon.
+// In between, the steps do. The driver's last move, once the task has ended,
+// changes nothing.
+//
+// A clock may be wrong, so whether a step or a status record came first goes by
+// their lines in the file, not their times. Status records keep the order of
+// their times among themselves, and steps the driver's (inOrder), as Status()
+// reads them.
+func drivenHistory(records []Record) []Record {
+	statuses, steps := statusRecords(records), steppedInOrder(records)
+	var history []Record
+	var recorded, given Status // by the last status record, and by the last step
+	handedOver := false
 	for _, r := range records {
-		if s := r.Stepped(); s != nil && s.Step == (worker.WithUser{}).Name() {
-			return true
+		switch {
+		case r.StatusChanged() != nil:
+			r, statuses = statuses[0], statuses[1:]
+			recorded = r.StatusChanged().To
+			handedOver = handedOver || recorded == PROpen
+		case r.Stepped() != nil:
+			r, steps = steps[0], steps[1:]
+			handedOver = handedOver || r.Stepped().intoWithUser()
+			given = r.Stepped().status(handedOver)
+		default:
+			continue
+		}
+		status := given
+		if given == "" || recorded == Merged || recorded == Abandoned {
+			status = recorded
+		}
+		if len(history) == 0 || history[len(history)-1].StatusChanged().To != status {
+			r.Payload = &StatusChanged{To: status}
+			history = append(history, r)
 		}
 	}
-	return !firstChangeIn(statusHistory(records), PROpen).IsZero()
+	return history
+}
+
+// status is the status the step gave the task when it entered it, or Unknown
+// when this crew doesn't have the step.
+func (s *Stepped) status(handedOver bool) Status {
+	step, err := s.Load()
+	if err != nil {
+		return Unknown
+	}
+	status, _ := statusAt(step, s.Move, handedOver) // Unknown when it fails
+	return status
 }
 
 // stepStatus is what the task's records say of its status now.

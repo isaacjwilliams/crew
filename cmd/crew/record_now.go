@@ -37,7 +37,11 @@ func nowLine(r Record) bool { return r.NowLine() != nil }
 // currentNowLine is the line a task's worker last recorded, unless the task's
 // status changed after it: a line from an earlier stage would be out of date.
 func currentNowLine(records []Record) (Record, bool) {
-	r, ok := newest(records, func(r Record) bool { return nowLine(r) || r.StatusChanged() != nil })
+	lastChange := ""
+	if history := statusHistory(records); len(history) > 0 {
+		lastChange = history[len(history)-1].ID
+	}
+	r, ok := newest(records, func(r Record) bool { return nowLine(r) || r.ID == lastChange })
 	return r, ok && nowLine(r)
 }
 

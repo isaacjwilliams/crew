@@ -99,6 +99,96 @@ func TestHandedOverFromTheFirstMoveIntoWithUser(t *testing.T) {
 	}
 }
 
+// timed is a record made at a clock time, "10:05", which is also its ID.
+func timed(t *testing.T, clock, by string, what Payload) Record {
+	t.Helper()
+	at, err := time.ParseInLocation(logTime, "2026-12-02 "+clock, time.Local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Record{ID: clock, At: at, By: by, Payload: what}
+}
+
+// movedAt records at a clock time that move took the task to step.
+func movedAt(t *testing.T, clock, move string, step worker.Step) Record {
+	t.Helper()
+	data, err := worker.Data(step)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return timed(t, clock, "crew drive", &Stepped{Step: step.Name(), Move: move, Data: data})
+}
+
+// The status history has each change of status once, when it was recorded and by
+// whom: the task's own status records until a driver runs it, then its steps, and
+// its merge or abandon. It ends with the status the task has.
+func TestADrivenTasksStatusHistory(t *testing.T) {
+	set := func(clock, by string, to Status) Record { return timed(t, clock, by, &StatusChanged{To: to}) }
+	moved := func(clock, move string, step worker.Step) Record { return movedAt(t, clock, move, step) }
+	for _, c := range []struct {
+		name    string
+		records []Record
+		want    []string
+	}{
+		{"a build, whose moves between two steps of one status change nothing, nor does the driver's last after its merge", []Record{
+			set("09:00", "crew ready", Ready),
+			moved("09:10", "dispatch", worker.Implementing{}),
+			moved("09:20", "Asked", worker.Asked(worker.Implementing{}, "q")),
+			moved("09:30", moveAnswered, worker.Implementing{}),
+			moved("09:40", "Implemented", worker.Exhaling{}),
+			moved("10:00", "HandedOver", worker.WithUser{}),
+			moved("10:30", "Comments", worker.Answering{}),
+			moved("10:40", "Answered", worker.HandingOver{}),
+			moved("10:50", "HandedOver", worker.WithUser{}),
+			set("11:20", "crew sync", Merged),
+			moved("11:35", "Merged", worker.Delivered{}),
+		}, []string{
+			"09:00 ready by crew ready", "09:10 working by crew drive", "09:20 needs-input by crew drive", "09:30 working by crew drive",
+			"10:00 pr-open by crew drive", "10:30 addressing-feedback by crew drive", "10:50 pr-open by crew drive", "11:20 merged by crew sync",
+		}},
+		{"a spike", []Record{
+			moved("09:10", "dispatch", worker.Trying{}),
+			moved("09:50", "Concluded", worker.WithReader{Reader: "user"}),
+			moved("11:00", moveDismissed, worker.Delivered{}),
+		}, []string{"09:10 working by crew drive", "09:50 reported by crew drive", "11:00 done by crew drive"}},
+		{"a task handed over before a driver took it on", []Record{
+			set("09:30", "crew hand-over", PROpen),
+			set("09:00", "crew dispatch", Working), // merged in from another clone
+			moved("10:00", "dispatch", worker.WithUser{}),
+			moved("10:20", "CIRed", worker.FixingCI{}),
+		}, []string{"09:00 working by crew dispatch", "09:30 pr-open by crew hand-over", "10:20 addressing-feedback by crew drive"}},
+		{"a task that came from a machine with a fast clock", []Record{
+			set("12:00", "crew hand-over", PROpen),
+			moved("11:58", "dispatch", worker.WithUser{}),
+			moved("10:10", "Comments", worker.Answering{}),
+			moved("10:20", "HandedOver", worker.WithUser{}),
+		}, []string{"12:00 pr-open by crew hand-over", "10:10 addressing-feedback by crew drive", "10:20 pr-open by crew drive"}},
+		{"an abandon taken back", []Record{
+			moved("09:10", "dispatch", worker.Implementing{}),
+			set("09:20", "crew set", Abandoned),
+			set("09:30", "crew set", Ready),
+		}, []string{"09:10 working by crew drive", "09:20 abandoned by crew set", "09:30 working by crew set"}},
+		{"a step this crew doesn't have", []Record{
+			moved("09:10", "dispatch", worker.Implementing{}),
+			timed(t, "09:20", "crew drive", &Stepped{Step: "since-dropped", Move: "Implemented"}),
+			moved("09:30", "Found", worker.HandingOver{}),
+		}, []string{"09:10 working by crew drive", "09:20 unknown by crew drive", "09:30 working by crew drive"}},
+	} {
+		records := setAfter(nil, c.records)
+		history := statusHistory(records)
+		var got []string
+		for _, r := range history {
+			got = append(got, r.At.Format("15:04 ")+string(r.StatusChanged().To)+" by "+r.By)
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: the history is\n%q, want\n%q", c.name, got, c.want)
+		}
+		if last, now := history[len(history)-1].StatusChanged().To, statusFromRecords(records).status; last != now {
+			t.Errorf("%s: the history ends with %s, and the task is %s", c.name, last, now)
+		}
+	}
+}
+
 // Drivers take a task from its first step through a question and its answer, a
 // hand-over, a round, a second hand-over and its merge. At each point it has its
 // step's status, and nobody has set one. The readings of opening-pr and
@@ -166,7 +256,7 @@ func TestADrivenTaskHasItsStepsStatusFromItsFirstStepToItsMerge(t *testing.T) {
 	if at := lastStep(t, task); at != "delivered" {
 		t.Errorf("the task ends at %s, want delivered", at)
 	}
-	if set := statusHistory(recordsAfter(t, task, 0)); len(set) != 1 || set[0].StatusChanged().To != Merged {
+	if set := statusRecords(recordsAfter(t, task, 0)); len(set) != 1 || set[0].StatusChanged().To != Merged {
 		t.Errorf("the statuses on record are %+v, want crew sync's merged alone", set)
 	}
 }

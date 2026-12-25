@@ -36,6 +36,9 @@ func TestCurrentNowLineIsTheLatestSinceTheStatusChanged(t *testing.T) {
 		return Record{At: at, Payload: &NowLine{Line: text}}
 	}
 	change := Record{At: at, Payload: &StatusChanged{To: PROpen}}
+	working := Record{ID: "a", At: at, Payload: &Stepped{Step: "implementing", Move: "dispatch"}}
+	exhaling := Record{ID: "b", At: at.Add(5 * time.Minute), Payload: &Stepped{Step: "exhaling", Move: "Implemented"}}
+	handedOver := Record{ID: "c", At: at.Add(5 * time.Minute), Payload: &Stepped{Step: "with-user", Move: "HandedOver"}}
 	for _, c := range []struct {
 		name    string
 		records []Record
@@ -47,6 +50,9 @@ func TestCurrentNowLineIsTheLatestSinceTheStatusChanged(t *testing.T) {
 		{"a line, then a change", []Record{line("running the gates", at.Add(-time.Minute)), change}, ""},
 		{"a change, then a line", []Record{change, line("answering round 2", at.Add(time.Minute))}, "answering round 2"},
 		{"a change, then a line in the same second", []Record{change, line("answering round 2", at)}, "answering round 2"},
+		{"a line, then a driven task's hand-over", []Record{working, line("running the gates", at.Add(time.Minute)), handedOver}, ""},
+		{"a line, then a driven task's move to a step of the same status", []Record{working, line("running the gates", at.Add(time.Minute)), exhaling}, "running the gates"},
+		{"a driven task's hand-over, then a line", []Record{working, handedOver, line("waiting for CI", at.Add(6*time.Minute))}, "waiting for CI"},
 	} {
 		r, ok := currentNowLine(c.records)
 		got := ""

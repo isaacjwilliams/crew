@@ -619,7 +619,7 @@ func TestTickLeavesADrivenTaskItsStatus(t *testing.T) {
 			t.Errorf("a step of the tick was refused: %s", refused)
 		}
 	}
-	if set := statusHistory(recordsAfter(t, task, 0)); len(set) > 0 {
+	if set := statusRecords(recordsAfter(t, task, 0)); len(set) > 0 {
 		t.Errorf("the ticks recorded the statuses %+v, want none", set)
 	}
 	if got := task.Status(); got != PROpen {

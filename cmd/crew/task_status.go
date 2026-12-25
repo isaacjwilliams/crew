@@ -121,10 +121,10 @@ func (t Task) canRecordStatus() error {
 	return err
 }
 
-// StatusHistory is the task's status changes, oldest first: the records
-// SetStatus wrote, and those crew migrate made from the Log of a task older
-// than them. A merge of two clones' records may put a later one first, so it
-// goes by when each was made.
+// StatusHistory is the task's status changes, oldest first, each as a status
+// record. They're the records SetStatus wrote, and those crew migrate made from
+// the Log of a task older than them. A driven task's also come from its steps,
+// whose changes no command records (drivenHistory).
 func (t Task) StatusHistory() ([]Record, error) {
 	records, err := t.Records()
 	if err != nil {
@@ -133,16 +133,27 @@ func (t Task) StatusHistory() ([]Record, error) {
 	return statusHistory(records), nil
 }
 
-// statusHistory is the status records among records, oldest first.
+// statusHistory is StatusHistory, from the task's records.
 func statusHistory(records []Record) []Record {
-	var history []Record
-	for _, r := range records {
-		if r.StatusChanged() != nil {
-			history = append(history, r)
-		}
+	if isDriven(records) {
+		return drivenHistory(records)
 	}
-	slices.SortStableFunc(history, func(a, b Record) int { return a.At.Compare(b.At) })
-	return history
+	return statusRecords(records)
+}
+
+// statusRecords are the status records among records, oldest first. A merge of
+// two clones' records may put a later one first, so they go by when each was
+// made.
+func statusRecords(records []Record) []Record {
+	changes := slices.DeleteFunc(slices.Clone(records), func(r Record) bool { return r.StatusChanged() == nil })
+	slices.SortStableFunc(changes, func(a, b Record) int { return a.At.Compare(b.At) })
+	return changes
+}
+
+// isDriven says whether a driver has run the task with these records: a step is
+// on record.
+func isDriven(records []Record) bool {
+	return slices.ContainsFunc(records, func(r Record) bool { return r.Stepped() != nil })
 }
 
 // firstChangeTo is when the task's status first changed to s, by its status
