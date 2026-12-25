@@ -171,19 +171,8 @@ func userComments(rounds []ReviewRound) string {
 // wrote the PR's text holds. It's false when there's no such call on record, as
 // for a PR a worker opened itself.
 func prTitle(records []Record) (string, bool) {
-	calls := callsOfStep(records, worker.OpeningPR{})
-	ended, ok := lastDriverRecord(records, func(r Record) bool {
-		e := r.CallEnded()
-		return e != nil && calls[e.Call] && e.Outcome == callReturned
-	})
-	if !ok {
-		return "", false
-	}
-	ret, err := worker.ParseReturn[worker.PRText](ended.CallEnded().Result)
-	if err != nil || ret.Result == nil { // the call asked a question instead
-		return "", false
-	}
-	return ret.Result.Title, true
+	text, ok := lastResult[worker.PRText](records, worker.OpeningPR{})
+	return text.Title, ok
 }
 
 // topHeading is a Markdown heading of the first or second level, up to its text.
