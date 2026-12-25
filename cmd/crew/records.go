@@ -25,7 +25,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -193,11 +192,16 @@ func (d Doc) readRecords() ([]Record, error) {
 	if err != nil {
 		return nil, err
 	}
+	return d.parseRecords(b)
+}
+
+// parseRecords are the records in b, what the file's records file holds.
+func (d Doc) parseRecords(b []byte) ([]Record, error) {
 	name := filepath.Base(d.RecordsPath())
 	var records []Record
 	adds := map[string]string{} // what the record with each ID adds, if anything
-	for i, line := range strings.Split(strings.TrimSuffix(string(b), "\n"), "\n") {
-		r, err := parseRecord([]byte(line))
+	for i, line := range bytes.Split(bytes.TrimSuffix(b, []byte("\n")), []byte("\n")) {
+		r, err := parseRecord(line)
 		if _, taken := adds[r.ID]; err == nil && taken {
 			err = fmt.Errorf("id %s is already taken by an earlier line", r.ID)
 		}
@@ -327,15 +331,13 @@ func openItems(items []Item) int {
 // the object one field at a time. It refuses what a struct with a field for
 // each kind refused, in the same order, and records_test.go pins each message.
 func parseRecord(line []byte) (Record, error) {
-	var raw json.RawMessage
-	dec := json.NewDecoder(bytes.NewReader(line))
-	if err := dec.Decode(&raw); err != nil {
-		return Record{}, fmt.Errorf("not a record crew can read: %v", err)
-	}
-	if _, err := dec.Token(); err != io.EOF {
+	if !json.Valid(line) { // the decoder is slower, and says what's wrong
+		if err := json.NewDecoder(bytes.NewReader(line)).Decode(new(json.RawMessage)); err != nil {
+			return Record{}, fmt.Errorf("not a record crew can read: %v", err)
+		}
 		return Record{}, errors.New("not a record crew can read: more than one value on the line")
 	}
-	r, payloads, err := decodeRecord(raw)
+	r, payloads, err := decodeRecord(line)
 	if err != nil {
 		return r, fmt.Errorf("not a record crew can read: %v", err)
 	}
