@@ -27,15 +27,19 @@ var shownKeys = []string{
 // what crew recorded of it (withRecords), without comments and empty sections.
 func shownTask(path string) (string, error) {
 	t := Task{Doc{path}}
-	ls, err := t.read()
-	if err != nil {
-		return "", err
-	}
 	s := t.stepStatus()
 	// The records' lines go in first, so a <!-- in one of them counts as a comment
 	// too. That's kept as it was until a driver runs every task.
 	if !s.driven {
-		return focusedText(splitLines(t.withRecords(ls))), nil
+		text, err := taskWithRecords(path)
+		if err != nil {
+			return "", err
+		}
+		return focusedText(splitLines(text)), nil
+	}
+	ls, err := t.read()
+	if err != nil {
+		return "", err
 	}
 	// The file still has the status it was left with.
 	header, body := shortHeader(setKey(ls, "status", string(s.status)))
