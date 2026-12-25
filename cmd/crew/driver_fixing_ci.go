@@ -106,28 +106,40 @@ func (d driver) redCITold(records []Record) (string, error) {
 	return told, nil
 }
 
-// checkCIExplained checks what a call says of the red CI: why it's red, what was
-// done when the branch caused it, and that the branch then has a commit since
-// the newest red one. Whether the branch caused it is the agent's to say.
+// checkCIExplained checks what a call says of the red CI: that it explains each
+// red commit once, with why CI was red there. Where the branch caused it, it has to
+// say what fixed it, and the branch has to have moved on from that commit.
+// Whether the branch caused it is the agent's to say.
 func checkCIExplained(d driver, records []Record, r worker.CIExplained) error {
 	red, err := redCITakenUp(records)
 	if err != nil {
 		return err
 	}
+	var heads, explained []string
+	for _, ci := range red {
+		heads = append(heads, ci.Head)
+	}
+	for _, c := range r.Commits {
+		explained = append(explained, c.Commit)
+	}
+	if !slices.Equal(slices.Sorted(slices.Values(explained)), slices.Sorted(slices.Values(heads))) {
+		return fmt.Errorf("it has to explain the red CI on each of these commits once, and on no other (commits): %s", strings.Join(heads, ", "))
+	}
 	var errs []error
-	if strings.TrimSpace(r.Why) == "" {
-		errs = append(errs, errors.New("it doesn't say why CI was red (why)"))
-	}
-	if !r.BranchCaused {
-		return errors.Join(errs...)
-	}
-	if strings.TrimSpace(r.Done) == "" {
-		errs = append(errs, errors.New("it says the branch caused the red CI (branch_caused), but not what fixed it (done)"))
-	}
-	newest := red[len(red)-1].Head
-	// A branch crew can't read is refused already, by driver.check.
-	if head, err := branchHead(d.task); err == nil && strings.HasPrefix(head, newest) {
-		errs = append(errs, fmt.Errorf("it says the branch caused the red CI (branch_caused), but the branch is still at %s, where CI is red: commit the fix", newest))
+	for _, c := range r.Commits {
+		if strings.TrimSpace(c.Why) == "" {
+			errs = append(errs, fmt.Errorf("it doesn't say why CI was red on %s (why)", c.Commit))
+		}
+		if !c.BranchCaused {
+			continue
+		}
+		if strings.TrimSpace(c.Done) == "" {
+			errs = append(errs, fmt.Errorf("it says the branch caused the red CI on %s (branch_caused), but not what fixed it (done)", c.Commit))
+		}
+		// A branch crew can't read is refused already, by driver.check.
+		if head, err := branchHead(d.task); err == nil && strings.HasPrefix(head, c.Commit) {
+			errs = append(errs, fmt.Errorf("it says the branch caused the red CI on %s (branch_caused), but the branch is still there: commit the fix", c.Commit))
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -149,7 +161,11 @@ func (d driver) settleRedCI(r worker.CIExplained) error {
 	if err := d.branchOnOrigin(); err != nil {
 		return err
 	}
-	comments, err := d.redCIComments(records, red, r)
+	explained := map[string]worker.RedCommit{}
+	for _, c := range r.Commits {
+		explained[c.Commit] = c
+	}
+	comments, err := d.redCIComments(records, red, explained)
 	if err != nil {
 		return err
 	}
@@ -165,7 +181,7 @@ func (d driver) settleRedCI(r worker.CIExplained) error {
 		if _, err := p.postOrEditComment(d.task.PRNumber(), me, ciSummaryMarker(ci.Head), comments[i]); err != nil {
 			return waitOn(said.Bytes(), err)
 		}
-		if err := d.recordCause(ci.Head, r.BranchCaused); err != nil {
+		if err := d.recordCause(ci.Head, explained[ci.Head].BranchCaused); err != nil {
 			return err
 		}
 	}
@@ -188,22 +204,23 @@ func (d driver) recordCause(head string, branchCaused bool) error {
 	})
 }
 
-// redCIComments are the PR's comments on the red commits, one for each. It has
-// GitHub run the failed jobs again for them first, and is a wait until every
-// rerun has finished, so nothing is posted before all of them can be.
-func (d driver) redCIComments(records []Record, red []RedCI, r worker.CIExplained) ([]string, error) {
-	why, done := strings.TrimSpace(r.Why), strings.TrimSpace(r.Done)
+// redCIComments are the PR's comments on the red commits, one for each, from what
+// a call explained of it. It has GitHub run the failed jobs again for them first,
+// and is a wait until every rerun has finished, so nothing is posted before all
+// of them can be.
+func (d driver) redCIComments(records []Record, red []RedCI, explained map[string]worker.RedCommit) ([]string, error) {
 	var comments []string
 	for _, ci := range red {
-		what := done
-		if !r.BranchCaused {
+		c := explained[ci.Head]
+		what := strings.TrimSpace(c.Done)
+		if !c.BranchCaused {
 			rerun, err := d.rerunRedCI(records, ci.Head)
 			if err != nil {
 				return nil, err
 			}
-			what = notTheBranch + cmp.Or(strings.TrimSpace(rerun+" "+done), needsRerun)
+			what = notTheBranch + cmp.Or(strings.TrimSpace(rerun+" "+what), needsRerun)
 		}
-		comments = append(comments, ciComment(ci, why, what))
+		comments = append(comments, ciComment(ci, strings.TrimSpace(c.Why), what))
 	}
 	return comments, nil
 }

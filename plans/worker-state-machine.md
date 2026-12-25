@@ -136,7 +136,7 @@ For every call, crew checks that the return decodes into its result type (a work
 | `HandingOver` | crew's own | crew runs `crew hand-over`'s checks, writes the PR's whole body from the records (`gh pr edit`), checks again in case they changed meanwhile, posts the summary of a pass that ended since the last hand-over, and at the first hand-over runs `gh pr ready` when `pr_mode` is ready, unless the pass ended out of budget while still fixing ([decided](#whats-decided-and-whats-a-sketch)) | after `gh pr ready`, the PR isn't a draft | |
 | `WithUser` | waits: pr-open | crew reads GitHub (`crew sync`, `crew feedback`), git and the ledger for its outside moves | | |
 | `MergingBase` | crew's own | crew takes any commits only origin's copy of the branch has, merges `origin/<base>`, and commits and pushes a clean merge. What it can't merge itself goes to `Resolving` with why, and nothing published: a conflict, uncommitted changes in the way, a worktree off its branch, a merge left half-made. When origin's copy is ahead then, as it is when something gets in the way only while crew pushes, the call is told to bring that in first. It makes the merge commit outside the worktree, so the repo's commit hooks don't run on it, and moves the branch here to it only once origin has it. When the task gets another base before the push starts, crew drops the merge and starts over with the new one. A commit made here during the push leaves the two branches diverged, for a person | | |
-| `FixingCI` | changes code, or settles red CI with a rerun and no change (a flaky job the branch didn't cause) | session diagnoses and fixes; crew reruns the failed jobs once (`gh run rerun --failed`) when the return says the branch didn't cause it, waits for the rerun as it waits for GitHub, with no driver running, and posts `templates/ci-comment.md`, filled from the return, with `crew ci-summary`'s code | a fix moved the head; after a rerun, the checks' state from GitHub | `BranchCaused`: the diagnosis is judgment. A wrong "not the branch" costs one rerun, and CI fails again, so it can't hide a defect |
+| `FixingCI` | changes code, or settles red CI with a rerun and no change (a flaky job the branch didn't cause) | session diagnoses and fixes; crew reruns the failed jobs once (`gh run rerun --failed`) when the return says the branch didn't cause it, waits for the rerun as it waits for GitHub, with no driver running, and posts `templates/ci-comment.md`, filled from the return, with `crew ci-summary`'s code | a fix moved the head; after a rerun, the checks' state from GitHub | `BranchCaused`, for each red commit: the diagnosis is judgment. A wrong "not the branch" costs one rerun, and CI fails again, so it can't hide a defect |
 | `Answering` | changes code, or settles a comment without a change | session; crew posts the return's replies when `REPLY_TO_THREADS` is yes, each tagged with its comment's ID, and records a `user_decided` for each decision | a reply for every comment in the round, or none when `REPLY_TO_THREADS` is off (the prompt says which); each decision names a finding left for the user; a `Split`'s pieces are on the branch and cover its commits | that each reply is right; `crew react` 🚀 sent as work started |
 | `Restacking` | crew's own | crew, in the worktree once it's clean: the rebase, then crew's push, with a lease and only over commits the branch here has held ([Who pushes](#when-origin-is-out-of-reach)), a retarget and `base` when the restack needs them | `git log <onto>..HEAD` holds only the task's commits; origin has the rebased head | |
 | `ResolvingRestack` | changes code | side: role `implementer`, model `Light`, as today's restack session | the head is on the new base; no conflict markers in the diff | that the resolution keeps both sides' behaviour, and that the project's checks pass: CI checks them, and `JudgingResolution` judges the resolution when a review has read the branch |
@@ -854,6 +854,10 @@ type (
 		Decision string `json:"decision"`
 	}
 	CIExplained struct {
+		Commits []RedCommit `json:"commits"` // each commit CI is red on, once
+	}
+	RedCommit struct {
+		Commit       string `json:"commit"` // its short SHA
 		BranchCaused bool   `json:"branch_caused"`
 		Why          string `json:"why"`
 		Done         string `json:"done"`
@@ -1487,7 +1491,7 @@ Every fact a move is decided from today, built from what `tickTask` (with `moved
 | `pr_state` | `tickTask`, `crew sync` | front matter, `crew sync`'s read of GitHub | `Merged` |
 | `pr_base` | `retargetReason` | front matter, `crew sync`'s read | `BaseChanged` |
 | `ci_state` | `tickTask` (`crew ci-fix`) | front matter, `crew sync`'s read | `CIRed` |
-| CI rounds the branch caused | `tickTask` (`redCIRounds`, `ciFixes`) and `crew ci-fix`'s limit | the round records goal 002 adds, with the worker's word (`ci_cause`) recorded by `crew ci-summary`'s code, which crew runs from the return's `BranchCaused` | `CIRed`, or `crew ci-fix`'s question to the user past the limit, as today |
+| CI rounds the branch caused | `tickTask` (`redCIRounds`, `ciFixes`) and `crew ci-fix`'s limit | the round records goal 002 adds, with the worker's word (`ci_cause`) recorded by `crew ci-summary`'s code, which crew runs from each red commit's `BranchCaused` in the return | `CIRed`, or `crew ci-fix`'s question to the user past the limit, as today |
 | `mergeable` | `tickTask` (`crew catch-up`) | front matter, `crew sync`'s read | `Conflict` |
 | `merge_state` | `crew ci-fix`, `crew catch-up` | front matter, `crew sync`'s read | `Conflict`, and whether CI is red or only pending |
 | `pr_updated` | `prMayHaveNewComments` | front matter, `crew sync`'s read | whether `crew feedback` reads the PR |

@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"os"
-	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -16,7 +15,8 @@ import (
 
 // redTask is prTask's, handed over with evidence on its head, where CI has gone
 // red since: crew ci-fix has recorded the round, and GitHub Actions run 7 failed.
-func redTask(t *testing.T) (testCrew, Task, gitRepo) {
+// red is that head's short SHA.
+func redTask(t *testing.T) (f testCrew, task Task, wt gitRepo, red string) {
 	t.Helper()
 	f, task, sha := prTask(t)
 	f.fakes.gh.Login = "crewbot"
@@ -26,7 +26,7 @@ func redTask(t *testing.T) (testCrew, Task, gitRepo) {
 	f.recordAll(t, task, sha)
 	f.enter(t, task, worker.WithUser{})
 	f.goesRed(t, task, 7)
-	return f, task, gitRepo{t, f.worktree()}
+	return f, task, gitRepo{t, f.worktree()}, shortSHA(sha)
 }
 
 // goesRed has CI fail on the branch's head in the GitHub Actions run with the ID
@@ -59,14 +59,20 @@ func (f testCrew) finishes(conclusion string) {
 	})
 }
 
-// explains is a turn that returns what it says of the red CI.
-func explains(caused bool, why, done string) func() string {
-	return func() string {
-		return returning(worker.CIExplained{BranchCaused: caused, Why: why, Done: done})
-	}
+// explains is a turn that returns what it says of the red CI on each commit.
+func explains(commits ...worker.RedCommit) func() string {
+	return func() string { return returning(worker.CIExplained{Commits: commits}) }
 }
 
 const flaky = "A test timed out waiting for a port."
+
+// flakyOn is the red CI on head that the branch didn't cause.
+func flakyOn(head string) worker.RedCommit { return worker.RedCommit{Commit: head, Why: flaky} }
+
+// unsortedOn is the red CI on head that the branch caused, and fix fixed.
+func unsortedOn(head, fix string) worker.RedCommit {
+	return worker.RedCommit{Commit: head, BranchCaused: true, Why: "The list was unsorted.", Done: "Fixed in " + fix + ": it's sorted."}
+}
 
 // ciComments are what crew said on the PR of red CI, without the lines crew
 // adds to every comment.
@@ -107,11 +113,11 @@ func (f testCrew) wantSettled(t *testing.T, task Task, moves, comments []string,
 // evidence is gathered again on the fix, and the task is handed over with no
 // review. The round counts toward MAX_CI_FIXES.
 func TestRedCITheBranchCausedIsFixed(t *testing.T) {
-	f, task, wt := redTask(t)
-	red, fix := shortSHA(wt.git("rev-parse", "HEAD")), ""
+	f, task, wt, red := redTask(t)
+	fix := ""
 	a := takingTurns(t, func() string {
 		fix = wt.commit("Sort by name", "b.go", "package a\n")
-		return explains(true, "The list was unsorted.", "Fixed in "+shortSHA(fix)+": it's sorted.")()
+		return explains(unsortedOn(red, shortSHA(fix)))()
 	}, func() string { return gathers(checked(fix))() })
 	started := f.driveTurns(t, task, a)
 
@@ -150,11 +156,11 @@ func TestRedCITheBranchDidntCauseIsRerunOnce(t *testing.T) {
 		"on other CI, which nobody reran": {func(gh *fakeGH) { gh.Runs = nil }, "", "", "It needs someone to rerun it."},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f, task, wt := redTask(t)
+			f, task, _, red := redTask(t)
 			if c.ready != nil {
 				f.fakes.change(func() { c.ready(&f.fakes.gh) })
 			}
-			a := takingTurns(t, explains(false, flaky, c.done))
+			a := takingTurns(t, explains(worker.RedCommit{Commit: red, Why: flaky, Done: c.done}))
 			f.driveTurns(t, task, a)
 			var reruns []int
 			if c.ends != "" {
@@ -171,7 +177,6 @@ func TestRedCITheBranchDidntCauseIsRerunOnce(t *testing.T) {
 			if got := f.fakes.gh.Reruns; !slices.Equal(got, reruns) {
 				t.Errorf("crew reran the runs %v, want %v", got, reruns)
 			}
-			red := shortSHA(wt.git("rev-parse", "HEAD"))
 			f.wantSettled(t, task, []string{"CIRed", "Explained", moveHandedOver},
 				[]string{aCIComment(red, flaky, "Nothing in this PR caused it. "+c.says)}, 0)
 		})
@@ -182,11 +187,11 @@ func TestRedCITheBranchDidntCauseIsRerunOnce(t *testing.T) {
 // runs are red. Once a call has returned, its return is kept, and crew reruns and
 // comments when GitHub is back, with no second call.
 func TestRedCIWaitsForGitHub(t *testing.T) {
-	f, task, _ := redTask(t)
+	f, task, _, red := redTask(t)
 	down := func(down bool) { f.fakes.change(func() { f.fakes.gh.Down = down }) }
 	a := takingTurns(t, func() string {
 		down(true)
-		return explains(false, flaky, "")()
+		return explains(flakyOn(red))()
 	})
 	waits := func(calls int) {
 		t.Helper()
@@ -230,9 +235,9 @@ func TestARerunGitHubDoesntTakeIsAskedForAgain(t *testing.T) {
 		"up to rerunTries":  {rerunTries, nil, "It needs someone to rerun it."},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f, task, wt := redTask(t)
+			f, task, _, red := redTask(t)
 			f.fakes.change(func() { f.fakes.gh.Refuse = c.refuse })
-			a := takingTurns(t, explains(false, flaky, ""))
+			a := takingTurns(t, explains(flakyOn(red)))
 			for try := range rerunTries {
 				f.driveTurns(t, task, a)
 				if said := f.ciComments(t); len(said) != 0 {
@@ -248,7 +253,7 @@ func TestARerunGitHubDoesntTakeIsAskedForAgain(t *testing.T) {
 				t.Errorf("GitHub reran %v, want %v", got, c.reruns)
 			}
 			f.wantSettled(t, task, []string{"CIRed", "Explained", moveHandedOver},
-				[]string{aCIComment(shortSHA(wt.git("rev-parse", "HEAD")), flaky, "Nothing in this PR caused it. "+c.says)}, 0)
+				[]string{aCIComment(red, flaky, "Nothing in this PR caused it. "+c.says)}, 0)
 		})
 	}
 }
@@ -256,9 +261,9 @@ func TestARerunGitHubDoesntTakeIsAskedForAgain(t *testing.T) {
 // GitHub may list a run as it was before the rerun it took, even once the rerun
 // has failed. crew waits for the list to catch up, and doesn't rerun it again.
 func TestARerunGitHubDoesntListYetIsWaitedFor(t *testing.T) {
-	f, task, wt := redTask(t)
+	f, task, _, red := redTask(t)
 	f.fakes.change(func() { f.fakes.gh.Behind = slices.Clone(f.fakes.gh.Runs) })
-	a := takingTurns(t, explains(false, flaky, ""))
+	a := takingTurns(t, explains(flakyOn(red)))
 	f.driveTurns(t, task, a)
 	f.finishes("failure")
 	f.driveTurns(t, task, a)
@@ -268,29 +273,38 @@ func TestARerunGitHubDoesntListYetIsWaitedFor(t *testing.T) {
 	f.fakes.change(func() { f.fakes.gh.Behind = nil })
 	f.driveTurns(t, task, a)
 	f.wantSettled(t, task, []string{"CIRed", "Explained", moveHandedOver},
-		[]string{aCIComment(shortSHA(wt.git("rev-parse", "HEAD")), flaky, "Nothing in this PR caused it. The rerun failed again, so it's waiting on a person.")}, 0)
+		[]string{aCIComment(red, flaky, "Nothing in this PR caused it. The rerun failed again, so it's waiting on a person.")}, 0)
+}
+
+// CI runs on the branch's newer commits, so crew reruns nothing on one it has
+// moved on from.
+func TestNothingIsRerunOnAnOlderCommit(t *testing.T) {
+	f, task, wt, red := redTask(t)
+	wt.commit("More", "c.go", "package a\n")
+	said, err := driver{Crew: f.Crew, task: task}.rerunRedCI(recordsAfter(t, task, 0), red)
+	if said != newerCommits || err != nil || len(f.fakes.gh.Reruns) != 0 {
+		t.Errorf("crew says %q, %v and reran %v, want %q and no rerun", said, err, f.fakes.gh.Reruns, newerCommits)
+	}
 }
 
 // Someone may record another cause with crew ci-summary while crew is commenting.
 // The last word on record is still the one crew's comment gives.
 func TestTheCauseOnRecordIsTheOneCrewCommented(t *testing.T) {
-	f, task, wt := redTask(t)
-	red := shortSHA(wt.git("rev-parse", "HEAD"))
+	f, task, _, red := redTask(t)
 	add(t, task, Record{Payload: &CICause{Head: red, BranchCaused: false}})
 	f.fakes.change(func() { f.fakes.gh.Runs = nil })
 	f.whileRuns([]string{"gh", "api"}, func() { add(t, task, Record{Payload: &CICause{Head: red, BranchCaused: true}}) })
-	f.driveTurns(t, task, takingTurns(t, explains(false, flaky, "")))
+	f.driveTurns(t, task, takingTurns(t, explains(flakyOn(red))))
 	if words, want := ciWordsByHead(recordsAfter(t, task, 0))[red], (CIWords{false, true, false}); !slices.Equal(words, want) {
 		t.Errorf("the causes on record are %v, want %v", words, want)
 	}
 }
 
-// One call settles every round of red CI so far, and takes up nothing else that
-// came before, between or beside them. One that asks a question first still
-// takes them up once.
+// One call settles every round of red CI so far, each red commit by its own cause,
+// and takes up nothing else that came before, between or beside them. One that
+// asks a question first still takes them up once.
 func TestRedCITakesUpEveryRoundOfItsKindOnce(t *testing.T) {
-	f, task, wt := redTask(t)
-	older := shortSHA(wt.git("rev-parse", "HEAD"))
+	f, task, wt, older := redTask(t)
 	other := func() {
 		if _, err := task.addRound("test", Round{PR: "12", ReviewRequests: []string{"crew review"},
 			Conflict: BaseConflict{Base: "main", At: "abc1234"}, Comments: []UserComment{{Kind: leadNote, ID: "1", Text: "Shorter, please."}}}); err != nil {
@@ -298,14 +312,14 @@ func TestRedCITakesUpEveryRoundOfItsKindOnce(t *testing.T) {
 		}
 	}
 	other() // round 2
-	newer := shortSHA(wt.commit("More", "c.go", "package a\n"))
+	newer := shortSHA(wt.commit("Sort by name", "c.go", "package a\n"))
 	f.recordAllButTheBody(t, task, wt.git("rev-parse", "HEAD"))
 	f.goesRed(t, task, 8)
 	other() // round 4
 
-	a := takingTurns(t, func() string { return asks }, explains(false, flaky, ""))
+	a := takingTurns(t, func() string { return asks }, explains(unsortedOn(older, newer), flakyOn(newer)))
 	f.driveTurns(t, task, a)
-	answerOpen(t, task, "It's flaky.")
+	answerOpen(t, task, "The newer one is flaky.")
 	f.driveTurns(t, task, a)
 	f.finishes("success")
 	f.driveTurns(t, task, a)
@@ -320,9 +334,9 @@ func TestRedCITakesUpEveryRoundOfItsKindOnce(t *testing.T) {
 		}
 	}
 	f.wantSettled(t, task, []string{"CIRed", "Asked", moveAnswered, "Explained", moveHandedOver}, []string{
-		aCIComment(older, flaky, "Nothing in this PR caused it. The branch has newer commits since, and CI runs on those."),
+		aCIComment(older, "The list was unsorted.", "Fixed in "+newer+": it's sorted."),
 		aCIComment(newer, flaky, "Nothing in this PR caused it. A rerun of the failed jobs passed."),
-	}, 0)
+	}, 1)
 	records := recordsAfter(t, task, 0)
 	if _, upTo := takenUp(records, worker.FixingCI{}); upTo != 3 {
 		t.Errorf("red CI is taken up to round %d, want 3", upTo)
@@ -389,8 +403,8 @@ func TestRedCICarriesOnAfterAStop(t *testing.T) {
 		"before the move to the hand-over":      {true, fails(2)},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f, task, _ := redTask(t)
-			a := takingTurns(t, explains(false, flaky, ""))
+			f, task, _, red := redTask(t)
+			a := takingTurns(t, explains(flakyOn(red)))
 			if c.rerun {
 				f.driveTurns(t, task, a)
 				f.finishes("success")
@@ -432,7 +446,7 @@ func TestRedCICarriesOnAfterAStop(t *testing.T) {
 // call, which is told of the red CI again and that one was cut short.
 func TestACutShortCallOnRedCIIsCarriedOn(t *testing.T) {
 	nothingLeftRunning(t)
-	f, task, _ := redTask(t)
+	f, task, _, red := redTask(t)
 	a := watched(t, agenttest.Exits())
 	a.during = func() {
 		a.call.CloseInput()
@@ -442,7 +456,7 @@ func TestACutShortCallOnRedCIIsCarriedOn(t *testing.T) {
 	f.driveUntilDead(task, a)
 	a.left = true
 	a.starting = func(agent.Spec) error {
-		a.Then(agenttest.Returns(explains(false, flaky, "")()))
+		a.Then(agenttest.Returns(explains(flakyOn(red))()))
 		return nil
 	}
 	f.driveTurns(t, task, a)
@@ -456,28 +470,40 @@ func TestACutShortCallOnRedCIIsCarriedOn(t *testing.T) {
 	}
 }
 
-// A return has to say why CI was red. One that says the branch caused it has to
-// say what fixed it, on a branch that has moved on from the red commit.
+// A return has to say why CI was red on each red commit. Where the branch caused
+// it, it has to say what fixed it, on a branch that has moved on from there.
 func TestCheckCIExplained(t *testing.T) {
-	f, task, wt := redTask(t)
-	red := shortSHA(wt.git("rev-parse", "HEAD"))
-	add(t, task, Record{Payload: &Stepped{Step: "fixing-ci", Move: "CIRed", Round: 1}})
-	check := func(caused bool, why, done string) string {
-		err := checkCIExplained(driver{Crew: f.Crew, task: task}, recordsAfter(t, task, 0), worker.CIExplained{BranchCaused: caused, Why: why, Done: done})
+	f, task, wt, older := redTask(t)
+	newer := shortSHA(wt.commit("Sort by name", "c.go", "package a\n"))
+	add(t, task, Record{Payload: &Round{Number: 2, PR: "12", RedCI: RedCI{Head: newer, Checks: []string{"test"}}}})
+	add(t, task, Record{Payload: &Stepped{Step: "fixing-ci", Move: "CIRed", Round: 2}})
+	check := func(commits ...worker.RedCommit) string {
+		err := checkCIExplained(driver{Crew: f.Crew, task: task}, recordsAfter(t, task, 0), worker.CIExplained{Commits: commits})
 		if err == nil {
 			return ""
 		}
 		return err.Error()
 	}
-	const noWhy = "it doesn't say why CI was red (why)"
-	uncommitted := "it says the branch caused the red CI (branch_caused), but the branch is still at " + red + ", where CI is red: commit the fix"
-	got := []string{check(false, flaky, ""), check(false, " ", ""), check(true, "", " "), check(true, "It broke.", "Fixed.")}
-	wt.commit("A fix", "b.go", "package a\n")
-	got = append(got, check(true, "It broke.", "Fixed."))
-	want := []string{"", noWhy,
-		noWhy + "\nit says the branch caused the red CI (branch_caused), but not what fixed it (done)\n" + uncommitted, uncommitted, ""}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("crew says of the returns\n%q\nwant\n%q", got, want)
+	each := "it has to explain the red CI on each of these commits once, and on no other (commits): " + older + ", " + newer
+	uncommitted := "it says the branch caused the red CI on " + newer + " (branch_caused), but the branch is still there: commit the fix"
+	for name, c := range map[string]struct {
+		commits []worker.RedCommit
+		want    string
+	}{
+		"neither is the branch's":        {[]worker.RedCommit{flakyOn(older), flakyOn(newer)}, ""},
+		"the older is, and is fixed":     {[]worker.RedCommit{flakyOn(newer), unsortedOn(older, newer)}, ""},
+		"the newer is, and isn't fixed":  {[]worker.RedCommit{flakyOn(older), unsortedOn(newer, "abc1234")}, uncommitted},
+		"one is left out":                {[]worker.RedCommit{flakyOn(newer)}, each},
+		"one is explained twice":         {[]worker.RedCommit{flakyOn(older), flakyOn(newer), flakyOn(newer)}, each},
+		"no cause, and nothing it fixed": {[]worker.RedCommit{{Commit: older, BranchCaused: true, Why: " ", Done: " "}, flakyOn(newer)}, "it doesn't say why CI was red on " + older + " (why)\nit says the branch caused the red CI on " + older + " (branch_caused), but not what fixed it (done)"},
+	} {
+		if got := check(c.commits...); got != c.want {
+			t.Errorf("%s: crew says\n%q\nwant\n%q", name, got, c.want)
+		}
+	}
+	fix := shortSHA(wt.commit("Sort them all", "c.go", "package a // sorted\n"))
+	if got := check(flakyOn(older), unsortedOn(newer, fix)); got != "" {
+		t.Errorf("crew refuses a fix that's committed: %q", got)
 	}
 }
 

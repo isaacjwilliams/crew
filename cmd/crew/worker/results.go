@@ -291,6 +291,10 @@ type (
 		Decision string `json:"decision"`
 	}
 	CIExplained struct {
+		Commits []RedCommit `json:"commits"` // each commit CI is red on, once
+	}
+	RedCommit struct {
+		Commit       string `json:"commit"` // its short SHA
 		BranchCaused bool   `json:"branch_caused"`
 		Why          string `json:"why"`
 		Done         string `json:"done"`
