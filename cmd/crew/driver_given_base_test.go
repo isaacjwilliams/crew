@@ -102,6 +102,18 @@ func TestAGivenBaseCrewReachedItselfIsFollowedForGood(t *testing.T) {
 	f.wantOwnCommitsOn(t, task, otherBranch)
 }
 
+// crew can be stopped once its rebase has moved the branch to a given base. The next
+// driver takes the PR there too, with no call.
+func TestAGivenBaseAStoppedRebaseReachedIsFollowed(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	parentSquashMerged(t, f)
+	f.otherTask(t, otherBranch)
+	f.giveBase(t, task, otherBranch)
+	f.stoppedRestackBy(t, task, byCrewDrive, f.tipOf(t, otherBranch), otherBranch, restackStops[3].stop)
+	f.followed(t, task, worker.WithUser{}, "BaseChanged", "Retargeted", moveHandedOver)
+	f.wantOwnCommitsOn(t, task, otherBranch)
+}
+
 // Someone can move the branch to the default branch by hand before they give the
 // task that base. Its PR follows, with no call.
 func TestAPRFollowsABranchMovedToMainByHand(t *testing.T) {
