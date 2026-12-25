@@ -67,6 +67,7 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 
 	spec := d.spec(call)
 	spec.Prompt, spec.Schema = prompt, asks.Schema
+	d.reactPickedUp(p)
 	ended, got, err := d.run(spec, read)
 	if err != nil {
 		return d.noEnd(step, call, err)
