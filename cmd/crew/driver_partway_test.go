@@ -201,7 +201,9 @@ func TestDriverHoldsAnExhaleAnotherLeftToItsCommits(t *testing.T) {
 		gitRepo{t, task.Worktree()}.commit("simplify")
 		return exhaled(1, 1, "Kept the helper.")
 	}), false)
-	f.driveTurns(t, task, takingTurns(t))
+	if err := f.driveWith(task, takingTurns(t)); err != nil {
+		t.Fatal(err)
+	}
 	if ends := endsOf(t, task, worker.Exhaling{}); len(ends) != 1 || ends[0].Outcome != callReturned {
 		t.Errorf("the exhale's calls ended %+v, want its one return taken", ends)
 	}
@@ -966,10 +968,13 @@ func TestDriverHoldsAnExhaleToWhatACallOnAnotherHostPushed(t *testing.T) {
 		}, callRefused},
 	} {
 		t.Run(name, func(t *testing.T) {
+			nothingLeftRunning(t)
 			f := newTestCrew(t, "git")
 			task, wt, _ := f.leftElsewhere(t, worker.Exhaling{})
 			c.since(t, f, wt)
-			f.driveTurns(t, task, takingTurns(t, func() string { return exhaled(1, 1, "Kept the helper.") }))
+			if err := f.driveWith(task, takingTurns(t, func() string { return exhaled(1, 1, "Kept the helper.") })); err != nil {
+				t.Fatal(err)
+			}
 			if end := endsOf(t, task, worker.Exhaling{})[1]; end.Outcome != c.want {
 				t.Errorf("the exhale's return ended %+v, want it %s", end, c.want)
 			}

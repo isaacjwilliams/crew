@@ -117,6 +117,16 @@ func (f testCrew) taskAt(t *testing.T, step worker.Step, fields ...string) Task 
 	return f.enter(t, f.task(t, fields...), step)
 }
 
+// implemented puts on record that task's implementing call returned.
+func (f testCrew) implemented(t *testing.T, task Task) Task {
+	t.Helper()
+	f.moves(t, task, "dispatch", worker.Implementing{})
+	records := recordsAfter(t, task, 0)
+	call := add(t, task, Record{Payload: &Called{Step: records[len(records)-1].ID, Role: agent.Implementer, Session: "implementing", Fresh: true, Host: f.Host}})
+	add(t, task, Record{Payload: &CallEnded{Call: call.ID, Outcome: callReturned, Exited: true, Turns: 1, Result: json.RawMessage(implementedPaging)}})
+	return task
+}
+
 // enter puts the task in step, in a committed ledger.
 func (f testCrew) enter(t *testing.T, task Task, step worker.Step) Task {
 	t.Helper()
@@ -187,8 +197,11 @@ func (f testCrew) recordCommits(t *testing.T, task Task, from string) []string {
 const (
 	foundOne  = `{"result":{"findings":["cmd/crew/a.go:1: a name that lies"]}}`
 	foundNone = `{"result":{"findings":[]}}`
-	addressed = `{"result":{"taken":[1],"declined":[]}}`
-	asks      = `{"question":"Keep the old flag?\nI'd drop it."}`
+	declined  = `{"result":{"taken":[],"declined":[{"finding":1,"why":"It says what it means."}]}}`
+	addressed = `{"result":{"taken":[],"declined":[]}}` // where nothing was found
+	// implementedPaging is an implementing call's return.
+	implementedPaging = `{"result":{"head":"abc1234","purpose":"People page through a long list.","summary":"Pages.","no_pin":"all new"}}`
+	asks              = `{"question":"Keep the old flag?\nI'd drop it."}`
 	// foundAndAsks is malformed: a return is a result or a question.
 	foundAndAsks = `{"result":{"findings":[]},"question":"Which?"}`
 )
@@ -197,9 +210,9 @@ const (
 // finds it waiting.
 func TestDriverRunsATaskUntilItWaits(t *testing.T) {
 	f := newTestCrew(t, "git")
-	task := f.taskAt(t, worker.Observing{})
+	task := f.taskAt(t, worker.Observing{}, "risk: high")
 	from, _ := git(f.Home, "rev-parse", "HEAD")
-	a := watched(t, agenttest.Returns(foundOne), agenttest.Returns(addressed), agenttest.Returns(asks))
+	a := watched(t, agenttest.Returns(foundOne), agenttest.Returns(declined), agenttest.Returns(asks))
 
 	if err := f.driveWith(task, a); err != nil {
 		t.Fatal(err)
@@ -294,6 +307,9 @@ func TestDriverRecordsACallBeforeItStarts(t *testing.T) {
 		want := agent.Spec{Role: called.Role, Session: called.Session, Resume: !called.Fresh, Prompt: testPrompt(at.Stepped().Step), Model: called.Model, Effort: called.Effort,
 			Schema: spec.Schema, Dirs: []string{f.Home}, Output: f.path("runs", "p", testTask, r.ID+".jsonl"),
 			Group: proc.Group{Name: "crew-call-" + testTask + "-" + r.ID, Dir: task.Worktree()}}
+		if called.Role == agent.Observer { // it runs in a clone, with no way to the ledger
+			want.Dirs, want.Group.Dir = nil, filepath.Join(filepath.Dir(task.Worktree()), "_observer-"+testTask)
+		}
 		if !reflect.DeepEqual(spec, want) {
 			t.Errorf("the call started from %+v, want %+v", spec, want)
 		}
@@ -523,7 +539,7 @@ func TestDriverRecordsWhatEachCallSpent(t *testing.T) {
 // that is taken off what its first call spent.
 func TestDriverTakesNothingOfAReplacedSessionOffItsSuccessor(t *testing.T) {
 	f := newTestCrew(t, "git")
-	task := f.taskAt(t, worker.AddressingObserver{}, "model: opus", "effort: high")
+	task := f.taskAt(t, worker.AddressingObserver{}, "risk: high", "model: opus", "effort: high")
 	a := watched(t, agenttest.Returns(addressed), agenttest.Returns(asks), agenttest.Returns(asks))
 	if err := f.driveWith(task, a); err != nil { // to security-reviewing, a side call, and its question
 		t.Fatal(err)
@@ -1414,3 +1430,6 @@ func TestDriverAndRecordsImportNoAgentImplementation(t *testing.T) {
 		}
 	}
 }
+
+// readAs reads a return whose result is an R, and makes next's move from it.
+func readAs[R any](next func(R) stepMove) reading { return readChecked(next, nil) }

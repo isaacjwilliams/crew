@@ -66,10 +66,8 @@ type reading func(json.RawMessage) (returned, error)
 
 // readingOf is how the driver reads what step's call returns, or nil for a
 // step it can't run yet. Each step is added here with its own checks, the
-// records its result becomes and its prompt (stepPrompt). Implementing, Exhaling,
-// ProposingSplit and GatheringEvidence have theirs. The others are enough to run
-// a task through several moves, to a question. Tests swap it, to run steps whose
-// readings are still to come.
+// records its result becomes and its prompt (stepPrompt). Tests swap it, to run
+// steps whose readings are still to come.
 var readingOf = func(step worker.Step) reading {
 	switch s := step.(type) {
 	case worker.Implementing:
@@ -84,31 +82,29 @@ var readingOf = func(step worker.Step) reading {
 			}
 		})
 	case worker.Observing:
-		return readAs(func(r worker.Observed) stepMove {
+		return readChecked(func(r worker.Observed) stepMove {
 			if len(r.Findings) > 0 {
 				return stepMove{"Found", s.Found(r)}
 			}
 			return stepMove{"Nothing", s.Nothing(r)}
-		})
+		}, func(_ driver, _ []Record, r worker.Observed) error { return checkFindings(r.Findings) })
 	case worker.AddressingObserver:
-		return readAs(func(r worker.Addressed) stepMove { return stepMove{"Addressed", s.Addressed(r)} })
+		return readChecked(func(r worker.Addressed) stepMove { return stepMove{"Addressed", s.Addressed(r)} }, checkAddressed(observersFindings))
 	case worker.SecurityReviewing:
-		return readAs(func(r worker.SecurityReviewed) stepMove {
+		return readChecked(func(r worker.SecurityReviewed) stepMove {
 			if len(r.Findings) > 0 {
 				return stepMove{"Found", s.Found(r)}
 			}
 			return stepMove{"Nothing", s.Nothing(r)}
-		})
+		}, nil)
 	case worker.GatheringEvidence:
 		return readGathered(s)
 	}
 	return nil
 }
 
-// readAs reads a return whose result is an R, and makes next's move from it.
-func readAs[R any](next func(R) stepMove) reading { return readChecked(next, nil) }
-
-// readChecked is readAs for a step with a check of its own (returned.stepCheck).
+// readChecked reads a return whose result is an R, with the step's own check of
+// it (returned.stepCheck), and makes next's move from it.
 func readChecked[R any](next func(R) stepMove, check func(driver, []Record, R) error) reading {
 	return readResult(check, func(got *returned, r R) {
 		got.next = func(driver) (stepMove, error) { return next(r), nil }
@@ -131,6 +127,22 @@ func readResult[R any](check func(driver, []Record, R) error, take func(got *ret
 		}
 		return got, err
 	}
+}
+
+// lastResult is what the last of step's calls to return a result gave, or false
+// when none has.
+func lastResult[R any](records []Record, step worker.Step) (R, bool) {
+	calls := callsOfStep(records, step)
+	for _, r := range slices.Backward(inOrder(records)) {
+		e := r.CallEnded()
+		if e == nil || !calls[e.Call] || e.Outcome != callReturned {
+			continue
+		}
+		if ret, err := worker.ParseReturn[R](e.Result); err == nil && ret.Result != nil {
+			return *ret.Result, true
+		}
+	}
+	return *new(R), false
 }
 
 // end says how the call spec started ended, from its last return (nil when no

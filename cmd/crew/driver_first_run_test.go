@@ -104,40 +104,40 @@ func TestCheckImplemented(t *testing.T) {
 	}{
 		"a head that isn't the branch's": {KindBuild, func(wt gitRepo) (worker.Implemented, []string) {
 			made := wt.commits("change", "more")
-			return worker.Implemented{Head: made[0], NoPin: "all new"},
+			return worker.Implemented{Purpose: "paging", Head: made[0], NoPin: "all new"},
 				[]string{"it gives " + string(made[0]) + " as the branch's head, which is " + string(made[1])}
 		}},
 		"no word on a pin": {KindBuild, func(wt gitRepo) (worker.Implemented, []string) {
-			return worker.Implemented{Head: wt.commits("change")[0], NoPin: " "},
+			return worker.Implemented{Purpose: "paging", Head: wt.commits("change")[0], NoPin: " "},
 				[]string{"it gives neither a commit that pins behaviour (pinned) nor why there's none (no_pin)"}
 		}},
 		"a pin, and why there's none": {KindBuild, func(wt gitRepo) (worker.Implemented, []string) {
 			made := wt.commits("pin", "change")
-			return worker.Implemented{Head: made[1], Pinned: &worker.Pinned{Commit: made[0], What: "paging"}, NoPin: "all new"},
+			return worker.Implemented{Purpose: "paging", Head: made[1], Pinned: &worker.Pinned{Commit: made[0], What: "paging"}, NoPin: "all new"},
 				[]string{"it gives both a commit that pins behaviour (pinned) and why there's none (no_pin)"}
 		}},
 		"a pin with nothing after it, that says nothing": {KindBuild, func(wt gitRepo) (worker.Implemented, []string) {
 			head := wt.commits("change", "pin")[1]
-			return worker.Implemented{Head: head, Pinned: &worker.Pinned{Commit: head}},
+			return worker.Implemented{Purpose: "paging", Head: head, Pinned: &worker.Pinned{Commit: head}},
 				[]string{notBefore("pin", head, "the change", head), "it doesn't say what its pin commit pins"}
 		}},
 		"a pin of the base's": {KindBuild, func(wt gitRepo) (worker.Implemented, []string) {
 			base := worker.Commit(wt.git("rev-parse", "origin/main"))
 			head := wt.commits("change")[0]
-			return worker.Implemented{Head: head, Pinned: &worker.Pinned{Commit: base, What: "paging"}},
+			return worker.Implemented{Purpose: "paging", Head: head, Pinned: &worker.Pinned{Commit: base, What: "paging"}},
 				[]string{notBefore("pin", base, "the change", head)}
 		}},
 		"a fix with no proof": {KindFix, func(wt gitRepo) (worker.Implemented, []string) {
-			return worker.Implemented{Head: wt.commits("fix")[0], NoPin: "the failing test"}, []string{noProof}
+			return worker.Implemented{Purpose: "paging", Head: wt.commits("fix")[0], NoPin: "the failing test"}, []string{noProof}
 		}},
 		"a fix whose test came after it": {KindFix, func(wt gitRepo) (worker.Implemented, []string) {
 			made := wt.commits("fix", "test")
-			return worker.Implemented{Head: made[1], NoPin: "the failing test", Proven: &worker.Proven{Test: made[1], Fix: made[0]}},
+			return worker.Implemented{Purpose: "paging", Head: made[1], NoPin: "the failing test", Proven: &worker.Proven{Test: made[1], Fix: made[0]}},
 				[]string{notBefore("test", made[1], "its fix commit", made[0])}
 		}},
 		"a fix whose test is in the same commit": {KindFix, func(wt gitRepo) (worker.Implemented, []string) {
 			head := wt.commits("fix and test")[0]
-			return worker.Implemented{Head: head, NoPin: "the failing test", Proven: &worker.Proven{Test: head, Fix: head}},
+			return worker.Implemented{Purpose: "paging", Head: head, NoPin: "the failing test", Proven: &worker.Proven{Test: head, Fix: head}},
 				[]string{notBefore("test", head, "its fix commit", head)}
 		}},
 		"a fix whose test is on a side the fix isn't built on": {KindFix, func(wt gitRepo) (worker.Implemented, []string) {
@@ -146,24 +146,24 @@ func TestCheckImplemented(t *testing.T) {
 			wt.git("checkout", "-q", testBranch)
 			test := wt.commits("test")[0]
 			wt.git("merge", "-q", "--no-ff", "--no-edit", "side")
-			return worker.Implemented{Head: worker.Commit(wt.git("rev-parse", "HEAD")), NoPin: "the failing test", Proven: &worker.Proven{Test: test, Fix: fix}},
+			return worker.Implemented{Purpose: "paging", Head: worker.Commit(wt.git("rev-parse", "HEAD")), NoPin: "the failing test", Proven: &worker.Proven{Test: test, Fix: fix}},
 				[]string{notBefore("test", test, "its fix commit", fix)}
 		}},
 		"a fix whose pin came after it": {KindFix, func(wt gitRepo) (worker.Implemented, []string) {
 			made := wt.commits("test", "fix", "pin", "more")
-			return worker.Implemented{Head: made[3], Pinned: &worker.Pinned{Commit: made[2], What: "paging"}, Proven: &worker.Proven{Test: made[0], Fix: made[1]}},
+			return worker.Implemented{Purpose: "paging", Head: made[3], Pinned: &worker.Pinned{Commit: made[2], What: "paging"}, Proven: &worker.Proven{Test: made[0], Fix: made[1]}},
 				[]string{notBefore("pin", made[2], "the change", made[1])}
 		}},
 		"a change with a pin": {KindBuild, func(wt gitRepo) (worker.Implemented, []string) {
 			made := wt.commits("pin", "change", "more")
-			return worker.Implemented{Head: made[2], Pinned: &worker.Pinned{Commit: made[0], What: "paging"}}, nil
+			return worker.Implemented{Purpose: "paging", Head: made[2], Pinned: &worker.Pinned{Commit: made[0], What: "paging"}}, nil
 		}},
 		"a change with no pin": {KindBuild, func(wt gitRepo) (worker.Implemented, []string) {
-			return worker.Implemented{Head: wt.commits("change")[0], NoPin: "TestPages covers it"}, nil
+			return worker.Implemented{Purpose: "paging", Head: wt.commits("change")[0], NoPin: "TestPages covers it"}, nil
 		}},
 		"a fix with no pin": {KindFix, func(wt gitRepo) (worker.Implemented, []string) {
 			made := wt.commits("test", "fix")
-			return worker.Implemented{Head: made[1], NoPin: "the failing test", Proven: &worker.Proven{Test: made[0], Fix: made[1]}}, nil
+			return worker.Implemented{Purpose: "paging", Head: made[1], NoPin: "the failing test", Proven: &worker.Proven{Test: made[0], Fix: made[1]}}, nil
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -187,7 +187,7 @@ func TestCheckImplementedRefusesAParentsCommitAsThePin(t *testing.T) {
 	if err := task.Set("base_sha", string(made[0])); err != nil {
 		t.Fatal(err)
 	}
-	ret := worker.Implemented{Head: made[1], Pinned: &worker.Pinned{Commit: made[0], What: "paging"}}
+	ret := worker.Implemented{Purpose: "paging", Head: made[1], Pinned: &worker.Pinned{Commit: made[0], What: "paging"}}
 	ended := Record{Payload: &CallEnded{Head: string(made[1])}}
 	wantRefusal(t, checkImplemented(driver{Crew: f.Crew, task: task}, []Record{ended}, ret),
 		"its pin commit, "+string(made[0])+", isn't one of the branch's own commits before the change, "+string(made[1]))
@@ -207,16 +207,16 @@ func wantRefusal(t *testing.T, err error, whys ...string) {
 }
 
 // From dispatch, the driver runs the implementing call, the exhale in the same
-// session, then crew's size check, and the ledger keeps what each call returned:
-// the pin, and the exhale's counts. An implementing return its check refuses
-// (TestCheckImplemented has the reasons) is asked for again. Origin has none of
-// the commits, and is out of reach.
-func TestDriverRunsAFirstRunToItsSizeCheck(t *testing.T) {
+// session, crew's size check, then the observer, and the ledger keeps what each
+// call returned: the pin, and the exhale's counts. An implementing return its
+// check refuses (TestCheckImplemented has the reasons) is asked for again.
+// Origin has none of the commits, and is out of reach.
+func TestDriverRunsAFirstRunToItsObserver(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Implementing{}, "kind: fix")
 	wt := gitRepo{t, task.Worktree()}
 	cutOff(wt)
-	implemented := worker.Implemented{Summary: "Pages."}
+	implemented := worker.Implemented{Purpose: "paging", Summary: "Pages."}
 	exhale := exhaled(3, 1, "Kept the helper; reverted two renames.")
 	calls := f.driveTurns(t, task, takingTurns(t,
 		func() string {
@@ -232,7 +232,7 @@ func TestDriverRunsAFirstRunToItsSizeCheck(t *testing.T) {
 	if got, want := movesOf(t, task), []string{"Implemented", "Exhaled", "Under"}; !slices.Equal(got, want) {
 		t.Fatalf("the task moved by %q, want %q", got, want)
 	}
-	for _, call := range calls[1:] {
+	for _, call := range calls[1:3] {
 		if !call.Resume || call.Session != calls[0].Session {
 			t.Errorf("a call ran in session %s (resumed: %t), want the first call's, %s", call.Session, call.Resume, calls[0].Session)
 		}
@@ -251,20 +251,62 @@ func TestDriverRunsAFirstRunToItsSizeCheck(t *testing.T) {
 	}
 }
 
-// With the task's pre-PR passes off, the first run goes from implementing to
-// the size check with no exhale call.
-func TestDriverSkipsAnExhaleThatsOff(t *testing.T) {
-	f := newTestCrew(t, "git")
-	task := f.taskAt(t, worker.Implementing{}, "pre_pr_review: no")
-	f.driveTurns(t, task, takingTurns(t, func() string {
-		return returning(worker.Implemented{Head: gitRepo{t, task.Worktree()}.commits("change")[0], NoPin: "all new"})
-	}))
-	if got, want := movesOf(t, task), []string{"Implemented", "Skipped", "Under"}; !slices.Equal(got, want) {
-		t.Errorf("the task moved by %q, want %q", got, want)
+// Between implementing and evidence, a task's pre_pr_review and its risk say
+// which passes run. When
+// the observer finds nothing, nobody is asked to act on it.
+func TestDriverRunsThePassesATaskAsksFor(t *testing.T) {
+	for name, c := range map[string]struct {
+		fields []string
+		moves  []string
+		calls  []string
+	}{
+		"off, below high risk": {[]string{"risk: medium", "pre_pr_review: no"}, []string{"Implemented", "Skipped", "Under", "Skipped", "Skipped"}, []string{"implementing", "gathering-evidence"}},
+		"on, below high risk":  {[]string{"risk: medium", "pre_pr_review: yes"}, []string{"Implemented", "Exhaled", "Under", "Nothing", "Skipped"}, []string{"implementing", "exhaling", "observing", "gathering-evidence"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, worker.Implementing{}, c.fields...)
+			f.driveTurns(t, task, passing(t, task))
+			if got := movesOf(t, task); !slices.Equal(got, c.moves) {
+				t.Errorf("the task moved by %q, want %q", got, c.moves)
+			}
+			if got := stepsCalled(t, task); !slices.Equal(got, c.calls) {
+				t.Errorf("the calls were of %q, want %q", got, c.calls)
+			}
+		})
 	}
-	if ends := endsOf(t, task, worker.Exhaling{}); len(ends) != 0 {
-		t.Errorf("the exhale made %d calls, want none", len(ends))
+}
+
+// passing is an agent whose calls each find nothing wrong, up to a call to
+// gather evidence, which ends at a usage limit.
+func passing(t *testing.T, task Task) *watchedAgent {
+	a := watched(t)
+	a.starting = func(agent.Spec) error {
+		switch lastStep(t, task) {
+		case "implementing":
+			a.Then(agenttest.Returns(returning(worker.Implemented{Purpose: "paging", Head: gitRepo{t, task.Worktree()}.commits("change")[0], NoPin: "all new"})))
+		case "exhaling":
+			a.Then(agenttest.Returns(exhaled(0, 0, "")))
+		case "gathering-evidence":
+			a.Then(agenttest.EndsWith(limitOver))
+		default:
+			a.Then(agenttest.Returns(foundNone))
+		}
+		return nil
 	}
+	return a
+}
+
+// stepsCalled are the steps the task's calls were made in, oldest first.
+func stepsCalled(t *testing.T, task Task) (steps []string) {
+	t.Helper()
+	records := recordsAfter(t, task, 0)
+	for _, r := range records {
+		if r.Called() != nil {
+			steps = append(steps, stepOf(records, r).Step)
+		}
+	}
+	return steps
 }
 
 // An exhale's call starts on a branch that holds the base, even when the base
@@ -278,7 +320,7 @@ func TestExhaleStartsOnABranchThatHoldsItsBase(t *testing.T) {
 	f.driveTurns(t, task, takingTurns(t,
 		func() string {
 			onto, _ = parentMoves[0].move(t, f)
-			return returning(worker.Implemented{Head: wt.commits("change")[0], NoPin: "all new"})
+			return returning(worker.Implemented{Purpose: "paging", Head: wt.commits("change")[0], NoPin: "all new"})
 		},
 		func() string {
 			holds = gitOK(wt.repo, "merge-base", "--is-ancestor", onto, "HEAD")
@@ -307,7 +349,7 @@ func TestExhaleWaitsForAConflictToBeSettled(t *testing.T) {
 	calls := f.driveTurns(t, task, takingTurns(t, func() string {
 		conflictingParent(t, f)
 		head = gitRepo{t, f.worktree()}.commits("change")[0]
-		return returning(worker.Implemented{Head: head, NoPin: "all new"})
+		return returning(worker.Implemented{Purpose: "paging", Head: head, NoPin: "all new"})
 	}))
 	if at := f.resolving(t, task); len(calls) != 1 || at.Then.Name() != "exhaling" {
 		t.Errorf("the driver made %d calls and went to settle a conflict for %s, want 1 call, and exhaling", len(calls), at.Then.Name())
@@ -356,7 +398,7 @@ func TestExhaleCountsAreHeldToItsCommits(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f, task := baseCheckedTask(t, false)
 			parentGetsCommits(t, f)
-			f.enter(t, task, worker.Exhaling{})
+			f.enter(t, f.implemented(t, task), worker.Exhaling{})
 			var turns []func() string
 			for _, turn := range c.turns {
 				turns = append(turns, func() string { turn.does(gitRepo{t, f.worktree()}); return turn.ret })

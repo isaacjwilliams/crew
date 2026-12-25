@@ -224,7 +224,15 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 	switch s := place.step.(type) {
 	case worker.Exhaling:
 		if d.task.PrePRReviewOff() {
-			return &stepMove{"Skipped", s.Skipped()}, nil
+			return &stepMove{moveSkipped, s.Skipped()}, nil
+		}
+	case worker.Observing:
+		if d.task.PrePRReviewOff() {
+			return &stepMove{moveSkipped, s.Skipped()}, nil
+		}
+	case worker.SecurityReviewing:
+		if d.task.Risk() != RiskHigh {
+			return &stepMove{moveSkipped, s.Skipped()}, nil
 		}
 	case worker.GatheringEvidence:
 		if !s.ReviewOwed && d.committedWhileGathering(place.records) {

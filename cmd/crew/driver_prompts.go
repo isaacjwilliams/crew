@@ -31,15 +31,50 @@ func stepPrompt(t Task, step worker.Caller) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	text := fillIn(string(b), map[string]string{"TASK": t.ID(), "PROJECT": t.Project(), "BASE": t.Base(), "KIND": string(t.Kind())})
-	if !strings.Contains(text, "{{WORK_START}}") {
-		return text, nil
+	text := string(b)
+	vals := map[string]string{"TASK": t.ID(), "PROJECT": t.Project(), "BASE": t.Base(), "KIND": string(t.Kind())}
+	for name, value := range worked {
+		if !strings.Contains(text, "{{"+name+"}}") {
+			continue
+		}
+		if vals[name], err = value(t); err != nil {
+			return "", err
+		}
 	}
+	return fillIn(text, vals), nil
+}
+
+// worked are the values crew has to work out from git or the records, by the
+// name of the placeholder each fills in. Only a prompt that has it asks for one.
+var worked = map[string]func(Task) (string, error){
 	// A parent rebased or deleted on origin leaves origin/<base> no guide to
 	// where the task's own work starts, so the prompt names the commit.
-	own, err := workIn(t, t.Worktree(), "HEAD")
-	if err != nil {
-		return "", fmt.Errorf("crew can't tell where the branch's own commits start: %w", err)
+	"WORK_START": func(t Task) (string, error) {
+		own, err := workIn(t, t.Worktree(), "HEAD")
+		if err != nil {
+			return "", fmt.Errorf("crew can't tell where the branch's own commits start: %w", err)
+		}
+		return own.since, nil
+	},
+	"PURPOSE": func(t Task) (string, error) {
+		records, err := t.Records()
+		if err != nil {
+			return "", err
+		}
+		implemented, ok := lastResult[worker.Implemented](records, worker.Implementing{})
+		if !ok {
+			return "", fail("crew can't say what %s's change is for: no call that implemented it has said", t.ID())
+		}
+		return implemented.Purpose, nil
+	},
+	"OBSERVERS_FINDINGS": listOf(observersFindings),
+}
+
+// listOf is the value that lists what findings finds in the task's records, with
+// the numbers its call's return gives them.
+func listOf(findings func([]Record) []string) func(Task) (string, error) {
+	return func(t Task) (string, error) {
+		records, err := t.Records()
+		return numbered(findings(records)), err
 	}
-	return fillIn(text, map[string]string{"WORK_START": own.since}), nil
 }

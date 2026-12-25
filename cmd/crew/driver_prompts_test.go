@@ -12,8 +12,9 @@ import (
 // them, so each step's prompt has an entry for every one.
 func TestStepPromptsExplainEveryField(t *testing.T) {
 	f := newTestCrew(t, "git")
-	task := f.task(t)
-	for _, step := range []worker.Caller{worker.Implementing{}, worker.Exhaling{}, worker.ProposingSplit{}, worker.GatheringEvidence{}} {
+	task := f.implemented(t, f.task(t))
+	for _, step := range []worker.Caller{worker.Implementing{}, worker.Exhaling{}, worker.ProposingSplit{}, worker.Observing{}, worker.AddressingObserver{},
+		worker.GatheringEvidence{}} {
 		t.Run(step.Name(), func(t *testing.T) {
 			prompt, err := stepPrompt(task, step)
 			if err != nil {
@@ -24,8 +25,8 @@ func TestStepPromptsExplainEveryField(t *testing.T) {
 				t.Fatal(err)
 			}
 			fields := ret.fields()
-			if len(fields) < 3 {
-				t.Fatalf("the schema has the fields %q, want its result's and the question", fields)
+			if len(fields) < 2 {
+				t.Fatalf("the schema has the fields %q, want a result's and the question", fields)
 			}
 			for _, field := range fields {
 				if !strings.Contains(prompt, "\n`"+field+"`,") && !strings.Contains(prompt, "- `"+field+"`: ") {
@@ -110,6 +111,13 @@ func TestStepPromptsAgreeWithTheImplementersProfile(t *testing.T) {
 			"what a person gets from it, described as the task's Goal would, not by what the code changes",
 			"a piece starts from the code already written rather than rebuilding it",
 			"why it should come back clean on its own: it has one concern, and it's under `MAX_PR_LINES`",
+		},
+		"addressing-observer": {
+			"If it's right, fix it (a separate commit is fine).",
+			"If it's right but its fix would cross a bound",
+			"naming the finding and the bound",
+			"If you disagree, don't change the code",
+			"with your reason from the code",
 		},
 		"gathering-evidence": {
 			"run what shows it holds on your committed branch (what shows it needn't be a test the suite keeps)",

@@ -286,7 +286,7 @@ func TestDriverRunsAStepsCallAgain(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			task := f.taskAt(t, c.step)
+			task := f.taskAt(t, c.step, "risk: high")
 			wantMade(t, f.driveTries(t, task, c.tries, c.answers...), c.want)
 		})
 	}
@@ -373,7 +373,7 @@ func TestDriverAsksAtTheRetryLimit(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			task := f.taskAt(t, c.step)
+			task := f.taskAt(t, c.step, "risk: high")
 			wantMade(t, f.driveTries(t, task, c.tries, answer), c.want)
 			questions, err := task.Questions()
 			if err != nil || len(questions) != 2 {

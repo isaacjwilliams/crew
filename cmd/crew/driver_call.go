@@ -106,15 +106,20 @@ func (d driver) runsDir() string { return d.path("runs", d.task.Project(), d.tas
 // call can find its output and its processes too.
 func (d driver) spec(call Record) agent.Spec {
 	called := call.Called()
+	runsIn, dirs := d.task.Worktree(), []string{d.Home}
+	if observes(call) {
+		// Home holds the brief, which the observer isn't to read.
+		runsIn, dirs = d.observersClone(), nil
+	}
 	return agent.Spec{
 		Role:    called.Role,
 		Session: called.Session,
 		Resume:  !called.Fresh,
 		Model:   called.Model,
 		Effort:  called.Effort,
-		Dirs:    []string{d.Home},
+		Dirs:    dirs,
 		Output:  filepath.Join(d.runsDir(), call.ID+".jsonl"),
-		Group:   proc.Group{Name: "crew-call-" + d.task.ID() + "-" + call.ID, Dir: d.task.Worktree()},
+		Group:   proc.Group{Name: "crew-call-" + d.task.ID() + "-" + call.ID, Dir: runsIn},
 	}
 }
 
@@ -168,6 +173,9 @@ func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) 
 		// Read only now, since what the call left could commit until it ended.
 		ended.Head, _ = branchHead(d.task)
 	}
+	if observes(call) {
+		d.dropObserversClone()
+	}
 	if ended.Outcome == callReturned {
 		return d.take(p.step.(worker.Caller), ended, got) // only a step with a call has a return
 	}
@@ -215,7 +223,7 @@ var endCallGroup = proc.Group.End
 // that can't start has ended too: it failed. run fails only when crew can't read
 // what the call did, or can't end it, since then it can't say how it ended.
 func (d driver) run(spec agent.Spec, read reading) (CallEnded, returned, error) {
-	call, err := d.agent.Start(spec)
+	call, err := d.start(spec)
 	if err != nil {
 		return CallEnded{Outcome: callFailed, Why: "it didn't start: " + err.Error()}, returned{}, nil
 	}
@@ -232,6 +240,17 @@ func (d driver) run(spec agent.Spec, read reading) (CallEnded, returned, error) 
 	}
 	ended, got := read.end(last, crash, spec)
 	return ended, got, nil
+}
+
+// start starts the call spec describes. The observer's starts in a clone made for
+// it.
+func (d driver) start(spec agent.Spec) (agent.Call, error) {
+	if spec.Role == agent.Observer {
+		if err := d.makeObserversClone(); err != nil {
+			return nil, err
+		}
+	}
+	return d.agent.Start(spec)
 }
 
 // cantRead is why crew can't say how the call spec started ended: err, which

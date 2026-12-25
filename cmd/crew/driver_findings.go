@@ -1,0 +1,101 @@
+package main
+
+// What the driver does with the findings of a judging step, and with what the
+// worker's session then did about each.
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
+)
+
+// checkFindings checks a judging step's list of findings: each says something.
+func checkFindings(findings []string) error {
+	var errs []error
+	for i, finding := range findings {
+		if strings.TrimSpace(finding) == "" {
+			errs = append(errs, fmt.Errorf("its finding %d is empty", i+1))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// observersFindings are what the task's last observer found.
+func observersFindings(records []Record) []string {
+	observed, _ := lastResult[worker.Observed](records, worker.Observing{})
+	return observed.Findings
+}
+
+// checkAddressed checks what a call says it did about the findings of its step:
+// each is named once, taken in a commit a call of the step made or declined with
+// a reason.
+func checkAddressed(findings func([]Record) []string) func(driver, []Record, worker.Addressed) error {
+	return func(d driver, records []Record, r worker.Addressed) error {
+		var errs []error
+		refuse := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
+
+		count := len(findings(records))
+		named := map[int]bool{}
+		name := func(n int) {
+			switch {
+			case n < 1 || n > count:
+				refuse("it names finding %d, but the findings are 1 to %d", n, count)
+			case named[n]:
+				refuse("it names finding %d more than once", n)
+			}
+			named[n] = true
+		}
+		for _, taken := range r.Taken {
+			name(taken.Finding)
+			// driver.check gives the reason for a commit that isn't on the branch.
+			if branchHas(d.task.Worktree(), d.task.Branch(), taken.Commit) == nil && !d.madeAtThisStep(records, taken.Commit) {
+				refuse("it says it took finding %d in %s, which no call of this step made", taken.Finding, taken.Commit)
+			}
+		}
+		for _, declined := range r.Declined {
+			name(declined.Finding)
+			if strings.TrimSpace(declined.Why) == "" {
+				refuse("it declines finding %d without saying why", declined.Finding)
+			}
+		}
+		var missing []int
+		for n := range count {
+			if !named[n+1] {
+				missing = append(missing, n+1)
+			}
+		}
+		if len(missing) > 0 {
+			refuse("it leaves out findings %s of %d", numberList(missing), count)
+		}
+		return errors.Join(errs...)
+	}
+}
+
+// madeAtThisStep says whether a call made since the task came to its step made
+// commit: the call that returned, or one before it that crew refused or that
+// asked a question.
+func (d driver) madeAtThisStep(records []Record, commit worker.Commit) bool {
+	wt := d.task.Worktree()
+	holds := func(head string) bool { return gitOK(wt, "merge-base", "--is-ancestor", string(commit), head) }
+	entries := sinceItCame(records)
+	calls := callsOn(records, func(c *Called) bool {
+		return slices.ContainsFunc(entries, func(r Record) bool { return r.ID == c.Step })
+	})
+	return !heldByBase(d.task, wt, string(commit)) && slices.ContainsFunc(headsMoved(records, calls), func(m headMove) bool {
+		return holds(m.to) && !holds(m.from)
+	})
+}
+
+// numbered lists items, numbered from 1, with an item's later lines indented
+// under its first.
+func numbered(items []string) string {
+	lines := make([]string, len(items))
+	for i, item := range items {
+		number := fmt.Sprintf("%d. ", i+1)
+		lines[i] = number + strings.ReplaceAll(strings.TrimSpace(item), "\n", "\n"+strings.Repeat(" ", len(number)))
+	}
+	return strings.Join(lines, "\n")
+}

@@ -46,7 +46,12 @@ func launchPermissions(t *testing.T) map[string]*object {
 		}
 		return o.child("permissions")
 	}
+	reading, err := parseJSON([]byte(readOnlySettings))
+	if err != nil {
+		t.Fatal(err)
+	}
 	return map[string]*object{
+		"observer":  reading.(*object).child("permissions"),
 		"lead":      read("lead/.claude/settings.json"),
 		"goal lead": built(c.goalLeadSettings(p)),
 		"worker":    built(c.workerSettings(p)),
@@ -199,7 +204,7 @@ func TestNoSessionAllowsAForcePushToAnotherRefOrAWriteOrAProgram(t *testing.T) {
 		"git grep --open-files-in-pager=sh x",
 		"git fetch --upload-pack='sh -c x' origin",
 	} {
-		for _, s := range []string{"lead", "goal lead", "worker", "gardener"} {
+		for _, s := range []string{"lead", "goal lead", "worker", "gardener", "observer"} {
 			v := permissionFor(sessions[s], line)
 			t.Logf("%-9s | %-100s | %s", s, line, v)
 			if strings.HasPrefix(v, "allowed") {

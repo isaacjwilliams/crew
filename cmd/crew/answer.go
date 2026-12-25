@@ -56,6 +56,10 @@ func (c *Crew) options(q question) (options claudecode.Options, dirs []string, e
 	switch q.role {
 	case agent.Summarizer:
 		return claudecode.Options{Model: "haiku", NoTools: true, NoMCP: true, SafeMode: true, Unsaved: true}, nil, nil
+	case agent.Observer:
+		// It only reads, with nobody to ask. Its settings hold no hook of
+		// crew's, so it starts with none of the project's memory.
+		return claudecode.Options{Profile: string(q.role), PermissionMode: "default", DenyPrompts: true, Settings: readOnlySettings}, nil, nil
 	case agent.Gardener, agent.Misses:
 		// Each tends the project's repo and its ledger in crew's home on its
 		// own, with nobody to ask, as config/gardener-settings.json allows,
