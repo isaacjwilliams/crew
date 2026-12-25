@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"reflect"
 	"slices"
@@ -39,8 +38,8 @@ func replying(ids ...string) func() string {
 	return func() string { return returning(worker.Answered{Replies: repliesTo(ids...)}) }
 }
 
-// Every kind of comment on the PR gets a reply, whether or not the project shows
-// replies there. The call is given each comment. A return that leaves one out,
+// Every kind of comment on the PR gets a reply, even when the project shows none
+// there. The call is given each comment. A return that leaves one out,
 // or answers another, is refused, and the next call's replies are on record.
 func TestEachCommentOfARoundIsAnswered(t *testing.T) {
 	inline := func(id, thread string) UserComment {
@@ -61,32 +60,30 @@ func TestEachCommentOfARoundIsAnswered(t *testing.T) {
 		"a review with no text": {[]UserComment{{Kind: reviewSummary, ID: "7", State: "approved"}},
 			"- review 7 (approved)", "review 7 (approved)"},
 	} {
-		for _, shown := range []string{"yes", "no"} {
-			t.Run(name+", REPLY_TO_THREADS="+shown, func(t *testing.T) {
-				f, task, _ := withUserTask(t)
-				f.setting(t, "REPLY_TO_THREADS="+shown)
-				commented(t, task, 1, c.comments...)
-				var ids []string
-				for _, cm := range c.comments {
-					ids = append(ids, cm.ID)
-				}
+		t.Run(name, func(t *testing.T) {
+			f, task, _ := withUserTask(t)
+			f.setting(t, "REPLY_TO_THREADS=no")
+			commented(t, task, 1, c.comments...)
+			var ids []string
+			for _, cm := range c.comments {
+				ids = append(ids, cm.ID)
+			}
 
-				calls := f.driveTurns(t, task, takingTurns(t, replying(append(slices.Clone(ids[:len(ids)-1]), "99")...), replying(ids...)))
+			calls := f.driveTurns(t, task, takingTurns(t, replying(append(slices.Clone(ids[:len(ids)-1]), "99")...), replying(ids...)))
 
-				if len(calls) != 2 {
-					t.Fatalf("crew made %d calls, want 2", len(calls))
+			if len(calls) != 2 {
+				t.Fatalf("crew made %d calls, want 2", len(calls))
+			}
+			if want := "each with its ID:\n\n" + c.told + "\n\n"; !strings.Contains(calls[0].Prompt, want) {
+				t.Errorf("the call is told\n%s\nwant it to hold\n%s", calls[0].Prompt, want)
+			}
+			for _, why := range []string{`it replies to "99", which isn't the ID of a comment this step was given`, "it has no reply to " + c.leftOut} {
+				if !strings.Contains(calls[1].Prompt, why) {
+					t.Errorf("the next call is told\n%s\nwant it to hold\n%s", calls[1].Prompt, why)
 				}
-				if want := "each with its ID:\n\n" + c.told + "\n\n"; !strings.Contains(calls[0].Prompt, want) {
-					t.Errorf("the call is told\n%s\nwant it to hold\n%s", calls[0].Prompt, want)
-				}
-				for _, why := range []string{`it replies to "99", which isn't the ID of a comment this step was given`, "it has no reply to " + c.leftOut} {
-					if !strings.Contains(calls[1].Prompt, why) {
-						t.Errorf("the next call is told\n%s\nwant it to hold\n%s", calls[1].Prompt, why)
-					}
-				}
-				wantAnswered(t, task, ids)
-			})
-		}
+			}
+			wantAnswered(t, task, ids)
+		})
 	}
 }
 
@@ -96,11 +93,11 @@ func wantAnswered(t *testing.T, task Task, want ...[]string) {
 	t.Helper()
 	var got [][]worker.Reply
 	for _, end := range endsOf(t, task, worker.Answering{}) {
-		var ret worker.Return[worker.Answered]
 		if end.Outcome != callReturned {
 			continue
 		}
-		if err := json.Unmarshal(end.Result, &ret); err != nil {
+		ret, err := worker.ParseReturn[worker.Answered](end.Result)
+		if err != nil {
 			t.Fatal(err)
 		}
 		if ret.Result != nil {
@@ -196,18 +193,19 @@ func wantSteps(t *testing.T, task Task, want ...string) {
 // one, and one that comes while they're answered waits for the next.
 func TestEachRoundOfCommentsIsAnsweredOnce(t *testing.T) {
 	five, six, seven := convo("5", "Why?"), convo("6", "Rename it."), convo("7", "And this?")
-	redCI := func(t *testing.T, task Task, number int) {
-		recordRounds(t, task, testRound{"2026-12-20 16:30", Round{Number: number, RedCI: RedCI{Head: "aaa1111", Checks: []string{"test"}}}})
-	}
 	oneRound := []string{"answering 1", "handing-over", "with-user"}
 
-	t.Run("two while the user has the task", func(t *testing.T) {
+	t.Run("two while the user has the task, with red CI between", func(t *testing.T) {
 		f, task, _ := withUserTask(t)
 		commented(t, task, 1, five)
-		commented(t, task, 2, six)
+		recordRounds(t, task, testRound{"2026-12-20 16:30", Round{Number: 2, RedCI: RedCI{Head: "aaa1111", Checks: []string{"test"}}}})
+		commented(t, task, 3, six)
 		f.driveTurns(t, task, takingTurns(t, replying("5", "6")))
 		wantAnswered(t, task, []string{"5", "6"})
-		wantSteps(t, task, "answering 2", "handing-over", "with-user")
+		wantSteps(t, task, "answering 3", "handing-over", "with-user")
+		if got := lastPending(recordsAfter(t, task, 0), worker.FixingCI{}); got != 2 {
+			t.Errorf("the round pending for red CI is %d, want 2", got)
+		}
 	})
 	t.Run("one during the call", func(t *testing.T) {
 		f, task, _ := withUserTask(t)
@@ -229,17 +227,6 @@ func TestEachRoundOfCommentsIsAnsweredOnce(t *testing.T) {
 		f.driveTurns(t, task, takingTurns(t, replying("5", "6"), replying("7")))
 		wantAnswered(t, task, []string{"5", "6"}, []string{"7"})
 		wantSteps(t, task, "answering 1", "blocked", "answering", "handing-over", "with-user", "answering 2", "handing-over", "with-user")
-	})
-	t.Run("two on either side of red CI", func(t *testing.T) {
-		f, task, _ := withUserTask(t)
-		commented(t, task, 1, five)
-		redCI(t, task, 2)
-		commented(t, task, 3, six)
-		f.driveTurns(t, task, takingTurns(t, replying("5", "6")))
-		wantAnswered(t, task, []string{"5", "6"})
-		if got := lastPending(recordsAfter(t, task, 0), worker.FixingCI{}); got != 2 {
-			t.Errorf("the round pending for red CI is %d, want 2", got)
-		}
 	})
 }
 

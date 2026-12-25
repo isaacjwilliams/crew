@@ -8,6 +8,7 @@ package main
 // that all of them up to it are done, whatever they hold.
 
 import (
+	"math"
 	"slices"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
@@ -29,9 +30,14 @@ func (r *Round) hasWorkFor(step worker.Step) bool {
 // pendingRounds are the rounds with work for step that it hasn't taken up, oldest
 // first.
 func pendingRounds(records []Record, step worker.Step) []ReviewRound {
-	after := lastTakenUp(steppedInOrder(records), step)
+	return roundsBetween(records, step, lastTakenUp(steppedInOrder(records), step), math.MaxInt)
+}
+
+// roundsBetween are the rounds with work for step that come after the round
+// numbered after, up to the one numbered last.
+func roundsBetween(records []Record, step worker.Step, after, last int) []ReviewRound {
 	return slices.DeleteFunc(reviewRounds(records), func(r ReviewRound) bool {
-		return r.Number <= after || !r.hasWorkFor(step)
+		return r.Number <= after || r.Number > last || !r.hasWorkFor(step)
 	})
 }
 
@@ -51,13 +57,9 @@ func roundsInHand(records []Record, step worker.Step) []ReviewRound {
 	entries := steppedInOrder(records)
 	for i, e := range slices.Backward(entries) {
 		s := e.Stepped()
-		if s.Step != step.Name() || s.Round == 0 {
-			continue
+		if s.Step == step.Name() && s.Round != 0 {
+			return roundsBetween(records, step, lastTakenUp(entries[:i], step), s.Round)
 		}
-		after := lastTakenUp(entries[:i], step)
-		return slices.DeleteFunc(reviewRounds(records), func(r ReviewRound) bool {
-			return r.Number <= after || r.Number > s.Round || !r.hasWorkFor(step)
-		})
 	}
 	return nil
 }

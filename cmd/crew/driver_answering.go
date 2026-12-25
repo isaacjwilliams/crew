@@ -6,7 +6,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
@@ -47,14 +46,18 @@ func checkAnswered(_ driver, records []Record, r worker.Answered) error {
 	refuse := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
 
 	comments := commentsInHand(records)
-	replied := map[string]bool{} // by the comment's ID
+	replied := map[string]bool{} // by the ID of each comment in hand
+	for _, cm := range comments {
+		replied[cm.ID] = false
+	}
 	for _, reply := range r.Replies {
 		id := reply.Comment
-		if !slices.ContainsFunc(comments, func(cm UserComment) bool { return cm.ID == id }) {
+		done, inHand := replied[id]
+		if !inHand {
 			refuse("it replies to %q, which isn't the ID of a comment this step was given", id)
 			continue
 		}
-		if replied[id] {
+		if done {
 			refuse("it replies to comment %s more than once", id)
 			continue
 		}
