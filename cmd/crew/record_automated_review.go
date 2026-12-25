@@ -80,8 +80,8 @@ func withReviews(t Task, ls []string) []string {
 	case unread != nil:
 		shown = []string{"crew can't read the automated reviews recorded through crew: " + unread.Error()}
 	default:
-		// The text below holds the same reviews again, so the records' view
-		// says where it comes from.
+		// The text below tells of a review the pr-review skill recorded again, so
+		// the records' view says where it comes from.
 		if reviews := reviewRecords(records); len(reviews) > 0 {
 			shown = append([]string{"Recorded through crew:"}, reviewLines(reviews)...)
 		}
