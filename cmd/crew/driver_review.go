@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sync"
 	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
@@ -42,10 +41,6 @@ func (d driver) runReviewers(p taskPlace, step worker.Reviewing, earlier string)
 	if err != nil {
 		return nil, err
 	}
-	settings, err := d.projectSettings(project.Name)
-	if err != nil {
-		return nil, err
-	}
 	r, err := nextReviewRange(d.task)
 	if err != nil {
 		return nil, err
@@ -66,58 +61,53 @@ func (d driver) runReviewers(p taskPlace, step worker.Reviewing, earlier string)
 	if err != nil {
 		return nil, err
 	}
-	brief := func(reviewer string) (reviewerBrief, error) {
-		return briefReviewer(project, d.task, reviewer, r, filepath.Join(dir, reviewer), earlier)
+	reviewers := []string{reviewerClaude}
+	codexOn := project.Settings["CODEX_REVIEW"] == "yes"
+	if codexOn {
+		reviewers = append(reviewers, reviewerCodex)
+	}
+	briefs := map[string]reviewerBrief{}
+	for _, reviewer := range reviewers {
+		if briefs[reviewer], err = briefReviewer(project, d.task, reviewer, r, filepath.Join(dir, reviewer), earlier); err != nil {
+			return nil, err
+		}
 	}
 
 	ctx, stop := context.WithCancel(context.Background())
-	var running sync.WaitGroup
-	defer running.Wait() // for a Codex that stop ends
-	defer stop()
-	codexOn := settings["CODEX_REVIEW"] == "yes"
 	var codex codexReview
-	if codexOn {
-		given, err := brief(reviewerCodex)
-		if err != nil {
-			return nil, err
+	codexDone := make(chan struct{})
+	go func() {
+		defer close(codexDone)
+		if codexOn {
+			codex = d.codexReview(ctx, briefs[reviewerCodex], project.Settings)
 		}
-		running.Go(func() { codex = d.codexReview(ctx, given, settings) })
-	}
-	given, err := brief(reviewerClaude)
-	if err != nil {
-		return nil, err
-	}
-	claude, left, err := d.claudeReport(step, given)
+	}()
+	defer func() { stop(); <-codexDone }()
+	claude, left, err := d.claudeReport(step, briefs[reviewerClaude])
 	if err != nil || left {
 		return nil, err
 	}
-	if err := d.waitUnlessOver(&running); err != nil {
+	if err := d.waitUnlessOver(codexDone); err != nil {
 		return nil, err
 	}
 
 	reviewed = &worker.Reviewed{From: worker.Commit(r.From), Head: worker.Commit(r.Head), Fork: worker.Commit(r.Fork),
-		CodexRuns: codex.runs, Findings: []worker.Finding{}}
-	reported := func(reviewer string, report *worker.Report) {
-		reviewed.Reviewers = append(reviewed.Reviewers, reviewer)
-		if report == nil {
+		Reviewers: reviewers, CodexRuns: codex.runs, Findings: []worker.Finding{}}
+	reports := map[string]*worker.Report{reviewerClaude: claude, reviewerCodex: codex.report}
+	for _, reviewer := range reviewers {
+		if reports[reviewer] == nil {
 			reviewed.Failed = append(reviewed.Failed, reviewer)
-			return
+			continue
 		}
-		for _, f := range report.Findings {
+		for _, f := range reports[reviewer].Findings {
 			reviewed.Findings = append(reviewed.Findings, worker.Finding{Reviewer: reviewer, Reported: f})
 		}
-	}
-	reported(reviewerClaude, claude)
-	if codexOn {
-		reported(reviewerCodex, codex.report)
 	}
 	return reviewed, nil
 }
 
-// waitUnlessOver waits for running, and fails at once when the task is over.
-func (d driver) waitUnlessOver(running *sync.WaitGroup) error {
-	done := make(chan struct{})
-	go func() { running.Wait(); close(done) }()
+// waitUnlessOver waits until done is closed, and fails once the task is over.
+func (d driver) waitUnlessOver(done <-chan struct{}) error {
 	for {
 		select {
 		case <-done:
@@ -177,7 +167,10 @@ func (d driver) finishReviewer(step worker.Reviewing, call Record, ended CallEnd
 	case got.question != "":
 		return d.move(step, ended, got, false)
 	}
-	return d.keep(step, ended, nil)
+	if err := d.recordEnd(step.Name()+"'s call reported", ended); err != nil {
+		return fail("%s stays at %s: crew couldn't record the report of its call %s: %v", d.task.ID(), step.Name(), call.ID, err)
+	}
+	return nil
 }
 
 // codexReview is what Codex's part of a review came to: its report, nil when it

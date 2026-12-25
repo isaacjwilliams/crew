@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -293,10 +292,8 @@ func TestAReviewStopsOnceItsTaskIsOver(t *testing.T) {
 					return
 				}
 				close(started)
-				for codexEndsIt && len(callEnds(t, task)) == 0 {
-					time.Sleep(10 * time.Millisecond)
-				}
 				if codexEndsIt {
+					waitUntil(t, "Claude's report was on record", func() bool { return len(callEnds(t, task)) > 0 })
 					end(t, task, Merged)
 				}
 			}
@@ -341,9 +338,7 @@ func TestAReviewersQuestionStopsTheTask(t *testing.T) {
 	if err := f.drive(task, a, stepPrompt); err != nil || lastStep(t, task) != "blocked" {
 		t.Fatalf("the driver = %v, with the task at %s, want it blocked", err, lastStep(t, task))
 	}
-	records := recordsAfter(t, task, 0)
-	question := records[slices.IndexFunc(records, func(r Record) bool { return r.Question() != nil })]
-	add(t, task, Record{Payload: &Answered{Question: question.ID, Text: "Drop it."}})
+	answerOpen(t, task, "Drop it.")
 	if err := f.drive(task, a, stepPrompt); err == nil {
 		t.Error("the review was recorded, want the driver to stop once its reviewers are done")
 	}
@@ -388,12 +383,11 @@ func TestEachReviewerIsGivenTheRangeAndTheBriefing(t *testing.T) {
 						files = append(files, named[1])
 					}
 				}
-				want := 2
-				if earlier != "" {
-					want = 3
-				}
-				if len(files) != want || want == 3 && files[2] != earlier || want == 2 && strings.Contains(given.prompt, "Earlier reviews of this PR") {
+				if len(files) < 2 || strings.Join(files[2:], " ") != earlier {
 					t.Fatalf("%s's prompt names the files %q, want its rubric, its briefing and %q", reviewer, files, earlier)
+				}
+				if earlier == "" && strings.Contains(given.prompt, "Earlier reviews of this PR") {
+					t.Errorf("%s's prompt speaks of earlier reviews, though there are none", reviewer)
 				}
 				briefing, err := reviewBriefing(project, task, r, given.root)
 				if err != nil {

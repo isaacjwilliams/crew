@@ -25,7 +25,7 @@ type driver struct {
 }
 
 // A prompter gives what a step's call is asked to do: stepPrompt, outside
-// tests.
+// tests, but for a reviewer's call, which claudeReport gives its own.
 type prompter func(Task, worker.Caller) (string, error)
 
 // byCrewDrive is who a driver's records say wrote them.

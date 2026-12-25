@@ -66,7 +66,7 @@ func TestReviewRubricIsTheSkillsButForItsReport(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return strings.Join(strings.Fields(string(b)), " ")
+		return oneLine(string(b))
 	}
 	ours, skills := read(prompts.ReadFile("prompts/review-rubric.md")), read(os.ReadFile("../../.claude/skills/pr-review/rubric.md"))
 	section := func(from, to string) string {
