@@ -21,8 +21,7 @@ type codexReview struct {
 
 // reviewWithCodex runs Codex on what given has it read, until it reports, has had
 // its tries, or ctx is done. Codex has no session to ask again in, so the run after
-// one whose report crew couldn't take is told why in its prompt. records are the
-// task's.
+// one whose report crew refused is told why in its prompt. records are the task's.
 func (d driver) reviewWithCodex(ctx context.Context, given reviewerBrief, settings Settings, records []Record) (got codexReview) {
 	basePrompt := given.prompt
 	for got.report == nil && len(got.runs) < reviewerTries && ctx.Err() == nil {
@@ -40,8 +39,8 @@ func (d driver) reviewWithCodex(ctx context.Context, given reviewerBrief, settin
 }
 
 // runCodexOn makes call, which runs Codex on given, and gives its report, nil when
-// it gave none. refused is why crew didn't take the report of a run that ended
-// well.
+// it gave none. refused is why crew can't record the report it did give
+// (checkReport).
 func (d driver) runCodexOn(ctx context.Context, given reviewerBrief, call codexCall, records []Record) (ended worker.CodexRun, report *worker.Report, refused error) {
 	err := errors.Join(given.freshCopy(), os.WriteFile(call.prompt, []byte(given.prompt), 0o644), os.WriteFile(call.schema, worker.CodexSchema(), 0o644))
 	var ran codexRun
@@ -55,11 +54,16 @@ func (d driver) runCodexOn(ctx context.Context, given reviewerBrief, call codexC
 	if ended.Failed != "" {
 		return ended, nil, nil
 	}
-	report, refused = d.readCodexReport(call.message(), records)
-	if refused != nil {
-		ended.Failed = fmt.Sprintf("crew can't take its report, %s: %v", call.message(), refused)
+	report, err = readCodexReport(call.message())
+	if err == nil {
+		refused = checkReport(d, records, *report)
+		err = refused
 	}
-	return ended, report, refused
+	if err != nil {
+		ended.Failed = fmt.Sprintf("crew can't take its report, %s: %v", call.message(), err)
+		return ended, nil, refused
+	}
+	return ended, report, nil
 }
 
 // codexCost is what the run call made cost, and why its tokens are missing when
@@ -72,9 +76,8 @@ func codexCost(cost runCost, call codexCall) string {
 }
 
 // readCodexReport reads the report in Codex's final message, and fails when it's
-// not one, or one crew can't record (checkReport): a message crew can't read whole
-// never passes for one with no findings. records are the task's.
-func (d driver) readCodexReport(message string, records []Record) (*worker.Report, error) {
+// not one: a message crew can't read whole never passes for one with no findings.
+func readCodexReport(message string) (*worker.Report, error) {
 	b, err := os.ReadFile(message)
 	if err != nil {
 		return nil, err
@@ -85,9 +88,6 @@ func (d driver) readCodexReport(message string, records []Record) (*worker.Repor
 	}
 	if got.CouldNotReview != "" {
 		return nil, errors.New("Codex couldn't review: " + got.CouldNotReview)
-	}
-	if err := checkReport(d, records, got.Report); err != nil {
-		return nil, err
 	}
 	return &got.Report, nil
 }
