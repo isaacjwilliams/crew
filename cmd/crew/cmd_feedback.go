@@ -125,6 +125,35 @@ func (cm ghComment) line() int {
 	return 0
 }
 
+// threadRoot is the ID of the comment that opened an inline comment's thread.
+// GitHub takes a reply to the thread only as a reply to that one.
+func (cm ghComment) threadRoot() string {
+	if cm.InReplyTo != nil {
+		return cm.InReplyTo.String()
+	}
+	return cm.ID.String()
+}
+
+// linkedQuote quotes the first line of a comment's text after a link to it, so a
+// reply posted apart from the comment shows which one it answers.
+func (cm ghComment) linkedQuote(kind commentKind) string {
+	first := ""
+	for _, l := range strings.Split(strings.ReplaceAll(cm.Body, "\r", ""), "\n") {
+		if strings.TrimSpace(l) != "" {
+			first = l
+			break
+		}
+	}
+	if r := []rune(first); len(r) > 120 {
+		first = string(r[:117]) + "…"
+	}
+	label := "Comment"
+	if kind == reviewSummary {
+		label = "Review"
+	}
+	return fmt.Sprintf("> [%s](%s): %s", label, cm.HTMLURL, first)
+}
+
 // roundComment is the comment as a review round holds it.
 func (cm ghComment) roundComment(kind commentKind) UserComment {
 	rc := UserComment{Kind: kind, ID: cm.ID.String(), Text: strings.Trim(strings.ReplaceAll(cm.Body, "\r", ""), "\n")}
@@ -220,6 +249,11 @@ func (p *Project) ghList(endpoint string) ([]ghComment, error) {
 	if err != nil {
 		return nil, quietly(err)
 	}
+	return commentsIn(endpoint, out)
+}
+
+// commentsIn reads what `gh api <endpoint> --paginate --jq '.[]'` printed.
+func commentsIn(endpoint string, out []byte) ([]ghComment, error) {
 	var all []ghComment
 	dec := json.NewDecoder(bytes.NewReader(out))
 	dec.UseNumber()
@@ -695,33 +729,13 @@ func cmdReply(c *Crew, args []string) error {
 		return err
 	}
 	if kind == inlineComment {
-		// GitHub only accepts replies to a thread's top-level comment.
-		root := cm.ID
-		if cm.InReplyTo != nil {
-			root = *cm.InReplyTo
-		}
-		if _, err := p.ghOutput("api", "--silent", "repos/{owner}/{repo}/pulls/"+num+"/comments/"+root.String()+"/replies", "-f", "body="+commentBody(text)); err != nil {
+		if _, err := p.ghOutput("api", "--silent", "repos/{owner}/{repo}/pulls/"+num+"/comments/"+cm.threadRoot()+"/replies", "-f", "body="+commentBody(text)); err != nil {
 			return quietly(err)
 		}
 		fmt.Printf("replied to comment %s in its thread\n", cid)
 		return nil
 	}
-	first := ""
-	for _, l := range strings.Split(strings.ReplaceAll(cm.Body, "\r", ""), "\n") {
-		if strings.TrimSpace(l) != "" {
-			first = l
-			break
-		}
-	}
-	if r := []rune(first); len(r) > 120 {
-		first = string(r[:117]) + "…"
-	}
-	label := "Comment"
-	if kind == reviewSummary {
-		label = "Review"
-	}
-	quote := fmt.Sprintf("> [%s](%s): %s", label, cm.HTMLURL, first)
-	if _, err := p.ghOutput("api", "--silent", "repos/{owner}/{repo}/issues/"+num+"/comments", "-f", "body="+commentBody(quote+"\n\n"+text)); err != nil {
+	if _, err := p.ghOutput("api", "--silent", "repos/{owner}/{repo}/issues/"+num+"/comments", "-f", "body="+commentBody(cm.linkedQuote(kind)+"\n\n"+text)); err != nil {
 		return quietly(err)
 	}
 	fmt.Printf("replied to %s %s on PR #%s\n", kind, cid, num)
