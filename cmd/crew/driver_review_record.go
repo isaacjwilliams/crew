@@ -22,11 +22,11 @@ func (d driver) recordReview(step worker.Reviewing, reviewed worker.Reviewed) er
 	if err != nil {
 		return err
 	}
+	from, fork, head, err := branchRange(project.Repo(), d.task.Branch(), string(reviewed.From), string(reviewed.Fork), string(reviewed.Head))
+	if err != nil {
+		return err
+	}
 	return d.ownMoveWith(step, reviewMove(step, reviewed), "", func(add func(Payload) Record) error {
-		from, fork, head, err := branchRange(project.Repo(), d.task.Branch(), string(reviewed.From), string(reviewed.Fork), string(reviewed.Head))
-		if err != nil {
-			return err
-		}
 		review := AutomatedReview{Number: 1, From: from, Fork: fork, Head: head, Reviewers: reviewed.Reviewers, Failed: reviewed.Failed,
 			CodexRuns: reviewed.CodexRuns, FindingCount: len(reviewed.Findings)}
 		records, err := d.task.Records()
@@ -140,10 +140,7 @@ func (f recordedFinding) forReviewers() string {
 	}
 	told += "\n"
 	if finding.Text != "" {
-		told += "- Finding:\n"
-		for line := range strings.SplitSeq(blockquote(finding.Text), "\n") {
-			told += "  " + line + "\n"
-		}
+		told += "- Finding:\n" + quoted(finding.Text) + "\n"
 	}
 	told += "- Agreed severity: " + finding.agreed() + "\n"
 	if f.outcome == nil {

@@ -91,9 +91,10 @@ func withReviews(t Task, ls []string) []string {
 
 // reviewLines are the reviews as Markdown: each review, the commits it read
 // and its reviewers, and under it each finding with its severity and outcome,
-// and the user's decision. A review the driver ran has no text in the task file,
-// so what Codex's runs cost and each finding's words are shown too. The severity is the author's once it has given a
-// verdict, with the reviewer's beside it when they or their labels differ.
+// and the user's decision. The severity is the author's once it has given a
+// verdict, with the reviewer's beside it when they or their labels differ. A
+// review the driver ran has no text in the task file, so what Codex's runs cost
+// and each finding's words are shown too.
 func reviewLines(reviews []recordedReview) []string {
 	var out []string
 	for _, review := range reviews {
