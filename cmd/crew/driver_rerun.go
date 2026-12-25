@@ -28,9 +28,34 @@ type tries struct {
 	cutShort bool   // whether a call died or crew cut one short, since crew last refused a return
 }
 
+// callsSince are the IDs of the calls made since the task entered its step at
+// the record at.
+func callsSince(records []Record, at Record) map[string]bool {
+	_, since := stepBefore(records, at)
+	return callsOn(records, func(c *Called) bool {
+		return slices.ContainsFunc(since, func(r Record) bool { return r.ID == c.Step })
+	})
+}
+
+// stepBefore is the entry the task came from when it entered its step at the
+// record at, the zero Record when there's none, and its entries since. It passes
+// over Committed entries, which don't start the step afresh.
+func stepBefore(records []Record, at Record) (before Record, since []Record) {
+	entries := steppedInOrder(records)
+	i := slices.IndexFunc(entries, func(r Record) bool { return r.ID == at.ID })
+	first := i
+	for first > 0 && entries[first].Stepped().Move == moveCommitted {
+		first--
+	}
+	if first > 0 {
+		before = entries[first-1]
+	}
+	return before, entries[first : i+1]
+}
+
 // triesAt are the tries of the step entered at the record at.
 func triesAt(records []Record, at Record) tries {
-	calls := callsOn(records, func(c *Called) bool { return c.Step == at.ID })
+	calls := callsSince(records, at)
 	var tried tries
 	for _, r := range inOrder(records) {
 		e := r.CallEnded()
@@ -92,6 +117,15 @@ const (
 	moveResolved    = "Resolved"
 	moveNoReview    = "NoReview"
 	moveNeedsReview = "NeedsReview"
+)
+
+// The moves that enter a step again: GatheringEvidence, to owe a review for a
+// commit (committedWhileGathering), and any step, once the user releases a task
+// they stopped.
+const (
+	moveCommitted = "Committed"
+	moveStop      = "Stop"
+	moveReleased  = "Released"
 )
 
 // answered is the move out of a step that waits on the question with the ID
@@ -261,8 +295,12 @@ func conflictSettledAt(entries []Record, i int) int {
 
 // sameStep says whether the task was still at the step it's in now before the
 // second of two stepped records, one after the other: it asked a question from
-// there, came back with the answer, or was repaired.
+// there, came back with the answer, entered it again to owe a review, or was
+// repaired.
 func sameStep(records []Record, first, second Record) bool {
+	if second.Stepped().Move == moveCommitted {
+		return true
+	}
 	// The step asked, and now waits.
 	if _, waits := questionOf(records, second); waits {
 		return true

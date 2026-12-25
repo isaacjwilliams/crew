@@ -41,13 +41,18 @@ var endings = map[string]struct {
 
 var aCommit = strings.Repeat("a", 40)
 
+// movesTo is a returned.next that's always next.
+func movesTo(next stepMove) func(driver) (stepMove, error) {
+	return func(driver) (stepMove, error) { return next, nil }
+}
+
 // dropsReturns gives every step a reading whose work fails the test, for calls
 // whose returns are to be dropped.
 func dropsReturns(t *testing.T) {
 	t.Helper()
 	swapReading(t, func(worker.Step) reading {
 		return func(json.RawMessage) (returned, error) {
-			return returned{next: stepMove{"Stop", worker.Stop(worker.Observing{})}, work: func(driver) error {
+			return returned{next: movesTo(stepMove{"Stop", worker.Stop(worker.Observing{})}), work: func(driver) error {
 				t.Error("the driver did the work of a return it should drop")
 				return nil
 			}}, nil
@@ -260,16 +265,16 @@ func TestDriverMakesNoOtherMoveForATaskThatsJustOver(t *testing.T) {
 		take   func(end func()) returned // what crew takes from the return, calling end on the way
 	}{
 		"crew refuses it": {worker.Observing{}, foundNone, func(end func()) returned {
-			return returned{next: observed, stepCheck: func(driver, []Record) error { end(); return errors.New("refused") }}
+			return returned{next: movesTo(observed), stepCheck: func(driver, []Record) error { end(); return errors.New("refused") }}
 		}},
 		"its work fails": {worker.Observing{}, foundNone, func(end func()) returned {
-			return returned{next: observed, work: func(driver) error { end(); return errors.New("GitHub is down") }}
+			return returned{next: movesTo(observed), work: func(driver) error { end(); return errors.New("GitHub is down") }}
 		}},
 		"its work is done": {worker.Observing{}, foundNone, func(end func()) returned {
-			return returned{next: observed, work: func(driver) error { end(); return nil }}
+			return returned{next: movesTo(observed), work: func(driver) error { end(); return nil }}
 		}},
 		"its work is done, and a spike has concluded": {worker.Trying{}, `{"result":{"conclusion":"yes"}}`, func(end func()) returned {
-			return returned{next: stepMove{"Concluded", worker.Delivered{}}, work: func(driver) error { end(); return nil }}
+			return returned{next: movesTo(stepMove{"Concluded", worker.Delivered{}}), work: func(driver) error { end(); return nil }}
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {

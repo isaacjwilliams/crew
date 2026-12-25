@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
@@ -74,15 +75,26 @@ func (f testCrew) refusePushes(t *testing.T) (accept func()) {
 	}
 }
 
+// callSteps are the steps that check their base before a call the driver makes.
+var callSteps = []string{"observing", "exhaling", "gathering-evidence"}
+
 // driveOn drives the task, and gives the step whose own work the driver came
-// to: observing's or exhaling's call, which a usage limit ends, a hand-over,
+// to: a call of one of callSteps, which a usage limit ends, a hand-over,
 // which makes a move of its own, or the work of a step crew can't run yet. It's
 // "" when the driver stopped to wait.
 func (f testCrew) driveOn(t *testing.T, task Task) string {
 	t.Helper()
 	a := watched(t, agenttest.EndsWith(limitOver))
+	var startedAt string
+	a.starting = func(agent.Spec) (err error) {
+		startedAt, err = branchHead(task)
+		return err
+	}
 	before := len(recordsAfter(t, task, 0))
 	err := f.driveWith(task, a)
+	if head, _ := branchHead(task); startedAt != "" && startedAt != head {
+		t.Errorf("the call started on %s, before crew moved the branch to %s", startedAt, head)
+	}
 	at := lastStep(t, task)
 	handsOver := slices.ContainsFunc(recordsAfter(t, task, before), func(r Record) bool {
 		s := r.Stepped()
@@ -92,9 +104,9 @@ func (f testCrew) driveOn(t *testing.T, task Task) string {
 		t.Errorf("crew started %d session(s), want none", n)
 	}
 	switch {
-	case handsOver && len(a.started) == 0:
+	case handsOver: // a refused one goes on to the call of the step it leads to
 		return "handing-over"
-	case (at == "observing" || at == "exhaling") && len(a.started) == 1:
+	case slices.Contains(callSteps, at) && len(a.started) == 1:
 		return at
 	case len(a.started) != 0:
 		t.Fatalf("the driver started %d call(s), and stopped at %s", len(a.started), at)
@@ -214,7 +226,8 @@ func TestBaseCheckRebasesTheBranch(t *testing.T) {
 
 // Every step that checks its base does so each time it's entered: here it
 // starts on the first entry, on its parent's new commit, and on the next one
-// its rebase conflicts, which is settled for that step.
+// its rebase conflicts, which is settled for that step. With no PR yet, that
+// needs nothing of GitHub, which can't be reached.
 func TestEveryBaseCheckedStepChecksItsBaseOnEachEntry(t *testing.T) {
 	for _, step := range []worker.BaseChecked{worker.Exhaling{}, worker.Observing{}, worker.GatheringEvidence{}, worker.Reviewing{}, worker.HandingOver{}} {
 		for name, withPR := range map[string]bool{"with a PR": true, "before its PR": false} {
@@ -222,6 +235,7 @@ func TestEveryBaseCheckedStepChecksItsBaseOnEachEntry(t *testing.T) {
 				f, task := baseCheckedTask(t, withPR)
 				old := task.Get("base_sha")
 				onto, base := parentMoves[0].move(t, f)
+				f.fakes.gh.Down = !withPR
 				f.wantStarts(t, task, step)
 				f.wantOn(t, task, onto, base, old, 1)
 				f.wantOnOrigin(t, base)
@@ -262,6 +276,73 @@ func TestBaseCheckRunsOnlyAsAStepStarts(t *testing.T) {
 		t.Errorf("the driver came to the work of %q, want observing's next call", to)
 	}
 	f.wantUntouched(t, task, before)
+}
+
+// A call's own commit enters its step again, but the next call still carries on
+// from what the last one left, so the base isn't checked before it either.
+func TestBaseCheckDoesNotRunAgainAfterACallsCommit(t *testing.T) {
+	f, task := baseCheckedTask(t, true)
+	f.enter(t, task, worker.GatheringEvidence{})
+	wt := gitRepo{t, f.worktree()}
+	head := ""
+	a := watched(t, agenttest.Exits(), agenttest.EndsWith(limitOver))
+	a.starting = func(agent.Spec) error {
+		if len(a.started) == 0 {
+			head = wt.commit("a fix", "page.go", "package a\n")
+			wt.write("page.go", "package a // half done\n")
+			parentMoves[0].move(t, f)
+		}
+		return nil
+	}
+	if calls := f.driveTurns(t, task, a); len(calls) != 2 {
+		t.Errorf("crew made %d calls, want a second after the one that committed", len(calls))
+	}
+	if moves := movesOf(t, task); moves[len(moves)-1] != moveCommitted {
+		t.Errorf("the task made the moves %q, want the last to be %s", moves, moveCommitted)
+	}
+	if at, edits := wt.git("rev-parse", "HEAD"), wt.git("status", "--porcelain"); at != head || edits == "" {
+		t.Errorf("the branch is at %s with the changes %q, want it left at %s with the call's edit", at, edits, head)
+	}
+}
+
+// Nor is it checked over edits the lead has just answered about: the step's next
+// call acts on the answer first.
+func TestBaseCheckLeavesEditsToTheCallToldTheAnswer(t *testing.T) {
+	f, task := baseCheckedTask(t, true)
+	f.enter(t, task, worker.GatheringEvidence{})
+	wt := gitRepo{t, f.worktree()}
+	head := wt.git("rev-parse", "HEAD")
+	a := takingTurns(t, func() string {
+		wt.write("page.go", "package a // half done\n")
+		return noResult
+	}, func() string { return asks })
+	f.driveTurns(t, task, a)
+	parentMoves[0].move(t, f)
+	answerOpen(t, task, "Drop it.")
+	if calls := f.driveTurns(t, task, a); len(calls) != 2 || !strings.Contains(calls[1].Prompt, "Drop it.") {
+		t.Errorf("crew made the calls %+v, want a second that's told the answer", calls)
+	}
+	if at, edits := wt.git("rev-parse", "HEAD"), wt.git("status", "--porcelain"); at != head || edits == "" {
+		t.Errorf("the branch is at %s with the changes %q, want it left at %s with the call's edit", at, edits, head)
+	}
+}
+
+// The answer starts no call on a worktree off the task's branch.
+func TestAnAnswerAboutEditsStartsNothingOffTheBranch(t *testing.T) {
+	for how, off := range offTheBranch {
+		t.Run(how, func(t *testing.T) {
+			f, task := baseCheckedTask(t, true)
+			f.enter(t, task, worker.GatheringEvidence{})
+			wt := gitRepo{t, f.worktree()}
+			f.driveTurns(t, task, takingTurns(t, func() string {
+				wt.write("page.go", "package a // half done\n")
+				return noResult
+			}))
+			wt.git(off.leave...)
+			answerOpen(t, task, "Drop it.")
+			f.wantStopsOffBranch(t, task, worker.GatheringEvidence{}, wt, off.on)
+		})
+	}
 }
 
 // While origin refuses the push of a rebase, steps start and drivers run, with
