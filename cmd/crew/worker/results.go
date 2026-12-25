@@ -37,8 +37,8 @@ func ParseReturn[R any](b []byte) (Return[R], error) {
 
 // ParseCodexReport reads Codex's final message. No one else checks that Codex
 // kept to CodexSchema, so a field that's missing or null is refused, not read as
-// empty: a broken report could pass for a review that found nothing. It doesn't
-// check a severity's words.
+// empty: a broken report could pass for a review that found nothing. A
+// severity's words are checked when crew records the finding.
 func ParseCodexReport(b []byte) (CodexReport, error) {
 	var r CodexReport
 	if err := decode(b, &r); err != nil {
@@ -190,11 +190,11 @@ type (
 	// Report is what a reviewer returns: the findings it wrote, none when it
 	// found nothing wrong. crew adds the rest of what Reviewed holds itself.
 	Report struct {
-		Findings []Reported `json:"findings"`
+		Findings []ReportedFinding `json:"findings"`
 	}
-	// Reported is a finding as its reviewer wrote it. Every field is required, so
+	// ReportedFinding is a finding as its reviewer wrote it. Every field is required, so
 	// one the reviewer left out isn't read as its zero value.
-	Reported struct {
+	ReportedFinding struct {
 		Title       string `json:"title"`
 		Severity    string `json:"severity" jsonschema:"enum=must fix,enum=should fix,enum=fix later,enum=nitpick"`
 		PreExisting bool   `json:"pre_existing"`
@@ -223,7 +223,7 @@ type (
 	Finding struct {
 		Reviewer string `json:"reviewer"`
 		Flipped  bool   `json:"flipped,omitempty"` // an earlier review settled it as not a defect
-		Reported
+		ReportedFinding
 	}
 	// ReviewAddressed is what AddressingReview returns: the author's verdict and
 	// the outcome of each finding.

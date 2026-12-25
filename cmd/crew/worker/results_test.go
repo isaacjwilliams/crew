@@ -68,7 +68,7 @@ func TestCommitsAreEveryCommitAResultNames(t *testing.T) {
 func TestParseCodexReportTakesOnlyAWholeReport(t *testing.T) {
 	const finding = `{"title":"T","severity":"nitpick","pre_existing":true,"repeats":"1.2","place":"a.go:1","text":"must fix: \"W\""}`
 	got, err := ParseCodexReport([]byte(`{"findings":[` + finding + `],"could_not_review":""}`))
-	want := CodexReport{Report: Report{Findings: []Reported{
+	want := CodexReport{Report: Report{Findings: []ReportedFinding{
 		{Title: "T", Severity: "nitpick", PreExisting: true, Repeats: "1.2", Place: "a.go:1", Text: `must fix: "W"`},
 	}}}
 	if err != nil || !reflect.DeepEqual(got, want) {

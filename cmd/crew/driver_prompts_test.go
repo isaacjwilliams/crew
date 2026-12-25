@@ -48,7 +48,7 @@ func explainsEveryField(t *testing.T, prompt string, schema json.RawMessage) {
 	}
 	fields := ret.fields()
 	if len(fields) < 3 {
-		t.Fatalf("the schema has the fields %q, want its result's and the question", fields)
+		t.Fatalf("the schema has the fields %q, want at least 3", fields)
 	}
 	for _, field := range fields {
 		if !strings.Contains(prompt, "\n`"+field+"`,") && !strings.Contains(prompt, "- `"+field+"`: ") {
@@ -58,8 +58,8 @@ func explainsEveryField(t *testing.T, prompt string, schema json.RawMessage) {
 }
 
 // The reviewers crew runs and the pr-review skill's judge by one rubric. Only
-// what it says of the report differs, since crew's reviewers return fields. This
-// goes with the skill.
+// what it says of the report differs, since crew's reviewers return fields.
+// Delete this test when the skill is removed.
 func TestReviewRubricIsTheSkillsButForItsReport(t *testing.T) {
 	read := func(b []byte, err error) string {
 		t.Helper()
@@ -69,14 +69,14 @@ func TestReviewRubricIsTheSkillsButForItsReport(t *testing.T) {
 		return strings.Join(strings.Fields(string(b)), " ")
 	}
 	ours, skills := read(prompts.ReadFile("prompts/review-rubric.md")), read(os.ReadFile("../../.claude/skills/pr-review/rubric.md"))
-	section := func(from, to string) string {
-		_, rest, _ := strings.Cut(skills, from)
-		body, _, _ := strings.Cut(rest, to)
-		return from + body
+	from := func(heading string) string { // the skill's rubric from heading on
+		return skills[strings.Index(skills, heading):]
 	}
-	for _, change := range [][2]string{
+	conclusion, _, _ := strings.Cut(from("## Review conclusion"), "## Derived intent")
+	// Each is one difference crew's rubric may have.
+	for _, change := range []struct{ skill, ours string }{
 		{" Your report names the guides you read, or says that the project has none.", ""},
-		{section("## Review conclusion", "## Derived intent"), ""},
+		{conclusion, ""},
 		{"commit it to writing as `Derived intent` before", "write it down before"},
 		{"Record it as `Stated intent` and compare:", "Compare the two:"},
 		{"say so in one line.", "there's nothing to report."},
@@ -85,12 +85,12 @@ func TestReviewRubricIsTheSkillsButForItsReport(t *testing.T) {
 		{"review N, and `Earlier: new` otherwise. When", "review N. When"},
 		{"With no earlier-reviews file, every finding is `new`.", "With no such file, no finding is a repeat."},
 		{" The same goes for findings you first raise in a rebuttal round.", ""},
-		{section("## Report", "\x00"), "## Report Your prompt gives your report's format. It holds your findings and nothing else: no intents, no conclusion and no list of what you read."},
+		{from("## Report"), "## Report Your prompt gives your report's format. It holds your findings and nothing else: no intents, no conclusion and no list of what you read."},
 	} {
-		if strings.Count(skills, change[0]) != 1 {
-			t.Errorf("the skill's rubric doesn't say this once, so change what this test expects of it: %q", change[0])
+		if strings.Count(skills, change.skill) != 1 {
+			t.Errorf("the skill's rubric doesn't say this once, so change what this test expects of it: %q", change.skill)
 		}
-		skills = strings.Replace(skills, change[0], change[1], 1)
+		skills = strings.Replace(skills, change.skill, change.ours, 1)
 	}
 	if ours != skills {
 		at := 0

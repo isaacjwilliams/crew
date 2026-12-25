@@ -105,17 +105,17 @@ type codexCall struct {
 	model, effort string
 }
 
-func (c codexCall) message() string { return c.out + ".md" }
-func (c codexCall) events() string  { return c.out + ".events.jsonl" }
+func (call codexCall) message() string { return call.out + ".md" }
+func (call codexCall) events() string  { return call.out + ".events.jsonl" }
 
-func (c codexCall) args() []string {
+func (call codexCall) args() []string {
 	args := append([]string{"exec"}, codexReadOnly...)
-	args = append(args, "-m", c.model, "-c", fmt.Sprintf("model_reasoning_effort=%q", c.effort),
-		"--skip-git-repo-check", "--json", "-o", c.message())
-	if c.schema != "" {
-		args = append(args, "--output-schema", c.schema)
+	args = append(args, "-m", call.model, "-c", fmt.Sprintf("model_reasoning_effort=%q", call.effort),
+		"--skip-git-repo-check", "--json", "-o", call.message())
+	if call.schema != "" {
+		args = append(args, "--output-schema", call.schema)
 	}
-	return append(args, "-C", c.root, "-")
+	return append(args, "-C", call.root, "-")
 }
 
 // codexRun is how a run of Codex ended.
