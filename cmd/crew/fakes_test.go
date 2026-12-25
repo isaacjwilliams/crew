@@ -884,7 +884,8 @@ type fakeGH struct {
 	Inline   []fakeComment // the inline review comments on every PR
 	Runs     []ciRun       // the GitHub Actions runs on every branch
 	Reruns   []int         // the IDs of the runs gh run rerun ran again
-	NoReruns bool          // gh run rerun fails, as for an account that can't rerun a run
+	Refuse   int           // how many more times gh run rerun fails, as for an account that can't rerun a run
+	Behind   []ciRun       // what gh run list lists while it's behind Runs
 	Down     bool          // GitHub can't be reached
 	NoEdits  bool          // gh pr edit fails, of a body or a base, as for an account that can't edit the PR
 	Opened   []string      // the PRs gh pr view --web opened in the browser
@@ -959,12 +960,17 @@ func (g *fakeGH) run(args []string, dir string, stdin io.Reader, stdout, stderr 
 		return true, err
 	}
 	if _, ok := match(args, "run", "list", "--branch", testBranch, "--limit", "100", "--json", "*"); ok {
-		return true, json.NewEncoder(stdout).Encode(g.Runs)
+		runs := g.Runs
+		if g.Behind != nil {
+			runs = g.Behind
+		}
+		return true, json.NewEncoder(stdout).Encode(runs)
 	}
 	if took, ok := match(args, "run", "rerun", "*", "--failed"); ok {
 		i := slices.IndexFunc(g.Runs, func(r ciRun) bool { return fmt.Sprint(r.ID) == took[0] })
-		if i < 0 || g.NoReruns {
-			fmt.Fprintln(stderr, "failed to rerun: HTTP 403: Must have admin rights to Repository.")
+		if i < 0 || g.Refuse > 0 {
+			g.Refuse--
+			fmt.Fprintf(stderr, "run %s cannot be rerun; Must have admin rights to Repository.\n", took[0])
 			return true, fakeExit(1)
 		}
 		g.Reruns = append(g.Reruns, g.Runs[i].ID)

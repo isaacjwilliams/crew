@@ -145,7 +145,6 @@ func TestRedCITheBranchDidntCauseIsRerunOnce(t *testing.T) {
 		"and the rerun is cancelled":      {nil, "cancelled", "", "The rerun didn't finish, so it's waiting on a person."},
 		"and the rerun needs approval":    {func(gh *fakeGH) { r := &gh.Runs[0]; r.Attempt, r.Status, r.Conclusion = 2, "waiting", "" }, "", "", "The rerun didn't finish, so it's waiting on a person."},
 		"and the base is red too":         {nil, "failure", "main fails the same way, so it needs a fix there.", "The rerun failed again, so it's waiting on a person. main fails the same way, so it needs a fix there."},
-		"and GitHub refuses the rerun":    {func(gh *fakeGH) { gh.NoReruns = true }, "", "", "It needs someone to rerun it."},
 		"and it was rerun already":        {func(gh *fakeGH) { gh.Runs[0].Attempt = 2 }, "", "", "The rerun failed again, so it's waiting on a person."},
 		"on other CI, which passed again": {func(gh *fakeGH) { gh.Runs = nil }, "", "A rerun of the failed build passed.", "A rerun of the failed build passed."},
 		"on other CI, which nobody reran": {func(gh *fakeGH) { gh.Runs = nil }, "", "", "It needs someone to rerun it."},
@@ -217,6 +216,59 @@ func TestRedCIWaitsForGitHub(t *testing.T) {
 	if at := lastStep(t, task); at != "with-user" {
 		t.Errorf("the task is at %s, want it handed over", at)
 	}
+}
+
+// A rerun GitHub doesn't take is asked for again by later drivers, in case GitHub
+// was only failing. Past rerunTries the PR is told it needs a person.
+func TestARerunGitHubDoesntTakeIsAskedForAgain(t *testing.T) {
+	for name, c := range map[string]struct {
+		refuse int
+		reruns []int
+		says   string
+	}{
+		"until it takes it": {rerunTries - 1, []int{7}, "A rerun of the failed jobs passed."},
+		"up to rerunTries":  {rerunTries, nil, "It needs someone to rerun it."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, wt := redTask(t)
+			f.fakes.change(func() { f.fakes.gh.Refuse = c.refuse })
+			a := takingTurns(t, explains(false, flaky, ""))
+			for try := range rerunTries {
+				f.driveTurns(t, task, a)
+				if said := f.ciComments(t); len(said) != 0 {
+					t.Fatalf("crew said %q after asking %d times, want it to wait", said, try+1)
+				}
+			}
+			if !strings.Contains(f.driveLog(t), "run 7 cannot be rerun; Must have admin rights to Repository.") {
+				t.Errorf("drive.log holds\n%s\nwant what gh said", f.driveLog(t))
+			}
+			f.finishes("success")
+			f.driveTurns(t, task, a)
+			if got := f.fakes.gh.Reruns; !slices.Equal(got, c.reruns) {
+				t.Errorf("GitHub reran %v, want %v", got, c.reruns)
+			}
+			f.wantSettled(t, task, []string{"CIRed", "Explained", moveHandedOver},
+				[]string{aCIComment(shortSHA(wt.git("rev-parse", "HEAD")), flaky, "Nothing in this PR caused it. "+c.says)}, 0)
+		})
+	}
+}
+
+// GitHub may list a run as it was before the rerun it took, even once the rerun
+// has failed. crew waits for the list to catch up, and doesn't rerun it again.
+func TestARerunGitHubDoesntListYetIsWaitedFor(t *testing.T) {
+	f, task, wt := redTask(t)
+	f.fakes.change(func() { f.fakes.gh.Behind = slices.Clone(f.fakes.gh.Runs) })
+	a := takingTurns(t, explains(false, flaky, ""))
+	f.driveTurns(t, task, a)
+	f.finishes("failure")
+	f.driveTurns(t, task, a)
+	if said := f.ciComments(t); len(said) != 0 || !slices.Equal(f.fakes.gh.Reruns, []int{7}) {
+		t.Errorf("crew said %q and reran %v, want it to wait for the one rerun", said, f.fakes.gh.Reruns)
+	}
+	f.fakes.change(func() { f.fakes.gh.Behind = nil })
+	f.driveTurns(t, task, a)
+	f.wantSettled(t, task, []string{"CIRed", "Explained", moveHandedOver},
+		[]string{aCIComment(shortSHA(wt.git("rev-parse", "HEAD")), flaky, "Nothing in this PR caused it. The rerun failed again, so it's waiting on a person.")}, 0)
 }
 
 // Someone may record another cause with crew ci-summary while crew is commenting.
@@ -325,9 +377,12 @@ func TestRedCICarriesOnAfterAStop(t *testing.T) {
 		rerun bool // the first driver has had the run rerun, and it has passed
 		stop  func(*testing.T, testCrew, Task)
 	}{
-		"before the move to the step":           {false, fails(1)},
-		"before the call":                       {false, dies("gh", "run", "list")},
-		"before the rerun":                      {false, dies("gh", "run", "rerun")},
+		"before the move to the step": {false, fails(1)},
+		"before the call":             {false, dies("gh", "run", "list")},
+		"before the rerun":            {false, dies("gh", "run", "rerun")},
+		"before the rerun is on record": {false, func(t *testing.T, f testCrew, task Task) {
+			f.whileRuns([]string{"gh", "run", "rerun"}, func() { failWrite(t, task.RecordsPath(), 1) })
+		}},
 		"before the comment":                    {true, dies("gh", "api", comment)},
 		"before the comment is posted":          {true, dies("gh", "api", "--silent", comment)},
 		"before the round's cause is on record": {true, fails(1)},
