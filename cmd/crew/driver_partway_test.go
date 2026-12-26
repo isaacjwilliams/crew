@@ -911,7 +911,7 @@ func TestDriverPicksUpACallFromAnotherHostByOriginsBranch(t *testing.T) {
 			}
 			prompt := told(step, cutShortTold)
 			if !c.emptied {
-				prompt = carryOnTaskTold(task) + "\n\n" + prompt
+				prompt = pickUpTaskTold(task) + "\n\n" + prompt
 			}
 			wantMade(t, callsMade(t, task, a), []made{
 				{"a", callCutShort, ""},

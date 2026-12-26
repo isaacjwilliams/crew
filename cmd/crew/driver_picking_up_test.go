@@ -33,7 +33,7 @@ func TestAFreshWorkerCallIsToldOfTheTasksOwnWork(t *testing.T) {
 			}
 			var want string
 			if c.picksUp {
-				want = carryOnTaskTold(task)
+				want = pickUpTaskTold(task)
 				if c.changes {
 					want += "\n" + uncommittedChanges
 				}
@@ -70,7 +70,7 @@ func TestOnlyAFreshWorkerCallPicksUpTheWork(t *testing.T) {
 	step := worker.AddressingObserver{}
 	task := f.taskAt(t, step)
 	gitRepo{t, task.Worktree()}.commit("paging")
-	pickingUp := carryOnTaskTold(task) + "\n\n"
+	pickingUp := pickUpTaskTold(task) + "\n\n"
 	wantMade(t, f.driveTries(t, task, []try{tryExitsMidTurn, tryCannotResume, tryAsks}), []made{
 		{"a", callDied, pickingUp + told(step)},
 		{"a", callCannotResume, told(step, cutShortTold)},
@@ -84,15 +84,15 @@ func TestOnlyAFreshWorkerCallPicksUpTheWork(t *testing.T) {
 }
 
 // A call of a step that took up review rounds starts from those, whether it's the
-// step's first or comes after one cut short. Once the rounds are handled, a call
-// carries on from the task file and the branch, as on a task with no round.
+// step's first or comes after one cut short. A call of a step that took up none
+// carries on from the task file and the branch, though the task has had rounds.
 func TestAFreshWorkerCallStartsFromTheRoundsItsStepTookUp(t *testing.T) {
 	f, task, _ := withUserTask(t)
 	commented(t, task, 1, convo("5", "Rename it."))
 	commented(t, task, 2, convo("6", "Why?"))
 	answering := worker.Answering{}
 	add(t, task, Record{Payload: &Stepped{Step: answering.Name(), Move: "Comments", Round: 2}})
-	rounds := startFromRoundsTold(task, []ReviewRound{{Round: Round{Number: 1}}, {Round: Round{Number: 2}}})
+	rounds := pickUpRoundsTold(task, []ReviewRound{{Round: Round{Number: 1}}, {Round: Round{Number: 2}}})
 
 	want := rounds + "\n\n" + told(answering)
 	if got := f.freshCallsPrompt(t, task, answering, tries{}); got != want {
@@ -105,7 +105,7 @@ func TestAFreshWorkerCallStartsFromTheRoundsItsStepTookUp(t *testing.T) {
 
 	gathering := worker.GatheringEvidence{}
 	f.moves(t, task, "Answered", gathering)
-	want = carryOnTaskTold(task) + "\n\n" + told(gathering)
+	want = pickUpTaskTold(task) + "\n\n" + told(gathering)
 	if got := f.freshCallsPrompt(t, task, gathering, tries{}); got != want {
 		t.Errorf("the call after the rounds is told\n%s\nwant\n%s", got, want)
 	}

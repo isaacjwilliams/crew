@@ -167,13 +167,13 @@ func answerTo(records []Record, id string) (*Question, *Answered) {
 	return nil, nil
 }
 
-// callPrompt is the prompt of called, step's next call: the step's own, then why
-// crew sent the task there, if crew did, and what the step's earlier calls leave
-// the next one to know. When the session's last call returned, the session holds
-// all but the newest part, so the call is told that part alone. The step's own
-// prompt would have it do the step again. A fresh worker call is told first of the
-// work it picks up. A call that settles red CI is told of it after its own prompt,
-// as GitHub has it: it's a wait while GitHub is out of reach.
+// callPrompt is the prompt of called, step's next call: for a fresh worker call,
+// the work it picks up; then the step's own; then why crew sent the task there, if
+// crew did, and what the step's earlier calls leave the next one to know. When the
+// session's last call returned, the session holds all but the newest part, so the
+// call is told that part alone. The step's own prompt would have it do the step
+// again. A call that settles red CI is told of it after its own prompt, as GitHub
+// has it: it's a wait while GitHub is out of reach.
 func (d driver) callPrompt(records []Record, step worker.Caller, called Called, tried tries) (string, error) {
 	var left []string
 	if why := sinceItCame(records)[0].Stepped().Why; why != "" {
@@ -242,8 +242,8 @@ func refusalTold(why string) string {
 }
 
 // cutShortTold tells a call that one before it was cut short, by its death or by
-// crew, so what that one did may be there already. It doesn't say where to look:
-// that's for the call's session, or the rest of its prompt.
+// crew, so what that one did may be there already. It doesn't say where to look: a
+// resumed session knows, and pickingUpTold tells a fresh worker call.
 const cutShortTold = "A call of this step was cut short. Carry on from what it left, then return."
 
 // stoppedTold tells a call the same of one that the user stopped.
