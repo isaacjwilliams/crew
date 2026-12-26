@@ -11,7 +11,7 @@ crew tried this itself and stopped, or saw that it takes judgment: after these i
    - a worktree that's off the branch: get the branch back, keeping what's there;
    - a merge or a rebase someone left unfinished: finish it, or abort it once you've made sure that loses nothing.
 2. {{CONFLICT}}
-3. Resolve each conflict so both sides still do what they did. The base's side may have renamed or moved what your side uses: look past the lines git marks.
+3. Resolve each conflict so both sides still do what they did. The base's side may have renamed or moved what your side uses: look past the lines git marks. To judge what your side has to do, read the Goal, Acceptance criteria, Out of scope and Decisions with `crew show {{TASK}}`.
 4. Run the project's checks, as AGENTS.md describes, and commit any fix they need. Leave no conflict marker in any file.
 
 # What to return
