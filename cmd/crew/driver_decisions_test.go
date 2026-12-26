@@ -71,104 +71,107 @@ func wantDecisions(t *testing.T, task Task, ids map[string]string, want map[stri
 	}
 }
 
-// A decision a round's call returns goes on the finding it names and on the others
-// of the same defect, and none of them waits on the user any more. Another defect
-// waits as it did. A decision goes on record on one line.
-func TestARoundsDecisionSettlesItsDefect(t *testing.T) {
-	two := []testFinding{leftForUser("a leak"), leftForUser("a race")}
-	raisedAgain := leftForUser("a leak")
+// A decision goes on the finding a return names and on the others of its defect that
+// weren't wholly fixed, on one line. Another defect stands as it did.
+func TestUserDecisions(t *testing.T) {
+	raisedAgain := leftForUser("a crash")
 	raisedAgain.Repeats, raisedAgain.Outcome.Repeat = "1.1", true
 	for name, c := range map[string]struct {
-		reviews  [][]testFinding
-		decides  []string // the findings the return names
-		recorded []string // the findings the decision goes on
-		waiting  []int    // on the user after the round, in each review
+		reviews [][]testFinding
+		decides []worker.Decided
+		stands  map[string]string // the decision on each finding that then has one
 	}{
-		"left for the user": {
-			reviews: [][]testFinding{two},
-			decides: []string{"1.1"}, recorded: []string{"1.1"}, waiting: []int{1}},
-		"partly fixed, the rest left": {
-			reviews: [][]testFinding{{partlyFixed("")}},
-			decides: []string{"1.1"}, recorded: []string{"1.1"}, waiting: []int{0}},
-		"partly fixed, the rest proposed": {
-			reviews: [][]testFinding{{partlyFixed("013-h.md")}},
-			decides: []string{"1.1"}, recorded: []string{"1.1"}, waiting: []int{0}},
-		"partly fixed, told in words": {
-			reviews: [][]testFinding{{inWords("fixed in abc1234; left for the user: a.go:3")}},
-			decides: []string{"1.1"}, recorded: []string{"1.1"}, waiting: []int{0}},
-		"set aside": {
-			reviews: [][]testFinding{{inWords("not a defect: `a.go:1` checks it")}},
-			decides: []string{"1.1"}, recorded: []string{"1.1"}, waiting: []int{0}},
-		"left for later": {
-			reviews: [][]testFinding{{handled(Finding{Severity: SeverityFixLater, Title: "a slow path"}, OutcomeProposal, worker.Handling{Proposal: "013-h.md", Why: "large"})}},
-			decides: []string{"1.1"}, recorded: []string{"1.1"}, waiting: []int{0}},
-		"one of two repeated": {
-			reviews: [][]testFinding{two, {stillOpen("1.1"), stillOpen("1.2")}},
-			decides: []string{"1.1"}, recorded: []string{"1.1", "2.1"}, waiting: []int{1, 1}},
 		"named by its repeat": {
-			reviews: [][]testFinding{two, {stillOpen("1.1"), stillOpen("1.2")}},
-			decides: []string{"2.2"}, recorded: []string{"1.2", "2.2"}, waiting: []int{1, 1}},
-		"repeated over two later reviews": {
-			reviews: [][]testFinding{two, {stillOpen("1.1")}, {stillOpen("2.1")}},
-			decides: []string{"1.1"}, recorded: []string{"1.1", "2.1", "3.1"}, waiting: []int{1, 0, 0}},
-		"matched, named by the first": {
-			reviews: [][]testFinding{{leftForUser("a leak"), leftForUser("the leak").sameAs(1)}},
-			decides: []string{"1.1"}, recorded: []string{"1.1", "1.2"}, waiting: []int{0}},
-		"matched, named by the second": {
-			reviews: [][]testFinding{{leftForUser("a leak"), leftForUser("the leak").sameAs(1)}},
-			decides: []string{"1.2"}, recorded: []string{"1.1", "1.2"}, waiting: []int{0}},
+			[][]testFinding{{leftForUser("a leak"), leftForUser("a race")}, {stillOpen("1.1"), stillOpen("1.2")}},
+			deciding("leave it,\n as it is", "2.2"), map[string]string{"1.2": "leave it, as it is", "2.2": "leave it, as it is"}},
+		"matched": {
+			[][]testFinding{{leftForUser("a leak"), leftForUser("the leak").sameAs(1)}},
+			deciding("leave it", "1.2"), map[string]string{"1.1": "leave it", "1.2": "leave it"}},
 		"a repeat of one wholly fixed": {
-			reviews: [][]testFinding{{fixed(SeverityMustFix, "a crash")}, {raisedAgain}},
-			decides: []string{"2.1"}, recorded: []string{"2.1"}, waiting: []int{0, 0}},
-		"in words, the only one left": {
-			reviews: [][]testFinding{{inWords("left for the user: a cost"), inWords("fixed in abc1234")}, {inWords("left for the user: still open from review 1")}},
-			decides: []string{"1.1"}, recorded: []string{"1.1", "2.1"}, waiting: []int{0, 0}},
-		"in words, one of two left": {
-			reviews: [][]testFinding{{inWords("left for the user: a cost"), inWords("left for the user: a risk")}, {inWords("left for the user: still open from review 1")}},
-			decides: []string{"1.1"}, recorded: []string{"1.1"}, waiting: []int{1, 1}},
-		"in words, both of them named": {
-			reviews: [][]testFinding{{inWords("left for the user: a cost"), inWords("left for the user: a risk")}, {inWords("left for the user: still open from review 1")}},
-			decides: []string{"1.1", "2.1"}, recorded: []string{"1.1", "2.1"}, waiting: []int{1, 0}},
+			[][]testFinding{{fixed(SeverityMustFix, "a crash")}, {raisedAgain}},
+			deciding("leave it", "2.1"), map[string]string{"2.1": "leave it"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f, task, _ := withUserTask(t)
 			var rs testRecords
-			ids := rs.raised(t, c.reviews...)
-			if err := task.AddRecords(rs...); err != nil {
+			rs.raised(t, c.reviews...)
+			payloads, err := userDecisions(Task{}, rs, c.decides)
+			if err != nil {
 				t.Fatal(err)
 			}
-			commented(t, task, 1, convo("5", "Leave it."))
-
-			f.driveTurns(t, task, takingTurns(t, func() string {
-				return returning(worker.Answered{Replies: repliesTo("5"), Decided: deciding("leave it,\n as it is", c.decides...)})
-			}))
-
-			wantSteps(t, task, "answering 1", "handing-over", "with-user")
-			want := map[string][]string{}
-			for _, finding := range c.recorded {
-				want[finding] = []string{"leave it, as it is"}
+			for _, p := range payloads {
+				rs.add(t, "2026-11-20 11:00", p)
 			}
-			wantDecisions(t, task, ids, want)
-			var waiting []int // the last is what crew merge-check counts
-			for _, r := range recordedOf(t, task) {
-				waiting = append(waiting, r.AwaitingUser())
+			stands := map[string]string{}
+			for _, review := range reviewRecords(rs) {
+				for _, f := range review.findings {
+					if f.decided != nil {
+						stands[f.name()] = f.decided.UserDecided().Decision
+					}
+				}
 			}
-			if !slices.Equal(waiting, c.waiting) {
-				t.Errorf("the findings waiting on the user in each review are %d, want %d", waiting, c.waiting)
+			if !maps.Equal(stands, c.stands) {
+				t.Errorf("the decisions that stand are %q, want %q", stands, c.stands)
 			}
 		})
 	}
 }
 
+func TestUserDecisionsRefusals(t *testing.T) {
+	for name, c := range map[string]struct {
+		decides []worker.Decided
+		why     string
+	}{
+		"no such review":    {deciding("take it", "4.1"), "it decides a finding crew can't find: " + testTask + " has no automated review 4 recorded"},
+		"no such finding":   {deciding("take it", "1.9"), "it decides a finding crew can't find: review 1 of " + testTask + " has no finding 9 recorded: it has 3"},
+		"no outcome":        {deciding("take it", "1.3"), "it decides finding 1.3, which has no outcome recorded"},
+		"wholly fixed":      {deciding("take it", "1.2"), "it decides finding 1.2, which was wholly fixed: fixed in abc1234"},
+		"empty":             {deciding(" ", "1.1"), "its decision on finding 1.1 is empty (decision)"},
+		"two on one defect": {deciding("take it", "1.1", "2.1"), "it decides one defect twice, as finding 1.1 and as finding 2.1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			task := newTestCrew(t, "git").task(t)
+			var rs testRecords
+			rs.raised(t, []testFinding{leftForUser("a leak"), fixed(SeverityMustFix, "a crash"), {Finding: Finding{Severity: SeverityMustFix, Title: "a race"}}},
+				[]testFinding{stillOpen("1.1")})
+			_, err := userDecisions(task, rs, c.decides)
+			wantRefusal(t, err, c.why)
+		})
+	}
+}
+
+// After a round whose call returned a decision, neither the finding nor its repeat
+// waits on the user any more, and another defect of the same reviews still does.
+func TestARoundsDecisionSettlesItsDefect(t *testing.T) {
+	f, task, _ := withUserTask(t)
+	var rs testRecords
+	ids := rs.raised(t, []testFinding{leftForUser("a leak"), leftForUser("a race")}, []testFinding{stillOpen("1.1"), stillOpen("1.2")})
+	if err := task.AddRecords(rs...); err != nil {
+		t.Fatal(err)
+	}
+	commented(t, task, 1, convo("5", "Leave it."))
+
+	f.driveTurns(t, task, takingTurns(t, func() string {
+		return returning(worker.Answered{Replies: repliesTo("5"), Decided: deciding("leave it", "1.1")})
+	}))
+
+	wantSteps(t, task, "answering 1", "handing-over", "with-user")
+	wantDecisions(t, task, ids, map[string][]string{"1.1": {"leave it"}, "2.1": {"leave it"}})
+	var waiting []int // the last is what crew merge-check counts
+	for _, r := range recordedOf(t, task) {
+		waiting = append(waiting, r.AwaitingUser())
+	}
+	if want := []int{1, 1}; !slices.Equal(waiting, want) {
+		t.Errorf("the findings waiting on the user in each review are %d, want %d", waiting, want)
+	}
+}
+
 // decidedPR is commentedPR's, with a review that left finding 1.1 for the user,
-// wholly fixed 1.2 and has no outcome for 1.3. It gives the findings' IDs too.
+// and wholly fixed 1.2. It gives the findings' IDs too.
 func decidedPR(t *testing.T) (testCrew, Task, map[string]string) {
 	t.Helper()
 	f, task, _ := commentedPR(t)
 	var rs testRecords
-	ids := rs.raised(t, []testFinding{leftForUser("a leak"),
-		fixed(SeverityMustFix, "a crash"),
-		{Finding: Finding{Severity: SeverityMustFix, Title: "a crash"}}})
+	ids := rs.raised(t, []testFinding{leftForUser("a leak"), fixed(SeverityMustFix, "a crash")})
 	if err := task.AddRecords(rs...); err != nil {
 		t.Fatal(err)
 	}
@@ -190,35 +193,27 @@ func decides(finding, decision string) func() string {
 // not even its other decision. The next call is told why, and its return is the one
 // that counts.
 func TestADecisionCrewCantRecordRefusesTheReturn(t *testing.T) {
-	for name, c := range map[string]struct{ finding, why string }{
-		"no such review":  {"4.1", "it decides a finding crew can't find: " + testTask + " has no automated review 4 recorded"},
-		"no such finding": {"1.9", "it decides a finding crew can't find: review 1 of " + testTask + " has no finding 9 recorded: it has 3"},
-		"no outcome":      {"1.3", "it decides finding 1.3, which has no outcome recorded"},
-		"wholly fixed":    {"1.2", "it decides finding 1.2, which was wholly fixed: fixed in abc1234"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f, task, ids := decidedPR(t)
-			calls := f.driveTurns(t, task, takingTurns(t, func() string {
-				replies := repliesToAll()
-				replyTo(replies, "comment 10").Text = "Refused."
-				return returning(worker.Answered{Replies: replies, Decided: append(deciding("take it", "1.1"), deciding("take it", c.finding)...)})
-			}, func() string {
-				f.wantPosted(t)
-				wantDecisions(t, task, ids, nil)
-				return decides("1.1", "leave it")()
-			}))
+	f, task, ids := decidedPR(t)
+	calls := f.driveTurns(t, task, takingTurns(t, func() string {
+		replies := repliesToAll()
+		replyTo(replies, "comment 10").Text = "Refused."
+		return returning(worker.Answered{Replies: replies, Decided: deciding("take it", "1.1", "1.2")})
+	}, func() string {
+		f.wantPosted(t)
+		wantDecisions(t, task, ids, nil)
+		return decides("1.1", "leave it")()
+	}))
 
-			if len(calls) != 2 || !strings.Contains(calls[1].Prompt, c.why) {
-				t.Errorf("crew made %d calls, want a second one told %q", len(calls), c.why)
-			}
-			wantDecisions(t, task, ids, map[string][]string{"1.1": {"leave it"}})
-			f.wantPosted(t, allPosted...)
-			for _, cm := range f.fakes.gh.Comments {
-				if strings.Contains(cm.Body, "Refused.") {
-					t.Errorf("the PR holds the refused return's reply:\n%s", cm.Body)
-				}
-			}
-		})
+	why := "it decides finding 1.2, which was wholly fixed: fixed in abc1234"
+	if len(calls) != 2 || !strings.Contains(calls[1].Prompt, why) {
+		t.Errorf("crew made %d calls, want a second one told %q", len(calls), why)
+	}
+	wantDecisions(t, task, ids, map[string][]string{"1.1": {"leave it"}})
+	f.wantPosted(t, allPosted...)
+	for _, cm := range f.fakes.gh.Comments {
+		if strings.Contains(cm.Body, "Refused.") {
+			t.Errorf("the PR holds the refused return's reply:\n%s", cm.Body)
+		}
 	}
 }
 

@@ -667,3 +667,26 @@ func TestADefectsFindingsGoOldestFirst(t *testing.T) {
 		t.Errorf("the findings of each defect are %q, want %q", got, want)
 	}
 }
+
+// A repeat that crew outcome recorded names only the review it's still open from. It
+// joins the finding that review left for the user when there's just one. Otherwise it
+// stands alone, since crew can't tell which finding is meant.
+func TestARepeatInWordsJoinsTheOnlyFindingLeft(t *testing.T) {
+	left, again := inWords("left for the user: a cost"), inWords("left for the user: still open from review 1")
+	for name, c := range map[string]struct {
+		first  []testFinding
+		joined bool
+	}{
+		"one left":         {[]testFinding{left, inWords("fixed in abc1234")}, true},
+		"two left":         {[]testFinding{left, left}, false},
+		"one partly fixed": {[]testFinding{partlyFixed("")}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var rs testRecords
+			ids := rs.raised(t, c.first, []testFinding{again})
+			if got := historyOfDefect(reviewRecords(rs), ids["2.1"]).has(ids["1.1"]); got != c.joined {
+				t.Errorf("2.1 is of 1.1's defect: %v, want %v", got, c.joined)
+			}
+		})
+	}
+}
