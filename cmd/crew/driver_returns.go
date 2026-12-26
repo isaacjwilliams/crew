@@ -115,9 +115,9 @@ var readingOf = func(step worker.Step) reading {
 			got.work = func(d driver) error { return d.settleRedCI(r) }
 		})
 	case worker.Resolving:
-		return readResolved(s.Conflict, func(r worker.Resolved) worker.Step { return s.Resolved(r) })
+		return readResolved(s.Conflict, s.Resolved)
 	case worker.ResolvingRestack:
-		return readResolved(s.Conflict, func(r worker.Resolved) worker.Step { return s.Resolved(r) })
+		return readResolved(s.Conflict, s.Resolved)
 	case worker.Trying:
 		return readResult(checkConcluded, func(got *returned, r worker.Concluded) {
 			got.next = func(d driver) (stepMove, []Payload, error) {

@@ -187,11 +187,7 @@ func editsAnswered(records []Record, at Record) bool {
 // meanwhile. It's nil at a step that settles a conflict, since a worktree off its
 // branch can be what that step is there to put right.
 func (d driver) offBranchSinceRelease(place taskPlace) error {
-	switch place.step.(type) {
-	case worker.Resolving, worker.ResolvingRestack:
-		return nil
-	}
-	if !releasedSinceLastCall(place.records) {
+	if _, settling := place.step.(worker.Settling); settling || !releasedSinceLastCall(place.records) {
 		return nil
 	}
 	return d.offBranchFault()

@@ -50,6 +50,12 @@ type BaseChecked interface {
 	baseChecked()
 }
 
+// Settling is a step whose call settles a conflict that stopped crew.
+type Settling interface {
+	Caller
+	Settles() Conflict
+}
+
 // Resting is a step in which crew has nothing to run: the task waits on someone
 // outside crew, or has ended.
 type Resting interface {
@@ -296,6 +302,9 @@ func (Observing) baseChecked()         {}
 func (GatheringEvidence) baseChecked() {}
 func (Reviewing) baseChecked()         {}
 func (HandingOver) baseChecked()       {}
+
+func (r Resolving) Settles() Conflict        { return r.Conflict }
+func (r ResolvingRestack) Settles() Conflict { return r.Conflict }
 
 // FixingEvidence, AddressingObserver, AddressingReview and AddressingSecurity
 // aren't BaseChecked: each works on the head the judging step before it read, so

@@ -61,13 +61,20 @@ func (f testCrew) goAway(t *testing.T) (comeBack func()) {
 	}
 }
 
+// onPush has origin run script before it takes a push, which it refuses when script fails.
+func (f testCrew) onPush(t *testing.T, script string) (hook string) {
+	t.Helper()
+	hook = filepath.Join(f.origin, "hooks", "pre-receive")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return hook
+}
+
 // refusePushes has origin refuse every push until it's told to accept them.
 func (f testCrew) refusePushes(t *testing.T) (accept func()) {
 	t.Helper()
-	hook := filepath.Join(f.origin, "hooks", "pre-receive")
-	if err := os.WriteFile(hook, []byte("#!/bin/sh\necho 'pushes are paused'\nexit 1\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	hook := f.onPush(t, "echo 'pushes are paused'\nexit 1")
 	return func() {
 		if err := os.Remove(hook); err != nil {
 			t.Fatal(err)

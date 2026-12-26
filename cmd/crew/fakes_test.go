@@ -254,7 +254,7 @@ func (f testCrew) setting(t *testing.T, line string) {
 func (f testCrew) pushFromElsewhere(t *testing.T, branch string, files ...string) {
 	t.Helper()
 	// ^0 is the branch's tip as it is before this commit.
-	commit := "commit refs/heads/" + branch + "\ncommitter t <t@t> now\n" + importData("from elsewhere") + "from refs/heads/" + branch + "^0\n"
+	commit := "commit refs/heads/" + branch + "\ncommitter t <t@t> now\n" + importData("from elsewhere to "+branch) + "from refs/heads/" + branch + "^0\n"
 	for i := 0; i < len(files); i += 2 {
 		commit += "M 100644 inline " + files[i] + "\n" + importData(files[i+1])
 	}

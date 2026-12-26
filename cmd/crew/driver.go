@@ -164,7 +164,7 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 		return false, d.retargetStep(s)
 	case worker.MergingBase:
 		return false, d.mergeBase(s)
-	case worker.Resolving, worker.ResolvingRestack:
+	case worker.Settling:
 		// What the steps before did, a rebase say, goes to origin now: once the call has
 		// moved the branch, crew can't always tell whether it may replace origin's.
 		d.syncWithOrigin()

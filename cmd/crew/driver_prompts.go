@@ -29,8 +29,9 @@ var prompts embed.FS
 // for a step whose prompt is still to come, or when git or the records can't give
 // what the prompt names.
 func stepPrompt(t Task, step worker.Caller) (string, error) {
-	name, conflict := step.Name(), unsettledConflict(step)
-	if conflict != nil {
+	name := step.Name()
+	settling, settles := step.(worker.Settling)
+	if settles {
 		name = worker.Resolving{}.Name() // a restack's conflict is settled the same way
 	}
 	b, err := prompts.ReadFile("prompts/" + name + ".md")
@@ -57,8 +58,8 @@ func stepPrompt(t Task, step worker.Caller) (string, error) {
 			return "", err
 		}
 	}
-	if conflict != nil {
-		vals["CONFLICT"] = conflictTold(*conflict, t.Branch())
+	if settles {
+		vals["CONFLICT"] = conflictTold(settling.Settles(), t.Branch())
 	}
 	return fillIn(text, vals), nil
 }

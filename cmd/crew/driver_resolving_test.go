@@ -132,7 +132,7 @@ func TestCheckResolved(t *testing.T) {
 		}, []string{"the branch holds merges past its base, where only the task's own commits belong: SHA (Merge commit 'SHA' into " + testBranch + ")"}},
 		"a plain rebase once a parent was squashed": {onParent(squashedDifferently), func(wt gitRepo, c worker.Conflict) {
 			wt.rebaseKeepingBoth(string(c.Onto))
-		}, []string{"the branch holds commits past its base that aren't the task's own, or copies of them: from elsewhere; from elsewhere"}},
+		}, []string{"the branch holds commits past its base that aren't the task's own, or copies of them: from elsewhere to agent/parent; from elsewhere to agent/parent"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, wt, conflict := c.stopped(t)
@@ -254,6 +254,16 @@ type settling struct {
 	want  func()
 }
 
+// wantMovedOntoMain checks that the task's branch, which started at old, its records and
+// its PR are on main now.
+func (f testCrew) wantMovedOntoMain(t *testing.T, task Task, old string) func() {
+	return func() {
+		t.Helper()
+		f.wantOn(t, task, f.originsMain(t), "main", old, restacks(t, task)) // one cut short begins again
+		f.wantOnOrigin(t, "main")
+	}
+}
+
 // settlings are the ways a task comes to such a conflict.
 var settlings = map[string]func(t *testing.T) settling{
 	"a round": func(t *testing.T) settling {
@@ -277,11 +287,7 @@ var settlings = map[string]func(t *testing.T) settling{
 		old := task.Get("base_sha")
 		squashedDifferently(t, f)
 		f.enter(t, task, worker.HandingOver{})
-		return settling{f, task, worker.Resolving{}, []string{"resolving", "handing-over", "gathering-evidence"}, func() {
-			t.Helper()
-			f.wantOn(t, task, f.originsMain(t), "main", old, restacks(t, task)) // one cut short begins again
-			f.wantOnOrigin(t, "main")
-		}}
+		return settling{f, task, worker.Resolving{}, []string{"resolving", "handing-over", "gathering-evidence"}, f.wantMovedOntoMain(t, task, old)}
 	},
 	"a restack": func(t *testing.T) settling {
 		nothingLeftRunning(t)
@@ -289,11 +295,7 @@ var settlings = map[string]func(t *testing.T) settling{
 		old := task.Get("base_sha")
 		squashedDifferently(t, f)
 		f.enter(t, task, worker.WithUser{})
-		return settling{f, task, worker.ResolvingRestack{}, []string{"restacking", "resolving-restack", "handing-over", "gathering-evidence"}, func() {
-			t.Helper()
-			f.wantOn(t, task, f.originsMain(t), "main", old, restacks(t, task)) // one cut short begins again
-			f.wantOnOrigin(t, "main")
-		}}
+		return settling{f, task, worker.ResolvingRestack{}, []string{"restacking", "resolving-restack", "handing-over", "gathering-evidence"}, f.wantMovedOntoMain(t, task, old)}
 	},
 }
 
