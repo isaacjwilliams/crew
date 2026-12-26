@@ -69,8 +69,7 @@ func (d driver) needWorktree() error {
 	if exists(wt) && !leftHere {
 		return worktreeWait(fmt.Sprintf("crew makes it at %s, and something else is there: move it or remove it", wt))
 	}
-	// A stopped restack leaves it on no branch until the driver settles that.
-	if _, restacking := openRestack(records); leftHere && !restacking {
+	if leftHere {
 		if err := onBranch(wt, d.task.Branch()); err != nil {
 			return worktreeWait(fmt.Sprintf("crew can't use %s: %v", wt, err))
 		}

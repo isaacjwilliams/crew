@@ -534,20 +534,6 @@ func TestDriverTakesNoWorktreeThatsOnAnotherBranch(t *testing.T) {
 	}
 }
 
-// A restack that crew was stopped in leaves the worktree on no branch, and
-// settling it in the worktree puts that right.
-func TestDriverTakesBackAWorktreeWithAStoppedRestack(t *testing.T) {
-	f, task := baseCheckedTask(t, true)
-	onto, base := parentMoves[0].move(t, f)
-	f.enter(t, task, worker.Observing{})
-	f.stoppedRestackBy(t, task, byCrewDrive, onto, base, restackStops[0].stop)
-	f.set(t, task, "worktree", theirFolder)
-	if to := f.driveOn(t, task); to != "observing" {
-		t.Fatalf("the driver came to the work of %q, want observing; drive.log holds\n%s", to, f.driveLog(t))
-	}
-	f.wantWorktree(t, task, f.originsBranch(t))
-}
-
 // The return of a call whose worktree has gone since is held to the commits on
 // the branch, so the worktree comes back before the return is taken.
 func TestDriverMakesTheWorktreeBeforeItTakesAReturnAnotherLeft(t *testing.T) {
