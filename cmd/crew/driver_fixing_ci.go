@@ -269,19 +269,19 @@ func (d driver) doneAbout(ci RedCI, c worker.RedCommit) (string, error) {
 
 // rerunsTold is how a red commit's GitHub Actions runs stand, for the PR: which
 // workflows need a rerun, and how the reruns people asked for went. It's empty
-// when no run is red or was rerun, as when CI runs elsewhere.
+// when no run is red or was rerun, as when CI runs elsewhere. A push and its PR
+// can each run a workflow: it's named once, for the run that most needs a person.
 func rerunsTold(runs []ciRun) string {
-	workflows := map[string][]string{} // by the sentence that tells of them
-	for _, r := range runs {
-		says := r.told()
-		if !slices.Contains(workflows[says], r.name()) { // a push and its PR can each run one
-			workflows[says] = append(workflows[says], r.name())
-		}
-	}
-	var told []string
+	var told, named []string
 	for _, says := range []string{needsRerun, rerunFailed, rerunUnfinished, rerunGoing, rerunPassed} {
-		if named := workflows[says]; len(named) > 0 {
-			told = append(told, fmt.Sprintf(says, strings.Join(named, ", ")))
+		var workflows []string
+		for _, r := range runs {
+			if r.told() == says && !slices.Contains(named, r.name()) {
+				workflows, named = append(workflows, r.name()), append(named, r.name())
+			}
+		}
+		if len(workflows) > 0 {
+			told = append(told, fmt.Sprintf(says, strings.Join(workflows, ", ")))
 		}
 	}
 	return strings.Join(told, " ")

@@ -202,6 +202,7 @@ func TestRerunsTold(t *testing.T) {
 		"a first attempt that passed": {[]ciRun{passed}, ""},
 		"nobody reran it":             {[]ciRun{red, passed}, "Someone needs to rerun suites."},
 		"one workflow is red twice":   {[]ciRun{red, red}, "Someone needs to rerun suites."},
+		"one of its two runs is red":  {[]ciRun{run("suites", 2, "completed", "success"), red}, "Someone needs to rerun suites."},
 		"a rerun passed":              {[]ciRun{run("suites", 2, "completed", "success")}, "A rerun of suites passed."},
 		"a rerun failed":              {[]ciRun{run("suites", 2, "completed", "failure")}, "A rerun of suites failed again, so it's waiting on a person."},
 		"a rerun is going":            {[]ciRun{run("suites", 2, "in_progress", "")}, "A rerun of suites is still going."},
