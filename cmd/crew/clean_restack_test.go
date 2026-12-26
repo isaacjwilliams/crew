@@ -1494,31 +1494,30 @@ func (f testCrew) tickEnded(t *testing.T) (string, error) {
 	return failed.String(), err
 }
 
-// The points a clean restack can be stopped at, crew killed say, and how
-// many pushes the restack still needs from there. Each leaves the worktree as
-// crew would have left it, with the restack recorded and not ended.
+// The points a clean restack can be stopped at, made by hand for the tests of
+// what happens after a stop. Each leaves the worktree as crew would have left
+// it, with the restack recorded and not ended. crewRestackStops and
+// baseCheckStops stop crew's own.
 var restackStops = []struct {
-	name      string
-	pushes    int
-	movedHere bool // the branch here holds the rebase
-	stop      func(t *testing.T, wt gitRepo, onto, cut string)
+	name string
+	stop func(t *testing.T, wt gitRepo, onto, cut string)
 }{
-	{"during the rebase", 1, false, func(t *testing.T, wt gitRepo, onto, cut string) {
+	{"during the rebase", func(t *testing.T, wt gitRepo, onto, cut string) {
 		wt.git("switch", "-q", "--detach")
 		if gitOK(wt.repo, "rebase", "-q", "--onto", onto, cut, "--exec", "false") {
 			t.Fatal("the rebase didn't stop")
 		}
 	}},
-	{"during the push, before origin had it", 1, false, func(t *testing.T, wt gitRepo, onto, cut string) {
+	{"during the push, before origin had it", func(t *testing.T, wt gitRepo, onto, cut string) {
 		wt.git("switch", "-q", "--detach")
 		wt.git("rebase", "-q", "--onto", onto, cut)
 	}},
-	{"once origin had it, with the worktree detached", 0, false, func(t *testing.T, wt gitRepo, onto, cut string) {
+	{"once origin had it, with the worktree detached", func(t *testing.T, wt gitRepo, onto, cut string) {
 		wt.git("switch", "-q", "--detach")
 		wt.git("rebase", "-q", "--onto", onto, cut)
 		wt.git("push", "-q", "--force", "origin", "HEAD:"+testBranch)
 	}},
-	{"once the branch moved, before its base was recorded", 0, true, func(t *testing.T, wt gitRepo, onto, cut string) {
+	{"once the branch moved, before its base was recorded", func(t *testing.T, wt gitRepo, onto, cut string) {
 		wt.git("switch", "-q", "--detach")
 		wt.git("rebase", "-q", "--onto", onto, cut)
 		wt.git("push", "-q", "--force", "origin", "HEAD:"+testBranch)
@@ -1530,9 +1529,14 @@ var restackStops = []struct {
 // checking anything out there.
 func lockIndex(t *testing.T, wt gitRepo) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(wt.git("rev-parse", "--absolute-git-dir"), "index.lock"), nil, 0o644); err != nil {
+	if err := os.WriteFile(indexLock(wt), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// indexLock is where git's own lock on the worktree's index goes.
+func indexLock(wt gitRepo) string {
+	return filepath.Join(wt.git("rev-parse", "--absolute-git-dir"), "index.lock")
 }
 
 // stoppedRestack records a restack of task onto onto, for base, as crew does
@@ -1575,21 +1579,24 @@ func countPushes(t *testing.T, f testCrew) func() int {
 	}
 }
 
-// A restack crew was stopped in, at any point once the rebase started, crew
+// A restack crew was stopped in, at any point once it had begun, crew
 // tick makes exactly once, with no session: the branch, the task's base and
 // its PR's end up where they belong, and a session can start in the worktree
 // afterwards. Ticks run sync too, which must not record a base_sha of its
 // own meanwhile: a parent squash-merged while origin keeps its branch is the
 // case where it would.
 func TestATickFinishesARestackCrewWasStoppedIn(t *testing.T) {
-	for _, s := range restackStops {
+	for _, s := range crewRestackStops {
 		for _, m := range allParentMoves {
 			t.Run(s.name+", "+m.name, func(t *testing.T) {
 				f, task, _ := handedOverOnAParent(t)
+				f.workers("done", false)
 				oldBaseSHA := task.Get("base_sha")
 				onto, base := m.move(t, f)
-				reason := f.stoppedRestack(t, task, onto, base, s.stop)
 				wt := gitRepo{t, f.worktree()}
+				wt.git("fetch", "-q", "origin")
+				reason := f.branches("p").restackReason(task, f.repo)
+				s.stop(t, f, task, onto)
 				pushes := countPushes(t, f)
 
 				for range 2 {

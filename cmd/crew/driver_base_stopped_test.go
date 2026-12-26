@@ -12,8 +12,9 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
-// kill is a crew killed at one point of a base check. From then on it writes
-// nothing to the ledger, and neither origin nor GitHub hears from it. The Go
+// kill is a crew killed at one point of a restack. From then on it writes nothing
+// to the ledger, checks nothing out in the task's worktree, and neither origin
+// nor GitHub hears from it. The Go
 // code runs on to its end, so kill keeps it from doing what a killed crew can't.
 type kill struct {
 	f    testCrew
@@ -54,7 +55,9 @@ func (f testCrew) killWhen(t *testing.T, due func(write string) bool, landed boo
 // now kills crew.
 func (k *kill) now() {
 	k.dead = true
-	cutOff(gitRepo{k.t, k.f.worktree()})
+	wt := gitRepo{k.t, k.f.worktree()}
+	cutOff(wt)
+	lockIndex(k.t, wt)
 	k.f.fakes.change(func() { k.f.fakes.gh.Down = true })
 	if err := os.WriteFile(k.ledgerLock(), nil, 0o644); err != nil {
 		k.t.Error(err)
@@ -78,14 +81,28 @@ func (k *kill) drive(task Task) {
 	k.clear()
 }
 
+// restack runs crew restack until crew is killed, then clears the way for the
+// next command.
+func (k *kill) restack() {
+	k.t.Helper()
+	if err := k.f.restack(); !k.dead {
+		k.t.Fatalf("crew restack ended with %v, want it killed first", err)
+	}
+	k.f.fakes.onRun = nil
+	k.clear()
+}
+
 // clear puts back what the kill took out of crew's reach.
 func (k *kill) clear() {
 	k.t.Helper()
 	rename = os.Rename
-	k.f.reconnect(gitRepo{k.t, k.f.worktree()})
+	wt := gitRepo{k.t, k.f.worktree()}
+	k.f.reconnect(wt)
 	k.f.fakes.gh.Down = false
-	if err := os.Remove(k.ledgerLock()); err != nil {
-		k.t.Fatal(err)
+	for _, lock := range []string{k.ledgerLock(), indexLock(wt)} {
+		if err := os.Remove(lock); err != nil {
+			k.t.Fatal(err)
+		}
 	}
 }
 
@@ -127,8 +144,12 @@ func killedAtPREdit(text string) func(*testing.T, testCrew, Task, string, string
 }
 
 var baseCheckStops = []baseCheckStop{
-	{name: "before the rebase", stop: leftBy(func(*testing.T, gitRepo, string, string) {})},
-	{name: "during the rebase", stop: leftBy(restackStops[0].stop)},
+	{name: "before the rebase", stop: func(t *testing.T, f testCrew, task Task, _, _ string) {
+		f.killAt(t, `"restack":{`, true).drive(task)
+	}},
+	{name: "during the rebase", stop: func(t *testing.T, f testCrew, task Task, onto, _ string) {
+		f.stopDuringRebase(t, onto, func() { f.driveWith(task, watched(t)) })
+	}},
 	{name: "after the rebase, before the branch moved", stop: leftBy(restackStops[1].stop)},
 	{name: "before the base was recorded", rebased: true, stop: killedAtWrite("\nbase_sha: ONTO\n")},
 	{name: "before the rebase's end was recorded", rebased: true, stop: killedAtWrite(`"restack_ended"`)},
@@ -270,7 +291,7 @@ func TestCrewRestackSettlesABaseCheckThatWasKilled(t *testing.T) {
 // say, no step starts until it does, even if this clone's view of origin is
 // older than the push.
 func TestBaseCheckFinishesARestackThatWasStopped(t *testing.T) {
-	for _, s := range restackStops {
+	for _, s := range crewRestackStops {
 		for _, m := range stoppedMoves() {
 			t.Run(s.name+", "+m.name, func(t *testing.T) {
 				awayFirst(t, func(t *testing.T, away bool) {
@@ -278,8 +299,9 @@ func TestBaseCheckFinishesARestackThatWasStopped(t *testing.T) {
 					wt := gitRepo{t, f.worktree()}
 					old, was := task.Get("base_sha"), wt.git("rev-parse", "HEAD")
 					onto, base := m.before(t, f)
+					f.workers("done", false)
+					s.stop(t, f, task, onto)
 					f.enter(t, task, worker.Observing{})
-					f.stoppedRestack(t, task, onto, base, s.stop)
 					pushes := countPushes(t, f)
 					began, earlier := m.restacksDue(s.pushes == 0, onto, old)
 					if m.after != nil {
