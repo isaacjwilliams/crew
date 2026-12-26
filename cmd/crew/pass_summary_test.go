@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"reflect"
 	"testing"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
@@ -239,6 +240,22 @@ func TestPassSummaryFollowsRepeatsThroughOnesThatSettledNothing(t *testing.T) {
 		"**Fixed**\n- [must fix] a nil map (abc1234)\n- [must fix] a breaking rename (def5678)\n"
 	if got, err := passSummary(recordedReviews(b.rs), 1, false, "main"); err != nil || got != want {
 		t.Errorf("passSummary = %v\n%s\nwant\n%s", err, got, want)
+	}
+}
+
+// Two findings of a review that each repeat the same earlier one are two findings
+// still: each has its own line, and the earlier one has none.
+func TestPassSummaryKeepsTwoRepeatsOfOneFinding(t *testing.T) {
+	b := &summaryRecords{t: t}
+	first := b.review(wholePR(1, claude, codex), fixed(SeverityMustFix, "a nil map"))
+	again := func(title string) testFinding {
+		return handled(Finding{Severity: SeverityMustFix, Title: title, Repeats: first[0]}, OutcomeFixed, inCommits("def5678"))
+	}
+	b.review(sinceLast(2, claude, codex), again("a nil map in the importer"), again("a panic on start"))
+	want := []summarySection{{"Fixed", []string{"[must fix] a nil map in the importer (def5678)", "[must fix] a panic on start (def5678)"}}}
+	got, err := reviewPass{reviews: recordedReviews(b.rs)}.findings("main")
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("the pass's findings are %q, %v; want %q", got, err, want)
 	}
 }
 
