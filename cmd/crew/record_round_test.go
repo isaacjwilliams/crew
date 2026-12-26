@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,23 @@ func TestRoundRecordRefusals(t *testing.T) {
 		`"round":{"number":1,"pr":"7","comments":[{"kind":"inline comment","id":"9","text":"T"}]}`: "a round's inline comment needs its path",
 		`"round":{"number":1,"pr":"7","comments":[{"kind":"note","id":"1","text":""}]}`:            "a round's note needs its text",
 	})
+}
+
+// Of a round's requests for a review, only the PR's comments have one to react to.
+func TestARoundsRequestComments(t *testing.T) {
+	for name, c := range map[string]struct{ requests, want []string }{
+		"PR comments":            {[]string{"comment 12", "comment 13"}, []string{"comment 12", "comment 13"}},
+		"crew review":            {[]string{"crew review"}, nil},
+		"a comment and a review": {[]string{"crew review", "comment 12"}, []string{"comment 12"}},
+	} {
+		var got []string
+		for _, cm := range (&Round{ReviewRequests: c.requests}).requestComments() {
+			got = append(got, commentKey(cm.Kind, cm.ID))
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: the round's requests came from %q, want %q", name, got, c.want)
+		}
+	}
 }
 
 // crew show lists the rounds crew recorded at the top of Review rounds, each
