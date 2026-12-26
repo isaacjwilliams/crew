@@ -276,6 +276,28 @@ func TestARepeatRaisedToMustFixIsTheUsers(t *testing.T) {
 	wantRefusal(t, err, "finding 1: an earlier review settled it as not a defect, and the user hasn't decided it since, so it's theirs: its kind is 'left for the user'")
 }
 
+// The user may take a decision back while the call runs. The finding is theirs again,
+// so crew refuses the fix.
+func TestADecisionTakenBackDuringTheCallCounts(t *testing.T) {
+	f, task, wt := addressingTask(t, nil, Finding{Reviewer: reviewerCodex, Severity: SeverityMustFix, Title: "Old pages still stay", Repeats: "3"})
+	_, review, err := reviewInHand(recordsAfter(t, task, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.advanceOnce(t, task, takingTurns(t, func() string {
+		add(t, task, Record{Payload: &UserDecided{Finding: review.findings[0].Finding().Repeats, Undone: true}})
+		fixed := agrees(SeverityMustFix, OutcomeFixed, inCommits(wt.commit("Drop old pages", "pages.go", "package a\n")))
+		fixed.Repeat = true
+		return returning(withOutcomes(fixed))
+	}))
+
+	records := recordsAfter(t, task, 0)
+	want := "finding 1: it repeats one that review 1 left for the user, who hasn't decided it, so it's still theirs: its kind is 'left for the user', with still_open_from 1"
+	if end := records[len(records)-1].CallEnded(); end == nil || end.Why != want {
+		t.Errorf("the task's last record is %+v, want its call's end, refused for %q", records[len(records)-1].Payload, want)
+	}
+}
+
 // Two findings of one defect are settled alike when their outcomes say the same, but
 // for their labels and which of them is still open from an earlier review.
 func TestSettledAlike(t *testing.T) {

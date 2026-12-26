@@ -73,7 +73,6 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 	if err != nil {
 		return d.noEnd(step, call, err)
 	}
-	p.records = append(slices.Clip(p.records), call)
 	return d.finish(p, call, ended, got)
 }
 
@@ -168,17 +167,18 @@ func stepOf(records []Record, call Record) *Stepped {
 // refused the return. The observer's is ended all the same, since its copy of the
 // branch goes with its call. (pickUp has ended what its call left by now.)
 func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) error {
-	ended.Call, ended.Usage = call.ID, spentAlone(p.records, call.Called().Session, ended.Usage)
-	records, err := d.task.Records()
-	if err != nil {
+	// Read again, since the user may have decided or undone something while the call ran.
+	var err error
+	if p.records, err = d.task.Records(); err != nil {
 		return d.noEnd(p.step, call, err)
 	}
-	over := endOfTask(records)
+	ended.Call, ended.Usage = call.ID, spentAlone(p.records, call.Called().Session, ended.Usage)
+	over := endOfTask(p.records)
 	// A call crew ends for an abandon looks as if it died or failed. By now the user
 	// may have taken the abandon back, and the driver that ended the call may be gone.
 	// So any abandon since the call began cuts it short.
 	if over == nil && (ended.Outcome == callDied || ended.Outcome == callFailed) {
-		over = endSince(records, call)
+		over = endSince(p.records, call)
 	}
 	if over != nil {
 		ended.Outcome, ended.Why = callCutShort, over.why
