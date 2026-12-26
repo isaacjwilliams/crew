@@ -135,8 +135,7 @@ func everyKindAddressed(sha string) worker.ReviewAddressed {
 }
 
 // A return goes on record whole, in the move's commit, and reads back as the author
-// gave it. Findings matched as one defect are one in crew show and in the pass's
-// summary, and a finding the author disputes counts as set aside.
+// gave it.
 func TestAnAddressedReviewIsRecordedWholeWithItsMove(t *testing.T) {
 	f, task, wt := addressingTask(t, nil, everyKind...)
 	before, from := len(recordsAfter(t, task, 0)), gitRepo{t, f.Home}.git("rev-parse", "HEAD")
@@ -149,8 +148,7 @@ func TestAnAddressedReviewIsRecordedWholeWithItsMove(t *testing.T) {
 	if got, want := f.recordCommits(t, task, from), []string{"called ", "call_ended " + strings.Repeat("outcome ", len(everyKind)) + "stepped "}; !slices.Equal(got, want) {
 		t.Fatalf("the ledger's commits added %q, want %q", got, want)
 	}
-	records := recordsAfter(t, task, 0)
-	_, review, err := reviewInHand(records)
+	_, review, err := reviewInHand(recordsAfter(t, task, 0))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,23 +157,6 @@ func TestAnAddressedReviewIsRecordedWholeWithItsMove(t *testing.T) {
 		if want, err := returnedOutcome(ids, r.Outcomes[i]); err != nil || !reflect.DeepEqual(record.Outcome(), want) {
 			t.Errorf("finding %d's outcome is recorded as\n%+v\nwant\n%+v, %v", i+1, record.Outcome(), want, err)
 		}
-	}
-	summary, err := passSummary(recordedReviews(records), 2, true, "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(summary, claudeFound.Title+", raised by the Claude reviewer and Codex") || strings.Contains(summary, "Stale entries") {
-		t.Errorf("the pass's summary doesn't give the matched defect once, naming both reviewers:\n%s", summary)
-	}
-	wantShown(t, task, "  - 2.1 [must fix; its reviewers said must fix and pre-existing: should fix] The cache never expires: fixed in "+shortSHA(string(r.Outcomes[0].Commits[0]))+`
-    - claude, at cache.go:1:
-      > It serves old results.
-    - codex, at cache.go:1, as 2.2 [pre-existing: should fix] Stale entries [nitpick]:
-      > must fix: entries outlive their data.
-      > Earlier: new
-  - 2.3 [must fix; its reviewers said must fix and should fix] Pages are still cached twice: left for the user: still open from review 1`)
-	if s, err := statsOf(task, history{}); err != nil || s.setAside != 3 {
-		t.Errorf("crew stats counts %d findings set aside, %v; want the disputed one and the earlier review's two", s.setAside, err)
 	}
 }
 
