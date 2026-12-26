@@ -1278,7 +1278,7 @@ func (s HandingOver) RefusedEvidence(why string) GatheringEvidence { return Gath
 func (s HandingOver) RefusedNoReview(why string) Reviewing { return Reviewing{Review: 1} }
 
 // The task is high risk, which the hand-over may have raised it to, and has no
-// security review.
+// security review. Or, whatever its risk, a security finding hasn't been dealt with.
 func (s HandingOver) RefusedSecurity(why string) SecurityReviewing { return SecurityReviewing{} }
 
 // The brief's Acceptance criteria hold no "- " item to check evidence against.

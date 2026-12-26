@@ -410,7 +410,8 @@ func payloadCount(n int) error { return fmt.Errorf("a record holds exactly one p
 
 // AddRecords adds records after the file's records, in one write, so a reader
 // never sees some of them without the rest. It has the records whose order
-// matters say which ones they come after (setAfter). The caller holds the ledger lock and commits.
+// matters say which ones they come after (setAfter). The caller holds the ledger
+// lock and commits.
 func (d Doc) AddRecords(rs ...Record) error {
 	if slices.ContainsFunc(rs, Record.saysAfter) {
 		records, err := d.readRecords()
