@@ -24,10 +24,15 @@ type kill struct {
 // killAt has crew killed at the write that puts text in a ledger file: just
 // before it lands, or just after, when landed, before the ledger's commit.
 func (f testCrew) killAt(t *testing.T, text string, landed bool) *kill {
+	return f.killWhen(t, func(write string) bool { return strings.Contains(write, text) }, landed)
+}
+
+// killWhen is killAt for the first write that due is true of, given what's written.
+func (f testCrew) killWhen(t *testing.T, due func(write string) bool, landed bool) *kill {
 	k := &kill{f: f, t: t}
 	t.Cleanup(func() { rename = os.Rename })
 	rename = func(old, new string) error {
-		if b, err := os.ReadFile(old); !k.dead && err == nil && strings.Contains(string(b), text) {
+		if b, err := os.ReadFile(old); !k.dead && err == nil && due(string(b)) {
 			if landed {
 				if err := os.Rename(old, new); err != nil {
 					return err

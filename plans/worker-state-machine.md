@@ -1026,7 +1026,7 @@ type (
 		Was    Commit   `json:"was"`              // the branch's newest commit when crew stopped, here or on origin
 		Onto   Commit   `json:"onto"`             // the base's commit the branch has to hold
 		Merge  bool     `json:"merge,omitempty"`  // the base is merged in; else the task's own commits move onto Onto
-		Leaves []Commit `json:"leaves,omitempty"` // for a move: they and the commits before them aren't the task's own
+		Leaves []string `json:"leaves,omitempty"` // for a move: they and the commits before them aren't the task's own
 	}
 	// Blocked waits on an answer to a question asked from a step, by its call or
 	// by crew (at a retry limit, or for a refused hand-over that needs the lead),

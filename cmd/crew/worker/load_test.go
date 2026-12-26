@@ -38,7 +38,7 @@ var steps = []struct {
 	{ResolvingRestack{}, "resolving-restack", ``},
 	{JudgingResolution{Then: GatheringEvidence{}}, "judging-resolution", `{"then":{"step":"gathering-evidence"}}`},
 	{Retargeting{Base: "main"}, "retargeting", `{"base":"main"}`},
-	{Resolving{Conflict: Conflict{Was: "abc123", Onto: "def456", Leaves: []Commit{"789abc"}}, Then: Reviewing{Review: 2}}, "resolving",
+	{Resolving{Conflict: Conflict{Was: "abc123", Onto: "def456", Leaves: []string{"789abc"}}, Then: Reviewing{Review: 2}}, "resolving",
 		`{"conflict":{"was":"abc123","onto":"def456","leaves":["789abc"]},"then":{"step":"reviewing","data":{"review":2}}}`},
 	{Blocked{Question: "q1", Then: Resolving{Conflict: Conflict{Was: "abc123", Onto: "def456", Merge: true}, Then: GatheringEvidence{}}}, "blocked",
 		`{"question":"q1","then":{"step":"resolving","data":{"conflict":{"was":"abc123","onto":"def456","merge":true},"then":{"step":"gathering-evidence"}}}}`},

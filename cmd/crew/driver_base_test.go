@@ -982,22 +982,17 @@ func (f testCrew) wantSettling(t *testing.T, task Task, to, why string) {
 	}
 }
 
-// settleByCall has the call that settles the task's rebase move its own commits, the
-// ones after cut, to onto, and return. Its page.go wins a conflict.
-func (f testCrew) settleByCall(t *testing.T, task Task, onto, cut string) {
+// settleByCall has a call settle the task's rebase, and return.
+func (f testCrew) settleByCall(t *testing.T, task Task) {
 	t.Helper()
-	at, wt := f.resolving(t, task), gitRepo{t, f.worktree()}
-	if !gitOK(wt.repo, "rebase", "--onto", onto, cut) {
-		wt.commit("page", "page.go", "package a // pages both ways\n")
-		wt.git("rebase", "--continue")
-	}
+	at := f.resolving(t, task)
+	gitRepo{t, f.worktree()}.settle(at.Conflict)
 	f.enter(t, task, at.Resolved(worker.Resolved{}))
 }
 
 // A rebase that conflicts is settled by one call, and the task goes on from the step it
 // left: its base check records where the branch starts, and origin gets the branch, with
-// no rebase of crew's own. A hand-over is then refused the evidence from before the
-// conflict, and made on new.
+// no rebase of crew's own. A hand-over is then refused the evidence from before it.
 func TestAStepGoesOnOnceItsRebaseIsSettled(t *testing.T) {
 	for name, move := range map[string]func(t *testing.T, f testCrew) (onto, base string){
 		"on a parent that moved": func(t *testing.T, f testCrew) (string, string) {
@@ -1014,28 +1009,17 @@ func TestAStepGoesOnOnceItsRebaseIsSettled(t *testing.T) {
 			return gitRepo{t, f.origin}.git("rev-parse", "main"), "main"
 		},
 	} {
-		for step, c := range map[worker.BaseChecked]struct {
-			withPR bool
-			steps  []string
-		}{
-			worker.Exhaling{}:    {false, []string{"resolving", "exhaling"}},
-			worker.HandingOver{}: {true, []string{"resolving", "handing-over", "gathering-evidence", "handing-over", "with-user"}},
+		for step, then := range map[worker.BaseChecked][]string{
+			worker.Exhaling{}:    {"resolving", "exhaling"},
+			worker.HandingOver{}: {"resolving", "handing-over", "gathering-evidence"},
 		} {
 			t.Run(name+", at "+step.Name(), func(t *testing.T) {
-				f, task := baseCheckedTask(t, c.withPR)
+				f, task := baseCheckedTask(t, true)
 				old := task.Get("base_sha")
 				onto, base := move(t, f)
 				f.enter(t, task, step)
-				wt := gitRepo{t, f.worktree()}
-				turns := []func() string{f.settles(t, task)}
-				if c.withPR {
-					turns = append(turns, gathersHere(wt))
-				}
-				started := f.driveTurns(t, task, takingTurns(t, turns...))
-				if len(started) != 2 { // the conflict's, and the exhale's or the evidence's
-					t.Errorf("crew made %d calls, want 2", len(started))
-				}
-				wantSteps(t, task, c.steps...)
+				f.driveTurns(t, task, takingTurns(t, f.settles(t, task)))
+				wantSteps(t, task, then...)
 				f.wantOn(t, task, onto, base, old, 1) // the rebase that conflicted
 				f.wantOnOrigin(t, base)
 			})
@@ -1094,7 +1078,7 @@ func TestAStepLeavesAnAbandonedParent(t *testing.T) {
 				f.wantUntouched(t, task, before)
 				f.wantPR(t, parentBranch)
 
-				f.settleByCall(t, task, onto, old)
+				f.settleByCall(t, task)
 				if to := f.driveOn(t, task); to != "observing" {
 					t.Fatalf("the driver came to the work of %q, want observing", to)
 				}

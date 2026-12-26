@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"slices"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
@@ -299,19 +298,14 @@ func (d driver) putOnBase(p *Project, ways waysOut, unfetched error) (leftStep b
 		found := worker.Conflict{
 			Was:    newestOf(placement.worktree, here, there),
 			Onto:   worker.Commit(onto),
-			Leaves: []worker.Commit{worker.Commit(placement.baseSHA)},
+			Leaves: []string{placement.baseSHA},
 		}
 		if given == nil {
 			return ways.conflicted(found, why)
 		}
 		sent := idx.sentToACall(t, given, onto, stopped, p.Repo())
-		if given.moved {
-			found.Leaves = nil // base_sha may be anywhere in the branch now
-		}
-		for _, commit := range sent.Leaves {
-			if commit := worker.Commit(commit); !slices.Contains(found.Leaves, commit) {
-				found.Leaves = append(found.Leaves, commit)
-			}
+		if given.moved || len(sent.Leaves) > 0 { // once someone moved the branch, its base_sha says nothing
+			found.Leaves = sent.Leaves
 		}
 		return ways.conflicted(found, why, sent)
 	}

@@ -166,7 +166,7 @@ type (
 		Merge bool   `json:"merge,omitempty"` // the base is merged in, and the branch keeps every commit; else its own commits move onto Onto
 		// Leaves are for a move: they and the commits before them aren't the
 		// task's own, so the branch leaves behind those that Onto lacks.
-		Leaves []Commit `json:"leaves,omitempty"`
+		Leaves []string `json:"leaves,omitempty"`
 	}
 	// Blocked waits on an answer to a question asked from a step, by its call or
 	// by crew (at a retry limit, or for a refused hand-over or failed checks that

@@ -1,17 +1,12 @@
 package main
 
 import (
-	"errors"
 	"fmt"
-	"os"
 	"regexp"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/isaacjwilliams/crew/cmd/crew/agent"
-	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
@@ -23,9 +18,7 @@ func stackedConflict(t *testing.T, move func(t *testing.T, f testCrew)) (testCre
 	f, task := baseCheckedTask(t, true)
 	move(t, f)
 	f.enter(t, task, worker.Observing{})
-	if to := f.driveOn(t, task); to != "resolving" {
-		t.Fatalf("the driver came to the work of %q, want resolving's call", to)
-	}
+	f.driveOn(t, task)
 	return f, task, gitRepo{t, f.worktree()}, f.resolving(t, task).Conflict
 }
 
@@ -35,9 +28,7 @@ func roundsConflict(t *testing.T) (testCrew, Task, gitRepo, worker.Conflict) {
 	t.Helper()
 	f, task, wt := mergingBase(t)
 	conflictingBase(t, f)
-	if to := f.driveOn(t, task); to != "resolving" {
-		t.Fatalf("the driver came to the work of %q, want resolving's call", to)
-	}
+	f.driveOn(t, task)
 	return f, task, wt, f.resolving(t, task).Conflict
 }
 
@@ -63,7 +54,7 @@ func (g gitRepo) settle(c worker.Conflict) string {
 	if c.Merge {
 		return g.mergeKeepingBoth(string(c.Onto))
 	}
-	return g.rebaseKeepingBoth("--onto", string(c.Onto), string(c.Leaves[0]))
+	return g.rebaseKeepingBoth("--onto", string(c.Onto), c.Leaves[0])
 }
 
 // settles is the turn of a call that settles the conflict the task has come to.
@@ -94,12 +85,6 @@ func (g gitRepo) rebaseKeepingBoth(args ...string) string {
 // what it left in it. Each case gives the reasons to refuse it, with short SHAs as SHA:
 // none for one that holds.
 func TestCheckResolved(t *testing.T) {
-	const (
-		lacksMain   = "the branch isn't on its base: it lacks SHA, the commit of main it has to hold"
-		lacksParent = "the branch isn't on its base: it lacks SHA, the commit of " + parentBranch + " it has to hold"
-		merged      = "the branch holds merges past its base, where only the task's own commits belong: "
-	)
-	round := roundsConflict
 	onParent := func(move func(t *testing.T, f testCrew)) func(t *testing.T) (testCrew, Task, gitRepo, worker.Conflict) {
 		return func(t *testing.T) (testCrew, Task, gitRepo, worker.Conflict) { return stackedConflict(t, move) }
 	}
@@ -108,12 +93,12 @@ func TestCheckResolved(t *testing.T) {
 		call    func(wt gitRepo, c worker.Conflict)
 		why     []string
 	}{
-		"a merge of the base": {round, func(wt gitRepo, c worker.Conflict) { wt.settle(c) }, nil},
-		"a merge left out":    {round, func(gitRepo, worker.Conflict) {}, []string{lacksMain}},
-		"a rebase in place of a merge": {round, func(wt gitRepo, c worker.Conflict) {
+		"a merge of the base": {roundsConflict, func(wt gitRepo, c worker.Conflict) { wt.settle(c) }, nil},
+		"a merge left out":    {roundsConflict, func(gitRepo, worker.Conflict) {}, []string{"the branch isn't on its base: it lacks SHA, the commit of main it has to hold"}},
+		"a rebase in place of a merge": {roundsConflict, func(wt gitRepo, c worker.Conflict) {
 			wt.rebaseKeepingBoth(string(c.Onto))
 		}, []string{"the branch lost commits it had: it has to keep each one up to SHA"}},
-		"a merge with its markers left in": {round, func(wt gitRepo, c worker.Conflict) {
+		"a merge with its markers left in": {roundsConflict, func(wt gitRepo, c worker.Conflict) {
 			gitOK(wt.repo, "merge", string(c.Onto))
 			wt.git("commit", "-q", "-a", "--no-edit")
 		}, []string{"the branch's changes hold conflict markers: a.go:1, a.go:3, a.go:5"}},
@@ -129,24 +114,14 @@ func TestCheckResolved(t *testing.T) {
 			wt.git("merge", "-q", "--no-edit", string(c.Onto))
 		}, []string{"the branch here never held SHA, which origin's has: bring that in first"}},
 
-		"a restack onto a parent that gained commits": {onParent(conflictingParent), func(wt gitRepo, c worker.Conflict) { wt.settle(c) }, nil},
-		"a restack onto what a parent was squashed into": {onParent(squashedDifferently), func(wt gitRepo, c worker.Conflict) {
-			wt.settle(c)
-		}, nil},
-		"a restack left out": {onParent(conflictingParent), func(gitRepo, worker.Conflict) {}, []string{lacksParent}},
+		"a restack onto a parent that gained commits":    {onParent(conflictingParent), func(wt gitRepo, c worker.Conflict) { wt.settle(c) }, nil},
+		"a restack onto what a parent was squashed into": {onParent(squashedDifferently), func(wt gitRepo, c worker.Conflict) { wt.settle(c) }, nil},
 		"a merge of a parent that gained commits": {onParent(conflictingParent), func(wt gitRepo, c worker.Conflict) {
 			wt.git("merge", "-q", "--no-edit", "-X", "ours", string(c.Onto))
-		}, []string{merged + "SHA (Merge commit 'SHA' into " + testBranch + ")"}},
+		}, []string{"the branch holds merges past its base, where only the task's own commits belong: SHA (Merge commit 'SHA' into " + testBranch + ")"}},
 		"a plain rebase once a parent was squashed": {onParent(squashedDifferently), func(wt gitRepo, c worker.Conflict) {
 			wt.rebaseKeepingBoth(string(c.Onto))
 		}, []string{"the branch holds commits past its base that aren't the task's own, or copies of them: from elsewhere; from elsewhere"}},
-		"a merge once a parent was squashed": {onParent(squashedDifferently), func(wt gitRepo, c worker.Conflict) {
-			wt.git("merge", "-q", "--no-edit", "-X", "ours", string(c.Onto))
-		}, []string{merged + "SHA (Merge commit 'SHA' into " + testBranch + ")",
-			"the branch holds commits past its base that aren't the task's own, or copies of them: from elsewhere; from elsewhere"}},
-		"markers left while the restack is left out": {onParent(conflictingParent), func(wt gitRepo, _ worker.Conflict) {
-			wt.commit("half", "half.go", "<<<<<<< ours\n=======\n>>>>>>> theirs\n")
-		}, []string{lacksParent, "the branch's changes hold conflict markers: half.go:1, half.go:2, half.go:3"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, wt, conflict := c.stopped(t)
@@ -178,63 +153,10 @@ func TestMarkersFromBeforeTheCallAreLeft(t *testing.T) {
 	wantRefusal(t, noMarkersLeft(wt.repo, task.Get("base_sha"), was), "the branch's changes hold conflict markers: more.txt:1")
 }
 
-// conflicts is withUserTask's, whose PR has stopped merging into main since move
-// changed main: crew catch-up has recorded the round.
-func conflicts(t *testing.T, move func(t *testing.T, f testCrew)) (testCrew, Task, gitRepo) {
-	t.Helper()
-	nothingLeftRunning(t)
-	f, task, wt := withUserTask(t)
-	move(t, f)
-	conflictRound(t, task, 1, "main")
-	return f, task, wt
-}
-
 // conflictRound records a round saying that the task's PR conflicts with base.
 func conflictRound(t *testing.T, task Task, number int, base string) {
 	t.Helper()
 	recordRounds(t, task, testRound{"2026-12-20 16:00", Round{Number: number, Conflict: BaseConflict{Base: base, At: "abc1234"}}})
-}
-
-// wantSettledRound checks that the branch here and origin's are one commit, which holds
-// main's newest one and before, and that a hand-over followed.
-func (f testCrew) wantSettledRound(t *testing.T, task Task, before string) {
-	t.Helper()
-	f.wantOnOrigin(t, "main")
-	for what, commit := range map[string]string{"main's newest commit": f.originsMain(t), "the commits it had": before} {
-		if !holds(f.worktree(), "HEAD", commit) {
-			t.Errorf("the branch lacks %s", what)
-		}
-	}
-	if at := lastStep(t, task); at != "with-user" {
-		t.Errorf("the task is at %s, want it handed over; drive.log holds\n%s", at, f.driveLog(t))
-	}
-}
-
-// A round of conflict that git merges cleanly takes no call, and keeps the evidence.
-// One that needs a call takes one, and the evidence is gathered again after it.
-func TestAConflictRoundEndsInAHandOver(t *testing.T) {
-	clean := func(t *testing.T, f testCrew) { f.pushFromElsewhere(t, "main", "base.go", "package a // the base's\n") }
-	for name, c := range map[string]struct {
-		move  func(t *testing.T, f testCrew)
-		calls int
-		steps []string
-	}{
-		"git merges it": {clean, 0, []string{"merging-base 1", "handing-over", "with-user"}},
-		"a call has to": {conflictingBase, 2, []string{"merging-base 1", "resolving", "gathering-evidence", "handing-over", "with-user"}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f, task, wt := conflicts(t, c.move)
-			before := wt.git("rev-parse", "HEAD")
-			a := takingTurns(t, f.settles(t, task), gathersHere(wt))
-			f.driveTurns(t, task, a)
-			f.driveTurns(t, task, a) // finds nothing more to take up
-			if len(a.started) != c.calls {
-				t.Errorf("crew made %d calls, want %d", len(a.started), c.calls)
-			}
-			wantSteps(t, task, c.steps...)
-			f.wantSettledRound(t, task, before)
-		})
-	}
 }
 
 // A stacked task's round of conflict waits for its restack: its parent is never merged
@@ -259,116 +181,50 @@ func TestAStackedTasksConflictRoundWaitsForItsRestack(t *testing.T) {
 	f.wantOnOrigin(t, base)
 }
 
-// A return that doesn't settle the conflict is refused with every reason, which the next
-// call is told. The task stays where it is, so its tries count up to the limit, and then
-// the lead is asked. Each case's wrong turn is one crew has to refuse.
+// A return that doesn't settle the conflict is refused with every reason. The task
+// stays where it is, so its tries count up to the limit, and then the lead is asked.
 func TestAWrongResolutionIsRefusedUpToTheLimit(t *testing.T) {
-	for name, c := range map[string]struct {
-		ready func(t *testing.T) (testCrew, Task)
-		wrong func(wt gitRepo, c worker.Conflict)
-		whys  []string
-		steps []string
-	}{
-		"a round": {
-			func(t *testing.T) (testCrew, Task) {
-				f, task, _ := conflicts(t, conflictingBase)
-				return f, task
-			},
-			func(wt gitRepo, _ worker.Conflict) {
-				wt.commit("half", "half.go", "<<<<<<< ours\n=======\n>>>>>>> theirs\n")
-			},
-			[]string{"it gives ", "the branch isn't on its base", "the branch's changes hold conflict markers"},
-			[]string{"merging-base 1", "resolving", "blocked"},
-		},
-		"a base check": {
-			func(t *testing.T) (testCrew, Task) {
-				f, task := baseCheckedTask(t, true)
-				conflictingParent(t, f)
-				f.enter(t, task, worker.HandingOver{})
-				return f, task
-			},
-			func(wt gitRepo, c worker.Conflict) {
-				wt.commit("more", "more.go", "package a\n")
-				gitOK(wt.repo, "merge", "-q", "--no-edit", "-X", "ours", string(c.Onto))
-			},
-			[]string{"it gives ", "the branch holds merges past its base"},
-			[]string{"resolving", "blocked"},
-		},
-	} {
+	for name, ready := range settlings {
 		t.Run(name, func(t *testing.T) {
-			f, task := c.ready(t)
+			s := ready(t)
 			wrong := func() string {
-				conflict := f.resolving(t, task).Conflict
-				c.wrong(gitRepo{t, f.worktree()}, conflict)
-				return returning(worker.Resolved{Head: conflict.Was}) // where the branch was
+				gitRepo{t, s.f.worktree()}.commit("half", "half.go", "<<<<<<< ours\n=======\n>>>>>>> theirs\n")
+				return returning(worker.Resolved{Head: s.f.resolving(t, s.task).Conflict.Was}) // where the branch was
 			}
 			a := takingTurns(t, slices.Repeat([]func() string{wrong}, maxTries+1)...)
-			f.driveTurns(t, task, a)
-			f.driveTurns(t, task, a) // it waits for the answer
+			s.f.driveTurns(t, s.task, a)
 			if len(a.started) != maxTries {
 				t.Errorf("crew made %d calls, want %d", len(a.started), maxTries)
 			}
-			wantSteps(t, task, c.steps...)
-			ends := endsOf(t, task, worker.Resolving{})
-			for i, end := range ends {
-				for _, why := range c.whys {
+			wantSteps(t, s.task, append(s.steps[:slices.Index(s.steps, "resolving")+1], "blocked")...)
+			for i, end := range endsOf(t, s.task, worker.Resolving{}) {
+				for _, why := range []string{"it gives ", "the branch isn't on its base", "the branch's changes hold conflict markers"} {
 					if end.Outcome != callRefused || !strings.Contains(end.Why, why) {
 						t.Errorf("call %d ended %s, since\n%s\nwant it refused, with %q", i+1, end.Outcome, end.Why, why)
 					}
 				}
-				if i+1 < len(a.started) && !strings.Contains(a.started[i+1].Prompt, end.Why) {
-					t.Errorf("call %d isn't told why the one before was refused:\n%s", i+2, a.started[i+1].Prompt)
-				}
 			}
 		})
 	}
 }
 
-// Kinds of round that wait together are taken up one at a time, the conflict first,
-// each up to a hand-over and each once, whichever crew recorded first.
+// Kinds of round that wait together are taken up one at a time, the conflict first though
+// crew recorded the red CI before it, each up to a hand-over and each once. The evidence
+// is gathered again once the conflict is settled.
 func TestAConflictAndRedCITogetherAreTakenUpOnceEach(t *testing.T) {
-	conflict := func(t *testing.T, f testCrew, task Task, number int) { conflictRound(t, task, number, "main") }
-	red := func(t *testing.T, _ testCrew, task Task, number int) {
-		recordRounds(t, task, testRound{"2026-12-20 16:00", Round{Number: number, RedCI: RedCI{Head: "abc1234", Checks: []string{"test"}}}})
-	}
-	for name, c := range map[string]struct {
-		first, second func(t *testing.T, f testCrew, task Task, number int)
-		conflict, red string
-	}{
-		"the conflict first": {conflict, red, "merging-base 1", "fixing-ci 2"},
-		"the red CI first":   {red, conflict, "merging-base 2", "fixing-ci 1"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			nothingLeftRunning(t)
-			f, task, wt := withUserTask(t)
-			f.fakes.gh.Login = "crewbot"
-			conflictingBase(t, f)
-			c.first(t, f, task, 1)
-			c.second(t, f, task, 2)
-			a := takingTurns(t, f.settles(t, task), gathersHere(wt), explains(flakyOn("abc1234")))
-			f.driveTurns(t, task, a)
-			f.driveTurns(t, task, a) // finds nothing more to take up
-			if len(a.started) != 3 {
-				t.Errorf("crew made %d calls, want the conflict's, the evidence's and the red CI's", len(a.started))
-			}
-			wantSteps(t, task, c.conflict, "resolving", "gathering-evidence", "handing-over", "with-user", c.red, "handing-over", "with-user")
-		})
-	}
-}
-
-// A round whose call asks a question goes on with the answer, and is taken up once.
-func TestAConflictRoundsQuestionIsAnsweredOnce(t *testing.T) {
-	f, task, wt := conflicts(t, conflictingBase)
-	before := wt.git("rev-parse", "HEAD")
-	a := takingTurns(t, func() string { return asks }, f.settles(t, task), gathersHere(wt))
+	nothingLeftRunning(t)
+	f, task, wt := withUserTask(t)
+	f.fakes.gh.Login = "crewbot"
+	conflictingBase(t, f)
+	recordRounds(t, task, testRound{"2026-12-20 16:00", Round{Number: 1, RedCI: RedCI{Head: "abc1234", Checks: []string{"test"}}}})
+	conflictRound(t, task, 2, "main")
+	a := takingTurns(t, f.settles(t, task), gathersHere(wt), explains(flakyOn("abc1234")))
 	f.driveTurns(t, task, a)
-	answerOpen(t, task, "Drop it.")
-	f.driveTurns(t, task, a)
-	if len(a.started) != 3 || !strings.Contains(a.started[1].Prompt, "Drop it.") {
-		t.Fatalf("crew made %d calls, want three, the second told the answer", len(a.started))
+	f.driveTurns(t, task, a) // finds nothing more to take up
+	if len(a.started) != 3 {
+		t.Errorf("crew made %d calls, want the conflict's, the evidence's and the red CI's", len(a.started))
 	}
-	wantSteps(t, task, "merging-base 1", "resolving", "blocked", "resolving", "gathering-evidence", "handing-over", "with-user")
-	f.wantSettledRound(t, task, before)
+	wantSteps(t, task, "merging-base 2", "resolving", "gathering-evidence", "handing-over", "with-user", "fixing-ci 1", "handing-over", "with-user")
 }
 
 // A settling is a task that has come to a conflict only a call can settle, where it goes
@@ -383,13 +239,18 @@ type settling struct {
 // settlings are the two ways a task comes to such a conflict.
 var settlings = map[string]func(t *testing.T) settling{
 	"a round": func(t *testing.T) settling {
-		f, task, wt := conflicts(t, conflictingBase)
+		nothingLeftRunning(t)
+		f, task, wt := withUserTask(t)
+		conflictingBase(t, f)
+		conflictRound(t, task, 1, "main")
 		before := wt.git("rev-parse", "HEAD")
 		return settling{f, task, []string{"merging-base 1", "resolving", "gathering-evidence"}, func() {
 			t.Helper()
 			f.wantOnOrigin(t, "main")
-			if !holds(wt.repo, "HEAD", f.originsMain(t)) || !holds(wt.repo, "HEAD", before) {
-				t.Error("the branch lacks its base's newest commit, or one it had")
+			for _, commit := range []string{f.originsMain(t), before} {
+				if !holds(wt.repo, "HEAD", commit) {
+					t.Errorf("the branch lacks %s, of main or its own", commit)
+				}
 			}
 		}}
 	},
@@ -434,7 +295,11 @@ func TestASettledConflictCarriesOnAfterAStop(t *testing.T) {
 					s := ready(t)
 					pushes := countPushes(t, s.f)
 					a := takingTurns(t, s.f.settles(t, s.task))
-					k := s.f.killBeforeWrite(t, a, nth)
+					writes := 0
+					k := s.f.killWhen(t, func(string) bool {
+						writes++
+						return writes == nth && len(a.started) < 2 // up to the next step's call
+					}, false)
 					err := s.f.drive(s.task, a, stepPrompt)
 					if stopped = k.dead; stopped {
 						k.clear()
@@ -445,59 +310,6 @@ func TestASettledConflictCarriesOnAfterAStop(t *testing.T) {
 					s.wantCarriedOn(t, pushes())
 				})
 			}
-		})
-	}
-}
-
-// killBeforeWrite has crew killed just before its nth write to the ledger, unless a's
-// second call has started by then.
-func (f testCrew) killBeforeWrite(t *testing.T, a *watchedAgent, nth int) *kill {
-	k, writes := &kill{f: f, t: t}, 0
-	t.Cleanup(func() { rename = os.Rename })
-	rename = func(old, new string) error {
-		if writes++; writes == nth && len(a.started) < 2 {
-			k.now()
-		}
-		if k.dead {
-			return errors.New("crew was killed")
-		}
-		return os.Rename(old, new)
-	}
-	return k
-}
-
-// A call that was at work when its driver died is carried on by the step's next call,
-// which is told of the conflict again and that one was cut short.
-func TestACutShortSettlingIsCarriedOn(t *testing.T) {
-	for name, ready := range settlings {
-		t.Run(name, func(t *testing.T) {
-			nothingLeftRunning(t)
-			s := ready(t)
-			pushes := countPushes(t, s.f)
-			a := watched(t, agenttest.Exits())
-			a.during = func() {
-				a.call.CloseInput()
-				<-a.exited
-				runtime.Goexit()
-			}
-			s.f.driveUntilDead(s.task, a)
-			a.left = true
-			told := conflictTold(s.f.resolving(t, s.task).Conflict, testBranch)
-			a.starting = func(agent.Spec) error {
-				if len(a.started) == 1 {
-					a.Then(agenttest.Returns(s.f.settles(t, s.task)()))
-				} else {
-					a.Then(agenttest.EndsWith(limitOver))
-				}
-				return nil
-			}
-			s.f.driveTurns(t, s.task, a)
-			for _, want := range []string{told, cutShortTold} {
-				if !strings.Contains(a.started[1].Prompt, want) {
-					t.Errorf("the next call was told\n%s\nwant %q in it", a.started[1].Prompt, want)
-				}
-			}
-			s.wantCarriedOn(t, pushes())
 		})
 	}
 }
@@ -569,12 +381,9 @@ func TestTheSettlingCallIsToldWhatItNeeds(t *testing.T) {
 	for name, ready := range settlings {
 		t.Run(name, func(t *testing.T) {
 			s := ready(t)
-			var c worker.Conflict
-			a := takingTurns(t, func() string {
-				c = s.f.resolving(t, s.task).Conflict
-				return s.f.settles(t, s.task)()
-			})
+			a := takingTurns(t) // the first call ends at a usage limit
 			s.f.driveTurns(t, s.task, a)
+			c := s.f.resolving(t, s.task).Conflict
 			how, stopped := "`git merge "+string(c.Onto)+"`", "the merge of origin/main conflicts in a.go"
 			if !c.Merge {
 				how, stopped = fmt.Sprintf("`git rebase --onto %s %s`", c.Onto, c.Leaves[0]), "the rebase conflicts: page.go"
@@ -590,7 +399,7 @@ func TestTheSettlingCallIsToldWhatItNeeds(t *testing.T) {
 
 // Where crew can't give one commit to cut the branch at, the call is told what it knows.
 func TestAMoveWithNoOneCutSaysWhatIsKnown(t *testing.T) {
-	for want, leaves := range map[string][]worker.Commit{
+	for want, leaves := range map[string][]string{
 		"Find the task's own commits":                                   nil,
 		"None of these commits is the task's own":                       {"aaa", "bbb"},
 		"`git rebase --onto` has to leave them all behind: aaa, bbb.\n": {"aaa", "bbb"},

@@ -23,7 +23,7 @@ type move struct {
 }
 
 // conflict is what the moves to Resolving are given to settle.
-var conflict = Conflict{Was: "abc123", Onto: "def456", Leaves: []Commit{"789abc"}}
+var conflict = Conflict{Was: "abc123", Onto: "def456", Leaves: []string{"789abc"}}
 
 // moves is a row for every move in the machine. TestEveryMoveHasARow holds it
 // to the package's methods.

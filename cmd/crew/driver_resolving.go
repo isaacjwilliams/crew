@@ -21,18 +21,14 @@ func conflictTold(c worker.Conflict, branch string) string {
 	if c.Merge {
 		return fmt.Sprintf("Merge the base's newest commit into the branch: `git merge %s`. Never rebase, reset or amend: the branch has to keep every commit it had, up to %s. If that one is only on origin, bring it in first: `git merge --ff-only origin/%s`.", c.Onto, c.Was, branch)
 	}
-	var leaves []string
-	for _, commit := range c.Leaves {
-		leaves = append(leaves, string(commit))
-	}
 	var cut string
-	switch len(leaves) {
+	switch len(c.Leaves) {
 	case 0:
 		cut = "Find the task's own commits, from `git log` and the task file, and rebase only those."
 	case 1:
-		cut = fmt.Sprintf("%s is the last commit in the branch that isn't the task's own. Unless crew says below that it can't tell which are, run `git rebase --onto %s %[1]s`.", leaves[0], c.Onto)
+		cut = fmt.Sprintf("%s is the last commit in the branch that isn't the task's own. Unless crew says below that it can't tell which are, run `git rebase --onto %s %[1]s`.", c.Leaves[0], c.Onto)
 	default:
-		cut = fmt.Sprintf("None of these commits is the task's own, nor is any before them, so `git rebase --onto` has to leave them all behind: %s.", strings.Join(leaves, ", "))
+		cut = fmt.Sprintf("None of these commits is the task's own, nor is any before them, so `git rebase --onto` has to leave them all behind: %s.", strings.Join(c.Leaves, ", "))
 	}
 	return fmt.Sprintf(`Move the task's own commits, and no others, onto %s, the base's newest commit.
    - The branch was at %s. If that commit is only on origin, bring it in first: `+"`git merge --ff-only origin/%s`"+`.
@@ -105,7 +101,7 @@ func (d driver) recordResolved(c worker.Conflict) error {
 // onlyOwnCommits checks that the branch checked out in the worktree wt holds only
 // the task's own commits past start: no merge, and none of leaves or the commits
 // before them that start lacks, nor a copy a rebase made of one.
-func onlyOwnCommits(wt, start string, leaves []worker.Commit) error {
+func onlyOwnCommits(wt, start string, leaves []string) error {
 	merges, err := git(wt, "log", "--merges", "--format=%h (%s)", start+"..HEAD")
 	if err != nil {
 		return fmt.Errorf("crew couldn't read the branch's merges: %w", err)
@@ -121,11 +117,7 @@ func onlyOwnCommits(wt, start string, leaves []worker.Commit) error {
 		out, err := git(wt, append([]string{"log", "--format=%s%x00%an%x00%ae%x00%at"}, commits...)...)
 		return strings.Split(out, "\n"), err
 	}
-	var left []string
-	for _, commit := range leaves {
-		left = append(left, string(commit))
-	}
-	others, unread := identities(append(left, "--not", start)...)
+	others, unread := identities(append(slices.Clone(leaves), "--not", start)...)
 	past, unreadToo := identities("--reverse", start+"..HEAD")
 	if unread := errors.Join(unread, unreadToo); unread != nil {
 		return errors.Join(err, fmt.Errorf("crew couldn't read whose commits the branch holds: %w", unread))
