@@ -4,15 +4,15 @@ import (
 	"errors"
 	"slices"
 	"strings"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
 // SecurityFindings, a security_findings record, is what a security review found,
 // one finding an item. crew's driver writes it as the review returns, before
 // anything is fixed. The findings stay open until a SecurityReview written after
 // them says what was done about each.
-type SecurityFindings struct {
-	Findings []string `json:"findings"`
-}
+type SecurityFindings worker.SecurityReviewed
 
 func init() { registerPayload("security_findings", &SecurityFindings{}) }
 

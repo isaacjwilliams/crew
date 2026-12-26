@@ -31,7 +31,7 @@ func readSecurityReviewed(step worker.SecurityReviewing) reading {
 	return readResult(check, func(got *returned, r worker.SecurityReviewed) {
 		got.next = func(driver) (stepMove, []Payload, error) {
 			if len(r.Findings) > 0 {
-				return stepMove{"Found", step.Found(r)}, []Payload{&SecurityFindings{Findings: r.Findings}}, nil
+				return stepMove{"Found", step.Found(r)}, []Payload{(*SecurityFindings)(&r)}, nil
 			}
 			return stepMove{"Nothing", step.Nothing(r)}, []Payload{&SecurityReview{Findings: "/security-review found nothing."}}, nil
 		}
