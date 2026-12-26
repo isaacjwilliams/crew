@@ -675,6 +675,28 @@ func TestStepWorkWaitsOnOrigin(t *testing.T) {
 	}
 }
 
+// A return that waits on GitHub is still taken, with no new call, when the user
+// stops the task meanwhile and releases it.
+func TestDriverTakesAKeptReturnAfterAStop(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.OpeningPR{})
+	openingPRDoes(t, listsPRs)
+	a := watched(t, agenttest.Returns(prText))
+	f.fakes.gh.Down = true
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	f.stopAndRelease(t, task, a)
+	f.fakes.gh.Down = false
+
+	if err := f.driveWith(task, a); err == nil || err.Error() != cantRunReviewing {
+		t.Errorf("the driver = %v, want the move into reviewing made, then %q", err, cantRunReviewing)
+	}
+	if len(a.started) != 1 {
+		t.Errorf("the drivers started %d calls, want the one whose return waited", len(a.started))
+	}
+}
+
 // A fetch moves or drops the branches of the clone every task shares. Where a
 // child's own commits start on its parent's can be read only before it does, so
 // crew records that first, but not over a restack that's still open.
