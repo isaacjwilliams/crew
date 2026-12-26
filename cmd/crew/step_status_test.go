@@ -236,8 +236,7 @@ func TestADrivenTaskHasItsStepsStatusFromItsFirstStepToItsMerge(t *testing.T) {
 	reads("at its question", NeedsInput)
 
 	answerOpen(t, task, "Drop it.")
-	drive(during("once it's answered", Working, foundNone), during("in its first run", Working, foundNone),
-		gathers(checked(sha)), during("before its hand-over", Working, prText))
+	drive(during("once it's answered", Working, gathers(checked(sha))()), during("before its hand-over", Working, prText))
 	reads("handed over", PROpen)
 
 	f.enter(t, task, worker.Answering{})

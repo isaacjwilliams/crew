@@ -117,6 +117,16 @@ func (f testCrew) taskAt(t *testing.T, step worker.Step, fields ...string) Task 
 	return f.enter(t, f.task(t, fields...), step)
 }
 
+// implemented puts on record that task's implementing call returned.
+func (f testCrew) implemented(t *testing.T, task Task) Task {
+	t.Helper()
+	f.moves(t, task, "dispatch", worker.Implementing{})
+	records := recordsAfter(t, task, 0)
+	call := add(t, task, Record{Payload: &Called{Step: records[len(records)-1].ID, Role: agent.Implementer, Session: "implementing", Fresh: true, Host: f.Host}})
+	add(t, task, Record{Payload: &CallEnded{Call: call.ID, Outcome: callReturned, Exited: true, Turns: 1, Result: json.RawMessage(implementedPaging)}})
+	return task
+}
+
 // enter puts the task in step, in a committed ledger.
 func (f testCrew) enter(t *testing.T, task Task, step worker.Step) Task {
 	t.Helper()
@@ -187,8 +197,11 @@ func (f testCrew) recordCommits(t *testing.T, task Task, from string) []string {
 const (
 	foundOne  = `{"result":{"findings":["cmd/crew/a.go:1: a name that lies"]}}`
 	foundNone = `{"result":{"findings":[]}}`
-	addressed = `{"result":{"taken":[1],"declined":[]}}`
-	asks      = `{"question":"Keep the old flag?\nI'd drop it."}`
+	declined  = `{"result":{"taken":[],"declined":[{"finding":1,"why":"It says what it means."}]}}`
+	addressed = `{"result":{"taken":[],"declined":[]}}` // where nothing was found
+	// implementedPaging is an implementing call's return.
+	implementedPaging = `{"result":{"head":"abc1234","purpose":"People page through a long list.","summary":"Pages.","no_pin":"all new"}}`
+	asks              = `{"question":"Keep the old flag?\nI'd drop it."}`
 	// foundAndAsks is malformed: a return is a result or a question.
 	foundAndAsks = `{"result":{"findings":[]},"question":"Which?"}`
 )
@@ -196,10 +209,11 @@ const (
 // One start takes the task through three steps, to a question, and a second
 // finds it waiting.
 func TestDriverRunsATaskUntilItWaits(t *testing.T) {
+	nothingLeftRunning(t)
 	f := newTestCrew(t, "git")
-	task := f.taskAt(t, worker.Observing{})
+	task := f.taskAt(t, worker.Observing{}, "risk: high")
 	from, _ := git(f.Home, "rev-parse", "HEAD")
-	a := watched(t, agenttest.Returns(foundOne), agenttest.Returns(addressed), agenttest.Returns(asks))
+	a := watched(t, agenttest.Returns(foundOne), agenttest.Returns(declined), agenttest.Returns(asks))
 
 	if err := f.driveWith(task, a); err != nil {
 		t.Fatal(err)
@@ -238,6 +252,7 @@ func TestDriverRunsATaskUntilItWaits(t *testing.T) {
 // A question a call returns is asked as crew ask would ask it, and the task
 // waits on it. Who it's for in each case is TestAskedOnWorksOutWhoAsksAndWhoItWaitsOn's.
 func TestDriverAsksACallsQuestion(t *testing.T) {
+	nothingLeftRunning(t)
 	f := newTestCrew(t, "git")
 	_, task := f.goalTask(t)
 	f.enter(t, task, worker.Observing{})
@@ -270,6 +285,7 @@ func TestDriverAsksACallsQuestion(t *testing.T) {
 
 // Each call is on record, committed, before it starts, as its step asks.
 func TestDriverRecordsACallBeforeItStarts(t *testing.T) {
+	nothingLeftRunning(t)
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{}, "model: opus", "effort: high")
 	head := gitRepo{t, task.Worktree()}.git("rev-parse", "HEAD")
@@ -294,6 +310,9 @@ func TestDriverRecordsACallBeforeItStarts(t *testing.T) {
 		want := agent.Spec{Role: called.Role, Session: called.Session, Resume: !called.Fresh, Prompt: testPrompt(at.Stepped().Step), Model: called.Model, Effort: called.Effort,
 			Schema: spec.Schema, Dirs: []string{f.Home}, Output: f.path("runs", "p", testTask, r.ID+".jsonl"),
 			Group: proc.Group{Name: "crew-call-" + testTask + "-" + r.ID, Dir: task.Worktree()}}
+		if called.Role == agent.Observer { // it runs in a copy, with no way to the ledger
+			want.Dirs, want.Group.Dir = nil, observersCopy(task)
+		}
 		if !reflect.DeepEqual(spec, want) {
 			t.Errorf("the call started from %+v, want %+v", spec, want)
 		}
@@ -324,6 +343,7 @@ func TestDriverRecordsACallBeforeItStarts(t *testing.T) {
 // The fake agent's Cold is Claude Code's rule: idle over an hour with a context
 // of 100,000 tokens or more.
 func TestDriverChoosesEachCallsSession(t *testing.T) {
+	nothingLeftRunning(t)
 	const worked, large, small = "the-worker-session", 150_000, 2_000
 	type past struct {
 		call    Called
@@ -523,7 +543,7 @@ func TestDriverRecordsWhatEachCallSpent(t *testing.T) {
 // that is taken off what its first call spent.
 func TestDriverTakesNothingOfAReplacedSessionOffItsSuccessor(t *testing.T) {
 	f := newTestCrew(t, "git")
-	task := f.taskAt(t, worker.AddressingObserver{}, "model: opus", "effort: high")
+	task := f.taskAt(t, worker.AddressingObserver{}, "risk: high", "model: opus", "effort: high")
 	a := watched(t, agenttest.Returns(addressed), agenttest.Returns(asks), agenttest.Returns(asks))
 	if err := f.driveWith(task, a); err != nil { // to security-reviewing, a side call, and its question
 		t.Fatal(err)
@@ -574,6 +594,7 @@ func sameSpends(got, want []map[string]agent.Spend) bool {
 // A move is made from the last of a call's returns, and the next call waits for
 // that call to exit, which watchedAgent checks.
 func TestDriverMovesFromACallsLastReturn(t *testing.T) {
+	nothingLeftRunning(t)
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
 	done := make(chan struct{})
@@ -701,19 +722,19 @@ func TestDriverRefusesWorkItCouldLoseOrCantFind(t *testing.T) {
 		step  worker.Step
 		ready func(wt gitRepo) (ret string, why []string)
 	}{
-		"uncommitted changes": {worker.Observing{}, func(wt gitRepo) (string, []string) {
+		"uncommitted changes": {worker.ProposingSplit{}, func(wt gitRepo) (string, []string) {
 			wt.write("left.txt", "")
-			return foundNone, []string{dirty}
+			return splitNaming(wt.git("rev-parse", "HEAD")), []string{dirty}
 		}},
-		"uncommitted changes, with a question": {worker.Observing{}, func(wt gitRepo) (string, []string) {
+		"uncommitted changes, with a question": {worker.ProposingSplit{}, func(wt gitRepo) (string, []string) {
 			wt.write("left.txt", "")
 			return asks, []string{dirty}
 		}},
-		"a worktree git can't read": {worker.Observing{}, func(wt gitRepo) (string, []string) {
+		"a worktree git can't read": {worker.ProposingSplit{}, func(wt gitRepo) (string, []string) {
 			if err := os.WriteFile(wt.git("rev-parse", "--path-format=absolute", "--git-path", "index"), []byte("not an index"), 0o644); err != nil {
 				wt.t.Fatal(err)
 			}
-			return foundNone, []string{"crew couldn't check that the worktree is clean: exit status 128"}
+			return asks, []string{"crew couldn't check that the worktree is clean: exit status 128"}
 		}},
 		// Not a base-checked step, which would fail before its call starts.
 		"a HEAD git can't read": {worker.ProposingSplit{}, func(wt gitRepo) (string, []string) {
@@ -1167,6 +1188,7 @@ func (f testCrew) driveFailingWrite(t *testing.T, task Task, write, failure stri
 // The driver goes no further than a write it can't make: the call it was to
 // start, or the move it was to make.
 func TestDriverStopsAtAWriteItCantMake(t *testing.T) {
+	nothingLeftRunning(t)
 	for write, w := range driverWrites {
 		t.Run(write, func(t *testing.T) {
 			f := newTestCrew(t, "git")
@@ -1201,6 +1223,7 @@ func TestDriverPutsBackAWriteItCantMake(t *testing.T) {
 // After a call's record that couldn't be committed, a driver started again
 // starts the call.
 func TestDriverStartedAgainStartsTheCallItCouldntRecord(t *testing.T) {
+	nothingLeftRunning(t)
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
 	f.driveFailingWrite(t, task, "a call", "the commit")
@@ -1214,6 +1237,7 @@ func TestDriverStartedAgainStartsTheCallItCouldntRecord(t *testing.T) {
 
 // When the driver can't put the records back either, it says so too.
 func TestDriverSaysWhenItCantPutTheRecordsBack(t *testing.T) {
+	nothingLeftRunning(t)
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
 	a := watched(t, agenttest.Returns(foundOne))
@@ -1232,6 +1256,7 @@ func TestDriverSaysWhenItCantPutTheRecordsBack(t *testing.T) {
 
 // The driver records no move its step doesn't have, though another step does.
 func TestDriverRefusesAnotherStepsMove(t *testing.T) {
+	nothingLeftRunning(t)
 	swapReading(t, func(worker.Observing) reading {
 		return readAs(func(worker.Observed) stepMove { return stepMove{"Clean", worker.HandingOver{}} })
 	})
@@ -1251,6 +1276,7 @@ func TestDriverRefusesAnotherStepsMove(t *testing.T) {
 // A question's item and Log line come after its move is committed. When the
 // driver can't write them, the question is still asked, and the driver warns.
 func TestDriverAsksAQuestionItCantList(t *testing.T) {
+	nothingLeftRunning(t)
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
 	a := watched(t, agenttest.Returns(asks))
@@ -1272,6 +1298,7 @@ func TestDriverAsksAQuestionItCantList(t *testing.T) {
 // file would show a settled question unchecked: the driver lists the question
 // under the ledger lock it took for the move.
 func TestDriverListsAQuestionUnderItsMovesLock(t *testing.T) {
+	nothingLeftRunning(t)
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
 	a := watched(t, agenttest.Returns(asks))
@@ -1299,6 +1326,7 @@ func TestDriverListsAQuestionUnderItsMovesLock(t *testing.T) {
 // git may fail after it has committed, when a post-commit hook runs too long.
 // The driver takes the write as made, and carries on.
 func TestDriverCarriesOnWhenGitFailsAfterItCommits(t *testing.T) {
+	nothingLeftRunning(t)
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
 	a := watched(t, agenttest.Returns(asks)) // a question's move, after which the task waits
@@ -1340,6 +1368,7 @@ func TestDriverPutsBackRecordsGitDoesntTrack(t *testing.T) {
 }
 
 func TestOneDriverRunsATask(t *testing.T) {
+	nothingLeftRunning(t)
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
 	a := watched(t, agenttest.Returns(asks))
@@ -1360,6 +1389,7 @@ func TestOneDriverRunsATask(t *testing.T) {
 }
 
 func TestLedgerIsFreeWhileACallRuns(t *testing.T) {
+	nothingLeftRunning(t)
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
 	a := watched(t, agenttest.Returns(asks))

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -46,7 +47,12 @@ func launchPermissions(t *testing.T) map[string]*object {
 		}
 		return o.child("permissions")
 	}
+	reading, err := parseJSON([]byte(readOnlySettings))
+	if err != nil {
+		t.Fatal(err)
+	}
 	return map[string]*object{
+		"observer":  reading.(*object).child("permissions"),
 		"lead":      read("lead/.claude/settings.json"),
 		"goal lead": built(c.goalLeadSettings(p)),
 		"worker":    built(c.workerSettings(p)),
@@ -170,6 +176,56 @@ func TestRuleMatchesAsClaudeCodeDocumentsIt(t *testing.T) {
 	}
 }
 
+// The observer may read the change, and nothing else runs: with nobody to ask, a
+// command no rule covers is refused. What changes the task's work or GitHub is
+// denied by a rule, so it holds even where the user's own settings allow it.
+func TestObserverMayOnlyReadTheChange(t *testing.T) {
+	observer := launchPermissions(t)["observer"]
+	const worktree = "/work/p/task"
+	for want, lines := range map[string][]string{
+		"allowed by": {
+			"git diff --stat origin/main...HEAD",
+			"git diff origin/main...HEAD -- a.go | head -100",
+			"git log --oneline origin/main..HEAD",
+			"git show HEAD:a.go",
+		},
+		"denied by": {
+			"git commit -am x",
+			"git push",
+			"git push git@github.com:someone/p.git HEAD:main",
+			"cd " + worktree + " && git commit -am x",
+			"cd " + worktree + " && git push",
+			"git -C " + worktree + " commit -am x",
+			"git -C " + worktree + " push origin HEAD",
+			"git -c user.name=x commit -am x",
+			"git --git-dir=" + worktree + "/.git push origin HEAD",
+			"gh pr comment 1 --body x",
+			"gh pr create --fill",
+			"gh api repos/o/p/issues -f title=x",
+			"crew log task x",
+		},
+		"no rule": {
+			"rm a.go",
+			"sed -i s/a/b/ " + worktree + "/a.go",
+			"git checkout -- a.go",
+		},
+	} {
+		for _, line := range lines {
+			got := permissionFor(observer, line)
+			t.Logf("%-70s | %s", line, got)
+			if !strings.HasPrefix(got, want) {
+				t.Errorf("the observer's settings answer %q with %q, want %q", line, got, want)
+			}
+		}
+	}
+	deny, _ := observer.get("deny")
+	for _, tool := range []string{"Edit", "Write", "NotebookEdit"} {
+		if !slices.Contains(deny.([]any), any(tool)) {
+			t.Errorf("the observer's settings don't deny %s", tool)
+		}
+	}
+}
+
 const ownBranch, someSHA = "agent/task", "0123456789abcdef0123456789abcdef01234567"
 
 // No session crew launches lets a force push to another ref, a command that
@@ -199,7 +255,7 @@ func TestNoSessionAllowsAForcePushToAnotherRefOrAWriteOrAProgram(t *testing.T) {
 		"git grep --open-files-in-pager=sh x",
 		"git fetch --upload-pack='sh -c x' origin",
 	} {
-		for _, s := range []string{"lead", "goal lead", "worker", "gardener"} {
+		for _, s := range []string{"lead", "goal lead", "worker", "gardener", "observer"} {
 			v := permissionFor(sessions[s], line)
 			t.Logf("%-9s | %-100s | %s", s, line, v)
 			if strings.HasPrefix(v, "allowed") {

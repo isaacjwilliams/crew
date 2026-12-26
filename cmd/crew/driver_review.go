@@ -112,14 +112,15 @@ func (d driver) runReviewers(p taskPlace, step worker.Reviewing, earlier string)
 	return reviewed, nil
 }
 
-// dropReviewCopies removes the copies of the branch the task's reviewers read.
-// They sit beside its worktree, which a task crew has cleaned up no longer has.
+// dropReviewCopies removes the copies of the branch that the task's reviewers or
+// its observer read. They sit beside its worktree, which a task crew has cleaned
+// up no longer has.
 func (d driver) dropReviewCopies() error {
 	if d.task.Worktree() == "" {
 		return nil
 	}
 	if err := os.RemoveAll(reviewCopies(d.task)); err != nil {
-		return fail("crew can't remove the copies %s's reviewers read: %v", d.task.ID(), err)
+		return fail("crew can't remove the copies of %s's branch made for its review: %v", d.task.ID(), err)
 	}
 	return nil
 }

@@ -124,8 +124,8 @@ For every call, crew checks that the return decodes into its result type (a work
 | `ProposingSplit` | changes no code, and judges nothing: it returns a plan | session | there are two pieces or more; each says what the split question gives and carries some of the branch's own commits, and together they carry all of them; two that carry the same commits say which part each takes; a piece builds only on an earlier one | that each piece is one concern, and which part of a shared commit each takes: whoever answers the question judges |
 | `SizeQuestion` | waits | crew asks the question (`crew ask --split`'s record), with the branch's size and all the plan says | the choice in the `answered` record on it, never its words | |
 | `SplitChosen` | waits | crew asks the lead, or in a goal its goal lead, to open the pieces and abandon this task, and passes on what was said with the choice | nothing: the lead's abandon ends it | |
-| `Observing` | judges | side: role `casual-observer`, model `Light`, given the base ref and the summary `Implementing` returned | the return decodes | the findings: they're the observer's reading |
-| `AddressingObserver` | changes code | session | each finding is taken or declined; a taken one moved the head. crew logs "Pre-PR review: raised, taken" itself | that a declined finding's reason is right: the user reads the reasons in the PR |
+| `Observing` | judges | side: role `casual-observer`, model `Light`, in a copy of the branch made for the call, given the base ref and the purpose `Implementing` returned, and not its summary, which can hold the worker's reasoning | no finding is empty. Its commits and edits go with the copy | the findings: they're the observer's reading |
+| `AddressingObserver` | changes code | session | each finding is named once, taken in a commit a call of this step made or declined with a reason. The return the `call_ended` keeps holds the counts and the reasons | that a declined finding's reason is right: the user reads the reasons in the PR |
 | `SecurityReviewing` | judges; high risk only | side: role `implementer`, `/security-review` | the return decodes; crew records the `security_review` from it before any fix | its content |
 | `AddressingSecurity` | changes code | session | each finding is taken or declined; a taken one moved the head, and owes a review (`Addressed`), while every finding declined moved none and owes none (`AllDeclined`). crew records what was done about each as the `security_review`'s outcome | that a declined finding's reason is right: the user reads the reasons in the PR |
 | `GatheringEvidence` | judges: runs each criterion's check, and never commits | session | an item per criterion, naming a commit that holds the branch's own work as it is now (`crew hand-over`'s checks, run early), and `Held` for each; a user check only where a `user_check` record allows one; the head hasn't moved: a call whose commit changed the branch's own work enters the step again (`Committed`), and one that returned leaving an uncommitted change waits for the lead's answer about it. crew records an `evidence` record for each criterion, in the commit with the move, and one whose check failed says so | that the output is what the command printed, and that `Held` is true: crew doesn't rerun checks. The PR shows the output for the user to judge |
@@ -734,8 +734,12 @@ type (
 		Findings []string `json:"findings"` // none: nothing wrong
 	}
 	Addressed struct { // the observer's findings, or the security review's
-		Taken    []int      `json:"taken"`
+		Taken    []Taken    `json:"taken"`
 		Declined []Declined `json:"declined"`
+	}
+	Taken struct {
+		Finding int    `json:"finding"`
+		Commit  Commit `json:"commit"` // the one that fixed it
 	}
 	Declined struct {
 		Finding int    `json:"finding"`

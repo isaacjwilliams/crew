@@ -16,7 +16,9 @@ import (
 func TestStepPromptsExplainEveryField(t *testing.T) {
 	f, task, _ := gatheringTask(t)
 	f.failsChecks(t, task, worker.FixingEvidence{}, 2) // which FixingEvidence's prompt gives
-	for _, step := range []worker.Caller{worker.Implementing{}, worker.Exhaling{}, worker.ProposingSplit{}, worker.GatheringEvidence{}, worker.FixingEvidence{}, worker.Answering{}, worker.Trying{}} {
+	f.implemented(t, task)                             // which Observing's gives the purpose of
+	for _, step := range []worker.Caller{worker.Implementing{}, worker.Exhaling{}, worker.ProposingSplit{}, worker.Observing{}, worker.AddressingObserver{},
+		worker.GatheringEvidence{}, worker.FixingEvidence{}, worker.Answering{}, worker.Trying{}} {
 		t.Run(step.Name(), func(t *testing.T) {
 			prompt, err := stepPrompt(task, step)
 			if err != nil {
@@ -211,6 +213,13 @@ func TestStepPromptsAgreeWithTheImplementersProfile(t *testing.T) {
 			"what a person gets from it, described as the task's Goal would, not by what the code changes",
 			"a piece starts from the code already written rather than rebuilding it",
 			"why it should come back clean on its own: it has one concern, and it's under `MAX_PR_LINES`",
+		},
+		worker.AddressingObserver{}: {
+			"If it's right, fix it (a separate commit is fine).",
+			"If it's right but its fix would cross a bound",
+			"naming the finding and the bound",
+			"If you disagree, don't change the code",
+			"with your reason from the code",
 		},
 		// All of the profile's spike workflow but its two crew commands.
 		worker.Trying{}: {

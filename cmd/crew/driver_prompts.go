@@ -67,6 +67,21 @@ var worked = map[string]func(Task) (string, error){
 		}
 		return own.since, nil
 	},
+	"PURPOSE": func(t Task) (string, error) {
+		records, err := t.Records()
+		if err != nil {
+			return "", err
+		}
+		implemented, ok := lastResult[worker.Implemented](records, worker.Implementing{})
+		if !ok {
+			return "", fail("crew can't say what %s's change is for: no call that implemented it has said", t.ID())
+		}
+		return implemented.Purpose, nil
+	},
+	"OBSERVERS_FINDINGS": func(t Task) (string, error) {
+		records, err := t.Records()
+		return numbered(observersFindings(records)), err
+	},
 	"FAILED_CHECKS": failedChecks,
 	"COMMENTS":      commentsTold,
 }

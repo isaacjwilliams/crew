@@ -156,9 +156,16 @@ type (
 	Observed struct {
 		Findings []string `json:"findings"` // none: nothing wrong
 	}
-	Addressed struct { // the observer's findings, or the security review's
-		Taken    []int      `json:"taken"`
+	// Addressed is what was done about the observer's findings, or the security
+	// review's. It names each finding once, by its number in the list its prompt
+	// gives, from 1.
+	Addressed struct {
+		Taken    []Taken    `json:"taken"`
 		Declined []Declined `json:"declined"`
+	}
+	Taken struct {
+		Finding int    `json:"finding"`
+		Commit  Commit `json:"commit"` // the one that fixed it, in full
 	}
 	Declined struct {
 		Finding int    `json:"finding"`

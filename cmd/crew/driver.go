@@ -96,7 +96,8 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 	// Before a restack is settled: the branch of a task that's over is no longer
 	// crew's to move.
 	if ongoing && p.over != nil {
-		// A review cut short leaves its copies for the next, and none comes now.
+		// A review cut short, or an observer, leaves its copies for the next, and none
+		// comes now.
 		if err := d.dropReviewCopies(); err != nil {
 			return false, err
 		}
@@ -238,6 +239,14 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 	switch s := place.step.(type) {
 	case worker.Exhaling:
 		if d.task.PrePRReviewOff() {
+			return &stepMove{"Skipped", s.Skipped()}, nil
+		}
+	case worker.Observing:
+		if d.task.PrePRReviewOff() {
+			return &stepMove{"Skipped", s.Skipped()}, nil
+		}
+	case worker.SecurityReviewing:
+		if d.task.Risk() != RiskHigh {
 			return &stepMove{"Skipped", s.Skipped()}, nil
 		}
 	case worker.GatheringEvidence:

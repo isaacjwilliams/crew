@@ -282,9 +282,10 @@ func (GatheringEvidence) baseChecked() {}
 func (Reviewing) baseChecked()         {}
 func (HandingOver) baseChecked()       {}
 
-// FixingEvidence, AddressingReview and AddressingSecurity aren't BaseChecked:
-// each works on the head the judging step before it read, so a rebase inside
-// it would move the head under the findings or failed checks it was given.
+// FixingEvidence, AddressingObserver, AddressingReview and AddressingSecurity
+// aren't BaseChecked: each works on the head the judging step before it read, so
+// a rebase inside it would move the head under the findings or failed checks it
+// was given.
 
 // The steps that wait on someone, then the two that end a task.
 

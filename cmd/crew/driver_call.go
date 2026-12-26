@@ -108,11 +108,15 @@ func (d driver) runsDir() string { return d.path("runs", d.task.Project(), d.tas
 // call can find its output and its processes too.
 func (d driver) spec(call Record) agent.Spec {
 	called := call.Called()
-	dir := d.task.Worktree()
-	if called.Role == agent.Reviewer {
+	dir, dirs := d.task.Worktree(), []string{d.Home}
+	switch called.Role {
+	case agent.Reviewer:
 		// A reviewer works in its copy, where its brief says to read. Codex's is no
 		// agent call, so this one is Claude's.
 		dir = reviewCopy(d.task, reviewerClaude)
+	case agent.Observer:
+		// Home holds the brief, which the observer isn't to read.
+		dir, dirs = observersCopy(d.task), nil
 	}
 	return agent.Spec{
 		Role:    called.Role,
@@ -120,7 +124,7 @@ func (d driver) spec(call Record) agent.Spec {
 		Resume:  !called.Fresh,
 		Model:   called.Model,
 		Effort:  called.Effort,
-		Dirs:    []string{d.Home},
+		Dirs:    dirs,
 		Output:  filepath.Join(d.runsDir(), call.ID+".jsonl"),
 		Group:   proc.Group{Name: "crew-call-" + d.task.ID() + "-" + call.ID, Dir: dir},
 	}
@@ -154,7 +158,8 @@ func stepOf(records []Record, call Record) *Stepped {
 // A call that didn't return has its end on record only once nothing it started
 // runs, so no other call starts beside what it left. What a call that returned
 // leaves running, a dev server say, is left for the next call, even when crew
-// refused the return. (pickUp has ended what its call left by now.)
+// refused the return. The observer's is ended all the same, since its copy of the
+// branch goes with its call. (pickUp has ended what its call left by now.)
 func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) error {
 	ended.Call, ended.Usage = call.ID, spentAlone(p.records, call.Called().Session, ended.Usage)
 	over, err := d.overNow()
@@ -168,14 +173,21 @@ func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) 
 	if s, ok := p.step.(worker.Reviewing); ok {
 		return d.finishReviewer(s, call, ended, got)
 	}
-	switch ended.Outcome {
-	case callReturned, callRefused:
-		// It returned either way, so what it left running is left alone.
-		ended = d.check(p, call, ended, got)
-	default:
+	gaveReturn := ended.Outcome == callReturned || ended.Outcome == callRefused
+	observed := call.Called().Role == agent.Observer
+	if observed || !gaveReturn {
 		if err := endAll(d.spec(call).Group); err != nil {
 			return d.noEnd(p.step, call, err)
 		}
+	}
+	if observed {
+		if err := d.dropReviewCopies(); err != nil {
+			return d.noEnd(p.step, call, err)
+		}
+	}
+	if gaveReturn {
+		ended = d.check(p, call, ended, got)
+	} else {
 		// Read only now, since what the call left could commit until it ended.
 		ended.Head, _ = branchHead(d.task)
 	}
@@ -226,7 +238,7 @@ var endCallGroup = proc.Group.End
 // that can't start has ended too: it failed. run fails only when crew can't read
 // what the call did, or can't end it, since then it can't say how it ended.
 func (d driver) run(spec agent.Spec, read reading) (CallEnded, returned, error) {
-	call, err := d.agent.Start(spec)
+	call, err := d.start(spec)
 	if err != nil {
 		return CallEnded{Outcome: callFailed, Why: "it didn't start: " + err.Error()}, returned{}, nil
 	}
@@ -243,6 +255,17 @@ func (d driver) run(spec agent.Spec, read reading) (CallEnded, returned, error) 
 	}
 	ended, got := read.end(last, crash, spec)
 	return ended, got, nil
+}
+
+// start starts the call spec describes. The observer's starts in a fresh copy of
+// the branch.
+func (d driver) start(spec agent.Spec) (agent.Call, error) {
+	if spec.Role == agent.Observer {
+		if err := d.freshObserversCopy(); err != nil {
+			return nil, err
+		}
+	}
+	return d.agent.Start(spec)
 }
 
 // cantRead is why crew can't say how the call spec started ended: err, which

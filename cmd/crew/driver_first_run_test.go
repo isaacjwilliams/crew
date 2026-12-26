@@ -220,11 +220,11 @@ func wantRefusal(t *testing.T, err error, whys ...string) {
 }
 
 // From dispatch, the driver runs the implementing call, the exhale in the same
-// session, then crew's size check, and the ledger keeps what each call returned:
-// the pin, and the exhale's counts. An implementing return its check refuses
-// (TestCheckImplemented has the reasons) is asked for again. Origin has none of
-// the commits, and is out of reach.
-func TestDriverRunsAFirstRunToItsSizeCheck(t *testing.T) {
+// session, crew's size check, then the observer, and the ledger keeps what each
+// call returned: the pin, and the exhale's counts. An implementing return its
+// check refuses (TestCheckImplemented has the reasons) is asked for again.
+// Origin has none of the commits, and is out of reach.
+func TestDriverRunsAFirstRunToItsObserver(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Implementing{}, "kind: fix")
 	wt := gitRepo{t, task.Worktree()}
@@ -245,7 +245,7 @@ func TestDriverRunsAFirstRunToItsSizeCheck(t *testing.T) {
 	if got, want := movesOf(t, task), []string{"Implemented", "Exhaled", "Under"}; !slices.Equal(got, want) {
 		t.Fatalf("the task moved by %q, want %q", got, want)
 	}
-	for _, call := range calls[1:] {
+	for _, call := range calls[1:3] {
 		if !call.Resume || call.Session != calls[0].Session {
 			t.Errorf("a call ran in session %s (resumed: %t), want the first call's, %s", call.Session, call.Resume, calls[0].Session)
 		}
@@ -264,20 +264,64 @@ func TestDriverRunsAFirstRunToItsSizeCheck(t *testing.T) {
 	}
 }
 
-// With the task's pre-PR passes off, the first run goes from implementing to
-// the size check with no exhale call.
-func TestDriverSkipsAnExhaleThatsOff(t *testing.T) {
-	f := newTestCrew(t, "git")
-	task := f.taskAt(t, worker.Implementing{}, "pre_pr_review: no")
-	f.driveTurns(t, task, takingTurns(t, func() string {
-		return returning(worker.Implemented{Purpose: "paging", Head: gitRepo{t, task.Worktree()}.commits("change")[0], NoPin: "all new"})
-	}))
-	if got, want := movesOf(t, task), []string{"Implemented", "Skipped", "Under"}; !slices.Equal(got, want) {
-		t.Errorf("the task moved by %q, want %q", got, want)
+// Between implementing and evidence, a task's pre_pr_review and its risk say
+// which passes run. When the observer finds nothing, nobody is asked to act on
+// it.
+func TestDriverRunsThePassesATaskAsksFor(t *testing.T) {
+	for name, c := range map[string]struct {
+		fields []string
+		moves  []string
+		calls  []string
+	}{
+		"off, below high risk": {[]string{"risk: medium", "pre_pr_review: no"}, []string{"Implemented", "Skipped", "Under", "Skipped", "Skipped"}, []string{"implementing", "gathering-evidence"}},
+		"on, below high risk":  {[]string{"risk: medium", "pre_pr_review: yes"}, []string{"Implemented", "Exhaled", "Under", "Nothing", "Skipped"}, []string{"implementing", "exhaling", "observing", "gathering-evidence"}},
+		// Its next call is the security review's, which the driver has no prompt for yet.
+		"off, at high risk": {[]string{"risk: high", "pre_pr_review: no"}, []string{"Implemented", "Exhaled", "Under", "Nothing"}, []string{"implementing", "exhaling", "observing"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, worker.Implementing{}, c.fields...)
+			f.driveTurns(t, task, passing(t, task))
+			if got := movesOf(t, task); !slices.Equal(got, c.moves) {
+				t.Errorf("the task moved by %q, want %q", got, c.moves)
+			}
+			if got := stepsCalled(t, task); !slices.Equal(got, c.calls) {
+				t.Errorf("the calls were of %q, want %q", got, c.calls)
+			}
+		})
 	}
-	if ends := endsOf(t, task, worker.Exhaling{}); len(ends) != 0 {
-		t.Errorf("the exhale made %d calls, want none", len(ends))
+}
+
+// passing is an agent whose calls each find nothing wrong, up to a call to
+// gather evidence, which ends at a usage limit.
+func passing(t *testing.T, task Task) *watchedAgent {
+	a := watched(t)
+	a.starting = func(agent.Spec) error {
+		switch lastStep(t, task) {
+		case "implementing":
+			a.Then(agenttest.Returns(returning(worker.Implemented{Purpose: "paging", Head: gitRepo{t, task.Worktree()}.commits("change")[0], NoPin: "all new"})))
+		case "exhaling":
+			a.Then(agenttest.Returns(exhaled(0, 0, "")))
+		case "gathering-evidence":
+			a.Then(agenttest.EndsWith(limitOver))
+		default:
+			a.Then(agenttest.Returns(foundNone))
+		}
+		return nil
 	}
+	return a
+}
+
+// stepsCalled are the steps the task's calls were made in, oldest first.
+func stepsCalled(t *testing.T, task Task) (steps []string) {
+	t.Helper()
+	records := recordsAfter(t, task, 0)
+	for _, r := range records {
+		if r.Called() != nil {
+			steps = append(steps, stepOf(records, r).Step)
+		}
+	}
+	return steps
 }
 
 // An exhale's call starts on a branch that holds the base, even when the base
@@ -369,7 +413,7 @@ func TestExhaleCountsAreHeldToItsCommits(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f, task := baseCheckedTask(t, false)
 			parentGetsCommits(t, f)
-			f.enter(t, task, worker.Exhaling{})
+			f.enter(t, f.implemented(t, task), worker.Exhaling{})
 			var turns []func() string
 			for _, turn := range c.turns {
 				turns = append(turns, func() string { turn.does(gitRepo{t, f.worktree()}); return turn.ret })

@@ -184,15 +184,15 @@ func TestDriverRunsAStepsCallAgain(t *testing.T) {
 			{"a", callReturned, refusalTold(noResultDirty)},
 			{"b", callReturned, afterWorker},
 		}},
-		"a side call refused": {sideStep, []try{tryRefusedDirty, tryFound, tryAsks}, nil, []made{
+		"a side call refused": {sideStep, []try{tryRefused, tryFound, tryAsks}, nil, []made{
 			{"a", callRefused, told(sideStep)},
-			{"a", callReturned, refusalTold(noResultDirty)},
+			{"a", callReturned, refusalTold(noResult)},
 			{"b", callReturned, afterSide},
 		}},
-		"a side call refused twice, for other reasons": {sideStep, []try{tryRefusedDirty, tryRefused, tryFound, tryAsks}, nil, []made{
+		"a side call refused twice, for other reasons": {sideStep, []try{tryRefused, {outcome: agenttest.Returns(foundAndAsks)}, tryFound, tryAsks}, nil, []made{
 			{"a", callRefused, told(sideStep)},
-			{"a", callRefused, refusalTold(noResultDirty)},
-			{"a", callReturned, refusalTold(noResult)},
+			{"a", callRefused, refusalTold(noResult)},
+			{"a", callReturned, refusalTold("it holds both a result and a question")},
 			{"b", callReturned, afterSide},
 		}},
 		"a worker call refused, then failed": {workerStep, []try{tryRefusedDirty, tryFails, tryAddressed, tryAsks}, nil, []made{
@@ -201,10 +201,10 @@ func TestDriverRunsAStepsCallAgain(t *testing.T) {
 			{"a", callReturned, told(workerStep, refusalTold(noResultDirty))},
 			{"b", callReturned, afterWorker},
 		}},
-		"a side call refused, then failed": {sideStep, []try{tryRefusedDirty, tryFails, tryFound, tryAsks}, nil, []made{
+		"a side call refused, then failed": {sideStep, []try{tryRefused, tryFails, tryFound, tryAsks}, nil, []made{
 			{"a", callRefused, told(sideStep)},
-			{"a", callFailed, refusalTold(noResultDirty)},
-			{"b", callReturned, told(sideStep, refusalTold(noResultDirty))},
+			{"a", callFailed, refusalTold(noResult)},
+			{"b", callReturned, told(sideStep, refusalTold(noResult))},
 			{"c", callReturned, afterSide},
 		}},
 		"a worker call that dies": {workerStep, []try{tryExitsMidTurn, tryAddressed, tryAsks}, nil, []made{
@@ -223,10 +223,10 @@ func TestDriverRunsAStepsCallAgain(t *testing.T) {
 			{"a", callReturned, told(workerStep, refusalTold(noResultDirty), cutShortTold)},
 			{"b", callReturned, afterWorker},
 		}},
-		"a side call refused, then dying after a turn": {sideStep, []try{tryRefusedDirty, tryDies, tryFound, tryAsks}, nil, []made{
+		"a side call refused, then dying after a turn": {sideStep, []try{tryRefused, tryDies, tryFound, tryAsks}, nil, []made{
 			{"a", callRefused, told(sideStep)},
-			{"a", callDied, refusalTold(noResultDirty)},
-			{"b", callReturned, told(sideStep, refusalTold(noResultDirty), cutShortTold)},
+			{"a", callDied, refusalTold(noResult)},
+			{"b", callReturned, told(sideStep, refusalTold(noResult), cutShortTold)},
 			{"c", callReturned, afterSide},
 		}},
 		"a side call that dies, then failed": {sideStep, []try{tryDies, tryFails, tryFound, tryAsks}, nil, []made{
@@ -265,10 +265,10 @@ func TestDriverRunsAStepsCallAgain(t *testing.T) {
 			{"b", callReturned, told(workerStep, refusalTold(noResultDirty))},
 			{"c", callReturned, afterWorker},
 		}},
-		"a side call refused, whose session is gone": {sideStep, []try{tryRefusedDirty, tryCannotResume, tryFound, tryAsks}, nil, []made{
+		"a side call refused, whose session is gone": {sideStep, []try{tryRefused, tryCannotResume, tryFound, tryAsks}, nil, []made{
 			{"a", callRefused, told(sideStep)},
-			{"a", callCannotResume, refusalTold(noResultDirty)},
-			{"b", callReturned, told(sideStep, refusalTold(noResultDirty))},
+			{"a", callCannotResume, refusalTold(noResult)},
+			{"b", callReturned, told(sideStep, refusalTold(noResult))},
 			{"c", callReturned, afterSide},
 		}},
 		"a worker call answered, whose session is gone": {workerStep, []try{tryAsks, tryCannotResume, tryAddressed, tryAsks}, []string{"Drop it."}, []made{
@@ -286,7 +286,7 @@ func TestDriverRunsAStepsCallAgain(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			task := f.taskAt(t, c.step)
+			task := f.taskAt(t, c.step, "risk: high")
 			wantMade(t, f.driveTries(t, task, c.tries, c.answers...), c.want)
 		})
 	}
@@ -317,9 +317,9 @@ func TestDriverAsksAtTheRetryLimit(t *testing.T) {
 			{"a", callRefused, refusalTold(noResult)},
 			{"a", callReturned, answerTold(workerAsks, answer)},
 		}},
-		"a side call": {sideStep, []try{tryRefusedDirty, tryRefused, tryRefused, tryAsks}, sideAsks, []made{
+		"a side call": {sideStep, []try{tryRefused, tryRefused, tryRefused, tryAsks}, sideAsks, []made{
 			{"a", callRefused, told(sideStep)},
-			{"a", callRefused, refusalTold(noResultDirty)},
+			{"a", callRefused, refusalTold(noResult)},
 			{"a", callRefused, refusalTold(noResult)},
 			{"b", callReturned, told(sideStep, answerTold(sideAsks, answer))},
 		}},
@@ -373,7 +373,7 @@ func TestDriverAsksAtTheRetryLimit(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			task := f.taskAt(t, c.step)
+			task := f.taskAt(t, c.step, "risk: high")
 			wantMade(t, f.driveTries(t, task, c.tries, answer), c.want)
 			questions, err := task.Questions()
 			if err != nil || len(questions) != 2 {
