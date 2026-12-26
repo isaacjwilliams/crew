@@ -265,8 +265,12 @@ func TestRedCITakesUpEveryRoundOfItsKindOnce(t *testing.T) {
 	}, 1)
 	wantAnswered(t, task, []string{"5", "6", "7"})
 	wantSteps(t, task, "fixing-ci 3", "blocked", "fixing-ci", "handing-over", "with-user", "answering 4", "handing-over", "with-user")
-	if got := lastPending(recordsAfter(t, task, 0), worker.MergingBase{}); got != 3 {
+	records := recordsAfter(t, task, 0)
+	if got := lastPending(records, worker.MergingBase{}); got != 3 {
 		t.Errorf("the round pending for its conflict is %d, want 3", got)
+	}
+	if got := takenUpThrough(steppedInOrder(records), worker.Reviewing{}); got != 0 {
+		t.Errorf("a move took up review requests up to round %d, want none to", got)
 	}
 }
 
