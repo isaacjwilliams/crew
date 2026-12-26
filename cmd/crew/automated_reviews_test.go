@@ -91,6 +91,24 @@ func (rs *testRecords) review(t *testing.T, at string, r AutomatedReview, findin
 	return ids
 }
 
+// raised adds the records of reviews with these findings, numbered from 1, and
+// returns the IDs of the findings' records by the findings' names, "1.1" say. The
+// Repeats of each finding is such a name.
+func (rs *testRecords) raised(t *testing.T, reviews ...[]testFinding) map[string]string {
+	t.Helper()
+	ids := map[string]string{}
+	for i, findings := range reviews {
+		findings = slices.Clone(findings)
+		for k := range findings {
+			findings[k].Repeats = ids[findings[k].Repeats]
+		}
+		for k, id := range rs.review(t, "2026-11-20 10:00", AutomatedReview{Number: i + 1, Reviewers: reviewers}, findings...) {
+			ids[fmt.Sprintf("%d.%d", i+1, k+1)] = id
+		}
+	}
+	return ids
+}
+
 // handled is the finding with the outcome of an author that agrees with its
 // reviewer: its severity and labels as they are, and what was done in fields.
 func handled(f Finding, kind Outcome, h worker.Handling) testFinding {

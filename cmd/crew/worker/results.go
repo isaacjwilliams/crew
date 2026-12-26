@@ -297,7 +297,7 @@ type (
 	}
 	Answered struct {
 		Replies     []Reply    `json:"replies"`
-		Decided     []Decided  `json:"decided,omitempty"`      // findings left for the user that a comment decides
+		Decided     []Decided  `json:"decided,omitempty"`      // findings not wholly fixed that a comment decides
 		Split       *SplitPlan `json:"split,omitempty"`        // pieces proposed because a comment asked for a split
 		SplitChosen bool       `json:"split_chosen,omitempty"` // a comment chose them
 	}

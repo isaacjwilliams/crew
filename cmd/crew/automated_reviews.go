@@ -5,6 +5,7 @@ package main
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -118,15 +119,14 @@ type raisedDefect []recordedDefect
 
 // raisedDefects are the defects the reviews raised, which go oldest first. Findings
 // are of one defect when one repeats the other or the author matched them, however
-// many steps that takes. A mark the author rejected doesn't count: judged leaves it
-// out.
+// many steps that takes.
 func raisedDefects(reviews []recordedReview) []raisedDefect {
 	var defects []raisedDefect
 	for _, review := range reviews {
 		for _, latest := range review.defects() {
 			var repeated []string
 			for _, f := range latest.raised() {
-				repeated = append(repeated, f.judged().Repeats)
+				repeated = append(repeated, f.repeated(reviews))
 			}
 			var others []raisedDefect
 			var defect raisedDefect
@@ -162,6 +162,11 @@ func (d raisedDefect) findings() (all []recordedFinding) {
 	return all
 }
 
+// awaitsUser: a review shows the defect as waiting on the user.
+func (d raisedDefect) awaitsUser() bool {
+	return slices.ContainsFunc(d, func(raised recordedDefect) bool { return raised.judged().awaitsUser() })
+}
+
 // A recordedFinding is a finding's record, with its review's number and the
 // records of its outcome and the user's decision, when it has them.
 type recordedFinding struct {
@@ -176,6 +181,41 @@ func (f recordedFinding) sameAs() string {
 		return ""
 	}
 	return f.outcome.Outcome().SameAs
+}
+
+// name is what people and agents call the finding: "2.1", say.
+func (f recordedFinding) name() string {
+	return fmt.Sprintf("%d.%d", f.reviewNumber, f.Finding().Number)
+}
+
+// repeated is the ID of the earlier finding this one repeats, or "". A mark the
+// author rejected doesn't count. A finding recorded before findings named the one
+// they repeat has only the number of the review it's still open from. That tells
+// which finding it repeats when the review left just one for the user.
+func (f recordedFinding) repeated(reviews []recordedReview) string {
+	finding := f.judged()
+	from := finding.Outcome.StillOpenFrom
+	if finding.Repeats != "" || from == 0 {
+		return finding.Repeats
+	}
+	var left []string
+	for _, r := range reviews {
+		for _, earlier := range r.findings {
+			if earlier.reviewNumber == from && earlier.judged().Outcome.Kind == OutcomeLeftForUser {
+				left = append(left, earlier.ID)
+			}
+		}
+	}
+	if len(left) != 1 {
+		return ""
+	}
+	return left[0]
+}
+
+// decidable: the user can still decide something of the finding. It has an
+// outcome, which doesn't show that the finding was wholly fixed.
+func (f recordedFinding) decidable() bool {
+	return f.outcome != nil && !f.outcome.Outcome().whollyFixed()
 }
 
 // judged is the finding with what followed it: its outcome, and whether the
@@ -518,12 +558,16 @@ func (r AutomatedReview) fixedMustOrShouldFix() bool {
 func (r AutomatedReview) AwaitingUser() int {
 	n := 0
 	for _, f := range r.Findings {
-		if f.Outcome.leftForUser() && !f.Decided {
+		if f.awaitsUser() {
 			n++
 		}
 	}
 	return n
 }
+
+// awaitsUser: the finding is left for the user, in whole or in part, and the user
+// hasn't decided it yet.
+func (f Finding) awaitsUser() bool { return f.Outcome.leftForUser() && !f.Decided }
 
 // mustOrShouldFix: the finding is held at must fix or should fix, whatever its
 // labels.

@@ -128,7 +128,7 @@ func wantAnswered(t *testing.T, task Task, want ...[]string) {
 }
 
 // The comments in hand are a conversation comment and an inline one that share
-// an ID.
+// an ID. Finding 1.1 is left for the user, and 2.1 repeats it.
 func TestCheckAnswered(t *testing.T) {
 	inline := worker.Reply{Comment: "inline comment 5", Text: "Renamed."}
 	both := append(repliesTo("5"), inline)
@@ -144,18 +144,21 @@ func TestCheckAnswered(t *testing.T) {
 			[]string{`it replies to "comment 99", which isn't the name of a comment this step was given`}},
 		"an empty one": {worker.Answered{Replies: []worker.Reply{{Comment: "comment 5", Text: " "}, inline}},
 			[]string{"its reply to comment 5 is empty (text)"}},
-		"a decision on a finding": {worker.Answered{Replies: both, Decided: []worker.Decided{{Finding: "1.2", Decision: "take it"}}},
-			[]string{"it sets decided, which crew does nothing with yet. Record the user's decision with crew user-decided, and leave decided out"}},
+		"an empty decision": {worker.Answered{Replies: both, Decided: deciding(" ", "1.1")},
+			[]string{"its decision on finding 1.1 is empty (decision)"}},
+		"two decisions on one defect": {worker.Answered{Replies: both, Decided: deciding("take it", "1.1", "2.1")},
+			[]string{"it decides one defect twice, as finding 1.1 and as finding 2.1"}},
 		"a split": {worker.Answered{Replies: both, Split: &worker.SplitPlan{}},
 			[]string{"it sets split or split_chosen, which crew does nothing with yet. Return a question about the split instead"}},
 		"a split chosen": {worker.Answered{Replies: both, SplitChosen: true},
 			[]string{"it sets split or split_chosen, which crew does nothing with yet. Return a question about the split instead"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			records := []Record{
-				{Payload: &Round{Number: 1, Comments: []UserComment{convo("5", "Why?"), {Kind: inlineComment, ID: "5", Path: "a.go", Text: "Rename it."}}}},
-				{Payload: &Stepped{Step: "answering", Move: "Comments", Round: 1}},
-			}
+			var records testRecords
+			records.raised(t, []testFinding{leftForUser("a leak")}, []testFinding{stillOpen("1.1")})
+			records = append(records,
+				Record{Payload: &Round{Number: 1, Comments: []UserComment{convo("5", "Why?"), {Kind: inlineComment, ID: "5", Path: "a.go", Text: "Rename it."}}}},
+				Record{Payload: &Stepped{Step: "answering", Move: "Comments", Round: 1}})
 			wantRefusal(t, checkAnswered(driver{}, records, c.result), c.whys...)
 		})
 	}
