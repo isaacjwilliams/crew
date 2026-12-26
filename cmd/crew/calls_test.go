@@ -230,7 +230,8 @@ func TestACallThatLeavesNothingEndsWhatItStartedAsItExits(t *testing.T) {
 	}
 	pids := waitForPids(t, pidsFile)
 	killAtCleanup(t, pids...)
-	if err := c.wait(); cmd.ProcessState.ExitCode() != 3 || errors.As(err, new(timedOut)) {
+	err = c.wait()
+	if x, ok := err.(*exec.ExitError); !ok || x.ExitCode() != 3 {
 		t.Errorf("the call gave %v, want its own exit status 3", err)
 	}
 	if processRuns(pids[0]) {
