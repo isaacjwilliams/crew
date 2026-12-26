@@ -310,9 +310,10 @@ func TestDriverRunsACallAgainWhoseDriverDied(t *testing.T) {
 		outcome agenttest.Outcome
 		runs    bool
 		session string // the next call's
+		told    string // what the next call is told
 	}{
-		"a side call which exited":       {worker.Observing{}, agenttest.Exits(), false, "b"},
-		"a worker call which still runs": {worker.AddressingObserver{}, agenttest.Holds(), true, "a"},
+		"a side call which exited":       {worker.Observing{}, agenttest.Exits(), false, "b", told(worker.Observing{})},
+		"a worker call which still runs": {worker.AddressingObserver{}, agenttest.Holds(), true, "a", told(worker.AddressingObserver{}, cutShortTold)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
@@ -334,12 +335,12 @@ func TestDriverRunsACallAgainWhoseDriverDied(t *testing.T) {
 			}
 			wantMade(t, callsMade(t, task, a), []made{
 				{"a", callDied, told(c.step)},
-				{c.session, callReturned, told(c.step, cutShortTold)},
+				{c.session, callReturned, c.told},
 			})
 			if died := callEnds(t, task)[0]; !strings.HasPrefix(died.Why, "it hadn't returned when the next driver picked it up") {
 				t.Errorf("the call ended %+v, want it to have died", died)
 			}
-			next := agenttest.Spent(len(told(c.step, cutShortTold)), len(asks))
+			next := agenttest.Spent(len(c.told), len(asks))
 			want := []map[string]agent.Spend{{}, {a.started[1].Model: next}}
 			if spent := spentByCall(t, task); !sameSpends(spent, want) {
 				t.Errorf("the calls' ends hold %+v, want nothing of the one that never returned: %+v", spent, want)
@@ -379,7 +380,7 @@ func TestDriverRunsACallAgainThatDiedAfterAReturn(t *testing.T) {
 			}
 			wantMade(t, callsMade(t, task, a), []made{
 				{"a", callDied, told(step)},
-				{"b", callReturned, told(step, cutShortTold)},
+				{"b", callReturned, told(step)},
 			})
 			wantMoves(t, task, "Asked")
 			died := callEnds(t, task)[0]
@@ -420,7 +421,7 @@ func TestDriverMakesACallThatNeverStarted(t *testing.T) {
 		},
 		worker.Observing{}: {
 			{"a", callDied, ""},
-			{"b", callReturned, told(worker.Observing{}, cutShortTold)},
+			{"b", callReturned, told(worker.Observing{})},
 		},
 	} {
 		t.Run(step.Name(), func(t *testing.T) {
@@ -458,7 +459,7 @@ func TestDriverPicksUpACallOnceItCanEndIt(t *testing.T) {
 			endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return []int{42}, nil }
 		}, "crew couldn't end all it started: processes [42] still run", []made{
 			{"a", callDied, told(step)},
-			{"b", callReturned, told(step, cutShortTold)},
+			{"b", callReturned, told(step)},
 		}},
 		"a returned call whose processes can't be listed": {agenttest.Returns(asks), func() {
 			callGroupRunning = func(proc.Group) ([]int, error) { return nil, errors.New("systemd is gone") }
@@ -864,6 +865,8 @@ func TestDriverPicksUpACallFromAnotherHostByOriginsBranch(t *testing.T) {
 		// named is whether the call's end names the head origin had, and diverged
 		// whether the two branches went different ways, so neither moves.
 		named, diverged bool
+		// emptied is whether the branch is left with no work of the task's.
+		emptied bool
 	}{
 		"it pushed commits": {since: func(t *testing.T, f testCrew, _ gitRepo) {
 			f.pushFromElsewhere(t, testBranch, "theirs.txt", "theirs")
@@ -875,7 +878,7 @@ func TestDriverPicksUpACallFromAnotherHostByOriginsBranch(t *testing.T) {
 		"the commit it started on never reached origin": {since: func(t *testing.T, f testCrew, wt gitRepo) {
 			gitRepo{t, f.origin}.git("update-ref", "refs/heads/"+testBranch, testBranch+"~")
 			wt.git("reset", "-q", "--hard", "HEAD~")
-		}},
+		}, emptied: true},
 		"commits here and on origin": {since: func(t *testing.T, f testCrew, wt gitRepo) {
 			wt.commit("ours", "ours.txt", "ours")
 			f.pushFromElsewhere(t, testBranch, "theirs.txt", "theirs")
@@ -907,9 +910,13 @@ func TestDriverPicksUpACallFromAnotherHostByOriginsBranch(t *testing.T) {
 			if err := f.driveWith(task, a); err != nil {
 				t.Fatal(err)
 			}
+			prompt := told(step, cutShortTold)
+			if !c.emptied {
+				prompt = pickUpTaskTold(task) + "\n\n" + prompt
+			}
 			wantMade(t, callsMade(t, task, a), []made{
 				{"a", callCutShort, ""},
-				{"b", callReturned, told(step, cutShortTold)},
+				{"b", callReturned, prompt},
 			})
 			if h, o := wt.git("rev-parse", "HEAD"), f.originsBranch(t); h != here || o != origins {
 				t.Errorf("the branch is at %s here and %s on origin, want %s and %s", h, o, here, origins)

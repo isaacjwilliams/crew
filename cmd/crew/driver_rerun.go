@@ -167,14 +167,14 @@ func answerTo(records []Record, id string) (*Question, *Answered) {
 	return nil, nil
 }
 
-// callPrompt is the prompt of step's next call, in session: the step's own, then
-// why crew sent the task there, if crew did, and what the step's earlier calls
-// leave the next one to know. When the session's last
-// call returned, the session holds all but the newest part, so the call is told
-// that part alone. The step's own prompt would have it do the step again. A call
-// that settles red CI is told of it after its own prompt, as GitHub has it: it's
-// a wait while GitHub is out of reach.
-func (d driver) callPrompt(records []Record, step worker.Caller, session string, tried tries) (string, error) {
+// callPrompt is the prompt of called, step's next call: for a fresh worker call,
+// the work it picks up; then the step's own; then why crew sent the task there, if
+// crew did, and what the step's earlier calls leave the next one to know. When the
+// session's last call returned, the session holds all but the newest part, so the
+// call is told that part alone. The step's own prompt would have it do the step
+// again. A call that settles red CI is told of it after its own prompt, as GitHub
+// has it: it's a wait while GitHub is out of reach.
+func (d driver) callPrompt(records []Record, step worker.Caller, called Called, tried tries) (string, error) {
 	var left []string
 	if why := sinceItCame(records)[0].Stepped().Why; why != "" {
 		left = append(left, reasonTold(why))
@@ -183,18 +183,28 @@ func (d driver) callPrompt(records []Record, step worker.Caller, session string,
 	if tried.refused != "" {
 		left = append(left, refusalTold(tried.refused))
 	}
-	// A reviewer that was cut short or stopped left nothing to carry on from.
-	if _, reviews := step.(worker.Reviewing); tried.carryOnTold != "" && !reviews {
+	// A call that worked in a copy of the branch left nothing to carry on from.
+	if tried.carryOnTold != "" && !worksInCopy(called) {
 		left = append(left, tried.carryOnTold)
 	}
-	if len(left) > 0 && lastReturned(records, session, step.Name()) {
+	if len(left) > 0 && lastReturned(records, called.Session, step.Name()) {
 		return left[len(left)-1], nil
+	}
+	var told []string
+	if called.Worker && called.Fresh {
+		pickingUp, err := d.pickingUpTold(records, step, called.Head)
+		if err != nil {
+			return "", err
+		}
+		if pickingUp != "" {
+			told = append(told, pickingUp)
+		}
 	}
 	own, err := d.prompt(d.task, step)
 	if err != nil {
 		return "", err
 	}
-	told := []string{own}
+	told = append(told, own)
 	if _, fixesCI := step.(worker.FixingCI); fixesCI {
 		red, err := d.redCITold(records)
 		if err != nil {
@@ -232,11 +242,15 @@ func refusalTold(why string) string {
 }
 
 // cutShortTold tells a call that one before it was cut short, by its death or by
-// crew, so what that one did may be there already.
-const cutShortTold = "A call of this step was cut short. Carry on from the branch and the task file, then return."
+// crew.
+const cutShortTold = "A call of this step was cut short. " + carryOnFromWhatItLeft
 
 // stoppedTold tells a call the same of one that the user stopped.
-const stoppedTold = "The user stopped a call of this step. Carry on from the branch and the task file, then return."
+const stoppedTold = "The user stopped a call of this step. " + carryOnFromWhatItLeft
+
+// carryOnFromWhatItLeft has a call look for the work of the one before it, which
+// its own session may know nothing of.
+const carryOnFromWhatItLeft = "Its work may be there already, committed or not: check git status and git log --oneline -5. Carry on from what it left, then return."
 
 // answerTold tells a call what was asked at its step, and the answer to act on.
 func answerTold(question, answer string) string {

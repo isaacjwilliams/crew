@@ -255,7 +255,7 @@ func (d driver) check(p taskPlace, call Record, ended CallEnded, got returned) C
 		err = fmt.Errorf("crew couldn't read the branch's head: %w", err)
 	}
 	wt, branch := d.task.Worktree(), d.task.Branch()
-	if !worksInCopy(call) { // one that does can't put the worktree right
+	if !worksInCopy(*call.Called()) { // one that does can't put the worktree right
 		err = errors.Join(err, clean(wt), onBranch(wt, branch))
 	}
 	for i, commit := range got.commits {

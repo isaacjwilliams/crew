@@ -8,7 +8,7 @@ crew now does some of what your profile asks of you. It checks the branch agains
 
 # What to do
 
-1. Read the task file with `crew show {{TASK}}`: its acceptance criteria above all, and any evidence recorded before. Check the worktree's state with `git status`. When it holds uncommitted changes that aren't yours, leave them as they are and return what you can: crew refuses that return, and asks what to do with them.
+1. Read the task file with `crew show {{TASK}}`: its acceptance criteria above all, and any evidence recorded before. Check the worktree's state with `git status`. When it holds uncommitted changes that aren't yours, an earlier session's included, leave them as they are, even if you're told to carry on from them, and return what you can: crew refuses that return, and asks what to do with them. When you're given the answer, do what it says.
 2. For each acceptance criterion, run what shows it holds on your committed branch (what shows it needn't be a test the suite keeps), and keep the command and its output, trimmed to what shows the result. Where only a look shows it, keep what you saw and how (the page, the steps, the tool). Run every criterion's check, even one that has evidence already: what you return replaces it all.
 3. Return.
 
