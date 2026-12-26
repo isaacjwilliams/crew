@@ -341,7 +341,10 @@ func TestAStopKeepsTheReturnOfARunningCallThatWasDone(t *testing.T) {
 			var reply func() string
 			a.exit = func(err error) error {
 				reply = f.orders(t, task, doStop)
-				time.Sleep(3 * readEvery) // so the driver hears it before it knows the call has exited
+				// The driver looks for orders between two reads. So it hears this one before
+				// it knows that the call has exited.
+				read := a.reads.Load()
+				waitUntil(t, "the driver had read twice more", func() bool { return a.reads.Load() >= read+2 })
 				return err
 			}
 			if err := f.driveWith(task, a); err != nil {

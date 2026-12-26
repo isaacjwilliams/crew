@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -32,6 +33,7 @@ type watchedAgent struct {
 	exited    chan struct{}          // closed once the newest call has exited
 	call      agent.Call             // the newest call
 	readAs    agent.Spec             // what the newest read was given
+	reads     atomic.Int64           // how many reads there have been
 	readErr   error                  // why crew can't read any call
 	exit      func(error) error      // what each call's Wait gives, from what the fake's gave
 	interrupt func() error           // in place of each call's Interrupt
@@ -84,6 +86,7 @@ func (a *watchedAgent) Read(spec agent.Spec, offset int64) ([]agent.Event, int64
 		during()
 	}
 	a.readAs = spec
+	a.reads.Add(1)
 	events, next, err := a.Fake.Read(spec, offset)
 	if a.readErr != nil {
 		return nil, offset, a.readErr
