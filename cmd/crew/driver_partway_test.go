@@ -60,28 +60,51 @@ func callEnds(t *testing.T, task Task) []*CallEnded {
 }
 
 // driveUntilDead drives the task with a driver that dies on its way, where the
-// test has it call runtime.Goexit.
-func (f testCrew) driveUntilDead(task Task, a *watchedAgent) {
+// test has it call runtime.Goexit. One that lives fails as driveWith does.
+func (f testCrew) driveUntilDead(task Task, a *watchedAgent) (err error) {
 	dead := make(chan struct{})
 	go func() {
 		defer close(dead)
-		f.driveWith(task, a)
+		err = f.driveWith(task, a)
 	}()
 	<-dead
+	return err
 }
 
 // leaveACall has a driver make the task's first call and die while it runs,
 // after meanwhile. The call's input closes with its driver.
 func (f testCrew) leaveACall(t *testing.T, task Task, a *watchedAgent, meanwhile func()) {
 	t.Helper()
+	a.leavesNextCall(meanwhile)
+	f.driveUntilDead(task, a)
+	onlyStarted(t, task)
+}
+
+// leavesNextCall has the driver of the next call to run die while it does, after
+// meanwhile. Drive it with driveUntilDead.
+func (a *watchedAgent) leavesNextCall(meanwhile func()) {
 	a.during = func() {
 		a.call.CloseInput()
 		meanwhile()
+		a.left = true
 		runtime.Goexit()
 	}
-	f.driveUntilDead(task, a)
-	a.left = true
-	onlyStarted(t, task)
+}
+
+// stopAndRelease has the user stop the task at the step it's in, and release it
+// there once a driver has ended any call of the step that was left running.
+func (f testCrew) stopAndRelease(t *testing.T, task Task, a *watchedAgent) {
+	t.Helper()
+	_, at, err := stepIn(recordsAfter(t, task, 0))
+	step, calls := at.(worker.Caller)
+	if err != nil || !calls {
+		t.Fatalf("the task is at %+v (%v), want a step with a call to stop", at, err)
+	}
+	f.moves(t, task, moveStop, worker.Stop(step))
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	f.moves(t, task, moveReleased, step)
 }
 
 // leaveAReturnedCall is leaveACall with a driver that dies once the call has

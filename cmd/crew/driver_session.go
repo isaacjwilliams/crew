@@ -37,7 +37,7 @@ func (d driver) sessionFor(records []Record, next Called) (session string, fresh
 	}
 	was, outcome := last.Called(), ended.CallEnded().Outcome
 	idle := time.Since(ended.lastActive())
-	redoesRefused := was.Step == next.Step && outcome == callRefused
+	redoesRefused := stillIn(records, was.Step) && outcome == callRefused
 	if !next.Worker && !redoesRefused || outcome == callCannotResume ||
 		was.Host != next.Host || was.Model != next.Model || was.Effort != next.Effort || was.Fingerprint != next.Fingerprint || was.Range != next.Range ||
 		d.agent.Cold(idle, lastContext(records, was.Session)) {

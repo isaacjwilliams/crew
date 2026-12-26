@@ -477,3 +477,35 @@ func TestACommitIsReviewedAfterAStop(t *testing.T) {
 	f.driveTurns(t, task, a)
 	wantMoves(t, task, moveStop, moveReleased, moveCommitted)
 }
+
+// A step refused, then stopped once a call has committed, carries on when it's
+// released: the refusal still counts, the branch stays off its parent's new
+// commit, and the call's commit owes a review.
+func TestAReleasedStepKeepsItsTriesItsBaseAndItsCommit(t *testing.T) {
+	f, task := baseCheckedTask(t, true)
+	f.enter(t, task, worker.GatheringEvidence{})
+	refused := agenttest.GivesUp("")
+	a := watched(t, refused, agenttest.Exits(), refused, refused)
+	a.starting = func(agent.Spec) error {
+		if len(a.started) == 1 {
+			a.leavesNextCall(func() {
+				gitRepo{t, f.worktree()}.commit("a fix", "b.go", "package a\n")
+				parentMoves[0].move(t, f)
+			})
+		}
+		return nil
+	}
+	f.driveUntilDead(task, a)
+	f.stopAndRelease(t, task, a)
+	f.driveTurns(t, task, a)
+
+	if moves := movesOf(t, task); !slices.Equal(moves, []string{moveStop, moveReleased, moveCommitted, "Asked"}) {
+		t.Errorf("the task made the moves %q, want the commit to owe a review, then the question", moves)
+	}
+	if q := openQuestion(t, task); q == nil || q.Kind != QuestionRetryLimit || len(a.started) != 4 {
+		t.Errorf("after %d calls crew asked %+v, want the retry limit's question after the third refusal", len(a.started), q)
+	}
+	if n := restacks(t, task); n != 0 {
+		t.Errorf("crew rebased the branch %d times, want it left where the call had it", n)
+	}
+}

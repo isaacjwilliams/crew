@@ -345,6 +345,67 @@ func TestAnAnswerAboutEditsStartsNothingOffTheBranch(t *testing.T) {
 	}
 }
 
+// The user stopping a step and releasing it changes nothing about when its base
+// is checked: before the step's first call, and not again after one.
+func TestBaseCheckRunsOnceForAStepStoppedAndReleased(t *testing.T) {
+	observing, gathering := worker.Observing{}, worker.GatheringEvidence{}
+	t.Run("after a call", func(t *testing.T) {
+		f, task := baseCheckedTask(t, true)
+		f.wantStarts(t, task, observing)
+		parentMoves[0].move(t, f)
+		before := f.branchState(t)
+		f.stopAndRelease(t, task, watched(t))
+		if to := f.driveOn(t, task); to != "observing" {
+			t.Errorf("the driver came to the work of %q, want observing's next call", to)
+		}
+		f.wantUntouched(t, task, before)
+	})
+	t.Run("before any call", func(t *testing.T) {
+		f, task := baseCheckedTask(t, true)
+		old := task.Get("base_sha")
+		f.enter(t, task, observing)
+		onto, base := parentMoves[0].move(t, f)
+		f.stopAndRelease(t, task, watched(t))
+		if to := f.driveOn(t, task); to != "observing" {
+			t.Errorf("the driver came to the work of %q, want observing", to)
+		}
+		f.wantOn(t, task, onto, base, old, 1)
+	})
+	t.Run("after the lead's answer about the base", func(t *testing.T) {
+		f, task := baseCheckedTask(t, true)
+		old := task.Get("base_sha")
+		f.enter(t, task, observing)
+		f.asksItsBase(t, task, observing)
+		answerOpen(t, task, "I set it.")
+		f.moves(t, task, moveAnswered, observing)
+		onto, base := parentMoves[0].move(t, f)
+		f.stopAndRelease(t, task, watched(t))
+		if to := f.driveOn(t, task); to != "observing" {
+			t.Errorf("the driver came to the work of %q, want observing", to)
+		}
+		f.wantOn(t, task, onto, base, old, 1)
+	})
+	t.Run("after the lead's answer about edits", func(t *testing.T) {
+		f, task := baseCheckedTask(t, true)
+		f.enter(t, task, gathering)
+		wt := gitRepo{t, f.worktree()}
+		a := takingTurns(t, func() string {
+			wt.write("page.go", "package a // half done\n")
+			return noResult
+		}, func() string { return asks })
+		f.driveTurns(t, task, a)
+		answerOpen(t, task, "Drop it.")
+		f.moves(t, task, moveAnswered, gathering)
+		parentMoves[0].move(t, f)
+		before := f.branchState(t)
+		f.stopAndRelease(t, task, a)
+		if calls := f.driveTurns(t, task, a); len(calls) != 2 || !strings.Contains(calls[1].Prompt, "Drop it.") {
+			t.Errorf("crew made the calls %+v, want a second that's told the answer", calls)
+		}
+		f.wantUntouched(t, task, before)
+	})
+}
+
 // While origin refuses the push of a rebase, steps start and drivers run, with
 // no second rebase, and the PR stays where it is: retargeted now, it would show
 // commits that aren't the task's. Once origin takes the push, the PR moves.

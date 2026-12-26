@@ -17,16 +17,16 @@ const maxTries = 3
 // answer enters again, leave the next one: how many count toward maxTries, and
 // what to tell it. A call counts when crew refused its return, or it failed or
 // died. One that reached a usage limit, whose session couldn't be resumed, or
-// that crew cut short on purpose says nothing against the step, so it doesn't
-// count. An outage at the agent's end does count: the agent reports it as it
-// does any other error.
+// that crew or the user ended on purpose says nothing against the step, so it
+// doesn't count. An outage at the agent's end does count: the agent reports it
+// as it does any other error.
 type tries struct {
 	count    int
 	noReturn int    // how many of those failed or died
 	refused  string // every reason crew refused the last return it refused
 	failed   string // why the last call to fail did
 	died     string // how the last call to die did
-	cutShort bool   // whether a call died or crew cut one short, since crew last refused a return
+	cutShort string // what to tell of the last call to die, or that crew or the user ended, since crew last refused a return
 }
 
 // callsSince are the IDs of the calls made since the task entered its step at
@@ -40,12 +40,13 @@ func callsSince(records []Record, at Record) map[string]bool {
 
 // stepBefore is the entry the task came from when it entered its step at the
 // record at, the zero Record when there's none, and its entries since. It passes
-// over Committed entries, which don't start the step afresh.
+// over Committed entries, and the user's stops and releases, which don't start
+// the step afresh.
 func stepBefore(records []Record, at Record) (before Record, since []Record) {
 	entries := steppedInOrder(records)
 	i := slices.IndexFunc(entries, func(r Record) bool { return r.ID == at.ID })
 	first := i
-	for first > 0 && entries[first].Stepped().Move == moveCommitted {
+	for first > 0 && (entries[first].Stepped().Move == moveCommitted || stoppedOrReleased(entries[first-1], entries[first])) {
 		first--
 	}
 	if first > 0 {
@@ -69,7 +70,7 @@ func triesAt(records []Record, at Record, reads reviewRange) tries {
 			tried.count++
 			tried.refused = e.Why
 			// A call that returned has carried on from any cut short before it.
-			tried.cutShort = false
+			tried.cutShort = ""
 		case callFailed:
 			tried.count++
 			tried.noReturn++
@@ -78,9 +79,11 @@ func triesAt(records []Record, at Record, reads reviewRange) tries {
 			tried.count++
 			tried.noReturn++
 			tried.died = e.Why
-			tried.cutShort = true
+			tried.cutShort = cutShortTold
 		case callCutShort:
-			tried.cutShort = true
+			tried.cutShort = cutShortTold
+		case callStopped:
+			tried.cutShort = stoppedTold
 		}
 	}
 	return tried
@@ -174,9 +177,9 @@ func (d driver) callPrompt(records []Record, step worker.Caller, session string,
 	if tried.refused != "" {
 		left = append(left, refusalTold(tried.refused))
 	}
-	// A cut-short reviewer left nothing to carry on from.
-	if _, reviews := step.(worker.Reviewing); tried.cutShort && !reviews {
-		left = append(left, cutShortTold)
+	// A reviewer that was cut short or stopped left nothing to carry on from.
+	if _, reviews := step.(worker.Reviewing); tried.cutShort != "" && !reviews {
+		left = append(left, tried.cutShort)
 	}
 	if len(left) > 0 && lastReturned(records, session, step.Name()) {
 		return left[len(left)-1], nil
@@ -218,6 +221,9 @@ func refusalTold(why string) string {
 // crew, so what that one did may be there already.
 const cutShortTold = "A call of this step was cut short. Carry on from the branch and the task file, then return."
 
+// stoppedTold tells a call the same of one that the user stopped.
+const stoppedTold = "The user stopped a call of this step. Carry on from the branch and the task file, then return."
+
 // answerTold tells a call what was asked at its step, and the answer to act on.
 func answerTold(question, answer string) string {
 	return "A question was asked at this step:\n" + question + "\n\nThe answer:\n" + answer + "\n\nCarry on with the step, then return."
@@ -246,13 +252,13 @@ func answersTold(records []Record) []string {
 
 // sinceItCame are the task's stepped records since it came to the step it's in,
 // oldest first. The task is still at the step while it waits on a question
-// asked there, even when crew can't load the step the answer took it back to.
-// So it is while a conflict the step's own base check found is settled, whether
-// or not a judge says the resolution needs a review. The records made on the way
-// are left out, since they're about settling the conflict.
+// asked there, even when crew can't load the step the answer took it back to,
+// and while the user has it stopped. So it is while a conflict the step's own
+// base check found is settled, whether or not a judge says the resolution needs
+// a review. The records made on the way are left out, since they're about
+// settling the conflict.
 //
-// A new way back, through Stopped say, has to be passed over here too, or what
-// came before it is lost.
+// A new way back has to be passed over here too, or what came before it is lost.
 func sinceItCame(records []Record) []Record {
 	entries := steppedInOrder(records)
 	var since []Record
@@ -300,10 +306,10 @@ func conflictSettledAt(entries []Record, i int) int {
 
 // sameStep says whether the task was still at the step it's in now before the
 // second of two stepped records, one after the other: it asked a question from
-// there, came back with the answer, entered it again to owe a review, or was
-// repaired.
+// there, came back with the answer, entered it again to owe a review, was
+// stopped or released by the user, or was repaired.
 func sameStep(records []Record, first, second Record) bool {
-	if second.Stepped().Move == moveCommitted {
+	if second.Stepped().Move == moveCommitted || stoppedOrReleased(first, second) {
 		return true
 	}
 	// The step asked, and now waits.
@@ -320,6 +326,24 @@ func sameStep(records []Record, first, second Record) bool {
 	_, err1 := first.Stepped().Load()
 	_, err2 := second.Stepped().Load()
 	return (err1 != nil || err2 != nil) && !aCallReturned(records, first)
+}
+
+// stoppedOrReleased says whether the user made the second of two stepped records,
+// one after the other, by stopping the task at its step or releasing it there.
+func stoppedOrReleased(first, second Record) bool {
+	return second.Stepped().Move == moveStop ||
+		second.Stepped().Move == moveReleased && first.Stepped().Step == worker.Stopped{}.Name()
+}
+
+// stillIn says whether the stepped record with the ID entry is the last to have
+// moved the task, other than the user stopping it there and releasing it.
+func stillIn(records []Record, entry string) bool {
+	entries := steppedInOrder(records)
+	last := len(entries) - 1
+	for last > 0 && entries[last].ID != entry && stoppedOrReleased(entries[last-1], entries[last]) {
+		last--
+	}
+	return entries[last].ID == entry
 }
 
 // aCallReturned says whether a call of the step entered at the record at

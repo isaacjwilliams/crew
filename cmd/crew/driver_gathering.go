@@ -165,7 +165,7 @@ func (d driver) afterGathering(step worker.GatheringEvidence, r worker.Gathered)
 func (d driver) committedWhileGathering(records []Record) bool {
 	entries := steppedInOrder(records)
 	i := len(entries) - 1
-	for i > 0 && (wasStopped(entries[i]) || sameStep(records, entries[i-1], entries[i])) {
+	for i > 0 && sameStep(records, entries[i-1], entries[i]) {
 		i--
 	}
 	for _, r := range slices.Backward(inOrder(records)) {
@@ -178,12 +178,6 @@ func (d driver) committedWhileGathering(records []Record) bool {
 	}
 	same, err := d.workUnchangedSince(entries[i].Stepped().Head)
 	return err != nil || !same
-}
-
-// wasStopped says whether the user stopping the task, or releasing it to the
-// step it was stopped in, made the stepped record at.
-func wasStopped(at Record) bool {
-	return at.Stepped().Move == moveStop || at.Stepped().Move == moveReleased
 }
 
 // askAboutEdits asks the lead what to do with the uncommitted changes that
