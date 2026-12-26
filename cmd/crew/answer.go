@@ -170,9 +170,10 @@ func answerOf(a agent.Agent, q question, dirs []string) (string, error) {
 // call does. What the call wrote just before it exited is read after it has.
 // Each Diagnostic's line goes to diagnostics as it's read, unless that's nil.
 //
-// look, unless it's nil, is called every readEvery while the call runs. Once it
-// fails, lastReturn waits no longer, and err is what it failed with.
-func lastReturn(a agent.Agent, call agent.Call, spec agent.Spec, diagnostics io.Writer, look func() error) (last *agent.Return, crash, err error) {
+// look, unless it's nil, is called every readEvery while the call runs, with what
+// the call has written by then. Once it fails, lastReturn waits no longer, and err
+// is what it failed with.
+func lastReturn(a agent.Agent, call agent.Call, spec agent.Spec, diagnostics io.Writer, look func(*callOutput) error) (last *agent.Return, crash, err error) {
 	exited := make(chan error, 1)
 	go func() { exited <- call.Wait() }()
 	var said callOutput
@@ -184,7 +185,7 @@ func lastReturn(a agent.Agent, call agent.Call, spec agent.Spec, diagnostics io.
 			if look == nil {
 				break
 			}
-			if err := look(); err != nil {
+			if err := look(&said); err != nil {
 				call.CloseInput()
 				return said.last, nil, err
 			}
