@@ -16,12 +16,13 @@ func (r Record) isOrdered() bool {
 }
 
 // saysAfter says whether After is set on the record as it's written. A security
-// review isn't ordered, but it names the findings it follows.
+// review isn't ordered, but it names the findings it settles.
 func (r Record) saysAfter() bool { return r.isOrdered() || r.SecurityReview() != nil }
 
 // setAfter gives added back with After set, from the records on file and those
 // added before each: on an ordered record, the latest of them, and on a security
-// review, the last security findings, if there are any.
+// review, the last security findings, if there are any, and the reviews that
+// already settle them, which it replaces.
 func setAfter(onFile, added []Record) []Record {
 	all := slices.Clone(onFile)
 	for _, r := range added {
@@ -29,6 +30,11 @@ func setAfter(onFile, added []Record) []Record {
 			r.After = latest(all)
 		} else if found, ok := lastSecurityFindings(all); ok && r.SecurityReview() != nil {
 			r.After = []string{found.ID}
+			for _, earlier := range all {
+				if found.settledBy(earlier) {
+					r.After = append(r.After, earlier.ID)
+				}
+			}
 		}
 		all = append(all, r)
 	}

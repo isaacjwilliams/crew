@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"slices"
 	"strings"
 )
 
@@ -45,11 +46,14 @@ func (t Task) AwaitsSecurityReview() (bool, error) {
 }
 
 // securityReviewRecord is the newest security review recorded through crew, if
-// there is one. One that settles the last findings on record stands over any
-// written before them, whatever their times.
+// there is one. Once there are findings on record, the last review to settle them
+// stands, whatever the reviews' times.
 func securityReviewRecord(records []Record) (Record, bool) {
 	if found, ok := lastSecurityFindings(records); ok {
-		if r, ok := newest(records, found.settledBy); ok {
+		replaced := func(review Record) bool {
+			return slices.ContainsFunc(records, func(r Record) bool { return slices.Contains(r.After, review.ID) })
+		}
+		if r, ok := newest(records, func(r Record) bool { return found.settledBy(r) && !replaced(r) }); ok {
 			return r, true
 		}
 	}

@@ -51,21 +51,27 @@ func TestSecurityFindingsAreOpenUntilAReviewFollowsThem(t *testing.T) {
 	}
 }
 
-// The review that settles the last findings stands over one from before them,
-// even when a clock put back has it timed earlier.
-func TestTheSecurityReviewThatSettlesTheFindingsStands(t *testing.T) {
-	for _, merged := range []bool{false, true} {
-		task := learnTask(t, "# A\n")
-		addClockBack(t, task, merged,
-			&SecurityReview{Findings: "Nothing found."},
-			&SecurityFindings{Findings: []string{"A token in a log line."}},
-			&SecurityReview{Findings: "A token in a log line. Fixed."})
-		records, err := task.Records()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if r, ok := securityReviewRecord(records); !ok || r.SecurityReview().Findings != "A token in a log line. Fixed." {
-			t.Errorf("merged %v: the security review on record is %+v, want the one that settles the findings", merged, r.Payload)
+// The last review to settle the last findings stands over the others, even when a
+// clock put back has it timed earliest.
+func TestTheLastSecurityReviewToSettleTheFindingsStands(t *testing.T) {
+	found := &SecurityFindings{Findings: []string{"A token in a log line."}}
+	last := &SecurityReview{Findings: "A token in a log line. Fixed."}
+	for name, written := range map[string][]Payload{
+		"after one from before the findings": {&SecurityReview{Findings: "Nothing found."}, found, last},
+		"after another that settles them":    {found, &SecurityReview{Findings: "Dealt with."}, last},
+	} {
+		for _, merged := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, merged %v", name, merged), func(t *testing.T) {
+				task := learnTask(t, "# A\n")
+				addClockBack(t, task, merged, written...)
+				records, err := task.Records()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if r, ok := securityReviewRecord(records); !ok || r.SecurityReview().Findings != last.Findings {
+					t.Errorf("the security review on record is %+v, want the last to settle the findings", r.Payload)
+				}
+			})
 		}
 	}
 }
