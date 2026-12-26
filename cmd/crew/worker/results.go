@@ -133,6 +133,7 @@ type (
 		Pinned  *Pinned `json:"pinned,omitempty"`
 		NoPin   string  `json:"no_pin,omitempty"` // why no commit pins the change's behaviour
 		Proven  *Proven `json:"proven,omitempty"` // a fix task's always
+		Purpose string  `json:"purpose"`          // what the change is for, in a sentence: all the observer is told of it
 		Summary string  `json:"summary"`          // what changed, for whoever reads the branch next
 	}
 	// Pinned is the commit whose tests pin the behaviour a change touches,

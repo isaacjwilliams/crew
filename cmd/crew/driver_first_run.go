@@ -53,6 +53,9 @@ func checkImplemented(d driver, records []Record, r worker.Implemented) error {
 			refuse("it doesn't say what its pin commit pins")
 		}
 	}
+	if strings.TrimSpace(r.Purpose) == "" {
+		refuse("it doesn't say what the change is for (purpose)")
+	}
 	return errors.Join(errs...)
 }
 

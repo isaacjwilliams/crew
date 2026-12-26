@@ -173,10 +173,21 @@ func TestCheckImplemented(t *testing.T) {
 			task := f.task(t, "kind: "+string(c.kind))
 			wt := gitRepo{t, task.Worktree()}
 			ret, whys := c.ret(wt)
+			ret.Purpose = "paging"
 			ended := Record{Payload: &CallEnded{Head: wt.git("rev-parse", "HEAD")}}
 			wantRefusal(t, checkImplemented(driver{Crew: f.Crew, task: task}, []Record{ended}, ret), whys...)
 		})
 	}
+}
+
+// The observer is told a change's purpose and nothing else of the worker's.
+func TestCheckImplementedRefusesAChangeWithNoPurpose(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t)
+	head := gitRepo{t, task.Worktree()}.commits("change")[0]
+	ended := Record{Payload: &CallEnded{Head: string(head)}}
+	wantRefusal(t, checkImplemented(driver{Crew: f.Crew, task: task}, []Record{ended}, worker.Implemented{Head: head, NoPin: "all new", Purpose: " "}),
+		"it doesn't say what the change is for (purpose)")
 }
 
 // On a stacked task, the parent's commits aren't the branch's own, even once
@@ -189,7 +200,7 @@ func TestCheckImplementedRefusesAParentsCommitAsThePin(t *testing.T) {
 	if err := task.Set("base_sha", string(made[0])); err != nil {
 		t.Fatal(err)
 	}
-	ret := worker.Implemented{Head: made[1], Pinned: &worker.Pinned{Commit: made[0], What: "paging"}}
+	ret := worker.Implemented{Purpose: "paging", Head: made[1], Pinned: &worker.Pinned{Commit: made[0], What: "paging"}}
 	ended := Record{Payload: &CallEnded{Head: string(made[1])}}
 	wantRefusal(t, checkImplemented(driver{Crew: f.Crew, task: task}, []Record{ended}, ret),
 		"its pin commit, "+string(made[0])+", isn't one of the branch's own commits before the change, "+string(made[1]))
@@ -218,7 +229,7 @@ func TestDriverRunsAFirstRunToItsSizeCheck(t *testing.T) {
 	task := f.taskAt(t, worker.Implementing{}, "kind: fix")
 	wt := gitRepo{t, task.Worktree()}
 	cutOff(wt)
-	implemented := worker.Implemented{Summary: "Pages."}
+	implemented := worker.Implemented{Purpose: "paging", Summary: "Pages."}
 	exhale := exhaled(3, 1, "Kept the helper; reverted two renames.")
 	calls := f.driveTurns(t, task, takingTurns(t,
 		func() string {
@@ -259,7 +270,7 @@ func TestDriverSkipsAnExhaleThatsOff(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Implementing{}, "pre_pr_review: no")
 	f.driveTurns(t, task, takingTurns(t, func() string {
-		return returning(worker.Implemented{Head: gitRepo{t, task.Worktree()}.commits("change")[0], NoPin: "all new"})
+		return returning(worker.Implemented{Purpose: "paging", Head: gitRepo{t, task.Worktree()}.commits("change")[0], NoPin: "all new"})
 	}))
 	if got, want := movesOf(t, task), []string{"Implemented", "Skipped", "Under"}; !slices.Equal(got, want) {
 		t.Errorf("the task moved by %q, want %q", got, want)
@@ -280,7 +291,7 @@ func TestExhaleStartsOnABranchThatHoldsItsBase(t *testing.T) {
 	f.driveTurns(t, task, takingTurns(t,
 		func() string {
 			onto, _ = parentMoves[0].move(t, f)
-			return returning(worker.Implemented{Head: wt.commits("change")[0], NoPin: "all new"})
+			return returning(worker.Implemented{Purpose: "paging", Head: wt.commits("change")[0], NoPin: "all new"})
 		},
 		func() string {
 			holds = gitOK(wt.repo, "merge-base", "--is-ancestor", onto, "HEAD")
@@ -309,7 +320,7 @@ func TestExhaleWaitsForAConflictToBeSettled(t *testing.T) {
 	calls := f.driveTurns(t, task, takingTurns(t, func() string {
 		conflictingParent(t, f)
 		head = gitRepo{t, f.worktree()}.commits("change")[0]
-		return returning(worker.Implemented{Head: head, NoPin: "all new"})
+		return returning(worker.Implemented{Purpose: "paging", Head: head, NoPin: "all new"})
 	}))
 	if at := f.resolving(t, task); len(calls) != 1 || at.Then.Name() != "exhaling" {
 		t.Errorf("the driver made %d calls and went to settle a conflict for %s, want 1 call, and exhaling", len(calls), at.Then.Name())

@@ -231,7 +231,7 @@ func TestADrivenTaskHasItsStepsStatusFromItsFirstStepToItsMerge(t *testing.T) {
 	f.enter(t, task, worker.Implementing{})
 	reads("at its first step", Working)
 	drive(func() string {
-		return returning(worker.Implemented{Head: worker.Commit(wt.git("rev-parse", "HEAD")), NoPin: "all new"})
+		return returning(worker.Implemented{Head: worker.Commit(wt.git("rev-parse", "HEAD")), NoPin: "all new", Purpose: "It pages."})
 	}, during("in its first run", Working, asks))
 	reads("at its question", NeedsInput)
 
