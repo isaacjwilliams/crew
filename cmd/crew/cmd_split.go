@@ -95,7 +95,7 @@ func (c *Crew) splitPieces(t Task, args []string) ([]Task, error) {
 			return nil, fail("%s is named twice", p.ID())
 		case f == t.Path && i > 0:
 			return nil, fail("%s can only be its own first piece", t.ID())
-		case f == t.Path && st != Draft && st != Ready:
+		case f == t.Path && !st.BeforeDispatch():
 			return nil, fail("%s is '%s': only a task not yet dispatched stays as its own first piece", t.ID(), st)
 		case f != t.Path && st.Finished():
 			return nil, fail("%s is '%s'; a piece is a task still to do", p.ID(), st)
