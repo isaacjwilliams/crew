@@ -353,9 +353,6 @@ func TestSettledApart(t *testing.T) {
 		"the commits' order":     {fixed, func(o *FindingOutcome) { o.Handling = inCommits("def5678", "abc1234") }, nil},
 		"a commit":               {fixed, func(o *FindingOutcome) { o.Handling = inCommits("abc1234") }, []string{"commits"}},
 		"the severity":           {fixed, func(o *FindingOutcome) { o.Severity = SeverityShouldFix }, []string{"severity"}},
-		"what was done": {fixed, func(o *FindingOutcome) {
-			o.InDescription, o.Instances, o.LeftUndone = true, 2, worker.LeftUndone{Why: "b.go:3"}
-		}, []string{"in_description", "instances", "left_undone"}},
 		"the kind, and all that goes with it": {left, func(o *FindingOutcome) {
 			o.Kind, o.Handling = OutcomeProposal, worker.Handling{Proposal: "013-h.md", Why: "it's large"}
 		}, []string{"kind", "proposal", "why"}},
@@ -370,6 +367,37 @@ func TestSettledApart(t *testing.T) {
 		c.change(&other)
 		if got := settledApart(c.first, other); !slices.Equal(got, c.want) {
 			t.Errorf("%s: settled apart in %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+// Of the fields that say how a finding was handled, only still_open_from may differ
+// between two findings of one defect.
+func TestSettledApartComparesEachFieldOfHandling(t *testing.T) {
+	full := reflect.ValueOf(worker.Handling{
+		Commits:       []worker.Commit{"abc1234"},
+		InDescription: true,
+		Instances:     2,
+		LeftUndone:    worker.LeftUndone{Why: "b.go:3"},
+		StillOpenFrom: 1,
+		Proposal:      "013-h.md",
+		Why:           "it's large",
+		Approach:      worker.Approach{Decided: "kept", Why: "it's small"},
+	})
+	for i := range full.NumField() {
+		field := full.Type().Field(i)
+		if full.Field(i).IsZero() {
+			t.Errorf("give %s a value here, so it's compared too", field.Name)
+		}
+		var other FindingOutcome
+		reflect.ValueOf(&other.Handling).Elem().Field(i).Set(full.Field(i))
+		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+		want := []string{name}
+		if name == "still_open_from" {
+			want = nil
+		}
+		if got := settledApart(FindingOutcome{}, other); !slices.Equal(got, want) {
+			t.Errorf("with only %s given to one, they're settled apart in %q, want %q", name, got, want)
 		}
 	}
 }
