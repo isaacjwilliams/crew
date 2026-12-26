@@ -6,7 +6,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
@@ -93,7 +92,9 @@ func findingsWaiting(t Task) (string, error) {
 
 // userDecisions are the records of the decisions a return gives or takes back. Each
 // goes on every finding of the defect that a decision can be on, so they all stand
-// alike, whichever the return names. It fails with every reason to refuse one.
+// alike, whichever the return names. It fails with every reason to refuse one. The
+// move asks again, so no reason may rest on the decisions on record: crew user-decided
+// can change those while the replies wait on GitHub.
 func userDecisions(t Task, records []Record, decided []worker.Decided) ([]Payload, error) {
 	var payloads []Payload
 	var errs []error
@@ -123,8 +124,6 @@ func userDecisions(t Task, records []Record, decided []worker.Decided) ([]Payloa
 		switch { // a refused entry still counts below, so a second one for the defect is refused too
 		case d.Undone && decision != "":
 			refuse("it both decides finding %s and takes its decision back (undone)", d.Finding)
-		case d.Undone && !slices.ContainsFunc(findings, func(f recordedFinding) bool { return f.decided != nil }):
-			refuse("it takes back the decision on finding %s, which has none", d.Finding)
 		case !d.Undone && decision == "":
 			refuse("its decision on finding %s is empty (decision)", d.Finding)
 		}
