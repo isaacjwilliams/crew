@@ -22,6 +22,11 @@ const (
 // leftForThem is what was done about a finding whose fix is too much for the PR.
 var leftForThem = worker.Handling{Why: "its fix would cross criterion 2"}
 
+// inDescription is a fix that the PR's new body, newBody, makes.
+var inDescription = worker.Handling{InDescription: true}
+
+const newBody = "Adds paging, 100 rows a page.\n"
+
 // repeated are the findings of an earlier review that those of a later one repeat:
 // one left for the user, one settled as not a defect, then one of each that the
 // user has decided since.
@@ -103,13 +108,14 @@ var everyKind = []Finding{
 	{Reviewer: reviewerClaude, Severity: SeverityShouldFix, Title: "A slow scan"},
 	// 11: recorded
 	{Reviewer: reviewerClaude, Severity: SeverityNitpick, Title: "A commit's message"},
-	// 12: about the PR's description
+	// 12: fixed in the PR's description
 	{Reviewer: reviewerClaude, Severity: SeverityFixLater, Title: "The PR names no limit"},
 	// 13: one defect with 3, which the user still has
 	{Reviewer: reviewerCodex, Severity: SeverityShouldFix, Title: "Cached pages double up"},
 }
 
-// everyKindAddressed settles everyKind, with the fixes in the commit sha.
+// everyKindAddressed settles everyKind, with the fixes in the commit sha and in the
+// PR's new body.
 func everyKindAddressed(sha string) worker.ReviewAddressed {
 	labelled := func(o worker.Outcome, flipped, preExisting, repeat bool) worker.Outcome {
 		o.Flipped, o.PreExisting, o.Repeat = flipped, preExisting, repeat
@@ -119,7 +125,7 @@ func everyKindAddressed(sha string) worker.ReviewAddressed {
 	matched.SameAs = 1
 	matchedRepeat := agrees(SeverityMustFix, OutcomeLeftForUser, leftForThem)
 	matchedRepeat.SameAs = 3
-	return withOutcomes(
+	r := withOutcomes(
 		agrees(SeverityMustFix, OutcomeFixed, inCommits(sha)),
 		matched, // drops pre-existing
 		labelled(agrees(SeverityMustFix, OutcomeLeftForUser, worker.Handling{StillOpenFrom: 1}), false, false, true),
@@ -131,9 +137,11 @@ func everyKindAddressed(sha string) worker.ReviewAddressed {
 		worker.Outcome{Verdict: "disagree", Severity: "disputed", Kind: "left for the user", Handling: worker.Handling{Why: "a.go:9 locks it"}},
 		worker.Outcome{Verdict: "uncertain", Severity: "uncertain", Kind: "left for the user"},
 		agrees(SeverityNitpick, OutcomeRecorded, worker.Handling{}),
-		agrees(SeverityFixLater, OutcomeLeftForUser, worker.Handling{Why: "the description should say 100 rows"}),
+		agrees(SeverityFixLater, OutcomeFixed, inDescription),
 		matchedRepeat,
 	)
+	r.PRBody = newBody
+	return r
 }
 
 // A return goes on record whole, in the move's commit, and reads back as the author
@@ -147,7 +155,7 @@ func TestAnAddressedReviewIsRecordedWholeWithItsMove(t *testing.T) {
 		return returning(r)
 	}))
 
-	if got, want := f.recordCommits(t, task, from), []string{"called ", "call_ended " + strings.Repeat("outcome ", len(everyKind)) + "stepped "}; !slices.Equal(got, want) {
+	if got, want := f.recordCommits(t, task, from), []string{"called ", "call_ended " + strings.Repeat("outcome ", len(everyKind)) + "pr_body stepped "}; !slices.Equal(got, want) {
 		t.Fatalf("the ledger's commits added %q, want %q", got, want)
 	}
 	_, review, err := reviewInHand(recordsAfter(t, task, 0))
@@ -159,6 +167,9 @@ func TestAnAddressedReviewIsRecordedWholeWithItsMove(t *testing.T) {
 		if want, err := returnedOutcome(ids, r.Outcomes[i]); err != nil || !reflect.DeepEqual(record.Outcome(), want) {
 			t.Errorf("finding %d's outcome is recorded as\n%+v\nwant\n%+v, %v", i+1, record.Outcome(), want, err)
 		}
+	}
+	if body, _ := prBodyRecord(recordsAfter(t, task, before)); body.PRBody().Text != newBody {
+		t.Errorf("the PR's body is recorded as %q, want %q", body.PRBody().Text, newBody)
 	}
 }
 
@@ -179,6 +190,9 @@ func TestAReturnThatDoesntSettleTheFindingsIsRefused(t *testing.T) {
 			}
 		}
 	}
+	gives := func(body string) spoil {
+		return func(r *worker.ReviewAddressed, _ string) { r.PRBody = body }
+	}
 	for name, c := range map[string]struct {
 		spoil spoil
 		whys  []string // <head> is the last commit the review read
@@ -195,8 +209,14 @@ func TestAReturnThatDoesntSettleTheFindingsIsRefused(t *testing.T) {
 			"finding 4: it drops the label flipped, but keeps the label repeat at must fix, and a repeat held there of a finding that was settled as not a defect is flipped"}},
 		"a repeat the user decided is still open": {settle(5, OutcomeLeftForUser, worker.Handling{StillOpenFrom: 1}), []string{
 			"finding 5: it gives still_open_from 1, but it repeats no finding that the user still has to decide"}},
-		"the description is fixed": {settle(12, OutcomeFixed, worker.Handling{InDescription: true}), []string{
-			"finding 12: crew can't take a fix to the PR's description (in_description) yet: leave the finding for the user"}},
+		"the description is fixed with no new body": {gives(" \n"), []string{
+			"it fixes a finding in the PR's description (in_description), but doesn't give the PR's new body (pr_body)"}},
+		"a new body fixes nothing": {settle(12, OutcomeLeftForUser, leftForThem), []string{
+			"it gives the PR a new body (pr_body), but no outcome says a finding was fixed there (in_description)"}},
+		"the new body is the one on record, but for crew's line": {gives(attributed(bodyOnRecord)), []string{
+			"the PR's new body (pr_body) is the one already on record, so it fixes no finding: change it, or leave for the user what a new body can't fix"}},
+		"the new body has an Evidence section": {gives(newBody + "\n## Evidence\n\n- Ran it.\n"), []string{
+			"the PR's new body (pr_body) has an ## Evidence section of its own: leave it out, since crew hand-over adds the Evidence list from the recorded evidence"}},
 		"a fix isn't after the review": {func(r *worker.ReviewAddressed, head string) {
 			r.Outcomes[4].Handling = inCommits(head)
 		}, []string{
@@ -441,6 +461,24 @@ func TestAnAddressedReviewsMove(t *testing.T) {
 				t.Errorf("the task made the moves %q, want %q", got, c.want)
 			}
 		})
+	}
+}
+
+// A finding fixed only in the PR's description leaves the review clean, and the
+// hand-over that follows writes the new body to the PR, with crew's Evidence list.
+func TestTheHandOverWritesTheBodyThatFixedAFinding(t *testing.T) {
+	f, task, _ := addressingTask(t, nil, Finding{Reviewer: reviewerClaude, Severity: SeverityShouldFix, Title: "The PR names no limit"})
+	before := len(recordsAfter(t, task, 0))
+	r := withOutcomes(agrees(SeverityShouldFix, OutcomeFixed, inDescription))
+	r.PRBody = newBody
+
+	f.driveTurns(t, task, takingTurns(t, func() string { return returning(r) }))
+
+	if got, want := stepsSince(t, task, before), []string{"Clean: handing-over", "HandedOver: with-user"}; !slices.Equal(got, want) {
+		t.Errorf("the task made the moves %q, want %q", got, want)
+	}
+	if got, want := f.fakes.gh.PRs[0].Body, attribution+"\n\n"+newBody+"\n"+evidenceHeading+"\n"; !strings.HasPrefix(got, want) {
+		t.Errorf("the PR's body is\n%s\nwant it to start\n%s", got, want)
 	}
 }
 

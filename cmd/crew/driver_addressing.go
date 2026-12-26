@@ -43,6 +43,9 @@ func readReviewAddressed(step worker.AddressingReview) reading {
 			if err := checkWhoSettles(earlier, settled); err != nil {
 				return stepMove{}, nil, err
 			}
+			if r.PRBody != "" {
+				results = append(results, &PRBody{Text: r.PRBody})
+			}
 			next, err := d.afterAddressing(step, r, settled.judged())
 			return next, results, err
 		}
@@ -102,9 +105,9 @@ func (d driver) afterAddressing(step worker.AddressingReview, r worker.ReviewAdd
 }
 
 // checkReviewAddressed checks that a return settles each of the review's findings
-// once, that what it says of each fits together, and that it accounts for every
-// commit made since the review. Whether a verdict is right, or a fix fixes its
-// finding, is the agent's to say.
+// once, that what it says of each fits together, that it accounts for every commit
+// made since the review, and that it gives a new PR body when a fix needs one.
+// Whether a verdict is right, or a fix fixes its finding, is the agent's to say.
 func checkReviewAddressed(d driver, records []Record, r worker.ReviewAddressed) error {
 	earlier, review, err := reviewInHand(records)
 	if err != nil {
@@ -136,9 +139,6 @@ func checkReviewAddressed(d driver, records []Record, r worker.ReviewAddressed) 
 				refuse("finding %d: %w", n, err)
 			}
 		}
-		if o.InDescription {
-			refuse("finding %d: crew can't take a fix to the PR's description (in_description) yet: leave the finding for the user", n)
-		}
 	}
 	errs = append(errs, checkNamedOnce(len(ids), named))
 
@@ -154,7 +154,31 @@ func checkReviewAddressed(d driver, records []Record, r worker.ReviewAddressed) 
 			}
 		}
 	}
-	return errors.Join(append(errs, d.checkCommitsSince(review.AutomatedReview().Head, r))...)
+	return errors.Join(append(errs, d.checkCommitsSince(review.AutomatedReview().Head, r), d.checkNewBody(records, r))...)
+}
+
+// checkNewBody checks that r gives the PR a new body when it fixes a finding in the
+// PR's description, and only then. The body has to change what's on record, and be
+// one crew pr-body would take.
+func (d driver) checkNewBody(records []Record, r worker.ReviewAddressed) error {
+	fixes := slices.ContainsFunc(r.Outcomes, func(o worker.Outcome) bool { return o.InDescription })
+	switch {
+	case !fixes && r.PRBody == "":
+		return nil
+	case !fixes:
+		return errors.New("it gives the PR a new body (pr_body), but no outcome says a finding was fixed there (in_description)")
+	case strings.TrimSpace(r.PRBody) == "":
+		return errors.New("it fixes a finding in the PR's description (in_description), but doesn't give the PR's new body (pr_body)")
+	}
+	body := PRBody{Text: r.PRBody}
+	if on, ok := prBodyRecord(records); ok && on.PRBody().workersPart() == body.workersPart() {
+		return errors.New("the PR's new body (pr_body) is the one already on record, so it fixes no finding: change it, or leave for the user what a new body can't fix")
+	}
+	p, err := d.ledgerProject(d.task.Project())
+	if err != nil {
+		return err
+	}
+	return p.checkPRBody("the PR's new body (pr_body)", body.Text)
 }
 
 // settledApart names the fields of the return in which two findings of one defect
@@ -263,6 +287,19 @@ func (d driver) checkCommitsSince(head string, r worker.ReviewAddressed) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// prBodyTold gives AddressingReview's call the body it starts a new one from.
+func prBodyTold(t Task) (string, error) {
+	records, err := t.Records()
+	if err != nil {
+		return "", err
+	}
+	body, ok := prBodyRecord(records)
+	if !ok {
+		return "None is on record. Start from the PR's own, without the parts named below.", nil
+	}
+	return blockquote(body.PRBody().workersPart()), nil
 }
 
 // reviewFindingsTold gives AddressingReview's call the review it works through: the
