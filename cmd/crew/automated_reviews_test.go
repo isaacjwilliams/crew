@@ -444,8 +444,7 @@ func TestAFixedDefectIsntStillOpen(t *testing.T) {
 	}
 }
 
-// A fix to the PR's description leaves the review clean: the next review
-// couldn't read it before the hand-over writes it.
+// A fix to the PR's description leaves the review clean: it changes no code.
 func TestCleanAfterDescriptionFix(t *testing.T) {
 	f := Finding{Severity: SeverityShouldFix, Outcome: FindingOutcome{Kind: OutcomeFixed, Handling: worker.Handling{InDescription: true}}}
 	if r := (AutomatedReview{FindingCount: 1, Findings: []Finding{f}}); !r.Clean() {
