@@ -160,19 +160,20 @@ func (d driver) takeChoice(records []Record, s worker.SizeQuestion) (chosen bool
 const moveReviewAnyway = "ReviewAnyway"
 
 // choiceTold tells a call in the worker's session what was said with the choice
-// to review the branch as it is, or is "" when nothing was. A task's split is
-// asked about once, so it has one such choice at most. Each session is told once.
-// What was said is about the work up to the PR, so no call is told once the PR's
-// text is written. A task with no PR never writes it, so its hand-over ends this.
+// to review the branch as it is, or is "" when nothing was. The words are those
+// of the answer takeChoice moved the task by. Each session is told once. What was
+// said is about the work up to the PR, so no call is told once the PR's text is
+// written. A task with no PR never writes it, so its hand-over ends this.
 func choiceTold(records []Record, session string) string {
-	answer := slices.IndexFunc(records, func(r Record) bool { a := r.Answered(); return a != nil && a.Choice == worker.ChoseReview })
-	if answer < 0 {
-		return ""
-	}
-	said := records[answer].Answered().Text
 	ordered := inOrder(records)
 	chosen := slices.IndexFunc(ordered, func(r Record) bool { return r.Stepped() != nil && r.Stepped().Move == moveReviewAnyway })
-	if said == "" || chosen < 0 {
+	if chosen < 0 {
+		return ""
+	}
+	asked, _ := stepBefore(records, ordered[chosen])
+	question, _ := questionOf(records, asked)
+	_, answer := answerTo(records, question.ID)
+	if answer == nil || answer.Text == "" {
 		return ""
 	}
 	since := ordered[chosen:]
@@ -181,7 +182,7 @@ func choiceTold(records []Record, session string) string {
 		return ""
 	}
 	return "The branch is past its project's size limit, and the answer was to review it as it is. What was said with that answer:\n" +
-		said + "\n\nDo what it asks of this step, and keep in mind what it asks of a later one."
+		answer.Text + "\n\nDo what it asks of this step, and keep in mind what it asks of a later one."
 }
 
 // sessionReturned says whether a call in session returned among records, refused

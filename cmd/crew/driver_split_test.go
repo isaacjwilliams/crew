@@ -454,6 +454,16 @@ func TestDriverTellsAFreshWorkerSessionWhatWasSaidWithTheChoiceToReview(t *testi
 	}
 }
 
+// Two clones may each answer the question. The task moves by the last answer, so
+// the words told are that one's.
+func TestDriverTellsTheWorkerTheWordsOfTheAnswerItMovedBy(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.choseReview(t, f.task(t, "risk: medium", "pre_pr_review: no"), "")
+	question := items(recordsAfter(t, task, 0), kindQuestion)[0].ID
+	add(t, task, Record{Payload: &Answered{Question: question, Choice: worker.ChoseReview, Text: inThePR}})
+	wantMade(t, f.driveTries(t, task, []try{tryAsks}), []made{{"a", callReturned, told(worker.GatheringEvidence{}, choiceWords(inThePR))}})
+}
+
 // The session that proposed the split returned before the answer, so it's told
 // when it carries on.
 func TestDriverTellsTheSessionThatProposedTheSplitWhatWasSaid(t *testing.T) {
