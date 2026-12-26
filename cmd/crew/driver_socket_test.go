@@ -3,13 +3,13 @@ package main
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -64,13 +64,6 @@ func wantReply(t *testing.T, g givenOrder, wantDid, wantErr string) {
 	}
 }
 
-// shortWait shortens wait for the rest of the test.
-func shortWait(t *testing.T, wait *time.Duration) {
-	before := *wait
-	*wait = 20 * time.Millisecond
-	t.Cleanup(func() { *wait = before })
-}
-
 func TestADriverAnswersEachOrderInTurn(t *testing.T) {
 	d := socketDriver(t, t.TempDir())
 	in := d.mustListen(t)
@@ -123,36 +116,6 @@ func TestAStuckDriverDropsAnOrderItsCommandGaveUpOn(t *testing.T) {
 	}
 }
 
-// Each command's patience is set by how the last one fared, so that most give up
-// at about the moment the driver says it has their order.
-func TestAnOrderGivenUpOnAsItsTakenIsNeverDone(t *testing.T) {
-	d := socketDriver(t, t.TempDir())
-	in := d.mustListen(t)
-	const step = 5 * time.Microsecond
-	patience := time.Duration(0)
-	taken, gaveUp := 0, 0
-	for i := range 2000 {
-		do := fmt.Sprint("order ", i)
-		g, err := d.give(order{do}, time.Now().Add(patience))
-		if err != nil {
-			gaveUp++
-			patience += step
-			continue
-		}
-		taken++
-		patience -= step
-		in.wantNext(t, do)
-		in.answerNext("did it", nil)
-		wantReply(t, g, "did it", "")
-	}
-	if !in.closeIfEmpty() {
-		t.Error("the driver would do an order whose command gave up")
-	}
-	if taken == 0 || gaveUp == 0 {
-		t.Errorf("%d orders were taken and %d given up on, want some of each", taken, gaveUp)
-	}
-}
-
 // halfGiven is an order the driver says it has, whose command has yet to say that
 // it knows.
 func halfGiven(t *testing.T, in *inbox) (command net.Conn, lines *json.Decoder) {
@@ -168,20 +131,43 @@ func halfGiven(t *testing.T, in *inbox) (command net.Conn, lines *json.Decoder) 
 	return command, lines
 }
 
-func TestAnExitingDriverWaitsForAnOrderItSaidItHas(t *testing.T) {
+func TestADriverDropsAnOrderGivenUpOnAsItsTaken(t *testing.T) {
 	in := socketDriver(t, t.TempDir()).mustListen(t)
 	command, _ := halfGiven(t, in)
-	closed := make(chan bool, 1)
-	go func() { closed <- in.closeIfEmpty() }()
-	select {
-	case <-closed:
-		t.Fatal("the driver didn't wait for the order's command")
-	case <-time.After(20 * time.Millisecond):
+	command.Close()
+	if !in.closeIfEmpty() {
+		t.Error("the driver would do the order")
 	}
-	json.NewEncoder(command).Encode(order{})
-	if <-closed {
-		t.Error("the driver exits with an order to answer")
+}
+
+func TestACommandThatCantSayItKnowsGivesUp(t *testing.T) {
+	command, conn := net.Pipe()
+	go func() {
+		json.NewDecoder(conn).Decode(&order{})
+		json.NewEncoder(conn).Encode(orderReply{}) // the driver has it
+		conn.Close()
+	}()
+	g := givenOrder{conn: command, lines: json.NewDecoder(command)}
+	if g.handOver(order{"anything"}) == nil {
+		t.Error("the command takes its order for taken")
 	}
+}
+
+func TestAnExitingDriverWaitsForAnOrderItSaidItHas(t *testing.T) {
+	in := socketDriver(t, t.TempDir()).mustListen(t)
+	synctest.Test(t, func(t *testing.T) {
+		command, _ := halfGiven(t, in)
+		closed := make(chan bool, 1)
+		go func() { closed <- in.closeIfEmpty() }()
+		synctest.Wait()
+		if len(closed) > 0 {
+			t.Fatal("the driver didn't wait for the order's command")
+		}
+		json.NewEncoder(command).Encode(order{})
+		if <-closed {
+			t.Error("the driver exits with an order to answer")
+		}
+	})
 }
 
 func TestAnExitedDriverTakesNoOrder(t *testing.T) {
@@ -201,18 +187,19 @@ func TestAnExitedDriverTakesNoOrder(t *testing.T) {
 
 func TestADriverTellsACommandThatWasTooSlowThatItDidNothing(t *testing.T) {
 	in := socketDriver(t, t.TempDir()).mustListen(t)
-	shortWait(t, &driverHearsIn)
-	_, lines := halfGiven(t, in)
-	var reply orderReply
-	if err := lines.Decode(&reply); err != nil {
-		t.Fatal(err)
-	}
-	if want := "the driver did nothing: it didn't hear in time that you knew it had your order"; reply.Refused != want {
-		t.Errorf("the driver says %q, want %q", reply.Refused, want)
-	}
-	if !in.closeIfEmpty() {
-		t.Error("the driver would do the order")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		_, lines := halfGiven(t, in)
+		var reply orderReply
+		if err := lines.Decode(&reply); err != nil {
+			t.Fatal(err)
+		}
+		if want := "the driver did nothing: it didn't hear in time that you knew it had your order"; reply.Refused != want {
+			t.Errorf("the driver says %q, want %q", reply.Refused, want)
+		}
+		if !in.closeIfEmpty() {
+			t.Error("the driver would do the order")
+		}
+	})
 }
 
 func TestACommandCantTellWhatADriverDidThatExitedWithItsOrder(t *testing.T) {
@@ -228,12 +215,11 @@ func TestACommandCantTellWhatADriverDidThatExitedWithItsOrder(t *testing.T) {
 func TestACommandSaysWhenItWaitsLongForTheReply(t *testing.T) {
 	d := socketDriver(t, t.TempDir())
 	d.inProcess = true // keeps the warnings
-	in := d.mustListen(t)
-	g := d.mustGive(t, "anything")
-	in.wantNext(t, "anything")
-	shortWait(t, &longReply)
-	time.AfterFunc(300*time.Millisecond, func() { in.answerNext("did it", nil) })
-	wantReply(t, g, "did it", "")
+	synctest.Test(t, func(t *testing.T) {
+		command, conn := net.Pipe()
+		time.AfterFunc(longReply+time.Second, func() { takenOrder{conn: conn}.reply("did it", nil) })
+		wantReply(t, givenOrder{d.Crew, d.task, command, json.NewDecoder(command)}, "did it", "")
+	})
 	want := []string{d.task.ID() + "'s driver has what you asked for, and hasn't done it yet; still waiting"}
 	if !slices.Equal(d.warnings, want) {
 		t.Errorf("the command warns %q, want %q", d.warnings, want)

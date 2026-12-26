@@ -37,8 +37,7 @@ type orderReply struct {
 	Refused string `json:"refused,omitempty"`
 }
 
-// Tests shorten these.
-var (
+const (
 	// driverHearsIn is how long the driver waits on a command: while its order is
 	// handed over, and to write the reply. A command's own limit is give's deadline.
 	driverHearsIn = 5 * time.Second
@@ -237,17 +236,27 @@ func (d driver) give(o order, deadline time.Time) (givenOrder, error) {
 	if err != nil {
 		return givenOrder{}, errNotTaken
 	}
-	g := givenOrder{d.Crew, d.task, conn, json.NewDecoder(conn)}
 	conn.SetDeadline(deadline)
-	send := json.NewEncoder(conn)
-	if send.Encode(o) != nil ||
-		g.lines.Decode(&orderReply{}) != nil || // the driver has it
-		send.Encode(order{}) != nil { // the command knows
+	g := givenOrder{d.Crew, d.task, conn, json.NewDecoder(conn)}
+	if g.handOver(o) != nil {
 		conn.Close()
 		return givenOrder{}, errNotTaken
 	}
 	conn.SetDeadline(time.Time{})
 	return g, nil
+}
+
+// handOver goes through the command's side of the handover of o. When it fails, the
+// driver won't carry o out.
+func (g givenOrder) handOver(o order) error {
+	send := json.NewEncoder(g.conn)
+	if err := send.Encode(o); err != nil {
+		return err
+	}
+	if err := g.lines.Decode(&orderReply{}); err != nil { // the driver has it
+		return err
+	}
+	return send.Encode(order{}) // the command knows
 }
 
 // reply waits for what the driver did, however long it takes: the driver may
