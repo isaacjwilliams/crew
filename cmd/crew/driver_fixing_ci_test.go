@@ -174,14 +174,16 @@ func TestRedCITheBranchDidntCauseIsRerunOnce(t *testing.T) {
 	rerun := lint
 	rerun.Attempt = 2
 	for name, c := range map[string]struct {
-		beside []ciRun // the commit's runs besides 7, of suites
-		done   string  // what the call says
-		reruns []int
-		ends   []string // how the reruns end
-		says   string
+		beside    []ciRun // the commit's runs besides 7, of suites
+		baseFails bool    // what the call says, and done
+		done      string
+		reruns    []int
+		ends      []string // how the reruns end
+		says      string
 	}{
 		"it passes":                 {reruns: []int{7}, ends: []string{"success"}, says: "A rerun of suites passed."},
 		"other CI is red too":       {done: "Someone needs to rerun build.", reruns: []int{7}, ends: []string{"success"}, says: "A rerun of suites passed. Someone needs to rerun build."},
+		"the base fails too":        {baseFails: true, reruns: []int{7}, ends: []string{"success"}, says: "A rerun of suites passed."},
 		"two runs are red":          {beside: []ciRun{lint}, reruns: []int{7, 8}, ends: []string{"failure", "success"}, says: "A rerun of suites failed again, so it's waiting on a person. A rerun of lint passed."},
 		"somebody reran one of two": {beside: []ciRun{rerun}, reruns: []int{7}, ends: []string{"success"}, says: "A rerun of lint failed again, so it's waiting on a person. A rerun of suites passed."},
 	} {
@@ -192,7 +194,11 @@ func TestRedCITheBranchDidntCauseIsRerunOnce(t *testing.T) {
 				f.fakes.gh.Runs = append(f.fakes.gh.Runs, r)
 			}
 			says := flakyOn(red)
-			says.Done = c.done
+			says.BaseFails, says.Done = c.baseFails, c.done
+			opening := notTheBranch
+			if c.baseFails {
+				opening = fmt.Sprintf(baseFails, "main")
+			}
 			a := takingTurns(t, explains(says))
 			for i := range c.ends {
 				f.driveTurns(t, task, a)
@@ -205,7 +211,7 @@ func TestRedCITheBranchDidntCauseIsRerunOnce(t *testing.T) {
 			if got := f.fakes.gh.Reruns; len(a.started) != 1 || !slices.Equal(got, c.reruns) {
 				t.Errorf("crew made %d calls and reran %v, want one and %v", len(a.started), got, c.reruns)
 			}
-			f.wantSettled(t, task, explainedMoves, []string{aCIComment(red, flaky, notTheBranch+" "+c.says)}, 0)
+			f.wantSettled(t, task, explainedMoves, []string{aCIComment(red, flaky, opening+" "+c.says)}, 0)
 		})
 	}
 }
