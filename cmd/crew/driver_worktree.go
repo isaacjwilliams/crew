@@ -39,7 +39,8 @@ func (d driver) needWorktree() error {
 	if err != nil {
 		return fail("%v", err)
 	}
-	if d.finishedWorktree(p, records) != "" {
+	begun, unfinished := unfinishedWorktree(records, d.Host) // begun is empty with none
+	if !unfinished && p.isWorktree(d.task.Worktree()) {
 		return nil
 	}
 	held, err := d.worktreeLock(p, d.task)
@@ -56,7 +57,6 @@ func (d driver) needWorktree() error {
 		return err
 	}
 	wt := p.taskWorktree(d.task)
-	begun, unfinished := unfinishedWorktree(records, d.Host) // begun is empty with none
 	if unfinished {
 		if err := d.removeUnfinished(p, wt); err != nil {
 			return err
@@ -224,15 +224,6 @@ func (d driver) setKey(key, value, what string, also ...Payload) error {
 		return fail("crew couldn't record %s's %s: %v", d.task.ID(), key, err)
 	}
 	return nil
-}
-
-// finishedWorktree is the worktree the task has on record, or "" when it isn't on
-// this machine or its setup here hasn't finished. Calls and pushes run only there.
-func (d driver) finishedWorktree(p *Project, records []Record) string {
-	if _, unfinished := unfinishedWorktree(records, d.Host); unfinished || !p.isWorktree(d.task.Worktree()) {
-		return ""
-	}
-	return d.task.Worktree()
 }
 
 // worktreeOf is t's worktree on this machine, or "" when it has none: the one it
