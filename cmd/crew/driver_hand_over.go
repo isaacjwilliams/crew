@@ -145,18 +145,25 @@ func (d driver) askAboutRefusedHandOver(p taskPlace, step worker.Caller) (asked 
 	return true, nil
 }
 
-// staledByReview says whether refusal, a move out of HandingOver, refused the
-// evidence of a task that had come there from AddressingReview. The fixes made for
-// the review staled that evidence, so nothing went wrong. The pass's budget bounds
-// how often it happens.
+// staledByReview says whether refusal, a move out of HandingOver, refused evidence
+// that a review's fixes had staled: the task went through AddressingReview after it
+// last gathered evidence or was last with the user. Nothing went wrong then, and the
+// pass's budget bounds how often it happens.
 func staledByReview(records []Record, refusal Record) bool {
 	if refusal.Stepped().Move != moveRefusedEvidence {
 		return false
 	}
 	entries := entriesInOrder(records)
-	i := slices.IndexFunc(entries, func(r Record) bool { return r.ID == refusal.ID })
-	// Before the refusal comes the entry into HandingOver.
-	return i >= 2 && entries[i-2].Stepped().Step == worker.AddressingReview{}.Name()
+	at := slices.IndexFunc(entries, func(r Record) bool { return r.ID == refusal.ID })
+	for _, r := range slices.Backward(entries[:at]) {
+		switch r.Stepped().Step {
+		case worker.AddressingReview{}.Name():
+			return true
+		case worker.GatheringEvidence{}.Name(), worker.WithUser{}.Name():
+			return false
+		}
+	}
+	return false
 }
 
 // movesSinceHandOverOrAnswer are the moves that counted picks out since the last

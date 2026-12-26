@@ -393,10 +393,9 @@ func TestTheThirdRefusedHandOverAsksTheLead(t *testing.T) {
 		}
 	}
 	// A review's fixes stale the evidence, so the hand-over after them is refused.
-	reviewed := func(t *testing.T, f testCrew, task Task) {
+	found := func(t *testing.T, f testCrew, task Task) {
 		t.Helper()
 		f.moves(t, task, "Found", worker.Reviewing{Review: 1}.Found(worker.Reviewed{}))
-		refused(t, f, task)
 	}
 	for name, c := range map[string]struct {
 		between func(t *testing.T, f testCrew, task Task) // after two refusals
@@ -407,7 +406,15 @@ func TestTheThirdRefusedHandOverAsksTheLead(t *testing.T) {
 		"an answered question between": {func(t *testing.T, f testCrew, task Task) {
 			f.asksAndIsAnswered(t, task, worker.GatheringEvidence{}, "Which browser?", "Any.")
 		}, false},
-		"a review's fixes between": {reviewed, true},
+		"a review's fixes between": {func(t *testing.T, f testCrew, task Task) {
+			found(t, f, task)
+			refused(t, f, task)
+		}, true},
+		"a review's fixes, then a clean review, between": {func(t *testing.T, f testCrew, task Task) {
+			found(t, f, task)
+			f.moves(t, task, "ReviewAgain", worker.Reviewing{Review: 2})
+			refused(t, f, task)
+		}, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, _ := prTask(t)
