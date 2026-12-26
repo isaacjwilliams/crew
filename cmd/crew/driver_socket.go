@@ -240,23 +240,23 @@ func (c *Crew) give(t Task, o order, deadline time.Time) (givenOrder, error) {
 		return givenOrder{}, errNotTaken
 	}
 	conn.SetDeadline(deadline)
-	g := givenOrder{c, t, conn, json.NewDecoder(conn)}
-	if g.handOver(o) != nil {
+	lines := json.NewDecoder(conn)
+	if handOverOrder(o, conn, lines) != nil {
 		conn.Close()
 		return givenOrder{}, errNotTaken
 	}
 	conn.SetDeadline(time.Time{})
-	return g, nil
+	return givenOrder{c, t, conn, lines}, nil
 }
 
-// handOver goes through the command's side of the handover of o. When it fails, the
-// driver won't carry o out.
-func (g givenOrder) handOver(o order) error {
-	send := json.NewEncoder(g.conn)
+// handOverOrder goes through the command's side of the handover of o on conn, whose
+// messages lines reads. When it fails, the driver won't carry o out.
+func handOverOrder(o order, conn net.Conn, lines *json.Decoder) error {
+	send := json.NewEncoder(conn)
 	if err := send.Encode(o); err != nil {
 		return err
 	}
-	if err := g.lines.Decode(&orderReply{}); err != nil { // the driver has it
+	if err := lines.Decode(&orderReply{}); err != nil { // the driver has it
 		return err
 	}
 	return send.Encode(order{}) // the command knows

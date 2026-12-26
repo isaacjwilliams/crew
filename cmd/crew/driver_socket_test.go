@@ -164,8 +164,7 @@ func TestACommandThatCantSayItKnowsGivesUp(t *testing.T) {
 		json.NewEncoder(conn).Encode(orderReply{}) // the driver has it
 		conn.Close()
 	}()
-	g := givenOrder{conn: command, lines: json.NewDecoder(command)}
-	if g.handOver(order{"anything"}) == nil {
+	if handOverOrder(order{"anything"}, command, json.NewDecoder(command)) == nil {
 		t.Error("the command takes its order for taken")
 	}
 }
