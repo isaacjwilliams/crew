@@ -1365,16 +1365,17 @@ func Lost(s Step, host string, missing []LostCommit) LostWork {
 
 // once and withPR (Step types) carry two more outside moves:
 //   once.Abandon   → Abandoned: the lead abandons the task
-//   withPR.Merged  → Delivered: GitHub says merged (pr_state, from crew sync)
+//   withPR.Merged  → Delivered: GitHub says merged (pr_state, from crew sync),
+//                    or the lead marks a task with no PR merged (crew set)
 ```
 
-Outside moves make no call of their own: crew reads the ledger (an answer, an abandon, a dispatch), GitHub through `crew sync` (a merge, red CI, a conflict, comments), git (a parent that moved, work a lost machine took with it) or the driver's socket (a stop, a release). A pause makes no move at all: it ends calls, and the step stays as it was. Nor does a note.
+Outside moves make no call of their own: crew reads the ledger (an answer, an abandon, a merge of a task with no PR, a dispatch), GitHub through `crew sync` (a merge, red CI, a conflict, comments), git (a parent that moved, work a lost machine took with it) or the driver's socket (a stop, a release). A pause makes no move at all: it ends calls, and the step stays as it was. Nor does a note.
 
 No move is started by the worker or by a hook, nor by the crew commands a worker still runs ([Results that crew records](#results-that-crew-records)).
 
 **A step that's turned off is still entered.** `Exhaling.Skipped`, `Observing.Skipped` and `SecurityReviewing.Skipped` make no call. The `stepped` record still shows the step was passed, which is what 081 and 083 want to count.
 
-**With `pr_mode` none there's no PR.** The task goes through `GatheringEvidence.AllHeldNoPR`, and waits in `WithUser` with no PR, as a pr-open task with none does today, until the lead moves it on. Its `withPR` moves never fire, since GitHub has no PR to report on.
+**With `pr_mode` none there's no PR.** The task goes through `GatheringEvidence.AllHeldNoPR`, and waits in `WithUser` with no PR, as a pr-open task with none does today, until the lead marks it merged with `crew set`. The driver then makes the move `Merged`.
 
 ### What the compiler rejects
 
@@ -1417,7 +1418,7 @@ exit 1
 - **Which call a stop holds.** A stop that comes while crew runs a step of its own holds the next call ([Watching and steering a call](#watching-and-steering-a-call)). Which step makes it depends on the move crew makes, so the driver keeps the stop until it reaches a `Caller` and passes that one to `Stop`.
 - **A call's return.** Its JSON is held to the schema by the agent (`--json-schema`, for Claude Code), then decoded into the result type by crew. A return that fails that check ([The steps](#the-steps)) is refused, and the step's call runs again (see [What crew checks](#what-crew-checks-of-a-result)).
 - **The rules around dispatch:** paused, `MAX_WORKERS`, a goal's slots, dependencies and go-aheads stay where they are, in `dispatchChecks`. They decide whether `Implementing` starts at all, from values.
-- **Status changes by hand.** `crew set TASK status` stays for the lead's own statuses (draft, ready, abandoned). For a task the machine holds, it's refused with the move to use instead.
+- **Status changes by hand.** `crew set TASK status` stays as it is for a task the machine doesn't hold. For one it holds, `crew set` only abandons the task, takes an abandon back until the driver has made the last move, and marks as merged a task that's with the user and has no PR. It refuses any other status, and says what can be done instead.
 
 ### How each move is tested
 
@@ -1491,11 +1492,11 @@ Every fact a move is decided from today, built from what `tickTask` (with `moved
 | pr-open | `status` record, from `crew hand-over` | worked out: `WithUser` |
 | addressing-feedback | `status` record, from followup | worked out: any step at work after the first hand-over |
 | reported | none: a spike goes from working to done | worked out: `WithReader`. Neither in flight nor finished: the worker is through, and nothing that follows the spike may go yet. `crew status` lists it as a report to read, as it does a done spike not dismissed yet, until `crew dismiss` or until it's abandoned |
-| merged | `status` record, from `crew sync` | the same record, then `Delivered`, by the move `Merged` |
+| merged | `status` record, from `crew sync`, or from `crew set` for a task with no PR | the same record, then `Delivered`, by the move `Merged` |
 | done | `status` record, from a spike's hand-over | worked out: `Delivered`, by the move `Dismissed` |
 | abandoned | `status` record, the lead's | the same record, then `Abandoned`, by the move `Abandon` |
 
-`Status()` works out the status of a task on the machine from its records each time (`statusFromRecords`). A merge or an abandon on record comes first: it counts from when it's recorded, and the driver makes the task's last move only later. Otherwise the newest `stepped` record gives the status. Those two ends are the only `status` records such a task's status goes by: `crew sync` writes a merge, and `crew set` an abandon.
+`Status()` works out the status of a task on the machine from its records each time (`statusFromRecords`). A merge or an abandon on record comes first: it counts from when it's recorded, and the driver makes the task's last move only later. Otherwise the newest `stepped` record gives the status. Those two ends are the only `status` records such a task's status goes by. A merge is written by `crew sync`, or by `crew set` for a task with no PR. An abandon is written by `crew set`. A later `status` record that takes the abandon back leaves the task with its step's status again. `crew set` writes that one too, and refuses it once the driver has made the last move.
 
 When a status changed is worked out the same way (`StatusHistory`): the task's `status` records up to its first step, then each step that gave it another status, and then the record of its merge or abandon. A move between two steps of one status is no change, and nor is the driver's last move, which can come many minutes after the merge. Go-aheads, `crew stats`, `crew costs`, the gardener and the "now" line on a task's row all go by this history.
 
@@ -1764,6 +1765,8 @@ Per kind of move:
 **A fixing call that dies partway loses no finding and reviews nothing twice.** A judging step's move is made, with its records (the review, its findings, the `security_review`, the evidence, with each check that failed), before the fixing step's call starts. If `AddressingReview`, `AddressingObserver`, `AddressingSecurity` or `FixingEvidence` is cut short, crashes or hits a usage limit, the findings or failed criteria are on record, and the step's call runs again as for any cut-short call above, with them in its prompt: it carries on from the branch (a commit it made is a fix it can see). The reviewers don't run again, and no review is recorded twice. Only a review cut short itself, before its move, starts again: its reviewers run again, as for any side call. A finding crew has recorded and an outcome not yet recorded is the normal state of a task in `AddressingReview`.
 
 A merge or abandon while a call runs: the driver, which reads the ledger while it waits, ends the call (`cut_short`) and makes the move; if the driver had died, the next one does. What the call returned is dropped, since its work, a push say, could bring back a branch GitHub deleted. An abandoned task's call isn't resumed. A merge or abandon of a `Stopped` task runs no call, so it only makes the move.
+
+An abandon the user takes back: the driver asks again, with the ledger lock held, before it makes the last move, so the task stays at its step and the driver carries on there. A call crew ended for the abandon stays `cut_short`, even when the user took the abandon back while the call was ending, so it isn't one of its step's tries.
 
 A stop or a release is a move like the others: one commit, made by whoever holds the driver lock. The driver commits `Stopped` before it interrupts the call, so a crash between the two leaves a task nothing restarts, and the next driver ends the call (the row above).
 
