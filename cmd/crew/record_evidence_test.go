@@ -109,6 +109,15 @@ func TestTaskWithRecordsEvidence(t *testing.T) {
 			"### Security review\nRecorded 2026-11-25 11:00 by crew record-security-review:\nNothing found.\n\n"+
 			typedEntries)
 	})
+	t.Run("security findings with nothing done about them yet, in place of the review before them", func(t *testing.T) {
+		task := recorded(t,
+			review("dddddddd", at, "Nothing found."),
+			Record{ID: "eeeeeeee", At: at, By: "crew drive", Payload: &SecurityFindings{Findings: []string{"A token in a log line.\nIt's in full.", "An open redirect."}}},
+		)
+		shows(t, task, "# A\n\n"+criteria+evidenceComment+
+			"### Security review\nFound 2026-11-25 10:00 by crew drive, with nothing recorded yet of what was done about it:\n1. A token in a log line.\n   It's in full.\n2. An open redirect.\n\n"+
+			typedEntries)
+	})
 	t.Run("a check that failed", func(t *testing.T) {
 		task := recorded(t, evidence("aaaaaaaa", at, CriterionEvidence{Criterion: 1, Ran: true, Failed: true, Shows: "go test: FAIL"}))
 		shows(t, task, "# A\n\n"+criteria+evidenceComment+

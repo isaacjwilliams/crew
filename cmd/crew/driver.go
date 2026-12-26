@@ -299,22 +299,44 @@ func (d driver) current() (taskPlace, error) {
 // crewsMove is the move crew makes itself out of the step place is at, with no
 // call and no work of the step's own, or nil when it has none to make.
 func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
+	if s, ok := place.step.(worker.Raisable); ok && d.owesSkippedPasses(place.records) {
+		return &stepMove{moveRiskRaised, s.RiskRaised()}, nil
+	}
 	switch s := place.step.(type) {
 	case worker.Exhaling:
 		if d.task.PrePRReviewOff() {
-			return &stepMove{"Skipped", s.Skipped()}, nil
+			return &stepMove{moveSkipped, s.Skipped()}, nil
 		}
 	case worker.Observing:
 		if d.task.PrePRReviewOff() {
-			return &stepMove{"Skipped", s.Skipped()}, nil
+			return &stepMove{moveSkipped, s.Skipped()}, nil
 		}
 	case worker.SecurityReviewing:
-		if d.task.Risk() != RiskHigh {
-			return &stepMove{"Skipped", s.Skipped()}, nil
+		if !s.ReviewOwed && d.committedAtStep(place.records) {
+			return &stepMove{moveCommitted, s.Committed()}, nil
+		}
+		// Findings still open are dealt with before anything is reviewed again.
+		// They're on record already, so the result here only picks the move.
+		if open, ok := openSecurityFindings(place.records); ok {
+			return &stepMove{"Found", s.Found(worker.SecurityReviewed{Findings: open.SecurityFindings().Findings})}, nil
+		}
+		// A review on record is the task's, even one somebody ran while this step
+		// waited on a question: another would only take its place.
+		if _, reviewed := securityReviewRecord(place.records); reviewed || d.task.Risk() != RiskHigh {
+			return &stepMove{moveSkipped, s.Skipped()}, nil
 		}
 	case worker.GatheringEvidence:
-		if !s.ReviewOwed && d.committedWhileGathering(place.records) {
+		// First, so a review owed for a commit made here is owed after the
+		// security review too.
+		if !s.ReviewOwed && d.committedAtStep(place.records) {
 			return &stepMove{moveCommitted, s.Committed()}, nil
+		}
+		if d.owesSecurity(place.records) {
+			return &stepMove{moveSecurityOwed, s.SecurityOwed()}, nil
+		}
+	case worker.OpeningPR:
+		if d.owesSecurity(place.records) {
+			return &stepMove{moveSecurityOwed, s.SecurityOwed()}, nil
 		}
 	case worker.CheckingSize:
 		next, err := d.checkSize(s)

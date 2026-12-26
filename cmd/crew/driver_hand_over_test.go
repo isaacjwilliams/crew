@@ -92,6 +92,10 @@ func TestEachHandOverRefusalLeadsToTheStepThatSettlesIt(t *testing.T) {
 			f.recordAll(t, task, sha)
 			f.setting(t, "SENSITIVE_PATHS=a.go")
 		}, "RefusedSecurity", worker.SecurityReviewing{}, "no security review recorded, and the task is high risk"},
+		"a security finding still open, whatever the risk": {func(t *testing.T, f testCrew, task Task, sha string) {
+			f.recordAll(t, task, sha)
+			add(t, task, Record{Payload: &SecurityFindings{Findings: []string{"A token in a log line."}}})
+		}, "RefusedSecurity", worker.SecurityReviewing{}, "nothing on record says what was done about what its security review found"},
 		"no automated review": {func(t *testing.T, f testCrew, task Task, sha string) {
 			f.recordAll(t, task, sha)
 			f.set(t, task, "auto_review", "1")

@@ -210,8 +210,8 @@ func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) 
 	}
 	// Edits left by a call that returned were left for good. One that didn't
 	// return may have been partway through, so the next call carries on from them.
-	if gathering, ok := p.step.(worker.GatheringEvidence); ok && ended.Outcome == callRefused {
-		if asked, err := d.askAboutEdits(gathering, ended, got); asked {
+	if step, ok := p.step.(worker.ChangesNoCode); ok && ended.Outcome == callRefused {
+		if asked, err := d.askAboutEdits(step, ended, got); asked {
 			return err
 		}
 	}
