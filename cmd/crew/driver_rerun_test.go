@@ -421,11 +421,12 @@ func TestDriverAsksAtTheRetryLimit(t *testing.T) {
 }
 
 // The call made once the user releases a step is told all that the step left it
-// to know before they stopped it, and that they stopped a call when they did.
+// to know before they stopped it, and that they stopped a call when they did. An
+// observer's isn't told of the stopped one, whose copy of the branch is gone.
 // TestARefusedCallRunsAgainInItsSessionAfterAStop has a refusal with none stopped.
 func TestAReleasedCallIsToldWhatTheStepLeft(t *testing.T) {
 	const why = "The evidence for criterion 2 is stale."
-	for _, step := range []worker.Caller{worker.AddressingObserver{}, worker.Observing{}} {
+	for step, ofStopped := range map[worker.Caller][]string{worker.AddressingObserver{}: {stoppedTold}, worker.Observing{}: nil} {
 		isAnswered := func(t *testing.T, f testCrew, task Task) {
 			f.enter(t, task, step)
 			f.asksAndIsAnswered(t, task, step, "Keep the flag?", "Drop it.")
@@ -442,12 +443,12 @@ func TestAReleasedCallIsToldWhatTheStepLeft(t *testing.T) {
 			tries       []try
 			told        []string
 		}{
-			"an answer, two calls stopped":   {isAnswered, false, []try{tryStopped, tryStopped}, []string{answerTold("Keep the flag?", "Drop it."), stoppedTold}},
+			"an answer, two calls stopped":   {isAnswered, false, []try{tryStopped, tryStopped}, append([]string{answerTold("Keep the flag?", "Drop it.")}, ofStopped...)},
 			"an answer, none running":        {isAnswered, true, nil, []string{answerTold("Keep the flag?", "Drop it.")}},
-			"why it came, two calls stopped": {isSentThere, false, []try{tryStopped, tryStopped}, []string{reasonTold(why), stoppedTold}},
+			"why it came, two calls stopped": {isSentThere, false, []try{tryStopped, tryStopped}, append([]string{reasonTold(why)}, ofStopped...)},
 			"why it came, none running":      {isSentThere, true, nil, []string{reasonTold(why)}},
 			"a refusal, two calls stopped": {func(t *testing.T, f testCrew, task Task) { f.enter(t, task, step) }, false,
-				[]try{tryRefused, tryStopped, tryStopped}, []string{refusalTold(noResult), stoppedTold}},
+				[]try{tryRefused, tryStopped, tryStopped}, append([]string{refusalTold(noResult)}, ofStopped...)},
 		} {
 			t.Run(step.Name()+"/"+name, func(t *testing.T) {
 				f := newTestCrew(t, "git")
