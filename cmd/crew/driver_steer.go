@@ -81,16 +81,16 @@ func (d driver) carryOutOrders() (acted bool) {
 	}
 }
 
-// hear has the driver hear a stop while something runs for the task: a call, or
+// heedStop has the driver heed a stop while something runs for the task: a call, or
 // Codex. It says whether the task is stopped now, so the caller has to end what runs.
 // The stop stays in the inbox, for carryOutOrders to answer once that has ended. When
-// done says that what runs has finished by now, hear leaves the stop there and the
+// done says that what runs has finished by now, heedStop leaves the stop there and the
 // task as it is: the driver then goes on, and holds the task at its next call.
 //
-// Any other order, and a stop it can't hold the task for, hear answers at once. Don't
+// Any other order, and a stop it can't hold the task for, heedStop answers at once. Don't
 // call it for a task that's stopped already: a release then waits until what ran has
 // ended.
-func (d driver) hear(done func() bool) (stopped bool) {
+func (d driver) heedStop(done func() bool) (stopped bool) {
 	for {
 		o, ok := d.inbox.next()
 		if !ok {
@@ -128,12 +128,12 @@ func interrupt(call agent.Call) (endAt time.Time) {
 }
 
 // endInterrupted ends everything in g, the group of a call that crew has interrupted,
-// once waiting for it brings nothing more, or at endAt. While its turn ends, or it
-// exits by itself since it's done, it still has to write what it cost. Work in the
-// background isn't waited for.
+// at endAt, or before that once only work in the background is left of the call. Until
+// then it does nothing: the call still writes what it cost as its turn ends, or as it
+// exits once it's done.
 func endInterrupted(g proc.Group, progress agent.Progress, endAt time.Time) error {
-	ending := !progress.BetweenTurns() || progress.Done()
-	if ending && time.Now().Before(endAt) {
+	onlyBackground := progress.BetweenTurns() && !progress.Done()
+	if !onlyBackground && time.Now().Before(endAt) {
 		return nil
 	}
 	return endAll(g)
@@ -150,13 +150,16 @@ func (d driver) carryOut(o order) (did string, err error) {
 	return "", fail("%s's driver can't do %q", d.task.ID(), o.Do)
 }
 
-// stop holds the task at its next call until a release, unless hear has held it
+// stop holds the task at its next call until a release, unless heedStop has held it
 // already, at the call that ran. It ends a call that's still open: one that a dead
 // driver left, or that this driver couldn't end. When that call was done, crew takes
 // its return first, as any driver would, and holds the call after it. Otherwise the
 // return is dropped, and the step is held. stop refuses when no call comes next.
 func (d driver) stop() (did string, err error) {
-	d.inbox = nil // it still holds this stop, which awaitCall would hear again
+	// This stop stays in the inbox until its reply, and picking up a call heeds the
+	// stops there. So the driver looks at no inbox here, in its own copy of d. finish
+	// needs none to end what a call left: pickUp has ended that before it.
+	d.inbox = nil
 	p, err := d.current()
 	if err != nil {
 		return "", err
@@ -177,13 +180,13 @@ func (d driver) stop() (did string, err error) {
 		return "", fail("%v%s%s", err, ended, codexMayRun(p.records))
 	}
 	at := fmt.Sprintf("%s is stopped at %s", d.task.ID(), stopped.Then.Name())
-	stillOpen := d.endStoppedCall()
+	endErr := d.endStoppedCall()
 	if p, err = d.current(); err != nil {
 		return "", err
 	}
 	ended += d.endedSinceStop(p.records)
-	if stillOpen != nil {
-		return "", fail("%s, but no call can start, not even after a release, until crew can end this one: %v%s%s", at, stillOpen, ended, codexMayRun(p.records))
+	if endErr != nil {
+		return "", fail("%s, but no call can start, not even after a release, until crew can end this one: %v%s%s", at, endErr, ended, codexMayRun(p.records))
 	}
 	return at + ", with no call running." + ended + codexMayRun(p.records), nil
 }

@@ -150,7 +150,7 @@ func TestAStopEndsTheCallThatRuns(t *testing.T) {
 		given = time.Now()
 		reply = f.orders(t, task, doStop)
 	}
-	a.cut = func() error {
+	a.interrupt = func() error {
 		took := time.Since(given)
 		t.Logf("the stop interrupted the turn after %s", took)
 		if took > time.Second {
@@ -211,14 +211,14 @@ func TestAReleaseWaitsForTheStopBeforeIt(t *testing.T) {
 // and at once when waiting would bring nothing.
 func TestAStopEndsACallThatDoesntExitByItself(t *testing.T) {
 	for name, c := range map[string]struct {
-		worksOn bool // it has returned, with work in the background, when the stop comes
-		cut     func() error
-		turnHas time.Duration
-		atOnce  bool
+		worksOn   bool // it has returned, with work in the background, when the stop comes
+		interrupt func() error
+		turnHas   time.Duration
+		atOnce    bool
 	}{
-		"its turn goes on":              {false, func() error { return nil }, 500 * time.Millisecond, false},
-		"it can't be interrupted":       {false, func() error { return errors.New("broken pipe") }, time.Minute, true},
-		"it has work in the background": {true, nil, time.Minute, true},
+		"its turn goes on":              {interrupt: func() error { return nil }, turnHas: 500 * time.Millisecond},
+		"it can't be interrupted":       {interrupt: func() error { return errors.New("broken pipe") }, turnHas: time.Minute, atOnce: true},
+		"it has work in the background": {worksOn: true, turnHas: time.Minute, atOnce: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			wait := interruptedIn
@@ -233,7 +233,7 @@ func TestAStopEndsACallThatDoesntExitByItself(t *testing.T) {
 				outcome = agenttest.ReturnsThenAgain(foundNone, foundNone, groupEnds())
 			}
 			a := watched(t, outcome)
-			a.cut = c.cut
+			a.interrupt = c.interrupt
 			var given time.Time
 			var reply func() string
 			a.during = func() {
@@ -249,8 +249,12 @@ func TestAStopEndsACallThatDoesntExitByItself(t *testing.T) {
 			}
 			took := time.Since(given)
 			t.Logf("the call had ended %s after the stop", took)
-			if c.atOnce && took > c.turnHas/2 || !c.atOnce && took < c.turnHas {
-				t.Errorf("the call ended %s after the stop, with %s for its turn to end", took, c.turnHas)
+			if c.atOnce {
+				if took > c.turnHas/2 {
+					t.Errorf("the call ended %s after the stop, want it at once", took)
+				}
+			} else if took < c.turnHas {
+				t.Errorf("the call ended %s after the stop, want its turn to have %s", took, c.turnHas)
 			}
 			wantSaid(t, reply(), stoppedAt(task, step)+endedLeft(t, task))
 			wantNoneRunning(t, a)
@@ -273,7 +277,7 @@ func groupEnds() <-chan struct{} {
 func TestAStoppedTaskStaysStoppedWhenItsDriverDies(t *testing.T) {
 	for name, diesAt := range map[string]func(t *testing.T, a *watchedAgent, die func()){
 		"before it interrupts the call": func(_ *testing.T, a *watchedAgent, die func()) {
-			a.cut = func() error { die(); return nil }
+			a.interrupt = func() error { die(); return nil }
 		},
 		"once the call's processes have ended": func(_ *testing.T, _ *watchedAgent, die func()) {
 			onceGroupEnded(die)
@@ -1020,15 +1024,14 @@ func (c *codexProcess) start(cmd *exec.Cmd, l limit) (running, error) {
 func TestAStopEndsWhatAReviewRuns(t *testing.T) {
 	reports := agenttest.Returns(claudeReports(claudeFound))
 	for name, c := range map[string]struct {
-		claude       agenttest.Outcome
-		codexReports bool // before the stop
-		ended        func(*testing.T, Task) string
-		claudeRuns   int // by the released review's end
+		claudeReports, codexReports bool // before the stop
+		ended                       func(*testing.T, Task) string
+		claudeRuns                  int // by the released review's end
 	}{
-		"both run": {agenttest.Holds(), false,
+		"both run": {false, false,
 			func(t *testing.T, task Task) string { return endedLeft(t, task) + codexEnded(t, task) }, 2},
-		"Codex has reported":               {agenttest.Holds(), true, endedLeft, 2},
-		"the Claude reviewer has reported": {reports, false, codexEnded, 1},
+		"Codex has reported":               {false, true, endedLeft, 2},
+		"the Claude reviewer has reported": {true, false, codexEnded, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task := taskToReview(t, "yes")
@@ -1039,7 +1042,11 @@ func TestAStopEndsWhatAReviewRuns(t *testing.T) {
 			if !c.codexReports {
 				f.tools = tools{toolset: codex}
 			}
-			a := watched(t, c.claude)
+			claude := agenttest.Holds()
+			if c.claudeReports {
+				claude = reports
+			}
+			a := watched(t, claude)
 			var reply func() string
 			stop := func() {
 				waitUntil(t, "Codex ran, or had reported", func() bool {
@@ -1050,7 +1057,7 @@ func TestAStopEndsWhatAReviewRuns(t *testing.T) {
 				}
 				reply = f.orders(t, task, doStop)
 			}
-			if c.claudeRuns == 1 {
+			if c.claudeReports {
 				onceRecorded(t, "call_ended", stop)
 			} else {
 				a.during = func() { waitForGroup(t, a.started[0].Group); stop() }

@@ -25,18 +25,18 @@ import (
 // It fails the test when a call starts while another runs.
 type watchedAgent struct {
 	*agenttest.Fake
-	t        *testing.T
-	started  []agent.Spec
-	starting func(agent.Spec) error // before each call starts; its error is Start's
-	during   func()                 // once, while a call runs, before a read
-	exited   chan struct{}          // closed once the newest call has exited
-	call     agent.Call             // the newest call
-	readAs   agent.Spec             // what the newest read was given
-	readErr  error                  // why crew can't read any call
-	exit     func(error) error      // what each call's Wait gives, from what the fake's gave
-	cut      func() error           // in place of each call's Interrupt
-	running  bool
-	left     bool // the newest call's driver died while it ran (leavesNextCall)
+	t         *testing.T
+	started   []agent.Spec
+	starting  func(agent.Spec) error // before each call starts; its error is Start's
+	during    func()                 // once, while a call runs, before a read
+	exited    chan struct{}          // closed once the newest call has exited
+	call      agent.Call             // the newest call
+	readAs    agent.Spec             // what the newest read was given
+	readErr   error                  // why crew can't read any call
+	exit      func(error) error      // what each call's Wait gives, from what the fake's gave
+	interrupt func() error           // in place of each call's Interrupt
+	running   bool
+	left      bool // the newest call's driver died while it ran (leavesNextCall)
 }
 
 type watchedCall struct {
@@ -102,8 +102,8 @@ func (c watchedCall) Wait() error {
 }
 
 func (c watchedCall) Interrupt() error {
-	if c.a.cut != nil {
-		return c.a.cut()
+	if c.a.interrupt != nil {
+		return c.a.interrupt()
 	}
 	return c.Call.Interrupt()
 }

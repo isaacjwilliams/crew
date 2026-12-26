@@ -89,7 +89,7 @@ func (d driver) runReviewers(p taskPlace, step worker.Reviewing, earlier string)
 	codexDriver.Crew = d.withOwnLock()
 	var codex codexReview
 	codexDone := make(chan struct{})
-	ctx, stop := context.WithCancel(context.Background())
+	ctx, cancelCodex := context.WithCancel(context.Background())
 	go func() {
 		defer close(codexDone)
 		if given, on := briefs[reviewerCodex]; on {
@@ -99,7 +99,7 @@ func (d driver) runReviewers(p taskPlace, step worker.Reviewing, earlier string)
 	// Deferred after the copies' removal, so it comes before it: Codex reads one.
 	// However this ends, it fails when crew couldn't record a run of Codex.
 	defer func() {
-		stop()
+		cancelCodex()
 		<-codexDone
 		if codex.err != nil {
 			reviewed, err = nil, errors.Join(err, codex.err)
@@ -110,6 +110,7 @@ func (d driver) runReviewers(p taskPlace, step worker.Reviewing, earlier string)
 	if err != nil || noReview {
 		return nil, err
 	}
+	// Returning here cancels Codex, and waits until its run has ended (above).
 	if stopped, err := d.waitUnlessStopped(codexDone); err != nil || stopped {
 		return nil, err
 	}
@@ -165,7 +166,7 @@ func (d driver) waitUnlessStopped(codexDone <-chan struct{}) (stopped bool, err 
 			if err := d.refuseIfOver(); err != nil {
 				return false, err
 			}
-			if d.hear(reported) {
+			if d.heedStop(reported) {
 				return true, nil
 			}
 		}
@@ -206,8 +207,10 @@ func (d driver) claudeReport(step worker.Reviewing, given reviewerBrief) (report
 		if next != given.reads {
 			return nil, true, nil // Codex was given the old range too, so both start over
 		}
-		// Between its runs too, a stop ends Codex rather than wait for another run.
-		if d.hear(func() bool { return false }) {
+		// No run of this reviewer is under way here, though Codex may run. The review
+		// still needs one, so a stop holds it now.
+		reviewed := func() bool { return false }
+		if d.heedStop(reviewed) {
 			return nil, true, nil
 		}
 		if err := given.freshCopy(); err != nil {

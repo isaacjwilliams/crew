@@ -248,7 +248,7 @@ var endCallGroup = proc.Group.End
 // run starts the call spec describes, waits until it exits, and says how it
 // ended (reading.end), with what crew takes from its return. Once the task is
 // over, it ends the call without waiting for it to return (endIfOver). Once the user
-// stops the task, it interrupts the call and ends it (hear), and what the call
+// stops the task, it interrupts the call and ends it (heedStop), and what the call
 // returned is dropped. A call that can't start has ended too: it failed. run fails
 // only when crew can't read what the call did, or can't end it, since then it can't
 // say how it ended.
@@ -263,7 +263,7 @@ func (d driver) run(spec agent.Spec, read reading) (CallEnded, returned, error) 
 		if endErr = d.endIfOver(spec.Group); endErr != nil {
 			return endErr
 		}
-		if endAt.IsZero() && d.hear(func() bool { return d.isDone(spec, said) }) {
+		if endAt.IsZero() && d.heedStop(func() bool { return d.isDone(spec, said) }) {
 			endAt = interrupt(call)
 		}
 		if !endAt.IsZero() {
@@ -279,9 +279,9 @@ func (d driver) run(spec agent.Spec, read reading) (CallEnded, returned, error) 
 	}
 	ended, got := read.end(last, crash, spec)
 	if !endAt.IsZero() {
-		stop := stoppedByUser()
-		stop.Turns, stop.Usage, stop.Exited = ended.Turns, ended.Usage, ended.Exited
-		return *stop, returned{}, nil
+		stopped := stoppedByUser()
+		stopped.Turns, stopped.Usage, stopped.Exited = ended.Turns, ended.Usage, ended.Exited
+		return *stopped, returned{}, nil
 	}
 	return ended, got, nil
 }

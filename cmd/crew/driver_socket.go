@@ -76,7 +76,7 @@ type inbox struct {
 	handoverEnds *sync.Cond // signalled when handovers falls
 	closed       bool
 
-	came chan struct{} // holds a signal once an order has come that awaitNew hasn't seen
+	came chan struct{} // holds a signal once an order has come that sleepUntilOrdered hasn't seen
 }
 
 func newInbox(listener net.Listener) *inbox {
@@ -225,9 +225,9 @@ func (in *inbox) holdsStop() bool {
 	return slices.ContainsFunc(in.orders, func(o takenOrder) bool { return o.Do == doStop })
 }
 
-// awaitNew waits until an order has come since the last awaitNew, or for limit at
+// sleepUntilOrdered waits until an order has come since the last sleepUntilOrdered, or for limit at
 // most. None comes to a nil inbox.
-func (in *inbox) awaitNew(limit time.Duration) {
+func (in *inbox) sleepUntilOrdered(limit time.Duration) {
 	var came chan struct{}
 	if in != nil {
 		came = in.came
