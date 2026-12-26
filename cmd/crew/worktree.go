@@ -191,15 +191,25 @@ func (p *Project) setupWorktree(t Task, wt, branch, base string, out io.Writer) 
 			return "", "", err
 		}
 	}
+	if err := p.copyIntoWorktree(wt); err != nil {
+		return "", "", err
+	}
+	return from, startSHA, nil
+}
+
+// copyIntoWorktree copies the WORKTREE_COPY files that the worktree wt lacks
+// from the main checkout.
+func (p *Project) copyIntoWorktree(wt string) error {
+	repo := p.Repo()
 	for _, f := range strings.Fields(p.Settings["WORKTREE_COPY"]) {
 		if exists(filepath.Join(repo, f)) && !exists(filepath.Join(wt, f)) {
 			os.MkdirAll(filepath.Dir(filepath.Join(wt, f)), 0o755)
 			if out, err := exec.Command("cp", "-a", filepath.Join(repo, f), filepath.Join(wt, f)).CombinedOutput(); err != nil {
-				return "", "", fail("couldn't copy %s into %s: %s", f, wt, strings.TrimSpace(string(out)))
+				return fail("couldn't copy %s into %s: %s", f, wt, strings.TrimSpace(string(out)))
 			}
 		}
 	}
-	return from, startSHA, nil
+	return nil
 }
 
 // taskWorktree is where this machine keeps a task's worktree, whatever path the
@@ -225,8 +235,8 @@ func (p *Project) worktreeLog(t Task) string {
 // followup hold it from making the worktree until the session they start there
 // is recorded, so cleanup never removes a worktree a session is starting in,
 // or stops one it didn't know of. crew hand-over holds it while it writes the
-// PR body, and the driver while it checks a step's base, merges the base or
-// hands the task over. Close the file to let it go.
+// PR body, and the driver while it makes the worktree, checks a step's base,
+// merges the base or hands the task over. Close the file to let it go.
 func (c *Crew) worktreeLock(p *Project, t Task) (*os.File, error) {
 	held, err := flock(c.path(".crew-worktree-"+p.Name+"-"+t.ID()+".lock"), 0, time.Sleep)
 	if errors.Is(err, errLocked) {

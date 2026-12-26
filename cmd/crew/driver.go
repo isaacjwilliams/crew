@@ -41,7 +41,7 @@ const byCrewDrive = "crew drive"
 // and doesn't count. The driver fails when it can't end what a call started,
 // when it can't tell whether a usage limit holds the project, and when it can't
 // record what it did. A wait is no failure: it goes in drive.log, and the next
-// driver tries again.
+// driver tries again. A worktree it can't make here is such a wait.
 func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 	held, err := c.driverLock(t)
 	if err != nil {
@@ -81,9 +81,10 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 }
 
 // advance does what the task's place calls for: it picks up a call another
-// driver left, makes the last move of a task that's over, settles a restack crew
-// was stopped in, makes a move of crew's own, takes a kept return or runs the
-// step's call. rests is whether there's nothing to do there.
+// driver left, makes the last move of a task that's over, makes a worktree that's
+// missing here, settles a restack crew was stopped in, makes a move of crew's
+// own, takes a kept return or runs the step's call. rests is whether there's
+// nothing to do there.
 func (d driver) advance(p taskPlace) (rests bool, err error) {
 	if p.open != nil {
 		if err := d.pickUp(p); err != nil {
@@ -102,6 +103,11 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 			return false, err
 		}
 		return false, d.ownMove(p.step, p.over.next, "")
+	}
+	if worksInWorktree(p) {
+		if err := d.needWorktree(); err != nil {
+			return false, err
+		}
 	}
 	// Before anything the step does: its call starts in the worktree the restack
 	// left, and crew's own moves read the branch.
@@ -122,6 +128,10 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 		return false, err
 	}
 	if next != nil {
+		// A task that rested until now may have no worktree here yet.
+		if err := d.needWorktree(); err != nil {
+			return false, err
+		}
 		return false, d.ownMove(p.step, *next, "")
 	}
 	if _, ok := p.step.(worker.Resting); ok {
@@ -341,8 +351,8 @@ func (d driver) write(msg string, change func(add func(Payload) Record) error) e
 // record records what change adds to the task, and commits it. Call it with
 // the ledger lock held. When it can't, it puts the records back as they were,
 // so nothing of them is left to land with another command's commit. It writes
-// nothing else: crew decides from records alone, so lines for people come
-// after the commit (list).
+// nothing else itself. change may set a front-matter key that code outside the
+// driver reads (setKey). Lines for people come after the commit (list).
 func (d driver) record(msg string, change func(add func(Payload) Record) error) error {
 	records, err := d.task.Records()
 	if err != nil {

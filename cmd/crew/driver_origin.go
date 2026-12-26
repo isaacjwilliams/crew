@@ -113,16 +113,19 @@ func (d driver) fastForwardForMovedCall(p taskPlace, started string) string {
 	if !d.crewsBranch(p) {
 		return ""
 	}
-	err := d.fetch()
+	project, err := d.loadProject(d.task.Project())
+	if err == nil {
+		err = d.fetch()
+	}
 	if err == nil {
 		err = d.catchUp()
 	}
 	var here, there string
 	if err == nil {
-		here, there, err = tips(d.task.Worktree(), d.task.Branch())
+		here, there, err = tips(project.Repo(), d.task.Branch())
 	}
 	d.noteWait("the branch isn't level with origin", err)
-	if err != nil || !holds(d.task.Worktree(), here, there) || !holds(d.task.Worktree(), there, started) {
+	if err != nil || !holds(project.Repo(), here, there) || !holds(project.Repo(), there, started) {
 		return ""
 	}
 	return there
@@ -183,7 +186,11 @@ func (d driver) fetch() error {
 	if err := d.noteBaseSHAs(); err != nil {
 		return err
 	}
-	if out, err := gitCombined(d.task.Worktree(), "fetch", "--quiet", "--prune", "origin"); err != nil {
+	p, err := d.loadProject(d.task.Project())
+	if err != nil {
+		return err
+	}
+	if out, err := gitCombined(p.Repo(), "fetch", "--quiet", "--prune", "origin"); err != nil {
 		return waitOn(out, err)
 	}
 	return nil
@@ -235,14 +242,42 @@ func tips(wt, branch string) (here, there string, err error) {
 }
 
 // catchUp fast-forwards the task's branch here to origin's, as last fetched,
-// when origin's holds every commit it has and more.
+// when origin's holds every commit it has and more. With no worktree here, it
+// moves the branch in the clone, or makes it there (catchUpInClone).
 func (d driver) catchUp() error {
-	wt, branch := d.task.Worktree(), d.task.Branch()
+	p, err := d.loadProject(d.task.Project())
+	if err != nil {
+		return err
+	}
+	wt, branch := p.worktreeOf(d.task), d.task.Branch()
+	if wt == "" {
+		return p.catchUpInClone(branch)
+	}
 	here, there, err := tips(wt, branch)
 	if err != nil || !ahead(wt, there, here) {
 		return err
 	}
 	return fastForward(wt, branch, there)
+}
+
+// catchUpInClone is catchUp for a branch with no worktree on this machine: it
+// moves the branch alone, or makes it when it isn't here and origin has it.
+func (p *Project) catchUpInClone(branch string) error {
+	repo := p.Repo()
+	origins := "refs/remotes/origin/" + branch
+	if hasBranch(repo, branch) {
+		here, there, err := tips(repo, branch)
+		if err != nil || !ahead(repo, there, here) {
+			return err
+		}
+	} else if !gitOK(repo, "show-ref", "--verify", "--quiet", origins) {
+		return nil
+	}
+	p.pruneWorktrees() // git moves no branch that a worktree has checked out, even one that's gone
+	if out, err := gitCombined(repo, "branch", "--quiet", "--no-track", "--force", branch, origins); err != nil {
+		return fmt.Errorf("crew couldn't bring %s level with origin's: %s", branch, whatGitSaid(string(out), err))
+	}
+	return nil
 }
 
 // originHolds says whether origin's copy of the task's branch, as last fetched,
