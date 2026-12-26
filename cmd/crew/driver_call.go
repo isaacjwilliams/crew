@@ -163,9 +163,8 @@ func stepOf(records []Record, call Record) *Stepped {
 // runs, so no other call starts beside what it left. What a call that returned
 // leaves running, a dev server say, is left for the next call, even when crew
 // refused the return. The observer's is ended all the same, since its copy of the
-// branch goes with its call. So is what's left when a stop came while the call ran:
-// the stop's reply says that nothing of the task's runs. (pickUp has ended what its
-// call left by now.)
+// branch goes with its call. So is whatever a call left when a stop came while it ran,
+// since a stop ends all of what runs.
 func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) error {
 	// Read again, since the user may have decided or undone something while the call ran.
 	var err error
