@@ -36,7 +36,7 @@ func stepPrompt(t Task, step worker.Caller) (string, error) {
 		return "", err
 	}
 	text := string(b)
-	vals := map[string]string{"TASK": t.ID(), "PROJECT": t.Project(), "BASE": t.Base(), "KIND": string(t.Kind()), "PLAN": t.Section("## Plan")}
+	vals := map[string]string{"TASK": t.ID(), "PROJECT": t.Project(), "BASE": t.Base(), "KIND": string(t.Kind()), "PLAN": t.Section("## Plan"), "OBSERVERS_CHANGE": observersChange}
 	for name, file := range map[string]string{"TEST_RULES": "test-rules.md", "PUSHING": "pushing.md"} {
 		shared, err := prompts.ReadFile("prompts/shared/" + file)
 		if err != nil {
@@ -78,7 +78,6 @@ var computedValues = map[string]func(Task) (string, error){
 		}
 		return implemented.Purpose, nil
 	},
-	"OBSERVERS_CHANGE": func(Task) (string, error) { return observersChange, nil },
 	"OBSERVERS_FINDINGS": func(t Task) (string, error) {
 		records, err := t.Records()
 		return numbered(observersFindings(records)), err
