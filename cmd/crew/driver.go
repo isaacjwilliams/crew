@@ -71,8 +71,9 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 	d.syncWithOrigin()
 	for {
 		d.waitsOn, err = d.takeSteps()
-		// Before the push, which a command needn't wait for.
-		if !d.carryOutOrders() {
+		// Orders come before the push, which a command needn't wait for, and again when one
+		// came during it. One that's refused has nothing run again.
+		for !d.carryOutOrders() {
 			d.syncWithOrigin()
 			if d.inbox.closeIfEmpty() {
 				return err

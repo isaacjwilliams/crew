@@ -181,6 +181,44 @@ func TestAStopAfterAnErrorKeepsTheErrorInTheLog(t *testing.T) {
 	}
 }
 
+// holdPushes has each push of the task's branch wait until letEnd is called. pushes
+// says whether one has begun.
+func (f testCrew) holdPushes(t *testing.T) (pushes func() bool, letEnd func()) {
+	t.Helper()
+	pushing, goOn := filepath.Join(t.TempDir(), "pushing"), filepath.Join(t.TempDir(), "go-on")
+	gitHook(t, f.repo, "pre-push", ">"+pushing+"\nuntil [ -e "+goOn+" ]; do "+sleepPath+" 0.01; done")
+	letEnd = func() { os.WriteFile(goOn, nil, 0o644) }
+	t.Cleanup(letEnd)
+	return func() bool { return exists(pushing) }, letEnd
+}
+
+// A stop refused while the driver makes its last push has no work tried again.
+func TestAStopRefusedAsADriverExitsRunsNothingAgain(t *testing.T) {
+	f := newTestCrew(t, "git")
+	step := worker.Observing{}
+	task := f.taskAt(t, step)
+	tries := 0
+	observingLeavesWork(t, func() error {
+		if tries++; tries == 1 {
+			gitRepo{t, task.Worktree()}.commit("unpushed", "a.txt", "a") // for the last push
+		}
+		return originWait("pushes are paused")
+	})
+	pushes, letPushEnd := f.holdPushes(t)
+	exited := make(chan error, 1)
+	go func() { exited <- f.driveWith(task, watched(t, agenttest.Returns(foundNone))) }()
+	waitUntil(t, "the driver pushed", pushes)
+	stop := f.orders(t, task, doStop)
+	letPushEnd()
+	if err := <-exited; err != nil {
+		t.Fatal(err)
+	}
+	wantSaid(t, stop(), notHeldAt(task, step.Name(), ", and waits on origin or GitHub"))
+	if tries != 1 {
+		t.Errorf("the driver tried the work %d times, want once", tries)
+	}
+}
+
 // A release that comes while the driver that carried out the stop is exiting has
 // that driver start the call, and starts no other driver.
 func TestAReleaseReachesADriverThatIsExiting(t *testing.T) {
@@ -198,14 +236,10 @@ func TestAReleaseReachesADriverThatIsExiting(t *testing.T) {
 		stop = f.orders(t, task, doStop)
 		return err
 	}
-	pushing, goOn := filepath.Join(t.TempDir(), "pushing"), filepath.Join(t.TempDir(), "go-on")
-	gitHook(t, f.repo, "pre-push", ">"+pushing+"\nuntil [ -e "+goOn+" ]; do "+sleepPath+" 0.01; done")
-	letPushEnd := func() { os.WriteFile(goOn, nil, 0o644) }
-	defer letPushEnd()
-
+	pushes, letPushEnd := f.holdPushes(t)
 	exited := make(chan error, 1)
 	go func() { exited <- f.driveWith(task, a) }()
-	waitUntil(t, "the driver pushed", func() bool { return exists(pushing) })
+	waitUntil(t, "the driver pushed", pushes)
 	wantSaid(t, stop(), stoppedAt(task, step))
 	release := f.orders(t, task, doRelease)
 	letPushEnd()
