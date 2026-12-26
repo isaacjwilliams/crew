@@ -84,11 +84,13 @@ func (g GatheringEvidence) SomeFailed(Gathered) FixingEvidence {
 func (GatheringEvidence) Committed() GatheringEvidence { return GatheringEvidence{ReviewOwed: true} }
 
 // Every fix goes back to have every check run again, so a review only reads a
-// head whose checks hold. A fix that moved the head is owed a review.
+// head whose checks hold. A fix that changed the branch's own work is owed a
+// review.
 func (FixingEvidence) Fixed(Fixed) GatheringEvidence { return GatheringEvidence{ReviewOwed: true} }
 
-// The fix moved no head (a service restarted, say): it has nothing for a
-// review to read, so it owes none of its own.
+// The fix left the branch's own work as it was (a service restarted, say),
+// whether or not it committed: it has nothing for a review to read, so it owes
+// none of its own.
 func (f FixingEvidence) FixedOutsideCode(Fixed) GatheringEvidence {
 	return GatheringEvidence{ReviewOwed: f.ReviewOwed}
 }

@@ -223,7 +223,9 @@ func (t Task) hasUnwrittenRounds() bool {
 
 // key names the comment among all the task's: "review 7", "inline comment 9",
 // "comment 10" or "note 1". Each kind has IDs of its own.
-func (cm UserComment) key() string { return string(cm.Kind) + " " + cm.ID }
+func (cm UserComment) key() string { return commentKey(cm.Kind, cm.ID) }
+
+func commentKey(kind commentKind, id string) string { return string(kind) + " " + id }
 
 // without is the round without the comments and requests in held.
 func (r Round) without(held map[string]bool) Round {

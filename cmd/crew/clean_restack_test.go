@@ -1550,13 +1550,13 @@ func (f testCrew) stoppedRestackBy(t *testing.T, task Task, by, onto, base strin
 	gitRepo{t, f.repo}.git("fetch", "-q", "origin")
 	reason = f.branches("p").restackReason(task, f.repo)
 	retarget := ""
-	if base != parentBranch {
+	if base != task.Get("pr_base") {
 		retarget = base
 	}
 	wt := gitRepo{t, f.worktree()}
 	cut := task.Get("base_sha")
 	r := newRecord(by, recordsAfter(t, task, 0))
-	r.Payload = &Restack{Reason: reason, Branch: testBranch, From: wt.git("rev-parse", "HEAD"), Base: parentBranch, Cut: cut, Onto: onto, NewBase: base, Retarget: retarget}
+	r.Payload = &Restack{Reason: reason, Branch: testBranch, From: wt.git("rev-parse", "HEAD"), Base: task.Base(), Cut: cut, Onto: onto, NewBase: base, Retarget: retarget}
 	if err := task.AddRecords(r); err != nil {
 		t.Fatal(err)
 	}
@@ -1629,6 +1629,63 @@ func TestATickFinishesARestackCrewWasStoppedIn(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A base someone gave the task is followed once crew restack has put the branch there,
+// at once or after it was stopped. The driver has no move to it left to make.
+func TestARestackOntoAGivenBaseFollowsIt(t *testing.T) {
+	atOnce := func(t *testing.T, f testCrew, task Task) error {
+		f.workers("done", false)
+		return f.restack()
+	}
+	afterAStop := func(by string, stop int) func(t *testing.T, f testCrew, task Task) error {
+		return func(t *testing.T, f testCrew, task Task) error {
+			f.workers("done", false)
+			f.stoppedRestackBy(t, task, by, f.tipOf(t, otherBranch), otherBranch, restackStops[stop].stop)
+			return f.restackTick()
+		}
+	}
+	for name, restack := range map[string]func(t *testing.T, f testCrew, task Task) error{
+		"at once":                          atOnce,
+		"after it was stopped":             afterAStop("crew restack", 2),
+		"after a driver's own was stopped": afterAStop(byCrewDrive, 3),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, _ := handedOverOnAParent(t)
+			parentSquashMerged(t, f)
+			f.otherTask(t, otherBranch)
+			f.giveBase(t, task, otherBranch)
+			if err := restack(t, f, task); err != nil {
+				t.Fatalf("crew restack: %v", err)
+			}
+			if given := items(recordsAfter(t, task, 0), kindBaseGiven); len(given) != 1 || given[0].Open() {
+				t.Errorf("the bases given are %+v, want one, followed", given)
+			}
+		})
+	}
+}
+
+// A restack's end and the given base it settles go on record together, or not at all.
+func TestARestackEndsInOneWrite(t *testing.T) {
+	t.Cleanup(func() { rename = os.Rename })
+	task := learnTask(t, "---\nbranch: agent/task\n---\n")
+	given := Record{ID: "aaaaaaaa", By: "crew set", At: localTime(t, "2026-12-24 10:00"), Payload: &BaseGiven{From: "agent/a", To: "agent/b", Start: "s"}}
+	restack := Record{ID: "bbbbbbbb", By: "crew restack", At: localTime(t, "2026-12-24 10:01"), Payload: &Restack{Reason: "r", Branch: "agent/task", From: "f", Base: "agent/a", Cut: "s", Onto: "o", NewBase: "agent/b"}}
+	if err := task.AddRecords(given, restack); err != nil {
+		t.Fatal(err)
+	}
+	rename = func(old, new string) error {
+		if b, err := os.ReadFile(old); err == nil && strings.Contains(string(b), "restack_ended") {
+			return errors.New("the write didn't land")
+		}
+		return os.Rename(old, new)
+	}
+	if err := addRestackEnd(task, restack, RestackEnded{Pushed: true}, true); err == nil {
+		t.Fatal("the restack's end was written, want its write to fail")
+	}
+	if left := recordsAfter(t, task, 2); len(left) != 0 {
+		t.Errorf("the write that failed left %+v on record, want nothing", left)
 	}
 }
 

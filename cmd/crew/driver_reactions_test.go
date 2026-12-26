@@ -104,6 +104,8 @@ func TestACallDoesNotWaitForItsReactions(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, _ := withUserTask(t)
+			// Replies do wait for GitHub, so they're off here.
+			f.setting(t, "REPLY_TO_THREADS=no")
 			f.fakes.gh.Login = "isaac"
 			f.fakes.gh.Comments = []fakeComment{{ID: 5, Login: "isaac"}}
 			commented(t, task, 1, convo("5", "Why?"))

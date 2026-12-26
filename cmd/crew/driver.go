@@ -134,6 +134,11 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 			return false, err
 		}
 	}
+	if s, fixes := p.step.(worker.FixingEvidence); fixes {
+		if asked, err := d.askAboutFailedChecks(p.records, s); err != nil || asked {
+			return false, err
+		}
+	}
 	if s, checks := p.step.(worker.BaseChecked); checks {
 		if leftStep, err := d.checkBase(p, s); err != nil || leftStep {
 			return false, err
@@ -261,9 +266,15 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 // ownMove records next, the move crew made itself out of step, which makes no
 // call, in a commit of its own. A driver stopped before that commit has moved
 // nothing, so the next one makes the move again from git and the records. why
-// is what the step it enters has to know, if anything.
-func (d driver) ownMove(step worker.Step, next stepMove, why string) error {
-	return d.ownMoveWith(step, next, why, func(func(Payload) Record) error { return nil })
+// is what the step it enters has to know, if anything. also is what else the move
+// puts on record.
+func (d driver) ownMove(step worker.Step, next stepMove, why string, also ...Payload) error {
+	return d.ownMoveWith(step, next, why, func(add func(Payload) Record) error {
+		for _, p := range also {
+			add(p)
+		}
+		return nil
+	})
 }
 
 // ownMoveWith is ownMove with what alongside adds, in the same commit before the

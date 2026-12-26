@@ -41,8 +41,9 @@ func commentsTold(t Task) (string, error) {
 }
 
 // answersByComment is what Answering's calls said was done about each comment, or
-// why nothing was, by the comment's key. It reads the returns crew took, which are
-// on record before the move they lead to, and before any reply is posted.
+// why nothing was, with the commits that settled it, by the comment's key. It
+// reads the returns crew took, which are on record before the move they lead to,
+// and before any reply is posted.
 func answersByComment(records []Record) map[string]string {
 	answers := map[string]string{}
 	calls := callsOfStep(records, worker.Answering{})
@@ -57,7 +58,7 @@ func answersByComment(records []Record) map[string]string {
 			continue
 		}
 		for _, reply := range ret.Result.Replies {
-			answers[reply.Comment] = reply.Text
+			answers[reply.Comment] = reply.Text + changedIn(reply.Commits)
 		}
 	}
 	return answers

@@ -26,7 +26,13 @@ func endOfTask(records []Record) *taskEnd {
 	if !ok {
 		return nil
 	}
-	switch status.StatusChanged().To {
+	return endBy(status.StatusChanged().To)
+}
+
+// endBy is how a task ends when its status is set to s, or nil when s doesn't
+// end it.
+func endBy(s Status) *taskEnd {
+	switch s {
 	case Merged:
 		return &taskEnd{Merged, "the task was merged", stepMove{"Merged", worker.Delivered{}}}
 	case Abandoned:

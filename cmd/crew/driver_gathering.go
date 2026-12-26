@@ -136,7 +136,7 @@ func (d driver) workUnchangedSince(commit string) (bool, error) {
 // to the hand-over.
 func (d driver) afterGathering(step worker.GatheringEvidence, r worker.Gathered) (stepMove, error) {
 	if slices.ContainsFunc(r.Evidence, checkFailed) {
-		return stepMove{"SomeFailed", step.SomeFailed(r)}, nil
+		return stepMove{moveSomeFailed, step.SomeFailed(r)}, nil
 	}
 	handOver := stepMove{"AllHeldNoPR", step.AllHeldNoPR(r)} // with the PR open too, when no review comes first
 	switch {

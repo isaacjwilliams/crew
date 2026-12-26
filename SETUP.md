@@ -408,7 +408,7 @@ One row for each merged task:
 
 - **kind**: build, fix or refine.
 - **review rounds** and **comments**: the rounds of feedback you sent, and the comments in them. A round that only reports red CI or a conflict with the base isn't counted.
-- **PR waited on you**: from each time the task went to `pr-open` until its status next changed, when you sent a round or the PR merged.
+- **PR waited on you**: from each time the task went to `pr-open` until its status next changed, when you sent a round or the PR merged. While a question about the PR waits on you, a collaborator's comment or red CI say, the time counts as the question's, not the PR's.
 - **questions waited on you**: from each time it went to `needs-input` until it left it. In a goal's task, from when the goal lead left a worker's question for you, or a collaborator's comment or red CI came to you directly.
 - **automated reviews** and **clean after**: how many reviews ran, and the one that first came back clean (nothing fixed at must fix or should fix, and the Claude reviewer reported), or `never`.
 - **findings fixed**, **set aside** and **left for you**: what the worker did with the reviews' findings. Set aside means it judged one not a defect: a split it settled that way, or one it disputed, which is left for you as well. A finding that later reviews repeat while it waits for your decision counts once, in each column, and a finding left for you still counts there once you've decided it.
@@ -454,7 +454,7 @@ What each step of crew's process cost over those days, at Anthropic's API rates,
 
 - **Steps**: a task's brief review, its worker's own sessions, then the agents the worker started, each its own step: `/simplify`'s are the exhale, the casual-observer is the pre-PR review, `/security-review`'s are the security review, the reviewer is the automated review, and any other agent is named by its type (`general-purpose`, say). Then what's no task's: the lead's sessions and the agents it started (other than brief reviews), the goal leads' the same way, the gardener's sessions (the misses agent's too), and the Claude Code sessions in any other folder, your own among them.
 - **total** and **share**: what was spent in those days, counted when each message was sent, and its part of all spend.
-- **median per task** and **tasks**: what a task that merged or was done in those days spent on the step, all of it, whenever it was sent, and how many tasks that is: the tasks that ran the step. A brief review counts toward its task, whichever lead ran it. The All row's median is of what each task spent in all. A step that's no task's has no median.
+- **median per task** and **tasks**: what a task that merged or was done in those days (a spike, from when it reported) spent on the step, all of it, whenever it was sent, and how many tasks that is: the tasks that ran the step. A brief review counts toward its task, whichever lead ran it. The All row's median is of what each task spent in all. A step that's no task's has no median.
 
 Below the table it says which tasks the medians count, and how many it left out. A median counts a task only when this machine's transcripts hold all of its spend, and `crew costs` can tell two ways they might not:
 

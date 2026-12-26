@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
+)
 
 func TestGoAheadOnATaskInAnotherProject(t *testing.T) {
 	c := twoProjects(t)
@@ -52,5 +56,27 @@ func TestAGoAheadOnSeveralTasksIsMetOnceEachHasReachedItsStatus(t *testing.T) {
 	}
 	if !met() {
 		t.Error("not met with both pr-open")
+	}
+}
+
+// The driver's hand-over meets a go-ahead on a task being pr-open, and a round
+// that starts before crew tick looks doesn't take that back.
+func TestAGoAheadOnADrivenTaskIsMetFromItsFirstHandOver(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Implementing{})
+	g := GoAhead{After: []Task{task}, Status: PROpen}
+	for _, c := range []struct {
+		move string
+		step worker.Step
+		want bool
+	}{
+		{"NoReview", worker.HandingOver{}, false},
+		{"HandedOver", worker.WithUser{}, true},
+		{"Comments", worker.Answering{}, true},
+	} {
+		f.moves(t, task, c.move, c.step)
+		if met, err := g.Met(); err != nil || met != c.want {
+			t.Errorf("at %s, the go-ahead is met: %t (%v), want %t", c.step.Name(), met, err, c.want)
+		}
 	}
 }

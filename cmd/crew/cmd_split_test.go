@@ -383,6 +383,7 @@ func TestSplitRefusals(t *testing.T) {
 		{"a finished piece", []string{"010-big", "011-a", "014-gone"}, "014-gone is 'abandoned'; a piece is a task still to do"},
 		{"a piece in no task", []string{"010-big", "011-a", "099"}, "no task matches '099' in project p"},
 		{"a task whose waits crew can't read", []string{"017-unread", "011-a", "012-b"}, "017-unread depends on '099', which doesn't match exactly one task in p"},
+		{"a task on it whose records crew can't read", []string{"018-below", "011-a", "012-b"}, "019-on-it.records.jsonl:1: not a record crew can read: invalid character 'o' in literal null (expecting 'u')"},
 		{"a go-ahead a piece can't meet", []string{"010-big", "011-a", "015-spike"}, "020-after's go-ahead can't wait for 010-big's pieces: a go-ahead can wait for 015-spike to be done, not 'pr-open'"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -395,6 +396,9 @@ func TestSplitRefusals(t *testing.T) {
 			taskOnMain(t, f.Crew, "015-spike", Draft, "kind: spike")
 			taskOnMain(t, f.Crew, "016-open", Working)
 			taskOnMain(t, f.Crew, "017-unread", Working, "depends_on: 099")
+			taskOnMain(t, f.Crew, "018-below", Working)
+			unread := reportTask(t, f.Crew, "p", "019-on-it", false, "project: p", "status: working", "base: agent/018-below", "branch: agent/019-on-it")
+			writeFile(t, f.Crew, "not json\n", "projects", "p", "tasks", unread.ID()+".records.jsonl")
 			waiting := taskOnMain(t, f.Crew, "020-after", Ready, "go_ahead: 010-big pr-open")
 			before := contents(t, waiting.Doc)
 

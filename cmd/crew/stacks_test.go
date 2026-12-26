@@ -281,32 +281,6 @@ func TestPRCanFollow(t *testing.T) {
 	}
 }
 
-// A task leaves an unmerged parent only when its own base was moved, not when the
-// parent merged or moved.
-func TestLeavesUnmergedParent(t *testing.T) {
-	r := newParentAndChild(t)
-	r.git("update-ref", "refs/remotes/origin/agent/parent", r.squashed) // so it no longer holds the child's start
-	for _, c := range []struct {
-		name               string
-		parent             Status
-		parentBase         string
-		base, other, prsAt string
-		want               bool
-	}{
-		{"moved to a branch without the parent's commits", Abandoned, "main", "agent/other", r.start, "agent/parent", true},
-		{"moved to a branch that holds them", Abandoned, "main", "agent/other", r.parent, "agent/parent", false},
-		{"moved once the parent merged", Merged, "main", "agent/other", r.start, "agent/parent", false},
-		{"still on a parent that was rebased", PROpen, "main", "agent/parent", r.start, "agent/parent", false},
-		{"on a parent that merged into another's branch, where GitHub moved the PR", Merged, "agent/other", "agent/parent", r.squashed, "agent/other", false},
-		{"with no PR to show it", Abandoned, "main", "agent/other", r.start, "", false},
-	} {
-		idx, child := r.childMoved(c.parent, c.parentBase, c.base, c.other, "pr_base: "+c.prsAt)
-		if got := idx.leavesUnmergedParent(child, r.repo); got != c.want {
-			t.Errorf("%s: leavesUnmergedParent = %v, want %v", c.name, got, c.want)
-		}
-	}
-}
-
 // A base holds a merged parent's work however the parent was merged, and
 // whatever came after. A base from before the merge doesn't.
 func TestHoldsParentsWork(t *testing.T) {

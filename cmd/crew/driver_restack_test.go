@@ -92,6 +92,12 @@ func TestATaskWithTheUserStaysWhile(t *testing.T) {
 			f.set(t, f.parent(), "base", otherBranch)
 			gitRepo{t, f.repo}.git("branch", parentBranch, "origin/"+parentBranch)
 		}, "needs a restack of its own first"},
+		"the base it was given needs a restack of its own": {func(t *testing.T, f testCrew, task Task) {
+			other := f.otherTask(t, otherBranch)
+			gitRepo{t, f.repo}.git("branch", otherBranch, "origin/main")
+			f.set(t, other, "base", parentBranch)
+			f.giveBase(t, task, otherBranch)
+		}, "needs a restack of its own first"},
 		"its parent is abandoned": {func(t *testing.T, f testCrew, task Task) {
 			f.prTargets(t, task, "main") // the PR waits with the branch
 			if err := f.parent().SetStatus(Abandoned, "test"); err != nil {
@@ -102,7 +108,7 @@ func TestATaskWithTheUserStaysWhile(t *testing.T) {
 			parentSquashMerged(t, f)
 			f.set(t, f.parent(), "base", "agent/gone")
 		}, "origin has no branch agent/gone"},
-		"its PR's new base isn't where its branch starts": {func(t *testing.T, f testCrew, task Task) {
+		"its branch doesn't start on its base, and nobody gave it that one": {func(t *testing.T, f testCrew, task Task) {
 			f.set(t, task, "base", "main")
 		}, "the branch holds commits main lacks"},
 	} {
@@ -502,25 +508,6 @@ func TestARestackWhoseParentIsAbandonedAsksTheLead(t *testing.T) {
 	entered, _ := lastDriverRecord(recordsAfter(t, task, 0), func(r Record) bool { return r.Stepped() != nil && r.Stepped().Move == "Clean" })
 	if want := parentTask + " was abandoned, so crew left the branch where it was"; entered.Stepped().Why != want {
 		t.Errorf("the hand-over was entered because %q, want %q", entered.Stepped().Why, want)
-	}
-	f.wantUntouched(t, task, before)
-	f.wantPR(t, parentBranch)
-}
-
-// A task whose lead moved it off an unmerged parent, before crew asked for its
-// base, has the rebase judged by a call: the task's own work may need the
-// commits that parent made.
-func TestARestackOffAnUnmergedParentGoesToACall(t *testing.T) {
-	f, task, _ := handedOverOnAParent(t)
-	f.otherTask(t, otherBranch)
-	if err := f.parent().SetStatus(Abandoned, "test"); err != nil {
-		t.Fatal(err)
-	}
-	f.set(t, task, "base", otherBranch)
-	before, old := f.branchState(t), task.Get("base_sha")
-	at := f.followed(t, task, worker.WithUser{}, "ParentMoved", moveConflicted)
-	if want := "the task's base is " + otherBranch + " now, and the branch doesn't start there: move it, keeping only the task's own commits, the ones after " + old; at.Why != want {
-		t.Errorf("the call is told %q, want %q", at.Why, want)
 	}
 	f.wantUntouched(t, task, before)
 	f.wantPR(t, parentBranch)

@@ -346,13 +346,18 @@ func (d driver) evidenceOnOrigin() error {
 
 // gh runs gh in the project's clone, for a step's work that needs GitHub, and
 // returns what it printed. A gh that fails is a wait, with what gh said.
-func (d driver) gh(args ...string) (string, error) {
+func (d driver) gh(args ...string) (string, error) { return d.ghWithStdin("", args...) }
+
+// ghWithStdin is gh with stdin to read. A comment's text goes there: Linux takes no
+// single argument past 128 KB.
+func (d driver) ghWithStdin(stdin string, args ...string) (string, error) {
 	p, err := d.loadProject(d.task.Project())
 	if err != nil {
 		return "", err
 	}
 	var said bytes.Buffer
 	cmd := p.gh(args...)
+	cmd.Stdin = strings.NewReader(stdin)
 	cmd.Stderr = &said
 	out, err := p.tools.output(cmd, ghLimitOf(args))
 	if err != nil {
@@ -361,20 +366,33 @@ func (d driver) gh(args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
+// ghList reads every comment at a gh API endpoint that lists them, as
+// Project.ghList does, but a gh that fails is a wait.
+func (d driver) ghList(endpoint string) ([]ghComment, error) {
+	out, err := d.gh("api", endpoint, "--paginate", "--jq", ".[]")
+	if err != nil {
+		return nil, err
+	}
+	return commentsIn(endpoint, []byte(out))
+}
+
 // driveLog is the file crew's own lines about the task go in.
 func (d driver) driveLog() string { return filepath.Join(d.runsDir(), "drive.log") }
 
-// noteWait writes what waits, and why, in the task's drive.log, and says where
-// it wrote it. why is nil when nothing waits. drive.log is for people: crew
-// decides nothing from it.
+// noteWait notes what waits, and why. why is nil when nothing waits.
 func (d driver) noteWait(what string, why error) {
-	if why == nil {
-		return
+	if why != nil {
+		d.note(what, why.Error())
 	}
+}
+
+// note writes what crew left undone, and why, in the task's drive.log, and says
+// where it wrote it. drive.log is for people: crew decides nothing from it.
+func (d driver) note(what, why string) {
 	log := d.driveLog()
 	f, err := openLog(log)
 	if err == nil {
-		_, err = fmt.Fprintf(f, "%s %s: %s\n", time.Now().Format(logTime), what, strings.TrimRight(why.Error(), "\n"))
+		_, err = fmt.Fprintf(f, "%s %s: %s\n", time.Now().Format(logTime), what, strings.TrimRight(why, "\n"))
 		err = errors.Join(err, f.Close())
 	}
 	if err != nil {

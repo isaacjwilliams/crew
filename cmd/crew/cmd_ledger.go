@@ -431,6 +431,8 @@ func cmdSet(c *Crew, args []string) error {
 		err = d.setStatus(value)
 	case key == "status":
 		err = Task{d}.SetStatus(Status(value), "crew set")
+	case key == "base":
+		err = c.giveBase(Task{d}, "crew set", value)
 	default:
 		err = d.Set(key, value)
 	}

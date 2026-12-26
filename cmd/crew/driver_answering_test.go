@@ -307,6 +307,17 @@ func TestCrewShowGivesTheAnswerOfADrivenCall(t *testing.T) {
 	wantShown(t, task, "    > Why?\n    - the worker's answer:\n      > Done for 5.\n")
 }
 
+// The commits that settled a comment show under its answer, as they do in the
+// reply on the PR.
+func TestCrewShowNamesTheCommitsThatSettledAComment(t *testing.T) {
+	task := learnTask(t, "# A\n\n## Review rounds\n\n## Log\n")
+	commented(t, task, 1, convo("5", "Rename it."))
+	answeringEnded(t, task, 1, CallEnded{Outcome: callReturned, Result: json.RawMessage(returning(worker.Answered{Replies: []worker.Reply{
+		{Comment: "comment 5", Text: "Renamed.", Commits: []worker.Commit{"abc1234", "def5678"}}}}))})
+
+	wantShown(t, task, "    - the worker's answer:\n      > Renamed.\n      >\n      > Changed in abc1234, def5678.\n")
+}
+
 // answeringEnded records a call that answers from the round on, and how it ended.
 func answeringEnded(t *testing.T, task Task, round int, ended CallEnded) {
 	t.Helper()

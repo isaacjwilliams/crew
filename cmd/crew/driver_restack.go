@@ -19,10 +19,15 @@ import (
 //   - while the parent waits for its own restack: the branch would move twice;
 //   - while origin has no branch to move onto;
 //   - when the parent was abandoned, until the lead gives the task another base;
-//   - when the PR can't follow the branch there (prCanFollow), as after most new
-//     bases given in an abandoned parent's place. Someone has to move the branch.
+//   - when a call left the branch off the base someone gave the task
+//     (leftOffBase);
+//   - when the PR can't follow the branch there (prCanFollow): someone has to
+//     move the branch. A given base goes to a call instead when the task had
+//     another task's branch as its base, or its branch has moved since.
 //
-// It never makes the last such move again (unlessLast).
+// It never makes the last such move again (unlessLast), except to a base someone
+// gave the task while its branch is off it (settleGivenBase): the calls on record say
+// when that move has to wait.
 func (d driver) followBase(records []Record, step worker.WithUser) (*stepMove, error) {
 	p, err := d.loadProject(d.task.Project())
 	if err != nil {
@@ -32,15 +37,25 @@ func (d driver) followBase(records []Record, step worker.WithUser) (*stepMove, e
 	if err := d.lock(); err != nil {
 		return nil, err
 	}
-	t, idx, repo := d.task, d.branches(p.Name), p.Repo()
-	if !t.Status().InFlight() {
+	if !d.task.Status().InFlight() {
 		return nil, nil // its PR merged, say, and GitHub deleted its branch
 	}
+	// Someone may have moved the branch there by hand: its PR can follow it then.
+	given, err := d.settleGivenBase(p)
+	if err != nil {
+		return nil, err
+	}
+	t, idx, repo := d.task, d.branches(p.Name), p.Repo()
 	waits := func(format string, args ...any) (*stepMove, error) {
 		d.noteWait("the move to the task's base waits", fmt.Errorf(format, args...))
 		return nil, nil
 	}
-	if reason := idx.restackReason(t, repo); reason != "" {
+	reason := idx.restackReason(t, repo)
+	// A branch that may hold another task's commits has to move, stacked or not.
+	if given != nil && (given.stacked || given.moved) {
+		reason = "the task belongs on " + idx.effectiveBase(t) + " now"
+	}
+	if reason != "" {
 		gone, abandoned := idx.abandonedParent(t)
 		target := idx.restackTarget(t, repo)
 		switch {
@@ -49,11 +64,22 @@ func (d driver) followBase(records []Record, step worker.WithUser) (*stepMove, e
 		case target == "":
 			return waits("%s, and origin has no branch %s", reason, idx.effectiveBase(t))
 		case idx.parentNeedsRestack(t, repo):
-			return waits("%s, and needs a restack of its own first", reason)
+			return waits("%s, and %s needs a restack of its own first", reason, t.Base())
+		case given != nil:
+			off, err := d.offBaseGiven(p, given)
+			if err != nil {
+				return nil, err
+			}
+			if given.waitsForSomeone(off.rebase, repo) {
+				return waits("%w", leftOffBase(t))
+			}
+			// It needs no unlessLast: the step ends with the branch on its base, or
+			// with a call on record (BaseCall), which waitsForSomeone reads.
+			return &stepMove{"ParentMoved", step.ParentMoved(target)}, nil
 		}
 		return unlessLast(records, stepMove{"ParentMoved", step.ParentMoved(target)}), nil
 	}
-	reason := idx.retargetReason(t, repo)
+	reason = idx.retargetReason(t, repo)
 	if reason == "" {
 		return nil, nil
 	}
@@ -92,16 +118,15 @@ func (d driver) restackStep(step worker.Restacking) error {
 	defer held.Close()
 	clean := stepMove{"Clean", step.Clean()}
 	ways := waysOut{
-		conflicted: func(why string) error {
-			return d.ownMove(step, stepMove{moveConflicted, step.Conflicted()}, why)
+		conflicted: func(why string, also ...Payload) error {
+			return d.ownMove(step, stepMove{moveConflicted, step.Conflicted()}, why, also...)
 		},
 		// The hand-over's base check asks the lead for another base.
 		abandoned: func(parent string) error {
 			return d.ownMove(step, clean, parent+" was abandoned, so crew left the branch where it was")
 		},
 	}
-	const baseSet = false // no question of crew's leads here
-	var unfetched error   // none: readAfresh waits for the fetch
+	var unfetched error // none: readAfresh waits for the fetch
 	return untilPlaced(func() error {
 		if err := d.readAfresh(p); err != nil {
 			return err
@@ -110,7 +135,7 @@ func (d driver) restackStep(step worker.Restacking) error {
 		// rebase is due, putOnBase leaves them to a call, and behind is dropped:
 		// syncWithOrigin puts it in drive.log.
 		behind := d.catchUp()
-		leftStep, undone, err := d.putOnBase(p, ways, baseSet, unfetched)
+		leftStep, undone, err := d.putOnBase(p, ways, unfetched)
 		if leftStep || err != nil {
 			return err
 		}

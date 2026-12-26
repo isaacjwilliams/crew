@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
 func TestStatsOfWaits(t *testing.T) {
@@ -123,6 +125,96 @@ func TestStatsOfWaits(t *testing.T) {
 		if !s.merged.Equal(c.merged) || s.prWait != c.prWait || s.questionWait != c.questionWait {
 			t.Errorf("%s: merged %v, PR waited %v, questions waited %v; want %v, %v, %v",
 				c.name, s.merged, s.prWait, s.questionWait, c.merged, c.prWait, c.questionWait)
+		}
+	}
+}
+
+// A driven task keeps its step's status while a question about its PR is open, so
+// the question's own records say when it waited on the user, in place of the PR.
+func TestStatsOfADrivenTasksWaits(t *testing.T) {
+	moved := func(clock, move string, step worker.Step) Record { return movedAt(t, clock, move, step) }
+	ask := func(clock string, q Question) Record { q.Text = "Which?"; return timed(t, clock, "test", &q) }
+	comment := Question{Kind: QuestionCollaborator, Asker: "@bob", For: "user"}
+	redCI := Question{Kind: QuestionRedCI, Asker: "crew", For: "user", Head: "abc1234"}
+	answer := func(clock, question string) Record {
+		return timed(t, clock, "crew answer", &Answered{Question: question, Text: "Leave it."})
+	}
+	answeredAtOnce := answer("11:00", "11:00")
+	answeredAtOnce.ID = "11:00, once asked"
+	handedOver := moved("10:00", "HandedOver", worker.WithUser{})
+	merged := timed(t, "15:00", "crew sync", &StatusChanged{To: Merged})
+	const task, goalTask = "---\ngoal:\n---\n## Log\n", "---\ngoal: 001-g\n---\n## Log\n"
+	either := []string{task, goalTask}
+	for _, c := range []struct {
+		name                 string
+		tasks                []string
+		records              []Record
+		prWait, questionWait time.Duration
+	}{
+		{"its worker's question, then its PR until a round and after it", []string{task},
+			[]Record{
+				moved("08:00", "dispatch", worker.Implementing{}),
+				ask("08:10", Question{Kind: QuestionWorker, Asker: "worker", For: "user"}), moved("08:11", "Asked", worker.Asked(worker.Implementing{}, "08:10")),
+				answer("08:40", "08:10"), moved("08:41", moveAnswered, worker.Implementing{}),
+				handedOver, moved("12:00", "Comments", worker.Answering{}), moved("12:30", "HandedOver", worker.WithUser{}),
+				merged, moved("15:20", "Merged", worker.Delivered{}),
+			},
+			4*time.Hour + 30*time.Minute, 31 * time.Minute},
+		{"a worker's question from when the goal lead hands it on", []string{goalTask},
+			[]Record{
+				moved("08:00", "dispatch", worker.Implementing{}),
+				ask("08:10", Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead"}), moved("08:11", "Asked", worker.Asked(worker.Implementing{}, "08:10")),
+				timed(t, "08:30", "crew hand-on", &HandedOn{Question: "08:10", Why: "theirs"}),
+				answer("08:40", "08:10"), moved("08:41", moveAnswered, worker.Implementing{}),
+				handedOver, merged,
+			},
+			5 * time.Hour, 10 * time.Minute},
+		{"a comment answered while the goal lead has the worker's question", []string{goalTask},
+			[]Record{
+				handedOver, ask("11:00", comment), moved("11:10", "Comments", worker.Answering{}),
+				ask("11:20", Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead"}), moved("11:21", "Asked", worker.Asked(worker.Answering{}, "11:20")),
+				answer("11:40", "11:00"), answer("13:00", "11:20"), moved("13:01", moveAnswered, worker.Answering{}),
+				moved("14:00", "HandedOver", worker.WithUser{}), merged,
+			},
+			2 * time.Hour, 40 * time.Minute},
+		{"a comment whose answer starts no round", either,
+			[]Record{handedOver, ask("11:00", comment), answer("13:00", "11:00"), merged},
+			3 * time.Hour, 2 * time.Hour},
+		{"a comment answered within the minute", either,
+			[]Record{handedOver, ask("11:00", comment), answeredAtOnce, merged},
+			5 * time.Hour, 0},
+		{"red CI whose answer starts a round", either,
+			[]Record{
+				handedOver, ask("11:00", redCI), answer("13:00", "11:00"),
+				moved("13:05", "Comments", worker.Answering{}), moved("14:00", "HandedOver", worker.WithUser{}), merged,
+			},
+			2*time.Hour + 5*time.Minute, 2 * time.Hour},
+		{"two questions, until neither is open", either,
+			[]Record{handedOver, ask("11:00", comment), ask("12:00", redCI), answer("13:00", "11:00"), answer("14:00", "12:00"), merged},
+			2 * time.Hour, 3 * time.Hour},
+		{"a question open through a round sent with it", either,
+			[]Record{
+				handedOver, ask("11:00", comment),
+				moved("11:01", "Comments", worker.Answering{}), moved("12:00", "HandedOver", worker.WithUser{}), answer("13:00", "11:00"), merged,
+			},
+			3 * time.Hour, 2 * time.Hour},
+		{"a question the merge left open", either,
+			[]Record{handedOver, ask("11:00", comment), merged, moved("15:20", "Merged", worker.Delivered{})},
+			time.Hour, 4 * time.Hour},
+	} {
+		for _, text := range c.tasks {
+			task := learnTask(t, text)
+			if err := task.AddRecords(c.records...); err != nil {
+				t.Fatal(err)
+			}
+			s, err := statsOf(task, history{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !s.merged.Equal(merged.At) || s.prWait != c.prWait || s.questionWait != c.questionWait {
+				t.Errorf("%s, in goal %q: merged %v, PR waited %v, questions waited %v; want %v, %v, %v",
+					c.name, task.Goal(), s.merged, s.prWait, s.questionWait, merged.At, c.prWait, c.questionWait)
+			}
 		}
 	}
 }
