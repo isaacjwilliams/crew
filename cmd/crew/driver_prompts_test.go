@@ -173,6 +173,7 @@ func TestStepPromptIsFilledInFromTheTask(t *testing.T) {
 	}
 	f.failsChecks(t, task, worker.FixingEvidence{}, 1) // which FixingEvidence's prompt gives
 	recordReviews(t, task, testReview{"2026-12-08 10:00", nil, []testFinding{{Finding: Finding{Reviewer: reviewerClaude, Severity: SeverityMustFix, Title: "Old pages stay"}}}})
+	add(t, task, Record{Payload: &PRBody{Text: attributed("Adds paging.\n\nLow risk.")}})
 	gitRepo{t, task.Worktree()}.git("update-ref", "refs/remotes/origin/release", "HEAD")
 	for step, says := range map[worker.Caller][]string{
 		worker.Implementing{}:      {"`crew show " + testTask + "`", "This task's kind is `fix`."},
@@ -181,7 +182,7 @@ func TestStepPromptIsFilledInFromTheTask(t *testing.T) {
 		worker.FixingEvidence{}:    {"`crew show " + testTask + "`", "### 1. ", "\n\nthe check of 1: FAIL"},
 		worker.GatheringEvidence{}: {"`/tmp/crew-evidence/p/" + testTask + "/`"},
 		worker.Answering{}:         {"`crew react " + testTask + " rocket <id>`"},
-		worker.AddressingReview{}:  {"`crew show " + testTask + "`", "`crew config MAX_PR_LINES --project p`", "#### 1. [must fix] Old pages stay"},
+		worker.AddressingReview{}:  {"`crew show " + testTask + "`", "`crew config MAX_PR_LINES --project p`", "#### 1. [must fix] Old pages stay", "\n\n> Adds paging.\n> \n> Low risk.\n\n"},
 		worker.FixingCI{}:          {"CI is red on " + testTask + "'s PR", "a conflict with `release`"},
 		worker.Trying{}:            {"`crew show " + testTask + "`", "<plan>\n1. Page through the API.\n2. Time box: two hours.\n</plan>"},
 	} {

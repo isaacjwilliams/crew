@@ -6,11 +6,12 @@ import (
 	"strings"
 )
 
-// PRBody, a pr_body record, is the PR body its worker wrote, as the file given
-// to crew pr-body held it. Each time crew writes it to the PR, it takes out
-// Claude Code's line, adds the Evidence list from the evidence records (unless
-// the project follows its repo's own PR conventions) and begins the body with
-// the attribution line. crew pr-body writes it. A later record replaces it.
+// PRBody, a pr_body record, is the PR body its worker wrote. crew pr-body records
+// the one in the file it's given, and the driver records the one a call of
+// AddressingReview returns, each as the worker wrote it. A later record replaces it.
+// Each time crew writes it to the PR, it takes out Claude Code's line, adds the
+// Evidence list from the evidence records (unless the project follows its repo's own
+// PR conventions) and begins the body with the attribution line.
 type PRBody struct {
 	Text string `json:"text"`
 }
@@ -25,6 +26,10 @@ func (b *PRBody) check() error {
 	}
 	return nil
 }
+
+// workersPart is the body without the attribution line and without Claude Code's,
+// since either may be in the recorded text.
+func (b *PRBody) workersPart() string { return unattributed(withoutClaudeCodeLine(b.Text)) }
 
 // prBodyRecord is the newest PR body recorded through crew, if there is one.
 func prBodyRecord(records []Record) (Record, bool) {
@@ -42,8 +47,8 @@ func prBody(p *Project, t Task, records []Record) (string, bool) {
 		return "", false
 	}
 	// The worker may record the same file again, which then has the line
-	// already. unattributed takes it off, so attributed adds the only one.
-	body := unattributed(withoutClaudeCodeLine(r.PRBody().Text))
+	// already. workersPart takes it off, so attributed adds the only one.
+	body := r.PRBody().workersPart()
 	if !p.FollowsRepoPRConventions() {
 		body += "\n\n" + prEvidenceList(t, records)
 	}
