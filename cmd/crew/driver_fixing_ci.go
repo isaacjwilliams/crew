@@ -59,10 +59,15 @@ func (r ciRun) String() string {
 const maxRunsListed = 1000
 
 // ciRuns are the newest GitHub Actions runs on the task's branch, newest first, up
-// to maxRunsListed. CI that runs elsewhere has none. "--commit" and a full SHA
-// narrow it to one commit's. A round names its commit by a short SHA, which gh
-// doesn't take there.
-func (d driver) ciRuns(narrowed ...string) ([]ciRun, error) {
+// to maxRunsListed. CI that runs elsewhere has none.
+func (d driver) ciRuns() ([]ciRun, error) { return d.listRuns() }
+
+// ciRunsAt are ciRuns on one commit. It takes the full SHA: gh lists none for a
+// short one, which is what a round names its commit by.
+func (d driver) ciRunsAt(sha string) ([]ciRun, error) { return d.listRuns("--commit", sha) }
+
+// listRuns lists the branch's runs, narrowed by more of gh run list's flags.
+func (d driver) listRuns(narrowed ...string) ([]ciRun, error) {
 	list := []string{"run", "list", "--branch", d.task.Branch(), "--limit", strconv.Itoa(maxRunsListed), "--json", "databaseId,workflowName,headSha,attempt,status,conclusion"}
 	out, err := d.gh(append(list, narrowed...)...)
 	if err != nil {
@@ -304,7 +309,7 @@ func (d driver) rerunRedCI(records []Record, commits []worker.RedCommit) (map[st
 		if outcome.movedOn {
 			outcome.runs, err = d.runsAskedFor(records, c.Commit)
 		} else {
-			outcome.runs, err = d.ciRuns("--commit", now)
+			outcome.runs, err = d.ciRunsAt(now)
 		}
 		if err != nil {
 			return nil, err
@@ -333,7 +338,7 @@ func (d driver) runsAskedFor(records []Record, commit string) ([]ciRun, error) {
 	if head == "" {
 		return nil, nil
 	}
-	runs, err := d.ciRuns("--commit", head)
+	runs, err := d.ciRunsAt(head)
 	return slices.DeleteFunc(runs, func(r ciRun) bool {
 		asked, _ := rerunOf(records, r.ID)
 		return !asked
