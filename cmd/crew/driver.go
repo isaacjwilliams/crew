@@ -51,8 +51,9 @@ const byCrewDrive = "crew drive"
 // record what it did. A wait is no failure: it goes in drive.log, and the next
 // driver tries again. A worktree it can't make here is such a wait.
 //
-// While it runs, it carries out what commands ask of it (steer), between calls. It
-// exits only once it has answered them all.
+// While it runs, it carries out what commands ask of it (steer), between calls. A
+// stop doesn't wait for that: it ends the call that runs (hear). The driver exits
+// only once it has answered them all.
 func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 	held, err := c.driverLock(t)
 	if errors.Is(err, errLocked) {

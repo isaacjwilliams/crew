@@ -4,10 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -64,6 +67,30 @@ func mayStillRun(started Record) string {
 		" has no end on record: it may still run, and crew can't end it."
 }
 
+// codexEnded is what a stop adds for the task's first run of Codex, which it ended.
+func codexEnded(t *testing.T, task Task) string {
+	t.Helper()
+	run := items(recordsAfter(t, task, 0), kindCodexRun)[0]
+	return " The run of Codex that started at " + run.At.Local().Format(logTime) +
+		" has ended, with every process in its process group."
+}
+
+// onceRecorded has then run, once, as soon as a record of kind is on file.
+func onceRecorded(t *testing.T, kind string, then func()) {
+	t.Cleanup(func() { rename = os.Rename })
+	rename = func(old, new string) error {
+		written, _ := os.ReadFile(old)
+		if err := os.Rename(old, new); err != nil {
+			return err
+		}
+		if strings.Contains(string(written), `"`+kind+`"`) {
+			rename = os.Rename
+			then()
+		}
+		return nil
+	}
+}
+
 // firstCall is the ID of the task's first call.
 func firstCall(t *testing.T, task Task) string {
 	t.Helper()
@@ -94,6 +121,286 @@ func (f testCrew) wantStaysStopped(t *testing.T, task Task) {
 	}
 }
 
+// A stop interrupts the turn of the call that runs, once it's on record, and then ends
+// the call with all it started. What the turn spent is recorded. Once released, the
+// step's next call resumes the session.
+func TestAStopEndsTheCallThatRuns(t *testing.T) {
+	step := worker.AddressingObserver{}
+	f := newTestCrew(t, "git")
+	allowGroups(t)
+	recordSteps(t)
+	task := f.taskAt(t, step)
+	a := watched(t, agenttest.Holds(), agenttest.Returns(asks))
+	var given time.Time
+	var reply func() string
+	a.during = func() {
+		runInGroup(t, a.started[0].Group) // a child in the background
+		pids, _ := a.started[0].Group.Running()
+		t.Logf("processes %v of the call run before the stop", pids)
+		given = time.Now()
+		reply = f.orders(t, task, doStop)
+	}
+	a.cut = func() error {
+		took := time.Since(given)
+		t.Logf("the stop interrupted the turn after %s", took)
+		if took > time.Second {
+			t.Errorf("the stop took %s to interrupt the turn, want a second at most", took)
+		}
+		wantMoves(t, task, moveStop) // on record by now
+		return a.call.Interrupt()
+	}
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	wantSaid(t, reply(), stoppedAt(task, step)+endedLeft(t, task))
+	wantNoneRunning(t, a)
+	if end := callEnds(t, task)[0]; end.Turns != 1 || len(end.Usage.Models) == 0 || !end.Exited {
+		t.Errorf("the call ended %+v, want its interrupted turn and what it spent", end)
+	}
+	f.wantStaysStopped(t, task)
+
+	f.steerNow(task, a, doRelease)
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	wantMade(t, callsMade(t, task, a), []made{{"a", callStopped, told(step)}, {"a", callReturned, told(step, stoppedTold)}})
+}
+
+// A release that comes while the driver still ends the stopped call waits until it
+// has. Then that driver goes on, with a side call afresh.
+func TestAReleaseWaitsForTheStopBeforeIt(t *testing.T) {
+	step := worker.Observing{}
+	f := newTestCrew(t, "git")
+	allowGroups(t)
+	steps := recordSteps(t)
+	task := f.taskAt(t, step)
+	a := watched(t, agenttest.Holds(), agenttest.Returns(asks))
+	var stop, release func() string
+	a.during = func() {
+		runInGroup(t, a.started[0].Group)
+		stop, release = f.orders(t, task, doStop), f.orders(t, task, doRelease)
+	}
+	a.starting = func(agent.Spec) error {
+		if len(a.started) == 1 {
+			wantNoneRunning(t, a)
+		}
+		return nil
+	}
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	wantSaid(t, stop(), stoppedAt(task, step)+endedLeft(t, task))
+	wantSaid(t, release(), task.ID()+" is released, and goes on at "+step.Name())
+	wantMade(t, callsMade(t, task, a), []made{{"a", callStopped, told(step)}, {"b", callReturned, told(step)}})
+	if ran := steps(); len(ran) != 0 {
+		t.Errorf("the release started %q, want the driver that runs to go on", ran)
+	}
+}
+
+// A stop ends a call that doesn't exit by itself: once its turn has had time to end,
+// and at once when waiting would bring nothing.
+func TestAStopEndsACallThatDoesntExitByItself(t *testing.T) {
+	for name, c := range map[string]struct {
+		worksOn bool // it has returned, with work in the background, when the stop comes
+		cut     func() error
+		turnHas time.Duration
+		atOnce  bool
+	}{
+		"its turn goes on":              {false, func() error { return nil }, 500 * time.Millisecond, false},
+		"it can't be interrupted":       {false, func() error { return errors.New("broken pipe") }, time.Minute, true},
+		"it has work in the background": {true, nil, time.Minute, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			wait := interruptedIn
+			interruptedIn = c.turnHas
+			t.Cleanup(func() { interruptedIn = wait })
+			f := newTestCrew(t, "git")
+			allowGroups(t)
+			step := worker.Observing{}
+			task := f.taskAt(t, step)
+			outcome := agenttest.Holds()
+			if c.worksOn {
+				outcome = agenttest.ReturnsThenAgain(foundNone, foundNone, groupEnds())
+			}
+			a := watched(t, outcome)
+			a.cut = c.cut
+			var given time.Time
+			var reply func() string
+			a.during = func() {
+				runInGroup(t, a.started[0].Group)
+				if c.worksOn {
+					a.waitUntilReturned(t)
+				}
+				given = time.Now()
+				reply = f.orders(t, task, doStop)
+			}
+			if err := f.driveWith(task, a); err != nil {
+				t.Fatal(err)
+			}
+			took := time.Since(given)
+			t.Logf("the call had ended %s after the stop", took)
+			if c.atOnce && took > c.turnHas/2 || !c.atOnce && took < c.turnHas {
+				t.Errorf("the call ended %s after the stop, with %s for its turn to end", took, c.turnHas)
+			}
+			wantSaid(t, reply(), stoppedAt(task, step)+endedLeft(t, task))
+			wantNoneRunning(t, a)
+			wantMade(t, callsMade(t, task, a), []made{{"a", callStopped, told(step)}})
+			wantMoves(t, task, moveStop)
+		})
+	}
+}
+
+// groupEnds is closed once crew has ended a call's group: the fake's subagent, which
+// is no process, works until then.
+func groupEnds() <-chan struct{} {
+	ended := make(chan struct{})
+	end := endCallGroup // testCrewIn puts it back
+	endCallGroup = func(g proc.Group, grace time.Duration) ([]int, error) {
+		left, err := end(g, grace)
+		close(ended)
+		endCallGroup = end
+		return left, err
+	}
+	return ended
+}
+
+// Whenever crew dies once a stop of a running call is on record, nothing restarts the
+// task, and the next driver ends what the call left.
+func TestAStoppedTaskStaysStoppedWhenItsDriverDies(t *testing.T) {
+	for name, diesAt := range map[string]func(t *testing.T, a *watchedAgent, die func()){
+		"before it interrupts the call": func(_ *testing.T, a *watchedAgent, die func()) {
+			a.cut = func() error { die(); return nil }
+		},
+		"once the call's processes have ended": func(_ *testing.T, _ *watchedAgent, die func()) {
+			end := endCallGroup // testCrewIn puts it back
+			endCallGroup = func(g proc.Group, grace time.Duration) ([]int, error) {
+				end(g, grace)
+				endCallGroup = end
+				die()
+				return nil, nil
+			}
+		},
+		"once the call's end is on record": func(t *testing.T, _ *watchedAgent, die func()) {
+			onceRecorded(t, "call_ended", die)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			allowGroups(t)
+			step := worker.AddressingObserver{}
+			task := f.taskAt(t, step)
+			a := watched(t, agenttest.Holds())
+			diesAt(t, a, func() {
+				a.left = true
+				a.call.CloseInput()
+				runtime.Goexit()
+			})
+			a.during = func() {
+				runInGroup(t, a.started[0].Group)
+				f.orders(t, task, doStop)
+			}
+			f.driveUntilDead(task, a)
+			if !a.left {
+				t.Fatal("the driver didn't die")
+			}
+			wantMoves(t, task, moveStop)
+
+			if err := f.driveWith(task, a); err != nil {
+				t.Fatal(err)
+			}
+			wantNoneRunning(t, a)
+			wantMade(t, callsMade(t, task, a), []made{{"a", callStopped, told(step)}})
+			f.wantStaysStopped(t, task)
+		})
+	}
+}
+
+// A stop that comes once the driver's own call is done keeps its return, and holds the
+// task at its next call. When no call comes next, the stop says so. What the call left
+// running ends all the same.
+func TestAStopKeepsTheReturnOfARunningCallThatWasDone(t *testing.T) {
+	for name, c := range map[string]struct {
+		step   worker.Caller
+		result string
+		moves  []string
+		reply  func(Task) string
+	}{
+		"a call comes next": {worker.Observing{}, foundOne, []string{"Found", moveStop},
+			func(task Task) string { return stoppedAt(task, worker.AddressingObserver{}) }},
+		"no call comes next": {worker.AddressingObserver{}, asks, []string{"Asked"},
+			func(task Task) string { return notHeldAt(task, "blocked", "") }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			allowGroups(t)
+			task := f.taskAt(t, c.step)
+			a := watched(t, agenttest.Returns(c.result))
+			a.during = func() { runInGroup(t, a.started[0].Group) }
+			var reply func() string
+			a.exit = func(err error) error {
+				reply = f.orders(t, task, doStop)
+				time.Sleep(3 * readEvery) // so the driver hears it before it knows the call has exited
+				return err
+			}
+			if err := f.driveWith(task, a); err != nil {
+				t.Fatal(err)
+			}
+			wantSaid(t, reply(), c.reply(task))
+			wantNoneRunning(t, a)
+			wantMade(t, callsMade(t, task, a), []made{{"a", callReturned, told(c.step)}})
+			wantMoves(t, task, c.moves...)
+		})
+	}
+}
+
+// A stop reaches a driver that waits for a call another driver left. It ends that call
+// at once, unless the call is done: then its return is kept, and its next call held.
+func TestAStopOfACallThatADriverPickedUp(t *testing.T) {
+	step := worker.Observing{}
+	for name, c := range map[string]struct {
+		stillWorks bool
+		ended      CallOutcome
+		moves      []string
+	}{
+		"it still works": {true, callStopped, []string{moveStop}},
+		"it was done":    {false, callReturned, []string{"Found", moveStop}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			allowGroups(t)
+			task := f.taskAt(t, step)
+			outcome := agenttest.Returns(foundOne)
+			if c.stillWorks {
+				outcome = agenttest.ReturnsThenAgain(foundOne, foundOne, groupEnds())
+			}
+			a := watched(t, outcome)
+			f.leaveAReturnedCall(t, task, a, c.stillWorks)
+			runInGroup(t, a.started[0].Group)
+			watchSoon(t)
+			if c.stillWorks {
+				lookEvery = time.Minute // watchSoon puts it back: only the stop has the driver look again
+			}
+			var reply func() string
+			var given time.Time
+			a.during = func() { given, reply = time.Now(), f.orders(t, task, doStop) }
+			if err := f.driveWith(task, a); err != nil {
+				t.Fatal(err)
+			}
+			if took := time.Since(given); took > 30*time.Second {
+				t.Errorf("the driver acted %s after the stop, want it at once", took)
+			}
+			at, note := worker.Step(step), endedLeft(t, task)
+			if !c.stillWorks {
+				at, note = worker.AddressingObserver{}, ""
+			}
+			wantSaid(t, reply(), stoppedAt(task, at)+note)
+			wantNoneRunning(t, a)
+			wantMade(t, callsMade(t, task, a), []made{{"a", c.ended, told(step)}})
+			wantMoves(t, task, c.moves...)
+		})
+	}
+}
+
 // A stop with no driver running ends the call that a dead driver left, with all it
 // started. Only a release goes on: it starts a driver at once, whose call resumes the
 // worker's session, or starts a side call's afresh.
@@ -114,9 +421,7 @@ func TestAStopHoldsTheTaskUntilARelease(t *testing.T) {
 			f.leaveACall(t, task, a, func() { runInGroup(t, a.started[0].Group) })
 
 			wantSaid(t, f.steerNow(task, a, doStop), stoppedAt(task, c.step)+endedLeft(t, task))
-			if pids, err := a.started[0].Group.Running(); err != nil || len(pids) > 0 {
-				t.Errorf("processes %v of the call still run (%v)", pids, err)
-			}
+			wantNoneRunning(t, a)
 			f.wantStaysStopped(t, task)
 			if ran := steps(); len(ran) != 0 {
 				t.Errorf("the stop started %q, want nothing", ran)
@@ -646,6 +951,136 @@ func TestAStopNamesWhatStillRuns(t *testing.T) {
 	wantMade(t, callsMade(t, task, a), []made{{"a", callStopped, told(step)}, {"a", callReturned, told(step, stoppedTold)}})
 }
 
+// When something the running call started outlives the KILL, the stop names it. The
+// call has no end on record then, whether crew interrupted it or it was done.
+func TestAStopNamesWhatStillRunsOfTheRunningCall(t *testing.T) {
+	step := worker.AddressingObserver{}
+	held := func(task Task) string {
+		return " is stopped at " + step.Name() + ", but no call can start, not even after a release, until crew can end this one: " + task.ID() + " stays at stopped"
+	}
+	for name, c := range map[string]struct {
+		outcome agenttest.Outcome
+		moves   []string
+		why     func(Task) string
+	}{
+		"it was interrupted": {agenttest.Holds(), []string{moveStop}, held},
+		"it was done": {agenttest.Returns(asks), nil, func(task Task) string {
+			return " isn't held, and the next driver tries again: " + task.ID() + " stays at " + step.Name()
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			nothingLeftRunning(t)
+			watchSoon(t)
+			task := f.taskAt(t, step)
+			a := watched(t, c.outcome)
+			endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return []int{42}, nil } // nothingLeftRunning puts it back
+			var reply func() string
+			stop := func() { reply = f.orders(t, task, doStop) }
+			if c.moves == nil {
+				a.exit = func(err error) error { stop(); return err }
+			} else {
+				a.during = stop
+			}
+			if err := f.driveWith(task, a); err == nil {
+				t.Error("the driver that couldn't end the call says nothing of it")
+			}
+			wantSaid(t, reply(), "refused: "+task.ID()+c.why(task)+", with no end on record for its call "+firstCall(t, task)+
+				", since crew couldn't end all it started: processes [42] still run")
+			wantMoves(t, task, c.moves...)
+			if ends := callEnds(t, task); len(ends) != 0 {
+				t.Errorf("the calls ended %+v, want no end on record", ends)
+			}
+		})
+	}
+}
+
+// codexProcess is the fakes with a real process for codex exec: a shell that never
+// ends, with a child in the background.
+type codexProcess struct {
+	*fakes
+	pid atomic.Int64 // the newest one's, and its process group's
+}
+
+func (c *codexProcess) start(cmd *exec.Cmd, l limit) (running, error) {
+	if cmd.Args[0] != "codex" {
+		return c.fakes.start(cmd, l)
+	}
+	sh := exec.Command("sh", "-c", "sleep 600 & sleep 600")
+	started, err := startWithin(sh, l)
+	if err != nil {
+		return nil, err
+	}
+	c.pid.Store(int64(sh.Process.Pid))
+	return started, nil
+}
+
+// A stop during a review ends the Claude reviewer's call and Codex's run, whichever of
+// them runs, and names what it ended. Once released, a Claude reviewer whose report is
+// on record isn't run again. Codex is, since its report is on no record.
+func TestAStopEndsWhatAReviewRuns(t *testing.T) {
+	reports := agenttest.Returns(claudeReports(claudeFound))
+	for name, c := range map[string]struct {
+		claude       agenttest.Outcome
+		codexReports bool // before the stop
+		ended        func(*testing.T, Task) string
+		claudeRuns   int // by the released review's end
+	}{
+		"both run": {agenttest.Holds(), false,
+			func(t *testing.T, task Task) string { return endedLeft(t, task) + codexEnded(t, task) }, 2},
+		"Codex has reported":               {agenttest.Holds(), true, endedLeft, 2},
+		"the Claude reviewer has reported": {reports, false, codexEnded, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task := taskToReview(t, "yes")
+			allowGroups(t)
+			recordSteps(t)
+			f.fakes.codex = codexReports(codexFound)
+			codex := &codexProcess{fakes: f.fakes}
+			if !c.codexReports {
+				f.tools = tools{toolset: codex}
+			}
+			a := watched(t, c.claude)
+			var reply func() string
+			stop := func() {
+				waitUntil(t, "Codex ran, or had reported", func() bool {
+					return codexStarts(t, task) == 1 && (codexEnds(t, task) == 1) == c.codexReports
+				})
+				if !c.codexReports {
+					waitUntil(t, "Codex's process ran", func() bool { return codex.pid.Load() != 0 })
+				}
+				reply = f.orders(t, task, doStop)
+			}
+			if c.claudeRuns == 1 {
+				onceRecorded(t, "call_ended", stop)
+			} else {
+				a.during = func() { waitForGroup(t, a.started[0].Group); stop() }
+			}
+			if err := f.driveWith(task, a); err != nil {
+				t.Fatal(err)
+			}
+			wantSaid(t, reply(), stoppedAt(task, worker.Reviewing{})+c.ended(t, task))
+			wantNoneRunning(t, a)
+			if !c.codexReports && !errors.Is(syscall.Kill(-int(codex.pid.Load()), 0), syscall.ESRCH) {
+				t.Error("something of Codex's process group still runs")
+			}
+			wantMoves(t, task, moveStop)
+			f.wantStaysStopped(t, task)
+
+			f.tools = tools{toolset: f.fakes}
+			a.Then(reports)
+			f.steerNow(task, a, doRelease)
+			got, err := f.runReviewers(t, task, a, "")
+			if err != nil || got == nil || len(got.Findings) != 2 {
+				t.Errorf("the released review = %+v, %v, want both reviewers' findings", got, err)
+			}
+			if len(a.started) != c.claudeRuns || codexStarts(t, task) != 2 {
+				t.Errorf("the review took %d runs of Claude and %d of Codex, want %d and 2", len(a.started), codexStarts(t, task), c.claudeRuns)
+			}
+		})
+	}
+}
+
 // A stop that a driver has in hand before a review starts holds it, with no reviewer
 // started. One that comes as a run of the reviewer ends holds it there, rather than
 // after the reviewer's next run.
@@ -661,7 +1096,7 @@ func TestAStopHoldsAReview(t *testing.T) {
 			if runs == 0 {
 				stop()
 			} else {
-				a.exit = func(err error) error { a.exit = nil; stop(); return err }
+				onceRecorded(t, "call_ended", stop)
 			}
 			if _, err := d.takeSteps(); err != nil || len(a.started) != runs {
 				t.Errorf("the driver says %v after %d runs of the reviewer, want %d", err, len(a.started), runs)

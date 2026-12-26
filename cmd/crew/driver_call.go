@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
@@ -147,11 +146,9 @@ func (d driver) specToRead(records []Record, call Record) agent.Spec {
 	return spec
 }
 
-// stepOf is the step the call was made in. It's always among the task's records:
-// readRecords refuses a call that names a step they don't hold.
+// stepOf is the step the call was made in.
 func stepOf(records []Record, call Record) *Stepped {
-	made := slices.IndexFunc(records, func(r Record) bool { return r.ID == call.Called().Step })
-	return records[made].Stepped()
+	return recordOf(records, call.Called().Step).Stepped()
 }
 
 // finish checks what a call that has ended did, and makes the move its return
@@ -166,7 +163,9 @@ func stepOf(records []Record, call Record) *Stepped {
 // runs, so no other call starts beside what it left. What a call that returned
 // leaves running, a dev server say, is left for the next call, even when crew
 // refused the return. The observer's is ended all the same, since its copy of the
-// branch goes with its call. (pickUp has ended what its call left by now.)
+// branch goes with its call. So is what's left when a stop came while the call ran:
+// the stop's reply says that nothing of the task's runs. (pickUp has ended what its
+// call left by now.)
 func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) error {
 	// Read again, since the user may have decided or undone something while the call ran.
 	var err error
@@ -189,7 +188,7 @@ func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) 
 		return d.finishReviewer(p, s, call, ended, got)
 	}
 	inCopy := worksInCopy(*call.Called())
-	if inCopy || !ended.gaveReturn() {
+	if inCopy || !ended.gaveReturn() || d.inbox.holdsStop() {
 		if err := endAll(d.spec(call).Group); err != nil {
 			return d.noEnd(p.step, call, err)
 		}
@@ -248,17 +247,29 @@ var endCallGroup = proc.Group.End
 
 // run starts the call spec describes, waits until it exits, and says how it
 // ended (reading.end), with what crew takes from its return. Once the task is
-// over, it ends the call without waiting for it to return (endIfOver). A call
-// that can't start has ended too: it failed. run fails only when crew can't read
-// what the call did, or can't end it, since then it can't say how it ended.
+// over, it ends the call without waiting for it to return (endIfOver). Once the user
+// stops the task, it interrupts the call and ends it (hear), and what the call
+// returned is dropped. A call that can't start has ended too: it failed. run fails
+// only when crew can't read what the call did, or can't end it, since then it can't
+// say how it ended.
 func (d driver) run(spec agent.Spec, read reading) (CallEnded, returned, error) {
 	call, err := d.start(spec)
 	if err != nil {
 		return CallEnded{Outcome: callFailed, Why: "it didn't start: " + err.Error()}, returned{}, nil
 	}
+	stopped := false
+	var endAt time.Time // once stopped
 	var endErr error
-	last, crash, err := lastReturn(d.agent, call, spec, nil, func(*callOutput) error {
-		endErr = d.endIfOver(spec.Group)
+	last, crash, err := lastReturn(d.agent, call, spec, nil, func(said *callOutput) error {
+		if endErr = d.endIfOver(spec.Group); endErr != nil {
+			return endErr
+		}
+		if !stopped && d.hear(func() bool { return d.isDone(spec, said) }) {
+			stopped, endAt = true, interrupt(call)
+		}
+		if stopped {
+			endErr = endInterrupted(spec.Group, said.progress, endAt)
+		}
 		return endErr
 	})
 	if endErr != nil {
@@ -268,6 +279,11 @@ func (d driver) run(spec agent.Spec, read reading) (CallEnded, returned, error) 
 		return CallEnded{}, returned{}, cantRead(spec, err)
 	}
 	ended, got := read.end(last, crash, spec)
+	if stopped {
+		stop := stoppedByUser()
+		stop.Turns, stop.Usage, stop.Exited = ended.Turns, ended.Usage, ended.Exited
+		return *stop, returned{}, nil
+	}
 	return ended, got, nil
 }
 

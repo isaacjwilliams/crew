@@ -126,11 +126,18 @@ func (f testCrew) leaveAReturnedCall(t *testing.T, task Task, a *watchedAgent, s
 			<-a.exited
 			return
 		}
-		waitUntil(t, "the call returned", func() bool {
-			var said callOutput
-			said.read(a.Fake, a.started[0], nil)
-			return said.last != nil
-		})
+		a.waitUntilReturned(t)
+	})
+}
+
+// waitUntilReturned waits until the agent's first call has returned, whether or not
+// it still works.
+func (a *watchedAgent) waitUntilReturned(t *testing.T) {
+	t.Helper()
+	waitUntil(t, "the call returned", func() bool {
+		var said callOutput
+		said.read(a.Fake, a.started[0], nil)
+		return said.last != nil
 	})
 }
 

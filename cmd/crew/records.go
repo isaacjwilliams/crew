@@ -292,6 +292,12 @@ func (i Item) followUpLines() []string {
 	return out
 }
 
+// recordOf is the record with the ID id, which another of records names:
+// readRecords refuses one that names a record they don't hold.
+func recordOf(records []Record, id string) Record {
+	return records[slices.IndexFunc(records, func(r Record) bool { return r.ID == id })]
+}
+
 // items are the items of one kind the records add, in the order they were
 // added, each with what followed it up. Records from readRecords follow up only
 // items of the kind they name, which it checks.

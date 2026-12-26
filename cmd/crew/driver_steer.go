@@ -7,10 +7,12 @@ package main
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
+	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
@@ -79,6 +81,64 @@ func (d driver) carryOutOrders() (acted bool) {
 	}
 }
 
+// hear has the driver hear a stop while something runs for the task: a call, or
+// Codex. It says whether the task is stopped now, so the caller has to end what runs.
+// The stop stays in the inbox, for carryOutOrders to answer once that has ended. When
+// done says that what runs has finished by now, hear leaves the stop there and the
+// task as it is: the driver then goes on, and holds the task at its next call.
+//
+// Any other order, and a stop it can't hold the task for, hear answers at once. Don't
+// call it for a task that's stopped already: a release then waits until what ran has
+// ended.
+func (d driver) hear(done func() bool) (stopped bool) {
+	for {
+		o, ok := d.inbox.next()
+		if !ok {
+			return false
+		}
+		if o.Do != doStop {
+			d.inbox.answerNext(d.carryOut(o.order))
+			continue
+		}
+		if done() {
+			return false
+		}
+		p, err := d.current()
+		if err == nil {
+			_, err = d.hold(p)
+		}
+		if err == nil {
+			return true
+		}
+		d.inbox.answerNext("", err)
+	}
+}
+
+// interruptedIn is how long a stopped call has to end its turn and exit, before crew
+// ends it. Tests shorten it.
+var interruptedIn = 10 * time.Second
+
+// interrupt ends the call's turn, as Ctrl-C does, and gives back when crew is to end
+// a call that hasn't exited: at once when it can't be interrupted.
+func interrupt(call agent.Call) (endAt time.Time) {
+	if call.Interrupt() != nil {
+		return time.Now()
+	}
+	return time.Now().Add(interruptedIn)
+}
+
+// endInterrupted ends everything in g, the group of a call that crew has interrupted,
+// once waiting for it brings nothing more, or at endAt. While its turn ends, or it
+// exits by itself since it's done, it still has to write what it cost. Work in the
+// background isn't waited for.
+func endInterrupted(g proc.Group, progress agent.Progress, endAt time.Time) error {
+	ending := !progress.BetweenTurns() || progress.Done()
+	if ending && time.Now().Before(endAt) {
+		return nil
+	}
+	return endAll(g)
+}
+
 // carryOut does what o asks, and says what it did.
 func (d driver) carryOut(o order) (did string, err error) {
 	switch o.Do {
@@ -90,10 +150,11 @@ func (d driver) carryOut(o order) (did string, err error) {
 	return "", fail("%s's driver can't do %q", d.task.ID(), o.Do)
 }
 
-// stop holds the task at its next call until a release. It ends a call that a dead
-// driver left. When that call was done, crew takes its return first, as any driver
-// would, and holds the call after it. Otherwise the return is dropped, and the step
-// is held. stop refuses when no call comes next.
+// stop holds the task at its next call until a release, unless hear has held it
+// already, at the call that ran. It ends a call that's still open: one that a dead
+// driver left, or that this driver couldn't end. When that call was done, crew takes
+// its return first, as any driver would, and holds the call after it. Otherwise the
+// return is dropped, and the step is held. stop refuses when no call comes next.
 func (d driver) stop() (did string, err error) {
 	p, err := d.current()
 	if err != nil {
@@ -115,13 +176,34 @@ func (d driver) stop() (did string, err error) {
 		return "", fail("%v%s%s", err, ended, codexMayRun(p.records))
 	}
 	at := fmt.Sprintf("%s is stopped at %s", d.task.ID(), stopped.Then.Name())
-	if p.open != nil {
-		if err := d.endStoppedCall(); err != nil {
-			return "", fail("%s, but no call can start, not even after a release, until crew can end this one: %v%s", at, err, codexMayRun(p.records))
-		}
-		ended += d.endedNote(*p.open)
+	stillOpen := d.endStoppedCall()
+	if p, err = d.current(); err != nil {
+		return "", err
+	}
+	ended += d.endedSinceStop(p.records)
+	if stillOpen != nil {
+		return "", fail("%s, but no call can start, not even after a release, until crew can end this one: %v%s%s", at, stillOpen, ended, codexMayRun(p.records))
 	}
 	return at + ", with no call running." + ended + codexMayRun(p.records), nil
+}
+
+// endedSinceStop is what a stop says of the call and the run of Codex whose ends went
+// on record after the move that stopped the task, the newest of its moves.
+func (d driver) endedSinceStop(records []Record) string {
+	said := ""
+	for _, r := range slices.Backward(records) {
+		if r.Stepped() != nil {
+			break
+		}
+		if end := r.CallEnded(); end != nil {
+			said = d.endedNote(recordOf(records, end.Call)) + said
+		}
+		if end := r.CodexEnded(); end != nil {
+			said = fmt.Sprintf(" The run of Codex that started at %s has ended, with every process in its process group.",
+				recordOf(records, end.Run).At.Local().Format(logTime)) + said
+		}
+	}
+	return said
 }
 
 // pickUpBeforeStop says whether to pick up the call left open at p before the task is
@@ -135,9 +217,7 @@ func (d driver) pickUpBeforeStop(p taskPlace) bool {
 	if p.over != nil || p.open.Called().Host != d.Host {
 		return true
 	}
-	var said callOutput
-	err := d.readLeft(d.specToRead(p.records, *p.open), &said)
-	return err == nil && said.progress.Done()
+	return d.isDone(d.specToRead(p.records, *p.open), &callOutput{})
 }
 
 // pickUpNow picks up the call left open at p, as any driver would, and gives back
@@ -164,8 +244,7 @@ func (d driver) endStoppedCall() error {
 	return d.pickUp(p)
 }
 
-// endedNote is what a stop says of a call that another driver left, once crew has picked
-// it up.
+// endedNote is what a stop says of a call that has ended.
 func (d driver) endedNote(call Record) string {
 	if host := call.Called().Host; host != d.Host {
 		return fmt.Sprintf(" Its call %s was made on %s, where crew can't end what it started.", call.ID, host)

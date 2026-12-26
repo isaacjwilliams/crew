@@ -22,6 +22,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -205,6 +206,16 @@ func (in *inbox) next() (o takenOrder, ok bool) {
 func (in *inbox) hasOrders() bool {
 	_, has := in.next()
 	return has
+}
+
+// holdsStop says whether the inbox holds a stop to answer.
+func (in *inbox) holdsStop() bool {
+	if !in.hasOrders() {
+		return false
+	}
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	return slices.ContainsFunc(in.orders, func(o takenOrder) bool { return o.Do == doStop })
 }
 
 // answerNext takes the oldest order out of the inbox, and tells its command what

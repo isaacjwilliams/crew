@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
@@ -38,9 +37,8 @@ func (d driver) review(p taskPlace, step worker.Reviewing) error {
 // reviewer, and Codex beside it when CODEX_REVIEW is on. Neither is shown the
 // other's findings. earlier is the file of the PR's earlier reviews, or "" for
 // none. It gives no review when the Claude reviewer's call left the step
-// instead, by asking a question say, once the user has ended the task, or when a
-// command has given the driver an order: advance carries that out, and the review
-// starts over.
+// instead, by asking a question say, or once the user has ended or stopped the task.
+// Codex has ended by then, and a review that was stopped starts over once released.
 //
 // The Claude reviewer's report is on record, so it's there for the next driver
 // when this one stops. Codex's isn't, so the next driver runs Codex again. What
@@ -112,7 +110,7 @@ func (d driver) runReviewers(p taskPlace, step worker.Reviewing, earlier string)
 	if err != nil || noReview {
 		return nil, err
 	}
-	if err := d.waitUnlessOver(codexDone); err != nil {
+	if stopped, err := d.waitUnlessStopped(codexDone); err != nil || stopped {
 		return nil, err
 	}
 	records, err := d.task.Records()
@@ -148,15 +146,27 @@ func (d driver) dropReviewCopies() error {
 	return nil
 }
 
-// waitUnlessOver waits until done is closed, and fails once the task is over.
-func (d driver) waitUnlessOver(done <-chan struct{}) error {
+// waitUnlessStopped waits until codexDone is closed, or a stop comes before that. It
+// fails once the task is over.
+func (d driver) waitUnlessStopped(codexDone <-chan struct{}) (stopped bool, err error) {
+	reported := func() bool {
+		select {
+		case <-codexDone:
+			return true
+		default:
+			return false
+		}
+	}
 	for {
 		select {
-		case <-done:
-			return nil
+		case <-codexDone:
+			return false, nil
 		case <-time.After(readEvery):
 			if err := d.refuseIfOver(); err != nil {
-				return err
+				return false, err
+			}
+			if d.hear(reported) {
+				return true, nil
 			}
 		}
 	}
@@ -164,10 +174,9 @@ func (d driver) waitUnlessOver(done <-chan struct{}) error {
 
 // claudeReport is the Claude reviewer's report on what given has it read, or nil
 // when reviewerTries of its runs gave no return. noReview says that there's no
-// review to go on with: a call of it took the task out of step, the user ended the
-// task, or both reviewers start over, since the range to review has moved or a
-// command has asked something of the driver. A report on record for the same range
-// is returned without a new run.
+// review to go on with: a call of it took the task out of step, the user ended or
+// stopped the task, or both reviewers start over, since the range to review has
+// moved. A report on record for the same range is returned without a new run.
 func (d driver) claudeReport(step worker.Reviewing, given reviewerBrief) (report *worker.Report, noReview bool, err error) {
 	// Each call here is asked for its brief, not the step's prompt.
 	d.prompt = func(Task, worker.Caller) (string, error) { return given.prompt, nil }
@@ -197,8 +206,8 @@ func (d driver) claudeReport(step worker.Reviewing, given reviewerBrief) (report
 		if next != given.reads {
 			return nil, true, nil // Codex was given the old range too, so both start over
 		}
-		// advance carries them out once Codex has ended, before another call starts.
-		if d.inbox.hasOrders() {
+		// Between its runs too, a stop ends Codex rather than wait for another run.
+		if d.hear(func() bool { return false }) {
 			return nil, true, nil
 		}
 		if err := given.freshCopy(); err != nil {
@@ -212,8 +221,7 @@ func (d driver) claudeReport(step worker.Reviewing, given reviewerBrief) (report
 
 // rangeOfCall is what the call with the ID id was asked to review.
 func rangeOfCall(records []Record, id string) reviewRange {
-	i := slices.IndexFunc(records, func(r Record) bool { return r.ID == id })
-	return records[i].Called().Range // readRecords refuses an end that names no call
+	return recordOf(records, id).Called().Range
 }
 
 // finishReviewer records how the Claude reviewer's call ended, for claudeReport
