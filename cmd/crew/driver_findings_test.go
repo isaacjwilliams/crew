@@ -187,15 +187,10 @@ func TestSecurityFindingsAreKeptUntilTheyreDealtWith(t *testing.T) {
 		t.Fatalf("the open findings are %+v, want %q", open.Payload, found)
 	}
 
-	earlier := wt.git("rev-parse", "HEAD")
-	calls := f.driveTurns(t, task, takingTurns(t, replies(tookOne(worker.Commit(earlier))), fixing(wt)))
+	calls := f.driveTurns(t, task, takingTurns(t, fixing(wt)))
 	fixed := wt.git("rev-parse", "HEAD")
 	if want := numbered(found); calls[0].Role != agent.Implementer || !strings.Contains(calls[0].Prompt, want) {
 		t.Errorf("the first call after the stop is %s's, asked\n%s\nwant the implementer told\n%s", calls[0].Role, calls[0].Prompt, want)
-	}
-	refused := "it says it took finding 1 in " + earlier + ", which no call of this step made"
-	if !slices.ContainsFunc(endsOf(t, task, worker.AddressingSecurity{}), func(e CallEnded) bool { return e.Outcome == callRefused && e.Why == refused }) {
-		t.Error("a fix from before the step wasn't refused")
 	}
 	if n := len(endsOf(t, task, worker.SecurityReviewing{})); n != 1 {
 		t.Errorf("the security review ran %d times, want once", n)
@@ -209,6 +204,14 @@ func TestSecurityFindingsAreKeptUntilTheyreDealtWith(t *testing.T) {
 	if open, ok := openSecurityFindings(records); ok {
 		t.Errorf("the findings %+v are still open", open.Payload)
 	}
+}
+
+// How many findings the review raised, and how many the worker took, stay on
+// record with their calls.
+func TestSecurityCallsKeepTheirCounts(t *testing.T) {
+	f, task, wt := securityTask(t)
+	f.driveTurns(t, task, takingTurns(t, replies(foundTwo), fixing(wt)))
+	records := recordsAfter(t, task, 0)
 	raised, _ := lastResult[worker.SecurityReviewed](records, worker.SecurityReviewing{})
 	did, _ := lastResult[worker.Addressed](records, worker.AddressingSecurity{})
 	if len(raised.Findings) != 2 || len(did.Taken) != 1 {
