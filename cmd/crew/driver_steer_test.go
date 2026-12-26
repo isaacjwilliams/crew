@@ -1146,6 +1146,23 @@ func TestSteeringATaskWhoseWorktreeIsntHere(t *testing.T) {
 	}
 }
 
+// A stop that a driver carries out may have it pick up a call first: one it couldn't
+// end before, of a task the user has merged since. The stop is still in the inbox
+// then, but it's answered once.
+func TestAStopThatPicksUpACallIsAnsweredOnce(t *testing.T) {
+	f := newTestCrew(t, "git")
+	nothingLeftRunning(t)
+	task := f.taskAt(t, worker.AddressingObserver{})
+	a := watched(t, agenttest.Exits())
+	f.leaveACall(t, task, a, func() {})
+	end(t, task, Merged)
+	d, _ := f.driverOf(t, task, a)
+	d.inbox = d.mustListen(t)
+	reply := f.orders(t, task, doStop)
+	d.carryOutOrders()
+	wantSaid(t, reply(), "refused: "+task.ID()+" has ended: the task was merged."+endedLeft(t, task))
+}
+
 // A command that finds a driver running has that driver act, and says what it says.
 func TestACommandHasTheRunningDriverSteer(t *testing.T) {
 	f := newTestCrew(t, "git")

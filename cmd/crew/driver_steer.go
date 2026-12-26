@@ -156,6 +156,7 @@ func (d driver) carryOut(o order) (did string, err error) {
 // its return first, as any driver would, and holds the call after it. Otherwise the
 // return is dropped, and the step is held. stop refuses when no call comes next.
 func (d driver) stop() (did string, err error) {
+	d.inbox = nil // it still holds this stop, which awaitCall would hear again
 	p, err := d.current()
 	if err != nil {
 		return "", err
