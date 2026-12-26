@@ -97,8 +97,8 @@ func (d driver) pickUp(p taskPlace) error {
 
 // reasonToEnd is how a call ends that crew has a reason to end, with the task at
 // p: its Outcome and Why alone. It's nil when crew has none. mayBeDone is whether
-// the call is done, as far as crew can tell. A stop is a move, which takes the
-// driver lock, so none comes while this driver runs.
+// the call is done, as far as crew can tell. A stop is a move this driver makes
+// itself, and never while it picks up a call, so p says whether there's one.
 func (d driver) reasonToEnd(p taskPlace, mayBeDone bool) (*CallEnded, error) {
 	over, err := d.overNow()
 	if err != nil {

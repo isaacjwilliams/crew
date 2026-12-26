@@ -100,7 +100,8 @@ func (d driver) mayCall() error {
 	return d.heldByLimit(p.Name)
 }
 
-// runsDir holds the output of t's calls, and its drive.log.
+// runsDir holds the output of t's calls, its drive.log, and most often the socket
+// its driver listens on (driverSocket).
 func (c *Crew) runsDir(t Task) string { return c.path("runs", t.Project(), t.ID()) }
 
 // spec is what the call on record runs as, but for its prompt and its schema. It

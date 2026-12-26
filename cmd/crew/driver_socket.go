@@ -1,8 +1,8 @@
 package main
 
 // How a command hands a running task's driver an order: over a Unix socket the
-// driver listens on. No driver listens yet, and no command sends one:
-// plans/worker-state-machine.md says when they will.
+// driver listens on. What a driver does with one is in driver_steer.go. No command
+// sends one yet: plans/worker-state-machine.md says when they will.
 //
 // Each message is one line of JSON:
 //
@@ -176,15 +176,35 @@ func (in *inbox) endHandover(o takenOrder, confirmed bool) {
 	in.handoverEnds.Broadcast()
 }
 
-// next is the oldest order in the inbox, if there's one. It stays there until
-// answerNext takes it out.
+// awaitOrder waits, while the inbox is empty, for the handovers under way, since each
+// may bring an order. So the driver never goes on without an order it said it has.
+// Call it with mu held.
+func (in *inbox) awaitOrder() {
+	for in.handovers > 0 && len(in.orders) == 0 {
+		in.handoverEnds.Wait()
+	}
+}
+
+// next is the oldest order in the inbox, if there's one, once it's clear whether
+// one is on its way. It stays there until answerNext takes it out. A nil inbox has
+// none.
 func (in *inbox) next() (o takenOrder, ok bool) {
+	if in == nil {
+		return takenOrder{}, false
+	}
 	in.mu.Lock()
 	defer in.mu.Unlock()
+	in.awaitOrder()
 	if len(in.orders) == 0 {
 		return takenOrder{}, false
 	}
 	return in.orders[0], true
+}
+
+// hasOrders says whether the inbox holds an order to answer.
+func (in *inbox) hasOrders() bool {
+	_, has := in.next()
+	return has
 }
 
 // answerNext takes the oldest order out of the inbox, and tells its command what
@@ -198,14 +218,11 @@ func (in *inbox) answerNext(did string, err error) {
 }
 
 // closeIfEmpty stops taking orders, so the driver can exit, unless the inbox holds
-// one to answer, and reports whether it did. An empty inbox first waits for the
-// handovers under way, since each may bring an order.
+// one to answer or one is on its way, and reports whether it did.
 func (in *inbox) closeIfEmpty() bool {
 	in.mu.Lock()
 	defer in.mu.Unlock()
-	for in.handovers > 0 && len(in.orders) == 0 {
-		in.handoverEnds.Wait()
-	}
+	in.awaitOrder()
 	if len(in.orders) > 0 {
 		return false
 	}

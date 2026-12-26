@@ -1,0 +1,259 @@
+package main
+
+// How a user stops and releases a task the driver runs
+// (plans/worker-state-machine.md, "Watching and steering a call"). No command
+// does yet: crew stop and crew release are to.
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
+)
+
+// What an order may ask for.
+const (
+	doStop    = "stop"    // hold the task at its next call, until a release
+	doRelease = "release" // go on from where a stop held it
+)
+
+// steerWithin is how long a command tries to reach a task's driver, or to take its
+// lock, before it gives up. Tests shorten it.
+var steerWithin = 5 * time.Second
+
+// steer has o carried out on t, and says what was done. The driver that runs t does
+// it. With none running, steer does it itself, holding the driver lock, and starts a
+// driver for a task it released. When a driver holds the lock but doesn't answer,
+// steer does nothing.
+func (c *Crew) steer(t Task, a agent.Agent, o order) (did string, err error) {
+	deadline := time.Now().Add(steerWithin)
+	for ; time.Now().Before(deadline); time.Sleep(readEvery) {
+		held, err := c.driverLock(t)
+		if err == nil {
+			d := driver{Crew: c, task: t, agent: a} // no prompt: an order starts no call
+			did, err := d.carryOut(o)
+			held.Close() // before the new driver takes it
+			if err == nil && o.Do == doRelease {
+				d.startDriver()
+			}
+			return did, err
+		}
+		if !errors.Is(err, errLocked) {
+			return "", err
+		}
+		given, err := c.give(t, o, deadline)
+		if err == nil {
+			return given.reply()
+		}
+		if !errors.Is(err, errNotTaken) {
+			return "", err
+		}
+		// That driver is just starting, or has just exited and lets the lock go next.
+	}
+	return "", fail("a driver runs %s but doesn't answer, so nothing was done: it's stuck, or only just starting", t.ID())
+}
+
+// startDriver starts the task's driver in a process of its own, and doesn't wait for
+// it.
+func (d driver) startDriver() {
+	if err := startDetached(d.driveLog(), "drive", d.task.ID()); err != nil {
+		d.warn("couldn't start %s's driver, so the task waits for the next crew tick: %v", d.task.ID(), err)
+	}
+}
+
+// carryOutOrders answers the orders in the driver's inbox, and says whether it did
+// any of them, rather than refuse them all: the driver may then have more to do.
+// Call it only while no call of the driver's own runs, nor Codex.
+func (d driver) carryOutOrders() (acted bool) {
+	for {
+		o, ok := d.inbox.next()
+		if !ok {
+			return acted
+		}
+		did, err := d.carryOut(o.order)
+		d.inbox.answerNext(did, err)
+		acted = acted || err == nil
+	}
+}
+
+// carryOut does what o asks, and says what it did.
+func (d driver) carryOut(o order) (did string, err error) {
+	switch o.Do {
+	case doStop:
+		return d.stop()
+	case doRelease:
+		return d.release()
+	}
+	return "", fail("%s's driver can't do %q", d.task.ID(), o.Do)
+}
+
+// stop holds the task at its next call until a release. It ends a call that a dead
+// driver left. When that call was done, crew takes its return first, as any driver
+// would, and holds the call after it. Otherwise the return is dropped, and the step
+// is held. stop refuses when no call comes next.
+func (d driver) stop() (did string, err error) {
+	p, err := d.current()
+	if err != nil {
+		return "", err
+	}
+	caveats := codexMayRun(p.records) // what the reply ends with
+	if p.open != nil && d.pickUpBeforeStop(p) {
+		call := *p.open
+		if p, err = d.pickUpNow(p); err != nil {
+			return "", fail("%v%s", err, caveats)
+		}
+		caveats = d.endedNote(call) + caveats
+		if p.open != nil { // its return waits, not on record yet
+			return "", fail("%v%s", d.notHeld(p), caveats)
+		}
+	}
+	stopped, err := d.hold(p)
+	if err != nil {
+		return "", fail("%v%s", err, caveats)
+	}
+	at := fmt.Sprintf("%s is stopped at %s", d.task.ID(), stopped.Then.Name())
+	if p.open != nil {
+		if err := d.endStoppedCall(); err != nil {
+			return "", fail("%s, but no call can start, not even after a release, until crew can end this one: %v%s", at, err, caveats)
+		}
+		caveats = d.endedNote(*p.open) + caveats
+	}
+	return at + ", with no call running." + caveats, nil
+}
+
+// pickUpBeforeStop says whether to pick up the call left open at p before the task is
+// held. A call that was done is, since pickUp drops what a held task's call returned.
+// So is one made on another host, or for a task that has ended: pickUp cuts those
+// short either way. A call whose output crew can't read counts as not done.
+func (d driver) pickUpBeforeStop(p taskPlace) bool {
+	if _, stopped := p.step.(worker.Stopped); stopped {
+		return false
+	}
+	if p.over != nil || p.open.Called().Host != d.Host {
+		return true
+	}
+	var said callOutput
+	err := d.readLeft(d.specToRead(p.records, *p.open), &said)
+	return err == nil && said.progress.Done()
+}
+
+// pickUpNow picks up the call left open at p, as any driver would, and gives back
+// where the task is then. A wait is no failure: it comes only once everything the
+// call started has ended, and goes in waitsOn.
+func (d *driver) pickUpNow(p taskPlace) (taskPlace, error) {
+	err := d.pickUp(p)
+	if w, waits := onlyWaits(err); waits {
+		d.waitsOn = w.on
+	} else if err != nil {
+		return p, fail("%s isn't held, and the next driver tries again: %v", d.task.ID(), err)
+	}
+	return d.current()
+}
+
+// endStoppedCall ends the call that a stopped task still has open, if it has one.
+// The task has to be at Stopped already: that's what has pickUp drop what the call
+// returned (reasonToEnd), rather than take it.
+func (d driver) endStoppedCall() error {
+	p, err := d.current()
+	if err != nil || p.open == nil {
+		return err
+	}
+	return d.pickUp(p)
+}
+
+// endedNote is what a stop says of a call that another driver left, once crew has picked
+// it up.
+func (d driver) endedNote(call Record) string {
+	if host := call.Called().Host; host != d.Host {
+		return fmt.Sprintf(" Its call %s was made on %s, where crew can't end what it started.", call.ID, host)
+	}
+	return fmt.Sprintf(" Its call %s has ended, with everything it started. %s", call.ID, cantSeeDaemons)
+}
+
+// cantSeeDaemons is what a stop can't promise.
+const cantSeeDaemons = "crew can't see work handed to a daemon, a 'docker run' container say."
+
+// codexMayRun is what a stop says of the runs of Codex whose driver died before it
+// recorded their end. No run of this driver's own is under way when it answers.
+func codexMayRun(records []Record) string {
+	var said strings.Builder
+	for _, run := range items(records, kindCodexRun) {
+		if run.Open() {
+			fmt.Fprintf(&said, " The run of Codex that started at %s has no end on record: it may still run, and crew can't end it.", run.At.Local().Format(logTime))
+		}
+	}
+	return said.String()
+}
+
+// hold moves the task at p to Stopped, unless it's there already, and gives back
+// where that leaves it. It refuses when no call comes next.
+func (d driver) hold(p taskPlace) (worker.Stopped, error) {
+	if err := d.refuseEnded(p); err != nil {
+		return worker.Stopped{}, err
+	}
+	if stopped, already := p.step.(worker.Stopped); already {
+		return stopped, nil
+	}
+	step, calls := p.step.(worker.Caller)
+	if !calls || p.returnWaits() {
+		return worker.Stopped{}, d.notHeld(p)
+	}
+	// With no driver running, nothing has made sure of it yet, and the move names the
+	// branch's head.
+	if err := d.needWorktree(); err != nil {
+		return worker.Stopped{}, fail("%s isn't held: it's at %s, and crew couldn't make its worktree: %v. The next driver goes on from there.", d.task.ID(), step.Name(), err)
+	}
+	stopped := worker.Stop(step)
+	return stopped, d.ownMove(step, stepMove{moveStop, stopped}, "")
+}
+
+// notHeld refuses a stop of the task at p, where no call comes next: crew has a step
+// of its own to do, or work on what a call returned, or the task waits on someone.
+func (d driver) notHeld(p taskPlace) error {
+	waits := ""
+	if d.waitsOn != "" {
+		waits = ", and waits on " + d.waitsOn
+	}
+	return fail("%s isn't held: it's at %s, with no call to hold%s. The next driver goes on from there.", d.task.ID(), p.step.Name(), waits)
+}
+
+// refuseEnded refuses to stop or release a task that has ended.
+func (d driver) refuseEnded(p taskPlace) error {
+	if p.over != nil {
+		return fail("%s has ended: %s.", d.task.ID(), p.over.why)
+	}
+	if _, ongoing := p.step.(worker.Ongoing); !ongoing {
+		return fail("%s has ended: it's at %s.", d.task.ID(), p.step.Name())
+	}
+	return nil
+}
+
+// release goes on from where a stop held the task. It refuses while something the
+// stopped call started still runs.
+func (d driver) release() (did string, err error) {
+	p, err := d.current()
+	if err != nil {
+		return "", err
+	}
+	if err := d.refuseEnded(p); err != nil {
+		return "", err
+	}
+	stopped, ok := p.step.(worker.Stopped)
+	if !ok {
+		return "", fail("%s isn't stopped: it's at %s", d.task.ID(), p.step.Name())
+	}
+	if err := d.endStoppedCall(); err != nil {
+		return "", fail("%s isn't released: %v", d.task.ID(), err)
+	}
+	// No driver makes the worktree of a task that's stopped.
+	if err := d.needWorktree(); err != nil {
+		return "", fail("%s isn't released, since crew couldn't make its worktree: %v", d.task.ID(), err)
+	}
+	if err := d.ownMove(stopped, stepMove{moveReleased, stopped.Released("")}, ""); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s is released, and goes on at %s", d.task.ID(), stopped.Then.Name()), nil
+}
