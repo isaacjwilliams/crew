@@ -262,12 +262,18 @@ func TestAnOrderReachesTheDriverOfAHomeWithALongPath(t *testing.T) {
 	wantReply(t, g, "did it", "")
 }
 
-func TestOwnFileRefusesAnotherUsersFile(t *testing.T) {
-	if os.Getuid() == 0 {
-		t.Skip("needs a file of another user's, and root owns /")
+func TestACommandGivesNoOrderToAnotherUsersSocket(t *testing.T) {
+	d := socketDriver(t, t.TempDir())
+	in := d.mustListen(t)
+	before := userID
+	t.Cleanup(func() { userID = before })
+	userID = func() int { return before() + 1 } // so the socket is another user's
+
+	if _, err := d.give(d.task, order{"anything"}, time.Now().Add(10*time.Second)); err != errNotTaken {
+		t.Errorf("give fails with %v, want %v", err, errNotTaken)
 	}
-	if ownFile("/") {
-		t.Error("root's / passes for the user's own")
+	if !in.closeIfEmpty() {
+		t.Error("the order reached the socket")
 	}
 }
 

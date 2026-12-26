@@ -284,9 +284,12 @@ func (g givenOrder) reply() (did string, err error) {
 	return reply.Did, nil
 }
 
+// userID is the user crew runs as. Tests change it.
+var userID = os.Getuid
+
 // ownFile reports whether there's a file at path that belongs to the user crew runs
 // as. A link is judged by who made it.
 func ownFile(path string) bool {
 	info, err := os.Lstat(path)
-	return err == nil && info.Sys().(*syscall.Stat_t).Uid == uint32(os.Getuid())
+	return err == nil && info.Sys().(*syscall.Stat_t).Uid == uint32(userID())
 }
