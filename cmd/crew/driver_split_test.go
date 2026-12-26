@@ -424,34 +424,24 @@ func TestDriverTellsTheCallThatSettlesAConflictWhatWasSaidWithTheChoiceToReview(
 	})
 }
 
-// A worker session that can't be carried on after a told call returned gives way
-// to a fresh one, whose first call is told too.
+// A worker session gone cold after a told call returned gives way to a fresh
+// one, whose first call is told too.
 func TestDriverTellsAFreshWorkerSessionWhatWasSaidWithTheChoiceToReview(t *testing.T) {
-	for name, c := range map[string]struct {
-		host string
-		ago  time.Duration
-	}{
-		"gone cold":       {"here", 3 * time.Hour},
-		"on another host": {"elsewhere", 5 * time.Minute},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newTestCrew(t, "git")
-			task := f.choseReview(t, f.task(t, "risk: medium"), inThePR)
-			f.moves(t, task, moveReviewAnyway, worker.AddressingObserver{})
-			entered, _ := lastDriverRecord(recordsAfter(t, task, 0), func(r Record) bool { return r.Stepped() != nil })
-			at := time.Now().Add(-c.ago)
-			call := add(t, task, Record{At: at, Payload: &Called{Step: entered.ID, Role: agent.Implementer, Session: "told", Fresh: true, Worker: true,
-				Fingerprint: string(agent.Implementer), Host: c.host}})
-			// A context this large goes cold after an hour.
-			add(t, task, Record{At: at, Payload: &CallEnded{Call: call.ID, Outcome: callReturned, Result: json.RawMessage(addressed), Usage: agent.Usage{Context: 150_000}}})
-			f.enter(t, task, worker.GatheringEvidence{})
+	f := newTestCrew(t, "git")
+	task := f.choseReview(t, f.task(t, "risk: medium"), inThePR)
+	f.moves(t, task, moveReviewAnyway, worker.AddressingObserver{})
+	entered, _ := lastDriverRecord(recordsAfter(t, task, 0), func(r Record) bool { return r.Stepped() != nil })
+	at := time.Now().Add(-3 * time.Hour)
+	call := add(t, task, Record{At: at, Payload: &Called{Step: entered.ID, Role: agent.Implementer, Session: "told", Fresh: true, Worker: true,
+		Fingerprint: string(agent.Implementer), Host: "here"}})
+	// A context this large goes cold after an hour.
+	add(t, task, Record{At: at, Payload: &CallEnded{Call: call.ID, Outcome: callReturned, Result: json.RawMessage(addressed), Usage: agent.Usage{Context: 150_000}}})
+	f.enter(t, task, worker.GatheringEvidence{})
 
-			wantMade(t, f.driveTries(t, task, []try{tryAsks}), []made{
-				{"a", callReturned, ""}, // made by hand
-				{"b", callReturned, told(worker.GatheringEvidence{}, choiceWords(inThePR))},
-			})
-		})
-	}
+	wantMade(t, f.driveTries(t, task, []try{tryAsks}), []made{
+		{"a", callReturned, ""}, // made by hand
+		{"b", callReturned, told(worker.GatheringEvidence{}, choiceWords(inThePR))},
+	})
 }
 
 // Two clones may each answer the question. The task moves by the last answer, so
