@@ -154,8 +154,9 @@ func checkCIExplained(d driver, records []Record, r worker.CIExplained) error {
 
 // settleRedCI is crew's work with what a call says of the red CI: it brings the
 // branch level with origin, has GitHub rerun what the branch didn't break, then
-// posts and records why CI was red on each commit. Done again after a stop, it
-// reruns nothing twice, and edits the comments it posted.
+// posts and records why CI was red on each commit. It returns a wait until the
+// reruns finish, so each driver until then does this again. It asks for no rerun
+// twice, and edits the comments it posted before a stop.
 func (d driver) settleRedCI(r worker.CIExplained) error {
 	records, err := d.task.Records()
 	if err != nil {
@@ -265,17 +266,18 @@ func (d driver) doneAbout(ci RedCI, c worker.RedCommit, runs []ciRun) (string, e
 	if err != nil {
 		return "", err
 	}
-	cause, reruns, newer := notTheBranch, rerunsTold(runs), ""
-	if c.BaseFails {
-		cause = fmt.Sprintf(baseFails, d.task.Base())
-	}
+	newer := ""
 	if !strings.HasPrefix(now, ci.Head) {
 		newer = newerCommits
 	}
-	if !c.BaseFails && reruns+newer+added == "" { // the red checks aren't GitHub Actions', and the call reran none
-		reruns = fmt.Sprintf(needsRerun, strings.Join(ci.Checks, ", "))
+	done := sentences(rerunsTold(runs), newer, added)
+	if c.BaseFails {
+		return sentences(fmt.Sprintf(baseFails, d.task.Base()), done), nil
 	}
-	return sentences(cause, reruns, newer, added), nil
+	if done == "" { // the red checks aren't GitHub Actions', and the call reran none
+		done = fmt.Sprintf(needsRerun, strings.Join(ci.Checks, ", "))
+	}
+	return sentences(notTheBranch, done), nil
 }
 
 // sentences joins those that say something.
@@ -286,7 +288,8 @@ func sentences(all ...string) string {
 // rerunRedCI has GitHub run the failed jobs again on each red commit the branch
 // didn't break, and gives each commit's runs once all of them have finished. Until
 // then it's a wait. On a commit the branch has moved on from, it asks for nothing,
-// and gives only the runs crew asked for before.
+// and gives only the runs crew asked for before. CI that the base branch fails too is
+// rerun like the rest: it may be flaky there as well.
 func (d driver) rerunRedCI(records []Record, commits []worker.RedCommit) (map[string][]ciRun, error) {
 	now, err := branchHead(d.task)
 	if err != nil {
@@ -296,14 +299,15 @@ func (d driver) rerunRedCI(records []Record, commits []worker.RedCommit) (map[st
 	if err != nil {
 		return nil, err
 	}
-	runs, waiting := map[string][]ciRun{}, false
+	runs, unfinished := map[string][]ciRun{}, false
 	for _, c := range commits {
 		if c.BranchCaused {
 			continue
 		}
 		on := runsOn(listed, c.Commit)
-		waiting = waiting || slices.ContainsFunc(on, ciRun.going)
+		unfinished = unfinished || slices.ContainsFunc(on, ciRun.going)
 		if !strings.HasPrefix(now, c.Commit) {
+			// crew has asked for those that stay, so rerunOnce only follows them up.
 			on = slices.DeleteFunc(on, func(r ciRun) bool {
 				asked, _ := rerunOf(records, r.ID)
 				return !asked
@@ -313,15 +317,15 @@ func (d driver) rerunRedCI(records []Record, commits []worker.RedCommit) (map[st
 			if !r.firstRed() {
 				continue
 			}
-			mayShow, err := d.rerunOnce(records, r.ID)
+			mayYetShow, err := d.rerunOnce(records, r.ID)
 			if err != nil {
 				return nil, err
 			}
-			waiting = waiting || mayShow
+			unfinished = unfinished || mayYetShow
 		}
 		runs[c.Commit] = on
 	}
-	if waiting {
+	if unfinished {
 		return nil, wait{"CI", "GitHub hasn't finished the runs on the red commits"}
 	}
 	return runs, nil
@@ -331,11 +335,14 @@ func (d driver) rerunRedCI(records []Record, commits []worker.RedCommit) (map[st
 // that it doesn't.
 var rerunShows = 10 * time.Minute
 
-// rerunOnce asks GitHub to run the failed jobs of a red run again, unless crew has
-// asked before, whatever came of that. mayShow is whether GitHub may still list the
-// rerun. Only one driver works on the task at a time, so the request of an earlier
-// one is over: GitHub has rerunShows from the first time crew finds it unlisted.
-func (d driver) rerunOnce(records []Record, run int) (mayShow bool, err error) {
+// rerunOnce sees to a red run GitHub lists no rerun of. If crew hasn't asked for one,
+// it asks, and never does again. A refused request, or one whose answer was lost, is
+// followed up like any other: GitHub has rerunShows to list the rerun, and
+// mayYetShow says whether it still may. That time starts when a later driver first
+// finds no rerun listed. It can't start at the request's record, which may take long
+// to commit before crew asks. But one driver at a time works on a task, so an earlier
+// driver's request is over by then.
+func (d driver) rerunOnce(records []Record, run int) (mayYetShow bool, err error) {
 	record := func(c CIRerun) error {
 		return d.write(fmt.Sprintf("rerun of CI run %d", run), func(add func(Payload) Record) error {
 			add(&c)

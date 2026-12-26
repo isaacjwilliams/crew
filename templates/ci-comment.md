@@ -20,7 +20,7 @@
        branch has newer commits since, and CI runs on those." If you reran it before that, say first
        how the rerun went.
      - It didn't: the base branch fails the same way: "Nothing in this PR caused it: <base> fails the
-       same way, so it needs a fix there." -->
+       same way, so it needs a fix there." If you reran it, say then how the rerun went. -->
 ## CI was red
 
 **What failed:** <check>, <check> on <short sha>.

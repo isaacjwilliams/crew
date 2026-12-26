@@ -180,10 +180,10 @@ func TestRedCITheBranchDidntCauseIsRerunOnce(t *testing.T) {
 		ends   []string // how the reruns end
 		says   string
 	}{
-		"it passes":                 {nil, "", []int{7}, []string{"success"}, "A rerun of suites passed."},
-		"other CI is red too":       {nil, "Someone needs to rerun build.", []int{7}, []string{"success"}, "A rerun of suites passed. Someone needs to rerun build."},
-		"two runs are red":          {[]ciRun{lint}, "", []int{7, 8}, []string{"failure", "success"}, "A rerun of suites failed again, so it's waiting on a person. A rerun of lint passed."},
-		"somebody reran one of two": {[]ciRun{rerun}, "", []int{7}, []string{"success"}, "A rerun of lint failed again, so it's waiting on a person. A rerun of suites passed."},
+		"it passes":                 {reruns: []int{7}, ends: []string{"success"}, says: "A rerun of suites passed."},
+		"other CI is red too":       {done: "Someone needs to rerun build.", reruns: []int{7}, ends: []string{"success"}, says: "A rerun of suites passed. Someone needs to rerun build."},
+		"two runs are red":          {beside: []ciRun{lint}, reruns: []int{7, 8}, ends: []string{"failure", "success"}, says: "A rerun of suites failed again, so it's waiting on a person. A rerun of lint passed."},
+		"somebody reran one of two": {beside: []ciRun{rerun}, reruns: []int{7}, ends: []string{"success"}, says: "A rerun of lint failed again, so it's waiting on a person. A rerun of suites passed."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, wt, red := redTask(t)
@@ -268,7 +268,7 @@ func TestCrewAsksForARerunOnce(t *testing.T) {
 			c.meets(t, f, task)
 			f.driveUntilDead(task, a)
 			f.fakes.change(func() { f.fakes.onRun = nil })
-			for range 5 { // as many as it takes two runs to be asked for and found unlisted, one after the other
+			for range 5 { // enough for both runs to be asked for, found unlisted and given up on
 				f.finishes("success", "success")
 				if len(f.ciComments(t)) == 0 {
 					f.driveTurns(t, task, a)
