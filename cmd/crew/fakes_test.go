@@ -896,6 +896,11 @@ type fakeGH struct {
 	Opened    []string // the PRs gh pr view --web opened in the browser
 	Browser   string   // the browser gh's config names, which gh config get browser prints
 	Runs      []ciRun  // the GitHub Actions runs on testBranch, newest first
+	Behind    []ciRun  // what gh run list lists in place of Runs, when GitHub's listing is behind
+	Reruns    []int    // the IDs of the runs GitHub reran
+	// RerunFails has gh run rerun fail: "refused" by GitHub, or with its answer
+	// "lost" though GitHub took it.
+	RerunFails string
 }
 
 // fakeComment is a conversation comment, a review or an inline comment as the
@@ -990,7 +995,26 @@ func (g *fakeGH) run(args []string, dir string, stdin io.Reader, stdout, stderr 
 		if err != nil {
 			return true, err
 		}
-		return true, json.NewEncoder(stdout).Encode(g.Runs[:min(limit, len(g.Runs))])
+		runs := g.Runs
+		if g.Behind != nil {
+			runs = g.Behind
+		}
+		return true, json.NewEncoder(stdout).Encode(runs[:min(limit, len(runs))])
+	}
+	if took, ok := match(args, "run", "rerun", "*", "--failed"); ok {
+		i := slices.IndexFunc(g.Runs, func(r ciRun) bool { return strconv.Itoa(r.ID) == took[0] })
+		if i < 0 || g.RerunFails == "refused" {
+			fmt.Fprintf(stderr, "run %s cannot be rerun; Must have admin rights to Repository.\n", took[0])
+			return true, fakeExit(1)
+		}
+		g.Reruns = append(g.Reruns, g.Runs[i].ID)
+		g.Runs[i].Attempt++
+		g.Runs[i].Status, g.Runs[i].Conclusion = "queued", ""
+		if g.RerunFails == "lost" {
+			fmt.Fprintln(stderr, "unexpected EOF")
+			return true, fakeExit(1)
+		}
+		return true, nil
 	}
 	branch, list := match(args, "pr", "list", "--head", "*", "--state", "all", "--json", "url", "--jq", ".[0].url // empty")
 	view, viewing := match(args, "pr", "view", "*", "--json", "*")
