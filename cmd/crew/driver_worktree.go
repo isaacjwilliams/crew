@@ -9,6 +9,9 @@ package main
 import (
 	"cmp"
 	"fmt"
+	"os"
+	"slices"
+	"strings"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
@@ -87,11 +90,11 @@ func (d driver) needWorktree() error {
 // removeUnfinished removes what a setup that didn't finish left at wt. No call
 // ever ran there.
 func (d driver) removeUnfinished(p *Project, wt string) error {
+	if !p.isWorktree(wt) {
+		return p.removePartial(wt)
+	}
 	// git locks a worktree while it makes it, and one that was killed left it so.
 	gitOK(p.Repo(), "worktree", "unlock", wt)
-	if !p.isWorktree(wt) {
-		return nil
-	}
 	log := p.worktreeLog(d.task)
 	switch removed, err := p.worktreeRemove(wt, true, log); {
 	case err != nil:
@@ -99,6 +102,23 @@ func (d driver) removeUnfinished(p *Project, wt string) error {
 	case !removed:
 		return worktreeWait(fmt.Sprintf("its last setup didn't finish, and crew couldn't remove what that left at %s (%s may say why)", wt, log))
 	}
+	return nil
+}
+
+// removePartial removes a folder at wt that git was killed while it made or
+// removed, and so won't remove as a worktree. It's git's when the clone still
+// lists it, or when it's empty, as git makes it. Any other folder may be
+// someone's, and stays.
+func (p *Project) removePartial(wt string) error {
+	if !p.listsWorktree(wt) {
+		os.Remove(wt) // fails unless it's empty
+		return nil
+	}
+	if err := os.RemoveAll(wt); err != nil {
+		return worktreeWait(fmt.Sprintf("its last setup didn't finish, and crew couldn't remove what that left: %v", err))
+	}
+	// While it's locked, git neither forgets it nor makes another there.
+	gitOK(p.Repo(), "worktree", "unlock", wt)
 	return nil
 }
 
@@ -234,6 +254,16 @@ func (p *Project) isWorktree(dir string) bool {
 	}
 	repo, ok := repoRoot(dir)
 	return ok && sameFile(repo, p.Repo())
+}
+
+// listsWorktree says whether the project's clone lists a worktree at wt, a folder
+// that exists, even one that git can't work in.
+func (p *Project) listsWorktree(wt string) bool {
+	out, _ := git(p.Repo(), "worktree", "list", "--porcelain")
+	return slices.ContainsFunc(strings.Split(out, "\n"), func(l string) bool {
+		path, ok := strings.CutPrefix(l, "worktree ")
+		return ok && sameFile(path, wt)
+	})
 }
 
 // hasBranch says whether the clone repo has the branch.

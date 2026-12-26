@@ -347,24 +347,42 @@ func TestDriverWaitsForAWorktreeItCantMake(t *testing.T) {
 	}
 }
 
-// A driver killed while it made the worktree leaves a folder that git holds
-// locked. The next driver makes it again, whichever folder the task names.
+// A driver killed while it made the worktree, or removed one, leaves part of it.
+// The next driver makes it again, whichever folder the task names.
 func TestDriverMakesAgainAWorktreeItWasStoppedMaking(t *testing.T) {
-	for name, names := range map[string]func(f testCrew) string{
-		"the task moved here":          func(testCrew) string { return theirFolder },
-		"it had its own here":          testCrew.worktree,
-		"its worktree key was emptied": func(testCrew) string { return "" },
+	moved := func(testCrew) string { return theirFolder }
+	// git locks a worktree until it's made.
+	locked := func(t *testing.T, f testCrew) { gitRepo{t, f.repo}.git("worktree", "lock", f.worktree()) }
+	for name, c := range map[string]struct {
+		names func(f testCrew) string // the folder the task's record names
+		left  func(t *testing.T, f testCrew)
+	}{
+		"the task moved here":          {moved, locked},
+		"it had its own here":          {testCrew.worktree, locked},
+		"its worktree key was emptied": {func(testCrew) string { return "" }, locked},
+		"before git had linked the folder": {moved, func(t *testing.T, f testCrew) {
+			locked(t, f)
+			if err := os.Remove(filepath.Join(f.worktree(), ".git")); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"before git had listed the folder": {moved, func(t *testing.T, f testCrew) {
+			f.losesItsFolder(t)
+			if err := os.Mkdir(f.worktree(), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			task := f.taskAt(t, worker.AddressingObserver{})
-			f.set(t, task, "worktree", names(f))
+			f.set(t, task, "worktree", c.names(f))
 			add(t, task, Record{Payload: &WorktreeBegun{Host: f.Host}})
 			half := filepath.Join(f.worktree(), "half.txt")
 			if err := os.WriteFile(half, nil, 0o644); err != nil {
 				t.Fatal(err)
 			}
-			gitRepo{t, f.repo}.git("worktree", "lock", f.worktree())
+			c.left(t, f)
 
 			a := watched(t, agenttest.Returns(asks))
 			if err := f.driveWith(task, a); err != nil {
