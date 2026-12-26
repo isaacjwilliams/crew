@@ -406,13 +406,15 @@ func TestBaseCheckRunsOnceForAStepStoppedAndReleased(t *testing.T) {
 	})
 }
 
-// A release starts no call on a worktree the user left off the task's branch,
-// even when what the stopped call committed has the step entered again.
+// Whether or not the step checks its base, a release starts no call on a worktree
+// the user left off the task's branch, even when what the stopped call committed
+// has the step entered again.
 func TestAReleaseStartsNothingOffTheBranch(t *testing.T) {
 	for name, c := range map[string]struct {
 		step    worker.Step
 		commits bool // whether the stopped call committed
 	}{
+		"implementing":                       {worker.Implementing{}, false},
 		"observing":                          {worker.Observing{}, false},
 		"gathering evidence, after a commit": {worker.GatheringEvidence{}, true},
 	} {
@@ -432,6 +434,36 @@ func TestAReleaseStartsNothingOffTheBranch(t *testing.T) {
 				f.wantStopsOffBranch(t, task, c.step, wt, off.on)
 			})
 		}
+	}
+}
+
+// A step that settles a conflict makes its call after a release wherever the
+// worktree is, since that can be what the call has to put right.
+func TestAReleasedConflictIsSettledOffTheBranch(t *testing.T) {
+	for name, step := range map[string]worker.Step{
+		"a merge":   worker.Resolving{Then: worker.Observing{}},
+		"a restack": worker.ResolvingRestack{},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// Neither step has a reading yet. The second call asks, so no move is made from this one.
+			swapReading(t, func(worker.Step) reading {
+				return readAs(func(worker.Resolved) stepMove { return stepMove{} })
+			})
+			f, task := baseCheckedTask(t, true)
+			f.enter(t, task, step)
+			a := watched(t, agenttest.Exits(), agenttest.Returns(asks))
+			f.leaveACall(t, task, a, func() {})
+			f.stopAndRelease(t, task, a)
+			wt := gitRepo{t, f.worktree()}
+			wt.git("switch", "-q", "--detach")
+			a.during = func() { wt.git("switch", "-q", testBranch) }
+			if err := f.driveWith(task, a); err != nil {
+				t.Fatal(err)
+			}
+			if len(a.started) != 2 {
+				t.Errorf("the driver made %d calls, want a second one after the release", len(a.started))
+			}
+		})
 	}
 }
 

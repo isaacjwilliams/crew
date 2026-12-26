@@ -158,6 +158,9 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 	if err != nil {
 		return false, err
 	}
+	if err := d.offBranchSinceRelease(p); err != nil {
+		return false, err
+	}
 	// Before the kept return is taken again: a reviewer's makes no move.
 	if s, ok := p.step.(worker.Reviewing); ok {
 		return false, d.review(p, s)
