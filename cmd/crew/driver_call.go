@@ -187,9 +187,8 @@ func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) 
 	if s, ok := p.step.(worker.Reviewing); ok {
 		return d.finishReviewer(p, s, call, ended, got)
 	}
-	gaveReturn := ended.Outcome == callReturned || ended.Outcome == callRefused
 	inCopy := worksInCopy(*call.Called())
-	if inCopy || !gaveReturn {
+	if inCopy || !ended.gaveReturn() {
 		if err := endAll(d.spec(call).Group); err != nil {
 			return d.noEnd(p.step, call, err)
 		}
@@ -199,7 +198,7 @@ func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) 
 			return d.noEnd(p.step, call, err)
 		}
 	}
-	if gaveReturn {
+	if ended.gaveReturn() {
 		ended = d.check(p, call, ended, got)
 	} else {
 		// Read only now, since what the call left could commit until it ended.

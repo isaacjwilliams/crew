@@ -1,13 +1,16 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
@@ -329,5 +332,172 @@ func TestDriverStartedAgainAsksAboutASplitOnce(t *testing.T) {
 				check("driven again", c.to, c.questions)
 			})
 		}
+	}
+}
+
+const inThePR = "review it, and say in the PR why it's over the limit"
+
+// choseReview answers a split question of task's with the choice to review the
+// branch as it is, saying words, and leaves the driver to take it.
+func (f testCrew) choseReview(t *testing.T, task Task, words string) Task {
+	t.Helper()
+	asked, err := task.ask("test", Question{Kind: QuestionSplit, Asker: "worker", For: "user", Text: "Split it?"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	add(t, task, Record{Payload: &Answered{Question: asked[0].ID, Choice: worker.ChoseReview, Text: words}})
+	return f.enter(t, task, worker.SizeQuestion{Question: asked[0].ID})
+}
+
+// choiceWords tells a call that words came with the choice to review as it is.
+func choiceWords(words string) string {
+	return "The branch is past its project's size limit, and the answer was to review it as it is. What was said with that answer:\n" +
+		words + "\n\nDo what it asks of this step, and keep in mind what it asks of a later one."
+}
+
+// What's said with the choice to review the branch as it is reaches the worker's
+// first call after it, whichever step makes that one, and no side call. A call
+// that gives no return doesn't count as having told the session, and a session
+// that lost the words with its earlier one is told them again.
+func TestDriverTellsTheWorkerWhatWasSaidWithTheChoiceToReview(t *testing.T) {
+	addressing, gathering := worker.AddressingObserver{}, worker.GatheringEvidence{}
+	words := choiceWords(inThePR)
+	foundNothing, tryDeclined := try{outcome: agenttest.Returns(foundNone)}, try{outcome: agenttest.Returns(declined)}
+	for name, c := range map[string]struct {
+		observer string // the task's pre_pr_review
+		words    string
+		tries    []try
+		want     []made
+	}{
+		"the observer found something": {"yes", inThePR, []try{tryFound, tryDeclined, tryAsks}, []made{
+			{"a", callReturned, told(worker.Observing{})},
+			{"b", callReturned, told(addressing, words)},
+			{"b", callReturned, told(gathering)},
+		}},
+		"the observer found nothing": {"yes", inThePR, []try{foundNothing, tryAsks}, []made{
+			{"a", callReturned, told(worker.Observing{})},
+			{"b", callReturned, told(gathering, words)},
+		}},
+		"the observer was skipped": {"no", inThePR, []try{tryAsks}, []made{
+			{"a", callReturned, told(gathering, words)},
+		}},
+		"calls that gave no return": {"no", inThePR, []try{tryFails, tryExitsMidTurn, tryLimited, tryStopped, tryCannotResume, tryAsks}, []made{
+			{"a", callFailed, told(gathering, words)},
+			{"a", callDied, told(gathering, words)},
+			{"a", callUsageLimited, told(gathering, words, cutShortTold)},
+			{"a", callStopped, told(gathering, words, cutShortTold)},
+			{"a", callCannotResume, told(gathering, words, stoppedTold)},
+			{"b", callReturned, told(gathering, words, stoppedTold)},
+		}},
+		"a refused return, then the same session, not told again": {"no", inThePR, []try{tryRefused, tryFails, tryAsks}, []made{
+			{"a", callRefused, told(gathering, words)},
+			{"a", callFailed, refusalTold(noResult)},
+			{"a", callReturned, told(gathering, refusalTold(noResult))},
+		}},
+		"a refused return, then a fresh session": {"no", inThePR, []try{tryRefused, tryCannotResume, tryAsks}, []made{
+			{"a", callRefused, told(gathering, words)},
+			{"a", callCannotResume, refusalTold(noResult)},
+			{"b", callReturned, told(gathering, words, refusalTold(noResult))},
+		}},
+		"nothing said": {"yes", "", []try{tryFound, tryDeclined, tryAsks}, []made{
+			{"a", callReturned, told(worker.Observing{})},
+			{"b", callReturned, told(addressing)},
+			{"b", callReturned, told(gathering)},
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.choseReview(t, f.task(t, "risk: medium", "pre_pr_review: "+c.observer), c.words)
+			wantMade(t, f.driveTries(t, task, c.tries), c.want)
+		})
+	}
+}
+
+// A conflict with the base, found on entering Observing, is settled in the
+// worker's session, so that call is the first told.
+func TestDriverTellsTheCallThatSettlesAConflictWhatWasSaidWithTheChoiceToReview(t *testing.T) {
+	f, task := baseCheckedTask(t, false)
+	conflictingParent(t, f)
+	f.choseReview(t, task, inThePR)
+	wantMade(t, f.driveTries(t, task, []try{tryAsks}), []made{
+		{"a", callReturned, pickUpTaskTold(task) + "\n\n" + told(worker.Resolving{}, choiceWords(inThePR), reasonTold("000-parent moved, and the rebase conflicts: page.go"))},
+	})
+}
+
+// A worker session gone cold after a told call returned gives way to a fresh
+// one, whose first call is told too.
+func TestDriverTellsAFreshWorkerSessionWhatWasSaidWithTheChoiceToReview(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.choseReview(t, f.task(t, "risk: medium"), inThePR)
+	f.moves(t, task, moveReviewAnyway, worker.AddressingObserver{})
+	entered, _ := lastDriverRecord(recordsAfter(t, task, 0), func(r Record) bool { return r.Stepped() != nil })
+	at := time.Now().Add(-3 * time.Hour)
+	call := add(t, task, Record{At: at, Payload: &Called{Step: entered.ID, Role: agent.Implementer, Session: "told", Fresh: true, Worker: true,
+		Fingerprint: string(agent.Implementer), Host: "here"}})
+	// A context this large goes cold after an hour.
+	add(t, task, Record{At: at, Payload: &CallEnded{Call: call.ID, Outcome: callReturned, Result: json.RawMessage(addressed), Usage: agent.Usage{Context: 150_000}}})
+	f.enter(t, task, worker.GatheringEvidence{})
+
+	wantMade(t, f.driveTries(t, task, []try{tryAsks}), []made{
+		{"a", callReturned, ""}, // made by hand
+		{"b", callReturned, told(worker.GatheringEvidence{}, choiceWords(inThePR))},
+	})
+}
+
+// Two clones may each answer the question. The task moves by the last answer, so
+// the words told are that one's.
+func TestDriverTellsTheWorkerTheWordsOfTheAnswerItMovedBy(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.choseReview(t, f.task(t, "risk: medium", "pre_pr_review: no"), "")
+	question := items(recordsAfter(t, task, 0), kindQuestion)[0].ID
+	add(t, task, Record{Payload: &Answered{Question: question, Choice: worker.ChoseReview, Text: inThePR}})
+	wantMade(t, f.driveTries(t, task, []try{tryAsks}), []made{{"a", callReturned, told(worker.GatheringEvidence{}, choiceWords(inThePR))}})
+}
+
+// The session that proposed the split returned before the answer, so it's told
+// when it carries on.
+func TestDriverTellsTheSessionThatProposedTheSplitWhatWasSaid(t *testing.T) {
+	f, task, made := proposingOn(t, "pre_pr_review: no")
+	a := takingTurns(t, func() string { return returning(splitInTwo(made)) })
+	f.driveTurns(t, task, a)
+	answerSplit(t, f, items(recordsAfter(t, task, 0), kindQuestion)[0], "--review", inThePR)
+	calls := f.driveTurns(t, task, a)
+	if len(calls) != 2 || !calls[1].Resume || calls[1].Session != calls[0].Session || !strings.Contains(calls[1].Prompt, choiceWords(inThePR)) {
+		t.Errorf("the calls were %+v, want a second that resumes the first's session, told %q", calls, inThePR)
+	}
+}
+
+// What's said is about the first run: a fresh session is told until the PR's
+// text is written, or the task is handed over when it has no PR.
+func TestAFreshWorkerCallIsToldTheChoiceToReviewUntilThePRsText(t *testing.T) {
+	text := worker.PRText{Title: "Pages", Objective: "Page.", Risk: "Low.", Revert: "Revert it.", Notes: "None."}
+	for name, c := range map[string]struct {
+		since func(t *testing.T, f testCrew, task Task)
+		told  bool
+	}{
+		"the call that writes it": {func(*testing.T, testCrew, Task) {}, true},
+		"a question from the call that writes it": {func(t *testing.T, _ testCrew, task Task) {
+			returnedCall(t, task, worker.OpeningPR{}, json.RawMessage(asks))
+		}, true},
+		"the text is written": {func(t *testing.T, _ testCrew, task Task) {
+			returnedCall(t, task, worker.OpeningPR{}, worker.Return[worker.PRText]{Result: &text})
+		}, false},
+		"handed over with no PR": {func(t *testing.T, f testCrew, task Task) {
+			f.moves(t, task, moveHandedOver, worker.WithUser{})
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.choseReview(t, f.task(t), inThePR)
+			f.moves(t, task, moveReviewAnyway, worker.OpeningPR{})
+			c.since(t, f, task)
+			want := told(worker.OpeningPR{})
+			if c.told {
+				want = told(worker.OpeningPR{}, choiceWords(inThePR))
+			}
+			if got := f.freshCallsPrompt(t, task, worker.OpeningPR{}, tries{}); got != want {
+				t.Errorf("the call is told\n%s\nwant\n%s", got, want)
+			}
+		})
 	}
 }
