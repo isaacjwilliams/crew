@@ -22,12 +22,17 @@ import (
 // the two leaves the next driver to make that call: in the refused call's
 // session, a side call's too, and told every reason.
 func TestDriverMakesTheCallAfterAnotherDriversRefusal(t *testing.T) {
-	for _, step := range []worker.Step{worker.AddressingObserver{}, worker.Observing{}} {
-		t.Run(step.Name(), func(t *testing.T) {
+	for _, c := range []struct {
+		step worker.Step
+		why  string
+	}{
+		{worker.AddressingObserver{}, noResultDirty},
+		{worker.Observing{}, noResult}, // it isn't answerable for the worktree
+	} {
+		t.Run(c.step.Name(), func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			task := f.taskAt(t, step)
+			task := f.taskAt(t, c.step)
 			a := watched(t, agenttest.GivesUp(""), agenttest.Returns(asks))
-			// crew refuses the first return, since this file is left in the worktree.
 			left := filepath.Join(task.Worktree(), "left.txt")
 			a.starting = func(agent.Spec) error { return os.WriteFile(left, nil, 0o644) }
 			// The writes are the first call, its end, then the next call.
@@ -40,8 +45,8 @@ func TestDriverMakesTheCallAfterAnotherDriversRefusal(t *testing.T) {
 				t.Fatal(err)
 			}
 			wantMade(t, callsMade(t, task, a), []made{
-				{"a", callRefused, told(step)},
-				{"a", callReturned, refusalTold(noResultDirty)},
+				{"a", callRefused, told(c.step)},
+				{"a", callReturned, refusalTold(c.why)},
 			})
 		})
 	}
@@ -60,28 +65,56 @@ func callEnds(t *testing.T, task Task) []*CallEnded {
 }
 
 // driveUntilDead drives the task with a driver that dies on its way, where the
-// test has it call runtime.Goexit.
-func (f testCrew) driveUntilDead(task Task, a *watchedAgent) {
+// test has it call runtime.Goexit. It gives back driveWith's error, or nil when
+// the driver died. When the test fails while the driver runs, it stops the test:
+// a t.Fatal there ends only the driver.
+func (f testCrew) driveUntilDead(task Task, a *watchedAgent) (err error) {
 	dead := make(chan struct{})
 	go func() {
 		defer close(dead)
-		f.driveWith(task, a)
+		err = f.driveWith(task, a)
 	}()
 	<-dead
+	if a.t.Failed() {
+		a.t.FailNow()
+	}
+	return err
 }
 
 // leaveACall has a driver make the task's first call and die while it runs,
 // after meanwhile. The call's input closes with its driver.
 func (f testCrew) leaveACall(t *testing.T, task Task, a *watchedAgent, meanwhile func()) {
 	t.Helper()
+	a.leavesNextCall(meanwhile)
+	f.driveUntilDead(task, a)
+	onlyStarted(t, task)
+}
+
+// leavesNextCall has the driver of the next call to run die while it does, after
+// meanwhile. Drive it with driveUntilDead.
+func (a *watchedAgent) leavesNextCall(meanwhile func()) {
 	a.during = func() {
 		a.call.CloseInput()
 		meanwhile()
+		a.left = true
 		runtime.Goexit()
 	}
-	f.driveUntilDead(task, a)
-	a.left = true
-	onlyStarted(t, task)
+}
+
+// stopAndRelease has the user stop the task at the step it's in, and release it
+// there once a driver has ended any call of the step that was left running.
+func (f testCrew) stopAndRelease(t *testing.T, task Task, a *watchedAgent) {
+	t.Helper()
+	_, at, err := stepIn(recordsAfter(t, task, 0))
+	step, calls := at.(worker.Caller)
+	if err != nil || !calls {
+		t.Fatalf("the task is at %+v (%v), want a step with a call to stop", at, err)
+	}
+	f.moves(t, task, moveStop, worker.Stop(step))
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	f.moves(t, task, moveReleased, step)
 }
 
 // leaveAReturnedCall is leaveACall with a driver that dies once the call has
@@ -201,7 +234,9 @@ func TestDriverHoldsAnExhaleAnotherLeftToItsCommits(t *testing.T) {
 		gitRepo{t, task.Worktree()}.commit("simplify")
 		return exhaled(1, 1, "Kept the helper.")
 	}), false)
-	f.driveTurns(t, task, takingTurns(t))
+	if err := f.driveWith(task, takingTurns(t)); err != nil {
+		t.Fatal(err)
+	}
 	if ends := endsOf(t, task, worker.Exhaling{}); len(ends) != 1 || ends[0].Outcome != callReturned {
 		t.Errorf("the exhale's calls ended %+v, want its one return taken", ends)
 	}
@@ -706,9 +741,7 @@ func TestDriverRecordsWhatACallEndedAtWorkSpent(t *testing.T) {
 				if err := f.driveWith(task, a); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.Remove(f.path("projects", task.Project(), "paused")); err != nil {
-					t.Fatal(err)
-				}
+				unpause(t, f, task.Project())
 			} else if err := endAll(a.started[0].Group); err != nil {
 				t.Fatal(err)
 			}
@@ -969,7 +1002,9 @@ func TestDriverHoldsAnExhaleToWhatACallOnAnotherHostPushed(t *testing.T) {
 			f := newTestCrew(t, "git")
 			task, wt, _ := f.leftElsewhere(t, worker.Exhaling{})
 			c.since(t, f, wt)
-			f.driveTurns(t, task, takingTurns(t, func() string { return exhaled(1, 1, "Kept the helper.") }))
+			if err := f.driveWith(task, takingTurns(t, func() string { return exhaled(1, 1, "Kept the helper.") })); err != nil {
+				t.Fatal(err)
+			}
 			if end := endsOf(t, task, worker.Exhaling{})[1]; end.Outcome != c.want {
 				t.Errorf("the exhale's return ended %+v, want it %s", end, c.want)
 			}

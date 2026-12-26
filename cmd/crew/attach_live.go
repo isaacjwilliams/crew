@@ -308,7 +308,7 @@ func (m *attachView) waitsOn() string {
 
 // openQuestion is the question the task's step waits on, while it has no answer.
 func (m *attachView) openQuestion() (Item, bool) {
-	asked, _ := questionOf(m.place.records, m.place.at) // with no ID when it waits on none, so none matches
+	asked, _ := questionOf(m.place.records, m.place.entry) // with no ID when it waits on none, so none matches
 	questions := items(m.place.records, kindQuestion)
 	i := slices.IndexFunc(questions, func(q Item) bool { return q.ID == asked.ID && q.Open() })
 	if i < 0 {

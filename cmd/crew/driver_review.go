@@ -65,7 +65,7 @@ func (d driver) runReviewers(p taskPlace, step worker.Reviewing, earlier string)
 	}
 	// New each time, so a Codex that outlived the driver before this one can't
 	// write to this one's files.
-	dir, err := os.MkdirTemp(d.runsDir(), "review-"+p.at.ID+"-")
+	dir, err := os.MkdirTemp(d.runsDir(), "review-"+p.entry.ID+"-")
 	if err != nil {
 		return nil, err
 	}
@@ -133,14 +133,15 @@ func (d driver) runReviewers(p taskPlace, step worker.Reviewing, earlier string)
 	return reviewed, nil
 }
 
-// dropReviewCopies removes the copies of the branch the task's reviewers read.
-// They sit beside its worktree, which a task crew has cleaned up no longer has.
+// dropReviewCopies removes the copies of the branch that the task's reviewers or
+// its observer read. They sit beside its worktree, which a task crew has cleaned
+// up no longer has.
 func (d driver) dropReviewCopies() error {
 	if d.task.Worktree() == "" {
 		return nil
 	}
 	if err := os.RemoveAll(reviewCopies(d.task)); err != nil {
-		return fail("crew can't remove the copies %s's reviewers read: %v", d.task.ID(), err)
+		return fail("crew can't remove the copies of %s's branch made for its review: %v", d.task.ID(), err)
 	}
 	return nil
 }
@@ -183,7 +184,7 @@ func (d driver) claudeReport(step worker.Reviewing, given reviewerBrief) (report
 			}
 			return ret.Result, false, nil
 		}
-		if triesAt(p.records, p.at, d.reads).noReturn >= reviewerTries {
+		if triesAt(p.records, p.entry, d.reads).noReturn >= reviewerTries {
 			return nil, false, nil
 		}
 		next, err := nextReviewRange(d.task)

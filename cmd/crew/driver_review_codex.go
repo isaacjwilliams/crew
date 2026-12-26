@@ -28,7 +28,7 @@ type codexReview struct {
 const reviewBrokenOff = "the reviewers stopped before the review was done"
 
 // reviewWithCodex runs Codex on what given has it read, until it reports, has had
-// its tries, or ctx is done. Each run goes on record against p.at, the review's
+// its tries, or ctx is done. Each run goes on record against p.entry, the review's
 // stepped record, as it starts and again as it ends. Codex has no session to ask
 // again in, so the run after one whose report crew refused is told why in its prompt.
 func (d driver) reviewWithCodex(ctx context.Context, p taskPlace, given reviewerBrief, settings Settings) codexReview {
@@ -37,7 +37,7 @@ func (d driver) reviewWithCodex(ctx context.Context, p taskPlace, given reviewer
 		call := codexCall{root: given.root(), model: settings["CODEX_MODEL"], effort: settings["CODEX_MODEL_EFFORT"],
 			prompt: filepath.Join(given.dir, "prompt.md"), schema: filepath.Join(given.dir, "schema.json"),
 			out: filepath.Join(given.dir, fmt.Sprintf("run-%d", try))}
-		started, err := d.recordCodex("Codex started", &CodexStarted{Step: p.at.ID})
+		started, err := d.recordCodex("Codex started", &CodexStarted{Step: p.entry.ID})
 		if err != nil {
 			return codexReview{err: err}
 		}

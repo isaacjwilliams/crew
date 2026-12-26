@@ -407,6 +407,21 @@ func TestAReviewerResumesOnlyToReturnAgain(t *testing.T) {
 	}
 }
 
+// A reviewer the user stopped left nothing to carry on from, so once they release
+// the task, the next is given the brief alone.
+func TestAReviewerIsToldNothingOfOneTheUserStopped(t *testing.T) {
+	f, task := taskToReview(t, "no")
+	a := watched(t, agenttest.Exits(), agenttest.Returns(claudeReports()))
+	f.leaveACall(t, task, a, func() {})
+	f.stopAndRelease(t, task, a)
+	if _, err := f.runReviewers(t, task, a, ""); err != nil {
+		t.Fatal(err)
+	}
+	if again := a.started[1]; again.Resume || !strings.HasPrefix(again.Prompt, "# Review a change") || strings.Contains(again.Prompt, stoppedTold) {
+		t.Errorf("the run after the stop is %+v, want a fresh session with its brief alone", again)
+	}
+}
+
 // A Claude reviewer whose returns crew keeps refusing leaves no review. At the
 // step's retry limit crew asks what to do, and runs no reviewer again.
 func TestAReviewerRefusedUpToTheLimitStopsTheTask(t *testing.T) {
@@ -608,6 +623,26 @@ func TestAReviewListsTheRunOfCodexOnTheOldRange(t *testing.T) {
 		t.Fatalf("the review of the old range = %+v, %v, want none", got, err)
 	}
 	a.starting = nil
+	got, err := f.runReviewers(t, task, a, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCodexRuns(t, got, worker.CodexRun{Cost: "1 tokens", Failed: reviewBrokenOff}, worker.CodexRun{Cost: "2 tokens"})
+}
+
+// A review whose task the user stopped, then released, is still one review: it lists
+// the runs of Codex from before the stop and from after it.
+func TestAReviewListsTheRunsOfCodexAroundAStop(t *testing.T) {
+	f, task := taskToReview(t, "yes")
+	f.codexRuns(codexSpends(1), codexSpends(2))
+	a := watched(t, agenttest.EndsWith(limitOver), agenttest.Returns(claudeReports()))
+	a.starting = func(agent.Spec) error {
+		waitUntil(t, "Codex had reported", func() bool { return codexEnds(t, task) == 1 })
+		return nil
+	}
+	f.drive(task, a, stepPrompt)
+	a.starting = nil
+	f.stopAndRelease(t, task, a)
 	got, err := f.runReviewers(t, task, a, "")
 	if err != nil {
 		t.Fatal(err)

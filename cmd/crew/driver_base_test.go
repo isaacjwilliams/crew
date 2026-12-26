@@ -345,6 +345,128 @@ func TestAnAnswerAboutEditsStartsNothingOffTheBranch(t *testing.T) {
 	}
 }
 
+// The user stopping a step and releasing it changes nothing about when its base
+// is checked: before the step's first call, and not again after one.
+func TestBaseCheckRunsOnceForAStepStoppedAndReleased(t *testing.T) {
+	observing, gathering := worker.Observing{}, worker.GatheringEvidence{}
+	t.Run("after a call", func(t *testing.T) {
+		f, task := baseCheckedTask(t, true)
+		f.wantStarts(t, task, observing)
+		parentMoves[0].move(t, f)
+		before := f.branchState(t)
+		f.stopAndRelease(t, task, watched(t))
+		if to := f.driveOn(t, task); to != "observing" {
+			t.Errorf("the driver came to the work of %q, want observing's next call", to)
+		}
+		f.wantUntouched(t, task, before)
+	})
+	t.Run("before any call", func(t *testing.T) {
+		f, task := baseCheckedTask(t, true)
+		old := task.Get("base_sha")
+		f.enter(t, task, observing)
+		onto, base := parentMoves[0].move(t, f)
+		f.stopAndRelease(t, task, watched(t))
+		if to := f.driveOn(t, task); to != "observing" {
+			t.Errorf("the driver came to the work of %q, want observing", to)
+		}
+		f.wantOn(t, task, onto, base, old, 1)
+	})
+	t.Run("after the lead's answer about the base", func(t *testing.T) {
+		f, task := baseCheckedTask(t, true)
+		old := task.Get("base_sha")
+		f.enter(t, task, observing)
+		f.asksItsBase(t, task, observing)
+		answerOpen(t, task, "I set it.")
+		f.moves(t, task, moveAnswered, observing)
+		onto, base := parentMoves[0].move(t, f)
+		f.stopAndRelease(t, task, watched(t))
+		if to := f.driveOn(t, task); to != "observing" {
+			t.Errorf("the driver came to the work of %q, want observing", to)
+		}
+		f.wantOn(t, task, onto, base, old, 1)
+	})
+	t.Run("after the lead's answer about edits", func(t *testing.T) {
+		f, task := baseCheckedTask(t, true)
+		f.enter(t, task, gathering)
+		wt := gitRepo{t, f.worktree()}
+		a := takingTurns(t, func() string {
+			wt.write("page.go", "package a // half done\n")
+			return noResult
+		}, func() string { return asks })
+		f.driveTurns(t, task, a)
+		answerOpen(t, task, "Drop it.")
+		f.moves(t, task, moveAnswered, gathering)
+		parentMoves[0].move(t, f)
+		before := f.branchState(t)
+		f.stopAndRelease(t, task, a)
+		if calls := f.driveTurns(t, task, a); len(calls) != 2 || !strings.Contains(calls[1].Prompt, "Drop it.") {
+			t.Errorf("crew made the calls %+v, want a second that's told the answer", calls)
+		}
+		f.wantUntouched(t, task, before)
+	})
+}
+
+// Whether or not the step checks its base, a release starts no call on a worktree
+// the user left off the task's branch, even when what the stopped call committed
+// has the step entered again.
+func TestAReleaseStartsNothingOffTheBranch(t *testing.T) {
+	for name, c := range map[string]struct {
+		step    worker.Step
+		commits bool // whether the stopped call committed
+	}{
+		"implementing":                       {worker.Implementing{}, false},
+		"observing":                          {worker.Observing{}, false},
+		"gathering evidence, after a commit": {worker.GatheringEvidence{}, true},
+	} {
+		for how, off := range offTheBranch {
+			t.Run(name+", "+how, func(t *testing.T) {
+				f, task := baseCheckedTask(t, true)
+				f.enter(t, task, c.step)
+				wt := gitRepo{t, f.worktree()}
+				a := watched(t, agenttest.Exits())
+				f.leaveACall(t, task, a, func() {
+					if c.commits {
+						wt.commit("a fix", "b.go", "package a\n")
+					}
+				})
+				f.stopAndRelease(t, task, a)
+				wt.git(off.leave...)
+				f.wantStopsOffBranch(t, task, c.step, wt, off.on)
+			})
+		}
+	}
+}
+
+// A step that settles a conflict makes its call after a release wherever the
+// worktree is, since that can be what the call has to put right.
+func TestAReleasedConflictIsSettledOffTheBranch(t *testing.T) {
+	for name, step := range map[string]worker.Step{
+		"a merge":   worker.Resolving{Then: worker.Observing{}},
+		"a restack": worker.ResolvingRestack{},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// Neither step has a reading yet. The second call asks, so no move is made from this one.
+			swapReading(t, func(worker.Step) reading {
+				return readAs(func(worker.Resolved) stepMove { return stepMove{} })
+			})
+			f, task := baseCheckedTask(t, true)
+			f.enter(t, task, step)
+			a := watched(t, agenttest.Exits(), agenttest.Returns(asks))
+			f.leaveACall(t, task, a, func() {})
+			f.stopAndRelease(t, task, a)
+			wt := gitRepo{t, f.worktree()}
+			wt.git("switch", "-q", "--detach")
+			a.during = func() { wt.git("switch", "-q", testBranch) }
+			if err := f.driveWith(task, a); err != nil {
+				t.Fatal(err)
+			}
+			if len(a.started) != 2 {
+				t.Errorf("the driver made %d calls, want a second one after the release", len(a.started))
+			}
+		})
+	}
+}
+
 // While origin refuses the push of a rebase, steps start and drivers run, with
 // no second rebase, and the PR stays where it is: retargeted now, it would show
 // commits that aren't the task's. Once origin takes the push, the PR moves.

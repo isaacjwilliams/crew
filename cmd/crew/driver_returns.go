@@ -64,10 +64,9 @@ type reading func(json.RawMessage) (returned, error)
 
 // readingOf is how the driver reads what step's call returns, or nil for a
 // step it can't run yet. Each step is added here with its own checks, the
-// records its result becomes and its prompt (stepPrompt). Implementing, Exhaling,
-// ProposingSplit, GatheringEvidence, FixingEvidence, Reviewing, Answering, FixingCI
-// and Trying have theirs. The others are enough to run a task through several
-// moves, to a question. Tests swap it, to run steps whose readings are still to come.
+// records its result becomes and its prompt (stepPrompt). SecurityReviewing has
+// only its moves so far, enough to run a task to a question. Tests swap it, to
+// run steps whose readings are still to come.
 var readingOf = func(step worker.Step) reading {
 	switch s := step.(type) {
 	case worker.Implementing:
@@ -82,14 +81,14 @@ var readingOf = func(step worker.Step) reading {
 			}
 		})
 	case worker.Observing:
-		return readAs(func(r worker.Observed) stepMove {
+		return readChecked(func(r worker.Observed) stepMove {
 			if len(r.Findings) > 0 {
 				return stepMove{"Found", s.Found(r)}
 			}
 			return stepMove{"Nothing", s.Nothing(r)}
-		})
+		}, func(_ driver, _ []Record, r worker.Observed) error { return checkFindings(r.Findings) })
 	case worker.AddressingObserver:
-		return readAs(func(r worker.Addressed) stepMove { return stepMove{"Addressed", s.Addressed(r)} })
+		return readChecked(func(r worker.Addressed) stepMove { return stepMove{"Addressed", s.Addressed(r)} }, checkAddressed)
 	case worker.SecurityReviewing:
 		return readAs(func(r worker.SecurityReviewed) stepMove {
 			if len(r.Findings) > 0 {
@@ -152,6 +151,22 @@ func readResult[R any](check func(driver, []Record, R) error, take func(got *ret
 		}
 		return got, err
 	}
+}
+
+// lastResult is what the last of step's calls to return a result gave, or false
+// when none has.
+func lastResult[R any](records []Record, step worker.Step) (R, bool) {
+	calls := callsOfStep(records, step)
+	for _, r := range slices.Backward(inOrder(records)) {
+		e := r.CallEnded()
+		if e == nil || !calls[e.Call] || e.Outcome != callReturned {
+			continue
+		}
+		if ret, err := worker.ParseReturn[R](e.Result); err == nil && ret.Result != nil {
+			return *ret.Result, true
+		}
+	}
+	return *new(R), false
 }
 
 // end says how the call spec started ended, from its last return (nil when no
@@ -231,7 +246,9 @@ func (d driver) check(p taskPlace, call Record, ended CallEnded, got returned) C
 		err = fmt.Errorf("crew couldn't read the branch's head: %w", err)
 	}
 	wt, branch := d.task.Worktree(), d.task.Branch()
-	err = errors.Join(err, clean(wt), onBranch(wt, branch))
+	if !worksInCopy(call) { // one that does can't put the worktree right
+		err = errors.Join(err, clean(wt), onBranch(wt, branch))
+	}
 	for i, commit := range got.commits {
 		// A split's pieces may each take a part of one commit.
 		if slices.Contains(got.commits[:i], commit) {

@@ -35,7 +35,8 @@ func stepPrompt(t Task, step worker.Caller) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	vals := map[string]string{"TASK": t.ID(), "PROJECT": t.Project(), "BASE": t.Base(), "KIND": string(t.Kind()), "PLAN": t.Section("## Plan")}
+	text := string(b)
+	vals := map[string]string{"TASK": t.ID(), "PROJECT": t.Project(), "BASE": t.Base(), "KIND": string(t.Kind()), "PLAN": t.Section("## Plan"), "OBSERVERS_CHANGE": observersChange}
 	for name, file := range map[string]string{"TEST_RULES": "test-rules.md", "PUSHING": "pushing.md"} {
 		shared, err := prompts.ReadFile("prompts/shared/" + file)
 		if err != nil {
@@ -43,24 +44,44 @@ func stepPrompt(t Task, step worker.Caller) (string, error) {
 		}
 		vals[name] = strings.TrimSpace(string(shared))
 	}
-	if strings.Contains(string(b), "{{WORK_START}}") {
-		// A parent rebased or deleted on origin leaves origin/<base> no guide to
-		// where the task's own work starts, so the prompt names the commit.
+	for name, value := range computedValues {
+		if !strings.Contains(text, "{{"+name+"}}") {
+			continue
+		}
+		if vals[name], err = value(t); err != nil {
+			return "", err
+		}
+	}
+	return fillIn(text, vals), nil
+}
+
+// computedValues are the values crew has to work out from git or the records, by the
+// name of the placeholder each fills in. Only a prompt that has it asks for one.
+var computedValues = map[string]func(Task) (string, error){
+	// A parent rebased or deleted on origin leaves origin/<base> no guide to
+	// where the task's own work starts, so the prompt names the commit.
+	"WORK_START": func(t Task) (string, error) {
 		own, err := workIn(t, t.Worktree(), "HEAD")
 		if err != nil {
 			return "", fmt.Errorf("crew can't tell where the branch's own commits start: %w", err)
 		}
-		vals["WORK_START"] = own.since
-	}
-	if strings.Contains(string(b), "{{FAILED_CHECKS}}") {
-		if vals["FAILED_CHECKS"], err = failedChecks(t); err != nil {
+		return own.since, nil
+	},
+	"PURPOSE": func(t Task) (string, error) {
+		records, err := t.Records()
+		if err != nil {
 			return "", err
 		}
-	}
-	if strings.Contains(string(b), "{{COMMENTS}}") {
-		if vals["COMMENTS"], err = commentsTold(t); err != nil {
-			return "", err
+		implemented, ok := lastResult[worker.Implemented](records, worker.Implementing{})
+		if !ok {
+			return "", fail("crew can't say what %s's change is for: no call that implemented it has said", t.ID())
 		}
-	}
-	return fillIn(string(b), vals), nil
+		return implemented.Purpose, nil
+	},
+	"OBSERVERS_FINDINGS": func(t Task) (string, error) {
+		records, err := t.Records()
+		return numbered(observersFindings(records)), err
+	},
+	"FAILED_CHECKS": failedChecks,
+	"COMMENTS":      commentsTold,
 }

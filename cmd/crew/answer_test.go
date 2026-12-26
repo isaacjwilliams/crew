@@ -101,6 +101,21 @@ func TestOptionsLetTheTendingRolesWorkAlone(t *testing.T) {
 	}
 }
 
+// The observer runs as its own profile with nobody to ask, and may only read. It
+// gets no other directory, so nothing of crew's home.
+func TestOptionsLetTheObserverOnlyRead(t *testing.T) {
+	f := newTestCrew(t, "git")
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	options, dirs, err := f.options(question{role: agent.Observer, project: p})
+	want := claudecode.Options{Profile: "casual-observer", PermissionMode: "default", DenyPrompts: true, Settings: readOnlySettings}
+	if err != nil || dirs != nil || !reflect.DeepEqual(options, want) {
+		t.Errorf("the observer's options are %+v, with the directories %q, %v; want %+v and none", options, dirs, err, want)
+	}
+}
+
 // A GARDENER_MAX_TURNS that isn't a number of turns is refused, so no call
 // runs with no turn limit.
 func TestOptionsRefuseATurnLimitThatIsntOne(t *testing.T) {

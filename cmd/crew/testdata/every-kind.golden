@@ -76,7 +76,9 @@ a0000051 2026-11-25T14:13:00Z crew set main.BaseGiven{From:"", To:"agent/b", Sta
 a0000052 2026-11-25T14:14:00Z crew drive main.BaseFollowed{Given:"a0000051"}
 a0000053 2026-11-25T14:15:00Z crew drive main.AutomatedReview{Number:4, At:time.Date(1, time.January, 1, 0, 0, 0, 0, time.UTC), From:"4444444444444444444444444444444444444444", Fork:"0000000000000000000000000000000000000000", Head:"5555555555555555555555555555555555555555", Reviewers:[]string{"claude", "codex"}, Failed:[]string(nil), Rounds:0, CodexRuns:[]worker.CodexRun{worker.CodexRun{Cost:"tokens not reported", Failed:"codex exited with status 1"}, worker.CodexRun{Cost:"12 tokens", Failed:""}}, FindingCount:1, Replaces:"", Findings:[]main.Finding(nil)}
 a0000054 2026-11-25T14:16:00Z crew drive main.Finding{ID:"", Review:"a0000053", Number:1, Title:"Held again", Severity:"must fix", Reviewer:"codex", Place:"a.go:1", Text:"It still fails.\nSee \"b\".", Split:false, Flipped:true, PreExisting:true, Repeats:"a000002a", ReviewerSeverity:"", Outcome:main.FindingOutcome{Finding:"", Kind:"", Handling:worker.Handling{StillOpenFrom:0, Commits:[]worker.Commit(nil), InDescription:false, Instances:0, LeftUndone:worker.LeftUndone{Proposal:"", Why:""}, Proposal:"", Why:"", Approach:worker.Approach{Decided:"", Why:""}}, Text:"", Verdict:"", Severity:"", Flipped:false, PreExisting:false, Repeat:false}, Decided:false}
-a0000055 2026-11-25T14:17:00Z crew drive main.CodexStarted{Step:"a000002c"}
-a0000056 2026-11-25T14:18:00Z crew drive main.CodexEnded{Run:"a0000055", CodexRun:worker.CodexRun{Cost:"4m, gpt-5", Failed:""}}
+a0000055 2026-11-25T14:17:00Z crew drive main.CIRerun{Run:7, Head:"5555555555555555555555555555555555555555", Unlisted:false}
+a0000056 2026-11-25T14:18:00Z crew drive main.CIRerun{Run:7, Head:"5555555555555555555555555555555555555555", Unlisted:true}
 a0000057 2026-11-25T14:19:00Z crew drive main.CodexStarted{Step:"a000002c"}
-a0000058 2026-11-25T14:20:00Z crew drive main.CodexEnded{Run:"a0000057", CodexRun:worker.CodexRun{Cost:"tokens not reported", Failed:"codex exited with status 1"}}
+a0000058 2026-11-25T14:20:00Z crew drive main.CodexEnded{Run:"a0000057", CodexRun:worker.CodexRun{Cost:"4m, gpt-5", Failed:""}}
+a0000059 2026-11-25T14:21:00Z crew drive main.CodexStarted{Step:"a000002c"}
+a000005a 2026-11-25T14:22:00Z crew drive main.CodexEnded{Run:"a0000059", CodexRun:worker.CodexRun{Cost:"tokens not reported", Failed:"codex exited with status 1"}}

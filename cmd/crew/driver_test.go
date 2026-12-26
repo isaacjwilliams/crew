@@ -35,7 +35,7 @@ type watchedAgent struct {
 	readErr  error                  // why crew can't read any call
 	exit     func(error) error      // what each call's Wait gives, from what the fake's gave
 	running  bool
-	left     bool // the newest call's driver died while it ran (leaveACall)
+	left     bool // the newest call's driver died while it ran (leavesNextCall)
 }
 
 type watchedCall struct {
@@ -117,6 +117,13 @@ func (f testCrew) taskAt(t *testing.T, step worker.Step, fields ...string) Task 
 	return f.enter(t, f.task(t, fields...), step)
 }
 
+// implemented puts on record that task's implementing call returned.
+func implemented(t *testing.T, task Task) Task {
+	t.Helper()
+	returnedCall(t, task, worker.Implementing{}, json.RawMessage(implementedPaging))
+	return task
+}
+
 // enter puts the task in step, in a committed ledger.
 func (f testCrew) enter(t *testing.T, task Task, step worker.Step) Task {
 	t.Helper()
@@ -187,8 +194,11 @@ func (f testCrew) recordCommits(t *testing.T, task Task, from string) []string {
 const (
 	foundOne  = `{"result":{"findings":["cmd/crew/a.go:1: a name that lies"]}}`
 	foundNone = `{"result":{"findings":[]}}`
-	addressed = `{"result":{"taken":[1],"declined":[]}}`
-	asks      = `{"question":"Keep the old flag?\nI'd drop it."}`
+	declined  = `{"result":{"taken":[],"declined":[{"finding":1,"why":"It says what it means."}]}}`
+	addressed = `{"result":{"taken":[],"declined":[]}}` // where nothing was found
+	// implementedPaging is an implementing call's return.
+	implementedPaging = `{"result":{"head":"abc1234","purpose":"People page through a long list.","summary":"Pages.","no_pin":"all new"}}`
+	asks              = `{"question":"Keep the old flag?\nI'd drop it."}`
 	// foundAndAsks is malformed: a return is a result or a question.
 	foundAndAsks = `{"result":{"findings":[]},"question":"Which?"}`
 )
@@ -197,9 +207,9 @@ const (
 // finds it waiting.
 func TestDriverRunsATaskUntilItWaits(t *testing.T) {
 	f := newTestCrew(t, "git")
-	task := f.taskAt(t, worker.Observing{})
+	task := f.taskAt(t, worker.Observing{}, "risk: high") // so security-reviewing makes its call
 	from, _ := git(f.Home, "rev-parse", "HEAD")
-	a := watched(t, agenttest.Returns(foundOne), agenttest.Returns(addressed), agenttest.Returns(asks))
+	a := watched(t, agenttest.Returns(foundOne), agenttest.Returns(declined), agenttest.Returns(asks))
 
 	if err := f.driveWith(task, a); err != nil {
 		t.Fatal(err)
@@ -294,6 +304,9 @@ func TestDriverRecordsACallBeforeItStarts(t *testing.T) {
 		want := agent.Spec{Role: called.Role, Session: called.Session, Resume: !called.Fresh, Prompt: testPrompt(at.Stepped().Step), Model: called.Model, Effort: called.Effort,
 			Schema: spec.Schema, Dirs: []string{f.Home}, Output: f.path("runs", "p", testTask, r.ID+".jsonl"),
 			Group: proc.Group{Name: "crew-call-" + testTask + "-" + r.ID, Dir: task.Worktree()}}
+		if called.Role == agent.Observer { // it runs in a copy, with no way to the ledger
+			want.Dirs, want.Group.Dir = nil, observersCopy(task)
+		}
 		if !reflect.DeepEqual(spec, want) {
 			t.Errorf("the call started from %+v, want %+v", spec, want)
 		}
@@ -523,7 +536,7 @@ func TestDriverRecordsWhatEachCallSpent(t *testing.T) {
 // that is taken off what its first call spent.
 func TestDriverTakesNothingOfAReplacedSessionOffItsSuccessor(t *testing.T) {
 	f := newTestCrew(t, "git")
-	task := f.taskAt(t, worker.AddressingObserver{}, "model: opus", "effort: high")
+	task := f.taskAt(t, worker.AddressingObserver{}, "risk: high", "model: opus", "effort: high") // high, so security-reviewing makes its call
 	a := watched(t, agenttest.Returns(addressed), agenttest.Returns(asks), agenttest.Returns(asks))
 	if err := f.driveWith(task, a); err != nil { // to security-reviewing, a side call, and its question
 		t.Fatal(err)
@@ -701,19 +714,19 @@ func TestDriverRefusesWorkItCouldLoseOrCantFind(t *testing.T) {
 		step  worker.Step
 		ready func(wt gitRepo) (ret string, why []string)
 	}{
-		"uncommitted changes": {worker.Observing{}, func(wt gitRepo) (string, []string) {
+		"uncommitted changes": {worker.ProposingSplit{}, func(wt gitRepo) (string, []string) {
 			wt.write("left.txt", "")
-			return foundNone, []string{dirty}
+			return splitNaming(wt.git("rev-parse", "HEAD")), []string{dirty}
 		}},
-		"uncommitted changes, with a question": {worker.Observing{}, func(wt gitRepo) (string, []string) {
+		"uncommitted changes, with a question": {worker.ProposingSplit{}, func(wt gitRepo) (string, []string) {
 			wt.write("left.txt", "")
 			return asks, []string{dirty}
 		}},
-		"a worktree git can't read": {worker.Observing{}, func(wt gitRepo) (string, []string) {
+		"a worktree git can't read": {worker.ProposingSplit{}, func(wt gitRepo) (string, []string) {
 			if err := os.WriteFile(wt.git("rev-parse", "--path-format=absolute", "--git-path", "index"), []byte("not an index"), 0o644); err != nil {
 				wt.t.Fatal(err)
 			}
-			return foundNone, []string{"crew couldn't check that the worktree is clean: exit status 128"}
+			return asks, []string{"crew couldn't check that the worktree is clean: exit status 128"}
 		}},
 		// Not a base-checked step, which would fail before its call starts.
 		"a HEAD git can't read": {worker.ProposingSplit{}, func(wt gitRepo) (string, []string) {
@@ -1008,6 +1021,7 @@ func allowGroups(t *testing.T) {
 	t.Setenv("PATH", goTestPath)
 	requireGroups(t)
 	onlyOnPath(t, append([]string{"git", "sh", "perl", "sleep"}, groupTools...)...)
+	endCallGroup, callGroupRunning = proc.Group.End, proc.Group.Running // testCrewIn puts them back
 }
 
 // A call's end stays off the record while crew can't be sure nothing it
