@@ -21,8 +21,8 @@ const (
 )
 
 // steerWithin is how long a command tries to reach a task's driver, or to take its
-// lock, before it gives up.
-const steerWithin = 5 * time.Second
+// lock, before it gives up. Tests shorten it.
+var steerWithin = 5 * time.Second
 
 // steer has o carried out on t, and says what was done. The driver that runs t does
 // it. With none running, steer does it itself, holding the driver lock, and starts a

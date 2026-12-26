@@ -671,6 +671,30 @@ func TestSteeringATaskWhoseWorktreeIsntHere(t *testing.T) {
 	}
 }
 
+// A command that finds a driver running has that driver act, and says what it says.
+func TestACommandHasTheRunningDriverSteer(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Observing{})
+	held, err := f.driverLock(task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	d, _ := f.driverOf(t, task, watched(t))
+	d.inbox = d.mustListen(t)
+	for _, c := range []struct{ do, says string }{
+		{doStop, stoppedAt(task, worker.Observing{})},
+		{"dance", "refused: " + task.ID() + "'s driver can't do \"dance\""},
+	} {
+		says := make(chan string, 1)
+		go func() { says <- f.steerNow(task, watched(t), c.do) }()
+		waitUntil(t, "the driver had the order", d.inbox.hasOrders)
+		d.carryOutOrders()
+		wantSaid(t, <-says, c.says)
+	}
+	wantMoves(t, task, moveStop)
+}
+
 // A command does nothing behind a driver that holds the task and doesn't answer.
 // Nor does that driver, should it wake up, do what the command gave up on.
 func TestSteeringATaskWhoseDriverIsStuck(t *testing.T) {
@@ -681,6 +705,9 @@ func TestSteeringATaskWhoseDriverIsStuck(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer held.Close()
+	within := steerWithin
+	steerWithin = 200 * time.Millisecond
+	t.Cleanup(func() { steerWithin = within })
 	d, _ := f.driverOf(t, task, watched(t))
 	listener := d.listenOnly(t)
 	before := ledgerFiles(t, task)
