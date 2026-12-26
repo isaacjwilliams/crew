@@ -36,7 +36,10 @@ func (d driver) reviewWithCodex(ctx context.Context, p taskPlace, given reviewer
 	for try := 1; try <= reviewerTries && ctx.Err() == nil; try++ {
 		call := codexCall{root: given.root(), model: settings["CODEX_MODEL"], effort: settings["CODEX_MODEL_EFFORT"],
 			prompt: filepath.Join(given.dir, "prompt.md"), schema: filepath.Join(given.dir, "schema.json"),
-			out: filepath.Join(given.dir, fmt.Sprintf("run-%d", try))}
+			out: filepath.Join(given.dir, fmt.Sprintf("run-%d", try)),
+			// The copy it reads goes once the review ends. And its end on record says
+			// that its process group has ended, which a stop's reply goes by.
+			leavesNothing: true}
 		started, err := d.recordCodex("Codex started", &CodexStarted{Step: p.entry.ID})
 		if err != nil {
 			return codexReview{err: err}

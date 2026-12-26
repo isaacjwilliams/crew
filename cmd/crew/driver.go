@@ -26,6 +26,9 @@ type driver struct {
 	// inbox holds what commands ask of the driver as it runs (steer). A command
 	// that carries out its own order has none.
 	inbox *inbox
+	// onStop, unless it's nil, ends what runs beside the task's call, a review's Codex,
+	// as soon as a stop holds the task. runReviewers sets it.
+	onStop func()
 	// waitsOn is what the task waits on, or "" when crew doesn't know. drive sets it
 	// once no step can be run, and a stop once it has picked up a call. Only a stop
 	// that's refused reads it, for its reply (notHeld).

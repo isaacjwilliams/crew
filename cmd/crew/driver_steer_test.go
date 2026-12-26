@@ -998,18 +998,23 @@ func TestAStopNamesWhatStillRunsOfTheRunningCall(t *testing.T) {
 	}
 }
 
-// codexProcess is the fakes with a real process for codex exec: a shell that never
-// ends, with a child in the background.
+// codexProcess is the fakes with a real process for codex exec: a shell with a child
+// in the background, which never ends unless it exits.
 type codexProcess struct {
 	*fakes
-	pid atomic.Int64 // the newest one's, and its process group's
+	exits bool
+	pid   atomic.Int64 // the newest one's, and its process group's
 }
 
 func (c *codexProcess) start(cmd *exec.Cmd, l limit) (running, error) {
 	if cmd.Args[0] != "codex" {
 		return c.fakes.start(cmd, l)
 	}
-	sh := exec.Command("sh", "-c", "sleep 600 & sleep 600")
+	script := "sleep 600 & sleep 600"
+	if c.exits {
+		script = "sleep 600 &"
+	}
+	sh := exec.Command("sh", "-c", script)
 	started, err := startWithin(sh, l)
 	if err != nil {
 		return nil, err
@@ -1018,9 +1023,40 @@ func (c *codexProcess) start(cmd *exec.Cmd, l limit) (running, error) {
 	return started, nil
 }
 
+// wantEnded checks that nothing runs in the newest Codex's process group.
+func (c *codexProcess) wantEnded(t *testing.T) {
+	t.Helper()
+	pid := int(c.pid.Load())
+	if pid == 0 {
+		t.Fatal("Codex never ran")
+	}
+	if !errors.Is(syscall.Kill(-pid, 0), syscall.ESRCH) {
+		t.Error("something of Codex's process group still runs")
+	}
+}
+
+// A stop's reply goes by the end on record of a run of Codex to say that its process
+// group has ended. So it has by then, even when Codex exited by itself.
+func TestCodexsProcessGroupHasEndedOnceItsRunHasOnRecord(t *testing.T) {
+	f, task := taskToReview(t, "yes")
+	t.Setenv("PATH", goTestPath)
+	onlyOnPath(t, "git", "sh", "sleep")
+	codex := &codexProcess{fakes: f.fakes, exits: true}
+	f.tools = tools{toolset: codex}
+	checked := false
+	onceRecorded(t, "codex_ended", func() {
+		codex.wantEnded(t)
+		checked = true
+	})
+	if _, err := f.runReviewers(t, task, watched(t, agenttest.Returns(claudeReports())), ""); err != nil || !checked {
+		t.Fatalf("the review gave %v, with an end of Codex on record: %v", err, checked)
+	}
+}
+
 // A stop during a review ends the Claude reviewer's call and Codex's run, whichever of
-// them runs, and names what it ended. Once released, a Claude reviewer whose report is
-// on record isn't run again. Codex is, since its report is on no record.
+// them runs, and names what it ended. Codex's run ends without waiting for the call's.
+// Once released, a Claude reviewer whose report is on record isn't run again. Codex is,
+// since its report is on no record.
 func TestAStopEndsWhatAReviewRuns(t *testing.T) {
 	reports := agenttest.Returns(claudeReports(claudeFound))
 	for name, c := range map[string]struct {
@@ -1061,14 +1097,18 @@ func TestAStopEndsWhatAReviewRuns(t *testing.T) {
 				onceRecorded(t, "call_ended", stop)
 			} else {
 				a.during = func() { waitForGroup(t, a.started[0].Group); stop() }
+				a.interrupt = func() error {
+					waitUntil(t, "Codex's run had ended", func() bool { return codexEnds(t, task) == 1 })
+					return a.call.Interrupt()
+				}
 			}
 			if err := f.driveWith(task, a); err != nil {
 				t.Fatal(err)
 			}
 			wantSaid(t, reply(), stoppedAt(task, worker.Reviewing{})+c.ended(t, task))
 			wantNoneRunning(t, a)
-			if !c.codexReports && !errors.Is(syscall.Kill(-int(codex.pid.Load()), 0), syscall.ESRCH) {
-				t.Error("something of Codex's process group still runs")
+			if !c.codexReports {
+				codex.wantEnded(t)
 			}
 			wantMoves(t, task, moveStop)
 			f.wantStaysStopped(t, task)

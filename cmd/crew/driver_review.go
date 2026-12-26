@@ -106,11 +106,12 @@ func (d driver) runReviewers(p taskPlace, step worker.Reviewing, earlier string)
 		}
 	}()
 
+	d.onStop = cancelCodex
 	claude, noReview, err := d.claudeReport(step, briefs[reviewerClaude])
 	if err != nil || noReview {
 		return nil, err
 	}
-	// Returning here cancels Codex, and waits until its run has ended (above).
+	// Returning here waits until Codex's run has ended (above).
 	if stopped, err := d.waitUnlessStopped(codexDone); err != nil || stopped {
 		return nil, err
 	}

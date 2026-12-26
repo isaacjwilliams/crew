@@ -108,6 +108,9 @@ func (d driver) heedStop(done func() bool) (stopped bool) {
 			_, err = d.hold(p)
 		}
 		if err == nil {
+			if d.onStop != nil {
+				d.onStop()
+			}
 			return true
 		}
 		d.inbox.answerNext("", err)
@@ -191,23 +194,23 @@ func (d driver) stop() (did string, err error) {
 	return at + ", with no call running." + ended + codexMayRun(p.records), nil
 }
 
-// endedSinceStop is what a stop says of the call and the run of Codex whose ends went
-// on record after the move that stopped the task, the newest of its moves.
+// endedSinceStop is what a stop says of the call, and then of the run of Codex, whose
+// ends went on record after the move that stopped the task, the newest of its moves.
 func (d driver) endedSinceStop(records []Record) string {
-	said := ""
+	call, codex := "", ""
 	for _, r := range slices.Backward(records) {
 		if r.Stepped() != nil {
 			break
 		}
 		if end := r.CallEnded(); end != nil {
-			said = d.endedNote(recordOf(records, end.Call)) + said
+			call = d.endedNote(recordOf(records, end.Call)) + call
 		}
 		if end := r.CodexEnded(); end != nil {
-			said = fmt.Sprintf(" The run of Codex that started at %s has ended, with every process in its process group.",
-				recordOf(records, end.Run).At.Local().Format(logTime)) + said
+			codex = fmt.Sprintf(" The run of Codex that started at %s has ended, with every process in its process group.",
+				recordOf(records, end.Run).At.Local().Format(logTime)) + codex
 		}
 	}
-	return said
+	return call + codex
 }
 
 // pickUpBeforeStop says whether to pick up the call left open at p before the task is
