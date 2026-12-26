@@ -341,7 +341,7 @@ func TestExhaleStartsOnABranchThatHoldsItsBase(t *testing.T) {
 }
 
 // A base that moved into a conflict while the implementing call ran starts no
-// exhale: the task goes to settling it. crew writes nothing to GitHub, and
+// exhale: a call to settle it is next. crew writes nothing to GitHub, and
 // origin gets the implementing call's commits as they are.
 func TestExhaleWaitsForAConflictToBeSettled(t *testing.T) {
 	f, task := baseCheckedTask(t, false)
@@ -360,8 +360,8 @@ func TestExhaleWaitsForAConflictToBeSettled(t *testing.T) {
 		head = gitRepo{t, f.worktree()}.commits("change")[0]
 		return returning(worker.Implemented{Purpose: "paging", Head: head, NoPin: "all new"})
 	}))
-	if at := f.resolving(t, task); len(calls) != 1 || at.Then.Name() != "exhaling" {
-		t.Errorf("the driver made %d calls and went to settle a conflict for %s, want 1 call, and exhaling", len(calls), at.Then.Name())
+	if at := f.resolving(t, task); len(calls) != 2 || at.Then.Name() != "exhaling" {
+		t.Errorf("the driver made %d calls, and settles a conflict for %s; want the implementing one and one to settle it for exhaling", len(calls), at.Then.Name())
 	}
 	if len(wrote) != 0 || f.originsBranch(t) != string(head) {
 		t.Errorf("crew ran %q, and left origin's branch at %s; want nothing run, and %s", wrote, f.originsBranch(t), head)

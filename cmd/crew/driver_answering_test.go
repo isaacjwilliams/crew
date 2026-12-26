@@ -223,10 +223,7 @@ func TestEachRoundOfCommentsIsAnsweredOnce(t *testing.T) {
 		commented(t, task, 3, six)
 		f.driveTurns(t, task, takingTurns(t, replying("5", "6")))
 		wantAnswered(t, task, []string{"5", "6"})
-		wantSteps(t, task, "answering 3", "handing-over", "with-user")
-		if got := lastPending(recordsAfter(t, task, 0), worker.MergingBase{}); got != 2 {
-			t.Errorf("the round pending for its conflict is %d, want 2", got)
-		}
+		wantSteps(t, task, "merging-base 2", "handing-over", "with-user", "answering 3", "handing-over", "with-user")
 	})
 	t.Run("one during the call", func(t *testing.T) {
 		f, task, _ := withUserTask(t)

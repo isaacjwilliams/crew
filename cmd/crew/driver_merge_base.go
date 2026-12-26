@@ -78,7 +78,12 @@ func (d driver) mergeCurrentBase(p *Project, step worker.MergingBase) error {
 	}
 
 	d.unlock()
-	merged, blocker, err := mergeFor(placement, here, there, base)
+	// Read once: a fetch for another task can move origin's branches meanwhile.
+	tip, err := git(wt, "rev-parse", "--verify", "--quiet", "refs/remotes/"+base)
+	if err != nil {
+		return fail("%s doesn't exist, so there's nothing to merge into %s", base, branch)
+	}
+	merged, blocker, err := mergeFor(placement, here, there, base, tip)
 	if err != nil {
 		return err
 	}
@@ -103,23 +108,23 @@ func (d driver) mergeCurrentBase(p *Project, step worker.MergingBase) error {
 		if err != nil {
 			return err
 		}
+		found := worker.Conflict{Was: newestOf(wt, here, there), Onto: worker.Commit(tip), Merge: true}
 		// As when a file got in the way during crew's push. A call that merged the
 		// base alone would make the two diverge.
 		if ahead(wt, there, here) {
 			why += fmt.Sprintf("\norigin/%s is ahead of the branch here, so bring it in first, and merge %s only if the branch still lacks it then", branch, base)
 		}
-		return d.ownMove(step, stepMove{moveConflicted, step.Conflicted()}, why)
+		return d.ownMove(step, stepMove{moveConflicted, step.Conflicted(found)}, why)
 	}
 	return d.ownMove(step, stepMove{"Clean", step.Clean()}, "")
 }
 
-// mergeFor makes the commit that merges base, a branch of origin's as last
-// fetched, into the task's branch, for crew to push. here and there are the
-// commits the branch is at here and on origin, which haven't diverged: when
-// origin's is ahead, the branch here moves up to it first. blocker is what keeps
-// crew from the merge, for a call to settle: nothing of the merge is in the
-// worktree. Call it without the ledger lock.
-func mergeFor(placement branchPlacement, here, there, base string) (merged, blocker string, err error) {
+// mergeFor makes the commit that merges base, a branch of origin's at tip, into the
+// task's branch, for crew to push. here and there are the commits the branch is at
+// here and on origin, which haven't diverged: when origin's is ahead, the branch
+// here moves up to it first. blocker is what keeps crew from the merge, for a call to
+// settle: nothing of the merge is in the worktree. Call it without the ledger lock.
+func mergeFor(placement branchPlacement, here, there, base, tip string) (merged, blocker string, err error) {
 	wt, branch := placement.worktree, placement.branch
 	on, err := checkedOut(wt)
 	if err != nil {
@@ -141,12 +146,12 @@ func mergeFor(placement branchPlacement, here, there, base string) (merged, bloc
 		}
 		here = there
 	}
-	return mergeOf(wt, branch, here, base)
+	return mergeOf(wt, branch, here, base, tip)
 }
 
-// mergeOf is the commit that merges theirs, a branch of origin's, into the
+// mergeOf is the commit that merges theirs, a branch of origin's at tip, into the
 // branch checked out in the worktree wt, which is at ours. It's ours when the
-// branch holds theirs already, and theirs' own tip when that holds the branch.
+// branch holds tip already, and tip when that holds the branch.
 // blocker is why git can't make the merge on its own, or can't bring it into the
 // worktree. It fails with errBranchMoved when the branch has left ours by then.
 //
@@ -154,12 +159,7 @@ func mergeFor(placement branchPlacement, here, there, base string) (merged, bloc
 // nothing half-made, and no option for git merge in the user's config, a strategy
 // say, changes what's merged. As with GitHub's "Update branch", the repo's commit
 // hooks don't run.
-func mergeOf(wt, branch, ours, theirs string) (merged, blocker string, err error) {
-	// Read once: a fetch for another task can move origin's branches meanwhile.
-	tip, err := git(wt, "rev-parse", "--verify", "--quiet", "refs/remotes/"+theirs)
-	if err != nil {
-		return "", "", fail("%s doesn't exist, so there's nothing to merge into %s", theirs, branch)
-	}
+func mergeOf(wt, branch, ours, theirs, tip string) (merged, blocker string, err error) {
 	switch {
 	case holds(wt, ours, tip):
 		return ours, "", nil

@@ -22,6 +22,9 @@ type move struct {
 	want Step
 }
 
+// conflict is what the moves to Resolving are given to settle.
+var conflict = Conflict{Was: "abc123", Onto: "def456", Leaves: []string{"789abc"}}
+
 // moves is a row for every move in the machine. TestEveryMoveHasARow holds it
 // to the package's methods.
 var moves = []move{
@@ -80,7 +83,7 @@ var moves = []move{
 	{WithUser{}, "ParentMoved", WithUser{}.ParentMoved("abc123"), Restacking{Target: "abc123"}},
 	{WithUser{}, "BaseChanged", WithUser{}.BaseChanged("main"), Retargeting{Base: "main"}},
 	{MergingBase{}, "Clean", MergingBase{}.Clean(), HandingOver{}},
-	{MergingBase{}, "Conflicted", MergingBase{}.Conflicted(), Resolving{Then: GatheringEvidence{}}},
+	{MergingBase{}, "Conflicted", MergingBase{}.Conflicted(conflict), Resolving{Conflict: conflict, Then: GatheringEvidence{}}},
 	{FixingCI{}, "Explained", FixingCI{}.Explained(CIExplained{}), HandingOver{}},
 	{Answering{}, "Answered", Answering{}.Answered(Answered{}), HandingOver{}},
 	{Answering{}, "SplitChosen", Answering{}.SplitChosen(Answered{}), SplitChosen{}},
@@ -101,7 +104,7 @@ var moves = []move{
 
 	// The moves any step of a kind can make.
 	{Exhaling{}, "Asked", Asked(Exhaling{}, "q1"), Blocked{Question: "q1", Then: Exhaling{}}},
-	{Reviewing{Review: 2}, "Conflicted", Conflicted(Reviewing{Review: 2}), Resolving{Then: Reviewing{Review: 2}}},
+	{Reviewing{Review: 2}, "Conflicted", Conflicted(Reviewing{Review: 2}, conflict), Resolving{Conflict: conflict, Then: Reviewing{Review: 2}}},
 	{HandingOver{}, "AskedBase", AskedBase(HandingOver{}, "q1"), BaseQuestion{Question: "q1", Then: HandingOver{}}},
 	{FixingCI{}, "Stop", Stop(FixingCI{}), Stopped{Then: FixingCI{}}},
 }
