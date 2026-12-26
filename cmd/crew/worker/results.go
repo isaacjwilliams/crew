@@ -240,10 +240,17 @@ type (
 		ReportedFinding
 	}
 	// ReviewAddressed is what AddressingReview returns: the author's verdict and
-	// the outcome of each finding.
+	// the outcome of each finding. Between them, Outcomes and OtherCommits name every
+	// commit made since the review.
 	ReviewAddressed struct {
-		Outcomes  []Outcome `json:"outcomes"`
-		Diagnosis string    `json:"diagnosis,omitempty"` // when the pass ends out of budget
+		Outcomes     []Outcome     `json:"outcomes"`
+		OtherCommits []OtherCommit `json:"other_commits,omitempty"`
+		Diagnosis    string        `json:"diagnosis,omitempty"` // when the pass ends out of budget
+	}
+	// OtherCommit is a commit made since the review that fixes none of its findings.
+	OtherCommit struct {
+		Commit Commit `json:"commit"`
+		Why    string `json:"why"` // what it's for, or that a later commit undid it
 	}
 	Outcome struct {
 		Finding int `json:"finding"` // its number in the review, from 1
