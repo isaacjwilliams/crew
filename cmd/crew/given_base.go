@@ -117,15 +117,16 @@ func (idx Branches) startAfterCall(t Task, g *givenBase, repo string) string {
 }
 
 // startFrom is where t's own commits start once its branch has been brought up to onto,
-// a commit its base had then. It's empty while the branch isn't there.
+// a commit its base had then. It's empty while the branch neither holds onto nor is on
+// the base as it is now, which may have dropped onto since.
 func (idx Branches) startFrom(t Task, onto, repo string) string {
 	start := lastCommitOf(t, idx.effectiveBase(t), repo)
 	switch {
 	case isAncestor(repo, onto, start): // on that commit, or on a later one of the base's
 		return start
 	case isAncestor(repo, onto, "refs/heads/"+t.Branch()):
-		return onto // the base's branch has dropped that commit since
-	case start == idx.restackTarget(t, repo): // on the base as it is now
+		return onto // only the base's branch has dropped it since
+	case start == idx.restackTarget(t, repo):
 		return start
 	}
 	return ""

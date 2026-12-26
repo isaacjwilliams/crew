@@ -303,8 +303,10 @@ func (d driver) putOnBase(p *Project, ways waysOut, unfetched error) (leftStep b
 		if given == nil {
 			return ways.conflicted(found, why)
 		}
+		// A given base names all there is to leave. When that's none, base_sha still says
+		// where to cut, unless someone has moved the branch since: then nothing does.
 		sent := idx.sentToACall(t, given, onto, stopped, p.Repo())
-		if given.moved || len(sent.Leaves) > 0 { // once someone moved the branch, its base_sha says nothing
+		if given.moved || len(sent.Leaves) > 0 {
 			found.Leaves = sent.Leaves
 		}
 		return ways.conflicted(found, why, sent)

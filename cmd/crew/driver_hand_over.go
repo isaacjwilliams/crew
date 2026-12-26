@@ -84,8 +84,8 @@ func (d driver) handOver(step worker.HandingOver) error {
 
 // readyToHandOver makes crew hand-over's checks, and gives the body the records
 // give the task's PR, or no edit for a task with none. It also refuses evidence
-// from before a conflict was settled, which crew hand-over can't see: how the call
-// settled it is in no evidence yet. Call it with the ledger lock held.
+// from before a conflict was settled. crew hand-over lets that through when the call left
+// the branch's own work reading as it did. Call it with the ledger lock held.
 func (d driver) readyToHandOver(p *Project) (prBodyEdit, error) {
 	if err := d.checkReadyForUser(p, d.task); err != nil {
 		return prBodyEdit{}, err

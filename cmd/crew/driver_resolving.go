@@ -25,8 +25,8 @@ func conflictTold(c worker.Conflict, branch string) string {
 	switch len(c.Leaves) {
 	case 0:
 		cut = "Find the task's own commits, from `git log` and the task file, and rebase only those."
-	case 1:
-		cut = fmt.Sprintf("%s is the last commit in the branch that isn't the task's own. Unless crew says below that it can't tell which are, run `git rebase --onto %s %[1]s`.", c.Leaves[0], c.Onto)
+	case 1: // givenBase.moveTo is what says crew can't tell
+		cut = fmt.Sprintf("%s is the last commit in the branch that isn't the task's own. Unless crew says below that it can't tell which are, run `git rebase --onto %s %s`.", c.Leaves[0], c.Onto, c.Leaves[0])
 	default:
 		cut = fmt.Sprintf("None of these commits is the task's own, nor is any before them, so `git rebase --onto` has to leave them all behind: %s.", strings.Join(c.Leaves, ", "))
 	}
@@ -35,7 +35,7 @@ func conflictTold(c worker.Conflict, branch string) string {
    - %s
    - Don't run a plain `+"`git rebase`"+` or merge the base in: either can bring back commits that aren't the task's, a squash-merged parent's say.
    - A rebase drops what only a merge commit changed, how it resolved a conflict say. Put that back in a commit of its own.
-   - `+"`git log --oneline %[1]s..HEAD`"+` should then list the task's own commits and nothing else, with no merge among them.`, c.Onto, c.Was, branch, cut)
+   - `+"`git log --oneline %s..HEAD`"+` should then list the task's own commits and nothing else, with no merge among them.`, c.Onto, c.Was, branch, cut, c.Onto)
 }
 
 // checkResolved checks that a call settled c: the branch holds the base's commit,
@@ -57,7 +57,7 @@ func checkResolved(d driver, records []Record, c worker.Conflict, r worker.Resol
 		start = lastCommitOf(d.task, base, p.Repo()) // for what else is wrong with it
 	}
 	switch {
-	case !held(wt, d.task.Branch(), was):
+	case !held(wt, d.task.Branch(), was): // now or before a rebase
 		refuse("the branch here never held %s, which origin's has: bring that in first", was)
 	case c.Merge && !holds(wt, "HEAD", was):
 		refuse("the branch lost commits it had: it has to keep each one up to %s", was)
@@ -117,14 +117,14 @@ func onlyOwnCommits(wt, start string, leaves []string) error {
 		out, err := git(wt, append([]string{"log", "--format=%s%x00%an%x00%ae%x00%at"}, commits...)...)
 		return strings.Split(out, "\n"), err
 	}
-	others, unread := identities(append(slices.Clone(leaves), "--not", start)...)
-	past, unreadToo := identities("--reverse", start+"..HEAD")
-	if unread := errors.Join(unread, unreadToo); unread != nil {
+	notOwn, errNotOwn := identities(append(slices.Clone(leaves), "--not", start)...)
+	onBranch, errOnBranch := identities("--reverse", start+"..HEAD")
+	if unread := errors.Join(errNotOwn, errOnBranch); unread != nil {
 		return errors.Join(err, fmt.Errorf("crew couldn't read whose commits the branch holds: %w", unread))
 	}
 	var kept []string
-	for _, commit := range past {
-		if commit != "" && slices.Contains(others, commit) {
+	for _, commit := range onBranch {
+		if commit != "" && slices.Contains(notOwn, commit) {
 			subject, _, _ := strings.Cut(commit, "\x00")
 			kept = append(kept, subject)
 		}
@@ -135,9 +135,9 @@ func onlyOwnCommits(wt, start string, leaves []string) error {
 	return err
 }
 
-// noMarkersLeft checks the branch checked out in the worktree wt for conflict
-// markers in lines the task changed, past start, that weren't there at was. So those
-// the base has, or the task meant to add, in a test's data say, don't count.
+// noMarkersLeft checks the branch checked out in the worktree wt for conflict markers.
+// One counts only when it's new both to the base, at start, and to the branch as it was
+// before the call, at was: the task may have meant to add some, in a test's data say.
 func noMarkersLeft(wt, start, was string) error {
 	markersSince := func(commit string) ([]string, error) {
 		// It exits 2 for whatever it finds, bad whitespace too.
@@ -153,12 +153,12 @@ func noMarkersLeft(wt, start, was string) error {
 		}
 		return markers, err
 	}
-	changed, err := markersSince(start)
-	added, errToo := markersSince(was)
+	newToBase, err := markersSince(start)
+	newToBranch, errToo := markersSince(was)
 	if err := errors.Join(err, errToo); err != nil {
 		return fmt.Errorf("crew couldn't look for conflict markers in the branch's changes: %w", err)
 	}
-	left := slices.DeleteFunc(changed, func(at string) bool { return !slices.Contains(added, at) })
+	left := slices.DeleteFunc(newToBase, func(at string) bool { return !slices.Contains(newToBranch, at) })
 	if len(left) > 0 {
 		return fmt.Errorf("the branch's changes hold conflict markers: %s", strings.Join(left, ", "))
 	}
