@@ -113,59 +113,61 @@ func (d recordedDefect) judged() Finding {
 	return defect
 }
 
-// A raisedDefect is one defect across reviews: what each review raised of it, oldest
-// first. A review can hold two, when both repeat an earlier finding and the author
-// didn't match them.
-type raisedDefect []recordedDefect
+// A defectHistory is one defect across reviews: what each review raised of it, oldest
+// first, so the last is how it stands. A review can hold two, when both repeat an
+// earlier finding and the author didn't match them.
+type defectHistory []recordedDefect
 
-// raisedDefects groups the findings of the reviews, given oldest first, by defect.
+// defectHistories groups the findings of the reviews, given oldest first, by defect.
 // Findings are of one defect when one repeats the other or the author matched them,
-// however many steps that takes.
-func raisedDefects(reviews []recordedReview) []raisedDefect {
-	var defects []raisedDefect
+// however many steps that takes. The defects go in the order they were last raised.
+func defectHistories(reviews []recordedReview) []defectHistory {
+	var histories []defectHistory
 	for _, review := range reviews {
-		for _, latest := range review.defects() {
+		for _, defect := range review.defects() {
 			var repeated []string
-			for _, f := range latest.raised() {
+			for _, f := range defect.raised() {
 				repeated = append(repeated, f.repeated(reviews))
 			}
-			var others []raisedDefect
-			var defect raisedDefect
-			for _, earlier := range defects {
+			var others []defectHistory
+			var history defectHistory
+			for _, earlier := range histories {
 				if slices.ContainsFunc(repeated, earlier.has) {
-					defect = append(defect, earlier...)
+					history = append(history, earlier...)
 				} else {
 					others = append(others, earlier)
 				}
 			}
-			defects = append(others, append(defect, latest))
+			slices.SortStableFunc(history, func(a, b recordedDefect) int { return a.reviewNumber - b.reviewNumber })
+			histories = append(others, append(history, defect))
 		}
 	}
-	return defects
+	return histories
 }
 
-// defectOf is the defect that the finding with this ID, one of the reviews', is of.
-func defectOf(reviews []recordedReview, finding string) raisedDefect {
-	defects := raisedDefects(reviews)
-	return defects[slices.IndexFunc(defects, func(d raisedDefect) bool { return d.has(finding) })]
+// historyOfDefect is the history of the defect that the finding with this ID, one of
+// the reviews', is of.
+func historyOfDefect(reviews []recordedReview, finding string) defectHistory {
+	histories := defectHistories(reviews)
+	return histories[slices.IndexFunc(histories, func(h defectHistory) bool { return h.has(finding) })]
 }
 
 // has: the finding with this ID is of the defect.
-func (d raisedDefect) has(finding string) bool {
-	return slices.ContainsFunc(d.findings(), func(f recordedFinding) bool { return f.ID == finding })
+func (h defectHistory) has(finding string) bool {
+	return slices.ContainsFunc(h.findings(), func(f recordedFinding) bool { return f.ID == finding })
 }
 
 // findings are all the findings of the defect, in the order they were raised.
-func (d raisedDefect) findings() (all []recordedFinding) {
-	for _, raised := range d {
-		all = append(all, raised.raised()...)
+func (h defectHistory) findings() (all []recordedFinding) {
+	for _, inReview := range h {
+		all = append(all, inReview.raised()...)
 	}
 	return all
 }
 
 // decidable are the findings of the defect that a decision on it goes on.
-func (d raisedDefect) decidable() (all []recordedFinding) {
-	for _, f := range d.findings() {
+func (h defectHistory) decidable() (all []recordedFinding) {
+	for _, f := range h.findings() {
 		if f.decidable() {
 			all = append(all, f)
 		}
@@ -175,10 +177,10 @@ func (d raisedDefect) decidable() (all []recordedFinding) {
 
 // awaitsUser: the last review to raise the defect left it for the user, who hasn't
 // decided it yet. How that review's finding was settled is what stands.
-func (d raisedDefect) awaitsUser() bool {
-	last := d[len(d)-1].reviewNumber
-	return slices.ContainsFunc(d, func(raised recordedDefect) bool {
-		return raised.reviewNumber == last && raised.judged().awaitsUser()
+func (h defectHistory) awaitsUser() bool {
+	last := h[len(h)-1].reviewNumber
+	return slices.ContainsFunc(h, func(inReview recordedDefect) bool {
+		return inReview.reviewNumber == last && inReview.judged().awaitsUser()
 	})
 }
 
@@ -204,27 +206,27 @@ func (f recordedFinding) name() string {
 }
 
 // repeated is the ID of the earlier finding this one repeats, or "". A mark the
-// author rejected doesn't count. A finding the worker recorded through crew finding
-// has only the number of the review it's still open from. That tells which finding it
-// repeats when the review left just one for the user.
+// author rejected doesn't count. A finding recorded through crew finding names only a
+// review, one that left the repeated finding wholly for the user. When that review
+// left several, crew can't tell which one is meant.
 func (f recordedFinding) repeated(reviews []recordedReview) string {
 	finding := f.judged()
 	from := finding.Outcome.StillOpenFrom
 	if finding.Repeats != "" || from == 0 {
 		return finding.Repeats
 	}
-	var left []string
+	var leftForUser []string
 	for _, r := range reviews {
 		for _, earlier := range r.findings {
 			if earlier.reviewNumber == from && earlier.judged().Outcome.Kind == OutcomeLeftForUser {
-				left = append(left, earlier.ID)
+				leftForUser = append(leftForUser, earlier.ID)
 			}
 		}
 	}
-	if len(left) != 1 {
+	if len(leftForUser) != 1 {
 		return ""
 	}
-	return left[0]
+	return leftForUser[0]
 }
 
 // decidable: the user can still decide something of the finding. It has an

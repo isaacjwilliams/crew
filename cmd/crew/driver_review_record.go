@@ -74,8 +74,8 @@ func reviewMove(step worker.Reviewing, reviewed worker.Reviewed) stepMove {
 // review to raise it has several matched findings of it, that's the first of them.
 // reviews go oldest first.
 func latestOfDefect(reviews []recordedReview, named string) Finding {
-	defect := defectOf(reviews, named)
-	return defect[len(defect)-1].judged()
+	history := historyOfDefect(reviews, named)
+	return history[len(history)-1].judged()
 }
 
 // repeating is the finding f as a repeat of earlier. It's flipped when it's held at

@@ -64,21 +64,22 @@ func answersByComment(records []Record) map[string]string {
 	return answers
 }
 
-// findingsWaiting lists the findings that wait on the user, for Answering's call to
-// tell whether a comment decides one. Those of one defect go together, the later ones
-// under the first, since a decision on any of them goes on them all (userDecisions).
+// findingsWaiting lists the defects that wait on the user, for Answering's call to
+// tell whether a comment decides one. Each has all the findings that a decision on it
+// goes on (userDecisions), oldest first and the later ones under the first, so the
+// last says how the defect stands.
 func findingsWaiting(t Task) (string, error) {
 	records, err := t.Records()
 	if err != nil {
 		return "", err
 	}
 	var told []string
-	for _, defect := range raisedDefects(wholeReviews(records)) {
-		if !defect.awaitsUser() {
+	for _, history := range defectHistories(wholeReviews(records)) {
+		if !history.awaitsUser() {
 			continue
 		}
 		indent := ""
-		for _, f := range defect.decidable() {
+		for _, f := range history.decidable() {
 			told = append(told, fmt.Sprintf("%s- `%s` %s: %s", indent, f.name(), f.Finding().Title, f.outcome.Outcome().sentence()))
 			indent = "  "
 		}
@@ -116,10 +117,11 @@ func userDecisions(t Task, records []Record, decided []worker.Decided) ([]Payloa
 		case decidedAs[named.ID] != "":
 			refuse("it decides one defect twice, as finding %s and as finding %s", decidedAs[named.ID], d.Finding)
 			continue
-		case decision == "":
+		}
+		if decision == "" { // it still counts below, so a second entry for the defect is refused too
 			refuse("its decision on finding %s is empty (decision)", d.Finding)
 		}
-		for _, f := range defectOf(reviews, named.ID).decidable() {
+		for _, f := range historyOfDefect(reviews, named.ID).decidable() {
 			decidedAs[f.ID] = d.Finding
 			payloads = append(payloads, &UserDecided{Finding: f.ID, Decision: decision})
 		}

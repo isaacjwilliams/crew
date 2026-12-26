@@ -3,6 +3,7 @@ package main
 import (
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -17,7 +18,11 @@ func leftForUser(title string) testFinding {
 // stillOpen is a later review's finding that repeats the one of that name, "1.1"
 // say, and stays with the user.
 func stillOpen(repeats string) testFinding {
-	from := int(repeats[0] - '0')
+	review, _, _ := strings.Cut(repeats, ".")
+	from, err := strconv.Atoi(review)
+	if err != nil {
+		panic(err)
+	}
 	return handled(Finding{Severity: SeverityMustFix, Title: "again", Repeats: repeats}, OutcomeLeftForUser, worker.Handling{StillOpenFrom: from})
 }
 
@@ -75,25 +80,55 @@ func TestARoundsDecisionSettlesItsDefect(t *testing.T) {
 	raisedAgain.Repeats, raisedAgain.Outcome.Repeat = "1.1", true
 	for name, c := range map[string]struct {
 		reviews  [][]testFinding
-		decides  []string
-		recorded []string
-		waiting  []int // on the user after the round, in each review
+		decides  []string // the findings the return names
+		recorded []string // the findings the decision goes on
+		waiting  []int    // on the user after the round, in each review
 	}{
-		"left for the user":               {[][]testFinding{two}, []string{"1.1"}, []string{"1.1"}, []int{1}},
-		"partly fixed, the rest left":     {[][]testFinding{{partlyFixed("")}}, []string{"1.1"}, []string{"1.1"}, []int{0}},
-		"partly fixed, the rest proposed": {[][]testFinding{{partlyFixed("013-h.md")}}, []string{"1.1"}, []string{"1.1"}, []int{0}},
-		"partly fixed, told in words":     {[][]testFinding{{inWords("fixed in abc1234; left for the user: a.go:3")}}, []string{"1.1"}, []string{"1.1"}, []int{0}},
-		"set aside":                       {[][]testFinding{{inWords("not a defect: `a.go:1` checks it")}}, []string{"1.1"}, []string{"1.1"}, []int{0}},
-		"left for later":                  {[][]testFinding{{handled(Finding{Severity: SeverityFixLater, Title: "a slow path"}, OutcomeProposal, worker.Handling{Proposal: "013-h.md", Why: "large"})}}, []string{"1.1"}, []string{"1.1"}, []int{0}},
-		"one of two repeated":             {[][]testFinding{two, {stillOpen("1.1"), stillOpen("1.2")}}, []string{"1.1"}, []string{"1.1", "2.1"}, []int{1, 1}},
-		"named by its repeat":             {[][]testFinding{two, {stillOpen("1.1"), stillOpen("1.2")}}, []string{"2.2"}, []string{"1.2", "2.2"}, []int{1, 1}},
-		"repeated over two later reviews": {[][]testFinding{two, {stillOpen("1.1")}, {stillOpen("2.1")}}, []string{"1.1"}, []string{"1.1", "2.1", "3.1"}, []int{1, 0, 0}},
-		"matched, named by the first":     {[][]testFinding{{leftForUser("a leak"), leftForUser("the leak").sameAs(1)}}, []string{"1.1"}, []string{"1.1", "1.2"}, []int{0}},
-		"matched, named by the second":    {[][]testFinding{{leftForUser("a leak"), leftForUser("the leak").sameAs(1)}}, []string{"1.2"}, []string{"1.1", "1.2"}, []int{0}},
-		"a repeat of one wholly fixed":    {[][]testFinding{{fixed(SeverityMustFix, "a crash")}, {raisedAgain}}, []string{"2.1"}, []string{"2.1"}, []int{0, 0}},
-		"in words, the only one left":     {[][]testFinding{{inWords("left for the user: a cost"), inWords("fixed in abc1234")}, {inWords("left for the user: still open from review 1")}}, []string{"1.1"}, []string{"1.1", "2.1"}, []int{0, 0}},
-		"in words, one of two left":       {[][]testFinding{{inWords("left for the user: a cost"), inWords("left for the user: a risk")}, {inWords("left for the user: still open from review 1")}}, []string{"1.1"}, []string{"1.1"}, []int{1, 1}},
-		"in words, both of them named":    {[][]testFinding{{inWords("left for the user: a cost"), inWords("left for the user: a risk")}, {inWords("left for the user: still open from review 1")}}, []string{"1.1", "2.1"}, []string{"1.1", "2.1"}, []int{1, 0}},
+		"left for the user": {
+			reviews: [][]testFinding{two},
+			decides: []string{"1.1"}, recorded: []string{"1.1"}, waiting: []int{1}},
+		"partly fixed, the rest left": {
+			reviews: [][]testFinding{{partlyFixed("")}},
+			decides: []string{"1.1"}, recorded: []string{"1.1"}, waiting: []int{0}},
+		"partly fixed, the rest proposed": {
+			reviews: [][]testFinding{{partlyFixed("013-h.md")}},
+			decides: []string{"1.1"}, recorded: []string{"1.1"}, waiting: []int{0}},
+		"partly fixed, told in words": {
+			reviews: [][]testFinding{{inWords("fixed in abc1234; left for the user: a.go:3")}},
+			decides: []string{"1.1"}, recorded: []string{"1.1"}, waiting: []int{0}},
+		"set aside": {
+			reviews: [][]testFinding{{inWords("not a defect: `a.go:1` checks it")}},
+			decides: []string{"1.1"}, recorded: []string{"1.1"}, waiting: []int{0}},
+		"left for later": {
+			reviews: [][]testFinding{{handled(Finding{Severity: SeverityFixLater, Title: "a slow path"}, OutcomeProposal, worker.Handling{Proposal: "013-h.md", Why: "large"})}},
+			decides: []string{"1.1"}, recorded: []string{"1.1"}, waiting: []int{0}},
+		"one of two repeated": {
+			reviews: [][]testFinding{two, {stillOpen("1.1"), stillOpen("1.2")}},
+			decides: []string{"1.1"}, recorded: []string{"1.1", "2.1"}, waiting: []int{1, 1}},
+		"named by its repeat": {
+			reviews: [][]testFinding{two, {stillOpen("1.1"), stillOpen("1.2")}},
+			decides: []string{"2.2"}, recorded: []string{"1.2", "2.2"}, waiting: []int{1, 1}},
+		"repeated over two later reviews": {
+			reviews: [][]testFinding{two, {stillOpen("1.1")}, {stillOpen("2.1")}},
+			decides: []string{"1.1"}, recorded: []string{"1.1", "2.1", "3.1"}, waiting: []int{1, 0, 0}},
+		"matched, named by the first": {
+			reviews: [][]testFinding{{leftForUser("a leak"), leftForUser("the leak").sameAs(1)}},
+			decides: []string{"1.1"}, recorded: []string{"1.1", "1.2"}, waiting: []int{0}},
+		"matched, named by the second": {
+			reviews: [][]testFinding{{leftForUser("a leak"), leftForUser("the leak").sameAs(1)}},
+			decides: []string{"1.2"}, recorded: []string{"1.1", "1.2"}, waiting: []int{0}},
+		"a repeat of one wholly fixed": {
+			reviews: [][]testFinding{{fixed(SeverityMustFix, "a crash")}, {raisedAgain}},
+			decides: []string{"2.1"}, recorded: []string{"2.1"}, waiting: []int{0, 0}},
+		"in words, the only one left": {
+			reviews: [][]testFinding{{inWords("left for the user: a cost"), inWords("fixed in abc1234")}, {inWords("left for the user: still open from review 1")}},
+			decides: []string{"1.1"}, recorded: []string{"1.1", "2.1"}, waiting: []int{0, 0}},
+		"in words, one of two left": {
+			reviews: [][]testFinding{{inWords("left for the user: a cost"), inWords("left for the user: a risk")}, {inWords("left for the user: still open from review 1")}},
+			decides: []string{"1.1"}, recorded: []string{"1.1"}, waiting: []int{1, 1}},
+		"in words, both of them named": {
+			reviews: [][]testFinding{{inWords("left for the user: a cost"), inWords("left for the user: a risk")}, {inWords("left for the user: still open from review 1")}},
+			decides: []string{"1.1", "2.1"}, recorded: []string{"1.1", "2.1"}, waiting: []int{1, 0}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, _ := withUserTask(t)

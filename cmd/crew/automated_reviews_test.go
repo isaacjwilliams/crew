@@ -642,3 +642,28 @@ func (s schemaWords) byPath(path string) map[string]string {
 	}
 	return words
 }
+
+// A finding that repeats two defects shows they're one, whose findings go oldest
+// first.
+func TestADefectsFindingsGoOldestFirst(t *testing.T) {
+	repeats := func(name string) testFinding {
+		return handled(Finding{Severity: SeverityMustFix, Title: "again", Repeats: name}, OutcomeFixed, inCommits("abc1234"))
+	}
+	var rs testRecords
+	rs.raised(t,
+		[]testFinding{fixed(SeverityMustFix, "a leak")},
+		[]testFinding{fixed(SeverityMustFix, "a race")},
+		[]testFinding{repeats("1.1")},
+		[]testFinding{repeats("1.1"), repeats("2.1").sameAs(1)})
+
+	var got []string
+	for _, history := range defectHistories(reviewRecords(rs)) {
+		for _, f := range history.findings() {
+			got = append(got, f.name())
+		}
+		got = append(got, "end")
+	}
+	if want := []string{"1.1", "2.1", "3.1", "4.1", "4.2", "end"}; !slices.Equal(got, want) {
+		t.Errorf("the findings of each defect are %q, want %q", got, want)
+	}
+}

@@ -14,7 +14,7 @@ The task's rounds may hold more: red CI, a conflict with the base, a request for
 
 # The findings that wait on the user
 
-These findings of automated review are left for the user, in whole or in part, and not decided yet. Each has its number, its title and its outcome, and those indented under another are of the same defect:
+Automated review found these defects, and they wait on the user's decision. Each line is a finding, with its number, its title and its outcome. A defect found more than once has its later findings indented under the first, and the last one's outcome is how it stands:
 
 {{FINDINGS_WAITING}}
 
@@ -46,7 +46,7 @@ Return either a `result` or a `question`, never both. Before you return either, 
   - `finding`: the finding's number, as the review and the finding in it: `2.1` is finding 1 of review 2. crew refuses a finding it has no record of, one with no outcome, and one whose outcome says it was fixed with nothing left undone.
   - `decision`: what the user decided, in a few words on one line, with what you did if you changed the code: `take the fix, fixed in <short sha>`. Never empty.
 
-  crew records the decision as the user's, on that finding and on every other of the same defect that wasn't wholly fixed, so none of them waits on the user any more. Name any one of them: crew refuses a second entry for the same defect. When the user changes a decision they made before, give the new one: it takes the old one's place. An older finding `still open from review <N>` that stands on its own in the list above is one crew couldn't match with the finding it repeats: when the comment decides both, give an entry for each.
+  crew records the decision as the user's, on that finding and on every other of the same defect that wasn't wholly fixed, so none of them waits on the user any more. Name any one of them: crew refuses a second entry for the same defect. When the user changes a decision they made before, give the new one: it takes the old one's place. Sometimes a finding `still open from review <N>` is listed above on its own, because crew couldn't tell which finding of that review it repeats. When a comment decides it, give an entry for it and one for the finding it repeats.
 - `split`: leave it out. crew does nothing with it yet, and refuses a result that sets it. When a comment asks for the PR to be split, return a question.
 - `split_chosen`: leave it out, or give false. crew refuses true, as it does `split`.
 
