@@ -1286,7 +1286,9 @@ func (s Stopped) Released(note string) Caller { return s.Then }
 
 // Outside: crew release, with --to naming one of the steps that made the
 // missing commits, or without it for the step the task was in. That step's
-// next call starts fresh, with the missing commits and the note on top.
+// next call starts fresh, with the missing commits and the note on top. This
+// move enters a step, so it needs a name of its own when it's built: crew takes
+// one named Released to be Stopped's, which enters none (isEntry).
 func (LostWork) Released(to Step, note string) Step { return to }
 
 // The return has a conclusion, and origin has no branch for the spike. reader is

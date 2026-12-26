@@ -132,7 +132,8 @@ const (
 const moveCommitted = "Committed"
 
 // The moves the user makes when they stop a task and release it. The task is
-// back at the step it was stopped in, but that's no new entry (isEntry).
+// back at the step it was stopped in, but that's no new entry (isEntry). isEntry
+// goes by these names alone, so no move that does enter a step may share one.
 const (
 	moveStop     = "Stop"
 	moveReleased = "Released"
