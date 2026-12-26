@@ -1,6 +1,10 @@
 package main
 
 import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"slices"
 	"testing"
 	"time"
 )
@@ -13,7 +17,8 @@ func TestSecurityFindingsRecordRefusals(t *testing.T) {
 }
 
 // Findings are open until a security review is recorded after them, whatever the
-// records' times say. Open ones keep a high-risk task awaiting its review.
+// records' times say, and wherever a merge of two clones' records puts the lines.
+// Open ones keep a high-risk task awaiting its review.
 func TestSecurityFindingsAreOpenUntilAReviewFollowsThem(t *testing.T) {
 	found := &SecurityFindings{Findings: []string{"A token in a log line."}}
 	review := &SecurityReview{Findings: "A token in a log line. Fixed."}
@@ -25,23 +30,69 @@ func TestSecurityFindingsAreOpenUntilAReviewFollowsThem(t *testing.T) {
 		"found":                      {[]Payload{found}, true},
 		"found, then settled":        {[]Payload{found, review}, false},
 		"found again since a review": {[]Payload{review, found}, true},
+		"found, settled, found":      {[]Payload{found, review, found}, true},
 	} {
-		t.Run(name, func(t *testing.T) {
-			task := learnTask(t, "---\nid: 001-a\nrisk: high\n---\n# A\n\n## Log\n")
-			at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
-			for i, p := range c.written {
-				add(t, task, Record{At: at.Add(-time.Duration(i) * time.Hour), Payload: p})
-			}
-			records, err := task.Records()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, open := openSecurityFindings(records); open != c.open {
-				t.Errorf("openSecurityFindings says open = %v, want %v", open, c.open)
-			}
-			if awaits, err := task.AwaitsSecurityReview(); awaits != c.open || err != nil {
-				t.Errorf("AwaitsSecurityReview = %v, %v; want %v", awaits, err, c.open)
-			}
-		})
+		for _, merged := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, merged %v", name, merged), func(t *testing.T) {
+				task := learnTask(t, "---\nid: 001-a\nrisk: high\n---\n# A\n\n## Log\n")
+				addClockBack(t, task, merged, c.written...)
+				records, err := task.Records()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, open := openSecurityFindings(records); open != c.open {
+					t.Errorf("openSecurityFindings says open = %v, want %v", open, c.open)
+				}
+				if awaits, err := task.AwaitsSecurityReview(); awaits != c.open || err != nil {
+					t.Errorf("AwaitsSecurityReview = %v, %v; want %v", awaits, err, c.open)
+				}
+			})
+		}
+	}
+}
+
+// The review that settles the last findings stands over one from before them,
+// even when a clock put back has it timed earlier.
+func TestTheSecurityReviewThatSettlesTheFindingsStands(t *testing.T) {
+	for _, merged := range []bool{false, true} {
+		task := learnTask(t, "# A\n")
+		addClockBack(t, task, merged,
+			&SecurityReview{Findings: "Nothing found."},
+			&SecurityFindings{Findings: []string{"A token in a log line."}},
+			&SecurityReview{Findings: "A token in a log line. Fixed."})
+		records, err := task.Records()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r, ok := securityReviewRecord(records); !ok || r.SecurityReview().Findings != "A token in a log line. Fixed." {
+			t.Errorf("merged %v: the security review on record is %+v, want the one that settles the findings", merged, r.Payload)
+		}
+	}
+}
+
+// addClockBack records written on task in turn, on a clock that goes back an hour
+// before each. merged puts the later lines first, as a merge of two clones'
+// records may.
+func addClockBack(t *testing.T, task Task, merged bool, written ...Payload) {
+	t.Helper()
+	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
+	var records []Record
+	for i, p := range written {
+		records = append(records, Record{ID: fmt.Sprintf("%08x", i+1), At: at.Add(-time.Duration(i) * time.Hour), By: "crew drive", Payload: p})
+	}
+	records = setAfter(nil, records)
+	if merged {
+		slices.Reverse(records)
+	}
+	var lines []byte
+	for _, r := range records {
+		line, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines = append(append(lines, line...), '\n')
+	}
+	if err := os.WriteFile(task.RecordsPath(), lines, 0o644); err != nil {
+		t.Fatal(err)
 	}
 }

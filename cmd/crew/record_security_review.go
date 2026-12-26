@@ -44,8 +44,14 @@ func (t Task) AwaitsSecurityReview() (bool, error) {
 	return !reviewed || open, nil
 }
 
-// securityReviewRecord is the newest security review recorded through crew,
-// if there is one.
+// securityReviewRecord is the newest security review recorded through crew, if
+// there is one. One that settles the last findings on record stands over any
+// written before them, whatever their times.
 func securityReviewRecord(records []Record) (Record, bool) {
+	if found, ok := lastSecurityFindings(records); ok {
+		if r, ok := newest(records, found.settledBy); ok {
+			return r, true
+		}
+	}
 	return newest(records, func(r Record) bool { return r.SecurityReview() != nil })
 }

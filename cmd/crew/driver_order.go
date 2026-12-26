@@ -3,8 +3,8 @@ package main
 import "slices"
 
 // Some records are ordered by what each says it comes after (Record.After): the
-// driver's own, of the steps a task enters and the calls it makes, and the
-// automated reviews it counts in a pass. So their order doesn't rest on clocks: a
+// driver's own, of the steps a task enters, the calls it makes and what a security
+// review found, and the automated reviews it counts in a pass. So their order doesn't rest on clocks: a
 // task may move here from a machine whose clock is fast, or this machine's clock
 // may be set back, and a record on file is then timed later than the ones that
 // come after it.
@@ -12,28 +12,39 @@ import "slices"
 // isOrdered says whether the record is of one of those kinds, whichever command
 // wrote it.
 func (r Record) isOrdered() bool {
-	return r.Stepped() != nil || r.Called() != nil || r.CallEnded() != nil || r.AutomatedReview() != nil
+	return r.Stepped() != nil || r.Called() != nil || r.CallEnded() != nil || r.AutomatedReview() != nil || r.SecurityFindings() != nil
 }
 
-// setAfter gives added back with After set on each ordered record: the latest
-// of those on file and of those added before it.
+// saysAfter says whether After is set on the record as it's written. A security
+// review isn't ordered, but it names the findings it follows.
+func (r Record) saysAfter() bool { return r.isOrdered() || r.SecurityReview() != nil }
+
+// setAfter gives added back with After set, from the records on file and those
+// added before each: on an ordered record, the latest of them, and on a security
+// review, the last security findings, if there are any.
 func setAfter(onFile, added []Record) []Record {
 	all := slices.Clone(onFile)
 	for _, r := range added {
 		if r.isOrdered() {
 			r.After = latest(all)
+		} else if found, ok := lastSecurityFindings(all); ok && r.SecurityReview() != nil {
+			r.After = []string{found.ID}
 		}
 		all = append(all, r)
 	}
 	return all[len(onFile):]
 }
 
-// latest are the IDs of the ordered records that no other says it comes after.
+// latest are the IDs of the ordered records that no other of them says it comes
+// after.
 // There's one, or several once git has merged two clones that both added some,
 // or where reviews were recorded before they said what they came after.
 func latest(records []Record) []string {
 	hasLater := map[string]bool{}
 	for _, r := range records {
+		if !r.isOrdered() {
+			continue
+		}
 		for _, id := range r.After {
 			hasLater[id] = true
 		}
