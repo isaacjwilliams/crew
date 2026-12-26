@@ -127,6 +127,9 @@ func TestCheckResolved(t *testing.T) {
 
 		"a restack onto a parent that gained commits":    {onParent(conflictingParent), func(wt gitRepo, c worker.Conflict) { wt.settle(c) }, nil},
 		"a restack onto what a parent was squashed into": {onParent(squashedDifferently), func(wt gitRepo, c worker.Conflict) { wt.settle(c) }, nil},
+		"a restack left out": {onParent(squashedDifferently), func(gitRepo, worker.Conflict) {}, []string{
+			"the branch isn't on its base: it lacks SHA, the commit of main it has to hold",
+		}},
 		"a merge of a parent that gained commits": {onParent(conflictingParent), func(wt gitRepo, c worker.Conflict) {
 			wt.git("merge", "-q", "--no-edit", "-X", "ours", string(c.Onto))
 		}, []string{"the branch holds merges past its base, where only the task's own commits belong: SHA (Merge commit 'SHA' into " + testBranch + ")"}},

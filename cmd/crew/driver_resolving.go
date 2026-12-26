@@ -64,18 +64,18 @@ func checkResolved(d driver, records []Record, c worker.Conflict, r worker.Resol
 
 	base := idx.effectiveBase(d.task)
 	start := idx.startFrom(d.task, string(c.Onto), p.Repo())
-	if start == "" {
+	switch {
+	case start == "":
 		refuse("the branch isn't on its base: it lacks %s, the commit of %s it has to hold", c.Onto, base)
 		start = lastCommitOf(d.task, base, p.Repo()) // for what else is wrong with it
+	case !c.Merge: // off its base, a branch still holds the commits it has to leave behind
+		errs = append(errs, onlyOwnCommits(wt, start, c.Leaves))
 	}
 	switch {
 	case !held(wt, d.task.Branch(), was): // now or before a rebase
 		refuse("the branch here never held %s, which origin's has: bring that in first", was)
 	case c.Merge && !holds(wt, "HEAD", was):
 		refuse("the branch lost commits it had: it has to keep each one up to %s", was)
-	}
-	if !c.Merge {
-		errs = append(errs, onlyOwnCommits(wt, start, c.Leaves))
 	}
 	return errors.Join(append(errs, noMarkersLeft(wt, start, was))...)
 }
