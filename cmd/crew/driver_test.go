@@ -35,7 +35,7 @@ type watchedAgent struct {
 	readErr  error                  // why crew can't read any call
 	exit     func(error) error      // what each call's Wait gives, from what the fake's gave
 	running  bool
-	left     bool // the newest call's driver died while it ran (leaveACall)
+	left     bool // the newest call's driver died while it ran (leavesNextCall)
 }
 
 type watchedCall struct {

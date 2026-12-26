@@ -479,9 +479,9 @@ func TestACommitIsReviewedAfterAStop(t *testing.T) {
 }
 
 // A step refused, then stopped once a call has committed, carries on when it's
-// released: the refusal still counts, the branch stays off its parent's new
-// commit, and the call's commit owes a review.
-func TestAReleasedStepKeepsItsTriesItsBaseAndItsCommit(t *testing.T) {
+// released, though the commit has the step entered again: the refusal still
+// counts, and the branch stays off its parent's new commit.
+func TestAReleasedStepKeepsItsTriesAndItsBaseAfterACommit(t *testing.T) {
 	f, task := baseCheckedTask(t, true)
 	f.enter(t, task, worker.GatheringEvidence{})
 	refused := agenttest.GivesUp("")
@@ -500,9 +500,6 @@ func TestAReleasedStepKeepsItsTriesItsBaseAndItsCommit(t *testing.T) {
 	f.stopAndRelease(t, task, a)
 	f.driveTurns(t, task, a)
 
-	if moves := movesOf(t, task); !slices.Equal(moves, []string{moveStop, moveReleased, moveCommitted, "Asked"}) {
-		t.Errorf("the task made the moves %q, want the commit to owe a review, then the question", moves)
-	}
 	if q := openQuestion(t, task); q == nil || q.Kind != QuestionRetryLimit || len(a.started) != 4 {
 		t.Errorf("after %d calls crew asked %+v, want the retry limit's question after the third refusal", len(a.started), q)
 	}
