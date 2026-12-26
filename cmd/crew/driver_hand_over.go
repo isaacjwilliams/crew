@@ -92,12 +92,12 @@ func (d driver) readyToHandOver(p *Project) (prBodyEdit, error) {
 // the lead changes. It asks from step, the one the refusal led to, before that
 // step's base check and its call. asked is false when there's nothing to ask.
 func (d driver) askAboutRefusedHandOver(p taskPlace, step worker.Caller) (asked bool, err error) {
-	refused := movesSinceHandOverOrAnswer(p.records, isRefusal)
-	if len(refused) == 0 {
+	move := p.at.Stepped().Move
+	if !isRefusal(move) {
 		return false, nil
 	}
-	last := refused[len(refused)-1]
-	if !stillIn(p.records, last.ID) || len(refused) < maxRefusals && last.Stepped().Move != moveRefusedCriteria {
+	refused := movesSinceHandOverOrAnswer(p.records, isRefusal)
+	if len(refused) < maxRefusals && move != moveRefusedCriteria {
 		return false, nil
 	}
 	q := Question{Kind: QuestionHandOver, Asker: "crew", For: leadOf(d.task)}

@@ -729,9 +729,7 @@ func TestDriverRecordsWhatACallEndedAtWorkSpent(t *testing.T) {
 				if err := f.driveWith(task, a); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.Remove(f.path("projects", task.Project(), "paused")); err != nil {
-					t.Fatal(err)
-				}
+				unpause(t, f, task.Project())
 			} else if err := endAll(a.started[0].Group); err != nil {
 				t.Fatal(err)
 			}

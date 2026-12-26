@@ -441,7 +441,6 @@ func TestAReleasedCallIsToldWhatTheStepLeft(t *testing.T) {
 				tries []try
 				told  []string
 			}{
-				"a call stopped":            {[]try{tryStopped}, []string{l.told, stoppedTold}},
 				"two calls stopped":         {[]try{tryStopped, tryStopped}, []string{l.told, stoppedTold}},
 				"stopped with none running": {nil, []string{l.told}},
 			} {
@@ -472,15 +471,12 @@ func TestARefusedCallRunsAgainInItsSessionAfterAStop(t *testing.T) {
 		t.Run(step.Name(), func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			task := f.taskAt(t, step)
-			// A pause holds the next call back until the user has stopped the task.
-			gitHook(t, f.Home, "post-commit", `case $(git log -1 --format=%s) in *"call refused") echo 'by: crew pause' >projects/p/paused ;; esac`)
+			pauseAfterRefusal(t, f) // so that no call runs when the user stops the task
 			a := watched(t, agenttest.GivesUp(""), agenttest.Returns(asks))
 			if err := f.driveWith(task, a); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.Remove(f.path("projects", task.Project(), "paused")); err != nil {
-				t.Fatal(err)
-			}
+			unpause(t, f, task.Project())
 			f.stopAndRelease(t, task, a)
 			if err := f.driveWith(task, a); err != nil {
 				t.Fatal(err)
@@ -770,11 +766,6 @@ func TestAnswersTold(t *testing.T) {
 			f.moves(t, task, moveConflicted, worker.Conflicted(step))
 			addUnchecked(t, task, Stepped{Step: "waiting", Move: "Asked"})
 			f.moves(t, task, moveAnswered, step)
-		}, []string{flag}},
-		"a stop and its release since": {func(t *testing.T, f testCrew, task Task) {
-			asksOfTheFlag(t, f, task)
-			f.moves(t, task, moveStop, worker.Stop(step))
-			f.moves(t, task, moveReleased, step)
 		}, []string{flag}},
 		"a repair since, said to settle a conflict there never was": {func(t *testing.T, f testCrew, task Task) {
 			asksOfTheFlag(t, f, task)

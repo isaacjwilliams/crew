@@ -163,7 +163,7 @@ func (d driver) afterGathering(step worker.GatheringEvidence, r worker.Gathered)
 // counts, but a clean restack or merge of the base changes none of the work.
 // Call it with no call open.
 func (d driver) committedWhileGathering(records []Record) bool {
-	entries := steppedInOrder(records)
+	entries := entriesInOrder(records)
 	i := len(entries) - 1
 	for i > 0 && sameStep(records, entries[i-1], entries[i]) {
 		i--

@@ -26,7 +26,7 @@ type tries struct {
 	refused  string // every reason crew refused the last return it refused
 	failed   string // why the last call to fail did
 	died     string // how the last call to die did
-	cutShort string // what to tell of the last call to die, or that crew or the user ended, since crew last refused a return
+	cutShort string // what to tell of the last call that died, or that crew or the user ended, since crew last refused a return
 }
 
 // callsSince are the IDs of the calls made since the task entered its step at
@@ -40,13 +40,12 @@ func callsSince(records []Record, at Record) map[string]bool {
 
 // stepBefore is the entry the task came from when it entered its step at the
 // record at, the zero Record when there's none, and its entries since. It passes
-// over Committed entries, and the user's stops and releases, which don't start
-// the step afresh.
+// over Committed entries, which don't start the step afresh.
 func stepBefore(records []Record, at Record) (before Record, since []Record) {
-	entries := steppedInOrder(records)
+	entries := entriesInOrder(records)
 	i := slices.IndexFunc(entries, func(r Record) bool { return r.ID == at.ID })
 	first := i
-	for first > 0 && (entries[first].Stepped().Move == moveCommitted || stoppedOrReleased(entries[first-1], entries[first])) {
+	for first > 0 && entries[first].Stepped().Move == moveCommitted {
 		first--
 	}
 	if first > 0 {
@@ -250,17 +249,16 @@ func answersTold(records []Record) []string {
 	return told
 }
 
-// sinceItCame are the task's stepped records since it came to the step it's in,
-// oldest first. The task is still at the step while it waits on a question
-// asked there, even when crew can't load the step the answer took it back to,
-// and while the user has it stopped. So it is while a conflict the step's own
-// base check found is settled, whether or not a judge says the resolution needs
-// a review. The records made on the way are left out, since they're about
-// settling the conflict.
+// sinceItCame are the task's entries since it came to the step it's in, oldest
+// first. The task is still at the step while it waits on a question
+// asked there, even when crew can't load the step the answer took it back to.
+// So it is while a conflict the step's own base check found is settled, whether
+// or not a judge says the resolution needs a review. The records made on the way
+// are left out, since they're about settling the conflict.
 //
 // A new way back has to be passed over here too, or what came before it is lost.
 func sinceItCame(records []Record) []Record {
-	entries := steppedInOrder(records)
+	entries := entriesInOrder(records)
 	var since []Record
 	for i := len(entries) - 1; i >= 0; i-- {
 		since = append(since, entries[i])
@@ -292,6 +290,19 @@ func steppedInOrder(records []Record) []Record {
 	return slices.DeleteFunc(inOrder(records), func(r Record) bool { return r.Stepped() == nil })
 }
 
+// entriesInOrder are the task's entries into its steps, oldest first.
+func entriesInOrder(records []Record) []Record {
+	return slices.DeleteFunc(steppedInOrder(records), func(r Record) bool { return !isEntry(r) })
+}
+
+// isEntry says whether r is a stepped record that put the task at a step. The
+// user stopping the task, then releasing it, doesn't: the step carries on from
+// where it was, as if it had never left.
+func isEntry(r Record) bool {
+	s := r.Stepped()
+	return s != nil && s.Move != moveStop && s.Move != moveReleased
+}
+
 // conflictSettledAt is the index of the entry that sent the task to settle the
 // conflict it came back from at entries[i], or i when there's none: a repair may
 // say any move.
@@ -306,10 +317,10 @@ func conflictSettledAt(entries []Record, i int) int {
 
 // sameStep says whether the task was still at the step it's in now before the
 // second of two stepped records, one after the other: it asked a question from
-// there, came back with the answer, entered it again to owe a review, was
-// stopped or released by the user, or was repaired.
+// there, came back with the answer, entered it again to owe a review, or was
+// repaired.
 func sameStep(records []Record, first, second Record) bool {
-	if second.Stepped().Move == moveCommitted || stoppedOrReleased(first, second) {
+	if second.Stepped().Move == moveCommitted {
 		return true
 	}
 	// The step asked, and now waits.
@@ -326,24 +337,6 @@ func sameStep(records []Record, first, second Record) bool {
 	_, err1 := first.Stepped().Load()
 	_, err2 := second.Stepped().Load()
 	return (err1 != nil || err2 != nil) && !aCallReturned(records, first)
-}
-
-// stoppedOrReleased says whether the user made the second of two stepped records,
-// one after the other, by stopping the task at its step or releasing it there.
-func stoppedOrReleased(first, second Record) bool {
-	return second.Stepped().Move == moveStop ||
-		second.Stepped().Move == moveReleased && first.Stepped().Step == worker.Stopped{}.Name()
-}
-
-// stillIn says whether the stepped record with the ID entry is the last to have
-// moved the task, other than the user stopping it there and releasing it.
-func stillIn(records []Record, entry string) bool {
-	entries := steppedInOrder(records)
-	last := len(entries) - 1
-	for last > 0 && entries[last].ID != entry && stoppedOrReleased(entries[last-1], entries[last]) {
-		last--
-	}
-	return entries[last].ID == entry
 }
 
 // aCallReturned says whether a call of the step entered at the record at

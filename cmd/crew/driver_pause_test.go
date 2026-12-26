@@ -16,6 +16,21 @@ func pause(t *testing.T, f testCrew, project string) {
 	writeFile(t, f.Crew, "by: crew pause\n", "projects", project, "paused")
 }
 
+// pauseAfterRefusal pauses the project p as crew records that it refused a
+// call's return, before the next call.
+func pauseAfterRefusal(t *testing.T, f testCrew) {
+	t.Helper()
+	gitHook(t, f.Home, "post-commit", `case $(git log -1 --format=%s) in *"call refused") echo 'by: crew pause' >projects/p/paused ;; esac`)
+}
+
+// unpause takes the project's mark off, as crew resume would.
+func unpause(t *testing.T, f testCrew, project string) {
+	t.Helper()
+	if err := os.Remove(f.path("projects", project, "paused")); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // However late a pause comes before a call's record, the driver records and
 // starts no call, and exits without failing. Once the project is resumed, the
 // next driver makes the call, in the session and with the prompt it would have
@@ -75,7 +90,7 @@ func TestDriverStartsNoCallWhileItsProjectIsPaused(t *testing.T) {
 		"after a call was refused": {
 			func(t *testing.T, f testCrew, task Task, a *watchedAgent) error {
 				a.Then(agenttest.GivesUp(""))
-				gitHook(t, f.Home, "post-commit", `case $(git log -1 --format=%s) in *"call refused") echo 'by: crew pause' >projects/p/paused ;; esac`)
+				pauseAfterRefusal(t, f)
 				return f.driveWith(task, a)
 			},
 			1,
@@ -102,9 +117,7 @@ func TestDriverStartsNoCallWhileItsProjectIsPaused(t *testing.T) {
 				t.Errorf("drive.log holds\n%s\nwant it to end with %q", log, says)
 			}
 
-			if err := os.Remove(f.path("projects", task.Project(), "paused")); err != nil {
-				t.Fatal(err)
-			}
+			unpause(t, f, task.Project())
 			a.Then(agenttest.Returns(asks))
 			if err := f.driveWith(task, a); err != nil {
 				t.Fatal(err)
