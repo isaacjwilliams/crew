@@ -778,6 +778,34 @@ func TestDriverRefusesWorkItCouldLoseOrCantFind(t *testing.T) {
 	}
 }
 
+// crew starts no fresh worker call when it can't tell what work the call would
+// pick up: the call could redo that work, or discard it.
+func TestDriverStartsNoFreshWorkerCallWhenItCantTellWhatItPicksUp(t *testing.T) {
+	for name, c := range map[string]struct {
+		fields []string
+		ready  func(wt gitRepo)
+		want   string
+	}{
+		"whether changes are uncommitted": {nil, breakIndex,
+			"crew can't tell whether 001-task's worktree has uncommitted changes: exit status 128"},
+		"where the task's commits start": {[]string{"base: agent/gone"}, func(gitRepo) {},
+			"crew can't tell where 001-task's own commits start: origin/agent/gone is gone, and no base_sha says where "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, worker.ProposingSplit{}, c.fields...)
+			c.ready(gitRepo{t, task.Worktree()})
+			a := watched(t)
+			if err := f.driveWith(task, a); err == nil || !strings.HasPrefix(err.Error(), c.want) {
+				t.Errorf("the driver returned %v, want %s", err, c.want)
+			}
+			if len(a.started) != 0 {
+				t.Errorf("the driver started %d calls, want none", len(a.started))
+			}
+		})
+	}
+}
+
 // A return is refused too when crew can't check that nothing is left
 // uncommitted. git can read the worktree until the call runs: crew starts no
 // fresh worker call in one it can't read.
@@ -787,11 +815,7 @@ func TestDriverRefusesAReturnFromAWorktreeItCantCheck(t *testing.T) {
 	wt := gitRepo{t, task.Worktree()}
 	a := watched(t, agenttest.Returns(asks))
 	a.starting = onlyOneStarts(a)
-	a.during = func() {
-		if err := os.WriteFile(wt.git("rev-parse", "--path-format=absolute", "--git-path", "index"), []byte("not an index"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
+	a.during = func() { breakIndex(wt) }
 	f.driveWith(task, a)
 	ends := callEnds(t, task)
 	if len(ends) == 0 {
@@ -800,6 +824,14 @@ func TestDriverRefusesAReturnFromAWorktreeItCantCheck(t *testing.T) {
 	const why = "crew couldn't check that the worktree is clean: exit status 128"
 	if ends[0].Outcome != callRefused || ends[0].Why != why {
 		t.Errorf("the call ended %+v, want it refused: %s", ends[0], why)
+	}
+}
+
+// breakIndex leaves wt's index unreadable, so git can't say what's uncommitted.
+func breakIndex(wt gitRepo) {
+	wt.t.Helper()
+	if err := os.WriteFile(wt.git("rev-parse", "--path-format=absolute", "--git-path", "index"), []byte("not an index"), 0o644); err != nil {
+		wt.t.Fatal(err)
 	}
 }
 
