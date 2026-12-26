@@ -165,17 +165,9 @@ func (d driver) settleRedCI(r worker.CIExplained) error {
 	if err := d.branchOnOrigin(); err != nil {
 		return err
 	}
-	red := redCIInHand(records)
-	explained, done := map[string]worker.RedCommit{}, map[string]string{}
-	for _, c := range r.Commits {
-		explained[c.Commit] = c
-	}
-	// Before any comment: while a rerun runs, each driver comes this far, and none
-	// should post.
-	for _, ci := range red {
-		if done[ci.Head], err = d.doneAbout(records, ci, explained[ci.Head]); err != nil {
-			return err
-		}
+	runs, err := d.rerunRedCI(records, r.Commits)
+	if err != nil {
+		return err
 	}
 	me, err := d.gh("api", "user", "--jq", ".login")
 	if err != nil {
@@ -186,10 +178,15 @@ func (d driver) settleRedCI(r worker.CIExplained) error {
 	if err != nil {
 		return err
 	}
-	for _, ci := range red {
-		c := explained[ci.Head]
+	for _, ci := range redCIInHand(records) {
+		// It's there: checkCIExplained refuses a return that leaves a red commit out.
+		c := r.Commits[slices.IndexFunc(r.Commits, func(c worker.RedCommit) bool { return c.Commit == ci.Head })]
+		done, err := d.doneAbout(ci, c, runs[ci.Head])
+		if err != nil {
+			return err
+		}
 		posted := markedComment(onPR, me, ciSummaryMarker(ci.Head))
-		if err := d.postCIComment(conversation, posted, ci, strings.TrimSpace(c.Why), done[ci.Head]); err != nil {
+		if err := d.postCIComment(conversation, posted, ci, strings.TrimSpace(c.Why), done); err != nil {
 			return err
 		}
 		if err := d.recordCause(ci.Head, c.BranchCaused); err != nil {
@@ -257,24 +254,28 @@ const (
 )
 
 // doneAbout is what was done about the red CI on a commit, for the PR. Where the
-// branch caused it, that's what the call says. Where it didn't, crew has it rerun
-// and says how that went, and then what the call adds. It's a wait until then.
-func (d driver) doneAbout(records []Record, ci RedCI, c worker.RedCommit) (string, error) {
+// branch caused it, that's what the call says. Where it didn't, crew says how the
+// commit's runs, from rerunRedCI, ended, and then what the call adds.
+func (d driver) doneAbout(ci RedCI, c worker.RedCommit, runs []ciRun) (string, error) {
 	added := strings.TrimSpace(c.Done)
 	if c.BranchCaused {
 		return added, nil
 	}
-	reruns, err := d.rerunRedCI(records, ci.Head)
+	now, err := branchHead(d.task)
 	if err != nil {
 		return "", err
 	}
-	cause := notTheBranch
+	cause, reruns, newer := notTheBranch, rerunsTold(runs), ""
 	if c.BaseFails {
 		cause = fmt.Sprintf(baseFails, d.task.Base())
-	} else if reruns == "" && added == "" { // the red checks aren't GitHub Actions', and the call reran none
+	}
+	if !strings.HasPrefix(now, ci.Head) {
+		newer = newerCommits
+	}
+	if !c.BaseFails && reruns+newer+added == "" { // the red checks aren't GitHub Actions', and the call reran none
 		reruns = fmt.Sprintf(needsRerun, strings.Join(ci.Checks, ", "))
 	}
-	return sentences(cause, reruns, added), nil
+	return sentences(cause, reruns, newer, added), nil
 }
 
 // sentences joins those that say something.
@@ -282,51 +283,53 @@ func sentences(all ...string) string {
 	return strings.Join(slices.DeleteFunc(all, func(s string) bool { return s == "" }), " ")
 }
 
+// rerunRedCI has GitHub run the failed jobs again on each red commit the branch
+// didn't break, and gives each commit's runs once all of them have finished. Until
+// then it's a wait. On a commit the branch has moved on from, it asks for nothing,
+// and gives only the runs crew asked for before.
+func (d driver) rerunRedCI(records []Record, commits []worker.RedCommit) (map[string][]ciRun, error) {
+	now, err := branchHead(d.task)
+	if err != nil {
+		return nil, err
+	}
+	listed, err := d.ciRuns()
+	if err != nil {
+		return nil, err
+	}
+	runs, waiting := map[string][]ciRun{}, false
+	for _, c := range commits {
+		if c.BranchCaused {
+			continue
+		}
+		on := runsOn(listed, c.Commit)
+		waiting = waiting || slices.ContainsFunc(on, ciRun.going)
+		if !strings.HasPrefix(now, c.Commit) {
+			on = slices.DeleteFunc(on, func(r ciRun) bool {
+				asked, _ := rerunOf(records, r.ID)
+				return !asked
+			})
+		}
+		for _, r := range on {
+			if !r.firstRed() {
+				continue
+			}
+			mayShow, err := d.rerunOnce(records, r.ID)
+			if err != nil {
+				return nil, err
+			}
+			waiting = waiting || mayShow
+		}
+		runs[c.Commit] = on
+	}
+	if waiting {
+		return nil, wait{"CI", "GitHub hasn't finished the runs on the red commits"}
+	}
+	return runs, nil
+}
+
 // rerunShows is how long GitHub has to list a rerun, from when crew first finds
 // that it doesn't.
 var rerunShows = 10 * time.Minute
-
-// rerunRedCI has GitHub run the failed jobs on the red commit head again, and says
-// how that went, for the PR. It's a wait while any run there is still going. On a
-// commit the branch has moved on from it asks for nothing, and tells only of the
-// reruns crew asked for before.
-func (d driver) rerunRedCI(records []Record, head string) (string, error) {
-	now, err := branchHead(d.task)
-	if err != nil {
-		return "", err
-	}
-	runs, err := d.ciRuns()
-	if err != nil {
-		return "", err
-	}
-	runs = runsOn(runs, head)
-	told, newer := runs, ""
-	if !strings.HasPrefix(now, head) {
-		newer = newerCommits
-		told = slices.DeleteFunc(slices.Clone(runs), func(r ciRun) bool {
-			asked, _ := rerunOf(records, r.ID)
-			return !asked
-		})
-		if len(told) == 0 {
-			return newer, nil
-		}
-	}
-	waiting := slices.ContainsFunc(runs, ciRun.going)
-	for _, r := range told {
-		if !r.firstRed() {
-			continue
-		}
-		mayShow, err := d.rerunOnce(records, r.ID)
-		if err != nil {
-			return "", err
-		}
-		waiting = waiting || mayShow
-	}
-	if waiting {
-		return "", wait{"CI", "the rerun of the failed jobs on " + head + " hasn't finished"}
-	}
-	return sentences(rerunsTold(told), newer), nil
-}
 
 // rerunOnce asks GitHub to run the failed jobs of a red run again, unless crew has
 // asked before, whatever came of that. mayShow is whether GitHub may still list the

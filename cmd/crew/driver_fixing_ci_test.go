@@ -227,16 +227,12 @@ func TestARerunIsToldThoughTheBranchMovedOn(t *testing.T) {
 		[]string{aCIComment(red, flaky, notTheBranch+" A rerun of suites passed. "+newerCommits)}, 0)
 }
 
-// listsRerunsWithin sets how long GitHub has to list a rerun, for the test.
-func listsRerunsWithin(t *testing.T, within time.Duration) {
-	was := rerunShows
-	t.Cleanup(func() { rerunShows = was })
-	rerunShows = within
-}
-
 // Wherever crew's one request ends up, crew never makes a second. A run GitHub
 // shows no rerun of is left to a person.
 func TestCrewAsksForARerunOnce(t *testing.T) {
+	was := rerunShows
+	t.Cleanup(func() { rerunShows = was })
+	rerunShows = 0
 	dies := func(run string) func(*testing.T, testCrew, Task) {
 		return func(_ *testing.T, f testCrew, _ Task) {
 			f.whileRuns([]string{"gh", "run", "rerun", run}, runtime.Goexit)
@@ -266,17 +262,11 @@ func TestCrewAsksForARerunOnce(t *testing.T) {
 		"crew stops after the request":  {dies("8"), []int{7}, "Someone needs to rerun lint. A rerun of suites passed."},
 	} {
 		t.Run(name, func(t *testing.T) {
-			listsRerunsWithin(t, 0)
 			f, task, wt, red := redTask(t)
 			f.fakes.gh.Runs = append(f.fakes.gh.Runs, ciRun{ID: 8, Workflow: "lint", Head: wt.git("rev-parse", "HEAD"), Attempt: 1, Status: "completed", Conclusion: "failure"})
 			a := takingTurns(t, explains(flakyOn(red)))
 			c.meets(t, f, task)
-			stopped := make(chan struct{})
-			go func() {
-				defer close(stopped)
-				f.drive(task, a, stepPrompt)
-			}()
-			<-stopped
+			f.driveUntilDead(task, a)
 			f.fakes.change(func() { f.fakes.onRun = nil })
 			for range 5 { // as many as it takes two runs to be asked for and found unlisted, one after the other
 				f.finishes("success", "success")
@@ -346,7 +336,13 @@ func TestDoneAboutCITheBranchDidntCause(t *testing.T) {
 			if c.movedOn {
 				wt.git("commit", "--quiet", "--allow-empty", "-m", "Say more")
 			}
-			got, err := driver{Crew: f.Crew, task: task}.doneAbout(recordsAfter(t, task, 0), RedCI{Head: shortSHA(head), Checks: []string{"test"}}, c.says)
+			d, ci := driver{Crew: f.Crew, task: task}, RedCI{Head: shortSHA(head), Checks: []string{"test"}}
+			c.says.Commit = ci.Head
+			runs, err := d.rerunRedCI(recordsAfter(t, task, 0), []worker.RedCommit{c.says})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := d.doneAbout(ci, c.says, runs[ci.Head])
 			if err != nil || got != c.want || len(f.fakes.gh.Reruns) != 0 {
 				t.Errorf("doneAbout gave %q and %v and reran %v, want %q and no rerun", got, err, f.fakes.gh.Reruns, c.want)
 			}
