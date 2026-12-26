@@ -68,6 +68,24 @@ func explainsEveryField(t *testing.T, prompt string, schema json.RawMessage) {
 	}
 }
 
+// Gathering evidence changes no code. A fresh call is told to carry on from the
+// changes an earlier session left, so the step's own prompt says to leave them
+// until crew's question about them has its answer.
+func TestGatheringEvidenceLeavesUncommittedChangesUntilToldWhatToDo(t *testing.T) {
+	prompt, err := stepPrompt(newTestCrew(t, "git").task(t), worker.GatheringEvidence{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"an earlier session's included, leave them as they are, even if you're told to carry on from them",
+		"When you're given the answer, do what it says.",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("the prompt lacks %q", want)
+		}
+	}
+}
+
 // A reviewer's prompt and its rubric mean the same by each severity.
 func TestReviewFindingsTakesTheRubricsSeverities(t *testing.T) {
 	severities := func(file string) []string {
