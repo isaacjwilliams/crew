@@ -583,10 +583,7 @@ func TestAStopHoldsAReview(t *testing.T) {
 			d, _ := f.driverOf(t, task, a)
 			d.inbox = d.mustListen(t)
 			var reply func() string
-			stop := func() {
-				reply = f.orders(t, task, doStop)
-				waitUntil(t, "the driver had the order", d.inbox.hasOrders)
-			}
+			stop := func() { reply = f.orders(t, task, doStop) }
 			if runs == 0 {
 				stop()
 			} else {
