@@ -83,19 +83,19 @@ func (d driver) needWorktree() error {
 	return d.makeWorktree(p, wt, begun.ID)
 }
 
-// removeUnfinished has git remove the worktree that a setup left unfinished at
-// wt, where no call ever ran. What git won't remove waits for a person: a
-// worktree it still locks, as when it was killed making it, or a folder that
-// isn't a worktree (needWorktree).
+// removeUnfinished has the worktree tool remove the worktree that a setup left
+// unfinished at wt, where no call ever ran. What it won't remove waits for a
+// person: a worktree git still locks, as when it was killed making it, or a
+// folder git hadn't made a worktree yet.
 func (d driver) removeUnfinished(p *Project, wt string) error {
-	if !p.isWorktree(wt) {
-		return nil
+	logf := p.worktreeLog(d.task)
+	if p.isWorktree(wt) {
+		if _, err := p.worktreeRemove(wt, true, logf); err != nil {
+			return worktreeWait(err.Error())
+		}
 	}
-	switch removed, err := p.worktreeRemove(wt, true, p.worktreeLog(d.task)); {
-	case err != nil:
-		return worktreeWait(err.Error())
-	case !removed:
-		return worktreeWait(fmt.Sprintf("its last setup didn't finish, and crew couldn't remove what that left. Remove it with: git -C %s worktree remove --force --force %s", p.Repo(), wt))
+	if exists(wt) {
+		return worktreeWait(fmt.Sprintf("its last setup didn't finish, and crew can't remove what's at %s. If git has it locked, run: git -C %s worktree unlock %s. If the next driver still can't, remove it yourself. If wt refused, %s says why", wt, p.Repo(), wt, logf))
 	}
 	return nil
 }

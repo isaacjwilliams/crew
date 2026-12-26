@@ -81,7 +81,7 @@ func (f testCrew) drives(t *testing.T, task Task, outcomes ...agenttest.Outcome)
 // killedMaking leaves what a driver and its git leave when they're killed while
 // they make the task's worktree: git keeps it locked, and won't remove it. clear
 // is what a person runs then.
-func (f testCrew) killedMaking(t *testing.T) (clear func()) {
+func killedMaking(t *testing.T, f testCrew) (clear func()) {
 	t.Helper()
 	task, err := f.resolveTask(testTask)
 	if err != nil {
@@ -90,7 +90,7 @@ func (f testCrew) killedMaking(t *testing.T) (clear func()) {
 	add(t, task, Record{Payload: &WorktreeBegun{Host: f.Host}})
 	clone := gitRepo{t, f.repo}
 	clone.git("worktree", "add", "--quiet", "--detach", "--lock", f.worktree(), "main")
-	return func() { clone.git("worktree", "remove", "--force", "--force", f.worktree()) }
+	return func() { clone.git("worktree", "unlock", f.worktree()) }
 }
 
 // begunWorktrees is how many times a driver has begun the task's worktree.
@@ -323,11 +323,14 @@ func TestDriverWaitsForAWorktreeItCantMake(t *testing.T) {
 			}
 			return func() { os.RemoveAll(filepath.Join(f.repo, "conf")) }
 		}, "couldn't copy conf/local.env", true},
-		"git was killed, and still locks the folder": {"git", func(t *testing.T, f testCrew) func() {
-			return f.killedMaking(t)
-		}, "worktree remove --force --force ", true},
+		"git was killed, and still locks the folder": {"git", killedMaking, "worktree unlock ", true},
+		"wt refuses to remove what a setup left": {"worktrunk", func(t *testing.T, f testCrew) func() {
+			killedMaking(t, f)()
+			f.fakes.wt.RemoveFails = true
+			return func() { f.fakes.wt.RemoveFails = false }
+		}, testTask + ".log says why", true},
 		"git was killed before it linked the folder": {"git", func(t *testing.T, f testCrew) func() {
-			unlock := f.killedMaking(t)
+			unlock := killedMaking(t, f)
 			if err := os.Remove(filepath.Join(f.worktree(), ".git")); err != nil {
 				t.Fatal(err)
 			}
@@ -335,9 +338,9 @@ func TestDriverWaitsForAWorktreeItCantMake(t *testing.T) {
 				os.RemoveAll(f.worktree())
 				unlock()
 			}
-		}, "something else is there: move it or remove it", true},
+		}, "crew can't remove what's at ", true},
 		"git was killed, and the folder is gone since": {"git", func(t *testing.T, f testCrew) func() {
-			unlock := f.killedMaking(t)
+			unlock := killedMaking(t, f)
 			os.RemoveAll(f.worktree())
 			return unlock
 		}, "locked worktree", false},
