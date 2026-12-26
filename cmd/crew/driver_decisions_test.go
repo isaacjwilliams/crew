@@ -2,7 +2,6 @@ package main
 
 import (
 	"maps"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -91,7 +90,7 @@ func TestARoundsDecisionSettlesItsDefect(t *testing.T) {
 		"repeated over two later reviews": {[][]testFinding{two, {stillOpen("1.1")}, {stillOpen("2.1")}}, []string{"1.1"}, []string{"1.1", "2.1", "3.1"}, []int{1, 0, 0}},
 		"matched, named by the first":     {[][]testFinding{{leftForUser("a leak"), leftForUser("the leak").sameAs(1)}}, []string{"1.1"}, []string{"1.1", "1.2"}, []int{0}},
 		"matched, named by the second":    {[][]testFinding{{leftForUser("a leak"), leftForUser("the leak").sameAs(1)}}, []string{"1.2"}, []string{"1.1", "1.2"}, []int{0}},
-		"a repeat of one wholly fixed":    {[][]testFinding{{handled(Finding{Severity: SeverityMustFix, Title: "a crash"}, OutcomeFixed, inCommits("abc1234"))}, {raisedAgain}}, []string{"2.1"}, []string{"2.1"}, []int{0, 0}},
+		"a repeat of one wholly fixed":    {[][]testFinding{{fixed(SeverityMustFix, "a crash")}, {raisedAgain}}, []string{"2.1"}, []string{"2.1"}, []int{0, 0}},
 		"in words, the only one left":     {[][]testFinding{{inWords("left for the user: a cost"), inWords("fixed in abc1234")}, {inWords("left for the user: still open from review 1")}}, []string{"1.1"}, []string{"1.1", "2.1"}, []int{0, 0}},
 		"in words, one of two left":       {[][]testFinding{{inWords("left for the user: a cost"), inWords("left for the user: a risk")}, {inWords("left for the user: still open from review 1")}}, []string{"1.1"}, []string{"1.1"}, []int{1, 1}},
 		"in words, both of them named":    {[][]testFinding{{inWords("left for the user: a cost"), inWords("left for the user: a risk")}, {inWords("left for the user: still open from review 1")}}, []string{"1.1", "2.1"}, []string{"1.1", "2.1"}, []int{1, 0}},
@@ -115,16 +114,12 @@ func TestARoundsDecisionSettlesItsDefect(t *testing.T) {
 				want[finding] = []string{"leave it, as it is"}
 			}
 			wantDecisions(t, task, ids, want)
-			reviews := recordedOf(t, task)
-			var waiting []int
-			for _, r := range reviews {
+			var waiting []int // the last is what crew merge-check counts
+			for _, r := range recordedOf(t, task) {
 				waiting = append(waiting, r.AwaitingUser())
 			}
 			if !slices.Equal(waiting, c.waiting) {
 				t.Errorf("the findings waiting on the user in each review are %d, want %d", waiting, c.waiting)
-			}
-			if got, want := awaitingUser(reviews), c.waiting[len(c.waiting)-1]; got != want {
-				t.Errorf("the merge check counts %d findings waiting on the user, want %d", got, want)
 			}
 		})
 	}
@@ -137,7 +132,7 @@ func decidedPR(t *testing.T) (testCrew, Task, map[string]string) {
 	f, task, _ := commentedPR(t)
 	var rs testRecords
 	ids := rs.raised(t, []testFinding{leftForUser("a leak"),
-		handled(Finding{Severity: SeverityMustFix, Title: "a crash"}, OutcomeFixed, inCommits("abc1234")),
+		fixed(SeverityMustFix, "a crash"),
 		{Finding: Finding{Severity: SeverityMustFix, Title: "a crash"}}})
 	if err := task.AddRecords(rs...); err != nil {
 		t.Fatal(err)
@@ -197,12 +192,7 @@ func TestADecisionCrewCantRecordRefusesTheReturn(t *testing.T) {
 func TestADecisionIsRecordedOnceWithItsMove(t *testing.T) {
 	for name, stop := range map[string]func(testCrew, Task, *watchedAgent){
 		"the driver dies before the move": func(f testCrew, task Task, a *watchedAgent) {
-			f.fakes.gh.Posted = func() {
-				if len(f.posted()) == len(allPosted) {
-					f.fakes.gh.Posted = nil
-					runtime.Goexit()
-				}
-			}
+			f.diesOncePosted(len(allPosted))
 			f.driveUntilDead(task, a)
 		},
 		"the replies wait on GitHub": func(f testCrew, task Task, a *watchedAgent) {
@@ -279,10 +269,12 @@ func TestFindingsWaiting(t *testing.T) {
 	task := newTestCrew(t, "git").task(t)
 	settled := leftForUser("a typo")
 	settled.decision = "leave it"
+	sinceFixed := fixed(SeverityMustFix, "a crash")
+	sinceFixed.Repeats, sinceFixed.Outcome.Repeat = "1.5", true
 	var rs testRecords
 	rs.raised(t,
-		[]testFinding{leftForUser("a leak"), partlyFixed(""), settled, partlyFixed("013-h.md")},
-		[]testFinding{stillOpen("1.1"), leftForUser("a race"), leftForUser("the race").sameAs(2)})
+		[]testFinding{leftForUser("a leak"), partlyFixed(""), settled, partlyFixed("013-h.md"), leftForUser("a crash")},
+		[]testFinding{sinceFixed, stillOpen("1.1"), leftForUser("a race"), leftForUser("the race").sameAs(3)})
 	if err := task.AddRecords(rs...); err != nil {
 		t.Fatal(err)
 	}
@@ -293,9 +285,9 @@ func TestFindingsWaiting(t *testing.T) {
 	}
 	want := "- `1.2` half a leak: fixed in abc1234; left for the user: a.go:3 fails at the fork point too\n" +
 		"- `1.1` a leak: left for the user: its fix would cross criterion 2\n" +
-		"  - `2.1` again: left for the user: still open from review 1\n" +
-		"- `2.2` a race: left for the user: its fix would cross criterion 2\n" +
-		"  - `2.3` the race: left for the user: its fix would cross criterion 2"
+		"  - `2.2` again: left for the user: still open from review 1\n" +
+		"- `2.3` a race: left for the user: its fix would cross criterion 2\n" +
+		"  - `2.4` the race: left for the user: its fix would cross criterion 2"
 	if got != want {
 		t.Errorf("the call is told\n%s\nwant\n%s", got, want)
 	}

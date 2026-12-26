@@ -78,11 +78,9 @@ func findingsWaiting(t Task) (string, error) {
 			continue
 		}
 		indent := ""
-		for _, f := range defect.findings() {
-			if f.decidable() {
-				told = append(told, fmt.Sprintf("%s- `%s` %s: %s", indent, f.name(), f.Finding().Title, f.outcome.Outcome().sentence()))
-				indent = "  "
-			}
+		for _, f := range defect.decidable() {
+			told = append(told, fmt.Sprintf("%s- `%s` %s: %s", indent, f.name(), f.Finding().Title, f.outcome.Outcome().sentence()))
+			indent = "  "
 		}
 	}
 	if len(told) == 0 {
@@ -121,11 +119,9 @@ func userDecisions(t Task, records []Record, decided []worker.Decided) ([]Payloa
 		case decision == "":
 			refuse("its decision on finding %s is empty (decision)", d.Finding)
 		}
-		for _, f := range defectOf(reviews, named.ID).findings() {
-			if f.decidable() {
-				decidedAs[f.ID] = d.Finding
-				payloads = append(payloads, &UserDecided{Finding: f.ID, Decision: decision})
-			}
+		for _, f := range defectOf(reviews, named.ID).decidable() {
+			decidedAs[f.ID] = d.Finding
+			payloads = append(payloads, &UserDecided{Finding: f.ID, Decision: decision})
 		}
 	}
 	return payloads, errors.Join(errs...)

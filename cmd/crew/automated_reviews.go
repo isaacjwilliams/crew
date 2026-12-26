@@ -113,13 +113,14 @@ func (d recordedDefect) judged() Finding {
 	return defect
 }
 
-// A raisedDefect is a defect as the reviews that raised it did, oldest first. Two in
-// one review may both repeat an earlier finding, unmatched.
+// A raisedDefect is one defect across reviews: what each review raised of it, oldest
+// first. A review can hold two, when both repeat an earlier finding and the author
+// didn't match them.
 type raisedDefect []recordedDefect
 
-// raisedDefects are the defects the reviews raised, which go oldest first. Findings
-// are of one defect when one repeats the other or the author matched them, however
-// many steps that takes.
+// raisedDefects groups the findings of the reviews, given oldest first, by defect.
+// Findings are of one defect when one repeats the other or the author matched them,
+// however many steps that takes.
 func raisedDefects(reviews []recordedReview) []raisedDefect {
 	var defects []raisedDefect
 	for _, review := range reviews {
@@ -162,9 +163,23 @@ func (d raisedDefect) findings() (all []recordedFinding) {
 	return all
 }
 
-// awaitsUser: a review shows the defect as waiting on the user.
+// decidable are the findings of the defect that a decision on it goes on.
+func (d raisedDefect) decidable() (all []recordedFinding) {
+	for _, f := range d.findings() {
+		if f.decidable() {
+			all = append(all, f)
+		}
+	}
+	return all
+}
+
+// awaitsUser: the last review to raise the defect left it for the user, who hasn't
+// decided it yet. How that review's finding was settled is what stands.
 func (d raisedDefect) awaitsUser() bool {
-	return slices.ContainsFunc(d, func(raised recordedDefect) bool { return raised.judged().awaitsUser() })
+	last := d[len(d)-1].reviewNumber
+	return slices.ContainsFunc(d, func(raised recordedDefect) bool {
+		return raised.reviewNumber == last && raised.judged().awaitsUser()
+	})
 }
 
 // A recordedFinding is a finding's record, with its review's number and the
@@ -189,9 +204,9 @@ func (f recordedFinding) name() string {
 }
 
 // repeated is the ID of the earlier finding this one repeats, or "". A mark the
-// author rejected doesn't count. A finding recorded before findings named the one
-// they repeat has only the number of the review it's still open from. That tells
-// which finding it repeats when the review left just one for the user.
+// author rejected doesn't count. A finding the worker recorded through crew finding
+// has only the number of the review it's still open from. That tells which finding it
+// repeats when the review left just one for the user.
 func (f recordedFinding) repeated(reviews []recordedReview) string {
 	finding := f.judged()
 	from := finding.Outcome.StillOpenFrom
