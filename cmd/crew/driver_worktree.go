@@ -66,8 +66,8 @@ func (d driver) needWorktree() error {
 		}
 	}
 	// A task that was on this machine before, and names another's path now, left
-	// its worktree here. One that names no path left none: a worktree there is
-	// from a crew command that failed while it made it, as in setupWorktree.
+	// its worktree here. One that names no path left none: a worktree there may be
+	// from a crew command that failed while it made it.
 	leftHere := d.task.Worktree() != "" && p.isWorktree(wt)
 	if exists(wt) && !leftHere {
 		return worktreeWait(fmt.Sprintf("crew makes it at %s, and something else is there: move it or remove it", wt))
