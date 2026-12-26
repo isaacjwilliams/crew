@@ -15,8 +15,8 @@ import (
 // (finishCutShort), or the next driver (settleRestack), so a restack crew was
 // stopped in is never lost and never made twice.
 //
-// It holds no rebased commit, and no word on how far crew got: both find that
-// out from the branch here and origin's (takeRebase).
+// A rebased record follows it with the commit the rebase made. It doesn't say
+// which branches have it: takeRebase asks the branch here and origin's.
 type Restack struct {
 	Reason   string `json:"reason"`             // why it's needed: restackReason's answer
 	Branch   string `json:"branch"`             // the task's branch

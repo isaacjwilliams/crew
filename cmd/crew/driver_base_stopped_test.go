@@ -117,14 +117,6 @@ type baseCheckStop struct {
 	onlyRetargets bool
 }
 
-// leftBy is a stop in the middle of git's own work, which leaves the worktree as
-// leave does.
-func leftBy(leave func(t *testing.T, wt gitRepo, onto, cut string)) func(*testing.T, testCrew, Task, string, string) {
-	return func(t *testing.T, f testCrew, task Task, onto, base string) {
-		f.stoppedRestackBy(t, task, byCrewDrive, onto, base, leave)
-	}
-}
-
 // killedAtWrite is a stop just before the write that puts text in a ledger file,
 // where ONTO is the commit the branch is rebased onto.
 func killedAtWrite(text string) func(*testing.T, testCrew, Task, string, string) {
@@ -150,7 +142,10 @@ var baseCheckStops = []baseCheckStop{
 	{name: "during the rebase", stop: func(t *testing.T, f testCrew, task Task, onto, _ string) {
 		f.stopDuringRebase(t, onto, func() { f.driveWith(task, watched(t)) })
 	}},
-	{name: "after the rebase, before the branch moved", stop: leftBy(restackStops[1].stop)},
+	{name: "before its rebase was on record", stop: killedAtWrite(`"rebased":{`)},
+	{name: "once its rebase was on record, before the branch moved", stop: func(t *testing.T, f testCrew, task Task, _, _ string) {
+		f.killAt(t, `"rebased":{`, true).drive(task)
+	}},
 	{name: "before the base was recorded", rebased: true, stop: killedAtWrite("\nbase_sha: ONTO\n")},
 	{name: "before the rebase's end was recorded", rebased: true, stop: killedAtWrite(`"restack_ended"`)},
 	{name: "after the push", rebased: true, stop: killedAtPREdit(`"called"`)},
@@ -247,7 +242,7 @@ func TestBaseCheckFinishesOneThatWasKilled(t *testing.T) {
 // it was and the restack due. The driver after it does what's left: the push, or
 // the whole restack.
 func TestCrewRestackSettlesABaseCheckThatWasKilled(t *testing.T) {
-	for _, s := range baseCheckStops[2:4] { // before the rebase was made, and after
+	for _, s := range baseCheckStops[2:5] { // around the rebase going on record, and once the branch moved
 		for _, tick := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s, with --tick %v", s.name, tick), func(t *testing.T) {
 				f, task := baseCheckedTask(t, true)
@@ -312,13 +307,13 @@ func TestBaseCheckFinishesARestackThatWasStopped(t *testing.T) {
 						comeBack := f.goAway(t)
 						wt.git("update-ref", "refs/remotes/origin/"+testBranch, was)
 						to, want := f.driveOn(t, task), ""
-						if s.movedHere {
+						if !s.asksOrigin {
 							want = "observing"
 						}
 						if to != want {
 							t.Fatalf("with origin away, the driver came to the work of %q, want %q", to, want)
 						}
-						if waits := "can't see whether origin has its rebase"; !s.movedHere && !strings.Contains(f.driveLog(t), waits) {
+						if waits := "can't see whether origin has its rebase"; s.asksOrigin && !strings.Contains(f.driveLog(t), waits) {
 							t.Errorf("drive.log doesn't say crew %s:\n%s", waits, f.driveLog(t))
 						}
 						comeBack()
@@ -481,7 +476,7 @@ func TestBaseCheckMakesTheRebaseOfABranchThatMergedItsNewBase(t *testing.T) {
 			onto, base := parentMoves[1].move(t, f)
 			f.mergeMainIn(t)
 			f.enter(t, task, worker.Observing{})
-			f.stoppedRestackBy(t, task, by, onto, base, func(*testing.T, gitRepo, string, string) {})
+			f.stoppedRestackBy(t, task, by, onto, base, func(*testing.T, gitRepo, string, string) string { return "" })
 			if to := f.driveOn(t, task); to != "observing" {
 				t.Fatalf("the driver came to the work of %q, want observing", to)
 			}

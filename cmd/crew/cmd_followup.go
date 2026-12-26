@@ -448,8 +448,8 @@ func cmdRestack(c *Crew, args []string) error {
 	// Records crew can't read hold no restack it could finish, and a clean
 	// restack can't start one in them either (cleanRestack).
 	records, _ := t.Records()
-	if push, open := openRestack(records); open {
-		if err := c.finishCutShort(p, t, push.Record); err != nil {
+	if stopped, open := openRestack(records); open {
+		if err := c.finishCutShort(p, t, stopped); err != nil {
 			return err
 		}
 		// It returns holding the ledger lock. What follows takes it once it

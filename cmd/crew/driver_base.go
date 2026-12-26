@@ -147,7 +147,7 @@ func (d driver) settleRestack(p *Project) error {
 	if !p.worktreeHere(d.task) {
 		return fail("crew was stopped in %s's restack, and can settle it only in the task's own worktree, %s: check that it's there, and that the task file names it", id, wt)
 	}
-	rebased, pushed, err := takeRebase(d.task, wt, stopped.Record, d.fetch())
+	rebased, pushed, err := takeRebase(d.task, wt, stopped, d.fetch())
 	if err != nil {
 		return err
 	}
@@ -434,8 +434,17 @@ func (d driver) rebaseHere(p *Project, off offBase, placement branchPlacement) (
 	if err != nil {
 		return rebaseStop{}, fail("can't rebase %s: can't record it: %v", t.ID(), err)
 	}
-	noPush := func(string) error { return nil } // putOnBase pushes, once the branch here has moved
-	rebased, stop, err := r.run(t, wt, tip, noPush)
+	// Nothing is pushed yet: putOnBase does that, once the branch here has moved.
+	rebased, stop, err := r.run(t, wt, tip, func(rebased string) error {
+		err := d.write("rebased", func(add func(Payload) Record) error {
+			add(&Rebased{started.ID, rebased})
+			return nil
+		})
+		if err != nil {
+			return fail("can't rebase %s: can't record its rebase: %v", t.ID(), err)
+		}
+		return nil
+	})
 	if _, left := errors.AsType[leftOffBranch](err); left {
 		return rebaseStop{}, err
 	}
