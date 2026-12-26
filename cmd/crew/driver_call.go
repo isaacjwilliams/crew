@@ -159,7 +159,8 @@ func stepOf(records []Record, call Record) *Stepped {
 // (stay), or waits on the lead about what the call left (askAboutEdits). Once the
 // task is over, the call counts as cut short however it ended, and what it
 // returned is dropped: its step's work, a push say, could bring back a branch
-// GitHub deleted.
+// GitHub deleted. A call that died or failed counts as cut short too when the user
+// abandoned the task while it ran, even once they've taken that back.
 //
 // A call that didn't return has its end on record only once nothing it started
 // runs, so no other call starts beside what it left. What a call that returned
@@ -168,9 +169,15 @@ func stepOf(records []Record, call Record) *Stepped {
 // branch goes with its call. (pickUp has ended what its call left by now.)
 func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) error {
 	ended.Call, ended.Usage = call.ID, spentAlone(p.records, call.Called().Session, ended.Usage)
-	over, err := d.overNow()
+	records, err := d.task.Records()
 	if err != nil {
 		return d.noEnd(p.step, call, err)
+	}
+	over := endOfTask(records)
+	// The user may have taken an abandon back by now that crew ended the call for,
+	// so the call isn't one of its step's tries.
+	if over == nil && (ended.Outcome == callDied || ended.Outcome == callFailed) {
+		over = endedSince(records, call)
 	}
 	if over != nil {
 		ended.Outcome, ended.Why = callCutShort, over.why

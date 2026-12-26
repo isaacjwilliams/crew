@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -449,4 +450,59 @@ func TestDriverCarriesOnWithAStepAbandonedAndTakenBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantMoves(t, task, "Stop")
+}
+
+// A call crew ends for an abandon counts as cut short, not as a try of its step,
+// though the user takes the abandon back while it ends. The step's next call then
+// runs, by the same driver or by the next when that one died as it ended the call.
+func TestDriverCutsACallShortForAnAbandonTakenBackAsItEnds(t *testing.T) {
+	for name, dies := range map[string]bool{"by its own driver": false, "its driver dead": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			allowGroups(t)
+			watchSoon(t)
+			task := f.taskAt(t, worker.Observing{})
+			a := watched(t, agenttest.Holds(), agenttest.Returns(foundNone))
+			swapReading(t, func(worker.Step) reading {
+				return func(json.RawMessage) (returned, error) {
+					return returned{next: movesTo(stepMove{"Stop", worker.Stop(worker.Observing{})})}, nil
+				}
+			})
+			a.during = func() {
+				runInGroup(t, a.started[0].Group)
+				end(t, task, Abandoned)
+				a.during = nil
+			}
+			ends := endCallGroup
+			t.Cleanup(func() { endCallGroup = ends })
+			endCallGroup = func(g proc.Group, grace time.Duration) ([]int, error) {
+				endCallGroup = ends
+				left, err := ends(g, grace)
+				takeBack(t, f.another(), Working)
+				if dies {
+					a.left = true
+					runtime.Goexit()
+				}
+				return left, err
+			}
+
+			if err := f.driveUntilDead(task, a); err != nil {
+				t.Fatal(err)
+			}
+			if dies {
+				if err := f.driveWith(task, a); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ended := callEnds(t, task)
+			if len(ended) != 2 || ended[0].Outcome != callCutShort || ended[0].Why != "the task was abandoned" || ended[1].Outcome != callReturned {
+				for _, e := range ended {
+					t.Errorf("a call ended %s: %s", e.Outcome, e.Why)
+				}
+				t.Error("want one cut short since the task was abandoned, then one returned")
+			}
+			wantNoneRunning(t, a)
+			wantMoves(t, task, "Stop")
+		})
+	}
 }
