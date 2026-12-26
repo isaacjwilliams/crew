@@ -74,3 +74,7 @@ a0000049 2026-11-25T14:11:00Z crew drive main.BaseCall{Given:"a0000048", Onto:"3
 a0000050 2026-11-25T14:12:00Z crew set main.BaseGiven{From:"main", To:"", Start:"1111111", Head:""}
 a0000051 2026-11-25T14:13:00Z crew set main.BaseGiven{From:"", To:"agent/b", Start:"1111111", Head:""}
 a0000052 2026-11-25T14:14:00Z crew drive main.BaseFollowed{Given:"a0000051"}
+a0000053 2026-11-25T14:15:00Z crew drive main.CodexStarted{Step:"a000002c"}
+a0000054 2026-11-25T14:16:00Z crew drive main.CodexEnded{Run:"a0000053", CodexRun:worker.CodexRun{Cost:"4m, gpt-5", Failed:""}}
+a0000055 2026-11-25T14:17:00Z crew drive main.CodexStarted{Step:"a000002c"}
+a0000056 2026-11-25T14:18:00Z crew drive main.CodexEnded{Run:"a0000055", CodexRun:worker.CodexRun{Cost:"tokens not reported", Failed:"codex exited with status 1"}}

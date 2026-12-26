@@ -74,3 +74,7 @@
 {"id":"a0000050","at":"2026-11-25T14:12:00Z","by":"crew set","base_given":{"from":"main","start":"1111111"}}
 {"id":"a0000051","at":"2026-11-25T14:13:00Z","by":"crew set","base_given":{"to":"agent/b","start":"1111111"}}
 {"id":"a0000052","at":"2026-11-25T14:14:00Z","by":"crew drive","base_followed":{"given":"a0000051"}}
+{"id":"a0000053","at":"2026-11-25T14:15:00Z","by":"crew drive","codex_started":{"step":"a000002c"}}
+{"id":"a0000054","at":"2026-11-25T14:16:00Z","by":"crew drive","codex_ended":{"run":"a0000053","cost":"4m, gpt-5"}}
+{"id":"a0000055","at":"2026-11-25T14:17:00Z","by":"crew drive","codex_started":{"step":"a000002c"}}
+{"id":"a0000056","at":"2026-11-25T14:18:00Z","by":"crew drive","codex_ended":{"run":"a0000055","cost":"tokens not reported","failed":"codex exited with status 1"}}
