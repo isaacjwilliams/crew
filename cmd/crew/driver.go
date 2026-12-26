@@ -187,15 +187,13 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	// A kept reviewer's return makes no move, so review goes on from it.
-	reviewing, reviews := p.step.(worker.Reviewing)
-	if p.kept != nil && !reviews {
+	if p.returnWaits() {
 		return false, d.retake(step, *p.kept, read)
 	}
 	if err := d.offBranchSinceRelease(p); err != nil {
 		return false, err
 	}
-	if reviews {
+	if reviewing, reviews := p.step.(worker.Reviewing); reviews {
 		return false, d.review(p, reviewing)
 	}
 	return false, d.call(p, step, read)
@@ -234,6 +232,13 @@ type taskPlace struct {
 	kept *CallEnded
 	// over is how the user ended the task, or nil while they haven't.
 	over *taskEnd
+}
+
+// returnWaits is whether crew has yet to do the work of the step's return, so no
+// call comes next. A kept reviewer's return has no such work: review goes on from it.
+func (p taskPlace) returnWaits() bool {
+	_, reviews := p.step.(worker.Reviewing)
+	return p.kept != nil && !reviews
 }
 
 // current is the task's place now. It refuses a task in a step crew can't load.

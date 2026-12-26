@@ -11,7 +11,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -165,10 +164,7 @@ func (c *Crew) pushSoon() {
 // startDetached starts crew with args in a session of its own, with what it
 // prints added to the file log, and doesn't wait for it.
 func startDetached(log string, args ...string) error {
-	if err := os.MkdirAll(filepath.Dir(log), 0o755); err != nil {
-		return err
-	}
-	out, err := os.OpenFile(log, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	out, err := openLog(log)
 	if err != nil {
 		return err
 	}

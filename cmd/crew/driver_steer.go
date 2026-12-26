@@ -98,8 +98,7 @@ const cantSeeDaemons = "crew can't see work handed to a daemon, a 'docker run' c
 
 // hold makes the move to Stopped, unless the task is there already, and gives back
 // where that leaves it. It refuses when no call runs or comes next: at a step that
-// makes none, and while crew has yet to do the work of a call that returned. A
-// reviewer's return is no such work: it's kept until the review is done.
+// makes none, and while crew has yet to do the work of a call that returned.
 func (d driver) hold() (worker.Stopped, error) {
 	p, err := d.current()
 	if err != nil {
@@ -114,13 +113,12 @@ func (d driver) hold() (worker.Stopped, error) {
 	const waits = " waits on origin or GitHub. Its next call, if any, starts once they answer"
 	step, calls := p.step.(worker.Caller)
 	_, rests := p.step.(worker.Resting)
-	_, reviews := p.step.(worker.Reviewing)
 	switch {
 	case rests:
 		return refuse("")
 	case !calls:
 		return refuse(", where crew's own work" + waits)
-	case p.kept != nil && !reviews:
+	case p.returnWaits():
 		return refuse(", whose call has returned, and crew's work on the return" + waits)
 	}
 	stopped := worker.Stop(step)

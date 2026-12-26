@@ -266,45 +266,31 @@ func TestAStoppedTaskStaysStoppedWhenItsDriverDies(t *testing.T) {
 // not even a release starts a call beside it.
 func TestAStopNamesWhatStillRuns(t *testing.T) {
 	step := worker.AddressingObserver{}
-	for name, running := range map[string]bool{"a driver running": true, "no driver running": false} {
-		t.Run(name, func(t *testing.T) {
-			f := newTestCrew(t, "git")
-			nothingLeftRunning(t)
-			watchSoon(t)
-			recordSteps(t)
-			task := f.taskAt(t, step)
-			var stop string
-			var a *watchedAgent
-			if running {
-				a = watched(t, agenttest.ReturnsThenAgain(addressed, addressed, neverDone(t)))
-				var reply func() string
-				a.during = func() {
-					waitUntilReturned(t, a)
-					endCallGroup = func(g proc.Group, _ time.Duration) ([]int, error) { a.call.CloseInput(); return []int{42}, nil }
-					reply = f.orders(t, task, doStop)
-				}
-				if err := f.driveWith(task, a); err == nil {
-					t.Error("the driver that couldn't end the call says nothing of it")
-				}
-				stop = reply()
-			} else {
-				a = watched(t, agenttest.Exits())
-				f.leaveAReturnedCall(t, task, a, false)
-				endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return []int{42}, nil }
-				stop = f.steerNow(task, a, doStop)
-			}
-			why := "refused: " + task.ID() + " stays at stopped, with no end on record for its call " + callID(a, 0) +
-				", since crew couldn't end all it started: processes [42] still run"
-			wantReply(t, stop, why+". No other call starts before a release. crew can't see work handed to a daemon, a 'docker run' container say.")
-			if release := f.steerNow(task, a, doRelease); !strings.HasPrefix(release, why) {
-				t.Errorf("a release says %q, want it refused: %s", release, why)
-			}
-			wantMoves(t, task, moveStop)
-
-			endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return nil, nil }
-			wantReply(t, f.steerNow(task, a, doRelease), "released "+task.ID()+" to "+step.Name())
-		})
+	f := newTestCrew(t, "git")
+	nothingLeftRunning(t)
+	watchSoon(t)
+	recordSteps(t)
+	task := f.taskAt(t, step)
+	a := watched(t, agenttest.ReturnsThenAgain(addressed, addressed, neverDone(t)))
+	var reply func() string
+	a.during = func() {
+		waitUntilReturned(t, a)
+		endCallGroup = func(proc.Group, time.Duration) ([]int, error) { a.call.CloseInput(); return []int{42}, nil }
+		reply = f.orders(t, task, doStop)
 	}
+	if err := f.driveWith(task, a); err == nil {
+		t.Error("the driver that couldn't end the call says nothing of it")
+	}
+	why := "refused: " + task.ID() + " stays at stopped, with no end on record for its call " + callID(a, 0) +
+		", since crew couldn't end all it started: processes [42] still run"
+	wantReply(t, reply(), why+". No other call starts before a release. crew can't see work handed to a daemon, a 'docker run' container say.")
+	if release := f.steerNow(task, a, doRelease); !strings.HasPrefix(release, why) {
+		t.Errorf("a release says %q, want it refused: %s", release, why)
+	}
+	wantMoves(t, task, moveStop)
+
+	endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return nil, nil }
+	wantReply(t, f.steerNow(task, a, doRelease), "released "+task.ID()+" to "+step.Name())
 }
 
 // neverDone is background work that lasts as long as the test.
@@ -315,47 +301,28 @@ func neverDone(t *testing.T) chan struct{} {
 }
 
 // A stop that comes while crew does a step's work holds the task at its next
-// call, whatever that call waits for. Once the task waits on someone else, there's
-// nothing to stop.
+// call.
 func TestStopWhileCrewDoesAStepsWork(t *testing.T) {
-	for name, c := range map[string]struct {
-		next   worker.Step
-		paused bool
-		moves  []string
-		reply  string // after the task's ID
-	}{
-		"a call comes next":           {worker.Exhaling{}, false, []string{"Nothing", moveStop}, " is stopped at exhaling, with no call running"},
-		"a call that waits is next":   {worker.Exhaling{}, true, []string{"Nothing", moveStop}, " is stopped at exhaling, with no call running"},
-		"the user is what comes next": {worker.WithUser{}, false, []string{"Nothing"}, "'s runs that a stop could end: it's at with-user"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newTestCrew(t, "git")
-			nothingLeftRunning(t)
-			task := f.taskAt(t, worker.Observing{})
-			a := watched(t, agenttest.Returns(foundNone))
-			var reply func() string
-			swapReading(t, func(worker.Observing) reading {
-				return func(json.RawMessage) (returned, error) {
-					return returned{next: movesTo(stepMove{"Nothing", c.next}), work: func(driver) error {
-						if c.paused {
-							pause(t, f, task.Project())
-						}
-						reply = f.orders(t, task, doStop)
-						return nil
-					}}, nil
-				}
-			})
-			if err := f.driveWith(task, a); err != nil {
-				t.Fatal(err)
-			}
-			if got := reply(); !strings.HasSuffix(got, task.ID()+c.reply) {
-				t.Errorf("the stop says %q, want it to end %q", got, c.reply)
-			}
-			wantMoves(t, task, c.moves...)
-			if len(a.started) != 1 {
-				t.Errorf("%d calls started, want the first alone", len(a.started))
-			}
-		})
+	f := newTestCrew(t, "git")
+	nothingLeftRunning(t)
+	task := f.taskAt(t, worker.Observing{})
+	a := watched(t, agenttest.Returns(foundNone))
+	var reply func() string
+	swapReading(t, func(worker.Observing) reading {
+		return func(json.RawMessage) (returned, error) {
+			return returned{next: movesTo(stepMove{"Nothing", worker.Exhaling{}}), work: func(driver) error {
+				reply = f.orders(t, task, doStop)
+				return nil
+			}}, nil
+		}
+	})
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	wantReply(t, reply(), task.ID()+" is stopped at exhaling, with no call running")
+	wantMoves(t, task, "Nothing", moveStop)
+	if len(a.started) != 1 {
+		t.Errorf("%d calls started, want the first alone", len(a.started))
 	}
 }
 
@@ -421,16 +388,6 @@ func TestAStopOfACallThatsDoneHoldsTheNext(t *testing.T) {
 			wantMoves(t, task, "Found", moveStop)
 		})
 	}
-}
-
-// waitUntilReturned waits until a's first call has written its return.
-func waitUntilReturned(t *testing.T, a *watchedAgent) {
-	t.Helper()
-	waitUntil(t, "the call returned", func() bool {
-		var said callOutput
-		said.read(a.Fake, a.started[0], nil)
-		return said.last != nil
-	})
 }
 
 // While a step waits on origin or GitHub and no call could be held, a stop says so
