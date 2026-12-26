@@ -405,8 +405,8 @@ func TestAReviewListsEveryDriversRunsOfCodex(t *testing.T) {
 			f.codexRuns(codexSpends(1), codexSpends(2), codexSpends(3), codexSpends(4))
 			a := watched(t, claude...)
 			drivers := 0 // how many have driven the review, each running Codex once
-			// Each driver stops with Codex's report in hand, so the run it leaves on record
-			// doesn't say that its driver stopped.
+			// No driver stops before Codex's run is on record as one that reported. It's the
+			// review's list that has to say the report was lost.
 			a.starting = func(agent.Spec) error {
 				waitUntil(t, "Codex had reported", func() bool { return codexEnds(t, task) == drivers })
 				return nil
