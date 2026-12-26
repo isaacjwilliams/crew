@@ -722,12 +722,6 @@ func TestDriverRefusesWorkItCouldLoseOrCantFind(t *testing.T) {
 			wt.write("left.txt", "")
 			return asks, []string{dirty}
 		}},
-		"a worktree git can't read": {worker.ProposingSplit{}, func(wt gitRepo) (string, []string) {
-			if err := os.WriteFile(wt.git("rev-parse", "--path-format=absolute", "--git-path", "index"), []byte("not an index"), 0o644); err != nil {
-				wt.t.Fatal(err)
-			}
-			return asks, []string{"crew couldn't check that the worktree is clean: exit status 128"}
-		}},
 		// Not a base-checked step, which would fail before its call starts.
 		"a HEAD git can't read": {worker.ProposingSplit{}, func(wt gitRepo) (string, []string) {
 			if err := os.WriteFile(wt.git("rev-parse", "--path-format=absolute", "--git-path", "HEAD"), []byte("ref: refs/heads/a..b\n"), 0o644); err != nil {
@@ -778,6 +772,31 @@ func TestDriverRefusesWorkItCouldLoseOrCantFind(t *testing.T) {
 			ret, why := c.ready(gitRepo{t, task.Worktree()})
 			f.wantRefused(t, task, c.step, agenttest.Returns(ret), strings.Join(why, "\n"))
 		})
+	}
+}
+
+// A return is refused too when crew can't check that nothing is left
+// uncommitted. git can read the worktree until the call runs: crew starts no
+// fresh worker call in one it can't read.
+func TestDriverRefusesAReturnFromAWorktreeItCantCheck(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.ProposingSplit{})
+	wt := gitRepo{t, task.Worktree()}
+	a := watched(t, agenttest.Returns(asks))
+	a.starting = onlyOneStarts(a)
+	a.during = func() {
+		if err := os.WriteFile(wt.git("rev-parse", "--path-format=absolute", "--git-path", "index"), []byte("not an index"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.driveWith(task, a)
+	ends := callEnds(t, task)
+	if len(ends) == 0 {
+		t.Fatal("no call's end is on record")
+	}
+	const why = "crew couldn't check that the worktree is clean: exit status 128"
+	if ends[0].Outcome != callRefused || ends[0].Why != why {
+		t.Errorf("the call ended %+v, want it refused: %s", ends[0], why)
 	}
 }
 
