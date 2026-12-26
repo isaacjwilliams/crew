@@ -298,6 +298,9 @@ func (p reviewPass) withoutLines() map[string]bool {
 		}
 		for _, one := range f.ofDefect() {
 			keeperOf[one.ID] = keeper
+			if keeper != i && one.Repeats != "" {
+				keeperOf[one.Repeats] = keeper // the findings f repeats now share a line
+			}
 		}
 	}
 	return hidden

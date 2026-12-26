@@ -282,6 +282,30 @@ func TestPassSummaryShowsTheOpenOneOfTwoRepeats(t *testing.T) {
 	}
 }
 
+// A defect still open from two earlier findings has the line of one of them, and so
+// has another repeat of either, whichever comes first.
+func TestPassSummaryShowsAnOpenDefectOnceForEveryRepeat(t *testing.T) {
+	for _, matchedFirst := range []bool{true, false} {
+		b := &summaryRecords{t: t}
+		first := b.review(wholePR(1, claude, codex),
+			handled(Finding{Severity: SeverityMustFix, Title: "a leak"}, OutcomeLeftForUser, worker.Handling{Why: "its fix is large"}),
+			handled(Finding{Severity: SeverityMustFix, Title: "a slow close"}, OutcomeLeftForUser, worker.Handling{Why: "its fix is large"}))
+		stillOpen := func(repeats string) testFinding {
+			return handled(Finding{Severity: SeverityMustFix, Title: "the leak", Repeats: repeats}, OutcomeLeftForUser, worker.Handling{StillOpenFrom: 1})
+		}
+		second := []testFinding{stillOpen(first[0]), stillOpen(first[1]).sameAs(1), stillOpen(first[0])}
+		if !matchedFirst {
+			second = []testFinding{stillOpen(first[0]), stillOpen(first[0]), stillOpen(first[1]).sameAs(2)}
+		}
+		b.review(sinceLast(2, claude, codex), second...)
+		want := []summarySection{{"Left for you", []string{"a slow close — its fix is large"}}}
+		got, err := reviewPass{reviews: recordedReviews(b.rs)}.findings("main")
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("with the matched ones first %v, the pass's findings are %q, %v; want %q", matchedFirst, got, err, want)
+		}
+	}
+}
+
 // The summary takes each finding as the author judged it: its severity, with the
 // reviewer's beside it when they differ, and only the labels the author kept.
 func TestPassSummaryTakesTheAuthorsJudgement(t *testing.T) {
