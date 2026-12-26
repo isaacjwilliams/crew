@@ -43,7 +43,7 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 	}
 	// The session is chosen by the call's other fields, set above.
 	called.Session, called.Fresh = d.sessionFor(p.records, *called)
-	prompt, err := d.callPrompt(p.records, step, called.Session, tried)
+	prompt, err := d.callPrompt(p.records, step, *called, tried)
 	if err != nil {
 		return err
 	}

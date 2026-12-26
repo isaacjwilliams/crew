@@ -930,7 +930,7 @@ func TestACallIsToldWhyTheTaskCameToItsStep(t *testing.T) {
 			}
 			c.since(t, f, task)
 			want := told(c.at, reasonTold(c.why))
-			if got, err := d.callPrompt(recordsAfter(t, task, 0), c.at, "a new session", tries{}); err != nil || got != want {
+			if got, err := d.callPrompt(recordsAfter(t, task, 0), c.at, Called{Session: "a new session"}, tries{}); err != nil || got != want {
 				t.Errorf("the call's prompt is\n%s\n(%v)\nwant\n%s", got, err, want)
 			}
 		})

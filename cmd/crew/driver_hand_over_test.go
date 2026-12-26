@@ -483,7 +483,7 @@ func TestARefusedHandOversStepIsToldWhy(t *testing.T) {
 		t.Fatalf("the first question is %+v, want the refused hand-over's", refused)
 	}
 	wantMade(t, calls, []made{
-		{"a", callReturned, told(step)},
+		{"a", callReturned, carryOnTaskTold(task) + "\n\n" + told(step)},
 		{"a", callReturned, told(step, why)},
 		{"a", callReturned, told(step, why)},
 		{"a", callReturned, told(step, why, answerTold(refused.Text, "Record it."))},

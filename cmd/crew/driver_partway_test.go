@@ -864,6 +864,8 @@ func TestDriverPicksUpACallFromAnotherHostByOriginsBranch(t *testing.T) {
 		// named is whether the call's end names the head origin had, and diverged
 		// whether the two branches went different ways, so neither moves.
 		named, diverged bool
+		// emptied is whether the branch is left with no work of the task's.
+		emptied bool
 	}{
 		"it pushed commits": {since: func(t *testing.T, f testCrew, _ gitRepo) {
 			f.pushFromElsewhere(t, testBranch, "theirs.txt", "theirs")
@@ -875,7 +877,7 @@ func TestDriverPicksUpACallFromAnotherHostByOriginsBranch(t *testing.T) {
 		"the commit it started on never reached origin": {since: func(t *testing.T, f testCrew, wt gitRepo) {
 			gitRepo{t, f.origin}.git("update-ref", "refs/heads/"+testBranch, testBranch+"~")
 			wt.git("reset", "-q", "--hard", "HEAD~")
-		}},
+		}, emptied: true},
 		"commits here and on origin": {since: func(t *testing.T, f testCrew, wt gitRepo) {
 			wt.commit("ours", "ours.txt", "ours")
 			f.pushFromElsewhere(t, testBranch, "theirs.txt", "theirs")
@@ -907,9 +909,13 @@ func TestDriverPicksUpACallFromAnotherHostByOriginsBranch(t *testing.T) {
 			if err := f.driveWith(task, a); err != nil {
 				t.Fatal(err)
 			}
+			prompt := told(step, cutShortTold)
+			if !c.emptied {
+				prompt = carryOnTaskTold(task) + "\n\n" + prompt
+			}
 			wantMade(t, callsMade(t, task, a), []made{
 				{"a", callCutShort, ""},
-				{"b", callReturned, told(step, cutShortTold)},
+				{"b", callReturned, prompt},
 			})
 			if h, o := wt.git("rev-parse", "HEAD"), f.originsBranch(t); h != here || o != origins {
 				t.Errorf("the branch is at %s here and %s on origin, want %s and %s", h, o, here, origins)
