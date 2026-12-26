@@ -12,8 +12,14 @@
        the failed jobs passed."
      - It didn't, and the rerun failed again: "Nothing in this PR caused it. The rerun failed again,
        so it's waiting on a person."
-     - It didn't, and it couldn't be rerun from here: "Nothing in this PR caused it. It needs someone
-       to rerun it."
+     - It didn't, and the rerun is still going: "Nothing in this PR caused it. The failed jobs are
+       running again."
+     - It didn't, and the rerun was cancelled or is held for approval: "Nothing in this PR caused it.
+       The rerun didn't finish, so it's waiting on a person."
+     - It didn't, and it couldn't be rerun from here: "Nothing in this PR caused it. Someone needs to
+       rerun <check>, <check>."
+     - It didn't, and the branch has moved on from that commit: "Nothing in this PR caused it. The
+       branch has newer commits since, and CI runs on those."
      - It didn't: the base branch fails the same way: "Nothing in this PR caused it: <base> fails the
        same way, so it needs a fix there." -->
 ## CI was red

@@ -164,7 +164,9 @@ func answerTo(records []Record, id string) (*Question, *Answered) {
 // why crew sent the task there, if crew did, and what the step's earlier calls
 // leave the next one to know. When the session's last
 // call returned, the session holds all but the newest part, so the call is told
-// that part alone. The step's own prompt would have it do the step again.
+// that part alone. The step's own prompt would have it do the step again. A call
+// that settles red CI is told of it after its own prompt, as GitHub has it: it's
+// a wait while GitHub is out of reach.
 func (d driver) callPrompt(records []Record, step worker.Caller, session string, tried tries) (string, error) {
 	var left []string
 	if why := sinceItCame(records)[0].Stepped().Why; why != "" {
@@ -185,7 +187,15 @@ func (d driver) callPrompt(records []Record, step worker.Caller, session string,
 	if err != nil {
 		return "", err
 	}
-	return strings.Join(append([]string{own}, left...), "\n\n"), nil
+	told := []string{own}
+	if _, fixesCI := step.(worker.FixingCI); fixesCI {
+		red, err := d.redCITold(records)
+		if err != nil {
+			return "", err
+		}
+		told = append(told, red)
+	}
+	return strings.Join(append(told, left...), "\n\n"), nil
 }
 
 // lastReturned says whether the session's last call was the step's, made since

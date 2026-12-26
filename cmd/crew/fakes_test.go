@@ -895,6 +895,7 @@ type fakeGH struct {
 	Reactions []string // each reaction crew added, as "EYES IC_5": its content and its comment's node ID
 	Opened    []string // the PRs gh pr view --web opened in the browser
 	Browser   string   // the browser gh's config names, which gh config get browser prints
+	Runs      []ciRun  // the GitHub Actions runs on testBranch
 }
 
 // fakeComment is a conversation comment, a review or an inline comment as the
@@ -970,7 +971,7 @@ type fakePR struct {
 }
 
 func (g *fakeGH) run(args []string, dir string, stdin io.Reader, stdout, stderr io.Writer) (bool, error) {
-	if g.Down && (args[0] == "api" || args[0] == "pr") {
+	if g.Down && slices.Contains([]string{"api", "pr", "run"}, args[0]) {
 		fmt.Fprintln(stderr, "error connecting to api.github.com")
 		return true, fakeExit(1)
 	}
@@ -983,6 +984,9 @@ func (g *fakeGH) run(args []string, dir string, stdin io.Reader, stdout, stderr 
 	}
 	if _, ok := match(args, "auth", "status"); ok {
 		return true, nil
+	}
+	if _, ok := match(args, "run", "list", "--branch", testBranch, "--limit", "100", "--json", "*"); ok {
+		return true, json.NewEncoder(stdout).Encode(g.Runs)
 	}
 	branch, list := match(args, "pr", "list", "--head", "*", "--state", "all", "--json", "url", "--jq", ".[0].url // empty")
 	view, viewing := match(args, "pr", "view", "*", "--json", "*")
