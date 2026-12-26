@@ -77,13 +77,12 @@ func checkAddressed(d driver, records []Record, r worker.Addressed) error {
 // asked a question.
 func (d driver) madeAtThisStep(records []Record, commit worker.Commit) bool {
 	wt := d.task.Worktree()
-	holds := func(head string) bool { return gitOK(wt, "merge-base", "--is-ancestor", string(commit), head) }
 	entries := sinceItCame(records)
 	calls := callsOn(records, func(c *Called) bool {
 		return slices.ContainsFunc(entries, func(r Record) bool { return r.ID == c.Step })
 	})
 	return !heldByBase(d.task, wt, string(commit)) && slices.ContainsFunc(headsMoved(records, calls), func(m headMove) bool {
-		return holds(m.to) && !holds(m.from)
+		return isAncestor(wt, string(commit), m.to) && !isAncestor(wt, string(commit), m.from)
 	})
 }
 

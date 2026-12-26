@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"slices"
 	"strconv"
@@ -113,6 +114,10 @@ func TestCheckImplemented(t *testing.T) {
 			return worker.Implemented{Head: wt.commits("change")[0], NoPin: " "},
 				[]string{"it gives neither a commit that pins behaviour (pinned) nor why there's none (no_pin)"}
 		}},
+		"no word on what it's for": {KindBuild, func(wt gitRepo) (worker.Implemented, []string) {
+			return worker.Implemented{Head: wt.commits("change")[0], NoPin: "all new", Purpose: " "},
+				[]string{"it doesn't say what the change is for (purpose)"}
+		}},
 		"a pin, and why there's none": {KindBuild, func(wt gitRepo) (worker.Implemented, []string) {
 			made := wt.commits("pin", "change")
 			return worker.Implemented{Head: made[1], Pinned: &worker.Pinned{Commit: made[0], What: "paging"}, NoPin: "all new"},
@@ -173,21 +178,11 @@ func TestCheckImplemented(t *testing.T) {
 			task := f.task(t, "kind: "+string(c.kind))
 			wt := gitRepo{t, task.Worktree()}
 			ret, whys := c.ret(wt)
-			ret.Purpose = "paging"
+			ret.Purpose = cmp.Or(ret.Purpose, "paging")
 			ended := Record{Payload: &CallEnded{Head: wt.git("rev-parse", "HEAD")}}
 			wantRefusal(t, checkImplemented(driver{Crew: f.Crew, task: task}, []Record{ended}, ret), whys...)
 		})
 	}
-}
-
-// The observer is told a change's purpose and nothing else of the worker's.
-func TestCheckImplementedRefusesAChangeWithNoPurpose(t *testing.T) {
-	f := newTestCrew(t, "git")
-	task := f.task(t)
-	head := gitRepo{t, task.Worktree()}.commits("change")[0]
-	ended := Record{Payload: &CallEnded{Head: string(head)}}
-	wantRefusal(t, checkImplemented(driver{Crew: f.Crew, task: task}, []Record{ended}, worker.Implemented{Head: head, NoPin: "all new", Purpose: " "}),
-		"it doesn't say what the change is for (purpose)")
 }
 
 // On a stacked task, the parent's commits aren't the branch's own, even once
@@ -413,7 +408,7 @@ func TestExhaleCountsAreHeldToItsCommits(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f, task := baseCheckedTask(t, false)
 			parentGetsCommits(t, f)
-			f.enter(t, f.implemented(t, task), worker.Exhaling{})
+			f.enter(t, implemented(t, task), worker.Exhaling{})
 			var turns []func() string
 			for _, turn := range c.turns {
 				turns = append(turns, func() string { turn.does(gitRepo{t, f.worktree()}); return turn.ret })

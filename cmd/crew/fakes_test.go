@@ -79,6 +79,7 @@ func newTestCrewIn(t *testing.T, dir, tool string) testCrew {
 func testCrewIn(t *testing.T, dir string) testCrew {
 	t.Helper()
 	onlyOnPath(t, "git")
+	nothingLeftRunning(t) // git alone can't say what a call left
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	for _, k := range []string{"GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"} {

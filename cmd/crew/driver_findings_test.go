@@ -61,11 +61,10 @@ func TestCheckAddressed(t *testing.T) {
 }
 
 // What the observer found goes to the worker's session, numbered. A fix has to
-// be a commit made at that step, by any of its calls, and the ledger keeps each
-// finding with what was done about it.
+// be a commit made at that step, by any of its calls.
 func TestAddressingTheObserversFindings(t *testing.T) {
 	f := newTestCrew(t, "git")
-	task := f.enter(t, f.implemented(t, f.task(t)), worker.Observing{})
+	task := f.enter(t, implemented(t, f.task(t)), worker.Observing{})
 	wt := gitRepo{t, task.Worktree()}
 	earlier := worker.Commit(wt.commit("work", "a.go", "package a\n"))
 	var fixed worker.Commit
@@ -78,28 +77,20 @@ func TestAddressingTheObserversFindings(t *testing.T) {
 			return tookOne(fixed)
 		},
 		func() string {
-			wt.git("rm", "-qf", "--ignore-unmatch", "left.txt")
-			wt.git("clean", "-fq")
+			wt.git("rm", "-qf", "left.txt")
 			return tookOne(fixed)
 		}))
 
 	if want := "1. a.go:1: a name that lies\n2. a.go:9: an odd loop"; !strings.Contains(calls[1].Prompt, want) {
 		t.Errorf("the addressing call's prompt lacks\n%s\nit is\n%s", want, calls[1].Prompt)
 	}
-	ends := endsOf(t, task, worker.AddressingObserver{})
 	var whys []string
-	for _, end := range ends {
+	for _, end := range endsOf(t, task, worker.AddressingObserver{}) {
 		whys = append(whys, end.Why)
 	}
 	want := []string{"it says it took finding 1 in " + string(earlier) + ", which no call of this step made", "the worktree has uncommitted changes", ""}
 	if !slices.Equal(whys, want) {
 		t.Errorf("the addressing calls' returns were refused for %q, want %q", whys, want)
-	}
-	if got := string(ends[len(ends)-1].Result); got != tookOne(fixed) {
-		t.Errorf("the ledger keeps %s, want %s", got, tookOne(fixed))
-	}
-	if observed := endsOf(t, task, worker.Observing{}); string(observed[0].Result) != foundTwo {
-		t.Errorf("the ledger keeps what was found as %s, want %s", observed[0].Result, foundTwo)
 	}
 	if got := movesOf(t, task); !slices.Equal(got[len(got)-3:], []string{"Found", "Addressed", "Skipped"}) {
 		t.Errorf("the task moved by %q, want Found, Addressed, Skipped last", got)

@@ -16,7 +16,7 @@ import (
 func TestStepPromptsExplainEveryField(t *testing.T) {
 	f, task, _ := gatheringTask(t)
 	f.failsChecks(t, task, worker.FixingEvidence{}, 2) // which FixingEvidence's prompt gives
-	f.implemented(t, task)                             // which Observing's gives the purpose of
+	implemented(t, task)                               // which Observing's gives the purpose of
 	for _, step := range []worker.Caller{worker.Implementing{}, worker.Exhaling{}, worker.ProposingSplit{}, worker.Observing{}, worker.AddressingObserver{},
 		worker.GatheringEvidence{}, worker.FixingEvidence{}, worker.Answering{}, worker.Trying{}} {
 		t.Run(step.Name(), func(t *testing.T) {

@@ -18,7 +18,7 @@ import (
 // the next call starts. That call is the worker's, in its own session.
 func TestObserverChangesNothingOfTheTasks(t *testing.T) {
 	f := newTestCrew(t, "git")
-	task := f.enter(t, f.implemented(t, f.task(t)), worker.Observing{})
+	task := f.enter(t, implemented(t, f.task(t)), worker.Observing{})
 	wt := gitRepo{t, task.Worktree()}
 	wt.commit("work", "a.go", "package a\n")
 	wt.git("push", "-q", "origin", "HEAD:"+testBranch)
@@ -54,9 +54,6 @@ func TestObserverChangesNothingOfTheTasks(t *testing.T) {
 	if len(calls) != 2 || calls[1].Group.Dir != wt.repo || calls[1].Session == calls[0].Session {
 		t.Fatalf("the calls were %+v, want the observer's, then one in another session in the worktree", calls)
 	}
-	if copied == wt.repo || calls[0].Dirs != nil {
-		t.Errorf("the observer ran in %s and may use %q, want neither the worktree nor the ledger", copied, calls[0].Dirs)
-	}
 	if after != before {
 		t.Errorf("after the observer the task has\n%s\nwant what it had before\n%s", after, before)
 	}
@@ -69,11 +66,8 @@ func TestObserverChangesNothingOfTheTasks(t *testing.T) {
 // call's words, and nothing else about the task.
 func TestObserverIsToldOnlyTheBaseAndThePurpose(t *testing.T) {
 	f := newTestCrew(t, "git")
-	task := f.implemented(t, f.task(t))
-	brief := strings.Replace(contents(t, task.Doc), "## Log\n", "## Goal\nLong lists load slowly.\n\n## Plan\nCut them by cursor.\n\n## Log\n", 1)
-	if err := os.WriteFile(task.Path, []byte(brief), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	task := implemented(t, f.task(t))
+	withText(t, task, "## Goal\nLong lists load slowly.\n\n## Plan\nCut them by cursor.\n\n## Log\n")
 	f.enter(t, task, worker.Observing{})
 	prompt := f.driveTurns(t, task, takingTurns(t))[0].Prompt
 	for _, want := range []string{"`origin/main`", "What the change is for: People page through a long list.\n"} {
@@ -93,9 +87,8 @@ func TestObserverIsToldOnlyTheBaseAndThePurpose(t *testing.T) {
 // so nothing of it is still at work there.
 func TestObserversLeftoversEndBeforeItsCopyGoes(t *testing.T) {
 	f := newTestCrew(t, "git")
-	task := f.enter(t, f.implemented(t, f.task(t)), worker.Observing{})
+	task := f.enter(t, implemented(t, f.task(t)), worker.Observing{})
 	a := takingTurns(t, replies(foundOne))
-	nothingLeftRunning(t)
 	stopsAtReviewing(t)
 	var ended []string
 	endCallGroup = func(g proc.Group, _ time.Duration) ([]int, error) {

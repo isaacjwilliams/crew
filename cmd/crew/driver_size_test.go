@@ -164,7 +164,6 @@ func TestCheckSizeMoves(t *testing.T) {
 // The driver makes the size check's move with no call, and commits it before
 // it goes on to the next step's call.
 func TestDriverCommitsTheSizeChecksMoveFirst(t *testing.T) {
-	nothingLeftRunning(t)
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.CheckingSize{})
 	at := recordsAfter(t, task, 0)
@@ -191,7 +190,6 @@ func TestDriverCommitsTheSizeChecksMoveFirst(t *testing.T) {
 // A driver stopped before its move out of CheckingSize is committed has moved
 // nothing, and the next one makes the move once.
 func TestDriverStartedAgainChecksTheSizeOnce(t *testing.T) {
-	nothingLeftRunning(t)
 	for failure, breakIt := range driverWriteFailures {
 		t.Run("at "+failure, func(t *testing.T) {
 			f := newTestCrew(t, "git")

@@ -33,7 +33,7 @@ func proposingOn(t *testing.T, fields ...string) (testCrew, Task, []worker.Commi
 	t.Helper()
 	f := newTestCrew(t, "git")
 	f.setting(t, "MAX_PR_LINES=4")
-	task := f.enter(t, f.implemented(t, f.task(t, fields...)), worker.ProposingSplit{})
+	task := f.enter(t, implemented(t, f.task(t, fields...)), worker.ProposingSplit{})
 	wt := gitRepo{t, task.Worktree()}
 	return f, task, []worker.Commit{
 		worker.Commit(wt.commit("Parse dates", "parse.go", linesOf(3))),

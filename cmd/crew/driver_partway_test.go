@@ -22,7 +22,6 @@ import (
 // the two leaves the next driver to make that call: in the refused call's
 // session, a side call's too, and told every reason.
 func TestDriverMakesTheCallAfterAnotherDriversRefusal(t *testing.T) {
-	nothingLeftRunning(t)
 	for _, c := range []struct {
 		step worker.Step
 		why  string
@@ -974,7 +973,6 @@ func TestDriverHoldsAnExhaleToWhatACallOnAnotherHostPushed(t *testing.T) {
 		}, callRefused},
 	} {
 		t.Run(name, func(t *testing.T) {
-			nothingLeftRunning(t)
 			f := newTestCrew(t, "git")
 			task, wt, _ := f.leftElsewhere(t, worker.Exhaling{})
 			c.since(t, f, wt)
