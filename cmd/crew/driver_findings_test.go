@@ -209,6 +209,11 @@ func TestSecurityFindingsAreKeptUntilTheyreDealtWith(t *testing.T) {
 	if open := openFindings(records); open != nil {
 		t.Errorf("the findings %q are still open", open)
 	}
+	raised, _ := lastResult[worker.SecurityReviewed](records, worker.SecurityReviewing{})
+	did, _ := lastResult[worker.Addressed](records, worker.AddressingSecurity{})
+	if len(raised.Findings) != 2 || len(did.Taken) != 1 {
+		t.Errorf("the calls on record raised %d findings and took %d, want 2 and 1", len(raised.Findings), len(did.Taken))
+	}
 }
 
 // Once the branch's own work has changed at either security step, the change is
