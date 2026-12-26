@@ -49,10 +49,11 @@ func faultsIn(err error) error {
 func waitOn(out []byte, err error) wait { return originWait(whatGitSaid(string(out), err)) }
 
 // syncWithOrigin brings crew's clone of the evidence repo, and the task's
-// branch when it's the driver's to move, level with origin, as far as it can:
-// the driver does this before its first step, after it picks up a call, before it
-// has a call settle a conflict and whenever it exits. Whatever stops it, a wait or another error, holds up no
-// step: it goes in drive.log, and the next driver tries again.
+// branch when it's the driver's to move, level with origin, as far as it can.
+// The driver does this before its first step and whenever it exits, and in
+// between after it picks up a call and before one settles a conflict. Whatever
+// stops it, a wait or another error, holds up no step: it goes in drive.log, and
+// the next driver tries again.
 //
 // Until a conflict is settled, only the branch as crew found it goes to origin:
 // what a call has made of it since may be a resolution crew refused.

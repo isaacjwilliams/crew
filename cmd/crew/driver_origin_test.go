@@ -96,7 +96,7 @@ func TestDriverPushesTheBranchOnEveryWayOut(t *testing.T) {
 }
 
 // While a conflict is unsettled, origin gets the work from before it, and nothing a call
-// has done since. An origin's branch that someone rewrote meanwhile stays as it is.
+// has done since. A branch someone rewrote on origin meanwhile stays as it is.
 func TestDriverPushesOnlyTheWorkFromBeforeAnUnsettledConflict(t *testing.T) {
 	resolving := func(was string) worker.Resolving {
 		return worker.Resolving{Conflict: worker.Conflict{Was: worker.Commit(was)}, Then: worker.Observing{}}
