@@ -146,13 +146,23 @@ func (d driver) settleRedCI(r worker.CIExplained) error {
 	if err := d.branchOnOrigin(); err != nil {
 		return err
 	}
+	me, err := d.gh("api", "user", "--jq", ".login")
+	if err != nil {
+		return err
+	}
+	conversation := "repos/{owner}/{repo}/issues/" + d.task.PRNumber() + "/comments"
+	onPR, err := d.ghList(conversation)
+	if err != nil {
+		return err
+	}
 	for _, ci := range redCIInHand(records) {
 		c := r.Commits[slices.IndexFunc(r.Commits, func(c worker.RedCommit) bool { return c.Commit == ci.Head })]
 		done, err := d.doneAbout(ci, c)
 		if err != nil {
 			return err
 		}
-		if err := d.postCIComment(ci, strings.TrimSpace(c.Why), done); err != nil {
+		posted := markedComment(onPR, me, ciSummaryMarker(ci.Head))
+		if err := d.postCIComment(conversation, posted, ci, strings.TrimSpace(c.Why), done); err != nil {
 			return err
 		}
 		if err := d.recordCause(ci.Head, c.BranchCaused); err != nil {
@@ -178,29 +188,26 @@ func (d driver) recordCause(head string, branchCaused bool) error {
 	})
 }
 
-// postCIComment posts why CI was red on a commit and what was done about it, or
-// edits the comment that's there. It gives up on one GitHub will never take, and
-// says so in drive.log. Any other failure is a wait.
-func (d driver) postCIComment(ci RedCI, why, done string) error {
-	me, err := d.gh("api", "user", "--jq", ".login")
-	if err != nil {
-		return err
+// postCIComment posts why CI was red on a commit and what was done about it at
+// conversation, the endpoint of the PR's comments, or edits the comment that
+// says so already: the one with the ID posted, unless that's empty. It gives up
+// on one GitHub will never take, and says so in drive.log. Any other failure is
+// a wait.
+func (d driver) postCIComment(conversation, posted string, ci RedCI, why, done string) error {
+	body := commentBody(ciComment(ci, why, done), ciSummaryMarker(ci.Head))
+	args := []string{"api", "--silent", conversation}
+	if posted != "" {
+		args = []string{"api", "--silent", "--method", "PATCH", "repos/{owner}/{repo}/issues/comments/" + posted}
 	}
-	p, said, err := d.ghProject()
-	if err != nil {
-		return err
-	}
-	comment := ciComment(ci, why, done)
-	_, err = p.postOrEditComment(d.task.PRNumber(), me, ciSummaryMarker(ci.Head), comment)
+	_, err := d.ghWithStdin(body, append(args, "-F", "body=@-")...)
 	if err == nil {
 		return nil
 	}
-	waits := waitOn(said.Bytes(), err)
-	if why := neverTaken(comment, waits); why != "" {
+	if why := neverTaken(body, err); why != "" {
 		d.note("crew gave up on saying on the PR why CI was red on "+ci.Head, why)
 		return nil
 	}
-	return waits
+	return err
 }
 
 // ciComment is why CI was red on a commit, and what was done, as crew says it on

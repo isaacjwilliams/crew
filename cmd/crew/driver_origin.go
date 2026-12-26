@@ -351,30 +351,19 @@ func (d driver) gh(args ...string) (string, error) { return d.ghWithStdin("", ar
 // ghWithStdin is gh with stdin to read. A comment's text goes there: Linux takes no
 // single argument past 128 KB.
 func (d driver) ghWithStdin(stdin string, args ...string) (string, error) {
-	p, said, err := d.ghProject()
+	p, err := d.loadProject(d.task.Project())
 	if err != nil {
 		return "", err
 	}
+	var said bytes.Buffer
 	cmd := p.gh(args...)
 	cmd.Stdin = strings.NewReader(stdin)
-	cmd.Stderr = said
+	cmd.Stderr = &said
 	out, err := p.tools.output(cmd, ghLimitOf(args))
 	if err != nil {
 		return "", waitOn(said.Bytes(), err)
 	}
 	return strings.TrimSpace(string(out)), nil
-}
-
-// ghProject is the task's project for work on GitHub. What gh says when it fails
-// goes in said, for the wait to tell: the error itself holds only gh's exit code.
-func (d driver) ghProject() (p *Project, said *bytes.Buffer, err error) {
-	p, err = d.loadProject(d.task.Project())
-	if err != nil {
-		return nil, nil, err
-	}
-	said = new(bytes.Buffer)
-	p.ghErrs = said
-	return p, said, nil
 }
 
 // ghList reads every comment at a gh API endpoint that lists them, as

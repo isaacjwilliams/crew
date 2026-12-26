@@ -1158,6 +1158,9 @@ func (g *fakeGH) runAPI(args []string, stdin io.Reader, stdout, stderr io.Writer
 	if took, ok := match(args, "api", "--silent", "*", "-F", "body=@-"); ok {
 		return true, g.post(took[0], stdin, stderr)
 	}
+	if took, ok := match(args, "api", "--silent", "--method", "PATCH", "*", "-F", "body=@-"); ok {
+		return true, g.edit(took[0], stdin)
+	}
 	if _, ok := match(args, "api", "user", "--jq", ".login"); ok {
 		fmt.Fprintln(stdout, g.Login)
 		return true, nil
@@ -1212,16 +1215,22 @@ func (g *fakeGH) runAPI(args []string, stdin io.Reader, stdout, stderr io.Writer
 		return true, g.post(took[0], strings.NewReader(body), stderr)
 	}
 	if took, ok := match(args, "api", "--silent", "--method", "PATCH", "*", "-f", "*"); ok {
-		_, id, _ := strings.Cut(took[0], "/issues/comments/")
 		body, _ := strings.CutPrefix(took[1], "body=")
-		for i := range g.Comments {
-			if fmt.Sprint(g.Comments[i].ID) == id {
-				g.Comments[i].Body = body
-			}
-		}
-		return true, nil
+		return true, g.edit(took[0], strings.NewReader(body))
 	}
 	return false, nil
+}
+
+// edit has the conversation comment at endpoint say what text holds.
+func (g *fakeGH) edit(endpoint string, text io.Reader) error {
+	read, err := io.ReadAll(text)
+	_, id, _ := strings.Cut(endpoint, "/issues/comments/")
+	for i := range g.Comments {
+		if fmt.Sprint(g.Comments[i].ID) == id {
+			g.Comments[i].Body = string(read)
+		}
+	}
+	return err
 }
 
 // post posts the comment text holds at endpoint: the conversation's, or the
