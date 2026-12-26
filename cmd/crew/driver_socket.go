@@ -89,7 +89,7 @@ func (d driver) listen() (*inbox, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(d.runsDir(), 0o755); err != nil {
+	if err := os.MkdirAll(d.runsDir(d.task), 0o755); err != nil {
 		return nil, err
 	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -121,7 +121,7 @@ const maxSocketPath = 103
 // the driver's, whatever its own environment says. So it's never in $TMPDIR, and
 // it's the same however CREW_HOME spells the home.
 func (c *Crew) driverSocket(t Task) (string, error) {
-	path, err := canonical(filepath.Join(driver{Crew: c, task: t}.runsDir(), "drive.sock"))
+	path, err := canonical(filepath.Join(c.runsDir(t), "drive.sock"))
 	if err != nil || len(path) <= maxSocketPath {
 		return path, err
 	}

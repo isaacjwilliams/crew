@@ -37,7 +37,7 @@ func (d driver) listenOnly(t *testing.T) net.Listener {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(d.runsDir(), 0o755); err != nil {
+	if err := os.MkdirAll(d.runsDir(d.task), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	listener, err := net.Listen("unix", path)

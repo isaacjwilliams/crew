@@ -47,7 +47,7 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(d.runsDir(), 0o755); err != nil {
+	if err := os.MkdirAll(d.runsDir(d.task), 0o755); err != nil {
 		return err
 	}
 	var call Record
@@ -100,8 +100,8 @@ func (d driver) mayCall() error {
 	return d.heldByLimit(p.Name)
 }
 
-// runsDir holds the output of the task's calls, and its drive.log.
-func (d driver) runsDir() string { return d.path("runs", d.task.Project(), d.task.ID()) }
+// runsDir holds the output of t's calls, and its drive.log.
+func (c *Crew) runsDir(t Task) string { return c.path("runs", t.Project(), t.ID()) }
 
 // spec is what the call on record runs as, but for its prompt and its schema. It
 // comes from the call's record and the task, so a driver that didn't start the
@@ -125,7 +125,7 @@ func (d driver) spec(call Record) agent.Spec {
 		Model:   called.Model,
 		Effort:  called.Effort,
 		Dirs:    dirs,
-		Output:  filepath.Join(d.runsDir(), call.ID+".jsonl"),
+		Output:  filepath.Join(d.runsDir(d.task), call.ID+".jsonl"),
 		Group:   proc.Group{Name: "crew-call-" + d.task.ID() + "-" + call.ID, Dir: dir},
 	}
 }
