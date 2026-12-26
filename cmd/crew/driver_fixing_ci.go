@@ -3,9 +3,11 @@ package main
 // FixingCI, the step for red CI on a task's PR once it's with the user. crew
 // reads the branch's runs from GitHub before the step's call. The call finds out
 // why CI is red, and fixes it when the branch caused it. crew then says on the PR
-// why CI was red and what was done, once for each red commit. It has nothing
-// rerun: when the branch didn't cause it, a red GitHub Actions run is left for a
-// person to rerun.
+// why CI was red and what was done, once for each red commit.
+//
+// crew can't ask GitHub for a rerun yet, so a red GitHub Actions run the branch
+// didn't cause is left for a person to rerun. Other CI crew knows nothing of, so
+// the call reruns that itself, as the project's AGENTS.md says.
 
 import (
 	"cmp"
@@ -156,6 +158,7 @@ func (d driver) settleRedCI(r worker.CIExplained) error {
 		return err
 	}
 	for _, ci := range redCIInHand(records) {
+		// It's there: checkCIExplained refuses a return that leaves a red commit out.
 		c := r.Commits[slices.IndexFunc(r.Commits, func(c worker.RedCommit) bool { return c.Commit == ci.Head })]
 		done, err := d.doneAbout(ci, c)
 		if err != nil {
@@ -192,7 +195,7 @@ func (d driver) recordCause(head string, branchCaused bool) error {
 // conversation, the endpoint of the PR's comments, or edits the comment that
 // says so already: the one with the ID posted, unless that's empty. It gives up
 // on one GitHub will never take, and says so in drive.log. Any other failure is
-// a wait.
+// a wait, which is why this isn't postOrEditComment.
 func (d driver) postCIComment(conversation, posted string, ci RedCI, why, done string) error {
 	body := commentBody(ciComment(ci, why, done), ciSummaryMarker(ci.Head))
 	args := []string{"api", "--silent", conversation}
@@ -203,8 +206,8 @@ func (d driver) postCIComment(conversation, posted string, ci RedCI, why, done s
 	if err == nil {
 		return nil
 	}
-	if why := neverTaken(body, err); why != "" {
-		d.note("crew gave up on saying on the PR why CI was red on "+ci.Head, why)
+	if refused := neverTaken(body, err); refused != "" {
+		d.note("crew gave up on saying on the PR why CI was red on "+ci.Head, refused)
 		return nil
 	}
 	return err
@@ -252,8 +255,11 @@ func (d driver) doneAbout(ci RedCI, c worker.RedCommit) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	stands := strings.TrimSpace(rerunsTold(runsOn(runs, ci.Head)) + " " + added)
-	return notTheBranch + cmp.Or(stands, fmt.Sprintf(needsRerun, strings.Join(ci.Checks, ", "))), nil
+	reruns := rerunsTold(runsOn(runs, ci.Head))
+	if reruns == "" && added == "" { // the red checks aren't GitHub Actions', and the call reran none
+		reruns = fmt.Sprintf(needsRerun, strings.Join(ci.Checks, ", "))
+	}
+	return notTheBranch + strings.TrimSpace(reruns+" "+added), nil
 }
 
 // rerunsTold is how a red commit's GitHub Actions runs stand, for the PR: which

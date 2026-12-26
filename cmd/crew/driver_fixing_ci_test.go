@@ -225,6 +225,7 @@ func TestTheCauseOnRecordIsTheOneCrewCommented(t *testing.T) {
 	add(t, task, Record{Payload: &CICause{Head: red, BranchCaused: false}})
 	f.whileRuns([]string{"gh", "api"}, func() { add(t, task, Record{Payload: &CICause{Head: red, BranchCaused: true}}) })
 	f.driveTurns(t, task, takingTurns(t, explains(flakyOn(red))))
+	// The one there before, crew ci-summary's as crew comments, and crew's own.
 	if words, want := ciWordsByHead(recordsAfter(t, task, 0))[red], (CIWords{false, true, false}); !slices.Equal(words, want) {
 		t.Errorf("the causes on record are %v, want %v", words, want)
 	}
@@ -277,6 +278,8 @@ func TestRedCICarriesOnAfterAStop(t *testing.T) {
 	runs := func(args ...string) func(*testing.T, testCrew, Task) {
 		return func(_ *testing.T, f testCrew, _ Task) { f.whileRuns(args, runtime.Goexit) }
 	}
+	// The driver's writes to the records, in order: the move to the step, the call,
+	// the cause, and the move on from the step.
 	writes := func(nth int) func(*testing.T, testCrew, Task) {
 		return func(t *testing.T, _ testCrew, task Task) { failWrite(t, task.RecordsPath(), nth) }
 	}

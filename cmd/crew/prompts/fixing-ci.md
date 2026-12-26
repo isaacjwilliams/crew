@@ -18,17 +18,17 @@ Return either a `result` or a `question`, never both. Before you return either, 
 
 `result`, once you know why CI is red on each commit named, and have fixed what the branch caused. `why` and `done` go on the PR as you write them, in a comment of the commit's own, so write them for the user's collaborators, in a sentence or two each: never mention the ledger, tasks, review rounds, agents or crew.
 
-- `commits`: an item for each commit named, once, and for no other. Judge each on its own: the branch may have caused the red CI on one and not on another. Each item has the five fields below.
-- `commit`: the commit's short SHA, as crew names it.
-- `branch_caused`: true when the branch caused the red CI on that commit, even if a later commit has fixed it since, and false when it didn't. Each true counts toward how many times crew has CI fixed before it asks the user instead. When it's true, the branch must have moved on from that commit, or crew refuses the return. When it's false, the round doesn't count, and the comment says that nothing in the PR caused it.
-- `base_fails`: true when `{{BASE}}` fails the same way, so CI can't go green here until it's fixed there. The comment then says that, and doesn't ask for a rerun. False otherwise. crew refuses it as true beside a true `branch_caused`.
-- `why`: the cause: what the log showed. It's never empty.
-- `done`: when `branch_caused` is true, what fixed it, and never empty: "Fixed in <short sha>: <what changed, in a line>." When it's false, crew's own words come first in the comment. They say that nothing in the PR caused it, then the first of these that holds:
-  - `{{BASE}}` fails the same way and needs a fix there (`base_fails`);
-  - the branch has newer commits, and CI runs on those;
-  - which GitHub Actions workflows someone needs to rerun, or how the rerun someone already asked for went.
+- `commits`: an item for each commit named, once, and for no other. Judge each on its own: the branch may have caused the red CI on one and not on another. Each item has these five fields:
+  - `commit`: the commit's short SHA, as crew names it.
+  - `branch_caused`: true when the branch caused the red CI on that commit, even if a later commit has fixed it since, and false when it didn't. Each true counts toward how many times crew has CI fixed before it asks the user instead. When it's true, the branch must have moved on from that commit, or crew refuses the return. When it's false, the round doesn't count, and the comment says that nothing in the PR caused it.
+  - `base_fails`: true when `{{BASE}}` fails the same way, so CI can't go green here until it's fixed there. The comment then says that, and doesn't ask for a rerun. False otherwise. crew refuses it as true beside a true `branch_caused`.
+  - `why`: the cause: what the log showed. It's never empty.
+  - `done`: when `branch_caused` is true, what fixed it, and never empty: "Fixed in <short sha>: <what changed, in a line>." When it's false, crew's own words come first in the comment. They say that nothing in the PR caused it, then the first of these that holds:
+    - `{{BASE}}` fails the same way and needs a fix there (`base_fails`);
+    - the branch has newer commits, and CI runs on those;
+    - which GitHub Actions workflows someone needs to rerun, or how the rerun someone already asked for went.
 
-  So give only what that leaves out: how your rerun of other CI went ("A rerun of <check> passed." or "<check> failed again when it was rerun, so it's waiting on a person."), and each red check outside GitHub Actions that nobody reran ("Someone needs to rerun <check>."). An empty string when there's nothing to add. If crew has nothing to say of GitHub Actions either, the comment then says that someone needs to rerun the failed checks.
+    So give only what that leaves out: how your rerun of other CI went ("A rerun of <check> passed." or "<check> failed again when it was rerun, so it's waiting on a person."), and each red check outside GitHub Actions that nobody reran ("Someone needs to rerun <check>."). An empty string when there's nothing to add. If crew has nothing to say of GitHub Actions either, the comment then says that someone needs to rerun the failed checks.
 
 `question`, in place of a result, when you need a decision from the user. Say what you found, the options you see and which you recommend. Leave it out when you return a result. crew records the question and stops the task until it's answered, then gives you the answer. Return one when the branch caused it and the fix would cross a bound (your profile's "Stay in scope"), when you can't make the checks pass, or when the step needs anything irreversible.
 
