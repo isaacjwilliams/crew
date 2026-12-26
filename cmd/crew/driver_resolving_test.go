@@ -99,31 +99,6 @@ func TestCheckResolved(t *testing.T) {
 	onParent := func(move func(t *testing.T, f testCrew)) func(t *testing.T) (testCrew, Task, gitRepo, worker.Conflict) {
 		return func(t *testing.T) (testCrew, Task, gitRepo, worker.Conflict) { return stackedConflict(t, move) }
 	}
-	// The task's last commit has the subject, author and time of its parent's.
-	alikeCommits := func(t *testing.T, f testCrew) {
-		wt := gitRepo{t, f.worktree()}
-		wt.git("commit", "-q", "--amend", "-C", f.tipOf(t, parentBranch))
-		wt.git("push", "-qf", "origin", testBranch)
-		squashedDifferently(t, f)
-	}
-	// The base already has the change of the task's commit that looks like its parent's.
-	alikeCommitInBase := func(t *testing.T, f testCrew) {
-		alikeCommits(t, f)
-		f.pushFromElsewhere(t, "main", "sort.go", gitRepo{t, f.worktree()}.git("show", "HEAD:sort.go")+"\n")
-	}
-	// The parent was rebased, with changes, and the task's branch merged that in.
-	rebasedParentMergedIn := func(t *testing.T, f testCrew) {
-		wt, old := gitRepo{t, f.worktree()}, f.tipOf(t, parentBranch)
-		wt.git("checkout", "-q", "--detach", old+"~2")
-		for _, file := range []string{"parent.go", "parent2.go"} {
-			wt.commit("reworked", file, "package a // reworked\n")
-			wt.git("commit", "-q", "--amend", "-C", old)
-		}
-		wt.git("push", "-qf", "origin", "HEAD:"+parentBranch)
-		wt.git("checkout", "-q", testBranch)
-		wt.git("merge", "-q", "--no-edit", "-X", "theirs", "origin/"+parentBranch)
-		wt.git("push", "-q", "origin", testBranch)
-	}
 	for name, c := range map[string]struct {
 		stopped func(t *testing.T) (testCrew, Task, gitRepo, worker.Conflict)
 		call    func(wt gitRepo, c worker.Conflict)
@@ -157,14 +132,7 @@ func TestCheckResolved(t *testing.T) {
 		}, []string{"the branch holds merges past its base, where only the task's own commits belong: SHA (Merge commit 'SHA' into " + testBranch + ")"}},
 		"a plain rebase once a parent was squashed": {onParent(squashedDifferently), func(wt gitRepo, c worker.Conflict) {
 			wt.rebaseKeepingBoth(string(c.Onto))
-		}, []string{"the branch holds commits past its base that aren't the task's own, or copies of them: from elsewhere; from elsewhere"}},
-		"a restack of a commit made in the same second as its parent's": {onParent(alikeCommits), func(wt gitRepo, c worker.Conflict) { wt.settle(c) }, nil},
-		"a parent's commit kept in place of the task's that looks like it": {onParent(alikeCommitInBase), func(wt gitRepo, c worker.Conflict) {
-			wt.rebaseKeepingBoth("--onto", string(c.Onto), c.Leaves[0]+"~1")
-		}, []string{"the branch holds commits past its base that aren't the task's own, or copies of them: from elsewhere"}},
-		"a plain rebase of a branch that merged its rebased parent": {onParent(rebasedParentMergedIn), func(wt gitRepo, c worker.Conflict) {
-			wt.rebaseKeepingBoth(string(c.Onto))
-		}, []string{"the branch holds commits past its base that aren't the task's own, or copies of them: from elsewhere; from elsewhere"}},
+		}, []string{"the branch holds commits past its base that aren't the task's own, or that look like copies of them, with the same subject, author and time: from elsewhere to agent/parent; from elsewhere to agent/parent. Take out each one that isn't the task's own. If one that's left is, `git rebase --reset-author-date SHA` then sets it apart"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, wt, conflict := c.stopped(t)
@@ -180,6 +148,29 @@ func TestCheckResolved(t *testing.T) {
 				t.Errorf("the check says\n%s\nwant\n%s", got, want)
 			}
 		})
+	}
+}
+
+// A commit of the task's own can look like its parent's. crew refuses it, since it
+// can't tell the two apart, and the command its refusal gives settles it.
+func TestAnOwnCommitThatLooksLikeAParentsIsSetApart(t *testing.T) {
+	g := gitRepo{t, stackRepo(t)}
+	base := g.git("rev-parse", "HEAD")
+	g.commit("Update", "parent.go", "package a\n")
+	g.git("commit", "-q", "--amend", "--no-edit", "--date", "2026-12-20T09:00:00Z")
+	parent := g.git("rev-parse", "HEAD")
+	g.commit("Update", "task.go", "package a\n")
+	g.git("commit", "-q", "--amend", "-C", parent)
+	g.git("rebase", "-q", "--onto", base, parent)
+
+	setApart := []string{"rebase", "--reset-author-date", base}
+	err := onlyOwnCommits(g.repo, base, []string{parent})
+	if err == nil || !strings.Contains(err.Error(), "`git "+strings.Join(setApart, " ")+"`") {
+		t.Fatalf("the check says %v, want a refusal that gives git %v", err, setApart)
+	}
+	g.git(setApart...)
+	if err := onlyOwnCommits(g.repo, base, []string{parent}); err != nil {
+		t.Errorf("once the commit is set apart, the check says %v", err)
 	}
 }
 

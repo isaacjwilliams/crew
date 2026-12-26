@@ -75,7 +75,7 @@ func checkResolved(d driver, records []Record, c worker.Conflict, r worker.Resol
 		refuse("the branch lost commits it had: it has to keep each one up to %s", was)
 	}
 	if !c.Merge {
-		errs = append(errs, onlyOwnCommits(wt, start, c))
+		errs = append(errs, onlyOwnCommits(wt, start, c.Leaves))
 	}
 	return errors.Join(append(errs, noMarkersLeft(wt, start, was))...)
 }
@@ -111,9 +111,11 @@ func (d driver) recordResolved(c worker.Conflict) error {
 }
 
 // onlyOwnCommits checks that the branch checked out in the worktree wt holds only
-// the task's own commits past start: no merge, and none of those c leaves behind that
-// start lacks, nor a copy a rebase made of one.
-func onlyOwnCommits(wt, start string, c worker.Conflict) error {
+// the task's own commits past start: no merge, and none of leaves or the commits
+// before them that start lacks, nor a copy a rebase made of one. A commit of the task's own
+// can look like such a copy, made in the same second say. Only the call can tell, so it's
+// refused too, with how to set it apart.
+func onlyOwnCommits(wt, start string, leaves []string) error {
 	merges, err := git(wt, "log", "--merges", "--format=%h (%s)", start+"..HEAD")
 	if err != nil {
 		return fmt.Errorf("crew couldn't read the branch's merges: %w", err)
@@ -121,60 +123,30 @@ func onlyOwnCommits(wt, start string, c worker.Conflict) error {
 	if merges != "" {
 		err = fmt.Errorf("the branch holds merges past its base, where only the task's own commits belong: %s", oneLine(merges))
 	}
-	if len(c.Leaves) == 0 {
+	if len(leaves) == 0 {
 		return err
 	}
-	notOwn, errNotOwn := commitLooks(wt, append(slices.Clone(c.Leaves), "--not", start)...)
-	// What the branch merged in, its rebased parent's commits say, isn't the task's own.
-	own, errOwn := commitLooks(wt, append([]string{"--first-parent", string(c.Was), "--not"}, c.Leaves...)...)
-	onBranch, errOnBranch := commitLooks(wt, "--reverse", start+"..HEAD")
-	source, errSource := copySources(wt, start, string(c.Was))
-	if unread := errors.Join(errNotOwn, errOwn, errOnBranch, errSource); unread != nil {
+	// A copy keeps its author, the time it was written and its subject.
+	identities := func(commits ...string) ([]string, error) {
+		out, err := git(wt, append([]string{"log", "--format=%s%x00%an%x00%ae%x00%at"}, commits...)...)
+		return strings.Split(out, "\n"), err
+	}
+	notOwn, errNotOwn := identities(append(slices.Clone(leaves), "--not", start)...)
+	onBranch, errOnBranch := identities("--reverse", start+"..HEAD")
+	if unread := errors.Join(errNotOwn, errOnBranch); unread != nil {
 		return errors.Join(err, fmt.Errorf("crew couldn't read whose commits the branch holds: %w", unread))
 	}
 	var kept []string
 	for _, commit := range onBranch {
-		looksLeft := slices.ContainsFunc(notOwn, func(left commitLook) bool { return left.look == commit.look })
-		// One of the task's own can look like a parent's commit made in the same second.
-		if looksLeft && !slices.Contains(own, commitLook{source[commit.id], commit.look}) {
-			subject, _, _ := strings.Cut(commit.look, "\x00")
+		if commit != "" && slices.Contains(notOwn, commit) {
+			subject, _, _ := strings.Cut(commit, "\x00")
 			kept = append(kept, subject)
 		}
 	}
 	if len(kept) > 0 {
-		err = errors.Join(err, fmt.Errorf("the branch holds commits past its base that aren't the task's own, or copies of them: %s", strings.Join(kept, "; ")))
+		err = errors.Join(err, fmt.Errorf("the branch holds commits past its base that aren't the task's own, or that look like copies of them, with the same subject, author and time: %s. Take out each one that isn't the task's own. If one that's left is, `git rebase --reset-author-date %s` then sets it apart", strings.Join(kept, "; "), start))
 	}
 	return err
-}
-
-// commitLook is a commit and what a copy a rebase makes of it keeps: its subject, its
-// author and the time it was written.
-type commitLook struct{ id, look string }
-
-// commitLooks are the commits git log lists for args, in the worktree wt.
-func commitLooks(wt string, args ...string) ([]commitLook, error) {
-	out, err := git(wt, append([]string{"log", "--format=%H %s%x00%an%x00%ae%x00%at"}, args...)...)
-	var commits []commitLook
-	for line := range strings.Lines(out) {
-		id, look, _ := strings.Cut(strings.TrimSuffix(line, "\n"), " ")
-		commits = append(commits, commitLook{id, look})
-	}
-	return commits, err
-}
-
-// copySources says which commit each one on the branch past start is a copy of: of the
-// commits up to was, the branch's tip before, the one git finds nearest by its change.
-func copySources(wt, start, was string) (map[string]string, error) {
-	// At 100, a commit is paired with the nearest one however much a conflict changed it.
-	out, err := git(wt, "-c", "core.abbrev=no", "range-diff", "--no-color", "--no-patch", "--creation-factor=100", start, was, "HEAD")
-	sources := map[string]string{}
-	for line := range strings.Lines(out) {
-		// "2:  <old commit> ! 1:  <new commit> <subject>", with dashes for one that has no pair.
-		if f := strings.Fields(line); len(f) > 4 {
-			sources[f[4]] = f[1]
-		}
-	}
-	return sources, err
 }
 
 // noMarkersLeft checks the branch checked out in the worktree wt for conflict markers.

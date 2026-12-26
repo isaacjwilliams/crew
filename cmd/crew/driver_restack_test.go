@@ -276,7 +276,7 @@ func TestARestackACallSettledEndsWhereACleanOneDoes(t *testing.T) {
 				wt.git("commit", "-qm", "half done")
 				wt.rebaseKeepingBoth("origin/" + testBranch)
 			},
-			own:     "half done\nfrom elsewhere\nsort\npage",
+			own:     "half done\nfrom elsewhere to agent/task\nsort\npage",
 			holds:   map[string]string{"theirs.go": "package a // half done", "theirs2.go": "package a // theirs too"},
 			gathers: true,
 		},
