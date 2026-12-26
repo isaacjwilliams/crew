@@ -103,7 +103,9 @@ type codexCall struct {
 	out           string // what the files it leaves start with: <out>.md, its final message, and <out>.events.jsonl
 	schema        string // the file with the JSON Schema its final message is held to, or "" for none
 	model, effort string
-	leavesNothing bool // end what a run that exits by itself leaves in its process group
+	// leavesNothing: what a run that exits by itself leaves in its process group ends
+	// too. It's for a caller that says the group has ended; crew codex says no such thing.
+	leavesNothing bool
 }
 
 func (call codexCall) message() string { return call.out + ".md" }
