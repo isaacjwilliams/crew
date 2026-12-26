@@ -365,6 +365,15 @@ func (d driver) ownMove(step worker.Step, next stepMove, why string, also ...Pay
 // ownMoveWith is ownMove with what alongside adds, in the same commit before the
 // move.
 func (d driver) ownMoveWith(step worker.Step, next stepMove, why string, alongside func(add func(Payload) Record) error) error {
+	if err := d.writeMove(step, next, why, alongside); err != nil {
+		return fail("%s goes no further: crew couldn't record its move from %s: %v", d.task.ID(), step.Name(), err)
+	}
+	return nil
+}
+
+// writeMove is ownMoveWith for a caller that says itself what a move crew couldn't
+// record leads to.
+func (d driver) writeMove(step worker.Step, next stepMove, why string, alongside func(add func(Payload) Record) error) error {
 	err := d.write("from "+step.Name(), func(add func(Payload) Record) error {
 		if err := alongside(add); err != nil {
 			return err
@@ -378,7 +387,7 @@ func (d driver) ownMoveWith(step worker.Step, next stepMove, why string, alongsi
 		return nil
 	})
 	if err != nil {
-		return fail("%s goes no further: crew couldn't record its move from %s: %v", d.task.ID(), step.Name(), err)
+		return err
 	}
 	d.printf("%s: %s, now %s\n", d.task.ID(), next.name, next.to.Name())
 	return nil

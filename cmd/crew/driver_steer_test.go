@@ -358,6 +358,49 @@ func TestAStopKeepsTheReturnOfARunningCallThatWasDone(t *testing.T) {
 	}
 }
 
+// While its call runs, a driver answers a release, and a stop it can't hold the task
+// for, without waiting for the call to end. The call goes on.
+func TestADriverRefusesAnOrderWhileItsCallRuns(t *testing.T) {
+	step := worker.AddressingObserver{}
+	for name, c := range map[string]struct {
+		do      string
+		refused string
+	}{
+		"a release": {doRelease, "TASK isn't stopped: it's at " + step.Name()},
+		"a stop that can't go on record": {doStop,
+			"TASK isn't held: it goes on from " + step.Name() + ", since crew couldn't record the stop: the write didn't land"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, step)
+			answered := make(chan struct{})
+			a := watched(t, agenttest.ReturnsThenAgain(asks, asks, answered)) // runs until answered is closed
+			a.during = func() {
+				if c.do == doStop {
+					failWrite(t, task.RecordsPath(), 1)
+				}
+				reply := f.orders(t, task, c.do)
+				go func() {
+					defer close(answered)
+					said := make(chan string, 1)
+					go func() { said <- reply() }()
+					select {
+					case got := <-said:
+						wantSaid(t, got, "refused: "+strings.ReplaceAll(c.refused, "TASK", task.ID()))
+					case <-time.After(10 * time.Second):
+						t.Error("the driver doesn't answer while its call runs")
+					}
+				}()
+			}
+			if err := f.driveWith(task, a); err != nil {
+				t.Fatal(err)
+			}
+			wantMade(t, callsMade(t, task, a), []made{{"a", callReturned, told(step)}})
+			wantMoves(t, task, "Asked")
+		})
+	}
+}
+
 // A stop reaches a driver that waits for a call another driver left. It ends that call
 // at once, unless the call is done: then its return is kept, and its next call held.
 func TestAStopOfACallThatADriverPickedUp(t *testing.T) {

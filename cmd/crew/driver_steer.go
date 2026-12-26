@@ -294,7 +294,11 @@ func (d driver) hold(p taskPlace) (worker.Stopped, error) {
 		return worker.Stopped{}, fail("%s isn't held: it's at %s, and crew couldn't make its worktree: %v. The next driver goes on from there.", d.task.ID(), step.Name(), err)
 	}
 	stopped := worker.Stop(step)
-	return stopped, d.ownMove(step, stepMove{moveStop, stopped}, "")
+	err := d.writeMove(step, stepMove{moveStop, stopped}, "", func(func(Payload) Record) error { return nil })
+	if err != nil {
+		return worker.Stopped{}, fail("%s isn't held: it goes on from %s, since crew couldn't record the stop: %v", d.task.ID(), step.Name(), err)
+	}
+	return stopped, nil
 }
 
 // notHeld refuses a stop of the task at p, where no call comes next: crew has a step
