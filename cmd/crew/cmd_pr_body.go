@@ -42,15 +42,8 @@ func cmdPRBody(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
-	// Its own list would stay beside crew's, and go stale as the evidence
-	// changes. Where the repo's conventions hold, crew adds no list, and the
-	// body is the worker's to shape.
-	if !p.FollowsRepoPRConventions() {
-		for l, fenced := range markdownLines(text) {
-			if !fenced && strings.TrimRight(l, " \t\r") == evidenceHeading {
-				return fail("%s has an %s section of its own: leave it out, since crew hand-over adds the Evidence list from the recorded evidence", args[1], evidenceHeading)
-			}
-		}
+	if err := p.checkPRBody(args[1], text); err != nil {
+		return err
 	}
 	if err := os.WriteFile(args[1], []byte(attributed(withoutClaudeCodeLine(text))), 0o644); err != nil {
 		return fail("can't add the attribution line to %s: %v", args[1], err)
@@ -73,6 +66,22 @@ func cmdPRBody(c *Crew, args []string) error {
 		fmt.Printf("recorded %s's PR body: crew hand-over writes it to the PR\n", t.ID())
 	} else {
 		fmt.Printf("recorded %s's PR body: crew hand-over writes it to the PR, with the Evidence list\n", t.ID())
+	}
+	return nil
+}
+
+// checkPRBody refuses text as the body of one of the project's PRs when it has an
+// Evidence section of its own. That would stay beside crew's list, and go stale as
+// the evidence changes. Where the repo's conventions hold, crew adds no list, and
+// the body is the worker's to shape. name is what the refusal calls the text.
+func (p *Project) checkPRBody(name, text string) error {
+	if p.FollowsRepoPRConventions() {
+		return nil
+	}
+	for l, fenced := range markdownLines(text) {
+		if !fenced && strings.TrimRight(l, " \t\r") == evidenceHeading {
+			return fail("%s has an %s section of its own: leave it out, since crew hand-over adds the Evidence list from the recorded evidence", name, evidenceHeading)
+		}
 	}
 	return nil
 }
