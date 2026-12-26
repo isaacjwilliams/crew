@@ -37,10 +37,9 @@ func prBodyRecord(records []Record) (Record, bool) {
 }
 
 // prBody is the task's whole PR body, as crew hand-over writes it: the
-// attribution line, then the body recorded with crew pr-body, then the Evidence
-// list from the evidence records. A project that follows its repo's own PR
-// conventions gets no list, which would look foreign there. It's false when no
-// body is recorded.
+// attribution line, then the body on record, then the Evidence list from the
+// evidence records. A project that follows its repo's own PR conventions gets no
+// list, which would look foreign there. It's false when no body is recorded.
 func prBody(p *Project, t Task, records []Record) (string, bool) {
 	r, ok := prBodyRecord(records)
 	if !ok {

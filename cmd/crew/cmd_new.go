@@ -688,12 +688,11 @@ func refuse[S worker.Step](move string, enter func(from worker.HandingOver, why 
 	return handOverRefusal{fail("%s", why+whatToDo), why, stepMove{move, enter(worker.HandingOver{}, why)}}
 }
 
-// prBodyEdit is a body for crew hand-over to write to a PR: the body its
-// worker recorded with crew pr-body, and, unless the project follows its
-// repo's own PR conventions, the Evidence list from the evidence records, so
-// the list always matches them (prBody). Each hand-over writes it again, so
-// the list follows the newest records. A failed write refuses the hand-over and
-// leaves it to try again.
+// prBodyEdit is a body for crew hand-over to write to a PR: the body on
+// record, and, unless the project follows its repo's own PR conventions, the
+// Evidence list from the evidence records, so the list always matches them
+// (prBody). Each hand-over writes it again, so the list follows the newest
+// records. A failed write refuses the hand-over and leaves it to try again.
 type prBodyEdit struct {
 	p         *Project
 	url, body string
