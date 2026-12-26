@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
@@ -256,6 +257,28 @@ func TestPassSummaryKeepsTwoRepeatsOfOneFinding(t *testing.T) {
 	got, err := reviewPass{reviews: recordedReviews(b.rs)}.findings("main")
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("the pass's findings are %q, %v; want %q", got, err, want)
+	}
+}
+
+// One that a fix settled and one still open both show, whichever comes first.
+func TestPassSummaryShowsTheOpenOneOfTwoRepeats(t *testing.T) {
+	for _, openFirst := range []bool{true, false} {
+		b := &summaryRecords{t: t}
+		first := b.review(wholePR(1, claude, codex),
+			handled(Finding{Severity: SeverityMustFix, Title: "two races"}, OutcomeLeftForUser, worker.Handling{Why: "its fix is large"}))
+		second := []testFinding{
+			handled(Finding{Severity: SeverityMustFix, Title: "a race on start", Repeats: first[0]}, OutcomeFixed, inCommits("def5678")),
+			handled(Finding{Severity: SeverityMustFix, Title: "a race on stop", Repeats: first[0]}, OutcomeLeftForUser, worker.Handling{StillOpenFrom: 1}),
+		}
+		if openFirst {
+			slices.Reverse(second)
+		}
+		b.review(sinceLast(2, claude, codex), second...)
+		want := []summarySection{{"Fixed", []string{"[must fix] a race on start (def5678)"}}, {"Left for you", []string{"a race on stop — still open from an earlier review"}}}
+		got, err := reviewPass{reviews: recordedReviews(b.rs)}.findings("main")
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("with the open one first %v, the pass's findings are %q, %v; want %q", openFirst, got, err, want)
+		}
 	}
 }
 

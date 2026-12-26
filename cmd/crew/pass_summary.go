@@ -258,11 +258,20 @@ func (p reviewPass) findings(base string) ([]summarySection, error) {
 // defect raised again in the pass has one line, for the latest finding of it that
 // settled something. A finding still open from a review of the pass settled
 // nothing, so the line stays with the finding that was left for the user there: the
-// latest, when it repeats several.
+// latest, when it repeats several. When another finding settled that one, the open
+// one has a line of its own.
 func (p reviewPass) withoutLines() map[string]bool {
-	var raised []Finding // in order
+	// In order, but with a review's findings still open last: another finding of the
+	// review may have settled the one they repeat.
+	var raised []Finding
 	for _, r := range p.reviews {
-		raised = append(raised, r.Findings...)
+		for _, stillOpen := range []bool{false, true} {
+			for _, f := range r.Findings {
+				if f.StillOpen() == stillOpen {
+					raised = append(raised, f)
+				}
+			}
+		}
 	}
 	hidden := map[string]bool{}
 	keeperOf := map[string]int{} // a finding's ID → which of raised has the line of its defect
@@ -277,7 +286,7 @@ func (p reviewPass) withoutLines() map[string]bool {
 		keeper := i
 		if f.StillOpen() {
 			for _, e := range earlier {
-				if raised[e].Outcome.leftForUser() {
+				if raised[e].Outcome.leftForUser() && !hidden[raised[e].ID] {
 					keeper = e
 				}
 			}
