@@ -7,6 +7,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -42,10 +43,11 @@ func (p *Project) gh(args ...string) *exec.Cmd {
 	return cmd
 }
 
-// ghOutput runs gh and returns its output, leaving its errors on crew's stderr.
+// ghOutput runs gh and returns its output, leaving its errors in p.ghErrs, or on
+// crew's stderr.
 func (p *Project) ghOutput(args ...string) ([]byte, error) {
 	cmd := p.gh(args...)
-	cmd.Stderr = os.Stderr
+	cmd.Stderr = cmp.Or[io.Writer](p.ghErrs, os.Stderr)
 	return p.tools.output(cmd, ghLimitOf(args))
 }
 
