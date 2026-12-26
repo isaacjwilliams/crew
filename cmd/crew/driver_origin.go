@@ -192,8 +192,8 @@ func tips(wt, branch string) (here, there string, err error) {
 }
 
 // catchUp fast-forwards the task's branch here to origin's, as last fetched,
-// when origin's holds every commit it has and more. A branch that isn't here at
-// all, on a machine with no worktree for it either, starts at origin's.
+// when origin's holds every commit it has and more. With no worktree here, it
+// moves the branch in the clone, or makes it there (catchUpInClone).
 func (d driver) catchUp() error {
 	p, err := d.loadProject(d.task.Project())
 	if err != nil {
@@ -208,6 +208,26 @@ func (d driver) catchUp() error {
 		return err
 	}
 	return fastForward(wt, branch, there)
+}
+
+// catchUpInClone is catchUp for a branch with no worktree on this machine: it
+// moves the branch alone, or makes it when it isn't here and origin has it.
+func (p *Project) catchUpInClone(branch string) error {
+	repo := p.Repo()
+	origins := "refs/remotes/origin/" + branch
+	if hasBranch(repo, branch) {
+		here, there, err := tips(repo, branch)
+		if err != nil || !ahead(repo, there, here) {
+			return err
+		}
+	} else if !gitOK(repo, "show-ref", "--verify", "--quiet", origins) {
+		return nil
+	}
+	p.pruneWorktrees() // git moves no branch that a worktree has checked out, even one that's gone
+	if out, err := gitCombined(repo, "branch", "--quiet", "--no-track", "--force", branch, origins); err != nil {
+		return fmt.Errorf("crew couldn't bring %s level with origin's: %s", branch, whatGitSaid(string(out), err))
+	}
+	return nil
 }
 
 // originHolds says whether origin's copy of the task's branch, as last fetched,

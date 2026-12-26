@@ -137,7 +137,7 @@ func splitQuestion(d driver, p worker.SplitPlan) (Question, error) {
 func (d driver) takeChoice(records []Record, s worker.SizeQuestion) (chosen bool, err error) {
 	_, answer := answerTo(records, s.Question)
 	if answer == nil || answer.Choice == "" {
-		return false, nil
+		return false, nil // no move, so no worktree either
 	}
 	if err := d.needWorktree(); err != nil {
 		return false, err

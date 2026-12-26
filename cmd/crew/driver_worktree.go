@@ -16,9 +16,10 @@ import (
 // worktreeWait is the wait for a worktree crew can't make for now.
 func worktreeWait(why string) wait { return wait{"its worktree", why} }
 
-// worksInWorktree says whether what the driver does next with the task at p
-// needs its worktree. A task that waits on someone needs none until it has a move
-// to make, but for a restack to settle. One that's over never does.
+// worksInWorktree says whether the driver needs the worktree of the task at p
+// whatever it does there next: the task isn't over, and its step isn't a resting
+// one, or a restack is open. A path that moves a task on from a resting step
+// calls needWorktree itself.
 func worksInWorktree(p taskPlace) bool {
 	_, ongoing := p.step.(worker.Ongoing)
 	_, resting := p.step.(worker.Resting)
@@ -38,7 +39,7 @@ func (d driver) needWorktree() error {
 	if err != nil {
 		return fail("%v", err)
 	}
-	begun, unfinished := unfinishedWorktree(records, d.Host)
+	begun, unfinished := unfinishedWorktree(records, d.Host) // begun is empty with none
 	if !unfinished && p.isWorktree(d.task.Worktree()) {
 		return nil
 	}
@@ -61,16 +62,17 @@ func (d driver) needWorktree() error {
 			return err
 		}
 	}
-	// The task was here before it went to another machine, whose path it names:
-	// this is the worktree it left.
-	left := d.task.Worktree() != "" && p.isWorktree(wt)
-	if exists(wt) && !left {
+	// A task that was on this machine before, and names another's path now, left
+	// its worktree here. One that names no path left none: a worktree there is
+	// from a crew command that failed while it made it, as in setupWorktree.
+	leftHere := d.task.Worktree() != "" && p.isWorktree(wt)
+	if exists(wt) && !leftHere {
 		return worktreeWait(fmt.Sprintf("crew makes it at %s, and something else is there: move it or remove it", wt))
 	}
 	if err := d.bringBranch(p); err != nil {
 		return err
 	}
-	if left {
+	if leftHere {
 		return d.recordWorktree(wt)
 	}
 	return d.makeWorktree(p, wt, begun.ID)
@@ -126,8 +128,9 @@ func (d driver) bringBranch(p *Project) error {
 	return nil
 }
 
-// startBranch starts the task's branch from its base on origin, and records
-// where. The record comes first, so a branch that's here always has it right.
+// startBranch starts the task's branch from its base on origin. It
+// writes base_sha before it makes the branch, so a branch that's here always has
+// the right one.
 func (d driver) startBranch(p *Project) error {
 	branch, base := d.task.Branch(), cmp.Or(d.branches(p.Name).effectiveBase(d.task), p.DefaultBranch())
 	start, err := git(p.Repo(), "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+base+"^{commit}")
@@ -145,12 +148,12 @@ func (d driver) startBranch(p *Project) error {
 }
 
 // makeWorktree makes the task's worktree at wt, on its branch, and records it
-// once its setup has finished. begun is the record of an earlier try that
+// once its setup has finished. begunID is the record of an earlier try that
 // didn't, or "". It holds no ledger lock while the worktree tool's hooks run.
-func (d driver) makeWorktree(p *Project, wt, begun string) error {
-	if begun == "" {
+func (d driver) makeWorktree(p *Project, wt, begunID string) error {
+	if begunID == "" {
 		err := d.write("begins its worktree", func(add func(Payload) Record) error {
-			begun = add(&WorktreeBegun{Host: d.Host}).ID
+			begunID = add(&WorktreeBegun{Host: d.Host}).ID
 			return nil
 		})
 		if err != nil {
@@ -168,7 +171,7 @@ func (d driver) makeWorktree(p *Project, wt, begun string) error {
 		}
 		return worktreeWait(why)
 	}
-	return d.recordWorktree(wt, &WorktreeMade{Begun: begun})
+	return d.recordWorktree(wt, &WorktreeMade{Begun: begunID})
 }
 
 // recordWorktree records that the task's worktree is at wt, with what goes on
@@ -197,7 +200,9 @@ func (d driver) setKey(key, value, what string, also ...Payload) error {
 }
 
 // worktreeOf is t's worktree on this machine, or "" when it has none: the one it
-// records, or, when that's another machine's, one it left here before it moved.
+// records, or one at this machine's path when that isn't here. It's where the
+// task's branch may be checked out, so use it, not t.Worktree(), for work on the
+// branch before needWorktree has run.
 func (p *Project) worktreeOf(t Task) string {
 	for _, wt := range []string{t.Worktree(), p.taskWorktree(t)} {
 		if p.isWorktree(wt) {
@@ -220,24 +225,4 @@ func (p *Project) isWorktree(dir string) bool {
 // hasBranch says whether the clone repo has the branch.
 func hasBranch(repo, branch string) bool {
 	return gitOK(repo, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
-}
-
-// catchUpInClone is catchUp for a branch with no worktree on this machine: it
-// moves the branch alone, or makes it when it isn't here and origin has it.
-func (p *Project) catchUpInClone(branch string) error {
-	repo := p.Repo()
-	origins := "refs/remotes/origin/" + branch
-	if hasBranch(repo, branch) {
-		here, there, err := tips(repo, branch)
-		if err != nil || !ahead(repo, there, here) {
-			return err
-		}
-	} else if !gitOK(repo, "show-ref", "--verify", "--quiet", origins) {
-		return nil
-	}
-	p.pruneWorktrees() // git moves no branch that a worktree has checked out, even one that's gone
-	if out, err := gitCombined(repo, "branch", "--quiet", "--no-track", "--force", branch, origins); err != nil {
-		return fmt.Errorf("crew couldn't bring %s level with origin's: %s", branch, whatGitSaid(string(out), err))
-	}
-	return nil
 }

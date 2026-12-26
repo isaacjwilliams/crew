@@ -83,36 +83,35 @@ func begunWorktrees(t *testing.T, task Task) (n int) {
 // A task that moved here carries on in a worktree made here, on its branch as
 // origin has it, or started over from its base when origin has none of it.
 func TestDriverMakesTheWorktreeOfATaskThatMovedHere(t *testing.T) {
-	neverPushed := func(t *testing.T, f testCrew) {
-		gitRepo{t, f.origin}.git("update-ref", "-d", "refs/heads/"+testBranch)
-		f.pushFromElsewhere(t, "main", "base.txt", "the base went on")
-	}
 	inStep := func(t *testing.T, f testCrew) Task { return f.taskAt(t, worker.AddressingObserver{}) }
 	for name, c := range map[string]struct {
-		task  func(t *testing.T, f testCrew) Task
-		since func(t *testing.T, f testCrew)
-		from  string // the branch on origin its worktree starts at
-		ends  []CallOutcome
+		task       func(t *testing.T, f testCrew) Task
+		unpushed   bool // origin has no branch of the task's
+		startsOver bool // the worktree starts from the base, not from origin's branch
+		ends       []CallOutcome
 	}{
-		"with a call left open there": {func(t *testing.T, f testCrew) Task {
+		"with a call left open there": {task: func(t *testing.T, f testCrew) Task {
 			task, _, _ := f.leftElsewhere(t, worker.AddressingObserver{})
 			return task
-		}, func(t *testing.T, f testCrew) { f.pushFromElsewhere(t, testBranch, "theirs.txt", "theirs") }, testBranch, []CallOutcome{callCutShort, callReturned}},
-		"with no call open": {inStep, func(t *testing.T, f testCrew) {
-			f.pushFromElsewhere(t, testBranch, "theirs.txt", "theirs")
-		}, testBranch, []CallOutcome{callReturned}},
-		"never pushed": {inStep, neverPushed, "main", []CallOutcome{callReturned}},
-		"a spike": {func(t *testing.T, f testCrew) Task { return f.spikeAt(t) }, func(t *testing.T, f testCrew) {
-			f.pushFromElsewhere(t, "main", "base.txt", "the base went on")
-		}, "main", []CallOutcome{callReturned}},
+		}, ends: []CallOutcome{callCutShort, callReturned}},
+		"with no call open": {task: inStep, ends: []CallOutcome{callReturned}},
+		"never pushed":      {task: inStep, unpushed: true, startsOver: true, ends: []CallOutcome{callReturned}},
+		"a spike":           {task: func(t *testing.T, f testCrew) Task { return f.spikeAt(t) }, startsOver: true, ends: []CallOutcome{callReturned}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			nothingLeftRunning(t)
 			task := c.task(t, f)
-			c.since(t, f)
+			if c.unpushed {
+				gitRepo{t, f.origin}.git("update-ref", "-d", "refs/heads/"+testBranch)
+			}
+			from := testBranch
+			if c.startsOver {
+				from = "main"
+			}
+			f.pushFromElsewhere(t, from, "theirs.txt", "theirs")
 			f.movesHere(t, task)
-			start := gitRepo{t, f.origin}.git("rev-parse", c.from)
+			start := gitRepo{t, f.origin}.git("rev-parse", from)
 			a := watched(t, agenttest.Returns(asks))
 			if err := f.driveWith(task, a); err != nil {
 				t.Fatal(err)
@@ -127,7 +126,7 @@ func TestDriverMakesTheWorktreeOfATaskThatMovedHere(t *testing.T) {
 			if !slices.Equal(ends, c.ends) {
 				t.Errorf("the calls on record ended %q, want %q", ends, c.ends)
 			}
-			if c.from == "main" && task.Get("base_sha") != start {
+			if c.startsOver && task.Get("base_sha") != start {
 				t.Errorf("base_sha is %q, want where the branch started over, %s", task.Get("base_sha"), start)
 			}
 			if out := (gitRepo{t, f.Home}).git("status", "--porcelain", "--", task.Path, task.RecordsPath()); out != "" {
@@ -141,22 +140,19 @@ func TestDriverMakesTheWorktreeOfATaskThatMovedHere(t *testing.T) {
 // commit. Two that went different ways wait for a person.
 func TestDriverMakesAMissingWorktreeOnTheBranchHere(t *testing.T) {
 	inStep := func(t *testing.T, f testCrew) Task { return f.taskAt(t, worker.AddressingObserver{}) }
-	theirs := func(t *testing.T, f testCrew) { f.pushFromElsewhere(t, testBranch, "theirs.txt", "theirs") }
-	none := func(*testing.T, testCrew) {}
+	// Where a branch was before the driver ran.
+	const oursWas, originsWas, noBranch = "ours", "origin's", "none"
 	for name, c := range map[string]struct {
-		task      func(t *testing.T, f testCrew) Task
-		ours      bool // the branch here has a commit origin lacks
-		since     func(t *testing.T, f testCrew)
-		noKey     bool
-		here      string // what the branch here ends at: "here" or "origin", as each was
-		onOrigin  string // the same of origin's, or "" for no branch there
-		wantsHelp bool
+		task                   func(t *testing.T, f testCrew) Task
+		ours, theirs           bool // the branch here, or origin's, has a commit the other lacks
+		noKey                  bool // the task's worktree key is empty
+		wantHere, wantOnOrigin string
 	}{
-		"behind origin's":             {task: inStep, since: theirs, here: "origin", onOrigin: "origin"},
-		"with a commit origin lacks":  {task: inStep, ours: true, since: none, here: "here", onOrigin: "here"},
-		"a spike's, with a commit":    {task: func(t *testing.T, f testCrew) Task { return f.spikeAt(t) }, ours: true, since: none, here: "here"},
-		"gone a different way":        {task: inStep, ours: true, since: theirs, here: "here", onOrigin: "origin", wantsHelp: true},
-		"with its worktree key empty": {task: inStep, since: theirs, noKey: true, here: "origin", onOrigin: "origin"},
+		"behind origin's":             {task: inStep, theirs: true, wantHere: originsWas, wantOnOrigin: originsWas},
+		"with a commit origin lacks":  {task: inStep, ours: true, wantHere: oursWas, wantOnOrigin: oursWas},
+		"a spike's, with a commit":    {task: func(t *testing.T, f testCrew) Task { return f.spikeAt(t) }, ours: true, wantHere: oursWas, wantOnOrigin: noBranch},
+		"gone a different way":        {task: inStep, ours: true, theirs: true, wantHere: oursWas, wantOnOrigin: originsWas},
+		"with its worktree key empty": {task: inStep, theirs: true, noKey: true, wantHere: originsWas, wantOnOrigin: originsWas},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
@@ -164,23 +160,25 @@ func TestDriverMakesAMissingWorktreeOnTheBranchHere(t *testing.T) {
 			if c.ours {
 				gitRepo{t, f.worktree()}.commit("ours", "ours.txt", "ours")
 			}
-			c.since(t, f)
+			if c.theirs {
+				f.pushFromElsewhere(t, testBranch, "theirs.txt", "theirs")
+			}
 			f.losesItsFolder(t)
 			if c.noKey {
 				f.set(t, task, "worktree", "")
 			}
 			clone := gitRepo{t, f.repo}
-			was := map[string]string{"here": clone.git("rev-parse", testBranch), "origin": f.originsBranch(t)}
+			was := map[string]string{oursWas: clone.git("rev-parse", testBranch), originsWas: f.originsBranch(t), noBranch: ""}
 			a := watched(t, agenttest.Returns(asks))
 			if err := f.driveWith(task, a); err != nil {
 				t.Fatal(err)
 			}
 
-			if here, origins := clone.git("rev-parse", testBranch), f.originsBranch(t); here != was[c.here] || origins != was[c.onOrigin] {
-				t.Errorf("the branch is at %s here and %q on origin, want %s and %q", here, origins, was[c.here], was[c.onOrigin])
+			if here, origins := clone.git("rev-parse", testBranch), f.originsBranch(t); here != was[c.wantHere] || origins != was[c.wantOnOrigin] {
+				t.Errorf("the branch is at %s here and %q on origin, want %s and %q", here, origins, was[c.wantHere], was[c.wantOnOrigin])
 			}
-			if !c.wantsHelp {
-				f.wantWorktree(t, task, was[c.here])
+			if diverged := c.ours && c.theirs; !diverged {
+				f.wantWorktree(t, task, was[c.wantHere])
 				f.wantOneCallHere(t, a)
 				return
 			}
