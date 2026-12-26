@@ -100,9 +100,7 @@ func (d driver) takeSteps() (waitsOn string, err error) {
 				continue
 			}
 		}
-		// An error that holds a fault too is no wait: the next driver would only
-		// meet the fault again.
-		if w, waits := errors.AsType[wait](err); waits && faultsIn(err) == nil {
+		if w, waits := onlyWaits(err); waits {
 			d.noteWait(p.step.Name()+" waits on "+w.on, err)
 			return w.on, nil
 		}
@@ -212,8 +210,9 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 		return false, err
 	}
 	// Last, so a stop holds the task at the call it was about to make.
-	if d.carryOutOrders() {
-		return false, nil
+	if d.inbox.hasOrders() {
+		d.carryOutOrders()
+		return false, nil // even a refused one may have found the task elsewhere
 	}
 	if reviewing, reviews := p.step.(worker.Reviewing); reviews {
 		return false, d.review(p, reviewing)

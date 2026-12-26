@@ -45,6 +45,13 @@ func faultsIn(err error) error {
 	return err
 }
 
+// onlyWaits gives back the wait that err is, if it's no more than that. An error
+// that holds a fault too is no wait: the next driver would only meet the fault again.
+func onlyWaits(err error) (w wait, waits bool) {
+	w, waits = errors.AsType[wait](err)
+	return w, waits && faultsIn(err) == nil
+}
+
 // waitOn is the wait for a git or gh command that failed, from its output.
 func waitOn(out []byte, err error) wait { return originWait(whatGitSaid(string(out), err)) }
 

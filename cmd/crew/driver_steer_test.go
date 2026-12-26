@@ -126,19 +126,29 @@ func TestAStopHoldsTheTaskUntilARelease(t *testing.T) {
 	}
 }
 
+// observingLeavesWork has what an observer's call returns take work of crew's before
+// the task moves on to Exhaling.
+func observingLeavesWork(t *testing.T, work func() error) {
+	t.Helper()
+	swapReading(t, func(worker.Observing) reading {
+		return func(json.RawMessage) (returned, error) {
+			return returned{
+				next: movesTo(stepMove{"Nothing", worker.Exhaling{}}),
+				work: func(driver) error { return work() },
+			}, nil
+		}
+	})
+}
+
 // A stop that comes while crew does a step's work holds the task at its next call.
 func TestAStopDuringCrewsWorkHoldsTheNextCall(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
 	a := watched(t, agenttest.Returns(foundNone))
 	var stop func() string
-	swapReading(t, func(worker.Observing) reading {
-		return func(json.RawMessage) (returned, error) {
-			return returned{next: movesTo(stepMove{"Nothing", worker.Exhaling{}}), work: func(driver) error {
-				stop = f.orders(t, task, doStop)
-				return nil
-			}}, nil
-		}
+	observingLeavesWork(t, func() error {
+		stop = f.orders(t, task, doStop)
+		return nil
 	})
 	if err := f.driveWith(task, a); err != nil {
 		t.Fatal(err)
@@ -258,15 +268,11 @@ func TestAStopIsRefusedWhileCrewsWorkWaits(t *testing.T) {
 			f := newTestCrew(t, "git")
 			task := f.taskAt(t, worker.Observing{})
 			var refused error = originWait("pushes are paused")
-			swapReading(t, func(worker.Observing) reading {
-				return func(json.RawMessage) (returned, error) {
-					return returned{next: movesTo(stepMove{"Nothing", worker.Exhaling{}}), work: func(driver) error {
-						if refused != nil {
-							during(f, task)
-						}
-						return refused
-					}}, nil
+			observingLeavesWork(t, func() error {
+				if refused != nil {
+					during(f, task)
 				}
+				return refused
 			})
 			return waiting{f, task, watched(t, agenttest.Returns(foundNone), agenttest.Returns(asks)), func() { refused = nil }}
 		}, "observing", "blocked"},
@@ -274,9 +280,11 @@ func TestAStopIsRefusedWhileCrewsWorkWaits(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var reply func() string
 			w := c.make(t, func(f testCrew, task Task) {
-				if reply == nil { // the driver tries again once it has answered
-					reply = f.orders(t, task, doStop)
+				if reply != nil {
+					t.Error("the driver tried again after it refused the stop")
+					return
 				}
+				reply = f.orders(t, task, doStop)
 			})
 			if err := w.f.driveWith(w.task, w.a); err != nil {
 				t.Fatal(err)
@@ -386,11 +394,7 @@ func TestAStopTakesTheReturnOfACallThatWasDone(t *testing.T) {
 			task := f.taskAt(t, step)
 			a := watched(t, c.outcome)
 			if c.work != nil {
-				swapReading(t, func(worker.Observing) reading {
-					return func(json.RawMessage) (returned, error) {
-						return returned{next: movesTo(stepMove{"Nothing", worker.Exhaling{}}), work: func(driver) error { return c.work }}, nil
-					}
-				})
+				observingLeavesWork(t, func() error { return c.work })
 			}
 			f.leaveAReturnedCall(t, task, a, false)
 			wantSaid(t, f.steerNow(task, a, doStop), c.reply(task)+endedLeft(t, task))
@@ -424,8 +428,9 @@ func TestAStopIsRefusedUntilADoneCallsReturnIsTaken(t *testing.T) {
 				}
 			}
 			move(wt, aside)
-			writeFile(t, f.Crew, "", "notes")
-			move(f.path("notes"), wt)
+			if err := os.WriteFile(wt, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
 			return func() { os.Remove(wt); move(aside, wt) }
 		}, func(t *testing.T, task Task) string {
 			return notHeldAt(task, step.Name(), ", and waits on its worktree") + endedLeft(t, task)

@@ -60,17 +60,18 @@ func (d driver) startDriver() {
 	}
 }
 
-// carryOutOrders carries out the orders in the driver's inbox, and says whether
-// there were any. They may leave the task at another step. Call it only while no
-// call of the driver's own runs, nor Codex.
-func (d driver) carryOutOrders() (had bool) {
+// carryOutOrders answers the orders in the driver's inbox, and says whether it did
+// any of them, rather than refuse them all: the driver may then have more to do.
+// Call it only while no call of the driver's own runs, nor Codex.
+func (d driver) carryOutOrders() (did bool) {
 	for {
 		o, ok := d.inbox.next()
 		if !ok {
-			return had
+			return did
 		}
-		d.inbox.answerNext(d.carryOut(o.order))
-		had = true
+		said, err := d.carryOut(o.order)
+		d.inbox.answerNext(said, err)
+		did = did || err == nil
 	}
 }
 
@@ -95,15 +96,14 @@ func (d driver) stop() (did string, err error) {
 		return "", err
 	}
 	said := codexMayRun(p.records) // what the reply ends with
-	left := p.open
-	if left != nil && d.pickUpBeforeStop(p) {
+	if p.open != nil && d.pickUpBeforeStop(p) {
 		err := d.pickUp(p)
-		if w, waits := errors.AsType[wait](err); waits && faultsIn(err) == nil {
+		if w, waits := onlyWaits(err); waits {
 			d.waitsOn = w.on
 		} else if err != nil {
 			return "", fail("%s isn't held, and the next driver tries again: %v%s", d.task.ID(), err, said)
 		}
-		said = d.ended(*left) + said
+		said = d.ended(*p.open) + said
 		if p, err = d.current(); err != nil {
 			return "", err
 		}
@@ -120,7 +120,7 @@ func (d driver) stop() (did string, err error) {
 		if err := d.endOpenCall(); err != nil {
 			return "", fail("%s, but no call can start, not even after a release, until crew can end this one: %v%s", at, err, said)
 		}
-		said = d.ended(*left) + said
+		said = d.ended(*p.open) + said
 	}
 	return at + ", with no call running." + said, nil
 }
@@ -167,7 +167,7 @@ const cantSeeDaemons = "crew can't see work handed to a daemon, a 'docker run' c
 func codexMayRun(records []Record) string {
 	var said strings.Builder
 	for _, run := range items(records, kindCodexRun) {
-		if len(run.Settled()) == 0 {
+		if run.Open() {
 			fmt.Fprintf(&said, " The run of Codex that started at %s has no end on record: it may still run, and crew can't end it.", run.At.Local().Format(logTime))
 		}
 	}
