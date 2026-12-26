@@ -14,10 +14,11 @@ func TestPendingRounds(t *testing.T) {
 	comments := func(n int) *Round { return &Round{Number: n, Comments: []UserComment{convo("5", "Rename it.")}} }
 	redCI := func(n int) *Round { return &Round{Number: n, RedCI: RedCI{Head: "aaa1111", Checks: []string{"test"}}} }
 	conflict := func(n int) *Round { return &Round{Number: n, Conflict: BaseConflict{Base: "main", At: "bbb2222"}} }
+	asked := func(n int) *Round { return &Round{Number: n, ReviewRequests: []string{"crew review"}} }
 	stepped := func(step worker.Step, round int) *Stepped { return &Stepped{Step: step.Name(), Round: round} }
 	for name, c := range map[string]struct {
-		records                       []Payload
-		comments, ci, merging, inHand []int
+		records                                []Payload
+		comments, ci, merging, reviews, inHand []int
 	}{
 		"none taken up": {
 			records:  []Payload{stepped(worker.WithUser{}, 0), comments(1), redCI(2), conflict(3), comments(4)},
@@ -45,6 +46,19 @@ func TestPendingRounds(t *testing.T) {
 		},
 		"a request for a review isn't a comment": {
 			records: []Payload{&Round{Number: 1, ReviewRequests: []string{"comment 8"}}},
+			reviews: []int{1},
+		},
+		"requests taken up around a comment, and the same one made again": {
+			records:  []Payload{asked(1), comments(2), asked(3), stepped(worker.Reviewing{}, 3), asked(4)},
+			comments: []int{2}, reviews: []int{4},
+		},
+		"a round whose comments were taken up, but not its request": {
+			records: []Payload{&Round{Number: 1, Comments: comments(1).Comments, ReviewRequests: []string{"comment 8"}}, stepped(worker.Answering{}, 1)},
+			reviews: []int{1}, inHand: []int{1},
+		},
+		"reviews of a pass after the one its request started": {
+			records: []Payload{asked(1), stepped(worker.Reviewing{}, 1), asked(2), stepped(worker.AddressingReview{}, 0), stepped(worker.Reviewing{}, 0)},
+			reviews: []int{2},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -62,6 +76,7 @@ func TestPendingRounds(t *testing.T) {
 				{"pending for its comments", pendingRounds(records, worker.Answering{}), c.comments},
 				{"pending for red CI", pendingRounds(records, worker.FixingCI{}), c.ci},
 				{"pending for a conflict", pendingRounds(records, worker.MergingBase{}), c.merging},
+				{"pending for a review", pendingRounds(records, worker.Reviewing{}), c.reviews},
 				{"in hand", roundsInHand(records, worker.Answering{}), c.inHand},
 			} {
 				var numbers []int
