@@ -45,6 +45,9 @@ const byCrewDrive = "crew drive"
 // driver tries again. A worktree it can't make here is such a wait.
 func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 	held, err := c.driverLock(t)
+	if errors.Is(err, errLocked) {
+		return notYet("another driver is running %s already", t.ID())
+	}
 	if err != nil {
 		return err
 	}
@@ -54,6 +57,12 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 	// every way out, so no finished step's work stays only on this machine.
 	d.syncWithOrigin()
 	defer d.syncWithOrigin()
+	return d.takeSteps()
+}
+
+// takeSteps runs the task's steps until none can be run, for now or for good, as
+// drive says.
+func (d driver) takeSteps() error {
 	for {
 		p, err := d.current()
 		if err != nil {
@@ -174,15 +183,13 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	// A kept reviewer's return makes no move, so review goes on from it.
-	reviewing, reviews := p.step.(worker.Reviewing)
-	if p.kept != nil && !reviews {
+	if p.returnWaits() {
 		return false, d.retake(step, *p.kept, read)
 	}
 	if err := d.offBranchSinceRelease(p); err != nil {
 		return false, err
 	}
-	if reviews {
+	if reviewing, reviews := p.step.(worker.Reviewing); reviews {
 		return false, d.review(p, reviewing)
 	}
 	return false, d.call(p, step, read)
@@ -199,13 +206,10 @@ func (d driver) callOf(step worker.Step) (worker.Caller, reading, error) {
 }
 
 // driverLock takes t's driver lock, without waiting: one driver runs a task at
-// a time. Close the file to let it go.
+// a time. It fails with errLocked while another holds it. Close the file to let
+// it go.
 func (c *Crew) driverLock(t Task) (*os.File, error) {
-	held, err := flock(c.path(".crew-drive-"+t.Project()+"-"+t.ID()+".lock"), 0, time.Sleep)
-	if errors.Is(err, errLocked) {
-		return nil, notYet("another driver is running %s already", t.ID())
-	}
-	return held, err
+	return flock(c.path(".crew-drive-"+t.Project()+"-"+t.ID()+".lock"), 0, time.Sleep)
 }
 
 // A taskPlace is where the task's records say it is.
@@ -224,6 +228,14 @@ type taskPlace struct {
 	kept *CallEnded
 	// over is how the user ended the task, or nil while they haven't.
 	over *taskEnd
+}
+
+// returnWaits says whether crew still has to do the work of what the step's call
+// returned. A reviewer's return that's kept makes no move, so review goes on from
+// it.
+func (p taskPlace) returnWaits() bool {
+	_, reviews := p.step.(worker.Reviewing)
+	return p.kept != nil && !reviews
 }
 
 // current is the task's place now. It refuses a task in a step crew can't load.
