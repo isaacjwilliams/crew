@@ -106,6 +106,24 @@ func TestCheckResolved(t *testing.T) {
 		wt.git("push", "-qf", "origin", testBranch)
 		squashedDifferently(t, f)
 	}
+	// The base already has the change of the task's commit that looks like its parent's.
+	alikeCommitInBase := func(t *testing.T, f testCrew) {
+		alikeCommits(t, f)
+		f.pushFromElsewhere(t, "main", "sort.go", gitRepo{t, f.worktree()}.git("show", "HEAD:sort.go")+"\n")
+	}
+	// The parent was rebased, with changes, and the task's branch merged that in.
+	rebasedParentMergedIn := func(t *testing.T, f testCrew) {
+		wt, old := gitRepo{t, f.worktree()}, f.tipOf(t, parentBranch)
+		wt.git("checkout", "-q", "--detach", old+"~2")
+		for _, file := range []string{"parent.go", "parent2.go"} {
+			wt.commit("reworked", file, "package a // reworked\n")
+			wt.git("commit", "-q", "--amend", "-C", old)
+		}
+		wt.git("push", "-qf", "origin", "HEAD:"+parentBranch)
+		wt.git("checkout", "-q", testBranch)
+		wt.git("merge", "-q", "--no-edit", "-X", "theirs", "origin/"+parentBranch)
+		wt.git("push", "-q", "origin", testBranch)
+	}
 	for name, c := range map[string]struct {
 		stopped func(t *testing.T) (testCrew, Task, gitRepo, worker.Conflict)
 		call    func(wt gitRepo, c worker.Conflict)
@@ -141,6 +159,12 @@ func TestCheckResolved(t *testing.T) {
 			wt.rebaseKeepingBoth(string(c.Onto))
 		}, []string{"the branch holds commits past its base that aren't the task's own, or copies of them: from elsewhere; from elsewhere"}},
 		"a restack of a commit made in the same second as its parent's": {onParent(alikeCommits), func(wt gitRepo, c worker.Conflict) { wt.settle(c) }, nil},
+		"a parent's commit kept in place of the task's that looks like it": {onParent(alikeCommitInBase), func(wt gitRepo, c worker.Conflict) {
+			wt.rebaseKeepingBoth("--onto", string(c.Onto), c.Leaves[0]+"~1")
+		}, []string{"the branch holds commits past its base that aren't the task's own, or copies of them: from elsewhere"}},
+		"a plain rebase of a branch that merged its rebased parent": {onParent(rebasedParentMergedIn), func(wt gitRepo, c worker.Conflict) {
+			wt.rebaseKeepingBoth(string(c.Onto))
+		}, []string{"the branch holds commits past its base that aren't the task's own, or copies of them: from elsewhere; from elsewhere"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, wt, conflict := c.stopped(t)
