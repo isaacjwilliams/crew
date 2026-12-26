@@ -200,6 +200,11 @@ func (h defectHistory) standing() []recordedDefect {
 	return h[slices.IndexFunc(h, func(d recordedDefect) bool { return d.reviewNumber == last }):]
 }
 
+// latest is the last finding raised of the defect, since how that one was settled is
+// what stands. When the last review to raise it has several matched findings of it,
+// that's the first of them.
+func (h defectHistory) latest() Finding { return h[len(h)-1].judged() }
+
 // openFrom is the number of the last review to raise the defect, when that review
 // left it for the user and they haven't decided it since, and otherwise 0. A fix that
 // left something undone for them doesn't count: a repeat of it is the fix not holding.

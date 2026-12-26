@@ -75,20 +75,35 @@ func withOutcomes(outcomes ...worker.Outcome) worker.ReviewAddressed {
 	return worker.ReviewAddressed{Outcomes: outcomes}
 }
 
-// everyKind are findings that between them take every verdict, label and outcome.
+// everyKind are findings that between them take every verdict, label and outcome. The
+// tests name them by number, from 1, and each comment says what everyKindAddressed
+// makes of its finding.
 var everyKind = []Finding{
+	// 1: fixed
 	{Reviewer: reviewerClaude, Severity: SeverityMustFix, Title: claudeFound.Title, Place: claudeFound.Place, Text: claudeFound.Text},
+	// 2: one defect with 1, by the other reviewer
 	{Reviewer: reviewerCodex, Severity: SeverityShouldFix, Title: codexFound.Title, Place: codexFound.Place, Text: codexFound.Text, PreExisting: true},
+	// 3: repeats one still with the user
 	{Reviewer: reviewerClaude, Severity: SeverityMustFix, Title: "Pages are still cached twice", Repeats: "1"},
+	// 4: flipped
 	{Reviewer: reviewerClaude, Severity: SeverityMustFix, Title: "The lock is held", Repeats: "2", Flipped: true},
+	// 5: repeats one the user has decided since
 	{Reviewer: reviewerCodex, Severity: SeverityMustFix, Title: "Old pages still stay", Repeats: "3"},
+	// 6: flipped, and decided since
 	{Reviewer: reviewerCodex, Severity: SeverityMustFix, Title: "A retry still loops", Repeats: "4", Flipped: true, PreExisting: true},
+	// 7: its author holds it at nitpick, so not flipped
 	{Reviewer: reviewerCodex, Severity: SeverityShouldFix, Title: "A new lock leaks", Repeats: "2", Flipped: true},
+	// 8: proposed
 	{Reviewer: reviewerClaude, Severity: SeverityMustFix, Title: "An old crash", PreExisting: true},
+	// 9: disputed
 	{Reviewer: reviewerClaude, Severity: SeverityShouldFix, Title: "A race"},
+	// 10: uncertain
 	{Reviewer: reviewerClaude, Severity: SeverityShouldFix, Title: "A slow scan"},
+	// 11: recorded
 	{Reviewer: reviewerClaude, Severity: SeverityNitpick, Title: "A commit's message"},
+	// 12: about the PR's description
 	{Reviewer: reviewerClaude, Severity: SeverityFixLater, Title: "The PR names no limit"},
+	// 13: one defect with 3, which the user still has
 	{Reviewer: reviewerCodex, Severity: SeverityShouldFix, Title: "Cached pages double up"},
 }
 
@@ -246,6 +261,29 @@ func TestAReturnThatDoesntSettleTheFindingsIsRefused(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Two findings of one defect are settled alike when their outcomes say the same, but
+// for their labels and which of them is still open from an earlier review.
+func TestSettledAlike(t *testing.T) {
+	fixed := FindingOutcome{Kind: OutcomeFixed, Verdict: VerdictAgree, Severity: SeverityMustFix, Handling: inCommits("abc1234")}
+	left := FindingOutcome{Kind: OutcomeLeftForUser, Verdict: VerdictAgree, Severity: SeverityMustFix, Handling: leftForThem}
+	with := func(o FindingOutcome, change func(o *FindingOutcome)) FindingOutcome { change(&o); return o }
+	for name, c := range map[string]struct {
+		a, b FindingOutcome
+		want bool
+	}{
+		"only the labels differ": {fixed, with(fixed, func(o *FindingOutcome) { o.PreExisting = true }), true},
+		"another severity":       {fixed, with(fixed, func(o *FindingOutcome) { o.Severity = SeverityShouldFix }), false},
+		"another commit":         {fixed, with(fixed, func(o *FindingOutcome) { o.Handling = inCommits("def5678") }), false},
+		"more instances":         {fixed, with(fixed, func(o *FindingOutcome) { o.Instances = 2 }), false},
+		"another why":            {left, with(left, func(o *FindingOutcome) { o.Why = "it's large" }), false},
+		"one is still open":      {left, with(left, func(o *FindingOutcome) { o.Handling = worker.Handling{StillOpenFrom: 1} }), true},
+	} {
+		if got := settledAlike(c.a, c.b); got != c.want {
+			t.Errorf("%s: settled alike is %v, want %v", name, got, c.want)
+		}
 	}
 }
 

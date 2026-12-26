@@ -6,6 +6,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -35,7 +36,7 @@ func readReviewAddressed(step worker.AddressingReview) reading {
 				}
 				outcomes, results = append(outcomes, outcome), append(results, outcome)
 			}
-			next, err := d.afterAddressing(step, r, review.settledBy(outcomes).judged())
+			next, err := d.afterAddressing(step, r, review.withOutcomes(outcomes).judged())
 			return next, results, err
 		}
 	})
@@ -62,8 +63,9 @@ func (r recordedReview) findingIDs() map[int]string {
 	return ids
 }
 
-// settledBy is the review as it reads once outcomes are on record.
-func (r recordedReview) settledBy(outcomes []*FindingOutcome) recordedReview {
+// withOutcomes is the review as it reads once outcomes are on record. Of the records
+// it gives the findings, only the payload is set.
+func (r recordedReview) withOutcomes(outcomes []*FindingOutcome) recordedReview {
 	r.findings = slices.Clone(r.findings)
 	for _, o := range outcomes {
 		i := slices.IndexFunc(r.findings, func(f recordedFinding) bool { return f.ID == o.Finding })
@@ -79,7 +81,7 @@ func (d driver) afterAddressing(step worker.AddressingReview, r worker.ReviewAdd
 	switch {
 	case review.Clean():
 		return stepMove{"Clean", step.Clean(r)}, nil
-	case !review.fixedMustOrShouldFix(): // the Claude reviewer failed
+	case !review.fixedMustOrShouldFix(): // so it isn't clean because the Claude reviewer failed
 		return stepMove{"Incomplete", step.Incomplete(r)}, nil
 	}
 	_, left, err := d.nextInPass()
@@ -133,7 +135,7 @@ func checkReviewAddressed(d driver, records []Record, r worker.ReviewAddressed) 
 	}
 	errs = append(errs, checkNamedOnce(len(ids), named))
 
-	settled := review.settledBy(outcomes)
+	settled := review.withOutcomes(outcomes)
 	for _, f := range settled.findings {
 		if f.outcome == nil {
 			continue // it's left out, or refused above
@@ -157,14 +159,20 @@ func checkReviewAddressed(d driver, records []Record, r worker.ReviewAddressed) 
 
 // settledAlike says whether the outcomes of two findings of one defect say the same,
 // as "How matched findings agree" in plans/worker-state-machine.md has it. Each keeps
-// labels of its own. Of a defect still open from an earlier review, only the finding
-// that repeats it says so, and any other says why it's left for the user.
+// labels of its own.
 func settledAlike(a, b FindingOutcome) bool {
 	if a.Verdict != b.Verdict || a.Severity != b.Severity || a.Kind != b.Kind {
 		return false
 	}
-	stillOpen := a.StillOpenFrom > 0 || b.StillOpenFrom > 0
-	return stillOpen || a.sentence() == b.sentence()
+	if a.StillOpenFrom > 0 || b.StillOpenFrom > 0 {
+		// Both are left for the user. The one that repeats the earlier finding says it's
+		// still open from there, and the other says why.
+		return true
+	}
+	did, also := a.Handling, b.Handling
+	sameCommits := slices.Equal(did.Commits, also.Commits)
+	did.Commits, also.Commits = nil, nil
+	return sameCommits && reflect.DeepEqual(did, also)
 }
 
 // checkWhoSettles checks that f, with the author's outcome, leaves the user what's
@@ -172,23 +180,24 @@ func settledAlike(a, b FindingOutcome) bool {
 // that an earlier review settled as not a defect. Once they've decided it, the author
 // acts on it as on any other.
 func checkWhoSettles(earlier []recordedReview, f recordedFinding) error {
-	var latest Finding
-	if repeats := f.Finding().Repeats; repeats != "" {
-		latest = latestOfDefect(earlier, repeats)
+	raised, held := f.Finding(), f.judged() // as its reviewer raised it, and as the author holds it
+	var was Finding                         // the earlier finding it repeats
+	openFrom := 0                           // the review that left was for the user, while they haven't decided it
+	flips := false                          // whether crew would flip it at the severity the author holds
+	if before := f.historyBefore(earlier); len(before) > 0 {
+		was = before.latest()
+		if held.Repeats != "" { // the author keeps the mark
+			openFrom, flips = before.openFrom(), held.repeating(was).Flipped
+		}
 	}
-	kept, openFrom, flips := f.judged(), 0, false
-	if kept.Repeats != "" {
-		openFrom, flips = f.historyBefore(earlier).openFrom(), kept.repeating(latest).Flipped
-	}
-	outcome := kept.Outcome
-	switch {
-	case f.Finding().Flipped && !kept.Flipped && flips:
-		return fmt.Errorf("it drops the label flipped, but keeps the label repeat at %s, and a repeat held there of a finding that was settled as not a defect is flipped", kept.Severity)
-	case openFrom > 0 && outcome.StillOpenFrom != openFrom:
+	switch did := held.Outcome; {
+	case raised.Flipped && !held.Flipped && flips:
+		return fmt.Errorf("it drops the label flipped, but keeps the label repeat at %s, and a repeat held there of a finding that was settled as not a defect is flipped", held.Severity)
+	case openFrom > 0 && did.StillOpenFrom != openFrom:
 		return fmt.Errorf("it repeats one that review %d left for the user, who hasn't decided it, so it's still theirs: its kind is '%s', with still_open_from %d", openFrom, OutcomeLeftForUser, openFrom)
-	case openFrom == 0 && outcome.StillOpenFrom > 0:
-		return fmt.Errorf("it gives still_open_from %d, but it repeats no finding that the user still has to decide", outcome.StillOpenFrom)
-	case (kept.Flipped || flips) && !latest.Decided && outcome.Kind != OutcomeLeftForUser:
+	case openFrom == 0 && did.StillOpenFrom > 0:
+		return fmt.Errorf("it gives still_open_from %d, but it repeats no finding that the user still has to decide", did.StillOpenFrom)
+	case (held.Flipped || flips) && !was.Decided && did.Kind != OutcomeLeftForUser:
 		return fmt.Errorf("an earlier review settled it as not a defect, and the user hasn't decided it since, so it's theirs: its kind is '%s'", OutcomeLeftForUser)
 	}
 	return nil
@@ -249,7 +258,7 @@ func reviewFindingsTold(t Task) (string, error) {
 	told := fmt.Sprintf("Automated review %d read `%s..%s`. The PR's fork point is `%s`.\n", r.Number, r.From, r.Head, r.Fork)
 	for _, f := range review.findings {
 		finding, before := f.Finding(), f.historyBefore(earlier)
-		told += "\n" + finding.asRaised() + "- Raised by: " + finding.Reviewer + "\n"
+		told += "\n" + f.asRaised() + "- Raised by: " + finding.Reviewer + "\n"
 		if labels := finding.labels(); len(labels) > 0 {
 			told += "- Labels: " + strings.Join(labels, ", ") + "\n"
 		}

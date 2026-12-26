@@ -41,7 +41,9 @@ These stay with the user until they've decided them, so don't change the code fo
 - a finding whose `flipped` label you keep, with the `why` `verdict changed since review <N>`. So is any other repeat you hold at must fix or should fix of a finding an earlier review settled as not a defect;
 - a finding about the PR's description. crew can't take a new description from this step yet. Say in its `why` what the description should say instead.
 
-A repeat of a decision of the user's (`crew show {{TASK}}` lists them under Decisions), or of one of their comments or notes in a review round, is the user's too, unless they've decided it since: leave it for them, with a `why` that says which. Once the user has decided the earlier finding, act on the repeat at the severity you agree, like any other finding. Any other repeat, an earlier fix that didn't hold say, is settled as usual.
+One more kind goes to the user: a finding that raises again what they have already ruled on, in a decision (`crew show {{TASK}}` lists them under Decisions) or in a comment or note of a review round. Leave it for them, with a `why` that names what they said, unless they've since decided this very finding or the one it repeats.
+
+Once the user has decided the finding that another repeats, act on the repeat at the severity you agree, like any other. A repeat of anything else, an earlier fix that didn't hold say, is settled as usual.
 
 The rest turn on two terms:
 
