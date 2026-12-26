@@ -924,7 +924,7 @@ func TestACallIsToldWhyTheTaskCameToItsStep(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			task := f.taskAt(t, worker.HandingOver{})
-			d := driver{Crew: f.Crew, task: task, prompt: func(_ Task, s worker.Caller) (string, error) { return testPrompt(s.Name()), nil }}
+			d := driver{Crew: f.Crew, task: task, prompt: testStepPrompt}
 			if err := d.ownMove(worker.HandingOver{}, stepMove{"RefusedEvidence", step}, "no evidence"); err != nil {
 				t.Fatal(err)
 			}
@@ -1077,14 +1077,18 @@ func TestDriverSaysHowACallItRunsAgainEnded(t *testing.T) {
 // Whatever the wording, a call is told each reason, question and answer, and what
 // to do about it, and the limit's question names the step and holds the last reasons of each kind.
 func TestWhatCallsAndTheLimitsQuestionSay(t *testing.T) {
+	task := newTestCrew(t, "git").task(t)
 	for name, c := range map[string]struct {
 		text  string
 		holds []string
 	}{
-		"a refusal":              {refusalTold(noResultDirty), []string{noResultDirty, "Put that right", "return"}},
-		"an answer":              {answerTold("Keep the flag?", "Drop it."), []string{"Keep the flag?", "Drop it.", "Carry on with the step", "return"}},
-		"a call stopped":         {stoppedTold, []string{"The user stopped", "Carry on from what it left", "return"}},
-		"a call cut short":       {cutShortTold, []string{"cut short", "Carry on from what it left", "return"}},
+		"a refusal":                     {refusalTold(noResultDirty), []string{noResultDirty, "Put that right", "return"}},
+		"an answer":                     {answerTold("Keep the flag?", "Drop it."), []string{"Keep the flag?", "Drop it.", "Carry on with the step", "return"}},
+		"a call stopped":                {stoppedTold, []string{"The user stopped", "Carry on from what it left", "return"}},
+		"a call cut short":              {cutShortTold, []string{"cut short", "Carry on from what it left", "return"}},
+		"a call that picks up the task": {carryOnTaskTold(task), []string{testTask, "already has work on its branch", "Carry on from its task file", "and its branch"}},
+		"a call that picks up rounds": {startFromRoundsTold(task, []ReviewRound{{Round: Round{Number: 3}}, {Round: Round{Number: 5}}}),
+			[]string{testTask, "already has work on its branch", "rounds: 3 and 5", "Goal, Acceptance criteria, Out of scope and Decisions", "Don't read the whole task file or review the branch first"}},
 		"a question of refusals": {tries{count: 3, refused: noResultDirty}.question("observing"), []string{"3", "observing", noResultDirty}},
 		"a question of all":      {tries{count: 3, refused: noResult, failed: overloaded, died: exitedMidTurn}.question("observing"), []string{"3", "observing", noResult, overloaded, exitedMidTurn}},
 	} {
