@@ -108,16 +108,18 @@ func (d driver) removeUnfinished(p *Project, wt string) error {
 // removePartial removes a folder at wt that git was killed while it made or
 // removed, and so won't remove as a worktree. It's git's when the clone still
 // lists it, or when it's empty, as git makes it. Any other folder may be
-// someone's, and stays.
+// someone's, and stays. When the folder is gone already, only git's lock on it
+// is left to undo.
 func (p *Project) removePartial(wt string) error {
-	if !p.listsWorktree(wt) {
+	if exists(wt) && !p.listsWorktree(wt) {
 		os.Remove(wt) // fails unless it's empty
 		return nil
 	}
 	if err := os.RemoveAll(wt); err != nil {
 		return worktreeWait(fmt.Sprintf("its last setup didn't finish, and crew couldn't remove what that left: %v", err))
 	}
-	// While it's locked, git neither forgets it nor makes another there.
+	// While it's locked, git neither forgets it nor makes another there. Unlocked
+	// last, so that git still lists it if crew is stopped partway.
 	gitOK(p.Repo(), "worktree", "unlock", wt)
 	return nil
 }

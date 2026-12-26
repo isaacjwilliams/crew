@@ -375,6 +375,12 @@ func TestDriverMakesAgainAWorktreeItWasStoppedMaking(t *testing.T) {
 				t.Fatal(err)
 			}
 		}},
+		"with its folder gone since": {moved, func(t *testing.T, f testCrew) {
+			locked(t, f)
+			if err := os.RemoveAll(f.worktree()); err != nil {
+				t.Fatal(err)
+			}
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
