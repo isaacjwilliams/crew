@@ -260,19 +260,35 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 	switch s := place.step.(type) {
 	case worker.Exhaling:
 		if d.task.PrePRReviewOff() {
-			return &stepMove{"Skipped", s.Skipped()}, nil
+			return &stepMove{moveSkipped, s.Skipped()}, nil
 		}
 	case worker.Observing:
 		if d.task.PrePRReviewOff() {
-			return &stepMove{"Skipped", s.Skipped()}, nil
+			return &stepMove{moveSkipped, s.Skipped()}, nil
 		}
 	case worker.SecurityReviewing:
+		if !s.ReviewOwed && d.committedAtStep(place.records) {
+			return &stepMove{moveCommitted, s.Committed()}, nil
+		}
+		// Findings still open are dealt with before anything is reviewed again.
+		if open := openFindings(place.records); len(open) > 0 {
+			return &stepMove{"Found", s.Found(worker.SecurityReviewed{Findings: open})}, nil
+		}
 		if d.task.Risk() != RiskHigh {
-			return &stepMove{"Skipped", s.Skipped()}, nil
+			return &stepMove{moveSkipped, s.Skipped()}, nil
 		}
 	case worker.GatheringEvidence:
-		if !s.ReviewOwed && d.committedWhileGathering(place.records) {
+		// First, so a review owed for a commit made here is owed after the
+		// security review too.
+		if !s.ReviewOwed && d.committedAtStep(place.records) {
 			return &stepMove{moveCommitted, s.Committed()}, nil
+		}
+		if d.owesSecurity(place.records) {
+			return &stepMove{moveSecurityOwed, s.SecurityOwed()}, nil
+		}
+	case worker.OpeningPR:
+		if d.owesSecurity(place.records) {
+			return &stepMove{moveSecurityOwed, s.SecurityOwed()}, nil
 		}
 	case worker.CheckingSize:
 		next, err := d.checkSize(s)

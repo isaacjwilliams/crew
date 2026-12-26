@@ -119,3 +119,22 @@ func headsMoved(records []Record, calls map[string]bool) []headMove {
 	}
 	return moves
 }
+
+// moveSkipped leaves a pass before the PR that the task doesn't run, and
+// moveSecurityOwed goes back to its security review.
+const (
+	moveSkipped      = "Skipped"
+	moveSecurityOwed = "SecurityOwed"
+)
+
+// owesSecurity says whether the task has to go to its security review before it
+// goes on to its PR: a finding is still open, or it's high risk with no review on
+// record, as when it was raised since. With its PR open, the hand-over asks for a
+// missing review.
+func (d driver) owesSecurity(records []Record) bool {
+	if len(openFindings(records)) > 0 {
+		return true
+	}
+	_, reviewed := securityReviewRecord(records)
+	return !reviewed && d.task.Risk() == RiskHigh && d.task.PR() == ""
+}

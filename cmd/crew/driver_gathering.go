@@ -1,7 +1,8 @@
 package main
 
 // What the driver does with a call of GatheringEvidence, the step that runs
-// each acceptance criterion's check and changes no code.
+// each acceptance criterion's check, and with one of any step that changes no
+// code (worker.ChangesNoCode) but moved the branch or left edits.
 
 import (
 	"errors"
@@ -44,7 +45,7 @@ func headStayed(from, now string) error {
 	if now == "" || now == from { // driver.check refuses a head crew couldn't read
 		return nil
 	}
-	return fmt.Errorf("the branch's head moved from %s to %s during the call, and this step changes no code. crew leaves the branch as it is now, so run every criterion's check again on that", from, now)
+	return fmt.Errorf("the branch's head moved from %s to %s during the call, and this step changes no code. crew leaves the branch as it is now, so do this step again on that", from, now)
 }
 
 // checkGathered checks what a call says of the criteria's checks: each
@@ -162,12 +163,12 @@ func (d driver) afterGathering(step worker.GatheringEvidence, r worker.Gathered)
 	return stepMove{"AllHeldForReview", step.AllHeldForReview(r, review)}, nil
 }
 
-// committedWhileGathering says whether the branch's own work has changed since the
-// task came to GatheringEvidence, which changes no code: a call committed, or
-// someone did while a question was open, say. A change crew can't rule out
+// committedAtStep says whether the branch's own work has changed since the task
+// came to the step it's at, one that changes no code: a call committed, or someone
+// did while a question was open, say. A change crew can't rule out
 // counts, but a clean restack or merge of the base changes none of the work.
 // Call it with no call open.
-func (d driver) committedWhileGathering(records []Record) bool {
+func (d driver) committedAtStep(records []Record) bool {
 	entries := entriesInOrder(records)
 	i := len(entries) - 1
 	for i > 0 && sameStep(records, entries[i-1], entries[i]) {
@@ -189,7 +190,7 @@ func (d driver) committedWhileGathering(records []Record) bool {
 // step's call left, or found, in the worktree, where crew leaves them: they may
 // be work nobody else has. It records the call's end too. asked is false when
 // there are none.
-func (d driver) askAboutEdits(step worker.GatheringEvidence, ended CallEnded, got returned) (asked bool, err error) {
+func (d driver) askAboutEdits(step worker.ChangesNoCode, ended CallEnded, got returned) (asked bool, err error) {
 	edits, err := uncommitted(d.task.Worktree())
 	if err != nil || edits == "" {
 		return false, nil // ended.Why says when crew couldn't look

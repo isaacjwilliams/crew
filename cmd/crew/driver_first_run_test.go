@@ -269,8 +269,7 @@ func TestDriverRunsThePassesATaskAsksFor(t *testing.T) {
 	}{
 		"off, below high risk": {[]string{"risk: medium", "pre_pr_review: no"}, []string{"Implemented", "Skipped", "Under", "Skipped", "Skipped"}, []string{"implementing", "gathering-evidence"}},
 		"on, below high risk":  {[]string{"risk: medium", "pre_pr_review: yes"}, []string{"Implemented", "Exhaled", "Under", "Nothing", "Skipped"}, []string{"implementing", "exhaling", "observing", "gathering-evidence"}},
-		// Its next call is the security review's, which the driver has no prompt for yet.
-		"off, at high risk": {[]string{"risk: high", "pre_pr_review: no"}, []string{"Implemented", "Exhaled", "Under", "Nothing"}, []string{"implementing", "exhaling", "observing"}},
+		"off, at high risk":    {[]string{"risk: high", "pre_pr_review: no"}, []string{"Implemented", "Exhaled", "Under", "Nothing", "Nothing"}, []string{"implementing", "exhaling", "observing", "security-reviewing", "gathering-evidence"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
