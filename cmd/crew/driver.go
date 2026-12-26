@@ -26,8 +26,9 @@ type driver struct {
 	// inbox holds what commands ask of the driver as it runs (steer). A command
 	// that carries out its own order has none.
 	inbox *inbox
-	// waitsOn is what the task waits on, for a stop's reply to name: "" unless the
-	// driver has just found it out.
+	// waitsOn is what the task waits on, or "" when crew doesn't know. drive sets it
+	// once no step can be run, and a stop once it has picked up a call. Only a stop
+	// that's refused reads it, for its reply (notHeld).
 	waitsOn string
 }
 
@@ -72,7 +73,10 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 		d.waitsOn, err = d.takeSteps()
 		// Before the push, which a command needn't wait for.
 		if d.carryOutOrders() {
-			continue // a release gives the driver more to do
+			// The order may have changed what's to be done, so what failed before it is
+			// noted, and the next pass finds out whether it still does.
+			d.noteWait("a command had the driver go on after an error", err)
+			continue
 		}
 		d.syncWithOrigin()
 		if d.inbox.closeIfEmpty() {

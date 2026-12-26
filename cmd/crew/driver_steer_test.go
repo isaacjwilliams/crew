@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -157,6 +158,26 @@ func TestAStopDuringCrewsWorkHoldsTheNextCall(t *testing.T) {
 	wantMoves(t, task, "Nothing", moveStop)
 	if len(a.started) != 1 {
 		t.Errorf("%d calls started, want the first alone", len(a.started))
+	}
+}
+
+// What failed just before a stop is in drive.log, since the driver then exits as held.
+func TestAStopAfterAnErrorKeepsTheErrorInTheLog(t *testing.T) {
+	f := newTestCrew(t, "git")
+	step := worker.AddressingObserver{}
+	task := f.taskAt(t, step)
+	var stop func() string
+	err := f.drive(task, watched(t), func(Task, worker.Caller) (string, error) {
+		stop = f.orders(t, task, doStop)
+		return "", errors.New("no prompt to give")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantSaid(t, stop(), stoppedAt(task, step))
+	log, err := os.ReadFile(filepath.Join(f.runsDir(task), "drive.log"))
+	if err != nil || !strings.Contains(string(log), "no prompt to give") {
+		t.Errorf("drive.log holds %q (%v), want the error", log, err)
 	}
 }
 

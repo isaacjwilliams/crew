@@ -38,7 +38,9 @@ func (d driver) review(p taskPlace, step worker.Reviewing) error {
 // reviewer, and Codex beside it when CODEX_REVIEW is on. Neither is shown the
 // other's findings. earlier is the file of the PR's earlier reviews, or "" for
 // none. It gives no review when the Claude reviewer's call left the step
-// instead, by asking a question say, or once the user has ended the task.
+// instead, by asking a question say, once the user has ended the task, or when a
+// command has given the driver an order: advance carries that out, and the review
+// starts over.
 //
 // The Claude reviewer's report is on record, so it's there for the next driver
 // when this one stops. Codex's isn't, so the next driver runs Codex again. What

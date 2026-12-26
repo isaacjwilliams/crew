@@ -20,16 +20,20 @@ const (
 	doRelease = "release" // go on from where a stop held it
 )
 
+// steerWithin is how long a command tries to reach a task's driver, or to take its
+// lock, before it gives up.
+const steerWithin = 5 * time.Second
+
 // steer has o carried out on t, and says what was done. The driver that runs t does
 // it. With none running, steer does it itself, holding the driver lock, and starts a
 // driver for a task it released. When a driver holds the lock but doesn't answer,
 // steer does nothing.
 func (c *Crew) steer(t Task, a agent.Agent, o order) (did string, err error) {
-	deadline := time.Now().Add(driverHearsIn)
+	deadline := time.Now().Add(steerWithin)
 	for ; time.Now().Before(deadline); time.Sleep(readEvery) {
 		held, err := c.driverLock(t)
 		if err == nil {
-			d := driver{Crew: c, task: t, agent: a}
+			d := driver{Crew: c, task: t, agent: a} // no prompt: an order starts no call
 			did, err := d.carryOut(o)
 			held.Close() // before the new driver takes it
 			if err == nil && o.Do == doRelease {
@@ -63,15 +67,15 @@ func (d driver) startDriver() {
 // carryOutOrders answers the orders in the driver's inbox, and says whether it did
 // any of them, rather than refuse them all: the driver may then have more to do.
 // Call it only while no call of the driver's own runs, nor Codex.
-func (d driver) carryOutOrders() (did bool) {
+func (d driver) carryOutOrders() (acted bool) {
 	for {
 		o, ok := d.inbox.next()
 		if !ok {
-			return did
+			return acted
 		}
-		said, err := d.carryOut(o.order)
-		d.inbox.answerNext(said, err)
-		did = did || err == nil
+		did, err := d.carryOut(o.order)
+		d.inbox.answerNext(did, err)
+		acted = acted || err == nil
 	}
 }
 
@@ -95,40 +99,35 @@ func (d driver) stop() (did string, err error) {
 	if err != nil {
 		return "", err
 	}
-	said := codexMayRun(p.records) // what the reply ends with
+	caveats := codexMayRun(p.records) // what the reply ends with
 	if p.open != nil && d.pickUpBeforeStop(p) {
-		err := d.pickUp(p)
-		if w, waits := onlyWaits(err); waits {
-			d.waitsOn = w.on
-		} else if err != nil {
-			return "", fail("%s isn't held, and the next driver tries again: %v%s", d.task.ID(), err, said)
+		call := *p.open
+		if p, err = d.pickUpNow(p); err != nil {
+			return "", fail("%v%s", err, caveats)
 		}
-		said = d.ended(*p.open) + said
-		if p, err = d.current(); err != nil {
-			return "", err
-		}
+		caveats = d.endedNote(call) + caveats
 		if p.open != nil { // its return waits, not on record yet
-			return "", fail("%v%s", d.notHeld(p), said)
+			return "", fail("%v%s", d.notHeld(p), caveats)
 		}
 	}
 	stopped, err := d.hold(p)
 	if err != nil {
-		return "", fail("%v%s", err, said)
+		return "", fail("%v%s", err, caveats)
 	}
 	at := fmt.Sprintf("%s is stopped at %s", d.task.ID(), stopped.Then.Name())
 	if p.open != nil {
-		if err := d.endOpenCall(); err != nil {
-			return "", fail("%s, but no call can start, not even after a release, until crew can end this one: %v%s", at, err, said)
+		if err := d.endStoppedCall(); err != nil {
+			return "", fail("%s, but no call can start, not even after a release, until crew can end this one: %v%s", at, err, caveats)
 		}
-		said = d.ended(*p.open) + said
+		caveats = d.endedNote(*p.open) + caveats
 	}
-	return at + ", with no call running." + said, nil
+	return at + ", with no call running." + caveats, nil
 }
 
-// pickUpBeforeStop says whether the call left open at p is picked up before the task
-// is held, since a stop would drop what it returned (reasonToEnd): the call was done.
-// One made on another host, or for a task that has ended, is cut short whether or not
-// the task is held.
+// pickUpBeforeStop says whether to pick up the call left open at p before the task is
+// held. A call that was done is, since pickUp drops what a held task's call returned.
+// So is one made on another host, or for a task that has ended: pickUp cuts those
+// short either way. A call whose output crew can't read counts as not done.
 func (d driver) pickUpBeforeStop(p taskPlace) bool {
 	if _, stopped := p.step.(worker.Stopped); stopped {
 		return false
@@ -141,8 +140,23 @@ func (d driver) pickUpBeforeStop(p taskPlace) bool {
 	return err == nil && said.progress.Done()
 }
 
-// endOpenCall ends the task's open call, if it has one, and records its end.
-func (d driver) endOpenCall() error {
+// pickUpNow picks up the call left open at p, as any driver would, and gives back
+// where the task is then. A wait is no failure: it comes only once everything the
+// call started has ended, and goes in waitsOn.
+func (d *driver) pickUpNow(p taskPlace) (taskPlace, error) {
+	err := d.pickUp(p)
+	if w, waits := onlyWaits(err); waits {
+		d.waitsOn = w.on
+	} else if err != nil {
+		return p, fail("%s isn't held, and the next driver tries again: %v", d.task.ID(), err)
+	}
+	return d.current()
+}
+
+// endStoppedCall ends the call that a stopped task still has open, if it has one.
+// The task has to be at Stopped already: that's what has pickUp drop what the call
+// returned (reasonToEnd), rather than take it.
+func (d driver) endStoppedCall() error {
 	p, err := d.current()
 	if err != nil || p.open == nil {
 		return err
@@ -150,9 +164,9 @@ func (d driver) endOpenCall() error {
 	return d.pickUp(p)
 }
 
-// ended is what a stop says of a call that another driver left, once crew has picked
+// endedNote is what a stop says of a call that another driver left, once crew has picked
 // it up.
-func (d driver) ended(call Record) string {
+func (d driver) endedNote(call Record) string {
 	if host := call.Called().Host; host != d.Host {
 		return fmt.Sprintf(" Its call %s was made on %s, where crew can't end what it started.", call.ID, host)
 	}
@@ -226,7 +240,7 @@ func (d driver) release() (did string, err error) {
 	if !ok {
 		return "", fail("%s isn't stopped: it's at %s", d.task.ID(), p.step.Name())
 	}
-	if err := d.endOpenCall(); err != nil {
+	if err := d.endStoppedCall(); err != nil {
 		return "", fail("%s isn't released: %v", d.task.ID(), err)
 	}
 	if err := d.ownMove(stopped, stepMove{moveReleased, stopped.Released("")}, ""); err != nil {
