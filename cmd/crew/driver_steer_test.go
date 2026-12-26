@@ -633,6 +633,44 @@ func TestAStopHoldsAReview(t *testing.T) {
 	}
 }
 
+// A stop and a release first make the task's worktree when it isn't on this machine.
+// When crew can't make it, they're refused, and the task stays where it is.
+func TestSteeringATaskWhoseWorktreeIsntHere(t *testing.T) {
+	step := worker.Observing{}
+	for name, c := range map[string]struct {
+		at      worker.Step
+		do      string
+		did     func(Task) string
+		refused string // TASK standing for the task's ID, and WHY for why there's no worktree
+		move    string
+	}{
+		"a stop": {step, doStop, func(task Task) string { return stoppedAt(task, step) },
+			"refused: TASK isn't held: it's at observing, and crew couldn't make its worktree: WHY. The next driver goes on from there.", moveStop},
+		"a release": {worker.Stop(step), doRelease, func(task Task) string { return task.ID() + " is released, and goes on at observing" },
+			"refused: TASK isn't released, since crew couldn't make its worktree: WHY", moveReleased},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			recordSteps(t)
+			task := f.taskAt(t, c.at)
+			head := gitRepo{t, task.Worktree()}.git("rev-parse", "HEAD")
+			f.movesHere(t, task)
+			inTheWay := f.worktree()
+			if err := os.WriteFile(inTheWay, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			why := "crew makes it at " + inTheWay + ", and something else is there: move it or remove it"
+			wantSaid(t, f.steerNow(task, watched(t), c.do), strings.NewReplacer("TASK", task.ID(), "WHY", why).Replace(c.refused))
+			wantMoves(t, task)
+
+			os.Remove(inTheWay)
+			wantSaid(t, f.steerNow(task, watched(t), c.do), c.did(task))
+			wantMoves(t, task, c.move)
+			f.wantWorktree(t, task, head)
+		})
+	}
+}
+
 // A command does nothing behind a driver that holds the task and doesn't answer.
 // Nor does that driver, should it wake up, do what the command gave up on.
 func TestSteeringATaskWhoseDriverIsStuck(t *testing.T) {

@@ -201,6 +201,11 @@ func (d driver) hold(p taskPlace) (worker.Stopped, error) {
 	if !calls || p.returnWaits() {
 		return worker.Stopped{}, d.notHeld(p)
 	}
+	// With no driver running, nothing has made sure of it yet, and the move names the
+	// branch's head.
+	if err := d.needWorktree(); err != nil {
+		return worker.Stopped{}, fail("%s isn't held: it's at %s, and crew couldn't make its worktree: %v. The next driver goes on from there.", d.task.ID(), step.Name(), err)
+	}
 	stopped := worker.Stop(step)
 	return stopped, d.ownMove(step, stepMove{moveStop, stopped}, "")
 }
@@ -242,6 +247,10 @@ func (d driver) release() (did string, err error) {
 	}
 	if err := d.endStoppedCall(); err != nil {
 		return "", fail("%s isn't released: %v", d.task.ID(), err)
+	}
+	// No driver makes the worktree of a task that's stopped.
+	if err := d.needWorktree(); err != nil {
+		return "", fail("%s isn't released, since crew couldn't make its worktree: %v", d.task.ID(), err)
 	}
 	if err := d.ownMove(stopped, stepMove{moveReleased, stopped.Released("")}, ""); err != nil {
 		return "", err
