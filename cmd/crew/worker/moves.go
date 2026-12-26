@@ -58,7 +58,7 @@ func (s SecurityReviewing) Nothing(SecurityReviewed) GatheringEvidence {
 	return GatheringEvidence{ReviewOwed: s.ReviewOwed}
 }
 
-// The risk isn't high, and no finding is open.
+// No finding is open, and the risk isn't high or a review is on record already.
 func (s SecurityReviewing) Skipped() GatheringEvidence {
 	return GatheringEvidence{ReviewOwed: s.ReviewOwed}
 }

@@ -238,6 +238,20 @@ func TestASecurityReviewRecordedDuringTheFixingCall(t *testing.T) {
 	}
 }
 
+// A security review someone records while the review step waits on a question, as
+// when its call can't run /security-review, is the task's review: once the
+// question is answered the task moves on, and reviews nothing again.
+func TestASecurityReviewRecordedDuringTheReviewsQuestion(t *testing.T) {
+	f, task, _ := securityTask(t)
+	f.asksAndIsAnswered(t, task, worker.SecurityReviewing{ReviewOwed: true}, "Who runs /security-review?", "I ran it, and recorded it.")
+	add(t, task, Record{Payload: &SecurityReview{Findings: "One finding, fixed."}})
+	before := len(recordsAfter(t, task, 0))
+	f.driveTurns(t, task, takingTurns(t))
+	if got, want := stepsSince(t, task, before), []string{`Skipped: gathering-evidence {"review_owed":true}`}; !slices.Equal(got, want) {
+		t.Errorf("the task moved by %q, want %q", got, want)
+	}
+}
+
 // A review refused for a commit is asked for its return again in its own
 // session, which holds what it found.
 func TestASecurityReviewRefusedForACommitKeepsItsSession(t *testing.T) {

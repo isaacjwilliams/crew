@@ -278,7 +278,9 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 		if open, ok := openSecurityFindings(place.records); ok {
 			return &stepMove{"Found", s.Found(worker.SecurityReviewed{Findings: open.SecurityFindings().Findings})}, nil
 		}
-		if d.task.Risk() != RiskHigh {
+		// A review on record is the task's, even one somebody ran while this step
+		// waited on a question: another would only take its place.
+		if _, reviewed := securityReviewRecord(place.records); reviewed || d.task.Risk() != RiskHigh {
 			return &stepMove{moveSkipped, s.Skipped()}, nil
 		}
 	case worker.GatheringEvidence:
