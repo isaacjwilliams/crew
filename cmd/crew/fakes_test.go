@@ -895,7 +895,7 @@ type fakeGH struct {
 	Reactions []string // each reaction crew added, as "EYES IC_5": its content and its comment's node ID
 	Opened    []string // the PRs gh pr view --web opened in the browser
 	Browser   string   // the browser gh's config names, which gh config get browser prints
-	Runs      []ciRun  // the GitHub Actions runs on testBranch
+	Runs      []ciRun  // the GitHub Actions runs on testBranch, newest first
 }
 
 // fakeComment is a conversation comment, a review or an inline comment as the
@@ -985,8 +985,12 @@ func (g *fakeGH) run(args []string, dir string, stdin io.Reader, stdout, stderr 
 	if _, ok := match(args, "auth", "status"); ok {
 		return true, nil
 	}
-	if _, ok := match(args, "run", "list", "--branch", testBranch, "--limit", "100", "--json", "*"); ok {
-		return true, json.NewEncoder(stdout).Encode(g.Runs)
+	if took, ok := match(args, "run", "list", "--branch", testBranch, "--limit", "*", "--json", "*"); ok {
+		limit, err := strconv.Atoi(took[0])
+		if err != nil {
+			return true, err
+		}
+		return true, json.NewEncoder(stdout).Encode(g.Runs[:min(limit, len(g.Runs))])
 	}
 	branch, list := match(args, "pr", "list", "--head", "*", "--state", "all", "--json", "url", "--jq", ".[0].url // empty")
 	view, viewing := match(args, "pr", "view", "*", "--json", "*")

@@ -47,10 +47,10 @@ func (r ciRun) String() string {
 	return fmt.Sprintf("%d (%s, attempt %d: %s)", r.ID, r.Workflow, r.Attempt, cmp.Or(r.Conclusion, r.Status))
 }
 
-// ciRuns are the GitHub Actions runs on the task's branch, newest first. CI that
-// runs elsewhere has none.
+// ciRuns are the GitHub Actions runs on the task's branch, newest first: up to
+// 1000, the most GitHub lists for a branch. CI that runs elsewhere has none.
 func (d driver) ciRuns() ([]ciRun, error) {
-	out, err := d.gh("run", "list", "--branch", d.task.Branch(), "--limit", "100", "--json", "databaseId,workflowName,headSha,attempt,status,conclusion")
+	out, err := d.gh("run", "list", "--branch", d.task.Branch(), "--limit", "1000", "--json", "databaseId,workflowName,headSha,attempt,status,conclusion")
 	if err != nil {
 		return nil, err
 	}

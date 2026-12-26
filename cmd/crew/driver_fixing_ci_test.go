@@ -129,6 +129,21 @@ func TestRedCITheBranchCausedIsFixed(t *testing.T) {
 	}
 }
 
+// The call is told of a red commit's runs however many newer ones the branch has.
+func TestTheCallIsToldOfRunsBehindManyNewerOnes(t *testing.T) {
+	f, task, wt, red := redTask(t)
+	newer := make([]ciRun, 150)
+	for i := range newer {
+		newer[i] = ciRun{ID: 100 + i, Workflow: "suites", Head: strings.Repeat("0", 40), Attempt: 1, Status: "completed", Conclusion: "success"}
+	}
+	f.fakes.gh.Runs = append(newer, f.fakes.gh.Runs...)
+	turns, _ := fixesRedCI(wt, red)
+	started := f.driveTurns(t, task, takingTurns(t, turns...))
+	if told := "Its GitHub Actions runs: 7 (suites, attempt 1: failure)."; !strings.Contains(started[0].Prompt, told) {
+		t.Errorf("the call was told\n%s\nwant %q", started[0].Prompt, told)
+	}
+}
+
 // Red CI the branch didn't cause takes one call and is handed over at once. The
 // round doesn't count, and the PR says whom the red CI waits on, if anyone.
 func TestRedCITheBranchDidntCauseIsExplained(t *testing.T) {
