@@ -65,7 +65,7 @@ Only the machine named in `host` changes the ledger. On any other, `crew` reads 
 | `done` | a spike's conclusion is recorded (see Kinds of task) | `crew hand-over` |
 | `abandoned` | dropped | you or the lead via `crew set` |
 
-A task a driver runs has the status its step gives it, worked out from its `stepped` records, until its merge or abandon is on record. The `status` in its file is only what it was left with. No command starts a driver yet. `crew set <task> status` gives such a task only a status that can hold, and says what to use instead of any other:
+A task a driver runs has the status its step gives it, worked out from its `stepped` records, until its merge or abandon is on record. The `status` in its file is only what it was left with. No command starts a driver yet. `crew set <task> status` gives such a task only these, and says what to use instead of any other:
 
 - `abandoned` abandons it. Until the driver has made the task's last move, `crew set` takes that back, to the status its step gives.
 - `merged` marks a task that's with you and has no PR (`pr_mode` none) as merged. `crew sync` marks the rest, once their PR merges.

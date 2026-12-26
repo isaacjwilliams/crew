@@ -30,9 +30,9 @@ func endOfTask(records []Record) *taskEnd {
 	return endBy(status.StatusChanged().To)
 }
 
-// endedSince is the last end the user gave the task after the record r, whether or
+// endSince is the last end the user gave the task after the record r, whether or
 // not they've taken it back since, or nil when they gave none.
-func endedSince(records []Record, r Record) *taskEnd {
+func endSince(records []Record, r Record) *taskEnd {
 	at := slices.IndexFunc(records, func(o Record) bool { return o.ID == r.ID })
 	end, ok := newest(records[at+1:], func(o Record) bool {
 		status := o.StatusChanged()
@@ -66,35 +66,34 @@ func (d driver) overNow() (*taskEnd, error) {
 	return endOfTask(records), nil
 }
 
-// endChanged says what became of p's step when the user has ended the task, or
-// taken an abandon back, since p was read. It's empty when they did neither, or
-// crew can't tell.
+// endChanged says what became of p's step when the user has ended the task since p
+// was read, whether or not they've taken that back. It's empty when they haven't,
+// or crew can't tell.
 func (d driver) endChanged(p taskPlace) string {
 	records, err := d.task.Records()
-	if err != nil {
+	if err != nil || endSince(records, p.records[len(p.records)-1]) == nil {
 		return ""
 	}
-	over, since := endOfTask(records), endedSince(records, p.records[len(p.records)-1])
-	switch {
-	case over != nil && since != nil:
+	if over := endOfTask(records); over != nil {
 		return "was left, since " + over.why
-	case over == nil && (p.over != nil || since != nil):
-		return "goes on, since the user took the abandon back"
 	}
-	return ""
+	return "goes on, since the user took the abandon back"
 }
 
-// lastMove makes the move that ends the task, unless the user has taken its end
-// back since p was read. It asks that with the ledger lock held, as crew set
-// writes the undo, so the two never pass each other.
+// lastMove makes the move that ends the task. When the user has taken their
+// abandon back by now, it makes none, and drive's next pass carries on with the
+// step. It looks with the ledger lock held, as crew set writes the undo, so the
+// two never pass each other.
 func (d driver) lastMove(p taskPlace) error {
-	return d.ownMoveWith(p.step, p.over.next, "", func(func(Payload) Record) error {
-		over, err := d.overNow()
-		if err == nil && over == nil {
-			err = errors.New("the user took the abandon back")
-		}
+	defer d.unlock()
+	if err := d.lock(); err != nil {
 		return err
-	})
+	}
+	over, err := d.overNow()
+	if err != nil || over == nil {
+		return err
+	}
+	return d.ownMove(p.step, over.next, "")
 }
 
 // refuseIfOver fails once the task is over. drive then looks at the task again,

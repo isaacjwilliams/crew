@@ -174,11 +174,11 @@ func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) 
 		return d.noEnd(p.step, call, err)
 	}
 	over := endOfTask(records)
-	// The user may have abandoned the task while the call ran, and taken that back
-	// since. crew may have ended the call for it, and can't tell once the driver that
-	// did has died, so the call never counts as one of its step's tries.
+	// A call crew ends for an abandon looks as if it died or failed. By now the user
+	// may have taken the abandon back, and the driver that ended the call may be gone.
+	// So any abandon since the call began cuts it short.
 	if over == nil && (ended.Outcome == callDied || ended.Outcome == callFailed) {
-		over = endedSince(records, call)
+		over = endSince(records, call)
 	}
 	if over != nil {
 		ended.Outcome, ended.Why = callCutShort, over.why

@@ -61,9 +61,9 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 		}
 		rests, err := d.advance(p)
 		if err != nil {
-			// When the user ended the task during this step, or took that back, whatever
-			// failed may no longer be what's to be done. The next pass does what is, and
-			// drive returns any error from that.
+			// When the user ended the task during this step, even if they've taken that
+			// back, whatever failed may no longer be what's to be done. The next pass does
+			// what is, and drive returns any error from that.
 			if since := d.endChanged(p); since != "" {
 				d.noteWait(p.step.Name()+" "+since, err)
 				continue

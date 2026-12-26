@@ -498,29 +498,31 @@ func checkSetDriven(t Task, s Status) error {
 	if err != nil {
 		return err
 	}
-	id, now, atStep := t.ID(), statusFromRecords(records).status, statusOfStep(records)
-	lastMoveMade := atStep.status.Finished()
+	id, now, stepGives := t.ID(), statusFromRecords(records).status, statusOfStep(records)
+	// The driver's last move puts the task in a step whose own status is a finished one.
+	lastMoveMade := stepGives.status.Finished()
+	noPR := t.PR() == "" && t.Get("pr_mode") == "none"
 	switch {
 	case now == Abandoned && !lastMoveMade:
 		switch {
 		case s == Abandoned:
 			return nil
-		case atStep.err != nil:
-			return fail("%s was abandoned, and crew can't tell which status to take it back to: %v", id, atStep.err)
-		case s == atStep.status:
+		case stepGives.err != nil:
+			return fail("%s was abandoned, and crew can't tell which status to take it back to: %v", id, stepGives.err)
+		case s == stepGives.status:
 			return nil
 		}
-		return fail("%s was '%s' when it was abandoned, so that's the only status crew set can take it back to", id, atStep.status)
+		return fail("%s was '%s' when it was abandoned, so that's the only status crew set can take it back to", id, stepGives.status)
 	case now.Finished():
 		return fail("%s is %s, and that's final: open another task for more work on it, with crew new", id, now)
 	case s == Abandoned:
 		return nil
-	case atStep.err != nil:
-		return fail("crew set can only abandon %s: %v", id, atStep.err)
+	case stepGives.err != nil:
+		return fail("crew set can only abandon %s: %v", id, stepGives.err)
 	}
 	only := fmt.Sprintf("%s's step makes it '%s', so crew set can only abandon it", id, now)
 	switch {
-	case now == PROpen && t.PR() == "":
+	case now == PROpen && noPR:
 		if s == Merged {
 			return nil
 		}
@@ -529,7 +531,7 @@ func checkSetDriven(t Task, s Status) error {
 		return fail("%s; crew dismiss %s marks it done", only, id)
 	case t.Kind() == KindSpike:
 		return fail("%s", only)
-	case t.Get("pr_mode") == "none":
+	case noPR:
 		return fail("%s; once it's with the user, crew set can mark it merged", only)
 	}
 	return fail("%s; crew sync marks it merged once its PR is", only)

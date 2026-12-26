@@ -368,7 +368,7 @@ func TestCrewSetOnADrivenTask(t *testing.T) {
 		"at work, to have no PR":  {[]string{"pr_mode: none"}, at(worker.Observing{}), Working, []Status{Abandoned}, only + "'working', so crew set can only abandon it; once it's with the user, crew set can mark it merged"},
 		"waiting on an answer":    {build, at(worker.Asked(worker.Observing{}, "aaaaaaaa")), NeedsInput, []Status{Abandoned}, only + "'needs-input'" + untilSync},
 		"its PR with the user":    {withPR, at(worker.WithUser{}), PROpen, []Status{Abandoned}, only + "'pr-open'" + untilSync},
-		"with the user and no PR": {build, at(worker.WithUser{}), PROpen, []Status{Abandoned, Merged}, only + "'pr-open', so crew set can only abandon it or, as it has no PR, mark it merged"},
+		"with the user and no PR": {[]string{"pr_mode: none"}, at(worker.WithUser{}), PROpen, []Status{Abandoned, Merged}, only + "'pr-open', so crew set can only abandon it or, as it has no PR, mark it merged"},
 		"a spike at work":         {spike, at(worker.Trying{}), Working, []Status{Abandoned}, only + "'working', so crew set can only abandon it"},
 		"a spike whose report waits": {spike, at(reported), Reported, []Status{Abandoned},
 			only + "'reported', so crew set can only abandon it; crew dismiss " + testTask + " marks it done"},

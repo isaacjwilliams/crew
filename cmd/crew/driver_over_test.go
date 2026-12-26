@@ -421,9 +421,6 @@ func TestDriverMakesNoLastMoveOnceTheAbandonIsTakenBack(t *testing.T) {
 	if got := task.Status(); got != NeedsInput {
 		t.Errorf("the task is %s, want needs-input", got)
 	}
-	if want := stopped.Name() + " goes on, since the user took the abandon back"; !strings.Contains(f.driveLog(t), want) {
-		t.Errorf("drive.log holds\n%s\nwant %q in it", f.driveLog(t), want)
-	}
 }
 
 // A step whose work crew gave up for an abandon is carried on with by the same
