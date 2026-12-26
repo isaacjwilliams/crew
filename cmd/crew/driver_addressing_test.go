@@ -654,6 +654,17 @@ func TestAddressingStartsOnTheCommitReviewed(t *testing.T) {
 	}
 }
 
+// With no body on record, the call is told what to start a new one from.
+func TestPRBodyToldWithNoneOnRecord(t *testing.T) {
+	told, err := prBodyTold(newTestCrew(t, "git").task(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "None is on record. Start from the PR's own, without the parts named below."; told != want {
+		t.Errorf("the call is told %q, want %q", told, want)
+	}
+}
+
 // The call reads each finding in its reviewer's words, and of a repeat, how the
 // earlier finding was settled and whether the user has decided it since.
 func TestFindingsAreToldInTheirReviewersWords(t *testing.T) {
