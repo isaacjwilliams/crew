@@ -3,8 +3,9 @@ package main
 // How the driver makes a task's worktree when it isn't on this machine: the task
 // moved here from another, say, or someone removed the folder
 // (plans/worker-state-machine.md, "Another machine"). A task gets one only when
-// the driver is about to work in it. Until then git works on the task's branch
-// in the project's clone.
+// the driver is about to work in it, or a stop or a release needs it to record its
+// move, which names the branch's head there. Until then git works on the task's
+// branch in the project's clone.
 
 import (
 	"cmp"
