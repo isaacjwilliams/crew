@@ -242,12 +242,15 @@ func refusalTold(why string) string {
 }
 
 // cutShortTold tells a call that one before it was cut short, by its death or by
-// crew, so what that one did may be there already. It doesn't say where to look: a
-// resumed session knows, and pickingUpTold tells a fresh worker call.
-const cutShortTold = "A call of this step was cut short. Carry on from what it left, then return."
+// crew.
+const cutShortTold = "A call of this step was cut short. " + carryOnFromWhatItLeft
 
 // stoppedTold tells a call the same of one that the user stopped.
-const stoppedTold = "The user stopped a call of this step. Carry on from what it left, then return."
+const stoppedTold = "The user stopped a call of this step. " + carryOnFromWhatItLeft
+
+// carryOnFromWhatItLeft has a call look for the work of the one before it, which
+// its own session may know nothing of.
+const carryOnFromWhatItLeft = "Its work may be there already, committed or not: check git status and git log --oneline -5. Carry on from what it left, then return."
 
 // answerTold tells a call what was asked at its step, and the answer to act on.
 func answerTold(question, answer string) string {

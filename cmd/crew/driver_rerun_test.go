@@ -1084,8 +1084,8 @@ func TestWhatCallsAndTheLimitsQuestionSay(t *testing.T) {
 	}{
 		"a refusal":                     {refusalTold(noResultDirty), []string{noResultDirty, "Put that right", "return"}},
 		"an answer":                     {answerTold("Keep the flag?", "Drop it."), []string{"Keep the flag?", "Drop it.", "Carry on with the step", "return"}},
-		"a call stopped":                {stoppedTold, []string{"The user stopped", "Carry on from what it left", "return"}},
-		"a call cut short":              {cutShortTold, []string{"cut short", "Carry on from what it left", "return"}},
+		"a call stopped":                {stoppedTold, []string{"The user stopped", "git status and git log", "Carry on from what it left", "return"}},
+		"a call cut short":              {cutShortTold, []string{"cut short", "git status and git log", "Carry on from what it left", "return"}},
 		"a call that picks up the task": {pickUpTaskTold(task), []string{testTask, "already has work on its branch", "Carry on from its task file", "and its branch"}},
 		"a call that picks up rounds": {pickUpRoundsTold(task, []ReviewRound{{Round: Round{Number: 3}}, {Round: Round{Number: 5}}}),
 			[]string{testTask, "already has work on its branch", "rounds: 3 and 5", "Goal, Acceptance criteria, Out of scope and Decisions", "Don't read the whole task file or review the branch first"}},
