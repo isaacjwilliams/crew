@@ -21,7 +21,7 @@ func readReviewAddressed(step worker.AddressingReview) reading {
 			if err != nil {
 				return stepMove{}, nil, err
 			}
-			_, review, err := reviewInHand(records)
+			earlier, review, err := reviewInHand(records)
 			if err != nil {
 				return stepMove{}, nil, err
 			}
@@ -35,7 +35,14 @@ func readReviewAddressed(step worker.AddressingReview) reading {
 				}
 				outcomes, results = append(outcomes, outcome), append(results, outcome)
 			}
-			next, err := d.afterAddressing(step, r, review.withOutcomes(outcomes).judged())
+			settled := review.withOutcomes(outcomes)
+			// The user may have decided or undone something since the return was checked.
+			// When that makes a finding theirs, the call is left with no end on record,
+			// so the next driver checks its return again, and refuses it.
+			if err := checkWhoSettles(earlier, settled); err != nil {
+				return stepMove{}, nil, err
+			}
+			next, err := d.afterAddressing(step, r, settled.judged())
 			return next, results, err
 		}
 	})
@@ -135,17 +142,10 @@ func checkReviewAddressed(d driver, records []Record, r worker.ReviewAddressed) 
 	errs = append(errs, checkNamedOnce(len(ids), named))
 
 	settled := review.withOutcomes(outcomes)
-	for _, f := range settled.findings {
-		if f.outcome == nil {
-			continue // it's left out, or refused above
-		}
-		if err := checkWhoSettles(earlier, f); err != nil {
-			refuse("finding %d: %w", f.Finding().Number, err)
-		}
-	}
+	errs = append(errs, checkWhoSettles(earlier, settled))
 	for _, defect := range settled.defects() {
 		if defect.outcome == nil {
-			continue // as above
+			continue // it's left out, or refused above
 		}
 		for _, f := range defect.matched {
 			if apart := settledApart(*defect.outcome.Outcome(), *f.outcome.Outcome()); len(apart) > 0 {
@@ -182,11 +182,26 @@ func settledApart(a, b FindingOutcome) []string {
 	return apart
 }
 
-// checkWhoSettles checks that f, with the author's outcome, leaves the user what's
+// checkWhoSettles checks that the author's outcomes, which settled has, leave the
+// user the findings that are theirs to decide.
+func checkWhoSettles(earlier []recordedReview, settled recordedReview) error {
+	var errs []error
+	for _, f := range settled.findings {
+		if f.outcome == nil {
+			continue // the return leaves it out, or crew refused its outcome
+		}
+		if err := checkLeftToUser(earlier, f); err != nil {
+			errs = append(errs, fmt.Errorf("finding %d: %w", f.Finding().Number, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// checkLeftToUser checks that f, with the author's outcome, leaves the user what's
 // theirs to decide: a repeat of a finding an earlier review left for them, and one
 // that an earlier review settled as not a defect. Once they've decided it, the author
 // acts on it as on any other.
-func checkWhoSettles(earlier []recordedReview, f recordedFinding) error {
+func checkLeftToUser(earlier []recordedReview, f recordedFinding) error {
 	raised, held := f.Finding(), f.judged() // as its reviewer raised it, and as the author holds it
 	var was Finding                         // the earlier finding it repeats
 	openFrom := 0                           // the review that left was for the user, while they haven't decided it

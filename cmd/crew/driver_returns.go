@@ -26,9 +26,9 @@ type stepMove struct {
 type returned struct {
 	question string
 	// next is the move the result leads to, and what the result puts on record
-	// with it. It's asked for as the move is made, since some steps' moves depend on
-	// the task too, and so do AddressingReview's records: an outcome's record names
-	// its finding's.
+	// with it. It's asked for as the move is made, under the ledger lock, since some
+	// steps' moves depend on the task too, and so do AddressingReview's records: an
+	// outcome's record names its finding's. When it fails, nothing goes on record.
 	next    func(driver) (stepMove, []Payload, error)
 	asks    *resultQuestion   // in place of next, for a result that has crew ask a question
 	news    func(Task) string // what leads hear of the task once next is made, nil for nothing

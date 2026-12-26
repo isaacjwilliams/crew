@@ -1,9 +1,11 @@
 package main
 
 import (
+	"encoding/json"
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -257,26 +259,82 @@ func TestARepeatRaisedToMustFixIsTheUsers(t *testing.T) {
 	wantRefusal(t, err, "finding 1: an earlier review settled it as not a defect, and the user hasn't decided it since, so it's theirs: its kind is 'left for the user'")
 }
 
-// The user may take a decision back while the call runs. The finding is theirs again,
-// so crew refuses the fix.
-func TestADecisionTakenBackDuringTheCallCounts(t *testing.T) {
+// fixingADecided is a task whose review raised a repeat of a finding the user has
+// decided. takeBack takes that decision back, and fix is a call's turn, which fixes
+// the repeat all the same.
+func fixingADecided(t *testing.T) (f testCrew, task Task, takeBack func(), fix func() string) {
+	t.Helper()
 	f, task, wt := addressingTask(t, nil, Finding{Reviewer: reviewerCodex, Severity: SeverityMustFix, Title: "Old pages still stay", Repeats: "3"})
 	_, review, err := reviewInHand(recordsAfter(t, task, 0))
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.advanceOnce(t, task, takingTurns(t, func() string {
+	takeBack = func() {
 		add(t, task, Record{Payload: &UserDecided{Finding: review.findings[0].Finding().Repeats, Undone: true}})
+	}
+	fix = func() string {
 		fixed := agrees(SeverityMustFix, OutcomeFixed, inCommits(wt.commit("Drop old pages", "pages.go", "package a\n")))
 		fixed.Repeat = true
 		return returning(withOutcomes(fixed))
-	}))
-
-	records := recordsAfter(t, task, 0)
-	want := "finding 1: it repeats one that review 1 left for the user, who hasn't decided it, so it's still theirs: its kind is 'left for the user', with still_open_from 1"
-	if end := records[len(records)-1].CallEnded(); end == nil || end.Why != want {
-		t.Errorf("the task's last record is %+v, want its call's end, refused for %q", records[len(records)-1].Payload, want)
 	}
+	return f, task, takeBack, fix
+}
+
+// notTheirsToFix is why crew refuses fix's return once the decision is taken back.
+const notTheirsToFix = "finding 1: it repeats one that review 1 left for the user, who hasn't decided it, so it's still theirs: its kind is 'left for the user', with still_open_from 1"
+
+// refusedForTheDecision checks that the task's last record is its call's end, refused
+// since the decision was taken back.
+func refusedForTheDecision(t *testing.T, task Task) {
+	t.Helper()
+	records := recordsAfter(t, task, 0)
+	if end := records[len(records)-1].CallEnded(); end == nil || end.Why != notTheirsToFix {
+		t.Errorf("the task's last record is %+v, want its call's end, refused for %q", records[len(records)-1].Payload, notTheirsToFix)
+	}
+}
+
+// A decision the user takes back while the call runs counts when crew checks its
+// return.
+func TestADecisionTakenBackDuringTheCallCounts(t *testing.T) {
+	f, task, takeBack, fix := fixingADecided(t)
+	f.advanceOnce(t, task, takingTurns(t, func() string { takeBack(); return fix() }))
+	refusedForTheDecision(t, task)
+}
+
+// One the user takes back once crew has checked the return counts too: crew records
+// nothing of the return, and the next driver refuses it.
+func TestADecisionTakenBackAfterTheCheckCounts(t *testing.T) {
+	f, task, takeBack, fix := fixingADecided(t)
+	var once sync.Once
+	swapReading(t, func(step worker.AddressingReview) reading {
+		return func(b json.RawMessage) (returned, error) {
+			got, err := readReviewAddressed(step)(b)
+			check, next := got.stepCheck, got.next
+			got.stepCheck = func(d driver, records []Record) error {
+				defer once.Do(takeBack)
+				return check(d, records)
+			}
+			got.next = func(d driver) (stepMove, []Payload, error) {
+				if d.ledgerLock == nil {
+					t.Error("crew looks at who settles each finding again without the ledger lock, so another decision could still land before the move")
+				}
+				return next(d)
+			}
+			return got, err
+		}
+	})
+	a := takingTurns(t, fix)
+
+	d, p := f.driverOf(t, task, a)
+	if _, err := d.advance(p); err == nil || !strings.HasSuffix(err.Error(), "couldn't record the move from addressing-review: "+notTheirsToFix) {
+		t.Errorf("the driver says %v, want that it couldn't record the move, for %q", err, notTheirsToFix)
+	}
+	records := recordsAfter(t, task, 0)
+	if last := records[len(records)-1]; last.UserDecided() == nil {
+		t.Errorf("the task's last record is %+v, want the decision taken back", last.Payload)
+	}
+	f.advanceOnce(t, task, a)
+	refusedForTheDecision(t, task)
 }
 
 // Two findings of one defect are settled apart in each field whose values differ, but
