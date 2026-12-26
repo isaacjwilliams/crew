@@ -51,14 +51,16 @@ func TestSecurityFindingsAreOpenUntilAReviewFollowsThem(t *testing.T) {
 	}
 }
 
-// The last review to settle the last findings stands over the others, even when a
-// clock put back has it timed earliest.
-func TestTheLastSecurityReviewToSettleTheFindingsStands(t *testing.T) {
+// Once the driver has recorded anything of the task, the last security review
+// recorded stands over the others, even when a clock put back has it timed
+// earliest.
+func TestTheLastSecurityReviewStandsOnceTheDriverHasRecords(t *testing.T) {
 	found := &SecurityFindings{Findings: []string{"A token in a log line."}}
 	last := &SecurityReview{Findings: "A token in a log line. Fixed."}
 	for name, written := range map[string][]Payload{
 		"after one from before the findings": {&SecurityReview{Findings: "Nothing found."}, found, last},
 		"after another that settles them":    {found, &SecurityReview{Findings: "Dealt with."}, last},
+		"after another, with no findings":    {&Stepped{Step: "observing", Move: "Under"}, &SecurityReview{Findings: "Nothing found."}, last},
 	} {
 		for _, merged := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s, merged %v", name, merged), func(t *testing.T) {
@@ -69,7 +71,7 @@ func TestTheLastSecurityReviewToSettleTheFindingsStands(t *testing.T) {
 					t.Fatal(err)
 				}
 				if r, ok := securityReviewRecord(records); !ok || r.SecurityReview().Findings != last.Findings {
-					t.Errorf("the security review on record is %+v, want the last to settle the findings", r.Payload)
+					t.Errorf("the security review on record is %+v, want the last recorded", r.Payload)
 				}
 			})
 		}

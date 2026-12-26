@@ -38,16 +38,8 @@ func lastSecurityFindings(records []Record) (Record, bool) {
 }
 
 // openSecurityFindings is the record of the task's last security findings, while
-// no security review settles them.
+// no security review comes after them.
 func openSecurityFindings(records []Record) (Record, bool) {
-	last, found := lastSecurityFindings(records)
-	return last, found && !slices.ContainsFunc(records, last.settledBy)
-}
-
-// settledBy says whether review is a security review written after r's findings,
-// which says what was done about them. It goes by what the review says it comes
-// after (setAfter), so neither a clock nor a merge of two clones' records
-// changes the answer.
-func (r Record) settledBy(review Record) bool {
-	return review.SecurityReview() != nil && slices.Contains(review.After, r.ID)
+	last, ok := lastDriverRecord(records, func(r Record) bool { return r.SecurityFindings() != nil || r.SecurityReview() != nil })
+	return last, ok && last.SecurityFindings() != nil
 }

@@ -45,17 +45,13 @@ func (t Task) AwaitsSecurityReview() (bool, error) {
 	return !reviewed || open, nil
 }
 
-// securityReviewRecord is the newest security review recorded through crew, if
-// there is one. Once there are findings on record, the last review to settle them
-// stands, whatever the reviews' times.
+// securityReviewRecord is the task's last security review recorded through crew,
+// if there is one. It goes by the records' order once the driver has recorded
+// anything of the task, and by time before that.
 func securityReviewRecord(records []Record) (Record, bool) {
-	if found, ok := lastSecurityFindings(records); ok {
-		replaced := func(review Record) bool {
-			return slices.ContainsFunc(records, func(r Record) bool { return slices.Contains(r.After, review.ID) })
-		}
-		if r, ok := newest(records, func(r Record) bool { return found.settledBy(r) && !replaced(r) }); ok {
-			return r, true
-		}
+	isReview := func(r Record) bool { return r.SecurityReview() != nil }
+	if slices.ContainsFunc(records, Record.isDrivers) {
+		return lastDriverRecord(records, isReview)
 	}
-	return newest(records, func(r Record) bool { return r.SecurityReview() != nil })
+	return newest(records, isReview)
 }
