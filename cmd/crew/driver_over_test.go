@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -384,4 +385,68 @@ func TestDriverMovesNoBranchForAnOverTasksCallFromAnotherHost(t *testing.T) {
 		t.Errorf("the branch here is at %s, want it left at %s", here, started)
 	}
 	wantMoves(t, task, "Merged")
+}
+
+// takeBack has crew set take the task's abandon back to status. It leaves the
+// ledger unlocked, as crew does when it exits.
+func takeBack(t *testing.T, c *Crew, status Status) {
+	t.Helper()
+	defer c.unlock()
+	if err := cmdSet(c, []string{testTask, "status", string(status)}); err != nil {
+		t.Error(err)
+	}
+}
+
+// An abandon the user takes back while the driver waits for the ledger lock, to
+// make the last move, holds: the task stays at its step.
+func TestDriverMakesNoLastMoveOnceTheAbandonIsTakenBack(t *testing.T) {
+	f := newTestCrew(t, "git")
+	stopped := worker.Stop(worker.Observing{})
+	task := f.taskAt(t, stopped)
+	end(t, task, Abandoned)
+	user := f.another()
+	if err := user.lock(); err != nil {
+		t.Fatal(err)
+	}
+	var once sync.Once
+	f.fakes.onSleep = func(time.Duration) {
+		once.Do(func() { takeBack(t, user, NeedsInput) })
+	}
+
+	if err := f.driveWith(task, watched(t)); err != nil {
+		t.Fatal(err)
+	}
+	wantMoves(t, task)
+	if got := task.Status(); got != NeedsInput {
+		t.Errorf("the task is %s, want needs-input", got)
+	}
+	if want := stopped.Name() + " goes on, since the user took the abandon back"; !strings.Contains(f.driveLog(t), want) {
+		t.Errorf("drive.log holds\n%s\nwant %q in it", f.driveLog(t), want)
+	}
+}
+
+// A step whose work crew gave up for an abandon is carried on with by the same
+// driver, when the user has taken the abandon back by the time it gave up.
+func TestDriverCarriesOnWithAStepAbandonedAndTakenBack(t *testing.T) {
+	f := newTestCrew(t, "git")
+	allowGroups(t)
+	task := f.taskAt(t, worker.Observing{})
+	var once sync.Once
+	swapReading(t, func(worker.Step) reading {
+		return func(json.RawMessage) (returned, error) {
+			return returned{next: movesTo(stepMove{"Stop", worker.Stop(worker.Observing{})}), work: func(d driver) (err error) {
+				once.Do(func() {
+					end(t, task, Abandoned)
+					err = d.refuseIfOver()
+					takeBack(t, f.another(), Working)
+				})
+				return err
+			}}, nil
+		}
+	})
+
+	if err := f.driveWith(task, watched(t, agenttest.Returns(foundNone))); err != nil {
+		t.Fatal(err)
+	}
+	wantMoves(t, task, "Stop")
 }

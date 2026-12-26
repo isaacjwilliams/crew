@@ -6,6 +6,7 @@ package main
 
 import (
 	"errors"
+	"slices"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
@@ -29,6 +30,18 @@ func endOfTask(records []Record) *taskEnd {
 	return endBy(status.StatusChanged().To)
 }
 
+// endedSince is the last end the user gave the task after the record r, whether or
+// not they've taken it back since, or nil when they gave none.
+func endedSince(records []Record, r Record) *taskEnd {
+	at := slices.IndexFunc(records, func(o Record) bool { return o.ID == r.ID })
+	for _, later := range slices.Backward(records[at+1:]) {
+		if status := later.StatusChanged(); status != nil && endBy(status.To) != nil {
+			return endBy(status.To)
+		}
+	}
+	return nil
+}
+
 // endBy is how a task ends when its status is set to s, or nil when s doesn't
 // end it.
 func endBy(s Status) *taskEnd {
@@ -49,6 +62,37 @@ func (d driver) overNow() (*taskEnd, error) {
 		return nil, err
 	}
 	return endOfTask(records), nil
+}
+
+// endChanged says what became of p's step when the user has ended the task, or
+// taken an abandon back, since p was read. It's empty when they did neither, or
+// crew can't tell.
+func (d driver) endChanged(p taskPlace) string {
+	records, err := d.task.Records()
+	if err != nil {
+		return ""
+	}
+	over, since := endOfTask(records), endedSince(records, p.records[len(p.records)-1])
+	switch {
+	case over != nil && since != nil:
+		return "was left, since " + over.why
+	case over == nil && (p.over != nil || since != nil):
+		return "goes on, since the user took the abandon back"
+	}
+	return ""
+}
+
+// lastMove makes the move that ends the task, unless the user has taken its end
+// back since p was read. It asks that with the ledger lock held, as crew set
+// writes the undo, so the two never pass each other.
+func (d driver) lastMove(p taskPlace) error {
+	return d.ownMoveWith(p.step, p.over.next, "", func(func(Payload) Record) error {
+		over, err := d.overNow()
+		if err == nil && over == nil {
+			err = errors.New("the user took the abandon back")
+		}
+		return err
+	})
 }
 
 // refuseIfOver fails once the task is over. drive then looks at the task again,
