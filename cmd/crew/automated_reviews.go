@@ -329,9 +329,11 @@ type Finding struct {
 	// Matched are the review's later findings of the same defect, when the author
 	// matched any (recordedDefect.judged). The finding then stands for the defect:
 	//   - Flipped, PreExisting and Decided are true when they are for any of them.
-	//   - Severity and Outcome are the first finding's, so a difference in another's
-	//     is lost. No record is refused for one: AddressingReview's check of its
-	//     return is to refuse it (plans/worker-state-machine.md, "The steps").
+	//   - Severity and Outcome are the first finding's, but a defect left for the user
+	//     is still open from an earlier review when any of them is. Any other
+	//     difference is lost. No record is refused for one: AddressingReview's check of
+	//     its return is to refuse it ("How matched findings agree" in
+	//     plans/worker-state-machine.md).
 	//   - The rest is the first finding's alone. For the others' reviewers, words
 	//     and Repeats, go over ofDefect.
 	Matched []Finding `json:"-"`
