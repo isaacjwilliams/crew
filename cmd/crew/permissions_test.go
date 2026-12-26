@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -46,7 +47,12 @@ func launchPermissions(t *testing.T) map[string]*object {
 		}
 		return o.child("permissions")
 	}
+	reading, err := parseJSON([]byte(readOnlySettings))
+	if err != nil {
+		t.Fatal(err)
+	}
 	return map[string]*object{
+		"observer":  reading.(*object).child("permissions"),
 		"lead":      read("lead/.claude/settings.json"),
 		"goal lead": built(c.goalLeadSettings(p)),
 		"worker":    built(c.workerSettings(p)),
@@ -58,7 +64,11 @@ func launchPermissions(t *testing.T) map[string]*object {
 // command, as Claude Code's docs describe it: a rule without * matches the
 // command exactly; * matches any text, spaces included, wherever it sits; and a
 // trailing " *" that is the rule's only * also matches the command without it.
+// Bash alone matches every command.
 func ruleMatches(rule, command string) bool {
+	if rule == "Bash" {
+		return true
+	}
 	pattern, ok := strings.CutPrefix(rule, "Bash(")
 	if !ok {
 		return false
@@ -149,6 +159,7 @@ func TestRuleMatchesAsClaudeCodeDocumentsIt(t *testing.T) {
 		rule, command string
 		want          bool
 	}{
+		{"Bash", "git push", true},
 		{"Bash(git push)", "git push", true},
 		{"Bash(git push)", "git push origin", false},
 		{"Bash(git log *)", "git log", true},
@@ -167,6 +178,17 @@ func TestRuleMatchesAsClaudeCodeDocumentsIt(t *testing.T) {
 	want := []string{"git log a", "sort", "echo 'x;y'", "head -3", "wc", "ls", "pwd", "true 2>&1 &>/tmp/x"}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("subcommands = %q; want %q", got, want)
+	}
+}
+
+// The observer gets no tool that can change anything. A rule that names a tool
+// whole refuses every use of it, even one the user's own settings or the repo's allow.
+func TestObserverMayOnlyRead(t *testing.T) {
+	deny, _ := launchPermissions(t)["observer"].get("deny")
+	for _, tool := range []string{"Bash", "Edit", "Write", "NotebookEdit"} {
+		if !slices.Contains(deny.([]any), any(tool)) {
+			t.Errorf("the observer's settings don't deny %s", tool)
+		}
 	}
 }
 
@@ -199,7 +221,7 @@ func TestNoSessionAllowsAForcePushToAnotherRefOrAWriteOrAProgram(t *testing.T) {
 		"git grep --open-files-in-pager=sh x",
 		"git fetch --upload-pack='sh -c x' origin",
 	} {
-		for _, s := range []string{"lead", "goal lead", "worker", "gardener"} {
+		for _, s := range []string{"lead", "goal lead", "worker", "gardener", "observer"} {
 			v := permissionFor(sessions[s], line)
 			t.Logf("%-9s | %-100s | %s", s, line, v)
 			if strings.HasPrefix(v, "allowed") {

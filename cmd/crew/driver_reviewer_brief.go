@@ -78,11 +78,11 @@ func (b reviewerBrief) freshCopy() error {
 	return nil
 }
 
-// reviewCopies holds the copies of t's branch that its reviewers read, beside its
-// worktree. Whoever runs the reviewers removes it once the review is over.
+// reviewCopies holds the copies of t's branch that its reviewers and its observer
+// read, beside its worktree. Whoever runs them removes it once they're done.
 func reviewCopies(t Task) string { return t.Worktree() + ".review" }
 
-func reviewCopy(t Task, reviewer string) string { return filepath.Join(reviewCopies(t), reviewer) }
+func reviewCopy(t Task, reader string) string { return filepath.Join(reviewCopies(t), reader) }
 
 // copyForReview makes dir a clone of the repo the worktree wt is in, at head and
 // off any branch, in place of what's there. The clone has no remote, so a plain

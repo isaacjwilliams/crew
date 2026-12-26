@@ -47,6 +47,7 @@ Give every commit as its full SHA. Each has to be on the task's branch here.
 - `proven`: the defect's proof. A fix always gives it, and crew refuses a fix without it. Leave it out on any other task.
   - `test`: the commit whose test fails on the defect. It has to be one of the branch's own commits and come before `fix`.
   - `fix`: the commit that makes that test pass.
+- `purpose`: what the change is for, in one sentence. Never empty. crew gives it to the observer, who reads the branch next and hasn't seen your reasoning. So say what the change gives whoever uses it, and leave out how you built it and why.
 - `summary`: what you changed and how, in a few lines, for whoever reads the branch next. crew records it and decides nothing from it. For each run of a review agent of the project's own, add a line under the agent's name as AGENTS.md gives it: `<agent name>: <raised> raised, <taken> taken. <what you didn't take, and why>`.
 
 `question`, in place of a result, when you need a decision from the user. Say what you found, the options you see and which you recommend. Leave it out when you return a result. crew records the question and stops the task until it's answered, then gives you the answer. Return one for:

@@ -53,6 +53,9 @@ func checkImplemented(d driver, records []Record, r worker.Implemented) error {
 			refuse("it doesn't say what its pin commit pins")
 		}
 	}
+	if strings.TrimSpace(r.Purpose) == "" {
+		refuse("it doesn't say what the change is for (purpose)")
+	}
 	return errors.Join(errs...)
 }
 
@@ -86,22 +89,33 @@ func checkExhaled(d driver, records []Record, r worker.Exhaled) error {
 
 // exhaleCommitted says whether a call of the exhale made a commit, the call
 // that returned or one before it: one crew refused, or one that asked a
-// question. It compares the branch's heads at each call's start and end, so a
-// rebase between two calls is never taken for the exhale's work. A call whose
-// end has no head, since crew couldn't tell it, counts for nothing.
+// question.
 func exhaleCommitted(wt string, records []Record) bool {
-	calls := callsOfStep(records, worker.Exhaling{})
-	return slices.ContainsFunc(records, func(r Record) bool {
-		if !calls[r.ID] {
-			return false
-		}
-		end, ok := endOf(records, r.ID)
-		if !ok || end.CallEnded().Head == "" {
-			return false
-		}
-		from, to := r.Called().Head, end.CallEnded().Head
+	return slices.ContainsFunc(headsMoved(records, callsOfStep(records, worker.Exhaling{})), func(m headMove) bool {
 		// A head that only went back added nothing. git can't say so of commits
 		// this clone lacks, which another machine's may have made: those count.
-		return from != to && !gitOK(wt, "merge-base", "--is-ancestor", to, from)
+		return !gitOK(wt, "merge-base", "--is-ancestor", m.to, m.from)
 	})
+}
+
+// A headMove is a call that moved the branch's head: where the head was as the
+// call started, and where as it ended.
+type headMove struct{ from, to string }
+
+// headsMoved are the moves of the branch's head that calls made. Each compares
+// the heads at one call's start and end, so a rebase between two calls is never
+// taken for a call's work. A call whose end has no head, since crew couldn't tell
+// it, counts for nothing.
+func headsMoved(records []Record, calls map[string]bool) []headMove {
+	var moves []headMove
+	for _, r := range records {
+		if !calls[r.ID] {
+			continue
+		}
+		end, ok := endOf(records, r.ID)
+		if ok && end.CallEnded().Head != "" && end.CallEnded().Head != r.Called().Head {
+			moves = append(moves, headMove{r.Called().Head, end.CallEnded().Head})
+		}
+	}
+	return moves
 }

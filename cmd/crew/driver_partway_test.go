@@ -22,12 +22,17 @@ import (
 // the two leaves the next driver to make that call: in the refused call's
 // session, a side call's too, and told every reason.
 func TestDriverMakesTheCallAfterAnotherDriversRefusal(t *testing.T) {
-	for _, step := range []worker.Step{worker.AddressingObserver{}, worker.Observing{}} {
-		t.Run(step.Name(), func(t *testing.T) {
+	for _, c := range []struct {
+		step worker.Step
+		why  string
+	}{
+		{worker.AddressingObserver{}, noResultDirty},
+		{worker.Observing{}, noResult}, // it isn't answerable for the worktree
+	} {
+		t.Run(c.step.Name(), func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			task := f.taskAt(t, step)
+			task := f.taskAt(t, c.step)
 			a := watched(t, agenttest.GivesUp(""), agenttest.Returns(asks))
-			// crew refuses the first return, since this file is left in the worktree.
 			left := filepath.Join(task.Worktree(), "left.txt")
 			a.starting = func(agent.Spec) error { return os.WriteFile(left, nil, 0o644) }
 			// The writes are the first call, its end, then the next call.
@@ -40,8 +45,8 @@ func TestDriverMakesTheCallAfterAnotherDriversRefusal(t *testing.T) {
 				t.Fatal(err)
 			}
 			wantMade(t, callsMade(t, task, a), []made{
-				{"a", callRefused, told(step)},
-				{"a", callReturned, refusalTold(noResultDirty)},
+				{"a", callRefused, told(c.step)},
+				{"a", callReturned, refusalTold(c.why)},
 			})
 		})
 	}
@@ -229,7 +234,9 @@ func TestDriverHoldsAnExhaleAnotherLeftToItsCommits(t *testing.T) {
 		gitRepo{t, task.Worktree()}.commit("simplify")
 		return exhaled(1, 1, "Kept the helper.")
 	}), false)
-	f.driveTurns(t, task, takingTurns(t))
+	if err := f.driveWith(task, takingTurns(t)); err != nil {
+		t.Fatal(err)
+	}
 	if ends := endsOf(t, task, worker.Exhaling{}); len(ends) != 1 || ends[0].Outcome != callReturned {
 		t.Errorf("the exhale's calls ended %+v, want its one return taken", ends)
 	}
@@ -995,7 +1002,9 @@ func TestDriverHoldsAnExhaleToWhatACallOnAnotherHostPushed(t *testing.T) {
 			f := newTestCrew(t, "git")
 			task, wt, _ := f.leftElsewhere(t, worker.Exhaling{})
 			c.since(t, f, wt)
-			f.driveTurns(t, task, takingTurns(t, func() string { return exhaled(1, 1, "Kept the helper.") }))
+			if err := f.driveWith(task, takingTurns(t, func() string { return exhaled(1, 1, "Kept the helper.") })); err != nil {
+				t.Fatal(err)
+			}
 			if end := endsOf(t, task, worker.Exhaling{})[1]; end.Outcome != c.want {
 				t.Errorf("the exhale's return ended %+v, want it %s", end, c.want)
 			}
