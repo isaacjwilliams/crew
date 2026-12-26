@@ -54,6 +54,9 @@ func (p Progress) InputCanClose() bool {
 	return p.returned && !p.running && len(p.queued) == 0
 }
 
+// BetweenTurns is whether a turn has ended and no other is under way.
+func (p Progress) BetweenTurns() bool { return p.returned && !p.inTurn }
+
 // Done is whether the last turn to end is the call's last: no turn is under
 // way, and none is due. One is due for each message until it's taken in, and for
 // each piece of background work until the agent knows that it has ended. So a
