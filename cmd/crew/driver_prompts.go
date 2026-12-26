@@ -10,9 +10,10 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
-// prompts are the steps' prompts, prompts/<step>.md, and what a review's
-// reviewers are given (briefReviewer), prompts/review-*.md. They're built into the
-// binary, so a prompt always explains the result type its call is held to.
+// prompts are the steps' prompts, prompts/<step>.md (ResolvingRestack has
+// Resolving's), and what a review's reviewers are given (briefReviewer),
+// prompts/review-*.md. They're built into the binary, so a prompt always explains the
+// result type its call is held to.
 //
 // Each step's prompt repeats the instructions agents/implementer.md gives for it,
 // for as long as workers run from that file: change both together. A test
@@ -28,7 +29,11 @@ var prompts embed.FS
 // for a step whose prompt is still to come, or when git or the records can't give
 // what the prompt names.
 func stepPrompt(t Task, step worker.Caller) (string, error) {
-	b, err := prompts.ReadFile("prompts/" + step.Name() + ".md")
+	name, conflict := step.Name(), unsettledConflict(step)
+	if conflict != nil {
+		name = worker.Resolving{}.Name() // a restack's conflict is settled the same way
+	}
+	b, err := prompts.ReadFile("prompts/" + name + ".md")
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", fail("crew can't run %s's step %s yet", t.ID(), step.Name())
 	}
@@ -52,8 +57,8 @@ func stepPrompt(t Task, step worker.Caller) (string, error) {
 			return "", err
 		}
 	}
-	if s, ok := step.(worker.Resolving); ok {
-		vals["CONFLICT"] = conflictTold(s.Conflict, t.Branch())
+	if conflict != nil {
+		vals["CONFLICT"] = conflictTold(*conflict, t.Branch())
 	}
 	return fillIn(text, vals), nil
 }

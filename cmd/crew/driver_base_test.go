@@ -76,7 +76,7 @@ func (f testCrew) refusePushes(t *testing.T) (accept func()) {
 }
 
 // callSteps are the steps that check their base before a call the driver makes.
-var callSteps = []string{"observing", "exhaling", "gathering-evidence", "reviewing", "resolving"}
+var callSteps = []string{"observing", "exhaling", "gathering-evidence", "reviewing", "resolving", "resolving-restack"}
 
 // driveOn drives the task, and gives the step whose own work the driver came
 // to: a call of one of callSteps, which a usage limit ends, a hand-over,
@@ -448,10 +448,6 @@ func TestAReleasedConflictIsSettledOffTheBranch(t *testing.T) {
 		"a restack": worker.ResolvingRestack{},
 	} {
 		t.Run(name, func(t *testing.T) {
-			// Neither step has a reading yet. The second call asks, so no move is made from this one.
-			swapReading(t, func(worker.Step) reading {
-				return readAs(func(worker.Resolved) stepMove { return stepMove{} })
-			})
 			f, task := baseCheckedTask(t, true)
 			f.enter(t, task, step)
 			a := watched(t, agenttest.Exits(), agenttest.Returns(asks))

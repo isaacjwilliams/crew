@@ -104,7 +104,9 @@ func (d driver) readyToHandOver(p *Project) (prBodyEdit, error) {
 }
 
 // gatheredSinceConflict says whether every criterion's check has held since a call
-// last settled a conflict. It's true when none ever did.
+// last settled a conflict in Resolving. It's true when none ever did. A restack that a
+// call settled may leave the branch's own work as it was, so for that checkEvidence
+// decides, as after a clean one.
 func gatheredSinceConflict(records []Record) bool {
 	for _, r := range slices.Backward(steppedInOrder(records)) {
 		switch s := r.Stepped(); {

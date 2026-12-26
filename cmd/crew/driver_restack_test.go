@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -225,6 +227,156 @@ func TestARestackThatNeedsJudgmentGoesToACall(t *testing.T) {
 				t.Errorf("base is %s, and base_sha %s; want both as they were", task.Base(), task.Get("base_sha"))
 			}
 		})
+	}
+}
+
+// A restack a call settles leaves the task where a clean one does, however its base
+// moved and whatever stopped crew: with the user, its own commits on the base on origin,
+// its records and its PR as TestATaskWithTheUserFollowsItsParent has them. None of the
+// work crew stopped at is lost, and evidence is gathered again when the task's own work
+// changed.
+func TestARestackACallSettledEndsWhereACleanOneDoes(t *testing.T) {
+	const kept, gathered = false, true
+	moves := append(slices.Clone(allParentMoves), struct {
+		name string
+		move func(t *testing.T, f testCrew) (onto, base string)
+	}{"a base the lead gave", func(t *testing.T, f testCrew) (string, string) {
+		f.otherTask(t, otherBranch)
+		f.giveBase(t, Task{Doc{f.path("projects", "p", "tasks", testTask+".md")}}, otherBranch)
+		return f.tipOf(t, otherBranch), otherBranch
+	}})
+	for name, c := range map[string]struct {
+		stops func(t *testing.T, f testCrew, base string)
+		// call is what the call does before it moves the branch, and after.
+		before, after func(wt gitRepo)
+		own           string            // the task's commits, newest first
+		holds         map[string]string // what origin's branch holds of the work, by file
+		evidence      bool
+	}{
+		"a conflict": {
+			stops: func(t *testing.T, f testCrew, base string) {
+				f.pushFromElsewhere(t, base, "page.go", "package a // the base pages its own way\n")
+			},
+			own: "sort\npage", holds: map[string]string{"page.go": "package a // pages"}, evidence: gathered,
+		},
+		"uncommitted changes": {
+			stops: func(t *testing.T, f testCrew, _ string) {
+				gitRepo{t, f.worktree()}.write("page.go", "package a // half done\n")
+			},
+			before: func(wt gitRepo) { wt.git("commit", "-qam", "half done") },
+			own:    "half done\nsort\npage", holds: map[string]string{"page.go": "package a // half done"}, evidence: gathered,
+		},
+		"uncommitted changes in the way of origin's commits": {
+			stops: func(t *testing.T, f testCrew, _ string) {
+				f.pushFromElsewhere(t, testBranch, "theirs.go", "package a // theirs\n", "theirs2.go", "package a // theirs too\n")
+				gitRepo{t, f.worktree()}.write("theirs.go", "package a // half done\n")
+			},
+			before: func(wt gitRepo) {
+				wt.git("add", "theirs.go")
+				wt.git("commit", "-qm", "half done")
+				wt.rebaseKeepingBoth("origin/" + testBranch)
+			},
+			own:      "half done\nfrom elsewhere\nsort\npage",
+			holds:    map[string]string{"theirs.go": "package a // half done", "theirs2.go": "package a // theirs too"},
+			evidence: gathered,
+		},
+		"a worktree off its branch": {
+			stops: func(t *testing.T, f testCrew, _ string) {
+				gitRepo{t, f.worktree()}.git("switch", "-q", "-c", "elsewhere")
+			},
+			before: func(wt gitRepo) { wt.git("switch", "-q", testBranch) },
+			own:    "sort\npage", evidence: kept,
+		},
+		"a change made in a merge": {
+			stops: func(t *testing.T, f testCrew, _ string) { f.changeInAMerge(t) },
+			after: func(wt gitRepo) { wt.commit("merged", "merged.go", "package a // made in the merge\n") },
+			own:   "merged\nside\nsort\npage", holds: map[string]string{"merged.go": "package a // made in the merge"}, evidence: gathered,
+		},
+	} {
+		for _, m := range moves {
+			t.Run(name+", "+m.name, func(t *testing.T) {
+				f, task, _ := handedOverOnAParent(t)
+				nothingLeftRunning(t)
+				old, wt := task.Get("base_sha"), gitRepo{t, f.worktree()}
+				_, base := m.move(t, f)
+				c.stops(t, f, base)
+				onto := f.tipOf(t, base)
+				pushes := countPushes(t, f)
+				f.enter(t, task, worker.WithUser{})
+				a := takingTurns(t, func() string {
+					conflict := f.toSettle(t, task)
+					if c.before != nil {
+						c.before(wt)
+					}
+					wt.settle(conflict)
+					if c.after != nil {
+						c.after(wt)
+					}
+					return returning(worker.Resolved{Head: worker.Commit(wt.git("rev-parse", "HEAD"))})
+				}, gathersHere(wt))
+				f.driveTurns(t, task, a)
+				f.driveTurns(t, task, a) // finds nothing more to do
+
+				steps := []string{"restacking", "resolving-restack", "handing-over", "with-user"}
+				if c.evidence == gathered {
+					steps = slices.Insert(steps, 3, "gathering-evidence", "handing-over")
+				}
+				wantSteps(t, task, steps...)
+				f.wantOnOrigin(t, base)
+				if n := pushes(); n != 1 {
+					t.Errorf("crew pushed %d times, want once", n)
+				}
+				if own := wt.git("log", "--format=%s", onto+".."+testBranch); own != c.own || !holds(wt.repo, testBranch, onto) {
+					t.Errorf("the branch has\n%s\nover %s; want it there, with the task's own commits:\n%s", own, base, c.own)
+				}
+				for file, want := range c.holds {
+					if got := wt.git("show", testBranch+":"+file); got != want {
+						t.Errorf("%s holds %q, want %q", file, got, want)
+					}
+				}
+				if task.Base() != base || task.Get("base_sha") != onto || task.Get("earlier_base_shas") != old {
+					t.Errorf("base %s, base_sha %s, earlier_base_shas %q; want %s, %s and %s", task.Base(), task.Get("base_sha"), task.Get("earlier_base_shas"), base, onto, old)
+				}
+				// The PR's body is what crew hand-over writes for the task as it is now.
+				body := f.fakes.gh.PRs[0].Body
+				f.fakes.gh.PRs[0].Body = ""
+				f.enter(t, task, worker.HandingOver{})
+				if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
+					t.Fatal(err)
+				}
+				if next := f.fakes.gh.PRs[0].Body; body != next {
+					t.Errorf("the PR's body is\n%s\nwant what the next hand-over writes:\n%s", body, next)
+				}
+			})
+		}
+	}
+}
+
+// A restack crew made while origin refused its push may meet a conflict, with origin still
+// refusing as the next driver starts. The restack reaches origin before the call starts.
+func TestARestackWhosePushWaitedReachesOriginBeforeACall(t *testing.T) {
+	f, task := baseCheckedTask(t, true)
+	wt := gitRepo{t, f.worktree()}
+	parentGetsCommits(t, f)
+	f.enter(t, task, worker.WithUser{})
+	var onOrigin string
+	a := takingTurns(t, func() string {
+		onOrigin = f.originsBranch(t)
+		return f.settles(t, task)()
+	})
+	accept := f.refusePushes(t)
+	f.driveTurns(t, task, a)
+	accept()
+	restacked := wt.git("rev-parse", "HEAD")
+
+	conflictingParent(t, f)
+	refuseOnce := "#!/bin/sh\n[ -e refused ] && exit 0\n: >refused\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(f.origin, "hooks", "pre-receive"), []byte(refuseOnce), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.driveTurns(t, task, a)
+	if onOrigin != restacked {
+		t.Errorf("origin's branch is at %s as the call starts, want %s, where crew's restack left it\ndrive.log:\n%s", onOrigin, restacked, f.driveLog(t))
 	}
 }
 

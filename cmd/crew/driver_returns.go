@@ -115,14 +115,9 @@ var readingOf = func(step worker.Step) reading {
 			got.work = func(d driver) error { return d.settleRedCI(r) }
 		})
 	case worker.Resolving:
-		// It never makes ResolvedAfterReview: JudgingResolution's call has no reading yet.
-		check := func(d driver, records []Record, r worker.Resolved) error {
-			return checkResolved(d, records, s.Conflict, r)
-		}
-		return readResult(check, func(got *returned, r worker.Resolved) {
-			got.next = func(driver) (stepMove, []Payload, error) { return stepMove{moveResolved, s.Resolved(r)}, nil, nil }
-			got.work = func(d driver) error { return d.recordResolved(s.Conflict) }
-		})
+		return readResolved(s.Conflict, func(r worker.Resolved) worker.Step { return s.Resolved(r) })
+	case worker.ResolvingRestack:
+		return readResolved(s.Conflict, func(r worker.Resolved) worker.Step { return s.Resolved(r) })
 	case worker.Trying:
 		return readResult(checkConcluded, func(got *returned, r worker.Concluded) {
 			got.next = func(d driver) (stepMove, []Payload, error) {

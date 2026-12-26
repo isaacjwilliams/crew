@@ -1,10 +1,10 @@
 package main
 
-// Resolving, the step for a merge of the base, or a move of the branch onto it,
-// that crew couldn't make itself. Its call does that, and crew checks where it
-// left the branch. Until that holds, nothing the call did goes to origin
-// (syncWithOrigin). Then the next step's base check pushes the branch and points the
-// PR at its base.
+// Resolving and ResolvingRestack, the steps for a merge of the base, or a move of
+// the branch onto it, that crew couldn't make itself. Their call does that, and crew
+// checks where it left the branch. Until that holds, nothing the call did goes to
+// origin (syncWithOrigin). Then the next step's base check pushes the branch and
+// points the PR at its base.
 
 import (
 	"errors"
@@ -37,6 +37,17 @@ func conflictTold(c worker.Conflict, branch string) string {
    - Don't run a plain `+"`git rebase`"+` or merge the base in: either can bring back commits that aren't the task's, a squash-merged parent's say.
    - A rebase drops what only a merge commit changed, how it resolved a conflict say. Put that back in a commit of its own.
    - `+"`git log --oneline %s..HEAD`"+` should then list the task's own commits and nothing else, with no merge among them.`, c.Onto, c.Was, branch, branch, cut, c.Onto)
+}
+
+// readResolved reads the return of a call that settled c, which takes the task to
+// next's step. It never makes ResolvedAfterReview: JudgingResolution's call has no
+// reading yet.
+func readResolved(c worker.Conflict, next func(worker.Resolved) worker.Step) reading {
+	check := func(d driver, records []Record, r worker.Resolved) error { return checkResolved(d, records, c, r) }
+	return readResult(check, func(got *returned, r worker.Resolved) {
+		got.next = func(driver) (stepMove, []Payload, error) { return stepMove{moveResolved, next(r)}, nil, nil }
+		got.work = func(d driver) error { return d.recordResolved(c) }
+	})
 }
 
 // checkResolved checks that a call settled c: the branch holds the base's commit,

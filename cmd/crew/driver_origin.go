@@ -77,6 +77,8 @@ func unsettledConflict(step worker.Step) *worker.Conflict {
 	switch s := step.(type) {
 	case worker.Resolving:
 		return &s.Conflict
+	case worker.ResolvingRestack:
+		return &s.Conflict
 	case worker.Blocked:
 		return unsettledConflict(s.Then)
 	case worker.Stopped:
