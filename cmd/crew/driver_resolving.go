@@ -75,7 +75,7 @@ func checkResolved(d driver, records []Record, c worker.Conflict, r worker.Resol
 		refuse("the branch lost commits it had: it has to keep each one up to %s", was)
 	}
 	if !c.Merge {
-		errs = append(errs, onlyOwnCommits(wt, start, c.Leaves))
+		errs = append(errs, onlyOwnCommits(wt, start, c))
 	}
 	return errors.Join(append(errs, noMarkersLeft(wt, start, was))...)
 }
@@ -111,9 +111,9 @@ func (d driver) recordResolved(c worker.Conflict) error {
 }
 
 // onlyOwnCommits checks that the branch checked out in the worktree wt holds only
-// the task's own commits past start: no merge, and none of leaves or the commits
-// before them that start lacks, nor a copy a rebase made of one.
-func onlyOwnCommits(wt, start string, leaves []string) error {
+// the task's own commits past start: no merge, and none of those c leaves behind that
+// start lacks, nor a copy a rebase made of one.
+func onlyOwnCommits(wt, start string, c worker.Conflict) error {
 	merges, err := git(wt, "log", "--merges", "--format=%h (%s)", start+"..HEAD")
 	if err != nil {
 		return fmt.Errorf("crew couldn't read the branch's merges: %w", err)
@@ -121,7 +121,7 @@ func onlyOwnCommits(wt, start string, leaves []string) error {
 	if merges != "" {
 		err = fmt.Errorf("the branch holds merges past its base, where only the task's own commits belong: %s", oneLine(merges))
 	}
-	if len(leaves) == 0 {
+	if len(c.Leaves) == 0 {
 		return err
 	}
 	// A copy keeps its author, the time it was written and its subject.
@@ -129,10 +129,18 @@ func onlyOwnCommits(wt, start string, leaves []string) error {
 		out, err := git(wt, append([]string{"log", "--format=%s%x00%an%x00%ae%x00%at"}, commits...)...)
 		return strings.Split(out, "\n"), err
 	}
-	notOwn, errNotOwn := identities(append(slices.Clone(leaves), "--not", start)...)
+	notOwn, errNotOwn := identities(append(slices.Clone(c.Leaves), "--not", start)...)
 	onBranch, errOnBranch := identities("--reverse", start+"..HEAD")
-	if unread := errors.Join(errNotOwn, errOnBranch); unread != nil {
+	// The branch's commits past the ones to leave were the task's own. One can look like a
+	// parent's commit made in the same second, so one like each may stay.
+	own, errOwn := identities(append([]string{string(c.Was), "--not"}, c.Leaves...)...)
+	if unread := errors.Join(errNotOwn, errOnBranch, errOwn); unread != nil {
 		return errors.Join(err, fmt.Errorf("crew couldn't read whose commits the branch holds: %w", unread))
+	}
+	for _, commit := range own {
+		if at := slices.Index(onBranch, commit); at >= 0 {
+			onBranch = slices.Delete(onBranch, at, at+1)
+		}
 	}
 	var kept []string
 	for _, commit := range onBranch {

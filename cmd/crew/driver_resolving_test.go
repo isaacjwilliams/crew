@@ -99,6 +99,13 @@ func TestCheckResolved(t *testing.T) {
 	onParent := func(move func(t *testing.T, f testCrew)) func(t *testing.T) (testCrew, Task, gitRepo, worker.Conflict) {
 		return func(t *testing.T) (testCrew, Task, gitRepo, worker.Conflict) { return stackedConflict(t, move) }
 	}
+	// The task's last commit has the subject, author and time of its parent's.
+	alikeCommits := func(t *testing.T, f testCrew) {
+		wt := gitRepo{t, f.worktree()}
+		wt.git("commit", "-q", "--amend", "-C", f.tipOf(t, parentBranch))
+		wt.git("push", "-qf", "origin", testBranch)
+		squashedDifferently(t, f)
+	}
 	for name, c := range map[string]struct {
 		stopped func(t *testing.T) (testCrew, Task, gitRepo, worker.Conflict)
 		call    func(wt gitRepo, c worker.Conflict)
@@ -132,7 +139,8 @@ func TestCheckResolved(t *testing.T) {
 		}, []string{"the branch holds merges past its base, where only the task's own commits belong: SHA (Merge commit 'SHA' into " + testBranch + ")"}},
 		"a plain rebase once a parent was squashed": {onParent(squashedDifferently), func(wt gitRepo, c worker.Conflict) {
 			wt.rebaseKeepingBoth(string(c.Onto))
-		}, []string{"the branch holds commits past its base that aren't the task's own, or copies of them: from elsewhere to agent/parent; from elsewhere to agent/parent"}},
+		}, []string{"the branch holds commits past its base that aren't the task's own, or copies of them: from elsewhere; from elsewhere"}},
+		"a restack of a commit made in the same second as its parent's": {onParent(alikeCommits), func(wt gitRepo, c worker.Conflict) { wt.settle(c) }, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, wt, conflict := c.stopped(t)
