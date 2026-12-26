@@ -650,13 +650,22 @@ func (c *Crew) checkReadyForUser(p *Project, t Task) error {
 		c.printf("%s\n", raised)
 		c.commit("raise risk " + t.ID())
 	}
+	records, err := t.Records()
+	if err != nil {
+		return fail("can't tell whether this task's security findings are dealt with: %v", err)
+	}
+	settle := fmt.Sprintf("act on its findings, record them with crew record-security-review %s '<what it found, and what you did about each>', then hand over again", t.ID())
+	if _, open := openSecurityFindings(records); open {
+		return refuse("RefusedSecurity", worker.HandingOver.RefusedSecurity,
+			"nothing on record says what was done about what its security review found", ": "+settle)
+	}
 	awaitsSecurity, err := t.AwaitsSecurityReview()
 	if err != nil {
 		return fail("can't tell whether this task's security review is recorded: %v", err)
 	}
 	if awaitsSecurity {
 		return refuse("RefusedSecurity", worker.HandingOver.RefusedSecurity,
-			"no security review recorded, and the task is high risk", fmt.Sprintf(": run /security-review, act on its findings, record them with crew record-security-review %s '<what it found, and what you did about each>', then hand over again", t.ID()))
+			"no security review recorded, and the task is high risk", ": run /security-review, "+settle)
 	}
 	awaits, err := t.AwaitsAutomatedReview(p.Settings["AUTO_REVIEWS"])
 	if err != nil {

@@ -121,7 +121,9 @@ func evidenceLines(t Task, records []Record) []string {
 		}
 		entry(e.heading(criteria), fmt.Sprintf("%s; recorded %s:", ran, stamp(r)), e.Shows)
 	}
-	if r, ok := securityReviewRecord(records); ok {
+	if r, open := openSecurityFindings(records); open {
+		entry(securityReview, fmt.Sprintf("Found %s, with nothing recorded yet of what was done about it:", stamp(r)), numbered(r.SecurityFindings().Findings))
+	} else if r, ok := securityReviewRecord(records); ok {
 		entry(securityReview, fmt.Sprintf("Recorded %s:", stamp(r)), r.SecurityReview().Findings)
 	}
 	return out
