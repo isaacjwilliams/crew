@@ -21,10 +21,10 @@ Return either a `result` or a `question`, never both. Before you return either, 
 - `commits`: an item for each commit named, once, and for no other. Judge each on its own: the branch may have caused the red CI on one and not on another. Each item has these five fields:
   - `commit`: the commit's short SHA, as crew names it.
   - `branch_caused`: true when the branch caused the red CI on that commit, even if a later commit has fixed it since, and false when it didn't. Each true counts toward how many times crew has CI fixed before it asks the user instead. When it's true, the branch must have moved on from that commit, or crew refuses the return. When it's false, the round doesn't count, and the comment says that nothing in the PR caused it. If the branch is still at that commit, crew then has GitHub rerun the failed jobs of each red GitHub Actions run there, once, except a run somebody has rerun already.
-  - `base_fails`: true when `{{BASE}}` fails the same way, so CI can't go green here until it's fixed there. The comment then says that. crew still reruns the GitHub Actions runs as `branch_caused` says. False otherwise. crew refuses it as true beside a true `branch_caused`.
+  - `base_fails`: true when `{{BASE}}` fails the same way. The comment then says so, and that it may need a fix there. crew still reruns the GitHub Actions runs as `branch_caused` says. False otherwise. crew refuses it as true beside a true `branch_caused`.
   - `why`: the cause: what the log showed. It's never empty.
   - `done`: when `branch_caused` is true, what fixed it, and never empty: "Fixed in <short sha>: <what changed, in a line>." When it's false, crew's own words come first in the comment. They say, in this order:
-    - that nothing in the PR caused it, and, with `base_fails`, that `{{BASE}}` fails the same way and needs a fix there;
+    - that nothing in the PR caused it, and, with `base_fails`, that `{{BASE}}` fails the same way and may need a fix there;
     - by workflow, how each rerun on GitHub Actions went, crew's or somebody else's, and which workflows someone needs to rerun. Those are the ones GitHub showed no rerun of though crew asked;
     - when the branch has moved on from the commit, that it has newer commits and CI runs on those. Of the reruns there, it then tells only of any crew asked for before.
 

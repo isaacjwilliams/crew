@@ -242,7 +242,7 @@ func ciComment(ci RedCI, why, done string) string {
 // What the PR is told about red CI the branch didn't cause, in
 // templates/ci-comment.md's words.
 const (
-	baseFails       = "Nothing in this PR caused it: %s fails the same way, so it needs a fix there."
+	baseFails       = "Nothing in this PR caused it: %s fails the same way, so it may need a fix there."
 	notTheBranch    = "Nothing in this PR caused it."
 	newerCommits    = "The branch has newer commits since, and CI runs on those."
 	needsRerun      = "Someone needs to rerun %s."

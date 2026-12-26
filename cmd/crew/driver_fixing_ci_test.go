@@ -329,7 +329,7 @@ func TestDoneAboutCITheBranchDidntCause(t *testing.T) {
 		movedOn bool
 		want    string
 	}{
-		"the base branch is red too":       {rerun, worker.RedCommit{BaseFails: true}, false, notCaused + ": main fails the same way, so it needs a fix there. " + failedAgain},
+		"the base branch is red too":       {rerun, worker.RedCommit{BaseFails: true}, false, notCaused + ": main fails the same way, so it may need a fix there. " + failedAgain},
 		"the branch has newer commits":     {red, worker.RedCommit{}, true, notCaused + ". The branch has newer commits since, and CI runs on those."},
 		"somebody reruns an older commit":  {rerunning, worker.RedCommit{}, true, notCaused + ". The branch has newer commits since, and CI runs on those."},
 		"the call reran other CI":          {nil, worker.RedCommit{Done: "A rerun of test passed."}, false, notCaused + ". A rerun of test passed."},
