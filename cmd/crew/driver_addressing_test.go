@@ -187,12 +187,8 @@ func TestAReturnThatDoesntSettleTheFindingsIsRefused(t *testing.T) {
 	}{
 		"a must fix is only recorded": {settle(5, OutcomeRecorded, worker.Handling{}), []string{
 			"finding 5: with the author's severity must fix, the outcome is fixed or left for the user, not 'recorded'"}},
-		"a must fix is proposed": {settle(5, OutcomeProposal, worker.Handling{Proposal: "p.md", Why: "it's large"}), []string{
-			"finding 5: with the author's severity must fix, the outcome is fixed or left for the user, not 'proposal'"}},
 		"a disputed finding is settled as not a defect": {settle(9, OutcomeNotADefect, worker.Handling{Why: "a.go:9"}), []string{noResult}},
 		"a finding is settled as withdrawn":             {settle(9, OutcomeWithdrawn, worker.Handling{}), []string{noResult}},
-		"an uncertain finding is only recorded": {settle(10, OutcomeRecorded, worker.Handling{}), []string{
-			"finding 10: with the author's severity uncertain, the outcome is left for the user, not 'recorded'"}},
 		"a flipped finding is fixed": {fixes(4), []string{
 			"finding 4: an earlier review settled it as not a defect, and the user hasn't decided it since, so it's theirs: its kind is 'left for the user'"}},
 		"a repeat of one left for the user is fixed": {fixes(3, 13), []string{

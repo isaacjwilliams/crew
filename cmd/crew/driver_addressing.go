@@ -108,19 +108,14 @@ func checkReviewAddressed(d driver, records []Record, r worker.ReviewAddressed) 
 	for _, record := range records {
 		byID[record.ID] = record
 	}
-	named := map[int]bool{}
+	var named []int
 	var outcomes []*FindingOutcome
 	for _, o := range r.Outcomes {
 		n := o.Finding
-		switch {
-		case ids[n] == "":
-			refuse("it names finding %d, but the findings are 1 to %d", n, len(ids))
-			continue
-		case named[n]:
-			refuse("it names finding %d more than once", n)
-			continue
+		named = append(named, n)
+		if ids[n] == "" {
+			continue // checkNamedOnce refuses it
 		}
-		named[n] = true
 		outcome, err := returnedOutcome(ids, o)
 		if err != nil {
 			refuse("%w", err)
@@ -136,15 +131,7 @@ func checkReviewAddressed(d driver, records []Record, r worker.ReviewAddressed) 
 			refuse("finding %d: crew can't take a fix to the PR's description (in_description) yet: leave the finding for the user", n)
 		}
 	}
-	var missing []int
-	for n := 1; n <= len(ids); n++ {
-		if !named[n] {
-			missing = append(missing, n)
-		}
-	}
-	if len(missing) > 0 {
-		refuse("it leaves out findings %s of %d", numberList(missing), len(ids))
-	}
+	errs = append(errs, checkNamedOnce(len(ids), named))
 
 	settled := review.settledBy(outcomes)
 	for _, f := range settled.findings {
@@ -185,14 +172,13 @@ func settledAlike(a, b FindingOutcome) bool {
 // that an earlier review settled as not a defect. Once they've decided it, the author
 // acts on it as on any other.
 func checkWhoSettles(earlier []recordedReview, f recordedFinding) error {
-	before := f.historyBefore(earlier)
 	var latest Finding
-	if len(before) > 0 {
-		latest = before[len(before)-1].judged()
+	if repeats := f.Finding().Repeats; repeats != "" {
+		latest = latestOfDefect(earlier, repeats)
 	}
 	kept, openFrom, flips := f.judged(), 0, false
 	if kept.Repeats != "" {
-		openFrom, flips = before.openFrom(), kept.repeating(latest).Flipped
+		openFrom, flips = f.historyBefore(earlier).openFrom(), kept.repeating(latest).Flipped
 	}
 	outcome := kept.Outcome
 	switch {
@@ -206,27 +192,6 @@ func checkWhoSettles(earlier []recordedReview, f recordedFinding) error {
 		return fmt.Errorf("an earlier review settled it as not a defect, and the user hasn't decided it since, so it's theirs: its kind is '%s'", OutcomeLeftForUser)
 	}
 	return nil
-}
-
-// historyBefore is the history, in the reviews before f's own, of the defect that f's
-// reviewer marked it a repeat of. It's empty for a finding with no such mark.
-func (f recordedFinding) historyBefore(earlier []recordedReview) defectHistory {
-	if f.Finding().Repeats == "" {
-		return nil
-	}
-	return historyOfDefect(earlier, f.Finding().Repeats)
-}
-
-// openFrom is the number of the last review to raise the defect, when that review
-// left it for the user and they haven't decided it since, and otherwise 0. A fix that
-// left something undone for them doesn't count: a repeat of it is the fix not holding.
-func (h defectHistory) openFrom() int {
-	for _, d := range h.standing() {
-		if was := d.judged(); was.Outcome.Kind == OutcomeLeftForUser && !was.Decided {
-			return d.reviewNumber
-		}
-	}
-	return 0
 }
 
 // checkCommitsSince checks r against the branch's own commits since head, the last
@@ -249,7 +214,7 @@ func (d driver) checkCommitsSince(head string, r worker.ReviewAddressed) error {
 	for _, o := range r.Outcomes {
 		for _, c := range o.Commits {
 			named = append(named, string(c))
-			if branchHas(wt, branch, c) == nil && !slices.Contains(since, string(c)) {
+			if !slices.Contains(since, string(c)) && branchHas(wt, branch, c) == nil {
 				refuse("finding %d: it names commit %s as its fix, which isn't one of the branch's own commits since %s, the last commit the review read", o.Finding, c, head)
 			}
 		}
@@ -296,21 +261,6 @@ func reviewFindingsTold(t Task) (string, error) {
 		}
 	}
 	return strings.TrimRight(told, "\n"), nil
-}
-
-// labels are the names of the labels the finding carries.
-func (f Finding) labels() []string {
-	var labels []string
-	if f.Flipped {
-		labels = append(labels, "flipped")
-	}
-	if f.PreExisting {
-		labels = append(labels, "pre-existing")
-	}
-	if f.Repeats != "" {
-		labels = append(labels, "repeat")
-	}
-	return labels
 }
 
 // settledAs says which finding of an earlier review raised the defect, how it was
