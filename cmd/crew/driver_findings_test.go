@@ -105,3 +105,29 @@ func TestAddressingTheObserversFindings(t *testing.T) {
 		t.Errorf("the task moved by %q, want Found, Addressed, Skipped last", got)
 	}
 }
+
+// crew show lists what the worker did about the observer's findings, from the
+// records: each one it declined, whole, with its reason.
+func TestShowListsTheFindingsAWorkerDeclined(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := reportTask(t, f.Crew, "p", testTask, false)
+	returnedCall(t, task, worker.Observing{}, worker.Return[worker.Observed]{Result: &worker.Observed{
+		Findings: []string{"a.go:1: a name that lies", "a.go:9: an odd loop\nSuggestion: a map"}}})
+	if got := withDeclinedFindings(task, []string{"## Log"}); !slices.Equal(got, []string{"## Log"}) {
+		t.Errorf("before the worker has dealt with them, crew show prints %q", got)
+	}
+	returnedCall(t, task, worker.AddressingObserver{}, worker.Return[worker.Addressed]{Result: &worker.Addressed{
+		Taken:    []worker.Taken{{Finding: 1, Commit: "abc1234"}},
+		Declined: []worker.Declined{{Finding: 2, Why: "It reads each row once."}},
+	}})
+	want := `## Pre-PR review
+The observer raised 2, and the worker took 1 and declined 1.
+- a.go:9: an odd loop
+  Suggestion: a map
+  Declined: It reads each row once.
+
+## Log`
+	if got := strings.Join(withDeclinedFindings(task, []string{"## Log"}), "\n"); got != want {
+		t.Errorf("crew show prints\n%s\nwant\n%s", got, want)
+	}
+}

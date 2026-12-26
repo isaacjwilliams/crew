@@ -87,6 +87,32 @@ func (d driver) madeAtThisStep(records []Record, commit worker.Commit) bool {
 	})
 }
 
+const prePRReviewHeading = "## Pre-PR review"
+
+func init() { registerView(prePRReviewHeading, withDeclinedFindings) }
+
+// withDeclinedFindings is the task file's lines with what became of the
+// observer's findings under Pre-PR review, once the worker has dealt with them:
+// how many there were and how many it took, then each one it declined, with its
+// reason. The other views say when the records can't be read.
+func withDeclinedFindings(t Task, ls []string) []string {
+	records, _ := t.Records()
+	addressed, ok := lastResult[worker.Addressed](records, worker.AddressingObserver{})
+	if !ok {
+		return ls
+	}
+	findings := observersFindings(records)
+	lines := []string{fmt.Sprintf("The observer raised %d, and the worker took %d and declined %d.", len(findings), len(addressed.Taken), len(addressed.Declined))}
+	for i, finding := range findings {
+		for _, declined := range addressed.Declined {
+			if declined.Finding == i+1 {
+				lines = append(lines, "- "+indentRest(finding, "  "), "  Declined: "+indentRest(declined.Why, "  "))
+			}
+		}
+	}
+	return withRecorded(ls, prePRReviewHeading, lines, "")
+}
+
 // numbered lists items, numbered from 1, with an item's later lines indented
 // under its first.
 func numbered(items []string) string {
