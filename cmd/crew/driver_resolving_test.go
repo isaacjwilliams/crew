@@ -460,6 +460,33 @@ func TestTheSettlingCallIsToldWhatItNeeds(t *testing.T) {
 	}
 }
 
+// A call brings in the commit only origin has the way that keeps both sides' work, even
+// when the branch here has gained commits of its own. The rebase it may use for that is
+// onto origin's branch: only one onto the base needs --onto.
+func TestTheCallIsToldHowToBringInOriginsCommits(t *testing.T) {
+	for name, c := range map[string]struct {
+		conflict worker.Conflict
+		want     []string
+	}{
+		"for a merge": {worker.Conflict{Was: "was", Onto: "onto", Merge: true}, []string{
+			"`git merge --ff-only origin/" + testBranch + "`, or `git merge origin/" + testBranch + "` when the branch here has commits origin's lacks",
+		}},
+		"for a move": {worker.Conflict{Was: "was", Onto: "onto", Leaves: []string{"aaa"}}, []string{
+			"`git merge --ff-only origin/" + testBranch + "`, or `git rebase origin/" + testBranch + "` when the branch here has commits origin's lacks",
+			"Don't rebase onto the base without `--onto`",
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			told := conflictTold(c.conflict, testBranch)
+			for _, want := range c.want {
+				if !strings.Contains(told, want) {
+					t.Errorf("the call is told\n%s\nwant %q in it", told, want)
+				}
+			}
+		})
+	}
+}
+
 // Where crew can't give one commit to cut the branch at, the call is told what it knows.
 func TestAMoveWithNoOneCutSaysWhatIsKnown(t *testing.T) {
 	for want, leaves := range map[string][]string{

@@ -20,7 +20,7 @@ import (
 // commits to do it with.
 func conflictTold(c worker.Conflict, branch string) string {
 	if c.Merge {
-		return fmt.Sprintf("Merge the base's newest commit into the branch: `git merge %s`. Never rebase, reset or amend: the branch has to keep every commit it had, up to %s. If that one is only on origin, bring it in first: `git merge --ff-only origin/%s`.", c.Onto, c.Was, branch)
+		return fmt.Sprintf("Merge the base's newest commit into the branch: `git merge %s`. Never rebase, reset or amend: the branch has to keep every commit it had, up to %s. If that one is only on origin, bring it in first: `git merge --ff-only origin/%s`, or `git merge origin/%s` when the branch here has commits origin's lacks.", c.Onto, c.Was, branch, branch)
 	}
 	var cut string
 	switch len(c.Leaves) {
