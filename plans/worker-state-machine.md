@@ -189,7 +189,7 @@ Every step of every workflow in `agents/implementer.md`, as a step above or as w
 | 5: react 🚀 as work starts | the worker runs `crew react` mid-call, on its word: it's a courtesy to the reviewer, not a state, and skipped when GitHub doesn't answer |
 | 6: commit, push, rerun the evidence | the commits within `Answering` or `FixingCI`; the evidence in `GatheringEvidence` ([Evidence is gathered in one step](#results-that-crew-records)) |
 | 7: reply | work within the move out of `Answering`; crew checks each reply is on the PR |
-| 8: automated review requested | `WithUser.ReviewAsked` |
+| 8: automated review requested | `WithUser.ReviewAsked`, last of `WithUser`'s moves, so the pass reads what the other rounds changed. It takes up every request made so far; one made while the pass runs waits for it to end. crew reacts 👀 and 🚀 to each comment that asked, beside the calls of the pass's reviews |
 | 9: close proposals | work within `Answering`: the worker runs `crew set` on its proposals, on its word, since whether a round did a proposal's work is judgment |
 | 10: tick the rounds and hand over | `HandingOver`. The `stepped` record into a round's step names the last round it took up, so it takes up each round once |
 | When the user decides a finding | work within `Answering` |

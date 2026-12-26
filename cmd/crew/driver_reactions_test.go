@@ -125,3 +125,26 @@ func TestACallDoesNotWaitForItsReactions(t *testing.T) {
 		})
 	}
 }
+
+// A comment that asked for a review gets its 👀 and its 🚀 from the review it
+// asked for. crew review has no comment to react to.
+func TestACommentThatAskedForAReviewGetsBothReactions(t *testing.T) {
+	f, task, _ := withUserTask(t)
+	f.fakes.onSleep = time.Sleep // the reviewer's call waits its turn at the ledger lock
+	nothingLeftRunning(t)
+	f.setting(t, "CODEX_REVIEW=no")
+	f.fakes.gh.Login = "isaac"
+	f.fakes.gh.Comments = []fakeComment{{ID: 8, Login: "isaac"}, {ID: 9, Login: "isaac"}}
+	recordRounds(t, task,
+		testRound{"2026-12-20 16:00", Round{Number: 1, ReviewRequests: []string{"comment 8"}}},
+		testRound{"2026-12-20 16:10", Round{Number: 2, ReviewRequests: []string{"crew review", "comment 9"}}})
+	wantReactions := f.watchReactions(t)
+	a := takingTurns(t, func() string {
+		wantReactions("EYES IC_8", "ROCKET IC_8", "EYES IC_9", "ROCKET IC_9")
+		return claudeReports()
+	})
+	if err := f.drive(task, a, stepPrompt); err != nil {
+		t.Fatal(err)
+	}
+	wantSteps(t, task, "reviewing 2", "handing-over", "with-user")
+}

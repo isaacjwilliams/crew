@@ -470,7 +470,7 @@ func TestTheCauseOnRecordIsTheOneCrewCommented(t *testing.T) {
 // One call settles every round of red CI so far, each red commit by its own cause,
 // even when it asks a question first. The comments that came before, with and
 // after them are then answered once, in a hand-over of their own. The conflict was
-// settled before either, in its own. The review requests are left for their step.
+// settled before either, in its own. The review asked for comes last.
 func TestRedCITakesUpEveryRoundOfItsKindOnce(t *testing.T) {
 	f, task, wt, older := redTask(t)
 	conflict := BaseConflict{Base: "main", At: "abc1234"}
@@ -495,16 +495,12 @@ func TestRedCITakesUpEveryRoundOfItsKindOnce(t *testing.T) {
 			t.Errorf("the call wasn't told of the red CI on %s", head)
 		}
 	}
-	f.wantSettled(t, task, []string{"Conflict", "Clean", moveHandedOver, "CIRed", "Asked", moveAnswered, "Explained", moveHandedOver, "Comments", "Answered", moveHandedOver}, []string{
+	f.wantSettled(t, task, []string{"Conflict", "Clean", moveHandedOver, "CIRed", "Asked", moveAnswered, "Explained", moveHandedOver, "Comments", "Answered", moveHandedOver, moveReviewAsked}, []string{
 		aCIComment(older, "The list was unsorted.", "Fixed in "+newer+": it's sorted."),
 		aCIComment(newer, flaky, "Nothing in this PR caused it. Someone needs to rerun test."),
 	}, 1)
 	wantAnswered(t, task, []string{"5", "6", "7"})
-	wantSteps(t, task, "merging-base 3", "handing-over", "with-user", "fixing-ci 3", "blocked", "fixing-ci", "handing-over", "with-user", "answering 4", "handing-over", "with-user")
-	records := recordsAfter(t, task, 0)
-	if got := takenUpThrough(steppedInOrder(records), worker.Reviewing{}); got != 0 {
-		t.Errorf("a move took up review requests up to round %d, want none to", got)
-	}
+	wantSteps(t, task, "merging-base 3", "handing-over", "with-user", "fixing-ci 3", "blocked", "fixing-ci", "handing-over", "with-user", "answering 4", "handing-over", "with-user", "reviewing 3")
 }
 
 // Wherever a driver stops on its way through a round of red CI, the next one

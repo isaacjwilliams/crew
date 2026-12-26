@@ -26,6 +26,8 @@ func (r *Round) hasWorkFor(step worker.Step) bool {
 		return !r.RedCI.IsZero()
 	case worker.MergingBase:
 		return !r.Conflict.IsZero()
+	case worker.Reviewing:
+		return len(r.ReviewRequests) > 0
 	}
 	return false
 }
