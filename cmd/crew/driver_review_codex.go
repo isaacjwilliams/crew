@@ -15,7 +15,7 @@ import (
 )
 
 // codexReview is what Codex's part of a review came to. Its runs are on record,
-// for codexRunsOf to list.
+// for codexRunsHeld to list.
 type codexReview struct {
 	report  *worker.Report // nil when Codex gave none
 	takenID string         // the codex_started record of the run that gave the report
@@ -71,15 +71,20 @@ func (d driver) recordCodex(msg string, p Payload) (r Record, err error) {
 	return r, nil
 }
 
-// codexRunsOf are the runs of Codex made for the review entered by the stepped
-// records review, oldest first, whichever driver made them. takenID is the run whose
-// report the review holds, or "" when it holds none.
-func codexRunsOf(records, review []Record, takenID string) []worker.CodexRun {
+// codexRunsHere are the runs of Codex made for the review the task is at, oldest
+// first, whichever driver made them. There are none once the task has left it.
+func codexRunsHere(records []Record) []Item {
+	review := sinceItCame(records)
+	return slices.DeleteFunc(items(records, kindCodexRun), func(i Item) bool {
+		return !slices.ContainsFunc(review, func(r Record) bool { return r.ID == i.CodexStarted().Step })
+	})
+}
+
+// codexRunsHeld are the runs of Codex that the review the task is at lists. takenID
+// is the run whose report it holds, or "" when it holds none.
+func codexRunsHeld(records []Record, takenID string) []worker.CodexRun {
 	var runs []worker.CodexRun
-	for _, i := range items(records, kindCodexRun) {
-		if !slices.ContainsFunc(review, func(r Record) bool { return r.ID == i.CodexStarted().Step }) {
-			continue
-		}
+	for _, i := range codexRunsHere(records) {
 		// A run with no end on record: its driver died.
 		run := worker.CodexRun{Cost: "not reported: its driver stopped before crew recorded what it cost"}
 		if ends := i.Settled(); len(ends) > 0 {

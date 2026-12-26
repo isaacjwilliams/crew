@@ -121,7 +121,7 @@ func (d driver) runReviewers(p taskPlace, step worker.Reviewing, earlier string)
 	}
 
 	reviewed = &worker.Reviewed{From: worker.Commit(r.From), Head: worker.Commit(r.Head), Fork: worker.Commit(r.Fork),
-		Reviewers: running, CodexRuns: codexRunsOf(records, sinceItCame(p.records), codex.takenID), Findings: []worker.Finding{}}
+		Reviewers: running, CodexRuns: codexRunsHeld(records, codex.takenID), Findings: []worker.Finding{}}
 	reports := map[string]*worker.Report{reviewerClaude: claude, reviewerCodex: codex.report}
 	for _, reviewer := range running {
 		if reports[reviewer] == nil {

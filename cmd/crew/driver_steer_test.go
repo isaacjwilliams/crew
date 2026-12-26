@@ -58,6 +58,12 @@ func endedLeft(t *testing.T, task Task) string {
 		"crew can't see work handed to a daemon, a 'docker run' container say."
 }
 
+// mayStillRun is what a stop adds for a run of Codex that a dead driver left.
+func mayStillRun(started Record) string {
+	return " The run of Codex that started at " + started.At.Local().Format(logTime) +
+		" has no end on record: it may still run, and crew can't end it."
+}
+
 // firstCall is the ID of the task's first call.
 func firstCall(t *testing.T, task Task) string {
 	t.Helper()
@@ -564,9 +570,8 @@ func TestAStopNamesTheRunOfCodexThatMayStillRun(t *testing.T) {
 		waitUntil(t, "Codex had started", func() bool { return codexStarts(t, task) > 0 })
 	})
 	f.driveUntilDead(task, a)
-	started := items(recordsAfter(t, task, 0), kindCodexRun)[0].At.Local().Format(logTime)
 	wantSaid(t, f.steerNow(task, a, doStop), stoppedAt(task, worker.Reviewing{})+endedLeft(t, task)+
-		" The run of Codex that started at "+started+" has no end on record: it may still run, and crew can't end it.")
+		mayStillRun(items(recordsAfter(t, task, 0), kindCodexRun)[0].Record))
 	wantMoves(t, task, moveStop)
 	f.wantStaysStopped(t, task)
 
@@ -574,6 +579,41 @@ func TestAStopNamesTheRunOfCodexThatMayStillRun(t *testing.T) {
 	got, err := f.runReviewers(t, task, a, "")
 	if err != nil || got == nil || len(a.started) != 2 || codexStarts(t, task) != 2 {
 		t.Errorf("the released review = %+v, %v after %d runs of Claude and %d of Codex, want both run again", got, err, len(a.started), codexStarts(t, task))
+	}
+}
+
+// A stop names a run of Codex with no end on record while the task is at the review
+// that ran it, and no more once the task has moved on.
+func TestAStopNamesOnlyTheRunsOfCodexOfItsReview(t *testing.T) {
+	first := worker.Reviewing{Review: 1}
+	for name, c := range map[string]struct {
+		then  worker.Caller // where the task went after the first review, nil when it's there still
+		named bool
+	}{
+		"in the review it ran for": {nil, true},
+		"at a later step":          {worker.AddressingReview{Review: 1}, false},
+		"in a later review":        {worker.Reviewing{Review: 2}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, first)
+			entered, _ := lastDriverRecord(recordsAfter(t, task, 0), isEntry)
+			var runs string
+			for range 2 { // the first review started again after a driver died in it
+				run := add(t, task, Record{Payload: &CodexStarted{Step: entered.ID}})
+				runs += mayStillRun(run)
+			}
+			at := worker.Caller(first)
+			if c.then != nil {
+				at = c.then
+				f.enter(t, task, at)
+			}
+			want := stoppedAt(task, at)
+			if c.named {
+				want += runs
+			}
+			wantSaid(t, f.steerNow(task, watched(t), doStop), want)
+		})
 	}
 }
 

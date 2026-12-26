@@ -99,29 +99,29 @@ func (d driver) stop() (did string, err error) {
 	if err != nil {
 		return "", err
 	}
-	caveats := codexMayRun(p.records) // what the reply ends with
+	ended := "" // what the reply says of a call it picked up
 	if p.open != nil && d.pickUpBeforeStop(p) {
 		call := *p.open
 		if p, err = d.pickUpNow(p); err != nil {
-			return "", fail("%v%s", err, caveats)
+			return "", fail("%v%s", err, codexMayRun(p.records))
 		}
-		caveats = d.endedNote(call) + caveats
+		ended = d.endedNote(call)
 		if p.open != nil { // its return waits, not on record yet
-			return "", fail("%v%s", d.notHeld(p), caveats)
+			return "", fail("%v%s%s", d.notHeld(p), ended, codexMayRun(p.records))
 		}
 	}
 	stopped, err := d.hold(p)
 	if err != nil {
-		return "", fail("%v%s", err, caveats)
+		return "", fail("%v%s%s", err, ended, codexMayRun(p.records))
 	}
 	at := fmt.Sprintf("%s is stopped at %s", d.task.ID(), stopped.Then.Name())
 	if p.open != nil {
 		if err := d.endStoppedCall(); err != nil {
-			return "", fail("%s, but no call can start, not even after a release, until crew can end this one: %v%s", at, err, caveats)
+			return "", fail("%s, but no call can start, not even after a release, until crew can end this one: %v%s", at, err, codexMayRun(p.records))
 		}
-		caveats = d.endedNote(*p.open) + caveats
+		ended += d.endedNote(*p.open)
 	}
-	return at + ", with no call running." + caveats, nil
+	return at + ", with no call running." + ended + codexMayRun(p.records), nil
 }
 
 // pickUpBeforeStop says whether to pick up the call left open at p before the task is
@@ -176,11 +176,12 @@ func (d driver) endedNote(call Record) string {
 // cantSeeDaemons is what a stop can't promise.
 const cantSeeDaemons = "crew can't see work handed to a daemon, a 'docker run' container say."
 
-// codexMayRun is what a stop says of the runs of Codex whose driver died before it
-// recorded their end. No run of this driver's own is under way when it answers.
+// codexMayRun is what a stop says of the runs of Codex, in the review the task is
+// at, whose driver died before it recorded their end. No run of this driver's own is
+// under way when it answers.
 func codexMayRun(records []Record) string {
 	var said strings.Builder
-	for _, run := range items(records, kindCodexRun) {
+	for _, run := range codexRunsHere(records) {
 		if run.Open() {
 			fmt.Fprintf(&said, " The run of Codex that started at %s has no end on record: it may still run, and crew can't end it.", run.At.Local().Format(logTime))
 		}
