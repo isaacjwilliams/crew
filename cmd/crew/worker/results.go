@@ -246,7 +246,11 @@ type (
 		Diagnosis string    `json:"diagnosis,omitempty"` // when the pass ends out of budget
 	}
 	Outcome struct {
-		Finding int    `json:"finding"` // its number in the review, from 1
+		Finding int `json:"finding"` // its number in the review, from 1
+		// SameAs is the number of the review's first finding of the same defect, when
+		// this finding is a later one. Both then have the same outcome.
+		SameAs int `json:"same_as,omitempty"`
+
 		Verdict string `json:"verdict" jsonschema:"enum=agree,enum=disagree,enum=uncertain"`
 		// Severity is what the author holds the finding at, once it has judged it.
 		Severity string `json:"severity" jsonschema:"enum=must fix,enum=should fix,enum=fix later,enum=nitpick,enum=disputed,enum=uncertain"`
