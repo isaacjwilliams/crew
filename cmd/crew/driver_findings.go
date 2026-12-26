@@ -42,7 +42,7 @@ func readSecurityReviewed(step worker.SecurityReviewing) reading {
 // security review: each finding, with what was done about it.
 func readSecurityAddressed(step worker.AddressingSecurity) reading {
 	check := func(d driver, records []Record, r worker.Addressed) error {
-		return checkAddressed(d, records, openSecurityFindingTexts(records), r)
+		return checkAddressed(d, records, securityFindingTexts(records), r)
 	}
 	return readResult(check, func(got *returned, r worker.Addressed) {
 		got.next = func(d driver) (stepMove, []Payload, error) {
@@ -51,7 +51,7 @@ func readSecurityAddressed(step worker.AddressingSecurity) reading {
 				return stepMove{}, nil, err
 			}
 			next, err := d.afterSecurity(step, r, records)
-			return next, []Payload{&SecurityReview{Findings: findingsHandled(openSecurityFindingTexts(records), r)}}, err
+			return next, []Payload{&SecurityReview{Findings: findingsHandled(securityFindingTexts(records), r)}}, err
 		}
 	})
 }
@@ -77,10 +77,11 @@ func observersFindings(records []Record) []string {
 	return observed.Findings
 }
 
-// openSecurityFindingTexts are what the task's last security review found, while
-// nothing on record says what was done about it.
-func openSecurityFindingTexts(records []Record) []string {
-	if found, open := openSecurityFindings(records); open {
+// securityFindingTexts are what the task's last security review to find something
+// found, whether or not it's settled yet: the call that settles it answers these,
+// even when someone records a security review of their own meanwhile.
+func securityFindingTexts(records []Record) []string {
+	if found, ok := lastSecurityFindings(records); ok {
 		return found.SecurityFindings().Findings
 	}
 	return nil
@@ -94,7 +95,7 @@ const moveSecurityOwed = "SecurityOwed"
 // with no review on record, as when it was raised since, but only until its PR is
 // open: from then on, the hand-over asks for the missing review.
 func (d driver) owesSecurity(records []Record) bool {
-	if len(openSecurityFindingTexts(records)) > 0 {
+	if _, open := openSecurityFindings(records); open {
 		return true
 	}
 	_, reviewed := securityReviewRecord(records)

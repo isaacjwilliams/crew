@@ -275,8 +275,8 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 		}
 		// Findings still open are dealt with before anything is reviewed again.
 		// They're on record already, so the result here only picks the move.
-		if open := openSecurityFindingTexts(place.records); len(open) > 0 {
-			return &stepMove{"Found", s.Found(worker.SecurityReviewed{Findings: open})}, nil
+		if open, ok := openSecurityFindings(place.records); ok {
+			return &stepMove{"Found", s.Found(worker.SecurityReviewed{Findings: open.SecurityFindings().Findings})}, nil
 		}
 		if d.task.Risk() != RiskHigh {
 			return &stepMove{moveSkipped, s.Skipped()}, nil

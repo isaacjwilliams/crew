@@ -183,8 +183,8 @@ func TestSecurityFindingsAreKeptUntilTheyreDealtWith(t *testing.T) {
 	f, task, wt := securityTask(t)
 	found := []string{"a.go:1: a token in a log line", "a.go:9: a path from the request. I think it's wrong: a.go:3 checks it."}
 	f.driveTurns(t, task, takingTurns(t, replies(returning(worker.SecurityReviewed{Findings: found})))) // the fixing call ends at a usage limit
-	if open := openSecurityFindingTexts(recordsAfter(t, task, 0)); !slices.Equal(open, found) {
-		t.Fatalf("the open findings are %q, want %q", open, found)
+	if open, _ := openSecurityFindings(recordsAfter(t, task, 0)); open.Payload == nil || !slices.Equal(open.SecurityFindings().Findings, found) {
+		t.Fatalf("the open findings are %+v, want %q", open.Payload, found)
 	}
 
 	earlier := wt.git("rev-parse", "HEAD")
@@ -206,13 +206,32 @@ func TestSecurityFindingsAreKeptUntilTheyreDealtWith(t *testing.T) {
 	if got := review.SecurityReview().Findings; got != want {
 		t.Errorf("the security review on record says\n%s\nwant\n%s", got, want)
 	}
-	if open := openSecurityFindingTexts(records); open != nil {
-		t.Errorf("the findings %q are still open", open)
+	if open, ok := openSecurityFindings(records); ok {
+		t.Errorf("the findings %+v are still open", open.Payload)
 	}
 	raised, _ := lastResult[worker.SecurityReviewed](records, worker.SecurityReviewing{})
 	did, _ := lastResult[worker.Addressed](records, worker.AddressingSecurity{})
 	if len(raised.Findings) != 2 || len(did.Taken) != 1 {
 		t.Errorf("the calls on record raised %d findings and took %d, want 2 and 1", len(raised.Findings), len(did.Taken))
+	}
+}
+
+// A security review someone records while the fixing call runs, as crew
+// record-security-review does, leaves the call's findings its own to deal with:
+// its return is taken, and says what was done about them.
+func TestASecurityReviewRecordedDuringTheFixingCall(t *testing.T) {
+	f, task, wt := securityTask(t)
+	fix := fixing(wt)
+	f.driveTurns(t, task, takingTurns(t, replies(foundTwo), func() string {
+		add(t, task, Record{Payload: &SecurityReview{Findings: "Both dealt with."}})
+		return fix()
+	}))
+	if ends := endsOf(t, task, worker.AddressingSecurity{}); len(ends) != 1 || ends[0].Outcome != callReturned {
+		t.Errorf("the fixing calls ended %+v, want one, whose return crew took", ends)
+	}
+	review, _ := securityReviewRecord(recordsAfter(t, task, 0))
+	if got := review.SecurityReview().Findings; !strings.Contains(got, "Fixed in "+wt.git("rev-parse", "HEAD")) {
+		t.Errorf("the security review on record says %q, want what the call did", got)
 	}
 }
 
@@ -264,7 +283,8 @@ func TestASecurityReviewThatChangesCodeIsRefused(t *testing.T) {
 				t.Errorf("the review ended %+v, want it refused: %s", end, c.why)
 			}
 			records := recordsAfter(t, task, 0)
-			if _, reviewed := securityReviewRecord(records); reviewed || openSecurityFindingTexts(records) != nil {
+			_, reviewed := securityReviewRecord(records)
+			if _, found := lastSecurityFindings(records); reviewed || found {
 				t.Error("a refused review is on record")
 			}
 			if open, err := task.OpenQuestions(); err != nil || len(open) != c.asks {
