@@ -1607,7 +1607,7 @@ func TestATickFinishesARestackCrewWasStoppedIn(t *testing.T) {
 				wt := gitRepo{t, f.worktree()}
 				wt.git("fetch", "-q", "origin")
 				reason := f.branches("p").restackReason(task, f.repo)
-				s.stop(t, f, task, onto)
+				s.stop(t, f, onto)
 				pushes := countPushes(t, f)
 
 				for range 2 {

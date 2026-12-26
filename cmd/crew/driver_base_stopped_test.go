@@ -77,7 +77,6 @@ func (k *kill) drive(task Task) {
 	if !k.dead || len(a.started) != 0 {
 		k.t.Fatalf("crew was killed: %v, after %d call(s); want it killed before any", k.dead, len(a.started))
 	}
-	k.f.fakes.onRun = nil
 	k.clear()
 }
 
@@ -88,7 +87,6 @@ func (k *kill) restack() {
 	if err := k.f.restack(); !k.dead {
 		k.t.Fatalf("crew restack ended with %v, want it killed first", err)
 	}
-	k.f.fakes.onRun = nil
 	k.clear()
 }
 
@@ -96,6 +94,7 @@ func (k *kill) restack() {
 func (k *kill) clear() {
 	k.t.Helper()
 	rename = os.Rename
+	k.f.fakes.onRun = nil
 	wt := gitRepo{k.t, k.f.worktree()}
 	k.f.reconnect(wt)
 	k.f.fakes.gh.Down = false
@@ -125,6 +124,11 @@ func killedAtWrite(text string) func(*testing.T, testCrew, Task, string, string)
 	}
 }
 
+// killedAfterWrite is a stop just after the write that puts text in a ledger file.
+func killedAfterWrite(text string) func(*testing.T, testCrew, Task, string, string) {
+	return func(t *testing.T, f testCrew, task Task, _, _ string) { f.killAt(t, text, true).drive(task) }
+}
+
 // killedAtPREdit kills the driver at its gh pr edit. A driver that makes none is
 // killed just before it writes text to a ledger file.
 func killedAtPREdit(text string) func(*testing.T, testCrew, Task, string, string) {
@@ -136,16 +140,12 @@ func killedAtPREdit(text string) func(*testing.T, testCrew, Task, string, string
 }
 
 var baseCheckStops = []baseCheckStop{
-	{name: "before the rebase", stop: func(t *testing.T, f testCrew, task Task, _, _ string) {
-		f.killAt(t, `"restack":{`, true).drive(task)
-	}},
+	{name: "before the rebase", stop: killedAfterWrite(`"restack":{`)},
 	{name: "during the rebase", stop: func(t *testing.T, f testCrew, task Task, onto, _ string) {
 		f.stopDuringRebase(t, onto, func() { f.driveWith(task, watched(t)) })
 	}},
 	{name: "before its rebase was on record", stop: killedAtWrite(`"rebased":{`)},
-	{name: "once its rebase was on record, before the branch moved", stop: func(t *testing.T, f testCrew, task Task, _, _ string) {
-		f.killAt(t, `"rebased":{`, true).drive(task)
-	}},
+	{name: "once its rebase was on record, before the branch moved", stop: killedAfterWrite(`"rebased":{`)},
 	{name: "before the base was recorded", rebased: true, stop: killedAtWrite("\nbase_sha: ONTO\n")},
 	{name: "before the rebase's end was recorded", rebased: true, stop: killedAtWrite(`"restack_ended"`)},
 	{name: "after the push", rebased: true, stop: killedAtPREdit(`"called"`)},
@@ -295,7 +295,7 @@ func TestBaseCheckFinishesARestackThatWasStopped(t *testing.T) {
 					old, was := task.Get("base_sha"), wt.git("rev-parse", "HEAD")
 					onto, base := m.before(t, f)
 					f.workers("done", false)
-					s.stop(t, f, task, onto)
+					s.stop(t, f, onto)
 					f.enter(t, task, worker.Observing{})
 					pushes := countPushes(t, f)
 					began, earlier := m.restacksDue(s.pushes == 0, onto, old)

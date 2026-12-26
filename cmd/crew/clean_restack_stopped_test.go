@@ -13,39 +13,42 @@ type crewRestackStop struct {
 	name       string
 	pushes     int  // how many pushes the restack still needs from there
 	asksOrigin bool // only origin can say whether it has the rebase
-	stop       func(t *testing.T, f testCrew, task Task, onto string)
+	stop       func(t *testing.T, f testCrew, onto string)
+}
+
+// restackKilledAtWrite is a stop just before crew restack's write that puts text
+// in a ledger file, where ONTO is the commit the branch is rebased onto.
+func restackKilledAtWrite(text string) func(*testing.T, testCrew, string) {
+	return func(t *testing.T, f testCrew, onto string) {
+		f.killAt(t, strings.ReplaceAll(text, "ONTO", onto), false).restack()
+	}
+}
+
+// restackKilledAfterWrite is a stop just after that write.
+func restackKilledAfterWrite(text string) func(*testing.T, testCrew, string) {
+	return func(t *testing.T, f testCrew, _ string) { f.killAt(t, text, true).restack() }
 }
 
 var crewRestackStops = []crewRestackStop{
-	{"before the rebase", 1, false, func(t *testing.T, f testCrew, _ Task, _ string) {
-		f.killAt(t, `"restack":{`, true).restack()
-	}},
-	{"during the rebase", 1, false, func(t *testing.T, f testCrew, _ Task, onto string) {
+	{"before the rebase", 1, false, restackKilledAfterWrite(`"restack":{`)},
+	{"during the rebase", 1, false, func(t *testing.T, f testCrew, onto string) {
 		f.stopDuringRebase(t, onto, func() { f.restack() })
 	}},
-	{"before its rebase was on record", 1, false, func(t *testing.T, f testCrew, _ Task, _ string) {
-		f.killAt(t, `"rebased":{`, false).restack()
-	}},
-	{"once its rebase was on record, before the push", 1, true, func(t *testing.T, f testCrew, _ Task, _ string) {
-		f.killAt(t, `"rebased":{`, true).restack()
-	}},
-	{"during the push, before origin had it", 1, true, func(t *testing.T, f testCrew, _ Task, _ string) {
+	{"before its rebase was on record", 1, false, restackKilledAtWrite(`"rebased":{`)},
+	{"once its rebase was on record, before the push", 1, true, restackKilledAfterWrite(`"rebased":{`)},
+	{"during the push, before origin had it", 1, true, func(t *testing.T, f testCrew, _ string) {
 		f.stopInHook(t, filepath.Join(f.origin, "hooks", "pre-receive"), ": >LOCK; exit 1", func() { f.restack() })
 	}},
-	{"once origin had it, before the branch moved", 0, true, func(t *testing.T, f testCrew, _ Task, _ string) {
+	{"once origin had it, before the branch moved", 0, true, func(t *testing.T, f testCrew, _ string) {
 		f.stopInHook(t, filepath.Join(f.origin, "hooks", "post-receive"), ": >LOCK", func() { f.restack() })
 	}},
-	{"once the branch moved, before its base was recorded", 0, false, func(t *testing.T, f testCrew, _ Task, onto string) {
-		f.killAt(t, "\nbase_sha: "+onto+"\n", false).restack()
-	}},
-	{"once its base was recorded, before the PR's retarget", 0, false, func(t *testing.T, f testCrew, _ Task, _ string) {
+	{"once the branch moved, before its base was recorded", 0, false, restackKilledAtWrite("\nbase_sha: ONTO\n")},
+	{"once its base was recorded, before the PR's retarget", 0, false, func(t *testing.T, f testCrew, _ string) {
 		k := f.killAt(t, `"restack_ended"`, false) // when there's no retarget to make
 		f.whileRuns([]string{"gh", "pr", "edit"}, k.now)
 		k.restack()
 	}},
-	{"before the restack's end was recorded", 0, false, func(t *testing.T, f testCrew, _ Task, _ string) {
-		f.killAt(t, `"restack_ended"`, false).restack()
-	}},
+	{"before the restack's end was recorded", 0, false, restackKilledAtWrite(`"restack_ended"`)},
 }
 
 // stopDuringRebase runs run, which makes crew rebase the task's branch onto onto,
@@ -63,9 +66,7 @@ func (f testCrew) stopDuringRebase(t *testing.T, onto string, run func()) {
 func (f testCrew) stopInHook(t *testing.T, path, script string, run func()) {
 	t.Helper()
 	lock := indexLock(gitRepo{t, f.worktree()})
-	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+strings.ReplaceAll(script, "LOCK", "'"+lock+"'")+"\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	writeScript(t, path, strings.ReplaceAll(script, "LOCK", "'"+lock+"'"))
 	run()
 	for _, left := range []string{lock, path} {
 		if err := os.Remove(left); err != nil {
