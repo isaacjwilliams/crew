@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
@@ -81,6 +82,19 @@ func TestOnlyAFreshWorkerCallPicksUpTheWork(t *testing.T) {
 	before := len(callsMade(t, task, watched(t)))
 	observers := f.driveTries(t, task, []try{tryAsks})[before:]
 	wantMade(t, observers, []made{{"c", callReturned, told(worker.Observing{})}})
+}
+
+// agents/implementer.md has a session whose first message starts with these words
+// go straight to its rounds. Any other reads the whole task file first.
+func TestTheRoundsTextOpensWithTheWordsTheProfileMatches(t *testing.T) {
+	const opening = "You are picking up review rounds"
+	if !strings.Contains(implementerMD(t), `whose first message starts "`+opening+`"`) {
+		t.Errorf("agents/implementer.md no longer matches %q", opening)
+	}
+	text := pickUpRoundsTold(newTestCrew(t, "git").task(t), []ReviewRound{{Round: Round{Number: 1}}})
+	if !strings.HasPrefix(text, opening) {
+		t.Errorf("the text starts %q, want %q first", text, opening)
+	}
 }
 
 // A call of a step that took up review rounds starts from those, whether it's the

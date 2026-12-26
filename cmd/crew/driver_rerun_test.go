@@ -1092,7 +1092,7 @@ func TestWhatCallsAndTheLimitsQuestionSay(t *testing.T) {
 		"a call cut short":              {cutShortTold, []string{"cut short", "git status and git log", "Carry on from what it left", "return"}},
 		"a call that picks up the task": {pickUpTaskTold(task), []string{testTask, "already has work on its branch", "Carry on from its task file", "and its branch"}},
 		"a call that picks up rounds": {pickUpRoundsTold(task, []ReviewRound{{Round: Round{Number: 3}}, {Round: Round{Number: 5}}}),
-			[]string{"You are picking up review rounds on task " + testTask, "already has work on its branch", "rounds: 3 and 5", "Goal, Acceptance criteria, Out of scope and Decisions", "Don't read the whole task file or review the branch first"}},
+			[]string{testTask, "already has work on its branch", "rounds: 3 and 5", "Goal, Acceptance criteria, Out of scope and Decisions", "Don't read the whole task file or review the branch first"}},
 		"a question of refusals": {tries{count: 3, refused: noResultDirty}.question("observing"), []string{"3", "observing", noResultDirty}},
 		"a question of all":      {tries{count: 3, refused: noResult, failed: overloaded, died: exitedMidTurn}.question("observing"), []string{"3", "observing", noResult, overloaded, exitedMidTurn}},
 	} {
