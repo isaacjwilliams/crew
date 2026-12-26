@@ -127,16 +127,21 @@ func (p *Project) worktreeRemove(wt string, force bool, logf string) (bool, erro
 
 // removePartial removes a folder at wt that git was killed while it made or
 // removed, and so won't remove as a worktree. It's git's when the clone still
-// lists it, or when it's empty, as git makes it. Any other folder may be
-// someone's, and stays. When the folder is gone already, only git's lock on it
-// is left to undo.
+// lists it, or when it's empty, as git makes it. Anything else there may be
+// someone's, and stays: another folder, a file or a link. When the folder is gone
+// already, only git's lock on it is left to undo.
 func (p *Project) removePartial(wt string) error {
-	if exists(wt) && !p.listsWorktree(wt) {
-		os.Remove(wt) // fails unless it's empty
-		return nil
-	}
-	if err := os.RemoveAll(wt); err != nil {
-		return err
+	if there, err := os.Lstat(wt); err == nil {
+		if !there.IsDir() {
+			return nil
+		}
+		if !p.listsWorktree(wt) {
+			os.Remove(wt) // fails unless it's empty
+			return nil
+		}
+		if err := os.RemoveAll(wt); err != nil {
+			return err
+		}
 	}
 	// While it's locked, git neither forgets it nor makes another there. Unlocked
 	// last, so that git still lists it if crew is stopped partway.

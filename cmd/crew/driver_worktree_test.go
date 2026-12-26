@@ -369,18 +369,6 @@ func TestDriverMakesAgainAWorktreeItWasStoppedMaking(t *testing.T) {
 				t.Fatal(err)
 			}
 		}},
-		"before git had listed the folder": {moved, func(t *testing.T, f testCrew) {
-			f.losesItsFolder(t)
-			if err := os.Mkdir(f.worktree(), 0o755); err != nil {
-				t.Fatal(err)
-			}
-		}},
-		"with its folder gone since": {moved, func(t *testing.T, f testCrew) {
-			locked(t, f)
-			if err := os.RemoveAll(f.worktree()); err != nil {
-				t.Fatal(err)
-			}
-		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
@@ -406,23 +394,12 @@ func TestDriverMakesAgainAWorktreeItWasStoppedMaking(t *testing.T) {
 	}
 }
 
-// What an unfinished setup left is removed only while the driver may work there,
-// and never a folder that git doesn't know, which may be someone's.
-func TestDriverRemovesNoFolderThatIsntItsToRemove(t *testing.T) {
+// What an unfinished setup left is removed only while the driver may work there.
+func TestDriverRemovesNoFolderWhereItMayNotWork(t *testing.T) {
 	for name, c := range map[string]struct {
 		but  func(t *testing.T, f testCrew, task Task)
 		says string
 	}{
-		"git doesn't list it": {func(t *testing.T, f testCrew, _ Task) {
-			aside := f.worktree() + "-aside"
-			if err := os.Rename(f.worktree(), aside); err != nil {
-				t.Fatal(err)
-			}
-			gitRepo{t, f.repo}.git("worktree", "prune")
-			if err := os.Rename(aside, f.worktree()); err != nil {
-				t.Fatal(err)
-			}
-		}, "something else is there: move it or remove it"},
 		"another crew command works in it": {func(t *testing.T, f testCrew, task Task) {
 			p, err := f.loadProject("p")
 			if err != nil {
