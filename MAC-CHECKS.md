@@ -297,7 +297,7 @@ The log says `crew sessions stopped` and ends `stood down: home reset to origin,
 
 ### The length of a socket's path
 
-The design assumes a Mac limits a Unix socket's path to 104 bytes, so a longer one needs a short name under `$TMPDIR`. Go, which crew is written in, keeps one of those bytes for a closing zero, so its limit is 103.
+crew assumes a Mac limits a Unix socket's path to 104 bytes, so a driver whose socket's path would be longer listens on a short name in `/tmp` instead (`driver.socket`). Go, which crew is written in, keeps one of those bytes for a closing zero, so its limit is 103.
 
 ```sh
 python3 - <<'EOF'
