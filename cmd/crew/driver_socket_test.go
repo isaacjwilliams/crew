@@ -245,6 +245,15 @@ func TestAnOrderReachesTheDriverOfAHomeWithALongPath(t *testing.T) {
 	wantReply(t, g, "did it", "")
 }
 
+func TestOwnFileRefusesAnotherUsersFile(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("needs a file of another user's, and root owns /")
+	}
+	if ownFile("/") {
+		t.Error("root's / passes for the user's own")
+	}
+}
+
 func TestADriverListensWhereADeadOneDid(t *testing.T) {
 	d := socketDriver(t, t.TempDir())
 	dead := d.mustListen(t)

@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -231,6 +232,9 @@ func (c *Crew) give(t Task, o order, deadline time.Time) (givenOrder, error) {
 	if err != nil {
 		return givenOrder{}, err
 	}
+	if !ownFile(path) { // in /tmp, anyone can take the name
+		return givenOrder{}, errNotTaken
+	}
 	conn, err := (&net.Dialer{Deadline: deadline}).Dial("unix", path)
 	if err != nil {
 		return givenOrder{}, errNotTaken
@@ -278,4 +282,11 @@ func (g givenOrder) reply() (did string, err error) {
 		return "", fail("%s", reply.Refused)
 	}
 	return reply.Did, nil
+}
+
+// ownFile reports whether there's a file at path that belongs to the user crew runs
+// as. A link is judged by who made it.
+func ownFile(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Sys().(*syscall.Stat_t).Uid == uint32(os.Getuid())
 }
