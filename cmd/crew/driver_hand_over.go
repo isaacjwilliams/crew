@@ -39,7 +39,8 @@ func isRefusal(move string) bool { return strings.HasPrefix(move, "Refused") }
 // then checks again. It hands the task over only once a check passes with the
 // body it wrote last still the one the records give, and the task on its base.
 //
-// It doesn't post the review summary or mark the PR ready yet.
+// It doesn't post the review summary, tell the user which fixes no review read, or
+// mark the PR ready yet.
 func (d driver) handOver(step worker.HandingOver) error {
 	if err := d.evidenceOnOrigin(); err != nil {
 		return err
