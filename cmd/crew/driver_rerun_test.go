@@ -226,8 +226,12 @@ func TestDriverRunsAStepsCallAgain(t *testing.T) {
 		}},
 		"a side call that dies": {sideStep, []try{tryExitsMidTurn, tryFound, tryAsks}, nil, []made{
 			{"a", callDied, told(sideStep)},
-			{"b", callReturned, told(sideStep, cutShortTold)},
+			{"b", callReturned, told(sideStep)},
 			{"c", callReturned, afterSide},
+		}},
+		"a side call in the worktree that dies": {worker.SecurityReviewing{}, []try{tryExitsMidTurn, tryAsks}, nil, []made{
+			{"a", callDied, told(worker.SecurityReviewing{})},
+			{"b", callReturned, told(worker.SecurityReviewing{}, cutShortTold)},
 		}},
 		"a worker call refused, then dying after a turn": {workerStep, []try{tryRefusedDirty, tryDies, tryAddressed, tryAsks}, nil, []made{
 			{"a", callRefused, told(workerStep)},
@@ -238,13 +242,13 @@ func TestDriverRunsAStepsCallAgain(t *testing.T) {
 		"a side call refused, then dying after a turn": {sideStep, []try{tryRefused, tryDies, tryFound, tryAsks}, nil, []made{
 			{"a", callRefused, told(sideStep)},
 			{"a", callDied, refusalTold(noResult)},
-			{"b", callReturned, told(sideStep, refusalTold(noResult), cutShortTold)},
+			{"b", callReturned, told(sideStep, refusalTold(noResult))},
 			{"c", callReturned, afterSide},
 		}},
 		"a side call that dies, then failed": {sideStep, []try{tryDies, tryFails, tryFound, tryAsks}, nil, []made{
 			{"a", callDied, told(sideStep)},
-			{"b", callFailed, told(sideStep, cutShortTold)},
-			{"c", callReturned, told(sideStep, cutShortTold)},
+			{"b", callFailed, told(sideStep)},
+			{"c", callReturned, told(sideStep)},
 			{"d", callReturned, afterSide},
 		}},
 		"a worker call answered, then dying": {workerStep, []try{tryAsks, tryExitsMidTurn, tryAddressed, tryAsks}, []string{"Drop it."}, []made{
@@ -256,7 +260,7 @@ func TestDriverRunsAStepsCallAgain(t *testing.T) {
 		"a side call answered, then dying": {sideStep, []try{tryAsks, tryExitsMidTurn, tryFound, tryAsks}, []string{"Drop it."}, []made{
 			{"a", callReturned, told(sideStep)},
 			{"b", callDied, told(sideStep, answered)},
-			{"c", callReturned, told(sideStep, answered, cutShortTold)},
+			{"c", callReturned, told(sideStep, answered)},
 			{"d", callReturned, afterSide},
 		}},
 		"a worker call answered, then failed": {workerStep, []try{tryAsks, tryFails, tryAddressed, tryAsks}, []string{"Drop it."}, []made{
@@ -387,14 +391,14 @@ func TestDriverAsksAtTheRetryLimit(t *testing.T) {
 		"two stopped side calls, after a failure": {sideStep, []try{tryFails, tryStopped, tryStopped, tryRefused, tryExitsMidTurn, tryAsks}, allKindsAsks, []made{
 			{"a", callFailed, told(sideStep)},
 			{"b", callStopped, told(sideStep)},
-			{"c", callStopped, told(sideStep, stoppedTold)},
-			{"d", callRefused, told(sideStep, stoppedTold)},
+			{"c", callStopped, told(sideStep)},
+			{"d", callRefused, told(sideStep)},
 			{"d", callDied, refusalTold(noResult)},
 			{"e", callReturned, told(sideStep, answerTold(allKindsAsks, answer))},
 		}},
 		"a call that dies, one refused and one failed": {sideStep, []try{tryExitsMidTurn, tryRefused, tryFails, tryAsks}, allKindsAsks, []made{
 			{"a", callDied, told(sideStep)},
-			{"b", callRefused, told(sideStep, cutShortTold)},
+			{"b", callRefused, told(sideStep)},
 			{"b", callFailed, refusalTold(noResult)},
 			{"c", callReturned, told(sideStep, answerTold(allKindsAsks, answer))},
 		}},
@@ -417,11 +421,12 @@ func TestDriverAsksAtTheRetryLimit(t *testing.T) {
 }
 
 // The call made once the user releases a step is told all that the step left it
-// to know before they stopped it, and that they stopped a call when they did.
+// to know before they stopped it, and that they stopped a call when they did. An
+// observer's isn't told of the stopped one, whose copy of the branch is gone.
 // TestARefusedCallRunsAgainInItsSessionAfterAStop has a refusal with none stopped.
 func TestAReleasedCallIsToldWhatTheStepLeft(t *testing.T) {
 	const why = "The evidence for criterion 2 is stale."
-	for _, step := range []worker.Caller{worker.AddressingObserver{}, worker.Observing{}} {
+	for step, ofStopped := range map[worker.Caller][]string{worker.AddressingObserver{}: {stoppedTold}, worker.Observing{}: nil} {
 		isAnswered := func(t *testing.T, f testCrew, task Task) {
 			f.enter(t, task, step)
 			f.asksAndIsAnswered(t, task, step, "Keep the flag?", "Drop it.")
@@ -438,12 +443,12 @@ func TestAReleasedCallIsToldWhatTheStepLeft(t *testing.T) {
 			tries       []try
 			told        []string
 		}{
-			"an answer, two calls stopped":   {isAnswered, false, []try{tryStopped, tryStopped}, []string{answerTold("Keep the flag?", "Drop it."), stoppedTold}},
+			"an answer, two calls stopped":   {isAnswered, false, []try{tryStopped, tryStopped}, append([]string{answerTold("Keep the flag?", "Drop it.")}, ofStopped...)},
 			"an answer, none running":        {isAnswered, true, nil, []string{answerTold("Keep the flag?", "Drop it.")}},
-			"why it came, two calls stopped": {isSentThere, false, []try{tryStopped, tryStopped}, []string{reasonTold(why), stoppedTold}},
+			"why it came, two calls stopped": {isSentThere, false, []try{tryStopped, tryStopped}, append([]string{reasonTold(why)}, ofStopped...)},
 			"why it came, none running":      {isSentThere, true, nil, []string{reasonTold(why)}},
 			"a refusal, two calls stopped": {func(t *testing.T, f testCrew, task Task) { f.enter(t, task, step) }, false,
-				[]try{tryRefused, tryStopped, tryStopped}, []string{refusalTold(noResult), stoppedTold}},
+				[]try{tryRefused, tryStopped, tryStopped}, append([]string{refusalTold(noResult)}, ofStopped...)},
 		} {
 			t.Run(step.Name()+"/"+name, func(t *testing.T) {
 				f := newTestCrew(t, "git")
@@ -502,8 +507,8 @@ func TestDriverCountsNoCallCutShortOnPurpose(t *testing.T) {
 	wantMade(t, f.driveTries(t, task, []try{tryExitsMidTurn, tryExitsMidTurn, tryAsks}, answer), []made{
 		{"a", callDied, ""},
 		{"b", callCutShort, ""},
-		{"c", callDied, told(step, cutShortTold)},
-		{"d", callDied, told(step, cutShortTold)},
+		{"c", callDied, told(step)},
+		{"d", callDied, told(step)},
 		{"e", callReturned, told(step, answerTold(limitAsks, answer))},
 	})
 }
@@ -760,7 +765,7 @@ func TestAnswersTold(t *testing.T) {
 		}, []string{flag, rename}},
 		"a conflict since, which a repair cut short": {func(t *testing.T, f testCrew, task Task) {
 			asksOfTheFlag(t, f, task)
-			f.moves(t, task, moveConflicted, worker.Conflicted(step))
+			f.moves(t, task, moveConflicted, worker.Conflicted(step, worker.Conflict{}))
 			addUnchecked(t, task, Stepped{Step: "waiting", Move: "Asked"})
 			f.moves(t, task, moveAnswered, step)
 		}, []string{flag}},
@@ -771,7 +776,7 @@ func TestAnswersTold(t *testing.T) {
 		}, []string{flag}},
 		"a question of the step whose conflict it's settling": {func(t *testing.T, f testCrew, task Task) {
 			asksOfTheFlag(t, f, task)
-			f.moves(t, task, moveConflicted, worker.Conflicted(step))
+			f.moves(t, task, moveConflicted, worker.Conflicted(step, worker.Conflict{}))
 		}, nil},
 		"a question of the step before": {func(t *testing.T, f testCrew, task Task) {
 			asksOfTheFlag(t, f, task)
@@ -881,9 +886,9 @@ func TestAnswersToldToGatheringEvidence(t *testing.T) {
 			f.asksAndIsAnswered(t, task, worker.Observing{}, "Keep the flag?", "Drop it.")
 			f.judgesAConflict(t, task, worker.Observing{}, moveNeedsReview)
 		}, nil},
-		"a merge's conflict":                   {fromUser(worker.MergingBase{}.Conflicted(), moveNeedsReview), nil},
+		"a merge's conflict":                   {fromUser(worker.MergingBase{}.Conflicted(worker.Conflict{}), moveNeedsReview), nil},
 		"a restack's conflict":                 {fromUser(worker.Restacking{}.Conflicted(), moveNeedsReview), nil},
-		"a merge's conflict needing no review": {fromUser(worker.MergingBase{}.Conflicted(), moveNoReview), nil},
+		"a merge's conflict needing no review": {fromUser(worker.MergingBase{}.Conflicted(worker.Conflict{}), moveNoReview), nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
@@ -902,7 +907,7 @@ func TestACallIsToldWhyTheTaskCameToItsStep(t *testing.T) {
 	step := worker.GatheringEvidence{}
 	conflict := func(t *testing.T, f testCrew, task Task) {
 		t.Helper()
-		if err := (driver{Crew: f.Crew, task: task}).conflicted(step, "page.go conflicts"); err != nil {
+		if err := (driver{Crew: f.Crew, task: task}).conflicted(step, worker.Conflict{}, "page.go conflicts"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -919,18 +924,18 @@ func TestACallIsToldWhyTheTaskCameToItsStep(t *testing.T) {
 		"a refused hand-over, and a conflict since that needs a review": {func(t *testing.T, f testCrew, task Task) {
 			f.judgesAConflict(t, task, step, moveNeedsReview)
 		}, step, "no evidence"},
-		"a conflict to settle": {conflict, worker.Conflicted(step), "page.go conflicts"},
+		"a conflict to settle": {conflict, worker.Conflicted(step, worker.Conflict{}), "page.go conflicts"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			task := f.taskAt(t, worker.HandingOver{})
-			d := driver{Crew: f.Crew, task: task, prompt: func(_ Task, s worker.Caller) (string, error) { return testPrompt(s.Name()), nil }}
+			d := driver{Crew: f.Crew, task: task, prompt: testStepPrompt}
 			if err := d.ownMove(worker.HandingOver{}, stepMove{"RefusedEvidence", step}, "no evidence"); err != nil {
 				t.Fatal(err)
 			}
 			c.since(t, f, task)
 			want := told(c.at, reasonTold(c.why))
-			if got, err := d.callPrompt(recordsAfter(t, task, 0), c.at, "a new session", tries{}); err != nil || got != want {
+			if got, err := d.callPrompt(recordsAfter(t, task, 0), c.at, Called{Session: "a new session"}, tries{}); err != nil || got != want {
 				t.Errorf("the call's prompt is\n%s\n(%v)\nwant\n%s", got, err, want)
 			}
 		})
@@ -955,8 +960,9 @@ func TestDriverTellsACallItsAnswerFromBeforeAConflict(t *testing.T) {
 // whole prompt.
 func TestDriverTellsACallItsAnswerAfterAResolutionThatNeedsNoReview(t *testing.T) {
 	gathering := worker.GatheringEvidence{}
-	// Resolving and JudgingResolution have no readings yet, so the test gives them
-	// theirs. GatheringEvidence's own needs a brief with criteria and evidence.
+	// JudgingResolution has no reading yet, and Resolving's never leads there, so the
+	// test gives them theirs. GatheringEvidence's own needs a brief with criteria and
+	// evidence.
 	swapReading(t, func(s worker.Resolving) reading {
 		return readAs(func(r worker.Resolved) stepMove {
 			return stepMove{"ResolvedAfterReview", s.ResolvedAfterReview(r)}
@@ -971,7 +977,7 @@ func TestDriverTellsACallItsAnswerAfterAResolutionThatNeedsNoReview(t *testing.T
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, gathering)
 	f.asksAndIsAnswered(t, task, gathering, "Keep the flag?", "Drop it.")
-	f.moves(t, task, moveConflicted, worker.Conflicted(gathering))
+	f.moves(t, task, moveConflicted, worker.Conflicted(gathering, worker.Conflict{}))
 
 	head := gitRepo{t, task.Worktree()}.git("rev-parse", "HEAD")
 	resolved := try{outcome: agenttest.Returns(`{"result":{"head":"` + head + `"}}`)}
@@ -989,7 +995,7 @@ func TestDriverTellsACallItsAnswerAfterAResolutionThatNeedsNoReview(t *testing.T
 // once a question of its own is answered.
 func (f testCrew) settlesAConflict(t *testing.T, task Task, step worker.BaseChecked) {
 	t.Helper()
-	resolving := worker.Conflicted(step)
+	resolving := worker.Conflicted(step, worker.Conflict{})
 	f.moves(t, task, moveConflicted, resolving)
 	f.asksAndIsAnswered(t, task, resolving, "Whose page wins?", "Ours.")
 	f.moves(t, task, moveResolved, resolving.Resolved(worker.Resolved{}))
@@ -1000,7 +1006,7 @@ func (f testCrew) settlesAConflict(t *testing.T, task Task, step worker.BaseChec
 // question of its own first.
 func (f testCrew) judgesAConflict(t *testing.T, task Task, step worker.BaseChecked, verdict string) {
 	t.Helper()
-	resolving := worker.Conflicted(step)
+	resolving := worker.Conflicted(step, worker.Conflict{})
 	f.moves(t, task, moveConflicted, resolving)
 	f.asksAndIsAnswered(t, task, resolving, "Whose page wins?", "Ours.")
 	f.judges(t, task, resolving.ResolvedAfterReview(worker.Resolved{}), verdict)
@@ -1077,14 +1083,18 @@ func TestDriverSaysHowACallItRunsAgainEnded(t *testing.T) {
 // Whatever the wording, a call is told each reason, question and answer, and what
 // to do about it, and the limit's question names the step and holds the last reasons of each kind.
 func TestWhatCallsAndTheLimitsQuestionSay(t *testing.T) {
+	task := newTestCrew(t, "git").task(t)
 	for name, c := range map[string]struct {
 		text  string
 		holds []string
 	}{
-		"a refusal":              {refusalTold(noResultDirty), []string{noResultDirty, "Put that right", "return"}},
-		"an answer":              {answerTold("Keep the flag?", "Drop it."), []string{"Keep the flag?", "Drop it.", "Carry on with the step", "return"}},
-		"a call stopped":         {stoppedTold, []string{"The user stopped", "Carry on from the branch", "return"}},
-		"a call cut short":       {cutShortTold, []string{"cut short", "Carry on from the branch", "return"}},
+		"a refusal":                     {refusalTold(noResultDirty), []string{noResultDirty, "Put that right", "return"}},
+		"an answer":                     {answerTold("Keep the flag?", "Drop it."), []string{"Keep the flag?", "Drop it.", "Carry on with the step", "return"}},
+		"a call stopped":                {stoppedTold, []string{"The user stopped", "git status and git log", "Carry on from what it left", "return"}},
+		"a call cut short":              {cutShortTold, []string{"cut short", "git status and git log", "Carry on from what it left", "return"}},
+		"a call that picks up the task": {pickUpTaskTold(task), []string{testTask, "already has work on its branch", "Carry on from its task file", "and its branch"}},
+		"a call that picks up rounds": {pickUpRoundsTold(task, []ReviewRound{{Round: Round{Number: 3}}, {Round: Round{Number: 5}}}),
+			[]string{testTask, "already has work on its branch", "rounds: 3 and 5", "Goal, Acceptance criteria, Out of scope and Decisions", "Don't read the whole task file or review the branch first"}},
 		"a question of refusals": {tries{count: 3, refused: noResultDirty}.question("observing"), []string{"3", "observing", noResultDirty}},
 		"a question of all":      {tries{count: 3, refused: noResult, failed: overloaded, died: exitedMidTurn}.question("observing"), []string{"3", "observing", noResult, overloaded, exitedMidTurn}},
 	} {

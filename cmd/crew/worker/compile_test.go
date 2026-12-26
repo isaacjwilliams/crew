@@ -20,7 +20,7 @@ func TestCompilerRefusesMovesTheMachineRulesOut(t *testing.T) {
 		{"allowed moves", `
 			var s worker.Step = worker.Implementing{}.Implemented(worker.Implemented{})
 			s = worker.Asked(worker.Exhaling{}, "q1").Answered("yes")
-			s = worker.Conflicted(worker.Reviewing{Review: 2}).Resolved(worker.Resolved{})
+			s = worker.Conflicted(worker.Reviewing{Review: 2}, worker.Conflict{}).Resolved(worker.Resolved{})
 			s = worker.AskedBase(worker.HandingOver{}, "q1").Answered()
 			s = worker.Stop(worker.FixingCI{}).Released("go on")
 			s = worker.WithUser{}.Merged()
@@ -39,7 +39,7 @@ func TestCompilerRefusesMovesTheMachineRulesOut(t *testing.T) {
 			"worker.CheckingSize) does not satisfy worker.Caller"},
 		{"a release into a step that makes no call", `_ = worker.Stopped{Then: worker.HandingOver{}}`,
 			"worker.HandingOver does not implement worker.Caller"},
-		{"a conflict found by a step that doesn't check its base", `_ = worker.Conflicted(worker.OpeningPR{})`,
+		{"a conflict found by a step that doesn't check its base", `_ = worker.Conflicted(worker.OpeningPR{}, worker.Conflict{})`,
 			"worker.OpeningPR) does not satisfy worker.BaseChecked"},
 		{"a conflict resolved back into a step that doesn't check its base", `_ = worker.Resolving{Then: worker.OpeningPR{}}`,
 			"worker.OpeningPR does not implement worker.BaseChecked"},

@@ -74,6 +74,14 @@ func (c *Crew) takeLock() error {
 	return nil
 }
 
+// withOwnLock is c for work that writes the ledger beside c's own, in the same
+// process: the two take turns at the ledger lock, as two crew commands do.
+func (c *Crew) withOwnLock() *Crew {
+	beside := *c
+	beside.ledgerLock = nil
+	return &beside
+}
+
 func (c *Crew) lock() error {
 	if err := c.takeLock(); err != nil {
 		return err

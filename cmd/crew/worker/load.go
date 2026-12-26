@@ -122,10 +122,28 @@ func unmarshalThen[S Step](b []byte) (S, error) {
 	return loadThen[S](v.Then)
 }
 
-func (r Resolving) MarshalJSON() ([]byte, error) { return marshalThen(r.Then) }
+// withConflict is how Resolving stores the conflict it settles, beside the step
+// it goes back to.
+type withConflict struct {
+	Conflict Conflict `json:"conflict"`
+	Then     stored   `json:"then"`
+}
+
+func (r Resolving) MarshalJSON() ([]byte, error) {
+	then, err := store(r.Then)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(withConflict{r.Conflict, then})
+}
 
 func (r *Resolving) UnmarshalJSON(b []byte) (err error) {
-	r.Then, err = unmarshalThen[BaseChecked](b)
+	var v withConflict
+	if err := decode(b, &v); err != nil {
+		return err
+	}
+	r.Conflict = v.Conflict
+	r.Then, err = loadThen[BaseChecked](v.Then)
 	return err
 }
 

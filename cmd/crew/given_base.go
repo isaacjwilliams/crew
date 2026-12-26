@@ -107,20 +107,29 @@ func (idx Branches) startAfterCall(t Task, g *givenBase, repo string) string {
 	if len(calls) == 0 {
 		return ""
 	}
-	call, branch := calls[len(calls)-1], "refs/heads/"+t.Branch()
-	start := lastCommitOf(t, idx.effectiveBase(t), repo)
-	switch {
-	case isAncestor(repo, call.Onto, start): // on that commit, or on a later one of the base's
-	case isAncestor(repo, call.Onto, branch):
-		start = call.Onto // the base's branch has dropped that commit since
-	case start != idx.restackTarget(t, repo): // nor on the base as it is now
-		return ""
-	}
+	call := calls[len(calls)-1]
+	start := idx.startFrom(t, call.Onto, repo)
 	stillHeld := func(commit string) bool { return heldPast(t, commit, start, repo) }
-	if slices.ContainsFunc(call.Leaves, stillHeld) {
+	if start == "" || slices.ContainsFunc(call.Leaves, stillHeld) {
 		return ""
 	}
 	return start
+}
+
+// startFrom is where t's own commits start once its branch has been brought up to onto,
+// a commit its base had then. It's empty while the branch neither holds onto nor is on
+// the base as it is now, which may have dropped onto since.
+func (idx Branches) startFrom(t Task, onto, repo string) string {
+	start := lastCommitOf(t, idx.effectiveBase(t), repo)
+	switch {
+	case isAncestor(repo, onto, start): // on that commit, or on a later one of the base's
+		return start
+	case isAncestor(repo, onto, "refs/heads/"+t.Branch()):
+		return onto // only the base's branch has dropped it since
+	case start == idx.restackTarget(t, repo):
+		return start
+	}
+	return ""
 }
 
 // heldPast says whether t's branch holds commit, and start doesn't.
@@ -221,8 +230,16 @@ func (d driver) settleGivenBase(p *Project) (*givenBase, error) {
 // noteFirstStart records where the task's own commits started when the first base in g
 // was given, unless someone has moved the branch since.
 func (d driver) noteFirstStart(g *givenBase) error {
-	start := g.first().Start
-	if g.moved || start == d.task.Get("base_sha") {
+	if g.moved {
+		return nil
+	}
+	return d.recordStart(g.first().Start)
+}
+
+// recordStart records start as where the task's own commits start. Call it with the
+// ledger lock held.
+func (d driver) recordStart(start string) error {
+	if start == d.task.Get("base_sha") {
 		return nil
 	}
 	if err := moveBaseSHA(d.task, start); err != nil {

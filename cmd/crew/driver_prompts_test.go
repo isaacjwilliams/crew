@@ -18,7 +18,7 @@ func TestStepPromptsExplainEveryField(t *testing.T) {
 	f.failsChecks(t, task, worker.FixingEvidence{}, 2) // which FixingEvidence's prompt gives
 	implemented(t, task)                               // which Observing's gives the purpose of
 	for _, step := range []worker.Caller{worker.Implementing{}, worker.Exhaling{}, worker.ProposingSplit{}, worker.Observing{}, worker.AddressingObserver{},
-		worker.GatheringEvidence{}, worker.FixingEvidence{}, worker.Answering{}, worker.FixingCI{}, worker.Trying{}} {
+		worker.GatheringEvidence{}, worker.FixingEvidence{}, worker.Answering{}, worker.FixingCI{}, worker.Resolving{Then: worker.HandingOver{}}, worker.Trying{}} {
 		t.Run(step.Name(), func(t *testing.T) {
 			prompt, err := stepPrompt(task, step)
 			if err != nil {
@@ -64,6 +64,24 @@ func explainsEveryField(t *testing.T, prompt string, schema json.RawMessage) {
 	for _, field := range fields {
 		if !strings.Contains(prompt, "\n`"+field+"`,") && !strings.Contains(prompt, "- `"+field+"`: ") {
 			t.Errorf("the prompt has no entry for the field %s", field)
+		}
+	}
+}
+
+// Gathering evidence changes no code. A fresh call is told to carry on from the
+// changes an earlier session left, so the step's own prompt says to leave them
+// until crew's question about them has its answer.
+func TestGatheringEvidenceLeavesUncommittedChangesUntilToldWhatToDo(t *testing.T) {
+	prompt, err := stepPrompt(newTestCrew(t, "git").task(t), worker.GatheringEvidence{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"an earlier session's included, leave them as they are, even if you're told to carry on from them",
+		"When you're given the answer, do what it says.",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("the prompt lacks %q", want)
 		}
 	}
 }

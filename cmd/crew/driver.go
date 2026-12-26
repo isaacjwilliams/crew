@@ -50,7 +50,7 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 	defer held.Close()
 	d := driver{Crew: c, task: t, agent: a, prompt: prompt}
 	// Before the first step, so its work starts from what origin has; and on
-	// every way out, so no step's work stays only on this machine.
+	// every way out, so no finished step's work stays only on this machine.
 	d.syncWithOrigin()
 	defer d.syncWithOrigin()
 	for {
@@ -154,6 +154,10 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 		return false, d.retargetStep(s)
 	case worker.MergingBase:
 		return false, d.mergeBase(s)
+	case worker.Resolving:
+		// What the steps before did, a rebase say, goes to origin now: once the call has
+		// moved the branch, crew can't always tell whether it may replace origin's.
+		d.syncWithOrigin()
 	}
 	step, read, err := d.callOf(p.step)
 	if err != nil {
@@ -271,6 +275,11 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 		// The base first, so a round's work starts from where the branch belongs.
 		if next, err := d.followBase(place.records, s); err != nil || next != nil {
 			return next, err
+		}
+		// Then a conflict, so the later rounds' work starts from the merge. A stacked
+		// task's waits for its restack: its parent is never merged in.
+		if _, stacked := d.branches(d.task.Project()).parentOf(d.task); !stacked && len(pendingRounds(place.records, worker.MergingBase{})) > 0 {
+			return &stepMove{"Conflict", s.Conflict()}, nil
 		}
 		// Red CI before comments, so they're answered on a branch that's green.
 		if len(pendingRounds(place.records, worker.FixingCI{})) > 0 {

@@ -3,9 +3,11 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -23,6 +25,7 @@ func taskToReview(t *testing.T, codex string) (testCrew, Task) {
 	t.Helper()
 	nothingLeftRunning(t)
 	f := newTestCrew(t, "git")
+	f.fakes.onSleep = time.Sleep // the reviewers take turns at the ledger lock
 	f.setting(t, "CODEX_REVIEW="+codex)
 	task := f.task(t)
 	wt := gitRepo{t, task.Worktree()}
@@ -74,6 +77,14 @@ func claudeReports(findings ...worker.ReportedFinding) string {
 
 // codexTurn is the event Codex ends a turn with.
 const codexTurn = `{"type":"turn.completed","usage":{"input_tokens":1500,"cached_input_tokens":400,"output_tokens":200}}`
+
+// codexSpends is a run of Codex that reports nothing found, having read input
+// tokens, and wrote none.
+func codexSpends(input int) fakeCodex {
+	run := codexReports()
+	run.Events = []string{fmt.Sprintf(`{"type":"turn.completed","usage":{"input_tokens":%d,"cached_input_tokens":0,"output_tokens":0}}`, input)}
+	return run
+}
 
 // codexSays is a run of Codex that ends with report.
 func codexSays(report worker.CodexReport) fakeCodex {
@@ -433,22 +444,30 @@ func TestAReviewerRefusedUpToTheLimitStopsTheTask(t *testing.T) {
 
 // A usage limit that stops the Claude reviewer ends the review with no return, and
 // stops Codex, and the copies go. The next driver runs both again, Codex with files
-// of its own, and the limited run isn't one of the two the Claude reviewer has.
+// of its own, and the limited run isn't one of the two the Claude reviewer has. The
+// review lists both runs of Codex, each with the settings it was made with.
 func TestAUsageLimitOnClaudeLeavesTheReviewToTheNextDriver(t *testing.T) {
-	for name, first := range map[string]fakeCodex{
-		"once Codex has reported": codexReports(codexFound),
-		"while Codex works":       {Stalls: true},
+	for name, c := range map[string]struct {
+		first fakeCodex
+		cost  string // what the review says of its tokens
+	}{
+		"once Codex has reported": {codexReports(codexFound), "1,700 tokens"},
+		"while Codex works":       {fakeCodex{Stalls: true}, "tokens not reported"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task := taskToReview(t, "yes")
-			f.codexRuns(first, codexReports(codexFound))
+			f.setting(t, "CODEX_MODEL=gpt-old")
+			f.setting(t, "CODEX_MODEL_EFFORT=low")
+			f.codexRuns(c.first, codexReports(codexFound))
 			a := watched(t, agenttest.EndsWith(limitOver), agenttest.Exits(), agenttest.Returns(claudeReports(claudeFound)))
 			firstRuns := func() int { // how many drivers' first run of Codex left its message
 				written, _ := filepath.Glob(f.path("runs", "p", testTask, "review-*", reviewerCodex, "run-1.md"))
 				return len(written)
 			}
 			a.starting = func(agent.Spec) error {
-				waitUntil(t, "Codex had written its message", func() bool { return firstRuns() > 0 })
+				waitUntil(t, "Codex had reported, or was at work", func() bool {
+					return codexEnds(t, task) == 1 || c.first.Stalls && firstRuns() == 1
+				})
 				return nil
 			}
 			got, err := f.runReviewers(t, task, a, "")
@@ -460,12 +479,191 @@ func TestAUsageLimitOnClaudeLeavesTheReviewToTheNextDriver(t *testing.T) {
 			}
 
 			a.starting = nil
+			f.setting(t, "CODEX_MODEL=gpt-new")
+			f.setting(t, "CODEX_MODEL_EFFORT=high")
 			got, err = f.runReviewers(t, task, a, "")
 			if err != nil || len(got.Failed) > 0 || len(got.Findings) != 2 || len(f.fakes.codex.Received) != 2 {
-				t.Errorf("the next driver's review = %+v, %v after %d runs of Codex, want both reviewers' reports after two", got, err, len(f.fakes.codex.Received))
+				t.Fatalf("the next driver's review = %+v, %v after %d runs of Codex, want both reviewers' reports after two", got, err, len(f.fakes.codex.Received))
+			}
+			wantCodexRuns(t, got, worker.CodexRun{Cost: c.cost, Failed: reviewBrokenOff}, worker.CodexRun{Cost: "1,700 tokens"})
+			for i, asked := range []string{"gpt-old at low effort", "gpt-new at high effort"} {
+				if !strings.Contains(got.CodexRuns[i].Cost, asked) {
+					t.Errorf("run %d of Codex cost %q, want it to say %s", i+1, got.CodexRuns[i].Cost, asked)
+				}
 			}
 			if n := firstRuns(); n != 2 {
 				t.Errorf("the two drivers' runs of Codex left %d messages, want one each", n)
+			}
+		})
+	}
+}
+
+// wantCodexRuns fails the test unless the review lists the runs of Codex want, in
+// that order, each with a cost that begins as want's does.
+func wantCodexRuns(t *testing.T, got *worker.Reviewed, want ...worker.CodexRun) {
+	t.Helper()
+	if got == nil || len(got.CodexRuns) != len(want) {
+		t.Fatalf("the review is %+v, want one that lists %d runs of Codex", got, len(want))
+	}
+	for i, run := range got.CodexRuns {
+		if !strings.HasPrefix(run.Cost, want[i].Cost) || run.Failed != want[i].Failed {
+			t.Errorf("run %d of Codex is %+v, want %+v", i+1, run, want[i])
+		}
+	}
+}
+
+// codexStarts counts the runs of Codex on record.
+func codexStarts(t *testing.T, task Task) int {
+	t.Helper()
+	return len(items(recordsAfter(t, task, 0), kindCodexRun))
+}
+
+// codexEnds counts the runs of Codex whose end is on record too.
+func codexEnds(t *testing.T, task Task) int {
+	t.Helper()
+	ended := 0
+	for _, i := range items(recordsAfter(t, task, 0), kindCodexRun) {
+		ended += len(i.Settled())
+	}
+	return ended
+}
+
+// A review lists the runs of Codex of every driver it took, oldest first, whatever
+// stopped the earlier ones and though their files are gone. One that stopped on a
+// question and ran again with the answer is one review. The next review lists its
+// own runs alone.
+func TestAReviewListsEveryDriversRunsOfCodex(t *testing.T) {
+	limited, reports := agenttest.EndsWith(limitOver), agenttest.Returns(claudeReports())
+	refused := agenttest.Returns(returnsNoFindings)
+	// What the Claude reviewer's calls come to. The first driver's end at a limit or a
+	// question, the second's at a limit, and the third's with a report.
+	for name, claude := range map[string][]agenttest.Outcome{
+		"two usage limits":                       {limited, limited, reports},
+		"the Claude reviewer's question":         {agenttest.Returns(asks), limited, reports},
+		"crew's own question at the retry limit": {refused, refused, refused, limited, reports},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task := taskToReview(t, "yes")
+			f.codexRuns(codexSpends(1), codexSpends(2), codexSpends(3), codexSpends(4))
+			a := watched(t, claude...)
+			drivers := 0 // how many have driven the review, each running Codex once
+			// No driver stops before Codex's run is on record as one that reported. It's the
+			// review's list that has to say the report was lost.
+			a.starting = func(agent.Spec) error {
+				waitUntil(t, "Codex had reported", func() bool { return codexEnds(t, task) == drivers })
+				return nil
+			}
+			drivers++
+			f.drive(task, a, stepPrompt)
+			if lastStep(t, task) == "blocked" {
+				answerOpen(t, task, "Go on.")
+			}
+			drivers++
+			f.drive(task, a, stepPrompt)
+			if err := os.RemoveAll(f.path("runs")); err != nil {
+				t.Fatal(err)
+			}
+			drivers++
+			got, err := f.runReviewers(t, task, a, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantCodexRuns(t, got, worker.CodexRun{Cost: "1 tokens", Failed: reviewBrokenOff},
+				worker.CodexRun{Cost: "2 tokens", Failed: reviewBrokenOff}, worker.CodexRun{Cost: "3 tokens"})
+
+			f.enter(t, task, worker.Reviewing{Review: 2})
+			drivers++
+			if got, err = f.runReviewers(t, task, watched(t, reports), ""); err != nil {
+				t.Fatal(err)
+			}
+			wantCodexRuns(t, got, worker.CodexRun{Cost: "4 tokens"})
+		})
+	}
+}
+
+// A driver that died while Codex ran recorded no cost, and the review says so.
+func TestAReviewListsTheRunOfCodexItsDriverDiedIn(t *testing.T) {
+	f, task := taskToReview(t, "yes")
+	f.fakes.codex = codexReports()
+	f.fakes.onRun = func(args []string) {
+		if args[0] == "codex" && codexStarts(t, task) == 1 {
+			runtime.Goexit() // before the run's end goes on record, as when a driver dies
+		}
+	}
+	a := watched(t, agenttest.EndsWith(limitOver), agenttest.Returns(claudeReports()))
+	a.starting = func(agent.Spec) error {
+		waitUntil(t, "Codex had started", func() bool { return codexStarts(t, task) > 0 })
+		return nil
+	}
+	f.drive(task, a, stepPrompt)
+	got, err := f.runReviewers(t, task, a, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCodexRuns(t, got, worker.CodexRun{Cost: "not reported: its driver stopped before crew recorded what it cost", Failed: reviewBrokenOff},
+		worker.CodexRun{Cost: "1,700 tokens"})
+}
+
+// Once the range to review has moved, both reviewers start over. The review lists
+// the run of Codex that read the old range too, though it takes no report from it.
+func TestAReviewListsTheRunOfCodexOnTheOldRange(t *testing.T) {
+	f, task := taskToReview(t, "yes")
+	f.codexRuns(codexSpends(1), codexSpends(2))
+	a := watched(t, agenttest.Exits(), agenttest.Returns(claudeReports()))
+	a.starting = func(agent.Spec) error {
+		waitUntil(t, "Codex had reported", func() bool { return codexEnds(t, task) == 1 })
+		return nil
+	}
+	a.exit = func(err error) error {
+		a.exit = nil
+		gitRepo{t, task.Worktree()}.commit("Expire the cache", "cache.go", "package b\n")
+		return err
+	}
+	if got, err := f.runReviewers(t, task, a, ""); got != nil || err != nil {
+		t.Fatalf("the review of the old range = %+v, %v, want none", got, err)
+	}
+	a.starting = nil
+	got, err := f.runReviewers(t, task, a, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCodexRuns(t, got, worker.CodexRun{Cost: "1 tokens", Failed: reviewBrokenOff}, worker.CodexRun{Cost: "2 tokens"})
+}
+
+// A review whose task the user stopped, then released, is still one review: it lists
+// the runs of Codex from before the stop and from after it.
+func TestAReviewListsTheRunsOfCodexAroundAStop(t *testing.T) {
+	f, task := taskToReview(t, "yes")
+	f.codexRuns(codexSpends(1), codexSpends(2))
+	a := watched(t, agenttest.EndsWith(limitOver), agenttest.Returns(claudeReports()))
+	a.starting = func(agent.Spec) error {
+		waitUntil(t, "Codex had reported", func() bool { return codexEnds(t, task) == 1 })
+		return nil
+	}
+	f.drive(task, a, stepPrompt)
+	a.starting = nil
+	f.stopAndRelease(t, task, a)
+	got, err := f.runReviewers(t, task, a, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCodexRuns(t, got, worker.CodexRun{Cost: "1 tokens", Failed: reviewBrokenOff}, worker.CodexRun{Cost: "2 tokens"})
+}
+
+// There's no review when crew can't record a run of Codex: its list would leave
+// that run out, or its cost.
+func TestNoReviewWithARunOfCodexCrewCouldntRecord(t *testing.T) {
+	for kind, runs := range map[string]int{"codex_started": 0, "codex_ended": 1} {
+		t.Run(kind, func(t *testing.T) {
+			f, task := taskToReview(t, "yes")
+			f.codexRuns(fakeCodex{Exit: 1}, codexReports())
+			gitHook(t, f.Home, "pre-commit", `case "$(git diff --cached)" in *`+kind+`*) exit 1;; esac`)
+			got, err := f.runReviewers(t, task, watched(t, agenttest.Returns(claudeReports())), "")
+			if got != nil || err == nil || !strings.HasPrefix(err.Error(), testTask+" goes no further: crew couldn't record a run of Codex: ") {
+				t.Errorf("the review = %+v, %v, want none, since crew couldn't record a run of Codex", got, err)
+			}
+			if n := len(f.fakes.codex.Received); n != runs {
+				t.Errorf("Codex ran %d times, want %d", n, runs)
 			}
 		})
 	}

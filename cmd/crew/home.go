@@ -313,9 +313,11 @@ func exists(p string) bool {
 	return err == nil
 }
 
-// git runs git in dir and returns its output without trailing newlines.
+// git runs git in dir and returns its output without trailing newlines. The output
+// is for crew to read, so git log leaves out what it makes of the commits'
+// signatures, which log.showSignature would mix in.
 func git(dir string, args ...string) (string, error) {
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd := exec.Command("git", append([]string{"-C", dir, "-c", "log.showSignature=false"}, args...)...)
 	out, err := outputWithin(cmd, gitLimitOf(args))
 	return strings.TrimRight(string(out), "\n"), err
 }

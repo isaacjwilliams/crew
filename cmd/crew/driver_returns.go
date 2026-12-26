@@ -114,6 +114,15 @@ var readingOf = func(step worker.Step) reading {
 			got.next = func(driver) (stepMove, []Payload, error) { return stepMove{"Explained", s.Explained(r)}, nil, nil }
 			got.work = func(d driver) error { return d.settleRedCI(r) }
 		})
+	case worker.Resolving:
+		// It never makes ResolvedAfterReview: JudgingResolution's call has no reading yet.
+		check := func(d driver, records []Record, r worker.Resolved) error {
+			return checkResolved(d, records, s.Conflict, r)
+		}
+		return readResult(check, func(got *returned, r worker.Resolved) {
+			got.next = func(driver) (stepMove, []Payload, error) { return stepMove{moveResolved, s.Resolved(r)}, nil, nil }
+			got.work = func(d driver) error { return d.recordResolved(s.Conflict) }
+		})
 	case worker.Trying:
 		return readResult(checkConcluded, func(got *returned, r worker.Concluded) {
 			got.next = func(d driver) (stepMove, []Payload, error) {
@@ -246,7 +255,7 @@ func (d driver) check(p taskPlace, call Record, ended CallEnded, got returned) C
 		err = fmt.Errorf("crew couldn't read the branch's head: %w", err)
 	}
 	wt, branch := d.task.Worktree(), d.task.Branch()
-	if !worksInCopy(call) { // one that does can't put the worktree right
+	if !worksInCopy(*call.Called()) { // one that does can't put the worktree right
 		err = errors.Join(err, clean(wt), onBranch(wt, branch))
 	}
 	for i, commit := range got.commits {

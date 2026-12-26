@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
@@ -18,6 +19,10 @@ const (
 	moveHandedOver      = "HandedOver"
 	moveRefusedCriteria = "RefusedCriteria"
 )
+
+// moveAllHeld begins the name of each move out of GatheringEvidence once every
+// criterion's check held. No other move's name begins with it.
+const moveAllHeld = "AllHeld"
 
 // isRefusal is whether the move is a refused hand-over's. Those are the methods
 // of worker.HandingOver named Refused…, and no other step has one.
@@ -78,13 +83,38 @@ func (d driver) handOver(step worker.HandingOver) error {
 }
 
 // readyToHandOver makes crew hand-over's checks, and gives the body the records
-// give the task's PR, or no edit for a task with none. Call it with the ledger
-// lock held.
+// give the task's PR, or no edit for a task with none. It also refuses evidence
+// from before a conflict was settled. crew hand-over lets that through when the call left
+// the branch's own work reading as it did. Call it with the ledger lock held.
 func (d driver) readyToHandOver(p *Project) (prBodyEdit, error) {
-	if err := d.checkReadyForUser(p, d.task); err != nil || d.task.PR() == "" {
+	if err := d.checkReadyForUser(p, d.task); err != nil {
 		return prBodyEdit{}, err
 	}
+	records, err := d.task.Records()
+	if err != nil {
+		return prBodyEdit{}, err
+	}
+	if !gatheredSinceConflict(records) {
+		return prBodyEdit{}, refuseEvidence("a conflict was settled since the evidence was gathered", ". Gather it again")
+	}
+	if d.task.PR() == "" {
+		return prBodyEdit{}, nil
+	}
 	return prBodyFor(p, d.task)
+}
+
+// gatheredSinceConflict says whether every criterion's check has held since a call
+// last settled a conflict. It's true when none ever did.
+func gatheredSinceConflict(records []Record) bool {
+	for _, r := range slices.Backward(steppedInOrder(records)) {
+		switch s := r.Stepped(); {
+		case strings.HasPrefix(s.Move, moveAllHeld):
+			return true
+		case s.Step == worker.Resolving{}.Name():
+			return false
+		}
+	}
+	return true
 }
 
 // askAboutRefusedHandOver asks the lead what to do when the hand-over crew just

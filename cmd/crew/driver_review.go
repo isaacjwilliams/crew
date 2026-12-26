@@ -17,7 +17,7 @@ import (
 // crew refused, is asked again up to maxTries, as at any step. Codex has no
 // session to ask again in, so a report of its that crew can't take is no return.
 // The Claude reviewer's runs for one range are counted across drivers. Codex's
-// start over with each driver.
+// start over with each driver, though the review lists them all.
 const reviewerTries = 2
 
 // review runs the reviewers of the task at p, which is at step, and records what
@@ -41,7 +41,8 @@ func (d driver) review(p taskPlace, step worker.Reviewing) error {
 // instead, by asking a question say, or once the user has ended the task.
 //
 // The Claude reviewer's report is on record, so it's there for the next driver
-// when this one stops. Codex's isn't, so the next driver runs Codex again.
+// when this one stops. Codex's isn't, so the next driver runs Codex again. What
+// each run of Codex cost is on record too, so the review lists every driver's.
 func (d driver) runReviewers(p taskPlace, step worker.Reviewing, earlier string) (reviewed *worker.Reviewed, err error) {
 	// Before anything starts. A call asks again as it goes on record.
 	if err := d.mayCall(); err != nil {
@@ -82,17 +83,28 @@ func (d driver) runReviewers(p taskPlace, step worker.Reviewing, earlier string)
 			err = errors.Join(err, d.dropReviewCopies())
 		}
 	}()
+	// Codex's runs go on record while the Claude reviewer's does. With d's own
+	// lock, Codex's side would take the ledger as locked whenever d has it.
+	codexDriver := d
+	codexDriver.Crew = d.withOwnLock()
 	var codex codexReview
 	codexDone := make(chan struct{})
 	ctx, stop := context.WithCancel(context.Background())
 	go func() {
 		defer close(codexDone)
 		if given, on := briefs[reviewerCodex]; on {
-			codex = d.reviewWithCodex(ctx, given, project.Settings, p.records)
+			codex = codexDriver.reviewWithCodex(ctx, p, given, project.Settings)
 		}
 	}()
 	// Deferred after the copies' removal, so it comes before it: Codex reads one.
-	defer func() { stop(); <-codexDone }()
+	// However this ends, it fails when crew couldn't record a run of Codex.
+	defer func() {
+		stop()
+		<-codexDone
+		if codex.err != nil {
+			reviewed, err = nil, errors.Join(err, codex.err)
+		}
+	}()
 
 	claude, noReview, err := d.claudeReport(step, briefs[reviewerClaude])
 	if err != nil || noReview {
@@ -101,9 +113,13 @@ func (d driver) runReviewers(p taskPlace, step worker.Reviewing, earlier string)
 	if err := d.waitUnlessOver(codexDone); err != nil {
 		return nil, err
 	}
+	records, err := d.task.Records()
+	if err != nil {
+		return nil, err
+	}
 
 	reviewed = &worker.Reviewed{From: worker.Commit(r.From), Head: worker.Commit(r.Head), Fork: worker.Commit(r.Fork),
-		Reviewers: running, CodexRuns: codex.runs, Findings: []worker.Finding{}}
+		Reviewers: running, CodexRuns: codexRunsOf(records, sinceItCame(p.records), codex.takenID), Findings: []worker.Finding{}}
 	reports := map[string]*worker.Report{reviewerClaude: claude, reviewerCodex: codex.report}
 	for _, reviewer := range running {
 		if reports[reviewer] == nil {

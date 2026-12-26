@@ -142,6 +142,7 @@ func (d driver) afterGathering(step worker.GatheringEvidence, r worker.Gathered)
 	if slices.ContainsFunc(r.Evidence, checkFailed) {
 		return stepMove{moveSomeFailed, step.SomeFailed(r)}, nil
 	}
+	// The hand-over tells these moves by how their names begin (moveAllHeld).
 	handOver := stepMove{"AllHeldNoPR", step.AllHeldNoPR(r)} // with the PR open too, when no review comes first
 	switch {
 	case d.task.Get("pr_mode") == "none":

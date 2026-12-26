@@ -118,7 +118,8 @@ func (d driver) restackStep(step worker.Restacking) error {
 	defer held.Close()
 	clean := stepMove{"Clean", step.Clean()}
 	ways := waysOut{
-		conflicted: func(why string, also ...Payload) error {
+		// ResolvingRestack has no reading yet, and carries no conflict.
+		conflicted: func(_ worker.Conflict, why string, also ...Payload) error {
 			return d.ownMove(step, stepMove{moveConflicted, step.Conflicted()}, why, also...)
 		},
 		// The hand-over's base check asks the lead for another base.

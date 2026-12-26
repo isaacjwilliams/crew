@@ -68,8 +68,28 @@ func TestAReviewIsRecordedWholeWithItsMove(t *testing.T) {
 		}
 	}
 
-	if got, want := f.recordCommits(t, task, from), []string{"called ", "call_ended ", "automated_review finding finding stepped "}; !slices.Equal(got, want) {
-		t.Errorf("the ledger's commits added %q, want %q", got, want)
+	commits := f.recordCommits(t, task, from)
+	if want := "automated_review finding finding stepped "; commits[len(commits)-1] != want {
+		t.Errorf("the ledger's commits added %q, want the last to add %q", commits, want)
+	}
+}
+
+// Codex may be turned off after a driver that ran it stopped. The review the next
+// driver records was made by the Claude reviewer alone, and still says what Codex cost.
+func TestAReviewKeepsCodexsRunsOnceCodexIsOff(t *testing.T) {
+	f, task := taskToReview(t, "yes")
+	f.codexRuns(codexReports())
+	a := watched(t, agenttest.EndsWith(limitOver), agenttest.Returns(claudeReports()))
+	a.starting = func(agent.Spec) error {
+		waitUntil(t, "Codex had reported", func() bool { return codexEnds(t, task) == 1 })
+		return nil
+	}
+	f.runReviewers(t, task, a, "")
+	f.setting(t, "CODEX_REVIEW=no")
+	f.advanceOnce(t, task, a)
+	reviews, err := task.AutomatedReviews()
+	if err != nil || len(reviews) != 1 || !slices.Equal(reviews[0].Reviewers, []string{reviewerClaude}) || len(reviews[0].CodexRuns) != 1 {
+		t.Errorf("the reviews on record are %+v, %v, want one by claude alone, with the run of Codex before it", reviews, err)
 	}
 }
 

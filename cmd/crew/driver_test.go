@@ -137,11 +137,14 @@ func (f testCrew) enter(t *testing.T, task Task, step worker.Step) Task {
 
 // driveWith runs the driver on the task, each call with its step's testPrompt.
 func (c *Crew) driveWith(task Task, a agent.Agent) error {
-	return c.drive(task, a, func(_ Task, step worker.Caller) (string, error) { return testPrompt(step.Name()), nil })
+	return c.drive(task, a, testStepPrompt)
 }
 
 // testPrompt is one the fake can take, for the step of that name.
 func testPrompt(step string) string { return "- Remember the word " + step + "." }
+
+// testStepPrompt gives a driver testPrompt as each step's own prompt.
+func testStepPrompt(_ Task, step worker.Caller) (string, error) { return testPrompt(step.Name()), nil }
 
 // recordsAfter are the task's records but the first n.
 func recordsAfter(t *testing.T, task Task, n int) []Record {
@@ -722,12 +725,6 @@ func TestDriverRefusesWorkItCouldLoseOrCantFind(t *testing.T) {
 			wt.write("left.txt", "")
 			return asks, []string{dirty}
 		}},
-		"a worktree git can't read": {worker.ProposingSplit{}, func(wt gitRepo) (string, []string) {
-			if err := os.WriteFile(wt.git("rev-parse", "--path-format=absolute", "--git-path", "index"), []byte("not an index"), 0o644); err != nil {
-				wt.t.Fatal(err)
-			}
-			return asks, []string{"crew couldn't check that the worktree is clean: exit status 128"}
-		}},
 		// Not a base-checked step, which would fail before its call starts.
 		"a HEAD git can't read": {worker.ProposingSplit{}, func(wt gitRepo) (string, []string) {
 			if err := os.WriteFile(wt.git("rev-parse", "--path-format=absolute", "--git-path", "HEAD"), []byte("ref: refs/heads/a..b\n"), 0o644); err != nil {
@@ -778,6 +775,63 @@ func TestDriverRefusesWorkItCouldLoseOrCantFind(t *testing.T) {
 			ret, why := c.ready(gitRepo{t, task.Worktree()})
 			f.wantRefused(t, task, c.step, agenttest.Returns(ret), strings.Join(why, "\n"))
 		})
+	}
+}
+
+// crew starts no fresh worker call when it can't tell what work the call would
+// pick up: the call could redo that work, or discard it.
+func TestDriverStartsNoFreshWorkerCallWhenItCantTellWhatItPicksUp(t *testing.T) {
+	for name, c := range map[string]struct {
+		fields []string
+		ready  func(wt gitRepo)
+		want   string
+	}{
+		"whether changes are uncommitted": {nil, breakIndex,
+			"crew can't tell whether 001-task's worktree has uncommitted changes: exit status 128"},
+		"where the task's commits start": {[]string{"base: agent/gone"}, func(gitRepo) {},
+			"crew can't tell where 001-task's own commits start: origin/agent/gone is gone, and no base_sha says where "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, worker.ProposingSplit{}, c.fields...)
+			c.ready(gitRepo{t, task.Worktree()})
+			a := watched(t)
+			if err := f.driveWith(task, a); err == nil || !strings.HasPrefix(err.Error(), c.want) {
+				t.Errorf("the driver returned %v, want %s", err, c.want)
+			}
+			if len(a.started) != 0 {
+				t.Errorf("the driver started %d calls, want none", len(a.started))
+			}
+		})
+	}
+}
+
+// A return is refused too when crew can't check that nothing is left
+// uncommitted. git can read the worktree until the call runs: crew starts no
+// fresh worker call in one it can't read.
+func TestDriverRefusesAReturnFromAWorktreeItCantCheck(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.ProposingSplit{})
+	wt := gitRepo{t, task.Worktree()}
+	a := watched(t, agenttest.Returns(asks))
+	a.starting = onlyOneStarts(a)
+	a.during = func() { breakIndex(wt) }
+	f.driveWith(task, a)
+	ends := callEnds(t, task)
+	if len(ends) == 0 {
+		t.Fatal("no call's end is on record")
+	}
+	const why = "crew couldn't check that the worktree is clean: exit status 128"
+	if ends[0].Outcome != callRefused || ends[0].Why != why {
+		t.Errorf("the call ended %+v, want it refused: %s", ends[0], why)
+	}
+}
+
+// breakIndex leaves wt's index unreadable, so git can't say what's uncommitted.
+func breakIndex(wt gitRepo) {
+	wt.t.Helper()
+	if err := os.WriteFile(wt.git("rev-parse", "--path-format=absolute", "--git-path", "index"), []byte("not an index"), 0o644); err != nil {
+		wt.t.Fatal(err)
 	}
 }
 

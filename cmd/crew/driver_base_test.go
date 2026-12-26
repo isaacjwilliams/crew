@@ -76,7 +76,7 @@ func (f testCrew) refusePushes(t *testing.T) (accept func()) {
 }
 
 // callSteps are the steps that check their base before a call the driver makes.
-var callSteps = []string{"observing", "exhaling", "gathering-evidence", "reviewing"}
+var callSteps = []string{"observing", "exhaling", "gathering-evidence", "reviewing", "resolving"}
 
 // driveOn drives the task, and gives the step whose own work the driver came
 // to: a call of one of callSteps, which a usage limit ends, a hand-over,
@@ -92,6 +92,9 @@ func (f testCrew) driveOn(t *testing.T, task Task) string {
 	}
 	before := len(recordsAfter(t, task, 0))
 	err := f.driveWith(task, a)
+	// a can't resume the session of an earlier drive's agent, so a call that asks it
+	// to does nothing, and crew starts the call again in a new session.
+	a.started = slices.DeleteFunc(a.started, func(s agent.Spec) bool { return s.Resume })
 	if head, _ := branchHead(task); startedAt != "" && startedAt != head {
 		t.Errorf("the call started on %s, before crew moved the branch to %s", startedAt, head)
 	}
@@ -979,21 +982,18 @@ func (f testCrew) wantSettling(t *testing.T, task Task, to, why string) {
 	}
 }
 
-// settleByCall has the call that settles the task's rebase move its own commits, the
-// ones after cut, to onto, and return. Its page.go wins a conflict.
-func (f testCrew) settleByCall(t *testing.T, task Task, onto, cut string) {
+// settleByCall has a call settle the task's rebase, and return.
+func (f testCrew) settleByCall(t *testing.T, task Task) {
 	t.Helper()
-	at, wt := f.resolving(t, task), gitRepo{t, f.worktree()}
-	if !gitOK(wt.repo, "rebase", "--onto", onto, cut) {
-		wt.commit("page", "page.go", "package a // pages both ways\n")
-		wt.git("rebase", "--continue")
-	}
+	at := f.resolving(t, task)
+	gitRepo{t, f.worktree()}.settle(at.Conflict)
 	f.enter(t, task, at.Resolved(worker.Resolved{}))
 }
 
-// Once its rebase is settled, the task comes back to the step it left, whose
-// base check records the branch's base, with no rebase of crew's own.
-func TestAStepStartsOnceItsRebaseIsSettled(t *testing.T) {
+// A rebase that conflicts is settled by one call, and the task goes on from the step it
+// left: its base check records where the branch starts, and origin gets the branch, with
+// no rebase of crew's own. A hand-over is then refused the evidence from before it.
+func TestAStepGoesOnOnceItsRebaseIsSettled(t *testing.T) {
 	for name, move := range map[string]func(t *testing.T, f testCrew) (onto, base string){
 		"on a parent that moved": func(t *testing.T, f testCrew) (string, string) {
 			conflictingParent(t, f)
@@ -1009,19 +1009,21 @@ func TestAStepStartsOnceItsRebaseIsSettled(t *testing.T) {
 			return gitRepo{t, f.origin}.git("rev-parse", "main"), "main"
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
-			f, task := baseCheckedTask(t, true)
-			old := task.Get("base_sha")
-			onto, base := move(t, f)
-			f.enter(t, task, worker.Observing{})
-			f.driveOn(t, task)
-			f.settleByCall(t, task, onto, old)
-			if to := f.driveOn(t, task); to != "observing" {
-				t.Fatalf("the driver came to the work of %q, want observing", to)
-			}
-			f.wantOn(t, task, onto, base, old, 1) // the rebase that conflicted
-			f.wantOnOrigin(t, base)
-		})
+		for step, then := range map[worker.BaseChecked][]string{
+			worker.Exhaling{}:    {"resolving", "exhaling"},
+			worker.HandingOver{}: {"resolving", "handing-over", "gathering-evidence"},
+		} {
+			t.Run(name+", at "+step.Name(), func(t *testing.T) {
+				f, task := baseCheckedTask(t, true)
+				old := task.Get("base_sha")
+				onto, base := move(t, f)
+				f.enter(t, task, step)
+				f.driveTurns(t, task, takingTurns(t, f.settles(t, task)))
+				wantSteps(t, task, then...)
+				f.wantOn(t, task, onto, base, old, 1) // the rebase that conflicted
+				f.wantOnOrigin(t, base)
+			})
+		}
 	}
 }
 
@@ -1076,7 +1078,7 @@ func TestAStepLeavesAnAbandonedParent(t *testing.T) {
 				f.wantUntouched(t, task, before)
 				f.wantPR(t, parentBranch)
 
-				f.settleByCall(t, task, onto, old)
+				f.settleByCall(t, task)
 				if to := f.driveOn(t, task); to != "observing" {
 					t.Fatalf("the driver came to the work of %q, want observing", to)
 				}
