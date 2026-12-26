@@ -7,7 +7,8 @@ import (
 
 func TestCIRerunRecordRefusals(t *testing.T) {
 	checkPayloadRefusals(t, map[string]string{
-		`"ci_rerun":{"run":0}`: "a ci_rerun record needs its run",
+		`"ci_rerun":{"run":0,"head":"abc"}`: "a ci_rerun record needs its run",
+		`"ci_rerun":{"run":7}`:              "a ci_rerun record needs the commit its run is on (head)",
 	})
 }
 

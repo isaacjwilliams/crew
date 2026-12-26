@@ -211,18 +211,27 @@ func TestRedCITheBranchDidntCauseIsRerunOnce(t *testing.T) {
 }
 
 // When the branch moves on while crew's rerun runs, the red commit's comment still
-// says how the rerun went.
+// says how the rerun went, however many runs the newer commits have. A run that
+// goes red there later isn't rerun.
 func TestARerunIsToldThoughTheBranchMovedOn(t *testing.T) {
 	f, task, wt, red := redTask(t)
 	a := takingTurns(t, explains(flakyOn(red)))
 	f.driveTurns(t, task, a)
 	wt.git("commit", "--quiet", "--allow-empty", "-m", "Say more")
+	newer := ciRun{Workflow: "lint", Head: wt.git("rev-parse", "HEAD"), Attempt: 1, Status: "completed", Conclusion: "success"}
+	f.fakes.change(func() {
+		late := ciRun{ID: 8, Workflow: "e2e", Head: f.fakes.gh.Runs[0].Head, Attempt: 1, Status: "completed", Conclusion: "failure"}
+		f.fakes.gh.Runs = append(slices.Repeat([]ciRun{newer}, maxRunsListed), append(f.fakes.gh.Runs, late)...)
+	})
 	f.driveTurns(t, task, a)
 	if said := f.ciComments(t); len(said) != 0 {
 		t.Errorf("crew said %q while the rerun was going", said)
 	}
 	f.finishes("success")
 	f.driveTurns(t, task, a)
+	if got := f.fakes.gh.Reruns; !slices.Equal(got, []int{7}) {
+		t.Errorf("crew reran %v, want only 7", got)
+	}
 	f.wantSettled(t, task, explainedMoves,
 		[]string{aCIComment(red, flaky, notTheBranch+" A rerun of suites passed. "+newerCommits)}, 0)
 }
@@ -285,19 +294,18 @@ func TestCrewAsksForARerunOnce(t *testing.T) {
 // GitHub has rerunShows to list a rerun from when a later driver finds it doesn't.
 // The request's own record says nothing of that: recording it may have taken long.
 func TestHowLongGitHubHasToListARerun(t *testing.T) {
-	asked, unlisted := &CIRerun{Run: 7}, &CIRerun{Run: 7, Unlisted: true}
 	for name, c := range map[string]struct {
-		last Payload
-		ago  time.Duration
-		told bool
+		unlisted bool // what the last record says
+		ago      time.Duration
+		told     bool
 	}{
-		"asked long ago, and not looked for since": {asked, 2 * rerunShows, false},
-		"found unlisted a moment ago":              {unlisted, rerunShows - time.Minute, false},
-		"found unlisted long enough ago":           {unlisted, rerunShows, true},
+		"asked long ago, and not looked for since": {false, 2 * rerunShows, false},
+		"found unlisted a moment ago":              {true, rerunShows - time.Minute, false},
+		"found unlisted long enough ago":           {true, rerunShows, true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f, task, _, red := redTask(t)
-			add(t, task, Record{At: time.Now().Add(-c.ago), Payload: c.last})
+			f, task, wt, red := redTask(t)
+			add(t, task, Record{At: time.Now().Add(-c.ago), Payload: &CIRerun{Run: 7, Head: wt.git("rev-parse", "HEAD"), Unlisted: c.unlisted}})
 			f.driveTurns(t, task, takingTurns(t, explains(flakyOn(red))))
 			if said := f.ciComments(t); (len(said) == 1) != c.told || len(f.fakes.gh.Reruns) != 0 {
 				t.Errorf("crew said %q and reran %v, want a comment: %v, and no rerun", said, f.fakes.gh.Reruns, c.told)
@@ -313,6 +321,7 @@ func TestDoneAboutCITheBranchDidntCause(t *testing.T) {
 	const notCaused = "Nothing in this PR caused it"
 	red := []ciRun{{ID: 7, Workflow: "suites", Attempt: 1, Status: "completed", Conclusion: "failure"}}
 	rerun := []ciRun{{ID: 7, Workflow: "suites", Attempt: 2, Status: "completed", Conclusion: "failure"}}
+	rerunning := []ciRun{{ID: 7, Workflow: "suites", Attempt: 2, Status: "in_progress"}}
 	const failedAgain = "A rerun of suites failed again, so it's waiting on a person."
 	for name, c := range map[string]struct {
 		runs    []ciRun // on the red commit
@@ -322,6 +331,7 @@ func TestDoneAboutCITheBranchDidntCause(t *testing.T) {
 	}{
 		"the base branch is red too":       {rerun, worker.RedCommit{BaseFails: true}, false, notCaused + ": main fails the same way, so it needs a fix there. " + failedAgain},
 		"the branch has newer commits":     {red, worker.RedCommit{}, true, notCaused + ". The branch has newer commits since, and CI runs on those."},
+		"somebody reruns an older commit":  {rerunning, worker.RedCommit{}, true, notCaused + ". The branch has newer commits since, and CI runs on those."},
 		"the call reran other CI":          {nil, worker.RedCommit{Done: "A rerun of test passed."}, false, notCaused + ". A rerun of test passed."},
 		"nobody reran other CI":            {nil, worker.RedCommit{}, false, notCaused + ". Someone needs to rerun test."},
 		"GitHub Actions and other CI fail": {rerun, worker.RedCommit{Done: "A rerun of lint passed."}, false, notCaused + ". " + failedAgain + " A rerun of lint passed."},
@@ -338,13 +348,12 @@ func TestDoneAboutCITheBranchDidntCause(t *testing.T) {
 			}
 			d, ci := driver{Crew: f.Crew, task: task}, RedCI{Head: shortSHA(head), Checks: []string{"test"}}
 			c.says.Commit = ci.Head
-			runs, err := d.rerunRedCI(recordsAfter(t, task, 0), []worker.RedCommit{c.says})
+			outcomes, err := d.rerunRedCI(recordsAfter(t, task, 0), []worker.RedCommit{c.says})
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, err := d.doneAbout(ci, c.says, runs[ci.Head])
-			if err != nil || got != c.want || len(f.fakes.gh.Reruns) != 0 {
-				t.Errorf("doneAbout gave %q and %v and reran %v, want %q and no rerun", got, err, f.fakes.gh.Reruns, c.want)
+			if got := d.doneAbout(ci, c.says, outcomes[ci.Head]); got != c.want || len(f.fakes.gh.Reruns) != 0 {
+				t.Errorf("doneAbout gave %q and reran %v, want %q and no rerun", got, f.fakes.gh.Reruns, c.want)
 			}
 		})
 	}

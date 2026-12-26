@@ -990,14 +990,21 @@ func (g *fakeGH) run(args []string, dir string, stdin io.Reader, stdout, stderr 
 	if _, ok := match(args, "auth", "status"); ok {
 		return true, nil
 	}
-	if took, ok := match(args, "run", "list", "--branch", testBranch, "--limit", "*", "--json", "*"); ok {
-		limit, err := strconv.Atoi(took[0])
+	listed, listing := match(args, "run", "list", "--branch", testBranch, "--limit", "*", "--json", "*")
+	if !listing {
+		listed, listing = match(args, "run", "list", "--branch", testBranch, "--limit", "*", "--json", "*", "--commit", "*")
+	}
+	if listing {
+		limit, err := strconv.Atoi(listed[0])
 		if err != nil {
 			return true, err
 		}
 		runs := g.Runs
 		if g.Behind != nil {
 			runs = g.Behind
+		}
+		if len(listed) == 3 { // GitHub narrows to a commit before it applies the limit
+			runs = slices.DeleteFunc(slices.Clone(runs), func(r ciRun) bool { return r.Head != listed[2] })
 		}
 		return true, json.NewEncoder(stdout).Encode(runs[:min(limit, len(runs))])
 	}

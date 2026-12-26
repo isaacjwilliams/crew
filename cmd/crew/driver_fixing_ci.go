@@ -59,11 +59,12 @@ func (r ciRun) String() string {
 const maxRunsListed = 1000
 
 // ciRuns are the newest GitHub Actions runs on the task's branch, newest first, up
-// to maxRunsListed. CI that runs elsewhere has none. crew lists the branch's, not
-// a commit's: a round names its commit by a short SHA, and gh run list --commit
-// takes only a full one.
-func (d driver) ciRuns() ([]ciRun, error) {
-	out, err := d.gh("run", "list", "--branch", d.task.Branch(), "--limit", strconv.Itoa(maxRunsListed), "--json", "databaseId,workflowName,headSha,attempt,status,conclusion")
+// to maxRunsListed. CI that runs elsewhere has none. "--commit" and a full SHA
+// narrow it to one commit's. A round names its commit by a short SHA, which gh
+// doesn't take there.
+func (d driver) ciRuns(narrowed ...string) ([]ciRun, error) {
+	list := []string{"run", "list", "--branch", d.task.Branch(), "--limit", strconv.Itoa(maxRunsListed), "--json", "databaseId,workflowName,headSha,attempt,status,conclusion"}
+	out, err := d.gh(append(list, narrowed...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -166,7 +167,7 @@ func (d driver) settleRedCI(r worker.CIExplained) error {
 	if err := d.branchOnOrigin(); err != nil {
 		return err
 	}
-	runs, err := d.rerunRedCI(records, r.Commits)
+	outcomes, err := d.rerunRedCI(records, r.Commits)
 	if err != nil {
 		return err
 	}
@@ -182,12 +183,8 @@ func (d driver) settleRedCI(r worker.CIExplained) error {
 	for _, ci := range redCIInHand(records) {
 		// It's there: checkCIExplained refuses a return that leaves a red commit out.
 		c := r.Commits[slices.IndexFunc(r.Commits, func(c worker.RedCommit) bool { return c.Commit == ci.Head })]
-		done, err := d.doneAbout(ci, c, runs[ci.Head])
-		if err != nil {
-			return err
-		}
 		posted := markedComment(onPR, me, ciSummaryMarker(ci.Head))
-		if err := d.postCIComment(conversation, posted, ci, strings.TrimSpace(c.Why), done); err != nil {
+		if err := d.postCIComment(conversation, posted, ci, strings.TrimSpace(c.Why), d.doneAbout(ci, c, outcomes[ci.Head])); err != nil {
 			return err
 		}
 		if err := d.recordCause(ci.Head, c.BranchCaused); err != nil {
@@ -255,29 +252,25 @@ const (
 )
 
 // doneAbout is what was done about the red CI on a commit, for the PR. Where the
-// branch caused it, that's what the call says. Where it didn't, crew says how the
-// commit's runs, from rerunRedCI, ended, and then what the call adds.
-func (d driver) doneAbout(ci RedCI, c worker.RedCommit, runs []ciRun) (string, error) {
+// branch caused it, that's what the call says. Where it didn't, crew says the
+// outcome, and then what the call adds.
+func (d driver) doneAbout(ci RedCI, c worker.RedCommit, outcome ciOutcome) string {
 	added := strings.TrimSpace(c.Done)
 	if c.BranchCaused {
-		return added, nil
-	}
-	now, err := branchHead(d.task)
-	if err != nil {
-		return "", err
+		return added
 	}
 	newer := ""
-	if !strings.HasPrefix(now, ci.Head) {
+	if outcome.movedOn {
 		newer = newerCommits
 	}
-	done := sentences(rerunsTold(runs), newer, added)
+	done := sentences(rerunsTold(outcome.runs), newer, added)
 	if c.BaseFails {
-		return sentences(fmt.Sprintf(baseFails, d.task.Base()), done), nil
+		return sentences(fmt.Sprintf(baseFails, d.task.Base()), done)
 	}
 	if done == "" { // the red checks aren't GitHub Actions', and the call reran none
 		done = fmt.Sprintf(needsRerun, strings.Join(ci.Checks, ", "))
 	}
-	return sentences(notTheBranch, done), nil
+	return sentences(notTheBranch, done)
 }
 
 // sentences joins those that say something.
@@ -285,50 +278,66 @@ func sentences(all ...string) string {
 	return strings.Join(slices.DeleteFunc(all, func(s string) bool { return s == "" }), " ")
 }
 
+// A ciOutcome is what came of a red commit the branch didn't break, once none of
+// runs is still going.
+type ciOutcome struct {
+	movedOn bool    // the branch has newer commits
+	runs    []ciRun // the commit's; once the branch has moved on, only those crew asked for a rerun of
+}
+
 // rerunRedCI has GitHub run the failed jobs again on each red commit the branch
-// didn't break, and gives each commit's runs once all of them have finished. Until
-// then it's a wait. On a commit the branch has moved on from, it asks for nothing,
-// and gives only the runs crew asked for before. CI that the base branch fails too is
-// rerun like the rest: it may be flaky there as well.
-func (d driver) rerunRedCI(records []Record, commits []worker.RedCommit) (map[string][]ciRun, error) {
+// didn't break, and gives each commit's outcome once all the runs have finished.
+// Until then it's a wait. On a commit the branch has moved on from, it asks for
+// nothing, and only follows up what crew asked for before. CI that the base branch
+// fails too is rerun like the rest: it may be flaky there as well.
+func (d driver) rerunRedCI(records []Record, commits []worker.RedCommit) (map[string]ciOutcome, error) {
 	now, err := branchHead(d.task)
 	if err != nil {
 		return nil, err
 	}
-	listed, err := d.ciRuns()
-	if err != nil {
-		return nil, err
-	}
-	runs, unfinished := map[string][]ciRun{}, false
+	outcomes, unfinished := map[string]ciOutcome{}, false
 	for _, c := range commits {
 		if c.BranchCaused {
 			continue
 		}
-		on := runsOn(listed, c.Commit)
-		unfinished = unfinished || slices.ContainsFunc(on, ciRun.going)
-		if !strings.HasPrefix(now, c.Commit) {
-			// crew has asked for those that stay, so rerunOnce only follows them up.
-			on = slices.DeleteFunc(on, func(r ciRun) bool {
-				asked, _ := rerunOf(records, r.ID)
-				return !asked
-			})
+		outcome := ciOutcome{movedOn: !strings.HasPrefix(now, c.Commit)}
+		if outcome.movedOn {
+			outcome.runs, err = d.runsAskedFor(records, c.Commit)
+		} else {
+			outcome.runs, err = d.ciRuns("--commit", now)
 		}
-		for _, r := range on {
-			if !r.firstRed() {
-				continue
-			}
-			mayYetShow, err := d.rerunOnce(records, r.ID)
-			if err != nil {
-				return nil, err
-			}
-			unfinished = unfinished || mayYetShow
+		if err != nil {
+			return nil, err
 		}
-		runs[c.Commit] = on
+		for _, r := range outcome.runs {
+			mayYetShow := false
+			if r.firstRed() {
+				if mayYetShow, err = d.rerunOnce(records, r); err != nil {
+					return nil, err
+				}
+			}
+			unfinished = unfinished || r.going() || mayYetShow
+		}
+		outcomes[c.Commit] = outcome
 	}
 	if unfinished {
 		return nil, wait{"CI", "GitHub hasn't finished the runs on the red commits"}
 	}
-	return runs, nil
+	return outcomes, nil
+}
+
+// runsAskedFor are the runs on commit, a short SHA, that crew has asked GitHub to
+// rerun.
+func (d driver) runsAskedFor(records []Record, commit string) ([]ciRun, error) {
+	head := rerunHead(records, commit)
+	if head == "" {
+		return nil, nil
+	}
+	runs, err := d.ciRuns("--commit", head)
+	return slices.DeleteFunc(runs, func(r ciRun) bool {
+		asked, _ := rerunOf(records, r.ID)
+		return !asked
+	}), err
 }
 
 // rerunShows is how long GitHub has to list a rerun, from when crew first finds
@@ -342,23 +351,23 @@ var rerunShows = 10 * time.Minute
 // finds no rerun listed. It can't start at the request's record, which may take long
 // to commit before crew asks. But one driver at a time works on a task, so an earlier
 // driver's request is over by then.
-func (d driver) rerunOnce(records []Record, run int) (mayYetShow bool, err error) {
-	record := func(c CIRerun) error {
-		return d.write(fmt.Sprintf("rerun of CI run %d", run), func(add func(Payload) Record) error {
-			add(&c)
+func (d driver) rerunOnce(records []Record, run ciRun) (mayYetShow bool, err error) {
+	record := func(unlisted bool) error {
+		return d.write(fmt.Sprintf("rerun of CI run %d", run.ID), func(add func(Payload) Record) error {
+			add(&CIRerun{Run: run.ID, Head: run.Head, Unlisted: unlisted})
 			return nil
 		})
 	}
-	asked, unlisted := rerunOf(records, run)
+	asked, unlisted := rerunOf(records, run.ID)
 	switch {
 	case !asked:
-		if err := record(CIRerun{Run: run}); err != nil {
+		if err := record(false); err != nil {
 			return false, err
 		}
-		_, err := d.gh("run", "rerun", strconv.Itoa(run), "--failed")
+		_, err := d.gh("run", "rerun", strconv.Itoa(run.ID), "--failed")
 		return true, err
 	case unlisted.IsZero():
-		return true, record(CIRerun{Run: run, Unlisted: true})
+		return true, record(true)
 	}
 	return time.Since(unlisted) < rerunShows, nil
 }
