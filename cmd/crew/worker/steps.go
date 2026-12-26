@@ -108,7 +108,10 @@ type (
 		Target string `json:"target"` // the commit it rebases onto
 	}
 	// ResolvingRestack settles a restack's conflict in a side session.
-	ResolvingRestack struct{ withPR }
+	ResolvingRestack struct {
+		withPR
+		Conflict Conflict `json:"conflict"`
+	}
 	// JudgingResolution reads how a conflict was settled after a review read
 	// the branch, and judges whether the resolution needs a review of its own.
 	// Then is where the task goes when it doesn't.
