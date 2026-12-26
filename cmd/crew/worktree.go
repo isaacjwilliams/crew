@@ -191,15 +191,25 @@ func (p *Project) setupWorktree(t Task, wt, branch, base string, out io.Writer) 
 			return "", "", err
 		}
 	}
+	if err := p.copyIntoWorktree(wt); err != nil {
+		return "", "", err
+	}
+	return from, startSHA, nil
+}
+
+// copyIntoWorktree copies the WORKTREE_COPY files that the worktree wt lacks
+// from the main checkout.
+func (p *Project) copyIntoWorktree(wt string) error {
+	repo := p.Repo()
 	for _, f := range strings.Fields(p.Settings["WORKTREE_COPY"]) {
 		if exists(filepath.Join(repo, f)) && !exists(filepath.Join(wt, f)) {
 			os.MkdirAll(filepath.Dir(filepath.Join(wt, f)), 0o755)
 			if out, err := exec.Command("cp", "-a", filepath.Join(repo, f), filepath.Join(wt, f)).CombinedOutput(); err != nil {
-				return "", "", fail("couldn't copy %s into %s: %s", f, wt, strings.TrimSpace(string(out)))
+				return fail("couldn't copy %s into %s: %s", f, wt, strings.TrimSpace(string(out)))
 			}
 		}
 	}
-	return from, startSHA, nil
+	return nil
 }
 
 // taskWorktree is where this machine keeps a task's worktree, whatever path the
