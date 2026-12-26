@@ -1369,13 +1369,13 @@ func Lost(s Step, host string, missing []LostCommit) LostWork {
 //                    or the lead marks a task with no PR merged (crew set)
 ```
 
-Outside moves make no call of their own: crew reads the ledger (an answer, an abandon, a dispatch), GitHub through `crew sync` (a merge, red CI, a conflict, comments), git (a parent that moved, work a lost machine took with it) or the driver's socket (a stop, a release). A pause makes no move at all: it ends calls, and the step stays as it was. Nor does a note.
+Outside moves make no call of their own: crew reads the ledger (an answer, an abandon, a merge of a task with no PR, a dispatch), GitHub through `crew sync` (a merge, red CI, a conflict, comments), git (a parent that moved, work a lost machine took with it) or the driver's socket (a stop, a release). A pause makes no move at all: it ends calls, and the step stays as it was. Nor does a note.
 
 No move is started by the worker or by a hook, nor by the crew commands a worker still runs ([Results that crew records](#results-that-crew-records)).
 
 **A step that's turned off is still entered.** `Exhaling.Skipped`, `Observing.Skipped` and `SecurityReviewing.Skipped` make no call. The `stepped` record still shows the step was passed, which is what 081 and 083 want to count.
 
-**With `pr_mode` none there's no PR.** The task goes through `GatheringEvidence.AllHeldNoPR`, and waits in `WithUser` with no PR, as a pr-open task with none does today, until the lead marks it merged with `crew set`, which makes the move `Merged`.
+**With `pr_mode` none there's no PR.** The task goes through `GatheringEvidence.AllHeldNoPR`, and waits in `WithUser` with no PR, as a pr-open task with none does today, until the lead marks it merged with `crew set`. The driver then makes the move `Merged`.
 
 ### What the compiler rejects
 
@@ -1492,7 +1492,7 @@ Every fact a move is decided from today, built from what `tickTask` (with `moved
 | pr-open | `status` record, from `crew hand-over` | worked out: `WithUser` |
 | addressing-feedback | `status` record, from followup | worked out: any step at work after the first hand-over |
 | reported | none: a spike goes from working to done | worked out: `WithReader`. Neither in flight nor finished: the worker is through, and nothing that follows the spike may go yet. `crew status` lists it as a report to read, as it does a done spike not dismissed yet, until `crew dismiss` or until it's abandoned |
-| merged | `status` record, from `crew sync` | the same record, then `Delivered`, by the move `Merged` |
+| merged | `status` record, from `crew sync`, or from `crew set` for a task with no PR | the same record, then `Delivered`, by the move `Merged` |
 | done | `status` record, from a spike's hand-over | worked out: `Delivered`, by the move `Dismissed` |
 | abandoned | `status` record, the lead's | the same record, then `Abandoned`, by the move `Abandon` |
 
