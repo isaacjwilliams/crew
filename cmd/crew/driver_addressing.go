@@ -6,7 +6,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"reflect"
 	"slices"
 	"strings"
 
@@ -149,30 +148,38 @@ func checkReviewAddressed(d driver, records []Record, r worker.ReviewAddressed) 
 			continue // as above
 		}
 		for _, f := range defect.matched {
-			if !settledAlike(*defect.outcome.Outcome(), *f.outcome.Outcome()) {
-				refuse("findings %d and %d are one defect, but they're settled apart: give both the same verdict, severity and kind, and say the same was done", defect.Finding().Number, f.Finding().Number)
+			if apart := settledApart(*defect.outcome.Outcome(), *f.outcome.Outcome()); len(apart) > 0 {
+				refuse("findings %d and %d are one defect, but they're settled apart in %s: give both the same there, word for word", defect.Finding().Number, f.Finding().Number, strings.Join(apart, ", "))
 			}
 		}
 	}
 	return errors.Join(append(errs, d.checkCommitsSince(review.AutomatedReview().Head, r))...)
 }
 
-// settledAlike says whether the outcomes of two findings of one defect say the same,
-// as "How matched findings agree" in plans/worker-state-machine.md has it. Each keeps
-// labels of its own.
-func settledAlike(a, b FindingOutcome) bool {
-	if a.Verdict != b.Verdict || a.Severity != b.Severity || a.Kind != b.Kind {
-		return false
+// settledApart names the fields of the return in which two findings of one defect
+// differ and mustn't, as "How matched findings agree" in
+// plans/worker-state-machine.md has it. Each keeps labels of its own.
+func settledApart(a, b FindingOutcome) []string {
+	var apart []string
+	compare := func(field string, same bool) {
+		if !same {
+			apart = append(apart, field)
+		}
 	}
-	if a.StillOpenFrom > 0 || b.StillOpenFrom > 0 {
-		// Both are left for the user. The one that repeats the earlier finding says it's
-		// still open from there, and the other says why.
-		return true
-	}
-	did, also := a.Handling, b.Handling
-	sameCommits := slices.Equal(did.Commits, also.Commits)
-	did.Commits, also.Commits = nil, nil
-	return sameCommits && reflect.DeepEqual(did, also)
+	compare("verdict", a.Verdict == b.Verdict)
+	compare("severity", a.Severity == b.Severity)
+	compare("kind", a.Kind == b.Kind)
+	compare("commits", slices.Equal(slices.Sorted(slices.Values(a.Commits)), slices.Sorted(slices.Values(b.Commits))))
+	compare("in_description", a.InDescription == b.InDescription)
+	compare("instances", a.Instances == b.Instances)
+	compare("left_undone", a.LeftUndone == b.LeftUndone)
+	compare("proposal", a.Proposal == b.Proposal)
+	// Only a finding that repeats one still with the user says it's still open from
+	// there. The other says why it's left for them instead.
+	oneStillOpen := (a.StillOpenFrom > 0) != (b.StillOpenFrom > 0)
+	compare("why", oneStillOpen || a.Why == b.Why)
+	compare("approach", a.Approach == b.Approach)
+	return apart
 }
 
 // checkWhoSettles checks that f, with the author's outcome, leaves the user what's

@@ -219,7 +219,7 @@ func TestAReturnThatDoesntSettleTheFindingsIsRefused(t *testing.T) {
 		}, []string{
 			"finding 5: it names commit <head> as its fix, which isn't one of the branch's own commits since <head>, the last commit the review read"}},
 		"matched findings are settled apart": {settle(2, OutcomeLeftForUser, leftForThem), []string{
-			"findings 1 and 2 are one defect, but they're settled apart: give both the same verdict, severity and kind, and say the same was done"}},
+			"findings 1 and 2 are one defect, but they're settled apart in kind, commits, why: give both the same there, word for word"}},
 		"a finding is matched with one the review doesn't have": {func(r *worker.ReviewAddressed, _ string) { r.Outcomes[1].SameAs = 14 }, []string{
 			"finding 2 is matched with finding 14, which the review doesn't have"}},
 		"findings are left out, one that another is matched with, given twice and made up": {func(r *worker.ReviewAddressed, _ string) {
@@ -298,25 +298,39 @@ func TestADecisionTakenBackDuringTheCallCounts(t *testing.T) {
 	}
 }
 
-// Two findings of one defect are settled alike when their outcomes say the same, but
-// for their labels and which of them is still open from an earlier review.
-func TestSettledAlike(t *testing.T) {
-	fixed := FindingOutcome{Kind: OutcomeFixed, Verdict: VerdictAgree, Severity: SeverityMustFix, Handling: inCommits("abc1234")}
+// Two findings of one defect are settled apart in each field whose values differ, but
+// for their labels, their commits' order, and the why of one that isn't still open from
+// an earlier review when the other is.
+func TestSettledApart(t *testing.T) {
+	fixed := FindingOutcome{Kind: OutcomeFixed, Verdict: VerdictAgree, Severity: SeverityMustFix, Handling: inCommits("abc1234", "def5678")}
 	left := FindingOutcome{Kind: OutcomeLeftForUser, Verdict: VerdictAgree, Severity: SeverityMustFix, Handling: leftForThem}
-	with := func(o FindingOutcome, change func(o *FindingOutcome)) FindingOutcome { change(&o); return o }
+	stillOpen := func(o *FindingOutcome) { o.Handling = worker.Handling{StillOpenFrom: 1} }
 	for name, c := range map[string]struct {
-		a, b FindingOutcome
-		want bool
+		first  FindingOutcome
+		change func(o *FindingOutcome) // makes the other's outcome from the first's
+		want   []string
 	}{
-		"only the labels differ": {fixed, with(fixed, func(o *FindingOutcome) { o.PreExisting = true }), true},
-		"another severity":       {fixed, with(fixed, func(o *FindingOutcome) { o.Severity = SeverityShouldFix }), false},
-		"another commit":         {fixed, with(fixed, func(o *FindingOutcome) { o.Handling = inCommits("def5678") }), false},
-		"more instances":         {fixed, with(fixed, func(o *FindingOutcome) { o.Instances = 2 }), false},
-		"another why":            {left, with(left, func(o *FindingOutcome) { o.Why = "it's large" }), false},
-		"one is still open":      {left, with(left, func(o *FindingOutcome) { o.Handling = worker.Handling{StillOpenFrom: 1} }), true},
+		"only the labels differ": {fixed, func(o *FindingOutcome) { o.PreExisting = true }, nil},
+		"the commits' order":     {fixed, func(o *FindingOutcome) { o.Handling = inCommits("def5678", "abc1234") }, nil},
+		"a commit":               {fixed, func(o *FindingOutcome) { o.Handling = inCommits("abc1234") }, []string{"commits"}},
+		"the severity":           {fixed, func(o *FindingOutcome) { o.Severity = SeverityShouldFix }, []string{"severity"}},
+		"what was done": {fixed, func(o *FindingOutcome) {
+			o.InDescription, o.Instances, o.LeftUndone = true, 2, worker.LeftUndone{Why: "b.go:3"}
+		}, []string{"in_description", "instances", "left_undone"}},
+		"the kind, and all that goes with it": {left, func(o *FindingOutcome) {
+			o.Kind, o.Handling = OutcomeProposal, worker.Handling{Proposal: "013-h.md", Why: "it's large"}
+		}, []string{"kind", "proposal", "why"}},
+		"the verdict":       {left, func(o *FindingOutcome) { o.Verdict = VerdictUncertain }, []string{"verdict"}},
+		"one is still open": {left, stillOpen, nil},
+		"one is still open, with an approach": {left, func(o *FindingOutcome) {
+			stillOpen(o)
+			o.Approach = worker.Approach{Decided: "kept", Why: "it's small"}
+		}, []string{"approach"}},
 	} {
-		if got := settledAlike(c.a, c.b); got != c.want {
-			t.Errorf("%s: settled alike is %v, want %v", name, got, c.want)
+		other := c.first
+		c.change(&other)
+		if got := settledApart(c.first, other); !slices.Equal(got, c.want) {
+			t.Errorf("%s: settled apart in %q, want %q", name, got, c.want)
 		}
 	}
 }
