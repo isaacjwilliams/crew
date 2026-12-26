@@ -70,21 +70,24 @@ func reviewMove(step worker.Reviewing, reviewed worker.Reviewed) stepMove {
 }
 
 // latestOfDefect is the last finding raised of the defect that the finding named, by
-// its ID, is about, since how that one was settled is what stands. Findings are of
-// one defect when one repeats the other or the author matched them, however many
-// steps that takes. A mark the author rejected doesn't count: judged leaves it out.
+// its ID, is about, since how that one was settled is what stands. When the last
+// review to raise it has several matched findings of it, that's the first of them.
+// Findings are of one defect when one repeats the other or the author matched them,
+// however many steps that takes. A mark the author rejected doesn't count: judged leaves it out.
 // reviews go oldest first.
 func latestOfDefect(reviews []AutomatedReview, named string) Finding {
 	latest := map[string]Finding{} // a finding's ID → the last finding raised of its defect
 	for _, review := range reviews {
 		for _, f := range review.Findings {
-			var repeated []string // the last findings, until f, of the defects it repeats
+			var superseded []string // the last findings, before f, of the defects it repeats
 			for _, one := range f.ofDefect() {
-				repeated = append(repeated, latest[one.Repeats].ID)
+				if last, repeats := latest[one.Repeats]; repeats {
+					superseded = append(superseded, last.ID)
+				}
 				latest[one.ID] = f
 			}
 			for id, last := range latest {
-				if slices.Contains(repeated, last.ID) {
+				if slices.Contains(superseded, last.ID) {
 					latest[id] = f
 				}
 			}
@@ -117,7 +120,8 @@ func (d driver) writeEarlierReviews(p taskPlace) (string, error) {
 }
 
 // earlierReviews tells of each whole review in records, oldest first: its findings in
-// their reviewers' words, and how each was settled. A finding crew finding recorded
+// their reviewers' words, and how each was settled. Findings the author matched are
+// told apart, since each has its reviewer's own words. A finding crew finding recorded
 // has no words here, since they're only in the task file. The format is the one the
 // pr-review skill's step 3 gives, less a withdrawn finding's replies, which no
 // record holds: change both.

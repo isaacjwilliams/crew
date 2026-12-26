@@ -68,7 +68,7 @@ func (r recordedReview) judged() AutomatedReview {
 // defects are the review's findings, with those the author matched joined.
 func (r recordedReview) defects() []recordedDefect {
 	var defects []recordedDefect
-	at := map[string]int{} // a finding's ID → its defect's place in defects
+	at := map[string]int{} // a finding's ID, never "" → its defect's place in defects
 	for _, f := range r.findings {
 		i, matched := at[f.sameAs()]
 		if matched {
@@ -94,10 +94,8 @@ func (d recordedDefect) raised() []recordedFinding {
 	return append([]recordedFinding{d.recordedFinding}, d.matched...)
 }
 
-// judged is the defect's first finding, as judged, with those matched with it. Its
-// severity and outcome are the defect's. A label the author kept on any of them
-// counts for the defect, and so does a decision of the user's. Each keeps the
-// finding it repeats, since they may repeat different ones (Finding.ofDefect).
+// judged is the defect's first finding, as judged, with those matched with it, as
+// Finding.Matched says.
 func (d recordedDefect) judged() Finding {
 	defect := d.recordedFinding.judged()
 	for _, m := range d.matched {
@@ -329,7 +327,12 @@ type Finding struct {
 	// Decided: the user has decided the finding.
 	Decided bool `json:"-"`
 	// Matched are the review's later findings of the same defect, when the author
-	// matched any (recordedDefect.judged).
+	// matched any (recordedDefect.judged). The finding then stands for the defect:
+	//   - Flipped, PreExisting and Decided are true when they are for any of them.
+	//   - Severity and Outcome are the first finding's. Matched findings should
+	//     agree on both, but no record is refused when they don't.
+	//   - The rest is the first finding's alone. For the others' reviewers, words
+	//     and Repeats, go over ofDefect.
 	Matched []Finding `json:"-"`
 }
 

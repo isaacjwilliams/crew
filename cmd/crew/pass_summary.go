@@ -257,36 +257,38 @@ func (p reviewPass) findings(base string) ([]summarySection, error) {
 // withoutLines are the pass's findings that have no line in its summary, by ID. A
 // defect raised again in the pass has one line, for the latest finding of it that
 // settled something. A finding still open from a review of the pass settled
-// nothing, so the line stays with the finding that was left for the user there.
+// nothing, so the line stays with the finding that was left for the user there: the
+// latest, when it repeats several.
 func (p reviewPass) withoutLines() map[string]bool {
 	var raised []Finding // in order
 	for _, r := range p.reviews {
 		raised = append(raised, r.Findings...)
 	}
-	hidden, line := map[string]bool{}, map[string]int{} // line: a finding's ID → which of raised has its line
+	hidden := map[string]bool{}
+	keeperOf := map[string]int{} // a finding's ID → which of raised has the line of its defect
 	for i, f := range raised {
-		var earlier []int // the lines of the findings f and those matched with it repeat
+		var earlier []int // which of raised have had the lines of the defects f repeats
 		for _, one := range f.ofDefect() {
-			if e, inPass := line[one.Repeats]; inPass {
+			if e, inPass := keeperOf[one.Repeats]; inPass {
 				earlier = append(earlier, e)
 			}
 		}
 		slices.Sort(earlier)
-		shown := i
+		keeper := i
 		if f.StillOpen() {
 			for _, e := range earlier {
 				if raised[e].Outcome.leftForUser() {
-					shown = e
+					keeper = e
 				}
 			}
 		}
 		for _, other := range append(earlier, i) {
-			if other != shown {
+			if other != keeper {
 				hidden[raised[other].ID] = true
 			}
 		}
 		for _, one := range f.ofDefect() {
-			line[one.ID] = shown
+			keeperOf[one.ID] = keeper
 		}
 	}
 	return hidden

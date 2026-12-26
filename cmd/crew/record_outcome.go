@@ -36,8 +36,9 @@ type FindingOutcome struct {
 	Repeat      bool `json:"repeat,omitempty"`
 
 	// SameAs is the ID of the record of the finding this one is one defect with, an
-	// earlier one of the same review, when the author matched them. Code that reads
-	// findings joins the two (recordedReview.defects).
+	// earlier one of the same review, when the author matched them. Only an outcome
+	// AddressingReview returned has it (returnedOutcome). Code that reads findings
+	// joins the two (recordedReview.defects).
 	SameAs string `json:"same_as,omitempty"`
 }
 
