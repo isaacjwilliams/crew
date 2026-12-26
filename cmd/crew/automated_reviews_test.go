@@ -31,6 +31,12 @@ type testFinding struct {
 	outcome, decision string
 }
 
+// by is the finding, raised by that reviewer.
+func (f testFinding) by(reviewer string) testFinding {
+	f.Reviewer = reviewer
+	return f
+}
+
 // sameAs is the finding, matched by its author with the review's finding of that
 // number.
 func (f testFinding) sameAs(number int) testFinding {
@@ -351,11 +357,7 @@ func TestJudgedKeepsTheLabelsItsAuthorKept(t *testing.T) {
 // Findings the author matched are read as one, the first, however many there are
 // and whoever raised them. The review's other findings stay as they are.
 func TestMatchedFindingsAreReadAsOne(t *testing.T) {
-	raised := func(reviewer, title string) testFinding {
-		f := fixed(SeverityMustFix, title)
-		f.Reviewer = reviewer
-		return f
-	}
+	raised := func(reviewer, title string) testFinding { return fixed(SeverityMustFix, title).by(reviewer) }
 	var rs testRecords
 	rs.review(t, "2026-12-01 10:00", AutomatedReview{Number: 1, Reviewers: reviewers},
 		raised(claude, "a leak"), raised(claude, "a race"), raised(claude, "the same leak").sameAs(1),

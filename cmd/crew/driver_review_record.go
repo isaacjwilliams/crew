@@ -40,7 +40,7 @@ func (d driver) recordReview(step worker.Reviewing, reviewed worker.Reviewed) er
 				review.Number, review.Replaces = newest.AutomatedReview().Number, newest.ID
 			}
 		}
-		id, reviews := add(&review).ID, wholeReviews(records)
+		id, reviews, judged := add(&review).ID, wholeReviews(records), recordedReviews(records)
 		for i, f := range reviewed.Findings {
 			finding := Finding{Review: id, Number: i + 1, Title: oneLine(f.Title), Severity: Severity(f.Severity),
 				Reviewer: f.Reviewer, Place: f.Place, Text: f.Text, PreExisting: f.PreExisting}
@@ -49,7 +49,7 @@ func (d driver) recordReview(step worker.Reviewing, reviewed worker.Reviewed) er
 				if err != nil {
 					return err
 				}
-				finding = finding.repeating(latestOfDefect(recordedReviews(records), named.ID))
+				finding = finding.repeating(latestOfDefect(judged, named.ID))
 			}
 			add(&finding)
 		}
@@ -78,15 +78,15 @@ func latestOfDefect(reviews []AutomatedReview, named string) Finding {
 	latest := map[string]Finding{} // a finding's ID → the last finding raised of its defect
 	for _, review := range reviews {
 		for _, f := range review.Findings {
+			var repeated []string // the last findings, until f, of the defects it repeats
 			for _, one := range f.ofDefect() {
-				if repeated, found := latest[one.Repeats]; found {
-					for id, last := range latest {
-						if last.ID == repeated.ID {
-							latest[id] = f
-						}
-					}
-				}
+				repeated = append(repeated, latest[one.Repeats].ID)
 				latest[one.ID] = f
+			}
+			for id, last := range latest {
+				if slices.Contains(repeated, last.ID) {
+					latest[id] = f
+				}
 			}
 		}
 	}

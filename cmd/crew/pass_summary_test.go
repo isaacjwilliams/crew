@@ -291,20 +291,16 @@ func TestPassSummaryTakesTheAuthorsJudgement(t *testing.T) {
 // severities they gave when the author's differs from either.
 func TestPassSummaryShowsAMatchedDefectOnce(t *testing.T) {
 	b := &summaryRecords{t: t}
-	by := func(reviewer string, f testFinding) testFinding {
-		f.Reviewer = reviewer
-		return f
-	}
-	lower := by(claude, fixed(SeverityNitpick, "a slow scan"))
+	lower := fixed(SeverityNitpick, "a slow scan").by(claude)
 	lower.Finding.Severity = SeverityShouldFix
 	rename := func(reviewer string, given Severity) testFinding {
-		f := by(reviewer, handled(Finding{Severity: SeverityMustFix, Title: "a rename"}, OutcomeLeftForUser, worker.Handling{Why: "its fix is large"}))
+		f := handled(Finding{Severity: SeverityMustFix, Title: "a rename"}, OutcomeLeftForUser, worker.Handling{Why: "its fix is large"}).by(reviewer)
 		f.Finding.Severity = given
 		return f
 	}
-	b.review(wholePR(1, claude, codex), by(claude, fixed(SeverityMustFix, "a nil map")), lower,
-		by(codex, fixed(SeverityMustFix, "a panic on start")).sameAs(1), by(codex, fixed(SeverityNitpick, "a full scan")).sameAs(2),
-		by(codex, fixed(SeverityNitpick, "a name")), by(codex, fixed(SeverityNitpick, "that name again")).sameAs(5),
+	b.review(wholePR(1, claude, codex), fixed(SeverityMustFix, "a nil map").by(claude), lower,
+		fixed(SeverityMustFix, "a panic on start").by(codex).sameAs(1), fixed(SeverityNitpick, "a full scan").by(codex).sameAs(2),
+		fixed(SeverityNitpick, "a name").by(codex), fixed(SeverityNitpick, "that name again").by(codex).sameAs(5),
 		rename(claude, SeverityMustFix), rename(codex, SeverityShouldFix).sameAs(7))
 	want := []summarySection{{"Fixed", []string{
 		"[must fix] a nil map, raised by the Claude reviewer and Codex (abc1234)",
