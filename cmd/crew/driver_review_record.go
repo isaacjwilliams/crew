@@ -126,14 +126,7 @@ func earlierReviews(records []Record) string {
 // forReviewers tells a later review's reviewers of the finding and its settlement.
 func (f recordedFinding) forReviewers() string {
 	finding := f.judged()
-	told := fmt.Sprintf("#### %d. [%s] %s", finding.Number, finding.ReviewerSeverity, finding.Title)
-	if finding.Place != "" {
-		told += " — `" + finding.Place + "`"
-	}
-	told += "\n"
-	if finding.Text != "" {
-		told += "- Finding:\n" + quoted(finding.Text) + "\n"
-	}
+	told := f.Finding().asRaised()
 	told += "- Agreed severity: " + finding.agreed() + "\n"
 	if f.outcome == nil {
 		told += "- Outcome: none yet\n"
@@ -142,6 +135,20 @@ func (f recordedFinding) forReviewers() string {
 	}
 	if f.decided != nil {
 		told += "- The user decided: " + f.decided.UserDecided().Decision + "\n"
+	}
+	return told
+}
+
+// asRaised tells what the finding's reviewer wrote. f is the finding as its record
+// holds it, with the reviewer's own severity.
+func (f Finding) asRaised() string {
+	told := fmt.Sprintf("#### %d. [%s] %s", f.Number, f.Severity, f.Title)
+	if f.Place != "" {
+		told += " — `" + f.Place + "`"
+	}
+	told += "\n"
+	if f.Text != "" {
+		told += "- Finding:\n" + quoted(f.Text) + "\n"
 	}
 	return told
 }
