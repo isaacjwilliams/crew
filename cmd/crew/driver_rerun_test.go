@@ -955,8 +955,9 @@ func TestDriverTellsACallItsAnswerFromBeforeAConflict(t *testing.T) {
 // whole prompt.
 func TestDriverTellsACallItsAnswerAfterAResolutionThatNeedsNoReview(t *testing.T) {
 	gathering := worker.GatheringEvidence{}
-	// Resolving and JudgingResolution have no readings yet, so the test gives them
-	// theirs. GatheringEvidence's own needs a brief with criteria and evidence.
+	// JudgingResolution has no reading yet, and Resolving's never leads there, so the
+	// test gives them theirs. GatheringEvidence's own needs a brief with criteria and
+	// evidence.
 	swapReading(t, func(s worker.Resolving) reading {
 		return readAs(func(r worker.Resolved) stepMove {
 			return stepMove{"ResolvedAfterReview", s.ResolvedAfterReview(r)}

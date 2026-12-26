@@ -144,7 +144,7 @@ For every call, crew checks that the return decodes into its result type (a work
 | `ResolvingRestack` | changes code | side: role `implementer`, model `Light`, as today's restack session | the head is on the new base; no conflict markers in the diff | that the resolution keeps both sides' behaviour, and that the project's checks pass: CI checks them, and `JudgingResolution` judges the resolution when a review has read the branch |
 | `JudgingResolution` | judges | side: no role, model `Light`, with its instructions in the prompt: no agent definition fits so narrow a look. It reads only the resolution: the merge's remerge-diff (`git show --remerge-diff`), or the rebase's range-diff against the head before it. crew posts its verdict on the PR from the return: what conflicted, how it was settled, and review or not, and why | it changes nothing, so the head hasn't moved; `Conflicts`, `Settled` and `Why` aren't empty | `NeedsReview`: whether the resolution needs a review is the step's judgment. A wrong "no review" is on the PR in the verdict, where the user reads it |
 | `Retargeting` | crew's own | crew: `gh pr edit --base`, and `base` | the PR's base is the task's base | |
-| `Resolving` | changes code | session | the head is on the base; no conflict markers in the diff | that the resolution keeps both sides' behaviour: the evidence gathered before the hand-over and CI check it, and `JudgingResolution` judges the resolution when a review has read the branch |
+| `Resolving` | changes code | session | the branch holds the base's commit crew stopped at, or a later one; after a merge it holds every commit it had, and after a move only the task's own commits past the base, with no merge, none of the parent's and no copy of one; no conflict markers in its changes that weren't there before the call | that the resolution keeps both sides' behaviour: the evidence gathered before the hand-over and CI check it, and `JudgingResolution` judges the resolution when a review has read the branch |
 | `Blocked` | waits | crew records the question with `crew ask`'s code; the status follows from the step | an `answered` record on the question | |
 | `BaseQuestion` | waits | crew records the question: a step's base check, as it starts, found the task's parent abandoned. The status follows from the step | an `answered` record on the question. The lead sets the base (`crew set <task> base`) before answering: the step checks it again, and asks again when it hasn't changed | |
 | `Stopped` | waits: nothing restarts it, and its status is needs-input ("stopped by you") | | | |
@@ -161,7 +161,7 @@ Every step of every workflow in `agents/implementer.md`, as a step above or as w
 |---|---|
 | First run 1–3: read the task and the code, set up, design and plan | work within `Implementing`. They leave no trace crew could check, and "set up" is the repo's, in AGENTS.md. A spike branches at step 3 today; crew branches at dispatch instead, from `kind` |
 | 4: pin behaviour, or prove a fix's defect; implement, commit, push, run the checks | `Implementing`. The worker's pushes are a hedge against losing the machine mid-call; crew pushes ([When origin is out of reach](#when-origin-is-out-of-reach)) |
-| 4: check the base | work within each `BaseChecked` step, as it starts: crew checks the branch is on its base (`restackReason`, `refuseOffBase`), as origin's base last fetched ([When origin is out of reach](#when-origin-is-out-of-reach)), and makes a clean rebase and points the PR at the base. It makes the move `Conflicted` when moving the branch needs judgment: the rebase conflicts or would change the branch's own work, the worktree is off its branch or holds uncommitted changes, or someone gave the task a base that takes a call, as in `Restacking`. When that call leaves the branch off the base, the step waits for someone to move the branch or give another base. It makes `AskedBase` when the task's parent was abandoned. With no move due, a worktree off the task's branch fails the step, and its call doesn't start |
+| 4: check the base | work within each `BaseChecked` step, as it starts: crew checks the branch is on its base (`restackReason`, `refuseOffBase`), as origin's base last fetched ([When origin is out of reach](#when-origin-is-out-of-reach)), and makes a clean rebase and points the PR at the base. It makes the move `Conflicted` when moving the branch needs judgment: the rebase conflicts or would change the branch's own work, the worktree is off its branch or holds uncommitted changes, or someone gave the task a base that takes a call, as in `Restacking`. That call's return is refused while the branch is off the base. When someone moves the branch off it later, the step waits for them to move it back or give another base. It makes `AskedBase` when the task's parent was abandoned. With no move due, a worktree off the task's branch fails the step, and its call doesn't start |
 | 4: the exhale; the size check | `Exhaling`; `CheckingSize` |
 | Split proposal 1–2; 3 (at the size check, no summary) and 4 (ask); 4, "split as proposed" | `ProposingSplit`; `SizeQuestion`; `SplitChosen` |
 | 5: the observer, and acting on its findings | `Observing`, then `AddressingObserver` |
@@ -181,7 +181,7 @@ Every step of every workflow in `agents/implementer.md`, as a step above or as w
 | Spike 3–4: record the conclusion, hand over | the move `Trying.Concluded`, to `WithReader`; the worktree is clean, as `crew hand-over` checks today |
 | Review rounds 1: react 👀 | crew, beside each of `Answering`'s calls, through `crew react`'s code |
 | 2: read the rounds and the decisions | work within the round's call |
-| 3: a conflict with the base | `MergingBase`; a conflict goes to `Resolving`, then to `JudgingResolution` when a review has read the branch |
+| 3: a conflict with the base | `MergingBase`; a conflict goes to `Resolving`, then to `JudgingResolution` when a review has read the branch. Evidence from before the resolution doesn't count: the driver refuses to hand over until every check has held since. A stacked task's round waits for its restack |
 | 4: red CI | `FixingCI` |
 | 5: address each comment | `Answering` |
 | 5: react 🚀 as work starts | the worker runs `crew react` mid-call, on its word: it's a courtesy to the reviewer, not a state, and skipped when GitHub doesn't answer |
@@ -1016,7 +1016,17 @@ type (
 	// found it.
 	Resolving struct {
 		once
-		Then BaseChecked
+		Conflict Conflict
+		Then     BaseChecked
+	}
+	// A Conflict is what stopped crew from bringing the branch up to its base, for
+	// a call to settle. The call's prompt and crew's checks of its return both come
+	// from it.
+	Conflict struct {
+		Was    Commit   `json:"was"`              // the branch's newest commit when crew stopped, here or on origin
+		Onto   Commit   `json:"onto"`             // the base's commit the branch has to hold
+		Merge  bool     `json:"merge,omitempty"`  // the base is merged in; else the task's own commits move onto Onto
+		Leaves []Commit `json:"leaves,omitempty"` // for a move: they and the commits before them aren't the task's own
 	}
 	// Blocked waits on an answer to a question asked from a step, by its call or
 	// by crew (at a retry limit, or for a refused hand-over that needs the lead),
@@ -1247,7 +1257,9 @@ func (MergingBase) Clean() HandingOver { return HandingOver{} } // the branch ho
 // crew couldn't merge the base itself, over a conflict or uncommitted changes in
 // its way, say: the stepped record's why says which. What settles it may change
 // the branch's own work, so the evidence is run again.
-func (MergingBase) Conflicted() Resolving { return Resolving{Then: GatheringEvidence{}} }
+func (MergingBase) Conflicted(c Conflict) Resolving {
+	return Resolving{Conflict: c, Then: GatheringEvidence{}}
+}
 
 // FixingCI and Answering go on to the hand-over with no automated review.
 func (FixingCI) Explained(CIExplained) HandingOver { return HandingOver{} }
@@ -1322,7 +1334,7 @@ func Asked[S Caller](s S, question string) Blocked { return Blocked{Question: qu
 // the head is on the base. The stepped record's why says what stopped crew: a
 // rebase that conflicts, say.
 // Only a step that checks its base can be passed in.
-func Conflicted[S BaseChecked](s S) Resolving { return Resolving{Then: s} }
+func Conflicted[S BaseChecked](s S, c Conflict) Resolving { return Resolving{Conflict: c, Then: s} }
 
 // AskedBase stops a step whose base check, as it starts, found the task's
 // parent abandoned: only the lead can say what its base is now. question is the
@@ -1368,7 +1380,7 @@ func moves() {
 	_ = worker.Blocked{Then: worker.CheckingSize{}}                      // an answer resuming a step that makes no call
 	_ = worker.Asked(worker.CheckingSize{}, "q1")                        // a question from a step that makes no call
 	var next worker.Exhaling = worker.Asked(worker.Implementing{}, "q1") // a question that doesn't stop the task
-	_ = worker.Conflicted(worker.OpeningPR{})                            // a conflict found by a step that doesn't check its base
+	_ = worker.Conflicted(worker.OpeningPR{}, worker.Conflict{})         // a conflict found by a step that doesn't check its base
 	_ = worker.Resolving{Then: worker.OpeningPR{}}                       // a conflict resolved back into such a step
 	_ = worker.Stop(worker.CheckingSize{})                               // a stop of a step that makes no call
 	_ = next

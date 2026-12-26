@@ -69,9 +69,16 @@ func (k *kill) drive(task Task) {
 	if !k.dead || len(a.started) != 0 {
 		k.t.Fatalf("crew was killed: %v, after %d call(s); want it killed before any", k.dead, len(a.started))
 	}
+	k.f.fakes.onRun = nil
+	k.clear()
+}
+
+// clear puts back what the kill took out of crew's reach.
+func (k *kill) clear() {
+	k.t.Helper()
 	rename = os.Rename
 	k.f.reconnect(gitRepo{k.t, k.f.worktree()})
-	k.f.fakes.gh.Down, k.f.fakes.onRun = false, nil
+	k.f.fakes.gh.Down = false
 	if err := os.Remove(k.ledgerLock()); err != nil {
 		k.t.Fatal(err)
 	}

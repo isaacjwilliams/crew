@@ -272,6 +272,11 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 		if next, err := d.followBase(place.records, s); err != nil || next != nil {
 			return next, err
 		}
+		// Then a conflict, so the later rounds' work starts from the merge. A stacked
+		// task's waits for its restack: its parent is never merged in.
+		if _, stacked := d.branches(d.task.Project()).parentOf(d.task); !stacked && len(pendingRounds(place.records, worker.MergingBase{})) > 0 {
+			return &stepMove{"Conflict", s.Conflict()}, nil
+		}
 		// Red CI before comments, so they're answered on a branch that's green.
 		if len(pendingRounds(place.records, worker.FixingCI{})) > 0 {
 			return &stepMove{"CIRed", s.CIRed()}, nil

@@ -52,6 +52,9 @@ func stepPrompt(t Task, step worker.Caller) (string, error) {
 			return "", err
 		}
 	}
+	if s, ok := step.(worker.Resolving); ok {
+		vals["CONFLICT"] = conflictTold(s.Conflict, t.Branch())
+	}
 	return fillIn(text, vals), nil
 }
 

@@ -76,7 +76,7 @@ func (f testCrew) refusePushes(t *testing.T) (accept func()) {
 }
 
 // callSteps are the steps that check their base before a call the driver makes.
-var callSteps = []string{"observing", "exhaling", "gathering-evidence", "reviewing"}
+var callSteps = []string{"observing", "exhaling", "gathering-evidence", "reviewing", "resolving"}
 
 // driveOn drives the task, and gives the step whose own work the driver came
 // to: a call of one of callSteps, which a usage limit ends, a hand-over,
@@ -92,6 +92,9 @@ func (f testCrew) driveOn(t *testing.T, task Task) string {
 	}
 	before := len(recordsAfter(t, task, 0))
 	err := f.driveWith(task, a)
+	// a can't resume the session of an earlier drive's agent, so a call that asks it
+	// to does nothing, and crew starts the call again in a new session.
+	a.started = slices.DeleteFunc(a.started, func(s agent.Spec) bool { return s.Resume })
 	if head, _ := branchHead(task); startedAt != "" && startedAt != head {
 		t.Errorf("the call started on %s, before crew moved the branch to %s", startedAt, head)
 	}
@@ -991,9 +994,11 @@ func (f testCrew) settleByCall(t *testing.T, task Task, onto, cut string) {
 	f.enter(t, task, at.Resolved(worker.Resolved{}))
 }
 
-// Once its rebase is settled, the task comes back to the step it left, whose
-// base check records the branch's base, with no rebase of crew's own.
-func TestAStepStartsOnceItsRebaseIsSettled(t *testing.T) {
+// A rebase that conflicts is settled by one call, and the task goes on from the step it
+// left: its base check records where the branch starts, and origin gets the branch, with
+// no rebase of crew's own. A hand-over is then refused the evidence from before the
+// conflict, and made on new.
+func TestAStepGoesOnOnceItsRebaseIsSettled(t *testing.T) {
 	for name, move := range map[string]func(t *testing.T, f testCrew) (onto, base string){
 		"on a parent that moved": func(t *testing.T, f testCrew) (string, string) {
 			conflictingParent(t, f)
@@ -1009,19 +1014,32 @@ func TestAStepStartsOnceItsRebaseIsSettled(t *testing.T) {
 			return gitRepo{t, f.origin}.git("rev-parse", "main"), "main"
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
-			f, task := baseCheckedTask(t, true)
-			old := task.Get("base_sha")
-			onto, base := move(t, f)
-			f.enter(t, task, worker.Observing{})
-			f.driveOn(t, task)
-			f.settleByCall(t, task, onto, old)
-			if to := f.driveOn(t, task); to != "observing" {
-				t.Fatalf("the driver came to the work of %q, want observing", to)
-			}
-			f.wantOn(t, task, onto, base, old, 1) // the rebase that conflicted
-			f.wantOnOrigin(t, base)
-		})
+		for step, c := range map[worker.BaseChecked]struct {
+			withPR bool
+			steps  []string
+		}{
+			worker.Exhaling{}:    {false, []string{"resolving", "exhaling"}},
+			worker.HandingOver{}: {true, []string{"resolving", "handing-over", "gathering-evidence", "handing-over", "with-user"}},
+		} {
+			t.Run(name+", at "+step.Name(), func(t *testing.T) {
+				f, task := baseCheckedTask(t, c.withPR)
+				old := task.Get("base_sha")
+				onto, base := move(t, f)
+				f.enter(t, task, step)
+				wt := gitRepo{t, f.worktree()}
+				turns := []func() string{f.settles(t, task)}
+				if c.withPR {
+					turns = append(turns, gathersHere(wt))
+				}
+				started := f.driveTurns(t, task, takingTurns(t, turns...))
+				if len(started) != 2 { // the conflict's, and the exhale's or the evidence's
+					t.Errorf("crew made %d calls, want 2", len(started))
+				}
+				wantSteps(t, task, c.steps...)
+				f.wantOn(t, task, onto, base, old, 1) // the rebase that conflicted
+				f.wantOnOrigin(t, base)
+			})
+		}
 	}
 }
 
