@@ -134,7 +134,7 @@ func (d driver) bringBranch(p *Project, stopped *Restack) error {
 	if err != nil {
 		return err
 	}
-	if stopped != nil && stopped.madeIn(repo, there) {
+	if stopped != nil && stopped.Branch == branch && stopped.madeIn(repo, there) {
 		return nil
 	}
 	if diverged := waitIfDiverged(repo, branch, here, there); diverged != nil {

@@ -568,22 +568,40 @@ func TestDriverSettlesAStoppedRestackInAWorktreeItMakesOrTakesBack(t *testing.T)
 	}
 }
 
-// A stopped restack explains only its own rebase on origin. Someone else's commit
-// there still waits for a person, with no worktree made.
+// A stopped restack explains only its own rebase of its own branch. Any other
+// difference still waits for a person, with no worktree made.
 func TestDriverWaitsOnDivergedBranchesWithARestackStopped(t *testing.T) {
-	f, task := baseCheckedTask(t, true)
-	gitRepo{t, f.worktree()}.commit("ours", "ours.txt", "ours")
-	onto, base := parentMoves[0].move(t, f)
-	f.enter(t, task, worker.Observing{})
-	f.stoppedRestackBy(t, task, byCrewDrive, onto, base, restackStops[0].stop)
-	f.pushFromElsewhere(t, testBranch, "theirs.txt", "theirs")
-	f.losesItsFolder(t)
-	if to := f.driveOn(t, task); to != "" {
-		t.Errorf("the driver came to the work of %q, want none", to)
-	}
-	f.wantNoWorktree(t)
-	if want := "waits on a person: " + testBranch + " here and on origin differ"; !strings.Contains(f.driveLog(t), want) {
-		t.Errorf("drive.log holds\n%s\nwant it to say %q", f.driveLog(t), want)
+	for name, c := range map[string]struct {
+		branch   string // the task's, by the time of the driver
+		diverges func(t *testing.T, f testCrew, onto string)
+	}{
+		"someone else pushed to its branch": {testBranch, func(t *testing.T, f testCrew, _ string) {
+			f.pushFromElsewhere(t, testBranch, "theirs.txt", "theirs")
+		}},
+		"the task is on another branch, cut from the new base": {"agent/other", func(t *testing.T, f testCrew, onto string) {
+			repo := gitRepo{t, f.repo}
+			repo.git("push", "-q", "origin", onto+":refs/heads/agent/other")
+			f.pushFromElsewhere(t, "agent/other", "theirs.txt", "theirs")
+			repo.git("branch", "agent/other", repo.git("commit-tree", "-m", "ours", "-p", onto, onto+"^{tree}"))
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task := baseCheckedTask(t, true)
+			gitRepo{t, f.worktree()}.commit("ours", "ours.txt", "ours")
+			onto, base := parentMoves[0].move(t, f)
+			f.enter(t, task, worker.Observing{})
+			f.stoppedRestackBy(t, task, byCrewDrive, onto, base, restackStops[0].stop)
+			c.diverges(t, f, onto)
+			f.set(t, task, "branch", c.branch)
+			f.losesItsFolder(t)
+			if to := f.driveOn(t, task); to != "" {
+				t.Errorf("the driver came to the work of %q, want none", to)
+			}
+			f.wantNoWorktree(t)
+			if want := "waits on a person: " + c.branch + " here and on origin differ"; !strings.Contains(f.driveLog(t), want) {
+				t.Errorf("drive.log holds\n%s\nwant it to say %q", f.driveLog(t), want)
+			}
+		})
 	}
 }
 
