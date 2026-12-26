@@ -1,0 +1,607 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
+	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
+	"github.com/isaacjwilliams/crew/cmd/crew/proc"
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
+)
+
+// said is all a command says of an order: what was done, or why nothing was.
+func said(did string, err error) string {
+	if err != nil {
+		return did + "refused: " + err.Error()
+	}
+	return did
+}
+
+// steerNow has a command steer the task, and gives back what it says.
+func (f testCrew) steerNow(task Task, a agent.Agent, do string) string {
+	return said(f.steer(task, a, order{do}))
+}
+
+// orders gives the task's running driver an order. The function it returns waits
+// for the reply.
+func (f testCrew) orders(t *testing.T, task Task, do string) (reply func() string) {
+	t.Helper()
+	given := driver{Crew: f.Crew, task: task}.mustGive(t, do)
+	return func() string { return said(given.reply()) }
+}
+
+func wantSaid(t *testing.T, got, want string) {
+	t.Helper()
+	if got != want {
+		t.Errorf("the command says\n%q\nwant\n%q", got, want)
+	}
+}
+
+// stoppedAt is what a stop says that holds the task at step.
+func stoppedAt(task Task, step worker.Step) string {
+	return task.ID() + " is stopped at " + step.Name() + ", with no call running."
+}
+
+// endedLeft is what a stop adds once it has picked up the task's first call, which
+// a dead driver left.
+func endedLeft(t *testing.T, task Task) string {
+	t.Helper()
+	return " Its call " + firstCall(t, task) + " has ended, with everything it started. " +
+		"crew can't see work handed to a daemon, a 'docker run' container say."
+}
+
+// firstCall is the ID of the task's first call.
+func firstCall(t *testing.T, task Task) string {
+	t.Helper()
+	for _, r := range recordsAfter(t, task, 0) {
+		if r.Called() != nil {
+			return r.ID
+		}
+	}
+	t.Fatal("the task has no call on record")
+	return ""
+}
+
+// notHeldAt is what a stop says that can't hold the task at step.
+func notHeldAt(task Task, step, waits string) string {
+	return "refused: " + task.ID() + " isn't held: it's at " + step + ", with no call to hold" + waits + ". The next driver goes on from there."
+}
+
+// wantStaysStopped drives the stopped task, and checks that its driver makes no call
+// and no move.
+func (f testCrew) wantStaysStopped(t *testing.T, task Task) {
+	t.Helper()
+	a, before := watched(t), len(recordsAfter(t, task, 0))
+	if err := f.driveWith(task, a); err != nil || len(a.started) != 0 {
+		t.Errorf("a driver of the stopped task says %v, and made %d call(s), want none", err, len(a.started))
+	}
+	if added := recordsAfter(t, task, before); len(added) != 0 {
+		t.Errorf("a driver of the stopped task recorded %+v, want nothing", added)
+	}
+}
+
+// A stop with no driver running ends the call that a dead driver left, with all it
+// started. Only a release goes on: it starts a driver at once, whose call resumes the
+// worker's session, or starts a side call's afresh.
+func TestAStopHoldsTheTaskUntilARelease(t *testing.T) {
+	for _, c := range []struct {
+		step     worker.Caller
+		released made // the call after the release
+	}{
+		{worker.AddressingObserver{}, made{"a", callReturned, told(worker.AddressingObserver{}, stoppedTold)}},
+		{worker.Observing{}, made{"b", callReturned, told(worker.Observing{})}},
+	} {
+		t.Run(c.step.Name(), func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			allowGroups(t)
+			steps := recordSteps(t)
+			task := f.taskAt(t, c.step)
+			a := watched(t, agenttest.Holds(), agenttest.Returns(asks))
+			f.leaveACall(t, task, a, func() { runInGroup(t, a.started[0].Group) })
+
+			wantSaid(t, f.steerNow(task, a, doStop), stoppedAt(task, c.step)+endedLeft(t, task))
+			if pids, err := a.started[0].Group.Running(); err != nil || len(pids) > 0 {
+				t.Errorf("processes %v of the call still run (%v)", pids, err)
+			}
+			f.wantStaysStopped(t, task)
+			if ran := steps(); len(ran) != 0 {
+				t.Errorf("the stop started %q, want nothing", ran)
+			}
+
+			wantSaid(t, f.steerNow(task, a, doRelease), task.ID()+" is released, and goes on at "+c.step.Name())
+			waitUntil(t, "the release started a driver", func() bool { return slices.Contains(steps(), "drive "+task.ID()) })
+			if err := f.driveWith(task, a); err != nil {
+				t.Fatal(err)
+			}
+			wantMade(t, callsMade(t, task, a), []made{{"a", callStopped, told(c.step)}, c.released})
+			wantMoves(t, task, moveStop, moveReleased, "Asked")
+		})
+	}
+}
+
+// A stop that comes while crew does a step's work holds the task at its next call.
+func TestAStopDuringCrewsWorkHoldsTheNextCall(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Observing{})
+	a := watched(t, agenttest.Returns(foundNone))
+	var stop func() string
+	swapReading(t, func(worker.Observing) reading {
+		return func(json.RawMessage) (returned, error) {
+			return returned{next: movesTo(stepMove{"Nothing", worker.Exhaling{}}), work: func(driver) error {
+				stop = f.orders(t, task, doStop)
+				return nil
+			}}, nil
+		}
+	})
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	wantSaid(t, stop(), stoppedAt(task, worker.Exhaling{}))
+	wantMoves(t, task, "Nothing", moveStop)
+	if len(a.started) != 1 {
+		t.Errorf("%d calls started, want the first alone", len(a.started))
+	}
+}
+
+// A release that comes while the driver that carried out the stop is exiting has
+// that driver start the call, and starts no other driver.
+func TestAReleaseReachesADriverThatIsExiting(t *testing.T) {
+	f := newTestCrew(t, "git")
+	steps := recordSteps(t)
+	step := worker.AddressingObserver{}
+	task := f.taskAt(t, step)
+	a := watched(t, agenttest.GivesUp(""), agenttest.Returns(asks))
+	// The driver pushes the commit as it exits, and the push takes until the release
+	// is given.
+	var stop func() string
+	a.exit = func(err error) error {
+		a.exit = nil
+		gitRepo{t, task.Worktree()}.commit("unpushed", "a.txt", "a")
+		stop = f.orders(t, task, doStop)
+		return err
+	}
+	pushing, goOn := filepath.Join(t.TempDir(), "pushing"), filepath.Join(t.TempDir(), "go-on")
+	gitHook(t, f.repo, "pre-push", ">"+pushing+"\nuntil [ -e "+goOn+" ]; do "+sleepPath+" 0.01; done")
+	letPushEnd := func() { os.WriteFile(goOn, nil, 0o644) }
+	defer letPushEnd()
+
+	exited := make(chan error, 1)
+	go func() { exited <- f.driveWith(task, a) }()
+	waitUntil(t, "the driver pushed", func() bool { return exists(pushing) })
+	wantSaid(t, stop(), stoppedAt(task, step))
+	release := f.orders(t, task, doRelease)
+	letPushEnd()
+	if err := <-exited; err != nil {
+		t.Fatal(err)
+	}
+	wantSaid(t, release(), task.ID()+" is released, and goes on at "+step.Name())
+	wantMoves(t, task, moveStop, moveReleased, "Asked")
+	if ran := steps(); slices.Contains(ran, "drive "+task.ID()) {
+		t.Errorf("the release started %q, want the driver that runs to go on", ran)
+	}
+}
+
+// A stop holds a task whose next call waits on its base check, for someone to move
+// the branch, whether or not a driver runs.
+func TestAStopHoldsACallThatWaitsOnItsBaseCheck(t *testing.T) {
+	for name, runs := range map[string]bool{"a driver runs": true, "no driver runs": false} {
+		t.Run(name, func(t *testing.T) {
+			f, task, _ := handedOverOnAParent(t)
+			step := worker.Observing{}
+			f.giveBase(t, task, "main")
+			f.followed(t, task, step, moveConflicted)
+			resolved := f.resolving(t, task).Resolved(worker.Resolved{})
+			gitRepo{t, f.worktree()}.commit("more", "more.go", "package a // left off the base\n")
+			f.enter(t, task, resolved)
+			if to := f.driveOn(t, task); to != "" || !strings.Contains(f.driveLog(t), resolved.Name()+" waits on someone to move the branch") {
+				t.Fatalf("the driver came to the work of %q, want the base check to wait", to)
+			}
+			before := len(recordsAfter(t, task, 0))
+			a := watched(t)
+			var stop string
+			if runs {
+				var reply func() string
+				f.fakes.onRun = func([]string) {
+					if reply == nil {
+						reply = f.orders(t, task, doStop)
+					}
+				}
+				if err := f.driveWith(task, a); err != nil || reply == nil {
+					t.Fatalf("the driver says %v, want a stop given as it checked the base", err)
+				}
+				stop = reply()
+			} else {
+				stop = f.steerNow(task, a, doStop)
+			}
+			wantSaid(t, stop, stoppedAt(task, step))
+			if added := recordsAfter(t, task, before); len(added) != 1 || added[0].Stepped() == nil || added[0].Stepped().Move != moveStop {
+				t.Errorf("the stop added %+v to the records, want its move alone", added)
+			}
+			if len(a.started) != 0 {
+				t.Errorf("%d calls started, want none", len(a.started))
+			}
+		})
+	}
+}
+
+// While a step waits on GitHub or origin and there's no call to hold, a stop is
+// refused. It names what the task waits on when the driver has just found that out;
+// a command that finds no driver running doesn't know. The task goes on once they
+// answer.
+func TestAStopIsRefusedWhileCrewsWorkWaits(t *testing.T) {
+	type waiting struct {
+		f     testCrew
+		task  Task
+		a     *watchedAgent
+		until func() // has them answer
+	}
+	for name, c := range map[string]struct {
+		make func(t *testing.T, during func(testCrew, Task)) waiting
+		at   string
+		then string // the step once they answer
+	}{
+		"a step of crew's own, which asks GitHub": {func(t *testing.T, during func(testCrew, Task)) waiting {
+			f, task, _ := handedOverOnAParent(t)
+			f.enter(t, task, worker.HandingOver{})
+			f.fakes.gh.Down = true
+			f.whileRuns([]string{"gh"}, func() { during(f, task) })
+			return waiting{f, task, watched(t), func() { f.fakes.gh.Down = false }}
+		}, "handing-over", "with-user"},
+		"the work of a return, which pushes": {func(t *testing.T, during func(testCrew, Task)) waiting {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, worker.Observing{})
+			var refused error = originWait("pushes are paused")
+			swapReading(t, func(worker.Observing) reading {
+				return func(json.RawMessage) (returned, error) {
+					return returned{next: movesTo(stepMove{"Nothing", worker.Exhaling{}}), work: func(driver) error {
+						if refused != nil {
+							during(f, task)
+						}
+						return refused
+					}}, nil
+				}
+			})
+			return waiting{f, task, watched(t, agenttest.Returns(foundNone), agenttest.Returns(asks)), func() { refused = nil }}
+		}, "observing", "blocked"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var reply func() string
+			w := c.make(t, func(f testCrew, task Task) {
+				if reply == nil { // the driver tries again once it has answered
+					reply = f.orders(t, task, doStop)
+				}
+			})
+			if err := w.f.driveWith(w.task, w.a); err != nil {
+				t.Fatal(err)
+			}
+			wantSaid(t, reply(), notHeldAt(w.task, c.at, ", and waits on origin or GitHub"))
+			before := ledgerFiles(t, w.task)
+			wantSaid(t, w.f.steerNow(w.task, w.a, doStop), notHeldAt(w.task, c.at, ""))
+			if after := ledgerFiles(t, w.task); after != before {
+				t.Errorf("the refused stop changed the task's files to\n%s\nfrom\n%s", after, before)
+			}
+
+			w.until()
+			if err := w.f.driveWith(w.task, w.a); err != nil {
+				t.Fatal(err)
+			}
+			if at := lastStep(t, w.task); at != c.then {
+				t.Errorf("once they answer, the task is at %s, want %s", at, c.then)
+			}
+		})
+	}
+}
+
+// A stop is refused in a step of crew's own whose driver died, and the next driver
+// does the step.
+func TestAStopIsRefusedWhereADriverDiedInCrewsOwnStep(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	f.enter(t, task, worker.HandingOver{})
+	a := watched(t)
+	f.whileRuns([]string{"gh"}, runtime.Goexit)
+	if err := f.driveUntilDead(task, a); err != nil {
+		t.Fatalf("the driver says %v, want it dead", err)
+	}
+	before := ledgerFiles(t, task)
+	wantSaid(t, f.steerNow(task, a, doStop), notHeldAt(task, "handing-over", ""))
+	if after := ledgerFiles(t, task); after != before {
+		t.Errorf("the refused stop changed the task's files to\n%s\nfrom\n%s", after, before)
+	}
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	if at := lastStep(t, task); at != "with-user" || len(a.started) != 0 {
+		t.Errorf("the next driver left the task at %s after %d call(s), want it with-user after none", at, len(a.started))
+	}
+}
+
+// With no driver running and no call open, a command does what it asks itself.
+func TestSteeringATaskNoDriverRuns(t *testing.T) {
+	step := worker.Observing{}
+	for name, c := range map[string]struct {
+		at    worker.Step
+		ends  bool // the user merges the task first
+		do    string
+		reply string // TASK standing for the task's ID
+		moves []string
+	}{
+		"a stop before a call":             {step, false, doStop, "TASK is stopped at observing, with no call running.", []string{moveStop}},
+		"a stop before a review":           {worker.Reviewing{Review: 1}, false, doStop, "TASK is stopped at reviewing, with no call running.", []string{moveStop}},
+		"a stop of a stopped task":         {worker.Stop(step), false, doStop, "TASK is stopped at observing, with no call running.", nil},
+		"a stop of one that waits":         {worker.WithUser{}, false, doStop, "refused: TASK isn't held: it's at with-user, with no call to hold. The next driver goes on from there.", nil},
+		"a stop of one just merged":        {step, true, doStop, "refused: TASK has ended: the task was merged.", nil},
+		"a stop of one that has ended":     {worker.Delivered{}, false, doStop, "refused: TASK has ended: it's at delivered.", nil},
+		"a release of one that isn't held": {step, false, doRelease, "refused: TASK isn't stopped: it's at observing", nil},
+		"a release of one just merged":     {worker.Stop(step), true, doRelease, "refused: TASK has ended: the task was merged.", nil},
+		"what no driver can do":            {step, false, "dance", "refused: TASK's driver can't do \"dance\"", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			steps := recordSteps(t)
+			task := f.taskAt(t, c.at)
+			if c.ends {
+				end(t, task, Merged)
+			}
+			wantSaid(t, f.steerNow(task, watched(t), c.do), strings.ReplaceAll(c.reply, "TASK", task.ID()))
+			wantMoves(t, task, c.moves...)
+			if ran := steps(); len(ran) != 0 {
+				t.Errorf("the command started %q, want nothing", ran)
+			}
+		})
+	}
+}
+
+// When the call that a dead driver left was done, a stop with no driver running
+// takes its return as any driver would. Then it holds the task at its next call, or
+// is refused when none comes next. What the return led to isn't lost.
+func TestAStopTakesTheReturnOfACallThatWasDone(t *testing.T) {
+	step := worker.Observing{}
+	for name, c := range map[string]struct {
+		outcome agenttest.Outcome
+		work    error // what crew's work on the return meets
+		ended   CallOutcome
+		moves   []string
+		reply   func(Task) string
+	}{
+		"a call comes next": {agenttest.Returns(foundOne), nil, callReturned, []string{"Found", moveStop},
+			func(task Task) string { return stoppedAt(task, worker.AddressingObserver{}) }},
+		"crew refuses the return": {agenttest.GivesUp(""), nil, callRefused, []string{moveStop},
+			func(task Task) string { return stoppedAt(task, step) }},
+		"it met a usage limit": {agenttest.EndsWith(limitOver), nil, callUsageLimited, []string{moveStop},
+			func(task Task) string { return stoppedAt(task, step) }},
+		"it asks a question": {agenttest.Returns(asks), nil, callReturned, []string{"Asked"},
+			func(task Task) string { return notHeldAt(task, "blocked", "") }},
+		"crew's work on it waits": {agenttest.Returns(foundNone), originWait("pushes are paused"), callReturned, nil,
+			func(task Task) string { return notHeldAt(task, "observing", ", and waits on origin or GitHub") }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, step)
+			a := watched(t, c.outcome)
+			if c.work != nil {
+				swapReading(t, func(worker.Observing) reading {
+					return func(json.RawMessage) (returned, error) {
+						return returned{next: movesTo(stepMove{"Nothing", worker.Exhaling{}}), work: func(driver) error { return c.work }}, nil
+					}
+				})
+			}
+			f.leaveAReturnedCall(t, task, a, false)
+			wantSaid(t, f.steerNow(task, a, doStop), c.reply(task)+endedLeft(t, task))
+			wantMade(t, callsMade(t, task, a), []made{{"a", c.ended, told(step)}})
+			wantMoves(t, task, c.moves...)
+		})
+	}
+}
+
+// A stop that can't take a done call's return yet leaves the call for the next driver,
+// rather than hold the task and lose the return.
+func TestAStopIsRefusedUntilADoneCallsReturnIsTaken(t *testing.T) {
+	step := worker.AddressingObserver{}
+	for name, c := range map[string]struct {
+		breaks func(t *testing.T, f testCrew, task Task) (mend func())
+		reply  func(t *testing.T, task Task) string
+	}{
+		"what it left still runs": {func(*testing.T, testCrew, Task) func() {
+			end := endCallGroup // testCrewIn puts it back
+			endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return []int{42}, nil }
+			return func() { endCallGroup = end }
+		}, func(t *testing.T, task Task) string {
+			return "refused: " + task.ID() + " isn't held, and the next driver tries again: " + task.ID() + " stays at " + step.Name() +
+				", with no end on record for its call " + firstCall(t, task) + ", since crew couldn't end all it started: processes [42] still run"
+		}},
+		"its worktree can't be made": {func(t *testing.T, f testCrew, task Task) func() {
+			wt, aside := task.Worktree(), task.Worktree()+"-aside"
+			move := func(from, to string) {
+				if err := os.Rename(from, to); err != nil {
+					t.Fatal(err)
+				}
+			}
+			move(wt, aside)
+			writeFile(t, f.Crew, "", "notes")
+			move(f.path("notes"), wt)
+			return func() { os.Remove(wt); move(aside, wt) }
+		}, func(t *testing.T, task Task) string {
+			return notHeldAt(task, step.Name(), ", and waits on its worktree") + endedLeft(t, task)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, step)
+			a := watched(t, agenttest.Returns(asks))
+			f.leaveAReturnedCall(t, task, a, false)
+			mend := c.breaks(t, f, task)
+			before := ledgerFiles(t, task)
+			wantSaid(t, f.steerNow(task, a, doStop), c.reply(t, task))
+			if after := ledgerFiles(t, task); after != before {
+				t.Errorf("the refused stop changed the task's files to\n%s\nfrom\n%s", after, before)
+			}
+
+			mend()
+			if err := f.driveWith(task, a); err != nil {
+				t.Fatal(err)
+			}
+			wantMade(t, callsMade(t, task, a), []made{{"a", callReturned, told(step)}})
+			wantMoves(t, task, "Asked")
+		})
+	}
+}
+
+// A stop drops what a call returned while it still worked, and the step runs again
+// after a release.
+func TestAStopDropsTheReturnOfACallThatStillWorks(t *testing.T) {
+	step := worker.Observing{}
+	f := newTestCrew(t, "git")
+	recordSteps(t)
+	task := f.taskAt(t, step)
+	works := make(chan struct{})
+	a := watched(t, agenttest.ReturnsThenAgain(foundOne, foundOne, works), agenttest.Returns(asks))
+	f.leaveAReturnedCall(t, task, a, true)
+	endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return nil, nil } // testCrewIn puts it back
+	wantSaid(t, f.steerNow(task, a, doStop), stoppedAt(task, step)+endedLeft(t, task))
+	wantMoves(t, task, moveStop)
+
+	close(works)
+	f.steerNow(task, a, doRelease)
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	wantMade(t, callsMade(t, task, a), []made{{"a", callStopped, told(step)}, {"b", callReturned, told(step)}})
+}
+
+// A stop can't end what a call made on another host left there, and says so.
+func TestAStopNamesTheHostOfACallMadeElsewhere(t *testing.T) {
+	f := newTestCrew(t, "git")
+	step := worker.AddressingObserver{}
+	task, _, _ := f.leftElsewhere(t, step)
+	wantSaid(t, f.steerNow(task, watched(t), doStop),
+		stoppedAt(task, step)+" Its call "+firstCall(t, task)+" was made on elsewhere, where crew can't end what it started.")
+	if ends := callEnds(t, task); len(ends) != 1 || ends[0].Outcome != callCutShort {
+		t.Errorf("the calls ended %+v, want one, cut short", ends)
+	}
+}
+
+// A driver that died in a review may have left Codex running, which crew can't end:
+// a stop names each such run. The review starts over once it's released.
+func TestAStopNamesTheRunOfCodexThatMayStillRun(t *testing.T) {
+	f, task := taskToReview(t, "yes")
+	recordSteps(t)
+	f.fakes.codex = codexReports()
+	f.fakes.onRun = func(args []string) {
+		if args[0] == "codex" && codexStarts(t, task) == 1 {
+			runtime.Goexit() // before the run's end goes on record, as when a driver dies
+		}
+	}
+	a := watched(t, agenttest.Exits(), agenttest.Returns(claudeReports()))
+	a.leavesNextCall(func() {
+		<-a.exited
+		waitUntil(t, "Codex had started", func() bool { return codexStarts(t, task) > 0 })
+	})
+	f.driveUntilDead(task, a)
+	started := items(recordsAfter(t, task, 0), kindCodexRun)[0].At.Local().Format(logTime)
+	wantSaid(t, f.steerNow(task, a, doStop), stoppedAt(task, worker.Reviewing{})+endedLeft(t, task)+
+		" The run of Codex that started at "+started+" has no end on record: it may still run, and crew can't end it.")
+	wantMoves(t, task, moveStop)
+	f.wantStaysStopped(t, task)
+
+	f.steerNow(task, a, doRelease)
+	got, err := f.runReviewers(t, task, a, "")
+	if err != nil || got == nil || len(a.started) != 2 || codexStarts(t, task) != 2 {
+		t.Errorf("the released review = %+v, %v after %d runs of Claude and %d of Codex, want both run again", got, err, len(a.started), codexStarts(t, task))
+	}
+}
+
+// When something a call started outlives the KILL, a stop names it and holds the
+// task. No call starts beside it, not even after a release, until crew can end it.
+func TestAStopNamesWhatStillRuns(t *testing.T) {
+	step := worker.AddressingObserver{}
+	f := newTestCrew(t, "git")
+	recordSteps(t)
+	task := f.taskAt(t, step)
+	a := watched(t, agenttest.Exits(), agenttest.Returns(asks))
+	f.leaveACall(t, task, a, func() { <-a.exited })
+	endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return []int{42}, nil } // testCrewIn puts it back
+
+	why := task.ID() + " stays at stopped, with no end on record for its call " + firstCall(t, task) +
+		", since crew couldn't end all it started: processes [42] still run"
+	wantSaid(t, f.steerNow(task, a, doStop),
+		"refused: "+task.ID()+" is stopped at "+step.Name()+", but no call can start, not even after a release, until crew can end this one: "+why)
+	wantSaid(t, f.steerNow(task, a, doRelease), "refused: "+task.ID()+" isn't released: "+why)
+	if err := f.driveWith(task, a); err == nil || len(a.started) != 1 {
+		t.Errorf("a driver of the task says %v after %d calls, want it to fail, with no call after the first", err, len(a.started))
+	}
+	wantMoves(t, task, moveStop)
+
+	endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return nil, nil }
+	wantSaid(t, f.steerNow(task, a, doRelease), task.ID()+" is released, and goes on at "+step.Name())
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	wantMade(t, callsMade(t, task, a), []made{{"a", callStopped, told(step)}, {"a", callReturned, told(step, stoppedTold)}})
+}
+
+// A stop that a driver has in hand before a review starts holds it, with no reviewer
+// started. One that comes as a run of the reviewer ends holds it there, rather than
+// after the reviewer's next run.
+func TestAStopHoldsAReview(t *testing.T) {
+	for name, runs := range map[string]int{"before it starts": 0, "between the reviewer's runs": 1} {
+		t.Run(name, func(t *testing.T) {
+			f, task := taskToReview(t, "no")
+			a := watched(t, agenttest.Exits(), agenttest.Returns(claudeReports()))
+			d, _ := f.driverOf(t, task, a)
+			d.inbox = d.mustListen(t)
+			var reply func() string
+			stop := func() {
+				reply = f.orders(t, task, doStop)
+				waitUntil(t, "the driver had the order", d.inbox.hasOrders)
+			}
+			if runs == 0 {
+				stop()
+			} else {
+				a.exit = func(err error) error { a.exit = nil; stop(); return err }
+			}
+			if _, err := d.takeSteps(); err != nil || len(a.started) != runs {
+				t.Errorf("the driver says %v after %d runs of the reviewer, want %d", err, len(a.started), runs)
+			}
+			d.carryOutOrders() // as drive does once it has no step to run
+			wantSaid(t, reply(), stoppedAt(task, worker.Reviewing{}))
+			wantMoves(t, task, moveStop)
+		})
+	}
+}
+
+// A command does nothing behind a driver that holds the task and doesn't answer.
+// Nor does that driver, should it wake up, do what the command gave up on.
+func TestSteeringATaskWhoseDriverIsStuck(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Observing{})
+	held, err := f.driverLock(task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	d, _ := f.driverOf(t, task, watched(t))
+	listener := d.listenOnly(t)
+	before := ledgerFiles(t, task)
+	wantSaid(t, f.steerNow(task, watched(t), doStop),
+		"refused: a driver runs "+task.ID()+" but doesn't answer, so nothing was done: it's stuck, or only just starting")
+
+	conn, err := listener.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.inbox = newInbox(listener) // once the driver wakes up
+	d.inbox.receive(conn)
+	if d.carryOutOrders() {
+		t.Error("the driver carried out an order that its command gave up on")
+	}
+	if after := ledgerFiles(t, task); after != before {
+		t.Errorf("the stop changed the task's files to\n%s\nfrom\n%s", after, before)
+	}
+}

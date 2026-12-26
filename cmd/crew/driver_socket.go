@@ -1,8 +1,8 @@
 package main
 
 // How a command hands a running task's driver an order: over a Unix socket the
-// driver listens on. No driver listens yet, and no command sends one:
-// plans/worker-state-machine.md says when they will.
+// driver listens on. What a driver does with one is in driver_steer.go. No command
+// sends one yet: plans/worker-state-machine.md says when they will.
 //
 // Each message is one line of JSON:
 //
@@ -177,14 +177,23 @@ func (in *inbox) endHandover(o takenOrder, confirmed bool) {
 }
 
 // next is the oldest order in the inbox, if there's one. It stays there until
-// answerNext takes it out.
+// answerNext takes it out. A nil inbox has none.
 func (in *inbox) next() (o takenOrder, ok bool) {
+	if in == nil {
+		return takenOrder{}, false
+	}
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	if len(in.orders) == 0 {
 		return takenOrder{}, false
 	}
 	return in.orders[0], true
+}
+
+// hasOrders says whether the inbox holds an order to answer.
+func (in *inbox) hasOrders() bool {
+	_, has := in.next()
+	return has
 }
 
 // answerNext takes the oldest order out of the inbox, and tells its command what

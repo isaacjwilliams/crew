@@ -23,6 +23,12 @@ type driver struct {
 	agent  agent.Agent
 	prompt prompter
 	reads  reviewRange // what a reviewer's call is asked to read, set by claudeReport
+	// inbox holds what commands ask of the driver as it runs (steer). A command
+	// that carries out its own order has none.
+	inbox *inbox
+	// waitsOn is what the task waits on, for a stop's reply to name: "" unless the
+	// driver has just found it out.
+	waitsOn string
 }
 
 // A prompter gives what a step's call is asked to do: stepPrompt, outside
@@ -43,6 +49,9 @@ const byCrewDrive = "crew drive"
 // when it can't tell whether a usage limit holds the project, and when it can't
 // record what it did. A wait is no failure: it goes in drive.log, and the next
 // driver tries again. A worktree it can't make here is such a wait.
+//
+// While it runs, it carries out what commands ask of it (steer), between calls. It
+// exits only once it has answered them all.
 func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 	held, err := c.driverLock(t)
 	if errors.Is(err, errLocked) {
@@ -53,20 +62,33 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 	}
 	defer held.Close()
 	d := driver{Crew: c, task: t, agent: a, prompt: prompt}
+	if d.inbox, err = d.listen(); err != nil {
+		return fail("%s's driver can't listen for commands: %v", t.ID(), err)
+	}
 	// Before the first step, so its work starts from what origin has; and on
 	// every way out, so no finished step's work stays only on this machine.
 	d.syncWithOrigin()
-	defer d.syncWithOrigin()
-	return d.takeSteps()
+	for {
+		d.waitsOn, err = d.takeSteps()
+		// Before the push, which a command needn't wait for.
+		if d.carryOutOrders() {
+			continue // a release gives the driver more to do
+		}
+		d.syncWithOrigin()
+		if d.inbox.closeIfEmpty() {
+			return err
+		}
+	}
 }
 
 // takeSteps runs the task's steps until none can be run, for now or for good, as
-// drive says.
-func (d driver) takeSteps() error {
+// drive says. waitsOn is what the task then waits on, when it's a wait that
+// stopped the driver.
+func (d driver) takeSteps() (waitsOn string, err error) {
 	for {
 		p, err := d.current()
 		if err != nil {
-			return err
+			return "", err
 		}
 		rests, err := d.advance(p)
 		if err != nil {
@@ -82,10 +104,10 @@ func (d driver) takeSteps() error {
 		// meet the fault again.
 		if w, waits := errors.AsType[wait](err); waits && faultsIn(err) == nil {
 			d.noteWait(p.step.Name()+" waits on "+w.on, err)
-			return nil
+			return w.on, nil
 		}
 		if err != nil || rests {
-			return err
+			return "", err
 		}
 	}
 }
@@ -93,8 +115,8 @@ func (d driver) takeSteps() error {
 // advance does what the task's place calls for: it picks up a call another
 // driver left, makes the last move of a task that's over, makes a worktree that's
 // missing here, settles a restack crew was stopped in, makes a move of crew's
-// own, takes a kept return or runs the step's call. rests is whether there's
-// nothing to do there.
+// own, takes a kept return, carries out what commands have asked or runs the
+// step's call. rests is whether there's nothing to do there.
 func (d driver) advance(p taskPlace) (rests bool, err error) {
 	if p.open != nil {
 		if err := d.pickUp(p); err != nil {
@@ -188,6 +210,10 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 	}
 	if err := d.offBranchSinceRelease(p); err != nil {
 		return false, err
+	}
+	// Last, so a stop holds the task at the call it was about to make.
+	if d.carryOutOrders() {
+		return false, nil
 	}
 	if reviewing, reviews := p.step.(worker.Reviewing); reviews {
 		return false, d.review(p, reviewing)

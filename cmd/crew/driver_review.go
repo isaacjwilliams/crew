@@ -163,8 +163,9 @@ func (d driver) waitUnlessOver(done <-chan struct{}) error {
 // claudeReport is the Claude reviewer's report on what given has it read, or nil
 // when reviewerTries of its runs gave no return. noReview says that there's no
 // review to go on with: a call of it took the task out of step, the user ended the
-// task, or the range to review has moved, so both reviewers start over. A report
-// on record for the same range is returned without a new run.
+// task, or both reviewers start over, since the range to review has moved or a
+// command has asked something of the driver. A report on record for the same range
+// is returned without a new run.
 func (d driver) claudeReport(step worker.Reviewing, given reviewerBrief) (report *worker.Report, noReview bool, err error) {
 	// Each call here is asked for its brief, not the step's prompt.
 	d.prompt = func(Task, worker.Caller) (string, error) { return given.prompt, nil }
@@ -193,6 +194,10 @@ func (d driver) claudeReport(step worker.Reviewing, given reviewerBrief) (report
 		}
 		if next != given.reads {
 			return nil, true, nil // Codex was given the old range too, so both start over
+		}
+		// advance carries them out once Codex has ended, before another call starts.
+		if d.inbox.hasOrders() {
+			return nil, true, nil
 		}
 		if err := given.freshCopy(); err != nil {
 			return nil, false, err
