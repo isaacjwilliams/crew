@@ -1,10 +1,10 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -70,29 +70,29 @@ func TestTheSecurityReviewThatSettlesTheFindingsStands(t *testing.T) {
 	}
 }
 
-// addClockBack records written on task in turn, on a clock that goes back an hour
-// before each. merged puts the later lines first, as a merge of two clones'
-// records may.
+// addClockBack records written on task in turn, each in a write of its own, on a
+// clock that goes back an hour before each. merged then puts the later lines
+// first, as a merge of two clones' records may.
 func addClockBack(t *testing.T, task Task, merged bool, written ...Payload) {
 	t.Helper()
 	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
-	var records []Record
 	for i, p := range written {
-		records = append(records, Record{ID: fmt.Sprintf("%08x", i+1), At: at.Add(-time.Duration(i) * time.Hour), By: "crew drive", Payload: p})
-	}
-	records = setAfter(nil, records)
-	if merged {
-		slices.Reverse(records)
-	}
-	var lines []byte
-	for _, r := range records {
-		line, err := json.Marshal(r)
-		if err != nil {
+		r := Record{ID: fmt.Sprintf("%08x", i+1), At: at.Add(-time.Duration(i) * time.Hour), By: "crew drive", Payload: p}
+		if err := task.AddRecords(r); err != nil {
 			t.Fatal(err)
 		}
-		lines = append(append(lines, line...), '\n')
 	}
-	if err := os.WriteFile(task.RecordsPath(), lines, 0o644); err != nil {
+	if !merged {
+		return
+	}
+	b, err := os.ReadFile(task.RecordsPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.SplitAfter(strings.TrimSuffix(string(b), "\n"), "\n")
+	lines[len(lines)-1] += "\n"
+	slices.Reverse(lines)
+	if err := os.WriteFile(task.RecordsPath(), []byte(strings.Join(lines, "")), 0o644); err != nil {
 		t.Fatal(err)
 	}
 }
