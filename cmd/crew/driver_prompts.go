@@ -75,7 +75,7 @@ var computedValues = map[string]func(Task) (string, error){
 		if err != nil {
 			return "", err
 		}
-		implemented, ok := lastResult[worker.Implemented](records, worker.Implementing{})
+		implemented, _, ok := lastResult[worker.Implemented](records, worker.Implementing{})
 		if !ok {
 			return "", fail("crew can't say what %s's change is for: no call that implemented it has said", t.ID())
 		}

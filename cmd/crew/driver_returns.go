@@ -161,20 +161,21 @@ func readResult[R any](check func(driver, []Record, R) error, take func(got *ret
 	}
 }
 
-// lastResult is what the last of step's calls to return a result gave, or false
-// when none has.
-func lastResult[R any](records []Record, step worker.Step) (R, bool) {
+// lastResult is what the last of step's calls to return a result gave, and the
+// ordered records before that return, or false when none has.
+func lastResult[R any](records []Record, step worker.Step) (result R, before []Record, ok bool) {
 	calls := callsOfStep(records, step)
-	for _, r := range slices.Backward(inOrder(records)) {
+	ordered := inOrder(records)
+	for i, r := range slices.Backward(ordered) {
 		e := r.CallEnded()
 		if e == nil || !calls[e.Call] || e.Outcome != callReturned {
 			continue
 		}
 		if ret, err := worker.ParseReturn[R](e.Result); err == nil && ret.Result != nil {
-			return *ret.Result, true
+			return *ret.Result, ordered[:i], true
 		}
 	}
-	return *new(R), false
+	return result, nil, false
 }
 
 // end says how the call spec started ended, from its last return (nil when no

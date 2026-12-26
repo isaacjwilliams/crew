@@ -149,6 +149,22 @@ The observer raised 2, and the worker took 1 and declined 1.
 	}
 }
 
+// A raise to high risk can bring the observer back after the worker has dealt
+// with its first findings. What the worker did still belongs to those.
+func TestShowKeepsTheFindingsAWorkerDeclinedWhenTheObserverRunsAgain(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := reportTask(t, f.Crew, "p", testTask, false)
+	returnedCall(t, task, worker.Observing{}, worker.Return[worker.Observed]{Result: &worker.Observed{Findings: []string{"a.go:9: an odd loop"}}})
+	returnedCall(t, task, worker.AddressingObserver{}, worker.Return[worker.Addressed]{Result: &worker.Addressed{
+		Declined: []worker.Declined{{Finding: 1, Why: "It reads each row once."}},
+	}})
+	want := withDeclinedFindings(task, []string{"## Log"})
+	returnedCall(t, task, worker.Observing{}, worker.Return[worker.Observed]{Result: &worker.Observed{Findings: []string{}}})
+	if got := withDeclinedFindings(task, []string{"## Log"}); !slices.Equal(got, want) {
+		t.Errorf("once the observer has run again, crew show prints %q, want %q still", got, want)
+	}
+}
+
 // securityTask is prTask's at high risk, with its PR open and all a hand-over
 // asks for on record but the security review, which it's about to have.
 func securityTask(t *testing.T) (testCrew, Task, gitRepo) {
@@ -212,8 +228,8 @@ func TestSecurityCallsKeepTheirCounts(t *testing.T) {
 	f, task, wt := securityTask(t)
 	f.driveTurns(t, task, takingTurns(t, replies(foundTwo), fixing(wt)))
 	records := recordsAfter(t, task, 0)
-	raised, _ := lastResult[worker.SecurityReviewed](records, worker.SecurityReviewing{})
-	did, _ := lastResult[worker.Addressed](records, worker.AddressingSecurity{})
+	raised, _, _ := lastResult[worker.SecurityReviewed](records, worker.SecurityReviewing{})
+	did, _, _ := lastResult[worker.Addressed](records, worker.AddressingSecurity{})
 	if len(raised.Findings) != 2 || len(did.Taken) != 1 {
 		t.Errorf("the calls on record raised %d findings and took %d, want 2 and 1", len(raised.Findings), len(did.Taken))
 	}

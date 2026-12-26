@@ -67,7 +67,7 @@ func (d driver) afterSecurity(step worker.AddressingSecurity, r worker.Addressed
 
 // observersFindings are what the task's last observer found.
 func observersFindings(records []Record) []string {
-	observed, _ := lastResult[worker.Observed](records, worker.Observing{})
+	observed, _, _ := lastResult[worker.Observed](records, worker.Observing{})
 	return observed.Findings
 }
 
@@ -168,11 +168,11 @@ func init() { registerView(prePRReviewHeading, withDeclinedFindings) }
 // sections say so.
 func withDeclinedFindings(t Task, ls []string) []string {
 	records, _ := t.Records()
-	addressed, ok := lastResult[worker.Addressed](records, worker.AddressingObserver{})
+	addressed, before, ok := lastResult[worker.Addressed](records, worker.AddressingObserver{})
 	if !ok {
 		return ls
 	}
-	findings := observersFindings(records)
+	findings := observersFindings(before) // those it answered: the observer may have run again since
 	lines := []string{fmt.Sprintf("The observer raised %d, and the worker took %d and declined %d.", len(findings), len(addressed.Taken), len(addressed.Declined))}
 	for i, finding := range findings {
 		for _, declined := range addressed.Declined {
