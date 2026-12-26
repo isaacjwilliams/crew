@@ -193,7 +193,7 @@ func TestADriverTellsACommandThatWasTooSlowThatItDidNothing(t *testing.T) {
 		if err := lines.Decode(&reply); err != nil {
 			t.Fatal(err)
 		}
-		if want := "the driver did nothing: it didn't hear in time that you knew it had your order"; reply.Refused != want {
+		if want := "the driver did nothing, since your command took too long to answer it: try again"; reply.Refused != want {
 			t.Errorf("the driver says %q, want %q", reply.Refused, want)
 		}
 		if !in.closeIfEmpty() {

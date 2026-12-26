@@ -146,7 +146,7 @@ func (in *inbox) receive(conn net.Conn) {
 	if err != nil {
 		// The command has most likely given up. One that was only slow learns that
 		// its order won't be done, before the handover ends and the driver can exit.
-		o.reply("", errors.New("the driver did nothing: it didn't hear in time that you knew it had your order"))
+		o.reply("", errors.New("the driver did nothing, since your command took too long to answer it: try again"))
 	}
 	in.endHandover(o, err == nil)
 }
