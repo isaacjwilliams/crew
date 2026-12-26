@@ -28,13 +28,18 @@ import (
 // left uncommitted.
 //
 // When the check leaves the task at step, it still fails if the worktree is off
-// the task's branch, so no call starts in another branch's checkout.
+// the task's branch, so no call starts in another branch's checkout. The first
+// call after the user stopped and released the task gets that much of the check
+// too: they may have switched branches meanwhile.
 //
 // What crew couldn't read or do is left for the next base check, except in
 // HandingOver, which needs all of it: it waits for origin or GitHub, and fails
 // on anything else.
 func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (leftStep bool, err error) {
 	if len(callsSince(place.records, place.entry)) > 0 {
+		if releasedSinceLastCall(place.records) {
+			return false, d.offBranchFault()
+		}
 		return false, nil
 	}
 	if editsAnswered(place.records, place.entry) {
@@ -178,6 +183,16 @@ func editsAnswered(records []Record, at Record) bool {
 	}
 	q, waited := questionOf(records, before)
 	return waited && q.Question().Kind == QuestionEdits
+}
+
+// releasedSinceLastCall says whether the user released the task, after stopping
+// it, and no call has started since.
+func releasedSinceLastCall(records []Record) bool {
+	last, _ := lastDriverRecord(records, func(r Record) bool {
+		s := r.Stepped()
+		return r.Called() != nil || s != nil && s.Move == moveReleased
+	})
+	return last.Stepped() != nil
 }
 
 // errPlacementChanged is work on the branch or the PR whose task got another

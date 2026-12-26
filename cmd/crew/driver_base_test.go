@@ -406,6 +406,35 @@ func TestBaseCheckRunsOnceForAStepStoppedAndReleased(t *testing.T) {
 	})
 }
 
+// A release starts no call on a worktree the user left off the task's branch,
+// even when what the stopped call committed has the step entered again.
+func TestAReleaseStartsNothingOffTheBranch(t *testing.T) {
+	for name, c := range map[string]struct {
+		step    worker.Step
+		commits bool // whether the stopped call committed
+	}{
+		"observing":                          {worker.Observing{}, false},
+		"gathering evidence, after a commit": {worker.GatheringEvidence{}, true},
+	} {
+		for how, off := range offTheBranch {
+			t.Run(name+", "+how, func(t *testing.T) {
+				f, task := baseCheckedTask(t, true)
+				f.enter(t, task, c.step)
+				wt := gitRepo{t, f.worktree()}
+				a := watched(t, agenttest.Exits())
+				f.leaveACall(t, task, a, func() {
+					if c.commits {
+						wt.commit("a fix", "b.go", "package a\n")
+					}
+				})
+				f.stopAndRelease(t, task, a)
+				wt.git(off.leave...)
+				f.wantStopsOffBranch(t, task, c.step, wt, off.on)
+			})
+		}
+	}
+}
+
 // While origin refuses the push of a rebase, steps start and drivers run, with
 // no second rebase, and the PR stays where it is: retargeted now, it would show
 // commits that aren't the task's. Once origin takes the push, the PR moves.
