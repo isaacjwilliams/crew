@@ -37,10 +37,15 @@ type orderReply struct {
 	Refused string `json:"refused,omitempty"`
 }
 
-// driverHearsIn is how long the driver and a command each wait for the other
-// while an order is handed over. It's also how long a command waits for what the
-// driver did before it says that it's still waiting. Tests shorten it.
-var driverHearsIn = 5 * time.Second
+// Tests shorten these.
+var (
+	// driverHearsIn is how long the driver waits on a command: while its order is
+	// handed over, and to write the reply. A command's own limit is give's deadline.
+	driverHearsIn = 5 * time.Second
+	// longReply is how long a command waits for the reply before it says that it's
+	// still waiting.
+	longReply = 5 * time.Second
+)
 
 // A takenOrder is an order the driver has to carry out, and where its reply goes.
 type takenOrder struct {
@@ -64,16 +69,16 @@ func (o takenOrder) reply(did string, err error) {
 type inbox struct {
 	listener net.Listener
 
-	mu       sync.Mutex // guards what's below
-	orders   []takenOrder
-	offered  int        // orders the driver said it has, whose commands haven't confirmed yet
-	confirms *sync.Cond // signalled when offered falls
-	closed   bool
+	mu           sync.Mutex // guards what's below
+	orders       []takenOrder
+	handovers    int        // under way: each may still bring an order
+	handoverEnds *sync.Cond // signalled when handovers falls
+	closed       bool
 }
 
 func newInbox(listener net.Listener) *inbox {
 	in := &inbox{listener: listener}
-	in.confirms = sync.NewCond(&in.mu)
+	in.handoverEnds = sync.NewCond(&in.mu)
 	return in
 }
 
@@ -120,46 +125,55 @@ func (d driver) socket() (string, error) {
 	if err != nil || len(path) <= maxSocketPath {
 		return path, err
 	}
-	return fmt.Sprintf("/tmp/crew-%.8x.sock", sha256.Sum256([]byte(path))), nil
+	sum := sha256.Sum256([]byte(path))
+	return fmt.Sprintf("/tmp/crew-%x.sock", sum[:8]), nil
 }
 
-// receive takes the order conn brings, once its command knows the driver has it.
-// It drops an order that comes once the inbox has closed, without a word.
+// receive goes through the handover of the order conn brings, and puts the order in
+// the inbox if its command confirms it. It drops an order that comes once the inbox
+// has closed, without a word.
 func (in *inbox) receive(conn net.Conn) {
 	conn.SetDeadline(time.Now().Add(driverHearsIn))
 	o := takenOrder{conn: conn}
 	lines := json.NewDecoder(conn)
-	if lines.Decode(&o.order) != nil || !in.offer() {
+	if lines.Decode(&o.order) != nil || !in.startHandover() {
 		conn.Close()
 		return
 	}
-	err := json.NewEncoder(conn).Encode(orderReply{})
+	err := json.NewEncoder(conn).Encode(orderReply{}) // the driver has it
 	if err == nil {
-		err = lines.Decode(&order{})
+		err = lines.Decode(&order{}) // the command knows
 	}
 	if err != nil {
 		// The command has most likely given up. One that was only slow learns that
-		// its order won't be done.
+		// its order won't be done, before the handover ends and the driver can exit.
 		o.reply("", errors.New("the driver did nothing: it didn't hear in time that you knew it had your order"))
 	}
-	in.mu.Lock()
-	defer in.mu.Unlock()
-	if err == nil {
-		in.orders = append(in.orders, o)
-	}
-	in.offered--
-	in.confirms.Broadcast()
+	in.endHandover(o, err == nil)
 }
 
-// offer reports whether the driver still takes orders. If so, the inbox stays open
-// until the command of the one it's asked about has confirmed it, or given up.
-func (in *inbox) offer() bool {
+// startHandover keeps the inbox open until endHandover, unless it has closed
+// already.
+func (in *inbox) startHandover() (open bool) {
 	in.mu.Lock()
 	defer in.mu.Unlock()
-	if !in.closed {
-		in.offered++
+	if in.closed {
+		return false
 	}
-	return !in.closed
+	in.handovers++
+	return true
+}
+
+// endHandover ends the handover of o, and puts o in the inbox if its command
+// confirmed it.
+func (in *inbox) endHandover(o takenOrder, confirmed bool) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	if confirmed {
+		in.orders = append(in.orders, o)
+	}
+	in.handovers--
+	in.handoverEnds.Broadcast()
 }
 
 // next is the oldest order in the inbox, if there's one. It stays there until
@@ -183,14 +197,14 @@ func (in *inbox) answerNext(did string, err error) {
 	o.reply(did, err)
 }
 
-// closeIfEmpty stops taking orders, so the driver can exit, and reports whether it
-// did. It doesn't while the driver has an order to answer. It first waits for the
-// command of any order that's being handed over.
+// closeIfEmpty stops taking orders, so the driver can exit, unless the inbox holds
+// one to answer, and reports whether it did. An empty inbox first waits for the
+// handovers under way, since each may bring an order.
 func (in *inbox) closeIfEmpty() bool {
 	in.mu.Lock()
 	defer in.mu.Unlock()
-	for in.offered > 0 && len(in.orders) == 0 {
-		in.confirms.Wait()
+	for in.handovers > 0 && len(in.orders) == 0 {
+		in.handoverEnds.Wait()
 	}
 	if len(in.orders) > 0 {
 		return false
@@ -205,13 +219,15 @@ var errNotTaken = errors.New("no driver took the order")
 
 // A givenOrder is one the task's driver has taken, whose reply is still to come.
 type givenOrder struct {
-	driver
+	*Crew
+	task  Task
 	conn  net.Conn
 	lines *json.Decoder
 }
 
-// give hands o to the driver that runs d's task, in another process. It fails with
-// errNotTaken when that driver doesn't say by the deadline that it has the order.
+// give hands o to the driver that runs d's task, in another process: d itself runs
+// nothing here, and holds no lock. It fails with errNotTaken when that driver
+// doesn't say by the deadline that it has the order.
 func (d driver) give(o order, deadline time.Time) (givenOrder, error) {
 	path, err := d.socket()
 	if err != nil {
@@ -221,10 +237,12 @@ func (d driver) give(o order, deadline time.Time) (givenOrder, error) {
 	if err != nil {
 		return givenOrder{}, errNotTaken
 	}
-	g := givenOrder{d, conn, json.NewDecoder(conn)}
+	g := givenOrder{d.Crew, d.task, conn, json.NewDecoder(conn)}
 	conn.SetDeadline(deadline)
 	send := json.NewEncoder(conn)
-	if send.Encode(o) != nil || g.lines.Decode(&orderReply{}) != nil || send.Encode(order{}) != nil {
+	if send.Encode(o) != nil ||
+		g.lines.Decode(&orderReply{}) != nil || // the driver has it
+		send.Encode(order{}) != nil { // the command knows
 		conn.Close()
 		return givenOrder{}, errNotTaken
 	}
@@ -241,7 +259,7 @@ func (g givenOrder) reply() (did string, err error) {
 	go func() { read <- g.lines.Decode(&reply) }()
 	select {
 	case err = <-read:
-	case <-time.After(driverHearsIn):
+	case <-time.After(longReply):
 		g.warn("%s's driver has what you asked for, and hasn't done it yet; still waiting", g.task.ID())
 		err = <-read
 	}

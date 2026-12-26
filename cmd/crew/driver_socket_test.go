@@ -39,8 +39,9 @@ func (d driver) mustGive(t *testing.T, do string) givenOrder {
 	return g
 }
 
-// wantNext checks that do is the oldest order in the inbox. An order just given is
-// there once closeIfEmpty has waited for it.
+// wantNext checks that do is the oldest order in the inbox. It calls closeIfEmpty
+// for its wait: an order just given may not be in the inbox yet. An inbox that
+// closes had no order coming, which fails the test.
 func (in *inbox) wantNext(t *testing.T, do string) {
 	t.Helper()
 	if in.closeIfEmpty() {
@@ -63,11 +64,11 @@ func wantReply(t *testing.T, g givenOrder, wantDid, wantErr string) {
 	}
 }
 
-// hearsIn sets driverHearsIn for the rest of the test.
-func hearsIn(t *testing.T, wait time.Duration) {
-	before := driverHearsIn
-	driverHearsIn = wait
-	t.Cleanup(func() { driverHearsIn = before })
+// shortWait shortens wait for the rest of the test.
+func shortWait(t *testing.T, wait *time.Duration) {
+	before := *wait
+	*wait = 20 * time.Millisecond
+	t.Cleanup(func() { *wait = before })
 }
 
 func TestADriverAnswersEachOrderInTurn(t *testing.T) {
@@ -200,7 +201,7 @@ func TestAnExitedDriverTakesNoOrder(t *testing.T) {
 
 func TestADriverTellsACommandThatWasTooSlowThatItDidNothing(t *testing.T) {
 	in := socketDriver(t, t.TempDir()).mustListen(t)
-	hearsIn(t, 20*time.Millisecond)
+	shortWait(t, &driverHearsIn)
 	_, lines := halfGiven(t, in)
 	var reply orderReply
 	if err := lines.Decode(&reply); err != nil {
@@ -230,7 +231,7 @@ func TestACommandSaysWhenItWaitsLongForTheReply(t *testing.T) {
 	in := d.mustListen(t)
 	g := d.mustGive(t, "anything")
 	in.wantNext(t, "anything")
-	hearsIn(t, 20*time.Millisecond)
+	shortWait(t, &longReply)
 	time.AfterFunc(300*time.Millisecond, func() { in.answerNext("did it", nil) })
 	wantReply(t, g, "did it", "")
 	want := []string{d.task.ID() + "'s driver has what you asked for, and hasn't done it yet; still waiting"}
