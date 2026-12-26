@@ -676,7 +676,8 @@ func TestStepWorkWaitsOnOrigin(t *testing.T) {
 }
 
 // A return that waits on GitHub is still taken, with no new call, when the user
-// stops the task meanwhile and releases it.
+// stops the task meanwhile and releases it. It needs no checkout, so it's taken
+// wherever the worktree is by then.
 func TestDriverTakesAKeptReturnAfterAStop(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.OpeningPR{})
@@ -688,9 +689,15 @@ func TestDriverTakesAKeptReturnAfterAStop(t *testing.T) {
 	}
 	f.stopAndRelease(t, task, a)
 	f.fakes.gh.Down = false
+	wt := gitRepo{t, task.Worktree()}
+	wt.git("switch", "-q", "--detach")
 
-	if err := f.driveWith(task, a); err == nil || err.Error() != cantRunReviewing {
-		t.Errorf("the driver = %v, want the move into reviewing made, then %q", err, cantRunReviewing)
+	want := offBranchSays(wt.repo, "no branch")
+	if err := f.driveWith(task, a); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("the driver = %v, want it stopped with %s", err, want)
+	}
+	if at := lastStep(t, task); at != "reviewing" {
+		t.Errorf("the task is at %s, want the move into reviewing made first", at)
 	}
 	if len(a.started) != 1 {
 		t.Errorf("the drivers started %d calls, want the one whose return waited", len(a.started))

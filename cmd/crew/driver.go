@@ -158,15 +158,16 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 	if err != nil {
 		return false, err
 	}
+	// A kept reviewer's return makes no move, so review goes on from it.
+	reviewing, reviews := p.step.(worker.Reviewing)
+	if p.kept != nil && !reviews {
+		return false, d.retake(step, *p.kept, read)
+	}
 	if err := d.offBranchSinceRelease(p); err != nil {
 		return false, err
 	}
-	// Before the kept return is taken again: a reviewer's makes no move.
-	if s, ok := p.step.(worker.Reviewing); ok {
-		return false, d.review(p, s)
-	}
-	if p.kept != nil {
-		return false, d.retake(step, *p.kept, read)
+	if reviews {
+		return false, d.review(p, reviewing)
 	}
 	return false, d.call(p, step, read)
 }
