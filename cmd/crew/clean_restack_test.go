@@ -1633,7 +1633,7 @@ func TestATickFinishesARestackCrewWasStoppedIn(t *testing.T) {
 				if pr := f.fakes.gh.PRs[0].Base; pr != base {
 					t.Errorf("the PR targets %s, want %s", pr, base)
 				}
-				gaveUp := "restack (" + reason + "): crew was stopped partway, and gave it up: origin's branch doesn't have its rebase"
+				gaveUp := "restack (" + reason + "): crew was stopped partway, and gave it up: it found no rebase of its own on origin's branch"
 				if log, want := contents(t, task.Doc), s.pushes == 1; strings.Contains(log, gaveUp) != want {
 					t.Errorf("the Log saying crew gave the restack up: %v, want %v:\n%s", !want, want, log)
 				}
@@ -2117,8 +2117,9 @@ func TestACutShortRestackWithNoRebaseDoesntWaitForOrigin(t *testing.T) {
 	f.stoppedRestack(t, task, onto, base, restackStops[0].stop)
 	f.goAway(t)
 
-	f.restackTick() // then finds it can't restack without origin
-
+	if err := f.restackTick(); err != nil {
+		t.Errorf("restack --tick = %v, want no error", err)
+	}
 	restacks := items(recordsAfter(t, task, 0), kindRestack)
 	if len(restacks) != 1 || restacks[0].Open() || restacks[0].Settled()[0].RestackEnded().Pushed {
 		t.Errorf("the restacks on record are %+v, want one, ended with no push", restacks)
