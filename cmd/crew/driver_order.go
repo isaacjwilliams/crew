@@ -3,11 +3,11 @@ package main
 import "slices"
 
 // Some records are ordered by what each says it comes after (Record.After): the
-// driver's own, of the steps a task enters, the calls it makes and what a security
-// review found, and the automated reviews it counts in a pass. So their order doesn't rest on clocks: a
-// task may move here from a machine whose clock is fast, or this machine's clock
-// may be set back, and a record on file is then timed later than the ones that
-// come after it.
+// driver's own, of the steps a task enters, the calls it makes and what a
+// security review found, and the automated reviews it counts in a pass. So their
+// order doesn't rest on clocks: a task may move here from a machine whose clock
+// is fast, or this machine's clock may be set back, and a record on file is then
+// timed later than the ones that come after it.
 
 // isOrdered says whether the record is of one of those kinds, whichever command
 // wrote it.
@@ -36,9 +36,8 @@ func setAfter(onFile, added []Record) []Record {
 }
 
 // latest are the IDs of the ordered records that no other of them says it comes
-// after.
-// There's one, or several once git has merged two clones that both added some,
-// or where reviews were recorded before they said what they came after.
+// after. There's one, or several once git has merged two clones that both added
+// some, or where reviews were recorded before they said what they came after.
 func latest(records []Record) []string {
 	hasLater := map[string]bool{}
 	for _, r := range records {
