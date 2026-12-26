@@ -235,6 +235,16 @@ func TestASecurityReviewRecordedDuringTheFixingCall(t *testing.T) {
 	}
 }
 
+// A review refused for a commit is asked for its return again in its own
+// session, which holds what it found.
+func TestASecurityReviewRefusedForACommitKeepsItsSession(t *testing.T) {
+	f, task, wt := securityTask(t)
+	calls := f.driveTurns(t, task, takingTurns(t, func() string { wt.commit("fix", "a.go", "package fixed\n"); return foundNone }, replies(foundNone)))
+	if !calls[1].Resume || calls[1].Session != calls[0].Session {
+		t.Errorf("the second call ran in session %s, resumed %v; want the first's, %s, resumed", calls[1].Session, calls[1].Resume, calls[0].Session)
+	}
+}
+
 // Once the branch's own work has changed at either security step, the change is
 // owed a review. A finding declined with no change owes none.
 func TestAChangeTheSecurityReviewLedToIsOwedAReview(t *testing.T) {
