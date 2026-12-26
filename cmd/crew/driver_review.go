@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,14 +20,18 @@ import (
 // start over with each driver.
 const reviewerTries = 2
 
-// review runs the reviewers of the task at p, which is at step. crew can't
-// record what they return yet, so the task goes no further.
+// review runs the reviewers of the task at p, which is at step, and records what
+// they return with the move it leads to.
 func (d driver) review(p taskPlace, step worker.Reviewing) error {
-	reviewed, err := d.runReviewers(p, step, "") // the earlier reviews come with recording them
+	earlier, err := d.writeEarlierReviews(p)
+	if err != nil {
+		return err
+	}
+	reviewed, err := d.runReviewers(p, step, earlier)
 	if err != nil || reviewed == nil {
 		return err
 	}
-	return fail("%s stays at %s: its reviewers are done, but crew can't record a review yet", d.task.ID(), step.Name())
+	return d.recordReview(step, *reviewed)
 }
 
 // runReviewers has the task's reviewers read its next range: the Claude
@@ -83,7 +88,7 @@ func (d driver) runReviewers(p taskPlace, step worker.Reviewing, earlier string)
 	go func() {
 		defer close(codexDone)
 		if given, on := briefs[reviewerCodex]; on {
-			codex = d.reviewWithCodex(ctx, given, project.Settings)
+			codex = d.reviewWithCodex(ctx, given, project.Settings, p.records)
 		}
 	}()
 	// Deferred after the copies' removal, so it comes before it: Codex reads one.
@@ -141,8 +146,9 @@ func (d driver) waitUnlessOver(done <-chan struct{}) error {
 
 // claudeReport is the Claude reviewer's report on what given has it read, or nil
 // when reviewerTries of its runs gave no return. noReview says that there's no
-// review to go on with: a call of it took the task out of step, or the user ended
-// the task. A report on record for the same range is returned without a new run.
+// review to go on with: a call of it took the task out of step, the user ended the
+// task, or the range to review has moved, so both reviewers start over. A report
+// on record for the same range is returned without a new run.
 func (d driver) claudeReport(step worker.Reviewing, given reviewerBrief) (report *worker.Report, noReview bool, err error) {
 	// Each call here is asked for its brief, not the step's prompt.
 	d.prompt = func(Task, worker.Caller) (string, error) { return given.prompt, nil }
@@ -165,6 +171,13 @@ func (d driver) claudeReport(step worker.Reviewing, given reviewerBrief) (report
 		if triesAt(p.records, p.at, d.reads).noReturn >= reviewerTries {
 			return nil, false, nil
 		}
+		next, err := nextReviewRange(d.task)
+		if err != nil {
+			return nil, false, err
+		}
+		if next != given.reads {
+			return nil, true, nil // Codex was given the old range too, so both start over
+		}
 		if err := given.freshCopy(); err != nil {
 			return nil, false, err
 		}
@@ -181,14 +194,19 @@ func rangeOfCall(records []Record, id string) reviewRange {
 }
 
 // finishReviewer records how the Claude reviewer's call ended, for claudeReport
-// to go on from. A report makes no move, since the review may wait on Codex's.
+// to go on from. A report crew can't record is refused here, so this reviewer
+// alone is asked again. One it can record makes no move, since the review may wait
+// on Codex's.
 // The worktree isn't checked, as after a step's other calls: the reviewer worked
 // in a copy. What it left running ends here, before the copy goes.
-func (d driver) finishReviewer(step worker.Reviewing, call Record, ended CallEnded, got returned) error {
+func (d driver) finishReviewer(p taskPlace, step worker.Reviewing, call Record, ended CallEnded, got returned) error {
 	if err := endAll(d.spec(call).Group); err != nil {
 		return d.noEnd(step, call, err)
 	}
 	ended.Head, _ = branchHead(d.task)
+	if ended.Outcome == callReturned && got.stepCheck != nil { // finish leaves a report to be checked here
+		ended = refuseReturn(ended, errors.Join(readToItsHead(*call.Called()), got.stepCheck(d, p.records)))
+	}
 	switch {
 	case ended.Outcome != callReturned:
 		return d.stay(step, ended)
@@ -199,4 +217,38 @@ func (d driver) finishReviewer(step worker.Reviewing, call Record, ended CallEnd
 		return fail("%s stays at %s: crew couldn't record the report of its call %s: %v", d.task.ID(), step.Name(), call.ID, err)
 	}
 	return nil
+}
+
+// readToItsHead checks that a reviewer's call was asked to read the change up to
+// the head the branch had when the call started. The branch can move after crew
+// picks the range and before it starts the call.
+func readToItsHead(call Called) error {
+	if call.Range.Head == call.Head {
+		return nil
+	}
+	return fmt.Errorf("the review read the change up to %s, but the branch was at %s when its call started", call.Range.Head, call.Head)
+}
+
+// checkReport checks that crew can record a reviewer's report, given the task's
+// records. It fails with every reason crew can't, each naming its finding.
+func checkReport(d driver, records []Record, report worker.Report) error {
+	reviews := wholeReviews(records)
+	var refused []error
+	for i, f := range report.Findings {
+		refuse := func(format string, args ...any) {
+			refused = append(refused, fmt.Errorf("finding %d, %q: "+format, append([]any{i + 1, f.Title}, args...)...))
+		}
+		if oneLine(f.Title) == "" {
+			refuse("it needs a title")
+		}
+		if !Severity(f.Severity).held() {
+			refuse("%q isn't a severity: crew takes %s", f.Severity, orList(heldSeverities))
+		}
+		if f.Repeats != "" {
+			if _, err := findingRecord(d.task, reviews, f.Repeats); err != nil {
+				refuse("crew can't find the finding it repeats: %w", err)
+			}
+		}
+	}
+	return errors.Join(refused...)
 }

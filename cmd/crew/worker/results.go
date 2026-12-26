@@ -234,10 +234,9 @@ type (
 		Cost   string `json:"cost"`             // its tokens, time, model and effort; what crew couldn't read is "not reported", with why
 		Failed string `json:"failed,omitempty"` // why its report wasn't taken, or "" when it was
 	}
-	// Finding is one reviewer's finding, with what crew adds to it.
+	// Finding is a finding, with the reviewer that raised it.
 	Finding struct {
 		Reviewer string `json:"reviewer"`
-		Flipped  bool   `json:"flipped,omitempty"` // an earlier review settled it as not a defect
 		ReportedFinding
 	}
 	// ReviewAddressed is what AddressingReview returns: the author's verdict and
@@ -310,7 +309,12 @@ type (
 		Decision string `json:"decision"`
 	}
 	CIExplained struct {
+		Commits []RedCommit `json:"commits"` // each commit CI is red on, once
+	}
+	RedCommit struct {
+		Commit       string `json:"commit"` // its short SHA
 		BranchCaused bool   `json:"branch_caused"`
+		BaseFails    bool   `json:"base_fails"` // the base branch is red the same way
 		Why          string `json:"why"`
 		Done         string `json:"done"`
 	}

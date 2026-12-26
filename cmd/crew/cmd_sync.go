@@ -145,7 +145,7 @@ func readTaskPRs(p *Project, tasks []Task) []taskPR {
 // has none to find: one under its branch's name is an old one, from a branch
 // since deleted.
 func syncsPR(t Task) bool {
-	if st := t.Status(); st == Draft || st == Ready || st.Finished() {
+	if st := t.Status(); st.BeforeDispatch() || st.Finished() {
 		return false
 	}
 	rules, err := t.rules()

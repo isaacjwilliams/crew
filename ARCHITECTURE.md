@@ -171,7 +171,7 @@ A spike leaves nothing in the shared repo. Its worker commits only locally, neve
 
 In a goal, crew sends the goal lead each spike's conclusion once. Outside one, `crew status` shows a draft's open items and its spikes on its row. Whoever owns the draft, the lead or the goal lead, puts the conclusions side by side and settles the item: workers never edit other tasks, and weighing several answers is a judgment.
 
-A done spike stays in `crew status`, waiting on the user like a PR to review, until a lead dismisses it with `crew dismiss`: its report may hold something the user should hear even once its item is settled. A lead dismisses it once the report has been talked over with the user, or used to settle the draft's item. Nothing else dismisses one, so a spike leaves status only on a lead's call. Dismissal is a record of its own rather than a status, since done already means the conclusion is recorded, and it changes nothing else: the goal lead is still sent the conclusion once, and the draft's row still lists the spike as done.
+A done spike, or a `reported` one, stays in `crew status`, waiting on the user like a PR to review, until a lead dismisses it with `crew dismiss`: its report may hold something the user should hear even once its item is settled. A lead dismisses it once the report has been talked over with the user, or used to settle the draft's item. Nothing else dismisses one, so a spike leaves status only on a lead's call. Dismissal is a record of its own rather than a status, since done already means the conclusion is recorded. It changes nothing else for a done spike: the goal lead is still sent the conclusion once, and the draft's row still lists the spike as done. It also makes a `reported` spike done, so what `depends_on` it can go and its worktree can be removed.
 
 ### Fixes
 
@@ -418,6 +418,7 @@ Transcripts aren't a documented interface, and crew reads them for whether a wor
 
 - `actions/checkout@v7` and `actions/setup-go@v7`, which reads the Go version from the module file, work as the workflows use them. `ubuntu-latest` has jq, util-linux and shellcheck, which the suites and lint need.
 - A tag push's `GITHUB_SHA` is the tagged commit.
+- `gh run list --branch <branch> --json databaseId,workflowName,headSha,attempt,status,conclusion` lists the branch's runs, newest first, each as its latest attempt, up to 1000 when `--limit` asks for them. A workflow an organization's ruleset runs has an empty name. As for how a run stands: a run whose status isn't `completed` or `waiting` goes on by itself, and its conclusion is a check's, in lower case.
 - `gh run list --workflow <workflow> --branch main --event push --commit <sha>` lists only the run a push to `main` started on that commit, not a run a tag started on the same commit, with its latest attempt's status and its conclusion, empty until it finishes.
 - `gh release create --notes-from-tag` reads the annotated tag's message from the local clone, so the release fetches the tag first.
 - A job whose `needs` was skipped or failed is skipped too, unless its `if:` says otherwise, as `!cancelled()` does. A job GitHub cancels for lack of a runner doesn't make `cancelled()` true.

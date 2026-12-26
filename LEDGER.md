@@ -35,7 +35,7 @@ The coordination state for the crew: the `lead`, `implementer` workers, `casual-
   reports/               free-form notes the lead keeps
   host                   the machine that runs the crew; `crew host up` claims it
   logs/                  gardener and misses runs, Worktrunk hook output and background pushes (not committed)
-  runs/                  what each call the driver makes writes, a file a call, by project and task (not committed); no command starts the driver yet
+  runs/                  what each call the driver makes writes, a file a call, and the earlier reviews its reviewers are given, by project and task (not committed); no command starts the driver yet
 ```
 
 `<project>` is `<owner>-<repo>` from the `origin` remote.
@@ -60,7 +60,7 @@ Only the machine named in `host` changes the ledger. On any other, `crew` reads 
 | `needs-input` | waiting on you: an open question (a worker's question, from `crew ask`, a collaborator's PR comment, CI still red after `MAX_CI_FIXES` CI rounds the branch caused, or a stalled worker `crew nudge` couldn't help; `crew settle` settles that last one, with what settled it, once its worker moves on, and then the task goes back to the status it had before). In a goal's task, the goal lead sees a worker's question first | worker, or `crew tick` once the worker is idle |
 | `pr-open` | PR is up and waiting for your review | `crew hand-over` only: the worker's, or the lead's for a task whose worker isn't running. It refuses until every acceptance criterion has evidence |
 | `addressing-feedback` | worker handling a review round | `crew followup` |
-| `reported` | a spike's driver has its conclusion, and its report waits on its reader: its goal lead for a goal's spike, else you. Neither in flight nor finished, so its worktree and local branch stay, and a task that `depends_on` it waits. No command starts a driver yet, so no spike gets here | nobody: crew works it out from the step its `stepped` records put it in, until `crew dismiss` makes it `done` |
+| `reported` | a spike's driver has its conclusion, and its report waits on its reader: its goal lead for a goal's spike, else you. Neither in flight nor finished, so its worktree and local branch stay, and a task that `depends_on` it waits. `crew status` lists it as a report to read, like a done spike. No command starts a driver yet, so no spike gets here | nobody: crew works it out from the step its `stepped` records put it in, until `crew dismiss` makes it `done` |
 | `merged` | PR merged | `crew sync` (and so `crew tick`) |
 | `done` | a spike's conclusion is recorded (see Kinds of task) | `crew hand-over` |
 | `abandoned` | dropped | you or the lead via `crew set` |

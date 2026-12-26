@@ -12,7 +12,7 @@ func init() {
 		section: helpTasks,
 		order:   81,
 		usage:   `crew dismiss TASK`,
-		text: `Take a done spike off crew status, once its
+		text: `Take a spike off crew status, once its
 report has been talked over with the user or
 used to settle its draft's item (used by leads)`,
 	})
@@ -25,8 +25,8 @@ const moveDismissed = "Dismissed"
 // that has concluded, whether it's done or reported. Nothing else dismisses
 // one: a spike stays until a lead has read its report with the user, or used
 // it to settle the item its draft still had to learn. crew status then no longer
-// lists a done spike as waiting on the user, and a reported one moves from
-// WithReader to Delivered in the same commit, which makes it done.
+// lists it as waiting on the user, and a reported one moves from WithReader to
+// Delivered in the same commit, which makes it done.
 func cmdDismiss(c *Crew, args []string) error {
 	if len(args) != 1 {
 		return usage(`crew dismiss TASK`)
@@ -44,7 +44,7 @@ func cmdDismiss(c *Crew, args []string) error {
 	if t.Kind() != KindSpike {
 		return fail("%s is a %s: only a done spike waits to be dismissed", t.ID(), t.Kind())
 	}
-	if st := t.Status(); st != Done && st != Reported {
+	if st := t.Status(); !st.Concluded() {
 		return fail("%s is '%s': a spike waits to be dismissed only once it's done", t.ID(), st)
 	}
 	records, err := t.Records()

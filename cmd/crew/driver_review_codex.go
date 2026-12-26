@@ -20,39 +20,50 @@ type codexReview struct {
 }
 
 // reviewWithCodex runs Codex on what given has it read, until it reports, has had
-// its tries, or ctx is done.
-func (d driver) reviewWithCodex(ctx context.Context, given reviewerBrief, settings Settings) (got codexReview) {
+// its tries, or ctx is done. Codex has no session to ask again in, so the run after
+// one whose report crew refused is told why in its prompt. records are the task's.
+func (d driver) reviewWithCodex(ctx context.Context, given reviewerBrief, settings Settings, records []Record) (got codexReview) {
+	basePrompt := given.prompt
 	for got.report == nil && len(got.runs) < reviewerTries && ctx.Err() == nil {
 		call := codexCall{root: given.root(), model: settings["CODEX_MODEL"], effort: settings["CODEX_MODEL_EFFORT"],
 			prompt: filepath.Join(given.dir, "prompt.md"), schema: filepath.Join(given.dir, "schema.json"),
 			out: filepath.Join(given.dir, fmt.Sprintf("run-%d", len(got.runs)+1))}
-		ended, report := d.runCodexOn(ctx, given, call)
+		ended, report, refused := d.runCodexOn(ctx, given, call, records)
 		got.runs, got.report = append(got.runs, ended), report
+		given.prompt = basePrompt
+		if refused != nil {
+			given.prompt += "\n\ncrew refused the report of this review's last run:\n" + refused.Error() + "\n\nPut that right in yours."
+		}
 	}
 	return got
 }
 
 // runCodexOn makes call, which runs Codex on given, and gives its report, nil when
-// it gave none.
-func (d driver) runCodexOn(ctx context.Context, given reviewerBrief, call codexCall) (worker.CodexRun, *worker.Report) {
+// it gave none. refused is why crew can't record the report it did give
+// (checkReport).
+func (d driver) runCodexOn(ctx context.Context, given reviewerBrief, call codexCall, records []Record) (ended worker.CodexRun, report *worker.Report, refused error) {
 	err := errors.Join(given.freshCopy(), os.WriteFile(call.prompt, []byte(given.prompt), 0o644), os.WriteFile(call.schema, worker.CodexSchema(), 0o644))
 	var ran codexRun
 	if err == nil {
 		ran, err = d.tools.runCodex(ctx, call)
 	}
 	if err != nil {
-		return worker.CodexRun{Cost: "not reported: crew couldn't run it", Failed: "crew couldn't run it: " + err.Error()}, nil
+		return worker.CodexRun{Cost: "not reported: crew couldn't run it", Failed: "crew couldn't run it: " + err.Error()}, nil, nil
 	}
-	ended := worker.CodexRun{Cost: codexCost(ran.cost, call), Failed: ran.failed}
+	ended = worker.CodexRun{Cost: codexCost(ran.cost, call), Failed: ran.failed}
 	if ended.Failed != "" {
-		return ended, nil
+		return ended, nil, nil
 	}
-	report, err := readCodexReport(call.message())
+	report, err = readCodexReport(call.message())
+	if err == nil {
+		refused = checkReport(d, records, *report)
+		err = refused
+	}
 	if err != nil {
 		ended.Failed = fmt.Sprintf("crew can't take its report, %s: %v", call.message(), err)
-		return ended, nil
+		return ended, nil, refused
 	}
-	return ended, report
+	return ended, report, nil
 }
 
 // codexCost is what the run call made cost, and why its tokens are missing when
@@ -77,11 +88,6 @@ func readCodexReport(message string) (*worker.Report, error) {
 	}
 	if got.CouldNotReview != "" {
 		return nil, errors.New("Codex couldn't review: " + got.CouldNotReview)
-	}
-	for _, f := range got.Findings {
-		if !Severity(f.Severity).held() {
-			return nil, fmt.Errorf("%q isn't a severity: crew takes %s", f.Severity, orList(heldSeverities))
-		}
 	}
 	return &got.Report, nil
 }

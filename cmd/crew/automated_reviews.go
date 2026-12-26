@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
 // AutomatedReviews is the task's automated reviews, oldest first, each with its
@@ -30,10 +32,7 @@ func (t Task) AutomatedReviews() ([]AutomatedReview, error) {
 // stops before it has.
 func recordedReviews(records []Record) []AutomatedReview {
 	var reviews []AutomatedReview
-	for _, rr := range reviewRecords(records) {
-		if !rr.whole() {
-			continue
-		}
+	for _, rr := range wholeReviews(records) {
 		review := *rr.AutomatedReview()
 		review.At = rr.At
 		for _, f := range rr.findings {
@@ -42,6 +41,12 @@ func recordedReviews(records []Record) []AutomatedReview {
 		reviews = append(reviews, review)
 	}
 	return reviews
+}
+
+// wholeReviews are the reviews on record whose findings are all recorded, in
+// the order of their numbers.
+func wholeReviews(records []Record) []recordedReview {
+	return slices.DeleteFunc(reviewRecords(records), func(r recordedReview) bool { return !r.whole() })
 }
 
 // A recordedReview is a review's record, with its findings'.
@@ -188,6 +193,9 @@ type AutomatedReview struct {
 	// Rounds is how many rounds the reviewers ran, answering each other's
 	// findings. Only a review both reviewers reported in has any.
 	Rounds int `json:"rounds,omitempty"`
+	// CodexRuns is what each run of Codex cost, in a review the driver ran. No
+	// call_ended record says it, since Codex is no agent call.
+	CodexRuns []worker.CodexRun `json:"codex_runs,omitempty"`
 	// FindingCount is how many findings the review has. Until all of them are
 	// recorded, the review doesn't count (recordedReviews).
 	FindingCount int `json:"finding_count"`
@@ -219,9 +227,9 @@ func (r AutomatedReview) reported(reviewer string) bool {
 func (r AutomatedReview) noneReported() bool { return len(r.Failed) == len(r.Reviewers) }
 
 // A finding of an automated review: its number in the review, the severity the
-// review agreed on and the labels on it, then what the worker did about it. It
-// is also the payload of a finding record, which holds what the review agreed
-// on and names the review's record. What the worker did, and the user's
+// review gave it and the labels on it, then what the worker did about it. It
+// is also the payload of a finding record, which holds what the review gave
+// and names the review's record. What the worker did, and the user's
 // decision, are records of their own (FindingOutcome, UserDecided). Read with
 // them (recordedFinding.judged), its severity and labels are the author's once
 // the author has given a verdict.
@@ -231,6 +239,13 @@ type Finding struct {
 	Number   int      `json:"number"`
 	Title    string   `json:"title"`
 	Severity Severity `json:"severity"`
+	// Reviewer raised it, in a review the driver ran, whose record keeps what the
+	// reviewer wrote: Place is where the finding points, and Text its words. A
+	// finding crew finding recorded has none of them: its words are in the task
+	// file, and its severity is what its reviewers agreed on.
+	Reviewer string `json:"reviewer,omitempty"`
+	Place    string `json:"place,omitempty"`
+	Text     string `json:"text,omitempty"`
 	// The labels a severity can carry: one reviewer refutes the finding (Split),
 	// an earlier review settled it as not a defect (Flipped), or the same failure
 	// happens at the fork point (PreExisting).
@@ -242,7 +257,7 @@ type Finding struct {
 	// stands.
 	Repeats string `json:"repeats,omitempty"`
 
-	// ReviewerSeverity is the severity the review agreed on, even when Severity
+	// ReviewerSeverity is the severity the review gave it, even when Severity
 	// is the author's. recordedFinding.judged sets it: it's empty on a record's
 	// own Finding, whose Severity is the reviewer's.
 	ReviewerSeverity Severity `json:"-"`
@@ -253,9 +268,9 @@ type Finding struct {
 	Decided bool `json:"-"`
 }
 
-// The agreed severity of a finding, as pr-review's SKILL.md step 7 settles it:
-// one that a reviewer holds it at, or how it stands when no reviewer does
-// (withdrawn) or the user has to settle it (disputed, uncertain).
+// The severity of a finding: one that a reviewer holds it at or, as pr-review's
+// SKILL.md step 7 settles it, how it stands when no reviewer does (withdrawn) or
+// the user has to settle it (disputed, uncertain).
 type Severity string
 
 const (

@@ -896,6 +896,7 @@ type fakeGH struct {
 	Reactions []string // each reaction crew added, as "EYES IC_5": its content and its comment's node ID
 	Opened    []string // the PRs gh pr view --web opened in the browser
 	Browser   string   // the browser gh's config names, which gh config get browser prints
+	Runs      []ciRun  // the GitHub Actions runs on testBranch, newest first
 }
 
 // fakeComment is a conversation comment, a review or an inline comment as the
@@ -971,7 +972,7 @@ type fakePR struct {
 }
 
 func (g *fakeGH) run(args []string, dir string, stdin io.Reader, stdout, stderr io.Writer) (bool, error) {
-	if g.Down && (args[0] == "api" || args[0] == "pr") {
+	if g.Down && slices.Contains([]string{"api", "pr", "run"}, args[0]) {
 		fmt.Fprintln(stderr, "error connecting to api.github.com")
 		return true, fakeExit(1)
 	}
@@ -984,6 +985,13 @@ func (g *fakeGH) run(args []string, dir string, stdin io.Reader, stdout, stderr 
 	}
 	if _, ok := match(args, "auth", "status"); ok {
 		return true, nil
+	}
+	if took, ok := match(args, "run", "list", "--branch", testBranch, "--limit", "*", "--json", "*"); ok {
+		limit, err := strconv.Atoi(took[0])
+		if err != nil {
+			return true, err
+		}
+		return true, json.NewEncoder(stdout).Encode(g.Runs[:min(limit, len(g.Runs))])
 	}
 	branch, list := match(args, "pr", "list", "--head", "*", "--state", "all", "--json", "url", "--jq", ".[0].url // empty")
 	view, viewing := match(args, "pr", "view", "*", "--json", "*")
@@ -1155,6 +1163,9 @@ func (g *fakeGH) runAPI(args []string, stdin io.Reader, stdout, stderr io.Writer
 	if took, ok := match(args, "api", "--silent", "*", "-F", "body=@-"); ok {
 		return true, g.post(took[0], stdin, stderr)
 	}
+	if took, ok := match(args, "api", "--silent", "--method", "PATCH", "*", "-F", "body=@-"); ok {
+		return true, g.edit(took[0], stdin)
+	}
 	if _, ok := match(args, "api", "user", "--jq", ".login"); ok {
 		fmt.Fprintln(stdout, g.Login)
 		return true, nil
@@ -1209,16 +1220,22 @@ func (g *fakeGH) runAPI(args []string, stdin io.Reader, stdout, stderr io.Writer
 		return true, g.post(took[0], strings.NewReader(body), stderr)
 	}
 	if took, ok := match(args, "api", "--silent", "--method", "PATCH", "*", "-f", "*"); ok {
-		_, id, _ := strings.Cut(took[0], "/issues/comments/")
 		body, _ := strings.CutPrefix(took[1], "body=")
-		for i := range g.Comments {
-			if fmt.Sprint(g.Comments[i].ID) == id {
-				g.Comments[i].Body = body
-			}
-		}
-		return true, nil
+		return true, g.edit(took[0], strings.NewReader(body))
 	}
 	return false, nil
+}
+
+// edit has the conversation comment at endpoint say what text holds.
+func (g *fakeGH) edit(endpoint string, text io.Reader) error {
+	read, err := io.ReadAll(text)
+	_, id, _ := strings.Cut(endpoint, "/issues/comments/")
+	for i := range g.Comments {
+		if fmt.Sprint(g.Comments[i].ID) == id {
+			g.Comments[i].Body = string(read)
+		}
+	}
+	return err
 }
 
 // post posts the comment text holds at endpoint: the conversation's, or the

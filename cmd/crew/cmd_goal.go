@@ -353,11 +353,7 @@ func unroutedQuestions(t Task) ([]string, error) {
 // and done from its hand-over or once dismissed from there. report_sent records
 // that it was sent.
 func unsentReport(t Task) bool {
-	if t.Get("report_sent") == "yes" {
-		return false
-	}
-	st := t.Status()
-	return st == Reported || st == Done
+	return t.Get("report_sent") != "yes" && t.Status().Concluded()
 }
 
 // reportLine is what the goal lead is told of a spike that has concluded: its

@@ -178,7 +178,7 @@ func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) 
 		ended.Result, ended.Until = nil, time.Time{}
 	}
 	if s, ok := p.step.(worker.Reviewing); ok {
-		return d.finishReviewer(s, call, ended, got)
+		return d.finishReviewer(p, s, call, ended, got)
 	}
 	gaveReturn := ended.Outcome == callReturned || ended.Outcome == callRefused
 	inCopy := worksInCopy(call)

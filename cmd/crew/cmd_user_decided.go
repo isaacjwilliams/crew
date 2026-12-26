@@ -51,7 +51,7 @@ func cmdUserDecided(c *Crew, args []string) error {
 	if err != nil {
 		return fail("%v", err)
 	}
-	f, err := findingRecord(t, records, words[1])
+	f, err := findingRecord(t, reviewRecords(records), words[1])
 	if err != nil {
 		return err
 	}
