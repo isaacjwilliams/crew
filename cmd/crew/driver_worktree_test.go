@@ -129,6 +129,9 @@ func TestDriverMakesTheWorktreeOfATaskThatMovedHere(t *testing.T) {
 			if c.startsOver && task.Get("base_sha") != start {
 				t.Errorf("base_sha is %q, want where the branch started over, %s", task.Get("base_sha"), start)
 			}
+			if said := logged(task, "started "+testBranch+" from origin/main: it was neither here nor on origin"); said != c.startsOver {
+				t.Errorf("the task's Log says the branch started over: %v, want %v", said, c.startsOver)
+			}
 			if out := (gitRepo{t, f.Home}).git("status", "--porcelain", "--", task.Path, task.RecordsPath()); out != "" {
 				t.Errorf("the driver left these uncommitted:\n%s", out)
 			}

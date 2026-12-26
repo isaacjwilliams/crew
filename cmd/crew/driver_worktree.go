@@ -169,8 +169,24 @@ func (d driver) startBranch(p *Project) error {
 	if out, err := gitCombined(p.Repo(), "branch", "--no-track", branch, start); err != nil {
 		return worktreeWait(fmt.Sprintf("git couldn't start %s: %s", branch, whatGitSaid(string(out), err)))
 	}
-	d.printf("%s: %s is neither here nor on origin, so it starts over from %s\n", d.task.ID(), branch, base)
+	d.logLine(fmt.Sprintf("started %s from origin/%s: it was neither here nor on origin", branch, base))
 	return nil
+}
+
+// logLine writes line in the task's Log, for people, and commits it. crew has
+// done what it says by then, so logLine only warns when it can't.
+func (d driver) logLine(line string) {
+	defer d.unlock()
+	err := d.lock()
+	if err == nil {
+		err = d.task.Log(line)
+	}
+	if err == nil {
+		err = d.commitWrite(line)
+	}
+	if err != nil {
+		d.warn("crew couldn't log %q in %s: %v", line, d.task.Path, err)
+	}
 }
 
 // makeWorktree makes the task's worktree at wt, on its branch, and records it
@@ -211,7 +227,9 @@ func (d driver) recordWorktree(wt string, also ...Payload) error {
 }
 
 // setKey sets one of the task's front-matter keys and adds also to its records,
-// in one commit that says what.
+// in one commit that says what. When it fails, the key may stay set, which does no
+// harm: base_sha is written again before the branch is made, and a worktree isn't
+// taken as finished while its worktree_begun record is open.
 func (d driver) setKey(key, value, what string, also ...Payload) error {
 	err := d.write(what, func(add func(Payload) Record) error {
 		for _, p := range also {
