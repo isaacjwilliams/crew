@@ -232,11 +232,12 @@ func refusalTold(why string) string {
 }
 
 // cutShortTold tells a call that one before it was cut short, by its death or by
-// crew, so what that one did may be there already.
-const cutShortTold = "A call of this step was cut short. Carry on from the branch and the task file, then return."
+// crew, so what that one did may be there already. It doesn't say where to look:
+// that's for the call's session, or the rest of its prompt.
+const cutShortTold = "A call of this step was cut short. Carry on from what it left, then return."
 
 // stoppedTold tells a call the same of one that the user stopped.
-const stoppedTold = "The user stopped a call of this step. Carry on from the branch and the task file, then return."
+const stoppedTold = "The user stopped a call of this step. Carry on from what it left, then return."
 
 // answerTold tells a call what was asked at its step, and the answer to act on.
 func answerTold(question, answer string) string {

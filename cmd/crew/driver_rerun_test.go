@@ -1083,8 +1083,8 @@ func TestWhatCallsAndTheLimitsQuestionSay(t *testing.T) {
 	}{
 		"a refusal":              {refusalTold(noResultDirty), []string{noResultDirty, "Put that right", "return"}},
 		"an answer":              {answerTold("Keep the flag?", "Drop it."), []string{"Keep the flag?", "Drop it.", "Carry on with the step", "return"}},
-		"a call stopped":         {stoppedTold, []string{"The user stopped", "Carry on from the branch", "return"}},
-		"a call cut short":       {cutShortTold, []string{"cut short", "Carry on from the branch", "return"}},
+		"a call stopped":         {stoppedTold, []string{"The user stopped", "Carry on from what it left", "return"}},
+		"a call cut short":       {cutShortTold, []string{"cut short", "Carry on from what it left", "return"}},
 		"a question of refusals": {tries{count: 3, refused: noResultDirty}.question("observing"), []string{"3", "observing", noResultDirty}},
 		"a question of all":      {tries{count: 3, refused: noResult, failed: overloaded, died: exitedMidTurn}.question("observing"), []string{"3", "observing", noResult, overloaded, exitedMidTurn}},
 	} {
