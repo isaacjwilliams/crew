@@ -297,7 +297,7 @@ func prBodyTold(t Task) (string, error) {
 	}
 	body, ok := prBodyRecord(records)
 	if !ok {
-		return "None is on record.", nil
+		return "None is on record. Start from the PR's own, without the parts named below.", nil
 	}
 	return blockquote(body.PRBody().workersPart()), nil
 }

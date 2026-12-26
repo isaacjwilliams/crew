@@ -213,7 +213,7 @@ func TestAReturnThatDoesntSettleTheFindingsIsRefused(t *testing.T) {
 			"it fixes a finding in the PR's description (in_description), but doesn't give the PR's new body (pr_body)"}},
 		"a new body fixes nothing": {settle(12, OutcomeLeftForUser, leftForThem), []string{
 			"it gives the PR a new body (pr_body), but no outcome says a finding was fixed there (in_description)"}},
-		"the new body is the one on record, but for crew's line": {gives(attributed("Adds paging.")), []string{
+		"the new body is the one on record, but for crew's line": {gives(attributed(bodyOnRecord)), []string{
 			"the PR's new body (pr_body) is the one already on record, so it fixes no finding: change it, or leave for the user what a new body can't fix"}},
 		"the new body has an Evidence section": {gives(newBody + "\n## Evidence\n\n- Ran it.\n"), []string{
 			"the PR's new body (pr_body) has an ## Evidence section of its own: leave it out, since crew hand-over adds the Evidence list from the recorded evidence"}},

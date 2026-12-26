@@ -35,11 +35,14 @@ func (f testCrew) handedOver(t *testing.T, task Task) *Stepped {
 	return nil
 }
 
+// bodyOnRecord is the PR's body that recordAll records.
+const bodyOnRecord = "Adds paging.\n"
+
 // recordAll records what a hand-over of prTask's task needs: the user check, a
 // body for its PR and evidence on sha.
 func (f testCrew) recordAll(t *testing.T, task Task, sha string) {
 	t.Helper()
-	if err := cmdPRBody(f.Crew, []string{testTask, bodyFile(t, "Adds paging.\n")}); err != nil {
+	if err := cmdPRBody(f.Crew, []string{testTask, bodyFile(t, bodyOnRecord)}); err != nil {
 		t.Fatal(err)
 	}
 	f.recordAllButTheBody(t, task, sha)

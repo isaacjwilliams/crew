@@ -820,7 +820,7 @@ type (
 	ReviewAddressed struct {
 		Outcomes     []Outcome     `json:"outcomes"`
 		OtherCommits []OtherCommit `json:"other_commits,omitempty"`
-		PRBody       string        `json:"pr_body,omitempty"`   // the PR's whole new body, when it fixed a finding
+		PRBody       string        `json:"pr_body,omitempty"`   // the PR's whole new body, when an outcome is in_description
 		Diagnosis    string        `json:"diagnosis,omitempty"` // see the review pass: when crew requires it
 	}
 	// OtherCommit is a commit made since the review that fixes none of its findings.
