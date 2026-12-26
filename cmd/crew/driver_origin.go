@@ -82,25 +82,30 @@ func (d driver) crewsBranch(p taskPlace) bool {
 }
 
 // fastForwardForMovedCall fast-forwards the branch of a task that moved here to
-// origin's, for a call that another host left open at p, and returns the
+// origin's, for a call that another host left open at place, and returns the
 // head that call left: origin's. It's empty unless the branch here then holds
 // that commit, and that commit holds started, the one the call started on. It
 // pushes nothing: until the call's end is on record, origin's branch is what
 // says what the call did, and the sync after the pick-up does the rest.
-func (d driver) fastForwardForMovedCall(p taskPlace, started string) string {
-	if !d.crewsBranch(p) {
+func (d driver) fastForwardForMovedCall(place taskPlace, started string) string {
+	if !d.crewsBranch(place) {
 		return ""
 	}
 	err := d.fetch()
 	if err == nil {
 		err = d.catchUp()
 	}
-	var here, there string
+	var p *Project
 	if err == nil {
-		here, there, err = tips(d.task.Worktree(), d.task.Branch())
+		p, err = d.loadProject(d.task.Project())
+	}
+	var dir, here, there string
+	if err == nil {
+		dir = p.branchDir(d.task)
+		here, there, err = tips(dir, d.task.Branch())
 	}
 	d.noteWait("the branch isn't level with origin", err)
-	if err != nil || !holds(d.task.Worktree(), here, there) || !holds(d.task.Worktree(), there, started) {
+	if err != nil || !holds(dir, here, there) || !holds(dir, there, started) {
 		return ""
 	}
 	return there
@@ -133,7 +138,11 @@ func (d driver) fetch() error {
 	if err := d.noteBaseSHAs(); err != nil {
 		return err
 	}
-	if out, err := gitCombined(d.task.Worktree(), "fetch", "--quiet", "--prune", "origin"); err != nil {
+	p, err := d.loadProject(d.task.Project())
+	if err != nil {
+		return err
+	}
+	if out, err := gitCombined(p.branchDir(d.task), "fetch", "--quiet", "--prune", "origin"); err != nil {
 		return waitOn(out, err)
 	}
 	return nil
@@ -185,9 +194,17 @@ func tips(wt, branch string) (here, there string, err error) {
 }
 
 // catchUp fast-forwards the task's branch here to origin's, as last fetched,
-// when origin's holds every commit it has and more.
+// when origin's holds every commit it has and more. A branch that isn't here at
+// all, on a machine with no worktree for it either, starts at origin's.
 func (d driver) catchUp() error {
-	wt, branch := d.task.Worktree(), d.task.Branch()
+	p, err := d.loadProject(d.task.Project())
+	if err != nil {
+		return err
+	}
+	wt, branch := p.worktreeOf(d.task), d.task.Branch()
+	if wt == "" {
+		return p.catchUpInClone(branch)
+	}
 	here, there, err := tips(wt, branch)
 	if err != nil || !ahead(wt, there, here) {
 		return err
@@ -230,15 +247,22 @@ func waitIfDiverged(wt, branch, here, there string) error {
 // pushBranch pushes the task's branch when origin's, as last fetched, lacks
 // commits it has, unless the two have diverged.
 func (d driver) pushBranch() error {
-	wt, branch := d.task.Worktree(), d.task.Branch()
-	here, there, err := tips(wt, branch)
+	p, err := d.loadProject(d.task.Project())
 	if err != nil {
 		return err
 	}
-	if err := waitIfDiverged(wt, branch, here, there); err != nil {
+	dir, branch := p.branchDir(d.task), d.task.Branch()
+	if p.worktreeOf(d.task) == "" && !hasBranch(p.Repo(), branch) {
+		return nil // nothing of it is here to push
+	}
+	here, there, err := tips(dir, branch)
+	if err != nil {
 		return err
 	}
-	return d.pushCommit(wt, branch, here, there)
+	if err := waitIfDiverged(dir, branch, here, there); err != nil {
+		return err
+	}
+	return d.pushCommit(dir, branch, here, there)
 }
 
 // pushCommit moves origin's copy of branch, the task's when its caller read it
