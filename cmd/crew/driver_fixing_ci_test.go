@@ -38,10 +38,7 @@ func (f testCrew) goesRed(t *testing.T, task Task, run int) {
 	f.set(t, task, "status", string(PROpen))
 	f.fakes.change(func() {
 		f.fakes.gh.PRs[0].Head, f.fakes.gh.PRs[0].Failed = head, []string{"test"}
-		if f.fakes.gh.Runs == nil {
-			f.fakes.gh.Runs = map[string][]ciRun{}
-		}
-		f.fakes.gh.Runs[head] = append(f.fakes.gh.Runs[head], ciRun{ID: run, Workflow: "suites", Attempt: 1, Status: "completed", Conclusion: "failure"})
+		f.fakes.gh.Runs = append(f.fakes.gh.Runs, ciRun{ID: run, Workflow: "suites", Head: head, Attempt: 1, Status: "completed", Conclusion: "failure"})
 	})
 	defer f.unlock()
 	if err := cmdCIFix(f.Crew, []string{testTask}); err != nil {
@@ -132,16 +129,23 @@ func TestRedCITheBranchCausedIsFixed(t *testing.T) {
 	}
 }
 
-// The call is told of each red commit's own runs.
+// The call is told of each red commit's own runs. When crew lists only some of the
+// branch's, it doesn't say that a commit has none.
 func TestRedCITold(t *testing.T) {
 	f, task, wt, older := redTask(t)
 	newer := shortSHA(wt.commit("Sort by name", "c.go", "package a\n"))
 	add(t, task, Record{Payload: &Round{Number: 2, PR: "12", RedCI: RedCI{Head: newer, Checks: []string{"lint"}}}})
 	add(t, task, Record{Payload: &Stepped{Step: "fixing-ci", Move: "CIRed", Round: 2}})
-	want := "CI is red on:\n- " + older + ": test. Its GitHub Actions runs: 7 (suites, attempt 1: failure).\n" +
-		"- " + newer + ": lint. GitHub Actions has no runs on it."
-	if got, err := (driver{Crew: f.Crew, task: task}).redCITold(recordsAfter(t, task, 0)); err != nil || got != want {
-		t.Errorf("redCITold gave %q and %v, want %q", got, err, want)
+	reds, notListed := f.fakes.gh.Runs, "None of the branch's newest 1000 GitHub Actions runs is on it."
+	for unrelated, c := range map[int]struct{ older, newer string }{
+		150:  {"Its GitHub Actions runs: 7 (suites, attempt 1: failure).", "GitHub Actions has no runs on it."},
+		1000: {notListed, notListed},
+	} {
+		f.fakes.gh.Runs = append(slices.Repeat([]ciRun{{Head: strings.Repeat("0", 40)}}, unrelated), reds...)
+		want := "CI is red on:\n- " + older + ": test. " + c.older + "\n- " + newer + ": lint. " + c.newer
+		if got, err := (driver{Crew: f.Crew, task: task}).redCITold(recordsAfter(t, task, 0)); err != nil || got != want {
+			t.Errorf("behind %d newer runs, redCITold gave %q and %v, want %q", unrelated, got, err, want)
+		}
 	}
 }
 
@@ -176,7 +180,10 @@ func TestDoneAboutCITheBranchDidntCause(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f, task, wt := withUserTask(t)
 			head := wt.git("rev-parse", "HEAD")
-			f.fakes.gh.Runs = map[string][]ciRun{head: c.runs}
+			for _, r := range c.runs {
+				r.Head = head
+				f.fakes.gh.Runs = append(f.fakes.gh.Runs, r)
+			}
 			if c.movedOn {
 				wt.git("commit", "--quiet", "--allow-empty", "-m", "Say more")
 			}
