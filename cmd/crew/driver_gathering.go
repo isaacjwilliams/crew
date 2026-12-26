@@ -164,10 +164,9 @@ func (d driver) afterGathering(step worker.GatheringEvidence, r worker.Gathered)
 }
 
 // committedAtStep says whether the branch's own work has changed since the task
-// came to the step it's at, one that changes no code: a call committed, or someone
-// did while a question was open, say. A change crew can't rule out
-// counts, but a clean restack or merge of the base changes none of the work.
-// Call it with no call open.
+// came to the step it's at: a call committed, or someone did while a question was
+// open, say. A change crew can't rule out counts, but a clean restack or merge of
+// the base changes none of the work. Call it with no call still running.
 func (d driver) committedAtStep(records []Record) bool {
 	entries := entriesInOrder(records)
 	i := len(entries) - 1

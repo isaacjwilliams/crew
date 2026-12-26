@@ -50,25 +50,19 @@ func readSecurityAddressed(step worker.AddressingSecurity) reading {
 			if err != nil {
 				return stepMove{}, nil, err
 			}
-			next, err := d.afterSecurity(step, r, records)
-			return next, []Payload{&SecurityReview{Findings: findingsHandled(securityFindingTexts(records), r)}}, err
+			return d.afterSecurity(step, r, records), []Payload{&SecurityReview{Findings: findingsHandled(securityFindingTexts(records), r)}}, nil
 		}
 	})
 }
 
 // afterSecurity is the move out of step, whose call did r. Once the branch's own
 // work has changed at the step, it's owed a review, whether or not a finding was
-// taken. The step starts where it does for madeAtThisStep: settling a conflict
-// partway doesn't start it afresh, as it would for committedAtStep.
-func (d driver) afterSecurity(step worker.AddressingSecurity, r worker.Addressed, records []Record) (stepMove, error) {
-	same, err := d.workUnchangedSince(sinceItCame(records)[0].Stepped().Head)
-	if err != nil {
-		return stepMove{}, err
+// taken.
+func (d driver) afterSecurity(step worker.AddressingSecurity, r worker.Addressed, records []Record) stepMove {
+	if len(r.Taken) == 0 && !d.committedAtStep(records) {
+		return stepMove{"AllDeclined", step.AllDeclined(r)}
 	}
-	if len(r.Taken) == 0 && same {
-		return stepMove{"AllDeclined", step.AllDeclined(r)}, nil
-	}
-	return stepMove{"Addressed", step.Addressed(r)}, nil
+	return stepMove{"Addressed", step.Addressed(r)}
 }
 
 // observersFindings are what the task's last observer found.

@@ -265,6 +265,19 @@ func TestAChangeTheSecurityReviewLedToIsOwedAReview(t *testing.T) {
 	}
 }
 
+// A change crew can't rule out is owed a review too, as when this clone lacks the
+// commit the step started at.
+func TestASecurityStepFromACommitThisCloneLacksIsOwedAReview(t *testing.T) {
+	f, task, _ := securityTask(t)
+	add(t, task, Record{Payload: &SecurityFindings{Findings: []string{"a"}}})
+	add(t, task, Record{Payload: &Stepped{Step: "addressing-security", Move: "Found", Head: strings.Repeat("a", 40)}})
+	before := len(recordsAfter(t, task, 0))
+	f.driveTurns(t, task, takingTurns(t, replies(returning(worker.Addressed{Taken: []worker.Taken{}, Declined: []worker.Declined{{Finding: 1, Why: "It holds."}}}))))
+	if got, want := stepsSince(t, task, before), []string{`Addressed: gathering-evidence {"review_owed":true}`}; !slices.Equal(got, want) {
+		t.Errorf("the task moved by %q, want %q", got, want)
+	}
+}
+
 // The step that judges changes no code: a return after a commit is refused, and
 // one that leaves edits has the lead asked what to do with them.
 func TestASecurityReviewThatChangesCodeIsRefused(t *testing.T) {
