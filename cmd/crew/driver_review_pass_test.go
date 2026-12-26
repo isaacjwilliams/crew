@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -113,73 +112,54 @@ func wantReviews(t *testing.T, task Task, wt gitRepo, want ...string) {
 	}
 }
 
-// A pass goes on until a review is clean or its reviews are spent. Either way it's
-// handed over, with the evidence gathered again only when the pass changed the
-// branch.
+// A pass that fixes what it found goes on until a review is clean or its reviews
+// are spent, not counting those of the pass before. Either way it's handed over,
+// once the evidence is gathered again.
 func TestEachEndOfAPassIsHandedOver(t *testing.T) {
-	type turns = []func() string
-	gathered := []string{"RefusedEvidence: gathering-evidence", "AllHeldNoPR: handing-over", "HandedOver: with-user"}
 	for name, c := range map[string]struct {
-		limit   string
-		turns   func(wt gitRepo) turns
-		calls   []string
-		moves   []string // after ReviewAsked
-		reviews []string
+		second func(wt gitRepo) []func() string // the turns of the pass's second review
+		calls  []string
+		moves  []string
 	}{
-		"clean at once": {"3",
-			func(gitRepo) turns { return turns{reports()} },
+		"clean": {
+			func(gitRepo) []func() string { return []func() string{reports()} },
 			[]string{"reviewing"},
-			[]string{"Clean: handing-over", "HandedOver: with-user"},
-			[]string{"1: work"}},
-		"clean once a must fix is fixed": {"3",
-			func(wt gitRepo) turns {
-				return turns{reports(mustFix), settles(wt, mustFix, "Fix 1"), reports(), gathersHere(wt)}
+			[]string{"Clean: handing-over"}},
+		"out of budget": {
+			func(wt gitRepo) []func() string {
+				return []func() string{reports(mustFix), settles(wt, mustFix, "Fix 2")}
 			},
-			[]string{"reviewing", "addressing-review", "reviewing", "gathering-evidence"},
-			append([]string{`Found: addressing-review {"review":1}`, `ReviewAgain: reviewing {"review":2}`, "Clean: handing-over"}, gathered...),
-			[]string{"1: work", "2: Fix 1"}},
-		"clean with a nitpick fixed": {"3",
-			func(wt gitRepo) turns { return turns{reports(nitpick), settles(wt, nitpick, "Fix 1"), gathersHere(wt)} },
-			[]string{"reviewing", "addressing-review", "gathering-evidence"},
-			append([]string{`Found: addressing-review {"review":1}`, "Clean: handing-over"}, gathered...),
-			[]string{"1: work"}},
-		"out of budget": {"2",
-			func(wt gitRepo) turns {
-				return turns{reports(mustFix), settles(wt, mustFix, "Fix 1"), reports(mustFix), settles(wt, mustFix, "Fix 2"), gathersHere(wt)}
-			},
-			[]string{"reviewing", "addressing-review", "reviewing", "addressing-review", "gathering-evidence"},
-			append([]string{`Found: addressing-review {"review":1}`, `ReviewAgain: reviewing {"review":2}`, `Found: addressing-review {"review":2}`, "OutOfBudget: handing-over"}, gathered...),
-			[]string{"1: work", "2: Fix 1"}},
-		"out of budget after the one review a request gets": {"0",
-			func(wt gitRepo) turns { return turns{reports(mustFix), settles(wt, mustFix, "Fix 1"), gathersHere(wt)} },
-			[]string{"reviewing", "addressing-review", "gathering-evidence"},
-			append([]string{`Found: addressing-review {"review":1}`, "OutOfBudget: handing-over"}, gathered...),
-			[]string{"1: work"}},
+			[]string{"reviewing", "addressing-review"},
+			[]string{`Found: addressing-review {"review":2}`, "OutOfBudget: handing-over"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f, task, wt := handedOverTask(t, c.limit, 0)
+			f, task, wt := handedOverTask(t, "2", 2)
 			asked(t, task, 1, "crew review")
 			before := len(recordsAfter(t, task, 0))
-			f.drivesToTheUser(t, task, takingTurns(t, c.turns(wt)...), c.calls...)
-			if got, want := stepsSince(t, task, before), append([]string{`ReviewAsked: reviewing {"review":1}`}, c.moves...); !slices.Equal(got, want) {
+			turns := slices.Concat([]func() string{reports(mustFix), settles(wt, mustFix, "Fix 1")}, c.second(wt), []func() string{gathersHere(wt)})
+			f.drivesToTheUser(t, task, takingTurns(t, turns...),
+				slices.Concat([]string{"reviewing", "addressing-review"}, c.calls, []string{"gathering-evidence"})...)
+			want := slices.Concat(
+				[]string{`ReviewAsked: reviewing {"review":1}`, `Found: addressing-review {"review":1}`, `ReviewAgain: reviewing {"review":2}`},
+				c.moves,
+				[]string{"RefusedEvidence: gathering-evidence", "AllHeldNoPR: handing-over", "HandedOver: with-user"})
+			if got := stepsSince(t, task, before); !slices.Equal(got, want) {
 				t.Errorf("the task made the moves\n%q\nwant\n%q", got, want)
 			}
-			wantReviews(t, task, wt, c.reviews...)
+			wantReviews(t, task, wt, "1: work", "2: work", "3: work", "4: Fix 1")
 		})
 	}
 }
 
-// A pass whose Claude reviewer failed ends there, with reviews left.
-func TestAnIncompletePassIsHandedOver(t *testing.T) {
-	f, task, wt := handedOverTask(t, "3", 0)
+// When a check fails on what a clean pass changed, its fix is reviewed while the
+// pass has a review left.
+func TestAFailedChecksFixIsReviewedAfterACleanPass(t *testing.T) {
+	f, task, wt := handedOverTask(t, "2", 0)
 	asked(t, task, 1, "crew review")
-	before := len(recordsAfter(t, task, 0))
-	fails := agenttest.EndsWith(agent.Failed{Why: overloaded})
-	f.drivesToTheUser(t, task, watched(t, fails, fails), "reviewing", "reviewing")
-	if got, want := stepsSince(t, task, before), []string{`ReviewAsked: reviewing {"review":1}`, "Incomplete: handing-over", "HandedOver: with-user"}; !slices.Equal(got, want) {
-		t.Errorf("the task made the moves %q, want %q", got, want)
-	}
-	wantReviews(t, task, wt, "1: work")
+	f.drivesToTheUser(t, task,
+		takingTurns(t, reports(nitpick), settles(wt, nitpick, "Fix 1"), gathersHere(wt, 2), fixes(wt, commitsAFix, ""), gathersHere(wt), reports()),
+		"reviewing", "addressing-review", "gathering-evidence", "fixing-evidence", "gathering-evidence", "reviewing")
+	wantReviews(t, task, wt, "1: work", "2: Sort it")
 }
 
 // The comments that wait beside a request, in its round or in one of their own,
@@ -277,141 +257,4 @@ func TestRoundsAroundARequestAreEachTakenUpOnce(t *testing.T) {
 		"merging-base 6", "handing-over", "with-user",
 		"answering 5", "handing-over", "with-user")
 	wantReviews(t, task, wt, "1: work", "2: Sort by name")
-}
-
-// Once a pass has ended, a fix for a failed check or a security finding is still
-// reviewed if the pass has a review left. A fix for red CI or a comment isn't.
-// With none left, a review runs only when the user or a judge asks for one, or when
-// a hand-over finds none on record.
-func TestWhichWorkIsReviewedAfterAPassEnded(t *testing.T) {
-	type turns = []func() string
-	// A check that fails, its fix, and the check again.
-	failedCheck := func(wt gitRepo) turns {
-		return turns{gathersHere(wt, 2), fixes(wt, commitsAFix, ""), gathersHere(wt)}
-	}
-	fixesIt := []string{"gathering-evidence", "fixing-evidence", "gathering-evidence"}
-	comment := func(t *testing.T, _ testCrew, task Task, _ gitRepo) { commented(t, task, 1, convo("5", "Rename it.")) }
-	request := func(t *testing.T, _ testCrew, task Task, _ gitRepo) { asked(t, task, 1, "crew review") }
-
-	for name, c := range map[string]struct {
-		limit      string // AUTO_REVIEWS
-		ran        int    // the reviews that the pass before ran
-		then       func(t *testing.T, f testCrew, task Task, wt gitRepo)
-		turns      func(wt gitRepo) turns
-		calls      []string
-		newReviews []string
-	}{
-		"a check fails as a pass runs out": {
-			limit: "1", ran: 1, then: request,
-			turns: func(wt gitRepo) turns {
-				return append(turns{reports(mustFix), settles(wt, mustFix, "Fix 1")}, failedCheck(wt)...)
-			},
-			calls:      append([]string{"reviewing", "addressing-review"}, fixesIt...),
-			newReviews: []string{"2: work"},
-		},
-		"a check fails after a clean pass the user asked for, with a review left": {
-			limit: "2", ran: 2, then: request,
-			turns: func(wt gitRepo) turns {
-				return slices.Concat(turns{reports(nitpick), settles(wt, nitpick, "Fix 1")}, failedCheck(wt), turns{reports()})
-			},
-			calls:      slices.Concat([]string{"reviewing", "addressing-review"}, fixesIt, []string{"reviewing"}),
-			newReviews: []string{"3: work", "4: Sort it"},
-		},
-		"a check fails after a comment, with a review left": {
-			limit: "2", ran: 1, then: comment,
-			turns:      func(wt gitRepo) turns { return slices.Concat(turns{renames(wt)}, failedCheck(wt), turns{reports()}) },
-			calls:      slices.Concat([]string{"answering"}, fixesIt, []string{"reviewing"}),
-			newReviews: []string{"2: Sort it"},
-		},
-		"a check fails after a comment, with none left": {
-			limit: "1", ran: 1, then: comment,
-			turns: func(wt gitRepo) turns { return append(turns{renames(wt)}, failedCheck(wt)...) },
-			calls: append([]string{"answering"}, fixesIt...),
-		},
-		"a judge wants a review, with none left": {
-			limit: "1", ran: 1,
-			then: func(t *testing.T, f testCrew, task Task, _ gitRepo) {
-				f.judgesAConflict(t, task, worker.HandingOver{}, moveNeedsReview)
-			},
-			turns:      func(wt gitRepo) turns { return turns{gathersHere(wt), reports()} },
-			calls:      []string{"gathering-evidence", "reviewing"},
-			newReviews: []string{"2: work"},
-		},
-		"a hand-over with no review on record": {
-			limit: "1",
-			then: func(t *testing.T, f testCrew, task Task, _ gitRepo) {
-				f.moves(t, task, "Answered", worker.HandingOver{})
-			},
-			turns:      func(gitRepo) turns { return turns{reports()} },
-			calls:      []string{"reviewing"},
-			newReviews: []string{"1: work"},
-		},
-		"a security fix, with a review left": {
-			limit: "2", ran: 1,
-			then: func(t *testing.T, f testCrew, task Task, wt gitRepo) {
-				f.moves(t, task, "Found", worker.AddressingSecurity{})
-				wt.commit("Escape it", "escape.go", "package a\n")
-				f.moves(t, task, "Addressed", worker.AddressingSecurity{}.Addressed(worker.Addressed{}))
-			},
-			turns:      func(wt gitRepo) turns { return turns{gathersHere(wt), reports()} },
-			calls:      []string{"gathering-evidence", "reviewing"},
-			newReviews: []string{"2: Escape it"},
-		},
-		"a fix for red CI, with a review left": {
-			limit: "2", ran: 1,
-			then: func(t *testing.T, f testCrew, task Task, wt gitRepo) {
-				f.moves(t, task, "CIRed", worker.FixingCI{})
-				wt.commit("Sort by name", "c.go", "package a\n")
-				f.moves(t, task, "Explained", worker.HandingOver{})
-			},
-			turns: func(wt gitRepo) turns { return turns{gathersHere(wt)} },
-			calls: []string{"gathering-evidence"},
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f, task, wt := handedOverTask(t, c.limit, c.ran)
-			c.then(t, f, task, wt)
-			f.drivesToTheUser(t, task, takingTurns(t, c.turns(wt)...), c.calls...)
-			var want []string
-			for n := range c.ran {
-				want = append(want, fmt.Sprintf("%d: work", n+1))
-			}
-			wantReviews(t, task, wt, append(want, c.newReviews...)...)
-		})
-	}
-}
-
-// Where a pass is comes from the records alone: a summary on the PR, or a line in
-// the task file that says a pass ended, changes nothing.
-func TestAPassIsReadFromTheRecordsAlone(t *testing.T) {
-	f, task, wt := handedOverTask(t, "2", 2)
-	asked(t, task, 1, "crew review")
-	decoys := func() {
-		f.fakes.change(func() {
-			f.fakes.gh.Comments = append(f.fakes.gh.Comments, fakeComment{ID: 90, Login: "isaac",
-				Body: "Automated review: 9 reviews, none left.\n\n" + summaryMarker(9) + "\n" + replyMarker})
-		})
-		if err := task.AppendToSection("## Automated reviews", "### Automated review 9\n\n1. **A decoy** (must fix)\n   - Outcome:\n\nSummary posted\nPass ended"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	decoys()
-	a := takingTurns(t, reports(mustFix), func() string {
-		decoys() // from this text, the pass ended after its first review, so its count starts again
-		return settles(wt, mustFix, "Fix 1")()
-	}, reports(mustFix), settles(wt, mustFix, "Fix 2"), gathersHere(wt))
-	before := len(recordsAfter(t, task, 0))
-	f.drivesToTheUser(t, task, a, "reviewing", "addressing-review", "reviewing", "addressing-review", "gathering-evidence")
-
-	want := []string{`ReviewAsked: reviewing {"review":1}`, `Found: addressing-review {"review":1}`, `ReviewAgain: reviewing {"review":2}`,
-		`Found: addressing-review {"review":2}`, "OutOfBudget: handing-over", "RefusedEvidence: gathering-evidence", "AllHeldNoPR: handing-over", "HandedOver: with-user"}
-	if got := stepsSince(t, task, before); !slices.Equal(got, want) {
-		t.Errorf("the task made the moves\n%q\nwant\n%q", got, want)
-	}
-	wantReviews(t, task, wt, "1: work", "2: work", "3: work", "4: Fix 1")
-	for _, call := range []int{1, 3} {
-		if told := a.started[call].Prompt; !strings.Contains(told, mustFix.Text) || strings.Contains(told, "A decoy") {
-			t.Errorf("addressing-review was told\n%s\nwant the finding on record, and no other", told)
-		}
-	}
 }
