@@ -282,26 +282,56 @@ func TestPassSummaryShowsTheOpenOneOfTwoRepeats(t *testing.T) {
 	}
 }
 
-// A defect still open from two earlier findings has the line of one of them, and so
-// has another repeat of either, whichever comes first.
-func TestPassSummaryShowsAnOpenDefectOnceForEveryRepeat(t *testing.T) {
-	for _, matchedFirst := range []bool{true, false} {
-		b := &summaryRecords{t: t}
-		first := b.review(wholePR(1, claude, codex),
-			handled(Finding{Severity: SeverityMustFix, Title: "a leak"}, OutcomeLeftForUser, worker.Handling{Why: "its fix is large"}),
-			handled(Finding{Severity: SeverityMustFix, Title: "a slow close"}, OutcomeLeftForUser, worker.Handling{Why: "its fix is large"}))
-		stillOpen := func(repeats string) testFinding {
-			return handled(Finding{Severity: SeverityMustFix, Title: "the leak", Repeats: repeats}, OutcomeLeftForUser, worker.Handling{StillOpenFrom: 1})
-		}
-		second := []testFinding{stillOpen(first[0]), stillOpen(first[1]).sameAs(1), stillOpen(first[0])}
-		if !matchedFirst {
-			second = []testFinding{stillOpen(first[0]), stillOpen(first[0]), stillOpen(first[1]).sameAs(2)}
-		}
-		b.review(sinceLast(2, claude, codex), second...)
-		want := []summarySection{{"Left for you", []string{"a slow close — its fix is large"}}}
-		got, err := reviewPass{reviews: recordedReviews(b.rs)}.findings("main")
-		if err != nil || !reflect.DeepEqual(got, want) {
-			t.Errorf("with the matched ones first %v, the pass's findings are %q, %v; want %q", matchedFirst, got, err, want)
+// Findings still open from an earlier review share the lines of those they repeat,
+// in whichever order they were raised. One that repeats a finding another has settled
+// has a line of its own.
+func TestPassSummaryLinesOfOpenRepeatsDontDependOnOrder(t *testing.T) {
+	const large = "its fix is large"
+	leak, slow, race := "a leak — "+large, "a slow close — "+large, "a race — "+large
+	for name, c := range map[string]struct {
+		groups [][]int // review 2's defects still open: the findings of review 1 each repeats
+		fixed  bool    // whether review 2 also fixed a repeat of the first one
+		want   []string
+	}{
+		"a pair and a repeat of one of them":            {[][]int{{0, 1}, {0}}, false, []string{slow, race}},
+		"pairs that share a finding, and a repeat":      {[][]int{{0, 1}, {1, 2}, {0}}, false, []string{race}},
+		"a pair and a repeat, when one is settled":      {[][]int{{0, 1}, {0}}, true, []string{slow, race, "again 0 — still open from an earlier review"}},
+		"a repeat of each, which leaves them as before": {[][]int{{0}, {1}, {2}}, false, []string{leak, slow, race}},
+	} {
+		for _, reversed := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, reversed %v", name, reversed), func(t *testing.T) {
+				b := &summaryRecords{t: t}
+				left := func(title string) testFinding {
+					return handled(Finding{Severity: SeverityMustFix, Title: title}, OutcomeLeftForUser, worker.Handling{Why: large})
+				}
+				first := b.review(wholePR(1, claude, codex), left("a leak"), left("a slow close"), left("a race"))
+				groups := slices.Clone(c.groups)
+				if reversed {
+					slices.Reverse(groups)
+				}
+				var second []testFinding
+				if c.fixed {
+					second = append(second, handled(Finding{Severity: SeverityMustFix, Title: "fixed", Repeats: first[0]}, OutcomeFixed, inCommits("def5678")))
+				}
+				for _, group := range groups {
+					number := len(second) + 1 // of the group's first finding
+					for n, repeated := range group {
+						again := handled(Finding{Severity: SeverityMustFix, Title: fmt.Sprintf("again %d", repeated), Repeats: first[repeated]}, OutcomeLeftForUser, worker.Handling{StillOpenFrom: 1})
+						if n > 0 {
+							again = again.sameAs(number)
+						}
+						second = append(second, again)
+					}
+				}
+				b.review(sinceLast(2, claude, codex), second...)
+				sections, err := reviewPass{reviews: recordedReviews(b.rs)}.findings("main")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := sections[len(sections)-1]; got.heading != "Left for you" || !slices.Equal(got.lines, c.want) {
+					t.Errorf("the pass's findings are %q; want %q left for the user", sections, c.want)
+				}
+			})
 		}
 	}
 }

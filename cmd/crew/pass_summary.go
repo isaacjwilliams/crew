@@ -291,6 +291,13 @@ func (p reviewPass) withoutLines() map[string]bool {
 				}
 			}
 		}
+		if keeper != i { // the lines of the defects f repeats become one, but for any already settled
+			for id, e := range keeperOf {
+				if slices.Contains(earlier, e) && !hidden[raised[e].ID] {
+					keeperOf[id] = keeper
+				}
+			}
+		}
 		for _, other := range append(earlier, i) {
 			if other != keeper {
 				hidden[raised[other].ID] = true
@@ -298,9 +305,6 @@ func (p reviewPass) withoutLines() map[string]bool {
 		}
 		for _, one := range f.ofDefect() {
 			keeperOf[one.ID] = keeper
-			if keeper != i && one.Repeats != "" {
-				keeperOf[one.Repeats] = keeper // the findings f repeats now share a line
-			}
 		}
 	}
 	return hidden
