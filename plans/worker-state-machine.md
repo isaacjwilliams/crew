@@ -240,7 +240,7 @@ A pass goes on through `AddressingReview.ReviewAgain`, and through `GatheringEvi
 - `StillOpenFrom`: when the defect is still open from an earlier review, only the findings that repeat the one left there give it. The others are left for the user with a why.
 - Their labels: a finding keeps only those its reviewer gave it. A must fix or should fix is proposed only when it's `PreExisting`, so a defect that only some of its findings call pre-existing is fixed or left for the user.
 
-**Which findings stay with the user.** A disputed or uncertain finding, a repeat of one that an earlier review left for them, and one that an earlier review settled as not a defect. crew refuses a return that settles one of the last two in another way before the user has decided it.
+**Which findings stay with the user.** A disputed or uncertain finding, a repeat of one that an earlier review left for them, and one that an earlier review settled as not a defect and this one holds at must fix or should fix. crew refuses a return that settles one of the last two in another way before the user has decided it.
 
 **How a return accounts for the commits.** A call may have left commits and never returned: it was stopped, hit a usage limit or asked a question. The next call may not know of them. So crew doesn't ask which call made a commit, or how that call ended. A return names each of the branch's own commits since the head the review read: in the outcome of the finding it fixed, or in `OtherCommits`, with why it fixed none. crew refuses one that leaves any out, and lists them.
 
