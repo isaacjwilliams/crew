@@ -138,9 +138,10 @@ func (d driver) passesTurnedBackOn(records []Record) bool {
 		return false
 	}
 	skipped := false
-	entries := steppedInOrder(records)
-	for i, next := range entries[1:] {
-		switch move := next.Stepped().Move; entries[i].Stepped().Step {
+	left := "" // the step each move left
+	for _, r := range steppedInOrder(records) {
+		move := r.Stepped().Move
+		switch left {
 		case worker.Exhaling{}.Name(): // the first of the two, so it starts them again
 			skipped = move == moveSkipped
 		case worker.Observing{}.Name():
@@ -148,6 +149,7 @@ func (d driver) passesTurnedBackOn(records []Record) bool {
 		case worker.HandingOver{}.Name():
 			return false
 		}
+		left = r.Stepped().Step
 	}
 	return skipped
 }
