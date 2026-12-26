@@ -24,7 +24,7 @@ import (
 // attempt.
 type ciRun struct {
 	ID         int    `json:"databaseId"`
-	Workflow   string `json:"workflowName"`
+	Workflow   string `json:"workflowName"` // empty for a workflow an organization's ruleset runs
 	Head       string `json:"headSha"`
 	Attempt    int    `json:"attempt"`
 	Status     string `json:"status"`     // queued, in_progress, waiting, completed, …
@@ -42,9 +42,13 @@ func (r ciRun) passed() bool {
 // going: the run goes on by itself. One that's waiting needs a person's approval.
 func (r ciRun) going() bool { return r.Status != "completed" && r.Status != "waiting" }
 
+// name is what the PR and a call know the run by: its workflow, or its ID when
+// GitHub doesn't name that.
+func (r ciRun) name() string { return cmp.Or(r.Workflow, fmt.Sprintf("workflow run %d", r.ID)) }
+
 // String is the run as a call is told of it.
 func (r ciRun) String() string {
-	return fmt.Sprintf("%d (%s, attempt %d: %s)", r.ID, r.Workflow, r.Attempt, cmp.Or(r.Conclusion, r.Status))
+	return fmt.Sprintf("%d (%s, attempt %d: %s)", r.ID, r.name(), r.Attempt, cmp.Or(r.Conclusion, r.Status))
 }
 
 // ciRuns are the GitHub Actions runs on the task's branch, newest first: up to
@@ -227,10 +231,10 @@ const (
 	notTheBranch    = "Nothing in this PR caused it. "
 	newerCommits    = "The branch has newer commits since, and CI runs on those."
 	needsRerun      = "Someone needs to rerun %s."
-	rerunPassed     = "A rerun of the failed jobs passed."
-	rerunFailed     = "The rerun failed again, so it's waiting on a person."
-	rerunGoing      = "The failed jobs are running again."
-	rerunUnfinished = "The rerun didn't finish, so it's waiting on a person."
+	rerunPassed     = "A rerun of %s passed."
+	rerunFailed     = "A rerun of %s failed again, so it's waiting on a person."
+	rerunGoing      = "A rerun of %s is still going."
+	rerunUnfinished = "A rerun of %s didn't finish, so it's waiting on a person."
 )
 
 // doneAbout is what was done about the red CI on a commit, for the PR. Where the
@@ -263,29 +267,39 @@ func (d driver) doneAbout(ci RedCI, c worker.RedCommit) (string, error) {
 }
 
 // rerunsTold is how a red commit's GitHub Actions runs stand, for the PR: which
-// need a rerun, or how the reruns people asked for went. It's empty when no run
-// is red or was rerun, as when CI runs elsewhere.
+// workflows need a rerun, and how the reruns people asked for went. It's empty
+// when no run is red or was rerun, as when CI runs elsewhere.
 func rerunsTold(runs []ciRun) string {
-	var red []string // the workflows red on their first attempt
-	var reran []ciRun
+	workflows := map[string][]string{} // by the sentence that tells of them
 	for _, r := range runs {
-		if r.Attempt > 1 {
-			reran = append(reran, r)
-		} else if r.failed() && !slices.Contains(red, r.Workflow) { // a push and its PR can each run one
-			red = append(red, r.Workflow)
+		says := r.told()
+		if !slices.Contains(workflows[says], r.name()) { // a push and its PR can each run one
+			workflows[says] = append(workflows[says], r.name())
 		}
 	}
+	var told []string
+	for _, says := range []string{needsRerun, rerunFailed, rerunUnfinished, rerunGoing, rerunPassed} {
+		if named := workflows[says]; len(named) > 0 {
+			told = append(told, fmt.Sprintf(says, strings.Join(named, ", ")))
+		}
+	}
+	return strings.Join(told, " ")
+}
+
+// told is the sentence that tells the PR how the run stands. A first attempt that
+// isn't red has none.
+func (r ciRun) told() string {
 	switch {
-	case len(red) > 0:
-		return fmt.Sprintf(needsRerun, strings.Join(red, ", "))
-	case slices.ContainsFunc(reran, ciRun.failed):
+	case r.Attempt == 1 && r.failed():
+		return needsRerun
+	case r.Attempt == 1:
+		return ""
+	case r.failed():
 		return rerunFailed
-	case slices.ContainsFunc(reran, ciRun.going):
+	case r.going():
 		return rerunGoing
-	case slices.ContainsFunc(reran, func(r ciRun) bool { return !r.passed() }): // cancelled, or held for approval
-		return rerunUnfinished
-	case len(reran) > 0:
+	case r.passed():
 		return rerunPassed
 	}
-	return ""
+	return rerunUnfinished // cancelled, or held for approval
 }

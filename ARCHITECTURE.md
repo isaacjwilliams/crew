@@ -416,7 +416,7 @@ Transcripts aren't a documented interface, and crew reads them for whether a wor
 
 - `actions/checkout@v7` and `actions/setup-go@v7`, which reads the Go version from the module file, work as the workflows use them. `ubuntu-latest` has jq, util-linux and shellcheck, which the suites and lint need.
 - A tag push's `GITHUB_SHA` is the tagged commit.
-- `gh run list --branch <branch> --json databaseId,workflowName,headSha,attempt,status,conclusion` lists the branch's runs, newest first, each as its latest attempt, up to 1000 when `--limit` asks for them. As for how a run stands: a run whose status isn't `completed` or `waiting` goes on by itself, and its conclusion is a check's, in lower case.
+- `gh run list --branch <branch> --json databaseId,workflowName,headSha,attempt,status,conclusion` lists the branch's runs, newest first, each as its latest attempt, up to 1000 when `--limit` asks for them. A workflow an organization's ruleset runs has an empty name. As for how a run stands: a run whose status isn't `completed` or `waiting` goes on by itself, and its conclusion is a check's, in lower case.
 - `gh run list --workflow <workflow> --branch main --event push --commit <sha>` lists only the run a push to `main` started on that commit, not a run a tag started on the same commit, with its latest attempt's status and its conclusion, empty until it finishes.
 - `gh release create --notes-from-tag` reads the annotated tag's message from the local clone, so the release fetches the tag first.
 - A job whose `needs` was skipped or failed is skipped too, unless its `if:` says otherwise, as `!cancelled()` does. A job GitHub cancels for lack of a runner doesn't make `cancelled()` true.

@@ -145,45 +145,81 @@ func TestTheCallIsToldOfRunsBehindManyNewerOnes(t *testing.T) {
 }
 
 // Red CI the branch didn't cause takes one call and is handed over at once. The
-// round doesn't count, and the PR says whom the red CI waits on, if anyone.
+// round doesn't count, and the PR says whom the red CI waits on.
 func TestRedCITheBranchDidntCauseIsExplained(t *testing.T) {
-	rerun := func(status, conclusion string) func(*fakeGH, gitRepo) {
-		return func(gh *fakeGH, _ gitRepo) {
-			gh.Runs[0].Attempt, gh.Runs[0].Status, gh.Runs[0].Conclusion = 2, status, conclusion
-		}
+	f, task, _, red := redTask(t)
+	if started := f.driveTurns(t, task, takingTurns(t, explains(flakyOn(red)))); len(started) != 1 {
+		t.Errorf("crew made %d calls, want one", len(started))
 	}
-	otherCI := func(gh *fakeGH, _ gitRepo) { gh.Runs = nil }
-	nobody := func(*fakeGH, gitRepo) {}
+	f.wantSettled(t, task, []string{"CIRed", "Explained", moveHandedOver},
+		[]string{aCIComment(red, flaky, "Nothing in this PR caused it. Someone needs to rerun suites.")}, 0)
+}
+
+// Whom red CI the branch didn't cause waits on: the base branch comes first, then
+// newer commits, then the runs and what the call adds of CI that runs elsewhere.
+func TestDoneAboutCITheBranchDidntCause(t *testing.T) {
+	const notCaused = "Nothing in this PR caused it"
+	actions := []ciRun{{Workflow: "suites", Attempt: 1, Status: "completed", Conclusion: "failure"}}
 	for name, c := range map[string]struct {
-		ready func(*fakeGH, gitRepo)
-		says  worker.RedCommit // without its commit and why
-		done  string
+		runs    []ciRun // on the red commit
+		says    worker.RedCommit
+		movedOn bool
+		want    string
 	}{
-		"nobody reran it": {nobody, worker.RedCommit{}, "Nothing in this PR caused it. Someone needs to rerun suites."},
-		"two of its workflow's runs are red": {func(gh *fakeGH, _ gitRepo) { gh.Runs = append(gh.Runs, gh.Runs[0]) },
-			worker.RedCommit{}, "Nothing in this PR caused it. Someone needs to rerun suites."},
-		"the base branch is red too":         {nobody, worker.RedCommit{BaseFails: true}, "Nothing in this PR caused it: main fails the same way, so it needs a fix there."},
-		"someone's rerun passed":             {rerun("completed", "success"), worker.RedCommit{}, "Nothing in this PR caused it. A rerun of the failed jobs passed."},
-		"someone's rerun failed":             {rerun("completed", "failure"), worker.RedCommit{}, "Nothing in this PR caused it. The rerun failed again, so it's waiting on a person."},
-		"someone's rerun is going":           {rerun("in_progress", ""), worker.RedCommit{}, "Nothing in this PR caused it. The failed jobs are running again."},
-		"someone's rerun was cancelled":      {rerun("completed", "cancelled"), worker.RedCommit{}, "Nothing in this PR caused it. The rerun didn't finish, so it's waiting on a person."},
-		"someone's rerun waits for approval": {rerun("waiting", ""), worker.RedCommit{}, "Nothing in this PR caused it. The rerun didn't finish, so it's waiting on a person."},
-		"the call's rerun of other CI passed": {otherCI, worker.RedCommit{Done: "A rerun of test passed."},
-			"Nothing in this PR caused it. A rerun of test passed."},
-		"other CI, which nobody reran": {otherCI, worker.RedCommit{}, "Nothing in this PR caused it. Someone needs to rerun test."},
-		"both kinds of CI are red": {nobody, worker.RedCommit{Done: "lint failed again when it was rerun, so it's waiting on a person."},
-			"Nothing in this PR caused it. Someone needs to rerun suites. lint failed again when it was rerun, so it's waiting on a person."},
-		"the branch has newer commits": {func(_ *fakeGH, wt gitRepo) { wt.git("commit", "--quiet", "--allow-empty", "-m", "Say more") },
-			worker.RedCommit{}, "Nothing in this PR caused it. The branch has newer commits since, and CI runs on those."},
+		"the base branch is red too":       {actions, worker.RedCommit{BaseFails: true}, true, notCaused + ": main fails the same way, so it needs a fix there."},
+		"the branch has newer commits":     {actions, worker.RedCommit{}, true, notCaused + ". The branch has newer commits since, and CI runs on those."},
+		"the call reran other CI":          {nil, worker.RedCommit{Done: "A rerun of test passed."}, false, notCaused + ". A rerun of test passed."},
+		"nobody reran other CI":            {nil, worker.RedCommit{}, false, notCaused + ". Someone needs to rerun test."},
+		"GitHub Actions and other CI fail": {actions, worker.RedCommit{Done: "A rerun of lint passed."}, false, notCaused + ". Someone needs to rerun suites. A rerun of lint passed."},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f, task, wt, red := redTask(t)
-			f.fakes.change(func() { c.ready(&f.fakes.gh, wt) })
-			c.says.Commit, c.says.Why = red, flaky
-			if started := f.driveTurns(t, task, takingTurns(t, explains(c.says))); len(started) != 1 {
-				t.Errorf("crew made %d calls, want one", len(started))
+			f, task, wt := withUserTask(t)
+			head := wt.git("rev-parse", "HEAD")
+			for _, r := range c.runs {
+				r.Head = head
+				f.fakes.gh.Runs = append(f.fakes.gh.Runs, r)
 			}
-			f.wantSettled(t, task, []string{"CIRed", "Explained", moveHandedOver}, []string{aCIComment(red, flaky, c.done)}, 0)
+			if c.movedOn {
+				wt.git("commit", "--quiet", "--allow-empty", "-m", "Say more")
+			}
+			got, err := driver{Crew: f.Crew, task: task}.doneAbout(RedCI{Head: shortSHA(head), Checks: []string{"test"}}, c.says)
+			if err != nil || got != c.want {
+				t.Errorf("doneAbout gave %q and %v, want %q", got, err, c.want)
+			}
+		})
+	}
+}
+
+// The PR is told how every red or rerun workflow stands, so none hides another.
+func TestRerunsTold(t *testing.T) {
+	run := func(workflow string, attempt int, status, conclusion string) ciRun {
+		return ciRun{ID: 7, Workflow: workflow, Attempt: attempt, Status: status, Conclusion: conclusion}
+	}
+	red, passed := run("suites", 1, "completed", "failure"), run("docs", 1, "completed", "success")
+	for name, c := range map[string]struct {
+		runs []ciRun
+		want string
+	}{
+		"no runs":                     {nil, ""},
+		"a first attempt that passed": {[]ciRun{passed}, ""},
+		"nobody reran it":             {[]ciRun{red, passed}, "Someone needs to rerun suites."},
+		"one workflow is red twice":   {[]ciRun{red, red}, "Someone needs to rerun suites."},
+		"a rerun passed":              {[]ciRun{run("suites", 2, "completed", "success")}, "A rerun of suites passed."},
+		"a rerun failed":              {[]ciRun{run("suites", 2, "completed", "failure")}, "A rerun of suites failed again, so it's waiting on a person."},
+		"a rerun is going":            {[]ciRun{run("suites", 2, "in_progress", "")}, "A rerun of suites is still going."},
+		"a rerun was cancelled":       {[]ciRun{run("suites", 2, "completed", "cancelled")}, "A rerun of suites didn't finish, so it's waiting on a person."},
+		"a rerun waits for approval":  {[]ciRun{run("suites", 2, "waiting", "")}, "A rerun of suites didn't finish, so it's waiting on a person."},
+		"GitHub doesn't name them":    {[]ciRun{{ID: 8, Attempt: 1, Conclusion: "failure"}, {ID: 9, Attempt: 1, Conclusion: "failure"}}, "Someone needs to rerun workflow run 8, workflow run 9."},
+		"each stands in its own way": {[]ciRun{
+			run("lint", 2, "completed", "success"), run("mac", 2, "in_progress", ""), run("deploy", 2, "waiting", ""),
+			run("e2e", 2, "completed", "failure"), red, run("build", 1, "completed", "failure"),
+		}, "Someone needs to rerun suites, build. A rerun of e2e failed again, so it's waiting on a person. " +
+			"A rerun of deploy didn't finish, so it's waiting on a person. A rerun of mac is still going. A rerun of lint passed."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := rerunsTold(c.runs); got != c.want {
+				t.Errorf("rerunsTold gave %q, want %q", got, c.want)
+			}
 		})
 	}
 }
@@ -418,8 +454,9 @@ func TestCICommentFollowsItsTemplate(t *testing.T) {
 	}
 	template := strings.Join(strings.Fields(string(file)), " ")
 	said := []string{fmt.Sprintf(baseFails, "<base>")}
-	for _, stands := range []string{newerCommits, fmt.Sprintf(needsRerun, "<check>, <check>"), rerunPassed, rerunFailed, rerunGoing, rerunUnfinished} {
-		said = append(said, notTheBranch+stands)
+	said = append(said, notTheBranch+newerCommits, notTheBranch+fmt.Sprintf(needsRerun, "<check>, <check>"))
+	for _, rerun := range []string{rerunPassed, rerunFailed, rerunGoing, rerunUnfinished} {
+		said = append(said, notTheBranch+fmt.Sprintf(rerun, "<check>"))
 	}
 	for _, s := range said {
 		if !strings.Contains(template, `"`+s+`"`) {

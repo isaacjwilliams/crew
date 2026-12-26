@@ -26,9 +26,9 @@ Return either a `result` or a `question`, never both. Before you return either, 
   - `done`: when `branch_caused` is true, what fixed it, and never empty: "Fixed in <short sha>: <what changed, in a line>." When it's false, crew's own words come first in the comment. They say that nothing in the PR caused it, then the first of these that holds:
     - `{{BASE}}` fails the same way and needs a fix there (`base_fails`);
     - the branch has newer commits, and CI runs on those;
-    - which GitHub Actions workflows someone needs to rerun, or how the rerun someone already asked for went.
+    - which GitHub Actions workflows someone needs to rerun, and how each rerun someone already asked for went.
 
-    So give only what that leaves out: how your rerun of other CI went ("A rerun of <check> passed." or "<check> failed again when it was rerun, so it's waiting on a person."), and each red check outside GitHub Actions that nobody reran ("Someone needs to rerun <check>."). An empty string when there's nothing to add. If crew has nothing to say of GitHub Actions either, the comment then says that someone needs to rerun the failed checks.
+    So give only what that leaves out: how your rerun of other CI went ("A rerun of <check> passed." or "A rerun of <check> failed again, so it's waiting on a person."), and each red check outside GitHub Actions that nobody reran ("Someone needs to rerun <check>."). An empty string when there's nothing to add. If crew has nothing to say of GitHub Actions either, the comment then says that someone needs to rerun the failed checks.
 
 `question`, in place of a result, when you need a decision from the user. Say what you found, the options you see and which you recommend. Leave it out when you return a result. crew records the question and stops the task until it's answered, then gives you the answer. Return one when the branch caused it and the fix would cross a bound (your profile's "Stay in scope"), when you can't make the checks pass, or when the step needs anything irreversible.
 
