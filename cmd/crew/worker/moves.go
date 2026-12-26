@@ -16,7 +16,7 @@ package worker
 // Abandon: the lead abandons the task.
 func (ongoing) Abandon() Abandoned { return Abandoned{} }
 
-// Merged: GitHub says the PR merged.
+// Merged: GitHub says the PR merged, or the lead marks a task with no PR merged.
 func (withPR) Merged() Delivered { return Delivered{} }
 
 // RiskRaised: the task's risk was raised to high before its first hand-over, with

@@ -297,7 +297,7 @@ type (
 	}
 	Answered struct {
 		Replies     []Reply    `json:"replies"`
-		Decided     []Decided  `json:"decided,omitempty"`      // findings left for the user that a comment decides
+		Decided     []Decided  `json:"decided,omitempty"`      // what a comment decides about findings not wholly fixed
 		Split       *SplitPlan `json:"split,omitempty"`        // pieces proposed because a comment asked for a split
 		SplitChosen bool       `json:"split_chosen,omitempty"` // a comment chose them
 	}
@@ -310,8 +310,10 @@ type (
 		Commits []Commit `json:"commits,omitempty"`
 	}
 	Decided struct {
-		Finding  string `json:"finding"` // N.k
-		Decision string `json:"decision"`
+		Finding string `json:"finding"` // N.k
+		// Either the decision, or Undone to take back one the user didn't make.
+		Decision string `json:"decision,omitempty"`
+		Undone   bool   `json:"undone,omitempty"`
 	}
 	CIExplained struct {
 		Commits []RedCommit `json:"commits"` // each commit CI is red on, once

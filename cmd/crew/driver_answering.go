@@ -6,6 +6,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
@@ -64,10 +65,102 @@ func answersByComment(records []Record) map[string]string {
 	return answers
 }
 
+// findingsWaiting lists the defects that wait on the user, for Answering's call to
+// tell whether a comment decides one. Each has all the findings that a decision on it
+// goes on (userDecisions), oldest first and the later ones under the first, so the
+// last says how the defect stands.
+func findingsWaiting(t Task) (string, error) {
+	records, err := t.Records()
+	if err != nil {
+		return "", err
+	}
+	var told []string
+	for _, history := range defectHistories(wholeReviews(records)) {
+		if !history.awaitsUser() {
+			continue
+		}
+		indent := ""
+		for _, f := range history.decidable() {
+			told = append(told, fmt.Sprintf("%s- `%s` %s: %s", indent, f.name(), f.Finding().Title, f.outcome.Outcome().sentence()))
+			indent = "  "
+		}
+	}
+	if len(told) == 0 {
+		return "None.", nil
+	}
+	return strings.Join(told, "\n"), nil
+}
+
+// userDecisions are the records of the decisions a return gives or takes back. Each
+// goes on every finding of the defect that a decision can be on, so they all stand
+// alike, whichever the return names. It fails with every reason to refuse one. The
+// move asks again, so no reason may rest on the decisions on record: crew user-decided
+// can change those while the replies wait on GitHub. checkTakenBack has the one
+// that does.
+func userDecisions(t Task, records []Record, decided []worker.Decided) ([]Payload, error) {
+	var payloads []Payload
+	var errs []error
+	refuse := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
+
+	reviews := wholeReviews(records)
+	decidedAs := map[string]string{} // a finding's ID → the finding by which the return decides its defect
+	for _, d := range decided {
+		named, err := findingRecord(t, reviews, d.Finding)
+		if err != nil {
+			refuse("it decides a finding crew can't find: %w", err)
+			continue
+		}
+		switch {
+		case named.outcome == nil:
+			refuse("it decides finding %s, which has no outcome recorded", d.Finding)
+			continue
+		case !named.decidable():
+			refuse("it decides finding %s, which was wholly fixed: %s", d.Finding, named.outcome.Outcome().sentence())
+			continue
+		case decidedAs[named.ID] != "":
+			refuse("it decides one defect twice, as finding %s and as finding %s", decidedAs[named.ID], d.Finding)
+			continue
+		}
+		decision := oneLine(d.Decision)
+		findings := historyOfDefect(reviews, named.ID).decidable()
+		switch { // a refused entry still counts below, so a second one for the defect is refused too
+		case d.Undone && decision != "":
+			refuse("it both decides finding %s and takes its decision back (undone)", d.Finding)
+		case !d.Undone && decision == "":
+			refuse("its decision on finding %s is empty (decision)", d.Finding)
+		}
+		for _, f := range findings {
+			decidedAs[f.ID] = d.Finding
+			payloads = append(payloads, &UserDecided{Finding: f.ID, Decision: decision, Undone: d.Undone})
+		}
+	}
+	return payloads, errors.Join(errs...)
+}
+
+// checkTakenBack fails when a return takes back the decision on a defect that has
+// none: it may have named the wrong finding, and the mistaken decision would stand.
+// It leaves a finding that can't be decided to userDecisions.
+func checkTakenBack(t Task, records []Record, decided []worker.Decided) error {
+	var errs []error
+	reviews := wholeReviews(records)
+	for _, d := range decided {
+		named, err := findingRecord(t, reviews, d.Finding)
+		if !d.Undone || err != nil || !named.decidable() {
+			continue
+		}
+		hasDecision := func(f recordedFinding) bool { return f.decided != nil }
+		if !slices.ContainsFunc(historyOfDefect(reviews, named.ID).decidable(), hasDecision) {
+			errs = append(errs, fmt.Errorf("it takes back the decision on finding %s, which has none", d.Finding))
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // checkAnswered checks that a return replies once to each comment in hand, and
-// to no other. Whether a reply is right is the agent's to say. It refuses the
-// fields crew does nothing with yet, so what the user asked for isn't lost there.
-func checkAnswered(_ driver, records []Record, r worker.Answered) error {
+// to no other, and that crew can record each decision it gives. Whether a reply is
+// right is the agent's to say. It refuses the fields crew does nothing with yet, so
+// what the user asked for isn't lost there.
+func checkAnswered(d driver, records []Record, r worker.Answered) error {
 	var errs []error
 	refuse := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
 
@@ -96,9 +189,8 @@ func checkAnswered(_ driver, records []Record, r worker.Answered) error {
 			refuse("it has no reply to %s", cm.key())
 		}
 	}
-	if len(r.Decided) > 0 {
-		refuse("it sets decided, which crew does nothing with yet. Record the user's decision with crew user-decided, and leave decided out")
-	}
+	_, err := userDecisions(d.task, records, r.Decided)
+	errs = append(errs, err, checkTakenBack(d.task, records, r.Decided))
 	if r.Split != nil || r.SplitChosen {
 		refuse("it sets split or split_chosen, which crew does nothing with yet. Return a question about the split instead")
 	}

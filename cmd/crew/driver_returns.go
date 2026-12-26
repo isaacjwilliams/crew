@@ -105,7 +105,14 @@ var readingOf = func(step worker.Step) reading {
 		return readResult(checkReport, func(*returned, worker.Report) {})
 	case worker.Answering:
 		return readResult(checkAnswered, func(got *returned, r worker.Answered) {
-			got.next = func(driver) (stepMove, []Payload, error) { return stepMove{"Answered", s.Answered(r)}, nil, nil }
+			got.next = func(d driver) (stepMove, []Payload, error) {
+				records, err := d.task.Records()
+				if err != nil {
+					return stepMove{}, nil, err
+				}
+				decisions, err := userDecisions(d.task, records, r.Decided)
+				return stepMove{"Answered", s.Answered(r)}, decisions, err
+			}
 			got.work = func(d driver) error { return d.postReplies(r.Replies) }
 		})
 	case worker.FixingCI:

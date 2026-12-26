@@ -141,7 +141,7 @@ For every call, crew checks that the return decodes into its result type (a work
 | `WithUser` | waits: pr-open | crew reads GitHub (`crew sync`, `crew feedback`), git and the ledger for its outside moves | | |
 | `MergingBase` | crew's own | crew takes any commits only origin's copy of the branch has, merges `origin/<base>`, and commits and pushes a clean merge. What it can't merge itself goes to `Resolving` with why, and nothing published: a conflict, uncommitted changes in the way, a worktree off its branch, a merge left half-made. When origin's copy is ahead then, as it is when something gets in the way only while crew pushes, the call is told to bring that in first. It makes the merge commit outside the worktree, so the repo's commit hooks don't run on it, and moves the branch here to it only once origin has it. When the task gets another base before the push starts, crew drops the merge and starts over with the new one. A commit made here during the push leaves the two branches diverged, for a person | | |
 | `FixingCI` | changes code, or settles red CI with a rerun and no change (a flaky job the branch didn't cause) | session diagnoses and fixes; crew reruns the failed jobs once (`gh run rerun --failed`) when the return says the branch didn't cause it, waits until they've finished (`gh run list`, read again by each driver), and posts why on the PR, laid out as `templates/ci-comment.md` | a fix moved the head; after a rerun, the checks' state from GitHub | `BranchCaused`, for each red commit: the diagnosis is judgment. A wrong "not the branch" costs one rerun, and CI fails again, so it can't hide a defect |
-| `Answering` | changes code, or settles a comment without a change | session; crew posts the return's replies when `REPLY_TO_THREADS` is yes, each tagged with its comment's kind and ID, and records a `user_decided` for each decision | a reply for every comment in the rounds it took up, whatever `REPLY_TO_THREADS` says; each decision names a finding left for the user; a `Split`'s pieces are on the branch and cover its commits | that each reply is right; `crew react` 🚀 sent as work started |
+| `Answering` | changes code, or settles a comment without a change | session; crew posts the return's replies when `REPLY_TO_THREADS` is yes, each tagged with its comment's kind and ID, and records a `user_decided` for each decision, or for taking one back, on every finding of its defect that wasn't wholly fixed | a reply for every comment in the rounds it took up, whatever `REPLY_TO_THREADS` says; each decision names a finding that has an outcome and wasn't wholly fixed, as far as its record shows, no two are of one defect, and one taken back was on record when the call returned; a `Split`'s pieces are on the branch and cover its commits | that each reply is right; `crew react` 🚀 sent as work started |
 | `Restacking` | crew's own | crew, in the worktree once it's clean: the rebase, then crew's push, with a lease and only over commits the branch here has held ([Who pushes](#when-origin-is-out-of-reach)), a retarget and `base` when the restack needs them. A task given another base (`base_given`) comes here too while its branch may hold its old parent's commits. `ResolvingRestack` moves it, and the call goes on record (`base_call`). crew tries the rebase itself first when it loses nobody's work: nobody has moved the branch, the old parent merged, and the new base has its work | `git log <onto>..HEAD` holds only the task's commits; origin has the rebased head | |
 | `ResolvingRestack` | changes code | side: role `implementer`, model `Light`, as today's restack session | the head is on the new base; no conflict markers in the diff | that the resolution keeps both sides' behaviour, and that the project's checks pass: CI checks them, and `JudgingResolution` judges the resolution when a review has read the branch |
 | `JudgingResolution` | judges | side: no role, model `Light`, with its instructions in the prompt: no agent definition fits so narrow a look. It reads only the resolution: the merge's remerge-diff (`git show --remerge-diff`), or the rebase's range-diff against the head before it. crew posts its verdict on the PR from the return: what conflicted, how it was settled, and review or not, and why | it changes nothing, so the head hasn't moved; `Conflicts`, `Settled` and `Why` aren't empty | `NeedsReview`: whether the resolution needs a review is the step's judgment. A wrong "no review" is on the PR in the verdict, where the user reads it |
@@ -399,7 +399,7 @@ If the turn doesn't end in time, crew ends the group anyway: SIGTERM leaves the 
 
 ### How commands reach the driver
 
-A sketch of the mechanics. The driver listens on `runs/<project>/<task>/drive.sock`, a Unix socket (a Mac limits its path to 104 bytes; a home whose path makes it longer uses a short name under `$TMPDIR` instead). A command writes one JSON line and reads one back, saying what the driver did ("stopped call c7, reviewing"; "the note waits for the next call"). The driver reads the socket in the same loop as the call's output, so it acts at once, not at its next read of the ledger.
+A sketch of the mechanics. The driver listens on `runs/<project>/<task>/drive.sock`, a Unix socket (a Mac limits its path to 104 bytes; a home whose path makes it longer uses a short name in `/tmp` instead, never in `$TMPDIR`, which a command and its driver may each have their own of). A command writes its order as one JSON line. The driver answers at once that it has the order, and the command says that it knows. Only then may the driver act. So a command that gives up before that knows its order will never be done, and one whose driver exits after that says it can't tell what was done. Once the driver has acted, it replies with what it did ("stopped call c7, reviewing"; "the note waits for the next call"), or why it did nothing. The driver looks for orders in the same loop as the call's output, so it acts at once, not at its next read of the ledger. It answers every order it has before it exits.
 
 | When the command comes | What happens |
 |---|---|
@@ -861,7 +861,7 @@ type (
 	}
 	Answered struct {
 		Replies     []Reply    `json:"replies"`
-		Decided     []Decided  `json:"decided,omitempty"`      // findings left for the user that a comment decides
+		Decided     []Decided  `json:"decided,omitempty"`      // what a comment decides about findings not wholly fixed
 		Split       *SplitPlan `json:"split,omitempty"`        // pieces proposed because a comment asked for a split
 		SplitChosen bool       `json:"split_chosen,omitempty"` // a comment chose them
 	}
@@ -873,8 +873,10 @@ type (
 		Commits []Commit `json:"commits,omitempty"`
 	}
 	Decided struct {
-		Finding  string `json:"finding"` // N.k
-		Decision string `json:"decision"`
+		Finding string `json:"finding"` // N.k
+		// Either the decision, or Undone to take back one the user didn't make.
+		Decision string `json:"decision,omitempty"`
+		Undone   bool   `json:"undone,omitempty"`
 	}
 	CIExplained struct {
 		Commits []RedCommit `json:"commits"` // each commit CI is red on, once
@@ -919,7 +921,7 @@ type (
 
 ### Results that crew records
 
-`GatheringEvidence`, `SecurityReviewing`, `Reviewing` and `AddressingReview` return what goal 002's records hold, and crew writes the records from the return, in the same commit as the move: [The steps](#the-steps) names the records each step's return gives, and `Answering`'s gives a `user_decided` for each of the user's decisions on findings left for them. The `outcome` record gains what was done as fields (`Handling`), which stand in place of its words, the author's `Verdict` and `Severity`, and the finding it's matched with; the `finding` keeps the reviewers' own severity, so both judgments stay on record, and every reader takes one effective severity, the outcome's when there is one and the finding's otherwise (`recordedFinding.judged` is that rule, applied once, where a finding is read with its outcome, so `Clean()`, `crew show`'s lines, the pass summary and the statistics all take it; the labels the author kept go the same way), with the reviewers' own severity kept beside it, so a should fix the author lowers with evidence doesn't spend another review. The `finding` also gains the reviewer that raised it, its words and where it points, and the `automated_review` what each run of Codex cost. The record kinds are goal 002's, with the new fields above and the `security_review`'s text [below](#results-that-crew-records). The bigger change is who writes them. Goal 002 has the worker write them as it goes, with `crew record-evidence`, `crew record-security-review`, `crew automated-review`, `crew finding`, `crew outcome` and `crew user-decided`. I looked for a reason to keep that, and none holds:
+`GatheringEvidence`, `SecurityReviewing`, `Reviewing` and `AddressingReview` return what goal 002's records hold, and crew writes the records from the return, in the same commit as the move: [The steps](#the-steps) names the records each step's return gives, and `Answering`'s gives a `user_decided` for each of the user's decisions on findings that weren't wholly fixed, and for each one it takes back. The `outcome` record gains what was done as fields (`Handling`), which stand in place of its words, the author's `Verdict` and `Severity`, and the finding it's matched with; the `finding` keeps the reviewers' own severity, so both judgments stay on record, and every reader takes one effective severity, the outcome's when there is one and the finding's otherwise (`recordedFinding.judged` is that rule, applied once, where a finding is read with its outcome, so `Clean()`, `crew show`'s lines, the pass summary and the statistics all take it; the labels the author kept go the same way), with the reviewers' own severity kept beside it, so a should fix the author lowers with evidence doesn't spend another review. The `finding` also gains the reviewer that raised it, its words and where it points, and the `automated_review` what each run of Codex cost. The record kinds are goal 002's, with the new fields above and the `security_review`'s text [below](#results-that-crew-records). The bigger change is who writes them. Goal 002 has the worker write them as it goes, with `crew record-evidence`, `crew record-security-review`, `crew automated-review`, `crew finding`, `crew outcome` and `crew user-decided`. I looked for a reason to keep that, and none holds:
 
 - **"A call that's stopped or cut short keeps what it recorded."** It keeps it anyway. A stopped call is released, and a cut-short one runs again, each resuming the same session, whose transcript holds what the call had done (L9, L14). The work is lost only when `sessionFor` starts the next call afresh: on another host, with another model, or cold. That's rare ([Measurements](#measurements): work lost when a call stops partway). The costly loss would be a review, whose reviewers would run again. This plan once judged a step boundary between a review and its outcomes not worth its cost; Isaac's rule for steps settled it the other way ([decided](#whats-decided-and-whats-a-sketch), 2026-12-12), so crew records a review's findings before any fix ([Stops partway](#stops-partway)). Because the reviewers are side calls, the boundary isn't the worker's.
 - **"Evidence builds up criterion by criterion over a long call."** crew decides from the evidence only once it's whole, at the move. Until then it's the call's work in progress, and the transcript holds it.
@@ -1400,16 +1402,17 @@ func Lost(s Step, host string, missing []LostCommit) LostWork {
 
 // once and withPR (Step types) carry two more outside moves:
 //   once.Abandon   → Abandoned: the lead abandons the task
-//   withPR.Merged  → Delivered: GitHub says merged (pr_state, from crew sync)
+//   withPR.Merged  → Delivered: GitHub says merged (pr_state, from crew sync),
+//                    or the lead marks a task with no PR merged (crew set)
 ```
 
-Outside moves make no call of their own: crew reads the ledger (an answer, an abandon, a dispatch), GitHub through `crew sync` (a merge, red CI, a conflict, comments), git (a parent that moved, work a lost machine took with it) or the driver's socket (a stop, a release). A pause makes no move at all: it ends calls, and the step stays as it was. Nor does a note.
+Outside moves make no call of their own: crew reads the ledger (an answer, an abandon, a merge of a task with no PR, a dispatch), GitHub through `crew sync` (a merge, red CI, a conflict, comments), git (a parent that moved, work a lost machine took with it) or the driver's socket (a stop, a release). A pause makes no move at all: it ends calls, and the step stays as it was. Nor does a note.
 
 No move is started by the worker or by a hook, nor by the crew commands a worker still runs ([Results that crew records](#results-that-crew-records)).
 
 **A step that's turned off is still entered.** `Exhaling.Skipped`, `Observing.Skipped` and `SecurityReviewing.Skipped` make no call. The `stepped` record still shows the step was passed, which is what 081 and 083 want to count.
 
-**With `pr_mode` none there's no PR.** The task goes through `GatheringEvidence.AllHeldNoPR`, and waits in `WithUser` with no PR, as a pr-open task with none does today, until the lead moves it on. Its `withPR` moves never fire, since GitHub has no PR to report on.
+**With `pr_mode` none there's no PR.** The task goes through `GatheringEvidence.AllHeldNoPR`, and waits in `WithUser` with no PR, as a pr-open task with none does today, until the lead marks it merged with `crew set`. The driver then makes the move `Merged`.
 
 ### What the compiler rejects
 
@@ -1452,7 +1455,7 @@ exit 1
 - **Which call a stop holds.** A stop that comes while crew runs a step of its own holds the next call ([Watching and steering a call](#watching-and-steering-a-call)). Which step makes it depends on the move crew makes, so the driver keeps the stop until it reaches a `Caller` and passes that one to `Stop`.
 - **A call's return.** Its JSON is held to the schema by the agent (`--json-schema`, for Claude Code), then decoded into the result type by crew. A return that fails that check ([The steps](#the-steps)) is refused, and the step's call runs again (see [What crew checks](#what-crew-checks-of-a-result)).
 - **The rules around dispatch:** paused, `MAX_WORKERS`, a goal's slots, dependencies and go-aheads stay where they are, in `dispatchChecks`. They decide whether `Implementing` starts at all, from values.
-- **Status changes by hand.** `crew set TASK status` stays for the lead's own statuses (draft, ready, abandoned). For a task the machine holds, it's refused with the move to use instead.
+- **Status changes by hand.** `crew set TASK status` stays as it is for a task the machine doesn't hold. For one it holds, `crew set` only abandons the task, takes an abandon back until the driver has made the last move, and marks as merged a task that's with the user and has no PR. It refuses any other status, and says what can be done instead.
 
 ### How each move is tested
 
@@ -1526,11 +1529,11 @@ Every fact a move is decided from today, built from what `tickTask` (with `moved
 | pr-open | `status` record, from `crew hand-over` | worked out: `WithUser` |
 | addressing-feedback | `status` record, from followup | worked out: any step at work after the first hand-over |
 | reported | none: a spike goes from working to done | worked out: `WithReader`. Neither in flight nor finished: the worker is through, and nothing that follows the spike may go yet. `crew status` lists it as a report to read, as it does a done spike not dismissed yet, until `crew dismiss` or until it's abandoned |
-| merged | `status` record, from `crew sync` | the same record, then `Delivered`, by the move `Merged` |
+| merged | `status` record, from `crew sync`, or from `crew set` for a task with no PR | the same record, then `Delivered`, by the move `Merged` |
 | done | `status` record, from a spike's hand-over | worked out: `Delivered`, by the move `Dismissed` |
 | abandoned | `status` record, the lead's | the same record, then `Abandoned`, by the move `Abandon` |
 
-`Status()` works out the status of a task on the machine from its records each time (`statusFromRecords`). A merge or an abandon on record comes first: it counts from when it's recorded, and the driver makes the task's last move only later. Otherwise the newest `stepped` record gives the status. Those two ends are the only `status` records such a task's status goes by: `crew sync` writes a merge, and `crew set` an abandon.
+`Status()` works out the status of a task on the machine from its records each time (`statusFromRecords`). A merge or an abandon on record comes first: it counts from when it's recorded, and the driver makes the task's last move only later. Otherwise the newest `stepped` record gives the status. Those two ends are the only `status` records such a task's status goes by. A merge is written by `crew sync`, or by `crew set` for a task with no PR. An abandon is written by `crew set`. A later `status` record that takes the abandon back leaves the task with its step's status again. `crew set` writes that one too, and refuses it once the driver has made the last move.
 
 When a status changed is worked out the same way (`StatusHistory`): the task's `status` records up to its first step, then each step that gave it another status, and then the record of its merge or abandon. A move between two steps of one status is no change, and nor is the driver's last move, which can come many minutes after the merge. Go-aheads, `crew stats`, `crew costs`, the gardener and the "now" line on a task's row all go by this history.
 
@@ -1800,6 +1803,8 @@ Per kind of move:
 
 A merge or abandon while a call runs: the driver, which reads the ledger while it waits, ends the call (`cut_short`) and makes the move; if the driver had died, the next one does. What the call returned is dropped, since its work, a push say, could bring back a branch GitHub deleted. An abandoned task's call isn't resumed. A merge or abandon of a `Stopped` task runs no call, so it only makes the move.
 
+An abandon the user takes back: the driver asks again, with the ledger lock held, before it makes the last move, so the task stays at its step and the driver carries on there. A call crew ended for the abandon stays `cut_short`, even when the user took the abandon back while the call was ending, so it isn't one of its step's tries.
+
 A stop or a release is a move like the others: one commit, made by whoever holds the driver lock. The driver commits `Stopped` before it interrupts the call, so a crash between the two leaves a task nothing restarts, and the next driver ends the call (the row above).
 
 ### A return that may not be the last
@@ -1831,7 +1836,7 @@ One release cuts over ([decided](#whats-decided-and-whats-a-sketch)). The driver
 | 5 | The driver | `crew drive`'s loop, unregistered: the driver lock, the socket, the ledger read, stops partway, crew's checks of a result, the retry limit, and crew's own steps (`CheckingSize`, `MergingBase`, `Restacking`, `Retargeting`, `HandingOver` with its refresh of the PR body's Evidence), crew's push, the evidence clone's push, and the waits on origin ([When origin is out of reach](#when-origin-is-out-of-reach)) | ~1,150: it may split at crew's own steps | none |
 | 6a | Rounds: conflicts and CI | `WithUser`'s `Conflict` and `CIRed` moves, `FixingCI`, `Resolving`, and `JudgingResolution` with its verdict on the PR, before the hand-over and after it; the hand-over's check of a stale review goes, and `staleReview` stays for `nextReviewRange` | ~600 | none |
 | 6b | Rounds: comments and review requests | `Answering` (with a split asked for on the PR), `Reviewing` and `AddressingReview` for a requested pass, `GatheringEvidence.AllHeldNoPR` and `FixingEvidence`; crew posts replies (tagged per comment, so a second run posts none) and summaries, and records the evidence, the review with its findings' outcomes, and the user's decisions from the returns ([Results that crew records](#results-that-crew-records)) | ~1,100: it may split at `Reviewing` | none |
-| 7a | The first run, to the PR | `Implementing` to `OpeningPR` as calls and crew's steps: the judging steps (`Observing`, `SecurityReviewing`, `GatheringEvidence`) each with the fixing step that follows (`AddressingObserver`, `AddressingSecurity`, `FixingEvidence`), the `security_findings` recorded from the judging return and the `security_review` from the fixing one (or from a judging return that found nothing), what's said with `--review` told to the worker's next call, which isn't the observer's, and the step prompts as new files: `implementer.md` stays as it is until the cutover (review-plan item 20) | ~1,050: it may split at the observer | none |
+| 7a | The first run, to the PR | `Implementing` to `OpeningPR` as calls and crew's steps: the judging steps (`Observing`, `SecurityReviewing`, `GatheringEvidence`) each with the fixing step that follows (`AddressingObserver`, `AddressingSecurity`, `FixingEvidence`), the `security_findings` recorded from the judging return and the `security_review` from the fixing one (or from a judging return that found nothing), what's said with `--review` told once to each worker session, up to the call that writes the PR's text, and the step prompts as new files: `implementer.md` stays as it is until the cutover (review-plan item 20) | ~1,050: it may split at the observer | none |
 | 7b | The first run: automated review and hand-over | `Reviewing`'s pass and `AddressingReview`, the pass's endings and the PR's list of fixes no review read ([A review pass](#a-review-pass)), the first `HandingOver` and `gh pr ready` | ~700 | none |
 | 7c | Spikes | `Trying` and its conclusion, and `WithReader`, which `crew dismiss` ends | ~300 | none |
 | 8 | Watching and steering | `crew attach`'s live view (its model and keys), the socket's client, and stop, release and notes in the driver | ~600 | none |

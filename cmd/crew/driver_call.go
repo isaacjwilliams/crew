@@ -47,7 +47,7 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(d.runsDir(), 0o755); err != nil {
+	if err := os.MkdirAll(d.runsDir(d.task), 0o755); err != nil {
 		return err
 	}
 	var call Record
@@ -100,8 +100,8 @@ func (d driver) mayCall() error {
 	return d.heldByLimit(p.Name)
 }
 
-// runsDir holds the output of the task's calls, and its drive.log.
-func (d driver) runsDir() string { return d.path("runs", d.task.Project(), d.task.ID()) }
+// runsDir holds the output of t's calls, and its drive.log.
+func (c *Crew) runsDir(t Task) string { return c.path("runs", t.Project(), t.ID()) }
 
 // spec is what the call on record runs as, but for its prompt and its schema. It
 // comes from the call's record and the task, so a driver that didn't start the
@@ -125,7 +125,7 @@ func (d driver) spec(call Record) agent.Spec {
 		Model:   called.Model,
 		Effort:  called.Effort,
 		Dirs:    dirs,
-		Output:  filepath.Join(d.runsDir(), call.ID+".jsonl"),
+		Output:  filepath.Join(d.runsDir(d.task), call.ID+".jsonl"),
 		Group:   proc.Group{Name: "crew-call-" + d.task.ID() + "-" + call.ID, Dir: dir},
 	}
 }
@@ -159,7 +159,8 @@ func stepOf(records []Record, call Record) *Stepped {
 // (stay), or waits on the lead about what the call left (askAboutEdits). Once the
 // task is over, the call counts as cut short however it ended, and what it
 // returned is dropped: its step's work, a push say, could bring back a branch
-// GitHub deleted.
+// GitHub deleted. A call that died or failed counts as cut short too when the user
+// abandoned the task while it ran, even once they've taken that back.
 //
 // A call that didn't return has its end on record only once nothing it started
 // runs, so no other call starts beside what it left. What a call that returned
@@ -168,9 +169,16 @@ func stepOf(records []Record, call Record) *Stepped {
 // branch goes with its call. (pickUp has ended what its call left by now.)
 func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) error {
 	ended.Call, ended.Usage = call.ID, spentAlone(p.records, call.Called().Session, ended.Usage)
-	over, err := d.overNow()
+	records, err := d.task.Records()
 	if err != nil {
 		return d.noEnd(p.step, call, err)
+	}
+	over := endOfTask(records)
+	// A call crew ends for an abandon looks as if it died or failed. By now the user
+	// may have taken the abandon back, and the driver that ended the call may be gone.
+	// So any abandon since the call began cuts it short.
+	if over == nil && (ended.Outcome == callDied || ended.Outcome == callFailed) {
+		over = endSince(records, call)
 	}
 	if over != nil {
 		ended.Outcome, ended.Why = callCutShort, over.why
@@ -179,9 +187,8 @@ func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) 
 	if s, ok := p.step.(worker.Reviewing); ok {
 		return d.finishReviewer(p, s, call, ended, got)
 	}
-	gaveReturn := ended.Outcome == callReturned || ended.Outcome == callRefused
 	inCopy := worksInCopy(*call.Called())
-	if inCopy || !gaveReturn {
+	if inCopy || !ended.gaveReturn() {
 		if err := endAll(d.spec(call).Group); err != nil {
 			return d.noEnd(p.step, call, err)
 		}
@@ -191,7 +198,7 @@ func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) 
 			return d.noEnd(p.step, call, err)
 		}
 	}
-	if gaveReturn {
+	if ended.gaveReturn() {
 		ended = d.check(p, call, ended, got)
 	} else {
 		// Read only now, since what the call left could commit until it ended.

@@ -132,11 +132,13 @@ func reviewLines(reviews []recordedReview) []string {
 				}
 				out = append(out, f.Finding().raisedLines(as)...)
 			}
+			var decisions []string
 			for _, f := range raised {
 				if f.decided != nil {
-					out = append(out, "    - the user decided: "+f.decided.UserDecided().Decision)
+					decisions = append(decisions, "    - the user decided: "+f.decided.UserDecided().Decision)
 				}
 			}
+			out = append(out, slices.Compact(decisions)...) // matched findings can hold the same one
 		}
 		// The review's record says how many findings it has; the skill records
 		// each one after it.

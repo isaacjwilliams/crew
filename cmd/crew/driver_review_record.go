@@ -40,7 +40,7 @@ func (d driver) recordReview(step worker.Reviewing, reviewed worker.Reviewed) er
 				review.Number, review.Replaces = newest.AutomatedReview().Number, newest.ID
 			}
 		}
-		id, reviews, judged := add(&review).ID, wholeReviews(records), recordedReviews(records)
+		id, reviews := add(&review).ID, wholeReviews(records)
 		for i, f := range reviewed.Findings {
 			finding := Finding{Review: id, Number: i + 1, Title: oneLine(f.Title), Severity: Severity(f.Severity),
 				Reviewer: f.Reviewer, Place: f.Place, Text: f.Text, PreExisting: f.PreExisting}
@@ -49,7 +49,7 @@ func (d driver) recordReview(step worker.Reviewing, reviewed worker.Reviewed) er
 				if err != nil {
 					return err
 				}
-				finding = finding.repeating(latestOfDefect(judged, named.ID))
+				finding = finding.repeating(latestOfDefect(reviews, named.ID))
 			}
 			add(&finding)
 		}
@@ -70,30 +70,12 @@ func reviewMove(step worker.Reviewing, reviewed worker.Reviewed) stepMove {
 }
 
 // latestOfDefect is the last finding raised of the defect that the finding named, by
-// its ID, is about, since how that one was settled is what stands. When the last
+// its ID, is of, since how that one was settled is what stands. When the last
 // review to raise it has several matched findings of it, that's the first of them.
-// Findings are of one defect when one repeats the other or the author matched them,
-// however many steps that takes. A mark the author rejected doesn't count: judged leaves it out.
 // reviews go oldest first.
-func latestOfDefect(reviews []AutomatedReview, named string) Finding {
-	latest := map[string]Finding{} // a finding's ID → the last finding raised of its defect
-	for _, review := range reviews {
-		for _, f := range review.Findings {
-			var superseded []string // the last findings, before f, of the defects it repeats
-			for _, one := range f.ofDefect() {
-				if last, repeats := latest[one.Repeats]; repeats {
-					superseded = append(superseded, last.ID)
-				}
-				latest[one.ID] = f
-			}
-			for id, last := range latest {
-				if slices.Contains(superseded, last.ID) {
-					latest[id] = f
-				}
-			}
-		}
-	}
-	return latest[named]
+func latestOfDefect(reviews []recordedReview, named string) Finding {
+	history := historyOfDefect(reviews, named)
+	return history[len(history)-1].judged()
 }
 
 // repeating is the finding f as a repeat of earlier. It's flipped when it's held at
@@ -112,10 +94,10 @@ func (d driver) writeEarlierReviews(p taskPlace) (string, error) {
 	if text == "" {
 		return "", nil
 	}
-	if err := os.MkdirAll(d.runsDir(), 0o755); err != nil {
+	if err := os.MkdirAll(d.runsDir(d.task), 0o755); err != nil {
 		return "", err
 	}
-	path := filepath.Join(d.runsDir(), "earlier-reviews-"+p.entry.ID+".md")
+	path := filepath.Join(d.runsDir(d.task), "earlier-reviews-"+p.entry.ID+".md")
 	return path, os.WriteFile(path, []byte(text), 0o644)
 }
 

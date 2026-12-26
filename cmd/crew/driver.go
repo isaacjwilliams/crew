@@ -36,7 +36,8 @@ const byCrewDrive = "crew drive"
 // origin or GitHub, for a pause to end, for a usage limit to lift, or for a
 // restack of t that opened just before a call to be settled. It first picks up a
 // call that a driver before it left. Once the user has merged or abandoned t, it
-// makes t's last move, and no call. A call that's refused, fails or dies runs
+// makes t's last move, and no call. An abandon the user takes back before that
+// move has it carry on with t's step. A call that's refused, fails or dies runs
 // again, up to maxTries. One that couldn't resume its session runs again too,
 // and doesn't count. The driver fails when it can't end what a call started,
 // when it can't tell whether a usage limit holds the project, and when it can't
@@ -59,12 +60,12 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 			return err
 		}
 		rests, err := d.advance(p)
-		if err != nil && p.over == nil {
-			// When the user ended the task during this step, whatever failed is no
-			// longer to be done. The next pass makes the last move, and drive returns
-			// any error from that.
-			if over, _ := d.overNow(); over != nil {
-				d.noteWait(p.step.Name()+" was left, since "+over.why, err)
+		if err != nil {
+			// When the user ended the task during this step, even if they've taken that
+			// back, whatever failed may no longer be what's to be done. The next pass does
+			// what is, and drive returns any error from that.
+			if since := d.endChanged(p); since != "" {
+				d.noteWait(p.step.Name()+" "+since, err)
 				continue
 			}
 		}
@@ -102,7 +103,7 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 		if err := d.dropReviewCopies(); err != nil {
 			return false, err
 		}
-		return false, d.ownMove(p.step, p.over.next, "")
+		return false, d.lastMove(p)
 	}
 	if worksInWorktree(p) {
 		if err := d.needWorktree(); err != nil {

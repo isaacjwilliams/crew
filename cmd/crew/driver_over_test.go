@@ -3,7 +3,9 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -384,4 +386,145 @@ func TestDriverMovesNoBranchForAnOverTasksCallFromAnotherHost(t *testing.T) {
 		t.Errorf("the branch here is at %s, want it left at %s", here, started)
 	}
 	wantMoves(t, task, "Merged")
+}
+
+// takeBack has crew set take the task's abandon back to status. It leaves the
+// ledger unlocked, as crew does when it exits.
+func takeBack(t *testing.T, c *Crew, status Status) {
+	t.Helper()
+	defer c.unlock()
+	if err := cmdSet(c, []string{testTask, "status", string(status)}); err != nil {
+		t.Error(err)
+	}
+}
+
+// An abandon the user takes back while the driver waits for the ledger lock, to
+// make the last move, holds: the task stays at its step.
+func TestDriverMakesNoLastMoveOnceTheAbandonIsTakenBack(t *testing.T) {
+	f := newTestCrew(t, "git")
+	stopped := worker.Stop(worker.Observing{})
+	task := f.taskAt(t, stopped)
+	end(t, task, Abandoned)
+	user := f.another()
+	if err := user.lock(); err != nil {
+		t.Fatal(err)
+	}
+	var once sync.Once
+	f.fakes.onSleep = func(time.Duration) {
+		once.Do(func() { takeBack(t, user, NeedsInput) })
+	}
+
+	if err := f.driveWith(task, watched(t)); err != nil {
+		t.Fatal(err)
+	}
+	wantMoves(t, task)
+	if got := task.Status(); got != NeedsInput {
+		t.Errorf("the task is %s, want needs-input", got)
+	}
+}
+
+// A step whose work crew gave up for an abandon is carried on with by the same
+// driver, when the user has taken the abandon back by the time it gave up.
+func TestDriverCarriesOnWithAStepAbandonedAndTakenBack(t *testing.T) {
+	f := newTestCrew(t, "git")
+	allowGroups(t)
+	task := f.taskAt(t, worker.Observing{})
+	var once sync.Once
+	swapReading(t, func(worker.Step) reading {
+		return func(json.RawMessage) (returned, error) {
+			return returned{next: movesTo(stepMove{"Stop", worker.Stop(worker.Observing{})}), work: func(d driver) (err error) {
+				once.Do(func() {
+					end(t, task, Abandoned)
+					err = d.refuseIfOver()
+					takeBack(t, f.another(), Working)
+				})
+				return err
+			}}, nil
+		}
+	})
+
+	if err := f.driveWith(task, watched(t, agenttest.Returns(foundNone))); err != nil {
+		t.Fatal(err)
+	}
+	wantMoves(t, task, "Stop")
+}
+
+// What a call returned is taken, though the user abandoned the task and took that
+// back before a driver came to it.
+func TestDriverTakesAReturnOnceTheAbandonIsTakenBack(t *testing.T) {
+	f := newTestCrew(t, "git")
+	allowGroups(t)
+	task := f.taskAt(t, worker.Observing{})
+	swapReading(t, func(worker.Step) reading {
+		return func(json.RawMessage) (returned, error) {
+			return returned{next: movesTo(stepMove{"Stop", worker.Stop(worker.Observing{})})}, nil
+		}
+	})
+	a := watched(t, agenttest.Returns(foundNone))
+	f.leaveAReturnedCall(t, task, a, false)
+	end(t, task, Abandoned)
+	takeBack(t, f.another(), Working)
+
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	if ended := callEnds(t, task); len(ended) != 1 || ended[0].Outcome != callReturned {
+		t.Errorf("%d calls ended, the first %s, want one, returned", len(ended), ended[0].Outcome)
+	}
+	wantMoves(t, task, "Stop")
+}
+
+// A call crew ends for an abandon counts as cut short, not as a try of its step,
+// though the user takes the abandon back while it ends. The step's next call then
+// runs, by the same driver or by the next when that one died as it ended the call.
+func TestDriverCutsACallShortForAnAbandonTakenBackAsItEnds(t *testing.T) {
+	for name, dies := range map[string]bool{"by its own driver": false, "its driver dead": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			allowGroups(t)
+			watchSoon(t)
+			task := f.taskAt(t, worker.Observing{})
+			a := watched(t, agenttest.Holds(), agenttest.Returns(foundNone))
+			swapReading(t, func(worker.Step) reading {
+				return func(json.RawMessage) (returned, error) {
+					return returned{next: movesTo(stepMove{"Stop", worker.Stop(worker.Observing{})})}, nil
+				}
+			})
+			a.during = func() {
+				runInGroup(t, a.started[0].Group)
+				end(t, task, Abandoned)
+				a.during = nil
+			}
+			ends := endCallGroup
+			t.Cleanup(func() { endCallGroup = ends })
+			endCallGroup = func(g proc.Group, grace time.Duration) ([]int, error) {
+				endCallGroup = ends
+				left, err := ends(g, grace)
+				takeBack(t, f.another(), Working)
+				if dies {
+					a.left = true
+					runtime.Goexit()
+				}
+				return left, err
+			}
+
+			if err := f.driveUntilDead(task, a); err != nil {
+				t.Fatal(err)
+			}
+			if dies {
+				if err := f.driveWith(task, a); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ended := callEnds(t, task)
+			if len(ended) != 2 || ended[0].Outcome != callCutShort || ended[0].Why != "the task was abandoned" || ended[1].Outcome != callReturned {
+				for _, e := range ended {
+					t.Errorf("a call ended %s: %s", e.Outcome, e.Why)
+				}
+				t.Error("want one cut short since the task was abandoned, then one returned")
+			}
+			wantNoneRunning(t, a)
+			wantMoves(t, task, "Stop")
+		})
+	}
 }
