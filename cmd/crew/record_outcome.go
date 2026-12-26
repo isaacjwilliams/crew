@@ -51,8 +51,7 @@ func (r Record) Outcome() *FindingOutcome { p, _ := r.Payload.(*FindingOutcome);
 
 // returnedOutcome is the record of o, which AddressingReview returned for a finding
 // of the review whose findings' records have these ids, by number. It refuses a match
-// with a number the review doesn't have, which would read as no match. Nothing calls
-// it until crew runs AddressingReview.
+// with a number the review doesn't have, which would read as no match.
 func returnedOutcome(ids map[int]string, o worker.Outcome) (*FindingOutcome, error) {
 	if o.SameAs != 0 && ids[o.SameAs] == "" {
 		return nil, fmt.Errorf("finding %d is matched with finding %d, which the review doesn't have", o.Finding, o.SameAs)
@@ -78,6 +77,12 @@ func (o FindingOutcome) fixedInCode() bool {
 // is. Only an outcome told in fields says what a fix left undone.
 func (o FindingOutcome) leftForUser() bool {
 	return o.Kind == OutcomeLeftForUser || o.LeftUndone.Why != "" && o.LeftUndone.Proposal == ""
+}
+
+// whollyFixed: the finding was fixed, and the fix left nothing undone. An outcome
+// told in words never says so, since crew reads only its kind.
+func (o FindingOutcome) whollyFixed() bool {
+	return o.Kind == OutcomeFixed && !o.inWords() && o.LeftUndone == worker.LeftUndone{}
 }
 
 // fixedIn is what fixed the finding: each commit, by its short SHA, then

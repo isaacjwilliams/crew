@@ -5,6 +5,7 @@ package main
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -112,6 +113,110 @@ func (d recordedDefect) judged() Finding {
 	return defect
 }
 
+// A defectHistory is one defect across reviews: what each review raised of it, oldest
+// first, so the last is how it stands. A review can hold two, when both repeat an
+// earlier finding and the author didn't match them.
+type defectHistory []recordedDefect
+
+// defectHistories groups the findings of the reviews, given oldest first, by defect.
+// Findings are of one defect when one repeats the other or the author matched them,
+// however many steps that takes. The defects go in the order they were last raised.
+func defectHistories(reviews []recordedReview) []defectHistory {
+	var histories []defectHistory
+	for _, review := range reviews {
+		for _, defect := range review.defects() {
+			var repeated []string
+			for _, f := range defect.raised() {
+				repeated = append(repeated, f.repeated(reviews))
+			}
+			var others []defectHistory
+			var history defectHistory
+			for _, earlier := range histories {
+				if slices.ContainsFunc(repeated, earlier.has) {
+					history = append(history, earlier...)
+				} else {
+					others = append(others, earlier)
+				}
+			}
+			slices.SortStableFunc(history, func(a, b recordedDefect) int { return a.reviewNumber - b.reviewNumber })
+			histories = append(others, append(history, defect))
+		}
+	}
+	return histories
+}
+
+// historyOfDefect is the history of the defect that the finding with this ID, one of
+// the reviews', is of.
+func historyOfDefect(reviews []recordedReview, finding string) defectHistory {
+	histories := defectHistories(reviews)
+	return histories[slices.IndexFunc(histories, func(h defectHistory) bool { return h.has(finding) })]
+}
+
+// historyBefore is the history, in the reviews before f's own, of the defect that f's
+// reviewer marked it a repeat of. It's empty for a finding with no such mark.
+func (f recordedFinding) historyBefore(earlier []recordedReview) defectHistory {
+	if f.Finding().Repeats == "" {
+		return nil
+	}
+	return historyOfDefect(earlier, f.Finding().Repeats)
+}
+
+// has: the finding with this ID is of the defect.
+func (h defectHistory) has(finding string) bool {
+	return slices.ContainsFunc(h.findings(), func(f recordedFinding) bool { return f.ID == finding })
+}
+
+// findings are all the findings of the defect, in the order they were raised.
+func (h defectHistory) findings() (all []recordedFinding) {
+	for _, inReview := range h {
+		all = append(all, inReview.raised()...)
+	}
+	return all
+}
+
+// decidable are the findings of the defect that a decision on it goes on.
+func (h defectHistory) decidable() (all []recordedFinding) {
+	for _, f := range h.findings() {
+		if f.decidable() {
+			all = append(all, f)
+		}
+	}
+	return all
+}
+
+// awaitsUser: the last review to raise the defect left it for the user, who hasn't
+// decided it yet.
+func (h defectHistory) awaitsUser() bool {
+	return slices.ContainsFunc(h.standing(), func(d recordedDefect) bool { return d.judged().awaitsUser() })
+}
+
+// standing is what the last review to raise the defect raised of it. How that was
+// settled is what stands.
+func (h defectHistory) standing() []recordedDefect {
+	if len(h) == 0 {
+		return nil
+	}
+	last := h[len(h)-1].reviewNumber
+	return h[slices.IndexFunc(h, func(d recordedDefect) bool { return d.reviewNumber == last }):]
+}
+
+// latest is the last finding raised of the defect, since how that one was settled is
+// what stands. When the last review to raise it has several matched findings of it,
+// that's the first of them.
+func (h defectHistory) latest() Finding { return h[len(h)-1].judged() }
+
+// openFrom is the number of the last review to raise the defect, when that review
+// left it for the user and they haven't decided it since, and otherwise 0. A fix that
+// left something undone for them doesn't count: a repeat of it is the fix not holding.
+func (h defectHistory) openFrom() int {
+	for _, d := range h.standing() {
+		if was := d.judged(); was.Outcome.Kind == OutcomeLeftForUser && !was.Decided {
+			return d.reviewNumber
+		}
+	}
+	return 0
+}
+
 // A recordedFinding is a finding's record, with its review's number and the
 // records of its outcome and the user's decision, when it has them.
 type recordedFinding struct {
@@ -126,6 +231,41 @@ func (f recordedFinding) sameAs() string {
 		return ""
 	}
 	return f.outcome.Outcome().SameAs
+}
+
+// name is what people and agents call the finding: "2.1", say.
+func (f recordedFinding) name() string {
+	return fmt.Sprintf("%d.%d", f.reviewNumber, f.Finding().Number)
+}
+
+// repeated is the ID of the earlier finding this one repeats, or "". A mark the
+// author rejected doesn't count. A finding recorded through crew finding names only a
+// review, one that left the repeated finding wholly for the user. When that review
+// left several, crew can't tell which one is meant.
+func (f recordedFinding) repeated(reviews []recordedReview) string {
+	finding := f.judged()
+	from := finding.Outcome.StillOpenFrom
+	if finding.Repeats != "" || from == 0 {
+		return finding.Repeats
+	}
+	var leftForUser []string
+	for _, r := range reviews {
+		for _, earlier := range r.findings {
+			if earlier.reviewNumber == from && earlier.judged().Outcome.Kind == OutcomeLeftForUser {
+				leftForUser = append(leftForUser, earlier.ID)
+			}
+		}
+	}
+	if len(leftForUser) != 1 {
+		return ""
+	}
+	return leftForUser[0]
+}
+
+// decidable: the user can still decide something of the finding. It has an
+// outcome, which doesn't show that the finding was wholly fixed.
+func (f recordedFinding) decidable() bool {
+	return f.outcome != nil && !f.outcome.Outcome().whollyFixed()
 }
 
 // judged is the finding with what followed it: its outcome, and whether the
@@ -332,7 +472,7 @@ type Finding struct {
 	//   - Severity and Outcome are the first finding's, but a defect left for the user
 	//     is still open from an earlier review when any of them is. Any other
 	//     difference is lost. No record is refused for one: AddressingReview's check of
-	//     its return is to refuse it ("How matched findings agree" in
+	//     its return refuses it ("How matched findings agree" in
 	//     plans/worker-state-machine.md).
 	//   - The rest is the first finding's alone. For the others' reviewers, words
 	//     and Repeats, go over ofDefect.
@@ -403,6 +543,21 @@ func (v Verdict) severities() []Severity {
 	return nil
 }
 
+// labels are the names of the labels the finding carries.
+func (f Finding) labels() []string {
+	var labels []string
+	if f.Flipped {
+		labels = append(labels, "flipped")
+	}
+	if f.PreExisting {
+		labels = append(labels, "pre-existing")
+	}
+	if f.Repeats != "" {
+		labels = append(labels, "repeat")
+	}
+	return labels
+}
+
 // agreed is the finding's severity with its labels, as its Agreed severity
 // line starts: what crew migrate read from that line.
 func (f Finding) agreed() string {
@@ -468,12 +623,16 @@ func (r AutomatedReview) fixedMustOrShouldFix() bool {
 func (r AutomatedReview) AwaitingUser() int {
 	n := 0
 	for _, f := range r.Findings {
-		if f.Outcome.leftForUser() && !f.Decided {
+		if f.awaitsUser() {
 			n++
 		}
 	}
 	return n
 }
+
+// awaitsUser: the finding is left for the user, in whole or in part, and the user
+// hasn't decided it yet.
+func (f Finding) awaitsUser() bool { return f.Outcome.leftForUser() && !f.Decided }
 
 // mustOrShouldFix: the finding is held at must fix or should fix, whatever its
 // labels.

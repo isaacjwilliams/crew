@@ -510,7 +510,7 @@ func (d driver) askBase(step worker.BaseChecked, parent string) error {
 	q := Question{Kind: QuestionBase, Asker: "crew", For: "lead", Text: fmt.Sprintf(
 		"%s, the task this branch is stacked on, was abandoned, so the branch has nowhere to move. What should its base be? Set it with `crew set %s base <branch>` before you answer.", parent, d.task.ID())}
 	askedBase := func(question string) stepMove { return stepMove{"AskedBase", worker.AskedBase(step, question)} }
-	if err := d.leave(step, nil, &q, askedBase); err != nil {
+	if err := d.leave(step, nil, &q, asking(askedBase)); err != nil {
 		return fail("%s goes no further: crew couldn't record its question about the task's base: %v", d.task.ID(), err)
 	}
 	return nil

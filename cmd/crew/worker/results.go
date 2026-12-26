@@ -240,10 +240,17 @@ type (
 		ReportedFinding
 	}
 	// ReviewAddressed is what AddressingReview returns: the author's verdict and
-	// the outcome of each finding.
+	// the outcome of each finding. Between them, Outcomes and OtherCommits name every
+	// commit made since the review.
 	ReviewAddressed struct {
-		Outcomes  []Outcome `json:"outcomes"`
-		Diagnosis string    `json:"diagnosis,omitempty"` // when the pass ends out of budget
+		Outcomes     []Outcome     `json:"outcomes"`
+		OtherCommits []OtherCommit `json:"other_commits,omitempty"`
+		Diagnosis    string        `json:"diagnosis,omitempty"` // when the pass ends out of budget; crew doesn't ask for it yet
+	}
+	// OtherCommit is a commit made since the review that fixes none of its findings.
+	OtherCommit struct {
+		Commit Commit `json:"commit"`
+		Why    string `json:"why"` // what it's for, or that a later commit undid it
 	}
 	Outcome struct {
 		Finding int `json:"finding"` // its number in the review, from 1
@@ -297,7 +304,7 @@ type (
 	}
 	Answered struct {
 		Replies     []Reply    `json:"replies"`
-		Decided     []Decided  `json:"decided,omitempty"`      // findings left for the user that a comment decides
+		Decided     []Decided  `json:"decided,omitempty"`      // what a comment decides about findings not wholly fixed
 		Split       *SplitPlan `json:"split,omitempty"`        // pieces proposed because a comment asked for a split
 		SplitChosen bool       `json:"split_chosen,omitempty"` // a comment chose them
 	}
@@ -310,8 +317,10 @@ type (
 		Commits []Commit `json:"commits,omitempty"`
 	}
 	Decided struct {
-		Finding  string `json:"finding"` // N.k
-		Decision string `json:"decision"`
+		Finding string `json:"finding"` // N.k
+		// Either the decision, or Undone to take back one the user didn't make.
+		Decision string `json:"decision,omitempty"`
+		Undone   bool   `json:"undone,omitempty"`
 	}
 	CIExplained struct {
 		Commits []RedCommit `json:"commits"` // each commit CI is red on, once

@@ -82,8 +82,8 @@ func (f testCrew) refusePushes(t *testing.T) (accept func()) {
 	}
 }
 
-// callSteps are the steps that check their base before a call the driver makes.
-var callSteps = []string{"observing", "exhaling", "gathering-evidence", "reviewing", "resolving", "resolving-restack"}
+// callSteps are the steps driveOn can come to whose work is a call the driver makes.
+var callSteps = []string{"observing", "exhaling", "gathering-evidence", "reviewing", "addressing-review", "resolving", "resolving-restack"}
 
 // driveOn drives the task, and gives the step whose own work the driver came
 // to: a call of one of callSteps, which a usage limit ends, a hand-over,

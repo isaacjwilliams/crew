@@ -116,6 +116,17 @@ func TestAReplyQuotesItsCommentAndNamesItsCommits(t *testing.T) {
 	}
 }
 
+// diesOncePosted has the driver die, once, as GitHub takes its nth reply. Drive it
+// with driveUntilDead.
+func (f testCrew) diesOncePosted(n int) {
+	f.fakes.gh.Posted = func() {
+		if len(f.posted()) == n {
+			f.fakes.gh.Posted = nil
+			runtime.Goexit()
+		}
+	}
+}
+
 // A driver that dies as GitHub takes a reply, whichever it is, leaves the next
 // one to post the rest, from the same call's return.
 func TestAStopWhilePostingPostsNoReplyTwice(t *testing.T) {
@@ -124,12 +135,7 @@ func TestAStopWhilePostingPostsNoReplyTwice(t *testing.T) {
 			f, task, _ := commentedPR(t)
 			nothingLeftRunning(t)
 			a := takingTurns(t, returningAnswers)
-			f.fakes.gh.Posted = func() {
-				if len(f.posted()) == stop {
-					f.fakes.gh.Posted = nil
-					runtime.Goexit()
-				}
-			}
+			f.diesOncePosted(stop)
 			f.driveUntilDead(task, a)
 			if got := len(f.posted()); got != stop {
 				t.Fatalf("the driver died with %d replies posted, want %d", got, stop)

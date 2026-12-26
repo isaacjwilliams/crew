@@ -6,9 +6,9 @@ import (
 )
 
 // UserDecided, a user_decided record, is the user's decision on a review
-// finding or, when Undone, takes back one recorded on the wrong finding. crew
-// user-decided writes it, and a later one for the same finding stands in its
-// place.
+// finding or, when Undone, takes back one the user didn't make. crew user-decided
+// writes it, and so does the driver, for each decision Answering returned or took
+// back (userDecisions). A later one for the same finding stands in its place.
 type UserDecided struct {
 	Finding  string `json:"finding"` // the finding record's ID
 	Decision string `json:"decision,omitempty"`

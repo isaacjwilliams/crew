@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -140,7 +139,6 @@ func TestAReviewOnRecordIsntRunAgain(t *testing.T) {
 // The latest finding of a defect is the last one raised whose repeats lead back to
 // the same first finding, leaving out a repeat its author found is none.
 func TestLatestOfDefect(t *testing.T) {
-	// Repeats here names a finding, 1.1 say, in place of its record's ID.
 	raised := func(repeats string) testFinding {
 		return handled(Finding{Severity: SeverityMustFix, Repeats: repeats}, OutcomeFixed, inCommits("abc1234"))
 	}
@@ -168,21 +166,13 @@ func TestLatestOfDefect(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var rs testRecords
-			ids := map[string]string{} // by the finding's name
-			for i, findings := range append([][]testFinding{{raised("")}}, c.since...) {
-				for k := range findings {
-					findings[k].Repeats = ids[findings[k].Repeats]
-				}
-				for k, id := range rs.review(t, "2026-11-20 10:00", AutomatedReview{Number: i + 1, Reviewers: reviewers}, findings...) {
-					ids[fmt.Sprintf("%d.%d", i+1, k+1)] = id
-				}
-			}
+			ids := rs.raised(t, append([][]testFinding{{raised("")}}, c.since...)...)
 			reviews := reviewRecords(rs)
 			named, err := findingRecord(Task{}, reviews, c.named)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := latestOfDefect(recordedReviews(rs), named.ID).ID; got != ids[c.want] {
+			if got := latestOfDefect(reviews, named.ID).ID; got != ids[c.want] {
 				t.Errorf("the latest finding of %s's defect is %s, want %s of %v", c.named, got, c.want, ids)
 			}
 		})

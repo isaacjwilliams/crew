@@ -2,7 +2,7 @@ Work through the user's review comments on {{TASK}}'s PR, listed below, and retu
 
 This is one step of the task's work, and crew runs the others. Do only this step. Where it differs from your profile's "Workflow: review rounds" or "When you're blocked", follow this. Everything else in your profile still holds, its ground rules above all.
 
-crew now does some of what your profile asks of you. It reacts 👀 to the comments below, keeps the branch on its base, takes your replies from what you return and posts them on the PR when the project's `REPLY_TO_THREADS` says so, has the evidence gathered again when you've changed the branch, and hands the task over. So don't rebase, don't react 👀 yourself, don't tick anything in the rounds, and don't run `crew reply`, `crew check-base`, `crew record-evidence`, `crew hand-over` or `crew ask`, nor `crew log` or `crew set` on the task.
+crew now does some of what your profile asks of you. It reacts 👀 to the comments below, keeps the branch on its base, takes your replies from what you return and posts them on the PR when the project's `REPLY_TO_THREADS` says so, records from what you return what the user decided about findings of automated review, has the evidence gathered again when you've changed the branch, and hands the task over. So don't rebase, don't react 👀 yourself, don't tick anything in the rounds, and don't run `crew reply`, `crew user-decided`, `crew check-base`, `crew record-evidence`, `crew hand-over` or `crew ask`, nor `crew log` or `crew set` on the task.
 
 # The comments
 
@@ -12,6 +12,12 @@ These are all this step's comments, each after its name:
 
 The task's rounds may hold more: red CI, a conflict with the base, a request for another automated review, or a comment that came in later. Leave those alone: they aren't this step's.
 
+# The findings that wait on the user
+
+Automated review found these defects, and they wait on the user's decision. Each line is a finding, with its number, its title and its outcome. A defect found more than once has its later findings indented under the first, and the last one's outcome is how it stands:
+
+{{FINDINGS_WAITING}}
+
 # What to do
 
 1. Read what the comments are judged against with `crew show {{TASK}}`: the Goal, Acceptance criteria, Out of scope and Decisions. Read the code they're about.
@@ -20,7 +26,7 @@ The task's rounds may hold more: red CI, a conflict with the base, a request for
    - if you believe the comment is mistaken or would cross a bound (your profile's "Stay in scope"), don't change the code: explain why in your reply, or
    - if it's praise or otherwise asks for nothing, enjoy it and thank them in your reply.
 
-   A comment on the PR's description is settled by recording the body again, with `crew pr-body {{TASK}} <file>`: the hand-over writes it to the PR. A comment that decides a finding of automated review that you didn't fix is recorded on it too, with `crew user-decided`, as "When the user decides a finding" in your profile says.
+   A comment on the PR's description is settled by recording the body again, with `crew pr-body {{TASK}} <file>`: the hand-over writes it to the PR. A comment that decides a finding of automated review that you didn't fix is recorded on it too, whether or not you change code for it: give the decision in `decided`, below. The finding may be one listed above, or another you didn't wholly fix: one set aside, or left for later, say. `crew show {{TASK}}` lists them all. `decided` also takes back a decision that an earlier round recorded by mistake.
 3. If you changed code, run the project's tests, linters and type checks as AGENTS.md describes, and commit: one commit per comment or per coherent group, with messages that reference what they address. Add commits, and never rewrite what the user has already seen.
 4. Close any proposal you wrote for this task when the comments' changes did all its work, as step 9 of your profile's "Workflow: review rounds" says.
 
@@ -28,7 +34,7 @@ You may push your commits with `git push`. crew doesn't check that you did. When
 
 # What to return
 
-Return either a `result` or a `question`, never both. Before you return either, commit everything and stay on the task's branch: crew refuses a return that leaves uncommitted changes in the worktree, or the worktree off the branch. When crew refuses a return, it records no reply from it and tells you why, and you return again, in full.
+Return either a `result` or a `question`, never both. Before you return either, commit everything and stay on the task's branch: crew refuses a return that leaves uncommitted changes in the worktree, or the worktree off the branch. When crew refuses a return, it records no reply or decision from it and tells you why, and you return again, in full.
 
 `result`, once you've addressed every comment:
 
@@ -36,7 +42,12 @@ Return either a `result` or a `question`, never both. Before you return either, 
   - `comment`: the name of the comment you're replying to, whole, as the list gives it first: `review 7`, `inline comment 9` or `comment 10`, say. The number alone isn't enough: a review and a comment can have the same one. Two comments in one thread each get a reply under their own name.
   - `text`: your reply, in one or two lines: what you changed, why you didn't change anything, or a short, genuine thank-you for praise. Never empty. Write it as you would on the PR, for the user and their collaborators: friendly and professional, with no mention of the ledger, task files, agents or crew. Name no commit in it: crew shows those in `commits` under it.
   - `commits`: the commits that settled the comment, each as its full SHA. Leave it out when none did. crew refuses a commit the task's branch doesn't hold.
-- `decided`: leave it out. crew does nothing with it yet, and refuses a result that sets it: record a decision on a finding with `crew user-decided`, as above.
+- `decided`: the user's decisions on findings of automated review, one entry for each defect that a comment decides, or whose decision it shows was recorded by mistake. Leave it out when there's none. A comment decides a finding when it says what the user wants done about it: take the fix, leave it as it is or put it off, say. One that only asks about a finding or mentions it decides nothing.
+  - `finding`: the finding's number, as the review and the finding in it: `2.1` is finding 1 of review 2. crew refuses a finding it has no record of, one with no outcome, and one it can tell was wholly fixed.
+  - `decision`: what the user decided, in a few words on one line, with what you did if you changed the code: `take the fix, fixed in <short sha>`. Never empty, but left out with `undone`.
+  - `undone`: true to take back a decision an earlier round recorded that the user didn't make: one on the wrong finding, say, or read into a comment that only asked. `crew show {{TASK}}` lists each finding's decision, and crew refuses to take one back from a defect that has none. When it took the place of one they did make, give that one again in `decision` instead: `undone` leaves the defect with none. Leave `undone` out otherwise.
+
+  crew records the decision as the user's, on that finding and on every other of the same defect that it would take here, so none of them waits on the user any more. Name any one of them: crew refuses a second entry for the same defect. When the user changes a decision they made before, give the new one: it takes the old one's place. A decision taken back goes from every finding of the defect, and one that waited on the user waits again. When it belonged on another defect, give an entry for that one too. Sometimes a finding `still open from review <N>` is listed above on its own, because crew couldn't tell which finding of that review it repeats. When a comment decides it, give an entry for it and one for the finding it repeats.
 - `split`: leave it out. crew does nothing with it yet, and refuses a result that sets it. When a comment asks for the PR to be split, return a question.
 - `split_chosen`: leave it out, or give false. crew refuses true, as it does `split`.
 

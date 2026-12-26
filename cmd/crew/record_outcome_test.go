@@ -165,6 +165,30 @@ func TestOutcomeLeftForUser(t *testing.T) {
 	}
 }
 
+// A finding is wholly fixed only when its fields say the fix left nothing undone.
+func TestOutcomeWhollyFixed(t *testing.T) {
+	fixed := func(left worker.LeftUndone) FindingOutcome {
+		h := inCommits("abc1234")
+		h.LeftUndone = left
+		return FindingOutcome{Kind: OutcomeFixed, Handling: h, Verdict: VerdictAgree}
+	}
+	for name, tt := range map[string]struct {
+		o    FindingOutcome
+		want bool
+	}{
+		"fixed":                         {fixed(worker.LeftUndone{}), true},
+		"fixed, the rest left for them": {fixed(worker.LeftUndone{Why: "also at the fork point, f.go:9"}), false},
+		"fixed, the rest a proposal":    {fixed(worker.LeftUndone{Proposal: "013-h.md", Why: "its fix is large"}), false},
+		"fixed, told in words":          {readOutcomeWords("fixed in abc1234; left for the user: f.go:9"), false},
+		"set aside":                     {readOutcomeWords("not a defect: `a.go:1` checks it"), false},
+		"left for later":                {FindingOutcome{Kind: OutcomeProposal, Handling: done(OutcomeProposal)}, false},
+	} {
+		if got := tt.o.whollyFixed(); got != tt.want {
+			t.Errorf("%s: whollyFixed = %v, want %v", name, got, tt.want)
+		}
+	}
+}
+
 // TestOutcomeGoesWithTheAuthorsSeverity tries every outcome with each severity
 // the author can give: the ones that go with it, and the rest refused.
 func TestOutcomeGoesWithTheAuthorsSeverity(t *testing.T) {

@@ -174,6 +174,8 @@ func answerTo(records []Record, id string) (*Question, *Answered) {
 // call is told that part alone. The step's own prompt would have it do the step
 // again. A call that settles red CI is told of it after its own prompt, as GitHub
 // has it: it's a wait while GitHub is out of reach.
+// A worker call whose session hasn't been told what was said with the choice to
+// review the branch as it is gets that next (choiceTold).
 func (d driver) callPrompt(records []Record, step worker.Caller, called Called, tried tries) (string, error) {
 	var left []string
 	if why := sinceItCame(records)[0].Stepped().Why; why != "" {
@@ -187,6 +189,7 @@ func (d driver) callPrompt(records []Record, step worker.Caller, called Called, 
 	if tried.carryOnTold != "" && !worksInCopy(called) {
 		left = append(left, tried.carryOnTold)
 	}
+	// That last call, or an earlier one of the session, was told what choiceTold gives.
 	if len(left) > 0 && lastReturned(records, called.Session, step.Name()) {
 		return left[len(left)-1], nil
 	}
@@ -212,6 +215,11 @@ func (d driver) callPrompt(records []Record, step worker.Caller, called Called, 
 		}
 		told = append(told, red)
 	}
+	if called.Worker {
+		if choice := choiceTold(records, called.Session); choice != "" {
+			told = append(told, choice)
+		}
+	}
 	return strings.Join(append(told, left...), "\n\n"), nil
 }
 
@@ -229,7 +237,7 @@ func lastReturned(records []Record, session, step string) bool {
 		return false
 	}
 	ended, ok := endOf(records, last.ID)
-	return ok && (ended.CallEnded().Outcome == callReturned || ended.CallEnded().Outcome == callRefused)
+	return ok && ended.CallEnded().gaveReturn()
 }
 
 // reasonTold tells a call why crew sent the task to its step: what it refused a

@@ -464,19 +464,8 @@ func (c *Crew) checkTaskSet(t Task, key, value string) (string, error) {
 			return "", err
 		}
 	}
-	// Once a spike's driver has its conclusion, crew set only abandons the spike,
-	// and takes it back to the status its step gives.
-	if key == "status" && t.Kind() == KindSpike && Status(value) != Abandoned {
-		records, _ := t.Records() // SetStatus refuses when they can't be read
-		if given := statusOfStep(records).status; given == Reported || given.Delivered() {
-			if t.Status() != Abandoned {
-				return "", fail("%s's step makes it '%s', so crew set can only abandon it", t.ID(), given)
-			}
-			if Status(value) != given {
-				return "", fail("%s was '%s' when it was abandoned, so that's the only status crew set can take it back to", t.ID(), given)
-			}
-			return value, nil
-		}
+	if key == "status" && t.stepStatus().driven {
+		return value, checkSetDriven(t, Status(value))
 	}
 	// done means a spike's conclusion is recorded, which crew hand-over checks.
 	if key == "status" && Status(value) == Done {
@@ -498,6 +487,52 @@ func (c *Crew) checkTaskSet(t Task, key, value string) (string, error) {
 		return c.withoutDelivered(t, value), nil
 	}
 	return value, nil
+}
+
+// checkSetDriven refuses a status crew set can't give t, a driven task.
+func checkSetDriven(t Task, s Status) error {
+	records, err := t.Records()
+	if err != nil {
+		return err
+	}
+	takes, refusal := takenByHand(t, records)
+	if slices.Contains(takes, s) {
+		return nil
+	}
+	return refusal
+}
+
+// takenByHand are the statuses crew set can give t, a driven task, and the refusal
+// of any other. crew set abandons such a task, and takes an abandon back until the
+// driver has made the last move for it. It also marks as merged a task that's with
+// the user and has no PR for crew sync to see merged.
+func takenByHand(t Task, records []Record) (takes []Status, refusal error) {
+	id, now, stepGives := t.ID(), statusFromRecords(records).status, statusOfStep(records)
+	// The driver's last move puts the task in a step whose own status is a finished one.
+	lastMoveMade := stepGives.status.Finished()
+	noPR := t.PR() == "" && t.Get("pr_mode") == "none"
+	only := fmt.Sprintf("%s's step makes it '%s', so crew set can only abandon it", id, now)
+	abandon := []Status{Abandoned}
+	switch {
+	case now == Abandoned && stepGives.err != nil:
+		return abandon, fail("%s was abandoned, and crew can't tell which status to take it back to: %v", id, stepGives.err)
+	case now == Abandoned && !lastMoveMade:
+		return []Status{Abandoned, stepGives.status},
+			fail("%s was '%s' when it was abandoned, so that's the only status crew set can take it back to", id, stepGives.status)
+	case now.Finished():
+		return nil, fail("%s is %s, and that's final: open another task for more work on it, with crew new", id, now)
+	case stepGives.err != nil:
+		return abandon, fail("crew set can only abandon %s: %v", id, stepGives.err)
+	case now == PROpen && noPR:
+		return []Status{Abandoned, Merged}, fail("%s or, as it has no PR, mark it merged", only)
+	case now == Reported:
+		return abandon, fail("%s; crew dismiss %s marks it done", only, id)
+	case t.Kind() == KindSpike:
+		return abandon, fail("%s", only)
+	case noPR:
+		return abandon, fail("%s; once it's with the user, crew set can mark it merged", only)
+	}
+	return abandon, fail("%s; crew sync marks it merged once its PR is", only)
 }
 
 // withoutDelivered is a depends_on value without its merged tasks and done

@@ -768,8 +768,10 @@ func TestAReviewStopsWaitingForCodexOnceItsTaskIsOver(t *testing.T) {
 			t.Error("the copies went while Codex still ran")
 		}
 	})
+	d, _ := f.driverOf(t, task, a)
+	// Not drive, whose socket would keep the bubble's clock from moving on.
 	synctest.Test(t, func(t *testing.T) {
-		if err := f.drive(task, a, stepPrompt); err != nil || len(f.fakes.codex.Received) != 1 {
+		if _, err := d.takeSteps(); err != nil || len(f.fakes.codex.Received) != 1 {
 			t.Errorf("the driver = %v after %d runs of Codex, want it done after one", err, len(f.fakes.codex.Received))
 		}
 	})
