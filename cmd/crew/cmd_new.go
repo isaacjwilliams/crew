@@ -984,7 +984,7 @@ func checkEvidence(t Task, repo string) error {
 
 // refuseEvidence refuses a hand-over whose evidence has to be gathered again.
 func refuseEvidence(why, whatToDo string) error {
-	return refuse("RefusedEvidence", worker.HandingOver.RefusedEvidence, why, whatToDo)
+	return refuse(moveRefusedEvidence, worker.HandingOver.RefusedEvidence, why, whatToDo)
 }
 
 // numberList is the numbers ns, comma-separated.

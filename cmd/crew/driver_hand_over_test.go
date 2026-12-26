@@ -383,13 +383,20 @@ func openQuestion(t *testing.T, task Task) *Question {
 }
 
 // The third refused hand-over asks the lead, before the step it leads to has a
-// call. A hand-over that passed, or an answer, starts the count again.
+// call. A hand-over that passed, or an answer, starts the count again. One refused
+// for the evidence that a review's fixes staled isn't counted.
 func TestTheThirdRefusedHandOverAsksTheLead(t *testing.T) {
 	refused := func(t *testing.T, f testCrew, task Task) {
 		t.Helper()
-		if moved := f.handedOver(t, task); moved.Move != "RefusedEvidence" {
-			t.Fatalf("the hand-over made the move %s, want RefusedEvidence", moved.Move)
+		if moved := f.handedOver(t, task); moved.Move != moveRefusedEvidence {
+			t.Fatalf("the hand-over made the move %s, want %s", moved.Move, moveRefusedEvidence)
 		}
+	}
+	// A review's fixes stale the evidence, so the hand-over after them is refused.
+	reviewed := func(t *testing.T, f testCrew, task Task) {
+		t.Helper()
+		f.moves(t, task, "Found", worker.Reviewing{Review: 1}.Found(worker.Reviewed{}))
+		refused(t, f, task)
 	}
 	for name, c := range map[string]struct {
 		between func(t *testing.T, f testCrew, task Task) // after two refusals
@@ -400,6 +407,7 @@ func TestTheThirdRefusedHandOverAsksTheLead(t *testing.T) {
 		"an answered question between": {func(t *testing.T, f testCrew, task Task) {
 			f.asksAndIsAnswered(t, task, worker.GatheringEvidence{}, "Which browser?", "Any.")
 		}, false},
+		"a review's fixes between": {reviewed, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, _ := prTask(t)
