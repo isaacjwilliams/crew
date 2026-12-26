@@ -9,27 +9,85 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
-// codexReview is what Codex's part of a review came to.
+// codexReview is what Codex's part of a review came to. Its runs are on record,
+// for codexRunsOf to list.
 type codexReview struct {
 	report *worker.Report // nil when Codex gave none
-	runs   []worker.CodexRun
+	run    string         // the codex_started record of the run that gave the report
+	err    error          // why crew couldn't put a run on record
 }
 
+// driverStopped is why no report was taken from a run whose driver stopped before
+// the review was done: the next driver runs Codex again.
+const driverStopped = "its driver stopped before the review was done"
+
 // reviewWithCodex runs Codex on what given has it read, until it reports, has had
-// its tries, or ctx is done.
-func (d driver) reviewWithCodex(ctx context.Context, given reviewerBrief, settings Settings) (got codexReview) {
-	for got.report == nil && len(got.runs) < reviewerTries && ctx.Err() == nil {
+// its tries, or ctx is done. Each run goes on record against at, the review's
+// stepped record, as it starts and again as it ends.
+func (d driver) reviewWithCodex(ctx context.Context, at Record, given reviewerBrief, settings Settings) codexReview {
+	for try := 1; try <= reviewerTries && ctx.Err() == nil; try++ {
 		call := codexCall{root: given.root(), model: settings["CODEX_MODEL"], effort: settings["CODEX_MODEL_EFFORT"],
 			prompt: filepath.Join(given.dir, "prompt.md"), schema: filepath.Join(given.dir, "schema.json"),
-			out: filepath.Join(given.dir, fmt.Sprintf("run-%d", len(got.runs)+1))}
+			out: filepath.Join(given.dir, fmt.Sprintf("run-%d", try))}
+		started, err := d.recordCodex("Codex started", &CodexStarted{Step: at.ID})
+		if err != nil {
+			return codexReview{err: err}
+		}
 		ended, report := d.runCodexOn(ctx, given, call)
-		got.runs, got.report = append(got.runs, ended), report
+		if ctx.Err() != nil {
+			ended.Failed = driverStopped
+		}
+		if _, err := d.recordCodex("Codex ended", &CodexEnded{Run: started.ID, CodexRun: ended}); err != nil {
+			return codexReview{err: err}
+		}
+		if report != nil {
+			return codexReview{report: report, run: started.ID}
+		}
 	}
-	return got
+	return codexReview{}
+}
+
+// recordCodex records p, the start or the end of a run of Codex.
+func (d driver) recordCodex(msg string, p Payload) (r Record, err error) {
+	err = d.write(msg, func(add func(Payload) Record) error {
+		r = add(p)
+		return nil
+	})
+	if err != nil {
+		return Record{}, fail("%s goes no further: crew couldn't record a run of Codex: %v", d.task.ID(), err)
+	}
+	return r, nil
+}
+
+// codexRunsOf are the runs of Codex made for the review entered by the stepped
+// records review, oldest first, whichever driver made them. taken is the run whose
+// report the review holds, or "" when it holds none.
+func codexRunsOf(records, review []Record, taken string) []worker.CodexRun {
+	var runs []worker.CodexRun
+	at := map[string]int{} // where each run is in runs
+	for _, r := range records {
+		if s := r.CodexStarted(); s != nil && slices.ContainsFunc(review, func(r Record) bool { return r.ID == s.Step }) {
+			at[r.ID] = len(runs)
+			// What stands for a run with no end on record: its driver died.
+			runs = append(runs, worker.CodexRun{Cost: "not reported: its driver stopped before crew recorded what it cost", Failed: driverStopped})
+		}
+		if e := r.CodexEnded(); e != nil {
+			i, ofReview := at[e.Run]
+			if !ofReview {
+				continue
+			}
+			runs[i] = e.CodexRun
+			if e.Failed == "" && e.Run != taken {
+				runs[i].Failed = driverStopped
+			}
+		}
+	}
+	return runs
 }
 
 // runCodexOn makes call, which runs Codex on given, and gives its report, nil when
