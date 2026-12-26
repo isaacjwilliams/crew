@@ -103,12 +103,17 @@ func (d driver) mergeCurrentBase(p *Project, step worker.MergingBase) error {
 		if err != nil {
 			return err
 		}
+		tip, err := git(wt, "rev-parse", "--verify", "--quiet", "refs/remotes/"+base)
+		if err != nil {
+			return fail("%s doesn't exist, so there's nothing to merge into %s", base, branch)
+		}
+		found := worker.Conflict{Was: newestOf(wt, here, there), Onto: worker.Commit(tip), Merge: true}
 		// As when a file got in the way during crew's push. A call that merged the
 		// base alone would make the two diverge.
 		if ahead(wt, there, here) {
 			why += fmt.Sprintf("\norigin/%s is ahead of the branch here, so bring it in first, and merge %s only if the branch still lacks it then", branch, base)
 		}
-		return d.ownMove(step, stepMove{moveConflicted, step.Conflicted()}, why)
+		return d.ownMove(step, stepMove{moveConflicted, step.Conflicted(found)}, why)
 	}
 	return d.ownMove(step, stepMove{"Clean", step.Clean()}, "")
 }

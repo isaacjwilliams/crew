@@ -153,7 +153,9 @@ func (MergingBase) Clean() HandingOver { return HandingOver{} } // the branch ho
 // crew couldn't merge the base itself, over a conflict or uncommitted changes in
 // its way, say: the stepped record's why says which. What settles it may change
 // the branch's own work, so the evidence is gathered again.
-func (MergingBase) Conflicted() Resolving { return Resolving{Then: GatheringEvidence{}} }
+func (MergingBase) Conflicted(c Conflict) Resolving {
+	return Resolving{Conflict: c, Then: GatheringEvidence{}}
+}
 
 func (FixingCI) Explained(CIExplained) HandingOver { return HandingOver{} }
 func (Answering) Answered(Answered) HandingOver    { return HandingOver{} }
@@ -221,7 +223,7 @@ func Asked[S Caller](s S, question string) Blocked { return Blocked{Question: qu
 // branch that crew can't make itself to Resolving, which comes back to it once
 // the head is on the base. The stepped record's why says what stopped crew: a
 // rebase that conflicts, say. Only a step that checks its base can find one.
-func Conflicted[S BaseChecked](s S) Resolving { return Resolving{Then: s} }
+func Conflicted[S BaseChecked](s S, c Conflict) Resolving { return Resolving{Conflict: c, Then: s} }
 
 // AskedBase stops a step whose base check, as it starts, found the task's
 // parent abandoned: only the lead can say what its base is now. question is the

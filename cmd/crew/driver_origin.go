@@ -213,6 +213,16 @@ func ahead(wt, there, here string) bool {
 	return there != here && holds(wt, there, here)
 }
 
+// newestOf is the newest commit of the branch at here in the worktree wt's repo, and
+// at there on origin: origin's when that's ahead, else the one here. here and there
+// are tips'.
+func newestOf(wt, here, there string) worker.Commit {
+	if ahead(wt, there, here) {
+		return worker.Commit(there)
+	}
+	return worker.Commit(here)
+}
+
 // waitIfDiverged is the wait for a person when the branch here, at here, holds
 // commits that origin's, at there, lacks, and origin's is at one the branch here
 // never held: crew can't tell how to bring the two together. It's nil when they

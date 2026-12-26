@@ -760,7 +760,7 @@ func TestAnswersTold(t *testing.T) {
 		}, []string{flag, rename}},
 		"a conflict since, which a repair cut short": {func(t *testing.T, f testCrew, task Task) {
 			asksOfTheFlag(t, f, task)
-			f.moves(t, task, moveConflicted, worker.Conflicted(step))
+			f.moves(t, task, moveConflicted, worker.Conflicted(step, worker.Conflict{}))
 			addUnchecked(t, task, Stepped{Step: "waiting", Move: "Asked"})
 			f.moves(t, task, moveAnswered, step)
 		}, []string{flag}},
@@ -771,7 +771,7 @@ func TestAnswersTold(t *testing.T) {
 		}, []string{flag}},
 		"a question of the step whose conflict it's settling": {func(t *testing.T, f testCrew, task Task) {
 			asksOfTheFlag(t, f, task)
-			f.moves(t, task, moveConflicted, worker.Conflicted(step))
+			f.moves(t, task, moveConflicted, worker.Conflicted(step, worker.Conflict{}))
 		}, nil},
 		"a question of the step before": {func(t *testing.T, f testCrew, task Task) {
 			asksOfTheFlag(t, f, task)
@@ -881,9 +881,9 @@ func TestAnswersToldToGatheringEvidence(t *testing.T) {
 			f.asksAndIsAnswered(t, task, worker.Observing{}, "Keep the flag?", "Drop it.")
 			f.judgesAConflict(t, task, worker.Observing{}, moveNeedsReview)
 		}, nil},
-		"a merge's conflict":                   {fromUser(worker.MergingBase{}.Conflicted(), moveNeedsReview), nil},
+		"a merge's conflict":                   {fromUser(worker.MergingBase{}.Conflicted(worker.Conflict{}), moveNeedsReview), nil},
 		"a restack's conflict":                 {fromUser(worker.Restacking{}.Conflicted(), moveNeedsReview), nil},
-		"a merge's conflict needing no review": {fromUser(worker.MergingBase{}.Conflicted(), moveNoReview), nil},
+		"a merge's conflict needing no review": {fromUser(worker.MergingBase{}.Conflicted(worker.Conflict{}), moveNoReview), nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
@@ -902,7 +902,7 @@ func TestACallIsToldWhyTheTaskCameToItsStep(t *testing.T) {
 	step := worker.GatheringEvidence{}
 	conflict := func(t *testing.T, f testCrew, task Task) {
 		t.Helper()
-		if err := (driver{Crew: f.Crew, task: task}).conflicted(step, "page.go conflicts"); err != nil {
+		if err := (driver{Crew: f.Crew, task: task}).conflicted(step, worker.Conflict{}, "page.go conflicts"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -919,7 +919,7 @@ func TestACallIsToldWhyTheTaskCameToItsStep(t *testing.T) {
 		"a refused hand-over, and a conflict since that needs a review": {func(t *testing.T, f testCrew, task Task) {
 			f.judgesAConflict(t, task, step, moveNeedsReview)
 		}, step, "no evidence"},
-		"a conflict to settle": {conflict, worker.Conflicted(step), "page.go conflicts"},
+		"a conflict to settle": {conflict, worker.Conflicted(step, worker.Conflict{}), "page.go conflicts"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
@@ -971,7 +971,7 @@ func TestDriverTellsACallItsAnswerAfterAResolutionThatNeedsNoReview(t *testing.T
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, gathering)
 	f.asksAndIsAnswered(t, task, gathering, "Keep the flag?", "Drop it.")
-	f.moves(t, task, moveConflicted, worker.Conflicted(gathering))
+	f.moves(t, task, moveConflicted, worker.Conflicted(gathering, worker.Conflict{}))
 
 	head := gitRepo{t, task.Worktree()}.git("rev-parse", "HEAD")
 	resolved := try{outcome: agenttest.Returns(`{"result":{"head":"` + head + `"}}`)}
@@ -989,7 +989,7 @@ func TestDriverTellsACallItsAnswerAfterAResolutionThatNeedsNoReview(t *testing.T
 // once a question of its own is answered.
 func (f testCrew) settlesAConflict(t *testing.T, task Task, step worker.BaseChecked) {
 	t.Helper()
-	resolving := worker.Conflicted(step)
+	resolving := worker.Conflicted(step, worker.Conflict{})
 	f.moves(t, task, moveConflicted, resolving)
 	f.asksAndIsAnswered(t, task, resolving, "Whose page wins?", "Ours.")
 	f.moves(t, task, moveResolved, resolving.Resolved(worker.Resolved{}))
@@ -1000,7 +1000,7 @@ func (f testCrew) settlesAConflict(t *testing.T, task Task, step worker.BaseChec
 // question of its own first.
 func (f testCrew) judgesAConflict(t *testing.T, task Task, step worker.BaseChecked, verdict string) {
 	t.Helper()
-	resolving := worker.Conflicted(step)
+	resolving := worker.Conflicted(step, worker.Conflict{})
 	f.moves(t, task, moveConflicted, resolving)
 	f.asksAndIsAnswered(t, task, resolving, "Whose page wins?", "Ours.")
 	f.judges(t, task, resolving.ResolvedAfterReview(worker.Resolved{}), verdict)

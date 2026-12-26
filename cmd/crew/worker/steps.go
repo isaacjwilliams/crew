@@ -154,7 +154,19 @@ type (
 	// found it.
 	Resolving struct {
 		ongoing
-		Then BaseChecked
+		Conflict Conflict
+		Then     BaseChecked
+	}
+	// A Conflict is what stopped crew from bringing the branch up to its base, for
+	// a call to settle: a merge or a rebase that conflicts, or one that uncommitted
+	// changes are in the way of, say.
+	Conflict struct {
+		Was   Commit `json:"was"`             // the branch's newest commit when crew stopped, here or on origin
+		Onto  Commit `json:"onto"`            // the base's commit the branch has to hold
+		Merge bool   `json:"merge,omitempty"` // the base is merged in, and the branch keeps every commit; else its own commits move onto Onto
+		// Leaves are for a move: they and the commits before them aren't the
+		// task's own, so the branch leaves behind those that Onto lacks.
+		Leaves []Commit `json:"leaves,omitempty"`
 	}
 	// Blocked waits on an answer to a question asked from a step, by its call or
 	// by crew (at a retry limit, or for a refused hand-over or failed checks that

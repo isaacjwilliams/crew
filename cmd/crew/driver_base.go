@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
@@ -46,8 +47,10 @@ func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (leftStep bo
 	}
 	defer held.Close()
 	ways := waysOut{
-		conflicted: func(why string, also ...Payload) error { return d.conflicted(step, why, also...) },
-		abandoned:  func(parent string) error { return d.askBase(step, parent) },
+		conflicted: func(found worker.Conflict, why string, also ...Payload) error {
+			return d.conflicted(step, found, why, also...)
+		},
+		abandoned: func(parent string) error { return d.askBase(step, parent) },
 	}
 	var undone error
 	err = untilPlaced(func() (err error) {
@@ -257,8 +260,10 @@ func (d driver) readThenPutOnBase(p *Project, ways waysOut) (leftStep bool, undo
 // waysOut are the moves out of a step whose branch crew can't put on its base.
 // Each lets go of the ledger lock.
 type waysOut struct {
-	conflicted func(why string, also ...Payload) error // moving the branch takes a call's judgment: why tells it what it faces, and also goes on record with the move
-	abandoned  func(parent string) error               // parent, the task it's stacked on, was abandoned, so the branch has nowhere to go
+	// Moving the branch takes a call's judgment: found is the move to make, why tells
+	// the call what it faces, and also goes on record with the move.
+	conflicted func(found worker.Conflict, why string, also ...Payload) error
+	abandoned  func(parent string) error // parent, the task it's stacked on, was abandoned, so the branch has nowhere to go
 }
 
 // putOnBase moves the task's branch onto its base, pushes it, and points its PR
@@ -287,10 +292,28 @@ func (d driver) putOnBase(p *Project, ways waysOut, unfetched error) (leftStep b
 	onto := idx.restackTarget(t, p.Repo())
 	// toCall makes the move to a call, which goes on record for a given base.
 	toCall := func(why string, stopped bool) error {
-		if given == nil {
-			return ways.conflicted(why)
+		here, there, err := tips(placement.worktree, placement.branch)
+		if err != nil {
+			return err
 		}
-		return ways.conflicted(why, idx.sentToACall(t, given, onto, stopped, p.Repo()))
+		found := worker.Conflict{
+			Was:    newestOf(placement.worktree, here, there),
+			Onto:   worker.Commit(onto),
+			Leaves: []worker.Commit{worker.Commit(placement.baseSHA)},
+		}
+		if given == nil {
+			return ways.conflicted(found, why)
+		}
+		sent := idx.sentToACall(t, given, onto, stopped, p.Repo())
+		if given.moved {
+			found.Leaves = nil // base_sha may be anywhere in the branch now
+		}
+		for _, commit := range sent.Leaves {
+			if commit := worker.Commit(commit); !slices.Contains(found.Leaves, commit) {
+				found.Leaves = append(found.Leaves, commit)
+			}
+		}
+		return ways.conflicted(found, why, sent)
 	}
 	// The order counts: each case takes it that none before it holds. A rebase crew makes
 	// comes last, and it and a base origin lacks go on to the push below.
@@ -481,11 +504,11 @@ func (d driver) recordMove(p *Project, rs *Restack, placement branchPlacement) e
 	return nil
 }
 
-// conflicted moves the task from step to have its branch moved by a call, which
+// conflicted moves the task from step to have a call make the move found, which
 // why tells what it faces, and puts also on record with the move. It lets go of
 // the ledger lock.
-func (d driver) conflicted(step worker.BaseChecked, why string, also ...Payload) error {
-	return d.ownMove(step, stepMove{moveConflicted, worker.Conflicted(step)}, why, also...)
+func (d driver) conflicted(step worker.BaseChecked, found worker.Conflict, why string, also ...Payload) error {
+	return d.ownMove(step, stepMove{moveConflicted, worker.Conflicted(step, found)}, why, also...)
 }
 
 // askBase asks the lead what the task's base should be, now that parent, which

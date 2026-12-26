@@ -149,7 +149,7 @@ func TestMergingBaseSendsAMergeItCantMakeToACall(t *testing.T) {
 				t.Fatalf("the driver came to the work of %q, want resolving's call", to)
 			}
 			f.wantUntouched(t, task, before)
-			if at := f.resolving(t, task); at != (worker.Resolving{Then: worker.GatheringEvidence{}}) {
+			if at := f.resolving(t, task); at.Then != worker.BaseChecked(worker.GatheringEvidence{}) {
 				t.Errorf("the task is at %+v, want the evidence gathered next", at)
 			}
 			at, _ := newest(recordsAfter(t, task, 0), func(r Record) bool { return r.Stepped() != nil })
