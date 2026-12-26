@@ -30,6 +30,24 @@ func (d driver) mustListen(t *testing.T) *inbox {
 	return in
 }
 
+// listenOnly listens where the task's driver does, and takes no orders.
+func (d driver) listenOnly(t *testing.T) net.Listener {
+	t.Helper()
+	path, err := d.driverSocket(d.task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(d.runsDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+	return listener
+}
+
 func (d driver) mustGive(t *testing.T, do string) givenOrder {
 	t.Helper()
 	g, err := d.give(d.task, order{do}, time.Now().Add(10*time.Second))
@@ -86,29 +104,28 @@ func TestNoDriverTakesAnOrderWhenNoneListens(t *testing.T) {
 	}
 }
 
-func TestAStuckDriverDropsAnOrderItsCommandGaveUpOn(t *testing.T) {
+func TestAStuckDriverDoesntTakeAnOrder(t *testing.T) {
 	d := socketDriver(t, t.TempDir())
-	path, err := d.driverSocket(d.task)
-	if err != nil {
-		t.Fatal(err)
+	d.listenOnly(t)
+	if _, err := d.give(d.task, order{"anything"}, time.Now().Add(20*time.Millisecond)); err != errNotTaken {
+		t.Errorf("give fails with %v, want %v", err, errNotTaken)
 	}
-	if err := os.MkdirAll(d.runsDir(), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	listener, err := net.Listen("unix", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer listener.Close()
-	if _, err := d.give(d.task, order{"late"}, time.Now().Add(20*time.Millisecond)); err != errNotTaken {
-		t.Fatalf("give fails with %v, want %v", err, errNotTaken)
-	}
+}
 
-	// The driver wakes up, and finds the order the command left.
+func TestADriverThatWakesUpDropsAnOrderItsCommandGaveUpOn(t *testing.T) {
+	d := socketDriver(t, t.TempDir())
+	listener := d.listenOnly(t)
+	command, err := net.Dial("unix", listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
 	conn, err := listener.Accept()
 	if err != nil {
 		t.Fatal(err)
 	}
+	json.NewEncoder(command).Encode(order{"late"})
+	command.Close()
+
 	in := newInbox(listener)
 	in.receive(conn)
 	if o, ok := in.next(); ok {
