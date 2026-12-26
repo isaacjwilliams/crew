@@ -166,9 +166,8 @@ func TestACommandThatCantSayItKnowsGivesUp(t *testing.T) {
 
 func TestADriverWaitsForAnOrderItSaidItHas(t *testing.T) {
 	for name, goesOn := range map[string]func(*inbox) bool{
-		"before it exits":                           (*inbox).closeIfEmpty,
-		"before its next call":                      func(in *inbox) bool { return !in.hasOrders() },
-		"before it leaves what a call left running": func(in *inbox) bool { return !in.holdsStop() },
+		"before it exits":      (*inbox).closeIfEmpty,
+		"before its next call": func(in *inbox) bool { return !in.hasOrders() },
 	} {
 		t.Run(name, func(t *testing.T) {
 			in := socketDriver(t, t.TempDir()).mustListen(t)
@@ -189,6 +188,8 @@ func TestADriverWaitsForAnOrderItSaidItHas(t *testing.T) {
 	}
 }
 
+// With another order in its inbox, a driver that looks for a stop still waits for one
+// it said it has.
 func TestADriverFindsAStopBehindAnotherOrder(t *testing.T) {
 	d := socketDriver(t, t.TempDir())
 	in := d.mustListen(t)
@@ -196,10 +197,19 @@ func TestADriverFindsAStopBehindAnotherOrder(t *testing.T) {
 	if in.holdsStop() {
 		t.Error("the driver takes a release for a stop")
 	}
-	d.mustGive(t, doStop)
-	if !in.holdsStop() {
-		t.Error("the driver doesn't find the stop behind the release")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		command, _ := halfGiven(t, in)
+		looked := make(chan bool, 1)
+		go func() { looked <- in.holdsStop() }()
+		synctest.Wait()
+		if len(looked) > 0 {
+			t.Fatal("the driver didn't wait for the stop's command")
+		}
+		json.NewEncoder(command).Encode(order{})
+		if !<-looked {
+			t.Error("the driver doesn't find the stop behind the release")
+		}
+	})
 }
 
 // An order wakes a driver that sleeps, once: its next sleep lasts its time, even with
