@@ -62,7 +62,7 @@ By the severity you agree:
 - **nitpick**: fix it when its fix is small, or when it's in lines this PR changed and crosses no bound. Otherwise propose it. One about a commit message or the commit history is only `recorded`: the branch isn't rewritten for it.
 - **pre-existing**, at any severity: this bullet replaces the ones above. Fix it in the PR when its fix is small, every instance of its class. Propose it when its fix is large.
 
-Fix a finding about the PR's description in the description, not in a commit: return the PR's whole new body, as `pr_body` below. That fixes only what the body itself gets wrong. This is the body on record, each line quoted with `> `:
+Fix a finding about the PR's description in the description, not in a commit: return the PR's whole new body, as `pr_body` below. This is the body on record, each line quoted with `> `:
 
 {{PR_BODY}}
 
@@ -110,9 +110,7 @@ Return either a `result` or a `question`, never both. Before you return either, 
 - `other_commits`: the commits after the last one the review read that fixed none of the findings: one that a later commit undid, say, or that a check needed. Leave it out when there are none. crew refuses a result while any such commit is in neither an outcome nor here, and lists it.
   - `commit`: the commit's full SHA.
   - `why`: what it's for, or which commit undid it. Never empty.
-- `pr_body`: the PR's whole new body, when an outcome has `in_description`. Leave it out otherwise: crew refuses either without the other. Start from the body above, without the `> ` before each line, and check every claim you change against the code. crew records it in place of that one, and the next hand-over writes it to the PR. The user's collaborators read it too, so don't mention the ledger, task files or agents. crew refuses:
-  - the body already on record;
-  - one with an `## Evidence` section, since crew adds that list itself, unless `PR_CONVENTIONS` is `repo`.
+- `pr_body`: the PR's whole new body, when an outcome has `in_description`. Leave it out otherwise: crew refuses either without the other. Start from the body above, without the `> ` before each line, and check every claim you change against the code. crew records it in place of that one, and the next hand-over writes it to the PR. The user's collaborators read it too, so don't mention the ledger, task files or agents. crew refuses the body already on record and, unless `PR_CONVENTIONS` is `repo`, one with an `## Evidence` section, since crew adds that list itself.
 - `diagnosis`: leave it out. crew does nothing with it yet.
 
 `question`, in place of a result, when you need a decision from the user before you can settle the findings. Say what you found, the options you see and which you recommend. Leave it out when you return a result. crew records the question and stops the task until it's answered, then gives you the answer, and you return an outcome for every finding, those you'd already settled included. Return one for:
