@@ -381,11 +381,8 @@ func TestCrewSetOnADrivenTask(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, Abandoned, nil, testTask + " is abandoned" + final},
-		"merged": {build, at(worker.WithUser{}, Merged), Merged, nil, testTask + " is merged" + final},
-		"a spike dismissed": {spike, func(t *testing.T, f testCrew, task Task) {
-			reportWaits(t, f, task)
-			f.dismiss(t, task)
-		}, Done, nil, testTask + " is done" + final},
+		"merged":            {build, at(worker.WithUser{}, Merged), Merged, nil, testTask + " is merged" + final},
+		"a spike dismissed": {spike, reportDismissed, Done, nil, testTask + " is done" + final},
 		"at a step crew lacks": {build, crewLacks, Unknown, []Status{Abandoned},
 			"crew set can only abandon " + testTask + `: crew can't load the step it's in: no step is named "waiting"`},
 		"abandoned at a step crew lacks": {build, func(t *testing.T, f testCrew, task Task) {

@@ -502,11 +502,13 @@ func checkSetDriven(t Task, s Status) error {
 	lastMoveMade := atStep.status.Finished()
 	switch {
 	case now == Abandoned && !lastMoveMade:
-		if s == Abandoned || s == atStep.status && atStep.err == nil {
+		switch {
+		case s == Abandoned:
 			return nil
-		}
-		if atStep.err != nil {
+		case atStep.err != nil:
 			return fail("%s was abandoned, and crew can't tell which status to take it back to: %v", id, atStep.err)
+		case s == atStep.status:
+			return nil
 		}
 		return fail("%s was '%s' when it was abandoned, so that's the only status crew set can take it back to", id, atStep.status)
 	case now.Finished():

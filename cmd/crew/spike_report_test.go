@@ -38,6 +38,13 @@ func reportWaits(t *testing.T, f testCrew, spike Task) {
 	f.enter(t, spike, worker.WithReader{Reader: "goal-lead"})
 }
 
+// reportDismissed records that the spike's reader is through with its report.
+func reportDismissed(t *testing.T, f testCrew, spike Task) {
+	t.Helper()
+	reportWaits(t, f, spike)
+	f.dismiss(t, spike)
+}
+
 // dismiss runs crew dismiss on the spike.
 func (f testCrew) dismiss(t *testing.T, spike Task) {
 	t.Helper()
@@ -58,10 +65,7 @@ func TestASpikesStatusFollowsItsReport(t *testing.T) {
 	}{
 		{"its report waits", "working", reportWaits, Reported},
 		{"its report waits, done before it had a step", "done", reportWaits, Reported},
-		{"dismissed", "working", func(t *testing.T, f testCrew, task Task) {
-			reportWaits(t, f, task)
-			f.dismiss(t, task)
-		}, Done},
+		{"dismissed", "working", reportDismissed, Done},
 		{"done, with no step on record", "done", func(*testing.T, testCrew, Task) {}, Done},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

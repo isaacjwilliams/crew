@@ -34,12 +34,14 @@ func endOfTask(records []Record) *taskEnd {
 // not they've taken it back since, or nil when they gave none.
 func endedSince(records []Record, r Record) *taskEnd {
 	at := slices.IndexFunc(records, func(o Record) bool { return o.ID == r.ID })
-	for _, later := range slices.Backward(records[at+1:]) {
-		if status := later.StatusChanged(); status != nil && endBy(status.To) != nil {
-			return endBy(status.To)
-		}
+	end, ok := newest(records[at+1:], func(o Record) bool {
+		status := o.StatusChanged()
+		return status != nil && endBy(status.To) != nil
+	})
+	if !ok {
+		return nil
 	}
-	return nil
+	return endBy(end.StatusChanged().To)
 }
 
 // endBy is how a task ends when its status is set to s, or nil when s doesn't
