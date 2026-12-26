@@ -165,6 +165,10 @@ const moveReviewAnyway = "ReviewAnyway"
 // doesn't count as told. What was said is about the first run, so no call is told
 // once the PR's text is written, or once a task with no PR is handed over.
 func choiceTold(records []Record, session string) string {
+	answer := slices.IndexFunc(records, func(r Record) bool { a := r.Answered(); return a != nil && a.Choice == worker.ChoseReview })
+	if answer < 0 || records[answer].Answered().Text == "" {
+		return ""
+	}
 	ordered := inOrder(records)
 	chosen := slices.IndexFunc(ordered, func(r Record) bool { return r.Stepped() != nil && r.Stepped().Move == moveReviewAnyway })
 	if chosen < 0 {
@@ -181,12 +185,6 @@ func choiceTold(records []Record, session string) string {
 	}) {
 		return ""
 	}
-	asked, _ := stepBefore(records, ordered[chosen])
-	question, _ := questionOf(records, asked)
-	_, answer := answerTo(records, question.ID)
-	if answer == nil || answer.Text == "" {
-		return ""
-	}
 	return "The branch is past its project's size limit, and the answer was to review it as it is. What was said with that answer:\n" +
-		answer.Text + "\n\nDo what it asks of this step, and keep in mind what it asks of a later one."
+		records[answer].Answered().Text + "\n\nDo what it asks of this step, and keep in mind what it asks of a later one."
 }

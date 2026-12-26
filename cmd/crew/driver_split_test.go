@@ -489,9 +489,9 @@ func TestAFreshWorkerCallIsToldTheChoiceToReviewUntilThePRsText(t *testing.T) {
 			task := f.choseReview(t, f.task(t), inThePR)
 			f.moves(t, task, moveReviewAnyway, worker.OpeningPR{})
 			c.since(t, f, task)
-			want := testPrompt("opening-pr")
+			want := told(worker.OpeningPR{})
 			if c.told {
-				want += "\n\n" + choiceWords(inThePR)
+				want = told(worker.OpeningPR{}, choiceWords(inThePR))
 			}
 			if got := f.freshCallsPrompt(t, task, worker.OpeningPR{}, tries{}); got != want {
 				t.Errorf("the call is told\n%s\nwant\n%s", got, want)
