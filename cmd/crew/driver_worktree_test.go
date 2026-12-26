@@ -68,6 +68,16 @@ func (f testCrew) wantOneCallHere(t *testing.T, a *watchedAgent) {
 	}
 }
 
+// drives drives the task with an agent whose calls end as outcomes say.
+func (f testCrew) drives(t *testing.T, task Task, outcomes ...agenttest.Outcome) *watchedAgent {
+	t.Helper()
+	a := watched(t, outcomes...)
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
 // killedMaking leaves what a driver and its git leave when they're killed while
 // they make the task's worktree: git keeps it locked, and won't remove it. clear
 // is what a person runs then.
@@ -126,10 +136,7 @@ func TestDriverMakesTheWorktreeOfATaskThatMovedHere(t *testing.T) {
 			f.pushFromElsewhere(t, from, "theirs.txt", "theirs")
 			f.movesHere(t, task)
 			start := gitRepo{t, f.origin}.git("rev-parse", from)
-			a := watched(t, agenttest.Returns(asks))
-			if err := f.driveWith(task, a); err != nil {
-				t.Fatal(err)
-			}
+			a := f.drives(t, task, agenttest.Returns(asks))
 
 			f.wantWorktree(t, task, start)
 			f.wantOneCallHere(t, a)
@@ -186,10 +193,7 @@ func TestDriverMakesAMissingWorktreeOnTheBranchHere(t *testing.T) {
 			}
 			clone := gitRepo{t, f.repo}
 			was := map[string]string{oursWas: clone.git("rev-parse", testBranch), originsWas: f.originsBranch(t), noBranch: ""}
-			a := watched(t, agenttest.Returns(asks))
-			if err := f.driveWith(task, a); err != nil {
-				t.Fatal(err)
-			}
+			a := f.drives(t, task, agenttest.Returns(asks))
 
 			if here, origins := clone.git("rev-parse", testBranch), f.originsBranch(t); here != was[c.wantHere] || origins != was[c.wantOnOrigin] {
 				t.Errorf("the branch is at %s here and %q on origin, want %s and %q", here, origins, was[c.wantHere], was[c.wantOnOrigin])
@@ -347,10 +351,7 @@ func TestDriverWaitsForAWorktreeItCantMake(t *testing.T) {
 			origins := f.originsBranch(t)
 
 			for range 2 { // the cause is still there for the second driver
-				a := watched(t)
-				if err := f.driveWith(task, a); err != nil {
-					t.Fatal(err)
-				}
+				a := f.drives(t, task)
 				if len(a.started) > 0 {
 					t.Fatal("a call started, want none without a finished worktree")
 				}
@@ -364,10 +365,7 @@ func TestDriverWaitsForAWorktreeItCantMake(t *testing.T) {
 			}
 
 			mend()
-			a := watched(t, agenttest.Returns(asks))
-			if err := f.driveWith(task, a); err != nil {
-				t.Fatal(err)
-			}
+			a := f.drives(t, task, agenttest.Returns(asks))
 			f.wantWorktree(t, task, origins)
 			f.wantOneCallHere(t, a)
 			if n := begunWorktrees(t, task); n != 1 {
@@ -395,10 +393,7 @@ func TestDriverMakesAgainAWorktreeItWasStoppedMaking(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			a := watched(t, agenttest.Returns(asks))
-			if err := f.driveWith(task, a); err != nil {
-				t.Fatal(err)
-			}
+			a := f.drives(t, task, agenttest.Returns(asks))
 			f.wantWorktree(t, task, f.originsBranch(t))
 			f.wantOneCallHere(t, a)
 			if exists(half) {
@@ -474,10 +469,7 @@ func TestDriverMakesNoWorktreeForATaskThatsOver(t *testing.T) {
 			f.set(t, task, "worktree", c.names)
 			gitRepo{t, f.origin}.git("update-ref", "-d", "refs/heads/"+testBranch)
 			end(t, task, c.to)
-			a := watched(t)
-			if err := f.driveWith(task, a); err != nil {
-				t.Fatal(err)
-			}
+			a := f.drives(t, task)
 			wantMoves(t, task, c.move)
 			f.wantNoWorktree(t)
 			if len(a.started) > 0 || f.originsBranch(t) != "" || hasBranch(f.repo, testBranch) {
