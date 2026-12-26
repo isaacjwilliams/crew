@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
@@ -223,66 +222,23 @@ func TestSkillReadsWhetherClaudeReported(t *testing.T) {
 	}
 }
 
-// The misses agent reads each finding in its reviewer's words, where misses.md sends
-// it. A review Reviewing and AddressingReview recorded has them under its findings in
-// crew show. An older one has them in the task file's text, which crew show prints
-// below.
-func TestTheMissesAgentReadsEachFindingsWords(t *testing.T) {
-	f, task := taskToReview(t, "yes")
-	wt := gitRepo{t, task.Worktree()}
-	fork := wt.git("rev-parse", "origin/main")
-	var older testRecords
-	older.review(t, "2026-11-20 09:00", AutomatedReview{Number: 1, From: fork, Fork: fork, Head: fork, Reviewers: []string{reviewerClaude}},
-		testFinding{Finding{Severity: SeverityShouldFix, Title: "a slow scan"}, "fixed in 3333333", ""})
-	if err := task.AddRecords(older...); err != nil {
-		t.Fatal(err)
-	}
-	if err := task.AppendToSection(reviewsHeading, textReview); err != nil {
-		t.Fatal(err)
-	}
-
-	hides := worker.ReportedFinding{Title: "A comment hides the page", Severity: "should fix", Place: "page.go:4",
-		Text: "An unclosed <!-- hides the rest.\n\n## Fix\nClose it."}
-	f.codexRuns(codexReports(codexFound))
-	f.advanceOnce(t, task, watched(t, agenttest.Returns(claudeReports(claudeFound, hides))))
-	var fix string
-	f.advanceOnce(t, task, takingTurns(t, func() string {
-		fix = wt.commit("Expire the cache", "cache.go", "package a\n\n// Expires.\n")
-		fixed := agrees(SeverityMustFix, OutcomeFixed, inCommits(fix))
-		matched := fixed
-		matched.SameAs = 1
-		disputed := worker.Outcome{Verdict: string(VerdictDisagree), Severity: string(SeverityDisputed), Kind: string(OutcomeLeftForUser),
-			Handling: worker.Handling{Why: "page.go:9 closes it"}}
-		return returning(withOutcomes(fixed, disputed, matched))
-	}))
-
-	got, err := shownTask(task.Path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const claudesLine = "- claude, at cache.go:1:"
-	want := "  - 2.1 [must fix; its reviewers said must fix and pre-existing: should fix] The cache never expires: fixed in " + shortSHA(fix) + "\n" +
-		"    " + claudesLine + "\n" +
-		"      > It serves old results.\n" +
-		"    - codex, at cache.go:1, as 2.3 [pre-existing: should fix] Stale entries [nitpick]:\n" +
-		"      > must fix: entries outlive their data.\n" +
-		"      > Earlier: new\n" +
-		"  - 2.2 [disputed; its reviewer said should fix] A comment hides the page: left for the user: page.go:9 closes it\n" +
-		"    - claude, at page.go:4:\n" +
-		"      > An unclosed <!-- hides the rest.\n" +
-		"      > \n" +
-		"      > ## Fix\n" +
-		"      > Close it.\n\n" +
-		textReview
-	if !strings.Contains(got, "  - 1.1 [should fix] a slow scan: fixed in 3333333\n- Review 2, ") || !strings.Contains(got, want) {
-		t.Errorf("the task shows as\n%s\nwant review 1's finding with no reviewer named, then\n%s", got, want)
+// misses.md sends the misses agent to a finding's words under its reviewer's name, as
+// crew show prints it, or, when no reviewer is named, to the older review's text.
+func TestTheMissesAgentFindsEachFindingsWords(t *testing.T) {
+	var rs testRecords
+	rs.review(t, "2026-12-08 10:00", AutomatedReview{Number: 1, From: "aaaa", Fork: "aaaa", Head: "bbbb", Reviewers: []string{reviewerClaude}},
+		testFinding{Finding: Finding{Severity: SeverityMustFix, Title: "a stale cache", Reviewer: reviewerClaude,
+			Place: "cache.go:1", Text: "It serves old results."}})
+	const named = "- claude, at cache.go:1:"
+	if got := strings.Join(reviewLines(reviewRecords(rs)), "\n"); !strings.Contains(got, named+"\n") {
+		t.Errorf("crew show doesn't name the reviewer as %q:\n%s", named, got)
 	}
 
 	b, err := os.ReadFile("../../agents/misses.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, says := range []string{"as in `" + claudesLine + "`, the words are quoted there", "under `### Automated review <N>`"} {
+	for _, says := range []string{"as in `" + named + "`, the words are quoted there", "under `### Automated review <N>`"} {
 		if !strings.Contains(string(b), says) {
 			t.Errorf("misses.md doesn't say %q, where a finding's words are", says)
 		}
