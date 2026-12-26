@@ -59,7 +59,7 @@ func requestsInHand(records []Record) []UserComment {
 	var comments []UserComment
 	for _, r := range roundsInHand(records, worker.Reviewing{}) {
 		for _, source := range r.ReviewRequests {
-			if id, onPR := strings.CutPrefix(source, string(convoComment)+" "); onPR {
+			if id, onPR := strings.CutPrefix(source, commentKey(convoComment, "")); onPR {
 				comments = append(comments, UserComment{Kind: convoComment, ID: id})
 			}
 		}

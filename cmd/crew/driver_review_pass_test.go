@@ -81,13 +81,11 @@ func (f testCrew) drivesToTheUser(t *testing.T, task Task, a *watchedAgent, step
 	if err := f.drive(task, a, stepPrompt); err != nil {
 		t.Fatal(err)
 	}
-	called, stepOf := []string{}, map[string]string{} // by the ID of the move into it
-	for i, r := range recordsAfter(t, task, 0) {
-		if s := r.Stepped(); s != nil {
-			stepOf[r.ID] = s.Step
-		}
-		if c := r.Called(); c != nil && i >= before {
-			called = append(called, stepOf[c.Step])
+	records := recordsAfter(t, task, 0)
+	var called []string
+	for _, r := range records[before:] {
+		if r.Called() != nil {
+			called = append(called, stepOf(records, r).Step)
 		}
 	}
 	if !slices.Equal(called, steps) {
@@ -309,11 +307,11 @@ func TestWhatHasAReviewRunOnceAPassEnded(t *testing.T) {
 			append([]string{"reviewing", "addressing-review"}, fixesIt...), []string{"2: work"}},
 		"a check fails after a clean pass the user asked for, with a review left": {"2", 2, request,
 			func(wt gitRepo) turns {
-				return append(append(turns{reports(nitpick), settles(wt, nitpick, "Fix 1")}, failedCheck(wt)...), reports())
+				return slices.Concat(turns{reports(nitpick), settles(wt, nitpick, "Fix 1")}, failedCheck(wt), turns{reports()})
 			},
 			slices.Concat([]string{"reviewing", "addressing-review"}, fixesIt, []string{"reviewing"}), []string{"3: work", "4: Sort it"}},
 		"a check fails after a comment, with a review left": {"2", 1, comment,
-			func(wt gitRepo) turns { return append(append(turns{renames(wt)}, failedCheck(wt)...), reports()) },
+			func(wt gitRepo) turns { return slices.Concat(turns{renames(wt)}, failedCheck(wt), turns{reports()}) },
 			slices.Concat([]string{"answering"}, fixesIt, []string{"reviewing"}), []string{"2: Sort it"}},
 		"a check fails after a comment, with none left": {"1", 1, comment,
 			func(wt gitRepo) turns { return append(turns{renames(wt)}, failedCheck(wt)...) },
