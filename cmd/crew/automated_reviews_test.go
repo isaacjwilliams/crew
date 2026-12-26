@@ -91,6 +91,24 @@ func (rs *testRecords) review(t *testing.T, at string, r AutomatedReview, findin
 	return ids
 }
 
+// raised adds the records of reviews with these findings, numbered from 1, and
+// returns the IDs of the findings' records by the findings' names, "1.1" say. The
+// Repeats of each finding is such a name.
+func (rs *testRecords) raised(t *testing.T, reviews ...[]testFinding) map[string]string {
+	t.Helper()
+	ids := map[string]string{}
+	for i, findings := range reviews {
+		findings = slices.Clone(findings)
+		for k := range findings {
+			findings[k].Repeats = ids[findings[k].Repeats]
+		}
+		for k, id := range rs.review(t, "2026-11-20 10:00", AutomatedReview{Number: i + 1, Reviewers: reviewers}, findings...) {
+			ids[fmt.Sprintf("%d.%d", i+1, k+1)] = id
+		}
+	}
+	return ids
+}
+
 // handled is the finding with the outcome of an author that agrees with its
 // reviewer: its severity and labels as they are, and what was done in fields.
 func handled(f Finding, kind Outcome, h worker.Handling) testFinding {
@@ -623,4 +641,52 @@ func (s schemaWords) byPath(path string) map[string]string {
 		maps.Copy(words, field.byPath(path+"/"+name))
 	}
 	return words
+}
+
+// A finding that repeats two defects shows they're one, whose findings go oldest
+// first.
+func TestADefectsFindingsGoOldestFirst(t *testing.T) {
+	repeats := func(name string) testFinding {
+		return handled(Finding{Severity: SeverityMustFix, Title: "again", Repeats: name}, OutcomeFixed, inCommits("abc1234"))
+	}
+	var rs testRecords
+	rs.raised(t,
+		[]testFinding{fixed(SeverityMustFix, "a leak")},
+		[]testFinding{fixed(SeverityMustFix, "a race")},
+		[]testFinding{repeats("1.1")},
+		[]testFinding{repeats("1.1"), repeats("2.1").sameAs(1)})
+
+	var got []string
+	for _, history := range defectHistories(reviewRecords(rs)) {
+		for _, f := range history.findings() {
+			got = append(got, f.name())
+		}
+		got = append(got, "end")
+	}
+	if want := []string{"1.1", "2.1", "3.1", "4.1", "4.2", "end"}; !slices.Equal(got, want) {
+		t.Errorf("the findings of each defect are %q, want %q", got, want)
+	}
+}
+
+// A repeat that crew outcome recorded names only the review it's still open from. It
+// joins the finding that review left for the user when there's just one. Otherwise it
+// stands alone, since crew can't tell which finding is meant.
+func TestARepeatInWordsJoinsTheOnlyFindingLeft(t *testing.T) {
+	left, again := inWords("left for the user: a cost"), inWords("left for the user: still open from review 1")
+	for name, c := range map[string]struct {
+		first  []testFinding
+		joined bool
+	}{
+		"one left":         {[]testFinding{left, inWords("fixed in abc1234")}, true},
+		"two left":         {[]testFinding{left, left}, false},
+		"one partly fixed": {[]testFinding{partlyFixed("")}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var rs testRecords
+			ids := rs.raised(t, c.first, []testFinding{again})
+			if got := historyOfDefect(reviewRecords(rs), ids["2.1"]).has(ids["1.1"]); got != c.joined {
+				t.Errorf("2.1 is of 1.1's defect: %v, want %v", got, c.joined)
+			}
+		})
+	}
 }

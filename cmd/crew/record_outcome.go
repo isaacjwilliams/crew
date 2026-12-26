@@ -80,6 +80,12 @@ func (o FindingOutcome) leftForUser() bool {
 	return o.Kind == OutcomeLeftForUser || o.LeftUndone.Why != "" && o.LeftUndone.Proposal == ""
 }
 
+// whollyFixed: the finding was fixed, and the fix left nothing undone. An outcome
+// told in words never says so, since crew reads only its kind.
+func (o FindingOutcome) whollyFixed() bool {
+	return o.Kind == OutcomeFixed && !o.inWords() && o.LeftUndone == worker.LeftUndone{}
+}
+
 // fixedIn is what fixed the finding: each commit, by its short SHA, then
 // description when the PR's description was fixed too.
 func (o FindingOutcome) fixedIn(description string) []string {

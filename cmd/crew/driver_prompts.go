@@ -85,6 +85,7 @@ var computedValues = map[string]func(Task) (string, error){
 		records, err := t.Records()
 		return numbered(observersFindings(records)), err
 	},
-	"FAILED_CHECKS": failedChecks,
-	"COMMENTS":      commentsTold,
+	"FAILED_CHECKS":    failedChecks,
+	"COMMENTS":         commentsTold,
+	"FINDINGS_WAITING": findingsWaiting,
 }

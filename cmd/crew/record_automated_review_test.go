@@ -167,6 +167,19 @@ func TestReviewLinesShowAMatchedDefectOnce(t *testing.T) {
 	}
 }
 
+// The driver records a decision on each of the findings matched as one defect. The
+// defect shows it once.
+func TestReviewLinesShowAMatchedDefectsDecisionOnce(t *testing.T) {
+	var rs testRecords
+	first, other := fixed(SeverityMustFix, "a nil map"), fixed(SeverityMustFix, "a panic on start")
+	first.decision, other.decision = "fix it", "fix it"
+	rs.review(t, "2026-12-01 10:00", AutomatedReview{Number: 1, Reviewers: reviewers}, first, other.sameAs(1))
+	lines := strings.Join(reviewLines(reviewRecords(rs)), "\n")
+	if n := strings.Count(lines, "the user decided: fix it"); n != 1 {
+		t.Errorf("reviewLines show the decision %d times, want once:\n%s", n, lines)
+	}
+}
+
 // When crew can't read a task's records, crew show still prints the whole task,
 // and says so under Automated reviews.
 func TestTaskWithRecordsUnreadableReviews(t *testing.T) {
