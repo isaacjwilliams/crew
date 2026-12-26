@@ -156,26 +156,30 @@ func (c *Crew) pushSoon() {
 	if !gitOK(c.Home, "remote", "get-url", "origin") {
 		return
 	}
-	os.MkdirAll(c.path("logs"), 0o755)
-	log, err := os.OpenFile(c.path("logs/push.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-	if err != nil {
-		c.warn("can't write %s, so the ledger isn't pushed until the next crew tick: %v", c.path("logs/push.log"), err)
-		return
+	if err := startDetached(c.path("logs/push.log"), "push", "--soon"); err != nil {
+		c.warn("couldn't start a push, so the ledger isn't pushed until the next crew tick: %v", err)
 	}
-	defer log.Close()
+}
+
+// startDetached starts crew with args in a session of its own, and doesn't wait
+// for it. What it prints goes on the end of the file log.
+func startDetached(log string, args ...string) error {
+	out, err := openLog(log)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
 	exe, err := os.Executable()
 	if err != nil {
-		fmt.Fprintf(log, "can't find crew's binary to push with: %v\n", err)
-		return
+		return err
 	}
-	cmd := exec.Command(exe, "push", "--soon")
-	cmd.Stdout, cmd.Stderr = log, log
+	cmd := exec.Command(exe, args...)
+	cmd.Stdout, cmd.Stderr = out, out
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
-		fmt.Fprintf(log, "couldn't start a push: %v\n", err)
-		return
+		return err
 	}
-	cmd.Process.Release()
+	return cmd.Process.Release()
 }
 
 func init() {

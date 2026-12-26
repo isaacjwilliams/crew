@@ -23,6 +23,13 @@ type driver struct {
 	agent  agent.Agent
 	prompt prompter
 	reads  reviewRange // what a reviewer's call is asked to read, set by claudeReport
+	// inbox holds what commands ask of the driver as it runs (steer). A command
+	// that carries out its own order has none.
+	inbox *inbox
+	// waitsOn is what the task waits on, or "" when crew doesn't know. drive sets it
+	// once no step can be run, and a stop once it has picked up a call. Only a stop
+	// that's refused reads it, for its reply (notHeld).
+	waitsOn string
 }
 
 // A prompter gives what a step's call is asked to do: stepPrompt, outside
@@ -43,21 +50,49 @@ const byCrewDrive = "crew drive"
 // when it can't tell whether a usage limit holds the project, and when it can't
 // record what it did. A wait is no failure: it goes in drive.log, and the next
 // driver tries again. A worktree it can't make here is such a wait.
+//
+// While it runs, it carries out what commands ask of it (steer), between calls. It
+// exits only once it has answered them all.
 func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 	held, err := c.driverLock(t)
+	if errors.Is(err, errLocked) {
+		return notYet("another driver is running %s already", t.ID())
+	}
 	if err != nil {
 		return err
 	}
 	defer held.Close()
 	d := driver{Crew: c, task: t, agent: a, prompt: prompt}
+	if d.inbox, err = d.listen(); err != nil {
+		return fail("%s's driver can't listen for commands: %v", t.ID(), err)
+	}
 	// Before the first step, so its work starts from what origin has; and on
 	// every way out, so no finished step's work stays only on this machine.
 	d.syncWithOrigin()
-	defer d.syncWithOrigin()
+	for {
+		d.waitsOn, err = d.takeSteps()
+		// Orders come before the push, which a command needn't wait for, and again when one
+		// came during it. One that's refused has nothing run again.
+		for !d.carryOutOrders() {
+			d.syncWithOrigin()
+			if d.inbox.closeIfEmpty() {
+				return err
+			}
+		}
+		// An order may change what's to be done, so what failed before it is noted, and
+		// the next pass finds out whether it still does.
+		d.noteWait("a command had the driver go on after an error", err)
+	}
+}
+
+// takeSteps runs the task's steps until none can be run, for now or for good, as
+// drive says. waitsOn is what the task then waits on, when it's a wait that
+// stopped the driver.
+func (d driver) takeSteps() (waitsOn string, err error) {
 	for {
 		p, err := d.current()
 		if err != nil {
-			return err
+			return "", err
 		}
 		rests, err := d.advance(p)
 		if err != nil {
@@ -69,14 +104,12 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 				continue
 			}
 		}
-		// An error that holds a fault too is no wait: the next driver would only
-		// meet the fault again.
-		if w, waits := errors.AsType[wait](err); waits && faultsIn(err) == nil {
+		if w, waits := onlyWaits(err); waits {
 			d.noteWait(p.step.Name()+" waits on "+w.on, err)
-			return nil
+			return w.on, nil
 		}
 		if err != nil || rests {
-			return err
+			return "", err
 		}
 	}
 }
@@ -84,8 +117,8 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 // advance does what the task's place calls for: it picks up a call another
 // driver left, makes the last move of a task that's over, makes a worktree that's
 // missing here, settles a restack crew was stopped in, makes a move of crew's
-// own, takes a kept return or runs the step's call. rests is whether there's
-// nothing to do there.
+// own, takes a kept return, carries out what commands have asked or runs the
+// step's call. rests is whether there's nothing to do there.
 func (d driver) advance(p taskPlace) (rests bool, err error) {
 	if p.open != nil {
 		if err := d.pickUp(p); err != nil {
@@ -174,15 +207,18 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	// A kept reviewer's return makes no move, so review goes on from it.
-	reviewing, reviews := p.step.(worker.Reviewing)
-	if p.kept != nil && !reviews {
+	if p.returnWaits() {
 		return false, d.retake(step, *p.kept, read)
 	}
 	if err := d.offBranchSinceRelease(p); err != nil {
 		return false, err
 	}
-	if reviews {
+	// Last, so a stop holds the task at the call it was about to make.
+	if d.inbox.hasOrders() {
+		d.carryOutOrders()
+		return false, nil // even a refused one may have found the task elsewhere
+	}
+	if reviewing, reviews := p.step.(worker.Reviewing); reviews {
 		return false, d.review(p, reviewing)
 	}
 	return false, d.call(p, step, read)
@@ -199,13 +235,10 @@ func (d driver) callOf(step worker.Step) (worker.Caller, reading, error) {
 }
 
 // driverLock takes t's driver lock, without waiting: one driver runs a task at
-// a time. Close the file to let it go.
+// a time. It fails with errLocked while another holds it. Close the file to let
+// it go.
 func (c *Crew) driverLock(t Task) (*os.File, error) {
-	held, err := flock(c.path(".crew-drive-"+t.Project()+"-"+t.ID()+".lock"), 0, time.Sleep)
-	if errors.Is(err, errLocked) {
-		return nil, notYet("another driver is running %s already", t.ID())
-	}
-	return held, err
+	return flock(c.path(".crew-drive-"+t.Project()+"-"+t.ID()+".lock"), 0, time.Sleep)
 }
 
 // A taskPlace is where the task's records say it is.
@@ -224,6 +257,14 @@ type taskPlace struct {
 	kept *CallEnded
 	// over is how the user ended the task, or nil while they haven't.
 	over *taskEnd
+}
+
+// returnWaits says whether crew still has to do the work of what the step's call
+// returned. A reviewer's return that's kept makes no move, so review goes on from
+// it.
+func (p taskPlace) returnWaits() bool {
+	_, reviews := p.step.(worker.Reviewing)
+	return p.kept != nil && !reviews
 }
 
 // current is the task's place now. It refuses a task in a step crew can't load.

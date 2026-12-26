@@ -151,7 +151,7 @@ func (d driver) takeChoice(records []Record, s worker.SizeQuestion) (chosen bool
 		if answer.Text != "" {
 			q.Text += "\nWhat was said with the choice:\n" + answer.Text
 		}
-		if err := d.leave(s, nil, &q, func(string) stepMove { return stepMove{"Split", s.Split()} }); err != nil {
+		if err := d.leave(s, nil, &q, asking(func(string) stepMove { return stepMove{"Split", s.Split()} })); err != nil {
 			return false, fail("%s goes no further: crew couldn't ask the lead to open the pieces: %v", d.task.ID(), err)
 		}
 		return true, nil

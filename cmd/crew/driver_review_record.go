@@ -70,12 +70,9 @@ func reviewMove(step worker.Reviewing, reviewed worker.Reviewed) stepMove {
 }
 
 // latestOfDefect is the last finding raised of the defect that the finding named, by
-// its ID, is of, since how that one was settled is what stands. When the last
-// review to raise it has several matched findings of it, that's the first of them.
-// reviews go oldest first.
+// its ID, is of. reviews go oldest first.
 func latestOfDefect(reviews []recordedReview, named string) Finding {
-	history := historyOfDefect(reviews, named)
-	return history[len(history)-1].judged()
+	return historyOfDefect(reviews, named).latest()
 }
 
 // repeating is the finding f as a repeat of earlier. It's flipped when it's held at
@@ -126,14 +123,7 @@ func earlierReviews(records []Record) string {
 // forReviewers tells a later review's reviewers of the finding and its settlement.
 func (f recordedFinding) forReviewers() string {
 	finding := f.judged()
-	told := fmt.Sprintf("#### %d. [%s] %s", finding.Number, finding.ReviewerSeverity, finding.Title)
-	if finding.Place != "" {
-		told += " — `" + finding.Place + "`"
-	}
-	told += "\n"
-	if finding.Text != "" {
-		told += "- Finding:\n" + quoted(finding.Text) + "\n"
-	}
+	told := f.asRaised()
 	told += "- Agreed severity: " + finding.agreed() + "\n"
 	if f.outcome == nil {
 		told += "- Outcome: none yet\n"
@@ -142,6 +132,20 @@ func (f recordedFinding) forReviewers() string {
 	}
 	if f.decided != nil {
 		told += "- The user decided: " + f.decided.UserDecided().Decision + "\n"
+	}
+	return told
+}
+
+// asRaised tells what the finding's reviewer wrote, whatever its author made of it.
+func (f recordedFinding) asRaised() string {
+	raised := f.Finding()
+	told := fmt.Sprintf("#### %d. [%s] %s", raised.Number, raised.Severity, raised.Title)
+	if raised.Place != "" {
+		told += " — `" + raised.Place + "`"
+	}
+	told += "\n"
+	if raised.Text != "" {
+		told += "- Finding:\n" + quoted(raised.Text) + "\n"
 	}
 	return told
 }

@@ -38,7 +38,9 @@ func (d driver) review(p taskPlace, step worker.Reviewing) error {
 // reviewer, and Codex beside it when CODEX_REVIEW is on. Neither is shown the
 // other's findings. earlier is the file of the PR's earlier reviews, or "" for
 // none. It gives no review when the Claude reviewer's call left the step
-// instead, by asking a question say, or once the user has ended the task.
+// instead, by asking a question say, once the user has ended the task, or when a
+// command has given the driver an order: advance carries that out, and the review
+// starts over.
 //
 // The Claude reviewer's report is on record, so it's there for the next driver
 // when this one stops. Codex's isn't, so the next driver runs Codex again. What
@@ -163,8 +165,9 @@ func (d driver) waitUnlessOver(done <-chan struct{}) error {
 // claudeReport is the Claude reviewer's report on what given has it read, or nil
 // when reviewerTries of its runs gave no return. noReview says that there's no
 // review to go on with: a call of it took the task out of step, the user ended the
-// task, or the range to review has moved, so both reviewers start over. A report
-// on record for the same range is returned without a new run.
+// task, or both reviewers start over, since the range to review has moved or a
+// command has asked something of the driver. A report on record for the same range
+// is returned without a new run.
 func (d driver) claudeReport(step worker.Reviewing, given reviewerBrief) (report *worker.Report, noReview bool, err error) {
 	// Each call here is asked for its brief, not the step's prompt.
 	d.prompt = func(Task, worker.Caller) (string, error) { return given.prompt, nil }
@@ -193,6 +196,10 @@ func (d driver) claudeReport(step worker.Reviewing, given reviewerBrief) (report
 		}
 		if next != given.reads {
 			return nil, true, nil // Codex was given the old range too, so both start over
+		}
+		// advance carries them out once Codex has ended, before another call starts.
+		if d.inbox.hasOrders() {
+			return nil, true, nil
 		}
 		if err := given.freshCopy(); err != nil {
 			return nil, false, err

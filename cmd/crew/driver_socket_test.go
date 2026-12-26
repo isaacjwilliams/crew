@@ -57,16 +57,11 @@ func (d driver) mustGive(t *testing.T, do string) givenOrder {
 	return g
 }
 
-// wantNext checks that do is the oldest order in the inbox. It calls closeIfEmpty
-// for its wait: an order just given may not be in the inbox yet. An inbox that
-// closes had no order coming, which fails the test.
+// wantNext checks that do is the oldest order in the inbox.
 func (in *inbox) wantNext(t *testing.T, do string) {
 	t.Helper()
-	if in.closeIfEmpty() {
-		t.Fatalf("the driver has no order, want %q", do)
-	}
-	if o, _ := in.next(); o.Do != do {
-		t.Fatalf("the driver's next order is %q, want %q", o.Do, do)
+	if o, ok := in.next(); !ok || o.Do != do {
+		t.Fatalf("the driver's next order is %q (%v), want %q", o.Do, ok, do)
 	}
 }
 
@@ -169,21 +164,28 @@ func TestACommandThatCantSayItKnowsGivesUp(t *testing.T) {
 	}
 }
 
-func TestAnExitingDriverWaitsForAnOrderItSaidItHas(t *testing.T) {
-	in := socketDriver(t, t.TempDir()).mustListen(t)
-	synctest.Test(t, func(t *testing.T) {
-		command, _ := halfGiven(t, in)
-		closed := make(chan bool, 1)
-		go func() { closed <- in.closeIfEmpty() }()
-		synctest.Wait()
-		if len(closed) > 0 {
-			t.Fatal("the driver didn't wait for the order's command")
-		}
-		json.NewEncoder(command).Encode(order{})
-		if <-closed {
-			t.Error("the driver exits with an order to answer")
-		}
-	})
+func TestADriverWaitsForAnOrderItSaidItHas(t *testing.T) {
+	for name, goesOn := range map[string]func(*inbox) bool{
+		"before it exits":      (*inbox).closeIfEmpty,
+		"before its next call": func(in *inbox) bool { return !in.hasOrders() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := socketDriver(t, t.TempDir()).mustListen(t)
+			synctest.Test(t, func(t *testing.T) {
+				command, _ := halfGiven(t, in)
+				went := make(chan bool, 1)
+				go func() { went <- goesOn(in) }()
+				synctest.Wait()
+				if len(went) > 0 {
+					t.Fatal("the driver didn't wait for the order's command")
+				}
+				json.NewEncoder(command).Encode(order{})
+				if <-went {
+					t.Error("the driver goes on with an order to answer")
+				}
+			})
+		})
+	}
 }
 
 func TestAnExitedDriverTakesNoOrder(t *testing.T) {

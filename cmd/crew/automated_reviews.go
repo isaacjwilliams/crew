@@ -152,6 +152,15 @@ func historyOfDefect(reviews []recordedReview, finding string) defectHistory {
 	return histories[slices.IndexFunc(histories, func(h defectHistory) bool { return h.has(finding) })]
 }
 
+// historyBefore is the history, in the reviews before f's own, of the defect that f's
+// reviewer marked it a repeat of. It's empty for a finding with no such mark.
+func (f recordedFinding) historyBefore(earlier []recordedReview) defectHistory {
+	if f.Finding().Repeats == "" {
+		return nil
+	}
+	return historyOfDefect(earlier, f.Finding().Repeats)
+}
+
 // has: the finding with this ID is of the defect.
 func (h defectHistory) has(finding string) bool {
 	return slices.ContainsFunc(h.findings(), func(f recordedFinding) bool { return f.ID == finding })
@@ -176,12 +185,36 @@ func (h defectHistory) decidable() (all []recordedFinding) {
 }
 
 // awaitsUser: the last review to raise the defect left it for the user, who hasn't
-// decided it yet. How that review's finding was settled is what stands.
+// decided it yet.
 func (h defectHistory) awaitsUser() bool {
+	return slices.ContainsFunc(h.standing(), func(d recordedDefect) bool { return d.judged().awaitsUser() })
+}
+
+// standing is what the last review to raise the defect raised of it. How that was
+// settled is what stands.
+func (h defectHistory) standing() []recordedDefect {
+	if len(h) == 0 {
+		return nil
+	}
 	last := h[len(h)-1].reviewNumber
-	return slices.ContainsFunc(h, func(inReview recordedDefect) bool {
-		return inReview.reviewNumber == last && inReview.judged().awaitsUser()
-	})
+	return h[slices.IndexFunc(h, func(d recordedDefect) bool { return d.reviewNumber == last }):]
+}
+
+// latest is the last finding raised of the defect, since how that one was settled is
+// what stands. When the last review to raise it has several matched findings of it,
+// that's the first of them.
+func (h defectHistory) latest() Finding { return h[len(h)-1].judged() }
+
+// openFrom is the number of the last review to raise the defect, when that review
+// left it for the user and they haven't decided it since, and otherwise 0. A fix that
+// left something undone for them doesn't count: a repeat of it is the fix not holding.
+func (h defectHistory) openFrom() int {
+	for _, d := range h.standing() {
+		if was := d.judged(); was.Outcome.Kind == OutcomeLeftForUser && !was.Decided {
+			return d.reviewNumber
+		}
+	}
+	return 0
 }
 
 // A recordedFinding is a finding's record, with its review's number and the
@@ -439,7 +472,7 @@ type Finding struct {
 	//   - Severity and Outcome are the first finding's, but a defect left for the user
 	//     is still open from an earlier review when any of them is. Any other
 	//     difference is lost. No record is refused for one: AddressingReview's check of
-	//     its return is to refuse it ("How matched findings agree" in
+	//     its return refuses it ("How matched findings agree" in
 	//     plans/worker-state-machine.md).
 	//   - The rest is the first finding's alone. For the others' reviewers, words
 	//     and Repeats, go over ofDefect.
@@ -508,6 +541,21 @@ func (v Verdict) severities() []Severity {
 		return []Severity{SeverityUncertain}
 	}
 	return nil
+}
+
+// labels are the names of the labels the finding carries.
+func (f Finding) labels() []string {
+	var labels []string
+	if f.Flipped {
+		labels = append(labels, "flipped")
+	}
+	if f.PreExisting {
+		labels = append(labels, "pre-existing")
+	}
+	if f.Repeats != "" {
+		labels = append(labels, "repeat")
+	}
+	return labels
 }
 
 // agreed is the finding's severity with its labels, as its Agreed severity

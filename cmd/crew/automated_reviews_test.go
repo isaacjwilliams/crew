@@ -668,6 +668,39 @@ func TestADefectsFindingsGoOldestFirst(t *testing.T) {
 	}
 }
 
+// A defect is open from the last review to raise it, while one of the findings that
+// review raised of it is left for the user and undecided.
+func TestADefectIsOpenFromTheLastReviewThatLeftIt(t *testing.T) {
+	fix := func(repeats string) testFinding {
+		return handled(Finding{Severity: SeverityMustFix, Title: "a leak", Repeats: repeats}, OutcomeFixed, inCommits("abc1234"))
+	}
+	left := func(repeats string) testFinding {
+		return handled(Finding{Severity: SeverityMustFix, Title: "a leak", Repeats: repeats}, OutcomeLeftForUser, worker.Handling{Why: "its fix is large"})
+	}
+	decided := left("")
+	decided.decision = "take the fix"
+	for name, c := range map[string]struct {
+		reviews [][]testFinding // 1.1's defect is the one asked about
+		want    int
+	}{
+		"left":                            {[][]testFinding{{left("")}}, 1},
+		"left, then decided":              {[][]testFinding{{decided}}, 0},
+		"left, then fixed":                {[][]testFinding{{left("")}, {fix("1.1")}}, 0},
+		"fixed, then left":                {[][]testFinding{{fix("")}, {left("1.1")}}, 2},
+		"fixed, with some left undone":    {[][]testFinding{{partlyFixed("")}}, 0},
+		"repeated twice, the second left": {[][]testFinding{{left("")}, {fix("1.1"), left("1.1")}}, 2},
+		"repeated twice, the first left":  {[][]testFinding{{left("")}, {left("1.1"), fix("1.1")}}, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var rs testRecords
+			ids := rs.raised(t, c.reviews...)
+			if got := historyOfDefect(reviewRecords(rs), ids["1.1"]).openFrom(); got != c.want {
+				t.Errorf("the defect is open from review %d, want %d", got, c.want)
+			}
+		})
+	}
+}
+
 // A repeat that crew outcome recorded names only the review it's still open from. It
 // joins the finding that review left for the user when there's just one. Otherwise it
 // stands alone, since crew can't tell which finding is meant.
