@@ -199,12 +199,14 @@ func TestAnAnsweredRoundGoesBackToTheUser(t *testing.T) {
 	}
 }
 
-// wantSteps checks the steps the task has come to since it was with the user,
+// wantSteps checks the steps the task has come to since it was first with the user,
 // each with the round its move took up.
 func wantSteps(t *testing.T, task Task, want ...string) {
 	t.Helper()
+	entries := steppedInOrder(recordsAfter(t, task, 0))
+	handedOver := slices.IndexFunc(entries, func(r Record) bool { return r.Stepped().Step == worker.WithUser{}.Name() })
 	var got []string
-	for _, r := range steppedInOrder(recordsAfter(t, task, 0))[1:] {
+	for _, r := range entries[handedOver+1:] {
 		at := r.Stepped().Step
 		if n := r.Stepped().Round; n != 0 {
 			at += fmt.Sprintf(" %d", n)
