@@ -381,6 +381,8 @@ func codexStarts(t *testing.T, task Task) int {
 func TestAReviewListsEveryDriversRunsOfCodex(t *testing.T) {
 	limited, reports := agenttest.EndsWith(limitOver), agenttest.Returns(claudeReports())
 	refused := agenttest.Returns(returnsNoFindings)
+	// What the Claude reviewer's calls come to. The first driver's end at a limit or a
+	// question, the second's at a limit, and the third's with a report.
 	for name, claude := range map[string][]agenttest.Outcome{
 		"two usage limits":                       {limited, limited, reports},
 		"the Claude reviewer's question":         {agenttest.Returns(asks), limited, reports},
@@ -390,7 +392,8 @@ func TestAReviewListsEveryDriversRunsOfCodex(t *testing.T) {
 			f, task := taskToReview(t, "yes")
 			f.codexRuns(codexSpends(1), codexSpends(2), codexSpends(3), codexSpends(4))
 			a := watched(t, claude...)
-			drivers := 0
+			drivers := 0 // how many have driven the review, each running Codex once
+			// A call that ended before its driver ran Codex would leave no run to list.
 			a.starting = func(agent.Spec) error {
 				waitUntil(t, "the driver had run Codex", func() bool { return codexStarts(t, task) == drivers })
 				return nil
@@ -429,7 +432,7 @@ func TestAReviewListsTheRunOfCodexItsDriverDiedIn(t *testing.T) {
 	f.fakes.codex = codexReports()
 	f.fakes.onRun = func(args []string) {
 		if args[0] == "codex" && codexStarts(t, task) == 1 {
-			runtime.Goexit()
+			runtime.Goexit() // before the run's end goes on record, as when a driver dies
 		}
 	}
 	a := watched(t, agenttest.EndsWith(limitOver), agenttest.Returns(claudeReports()))

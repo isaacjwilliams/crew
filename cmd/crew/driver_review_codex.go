@@ -17,9 +17,9 @@ import (
 // codexReview is what Codex's part of a review came to. Its runs are on record,
 // for codexRunsOf to list.
 type codexReview struct {
-	report *worker.Report // nil when Codex gave none
-	run    string         // the codex_started record of the run that gave the report
-	err    error          // why crew couldn't put a run on record
+	report  *worker.Report // nil when Codex gave none
+	takenID string         // the codex_started record of the run that gave the report
+	err     error          // why crew couldn't put a run on record
 }
 
 // driverStopped is why no report was taken from a run whose driver stopped before
@@ -39,14 +39,14 @@ func (d driver) reviewWithCodex(ctx context.Context, at Record, given reviewerBr
 			return codexReview{err: err}
 		}
 		ended, report := d.runCodexOn(ctx, given, call)
-		if ctx.Err() != nil {
+		if ctx.Err() != nil { // the driver is leaving the review, so it takes no report
 			ended.Failed = driverStopped
 		}
 		if _, err := d.recordCodex("Codex ended", &CodexEnded{Run: started.ID, CodexRun: ended}); err != nil {
 			return codexReview{err: err}
 		}
 		if report != nil {
-			return codexReview{report: report, run: started.ID}
+			return codexReview{report: report, takenID: started.ID}
 		}
 	}
 	return codexReview{}
@@ -65,20 +65,21 @@ func (d driver) recordCodex(msg string, p Payload) (r Record, err error) {
 }
 
 // codexRunsOf are the runs of Codex made for the review entered by the stepped
-// records review, oldest first, whichever driver made them. taken is the run whose
+// records review, oldest first, whichever driver made them. takenID is the run whose
 // report the review holds, or "" when it holds none.
-func codexRunsOf(records, review []Record, taken string) []worker.CodexRun {
+func codexRunsOf(records, review []Record, takenID string) []worker.CodexRun {
 	var runs []worker.CodexRun
 	for _, i := range items(records, kindCodexRun) {
 		if !slices.ContainsFunc(review, func(r Record) bool { return r.ID == i.CodexStarted().Step }) {
 			continue
 		}
-		// What stands for a run with no end on record: its driver died.
+		// A run with no end on record: its driver died.
 		run := worker.CodexRun{Cost: "not reported: its driver stopped before crew recorded what it cost"}
-		for _, end := range i.Settled() {
-			run = end.CodexEnded().CodexRun
+		if ends := i.Settled(); len(ends) > 0 {
+			run = ends[0].CodexEnded().CodexRun
 		}
-		if run.Failed == "" && i.ID != taken {
+		// Codex's report is never on record, so one an earlier driver had went with it.
+		if run.Failed == "" && i.ID != takenID {
 			run.Failed = driverStopped
 		}
 		runs = append(runs, run)

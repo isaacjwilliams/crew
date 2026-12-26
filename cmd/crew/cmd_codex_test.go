@@ -292,8 +292,8 @@ func TestRunCodexHoldsItsFinalMessageToASchema(t *testing.T) {
 	}
 }
 
-// It stops Codex at once, and the run took until then, however long Codex had
-// been quiet.
+// It stops Codex at once. The run took all the time until then, though Codex had
+// gone quiet as it began.
 func TestRunCodexStopsWhenItsContextIsDone(t *testing.T) {
 	f := newTestCrew(t, "git")
 	f.fakes.codex = fakeCodex{Events: []string{codexTurn}, Stalls: true} // for a minute, unless it's stopped

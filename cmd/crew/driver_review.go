@@ -78,18 +78,21 @@ func (d driver) runReviewers(p taskPlace, step worker.Reviewing, earlier string)
 			err = errors.Join(err, d.dropReviewCopies())
 		}
 	}()
-	beside := d
-	beside.Crew = d.withOwnLock() // both reviewers' runs go on record
+	// Codex's runs go on record while the Claude reviewer's does. With d's own
+	// lock, Codex's side would take the ledger as locked whenever d has it.
+	codexDriver := d
+	codexDriver.Crew = d.withOwnLock()
 	var codex codexReview
 	codexDone := make(chan struct{})
 	ctx, stop := context.WithCancel(context.Background())
 	go func() {
 		defer close(codexDone)
 		if given, on := briefs[reviewerCodex]; on {
-			codex = beside.reviewWithCodex(ctx, p.at, given, project.Settings)
+			codex = codexDriver.reviewWithCodex(ctx, p.at, given, project.Settings)
 		}
 	}()
 	// Deferred after the copies' removal, so it comes before it: Codex reads one.
+	// However this ends, it fails when crew couldn't record a run of Codex.
 	defer func() {
 		stop()
 		<-codexDone
@@ -111,7 +114,7 @@ func (d driver) runReviewers(p taskPlace, step worker.Reviewing, earlier string)
 	}
 
 	reviewed = &worker.Reviewed{From: worker.Commit(r.From), Head: worker.Commit(r.Head), Fork: worker.Commit(r.Fork),
-		Reviewers: running, CodexRuns: codexRunsOf(records, sinceItCame(p.records), codex.run), Findings: []worker.Finding{}}
+		Reviewers: running, CodexRuns: codexRunsOf(records, sinceItCame(p.records), codex.takenID), Findings: []worker.Finding{}}
 	reports := map[string]*worker.Report{reviewerClaude: claude, reviewerCodex: codex.report}
 	for _, reviewer := range running {
 		if reports[reviewer] == nil {
