@@ -167,7 +167,7 @@ func (Restacking) Clean() HandingOver       { return HandingOver{} }
 func (Retargeting) Retargeted() HandingOver { return HandingOver{} }
 
 // Conflicted is every rebase crew can't make itself, not only one with conflicts.
-func (Restacking) Conflicted() ResolvingRestack { return ResolvingRestack{} }
+func (Restacking) Conflicted(c Conflict) ResolvingRestack { return ResolvingRestack{Conflict: c} }
 
 // A resolution goes straight on when no automated review has read the
 // branch, or when it goes back to Reviewing, which reads it anyway. Otherwise

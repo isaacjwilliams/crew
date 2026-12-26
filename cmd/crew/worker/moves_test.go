@@ -88,7 +88,7 @@ var moves = []move{
 	{Answering{}, "Answered", Answering{}.Answered(Answered{}), HandingOver{}},
 	{Answering{}, "SplitChosen", Answering{}.SplitChosen(Answered{}), SplitChosen{}},
 	{Restacking{Target: "abc123"}, "Clean", Restacking{Target: "abc123"}.Clean(), HandingOver{}},
-	{Restacking{Target: "abc123"}, "Conflicted", Restacking{Target: "abc123"}.Conflicted(), ResolvingRestack{}},
+	{Restacking{Target: "abc123"}, "Conflicted", Restacking{Target: "abc123"}.Conflicted(conflict), ResolvingRestack{Conflict: conflict}},
 	{Retargeting{Base: "main"}, "Retargeted", Retargeting{Base: "main"}.Retargeted(), HandingOver{}},
 	{Resolving{Then: Reviewing{Review: 2}}, "Resolved", Resolving{Then: Reviewing{Review: 2}}.Resolved(Resolved{}), Reviewing{Review: 2}},
 	{Resolving{Then: GatheringEvidence{}}, "ResolvedAfterReview", Resolving{Then: GatheringEvidence{}}.ResolvedAfterReview(Resolved{}), JudgingResolution{Then: GatheringEvidence{}}},

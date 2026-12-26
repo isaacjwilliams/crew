@@ -50,6 +50,12 @@ type BaseChecked interface {
 	baseChecked()
 }
 
+// Settling is a step whose call settles a conflict that stopped crew.
+type Settling interface {
+	Caller
+	ToSettle() Conflict
+}
+
 // Resting is a step in which crew has nothing to run: the task waits on someone
 // outside crew, or has ended.
 type Resting interface {
@@ -108,7 +114,10 @@ type (
 		Target string `json:"target"` // the commit it rebases onto
 	}
 	// ResolvingRestack settles a restack's conflict in a side session.
-	ResolvingRestack struct{ withPR }
+	ResolvingRestack struct {
+		withPR
+		Conflict Conflict `json:"conflict"`
+	}
 	// JudgingResolution reads how a conflict was settled after a review read
 	// the branch, and judges whether the resolution needs a review of its own.
 	// Then is where the task goes when it doesn't.
@@ -293,6 +302,9 @@ func (Observing) baseChecked()         {}
 func (GatheringEvidence) baseChecked() {}
 func (Reviewing) baseChecked()         {}
 func (HandingOver) baseChecked()       {}
+
+func (r Resolving) ToSettle() Conflict        { return r.Conflict }
+func (r ResolvingRestack) ToSettle() Conflict { return r.Conflict }
 
 // FixingEvidence, AddressingObserver, AddressingReview and AddressingSecurity
 // aren't BaseChecked: each works on the head the judging step before it read, so

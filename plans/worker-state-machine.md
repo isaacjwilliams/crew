@@ -96,7 +96,7 @@ Every other step runs on the worktree and on origin's refs as crew last fetched 
 
 Any failed git or `gh` call is a wait: crew doesn't read git's words to tell an outage from another refusal. The one exception is a reply `Answering` posts that GitHub will never take: its text is past GitHub's limit, or GitHub says the PR's conversation is locked (`neverTaken`). Waiting on it would hold the task up for good, so the driver gives that reply up, as it does one whose comment is gone from the PR, and only `drive.log` says so. One refused push is more than a wait: when a fetch shows origin's branch at a commit the branch here never held (one its reflog doesn't reach), someone else pushed to it. crew never pushes past their commits. The task waits as for any wait, and the tick's news names the branch at once, without waiting for [the bound](#when-origin-is-out-of-reach). Once a person brings those commits into the branch here, or takes them off origin, the next push goes through.
 
-**Who pushes.** crew pushes a task's branch whenever it holds commits origin lacks, whatever step the task is in until it ends: each driver before it exits, and tick by starting a driver for any task whose branch holds them. A conflict's unsettled work is the exception (below), and tick doesn't count it. A spike's branch is never pushed, and nothing below counts its commits. Nor is an ended task's, from when its merge or abandon is on record: GitHub deletes a merged PR's branch, and a push would bring it back. From the cutover (item 9a), crew never pushes a branch origin no longer has for a task whose `pr` it recorded at `OpeningPR`, since GitHub deletes the branch before crew records the merge. While the task's newest call has no end on record, no driver moves its branch, here or on origin, since what the call started may still be working in the worktree. A call made on another host works in no worktree here, so picking it up fast-forwards the branch here before it records the call's end, and pushes only after. Nor does what a call of `Resolving` did reach origin before its return passes crew's checks: until then, also while a question or a stop holds the task there, crew pushes only the branch as it was when crew came to the conflict. It does so before the call, by the rules below. Once a call has moved the branch, crew pushes that commit only when it adds to origin's branch. crew's clone of the evidence repo is pushed the same way. Whether to push is worked out from git, as `crew host down`'s check of unpushed commits is today, never stored. Each driver fetches first, before its first step as well as before it exits. When origin's branch holds every commit the branch here has, as when someone pushed on top of it from elsewhere, crew fast-forwards the branch here, and its worktree, to origin's, and the task goes on. Otherwise crew pushes, with a lease on origin's branch as the fetch found it. It pushes over origin's commit only when the branch here has held it (its reflog reaches it), as after a rebase here. When origin's branch is at a commit the branch here never held, the branches have diverged: someone else pushed it. crew pushes nothing over it and leaves origin's branch as it was, after a rebase here too. That holds up no move out of a step that doesn't need origin, and the task waits at the first step that needs origin to hold its branch. Nor does any other failed push hold up a move out of a step that doesn't need origin. So once origin takes pushes, the work reaches it within a tick, unless a conflict holds it back. Meanwhile a return is checked against the branch here ([The steps](#the-steps)), and whether origin has its commits decides nothing.
+**Who pushes.** crew pushes a task's branch whenever it holds commits origin lacks, whatever step the task is in until it ends: each driver before it exits, and tick by starting a driver for any task whose branch holds them. A conflict's unsettled work is the exception (below), and tick doesn't count it. A spike's branch is never pushed, and nothing below counts its commits. Nor is an ended task's, from when its merge or abandon is on record: GitHub deletes a merged PR's branch, and a push would bring it back. From the cutover (item 9a), crew never pushes a branch origin no longer has for a task whose `pr` it recorded at `OpeningPR`, since GitHub deletes the branch before crew records the merge. While the task's newest call has no end on record, no driver moves its branch, here or on origin, since what the call started may still be working in the worktree. A call made on another host works in no worktree here, so picking it up fast-forwards the branch here before it records the call's end, and pushes only after. Nor does what a call of `Resolving` or `ResolvingRestack` did reach origin before its return passes crew's checks: until then, also while a question or a stop holds the task there, crew pushes only the branch as it was when crew came to the conflict. It does so before the call, by the rules below. Once a call has moved the branch, crew pushes that commit only when it adds to origin's branch. crew's clone of the evidence repo is pushed the same way. Whether to push is worked out from git, as `crew host down`'s check of unpushed commits is today, never stored. Each driver fetches first, before its first step as well as before it exits. When origin's branch holds every commit the branch here has, as when someone pushed on top of it from elsewhere, crew fast-forwards the branch here, and its worktree, to origin's, and the task goes on. Otherwise crew pushes, with a lease on origin's branch as the fetch found it. It pushes over origin's commit only when the branch here has held it (its reflog reaches it), as after a rebase here. When origin's branch is at a commit the branch here never held, the branches have diverged: someone else pushed it. crew pushes nothing over it and leaves origin's branch as it was, after a rebase here too. That holds up no move out of a step that doesn't need origin, and the task waits at the first step that needs origin to hold its branch. Nor does any other failed push hold up a move out of a step that doesn't need origin. So once origin takes pushes, the work reaches it within a tick, unless a conflict holds it back. Meanwhile a return is checked against the branch here ([The steps](#the-steps)), and whether origin has its commits decides nothing.
 
 The worker may still push as it goes, so a machine lost mid-call loses less. crew checks none of those pushes, and the prompt says a refused one is crew's to retry.
 
@@ -143,7 +143,7 @@ For every call, crew checks that the return decodes into its result type (a work
 | `FixingCI` | changes code, or settles red CI with a rerun and no change (a flaky job the branch didn't cause) | session diagnoses and fixes; crew reruns the failed jobs once (`gh run rerun --failed`) when the return says the branch didn't cause it, waits until they've finished (`gh run list`, read again by each driver), and posts why on the PR, laid out as `templates/ci-comment.md` | a fix moved the head; after a rerun, the checks' state from GitHub | `BranchCaused`, for each red commit: the diagnosis is judgment. A wrong "not the branch" costs one rerun, and CI fails again, so it can't hide a defect |
 | `Answering` | changes code, or settles a comment without a change | session; crew posts the return's replies when `REPLY_TO_THREADS` is yes, each tagged with its comment's kind and ID, and records a `user_decided` for each decision, or for taking one back, on every finding of its defect that wasn't wholly fixed | a reply for every comment in the rounds it took up, whatever `REPLY_TO_THREADS` says; each decision names a finding that has an outcome and wasn't wholly fixed, as far as its record shows, no two are of one defect, and one taken back was on record when the call returned; a `Split`'s pieces are on the branch and cover its commits | that each reply is right; `crew react` 🚀 sent as work started |
 | `Restacking` | crew's own | crew, in the worktree once it's clean: the rebase, then crew's push, with a lease and only over commits the branch here has held ([Who pushes](#when-origin-is-out-of-reach)), a retarget and `base` when the restack needs them. A task given another base (`base_given`) comes here too while its branch may hold its old parent's commits. `ResolvingRestack` moves it, and the call goes on record (`base_call`). crew tries the rebase itself first when it loses nobody's work: nobody has moved the branch, the old parent merged, and the new base has its work | `git log <onto>..HEAD` holds only the task's commits; origin has the rebased head | |
-| `ResolvingRestack` | changes code | side: role `implementer`, model `Light`, as today's restack session | the head is on the new base; no conflict markers in the diff | that the resolution keeps both sides' behaviour, and that the project's checks pass: CI checks them, and `JudgingResolution` judges the resolution when a review has read the branch |
+| `ResolvingRestack` | changes code | side: role `implementer`, model `Light`, as today's restack session | the head is on the new base; past it, only the task's own commits; no conflict markers in the diff | that the resolution keeps both sides' behaviour, and that the project's checks pass: CI checks them, and `JudgingResolution` judges the resolution when a review has read the branch |
 | `JudgingResolution` | judges | side: no role, model `Light`, with its instructions in the prompt: no agent definition fits so narrow a look. It reads only the resolution: the merge's remerge-diff (`git show --remerge-diff`), or the rebase's range-diff against the head before it. crew posts its verdict on the PR from the return: what conflicted, how it was settled, and review or not, and why | it changes nothing, so the head hasn't moved; `Conflicts`, `Settled` and `Why` aren't empty | `NeedsReview`: whether the resolution needs a review is the step's judgment. A wrong "no review" is on the PR in the verdict, where the user reads it |
 | `Retargeting` | crew's own | crew: `gh pr edit --base`, and `base` | the PR's base is the task's base | |
 | `Resolving` | changes code | session | the branch holds the base's commit crew stopped at, or a later one; after a merge it holds every commit it had, and after a move only the task's own commits past the base, with no merge, none of the parent's and no copy of one; no conflict markers in its changes that weren't there before the call | that the resolution keeps both sides' behaviour: the evidence gathered before the hand-over and CI check it, and `JudgingResolution` judges the resolution when a review has read the branch |
@@ -196,7 +196,7 @@ Every step of every workflow in `agents/implementer.md`, as a step above or as w
 | Split proposal, at the end of a pass | work within `Answering`, then the move `Answering.SplitChosen` ([A review pass](#a-review-pass)) |
 | Stacked tasks: the parent moved, before hand-over | each `BaseChecked` step's base check, as for first-run step 4 |
 | Restack 1, 4 and 5: rebase, force-push, retarget and record the base | `Restacking`, or `Retargeting` when there's nothing to rebase |
-| Restack 2 and 3: resolve conflicts, run the project's checks | `ResolvingRestack`, then `JudgingResolution` when a review has read the branch. A clean rebase by crew runs no checks: CI on the PR runs them, which is a change from today |
+| Restack 2 and 3: resolve conflicts, run the project's checks | `ResolvingRestack`, then `JudgingResolution` when a review has read the branch. Evidence from before it counts when the branch's own work is as it was, as after a clean rebase. A clean rebase by crew runs no checks: CI on the PR runs them, which is a change from today |
 | Restack 6: log, hand over | `HandingOver` |
 | When you're blocked 1: ask with `crew ask` | the move `Asked` |
 | 2: set needs-input | `Blocked` |
@@ -1017,7 +1017,10 @@ type (
 		Target string
 	}
 	// ResolvingRestack settles a restack's conflict in a side session.
-	ResolvingRestack struct{ withPR }
+	ResolvingRestack struct {
+		withPR
+		Conflict Conflict `json:"conflict"`
+	}
 	// JudgingResolution reads how a conflict was settled after a review read
 	// the branch, and judges whether the resolution needs a review of its own.
 	// Then is where the task goes when it doesn't.
@@ -1107,11 +1110,20 @@ type BaseChecked interface {
 	baseChecked()
 }
 
+// Settling is a step whose call settles a conflict that stopped crew.
+type Settling interface {
+	Caller
+	ToSettle() Conflict
+}
+
 func (Exhaling) baseChecked()          {}
 func (Observing) baseChecked()         {}
 func (GatheringEvidence) baseChecked() {}
 func (Reviewing) baseChecked()         {}
 func (HandingOver) baseChecked()       {}
+
+func (r Resolving) ToSettle() Conflict        { return r.Conflict }
+func (r ResolvingRestack) ToSettle() Conflict { return r.Conflict }
 
 // FixingEvidence, AddressingReview and AddressingSecurity aren't BaseChecked: they work
 // on the head the judging step before them read (see the review pass).
@@ -1294,7 +1306,7 @@ func (Restacking) Clean() HandingOver       { return HandingOver{} }
 func (Retargeting) Retargeted() HandingOver { return HandingOver{} }
 
 // Conflicted is every rebase crew can't make itself, not only one with conflicts.
-func (Restacking) Conflicted() ResolvingRestack { return ResolvingRestack{} }
+func (Restacking) Conflicted(c Conflict) ResolvingRestack { return ResolvingRestack{Conflict: c} }
 
 // A resolution goes straight on when no automated review has read the
 // branch, or when it goes back to Reviewing, which reads it anyway. Otherwise

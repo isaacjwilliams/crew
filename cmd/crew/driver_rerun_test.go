@@ -887,7 +887,7 @@ func TestAnswersToldToGatheringEvidence(t *testing.T) {
 			f.judgesAConflict(t, task, worker.Observing{}, moveNeedsReview)
 		}, nil},
 		"a merge's conflict":                   {fromUser(worker.MergingBase{}.Conflicted(worker.Conflict{}), moveNeedsReview), nil},
-		"a restack's conflict":                 {fromUser(worker.Restacking{}.Conflicted(), moveNeedsReview), nil},
+		"a restack's conflict":                 {fromUser(worker.Restacking{}.Conflicted(worker.Conflict{}), moveNeedsReview), nil},
 		"a merge's conflict needing no review": {fromUser(worker.MergingBase{}.Conflicted(worker.Conflict{}), moveNoReview), nil},
 	} {
 		t.Run(name, func(t *testing.T) {

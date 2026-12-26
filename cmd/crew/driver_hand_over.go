@@ -84,8 +84,9 @@ func (d driver) handOver(step worker.HandingOver) error {
 
 // readyToHandOver makes crew hand-over's checks, and gives the body the records
 // give the task's PR, or no edit for a task with none. It also refuses evidence
-// from before a conflict was settled. crew hand-over lets that through when the call left
-// the branch's own work reading as it did. Call it with the ledger lock held.
+// from before a conflict was settled in Resolving (gatheredSinceResolving). crew
+// hand-over lets that through when the call left the branch's own work reading as it
+// did. Call it with the ledger lock held.
 func (d driver) readyToHandOver(p *Project) (prBodyEdit, error) {
 	if err := d.checkReadyForUser(p, d.task); err != nil {
 		return prBodyEdit{}, err
@@ -94,7 +95,7 @@ func (d driver) readyToHandOver(p *Project) (prBodyEdit, error) {
 	if err != nil {
 		return prBodyEdit{}, err
 	}
-	if !gatheredSinceConflict(records) {
+	if !gatheredSinceResolving(records) {
 		return prBodyEdit{}, refuseEvidence("a conflict was settled since the evidence was gathered", ". Gather it again")
 	}
 	if d.task.PR() == "" {
@@ -103,9 +104,11 @@ func (d driver) readyToHandOver(p *Project) (prBodyEdit, error) {
 	return prBodyFor(p, d.task)
 }
 
-// gatheredSinceConflict says whether every criterion's check has held since a call
-// last settled a conflict. It's true when none ever did.
-func gatheredSinceConflict(records []Record) bool {
+// gatheredSinceResolving says whether every criterion's check has held since a call
+// last settled a conflict in Resolving. It's true when none ever did. A restack that a
+// call settled, in ResolvingRestack, has to end as a clean one does, so checkEvidence
+// alone decides whether its evidence still counts.
+func gatheredSinceResolving(records []Record) bool {
 	for _, r := range slices.Backward(steppedInOrder(records)) {
 		switch s := r.Stepped(); {
 		case strings.HasPrefix(s.Move, moveAllHeld):

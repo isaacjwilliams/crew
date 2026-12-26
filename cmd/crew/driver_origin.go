@@ -82,8 +82,9 @@ func (d driver) syncWithOrigin() {
 // question or a stop holds it there. It's nil when there's none.
 func unsettledConflict(step worker.Step) *worker.Conflict {
 	switch s := step.(type) {
-	case worker.Resolving:
-		return &s.Conflict
+	case worker.Settling:
+		c := s.ToSettle()
+		return &c
 	case worker.Blocked:
 		return unsettledConflict(s.Then)
 	case worker.Stopped:

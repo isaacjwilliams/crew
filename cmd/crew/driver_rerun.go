@@ -117,8 +117,8 @@ func (d driver) askAtLimit(step worker.Caller, tried tries) error {
 	return nil
 }
 
-// The moves back into a step: its question was answered, or what Conflicted had
-// sent to Resolving was settled, with or without a judge's say.
+// The moves back into a step whose question was answered, and those into and out of a
+// conflict's settling, with or without a judge's say.
 const (
 	moveAnswered    = "Answered"
 	moveConflicted  = "Conflicted"
