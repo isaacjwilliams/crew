@@ -183,8 +183,8 @@ func (d driver) callPrompt(records []Record, step worker.Caller, called Called, 
 	if tried.refused != "" {
 		left = append(left, refusalTold(tried.refused))
 	}
-	// A reviewer that was cut short or stopped left nothing to carry on from.
-	if _, reviews := step.(worker.Reviewing); tried.carryOnTold != "" && !reviews {
+	// A call that worked in a copy of the branch left nothing to carry on from.
+	if tried.carryOnTold != "" && !worksInCopy(called) {
 		left = append(left, tried.carryOnTold)
 	}
 	if len(left) > 0 && lastReturned(records, called.Session, step.Name()) {

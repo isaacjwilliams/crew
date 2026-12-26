@@ -310,9 +310,10 @@ func TestDriverRunsACallAgainWhoseDriverDied(t *testing.T) {
 		outcome agenttest.Outcome
 		runs    bool
 		session string // the next call's
+		told    string // what the next call is told
 	}{
-		"a side call which exited":       {worker.Observing{}, agenttest.Exits(), false, "b"},
-		"a worker call which still runs": {worker.AddressingObserver{}, agenttest.Holds(), true, "a"},
+		"a side call which exited":       {worker.Observing{}, agenttest.Exits(), false, "b", told(worker.Observing{})},
+		"a worker call which still runs": {worker.AddressingObserver{}, agenttest.Holds(), true, "a", told(worker.AddressingObserver{}, cutShortTold)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
@@ -334,12 +335,12 @@ func TestDriverRunsACallAgainWhoseDriverDied(t *testing.T) {
 			}
 			wantMade(t, callsMade(t, task, a), []made{
 				{"a", callDied, told(c.step)},
-				{c.session, callReturned, told(c.step, cutShortTold)},
+				{c.session, callReturned, c.told},
 			})
 			if died := callEnds(t, task)[0]; !strings.HasPrefix(died.Why, "it hadn't returned when the next driver picked it up") {
 				t.Errorf("the call ended %+v, want it to have died", died)
 			}
-			next := agenttest.Spent(len(told(c.step, cutShortTold)), len(asks))
+			next := agenttest.Spent(len(c.told), len(asks))
 			want := []map[string]agent.Spend{{}, {a.started[1].Model: next}}
 			if spent := spentByCall(t, task); !sameSpends(spent, want) {
 				t.Errorf("the calls' ends hold %+v, want nothing of the one that never returned: %+v", spent, want)
@@ -379,7 +380,7 @@ func TestDriverRunsACallAgainThatDiedAfterAReturn(t *testing.T) {
 			}
 			wantMade(t, callsMade(t, task, a), []made{
 				{"a", callDied, told(step)},
-				{"b", callReturned, told(step, cutShortTold)},
+				{"b", callReturned, told(step)},
 			})
 			wantMoves(t, task, "Asked")
 			died := callEnds(t, task)[0]
@@ -420,7 +421,7 @@ func TestDriverMakesACallThatNeverStarted(t *testing.T) {
 		},
 		worker.Observing{}: {
 			{"a", callDied, ""},
-			{"b", callReturned, told(worker.Observing{}, cutShortTold)},
+			{"b", callReturned, told(worker.Observing{})},
 		},
 	} {
 		t.Run(step.Name(), func(t *testing.T) {
@@ -458,7 +459,7 @@ func TestDriverPicksUpACallOnceItCanEndIt(t *testing.T) {
 			endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return []int{42}, nil }
 		}, "crew couldn't end all it started: processes [42] still run", []made{
 			{"a", callDied, told(step)},
-			{"b", callReturned, told(step, cutShortTold)},
+			{"b", callReturned, told(step)},
 		}},
 		"a returned call whose processes can't be listed": {agenttest.Returns(asks), func() {
 			callGroupRunning = func(proc.Group) ([]int, error) { return nil, errors.New("systemd is gone") }
