@@ -219,6 +219,25 @@ func TestACallsLimitEndsWhenItExits(t *testing.T) {
 	}
 }
 
+// A call that's to leave nothing has what it started ended once it exits by itself, and
+// still gives its own result.
+func TestACallThatLeavesNothingEndsWhatItStartedAsItExits(t *testing.T) {
+	pidsFile := filepath.Join(t.TempDir(), "pids")
+	cmd := exec.Command("sh", "-c", `sleep 600 & echo $! > "$1"; exit 3`, "sh", pidsFile)
+	c, err := startWithin(cmd, limit{after: time.Hour, leavesNothing: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pids := waitForPids(t, pidsFile)
+	killAtCleanup(t, pids...)
+	if err := c.wait(); cmd.ProcessState.ExitCode() != 3 || errors.As(err, new(timedOut)) {
+		t.Errorf("the call gave %v, want its own exit status 3", err)
+	}
+	if processRuns(pids[0]) {
+		t.Errorf("the sleep the call started, process %d, still runs", pids[0])
+	}
+}
+
 // Ctrl-C, a hangup or TERM ends crew's calls in flight, with what they started,
 // and crew still dies of it. A terminal sends Ctrl-C and a hangup to crew's
 // process group, which a call isn't in.
