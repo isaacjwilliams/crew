@@ -9,33 +9,89 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
-// codexReview is what Codex's part of a review came to.
+// codexReview is what Codex's part of a review came to. Its runs are on record,
+// for codexRunsOf to list.
 type codexReview struct {
-	report *worker.Report // nil when Codex gave none
-	runs   []worker.CodexRun
+	report  *worker.Report // nil when Codex gave none
+	takenID string         // the codex_started record of the run that gave the report
+	err     error          // why crew couldn't put a run on record
 }
 
+// reviewBrokenOff is why no report was taken from a run when the reviewers stopped
+// before the review was done: its driver stopped, or the range to review moved.
+// Codex runs again when they start over.
+const reviewBrokenOff = "the reviewers stopped before the review was done"
+
 // reviewWithCodex runs Codex on what given has it read, until it reports, has had
-// its tries, or ctx is done. Codex has no session to ask again in, so the run after
-// one whose report crew refused is told why in its prompt. records are the task's.
-func (d driver) reviewWithCodex(ctx context.Context, given reviewerBrief, settings Settings, records []Record) (got codexReview) {
+// its tries, or ctx is done. Each run goes on record against p.entry, the review's
+// stepped record, as it starts and again as it ends. Codex has no session to ask
+// again in, so the run after one whose report crew refused is told why in its prompt.
+func (d driver) reviewWithCodex(ctx context.Context, p taskPlace, given reviewerBrief, settings Settings) codexReview {
 	basePrompt := given.prompt
-	for got.report == nil && len(got.runs) < reviewerTries && ctx.Err() == nil {
+	for try := 1; try <= reviewerTries && ctx.Err() == nil; try++ {
 		call := codexCall{root: given.root(), model: settings["CODEX_MODEL"], effort: settings["CODEX_MODEL_EFFORT"],
 			prompt: filepath.Join(given.dir, "prompt.md"), schema: filepath.Join(given.dir, "schema.json"),
-			out: filepath.Join(given.dir, fmt.Sprintf("run-%d", len(got.runs)+1))}
-		ended, report, refused := d.runCodexOn(ctx, given, call, records)
-		got.runs, got.report = append(got.runs, ended), report
+			out: filepath.Join(given.dir, fmt.Sprintf("run-%d", try))}
+		started, err := d.recordCodex("Codex started", &CodexStarted{Step: p.entry.ID})
+		if err != nil {
+			return codexReview{err: err}
+		}
+		ended, report, refused := d.runCodexOn(ctx, given, call, p.records)
+		if ctx.Err() != nil { // the review is broken off, so it takes no report
+			ended.Failed = reviewBrokenOff
+		}
+		if _, err := d.recordCodex("Codex ended", &CodexEnded{Run: started.ID, CodexRun: ended}); err != nil {
+			return codexReview{err: err}
+		}
+		if report != nil {
+			return codexReview{report: report, takenID: started.ID}
+		}
 		given.prompt = basePrompt
 		if refused != nil {
 			given.prompt += "\n\ncrew refused the report of this review's last run:\n" + refused.Error() + "\n\nPut that right in yours."
 		}
 	}
-	return got
+	return codexReview{}
+}
+
+// recordCodex records p, the start or the end of a run of Codex.
+func (d driver) recordCodex(msg string, p Payload) (r Record, err error) {
+	err = d.write(msg, func(add func(Payload) Record) error {
+		r = add(p)
+		return nil
+	})
+	if err != nil {
+		return Record{}, fail("%s goes no further: crew couldn't record a run of Codex: %v", d.task.ID(), err)
+	}
+	return r, nil
+}
+
+// codexRunsOf are the runs of Codex made for the review entered by the stepped
+// records review, oldest first, whichever driver made them. takenID is the run whose
+// report the review holds, or "" when it holds none.
+func codexRunsOf(records, review []Record, takenID string) []worker.CodexRun {
+	var runs []worker.CodexRun
+	for _, i := range items(records, kindCodexRun) {
+		if !slices.ContainsFunc(review, func(r Record) bool { return r.ID == i.CodexStarted().Step }) {
+			continue
+		}
+		// A run with no end on record: its driver died.
+		run := worker.CodexRun{Cost: "not reported: its driver stopped before crew recorded what it cost"}
+		if ends := i.Settled(); len(ends) > 0 {
+			run = ends[0].CodexEnded().CodexRun
+		}
+		// Codex's report is never on record, so it's lost when the review is broken off.
+		if run.Failed == "" && i.ID != takenID {
+			run.Failed = reviewBrokenOff
+		}
+		runs = append(runs, run)
+	}
+	return runs
 }
 
 // runCodexOn makes call, which runs Codex on given, and gives its report, nil when

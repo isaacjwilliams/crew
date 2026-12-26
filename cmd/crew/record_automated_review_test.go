@@ -25,7 +25,6 @@ func TestAutomatedReviewRecordRefusals(t *testing.T) {
 		`"automated_review":{"number":1,` + commits + `,"reviewers":["claude","codex"],"failed":["gpt"],"finding_count":0}`:              "'gpt' isn't a reviewer crew knows: give claude or codex",
 		`"automated_review":{"number":1,` + commits + `,"reviewers":["claude","codex"],"failed":["claude"],"finding_count":0,"x":1}`:     `not a record crew can read: json: unknown field "x"`,
 		`"automated_review":{"number":1,` + commits + `,"reviewers":["claude","codex"],"rounds":-1,"finding_count":0}`:                   "an automated_review record can't have fewer than no rounds",
-		`"automated_review":{"number":1,` + commits + `,"reviewers":["claude"],"codex_runs":[{"cost":"1 token"}],"finding_count":0}`:     "an automated_review record has runs of Codex only when Codex ran it",
 		`"automated_review":{"number":1,` + commits + `,"reviewers":["claude"],"rounds":1,"finding_count":0}`:                            "an automated_review record has rounds only when both reviewers ran it and reported",
 		`"automated_review":{"number":1,` + commits + `,"reviewers":["claude","codex"],"failed":["codex"],"rounds":1,"finding_count":0}`: "an automated_review record has rounds only when both reviewers ran it and reported",
 	})

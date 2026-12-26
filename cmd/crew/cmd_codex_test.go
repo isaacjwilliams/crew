@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -304,6 +305,22 @@ func TestRunCodexStopsWhenItsContextIsDone(t *testing.T) {
 	if took := time.Since(began); took > 10*time.Second || run.status == exitCodexStalled {
 		t.Errorf("runCodex came back after %s with %+v; want Codex stopped at once, and not for going quiet", took, run)
 	}
+}
+
+// The time a run took is all the time until it was stopped, though Codex had gone
+// quiet as it began.
+func TestRunCodexCountsTheTimeCodexWasQuiet(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.fakes.codex = fakeCodex{Events: []string{codexTurn}, Stalls: true}
+	call := startsCodex(t)
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+		defer cancel()
+		run, err := f.tools.runCodex(ctx, call)
+		if err != nil || run.cost.took != 40*time.Second {
+			t.Errorf("the run is %+v, %v, want one that took 40s", run, err)
+		}
+	})
 }
 
 // A Codex stopped at its limit has no status of its own, so it exits 1, like

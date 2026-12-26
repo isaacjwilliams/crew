@@ -24,6 +24,24 @@ func TestTakeLockGivesUpAfterThirtySeconds(t *testing.T) {
 	}
 }
 
+// Work beside c's own waits for the ledger lock while c holds it, and has it once
+// c lets go.
+func TestWithOwnLockTakesTurnsAtTheLedgerLock(t *testing.T) {
+	c := &Crew{Home: t.TempDir(), tools: tools{toolset: newFakes(t)}}
+	if err := c.takeLock(); err != nil {
+		t.Fatal(err)
+	}
+	beside := c.withOwnLock()
+	if err := beside.takeLock(); err == nil {
+		t.Error("the work beside took the lock while c held it")
+	}
+	c.unlock()
+	if err := beside.takeLock(); err != nil {
+		t.Errorf("takeLock once c let go = %v, want the lock", err)
+	}
+	beside.unlock()
+}
+
 // logMeanwhile runs crew log on the task as another crew command would, while
 // the test holds one of crew's calls to the network, a session or a hook. It
 // fails t unless that command took the ledger lock at once, and gives back a
