@@ -160,31 +160,36 @@ func (d driver) takeChoice(records []Record, s worker.SizeQuestion) (chosen bool
 const moveReviewAnyway = "ReviewAnyway"
 
 // choiceTold tells a call in the worker's session what was said with the choice
-// to review the branch as it is, or is "" when nothing was. Each session is told
-// once. A call that gave no return may not have taken its prompt in, so it
-// doesn't count as told. What was said is about the first run, so no call is told
-// once the PR's text is written, or once a task with no PR is handed over.
+// to review the branch as it is, or is "" when nothing was. A task's split is
+// asked about once, so it has one such choice at most. Each session is told once.
+// What was said is about the work up to the PR, so no call is told once the PR's
+// text is written. A task with no PR never writes it, so its hand-over ends this.
 func choiceTold(records []Record, session string) string {
 	answer := slices.IndexFunc(records, func(r Record) bool { a := r.Answered(); return a != nil && a.Choice == worker.ChoseReview })
-	if answer < 0 || records[answer].Answered().Text == "" {
+	if answer < 0 {
 		return ""
 	}
+	said := records[answer].Answered().Text
 	ordered := inOrder(records)
 	chosen := slices.IndexFunc(ordered, func(r Record) bool { return r.Stepped() != nil && r.Stepped().Move == moveReviewAnyway })
-	if chosen < 0 {
+	if said == "" || chosen < 0 {
 		return ""
 	}
 	since := ordered[chosen:]
-	if _, written := lastResult[worker.PRText](since, worker.OpeningPR{}); written || handedOverIn(since) {
-		return ""
-	}
-	inSession := callsOn(since, func(c *Called) bool { return c.Session == session })
-	if slices.ContainsFunc(since, func(r Record) bool {
-		e := r.CallEnded()
-		return e != nil && inSession[e.Call] && e.gaveReturn()
-	}) {
+	_, written := lastResult[worker.PRText](since, worker.OpeningPR{})
+	if written || handedOverIn(since) || sessionReturned(since, session) {
 		return ""
 	}
 	return "The branch is past its project's size limit, and the answer was to review it as it is. What was said with that answer:\n" +
-		records[answer].Answered().Text + "\n\nDo what it asks of this step, and keep in mind what it asks of a later one."
+		said + "\n\nDo what it asks of this step, and keep in mind what it asks of a later one."
+}
+
+// sessionReturned says whether a call in session returned among records, refused
+// or not. One that ended otherwise may not have taken its prompt in.
+func sessionReturned(records []Record, session string) bool {
+	inSession := callsOn(records, func(c *Called) bool { return c.Session == session })
+	return slices.ContainsFunc(records, func(r Record) bool {
+		e := r.CallEnded()
+		return e != nil && inSession[e.Call] && e.gaveReturn()
+	})
 }

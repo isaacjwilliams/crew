@@ -389,7 +389,7 @@ func TestDriverTellsTheWorkerWhatWasSaidWithTheChoiceToReview(t *testing.T) {
 			{"a", callCannotResume, told(gathering, words, stoppedTold)},
 			{"b", callReturned, told(gathering, words, stoppedTold)},
 		}},
-		"a refused return, then the same session": {"no", inThePR, []try{tryRefused, tryFails, tryAsks}, []made{
+		"a refused return, then the same session, not told again": {"no", inThePR, []try{tryRefused, tryFails, tryAsks}, []made{
 			{"a", callRefused, told(gathering, words)},
 			{"a", callFailed, refusalTold(noResult)},
 			{"a", callReturned, told(gathering, refusalTold(noResult))},
@@ -438,9 +438,11 @@ func TestDriverTellsAFreshWorkerSessionWhatWasSaidWithTheChoiceToReview(t *testi
 			f := newTestCrew(t, "git")
 			task := f.choseReview(t, f.task(t, "risk: medium"), inThePR)
 			f.moves(t, task, moveReviewAnyway, worker.AddressingObserver{})
+			entered, _ := lastDriverRecord(recordsAfter(t, task, 0), func(r Record) bool { return r.Stepped() != nil })
 			at := time.Now().Add(-c.ago)
-			call := add(t, task, Record{At: at, Payload: &Called{Step: recordsAfter(t, task, 3)[0].ID, Role: agent.Implementer, Session: "told", Fresh: true, Worker: true,
+			call := add(t, task, Record{At: at, Payload: &Called{Step: entered.ID, Role: agent.Implementer, Session: "told", Fresh: true, Worker: true,
 				Fingerprint: string(agent.Implementer), Host: c.host}})
+			// A context this large goes cold after an hour.
 			add(t, task, Record{At: at, Payload: &CallEnded{Call: call.ID, Outcome: callReturned, Result: json.RawMessage(addressed), Usage: agent.Usage{Context: 150_000}}})
 			f.enter(t, task, worker.GatheringEvidence{})
 

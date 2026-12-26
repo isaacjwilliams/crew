@@ -189,6 +189,7 @@ func (d driver) callPrompt(records []Record, step worker.Caller, called Called, 
 	if tried.carryOnTold != "" && !worksInCopy(called) {
 		left = append(left, tried.carryOnTold)
 	}
+	// That last call, or an earlier one of the session, was told what choiceTold gives.
 	if len(left) > 0 && lastReturned(records, called.Session, step.Name()) {
 		return left[len(left)-1], nil
 	}
