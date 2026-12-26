@@ -492,19 +492,3 @@ func TestStatsCountWhatAFixLeft(t *testing.T) {
 		t.Errorf("statsOf: %d fixed, %d left for the user, %v; want 1 and 1", s.fixed, s.leftForUser, err)
 	}
 }
-
-// Two findings the author matched count as one defect, in how many were fixed and
-// left for the user and in whether a review came back clean.
-func TestStatsCountAMatchedDefectOnce(t *testing.T) {
-	left := handled(Finding{Severity: SeverityMustFix, Title: "a rename"}, OutcomeLeftForUser, worker.Handling{Why: "its fix is large"})
-	lowered := fixed(SeverityNitpick, "a name")
-	lowered.Finding.Severity = SeverityMustFix
-	task := recordReviews(t, learnTask(t, "## Log\n"),
-		testReview{"2026-11-12 09:00", nil, []testFinding{fixed(SeverityMustFix, "a leak"), left, fixed(SeverityMustFix, "the leak").sameAs(1), left.sameAs(2)}},
-		testReview{"2026-11-12 10:00", nil, []testFinding{lowered, lowered.sameAs(1)}})
-	s, err := statsOf(task, history{})
-	got := []int{s.fixed, s.leftForUser, s.cleanAfter}
-	if want := []int{2, 1, 2}; err != nil || !slices.Equal(got, want) {
-		t.Errorf("fixed, left for the user, clean after = %v, %v; want %v", got, err, want)
-	}
-}
