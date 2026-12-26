@@ -2,12 +2,11 @@ package main
 
 // FixingCI, the step for red CI on a task's PR once it's with the user. crew
 // reads the branch's runs from GitHub before the step's call. The call finds out
-// why CI is red, and fixes it when the branch caused it. crew then says on the PR
-// why CI was red and what was done, once for each red commit.
-//
-// crew can't ask GitHub for a rerun yet, so a red GitHub Actions run the branch
-// didn't cause is left for a person to rerun. Other CI crew knows nothing of, so
-// the call reruns that itself, as the project's AGENTS.md says.
+// why CI is red, and fixes it when the branch caused it. When it didn't, crew has
+// GitHub run the failed jobs of a GitHub Actions run again, once, and waits for
+// them. Other CI crew knows nothing of, so the call reruns that itself, as the
+// project's AGENTS.md says. crew then says on the PR why CI was red and what was
+// done, once for each red commit.
 
 import (
 	"cmp"
@@ -17,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
@@ -40,6 +40,9 @@ func (r ciRun) passed() bool {
 	return slices.Contains([]string{"success", "skipped", "neutral"}, r.Conclusion)
 }
 
+// firstRed: the run is red, and nobody has rerun it.
+func (r ciRun) firstRed() bool { return r.Attempt == 1 && r.failed() }
+
 // going: the run goes on by itself. One that's waiting needs a person's approval.
 func (r ciRun) going() bool { return r.Status != "completed" && r.Status != "waiting" }
 
@@ -56,11 +59,17 @@ func (r ciRun) String() string {
 const maxRunsListed = 1000
 
 // ciRuns are the newest GitHub Actions runs on the task's branch, newest first, up
-// to maxRunsListed. CI that runs elsewhere has none. crew lists the branch's, not
-// a commit's: a round names its commit by a short SHA, and gh run list --commit
-// takes only a full one.
-func (d driver) ciRuns() ([]ciRun, error) {
-	out, err := d.gh("run", "list", "--branch", d.task.Branch(), "--limit", strconv.Itoa(maxRunsListed), "--json", "databaseId,workflowName,headSha,attempt,status,conclusion")
+// to maxRunsListed. CI that runs elsewhere has none.
+func (d driver) ciRuns() ([]ciRun, error) { return d.listRuns() }
+
+// ciRunsAt are ciRuns on one commit. It takes the full SHA: gh lists none for a
+// short one, which is what a round names its commit by.
+func (d driver) ciRunsAt(sha string) ([]ciRun, error) { return d.listRuns("--commit", sha) }
+
+// listRuns lists the branch's runs, narrowed by more of gh run list's flags.
+func (d driver) listRuns(narrowed ...string) ([]ciRun, error) {
+	list := []string{"run", "list", "--branch", d.task.Branch(), "--limit", strconv.Itoa(maxRunsListed), "--json", "databaseId,workflowName,headSha,attempt,status,conclusion"}
+	out, err := d.gh(append(list, narrowed...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -150,8 +159,10 @@ func checkCIExplained(d driver, records []Record, r worker.CIExplained) error {
 }
 
 // settleRedCI is crew's work with what a call says of the red CI: it brings the
-// branch level with origin, then posts and records why CI was red on each commit.
-// Done again after a stop, it edits the comments it posted.
+// branch level with origin, has GitHub rerun what the branch didn't break, then
+// posts and records why CI was red on each commit. It returns a wait until the
+// reruns finish, so each driver until then does this again. It asks for no rerun
+// twice, and edits the comments it posted before a stop.
 func (d driver) settleRedCI(r worker.CIExplained) error {
 	records, err := d.task.Records()
 	if err != nil {
@@ -159,6 +170,10 @@ func (d driver) settleRedCI(r worker.CIExplained) error {
 	}
 	// First, so the PR has the fix its comment tells of.
 	if err := d.branchOnOrigin(); err != nil {
+		return err
+	}
+	outcomes, err := d.rerunRedCI(records, r.Commits)
+	if err != nil {
 		return err
 	}
 	me, err := d.gh("api", "user", "--jq", ".login")
@@ -173,12 +188,8 @@ func (d driver) settleRedCI(r worker.CIExplained) error {
 	for _, ci := range redCIInHand(records) {
 		// It's there: checkCIExplained refuses a return that leaves a red commit out.
 		c := r.Commits[slices.IndexFunc(r.Commits, func(c worker.RedCommit) bool { return c.Commit == ci.Head })]
-		done, err := d.doneAbout(ci, c)
-		if err != nil {
-			return err
-		}
 		posted := markedComment(onPR, me, ciSummaryMarker(ci.Head))
-		if err := d.postCIComment(conversation, posted, ci, strings.TrimSpace(c.Why), done); err != nil {
+		if err := d.postCIComment(conversation, posted, ci, strings.TrimSpace(c.Why), d.doneAbout(ci, c, outcomes[ci.Head])); err != nil {
 			return err
 		}
 		if err := d.recordCause(ci.Head, c.BranchCaused); err != nil {
@@ -236,52 +247,144 @@ func ciComment(ci RedCI, why, done string) string {
 // What the PR is told about red CI the branch didn't cause, in
 // templates/ci-comment.md's words.
 const (
-	baseFails       = "Nothing in this PR caused it: %s fails the same way, so it needs a fix there."
-	notTheBranch    = "Nothing in this PR caused it. "
+	baseFails       = "Nothing in this PR caused it: %s fails the same way, so it may need a fix there."
+	notTheBranch    = "Nothing in this PR caused it."
 	newerCommits    = "The branch has newer commits since, and CI runs on those."
 	needsRerun      = "Someone needs to rerun %s."
 	rerunPassed     = "A rerun of %s passed."
 	rerunFailed     = "A rerun of %s failed again, so it's waiting on a person."
-	rerunGoing      = "A rerun of %s is still going."
 	rerunUnfinished = "A rerun of %s didn't finish, so it's waiting on a person."
 )
 
 // doneAbout is what was done about the red CI on a commit, for the PR. Where the
-// branch caused it, that's what the call says. Where it didn't, crew says whom it
-// waits on, if anyone, and then what the call adds.
-func (d driver) doneAbout(ci RedCI, c worker.RedCommit) (string, error) {
+// branch caused it, that's what the call says. Where it didn't, crew says the
+// outcome, and then what the call adds.
+func (d driver) doneAbout(ci RedCI, c worker.RedCommit, outcome ciOutcome) string {
 	added := strings.TrimSpace(c.Done)
-	switch {
-	case c.BranchCaused:
-		return added, nil
-	case c.BaseFails:
-		return strings.TrimSpace(fmt.Sprintf(baseFails, d.task.Base()) + " " + added), nil
+	if c.BranchCaused {
+		return added
 	}
-	now, err := branchHead(d.task)
-	if err != nil {
-		return "", err
+	newer := ""
+	if outcome.movedOn {
+		newer = newerCommits
 	}
-	if !strings.HasPrefix(now, ci.Head) {
-		return strings.TrimSpace(notTheBranch + newerCommits + " " + added), nil
+	done := sentences(rerunsTold(outcome.runs), newer, added)
+	if c.BaseFails {
+		return sentences(fmt.Sprintf(baseFails, d.task.Base()), done)
 	}
-	runs, err := d.ciRuns()
-	if err != nil {
-		return "", err
+	if done == "" { // the red checks aren't GitHub Actions', and the call reran none
+		done = fmt.Sprintf(needsRerun, strings.Join(ci.Checks, ", "))
 	}
-	reruns := rerunsTold(runsOn(runs, ci.Head))
-	if reruns == "" && added == "" { // the red checks aren't GitHub Actions', and the call reran none
-		reruns = fmt.Sprintf(needsRerun, strings.Join(ci.Checks, ", "))
-	}
-	return notTheBranch + strings.TrimSpace(reruns+" "+added), nil
+	return sentences(notTheBranch, done)
 }
 
-// rerunsTold is how a red commit's GitHub Actions runs stand, for the PR: which
-// workflows need a rerun, and how the reruns people asked for went. It's empty
-// when no run is red or was rerun, as when CI runs elsewhere. A push and its PR
-// can each run a workflow: it's named once, for the run that most needs a person.
+// sentences joins those that say something.
+func sentences(all ...string) string {
+	return strings.Join(slices.DeleteFunc(all, func(s string) bool { return s == "" }), " ")
+}
+
+// A ciOutcome is what came of a red commit the branch didn't break, once none of
+// runs is still going.
+type ciOutcome struct {
+	movedOn bool    // the branch has newer commits
+	runs    []ciRun // the commit's; once the branch has moved on, only those crew asked for a rerun of
+}
+
+// rerunRedCI has GitHub run the failed jobs again on each red commit the branch
+// didn't break, and gives each commit's outcome once all the runs have finished.
+// Until then it's a wait. On a commit the branch has moved on from, it asks for
+// nothing, and only follows up what crew asked for before. CI that the base branch
+// fails too is rerun like the rest: it may be flaky there as well.
+func (d driver) rerunRedCI(records []Record, commits []worker.RedCommit) (map[string]ciOutcome, error) {
+	now, err := branchHead(d.task)
+	if err != nil {
+		return nil, err
+	}
+	outcomes, unfinished := map[string]ciOutcome{}, false
+	for _, c := range commits {
+		if c.BranchCaused {
+			continue
+		}
+		outcome := ciOutcome{movedOn: !strings.HasPrefix(now, c.Commit)}
+		if outcome.movedOn {
+			outcome.runs, err = d.runsAskedFor(records, c.Commit)
+		} else {
+			outcome.runs, err = d.ciRunsAt(now)
+		}
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range outcome.runs {
+			mayYetShow := false
+			if r.firstRed() {
+				if mayYetShow, err = d.rerunOnce(records, r); err != nil {
+					return nil, err
+				}
+			}
+			unfinished = unfinished || r.going() || mayYetShow
+		}
+		outcomes[c.Commit] = outcome
+	}
+	if unfinished {
+		return nil, wait{"CI", "GitHub hasn't finished the runs on the red commits"}
+	}
+	return outcomes, nil
+}
+
+// runsAskedFor are the runs on commit, a short SHA, that crew has asked GitHub to
+// rerun.
+func (d driver) runsAskedFor(records []Record, commit string) ([]ciRun, error) {
+	head := rerunHead(records, commit)
+	if head == "" {
+		return nil, nil
+	}
+	runs, err := d.ciRunsAt(head)
+	return slices.DeleteFunc(runs, func(r ciRun) bool {
+		asked, _ := rerunOf(records, r.ID)
+		return !asked
+	}), err
+}
+
+// rerunShows is how long GitHub has to list a rerun, from when crew first finds
+// that it doesn't.
+var rerunShows = 10 * time.Minute
+
+// rerunOnce sees to a red run GitHub lists no rerun of. If crew hasn't asked for one,
+// it asks, and never does again. A refused request, or one whose answer was lost, is
+// followed up like any other: GitHub has rerunShows to list the rerun, and
+// mayYetShow says whether it still may. That time starts when a later driver first
+// finds no rerun listed. It can't start at the request's record, which may take long
+// to commit before crew asks. But one driver at a time works on a task, so an earlier
+// driver's request is over by then.
+func (d driver) rerunOnce(records []Record, run ciRun) (mayYetShow bool, err error) {
+	record := func(unlisted bool) error {
+		return d.write(fmt.Sprintf("rerun of CI run %d", run.ID), func(add func(Payload) Record) error {
+			add(&CIRerun{Run: run.ID, Head: run.Head, Unlisted: unlisted})
+			return nil
+		})
+	}
+	asked, unlisted := rerunOf(records, run.ID)
+	switch {
+	case !asked:
+		if err := record(false); err != nil {
+			return false, err
+		}
+		_, err := d.gh("run", "rerun", strconv.Itoa(run.ID), "--failed")
+		return true, err
+	case unlisted.IsZero():
+		return true, record(true)
+	}
+	return time.Since(unlisted) < rerunShows, nil
+}
+
+// rerunsTold is how a red commit's GitHub Actions runs stand, for the PR, once
+// none is still going: which workflows need a person to rerun them, and how the
+// reruns went, whoever asked for them. It's empty when no run is red or was rerun,
+// as when CI runs elsewhere. A push and its PR can each run a workflow: it's named
+// once, for the run that most needs a person.
 func rerunsTold(runs []ciRun) string {
 	var told, named []string
-	for _, says := range []string{needsRerun, rerunFailed, rerunUnfinished, rerunGoing, rerunPassed} {
+	for _, says := range []string{needsRerun, rerunFailed, rerunUnfinished, rerunPassed} {
 		var workflows []string
 		for _, r := range runs {
 			if r.told() == says && !slices.Contains(named, r.name()) {
@@ -299,14 +402,12 @@ func rerunsTold(runs []ciRun) string {
 // isn't red has none.
 func (r ciRun) told() string {
 	switch {
-	case r.Attempt == 1 && r.failed():
+	case r.firstRed():
 		return needsRerun
 	case r.Attempt == 1:
 		return ""
 	case r.failed():
 		return rerunFailed
-	case r.going():
-		return rerunGoing
 	case r.passed():
 		return rerunPassed
 	}
