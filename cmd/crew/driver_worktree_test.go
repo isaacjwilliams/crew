@@ -498,18 +498,57 @@ func TestDriverTakesNoWorktreeThatsOnAnotherBranch(t *testing.T) {
 	}
 }
 
-// A restack that crew was stopped in leaves the worktree on no branch, and
-// settling it in the worktree puts that right.
-func TestDriverTakesBackAWorktreeWithAStoppedRestack(t *testing.T) {
+// A restack that crew was stopped in may leave the worktree on no branch, or
+// origin's branch rebased and the one here not. Settling it in the worktree puts
+// both right, whether the worktree is still here or made again.
+func TestDriverSettlesAStoppedRestackInAWorktreeItMakesOrTakesBack(t *testing.T) {
+	duringTheRebase, onceOriginHadIt := restackStops[0].stop, restackStops[2].stop
+	namesAnother := func(t *testing.T, f testCrew, task Task) { f.set(t, task, "worktree", theirFolder) }
+	for name, c := range map[string]struct {
+		by   string
+		stop func(t *testing.T, wt gitRepo, onto, cut string)
+		then func(t *testing.T, f testCrew, task Task)
+	}{
+		"stopped during the rebase, with its worktree here": {byCrewDrive, duringTheRebase, namesAnother},
+		"stopped after the push, with its worktree here":    {"crew restack", onceOriginHadIt, namesAnother},
+		"stopped after the push, with its worktree gone": {"crew restack", onceOriginHadIt, func(t *testing.T, f testCrew, _ Task) {
+			f.losesItsFolder(t)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task := baseCheckedTask(t, true)
+			onto, base := parentMoves[0].move(t, f)
+			f.enter(t, task, worker.Observing{})
+			f.stoppedRestackBy(t, task, c.by, onto, base, c.stop)
+			c.then(t, f, task)
+			if to := f.driveOn(t, task); to != "observing" {
+				t.Fatalf("the driver came to the work of %q, want observing; drive.log holds\n%s", to, f.driveLog(t))
+			}
+			f.wantWorktree(t, task, f.originsBranch(t))
+			if _, open := openRestack(recordsAfter(t, task, 0)); open {
+				t.Error("the restack is still open")
+			}
+		})
+	}
+}
+
+// A stopped restack explains only its own rebase on origin. Someone else's commit
+// there still waits for a person, with no worktree made.
+func TestDriverWaitsOnDivergedBranchesWithARestackStopped(t *testing.T) {
 	f, task := baseCheckedTask(t, true)
+	gitRepo{t, f.worktree()}.commit("ours", "ours.txt", "ours")
 	onto, base := parentMoves[0].move(t, f)
 	f.enter(t, task, worker.Observing{})
 	f.stoppedRestackBy(t, task, byCrewDrive, onto, base, restackStops[0].stop)
-	f.set(t, task, "worktree", theirFolder)
-	if to := f.driveOn(t, task); to != "observing" {
-		t.Fatalf("the driver came to the work of %q, want observing; drive.log holds\n%s", to, f.driveLog(t))
+	f.pushFromElsewhere(t, testBranch, "theirs.txt", "theirs")
+	f.losesItsFolder(t)
+	if to := f.driveOn(t, task); to != "" {
+		t.Errorf("the driver came to the work of %q, want none", to)
 	}
-	f.wantWorktree(t, task, f.originsBranch(t))
+	f.wantNoWorktree(t)
+	if want := "waits on a person: " + testBranch + " here and on origin differ"; !strings.Contains(f.driveLog(t), want) {
+		t.Errorf("drive.log holds\n%s\nwant it to say %q", f.driveLog(t), want)
+	}
 }
 
 // The return of a call whose worktree has gone since is held to the commits on

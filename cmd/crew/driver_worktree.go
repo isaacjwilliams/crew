@@ -73,12 +73,13 @@ func (d driver) needWorktree() error {
 		return worktreeWait(fmt.Sprintf("crew makes it at %s, and something else is there: move it or remove it", wt))
 	}
 	// A stopped restack leaves it on no branch until the driver settles that.
-	if _, restacking := openRestack(records); leftHere && !restacking {
+	stopped, restacking := openRestack(records)
+	if leftHere && !restacking {
 		if err := onBranch(wt, d.task.Branch()); err != nil {
 			return worktreeWait(fmt.Sprintf("crew can't use %s: %v", wt, err))
 		}
 	}
-	if err := d.bringBranch(p); err != nil {
+	if err := d.bringBranch(p, stopped.Restack()); err != nil {
 		return err
 	}
 	if leftHere {
@@ -127,9 +128,11 @@ func (p *Project) removePartial(wt string) error {
 // bringBranch has the task's branch here, with every commit it has here or on
 // origin, for a worktree about to be made on it. A branch that's in neither
 // place starts from the task's base. It waits when origin can't say what it has,
-// and for a person when the two have gone different ways. A spike's branch is
-// never pushed, so only the one here counts.
-func (d driver) bringBranch(p *Project) error {
+// and for a person when the two have gone different ways, unless it's by stopped,
+// the restack crew was stopped in, if any: once there's a worktree, settleRestack
+// brings the branch here to a rebase that crew pushed. A spike's branch is never
+// pushed, so only the one here counts.
+func (d driver) bringBranch(p *Project, stopped *Restack) error {
 	repo, branch := p.Repo(), d.task.Branch()
 	spike := d.task.Kind() == KindSpike
 	if spike && hasBranch(repo, branch) {
@@ -149,6 +152,9 @@ func (d driver) bringBranch(p *Project) error {
 	here, there, err := tips(repo, branch)
 	if err != nil {
 		return err
+	}
+	if stopped != nil && stopped.madeIn(repo, there) {
+		return nil
 	}
 	if diverged := waitIfDiverged(repo, branch, here, there); diverged != nil {
 		return wait{"a person", fmt.Sprintf("%s here and on origin differ, and crew can't tell how to bring them together: %v", branch, diverged)}
