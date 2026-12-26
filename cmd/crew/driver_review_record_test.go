@@ -182,7 +182,7 @@ func TestLatestOfDefect(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := latestOfDefect(recordedReviews(rs), named.ID).ID; got != ids[c.want] {
+			if got := latestOfDefect(reviews, named.ID).ID; got != ids[c.want] {
 				t.Errorf("the latest finding of %s's defect is %s, want %s of %v", c.named, got, c.want, ids)
 			}
 		})

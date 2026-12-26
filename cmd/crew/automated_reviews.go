@@ -112,6 +112,56 @@ func (d recordedDefect) judged() Finding {
 	return defect
 }
 
+// A raisedDefect is a defect as the reviews that raised it did, oldest first. Two in
+// one review may both repeat an earlier finding, unmatched.
+type raisedDefect []recordedDefect
+
+// raisedDefects are the defects the reviews raised, which go oldest first. Findings
+// are of one defect when one repeats the other or the author matched them, however
+// many steps that takes. A mark the author rejected doesn't count: judged leaves it
+// out.
+func raisedDefects(reviews []recordedReview) []raisedDefect {
+	var defects []raisedDefect
+	for _, review := range reviews {
+		for _, latest := range review.defects() {
+			var repeated []string
+			for _, f := range latest.raised() {
+				repeated = append(repeated, f.judged().Repeats)
+			}
+			var others []raisedDefect
+			var defect raisedDefect
+			for _, earlier := range defects {
+				if slices.ContainsFunc(repeated, earlier.has) {
+					defect = append(defect, earlier...)
+				} else {
+					others = append(others, earlier)
+				}
+			}
+			defects = append(others, append(defect, latest))
+		}
+	}
+	return defects
+}
+
+// defectOf is the defect that the finding with this ID, one of the reviews', is of.
+func defectOf(reviews []recordedReview, finding string) raisedDefect {
+	defects := raisedDefects(reviews)
+	return defects[slices.IndexFunc(defects, func(d raisedDefect) bool { return d.has(finding) })]
+}
+
+// has: the finding with this ID is of the defect.
+func (d raisedDefect) has(finding string) bool {
+	return slices.ContainsFunc(d.findings(), func(f recordedFinding) bool { return f.ID == finding })
+}
+
+// findings are all the findings of the defect, in the order they were raised.
+func (d raisedDefect) findings() (all []recordedFinding) {
+	for _, raised := range d {
+		all = append(all, raised.raised()...)
+	}
+	return all
+}
+
 // A recordedFinding is a finding's record, with its review's number and the
 // records of its outcome and the user's decision, when it has them.
 type recordedFinding struct {
