@@ -27,7 +27,7 @@ type returned struct {
 	question string
 	// next is the move the result leads to, and what the result puts on record
 	// with it. It's asked for as the move is made, since some steps' moves depend on
-	// the task too, and so will AddressingReview's records: an outcome's record names
+	// the task too, and so do AddressingReview's records: an outcome's record names
 	// its finding's.
 	next    func(driver) (stepMove, []Payload, error)
 	asks    *resultQuestion   // in place of next, for a result that has crew ask a question
@@ -104,6 +104,8 @@ var readingOf = func(step worker.Step) reading {
 	case worker.Reviewing:
 		// The report makes no move of its own: finishReviewer keeps it.
 		return readResult(checkReport, func(*returned, worker.Report) {})
+	case worker.AddressingReview:
+		return readReviewAddressed(s)
 	case worker.Answering:
 		return readResult(checkAnswered, func(got *returned, r worker.Answered) {
 			got.next = func(d driver) (stepMove, []Payload, error) {

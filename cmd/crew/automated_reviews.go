@@ -446,7 +446,7 @@ type Finding struct {
 	//   - Severity and Outcome are the first finding's, but a defect left for the user
 	//     is still open from an earlier review when any of them is. Any other
 	//     difference is lost. No record is refused for one: AddressingReview's check of
-	//     its return is to refuse it ("How matched findings agree" in
+	//     its return refuses it ("How matched findings agree" in
 	//     plans/worker-state-machine.md).
 	//   - The rest is the first finding's alone. For the others' reviewers, words
 	//     and Repeats, go over ofDefect.

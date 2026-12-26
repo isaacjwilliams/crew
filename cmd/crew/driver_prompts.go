@@ -88,4 +88,5 @@ var computedValues = map[string]func(Task) (string, error){
 	"FAILED_CHECKS":    failedChecks,
 	"COMMENTS":         commentsTold,
 	"FINDINGS_WAITING": findingsWaiting,
+	"REVIEW_FINDINGS":  reviewFindingsTold,
 }

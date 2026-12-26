@@ -1,0 +1,330 @@
+package main
+
+// What the driver does with a call of AddressingReview, the step in which the PR's
+// author judges each finding of the review and fixes or settles it.
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
+)
+
+// readReviewAddressed reads the return of step's call: the author's verdict on
+// each finding, and what was done about it.
+func readReviewAddressed(step worker.AddressingReview) reading {
+	return readResult(checkReviewAddressed, func(got *returned, r worker.ReviewAddressed) {
+		got.next = func(d driver) (stepMove, []Payload, error) {
+			records, err := d.task.Records()
+			if err != nil {
+				return stepMove{}, nil, err
+			}
+			_, review, err := reviewInHand(records)
+			if err != nil {
+				return stepMove{}, nil, err
+			}
+			ids := review.findingIDs()
+			var outcomes []*FindingOutcome
+			var results []Payload
+			for _, o := range r.Outcomes {
+				outcome, err := returnedOutcome(ids, o)
+				if err != nil {
+					return stepMove{}, nil, err
+				}
+				outcomes, results = append(outcomes, outcome), append(results, outcome)
+			}
+			next, err := d.afterAddressing(step, r, review.settledBy(outcomes).judged())
+			return next, results, err
+		}
+	})
+}
+
+// reviewInHand is the review whose findings AddressingReview works through, and
+// those before it. It's the newest, which crew recorded whole as the task came to
+// the step.
+func reviewInHand(records []Record) (earlier []recordedReview, review recordedReview, err error) {
+	reviews := wholeReviews(records)
+	if len(reviews) == 0 {
+		return nil, recordedReview{}, errors.New("no automated review is on record")
+	}
+	last := len(reviews) - 1
+	return reviews[:last], reviews[last], nil
+}
+
+// findingIDs are the IDs of the records of the review's findings, by number.
+func (r recordedReview) findingIDs() map[int]string {
+	ids := map[int]string{}
+	for _, f := range r.findings {
+		ids[f.Finding().Number] = f.ID
+	}
+	return ids
+}
+
+// settledBy is the review as it reads once outcomes are on record.
+func (r recordedReview) settledBy(outcomes []*FindingOutcome) recordedReview {
+	r.findings = slices.Clone(r.findings)
+	for _, o := range outcomes {
+		i := slices.IndexFunc(r.findings, func(f recordedFinding) bool { return f.ID == o.Finding })
+		r.findings[i].outcome = &Record{Payload: o}
+	}
+	return r
+}
+
+// afterAddressing is the move out of step, given the review with the author's
+// outcomes. A review whose fixes need one of their own gets it while the pass has
+// one left.
+func (d driver) afterAddressing(step worker.AddressingReview, r worker.ReviewAddressed, review AutomatedReview) (stepMove, error) {
+	switch {
+	case review.Clean():
+		return stepMove{"Clean", step.Clean(r)}, nil
+	case !review.fixedMustOrShouldFix(): // the Claude reviewer failed
+		return stepMove{"Incomplete", step.Incomplete(r)}, nil
+	}
+	_, left, err := d.nextInPass()
+	if err != nil {
+		return stepMove{}, err
+	}
+	if !left {
+		return stepMove{"OutOfBudget", step.OutOfBudget(r)}, nil
+	}
+	return stepMove{"ReviewAgain", step.ReviewAgain(r)}, nil
+}
+
+// checkReviewAddressed checks that a return settles each of the review's findings
+// once, that what it says of each fits together, and that it accounts for every
+// commit made since the review. Whether a verdict is right, or a fix fixes its
+// finding, is the agent's to say.
+func checkReviewAddressed(d driver, records []Record, r worker.ReviewAddressed) error {
+	earlier, review, err := reviewInHand(records)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	refuse := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
+
+	ids, byID := review.findingIDs(), map[string]Record{}
+	for _, record := range records {
+		byID[record.ID] = record
+	}
+	named := map[int]bool{}
+	var outcomes []*FindingOutcome
+	for _, o := range r.Outcomes {
+		n := o.Finding
+		switch {
+		case ids[n] == "":
+			refuse("it names finding %d, but the findings are 1 to %d", n, len(ids))
+			continue
+		case named[n]:
+			refuse("it names finding %d more than once", n)
+			continue
+		}
+		named[n] = true
+		outcome, err := returnedOutcome(ids, o)
+		if err != nil {
+			refuse("%w", err)
+			continue
+		}
+		outcomes = append(outcomes, outcome)
+		for _, err := range []error{outcome.check(), outcome.checkAmong(byID)} {
+			if err != nil {
+				refuse("finding %d: %w", n, err)
+			}
+		}
+		if o.InDescription {
+			refuse("finding %d: crew can't take a fix to the PR's description (in_description) yet: leave the finding for the user", n)
+		}
+	}
+	var missing []int
+	for n := 1; n <= len(ids); n++ {
+		if !named[n] {
+			missing = append(missing, n)
+		}
+	}
+	if len(missing) > 0 {
+		refuse("it leaves out findings %s of %d", numberList(missing), len(ids))
+	}
+
+	settled := review.settledBy(outcomes)
+	for _, f := range settled.findings {
+		if f.outcome == nil {
+			continue // it's left out, or refused above
+		}
+		if err := checkWhoSettles(earlier, f); err != nil {
+			refuse("finding %d: %w", f.Finding().Number, err)
+		}
+	}
+	for _, defect := range settled.defects() {
+		if defect.outcome == nil {
+			continue // as above
+		}
+		for _, f := range defect.matched {
+			if !settledAlike(*defect.outcome.Outcome(), *f.outcome.Outcome()) {
+				refuse("findings %d and %d are one defect, but they're settled apart: give both the same verdict, severity and kind, and say the same was done", defect.Finding().Number, f.Finding().Number)
+			}
+		}
+	}
+	return errors.Join(append(errs, d.checkCommitsSince(review.AutomatedReview().Head, r))...)
+}
+
+// settledAlike says whether the outcomes of two findings of one defect say the same,
+// as "How matched findings agree" in plans/worker-state-machine.md has it. Each keeps
+// labels of its own. Of a defect still open from an earlier review, only the finding
+// that repeats it says so, and any other says why it's left for the user.
+func settledAlike(a, b FindingOutcome) bool {
+	if a.Verdict != b.Verdict || a.Severity != b.Severity || a.Kind != b.Kind {
+		return false
+	}
+	stillOpen := a.StillOpenFrom > 0 || b.StillOpenFrom > 0
+	return stillOpen || a.sentence() == b.sentence()
+}
+
+// checkWhoSettles checks that f, with the author's outcome, leaves the user what's
+// theirs to decide: a repeat of a finding an earlier review left for them, and one
+// that an earlier review settled as not a defect. Once they've decided it, the author
+// acts on it as on any other.
+func checkWhoSettles(earlier []recordedReview, f recordedFinding) error {
+	before := f.historyBefore(earlier)
+	var latest Finding
+	if len(before) > 0 {
+		latest = before[len(before)-1].judged()
+	}
+	kept, openFrom, flips := f.judged(), 0, false
+	if kept.Repeats != "" {
+		openFrom, flips = before.openFrom(), kept.repeating(latest).Flipped
+	}
+	outcome := kept.Outcome
+	switch {
+	case f.Finding().Flipped && !kept.Flipped && flips:
+		return fmt.Errorf("it drops the label flipped, but keeps the label repeat at %s, and a repeat held there of a finding that was settled as not a defect is flipped", kept.Severity)
+	case openFrom > 0 && outcome.StillOpenFrom != openFrom:
+		return fmt.Errorf("it repeats one that review %d left for the user, who hasn't decided it, so it's still theirs: its kind is '%s', with still_open_from %d", openFrom, OutcomeLeftForUser, openFrom)
+	case openFrom == 0 && outcome.StillOpenFrom > 0:
+		return fmt.Errorf("it gives still_open_from %d, but it repeats no finding that the user still has to decide", outcome.StillOpenFrom)
+	case (kept.Flipped || flips) && !latest.Decided && outcome.Kind != OutcomeLeftForUser:
+		return fmt.Errorf("an earlier review settled it as not a defect, and the user hasn't decided it since, so it's theirs: its kind is '%s'", OutcomeLeftForUser)
+	}
+	return nil
+}
+
+// historyBefore is the history, in the reviews before f's own, of the defect that f's
+// reviewer marked it a repeat of. It's empty for a finding with no such mark.
+func (f recordedFinding) historyBefore(earlier []recordedReview) defectHistory {
+	if f.Finding().Repeats == "" {
+		return nil
+	}
+	return historyOfDefect(earlier, f.Finding().Repeats)
+}
+
+// openFrom is the number of the last review to raise the defect, when that review
+// left it for the user and they haven't decided it since, and otherwise 0. A fix that
+// left something undone for them doesn't count: a repeat of it is the fix not holding.
+func (h defectHistory) openFrom() int {
+	for _, d := range h.standing() {
+		if was := d.judged(); was.Outcome.Kind == OutcomeLeftForUser && !was.Decided {
+			return d.reviewNumber
+		}
+	}
+	return 0
+}
+
+// checkCommitsSince checks r against the branch's own commits since head, the last
+// commit the review read: each fix is one of them, and r accounts for them all. Any
+// call of the step may have left one, however that call ended, and the call
+// returning now may not know of it. driver.check refuses a commit that isn't on the
+// branch.
+func (d driver) checkCommitsSince(head string, r worker.ReviewAddressed) error {
+	var errs []error
+	refuse := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
+
+	wt, branch := d.task.Worktree(), d.task.Branch()
+	listed, err := git(wt, "rev-list", "--reverse", head+"..refs/heads/"+branch)
+	if err != nil {
+		return fmt.Errorf("crew couldn't list the commits made since the review: %w", err)
+	}
+	since := slices.DeleteFunc(strings.Fields(listed), func(sha string) bool { return heldByBase(d.task, wt, sha) })
+
+	var named []string
+	for _, o := range r.Outcomes {
+		for _, c := range o.Commits {
+			named = append(named, string(c))
+			if branchHas(wt, branch, c) == nil && !slices.Contains(since, string(c)) {
+				refuse("finding %d: it names commit %s as its fix, which isn't one of the branch's own commits since %s, the last commit the review read", o.Finding, c, head)
+			}
+		}
+	}
+	for _, other := range r.OtherCommits {
+		named = append(named, string(other.Commit))
+		if strings.TrimSpace(other.Why) == "" {
+			refuse("it names commit %s in other_commits without saying why", other.Commit)
+		}
+	}
+	for _, sha := range since {
+		if !slices.Contains(named, sha) {
+			refuse("it doesn't account for commit %s, made since the review: name it in the outcome of the finding it fixed, or in other_commits", sha)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// reviewFindingsTold gives AddressingReview's call the review it works through: the
+// commits it read, and each finding in its reviewer's words. Of a repeat it says how
+// the earlier finding was settled, since that decides whose this one is.
+func reviewFindingsTold(t Task) (string, error) {
+	records, err := t.Records()
+	if err != nil {
+		return "", err
+	}
+	earlier, review, err := reviewInHand(records)
+	if err != nil {
+		return "", err
+	}
+	r := review.AutomatedReview()
+	told := fmt.Sprintf("Automated review %d read `%s..%s`. The PR's fork point is `%s`.\n", r.Number, r.From, r.Head, r.Fork)
+	for _, f := range review.findings {
+		finding, before := f.Finding(), f.historyBefore(earlier)
+		told += "\n" + finding.asRaised() + "- Raised by: " + finding.Reviewer + "\n"
+		if labels := finding.labels(); len(labels) > 0 {
+			told += "- Labels: " + strings.Join(labels, ", ") + "\n"
+		}
+		for _, was := range before.standing() {
+			told += "- Repeats: " + was.settledAs() + "\n"
+		}
+		if openFrom := before.openFrom(); openFrom > 0 {
+			told += fmt.Sprintf("- Still with the user, who hasn't decided it: `still_open_from` is %d.\n", openFrom)
+		}
+	}
+	return strings.TrimRight(told, "\n"), nil
+}
+
+// labels are the names of the labels the finding carries.
+func (f Finding) labels() []string {
+	var labels []string
+	if f.Flipped {
+		labels = append(labels, "flipped")
+	}
+	if f.PreExisting {
+		labels = append(labels, "pre-existing")
+	}
+	if f.Repeats != "" {
+		labels = append(labels, "repeat")
+	}
+	return labels
+}
+
+// settledAs says which finding of an earlier review raised the defect, how it was
+// settled, and what the user has decided about it.
+func (d recordedDefect) settledAs() string {
+	was := d.judged()
+	told := fmt.Sprintf("finding %s, \"%s\", held at %s.", d.name(), was.Title, was.agreed())
+	if d.outcome != nil {
+		told += " Its outcome: " + strings.TrimSuffix(was.Outcome.sentence(), ".") + "."
+	}
+	for _, f := range d.raised() {
+		if f.decided != nil {
+			told += " The user decided: " + strings.TrimSuffix(f.decided.UserDecided().Decision, ".") + "."
+		}
+	}
+	return told
+}
