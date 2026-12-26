@@ -72,16 +72,15 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 	for {
 		d.waitsOn, err = d.takeSteps()
 		// Before the push, which a command needn't wait for.
-		if d.carryOutOrders() {
-			// The order may have changed what's to be done, so what failed before it is
-			// noted, and the next pass finds out whether it still does.
-			d.noteWait("a command had the driver go on after an error", err)
-			continue
+		if !d.carryOutOrders() {
+			d.syncWithOrigin()
+			if d.inbox.closeIfEmpty() {
+				return err
+			}
 		}
-		d.syncWithOrigin()
-		if d.inbox.closeIfEmpty() {
-			return err
-		}
+		// An order may change what's to be done, so what failed before it is noted, and
+		// the next pass finds out whether it still does.
+		d.noteWait("a command had the driver go on after an error", err)
 	}
 }
 
