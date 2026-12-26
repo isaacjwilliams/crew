@@ -73,7 +73,6 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 	if err != nil {
 		return d.noEnd(step, call, err)
 	}
-	p.records = append(slices.Clip(p.records), call)
 	return d.finish(p, call, ended, got)
 }
 
@@ -169,17 +168,18 @@ func stepOf(records []Record, call Record) *Stepped {
 // refused the return. The observer's is ended all the same, since its copy of the
 // branch goes with its call. (pickUp has ended what its call left by now.)
 func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) error {
-	ended.Call, ended.Usage = call.ID, spentAlone(p.records, call.Called().Session, ended.Usage)
-	records, err := d.task.Records()
-	if err != nil {
+	// Read again, since the user may have decided or undone something while the call ran.
+	var err error
+	if p.records, err = d.task.Records(); err != nil {
 		return d.noEnd(p.step, call, err)
 	}
-	over := endOfTask(records)
+	ended.Call, ended.Usage = call.ID, spentAlone(p.records, call.Called().Session, ended.Usage)
+	over := endOfTask(p.records)
 	// A call crew ends for an abandon looks as if it died or failed. By now the user
 	// may have taken the abandon back, and the driver that ended the call may be gone.
 	// So any abandon since the call began cuts it short.
 	if over == nil && (ended.Outcome == callDied || ended.Outcome == callFailed) {
-		over = endSince(records, call)
+		over = endSince(p.records, call)
 	}
 	if over != nil {
 		ended.Outcome, ended.Why = callCutShort, over.why
@@ -393,28 +393,22 @@ func (d driver) move(step worker.Caller, ended CallEnded, got returned, kept boo
 		return fail("%s goes no further: its call %s returned, but crew couldn't record the move from %s: %v", d.task.ID(), ended.Call, step.Name(), err)
 	}
 	var question *Question
-	var moveFor func(question string) stepMove
-	var results []Payload
+	var out wayOut
 	switch {
 	case got.question != "":
 		q := workersQuestion(d.task)
 		q.Text = got.question
-		question, moveFor = &q, blockedOn(step)
+		question, out = &q, blockedOn(step)
 	case got.asks != nil:
 		q, err := got.asks.make(d)
 		if err != nil {
 			return cantRecord(err)
 		}
-		question, moveFor = &q, got.asks.move
+		question, out = &q, asking(got.asks.move)
 	default:
-		next, records, err := got.next(d)
-		if err != nil {
-			return cantRecord(err)
-		}
-		results = records
-		moveFor = func(string) stepMove { return next }
+		out = func(string) (stepMove, []Payload, error) { return got.next(d) }
 	}
-	if err := d.leave(step, end, question, moveFor, results...); err != nil {
+	if err := d.leave(step, end, question, out); err != nil {
 		return cantRecord(err)
 	}
 	if got.news != nil {
@@ -423,18 +417,29 @@ func (d driver) move(step worker.Caller, ended CallEnded, got returned, kept boo
 	return nil
 }
 
-// blockedOn is the move that has step wait on its own question, given the ID of
-// the question's record.
-func blockedOn(step worker.Caller) func(question string) stepMove {
-	return func(question string) stepMove { return stepMove{"Asked", worker.Asked(step, question)} }
+// A wayOut is how the task leaves a step: its move, and what the step's result
+// puts on record with it. question is the ID of the record of the question the
+// task leaves to wait on, if there's one.
+type wayOut func(question string) (stepMove, []Payload, error)
+
+// asking is the way out of a step whose question move waits on. It puts nothing
+// else on record.
+func asking(move func(question string) stepMove) wayOut {
+	return func(question string) (stepMove, []Payload, error) { return move(question), nil, nil }
+}
+
+// blockedOn is the way out of step that has it wait on its own question.
+func blockedOn(step worker.Caller) wayOut {
+	return asking(func(question string) stepMove { return stepMove{"Asked", worker.Asked(step, question)} })
 }
 
 // leave records how the task leaves step, in one commit: the end of the step's
-// call, what its result puts on record and the question it leaves to wait on,
-// each if there's one to record, and the move moveFor gives, from the ID of the
-// question's record. leave lists the question after that commit, under the same
-// ledger lock, so no answer can settle the question before its item is written.
-func (d driver) leave(step worker.Step, end *CallEnded, question *Question, moveFor func(question string) stepMove, results ...Payload) error {
+// call and the question it leaves to wait on, each if there's one to record, and
+// what out gives. It asks for out under the ledger lock, so what out goes by can't
+// change before the move is on record. leave lists the question after that commit,
+// under the same lock, so no answer can settle the question before its item is
+// written.
+func (d driver) leave(step worker.Step, end *CallEnded, question *Question, out wayOut) error {
 	defer d.unlock()
 	var asked Record
 	var made stepMove
@@ -444,13 +449,17 @@ func (d driver) leave(step worker.Step, end *CallEnded, question *Question, move
 			if end != nil {
 				add(end)
 			}
-			for _, result := range results {
-				add(result)
-			}
 			if question != nil {
 				asked = add(question)
 			}
-			made = moveFor(asked.ID)
+			next, results, err := out(asked.ID)
+			if err != nil {
+				return err
+			}
+			made = next
+			for _, result := range results {
+				add(result)
+			}
 			stepped, err := d.stepped(step, made)
 			if err != nil {
 				return err

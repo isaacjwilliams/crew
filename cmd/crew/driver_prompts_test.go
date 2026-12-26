@@ -14,10 +14,10 @@ import (
 // The schema a call is held to names its result's fields but doesn't explain
 // them, so each step's prompt has an entry for every one.
 func TestStepPromptsExplainEveryField(t *testing.T) {
-	f, task, _ := gatheringTask(t)
+	f, task, _ := addressingTask(t, nil, everyKind...)
 	f.failsChecks(t, task, worker.FixingEvidence{}, 2) // which FixingEvidence's prompt gives
 	implemented(t, task)                               // which Observing's gives the purpose of
-	for _, step := range []worker.Caller{worker.Implementing{}, worker.Exhaling{}, worker.ProposingSplit{}, worker.Observing{}, worker.AddressingObserver{},
+	for _, step := range []worker.Caller{worker.Implementing{}, worker.Exhaling{}, worker.ProposingSplit{}, worker.Observing{}, worker.AddressingObserver{}, worker.AddressingReview{},
 		worker.GatheringEvidence{}, worker.FixingEvidence{}, worker.Answering{}, worker.FixingCI{}, worker.Resolving{Then: worker.HandingOver{}}, worker.Trying{}} {
 		t.Run(step.Name(), func(t *testing.T) {
 			prompt, err := stepPrompt(task, step)
@@ -172,6 +172,7 @@ func TestStepPromptIsFilledInFromTheTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.failsChecks(t, task, worker.FixingEvidence{}, 1) // which FixingEvidence's prompt gives
+	recordReviews(t, task, testReview{"2026-12-08 10:00", nil, []testFinding{{Finding: Finding{Reviewer: reviewerClaude, Severity: SeverityMustFix, Title: "Old pages stay"}}}})
 	gitRepo{t, task.Worktree()}.git("update-ref", "refs/remotes/origin/release", "HEAD")
 	for step, says := range map[worker.Caller][]string{
 		worker.Implementing{}:      {"`crew show " + testTask + "`", "This task's kind is `fix`."},
@@ -180,6 +181,7 @@ func TestStepPromptIsFilledInFromTheTask(t *testing.T) {
 		worker.FixingEvidence{}:    {"`crew show " + testTask + "`", "### 1. ", "\n\nthe check of 1: FAIL"},
 		worker.GatheringEvidence{}: {"`/tmp/crew-evidence/p/" + testTask + "/`"},
 		worker.Answering{}:         {"`crew react " + testTask + " rocket <id>`"},
+		worker.AddressingReview{}:  {"`crew show " + testTask + "`", "`crew config MAX_PR_LINES --project p`", "#### 1. [must fix] Old pages stay"},
 		worker.FixingCI{}:          {"CI is red on " + testTask + "'s PR", "a conflict with `release`"},
 		worker.Trying{}:            {"`crew show " + testTask + "`", "<plan>\n1. Page through the API.\n2. Time box: two hours.\n</plan>"},
 	} {
@@ -202,7 +204,7 @@ func TestStepPromptIsFilledInFromTheTask(t *testing.T) {
 // long as workers run from that file. These are some that both word the same: when
 // one side changes its words, the other's need the same change.
 func TestStepPromptsAgreeWithTheImplementersProfile(t *testing.T) {
-	f, task, _ := gatheringTask(t)
+	f, task, _ := addressingTask(t, nil, everyKind...)
 	f.failsChecks(t, task, worker.FixingEvidence{}, 2) // which FixingEvidence's prompt gives
 	profile := implementerMD(t)
 	_, after, _ := strings.Cut(profile, "**Write tests to the narrowest-layer rule.** ")
@@ -239,6 +241,15 @@ func TestStepPromptsAgreeWithTheImplementersProfile(t *testing.T) {
 			"naming the finding and the bound",
 			"If you disagree, don't change the code",
 			"with your reason from the code",
+		},
+		worker.AddressingReview{}: {
+			"changes no sensitive file the PR doesn't already change",
+			"its fix would cross <the bound>",
+			"fix every instance of the finding's class that fails because of this change: the ones the reviewer listed, and any others you find (`git grep`, read the callers), in lines the change adds or in old code it newly reaches.",
+			"An instance that already failed the same way at the fork point isn't this change's doing. Unless a pre-existing finding covers it, handle it as the pre-existing bullet says, in the same commit when you fix it.",
+			"Only a code change that removes the failure fixes a must fix. A deploy step, a note in the docs or a paragraph in the PR description doesn't.",
+			"first ask whether the objective can be met without that mechanism: patching only grows it, and the next review finds the next hole.",
+			"fix it when its fix is small, or when it's in lines this PR changed and crosses no bound",
 		},
 		// All of the profile's spike workflow but its two crew commands.
 		worker.Trying{}: {

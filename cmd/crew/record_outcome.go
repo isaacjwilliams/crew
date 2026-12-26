@@ -51,8 +51,7 @@ func (r Record) Outcome() *FindingOutcome { p, _ := r.Payload.(*FindingOutcome);
 
 // returnedOutcome is the record of o, which AddressingReview returned for a finding
 // of the review whose findings' records have these ids, by number. It refuses a match
-// with a number the review doesn't have, which would read as no match. Nothing calls
-// it until crew runs AddressingReview.
+// with a number the review doesn't have, which would read as no match.
 func returnedOutcome(ids map[int]string, o worker.Outcome) (*FindingOutcome, error) {
 	if o.SameAs != 0 && ids[o.SameAs] == "" {
 		return nil, fmt.Errorf("finding %d is matched with finding %d, which the review doesn't have", o.Finding, o.SameAs)

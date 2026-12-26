@@ -36,9 +36,32 @@ func checkAddressed(d driver, records []Record, r worker.Addressed) error {
 	var errs []error
 	refuse := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
 
-	count := len(observersFindings(records))
+	var named []int
+	for _, taken := range r.Taken {
+		named = append(named, taken.Finding)
+		// driver.check looks for every commit a result names on the branch, and
+		// refuses one that isn't there. This asks only who made one that is.
+		if branchHas(d.task.Worktree(), d.task.Branch(), taken.Commit) == nil && !d.madeAtThisStep(records, taken.Commit) {
+			refuse("it says it took finding %d in %s, which no call of this step made", taken.Finding, taken.Commit)
+		}
+	}
+	for _, declined := range r.Declined {
+		named = append(named, declined.Finding)
+		if strings.TrimSpace(declined.Why) == "" {
+			refuse("it declines finding %d without saying why", declined.Finding)
+		}
+	}
+	return errors.Join(append(errs, checkNamedOnce(len(observersFindings(records)), named))...)
+}
+
+// checkNamedOnce checks that the findings a return names are those the call was
+// given, 1 to count, each once.
+func checkNamedOnce(count int, findings []int) error {
+	var errs []error
+	refuse := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
+
 	named := map[int]bool{}
-	name := func(n int) {
+	for _, n := range findings {
 		switch {
 		case n < 1 || n > count:
 			refuse("it names finding %d, but the findings are 1 to %d", n, count)
@@ -47,24 +70,10 @@ func checkAddressed(d driver, records []Record, r worker.Addressed) error {
 		}
 		named[n] = true
 	}
-	for _, taken := range r.Taken {
-		name(taken.Finding)
-		// driver.check looks for every commit a result names on the branch, and
-		// refuses one that isn't there. This asks only who made one that is.
-		if branchHas(d.task.Worktree(), d.task.Branch(), taken.Commit) == nil && !d.madeAtThisStep(records, taken.Commit) {
-			refuse("it says it took finding %d in %s, which no call of this step made", taken.Finding, taken.Commit)
-		}
-	}
-	for _, declined := range r.Declined {
-		name(declined.Finding)
-		if strings.TrimSpace(declined.Why) == "" {
-			refuse("it declines finding %d without saying why", declined.Finding)
-		}
-	}
 	var missing []int
-	for n := range count {
-		if !named[n+1] {
-			missing = append(missing, n+1)
+	for n := 1; n <= count; n++ {
+		if !named[n] {
+			missing = append(missing, n)
 		}
 	}
 	if len(missing) > 0 {
