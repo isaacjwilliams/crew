@@ -257,17 +257,16 @@ func (d driver) run(spec agent.Spec, read reading) (CallEnded, returned, error) 
 	if err != nil {
 		return CallEnded{Outcome: callFailed, Why: "it didn't start: " + err.Error()}, returned{}, nil
 	}
-	stopped := false
-	var endAt time.Time // once stopped
+	var endAt time.Time // when crew ends the call, once a stop has come
 	var endErr error
 	last, crash, err := lastReturn(d.agent, call, spec, nil, func(said *callOutput) error {
 		if endErr = d.endIfOver(spec.Group); endErr != nil {
 			return endErr
 		}
-		if !stopped && d.hear(func() bool { return d.isDone(spec, said) }) {
-			stopped, endAt = true, interrupt(call)
+		if endAt.IsZero() && d.hear(func() bool { return d.isDone(spec, said) }) {
+			endAt = interrupt(call)
 		}
-		if stopped {
+		if !endAt.IsZero() {
 			endErr = endInterrupted(spec.Group, said.progress, endAt)
 		}
 		return endErr
@@ -279,7 +278,7 @@ func (d driver) run(spec agent.Spec, read reading) (CallEnded, returned, error) 
 		return CallEnded{}, returned{}, cantRead(spec, err)
 	}
 	ended, got := read.end(last, crash, spec)
-	if stopped {
+	if !endAt.IsZero() {
 		stop := stoppedByUser()
 		stop.Turns, stop.Usage, stop.Exited = ended.Turns, ended.Usage, ended.Exited
 		return *stop, returned{}, nil

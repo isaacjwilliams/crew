@@ -159,7 +159,7 @@ var lookEvery = 5 * time.Second
 // runs, a call that isn't done has died.
 func (d driver) awaitCall(p taskPlace, spec agent.Spec, said *callOutput) (endReason *CallEnded, err error) {
 	_, stoppedBefore := p.step.(worker.Stopped)
-	for noted := false; ; d.sleepUntilLook(said.progress.Done()) {
+	for noted := false; ; d.inbox.awaitNew(lookEvery) {
 		// Listed before the read, so the output of a call that's gone is read whole.
 		running, listErr := callGroupRunning(spec.Group)
 		if !stoppedBefore && d.hear(func() bool { return d.isDone(spec, said) }) {
@@ -185,16 +185,6 @@ func (d driver) awaitCall(p taskPlace, spec agent.Spec, said *callOutput) (endRe
 		if !done && !noted {
 			d.noteWait("waiting for a call another driver left", fmt.Errorf("%w%s", errStillWorking, seeOutput(spec)))
 			noted = true
-		}
-	}
-}
-
-// sleepUntilLook waits until the driver's next look at a call another driver left. An
-// order wakes it, unless the call is done: a stop then waits for the call's return.
-func (d driver) sleepUntilLook(done bool) {
-	for look := time.Now().Add(lookEvery); time.Now().Before(look); time.Sleep(min(readEvery, lookEvery)) {
-		if !done && d.inbox.hasOrders() {
-			return
 		}
 	}
 }

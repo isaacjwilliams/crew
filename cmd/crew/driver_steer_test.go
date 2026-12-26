@@ -53,8 +53,7 @@ func stoppedAt(task Task, step worker.Step) string {
 	return task.ID() + " is stopped at " + step.Name() + ", with no call running."
 }
 
-// endedLeft is what a stop adds once it has picked up the task's first call, which
-// a dead driver left.
+// endedLeft is what a stop adds once the task's first call has ended.
 func endedLeft(t *testing.T, task Task) string {
 	t.Helper()
 	return " Its call " + firstCall(t, task) + " has ended, with everything it started. " +
@@ -88,6 +87,17 @@ func onceRecorded(t *testing.T, kind string, then func()) {
 			then()
 		}
 		return nil
+	}
+}
+
+// onceGroupEnded has then run, once, as soon as crew has ended a call's group.
+func onceGroupEnded(then func()) {
+	end := endCallGroup // testCrewIn puts it back
+	endCallGroup = func(g proc.Group, grace time.Duration) ([]int, error) {
+		left, err := end(g, grace)
+		endCallGroup = end
+		then()
+		return left, err
 	}
 }
 
@@ -254,13 +264,7 @@ func TestAStopEndsACallThatDoesntExitByItself(t *testing.T) {
 // is no process, works until then.
 func groupEnds() <-chan struct{} {
 	ended := make(chan struct{})
-	end := endCallGroup // testCrewIn puts it back
-	endCallGroup = func(g proc.Group, grace time.Duration) ([]int, error) {
-		left, err := end(g, grace)
-		close(ended)
-		endCallGroup = end
-		return left, err
-	}
+	onceGroupEnded(func() { close(ended) })
 	return ended
 }
 
@@ -272,13 +276,7 @@ func TestAStoppedTaskStaysStoppedWhenItsDriverDies(t *testing.T) {
 			a.cut = func() error { die(); return nil }
 		},
 		"once the call's processes have ended": func(_ *testing.T, _ *watchedAgent, die func()) {
-			end := endCallGroup // testCrewIn puts it back
-			endCallGroup = func(g proc.Group, grace time.Duration) ([]int, error) {
-				end(g, grace)
-				endCallGroup = end
-				die()
-				return nil, nil
-			}
+			onceGroupEnded(die)
 		},
 		"once the call's end is on record": func(t *testing.T, _ *watchedAgent, die func()) {
 			onceRecorded(t, "call_ended", die)
@@ -960,11 +958,12 @@ func TestAStopNamesWhatStillRunsOfTheRunningCall(t *testing.T) {
 	}
 	for name, c := range map[string]struct {
 		outcome agenttest.Outcome
+		done    bool // when the stop comes
 		moves   []string
 		why     func(Task) string
 	}{
-		"it was interrupted": {agenttest.Holds(), []string{moveStop}, held},
-		"it was done": {agenttest.Returns(asks), nil, func(task Task) string {
+		"it was interrupted": {agenttest.Holds(), false, []string{moveStop}, held},
+		"it was done": {agenttest.Returns(asks), true, nil, func(task Task) string {
 			return " isn't held, and the next driver tries again: " + task.ID() + " stays at " + step.Name()
 		}},
 	} {
@@ -977,7 +976,7 @@ func TestAStopNamesWhatStillRunsOfTheRunningCall(t *testing.T) {
 			endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return []int{42}, nil } // nothingLeftRunning puts it back
 			var reply func() string
 			stop := func() { reply = f.orders(t, task, doStop) }
-			if c.moves == nil {
+			if c.done {
 				a.exit = func(err error) error { stop(); return err }
 			} else {
 				a.during = stop
