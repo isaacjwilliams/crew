@@ -36,9 +36,10 @@ func readReviewAddressed(step worker.AddressingReview) reading {
 				outcomes, results = append(outcomes, outcome), append(results, outcome)
 			}
 			settled := review.withOutcomes(outcomes)
-			// The user may have decided or undone something since the return was checked.
-			// When that makes a finding theirs, the call is left with no end on record,
-			// so the next driver checks its return again, and refuses it.
+			// The user may have decided something, or taken a decision back, since the
+			// return was checked. When that changes whose a finding is, the call is left
+			// with no end on record, so the next driver checks its return again, and
+			// refuses it.
 			if err := checkWhoSettles(earlier, settled); err != nil {
 				return stepMove{}, nil, err
 			}
