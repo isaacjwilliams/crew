@@ -464,3 +464,26 @@ func TestDriverMakesTheWorktreeBeforeItTakesAReturnAnotherLeft(t *testing.T) {
 	}
 	f.wantWorktree(t, task, f.originsBranch(t))
 }
+
+// A push runs the repo's hooks on the code it pushes, which is only in the
+// worktree. With none here, a resting task's commits stay until it has one.
+func TestDriverPushesNothingWithoutTheWorktree(t *testing.T) {
+	f, task, _ := withUserTask(t)
+	origins := f.originsBranch(t)
+	gitRepo{t, f.worktree()}.commit("ours", "ours.txt", "ours")
+	f.losesItsFolder(t)
+	f.driveOn(t, task)
+	if now := f.originsBranch(t); now != origins {
+		t.Errorf("origin's branch moved to %s, want it still at %s", now, origins)
+	}
+	if want := testBranch + " has commits origin lacks, and there's no worktree here"; !strings.Contains(f.driveLog(t), want) {
+		t.Errorf("drive.log holds\n%s\nwant it to say %q", f.driveLog(t), want)
+	}
+
+	commented(t, task, 1, convo("10", "Why?"))
+	swapReading(t, func(worker.Step) reading { return nil }) // the driver stops at the round's call
+	f.driveOn(t, task)
+	if now, here := f.originsBranch(t), (gitRepo{t, f.worktree()}).git("rev-parse", "HEAD"); now != here {
+		t.Errorf("origin's branch is at %s, want the worktree's %s pushed", now, here)
+	}
+}
