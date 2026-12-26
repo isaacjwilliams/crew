@@ -222,18 +222,18 @@ func (r recordedReview) actedOn() bool {
 	return slices.ContainsFunc(r.findings, func(f recordedFinding) bool { return f.outcome != nil })
 }
 
-// findingRecord is the finding name, "<review>.<finding>", among the reviews
-// the task's records hold, with what it has recorded since. It refuses a
+// findingRecord is the finding name, "<review>.<finding>", among the task's
+// recorded reviews, with what it has recorded since. It refuses a
 // finding of a review that doesn't have all its findings recorded yet: an
 // outcome would stop crew automated-review recording that review again.
-func findingRecord(t Task, records []Record, name string) (recordedFinding, error) {
+func findingRecord(t Task, reviews []recordedReview, name string) (recordedFinding, error) {
 	review, finding, _ := strings.Cut(name, ".")
 	n, _ := strconv.Atoi(review) // 0 when it isn't a number
 	k, _ := strconv.Atoi(finding)
 	if n < 1 || k < 1 {
 		return recordedFinding{}, fail("give the finding as REVIEW.FINDING, 2.1 say, not '%s'", name)
 	}
-	for _, r := range reviewRecords(records) {
+	for _, r := range reviews {
 		if r.AutomatedReview().Number != n {
 			continue
 		}

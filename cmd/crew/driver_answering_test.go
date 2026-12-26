@@ -216,16 +216,16 @@ func TestEachRoundOfCommentsIsAnsweredOnce(t *testing.T) {
 	five, six, seven := convo("5", "Why?"), convo("6", "Rename it."), convo("7", "And this?")
 	oneRound := []string{"answering 1", "handing-over", "with-user"}
 
-	t.Run("two while the user has the task, with red CI between", func(t *testing.T) {
+	t.Run("two while the user has the task, with a conflict between", func(t *testing.T) {
 		f, task, _ := withUserTask(t)
 		commented(t, task, 1, five)
-		recordRounds(t, task, testRound{"2026-12-20 16:30", Round{Number: 2, RedCI: RedCI{Head: "aaa1111", Checks: []string{"test"}}}})
+		recordRounds(t, task, testRound{"2026-12-20 16:30", Round{Number: 2, Conflict: BaseConflict{Base: "main", At: "abc1234"}}})
 		commented(t, task, 3, six)
 		f.driveTurns(t, task, takingTurns(t, replying("5", "6")))
 		wantAnswered(t, task, []string{"5", "6"})
 		wantSteps(t, task, "answering 3", "handing-over", "with-user")
-		if got := lastPending(recordsAfter(t, task, 0), worker.FixingCI{}); got != 2 {
-			t.Errorf("the round pending for red CI is %d, want 2", got)
+		if got := lastPending(recordsAfter(t, task, 0), worker.MergingBase{}); got != 2 {
+			t.Errorf("the round pending for its conflict is %d, want 2", got)
 		}
 	})
 	t.Run("one during the call", func(t *testing.T) {

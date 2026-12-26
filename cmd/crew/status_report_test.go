@@ -83,6 +83,8 @@ func TestWaitingOf(t *testing.T) {
 	add(t, dismissed, Record{Payload: &Dismissed{}})
 	driven := reportTask(t, c, "p", "008-driven", true, "status: working")
 	add(t, driven, Record{Payload: &Stepped{Step: "with-user", Move: "HandedOver"}})
+	reported := reportTask(t, c, "p", "009-reported", true, "status: working", "kind: spike")
+	add(t, reported, Record{Payload: &Stepped{Step: "with-reader", Move: "Concluded"}})
 	for _, tc := range []struct {
 		name string
 		task Task
@@ -94,6 +96,7 @@ func TestWaitingOf(t *testing.T) {
 		{"a finished task with an open question", reportTask(t, c, "p", "003-merged", true, "status: merged"), waitingOnUser{}},
 		{"a working task", reportTask(t, c, "p", "004-working", false, "status: working"), waitingOnUser{}},
 		{"a done spike", reportTask(t, c, "p", "005-spike", false, "status: done", "kind: spike"), waitingOnUser{Spikes: 1}},
+		{"a reported spike with an open question", reported, waitingOnUser{Spikes: 1}},
 		{"a done spike a lead dismissed", dismissed, waitingOnUser{}},
 		{"a done task that isn't a spike", reportTask(t, c, "p", "007-done", false, "status: done"), waitingOnUser{}},
 	} {

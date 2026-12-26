@@ -928,6 +928,17 @@ func commentBody(text string, markers ...string) string {
 	return attributed(text) + "\n" + strings.Join(append(markers, replyMarker), "\n")
 }
 
+// markedComment is the ID of the comment this GitHub account (me) posted with
+// marker, or "" when comments hold none.
+func markedComment(comments []ghComment, me, marker string) string {
+	for _, cm := range comments {
+		if cm.whose(me) == "me" && strings.Contains(cm.Body, marker) {
+			return cm.ID.String()
+		}
+	}
+	return ""
+}
+
 // postOrEditComment posts text on PR #num, tagged with marker, which finds it
 // again, and with replyMarker, which keeps crew feedback from reading it back as
 // the user's feedback. When this GitHub account (me) has a comment with that
@@ -938,13 +949,11 @@ func (p *Project) postOrEditComment(num, me, marker, text string) (edited bool, 
 	if err != nil {
 		return false, err
 	}
-	for _, cm := range comments {
-		if cm.whose(me) == "me" && strings.Contains(cm.Body, marker) {
-			if _, err := p.ghOutput("api", "--silent", "--method", "PATCH", "repos/{owner}/{repo}/issues/comments/"+cm.ID.String(), "-f", "body="+body); err != nil {
-				return false, quietly(err)
-			}
-			return true, nil
+	if id := markedComment(comments, me, marker); id != "" {
+		if _, err := p.ghOutput("api", "--silent", "--method", "PATCH", "repos/{owner}/{repo}/issues/comments/"+id, "-f", "body="+body); err != nil {
+			return false, quietly(err)
 		}
+		return true, nil
 	}
 	if _, err := p.ghOutput("api", "--silent", "repos/{owner}/{repo}/issues/"+num+"/comments", "-f", "body="+body); err != nil {
 		return false, quietly(err)

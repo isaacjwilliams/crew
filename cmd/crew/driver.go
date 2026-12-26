@@ -263,6 +263,10 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 		if next, err := d.followBase(place.records, s); err != nil || next != nil {
 			return next, err
 		}
+		// Red CI before comments, so they're answered on a branch that's green.
+		if len(pendingRounds(place.records, worker.FixingCI{})) > 0 {
+			return &stepMove{"CIRed", s.CIRed()}, nil
+		}
 		if len(pendingRounds(place.records, worker.Answering{})) > 0 {
 			return &stepMove{"Comments", s.Comments()}, nil
 		}
@@ -276,16 +280,27 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 // is what the step it enters has to know, if anything. also is what else the move
 // puts on record.
 func (d driver) ownMove(step worker.Step, next stepMove, why string, also ...Payload) error {
+	return d.ownMoveWith(step, next, why, func(add func(Payload) Record) error {
+		for _, p := range also {
+			add(p)
+		}
+		return nil
+	})
+}
+
+// ownMoveWith is ownMove with what alongside adds, in the same commit before the
+// move.
+func (d driver) ownMoveWith(step worker.Step, next stepMove, why string, alongside func(add func(Payload) Record) error) error {
 	err := d.write("from "+step.Name(), func(add func(Payload) Record) error {
+		if err := alongside(add); err != nil {
+			return err
+		}
 		stepped, err := d.stepped(step, next)
 		if err != nil {
 			return err
 		}
 		stepped.Why = why
 		add(stepped)
-		for _, p := range also {
-			add(p)
-		}
 		return nil
 	})
 	if err != nil {

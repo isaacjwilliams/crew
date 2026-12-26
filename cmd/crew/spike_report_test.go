@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -119,5 +120,101 @@ func TestGoalFollowupSendsAReportThatWaitsOnce(t *testing.T) {
 	followup()
 	if n := len(f.fakes.claude.Launches); n != 1 {
 		t.Errorf("once the spike was dismissed, followup sent its report again: %q", f.fakes.claude.Launches)
+	}
+}
+
+// While the report of a spike the driver ran waits, crew status shows it as it
+// does a done spike with no step on record, but for its status word.
+func TestStatusShowsAReportedSpikeAsADoneOne(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		fields []string // the spike's front matter
+	}{
+		{name: "in a goal, informing its draft", fields: []string{"goal: 001-g", "informs: 010-goal-draft"}},
+		// The draft folds into the count of drafts, as it has no spike to wait for.
+		{name: "informing a draft with nothing else to learn", fields: []string{"informs: 011-draft"}},
+		// Its row says nothing of the dependency.
+		{name: "dispatched ahead of a task it depends on", fields: []string{"depends_on: 012-ready"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// shown is what status prints, each run of spaces as one.
+			shown := func(status string) string {
+				f := newTestCrew(t, "git")
+				f.goalTask(t) // for its goal: the spike replaces its task
+				reportTask(t, f.Crew, "p", "010-goal-draft", false, "status: draft", "goal: 001-g")
+				reportTask(t, f.Crew, "p", "011-draft", false, "status: draft")
+				reportTask(t, f.Crew, "p", "012-ready", false, "status: ready")
+				spike := f.task(t, append([]string{"kind: spike"}, tc.fields...)...)
+				if status == "reported" {
+					f.enter(t, spike, worker.WithReader{Reader: "user"})
+				} else {
+					f.set(t, spike, "status", status)
+				}
+				text := plainText(buildReport(f.Crew, []string{"p"}, othersWaiting, false, statusReads{}))
+				return regexp.MustCompile(` +`).ReplaceAllString(text, " ")
+			}
+			reported, done := shown("reported"), shown("done")
+			if !strings.Contains(reported, testTask+" reported ") {
+				t.Errorf("status has no row for the reported spike:\n%s", reported)
+			}
+			if strings.ReplaceAll(reported, " reported", " done") != done {
+				t.Errorf("status prints\n%s\nwant, but for the word reported,\n%s", reported, done)
+			}
+		})
+	}
+}
+
+// Once a reported spike is dismissed or abandoned, status lists it only with
+// --done. The draft it informs still names it, with its status.
+func TestAReportedSpikeLeavesStatusOnceItsWaitEnds(t *testing.T) {
+	for _, tc := range []struct {
+		status string // the spike's, once its wait has ended
+		end    func(testCrew, Task) error
+	}{
+		{"done", func(f testCrew, spike Task) error { return cmdDismiss(f.Crew, []string{spike.ID()}) }},
+		{"abandoned", func(f testCrew, spike Task) error {
+			return cmdSet(f.Crew, []string{spike.ID(), "status", "abandoned"})
+		}},
+	} {
+		t.Run(tc.status, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			f.goalTask(t) // for its goal: the spike replaces its task
+			reportTask(t, f.Crew, "p", "010-draft", false, "status: draft", "goal: 001-g")
+			spike := f.taskAt(t, worker.WithReader{Reader: "user"}, "kind: spike", "goal: 001-g", "informs: 010-draft")
+			if err := tc.end(f, spike); err != nil {
+				t.Fatal(err)
+			}
+			status := func(doneToo bool) string {
+				return plainText(buildReport(f.Crew, []string{"p"}, othersWaiting, doneToo, statusReads{}))
+			}
+			text := status(false)
+			for _, gone := range []string{testTask, "to read"} {
+				if strings.Contains(text, gone) {
+					t.Errorf("status still says %q:\n%s", gone, text)
+				}
+			}
+			if !strings.Contains(text, "001 "+tc.status) {
+				t.Errorf("the draft doesn't name its spike as %s:\n%s", tc.status, text)
+			}
+			if text := status(true); !strings.Contains(text, testTask) {
+				t.Errorf("status --done doesn't list the spike:\n%s", text)
+			}
+		})
+	}
+}
+
+// A spike dispatched ahead of what it depends on no longer waits for it once its
+// report waits: no other task's row says it does, and it holds up nothing.
+func TestAReportedSpikeWaitsForNoTask(t *testing.T) {
+	f := newTestCrew(t, "git")
+	writeFile(t, f.Crew, "", "projects", "q", "project.env")
+	reportTask(t, f.Crew, "q", "020-elsewhere", false, "status: ready")
+	spike := f.taskAt(t, worker.WithReader{Reader: "user"}, "kind: spike", "depends_on: q/020-elsewhere")
+	view := statusView{Crew: f.Crew}
+	if notes := view.waitedFromElsewhere(); len(notes) > 0 {
+		t.Errorf("status says a task in q is waited on: %v", notes)
+	}
+	if ahead := newDependencies(f.Crew, f.branches("p")).ahead(spike); len(ahead) > 0 {
+		t.Errorf("%v stand between the spike and its dispatch, want nothing", ahead)
 	}
 }
