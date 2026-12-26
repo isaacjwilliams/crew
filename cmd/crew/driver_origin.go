@@ -6,6 +6,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"os/exec"
@@ -91,21 +92,19 @@ func (d driver) fastForwardForMovedCall(place taskPlace, started string) string 
 	if !d.crewsBranch(place) {
 		return ""
 	}
-	err := d.fetch()
+	p, err := d.loadProject(d.task.Project())
+	if err == nil {
+		err = d.fetch()
+	}
 	if err == nil {
 		err = d.catchUp()
 	}
-	var p *Project
+	var here, there string
 	if err == nil {
-		p, err = d.loadProject(d.task.Project())
-	}
-	var dir, here, there string
-	if err == nil {
-		dir = p.branchDir(d.task)
-		here, there, err = tips(dir, d.task.Branch())
+		here, there, err = tips(p.Repo(), d.task.Branch())
 	}
 	d.noteWait("the branch isn't level with origin", err)
-	if err != nil || !holds(dir, here, there) || !holds(dir, there, started) {
+	if err != nil || !holds(p.Repo(), here, there) || !holds(p.Repo(), there, started) {
 		return ""
 	}
 	return there
@@ -142,7 +141,7 @@ func (d driver) fetch() error {
 	if err != nil {
 		return err
 	}
-	if out, err := gitCombined(p.branchDir(d.task), "fetch", "--quiet", "--prune", "origin"); err != nil {
+	if out, err := gitCombined(p.Repo(), "fetch", "--quiet", "--prune", "origin"); err != nil {
 		return waitOn(out, err)
 	}
 	return nil
@@ -251,10 +250,11 @@ func (d driver) pushBranch() error {
 	if err != nil {
 		return err
 	}
-	dir, branch := p.branchDir(d.task), d.task.Branch()
-	if p.worktreeOf(d.task) == "" && !hasBranch(p.Repo(), branch) {
+	branch := d.task.Branch()
+	if !hasBranch(p.Repo(), branch) {
 		return nil // nothing of it is here to push
 	}
+	dir := cmp.Or(p.worktreeOf(d.task), p.Repo())
 	here, there, err := tips(dir, branch)
 	if err != nil {
 		return err

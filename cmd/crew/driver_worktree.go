@@ -4,7 +4,7 @@ package main
 // moved here from another, say, or someone removed the folder
 // (plans/worker-state-machine.md, "Another machine"). A task gets one only when
 // the driver is about to work in it. Until then git works on the task's branch
-// in the project's clone (branchDir).
+// in the project's clone.
 
 import (
 	"cmp"
@@ -184,21 +184,12 @@ func (d driver) recordWorktree(wt string, also ...Payload) error {
 // setKey sets one of the task's front-matter keys and adds also to its records,
 // in one commit that says what.
 func (d driver) setKey(key, value, what string, also ...Payload) error {
-	defer d.unlock()
-	err := d.lock()
-	if err == nil {
-		err = d.task.Set(key, value)
-	}
-	if err == nil && len(also) == 0 {
-		err = d.commitWrite(what)
-	} else if err == nil {
-		err = d.record(what, func(add func(Payload) Record) error {
-			for _, p := range also {
-				add(p)
-			}
-			return nil
-		})
-	}
+	err := d.write(what, func(add func(Payload) Record) error {
+		for _, p := range also {
+			add(p)
+		}
+		return d.task.Set(key, value)
+	})
 	if err != nil {
 		return fail("crew couldn't record %s's %s: %v", d.task.ID(), key, err)
 	}
@@ -216,18 +207,10 @@ func (p *Project) worktreeOf(t Task) string {
 	return ""
 }
 
-// branchDir is where git works on t's branch: in its worktree, or in the
-// project's clone while there's none on this machine.
-func (p *Project) branchDir(t Task) string { return cmp.Or(p.worktreeOf(t), p.Repo()) }
-
 // isWorktree says whether dir is the top folder of a worktree of the project's
 // clone.
 func (p *Project) isWorktree(dir string) bool {
-	if dir == "" || !isDir(dir) {
-		return false
-	}
-	inside, err := git(dir, "rev-parse", "--show-prefix")
-	if err != nil || inside != "" {
+	if dir == "" || ownRepo(dir) != nil {
 		return false
 	}
 	repo, ok := repoRoot(dir)

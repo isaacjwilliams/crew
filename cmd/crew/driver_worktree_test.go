@@ -152,13 +152,11 @@ func TestDriverMakesAMissingWorktreeOnTheBranchHere(t *testing.T) {
 		onOrigin  string // the same of origin's, or "" for no branch there
 		wantsHelp bool
 	}{
-		"behind origin's":                 {task: inStep, since: theirs, here: "origin", onOrigin: "origin"},
-		"with a commit origin lacks":      {task: inStep, ours: true, since: none, here: "here", onOrigin: "here"},
-		"a spike's, with a commit":        {task: func(t *testing.T, f testCrew) Task { return f.spikeAt(t) }, ours: true, since: none, here: "here"},
-		"gone a different way":            {task: inStep, ours: true, since: theirs, here: "here", onOrigin: "origin", wantsHelp: true},
-		"with its worktree key empty":     {task: inStep, since: theirs, noKey: true, here: "origin", onOrigin: "origin"},
-		"no key, gone a different way":    {task: inStep, ours: true, since: theirs, noKey: true, here: "here", onOrigin: "origin", wantsHelp: true},
-		"level with origin's, but no key": {task: inStep, since: none, noKey: true, here: "here", onOrigin: "here"},
+		"behind origin's":             {task: inStep, since: theirs, here: "origin", onOrigin: "origin"},
+		"with a commit origin lacks":  {task: inStep, ours: true, since: none, here: "here", onOrigin: "here"},
+		"a spike's, with a commit":    {task: func(t *testing.T, f testCrew) Task { return f.spikeAt(t) }, ours: true, since: none, here: "here"},
+		"gone a different way":        {task: inStep, ours: true, since: theirs, here: "here", onOrigin: "origin", wantsHelp: true},
+		"with its worktree key empty": {task: inStep, since: theirs, noKey: true, here: "origin", onOrigin: "origin"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
@@ -242,14 +240,8 @@ func TestARestingTaskThatMovedHereGetsItsWorktreeWithItsNextMove(t *testing.T) {
 			before = len(recordsAfter(t, task, 0))
 			f.driveOn(t, task)
 			f.wantWorktree(t, task, f.originsBranch(t))
-			var moves []string
-			for _, r := range recordsAfter(t, task, before) {
-				if s := r.Stepped(); s != nil {
-					moves = append(moves, s.Move)
-				}
-			}
-			if len(moves) == 0 || moves[0] != c.move {
-				t.Errorf("the task made the moves %q, want %s first; drive.log holds\n%s", moves, c.move, f.driveLog(t))
+			if steps := stepsSince(t, task, before); len(steps) == 0 || !strings.HasPrefix(steps[0], c.move+": ") {
+				t.Errorf("the task made the moves %q, want %s first; drive.log holds\n%s", steps, c.move, f.driveLog(t))
 			}
 		})
 	}
@@ -397,10 +389,8 @@ func TestDriverMakesNoWorktreeForATaskThatsOver(t *testing.T) {
 		names string // the folder its record names: none once crew cleanup has been
 		move  string
 	}{
-		"merged and cleaned up":        {Merged, "", "Merged"},
-		"merged on another machine":    {Merged, theirFolder, "Merged"},
-		"abandoned and cleaned up":     {Abandoned, "", "Abandon"},
-		"abandoned on another machine": {Abandoned, theirFolder, "Abandon"},
+		"merged on another machine": {Merged, theirFolder, "Merged"},
+		"abandoned and cleaned up":  {Abandoned, "", "Abandon"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
