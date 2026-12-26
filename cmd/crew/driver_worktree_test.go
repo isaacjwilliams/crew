@@ -171,11 +171,17 @@ func TestDriverMakesAMissingWorktreeOnTheBranchHere(t *testing.T) {
 		ours, theirs           bool // the branch here, or origin's, has a commit the other lacks
 		noKey                  bool // the task's worktree key is empty
 		wantHere, wantOnOrigin string
+		says                   string // drive.log's words for a person, when the two diverged
 	}{
-		"behind origin's":             {task: inStep, theirs: true, wantHere: originsWas, wantOnOrigin: originsWas},
-		"with a commit origin lacks":  {task: inStep, ours: true, wantHere: oursWas, wantOnOrigin: oursWas},
-		"a spike's, with a commit":    {task: func(t *testing.T, f testCrew) Task { return f.spikeAt(t) }, ours: true, wantHere: oursWas, wantOnOrigin: noBranch},
-		"gone a different way":        {task: inStep, ours: true, theirs: true, wantHere: oursWas, wantOnOrigin: originsWas},
+		"behind origin's":            {task: inStep, theirs: true, wantHere: originsWas, wantOnOrigin: originsWas},
+		"with a commit origin lacks": {task: inStep, ours: true, wantHere: oursWas, wantOnOrigin: oursWas},
+		"a spike's, with a commit":   {task: func(t *testing.T, f testCrew) Task { return f.spikeAt(t) }, ours: true, wantHere: oursWas, wantOnOrigin: noBranch},
+		"gone a different way":       {task: inStep, ours: true, theirs: true, wantHere: oursWas, wantOnOrigin: originsWas, says: "waits on a person: " + testBranch + " here and on origin differ"},
+		"gone a different way, with a restack stopped": {task: func(t *testing.T, f testCrew) Task {
+			task := inStep(t, f)
+			add(t, task, Record{Payload: &Restack{Reason: "r", Branch: testBranch, From: "f", Base: "b", Cut: "c", Onto: "o", NewBase: "n"}})
+			return task
+		}, ours: true, theirs: true, wantHere: oursWas, wantOnOrigin: originsWas, says: "Or crew pushed it, in a restack it was stopped in"},
 		"with its worktree key empty": {task: inStep, theirs: true, noKey: true, wantHere: originsWas, wantOnOrigin: originsWas},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -198,7 +204,7 @@ func TestDriverMakesAMissingWorktreeOnTheBranchHere(t *testing.T) {
 			if here, origins := clone.git("rev-parse", testBranch), f.originsBranch(t); here != was[c.wantHere] || origins != was[c.wantOnOrigin] {
 				t.Errorf("the branch is at %s here and %q on origin, want %s and %q", here, origins, was[c.wantHere], was[c.wantOnOrigin])
 			}
-			if diverged := c.ours && c.theirs; !diverged {
+			if c.says == "" {
 				f.wantWorktree(t, task, was[c.wantHere])
 				f.wantOneCallHere(t, a)
 				return
@@ -207,8 +213,8 @@ func TestDriverMakesAMissingWorktreeOnTheBranchHere(t *testing.T) {
 			if len(a.started) > 0 {
 				t.Error("a call started, want none until a person brings the branches together")
 			}
-			if want := "waits on a person: " + testBranch + " here and on origin differ"; !strings.Contains(f.driveLog(t), want) {
-				t.Errorf("drive.log holds\n%s\nwant it to say %q", f.driveLog(t), want)
+			if !strings.Contains(f.driveLog(t), c.says) {
+				t.Errorf("drive.log holds\n%s\nwant it to say %q", f.driveLog(t), c.says)
 			}
 		})
 	}

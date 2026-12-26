@@ -127,7 +127,11 @@ func (d driver) bringBranch(p *Project) error {
 		return err
 	}
 	if diverged := waitIfDiverged(repo, branch, here, there); diverged != nil {
-		return wait{"a person", fmt.Sprintf("%s here and on origin differ, and crew can't tell how to bring them together: %v", branch, diverged)}
+		why := fmt.Sprintf("%s here and on origin differ, and crew can't tell how to bring them together: %v", branch, diverged)
+		if d.task.restacking() {
+			why += ". Or crew pushed it, in a restack it was stopped in"
+		}
+		return wait{"a person", why}
 	}
 	return nil
 }
