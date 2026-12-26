@@ -248,7 +248,7 @@ type (
 	Outcome struct {
 		Finding int `json:"finding"` // its number in the review, from 1
 		// SameAs is the number of an earlier finding of the review that this one is one
-		// defect with, or 0. Both should then have the same outcome.
+		// defect with, or 0. Both must then have the same verdict, severity and outcome.
 		SameAs int `json:"same_as,omitempty"`
 
 		Verdict string `json:"verdict" jsonschema:"enum=agree,enum=disagree,enum=uncertain"`
