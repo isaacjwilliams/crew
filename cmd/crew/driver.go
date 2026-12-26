@@ -256,6 +256,10 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 		if next, err := d.followBase(place.records, s); err != nil || next != nil {
 			return next, err
 		}
+		// Red CI before comments, so they're answered on a branch that's green.
+		if len(pendingRounds(place.records, worker.FixingCI{})) > 0 {
+			return &stepMove{"CIRed", s.CIRed()}, nil
+		}
 		if len(pendingRounds(place.records, worker.Answering{})) > 0 {
 			return &stepMove{"Comments", s.Comments()}, nil
 		}
