@@ -183,7 +183,7 @@ func TestSecurityFindingsAreKeptUntilTheyreDealtWith(t *testing.T) {
 	f, task, wt := securityTask(t)
 	found := []string{"a.go:1: a token in a log line", "a.go:9: a path from the request. I think it's wrong: a.go:3 checks it."}
 	f.driveTurns(t, task, takingTurns(t, replies(returning(worker.SecurityReviewed{Findings: found})))) // the fixing call ends at a usage limit
-	if open := openFindings(recordsAfter(t, task, 0)); !slices.Equal(open, found) {
+	if open := openSecurityFindingTexts(recordsAfter(t, task, 0)); !slices.Equal(open, found) {
 		t.Fatalf("the open findings are %q, want %q", open, found)
 	}
 
@@ -206,7 +206,7 @@ func TestSecurityFindingsAreKeptUntilTheyreDealtWith(t *testing.T) {
 	if got := review.SecurityReview().Findings; got != want {
 		t.Errorf("the security review on record says\n%s\nwant\n%s", got, want)
 	}
-	if open := openFindings(records); open != nil {
+	if open := openSecurityFindingTexts(records); open != nil {
 		t.Errorf("the findings %q are still open", open)
 	}
 	raised, _ := lastResult[worker.SecurityReviewed](records, worker.SecurityReviewing{})
@@ -264,7 +264,7 @@ func TestASecurityReviewThatChangesCodeIsRefused(t *testing.T) {
 				t.Errorf("the review ended %+v, want it refused: %s", end, c.why)
 			}
 			records := recordsAfter(t, task, 0)
-			if _, reviewed := securityReviewRecord(records); reviewed || openFindings(records) != nil {
+			if _, reviewed := securityReviewRecord(records); reviewed || openSecurityFindingTexts(records) != nil {
 				t.Error("a refused review is on record")
 			}
 			if open, err := task.OpenQuestions(); err != nil || len(open) != c.asks {
@@ -282,10 +282,10 @@ func TestOpenSecurityFindingsHoldTheTaskBack(t *testing.T) {
 		at    worker.Step
 		moves []string
 	}{
-		"at evidence":             {worker.GatheringEvidence{}, []string{"SecurityOwed", "Found"}},
-		"about to open its PR":    {worker.OpeningPR{}, []string{"SecurityOwed", "Found"}},
-		"at the hand-over":        {worker.HandingOver{}, []string{"RefusedSecurity", "Found"}},
-		"at a review it has over": {worker.SecurityReviewing{}, []string{"Found"}},
+		"at evidence":          {worker.GatheringEvidence{}, []string{"SecurityOwed", "Found"}},
+		"about to open its PR": {worker.OpeningPR{}, []string{"SecurityOwed", "Found"}},
+		"at the hand-over":     {worker.HandingOver{}, []string{"RefusedSecurity", "Found"}},
+		"back at the review":   {worker.SecurityReviewing{}, []string{"Found"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, _ := securityTask(t)

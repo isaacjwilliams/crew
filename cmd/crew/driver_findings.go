@@ -29,11 +29,12 @@ func checkFindings(findings []string) error {
 func readSecurityReviewed(step worker.SecurityReviewing) reading {
 	check := func(_ driver, _ []Record, r worker.SecurityReviewed) error { return checkFindings(r.Findings) }
 	return readResult(check, func(got *returned, r worker.SecurityReviewed) {
-		next, record := stepMove{"Nothing", step.Nothing(r)}, Payload(&SecurityReview{Findings: "/security-review found nothing."})
-		if len(r.Findings) > 0 {
-			next, record = stepMove{"Found", step.Found(r)}, &SecurityFindings{Findings: r.Findings}
+		got.next = func(driver) (stepMove, []Payload, error) {
+			if len(r.Findings) > 0 {
+				return stepMove{"Found", step.Found(r)}, []Payload{&SecurityFindings{Findings: r.Findings}}, nil
+			}
+			return stepMove{"Nothing", step.Nothing(r)}, []Payload{&SecurityReview{Findings: "/security-review found nothing."}}, nil
 		}
-		got.next = func(driver) (stepMove, []Payload, error) { return next, []Payload{record}, nil }
 	})
 }
 
@@ -41,7 +42,7 @@ func readSecurityReviewed(step worker.SecurityReviewing) reading {
 // security review: each finding, with what was done about it.
 func readSecurityAddressed(step worker.AddressingSecurity) reading {
 	check := func(d driver, records []Record, r worker.Addressed) error {
-		return checkAddressed(d, records, openFindings(records), r)
+		return checkAddressed(d, records, openSecurityFindingTexts(records), r)
 	}
 	return readResult(check, func(got *returned, r worker.Addressed) {
 		got.next = func(d driver) (stepMove, []Payload, error) {
@@ -50,14 +51,15 @@ func readSecurityAddressed(step worker.AddressingSecurity) reading {
 				return stepMove{}, nil, err
 			}
 			next, err := d.afterSecurity(step, r, records)
-			return next, []Payload{&SecurityReview{Findings: findingsHandled(openFindings(records), r)}}, err
+			return next, []Payload{&SecurityReview{Findings: findingsHandled(openSecurityFindingTexts(records), r)}}, err
 		}
 	})
 }
 
 // afterSecurity is the move out of step, whose call did r. Once the branch's own
 // work has changed at the step, it's owed a review, whether or not a finding was
-// taken.
+// taken. The step starts where it does for madeAtThisStep: settling a conflict
+// partway doesn't start it afresh, as it would for committedAtStep.
 func (d driver) afterSecurity(step worker.AddressingSecurity, r worker.Addressed, records []Record) (stepMove, error) {
 	same, err := d.workUnchangedSince(sinceItCame(records)[0].Stepped().Head)
 	if err != nil {
@@ -75,13 +77,28 @@ func observersFindings(records []Record) []string {
 	return observed.Findings
 }
 
-// openFindings are what the task's last security review found, while nothing on
-// record says what was done about it.
-func openFindings(records []Record) []string {
+// openSecurityFindingTexts are what the task's last security review found, while
+// nothing on record says what was done about it.
+func openSecurityFindingTexts(records []Record) []string {
 	if found, open := openSecurityFindings(records); open {
 		return found.SecurityFindings().Findings
 	}
 	return nil
+}
+
+// moveSecurityOwed goes back to the security review.
+const moveSecurityOwed = "SecurityOwed"
+
+// owesSecurity says whether the task has to go to its security review before it
+// goes on. It does while a finding is still open. It does too when it's high risk
+// with no review on record, as when it was raised since, but only until its PR is
+// open: from then on, the hand-over asks for the missing review.
+func (d driver) owesSecurity(records []Record) bool {
+	if len(openSecurityFindingTexts(records)) > 0 {
+		return true
+	}
+	_, reviewed := securityReviewRecord(records)
+	return !reviewed && d.task.Risk() == RiskHigh && d.task.PR() == ""
 }
 
 // checkAddressed checks what a call says it did about its step's findings: each

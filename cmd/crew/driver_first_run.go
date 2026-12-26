@@ -120,29 +120,29 @@ func headsMoved(records []Record, calls map[string]bool) []headMove {
 	return moves
 }
 
-// moveSkipped leaves a pass before the PR that the task doesn't run.
-// moveRiskRaised goes back to the ones it skipped, and moveSecurityOwed to its
-// security review.
+// moveSkipped leaves a pass before the PR that the task doesn't run, and
+// moveRiskRaised goes back to the ones it skipped.
 const (
-	moveSkipped      = "Skipped"
-	moveRiskRaised   = "RiskRaised"
-	moveSecurityOwed = "SecurityOwed"
+	moveSkipped    = "Skipped"
+	moveRiskRaised = "RiskRaised"
 )
 
-// passesTurnedBackOn says whether the task skipped its exhale or its observer,
+// owesSkippedPasses says whether the task skipped its exhale or its observer,
 // and has to run them now that its risk is high. Both come before a review by
 // anyone else, so it never does once the PR is open or the task has come to its
 // first hand-over: with pr_mode none there's no PR to go by.
-func (d driver) passesTurnedBackOn(records []Record) bool {
+func (d driver) owesSkippedPasses(records []Record) bool {
 	if d.task.Risk() != RiskHigh || d.task.PR() != "" {
 		return false
 	}
 	skipped := false
-	left := "" // the step each move left
+	left := "" // a record names the step it went to, so the one before names the step it left
 	for _, r := range steppedInOrder(records) {
 		move := r.Stepped().Move
 		switch left {
-		case worker.Exhaling{}.Name(): // the first of the two, so it starts them again
+		case worker.Exhaling{}.Name():
+			// The exhale comes first, so leaving it again starts the two afresh:
+			// what was skipped before no longer counts.
 			skipped = move == moveSkipped
 		case worker.Observing{}.Name():
 			skipped = skipped || move == moveSkipped
@@ -152,16 +152,4 @@ func (d driver) passesTurnedBackOn(records []Record) bool {
 		left = r.Stepped().Step
 	}
 	return skipped
-}
-
-// owesSecurity says whether the task has to go to its security review before it
-// goes on to its PR: a finding is still open, or it's high risk with no review on
-// record, as when it was raised since. With its PR open, the hand-over asks for a
-// missing review.
-func (d driver) owesSecurity(records []Record) bool {
-	if len(openFindings(records)) > 0 {
-		return true
-	}
-	_, reviewed := securityReviewRecord(records)
-	return !reviewed && d.task.Risk() == RiskHigh && d.task.PR() == ""
 }

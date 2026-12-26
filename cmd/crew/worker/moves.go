@@ -21,7 +21,8 @@ func (withPR) Merged() Delivered { return Delivered{} }
 
 // RiskRaised: the task's risk was raised to high before its first hand-over, with
 // no PR open, and the task had skipped the exhale or the observer, which a
-// high-risk task doesn't.
+// high-risk task doesn't. It drops any review owed: the ones that opening the PR
+// leads to read the whole branch.
 func (raisable) RiskRaised() Exhaling { return Exhaling{} }
 
 func (Implementing) Implemented(Implemented) Exhaling { return Exhaling{} }
@@ -78,9 +79,9 @@ func (a AddressingSecurity) AllDeclined(Addressed) GatheringEvidence {
 	return GatheringEvidence{ReviewOwed: a.ReviewOwed}
 }
 
-// SecurityOwed: a finding of the security review is still open, or the task is
-// high risk with no security review, and no PR is open yet. With the PR open, the
-// hand-over is what asks for a missing review (RefusedSecurity).
+// SecurityOwed: a finding of the security review is still open, whether or not
+// there's a PR. Or the task is high risk with no security review, and no PR is
+// open yet: once it is, the hand-over asks for the review (RefusedSecurity).
 func (g GatheringEvidence) SecurityOwed() SecurityReviewing {
 	return SecurityReviewing{ReviewOwed: g.ReviewOwed}
 }

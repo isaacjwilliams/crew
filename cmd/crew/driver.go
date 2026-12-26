@@ -257,7 +257,7 @@ func (d driver) current() (taskPlace, error) {
 // crewsMove is the move crew makes itself out of the step place is at, with no
 // call and no work of the step's own, or nil when it has none to make.
 func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
-	if s, ok := place.step.(worker.Raisable); ok && d.passesTurnedBackOn(place.records) {
+	if s, ok := place.step.(worker.Raisable); ok && d.owesSkippedPasses(place.records) {
 		return &stepMove{moveRiskRaised, s.RiskRaised()}, nil
 	}
 	switch s := place.step.(type) {
@@ -274,7 +274,8 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 			return &stepMove{moveCommitted, s.Committed()}, nil
 		}
 		// Findings still open are dealt with before anything is reviewed again.
-		if open := openFindings(place.records); len(open) > 0 {
+		// They're on record already, so the result here only picks the move.
+		if open := openSecurityFindingTexts(place.records); len(open) > 0 {
 			return &stepMove{"Found", s.Found(worker.SecurityReviewed{Findings: open})}, nil
 		}
 		if d.task.Risk() != RiskHigh {

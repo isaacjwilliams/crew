@@ -74,8 +74,9 @@ type Ongoing interface {
 // WithUser, with no PR.
 type withPR struct{ ongoing }
 
-// raisable is embedded in every step where the driver looks for the passes a
-// raised risk turns back on, and gives each RiskRaised.
+// raisable is embedded in the steps where the driver can still send a task back
+// to the exhale and the observer it skipped, and gives each RiskRaised. The steps
+// between them, where findings or a fix are in hand, go on to one that has it.
 type raisable struct{ ongoing }
 
 // Raisable is a step a task goes back to Exhaling from, when its risk was raised
