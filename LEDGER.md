@@ -61,11 +61,11 @@ Only the machine named in `host` changes the ledger. On any other, `crew` reads 
 | `pr-open` | PR is up and waiting for your review | `crew hand-over` only: the worker's, or the lead's for a task whose worker isn't running. It refuses until every acceptance criterion has evidence |
 | `addressing-feedback` | worker handling a review round | `crew followup` |
 | `reported` | a spike's driver has its conclusion, and its report waits on its reader: its goal lead for a goal's spike, else you. Neither in flight nor finished, so its worktree and local branch stay, and a task that `depends_on` it waits. `crew status` lists it as a report to read, like a done spike. No command starts a driver yet, so no spike gets here | nobody: crew works it out from the step its `stepped` records put it in, until `crew dismiss` makes it `done` |
-| `merged` | PR merged | `crew sync` (and so `crew tick`) |
+| `merged` | PR merged, or a task with no PR (`pr_mode` none) is finished with | `crew sync` (and so `crew tick`); with no PR, you or the lead via `crew set` |
 | `done` | a spike's conclusion is recorded (see Kinds of task) | `crew hand-over` |
 | `abandoned` | dropped | you or the lead via `crew set` |
 
-A task a driver runs has the status its step gives it, worked out from its `stepped` records, until its merge or abandon is on record. The `status` in its file is only what it was left with. No command starts a driver yet. `crew set <task> status` gives such a task only these, and says what to use instead of any other:
+A task a driver runs has the status its step gives it, worked out from its `stepped` records, until its merge or abandon is on record. The `status` in its file is only what it was left with. No command starts a driver yet. `crew set <task> status` gives such a task only these. It refuses any other, and says what can be done instead:
 
 - `abandoned` abandons it. Until the driver has made the task's last move, `crew set` takes that back, to the status its step gives.
 - `merged` marks a task that's with you and has no PR (`pr_mode` none) as merged. `crew sync` marks the rest, once their PR merges.

@@ -1365,7 +1365,8 @@ func Lost(s Step, host string, missing []LostCommit) LostWork {
 
 // once and withPR (Step types) carry two more outside moves:
 //   once.Abandon   → Abandoned: the lead abandons the task
-//   withPR.Merged  → Delivered: GitHub says merged (pr_state, from crew sync)
+//   withPR.Merged  → Delivered: GitHub says merged (pr_state, from crew sync),
+//                    or the lead marks a task with no PR merged (crew set)
 ```
 
 Outside moves make no call of their own: crew reads the ledger (an answer, an abandon, a dispatch), GitHub through `crew sync` (a merge, red CI, a conflict, comments), git (a parent that moved, work a lost machine took with it) or the driver's socket (a stop, a release). A pause makes no move at all: it ends calls, and the step stays as it was. Nor does a note.
@@ -1374,7 +1375,7 @@ No move is started by the worker or by a hook, nor by the crew commands a worker
 
 **A step that's turned off is still entered.** `Exhaling.Skipped`, `Observing.Skipped` and `SecurityReviewing.Skipped` make no call. The `stepped` record still shows the step was passed, which is what 081 and 083 want to count.
 
-**With `pr_mode` none there's no PR.** The task goes through `GatheringEvidence.AllHeldNoPR`, and waits in `WithUser` with no PR, as a pr-open task with none does today, until the lead moves it on. Its `withPR` moves never fire, since GitHub has no PR to report on.
+**With `pr_mode` none there's no PR.** The task goes through `GatheringEvidence.AllHeldNoPR`, and waits in `WithUser` with no PR, as a pr-open task with none does today, until the lead marks it merged with `crew set`, which makes the move `Merged`.
 
 ### What the compiler rejects
 
@@ -1417,7 +1418,7 @@ exit 1
 - **Which call a stop holds.** A stop that comes while crew runs a step of its own holds the next call ([Watching and steering a call](#watching-and-steering-a-call)). Which step makes it depends on the move crew makes, so the driver keeps the stop until it reaches a `Caller` and passes that one to `Stop`.
 - **A call's return.** Its JSON is held to the schema by the agent (`--json-schema`, for Claude Code), then decoded into the result type by crew. A return that fails that check ([The steps](#the-steps)) is refused, and the step's call runs again (see [What crew checks](#what-crew-checks-of-a-result)).
 - **The rules around dispatch:** paused, `MAX_WORKERS`, a goal's slots, dependencies and go-aheads stay where they are, in `dispatchChecks`. They decide whether `Implementing` starts at all, from values.
-- **Status changes by hand.** `crew set TASK status` stays as it is for a task the machine doesn't hold. For one it holds, `crew set` only abandons the task, takes an abandon back until the driver has made the last move, and marks as merged a task that's with the user and has no PR. It refuses any other status, and says what to use instead.
+- **Status changes by hand.** `crew set TASK status` stays as it is for a task the machine doesn't hold. For one it holds, `crew set` only abandons the task, takes an abandon back until the driver has made the last move, and marks as merged a task that's with the user and has no PR. It refuses any other status, and says what can be done instead.
 
 ### How each move is tested
 
