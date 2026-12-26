@@ -73,6 +73,12 @@ func (r Record) CallEnded() *CallEnded { p, _ := r.Payload.(*CallEnded); return 
 // knows.
 func (r Record) lastActive() time.Time { return cmp.Or(r.CallEnded().LastActive, r.At) }
 
+// gaveReturn says whether the call returned, whether or not crew took what it
+// returned.
+func (c *CallEnded) gaveReturn() bool {
+	return c.Outcome == callReturned || c.Outcome == callRefused
+}
+
 func (c *CallEnded) check() error {
 	switch {
 	case c.Call == "":

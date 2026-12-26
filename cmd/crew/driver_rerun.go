@@ -229,7 +229,7 @@ func lastReturned(records []Record, session, step string) bool {
 		return false
 	}
 	ended, ok := endOf(records, last.ID)
-	return ok && (ended.CallEnded().Outcome == callReturned || ended.CallEnded().Outcome == callRefused)
+	return ok && ended.CallEnded().gaveReturn()
 }
 
 // reasonTold tells a call why crew sent the task to its step: what it refused a
