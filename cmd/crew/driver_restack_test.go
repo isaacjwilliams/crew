@@ -250,7 +250,8 @@ func TestARestackACallSettledEndsWhereACleanOneDoes(t *testing.T) {
 	for _, m := range allParentMoves {
 		conflicts[m.name] = m.move
 	}
-	squashMerged := map[string]baseMove{allParentMoves[1].name: allParentMoves[1].move}
+	const squashed = "a parent squash-merged from several commits"
+	squashMerged := map[string]baseMove{squashed: conflicts[squashed]}
 
 	for blocker, c := range map[string]struct {
 		moves         map[string]baseMove // each blocker with one move, and a conflict with them all

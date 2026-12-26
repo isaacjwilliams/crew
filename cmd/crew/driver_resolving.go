@@ -34,7 +34,7 @@ func conflictTold(c worker.Conflict, branch string) string {
 	return fmt.Sprintf(`Move the task's own commits, and no others, onto %s, the base's newest commit.
    - The branch was at %s. If that commit is only on origin, bring it in first: `+"`git merge --ff-only origin/%s`"+`, or `+"`git rebase origin/%s`"+` when the branch here has commits origin's lacks.
    - %s
-   - Don't run a plain `+"`git rebase`"+` or merge the base in: either can bring back commits that aren't the task's, a squash-merged parent's say.
+   - Don't rebase onto the base without `+"`--onto`"+`, or merge the base in: either can bring back commits that aren't the task's, a squash-merged parent's say.
    - A rebase drops what only a merge commit changed, how it resolved a conflict say. Put that back in a commit of its own.
    - `+"`git log --oneline %s..HEAD`"+` should then list the task's own commits and nothing else, with no merge among them.`, c.Onto, c.Was, branch, branch, cut, c.Onto)
 }

@@ -250,7 +250,8 @@ func (f testCrew) setting(t *testing.T, line string) {
 // branch on origin, as a push from another machine, or a suggestion applied on
 // GitHub, would. git fast-import makes it in origin itself, in one process: a
 // clone, a commit and a push take a dozen, and starting processes is what's
-// slow on a Mac.
+// slow on a Mac. Its subject names the branch: crew takes two commits with the same
+// subject, author and second, on the parent's branch and the task's say, for copies.
 func (f testCrew) pushFromElsewhere(t *testing.T, branch string, files ...string) {
 	t.Helper()
 	// ^0 is the branch's tip as it is before this commit.

@@ -30,8 +30,8 @@ var prompts embed.FS
 // what the prompt names.
 func stepPrompt(t Task, step worker.Caller) (string, error) {
 	name := step.Name()
-	settling, settles := step.(worker.Settling)
-	if settles {
+	settling, ok := step.(worker.Settling)
+	if ok {
 		name = worker.Resolving{}.Name() // a restack's conflict is settled the same way
 	}
 	b, err := prompts.ReadFile("prompts/" + name + ".md")
@@ -58,8 +58,8 @@ func stepPrompt(t Task, step worker.Caller) (string, error) {
 			return "", err
 		}
 	}
-	if settles {
-		vals["CONFLICT"] = conflictTold(settling.Settles(), t.Branch())
+	if ok {
+		vals["CONFLICT"] = conflictTold(settling.ToSettle(), t.Branch())
 	}
 	return fillIn(text, vals), nil
 }

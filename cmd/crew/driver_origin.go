@@ -76,7 +76,7 @@ func (d driver) syncWithOrigin() {
 func unsettledConflict(step worker.Step) *worker.Conflict {
 	switch s := step.(type) {
 	case worker.Settling:
-		c := s.Settles()
+		c := s.ToSettle()
 		return &c
 	case worker.Blocked:
 		return unsettledConflict(s.Then)

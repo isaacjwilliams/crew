@@ -1099,7 +1099,7 @@ type BaseChecked interface {
 // Settling is a step whose call settles a conflict that stopped crew.
 type Settling interface {
 	Caller
-	Settles() Conflict
+	ToSettle() Conflict
 }
 
 func (Exhaling) baseChecked()          {}
@@ -1108,8 +1108,8 @@ func (GatheringEvidence) baseChecked() {}
 func (Reviewing) baseChecked()         {}
 func (HandingOver) baseChecked()       {}
 
-func (r Resolving) Settles() Conflict        { return r.Conflict }
-func (r ResolvingRestack) Settles() Conflict { return r.Conflict }
+func (r Resolving) ToSettle() Conflict        { return r.Conflict }
+func (r ResolvingRestack) ToSettle() Conflict { return r.Conflict }
 
 // FixingEvidence, AddressingReview and AddressingSecurity aren't BaseChecked: they work
 // on the head the judging step before them read (see the review pass).

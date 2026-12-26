@@ -94,7 +94,7 @@ func (d driver) readyToHandOver(p *Project) (prBodyEdit, error) {
 	if err != nil {
 		return prBodyEdit{}, err
 	}
-	if !gatheredSinceConflict(records) {
+	if !gatheredSinceResolving(records) {
 		return prBodyEdit{}, refuseEvidence("a conflict was settled since the evidence was gathered", ". Gather it again")
 	}
 	if d.task.PR() == "" {
@@ -103,11 +103,11 @@ func (d driver) readyToHandOver(p *Project) (prBodyEdit, error) {
 	return prBodyFor(p, d.task)
 }
 
-// gatheredSinceConflict says whether every criterion's check has held since a call
+// gatheredSinceResolving says whether every criterion's check has held since a call
 // last settled a conflict in Resolving. It's true when none ever did. A restack that a
-// call settled may leave the branch's own work as it was, so for that checkEvidence
-// decides, as after a clean one.
-func gatheredSinceConflict(records []Record) bool {
+// call settled, in ResolvingRestack, has to end as a clean one does, so checkEvidence
+// alone decides whether its evidence still counts.
+func gatheredSinceResolving(records []Record) bool {
 	for _, r := range slices.Backward(steppedInOrder(records)) {
 		switch s := r.Stepped(); {
 		case strings.HasPrefix(s.Move, moveAllHeld):
