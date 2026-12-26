@@ -257,6 +257,9 @@ func (d driver) current() (taskPlace, error) {
 // crewsMove is the move crew makes itself out of the step place is at, with no
 // call and no work of the step's own, or nil when it has none to make.
 func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
+	if s, ok := place.step.(worker.Raisable); ok && d.passesTurnedBackOn(place.records) {
+		return &stepMove{moveRiskRaised, s.RiskRaised()}, nil
+	}
 	switch s := place.step.(type) {
 	case worker.Exhaling:
 		if d.task.PrePRReviewOff() {

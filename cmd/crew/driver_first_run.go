@@ -120,12 +120,37 @@ func headsMoved(records []Record, calls map[string]bool) []headMove {
 	return moves
 }
 
-// moveSkipped leaves a pass before the PR that the task doesn't run, and
-// moveSecurityOwed goes back to its security review.
+// moveSkipped leaves a pass before the PR that the task doesn't run.
+// moveRiskRaised goes back to the ones it skipped, and moveSecurityOwed to its
+// security review.
 const (
 	moveSkipped      = "Skipped"
+	moveRiskRaised   = "RiskRaised"
 	moveSecurityOwed = "SecurityOwed"
 )
+
+// passesTurnedBackOn says whether the task skipped its exhale or its observer,
+// and has to run them now that its risk is high. Both come before a review by
+// anyone else, so it never does once the PR is open or the task has come to its
+// first hand-over: with pr_mode none there's no PR to go by.
+func (d driver) passesTurnedBackOn(records []Record) bool {
+	if d.task.Risk() != RiskHigh || d.task.PR() != "" {
+		return false
+	}
+	skipped := false
+	entries := steppedInOrder(records)
+	for i, next := range entries[1:] {
+		switch move := next.Stepped().Move; entries[i].Stepped().Step {
+		case worker.Exhaling{}.Name(): // the first of the two, so it starts them again
+			skipped = move == moveSkipped
+		case worker.Observing{}.Name():
+			skipped = skipped || move == moveSkipped
+		case worker.HandingOver{}.Name():
+			return false
+		}
+	}
+	return skipped
+}
 
 // owesSecurity says whether the task has to go to its security review before it
 // goes on to its PR: a finding is still open, or it's high risk with no review on
