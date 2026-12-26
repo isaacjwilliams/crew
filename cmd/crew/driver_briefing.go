@@ -99,7 +99,7 @@ func statedIntent(p *Project, t Task, r reviewRange) (string, error) {
 	if err != nil {
 		return "", fail("%v", err)
 	}
-	messages, err := git(t.Worktree(), "log", "--no-show-signature", "--format=----- %H%n%B", r.From+".."+r.Head)
+	messages, err := git(t.Worktree(), "log", "--format=----- %H%n%B", r.From+".."+r.Head)
 	if err != nil {
 		return "", fail("crew can't read the messages of the commits %s's review reads: %v", t.ID(), err)
 	}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -21,6 +22,32 @@ func TestSlugFor(t *testing.T) {
 		if got := slugFor(repo); got != c.want {
 			t.Errorf("slugFor with origin %s is %q, want %q", c.origin, got, c.want)
 		}
+	}
+}
+
+// With log.showSignature on, git log writes what it makes of each commit's signature
+// among the lines crew reads.
+func TestGitLogsNoSignaturesWhateverTheConfigSays(t *testing.T) {
+	repo := t.TempDir()
+	runIn(t, repo, "git", "init", "-q")
+	runIn(t, repo, "git", "config", "log.showSignature", "true")
+	cmd := exec.Command("git", "-C", repo, "hash-object", "-t", "commit", "-w", "--stdin")
+	cmd.Stdin = strings.NewReader(`tree ` + gitOut(t, repo, "write-tree") + `
+author t <t@t> 0 +0000
+committer t <t@t> 0 +0000
+gpgsig -----BEGIN SSH SIGNATURE-----
+ none
+ -----END SSH SIGNATURE-----
+
+signed
+`)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed := strings.TrimSpace(string(out))
+	if got, err := git(repo, "log", "--format=%H", signed); got != signed || err != nil {
+		t.Errorf("git log of a signed commit gives %q, %v; want only %q", got, err, signed)
 	}
 }
 
