@@ -50,8 +50,8 @@ func waitOn(out []byte, err error) wait { return originWait(whatGitSaid(string(o
 
 // syncWithOrigin brings crew's clone of the evidence repo, and the task's
 // branch when it's the driver's to move, level with origin, as far as it can:
-// the driver does this before its first step, after it picks up a call and
-// whenever it exits. Whatever stops it, a wait or another error, holds up no
+// the driver does this before its first step, after it picks up a call, before it
+// has a call settle a conflict and whenever it exits. Whatever stops it, a wait or another error, holds up no
 // step: it goes in drive.log, and the next driver tries again.
 //
 // Until a conflict is settled, only the branch as crew found it goes to origin:
@@ -147,10 +147,12 @@ func (d driver) branchOnOrigin() error {
 	return d.pushBranch()
 }
 
-// workBeforeConflictOnOrigin brings the branch here and origin's level, after a
-// fetch, as far as the commit the branch was at when crew came to the conflict. It
-// only ever adds commits to origin's branch: one that has moved another way since,
-// as when a person settled the conflict there, stays as it is.
+// workBeforeConflictOnOrigin brings origin's branch up to the commit the task's
+// branch was at when crew came to the conflict c, after a fetch. While the branch
+// here is still at that commit, it goes to origin as any other does (pushBranch).
+// Once a call has moved it, crew only adds commits to origin's branch: one at a
+// commit they don't build on may be where a person settled the conflict, so it stays
+// as it is.
 func (d driver) workBeforeConflictOnOrigin(c worker.Conflict) error {
 	if err := d.fetch(); err != nil {
 		return err
@@ -159,11 +161,18 @@ func (d driver) workBeforeConflictOnOrigin(c worker.Conflict) error {
 		return err
 	}
 	wt, branch, was := d.task.Worktree(), d.task.Branch(), string(c.Was)
-	_, there, err := tips(wt, branch)
-	if err != nil || there != "" && !holds(wt, was, there) {
+	here, there, err := tips(wt, branch)
+	switch {
+	case err != nil:
 		return err
+	case here == was:
+		return d.pushBranch()
+	case there == "" || holds(wt, was, there):
+		return d.pushCommit(wt, branch, was, there)
+	case there == here || holds(wt, there, was):
+		return nil
 	}
-	return d.pushCommit(wt, branch, was, there)
+	return originWait(fmt.Sprintf("origin's %s is at %s, and the branch was at %s when crew came to the conflict: crew leaves origin's as it is until the conflict is settled", branch, there, was))
 }
 
 // fetch brings origin's branches here as they are now, and drops the ones origin

@@ -381,6 +381,29 @@ func TestAParentThatMovesDuringTheCallIsFollowed(t *testing.T) {
 	}
 }
 
+// A settled conflict may meet another before anything has pushed it. It reaches origin
+// before the next call starts.
+func TestASettledConflictReachesOriginBeforeTheNextCall(t *testing.T) {
+	f, task := baseCheckedTask(t, true)
+	conflictingParent(t, f)
+	f.enter(t, task, worker.Exhaling{})
+	var settled, onOrigin string
+	a := takingTurns(t, func() string {
+		result := f.settles(t, task)()
+		settled = gitRepo{t, f.worktree()}.git("rev-parse", "HEAD")
+		f.pushFromElsewhere(t, parentBranch, "page.go", "package a // the parent pages a third way\n")
+		return result
+	}, func() string {
+		onOrigin = f.originsBranch(t)
+		return f.settles(t, task)()
+	})
+	f.driveTurns(t, task, a)
+	wantSteps(t, task, "resolving", "exhaling", "resolving", "exhaling")
+	if onOrigin != settled {
+		t.Errorf("origin's branch is at %s as the second call starts, want %s, what the first left\ndrive.log:\n%s", onOrigin, settled, f.driveLog(t))
+	}
+}
+
 // The call is told what a person resolving the conflict by hand needs: the commit to
 // bring the branch up to, where the task's own commits start, and what stopped crew.
 func TestTheSettlingCallIsToldWhatItNeeds(t *testing.T) {

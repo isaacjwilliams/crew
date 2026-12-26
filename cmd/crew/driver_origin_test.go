@@ -96,7 +96,7 @@ func TestDriverPushesTheBranchOnEveryWayOut(t *testing.T) {
 }
 
 // While a conflict is unsettled, origin gets the work from before it, and nothing a call
-// has done since. Commits origin's branch gained meanwhile stay.
+// has done since. An origin's branch that someone rewrote meanwhile stays as it is.
 func TestDriverPushesOnlyTheWorkFromBeforeAnUnsettledConflict(t *testing.T) {
 	resolving := func(was string) worker.Resolving {
 		return worker.Resolving{Conflict: worker.Conflict{Was: worker.Commit(was)}, Then: worker.Observing{}}
@@ -118,11 +118,15 @@ func TestDriverPushesOnlyTheWorkFromBeforeAnUnsettledConflict(t *testing.T) {
 			if got := f.originsBranch(t); got != was {
 				t.Errorf("origin's branch is at %s, want %s, from before the conflict\ndrive.log:\n%s", got, was, f.driveLog(t))
 			}
-			f.pushFromElsewhere(t, testBranch, "b.txt", "settled by hand")
+			runIn(t, f.origin, "git", "branch", "-q", "-f", testBranch, "main")
+			f.pushFromElsewhere(t, testBranch, "a.txt", "rebased and settled by hand")
 			theirs := f.originsBranch(t)
 			d.syncWithOrigin()
 			if got := f.originsBranch(t); got != theirs {
-				t.Errorf("origin's branch is at %s, want %s, which someone pushed", got, theirs)
+				t.Errorf("origin's branch is at %s, want %s, which someone rewrote it to", got, theirs)
+			}
+			if log := f.driveLog(t); !strings.Contains(log, "until the conflict is settled") {
+				t.Errorf("drive.log doesn't say why origin's branch stays as it is:\n%s", log)
 			}
 		})
 	}
