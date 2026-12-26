@@ -11,8 +11,8 @@ import (
 
 // maxRefusals is how many hand-overs of a task crew may refuse, since the last
 // one that passed or the last answered question, before it asks the lead what to
-// do rather than run the step the last refusal leads to. Those a review's fixes
-// made sure of aren't counted (staledByReview).
+// do rather than run the step the last refusal leads to. A refusal that a
+// review's fixes made inevitable isn't counted (staledByReview).
 const maxRefusals = 3
 
 // The moves out of HandingOver that crew looks for in the task's records.

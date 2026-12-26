@@ -252,6 +252,7 @@ func TestARequestIsTakenUpOnceThoughItsDriverDied(t *testing.T) {
 // are each taken up once.
 func TestRoundsAroundARequestAreEachTakenUpOnce(t *testing.T) {
 	f, task, wt := handedOverTask(t, "3", 1)
+	// The section crew ci-fix writes goesRed's round under.
 	if err := task.AppendToSection("## Review rounds", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -278,11 +279,11 @@ func TestRoundsAroundARequestAreEachTakenUpOnce(t *testing.T) {
 	wantReviews(t, task, wt, "1: work", "2: Sort by name")
 }
 
-// A fix for a failed check, or for a security finding, is reviewed while the
-// newest pass has a review left, though that pass ended. Past that, only the user,
-// a judge or a hand-over with no review on record has one run. A fix for red CI or
-// a comment has none.
-func TestWhatHasAReviewRunOnceAPassEnded(t *testing.T) {
+// Once a pass has ended, a fix for a failed check or a security finding is still
+// reviewed if the pass has a review left. A fix for red CI or a comment isn't.
+// With none left, a review runs only when the user or a judge asks for one, or when
+// a hand-over finds none on record.
+func TestWhichWorkIsReviewedAfterAPassEnded(t *testing.T) {
 	type turns = []func() string
 	// A check that fails, its fix, and the check again.
 	failedCheck := func(wt gitRepo) turns {
@@ -293,57 +294,79 @@ func TestWhatHasAReviewRunOnceAPassEnded(t *testing.T) {
 	request := func(t *testing.T, _ testCrew, task Task, _ gitRepo) { asked(t, task, 1, "crew review") }
 
 	for name, c := range map[string]struct {
-		limit   string
-		ran     int // the last pass's reviews
-		then    func(t *testing.T, f testCrew, task Task, wt gitRepo)
-		turns   func(wt gitRepo) turns
-		calls   []string
-		reviews []string // after those
+		limit      string // AUTO_REVIEWS
+		ran        int    // the reviews that the pass before ran
+		then       func(t *testing.T, f testCrew, task Task, wt gitRepo)
+		turns      func(wt gitRepo) turns
+		calls      []string
+		newReviews []string
 	}{
-		"a check fails as a pass runs out": {"1", 1, request,
-			func(wt gitRepo) turns {
+		"a check fails as a pass runs out": {
+			limit: "1", ran: 1, then: request,
+			turns: func(wt gitRepo) turns {
 				return append(turns{reports(mustFix), settles(wt, mustFix, "Fix 1")}, failedCheck(wt)...)
 			},
-			append([]string{"reviewing", "addressing-review"}, fixesIt...), []string{"2: work"}},
-		"a check fails after a clean pass the user asked for, with a review left": {"2", 2, request,
-			func(wt gitRepo) turns {
+			calls:      append([]string{"reviewing", "addressing-review"}, fixesIt...),
+			newReviews: []string{"2: work"},
+		},
+		"a check fails after a clean pass the user asked for, with a review left": {
+			limit: "2", ran: 2, then: request,
+			turns: func(wt gitRepo) turns {
 				return slices.Concat(turns{reports(nitpick), settles(wt, nitpick, "Fix 1")}, failedCheck(wt), turns{reports()})
 			},
-			slices.Concat([]string{"reviewing", "addressing-review"}, fixesIt, []string{"reviewing"}), []string{"3: work", "4: Sort it"}},
-		"a check fails after a comment, with a review left": {"2", 1, comment,
-			func(wt gitRepo) turns { return slices.Concat(turns{renames(wt)}, failedCheck(wt), turns{reports()}) },
-			slices.Concat([]string{"answering"}, fixesIt, []string{"reviewing"}), []string{"2: Sort it"}},
-		"a check fails after a comment, with none left": {"1", 1, comment,
-			func(wt gitRepo) turns { return append(turns{renames(wt)}, failedCheck(wt)...) },
-			append([]string{"answering"}, fixesIt...), nil},
-		"a judge wants a review, with none left": {"1", 1,
-			func(t *testing.T, f testCrew, task Task, _ gitRepo) {
+			calls:      slices.Concat([]string{"reviewing", "addressing-review"}, fixesIt, []string{"reviewing"}),
+			newReviews: []string{"3: work", "4: Sort it"},
+		},
+		"a check fails after a comment, with a review left": {
+			limit: "2", ran: 1, then: comment,
+			turns:      func(wt gitRepo) turns { return slices.Concat(turns{renames(wt)}, failedCheck(wt), turns{reports()}) },
+			calls:      slices.Concat([]string{"answering"}, fixesIt, []string{"reviewing"}),
+			newReviews: []string{"2: Sort it"},
+		},
+		"a check fails after a comment, with none left": {
+			limit: "1", ran: 1, then: comment,
+			turns: func(wt gitRepo) turns { return append(turns{renames(wt)}, failedCheck(wt)...) },
+			calls: append([]string{"answering"}, fixesIt...),
+		},
+		"a judge wants a review, with none left": {
+			limit: "1", ran: 1,
+			then: func(t *testing.T, f testCrew, task Task, _ gitRepo) {
 				f.judgesAConflict(t, task, worker.HandingOver{}, moveNeedsReview)
 			},
-			func(wt gitRepo) turns { return turns{gathersHere(wt), reports()} },
-			[]string{"gathering-evidence", "reviewing"}, []string{"2: work"}},
-		"a hand-over with no review on record": {"1", 0,
-			func(t *testing.T, f testCrew, task Task, _ gitRepo) {
+			turns:      func(wt gitRepo) turns { return turns{gathersHere(wt), reports()} },
+			calls:      []string{"gathering-evidence", "reviewing"},
+			newReviews: []string{"2: work"},
+		},
+		"a hand-over with no review on record": {
+			limit: "1",
+			then: func(t *testing.T, f testCrew, task Task, _ gitRepo) {
 				f.moves(t, task, "Answered", worker.HandingOver{})
 			},
-			func(gitRepo) turns { return turns{reports()} },
-			[]string{"reviewing"}, []string{"1: work"}},
-		"a security fix, with a review left": {"2", 1,
-			func(t *testing.T, f testCrew, task Task, wt gitRepo) {
+			turns:      func(gitRepo) turns { return turns{reports()} },
+			calls:      []string{"reviewing"},
+			newReviews: []string{"1: work"},
+		},
+		"a security fix, with a review left": {
+			limit: "2", ran: 1,
+			then: func(t *testing.T, f testCrew, task Task, wt gitRepo) {
 				f.moves(t, task, "Found", worker.AddressingSecurity{})
 				wt.commit("Escape it", "escape.go", "package a\n")
 				f.moves(t, task, "Addressed", worker.AddressingSecurity{}.Addressed(worker.Addressed{}))
 			},
-			func(wt gitRepo) turns { return turns{gathersHere(wt), reports()} },
-			[]string{"gathering-evidence", "reviewing"}, []string{"2: Escape it"}},
-		"a fix for red CI, with a review left": {"2", 1,
-			func(t *testing.T, f testCrew, task Task, wt gitRepo) {
+			turns:      func(wt gitRepo) turns { return turns{gathersHere(wt), reports()} },
+			calls:      []string{"gathering-evidence", "reviewing"},
+			newReviews: []string{"2: Escape it"},
+		},
+		"a fix for red CI, with a review left": {
+			limit: "2", ran: 1,
+			then: func(t *testing.T, f testCrew, task Task, wt gitRepo) {
 				f.moves(t, task, "CIRed", worker.FixingCI{})
 				wt.commit("Sort by name", "c.go", "package a\n")
 				f.moves(t, task, "Explained", worker.HandingOver{})
 			},
-			func(wt gitRepo) turns { return turns{gathersHere(wt)} },
-			[]string{"gathering-evidence"}, nil},
+			turns: func(wt gitRepo) turns { return turns{gathersHere(wt)} },
+			calls: []string{"gathering-evidence"},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, wt := handedOverTask(t, c.limit, c.ran)
@@ -353,7 +376,7 @@ func TestWhatHasAReviewRunOnceAPassEnded(t *testing.T) {
 			for n := range c.ran {
 				want = append(want, fmt.Sprintf("%d: work", n+1))
 			}
-			wantReviews(t, task, wt, append(want, c.reviews...)...)
+			wantReviews(t, task, wt, append(want, c.newReviews...)...)
 		})
 	}
 }
@@ -374,7 +397,7 @@ func TestAPassIsReadFromTheRecordsAlone(t *testing.T) {
 	}
 	decoys()
 	a := takingTurns(t, reports(mustFix), func() string {
-		decoys() // now they say that the pass has run no review
+		decoys() // from this text, the pass ended after its first review, so its count starts again
 		return settles(wt, mustFix, "Fix 1")()
 	}, reports(mustFix), settles(wt, mustFix, "Fix 2"), gathersHere(wt))
 	before := len(recordsAfter(t, task, 0))
