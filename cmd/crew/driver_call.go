@@ -257,7 +257,7 @@ func (d driver) run(spec agent.Spec, read reading) (CallEnded, returned, error) 
 		return CallEnded{Outcome: callFailed, Why: "it didn't start: " + err.Error()}, returned{}, nil
 	}
 	var endErr error
-	last, crash, err := lastReturn(d.agent, call, spec, nil, func() error {
+	last, crash, err := lastReturn(d.agent, call, spec, nil, func(*callOutput) error {
 		endErr = d.endIfOver(spec.Group)
 		return endErr
 	})

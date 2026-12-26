@@ -296,7 +296,7 @@ func TestLastReturnStopsWaitingOnceItsLookFails(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := &scripted{reads: [][]agent.Event{{}, {}}, closed: make(chan struct{})}
 		failed, start := errors.New("can't end the call"), time.Now()
-		_, _, err := lastReturn(a, slowToExit{a}, agent.Spec{}, nil, func() error {
+		_, _, err := lastReturn(a, slowToExit{a}, agent.Spec{}, nil, func(*callOutput) error {
 			if a.read == 2 {
 				return failed
 			}
