@@ -31,3 +31,14 @@ func TestRerunOf(t *testing.T) {
 		}
 	}
 }
+
+// Each commit's runs are listed by its own full SHA, once crew has asked for a
+// rerun there.
+func TestRerunHead(t *testing.T) {
+	records := []Record{{Payload: &CIRerun{Run: 7, Head: "aaa111"}}, {Payload: &CIRerun{Run: 8, Head: "bbb222"}}}
+	for commit, want := range map[string]string{"aaa": "aaa111", "bbb": "bbb222", "ccc": ""} {
+		if got := rerunHead(records, commit); got != want {
+			t.Errorf("rerunHead gave %q for %s, want %q", got, commit, want)
+		}
+	}
+}
