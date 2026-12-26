@@ -174,6 +174,8 @@ func answerTo(records []Record, id string) (*Question, *Answered) {
 // call is told that part alone. The step's own prompt would have it do the step
 // again. A call that settles red CI is told of it after its own prompt, as GitHub
 // has it: it's a wait while GitHub is out of reach.
+// A worker call whose session hasn't been told what was said with the choice to
+// review the branch as it is gets that next (choiceTold).
 func (d driver) callPrompt(records []Record, step worker.Caller, called Called, tried tries) (string, error) {
 	var left []string
 	if why := sinceItCame(records)[0].Stepped().Why; why != "" {
@@ -211,6 +213,11 @@ func (d driver) callPrompt(records []Record, step worker.Caller, called Called, 
 			return "", err
 		}
 		told = append(told, red)
+	}
+	if called.Worker {
+		if choice := choiceTold(records, called.Session); choice != "" {
+			told = append(told, choice)
+		}
 	}
 	return strings.Join(append(told, left...), "\n\n"), nil
 }

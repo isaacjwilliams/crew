@@ -141,9 +141,8 @@ func (d driver) takeChoice(records []Record, s worker.SizeQuestion) (chosen bool
 	}
 	switch answer.Choice {
 	case worker.ChoseReview:
-		// No call is told what was said with it yet: that comes with the
-		// observer's own step, before anything a user runs asks this question.
-		return true, d.ownMove(s, stepMove{"ReviewAnyway", s.ReviewAnyway()}, "")
+		// The worker's calls are told what was said with it (choiceTold).
+		return true, d.ownMove(s, stepMove{moveReviewAnyway, s.ReviewAnyway()}, "")
 	case worker.ChoseSplit:
 		q := Question{Kind: QuestionOpenPieces, Asker: "crew", For: leadOf(d.task), Text: "Split as question " + s.Question + " proposes: open its pieces as tasks and abandon this one."}
 		if answer.Text != "" {
@@ -155,4 +154,39 @@ func (d driver) takeChoice(records []Record, s worker.SizeQuestion) (chosen bool
 		return true, nil
 	}
 	return false, nil
+}
+
+// moveReviewAnyway takes a branch past its size limit on to its review.
+const moveReviewAnyway = "ReviewAnyway"
+
+// choiceTold tells a call in the worker's session what was said with the choice
+// to review the branch as it is, or is "" when nothing was. Each session is told
+// once. A call that gave no return may not have taken its prompt in, so it
+// doesn't count as told. What was said is about the first run, so no call is told
+// once the PR's text is written, or once a task with no PR is handed over.
+func choiceTold(records []Record, session string) string {
+	ordered := inOrder(records)
+	chosen := slices.IndexFunc(ordered, func(r Record) bool { return r.Stepped() != nil && r.Stepped().Move == moveReviewAnyway })
+	if chosen < 0 {
+		return ""
+	}
+	since := ordered[chosen:]
+	if _, written := lastResult[worker.PRText](since, worker.OpeningPR{}); written || handedOverIn(since) {
+		return ""
+	}
+	inSession := callsOn(since, func(c *Called) bool { return c.Session == session })
+	if slices.ContainsFunc(since, func(r Record) bool {
+		e := r.CallEnded()
+		return e != nil && inSession[e.Call] && e.gaveReturn()
+	}) {
+		return ""
+	}
+	asked, _ := stepBefore(records, ordered[chosen])
+	question, _ := questionOf(records, asked)
+	_, answer := answerTo(records, question.ID)
+	if answer == nil || answer.Text == "" {
+		return ""
+	}
+	return "The branch is past its project's size limit, and the answer was to review it as it is. What was said with that answer:\n" +
+		answer.Text + "\n\nDo what it asks of this step, and keep in mind what it asks of a later one."
 }
