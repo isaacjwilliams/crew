@@ -128,8 +128,10 @@ func wantAnswered(t *testing.T, task Task, want ...[]string) {
 }
 
 // The comments in hand are a conversation comment and an inline one that share
-// an ID. Finding 1.1 is left for the user.
+// an ID. Findings 1.1 and 1.2 are left for the user, who decided 1.2, and 2.1 repeats it.
 func TestCheckAnswered(t *testing.T) {
+	decided := leftForUser("a race")
+	decided.decision = "take it"
 	inline := worker.Reply{Comment: "inline comment 5", Text: "Renamed."}
 	both := append(repliesTo("5"), inline)
 	for name, c := range map[string]struct {
@@ -146,6 +148,9 @@ func TestCheckAnswered(t *testing.T) {
 			[]string{"its reply to comment 5 is empty (text)"}},
 		"a decision crew can't record": {worker.Answered{Replies: both, Decided: deciding(" ", "1.1")},
 			[]string{"its decision on finding 1.1 is empty (decision)"}},
+		"a decision taken back": {worker.Answered{Replies: both, Decided: []worker.Decided{{Finding: "2.1", Undone: true}}}, nil},
+		"a decision taken back from a defect with none": {worker.Answered{Replies: both, Decided: []worker.Decided{{Finding: "1.1", Undone: true}}},
+			[]string{"it takes back the decision on finding 1.1, which has none"}},
 		"a split": {worker.Answered{Replies: both, Split: &worker.SplitPlan{}},
 			[]string{"it sets split or split_chosen, which crew does nothing with yet. Return a question about the split instead"}},
 		"a split chosen": {worker.Answered{Replies: both, SplitChosen: true},
@@ -153,7 +158,7 @@ func TestCheckAnswered(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var records testRecords
-			records.raised(t, []testFinding{leftForUser("a leak")})
+			records.raised(t, []testFinding{leftForUser("a leak"), decided}, []testFinding{stillOpen("1.2")})
 			records = append(records,
 				Record{Payload: &Round{Number: 1, Comments: []UserComment{convo("5", "Why?"), {Kind: inlineComment, ID: "5", Path: "a.go", Text: "Rename it."}}}},
 				Record{Payload: &Stepped{Step: "answering", Move: "Comments", Round: 1}})

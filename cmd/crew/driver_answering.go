@@ -6,6 +6,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
@@ -94,7 +95,8 @@ func findingsWaiting(t Task) (string, error) {
 // goes on every finding of the defect that a decision can be on, so they all stand
 // alike, whichever the return names. It fails with every reason to refuse one. The
 // move asks again, so no reason may rest on the decisions on record: crew user-decided
-// can change those while the replies wait on GitHub.
+// can change those while the replies wait on GitHub. checkTakenBack has the one
+// that does.
 func userDecisions(t Task, records []Record, decided []worker.Decided) ([]Payload, error) {
 	var payloads []Payload
 	var errs []error
@@ -135,6 +137,25 @@ func userDecisions(t Task, records []Record, decided []worker.Decided) ([]Payloa
 	return payloads, errors.Join(errs...)
 }
 
+// checkTakenBack fails when a return takes back the decision on a defect that has
+// none: it may have named the wrong finding, and the mistaken decision would stand.
+// It leaves a finding that can't be decided to userDecisions.
+func checkTakenBack(t Task, records []Record, decided []worker.Decided) error {
+	var errs []error
+	reviews := wholeReviews(records)
+	for _, d := range decided {
+		named, err := findingRecord(t, reviews, d.Finding)
+		if !d.Undone || err != nil || !named.decidable() {
+			continue
+		}
+		hasDecision := func(f recordedFinding) bool { return f.decided != nil }
+		if !slices.ContainsFunc(historyOfDefect(reviews, named.ID).decidable(), hasDecision) {
+			errs = append(errs, fmt.Errorf("it takes back the decision on finding %s, which has none", d.Finding))
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // checkAnswered checks that a return replies once to each comment in hand, and
 // to no other, and that crew can record each decision it gives. Whether a reply is
 // right is the agent's to say. It refuses the fields crew does nothing with yet, so
@@ -168,9 +189,8 @@ func checkAnswered(d driver, records []Record, r worker.Answered) error {
 			refuse("it has no reply to %s", cm.key())
 		}
 	}
-	if _, err := userDecisions(d.task, records, r.Decided); err != nil {
-		errs = append(errs, err)
-	}
+	_, err := userDecisions(d.task, records, r.Decided)
+	errs = append(errs, err, checkTakenBack(d.task, records, r.Decided))
 	if r.Split != nil || r.SplitChosen {
 		refuse("it sets split or split_chosen, which crew does nothing with yet. Return a question about the split instead")
 	}
