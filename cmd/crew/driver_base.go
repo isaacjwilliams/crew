@@ -34,10 +34,10 @@ import (
 // HandingOver, which needs all of it: it waits for origin or GitHub, and fails
 // on anything else.
 func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (leftStep bool, err error) {
-	if len(callsSince(place.records, place.at)) > 0 {
+	if len(callsSince(place.records, place.entry)) > 0 {
 		return false, nil
 	}
-	if editsAnswered(place.records, place.at) {
+	if editsAnswered(place.records, place.entry) {
 		return false, d.offBranchFault()
 	}
 	p, held, err := d.holdWorktree()
@@ -178,6 +178,31 @@ func editsAnswered(records []Record, at Record) bool {
 	}
 	q, waited := questionOf(records, before)
 	return waited && q.Question().Kind == QuestionEdits
+}
+
+// offBranchSinceRelease is why the first call after the user stopped and released
+// the task may not start: they may have left the worktree on another branch
+// meanwhile. It's nil at a step that settles a conflict, since a worktree off its
+// branch can be what that step is there to put right.
+func (d driver) offBranchSinceRelease(place taskPlace) error {
+	switch place.step.(type) {
+	case worker.Resolving, worker.ResolvingRestack:
+		return nil
+	}
+	if !releasedSinceLastCall(place.records) {
+		return nil
+	}
+	return d.offBranchFault()
+}
+
+// releasedSinceLastCall says whether the user released the task, after stopping
+// it, and no call has started since.
+func releasedSinceLastCall(records []Record) bool {
+	last, _ := lastDriverRecord(records, func(r Record) bool {
+		s := r.Stepped()
+		return r.Called() != nil || s != nil && s.Move == moveReleased
+	})
+	return last.Stepped() != nil
 }
 
 // errPlacementChanged is work on the branch or the PR whose task got another

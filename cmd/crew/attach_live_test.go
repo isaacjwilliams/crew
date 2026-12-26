@@ -31,7 +31,7 @@ func (f testCrew) startCall(t *testing.T, task Task, session string, at time.Tim
 	if err != nil {
 		t.Fatal(err)
 	}
-	return add(t, task, Record{At: at, Payload: &Called{Step: place.at.ID, Role: agent.Implementer, Session: session, Host: f.Host}})
+	return add(t, task, Record{At: at, Payload: &Called{Step: place.entry.ID, Role: agent.Implementer, Session: session, Host: f.Host}})
 }
 
 // writes appends text to a file of the task's runs: a call's output, or

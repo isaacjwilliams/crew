@@ -396,6 +396,21 @@ func TestAReviewerResumesOnlyToReturnAgain(t *testing.T) {
 	}
 }
 
+// A reviewer the user stopped left nothing to carry on from, so once they release
+// the task, the next is given the brief alone.
+func TestAReviewerIsToldNothingOfOneTheUserStopped(t *testing.T) {
+	f, task := taskToReview(t, "no")
+	a := watched(t, agenttest.Exits(), agenttest.Returns(claudeReports()))
+	f.leaveACall(t, task, a, func() {})
+	f.stopAndRelease(t, task, a)
+	if _, err := f.runReviewers(t, task, a, ""); err != nil {
+		t.Fatal(err)
+	}
+	if again := a.started[1]; again.Resume || !strings.HasPrefix(again.Prompt, "# Review a change") || strings.Contains(again.Prompt, stoppedTold) {
+		t.Errorf("the run after the stop is %+v, want a fresh session with its brief alone", again)
+	}
+}
+
 // A Claude reviewer whose returns crew keeps refusing leaves no review. At the
 // step's retry limit crew asks what to do, and runs no reviewer again.
 func TestAReviewerRefusedUpToTheLimitStopsTheTask(t *testing.T) {

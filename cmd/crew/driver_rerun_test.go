@@ -48,6 +48,7 @@ type try struct {
 	dirty   bool  // it leaves the worktree with uncommitted changes
 	start   error // why it can't start
 	forgets bool  // the agent has lost every session, so it can't resume one
+	stopped bool  // the user stops the task while it runs, then releases it
 }
 
 // The tries most cases are made of.
@@ -59,6 +60,7 @@ var (
 	tryNotStarted   = try{start: errors.New("claude isn't installed")}
 	tryCannotResume = try{forgets: true}
 	tryExitsMidTurn = try{outcome: agenttest.Exits()}
+	tryStopped      = try{outcome: agenttest.Exits(), stopped: true}
 	tryDies         = try{outcome: agenttest.ReturnsThenDies(foundNone)} // after its turn ended
 	tryAsks         = try{outcome: agenttest.Returns(asks)}
 	tryAddressed    = try{outcome: agenttest.Returns(addressed)}
@@ -80,7 +82,7 @@ func (f testCrew) driveTries(t *testing.T, task Task, tries []try, answers ...st
 	t.Helper()
 	nothingLeftRunning(t)
 	a := watched(t)
-	calls := 0
+	calls, stopped := 0, false
 	a.starting = func(agent.Spec) error {
 		if calls == len(tries) {
 			t.Fatalf("the driver made more than the %d calls expected", len(tries))
@@ -100,11 +102,21 @@ func (f testCrew) driveTries(t *testing.T, task Task, tries []try, answers ...st
 		} else if next.start == nil {
 			a.Then(next.outcome)
 		}
+		if next.stopped {
+			stopped = true
+			a.leavesNextCall(func() {})
+		}
 		return next.start
 	}
 	for {
-		if err := f.driveWith(task, a); err != nil {
+		// The driver of a call the user stops dies: stopAndRelease's next one ends the call.
+		if err := f.driveUntilDead(task, a); err != nil {
 			t.Fatal(err)
+		}
+		if stopped {
+			stopped = false
+			f.stopAndRelease(t, task, a)
+			continue
 		}
 		if records := recordsAfter(t, task, 0); len(openLimits(records)) > 0 {
 			f.resumed(t)
@@ -304,6 +316,7 @@ func TestDriverAsksAtTheRetryLimit(t *testing.T) {
 	mixedAsks := tries{count: 3, refused: noResult, failed: overloaded}.question(sideStep.Name())
 	allDiedAsks := tries{count: 3, died: exitedMidTurn}.question(workerStep.Name())
 	allKindsAsks := tries{count: 3, refused: noResult, failed: overloaded, died: exitedMidTurn}.question(sideStep.Name())
+	stoppedWorkerAsks := tries{count: 3, refused: noResult, failed: overloaded, died: exitedMidTurn}.question(workerStep.Name())
 	unstartedAsks := tries{count: 3, failed: "it didn't start: claude isn't installed"}.question(workerStep.Name())
 	for name, c := range map[string]struct {
 		step  worker.Step
@@ -364,6 +377,21 @@ func TestDriverAsksAtTheRetryLimit(t *testing.T) {
 			{"a", callDied, told(workerStep, answerTold(allDiedAsks, answer), cutShortTold)},
 			{"a", callReturned, told(workerStep, answerTold(allDiedAsks, answer), cutShortTold)},
 		}},
+		"a stopped call, which doesn't count, after two that do": {workerStep, []try{tryRefused, tryExitsMidTurn, tryStopped, tryFails, tryAsks}, stoppedWorkerAsks, []made{
+			{"a", callRefused, told(workerStep)},
+			{"a", callDied, refusalTold(noResult)},
+			{"a", callStopped, told(workerStep, refusalTold(noResult), cutShortTold)},
+			{"a", callFailed, told(workerStep, refusalTold(noResult), stoppedTold)},
+			{"a", callReturned, told(workerStep, answerTold(stoppedWorkerAsks, answer))},
+		}},
+		"two stopped side calls, after a failure": {sideStep, []try{tryFails, tryStopped, tryStopped, tryRefused, tryExitsMidTurn, tryAsks}, allKindsAsks, []made{
+			{"a", callFailed, told(sideStep)},
+			{"b", callStopped, told(sideStep)},
+			{"c", callStopped, told(sideStep, stoppedTold)},
+			{"d", callRefused, told(sideStep, stoppedTold)},
+			{"d", callDied, refusalTold(noResult)},
+			{"e", callReturned, told(sideStep, answerTold(allKindsAsks, answer))},
+		}},
 		"a call that dies, one refused and one failed": {sideStep, []try{tryExitsMidTurn, tryRefused, tryFails, tryAsks}, allKindsAsks, []made{
 			{"a", callDied, told(sideStep)},
 			{"b", callRefused, told(sideStep, cutShortTold)},
@@ -384,6 +412,76 @@ func TestDriverAsksAtTheRetryLimit(t *testing.T) {
 			if want := (Question{Kind: QuestionRetryLimit, Asker: "crew", For: "user", Text: c.asks}); got != want {
 				t.Errorf("at the limit crew asked %+v, want %+v", got, want)
 			}
+		})
+	}
+}
+
+// The call made once the user releases a step is told all that the step left it
+// to know before they stopped it, and that they stopped a call when they did.
+// TestARefusedCallRunsAgainInItsSessionAfterAStop has a refusal with none stopped.
+func TestAReleasedCallIsToldWhatTheStepLeft(t *testing.T) {
+	const why = "The evidence for criterion 2 is stale."
+	for _, step := range []worker.Caller{worker.AddressingObserver{}, worker.Observing{}} {
+		isAnswered := func(t *testing.T, f testCrew, task Task) {
+			f.enter(t, task, step)
+			f.asksAndIsAnswered(t, task, step, "Keep the flag?", "Drop it.")
+		}
+		isSentThere := func(t *testing.T, f testCrew, task Task) {
+			f.enter(t, task, worker.HandingOver{})
+			if err := (driver{Crew: f.Crew, task: task}).ownMove(worker.HandingOver{}, stepMove{"RefusedEvidence", step}, why); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for name, c := range map[string]struct {
+			before      func(t *testing.T, f testCrew, task Task) // what puts the task at step
+			noneRunning bool                                      // the user stops it before any call
+			tries       []try
+			told        []string
+		}{
+			"an answer, two calls stopped":   {isAnswered, false, []try{tryStopped, tryStopped}, []string{answerTold("Keep the flag?", "Drop it."), stoppedTold}},
+			"an answer, none running":        {isAnswered, true, nil, []string{answerTold("Keep the flag?", "Drop it.")}},
+			"why it came, two calls stopped": {isSentThere, false, []try{tryStopped, tryStopped}, []string{reasonTold(why), stoppedTold}},
+			"why it came, none running":      {isSentThere, true, nil, []string{reasonTold(why)}},
+			"a refusal, two calls stopped": {func(t *testing.T, f testCrew, task Task) { f.enter(t, task, step) }, false,
+				[]try{tryRefused, tryStopped, tryStopped}, []string{refusalTold(noResult), stoppedTold}},
+		} {
+			t.Run(step.Name()+"/"+name, func(t *testing.T) {
+				f := newTestCrew(t, "git")
+				task := f.task(t)
+				c.before(t, f, task)
+				if c.noneRunning {
+					f.stopAndRelease(t, task, watched(t))
+				}
+				calls := f.driveTries(t, task, append(c.tries, tryAsks))
+				if got, want := calls[len(calls)-1].prompt, told(step, c.told...); got != want {
+					t.Errorf("the released call is told\n%s\nwant\n%s", got, want)
+				}
+			})
+		}
+	}
+}
+
+// When the user stops a task between a refused call and the next, the next still
+// resumes the refused one's session, and is told only to return again.
+func TestARefusedCallRunsAgainInItsSessionAfterAStop(t *testing.T) {
+	for _, step := range []worker.Caller{worker.AddressingObserver{}, worker.Observing{}} {
+		t.Run(step.Name(), func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, step)
+			pauseAfterRefusal(t, f) // so that no call runs when the user stops the task
+			a := watched(t, agenttest.GivesUp(""), agenttest.Returns(asks))
+			if err := f.driveWith(task, a); err != nil {
+				t.Fatal(err)
+			}
+			unpause(t, f, task.Project())
+			f.stopAndRelease(t, task, a)
+			if err := f.driveWith(task, a); err != nil {
+				t.Fatal(err)
+			}
+			wantMade(t, callsMade(t, task, a), []made{
+				{"a", callRefused, told(step)},
+				{"a", callReturned, refusalTold(noResult)},
+			})
 		})
 	}
 }
@@ -985,6 +1083,7 @@ func TestWhatCallsAndTheLimitsQuestionSay(t *testing.T) {
 	}{
 		"a refusal":              {refusalTold(noResultDirty), []string{noResultDirty, "Put that right", "return"}},
 		"an answer":              {answerTold("Keep the flag?", "Drop it."), []string{"Keep the flag?", "Drop it.", "Carry on with the step", "return"}},
+		"a call stopped":         {stoppedTold, []string{"The user stopped", "Carry on from the branch", "return"}},
 		"a call cut short":       {cutShortTold, []string{"cut short", "Carry on from the branch", "return"}},
 		"a question of refusals": {tries{count: 3, refused: noResultDirty}.question("observing"), []string{"3", "observing", noResultDirty}},
 		"a question of all":      {tries{count: 3, refused: noResult, failed: overloaded, died: exitedMidTurn}.question("observing"), []string{"3", "observing", noResult, overloaded, exitedMidTurn}},

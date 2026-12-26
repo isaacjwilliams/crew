@@ -111,7 +111,7 @@ func (d driver) writeEarlierReviews(p taskPlace) (string, error) {
 	if err := os.MkdirAll(d.runsDir(), 0o755); err != nil {
 		return "", err
 	}
-	path := filepath.Join(d.runsDir(), "earlier-reviews-"+p.at.ID+".md")
+	path := filepath.Join(d.runsDir(), "earlier-reviews-"+p.entry.ID+".md")
 	return path, os.WriteFile(path, []byte(text), 0o644)
 }
 

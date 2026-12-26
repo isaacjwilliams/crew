@@ -64,7 +64,7 @@ func (d driver) runReviewers(p taskPlace, step worker.Reviewing, earlier string)
 	}
 	// New each time, so a Codex that outlived the driver before this one can't
 	// write to this one's files.
-	dir, err := os.MkdirTemp(d.runsDir(), "review-"+p.at.ID+"-")
+	dir, err := os.MkdirTemp(d.runsDir(), "review-"+p.entry.ID+"-")
 	if err != nil {
 		return nil, err
 	}
@@ -167,7 +167,7 @@ func (d driver) claudeReport(step worker.Reviewing, given reviewerBrief) (report
 			}
 			return ret.Result, false, nil
 		}
-		if triesAt(p.records, p.at, d.reads).noReturn >= reviewerTries {
+		if triesAt(p.records, p.entry, d.reads).noReturn >= reviewerTries {
 			return nil, false, nil
 		}
 		next, err := nextReviewRange(d.task)

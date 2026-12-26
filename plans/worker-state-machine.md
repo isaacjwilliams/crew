@@ -383,7 +383,7 @@ A driver runs only while its task has a move to make, so an idle crew runs no pr
 
 If the turn doesn't end in time, crew ends the group anyway: SIGTERM leaves the session resumable (L9). No process is held for a stopped task: one wouldn't survive a reboot, and every table would need a case for it. Nothing restarts a `Stopped` task on its own: only a release changes it. A stop that comes while crew runs a step of its own holds the task at its next call: crew makes the step's move (it takes seconds), then enters `Stopped` instead of starting the call. If the task reaches a wait first (`WithUser`, a question), there's nothing to stop, and the reply says so.
 
-**Release** (`crew release TASK [NOTE]`, or `r`). `Stopped.Released`, with "the user stopped your last call" and the note at the top of the call's prompt. For a task in `LostWork`, `LostWork.Released`, to the step `--to` names or the one it was in ([When origin is out of reach](#when-origin-is-out-of-reach)).
+**Release** (`crew release TASK [NOTE]`, or `r`). `Stopped.Released`. The call's prompt has the note at the top, and ends by saying that the user stopped a call of this step, when the stop ended one (a reviewer isn't told, since it starts over). For a task in `LostWork`, `LostWork.Released`, to the step `--to` names or the one it was in ([When origin is out of reach](#when-origin-is-out-of-reach)).
 
 **Notes** (`crew followup TASK --note TEXT`, or `n`). `crew followup` hands the note to the driver ([decided](#whats-decided-and-whats-a-sketch)). If a call runs and its input is open, the driver sends the note into the call (`Call.Send`), and Claude Code takes it in (L13). The note counts as delivered when the call takes it in (a `Taken` event, L13), and the `followed_up` record names the call it reached. Otherwise the note waits, at the top of the step's next call's prompt, and `followed_up` says so. A task in `WithUser` takes a note as a round from the lead (`WithUser.Comments`), as `crew review` is.
 
@@ -1290,7 +1290,9 @@ func (s Stopped) Released(note string) Caller { return s.Then }
 
 // Outside: crew release, with --to naming one of the steps that made the
 // missing commits, or without it for the step the task was in. That step's
-// next call starts fresh, with the missing commits and the note on top.
+// next call starts fresh, with the missing commits and the note on top. This
+// move enters a step, so it needs a name of its own when it's built: crew takes
+// one named Released to be Stopped's, which enters none (isEntry).
 func (LostWork) Released(to Step, note string) Step { return to }
 
 // The return has a conclusion, and origin has no branch for the spike. reader is

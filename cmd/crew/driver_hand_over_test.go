@@ -444,6 +444,23 @@ func TestAHandOverRefusedForTheBriefAsksAtOnce(t *testing.T) {
 	}
 }
 
+// A stop that comes before crew asks about a refused hand-over only delays the
+// question until the task is released.
+func TestARefusedHandOverIsAskedAboutAfterAStop(t *testing.T) {
+	f, task, _ := prTask(t)
+	f.enter(t, task, worker.HandingOver{})
+	refused := stepMove{moveRefusedCriteria, worker.GatheringEvidence{}}
+	if err := (driver{Crew: f.Crew, task: task}).ownMove(worker.HandingOver{}, refused, "it has no criteria"); err != nil {
+		t.Fatal(err)
+	}
+	a := watched(t)
+	f.stopAndRelease(t, task, a)
+	f.driveTurns(t, task, a)
+	if q := openQuestion(t, task); q == nil || q.Kind != QuestionHandOver || !strings.Contains(q.Text, "it has no criteria") || len(a.started) != 0 {
+		t.Errorf("after %d calls crew asked %+v, want the lead asked about the refusal before any call", len(a.started), q)
+	}
+}
+
 // The step a refused hand-over leads to is done again, so its call gets the
 // step's own prompt, though the session it resumes had that before. With it come
 // what crew refused the hand-over for, and the lead's answer once there's one.

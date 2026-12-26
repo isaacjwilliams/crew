@@ -675,6 +675,35 @@ func TestStepWorkWaitsOnOrigin(t *testing.T) {
 	}
 }
 
+// A return that waits on GitHub is still taken, with no new call, when the user
+// stops the task meanwhile and releases it. It needs no checkout, so it's taken
+// wherever the worktree is by then.
+func TestDriverTakesAKeptReturnAfterAStop(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.OpeningPR{})
+	openingPRDoes(t, listsPRs)
+	a := watched(t, agenttest.Returns(prText))
+	f.fakes.gh.Down = true
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	f.stopAndRelease(t, task, a)
+	f.fakes.gh.Down = false
+	wt := gitRepo{t, task.Worktree()}
+	wt.git("switch", "-q", "--detach")
+
+	want := offBranchSays(wt.repo, "no branch")
+	if err := f.driveWith(task, a); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("the driver = %v, want it stopped with %s", err, want)
+	}
+	if at := lastStep(t, task); at != "reviewing" {
+		t.Errorf("the task is at %s, want the move into reviewing made first", at)
+	}
+	if len(a.started) != 1 {
+		t.Errorf("the drivers started %d calls, want the one whose return waited", len(a.started))
+	}
+}
+
 // A fetch moves or drops the branches of the clone every task shares. Where a
 // child's own commits start on its parent's can be read only before it does, so
 // crew records that first, but not over a restack that's still open.
