@@ -97,6 +97,26 @@ func TestAddressingTheObserversFindings(t *testing.T) {
 	}
 }
 
+// A fix has to be the call's own work, not a commit it merged in from the base.
+func TestABaseCommitTheCallMergedInFixesNothing(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.enter(t, implemented(t, f.task(t)), worker.Observing{})
+	gitRepo{t, task.Worktree()}.commit("work", "a.go", "package a\n")
+	var merged string
+	f.driveTurns(t, task, takingTurns(t,
+		replies(foundTwo),
+		func() string {
+			f.pushFromElsewhere(t, "main", "b.go", "package b\n")
+			f.mergeMainIn(t)
+			merged = gitRepo{t, f.origin}.git("rev-parse", "main")
+			return tookOne(worker.Commit(merged))
+		}))
+	want := "it says it took finding 1 in " + merged + ", which no call of this step made"
+	if ends := endsOf(t, task, worker.AddressingObserver{}); len(ends) == 0 || ends[0].Why != want {
+		t.Errorf("the addressing calls ended with %+v, want the first refused: %s", ends, want)
+	}
+}
+
 // crew show lists what the worker did about the observer's findings, from the
 // records: each one it declined, whole, with its reason.
 func TestShowListsTheFindingsAWorkerDeclined(t *testing.T) {
