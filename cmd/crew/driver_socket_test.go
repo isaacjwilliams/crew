@@ -32,7 +32,7 @@ func (d driver) mustListen(t *testing.T) *inbox {
 
 func (d driver) mustGive(t *testing.T, do string) givenOrder {
 	t.Helper()
-	g, err := d.give(order{do}, time.Now().Add(10*time.Second))
+	g, err := d.give(d.task, order{do}, time.Now().Add(10*time.Second))
 	if err != nil {
 		t.Fatalf("%s: %v", do, err)
 	}
@@ -81,14 +81,14 @@ func TestADriverAnswersEachOrderInTurn(t *testing.T) {
 
 func TestNoDriverTakesAnOrderWhenNoneListens(t *testing.T) {
 	d := socketDriver(t, t.TempDir())
-	if _, err := d.give(order{"anything"}, time.Now().Add(10*time.Second)); err != errNotTaken {
+	if _, err := d.give(d.task, order{"anything"}, time.Now().Add(10*time.Second)); err != errNotTaken {
 		t.Errorf("give fails with %v, want %v", err, errNotTaken)
 	}
 }
 
 func TestAStuckDriverDropsAnOrderItsCommandGaveUpOn(t *testing.T) {
 	d := socketDriver(t, t.TempDir())
-	path, err := d.socket()
+	path, err := d.driverSocket(d.task)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestAStuckDriverDropsAnOrderItsCommandGaveUpOn(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer listener.Close()
-	if _, err := d.give(order{"late"}, time.Now().Add(20*time.Millisecond)); err != errNotTaken {
+	if _, err := d.give(d.task, order{"late"}, time.Now().Add(20*time.Millisecond)); err != errNotTaken {
 		t.Fatalf("give fails with %v, want %v", err, errNotTaken)
 	}
 

@@ -84,7 +84,7 @@ func newInbox(listener net.Listener) *inbox {
 // listen starts to take orders for the task. Call it with the driver lock held, so
 // a socket that's there already is a dead driver's.
 func (d driver) listen() (*inbox, error) {
-	path, err := d.socket()
+	path, err := d.driverSocket(d.task)
 	if err != nil {
 		return nil, err
 	}
@@ -115,12 +115,12 @@ func (d driver) listen() (*inbox, error) {
 // bytes more.
 const maxSocketPath = 103
 
-// socket is the path of the socket the task's driver listens on: in the task's
-// runs folder, or under a short name in /tmp when that's too long. A command has
-// to find the driver's, whatever its own environment says. So it's never in
-// $TMPDIR, and it's the same however CREW_HOME spells the home.
-func (d driver) socket() (string, error) {
-	path, err := canonical(filepath.Join(d.runsDir(), "drive.sock"))
+// driverSocket is the path of the socket t's driver listens on: in the task's runs
+// folder, or under a short name in /tmp when that's too long. A command has to find
+// the driver's, whatever its own environment says. So it's never in $TMPDIR, and
+// it's the same however CREW_HOME spells the home.
+func (c *Crew) driverSocket(t Task) (string, error) {
+	path, err := canonical(filepath.Join(driver{Crew: c, task: t}.runsDir(), "drive.sock"))
 	if err != nil || len(path) <= maxSocketPath {
 		return path, err
 	}
@@ -224,11 +224,10 @@ type givenOrder struct {
 	lines *json.Decoder
 }
 
-// give hands o to the driver that runs d's task, in another process: d itself runs
-// nothing here, and holds no lock. It fails with errNotTaken when that driver
-// doesn't say by the deadline that it has the order.
-func (d driver) give(o order, deadline time.Time) (givenOrder, error) {
-	path, err := d.socket()
+// give hands o to the driver that runs t, in another process. It fails with
+// errNotTaken when that driver doesn't say by the deadline that it has the order.
+func (c *Crew) give(t Task, o order, deadline time.Time) (givenOrder, error) {
+	path, err := c.driverSocket(t)
 	if err != nil {
 		return givenOrder{}, err
 	}
@@ -237,7 +236,7 @@ func (d driver) give(o order, deadline time.Time) (givenOrder, error) {
 		return givenOrder{}, errNotTaken
 	}
 	conn.SetDeadline(deadline)
-	g := givenOrder{d.Crew, d.task, conn, json.NewDecoder(conn)}
+	g := givenOrder{c, t, conn, json.NewDecoder(conn)}
 	if g.handOver(o) != nil {
 		conn.Close()
 		return givenOrder{}, errNotTaken
