@@ -406,6 +406,65 @@ func TestDriverMakesAgainAWorktreeItWasStoppedMaking(t *testing.T) {
 	}
 }
 
+// What an unfinished setup left is removed only while the driver may work there,
+// and never a folder that git doesn't know, which may be someone's.
+func TestDriverRemovesNoFolderThatIsntItsToRemove(t *testing.T) {
+	for name, c := range map[string]struct {
+		but  func(t *testing.T, f testCrew, task Task)
+		says string
+	}{
+		"git doesn't list it": {func(t *testing.T, f testCrew, _ Task) {
+			aside := f.worktree() + "-aside"
+			if err := os.Rename(f.worktree(), aside); err != nil {
+				t.Fatal(err)
+			}
+			gitRepo{t, f.repo}.git("worktree", "prune")
+			if err := os.Rename(aside, f.worktree()); err != nil {
+				t.Fatal(err)
+			}
+		}, "something else is there: move it or remove it"},
+		"another crew command works in it": {func(t *testing.T, f testCrew, task Task) {
+			p, err := f.loadProject("p")
+			if err != nil {
+				t.Fatal(err)
+			}
+			held, err := f.worktreeLock(p, task)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { held.Close() })
+		}, "another crew command is working in " + testTask + "'s worktree"},
+		"another machine runs the crew": {func(t *testing.T, f testCrew, _ Task) {
+			writeFile(t, f.Crew, "laptop\n", "host")
+		}, "crew runs on laptop"},
+		"the task is over": {func(t *testing.T, f testCrew, _ Task) {
+			if err := cmdSet(f.Crew, []string{testTask, "status", "abandoned"}); err != nil {
+				t.Fatal(err)
+			}
+		}, "the task was abandoned"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, worker.AddressingObserver{})
+			f.set(t, task, "worktree", theirFolder)
+			add(t, task, Record{Payload: &WorktreeBegun{Host: f.Host}})
+			kept := filepath.Join(f.worktree(), "kept.txt")
+			if err := os.WriteFile(kept, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			c.but(t, f, task)
+
+			err := driver{Crew: f.Crew, task: task}.needWorktree()
+			if err == nil || !strings.Contains(err.Error(), c.says) {
+				t.Errorf("needWorktree = %v, want it to say %q", err, c.says)
+			}
+			if !exists(kept) {
+				t.Error("the driver removed the folder")
+			}
+		})
+	}
+}
+
 // A task that's over has no more work, so its last move brings back neither its
 // worktree nor the branch GitHub deleted.
 func TestDriverMakesNoWorktreeForATaskThatsOver(t *testing.T) {
