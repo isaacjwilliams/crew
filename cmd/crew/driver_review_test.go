@@ -571,7 +571,9 @@ func TestAReviewStopsWaitingForCodexOnceItsTaskIsOver(t *testing.T) {
 		}
 	})
 	synctest.Test(t, func(t *testing.T) {
-		if err := f.drive(task, a, stepPrompt); err != nil || len(f.fakes.codex.Received) != 1 {
+		// Not drive, whose socket would keep the bubble's clock from moving on.
+		d := driver{Crew: f.Crew, task: task, agent: a, prompt: stepPrompt}
+		if err := d.takeSteps(); err != nil || len(f.fakes.codex.Received) != 1 {
 			t.Errorf("the driver = %v after %d runs of Codex, want it done after one", err, len(f.fakes.codex.Received))
 		}
 	})

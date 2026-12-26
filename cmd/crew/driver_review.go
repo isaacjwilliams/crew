@@ -23,6 +23,9 @@ const reviewerTries = 2
 // review runs the reviewers of the task at p, which is at step, and records what
 // they return with the move it leads to.
 func (d driver) review(p taskPlace, step worker.Reviewing) error {
+	if d.carryOutOrders() { // before Codex starts, as call does before the Claude reviewer
+		return nil
+	}
 	earlier, err := d.writeEarlierReviews(p)
 	if err != nil {
 		return err
@@ -38,7 +41,8 @@ func (d driver) review(p taskPlace, step worker.Reviewing) error {
 // reviewer, and Codex beside it when CODEX_REVIEW is on. Neither is shown the
 // other's findings. earlier is the file of the PR's earlier reviews, or "" for
 // none. It gives no review when the Claude reviewer's call left the step
-// instead, by asking a question say, or once the user has ended the task.
+// instead, by asking a question say, or once the user has stopped or ended the
+// task.
 //
 // The Claude reviewer's report is on record, so it's there for the next driver
 // when this one stops. Codex's isn't, so the next driver runs Codex again.
@@ -98,7 +102,7 @@ func (d driver) runReviewers(p taskPlace, step worker.Reviewing, earlier string)
 	if err != nil || noReview {
 		return nil, err
 	}
-	if err := d.waitUnlessOver(codexDone); err != nil {
+	if stopped, err := d.waitForCodex(codexDone); err != nil || stopped {
 		return nil, err
 	}
 
@@ -130,15 +134,20 @@ func (d driver) dropReviewCopies() error {
 	return nil
 }
 
-// waitUnlessOver waits until done is closed, and fails once the task is over.
-func (d driver) waitUnlessOver(done <-chan struct{}) error {
+// waitForCodex waits until done is closed, and carries out the orders that come
+// (hear). It says when one of them stopped the task, and fails once the task is
+// over.
+func (d driver) waitForCodex(done <-chan struct{}) (stopped bool, err error) {
 	for {
 		select {
 		case <-done:
-			return nil
+			return false, nil
 		case <-time.After(readEvery):
 			if err := d.refuseIfOver(); err != nil {
-				return err
+				return false, err
+			}
+			if d.hear() {
+				return true, nil
 			}
 		}
 	}

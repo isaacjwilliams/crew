@@ -19,8 +19,13 @@ import (
 // sessionFor chooses, and has no deadline: a step runs for as long as its work
 // does.
 //
-// A step that has had its tries gets no call: crew asks what to do instead.
+// A step that has had its tries gets no call: crew asks what to do instead. When
+// commands have sent the driver orders, it carries those out and makes no call:
+// they may leave the task elsewhere, so its caller looks again.
 func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
+	if d.carryOutOrders() {
+		return nil
+	}
 	asks := step.Call()
 	tried := triesAt(p.records, p.entry, d.reads)
 	if tried.count >= maxTries {
@@ -100,7 +105,8 @@ func (d driver) mayCall() error {
 	return d.heldByLimit(p.Name)
 }
 
-// runsDir holds the output of the task's calls, and its drive.log.
+// runsDir holds the output of the task's calls, its drive.log and its driver's
+// socket.
 func (d driver) runsDir() string { return d.path("runs", d.task.Project(), d.task.ID()) }
 
 // spec is what the call on record runs as, but for its prompt and its schema. It
@@ -241,17 +247,27 @@ var endCallGroup = proc.Group.End
 
 // run starts the call spec describes, waits until it exits, and says how it
 // ended (reading.end), with what crew takes from its return. Once the task is
-// over, it ends the call without waiting for it to return (endIfOver). A call
-// that can't start has ended too: it failed. run fails only when crew can't read
-// what the call did, or can't end it, since then it can't say how it ended.
+// over, it ends the call without waiting for it to return (endIfOver). While the
+// call runs, run also carries out the orders that come (hear): a stop has it
+// interrupt the call and end it (endStopped), and drops what the call returns. A
+// call that can't start has ended too: it failed. run fails only when crew can't
+// read what the call did, or can't end it, since then it can't say how it ended.
 func (d driver) run(spec agent.Spec, read reading) (CallEnded, returned, error) {
 	call, err := d.start(spec)
 	if err != nil {
 		return CallEnded{Outcome: callFailed, Why: "it didn't start: " + err.Error()}, returned{}, nil
 	}
+	var endBy time.Time // set once the user has stopped the call
 	var endErr error
-	last, crash, err := lastReturn(d.agent, call, spec, nil, func(*callOutput) error {
+	last, crash, err := lastReturn(d.agent, call, spec, nil, func(said *callOutput) error {
 		endErr = d.endIfOver(spec.Group)
+		switch {
+		case endErr != nil:
+		case !endBy.IsZero():
+			endErr = endStopped(spec, said, endBy)
+		case !said.progress.Done() && d.hear(): // one that's done exits by itself, and orders wait until it has
+			endBy = interrupt(call)
+		}
 		return endErr
 	})
 	if endErr != nil {
@@ -261,6 +277,11 @@ func (d driver) run(spec agent.Spec, read reading) (CallEnded, returned, error) 
 		return CallEnded{}, returned{}, cantRead(spec, err)
 	}
 	ended, got := read.end(last, crash, spec)
+	if !endBy.IsZero() {
+		cut := stoppedByUser
+		cut.Turns, cut.Usage, cut.Exited = ended.Turns, ended.Usage, ended.Exited
+		return cut, returned{}, nil
+	}
 	return ended, got, nil
 }
 

@@ -34,6 +34,7 @@ type watchedAgent struct {
 	readAs   agent.Spec             // what the newest read was given
 	readErr  error                  // why crew can't read any call
 	exit     func(error) error      // what each call's Wait gives, from what the fake's gave
+	cut      func() error           // in place of each call's Interrupt
 	running  bool
 	left     bool // the newest call's driver died while it ran (leavesNextCall)
 }
@@ -98,6 +99,13 @@ func (c watchedCall) Wait() error {
 		return c.a.exit(err)
 	}
 	return err
+}
+
+func (c watchedCall) Interrupt() error {
+	if c.a.cut != nil {
+		return c.a.cut()
+	}
+	return c.Call.Interrupt()
 }
 
 // The ways a watched call exits, for watchedAgent.exit.
