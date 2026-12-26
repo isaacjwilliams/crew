@@ -147,7 +147,9 @@ func TestAnOrderGivenUpOnAsItsTakenIsNeverDone(t *testing.T) {
 	if !in.closeIfEmpty() {
 		t.Error("the driver would do an order whose command gave up")
 	}
-	t.Logf("%d orders taken, %d given up on", taken, gaveUp)
+	if taken == 0 || gaveUp == 0 {
+		t.Errorf("%d orders were taken and %d given up on, want some of each", taken, gaveUp)
+	}
 }
 
 // halfGiven is an order the driver says it has, whose command has yet to say that
