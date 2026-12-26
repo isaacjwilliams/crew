@@ -689,7 +689,7 @@ func TestADefectIsOpenFromTheLastReviewThatLeftIt(t *testing.T) {
 		"fixed, then left":                {[][]testFinding{{fix("")}, {left("1.1")}}, 2},
 		"fixed, with some left undone":    {[][]testFinding{{partlyFixed("")}}, 0},
 		"repeated twice, the second left": {[][]testFinding{{left("")}, {fix("1.1"), left("1.1")}}, 2},
-		"left, and matched with another":  {[][]testFinding{{left(""), left("").sameAs(1)}}, 1},
+		"repeated twice, the first left":  {[][]testFinding{{left("")}, {left("1.1"), fix("1.1")}}, 2},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var rs testRecords
