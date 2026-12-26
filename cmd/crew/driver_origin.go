@@ -264,7 +264,8 @@ func waitIfDiverged(wt, branch, here, there string) error {
 
 // pushBranch pushes the task's branch when origin's, as last fetched, lacks
 // commits it has, unless the two have diverged. It pushes only from the task's
-// worktree, where the repo's hooks check the code being pushed (forcePush).
+// finished worktree, where the repo's hooks check the code being pushed
+// (forcePush).
 func (d driver) pushBranch() error {
 	p, err := d.loadProject(d.task.Project())
 	if err != nil {
@@ -281,14 +282,18 @@ func (d driver) pushBranch() error {
 	if err := waitIfDiverged(repo, branch, here, there); err != nil {
 		return err
 	}
-	wt := p.worktreeOf(d.task)
-	switch {
-	case wt != "":
-		return d.pushCommit(wt, branch, here, there)
-	case !holds(repo, there, here):
-		return worktreeWait(branch + " has commits origin lacks, and there's no worktree here to push them from")
+	if holds(repo, there, here) {
+		return nil
 	}
-	return nil
+	records, err := d.task.Records()
+	if err != nil {
+		return err
+	}
+	wt := d.finishedWorktree(p, records)
+	if wt == "" {
+		return worktreeWait(branch + " has commits origin lacks, and no finished worktree here to push them from")
+	}
+	return d.pushCommit(wt, branch, here, there)
 }
 
 // pushCommit moves origin's copy of branch, the task's when its caller read it

@@ -445,6 +445,46 @@ func TestDriverLeavesAWorktreeThatsHereAsItIs(t *testing.T) {
 	}
 }
 
+// The worktree that a task left here before it moved away is its own again only
+// on its branch. On another, someone else may be using it.
+func TestDriverTakesNoWorktreeThatsOnAnotherBranch(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.AddressingObserver{})
+	origins := f.originsBranch(t)
+	wt := gitRepo{t, f.worktree()}
+	wt.commit("ours", "ours.txt", "ours")
+	wt.git("switch", "-q", "-c", "another")
+	f.set(t, task, "worktree", theirFolder)
+
+	a := watched(t)
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.started) > 0 || task.Worktree() != theirFolder {
+		t.Errorf("the driver started %d calls, and the task's worktree is %s; want none, and it still %s", len(a.started), task.Worktree(), theirFolder)
+	}
+	if on, now := wt.git("symbolic-ref", "--short", "HEAD"), f.originsBranch(t); on != "another" || now != origins {
+		t.Errorf("the worktree is on %s and origin's branch at %s, want them still on another and at %s", on, now, origins)
+	}
+	if want := "the worktree isn't on the task's branch, " + testBranch; !strings.Contains(f.driveLog(t), want) {
+		t.Errorf("drive.log holds\n%s\nwant it to say %q", f.driveLog(t), want)
+	}
+}
+
+// A restack that crew was stopped in leaves the worktree on no branch, and
+// settling it in the worktree puts that right.
+func TestDriverTakesBackAWorktreeWithAStoppedRestack(t *testing.T) {
+	f, task := baseCheckedTask(t, true)
+	onto, base := parentMoves[0].move(t, f)
+	f.enter(t, task, worker.Observing{})
+	f.stoppedRestackBy(t, task, byCrewDrive, onto, base, restackStops[0].stop)
+	f.set(t, task, "worktree", theirFolder)
+	if to := f.driveOn(t, task); to != "observing" {
+		t.Fatalf("the driver came to the work of %q, want observing; drive.log holds\n%s", to, f.driveLog(t))
+	}
+	f.wantWorktree(t, task, f.originsBranch(t))
+}
+
 // The return of a call whose worktree has gone since is held to the commits on
 // the branch, so the worktree comes back before the return is taken.
 func TestDriverMakesTheWorktreeBeforeItTakesAReturnAnotherLeft(t *testing.T) {
@@ -474,7 +514,7 @@ func TestDriverPushesNothingWithoutTheWorktree(t *testing.T) {
 	if now := f.originsBranch(t); now != origins {
 		t.Errorf("origin's branch moved to %s, want it still at %s", now, origins)
 	}
-	if want := testBranch + " has commits origin lacks, and there's no worktree here"; !strings.Contains(f.driveLog(t), want) {
+	if want := testBranch + " has commits origin lacks, and no finished worktree here"; !strings.Contains(f.driveLog(t), want) {
 		t.Errorf("drive.log holds\n%s\nwant it to say %q", f.driveLog(t), want)
 	}
 
@@ -483,5 +523,24 @@ func TestDriverPushesNothingWithoutTheWorktree(t *testing.T) {
 	f.driveOn(t, task)
 	if now, here := f.originsBranch(t), (gitRepo{t, f.worktree()}).git("rev-parse", "HEAD"); now != here {
 		t.Errorf("origin's branch is at %s, want the worktree's %s pushed", now, here)
+	}
+}
+
+// The repo's pre-push hooks may need what a worktree's setup makes, so nothing is
+// pushed from one whose setup failed.
+func TestDriverPushesNothingFromAWorktreeWhoseSetupFailed(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.AddressingObserver{})
+	origins := f.originsBranch(t)
+	gitRepo{t, f.worktree()}.commit("ours", "ours.txt", "ours")
+	f.losesItsFolder(t)
+	gitHook(t, f.repo, "post-checkout", "exit 1")
+	for range 2 { // the second driver finds the folder the first one left
+		if err := f.driveWith(task, watched(t)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if now := f.originsBranch(t); now != origins || !exists(f.worktree()) {
+		t.Errorf("origin's branch is at %s, and the failed setup left its folder: %v; want it still at %s, and true", now, exists(f.worktree()), origins)
 	}
 }

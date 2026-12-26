@@ -39,8 +39,7 @@ func (d driver) needWorktree() error {
 	if err != nil {
 		return fail("%v", err)
 	}
-	begun, unfinished := unfinishedWorktree(records, d.Host) // begun is empty with none
-	if !unfinished && p.isWorktree(d.task.Worktree()) {
+	if d.finishedWorktree(p, records) != "" {
 		return nil
 	}
 	held, err := d.worktreeLock(p, d.task)
@@ -57,6 +56,7 @@ func (d driver) needWorktree() error {
 		return err
 	}
 	wt := p.taskWorktree(d.task)
+	begun, unfinished := unfinishedWorktree(records, d.Host) // begun is empty with none
 	if unfinished {
 		if err := d.removeUnfinished(p, wt); err != nil {
 			return err
@@ -68,6 +68,12 @@ func (d driver) needWorktree() error {
 	leftHere := d.task.Worktree() != "" && p.isWorktree(wt)
 	if exists(wt) && !leftHere {
 		return worktreeWait(fmt.Sprintf("crew makes it at %s, and something else is there: move it or remove it", wt))
+	}
+	// A stopped restack leaves it on no branch until the driver settles that.
+	if _, restacking := openRestack(records); leftHere && !restacking {
+		if err := onBranch(wt, d.task.Branch()); err != nil {
+			return worktreeWait(fmt.Sprintf("crew can't use %s: %v", wt, err))
+		}
 	}
 	if err := d.bringBranch(p); err != nil {
 		return err
@@ -199,10 +205,18 @@ func (d driver) setKey(key, value, what string, also ...Payload) error {
 	return nil
 }
 
+// finishedWorktree is the worktree the task has on record, or "" when it isn't on
+// this machine or its setup here hasn't finished. Calls and pushes run only there.
+func (d driver) finishedWorktree(p *Project, records []Record) string {
+	if _, unfinished := unfinishedWorktree(records, d.Host); unfinished || !p.isWorktree(d.task.Worktree()) {
+		return ""
+	}
+	return d.task.Worktree()
+}
+
 // worktreeOf is t's worktree on this machine, or "" when it has none: the one it
 // records, or one at this machine's path when that isn't here. It's where the
-// task's branch may be checked out, so use it, not t.Worktree(), for work on the
-// branch before needWorktree has run.
+// task's branch may be checked out, so moving the branch has to go through it.
 func (p *Project) worktreeOf(t Task) string {
 	for _, wt := range []string{t.Worktree(), p.taskWorktree(t)} {
 		if p.isWorktree(wt) {
