@@ -181,8 +181,9 @@ func TestAStackedTasksConflictRoundWaitsForItsRestack(t *testing.T) {
 	f.wantOnOrigin(t, base)
 }
 
-// A return that doesn't settle the conflict is refused with every reason. The task
-// stays where it is, so its tries count up to the limit, and then the lead is asked.
+// A return that doesn't settle the conflict is refused with every reason, and none of
+// it reaches origin. The task stays where it is, so its tries count up to the limit, and
+// then the lead is asked.
 func TestAWrongResolutionIsRefusedUpToTheLimit(t *testing.T) {
 	for name, ready := range settlings {
 		t.Run(name, func(t *testing.T) {
@@ -192,7 +193,12 @@ func TestAWrongResolutionIsRefusedUpToTheLimit(t *testing.T) {
 				return returning(worker.Resolved{Head: s.f.resolving(t, s.task).Conflict.Was}) // where the branch was
 			}
 			a := takingTurns(t, slices.Repeat([]func() string{wrong}, maxTries+1)...)
+			before := s.f.originsBranch(t)
 			s.f.driveTurns(t, s.task, a)
+			s.f.driveTurns(t, s.task, a) // finds nothing to do until the question is answered
+			if after := s.f.originsBranch(t); after != before {
+				t.Errorf("origin's branch moved from %s to %s, which crew refused", before, after)
+			}
 			if len(a.started) != maxTries {
 				t.Errorf("crew made %d calls, want %d", len(a.started), maxTries)
 			}

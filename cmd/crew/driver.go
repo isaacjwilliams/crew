@@ -50,7 +50,7 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 	defer held.Close()
 	d := driver{Crew: c, task: t, agent: a, prompt: prompt}
 	// Before the first step, so its work starts from what origin has; and on
-	// every way out, so no step's work stays only on this machine.
+	// every way out, so no finished step's work stays only on this machine.
 	d.syncWithOrigin()
 	defer d.syncWithOrigin()
 	for {

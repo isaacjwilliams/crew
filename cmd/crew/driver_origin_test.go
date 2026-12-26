@@ -95,6 +95,39 @@ func TestDriverPushesTheBranchOnEveryWayOut(t *testing.T) {
 	}
 }
 
+// While a conflict is unsettled, origin gets the work from before it, and nothing a call
+// has done since. Commits origin's branch gained meanwhile stay.
+func TestDriverPushesOnlyTheWorkFromBeforeAnUnsettledConflict(t *testing.T) {
+	resolving := func(was string) worker.Resolving {
+		return worker.Resolving{Conflict: worker.Conflict{Was: worker.Commit(was)}, Then: worker.Observing{}}
+	}
+	for name, at := range map[string]func(was string) worker.Step{
+		"while a call settles it": func(was string) worker.Step { return resolving(was) },
+		"while a question waits":  func(was string) worker.Step { return worker.Blocked{Question: "q1", Then: resolving(was)} },
+		"while the user stops it": func(was string) worker.Step { return worker.Stopped{Then: resolving(was)} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.task(t)
+			wt := gitRepo{t, task.Worktree()}
+			was := wt.commit("from before the conflict", "a.txt", "a")
+			f.enter(t, task, at(was))
+			wt.commit("the call's", "a.txt", "half settled")
+			d := driver{Crew: f.Crew, task: task}
+			d.syncWithOrigin()
+			if got := f.originsBranch(t); got != was {
+				t.Errorf("origin's branch is at %s, want %s, from before the conflict\ndrive.log:\n%s", got, was, f.driveLog(t))
+			}
+			f.pushFromElsewhere(t, testBranch, "b.txt", "settled by hand")
+			theirs := f.originsBranch(t)
+			d.syncWithOrigin()
+			if got := f.originsBranch(t); got != theirs {
+				t.Errorf("origin's branch is at %s, want %s, which someone pushed", got, theirs)
+			}
+		})
+	}
+}
+
 // A branch origin already has whole is pushed no more.
 func TestDriverPushesNothingOriginHas(t *testing.T) {
 	f := newTestCrew(t, "git")

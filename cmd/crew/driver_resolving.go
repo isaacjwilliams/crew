@@ -2,8 +2,9 @@ package main
 
 // Resolving, the step for a merge of the base, or a move of the branch onto it,
 // that crew couldn't make itself. Its call does that, and crew checks where it
-// left the branch. The next step's base check pushes the branch and points the PR
-// at its base.
+// left the branch. Until that holds, nothing the call did goes to origin
+// (syncWithOrigin). Then the next step's base check pushes the branch and points the
+// PR at its base.
 
 import (
 	"errors"
