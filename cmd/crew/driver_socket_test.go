@@ -135,7 +135,7 @@ func halfGiven(t *testing.T, in *inbox) (command net.Conn, lines *json.Decoder) 
 	command, conn := net.Pipe()
 	t.Cleanup(func() { command.Close() })
 	go in.receive(conn)
-	json.NewEncoder(command).Encode(order{"half given"})
+	json.NewEncoder(command).Encode(order{doStop})
 	lines = json.NewDecoder(command)
 	if err := lines.Decode(&orderReply{}); err != nil {
 		t.Fatalf("the driver doesn't say it has the order: %v", err)
@@ -166,8 +166,9 @@ func TestACommandThatCantSayItKnowsGivesUp(t *testing.T) {
 
 func TestADriverWaitsForAnOrderItSaidItHas(t *testing.T) {
 	for name, goesOn := range map[string]func(*inbox) bool{
-		"before it exits":      (*inbox).closeIfEmpty,
-		"before its next call": func(in *inbox) bool { return !in.hasOrders() },
+		"before it exits":                           (*inbox).closeIfEmpty,
+		"before its next call":                      func(in *inbox) bool { return !in.hasOrders() },
+		"before it leaves what a call left running": func(in *inbox) bool { return !in.holdsStop() },
 	} {
 		t.Run(name, func(t *testing.T) {
 			in := socketDriver(t, t.TempDir()).mustListen(t)
@@ -185,6 +186,41 @@ func TestADriverWaitsForAnOrderItSaidItHas(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestADriverFindsAStopBehindAnotherOrder(t *testing.T) {
+	d := socketDriver(t, t.TempDir())
+	in := d.mustListen(t)
+	d.mustGive(t, doRelease)
+	if in.holdsStop() {
+		t.Error("the driver takes a release for a stop")
+	}
+	d.mustGive(t, doStop)
+	if !in.holdsStop() {
+		t.Error("the driver doesn't find the stop behind the release")
+	}
+}
+
+// An order wakes a driver that sleeps, once: its next sleep lasts its time, even with
+// the order unanswered.
+func TestAnOrderWakesASleepingDriverOnce(t *testing.T) {
+	d := socketDriver(t, t.TempDir())
+	in := d.mustListen(t)
+	woke := make(chan struct{})
+	go func() { in.sleepUntilOrdered(time.Hour); close(woke) }()
+	d.mustGive(t, doStop)
+	select {
+	case <-woke:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the driver sleeps on")
+	}
+
+	const nap = 20 * time.Millisecond
+	start := time.Now()
+	in.sleepUntilOrdered(nap)
+	if slept := time.Since(start); slept < nap {
+		t.Errorf("the driver slept %s, want %s", slept, nap)
 	}
 }
 

@@ -214,15 +214,23 @@ func (in *inbox) hasOrders() bool {
 	return has
 }
 
-// holdsStop says whether the inbox holds a stop to answer.
+// holdsStop says whether the inbox holds a stop to answer, once it's clear whether one
+// is on its way.
 func (in *inbox) holdsStop() bool {
 	if in == nil {
 		return false
 	}
 	in.mu.Lock()
 	defer in.mu.Unlock()
-	in.awaitOrder()
-	return slices.ContainsFunc(in.orders, func(o takenOrder) bool { return o.Do == doStop })
+	for {
+		if slices.ContainsFunc(in.orders, func(o takenOrder) bool { return o.Do == doStop }) {
+			return true
+		}
+		if in.handovers == 0 {
+			return false
+		}
+		in.handoverEnds.Wait()
+	}
 }
 
 // sleepUntilOrdered waits until an order has come since the last sleepUntilOrdered, or for limit at
