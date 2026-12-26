@@ -146,18 +146,25 @@ func TestLatestOfDefect(t *testing.T) {
 	}
 	notARepeat := raised("1.1")
 	notARepeat.Outcome.Repeat = false
+	matched := func(repeats string) testFinding { return raised(repeats).sameAs(1) }
 	for name, c := range map[string]struct {
 		since       [][]testFinding // the findings of reviews 2, 3, …, after 1.1
 		named, want string
 	}{
-		"raised once":                       {nil, "1.1", "1.1"},
-		"another defect raised since":       {[][]testFinding{{raised("")}}, "1.1", "1.1"},
-		"raised again":                      {[][]testFinding{{raised(""), raised("1.1")}}, "1.1", "2.2"},
-		"a repeat of a repeat":              {[][]testFinding{{raised("1.1")}, {raised("2.1")}}, "1.1", "3.1"},
-		"two repeats of the first":          {[][]testFinding{{raised("1.1")}, {raised("1.1")}}, "2.1", "3.1"},
-		"a repeat its author found is none": {[][]testFinding{{notARepeat}}, "1.1", "1.1"},
-		"the second of two in one review":   {[][]testFinding{{raised("1.1"), raised("1.1")}}, "1.1", "2.2"},
-		"named by the first of those two":   {[][]testFinding{{raised("1.1"), raised("1.1")}}, "2.1", "2.2"},
+		"raised once":                                  {nil, "1.1", "1.1"},
+		"another defect raised since":                  {[][]testFinding{{raised("")}}, "1.1", "1.1"},
+		"raised again":                                 {[][]testFinding{{raised(""), raised("1.1")}}, "1.1", "2.2"},
+		"a repeat of a repeat":                         {[][]testFinding{{raised("1.1")}, {raised("2.1")}}, "1.1", "3.1"},
+		"two repeats of the first":                     {[][]testFinding{{raised("1.1")}, {raised("1.1")}}, "2.1", "3.1"},
+		"a repeat its author found is none":            {[][]testFinding{{notARepeat}}, "1.1", "1.1"},
+		"the second of two in one review":              {[][]testFinding{{raised("1.1"), raised("1.1")}}, "1.1", "2.2"},
+		"named by the first of those two":              {[][]testFinding{{raised("1.1"), raised("1.1")}}, "2.1", "2.2"},
+		"matched with one that repeats it":             {[][]testFinding{{raised("1.1"), matched("")}}, "1.1", "2.1"},
+		"a repeat its match alone marks":               {[][]testFinding{{raised(""), matched("1.1")}}, "1.1", "2.1"},
+		"a repeat of a matched finding":                {[][]testFinding{{raised(""), matched("")}, {raised("2.2")}}, "2.1", "3.1"},
+		"of two that matched ones repeat, the first":   {[][]testFinding{{raised("")}, {raised("1.1"), matched("2.1")}}, "1.1", "3.1"},
+		"of two that matched ones repeat, the second":  {[][]testFinding{{raised("")}, {raised("1.1"), matched("2.1")}}, "2.1", "3.1"},
+		"raised again since matched ones repeated two": {[][]testFinding{{raised("")}, {raised("1.1"), matched("2.1")}, {raised("3.1")}}, "2.1", "4.1"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var rs testRecords
@@ -175,7 +182,7 @@ func TestLatestOfDefect(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := latestOfDefect(reviews, named).ID; got != ids[c.want] {
+			if got := latestOfDefect(recordedReviews(rs), named.ID).ID; got != ids[c.want] {
 				t.Errorf("the latest finding of %s's defect is %s, want %s of %v", c.named, got, c.want, ids)
 			}
 		})
@@ -200,7 +207,7 @@ func TestARepeatIsFlipped(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var rs testRecords
 			rs.review(t, "2026-11-20 10:00", AutomatedReview{Number: 1, Reviewers: reviewers}, c.earlier)
-			earlier := reviewRecords(rs)[0].findings[0]
+			earlier := recordedReviews(rs)[0].Findings[0]
 			if got := (Finding{Severity: c.severity, PreExisting: true}).repeating(earlier); got.Flipped != c.want || got.Repeats != earlier.ID || !got.PreExisting {
 				t.Errorf("it's recorded as %+v, want it flipped: %v, a repeat of %s and still pre-existing", got, c.want, earlier.ID)
 			}

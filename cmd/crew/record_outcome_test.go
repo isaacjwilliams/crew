@@ -25,6 +25,7 @@ func TestOutcomeRecordRefusals(t *testing.T) {
 		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","verdict":"agree"}`:                           "an outcome record has both the author's verdict and its severity, or neither",
 		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","severity":"nitpick"}`:                        "an outcome record has both the author's verdict and its severity, or neither",
 		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","flipped":true}`:                              "an outcome record keeps its finding's labels only with a verdict",
+		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","same_as":"bbbbbbbb"}`:                        "an outcome record says its finding is one defect with another only with a verdict",
 		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","verdict":"maybe","severity":"nitpick"}`:      "'maybe' isn't a verdict crew knows: give one of agree, disagree or uncertain",
 		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","verdict":"agree","severity":"urgent"}`:       "'urgent' isn't a severity crew knows: give one of must fix, should fix, fix later, nitpick, withdrawn, disputed or uncertain",
 		`"outcome":{"finding":"aaaaaaaa","kind":"recorded","text":"recorded","verdict":"agree","severity":"disputed"}`:     "the verdict 'agree' goes with the severity must fix, should fix, fix later or nitpick, not disputed",
@@ -90,11 +91,14 @@ func TestReturnedOutcomeIsToldFromItsFields(t *testing.T) {
 		{`"kind":"left for the user","why":"it grew","approach":{"decided":"changed","why":"one lock"}`, "left for the user: it grew; approach changed: one lock"},
 	} {
 		var o worker.Outcome
-		if err := json.Unmarshal([]byte(`{"finding":1,"verdict":"agree","severity":"nitpick","flipped":true,"pre_existing":true,"repeat":true,`+tt.returned+`}`), &o); err != nil {
+		if err := json.Unmarshal([]byte(`{"finding":2,"same_as":1,"verdict":"agree","severity":"nitpick","flipped":true,"pre_existing":true,"repeat":true,`+tt.returned+`}`), &o); err != nil {
 			t.Fatal(err)
 		}
-		got := returnedOutcome("f1", o)
-		want := &FindingOutcome{Finding: "f1", Kind: Outcome(o.Kind), Handling: o.Handling, Verdict: VerdictAgree, Severity: SeverityNitpick, Flipped: true, PreExisting: true, Repeat: true}
+		got, err := returnedOutcome(map[int]string{1: "f1", 2: "f2"}, o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := &FindingOutcome{Finding: "f2", SameAs: "f1", Kind: Outcome(o.Kind), Handling: o.Handling, Verdict: VerdictAgree, Severity: SeverityNitpick, Flipped: true, PreExisting: true, Repeat: true}
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: recorded as %+v, want %+v", tt.returned, got, want)
 		}
@@ -104,6 +108,13 @@ func TestReturnedOutcomeIsToldFromItsFields(t *testing.T) {
 		if sentence := got.sentence(); sentence != tt.sentence {
 			t.Errorf("%s: told as %q, want %q", tt.returned, sentence, tt.sentence)
 		}
+	}
+}
+
+func TestReturnedOutcomeRefusesAMatchWithNoFinding(t *testing.T) {
+	_, err := returnedOutcome(map[int]string{1: "f1", 2: "f2"}, worker.Outcome{Finding: 2, SameAs: 7})
+	if want := "finding 2 is matched with finding 7, which the review doesn't have"; err == nil || err.Error() != want {
+		t.Errorf("returnedOutcome: %v, want %s", err, want)
 	}
 }
 
@@ -266,5 +277,29 @@ func TestStillOpenOutcomeKeepsTheRepeatLabel(t *testing.T) {
 	}
 	if err := (&FindingOutcome{Finding: "f1", Kind: OutcomeLeftForUser, Handling: o.Handling, Text: "left for the user: still open from review 1"}).checkAmong(byID); err != nil {
 		t.Errorf("with no verdict: %v", err)
+	}
+}
+
+// The author matches a finding only with an earlier one of the same review.
+func TestAMatchIsAnEarlierFindingOfTheReview(t *testing.T) {
+	byID := map[string]Record{"r2": {ID: "r2", Payload: &AutomatedReview{Number: 2}}}
+	for id, f := range map[string]Finding{"f11": {Review: "r1", Number: 1}, "f21": {Review: "r2", Number: 1}, "f22": {Review: "r2", Number: 2}, "f23": {Review: "r2", Number: 3}} {
+		byID[id] = Record{ID: id, Payload: &f}
+	}
+	for sameAs, want := range map[string]string{
+		"f21": "",
+		"f11": "it says its finding, f22, is one defect with f11, which isn't an earlier finding of the same review",
+		"f22": "it says its finding, f22, is one defect with f22, which isn't an earlier finding of the same review",
+		"f23": "it says its finding, f22, is one defect with f23, which isn't an earlier finding of the same review",
+		"r2":  "it says its finding, f22, is one defect with r2, which isn't an earlier finding of the same review",
+	} {
+		o := FindingOutcome{Finding: "f22", Kind: OutcomeRecorded, Verdict: VerdictAgree, Severity: SeverityNitpick, SameAs: sameAs}
+		got := ""
+		if err := o.checkAmong(byID); err != nil {
+			got = err.Error()
+		}
+		if got != want {
+			t.Errorf("matched with %s: %q, want %q", sameAs, got, want)
+		}
 	}
 }

@@ -144,6 +144,29 @@ func TestReviewLinesShowAReviewersWords(t *testing.T) {
 	}
 }
 
+// A defect both reviewers raised is listed once, with what each of them wrote and
+// what the user decided on either.
+func TestReviewLinesShowAMatchedDefectOnce(t *testing.T) {
+	var rs testRecords
+	first := fixed(SeverityMustFix, "a nil map")
+	first.Reviewer, first.Place, first.Text = reviewerClaude, "b.go:7", "It panics."
+	other := fixed(SeverityMustFix, "a panic on start")
+	other.Reviewer, other.Text, other.decision = reviewerCodex, "The map is nil.", "fix it"
+	other.Finding.Severity = SeverityShouldFix
+	rs.review(t, "2026-12-01 10:00", AutomatedReview{Number: 1, Reviewers: reviewers}, first, other.sameAs(1))
+	want := []string{
+		"  - 1.1 [must fix; its reviewers said must fix and should fix] a nil map: fixed in abc1234",
+		"    - claude, at b.go:7:",
+		"      > It panics.",
+		"    - codex, as 1.2 [should fix] a panic on start:",
+		"      > The map is nil.",
+		"    - the user decided: fix it",
+	}
+	if got := reviewLines(reviewRecords(rs))[1:]; !slices.Equal(got, want) {
+		t.Errorf("reviewLines =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
 // When crew can't read a task's records, crew show still prints the whole task,
 // and says so under Automated reviews.
 func TestTaskWithRecordsUnreadableReviews(t *testing.T) {

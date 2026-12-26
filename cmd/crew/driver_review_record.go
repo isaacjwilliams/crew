@@ -40,7 +40,7 @@ func (d driver) recordReview(step worker.Reviewing, reviewed worker.Reviewed) er
 				review.Number, review.Replaces = newest.AutomatedReview().Number, newest.ID
 			}
 		}
-		id, reviews := add(&review).ID, wholeReviews(records)
+		id, reviews, judged := add(&review).ID, wholeReviews(records), recordedReviews(records)
 		for i, f := range reviewed.Findings {
 			finding := Finding{Review: id, Number: i + 1, Title: oneLine(f.Title), Severity: Severity(f.Severity),
 				Reviewer: f.Reviewer, Place: f.Place, Text: f.Text, PreExisting: f.PreExisting}
@@ -49,7 +49,7 @@ func (d driver) recordReview(step worker.Reviewing, reviewed worker.Reviewed) er
 				if err != nil {
 					return err
 				}
-				finding = finding.repeating(latestOfDefect(reviews, named))
+				finding = finding.repeating(latestOfDefect(judged, named.ID))
 			}
 			add(&finding)
 		}
@@ -69,34 +69,38 @@ func reviewMove(step worker.Reviewing, reviewed worker.Reviewed) stepMove {
 	return stepMove{"Clean", step.Clean(reviewed)}
 }
 
-// latestOfDefect is the last finding raised of the defect that named, a finding of
-// reviews, is about, since how that one was settled is what stands. Findings that
-// lead back, repeat by repeat, to the same first finding are of one defect. A mark
-// the author rejected doesn't count: judged leaves it out.
-// reviews go oldest first, so what a finding repeats is always in first already.
-func latestOfDefect(reviews []recordedReview, named recordedFinding) recordedFinding {
-	first := map[string]string{} // a finding's ID → the first finding of its defect
-	latest := named
+// latestOfDefect is the last finding raised of the defect that the finding named, by
+// its ID, is about, since how that one was settled is what stands. When the last
+// review to raise it has several matched findings of it, that's the first of them.
+// Findings are of one defect when one repeats the other or the author matched them,
+// however many steps that takes. A mark the author rejected doesn't count: judged leaves it out.
+// reviews go oldest first.
+func latestOfDefect(reviews []AutomatedReview, named string) Finding {
+	latest := map[string]Finding{} // a finding's ID → the last finding raised of its defect
 	for _, review := range reviews {
-		for _, f := range review.findings {
-			first[f.ID] = f.ID
-			if repeats := f.judged().Repeats; repeats != "" {
-				first[f.ID] = first[repeats]
+		for _, f := range review.Findings {
+			var superseded []string // the last findings, before f, of the defects it repeats
+			for _, one := range f.ofDefect() {
+				if last, repeats := latest[one.Repeats]; repeats {
+					superseded = append(superseded, last.ID)
+				}
+				latest[one.ID] = f
 			}
-			if first[f.ID] == first[named.ID] {
-				latest = f
+			for id, last := range latest {
+				if slices.Contains(superseded, last.ID) {
+					latest[id] = f
+				}
 			}
 		}
 	}
-	return latest
+	return latest[named]
 }
 
 // repeating is the finding f as a repeat of earlier. It's flipped when it's held at
 // must fix or should fix after earlier was settled as not a defect.
-func (f Finding) repeating(earlier recordedFinding) Finding {
-	was := earlier.judged()
+func (f Finding) repeating(earlier Finding) Finding {
 	f.Repeats = earlier.ID
-	f.Flipped = f.mustOrShouldFix() && (was.Outcome.Kind == OutcomeNotADefect || was.Severity == SeverityWithdrawn)
+	f.Flipped = f.mustOrShouldFix() && (earlier.Outcome.Kind == OutcomeNotADefect || earlier.Severity == SeverityWithdrawn)
 	return f
 }
 
@@ -116,7 +120,8 @@ func (d driver) writeEarlierReviews(p taskPlace) (string, error) {
 }
 
 // earlierReviews tells of each whole review in records, oldest first: its findings in
-// their reviewers' words, and how each was settled. A finding crew finding recorded
+// their reviewers' words, and how each was settled. Findings the author matched are
+// told apart, since each has its reviewer's own words. A finding crew finding recorded
 // has no words here, since they're only in the task file. The format is the one the
 // pr-review skill's step 3 gives, less a withdrawn finding's replies, which no
 // record holds: change both.

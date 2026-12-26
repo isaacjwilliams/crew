@@ -151,7 +151,7 @@ func TestAFixLeadsToItsMoveWithoutItsCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	next, err := got.next(driver{Crew: f.Crew, task: task})
+	next, _, err := got.next(driver{Crew: f.Crew, task: task})
 	if want := (stepMove{"Fixed", worker.GatheringEvidence{ReviewOwed: true}}); err != nil || next != want {
 		t.Errorf("the fix leads to %+v (%v), want %+v", next, err, want)
 	}

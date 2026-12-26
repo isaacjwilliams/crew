@@ -34,6 +34,12 @@ type FindingOutcome struct {
 	Flipped     bool `json:"flipped,omitempty"`
 	PreExisting bool `json:"pre_existing,omitempty"`
 	Repeat      bool `json:"repeat,omitempty"`
+
+	// SameAs is the ID of the record of the finding this one is one defect with, an
+	// earlier one of the same review, when the author matched them. Only an outcome
+	// AddressingReview returned has it (returnedOutcome). Code that reads findings
+	// joins the two (recordedReview.defects).
+	SameAs string `json:"same_as,omitempty"`
 }
 
 // approaches are what the author can decide about the approach an earlier fix took.
@@ -43,15 +49,19 @@ func init() { registerPayload("outcome", &FindingOutcome{}) }
 
 func (r Record) Outcome() *FindingOutcome { p, _ := r.Payload.(*FindingOutcome); return p }
 
-// returnedOutcome is the record of o, which AddressingReview returned for the
-// finding whose record's ID is finding. Nothing calls it until crew runs
-// AddressingReview.
-func returnedOutcome(finding string, o worker.Outcome) *FindingOutcome {
+// returnedOutcome is the record of o, which AddressingReview returned for a finding
+// of the review whose findings' records have these ids, by number. It refuses a match
+// with a number the review doesn't have, which would read as no match. Nothing calls
+// it until crew runs AddressingReview.
+func returnedOutcome(ids map[int]string, o worker.Outcome) (*FindingOutcome, error) {
+	if o.SameAs != 0 && ids[o.SameAs] == "" {
+		return nil, fmt.Errorf("finding %d is matched with finding %d, which the review doesn't have", o.Finding, o.SameAs)
+	}
 	return &FindingOutcome{
-		Finding: finding, Kind: Outcome(o.Kind), Handling: o.Handling,
+		Finding: ids[o.Finding], SameAs: ids[o.SameAs], Kind: Outcome(o.Kind), Handling: o.Handling,
 		Verdict: Verdict(o.Verdict), Severity: Severity(o.Severity),
 		Flipped: o.Flipped, PreExisting: o.PreExisting, Repeat: o.Repeat,
-	}
+	}, nil
 }
 
 // inWords: crew outcome recorded the outcome, in the worker's own words.
@@ -198,6 +208,8 @@ func (o *FindingOutcome) checkVerdict() error {
 		return errors.New("an outcome record has both the author's verdict and its severity, or neither")
 	case o.Verdict == "" && (o.Flipped || o.PreExisting || o.Repeat):
 		return errors.New("an outcome record keeps its finding's labels only with a verdict")
+	case o.Verdict == "" && o.SameAs != "":
+		return errors.New("an outcome record says its finding is one defect with another only with a verdict")
 	case o.Verdict == "":
 		return nil
 	case !slices.Contains(verdicts, o.Verdict):
@@ -229,7 +241,8 @@ func (o *FindingOutcome) fitting() []Outcome {
 	return []Outcome{OutcomeFixed, OutcomeLeftForUser}
 }
 
-// checkAmong says which label the author kept that its finding doesn't carry.
+// checkAmong says which label the author kept that its finding doesn't carry, and
+// that a finding it's matched with isn't an earlier one of the same review.
 // Of a finding still open from an earlier review, it says that the review named
 // isn't earlier than the finding's own, or that the author dropped its repeat
 // label. An outcome in words isn't held to those two: crew migrate records what
@@ -246,6 +259,11 @@ func (o *FindingOutcome) checkAmong(byID map[string]Record) error {
 	} {
 		if label.kept && !label.carried {
 			return fmt.Errorf("it keeps the label %s, which its finding, %s, doesn't carry", label.name, o.Finding)
+		}
+	}
+	if o.SameAs != "" {
+		if first := byID[o.SameAs].Finding(); first == nil || first.Review != f.Review || first.Number >= f.Number {
+			return fmt.Errorf("it says its finding, %s, is one defect with %s, which isn't an earlier finding of the same review", o.Finding, o.SameAs)
 		}
 	}
 	if o.Verdict == "" || o.StillOpenFrom == 0 {

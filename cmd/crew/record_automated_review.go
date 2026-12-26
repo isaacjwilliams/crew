@@ -91,6 +91,7 @@ func withReviews(t Task, ls []string) []string {
 // and its reviewers, and under it each finding with its severity and outcome,
 // and the user's decision. The severity is the author's once it has given a
 // verdict, with the reviewer's beside it when they or their labels differ. A
+// defect several findings are about shows once, with each reviewer's words. A
 // review the driver ran has no text in the task file, so what Codex's runs cost
 // and each finding's words are shown too.
 func reviewLines(reviews []recordedReview) []string {
@@ -110,26 +111,31 @@ func reviewLines(reviews []recordedReview) []string {
 			}
 			out = append(out, cost)
 		}
-		for _, f := range review.findings {
-			finding, reviewers := f.judged(), f.Finding()
+		for _, defect := range review.defects() {
+			finding, raised := defect.judged(), defect.raised()
 			outcome := "no outcome yet"
-			if f.outcome != nil {
+			if defect.outcome != nil {
 				outcome = finding.Outcome.sentence()
 			}
-			severity := besideReviewers(finding.agreed(), reviewers.agreed())
-			out = append(out, fmt.Sprintf("  - %d.%d [%s] %s: %s", r.Number, finding.Number, severity, finding.Title, outcome))
-			if finding.Reviewer != "" {
-				raised := "    - " + finding.Reviewer
-				if finding.Place != "" {
-					raised += ", at " + oneLine(finding.Place)
-				}
-				out = append(out, raised+":")
-				for l := range strings.SplitSeq(blockquote(finding.Text), "\n") {
-					out = append(out, "      "+l)
-				}
+			var given []string
+			for _, f := range raised {
+				given = append(given, f.Finding().agreed())
 			}
-			if f.decided != nil {
-				out = append(out, "    - the user decided: "+f.decided.UserDecided().Decision)
+			out = append(out, fmt.Sprintf("  - %d.%d [%s] %s: %s", r.Number, finding.Number, besideReviewers(finding.agreed(), given...), finding.Title, outcome))
+			for i, f := range raised {
+				if f.Finding().Reviewer == "" {
+					continue // its words are in the task file
+				}
+				as := ""
+				if i > 0 {
+					as = fmt.Sprintf(", as %d.%d [%s] %s", r.Number, f.Finding().Number, given[i], f.Finding().Title)
+				}
+				out = append(out, f.Finding().raisedLines(as)...)
+			}
+			for _, f := range raised {
+				if f.decided != nil {
+					out = append(out, "    - the user decided: "+f.decided.UserDecided().Decision)
+				}
 			}
 		}
 		// The review's record says how many findings it has; the skill records
@@ -140,6 +146,20 @@ func reviewLines(reviews []recordedReview) []string {
 		} else if missing > 0 {
 			out = append(out, fmt.Sprintf("  - %d of its %d findings not recorded yet", missing, r.FindingCount))
 		}
+	}
+	return out
+}
+
+// raisedLines are who raised the finding and where it points, then as, which says
+// how it's listed when that's under another finding, and its reviewer's words.
+func (f *Finding) raisedLines(as string) []string {
+	raised := "    - " + f.Reviewer
+	if f.Place != "" {
+		raised += ", at " + oneLine(f.Place)
+	}
+	out := []string{raised + as + ":"}
+	for l := range strings.SplitSeq(blockquote(f.Text), "\n") {
+		out = append(out, "      "+l)
 	}
 	return out
 }

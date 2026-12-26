@@ -6,6 +6,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -28,6 +29,19 @@ type testReview struct {
 type testFinding struct {
 	Finding
 	outcome, decision string
+}
+
+// by is the finding, raised by that reviewer.
+func (f testFinding) by(reviewer string) testFinding {
+	f.Reviewer = reviewer
+	return f
+}
+
+// sameAs is the finding, matched by its author with the review's finding of that
+// number.
+func (f testFinding) sameAs(number int) testFinding {
+	f.Outcome.SameAs = fmt.Sprint(number) // review puts the finding's ID in its place
+	return f
 }
 
 // reviews adds the records of each review, numbered on from first, as crew's
@@ -65,6 +79,9 @@ func (rs *testRecords) review(t *testing.T, at string, r AutomatedReview, findin
 		}
 		if o.Kind != OutcomeOpen {
 			o.Finding = id
+			if n, err := strconv.Atoi(o.SameAs); err == nil {
+				o.SameAs = ids[n-1]
+			}
 			rs.add(t, at, &o)
 		}
 		if tf.decision != "" {
@@ -334,6 +351,78 @@ func TestJudgedKeepsTheLabelsItsAuthorKept(t *testing.T) {
 			t.Errorf("%s: split %v, flipped %v, pre-existing %v, repeats %q; want %v, %v, %v, %q", c.name,
 				got.Split, got.Flipped, got.PreExisting, got.Repeats, c.want.Split, c.want.Flipped, c.want.PreExisting, c.want.Repeats)
 		}
+	}
+}
+
+// Findings the author matched are read as one, the first, however many there are
+// and whoever raised them. The review's other findings stay as they are.
+func TestMatchedFindingsAreReadAsOne(t *testing.T) {
+	raised := func(reviewer, title string) testFinding { return fixed(SeverityMustFix, title).by(reviewer) }
+	var rs testRecords
+	rs.review(t, "2026-12-01 10:00", AutomatedReview{Number: 1, Reviewers: reviewers},
+		raised(claude, "a leak"), raised(claude, "a race"), raised(claude, "the same leak").sameAs(1),
+		raised(codex, "that leak too").sameAs(3), raised(codex, "a typo"))
+	var got []string
+	for _, f := range recordedReviews(rs)[0].Findings {
+		var titles []string
+		for _, one := range f.ofDefect() {
+			titles = append(titles, one.Title)
+		}
+		got = append(got, strings.Join(titles, " = "))
+	}
+	if want := []string{"a leak = the same leak = that leak too", "a race", "a typo"}; !slices.Equal(got, want) {
+		t.Errorf("the review's findings are %q, want %q", got, want)
+	}
+}
+
+// A label the author kept on any of the findings it matched counts for the defect,
+// and so do the user's decision and its being still open from an earlier review.
+func TestAMatchedDefectTakesInEachOfItsFindings(t *testing.T) {
+	plain := handled(Finding{Severity: SeverityMustFix, Title: "a leak"}, OutcomeLeftForUser, worker.Handling{Why: "its fix is large"})
+	with := func(change func(*testFinding)) testFinding {
+		f := plain
+		change(&f)
+		return f
+	}
+	for name, c := range map[string]struct {
+		marked testFinding
+		counts func(AutomatedReview) bool // for the one defect of the review
+	}{
+		"flipped": {with(func(f *testFinding) { f.Flipped, f.Outcome.Flipped = true, true }),
+			func(r AutomatedReview) bool { return r.Findings[0].Flipped }},
+		"pre-existing": {with(func(f *testFinding) { f.PreExisting, f.Outcome.PreExisting = true, true }),
+			func(r AutomatedReview) bool { return r.Findings[0].PreExisting }},
+		"still open": {with(func(f *testFinding) { f.Outcome.Handling = worker.Handling{StillOpenFrom: 1} }),
+			func(r AutomatedReview) bool { return r.Findings[0].StillOpen() }},
+		"decided": {with(func(f *testFinding) { f.decision = "leave it" }),
+			func(r AutomatedReview) bool { return r.AwaitingUser() == 0 }},
+	} {
+		for on, tt := range map[string]struct {
+			first, second testFinding
+			want          bool
+		}{
+			"neither":    {plain, plain, false},
+			"the first":  {c.marked, plain, true},
+			"the second": {plain, c.marked, true},
+			"both":       {c.marked, c.marked, true},
+		} {
+			var rs testRecords
+			rs.review(t, "2026-12-01 10:00", AutomatedReview{Number: 2, Reviewers: reviewers}, tt.first, tt.second.sameAs(1))
+			if got := c.counts(recordedReviews(rs)[0]); got != tt.want {
+				t.Errorf("%s on %s: it counts for the defect: %v, want %v", name, on, got, tt.want)
+			}
+		}
+	}
+}
+
+// A defect that was fixed isn't still open, whatever the outcome of a finding
+// matched with it says.
+func TestAFixedDefectIsntStillOpen(t *testing.T) {
+	var rs testRecords
+	rs.review(t, "2026-12-01 10:00", AutomatedReview{Number: 2, Reviewers: reviewers}, fixed(SeverityMustFix, "a leak"),
+		handled(Finding{Severity: SeverityMustFix, Title: "the same leak"}, OutcomeLeftForUser, worker.Handling{StillOpenFrom: 1}).sameAs(1))
+	if f := recordedReviews(rs)[0].Findings[0]; f.StillOpen() {
+		t.Errorf("the defect fixed is still open from review %d", f.Outcome.StillOpenFrom)
 	}
 }
 
