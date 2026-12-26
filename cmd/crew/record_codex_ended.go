@@ -26,4 +26,6 @@ func (c *CodexEnded) check() error {
 	return nil
 }
 
-func (c *CodexEnded) names() link { return link{c.Run, kindCodexRun, "ends"} }
+func (c *CodexEnded) names() link             { return link{c.Run, kindCodexRun, "ends"} }
+func (*CodexEnded) settles() bool             { return true }
+func (c *CodexEnded) lines(r Record) []string { return []string{"ended " + stamp(r) + ": " + c.Cost} }

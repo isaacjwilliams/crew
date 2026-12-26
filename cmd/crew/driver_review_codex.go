@@ -69,23 +69,19 @@ func (d driver) recordCodex(msg string, p Payload) (r Record, err error) {
 // report the review holds, or "" when it holds none.
 func codexRunsOf(records, review []Record, taken string) []worker.CodexRun {
 	var runs []worker.CodexRun
-	at := map[string]int{} // where each run is in runs
-	for _, r := range records {
-		if s := r.CodexStarted(); s != nil && slices.ContainsFunc(review, func(r Record) bool { return r.ID == s.Step }) {
-			at[r.ID] = len(runs)
-			// What stands for a run with no end on record: its driver died.
-			runs = append(runs, worker.CodexRun{Cost: "not reported: its driver stopped before crew recorded what it cost", Failed: driverStopped})
+	for _, i := range items(records, kindCodexRun) {
+		if !slices.ContainsFunc(review, func(r Record) bool { return r.ID == i.CodexStarted().Step }) {
+			continue
 		}
-		if e := r.CodexEnded(); e != nil {
-			i, ofReview := at[e.Run]
-			if !ofReview {
-				continue
-			}
-			runs[i] = e.CodexRun
-			if e.Failed == "" && e.Run != taken {
-				runs[i].Failed = driverStopped
-			}
+		// What stands for a run with no end on record: its driver died.
+		run := worker.CodexRun{Cost: "not reported: its driver stopped before crew recorded what it cost"}
+		for _, end := range i.Settled() {
+			run = end.CodexEnded().CodexRun
 		}
+		if run.Failed == "" && i.ID != taken {
+			run.Failed = driverStopped
+		}
+		runs = append(runs, run)
 	}
 	return runs
 }

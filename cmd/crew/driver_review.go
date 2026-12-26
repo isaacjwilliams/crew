@@ -37,7 +37,7 @@ func (d driver) review(p taskPlace, step worker.Reviewing) error {
 //
 // The Claude reviewer's report is on record, so it's there for the next driver
 // when this one stops. Codex's isn't, so the next driver runs Codex again. What
-// each run of Codex cost is, and the review lists every driver's.
+// each run of Codex cost is on record too, so the review lists every driver's.
 func (d driver) runReviewers(p taskPlace, step worker.Reviewing, earlier string) (reviewed *worker.Reviewed, err error) {
 	// Before anything starts. A call asks again as it goes on record.
 	if err := d.mayCall(); err != nil {

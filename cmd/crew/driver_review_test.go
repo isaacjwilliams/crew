@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -370,14 +369,9 @@ func wantCodexRuns(t *testing.T, got *worker.Reviewed, want ...worker.CodexRun) 
 }
 
 // codexStarts counts the runs of Codex on record.
-func codexStarts(t *testing.T, task Task) (n int) {
+func codexStarts(t *testing.T, task Task) int {
 	t.Helper()
-	for _, r := range recordsAfter(t, task, 0) {
-		if r.CodexStarted() != nil {
-			n++
-		}
-	}
-	return n
+	return len(items(recordsAfter(t, task, 0), kindCodexRun))
 }
 
 // A review lists the runs of Codex of every driver it took, oldest first, whatever
@@ -449,44 +443,6 @@ func TestAReviewListsTheRunOfCodexItsDriverDiedIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantCodexRuns(t, got, worker.CodexRun{Cost: "not reported: its driver stopped before crew recorded what it cost", Failed: driverStopped},
-		worker.CodexRun{Cost: "1,700 tokens"})
-}
-
-// An earlier driver's run took as long as it ran, the time after the last thing it
-// wrote included. The agent's fake runs a process, which a synctest bubble can't
-// wait for, so the first driver here has Codex alone.
-func TestAReviewCountsTheTimeCodexWasQuiet(t *testing.T) {
-	f, task := taskToReview(t, "yes")
-	f.codexRuns(fakeCodex{Events: []string{codexTurn}, Stalls: true}, codexReports())
-	project, err := f.loadProject("p")
-	if err != nil {
-		t.Fatal(err)
-	}
-	r, err := nextReviewRange(task)
-	if err != nil {
-		t.Fatal(err)
-	}
-	given, err := briefReviewer(project, task, reviewerCodex, r, t.TempDir(), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	d := driver{Crew: f.Crew, task: task}
-	p, err := d.current()
-	if err != nil {
-		t.Fatal(err)
-	}
-	synctest.Test(t, func(t *testing.T) {
-		ctx, stop := context.WithTimeout(t.Context(), 40*time.Second) // the driver stops Codex, quiet since it began
-		defer stop()
-		if got := d.reviewWithCodex(ctx, p.at, given, project.Settings); got.err != nil {
-			t.Fatal(got.err)
-		}
-	})
-	got, err := f.runReviewers(t, task, watched(t, agenttest.Returns(claudeReports())), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantCodexRuns(t, got, worker.CodexRun{Cost: "1,700 tokens (1,500 input including 400 cache read, 200 output); 40s; ", Failed: driverStopped},
 		worker.CodexRun{Cost: "1,700 tokens"})
 }
 

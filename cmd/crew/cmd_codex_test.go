@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -291,19 +292,23 @@ func TestRunCodexHoldsItsFinalMessageToASchema(t *testing.T) {
 	}
 }
 
+// It stops Codex at once, and the run took until then, however long Codex had
+// been quiet.
 func TestRunCodexStopsWhenItsContextIsDone(t *testing.T) {
 	f := newTestCrew(t, "git")
-	f.fakes.codex = fakeCodex{Stalls: true} // for a minute, unless it's stopped
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	began := time.Now()
-	run, err := f.tools.runCodex(ctx, startsCodex(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if took := time.Since(began); took > 10*time.Second || run.status == exitCodexStalled {
-		t.Errorf("runCodex came back after %s with %+v; want Codex stopped at once, and not for going quiet", took, run)
-	}
+	f.fakes.codex = fakeCodex{Events: []string{codexTurn}, Stalls: true} // for a minute, unless it's stopped
+	call := startsCodex(t)
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+		defer cancel()
+		run, err := f.tools.runCodex(ctx, call)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if run.cost.took != 40*time.Second || run.status == exitCodexStalled {
+			t.Errorf("the run is %+v, want Codex stopped 40s after it began, and not for going quiet", run)
+		}
+	})
 }
 
 // A Codex stopped at its limit has no status of its own, so it exits 1, like
