@@ -7,7 +7,7 @@ import "errors"
 // worktree's folder exists, and a worktree_made record settles it once the
 // setup has finished. While it's open, no call starts in the folder on that
 // host: a tool's hook may have failed, or crew been stopped, partway through.
-// The next driver there has git remove the folder (removeUnfinished), and makes
+// The next driver there removes the folder (removeUnfinished), and makes
 // the worktree again under the same record.
 type WorktreeBegun struct {
 	Host string `json:"host"`

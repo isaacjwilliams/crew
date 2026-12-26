@@ -95,7 +95,7 @@ func (d driver) removeUnfinished(p *Project, wt string) error {
 		}
 	}
 	if exists(wt) {
-		return worktreeWait(fmt.Sprintf("its last setup didn't finish, and crew can't remove what's at %s. If git has it locked, run: git -C %s worktree unlock %s. If the next driver still can't, remove it yourself. If wt refused, %s says why", wt, p.Repo(), wt, logf))
+		return worktreeWait(fmt.Sprintf("its last setup didn't finish, and crew can't remove what's at %s. If wt refused, %s says why: put that right first. If git has it locked, run: git -C %s worktree unlock %s. Remove it yourself only if the next driver still can't", wt, logf, p.Repo(), wt))
 	}
 	return nil
 }
@@ -191,7 +191,7 @@ func (d driver) makeWorktree(p *Project, wt, begunID string) error {
 	if err != nil {
 		why := err.Error()
 		if exists(wt) {
-			why += "\nIts setup didn't finish: the next driver has git remove " + wt + ", and makes it again"
+			why += "\nIts setup didn't finish: the next driver removes " + wt + ", and makes it again"
 		}
 		return worktreeWait(why)
 	}
