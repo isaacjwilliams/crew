@@ -80,7 +80,7 @@ func (e *RestackEnded) lines(r Record) []string {
 	case e.Refused != "":
 		return settledLines(r, "push refused: "+refusal(e.Refused))
 	}
-	return settledLines(r, "ended with no push")
+	return settledLines(r, "ended with no push seen")
 }
 
 // endOfRestack is what goes on record when restack, a rebase crew started of t's

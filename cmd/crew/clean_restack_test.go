@@ -1633,7 +1633,7 @@ func TestATickFinishesARestackCrewWasStoppedIn(t *testing.T) {
 				if pr := f.fakes.gh.PRs[0].Base; pr != base {
 					t.Errorf("the PR targets %s, want %s", pr, base)
 				}
-				gaveUp := "restack (" + reason + "): crew was stopped before its push went through, and gave it up"
+				gaveUp := "restack (" + reason + "): crew was stopped partway, and gave it up: origin's branch doesn't have its rebase"
 				if log, want := contents(t, task.Doc), s.pushes == 1; strings.Contains(log, gaveUp) != want {
 					t.Errorf("the Log saying crew gave the restack up: %v, want %v:\n%s", !want, want, log)
 				}
@@ -2103,6 +2103,31 @@ func TestACutShortRestackWaitsForOrigin(t *testing.T) {
 	}
 	if at := f.whereItIs(t, task); at != before || contents(t, task.Doc) != file || !task.restacking() {
 		t.Errorf("crew left the work at %s, with the restack open: %v; want nothing changed, and it open at %s", at, task.restacking(), before)
+	}
+}
+
+// crew pushes only once the rebase is on record. So with none on record, crew
+// restack --tick doesn't wait for origin to give the restack up: the branch and
+// the task's base stay where they were.
+func TestACutShortRestackWithNoRebaseDoesntWaitForOrigin(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	onto, base := parentMoves[0].move(t, f)
+	wt := gitRepo{t, f.worktree()}
+	here, there, baseSHA := wt.git("rev-parse", testBranch), f.originsBranch(t), task.Get("base_sha")
+	f.stoppedRestack(t, task, onto, base, restackStops[0].stop)
+	f.goAway(t)
+
+	f.restackTick() // then finds it can't restack without origin
+
+	restacks := items(recordsAfter(t, task, 0), kindRestack)
+	if len(restacks) != 1 || restacks[0].Open() || restacks[0].Settled()[0].RestackEnded().Pushed {
+		t.Errorf("the restacks on record are %+v, want one, ended with no push", restacks)
+	}
+	if head, at := wt.git("symbolic-ref", "--short", "HEAD"), wt.git("rev-parse", testBranch); head != testBranch || at != here {
+		t.Errorf("the worktree is on %s, and the branch at %s; want %s, at %s", head, at, testBranch, here)
+	}
+	if on, sha := f.originsBranch(t), task.Get("base_sha"); on != there || sha != baseSHA {
+		t.Errorf("origin's branch is at %s and base_sha is %s, want them left at %s and %s", on, sha, there, baseSHA)
 	}
 }
 

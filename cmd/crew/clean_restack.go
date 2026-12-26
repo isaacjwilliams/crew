@@ -394,7 +394,7 @@ func (c *Crew) finishCutShort(p *Project, t Task, stopped Item) error {
 	case !pushesFirst(stopped.Record) && rebased != "":
 		onNewBase, err = true, rs.recordSettled(t)
 	default:
-		t.Log(fmt.Sprintf("restack (%s): crew was stopped before its push went through, and gave it up", rs.Reason))
+		t.Log(fmt.Sprintf("restack (%s): crew was stopped partway, and gave it up: origin's branch doesn't have its rebase", rs.Reason))
 	}
 	if err != nil {
 		return err
