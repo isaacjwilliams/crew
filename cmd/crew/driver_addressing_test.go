@@ -264,6 +264,18 @@ func TestAReturnThatDoesntSettleTheFindingsIsRefused(t *testing.T) {
 	}
 }
 
+// A repeat of a finding settled as not a defect isn't flipped when its reviewer holds
+// it at a nitpick. Once its author raises it to must fix, it's the user's all the same.
+func TestARepeatRaisedToMustFixIsTheUsers(t *testing.T) {
+	f, task, wt := addressingTask(t, nil, Finding{Reviewer: reviewerCodex, Severity: SeverityNitpick, Title: "The lock is freed late", Repeats: "2"})
+	fixed := agrees(SeverityMustFix, OutcomeFixed, inCommits(wt.commit("Free the lock", "lock.go", "package a\n")))
+	fixed.Repeat = true
+
+	err := checkReviewAddressed(driver{Crew: f.Crew, task: task}, recordsAfter(t, task, 0), withOutcomes(fixed))
+
+	wantRefusal(t, err, "finding 1: an earlier review settled it as not a defect, and the user hasn't decided it since, so it's theirs: its kind is 'left for the user'")
+}
+
 // Two findings of one defect are settled alike when their outcomes say the same, but
 // for their labels and which of them is still open from an earlier review.
 func TestSettledAlike(t *testing.T) {
@@ -327,6 +339,22 @@ func TestAnAddressedReviewsMove(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A merge of the base is the branch's own commit, but the commits it brings in are
+// neither fixes nor ones a return has to account for.
+func TestCommitsTheBaseBroughtInFixNoFinding(t *testing.T) {
+	f, task, wt := addressingTask(t, nil, everyKind[0])
+	head := wt.git("rev-parse", "HEAD")
+	f.pushFromElsewhere(t, "main", "main.go", "package a // main moved on\n")
+	wt.git("fetch", "-q", "origin")
+	wt.git("merge", "-q", "--no-edit", "origin/main")
+	merge, theirs := wt.git("rev-parse", "HEAD"), wt.git("rev-parse", "origin/main")
+
+	fixed := withOutcomes(agrees(SeverityMustFix, OutcomeFixed, inCommits(theirs)))
+	wantRefusal(t, driver{Crew: f.Crew, task: task}.checkCommitsSince(head, fixed),
+		"finding 1: it names commit "+theirs+" as its fix, which isn't one of the branch's own commits since "+head+", the last commit the review read",
+		"it doesn't account for commit "+merge+", made since the review: name it in the outcome of the finding it fixed, or in other_commits")
 }
 
 // addressingOnly checks that every call on the task's records but the first n is
