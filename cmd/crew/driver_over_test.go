@@ -449,6 +449,31 @@ func TestDriverCarriesOnWithAStepAbandonedAndTakenBack(t *testing.T) {
 	wantMoves(t, task, "Stop")
 }
 
+// What a call returned is taken, though the user abandoned the task and took that
+// back before a driver came to it.
+func TestDriverTakesAReturnOnceTheAbandonIsTakenBack(t *testing.T) {
+	f := newTestCrew(t, "git")
+	allowGroups(t)
+	task := f.taskAt(t, worker.Observing{})
+	swapReading(t, func(worker.Step) reading {
+		return func(json.RawMessage) (returned, error) {
+			return returned{next: movesTo(stepMove{"Stop", worker.Stop(worker.Observing{})})}, nil
+		}
+	})
+	a := watched(t, agenttest.Returns(foundNone))
+	f.leaveAReturnedCall(t, task, a, false)
+	end(t, task, Abandoned)
+	takeBack(t, f.another(), Working)
+
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	if ended := callEnds(t, task); len(ended) != 1 || ended[0].Outcome != callReturned {
+		t.Errorf("%d calls ended, the first %s, want one, returned", len(ended), ended[0].Outcome)
+	}
+	wantMoves(t, task, "Stop")
+}
+
 // A call crew ends for an abandon counts as cut short, not as a try of its step,
 // though the user takes the abandon back while it ends. The step's next call then
 // runs, by the same driver or by the next when that one died as it ended the call.
