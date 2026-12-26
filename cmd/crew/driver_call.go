@@ -22,7 +22,7 @@ import (
 // A step that has had its tries gets no call: crew asks what to do instead.
 func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 	asks := step.Call()
-	tried := triesAt(p.records, p.at, d.reads)
+	tried := triesAt(p.records, p.entry, d.reads)
 	if tried.count >= maxTries {
 		return d.askAtLimit(step, tried)
 	}
@@ -31,7 +31,7 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 		return fail("no call started for %s's step %s, since crew couldn't read its branch's head: %v", d.task.ID(), step.Name(), err)
 	}
 	called := &Called{
-		Step:        p.at.ID,
+		Step:        p.entry.ID,
 		Role:        asks.Role,
 		Worker:      asks.Session == worker.WorkerSession,
 		Model:       cmp.Or(asks.Model, d.task.Model()),

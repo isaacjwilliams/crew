@@ -34,10 +34,10 @@ import (
 // HandingOver, which needs all of it: it waits for origin or GitHub, and fails
 // on anything else.
 func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (leftStep bool, err error) {
-	if len(callsSince(place.records, place.at)) > 0 {
+	if len(callsSince(place.records, place.entry)) > 0 {
 		return false, nil
 	}
-	if editsAnswered(place.records, place.at) {
+	if editsAnswered(place.records, place.entry) {
 		return false, d.offBranchFault()
 	}
 	p, held, err := d.holdWorktree()

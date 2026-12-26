@@ -487,6 +487,7 @@ func TestAReleasedStepKeepsItsTriesItsBaseAndItsCommit(t *testing.T) {
 	refused := agenttest.GivesUp("")
 	a := watched(t, refused, agenttest.Exits(), refused, refused)
 	a.starting = func(agent.Spec) error {
+		// The second call commits and is still running when the user stops the task.
 		if len(a.started) == 1 {
 			a.leavesNextCall(func() {
 				gitRepo{t, f.worktree()}.commit("a fix", "b.go", "package a\n")

@@ -109,6 +109,7 @@ func (f testCrew) driveTries(t *testing.T, task Task, tries []try, answers ...st
 		return next.start
 	}
 	for {
+		// The driver of a call the user stops dies: stopAndRelease's next one ends the call.
 		if err := f.driveUntilDead(task, a); err != nil {
 			t.Fatal(err)
 		}
@@ -417,49 +418,45 @@ func TestDriverAsksAtTheRetryLimit(t *testing.T) {
 
 // The call made once the user releases a step is told all that the step left it
 // to know before they stopped it, and that they stopped a call when they did.
+// TestARefusedCallRunsAgainInItsSessionAfterAStop has a refusal with none stopped.
 func TestAReleasedCallIsToldWhatTheStepLeft(t *testing.T) {
 	const why = "The evidence for criterion 2 is stale."
 	for _, step := range []worker.Caller{worker.AddressingObserver{}, worker.Observing{}} {
-		for left, l := range map[string]struct {
-			leave func(t *testing.T, f testCrew, task Task)
-			tries []try
-			told  string
-		}{
-			"an answer": {func(t *testing.T, f testCrew, task Task) {
-				f.enter(t, task, step)
-				f.asksAndIsAnswered(t, task, step, "Keep the flag?", "Drop it.")
-			}, nil, answerTold("Keep the flag?", "Drop it.")},
-			"a refusal": {func(t *testing.T, f testCrew, task Task) { f.enter(t, task, step) }, []try{tryRefused}, refusalTold(noResult)},
-			"why crew sent the task there": {func(t *testing.T, f testCrew, task Task) {
-				f.enter(t, task, worker.HandingOver{})
-				if err := (driver{Crew: f.Crew, task: task}).ownMove(worker.HandingOver{}, stepMove{"RefusedEvidence", step}, why); err != nil {
-					t.Fatal(err)
-				}
-			}, nil, reasonTold(why)},
-		} {
-			for stops, s := range map[string]struct {
-				tries []try
-				told  []string
-			}{
-				"two calls stopped":         {[]try{tryStopped, tryStopped}, []string{l.told, stoppedTold}},
-				"stopped with none running": {nil, []string{l.told}},
-			} {
-				if len(l.tries) > 0 && len(s.tries) == 0 {
-					continue // TestARefusedCallRunsAgainInItsSessionAfterAStop has it
-				}
-				t.Run(step.Name()+"/"+left+"/"+stops, func(t *testing.T) {
-					f := newTestCrew(t, "git")
-					task := f.task(t)
-					l.leave(t, f, task)
-					if len(s.tries) == 0 {
-						f.stopAndRelease(t, task, watched(t))
-					}
-					calls := f.driveTries(t, task, slices.Concat(l.tries, s.tries, []try{tryAsks}))
-					if got, want := calls[len(calls)-1].prompt, told(step, s.told...); got != want {
-						t.Errorf("the released call is told\n%s\nwant\n%s", got, want)
-					}
-				})
+		isAnswered := func(t *testing.T, f testCrew, task Task) {
+			f.enter(t, task, step)
+			f.asksAndIsAnswered(t, task, step, "Keep the flag?", "Drop it.")
+		}
+		isSentThere := func(t *testing.T, f testCrew, task Task) {
+			f.enter(t, task, worker.HandingOver{})
+			if err := (driver{Crew: f.Crew, task: task}).ownMove(worker.HandingOver{}, stepMove{"RefusedEvidence", step}, why); err != nil {
+				t.Fatal(err)
 			}
+		}
+		for name, c := range map[string]struct {
+			before      func(t *testing.T, f testCrew, task Task) // what puts the task at step
+			noneRunning bool                                      // the user stops it before any call
+			tries       []try
+			told        []string
+		}{
+			"an answer, two calls stopped":   {isAnswered, false, []try{tryStopped, tryStopped}, []string{answerTold("Keep the flag?", "Drop it."), stoppedTold}},
+			"an answer, none running":        {isAnswered, true, nil, []string{answerTold("Keep the flag?", "Drop it.")}},
+			"why it came, two calls stopped": {isSentThere, false, []try{tryStopped, tryStopped}, []string{reasonTold(why), stoppedTold}},
+			"why it came, none running":      {isSentThere, true, nil, []string{reasonTold(why)}},
+			"a refusal, two calls stopped": {func(t *testing.T, f testCrew, task Task) { f.enter(t, task, step) }, false,
+				[]try{tryRefused, tryStopped, tryStopped}, []string{refusalTold(noResult), stoppedTold}},
+		} {
+			t.Run(step.Name()+"/"+name, func(t *testing.T) {
+				f := newTestCrew(t, "git")
+				task := f.task(t)
+				c.before(t, f, task)
+				if c.noneRunning {
+					f.stopAndRelease(t, task, watched(t))
+				}
+				calls := f.driveTries(t, task, append(c.tries, tryAsks))
+				if got, want := calls[len(calls)-1].prompt, told(step, c.told...); got != want {
+					t.Errorf("the released call is told\n%s\nwant\n%s", got, want)
+				}
+			})
 		}
 	}
 }

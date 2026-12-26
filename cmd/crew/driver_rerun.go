@@ -26,7 +26,9 @@ type tries struct {
 	refused  string // every reason crew refused the last return it refused
 	failed   string // why the last call to fail did
 	died     string // how the last call to die did
-	cutShort string // what to tell of the last call that died, or that crew or the user ended, since crew last refused a return
+	// carryOnTold is what to tell of the last call that died, or that crew or the
+	// user ended, since crew last refused a return.
+	carryOnTold string
 }
 
 // callsSince are the IDs of the calls made since the task entered its step at
@@ -69,7 +71,7 @@ func triesAt(records []Record, at Record, reads reviewRange) tries {
 			tried.count++
 			tried.refused = e.Why
 			// A call that returned has carried on from any cut short before it.
-			tried.cutShort = ""
+			tried.carryOnTold = ""
 		case callFailed:
 			tried.count++
 			tried.noReturn++
@@ -78,11 +80,11 @@ func triesAt(records []Record, at Record, reads reviewRange) tries {
 			tried.count++
 			tried.noReturn++
 			tried.died = e.Why
-			tried.cutShort = cutShortTold
+			tried.carryOnTold = cutShortTold
 		case callCutShort:
-			tried.cutShort = cutShortTold
+			tried.carryOnTold = cutShortTold
 		case callStopped:
-			tried.cutShort = stoppedTold
+			tried.carryOnTold = stoppedTold
 		}
 	}
 	return tried
@@ -125,13 +127,15 @@ const (
 	moveNeedsReview = "NeedsReview"
 )
 
-// The moves that enter a step again: GatheringEvidence, to owe a review for a
-// commit (committedWhileGathering), and any step, once the user releases a task
-// they stopped.
+// moveCommitted enters GatheringEvidence again, to owe a review for a commit
+// (committedWhileGathering).
+const moveCommitted = "Committed"
+
+// The moves the user makes when they stop a task and release it. The task is
+// back at the step it was stopped in, but that's no new entry (isEntry).
 const (
-	moveCommitted = "Committed"
-	moveStop      = "Stop"
-	moveReleased  = "Released"
+	moveStop     = "Stop"
+	moveReleased = "Released"
 )
 
 // answered is the move out of a step that waits on the question with the ID
@@ -177,8 +181,8 @@ func (d driver) callPrompt(records []Record, step worker.Caller, session string,
 		left = append(left, refusalTold(tried.refused))
 	}
 	// A reviewer that was cut short or stopped left nothing to carry on from.
-	if _, reviews := step.(worker.Reviewing); tried.cutShort != "" && !reviews {
-		left = append(left, tried.cutShort)
+	if _, reviews := step.(worker.Reviewing); tried.carryOnTold != "" && !reviews {
+		left = append(left, tried.carryOnTold)
 	}
 	if len(left) > 0 && lastReturned(records, session, step.Name()) {
 		return left[len(left)-1], nil
@@ -256,7 +260,8 @@ func answersTold(records []Record) []string {
 // or not a judge says the resolution needs a review. The records made on the way
 // are left out, since they're about settling the conflict.
 //
-// A new way back has to be passed over here too, or what came before it is lost.
+// A new way back to a step has to be passed over here too, or what came before
+// it is lost. One that changes nothing at the step is no entry (isEntry).
 func sinceItCame(records []Record) []Record {
 	entries := entriesInOrder(records)
 	var since []Record

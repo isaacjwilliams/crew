@@ -60,7 +60,8 @@ func callEnds(t *testing.T, task Task) []*CallEnded {
 }
 
 // driveUntilDead drives the task with a driver that dies on its way, where the
-// test has it call runtime.Goexit. One that lives fails as driveWith does.
+// test has it call runtime.Goexit. It gives back driveWith's error, or nil when
+// the driver died.
 func (f testCrew) driveUntilDead(task Task, a *watchedAgent) (err error) {
 	dead := make(chan struct{})
 	go func() {

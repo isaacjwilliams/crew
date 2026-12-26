@@ -191,8 +191,10 @@ func (c *Crew) driverLock(t Task) (*os.File, error) {
 // A taskPlace is where the task's records say it is.
 type taskPlace struct {
 	records []Record // all the task's
-	at      Record   // its last entry: the one into step, or into the step the user stopped
 	step    worker.Step
+	// entry is the stepped record that put the task at step. While the user has
+	// the task stopped, it's the one that put it at the step they stopped it in.
+	entry Record
 	// open is the task's last call while it has no end on record. The driver
 	// that made it is gone: this one holds the lock. Something the call started
 	// may still run, and no other call can start beside it.
@@ -217,8 +219,8 @@ func (d driver) current() (taskPlace, error) {
 	case step == nil:
 		return taskPlace{}, fail("%s is in no step", d.task.ID())
 	}
-	at, _ := lastDriverRecord(records, isEntry)
-	p := taskPlace{records: records, at: at, step: step, over: endOfTask(records)}
+	entry, _ := lastDriverRecord(records, isEntry)
+	p := taskPlace{records: records, step: step, entry: entry, over: endOfTask(records)}
 	last, called := lastDriverRecord(records, func(r Record) bool { return r.Called() != nil })
 	end, ended := endOf(records, last.ID)
 	if called && !ended {
@@ -227,7 +229,7 @@ func (d driver) current() (taskPlace, error) {
 	// A call that returned and made its move recorded its end in the move's
 	// commit, so a returned end with no move after it was kept: its step's
 	// work waited (take), or it's a reviewer's report (finishReviewer).
-	if ended && last.Called().Step == at.ID && end.CallEnded().Outcome == callReturned {
+	if ended && last.Called().Step == entry.ID && end.CallEnded().Outcome == callReturned {
 		p.kept = end.CallEnded()
 	}
 	return p, nil

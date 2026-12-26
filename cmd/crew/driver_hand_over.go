@@ -92,7 +92,7 @@ func (d driver) readyToHandOver(p *Project) (prBodyEdit, error) {
 // the lead changes. It asks from step, the one the refusal led to, before that
 // step's base check and its call. asked is false when there's nothing to ask.
 func (d driver) askAboutRefusedHandOver(p taskPlace, step worker.Caller) (asked bool, err error) {
-	move := p.at.Stepped().Move
+	move := p.entry.Stepped().Move
 	if !isRefusal(move) {
 		return false, nil
 	}
