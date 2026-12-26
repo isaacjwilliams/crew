@@ -78,6 +78,7 @@ var computedValues = map[string]func(Task) (string, error){
 		}
 		return implemented.Purpose, nil
 	},
+	"OBSERVERS_CHANGE": func(Task) (string, error) { return observersChange, nil },
 	"OBSERVERS_FINDINGS": func(t Task) (string, error) {
 		records, err := t.Records()
 		return numbered(observersFindings(records)), err

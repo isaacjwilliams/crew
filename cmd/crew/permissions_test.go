@@ -64,7 +64,11 @@ func launchPermissions(t *testing.T) map[string]*object {
 // command, as Claude Code's docs describe it: a rule without * matches the
 // command exactly; * matches any text, spaces included, wherever it sits; and a
 // trailing " *" that is the rule's only * also matches the command without it.
+// Bash alone matches every command.
 func ruleMatches(rule, command string) bool {
+	if rule == "Bash" {
+		return true
+	}
 	pattern, ok := strings.CutPrefix(rule, "Bash(")
 	if !ok {
 		return false
@@ -155,6 +159,7 @@ func TestRuleMatchesAsClaudeCodeDocumentsIt(t *testing.T) {
 		rule, command string
 		want          bool
 	}{
+		{"Bash", "git push", true},
 		{"Bash(git push)", "git push", true},
 		{"Bash(git push)", "git push origin", false},
 		{"Bash(git log *)", "git log", true},
@@ -176,47 +181,32 @@ func TestRuleMatchesAsClaudeCodeDocumentsIt(t *testing.T) {
 	}
 }
 
-// The observer may read the change, and nothing else runs: with nobody to ask, a
-// command no rule covers is refused. What changes the task's work or GitHub is
-// denied by a rule, so it holds even where the user's own settings allow it.
-func TestObserverMayOnlyReadTheChange(t *testing.T) {
+// The observer has no shell and edits nothing, even where the user's own settings
+// or the repo's, which Claude Code adds to a call's, allow it.
+func TestObserverMayOnlyRead(t *testing.T) {
 	observer := launchPermissions(t)["observer"]
+	deny, _ := observer.get("deny")
+	observer.set("allow", []any{"Bash(git *)", "Bash(gh *)", "Bash(sed *)", "Bash(crew *)"})
 	const worktree = "/work/p/task"
-	for want, lines := range map[string][]string{
-		"allowed by": {
-			"git diff --stat origin/main...HEAD",
-			"git diff origin/main...HEAD -- a.go | head -100",
-			"git log --oneline origin/main..HEAD",
-			"git show HEAD:a.go",
-		},
-		"denied by": {
-			"git commit -am x",
-			"git push",
-			"git push git@github.com:someone/p.git HEAD:main",
-			"cd " + worktree + " && git push",
-			"git -C " + worktree + " commit -am x",
-			"git -c user.name=x commit -am x",
-			"git --git-dir=" + worktree + "/.git push origin HEAD",
-			"gh pr comment 1 --body x",
-			"gh pr create --fill",
-			"gh api repos/o/p/issues -f title=x",
-			"crew log task x",
-		},
-		"no rule": {
-			"rm a.go",
-			"sed -i s/a/b/ " + worktree + "/a.go",
-			"git checkout -- a.go",
-		},
+	for _, line := range []string{
+		"git commit -am x",
+		"git push",
+		"git push git@github.com:someone/p.git HEAD:main",
+		"cd " + worktree + " && git push",
+		"git -C " + worktree + " commit -am x",
+		"git --git-dir=" + worktree + "/.git push origin HEAD",
+		"git diff --ext-diff",
+		"sed -i s/a/b/ " + worktree + "/a.go",
+		"gh pr comment 1 --body x",
+		"gh api repos/o/p/issues -f title=x",
+		"crew log task x",
 	} {
-		for _, line := range lines {
-			got := permissionFor(observer, line)
-			t.Logf("%-70s | %s", line, got)
-			if !strings.HasPrefix(got, want) {
-				t.Errorf("the observer's settings answer %q with %q, want %q", line, got, want)
-			}
+		got := permissionFor(observer, line)
+		t.Logf("%-60s | %s", line, got)
+		if got != "denied by Bash" {
+			t.Errorf("the observer's settings answer %q with %q, want it denied", line, got)
 		}
 	}
-	deny, _ := observer.get("deny")
 	for _, tool := range []string{"Edit", "Write", "NotebookEdit"} {
 		if !slices.Contains(deny.([]any), any(tool)) {
 			t.Errorf("the observer's settings don't deny %s", tool)

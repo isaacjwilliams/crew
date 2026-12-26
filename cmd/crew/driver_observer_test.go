@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -34,9 +35,6 @@ func TestObserverChangesNothingOfTheTasks(t *testing.T) {
 		if len(a.started) == 0 {
 			copied = spec.Group.Dir
 			theirs := gitRepo{t, copied}
-			if got, want := theirs.git("diff", "--name-only", "origin/main...HEAD"), "a.go"; got != want {
-				t.Errorf("the observer reads a change to %q, want %q", got, want)
-			}
 			theirs.commit("sneak", "a.go", "package b\n", "b.go", "package b\n")
 			if gitOK(copied, "push", "origin", "HEAD:"+testBranch) || gitOK(copied, "push") {
 				t.Error("the observer's copy has somewhere to push to")
@@ -62,6 +60,36 @@ func TestObserverChangesNothingOfTheTasks(t *testing.T) {
 	}
 }
 
+// The observer has no shell to read the change with, so its copy holds the task's
+// own commits and their diff, wherever origin/<base> has gone since.
+func TestObserversCopyHoldsTheTasksOwnChange(t *testing.T) {
+	for _, m := range parentMoves {
+		t.Run(m.name, func(t *testing.T) {
+			f, task := baseCheckedTask(t, false)
+			m.move(t, f)
+			wt := gitRepo{t, task.Worktree()}
+			wt.git("fetch", "-q", "--prune", "origin")
+			t.Setenv("GIT_EXTERNAL_DIFF", "false") // a diff tool of the user's own
+			if err := (driver{Crew: f.Crew, task: task}).freshObserversCopy(); err != nil {
+				t.Fatal(err)
+			}
+			b, err := os.ReadFile(filepath.Join(observersCopy(task), observersChange))
+			if err != nil {
+				t.Fatal(err)
+			}
+			change := string(b)
+			for _, want := range []string{"    page\n", "    sort\n", "2 files changed", "+package a // pages\n", "+package a // sorts\n"} {
+				if !strings.Contains(change, want) {
+					t.Errorf("the change lacks %q:\n%s", want, change)
+				}
+			}
+			if strings.Contains(change, "parent") {
+				t.Errorf("the change holds the parent's work too:\n%s", change)
+			}
+		})
+	}
+}
+
 // The observer is told the base and what the change is for, in the implementing
 // call's words, and nothing else about the task.
 func TestObserverIsToldOnlyTheBaseAndThePurpose(t *testing.T) {
@@ -70,7 +98,7 @@ func TestObserverIsToldOnlyTheBaseAndThePurpose(t *testing.T) {
 	withText(t, task, "## Goal\nLong lists load slowly.\n\n## Plan\nCut them by cursor.\n\n## Log\n")
 	f.enter(t, task, worker.Observing{})
 	prompt := f.driveTurns(t, task, takingTurns(t))[0].Prompt
-	for _, want := range []string{"`origin/main`", "What the change is for: People page through a long list.\n"} {
+	for _, want := range []string{"`origin/main`", "`" + observersChange + "`", "What the change is for: People page through a long list.\n"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("the observer's prompt lacks %q:\n%s", want, prompt)
 		}

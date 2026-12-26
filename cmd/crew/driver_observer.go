@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 )
@@ -11,10 +13,12 @@ import (
 // since a session resumes only where it began.
 func observersCopy(t Task) string { return reviewCopy(t, string(agent.Observer)) }
 
+// observersChange is the file in the observer's copy that holds the change it
+// reads. It's under .git, where the observer's searches of the code don't look.
+const observersChange = ".git/change.diff"
+
 // freshObserversCopy makes the observer's copy, in place of one that a call
-// before it may have changed. Its origin/<base> is where the task's own work
-// starts, so origin/<base>...HEAD is that work alone, even when the base has gone
-// from origin or was rebased there.
+// before it may have changed, and writes the change into it.
 func (d driver) freshObserversCopy() error {
 	wt, dir := d.task.Worktree(), observersCopy(d.task)
 	head, err := branchHead(d.task)
@@ -27,7 +31,7 @@ func (d driver) freshObserversCopy() error {
 	}
 	err = copyForReview(wt, dir, head)
 	if err == nil {
-		_, err = git(dir, "update-ref", "refs/remotes/origin/"+d.task.Base(), own.since)
+		err = writeChange(dir, own)
 	}
 	if err != nil {
 		return fmt.Errorf("crew can't make the observer's copy of the branch: %w", err)
@@ -35,52 +39,25 @@ func (d driver) freshObserversCopy() error {
 	return nil
 }
 
-// readOnlySettings are what the observer may do: run git commands that read, and
-// cut what they print. With nobody to ask, Claude Code refuses any command they
-// don't allow. They deny what would change the task's work or GitHub too, since
-// the user's own settings, or the repo's, may allow it: a deny rule wins.
-//
-// Some forms of a reading command do more, so they're left out:
-//   - git's options before its command (-C, -c, --git-dir) can reach the task's
-//     worktree, or name a program to run;
-//   - --output writes a file, as sort -o and uniq's second argument do;
-//   - git grep's -O runs a program, and can hide among its other short options, so
-//     git grep takes a pattern and paths alone.
-const readOnlySettings = `{"permissions": {
-  "allow": [
-    "Bash(git status)",
-    "Bash(git status *)",
-    "Bash(git diff *)",
-    "Bash(git log *)",
-    "Bash(git show *)",
-    "Bash(git shortlog *)",
-    "Bash(git blame *)",
-    "Bash(git ls-files *)",
-    "Bash(git merge-base *)",
-    "Bash(git rev-parse *)",
-    "Bash(git grep *)",
-    "Bash(sort)",
-    "Bash(sort -rn)",
-    "Bash(uniq -c)",
-    "Bash(head *)",
-    "Bash(wc *)"
-  ],
-  "deny": [
-    "Edit",
-    "Write",
-    "NotebookEdit",
-    "Bash(git commit *)",
-    "Bash(git push *)",
-    "Bash(git -C *)",
-    "Bash(git -c *)",
-    "Bash(git --*)",
-    "Bash(gh *)",
-    "Bash(crew *)",
-    "Bash(git diff *--output*)",
-    "Bash(git log *--output*)",
-    "Bash(git show *--output*)",
-    "Bash(git shortlog *--output*)",
-    "Bash(git blame *--output*)",
-    "Bash(git grep -*)"
-  ]
-}}`
+// writeChange writes the task's own work, own, to the observer's copy dir: its
+// commits, then the files it changes and its diff. It isn't read against
+// origin/<base>, which may be gone or rebased. The user's git settings don't
+// colour it or hand it to a diff tool of theirs.
+func writeChange(dir string, own branchWork) error {
+	commits, err := git(dir, "log", "--no-color", own.since+".."+own.tip)
+	if err != nil {
+		return err
+	}
+	diff, err := git(dir, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--stat", "--patch", own.since, own.tip)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, observersChange), []byte(commits+"\n\n"+diff+"\n"), 0o644)
+}
+
+// readOnlySettings leave the observer the tools of its profile that read: Read,
+// Glob and Grep. They deny its shell whole. Claude Code adds what the user's and
+// the repo's settings allow to what a call's own do, so rules for single commands
+// would miss some, while a deny rule wins over any that allows. Even a git command
+// that reads can run a program, such as a diff tool.
+const readOnlySettings = `{"permissions": {"deny": ["Bash", "Edit", "Write", "NotebookEdit"]}}`
