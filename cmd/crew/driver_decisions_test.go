@@ -72,8 +72,13 @@ func wantDecisions(t *testing.T, task Task, ids map[string]string, want map[stri
 }
 
 // A decision goes on the finding a return names and on the others of its defect that
-// weren't wholly fixed, on one line. Another defect stands as it did.
+// weren't wholly fixed, on one line. Taking one back leaves none of them with one.
+// Another defect stands as it did.
 func TestUserDecisions(t *testing.T) {
+	decided := leftForUser("a leak")
+	decided.decision = "take it"
+	decidedAgain := stillOpen("1.1")
+	decidedAgain.decision = "take it"
 	raisedAgain := leftForUser("a crash")
 	raisedAgain.Repeats, raisedAgain.Outcome.Repeat = "1.1", true
 	for name, c := range map[string]struct {
@@ -90,6 +95,12 @@ func TestUserDecisions(t *testing.T) {
 		"a repeat of one wholly fixed": {
 			[][]testFinding{{fixed(SeverityMustFix, "a crash")}, {raisedAgain}},
 			deciding("leave it", "2.1"), map[string]string{"2.1": "leave it"}},
+		"taken back": {
+			[][]testFinding{{decided, leftForUser("a race")}, {decidedAgain}},
+			[]worker.Decided{{Finding: "1.1", Undone: true}}, map[string]string{}},
+		"moved to another defect": {
+			[][]testFinding{{decided, leftForUser("a race")}, {decidedAgain}},
+			[]worker.Decided{{Finding: "2.1", Undone: true}, {Finding: "1.2", Decision: "take it"}}, map[string]string{"1.2": "take it"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var rs testRecords
@@ -121,12 +132,14 @@ func TestUserDecisionsRefusals(t *testing.T) {
 		decides []worker.Decided
 		why     string
 	}{
-		"no such review":    {deciding("take it", "4.1"), "it decides a finding crew can't find: " + testTask + " has no automated review 4 recorded"},
-		"no such finding":   {deciding("take it", "1.9"), "it decides a finding crew can't find: review 1 of " + testTask + " has no finding 9 recorded: it has 3"},
-		"no outcome":        {deciding("take it", "1.3"), "it decides finding 1.3, which has no outcome recorded"},
-		"wholly fixed":      {deciding("take it", "1.2"), "it decides finding 1.2, which was wholly fixed: fixed in abc1234"},
-		"empty":             {deciding(" ", "1.1"), "its decision on finding 1.1 is empty (decision)"},
-		"two on one defect": {deciding("take it", "1.1", "2.1"), "it decides one defect twice, as finding 1.1 and as finding 2.1"},
+		"no such review":        {deciding("take it", "4.1"), "it decides a finding crew can't find: " + testTask + " has no automated review 4 recorded"},
+		"no such finding":       {deciding("take it", "1.9"), "it decides a finding crew can't find: review 1 of " + testTask + " has no finding 9 recorded: it has 3"},
+		"no outcome":            {deciding("take it", "1.3"), "it decides finding 1.3, which has no outcome recorded"},
+		"wholly fixed":          {deciding("take it", "1.2"), "it decides finding 1.2, which was wholly fixed: fixed in abc1234"},
+		"empty":                 {deciding(" ", "1.1"), "its decision on finding 1.1 is empty (decision)"},
+		"two on one defect":     {deciding("take it", "1.1", "2.1"), "it decides one defect twice, as finding 1.1 and as finding 2.1"},
+		"taken back with a new": {[]worker.Decided{{Finding: "1.1", Decision: "take it", Undone: true}}, "it both decides finding 1.1 and takes its decision back (undone)"},
+		"none to take back":     {[]worker.Decided{{Finding: "1.1", Undone: true}}, "it takes back the decision on finding 1.1, which has none"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			task := newTestCrew(t, "git").task(t)
