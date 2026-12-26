@@ -27,18 +27,13 @@ func (t Task) AutomatedReviews() ([]AutomatedReview, error) {
 
 // recordedReviews are the automated reviews in records, in the order of their
 // numbers, each with its findings, what the worker did about them and whether
-// the user decided them. A review counts once all its findings are recorded:
-// the skill records them after the review, and records the review again if it
-// stops before it has.
+// the user decided them. Findings the author matched are one (defects). A
+// review counts once all its findings are recorded: the skill records them
+// after the review, and records the review again if it stops before it has.
 func recordedReviews(records []Record) []AutomatedReview {
 	var reviews []AutomatedReview
-	for _, rr := range wholeReviews(records) {
-		review := *rr.AutomatedReview()
-		review.At = rr.At
-		for _, f := range rr.findings {
-			review.Findings = append(review.Findings, f.judged())
-		}
-		reviews = append(reviews, review)
+	for _, r := range wholeReviews(records) {
+		reviews = append(reviews, r.judged())
 	}
 	return reviews
 }
@@ -60,12 +55,79 @@ func (r recordedReview) whole() bool {
 	return len(r.findings) >= r.AutomatedReview().FindingCount
 }
 
+// judged is the review with a finding for each of its defects.
+func (r recordedReview) judged() AutomatedReview {
+	review := *r.AutomatedReview()
+	review.At = r.At
+	for _, defect := range r.defects() {
+		review.Findings = append(review.Findings, defect.judged())
+	}
+	return review
+}
+
+// defects are the review's findings, with those the author matched joined.
+func (r recordedReview) defects() []recordedDefect {
+	var defects []recordedDefect
+	at := map[string]int{} // a finding's ID → its defect's place in defects
+	for _, f := range r.findings {
+		i, matched := at[f.sameAs()]
+		if matched {
+			defects[i].matched = append(defects[i].matched, f)
+		} else {
+			i = len(defects)
+			defects = append(defects, recordedDefect{recordedFinding: f})
+		}
+		at[f.ID] = i
+	}
+	return defects
+}
+
+// A recordedDefect is a review's first finding of a defect, with the later ones
+// the author matched with it.
+type recordedDefect struct {
+	recordedFinding
+	matched []recordedFinding
+}
+
+// raised are the findings of the defect, in order.
+func (d recordedDefect) raised() []recordedFinding {
+	return append([]recordedFinding{d.recordedFinding}, d.matched...)
+}
+
+// judged is the defect's first finding, as judged, with those matched with it. Its
+// severity and outcome are the defect's. A label the author kept on any of them
+// counts for the defect, and so does a decision of the user's. Each keeps the
+// finding it repeats, since they may repeat different ones (Finding.ofDefect).
+func (d recordedDefect) judged() Finding {
+	defect := d.recordedFinding.judged()
+	for _, m := range d.matched {
+		other := m.judged()
+		defect.Matched = append(defect.Matched, other)
+		defect.Flipped = defect.Flipped || other.Flipped
+		defect.PreExisting = defect.PreExisting || other.PreExisting
+		defect.Decided = defect.Decided || other.Decided
+		if defect.Outcome.Kind == OutcomeLeftForUser {
+			// Only the finding that repeats the one still open can say so.
+			defect.Outcome.StillOpenFrom = cmp.Or(defect.Outcome.StillOpenFrom, other.Outcome.StillOpenFrom)
+		}
+	}
+	return defect
+}
+
 // A recordedFinding is a finding's record, with its review's number and the
 // records of its outcome and the user's decision, when it has them.
 type recordedFinding struct {
 	Record
 	reviewNumber     int
 	outcome, decided *Record
+}
+
+// sameAs is the ID of the earlier finding the author matched this one with, or "".
+func (f recordedFinding) sameAs() string {
+	if f.outcome == nil {
+		return ""
+	}
+	return f.outcome.Outcome().SameAs
 }
 
 // judged is the finding with what followed it: its outcome, and whether the
@@ -266,7 +328,13 @@ type Finding struct {
 	Outcome FindingOutcome `json:"-"`
 	// Decided: the user has decided the finding.
 	Decided bool `json:"-"`
+	// Matched are the review's later findings of the same defect, when the author
+	// matched any (recordedDefect.judged).
+	Matched []Finding `json:"-"`
 }
+
+// ofDefect are the review's findings of f's defect: f, and those matched with it.
+func (f Finding) ofDefect() []Finding { return append([]Finding{f}, f.Matched...) }
 
 // The severity of a finding: one that a reviewer holds it at or, as pr-review's
 // SKILL.md step 7 settles it, how it stands when no reviewer does (withdrawn) or
@@ -291,13 +359,17 @@ var heldSeverities = []Severity{SeverityMustFix, SeverityShouldFix, SeverityFixL
 // held: a reviewer holds the finding at the severity, so it can carry labels.
 func (s Severity) held() bool { return slices.Contains(heldSeverities, s) }
 
-// besideReviewers is a finding's severity in force, with the one its reviewer
-// gave beside it when they differ.
-func besideReviewers(inForce, reviewers string) string {
-	if inForce == reviewers {
+// besideReviewers is a finding's severity in force, with those its reviewers gave
+// beside it when any differs.
+func besideReviewers(inForce string, given ...string) string {
+	if !slices.ContainsFunc(given, func(g string) bool { return g != inForce }) {
 		return inForce
 	}
-	return inForce + "; its reviewer said " + reviewers
+	who := "its reviewer"
+	if len(given) > 1 {
+		who += "s"
+	}
+	return inForce + "; " + who + " said " + andList(slices.Compact(slices.Sorted(slices.Values(given))))
 }
 
 // A Verdict is what the author makes of a finding, having checked it against

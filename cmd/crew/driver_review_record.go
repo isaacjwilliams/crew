@@ -49,7 +49,7 @@ func (d driver) recordReview(step worker.Reviewing, reviewed worker.Reviewed) er
 				if err != nil {
 					return err
 				}
-				finding = finding.repeating(latestOfDefect(reviews, named))
+				finding = finding.repeating(latestOfDefect(recordedReviews(records), named.ID))
 			}
 			add(&finding)
 		}
@@ -69,34 +69,35 @@ func reviewMove(step worker.Reviewing, reviewed worker.Reviewed) stepMove {
 	return stepMove{"Clean", step.Clean(reviewed)}
 }
 
-// latestOfDefect is the last finding raised of the defect that named, a finding of
-// reviews, is about, since how that one was settled is what stands. Findings that
-// lead back, repeat by repeat, to the same first finding are of one defect. A mark
-// the author rejected doesn't count: judged leaves it out.
-// reviews go oldest first, so what a finding repeats is always in first already.
-func latestOfDefect(reviews []recordedReview, named recordedFinding) recordedFinding {
-	first := map[string]string{} // a finding's ID → the first finding of its defect
-	latest := named
+// latestOfDefect is the last finding raised of the defect that the finding named, by
+// its ID, is about, since how that one was settled is what stands. Findings are of
+// one defect when one repeats the other or the author matched them, however many
+// steps that takes. A mark the author rejected doesn't count: judged leaves it out.
+// reviews go oldest first.
+func latestOfDefect(reviews []AutomatedReview, named string) Finding {
+	latest := map[string]Finding{} // a finding's ID → the last finding raised of its defect
 	for _, review := range reviews {
-		for _, f := range review.findings {
-			first[f.ID] = f.ID
-			if repeats := f.judged().Repeats; repeats != "" {
-				first[f.ID] = first[repeats]
-			}
-			if first[f.ID] == first[named.ID] {
-				latest = f
+		for _, f := range review.Findings {
+			for _, one := range f.ofDefect() {
+				if repeated, found := latest[one.Repeats]; found {
+					for id, last := range latest {
+						if last.ID == repeated.ID {
+							latest[id] = f
+						}
+					}
+				}
+				latest[one.ID] = f
 			}
 		}
 	}
-	return latest
+	return latest[named]
 }
 
 // repeating is the finding f as a repeat of earlier. It's flipped when it's held at
 // must fix or should fix after earlier was settled as not a defect.
-func (f Finding) repeating(earlier recordedFinding) Finding {
-	was := earlier.judged()
+func (f Finding) repeating(earlier Finding) Finding {
 	f.Repeats = earlier.ID
-	f.Flipped = f.mustOrShouldFix() && (was.Outcome.Kind == OutcomeNotADefect || was.Severity == SeverityWithdrawn)
+	f.Flipped = f.mustOrShouldFix() && (earlier.Outcome.Kind == OutcomeNotADefect || earlier.Severity == SeverityWithdrawn)
 	return f
 }
 

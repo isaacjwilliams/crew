@@ -220,31 +220,13 @@ type summarySection struct {
 
 // findings are the pass's findings under the headings of their outcomes, in
 // the order the template gives them. A recorded one, a nitpick about a commit
-// message or the history, is left out. A finding repeated in the pass shows
-// once, with the latest outcome that settled it: a repeat that's still open
-// from a review of the pass settled nothing, so it stands for the line of the
-// finding it repeats.
+// message or the history, is left out, and so is one whose defect has another line
+// (withoutLines).
 //
 // It refuses an outcome recorded in words. So none it lists is withdrawn or not
 // a defect: no severity an author gives goes with either (fitting).
 func (p reviewPass) findings(base string) ([]summarySection, error) {
-	// standsFor is the finding whose line each finding of the pass stands for.
-	standsFor, hidden := map[string]string{}, map[string]bool{}
-	for _, r := range p.reviews {
-		for _, f := range r.Findings {
-			earlier, repeatsOneOfThePass := standsFor[f.Repeats]
-			switch {
-			case !repeatsOneOfThePass:
-				standsFor[f.ID] = f.ID
-			case f.StillOpen():
-				standsFor[f.ID] = earlier
-				hidden[f.ID] = true
-			default:
-				standsFor[f.ID] = f.ID
-				hidden[earlier] = true
-			}
-		}
-	}
+	hidden := p.withoutLines()
 	lines := map[string][]string{}
 	for _, r := range p.reviews {
 		for _, f := range r.Findings {
@@ -272,6 +254,44 @@ func (p reviewPass) findings(base string) ([]summarySection, error) {
 	return sections, nil
 }
 
+// withoutLines are the pass's findings that have no line in its summary, by ID. A
+// defect raised again in the pass has one line, for the latest finding of it that
+// settled something. A finding still open from a review of the pass settled
+// nothing, so the line stays with the finding that was left for the user there.
+func (p reviewPass) withoutLines() map[string]bool {
+	var raised []Finding // in order
+	for _, r := range p.reviews {
+		raised = append(raised, r.Findings...)
+	}
+	hidden, line := map[string]bool{}, map[string]int{} // line: a finding's ID → which of raised has its line
+	for i, f := range raised {
+		var earlier []int // the lines of the findings f and those matched with it repeat
+		for _, one := range f.ofDefect() {
+			if e, inPass := line[one.Repeats]; inPass {
+				earlier = append(earlier, e)
+			}
+		}
+		slices.Sort(earlier)
+		shown := i
+		if f.StillOpen() {
+			for _, e := range earlier {
+				if raised[e].Outcome.leftForUser() {
+					shown = e
+				}
+			}
+		}
+		for _, other := range append(earlier, i) {
+			if other != shown {
+				hidden[raised[other].ID] = true
+			}
+		}
+		for _, one := range f.ofDefect() {
+			line[one.ID] = shown
+		}
+	}
+	return hidden
+}
+
 // summaryLine is the line in a summary of a finding with an outcome the
 // summary lists, and the heading it goes under. Under Fixed and Already on
 // <base> it starts with the finding's severity; under the others it starts with
@@ -291,17 +311,33 @@ func (f Finding) summaryLine(base string) (heading, line string) {
 	return "Left for later", withWhy(f.summaryTitle(), o.Why)
 }
 
-// summaryTitle is the finding's title, after its severity only when the author
-// changed the one its reviewer gave.
+// summaryTitle is the finding's title, after its severity only when a reviewer
+// gave another.
 func (f Finding) summaryTitle() string {
-	if f.Severity != f.ReviewerSeverity {
+	if slices.ContainsFunc(f.ofDefect(), func(one Finding) bool { return one.ReviewerSeverity != f.Severity }) {
 		return f.titleWithSeverity()
 	}
-	return f.Title
+	return f.titleWithReviewers()
 }
 
 func (f Finding) titleWithSeverity() string {
-	return fmt.Sprintf("[%s] %s", besideReviewers(string(f.Severity), string(f.ReviewerSeverity)), f.Title)
+	var given []string
+	for _, one := range f.ofDefect() {
+		given = append(given, string(one.ReviewerSeverity))
+	}
+	return fmt.Sprintf("[%s] %s", besideReviewers(string(f.Severity), given...), f.titleWithReviewers())
+}
+
+// titleWithReviewers is the finding's title, with both reviewers when each raised
+// the defect.
+func (f Finding) titleWithReviewers() string {
+	raisedBy := func(reviewer string) bool {
+		return slices.ContainsFunc(f.ofDefect(), func(one Finding) bool { return one.Reviewer == reviewer })
+	}
+	if raisedBy(reviewerClaude) && raisedBy(reviewerCodex) {
+		return f.Title + ", raised by the Claude reviewer and Codex"
+	}
+	return f.Title
 }
 
 // whyLeft is why the finding was left for the user, in a few words. What the

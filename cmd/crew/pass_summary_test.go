@@ -287,6 +287,96 @@ func TestPassSummaryTakesTheAuthorsJudgement(t *testing.T) {
 	}
 }
 
+// A defect both reviewers raised is one line, which names them both, with the
+// severities they gave when the author's differs from either.
+func TestPassSummaryShowsAMatchedDefectOnce(t *testing.T) {
+	b := &summaryRecords{t: t}
+	by := func(reviewer string, f testFinding) testFinding {
+		f.Reviewer = reviewer
+		return f
+	}
+	lower := by(claude, fixed(SeverityNitpick, "a slow scan"))
+	lower.Finding.Severity = SeverityShouldFix
+	rename := func(reviewer string, given Severity) testFinding {
+		f := by(reviewer, handled(Finding{Severity: SeverityMustFix, Title: "a rename"}, OutcomeLeftForUser, worker.Handling{Why: "its fix is large"}))
+		f.Finding.Severity = given
+		return f
+	}
+	b.review(wholePR(1, claude, codex), by(claude, fixed(SeverityMustFix, "a nil map")), lower,
+		by(codex, fixed(SeverityMustFix, "a panic on start")).sameAs(1), by(codex, fixed(SeverityNitpick, "a full scan")).sameAs(2),
+		by(codex, fixed(SeverityNitpick, "a name")), by(codex, fixed(SeverityNitpick, "that name again")).sameAs(5),
+		rename(claude, SeverityMustFix), rename(codex, SeverityShouldFix).sameAs(7))
+	want := []summarySection{{"Fixed", []string{
+		"[must fix] a nil map, raised by the Claude reviewer and Codex (abc1234)",
+		"[nitpick; its reviewers said nitpick and should fix] a slow scan, raised by the Claude reviewer and Codex (abc1234)",
+		"[nitpick] a name (abc1234)",
+	}}, {"Left for you", []string{
+		"[must fix; its reviewers said must fix and should fix] a rename, raised by the Claude reviewer and Codex — its fix is large",
+	}}}
+	got, err := reviewPass{reviews: recordedReviews(b.rs)}.findings("main")
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("the pass's findings are %q, %v; want %q", got, err, want)
+	}
+}
+
+// A defect whose findings repeat two earlier ones of the pass has one line. It's the
+// line of the latest finding that settled something, for a later repeat of any of
+// them too.
+func TestPassSummaryShowsADefectThatRepeatsTwoOnce(t *testing.T) {
+	const crossing = "its fix would cross criterion 2"
+	left := func(title string) testFinding {
+		return handled(Finding{Severity: SeverityMustFix, Title: title}, OutcomeLeftForUser, worker.Handling{Why: crossing})
+	}
+	again := func(title, repeats string) testFinding {
+		return handled(Finding{Severity: SeverityMustFix, Title: title, Repeats: repeats}, OutcomeFixed, inCommits("def5678"))
+	}
+	stillOpen := func(title, repeats string) testFinding {
+		return handled(Finding{Severity: SeverityMustFix, Title: title, Repeats: repeats}, OutcomeLeftForUser, worker.Handling{StillOpenFrom: 1})
+	}
+	for name, c := range map[string]struct {
+		first  []testFinding                        // review 1
+		second func(earlier []string) []testFinding // review 2, whose two findings are matched
+		third  func(second []string) []testFinding  // review 3, or nil
+		want   []summarySection
+	}{
+		"fixed": {[]testFinding{fixed(SeverityMustFix, "a leak"), left("a slow close")},
+			func(earlier []string) []testFinding {
+				return []testFinding{again("the leak", earlier[0]), again("the close", earlier[1])}
+			}, nil,
+			[]summarySection{{"Fixed", []string{"[must fix] the leak (def5678)"}}}},
+		"still open from both": {[]testFinding{left("a leak"), left("a slow close")},
+			func(earlier []string) []testFinding {
+				return []testFinding{stillOpen("the leak", earlier[0]), stillOpen("the close", earlier[1])}
+			}, nil,
+			[]summarySection{{"Left for you", []string{"a slow close — " + crossing}}}},
+		"still open from one, when the other was fixed": {[]testFinding{left("a slow close"), fixed(SeverityMustFix, "a leak")},
+			func(earlier []string) []testFinding {
+				return []testFinding{stillOpen("the close", earlier[0]), stillOpen("the leak", earlier[1])}
+			}, nil,
+			[]summarySection{{"Left for you", []string{"a slow close — " + crossing}}}},
+		"still open, then fixed": {[]testFinding{left("a leak"), left("a slow close")},
+			func(earlier []string) []testFinding {
+				return []testFinding{stillOpen("the leak", earlier[0]), stillOpen("the close", earlier[1])}
+			},
+			func(second []string) []testFinding { return []testFinding{again("that leak", second[1])} },
+			[]summarySection{{"Fixed", []string{"[must fix] that leak (def5678)"}}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := &summaryRecords{t: t}
+			second := c.second(b.review(wholePR(1, claude, codex), c.first...))
+			second[1] = second[1].sameAs(1)
+			ids := b.review(sinceLast(2, claude, codex), second...)
+			if c.third != nil {
+				b.review(sinceLast(3, claude, codex), c.third(ids)...)
+			}
+			got, err := reviewPass{reviews: recordedReviews(b.rs)}.findings("main")
+			if err != nil || !reflect.DeepEqual(got, c.want) {
+				t.Errorf("the pass's findings are %q, %v; want %q", got, err, c.want)
+			}
+		})
+	}
+}
+
 // A pass ends once each of its findings has an outcome, so a summary of one
 // that hasn't fails. So does one of an outcome recorded in words, whose parts
 // crew can't tell, and one of a pass with no reviews.
