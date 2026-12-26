@@ -49,7 +49,8 @@ func checkAddressed(d driver, records []Record, r worker.Addressed) error {
 	}
 	for _, taken := range r.Taken {
 		name(taken.Finding)
-		// driver.check gives the reason for a commit that isn't on the branch.
+		// driver.check looks for every commit a result names on the branch, and
+		// refuses one that isn't there. This asks only who made one that is.
 		if branchHas(d.task.Worktree(), d.task.Branch(), taken.Commit) == nil && !d.madeAtThisStep(records, taken.Commit) {
 			refuse("it says it took finding %d in %s, which no call of this step made", taken.Finding, taken.Commit)
 		}
@@ -74,14 +75,17 @@ func checkAddressed(d driver, records []Record, r worker.Addressed) error {
 
 // madeAtThisStep says whether a call made since the task came to its step made
 // commit: the call that returned, or one before it that crew refused or that
-// asked a question.
+// asked a question. A commit a call brought in from the base isn't its own.
 func (d driver) madeAtThisStep(records []Record, commit worker.Commit) bool {
 	wt := d.task.Worktree()
-	entries := sinceItCame(records)
+	if heldByBase(d.task, wt, string(commit)) {
+		return false
+	}
+	entries := sinceItCame(records) // the task's moves into the step
 	calls := callsOn(records, func(c *Called) bool {
 		return slices.ContainsFunc(entries, func(r Record) bool { return r.ID == c.Step })
 	})
-	return !heldByBase(d.task, wt, string(commit)) && slices.ContainsFunc(headsMoved(records, calls), func(m headMove) bool {
+	return slices.ContainsFunc(headsMoved(records, calls), func(m headMove) bool {
 		return isAncestor(wt, string(commit), m.to) && !isAncestor(wt, string(commit), m.from)
 	})
 }
@@ -93,7 +97,8 @@ func init() { registerView(prePRReviewHeading, withDeclinedFindings) }
 // withDeclinedFindings is the task file's lines with what became of the
 // observer's findings under Pre-PR review, once the worker has dealt with them:
 // how many there were and how many it took, then each one it declined, with its
-// reason. The other views say when the records can't be read.
+// reason. It prints nothing when the records can't be read: crew show's other
+// sections say so.
 func withDeclinedFindings(t Task, ls []string) []string {
 	records, _ := t.Records()
 	addressed, ok := lastResult[worker.Addressed](records, worker.AddressingObserver{})

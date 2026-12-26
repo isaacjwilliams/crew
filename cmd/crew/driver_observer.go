@@ -39,6 +39,13 @@ func (d driver) freshObserversCopy() error {
 // cut what they print. With nobody to ask, Claude Code refuses any command they
 // don't allow. They deny what would change the task's work or GitHub too, since
 // the user's own settings, or the repo's, may allow it: a deny rule wins.
+//
+// Some forms of a reading command do more, so they're left out:
+//   - git's options before its command (-C, -c, --git-dir) can reach the task's
+//     worktree, or name a program to run;
+//   - --output writes a file, as sort -o and uniq's second argument do;
+//   - git grep's -O runs a program, and can hide among its other short options, so
+//     git grep takes a pattern and paths alone.
 const readOnlySettings = `{"permissions": {
   "allow": [
     "Bash(git status)",

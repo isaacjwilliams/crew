@@ -44,7 +44,7 @@ func stepPrompt(t Task, step worker.Caller) (string, error) {
 		}
 		vals[name] = strings.TrimSpace(string(shared))
 	}
-	for name, value := range worked {
+	for name, value := range computedValues {
 		if !strings.Contains(text, "{{"+name+"}}") {
 			continue
 		}
@@ -55,9 +55,9 @@ func stepPrompt(t Task, step worker.Caller) (string, error) {
 	return fillIn(text, vals), nil
 }
 
-// worked are the values crew has to work out from git or the records, by the
+// computedValues are the values crew has to work out from git or the records, by the
 // name of the placeholder each fills in. Only a prompt that has it asks for one.
-var worked = map[string]func(Task) (string, error){
+var computedValues = map[string]func(Task) (string, error){
 	// A parent rebased or deleted on origin leaves origin/<base> no guide to
 	// where the task's own work starts, so the prompt names the commit.
 	"WORK_START": func(t Task) (string, error) {

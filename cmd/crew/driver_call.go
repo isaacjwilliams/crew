@@ -130,6 +130,13 @@ func (d driver) spec(call Record) agent.Spec {
 	}
 }
 
+// worksInCopy says whether the call works in a copy of the branch made for it,
+// and not in the task's worktree. The copy goes once the call ends.
+func worksInCopy(call Record) bool {
+	role := call.Called().Role
+	return role == agent.Observer || role == agent.Reviewer
+}
+
 // specToRead is the call's spec with the schema its return is read against:
 // that of the step it was made in. It has none when crew can't load that step.
 func (d driver) specToRead(records []Record, call Record) agent.Spec {
@@ -174,13 +181,13 @@ func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) 
 		return d.finishReviewer(s, call, ended, got)
 	}
 	gaveReturn := ended.Outcome == callReturned || ended.Outcome == callRefused
-	observed := call.Called().Role == agent.Observer
-	if observed || !gaveReturn {
+	inCopy := worksInCopy(call)
+	if inCopy || !gaveReturn {
 		if err := endAll(d.spec(call).Group); err != nil {
 			return d.noEnd(p.step, call, err)
 		}
 	}
-	if observed {
+	if inCopy {
 		if err := d.dropReviewCopies(); err != nil {
 			return d.noEnd(p.step, call, err)
 		}

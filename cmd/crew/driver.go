@@ -96,8 +96,8 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 	// Before a restack is settled: the branch of a task that's over is no longer
 	// crew's to move.
 	if ongoing && p.over != nil {
-		// A review cut short, or an observer, leaves its copies for the next, and none
-		// comes now.
+		// A reviewer's or an observer's call cut short leaves its copy for the next
+		// call to replace, and none comes now.
 		if err := d.dropReviewCopies(); err != nil {
 			return false, err
 		}

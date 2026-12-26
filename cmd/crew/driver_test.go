@@ -207,7 +207,7 @@ const (
 // finds it waiting.
 func TestDriverRunsATaskUntilItWaits(t *testing.T) {
 	f := newTestCrew(t, "git")
-	task := f.taskAt(t, worker.Observing{}, "risk: high")
+	task := f.taskAt(t, worker.Observing{}, "risk: high") // so security-reviewing makes its call
 	from, _ := git(f.Home, "rev-parse", "HEAD")
 	a := watched(t, agenttest.Returns(foundOne), agenttest.Returns(declined), agenttest.Returns(asks))
 
@@ -536,7 +536,7 @@ func TestDriverRecordsWhatEachCallSpent(t *testing.T) {
 // that is taken off what its first call spent.
 func TestDriverTakesNothingOfAReplacedSessionOffItsSuccessor(t *testing.T) {
 	f := newTestCrew(t, "git")
-	task := f.taskAt(t, worker.AddressingObserver{}, "risk: high", "model: opus", "effort: high")
+	task := f.taskAt(t, worker.AddressingObserver{}, "risk: high", "model: opus", "effort: high") // high, so security-reviewing makes its call
 	a := watched(t, agenttest.Returns(addressed), agenttest.Returns(asks), agenttest.Returns(asks))
 	if err := f.driveWith(task, a); err != nil { // to security-reviewing, a side call, and its question
 		t.Fatal(err)
