@@ -122,7 +122,7 @@ func questionsNote(t Task) wording {
 	return wording{}
 }
 
-// dismissalNote is a note on a done spike whose report is the user's to read
+// dismissalNote is a note on a spike whose report is the user's to read
 // before a lead dismisses it, or on why crew can't tell whether one was
 // dismissed, which is the user's to fix. It's empty when there's neither. Its
 // crew dismiss names the spike as c.taskArg does, since another project can
@@ -199,7 +199,7 @@ var (
 // The signs the live view marks a line with, at the screen's left edge, for
 // what it asks of the user.
 var (
-	readSign   = sign{"¶", lipgloss.Cyan}    // a done spike's report to read, before a lead dismisses it
+	readSign   = sign{"¶", lipgloss.Cyan}    // a spike's report to read, before a lead dismisses it
 	reviewSign = sign{"○", lipgloss.Blue}    // a PR to review that can't merge yet
 	mergeSign  = sign{"●", lipgloss.Green}   // a PR that can merge now
 	answerSign = sign{"?", lipgloss.Magenta} // something to answer

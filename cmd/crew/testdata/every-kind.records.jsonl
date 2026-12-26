@@ -74,7 +74,9 @@
 {"id":"a0000050","at":"2026-11-25T14:12:00Z","by":"crew set","base_given":{"from":"main","start":"1111111"}}
 {"id":"a0000051","at":"2026-11-25T14:13:00Z","by":"crew set","base_given":{"to":"agent/b","start":"1111111"}}
 {"id":"a0000052","at":"2026-11-25T14:14:00Z","by":"crew drive","base_followed":{"given":"a0000051"}}
-{"id":"a0000053","at":"2026-11-25T14:15:00Z","by":"crew drive","codex_started":{"step":"a000002c"}}
-{"id":"a0000054","at":"2026-11-25T14:16:00Z","by":"crew drive","codex_ended":{"run":"a0000053","cost":"4m, gpt-5"}}
+{"id":"a0000053","at":"2026-11-25T14:15:00Z","by":"crew drive","automated_review":{"number":4,"from":"4444444444444444444444444444444444444444","fork":"0000000000000000000000000000000000000000","head":"5555555555555555555555555555555555555555","reviewers":["claude","codex"],"codex_runs":[{"cost":"tokens not reported","failed":"codex exited with status 1"},{"cost":"12 tokens"}],"finding_count":1}}
+{"id":"a0000054","at":"2026-11-25T14:16:00Z","by":"crew drive","finding":{"review":"a0000053","number":1,"title":"Held again","severity":"must fix","reviewer":"codex","place":"a.go:1","text":"It still fails.\nSee \"b\".","flipped":true,"pre_existing":true,"repeats":"a000002a"}}
 {"id":"a0000055","at":"2026-11-25T14:17:00Z","by":"crew drive","codex_started":{"step":"a000002c"}}
-{"id":"a0000056","at":"2026-11-25T14:18:00Z","by":"crew drive","codex_ended":{"run":"a0000055","cost":"tokens not reported","failed":"codex exited with status 1"}}
+{"id":"a0000056","at":"2026-11-25T14:18:00Z","by":"crew drive","codex_ended":{"run":"a0000055","cost":"4m, gpt-5"}}
+{"id":"a0000057","at":"2026-11-25T14:19:00Z","by":"crew drive","codex_started":{"step":"a000002c"}}
+{"id":"a0000058","at":"2026-11-25T14:20:00Z","by":"crew drive","codex_ended":{"run":"a0000057","cost":"tokens not reported","failed":"codex exited with status 1"}}

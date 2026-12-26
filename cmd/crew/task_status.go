@@ -49,6 +49,9 @@ func (t Task) readStatus() (Status, error) {
 	return Status(t.Get("status")), nil
 }
 
+// BeforeDispatch is draft or ready: no worker has started on the task.
+func (s Status) BeforeDispatch() bool { return s == Draft || s == Ready }
+
 // InFlight counts an Unknown status, since the task may be at work: it keeps
 // its slot in its goal, and nothing goes ahead as if it were over.
 func (s Status) InFlight() bool {
@@ -61,6 +64,15 @@ func (s Status) WorkersTurn() bool { return s == Working || s == AddressingFeedb
 
 // Finished is merged, done or abandoned: nothing more happens to the task.
 func (s Status) Finished() bool { return s.Delivered() || s == Abandoned }
+
+// WorkEnded: no worker has anything left to do on the task. It's finished, or
+// it's a spike whose report waits on its reader, which isn't Finished: it keeps
+// its worktree, and what depends on it waits.
+func (s Status) WorkEnded() bool { return s.Finished() || s == Reported }
+
+// Concluded is reported or done, for a spike: its conclusion is in, whether or
+// not its reader is through with the report.
+func (s Status) Concluded() bool { return s == Reported || s == Done }
 
 // Delivered is merged or done: what the task was for is in, on the default
 // branch or in its report, so nothing is left to merge and its worktree and
