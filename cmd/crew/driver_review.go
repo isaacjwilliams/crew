@@ -60,12 +60,12 @@ func (d driver) runReviewers(p taskPlace, step worker.Reviewing, earlier string)
 	if project.Settings["CODEX_REVIEW"] == "yes" {
 		running = append(running, reviewerCodex)
 	}
-	if err := os.MkdirAll(d.runsDir(), 0o755); err != nil {
+	if err := os.MkdirAll(d.runsDir(d.task), 0o755); err != nil {
 		return nil, err
 	}
 	// New each time, so a Codex that outlived the driver before this one can't
 	// write to this one's files.
-	dir, err := os.MkdirTemp(d.runsDir(), "review-"+p.entry.ID+"-")
+	dir, err := os.MkdirTemp(d.runsDir(d.task), "review-"+p.entry.ID+"-")
 	if err != nil {
 		return nil, err
 	}

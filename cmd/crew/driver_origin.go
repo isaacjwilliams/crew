@@ -472,7 +472,7 @@ func (d driver) ghList(endpoint string) ([]ghComment, error) {
 }
 
 // driveLog is the file crew's own lines about the task go in.
-func (d driver) driveLog() string { return filepath.Join(d.runsDir(), "drive.log") }
+func (d driver) driveLog() string { return filepath.Join(d.runsDir(d.task), "drive.log") }
 
 // noteWait notes what waits, and why. why is nil when nothing waits.
 func (d driver) noteWait(what string, why error) {

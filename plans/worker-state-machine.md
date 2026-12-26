@@ -399,7 +399,7 @@ If the turn doesn't end in time, crew ends the group anyway: SIGTERM leaves the 
 
 ### How commands reach the driver
 
-A sketch of the mechanics. The driver listens on `runs/<project>/<task>/drive.sock`, a Unix socket (a Mac limits its path to 104 bytes; a home whose path makes it longer uses a short name under `$TMPDIR` instead). A command writes one JSON line and reads one back, saying what the driver did ("stopped call c7, reviewing"; "the note waits for the next call"). The driver reads the socket in the same loop as the call's output, so it acts at once, not at its next read of the ledger.
+A sketch of the mechanics. The driver listens on `runs/<project>/<task>/drive.sock`, a Unix socket (a Mac limits its path to 104 bytes; a home whose path makes it longer uses a short name in `/tmp` instead, never in `$TMPDIR`, which a command and its driver may each have their own of). A command writes its order as one JSON line. The driver answers at once that it has the order, and the command says that it knows. Only then may the driver act. So a command that gives up before that knows its order will never be done, and one whose driver exits after that says it can't tell what was done. Once the driver has acted, it replies with what it did ("stopped call c7, reviewing"; "the note waits for the next call"), or why it did nothing. The driver looks for orders in the same loop as the call's output, so it acts at once, not at its next read of the ledger. It answers every order it has before it exits.
 
 | When the command comes | What happens |
 |---|---|
