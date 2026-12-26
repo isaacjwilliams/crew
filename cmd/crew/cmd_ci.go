@@ -214,8 +214,8 @@ func nothingToDo(format string, a ...any) error {
 	return exitQuietly(3)
 }
 
-// ciSummaryMarker tags a worker's comment on why CI was red on head, so crew
-// ci-summary can find it again.
+// ciSummaryMarker tags the PR comment on why CI was red on head, so crew
+// ci-summary and the driver can find it again.
 func ciSummaryMarker(head string) string {
 	return fmt.Sprintf("<!-- crew ci-summary: %s -->", head)
 }
