@@ -94,7 +94,10 @@ func TestReturnedOutcomeIsToldFromItsFields(t *testing.T) {
 		if err := json.Unmarshal([]byte(`{"finding":2,"same_as":1,"verdict":"agree","severity":"nitpick","flipped":true,"pre_existing":true,"repeat":true,`+tt.returned+`}`), &o); err != nil {
 			t.Fatal(err)
 		}
-		got := returnedOutcome(map[int]string{1: "f1", 2: "f2"}, o)
+		got, err := returnedOutcome(map[int]string{1: "f1", 2: "f2"}, o)
+		if err != nil {
+			t.Fatal(err)
+		}
 		want := &FindingOutcome{Finding: "f2", SameAs: "f1", Kind: Outcome(o.Kind), Handling: o.Handling, Verdict: VerdictAgree, Severity: SeverityNitpick, Flipped: true, PreExisting: true, Repeat: true}
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: recorded as %+v, want %+v", tt.returned, got, want)
@@ -105,6 +108,13 @@ func TestReturnedOutcomeIsToldFromItsFields(t *testing.T) {
 		if sentence := got.sentence(); sentence != tt.sentence {
 			t.Errorf("%s: told as %q, want %q", tt.returned, sentence, tt.sentence)
 		}
+	}
+}
+
+func TestReturnedOutcomeRefusesAMatchWithNoFinding(t *testing.T) {
+	_, err := returnedOutcome(map[int]string{1: "f1", 2: "f2"}, worker.Outcome{Finding: 2, SameAs: 7})
+	if want := "finding 2 is matched with finding 7, which the review doesn't have"; err == nil || err.Error() != want {
+		t.Errorf("returnedOutcome: %v, want %s", err, want)
 	}
 }
 

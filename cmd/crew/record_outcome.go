@@ -50,14 +50,18 @@ func init() { registerPayload("outcome", &FindingOutcome{}) }
 func (r Record) Outcome() *FindingOutcome { p, _ := r.Payload.(*FindingOutcome); return p }
 
 // returnedOutcome is the record of o, which AddressingReview returned for a finding
-// of the review whose findings' records have these ids, by number. Nothing calls it
-// until crew runs AddressingReview.
-func returnedOutcome(ids map[int]string, o worker.Outcome) *FindingOutcome {
+// of the review whose findings' records have these ids, by number. It refuses a match
+// with a number the review doesn't have, which would read as no match. Nothing calls
+// it until crew runs AddressingReview.
+func returnedOutcome(ids map[int]string, o worker.Outcome) (*FindingOutcome, error) {
+	if o.SameAs != 0 && ids[o.SameAs] == "" {
+		return nil, fmt.Errorf("finding %d is matched with finding %d, which the review doesn't have", o.Finding, o.SameAs)
+	}
 	return &FindingOutcome{
 		Finding: ids[o.Finding], SameAs: ids[o.SameAs], Kind: Outcome(o.Kind), Handling: o.Handling,
 		Verdict: Verdict(o.Verdict), Severity: Severity(o.Severity),
 		Flipped: o.Flipped, PreExisting: o.PreExisting, Repeat: o.Repeat,
-	}
+	}, nil
 }
 
 // inWords: crew outcome recorded the outcome, in the worker's own words.
