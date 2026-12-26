@@ -181,33 +181,11 @@ func TestRuleMatchesAsClaudeCodeDocumentsIt(t *testing.T) {
 	}
 }
 
-// The observer has no shell and edits nothing, even where the user's own settings
-// or the repo's, which Claude Code adds to a call's, allow it.
+// The observer gets no tool that can change anything. A rule that names a tool
+// whole refuses every use of it, even one the user's own settings or the repo's allow.
 func TestObserverMayOnlyRead(t *testing.T) {
-	observer := launchPermissions(t)["observer"]
-	deny, _ := observer.get("deny")
-	observer.set("allow", []any{"Bash(git *)", "Bash(gh *)", "Bash(sed *)", "Bash(crew *)"})
-	const worktree = "/work/p/task"
-	for _, line := range []string{
-		"git commit -am x",
-		"git push",
-		"git push git@github.com:someone/p.git HEAD:main",
-		"cd " + worktree + " && git push",
-		"git -C " + worktree + " commit -am x",
-		"git --git-dir=" + worktree + "/.git push origin HEAD",
-		"git diff --ext-diff",
-		"sed -i s/a/b/ " + worktree + "/a.go",
-		"gh pr comment 1 --body x",
-		"gh api repos/o/p/issues -f title=x",
-		"crew log task x",
-	} {
-		got := permissionFor(observer, line)
-		t.Logf("%-60s | %s", line, got)
-		if got != "denied by Bash" {
-			t.Errorf("the observer's settings answer %q with %q, want it denied", line, got)
-		}
-	}
-	for _, tool := range []string{"Edit", "Write", "NotebookEdit"} {
+	deny, _ := launchPermissions(t)["observer"].get("deny")
+	for _, tool := range []string{"Bash", "Edit", "Write", "NotebookEdit"} {
 		if !slices.Contains(deny.([]any), any(tool)) {
 			t.Errorf("the observer's settings don't deny %s", tool)
 		}
