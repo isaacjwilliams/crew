@@ -1,7 +1,6 @@
 package main
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -32,105 +31,6 @@ func TestWorktreeRemoveThroughWorktrunk(t *testing.T) {
 	}
 	if isDir(f.worktree()) {
 		t.Error("the worktree is still there after wt removed it")
-	}
-}
-
-// What git leaves when it's killed while it makes or removes a worktree goes, and
-// crew can make a worktree there again.
-func TestRemovePartialClearsWhatGitLeft(t *testing.T) {
-	for name, left := range map[string]func(t *testing.T, repo gitRepo, wt string){
-		"a locked folder without its link to git": func(t *testing.T, repo gitRepo, wt string) {
-			repo.git("worktree", "lock", wt)
-			removeAll(t, filepath.Join(wt, ".git"))
-		},
-		"a lock on a folder that's gone": func(t *testing.T, repo gitRepo, wt string) {
-			repo.git("worktree", "lock", wt)
-			removeAll(t, wt)
-		},
-		"an empty folder git doesn't list": func(t *testing.T, repo gitRepo, wt string) {
-			repo.git("worktree", "remove", wt)
-			if err := os.Mkdir(wt, 0o755); err != nil {
-				t.Fatal(err)
-			}
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newTestCrew(t, "git")
-			f.task(t)
-			p, err := f.loadProject("p")
-			if err != nil {
-				t.Fatal(err)
-			}
-			repo, wt := gitRepo{t, f.repo}, f.worktree()
-			left(t, repo, wt)
-			if err := p.removePartial(wt); err != nil {
-				t.Fatal(err)
-			}
-			if exists(wt) {
-				t.Error("the folder is still there")
-			}
-			if err := p.worktreeCreate(wt, testBranch, "", filepath.Join(t.TempDir(), "wt.log"), nil); err != nil {
-				t.Error(err)
-			}
-		})
-	}
-}
-
-// Anything git didn't leave may be someone's, and stays.
-func TestRemovePartialKeepsWhatMayBeSomeones(t *testing.T) {
-	aFile := func(t *testing.T, wt string) (kept string) {
-		if err := os.WriteFile(wt, nil, 0o644); err != nil {
-			t.Fatal(err)
-		}
-		return wt
-	}
-	for name, c := range map[string]struct {
-		listed bool // git still lists a worktree there
-		put    func(t *testing.T, wt string) (kept string)
-	}{
-		"a folder with a file in it": {false, func(t *testing.T, wt string) string {
-			if err := os.Mkdir(wt, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			return aFile(t, filepath.Join(wt, "theirs.txt"))
-		}},
-		"a file":                            {false, aFile},
-		"a file where git lists a worktree": {true, aFile},
-		"a link to a folder": {false, func(t *testing.T, wt string) string {
-			if err := os.Symlink(t.TempDir(), wt); err != nil {
-				t.Fatal(err)
-			}
-			return wt
-		}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newTestCrew(t, "git")
-			f.task(t)
-			p, err := f.loadProject("p")
-			if err != nil {
-				t.Fatal(err)
-			}
-			wt := f.worktree()
-			removeAll(t, wt)
-			if !c.listed {
-				gitRepo{t, f.repo}.git("worktree", "prune")
-			}
-			kept := c.put(t, wt)
-			if err := p.removePartial(wt); err != nil {
-				t.Fatal(err)
-			}
-			if !exists(kept) {
-				t.Error("crew removed it")
-			}
-		})
-	}
-}
-
-// removeAll removes path and all it holds.
-func removeAll(t *testing.T, path string) {
-	t.Helper()
-	if err := os.RemoveAll(path); err != nil {
-		t.Fatal(err)
 	}
 }
 

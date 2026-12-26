@@ -82,16 +82,16 @@ func (d driver) crewsBranch(p taskPlace) bool {
 }
 
 // fastForwardForMovedCall fast-forwards the branch of a task that moved here to
-// origin's, for a call that another host left open at place, and returns the
+// origin's, for a call that another host left open at p, and returns the
 // head that call left: origin's. It's empty unless the branch here then holds
 // that commit, and that commit holds started, the one the call started on. It
 // pushes nothing: until the call's end is on record, origin's branch is what
 // says what the call did, and the sync after the pick-up does the rest.
-func (d driver) fastForwardForMovedCall(place taskPlace, started string) string {
-	if !d.crewsBranch(place) {
+func (d driver) fastForwardForMovedCall(p taskPlace, started string) string {
+	if !d.crewsBranch(p) {
 		return ""
 	}
-	p, err := d.loadProject(d.task.Project())
+	project, err := d.loadProject(d.task.Project())
 	if err == nil {
 		err = d.fetch()
 	}
@@ -100,10 +100,10 @@ func (d driver) fastForwardForMovedCall(place taskPlace, started string) string 
 	}
 	var here, there string
 	if err == nil {
-		here, there, err = tips(p.Repo(), d.task.Branch())
+		here, there, err = tips(project.Repo(), d.task.Branch())
 	}
 	d.noteWait("the branch isn't level with origin", err)
-	if err != nil || !holds(p.Repo(), here, there) || !holds(p.Repo(), there, started) {
+	if err != nil || !holds(project.Repo(), here, there) || !holds(project.Repo(), there, started) {
 		return ""
 	}
 	return there

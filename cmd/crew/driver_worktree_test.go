@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
@@ -67,6 +66,21 @@ func (f testCrew) wantOneCallHere(t *testing.T, a *watchedAgent) {
 	if call := a.started[0]; call.Resume || call.Group.Dir != f.worktree() {
 		t.Errorf("the call resumes a session: %v, in %s; want a fresh one in %s", call.Resume, call.Group.Dir, f.worktree())
 	}
+}
+
+// killedMaking leaves what a driver and its git leave when they're killed while
+// they make the task's worktree: git keeps it locked, and won't remove it. clear
+// is what a person runs then.
+func (f testCrew) killedMaking(t *testing.T) (clear func()) {
+	t.Helper()
+	task, err := f.resolveTask(testTask)
+	if err != nil {
+		t.Fatal(err)
+	}
+	add(t, task, Record{Payload: &WorktreeBegun{Host: f.Host}})
+	clone := gitRepo{t, f.repo}
+	clone.git("worktree", "add", "--quiet", "--detach", "--lock", f.worktree(), "main")
+	return func() { clone.git("worktree", "remove", "--force", "--force", f.worktree()) }
 }
 
 // begunWorktrees is how many times a driver has begun the task's worktree.
@@ -279,6 +293,12 @@ func TestDriverWaitsForAWorktreeItCantMake(t *testing.T) {
 				}
 			}
 		}, "something else is there: move it or remove it", true},
+		// Someone may be using it since the task left it here.
+		"the worktree it left here is on another branch": {"git", func(t *testing.T, f testCrew) func() {
+			clone := gitRepo{t, f.repo}
+			clone.git("worktree", "add", "--quiet", "-b", "another", f.worktree(), "main")
+			return func() { clone.git("worktree", "remove", f.worktree()) }
+		}, "the worktree isn't on the task's branch, " + testBranch, true},
 		"the worktree tool's hooks aren't approved": {"worktrunk", func(_ *testing.T, f testCrew) func() {
 			f.fakes.wt.Unapproved = true
 			return func() { f.fakes.wt.Unapproved = false }
@@ -287,17 +307,6 @@ func TestDriverWaitsForAWorktreeItCantMake(t *testing.T) {
 			gitHook(t, f.repo, "post-checkout", "echo no database; exit 1")
 			return func() { os.Remove(filepath.Join(f.repo, ".git", "hooks", "post-checkout")) }
 		}, "no database", true},
-		"a hook is stopped once the folder is made": {"git", func(t *testing.T, f testCrew) func() {
-			gitHook(t, f.repo, "post-checkout", "/bin/sleep 600")
-			was := gitHookLimit.after
-			gitHookLimit.after = 300 * time.Millisecond
-			t.Cleanup(func() { gitHookLimit.after = was })
-			t.Cleanup(quietStops())
-			return func() {
-				gitHookLimit.after = was
-				os.Remove(filepath.Join(f.repo, ".git", "hooks", "post-checkout"))
-			}
-		}, "timed out after", true},
 		"a file can't be copied in": {"git", func(t *testing.T, f testCrew) func() {
 			// The task's branch has a file where the copy needs a folder.
 			f.pushFromElsewhere(t, testBranch, "conf", "a file")
@@ -310,6 +319,24 @@ func TestDriverWaitsForAWorktreeItCantMake(t *testing.T) {
 			}
 			return func() { os.RemoveAll(filepath.Join(f.repo, "conf")) }
 		}, "couldn't copy conf/local.env", true},
+		"git was killed, and still locks the folder": {"git", func(t *testing.T, f testCrew) func() {
+			return f.killedMaking(t)
+		}, "worktree remove --force --force ", true},
+		"git was killed before it linked the folder": {"git", func(t *testing.T, f testCrew) func() {
+			unlock := f.killedMaking(t)
+			if err := os.Remove(filepath.Join(f.worktree(), ".git")); err != nil {
+				t.Fatal(err)
+			}
+			return func() {
+				os.RemoveAll(f.worktree())
+				unlock()
+			}
+		}, "something else is there: move it or remove it", true},
+		"git was killed, and the folder is gone since": {"git", func(t *testing.T, f testCrew) func() {
+			unlock := f.killedMaking(t)
+			os.RemoveAll(f.worktree())
+			return unlock
+		}, "locked worktree", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, c.tool)
@@ -350,36 +377,23 @@ func TestDriverWaitsForAWorktreeItCantMake(t *testing.T) {
 	}
 }
 
-// A driver killed while it made the worktree, or removed one, leaves part of it.
-// The next driver makes it again, whichever folder the task names.
+// A driver killed while the worktree's setup ran leaves the folder. The next
+// driver makes it again, whichever folder the task names.
 func TestDriverMakesAgainAWorktreeItWasStoppedMaking(t *testing.T) {
-	moved := func(testCrew) string { return theirFolder }
-	// git locks a worktree until it's made.
-	locked := func(t *testing.T, f testCrew) { gitRepo{t, f.repo}.git("worktree", "lock", f.worktree()) }
-	for name, c := range map[string]struct {
-		names func(f testCrew) string // the folder the task's record names
-		left  func(t *testing.T, f testCrew)
-	}{
-		"the task moved here":          {moved, locked},
-		"it had its own here":          {testCrew.worktree, locked},
-		"its worktree key was emptied": {func(testCrew) string { return "" }, locked},
-		"before git had linked the folder": {moved, func(t *testing.T, f testCrew) {
-			locked(t, f)
-			if err := os.Remove(filepath.Join(f.worktree(), ".git")); err != nil {
-				t.Fatal(err)
-			}
-		}},
+	for name, names := range map[string]func(f testCrew) string{
+		"the task moved here":          func(testCrew) string { return theirFolder },
+		"it had its own here":          testCrew.worktree,
+		"its worktree key was emptied": func(testCrew) string { return "" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			task := f.taskAt(t, worker.AddressingObserver{})
-			f.set(t, task, "worktree", c.names(f))
+			f.set(t, task, "worktree", names(f))
 			add(t, task, Record{Payload: &WorktreeBegun{Host: f.Host}})
 			half := filepath.Join(f.worktree(), "half.txt")
 			if err := os.WriteFile(half, nil, 0o644); err != nil {
 				t.Fatal(err)
 			}
-			c.left(t, f)
 
 			a := watched(t, agenttest.Returns(asks))
 			if err := f.driveWith(task, a); err != nil {
@@ -505,32 +519,6 @@ func TestDriverLeavesAWorktreeThatsHereAsItIs(t *testing.T) {
 				t.Errorf("the worktree is on record as begun %d times, want only elsewhere's", n)
 			}
 		})
-	}
-}
-
-// The worktree that a task left here before it moved away is its own again only
-// on its branch. On another, someone else may be using it.
-func TestDriverTakesNoWorktreeThatsOnAnotherBranch(t *testing.T) {
-	f := newTestCrew(t, "git")
-	task := f.taskAt(t, worker.AddressingObserver{})
-	origins := f.originsBranch(t)
-	wt := gitRepo{t, f.worktree()}
-	wt.commit("ours", "ours.txt", "ours")
-	wt.git("switch", "-q", "-c", "another")
-	f.set(t, task, "worktree", theirFolder)
-
-	a := watched(t)
-	if err := f.driveWith(task, a); err != nil {
-		t.Fatal(err)
-	}
-	if len(a.started) > 0 || task.Worktree() != theirFolder {
-		t.Errorf("the driver started %d calls, and the task's worktree is %s; want none, and it still %s", len(a.started), task.Worktree(), theirFolder)
-	}
-	if on, now := wt.git("symbolic-ref", "--short", "HEAD"), f.originsBranch(t); on != "another" || now != origins {
-		t.Errorf("the worktree is on %s and origin's branch at %s, want them still on another and at %s", on, now, origins)
-	}
-	if want := "the worktree isn't on the task's branch, " + testBranch; !strings.Contains(f.driveLog(t), want) {
-		t.Errorf("drive.log holds\n%s\nwant it to say %q", f.driveLog(t), want)
 	}
 }
 

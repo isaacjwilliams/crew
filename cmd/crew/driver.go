@@ -33,15 +33,15 @@ type prompter func(Task, worker.Caller) (string, error)
 const byCrewDrive = "crew drive"
 
 // drive runs t's steps until t waits on someone, has ended, or has to wait: for
-// origin or GitHub, for a pause to end, for a usage limit to lift, for a restack
-// of t that opened just before a call to be settled, or for a worktree it can't
-// make here. It first picks up a call that a driver before it left. Once the
-// user has merged or abandoned t, it makes t's last move, and no call. A call
-// that's refused, fails or dies runs again, up to maxTries. One that couldn't
-// resume its session runs again too, and doesn't count. The driver fails when it
-// can't end what a call started, when it can't tell whether a usage limit holds
-// the project, and when it can't record what it did. A wait is no failure: it
-// goes in drive.log, and the next driver tries again.
+// origin or GitHub, for a pause to end, for a usage limit to lift, or for a
+// restack of t that opened just before a call to be settled. It first picks up a
+// call that a driver before it left. Once the user has merged or abandoned t, it
+// makes t's last move, and no call. A call that's refused, fails or dies runs
+// again, up to maxTries. One that couldn't resume its session runs again too,
+// and doesn't count. The driver fails when it can't end what a call started,
+// when it can't tell whether a usage limit holds the project, and when it can't
+// record what it did. A wait is no failure: it goes in drive.log, and the next
+// driver tries again. A worktree it can't make here is such a wait.
 func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 	held, err := c.driverLock(t)
 	if err != nil {

@@ -83,23 +83,19 @@ func (d driver) needWorktree() error {
 	return d.makeWorktree(p, wt, begun.ID)
 }
 
-// removeUnfinished removes what a setup that didn't finish left at wt. No call
-// ever ran there.
+// removeUnfinished has git remove the worktree that a setup left unfinished at
+// wt, where no call ever ran. What git won't remove waits for a person: a
+// worktree it still locks, as when it was killed making it, or a folder that
+// isn't a worktree (needWorktree).
 func (d driver) removeUnfinished(p *Project, wt string) error {
 	if !p.isWorktree(wt) {
-		if err := p.removePartial(wt); err != nil {
-			return worktreeWait(fmt.Sprintf("its last setup didn't finish, and crew couldn't remove what that left: %v", err))
-		}
 		return nil
 	}
-	// git locks a worktree while it makes it, and one that was killed left it so.
-	gitOK(p.Repo(), "worktree", "unlock", wt)
-	log := p.worktreeLog(d.task)
-	switch removed, err := p.worktreeRemove(wt, true, log); {
+	switch removed, err := p.worktreeRemove(wt, true, p.worktreeLog(d.task)); {
 	case err != nil:
 		return worktreeWait(err.Error())
 	case !removed:
-		return worktreeWait(fmt.Sprintf("its last setup didn't finish, and crew couldn't remove what that left at %s (%s may say why)", wt, log))
+		return worktreeWait(fmt.Sprintf("its last setup didn't finish, and crew couldn't remove what that left. Remove it with: git -C %s worktree remove --force --force %s", p.Repo(), wt))
 	}
 	return nil
 }
@@ -191,7 +187,7 @@ func (d driver) makeWorktree(p *Project, wt, begunID string) error {
 	if err != nil {
 		why := err.Error()
 		if exists(wt) {
-			why += "\nIts setup didn't finish: the next driver removes " + wt + " and makes it again"
+			why += "\nIts setup didn't finish: the next driver has git remove " + wt + ", and makes it again"
 		}
 		return worktreeWait(why)
 	}

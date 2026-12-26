@@ -5,8 +5,7 @@ package main
 // (per-worktree databases, services, dependency installs). crew never passes
 // --yes: hooks the user hasn't approved make wt fail rather than run. Hook output
 // goes to a log under logs/ instead of the caller's terminal. These are the only
-// places task worktrees are made or removed: worktreeCreate makes one,
-// worktreeRemove removes one, and removePartial removes one that git can't.
+// places task worktrees are made or removed.
 
 import (
 	"encoding/json"
@@ -16,7 +15,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 )
@@ -123,40 +121,6 @@ func (p *Project) worktreeRemove(wt string, force bool, logf string) (bool, erro
 	default:
 		return false, unknownTool(tool)
 	}
-}
-
-// removePartial removes a folder at wt that git was killed while it made or
-// removed, and so won't remove as a worktree. It's git's when the clone still
-// lists it, or when it's empty, as git makes it. Anything else there may be
-// someone's, and stays: another folder, a file or a link. When the folder is gone
-// already, only git's lock on it is left to undo.
-func (p *Project) removePartial(wt string) error {
-	if there, err := os.Lstat(wt); err == nil {
-		if !there.IsDir() {
-			return nil
-		}
-		if !p.listsWorktree(wt) {
-			os.Remove(wt) // fails unless it's empty
-			return nil
-		}
-		if err := os.RemoveAll(wt); err != nil {
-			return err
-		}
-	}
-	// While it's locked, git neither forgets it nor makes another there. Unlocked
-	// last, so that git still lists it if crew is stopped partway.
-	gitOK(p.Repo(), "worktree", "unlock", wt)
-	return nil
-}
-
-// listsWorktree says whether the project's clone lists a worktree at wt, a folder
-// that exists, even one that git can't work in.
-func (p *Project) listsWorktree(wt string) bool {
-	out, _ := git(p.Repo(), "worktree", "list", "--porcelain")
-	return slices.ContainsFunc(strings.Split(out, "\n"), func(l string) bool {
-		path, ok := strings.CutPrefix(l, "worktree ")
-		return ok && sameFile(path, wt)
-	})
 }
 
 func openLog(path string) (*os.File, error) {
