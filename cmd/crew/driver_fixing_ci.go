@@ -25,7 +25,6 @@ import (
 type ciRun struct {
 	ID         int    `json:"databaseId"`
 	Workflow   string `json:"workflowName"` // empty for a workflow an organization's ruleset runs
-	Head       string `json:"headSha"`
 	Attempt    int    `json:"attempt"`
 	Status     string `json:"status"`     // queued, in_progress, waiting, completed, …
 	Conclusion string `json:"conclusion"` // empty until it's completed
@@ -51,23 +50,25 @@ func (r ciRun) String() string {
 	return fmt.Sprintf("%d (%s, attempt %d: %s)", r.ID, r.name(), r.Attempt, cmp.Or(r.Conclusion, r.Status))
 }
 
-// ciRuns are the GitHub Actions runs on the task's branch, newest first: up to
-// 1000, the most GitHub lists for a branch. CI that runs elsewhere has none.
-func (d driver) ciRuns() ([]ciRun, error) {
-	out, err := d.gh("run", "list", "--branch", d.task.Branch(), "--limit", "1000", "--json", "databaseId,workflowName,headSha,attempt,status,conclusion")
+// ciRunsOn are the branch's GitHub Actions runs on the commit head, a short SHA,
+// newest first. CI that runs elsewhere has none.
+func (d driver) ciRunsOn(head string) ([]ciRun, error) {
+	// gh run list finds nothing by a short SHA. GitHub can expand one even when a
+	// rebase has replaced its commit and it isn't in this clone.
+	sha, err := d.gh("api", "repos/{owner}/{repo}/commits/"+head, "--jq", ".sha")
+	if err != nil {
+		return nil, err
+	}
+	out, err := d.gh("run", "list", "--branch", d.task.Branch(), "--commit", strings.TrimSpace(sha), "--limit", "1000",
+		"--json", "databaseId,workflowName,attempt,status,conclusion")
 	if err != nil {
 		return nil, err
 	}
 	var runs []ciRun
 	if err := json.Unmarshal([]byte(out), &runs); err != nil {
-		return nil, fail("crew can't read the CI runs of %s: %v", d.task.Branch(), err)
+		return nil, fail("crew can't read the CI runs on %s: %v", head, err)
 	}
 	return runs, nil
-}
-
-// runsOn are the runs on the commit head, a short SHA.
-func runsOn(runs []ciRun, head string) []ciRun {
-	return slices.DeleteFunc(slices.Clone(runs), func(r ciRun) bool { return !strings.HasPrefix(r.Head, head) })
 }
 
 // redCIInHand is the red CI the task came to FixingCI for, oldest first.
@@ -82,15 +83,15 @@ func redCIInHand(records []Record) []RedCI {
 // redCITold tells a call which commits CI is red on, with their failed checks
 // and GitHub Actions runs. It waits while GitHub is out of reach.
 func (d driver) redCITold(records []Record) (string, error) {
-	runs, err := d.ciRuns()
-	if err != nil {
-		return "", err
-	}
 	told := "CI is red on:"
 	for _, ci := range redCIInHand(records) {
+		runs, err := d.ciRunsOn(ci.Head)
+		if err != nil {
+			return "", err
+		}
 		told += fmt.Sprintf("\n- %s: %s. ", ci.Head, strings.Join(ci.Checks, ", "))
 		var on []string
-		for _, r := range runsOn(runs, ci.Head) {
+		for _, r := range runs {
 			on = append(on, r.String())
 		}
 		if len(on) == 0 {
@@ -255,11 +256,11 @@ func (d driver) doneAbout(ci RedCI, c worker.RedCommit) (string, error) {
 	if !strings.HasPrefix(now, ci.Head) {
 		return strings.TrimSpace(notTheBranch + newerCommits + " " + added), nil
 	}
-	runs, err := d.ciRuns()
+	runs, err := d.ciRunsOn(ci.Head)
 	if err != nil {
 		return "", err
 	}
-	reruns := rerunsTold(runsOn(runs, ci.Head))
+	reruns := rerunsTold(runs)
 	if reruns == "" && added == "" { // the red checks aren't GitHub Actions', and the call reran none
 		reruns = fmt.Sprintf(needsRerun, strings.Join(ci.Checks, ", "))
 	}

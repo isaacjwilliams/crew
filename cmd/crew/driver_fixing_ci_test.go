@@ -38,7 +38,10 @@ func (f testCrew) goesRed(t *testing.T, task Task, run int) {
 	f.set(t, task, "status", string(PROpen))
 	f.fakes.change(func() {
 		f.fakes.gh.PRs[0].Head, f.fakes.gh.PRs[0].Failed = head, []string{"test"}
-		f.fakes.gh.Runs = append(f.fakes.gh.Runs, ciRun{ID: run, Workflow: "suites", Head: head, Attempt: 1, Status: "completed", Conclusion: "failure"})
+		if f.fakes.gh.Runs == nil {
+			f.fakes.gh.Runs = map[string][]ciRun{}
+		}
+		f.fakes.gh.Runs[head] = append(f.fakes.gh.Runs[head], ciRun{ID: run, Workflow: "suites", Attempt: 1, Status: "completed", Conclusion: "failure"})
 	})
 	defer f.unlock()
 	if err := cmdCIFix(f.Crew, []string{testTask}); err != nil {
@@ -129,18 +132,16 @@ func TestRedCITheBranchCausedIsFixed(t *testing.T) {
 	}
 }
 
-// The call is told of a red commit's runs however many newer ones the branch has.
-func TestTheCallIsToldOfRunsBehindManyNewerOnes(t *testing.T) {
-	f, task, wt, red := redTask(t)
-	newer := make([]ciRun, 150)
-	for i := range newer {
-		newer[i] = ciRun{ID: 100 + i, Workflow: "suites", Head: strings.Repeat("0", 40), Attempt: 1, Status: "completed", Conclusion: "success"}
-	}
-	f.fakes.gh.Runs = append(newer, f.fakes.gh.Runs...)
-	turns, _ := fixesRedCI(wt, red)
-	started := f.driveTurns(t, task, takingTurns(t, turns...))
-	if told := "Its GitHub Actions runs: 7 (suites, attempt 1: failure)."; !strings.Contains(started[0].Prompt, told) {
-		t.Errorf("the call was told\n%s\nwant %q", started[0].Prompt, told)
+// The call is told of each red commit's own runs.
+func TestRedCITold(t *testing.T) {
+	f, task, wt, older := redTask(t)
+	newer := shortSHA(wt.commit("Sort by name", "c.go", "package a\n"))
+	add(t, task, Record{Payload: &Round{Number: 2, PR: "12", RedCI: RedCI{Head: newer, Checks: []string{"lint"}}}})
+	add(t, task, Record{Payload: &Stepped{Step: "fixing-ci", Move: "CIRed", Round: 2}})
+	want := "CI is red on:\n- " + older + ": test. Its GitHub Actions runs: 7 (suites, attempt 1: failure).\n" +
+		"- " + newer + ": lint. GitHub Actions has no runs on it."
+	if got, err := (driver{Crew: f.Crew, task: task}).redCITold(recordsAfter(t, task, 0)); err != nil || got != want {
+		t.Errorf("redCITold gave %q and %v, want %q", got, err, want)
 	}
 }
 
@@ -175,10 +176,7 @@ func TestDoneAboutCITheBranchDidntCause(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f, task, wt := withUserTask(t)
 			head := wt.git("rev-parse", "HEAD")
-			for _, r := range c.runs {
-				r.Head = head
-				f.fakes.gh.Runs = append(f.fakes.gh.Runs, r)
-			}
+			f.fakes.gh.Runs = map[string][]ciRun{head: c.runs}
 			if c.movedOn {
 				wt.git("commit", "--quiet", "--allow-empty", "-m", "Say more")
 			}
@@ -274,7 +272,7 @@ func TestRedCIOnALockedPRIsHandedOver(t *testing.T) {
 func TestTheCauseOnRecordIsTheOneCrewCommented(t *testing.T) {
 	f, task, _, red := redTask(t)
 	add(t, task, Record{Payload: &CICause{Head: red, BranchCaused: false}})
-	f.whileRuns([]string{"gh", "api"}, func() { add(t, task, Record{Payload: &CICause{Head: red, BranchCaused: true}}) })
+	f.whileRuns([]string{"gh", "api", "--silent"}, func() { add(t, task, Record{Payload: &CICause{Head: red, BranchCaused: true}}) })
 	f.driveTurns(t, task, takingTurns(t, explains(flakyOn(red))))
 	// The one there before, crew ci-summary's as crew comments, and crew's own.
 	if words, want := ciWordsByHead(recordsAfter(t, task, 0))[red], (CIWords{false, true, false}); !slices.Equal(words, want) {
