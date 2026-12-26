@@ -323,7 +323,9 @@ func TestAUsageLimitOnClaudeLeavesTheReviewToTheNextDriver(t *testing.T) {
 				return len(written)
 			}
 			a.starting = func(agent.Spec) error {
-				waitUntil(t, "Codex had written its message", func() bool { return firstRuns() > 0 })
+				waitUntil(t, "Codex had reported, or was at work", func() bool {
+					return codexEnds(t, task) == 1 || c.first.Stalls && firstRuns() == 1
+				})
 				return nil
 			}
 			got, err := f.runReviewers(t, task, a, "")
@@ -374,6 +376,16 @@ func codexStarts(t *testing.T, task Task) int {
 	return len(items(recordsAfter(t, task, 0), kindCodexRun))
 }
 
+// codexEnds counts the runs of Codex whose end is on record too.
+func codexEnds(t *testing.T, task Task) int {
+	t.Helper()
+	ended := 0
+	for _, i := range items(recordsAfter(t, task, 0), kindCodexRun) {
+		ended += len(i.Settled())
+	}
+	return ended
+}
+
 // A review lists the runs of Codex of every driver it took, oldest first, whatever
 // stopped the earlier ones and though their files are gone. One that stopped on a
 // question and ran again with the answer is one review. The next review lists its
@@ -393,9 +405,10 @@ func TestAReviewListsEveryDriversRunsOfCodex(t *testing.T) {
 			f.codexRuns(codexSpends(1), codexSpends(2), codexSpends(3), codexSpends(4))
 			a := watched(t, claude...)
 			drivers := 0 // how many have driven the review, each running Codex once
-			// A call that ended before its driver ran Codex would leave no run to list.
+			// Each driver stops with Codex's report in hand, so the run it leaves on record
+			// doesn't say that its driver stopped.
 			a.starting = func(agent.Spec) error {
-				waitUntil(t, "the driver had run Codex", func() bool { return codexStarts(t, task) == drivers })
+				waitUntil(t, "Codex had reported", func() bool { return codexEnds(t, task) == drivers })
 				return nil
 			}
 			drivers++
