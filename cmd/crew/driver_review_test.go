@@ -320,7 +320,10 @@ func TestAUsageLimitOnClaudeLeavesTheReviewToTheNextDriver(t *testing.T) {
 			a.starting = nil
 			got, err = f.runReviewers(t, task, a, "")
 			if err != nil || len(got.Failed) > 0 || len(got.Findings) != 2 || len(f.fakes.codex.Received) != 2 {
-				t.Errorf("the next driver's review = %+v, %v after %d runs of Codex, want both reviewers' reports after two", got, err, len(f.fakes.codex.Received))
+				t.Fatalf("the next driver's review = %+v, %v after %d runs of Codex, want both reviewers' reports after two", got, err, len(f.fakes.codex.Received))
+			}
+			if len(got.CodexRuns) != 1 {
+				t.Errorf("the review lists the runs of Codex %+v, want only the next driver's", got.CodexRuns)
 			}
 			if n := firstRuns(); n != 2 {
 				t.Errorf("the two drivers' runs of Codex left %d messages, want one each", n)
