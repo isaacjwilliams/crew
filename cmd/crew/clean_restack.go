@@ -53,7 +53,7 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 	var said bytes.Buffer
 	var refused error
 	rebased, stop, err := r.run(t, wt, tip, func(rebased string) error {
-		if _, err := addRestackRecord(t, &Rebased{push.ID, rebased}); err != nil {
+		if _, err := addRestackRecord(t, &Rebased{Restack: push.ID, Commit: rebased}); err != nil {
 			return fail("can't restack %s: can't record its rebase: %v", t.ID(), err)
 		}
 		// From here origin decides how the restack ends, and crew asks it without
@@ -171,15 +171,15 @@ func (r rebase) inTheWay(t Task, wt string) (rebaseStop, error) {
 type leftOffBranch struct{ error }
 
 // run makes r's rebase of t's branch, which is at tip, on a detached HEAD in the
-// worktree wt, and calls made with the result, rebased. made must not move the
-// branch here. When git can't make the rebase on its own, or it would change the
-// branch's work, run doesn't call made, and stop says why.
+// worktree wt, and calls onRebased with the result, rebased. onRebased must not
+// move the branch here. When git can't make the rebase on its own, or it would
+// change the branch's work, run doesn't call onRebased, and stop says why.
 //
-// When all of it goes through, made included, HEAD stays detached on rebased and
+// When all of it goes through, onRebased included, HEAD stays detached on rebased and
 // the branch is still at tip: the caller moves the branch to rebased and checks
 // it out. Otherwise run checks the branch out again itself, at tip, and the
 // error is a leftOffBranch when it can't.
-func (r rebase) run(t Task, wt, tip string, made func(rebased string) error) (rebased string, stop rebaseStop, err error) {
+func (r rebase) run(t Task, wt, tip string, onRebased func(rebased string) error) (rebased string, stop rebaseStop, err error) {
 	back := func() bool { return switchTo(wt, "refs/heads/"+r.branch, tip, r.branch) }
 	if !switchTo(wt, "", tip, "--detach") {
 		if !back() {
@@ -221,9 +221,9 @@ func (r rebase) run(t Task, wt, tip string, made func(rebased string) error) (re
 		}
 		return "", rebaseStop{why: workChanged}, nil
 	}
-	// made runs with the rebase checked out, so that when it pushes, the repo's
-	// pre-push hooks check the files being pushed.
-	if err := made(rebased); err != nil {
+	// onRebased runs with the rebase checked out, so that when it pushes, the
+	// repo's pre-push hooks check the files being pushed.
+	if err := onRebased(rebased); err != nil {
 		if !back() {
 			return "", rebaseStop{}, leftOffBranch{err}
 		}
@@ -298,10 +298,11 @@ func (rs *Restack) tipOnOrigin(repo string) string {
 	return tip
 }
 
-// partIn says whether tip, in repo, holds some of the commits that rs's rebase
+// partlyIn says whether tip, in repo, holds some of the commits that rs's rebase
 // made, but not the last of them, rebased.
-func (rs *Restack) partIn(repo, tip, rebased string) bool {
+func (rs *Restack) partlyIn(repo, tip, rebased string) bool {
 	shared, _ := git(repo, "merge-base", tip, rebased)
+	// What tip shares with the rebase beyond Onto, the rebase made.
 	return shared != "" && shared != rebased && !holds(repo, rs.Onto, shared)
 }
 
@@ -417,17 +418,20 @@ func (c *Crew) finishCutShort(p *Project, t Task, stopped Item) error {
 // second rebase could never be pushed over the first. Call it with t's worktree
 // lock held.
 func takeRebase(t Task, wt string, stopped Item, unfetched error) (rebased string, pushed bool, err error) {
-	id, rs, made := t.ID(), stopped.Restack(), rebasedTo(stopped)
+	id, rs, made := t.ID(), stopped.Restack(), rebasedCommit(stopped)
 	here, _ := git(wt, "rev-parse", "--verify", "--quiet", "refs/heads/"+rs.Branch)
 	there := rs.tipOnOrigin(wt)
 	pushed = holds(wt, there, made)
 	left := t.Branch() != rs.Branch
+	// Someone has since taken the rebase's last commits off origin's branch, and
+	// the branch here has commits that origin's lacks.
+	cutBack := !left && rs.partlyIn(wt, there, made) && !holds(wt, there, here)
 	switch {
 	case pushed && (left || replaces(wt, stopped.Record, there, here)):
 		rebased = there
 	case holds(wt, here, made): // the branch here moved, and may hold more than origin's
 		rebased = here
-	case pushed || !left && rs.partIn(wt, there, made) && !holds(wt, there, here):
+	case pushed || cutBack:
 		return "", false, fail("crew was stopped in %s's restack after its push, and %s here may hold changes that origin's doesn't. If %s here has commits made since: in %s, move them onto origin/%s. If it's only an older copy, take origin's", id, rs.Branch, rs.Branch, wt, rs.Branch)
 	case unfetched != nil && mayBePushed(stopped): // origin may have a rebase crew hasn't seen
 		return "", false, cantSeeOrigin(t, unfetched)
@@ -456,11 +460,11 @@ func cantSeeOrigin(t Task, why error) error {
 // here first, and the driver pushes it later.
 func pushesFirst(restack Record) bool { return restack.By != byCrewDrive }
 
-// mayBePushed says whether origin may have the rebase of stopped, a restack crew
-// was stopped in, while the branch here doesn't: crew restack's, once it's on
-// record.
+// mayBePushed says whether crew may have pushed the rebase of stopped, a restack
+// it was stopped in, before the branch here moved to it. Only crew restack pushes
+// that early, and only once the rebase is on record.
 func mayBePushed(stopped Item) bool {
-	return pushesFirst(stopped.Record) && rebasedTo(stopped) != ""
+	return pushesFirst(stopped.Record) && rebasedCommit(stopped) != ""
 }
 
 // replaces says whether there, origin's tip, which holds the rebase of stopped,

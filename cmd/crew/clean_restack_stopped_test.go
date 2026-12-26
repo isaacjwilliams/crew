@@ -30,32 +30,34 @@ func restackKilledAfterWrite(text string) func(*testing.T, testCrew, string) {
 }
 
 var crewRestackStops = []crewRestackStop{
-	{"before the rebase", 1, false, restackKilledAfterWrite(`"restack":{`)},
-	{"during the rebase", 1, false, func(t *testing.T, f testCrew, onto string) {
+	{name: "before the rebase", pushes: 1, stop: restackKilledAfterWrite(`"restack":{`)},
+	{name: "during the rebase", pushes: 1, stop: func(t *testing.T, f testCrew, onto string) {
 		f.stopDuringRebase(t, onto, func() { f.restack() })
 	}},
-	{"before its rebase was on record", 1, false, restackKilledAtWrite(`"rebased":{`)},
-	{"once its rebase was on record, before the push", 1, true, restackKilledAfterWrite(`"rebased":{`)},
-	{"during the push, before origin had it", 1, true, func(t *testing.T, f testCrew, _ string) {
+	{name: "before its rebase was on record", pushes: 1, stop: restackKilledAtWrite(`"rebased":{`)},
+	{name: "once its rebase was on record, before the push", pushes: 1, asksOrigin: true, stop: restackKilledAfterWrite(`"rebased":{`)},
+	{name: "during the push, before origin had it", pushes: 1, asksOrigin: true, stop: func(t *testing.T, f testCrew, _ string) {
 		f.stopInHook(t, filepath.Join(f.origin, "hooks", "pre-receive"), ": >LOCK; exit 1", func() { f.restack() })
 	}},
-	{"once origin had it, before the branch moved", 0, true, func(t *testing.T, f testCrew, _ string) {
+	{name: "once origin had it, before the branch moved", asksOrigin: true, stop: func(t *testing.T, f testCrew, _ string) {
 		f.stopInHook(t, filepath.Join(f.origin, "hooks", "post-receive"), ": >LOCK", func() { f.restack() })
 	}},
-	{"once the branch moved, before its base was recorded", 0, false, restackKilledAtWrite("\nbase_sha: ONTO\n")},
-	{"once its base was recorded, before the PR's retarget", 0, false, func(t *testing.T, f testCrew, _ string) {
-		k := f.killAt(t, `"restack_ended"`, false) // when there's no retarget to make
+	{name: "once the branch moved, before its base was recorded", stop: restackKilledAtWrite("\nbase_sha: ONTO\n")},
+	{name: "once its base was recorded, before the PR's retarget", stop: func(t *testing.T, f testCrew, _ string) {
+		// A move that needs no retarget never gets to gh pr edit: it's stopped
+		// at the next write instead.
+		k := f.killAt(t, `"restack_ended"`, false)
 		f.whileRuns([]string{"gh", "pr", "edit"}, k.now)
 		k.restack()
 	}},
-	{"before the restack's end was recorded", 0, false, restackKilledAtWrite(`"restack_ended"`)},
+	{name: "before the restack's end was recorded", stop: restackKilledAtWrite(`"restack_ended"`)},
 }
 
 // stopDuringRebase runs run, which makes crew rebase the task's branch onto onto,
 // and stops it there, once git has checked onto out.
 func (f testCrew) stopDuringRebase(t *testing.T, onto string, run func()) {
 	t.Helper()
-	gitHook(t, f.repo, "post-checkout", "") // so that hooks run
+	gitHook(t, f.repo, "post-checkout", "") // turns on hooks, which TestMain turns off
 	f.stopInHook(t, filepath.Join(f.repo, ".git", "hooks", "post-checkout"), `if [ "$2" = `+onto+` ]; then : >LOCK; fi`, run)
 }
 

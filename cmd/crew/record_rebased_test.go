@@ -7,6 +7,6 @@ func TestRebasedRecordRefusals(t *testing.T) {
 	checkPayloadRefusals(t, map[string]string{
 		`"rebased":{"restack":"","commit":"c"}`:         missing,
 		`"rebased":{"restack":"aaaaaaaa","commit":""}`:  missing,
-		`"rebased":{"restack":"aaaaaaaa","commit":"c"}`: "it says what was made by aaaaaaaa, which no line adds as a restack",
+		`"rebased":{"restack":"aaaaaaaa","commit":"c"}`: "it records the rebase of aaaaaaaa, which no line adds as a restack",
 	})
 }

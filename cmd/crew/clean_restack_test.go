@@ -1494,11 +1494,12 @@ func (f testCrew) tickEnded(t *testing.T) (string, error) {
 	return failed.String(), err
 }
 
-// The points a clean restack can be stopped at, made by hand for the tests of
-// what happens after a stop. Each leaves the worktree as crew would have left
-// it, with the restack recorded and not ended, and gives back the commit its
-// rebase made, or "" when git was still making it. crewRestackStops and
-// baseCheckStops stop crew's own.
+// The points a clean restack can be stopped at, made by hand, for tests that
+// start from a stopped restack and don't check how crew gets there: tests of the
+// stops themselves use crewRestackStops and baseCheckStops, which stop crew's
+// own. Each leaves the worktree as crew would have left it, with the restack
+// recorded and not ended, and gives back the commit its rebase made, or "" when
+// git was still making it.
 var restackStops = []struct {
 	name string
 	stop func(t *testing.T, wt gitRepo, onto, cut string) (rebased string)

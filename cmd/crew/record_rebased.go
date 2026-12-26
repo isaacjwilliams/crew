@@ -24,15 +24,15 @@ func (r *Rebased) check() error {
 	return nil
 }
 
-func (r *Rebased) names() link { return link{r.Restack, kindRestack, "says what was made by"} }
+func (r *Rebased) names() link { return link{r.Restack, kindRestack, "records the rebase of"} }
 func (*Rebased) settles() bool { return false }
 func (r *Rebased) lines(rec Record) []string {
 	return []string{"rebased to " + cut(r.Commit, 12) + " " + stamp(rec)}
 }
 
-// rebasedTo is the commit that the rebase of restack made, or "" when none is on
+// rebasedCommit is the commit that the rebase of restack made, or "" when none is on
 // record.
-func rebasedTo(restack Item) string {
+func rebasedCommit(restack Item) string {
 	for _, r := range restack.FollowUps {
 		if made := r.Rebased(); made != nil {
 			return made.Commit
