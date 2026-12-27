@@ -230,6 +230,42 @@ func TestAnEarlierCommentTakesNoPieces(t *testing.T) {
 	}
 }
 
+// A comment takes the pieces only when it was made after they reached the user, by
+// GitHub's times. An inline comment dates from its draft, and a review from when it was
+// submitted.
+func TestCheckMadeAfter(t *testing.T) {
+	for _, replies := range bothReplySettings {
+		t.Run("REPLY_TO_THREADS="+replies, func(t *testing.T) {
+			f, task, _, _ := splitProposed(t, replies)
+			records := recordsAfter(t, task, 0)
+			p := newestProposal(records)
+			reached := p.firstHandOver(records)
+			if replies == "yes" { // the reply is what reached them, however late it was
+				reached = reached.Add(time.Hour)
+				f.fakes.gh.Comments[len(f.fakes.gh.Comments)-1].At = reached
+			}
+			for when, c := range map[string]struct {
+				after time.Duration
+				takes bool
+			}{"before": {-time.Second, false}, "in the same second": {0, false}, "after": {time.Second, true}} {
+				at := reached.Add(c.after)
+				f.fakes.gh.Reviews = []fakeComment{{ID: 7, Login: "me", Body: "Take them.", At: at, State: "COMMENTED"}}
+				f.fakes.gh.Inline = []fakeComment{{ID: 9, Login: "me", Body: "Take them.", At: at, Path: "a.go", Line: 3}}
+				for _, cm := range []commentInRound{
+					{UserComment: UserComment{Kind: reviewSummary, ID: "7"}},
+					{UserComment: UserComment{Kind: inlineComment, ID: "9"}},
+					{UserComment{Kind: passedOn, ID: "1"}, at},
+				} {
+					err := driver{Crew: f.Crew, task: task}.checkMadeAfter(records, cm, *p)
+					if takes := err == nil; takes != c.takes {
+						t.Errorf("%s made %s the pieces reached the user takes them: %v (%v), want %v", cm.key(), when, takes, err, c.takes)
+					}
+				}
+			}
+		})
+	}
+}
+
 // The comment that takes the pieces ends the round in one ask for the lead, which gives
 // the pieces and what the user said, with no hand-over.
 func TestTakingThePiecesAsksTheLeadToOpenThem(t *testing.T) {
@@ -305,6 +341,33 @@ func TestTheNewestPiecesAreTaken(t *testing.T) {
 	}
 }
 
+// The lead opens the pieces from origin. So the ask, which names the work done since the
+// pieces were proposed, waits until origin has it, with no reply on the PR to push it.
+func TestTheAskWaitsUntilOriginHasTheWorkItNames(t *testing.T) {
+	f, task, wt, _ := splitProposed(t, "no")
+	f.comments(t, task, 6, "Take them, and rename it.", inAMinute())
+	a := takingTurns(t, func() string {
+		wt.commit("Rename it", "b.go", "package a\n")
+		wt.git("remote", "set-url", "origin", f.origin+"-gone")
+		return taking("6")()
+	})
+	f.driveTurns(t, task, a)
+	if asks := openPieces(t, task); len(asks) > 0 {
+		t.Errorf("crew asks the lead %q before origin has the branch", asks)
+	}
+	wt.git("remote", "set-url", "origin", f.origin)
+	f.driveTurns(t, task, a)
+
+	asks := openPieces(t, task)
+	if len(asks) != 1 {
+		t.Fatalf("crew asks the lead %q, want one ask", asks)
+	}
+	wantHolds(t, "the ask", asks[0], "The branch also holds work that's in none of the pieces. Give each of these commits to a piece too:\n    "+wt.shortSHAOf("Rename it")+" Rename it\n")
+	if head := wt.git("rev-parse", "HEAD"); f.originsBranch(t) != head {
+		t.Errorf("origin's branch is at %s, want %s, the commit the ask names", f.originsBranch(t), head)
+	}
+}
+
 // A change to the pieces may be in an inline comment beside the review that takes them.
 func TestTheAskQuotesTheRoundsOtherComments(t *testing.T) {
 	f, task, _, _ := splitProposed(t, "no")
@@ -327,100 +390,88 @@ func TestTheAskQuotesTheRoundsOtherComments(t *testing.T) {
 		"What the user said, in review 7 (commented), u7:\n> Take them.\nThey also said, in inline comment 9 on `a.go:3`, u9:\n> Put this in piece 2.\nPiece 1: ")
 }
 
-// Whatever changed on the branch since the pieces were proposed, the ask names only
-// commits the branch has, and among them each of its own.
-func TestTheAskHoldsAllTheBranchHasNow(t *testing.T) {
-	leftOver := "The branch also holds work that's in none of the pieces. Give each of these commits to a piece too:\n"
+// A round that takes the pieces has no hand-over after it, and what it decides about a
+// finding still goes on record.
+func TestTakingThePiecesRecordsWhatTheRoundDecides(t *testing.T) {
+	f, task, _, _ := splitProposed(t, "no")
+	var rs testRecords
+	ids := rs.raised(t, []testFinding{leftForUser("a leak")})
+	if err := task.AddRecords(rs...); err != nil {
+		t.Fatal(err)
+	}
+	f.comments(t, task, 6, "Take them, and leave the leak.", inAMinute())
+	f.driveTurns(t, task, takingTurns(t, func() string {
+		return returning(worker.Answered{Replies: repliesTo("6"), SplitChosen: "comment 6", Decided: deciding("leave it", "1.1")})
+	}))
+
+	wantSteps(t, task, "answering 1", "handing-over", "with-user", "answering 2", "split-chosen")
+	wantDecisions(t, task, ids, map[string][]string{"1.1": {"leave it"}})
+}
+
+// Whatever changed on the branch since the pieces were proposed, each piece's commits
+// are found on the branch as it is now, and each of its own is in a piece or in none.
+func TestCommitsNow(t *testing.T) {
+	const parse, both, style = "Parse dates", "Parse and show zones", "Style the page"
+	rebase := func(f testCrew, wt gitRepo) {
+		f.pushFromElsewhere(t, "main", "theirs.go", "package a\n")
+		wt.git("fetch", "-q", "origin")
+		wt.git("rebase", "-q", "origin/main")
+	}
+	proposed := [][]string{{parse, both}, {both, style}}
 	for name, c := range map[string]struct {
-		change func(t *testing.T, f testCrew, task Task, wt gitRepo) // before the choice
-		during func(wt gitRepo)                                      // in the call that takes the pieces
-		inNone []string                                              // the subjects of the work no piece holds
-		gone   []string                                              // how it names the commits of a piece that the branch lost
+		change  func(f testCrew, wt gitRepo)
+		ofPiece [][]string // each piece's commits by subject, or the line that stands for one that's gone
+		inNone  []string
 	}{
-		"nothing": {},
-		"a round that committed a fix": {change: func(t *testing.T, f testCrew, task Task, wt gitRepo) {
-			f.comments(t, task, 6, "Fix the page.", time.Now())
-			head := ""
-			f.driveTurns(t, task, takingTurns(t, func() string {
-				head = wt.commit("Fix the page", "fix.go", "package a\n")
-				return replying("6")()
-			}, func() string { return gathers(checked(head))() }))
-		}, inNone: []string{"Fix the page"}},
-		"a rebase": {change: func(t *testing.T, f testCrew, task Task, wt gitRepo) {
-			f.pushFromElsewhere(t, "main", "theirs.go", "package a\n")
-			wt.git("fetch", "-q", "origin")
-			wt.git("rebase", "-q", "origin/main")
-			wt.git("push", "-q", "--force", "origin", "HEAD:"+testBranch)
-		}},
-		"a rebase that changed a commit": {change: func(t *testing.T, f testCrew, task Task, wt gitRepo) {
+		"nothing": {func(testCrew, gitRepo) {}, proposed, nil},
+		"a new commit": {func(_ testCrew, wt gitRepo) {
+			wt.commit("Fix the page", "fix.go", "package a\n")
+		}, proposed, []string{"Fix the page"}},
+		"a rebase": {rebase, proposed, nil},
+		"a rebase that changed a commit": {func(f testCrew, wt gitRepo) {
 			f.pushFromElsewhere(t, "main", "page.go", "theirs\n")
 			wt.git("fetch", "-q", "origin")
 			wt.rebaseKeepingBoth("origin/main")
-			wt.git("push", "-q", "--force", "origin", "HEAD:"+testBranch)
-		}, inNone: []string{"Parse and show zones"}, gone: []string{"(no longer on the branch as it was: Parse and show zones)"}},
-		"a rebase, and git no longer has what it replaced": {change: func(t *testing.T, f testCrew, task Task, wt gitRepo) {
-			f.pushFromElsewhere(t, "main", "theirs.go", "package a\n")
-			wt.git("fetch", "-q", "origin")
-			wt.git("rebase", "-q", "origin/main")
-			wt.git("push", "-q", "--force", "origin", "HEAD:"+testBranch)
+		}, [][]string{{parse, "(no longer on the branch as it was: " + both + ")"}, {style, "(no longer on the branch as it was: " + both + ")"}}, []string{both}},
+		"a rebase, and git no longer has what it replaced": {func(f testCrew, wt gitRepo) {
+			rebase(f, wt)
 			wt.git("reflog", "expire", "--expire=now", "--all")
 			wt.git("gc", "-q", "--prune=now")
-		}, inNone: []string{"work", "Parse and show zones", "Style the page"}, gone: []string{"(2 commits that git no longer has)"}},
-		"a merge of the base": {change: func(t *testing.T, f testCrew, task Task, wt gitRepo) {
-			wt.mergeNewBase()
-		}},
-		"a merge of the base that settled a conflict": {change: func(t *testing.T, f testCrew, task Task, wt gitRepo) {
+		}, [][]string{{"(2 commits that git no longer has)"}, {"(2 commits that git no longer has)"}}, []string{parse, both, style}},
+		"a merge of the base": {func(_ testCrew, wt gitRepo) { wt.mergeNewBase() }, proposed, nil},
+		"a merge of the base that settled a conflict": {func(f testCrew, wt gitRepo) {
 			f.pushFromElsewhere(t, "main", "a.go", "theirs\n")
+			wt.commit("Page both ways", "a.go", "package a // pages\n")
 			wt.git("fetch", "-q", "origin")
 			wt.mergeKeepingBoth("origin/main")
-		}, inNone: []string{"Merge"}},
-		"a comment in the same round that changes code": {during: func(wt gitRepo) {
-			wt.commit("Rename it", "b.go", "package a\n")
-		}, inNone: []string{"Rename it"}},
+		}, proposed, []string{"Page both ways", "Merge the base"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f, task, wt, _ := splitProposed(t, "yes")
-			if c.change != nil {
-				c.change(t, f, task, wt)
-			}
-			f.comments(t, task, 9, "Take them.", inAMinute())
-			f.driveTurns(t, task, takingTurns(t, func() string {
-				if c.during != nil {
-					c.during(wt)
-				}
-				return taking("9")()
-			}))
+			f, task, made := proposingOn(t)
+			wt := gitRepo{t, task.Worktree()}
+			p := splitProposal{worker.ProposedSplit{SplitPlan: splitInTwo(made)}, Record{Payload: &CallEnded{Head: string(made[2])}}}
+			c.change(f, wt)
 
-			asks := openPieces(t, task)
-			if len(asks) != 1 {
-				t.Fatalf("crew asks the lead %q, want one ask; drive.log holds\n%s", asks, f.driveLog(t))
-			}
-			pieces, rest, _ := strings.Cut(asks[0], leftOver)
-			own, err := ownCommits(task)
+			got, err := commitsNow(task, p)
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, commit := range own {
-				line, subject := wt.git("show", "-s", "--format=%h %s", string(commit)), wt.git("show", "-s", "--format=%s", string(commit))
-				in, where := pieces, "a piece"
-				if slices.ContainsFunc(c.inNone, func(s string) bool { return strings.HasPrefix(subject, s) }) {
-					in, where = rest, "the work no piece holds"
+			now := func(subjects []string) (lines []string) {
+				for _, s := range subjects {
+					if !strings.HasPrefix(s, "(") {
+						s = wt.shortSHAOf(s) + " " + s
+					}
+					lines = append(lines, s)
 				}
-				if !strings.Contains(in, "    "+line+"\n") {
-					t.Errorf("the ask is\n%s\nwant %s to hold %q", asks[0], where, line)
-				}
+				return lines
 			}
-			if (rest != "") != (len(c.inNone) > 0) {
-				t.Errorf("the ask is\n%s\nwant the work no piece holds to be %q", asks[0], c.inNone)
-			}
-			for _, line := range strings.Split(asks[0], "\n") {
-				sha, _, _ := strings.Cut(strings.TrimSpace(line), " ")
-				if strings.HasPrefix(line, "    ") && !strings.HasPrefix(sha, "(") && !holds(wt.repo, "origin/"+testBranch, sha) {
-					t.Errorf("the ask names %q, which isn't on origin's branch", line)
+			for i, want := range c.ofPiece {
+				if !slices.Equal(got.ofPiece[i], now(want)) {
+					t.Errorf("piece %d's commits are %q, want %q", i+1, got.ofPiece[i], now(want))
 				}
 			}
-			for _, commit := range c.gone {
-				wantHolds(t, "the ask", pieces, "    "+commit+"\n")
+			if !slices.Equal(got.inNone, now(c.inNone)) {
+				t.Errorf("the commits in no piece are %q, want %q", got.inNone, now(c.inNone))
 			}
 		})
 	}

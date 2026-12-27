@@ -926,7 +926,7 @@ type fakeComment struct {
 }
 
 // json is the comment as the REST API gives it, with u<id> for its link. One
-// with a State is a review, which has a submitted_at too.
+// with a State is a review, which has a submitted_at and no created_at.
 func (c fakeComment) json() map[string]any {
 	association := "NONE"
 	if c.Collaborator {
@@ -934,9 +934,11 @@ func (c fakeComment) json() map[string]any {
 	}
 	at := c.At.UTC().Format(time.RFC3339)
 	v := map[string]any{"id": c.ID, "node_id": c.nodeID(), "body": c.Body, "user": map[string]any{"login": c.Login, "type": "User"},
-		"author_association": association, "html_url": fmt.Sprintf("u%d", c.ID), "created_at": at}
+		"author_association": association, "html_url": fmt.Sprintf("u%d", c.ID)}
 	if c.State != "" {
 		v["state"], v["submitted_at"] = c.State, at
+	} else {
+		v["created_at"] = at
 	}
 	if c.Path != "" {
 		v["path"] = c.Path
