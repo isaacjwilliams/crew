@@ -135,22 +135,29 @@ func (d driver) heedOrders(done func() bool) (stopped bool) {
 // ends it. Tests shorten it.
 var interruptedIn = 10 * time.Second
 
-// interrupt ends the call's turn, as Ctrl-C does, and gives back when crew is to end
-// a call that hasn't exited: at once when it can't be interrupted.
-func interrupt(call agent.Call) (endAt time.Time) {
-	if call.Interrupt() != nil {
-		return time.Now()
-	}
-	return time.Now().Add(interruptedIn)
+// interruption is a stop's interrupt of a call, which then has to end its turn and exit.
+type interruption struct {
+	last  *agent.Return // of the call's last turn to end before the interrupt
+	endAt time.Time     // when crew ends the call, unless it has exited
 }
 
-// endInterrupted ends everything in g, the group of a call that crew has interrupted,
-// at endAt, or before that once only work in the background is left of the call. Until
-// then it does nothing: the call still writes what it cost as its turn ends, or as it
-// exits once it's done.
-func endInterrupted(g proc.Group, progress agent.Progress, endAt time.Time) error {
-	onlyBackground := progress.BetweenTurns() && !progress.Done()
-	if !onlyBackground && time.Now().Before(endAt) {
+// interrupt ends the turn the call is in, as Ctrl-C does. said is what crew has read of
+// the call's output. A call that can't be interrupted gets no time to end its turn.
+func interrupt(call agent.Call, said *callOutput) *interruption {
+	endAt := time.Now()
+	if call.Interrupt() == nil {
+		endAt = endAt.Add(interruptedIn)
+	}
+	return &interruption{said.last, endAt}
+}
+
+// endCall ends everything in g, the interrupted call's group, once the call's turn has
+// ended or endAt has come. It doesn't wait for a turn the call begins after that one, on
+// a note it still held say. Until then it does nothing, and nor does it to a call that's
+// done: the call still writes what it cost, as its turn ends or as it exits.
+func (i interruption) endCall(g proc.Group, said *callOutput) error {
+	turnEnded := said.progress.BetweenTurns() || said.last != i.last
+	if (!turnEnded || said.progress.Done()) && time.Now().Before(i.endAt) {
 		return nil
 	}
 	return endAll(g)

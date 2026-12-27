@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
@@ -525,6 +526,32 @@ func TestANoteWhileOnlyCodexRuns(t *testing.T) {
 		t.Errorf("the calls made are\n%q\nafter %d runs of Codex, want one, and the note in the worker's next call", calls, codexEnds(t, task))
 	}
 	wantNotes(t, task, "waits", "taken in by 2")
+}
+
+// A stop ends the worker's call as soon as its turn has ended, even when the call then
+// begins another on a note it still held.
+func TestAStopDoesntWaitForATurnOnANote(t *testing.T) {
+	step := worker.AddressingObserver{}
+	f := newTestCrew(t, "git")
+	allowGroups(t)
+	task := f.taskAt(t, step)
+	a := watched(t, agenttest.Holds())
+	var stopped time.Time
+	a.during = func() {
+		waitForGroup(t, a.started[0].Group) // of the command that holds its turn
+		f.orders(t, task, doNote, testNote+"\n- Run this command in the foreground: sleep 600")
+		a.onceHeld(1, 0, func() {
+			stopped = time.Now()
+			f.orders(t, task, doStop)
+		})
+	}
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(stopped); took > interruptedIn/2 {
+		t.Errorf("the call ended %s after the stop, want it as its turn ended", took)
+	}
+	wantMade(t, callsMade(t, task, a), []made{{"a", callStopped, told(step)}})
 }
 
 // A note for now stops the worker's call, with all it started, and the next call starts

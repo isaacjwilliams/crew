@@ -259,18 +259,18 @@ func (d driver) run(called Record, spec agent.Spec, read reading) (CallEnded, re
 		return CallEnded{Outcome: callFailed, Why: "it didn't start: " + err.Error()}, returned{}, nil
 	}
 	d.workersCall = newWorkersCall(called, call)
-	var endAt time.Time // when crew ends the call, once a stop has come
+	var stop *interruption // once a stop has come
 	var endErr error
 	said, crash, err := lastReturn(d.agent, call, spec, nil, func(said *callOutput) error {
 		if endErr = d.endIfOver(spec.Group); endErr != nil {
 			return endErr
 		}
 		d.recordTaken(*said) // when it can't, it tries again at the next look
-		if endAt.IsZero() && d.heedOrders(func() bool { return d.isDone(spec, said) }) {
-			endAt = interrupt(call)
+		if stop == nil && d.heedOrders(func() bool { return d.isDone(spec, said) }) {
+			stop = interrupt(call, said)
 		}
-		if !endAt.IsZero() {
-			endErr = endInterrupted(spec.Group, said.progress, endAt)
+		if stop != nil {
+			endErr = stop.endCall(spec.Group, said)
 		}
 		return endErr
 	})
@@ -285,7 +285,7 @@ func (d driver) run(called Record, spec agent.Spec, read reading) (CallEnded, re
 		return CallEnded{}, returned{}, takenErr
 	}
 	ended, got := read.end(said.last, crash, spec)
-	if !endAt.IsZero() {
+	if stop != nil {
 		stopped := stoppedByUser()
 		stopped.Turns, stopped.Usage, stopped.Exited = ended.Turns, ended.Usage, ended.Exited
 		return *stopped, returned{}, nil
