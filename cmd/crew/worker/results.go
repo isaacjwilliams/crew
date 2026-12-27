@@ -175,7 +175,7 @@ type (
 		Findings []string `json:"findings"` // none: nothing wrong
 	}
 	Gathered struct {
-		Evidence []Evidence `json:"evidence"` // one for each acceptance criterion
+		Evidence []Evidence `json:"evidence"` // one for each acceptance criterion whose check was due
 	}
 	Evidence struct {
 		Criterion int    `json:"criterion"` // its number, from 1

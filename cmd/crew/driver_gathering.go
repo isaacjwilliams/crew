@@ -1,8 +1,8 @@
 package main
 
 // What the driver does with a call of GatheringEvidence, the step that runs
-// the acceptance criteria's checks that are due, and with one of any step that changes no
-// code (worker.ChangesNoCode) but moved the branch or left edits.
+// the acceptance criteria's checks that are due, and with one of any step that
+// changes no code (worker.ChangesNoCode) but moved the branch or left edits.
 
 import (
 	"errors"

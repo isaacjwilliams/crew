@@ -88,8 +88,9 @@ func (g GatheringEvidence) SecurityOwed() SecurityReviewing {
 func (OpeningPR) SecurityOwed() SecurityReviewing { return SecurityReviewing{} }
 
 // The branch's own work changed after the call wrote the PR's text, while the PR
-// waited to open. Every check runs on the new work, then a new call writes the
-// text. The new work is owed a review, as for GatheringEvidence.Committed.
+// waited to open. The checks the new work could affect run on it, then a new call
+// writes the text. The new work is owed a review, as for
+// GatheringEvidence.Committed.
 func (OpeningPR) WorkChanged() GatheringEvidence { return GatheringEvidence{ReviewOwed: true} }
 
 // Every criterion's check held, there's no PR yet, and pr_mode isn't none,
@@ -116,13 +117,13 @@ func (g GatheringEvidence) SomeFailed(Gathered) FixingEvidence {
 
 // The branch's own work changed while the task was at the step: its call
 // committed, though the step changes no code, or someone did while a question was
-// open. Every check runs on the new work, which is owed a review as a
-// FixingEvidence fix is.
+// open. The checks the new work could affect run on it, and it's owed a review as
+// a FixingEvidence fix is.
 func (GatheringEvidence) Committed() GatheringEvidence { return GatheringEvidence{ReviewOwed: true} }
 
-// Every fix goes back to have every check run again, so a review only reads a
-// head whose checks hold. A fix that changed the branch's own work is owed a
-// review.
+// Every fix goes back to have the checks it could affect run again, so a review
+// only reads a head whose checks hold. A fix that changed the branch's own work
+// is owed a review.
 func (FixingEvidence) Fixed(Fixed) GatheringEvidence { return GatheringEvidence{ReviewOwed: true} }
 
 // The fix left the branch's own work as it was (a service restarted, say),
@@ -224,8 +225,8 @@ func (j JudgingResolution) NoReview(ResolutionJudged) BaseChecked { return j.The
 
 // The resolution needs a review: a pass starts, which runs at least one
 // review, as WithUser.ReviewAsked's does. The resolution changed the branch's
-// own work, so every check runs first, and AllHeldForReview sends the task to
-// the review once they hold.
+// own work, so the checks it could affect run first, and AllHeldForReview sends
+// the task to the review once they hold.
 func (JudgingResolution) NeedsReview(ResolutionJudged) GatheringEvidence {
 	return GatheringEvidence{ReviewOwed: true}
 }

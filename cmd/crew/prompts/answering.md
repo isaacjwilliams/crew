@@ -29,6 +29,7 @@ Automated review found these defects, and they wait on the user's decision. Each
    - if it's praise or otherwise asks for nothing, enjoy it and thank them in your reply.
 
    A comment on the PR's description is settled by recording the body again, with `crew pr-body {{TASK}} <file>`: the hand-over writes it to the PR. A comment that decides a finding of automated review that you didn't fix is recorded on it too, whether or not you change code for it: give the decision in `decided`, below. The finding may be one listed above, or another you didn't wholly fix: one set aside, or left for later, say. `crew show {{TASK}}` lists them all. `decided` also takes back a decision that an earlier round recorded by mistake.
+   A comment that asks for a criterion's check to run again needs no change to the code: return it in `check_again`, below.
 3. If you changed code, run the project's tests, linters and type checks as AGENTS.md describes, and commit: one commit per comment or per coherent group, with messages that reference what they address. Add commits, and never rewrite what the user has already seen.
 4. Close any proposal you wrote for this task when the comments' changes did all its work, as step 9 of your profile's "Workflow: review rounds" says.
 
