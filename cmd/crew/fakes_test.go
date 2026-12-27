@@ -890,7 +890,7 @@ type fakeGH struct {
 	// Refuses is what gh says as it fails to post body as a comment, "" when
 	// GitHub takes it. nil takes every one.
 	Refuses func(body string) string
-	// Posted runs once a comment is posted, before gh says so.
+	// Posted runs once a comment is posted or edited, before gh says so.
 	Posted    func()
 	NoEdits   bool     // gh pr edit fails, of a body or a base, as for an account that can't edit the PR
 	Reactions []string // each reaction crew added, as "EYES IC_5": its content and its comment's node ID
@@ -1195,7 +1195,7 @@ func (g *fakeGH) runAPI(args []string, stdin io.Reader, stdout, stderr io.Writer
 		return true, g.post(took[0], stdin, stderr)
 	}
 	if took, ok := match(args, "api", "--silent", "--method", "PATCH", "*", "-F", "body=@-"); ok {
-		return true, g.edit(took[0], stdin)
+		return true, g.edit(took[0], stdin, stderr)
 	}
 	if _, ok := match(args, "api", "user", "--jq", ".login"); ok {
 		fmt.Fprintln(stdout, g.Login)
@@ -1252,36 +1252,55 @@ func (g *fakeGH) runAPI(args []string, stdin io.Reader, stdout, stderr io.Writer
 	}
 	if took, ok := match(args, "api", "--silent", "--method", "PATCH", "*", "-f", "*"); ok {
 		body, _ := strings.CutPrefix(took[1], "body=")
-		return true, g.edit(took[0], strings.NewReader(body))
+		return true, g.edit(took[0], strings.NewReader(body), stderr)
 	}
 	return false, nil
 }
 
 // edit has the conversation comment at endpoint say what text holds.
-func (g *fakeGH) edit(endpoint string, text io.Reader) error {
-	read, err := io.ReadAll(text)
-	_, id, _ := strings.Cut(endpoint, "/issues/comments/")
-	for i := range g.Comments {
-		if fmt.Sprint(g.Comments[i].ID) == id {
-			g.Comments[i].Body = string(read)
-		}
-	}
-	return err
-}
-
-// post posts the comment text holds at endpoint: the conversation's, or the
-// replies to an inline comment. GitHub takes no more than 65,536 characters.
-func (g *fakeGH) post(endpoint string, text io.Reader, stderr io.Writer) error {
-	read, err := io.ReadAll(text)
+func (g *fakeGH) edit(endpoint string, text io.Reader, stderr io.Writer) error {
+	body, said, err := g.takes(text)
 	if err != nil {
 		return err
 	}
-	body, said := string(read), ""
+	_, id, _ := strings.Cut(endpoint, "/issues/comments/")
+	i := slices.IndexFunc(g.Comments, func(c fakeComment) bool { return fmt.Sprint(c.ID) == id })
+	if i < 0 {
+		said = "gh: Not Found (HTTP 404)"
+	}
+	if said != "" {
+		fmt.Fprintln(stderr, said)
+		return fakeExit(1)
+	}
+	g.Comments[i].Body = body
+	if g.Posted != nil {
+		g.Posted()
+	}
+	return nil
+}
+
+// takes reads the body of a comment from text, and what gh says when GitHub won't
+// take it, "" when it does. GitHub takes no more than 65,536 characters.
+func (g *fakeGH) takes(text io.Reader) (body, said string, err error) {
+	read, err := io.ReadAll(text)
+	if err != nil {
+		return "", "", err
+	}
 	if g.Refuses != nil {
-		said = g.Refuses(body)
+		said = g.Refuses(string(read))
 	}
 	if utf8.RuneCount(read) > 65536 {
 		said = "gh: Validation Failed (HTTP 422)"
+	}
+	return string(read), said, nil
+}
+
+// post posts the comment text holds at endpoint: the conversation's, or the
+// replies to an inline comment.
+func (g *fakeGH) post(endpoint string, text io.Reader, stderr io.Writer) error {
+	body, said, err := g.takes(text)
+	if err != nil {
+		return err
 	}
 	posted := fakeComment{ID: 100 + len(g.Comments) + len(g.Inline), Login: g.Login, Body: body, At: time.Now()}
 	_, thread, inThread := strings.Cut(endpoint, "/comments/")
