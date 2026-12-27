@@ -22,6 +22,7 @@ const (
 	doRelease = "release" // go on from where a stop held it, with a note if there's one
 	doNote    = "note"    // tell the worker a note, in the call it runs or its next one
 	doNow     = "now"     // the same, but stop the call it runs and start the next at once
+	doRound   = "round"   // look for a review round that has just gone on record
 )
 
 // steerWithin is how long a command tries to reach a task's driver, or to take its
@@ -30,9 +31,9 @@ var steerWithin = 5 * time.Second
 
 // steer has o carried out on t, and says what was done. The driver that runs t does
 // it. With none running, steer does it itself, holding the driver lock, and starts a
-// driver for a task it released, for one whose worker a note has to reach now, and for
-// one that's handed over, where a note starts a review round. When a driver holds the
-// lock but doesn't answer, steer does nothing.
+// driver for a task it released, for one whose worker a note has to reach now, for one
+// that's handed over, where a note starts a review round, and for one with a new round.
+// When a driver holds the lock but doesn't answer, steer does nothing.
 func (c *Crew) steer(t Task, a agent.Agent, o order) (did string, err error) {
 	if (o.Do == doNote || o.Do == doNow) && o.Note == "" {
 		return "", fail("a note needs its text")
@@ -43,7 +44,7 @@ func (c *Crew) steer(t Task, a agent.Agent, o order) (did string, err error) {
 		if err == nil {
 			d := driver{Crew: c, task: t, agent: a} // no prompt: an order starts no call
 			did, err := d.carryOut(o)
-			starts := err == nil && (o.Do == doRelease || o.Do == doNow || o.Do == doNote && d.isWithUser())
+			starts := err == nil && (o.Do == doRelease || o.Do == doNow || o.Do == doRound || o.Do == doNote && d.isWithUser())
 			held.Close() // before the new driver takes it
 			if starts {
 				c.startDriver(t)
@@ -75,15 +76,18 @@ func (c *Crew) startDriver(t Task) {
 
 // sendBackToDriver is what crew send-back is to do once a driver runs t: the user's
 // words go in a review round, as crew send-back writes it, and a driver starts on it
-// at once. One that runs already takes the round up itself. No command calls it yet:
-// it's to take the place of cmdSendBack's feedback and sendRound.
+// at once. One that runs already is told of the round, since it may be about to exit.
+// No command calls it yet: it's to take the place of cmdSendBack's feedback and
+// sendRound.
 func (c *Crew) sendBackToDriver(p *Project, t Task, words string) error {
 	if _, err := c.feedback(p, t, "", "crew send-back", words); err != nil {
 		return err
 	}
 	c.unlock() // feedback leaves the ledger locked
 	c.reportManyRounds(p, t)
-	c.startDriver(t)
+	if _, err := c.steer(t, nil, order{Do: doRound}); err != nil { // no agent: the order touches no call
+		c.warn("the round is on record, and waits for %s's next driver: %v", t.ID(), err)
+	}
 	return nil
 }
 
@@ -197,6 +201,8 @@ func (d driver) carryOut(o order) (did string, err error) {
 		return d.keepNote(o.Note)
 	case doNow:
 		return d.noteNow(o.Note)
+	case doRound:
+		return "", nil // the driver reads the records again after any order it did
 	}
 	return "", fail("%s's driver can't do %q", d.task.ID(), o.Do)
 }
