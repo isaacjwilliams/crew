@@ -429,7 +429,7 @@ func (d driver) move(step worker.Caller, ended CallEnded, got returned, kept boo
 		if err != nil {
 			return cantRecord(err)
 		}
-		question, out = &q, asking(got.asks.move)
+		question, out = &q, got.asks.leaves(d)
 	default:
 		out = func(string) (stepMove, []Payload, error) { return got.next(d) }
 	}

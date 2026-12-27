@@ -53,11 +53,24 @@ type needsAnswer struct{ question Question }
 
 func (n needsAnswer) Error() string { return n.question.Text }
 
-// resultQuestion is the question crew makes from a result, and the move that
-// waits on it, given the ID of the question's record.
+// resultQuestion is the question crew makes from a result, the move that waits on
+// it, given the ID of the question's record, and what else the result puts on
+// record with that move, if anything. records is asked for as next is.
 type resultQuestion struct {
-	make func(driver) (Question, error)
-	move func(question string) stepMove
+	make    func(driver) (Question, error)
+	move    func(question string) stepMove
+	records func(driver) ([]Payload, error)
+}
+
+// leaves is the way out of the step that asks the question.
+func (asks resultQuestion) leaves(d driver) wayOut {
+	if asks.records == nil {
+		return asking(asks.move)
+	}
+	return func(question string) (stepMove, []Payload, error) {
+		results, err := asks.records(d)
+		return asks.move(question), results, err
+	}
 }
 
 // do does the work of step with the result of the call that ended, when it has
