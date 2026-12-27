@@ -59,10 +59,10 @@ func answersByComment(records []Record) map[string]string {
 	for _, returned := range resultsOf[worker.Answered](records, worker.Answering{}) {
 		answered := returned.result
 		for _, reply := range answered.Replies {
-			answers[reply.Comment] = answerText(answered, reply.Comment, asReturned)
+			answers[reply.Comment] = answerText(answered, reply.Comment, everyCommit)
 		}
 		if answered.Split != nil { // the words a lead passed on may ask for it, and get no reply
-			answers[answered.Split.Comment] = answerText(answered, answered.Split.Comment, asReturned)
+			answers[answered.Split.Comment] = answerText(answered, answered.Split.Comment, everyCommit)
 		}
 	}
 	return answers
@@ -70,22 +70,22 @@ func answersByComment(records []Record) map[string]string {
 
 // answerText is what r answers the comment with this key: its reply, with the commits
 // that settled the comment, and the pieces r proposes when that comment asked for them.
-// named picks which of its commits it may name.
-func answerText(r worker.Answered, comment string, named func([]worker.Commit) []worker.Commit) string {
+// keep picks which of its commits it names.
+func answerText(r worker.Answered, comment string, keep func([]worker.Commit) []worker.Commit) string {
 	var text []string
 	for _, reply := range r.Replies {
 		if reply.Comment == comment {
-			text = append(text, reply.Text+changedIn(named(reply.Commits)))
+			text = append(text, reply.Text+changedIn(keep(reply.Commits)))
 		}
 	}
 	if r.Split != nil && r.Split.Comment == comment {
-		text = append(text, proposalText(r.Split.SplitPlan, named))
+		text = append(text, proposalText(r.Split.SplitPlan, keep))
 	}
 	return strings.Join(text, "\n\n")
 }
 
-// asReturned names every commit a return does, for text no one follows to origin.
-func asReturned(commits []worker.Commit) []worker.Commit { return commits }
+// everyCommit keeps all the commits a return names, for text no one follows to origin.
+func everyCommit(commits []worker.Commit) []worker.Commit { return commits }
 
 // findingsWaiting lists the defects that wait on the user, for Answering's call to
 // tell whether a comment decides one. Each has all the findings that a decision on it

@@ -170,7 +170,7 @@ func TestCheckSplitAnswers(t *testing.T) {
 	}
 	onePiece := splitInTwo(made)
 	onePiece.Pieces = onePiece.Pieces[:1]
-	noneProposed := "it takes the pieces of a split (split_chosen), and none have been proposed. When a comment asks for a split, propose the pieces in split"
+	noneProposed := "split_chosen takes the pieces of a split, and none have been proposed. When a comment asks for a split, propose the pieces in split"
 	for name, c := range map[string]struct {
 		result worker.Answered
 		whys   []string
@@ -183,7 +183,7 @@ func TestCheckSplitAnswers(t *testing.T) {
 			[]string{"it proposes 1 piece, and a split takes two or more", "no piece carries the branch's commit " + string(made[2])}},
 		"a choice when none were proposed": {worker.Answered{SplitChosen: "comment 5"}, []string{noneProposed}},
 		"a choice no comment made": {worker.Answered{SplitChosen: "comment 6"},
-			[]string{noneProposed, `it takes the pieces proposed by "comment 6", which isn't the name of a comment listed (split_chosen)`}},
+			[]string{noneProposed, `split_chosen is "comment 6", which isn't the name of a comment listed`}},
 		"both": {worker.Answered{Split: &worker.ProposedSplit{Comment: "comment 5", SplitPlan: splitInTwo(made)}, SplitChosen: "comment 5"},
 			[]string{"it both proposes a split (split) and takes one (split_chosen)", noneProposed}},
 	} {
@@ -220,7 +220,7 @@ func TestAnEarlierCommentTakesNoPieces(t *testing.T) {
 					t.Fatalf("crew made %d calls, want 3", len(calls))
 				}
 				wantHolds(t, "the last call's prompt", calls[2].Prompt,
-					"it takes the pieces proposed by comment 6, which was made before they reached the user (split_chosen), so it can't be about them. Answer it as any other comment")
+					"split_chosen says comment 6 takes the pieces proposed, but it was made before they reached the user, so it can't be about them. Answer it as any other comment")
 				if asks := openPieces(t, task); len(asks) > 0 {
 					t.Errorf("crew asks the lead %q, want nothing", asks)
 				}
@@ -412,7 +412,7 @@ func TestADeletedCommentTakesNoPieces(t *testing.T) {
 	f.driveTurns(t, task, takingTurns(t, taking("6")))
 
 	ends := endsOf(t, task, worker.Answering{})
-	if why := "it takes the pieces proposed by comment 6, which is no longer on the PR (split_chosen)"; !slices.ContainsFunc(ends, func(e CallEnded) bool { return e.Outcome == callRefused && e.Why == why }) {
+	if why := "split_chosen says comment 6 takes the pieces proposed, but it's no longer on the PR"; !slices.ContainsFunc(ends, func(e CallEnded) bool { return e.Outcome == callRefused && e.Why == why }) {
 		t.Errorf("the calls ended with %+v, want one refused since %q", ends, why)
 	}
 }

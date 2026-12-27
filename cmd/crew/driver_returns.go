@@ -55,21 +55,21 @@ func (n needsAnswer) Error() string { return n.question.Text }
 
 // resultQuestion is the question crew makes from a result, the move that waits on
 // it, given the ID of the question's record, and what else the result puts on
-// record with that move, if anything. records is asked for as next is.
+// record with that move, if anything. payloads is asked for as next is.
 type resultQuestion struct {
-	make    func(driver) (Question, error)
-	move    func(question string) stepMove
-	records func(driver) ([]Payload, error)
+	make     func(driver) (Question, error)
+	move     func(question string) stepMove
+	payloads func(driver) ([]Payload, error)
 }
 
 // leaves is the way out of the step that asks the question.
 func (asks resultQuestion) leaves(d driver) wayOut {
-	if asks.records == nil {
+	if asks.payloads == nil {
 		return asking(asks.move)
 	}
 	return func(question string) (stepMove, []Payload, error) {
-		results, err := asks.records(d)
-		return asks.move(question), results, err
+		payloads, err := asks.payloads(d)
+		return asks.move(question), payloads, err
 	}
 }
 
@@ -149,14 +149,14 @@ var readingOf = func(step worker.Step) reading {
 			}
 			if r.SplitChosen != "" {
 				got.asks = &resultQuestion{
-					make:    func(d driver) (Question, error) { return takenQuestion(d, r.SplitChosen) },
-					move:    func(string) stepMove { return stepMove{"SplitChosen", s.SplitChosen(r)} },
-					records: decisions,
+					make:     func(d driver) (Question, error) { return takenQuestion(d, r.SplitChosen) },
+					move:     func(string) stepMove { return stepMove{"SplitChosen", s.SplitChosen(r)} },
+					payloads: decisions,
 				}
 			} else {
 				got.next = func(d driver) (stepMove, []Payload, error) {
-					records, err := decisions(d)
-					return stepMove{"Answered", s.Answered(r)}, records, err
+					decided, err := decisions(d)
+					return stepMove{"Answered", s.Answered(r)}, decided, err
 				}
 			}
 			got.work = func(d driver, _ CallEnded) error {

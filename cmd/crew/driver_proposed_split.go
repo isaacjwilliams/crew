@@ -31,9 +31,9 @@ func newestProposal(records []Record) *splitProposal {
 	return nil
 }
 
-// handedOverAt is when the task was first handed over with the pieces proposed, or
+// firstHandOver is when the task was first handed over with the pieces proposed, or
 // zero when it hasn't been. The hand-over's news gives them (proposedNews).
-func (p splitProposal) handedOverAt(records []Record) time.Time {
+func (p splitProposal) firstHandOver(records []Record) time.Time {
 	ordered := inOrder(records)
 	proposed := slices.IndexFunc(ordered, func(r Record) bool { return r.ID == p.end.ID })
 	for _, r := range ordered[proposed:] {
@@ -63,11 +63,11 @@ func checkSplitAnswers(d driver, records []Record, r worker.Answered) error {
 	if r.SplitChosen != "" {
 		proposal := newestProposal(records)
 		if proposal == nil {
-			refuse("it takes the pieces of a split (split_chosen), and none have been proposed. When a comment asks for a split, propose the pieces in split")
+			refuse("split_chosen takes the pieces of a split, and none have been proposed. When a comment asks for a split, propose the pieces in split")
 		}
 		cm := commentInHand(records, r.SplitChosen)
 		if cm == nil {
-			refuse("it takes the pieces proposed by %q, which isn't the name of a comment listed (split_chosen)", r.SplitChosen)
+			refuse("split_chosen is %q, which isn't the name of a comment listed", r.SplitChosen)
 		}
 		// Whether the comment came after the pieces takes GitHub to say, so it's
 		// asked only about a choice that holds up otherwise.
@@ -81,7 +81,7 @@ func checkSplitAnswers(d driver, records []Record, r worker.Answered) error {
 // checkMadeAfter fails when the comment was made before the pieces reached the user, in
 // crew's reply on the PR or, with no reply there, in the hand-over: then it can't be
 // about them. It fails with a wait when GitHub can't say.
-func (d driver) checkMadeAfter(records []Record, cm commentTaken, p splitProposal) error {
+func (d driver) checkMadeAfter(records []Record, cm commentInRound, p splitProposal) error {
 	var onPR prComments
 	if d.task.PR() != "" {
 		var err error
@@ -89,36 +89,37 @@ func (d driver) checkMadeAfter(records []Record, cm commentTaken, p splitProposa
 			return err
 		}
 	}
-	reached := p.handedOverAt(records)
+	reached := p.firstHandOver(records)
 	if reply, there := onPR.replyTo(p.Comment); there {
 		reached = reply.madeAt()
 	}
-	made := cm.At
+	made := cm.RecordedAt
 	if cm.Kind != passedOn {
 		onGitHub, there := onPR.byKey[cm.key()]
 		if !there {
-			return fmt.Errorf("it takes the pieces proposed by %s, which is no longer on the PR (split_chosen)", cm.key())
+			return fmt.Errorf("split_chosen says %s takes the pieces proposed, but it's no longer on the PR", cm.key())
 		}
 		made = onGitHub.madeAt()
 	}
 	if reached.IsZero() || !made.After(reached) {
-		return fmt.Errorf("it takes the pieces proposed by %s, which was made before they reached the user (split_chosen), so it can't be about them. Answer it as any other comment", cm.key())
+		return fmt.Errorf("split_chosen says %s takes the pieces proposed, but it was made before they reached the user, so it can't be about them. Answer it as any other comment", cm.key())
 	}
 	return nil
 }
 
-// A commentTaken is one of the user's comments, and when its round was recorded.
-type commentTaken struct {
+// A commentInRound is one of the user's comments, and when its round was recorded:
+// all that dates the words a lead passed on, which aren't on GitHub.
+type commentInRound struct {
 	UserComment
-	At time.Time
+	RecordedAt time.Time
 }
 
 // commentInHand is the comment in hand with this key, or nil when none has it.
-func commentInHand(records []Record, key string) *commentTaken {
+func commentInHand(records []Record, key string) *commentInRound {
 	for _, round := range roundsInHand(records, worker.Answering{}) {
 		for _, cm := range round.Comments {
 			if cm.key() == key {
-				return &commentTaken{cm, round.At}
+				return &commentInRound{cm, round.At}
 			}
 		}
 	}
@@ -126,13 +127,13 @@ func commentInHand(records []Record, key string) *commentTaken {
 }
 
 // proposalText is how the user reads the pieces of plan, in crew's reply on the PR and
-// in crew show. named picks which of their commits it may name.
-func proposalText(plan worker.SplitPlan, named func([]worker.Commit) []worker.Commit) string {
+// in crew show. keep picks which of their commits it names.
+func proposalText(plan worker.SplitPlan, keep func([]worker.Commit) []worker.Commit) string {
 	recommends := map[worker.SplitChoice]string{worker.ChoseSplit: "I'd split it.", worker.ChoseReview: "I'd keep it as one PR."}
 	text := []string{"What got in the way: " + oneLine(plan.InTheWay)}
 	for i, piece := range plan.Pieces {
 		var commits []string
-		for _, commit := range named(piece.Commits) {
+		for _, commit := range keep(piece.Commits) {
 			commits = append(commits, string(commit))
 		}
 		text = append(text, pieceText(i+1, piece, commits))
@@ -151,7 +152,7 @@ func piecesProposed(t Task) (string, error) {
 	if p == nil {
 		return "None.", nil
 	}
-	return "Proposed in answer to `" + p.Comment + "`:\n\n" + proposalText(p.SplitPlan, asReturned), nil
+	return "Proposed in answer to `" + p.Comment + "`:\n\n" + proposalText(p.SplitPlan, everyCommit), nil
 }
 
 // proposedNews ends the news of a hand-over with the pieces proposed since the one
@@ -159,7 +160,8 @@ func piecesProposed(t Task) (string, error) {
 // reply GitHub never takes, and the words a lead passed on get none.
 func proposedNews(t Task, records []Record) string {
 	p := newestProposal(records)
-	if p == nil || !p.handedOverAt(records).IsZero() {
+	// The hand-over this news is of isn't on record yet: one that is came before it.
+	if p == nil || !p.firstHandOver(records).IsZero() {
 		return ""
 	}
 	var pieces []string
@@ -173,7 +175,8 @@ func proposedNews(t Task, records []Record) string {
 // takenQuestion asks the lead to open the pieces proposed last, which the comment
 // chosen takes, and to abandon the task. The branch may have changed since they were
 // proposed, so it gives each piece's commits as the branch has them now, and names the
-// work that no piece holds.
+// work that no piece holds. checkSplitAnswers has seen that both the pieces and the
+// comment are there.
 func takenQuestion(d driver, chosen string) (Question, error) {
 	records, err := d.task.Records()
 	if err != nil {
@@ -252,6 +255,7 @@ func commitsNow(t Task, p splitProposal) (branchCommits, error) {
 		if err != nil {
 			return branchCommits{}, err
 		}
+		// The format is git's: its %s is the commit's subject.
 		subjects, err := commitLines(wt, "(no longer on the branch as it was: %s)", gone)
 		if err != nil {
 			return branchCommits{}, err
