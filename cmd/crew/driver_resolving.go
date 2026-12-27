@@ -3,9 +3,8 @@ package main
 // Resolving and ResolvingRestack, the steps for a merge of the base, or a move of
 // the branch onto it, that crew couldn't make itself. Their call does that, and crew
 // checks where it left the branch. Until that holds, nothing the call did goes to
-// origin (syncWithOrigin). Then crew pushes the branch: before a call judges how the
-// conflict was settled, or else in the next step's base check, which also points the
-// PR at its base.
+// origin (syncWithOrigin). Then crew pushes the branch before the task leaves the step,
+// and the next step's base check points the PR at its base.
 
 import (
 	"errors"
@@ -56,8 +55,38 @@ func readResolved[S worker.Step](c worker.Conflict, goOn func(worker.Resolved) S
 			}
 			return stepMove{moveResolved, next}, nil, nil
 		}
-		got.work = func(d driver, _ CallEnded) error { return d.recordResolved(c) }
+		// The task leaves the step only once origin has the resolution. So one that's missing
+		// later was rewritten there, not lost with the machine that made it.
+		got.work = func(d driver, _ CallEnded) error {
+			if err := d.recordResolved(c); err != nil {
+				return err
+			}
+			return d.branchOnOrigin()
+		}
 	})
+}
+
+// askAboutLostResolution asks the user what to do when the commit a call settled the
+// conflict at, in its kept return, is neither here nor on origin: only the machine that
+// ran the call has it. asked is false when there's nothing to ask.
+func (d driver) askAboutLostResolution(p taskPlace, step worker.Caller) (asked bool, err error) {
+	if _, settles := step.(worker.Settling); !settles {
+		return false, nil
+	}
+	ret, err := worker.ParseReturn[worker.Resolved](p.kept.Result)
+	if err != nil || ret.Result == nil || hasCommit(d.task.Worktree(), string(ret.Result.Head)) {
+		return false, nil // retake says why it can't read a return
+	}
+	settled := string(ret.Result.Head)
+	if err := d.fetch(); err != nil || hasCommit(d.task.Worktree(), settled) {
+		return false, err
+	}
+	q := Question{Kind: QuestionResolution, Asker: "crew", For: "user"}
+	q.Text = fmt.Sprintf("The conflict was settled at %s, on another machine, and that commit isn't here or on origin. crew settles the conflict again once this has an answer. If you can, push the commit to %s from the machine that has it first. What should the next call know?", settled, d.task.Branch())
+	if err := d.leave(step, nil, &q, blockedOn(step)); err != nil {
+		return false, fail("%s goes no further: crew couldn't record its question about the lost resolution: %v", d.task.ID(), err)
+	}
+	return true, nil
 }
 
 // checkResolved checks that a call settled c: the branch holds the base's commit,

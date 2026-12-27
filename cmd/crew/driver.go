@@ -238,11 +238,9 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 		return false, d.retargetStep(s)
 	case worker.MergingBase:
 		return false, d.mergeBase(s)
-	case worker.Settling, worker.JudgingResolution:
-		// Most steps check their base before their call, which pushes what the steps
-		// before did, a rebase or a resolution say. These don't, so it's pushed here:
-		// once a call has moved the branch, crew can't always tell whether it may
-		// replace origin's.
+	case worker.Settling:
+		// What the steps before did, a rebase say, goes to origin now: once the call has
+		// moved the branch, crew can't always tell whether it may replace origin's.
 		d.syncWithOrigin()
 	}
 	step, read, err := d.callOf(p.step)
@@ -250,6 +248,9 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 		return false, err
 	}
 	if p.returnWaits() {
+		if asked, err := d.askAboutLostResolution(p, step); err != nil || asked {
+			return false, err
+		}
 		return false, d.retake(step, *p.kept, read)
 	}
 	if err := d.offBranchSinceRelease(p); err != nil {
@@ -411,7 +412,7 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 		if err != nil || can {
 			return nil, err
 		}
-		d.printf("%s: the branch from before its conflict was settled isn't on this machine or origin, so a review reads the branch in place of a judge\n", d.task.ID())
+		d.printf("%s: this machine can't get the commits a judge would compare, so a review reads the branch instead\n", d.task.ID())
 		return &stepMove{moveNeedsReview, s.NeedsReview(worker.ResolutionJudged{})}, nil
 	case worker.OpeningPR:
 		// The text its call returned is about the work as it was then.

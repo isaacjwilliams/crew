@@ -383,8 +383,12 @@ func TestAVerdictWaitsForThePR(t *testing.T) {
 			})
 			s.f.driveTurns(t, s.task, a)
 			s.f.wantVerdicts(t)
-			if at := lastStep(t, s.task); at != "judging-resolution" || !strings.Contains(s.f.driveLog(t), c.why) {
-				t.Errorf("the task is at %s, want it to wait at judging-resolution, with %q in drive.log:\n%s", at, c.why, s.f.driveLog(t))
+			waitsAt := "judging-resolution"
+			if c.before {
+				waitsAt = "resolving"
+			}
+			if at := lastStep(t, s.task); at != waitsAt || !strings.Contains(s.f.driveLog(t), c.why) {
+				t.Errorf("the task is at %s, want it to wait at %s, with %q in drive.log:\n%s", at, waitsAt, c.why, s.f.driveLog(t))
 			}
 			mends()
 			s.f.driveTurns(t, s.task, a)
@@ -436,23 +440,30 @@ func TestAResolutionIsReviewedWhereItCantBeJudged(t *testing.T) {
 // When the settled branch was rewritten on origin before the task moved here, nothing can
 // bring the commit it was settled at. The task is reviewed rather than left waiting.
 func TestAResolutionRewrittenOnOriginIsReviewed(t *testing.T) {
-	for name, ready := range map[string]func(t *testing.T) settling{
-		"a merge, whose earlier commits are still here": settlings["a round"],
-		"a move onto a base that holds its parent's commits": func(t *testing.T) settling {
-			f, task := baseCheckedTask(t, true)
-			f.pushFromElsewhere(t, "main", "page.go", "package a // main pages its own way\n")
-			parentMergeCommitted(t, f)
-			f.enter(t, task, worker.WithUser{})
-			return settling{f: f, task: task, at: worker.ResolvingRestack{}}
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			s := judgedSettling(t, ready)
-			s.f.driveTurns(t, s.task, takingTurns(t, s.f.settles(t, s.task)))
+	for name, c := range map[string]struct {
+		ready    func(t *testing.T) settling
+		rewrites func(t *testing.T, s settling)
+	}{
+		"a merge, whose earlier commits are still here": {settlings["a round"], func(t *testing.T, s settling) {
 			wt := gitRepo{t, s.f.worktree()}
-			settled := wt.git("rev-parse", "HEAD")
 			wt.amend("b.go", "package a\n")
 			wt.git("push", "-q", "--force", "origin", testBranch)
+		}},
+		"a move, onto a parent rebased since": {func(t *testing.T) settling {
+			f, task := baseCheckedTask(t, true)
+			conflictingParent(t, f)
+			f.enter(t, task, worker.WithUser{})
+			return settling{f: f, task: task, at: worker.ResolvingRestack{}}
+		}, func(t *testing.T, s settling) {
+			parentRebased(t, s.f)
+			s.f.moveBranch(t, s.task, "origin/"+parentBranch)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := judgedSettling(t, c.ready)
+			s.f.driveTurns(t, s.task, takingTurns(t, s.f.settles(t, s.task)))
+			settled := gitRepo{t, s.f.worktree()}.git("rev-parse", "HEAD")
+			c.rewrites(t, s)
 			s.f.movesHere(t, s.task)
 			s.f.forgets(t, settled)
 
@@ -462,41 +473,43 @@ func TestAResolutionRewrittenOnOriginIsReviewed(t *testing.T) {
 	}
 }
 
-// A resolution origin never took is only on the machine that made it. Where the task moves
-// next, it waits for a person rather than going on without that resolution.
-func TestAResolutionThatNeverReachedOriginWaits(t *testing.T) {
-	for name, ready := range map[string]func(t *testing.T) settling{
-		"with the commits before the conflict": func(t *testing.T) settling {
-			s := settlings["a round"](t)
-			s.f.refusePushes(t)
-			gitRepo{t, s.f.worktree()}.commit("more", "more.go", "package a\n")
-			return s
-		},
-		"off a parent, onto a commit of main the branch had": func(t *testing.T) settling {
-			f, task := baseCheckedTask(t, true)
-			f.giveBase(t, task, "main")
-			f.refusePushes(t)
-			f.enter(t, task, worker.WithUser{})
-			return settling{f: f, task: task, at: worker.ResolvingRestack{}}
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			s := judgedSettling(t, ready)
-			var settled string
-			s.f.driveTurns(t, s.task, takingTurns(t, func() string {
-				s.f.settles(t, s.task)()
-				settled = gitRepo{t, s.f.worktree()}.commit("fix the checks", "fix.go", "package a\n")
-				return returning(worker.Resolved{Head: worker.Commit(settled)})
-			}))
-			s.f.movesHere(t, s.task)
-			s.f.forgets(t, settled)
-
-			s.f.driveTurns(t, s.task, takingTurns(t))
-			if at := lastStep(t, s.task); at != "judging-resolution" || !strings.Contains(s.f.driveLog(t), "judging-resolution waits on a person: the conflict was settled at "+settled) {
-				t.Errorf("the task is at %s, want it to wait at judging-resolution for a person; drive.log:\n%s", at, s.f.driveLog(t))
-			}
-		})
+// A resolution origin never took is only on the machine that settled it. Where the task
+// moves next, the user is asked before the conflict is settled again. Here origin's
+// branch looks settled, since it was updated from the base on GitHub, but it lacks what
+// the call made of an edit in the worktree.
+func TestAResolutionLostWithItsMachineIsAskedAbout(t *testing.T) {
+	s := judgedSettling(t, settlings["a round"])
+	wt := gitRepo{t, s.f.worktree()}
+	wt.git("fetch", "-q", "origin")
+	wt.git("checkout", "-q", "--detach")
+	wt.mergeKeepingBoth("origin/main")
+	wt.git("push", "-q", "origin", "HEAD:"+testBranch)
+	wt.git("checkout", "-q", testBranch)
+	wt.write("a.go", "package a // an edit\n")
+	accept := s.f.refusePushes(t)
+	var settled string
+	settles := func() string {
+		wt.git("reset", "-q", "--hard", "origin/"+testBranch)
+		settled = wt.commit("keep the edit", "edit.go", "package a // an edit\n")
+		return returning(worker.Resolved{Head: worker.Commit(settled)})
 	}
+	a := takingTurns(t, settles, settles, replies(returning(verdict(false))))
+	s.f.driveTurns(t, s.task, a)
+	s.f.movesHere(t, s.task)
+	s.f.forgets(t, settled)
+
+	s.f.driveTurns(t, s.task, a)
+	open, err := s.task.OpenQuestions()
+	if err != nil || len(open) != 1 || open[0].Question().For != "user" || !strings.Contains(open[0].Question().Text, "settled at "+settled) {
+		t.Fatalf("the open questions are %+v, %v, want the user asked about %s; drive.log:\n%s", open, err, settled, s.f.driveLog(t))
+	}
+	accept()
+	answerOpen(t, s.task, "That machine is gone.")
+	s.f.driveTurns(t, s.task, a)
+	if !strings.Contains(a.started[1].Prompt, "That machine is gone.") {
+		t.Errorf("the next call isn't told the answer:\n%s", a.started[1].Prompt)
+	}
+	s.f.wantVerdicts(t, noReview)
 }
 
 // A verdict that waits for GitHub is posted, and crew goes by it, on a machine that

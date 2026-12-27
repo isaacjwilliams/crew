@@ -35,10 +35,11 @@ const (
 	QuestionBase         QuestionKind = "base"          // a step's base check found the task's parent abandoned (the driver)
 	QuestionEdits        QuestionKind = "edits"         // a call that changes no code left uncommitted changes (the driver)
 	QuestionOpening      QuestionKind = "opening"       // crew can't open the PR until someone answers (the driver)
+	QuestionResolution   QuestionKind = "resolution"    // a conflict was settled on another machine, and never reached origin (the driver)
 )
 
 var (
-	questionKinds = []QuestionKind{QuestionWorker, QuestionSplit, QuestionParked, QuestionCollaborator, QuestionNudge, QuestionRedCI, QuestionRetryLimit, QuestionHandOver, QuestionFailedChecks, QuestionOpenPieces, QuestionBase, QuestionEdits, QuestionOpening}
+	questionKinds = []QuestionKind{QuestionWorker, QuestionSplit, QuestionParked, QuestionCollaborator, QuestionNudge, QuestionRedCI, QuestionRetryLimit, QuestionHandOver, QuestionFailedChecks, QuestionOpenPieces, QuestionBase, QuestionEdits, QuestionOpening, QuestionResolution}
 	answerers     = []string{"user", "lead", "goal-lead"}
 	// askers are the roles that ask each kind of question; a collaborator asks
 	// by their @login.
@@ -55,6 +56,7 @@ var (
 		QuestionBase:         {"crew"},
 		QuestionEdits:        {"crew"},
 		QuestionOpening:      {"crew"},
+		QuestionResolution:   {"crew"},
 	}
 )
 

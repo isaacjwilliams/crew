@@ -39,29 +39,19 @@ func (d driver) needsJudging(c worker.Conflict, next worker.Step) (bool, error) 
 	return !same, nil
 }
 
-// canJudge says whether this machine has the branch as it was before the conflict,
-// which the judge's diff starts from. Once a rebase is pushed, only the machine that
-// made it still has the commits it replaced. When the settled branch isn't here either,
-// it gets that from origin, since the earlier commits may come with it. It waits while
-// origin is out of reach, and for a person when origin's branch never got the resolution,
-// which another machine may have. Otherwise the branch was rewritten there since.
+// canJudge says whether this machine has the two commits the judge's diff compares: the
+// branch as it was before the conflict, and as it was settled. Once a rebase is pushed,
+// only the machine that made it still has the commits it replaced. A settled branch that
+// isn't here comes from origin, which had it before the task came to this step
+// (readResolved). When it doesn't, the branch was rewritten there since.
 func (d driver) canJudge(records []Record, judging worker.JudgingResolution) (bool, error) {
-	wt, c := d.task.Worktree(), judging.Conflict
-	here := func(commit string) bool {
-		return gitOK(wt, "rev-parse", "--verify", "--quiet", commit+"^{commit}")
-	}
-	settled := cameToStep(records).Stepped().Head
-	if !here(settled) {
+	wt, settled := d.task.Worktree(), cameToStep(records).Stepped().Head
+	if !hasCommit(wt, settled) {
 		if err := d.fetch(); err != nil {
 			return false, err
 		}
-		// Settling puts the branch on c.Onto, without the commits it had to leave.
-		toLeave := func(commit string) bool { return d.originHolds(commit) && !holds(wt, string(c.Onto), commit) }
-		if !d.originHolds(string(c.Onto)) || slices.ContainsFunc(c.Leaves, toLeave) {
-			return false, wait{"a person", fmt.Sprintf("the conflict was settled at %s, which isn't on this machine, and never reached origin. Push it from the machine that has it, or settle the conflict again and push that, and crew carries on", settled)}
-		}
 	}
-	return here(settled) && here(string(c.Was)), nil
+	return hasCommit(wt, settled) && hasCommit(wt, string(judging.Conflict.Was)), nil
 }
 
 // resolutionTold gives JudgingResolution's call all that settling the conflict
