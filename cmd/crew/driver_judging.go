@@ -97,6 +97,11 @@ func (d driver) beforeGathering(p taskPlace, step worker.GatheringEvidence) (don
 	if len(due) > 0 || len(d.task.AcceptanceCriteria()) == 0 || len(answersTold(p.records)) > 0 {
 		return false, nil
 	}
+	// The call settles what's wrong with the worktree: crew asks about any edits there
+	// once it returns (askAboutEdits).
+	if clean(d.task.Worktree()) != nil || onBranch(d.task.Worktree(), d.task.Branch()) != nil {
+		return false, nil
+	}
 	next, err := d.afterGathering(step, worker.Gathered{})
 	if err != nil {
 		return false, err

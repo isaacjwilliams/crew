@@ -124,6 +124,25 @@ func TestACheckRunsWhenItsEvidenceCantBeJudged(t *testing.T) {
 	}
 }
 
+// Edits in the worktree come to the lead before the task goes on, even when all its
+// evidence is current. So they come to a call, whose return crew refuses for them.
+func TestEditsAreAskedAboutWhenNoCheckIsDue(t *testing.T) {
+	f, task, wt := gatheringTask(t)
+	for _, e := range recorded(checked(wt.git("rev-parse", "HEAD"))) {
+		add(t, task, Record{Payload: &e})
+	}
+	f.unlock()
+	wt.write("b.go", "package a // someone's edit\n")
+
+	calls := f.driveTurns(t, task, takingTurns(t, gathers(nil)))
+
+	open, err := task.OpenQuestions()
+	if len(calls) != 1 || err != nil || len(open) != 1 || open[0].Question().Kind != QuestionEdits {
+		t.Errorf("crew made %d calls, and its open questions are %+v, %v, want one call, then a question about the edits", len(calls), open, err)
+	}
+	wantMoves(t, task, moveOpened, "dispatch", "Asked")
+}
+
 // Which checks are due, and which of those the judge can't be asked about.
 func TestChecksDue(t *testing.T) {
 	const judge = "" // the judge can say
