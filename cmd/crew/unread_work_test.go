@@ -455,10 +455,43 @@ func TestUnreadIn(t *testing.T) {
 			add(h.t, h.task, Record{Payload: r})
 		}
 	}
+	remove := func(subject, file string) func(h history) {
+		return func(h history) {
+			h.git("rm", "-q", file)
+			h.git("commit", "-q", "-m", subject)
+		}
+	}
+	// redo makes the change of Fix 1 again.
+	redo := func(subject string) func(h history) {
+		return func(h history) { h.commit(subject, "Fix 1.go", "package a\n") }
+	}
+	// fixes settles a must fix of review 1 with the commit called subject.
+	fixes := func(subject string) func(h history) {
+		return func(h history) {
+			sha := h.git("rev-parse", h.shortSHAOf(subject))
+			finding := add(h.t, h.task, Record{Payload: &Finding{Review: wholeReviews(recordsAfter(h.t, h.task, 0))[0].ID, Number: 1, Title: "It crashes", Severity: SeverityMustFix}})
+			add(h.t, h.task, Record{Payload: &FindingOutcome{Finding: finding.ID, Kind: OutcomeFixed, Verdict: VerdictAgree, Severity: SeverityMustFix, Handling: inCommits(sha)}})
+		}
+	}
+	rebase := func(h history) {
+		h.git("checkout", "-q", "--detach", "origin/main")
+		h.git("update-ref", "refs/remotes/origin/main", h.commit("The base's", "base.go", "package a\n"))
+		h.git("checkout", "-q", testBranch)
+		h.git("rebase", "-q", "origin/main")
+	}
+	undoneAndRedone := []func(h history){review(1, "", false), at(worker.AddressingReview{}), commit("Fix 1"), fixes("Fix 1"),
+		at(worker.Answering{}), remove("Undo it", "Fix 1.go"), redo("Redo it"), at(worker.HandingOver{})}
+	fixedAgain := []func(h history){review(1, "", false), at(worker.AddressingReview{}), commit("Fix 1"),
+		remove("Undo it", "Fix 1.go"), redo("Redo it"), fixes("Redo it"), at(worker.GatheringEvidence{}), rebase}
 	for name, c := range map[string]struct {
 		events []func(h history)
 		want   string
 	}{
+		"a fix, and not the work on a comment that undoes and redoes it": {undoneAndRedone, unread + " — [must fix] It crashes"},
+		"the same once it's rebased": {append(slices.Clip(undoneAndRedone), rebase),
+			"No automated review has read this commit as it is now. Review 1 was the last one to finish. The branch has been rebased since, so it's listed without a commit ID.\n\n- Fix 1 — [must fix] It crashes"},
+		"a finding beside the commit that fixed it, and not an earlier one that made the same change": {fixedAgain,
+			"No automated review has read these commits as they are now. Review 1 was the last one to finish. The branch has been rebased since, so they're listed without a commit ID.\n\n- Fix 1\n- Undo it\n- Redo it — [must fix] It crashes"},
 		"nothing before the first review": {[]func(h history){at(worker.FixingEvidence{}), commit("Fix 1")}, ""},
 		"what came after a review, when no reviewer finished the next": {[]func(h history){review(1, "", false), at(worker.AddressingReview{}), commit("Fix 1"),
 			review(2, "", false, reviewerClaude), at(worker.GatheringEvidence{})}, unread},

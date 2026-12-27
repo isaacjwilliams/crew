@@ -84,12 +84,15 @@ func unreadIn(t Task, records []Record) (unreadWork, error) {
 	if len(notRead) == 0 {
 		return unread, nil
 	}
-	forCIOrComments, err := madeForCIOrComments(t, since.steps, head)
+	forCIOrComments, err := madeForCIOrComments(t, since.steps, head, own)
 	if err != nil {
 		return unreadWork{}, err
 	}
 	var toName []Patch
-	for _, p := range patchesNotIn(forCIOrComments, notRead) {
+	for _, p := range notRead {
+		if forCIOrComments[p.Commit] {
+			continue
+		}
 		// What came after the last review is unread whatever the earlier ones read.
 		if unrecorded > 0 && (unread.rebased || isAncestor(t.Worktree(), p.Commit, since.review.Head)) {
 			unread.unrecorded = unrecorded
@@ -97,7 +100,7 @@ func unreadIn(t Task, records []Record) (unreadWork, error) {
 		}
 		toName = append(toName, p)
 	}
-	unread.commits, err = withFindingsFixed(t, toName, recordedReviews(records))
+	unread.commits, err = withFindingsFixed(t, toName, own, recordedReviews(records))
 	return unread, err
 }
 
@@ -135,13 +138,13 @@ func sinceLastReview(records []Record) (since sinceReview, ok bool) {
 	return since, driven && since.review.Number > 0
 }
 
-// madeForCIOrComments are the patches the branch gained at those of steps whose work goes
-// to the user without a review, by design. The branch was at a step's Head as it began and
+// madeForCIOrComments are those of own, the branch's commits, that it gained at those of
+// steps whose work goes to the user without a review, by design. The branch was at a step's Head as it began and
 // at the next one's as it ended, or at head for the last. When crew can't load the step, or
 // this clone lacks one of those heads, as it can after a rebase on another host, what was
 // made then is named with the rest: no review has read it either.
-func madeForCIOrComments(t Task, steps []*Stepped, head string) ([]Patch, error) {
-	var made []Patch
+func madeForCIOrComments(t Task, steps []*Stepped, head string, own []Patch) (map[string]bool, error) {
+	made := map[string]bool{}
 	for i, s := range steps {
 		began, ended := s.Head, head
 		if i+1 < len(steps) {
@@ -159,7 +162,12 @@ func madeForCIOrComments(t Task, steps []*Stepped, head string) ([]Patch, error)
 		if err != nil {
 			return nil, err
 		}
-		made = append(made, patchesNotIn(before, after)...)
+		now := counterparts(after, own)
+		for _, p := range patchesNotIn(before, after) {
+			if commit, ok := now[p.Commit]; ok {
+				made[commit] = true
+			}
+		}
 	}
 	return made, nil
 }
@@ -181,27 +189,24 @@ func skipsReview(step worker.Step) bool {
 }
 
 // withFindingsFixed are the commits of patches, each with the findings of reviews it fixed. A
-// finding's outcome names the commit as it was when it was made, so they're matched by
-// what they change.
-func withFindingsFixed(t Task, patches []Patch, reviews []AutomatedReview) ([]unreadCommit, error) {
-	fixedBy := map[string][]string{} // the findings, by the full SHA of the commit that fixed them
-	var named []string
+// finding's outcome names the commit as it was when it was made, and own, the branch's
+// commits, holds it as it is now.
+func withFindingsFixed(t Task, patches, own []Patch, reviews []AutomatedReview) ([]unreadCommit, error) {
+	now := map[string]string{}        // the commit on the branch, or "" if it's gone, by the one an outcome names
+	findings := map[string][]string{} // by the commit on the branch
 	for _, review := range reviews {
 		for _, f := range review.Findings {
 			for _, c := range f.Outcome.Commits {
-				fixedBy[string(c)] = append(fixedBy[string(c)], f.titleWithSeverity())
-				named = append(named, string(c))
+				fix := string(c)
+				if _, looked := now[fix]; !looked && hasCommit(t.Worktree(), fix) {
+					then, err := ownPatches(t, fix) // the branch as it was when the fix was made
+					if err != nil {
+						return nil, err
+					}
+					now[fix] = counterparts(then, own)[fix]
+				}
+				findings[now[fix]] = append(findings[now[fix]], f.titleWithSeverity())
 			}
-		}
-	}
-	findings := map[string][]string{} // by what fixed them
-	if len(named) > 0 {
-		fixing, err := patchesOf(t.Worktree(), append([]string{"--no-walk", "--ignore-missing"}, named...)...)
-		if err != nil {
-			return nil, err
-		}
-		for _, p := range fixing {
-			findings[p.ID] = append(findings[p.ID], fixedBy[p.Commit]...)
 		}
 	}
 	var commits []unreadCommit
@@ -210,7 +215,7 @@ func withFindingsFixed(t Task, patches []Patch, reviews []AutomatedReview) ([]un
 		if err != nil {
 			return nil, fmt.Errorf("crew couldn't read commit %s: %w", p.Commit, err)
 		}
-		commits = append(commits, unreadCommit{p.Commit, subject, findings[p.ID]})
+		commits = append(commits, unreadCommit{p.Commit, subject, findings[p.Commit]})
 	}
 	return commits, nil
 }

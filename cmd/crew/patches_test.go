@@ -63,6 +63,7 @@ func TestPatchesNotIn(t *testing.T) {
 	}{
 		"a change known by another commit":                 {[]Patch{rebased}, []Patch{once, other}, []Patch{other}},
 		"a change made twice and known once":               {[]Patch{once}, []Patch{once, again}, []Patch{again}},
+		"a change made twice and known from the second":    {[]Patch{again}, []Patch{once, again}, []Patch{once}},
 		"a change made twice by a commit two reviews read": {[]Patch{once, once}, []Patch{once, again}, []Patch{again}},
 		"a change made twice and known from two commits":   {[]Patch{once, again}, []Patch{once, again}, nil},
 		"nothing known": {nil, []Patch{once, other}, []Patch{once, other}},

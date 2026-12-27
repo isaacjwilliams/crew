@@ -77,22 +77,39 @@ func hasCommit(repo, commit string) bool {
 	return gitOK(repo, "cat-file", "-e", commit+"^{commit}")
 }
 
-// patchesNotIn are those of patches whose change known doesn't hold, in order. A change
-// that patches make twice and known holds once is given once, as made the second time.
-func patchesNotIn(known, patches []Patch) []Patch {
-	held := map[string]int{} // how many commits of known make each change
-	counted := map[string]bool{}
-	for _, p := range known {
-		if !counted[p.Commit] { // two reviews can have read one commit
-			counted[p.Commit] = true
-			held[p.ID]++
+// counterparts gives, for each commit of known that patches holds, the commit it is there:
+// itself, or else one that makes the same change, as after a rebase. When several make it,
+// they pair up in order, so known has to list every commit that made the change by then.
+func counterparts(known, patches []Patch) map[string]string {
+	same := map[string]string{}
+	for _, k := range known {
+		if slices.ContainsFunc(patches, func(p Patch) bool { return p.Commit == k.Commit }) {
+			same[k.Commit] = k.Commit
 		}
+	}
+	left := map[string][]string{} // by change, the commits of patches known doesn't hold
+	for _, p := range patches {
+		if same[p.Commit] == "" {
+			left[p.ID] = append(left[p.ID], p.Commit)
+		}
+	}
+	for _, k := range known {
+		if commits := left[k.ID]; same[k.Commit] == "" && len(commits) > 0 {
+			same[k.Commit], left[k.ID] = commits[0], commits[1:]
+		}
+	}
+	return same
+}
+
+// patchesNotIn are those of patches that are no commit's counterpart in known, in order.
+func patchesNotIn(known, patches []Patch) []Patch {
+	held := map[string]bool{}
+	for _, commit := range counterparts(known, patches) {
+		held[commit] = true
 	}
 	var others []Patch
 	for _, p := range patches {
-		if held[p.ID] > 0 {
-			held[p.ID]--
-		} else {
+		if !held[p.Commit] {
 			others = append(others, p)
 		}
 	}
