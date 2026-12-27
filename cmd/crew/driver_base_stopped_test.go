@@ -599,14 +599,6 @@ func TestBaseCheckRecordsNoBaseForABranchTheTaskLeft(t *testing.T) {
 	restacks(t, task) // none left open
 }
 
-// rebasedAside makes the rebase of a restack, as crew does, with the worktree wt on
-// no branch.
-func rebasedAside(t *testing.T, wt gitRepo, onto, cut string) (rebased string) {
-	wt.git("switch", "-q", "--detach")
-	wt.git("rebase", "-q", "--onto", onto, cut)
-	return wt.git("rev-parse", "HEAD")
-}
-
 // awayFromItsBranch is where the worktree of a task may be after a stopped restack,
 // other than on the task's branch.
 var awayFromItsBranch = map[string]func(t *testing.T, f testCrew){
@@ -622,8 +614,6 @@ var awayFromItsBranch = map[string]func(t *testing.T, f testCrew){
 // back: both branches end at the commit it made when either had it, and the restack is
 // made again when neither did.
 func TestDriverFinishesAStoppedRestackByItsRecord(t *testing.T) {
-	here := func(wt gitRepo) { wt.git("switch", "-q", "-C", testBranch) }
-	origin := func(wt gitRepo) { wt.git("push", "-q", "--force", "origin", "HEAD:"+testBranch) }
 	both := []string{"crew restack", byCrewDrive}
 	for name, c := range map[string]struct {
 		by    []string
@@ -631,27 +621,18 @@ func TestDriverFinishesAStoppedRestackByItsRecord(t *testing.T) {
 		again bool // no branch had the rebase, so it's made again
 	}{
 		"none on record":          {both, restackStops[0].stop, true},
-		"on record, on no branch": {both, rebasedAside, true},
-		"on origin's branch": {both, func(t *testing.T, wt gitRepo, onto, cut string) string {
-			made := rebasedAside(t, wt, onto, cut)
-			origin(wt)
-			return made
-		}, false},
+		"on record, on no branch": {both, restackStops[1].stop, true},
+		"on origin's branch":      {both, restackStops[2].stop, false},
+		"on both branches":        {both, restackStops[3].stop, false},
 		"on the branch here": {both, func(t *testing.T, wt gitRepo, onto, cut string) string {
-			made := rebasedAside(t, wt, onto, cut)
-			here(wt)
+			made := restackStops[1].stop(t, wt, onto, cut)
+			wt.git("switch", "-q", "-C", testBranch)
 			return made
 		}, false},
-		"on both branches": {both, func(t *testing.T, wt gitRepo, onto, cut string) string {
-			made := rebasedAside(t, wt, onto, cut)
-			origin(wt)
-			here(wt)
-			return made
-		}, false},
-		"here, and origin was behind": {[]string{byCrewDrive}, func(t *testing.T, wt gitRepo, onto, cut string) string {
+		"on the branch here, and origin's was behind": {[]string{byCrewDrive}, func(t *testing.T, wt gitRepo, onto, cut string) string {
 			wt.git("push", "-q", "--force", "origin", testBranch+"~1:"+testBranch)
-			made := rebasedAside(t, wt, onto, cut)
-			here(wt)
+			made := restackStops[1].stop(t, wt, onto, cut)
+			wt.git("switch", "-q", "-C", testBranch)
 			return made
 		}, false},
 	} {
@@ -716,7 +697,7 @@ func TestDriverLeavesAStoppedRestackItsRecordDoesntExplain(t *testing.T) {
 					f, task := baseCheckedTask(t, true)
 					onto, base := parentMoves[1].move(t, f)
 					f.stoppedRestackBy(t, task, by, onto, base, func(t *testing.T, wt gitRepo, onto, cut string) string {
-						return cmp.Or(c.rebased, rebasedAside(t, wt, onto, cut))
+						return cmp.Or(c.rebased, restackStops[1].stop(t, wt, onto, cut))
 					})
 					if c.then != nil {
 						c.then(t, f, task)

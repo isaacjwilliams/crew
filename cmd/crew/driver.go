@@ -142,9 +142,11 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 		}
 		return false, d.lastMove(p)
 	}
-	if lacks, err := d.lacksWorktree(p); err != nil {
+	lacks, err := d.lacksWorktree(p)
+	if err != nil {
 		return false, err
-	} else if lacks {
+	}
+	if lacks {
 		if err := d.needWorktree(); err != nil {
 			return false, err
 		}
