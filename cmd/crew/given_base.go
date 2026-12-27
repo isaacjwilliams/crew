@@ -222,8 +222,10 @@ func (d driver) recordItsBase(p *Project) error {
 // settleGivenBase settles the base someone gave the task, if its branch is there: it
 // records where the branch starts, and that it followed the base. From then on,
 // whatever the new parent's branch drops, in a squash merge say, takes only a clean
-// restack, and what becomes of the old parent's takes nothing. It gives back the base
-// while the branch isn't there yet, and nil once there's none to follow.
+// restack, and what becomes of the old parent's takes nothing. While the branch isn't
+// there yet, it gives back the base, and records where the task's own commits started
+// when the base was given (firstStartUnrecorded). It gives back nil once there's no base
+// to follow.
 //
 // Choose the commit to rebase onto after it, never before: origin's branches can move
 // in between. Call it with the ledger lock held.
