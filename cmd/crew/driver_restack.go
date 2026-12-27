@@ -83,7 +83,7 @@ func (d driver) followBase(records []Record, step worker.WithUser) (*stepMove, s
 			// with a call on record (BaseCall), which waitsForSomeone reads.
 			return &stepMove{moveParentMoved, step.ParentMoved(target)}, reason, nil
 		}
-		return unlessLast(records, stepMove{moveParentMoved, step.ParentMoved(target)}), reason, nil
+		return unlessLast(records, stepMove{moveParentMoved, step.ParentMoved(target)}, reason)
 	}
 	reason = idx.retargetReason(t, repo)
 	if reason == "" {
@@ -92,24 +92,25 @@ func (d driver) followBase(records []Record, step worker.WithUser) (*stepMove, s
 	if !idx.prCanFollow(t, repo) {
 		return waits("%s, but the branch holds commits %s lacks besides the task's own; moving it takes judgment", reason, t.Base())
 	}
-	return unlessLast(records, stepMove{moveBaseChanged, step.BaseChanged(idx.effectiveBase(t))}), reason, nil
+	return unlessLast(records, stepMove{moveBaseChanged, step.BaseChanged(idx.effectiveBase(t))}, reason)
 }
 
-// unlessLast is next, a move into Restacking or Retargeting, unless the last such
-// move had the same target. That one is over, so another would only repeat what
-// it couldn't settle (the branch of an abandoned parent, say), or undo what someone
-// has done since (point the PR elsewhere, say).
-func unlessLast(records []Record, next stepMove) *stepMove {
+// unlessLast is next, a move into Restacking or Retargeting, and the reason it's
+// due, or nothing when the last such move had the same target. That one is over,
+// so another would only repeat what it couldn't settle (the branch of an
+// abandoned parent, say), or undo what someone has done since (point the PR
+// elsewhere, say).
+func unlessLast(records []Record, next stepMove, reason string) (*stepMove, string, error) {
 	last, _ := lastDriverRecord(records, func(r Record) bool {
 		s := r.Stepped()
 		return s != nil && (s.Step == worker.Restacking{}.Name() || s.Step == worker.Retargeting{}.Name())
 	})
 	if s := last.Stepped(); s != nil {
 		if was, err := s.Load(); err == nil && was == next.to {
-			return nil
+			return nil, "", nil
 		}
 	}
-	return &next
+	return &next, reason, nil
 }
 
 // restackStep is Restacking's work: it puts the branch on its base, on origin too,
