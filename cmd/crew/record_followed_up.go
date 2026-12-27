@@ -20,7 +20,7 @@ import (
 type FollowedUp struct {
 	Note     string `json:"note,omitempty"`     // the text of a note that waits
 	Delivers string `json:"delivers,omitempty"` // the followed_up record of the note the call took in
-	Call     string `json:"call,omitempty"`     // the called record of the call it was sent into, or that took it in
+	Call     string `json:"call,omitempty"`     // the called record of the call crew was about to send it into, or that took it in
 }
 
 // kindNote is a note that waits for a call to take it in.
@@ -53,11 +53,12 @@ func (f *FollowedUp) checkAmong(byID map[string]Record) error {
 	return nil
 }
 
-// waits says whether the record holds a note, for a call to take in.
-func (f *FollowedUp) waits() bool { return f != nil && f.Note != "" }
+// holdsNote says whether the record holds a note, whether or not a call has taken it
+// in yet: another record says that.
+func (f *FollowedUp) holdsNote() bool { return f != nil && f.Note != "" }
 
 func (f *FollowedUp) adds() string {
-	if f.waits() {
+	if f.holdsNote() {
 		return kindNote
 	}
 	return ""

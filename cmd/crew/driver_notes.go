@@ -35,19 +35,19 @@ func notesFor(records []Record, next Called) []string {
 		return nil
 	}
 	since := sinceItCame(records)
-	atThisStep := callsOn(records, func(c *Called) bool {
+	madeAtThisStep := callsOn(records, func(c *Called) bool {
 		return slices.ContainsFunc(since, func(r Record) bool { return r.ID == c.Step })
 	})
-	inThisSession := callsOn(records, func(c *Called) bool { return c.Session == next.Session })
+	madeInThisSession := callsOn(records, func(c *Called) bool { return c.Session == next.Session })
 	var ids []string
 	for _, r := range inOrder(records) {
-		if !r.FollowedUp().waits() {
+		if !r.FollowedUp().holdsNote() {
 			continue
 		}
 		took := callsThatTook(records, r.ID)
-		knows := slices.ContainsFunc(took, func(call string) bool { return inThisSession[call] })
-		needed := slices.ContainsFunc(took, func(call string) bool { return atThisStep[call] })
-		if len(took) == 0 || needed && !knows {
+		takenAtThisStep := slices.ContainsFunc(took, func(call string) bool { return madeAtThisStep[call] })
+		takenInThisSession := slices.ContainsFunc(took, func(call string) bool { return madeInThisSession[call] })
+		if len(took) == 0 || takenAtThisStep && !takenInThisSession {
 			ids = append(ids, r.ID)
 		}
 	}
@@ -167,7 +167,7 @@ func (d driver) keepNote(note string) (did string, err error) {
 }
 
 // noteNow releases the task with the note, once no call of the worker's runs. It ends
-// one that a dead driver left. One that this driver runs or waits for, heedStop has
+// one that a dead driver left. One that this driver runs or waits for, heedOrders has
 // stopped, and note is "" then: it went on record with the stop. Where there's nothing
 // to release or to stop, the note waits.
 func (d driver) noteNow(note string) (did string, err error) {
@@ -232,10 +232,11 @@ func (d driver) noteWaits(why string) string {
 }
 
 // notesAtRelease is what a release says, with the task at p, of the notes that wait.
+// It leaves out any that the call is told again: the user knows that a call had those.
 func notesAtRelease(p taskPlace) string {
 	count := 0
 	for _, r := range p.records {
-		if r.FollowedUp().waits() && len(callsThatTook(p.records, r.ID)) == 0 {
+		if r.FollowedUp().holdsNote() && len(callsThatTook(p.records, r.ID)) == 0 {
 			count++
 		}
 	}
@@ -286,8 +287,9 @@ func (d driver) recordTaken(said callOutput) error {
 }
 
 // tookPromptIn says whether e shows that the agent has taken the call's prompt in: it
-// used a tool, or ended a turn that didn't fail. A turn that failed, at a usage limit
-// say, may have failed before that.
+// used a tool, or ended a turn that ran on the prompt, as one does that was interrupted
+// or gave no result crew can use. A turn that failed otherwise, at a usage limit say,
+// may have failed before that.
 func tookPromptIn(e agent.Event) bool {
 	switch e := e.(type) {
 	case agent.ToolCall:

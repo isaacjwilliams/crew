@@ -18,7 +18,7 @@ func (r Record) isDrivers() bool {
 // isOrdered says whether the record is one of the ordered ones, whichever command
 // wrote it.
 func (r Record) isOrdered() bool {
-	return r.isDrivers() || r.FollowedUp().waits() || r.AutomatedReview() != nil || r.SecurityReview() != nil
+	return r.isDrivers() || r.FollowedUp().holdsNote() || r.AutomatedReview() != nil || r.SecurityReview() != nil
 }
 
 // setAfter gives added back with After set on each ordered record: the latest

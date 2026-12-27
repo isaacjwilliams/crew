@@ -249,7 +249,7 @@ var endCallGroup = proc.Group.End
 // and says how it ended (reading.end), with what crew takes from its return. It records
 // each note the call takes in (recordTaken). Once the task is over, it ends the call
 // without waiting for it to return (endIfOver). Once the user stops the task, it
-// interrupts the call and ends it (heedStop), and what the call returned is dropped. A
+// interrupts the call and ends it (heedOrders), and what the call returned is dropped. A
 // call that can't start has ended too: it failed. run fails only when crew can't read
 // what the call did, can't record a note it took in, or can't end it: the next driver
 // then picks the call up.
@@ -266,7 +266,7 @@ func (d driver) run(called Record, spec agent.Spec, read reading) (CallEnded, re
 			return endErr
 		}
 		d.recordTaken(*said) // when it can't, it tries again at the next look
-		if endAt.IsZero() && d.heedStop(func() bool { return d.isDone(spec, said) }) {
+		if endAt.IsZero() && d.heedOrders(func() bool { return d.isDone(spec, said) }) {
 			endAt = interrupt(call)
 		}
 		if !endAt.IsZero() {

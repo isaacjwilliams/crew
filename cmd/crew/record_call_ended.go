@@ -80,7 +80,7 @@ func (c *CallEnded) gaveReturn() bool {
 }
 
 // leftByItsDriver says whether the driver that started the call was gone before the
-// call ended, so another one recorded its end.
+// call ended, so another one recorded its end: only that one gives LastActive.
 func (c *CallEnded) leftByItsDriver() bool { return !c.LastActive.IsZero() }
 
 func (c *CallEnded) check() error {

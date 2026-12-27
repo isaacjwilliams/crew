@@ -86,19 +86,20 @@ func (d driver) carryOutOrders() (acted bool) {
 	}
 }
 
-// heedStop has the driver heed a stop while something runs for the task: a call, or
-// Codex. It says whether the task is stopped now, so the caller has to end what runs.
-// The stop stays in the inbox, for carryOutOrders to answer once that has ended. When
-// done says that what runs has finished by now, heedStop leaves the stop there and the
+// heedOrders has the driver heed its orders while something runs for the task: a call,
+// or Codex. It says whether the task is stopped now, so the caller has to end what runs.
+// A stop stays in the inbox, for carryOutOrders to answer once that has ended. When
+// done says that what runs has finished by now, heedOrders leaves the stop there and the
 // task as it is: the driver then goes on, and holds the task at its next call.
 //
+// A note goes into the worker's own call, when that can take one.
 // A note now is a stop too while the worker's own call runs. Its note goes on record
 // with the stop, and carryOutOrders then releases the task.
 //
-// Any other order, and a stop it can't hold the task for, heedStop answers at once. Don't
-// call it for a task that's stopped already: a release then waits until what ran has
-// ended.
-func (d driver) heedStop(done func() bool) (stopped bool) {
+// Any other order, and a stop it can't hold the task for, heedOrders answers at once.
+// Don't call it for a task that's stopped already: a release then waits until what ran
+// has ended.
+func (d driver) heedOrders(done func() bool) (stopped bool) {
 	for {
 		o, ok := d.inbox.next()
 		if !ok {
@@ -171,7 +172,7 @@ func (d driver) carryOut(o order) (did string, err error) {
 	return "", fail("%s's driver can't do %q", d.task.ID(), o.Do)
 }
 
-// stop holds the task at its next call until a release, unless heedStop has held it
+// stop holds the task at its next call until a release, unless heedOrders has held it
 // already, at the call that ran. It ends a call that's still open: one that a dead
 // driver left, or that this driver couldn't end. When that call was done, crew takes
 // its return first, as any driver would, and holds the call after it. Otherwise the

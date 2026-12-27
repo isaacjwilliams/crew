@@ -55,7 +55,7 @@ func (c *Called) check() error {
 
 func (c *Called) checkAmong(byID map[string]Record) error {
 	for _, id := range c.Notes {
-		if !byID[id].FollowedUp().waits() {
+		if !byID[id].FollowedUp().holdsNote() {
 			return fmt.Errorf("its prompt holds %s, which isn't a note", id)
 		}
 	}

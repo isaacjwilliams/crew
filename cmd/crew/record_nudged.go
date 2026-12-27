@@ -87,7 +87,8 @@ func (t Task) WorkerMovedOn(head string) (string, error) {
 			return "", nil
 		case s != nil && s.To != NeedsInput:
 			return "status " + string(s.To), nil
-		case r.FollowedUp() != nil && !r.FollowedUp().waits():
+		// A note has reached the worker only once a record says a call took it in.
+		case r.FollowedUp() != nil && !r.FollowedUp().holdsNote():
 			return "a followup to its worker", nil
 		}
 	}

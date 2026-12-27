@@ -30,7 +30,8 @@ type driver struct {
 	// as soon as a stop holds the task. runReviewers sets it.
 	onStop func()
 	// workersCall is the call of the worker's that runs now, or nil while none does or
-	// a side call runs.
+	// a side call runs. run and awaitCall each set it in their own copy of the driver,
+	// so it's gone once they return.
 	workersCall *workersCall
 	// waitsOn is what the task waits on, or "" when crew doesn't know. drive sets it
 	// once no step can be run, and a stop once it has picked up a call. Only a stop
@@ -58,7 +59,7 @@ const byCrewDrive = "crew drive"
 // driver tries again. A worktree it can't make here is such a wait.
 //
 // While it runs, it carries out what commands ask of it (steer), between calls. A
-// stop doesn't wait for that: it ends the call that runs (heedStop). The driver exits
+// stop doesn't wait for that: it ends the call that runs (heedOrders). The driver exits
 // only once it has answered them all.
 func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 	held, err := c.driverLock(t)

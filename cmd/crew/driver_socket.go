@@ -35,8 +35,8 @@ type order struct {
 }
 
 // stops says whether the order stops the call that runs. A note now stops only one of
-// the worker's own, as workersCall says it is.
-func (o order) stops(workersCall bool) bool { return o.Do == doStop || o.Do == doNow && workersCall }
+// the worker's own, as workerRuns says it is.
+func (o order) stops(workerRuns bool) bool { return o.Do == doStop || o.Do == doNow && workerRuns }
 
 // An orderReply says what the driver did, or why it did nothing.
 type orderReply struct {
@@ -221,14 +221,14 @@ func (in *inbox) hasOrders() bool {
 
 // holdsStop says whether the inbox holds an order to answer that stops the call that
 // ran (order.stops), once it's clear whether one is on its way.
-func (in *inbox) holdsStop(workersCall bool) bool {
+func (in *inbox) holdsStop(workerRuns bool) bool {
 	if in == nil {
 		return false
 	}
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	for {
-		if slices.ContainsFunc(in.orders, func(o takenOrder) bool { return o.stops(workersCall) }) {
+		if slices.ContainsFunc(in.orders, func(o takenOrder) bool { return o.stops(workerRuns) }) {
 			return true
 		}
 		if in.handovers == 0 {
