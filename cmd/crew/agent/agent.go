@@ -81,6 +81,9 @@ const (
 	// live view. It loads no agent definition: the call's prompt carries its
 	// instructions, and the role chooses only what it may do.
 	Summarizer Role = "summarizer"
+	// EvidenceJudge says whether an acceptance criterion's evidence still holds
+	// after a change. Like Summarizer, it loads no agent definition.
+	EvidenceJudge Role = "evidence-judge"
 )
 
 // Light is the model a call runs on when its step asks for a lighter one than

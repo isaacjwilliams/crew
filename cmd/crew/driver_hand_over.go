@@ -23,20 +23,16 @@ const (
 	moveRefusedCriteria = "RefusedCriteria"
 )
 
-// moveAllHeld begins the name of each move out of GatheringEvidence once every
-// criterion's check held. No other move's name begins with it.
-const moveAllHeld = "AllHeld"
-
 // isRefusal is whether the move is a refused hand-over's. Those are the methods
 // of worker.HandingOver named Refused…, and no other step has one.
 func isRefusal(move string) bool { return strings.HasPrefix(move, "Refused") }
 
 // handOver is HandingOver's work, which makes no call: crew hand-over's checks,
-// then the task's whole PR body written from the records, and word of the passes
-// of automated review that ended and the fixes none of them read (tellOfPasses).
-// The task moves to WithUser, or to the step that settles what the checks refused.
-// The base check comes first, so origin has the branch by now, and the PR targets
-// its base.
+// then the task's whole PR body written from the records, and word of the evidence
+// crew kept (tellOfJudgings), the passes of automated review that ended and the
+// fixes none of them read (tellOfPasses). The task moves to WithUser, or to the
+// step that settles what the checks refused. The base check comes first, so origin
+// has the branch by now, and the PR targets its base.
 //
 // GitHub can be slow, so crew writes there without the ledger lock, then checks
 // again. It hands the task over only once a check passes with the body it wrote
@@ -67,6 +63,10 @@ func (d driver) handOver(step worker.HandingOver) error {
 	}
 	defer held.Close()
 	defer d.unlock()
+	judgingNews, err := d.tellOfJudgings(p)
+	if err != nil {
+		return err
+	}
 	var written prBodyEdit // none yet, which is also what a task with no PR needs
 	var told reviewStanding
 	var news []string // for the lead, of what it told
@@ -97,7 +97,7 @@ func (d driver) handOver(step worker.HandingOver) error {
 					return waitOn(said.Bytes(), err)
 				}
 			}
-			for _, line := range news {
+			for _, line := range slices.Concat(judgingNews, news) {
 				d.recordNews(taskProjectDir(d.task), line)
 			}
 			return d.ownMove(step, stepMove{moveHandedOver, step.HandedOver()}, "")
@@ -153,10 +153,8 @@ type reviewStanding struct {
 }
 
 // readyToHandOver makes crew hand-over's checks. It gives the body the records give the
-// task's PR, or no edit for a task with none, and how the review of it stands. It also
-// refuses evidence from before a conflict was settled in Resolving
-// (gatheredSinceResolving). crew hand-over lets that through when the call left the
-// branch's own work reading as it did. Call it with the ledger lock held.
+// task's PR, or no edit for a task with none, and how the review of it stands. Call it
+// with the ledger lock held.
 func (d driver) readyToHandOver(p *Project) (edit prBodyEdit, standing reviewStanding, err error) {
 	if err := d.checkReadyForUser(p, d.task); err != nil {
 		return edit, standing, err
@@ -165,31 +163,12 @@ func (d driver) readyToHandOver(p *Project) (edit prBodyEdit, standing reviewSta
 	if err != nil {
 		return edit, standing, err
 	}
-	if !gatheredSinceResolving(records) {
-		return edit, standing, refuseEvidence("a conflict was settled since the evidence was gathered", ". Gather it again")
-	}
 	standing.passes = reviewPasses(records)
 	if standing.unread, err = unreadIn(d.task, records); err != nil || d.task.PR() == "" {
 		return edit, standing, err
 	}
 	edit, err = prBodyFor(p, d.task, records, standing.unread)
 	return edit, standing, err
-}
-
-// gatheredSinceResolving says whether every criterion's check has held since a call
-// last settled a conflict in Resolving. It's true when none ever did. A restack that a
-// call settled, in ResolvingRestack, has to end as a clean one does, so checkEvidence
-// alone decides whether its evidence still counts.
-func gatheredSinceResolving(records []Record) bool {
-	for _, r := range slices.Backward(steppedInOrder(records)) {
-		switch s := r.Stepped(); {
-		case strings.HasPrefix(s.Move, moveAllHeld):
-			return true
-		case s.Step == worker.Resolving{}.Name():
-			return false
-		}
-	}
-	return true
 }
 
 // askAboutRefusedHandOver asks the lead what to do when the hand-over crew just

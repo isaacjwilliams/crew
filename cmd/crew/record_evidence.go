@@ -24,6 +24,10 @@ type CriterionEvidence struct {
 	// What ran and what it showed, or what was seen and how. For a check that
 	// didn't run, why it couldn't, and what to try.
 	Shows string `json:"shows"`
+	// The criterion's words then, in full, by which crew can tell whether the
+	// evidence is for the criterion as the brief has it now. Only the driver
+	// writes them.
+	Wording string `json:"wording,omitempty"`
 }
 
 func init() {

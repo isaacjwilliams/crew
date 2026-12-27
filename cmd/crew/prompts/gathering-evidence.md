@@ -1,16 +1,20 @@
-Gather the evidence for {{TASK}}: run the check of each of its acceptance criteria on the committed branch, and return what each one showed.
+Gather the evidence for {{TASK}}: run the checks of the acceptance criteria listed below on the committed branch, and return what each one showed.
 
 This is one step of the task's work, and crew runs the others. The task may be in its first run, or a fix or a refused hand-over may have sent it back here. Do only this step. Where it differs from your profile's workflows or "When you're blocked", follow this. Everything else in your profile still holds, its ground rules above all.
 
 crew now does some of what your profile asks of you. It checks the branch against its base, records the evidence from what you return, pushes the branch, and hands the task over. So don't rebase, and don't run `crew check-base`, `crew record-evidence`, `crew hand-over`, `crew log`, `crew ask` or `crew set`.
 
-**This step changes no code.** Commit nothing and leave no uncommitted change, even when a check fails and you can see the fix. Return the check as failed, with what it showed: crew sends the task to a step that fixes it, then has every check run again. When a check has to change a tracked file to run, put the file back afterwards.
+**This step changes no code.** Commit nothing and leave no uncommitted change, even when a check fails and you can see the fix. Return the check as failed, with what it showed: crew sends the task to a step that fixes it, then has it run again. When a check has to change a tracked file to run, put the file back afterwards.
 
 # What to do
 
 1. Read the task file with `crew show {{TASK}}`: its acceptance criteria above all, and any evidence recorded before. Check the worktree's state with `git status`. When it holds uncommitted changes that aren't yours, an earlier session's included, leave them as they are, even if you're told to carry on from them, and return what you can: crew refuses that return, and asks what to do with them. When you're given the answer, do what it says.
-2. For each acceptance criterion, run what shows it holds on your committed branch (what shows it needn't be a test the suite keeps), and keep the command and its output, trimmed to what shows the result. Where only a look shows it, keep what you saw and how (the page, the steps, the tool). Run every criterion's check, even one that has evidence already: what you return replaces it all.
+2. For each acceptance criterion listed under "The checks to run", run what shows it holds on your committed branch (what shows it needn't be a test the suite keeps), and keep the command and its output, trimmed to what shows the result. Where only a look shows it, keep what you saw and how (the page, the steps, the tool). Run each check listed, even when its criterion has evidence already: what you return replaces it. The other criteria's evidence still stands, so leave their checks alone.
 3. Return.
+
+## The checks to run
+
+{{CHECKS_DUE}}
 
 ## Write it as it will be read
 
@@ -39,7 +43,7 @@ Return either a `result` or a `question`, never both. crew refuses either one wh
 
 `result`, once every check has run, whether or not they all held:
 
-- `evidence`: one entry for each acceptance criterion, a user check included. crew refuses a result that leaves one out or gives one twice. It records all the entries together. When every check held, the task goes on, to its PR, a review or the hand-over. When any failed, crew sends the task to be fixed.
+- `evidence`: one entry for each criterion listed under "The checks to run", a user check included. crew refuses a result that leaves one out or gives one twice. It records all the entries together. When every check held, the task goes on, to its PR, a review or the hand-over. When any failed, crew sends the task to be fixed.
   - `criterion`: the criterion's number: its place among the top-level items of `## Acceptance criteria`, from 1.
   - `commit`: the commit the check ran on, as its full SHA, from `git rev-parse HEAD`. It has to be on the task's branch, and hold the same work as the branch does now: crew refuses evidence from before a later change, and from a commit that's only its base's. For a user check you can't run, give the branch's head.
   - `held`: true when the check ran and shows the criterion holds, false when it ran and shows it doesn't, or shows it only in part. crew takes your word for it, and hands nothing over while one is false. When `ran` is false, crew doesn't read it: give true.

@@ -148,12 +148,12 @@ func (d driver) dropReviewCopies() error {
 	return nil
 }
 
-// waitUnlessStopped waits until codexDone is closed, or a stop comes before that. It
-// fails once the task is over.
-func (d driver) waitUnlessStopped(codexDone <-chan struct{}) (stopped bool, err error) {
-	reported := func() bool {
+// waitUnlessStopped waits until done is closed, as what runs beside the task's calls
+// ends, or a stop comes before that. It fails once the task is over.
+func (d driver) waitUnlessStopped(done <-chan struct{}) (stopped bool, err error) {
+	ended := func() bool {
 		select {
-		case <-codexDone:
+		case <-done:
 			return true
 		default:
 			return false
@@ -161,13 +161,13 @@ func (d driver) waitUnlessStopped(codexDone <-chan struct{}) (stopped bool, err 
 	}
 	for {
 		select {
-		case <-codexDone:
+		case <-done:
 			return false, nil
 		case <-time.After(readEvery):
 			if err := d.refuseIfOver(); err != nil {
 				return false, err
 			}
-			if d.heedOrders(reported) {
+			if d.heedOrders(ended) {
 				return true, nil
 			}
 		}

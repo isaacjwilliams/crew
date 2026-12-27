@@ -56,6 +56,8 @@ func (c *Crew) options(q question) (options claudecode.Options, dirs []string, e
 	switch q.role {
 	case agent.Summarizer:
 		return claudecode.Options{Model: "haiku", NoTools: true, NoMCP: true, SafeMode: true, Unsaved: true}, nil, nil
+	case agent.EvidenceJudge:
+		return claudecode.Options{Model: "sonnet", NoTools: true, NoMCP: true, SafeMode: true, Unsaved: true}, nil, nil
 	case agent.Observer:
 		// It only reads, with nobody to ask. Its settings leave out crew's
 		// hook that gives a session the project's memory (crew memory --hook),
@@ -93,6 +95,9 @@ const readEvery = 100 * time.Millisecond
 type question struct {
 	role   agent.Role // who answers it
 	prompt string
+	// schema is the JSON Schema the answer is held to, which is then JSON: nil when
+	// it's the agent's last words.
+	schema []byte
 	// checkout is the repo's directory the question is about, where the agent
 	// works: "" when it's about no code.
 	checkout string
@@ -132,6 +137,7 @@ func answerOf(a agent.Agent, q question, dirs []string) (string, error) {
 		Role:    q.role,
 		Session: session,
 		Prompt:  q.prompt,
+		Schema:  q.schema,
 		Output:  filepath.Join(dir, "output"),
 		Dirs:    dirs,
 		Group: proc.Group{
@@ -155,6 +161,9 @@ func answerOf(a agent.Agent, q question, dirs []string) (string, error) {
 	}
 	if err := errors.Join(last.Err, err, crash); err != nil {
 		return "", err
+	}
+	if len(q.schema) > 0 {
+		return string(last.Result), nil
 	}
 	return last.Message, nil
 }

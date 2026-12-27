@@ -69,10 +69,11 @@ func evidenceAfter(t *testing.T, task Task, n int) (evidence []CriterionEvidence
 	return evidence
 }
 
-// recorded is evidence as crew records it.
+// recorded is evidence for gatheringTask's criteria as crew records it.
 func recorded(evidence []worker.Evidence) (records []CriterionEvidence) {
+	words := []string{"It pages.", "It sorts.", "User check: it looks right."}
 	for _, e := range evidence {
-		records = append(records, CriterionEvidence{Criterion: e.Criterion, Commit: string(e.Commit), Ran: e.Ran, Failed: e.Ran && !e.Held, Shows: e.Shows})
+		records = append(records, CriterionEvidence{Criterion: e.Criterion, Commit: string(e.Commit), Ran: e.Ran, Failed: e.Ran && !e.Held, Shows: e.Shows, Wording: words[e.Criterion-1]})
 	}
 	return records
 }

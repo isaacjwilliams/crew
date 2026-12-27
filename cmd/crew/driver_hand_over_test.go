@@ -84,11 +84,11 @@ func TestEachHandOverRefusalLeadsToTheStepThatSettlesIt(t *testing.T) {
 			wt.commit("more", "b.go", "package a\n")
 			wt.git("push", "-q", "origin", "HEAD:"+testBranch)
 		}, "RefusedEvidence", worker.GatheringEvidence{}, "evidence for acceptance criteria 1 (on SHA), 2 (on SHA), 3 (on SHA) ran on other work than the branch has now, here and on origin"},
-		"evidence from before a conflict was settled": {func(t *testing.T, f testCrew, task Task, sha string) {
+		"evidence the user asked to have gathered again": {func(t *testing.T, f testCrew, task Task, sha string) {
 			f.recordAll(t, task, sha)
-			f.moves(t, task, moveConflicted, worker.Resolving{Then: worker.HandingOver{}})
-			f.moves(t, task, moveResolved, worker.HandingOver{})
-		}, "RefusedEvidence", worker.GatheringEvidence{}, "a conflict was settled since the evidence was gathered"},
+			records := recordsAfter(t, task, 0)
+			add(t, task, Record{Payload: &EvidenceOverruled{Evidence: recordedEvidence(records)[2].ID}})
+		}, "RefusedEvidence", worker.GatheringEvidence{}, "the user asked for the checks of acceptance criteria 2 to run again"},
 		"no security review at high risk": {func(t *testing.T, f testCrew, task Task, sha string) {
 			f.recordAll(t, task, sha)
 			f.set(t, task, "risk", "high")
@@ -156,6 +156,18 @@ func TestARefusedHandOverMovesTheTaskAndLeavesItsPR(t *testing.T) {
 	}
 	if now := f.fakes.gh.PRs[0].Body; now != before {
 		t.Errorf("the refused hand-over wrote the PR body\n%s", now)
+	}
+}
+
+// A conflict settled since the evidence was gathered refuses none of it, while it's
+// still for the work the branch has.
+func TestAHandOverTakesEvidenceFromBeforeASettledConflict(t *testing.T) {
+	f, task, sha := prTask(t)
+	f.recordAll(t, task, sha)
+	f.moves(t, task, moveConflicted, worker.Resolving{Then: worker.HandingOver{}})
+	f.moves(t, task, moveResolved, worker.HandingOver{})
+	if moved := f.handedOver(t, task); moved.Move != moveHandedOver {
+		t.Errorf("the hand-over made the move %s: %s; want %s", moved.Move, moved.Why, moveHandedOver)
 	}
 }
 
