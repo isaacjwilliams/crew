@@ -135,28 +135,44 @@ func splitQuestion(d driver, p worker.SplitPlan) (Question, error) {
 // the lead, whom it asks to open the pieces. chosen is false while there's no
 // choice.
 func (d driver) takeChoice(records []Record, s worker.SizeQuestion) (chosen bool, err error) {
-	_, answer := answerTo(records, s.Question)
-	if answer == nil || answer.Choice == "" {
+	next := choiceMove(records, s)
+	if next == nil {
 		return false, nil // no move, so no worktree either
 	}
 	if err := d.needWorktree(); err != nil {
 		return false, err
 	}
+	_, answer := answerTo(records, s.Question)
 	switch answer.Choice {
 	case worker.ChoseReview:
 		// The worker's calls are told what was said with it (choiceTold).
-		return true, d.ownMove(s, stepMove{moveReviewAnyway, s.ReviewAnyway()}, "")
+		return true, d.ownMove(s, *next, "")
 	case worker.ChoseSplit:
 		q := Question{Kind: QuestionOpenPieces, Asker: "crew", For: leadOf(d.task), Text: "Split as question " + s.Question + " proposes: open its pieces as tasks and abandon this one."}
 		if answer.Text != "" {
 			q.Text += "\nWhat was said with the choice:\n" + answer.Text
 		}
-		if err := d.leave(s, nil, &q, asking(func(string) stepMove { return stepMove{"Split", s.Split()} })); err != nil {
+		if err := d.leave(s, nil, &q, asking(func(string) stepMove { return *next })); err != nil {
 			return false, fail("%s goes no further: crew couldn't ask the lead to open the pieces: %v", d.task.ID(), err)
 		}
 		return true, nil
 	}
 	return false, nil
+}
+
+// choiceMove is the move the choice of an answer to s's question leads to, or nil while
+// there's no choice.
+func choiceMove(records []Record, s worker.SizeQuestion) *stepMove {
+	_, answer := answerTo(records, s.Question)
+	switch {
+	case answer == nil:
+		return nil
+	case answer.Choice == worker.ChoseReview:
+		return &stepMove{moveReviewAnyway, s.ReviewAnyway()}
+	case answer.Choice == worker.ChoseSplit:
+		return &stepMove{"Split", s.Split()}
+	}
+	return nil
 }
 
 // moveReviewAnyway takes a branch past its size limit on to its review.

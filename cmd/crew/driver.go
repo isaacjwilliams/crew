@@ -2,8 +2,8 @@ package main
 
 // The driver takes a task through the steps of the worker's machine (package
 // worker), one after another, until the task waits on someone. It makes every
-// move: a step's call only returns what the move is decided from. No command
-// starts it yet: plans/worker-state-machine.md says when one will.
+// move: a step's call only returns what the move is decided from. crew drive runs
+// it, and crew tick starts that for each task with something to do (driver_due.go).
 
 import (
 	"errors"
@@ -126,7 +126,8 @@ func (d driver) takeSteps() (waitsOn string, err error) {
 // driver left, makes the last move of a task that's over, makes a worktree that's
 // missing here, settles a restack crew was stopped in, makes a move of crew's
 // own, takes a kept return, carries out what commands have asked or runs the
-// step's call. rests is whether there's nothing to do there.
+// step's call. rests is whether there's nothing to do there. crew tick starts a driver
+// only where driverDue finds something to do, so a new case here needs its like there.
 func (d driver) advance(p taskPlace) (rests bool, err error) {
 	if p.open != nil {
 		if err := d.pickUp(p); err != nil {
@@ -331,19 +332,31 @@ func (d driver) current() (taskPlace, error) {
 	}
 	entry, _ := lastDriverRecord(records, isEntry)
 	p := taskPlace{records: records, step: step, entry: entry, over: endOfTask(records)}
-	last, called := lastDriverRecord(records, func(r Record) bool { return r.Called() != nil })
-	end, ended := endOf(records, last.ID)
-	if called && !ended {
-		p.open = &last
+	last, end := lastCall(records)
+	if last != nil && end == nil {
+		p.open = last
 	}
 	// A call that returned and made its move recorded its end in the move's
 	// commit, so a returned end with no move after it was kept: its step's
 	// work waited (take), or it's a reviewer's report (finishReviewer). The PR is
 	// still to open from one whose work needed an answer first (needsAnswer).
-	if ended && last.Called().Step == entryBeforeOpeningQuestions(records, entry).ID && end.CallEnded().Outcome == callReturned {
-		p.kept = end.CallEnded()
+	if end != nil && last.Called().Step == entryBeforeOpeningQuestions(records, entry).ID && end.Outcome == callReturned {
+		p.kept = end
 	}
 	return p, nil
+}
+
+// lastCall is the task's last call, and how it ended. end is nil while it has no end
+// on record, and both are when the task has had no call.
+func lastCall(records []Record) (call *Record, end *CallEnded) {
+	last, called := lastDriverRecord(records, func(r Record) bool { return r.Called() != nil })
+	if !called {
+		return nil, nil
+	}
+	if ended, ok := endOf(records, last.ID); ok {
+		end = ended.CallEnded()
+	}
+	return &last, end
 }
 
 // entryBeforeOpeningQuestions is the entry whose call wrote the text of the PR to
@@ -432,8 +445,10 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 	case worker.WithUser:
 		// A conflict first, so the later rounds' work starts from the merge. A stacked
 		// task's waits for its restack: its parent is never merged in.
-		if _, stacked := d.branches(d.task.Project()).parentOf(d.task); !stacked && len(pendingRounds(place.records, worker.MergingBase{})) > 0 {
-			return &stepMove{"Conflict", s.Conflict()}, nil
+		if len(pendingRounds(place.records, worker.MergingBase{})) > 0 {
+			if _, stacked := d.branches(d.task.Project()).parentOf(d.task); !stacked {
+				return &stepMove{"Conflict", s.Conflict()}, nil
+			}
 		}
 		// Red CI before comments, so they're answered on a branch that's green.
 		if len(pendingRounds(place.records, worker.FixingCI{})) > 0 {
