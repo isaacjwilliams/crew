@@ -104,7 +104,7 @@ func (d driver) isWithUser() bool {
 
 // carryOutOrders answers the orders in the driver's inbox, and says whether it did
 // any of them, rather than refuse them all: the driver may then have more to do.
-// Call it only while no call of the driver's own runs, nor Codex.
+// Call it only while no call of the driver's own runs, nor what onStop ends.
 func (d driver) carryOutOrders() (acted bool) {
 	for {
 		o, ok := d.inbox.next()
@@ -118,9 +118,9 @@ func (d driver) carryOutOrders() (acted bool) {
 }
 
 // heedOrders has the driver heed its orders while something runs for the task: a call,
-// or Codex. It says whether the task is stopped now, so the caller has to end what runs.
-// A stop stays in the inbox, for carryOutOrders to answer once that has ended. When
-// done says that what runs has finished by now, heedOrders leaves the stop there and the
+// or what onStop ends. It says whether the task is stopped now, so the caller has to end
+// what runs. A stop stays in the inbox, for carryOutOrders to answer once that has ended.
+// When done says that what runs has finished by now, heedOrders leaves the stop there and the
 // task as it is: the driver then goes on, and holds the task at its next call.
 //
 // A note goes into the worker's own call, when that can take one.

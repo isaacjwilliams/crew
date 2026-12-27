@@ -61,13 +61,16 @@ func TestTheLastReviewsCallSaysWhyReviewDidntSettle(t *testing.T) {
 	}
 }
 
-// A return owes a diagnosis only when it fixed a must fix or should fix in a commit, at
-// the severity its author holds, and the pass has no review left.
+// A return owes a diagnosis only when the pass has no review left and what it fixed needs
+// one: a must fix or should fix, at the severity its author holds, fixed in a commit. A fix
+// in tests alone needs one only when the Claude reviewer didn't report.
 func TestCheckDiagnosis(t *testing.T) {
 	fixes := func(severity Severity, h worker.Handling) AutomatedReview {
 		return AutomatedReview{Findings: []Finding{{Severity: severity, Outcome: FindingOutcome{Kind: OutcomeFixed, Handling: h}}}}
 	}
 	inCommit := inCommits("abc1234")
+	claudeFailed := fixes(SeverityMustFix, inTests("abc1234"))
+	claudeFailed.Failed = []string{reviewerClaude}
 	for name, c := range map[string]struct {
 		limit   string
 		settled AutomatedReview
@@ -80,6 +83,8 @@ func TestCheckDiagnosis(t *testing.T) {
 		"a diagnosis":                         {"1", fixes(SeverityMustFix, inCommit), "Each finding is an empty page.", false},
 		"a review left":                       {"2", fixes(SeverityMustFix, inCommit), "", false},
 		"only a nitpick fixed":                {"1", fixes(SeverityNitpick, inCommit), "", false},
+		"fixed in tests alone":                {"1", fixes(SeverityMustFix, inTests("abc1234")), "", false},
+		"in tests alone, but Claude failed":   {"1", claudeFailed, "", true},
 		"only the PR's description corrected": {"1", fixes(SeverityMustFix, inDescription), "", false},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -76,6 +76,9 @@ var (
 	sessionLimit = limit{after: time.Hour}
 	// A few words from Haiku on what a command does, for crew status.
 	summaryLimit = limit{after: 30 * time.Second}
+	// Whether one criterion's evidence still holds after a change: a few seconds
+	// from Sonnet, or more on a long diff.
+	evidenceJudgeLimit = limit{after: 2 * time.Minute}
 	// gh: one request, or a few.
 	ghLimit = limit{after: time.Minute}
 	// gh pr ready, which crew runs with the ledger lock held. Even with the

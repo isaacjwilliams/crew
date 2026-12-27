@@ -113,6 +113,9 @@ func (o FindingOutcome) sentence() string {
 		if o.Instances > 1 {
 			told += fmt.Sprintf(" (%d instances)", o.Instances)
 		}
+		if o.InTests {
+			told += ", changing tests alone"
+		}
 	case o.Kind == OutcomeProposal:
 		told += " " + o.Proposal
 	case o.StillOpenFrom > 0:
@@ -176,6 +179,8 @@ func (o *FindingOutcome) checkHandling() error {
 		return errors.New("a fixed finding names the commits that fixed it, or says the fix is in the PR description")
 	case !fixed && (len(o.Commits) > 0 || o.Instances != 0 || o.LeftUndone != worker.LeftUndone{}):
 		return errors.New("only a fixed finding has commits, instances or anything left undone")
+	case o.InTests && len(o.Commits) == 0:
+		return errors.New("only a finding fixed in a commit is fixed in tests alone")
 	case o.Instances < 0:
 		return errors.New("a fix can't have fewer than no instances")
 	case proposed != (o.Proposal != ""):

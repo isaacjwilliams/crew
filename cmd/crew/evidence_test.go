@@ -15,6 +15,9 @@ func TestAcceptanceCriteria(t *testing.T) {
 	if got := task.AcceptanceCriteria(); !slices.Equal(got, []string{"one", "two, with details:", "three "}) {
 		t.Errorf("AcceptanceCriteria = %q", got)
 	}
+	if got := task.CriteriaInFull(); !slices.Equal(got, []string{"one", "two, with details:\n  - nested\n  - nested\n  continued", "three "}) {
+		t.Errorf("CriteriaInFull = %q", got)
+	}
 	numbered := Task{docWith(t, "## Acceptance criteria\n1. one\n2. two\n\n## Log\n")}
 	if got := numbered.AcceptanceCriteria(); got != nil {
 		t.Errorf("criteria as a numbered list: AcceptanceCriteria = %q, want none", got)

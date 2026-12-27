@@ -650,6 +650,9 @@ type fakeClaude struct {
 	// A hung run (fakes.hang) never exits: its limit or a kill ends it.
 	StreamSays, StreamHeard string
 	StreamDies              bool
+	// StreamAnswers, when a test sets it, is what each such run writes in place
+	// of StreamSays, from the prompt it read. Several can run at once.
+	StreamAnswers func(prompt string) string
 	// StreamWontStart, when it's set, is why such a run can't start.
 	StreamWontStart error
 	// OnStreamWait, when a test sets it, runs as crew starts to wait for such a
@@ -731,6 +734,10 @@ type fakeStream struct {
 	dies   bool     // it reads only its prompt
 	onWait func()   // runs as a wait for it starts, unless it's nil
 	exit   error
+	// answers, unless it's nil, is what it writes to the file output once it has
+	// read its prompt.
+	answers func(prompt string) string
+	output  string
 	// hangs makes it run until its limit, as crew's runner ends a call that
 	// runs past it, or until it's killed.
 	hangs  bool
@@ -757,6 +764,13 @@ func (s *fakeStream) wait() error {
 		}
 	}
 	switch {
+	case s.answers != nil:
+		input := bufio.NewReader(s.input)
+		first, _ := input.ReadString('\n')
+		if err := os.WriteFile(s.output, []byte(s.answers(promptIn(first))), 0); err != nil {
+			return err
+		}
+		io.Copy(io.Discard, input) // until the input closes, as it does once crew has the answer
 	case s.heard != nil && s.dies:
 		*s.heard, _ = bufio.NewReader(s.input).ReadString('\n') // there once the call has started
 	case s.heard != nil:
@@ -778,6 +792,11 @@ func (c *fakeClaude) start(cmd *exec.Cmd, args []string, l limit, hangs bool) (r
 	if c.StreamWontStart != nil {
 		return nil, c.StreamWontStart
 	}
+	if c.StreamAnswers != nil {
+		s := &fakeStream{input: cmd.Stdin.(*os.File), exit: c.printExit(), limit: l, killed: make(chan struct{}),
+			answers: c.StreamAnswers, output: cmd.Stdout.(*os.File).Name()}
+		return s, nil
+	}
 	if _, err := io.WriteString(cmd.Stdout, c.StreamSays); err != nil {
 		return nil, err
 	}
@@ -794,9 +813,19 @@ func (c *fakeClaude) start(cmd *exec.Cmd, args []string, l limit, hangs bool) (r
 func (c *fakeClaude) prompt(t *testing.T) string {
 	t.Helper()
 	first, _, _ := strings.Cut(c.StreamHeard, "\n")
-	var m struct{ Message struct{ Content string } }
-	if err := json.Unmarshal([]byte(first), &m); err != nil {
+	prompt := promptIn(first)
+	if prompt == "" {
 		t.Fatalf("claude read no prompt: %q", c.StreamHeard)
+	}
+	return prompt
+}
+
+// promptIn is the prompt in the first message a run reads, or "" when that
+// isn't one.
+func promptIn(message string) string {
+	var m struct{ Message struct{ Content string } }
+	if json.Unmarshal([]byte(message), &m) != nil {
+		return ""
 	}
 	return m.Message.Content
 }
@@ -814,6 +843,16 @@ func recordedSummary(t *testing.T) string {
 		t.Fatalf("the recording doesn't answer %q", summaryRecorded)
 	}
 	return string(b)
+}
+
+// claudeSaying is a recorded call of Claude Code's that answers with text.
+func claudeSaying(t *testing.T, text string) string {
+	t.Helper()
+	inJSON, err := json.Marshal(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.ReplaceAll(recordedSummary(t), summaryRecorded, strings.Trim(string(inJSON), `"`))
 }
 
 const summaryRecorded = "runs all Go tests in the module"

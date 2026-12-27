@@ -611,18 +611,31 @@ const stillOpenFromReview = string(OutcomeLeftForUser) + ": still open from revi
 // implementer.md's "Workflow: automated review" step 2 words it.
 const fixedInDescription = string(OutcomeFixed) + " in the PR description"
 
-// Clean is the rule for a review that ends a pass, as implementer.md's
-// "Workflow: automated review" step 3 states it: the worker fixed nothing at
-// must fix or should fix for it, and the Claude reviewer reported. A fix to the
-// PR's description alone doesn't count: it changes no code.
-func (r AutomatedReview) Clean() bool { return !r.fixedMustOrShouldFix() && r.ClaudeReported() }
+// Clean is the rule for a review that ends a pass: the Claude reviewer reported,
+// and the worker fixed nothing at must fix or should fix for it, except in tests alone
+// or in the PR's description. The worker says which fixes were in tests alone.
+//
+// A worker that records its outcomes with crew outcome can't set InTests, so for it any
+// such commit needs another review, as implementer.md's "Workflow: automated review"
+// step 3 says.
+func (r AutomatedReview) Clean() bool {
+	return r.ClaudeReported() && !slices.ContainsFunc(r.fixedMustOrShouldFix(), func(f Finding) bool { return !f.Outcome.InTests })
+}
 
-// fixedMustOrShouldFix: the worker fixed a finding held at must fix or should
-// fix for the review, in a commit.
-func (r AutomatedReview) fixedMustOrShouldFix() bool {
-	return slices.ContainsFunc(r.Findings, func(f Finding) bool {
-		return f.Outcome.fixedInCode() && f.mustOrShouldFix()
-	})
+// needsAnother: the review isn't clean, and what was fixed for it needs a review of
+// its own.
+func (r AutomatedReview) needsAnother() bool { return !r.Clean() && len(r.fixedMustOrShouldFix()) > 0 }
+
+// fixedMustOrShouldFix are the findings held at must fix or should fix that the
+// worker fixed in a commit, for the review.
+func (r AutomatedReview) fixedMustOrShouldFix() []Finding {
+	var fixed []Finding
+	for _, f := range r.Findings {
+		if f.Outcome.fixedInCode() && f.mustOrShouldFix() {
+			fixed = append(fixed, f)
+		}
+	}
+	return fixed
 }
 
 // AwaitingUser counts the review's findings left for the user, in whole or in

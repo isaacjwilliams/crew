@@ -59,7 +59,7 @@ func foundEarlierInPass(records []Record) (string, error) {
 // checkDiagnosis checks that r says why review didn't settle when its pass ends with
 // fixes that still need a review. settled is the review with r's outcomes.
 func (d driver) checkDiagnosis(settled AutomatedReview, r worker.ReviewAddressed) error {
-	if !settled.fixedMustOrShouldFix() || strings.TrimSpace(r.Diagnosis) != "" {
+	if !settled.needsAnother() || strings.TrimSpace(r.Diagnosis) != "" {
 		return nil
 	}
 	_, left, err := d.nextInPass()

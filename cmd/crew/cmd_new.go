@@ -904,9 +904,11 @@ func staleReview(t Task, r AutomatedReview, repo string) string {
 //   - an acceptance criterion with no evidence recorded;
 //   - evidence recorded as not run, unless it's a user check (userChecks);
 //   - evidence whose check failed;
+//   - evidence whose check the user asked to run again (EvidenceOverruled);
 //   - evidence that ran on other work than the branch has now. A restack, or a
 //     merge of the base that git made on its own, keeps evidence current
-//     (branchWork.unchangedSince).
+//     (branchWork.unchangedSince), and so does crew's judge when it keeps the
+//     evidence for the work the branch has now (evidenceStanding).
 //
 // Until crew migrate, a project's records can't be read, so it refuses first,
 // with a message that names crew migrate, rather than take there to be no
@@ -922,64 +924,58 @@ func checkEvidence(t Task, repo string) error {
 		return fail("can't read the evidence recorded for this task: %v", err)
 	}
 	userChecked, _ := userChecks(t.AcceptanceCriteria(), records)
-	// Only the evidence's commit goes into recorded: Gaps, Naming and the
-	// staleness check need no more.
+	// Only the evidence's commit goes into recorded: Gaps and Naming need no more.
 	recorded := Evidence{}
-	var notRun, failed []int
+	flawed := map[flaw][]int{}
 	evidence := recordedEvidence(records)
 	for _, c := range slices.Sorted(maps.Keys(evidence)) {
 		if c > n {
 			continue // a criterion the brief no longer has
 		}
-		e := evidence[c].Evidence()
-		recorded[c] = EvidenceItem{Commit: e.Commit}
-		if _, userCheck := userChecked[c]; !e.Ran && !userCheck {
-			notRun = append(notRun, c)
-		}
-		if e.Failed {
-			failed = append(failed, c)
+		recorded[c] = EvidenceItem{Commit: evidence[c].Evidence().Commit}
+		_, userCheck := userChecked[c]
+		if f := flawIn(evidence[c], userCheck, records); f != "" {
+			flawed[f] = append(flawed[f], c)
 		}
 	}
 	if gaps := recorded.Gaps(n); len(gaps) > 0 {
 		return refuseEvidence(fmt.Sprintf("no evidence recorded for acceptance criteria %s of %d", numberList(gaps), n),
 			fmt.Sprintf(": run each one's check, and record it with crew record-evidence %s <n> --on <sha> --ran '<what ran and what it showed>'", t.ID()))
 	}
-	if len(notRun) > 0 {
-		return refuseEvidence(fmt.Sprintf("evidence for acceptance criteria %s is recorded as not run", numberList(notRun)),
+	if criteria := flawed[flawNotRun]; len(criteria) > 0 {
+		return refuseEvidence(fmt.Sprintf("evidence for acceptance criteria %s is recorded as not run", numberList(criteria)),
 			". Run each check the ways the project's AGENTS.md, docs and memory give, and record it with --ran; if none works, ask with crew ask, saying what you tried, and set status needs-input. Only a user check may be left to the user: one the user agreed to, recorded with crew user-check")
 	}
-	if len(failed) > 0 {
-		return refuseEvidence(fmt.Sprintf("the newest evidence for acceptance criteria %s says the check failed", numberList(failed)),
+	if criteria := flawed[flawFailed]; len(criteria) > 0 {
+		return refuseEvidence(fmt.Sprintf("the newest evidence for acceptance criteria %s says the check failed", numberList(criteria)),
 			fmt.Sprintf(": fix what each found, run its check again, and record it with crew record-evidence %s <n> --on <sha> --ran '<what ran and what it showed>'", t.ID()))
+	}
+	if criteria := flawed[flawOverruled]; len(criteria) > 0 {
+		return refuseEvidence(fmt.Sprintf("the user asked for the checks of acceptance criteria %s to run again", numberList(criteria)),
+			fmt.Sprintf(": run each one, and record it with crew record-evidence %s <n> --on <sha> --ran '<what ran and what it showed>'", t.ID()))
 	}
 	work, err := ownWork(t, repo)
 	if err != nil {
 		return fail("couldn't check the evidence: %v", err)
 	}
-	// A commit the evidence names is stale when its work isn't the branch's at
-	// either tip: the user may merge either one. When the branch here has the
+	// A criterion's evidence is stale when it doesn't count for the branch's work
+	// at either tip: the user may merge either one. When the branch here has the
 	// work and only origin lacks it, a push is all that's missing.
-	stale := map[string]bool{}
+	standing := newEvidenceStanding(t, repo, records)
+	var stale []int
 	staleHere := false
-	for _, item := range recorded {
-		sha := item.Commit
-		if _, checked := stale[sha]; checked {
-			continue
-		}
-		then, err := workIn(t, repo, sha)
-		if err != nil {
-			return fail("couldn't check the evidence: %v", err)
-		}
-		stale[sha] = false
+	for _, c := range slices.Sorted(maps.Keys(recorded)) {
+		isStale := false
 		for _, w := range work {
-			unchanged, err := w.unchangedSince(repo, then)
+			holds, err := standing.holdsFor(evidence[c], w)
 			if err != nil {
 				return fail("couldn't check the evidence: %v", err)
 			}
-			if !unchanged {
-				stale[sha] = true
-				staleHere = staleHere || w.here()
-			}
+			isStale = isStale || !holds
+			staleHere = staleHere || !holds && w.here()
+		}
+		if isStale {
+			stale = append(stale, c)
 		}
 	}
 	items := recorded.Naming(stale)

@@ -112,6 +112,10 @@ func Schema[R any]() []byte { return schemaOf(new(Return[R])) }
 // message is a bare CodexReport: Return's fields are each left out at times.
 func CodexSchema() []byte { return schemaOf(new(CodexReport)) }
 
+// JudgementSchema is the JSON Schema the evidence judge's answer is held to: a bare
+// Judgement, since the judge can't ask a question.
+func JudgementSchema() []byte { return schemaOf(new(Judgement)) }
+
 func schemaOf(v any) []byte {
 	r := jsonschema.Reflector{DoNotReference: true, Anonymous: true}
 	s := r.Reflect(v)
@@ -175,7 +179,7 @@ type (
 		Findings []string `json:"findings"` // none: nothing wrong
 	}
 	Gathered struct {
-		Evidence []Evidence `json:"evidence"` // one for each acceptance criterion
+		Evidence []Evidence `json:"evidence"` // one for each acceptance criterion whose check was due
 	}
 	Evidence struct {
 		Criterion int    `json:"criterion"` // its number, from 1
@@ -219,6 +223,13 @@ type (
 	CodexReport struct {
 		Report
 		CouldNotReview string `json:"could_not_review"` // "" when it reviewed
+	}
+	// Judgement is the evidence judge's answer: whether a check has to run again
+	// after a change to the branch. The reason comes first, since the judge writes
+	// the fields in order and decides best from a reason it has worked out.
+	Judgement struct {
+		Reason   string `json:"reason"`
+		Decision string `json:"decision" jsonschema:"enum=SKIP,enum=RERUN"`
 	}
 	// Reviewed is what Reviewing's reviewers return between them, which crew
 	// records before any fix. crew puts it together: no agent returns it.
@@ -286,6 +297,7 @@ type (
 
 		// Of a fixed one.
 		Commits       []Commit   `json:"commits,omitempty"`        // every commit that fixed it
+		InTests       bool       `json:"in_tests,omitempty"`       // whether fixing it changed tests alone, whatever else those commits hold
 		InDescription bool       `json:"in_description,omitempty"` // whether the PR's description was fixed, which no commit holds
 		Instances     int        `json:"instances,omitempty"`      // how many instances of it were fixed, when it's more than one
 		LeftUndone    LeftUndone `json:"left_undone,omitzero"`     // what the fix left undone
@@ -310,6 +322,7 @@ type (
 	Answered struct {
 		Replies     []Reply    `json:"replies"`
 		Decided     []Decided  `json:"decided,omitempty"`      // what a comment decides about findings not wholly fixed
+		CheckAgain  []int      `json:"check_again,omitempty"`  // the criteria, from 1, whose checks a comment asks to run again
 		Split       *SplitPlan `json:"split,omitempty"`        // pieces proposed because a comment asked for a split
 		SplitChosen bool       `json:"split_chosen,omitempty"` // a comment chose them
 	}
