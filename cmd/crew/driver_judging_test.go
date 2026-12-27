@@ -550,26 +550,39 @@ func TestAChangeMadeWhileTheVerdictIsPostedIsReviewed(t *testing.T) {
 	}
 }
 
-// A commit made once the PR has the verdict, just before crew records the move, is
-// reviewed too.
-func TestAChangeMadeBeforeTheMoveIsReviewed(t *testing.T) {
-	s := judgedSettling(t, settlings["a round"])
-	s.f.driveTurns(t, s.task, takingTurns(t, s.f.settles(t, s.task)))
-	d := driver{Crew: s.f.Crew, task: s.task}
-	place, err := d.current()
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := readingOf(place.step)(json.RawMessage(returning(verdict(false))))
-	if err == nil {
-		got, err = got.do(d, place.step.(worker.Caller), CallEnded{})
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	gitRepo{t, s.f.worktree()}.commit("a fix", "b.go", "package a\n")
-	if move, _, err := got.next(d); err != nil || move.name != moveNeedsReview {
-		t.Errorf("the move is %s (%v), want %s", move.name, err, moveNeedsReview)
+// A commit made just as crew decides that no review is needed is new to the next step.
+// Its evidence is gathered for a review, whether that step is GatheringEvidence or a
+// hand-over, which refuses the evidence as it was.
+func TestAChangeMadeAsTheMoveIsDecidedIsReviewed(t *testing.T) {
+	for name, moves := range map[string][]string{
+		"a round":   {moveNoReview, moveCommitted},
+		"a restack": {moveNoReview, moveRefusedEvidence, moveCommitted},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := judgedSettling(t, settlings[name])
+			s.f.driveTurns(t, s.task, takingTurns(t, s.f.settles(t, s.task)))
+			d := driver{Crew: s.f.Crew, task: s.task}
+			place, err := d.current()
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := readingOf(place.step)(json.RawMessage(returning(verdict(false))))
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = d.leave(place.step, nil, nil, func(string) (stepMove, []Payload, error) {
+				move, results, err := got.next(d)
+				gitRepo{t, s.f.worktree()}.commit("a fix", "b.go", "package a\n")
+				return move, results, err
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.f.driveTurns(t, s.task, takingTurns(t))
+			if made := movesOf(t, s.task); !slices.Equal(made[len(made)-len(moves):], moves) {
+				t.Errorf("the task made the moves %q, want the last to be %q", made, moves)
+			}
+		})
 	}
 }
 

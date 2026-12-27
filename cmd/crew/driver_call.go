@@ -477,6 +477,12 @@ func (d driver) leave(step worker.Step, end *CallEnded, question *Question, out 
 			if question != nil {
 				asked = add(question)
 			}
+			// Read before out decides: a commit made after this is new to the next step,
+			// whether or not out saw it.
+			head, err := branchHead(d.task)
+			if err != nil {
+				return err
+			}
 			next, results, err := out(asked.ID)
 			if err != nil {
 				return err
@@ -489,6 +495,7 @@ func (d driver) leave(step worker.Step, end *CallEnded, question *Question, out 
 			if err != nil {
 				return err
 			}
+			stepped.Head = head
 			add(stepped)
 			return nil
 		})

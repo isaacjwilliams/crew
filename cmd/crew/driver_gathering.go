@@ -173,10 +173,17 @@ func (d driver) afterGathering(step worker.GatheringEvidence, r worker.Gathered)
 
 // committedAtStep says whether the branch's own work has changed since the task
 // came to the step it's at: a call committed, or someone did while a question was
-// open, say. Call it with no call still running.
+// open, say. A step that a refused hand-over led to counts from when that hand-over
+// began, since HandingOver doesn't look for a change itself. Call it with no call
+// still running.
 func (d driver) committedAtStep(records []Record) bool {
-	came := cameToStep(records)
-	for _, r := range slices.Backward(inOrder(records)) {
+	ordered := inOrder(records)
+	came := cameToStep(ordered)
+	if isRefusal(came.Stepped().Move) {
+		refused := slices.IndexFunc(ordered, func(r Record) bool { return r.ID == came.ID })
+		came = cameToStep(ordered[:refused])
+	}
+	for _, r := range slices.Backward(ordered) {
 		if r.ID == came.ID {
 			break
 		}
