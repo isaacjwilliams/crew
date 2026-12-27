@@ -110,7 +110,8 @@ func (d driver) beforeGathering(p taskPlace, step worker.GatheringEvidence) (don
 }
 
 // judgeDue has the judge read the evidence of each check in due that it can,
-// and records in one record which are kept and which run again, with why.
+// and records in one record which are kept and which run again, with why. A stop
+// ends the judging, with nothing recorded.
 func (d driver) judgeDue(due []dueCheck) error {
 	if err := d.lock(); err != nil {
 		return err
@@ -129,6 +130,8 @@ func (d driver) judgeDue(due []dueCheck) error {
 		return err
 	}
 	d.printf("%s: judging which checks the change can affect\n", d.task.ID())
+	ctx, cancel := context.WithCancel(context.Background())
+	d.onStop = cancel
 	verdicts := make([]EvidenceVerdict, len(due))
 	failures := make([]error, len(due))
 	var judging sync.WaitGroup
@@ -138,14 +141,24 @@ func (d driver) judgeDue(due []dueCheck) error {
 			continue
 		}
 		judging.Go(func() {
-			keep, reason, err := d.judgeOne(c, now)
+			keep, reason, err := d.judgeOne(ctx, c, now)
 			if err != nil {
 				failures[i], reason = err, "Whether the change affects it couldn't be judged."
 			}
 			verdicts[i].Kept, verdicts[i].Reason = keep, reason
 		})
 	}
-	judging.Wait()
+	judged := make(chan struct{})
+	go func() {
+		judging.Wait()
+		close(judged)
+	}()
+	stopped, err := d.waitUnlessStopped(judged)
+	cancel()
+	<-judged
+	if err != nil || stopped {
+		return err
+	}
 	if err := errors.Join(failures...); err != nil {
 		d.note("a check runs again, since its evidence couldn't be judged", err.Error())
 	}
@@ -160,7 +173,7 @@ func (d driver) judgeDue(due []dueCheck) error {
 
 // judgeOne has the judge read c's evidence against the change to the branch's
 // own work since the commit its check ran on, up to now.
-func (d driver) judgeOne(c dueCheck, now branchWork) (keep bool, reason string, err error) {
+func (d driver) judgeOne(ctx context.Context, c dueCheck, now branchWork) (keep bool, reason string, err error) {
 	e := c.evidence.Evidence()
 	then, err := workIn(d.task, d.task.Worktree(), e.Commit)
 	if err != nil {
@@ -170,7 +183,7 @@ func (d driver) judgeOne(c dueCheck, now branchWork) (keep bool, reason string, 
 	if err != nil {
 		return false, "", err
 	}
-	return d.judgeEvidence(context.Background(), e.Wording, e.Shows, change)
+	return d.judgeEvidence(ctx, e.Wording, e.Shows, change)
 }
 
 // checksDueTold lists the checks a gathering call has to run, each with why.

@@ -25,8 +25,8 @@ type driver struct {
 	// inbox holds what commands ask of the driver as it runs (steer). A command
 	// that carries out its own order has none.
 	inbox *inbox
-	// onStop, unless it's nil, ends what runs beside the task's call, a review's Codex,
-	// as soon as a stop holds the task. runReviewers sets it.
+	// onStop, unless it's nil, ends what runs beside the task's calls as soon as a stop
+	// holds the task: a review's Codex (runReviewers), or the judging of evidence (judgeDue).
 	onStop func()
 	// workersCall is the call of the worker's that runs now, or nil while none does or
 	// a side call runs. run and awaitCall each set it in their own copy of the driver,

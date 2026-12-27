@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
@@ -141,6 +142,42 @@ func TestEditsAreAskedAboutWhenNoCheckIsDue(t *testing.T) {
 		t.Errorf("crew made %d calls, and its open questions are %+v, %v, want one call, then a question about the edits", len(calls), open, err)
 	}
 	wantMoves(t, task, moveOpened, "dispatch", "Asked")
+}
+
+// A stop, or the task's end, ends the judging that runs, with nothing recorded of it.
+func TestAStopEndsTheJudging(t *testing.T) {
+	for name, c := range map[string]struct {
+		while func(t *testing.T, f testCrew, task Task) (reply func() string)
+		reply func(Task) string
+		move  string
+	}{
+		"the user stops the task": {func(t *testing.T, f testCrew, task Task) func() string {
+			return f.orders(t, task, doStop)
+		}, func(task Task) string { return stoppedAt(task, worker.GatheringEvidence{}) }, moveStop},
+		"the user ends the task": {func(t *testing.T, _ testCrew, task Task) func() string {
+			end(t, task, Merged)
+			return func() string { return "" }
+		}, func(Task) string { return "" }, "Merged"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, _, _ := changedSinceEvidence(t, evidenceOn)
+			f.fakes.hang("claude") // so only a kill ends the judge's calls
+			var once sync.Once
+			var reply func() string
+			f.fakes.claude.OnStreamWait = func() { once.Do(func() { reply = c.while(t, f, task) }) }
+			a := watched(t)
+			if err := f.driveWith(task, a); err != nil || len(a.started) != 0 {
+				t.Errorf("the driver says %v after %d calls of its own, want none", err, len(a.started))
+			}
+			wantSaid(t, reply(), c.reply(task))
+			for _, r := range recordsAfter(t, task, 0) {
+				if r.EvidenceJudged() != nil {
+					t.Errorf("crew recorded %+v, want no judging", r.EvidenceJudged())
+				}
+			}
+			wantMoves(t, task, moveOpened, "dispatch", moveRefusedEvidence, c.move)
+		})
+	}
 }
 
 // Which checks are due, and which of those the judge can't be asked about.
