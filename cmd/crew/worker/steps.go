@@ -76,8 +76,7 @@ type Ongoing interface {
 }
 
 // withPR is embedded in every step a task's PR can merge from, and gives each
-// Merged. A task with pr_mode none reaches three of them, HandingOver, WithUser
-// and Answering, with no PR.
+// Merged. A task with pr_mode none has no PR, and still reaches some of them.
 type withPR struct{ ongoing }
 
 // raisable is embedded in the steps where the driver can still send a task back
