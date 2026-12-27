@@ -114,7 +114,8 @@ func TestLeadsHearWhoATaskWaitsOn(t *testing.T) {
 		// ready gets a task ready to ask, and gives back what has it ask.
 		ready func(t *testing.T, goal string) (testCrew, func())
 		about string
-		user  bool // the user answers outside a goal, not the lead
+		// Who answers outside a goal. In one, the goal lead does.
+		outside string
 	}{
 		"a base question": {ready: func(t *testing.T, goal string) (testCrew, func()) {
 			f, task := baseCheckedTask(t, true)
@@ -124,16 +125,16 @@ func TestLeadsHearWhoATaskWaitsOn(t *testing.T) {
 			}
 			f.enter(t, task, worker.Observing{})
 			return f, func() { f.driveOn(t, task) }
-		}, about: "abandoned parent"},
+		}, about: "abandoned parent", outside: "lead"},
 		"a size question": {ready: func(t *testing.T, goal string) (testCrew, func()) {
 			f, task, made := proposingOn(t, "goal: "+goal)
 			return f, func() { f.driveTurns(t, task, takingTurns(t, replies(returning(splitInTwo(made))))) }
-		}, about: "split proposal", user: true},
+		}, about: "split proposal", outside: "user"},
 		"a chosen split": {ready: func(t *testing.T, goal string) (testCrew, func()) {
 			f, task, q := proposed(t, "goal: "+goal)
 			answerSplit(t, f, q, "--split")
 			return f, func() { f.driveTurns(t, task, takingTurns(t)) }
-		}, about: "chosen split"},
+		}, about: "chosen split", outside: "lead"},
 		"a refused hand-over": {ready: func(t *testing.T, goal string) (testCrew, func()) {
 			f, task, _ := prTask(t)
 			f.set(t, task, "goal", goal)
@@ -142,20 +143,16 @@ func TestLeadsHearWhoATaskWaitsOn(t *testing.T) {
 				t.Fatal(err)
 			}
 			return f, func() { f.handedOver(t, task) }
-		}, about: "refused hand-over"},
+		}, about: "refused hand-over", outside: "lead"},
 		"a worker's question": {ready: func(t *testing.T, goal string) (testCrew, func()) {
 			f := newTestCrew(t, "git")
 			task := f.taskAt(t, worker.Observing{}, "goal: "+goal)
 			return f, func() { f.driveWith(task, watched(t, agenttest.Returns(asks))) }
-		}, about: "question", user: true},
+		}, about: "question", outside: "user"},
 	} {
-		lead := "lead"
-		if c.user {
-			lead = "user"
-		}
 		for _, on := range []struct {
 			where, goal, who string
-		}{{"outside a goal", "", lead}, {"in a goal", "004-dates", "goal lead"}} {
+		}{{"outside a goal", "", c.outside}, {"in a goal", "004-dates", "goal lead"}} {
 			t.Run(name+" "+on.where, func(t *testing.T) {
 				f, ask := c.ready(t, on.goal)
 				wantHeard(t, f.leadsHear(t, ask), testTask+": waits on the "+on.who+" ("+c.about+")")
@@ -225,7 +222,7 @@ func TestAStopLosesNoNews(t *testing.T) {
 				f.tick(t)
 				f.tick(t)
 			})
-			wantHeard(t, slices.DeleteFunc(heard, func(news string) bool { return !strings.Contains(news, "handed over") }), handedOverWithPR)
+			wantHeard(t, heard, handedOverWithPR)
 			if owed, _ := filepath.Glob(f.path("news", "owed", "*")); len(owed) != 0 {
 				t.Errorf("the news %v is still owed", owed)
 			}
@@ -249,6 +246,7 @@ func TestAMoveThatIsntCommittedIsntNews(t *testing.T) {
 func TestNewsThatCantBeWrittenIsToldLater(t *testing.T) {
 	f, task, sha := prTask(t)
 	f.recordAll(t, task, sha)
+	// A directory in the place of the day's file, so the write fails.
 	today := f.path("news", time.Now().Format(newsDay)+".log")
 	if err := os.MkdirAll(today, 0o755); err != nil {
 		t.Fatal(err)
@@ -259,7 +257,6 @@ func TestNewsThatCantBeWrittenIsToldLater(t *testing.T) {
 			t.Fatal(err)
 		}
 		f.tellAllOwedNews()
-		f.unlock()
 	})
 	wantHeard(t, heard, handedOverWithPR)
 }

@@ -106,6 +106,7 @@ func (c *Crew) tellOwedNews(record string) {
 	}
 	project, rest, _ := strings.Cut(strings.TrimSpace(string(b)), "\t")
 	id, text, _ := strings.Cut(rest, "\t")
+	// The path of the task oweNews was given: project is its project's directory.
 	records, err := Doc{c.path("projects", project, "tasks", id+".md")}.Records()
 	if err != nil {
 		warn("the news of %s waits: %v", id, err)

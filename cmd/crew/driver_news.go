@@ -17,7 +17,7 @@ const moveConcluded = "Concluded"
 // newsOf is what leads hear of a move of t, and the ID of the record the news is
 // of. added are the records the move adds to the task's. The news is "" for a
 // move that waits on nobody.
-func newsOf(t Task, records, added []Record) (record, news string) {
+func newsOf(t Task, records, added []Record) (recordID, news string) {
 	for _, r := range added {
 		if q := r.Question(); q != nil {
 			return r.ID, fmt.Sprintf("%s: waits on the %s (%s)", t.ID(), roleName(q.For), q.about())
@@ -28,7 +28,7 @@ func newsOf(t Task, records, added []Record) (record, news string) {
 		}
 		switch s.Move {
 		case moveHandedOver:
-			return r.ID, handOverNews(t, records)
+			return r.ID, newsWithUser(t, records)
 		case moveConcluded:
 			return r.ID, handedOverNews(t, Reported)
 		}
@@ -36,17 +36,18 @@ func newsOf(t Task, records, added []Record) (record, news string) {
 	return "", ""
 }
 
-// handOverNews is what leads hear of the driver's hand-over of t, whose records
+// newsWithUser is what leads hear of the driver's hand-over of t, whose records
 // before it are records. One that only ends a move to the task's base says what
 // moved instead: there's no new work to look at.
-func handOverNews(t Task, records []Record) string {
-	news := handedOverNews(t, PROpen)
-	if moved := movedToBase(records); moved != nil {
-		what := "branch moved onto"
-		if moved.Move == moveBaseChanged {
-			what = "PR retargeted to"
-		}
-		news = fmt.Sprintf("%s: %s %s (%s)", t.ID(), what, t.Base(), moved.Why)
+func newsWithUser(t Task, records []Record) string {
+	var news string
+	switch moved := movedToBase(records); {
+	case moved == nil:
+		news = handedOverNews(t, PROpen)
+	case moved.Move == moveBaseChanged:
+		news = fmt.Sprintf("%s: PR retargeted to %s (%s)", t.ID(), t.Base(), moved.Why)
+	default:
+		news = fmt.Sprintf("%s: branch moved onto %s (%s)", t.ID(), t.Base(), moved.Why)
 	}
 	if t.PR() != "" {
 		news += ", " + t.PR()
@@ -65,12 +66,14 @@ func movedToBase(records []Record) *Stepped {
 			return nil
 		}
 		s := r.Stepped()
+		if s == nil {
+			continue
+		}
 		switch {
-		case s == nil:
 		case s.Move == moveParentMoved || s.Move == moveBaseChanged:
 			return s
 		case s.Step == (worker.WithUser{}).Name():
-			return nil
+			return nil // it came to the user here, and something else took it from them
 		}
 	}
 	return nil
