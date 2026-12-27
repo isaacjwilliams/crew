@@ -398,11 +398,17 @@ func sameStep(records []Record, first, second Record) bool {
 // questions it has asked there since.
 func cameToStep(records []Record) Record {
 	entries := entriesInOrder(records)
+	return entries[stayBegan(records, entries)]
+}
+
+// stayBegan is the index of the entry that brought the task to the step the last of
+// entries has it at.
+func stayBegan(records, entries []Record) int {
 	i := len(entries) - 1
 	for i > 0 && sameStep(records, entries[i-1], entries[i]) {
 		i--
 	}
-	return entries[i]
+	return i
 }
 
 // aCallReturned says whether a call of the step entered at the record at

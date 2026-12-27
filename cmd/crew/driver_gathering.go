@@ -177,13 +177,13 @@ func (d driver) afterGathering(step worker.GatheringEvidence, r worker.Gathered)
 // began, since HandingOver doesn't look for a change itself. Call it with no call
 // still running.
 func (d driver) committedAtStep(records []Record) bool {
-	ordered := inOrder(records)
-	came := cameToStep(ordered)
-	if isRefusal(came.Stepped().Move) {
-		refused := slices.IndexFunc(ordered, func(r Record) bool { return r.ID == came.ID })
-		came = cameToStep(ordered[:refused])
+	entries := entriesInOrder(records)
+	at := stayBegan(records, entries)
+	if isRefusal(entries[at].Stepped().Move) {
+		at = stayBegan(records, entries[:at])
 	}
-	for _, r := range slices.Backward(ordered) {
+	came := entries[at]
+	for _, r := range slices.Backward(inOrder(records)) {
 		if r.ID == came.ID {
 			break
 		}

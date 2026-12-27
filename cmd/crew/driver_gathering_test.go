@@ -461,6 +461,21 @@ func TestACommitBeforeTheFirstGatheringCallIsReviewed(t *testing.T) {
 	}
 }
 
+// A commit made while a hand-over waited to hear the task's base owes a review once the
+// hand-over refuses the evidence for it.
+func TestACommitWhileAHandOverAskedForItsBaseIsReviewed(t *testing.T) {
+	f, task, sha := prTask(t)
+	f.recordAll(t, task, sha)
+	f.enter(t, task, worker.HandingOver{})
+	f.asksItsBase(t, task, worker.HandingOver{})
+	gitRepo{t, f.worktree()}.commit("a fix", "b.go", "package a\n")
+	answerOpen(t, task, "Keep its base.")
+	f.driveTurns(t, task, watched(t, agenttest.EndsWith(limitOver)))
+	if moves, want := movesOf(t, task), []string{moveAnswered, moveRefusedEvidence, moveCommitted}; !slices.Equal(moves[len(moves)-3:], want) {
+		t.Errorf("the task made the moves %q, want the last to be %q", moves, want)
+	}
+}
+
 // What a call committed before the user stopped its task owes a review once
 // they release it.
 func TestACommitIsReviewedAfterAStop(t *testing.T) {
