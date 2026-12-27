@@ -53,7 +53,7 @@ func (g Group) End(grace time.Duration) ([]int, error) {
 }
 
 // end sends TERM to the processes running lists, then KILL to those still
-// running after grace, and returns those still running a second after that.
+// running after grace (killAll), and returns those still running after that.
 // running is asked afresh each time, so a process started after the TERM gets
 // the KILL. When running fails, end returns its error.
 func (m machine) end(running func() ([]int, error), grace time.Duration) ([]int, error) {
@@ -67,8 +67,42 @@ func (m machine) end(running func() ([]int, error), grace time.Duration) ([]int,
 	if left, err = waitFor(relist, left, grace); err != nil || len(left) == 0 {
 		return left, err
 	}
+	return m.killAll(running, left)
+}
+
+// killAll waits at least killWait for what it sends KILL to go, and looks at
+// least killLooks times, however long a look takes: one look to find a process
+// the first KILL missed, one to find another that process started before its
+// own KILL, and one to see that one gone.
+const (
+	killWait  = time.Second
+	killLooks = 3
+)
+
+// killAll sends KILL to left, then looks until running names nothing, or until
+// killWait has passed and it has looked killLooks times. A look misses a
+// process started once it has begun, so each look sends KILL to what the look
+// before didn't name. It doesn't send one again to a pid that look named: the
+// KILL is on its way, and by now the pid could be another process's. The last
+// look sends none: a process sent KILL a moment ago would be returned as left,
+// though it's only on its way out.
+func (m machine) killAll(running func() ([]int, error), left []int) ([]int, error) {
 	m.signal(left, syscall.SIGKILL)
-	return waitFor(relist, left, time.Second)
+	killed := left
+	deadline := time.Now().Add(killWait)
+	for looks := 1; ; looks++ {
+		found, err := running()
+		timeUp := looks >= killLooks && !time.Now().Before(deadline)
+		if err != nil || len(found) == 0 || timeUp {
+			return found, err
+		}
+		unkilled := slices.DeleteFunc(slices.Clone(found), func(pid int) bool { return slices.Contains(killed, pid) })
+		if len(unkilled) > 0 {
+			m.signal(unkilled, syscall.SIGKILL)
+		}
+		killed = found
+		time.Sleep(lookPause)
+	}
 }
 
 // Unwrap is the command line Command was given, name and args, from the
