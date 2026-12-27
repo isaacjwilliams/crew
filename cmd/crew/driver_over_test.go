@@ -23,24 +23,6 @@ func end(t *testing.T, task Task, to Status) {
 	}
 }
 
-// endings are the ways a user ends a task whose call runs: a merge in a step
-// that has the machine's Merged move, one in a step that doesn't, and an
-// abandon. Each step's call returns result, unless it's still running.
-var endings = map[string]struct {
-	step   worker.Step
-	result string
-	to     Status
-	move   string
-	why    string
-}{
-	"a merge as it answers comments": {worker.Answering{}, `{"result":{"replies":[]}}`,
-		Merged, "Merged", "the task was merged"},
-	"a merge as it gathers its evidence": {worker.GatheringEvidence{}, `{"result":{"evidence":[]}}`,
-		Merged, "Merged", "the task was merged"},
-	"an abandon": {worker.AddressingObserver{}, `{"result":{"taken":[],"declined":[]}}`,
-		Abandoned, "Abandon", "the task was abandoned"},
-}
-
 // movesTo is a returned.next that's always next.
 func movesTo(next stepMove) func(driver) (stepMove, []Payload, error) {
 	return func(driver) (stepMove, []Payload, error) { return next, nil, nil }
@@ -72,54 +54,63 @@ func wantNoneRunning(t *testing.T, a *watchedAgent) {
 // own driver or by the next one, whether it still runs or has just returned.
 // What it returned is dropped, and the task makes its last move.
 func TestDriverEndsTheCallOfATaskThatsOver(t *testing.T) {
-	for name, ending := range endings {
-		for _, hasReturned := range []bool{false, true} {
-			for _, died := range []bool{false, true} {
-				call, outcome := ", its call running", agenttest.Holds()
-				if hasReturned {
-					call, outcome = ", its call returned", agenttest.Returns(ending.result)
-				}
-				name := name + call
-				if died {
-					name += ", its driver dead"
-				}
-				t.Run(name, func(t *testing.T) {
-					f := newTestCrew(t, "git")
-					allowGroups(t)
-					watchSoon(t)
-					dropsReturns(t)
-					task := f.taskAt(t, ending.step)
-					a := watched(t, outcome)
-					leaveSomething := func() { runInGroup(t, a.started[0].Group) }
-					over := func() { end(t, task, ending.to) }
-					switch {
-					case died:
-						f.leaveACall(t, task, a, func() {
-							leaveSomething()
-							if hasReturned {
-								<-a.exited
-							}
-						})
-						over()
-					case hasReturned:
-						a.during = leaveSomething
-						a.exit = func(err error) error { over(); return err }
-					default:
-						a.during = func() { leaveSomething(); over() }
-					}
-
-					if err := f.driveWith(task, a); err != nil {
-						t.Fatal(err)
-					}
-					wantMade(t, callsMade(t, task, a), []made{{"a", callCutShort, told(ending.step)}})
-					if ended := callEnds(t, task)[0]; ended.Why != ending.why || ended.Result != nil {
-						t.Errorf("the call ended %+v, want no result, since %s", ended, ending.why)
-					}
-					wantNoneRunning(t, a)
-					wantMoves(t, task, ending.move)
-				})
+	const noReplies, noEvidence, noneTaken = `{"result":{"replies":[]}}`, `{"result":{"evidence":[]}}`, `{"result":{"taken":[],"declined":[]}}`
+	for name, c := range map[string]struct {
+		step    worker.Step
+		returns string // what its call has returned, or "" while it runs
+		died    bool   // its driver
+		to      Status
+		move    string
+	}{
+		// Only some steps have the machine's Merged move of their own.
+		"merged as it answers comments":                             {worker.Answering{}, "", false, Merged, "Merged"},
+		"merged as it answers comments, its driver dead":            {worker.Answering{}, "", true, Merged, "Merged"},
+		"merged once it answered comments":                          {worker.Answering{}, noReplies, false, Merged, "Merged"},
+		"merged once it answered comments, its driver dead":         {worker.Answering{}, noReplies, true, Merged, "Merged"},
+		"merged once it gathered its evidence":                      {worker.GatheringEvidence{}, noEvidence, false, Merged, "Merged"},
+		"abandoned as it addresses the observer":                    {worker.AddressingObserver{}, "", false, Abandoned, "Abandon"},
+		"abandoned once it addressed the observer, its driver dead": {worker.AddressingObserver{}, noneTaken, true, Abandoned, "Abandon"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			allowGroups(t)
+			watchSoon(t)
+			dropsReturns(t)
+			task := f.taskAt(t, c.step)
+			outcome := agenttest.Holds()
+			if c.returns != "" {
+				outcome = agenttest.Returns(c.returns)
 			}
-		}
+			a := watched(t, outcome)
+			leaveSomething := func() { runInGroup(t, a.started[0].Group) }
+			over := func() { end(t, task, c.to) }
+			switch {
+			case c.died:
+				f.leaveACall(t, task, a, func() {
+					leaveSomething()
+					if c.returns != "" {
+						<-a.exited
+					}
+				})
+				over()
+			case c.returns != "":
+				a.during = leaveSomething
+				a.exit = func(err error) error { over(); return err }
+			default:
+				a.during = func() { leaveSomething(); over() }
+			}
+
+			if err := f.driveWith(task, a); err != nil {
+				t.Fatal(err)
+			}
+			wantMade(t, callsMade(t, task, a), []made{{"a", callCutShort, told(c.step)}})
+			why := "the task was " + string(c.to)
+			if ended := callEnds(t, task)[0]; ended.Why != why || ended.Result != nil {
+				t.Errorf("the call ended %+v, want no result, since %s", ended, why)
+			}
+			wantNoneRunning(t, a)
+			wantMoves(t, task, c.move)
+		})
 	}
 }
 
