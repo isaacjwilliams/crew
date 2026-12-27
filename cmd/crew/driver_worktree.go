@@ -189,7 +189,8 @@ func (d driver) bringStoppedRestack(p *Project, stopped Item) error {
 func (d driver) checkStoppedRestack(repo string, stopped Item) error {
 	rs, made, branch := stopped.Restack(), rebasedCommit(stopped), d.task.Branch()
 	unclear := func(format string, args ...any) error {
-		return personWait(fmt.Sprintf("crew was stopped in %s's restack, and its record doesn't say how to finish it: ", d.task.ID()) + fmt.Sprintf(format, args...))
+		id, why := d.task.ID(), fmt.Sprintf(format, args...)
+		return personWait(fmt.Sprintf("crew was stopped in %s's restack, and its record doesn't say how to finish it: %s. Look at both branches, then run crew restack %s: it settles the restack and drops no commits", id, why, id))
 	}
 	if branch != rs.Branch {
 		return unclear("it moved %s, and the task's branch is %s now", rs.Branch, branch)
