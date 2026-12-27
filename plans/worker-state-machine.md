@@ -211,7 +211,7 @@ No section of implementer.md stops a worker: today you stop one in agent view. H
 
 **A pass ends three ways.** Each ending is a move into `HandingOver`, which tells of it; crew logs the pass as the Log line says today.
 
-1. **Clean**: `Reviewing.Clean` or `AddressingReview.Clean`. `AutomatedReview.Clean()`, which `AddressingReview.Clean` takes, says whether a review is clean, from the findings' and outcomes' records: the Claude reviewer reported, and nothing was fixed at must fix or should fix.
+1. **Clean**: `Reviewing.Clean` or `AddressingReview.Clean`. `AutomatedReview.Clean()`, which `AddressingReview.Clean` takes, says whether a review is clean, from the findings' and outcomes' records: the Claude reviewer reported, and nothing was fixed at must fix or should fix, except in tests alone, as the author reports it (`in_tests`), or in the PR's description. The pass's summary, in a project that has one, says that no review has read those fixes in tests, and names their commits unless a rebase has replaced them.
 2. **Out of budget while still fixing**: `AddressingReview.OutOfBudget`, with the diagnosis below.
 3. **Incomplete**: `Reviewing.Incomplete` or `AddressingReview.Incomplete`. The PR says no complete review read the branch.
 
@@ -229,7 +229,7 @@ Once a rebase is pushed, only the machine that made it holds the commits it repl
 
 crew posts the verdict once origin's branch holds the resolution, one comment for each conflict judged, whatever `REVIEW_SUMMARY` and `PR_CONVENTIONS` say. A verdict GitHub will never take, on a PR whose conversation is locked, holds the task at the step until a person unlocks it. When the branch's own work changed while the resolution was judged, by the judge's call or anyone else, the task takes `NeedsReview` whatever the verdict. The comment speaks only of the resolution, so it stays true then.
 
-**The diagnosis.** It's written by the `AddressingReview` call that follows the pass's last review: crew's prompt tells it that this is the last review the pass may run (`diagnosisTold`), and its return has a `Diagnosis` that crew requires when a must or should fix was fixed (`checkDiagnosis`). The prompt gives it every finding of the pass's reviews with its outcome, from the records, since its session may not hold them all. It says what the findings have in common, whether a line of the brief or the design steered into it, and a way out. crew passes it on in the PR without deciding from it, and keeps it in the call's `Result`.
+**The diagnosis.** It's written by the `AddressingReview` call that follows the pass's last review: crew's prompt tells it that this is the last review the pass may run (`diagnosisTold`), and its return has a `Diagnosis` that crew requires when what was fixed at must or should fix needs another review (`checkDiagnosis`). The prompt gives it every finding of the pass's reviews with its outcome, from the records, since its session may not hold them all. It says what the findings have in common, whether a line of the brief or the design steered into it, and a way out. crew passes it on in the PR without deciding from it, and keeps it in the call's `Result`.
 
 **Who hears that a pass ended.** The hand-over tells whoever asked for the pass, once its checks hold and before its move to `WithUser`:
 
@@ -882,6 +882,7 @@ type (
 
 		// Of a fixed one.
 		Commits       []Commit   `json:"commits,omitempty"`        // every commit that fixed it
+		InTests       bool       `json:"in_tests,omitempty"`       // whether fixing it changed tests alone, whatever else those commits hold
 		InDescription bool       `json:"in_description,omitempty"` // whether the PR's description was fixed, which no commit holds
 		Instances     int        `json:"instances,omitempty"`      // how many instances of it were fixed, when it's more than one
 		LeftUndone    LeftUndone `json:"left_undone,omitzero"`     // what the fix left undone

@@ -122,10 +122,10 @@ func (d driver) handOver(step worker.HandingOver) error {
 // marksReady says whether the hand-over about to be made marks the task's PR
 // ready. Only the first one does, and only when pr_mode is ready: later ones leave
 // the PR as the user has it. GitHub never marks a PR the user closed, so crew
-// doesn't ask it to. The PR stays a draft, for the user to judge, when the Claude
-// reviewer never read the last fix made at must fix or should fix: the pass ran out
-// of reviews, or that reviewer couldn't finish the ones after it. Call it with the
-// ledger lock held.
+// doesn't ask it to. The PR stays a draft, for the user to judge, when a review's
+// fixes needed another (needsAnother) and the Claude reviewer never read them: the
+// pass ran out of reviews, or that reviewer couldn't finish the ones after it. Call it
+// with the ledger lock held.
 func (d driver) marksReady() (bool, error) {
 	records, err := d.task.Records()
 	if err != nil {
@@ -135,7 +135,7 @@ func (d driver) marksReady() (bool, error) {
 		return false, nil
 	}
 	for _, review := range slices.Backward(recordedReviews(records)) {
-		if review.fixedMustOrShouldFix() {
+		if review.needsAnother() {
 			return false, nil
 		}
 		if review.ClaudeReported() {

@@ -444,11 +444,40 @@ func TestAFixedDefectIsntStillOpen(t *testing.T) {
 	}
 }
 
-// A fix to the PR's description leaves the review clean: it changes no code.
-func TestCleanAfterDescriptionFix(t *testing.T) {
-	f := Finding{Severity: SeverityShouldFix, Outcome: FindingOutcome{Kind: OutcomeFixed, Handling: worker.Handling{InDescription: true}}}
-	if r := (AutomatedReview{FindingCount: 1, Findings: []Finding{f}}); !r.Clean() {
-		t.Error("a should fix fixed in the PR description: Clean = false, want true")
+// A must fix or should fix fixed in tests alone, or in the PR's description, leaves
+// the review clean. One such finding with any other fix doesn't.
+func TestFixesInTestsOrTheDescriptionLeaveAReviewClean(t *testing.T) {
+	inTestsAndDescription := inTests("abc1234")
+	inTestsAndDescription.InDescription = true
+	mustFix := func(h worker.Handling) testFinding {
+		return handled(Finding{Severity: SeverityMustFix}, OutcomeFixed, h)
+	}
+	shouldFix := func(h worker.Handling) testFinding {
+		return handled(Finding{Severity: SeverityShouldFix}, OutcomeFixed, h)
+	}
+	for name, c := range map[string]struct {
+		findings []testFinding
+		failed   []string
+		clean    bool
+	}{
+		"a must fix in tests":                          {[]testFinding{mustFix(inTests("abc1234"))}, nil, true},
+		"a should fix in tests":                        {[]testFinding{shouldFix(inTests("abc1234"))}, nil, true},
+		"a must fix in the description":                {[]testFinding{mustFix(inDescription)}, nil, true},
+		"a should fix in the description":              {[]testFinding{shouldFix(inDescription)}, nil, true},
+		"in tests and the description":                 {[]testFinding{mustFix(inTestsAndDescription)}, nil, true},
+		"in tests and code":                            {[]testFinding{mustFix(inCommits("abc1234", "def5678"))}, nil, false},
+		"one in tests, one in the description":         {[]testFinding{mustFix(inTests("abc1234")), shouldFix(inDescription)}, nil, true},
+		"one in tests, one in code":                    {[]testFinding{mustFix(inTests("abc1234")), shouldFix(inCommits("def5678"))}, nil, false},
+		"in tests, but the Claude reviewer failed":     {[]testFinding{mustFix(inTests("abc1234"))}, []string{reviewerClaude}, false},
+		"in tests, and only Codex failed to report it": {[]testFinding{mustFix(inTests("abc1234"))}, []string{reviewerCodex}, true},
+	} {
+		r := AutomatedReview{Reviewers: reviewers, Failed: c.failed}
+		for _, f := range c.findings {
+			r.Findings = append(r.Findings, f.Finding)
+		}
+		if got := r.Clean(); got != c.clean {
+			t.Errorf("%s: Clean = %v, want %v", name, got, c.clean)
+		}
 	}
 }
 

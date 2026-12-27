@@ -403,9 +403,12 @@ func draftToHandOver(t *testing.T) (testCrew, Task) {
 }
 
 // The first hand-over that passes marks the PR ready, when pr_mode says so and
-// automated review didn't end with a fix still to read.
+// automated review didn't end with a fix that needed another review.
 func TestWhichHandOverMarksThePRReady(t *testing.T) {
 	fixing := testReview{at: "2026-12-20 10:00", findings: []testFinding{{Finding: Finding{Reviewer: reviewerClaude, Severity: SeverityMustFix, Title: "It crashes"}, outcome: "fixed in abc1234"}}}
+	fixedInTests := testReview{at: "2026-12-20 10:00", findings: []testFinding{handled(Finding{Reviewer: reviewerCodex, Severity: SeverityMustFix, Title: "It crashes"}, OutcomeFixed, inTests("abc1234"))}}
+	fixedInTestsIncomplete := fixedInTests
+	fixedInTestsIncomplete.failed = []string{reviewerClaude}
 	clean := testReview{at: "2026-12-20 11:00"}
 	incomplete := testReview{at: "2026-12-20 11:00", failed: []string{reviewerClaude}}
 	reviewed := func(reviews ...testReview) func(*testing.T, testCrew, Task) {
@@ -423,11 +426,13 @@ func TestWhichHandOverMarksThePRReady(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, true},
-		"a refused one":                                {func(t *testing.T, f testCrew, task Task) { f.set(t, task, "risk", "high") }, true},
-		"after a pass still fixing":                    {reviewed(fixing), true},
-		"after a clean pass since that one":            {reviewed(fixing, clean), false},
-		"after an incomplete pass":                     {reviewed(incomplete), false},
-		"after a fix whose next review was incomplete": {reviewed(fixing, incomplete), true},
+		"a refused one":                                 {func(t *testing.T, f testCrew, task Task) { f.set(t, task, "risk", "high") }, true},
+		"after a pass still fixing":                     {reviewed(fixing), true},
+		"after a clean pass since that one":             {reviewed(fixing, clean), false},
+		"after an incomplete pass":                      {reviewed(incomplete), false},
+		"after a fix whose next review was incomplete":  {reviewed(fixing, incomplete), true},
+		"after a pass that ended on a fix in tests":     {reviewed(fixedInTests), false},
+		"after a fix in tests for an incomplete review": {reviewed(fixedInTestsIncomplete), true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task := draftToHandOver(t)
