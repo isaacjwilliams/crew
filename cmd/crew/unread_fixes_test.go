@@ -318,32 +318,37 @@ func TestTheDiagnosisIsToldWhenNoFixIsListed(t *testing.T) {
 	}
 }
 
-// When crew rebases the branch as the task comes to a step, the commits from before it
-// aren't the step's, though the rebase made each anew.
-func TestAStepsCommitsLeaveOutThoseARebaseRewrote(t *testing.T) {
+// crew's rebases during a step rewrite the commits from before it, which aren't the
+// step's. The step's own are kept, whichever rebases they were made between.
+func TestAStepsCommitsAreFollowedThroughItsRebases(t *testing.T) {
 	f, task, _ := handedOverOnAParent(t)
 	nothingLeftRunning(t)
 	wt := gitRepo{t, f.worktree()}
-	f.enter(t, task, worker.GatheringEvidence{})
-	before := wt.git("rev-parse", "HEAD")
-	parentGetsCommits(t, f)
-	f.driveTurns(t, task, takingTurns(t, func() string {
-		wt.commit("Fix 1", "fix-1.go", "package a\n")
-		return gathersHere(wt)()
-	}))
-	if isAncestor(f.worktree(), before, "HEAD") {
-		t.Fatal("the branch wasn't rebased")
-	}
-	var got []string
-	for _, r := range recordsAfter(t, task, 0) {
-		if s := r.Stepped(); s != nil {
-			for _, c := range s.Commits {
-				got = append(got, c.Subject)
-			}
+	d, place := f.driverAt(t, task, worker.GatheringEvidence{})
+	rebased := func() {
+		t.Helper()
+		before := wt.git("rev-parse", "HEAD")
+		if left, err := d.checkBase(place, worker.GatheringEvidence{}); left || err != nil {
+			t.Fatalf("the base check left the step (%v), and says %v; want neither", left, err)
+		}
+		if isAncestor(f.worktree(), before, "HEAD") {
+			t.Fatal("the branch wasn't rebased")
 		}
 	}
-	if want := []string{"Fix 1"}; !slices.Equal(got, want) {
-		t.Errorf("the steps' commits are %q, want %q", got, want)
+	wt.commit("Fix 1", "fix-1.go", "package a\n")
+	parentGetsCommits(t, f)
+	rebased()
+	f.pushFromElsewhere(t, parentBranch, "parent3.go", "package a // the parent's third\n")
+	rebased()
+	wt.commit("Fix 2", "fix-2.go", "package a\n")
+
+	made, err := d.committedIn(recordsAfter(t, task, 0), wt.git("rev-parse", "HEAD"))
+	var got []string
+	for _, c := range made {
+		got = append(got, c.Subject)
+	}
+	if want := []string{"Fix 1", "Fix 2"}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("the step's commits are %q, %v, want %q", got, err, want)
 	}
 }
 

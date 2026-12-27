@@ -49,22 +49,26 @@ func (d driver) committedIn(records []Record, head string) ([]SteppedCommit, err
 	if same, err := d.workUnchangedSince(since); err == nil && same {
 		return nil, nil
 	}
+	// A rebase crew made in the step rewrote the commits from before it, which aren't the
+	// step's. So go back from head: where a rebase made the commits below, go on from the
+	// ones it was made from.
 	var commits []SteppedCommit
-	// A rebase crew made in the step rewrote the commits from before it, which aren't
-	// the step's: count on from the commit it made.
-	for _, restack := range items(records, kindRestack) {
-		from, to := restack.Record.Restack().From, rebasedCommit(restack)
-		if !isAncestor(wt, since, from) || !isAncestor(wt, to, head) || isAncestor(wt, since, to) {
-			continue
+	for _, restack := range slices.Backward(items(records, kindRestack)) {
+		if isAncestor(wt, since, head) {
+			break
 		}
-		before, err := d.ownCommits(since, from)
+		made := rebasedCommit(restack)
+		if !isAncestor(wt, made, head) {
+			continue // it was given up
+		}
+		after, err := d.ownCommits(made, head)
 		if err != nil {
 			return nil, err
 		}
-		commits, since = append(commits, before...), to
+		commits, head = append(after, commits...), restack.Record.Restack().From
 	}
-	after, err := d.ownCommits(since, head)
-	return append(commits, after...), err
+	first, err := d.ownCommits(since, head)
+	return append(first, commits...), err
 }
 
 // ownCommits are the branch's own commits after since, up to head, oldest first:
