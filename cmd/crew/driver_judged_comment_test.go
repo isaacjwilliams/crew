@@ -25,7 +25,7 @@ func TestEachJudgingHasAPRCommentOfItsOwn(t *testing.T) {
 	d := driver{Crew: f.Crew, task: task}
 	tell := func(want int) {
 		t.Helper()
-		if news, err := d.tellOfJudgings(); err != nil || len(news) != 0 {
+		if news, err := d.tellOfJudgings(&Project{}); err != nil || len(news) != 0 {
 			t.Fatalf("telling the PR gave %q, %v", news, err)
 		}
 		if n := len(f.fakes.gh.Comments); n != want {
@@ -47,15 +47,26 @@ func TestEachJudgingHasAPRCommentOfItsOwn(t *testing.T) {
 	tell(0)
 }
 
-// A comment GitHub will never take holds nothing up: the lead hears of it.
-func TestTheLeadHearsOfAJudgingThePRWontTake(t *testing.T) {
-	f, task, sha := prTask(t)
-	f.recordAll(t, task, sha)
-	judgedOn(t, task, sha, sha)
-	f.fakes.gh.Refuses = func(string) string { return "gh: Unable to create comment because issue is locked. (HTTP 403)" }
-	news, err := driver{Crew: f.Crew, task: task}.tellOfJudgings()
-	if err != nil || len(news) != 1 || !strings.HasPrefix(news[0], testTask+": crew kept evidence from before a change to the branch") {
-		t.Errorf("telling the PR gave %q, %v, want news of it for the lead", news, err)
+// What the PR can't be told holds nothing up: the lead hears it instead.
+func TestTheLeadHearsOfAJudgingThePRCantBeToldOf(t *testing.T) {
+	for name, c := range map[string]struct{ conventions, refusal, want string }{
+		"GitHub won't take it":                {"crew", "gh: Unable to create comment because issue is locked. (HTTP 403)", "locked"},
+		"the project's PRs carry no evidence": {"repo", "", "its project keeps evidence off its PRs"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, sha := prTask(t)
+			f.recordAll(t, task, sha)
+			judgedOn(t, task, sha, sha)
+			f.fakes.gh.Refuses = func(string) string { return c.refusal }
+			p := &Project{Settings: Settings{"PR_CONVENTIONS": c.conventions}}
+			news, err := driver{Crew: f.Crew, task: task}.tellOfJudgings(p)
+			if err != nil || len(news) != 1 || !strings.Contains(news[0], c.want) || !strings.Contains(news[0], "It only rewords the guide.") {
+				t.Errorf("telling the PR gave %q, %v, want news of it for the lead", news, err)
+			}
+			if n := len(f.fakes.gh.Comments); n != 0 {
+				t.Errorf("the PR has %d comments, want none", n)
+			}
+		})
 	}
 }
 

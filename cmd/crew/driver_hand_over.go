@@ -63,7 +63,7 @@ func (d driver) handOver(step worker.HandingOver) error {
 	}
 	defer held.Close()
 	defer d.unlock()
-	judgingNews, err := d.tellOfJudgings()
+	judgingNews, err := d.tellOfJudgings(p)
 	if err != nil {
 		return err
 	}

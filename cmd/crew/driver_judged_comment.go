@@ -11,9 +11,10 @@ import (
 
 // tellOfJudgings has the PR hold a comment for each time crew judged the task's
 // evidence since the last hand-over. Each stays as posted, since it's about the
-// commits it names. news says which ones GitHub will never take, for the lead.
-// It's safe to repeat: crew finds the comments it posted by their tags.
-func (d driver) tellOfJudgings() (news []string, err error) {
+// commits it names. news holds, for the lead, what the PR can't be told: GitHub will
+// never take it, or p keeps evidence off its PRs. It's safe to repeat: crew finds the
+// comments it posted by their tags.
+func (d driver) tellOfJudgings(p *Project) (news []string, err error) {
 	if d.task.PR() == "" {
 		return nil, nil
 	}
@@ -30,29 +31,29 @@ func (d driver) tellOfJudgings() (news []string, err error) {
 			judgings = append(judgings, r)
 		}
 	}
-	if len(judgings) == 0 {
-		return nil, nil
-	}
-	onPR, me, err := d.readConversation()
-	if err != nil {
-		return nil, err
-	}
 	for _, r := range judgings {
-		tag := "<!-- crew evidence-judged: " + r.ID + " -->"
-		if markedComment(onPR, me, tag) != "" {
-			continue
-		}
 		text := r.EvidenceJudged().comment(d.task.AcceptanceCriteria(), records)
-		never, err := d.postComment(d.conversation(), "", commentBody(text, tag))
-		if err != nil {
-			return nil, err
+		unsaid := "its project keeps evidence off its PRs"
+		if !p.FollowsRepoPRConventions() {
+			if unsaid, err = d.postOnce(text, "<!-- crew evidence-judged: "+r.ID+" -->"); err != nil {
+				return nil, err
+			}
 		}
-		if never != "" {
-			d.note("crew gave up on saying on the PR which evidence it kept", never)
-			news = append(news, fmt.Sprintf("%s: crew kept evidence from before a change to the branch, or ran its checks again, and couldn't say so on the PR: %s.", d.task.ID(), never))
+		if unsaid != "" {
+			news = append(news, fmt.Sprintf("%s: this isn't on the PR (%s): %s", d.task.ID(), unsaid, oneLine(text)))
 		}
 	}
 	return news, nil
+}
+
+// postOnce posts text on the PR with tag, unless a comment there has the tag. never
+// is why GitHub will never take it.
+func (d driver) postOnce(text, tag string) (never string, err error) {
+	onPR, me, err := d.readConversation()
+	if err != nil || markedComment(onPR, me, tag) != "" {
+		return "", err
+	}
+	return d.postComment(d.conversation(), "", commentBody(text, tag))
 }
 
 // comment is what the PR is told of a judging: the commits the change spans, the

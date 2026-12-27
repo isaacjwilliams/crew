@@ -24,6 +24,7 @@ Fewest elements comes last, so each piece a split adds has to pay for itself by 
      - optional one-line replies to the user's own review comments: in the thread for an inline comment, otherwise as a PR comment that quotes the one it answers;
      - one comment per pass of automated review summing it up (`crew review-summary`), which a worker edits rather than posting a second for the same pass, unless the project turns them off (`REVIEW_SUMMARY`);
      - one comment for each commit CI went red on after the worker handed its PR over, saying why and what it did (`crew ci-summary`), edited rather than posted twice for the same commit;
+     - one comment each time the worker driver, which nothing starts yet, judged which evidence a change to the branch leaves true, unless the project follows its repo's own PR conventions;
      - each comment above, and each PR body, begins with a line saying Claude posted it through crew, with crew's logo from the public repo;
      - 👀 and 🚀 reactions to the user's own review comments (`crew react`): picked up, and being changed;
      - two lines in `.git/info/exclude`, which is local to the clone.
