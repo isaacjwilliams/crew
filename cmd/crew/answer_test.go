@@ -57,6 +57,23 @@ func TestAnswerOfGivesTheAgentsLastWords(t *testing.T) {
 	nothingLeftIn(t, os.TempDir())
 }
 
+// A question with a schema is answered with the result the schema holds the call to,
+// not with the agent's last words.
+func TestAnswerOfGivesTheResultASchemaAsksFor(t *testing.T) {
+	a := &specsSeen{Fake: agenttest.New()}
+	const result = `{"n":1}`
+	q := question{
+		prompt: "- Return this result: " + result + "\n- Say exactly: done",
+		schema: []byte(`{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"]}`),
+	}
+	if got, err := answerOf(a, q, nil); got != result || err != nil {
+		t.Errorf("answerOf = %q, %v; want the result, %s", got, err, result)
+	}
+	if got := a.specs[0].Schema; string(got) != string(q.schema) {
+		t.Errorf("the call is held to the schema %s, want %s", got, q.schema)
+	}
+}
+
 // A question about a checkout is asked there, and the agent may use the
 // directories it's given too.
 func TestAnswerOfAsksInTheQuestionsCheckout(t *testing.T) {
