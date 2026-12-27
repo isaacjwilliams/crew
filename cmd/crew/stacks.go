@@ -263,21 +263,28 @@ func workIn(t Task, repo, c string) (branchWork, error) {
 // starts, then's work gives exactly w's tree, so a restack or a merge of the
 // base that git made on its own keeps it, and any other change doesn't.
 func (w branchWork) unchangedSince(repo string, then branchWork) (bool, error) {
-	// git writes the tree on the first line, and exits 1 when the replay
-	// conflicts. With nothing on that line, it couldn't replay at all.
-	out, err := git(repo, "merge-tree", "--write-tree", "--merge-base="+then.since, w.since, then.tip)
-	replayed, _, _ := strings.Cut(out, "\n")
-	if replayed == "" {
-		return false, fmt.Errorf("git merge-tree couldn't replay %s onto %s in %s (crew needs git 2.40 or later)", then.tip, w.since, repo)
-	}
-	if err != nil {
-		return false, nil
+	replayed, clean, err := w.replay(repo, then)
+	if err != nil || !clean {
+		return false, err
 	}
 	tree, err := git(repo, "rev-parse", w.tip+"^{tree}")
 	if err != nil {
 		return false, fmt.Errorf("git rev-parse %s^{tree} failed in %s", w.tip, repo)
 	}
 	return replayed == tree, nil
+}
+
+// replay is the tree that then's work gives, replayed onto where w starts, and
+// whether git replayed it without a conflict.
+func (w branchWork) replay(repo string, then branchWork) (tree string, clean bool, err error) {
+	// git writes the tree on the first line, and exits 1 when the replay
+	// conflicts. With nothing on that line, it couldn't replay at all.
+	out, conflicts := git(repo, "merge-tree", "--write-tree", "--merge-base="+then.since, w.since, then.tip)
+	tree, _, _ = strings.Cut(out, "\n")
+	if tree == "" {
+		return "", false, fmt.Errorf("git merge-tree couldn't replay %s onto %s in %s (crew needs git 2.40 or later)", then.tip, w.since, repo)
+	}
+	return tree, conflicts == nil, nil
 }
 
 // retargetReason says why a task's open PR has to be pointed at another branch,

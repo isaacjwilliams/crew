@@ -16,15 +16,29 @@ import (
 	"strings"
 )
 
-// AcceptanceCriteria is the first line of each of the task's criteria: the
-// top-level "- " items under ## Acceptance criteria, in order. Nested items and
-// the lines that continue an item aren't criteria of their own.
+// AcceptanceCriteria is the first line of each of the task's criteria.
 func (t Task) AcceptanceCriteria() []string {
+	criteria := t.CriteriaInFull()
+	for i, c := range criteria {
+		criteria[i], _, _ = strings.Cut(c, "\n")
+	}
+	return criteria
+}
+
+// CriteriaInFull is each of the task's criteria: the top-level "- " items under
+// ## Acceptance criteria, in order, each with the lines that continue it. Nested
+// items are among those lines: they aren't criteria of their own.
+func (t Task) CriteriaInFull() []string {
 	var criteria []string
 	for _, l := range strings.Split(t.Section("## Acceptance criteria"), "\n") {
 		if item, ok := strings.CutPrefix(l, "- "); ok {
 			criteria = append(criteria, item)
+		} else if last := len(criteria) - 1; last >= 0 {
+			criteria[last] += "\n" + l
 		}
+	}
+	for i, c := range criteria {
+		criteria[i] = strings.TrimRight(c, "\n")
 	}
 	return criteria
 }
