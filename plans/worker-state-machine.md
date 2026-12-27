@@ -210,7 +210,7 @@ No section of implementer.md stops a worker: today you stop one in agent view. H
 
 **A pass ends three ways.** Each ending is a move into `HandingOver`, which tells of it; crew logs the pass as the Log line says today.
 
-1. **Clean**: `Reviewing.Clean` or `AddressingReview.Clean`. `AutomatedReview.Clean()`, which `AddressingReview.Clean` takes, says whether a review is clean, from the findings' and outcomes' records: the Claude reviewer reported, and nothing was fixed at must fix or should fix, except in tests alone, as the author reports it (`in_tests`), or in the PR's description. The pass's summary names the commits of those fixes in tests, which no review has read.
+1. **Clean**: `Reviewing.Clean` or `AddressingReview.Clean`. `AutomatedReview.Clean()`, which `AddressingReview.Clean` takes, says whether a review is clean, from the findings' and outcomes' records: the Claude reviewer reported, and nothing was fixed at must fix or should fix, except in tests alone, as the author reports it (`in_tests`), or in the PR's description. The pass's summary, in a project that has one, says that no review has read those fixes in tests, and names their commits unless a rebase has replaced them.
 2. **Out of budget while still fixing**: `AddressingReview.OutOfBudget`, with the diagnosis below.
 3. **Incomplete**: `Reviewing.Incomplete` or `AddressingReview.Incomplete`. The PR says no complete review read the branch.
 
