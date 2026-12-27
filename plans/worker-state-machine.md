@@ -237,7 +237,7 @@ A driver stopped here leaves the next one to do it again. It finds crew's own co
 
 **What the hand-over names.** It names the branch's own commits that no review read, less those made at `FixingCI` or `Answering`, which skip automated review by design. crew works those out by comparing the branch as it was when the step was entered and left (`Stepped.Head`). When this clone lacks one of those heads, the commits are named, since no review read them. A merge is never named: a resolution is on the PR in `JudgingResolution`'s verdict. When the branch no longer holds the head the last review read, crew says that it's been rebased since, and names the commits by subject, with no SHAs. Each commit is listed with the findings it fixed, from the outcome records.
 
-**A review recorded before crew kept what each one reads** has no `Read`. The commits up to the head it read are then neither read nor unread: crew says that it isn't known, and doesn't list them. After a rebase it can't tell which came later, so that goes for every commit no other review read. Once a later review has read the whole change, nothing is left unknown.
+**A review whose record doesn't say what it read** has no `Read`: `crew automated-review` recorded it, or crew did before it kept that. The commits up to the head it read are then neither read nor unread: crew says that it isn't known, and doesn't list them. After a rebase it can't tell which came later, so that goes for every commit no other review read. Once a later review has read the whole change, nothing is left unknown.
 
 `crew show` says the same as the PR, whatever the settings. By setting (`PR_CONVENTIONS`, `REVIEW_SUMMARY`):
 

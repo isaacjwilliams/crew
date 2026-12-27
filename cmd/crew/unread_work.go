@@ -37,8 +37,8 @@ func unreadPlaceFor(p *Project) unreadPlace {
 type unreadWork struct {
 	review  int // the last review's number
 	commits []unreadCommit
-	// unrecorded is a review recorded before crew kept what each one reads, when that
-	// leaves crew not knowing whether some of the branch's other commits have been read.
+	// unrecorded is a review whose record doesn't say what it read, when that leaves crew
+	// not knowing whether some of the branch's other commits have been read.
 	unrecorded int
 	// diagnosis is why review didn't settle, when the last review's pass ran out of
 	// budget while still fixing.
@@ -260,7 +260,7 @@ func (u unreadWork) unknown() string {
 	if len(u.commits) > 0 {
 		these = "the rest"
 	}
-	return fmt.Sprintf("Whether automated review has read %s of this PR isn't known: review %d was recorded before crew kept what each one reads.", these, u.unrecorded)
+	return fmt.Sprintf("Whether automated review has read %s of this PR isn't known: the record of review %d doesn't say what it read.", these, u.unrecorded)
 }
 
 // lines name each commit, without its ID after a rebase, and the findings it fixed.

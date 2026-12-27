@@ -423,7 +423,7 @@ func TestACommitMadeWhileAReviewRunsIsNamedAfterAConflict(t *testing.T) {
 func TestUnreadIn(t *testing.T) {
 	const (
 		unread  = "No automated review has read this commit as it is now. Review 1 was the last one to finish.\n\n- <Fix 1>"
-		unknown = "Whether automated review has read %s of this PR isn't known: review 1 was recorded before crew kept what each one reads."
+		unknown = "Whether automated review has read %s of this PR isn't known: the record of review 1 doesn't say what it read."
 	)
 	type history struct {
 		testCrew

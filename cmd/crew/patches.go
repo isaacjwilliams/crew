@@ -117,9 +117,9 @@ func patchesNotIn(known, patches []Patch) []Patch {
 }
 
 // patchesRead are what the finished reviews on record have read of the branch, for
-// patchesNotIn to say which of its changes none has. A review recorded before crew kept
-// what each one reads leaves that unknown, until a later one reads the whole change:
-// unrecorded is the last such review's number, or 0.
+// patchesNotIn to say which of its changes none has. A review whose record
+// doesn't say what it read (AutomatedReview.Read) leaves that unknown, until a later one
+// reads the whole change: unrecorded is the last such review's number, or 0.
 func patchesRead(records []Record) (read []Patch, unrecorded int) {
 	for _, r := range wholeReviews(records) {
 		review := r.AutomatedReview()
