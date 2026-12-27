@@ -9,7 +9,7 @@ import (
 func TestPRBodyRefusals(t *testing.T) {
 	checkPayloadRefusals(t, map[string]string{
 		`"pr_body":{"text":" \n"}`: "a pr_body record needs its text",
-		`"pr_body":{"text":"Pages.","tier_line":"Low risk: approve from the evidence."}`: "a pr_body record's Risk section has to open with its tier_line",
+		`"pr_body":{"text":"Low risk: approve from the evidence.\n\n## Risk\n\nNone.","tier_line":"Low risk: approve from the evidence."}`: "a pr_body record's Risk section has to open with its tier_line",
 	})
 }
 
@@ -53,6 +53,18 @@ func TestPRBodyGivesTheTiersOfCrewsSentenceNow(t *testing.T) {
 	} {
 		if got := c.body.workersPart(RiskHigh); got != c.want {
 			t.Errorf("%s: workersPart = %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+// A body that replaces one with crew's sentence keeps the tier true too, whichever
+// tier it was written with.
+func TestABodyThatReplacesAnotherKeepsCrewsSentence(t *testing.T) {
+	was := &PRBody{Text: "Pages.\n\n## Risk\n\nLow risk: approve from the evidence.", TierLine: RiskLow.PRLine()}
+	now := "Pages, 50 at a time.\n\n## Risk\n\nHigh risk: read the diff; security review ran."
+	for _, text := range []string{now, "Pages, 50 at a time.\n\n## Risk\n\nLow risk: approve from the evidence."} {
+		if got := was.replacedBy(text).workersPart(RiskHigh); got != now {
+			t.Errorf("the body that gives the text\n%s\nis written as\n%s\nwant\n%s", text, got, now)
 		}
 	}
 }

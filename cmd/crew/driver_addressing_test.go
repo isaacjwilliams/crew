@@ -654,30 +654,23 @@ func TestAddressingStartsOnTheCommitReviewed(t *testing.T) {
 	}
 }
 
-// Where crew wrote the task's risk tier in the body, a new body has to open its Risk
-// section with it too. The tier may have changed since the call was told of it: crew
-// takes either, and goes on keeping it true.
-func TestANewBodyKeepsCrewsSentenceOnTheTier(t *testing.T) {
+// A body GitHub wouldn't take is refused, as is one that drops the sentence crew wrote
+// on the task's risk tier. The tier may have changed since the call was told of it, so
+// crew takes a body that gives the old one.
+func TestCheckNewBody(t *testing.T) {
 	f, task, _ := addressingTask(t, nil, everyKind...)
-	d := driver{Crew: f.Crew, task: task}
 	add(t, task, Record{Payload: &PRBody{Text: "Pages.\n\n## Risk\n\nLow risk: approve from the evidence.", TierLine: RiskLow.PRLine()}})
 	f.set(t, task, "risk", "high") // raised since
-	records := recordsAfter(t, task, 0)
-	fixes := worker.ReviewAddressed{Outcomes: []worker.Outcome{{Handling: inDescription}}}
-
-	fixes.PRBody = "Pages, 50 at a time. High risk: read the diff; security review ran.\n\n## Risk\n\nNone."
-	want := `the PR's new body (pr_body) leaves out crew's sentence on the task's risk tier: open its Risk section with "High risk: read the diff; security review ran."`
-	if err := d.checkNewBody(records, fixes); err == nil || err.Error() != want {
-		t.Errorf("checkNewBody of a body whose Risk section opens with no tier = %v, want %q", err, want)
-	}
-
-	now := "Pages, 50 at a time.\n\n## Risk\n\nHigh risk: read the diff; security review ran."
-	for _, fixes.PRBody = range []string{now, "Pages, 50 at a time.\n\n## Risk\n\nLow risk: approve from the evidence."} {
-		if err := d.checkNewBody(records, fixes); err != nil {
-			t.Errorf("checkNewBody of\n%s\n= %v, want it taken", fixes.PRBody, err)
-		}
-		if got := recordedPRBody(records).replacedBy(fixes.PRBody).workersPart(RiskHigh); got != now {
-			t.Errorf("the new body, as crew writes it, is\n%s\nwant\n%s", got, now)
+	lowRisk := "Pages, 50 at a time.\n\n## Risk\n\nLow risk: approve from the evidence."
+	for name, c := range map[string]struct{ body, why string }{
+		"the tier it was told": {lowRisk, ""},
+		"no tier in its Risk section": {"High risk: read the diff; security review ran.\n\n## Risk\n\nNone.",
+			`the PR's new body (pr_body) leaves out crew's sentence on the task's risk tier: open its Risk section with "High risk: read the diff; security review ran."`},
+		"more than GitHub takes": {lowRisk + strings.Repeat("é", 65536), "and GitHub takes 65536: shorten it"},
+	} {
+		err := driver{Crew: f.Crew, task: task}.checkNewBody(recordsAfter(t, task, 0), worker.ReviewAddressed{PRBody: c.body, Outcomes: []worker.Outcome{{Handling: inDescription}}})
+		if (err == nil) != (c.why == "") || err != nil && !strings.Contains(err.Error(), c.why) {
+			t.Errorf("%s: checkNewBody = %v, want %q", name, err, c.why)
 		}
 	}
 }
