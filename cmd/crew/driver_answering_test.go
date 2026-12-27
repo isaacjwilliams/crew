@@ -161,6 +161,10 @@ func TestCheckAnswered(t *testing.T) {
 		"a decision taken back": {worker.Answered{Replies: both, Decided: []worker.Decided{{Finding: "2.1", Undone: true}}}, nil},
 		"a decision taken back from a defect with none": {worker.Answered{Replies: both, Decided: []worker.Decided{{Finding: "1.1", Undone: true}}},
 			[]string{"it takes back the decision on finding 1.1, which has none"}},
+		"a check to run again": {worker.Answered{Replies: both, CheckAgain: []int{1}}, nil},
+		"a check with no evidence to run again, and one asked for twice": {worker.Answered{Replies: both, CheckAgain: []int{2, 1, 1}},
+			[]string{"it asks for the check of criterion 2 to run again, which has no evidence recorded (check_again)",
+				"it asks for the check of criterion 1 to run again more than once (check_again)"}},
 		"a split": {worker.Answered{Replies: both, Split: &worker.SplitPlan{}},
 			[]string{"it sets split or split_chosen, which crew does nothing with yet. Return a question about the split instead"}},
 		"a split chosen": {worker.Answered{Replies: both, SplitChosen: true},
@@ -170,6 +174,7 @@ func TestCheckAnswered(t *testing.T) {
 			var records testRecords
 			records.raised(t, []testFinding{leftForUser("a leak"), decided}, []testFinding{stillOpen("1.2")})
 			records = append(records,
+				Record{Payload: &CriterionEvidence{Criterion: 1, Ran: true, Shows: "ok"}},
 				Record{Payload: &Round{Number: 1, Comments: []UserComment{convo("5", "Why?"), {Kind: inlineComment, ID: "5", Path: "a.go", Text: "Rename it."}, {Kind: passedOn, ID: "1", Text: "Ship it soon."}}}},
 				Record{Payload: &Stepped{Step: "answering", Move: "Comments", Round: 1}})
 			wantRefusal(t, checkAnswered(driver{}, records, c.result), c.whys...)

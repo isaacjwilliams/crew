@@ -904,6 +904,7 @@ func staleReview(t Task, r AutomatedReview, repo string) string {
 //   - an acceptance criterion with no evidence recorded;
 //   - evidence recorded as not run, unless it's a user check (userChecks);
 //   - evidence whose check failed;
+//   - evidence whose check the user asked to run again (EvidenceOverruled);
 //   - evidence that ran on other work than the branch has now. A restack, or a
 //     merge of the base that git made on its own, keeps evidence current
 //     (branchWork.unchangedSince), and so does crew's judge when it keeps the
@@ -925,7 +926,7 @@ func checkEvidence(t Task, repo string) error {
 	userChecked, _ := userChecks(t.AcceptanceCriteria(), records)
 	// Only the evidence's commit goes into recorded: Gaps and Naming need no more.
 	recorded := Evidence{}
-	var notRun, failed []int
+	var notRun, failed, again []int
 	evidence := recordedEvidence(records)
 	for _, c := range slices.Sorted(maps.Keys(evidence)) {
 		if c > n {
@@ -939,6 +940,9 @@ func checkEvidence(t Task, repo string) error {
 		if e.Failed {
 			failed = append(failed, c)
 		}
+		if overruled(records, evidence[c]) {
+			again = append(again, c)
+		}
 	}
 	if gaps := recorded.Gaps(n); len(gaps) > 0 {
 		return refuseEvidence(fmt.Sprintf("no evidence recorded for acceptance criteria %s of %d", numberList(gaps), n),
@@ -951,6 +955,10 @@ func checkEvidence(t Task, repo string) error {
 	if len(failed) > 0 {
 		return refuseEvidence(fmt.Sprintf("the newest evidence for acceptance criteria %s says the check failed", numberList(failed)),
 			fmt.Sprintf(": fix what each found, run its check again, and record it with crew record-evidence %s <n> --on <sha> --ran '<what ran and what it showed>'", t.ID()))
+	}
+	if len(again) > 0 {
+		return refuseEvidence(fmt.Sprintf("the user asked for the checks of acceptance criteria %s to run again", numberList(again)),
+			fmt.Sprintf(": run each one, and record it with crew record-evidence %s <n> --on <sha> --ran '<what ran and what it showed>'", t.ID()))
 	}
 	work, err := ownWork(t, repo)
 	if err != nil {

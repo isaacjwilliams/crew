@@ -133,6 +133,9 @@ var readingOf = func(step worker.Step) reading {
 					return stepMove{}, nil, err
 				}
 				decisions, err := userDecisions(d.task, records, r.Decided)
+				for _, n := range r.CheckAgain {
+					decisions = append(decisions, &EvidenceOverruled{Evidence: recordedEvidence(records)[n].ID})
+				}
 				return stepMove{"Answered", s.Answered(r)}, decisions, err
 			}
 			got.work = func(d driver, _ CallEnded) error { return d.postReplies(r.Replies) }

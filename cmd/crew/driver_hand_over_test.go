@@ -82,6 +82,11 @@ func TestEachHandOverRefusalLeadsToTheStepThatSettlesIt(t *testing.T) {
 			wt.commit("more", "b.go", "package a\n")
 			wt.git("push", "-q", "origin", "HEAD:"+testBranch)
 		}, "RefusedEvidence", worker.GatheringEvidence{}, "evidence for acceptance criteria 1 (on SHA), 2 (on SHA), 3 (on SHA) ran on other work than the branch has now, here and on origin"},
+		"evidence the user asked to have gathered again": {func(t *testing.T, f testCrew, task Task, sha string) {
+			f.recordAll(t, task, sha)
+			records := recordsAfter(t, task, 0)
+			add(t, task, Record{Payload: &EvidenceOverruled{Evidence: recordedEvidence(records)[2].ID}})
+		}, "RefusedEvidence", worker.GatheringEvidence{}, "the user asked for the checks of acceptance criteria 2 to run again"},
 		"evidence from before a conflict was settled": {func(t *testing.T, f testCrew, task Task, sha string) {
 			f.recordAll(t, task, sha)
 			f.moves(t, task, moveConflicted, worker.Resolving{Then: worker.HandingOver{}})

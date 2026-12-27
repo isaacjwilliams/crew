@@ -310,6 +310,7 @@ type (
 	Answered struct {
 		Replies     []Reply    `json:"replies"`
 		Decided     []Decided  `json:"decided,omitempty"`      // what a comment decides about findings not wholly fixed
+		CheckAgain  []int      `json:"check_again,omitempty"`  // the criteria, from 1, whose checks a comment asks to run again
 		Split       *SplitPlan `json:"split,omitempty"`        // pieces proposed because a comment asked for a split
 		SplitChosen bool       `json:"split_chosen,omitempty"` // a comment chose them
 	}

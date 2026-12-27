@@ -200,6 +200,14 @@ func checkAnswered(d driver, records []Record, r worker.Answered) error {
 	}
 	_, err := userDecisions(d.task, records, r.Decided)
 	errs = append(errs, err, checkTakenBack(d.task, records, r.Decided))
+	evidence := recordedEvidence(records)
+	for i, n := range r.CheckAgain {
+		if _, recorded := evidence[n]; !recorded {
+			refuse("it asks for the check of criterion %d to run again, which has no evidence recorded (check_again)", n)
+		} else if slices.Contains(r.CheckAgain[:i], n) {
+			refuse("it asks for the check of criterion %d to run again more than once (check_again)", n)
+		}
+	}
 	if r.Split != nil || r.SplitChosen {
 		refuse("it sets split or split_chosen, which crew does nothing with yet. Return a question about the split instead")
 	}
