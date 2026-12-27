@@ -119,7 +119,7 @@ func (d driver) needWorktree() error {
 func (d driver) removeUnfinished(p *Project, wt string) error {
 	logf := p.worktreeLog(d.task)
 	if p.isWorktree(wt) {
-		if _, err := p.worktreeRemove(wt, true, logf); err != nil {
+		if _, err := p.worktreeRemove(wt, true, logf, d.out()); err != nil {
 			return worktreeWait(err.Error())
 		}
 	}

@@ -90,16 +90,17 @@ func (p *Project) worktreeCreate(wt, branch, startRef, logf string, out io.Write
 }
 
 // worktreeRemove removes a worktree, and its changes too when force is set. It
-// reports whether it did; the error is for a worktree tool it can't run at all.
-// crew deletes merged branches itself, the same way for both tools.
-func (p *Project) worktreeRemove(wt string, force bool, logf string) (bool, error) {
+// reports whether it did; the error is for a worktree tool it can't run at all. It
+// tells out why the tool wouldn't. crew deletes merged branches itself, the same way for
+// both tools.
+func (p *Project) worktreeRemove(wt string, force bool, logf string, out io.Writer) (bool, error) {
 	var flags []string
 	if force {
 		flags = []string{"--force"}
 	}
 	switch tool := p.Settings["WORKTREE_TOOL"]; tool {
 	case "git":
-		return gitDo(p.Repo(), append(append([]string{"worktree", "remove"}, flags...), wt)...) == nil, nil
+		return gitTo(out, p.Repo(), append(append([]string{"worktree", "remove"}, flags...), wt)...), nil
 	case "worktrunk":
 		if err := p.tools.need("wt"); err != nil {
 			return false, err
@@ -113,8 +114,8 @@ func (p *Project) worktreeRemove(wt string, force bool, logf string) (bool, erro
 		cmd := exec.Command("wt", append(append([]string{"-C", p.Repo(), "remove", "--no-delete-branch", "--foreground"}, flags...), wt)...)
 		cmd.Stdout, cmd.Stderr = log, log
 		if p.tools.run(cmd, wtLimit) != nil {
-			tailTo(os.Stderr, logf, 15)
-			warn("full output in %s", logf)
+			tailTo(out, logf, 15)
+			fmt.Fprintf(out, "crew: full output in %s\n", logf)
 			return false, nil
 		}
 		return true, nil
@@ -131,7 +132,7 @@ func openLog(path string) (*os.File, error) {
 }
 
 // tailTo copies the last n lines of a file to w.
-func tailTo(w *os.File, path string, n int) {
+func tailTo(w io.Writer, path string, n int) {
 	for _, l := range lastLines(path, n) {
 		fmt.Fprintln(w, l)
 	}

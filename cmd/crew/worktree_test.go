@@ -1,13 +1,15 @@
 package main
 
 import (
+	"io"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
 
 // With Worktrunk, crew removes a task's worktree through wt, and reports
-// whether wt did. It leaves the worktree where it is when wt fails.
+// whether wt did. When wt fails, it leaves the worktree where it is and says why.
 func TestWorktreeRemoveThroughWorktrunk(t *testing.T) {
 	f := newTestCrew(t, "worktrunk")
 	f.task(t)
@@ -17,16 +19,20 @@ func TestWorktreeRemoveThroughWorktrunk(t *testing.T) {
 	}
 	logf := filepath.Join(t.TempDir(), "wt.log")
 
+	var said strings.Builder
 	f.fakes.wt.RemoveFails = true
-	if removed, err := p.worktreeRemove(f.worktree(), false, logf); err != nil || removed {
+	if removed, err := p.worktreeRemove(f.worktree(), false, logf, &said); err != nil || removed {
 		t.Errorf("worktreeRemove with wt failing = %v, %v; want false, nil", removed, err)
 	}
 	if !isDir(f.worktree()) {
 		t.Error("the worktree is gone though wt failed")
 	}
+	if !strings.HasSuffix(said.String(), "✗ Cannot remove: worktree has changes\ncrew: full output in "+logf+"\n") {
+		t.Errorf("worktreeRemove says\n%s\nwant how wt failed, and where its output is", said.String())
+	}
 
 	f.fakes.wt.RemoveFails = false
-	if removed, err := p.worktreeRemove(f.worktree(), false, logf); err != nil || !removed {
+	if removed, err := p.worktreeRemove(f.worktree(), false, logf, io.Discard); err != nil || !removed {
 		t.Errorf("worktreeRemove = %v, %v; want true, nil", removed, err)
 	}
 	if isDir(f.worktree()) {

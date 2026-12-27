@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 )
 
@@ -145,7 +146,7 @@ func (c *Crew) cleanUp(p *Project, t Task, force bool) (why string, err error) {
 			continue
 		}
 		stopProcessesIn(dir)
-		ok, err := p.worktreeRemove(dir, force, p.worktreeLog(t))
+		ok, err := p.worktreeRemove(dir, force, p.worktreeLog(t), os.Stderr)
 		if err != nil {
 			return "", err
 		}

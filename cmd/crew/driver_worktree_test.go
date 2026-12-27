@@ -327,6 +327,30 @@ func TestDriverPushesOnlyFromAFinishedWorktree(t *testing.T) {
 	}
 }
 
+// The live view releases a task in its own process, where text on the terminal would
+// spoil the screen.
+func TestReleaseInProcessPrintsNothingWhenAWorktreeCantBeRemoved(t *testing.T) {
+	for _, tool := range []string{"git", "worktrunk"} {
+		t.Run(tool, func(t *testing.T) {
+			f := newTestCrew(t, tool)
+			task := f.taskAt(t, worker.Stop(worker.AddressingObserver{}))
+			f.pushFromElsewhere(t, testBranch, "theirs.txt", "theirs")
+			f.movesHere(t, task)
+			killedMaking(t, f) // git won't remove what this leaves
+			f.fakes.wt.RemoveFails = true
+			f.inProcess = true
+			printed := watchTerminal(t)
+			said := f.steerNow(task, watched(t), doRelease)
+			if got := printed(); got != "" {
+				t.Errorf("the release prints\n%s\nwant nothing on the terminal", got)
+			}
+			if !strings.Contains(said, "crew can't remove what's at "+f.worktree()) {
+				t.Errorf("the release says %q, want it to say that the worktree is in its way", said)
+			}
+		})
+	}
+}
+
 // A worktree that can't be made leaves the task where it was, with no call, and
 // drive.log says why. The next driver makes it once the cause is gone.
 func TestDriverWaitsForAWorktreeItCantMake(t *testing.T) {
