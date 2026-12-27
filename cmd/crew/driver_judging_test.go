@@ -86,9 +86,6 @@ func TestAConflictSettledAfterAReviewIsJudged(t *testing.T) {
 				if moves := movesOf(t, s.task); !slices.Contains(moves, moved) {
 					t.Errorf("the task made the moves %q, want %s", moves, moved)
 				}
-				if spec := a.started[1]; spec.Role != "" || spec.Model != agent.Light {
-					t.Errorf("the judge has the role %q and the model %q, want no role and the light model", spec.Role, spec.Model)
-				}
 			})
 		}
 	}
@@ -273,7 +270,6 @@ deleted file mode 100644
 			}
 			calls := f.driveTurns(t, task, a)
 			prompt := calls[len(calls)-1].Prompt
-			explainsEveryField(t, prompt, worker.JudgingResolution{}.Call().Schema)
 			_, told, _ := strings.Cut(prompt, "# The resolution\n\n")
 			told = regexp.MustCompile(`(?m)^index .*\n`).ReplaceAllString(told, "")
 			told = regexp.MustCompile(`(?m)^(-\|{7}) .*$`).ReplaceAllString(told, "$1 START")

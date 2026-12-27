@@ -31,9 +31,11 @@ func TestStepPromptsExplainEveryField(t *testing.T) {
 	f, task, _ := addressingTask(t, nil, everyKind...)
 	f.failsChecks(t, task, worker.FixingEvidence{}, 2) // which FixingEvidence's prompt gives
 	implemented(t, task)                               // which Observing's gives the purpose of
+	judging := worker.JudgingResolution{Conflict: worker.Conflict{Was: "HEAD"}, Then: worker.HandingOver{}}
+	f.enter(t, task, judging) // whose prompt gives how the branch here was settled
 	for _, step := range []worker.Caller{worker.Implementing{}, worker.Exhaling{}, worker.ProposingSplit{}, worker.Observing{}, worker.AddressingObserver{}, worker.AddressingReview{},
 		worker.SecurityReviewing{}, worker.AddressingSecurity{}, worker.GatheringEvidence{}, worker.FixingEvidence{}, worker.OpeningPR{}, worker.Answering{}, worker.FixingCI{},
-		worker.Resolving{Then: worker.HandingOver{}}, worker.ResolvingRestack{}, worker.Trying{}} {
+		worker.Resolving{Then: worker.HandingOver{}}, worker.ResolvingRestack{}, judging, worker.Trying{}} {
 		t.Run(step.Name(), func(t *testing.T) {
 			prompt := f.stepPrompt(t, task, step)
 			explainsEveryField(t, prompt, step.Call().Schema)
