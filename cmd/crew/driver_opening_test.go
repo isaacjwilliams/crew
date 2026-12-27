@@ -273,6 +273,13 @@ func TestAPRThatCantOpenYetWaits(t *testing.T) {
 	}
 }
 
+// returnsTitled is a call that returns a PR's text with title.
+func returnsTitled(title string) func() string {
+	return func() string {
+		return returning(worker.PRText{Title: title, Objective: "o", Risk: "r", Revert: "v"})
+	}
+}
+
 // Commits that reach the branch from elsewhere before the PR opens make its text out
 // of date: every check runs again, then a new call writes the text the PR opens with.
 // A merge of the base changes nothing the text is about, so the PR opens with it.
@@ -302,12 +309,7 @@ func TestAPROpensWithTextAboutTheWorkItHolds(t *testing.T) {
 				c.pushes(t, f)
 				pushed = f.originsBranch(t)
 			}
-			titled := func(title string) func() string {
-				return func() string {
-					return returning(worker.PRText{Title: title, Objective: "o", Risk: "r", Revert: "v"})
-				}
-			}
-			a := takingTurns(t, titled("Old"), gathersHere(wt), titled("New"))
+			a := takingTurns(t, returnsTitled("Old"), gathersHere(wt), returnsTitled("New"))
 			drive := func() {
 				t.Helper()
 				if err := f.driveWith(task, a); err != nil {
@@ -330,6 +332,27 @@ func TestAPROpensWithTextAboutTheWorkItHolds(t *testing.T) {
 				t.Errorf("the PR is %q at %s, want %q at the commit pushed from elsewhere, %s", pr.Title, pr.Head, c.title, pushed)
 			}
 		})
+	}
+}
+
+// Work pushed while crew reads which base the PR belongs on makes its text out of
+// date too.
+func TestAPRsTextIsCheckedOnceItsBaseIsKnown(t *testing.T) {
+	f, task := openingStacked(t)
+	const parentPR = "https://github.com/o/r/pull/8"
+	f.set(t, f.parent(), "pr", parentPR)
+	f.fakes.gh.PRs = []fakePR{{URL: parentPR, State: "OPEN", Branch: parentBranch, Base: "main"}}
+	f.whileRuns([]string{"gh", "pr", "view", parentPR}, func() { f.pushFromElsewhere(t, testBranch, "b.go", "package a\n") })
+	a := takingTurns(t, returnsTitled("Old"), gathersHere(gitRepo{t, task.Worktree()}), returnsTitled("New"))
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.driveWith(task, a); err == nil || err.Error() != cantRunReviewing {
+		t.Errorf("the driver = %v, want %s", err, cantRunReviewing)
+	}
+	wantMoves(t, task, "dispatch", moveWorkChanged, "AllHeld", moveOpened)
+	if prs := f.fakes.gh.PRs; len(prs) != 2 || prs[1].Title != "New" {
+		t.Errorf("GitHub has %+v, want the task's one PR, with the title written after the push", prs)
 	}
 }
 

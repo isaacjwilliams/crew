@@ -166,20 +166,22 @@ func (d driver) openThePR(r worker.PRText) error {
 		return d.openingQuestion("crew asked GitHub to open this task's PR, and doesn't know whether it did: one may be open. Look for one from the branch %s. If it's there, record it with `crew set %s pr <url>` before you answer. If you answer with none recorded, crew opens one.",
 			d.task.Branch(), d.task.ID())
 	}
+	base, err := d.baseToOpenOn(p)
+	if err != nil {
+		return err
+	}
 	before, err := git(d.task.Worktree(), "rev-parse", "HEAD")
 	if err != nil {
 		return fail("crew can't read where %s's branch is: %v", d.task.ID(), err)
 	}
+	// The branch comes last, so that the PR's text is checked against origin as
+	// crew last fetched it.
 	if err := errors.Join(d.evidenceOnOrigin(), d.branchOnOrigin()); err != nil {
 		return err
 	}
 	// The next driver finds the work changed, and makes the move (crewsMove).
 	if d.workChangedSince(before) {
 		return wait{"new evidence and text", "the branch took commits from origin that the PR's text was written without"}
-	}
-	base, err := d.baseToOpenOn(p)
-	if err != nil {
-		return err
 	}
 	body := prBodyOf(r, d.task.Risk()).whole(p, d.task, records)
 	// It fitted when the call returned it, but this may be a later try, with longer
