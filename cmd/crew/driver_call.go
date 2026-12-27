@@ -515,14 +515,17 @@ func (d driver) stepped(step worker.Step, next stepMove) (*Stepped, error) {
 	if err != nil {
 		return nil, err
 	}
+	records, err := d.task.Records()
+	if err != nil {
+		return nil, err
+	}
 	if _, withUser := step.(worker.WithUser); withUser {
-		records, err := d.task.Records()
-		if err != nil {
-			return nil, err
-		}
 		made.Round = lastPending(records, next.to)
 	}
-	return made, nil
+	if fixesUnread(step) && head != "" {
+		made.Commits, err = d.committedIn(records, head)
+	}
+	return made, err
 }
 
 // list writes a question the driver has recorded under Open questions, and in
