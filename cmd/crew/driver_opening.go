@@ -182,8 +182,9 @@ func (d driver) recordOpenPR() (open bool, err error) {
 }
 
 // baseToOpenOn is the branch the task's PR targets: its base, or, once the parent
-// it's stacked on has merged, the branch the parent went to. It asks when the
-// parent was abandoned, or when origin has no such branch.
+// it's stacked on has merged, the branch the parent went to. While origin lacks that
+// branch, it waits for the task whose branch it is to push it. It asks when that task
+// was abandoned, or when the branch is no task's.
 func (d driver) baseToOpenOn(p *Project) (string, error) {
 	unread, unfetched, err := d.readBases(p)
 	if err := errors.Join(err, unread, unfetched); err != nil {
@@ -195,6 +196,9 @@ func (d driver) baseToOpenOn(p *Project) (string, error) {
 	}
 	base := idx.effectiveBase(d.task)
 	if idx.restackTarget(d.task, p.Repo()) == "" {
+		if _, live := idx.liveParent(d.task); live {
+			return "", originWait(fmt.Sprintf("origin has no branch %s, the task's base", base))
+		}
 		return "", d.openingQuestion("crew can't open the task's PR: origin has no branch %s, its base. "+askForBase, base, id)
 	}
 	return base, nil

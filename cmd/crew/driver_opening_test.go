@@ -279,6 +279,28 @@ func TestAPRThatCantOpenYetWaits(t *testing.T) {
 	}
 }
 
+// While the task whose branch is the PR's base hasn't pushed it, the PR waits: its
+// first push settles that, so nobody is asked.
+func TestAPRWaitsForItsBasesFirstPush(t *testing.T) {
+	f, task := openingTask(t)
+	reportTask(t, f.Crew, "p", "002-other", false, "project: p", "status: working", "base: main", "branch: "+otherBranch)
+	f.set(t, task, "base", otherBranch, "base_sha", f.tipOf(t, "main"))
+	a := watched(t, agenttest.Returns(prText))
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	wantMoves(t, task)
+	if log := f.driveLog(t); !strings.Contains(log, "origin has no branch "+otherBranch+", the task's base") {
+		t.Errorf("drive.log holds\n%s\nwant what the PR waits for", log)
+	}
+
+	gitRepo{t, task.Worktree()}.git("push", "-q", "origin", "origin/main:refs/heads/"+otherBranch)
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	f.theOnePR(t, task, otherBranch)
+}
+
 // What a PR's evidence links to is on the evidence repo by the time the PR is
 // open.
 func TestAPROpensOnceItsEvidenceIsPublished(t *testing.T) {
