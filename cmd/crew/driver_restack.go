@@ -26,32 +26,33 @@ const (
 // the PR along, so a restack that has to wait keeps the PR where it is too. The error is
 // a wait:
 //   - while the parent waits for its own restack: the branch would move twice;
-//   - while origin has no branch to move onto;
+//   - while origin has no branch to move onto, a new base not pushed yet, say;
 //   - when the parent was abandoned, until the lead gives the task another base;
-//   - when a call left the branch off the base someone gave the task
-//     (leftOffBase);
+//   - when a move there already left the branch off its base (leftOffBase);
 //   - when the PR can't follow the branch there (prCanFollow): someone has to
 //     move the branch. A given base goes to a call instead when the task had
 //     another task's branch as its base, or its branch has moved since.
 //
-// It never makes the last such move again (unlessLast), except to a base someone
+// It never makes the last such move again (wasLastBaseMove), except to a base someone
 // gave the task while its branch is off it (settleGivenBase): the calls on record say
-// when that move has to wait.
+// when that move has to wait. A PR that could follow, and is off its base after such a
+// move, waits for nothing: someone has pointed it elsewhere since.
 func (d driver) baseMove(p *Project, idx Branches, records []Record, step worker.WithUser, given *givenBase) (*stepMove, string, error) {
 	t, repo := d.task, p.Repo()
+	base, target := idx.effectiveBase(t), idx.restackTarget(t, repo)
 	reason := idx.restackReason(t, repo)
 	// A branch that may hold another task's commits has to move, stacked or not.
 	if given != nil && (given.stacked || given.moved) {
-		reason = "the task belongs on " + idx.effectiveBase(t) + " now"
+		reason = "the task belongs on " + base + " now"
 	}
 	if reason != "" {
 		gone, abandoned := idx.abandonedParent(t)
-		target := idx.restackTarget(t, repo)
+		restack := stepMove{moveParentMoved, step.ParentMoved(target)}
 		switch {
 		case abandoned:
 			return nil, "", personWait(fmt.Sprintf("%s was abandoned; give the task another base with 'crew set %s base <branch>'", gone.ID(), t.ID()))
 		case target == "":
-			return nil, "", originWait(fmt.Sprintf("%s, and origin has no branch %s", reason, idx.effectiveBase(t)))
+			return nil, "", originWait(fmt.Sprintf("%s, and origin has no branch %s", reason, base))
 		case idx.parentNeedsRestack(t, repo):
 			return nil, "", wait{"its parent's restack", fmt.Sprintf("%s, and %s needs a restack of its own first", reason, t.Base())}
 		case given != nil:
@@ -60,13 +61,18 @@ func (d driver) baseMove(p *Project, idx Branches, records []Record, step worker
 				return nil, "", err
 			}
 			if given.waitsForSomeone(off.rebase, repo) {
-				return nil, "", leftOffBase(t)
+				return nil, "", leftOffBase(t, base)
 			}
-			// It needs no unlessLast: the step ends with the branch on its base, or
-			// with a call on record (BaseCall), which waitsForSomeone reads.
-			return &stepMove{moveParentMoved, step.ParentMoved(target)}, "", nil
+			// It needs no wasLastBaseMove: the step ends with the branch on its base,
+			// or with a call on record (BaseCall), which waitsForSomeone reads.
+		case wasLastBaseMove(records, restack.to):
+			return nil, "", leftOffBase(t, base)
 		}
-		return unlessLast(records, stepMove{moveParentMoved, step.ParentMoved(target)}, "")
+		return &restack, "", nil
+	}
+	// restackReason and retargetReason say nothing of a base that origin lacks.
+	if target == "" && (given != nil || idx.prOffBase(t)) {
+		return nil, "", originWait(fmt.Sprintf("origin has no branch %s, the task's base", base))
 	}
 	reason = idx.retargetReason(t, repo)
 	if reason == "" {
@@ -75,25 +81,28 @@ func (d driver) baseMove(p *Project, idx Branches, records []Record, step worker
 	if !idx.prCanFollow(t, repo) {
 		return nil, "", personWait(fmt.Sprintf("%s, but the branch holds commits %s lacks besides the task's own; moving it takes judgment", reason, t.Base()))
 	}
-	return unlessLast(records, stepMove{moveBaseChanged, step.BaseChanged(idx.effectiveBase(t))}, reason)
+	retarget := stepMove{moveBaseChanged, step.BaseChanged(base)}
+	if wasLastBaseMove(records, retarget.to) {
+		return nil, "", nil
+	}
+	return &retarget, reason, nil
 }
 
-// unlessLast is next, a move into Restacking or Retargeting, and why, the reason to
-// record with it, or nothing when the last such move had the same target. That one
-// is over, so another would only repeat what it couldn't settle (the branch of an
-// abandoned parent, say), or undo what someone has done since (point the PR
-// elsewhere, say).
-func unlessLast(records []Record, next stepMove, why string) (*stepMove, string, error) {
+// wasLastBaseMove says whether the last move into Restacking or Retargeting was to to,
+// the same target included. That one is over, so another would only repeat what it
+// couldn't settle (the branch of an abandoned parent, say), or undo what someone has
+// done since (point the PR elsewhere, say).
+func wasLastBaseMove(records []Record, to worker.Step) bool {
 	last, _ := lastDriverRecord(records, func(r Record) bool {
 		s := r.Stepped()
 		return s != nil && (s.Step == worker.Restacking{}.Name() || s.Step == worker.Retargeting{}.Name())
 	})
-	if s := last.Stepped(); s != nil {
-		if was, err := s.Load(); err == nil && was == next.to {
-			return nil, "", nil
-		}
+	s := last.Stepped()
+	if s == nil {
+		return false
 	}
-	return &next, why, nil
+	was, err := s.Load()
+	return err == nil && was == to
 }
 
 // restackStep is Restacking's work: it puts the branch on its base, on origin too,

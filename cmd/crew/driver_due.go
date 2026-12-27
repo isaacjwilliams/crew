@@ -14,7 +14,8 @@ import (
 // driverWork is what a driver does next for its task (nextWork).
 type driverWork struct {
 	kind workKind
-	// move is the move that makeMove makes, and why the reason to record with it, if any.
+	// move is the move that moveToBase or makeMove makes, and why the reason to record with
+	// it, if any.
 	move *stepMove
 	why  string
 	// baseWait is why the task's move to its base waits, when it does. The driver goes on
@@ -30,7 +31,8 @@ const (
 	endTask                // make the last move of a task that was merged or abandoned
 	settleRestack          // settle a restack crew was stopped in
 	recordBase             // record what git shows of the branch and its base
-	makeMove               // make a move that takes no call
+	moveToBase             // take a task that's with the user to where its base went
+	makeMove               // make any other move that takes no call
 	workStep               // do the work of the step the task is at, or start its call
 )
 
@@ -65,7 +67,7 @@ func (d driver) nextWork(p *Project, idx Branches, at taskPlace) (driverWork, er
 		if _, waits := onlyWaits(err); waits {
 			baseWait = err
 		} else if err != nil || move != nil {
-			return driverWork{kind: makeMove, move: move, why: why}, err
+			return driverWork{kind: moveToBase, move: move, why: why}, err
 		}
 	}
 	// Before the check for a resting step: one that waits on a question rests only until
@@ -143,7 +145,7 @@ func (c *Crew) driverDue(p *Project, idx Branches, t Task) bool {
 func (w driverWork) leadsToCall(at taskPlace) bool {
 	step := at.step
 	switch w.kind {
-	case makeMove:
+	case moveToBase, makeMove:
 		step = w.move.to
 	case workStep:
 	default:

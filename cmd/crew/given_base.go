@@ -294,10 +294,10 @@ func (d driver) offBaseGiven(p *Project, given *givenBase) (offBase, error) {
 	return off, err
 }
 
-// leftOffBase is the wait of a task whose branch a call was to take to its base,
-// and left off it. Another call would face the same, so crew starts none
-// (waitsForSomeone).
-func leftOffBase(t Task) wait {
+// leftOffBase is the wait of a task whose branch a move, a call's or crew's own, was to
+// take to base, where it belongs, and left off it. Another would face the same, so crew
+// makes none (waitsForSomeone, wasLastBaseMove).
+func leftOffBase(t Task, base string) wait {
 	return wait{"someone to move the branch", fmt.Sprintf(
-		"a call left the branch off %s, the task's base; move it there, or give the task another base with 'crew set %s base <branch>'", t.Base(), t.ID())}
+		"the last move left the branch off %s, the task's base; move it there, or give the task another base with 'crew set %s base <branch>'", base, t.ID())}
 }

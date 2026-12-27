@@ -149,10 +149,12 @@ func (c *Crew) tickProjects(scope string, news *tickNews) {
 			tasks = append(tasks, t)
 		}
 		// What only records goes first, and goes on whatever the listing says. So do the
-		// drivers: they start on what was just recorded. A delivered task's waits for its
-		// cleanup (tickTask), unless there will be none.
+		// drivers, which start on what was just recorded, and why a task's move to its base
+		// waits. A delivered task's driver waits for its cleanup (tickTask), unless there
+		// will be none.
 		for _, t := range tasks {
 			c.tickRecords(p, idx, t, news)
+			c.tickBaseWait(p, idx, t, news)
 			if !t.Status().Delivered() || listErr != nil {
 				c.tickDriver(p, idx, t)
 			}
