@@ -54,7 +54,11 @@ func TestAReviewIsRecordedWholeWithItsMove(t *testing.T) {
 		t.Errorf("the review holds the runs of Codex %+v, want one that failed, then the one that reported, each with its cost", runs)
 	}
 	review.CodexRuns = nil
-	if want := (AutomatedReview{Number: 1, From: fork, Fork: fork, Head: head, Reviewers: reviewers, FindingCount: 2}); !reflect.DeepEqual(review, want) {
+	read, err := patchesOf(wt.repo, fork+".."+head)
+	if err != nil || len(read) == 0 {
+		t.Fatalf("the branch's patches are %v, %v, want some", read, err)
+	}
+	if want := (AutomatedReview{Number: 1, From: fork, Fork: fork, Head: head, Read: read, Reviewers: reviewers, FindingCount: 2}); !reflect.DeepEqual(review, want) {
 		t.Errorf("the review is recorded as\n%+v\nwant\n%+v", review, want)
 	}
 	id := newestReview(records).ID

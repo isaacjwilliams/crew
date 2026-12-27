@@ -399,6 +399,7 @@ Transcripts aren't a documented interface, and crew reads them for whether a wor
 - A fetch from a remote that never answers waits with no limit of its own.
 - A push moves the clone's own copy of the remote's branch, and notes it in that ref's reflog as `update by push`, where a fetch notes `fetch`. If that wording changes, crew says someone else pushed a merge that was its own (`mergePushedHere`), and waits as before.
 - With `GIT_TERMINAL_PROMPT=0`, git fails at once where it would ask the terminal for a username or password, saying `terminal prompts disabled`. An empty `GIT_ASKPASS` stops git running an askpass program, whether `core.askPass` or `SSH_ASKPASS` names one. A configured credential helper still answers. ssh (OpenSSH 8.4 or later) with `SSH_ASKPASS_REQUIRE=never` and no terminal can't ask for a passphrase or to trust a new host key, so it fails.
+- `git patch-id --verbatim`, which came in git 2.39, gives a commit the same ID after a rebase that leaves its change alone, and another once the change differs, if only in whitespace. crew feeds it `git diff-tree --stdin -p -U0`, whose output doesn't follow the user's diff settings. If the IDs came to differ from one git to the next, a hand-over would name as unread commits that a review read before the upgrade.
 
 ### GitHub
 

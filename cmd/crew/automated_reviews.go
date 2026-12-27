@@ -386,6 +386,10 @@ type AutomatedReview struct {
 	From string `json:"from"`
 	Fork string `json:"fork"`
 	Head string `json:"head"`
+	// Read is what those commits change, the base's left out, in a review the driver ran.
+	// It's nil in any other, and in one recorded before crew kept it: what that review
+	// read isn't known (patchesRead).
+	Read []Patch `json:"read,omitzero"`
 	// Reviewers ran it, and Failed didn't report: one that failed only in a
 	// round reported first.
 	Reviewers []string `json:"reviewers"`
