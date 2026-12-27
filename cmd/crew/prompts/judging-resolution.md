@@ -16,7 +16,7 @@ This is one step of the task's work, and crew runs the others. Do only this step
 
 ## How to read it
 
-git put the task's work, as it was before, together with the base the branch is on now. Where it couldn't, it left both sides in the file, between markers. `<<<<<<<` opens the base's side, `=======` ends it, and `>>>>>>>` closes the task's side. Between `|||||||` and `=======` is what both sides started from.
+git put the task's work, as it was before, together with the base the branch is on now. Where it couldn't, it left both sides in the file, between markers. `<<<<<<<` opens the base's side and `|||||||` ends it; `=======` opens the task's side and `>>>>>>>` closes it. Between `|||||||` and `=======` is what both sides started from.
 
 The diff goes from there to the settled branch:
 
