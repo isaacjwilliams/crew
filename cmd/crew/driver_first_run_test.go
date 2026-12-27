@@ -67,6 +67,14 @@ func movesOf(t *testing.T, task Task) (moves []string) {
 	return moves[1:]
 }
 
+// wantLastMoves checks the last moves the task made.
+func wantLastMoves(t *testing.T, task Task, want ...string) {
+	t.Helper()
+	if moves := movesOf(t, task); !slices.Equal(moves[max(0, len(moves)-len(want)):], want) {
+		t.Errorf("the task made the moves %q, want the last to be %q", moves, want)
+	}
+}
+
 // endsOf are how step's calls ended, oldest first.
 func endsOf(t *testing.T, task Task, step worker.Step) (ends []CallEnded) {
 	t.Helper()

@@ -473,9 +473,7 @@ func TestACommitWhileAHandOverAskedForItsBaseIsReviewed(t *testing.T) {
 	gitRepo{t, f.worktree()}.commit("a fix", "b.go", "package a\n")
 	answerOpen(t, task, "Keep its base.")
 	f.driveTurns(t, task, watched(t, agenttest.EndsWith(limitOver)))
-	if moves, want := movesOf(t, task), []string{moveAnswered, moveRefusedEvidence, moveCommitted}; !slices.Equal(moves[len(moves)-3:], want) {
-		t.Errorf("the task made the moves %q, want the last to be %q", moves, want)
-	}
+	wantLastMoves(t, task, moveAnswered, moveRefusedEvidence, moveCommitted)
 }
 
 // A commit made once crew has decided to move the task on, before the move is on
@@ -503,9 +501,7 @@ func TestACommitMadeAsCrewMovesTheTaskIsReviewed(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.driveTurns(t, task, takingTurns(t))
-	if moves, want := movesOf(t, task), []string{moveSecurityOwed, moveCommitted, "Found"}; !slices.Equal(moves[len(moves)-3:], want) {
-		t.Errorf("the task made the moves %q, want the last to be %q", moves, want)
-	}
+	wantLastMoves(t, task, moveSecurityOwed, moveCommitted, "Found")
 }
 
 // A commit made while the reviewers read isn't one they read, so it owes a review
@@ -518,9 +514,7 @@ func TestACommitMadeDuringACleanReviewIsReviewed(t *testing.T) {
 		return claudeReports()
 	}))
 	f.driveTurns(t, task, takingTurns(t))
-	if moves, want := movesOf(t, task), []string{"Clean", moveRefusedEvidence, moveCommitted}; !slices.Equal(moves[len(moves)-3:], want) {
-		t.Errorf("the task made the moves %q, want the last to be %q", moves, want)
-	}
+	wantLastMoves(t, task, "Clean", moveRefusedEvidence, moveCommitted)
 }
 
 // What a call committed before the user stopped its task owes a review once

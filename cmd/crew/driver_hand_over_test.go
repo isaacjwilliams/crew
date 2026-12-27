@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"os"
-	"slices"
 	"strings"
 	"testing"
 
@@ -508,9 +507,7 @@ func TestARefusedHandOverIsAskedAboutAfterACommit(t *testing.T) {
 	if q := openQuestion(t, task); q == nil || q.Kind != QuestionHandOver || len(a.started) != 0 {
 		t.Errorf("after %d calls crew asked %+v, want the lead asked about the refusal before any call", len(a.started), q)
 	}
-	if moves, want := movesOf(t, task), []string{moveRefusedCriteria, moveCommitted, "Asked"}; !slices.Equal(moves[len(moves)-3:], want) {
-		t.Errorf("the task made the moves %q, want the last to be %q", moves, want)
-	}
+	wantLastMoves(t, task, moveRefusedCriteria, moveCommitted, "Asked")
 }
 
 // A stop that comes before crew asks about a refused hand-over only delays the
