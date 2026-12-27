@@ -161,16 +161,15 @@ func (d driver) retargetStep(step worker.Retargeting) error {
 	})
 }
 
-// retargetIfReady points the task's PR at its base (retargetToBase) if that
-// brings only the task's own commits there (prCanFollow).
+// retargetIfReady points the task's PR at its base (retargetToBase) if the branch is on
+// it, and that brings only the task's own commits there (prCanFollow).
 func (d driver) retargetIfReady(p *Project) error {
 	defer d.unlock()
 	if err := d.lock(); err != nil {
 		return err
 	}
-	// Someone may have given the task another base since the step began.
-	if _, err := d.settleGivenBase(p); err != nil {
-		return err
+	if given, err := d.settleGivenBase(p); given != nil || err != nil {
+		return err // someone gave the task another base since the step began, which the base check follows
 	}
 	if !d.branches(p.Name).prCanFollow(d.task, p.Repo()) {
 		return nil

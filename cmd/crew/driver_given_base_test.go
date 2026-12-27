@@ -186,27 +186,34 @@ func TestAPRFollowsABranchMovedToMainByHand(t *testing.T) {
 	f.wantOwnCommitsOn(t, task, "main")
 }
 
-// givenABaseItHoldsMoreThan is a task that's given the base release while its branch holds
-// commits of main's that release lacks. A merge brought them in, so the task's file doesn't
-// say yet that its own commits start after them.
-func givenABaseItHoldsMoreThan(t *testing.T) (testCrew, Task) {
+// toGiveRelease is a task whose branch and PR are on main, and a branch of origin's,
+// release, that's where main is.
+func toGiveRelease(t *testing.T) (testCrew, Task) {
 	t.Helper()
-	f, task, wt := withUserTask(t)
+	f, task, _ := withUserTask(t)
 	f.prTargets(t, task, "main")
 	f.set(t, task, "base_sha", f.tipOf(t, "main"))
 	gitRepo{t, f.origin}.git("branch", "release", "main")
+	return f, task
+}
+
+// mainMergedIn gives main a commit that release lacks, and merges it into the task's
+// branch. The task's file doesn't say then that its own commits start after it.
+func (f testCrew) mainMergedIn(t *testing.T) {
+	t.Helper()
 	f.pushFromElsewhere(t, "main", "news.go", "package a // main's\n")
+	wt := gitRepo{t, f.worktree()}
 	wt.git("fetch", "-q", "origin")
 	wt.git("merge", "-q", "--no-edit", "origin/main")
 	wt.git("push", "-q", "origin", testBranch)
-	f.giveBase(t, task, "release")
-	return f, task
 }
 
 // A PR stays where it is while its branch holds commits the given base lacks: there, it
 // would show them as the task's.
 func TestAPRStaysWhileItsBranchHoldsCommitsTheGivenBaseLacks(t *testing.T) {
-	f, task := givenABaseItHoldsMoreThan(t)
+	f, task := toGiveRelease(t)
+	f.mainMergedIn(t)
+	f.giveBase(t, task, "release")
 	f.followed(t, task, worker.WithUser{})
 	f.wantPR(t, "main")
 	if log := f.driveLog(t); !strings.Contains(log, "the branch holds commits release lacks") {
@@ -214,11 +221,24 @@ func TestAPRStaysWhileItsBranchHoldsCommitsTheGivenBaseLacks(t *testing.T) {
 	}
 }
 
-// Someone can give the task that base once it's at a retarget to another.
-func TestARetargetLeavesThePRWhenItsBranchHoldsCommitsTheGivenBaseLacks(t *testing.T) {
-	f, task := givenABaseItHoldsMoreThan(t)
-	f.stepAlone(t, task, worker.Retargeting{Base: "main"})
-	f.wantPR(t, "main")
+// Someone can give the task a base once it's at a retarget to another. The PR doesn't go
+// there while the branch isn't on it, whenever the branch got the commits that base lacks.
+func TestARetargetLeavesThePRWhenItsBranchIsNotOnTheGivenBase(t *testing.T) {
+	give := func(t *testing.T, f testCrew, task Task) { f.giveBase(t, task, "release") }
+	merge := func(t *testing.T, f testCrew, _ Task) { f.mainMergedIn(t) }
+	for name, steps := range map[string][]func(*testing.T, testCrew, Task){
+		"main merged in before": {merge, give},
+		"main merged in since":  {give, merge},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task := toGiveRelease(t)
+			for _, do := range steps {
+				do(t, f, task)
+			}
+			f.stepAlone(t, task, worker.Retargeting{Base: "main"})
+			f.wantPR(t, "main")
+		})
+	}
 }
 
 // wantOwnCommitsOn checks that the branch, here and on origin, holds the task's own
