@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -487,6 +488,28 @@ func TestAHandOverRefusedForTheBriefAsksAtOnce(t *testing.T) {
 				t.Errorf("crew asked %+v, want the %s asked about the criteria", q, asks)
 			}
 		})
+	}
+}
+
+// A commit made while the hand-over waited has the step the refusal led to entered
+// again. crew still asks before that step's call.
+func TestARefusedHandOverIsAskedAboutAfterACommit(t *testing.T) {
+	f, task, _ := prTask(t)
+	f.enter(t, task, worker.HandingOver{})
+	f.asksItsBase(t, task, worker.HandingOver{})
+	brief := strings.ReplaceAll(contents(t, task.Doc), "\n- ", "\n")
+	if err := os.WriteFile(task.Path, []byte(brief), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRepo{t, f.worktree()}.commit("a fix", "b.go", "package a\n")
+	answerOpen(t, task, "Keep its base.")
+	a := watched(t)
+	f.driveTurns(t, task, a)
+	if q := openQuestion(t, task); q == nil || q.Kind != QuestionHandOver || len(a.started) != 0 {
+		t.Errorf("after %d calls crew asked %+v, want the lead asked about the refusal before any call", len(a.started), q)
+	}
+	if moves, want := movesOf(t, task), []string{moveRefusedCriteria, moveCommitted, "Asked"}; !slices.Equal(moves[len(moves)-3:], want) {
+		t.Errorf("the task made the moves %q, want the last to be %q", moves, want)
 	}
 }
 

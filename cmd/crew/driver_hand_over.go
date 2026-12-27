@@ -157,7 +157,9 @@ func gatheredSinceResolving(records []Record) bool {
 // the lead changes. It asks from step, the one the refusal led to, before that
 // step's base check and its call. asked is false when there's nothing to ask.
 func (d driver) askAboutRefusedHandOver(p taskPlace, step worker.Caller) (asked bool, err error) {
-	move := p.entry.Stepped().Move
+	// A commit made since the refusal has the task enter the step again.
+	_, entered := stepBefore(p.records, p.entry)
+	move := entered[0].Stepped().Move
 	if !isRefusal(move) {
 		return false, nil
 	}
