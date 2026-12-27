@@ -491,11 +491,10 @@ func (d driver) leave(step worker.Step, end *CallEnded, question *Question, out 
 			for _, result := range results {
 				add(result)
 			}
-			stepped, err := d.stepped(step, made)
+			stepped, err := d.stepped(head, step, made)
 			if err != nil {
 				return err
 			}
-			stepped.Head = head
 			add(stepped)
 			return nil
 		})
@@ -510,25 +509,19 @@ func (d driver) leave(step worker.Step, end *CallEnded, question *Question, out 
 	return nil
 }
 
-// stepped is the record of next's move out of step, made at the branch's head.
+// stepped is the record of next's move out of step, made at head, the branch's.
 // A move from the user names the last round pending for the step it enters, with
 // those recorded alongside the move. One back into that step after a question names
 // none: it keeps the rounds it had.
-// Once the task is over, its last move is the only one left to make. That one
-// does without a head crew can't read: crew cleanup may have removed the
-// worktree and the branch by then. Call it with the ledger lock held, as mayCall.
-func (d driver) stepped(step worker.Step, next stepMove, alongside ...Record) (*Stepped, error) {
+// Once the task is over, its last move is the only one left to make. Call it with
+// the ledger lock held, as mayCall.
+func (d driver) stepped(head string, step worker.Step, next stepMove, alongside ...Record) (*Stepped, error) {
 	over, err := d.overNow()
 	if err != nil {
 		return nil, err
 	}
-	last := over != nil && next.name == over.next.name
-	if over != nil && !last {
+	if over != nil && next.name != over.next.name {
 		return nil, errors.New(over.why)
-	}
-	head, err := branchHead(d.task)
-	if err != nil && !last {
-		return nil, err
 	}
 	made, err := newStepped(step, next, head)
 	if err != nil {

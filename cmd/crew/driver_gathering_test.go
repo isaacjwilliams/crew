@@ -7,7 +7,9 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
@@ -472,6 +474,36 @@ func TestACommitWhileAHandOverAskedForItsBaseIsReviewed(t *testing.T) {
 	answerOpen(t, task, "Keep its base.")
 	f.driveTurns(t, task, watched(t, agenttest.EndsWith(limitOver)))
 	if moves, want := movesOf(t, task), []string{moveAnswered, moveRefusedEvidence, moveCommitted}; !slices.Equal(moves[len(moves)-3:], want) {
+		t.Errorf("the task made the moves %q, want the last to be %q", moves, want)
+	}
+}
+
+// A commit made once crew has decided to move the task on, before the move is on
+// record, is new to the next step, and owes a review there.
+func TestACommitMadeAsCrewMovesTheTaskIsReviewed(t *testing.T) {
+	f, task, wt := gatheringTask(t)
+	add(t, task, Record{Payload: &SecurityFindings{Findings: []string{"a"}}}) // so the next move is SecurityOwed
+	d := driver{Crew: f.Crew, task: task}
+	place, err := d.current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := f.another()
+	if err := other.lock(); err != nil {
+		t.Fatal(err)
+	}
+	var once sync.Once
+	f.fakes.onSleep = func(time.Duration) { // the move waits for the ledger lock
+		once.Do(func() {
+			wt.commit("a fix", "b.go", "package a\n")
+			other.unlock()
+		})
+	}
+	if _, err := d.advance(place); err != nil {
+		t.Fatal(err)
+	}
+	f.driveTurns(t, task, takingTurns(t))
+	if moves, want := movesOf(t, task), []string{moveSecurityOwed, moveCommitted, "Found"}; !slices.Equal(moves[len(moves)-3:], want) {
 		t.Errorf("the task made the moves %q, want the last to be %q", moves, want)
 	}
 }
