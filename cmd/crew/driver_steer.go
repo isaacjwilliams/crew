@@ -2,7 +2,7 @@ package main
 
 // How a user stops and releases a task the driver runs, and sends its worker a note
 // (plans/worker-state-machine.md, "Watching and steering a call"). No command
-// does yet: crew stop, crew release and crew followup are to.
+// does yet: crew stop, crew release, crew followup and crew send-back are to.
 
 import (
 	"errors"
@@ -30,8 +30,9 @@ var steerWithin = 5 * time.Second
 
 // steer has o carried out on t, and says what was done. The driver that runs t does
 // it. With none running, steer does it itself, holding the driver lock, and starts a
-// driver for a task it released, or whose worker a note has to reach now. When a
-// driver holds the lock but doesn't answer, steer does nothing.
+// driver for a task it released, or whose worker a note has to reach now. A note to a
+// task that's handed over does too. When a driver holds the lock but doesn't answer,
+// steer does nothing.
 func (c *Crew) steer(t Task, a agent.Agent, o order) (did string, err error) {
 	if (o.Do == doNote || o.Do == doNow) && o.Note == "" {
 		return "", fail("a note needs its text")
@@ -42,9 +43,10 @@ func (c *Crew) steer(t Task, a agent.Agent, o order) (did string, err error) {
 		if err == nil {
 			d := driver{Crew: c, task: t, agent: a} // no prompt: an order starts no call
 			did, err := d.carryOut(o)
+			starts := err == nil && (o.Do == doRelease || o.Do == doNow || d.isWithUser())
 			held.Close() // before the new driver takes it
-			if err == nil && (o.Do == doRelease || o.Do == doNow) {
-				d.startDriver()
+			if starts {
+				c.startDriver(t)
 			}
 			return did, err
 		}
@@ -63,12 +65,35 @@ func (c *Crew) steer(t Task, a agent.Agent, o order) (did string, err error) {
 	return "", fail("a driver runs %s but doesn't answer, so nothing was done: it's stuck, or only just starting", t.ID())
 }
 
-// startDriver starts the task's driver in a process of its own, and doesn't wait for
-// it.
-func (d driver) startDriver() {
-	if err := startDetached(d.driveLog(), "drive", d.task.ID()); err != nil {
-		d.warn("couldn't start %s's driver, so the task waits for the next crew tick: %v", d.task.ID(), err)
+// startDriver starts t's driver in a process of its own, and doesn't wait for it.
+func (c *Crew) startDriver(t Task) {
+	d := driver{Crew: c, task: t}
+	if err := startDetached(d.driveLog(), "drive", t.ID()); err != nil {
+		c.warn("couldn't start %s's driver, so the task waits for the next crew tick: %v", t.ID(), err)
 	}
+}
+
+// sendBackToDriver is what crew send-back is to do once a driver runs t: the user's
+// words go in a review round, as crew send-back writes it, and a driver starts on it
+// at once. One that runs already takes the round up itself.
+func (c *Crew) sendBackToDriver(p *Project, t Task, words string) error {
+	if _, err := c.feedback(p, t, "", "crew send-back", words); err != nil {
+		return err
+	}
+	c.unlock()
+	c.reportManyRounds(p, t)
+	c.startDriver(t)
+	return nil
+}
+
+// isWithUser says whether the task is handed over, and waits on the user.
+func (d driver) isWithUser() bool {
+	p, err := d.current()
+	if err != nil {
+		return false
+	}
+	_, withUser := p.step.(worker.WithUser)
+	return withUser
 }
 
 // carryOutOrders answers the orders in the driver's inbox, and says whether it did

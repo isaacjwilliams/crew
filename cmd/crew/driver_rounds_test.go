@@ -15,6 +15,7 @@ func TestPendingRounds(t *testing.T) {
 	redCI := func(n int) *Round { return &Round{Number: n, RedCI: RedCI{Head: "aaa1111", Checks: []string{"test"}}} }
 	conflict := func(n int) *Round { return &Round{Number: n, Conflict: BaseConflict{Base: "main", At: "bbb2222"}} }
 	asked := func(n int) *Round { return &Round{Number: n, ReviewRequests: []string{"crew review"}} }
+	notes := func(n int) *Round { return &Round{Number: n, Notes: []string{"n1"}} }
 	stepped := func(step worker.Step, round int) *Stepped { return &Stepped{Step: step.Name(), Round: round} }
 	for name, c := range map[string]struct {
 		records                                []Payload
@@ -55,6 +56,10 @@ func TestPendingRounds(t *testing.T) {
 		"a round whose comments were taken up, but not its request": {
 			records: []Payload{&Round{Number: 1, Comments: comments(1).Comments, ReviewRequests: []string{"comment 8"}}, stepped(worker.Answering{}, 1)},
 			reviews: []int{1}, inHand: []int{1},
+		},
+		"notes from the lead, taken up between the user's comments": {
+			records:  []Payload{comments(1), notes(2), stepped(worker.Answering{}, 2), comments(3)},
+			comments: []int{3}, inHand: []int{1, 2},
 		},
 		"reviews of a pass after the one its request started": {
 			records: []Payload{asked(1), stepped(worker.Reviewing{}, 1), asked(2), stepped(worker.AddressingReview{}, 0), stepped(worker.Reviewing{}, 0)},

@@ -54,6 +54,17 @@ func notesFor(records []Record, next Called) []string {
 	return ids
 }
 
+// waitingNotes are the IDs of the notes no call has taken in, oldest first.
+func waitingNotes(records []Record) []string {
+	var ids []string
+	for _, r := range inOrder(records) {
+		if r.FollowedUp().holdsNote() && len(callsThatTook(records, r.ID)) == 0 {
+			ids = append(ids, r.ID)
+		}
+	}
+	return ids
+}
+
 // callsThatTook are the IDs of the calls on record as having taken in the note with
 // the ID note.
 func callsThatTook(records []Record, note string) []string {
@@ -141,7 +152,8 @@ func (d driver) sendNote(note string) (did string, err error) {
 }
 
 // keepNote puts a note on record to wait for the worker's next call, and says why it
-// waits.
+// waits. One for a task that's handed over doesn't: the driver starts a round for it
+// (startCommentRound).
 func (d driver) keepNote(note string) (did string, err error) {
 	p, err := d.current()
 	if err != nil {
@@ -155,7 +167,10 @@ func (d driver) keepNote(note string) (did string, err error) {
 	}
 	caller, calls := p.step.(worker.Caller)
 	_, stopped := p.step.(worker.Stopped)
+	_, withUser := p.step.(worker.WithUser)
 	switch {
+	case withUser:
+		return fmt.Sprintf("the note goes to %s's worker in a review round, which starts now", d.task.ID()), nil
 	case stopped:
 		return d.noteWaits("the task is stopped"), nil
 	case calls && !callsWorker(caller):
@@ -234,12 +249,7 @@ func (d driver) noteWaits(why string) string {
 // notesAtRelease is what a release says, with the task at p, of the notes that wait.
 // It leaves out any that the call is told again: the user knows that a call had those.
 func notesAtRelease(p taskPlace) string {
-	count := 0
-	for _, r := range p.records {
-		if r.FollowedUp().holdsNote() && len(callsThatTook(p.records, r.ID)) == 0 {
-			count++
-		}
-	}
+	count := len(waitingNotes(p.records))
 	if count == 0 {
 		return ""
 	}

@@ -672,16 +672,15 @@ func TestANoteToATaskThatWaits(t *testing.T) {
 	}
 }
 
-// A note that no call has taken in by the hand-over still waits after it.
-func TestANoteStillWaitsAfterTheHandOver(t *testing.T) {
+// A note that no call has taken in by the hand-over starts a round after it, once.
+func TestANoteThatWaitsAtTheHandOverStartsARound(t *testing.T) {
 	f, task, sha := prTask(t)
 	f.recordAll(t, task, sha)
 	f.enter(t, task, worker.HandingOver{})
 	wantSaid(t, f.steerNow(task, watched(t), doNote, testNote), strings.ReplaceAll(noteWaits, "TASK", task.ID()))
-	if moved := f.handedOver(t, task); moved.Move != moveHandedOver {
-		t.Errorf("the hand-over made the move %s: %s; want %s", moved.Move, moved.Why, moveHandedOver)
-	}
-	wantNotes(t, task, "waits")
+	f.driveTurns(t, task, takingTurns(t, replying()))
+	wantSteps(t, task, "with-user", "answering 1", "handing-over", "with-user")
+	wantNotes(t, task, "waits", "taken in by 1")
 }
 
 // A fresh call that picks up review rounds is told the note after the words that

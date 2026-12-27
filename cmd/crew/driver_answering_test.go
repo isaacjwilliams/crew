@@ -266,6 +266,105 @@ func TestEachRoundOfCommentsIsAnsweredOnce(t *testing.T) {
 	})
 }
 
+// noteTo sends the task's worker words with crew followup, or with crew send-back
+// when sentBack, as each is to do once a driver runs the task.
+func (f testCrew) noteTo(t *testing.T, task Task, sentBack bool, words string) {
+	t.Helper()
+	if !sentBack {
+		wantSaid(t, f.steerNow(task, watched(t), doNote, words), "the note goes to "+task.ID()+"'s worker in a review round, which starts now")
+		return
+	}
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.sendBackToDriver(p, task, words); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A note to a task that's handed over, the lead's own or the user's words sent back
+// through the lead, starts a driver at once. One call answers it, with nothing on
+// GitHub, and the task is handed over again: once its evidence is gathered on the new
+// head when the call committed something. The next driver has nothing to do.
+func TestANoteToAHandedOverTaskIsAnsweredInARound(t *testing.T) {
+	for name, c := range map[string]struct {
+		sentBack, commits, noPR bool
+		steps                   []string
+	}{
+		"the lead's own":                {steps: []string{"answering 1", "handing-over", "with-user"}},
+		"the lead's own, with a commit": {commits: true, steps: []string{"answering 1", "handing-over", "gathering-evidence", "handing-over", "with-user"}},
+		"the lead's own, with no PR":    {noPR: true, steps: []string{"answering 1", "handing-over", "with-user"}},
+		"sent back":                     {sentBack: true, steps: []string{"answering 1", "handing-over", "with-user"}},
+		"sent back, with a commit":      {sentBack: true, commits: true, steps: []string{"answering 1", "handing-over", "gathering-evidence", "handing-over", "with-user"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, wt := withUserTask(t)
+			if c.noPR {
+				f.set(t, task, "pr", "", "pr_mode", "none")
+			}
+			wantReactions, started := f.watchReactions(t), recordSteps(t)
+			f.fakes.gh.Login = "isaac"
+			f.fakes.ran = nil
+
+			f.noteTo(t, task, c.sentBack, testNote)
+			waitUntil(t, "the note started a driver", func() bool { return slices.Contains(started(), "drive "+task.ID()) })
+			a := takingTurns(t, func() string {
+				if c.commits {
+					wt.commit("Mind the gap", "b.go", "package a\n")
+				}
+				return replying()()
+			}, func() string { return gathers(checked(wt.git("rev-parse", "HEAD")))() })
+			f.driveTurns(t, task, a)
+			calls := len(a.started)
+			f.driveTurns(t, task, a)
+
+			if len(a.started) != calls {
+				t.Errorf("the next driver made %d more call(s), want none", len(a.started)-calls)
+			}
+			if prompt := a.started[0].Prompt; strings.Count(prompt, testNote) != 1 {
+				t.Errorf("the call is told the note %d times, want once:\n%s", strings.Count(prompt, testNote), prompt)
+			}
+			wantAnswered(t, task, []string{})
+			wantSteps(t, task, c.steps...)
+			wantReactions()
+			if got := f.fakes.gh.Comments; len(got) != 0 {
+				t.Errorf("the PR holds the comments %+v, want none", got)
+			}
+			if c.noPR {
+				for _, ran := range f.fakes.ran {
+					if strings.HasPrefix(ran, "gh ") {
+						t.Errorf("crew ran %q for a task with no PR", ran)
+					}
+				}
+			}
+		})
+	}
+}
+
+// A note that waits beside the user's comments is answered by the same call as they
+// are. They get their replies and reactions, and it gets none.
+func TestANoteBesideCommentsIsAnsweredInTheirCall(t *testing.T) {
+	for name, sentBack := range map[string]bool{"the lead's own": false, "sent back": true} {
+		t.Run(name, func(t *testing.T) {
+			f, task, _ := commentedPR(t)
+			wantReactions := f.watchReactions(t)
+			recordSteps(t)
+			f.noteTo(t, task, sentBack, testNote)
+			a := takingTurns(t, returningAnswers)
+			f.driveTurns(t, task, a)
+			f.driveTurns(t, task, a)
+
+			if len(a.started) != 1 || !strings.Contains(a.started[0].Prompt, testNote) || !strings.Contains(a.started[0].Prompt, "Rename it.") {
+				t.Errorf("crew made the calls %+v, want one, told the note and the comments", a.started)
+			}
+			wantSteps(t, task, "answering 2", "handing-over", "with-user")
+			f.wantPosted(t, allPosted...)
+			wantReactions("EYES PRR_7", "EYES PRRC_9", "EYES PRRC_11", "EYES IC_10")
+		})
+	}
+}
+
 // crew show gives what the worker said of each comment a call answered, under
 // the comment in its round, whatever its kind and though the call answered two
 // rounds. A question answers nothing. The last answers show though the task hasn't

@@ -184,6 +184,10 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 		if err := d.needWorktree(); err != nil {
 			return false, err
 		}
+		_, withUser := p.step.(worker.WithUser)
+		if _, answers := next.to.(worker.Answering); withUser && answers {
+			return false, d.startCommentRound(p.step, *next)
+		}
 		return false, d.ownMove(p.step, *next, "")
 	}
 	if _, ok := p.step.(worker.Resting); ok {
@@ -377,7 +381,7 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 		if len(pendingRounds(place.records, worker.FixingCI{})) > 0 {
 			return &stepMove{"CIRed", s.CIRed()}, nil
 		}
-		if len(pendingRounds(place.records, worker.Answering{})) > 0 {
+		if len(pendingRounds(place.records, worker.Answering{})) > 0 || len(waitingNotes(place.records)) > 0 {
 			return &stepMove{"Comments", s.Comments()}, nil
 		}
 		// The reviews the user asked for come last, to read what the other rounds changed.
@@ -420,10 +424,16 @@ func (d driver) ownMoveWith(step worker.Step, next stepMove, why string, alongsi
 // record leads to.
 func (d driver) writeMove(step worker.Step, next stepMove, why string, alongside func(add func(Payload) Record) error) error {
 	err := d.write("from "+step.Name(), func(add func(Payload) Record) error {
-		if err := alongside(add); err != nil {
+		var added []Record
+		err := alongside(func(p Payload) Record {
+			r := add(p)
+			added = append(added, r)
+			return r
+		})
+		if err != nil {
 			return err
 		}
-		stepped, err := d.stepped(step, next)
+		stepped, err := d.stepped(step, next, added...)
 		if err != nil {
 			return err
 		}
