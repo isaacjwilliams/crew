@@ -396,6 +396,21 @@ func TestNoPROpensForATaskAbandonedMeanwhile(t *testing.T) {
 	}
 }
 
+// GitHub's refusal goes on record even when the task ended while crew asked, so no one
+// has to look for a PR should the abandon be undone.
+func TestGitHubsRefusalIsRecordedForATaskAbandonedMeanwhile(t *testing.T) {
+	f, task := openingTask(t)
+	f.fakes.gh.CreateFails = "GraphQL: was submitted too quickly (createPullRequest)"
+	f.whileRuns([]string{"gh", "pr", "create"}, func() { end(t, task, Abandoned) })
+	if err := f.driveWith(task, watched(t, agenttest.Returns(prText))); err != nil {
+		t.Fatal(err)
+	}
+	wantMoves(t, task, "Abandon")
+	if mayHaveOpened(recordsAfter(t, task, 0)) {
+		t.Error("the records say a PR may be open, want GitHub's refusal on record")
+	}
+}
+
 // createHangs has gh never answer when crew asks it to open a PR, until answers
 // runs.
 func (f testCrew) createHangs(t *testing.T) (answers func()) {
