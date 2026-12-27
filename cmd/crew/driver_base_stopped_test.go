@@ -614,29 +614,27 @@ var awayFromItsBranch = map[string]func(t *testing.T, f testCrew){
 // back: both branches end at the commit it made when either had it, and the restack is
 // made again when neither did.
 func TestDriverFinishesAStoppedRestackByItsRecord(t *testing.T) {
-	both := []string{"crew restack", byCrewDrive}
 	for name, c := range map[string]struct {
-		by    []string
 		stop  func(t *testing.T, wt gitRepo, onto, cut string) (rebased string)
 		again bool // no branch had the rebase, so it's made again
 	}{
-		"none on record":          {both, restackStops[0].stop, true},
-		"on record, on no branch": {both, restackStops[1].stop, true},
-		"on origin's branch":      {both, restackStops[2].stop, false},
-		"on both branches":        {both, restackStops[3].stop, false},
-		"on the branch here": {both, func(t *testing.T, wt gitRepo, onto, cut string) string {
+		"none on record":          {restackStops[0].stop, true},
+		"on record, on no branch": {restackStops[1].stop, true},
+		"on origin's branch":      {restackStops[2].stop, false},
+		"on both branches":        {restackStops[3].stop, false},
+		"on the branch here": {func(t *testing.T, wt gitRepo, onto, cut string) string {
 			made := restackStops[1].stop(t, wt, onto, cut)
 			wt.git("switch", "-q", "-C", testBranch)
 			return made
 		}, false},
-		"on the branch here, and origin's was behind": {[]string{byCrewDrive}, func(t *testing.T, wt gitRepo, onto, cut string) string {
+		"on the branch here, and origin's was behind": {func(t *testing.T, wt gitRepo, onto, cut string) string {
 			wt.git("push", "-q", "--force", "origin", testBranch+"~1:"+testBranch)
 			made := restackStops[1].stop(t, wt, onto, cut)
 			wt.git("switch", "-q", "-C", testBranch)
 			return made
 		}, false},
 	} {
-		for _, by := range c.by {
+		for _, by := range []string{"crew restack", byCrewDrive} {
 			for where, leave := range awayFromItsBranch {
 				t.Run(fmt.Sprintf("%s, by %s, %s", name, by, where), func(t *testing.T) {
 					f, task := baseCheckedTask(t, true)
