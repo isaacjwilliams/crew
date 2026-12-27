@@ -184,7 +184,7 @@ Every step of every workflow in `agents/implementer.md`, as a step above or as w
 | Spike 3–4: record the conclusion, hand over | the move `Trying.Concluded`, to `WithReader`; the worktree is clean, as `crew hand-over` checks today |
 | Review rounds 1: react 👀 | crew, beside each of `Answering`'s calls, through `crew react`'s code |
 | 2: read the rounds and the decisions | work within the round's call |
-| 3: a conflict with the base | `MergingBase`; a conflict goes to `Resolving`, then to `JudgingResolution` when a review has read the branch. The driver refuses to hand over until the task has been through `GatheringEvidence` since, which keeps evidence the resolution can't have affected. A stacked task's round waits for its restack |
+| 3: a conflict with the base | `MergingBase`; a conflict goes to `Resolving`, then to `JudgingResolution` when a review has read the branch. Evidence from before it counts when the branch's own work is as it was, as after a clean merge, or when `GatheringEvidence`'s judge says the change can't affect it. A stacked task's round waits for its restack |
 | 4: red CI | `FixingCI` |
 | 5: address each comment | `Answering` |
 | 5: react 🚀 as work starts | the worker runs `crew react` mid-call, on its word: it's a courtesy to the reviewer, not a state, and skipped when GitHub doesn't answer |
