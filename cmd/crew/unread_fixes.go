@@ -114,9 +114,8 @@ type unreadFixes struct {
 	// diagnosis is why review didn't settle, when the last review's pass ran out of
 	// budget while still fixing.
 	diagnosis string
-	// rebased: the branch no longer holds what the review read, or one of the fixes,
-	// so their SHAs lead nowhere on the PR.
-	rebased bool
+	// noIDs is why the fixes are listed without their commits' IDs, if they are.
+	noIDs string
 }
 
 // An unreadFix is a commit no review has read, and what it was for, if crew knows.
@@ -174,13 +173,22 @@ func unreadIn(t Task, records []Record) unreadFixes {
 	if !unread.any() {
 		return unreadFixes{}
 	}
-	// With no branch here to look at, as after crew cleanup, nothing says it was rebased.
-	if head, err := branchHead(t); err == nil {
-		lacks := func(commit string) bool { return !isAncestor(t.Worktree(), commit, head) }
-		unread.rebased = lacks(last.Head) ||
-			slices.ContainsFunc(unread.fixes, func(f unreadFix) bool { return lacks(f.Commit) })
-	}
+	unread.noIDs = whyNoIDs(t, last.Head, unread.fixes)
 	return unread
+}
+
+// whyNoIDs says why the commit IDs of fixes, made after the head the last review read,
+// may lead nowhere on t's PR. It's empty when the branch here still holds them all.
+func whyNoIDs(t Task, reviewed string, fixes []unreadFix) string {
+	head, err := branchHead(t)
+	if err != nil { // as after crew cleanup
+		return "This machine no longer has the branch"
+	}
+	lacks := func(commit string) bool { return !isAncestor(t.Worktree(), commit, head) }
+	if lacks(reviewed) || slices.ContainsFunc(fixes, func(f unreadFix) bool { return lacks(f.Commit) }) {
+		return "The branch has been rebased since"
+	}
+	return ""
 }
 
 // isWait says whether the step with this name does no work: the task waits there for an
@@ -224,18 +232,19 @@ func (u unreadFixes) intro() string {
 		these, listed = "this fix", "it's"
 	}
 	intro := fmt.Sprintf("No automated review has read %s, made after the last one (review %d).", these, u.review)
-	if u.rebased {
-		intro += fmt.Sprintf(" The branch has been rebased since, so %s listed without a commit ID.", listed)
+	if u.noIDs != "" {
+		intro += fmt.Sprintf(" %s, so %s listed without a commit ID.", u.noIDs, listed)
 	}
 	return intro
 }
 
-// lines name each fix: its commit, unless a rebase has replaced it, and what it was for.
+// lines name each fix: its commit, with its ID unless noIDs says why not, and what it
+// was for.
 func (u unreadFixes) lines() []string {
 	var lines []string
 	for _, f := range u.fixes {
 		line := f.Subject
-		if !u.rebased {
+		if u.noIDs == "" {
 			line = shortSHA(f.Commit) + " " + line
 		}
 		lines = append(lines, withWhy(line, strings.Join(f.purposes, "; ")))

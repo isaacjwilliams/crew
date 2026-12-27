@@ -332,7 +332,8 @@ func TestTheLeadHearsOfUnreadFixesNoSummaryNames(t *testing.T) {
 }
 
 // After a rebase the SHAs crew has on record lead nowhere, so the note says the branch
-// was rebased, and names each fix by its subject and what it was for.
+// was rebased, and names each fix by its subject and what it was for. The SHAs stay out
+// of crew show once crew cleanup has removed the branch that showed they were replaced.
 func TestARebaseLeavesTheUnreadFixesNamedBySubject(t *testing.T) {
 	for setting, s := range noteSettings {
 		t.Run(setting, func(t *testing.T) {
@@ -353,6 +354,12 @@ func TestARebaseLeavesTheUnreadFixesNamedBySubject(t *testing.T) {
 			f.followed(t, task, worker.WithUser{}, "ParentMoved", "Clean", moveHandedOver)
 			s.wantNote(t, f, task, wt, "No automated review has read this fix, made after the last one (review 1). The branch has been rebased since, so it's listed without a commit ID.\n\n"+
 				"- Fix 1 — [must fix] It crashes"+diagnosedBy("Fix 1"))
+
+			f.cleanupWith(t, "--force", task.ID())
+			want := "This machine no longer has the branch, so it's listed without a commit ID.\n\n- Fix 1 — [must fix] It crashes\n"
+			if shown, err := shownTask(task.Path); err != nil || !strings.Contains(shown, want) {
+				t.Errorf("after crew cleanup, crew show prints\n%s (%v)\nwant it to hold\n%s", shown, err, want)
+			}
 		})
 	}
 }
