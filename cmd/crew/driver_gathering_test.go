@@ -508,6 +508,21 @@ func TestACommitMadeAsCrewMovesTheTaskIsReviewed(t *testing.T) {
 	}
 }
 
+// A commit made while the reviewers read isn't one they read, so it owes a review
+// though they found nothing.
+func TestACommitMadeDuringACleanReviewIsReviewed(t *testing.T) {
+	f, task, wt := gatheringTask(t)
+	f.enter(t, task, worker.Reviewing{Review: 1})
+	f.advanceOnce(t, task, takingTurns(t, func() string {
+		wt.commit("a fix", "b.go", "package a\n")
+		return claudeReports()
+	}))
+	f.driveTurns(t, task, takingTurns(t))
+	if moves, want := movesOf(t, task), []string{"Clean", moveRefusedEvidence, moveCommitted}; !slices.Equal(moves[len(moves)-3:], want) {
+		t.Errorf("the task made the moves %q, want the last to be %q", moves, want)
+	}
+}
+
 // What a call committed before the user stopped its task owes a review once
 // they release it.
 func TestACommitIsReviewedAfterAStop(t *testing.T) {
