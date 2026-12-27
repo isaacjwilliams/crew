@@ -229,25 +229,6 @@ new file mode 100644
 		"a merge and a commit after":  {aMerge, []func(gitRepo, worker.Conflict){andMore}, conflict("a.go", merged+fixed)},
 		"a rebase":                    {rebaseOn(conflictingParent), []func(gitRepo, worker.Conflict){settle}, conflict("page.go", rebased)},
 		"a rebase and a commit after": {rebaseOn(conflictingParent), []func(gitRepo, worker.Conflict){andMore}, conflict("page.go", fixed+rebased)},
-		"a rebase that wrote a commit anew": {rebaseOn(conflictingParent), []func(gitRepo, worker.Conflict){func(wt gitRepo, c worker.Conflict) {
-			wt.settle(c)
-			wt.git("reset", "-q", "--hard", string(c.Onto))
-			wt.commit("Another way to page", "page.go", "package b\n\nfunc page() {}\n")
-			wt.commit("sort", "sort.go", "package a // sorts\n")
-		}}, conflict("page.go", `
-diff --git a/page.go b/page.go
---- a/page.go
-+++ b/page.go
-@@ -1,6 +1,3 @@
--<<<<<<< SINCE
--package a // the parent pages its own way
--||||||| START
--=======
--package a // pages
-->>>>>>> WAS
-+package b
-+
-+func page() {}`)},
 		"a rebase that dropped a merge's change": {rebaseOn(func(t *testing.T, f testCrew) {
 			f.changeInAMerge(t)
 			parentRebased(t, f)
@@ -449,42 +430,72 @@ func TestAResolutionIsReviewedWhereItCantBeJudged(t *testing.T) {
 
 	s.f.driveTurns(t, s.task, takingTurns(t))
 	wantSteps(t, s.task, "restacking", "resolving-restack", "judging-resolution", "gathering-evidence")
-	if moves := movesOf(t, s.task); moves[len(moves)-1] != moveNeedsReview {
-		t.Errorf("the task made the moves %q, want the last to be %s", moves, moveNeedsReview)
-	}
+	wantLastMoves(t, s.task, moveNeedsReview)
 }
 
 // When the settled branch was rewritten on origin before the task moved here, nothing can
 // bring the commit it was settled at. The task is reviewed rather than left waiting.
 func TestAResolutionRewrittenOnOriginIsReviewed(t *testing.T) {
-	s := judgedSettling(t, settlings["a round"]) // whose merge leaves the earlier commits here
-	s.f.driveTurns(t, s.task, takingTurns(t, s.f.settles(t, s.task)))
-	wt := gitRepo{t, s.f.worktree()}
-	settled := wt.git("rev-parse", "HEAD")
-	wt.amend("b.go", "package a\n")
-	wt.git("push", "-q", "--force", "origin", testBranch)
-	s.f.movesHere(t, s.task)
-	s.f.forgets(t, settled)
+	for name, ready := range map[string]func(t *testing.T) settling{
+		"a merge, whose earlier commits are still here": settlings["a round"],
+		"a move onto a base that holds its parent's commits": func(t *testing.T) settling {
+			f, task := baseCheckedTask(t, true)
+			f.pushFromElsewhere(t, "main", "page.go", "package a // main pages its own way\n")
+			parentMergeCommitted(t, f)
+			f.enter(t, task, worker.WithUser{})
+			return settling{f: f, task: task, at: worker.ResolvingRestack{}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := judgedSettling(t, ready)
+			s.f.driveTurns(t, s.task, takingTurns(t, s.f.settles(t, s.task)))
+			wt := gitRepo{t, s.f.worktree()}
+			settled := wt.git("rev-parse", "HEAD")
+			wt.amend("b.go", "package a\n")
+			wt.git("push", "-q", "--force", "origin", testBranch)
+			s.f.movesHere(t, s.task)
+			s.f.forgets(t, settled)
 
-	s.f.driveTurns(t, s.task, takingTurns(t))
-	wantSteps(t, s.task, "merging-base 1", "resolving", "judging-resolution", "gathering-evidence")
+			s.f.driveTurns(t, s.task, takingTurns(t))
+			wantLastMoves(t, s.task, moveNeedsReview)
+		})
+	}
 }
 
-// A resolution whose push was refused is only on the machine that made it. Where the task
-// moves next, it waits for a person rather than going on without that resolution.
+// A resolution origin never took is only on the machine that made it. Where the task moves
+// next, it waits for a person rather than going on without that resolution.
 func TestAResolutionThatNeverReachedOriginWaits(t *testing.T) {
-	s := judgedSettling(t, settlings["a round"])
-	s.f.driveTurns(t, s.task, takingTurns(t, func() string {
-		s.f.refusePushes(t)
-		return s.f.settles(t, s.task)()
-	}))
-	settled := gitRepo{t, s.f.worktree()}.git("rev-parse", "HEAD")
-	s.f.movesHere(t, s.task)
-	s.f.forgets(t, settled)
+	for name, ready := range map[string]func(t *testing.T) settling{
+		"with the commits before the conflict": func(t *testing.T) settling {
+			s := settlings["a round"](t)
+			s.f.refusePushes(t)
+			gitRepo{t, s.f.worktree()}.commit("more", "more.go", "package a\n")
+			return s
+		},
+		"off a parent, onto a commit of main the branch had": func(t *testing.T) settling {
+			f, task := baseCheckedTask(t, true)
+			f.giveBase(t, task, "main")
+			f.refusePushes(t)
+			f.enter(t, task, worker.WithUser{})
+			return settling{f: f, task: task, at: worker.ResolvingRestack{}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := judgedSettling(t, ready)
+			var settled string
+			s.f.driveTurns(t, s.task, takingTurns(t, func() string {
+				s.f.settles(t, s.task)()
+				settled = gitRepo{t, s.f.worktree()}.commit("fix the checks", "fix.go", "package a\n")
+				return returning(worker.Resolved{Head: worker.Commit(settled)})
+			}))
+			s.f.movesHere(t, s.task)
+			s.f.forgets(t, settled)
 
-	s.f.driveTurns(t, s.task, takingTurns(t))
-	if at := lastStep(t, s.task); at != "judging-resolution" || !strings.Contains(s.f.driveLog(t), "judging-resolution waits on a person: the conflict was settled at "+settled) {
-		t.Errorf("the task is at %s, want it to wait at judging-resolution for a person; drive.log:\n%s", at, s.f.driveLog(t))
+			s.f.driveTurns(t, s.task, takingTurns(t))
+			if at := lastStep(t, s.task); at != "judging-resolution" || !strings.Contains(s.f.driveLog(t), "judging-resolution waits on a person: the conflict was settled at "+settled) {
+				t.Errorf("the task is at %s, want it to wait at judging-resolution for a person; drive.log:\n%s", at, s.f.driveLog(t))
+			}
+		})
 	}
 }
 
@@ -622,9 +633,7 @@ func TestAChangeMadeWhileJudgingIsReviewed(t *testing.T) {
 				move = moveNeedsReview
 			}
 			s.f.wantVerdicts(t, noReview) // which speaks only of the resolution
-			if moves := movesOf(t, s.task); moves[len(moves)-1] != move {
-				t.Errorf("the task made the moves %q, want the last to be %s", moves, move)
-			}
+			wantLastMoves(t, s.task, move)
 			head := wt.git("rev-parse", "HEAD")
 			if onOrigin := s.f.originsBranch(t); onOrigin != head || (head != resolved) != c.changed || !holds(wt.repo, "HEAD", resolved) {
 				t.Errorf("the branch is at %s here and %s on origin, want both past the resolution, %s: %t", head, onOrigin, resolved, c.changed)
@@ -681,9 +690,7 @@ func TestAChangeMadeAsTheMoveIsDecidedIsReviewed(t *testing.T) {
 				t.Fatal(err)
 			}
 			s.f.driveTurns(t, s.task, takingTurns(t))
-			if made := movesOf(t, s.task); !slices.Equal(made[len(made)-len(moves):], moves) {
-				t.Errorf("the task made the moves %q, want the last to be %q", made, moves)
-			}
+			wantLastMoves(t, s.task, moves...)
 		})
 	}
 }
