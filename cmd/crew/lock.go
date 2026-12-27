@@ -21,7 +21,8 @@ package main
 // hooks. A command makes such a call without it, then takes it and checks the
 // ledger again before it records what it decided. crew upgrade, crew host,
 // crew pause and crew project add hold it across them on purpose, and so does
-// launchSession, to close the process of a session it resumes or replaces.
+// launchSession, to close the process of a session it resumes or replaces, and
+// the driver's first hand-over, to mark the PR ready (handOver).
 
 import (
 	"errors"

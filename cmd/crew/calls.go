@@ -78,6 +78,9 @@ var (
 	summaryLimit = limit{after: 30 * time.Second}
 	// gh: one request, or a few.
 	ghLimit = limit{after: time.Minute}
+	// gh pr ready, which crew runs with the ledger lock held. Even with the
+	// stopGrace, it ends within the 30 seconds other commands wait for the lock.
+	readyLimit = limit{after: 20 * time.Second}
 	// gh api --paginate: a request a page, on a PR with hundreds of comments.
 	ghPagesLimit = limit{after: 5 * time.Minute}
 	// gh pr view --web, which opens a PR in the browser. It may start the

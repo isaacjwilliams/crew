@@ -46,7 +46,13 @@ func isRefusal(move string) bool { return strings.HasPrefix(move, "Refused") }
 // leaves the lead to hear it twice, never not at all. When the second check refuses,
 // the comments stay, and the next hand-over edits them and tells the lead.
 //
-// It doesn't tell the user which fixes no review read, or mark the PR ready yet.
+// The first hand-over marks the PR ready when it should (marksReady), once
+// nothing refuses it any more. That's the one write to GitHub it makes with the
+// ledger lock held: without it, the records could change meanwhile, and the
+// user would have a ready PR whose hand-over crew then refused. It's safe to
+// repeat, so a driver stopped after it leaves the next one to make the move.
+//
+// It doesn't tell the user which fixes no review read yet.
 func (d driver) handOver(step worker.HandingOver) error {
 	if err := d.evidenceOnOrigin(); err != nil {
 		return err
@@ -87,6 +93,12 @@ func (d driver) handOver(step worker.HandingOver) error {
 		}
 		passes := reviewPasses(records)
 		if edit == written && reflect.DeepEqual(passes, told) {
+			if d.marksReady(records) {
+				var said bytes.Buffer
+				if err := p.markPRReady(edit.url, &said); err != nil {
+					return waitOn(said.Bytes(), err)
+				}
+			}
 			for _, line := range news {
 				d.recordNews(taskProjectDir(d.task), line)
 			}
@@ -107,6 +119,19 @@ func (d driver) handOver(step worker.HandingOver) error {
 			told = passes
 		}
 	}
+}
+
+// marksReady says whether the hand-over of a task with these records marks its PR
+// ready: the first one does, when pr_mode is ready. A PR that's a draft after that
+// is one the user made a draft again. When the last review's findings were still
+// being fixed, its pass ran out of reviews, and the PR stays a draft for the user
+// to judge.
+func (d driver) marksReady(records []Record) bool {
+	if d.task.Get("pr_mode") != "ready" || handedOverIn(records) {
+		return false
+	}
+	reviews := recordedReviews(records)
+	return len(reviews) == 0 || !reviews[len(reviews)-1].fixedMustOrShouldFix()
 }
 
 // readyToHandOver makes crew hand-over's checks, and gives the body the records

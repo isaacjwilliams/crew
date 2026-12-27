@@ -215,6 +215,65 @@ func TestAFirstRunIsReviewedAsItsSettingsAllow(t *testing.T) {
 	}
 }
 
+// However a first run's pass ends, the task is handed over with nothing asked. The PR
+// is marked ready unless the pass ran out of reviews while still fixing, whatever the
+// gates needed after it.
+func TestEachEndOfAFirstRunsPassIsHandedOver(t *testing.T) {
+	settled := []string{"RefusedEvidence", "AllHeldNoPR", moveHandedOver}
+	gateFixed := []string{"RefusedEvidence", "SomeFailed", "Fixed", "AllHeldNoPR", moveHandedOver}
+	for name, c := range map[string]struct {
+		limit string
+		turns func(wt gitRepo) []func() string // after the PR's text
+		calls []string
+		moves []string
+		draft bool
+	}{
+		"clean, once it fixed what it found": {"2",
+			func(wt gitRepo) []func() string {
+				return []func() string{reports(mustFix), settles(wt, mustFix, "Fix 1"), reports(), gathersHere(wt)}
+			},
+			[]string{"reviewing", "addressing-review", "reviewing", "gathering-evidence"},
+			slices.Concat([]string{"Found", "ReviewAgain", "Clean"}, settled), false},
+		"still fixing": {"1",
+			func(wt gitRepo) []func() string {
+				return []func() string{reports(mustFix), settles(wt, mustFix, "Fix 1"), gathersHere(wt)}
+			},
+			[]string{"reviewing", "addressing-review", "gathering-evidence"},
+			slices.Concat([]string{"Found", "OutOfBudget"}, settled), true},
+		"still fixing, then a gate failed": {"1",
+			func(wt gitRepo) []func() string {
+				return []func() string{reports(mustFix), settles(wt, mustFix, "Fix 1"), gathersHere(wt, 2), fixes(wt, commitsAFix, ""), gathersHere(wt)}
+			},
+			[]string{"reviewing", "addressing-review", "gathering-evidence", "fixing-evidence", "gathering-evidence"},
+			slices.Concat([]string{"Found", "OutOfBudget"}, gateFixed), true},
+		"clean, then a gate failed": {"1",
+			func(wt gitRepo) []func() string {
+				return []func() string{reports(nitpick), settles(wt, nitpick, "Fix 1"), gathersHere(wt, 2), fixes(wt, commitsAFix, ""), gathersHere(wt)}
+			},
+			[]string{"reviewing", "addressing-review", "gathering-evidence", "fixing-evidence", "gathering-evidence"},
+			slices.Concat([]string{"Found", "Clean"}, gateFixed), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, wt := firstRunTask(t, c.limit)
+			before := len(recordsAfter(t, task, 0))
+			turns := append([]func() string{writesPR}, c.turns(wt)...)
+			f.drivesToTheUser(t, task, takingTurns(t, turns...), append([]string{"opening-pr"}, c.calls...)...)
+			var moves []string
+			for _, r := range recordsAfter(t, task, before) {
+				if s := r.Stepped(); s != nil {
+					moves = append(moves, s.Move)
+				}
+			}
+			if want := append([]string{moveOpened}, c.moves...); !slices.Equal(moves, want) {
+				t.Errorf("the task made the moves %q, want %q", moves, want)
+			}
+			if draft := f.fakes.gh.PRs[0].Draft; draft != c.draft {
+				t.Errorf("the PR is a draft: %t, want %t", draft, c.draft)
+			}
+		})
+	}
+}
+
 // With pr_mode none, a first run has nothing to review or mark ready.
 func TestAFirstRunWithNoPRIsHandedOverUnreviewed(t *testing.T) {
 	f, task, wt := unreviewedTask(t, "2")
