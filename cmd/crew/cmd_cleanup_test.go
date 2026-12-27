@@ -10,6 +10,10 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
+	"github.com/isaacjwilliams/crew/cmd/crew/proc"
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
 // When claude agents can't list the sessions, crew can't tell whether the
@@ -91,6 +95,57 @@ func TestCleanupLeavesTheWorktreeWhileAnotherCrewCommandWorksInIt(t *testing.T) 
 	}
 	if !isDir(f.worktree()) {
 		t.Error("cleanup removed the worktree")
+	}
+}
+
+// While a driven task's driver or call runs, cleanup leaves the worktree, --force or
+// not, and says why. Once they're gone it cleans up.
+func TestCleanupLeavesTheWorktreeWhileTheTasksDriverOrCallRuns(t *testing.T) {
+	for name, c := range map[string]struct {
+		runs func(t *testing.T, f testCrew, task Task) (ends func())
+		why  string // CALL stands for the call's ID
+	}{
+		"its driver": {func(t *testing.T, f testCrew, task Task) func() {
+			held, err := f.driverLock(task)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return func() { held.Close() }
+		}, "its driver is still running"},
+		"a call its driver left": {func(t *testing.T, f testCrew, task Task) func() {
+			a := watched(t, agenttest.Holds())
+			f.leaveACall(t, task, a, func() {})
+			return func() { endAll(a.started[0].Group) }
+		}, "its call CALL is still running"},
+		"a call crew can't look for": {func(t *testing.T, f testCrew, task Task) func() {
+			f.leaveACall(t, task, watched(t, agenttest.Returns(foundNone)), func() {})
+			callGroupRunning = func(proc.Group) ([]int, error) { return nil, errors.New("systemd is gone") }
+			return func() { callGroupRunning = func(proc.Group) ([]int, error) { return nil, nil } }
+		}, "crew can't tell whether its call CALL is still running: systemd is gone"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			allowGroups(t)
+			task := f.enter(t, implemented(t, f.task(t)), worker.Observing{})
+			ends := c.runs(t, f, task)
+			end(t, task, Merged)
+
+			why := c.why
+			if call, started := lastDriverRecord(recordsAfter(t, task, 0), func(r Record) bool { return r.Called() != nil }); started {
+				why = strings.ReplaceAll(why, "CALL", call.ID)
+			}
+			for _, args := range [][]string{{testTask}, {testTask, "--force"}} {
+				out, stays := f.cleanupWith(t, args...)
+				f.unlock()
+				if want := "crew: 001-task: worktree stays: " + why + "\n"; !stays || out != want || !isDir(f.worktree()) {
+					t.Errorf("cleanup %v said %q, want %q and the worktree left", args, out, want)
+				}
+			}
+			ends()
+			if out, stays := f.cleanupWith(t, testTask); stays || isDir(f.worktree()) {
+				t.Errorf("cleanup left the worktree once nothing ran: %s", out)
+			}
+		})
 	}
 }
 

@@ -335,6 +335,32 @@ func TestTickStartsADriverForACallWhoseDriverDied(t *testing.T) {
 	}
 }
 
+// A merge while the driver's call runs: the driver that runs ends it all, and the tick
+// leaves the worktree to it. Once it's gone, a later tick cleans up.
+func TestTickLeavesTheWorktreeOfAMergedTaskToItsDriver(t *testing.T) {
+	f, task := at(worker.Observing{})(t)
+	held, err := f.driverLock(task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	end(t, task, Merged)
+
+	said := watchTerminal(t)
+	f.tick(t)
+	if out, want := said(), "001-task: worktree stays: its driver is still running"; !strings.Contains(out, want) || !isDir(f.worktree()) {
+		t.Errorf("crew tick says\n%s\nwant %q, and the worktree left", out, want)
+	}
+
+	held.Close()
+	f.startsADriver(t, task)
+	f.driveTurns(t, task, takingTurns(t))
+	said = watchTerminal(t)
+	f.tick(t)
+	if out, want := said(), "001-task: merged; worktree cleaned up"; !strings.Contains(out, want) || isDir(f.worktree()) {
+		t.Errorf("crew tick says\n%s\nwant %q, and the worktree gone", out, want)
+	}
+}
+
 func TestTickStartsNoDriverBesideAnother(t *testing.T) {
 	f, task := at(worker.Observing{})(t)
 	held, err := f.driverLock(task)
