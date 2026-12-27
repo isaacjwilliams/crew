@@ -79,12 +79,19 @@ func (d driver) readPRComments() (prComments, error) {
 // holdsReplyTo says whether crew's reply to the comment with this key is on the
 // PR.
 func (onPR prComments) holdsReplyTo(key string) bool {
+	_, there := onPR.crewsOwn(replyTag(key))
+	return there
+}
+
+// crewsOwn is the comment on the PR that crew posted with this hidden tag, if it's
+// there.
+func (onPR prComments) crewsOwn(tag string) (cm prComment, there bool) {
 	for _, cm := range onPR.byKey {
-		if cm.whose(onPR.me) == "me" && strings.Contains(cm.Body, replyTag(key)) {
-			return true
+		if cm.whose(onPR.me) == "me" && strings.Contains(cm.Body, tag) {
+			return cm, true
 		}
 	}
-	return false
+	return prComment{}, false
 }
 
 // replyTag marks crew's reply to the comment with this key. It's hidden, and

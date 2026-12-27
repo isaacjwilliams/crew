@@ -13,14 +13,35 @@ import (
 
 // Whole passes of automated review, driven until the task waits on the user.
 
-// handedOverTask is prTask's, handed over and waiting on the user. Its passes run
-// up to limit reviews, by Claude alone. The one after its PR was opened ran the
-// reviews numbered up to ran, all on the branch as it is.
+// handedOverTask is unreviewedTask's, handed over and waiting on the user. The pass
+// after its PR was opened ran the reviews numbered up to ran, all on the branch as
+// it is.
 func handedOverTask(t *testing.T, limit string, ran int) (testCrew, Task, gitRepo) {
+	t.Helper()
+	f, task, wt := unreviewedTask(t, limit)
+	if ran > 0 {
+		f.moves(t, task, moveOpened, worker.Reviewing{Review: 1})
+	}
+	ranReviews(t, task, wt, ran)
+	return f, f.enter(t, task, worker.WithUser{}), wt
+}
+
+// ranReviews records the reviews numbered up to ran, all clean and on the branch as
+// it is.
+func ranReviews(t *testing.T, task Task, wt gitRepo, ran int) {
+	t.Helper()
+	fork, head := wt.git("rev-parse", "origin/main"), wt.git("rev-parse", "HEAD")
+	for n := range ran {
+		add(t, task, Record{Payload: &AutomatedReview{Number: n + 1, From: fork, Fork: fork, Head: head, Reviewers: []string{reviewerClaude}}})
+	}
+}
+
+// unreviewedTask is prTask's, with all a hand-over needs but a review. Its passes run
+// up to limit reviews, by Claude alone.
+func unreviewedTask(t *testing.T, limit string) (testCrew, Task, gitRepo) {
 	t.Helper()
 	nothingLeftRunning(t)
 	f, task, sha := prTask(t)
-	wt := gitRepo{t, f.worktree()}
 	f.fakes.onSleep = time.Sleep // the reviewer's call waits its turn at the ledger lock
 	f.fakes.gh.Login = "isaac"
 	f.fakes.gh.Comments = []fakeComment{{ID: 5, Login: "isaac"}, {ID: 8, Login: "isaac"}, {ID: 9, Login: "isaac"}}
@@ -28,14 +49,7 @@ func handedOverTask(t *testing.T, limit string, ran int) (testCrew, Task, gitRep
 	f.recordAll(t, task, sha)
 	f.setting(t, "AUTO_REVIEWS="+limit)
 	f.set(t, task, "auto_review", "yes", "pr_mode", "ready")
-	if ran > 0 {
-		f.moves(t, task, moveOpened, worker.Reviewing{Review: 1})
-	}
-	fork := wt.git("rev-parse", "origin/main")
-	for n := range ran {
-		add(t, task, Record{Payload: &AutomatedReview{Number: n + 1, From: fork, Fork: fork, Head: sha, Reviewers: []string{reviewerClaude}}})
-	}
-	return f, f.enter(t, task, worker.WithUser{}), wt
+	return f, task, gitRepo{t, f.worktree()}
 }
 
 // asked records a round with the user's requests for a review.

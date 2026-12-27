@@ -1,0 +1,424 @@
+package main
+
+import (
+	"fmt"
+	"regexp"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
+)
+
+// The settings that say where a pass's end is told.
+var (
+	summaryOn   = []string{"REVIEW_SUMMARY=yes"}
+	repliesOnly = []string{"REVIEW_SUMMARY=no", "REPLY_TO_THREADS=yes"}
+	leadOnly    = []string{"REVIEW_SUMMARY=no", "REPLY_TO_THREADS=no"}
+)
+
+// toldOf is what has been said of the task's passes: by the comments on the PR,
+// each as its tag and its count of the reviews, and in the news a lead heard.
+type toldOf struct{ onPR, lead []string }
+
+// tells sets the settings, and starts a lead that hears what happens from now on.
+func (f testCrew) tells(t *testing.T, settings []string) {
+	t.Helper()
+	for _, s := range settings {
+		f.setting(t, s)
+	}
+	f.leadNews("lead", "p", false, 10000)
+}
+
+// wantTold checks what the PR says of the task's passes, and what the lead has
+// heard of them since it was last checked.
+func (f testCrew) wantTold(t *testing.T, want toldOf) {
+	t.Helper()
+	tag := regexp.MustCompile(`<!-- crew (?:review-summary|reply): (.*) -->`)
+	counted := regexp.MustCompile(`\d+ (?:more )?automated reviews? [^.]*\.`)
+	var got toldOf
+	for _, cm := range f.fakes.gh.Comments {
+		if says := counted.FindString(cm.Body); says != "" {
+			got.onPR = append(got.onPR, tag.FindStringSubmatch(cm.Body)[1]+": "+says)
+		}
+	}
+	for _, line := range strings.Split(f.leadNews("lead", "p", false, 10000), "\n") {
+		if _, says, passes := strings.Cut(line, testTask+": a pass of automated review "); passes {
+			got.lead = append(got.lead, says)
+		}
+	}
+	if !slices.Equal(got.onPR, want.onPR) {
+		t.Errorf("the PR says %q, want %q", got.onPR, want.onPR)
+	}
+	if !slices.Equal(got.lead, want.lead) {
+		t.Errorf("the lead heard %q, want %q; drive.log holds\n%s", got.lead, want.lead, f.driveLog(t))
+	}
+}
+
+// takenUp has comment 8 ask for a review, and the task's next pass take that up.
+func takenUp(t *testing.T, task Task) {
+	t.Helper()
+	asked(t, task, 1, "comment 8")
+	data, err := worker.Data(worker.Reviewing{Review: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	add(t, task, Record{Payload: &Stepped{Step: worker.Reviewing{}.Name(), Move: moveReviewAsked, Round: 1, Data: data}})
+}
+
+// endedClean is what the lead hears of a pass of these reviews that ended clean.
+func endedClean(reviews string) string {
+	return "(" + reviews + ") ended clean. " + seeFindings
+}
+
+const seeFindings = "crew show " + testTask + " gives each finding, and what's left for the user."
+
+// Whoever asked for a pass learns once that it ended, where they look.
+func TestARequestIsAnsweredWhereItsRequesterLooks(t *testing.T) {
+	heard := []string{endedClean("review 1")}
+	summary := []string{"review 1: 1 automated review ran on this PR."}
+	for name, c := range map[string]struct {
+		settings, requests []string
+		want               toldOf
+	}{
+		"a PR comment, with summaries":             {summaryOn, []string{"comment 8"}, toldOf{onPR: summary}},
+		"crew review, with summaries":              {summaryOn, []string{"crew review"}, toldOf{onPR: summary}},
+		"a PR comment, with replies":               {repliesOnly, []string{"comment 8"}, toldOf{[]string{"comment 8: 1 automated review ran on this PR."}, heard}},
+		"crew review, with replies":                {repliesOnly, []string{"crew review"}, toldOf{nil, heard}},
+		"a PR comment, with neither":               {leadOnly, []string{"comment 8"}, toldOf{nil, heard}},
+		"crew review, with neither":                {leadOnly, []string{"crew review"}, toldOf{nil, heard}},
+		"two PR comments and crew review together": {repliesOnly, []string{"comment 8", "crew review", "comment 9"}, toldOf{[]string{"comment 8: 1 automated review ran on this PR.", "comment 9: 1 automated review ran on this PR."}, heard}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, _ := handedOverTask(t, "3", 0)
+			f.tells(t, c.settings)
+			for i, request := range c.requests {
+				asked(t, task, i+1, request)
+			}
+			f.drivesToTheUser(t, task, takingTurns(t, reports()), "reviewing")
+			f.wantTold(t, c.want)
+		})
+	}
+}
+
+// A request made while a pass runs is answered by the pass that takes it up.
+func TestARequestMadeDuringAPassIsAnsweredByTheNext(t *testing.T) {
+	f, task, _ := handedOverTask(t, "3", 0)
+	f.tells(t, repliesOnly)
+	asked(t, task, 1, "comment 8")
+	f.drivesToTheUser(t, task, takingTurns(t, func() string {
+		asked(t, task, 2, "comment 9")
+		return claudeReports()
+	}, func() string {
+		f.wantTold(t, toldOf{[]string{"comment 8: 1 automated review ran on this PR."}, []string{endedClean("review 1")}})
+		return claudeReports()
+	}), "reviewing", "reviewing")
+	f.wantTold(t, toldOf{
+		[]string{"comment 8: 1 automated review ran on this PR.", "comment 9: 1 automated review ran on this PR."},
+		[]string{endedClean("review 2")}})
+}
+
+// Each pass is told of once: a first run's, then one the user asks for. A later
+// review in that pass, of a gate's fix, brings what was said of it up to date, and
+// a hand-over with no new review says nothing more.
+func TestWhatWasSaidOfAPassStaysTrueOfIt(t *testing.T) {
+	const first = "review 1: 1 automated review ran before this PR was ready for you."
+	for name, c := range map[string]struct {
+		settings                      []string
+		firstRun, asked, reviewedMore []string // what the PR says after each
+		leadHears                     bool
+	}{
+		"in summaries": {summaryOn,
+			[]string{first},
+			[]string{first, "review 2: 1 more automated review of this PR ran since the last summary."},
+			[]string{first, "review 2: 2 more automated reviews of this PR ran since the last summary."}, false},
+		"in replies": {repliesOnly, nil,
+			[]string{"comment 8: 1 automated review ran on this PR."},
+			[]string{"comment 8: 2 automated reviews ran on this PR."}, true},
+		"to the lead alone": {leadOnly, nil, nil, nil, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, wt := unreviewedTask(t, "2")
+			f.tells(t, c.settings)
+			hears := func(reviews string) []string {
+				if !c.leadHears {
+					return nil
+				}
+				return []string{endedClean(reviews)}
+			}
+			f.enter(t, task, worker.OpeningPR{})
+			f.moves(t, task, moveOpened, worker.Reviewing{Review: 1})
+			f.drivesToTheUser(t, task, takingTurns(t, reports()), "reviewing")
+			f.wantTold(t, toldOf{c.firstRun, hears("review 1")})
+
+			asked(t, task, 1, "comment 8")
+			f.drivesToTheUser(t, task, takingTurns(t, reports()), "reviewing")
+			f.wantTold(t, toldOf{c.asked, hears("review 2")})
+
+			commented(t, task, 2, convo("5", "Rename it."))
+			f.drivesToTheUser(t, task, takingTurns(t, renames(wt), gathersHere(wt, 2), fixes(wt, commitsAFix, ""), gathersHere(wt), reports()),
+				"answering", "gathering-evidence", "fixing-evidence", "gathering-evidence", "reviewing")
+			f.wantTold(t, toldOf{c.reviewedMore, hears("reviews 2 and 3")})
+
+			commented(t, task, 3, convo("9", "Why?"))
+			answers := replying("9")
+			// This agent can't resume the last round's session, so the call starts afresh.
+			f.drivesToTheUser(t, task, takingTurns(t, answers, answers), "answering", "answering")
+			f.wantTold(t, toldOf{c.reviewedMore, nil})
+		})
+	}
+}
+
+// A judge can have the PR reviewed again before the pass the user asked for is
+// handed over. Each pass that ran a review is told of, and the user is answered,
+// by the judge's pass when the one they asked for never ran a review.
+func TestAPassAJudgeFollowsIsStillToldOf(t *testing.T) {
+	const second = "review 2: 1 more automated review of this PR ran since the last summary."
+	answer := []string{"comment 8: 1 automated review ran on this PR."}
+	for name, c := range map[string]struct {
+		settings []string
+		ran      bool // the pass the user asked for ran its review
+		want     toldOf
+	}{
+		"in summaries":                  {summaryOn, true, toldOf{onPR: []string{"review 1: 1 automated review ran on this PR.", second}}},
+		"in replies":                    {repliesOnly, true, toldOf{answer, []string{endedClean("review 1"), endedClean("review 2")}}},
+		"in summaries, before a review": {summaryOn, false, toldOf{onPR: []string{"review 1: 1 automated review ran on this PR."}}},
+		"in replies, before a review":   {repliesOnly, false, toldOf{answer, []string{endedClean("review 1")}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, wt := handedOverTask(t, "3", 0)
+			f.tells(t, c.settings)
+			takenUp(t, task)
+			var at worker.BaseChecked = worker.Reviewing{Review: 1}
+			if c.ran {
+				ranReviews(t, task, wt, 1)
+				at = worker.HandingOver{}
+				f.moves(t, task, "Clean", at)
+			}
+			f.judgesAConflict(t, task, at, moveNeedsReview)
+			f.drivesToTheUser(t, task, takingTurns(t, gathersHere(wt), reports()), "gathering-evidence", "reviewing")
+			f.wantTold(t, c.want)
+		})
+	}
+}
+
+// A hand-over with no review by the driver's own passes has nothing to tell.
+func TestAHandOverWithNoPassTellsOfNone(t *testing.T) {
+	for name, ran := range map[string]int{"no review at all": 0, "reviews from before the driver": 2} {
+		for _, settings := range [][]string{summaryOn, repliesOnly} {
+			t.Run(name+", "+settings[0], func(t *testing.T) {
+				f, task, wt := unreviewedTask(t, "3")
+				f.tells(t, settings)
+				f.set(t, task, "auto_review", "no")
+				ranReviews(t, task, wt, ran)
+				f.enter(t, task, worker.HandingOver{})
+				f.drivesToTheUser(t, task, takingTurns(t))
+				f.wantTold(t, toldOf{})
+			})
+		}
+	}
+}
+
+// A reply says how many reviews ran, how they ended, and what came of what they
+// found.
+func TestAReplySaysWhatCameOfThePass(t *testing.T) {
+	f, task, wt := handedOverTask(t, "1", 0)
+	f.tells(t, repliesOnly)
+	f.fakes.gh.Comments[1].Body = "Review it again, please."
+	asked(t, task, 1, "comment 8")
+	f.drivesToTheUser(t, task, takingTurns(t, reports(mustFix), settles(wt, mustFix, "Fix 1"), gathersHere(wt)),
+		"reviewing", "addressing-review", "gathering-evidence")
+	want := attribution + "\n\n> [Comment](u8): Review it again, please.\n\n" +
+		"1 automated review ran on this PR. Review didn't settle after 1 review, so this PR isn't ready yet. The latest fixes haven't been reviewed again.\n\n" +
+		"**Fixed**\n- [must fix] It crashes (" + shortSHA(wt.git("rev-parse", "HEAD")) + ")\n\n" +
+		replyTag("comment 8") + "\n" + replyMarker
+	if got := f.fakes.gh.Comments[len(f.fakes.gh.Comments)-1].Body; got != want {
+		t.Errorf("the reply is\n%s\nwant\n%s", got, want)
+	}
+	f.wantTold(t, toldOf{[]string{"comment 8: 1 automated review ran on this PR."},
+		[]string{"(review 1) ended while still fixing, and none of them read the last fixes. " + seeFindings}})
+}
+
+// The lead hears of a pass whose last review the Claude reviewer couldn't finish
+// as incomplete, not clean.
+func TestAPassTheClaudeReviewerDidntFinishIsIncomplete(t *testing.T) {
+	b := &summaryRecords{t: t}
+	b.review(wholePR(1, claude))
+	b.review(failing(sinceLast(2, claude), claude))
+	want := testTask + ": a pass of automated review (reviews 1 and 2) ended incomplete, since the Claude reviewer couldn't finish the last one. " + seeFindings
+	if got := passFrom(b.rs, 1, false).news(newTestCrew(t, "git").task(t)); got != want {
+		t.Errorf("the lead hears %q, want %q", got, want)
+	}
+}
+
+// A driver stopped as it tells of a pass leaves the next one to tell of it, with
+// one comment on the PR. The lead hears of it once, or twice when the stop came
+// between its news and the move.
+func TestAStopWhileTellingOfAPassTellsItOnce(t *testing.T) {
+	for where, stop := range map[string]struct {
+		at     func(t *testing.T, f testCrew, task Task)
+		before int // the comments it had posted
+		heard  int
+	}{
+		"before the comment": {func(_ *testing.T, f testCrew, _ Task) {
+			f.fakes.gh.Refuses = func(string) string {
+				f.fakes.gh.Refuses = nil
+				runtime.Goexit()
+				return ""
+			}
+		}, 0, 1},
+		"as GitHub takes it": {func(_ *testing.T, f testCrew, _ Task) {
+			f.fakes.gh.Posted = func() {
+				f.fakes.gh.Posted = nil
+				runtime.Goexit()
+			}
+		}, 1, 1},
+		"before the move": {func(t *testing.T, f testCrew, task Task) {
+			f.fakes.gh.Posted = func() {
+				f.fakes.gh.Posted = nil
+				failWrite(t, task.RecordsPath(), 1)
+			}
+		}, 1, 2},
+	} {
+		for name, c := range map[string]struct {
+			settings []string
+			says     string
+			hears    bool
+		}{
+			"a summary": {summaryOn, "review 1: 1 automated review ran on this PR.", false},
+			"a reply":   {repliesOnly, "comment 8: 1 automated review ran on this PR.", true},
+		} {
+			t.Run(name+", "+where, func(t *testing.T) {
+				f, task, wt := handedOverTask(t, "3", 0)
+				f.tells(t, c.settings)
+				takenUp(t, task)
+				ranReviews(t, task, wt, 1)
+				f.moves(t, task, "Clean", worker.HandingOver{})
+				already := len(f.fakes.gh.Comments)
+				stop.at(t, f, task)
+				a := takingTurns(t)
+				f.driveUntilDead(task, a)
+				if got, at := len(f.fakes.gh.Comments)-already, lastStep(t, task); got != stop.before || at != "handing-over" {
+					t.Fatalf("the driver stopped at %s with %d comments posted, want handing-over with %d", at, got, stop.before)
+				}
+
+				f.drivesToTheUser(t, task, a)
+				want := toldOf{onPR: []string{c.says}}
+				if c.hears {
+					want.lead = slices.Repeat([]string{endedClean("review 1")}, stop.heard)
+				}
+				f.wantTold(t, want)
+			})
+		}
+	}
+}
+
+// A pass GitHub will never take word of holds up no hand-over, and the lead hears
+// how it ended and why the PR doesn't say.
+func TestAPassGitHubNeverTakesWordOfReachesTheLead(t *testing.T) {
+	locked := func(f testCrew) {
+		f.fakes.gh.Refuses = func(string) string { return "gh: Unable to create comment because issue is locked. (HTTP 403)" }
+	}
+	const isLocked = "the PR's conversation is locked."
+	tooLong := func(testCrew) {}
+	for name, c := range map[string]struct {
+		settings []string
+		breaks   func(f testCrew)
+		title    string // of what the review found
+		why      string
+	}{
+		"a summary, the conversation locked": {summaryOn, locked, "A typo", "crew gave up on posting its summary: " + isLocked},
+		"a reply, the conversation locked":   {repliesOnly, locked, "A typo", "crew gave up on replying to comment 8: " + isLocked},
+		"a summary, its text too long":       {summaryOn, tooLong, strings.Repeat("界", 65536), "characters long, and GitHub takes 65536."},
+		"a reply, its text too long":         {repliesOnly, tooLong, strings.Repeat("界", 65536), "characters long, and GitHub takes 65536."},
+		"a reply, its comment deleted": {repliesOnly, func(f testCrew) {
+			f.fakes.gh.Comments = slices.Delete(f.fakes.gh.Comments, 1, 2)
+		}, "A typo", "crew gave up on replying to comment 8: the comment is no longer on the PR."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, wt := handedOverTask(t, "3", 0)
+			f.tells(t, c.settings)
+			asked(t, task, 1, "comment 8")
+			found := nitpick
+			found.Title = c.title
+			f.drivesToTheUser(t, task, takingTurns(t, func() string {
+				c.breaks(f)
+				return claudeReports(found)
+			}, settles(wt, found, "Fix 1"), gathersHere(wt)), "reviewing", "addressing-review", "gathering-evidence")
+			news := f.leadNews("lead", "p", false, 10000)
+			for _, want := range []string{endedClean("review 1"), c.why} {
+				if !strings.Contains(news, want) {
+					t.Errorf("the lead heard\n%s\nwant %q", news, want)
+				}
+			}
+			f.wantTold(t, toldOf{})
+		})
+	}
+}
+
+// The user can delete what crew said of a pass. A later review of the pass posts
+// it no second time, whether the comment went before crew read the PR or since.
+func TestADeletedWordOfAPassIsNotPostedAgain(t *testing.T) {
+	deletes := func(f testCrew) {
+		f.fakes.gh.Comments = slices.DeleteFunc(f.fakes.gh.Comments, func(cm fakeComment) bool { return strings.Contains(cm.Body, "automated review") })
+	}
+	for when, c := range map[string]struct {
+		deleted func(f testCrew)
+		why     string
+	}{
+		"before crew reads the PR": {deletes, "its comment from an earlier hand-over isn't on the PR."},
+		"as crew edits it": {func(f testCrew) {
+			f.fakes.gh.Refuses = func(body string) string {
+				if strings.Contains(body, "2 automated reviews") {
+					deletes(f)
+				}
+				return ""
+			}
+		}, "its comment is no longer on the PR."},
+	} {
+		for what, settings := range map[string][]string{"posting its summary": summaryOn, "replying to comment 8": repliesOnly} {
+			t.Run(fmt.Sprintf("%s, %s", what, when), func(t *testing.T) {
+				f, task, wt := handedOverTask(t, "2", 0)
+				asked(t, task, 1, "comment 8")
+				f.tells(t, settings)
+				f.drivesToTheUser(t, task, takingTurns(t, reports()), "reviewing")
+				f.leadNews("lead", "p", false, 10000)
+				c.deleted(f)
+
+				commented(t, task, 2, convo("5", "Rename it."))
+				f.drivesToTheUser(t, task, takingTurns(t, renames(wt), gathersHere(wt, 2), fixes(wt, commitsAFix, ""), gathersHere(wt), reports()),
+					"answering", "gathering-evidence", "fixing-evidence", "gathering-evidence", "reviewing")
+				f.wantTold(t, toldOf{lead: []string{endedClean("reviews 1 and 2") + " crew gave up on " + what + ": " + c.why}})
+			})
+		}
+	}
+}
+
+// While GitHub can't take word of a pass, the hand-over waits for it.
+func TestAHandOverWaitsToTellOfItsPass(t *testing.T) {
+	for name, c := range map[string]struct {
+		settings []string
+		want     toldOf
+	}{
+		"a summary": {summaryOn, toldOf{onPR: []string{"review 1: 1 automated review ran on this PR."}}},
+		"a reply":   {repliesOnly, toldOf{[]string{"comment 8: 1 automated review ran on this PR."}, []string{endedClean("review 1")}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, _ := handedOverTask(t, "3", 0)
+			f.tells(t, c.settings)
+			asked(t, task, 1, "comment 8")
+			f.fakes.gh.Refuses = func(string) string { return "gh: Bad Gateway (HTTP 502)" }
+			a := takingTurns(t, reports())
+			if err := f.drive(task, a, stepPrompt); err != nil {
+				t.Fatal(err)
+			}
+			wantSteps(t, task, "reviewing 1", "handing-over")
+			f.wantTold(t, toldOf{})
+
+			f.fakes.gh.Refuses = nil
+			f.drivesToTheUser(t, task, a)
+			f.wantTold(t, c.want)
+		})
+	}
+}
