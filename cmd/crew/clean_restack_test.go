@@ -123,12 +123,14 @@ func (f testCrew) parent() Task {
 	return Task{Doc{f.path("projects", "p", "tasks", parentTask+".md")}}
 }
 
-// The ways a parent moves that a clean restack follows: each moves it, and
-// gives back the commit and the base the task's branch belongs on now.
-var parentMoves = []struct {
+// A parentMove is a way a parent moves that a clean restack follows: move moves
+// it, and gives back the commit and the base the task's branch belongs on now.
+type parentMove struct {
 	name string
 	move func(t *testing.T, f testCrew) (onto, base string)
-}{
+}
+
+var parentMoves = []parentMove{
 	{"a parent that got new commits", func(t *testing.T, f testCrew) (string, string) {
 		f.pushFromElsewhere(t, parentBranch, "parent3.go", "package a // the parent's third\n")
 		return gitRepo{t, f.origin}.git("rev-parse", parentBranch), parentBranch
@@ -151,18 +153,17 @@ var parentMoves = []struct {
 	}},
 }
 
-// allParentMoves is parentMoves, and a merge that leaves the parent's branch on
-// origin, where git still finds the task's branch starting on it.
-var allParentMoves = append(slices.Clone(parentMoves), struct {
-	name string
-	move func(t *testing.T, f testCrew) (onto, base string)
-}{"a parent squash-merged whose branch origin keeps", func(t *testing.T, f testCrew) (string, string) {
+// squashMergedBranchKept is a merge that leaves the parent's branch on origin,
+// where git still finds the task's branch starting on it.
+var squashMergedBranchKept = parentMove{"a parent squash-merged whose branch origin keeps", func(t *testing.T, f testCrew) (string, string) {
 	f.pushFromElsewhere(t, "main", "parent.go", "package a // the parent's first\n", "parent2.go", "package a // the parent's second\n")
 	if err := f.parent().SetStatus(Merged, "crew sync"); err != nil {
 		t.Fatal(err)
 	}
 	return gitRepo{t, f.origin}.git("rev-parse", "main"), "main"
-}})
+}}
+
+var allParentMoves = append(slices.Clone(parentMoves), squashMergedBranchKept)
 
 // restack runs crew restack on the task, and gives back the ledger lock it
 // may have kept.
@@ -1596,9 +1597,9 @@ func countPushes(t *testing.T, f testCrew) func() int {
 // own meanwhile: a parent squash-merged while origin keeps its branch is the
 // case where it would, so every stop has that one.
 func TestATickFinishesARestackCrewWasStoppedIn(t *testing.T) {
-	for i, s := range crewRestackStops {
-		moves := allParentMoves[len(parentMoves):] // the squash merge
-		if i == 0 || i == 5 {                      // before any rebase, and once origin had it
+	for _, s := range crewRestackStops {
+		moves := []parentMove{squashMergedBranchKept}
+		if s.everyMove {
 			moves = allParentMoves
 		}
 		for _, m := range moves {
