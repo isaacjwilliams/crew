@@ -138,11 +138,12 @@ func sinceLastReview(records []Record) (since sinceReview, ok bool) {
 	return since, driven && since.review.Number > 0
 }
 
-// madeForCIOrComments are those of own, the branch's commits, that it gained at those of
-// steps whose work goes to the user without a review, by design. The branch was at a step's Head as it began and
-// at the next one's as it ended, or at head for the last. When crew can't load the step, or
-// this clone lacks one of those heads, as it can after a rebase on another host, what was
-// made then is named with the rest: no review has read it either.
+// madeForCIOrComments says which of the branch's commits (own) were made at a step that
+// works on red CI or on comments. That work goes to the user without a review, by design.
+//
+// A step's commits are those the branch gained between its Head and the next step's, or
+// head for the last. Some can't be told: crew may not load the step, or this clone may lack
+// one of those heads after a rebase on another host. They're named as unread, which they are.
 func madeForCIOrComments(t Task, steps []*Stepped, head string, own []Patch) (map[string]bool, error) {
 	made := map[string]bool{}
 	for i, s := range steps {
