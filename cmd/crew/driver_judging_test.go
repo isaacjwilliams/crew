@@ -235,7 +235,7 @@ func TestChecksDue(t *testing.T) {
 		"evidence from before the change": {nil, judge},
 		"evidence with a flaw":            {evidenceWith(func(e *CriterionEvidence) { e.Failed = true }), string(flawFailed)},
 		"it's for other words":            {evidenceWith(func(e *CriterionEvidence) { e.Wording = "It scrolls." }), "The criterion's words may have changed since its evidence."},
-		"its commit is gone":              {evidenceWith(func(e *CriterionEvidence) { e.Commit = strings.Repeat("a", 40) }), "The commit its check ran on can't be compared with the branch."},
+		"its commit is gone":              {evidenceWith(func(e *CriterionEvidence) { e.Commit = strings.Repeat("a", 40) }), "The commit its evidence is from can't be compared with the branch."},
 		"there's no PR to say it on": {func(t *testing.T, f testCrew, task Task) {
 			f.set(t, task, "pr", "", "pr_mode", "none")
 		}, "There's no PR to say on that its evidence is from an earlier commit."},

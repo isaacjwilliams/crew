@@ -1,7 +1,7 @@
 package main
 
 // The PR comment that says which criteria's evidence crew kept after the branch
-// changed, and which had theirs gathered again.
+// changed, and which had theirs gathered after it.
 
 import (
 	"fmt"
@@ -57,8 +57,8 @@ func (d driver) postOnce(text, tag string) (never string, err error) {
 }
 
 // comment is what the PR is told of a judging: the commits the change spans, the
-// criteria whose evidence was kept, and those whose evidence was gathered again, each
-// by its first line then and with why.
+// criteria whose evidence was kept, and those whose evidence was gathered after the
+// change, each by its first line then and with why.
 func (j *EvidenceJudged) comment(records []Record) string {
 	var from, kept, again []string
 	for _, v := range j.Verdicts {
@@ -84,7 +84,7 @@ func (j *EvidenceJudged) comment(records []Record) string {
 		text = append(text, "Kept as it was: a model judged that the change doesn't affect it.", strings.Join(kept, "\n"))
 	}
 	if len(again) > 0 {
-		text = append(text, "Gathered again on the changed branch:", strings.Join(again, "\n"))
+		text = append(text, "Gathered on the changed branch:", strings.Join(again, "\n"))
 	}
 	if len(kept) > 0 {
 		text = append(text, "To have kept evidence gathered again, say so in a comment.")

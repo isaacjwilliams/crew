@@ -158,7 +158,7 @@ func TestARefusedHandOverMovesTheTaskAndLeavesItsPR(t *testing.T) {
 }
 
 // A conflict settled since the evidence was gathered refuses none of it, while it's
-// still for the work the branch has: what the settling could affect was judged.
+// still for the work the branch has.
 func TestAHandOverTakesEvidenceFromBeforeASettledConflict(t *testing.T) {
 	f, task, sha := prTask(t)
 	f.recordAll(t, task, sha)

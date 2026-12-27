@@ -78,8 +78,8 @@ func TestTheLeadHearsOfAJudgingThePRCantBeToldOf(t *testing.T) {
 	}
 }
 
-// The comment gives each criterion judged, as kept or gathered again, with the commit
-// its evidence is from and why. It says no check ran, since a user check may not have.
+// The comment gives each criterion judged, as kept or not, with the commit its
+// evidence is from and why. It never says that a check ran: a user check may not have.
 // It says how to overrule crew when anything was kept. It notifies nobody, whatever the
 // judge wrote.
 func TestJudgingComment(t *testing.T) {
@@ -95,7 +95,7 @@ func TestJudgingComment(t *testing.T) {
 	}
 
 	both := comment(kept, again)
-	keptPart, againPart, _ := strings.Cut(both, "Gathered again on the changed branch")
+	keptPart, againPart, _ := strings.Cut(both, "Gathered on the changed branch")
 	for part, holds := range map[string][]string{
 		keptPart:  {now, "a model judged", "It pages.", then, "It only changes the guide, as @\u200bsam asked. &lt;!-- x -->"},
 		againPart: {"User check: it looks right.", now, "sort.go changed.", "To have kept evidence gathered again, say so in a comment."},

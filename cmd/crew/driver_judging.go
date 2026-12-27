@@ -62,7 +62,7 @@ func checksDue(t Task, records []Record) ([]dueCheck, error) {
 		case e.Wording != words: // crew record-evidence keeps no words, so its evidence can't be shown to be for these
 			why = "The criterion's words may have changed since its evidence."
 		case err != nil:
-			why = "The commit its check ran on can't be compared with the branch."
+			why = "The commit its evidence is from can't be compared with the branch."
 		case holds:
 			continue
 		case t.PR() == "" && t.Get("pr_mode") == "none":
