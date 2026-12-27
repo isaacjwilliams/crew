@@ -250,8 +250,8 @@ func TestHowAPassEnded(t *testing.T) {
 	}
 }
 
-// The summary of a clean pass counts the commits no review has read. It lists the commits no review
-// has read only where the PR's body doesn't, and otherwise says that the body does.
+// The summary of a clean pass counts the commits no review has read. It lists them only
+// where the PR's body doesn't, and otherwise says that the body does.
 func TestPassSummaryTellsOfTheCommitsNoReviewRead(t *testing.T) {
 	fix := func(subject string) unreadCommit { return unreadCommit{commit: "abc12345", subject: subject} }
 	one, two := unreadWork{review: 1, commits: []unreadCommit{fix("Guard it")}}, unreadWork{review: 1, commits: []unreadCommit{fix("Guard it"), fix("Sort it")}}
