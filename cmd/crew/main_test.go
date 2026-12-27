@@ -166,11 +166,11 @@ func recordSteps(t *testing.T) func() []string {
 	t.Setenv("CREW_TEST_STEPS", steps)
 	return func() []string {
 		b, err := os.ReadFile(steps)
-		if os.IsNotExist(err) {
-			return nil
-		}
-		if err != nil {
+		if err != nil && !os.IsNotExist(err) {
 			t.Fatal(err)
+		}
+		if len(b) == 0 { // a step makes the file before it writes its line
+			return nil
 		}
 		return strings.Split(strings.TrimSpace(string(b)), "\n")
 	}

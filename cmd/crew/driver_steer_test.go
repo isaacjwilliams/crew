@@ -502,7 +502,7 @@ func TestAStopHoldsTheTaskUntilARelease(t *testing.T) {
 			}
 
 			wantSaid(t, f.steerNow(task, a, doRelease), task.ID()+" is released, and goes on at "+c.step.Name())
-			waitUntil(t, "the release started a driver", func() bool { return slices.Contains(steps(), "drive "+task.ID()) })
+			waitUntil(t, "the release started a driver", func() bool { return slices.Contains(steps(), "drive "+task.Path) })
 			if err := f.driveWith(task, a); err != nil {
 				t.Fatal(err)
 			}
@@ -633,7 +633,7 @@ func TestAReleaseReachesADriverThatIsExiting(t *testing.T) {
 	}
 	wantSaid(t, release(), task.ID()+" is released, and goes on at "+step.Name())
 	wantMoves(t, task, moveStop, moveReleased, "Asked")
-	if ran := steps(); slices.Contains(ran, "drive "+task.ID()) {
+	if ran := steps(); slices.Contains(ran, "drive "+task.Path) {
 		t.Errorf("the release started %q, want the driver that runs to go on", ran)
 	}
 }
@@ -670,7 +670,7 @@ func TestASendBackKeepsADriverFromExiting(t *testing.T) {
 	if err := <-sent; err != nil {
 		t.Fatal(err)
 	}
-	if ran := started(); slices.Contains(ran, "drive "+task.ID()) {
+	if ran := started(); slices.Contains(ran, "drive "+task.Path) {
 		t.Errorf("the send-back started %q, want the driver that runs to go on", ran)
 	}
 }

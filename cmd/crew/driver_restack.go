@@ -17,12 +17,14 @@ const (
 	moveBaseChanged = "BaseChanged"
 )
 
-// followBase is the move of a task that's with the user to where its base went,
-// or nil when it has nowhere to go for now. When only its PR moves, it says why
-// too, for what leads hear of it (baseMoveNews). It goes by what crew last read of
-// origin and GitHub: the step it enters reads them again. The branch comes first,
-// since its restack takes the PR along, so a restack that has to wait keeps the
-// PR where it is too. A move waits, and drive.log says why:
+// baseMove is the move of a task that's with the user to where its base went, and why,
+// or nil when it has nowhere to go for now. given is the base someone gave it and its
+// branch has yet to follow, if any. What git shows of the two is recorded first
+// (recordItsBase). When only the PR moves, it says why too, for what leads hear of it
+// (baseMoveNews). It only reads, and goes by what crew last read of origin and GitHub:
+// the step it enters reads them again. The branch comes first, since its restack takes
+// the PR along, so a restack that has to wait keeps the PR where it is too. The error is
+// a wait:
 //   - while the parent waits for its own restack: the branch would move twice;
 //   - while origin has no branch to move onto;
 //   - when the parent was abandoned, until the lead gives the task another base;
@@ -35,28 +37,8 @@ const (
 // It never makes the last such move again (unlessLast), except to a base someone
 // gave the task while its branch is off it (settleGivenBase): the calls on record say
 // when that move has to wait.
-func (d driver) followBase(records []Record, step worker.WithUser) (*stepMove, string, error) {
-	p, err := d.loadProject(d.task.Project())
-	if err != nil {
-		return nil, "", err
-	}
-	defer d.unlock()
-	if err := d.lock(); err != nil {
-		return nil, "", err
-	}
-	if !d.task.Status().InFlight() {
-		return nil, "", nil // its PR merged, say, and GitHub deleted its branch
-	}
-	// Someone may have moved the branch there by hand: its PR can follow it then.
-	given, err := d.settleGivenBase(p)
-	if err != nil {
-		return nil, "", err
-	}
-	t, idx, repo := d.task, d.branches(p.Name), p.Repo()
-	waits := func(format string, args ...any) (*stepMove, string, error) {
-		d.noteWait("the move to the task's base waits", fmt.Errorf(format, args...))
-		return nil, "", nil
-	}
+func (d driver) baseMove(p *Project, idx Branches, records []Record, step worker.WithUser, given *givenBase) (*stepMove, string, error) {
+	t, repo := d.task, p.Repo()
 	reason := idx.restackReason(t, repo)
 	// A branch that may hold another task's commits has to move, stacked or not.
 	if given != nil && (given.stacked || given.moved) {
@@ -67,18 +49,18 @@ func (d driver) followBase(records []Record, step worker.WithUser) (*stepMove, s
 		target := idx.restackTarget(t, repo)
 		switch {
 		case abandoned:
-			return waits("%s was abandoned; give the task another base with 'crew set %s base <branch>'", gone.ID(), t.ID())
+			return nil, "", personWait(fmt.Sprintf("%s was abandoned; give the task another base with 'crew set %s base <branch>'", gone.ID(), t.ID()))
 		case target == "":
-			return waits("%s, and origin has no branch %s", reason, idx.effectiveBase(t))
+			return nil, "", originWait(fmt.Sprintf("%s, and origin has no branch %s", reason, idx.effectiveBase(t)))
 		case idx.parentNeedsRestack(t, repo):
-			return waits("%s, and %s needs a restack of its own first", reason, t.Base())
+			return nil, "", wait{"its parent's restack", fmt.Sprintf("%s, and %s needs a restack of its own first", reason, t.Base())}
 		case given != nil:
 			off, err := d.offBaseGiven(p, given)
 			if err != nil {
 				return nil, "", err
 			}
 			if given.waitsForSomeone(off.rebase, repo) {
-				return waits("%w", leftOffBase(t))
+				return nil, "", leftOffBase(t)
 			}
 			// It needs no unlessLast: the step ends with the branch on its base, or
 			// with a call on record (BaseCall), which waitsForSomeone reads.
@@ -91,7 +73,7 @@ func (d driver) followBase(records []Record, step worker.WithUser) (*stepMove, s
 		return nil, "", nil
 	}
 	if !idx.prCanFollow(t, repo) {
-		return waits("%s, but the branch holds commits %s lacks besides the task's own; moving it takes judgment", reason, t.Base())
+		return nil, "", personWait(fmt.Sprintf("%s, but the branch holds commits %s lacks besides the task's own; moving it takes judgment", reason, t.Base()))
 	}
 	return unlessLast(records, stepMove{moveBaseChanged, step.BaseChanged(idx.effectiveBase(t))}, reason)
 }
@@ -179,12 +161,15 @@ func (d driver) retargetStep(step worker.Retargeting) error {
 	})
 }
 
-// retargetIfReady points the task's PR at its base (retargetToBase) if that
-// brings only the task's own commits there (prCanFollow).
+// retargetIfReady points the task's PR at its base (retargetToBase) if the branch is on
+// it, and that brings only the task's own commits there (prCanFollow).
 func (d driver) retargetIfReady(p *Project) error {
 	defer d.unlock()
 	if err := d.lock(); err != nil {
 		return err
+	}
+	if given, err := d.settleGivenBase(p); given != nil || err != nil {
+		return err // someone gave the task another base since the step began, which the base check follows
 	}
 	if !d.branches(p.Name).prCanFollow(d.task, p.Repo()) {
 		return nil

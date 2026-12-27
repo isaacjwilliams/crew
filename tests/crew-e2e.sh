@@ -3851,4 +3851,26 @@ in_flight "$DT"; sh=$(crew show "$DT")
 check "show gives the task's status history, oldest change first, just before its Log" \
   '[[ $sh == *"$NL## Status history$NL- ready ("*" by crew ready)$NL- working ("*" by crew dispatch)$NL$NL## Log$NL"* ]]'
 
+# End to end: a task on the state machine, a spike whose one call asks a question. crew tick starts
+# its driver in a process that outlives the tick, and why a driver failed is in the task's drive.log.
+DR=$(new_in_flight "Driven by the tick" --kind spike); DRI=$(basename "$DR" .md); DW=$(dirname "$DR")
+DL=$L/runs/$(basename "$PD")/$DRI/drive.log
+drivers() { pgrep -f "crew-[^ ]* drive $DR\$"; }   # their pids
+record_as "$DR" "crew drive" stepped "$(jq -nc --arg head "$(git -C "$(crew get "$DR" worktree)" rev-parse HEAD)" '{step: "trying", move: "dispatch", head: $head}')"
+echo '{"question":"Which port?"}' >"$HOME/call-returns"; touch "$HOME/call-hold"
+out=$(crew tick 2>&1); crew tick >/dev/null 2>&1
+wait_for '(($(recorded "$DR" called) && $(drivers | wc -l) == 1))'; driver=$(drivers)
+check "crew tick starts a task's driver and returns while its call runs, and a tick right after it adds no second one" \
+  '[[ $out == *"$DRI: its driver started"* && -n $driver && $(recorded "$DR" called) == 1 && $(recorded "$DR" call_ended) == 0 ]]'
+chmod a-w "$DW"; rm "$HOME/call-hold"; wait_for '[[ -z $(drivers) ]]'; chmod u+w "$DW"
+check "a driver that can't record how its call ended says why in the task's drive.log" \
+  '[[ $(recorded "$DR" call_ended) == 0 ]] && grep -q "^crew: .*: permission denied" "$DL"'
+crew tick >/dev/null 2>&1; wait_for '[[ $(recorded "$DR" stepped) == 2 && -z $(drivers) ]]'
+check "the next tick's driver takes that call's return, with no call of its own" \
+  '[[ $(recorded "$DR" called) == 1 && $(recorded "$DR" call_ended) == 1 ]] && grep -q "^$DRI: Asked, now blocked" "$DL"'
+record_as "$DR" "crew drive" stepped '{"step": "waiting", "move": "dispatch"}'
+crew tick >/dev/null 2>&1; wait_for '[[ $(tail -n 1 "$DL") == "crew: "* ]]'
+check "so does a driver that can't load the task's step" 'tail -n 1 "$DL" | grep -q "^crew: .*waiting"'
+rm "$HOME/call-returns"
+
 summary crew-e2e

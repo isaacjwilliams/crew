@@ -14,9 +14,9 @@ import (
 // entered the step, and the last one (lastDriverRecord) is the step the task is in.
 //
 // The driver writes the stepped, called and call_ended records, and no command
-// starts it yet. The one other writer is crew dismiss, whose stepped record moves
-// a spike from WithReader to Delivered. It writes none for a spike with no step
-// on record.
+// writes a task's first stepped record yet. The one other writer is crew dismiss,
+// whose stepped record moves a spike from WithReader to Delivered. It writes none
+// for a spike with no step on record.
 type Stepped struct {
 	Step  string `json:"step"`            // the step's Name
 	Move  string `json:"move"`            // the move's name ("Implemented"), or "dispatch" for the first (worker.CheckMove)

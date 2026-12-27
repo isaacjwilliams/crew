@@ -36,6 +36,24 @@ func (d driver) needsJudging(c worker.Conflict, next worker.Step) (bool, error) 
 	return d.workChangedSince(string(c.Was)), nil
 }
 
+// reviewWhatCantBeJudged moves the task on to a review of its branch when this machine
+// can't get the commits a judge would compare (canJudge). moved is whether it did. This is
+// part of the step's work, since canJudge may fetch: what a driver does next is chosen by
+// reading alone (nextWork).
+func (d driver) reviewWhatCantBeJudged(p taskPlace, judging worker.JudgingResolution) (moved bool, err error) {
+	// Read first, so a commit made after this is new to the next step.
+	head, err := branchHead(d.task)
+	if err != nil {
+		return false, d.moveNotRecorded(judging, err)
+	}
+	can, err := d.canJudge(p.records, judging)
+	if err != nil || can {
+		return false, err
+	}
+	d.printf("%s: this machine can't get the commits a judge would compare, so a review reads the branch instead\n", d.task.ID())
+	return true, d.ownMoveAt(head, judging, stepMove{moveNeedsReview, judging.NeedsReview(worker.ResolutionJudged{})}, "", nil)
+}
+
 // canJudge says whether this machine has the two commits the judge's diff compares: the
 // branch as it was before the conflict, and as it was settled. Once a rebase is pushed,
 // only the machine that made it still has the commits it replaced. A settled branch that

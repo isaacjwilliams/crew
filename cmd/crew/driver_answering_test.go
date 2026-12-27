@@ -324,7 +324,7 @@ func TestANoteToAHandedOverTaskIsAnsweredInARound(t *testing.T) {
 			f.fakes.ran = nil
 
 			f.noteTo(t, task, c.sentBack, testNote)
-			waitUntil(t, "the note started a driver", func() bool { return slices.Contains(started(), "drive "+task.ID()) })
+			waitUntil(t, "the note started a driver", func() bool { return slices.Contains(started(), "drive "+task.Path) })
 			a := takingTurns(t, func() string {
 				if c.commits {
 					wt.commit("Mind the gap", "b.go", "package a\n")

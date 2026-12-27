@@ -48,6 +48,9 @@ case "$1 $2" in
       done
       exit
     fi
+    # `show --property ControlGroup --value UNIT`: a call's scope. The systemd-run
+    # stub makes none, so it's always gone.
+    [[ $4 == ControlGroup ]] && { echo; exit; }
     # `show UNIT -p <properties>` prints how the unit's last run ended, all of it
     # whatever properties were asked for.
     if [[ $5 != Environment ]]; then
