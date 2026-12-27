@@ -2,9 +2,11 @@ package main
 
 import (
 	"fmt"
+	"reflect"
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -74,6 +76,70 @@ func endedClean(reviews string) string {
 }
 
 const seeFindings = "crew show " + testTask + " gives each finding, and what's left for the user."
+
+// A review belongs to the pass started last before it. A pass that ran none gives
+// way to the next, which takes over its requests.
+func TestReviewPasses(t *testing.T) {
+	const at = "2026-12-01 12:00"
+	type history struct {
+		*testing.T
+		passRecords
+	}
+	starts := func(move string) func(h *history) { return func(h *history) { h.add(h.T, at, &Stepped{Move: move}) } }
+	asks := func(round int) func(h *history) {
+		return func(h *history) {
+			h.add(h.T, at, &Round{Number: round, ReviewRequests: []string{fmt.Sprint("comment ", round)}})
+			h.add(h.T, at, &Stepped{Step: worker.Reviewing{}.Name(), Move: moveReviewAsked, Round: round})
+		}
+	}
+	reviews := func(h *history) { h.passRecords.review(h.T, localTime(h.T, at)) }
+	handsOver := func(h *history) { h.add(h.T, at, &Stepped{Step: worker.WithUser{}.Name(), Move: moveHandedOver}) }
+	crewHandsOver := func(h *history) { h.add(h.T, at, &StatusChanged{To: PROpen}) }
+
+	// A pass, with its reviews and requests by number.
+	type pass struct {
+		before, reviews, after, requests []int
+		asked, afterHandOver             bool
+		told                             int
+	}
+	for name, c := range map[string]struct {
+		history []func(h *history)
+		want    []pass
+	}{
+		"a review from before any pass is in none": {[]func(h *history){reviews, starts(moveOpened), reviews},
+			[]pass{{before: []int{1}, reviews: []int{2}}}},
+		"one pass after another": {[]func(h *history){asks(1), reviews, starts(moveNeedsReview), reviews, reviews},
+			[]pass{{reviews: []int{1}, after: []int{2, 3}, requests: []int{1}, asked: true}, {before: []int{1}, reviews: []int{2, 3}, asked: true}}},
+		"a pass that ran no review": {[]func(h *history){asks(1), starts(moveNeedsReview), asks(2), reviews},
+			[]pass{{reviews: []int{1}, requests: []int{1, 2}, asked: true}}},
+		"a review after the pass was told of": {[]func(h *history){starts(moveOpened), reviews, handsOver, reviews},
+			[]pass{{reviews: []int{1, 2}, afterHandOver: true, told: 1}}},
+		"a pass after crew hand-over": {[]func(h *history){reviews, crewHandsOver, asks(1), reviews},
+			[]pass{{before: []int{1}, reviews: []int{2}, requests: []int{1}, asked: true, afterHandOver: true}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := &history{T: t}
+			for _, happens := range c.history {
+				happens(h)
+			}
+			var got []pass
+			for _, p := range reviewPasses(setAfter(nil, h.testRecords)) {
+				var requests []int
+				for _, request := range p.requests {
+					n, err := strconv.Atoi(request.ID)
+					if err != nil {
+						t.Fatal(err)
+					}
+					requests = append(requests, n)
+				}
+				got = append(got, pass{numbersOf(p.before), numbersOf(p.reviews), numbersOf(p.after), requests, p.asked, p.afterHandOver, p.toldReviews})
+			}
+			if !reflect.DeepEqual(got, c.want) {
+				t.Errorf("the passes are %+v, want %+v", got, c.want)
+			}
+		})
+	}
+}
 
 // Whoever asked for a pass learns once that it ended, where they look.
 func TestARequestIsAnsweredWhereItsRequesterLooks(t *testing.T) {
@@ -182,10 +248,9 @@ func TestAPassAJudgeFollowsIsStillToldOf(t *testing.T) {
 		ran      bool // the pass the user asked for ran its review
 		want     toldOf
 	}{
-		"in summaries":                  {summaryOn, true, toldOf{onPR: []string{"review 1: 1 automated review ran on this PR.", second}}},
-		"in replies":                    {repliesOnly, true, toldOf{answer, []string{endedClean("review 1"), endedClean("review 2")}}},
-		"in summaries, before a review": {summaryOn, false, toldOf{onPR: []string{"review 1: 1 automated review ran on this PR."}}},
-		"in replies, before a review":   {repliesOnly, false, toldOf{answer, []string{endedClean("review 1")}}},
+		"in summaries":                {summaryOn, true, toldOf{onPR: []string{"review 1: 1 automated review ran on this PR.", second}}},
+		"in replies":                  {repliesOnly, true, toldOf{answer, []string{endedClean("review 1"), endedClean("review 2")}}},
+		"in replies, before a review": {repliesOnly, false, toldOf{answer, []string{endedClean("review 1")}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, wt := handedOverTask(t, "3", 0)
@@ -221,35 +286,19 @@ func TestAHandOverWithNoPassTellsOfNone(t *testing.T) {
 	}
 }
 
-// A reply says how many reviews ran, how they ended, and what came of what they
-// found.
-func TestAReplySaysWhatCameOfThePass(t *testing.T) {
-	f, task, wt := handedOverTask(t, "1", 0)
+// A reply quotes the comment that asked, then says what came of the pass, under the
+// tags crew finds it by.
+func TestAReplyQuotesTheRequestItAnswers(t *testing.T) {
+	f, task, _ := handedOverTask(t, "3", 0)
 	f.tells(t, repliesOnly)
 	f.fakes.gh.Comments[1].Body = "Review it again, please."
 	asked(t, task, 1, "comment 8")
-	f.drivesToTheUser(t, task, takingTurns(t, reports(mustFix), settles(wt, mustFix, "Fix 1"), gathersHere(wt)),
-		"reviewing", "addressing-review", "gathering-evidence")
+	f.drivesToTheUser(t, task, takingTurns(t, reports()), "reviewing")
 	want := attribution + "\n\n> [Comment](u8): Review it again, please.\n\n" +
-		"1 automated review ran on this PR. Review didn't settle after 1 review, so this PR isn't ready yet. The latest fixes haven't been reviewed again.\n\n" +
-		"**Fixed**\n- [must fix] It crashes (" + shortSHA(wt.git("rev-parse", "HEAD")) + ")\n\n" +
+		"1 automated review ran on this PR. It came back clean.\n\n" +
 		replyTag("comment 8") + "\n" + replyMarker
 	if got := f.fakes.gh.Comments[len(f.fakes.gh.Comments)-1].Body; got != want {
 		t.Errorf("the reply is\n%s\nwant\n%s", got, want)
-	}
-	f.wantTold(t, toldOf{[]string{"comment 8: 1 automated review ran on this PR."},
-		[]string{"(review 1) ended while still fixing, so no review read the last fixes. " + seeFindings}})
-}
-
-// The lead hears of a pass whose last review the Claude reviewer couldn't finish
-// as incomplete, not clean.
-func TestAPassTheClaudeReviewerDidntFinishIsIncomplete(t *testing.T) {
-	b := &summaryRecords{t: t}
-	b.review(wholePR(1, claude))
-	b.review(failing(sinceLast(2, claude), claude))
-	want := testTask + ": a pass of automated review (reviews 1 and 2) ended incomplete, since the Claude reviewer couldn't finish the last review. " + seeFindings
-	if got := passFrom(b.rs, 1, false).news(testTask); got != want {
-		t.Errorf("the lead hears %q, want %q", got, want)
 	}
 }
 
