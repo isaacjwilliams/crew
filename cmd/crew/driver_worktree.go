@@ -3,9 +3,9 @@ package main
 // How the driver makes a task's worktree when it isn't on this machine: the task
 // moved here from another, say, or someone removed the folder
 // (plans/worker-state-machine.md, "Another machine"). A task gets one only when
-// the driver is about to work in it, or a stop or a release needs it to record its
-// move, which names the branch's head there. Until then git works on the task's
-// branch in the project's clone.
+// the driver is about to work in it or has commits to push from it, or a stop or a
+// release needs it to record its move, which names the branch's head there. Until
+// then git works on the task's branch in the project's clone.
 
 import (
 	"cmp"
@@ -17,15 +17,35 @@ import (
 // worktreeWait is the wait for a worktree crew can't make for now.
 func worktreeWait(why string) wait { return wait{"its worktree", why} }
 
+// personWait is the wait for a person to settle what crew's records don't.
+func personWait(why string) wait { return wait{"a person", why} }
+
 // worksInWorktree says whether the driver needs the worktree of the task at p
 // whatever it does there next: the task isn't over, and its step isn't a resting
-// one, or a restack is open. A path that moves a task on from a resting step
-// calls needWorktree itself.
+// one, or a restack is open. A push needs it too (lacksWorktree), and a path that
+// moves a task on from a resting step calls needWorktree itself.
 func worksInWorktree(p taskPlace) bool {
 	_, ongoing := p.step.(worker.Ongoing)
 	_, resting := p.step.(worker.Resting)
 	_, restacking := openRestack(p.records)
 	return ongoing && p.over == nil && (!resting || restacking)
+}
+
+// hasFinishedWorktree says whether the worktree the task has on record is on this
+// machine, and its setup here has finished. records are the task's.
+func (d driver) hasFinishedWorktree(p *Project, records []Record) bool {
+	_, unfinished := unfinishedWorktree(records, d.Host)
+	return !unfinished && p.isWorktree(d.task.Worktree())
+}
+
+// lacksWorktree says whether the task at place has something to do that needs its
+// worktree, a push included, and has no finished one here.
+func (d driver) lacksWorktree(place taskPlace) (bool, error) {
+	p, err := d.loadProject(d.task.Project())
+	if err != nil {
+		return false, err
+	}
+	return !d.hasFinishedWorktree(p, place.records) && (worksInWorktree(place) || d.hasWorkToPush(p, place)), nil
 }
 
 // needWorktree makes the task's worktree when it isn't on this machine. When it
@@ -40,10 +60,10 @@ func (d driver) needWorktree() error {
 	if err != nil {
 		return fail("%v", err)
 	}
-	begun, unfinished := unfinishedWorktree(records, d.Host) // begun is empty with none
-	if !unfinished && p.isWorktree(d.task.Worktree()) {
+	if d.hasFinishedWorktree(p, records) {
 		return nil
 	}
+	begun, unfinished := unfinishedWorktree(records, d.Host) // begun is empty with none
 	held, err := d.worktreeLock(p, d.task)
 	if err != nil {
 		return err
@@ -70,12 +90,20 @@ func (d driver) needWorktree() error {
 	if exists(wt) && !leftHere {
 		return worktreeWait(fmt.Sprintf("crew makes it at %s, and something else is there: move it or remove it", wt))
 	}
-	if leftHere {
+	stopped, restacking := openRestack(records)
+	// A restack crew was stopped in may have left it on no branch. Settling the
+	// restack puts it back on the task's.
+	if leftHere && !(restacking && detached(wt)) {
 		if err := onBranch(wt, d.task.Branch()); err != nil {
 			return worktreeWait(fmt.Sprintf("crew can't use %s: %v", wt, err))
 		}
 	}
-	if err := d.bringBranch(p); err != nil {
+	if restacking {
+		err = d.bringStoppedRestack(p, stopped)
+	} else {
+		err = d.bringBranch(p)
+	}
+	if err != nil {
 		return err
 	}
 	if leftHere {
@@ -128,11 +156,63 @@ func (d driver) bringBranch(p *Project) error {
 		return err
 	}
 	if diverged := waitIfDiverged(repo, branch, here, there); diverged != nil {
-		why := fmt.Sprintf("%s here and on origin differ, and crew can't tell how to bring them together: %v", branch, diverged)
-		if d.task.restacking() {
-			why += ". Or crew pushed it, in a restack it was stopped in"
-		}
-		return wait{"a person", why}
+		return personWait(fmt.Sprintf("%s here and on origin differ, and crew can't tell how to bring them together: %v", branch, diverged))
+	}
+	return nil
+}
+
+// bringStoppedRestack is bringBranch for a task whose restack crew was stopped in.
+// It leaves the branch here and origin's where they are, for settleRestack to bring
+// together in the worktree, and makes the one here from origin's when there's none.
+func (d driver) bringStoppedRestack(p *Project, stopped Item) error {
+	if err := d.fetch(); err != nil {
+		return err
+	}
+	repo, branch := p.Repo(), d.task.Branch()
+	if err := d.checkStoppedRestack(repo, stopped); err != nil {
+		return err
+	}
+	if hasBranch(repo, branch) {
+		return nil
+	}
+	if err := p.catchUpInClone(branch); err != nil {
+		return worktreeWait(err.Error())
+	}
+	return nil
+}
+
+// checkStoppedRestack waits for a person unless the record of stopped, a restack crew
+// was stopped in, says how to finish it. It does when the branch here and origin's, in
+// repo as last fetched, are each at the commit the rebase made or where the restack
+// found them: one has the rebase and the other can follow, or neither has and it can
+// be made again. The branch may also be missing here, as on another machine. When
+// origin lacks it too, its commits may be on the machine that had the task before.
+func (d driver) checkStoppedRestack(repo string, stopped Item) error {
+	rs, made, branch := stopped.Restack(), rebasedCommit(stopped), d.task.Branch()
+	unclear := func(format string, args ...any) error {
+		id, why := d.task.ID(), fmt.Sprintf(format, args...)
+		return personWait(fmt.Sprintf("crew was stopped in %s's restack, and its record doesn't say how to finish it: %s. Look at both branches, then run crew restack %s --tick: it settles the restack, or says what to do first, and drops no commits", id, why, id))
+	}
+	if !hasBranch(repo, branch) && !gitOK(repo, "show-ref", "--verify", "--quiet", "refs/remotes/origin/"+branch) {
+		return personWait(fmt.Sprintf("crew was stopped in %s's restack of %s, which it found at %s. The task's branch, %s, is neither here nor on origin: make it here again at its last commit, fetched from the machine that has it if this one doesn't", d.task.ID(), rs.Branch, rs.From, branch))
+	}
+	if branch != rs.Branch {
+		return unclear("it moved %s, and the task's branch is %s now", rs.Branch, branch)
+	}
+	if made != "" && !gitOK(repo, "cat-file", "-e", made+"^{commit}") {
+		return unclear("it made %s, a commit this machine doesn't have", made)
+	}
+	onRecord := func(tip string) bool { return tip != "" && (tip == rs.From || tip == made) }
+	here, _ := git(repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
+	there := rs.tipOnOrigin(repo)
+	// Origin's may also be behind where the restack found the branch here: then it has
+	// nothing of its own to lose. Only a base check starts with none on origin.
+	behind := here != "" && (holds(repo, rs.From, there) || there == "" && !pushesFirst(stopped.Record))
+	switch {
+	case here != "" && !onRecord(here):
+		return unclear("%s here is at %s, which it doesn't name", branch, here)
+	case !onRecord(there) && !behind:
+		return unclear("origin's %s is at %s, which it doesn't name", branch, cmp.Or(there, "no commit"))
 	}
 	return nil
 }

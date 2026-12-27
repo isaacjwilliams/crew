@@ -146,10 +146,20 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 		}
 		return false, d.lastMove(p)
 	}
-	if worksInWorktree(p) {
+	lacks, err := d.lacksWorktree(p)
+	if err != nil {
+		return false, err
+	}
+	if lacks {
 		if err := d.needWorktree(); err != nil {
 			return false, err
 		}
+		// drive's first sync had no worktree to push from. A restack crew was stopped in
+		// is settled first: the branch here may be the older one.
+		if _, restacking := openRestack(p.records); !restacking {
+			d.syncWithOrigin()
+		}
+		return false, nil
 	}
 	// Before anything the step does: its call starts in the worktree the restack
 	// left, and crew's own moves read the branch.
