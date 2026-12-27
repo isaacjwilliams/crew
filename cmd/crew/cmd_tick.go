@@ -111,6 +111,7 @@ func cmdTick(c *Crew, args []string) error {
 	c.step(nil, "mcp", "sync")
 	c.tickProjects(scope, news)
 	news.save()
+	c.tellAllOwedNews()
 	c.pruneNews()
 	// A catch-all for background pushes that failed, or that a crash cut short.
 	if gitOK(c.Home, "remote", "get-url", "origin") && !c.pushNow(os.Stderr) {

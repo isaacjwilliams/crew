@@ -439,7 +439,8 @@ func (d driver) write(msg string, change func(add func(Payload) Record) error) e
 // the ledger lock held. When it can't, it puts the records back as they were,
 // so nothing of them is left to land with another command's commit. It writes
 // nothing else itself. change may set a front-matter key that code outside the
-// driver reads (setKey). Lines for people come after the commit (list).
+// driver reads (setKey). Lines for people come after the commit (list), and so
+// does what leads hear of it (newsOf).
 func (d driver) record(msg string, change func(add func(Payload) Record) error) error {
 	records, err := d.task.Records()
 	if err != nil {
@@ -455,6 +456,19 @@ func (d driver) record(msg string, change func(add func(Payload) Record) error) 
 	if err != nil {
 		return err
 	}
+	moved, news := newsOf(d.task, records, added)
+	if news == "" {
+		return d.commitRecords(msg, added)
+	}
+	d.oweNews(d.task, moved.ID, news)
+	err = d.commitRecords(msg, added)
+	d.tellOwedNews(moved.ID)
+	return err
+}
+
+// commitRecords adds the records to the task and commits them, or puts the
+// records back as they were.
+func (d driver) commitRecords(msg string, added []Record) error {
 	path := d.task.RecordsPath()
 	before, err := os.ReadFile(path)
 	if err != nil {

@@ -425,9 +425,6 @@ func (d driver) move(step worker.Caller, ended CallEnded, got returned, kept boo
 	if err := d.leave(step, end, question, out); err != nil {
 		return cantRecord(err)
 	}
-	if got.news != nil {
-		d.recordNews(taskProjectDir(d.task), got.news(d.task))
-	}
 	return nil
 }
 

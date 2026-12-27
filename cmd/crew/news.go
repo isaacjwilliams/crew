@@ -6,14 +6,19 @@ package main
 //
 //	news/<day>.log      a line for each thing crew tick did, for each status a
 //	                    worker or goal lead set, and for each round of the
-//	                    user's review written past MAX_REVIEW_ROUNDS
+//	                    user's review written past MAX_REVIEW_ROUNDS,
+//	                    and for each move of a task's driver that's news
+//	                    (driver_news.go)
 //	news/held-back      what the last tick held back, and why
 //	news/sessions/<id>  what a lead's session has been told
+//	news/owed/<id>      the news of a move a task's driver is putting on
+//	                    record, until it's told (oweNews)
 //
 // Each file has a line per item, its fields separated by tabs: the day files
 // start with the time, then the project, then the text; the others start with
 // the project. A session's file has the time it last read the news on its
-// first line.
+// first line. An owed file is named for the move's record, and its one line has
+// the task between the project and the text.
 //
 // The lead's hooks (crew lead --hook) tell each session what's new since its
 // previous prompt: the lines written since, and what's held back that it hasn't
@@ -53,18 +58,81 @@ func (c *Crew) lockNews() (*os.File, error) {
 // recordNews adds a line to today's news. News is never worth failing a
 // command for, so a line that can't be written is only warned of.
 func (c *Crew) recordNews(project, text string) {
+	if err := c.addNews(project, text); err != nil {
+		warn("couldn't record news: %v", err)
+	}
+}
+
+// addNews is recordNews for a caller that does something about a line it
+// couldn't write.
+func (c *Crew) addNews(project, text string) error {
 	lock, err := c.lockNews()
-	if err == nil {
-		defer lock.Close()
-		now := time.Now()
-		var f *os.File
-		if f, err = openLog(c.path("news", now.Format(newsDay)+".log")); err == nil {
-			_, err = fmt.Fprintf(f, "%s\t%s\t%s\n", now.Format(time.RFC3339Nano), project, oneLine(text))
-			f.Close()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	now := time.Now()
+	f, err := openLog(c.path("news", now.Format(newsDay)+".log"))
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = fmt.Fprintf(f, "%s\t%s\t%s\n", now.Format(time.RFC3339Nano), project, oneLine(text))
+	return err
+}
+
+// oweNews keeps text, the news of a move of t, before record puts the move on
+// record. Once the move is recorded, or couldn't be, tellOwedNews settles it. A
+// driver stopped between the two leaves it for crew tick (tellAllOwedNews), so
+// the news of a move on record isn't lost. Call it with the ledger lock held
+// until the news is settled, so no tick takes the move for one never made.
+func (c *Crew) oweNews(t Task, record, text string) {
+	line := taskProjectDir(t) + "\t" + t.ID() + "\t" + oneLine(text) + "\n"
+	if err := replaceNewsFile(c.path("news", "owed", record), line); err != nil {
+		warn("couldn't keep the news of %s: %v", t.ID(), err)
+	}
+}
+
+// tellOwedNews tells the news kept for record if the record is on its task, and
+// drops it if not: that move was never made. While crew can't read the task's
+// records, or write the news, it keeps it for the next tick. Stopped before it
+// removes the file, it tells the news a second time. Call it with the ledger
+// lock held.
+func (c *Crew) tellOwedNews(record string) {
+	path := c.path("news", "owed", record)
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return // oweNews said it couldn't keep it
+	}
+	project, rest, _ := strings.Cut(strings.TrimSpace(string(b)), "\t")
+	id, text, _ := strings.Cut(rest, "\t")
+	records, err := Doc{c.path("projects", project, "tasks", id+".md")}.Records()
+	if err != nil {
+		warn("the news of %s waits: %v", id, err)
+		return
+	}
+	if slices.ContainsFunc(records, func(r Record) bool { return r.ID == record }) {
+		if err := c.addNews(project, text); err != nil {
+			warn("the news of %s waits: %v", id, err)
+			return
 		}
 	}
-	if err != nil {
-		warn("couldn't record news: %v", err)
+	os.Remove(path)
+}
+
+// tellAllOwedNews settles the news that drivers stopped on their way left.
+func (c *Crew) tellAllOwedNews() {
+	owed, _ := filepath.Glob(c.path("news", "owed", "*"))
+	if len(owed) == 0 {
+		return
+	}
+	defer c.unlock()
+	if err := c.lock(); err != nil {
+		warn("the news drivers left waits: %v", err)
+		return
+	}
+	for _, path := range owed {
+		c.tellOwedNews(filepath.Base(path))
 	}
 }
 
@@ -155,8 +223,8 @@ func replaceNewsFile(path, text string) error {
 	return err
 }
 
-// pruneNews removes the day files older than newsKept, and the files of the
-// sessions that haven't been prompted since.
+// pruneNews removes the day files older than newsKept, the files of the
+// sessions that haven't been prompted since, and news owed since before then.
 func (c *Crew) pruneNews() {
 	old := time.Now().Add(-newsKept)
 	days, _ := filepath.Glob(c.path("news", "*.log"))
@@ -166,9 +234,10 @@ func (c *Crew) pruneNews() {
 		}
 	}
 	sessions, _ := filepath.Glob(c.path("news", "sessions", "*"))
-	for _, s := range sessions {
-		if fi, err := os.Stat(s); err == nil && fi.ModTime().Before(old) {
-			os.Remove(s)
+	owed, _ := filepath.Glob(c.path("news", "owed", "*"))
+	for _, f := range append(sessions, owed...) {
+		if fi, err := os.Stat(f); err == nil && fi.ModTime().Before(old) {
+			os.Remove(f)
 		}
 	}
 }
