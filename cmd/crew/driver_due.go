@@ -83,27 +83,25 @@ func (d driver) nextWork(p *Project, idx Branches, at taskPlace) (driverWork, er
 	return next, nil
 }
 
-// tickDriver starts t's driver if it has something to do (driverDue) and none runs, and
-// says whether it did. It doesn't wait for the driver.
-func (c *Crew) tickDriver(p *Project, idx Branches, t Task) (started bool) {
+// tickDriver starts t's driver if it has something to do (driverDue) and none runs. It
+// doesn't wait for the driver.
+func (c *Crew) tickDriver(p *Project, idx Branches, t Task) {
 	if !t.stepStatus().driven || !c.driverDue(p, idx, t) {
-		return false
+		return
 	}
 	// This holds the lock for a moment, and a driver that starts just then exits. So once
 	// the lock was free, there's always one to start. On any other error, the driver fails
 	// too, and drive.log says why.
 	lock, err := c.driverLock(t)
 	if errors.Is(err, errLocked) {
-		return false
+		return
 	}
 	if err == nil {
 		lock.Close()
 	}
-	if !c.startDriver(t) {
-		return false
+	if c.startDriver(t) {
+		fmt.Printf("%s: its driver started\n", t.ID())
 	}
-	fmt.Printf("%s: its driver started\n", t.ID())
-	return true
 }
 
 // driverDue says whether a driver of t, a driven task, has something to do (nextWork)

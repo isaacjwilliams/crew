@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -254,6 +255,12 @@ func TestTickOnlyStartsTheDriverOfADrivenTask(t *testing.T) {
 			brokenListings[0].breaks(f.fakes)
 			return f, task
 		},
+		"a merge, with no listing of the sessions": func(t *testing.T) (testCrew, Task) {
+			f, task := atStep(worker.Observing{})(t)
+			end(t, task, Merged)
+			brokenListings[0].breaks(f.fakes)
+			return f, task
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task := made(t)
@@ -263,7 +270,8 @@ func TestTickOnlyStartsTheDriverOfADrivenTask(t *testing.T) {
 }
 
 // A merge while the driver's call runs: the driver that runs ends it all, and the tick
-// leaves the worktree to it. Once it's gone, a later tick cleans up.
+// leaves the worktree to it. Once it's gone, the next tick cleans up, whatever becomes of
+// the driver it starts for the last move.
 func TestTickLeavesTheWorktreeOfAMergedTaskToItsDriver(t *testing.T) {
 	f, task := atStep(worker.Observing{})(t)
 	held, err := f.driverLock(task)
@@ -279,12 +287,17 @@ func TestTickLeavesTheWorktreeOfAMergedTaskToItsDriver(t *testing.T) {
 	}
 
 	held.Close()
+	copies := reviewCopies(task)
+	if err := os.MkdirAll(copies, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	f.startsADriver(t, task)
+	if isDir(f.worktree()) || isDir(copies) {
+		t.Errorf("after the tick, the worktree is here: %v, and its copies for a review: %v; want both gone", isDir(f.worktree()), isDir(copies))
+	}
 	f.driveTurns(t, task, takingTurns(t))
-	said = watchTerminal(t)
-	f.tick(t)
-	if out, want := said(), "001-task: merged; worktree cleaned up"; !strings.Contains(out, want) || isDir(f.worktree()) {
-		t.Errorf("crew tick says\n%s\nwant %q, and the worktree gone", out, want)
+	if drivers := f.startsDrivers(t); len(drivers) > 0 {
+		t.Errorf("after the last move, the tick started the drivers %q, want none", drivers)
 	}
 }
 

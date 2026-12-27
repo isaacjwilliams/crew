@@ -149,11 +149,13 @@ func (c *Crew) tickProjects(scope string, news *tickNews) {
 			tasks = append(tasks, t)
 		}
 		// What only records goes first, and goes on whatever the listing says. So do the
-		// drivers: they start on what was just recorded.
-		driverStarted := map[string]bool{}
+		// drivers: they start on what was just recorded. A delivered task's waits for its
+		// cleanup (tickTask), unless there will be none.
 		for _, t := range tasks {
 			c.tickRecords(p, idx, t, news)
-			driverStarted[t.ID()] = c.tickDriver(p, idx, t)
+			if !t.Status().Delivered() || listErr != nil {
+				c.tickDriver(p, idx, t)
+			}
 		}
 		if listErr != nil {
 			news.heldBack(name, "crew tick sent workers and goal leads nothing, cleaned up no worktree, marked no task waiting on you, closed no goal and dispatched nothing, since crew %v", listErr)
@@ -164,11 +166,7 @@ func (c *Crew) tickProjects(scope string, news *tickNews) {
 		// saying so, until crew resume.
 		paused := p.Paused()
 		for _, t := range tasks {
-			// A driver that has just started may still need the worktree, so a later tick
-			// cleans it up. tickTask has nothing else for a driven task.
-			if !driverStarted[t.ID()] {
-				c.tickTask(p, idx, t, as, paused, news)
-			}
+			c.tickTask(p, idx, t, as, paused, news)
 		}
 		for _, g := range c.goals(name) {
 			c.tickGoal(p, g, as, paused, news)
@@ -355,6 +353,9 @@ func (c *Crew) tickTask(p *Project, idx Branches, t Task, as Agents, paused bool
 		if t.Worktree() != "" {
 			c.tickCleanup(p, t, news)
 		}
+		// After the cleanup, which a running driver holds up: with a driver that fails on
+		// every tick, it would never be done. A last move needs no worktree.
+		c.tickDriver(p, idx, t)
 		return
 	}
 	if !st.InFlight() || t.stepStatus().driven {

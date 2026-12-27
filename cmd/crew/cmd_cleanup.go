@@ -101,12 +101,12 @@ func cmdCleanup(c *Crew, args []string) error {
 }
 
 // cleanUp stops a task's worker, ends what it left running in its worktree,
-// removes the worktree, and deletes the branch of a task that delivered. It
-// says why when it leaves the worktree. While a driven task's driver or call
-// runs, it leaves it even with force. Each of those can wait a long time, on
-// the session, the processes or the worktree tool's hooks, so they run without
-// the ledger lock. t reads its file afresh for each value, so each check after
-// a wait sees the task as it is then.
+// removes the worktree and any copies made for a review, and deletes the branch
+// of a task that delivered. It says why when it leaves the worktree. While a
+// driven task's driver or call runs, it leaves it even with force. Each of those
+// can wait a long time, on the session, the processes or the worktree tool's
+// hooks, so they run without the ledger lock. t reads its file afresh for each
+// value, so each check after a wait sees the task as it is then.
 func (c *Crew) cleanUp(p *Project, t Task, force bool) (why string, err error) {
 	// Held until the worktree is gone, so no restack works in it and no session
 	// starts in it meanwhile. The worker it stops is the one on record now.
@@ -169,6 +169,11 @@ func (c *Crew) cleanUp(p *Project, t Task, force bool) (why string, err error) {
 			fmt.Fprintln(os.Stderr, refused)
 			return fmt.Sprintf("the worktree tool couldn't remove %s", dir), nil
 		}
+	}
+	// Found by the worktree on record, which goes next. A driver that died in a review
+	// left them.
+	if err := (driver{Crew: c, task: t}).dropReviewCopies(); err != nil {
+		return "", err
 	}
 	return c.recordCleanup(p, t, branch, removed)
 }
