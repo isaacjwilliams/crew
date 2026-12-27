@@ -96,6 +96,10 @@ func TestPassSummary(t *testing.T) {
 			b.review(failing(sinceLast(2, claude, codex), claude))
 		}, top + "2 automated reviews ran before this PR was ready for you. Each was by a Claude reviewer and Codex. The Claude reviewer didn't report in review 2, so Codex did that one alone. Review 1 read the whole PR, and the other only the commits since the last finished review. The Claude reviewer couldn't finish the last, so only Codex has seen the latest fixes.\n\n" +
 			"**Fixed**\n- [must fix] a nil map (abc1234)\n"},
+		{"the Claude reviewer couldn't finish the last, which had a must fix fixed", 1, func(b *summaryRecords) {
+			b.review(failing(wholePR(1, claude, codex), claude), fixed(SeverityMustFix, "a nil map"))
+		}, top + "1 automated review ran on this PR. It was by a Claude reviewer and Codex. The Claude reviewer didn't report, so Codex did it alone. It read the whole PR. Review didn't settle after 1 review. The latest fixes haven't been reviewed again.\n\n" +
+			"**Fixed**\n- [must fix] a nil map (abc1234)\n"},
 		{"none could finish", 1, func(b *summaryRecords) {
 			b.review(failing(wholePR(1, claude, codex), claude, codex))
 		}, top + "1 automated review ran before this PR was ready for you. It was by a Claude reviewer and Codex. It read the whole PR. None could finish, so this PR hasn't had an automated review.\n"},
