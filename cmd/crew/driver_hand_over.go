@@ -64,7 +64,7 @@ func (d driver) handOver(step worker.HandingOver) error {
 	defer held.Close()
 	defer d.unlock()
 	var written prBodyEdit // none yet, which is also what a task with no PR needs
-	var told handOverNews
+	var told reviewStanding
 	var news []string // for the lead, of what it told
 	for {
 		if err := d.lock(); err != nil {
@@ -105,35 +105,35 @@ func (d driver) handOver(step worker.HandingOver) error {
 	}
 }
 
-// handOverNews is what a hand-over tells of besides the PR's body: the passes of
-// automated review, and the commits none has read.
-type handOverNews struct {
+// reviewStanding is how automated review of a PR stands: its passes, and the commits
+// no review has read.
+type reviewStanding struct {
 	passes []reviewPass
 	unread unreadWork
 }
 
-// readyToHandOver makes crew hand-over's checks, and gives what the records say to
-// tell: the PR's body, or no edit for a task with none, and the news. It also refuses evidence
-// from before a conflict was settled in Resolving (gatheredSinceResolving). crew
-// hand-over lets that through when the call left the branch's own work reading as it
-// did. Call it with the ledger lock held.
-func (d driver) readyToHandOver(p *Project) (edit prBodyEdit, news handOverNews, err error) {
+// readyToHandOver makes crew hand-over's checks. It gives the body the records give the
+// task's PR, or no edit for a task with none, and how the review of it stands. It also
+// refuses evidence from before a conflict was settled in Resolving
+// (gatheredSinceResolving). crew hand-over lets that through when the call left the
+// branch's own work reading as it did. Call it with the ledger lock held.
+func (d driver) readyToHandOver(p *Project) (edit prBodyEdit, standing reviewStanding, err error) {
 	if err := d.checkReadyForUser(p, d.task); err != nil {
-		return edit, news, err
+		return edit, standing, err
 	}
 	records, err := d.task.Records()
 	if err != nil {
-		return edit, news, err
+		return edit, standing, err
 	}
 	if !gatheredSinceResolving(records) {
-		return edit, news, refuseEvidence("a conflict was settled since the evidence was gathered", ". Gather it again")
+		return edit, standing, refuseEvidence("a conflict was settled since the evidence was gathered", ". Gather it again")
 	}
-	news.passes = reviewPasses(records)
-	if news.unread, err = unreadIn(d.task, records); err != nil || d.task.PR() == "" {
-		return edit, news, err
+	standing.passes = reviewPasses(records)
+	if standing.unread, err = unreadIn(d.task, records); err != nil || d.task.PR() == "" {
+		return edit, standing, err
 	}
-	edit, err = prBodyFor(p, d.task, records, news.unread)
-	return edit, news, err
+	edit, err = prBodyFor(p, d.task, records, standing.unread)
+	return edit, standing, err
 }
 
 // gatheredSinceResolving says whether every criterion's check has held since a call
