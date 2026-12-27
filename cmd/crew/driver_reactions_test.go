@@ -125,3 +125,17 @@ func TestACallDoesNotWaitForItsReactions(t *testing.T) {
 		})
 	}
 }
+
+// A comment that asked for a review gets its 👀 and its 🚀 from the review it
+// asked for. crew review has no comment to react to.
+func TestACommentThatAskedForAReviewGetsBothReactions(t *testing.T) {
+	f, task, _ := handedOverTask(t, "3", 0)
+	asked(t, task, 1, "comment 8")
+	asked(t, task, 2, "crew review", "comment 9")
+	wantReactions := f.watchReactions(t)
+	f.drivesToTheUser(t, task, takingTurns(t, func() string {
+		wantReactions("EYES IC_8", "ROCKET IC_8", "EYES IC_9", "ROCKET IC_9")
+		return claudeReports()
+	}), "reviewing")
+	wantSteps(t, task, "reviewing 2", "handing-over", "with-user")
+}

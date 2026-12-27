@@ -410,7 +410,7 @@ func (c *Crew) feedback(p *Project, t Task, since, by, note string) ([]Record, e
 	}
 	for _, cm := range byWho(convo, "me") {
 		if isReviewRequest(cm) {
-			round.ReviewRequests = append(round.ReviewRequests, "comment "+cm.ID.String())
+			round.ReviewRequests = append(round.ReviewRequests, commentKey(convoComment, cm.ID.String()))
 		} else {
 			round.Comments = append(round.Comments, cm.roundComment(convoComment))
 		}

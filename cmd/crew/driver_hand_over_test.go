@@ -387,12 +387,13 @@ func openQuestion(t *testing.T, task Task) *Question {
 }
 
 // The third refused hand-over asks the lead, before the step it leads to has a
-// call. A hand-over that passed, or an answer, starts the count again.
+// call. A hand-over that passed, or an answer, starts the count again. One refused
+// for the evidence that a review's fixes staled isn't counted.
 func TestTheThirdRefusedHandOverAsksTheLead(t *testing.T) {
 	refused := func(t *testing.T, f testCrew, task Task) {
 		t.Helper()
-		if moved := f.handedOver(t, task); moved.Move != "RefusedEvidence" {
-			t.Fatalf("the hand-over made the move %s, want RefusedEvidence", moved.Move)
+		if moved := f.handedOver(t, task); moved.Move != moveRefusedEvidence {
+			t.Fatalf("the hand-over made the move %s, want %s", moved.Move, moveRefusedEvidence)
 		}
 	}
 	for name, c := range map[string]struct {
@@ -404,6 +405,10 @@ func TestTheThirdRefusedHandOverAsksTheLead(t *testing.T) {
 		"an answered question between": {func(t *testing.T, f testCrew, task Task) {
 			f.asksAndIsAnswered(t, task, worker.GatheringEvidence{}, "Which browser?", "Any.")
 		}, false},
+		"a review's fixes between": {func(t *testing.T, f testCrew, task Task) {
+			f.moves(t, task, "Found", worker.Reviewing{Review: 1}.Found(worker.Reviewed{}))
+			refused(t, f, task)
+		}, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, _ := prTask(t)
@@ -429,6 +434,35 @@ func TestTheThirdRefusedHandOverAsksTheLead(t *testing.T) {
 				t.Errorf("the task is at %s, want blocked, on the answer", at)
 			}
 		})
+	}
+}
+
+// Only evidence refused after a review's fixes was staled by them, and not once it
+// was gathered again or the user had the task since.
+func TestStaledByReview(t *testing.T) {
+	addressing := Stepped{Step: worker.AddressingReview{}.Name(), Move: "Found"}
+	gathering := Stepped{Step: worker.GatheringEvidence{}.Name(), Move: moveRefusedEvidence}
+	handingOver := Stepped{Step: worker.HandingOver{}.Name(), Move: "Clean"}
+	for name, c := range map[string]struct {
+		before []Stepped
+		move   string
+		want   bool
+	}{
+		"evidence, after a review's fixes": {[]Stepped{addressing, handingOver}, moveRefusedEvidence, true},
+		"evidence, after a review's fixes and a clean review": {
+			[]Stepped{addressing, {Step: worker.Reviewing{}.Name(), Move: "ReviewAgain"}, handingOver}, moveRefusedEvidence, true},
+		"evidence, with no review":                     {[]Stepped{handingOver}, moveRefusedEvidence, false},
+		"evidence, gathered since a review's fixes":    {[]Stepped{addressing, handingOver, gathering, handingOver}, moveRefusedEvidence, false},
+		"evidence, handed over since a review's fixes": {[]Stepped{addressing, handingOver, {Step: worker.WithUser{}.Name(), Move: moveHandedOver}, handingOver}, moveRefusedEvidence, false},
+		"the PR's text, after a review's fixes":        {[]Stepped{addressing, handingOver}, "RefusedNoText", false},
+	} {
+		var records testRecords
+		for _, s := range append(c.before, Stepped{Step: "refused-to", Move: c.move}) {
+			records.add(t, "2026-12-20 16:00", &s)
+		}
+		if got := staledByReview(records, records[len(records)-1]); got != c.want {
+			t.Errorf("%s: staled by the review %t, want %t", name, got, c.want)
+		}
 	}
 }
 

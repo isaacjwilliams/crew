@@ -366,6 +366,10 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 		if len(pendingRounds(place.records, worker.Answering{})) > 0 {
 			return &stepMove{"Comments", s.Comments()}, nil
 		}
+		// The reviews the user asked for come last, to read what the other rounds changed.
+		if len(pendingRounds(place.records, worker.Reviewing{})) > 0 {
+			return &stepMove{moveReviewAsked, s.ReviewAsked()}, nil
+		}
 	}
 	return nil, nil
 }
