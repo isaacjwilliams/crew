@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
+	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
@@ -192,6 +194,129 @@ func TestTheUserIsToldOfTheFixesNoReviewRead(t *testing.T) {
 	}
 }
 
+// A commit no review has read is named wherever the task was when it was made: at a
+// step that only checks the work, while the task waits for an answer, or as a stop ends
+// the call that makes it. The last two could be a finding's fix, so the call that
+// settles the finding names it, and says why review didn't settle.
+func TestCommitsMadeOutsideAFixingCallAreNamed(t *testing.T) {
+	const fix1, fix2 = "- <Fix 1> — [must fix] It crashes", "- <Fix 2>"
+	fixIt := func(wt gitRepo) { wt.commit("Fix 1", "fix-1.go", "package a\n") }
+	settlesWithFix1 := func(wt gitRepo) func() string {
+		return func() string {
+			settled := withOutcomes(agrees(SeverityMustFix, OutcomeFixed, inCommits(wt.git("rev-parse", "HEAD"))))
+			return returning(diagnosed(settled, whyFor("Fix 1")))
+		}
+	}
+	commitsFix2 := func(wt gitRepo, then func() string) func() string {
+		return func() string { wt.commit("Fix 2", "fix-2.go", "package a\n"); return then() }
+	}
+	for name, c := range map[string]struct {
+		risk  string
+		turns func(wt gitRepo) []func() string
+		// partway has the task wait at the review's findings, with Fix 1 committed there.
+		partway func(t *testing.T, f testCrew, task Task, wt gitRepo, a *watchedAgent)
+		calls   []string // after partway
+		listed  string
+	}{
+		"while a stopped call ends": {"medium", func(wt gitRepo) []func() string {
+			return []func() string{reports(mustFix), nil, settlesWithFix1(wt), gathersHere(wt)}
+		}, func(t *testing.T, f testCrew, task Task, wt gitRepo, a *watchedAgent) {
+			allowGroups(t)
+			takeTurn := a.starting
+			a.starting = func(spec agent.Spec) error {
+				if len(a.started) != 1 {
+					return takeTurn(spec)
+				}
+				a.Then(agenttest.Holds())
+				a.during = func() { f.orders(t, task, doStop) }
+				a.interrupt = func() error { fixIt(wt); return a.call.Interrupt() }
+				return nil
+			}
+			if err := f.drive(task, a, stepPrompt); err != nil {
+				t.Fatal(err)
+			}
+			f.steerNow(task, a, doRelease)
+		}, []string{"addressing-review", "gathering-evidence"}, fix1},
+		"while a question waits": {"medium", func(wt gitRepo) []func() string {
+			return []func() string{reports(mustFix), replies(asks), settlesWithFix1(wt), gathersHere(wt)}
+		}, func(t *testing.T, f testCrew, task Task, wt gitRepo, a *watchedAgent) {
+			if err := f.drive(task, a, stepPrompt); err != nil {
+				t.Fatal(err)
+			}
+			fixIt(wt)
+			answerOpen(t, task, "I fixed it.")
+		}, []string{"addressing-review", "gathering-evidence"}, fix1},
+		"while the evidence is gathered": {"medium", func(wt gitRepo) []func() string {
+			return []func() string{reports(mustFix), settlesTheLast(wt, mustFix, "Fix 1"), commitsFix2(wt, gathersHere(wt)), gathersHere(wt)}
+		}, nil, []string{"reviewing", "addressing-review", "gathering-evidence", "gathering-evidence"}, fix1 + "\n" + fix2},
+		"while security is reviewed": {"high", func(wt gitRepo) []func() string {
+			return []func() string{reports(mustFix), settlesTheLast(wt, mustFix, "Fix 1"), gathersHere(wt),
+				commitsFix2(wt, replies(foundNone)), replies(foundNone), gathersHere(wt)}
+		}, nil, []string{"reviewing", "addressing-review", "gathering-evidence", "security-reviewing", "security-reviewing", "gathering-evidence"}, fix1 + "\n" + fix2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, wt := unreviewedTask(t, "1")
+			f.set(t, task, "risk", c.risk)
+			f.enter(t, task, worker.OpeningPR{})
+			f.moves(t, task, moveOpened, worker.Reviewing{Review: 1})
+			a := takingTurns(t, c.turns(wt)...)
+			if c.partway != nil {
+				c.partway(t, f, task, wt, a)
+			}
+			f.drivesToTheUser(t, task, a, c.calls...)
+			these := "this fix"
+			if strings.Contains(c.listed, "\n") {
+				these = "these fixes"
+			}
+			noteSettings["crew's conventions, with a summary"].wantNote(t, f, task, wt,
+				"No automated review has read "+these+", made after the last one (review 1).\n\n"+c.listed+diagnosedBy("Fix 1"))
+		})
+	}
+}
+
+// The user still hears why review didn't settle when crew couldn't list the fixes, as on
+// a clone that lacks the commit their step started at.
+func TestTheDiagnosisIsToldWhenNoFixIsListed(t *testing.T) {
+	f, task, wt := unreviewedTask(t, "1")
+	ranReviews(t, task, wt, 1)
+	f.enter(t, task, worker.AddressingReview{})
+	returnedCall(t, task, worker.AddressingReview{}, worker.Return[worker.ReviewAddressed]{Result: &worker.ReviewAddressed{Diagnosis: whyFor("Fix 1")}})
+	f.moves(t, task, moveOutOfBudget, worker.GatheringEvidence{})
+	want := "No automated review has read what was done after the last one (review 1)." + diagnosedBy("Fix 1")
+	if got := unreadIn(task, recordsAfter(t, task, 0)); !got.any() || got.markdown() != want {
+		t.Errorf("the user is told\n%s\nwant\n%s", got.markdown(), want)
+	}
+}
+
+// When crew rebases the branch as the task comes to a step, the commits from before it
+// aren't the step's, though the rebase made each anew.
+func TestAStepsCommitsLeaveOutThoseARebaseRewrote(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	nothingLeftRunning(t)
+	wt := gitRepo{t, f.worktree()}
+	f.enter(t, task, worker.GatheringEvidence{})
+	before := wt.git("rev-parse", "HEAD")
+	parentGetsCommits(t, f)
+	f.driveTurns(t, task, takingTurns(t, func() string {
+		wt.commit("Fix 1", "fix-1.go", "package a\n")
+		return gathersHere(wt)()
+	}))
+	if isAncestor(f.worktree(), before, "HEAD") {
+		t.Fatal("the branch wasn't rebased")
+	}
+	var got []string
+	for _, r := range recordsAfter(t, task, 0) {
+		if s := r.Stepped(); s != nil {
+			for _, c := range s.Commits {
+				got = append(got, c.Subject)
+			}
+		}
+	}
+	if want := []string{"Fix 1"}; !slices.Equal(got, want) {
+		t.Errorf("the steps' commits are %q, want %q", got, want)
+	}
+}
+
 // A project whose summaries are to name the fixes gets none when the only review ran
 // before the driver, so the lead hears of them.
 func TestTheLeadHearsOfUnreadFixesNoSummaryNames(t *testing.T) {
@@ -272,6 +397,8 @@ func TestUnreadFixes(t *testing.T) {
 			moved("ReviewAgain", worker.Reviewing{}, "aaaaaaa"), review(2, []string{reviewerClaude})}, 1, []string{"Fix a" + forIt}},
 		"a security review's": {[]event{review(1, nil), moved("Found", worker.AddressingSecurity{}),
 			moved("Addressed", worker.GatheringEvidence{}, "aaaaaaa")}, 1, []string{"Fix a — for the security review"}},
+		"a gate's, committed while its fix waited for an answer": {[]event{review(1, nil), moved("SomeFailed", worker.FixingEvidence{}), moved("Asked", worker.Blocked{}),
+			moved("Answered", worker.FixingEvidence{}, "aaaaaaa"), moved("Fixed", worker.GatheringEvidence{})}, 1, []string{"Fix a — for a check that failed"}},
 		"a gate's, but none it undid": {[]event{review(1, nil), moved("SomeFailed", worker.FixingEvidence{}), moved("Fixed", worker.GatheringEvidence{}, "aaaaaaa"),
 			moved("SomeFailed", worker.FixingEvidence{}), moved("Asked", worker.Blocked{}, "bbbbbbb"), moved("Answered", worker.FixingEvidence{}),
 			moved("FixedOutsideCode", worker.GatheringEvidence{}, "ccccccc")}, 1, []string{"Fix a — for a check that failed"}},
@@ -290,7 +417,8 @@ func TestUnreadFixes(t *testing.T) {
 }
 
 // A fixing step's commits are the branch's own: what a merge of the base brought in
-// was its own PR's to have read.
+// was its own PR's to have read. A clean merge alone changes none of the branch's work,
+// so it leaves nothing to name.
 func TestAFixingStepsCommitsLeaveOutTheBases(t *testing.T) {
 	f, task, wt := unreviewedTask(t, "1")
 	f.enter(t, task, worker.FixingEvidence{})
@@ -308,5 +436,11 @@ func TestAFixingStepsCommitsLeaveOutTheBases(t *testing.T) {
 	want := []SteppedCommit{{fix, "Page by cursor"}, {head, "Merge main"}}
 	if err != nil || !slices.Equal(got, want) {
 		t.Errorf("the step's commits are %+v, %v, want %+v", got, err, want)
+	}
+
+	wt.git("reset", "-q", "--hard", start)
+	wt.git("merge", "-q", "--no-ff", "-m", "Merge main", "origin/main")
+	if got, err := (driver{Crew: f.Crew, task: task}).committedIn(recordsAfter(t, task, 0), wt.git("rev-parse", "HEAD")); err != nil || len(got) > 0 {
+		t.Errorf("the commits of a step that only merged main are %+v, %v, want none", got, err)
 	}
 }

@@ -1,7 +1,7 @@
 package main
 
 // The fixes no automated review has read, which a hand-over names to the user: those
-// made after the last review of the PR, for its findings or for a check that failed.
+// made after the last review of the PR, before the task was handed over.
 
 import (
 	"fmt"
@@ -12,31 +12,59 @@ import (
 )
 
 // recordsCommits says whether crew keeps the commits made in step on the move out of
-// it: it does for the steps whose fixes a hand-over names while no review has read
-// them. A fix for red CI or for the user's comments goes to the user without a review
-// by design, so FixingCI and Answering aren't among them.
+// it, for a hand-over to name while no review has read them. A step that only checks the
+// work may still commit, and so may someone while a step waits, for an answer say. A fix
+// for red CI or for the user's comments goes to the user without a review by design, so
+// FixingCI and Answering aren't among them.
 func recordsCommits(step worker.Step) bool {
-	switch step.(type) {
-	case worker.FixingEvidence, worker.AddressingReview, worker.AddressingSecurity:
+	switch s := step.(type) {
+	case worker.FixingEvidence, worker.AddressingReview, worker.AddressingSecurity,
+		worker.GatheringEvidence, worker.SecurityReviewing:
 		return true
+	case worker.Blocked:
+		return recordsCommits(s.Then)
+	case worker.BaseQuestion:
+		return recordsCommits(s.Then)
+	case worker.Stopped:
+		return recordsCommits(s.Then)
 	}
 	return false
 }
 
 // committedIn are the commits made in the step the task is in, up to head, the
 // branch's now: those past the head the step was entered at, oldest first. There are
-// none to list when this clone lacks that head, as it can on another host.
+// none when they left the branch's own work as it was, as a clean merge of its base
+// does, since that leaves nothing to read. Nor are there any to list when this clone
+// lacks that head, as it can on another host.
 func (d driver) committedIn(records []Record, head string) ([]SteppedCommit, error) {
 	entered, _, err := stepIn(records)
 	if err != nil {
 		return nil, err
 	}
-	since := entered.Stepped().Head
-	if !gitOK(d.task.Worktree(), "cat-file", "-e", since+"^{commit}") {
+	wt, since := d.task.Worktree(), entered.Stepped().Head
+	if !gitOK(wt, "cat-file", "-e", since+"^{commit}") {
 		d.warn("crew can't list the commits made in %s: this clone lacks %s, where it started", entered.Stepped().Step, shortSHA(since))
 		return nil, nil
 	}
-	return d.ownCommits(since, head)
+	if same, err := d.workUnchangedSince(since); err == nil && same {
+		return nil, nil
+	}
+	var commits []SteppedCommit
+	// A rebase crew made in the step rewrote the commits from before it, which aren't
+	// the step's: count on from the commit it made.
+	for _, restack := range items(records, kindRestack) {
+		from, to := restack.Record.Restack().From, rebasedCommit(restack)
+		if !isAncestor(wt, since, from) || !isAncestor(wt, to, head) || isAncestor(wt, since, to) {
+			continue
+		}
+		before, err := d.ownCommits(since, from)
+		if err != nil {
+			return nil, err
+		}
+		commits, since = append(commits, before...), to
+	}
+	after, err := d.ownCommits(since, head)
+	return append(commits, after...), err
 }
 
 // ownCommits are the branch's own commits after since, up to head, oldest first:
@@ -114,7 +142,7 @@ func unreadIn(t Task, records []Record) unreadFixes {
 	}
 	var last AutomatedReview
 	var unread unreadFixes
-	prevStep := ""    // the step a move left, which made the move's commits
+	working := ""     // the step the task was last at, but for a wait: a commit made while it waits is for that step too
 	beforeChecks := 0 // how many fixes there were when checks last failed
 	ordered := inOrder(records)
 	for i, r := range ordered {
@@ -127,21 +155,23 @@ func unreadIn(t Task, records []Record) unreadFixes {
 		}
 		if unread.review > 0 {
 			for _, c := range s.Commits {
-				unread.fixes = append(unread.fixes, unreadFix{c, whatFor(prevStep, fixedFor[c.Commit])})
+				unread.fixes = append(unread.fixes, unreadFix{c, whatFor(working, fixedFor[c.Commit])})
 			}
 		}
 		switch s.Move {
 		case moveSomeFailed:
 			beforeChecks = len(unread.fixes)
-		case moveFixedOutsideCode: // its commits left the branch's own work as it was, so there's nothing to read
+		case moveFixedOutsideCode: // the commits since then left the branch's own work as it was, so there's nothing to read
 			unread.fixes = unread.fixes[:beforeChecks]
 		case moveOutOfBudget: // the call it ends returned the diagnosis, which is kept nowhere else
 			addressed, _, _ := lastResult[worker.ReviewAddressed](ordered[:i], worker.AddressingReview{})
 			unread.diagnosis = addressed.Diagnosis
 		}
-		prevStep = s.Step
+		if !isWait(s.Step) {
+			working = s.Step
+		}
 	}
-	if len(unread.fixes) == 0 {
+	if !unread.any() {
 		return unreadFixes{}
 	}
 	// With no branch here to look at, as after crew cleanup, nothing says it was rebased.
@@ -151,6 +181,16 @@ func unreadIn(t Task, records []Record) unreadFixes {
 			slices.ContainsFunc(unread.fixes, func(f unreadFix) bool { return lacks(f.Commit) })
 	}
 	return unread
+}
+
+// isWait says whether the step with this name does no work: the task waits there for an
+// answer or a release, and then goes on with the step it was at.
+func isWait(step string) bool {
+	switch step {
+	case worker.Blocked{}.Name(), worker.BaseQuestion{}.Name(), worker.Stopped{}.Name():
+		return true
+	}
+	return false
 }
 
 // whatFor is what a commit made in the step with this name was for, given the
@@ -170,10 +210,15 @@ const (
 	diagnosisHeading = "Why review didn't settle"
 )
 
-func (u unreadFixes) any() bool { return len(u.fixes) > 0 }
+// any says whether there's something to tell the user: a diagnosis is, even when crew
+// couldn't list the fixes it came with (committedIn).
+func (u unreadFixes) any() bool { return len(u.fixes) > 0 || u.diagnosis != "" }
 
 // intro begins the list of the fixes.
 func (u unreadFixes) intro() string {
+	if len(u.fixes) == 0 {
+		return fmt.Sprintf("No automated review has read what was done after the last one (review %d).", u.review)
+	}
 	these, listed := "these fixes", "they're"
 	if len(u.fixes) == 1 {
 		these, listed = "this fix", "it's"
@@ -201,7 +246,10 @@ func (u unreadFixes) lines() []string {
 // markdown tells of the fixes on the PR and in crew show, which each put a heading
 // above it. The diagnosis is quoted, so no Markdown in it changes how the rest reads.
 func (u unreadFixes) markdown() string {
-	text := u.intro() + "\n\n- " + strings.Join(u.lines(), "\n- ")
+	text := u.intro()
+	if len(u.fixes) > 0 {
+		text += "\n\n- " + strings.Join(u.lines(), "\n- ")
+	}
 	if u.diagnosis != "" {
 		text += "\n\n**" + diagnosisHeading + "**\n\n" + blockquote(strings.TrimSpace(u.diagnosis))
 	}
@@ -210,7 +258,10 @@ func (u unreadFixes) markdown() string {
 
 // news tells the lead of the fixes, on one line.
 func (u unreadFixes) news() string {
-	text := u.intro() + " " + strings.Join(u.lines(), "; ") + "."
+	text := u.intro()
+	if len(u.fixes) > 0 {
+		text += " " + strings.Join(u.lines(), "; ") + "."
+	}
 	if u.diagnosis != "" {
 		text += " " + diagnosisHeading + ": " + u.diagnosis
 	}
