@@ -285,7 +285,7 @@ func TestADriverWritesTheRoundsLeftUnwritten(t *testing.T) {
 func (f testCrew) noteTo(t *testing.T, task Task, sentBack bool, words string) {
 	t.Helper()
 	if !sentBack {
-		wantSaid(t, f.steerNow(task, watched(t), doNote, words), "the note goes to "+task.ID()+"'s worker in a review round, which starts now")
+		wantSaid(t, f.steerNow(task, watched(t), doNote, words), "the note goes to "+task.ID()+"'s worker now")
 		return
 	}
 	p, err := f.loadProject("p")
