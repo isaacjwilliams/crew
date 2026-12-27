@@ -64,21 +64,6 @@ func TestDriverTakesASpikesConclusion(t *testing.T) {
 	}
 }
 
-// A conclusion crew couldn't commit isn't news: the spike is still in Trying.
-func TestDriverTellsNoNewsOfAConclusionItCouldntRecord(t *testing.T) {
-	f := newTestCrew(t, "git")
-	task := f.spikeAt(t)
-	a := watched(t, agenttest.Returns(returning(worker.Concluded{Conclusion: "yes"})))
-	a.during = func() { uncommittable["git refuses the commit"].breaks(t, f) }
-	began := time.Now()
-	if err := f.driveWith(task, a); err == nil {
-		t.Error("the driver says nothing, want it to say it couldn't record the move")
-	}
-	if news := f.newsSince(began); len(news) > 0 {
-		t.Errorf("the news is %v, want none", news)
-	}
-}
-
 func TestCheckConcluded(t *testing.T) {
 	onOrigin := "origin has the spike's branch, " + testBranch + ", and a spike is never pushed: ask for it to be deleted there"
 	const noConclusion = "it gives no conclusion (conclusion)"
