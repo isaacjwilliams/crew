@@ -103,6 +103,9 @@ func TestDriverPushesOnlyTheWorkFromBeforeAnUnsettledConflict(t *testing.T) {
 	}
 	for name, at := range map[string]func(was string) worker.Step{
 		"while a call settles it": func(was string) worker.Step { return resolving(was) },
+		"while a call settles a restack's": func(was string) worker.Step {
+			return worker.ResolvingRestack{Conflict: worker.Conflict{Was: worker.Commit(was)}}
+		},
 		"while a question waits":  func(was string) worker.Step { return worker.Blocked{Question: "q1", Then: resolving(was)} },
 		"while the user stops it": func(was string) worker.Step { return worker.Stopped{Then: resolving(was)} },
 	} {

@@ -1,10 +1,10 @@
 package main
 
-// Resolving, the step for a merge of the base, or a move of the branch onto it,
-// that crew couldn't make itself. Its call does that, and crew checks where it
-// left the branch. Until that holds, nothing the call did goes to origin
-// (syncWithOrigin). Then the next step's base check pushes the branch and points the
-// PR at its base.
+// Resolving and ResolvingRestack, the steps for a merge of the base, or a move of
+// the branch onto it, that crew couldn't make itself. Their call does that, and crew
+// checks where it left the branch. Until that holds, nothing the call did goes to
+// origin (syncWithOrigin). Then the next step's base check pushes the branch and
+// points the PR at its base.
 
 import (
 	"errors"
@@ -20,7 +20,7 @@ import (
 // commits to do it with.
 func conflictTold(c worker.Conflict, branch string) string {
 	if c.Merge {
-		return fmt.Sprintf("Merge the base's newest commit into the branch: `git merge %s`. Never rebase, reset or amend: the branch has to keep every commit it had, up to %s. If that one is only on origin, bring it in first: `git merge --ff-only origin/%s`.", c.Onto, c.Was, branch)
+		return fmt.Sprintf("Merge the base's newest commit into the branch: `git merge %s`. Never rebase, reset or amend: the branch has to keep every commit it had, up to %s. If that one is only on origin, bring it in first: `git merge --ff-only origin/%s`, or `git merge origin/%s` when the branch here has commits origin's lacks.", c.Onto, c.Was, branch, branch)
 	}
 	var cut string
 	switch len(c.Leaves) {
@@ -32,11 +32,22 @@ func conflictTold(c worker.Conflict, branch string) string {
 		cut = fmt.Sprintf("None of these commits is the task's own, nor is any before them, so `git rebase --onto` has to leave them all behind: %s.", strings.Join(c.Leaves, ", "))
 	}
 	return fmt.Sprintf(`Move the task's own commits, and no others, onto %s, the base's newest commit.
-   - The branch was at %s. If that commit is only on origin, bring it in first: `+"`git merge --ff-only origin/%s`"+`.
+   - The branch was at %s. If that commit is only on origin, bring it in first: `+"`git merge --ff-only origin/%s`"+`, or `+"`git rebase origin/%s`"+` when the branch here has commits origin's lacks.
    - %s
-   - Don't run a plain `+"`git rebase`"+` or merge the base in: either can bring back commits that aren't the task's, a squash-merged parent's say.
+   - Don't rebase onto the base without `+"`--onto`"+`, or merge the base in: either can bring back commits that aren't the task's, a squash-merged parent's say.
    - A rebase drops what only a merge commit changed, how it resolved a conflict say. Put that back in a commit of its own.
-   - `+"`git log --oneline %s..HEAD`"+` should then list the task's own commits and nothing else, with no merge among them.`, c.Onto, c.Was, branch, cut, c.Onto)
+   - `+"`git log --oneline %s..HEAD`"+` should then list the task's own commits and nothing else, with no merge among them.`, c.Onto, c.Was, branch, branch, cut, c.Onto)
+}
+
+// readResolved reads the return of a call that settled c, which takes the task to
+// next's step. It never makes ResolvedAfterReview: JudgingResolution's call has no
+// reading yet.
+func readResolved[S worker.Step](c worker.Conflict, next func(worker.Resolved) S) reading {
+	check := func(d driver, records []Record, r worker.Resolved) error { return checkResolved(d, records, c, r) }
+	return readResult(check, func(got *returned, r worker.Resolved) {
+		got.next = func(driver) (stepMove, []Payload, error) { return stepMove{moveResolved, next(r)}, nil, nil }
+		got.work = func(d driver) error { return d.recordResolved(c) }
+	})
 }
 
 // checkResolved checks that a call settled c: the branch holds the base's commit,
@@ -53,18 +64,18 @@ func checkResolved(d driver, records []Record, c worker.Conflict, r worker.Resol
 
 	base := idx.effectiveBase(d.task)
 	start := idx.startFrom(d.task, string(c.Onto), p.Repo())
-	if start == "" {
+	switch {
+	case start == "":
 		refuse("the branch isn't on its base: it lacks %s, the commit of %s it has to hold", c.Onto, base)
 		start = lastCommitOf(d.task, base, p.Repo()) // for what else is wrong with it
+	case !c.Merge: // off its base, a branch still holds the commits it has to leave behind
+		errs = append(errs, onlyOwnCommits(wt, start, c.Leaves))
 	}
 	switch {
 	case !held(wt, d.task.Branch(), was): // now or before a rebase
 		refuse("the branch here never held %s, which origin's has: bring that in first", was)
 	case c.Merge && !holds(wt, "HEAD", was):
 		refuse("the branch lost commits it had: it has to keep each one up to %s", was)
-	}
-	if !c.Merge {
-		errs = append(errs, onlyOwnCommits(wt, start, c.Leaves))
 	}
 	return errors.Join(append(errs, noMarkersLeft(wt, start, was))...)
 }
@@ -101,7 +112,9 @@ func (d driver) recordResolved(c worker.Conflict) error {
 
 // onlyOwnCommits checks that the branch checked out in the worktree wt holds only
 // the task's own commits past start: no merge, and none of leaves or the commits
-// before them that start lacks, nor a copy a rebase made of one.
+// before them that start lacks, nor a copy a rebase made of one. A commit of the task's own
+// can look like such a copy, made in the same second say. Only the call can tell, so it's
+// refused too, with how to set it apart.
 func onlyOwnCommits(wt, start string, leaves []string) error {
 	merges, err := git(wt, "log", "--merges", "--format=%h (%s)", start+"..HEAD")
 	if err != nil {
@@ -131,7 +144,7 @@ func onlyOwnCommits(wt, start string, leaves []string) error {
 		}
 	}
 	if len(kept) > 0 {
-		err = errors.Join(err, fmt.Errorf("the branch holds commits past its base that aren't the task's own, or copies of them: %s", strings.Join(kept, "; ")))
+		err = errors.Join(err, fmt.Errorf("the branch holds commits past its base that aren't the task's own, or that look like copies of them, with the same subject, author and time: %s. Take out each one that isn't the task's own. If one that's left is, `git rebase --reset-author-date %s` then sets it apart", strings.Join(kept, "; "), start))
 	}
 	return err
 }

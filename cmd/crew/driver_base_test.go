@@ -61,13 +61,20 @@ func (f testCrew) goAway(t *testing.T) (comeBack func()) {
 	}
 }
 
+// onPush has origin run script before it takes a push, which it refuses when script fails.
+func (f testCrew) onPush(t *testing.T, script string) (hook string) {
+	t.Helper()
+	hook = filepath.Join(f.origin, "hooks", "pre-receive")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return hook
+}
+
 // refusePushes has origin refuse every push until it's told to accept them.
 func (f testCrew) refusePushes(t *testing.T) (accept func()) {
 	t.Helper()
-	hook := filepath.Join(f.origin, "hooks", "pre-receive")
-	if err := os.WriteFile(hook, []byte("#!/bin/sh\necho 'pushes are paused'\nexit 1\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	hook := f.onPush(t, "echo 'pushes are paused'\nexit 1")
 	return func() {
 		if err := os.Remove(hook); err != nil {
 			t.Fatal(err)
@@ -76,7 +83,7 @@ func (f testCrew) refusePushes(t *testing.T) (accept func()) {
 }
 
 // callSteps are the steps driveOn can come to whose work is a call the driver makes.
-var callSteps = []string{"observing", "exhaling", "gathering-evidence", "reviewing", "addressing-review", "resolving"}
+var callSteps = []string{"observing", "exhaling", "gathering-evidence", "reviewing", "addressing-review", "resolving", "resolving-restack"}
 
 // driveOn drives the task, and gives the step whose own work the driver came
 // to: a call of one of callSteps, which a usage limit ends, a hand-over,
@@ -448,10 +455,6 @@ func TestAReleasedConflictIsSettledOffTheBranch(t *testing.T) {
 		"a restack": worker.ResolvingRestack{},
 	} {
 		t.Run(name, func(t *testing.T) {
-			// Neither step has a reading yet. The second call asks, so no move is made from this one.
-			swapReading(t, func(worker.Step) reading {
-				return readAs(func(worker.Resolved) stepMove { return stepMove{} })
-			})
 			f, task := baseCheckedTask(t, true)
 			f.enter(t, task, step)
 			a := watched(t, agenttest.Exits(), agenttest.Returns(asks))
