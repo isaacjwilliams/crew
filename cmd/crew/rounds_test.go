@@ -130,6 +130,32 @@ func TestReviewRoundLandsWithItsRecord(t *testing.T) {
 	}
 }
 
+// A round recorded while another isn't written yet takes the number after it, so both
+// are then written, in order.
+func TestARoundRecordedAfterAnUnwrittenOneTakesTheNextNumber(t *testing.T) {
+	task := learnTask(t, "---\nid: 001-a\nreview_rounds: 1\n---\n\n## Review rounds\n\n## Log\n")
+	for _, number := range []int{1, 2} {
+		add(t, task, Record{Payload: &Round{Number: number, PR: "7", Comments: []UserComment{convo("5", "Why?")}}})
+	}
+	records, err := task.Records()
+	if err != nil {
+		t.Fatal(err)
+	}
+	add(t, task, Record{Payload: &Round{Number: task.nextRound(records), PR: "7", Comments: []UserComment{convo("6", "Rename it.")}}})
+
+	_, written, err := task.finishRounds()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var numbers []int
+	for _, r := range written {
+		numbers = append(numbers, r.Round().Number)
+	}
+	if want := []int{2, 3}; !slices.Equal(numbers, want) {
+		t.Errorf("finishRounds wrote the rounds %v, want %v", numbers, want)
+	}
+}
+
 // A roundWriter is one of the four commands that write rounds from what crew
 // reads on GitHub, and what makes it write one. crew send-back writes rounds
 // too, but from the words it's given, so running it again is news of its own:
