@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -596,4 +597,147 @@ func TestBaseCheckRecordsNoBaseForABranchTheTaskLeft(t *testing.T) {
 		t.Errorf("the task's base is %s at %s, want %s at %s, where its new branch starts", base, at, parentBranch, old)
 	}
 	restacks(t, task) // none left open
+}
+
+// rebasedAside makes the rebase of a restack, as crew does, with the worktree wt on
+// no branch.
+func rebasedAside(t *testing.T, wt gitRepo, onto, cut string) (rebased string) {
+	wt.git("switch", "-q", "--detach")
+	wt.git("rebase", "-q", "--onto", onto, cut)
+	return wt.git("rev-parse", "HEAD")
+}
+
+// awayFromItsBranch is where the worktree of a task may be after a stopped restack,
+// other than on the task's branch.
+var awayFromItsBranch = map[string]func(t *testing.T, f testCrew){
+	"with its folder gone": func(t *testing.T, f testCrew) { f.losesItsFolder(t) },
+	"on no branch": func(t *testing.T, f testCrew) {
+		if wt := f.worktree(); !detached(wt) {
+			gitRepo{t, wt}.git("switch", "-q", "--detach")
+		}
+	},
+}
+
+// A restack crew was stopped in is finished as its record says, once the worktree is
+// back: both branches end at the commit it made when either had it, and the restack is
+// made again when neither did.
+func TestDriverFinishesAStoppedRestackByItsRecord(t *testing.T) {
+	here := func(wt gitRepo) { wt.git("switch", "-q", "-C", testBranch) }
+	origin := func(wt gitRepo) { wt.git("push", "-q", "--force", "origin", "HEAD:"+testBranch) }
+	both := []string{"crew restack", byCrewDrive}
+	for name, c := range map[string]struct {
+		by    []string
+		stop  func(t *testing.T, wt gitRepo, onto, cut string) (rebased string)
+		again bool // no branch had the rebase, so it's made again
+	}{
+		"none on record":          {both, restackStops[0].stop, true},
+		"on record, on no branch": {both, rebasedAside, true},
+		"on origin's branch": {both, func(t *testing.T, wt gitRepo, onto, cut string) string {
+			made := rebasedAside(t, wt, onto, cut)
+			origin(wt)
+			return made
+		}, false},
+		"on the branch here": {both, func(t *testing.T, wt gitRepo, onto, cut string) string {
+			made := rebasedAside(t, wt, onto, cut)
+			here(wt)
+			return made
+		}, false},
+		"on both branches": {both, func(t *testing.T, wt gitRepo, onto, cut string) string {
+			made := rebasedAside(t, wt, onto, cut)
+			origin(wt)
+			here(wt)
+			return made
+		}, false},
+		"here, and origin was behind": {[]string{byCrewDrive}, func(t *testing.T, wt gitRepo, onto, cut string) string {
+			wt.git("push", "-q", "--force", "origin", testBranch+"~1:"+testBranch)
+			made := rebasedAside(t, wt, onto, cut)
+			here(wt)
+			return made
+		}, false},
+	} {
+		for _, by := range c.by {
+			for where, leave := range awayFromItsBranch {
+				t.Run(fmt.Sprintf("%s, by %s, %s", name, by, where), func(t *testing.T) {
+					f, task := baseCheckedTask(t, true)
+					old := task.Get("base_sha")
+					onto, base := parentMoves[1].move(t, f)
+					var made string
+					f.stoppedRestackBy(t, task, by, onto, base, func(t *testing.T, wt gitRepo, onto, cut string) string {
+						made = c.stop(t, wt, onto, cut)
+						return made
+					})
+					leave(t, f)
+					f.enter(t, task, worker.Observing{})
+
+					if to := f.driveOn(t, task); to != "observing" {
+						t.Fatalf("the driver came to the work of %q, want observing; drive.log holds\n%s", to, f.driveLog(t))
+					}
+					began := 1
+					if c.again {
+						began = 2
+					}
+					f.wantOn(t, task, onto, base, old, began)
+					f.wantOnOrigin(t, base)
+					if at := f.originsBranch(t); !c.again && at != made {
+						t.Errorf("the branches are at %s, want the rebase on record, %s", at, made)
+					}
+				})
+			}
+		}
+	}
+}
+
+// A stopped restack whose record doesn't say where the branches are waits for a
+// person, with neither of them moved.
+func TestDriverLeavesAStoppedRestackItsRecordDoesntExplain(t *testing.T) {
+	missing := strings.Repeat("1", 40)
+	for name, c := range map[string]struct {
+		rebased string // the commit on record for the rebase, when it isn't the one made
+		then    func(t *testing.T, f testCrew, task Task)
+		says    string
+	}{
+		"of another branch": {then: func(t *testing.T, f testCrew, task Task) {
+			gitRepo{t, f.repo}.git("branch", "renamed", testBranch)
+			f.set(t, task, "branch", "renamed")
+		}, says: "the task's branch is renamed now"},
+		"with a commit since on the branch here": {then: func(t *testing.T, f testCrew, _ Task) {
+			clone := gitRepo{t, f.repo}
+			since := clone.git("commit-tree", "-p", testBranch, "-m", "since", testBranch+"^{tree}")
+			clone.git("update-ref", "refs/heads/"+testBranch, since)
+		}, says: testBranch + " here is at "},
+		"with a commit since on origin's branch": {then: func(t *testing.T, f testCrew, _ Task) {
+			f.pushFromElsewhere(t, testBranch, "since.go", "package a // since\n")
+		}, says: "origin's " + testBranch + " is at "},
+		"with a rebase this machine doesn't have": {rebased: missing, says: "it made " + missing},
+	} {
+		for _, by := range []string{"crew restack", byCrewDrive} {
+			for where, leave := range awayFromItsBranch {
+				t.Run(fmt.Sprintf("%s, by %s, %s", name, by, where), func(t *testing.T) {
+					f, task := baseCheckedTask(t, true)
+					onto, base := parentMoves[1].move(t, f)
+					f.stoppedRestackBy(t, task, by, onto, base, func(t *testing.T, wt gitRepo, onto, cut string) string {
+						return cmp.Or(c.rebased, rebasedAside(t, wt, onto, cut))
+					})
+					if c.then != nil {
+						c.then(t, f, task)
+					}
+					leave(t, f)
+					f.enter(t, task, worker.Observing{})
+					clone := gitRepo{t, f.repo}
+					here, origins, pushes := clone.git("rev-parse", testBranch), f.originsBranch(t), countPushes(t, f)
+
+					a := f.drives(t, task)
+					if at := clone.git("rev-parse", testBranch); at != here || f.originsBranch(t) != origins || pushes() > 0 {
+						t.Errorf("the branch is at %s here and %s on origin after %d pushes, want it left at %s and %s", at, f.originsBranch(t), pushes(), here, origins)
+					}
+					if len(a.started) > 0 {
+						t.Error("a call started, want none until a person settles the restack")
+					}
+					if log := f.driveLog(t); !strings.Contains(log, "waits on a person: ") || !strings.Contains(log, c.says) {
+						t.Errorf("drive.log holds\n%s\nwant it to wait on a person, and say %q", log, c.says)
+					}
+				})
+			}
+		}
+	}
 }

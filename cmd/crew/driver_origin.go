@@ -94,9 +94,18 @@ func unsettledConflict(step worker.Step) *worker.Conflict {
 // branch, and a push would bring it back. Nor is a branch the driver's while the
 // last call has no end on record, since what the call started may still be
 // working in the worktree: only picking up a call made on another host, which
-// works in no worktree here, fast-forwards it then (fastForwardForMovedCall).
+// works in no worktree here, fast-forwards it then (fastForwardForMovedCall). Nor
+// while a restack crew was stopped in has no finished worktree on a branch: crew
+// first checks both branches against its record (checkStoppedRestack).
 func (d driver) branchIsTheDrivers(p taskPlace) bool {
-	return p.open == nil && d.crewsBranch(p)
+	if p.open != nil || !d.crewsBranch(p) {
+		return false
+	}
+	if _, restacking := openRestack(p.records); !restacking {
+		return true
+	}
+	project, err := d.loadProject(d.task.Project())
+	return err == nil && d.hasFinishedWorktree(project, p.records) && !detached(d.task.Worktree())
 }
 
 // crewsBranch says whether the task's branch is crew's to move with the task at

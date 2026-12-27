@@ -17,6 +17,9 @@ import (
 // worktreeWait is the wait for a worktree crew can't make for now.
 func worktreeWait(why string) wait { return wait{"its worktree", why} }
 
+// personWait is the wait for a person to settle what crew's records don't.
+func personWait(why string) wait { return wait{"a person", why} }
+
 // worksInWorktree says whether the driver needs the worktree of the task at p
 // whatever it does there next: the task isn't over, and its step isn't a resting
 // one, or a restack is open. A path that moves a task on from a resting step
@@ -87,12 +90,20 @@ func (d driver) needWorktree() error {
 	if exists(wt) && !leftHere {
 		return worktreeWait(fmt.Sprintf("crew makes it at %s, and something else is there: move it or remove it", wt))
 	}
-	if leftHere {
+	stopped, restacking := openRestack(records)
+	// A restack crew was stopped in may have left it on no branch. Settling the
+	// restack puts it back on the task's.
+	if leftHere && !(restacking && detached(wt)) {
 		if err := onBranch(wt, d.task.Branch()); err != nil {
 			return worktreeWait(fmt.Sprintf("crew can't use %s: %v", wt, err))
 		}
 	}
-	if err := d.bringBranch(p); err != nil {
+	if restacking {
+		err = d.bringStoppedRestack(p, stopped)
+	} else {
+		err = d.bringBranch(p)
+	}
+	if err != nil {
 		return err
 	}
 	if leftHere {
@@ -145,11 +156,57 @@ func (d driver) bringBranch(p *Project) error {
 		return err
 	}
 	if diverged := waitIfDiverged(repo, branch, here, there); diverged != nil {
-		why := fmt.Sprintf("%s here and on origin differ, and crew can't tell how to bring them together: %v", branch, diverged)
-		if d.task.restacking() {
-			why += ". Or crew pushed it, in a restack it was stopped in"
-		}
-		return wait{"a person", why}
+		return personWait(fmt.Sprintf("%s here and on origin differ, and crew can't tell how to bring them together: %v", branch, diverged))
+	}
+	return nil
+}
+
+// bringStoppedRestack is bringBranch for a task whose restack crew was stopped in.
+// It leaves the branch here and origin's where they are, for settleRestack to bring
+// together in the worktree, and makes the one here from origin's when there's none.
+func (d driver) bringStoppedRestack(p *Project, stopped Item) error {
+	if err := d.fetch(); err != nil {
+		return err
+	}
+	repo, branch := p.Repo(), d.task.Branch()
+	if err := d.checkStoppedRestack(repo, stopped); err != nil {
+		return err
+	}
+	if hasBranch(repo, branch) {
+		return nil
+	}
+	if err := p.catchUpInClone(branch); err != nil {
+		return worktreeWait(err.Error())
+	}
+	return nil
+}
+
+// checkStoppedRestack waits for a person unless the record of stopped, a restack crew
+// was stopped in, says how to finish it: the branch here and origin's, in repo as last
+// fetched, are each at the commit the rebase made or where the restack found them. Then
+// one has the rebase and the other can follow, or neither has and it can be made again.
+func (d driver) checkStoppedRestack(repo string, stopped Item) error {
+	rs, made, branch := stopped.Restack(), rebasedCommit(stopped), d.task.Branch()
+	unclear := func(format string, args ...any) error {
+		return personWait(fmt.Sprintf("crew was stopped in %s's restack, and its record doesn't say how to finish it: ", d.task.ID()) + fmt.Sprintf(format, args...))
+	}
+	if branch != rs.Branch {
+		return unclear("it moved %s, and the task's branch is %s now", rs.Branch, branch)
+	}
+	if made != "" && !gitOK(repo, "cat-file", "-e", made+"^{commit}") {
+		return unclear("it made %s, a commit this machine doesn't have", made)
+	}
+	named := func(tip string) bool { return tip != "" && (tip == rs.From || tip == made) }
+	here, _ := git(repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
+	there := rs.tipOnOrigin(repo)
+	// A base check doesn't wait for origin to have the branch before it moves it, so
+	// origin's may lack some of From, or all of it.
+	behind := !pushesFirst(stopped.Record) && here != "" && (there == "" || holds(repo, rs.From, there))
+	switch {
+	case here != "" && !named(here):
+		return unclear("%s here is at %s, which it doesn't name", branch, here)
+	case !named(there) && !behind:
+		return unclear("origin's %s is at %s, which it doesn't name", branch, cmp.Or(there, "no commit"))
 	}
 	return nil
 }

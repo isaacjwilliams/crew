@@ -147,7 +147,13 @@ func (d driver) settleRestack(p *Project) error {
 	if !p.worktreeHere(d.task) {
 		return fail("crew was stopped in %s's restack, and can settle it only in the task's own worktree, %s: check that it's there, and that the task file names it", id, wt)
 	}
-	rebased, pushed, err := takeRebase(d.task, wt, stopped, d.fetch())
+	unfetched := d.fetch()
+	if detached(wt) { // nothing has checked where the branches are since the stop
+		if err := d.checkStoppedRestack(p.Repo(), stopped); err != nil {
+			return err
+		}
+	}
+	rebased, pushed, err := takeRebase(d.task, wt, stopped, unfetched)
 	if err != nil {
 		return err
 	}

@@ -174,15 +174,10 @@ func TestDriverMakesAMissingWorktreeOnTheBranchHere(t *testing.T) {
 		wantHere, wantOnOrigin string
 		says                   string // drive.log's words for a person, when the two diverged
 	}{
-		"behind origin's":            {task: inStep, theirs: true, wantHere: originsWas, wantOnOrigin: originsWas},
-		"with a commit origin lacks": {task: inStep, ours: true, wantHere: oursWas, wantOnOrigin: oursWas},
-		"a spike's, with a commit":   {task: func(t *testing.T, f testCrew) Task { return f.spikeAt(t) }, ours: true, wantHere: oursWas, wantOnOrigin: noBranch},
-		"gone a different way":       {task: inStep, ours: true, theirs: true, wantHere: oursWas, wantOnOrigin: originsWas, says: "waits on a person: " + testBranch + " here and on origin differ"},
-		"gone a different way, with a restack stopped": {task: func(t *testing.T, f testCrew) Task {
-			task := inStep(t, f)
-			add(t, task, Record{Payload: &Restack{Reason: "r", Branch: testBranch, From: "f", Base: "b", Cut: "c", Onto: "o", NewBase: "n"}})
-			return task
-		}, ours: true, theirs: true, wantHere: oursWas, wantOnOrigin: originsWas, says: "Or crew pushed it, in a restack it was stopped in"},
+		"behind origin's":             {task: inStep, theirs: true, wantHere: originsWas, wantOnOrigin: originsWas},
+		"with a commit origin lacks":  {task: inStep, ours: true, wantHere: oursWas, wantOnOrigin: oursWas},
+		"a spike's, with a commit":    {task: func(t *testing.T, f testCrew) Task { return f.spikeAt(t) }, ours: true, wantHere: oursWas, wantOnOrigin: noBranch},
+		"gone a different way":        {task: inStep, ours: true, theirs: true, wantHere: oursWas, wantOnOrigin: originsWas, says: "waits on a person: " + testBranch + " here and on origin differ"},
 		"with its worktree key empty": {task: inStep, theirs: true, noKey: true, wantHere: originsWas, wantOnOrigin: originsWas},
 	} {
 		t.Run(name, func(t *testing.T) {

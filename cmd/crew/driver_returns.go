@@ -342,6 +342,13 @@ func checkedOut(wt string) (string, error) {
 	return strings.TrimPrefix(head, "refs/heads/"), err
 }
 
+// detached says whether the worktree wt is on no branch, as a restack that crew was
+// stopped in may leave it.
+func detached(wt string) bool {
+	on, unread := checkedOut(wt)
+	return unread == nil && on == ""
+}
+
 // branchHas checks that commit is a full SHA, and that the task's branch, in
 // the worktree wt's repo, holds it. A name like HEAD is a commit to git too,
 // but which one depends on where git looks. Both git commands answer no with
