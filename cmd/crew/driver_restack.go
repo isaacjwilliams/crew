@@ -19,7 +19,7 @@ const (
 
 // baseMove is the move of a task that's with the user to where its base went, and why,
 // or nil when it has nowhere to go for now. given is the base someone gave it and its
-// branch has yet to follow, if any: one the branch is on already is recorded first
+// branch has yet to follow, if any. What git shows of the two is recorded first
 // (recordItsBase). When only the PR moves, it says why too, for what leads hear of it
 // (baseMoveNews). It only reads, and goes by what crew last read of origin and GitHub:
 // the step it enters reads them again. The branch comes first, since its restack takes
@@ -166,6 +166,10 @@ func (d driver) retargetStep(step worker.Retargeting) error {
 func (d driver) retargetIfReady(p *Project) error {
 	defer d.unlock()
 	if err := d.lock(); err != nil {
+		return err
+	}
+	// Someone may have given the task another base since the step began.
+	if _, err := d.settleGivenBase(p); err != nil {
 		return err
 	}
 	if !d.branches(p.Name).prCanFollow(d.task, p.Repo()) {

@@ -198,6 +198,13 @@ func (idx Branches) foundOnBase(t Task, g *givenBase, repo string) (start string
 	return start, g != nil || start != ""
 }
 
+// baseUnrecorded says whether settling t's base would record something (settleGivenBase):
+// that its branch is on the base g, or where its own commits started when g was given.
+func (idx Branches) baseUnrecorded(t Task, g *givenBase, repo string) bool {
+	_, found := idx.foundOnBase(t, g, repo)
+	return found || g != nil && g.firstStartUnrecorded(t)
+}
+
 // recordItsBase settles the task's base (settleGivenBase), while nobody has ended the
 // task.
 func (d driver) recordItsBase(p *Project) error {
@@ -231,8 +238,10 @@ func (d driver) settleGivenBase(p *Project) (*givenBase, error) {
 	switch {
 	case !found && g == nil:
 		return nil, nil
+	case !found && g.firstStartUnrecorded(t):
+		return g, d.recordStart(g.first().Start)
 	case !found:
-		return g, d.noteFirstStart(g)
+		return g, nil
 	}
 	// With no base to follow (g is nil), one can still be open: crew set recorded it and
 	// never set it, or it was cleared.
@@ -253,13 +262,11 @@ func (d driver) settleGivenBase(p *Project) (*givenBase, error) {
 	return nil, d.recordOnBase(idx, start)
 }
 
-// noteFirstStart records where the task's own commits started when the first base in g
-// was given, unless someone has moved the branch since.
-func (d driver) noteFirstStart(g *givenBase) error {
-	if g.moved {
-		return nil
-	}
-	return d.recordStart(g.first().Start)
+// firstStartUnrecorded says whether t's file has yet to say where its own commits started
+// when the first base in g was given. That start no longer counts once someone has moved
+// the branch.
+func (g *givenBase) firstStartUnrecorded(t Task) bool {
+	return !g.moved && g.first().Start != t.Get("base_sha")
 }
 
 // recordStart records start as where the task's own commits start. Call it with the

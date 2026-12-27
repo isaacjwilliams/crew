@@ -186,6 +186,41 @@ func TestAPRFollowsABranchMovedToMainByHand(t *testing.T) {
 	f.wantOwnCommitsOn(t, task, "main")
 }
 
+// givenABaseItHoldsMoreThan is a task that's given the base release while its branch holds
+// commits of main's that release lacks. A merge brought them in, so the task's file doesn't
+// say yet that its own commits start after them.
+func givenABaseItHoldsMoreThan(t *testing.T) (testCrew, Task) {
+	t.Helper()
+	f, task, wt := withUserTask(t)
+	f.prTargets(t, task, "main")
+	f.set(t, task, "base_sha", f.tipOf(t, "main"))
+	gitRepo{t, f.origin}.git("branch", "release", "main")
+	f.pushFromElsewhere(t, "main", "news.go", "package a // main's\n")
+	wt.git("fetch", "-q", "origin")
+	wt.git("merge", "-q", "--no-edit", "origin/main")
+	wt.git("push", "-q", "origin", testBranch)
+	f.giveBase(t, task, "release")
+	return f, task
+}
+
+// A PR stays where it is while its branch holds commits the given base lacks: there, it
+// would show them as the task's.
+func TestAPRStaysWhileItsBranchHoldsCommitsTheGivenBaseLacks(t *testing.T) {
+	f, task := givenABaseItHoldsMoreThan(t)
+	f.followed(t, task, worker.WithUser{})
+	f.wantPR(t, "main")
+	if log := f.driveLog(t); !strings.Contains(log, "the branch holds commits release lacks") {
+		t.Errorf("drive.log doesn't say why the PR stays:\n%s", log)
+	}
+}
+
+// Someone can give the task that base once it's at a retarget to another.
+func TestARetargetLeavesThePRWhenItsBranchHoldsCommitsTheGivenBaseLacks(t *testing.T) {
+	f, task := givenABaseItHoldsMoreThan(t)
+	f.stepAlone(t, task, worker.Retargeting{Base: "main"})
+	f.wantPR(t, "main")
+}
+
 // wantOwnCommitsOn checks that the branch, here and on origin, holds the task's own
 // commits alone on base's tip, and that its PR and its file say so too.
 func (f testCrew) wantOwnCommitsOn(t *testing.T, task Task, base string) {

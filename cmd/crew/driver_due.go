@@ -29,7 +29,7 @@ const (
 	pickUpCall             // end the call another driver left open, or take its return
 	endTask                // make the last move of a task that was merged or abandoned
 	settleRestack          // settle a restack crew was stopped in
-	recordBase             // record that the branch is on its base
+	recordBase             // record what git shows of the branch and its base
 	makeMove               // make a move that takes no call
 	workStep               // do the work of the step the task is at, or start its call
 )
@@ -56,8 +56,9 @@ func (d driver) nextWork(p *Project, idx Branches, at taskPlace) (driverWork, er
 	// The base before any round, so a round's work starts from where the branch belongs.
 	if s, ok := at.step.(worker.WithUser); ok && d.task.Status().InFlight() {
 		given := idx.givenBase(d.task, at.records, p.Repo())
-		// Someone may have moved the branch there by hand: its PR can follow it then.
-		if _, found := idx.foundOnBase(d.task, given, p.Repo()); found {
+		// The move goes by what's on record. Someone may have moved the branch to its base
+		// by hand, say: its PR can follow it then.
+		if idx.baseUnrecorded(d.task, given, p.Repo()) {
 			return driverWork{kind: recordBase}, nil
 		}
 		move, why, err := d.baseMove(p, idx, at.records, s, given)
