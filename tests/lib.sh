@@ -70,6 +70,9 @@ isolate_home() {
   git config --global user.email test@example.com
   git config --global user.name test
   git config --global init.defaultBranch main
+  # No tidying after a push to a local repo: it goes on in the background, and removes objects that a
+  # clone by path is copying.
+  git config --global receive.autogc false
   export PATH="$TESTS_DIR/stubs:$PATH"
   [[ $(command -v claude) == "$TESTS_DIR/stubs/claude" ]] || { echo "refusing to run: stub claude isn't first on PATH" >&2; exit 2; }
   [[ $(command -v gh) == "$TESTS_DIR/stubs/gh" ]] || { echo "refusing to run: stub gh isn't first on PATH" >&2; exit 2; }
