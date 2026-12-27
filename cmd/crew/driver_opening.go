@@ -152,10 +152,7 @@ func (d driver) openThePR(r worker.PRText) error {
 	if err != nil {
 		return err
 	}
-	text := newRecord(byCrewDrive, records)
-	text.Payload = prBodyOf(r, d.task.Risk())
-	body, _ := prBody(p, d.task, append(records, text))
-	return d.requestPR(base, strings.TrimSpace(r.Title), body)
+	return d.requestPR(base, strings.TrimSpace(r.Title), prBodyOf(r, d.task.Risk()).whole(p, d.task, records))
 }
 
 // recordOpenPR records the open PR of the task's branch as the task's, when the
@@ -179,13 +176,12 @@ func (d driver) baseToOpenOn(p *Project) (string, error) {
 		return "", err
 	}
 	idx, id := d.branches(p.Name), d.task.ID()
-	const setBase = "What should its base be? Set it with `crew set %s base <branch>` before you answer."
 	if parent, abandoned := idx.abandonedParent(d.task); abandoned {
-		return "", d.openingQuestion("%s, the task this branch is stacked on, was abandoned, so crew can't open the task's PR on it. "+setBase, parent.ID(), id)
+		return "", d.openingQuestion("%s, the task this branch is stacked on, was abandoned, so crew can't open the task's PR on it. "+askForBase, parent.ID(), id)
 	}
 	base := idx.effectiveBase(d.task)
 	if idx.restackTarget(d.task, p.Repo()) == "" {
-		return "", d.openingQuestion("crew can't open the task's PR: origin has no branch %s, its base. "+setBase, base, id)
+		return "", d.openingQuestion("crew can't open the task's PR: origin has no branch %s, its base. "+askForBase, base, id)
 	}
 	return base, nil
 }

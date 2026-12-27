@@ -129,7 +129,7 @@ func readTaskPRs(p *Project, tasks []Task) []taskPR {
 			continue
 		}
 		r := taskPR{task: t, asked: syncedPR(t), url: t.PR()}
-		if branch := t.Branch(); r.url == "" && branch != "" && !driven(t) {
+		if branch := t.Branch(); r.url == "" && branch != "" && !t.stepStatus().driven {
 			if r.url = p.prOfBranch(branch); r.url != "" {
 				r.foundBy = branch
 			}
@@ -141,13 +141,6 @@ func readTaskPRs(p *Project, tasks []Task) []taskPR {
 		reads = append(reads, r)
 	}
 	return reads
-}
-
-// driven says whether crew's driver runs the task. One whose records crew can't
-// read isn't known to be.
-func driven(t Task) bool {
-	records, _ := t.Records()
-	return slices.ContainsFunc(records, func(r Record) bool { return r.Stepped() != nil })
 }
 
 // syncsPR: crew sync asks GitHub about the task's PR. A kind that makes no PR

@@ -59,14 +59,14 @@ func bodyRecorded(t *testing.T, task Task) *PRBody {
 // call returned, records it and its body, and hands it over: with the tier the
 // task has, whatever the text says of one, and with each criterion's evidence.
 func TestDriverOpensThePRItsCallWrites(t *testing.T) {
-	for name, c := range map[string]struct{ risk, written string }{
-		"a text naming no tier":      {"It could page twice.", "It could page twice."},
-		"a text naming another tier": {"High risk: read the diff; security review ran.", "High risk: read the diff; security review ran."},
+	for name, risk := range map[string]string{
+		"a text naming no tier":      "It could page twice.",
+		"a text naming another tier": "High risk: read the diff; security review ran.",
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task := openingTask(t)
 			sha := gitRepo{t, task.Worktree()}.git("rev-parse", "HEAD")
-			a := watched(t, agenttest.Returns(returning(worker.PRText{Title: "Page the list", Objective: "The list pages.", Risk: c.risk, Revert: "Revert the merge.", Notes: "It keeps the old order."})))
+			a := watched(t, agenttest.Returns(returning(worker.PRText{Title: "Page the list", Objective: "The list pages.", Risk: risk, Revert: "Revert the merge.", Notes: "It keeps the old order."})))
 			if err := f.driveWith(task, a); err != nil {
 				t.Fatal(err)
 			}
@@ -76,7 +76,7 @@ func TestDriverOpensThePRItsCallWrites(t *testing.T) {
 			if pr.Title != "Page the list" || pr.Head != sha {
 				t.Errorf("the PR is %q at %s, want \"Page the list\" at the commit the branch here is at, %s", pr.Title, pr.Head, sha)
 			}
-			want := "The list pages.\n\n## Risk\n\nMedium risk: read the diff.\n\n" + c.written +
+			want := "The list pages.\n\n## Risk\n\nMedium risk: read the diff.\n\n" + risk +
 				"\n\n## How to revert\n\nRevert the merge.\n\n## Notes for reviewers\n\nIt keeps the old order."
 			if b := bodyRecorded(t, task); strings.TrimSpace(b.Text) != want {
 				t.Errorf("the body on record is\n%s\nwant\n%s", b.Text, want)
@@ -403,29 +403,29 @@ func TestCheckPRText(t *testing.T) {
 		return "the PR's text gives " + field + ", which this project's PRs have no place for: leave it out"
 	}
 	for name, c := range map[string]struct {
-		repo bool
-		text worker.PRText
+		repo bool // whose shape the text has, and the project's PRs
 		edit func(r *worker.PRText)
 		whys []string
 	}{
-		"crew's parts":                   {false, crews, func(*worker.PRText) {}, nil},
-		"the repo's body":                {true, repos, func(*worker.PRText) {}, nil},
-		"no title":                       {false, crews, func(r *worker.PRText) { r.Title = " " }, []string{"the PR has no title (title)"}},
-		"a title of two lines":           {true, repos, func(r *worker.PRText) { r.Title = "Page\nthe list" }, []string{"the PR's title (title) is more than one line"}},
-		"the longest title":              {true, repos, func(r *worker.PRText) { r.Title = strings.Repeat("é", 256) }, nil},
-		"a title too long":               {true, repos, func(r *worker.PRText) { r.Title = strings.Repeat("é", 257) }, []string{"the PR's title (title) is longer than the 256 characters GitHub takes"}},
-		"crew's parts, all empty":        {false, worker.PRText{Title: "t"}, func(*worker.PRText) {}, []string{"the PR's text leaves out objective", "the PR's text leaves out risk", "the PR's text leaves out revert"}},
-		"a whole body among crew's":      {false, crews, func(r *worker.PRText) { r.Body = "b" }, []string{noPlace("body")}},
-		"an Evidence section in a part":  {false, crews, func(r *worker.PRText) { r.Revert = "v\n\n## Evidence\n\nRan it." }, []string{"the PR's text has an ## Evidence section of its own: leave it out, since crew hand-over adds the Evidence list from the recorded evidence"}},
-		"no body in the repo's shape":    {true, repos, func(r *worker.PRText) { r.Body = "" }, []string{"the PR's text leaves out body"}},
-		"crew's parts in the repo's one": {true, repos, func(r *worker.PRText) { r.Risk, r.Notes = "r", "n" }, []string{noPlace("risk"), noPlace("notes")}},
+		"crew's parts":                   {false, func(*worker.PRText) {}, nil},
+		"the repo's body":                {true, func(*worker.PRText) {}, nil},
+		"no title":                       {false, func(r *worker.PRText) { r.Title = " " }, []string{"the PR has no title (title)"}},
+		"a title of two lines":           {true, func(r *worker.PRText) { r.Title = "Page\nthe list" }, []string{"the PR's title (title) is more than one line"}},
+		"the longest title":              {true, func(r *worker.PRText) { r.Title = strings.Repeat("é", 256) }, nil},
+		"a title too long":               {true, func(r *worker.PRText) { r.Title = strings.Repeat("é", 257) }, []string{"the PR's title (title) is longer than the 256 characters GitHub takes"}},
+		"crew's parts, all empty":        {false, func(r *worker.PRText) { *r = worker.PRText{Title: "t"} }, []string{"the PR's text leaves out objective", "the PR's text leaves out risk", "the PR's text leaves out revert"}},
+		"a whole body among crew's":      {false, func(r *worker.PRText) { r.Body = "b" }, []string{noPlace("body")}},
+		"an Evidence section in a part":  {false, func(r *worker.PRText) { r.Revert = "v\n\n## Evidence\n\nRan it." }, []string{"the PR's text has an ## Evidence section of its own: leave it out, since crew hand-over adds the Evidence list from the recorded evidence"}},
+		"no body in the repo's shape":    {true, func(r *worker.PRText) { r.Body = "" }, []string{"the PR's text leaves out body"}},
+		"crew's parts in the repo's one": {true, func(r *worker.PRText) { r.Risk, r.Notes = "r", "n" }, []string{noPlace("risk"), noPlace("notes")}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
+			text := crews
 			if c.repo {
 				f.setting(t, "PR_CONVENTIONS=repo")
+				text = repos
 			}
-			text := c.text
 			c.edit(&text)
 			got := ""
 			if err := checkPRText(driver{Crew: f.Crew, task: f.task(t)}, nil, text); err != nil {

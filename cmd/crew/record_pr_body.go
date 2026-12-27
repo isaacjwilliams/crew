@@ -60,22 +60,27 @@ func prBodyRecord(records []Record) (Record, bool) {
 	return newest(records, func(r Record) bool { return r.PRBody() != nil })
 }
 
-// prBody is the task's whole PR body, as crew hand-over writes it: the
-// attribution line, then the body on record, then the Evidence list from the
-// evidence records. A project that follows its repo's own PR conventions gets no
-// list, which would look foreign there. It's false when no body is recorded.
+// prBody is the task's whole PR body, as crew hand-over writes it, from the body on
+// record. It's false when no body is recorded.
 func prBody(p *Project, t Task, records []Record) (string, bool) {
 	r, ok := prBodyRecord(records)
 	if !ok {
 		return "", false
 	}
+	return r.PRBody().whole(p, t, records), true
+}
+
+// whole is the body as crew writes it to the task's PR: the attribution line, then
+// the body, then the Evidence list from the evidence records. A project that follows
+// its repo's own PR conventions gets no list, which would look foreign there.
+func (b *PRBody) whole(p *Project, t Task, records []Record) string {
 	// The worker may record the same file again, which then has the line
 	// already. workersPart takes it off, so attributed adds the only one.
-	body := r.PRBody().workersPart(t.Risk())
+	body := b.workersPart(t.Risk())
 	if !p.FollowsRepoPRConventions() {
 		body += "\n\n" + prEvidenceList(t, records)
 	}
-	return attributed(body), true
+	return attributed(body)
 }
 
 // prEvidenceList is the Evidence section crew hand-over writes at the end of a

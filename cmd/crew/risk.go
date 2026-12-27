@@ -2,10 +2,7 @@ package main
 
 // A task's risk tier, and the look at its PR each tier asks of the user.
 
-import (
-	"slices"
-	"strings"
-)
+import "slices"
 
 // A task's risk tier: what kind of look its PR needs from the user. The lead
 // sets it at intake, and crew raises it to high when the branch touches one of
@@ -43,7 +40,7 @@ func (r Risk) Look() string {
 func (r Risk) PRLine() string {
 	tier := "No risk tier"
 	if r.Valid() {
-		tier = strings.ToUpper(string(r[:1])) + string(r[1:]) + " risk"
+		tier = sentence(string(r)) + " risk"
 	}
 	return tier + ": " + r.Look() + "."
 }
