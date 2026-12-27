@@ -143,21 +143,18 @@ func (d driver) takeChoice(records []Record, s worker.SizeQuestion) (chosen bool
 		return false, err
 	}
 	_, answer := answerTo(records, s.Question)
-	switch answer.Choice {
-	case worker.ChoseReview:
+	if answer.Choice == worker.ChoseReview {
 		// The worker's calls are told what was said with it (choiceTold).
 		return true, d.ownMove(s, *next, "")
-	case worker.ChoseSplit:
-		q := Question{Kind: QuestionOpenPieces, Asker: "crew", For: leadOf(d.task), Text: "Split as question " + s.Question + " proposes: open its pieces as tasks and abandon this one."}
-		if answer.Text != "" {
-			q.Text += "\nWhat was said with the choice:\n" + answer.Text
-		}
-		if err := d.leave(s, nil, &q, asking(func(string) stepMove { return *next })); err != nil {
-			return false, fail("%s goes no further: crew couldn't ask the lead to open the pieces: %v", d.task.ID(), err)
-		}
-		return true, nil
 	}
-	return false, nil
+	q := Question{Kind: QuestionOpenPieces, Asker: "crew", For: leadOf(d.task), Text: "Split as question " + s.Question + " proposes: open its pieces as tasks and abandon this one."}
+	if answer.Text != "" {
+		q.Text += "\nWhat was said with the choice:\n" + answer.Text
+	}
+	if err := d.leave(s, nil, &q, asking(func(string) stepMove { return *next })); err != nil {
+		return false, fail("%s goes no further: crew couldn't ask the lead to open the pieces: %v", d.task.ID(), err)
+	}
+	return true, nil
 }
 
 // choiceMove is the move the choice of an answer to s's question leads to, or nil while

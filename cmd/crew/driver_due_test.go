@@ -58,6 +58,9 @@ func (f testCrew) firstDone(t *testing.T, task Task, a *watchedAgent) string {
 	return ""
 }
 
+// makesTask makes a task for a tick to find, in a crew home of its own.
+type makesTask func(t *testing.T) (testCrew, Task)
+
 // withUser is a task that's with the user, with nothing for crew to do.
 func withUser(t *testing.T) (testCrew, Task) {
 	f, task, _ := withUserTask(t)
@@ -66,7 +69,7 @@ func withUser(t *testing.T) (testCrew, Task) {
 }
 
 // withARound is a task that's with the user, with a round to work on.
-func withARound(round Round) func(t *testing.T) (testCrew, Task) {
+func withARound(round Round) makesTask {
 	return func(t *testing.T) (testCrew, Task) {
 		f, task := withUser(t)
 		round.Number = 1
@@ -76,7 +79,7 @@ func withARound(round Round) func(t *testing.T) (testCrew, Task) {
 }
 
 // aCallEnded is a task whose last call ended, with no move after it.
-func aCallEnded(end CallEnded) func(t *testing.T) (testCrew, Task) {
+func aCallEnded(end CallEnded) makesTask {
 	return func(t *testing.T) (testCrew, Task) {
 		f := newTestCrew(t, "git")
 		task := f.enter(t, implemented(t, f.task(t)), worker.Observing{})
@@ -88,7 +91,7 @@ func aCallEnded(end CallEnded) func(t *testing.T) (testCrew, Task) {
 }
 
 // at is a task that has just entered step.
-func at(step worker.Step) func(t *testing.T) (testCrew, Task) {
+func at(step worker.Step) makesTask {
 	return func(t *testing.T) (testCrew, Task) {
 		f := newTestCrew(t, "git")
 		return f, f.enter(t, implemented(t, f.task(t)), step)
@@ -127,31 +130,28 @@ func parentMoved(t *testing.T) (testCrew, Task) {
 	return f, f.enter(t, task, worker.WithUser{})
 }
 
-// ended is a task from made that was merged or abandoned since.
-func ended(to Status, made func(t *testing.T) (testCrew, Task)) func(t *testing.T) (testCrew, Task) {
+// since is a task from made that change was made to afterwards.
+func since(made makesTask, change func(t *testing.T, f testCrew, task Task)) makesTask {
 	return func(t *testing.T) (testCrew, Task) {
 		f, task := made(t)
-		end(t, task, to)
+		change(t, f, task)
 		return f, task
 	}
 }
 
-// inAPausedProject is a task from made whose project was paused since.
-func inAPausedProject(made func(t *testing.T) (testCrew, Task)) func(t *testing.T) (testCrew, Task) {
-	return func(t *testing.T) (testCrew, Task) {
-		f, task := made(t)
-		pause(t, f, "p")
-		return f, task
-	}
+// ended is a task from made that was merged or abandoned since.
+func ended(to Status, made makesTask) makesTask {
+	return since(made, func(t *testing.T, _ testCrew, task Task) { end(t, task, to) })
+}
+
+// paused is a task from made whose project was paused since.
+func paused(made makesTask) makesTask {
+	return since(made, func(t *testing.T, f testCrew, _ Task) { pause(t, f, "p") })
 }
 
 // underALimit is a task from made whose project a usage limit holds.
-func underALimit(made func(t *testing.T) (testCrew, Task)) func(t *testing.T) (testCrew, Task) {
-	return func(t *testing.T) (testCrew, Task) {
-		f, task := made(t)
-		f.holdAtALimit(t)
-		return f, task
-	}
+func underALimit(made makesTask) makesTask {
+	return since(made, func(t *testing.T, f testCrew, _ Task) { f.holdAtALimit(t) })
 }
 
 // holdAtALimit has the project's calls wait at a usage limit that the last call of
@@ -167,11 +167,10 @@ func (f testCrew) holdAtALimit(t *testing.T) (lift func()) {
 
 // A tick starts a driver for each task with a move to make, and that driver makes it.
 func TestTickStartsADriverForATaskWithAMoveToMake(t *testing.T) {
-	inPause := inAPausedProject
 	comments := withARound(Round{Comments: []UserComment{convo("5", "Rename it.")}})
 	stopped := at(worker.Stop(worker.Observing{}))
 	for name, c := range map[string]struct {
-		task func(t *testing.T) (testCrew, Task)
+		task makesTask
 		does string // what the driver does first
 	}{
 		"a round of comments":  {comments, "Comments"},
@@ -213,8 +212,8 @@ func TestTickStartsADriverForATaskWithAMoveToMake(t *testing.T) {
 		"a step with no call yet":     {at(worker.Observing{}), "a call"},
 		"a merge":                     {ended(Merged, at(worker.WithUser{})), "Merged"},
 		"an abandon":                  {ended(Abandoned, at(worker.Observing{})), "Abandon"},
-		"a merge, paused":             {inPause(ended(Merged, at(worker.WithUser{}))), "Merged"},
-		"an abandon, paused":          {inPause(ended(Abandoned, at(worker.Observing{}))), "Abandon"},
+		"a merge, paused":             {paused(ended(Merged, at(worker.WithUser{}))), "Merged"},
+		"an abandon, paused":          {paused(ended(Abandoned, at(worker.Observing{}))), "Abandon"},
 		"a merge, at a usage limit":   {underALimit(ended(Merged, at(worker.WithUser{}))), "Merged"},
 		"an abandon, at a limit":      {underALimit(ended(Abandoned, at(worker.Observing{}))), "Abandon"},
 		"a merge once stopped":        {ended(Merged, stopped), "Merged"},
@@ -247,7 +246,7 @@ func TestTickStartsNoDriverForATaskThatWaits(t *testing.T) {
 		f, task, _ := proposed(t)
 		return f, task
 	}
-	for name, made := range map[string]func(t *testing.T) (testCrew, Task){
+	for name, made := range map[string]makesTask{
 		"with the user":           withUser,
 		"with the user, stacked":  onItsParent,
 		"an open question":        withAQuestion,
@@ -275,7 +274,7 @@ func TestTickStartsNoDriverForATaskThatWaits(t *testing.T) {
 // A pause or a usage limit holds back the driver of a task whose next move leads to a
 // call, or changes its branch or PR, until it lifts.
 func TestTickHoldsADriverBack(t *testing.T) {
-	made := map[string]func(t *testing.T) (testCrew, Task){
+	made := map[string]makesTask{
 		"a round":        withARound(Round{Comments: []UserComment{convo("5", "Rename it.")}}),
 		"a moved parent": parentMoved,
 		"an answer":      answered,

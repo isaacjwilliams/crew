@@ -281,12 +281,14 @@ func (c *Crew) tickRecords(p *Project, idx Branches, t Task, news *tickNews) {
 	}
 	// No session starts in the worktree until the restack is through
 	// (launchSession). crew restack exits 4 while another is still at it.
-	if !t.stepStatus().driven {
-		if t.restacking() {
-			if c.step(nil, "restack", t.Path, "--tick") == 0 {
-				news.did(p.Name, "%s: the restack crew was stopped in is through", id)
-			}
-		} else if _, refused := refusedRestack(t, p.Repo()); refused {
+	switch {
+	case t.stepStatus().driven: // its driver settles it
+	case t.restacking():
+		if c.step(nil, "restack", t.Path, "--tick") == 0 {
+			news.did(p.Name, "%s: the restack crew was stopped in is through", id)
+		}
+	default:
+		if _, refused := refusedRestack(t, p.Repo()); refused {
 			// Only counts the tick: crew status already says the restack is stuck.
 			c.step(nil, "restack", t.Path, "--tick")
 		}

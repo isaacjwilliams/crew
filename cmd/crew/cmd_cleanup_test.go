@@ -120,7 +120,7 @@ func TestCleanupLeavesTheWorktreeWhileTheTasksDriverOrCallRuns(t *testing.T) {
 		"a call crew can't look for": {func(t *testing.T, f testCrew, task Task) func() {
 			f.leaveACall(t, task, watched(t, agenttest.Returns(foundNone)), func() {})
 			callGroupRunning = func(proc.Group) ([]int, error) { return nil, errors.New("systemd is gone") }
-			return func() { callGroupRunning = func(proc.Group) ([]int, error) { return nil, nil } }
+			return func() { nothingLeftRunning(t) }
 		}, "crew can't tell whether its call CALL is still running: systemd is gone"},
 	} {
 		t.Run(name, func(t *testing.T) {
