@@ -7,8 +7,9 @@ Some checks are left to the user. That evidence says why the worker didn't run t
 Work it out in this order:
 1. Name what the check exercises or reads: the tests or specs it runs (and the code they run through), the files it greps or reads, the pages or data it looks at.
 2. Find what in the diff touches any of that. A change to code a named test runs through counts, even if it looks like a refactor. A change to a named test or spec counts. A change to a file the check reads or greps counts, unless you can see it can't change what the check found.
-3. Answer RERUN if any such change could make the evidence untrue of B: the criterion's result could change, a test or case it names no longer exists or does something else, or what it says about the behaviour or a quoted output would now be wrong.
-4. Answer SKIP if nothing in the diff touches what the check exercises or reads, or if what it touches can only change incidental numbers (a suite's total count, timings, line numbers the evidence doesn't rely on).
+3. Read the criterion again: the evidence may show only part of what it covers. Name what the diff adds or rewords that the criterion covers, even where the evidence is silent about it: another case of what it says of every one, or another statement it says is true.
+4. Answer RERUN if any of that could make the evidence untrue of B, or leave it short of showing that the criterion holds there: the criterion's result could change, a test or case it names no longer exists or does something else, what it says about the behaviour or a quoted output would now be wrong, or the criterion covers something the check never looked at.
+5. Answer SKIP if nothing in the diff touches what the check exercises or reads, or what the criterion covers, or if what it touches can only change incidental numbers (a suite's total count, timings, line numbers the evidence doesn't rely on).
 
 A wrong SKIP shows the user evidence that may be false; a wrong RERUN only costs a rerun. When you can't tell, answer RERUN.
 
