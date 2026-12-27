@@ -179,15 +179,15 @@ func changedIn(commits []worker.Commit) string {
 	return "\n\nChanged in " + strings.Join(shas, ", ") + "."
 }
 
-// maxCommentLength is how many characters GitHub takes in a comment.
-const maxCommentLength = 65536
+// maxBodyLength is how many characters GitHub takes in the body of a comment or a PR.
+const maxBodyLength = 65536
 
 // neverTaken is why GitHub will never take the comment body, which it refused
 // with refusal. It's empty when GitHub may take it later, or crew can't tell.
 func neverTaken(body string, refusal error) string {
 	said := refusal.Error()
-	if length := utf8.RuneCountInString(body); strings.Contains(said, "(HTTP 422)") && length > maxCommentLength {
-		return fmt.Sprintf("it's %d characters long, and GitHub takes %d", length, maxCommentLength)
+	if length := utf8.RuneCountInString(body); strings.Contains(said, "(HTTP 422)") && length > maxBodyLength {
+		return fmt.Sprintf("it's %d characters long, and GitHub takes %d", length, maxBodyLength)
 	}
 	// GitHub answers 403 to a token that can't post, and to too many requests,
 	// too. Only its words tell a locked conversation from those.

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
@@ -451,6 +452,28 @@ func TestCheckPRText(t *testing.T) {
 				t.Errorf("crew refuses the return with\n%s\nwant\n%s", got, want)
 			}
 		})
+	}
+}
+
+// The body GitHub has to take is the whole one: the text a call returned, with
+// crew's own lines and the evidence.
+func TestCheckPRTextCountsTheWholeBody(t *testing.T) {
+	f, task := openingTask(t)
+	d, records := driver{Crew: f.Crew, task: task}, recordsAfter(t, task, 0)
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := worker.PRText{Title: "t", Objective: "o", Risk: "é", Revert: "v"}
+	room := 65536 - utf8.RuneCountInString(prBodyOf(text, RiskMedium).whole(p, task, records))
+	text.Risk += strings.Repeat("é", room)
+	if err := checkPRText(d, records, text); err != nil {
+		t.Errorf("crew refuses the longest body GitHub takes: %v", err)
+	}
+	text.Risk += "é"
+	want := "the PR's text makes a PR body of 65537 characters, with what crew adds to it, and GitHub takes 65536: shorten it, or ask a question when the recorded evidence leaves it too little room"
+	if err := checkPRText(d, records, text); err == nil || err.Error() != want {
+		t.Errorf("checkPRText of one character more = %v, want %q", err, want)
 	}
 }
 

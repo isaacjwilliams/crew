@@ -63,7 +63,7 @@ func (d driver) afterOpening(step worker.OpeningPR, r worker.PRText) (stepMove, 
 // checkPRText refuses a title GitHub wouldn't take, and text that isn't what the
 // project's PR conventions ask for: the parts of crew's body, or the repo's whole
 // one.
-func checkPRText(d driver, _ []Record, r worker.PRText) error {
+func checkPRText(d driver, records []Record, r worker.PRText) error {
 	p, err := d.loadProject(d.task.Project())
 	if err != nil {
 		return err
@@ -101,10 +101,18 @@ func checkPRText(d driver, _ []Record, r worker.PRText) error {
 	if body.TierLine != "" && riskSection(body.Text) != len(strings.TrimSpace(r.Objective)+"\n\n## Risk\n\n") {
 		refuse("the PR's objective has a Risk heading, or a code block that's never closed: crew writes the Risk section below it")
 	}
-	if err := p.checkPRBody("the PR's text", body.Text); err != nil {
-		whys = append(whys, err)
+	return errors.Join(append(whys, d.checkReturnedBody(p, "the PR's text", body, records))...)
+}
+
+// checkReturnedBody refuses body, which a call returned and the refusal calls name,
+// when crew pr-body would refuse it, or when GitHub wouldn't take what crew makes of
+// it. No later try would put that right.
+func (d driver) checkReturnedBody(p *Project, name string, body *PRBody, records []Record) error {
+	err := p.checkPRBody(name, body.Text)
+	if length := utf8.RuneCountInString(body.whole(p, d.task, records)); length > maxBodyLength {
+		err = errors.Join(err, fmt.Errorf("%s makes a PR body of %d characters, with what crew adds to it, and GitHub takes %d: shorten it, or ask a question when the recorded evidence leaves it too little room", name, length, maxBodyLength))
 	}
-	return errors.Join(whys...)
+	return err
 }
 
 // prBodyOf is the PR body r makes: the one it gives whole, as the repo's own PR

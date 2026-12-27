@@ -182,7 +182,7 @@ func (d driver) checkNewBody(records []Record, r worker.ReviewAddressed) error {
 	if err != nil {
 		return err
 	}
-	return p.checkPRBody("the PR's new body (pr_body)", body.Text)
+	return d.checkReturnedBody(p, "the PR's new body (pr_body)", body, records)
 }
 
 // recordedPRBody is the body on record for the PR, an empty one when there's none.
