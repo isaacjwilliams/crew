@@ -82,8 +82,9 @@ func baseMoveNews(t Task, records []Record, moved Record) string {
 	if moved.Stepped().Move == moveBaseChanged {
 		what = "PR retargeted to"
 	}
-	for _, r := range records {
-		if rebase := r.Restack(); rebase != nil && !r.At.Before(moved.At) {
+	began := slices.IndexFunc(records, func(r Record) bool { return r.ID == moved.ID })
+	for _, r := range records[began:] {
+		if rebase := r.Restack(); rebase != nil {
 			what, why = "branch moved onto", rebase.Reason
 		}
 	}

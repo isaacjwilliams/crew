@@ -55,20 +55,42 @@ func TestTheNewsOfABaseMoveSaysWhatMoved(t *testing.T) {
 	}
 }
 
-// The base can move again before crew makes the move. The news says why the branch
-// moved, which may not be why the task left the user.
-func TestTheNewsSaysWhyTheBranchMovedInTheEnd(t *testing.T) {
+// The base can move again before crew makes the move. The news says what moved in
+// the end and why, which may not be why the task left the user.
+func TestTheNewsOfABaseMoveSaysWhereItEnded(t *testing.T) {
+	for name, c := range map[string]struct {
+		left  func(target string) stepMove // how the task left the user, with its parent at target
+		then  func(t *testing.T, f testCrew)
+		moves []string
+		want  string
+	}{
+		"the parent merges before the rebase": {
+			func(target string) stepMove { return stepMove{moveParentMoved, worker.WithUser{}.ParentMoved(target)} },
+			parentSquashMerged, []string{"Clean", moveHandedOver}, "main (" + parentTask + " merged)"},
+		"the parent moves before the PR does": {
+			func(string) stepMove { return stepMove{moveBaseChanged, worker.WithUser{}.BaseChanged(parentBranch)} },
+			parentGetsCommits, []string{"Retargeted", moveHandedOver}, parentBranch + " (" + parentTask + " moved)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, _ := handedOverOnAParent(t)
+			left := c.left(f.tipOf(t, parentBranch))
+			f.moves(t, task, left.name, left.to)
+			c.then(t, f)
+			news := f.newsOfDoing(func() { f.followed(t, task, left.to, c.moves...) })
+			wantNews(t, news, testTask+": branch moved onto "+c.want+", "+task.PR())
+		})
+	}
+}
+
+// A rebase from before the PR alone moved isn't what moved, whatever its clock said.
+func TestTheNewsOfARetargetPassesOverAnEarlierRebase(t *testing.T) {
 	f, task, _ := handedOverOnAParent(t)
 	parentGetsCommits(t, f)
-	step := worker.Restacking{Target: gitRepo{t, f.origin}.git("rev-parse", parentBranch)}
-	data, err := worker.Data(step)
-	if err != nil {
-		t.Fatal(err)
-	}
-	add(t, task, Record{Payload: &Stepped{Step: step.Name(), Move: moveParentMoved, Data: data, Why: parentTask + " moved"}})
-	parentSquashMerged(t, f)
-	news := f.newsOfDoing(func() { f.followed(t, task, step, "Clean", moveHandedOver) })
-	wantNews(t, news, testTask+": branch moved onto main ("+parentTask+" merged), "+task.PR())
+	f.followed(t, task, worker.WithUser{}, moveParentMoved, "Clean", moveHandedOver)
+	dateAhead(t, task, time.Hour, func(_ []Record, r Record) bool { return r.Restack() != nil })
+	f.prTargets(t, task, "main")
+	news := f.newsOfDoing(func() { f.followed(t, task, worker.WithUser{}, moveBaseChanged, "Retargeted", moveHandedOver) })
+	wantNews(t, news, testTask+": PR retargeted to "+parentBranch+" (PR targets main, not "+parentBranch+"), "+task.PR())
 }
 
 // A move to the base that took a call has work to look at, so it's told as a
