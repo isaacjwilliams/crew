@@ -104,7 +104,8 @@ func (onPR prComments) replyTo(key string) (reply prComment, there bool) {
 func replyTag(key string) string { return "<!-- crew reply: " + key + " -->" }
 
 // postReply posts text, the answer to the comment with this key, where the comment is:
-// in an inline comment's thread, or in the PR's conversation. It quotes the comment, since a thread can hold several.
+// in an inline comment's thread, or in the PR's conversation. It quotes the comment,
+// since a thread can hold several.
 // It gives up on a reply GitHub will never take, and says so in drive.log. Any
 // other failure is a wait.
 func (d driver) postReply(onPR prComments, key, text string) error {
