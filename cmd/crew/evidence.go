@@ -11,7 +11,6 @@ import (
 	"iter"
 	"maps"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 )
@@ -99,15 +98,13 @@ func (e Evidence) Gaps(n int) []int {
 	return gaps
 }
 
-// Naming is the items that name one of the commits marked true, as
-// "<n> (on <sha>)", in order, or "" when there are none. Records hold the full
-// SHA, so it's cut to 12 characters, as crew show prints it.
-func (e Evidence) Naming(commits map[string]bool) string {
+// Naming is the items of criteria, as "<n> (on <sha>)", or "" when there are
+// none. Records hold the full SHA, so it's cut to 12 characters, as crew show
+// prints it.
+func (e Evidence) Naming(criteria []int) string {
 	var items []string
-	for _, n := range slices.Sorted(maps.Keys(e)) {
-		if commits[e[n].Commit] {
-			items = append(items, fmt.Sprintf("%d (on %s)", n, cut(e[n].Commit, 12)))
-		}
+	for _, n := range criteria {
+		items = append(items, fmt.Sprintf("%d (on %s)", n, cut(e[n].Commit, 12)))
 	}
 	return strings.Join(items, ", ")
 }

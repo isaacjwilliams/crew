@@ -906,7 +906,8 @@ func staleReview(t Task, r AutomatedReview, repo string) string {
 //   - evidence whose check failed;
 //   - evidence that ran on other work than the branch has now. A restack, or a
 //     merge of the base that git made on its own, keeps evidence current
-//     (branchWork.unchangedSince).
+//     (branchWork.unchangedSince), and so does crew's judge when it keeps the
+//     evidence for the work the branch has now (evidenceStanding).
 //
 // Until crew migrate, a project's records can't be read, so it refuses first,
 // with a message that names crew migrate, rather than take there to be no
@@ -922,8 +923,7 @@ func checkEvidence(t Task, repo string) error {
 		return fail("can't read the evidence recorded for this task: %v", err)
 	}
 	userChecked, _ := userChecks(t.AcceptanceCriteria(), records)
-	// Only the evidence's commit goes into recorded: Gaps, Naming and the
-	// staleness check need no more.
+	// Only the evidence's commit goes into recorded: Gaps and Naming need no more.
 	recorded := Evidence{}
 	var notRun, failed []int
 	evidence := recordedEvidence(records)
@@ -956,30 +956,24 @@ func checkEvidence(t Task, repo string) error {
 	if err != nil {
 		return fail("couldn't check the evidence: %v", err)
 	}
-	// A commit the evidence names is stale when its work isn't the branch's at
-	// either tip: the user may merge either one. When the branch here has the
+	// A criterion's evidence is stale when it doesn't count for the branch's work
+	// at either tip: the user may merge either one. When the branch here has the
 	// work and only origin lacks it, a push is all that's missing.
-	stale := map[string]bool{}
+	standing := newEvidenceStanding(t, repo, records)
+	var stale []int
 	staleHere := false
-	for _, item := range recorded {
-		sha := item.Commit
-		if _, checked := stale[sha]; checked {
-			continue
-		}
-		then, err := workIn(t, repo, sha)
-		if err != nil {
-			return fail("couldn't check the evidence: %v", err)
-		}
-		stale[sha] = false
+	for _, c := range slices.Sorted(maps.Keys(recorded)) {
+		isStale := false
 		for _, w := range work {
-			unchanged, err := w.unchangedSince(repo, then)
+			holds, err := standing.holdsFor(evidence[c], w)
 			if err != nil {
 				return fail("couldn't check the evidence: %v", err)
 			}
-			if !unchanged {
-				stale[sha] = true
-				staleHere = staleHere || w.here()
-			}
+			isStale = isStale || !holds
+			staleHere = staleHere || !holds && w.here()
+		}
+		if isStale {
+			stale = append(stale, c)
 		}
 	}
 	items := recorded.Naming(stale)

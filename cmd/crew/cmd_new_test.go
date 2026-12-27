@@ -667,6 +667,48 @@ func TestHandOverRefusesTheSameUnderEitherPRConvention(t *testing.T) {
 	}
 }
 
+// Evidence crew kept counts for the work it was kept for, and for no other work.
+func TestHandOverTakesEvidenceKeptForTheBranchsWork(t *testing.T) {
+	const staleHere = "ran on other work than the branch has now"
+	for name, c := range map[string]struct {
+		kept    bool // criterion 1's evidence, for the commit after it
+		after   bool // another commit comes after the judging
+		refusal string
+	}{
+		"kept for the branch's work":        {kept: true},
+		"kept, and then the branch changed": {kept: true, after: true, refusal: staleHere},
+		"judged, and sent to run again":     {refusal: staleHere},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, sha := prTask(t)
+			f.recordAll(t, task, sha)
+			repo := gitRepo{t, f.worktree()}
+			now := repo.commit("more work", "b.go", "package a\n")
+			judged := &EvidenceJudged{Commit: now}
+			records, err := task.Records()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for n, r := range recordedEvidence(records) {
+				judged.Verdicts = append(judged.Verdicts, EvidenceVerdict{Criterion: n, Evidence: r.ID, Kept: n != 1 || c.kept, Reason: "b.go isn't tested."})
+			}
+			add(t, task, Record{Payload: judged})
+			if c.after {
+				repo.commit("yet more work", "c.go", "package a\n")
+			}
+			repo.git("push", "-q", "origin", "HEAD:"+testBranch)
+
+			err = cmdHandOver(f.Crew, []string{testTask})
+			if c.refusal == "" && err != nil {
+				t.Errorf("hand-over = %v, want it to pass", err)
+			}
+			if c.refusal != "" && (err == nil || !strings.Contains(err.Error(), "acceptance criteria 1 (on "+sha[:12]) || !strings.Contains(err.Error(), c.refusal)) {
+				t.Errorf("hand-over = %v, want criterion 1's evidence refused with %q", err, c.refusal)
+			}
+		})
+	}
+}
+
 // Where a project follows its repo's own PR conventions, hand-over takes a body
 // in the repo's shape, an Evidence section of its own included, and writes it
 // in that project's shape (prBody).
