@@ -326,6 +326,8 @@ func (q Question) about() string {
 		return "abandoned parent"
 	case QuestionEdits:
 		return "uncommitted changes"
+	case QuestionOpening:
+		return "PR not opened"
 	}
 	return string(q.Kind)
 }

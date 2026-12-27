@@ -13,10 +13,13 @@ import (
 )
 
 // postReplies posts each of the replies that isn't on the task's PR yet, once
-// origin has the branch's commits. It does nothing in a project whose
-// REPLY_TO_THREADS is off. A reply that has to wait holds up none after it, and
-// the next driver posts it.
+// origin has the branch's commits. It does nothing when there are none, as for a
+// task without a PR, or in a project whose REPLY_TO_THREADS is off. A reply that has
+// to wait holds up none after it, and the next driver posts it.
 func (d driver) postReplies(replies []worker.Reply) error {
+	if len(replies) == 0 {
+		return nil
+	}
 	p, err := d.loadProject(d.task.Project())
 	if err != nil {
 		return err
@@ -179,15 +182,24 @@ func changedIn(commits []worker.Commit) string {
 	return "\n\nChanged in " + strings.Join(shas, ", ") + "."
 }
 
-// maxCommentLength is how many characters GitHub takes in a comment.
-const maxCommentLength = 65536
+// maxBodyLength is how many characters GitHub takes in the body of a comment or a PR.
+const maxBodyLength = 65536
+
+// tooLong says how long body is when that's more than GitHub takes, and is empty
+// otherwise.
+func tooLong(body string) string {
+	if length := utf8.RuneCountInString(body); length > maxBodyLength {
+		return fmt.Sprintf("%d characters long, and GitHub takes %d", length, maxBodyLength)
+	}
+	return ""
+}
 
 // neverTaken is why GitHub will never take the comment body, which it refused
 // with refusal. It's empty when GitHub may take it later, or crew can't tell.
 func neverTaken(body string, refusal error) string {
 	said := refusal.Error()
-	if length := utf8.RuneCountInString(body); strings.Contains(said, "(HTTP 422)") && length > maxCommentLength {
-		return fmt.Sprintf("it's %d characters long, and GitHub takes %d", length, maxCommentLength)
+	if long := tooLong(body); long != "" && strings.Contains(said, "(HTTP 422)") {
+		return "it's " + long
 	}
 	// GitHub answers 403 to a token that can't post, and to too many requests,
 	// too. Only its words tell a locked conversation from those.

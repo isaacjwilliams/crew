@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -187,25 +186,14 @@ func TestADrivenTasksStatusHistory(t *testing.T) {
 
 // Drivers take a task from its first step through a question and its answer, a
 // hand-over, a round, a second hand-over and its merge. At each point it has its
-// step's status, and nobody has set one. The readings of opening-pr and
-// answering, still to come, are the test's, and so is the move into the round.
+// step's status, and nobody has set one. The reading of answering
+// is the test's, which replies to nothing, and so is the move into the round.
 func TestADrivenTaskHasItsStepsStatusFromItsFirstStepToItsMerge(t *testing.T) {
 	f, task, sha := evidenceCrew(t)
 	f.recordAll(t, task, sha) // its user check, and the body of its PR
 	f.set(t, task, "risk", "medium", "pr_mode", "ready", "pre_pr_review", "no")
 	nothingLeftRunning(t)
 	wt := gitRepo{t, f.worktree()}
-	swapReading(t, func(s worker.OpeningPR) reading {
-		return func(b json.RawMessage) (returned, error) {
-			got, err := readAs(func(r worker.PRText) stepMove { return stepMove{"NoReview", s.NoReview(r)} })(b)
-			got.work = func(d driver) error {
-				f.fakes.gh.PRs = []fakePR{prOpen()}
-				f.set(t, task, "pr", testPR)
-				return nil
-			}
-			return got, err
-		}
-	})
 	swapReading(t, func(s worker.Answering) reading {
 		return readAs(func(r worker.Answered) stepMove { return stepMove{"Answered", s.Answered(r)} })
 	})

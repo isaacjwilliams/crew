@@ -7,7 +7,6 @@ package main
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"time"
 
@@ -41,7 +40,7 @@ type driver struct {
 
 // A prompter gives what a step's call is asked to do: stepPrompt, outside
 // tests, but for a reviewer's call, which claudeReport gives its own.
-type prompter func(Task, worker.Caller) (string, error)
+type prompter func(*Project, Task, worker.Caller) (string, error)
 
 // byCrewDrive is who a driver's records say wrote them.
 const byCrewDrive = "crew drive"
@@ -74,6 +73,7 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 	if d.inbox, err = d.listen(); err != nil {
 		return fail("%s's driver can't listen for commands: %v", t.ID(), err)
 	}
+	d.writeRounds() // any that the driver before it couldn't
 	// Before the first step, so its work starts from what origin has; and on
 	// every way out, so no finished step's work stays only on this machine.
 	d.syncWithOrigin()
@@ -184,6 +184,10 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 		if err := d.needWorktree(); err != nil {
 			return false, err
 		}
+		// The lead's notes get their round with this move.
+		if _, answers := next.to.(worker.Answering); p.withUser() && answers {
+			return false, d.answerCommentsAndNotes(p.step, *next)
+		}
 		return false, d.ownMove(p.step, *next, "")
 	}
 	if _, ok := p.step.(worker.Resting); ok {
@@ -285,6 +289,12 @@ func (p taskPlace) returnWaits() bool {
 	return p.kept != nil && !reviews
 }
 
+// withUser says whether the task is handed over, and waits on the user.
+func (p taskPlace) withUser() bool {
+	_, withUser := p.step.(worker.WithUser)
+	return withUser
+}
+
 // current is the task's place now. It refuses a task in a step crew can't load.
 func (d driver) current() (taskPlace, error) {
 	records, err := d.task.Records()
@@ -307,11 +317,30 @@ func (d driver) current() (taskPlace, error) {
 	}
 	// A call that returned and made its move recorded its end in the move's
 	// commit, so a returned end with no move after it was kept: its step's
-	// work waited (take), or it's a reviewer's report (finishReviewer).
-	if ended && last.Called().Step == entry.ID && end.CallEnded().Outcome == callReturned {
+	// work waited (take), or it's a reviewer's report (finishReviewer). The PR is
+	// still to open from one whose work needed an answer first (needsAnswer).
+	if ended && last.Called().Step == entryBeforeOpeningQuestions(records, entry).ID && end.CallEnded().Outcome == callReturned {
 		p.kept = end.CallEnded()
 	}
 	return p, nil
+}
+
+// entryBeforeOpeningQuestions is the entry whose call wrote the text of the PR to
+// open, given the entry the task is at now. The answer to a question about opening
+// the PR enters the step again, with a new entry and no new call: this goes back
+// over those. It's the entry at itself when there are none.
+func entryBeforeOpeningQuestions(records []Record, at Record) Record {
+	for at.Stepped() != nil && at.Stepped().Move == moveAnswered {
+		asked, _ := stepBefore(records, at)
+		if asked.Stepped() == nil {
+			break
+		}
+		if q, waits := questionOf(records, asked); !waits || q.Question().Kind != QuestionOpening {
+			break
+		}
+		at, _ = stepBefore(records, asked)
+	}
+	return at
 }
 
 // crewsMove is the move crew makes itself out of the step place is at, with no
@@ -353,6 +382,10 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 			return &stepMove{moveSecurityOwed, s.SecurityOwed()}, nil
 		}
 	case worker.OpeningPR:
+		// The text its call returned is about the work as it was then.
+		if place.kept != nil && d.workChangedSince(place.kept.Head) {
+			return &stepMove{moveWorkChanged, s.WorkChanged()}, nil
+		}
 		if d.owesSecurity(place.records) {
 			return &stepMove{moveSecurityOwed, s.SecurityOwed()}, nil
 		}
@@ -377,7 +410,7 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 		if len(pendingRounds(place.records, worker.FixingCI{})) > 0 {
 			return &stepMove{"CIRed", s.CIRed()}, nil
 		}
-		if len(pendingRounds(place.records, worker.Answering{})) > 0 {
+		if len(pendingRounds(place.records, worker.Answering{})) > 0 || len(waitingNotes(place.records)) > 0 {
 			return &stepMove{"Comments", s.Comments()}, nil
 		}
 		// The reviews the user asked for come last, to read what the other rounds changed.
@@ -420,10 +453,18 @@ func (d driver) ownMoveWith(step worker.Step, next stepMove, why string, alongsi
 // record leads to.
 func (d driver) writeMove(step worker.Step, next stepMove, why string, alongside func(add func(Payload) Record) error) error {
 	err := d.write("from "+step.Name(), func(add func(Payload) Record) error {
-		if err := alongside(add); err != nil {
+		// stepped can't read these from the file yet, and the move may name a round
+		// among them.
+		var added []Record
+		err := alongside(func(p Payload) Record {
+			r := add(p)
+			added = append(added, r)
+			return r
+		})
+		if err != nil {
 			return err
 		}
-		stepped, err := d.stepped(step, next)
+		stepped, err := d.stepped(step, next, added...)
 		if err != nil {
 			return err
 		}
@@ -450,9 +491,11 @@ func (d driver) write(msg string, change func(add func(Payload) Record) error) e
 
 // record records what change adds to the task, and commits it. Call it with
 // the ledger lock held. When it can't, it puts the records back as they were,
-// so nothing of them is left to land with another command's commit. It writes
-// nothing else itself. change may set a front-matter key that code outside the
-// driver reads (setKey). Lines for people come after the commit (list).
+// so nothing of them is left to land with another command's commit. Records it
+// can't put back stand, since all of crew reads them: record warns, and gives no
+// error. It writes nothing else itself. change may set a front-matter key that
+// code outside the driver reads (setKey). Lines for people come after the commit
+// (list).
 func (d driver) record(msg string, change func(add func(Payload) Record) error) error {
 	records, err := d.task.Records()
 	if err != nil {
@@ -478,7 +521,9 @@ func (d driver) record(msg string, change func(add func(Payload) Record) error) 
 	}
 	if err := d.commitWrite(msg); err != nil {
 		if putBack := replaceFile(path, before); putBack != nil {
-			err = errors.Join(err, fmt.Errorf("crew couldn't put %s back as it was: %w", path, putBack))
+			d.warn("%s's records %q stand, and land with the ledger's next commit: crew couldn't commit them (%v), nor put %s back as it was (%v)",
+				d.task.ID(), msg, err, path, putBack)
+			return nil
 		}
 		return err
 	}

@@ -188,12 +188,16 @@ type (
 		Head    Commit `json:"head"`
 		Summary string `json:"summary"`
 	}
+	// PRText is what OpeningPR returns: the PR's title, and what its body is made
+	// from. Under crew's own PR conventions, that's the parts crew sets under the
+	// template's headings; under the repo's, it's the whole Body.
 	PRText struct {
 		Title     string `json:"title"`
-		Objective string `json:"objective"`
-		Risk      string `json:"risk"`
-		Revert    string `json:"revert"`
-		Notes     string `json:"notes"`
+		Objective string `json:"objective,omitempty"`
+		Risk      string `json:"risk,omitempty"`
+		Revert    string `json:"revert,omitempty"`
+		Notes     string `json:"notes,omitempty"`
+		Body      string `json:"body,omitempty"`
 	}
 	// Report is what a reviewer returns: the findings it wrote, none when it
 	// found nothing wrong. crew adds the rest of what Reviewed holds itself.

@@ -442,8 +442,8 @@ func (c *Crew) feedback(p *Project, t Task, since, by, note string) ([]Record, e
 	// A run that stopped once it had recorded its round passed the note on
 	// already, so running it again sends that round, not a second note. It
 	// knows the note by its text.
-	if note != "" && !slices.ContainsFunc(written, func(r Record) bool { return r.Round().holdsNote(note) }) {
-		round.Comments = append(round.Comments, UserComment{Kind: leadNote, ID: strconv.Itoa(notes(records) + 1), Text: note})
+	if note != "" && !slices.ContainsFunc(written, func(r Record) bool { return r.Round().holdsPassedOn(note) }) {
+		round.Comments = append(round.Comments, UserComment{Kind: passedOn, ID: strconv.Itoa(passedOnCount(records) + 1), Text: note})
 	}
 	if !round.Feedback() && no == 0 && len(written) == 0 {
 		fmt.Printf("No new review feedback on PR #%s since %s.\n", num, since)
@@ -635,9 +635,9 @@ const (
 	inlineComment commentKind = "inline comment"
 	convoComment  commentKind = "comment"
 	reviewSummary commentKind = "review"
-	// leadNote is the user's words that a lead passed on with crew send-back.
+	// passedOn is the user's words that a lead passed on with crew send-back.
 	// It isn't on GitHub, so crew numbers it among the task's notes.
-	leadNote commentKind = "note"
+	passedOn commentKind = "note"
 )
 
 // prComment looks up comment or review id on PR #num: an inline review comment,

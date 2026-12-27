@@ -87,6 +87,11 @@ func (g GatheringEvidence) SecurityOwed() SecurityReviewing {
 }
 func (OpeningPR) SecurityOwed() SecurityReviewing { return SecurityReviewing{} }
 
+// The branch's own work changed after the call wrote the PR's text, while the PR
+// waited to open. Every check runs on the new work, then a new call writes the
+// text. The new work is owed a review, as for GatheringEvidence.Committed.
+func (OpeningPR) WorkChanged() GatheringEvidence { return GatheringEvidence{ReviewOwed: true} }
+
 // Every criterion's check held, there's no PR yet, and pr_mode isn't none,
 // whatever ReviewOwed says: any review that opening the PR leads to reads the
 // whole branch.

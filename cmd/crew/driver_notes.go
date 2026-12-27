@@ -54,6 +54,17 @@ func notesFor(records []Record, next Called) []string {
 	return ids
 }
 
+// waitingNotes are the IDs of the notes no call has taken in, oldest first.
+func waitingNotes(records []Record) []string {
+	var ids []string
+	for _, r := range inOrder(records) {
+		if r.FollowedUp().holdsNote() && len(callsThatTook(records, r.ID)) == 0 {
+			ids = append(ids, r.ID)
+		}
+	}
+	return ids
+}
+
 // callsThatTook are the IDs of the calls on record as having taken in the note with
 // the ID note.
 func callsThatTook(records []Record, note string) []string {
@@ -141,7 +152,9 @@ func (d driver) sendNote(note string) (did string, err error) {
 }
 
 // keepNote puts a note on record to wait for the worker's next call, and says why it
-// waits.
+// waits. One for a task that's handed over doesn't: the driver calls the worker now. It
+// starts a round for the note (answerCommentsAndNotes), unless a call to fix red CI, say,
+// comes first and takes the note in.
 func (d driver) keepNote(note string) (did string, err error) {
 	p, err := d.current()
 	if err != nil {
@@ -156,6 +169,8 @@ func (d driver) keepNote(note string) (did string, err error) {
 	caller, calls := p.step.(worker.Caller)
 	_, stopped := p.step.(worker.Stopped)
 	switch {
+	case p.withUser():
+		return fmt.Sprintf("the note goes to %s's worker now", d.task.ID()), nil
 	case stopped:
 		return d.noteWaits("the task is stopped"), nil
 	case calls && !callsWorker(caller):
@@ -173,7 +188,7 @@ func (d driver) keepNote(note string) (did string, err error) {
 func (d driver) noteNow(note string) (did string, err error) {
 	p, err := d.current()
 	if err != nil {
-		return "", notSent(note, err)
+		return "", noteNowFailed(note, err)
 	}
 	if _, stopped := p.step.(worker.Stopped); !stopped {
 		// A call that's done has a return for the next driver to take first.
@@ -186,10 +201,16 @@ func (d driver) noteNow(note string) (did string, err error) {
 		note = ""
 	}
 	did, err = d.release(note)
-	if err != nil && note == "" {
-		return "", fail("%s. The note is on record, and waits for the worker's next call", strings.TrimSuffix(err.Error(), "."))
+	return did, noteNowFailed(note, err)
+}
+
+// noteNowFailed adds to err, which refuses a note now, where that leaves the note: not
+// sent, or on record already, and then note is "".
+func noteNowFailed(note string, err error) error {
+	if err == nil || note != "" {
+		return notSent(note, err)
 	}
-	return did, notSent(note, err)
+	return fail("%s. The note is on record, and waits for the worker's next call", strings.TrimSuffix(err.Error(), "."))
 }
 
 // notSent adds to err, which refuses an order with a note, that the note is nowhere on
@@ -234,12 +255,7 @@ func (d driver) noteWaits(why string) string {
 // notesAtRelease is what a release says, with the task at p, of the notes that wait.
 // It leaves out any that the call is told again: the user knows that a call had those.
 func notesAtRelease(p taskPlace) string {
-	count := 0
-	for _, r := range p.records {
-		if r.FollowedUp().holdsNote() && len(callsThatTook(p.records, r.ID)) == 0 {
-			count++
-		}
-	}
+	count := len(waitingNotes(p.records))
 	if count == 0 {
 		return ""
 	}

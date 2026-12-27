@@ -58,7 +58,7 @@ var keyCodes = map[string]rune{"up": tea.KeyUp, "down": tea.KeyDown, "left": tea
 
 // press sends keys to the view, as a person types them, and returns the last
 // key's command.
-func press(m *liveStatus, keys ...string) tea.Cmd {
+func press(m tea.Model, keys ...string) tea.Cmd {
 	var cmd tea.Cmd
 	for _, k := range keys {
 		key := tea.KeyPressMsg{Code: []rune(k)[0], Text: k}

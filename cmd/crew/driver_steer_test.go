@@ -520,7 +520,7 @@ func observingLeavesWork(t *testing.T, work func() error) {
 		return func(json.RawMessage) (returned, error) {
 			return returned{
 				next: movesTo(stepMove{"Nothing", worker.Exhaling{}}),
-				work: func(driver) error { return work() },
+				work: func(driver, CallEnded) error { return work() },
 			}, nil
 		}
 	})
@@ -552,7 +552,7 @@ func TestAStopAfterAnErrorKeepsTheErrorInTheLog(t *testing.T) {
 	step := worker.AddressingObserver{}
 	task := f.taskAt(t, step)
 	var stop func() string
-	err := f.drive(task, watched(t), func(Task, worker.Caller) (string, error) {
+	err := f.drive(task, watched(t), func(*Project, Task, worker.Caller) (string, error) {
 		stop = f.orders(t, task, doStop)
 		return "", errors.New("no prompt to give")
 	})
@@ -635,6 +635,43 @@ func TestAReleaseReachesADriverThatIsExiting(t *testing.T) {
 	wantMoves(t, task, moveStop, moveReleased, "Asked")
 	if ran := steps(); slices.Contains(ran, "drive "+task.ID()) {
 		t.Errorf("the release started %q, want the driver that runs to go on", ran)
+	}
+}
+
+// Words sent back to a driver that has read its last records, and is about to exit, keep
+// it running, so it reads the new round too.
+func TestASendBackKeepsADriverFromExiting(t *testing.T) {
+	f, task, _ := withUserTask(t)
+	f.fakes.gh.Login = "isaac"
+	started := recordSteps(t)
+	held, err := f.driverLock(task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	d := driver{Crew: f.Crew, task: task}
+	if d.inbox, err = d.listen(); err != nil {
+		t.Fatal(err)
+	}
+
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent := make(chan error, 1)
+	go func() { sent <- f.sendBackToDriver(p, task, testNote) }()
+	waitUntil(t, "the driver heard of the round", d.inbox.hasOrders)
+	if d.inbox.closeIfEmpty() {
+		t.Error("the driver exits, want it to go on")
+	}
+	if !d.carryOutOrders() {
+		t.Error("the driver has nothing more to do, want it to read the records again")
+	}
+	if err := <-sent; err != nil {
+		t.Fatal(err)
+	}
+	if ran := started(); slices.Contains(ran, "drive "+task.ID()) {
+		t.Errorf("the send-back started %q, want the driver that runs to go on", ran)
 	}
 }
 
@@ -803,6 +840,19 @@ func TestSteeringATaskNoDriverRuns(t *testing.T) {
 				t.Errorf("the command started %q, want nothing", ran)
 			}
 		})
+	}
+}
+
+// A stop that crew can neither commit nor take back off its records holds, and says so.
+func TestAStopThatCantBeTakenBackHolds(t *testing.T) {
+	f := newTestCrew(t, "git")
+	step := worker.Observing{}
+	task := f.taskAt(t, step)
+	uncommittable["git refuses the commit"].breaks(t, f)
+	failWrite(t, task.RecordsPath(), 2) // the stop's own write is the first
+	wantSaid(t, f.steerNow(task, watched(t), doStop), stoppedAt(task, step))
+	if at := lastStep(t, task); at != "stopped" {
+		t.Errorf("the task is at %s, want stopped", at)
 	}
 }
 

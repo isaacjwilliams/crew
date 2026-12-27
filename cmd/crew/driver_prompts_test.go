@@ -11,6 +11,20 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
+// stepPrompt is what step's call for task is asked to do.
+func (f testCrew) stepPrompt(t *testing.T, task Task, step worker.Caller) string {
+	t.Helper()
+	p, err := f.ledgerProject(task.Project())
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompt, err := stepPrompt(p, task, step)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return prompt
+}
+
 // The schema a call is held to names its result's fields but doesn't explain
 // them, so each step's prompt has an entry for every one.
 func TestStepPromptsExplainEveryField(t *testing.T) {
@@ -18,16 +32,17 @@ func TestStepPromptsExplainEveryField(t *testing.T) {
 	f.failsChecks(t, task, worker.FixingEvidence{}, 2) // which FixingEvidence's prompt gives
 	implemented(t, task)                               // which Observing's gives the purpose of
 	for _, step := range []worker.Caller{worker.Implementing{}, worker.Exhaling{}, worker.ProposingSplit{}, worker.Observing{}, worker.AddressingObserver{}, worker.AddressingReview{},
-		worker.SecurityReviewing{}, worker.AddressingSecurity{}, worker.GatheringEvidence{}, worker.FixingEvidence{}, worker.Answering{}, worker.FixingCI{},
+		worker.SecurityReviewing{}, worker.AddressingSecurity{}, worker.GatheringEvidence{}, worker.FixingEvidence{}, worker.OpeningPR{}, worker.Answering{}, worker.FixingCI{},
 		worker.Resolving{Then: worker.HandingOver{}}, worker.ResolvingRestack{}, worker.Trying{}} {
 		t.Run(step.Name(), func(t *testing.T) {
-			prompt, err := stepPrompt(task, step)
-			if err != nil {
-				t.Fatal(err)
-			}
+			prompt := f.stepPrompt(t, task, step)
 			explainsEveryField(t, prompt, step.Call().Schema)
 		})
 	}
+	t.Run("opening-pr, with the repo's own PR conventions", func(t *testing.T) {
+		f.setting(t, "PR_CONVENTIONS=repo")
+		explainsEveryField(t, f.stepPrompt(t, task, worker.OpeningPR{}), worker.OpeningPR{}.Call().Schema)
+	})
 }
 
 // Each reviewer's prompt has an entry for every field of its own schema.
@@ -73,10 +88,8 @@ func explainsEveryField(t *testing.T, prompt string, schema json.RawMessage) {
 // changes an earlier session left, so the step's own prompt says to leave them
 // until crew's question about them has its answer.
 func TestGatheringEvidenceLeavesUncommittedChangesUntilToldWhatToDo(t *testing.T) {
-	prompt, err := stepPrompt(newTestCrew(t, "git").task(t), worker.GatheringEvidence{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	f := newTestCrew(t, "git")
+	prompt := f.stepPrompt(t, f.task(t), worker.GatheringEvidence{})
 	for _, want := range []string{
 		"an earlier session's included, leave them as they are, even if you're told to carry on from them",
 		"When you're given the answer, do what it says.",
@@ -84,6 +97,60 @@ func TestGatheringEvidenceLeavesUncommittedChangesUntilToldWhatToDo(t *testing.T
 		if !strings.Contains(prompt, want) {
 			t.Errorf("the prompt lacks %q", want)
 		}
+	}
+}
+
+// The call that writes a PR's text is told the shape the project's PRs have, and
+// not the other one's.
+func TestOpeningPRsPromptFollowsTheProjectsPRConventions(t *testing.T) {
+	const (
+		parts  = "- `body`: leave it out."
+		listed = "Each hand-over adds an Evidence list"
+		whole  = "- `objective`: leave it out."
+		theirs = "Report the checks you ran where those PRs report theirs, in their form."
+	)
+	for setting, c := range map[string]struct{ says, not []string }{
+		"PR_CONVENTIONS=crew": {[]string{parts, listed}, []string{whole, theirs}},
+		"PR_CONVENTIONS=repo": {[]string{whole, theirs}, []string{parts, listed}},
+	} {
+		t.Run(setting, func(t *testing.T) {
+			f, task := openingTask(t)
+			f.setting(t, setting)
+			prompt := f.stepPrompt(t, task, worker.OpeningPR{})
+			for _, words := range c.says {
+				if !strings.Contains(prompt, words) {
+					t.Errorf("the prompt lacks %q", words)
+				}
+			}
+			for _, words := range c.not {
+				if strings.Contains(prompt, words) {
+					t.Errorf("the prompt says %q, which isn't so for this project", words)
+				}
+			}
+		})
+	}
+}
+
+// The call that writes a PR's text is told whether the PR is open, since that
+// decides what becomes of its title.
+func TestOpeningPRsPromptSaysWhetherThePRIsOpen(t *testing.T) {
+	f, task := openingTask(t)
+	if prompt := f.stepPrompt(t, task, worker.OpeningPR{}); !strings.Contains(prompt, "The PR isn't open yet.") {
+		t.Error("with no PR on record, the prompt doesn't say that it isn't open yet")
+	}
+	f.set(t, task, "pr", testPR)
+	if prompt := f.stepPrompt(t, task, worker.OpeningPR{TextOnly: true}); !strings.Contains(prompt, "The PR is open already, at "+testPR) {
+		t.Error("with a PR on record, the prompt doesn't say that it's open already")
+	}
+}
+
+// The call that writes a stacked task's PR is told to leave its parent out of the
+// text: the PR's base shows it, and changes once the parent merges.
+func TestOpeningPRsPromptKeepsTheParentOutOfThePR(t *testing.T) {
+	f, task := openingStacked(t)
+	want := "When the task's base, `" + parentBranch + "`, is another PR's branch, don't name that PR or its branch"
+	if prompt := f.stepPrompt(t, task, worker.OpeningPR{}); !strings.Contains(prompt, want) {
+		t.Errorf("the prompt lacks %q", want)
 	}
 }
 
@@ -183,15 +250,13 @@ func TestStepPromptIsFilledInFromTheTask(t *testing.T) {
 		worker.SecurityReviewing{}: {"`git diff " + gitRepo{t, task.Worktree()}.git("rev-parse", "HEAD") + "..HEAD`"},
 		worker.FixingEvidence{}:    {"`crew show " + testTask + "`", "### 1. ", "\n\nthe check of 1: FAIL"},
 		worker.GatheringEvidence{}: {"`/tmp/crew-evidence/p/" + testTask + "/`"},
+		worker.OpeningPR{}:         {"`crew show " + testTask + "`", "When the task's base, `release`, is"},
 		worker.Answering{}:         {"`crew react " + testTask + " rocket <id>`"},
 		worker.AddressingReview{}:  {"`crew show " + testTask + "`", "`crew config MAX_PR_LINES --project p`", "#### 1. [must fix] Old pages stay", "\n\n> Adds paging.\n> \n> Low risk.\n\n"},
 		worker.FixingCI{}:          {"CI is red on " + testTask + "'s PR", "a conflict with `release`"},
 		worker.Trying{}:            {"`crew show " + testTask + "`", "<plan>\n1. Page through the API.\n2. Time box: two hours.\n</plan>"},
 	} {
-		prompt, err := stepPrompt(task, step)
-		if err != nil {
-			t.Fatal(err)
-		}
+		prompt := f.stepPrompt(t, task, step)
 		for _, want := range says {
 			if !strings.Contains(prompt, want) {
 				t.Errorf("%s's prompt lacks %q", step.Name(), want)
@@ -234,6 +299,17 @@ func TestStepPromptsAgreeWithTheImplementersProfile(t *testing.T) {
 		"naming the finding and the bound",
 		"If you disagree, don't change the code",
 		"with your reason from the code",
+	}
+	agrees := func(name, prompt string, shared []string) {
+		t.Helper()
+		for _, words := range shared {
+			words = strings.TrimSpace(words)
+			for file, text := range map[string]string{name: prompt, "agents/implementer.md": profile} {
+				if !strings.Contains(text, words) {
+					t.Errorf("%s lacks %q: change %s and agents/implementer.md together", file, words, name)
+				}
+			}
+		}
 	}
 	for step, shared := range map[worker.Caller][]string{
 		worker.Implementing{}:   append(changingCode, "it still comes before the fix commit"),
@@ -287,6 +363,13 @@ func TestStepPromptsAgreeWithTheImplementersProfile(t *testing.T) {
 			"`crew evidence` publishes nothing from anywhere else.",
 			"put each Markdown line it prints in the evidence it shows, as it is: an image's line shows it on the PR.",
 		},
+		worker.OpeningPR{}: {
+			"every factual claim in",
+			"against the code or the data",
+			"since those two decide how closely the user reads your diff",
+			"for the user's human collaborators too: don't mention the ledger, task files, or agent machinery",
+			"\"Generated with Claude Code\" line",
+		},
 		worker.FixingCI{}: {
 			"`gh run view <run> --log-failed` shows what failed.",
 			"For any other CI, read its logs the way the project's AGENTS.md or memory says. When nothing says how, reproduce the failure locally from the CI config in the repo.",
@@ -302,21 +385,16 @@ func TestStepPromptsAgreeWithTheImplementersProfile(t *testing.T) {
 			"why you didn't change anything, or a short, genuine thank-you for praise",
 		},
 	} {
-		name := step.Name() + "'s prompt"
-		prompt, err := stepPrompt(task, step)
-		if err != nil {
-			t.Fatal(err)
-		}
+		prompt := f.stepPrompt(t, task, step)
 		if step == (worker.AddressingReview{}) {
 			prompt += "\n\n" + diagnosing
 		}
-		for _, words := range shared {
-			words = strings.TrimSpace(words)
-			for file, text := range map[string]string{name: prompt, "agents/implementer.md": profile} {
-				if !strings.Contains(text, words) {
-					t.Errorf("%s lacks %q: change %s and agents/implementer.md together", file, words, name)
-				}
-			}
-		}
+		agrees(step.Name()+"'s prompt", prompt, shared)
 	}
+	f.setting(t, "PR_CONVENTIONS=repo")
+	agrees("opening-pr's prompt, with the repo's own PR conventions,", f.stepPrompt(t, task, worker.OpeningPR{}), []string{
+		"so write its title and body the way the repo's own PRs are written. Learn how from the repo itself: its PR template (such as `.github/pull_request_template.md`), its contributing docs, its AGENTS.md, and its recent merged PRs (`gh pr list --state merged --limit 20`, then `gh pr view` on a few). Follow their sections and their order, how they name and link issues, and how their titles read.",
+		"Report the checks you ran where those PRs report theirs, in their form.",
+		"Address nothing to the user: no risk tier, and no look it asks for.",
+	})
 }

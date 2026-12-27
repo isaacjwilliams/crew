@@ -492,3 +492,15 @@ func TestStatsCountWhatAFixLeft(t *testing.T) {
 		t.Errorf("statsOf: %d fixed, %d left for the user, %v; want 1 and 1", s.fixed, s.leftForUser, err)
 	}
 }
+
+// crew stats counts the rounds that hold the user's feedback and the comments in
+// them, the words a lead passed on included. A lead's own note is neither.
+func TestStatsCountsTheUsersRoundsAndComments(t *testing.T) {
+	s, err := statsOf(commentedTask(t), history{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.rounds != 5 || s.comments != 5 {
+		t.Errorf("crew stats counts %d rounds and %d comments, want 5 and 5", s.rounds, s.comments)
+	}
+}

@@ -206,7 +206,11 @@ func (d driver) callPrompt(records []Record, step worker.Caller, called Called, 
 		}
 	}
 	told = append(told, notes...)
-	own, err := d.prompt(d.task, step)
+	p, err := d.ledgerProject(d.task.Project())
+	if err != nil {
+		return "", err
+	}
+	own, err := d.prompt(p, d.task, step)
 	if err != nil {
 		return "", err
 	}

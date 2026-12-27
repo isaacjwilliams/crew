@@ -12,7 +12,7 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
-// commentsInHand are the comments Answering has to answer, oldest round first.
+// commentsInHand are the comments Answering has to address, oldest round first.
 func commentsInHand(records []Record) []UserComment {
 	var comments []UserComment
 	for _, r := range roundsInHand(records, worker.Answering{}) {
@@ -21,11 +21,16 @@ func commentsInHand(records []Record) []UserComment {
 	return comments
 }
 
-// commentsTold lists the comments Answering's call has to answer: each one's key,
-// which its reply names, then the comment as its round lists it in the task file.
-// It fails for a note the lead passed on, which isn't on GitHub: crew has no way
-// to answer one yet. The task then stays in Answering, as it does in any step
-// crew can't run yet.
+// commentsToAnswer are the comments in hand that are on GitHub, so each gets a
+// reaction and a reply. The user's words a lead passed on get neither.
+func commentsToAnswer(records []Record) []UserComment {
+	return slices.DeleteFunc(commentsInHand(records), func(cm UserComment) bool { return cm.Kind == passedOn })
+}
+
+// commentsTold lists the comments Answering's call has to address, each as its round
+// lists it in the task file. One that needs a reply comes after its key, which the
+// reply names. There are none when the lead's own notes are all the round holds: the
+// call is told those as it is any note (notesTold).
 func commentsTold(t Task) (string, error) {
 	records, err := t.Records()
 	if err != nil {
@@ -33,10 +38,14 @@ func commentsTold(t Task) (string, error) {
 	}
 	var told []string
 	for _, cm := range commentsInHand(records) {
-		if cm.Kind == leadNote {
-			return "", fail("crew can't run %s's step %s yet for a round that holds a note the lead passed on", t.ID(), worker.Answering{}.Name())
+		name := "`" + cm.key() + "`: "
+		if cm.Kind == passedOn {
+			name = ""
 		}
-		told = append(told, strings.TrimRight("- `"+cm.key()+"`: "+cm.item()+"\n"+quoted(cm.Text), "\n"))
+		told = append(told, strings.TrimRight("- "+name+cm.item()+"\n"+quoted(cm.Text), "\n"))
+	}
+	if len(told) == 0 {
+		return "None.", nil
 	}
 	return strings.Join(told, "\n"), nil
 }
@@ -156,7 +165,7 @@ func checkTakenBack(t Task, records []Record, decided []worker.Decided) error {
 	return errors.Join(errs...)
 }
 
-// checkAnswered checks that a return replies once to each comment in hand, and
+// checkAnswered checks that a return replies once to each comment to answer, and
 // to no other, and that crew can record each decision it gives. Whether a reply is
 // right is the agent's to say. It refuses the fields crew does nothing with yet, so
 // what the user asked for isn't lost there.
@@ -164,15 +173,15 @@ func checkAnswered(d driver, records []Record, r worker.Answered) error {
 	var errs []error
 	refuse := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
 
-	comments := commentsInHand(records)
-	replied := map[string]bool{} // each comment in hand, by key, and whether it has a reply yet
+	comments := commentsToAnswer(records)
+	replied := map[string]bool{} // each comment to answer, by key, and whether it has a reply yet
 	for _, cm := range comments {
 		replied[cm.key()] = false
 	}
 	for _, reply := range r.Replies {
-		already, inHand := replied[reply.Comment]
-		if !inHand {
-			refuse("it replies to %q, which isn't the name of a comment this step was given", reply.Comment)
+		already, toAnswer := replied[reply.Comment]
+		if !toAnswer {
+			refuse("it replies to %q, which isn't the name of a comment that needs a reply", reply.Comment)
 			continue
 		}
 		if already {

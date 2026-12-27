@@ -144,6 +144,28 @@ func markdownLines(text string) iter.Seq2[string, bool] {
 	}
 }
 
+// endsInFence says whether text leaves a fenced block open, so whatever follows it
+// is in the block too.
+func endsInFence(text string) (open bool) {
+	for _, open = range markdownLines(text + "\n") {
+	}
+	return open
+}
+
+// hasHeading says whether text has heading on a line of its own, outside a fenced
+// block.
+func hasHeading(text, heading string) bool {
+	for l, fenced := range markdownLines(text) {
+		if !fenced && isHeading(l, heading) {
+			return true
+		}
+	}
+	return false
+}
+
+// isHeading says whether l is heading, whatever space ends the line.
+func isHeading(l, heading string) bool { return strings.TrimRight(l, " \t\r") == heading }
+
 // fenceOpening is the run of three or more backticks or tildes that opens a
 // fenced block on line l, or "". A line of the same character at least as long
 // closes it.

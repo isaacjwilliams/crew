@@ -41,12 +41,7 @@ func (p *Project) worktreeCreate(wt, branch, startRef, logf string, out io.Write
 			args = []string{"worktree", "add", "--quiet", "--no-track", "-b", branch, wt, startRef}
 		}
 		if said, err := gitCombined(p.Repo(), args...); err != nil {
-			why := strings.TrimSpace(string(said))
-			if errors.As(err, new(timedOut)) {
-				// The hooks' output, cut off by the stop, would mislead.
-				why = err.Error()
-			}
-			return fail("git couldn't create the worktree: %s", why)
+			return fail("git couldn't create the worktree: %s", whyRefused(whatGitSaid(string(said), err), err))
 		}
 		return nil
 	case "worktrunk":
@@ -68,7 +63,7 @@ func (p *Project) worktreeCreate(wt, branch, startRef, logf string, out io.Write
 		cmd.Stderr = log
 		said, err := p.tools.output(cmd, wtLimit)
 		if err != nil {
-			return fail("wt couldn't create the worktree (full output in %s). If its hooks need approval, run 'wt config approvals add' in %s. It ended:\n%s", logf, p.Repo(), strings.Join(lastLines(logf, 15), "\n"))
+			return fail("wt couldn't create the worktree (full output in %s). If its hooks need approval, run 'wt config approvals add' in %s. It ended:\n%s", logf, p.Repo(), whyRefused(strings.Join(lastLines(logf, 15), "\n"), err))
 		}
 		var res struct {
 			Path string `json:"path"`
@@ -89,37 +84,49 @@ func (p *Project) worktreeCreate(wt, branch, startRef, logf string, out io.Write
 	}
 }
 
-// worktreeRemove removes a worktree, and its changes too when force is set. It
-// reports whether it did; the error is for a worktree tool it can't run at all.
-// crew deletes merged branches itself, the same way for both tools.
-func (p *Project) worktreeRemove(wt string, force bool, logf string) (bool, error) {
+// whyRefused is why a worktree tool failed with err: said, its own words, unless crew
+// stopped it at its limit. What a hook said before that would mislead.
+func whyRefused(said string, err error) string {
+	if errors.As(err, new(timedOut)) {
+		return err.Error()
+	}
+	return said
+}
+
+// worktreeRemove removes a worktree, and its changes too when force is set. It gives
+// back why the worktree tool wouldn't, or "" when it did; the error is for a tool it
+// can't run at all. crew deletes merged branches itself, the same way for both tools.
+func (p *Project) worktreeRemove(wt string, force bool, logf string) (why string, err error) {
 	var flags []string
 	if force {
 		flags = []string{"--force"}
 	}
 	switch tool := p.Settings["WORKTREE_TOOL"]; tool {
 	case "git":
-		return gitDo(p.Repo(), append(append([]string{"worktree", "remove"}, flags...), wt)...) == nil, nil
+		said, err := gitCombined(p.Repo(), append(append([]string{"worktree", "remove"}, flags...), wt)...)
+		if err != nil {
+			return whyRefused(whatGitSaid(string(said), err), err), nil
+		}
+		return "", nil
 	case "worktrunk":
 		if err := p.tools.need("wt"); err != nil {
-			return false, err
+			return "", err
 		}
 		log, err := openLog(logf)
 		if err != nil {
-			return false, err
+			return "", err
 		}
 		defer log.Close()
 		fmt.Fprintf(log, "== %s wt remove %s\n", now(), wt)
 		cmd := exec.Command("wt", append(append([]string{"-C", p.Repo(), "remove", "--no-delete-branch", "--foreground"}, flags...), wt)...)
 		cmd.Stdout, cmd.Stderr = log, log
-		if p.tools.run(cmd, wtLimit) != nil {
-			tailTo(os.Stderr, logf, 15)
-			warn("full output in %s", logf)
-			return false, nil
+		if err := p.tools.run(cmd, wtLimit); err != nil {
+			why := whyRefused(strings.Join(lastLines(logf, 15), "\n"), err)
+			return fmt.Sprintf("%s\n(full output in %s)", why, logf), nil
 		}
-		return true, nil
+		return "", nil
 	default:
-		return false, unknownTool(tool)
+		return "", unknownTool(tool)
 	}
 }
 
