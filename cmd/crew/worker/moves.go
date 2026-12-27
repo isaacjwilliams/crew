@@ -223,8 +223,9 @@ func (r ResolvingRestack) ResolvedAfterReview(Resolved) JudgingResolution {
 // The resolution needs no review: the task goes on to where it was going.
 func (j JudgingResolution) NoReview(ResolutionJudged) BaseChecked { return j.Then }
 
-// The resolution needs a review, or the branch's own work changed while it was
-// judged: a pass starts, which runs at least one review, as
+// A review has to read the branch: the resolution needs one, the branch's own
+// work changed while it was judged, or this machine lacks the commits to judge it
+// by, so there's no verdict. A pass starts, which runs at least one review, as
 // WithUser.ReviewAsked's does. The resolution changed the branch's own work, so
 // every check runs first, and AllHeldForReview sends the task to the review once
 // they hold.
