@@ -554,6 +554,27 @@ func TestAStopDoesntWaitForATurnOnANote(t *testing.T) {
 	wantMade(t, callsMade(t, task, a), []made{{"a", callStopped, told(step)}})
 }
 
+// A note for now that comes once the worker's call has returned stops nothing, even when
+// the call's driver died: crew takes the return, and the note waits.
+func TestANoteNowKeepsTheReturnADeadDriverLeft(t *testing.T) {
+	step := worker.AddressingObserver{}
+	f := newTestCrew(t, "git")
+	nothingLeftRunning(t)
+	recordSteps(t)
+	task := f.taskAt(t, step)
+	a := watched(t, agenttest.GivesUp(""), agenttest.Returns(asks))
+	f.leaveAReturnedCall(t, task, a, false)
+	wantSaid(t, f.steerNow(task, a, doNow, testNote), strings.ReplaceAll(noteWaitsForCall, "TASK", task.ID()))
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	wantMade(t, callsMade(t, task, a), []made{
+		{"a", callRefused, told(step)},
+		{"a", callReturned, noteTold(testNote) + "\n\n" + refusalTold(noResult)},
+	})
+	wantNotes(t, task, "waits", "taken in by 2")
+}
+
 // A note for now stops the worker's call, with all it started, and the next call starts
 // at once with the note, whether or not the call's own driver still runs.
 func TestANoteNowStopsTheWorkersCall(t *testing.T) {
