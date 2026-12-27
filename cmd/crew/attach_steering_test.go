@@ -34,9 +34,9 @@ func wantFoot(t *testing.T, m *attachView, want ...string) {
 	}
 }
 
-// gives presses keys, the last of which gives the driver an order, and has the view
-// wait for the answer. The function it returns hands the view that answer.
-func gives(t *testing.T, m *attachView, keys ...string) (answer func()) {
+// pressToOrder presses keys, the last of which gives the driver an order, and has the
+// view wait for the answer. The function it returns hands the view that answer.
+func pressToOrder(t *testing.T, m *attachView, keys ...string) (answer func()) {
 	t.Helper()
 	msgs := make(chan tea.Msg, 1)
 	cmd := press(m, keys...)
@@ -74,7 +74,7 @@ func TestTheLiveViewsStopEndsTheCallThatRuns(t *testing.T) {
 		runInGroup(t, a.started[0].Group)
 		press(m, "s")
 		wantFoot(t, m, "Stop "+task.ID()+"? The call that runs is ended, and the task waits until you release it.")
-		answer = gives(t, m, "y")
+		answer = pressToOrder(t, m, "y")
 		wantFoot(t, m, "Stopping "+task.ID()+"…")
 	}
 	if err := f.driveWith(task, a); err != nil {
@@ -96,7 +96,7 @@ func TestTheLiveViewsReleaseHasTheDriverGoOn(t *testing.T) {
 	f.holdDriverLock(t, task)
 	d, _ := f.driverOf(t, task, watched(t))
 	d.inbox = d.mustListen(t)
-	answer := gives(t, m, "r")
+	answer := pressToOrder(t, m, "r")
 	wantFoot(t, m, "Releasing "+task.ID()+"…")
 	waitUntil(t, "the driver had the order", d.inbox.hasOrders)
 	d.carryOutOrders()
@@ -120,7 +120,7 @@ func TestTheLiveViewsNoteReachesTheCallThatRuns(t *testing.T) {
 		m.Update(tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModAlt})
 		m.Update(tea.PasteMsg{Content: "é\n\nN "})
 		wantFoot(t, m, "A note to "+task.ID()+"'s worker:", " sq", "é", "", "N")
-		answer = gives(t, m, "enter")
+		answer = pressToOrder(t, m, "enter")
 		wantFoot(t, m, "Sending the note to "+task.ID()+"'s worker…")
 		a.onceHeld(1, 1, func() { endCallGroup(a.started[0].Group, 0) })
 	}
@@ -129,10 +129,14 @@ func TestTheLiveViewsNoteReachesTheCallThatRuns(t *testing.T) {
 	}
 	answer()
 	wantNotes(t, task, "sent to 1", "taken in by 1")
+	var notes []string
 	for _, r := range recordsAfter(t, task, 0) {
-		if n := r.FollowedUp(); n != nil && n.Note != "" && n.Note != " sq\né\n\nN " {
-			t.Errorf("the note on record is %q, want it as it was typed", n.Note)
+		if n := r.FollowedUp(); n != nil && n.Note != "" {
+			notes = append(notes, n.Note)
 		}
+	}
+	if want := []string{" sq\né\n\nN "}; !slices.Equal(notes, want) {
+		t.Errorf("the notes on record are %q, want what was typed: %q", notes, want)
 	}
 }
 
@@ -150,7 +154,7 @@ func TestTheLiveViewsNoteNowStopsTheWorkersCall(t *testing.T) {
 		press(m, "N")
 		wantFoot(t, m, "A note to "+task.ID()+"'s worker now, which stops the call it's in:", "")
 		press(m, "esc")
-		answer = gives(t, m, typed("N", testNote)...)
+		answer = pressToOrder(t, m, typed("N", testNote)...)
 	}
 	if err := f.driveWith(task, a); err != nil {
 		t.Fatal(err)
@@ -173,7 +177,7 @@ func TestTheLiveViewSaysThatANoteWaitsForASideCall(t *testing.T) {
 				agenttest.EndsWith(limitOver))
 			m := f.steeringView(task, a)
 			a.during = func() {
-				answer := gives(t, m, typed(key, testNote)...)
+				answer := pressToOrder(t, m, typed(key, testNote)...)
 				go func() {
 					defer close(answered)
 					answer()
@@ -274,7 +278,7 @@ func TestTheLiveViewSaysWhatCameOfACommand(t *testing.T) {
 			if c.ready != nil {
 				c.ready(t, f, task)
 			}
-			gives(t, m, c.keys...)()
+			pressToOrder(t, m, c.keys...)()
 			var want []string
 			for _, says := range c.says {
 				want = append(want, strings.NewReplacer("TASK", task.ID(), "LOG", driver{Crew: f.Crew, task: task}.driveLog()).Replace(says))
@@ -290,8 +294,8 @@ func TestTheLiveViewKeepsANoteThatFailed(t *testing.T) {
 	task := f.taskAt(t, worker.Implementing{})
 	m := f.steeringView(task, watched(t))
 	end(t, task, Abandoned)
-	gives(t, m, typed("n", testNote)...)()
-	gives(t, m, "r")() // fails too
+	pressToOrder(t, m, typed("n", testNote)...)()
+	pressToOrder(t, m, "r")() // fails too
 	press(m, "n")
 	title := "A note to " + task.ID() + "'s worker:"
 	wantFoot(t, m, title, testNote)
@@ -338,7 +342,7 @@ func TestClosingTheLiveViewSaysWhatACommandStillWaitedFor(t *testing.T) {
 	waitUntil(t, "the driver had the order", in.hasOrders)
 	o, _ := in.next()
 	o.conn.Close() // so the command ends before the test does
-	want := []string{"the view closed before crew said what came of this: Stopping " + task.ID() + "… Look at where the task is before you try again"}
+	want := []string{"the view closed before crew said what came of \"Stopping " + task.ID() + "…\". Look at where the task is before you try again"}
 	if !slices.Equal(f.warnings, want) {
 		t.Errorf("crew warns %q, want %q", f.warnings, want)
 	}

@@ -21,7 +21,7 @@ type steering struct {
 
 	asksStop bool       // whether it asks for a yes before a stop
 	note     *noteEntry // the note the user is typing, if any
-	waitsFor string     // what was asked of the driver, until the answer comes
+	waiting  string     // while a command waits for its answer, the line that says so: "Stopping X…"
 	said     []string   // what came of the last command, until the next key
 	draft    string     // the note of a command that failed, for the next entry to start from
 }
@@ -62,7 +62,7 @@ func (s *steering) press(msg tea.KeyPressMsg) (cmd tea.Cmd, taken bool) {
 		return nil, true
 	case s.note != nil:
 		return s.typeNote(msg), true
-	case s.waitsFor != "":
+	case s.waiting != "":
 		return nil, false
 	}
 	switch pressed {
@@ -85,7 +85,7 @@ func (s *steering) press(msg tea.KeyPressMsg) (cmd tea.Cmd, taken bool) {
 func (s *steering) openNote(do string) {
 	text := textarea.New()
 	text.Prompt, text.ShowLineNumbers = "", false
-	text.DynamicHeight, text.MaxHeight = true, 0 // as high as its text, which lines cuts to its room
+	text.DynamicHeight, text.MaxHeight = true, 0 // as high as its text, until fit cuts it to its room
 	text.KeyMap.InsertNewline = key.NewBinding(key.WithKeys("alt+enter", "shift+enter", "ctrl+j"))
 	// These two run a clipboard program. The terminal's own paste comes as a PasteMsg.
 	text.KeyMap.Paste.SetEnabled(false)
@@ -120,17 +120,24 @@ func (s *steering) typeNote(msg tea.Msg) tea.Cmd {
 	return cmd
 }
 
+// fit sizes the entry to the screen's width and to room lines at most. A longer note
+// scrolls to its cursor.
+func (n *noteEntry) fit(width, room int) {
+	n.text.SetWidth(width) // which makes it as high as its whole text
+	n.text.SetHeight(min(n.text.Height(), room))
+}
+
 // send has o carried out, by the task's driver when one runs. What came of it is
 // a steered message, which may take a while.
 func (s *steering) send(o order) tea.Cmd {
 	id := s.d.task.ID()
 	switch o.Do {
 	case doStop:
-		s.waitsFor = "Stopping " + id + "…"
+		s.waiting = "Stopping " + id + "…"
 	case doRelease:
-		s.waitsFor = "Releasing " + id + "…"
+		s.waiting = "Releasing " + id + "…"
 	default:
-		s.waitsFor = "Sending the note to " + id + "'s worker…"
+		s.waiting = "Sending the note to " + id + "'s worker…"
 	}
 	d := s.d
 	return func() tea.Msg {
@@ -148,7 +155,7 @@ func (s *steering) answered(a steered) {
 			s.draft = a.order.Note
 		}
 	}
-	s.waitsFor, s.said = "", append([]string{cameOfIt}, a.warnings...)
+	s.waiting, s.said = "", append([]string{cameOfIt}, a.warnings...)
 }
 
 // lines are what steering has on the screen, in room lines at most: what it asks,
@@ -170,12 +177,10 @@ func (s *steering) lines(width, room int) []string {
 			title = "A note to " + id + "'s worker now, which stops the call it's in:"
 		}
 		lines := say(title)
-		text := &s.note.text
-		text.SetWidth(width) // as high as its text again
-		text.SetHeight(min(text.Height(), room-len(lines)))
-		return append(lines, strings.Split(text.View(), "\n")...)
-	case s.waitsFor != "":
-		return say(s.waitsFor)
+		s.note.fit(width, room-len(lines))
+		return append(lines, strings.Split(s.note.text.View(), "\n")...)
+	case s.waiting != "":
+		return say(s.waiting)
 	}
 	return say(s.said...)
 }
@@ -190,7 +195,7 @@ func (s *steering) keys() []string {
 		return []string{"y stop", "any other key cancels"}
 	case s.note != nil:
 		return []string{"enter send", "alt+enter new line", "esc cancel"}
-	case s.waitsFor != "":
+	case s.waiting != "":
 		return nil
 	}
 	return []string{"s stop", "r release", "n note", "N note now"}

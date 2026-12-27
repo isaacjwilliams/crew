@@ -26,8 +26,8 @@ import (
 func (c *Crew) watchCalls(t Task, a agent.Agent, opts ...tea.ProgramOption) error {
 	m := newAttachView(c, t, a)
 	err := runView(m, opts...)
-	if asked := m.steering.waitsFor; asked != "" {
-		c.warn("the view closed before crew said what came of this: %s Look at where the task is before you try again", asked)
+	if waiting := m.steering.waiting; waiting != "" {
+		c.warn("the view closed before crew said what came of %q. Look at where the task is before you try again", waiting)
 	}
 	return err
 }
@@ -380,7 +380,7 @@ func (m *attachView) layOut() {
 	// An entry wraps its text to the width.
 	m.head = (&entry{text: m.topLine(), style: boldText}).lines(m.width)
 	m.lines = m.transcript.lines(m.width)
-	m.foot = m.steering.lines(m.width, m.height/2)
+	m.foot = m.steering.lines(m.width, m.height/2) // half the screen at most, so the transcript stays in view
 	if m.atEnd {
 		m.top = len(m.lines)
 	}
