@@ -87,6 +87,12 @@ func TestEachHandOverRefusalLeadsToTheStepThatSettlesIt(t *testing.T) {
 			f.moves(t, task, moveConflicted, worker.Resolving{Then: worker.HandingOver{}})
 			f.moves(t, task, moveResolved, worker.HandingOver{})
 		}, "RefusedEvidence", worker.GatheringEvidence{}, "a conflict was settled since the evidence was gathered"},
+		"a commit made during the hand-over, with evidence of its own": {func(t *testing.T, f testCrew, task Task, _ string) {
+			wt := gitRepo{t, f.worktree()}
+			sha := wt.commit("more", "b.go", "package a\n")
+			wt.git("push", "-q", "origin", "HEAD:"+testBranch)
+			f.recordAll(t, task, sha)
+		}, "RefusedEvidence", worker.GatheringEvidence{}, "the branch's own work changed during the hand-over"},
 		"no security review at high risk": {func(t *testing.T, f testCrew, task Task, sha string) {
 			f.recordAll(t, task, sha)
 			f.set(t, task, "risk", "high")
@@ -113,6 +119,7 @@ func TestEachHandOverRefusalLeadsToTheStepThatSettlesIt(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, sha := prTask(t)
+			f.enter(t, task, worker.HandingOver{})
 			c.breaks(t, f, task, sha)
 			f.unlock()
 			p, err := f.loadProject("p")

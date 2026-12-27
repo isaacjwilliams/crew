@@ -117,9 +117,9 @@ func (d driver) handOver(step worker.HandingOver) error {
 
 // readyToHandOver makes crew hand-over's checks, and gives the body the records
 // give the task's PR, or no edit for a task with none. It also refuses evidence
-// from before a conflict was settled in Resolving (gatheredSinceResolving). crew
-// hand-over lets that through when the call left the branch's own work reading as it
-// did. Call it with the ledger lock held.
+// from before a conflict was settled in Resolving (gatheredSinceResolving), which crew
+// hand-over lets through when the call left the branch's own work reading as it did,
+// and work that changed during the hand-over. Call it with the ledger lock held.
 func (d driver) readyToHandOver(p *Project) (prBodyEdit, error) {
 	if err := d.checkReadyForUser(p, d.task); err != nil {
 		return prBodyEdit{}, err
@@ -130,6 +130,15 @@ func (d driver) readyToHandOver(p *Project) (prBodyEdit, error) {
 	}
 	if !gatheredSinceResolving(records) {
 		return prBodyEdit{}, refuseEvidence("a conflict was settled since the evidence was gathered", ". Gather it again")
+	}
+	// The note of the unread fixes lists what earlier moves carry, so it would miss a
+	// commit made in this step. The move the refusal makes carries it.
+	entered, _, err := stepIn(records)
+	if err != nil {
+		return prBodyEdit{}, err
+	}
+	if same, err := d.workUnchangedSince(entered.Stepped().Head); err == nil && !same {
+		return prBodyEdit{}, refuseEvidence("the branch's own work changed during the hand-over", ". Gather it again")
 	}
 	if d.task.PR() == "" {
 		return prBodyEdit{}, nil
