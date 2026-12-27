@@ -6,7 +6,6 @@ package main
 
 import (
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 
@@ -23,7 +22,8 @@ func reviewPasses(records []Record) []reviewPass {
 		reviews = append(reviews, r.judged())
 		place[r.ID] = i
 	}
-	// crew hand-over, before the task had a driver, left a status and no step.
+	// A crew hand-over left no step, so it came before the task had a driver, and
+	// before every pass here.
 	handedOver := slices.ContainsFunc(records, func(r Record) bool { return r.Stepped() == nil && handsOver(r) })
 	var passes []reviewPass
 	var steps []Record // so far
@@ -42,14 +42,15 @@ func reviewPasses(records []Record) []reviewPass {
 		}
 		if asked, starts := passStarts[s.Move]; starts {
 			next := reviewPass{asked: asked}
-			// A judge can start a pass before the one the user asked for has run a
-			// review. The judge's then answers the user.
+			// A pass that ran no review gives way to the next, which takes over its
+			// requests: a judge can start one before the pass the user asked for has
+			// run a review.
 			if last := len(passes) - 1; last >= 0 && passes[last].reviews == nil {
 				next.requests = passes[last].requests
 				passes = passes[:last]
 			}
 			if s.Move == moveReviewAsked {
-				for _, round := range roundsBetween(records, worker.Reviewing{}, takenUpThrough(steps, worker.Reviewing{}), s.Round) {
+				for _, round := range roundsTakenUp(records, steps, worker.Reviewing{}, s.Round) {
 					next.requests = append(next.requests, round.requestComments()...)
 				}
 			}
@@ -58,7 +59,7 @@ func reviewPasses(records []Record) []reviewPass {
 		if handsOver(r) {
 			handedOver = true
 			for i := range passes {
-				passes[i].told = len(passes[i].reviews)
+				passes[i].toldReviews = len(passes[i].reviews)
 			}
 		}
 		steps = append(steps, r)
@@ -78,7 +79,7 @@ func (d driver) tellOfPasses(p *Project) (news []string, err error) {
 		return nil, err
 	}
 	for _, pass := range reviewPasses(records) {
-		if len(pass.reviews) == pass.told {
+		if len(pass.reviews) == pass.toldReviews {
 			continue
 		}
 		var gaveUp []string
@@ -94,23 +95,10 @@ func (d driver) tellOfPasses(p *Project) (news []string, err error) {
 			d.note("a pass of automated review", what)
 		}
 		if len(gaveUp) > 0 || !p.PostsReviewSummary() {
-			news = append(news, sentences(append([]string{pass.news(d.task)}, gaveUp...)...))
+			news = append(news, sentences(append([]string{pass.news(d.task.ID())}, gaveUp...)...))
 		}
 	}
 	return news, nil
-}
-
-// news is what the lead hears of the pass.
-func (p reviewPass) news(t Task) string {
-	ended := "ended incomplete, since the Claude reviewer couldn't finish the last one"
-	switch last := p.last(); {
-	case last.Clean():
-		ended = "ended clean"
-	case last.fixedMustOrShouldFix():
-		ended = "ended while still fixing, and none of them read the last fixes"
-	}
-	all := p.numbers(func(AutomatedReview) bool { return true })
-	return fmt.Sprintf("%s: a pass of automated review (%s) %s. crew show %s gives each finding, and what's left for the user.", t.ID(), reviewList(all), ended, t.ID())
 }
 
 // postSummary has the PR hold the pass's summary. gaveUp says so when GitHub will
@@ -131,7 +119,7 @@ func (d driver) postSummary(pass reviewPass) (gaveUp []string, err error) {
 		return nil, err
 	}
 	tag := summaryMarker(pass.reviews[0].Number)
-	never, err := d.tellOnce(pass, markedComment(onPR, me, tag), commentBody(text, tag))
+	never, err := d.tellInOneComment(pass.toldReviews > 0, markedComment(onPR, me, tag), commentBody(text, tag))
 	if never != "" {
 		gaveUp = append(gaveUp, "crew gave up on posting its summary: "+never+".")
 	}
@@ -155,13 +143,8 @@ func (d driver) postAnswers(pass reviewPass) (gaveUp []string, err error) {
 	}
 	var errs []error
 	for _, request := range pass.requests {
-		never := "the comment is no longer on the PR"
-		if i := slices.IndexFunc(onPR, func(cm ghComment) bool { return cm.ID.String() == request.ID }); i >= 0 {
-			tag := replyTag(request.key())
-			text := onPR[i].linkedQuote(convoComment) + "\n\n" + answer
-			never, err = d.tellOnce(pass, markedComment(onPR, me, tag), commentBody(text, tag))
-			errs = append(errs, err)
-		}
+		never, err := d.postAnswer(pass, onPR, me, request, answer)
+		errs = append(errs, err)
 		if never != "" {
 			gaveUp = append(gaveUp, "crew gave up on replying to "+request.key()+": "+never+".")
 		}
@@ -169,16 +152,29 @@ func (d driver) postAnswers(pass reviewPass) (gaveUp []string, err error) {
 	return gaveUp, errors.Join(errs...)
 }
 
-// tellOnce has the PR's conversation say body of the pass in one comment: the one
-// with the ID posted, or a new one when that's empty. never is why it can't, and an
-// error is a wait. A pass told of at an earlier hand-over whose comment is gone
-// isn't told of again: someone deleted it, or GitHub never took it.
-func (d driver) tellOnce(pass reviewPass, posted, body string) (never string, err error) {
-	if posted == "" && pass.told > 0 {
+// postAnswer has the PR hold answer as the reply to request, one of the comments
+// onPR. never is why it can't, and an error is a wait.
+func (d driver) postAnswer(pass reviewPass, onPR []ghComment, me string, request UserComment, answer string) (never string, err error) {
+	i := slices.IndexFunc(onPR, func(cm ghComment) bool { return cm.ID.String() == request.ID })
+	if i < 0 {
+		return "the comment is no longer on the PR", nil
+	}
+	tag := replyTag(request.key())
+	text := onPR[i].linkedQuote(convoComment) + "\n\n" + answer
+	return d.tellInOneComment(pass.toldReviews > 0, markedComment(onPR, me, tag), commentBody(text, tag))
+}
+
+// tellInOneComment has the PR's conversation say body of a pass in one comment: the
+// one with commentID, or a new one when that's empty. never is why it can't, and an
+// error is a wait. toldBefore says whether an earlier hand-over told of the pass. If
+// it did and its comment is gone, crew posts no other: someone deleted it, or GitHub
+// never took it.
+func (d driver) tellInOneComment(toldBefore bool, commentID, body string) (never string, err error) {
+	if commentID == "" && toldBefore {
 		return "its comment from an earlier hand-over isn't on the PR", nil
 	}
-	never, err = d.postComment(d.conversation(), posted, body)
-	if err != nil && posted != "" && strings.Contains(err.Error(), "(HTTP 404)") { // crew just read it, so it's gone since
+	never, err = d.postComment(d.conversation(), commentID, body)
+	if err != nil && commentID != "" && strings.Contains(err.Error(), "(HTTP 404)") { // crew just read it, so it's gone since
 		return "its comment is no longer on the PR", nil
 	}
 	return never, err

@@ -137,13 +137,13 @@ func (d driver) readConversation() (comments []ghComment, me string, err error) 
 	return comments, me, err
 }
 
-// postComment posts body at endpoint, or edits the conversation comment with the ID
-// posted to say it, unless that's empty. never is why GitHub will never take it.
+// postComment posts body at endpoint. With a commentID, it has that comment of the
+// conversation say body instead. never is why GitHub will never take it.
 // Any other failure is a wait, which is why this isn't postOrEditComment.
-func (d driver) postComment(endpoint, posted, body string) (never string, err error) {
+func (d driver) postComment(endpoint, commentID, body string) (never string, err error) {
 	args := []string{"api", "--silent", endpoint}
-	if posted != "" {
-		args = []string{"api", "--silent", "--method", "PATCH", "repos/{owner}/{repo}/issues/comments/" + posted}
+	if commentID != "" {
+		args = []string{"api", "--silent", "--method", "PATCH", "repos/{owner}/{repo}/issues/comments/" + commentID}
 	}
 	if _, err = d.ghWithStdin(body, append(args, "-F", "body=@-")...); err == nil {
 		return "", nil

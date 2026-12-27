@@ -41,7 +41,8 @@ func isRefusal(move string) bool { return strings.HasPrefix(move, "Refused") }
 // last still the one the records give, and the task on its base.
 //
 // The lead's news is written just before the move: a driver stopped between them
-// leaves the lead to hear it twice, never not at all.
+// leaves the lead to hear it twice, never not at all. When the second check refuses,
+// the comments stay, and the next hand-over edits them and tells the lead.
 //
 // It doesn't tell the user which fixes no review read, or mark the PR ready yet.
 func (d driver) handOver(step worker.HandingOver) error {
@@ -60,8 +61,8 @@ func (d driver) handOver(step worker.HandingOver) error {
 	defer held.Close()
 	defer d.unlock()
 	var written prBodyEdit // none yet, which is also what a task with no PR needs
-	told := false          // of the passes that ended
-	var news []string      // for the lead, of those passes
+	passesTold := false
+	var news []string // for the lead, of those passes
 	for {
 		if err := d.lock(); err != nil {
 			return err
@@ -78,7 +79,7 @@ func (d driver) handOver(step worker.HandingOver) error {
 		if err != nil {
 			return err
 		}
-		if told && edit == written {
+		if passesTold && edit == written {
 			for _, line := range news {
 				d.recordNews(taskProjectDir(d.task), line)
 			}
@@ -92,11 +93,11 @@ func (d driver) handOver(step worker.HandingOver) error {
 			}
 			written = edit
 		}
-		if !told {
+		if !passesTold {
 			if news, err = d.tellOfPasses(p); err != nil {
 				return err
 			}
-			told = true
+			passesTold = true
 		}
 	}
 }

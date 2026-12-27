@@ -56,8 +56,8 @@ func (f testCrew) wantTold(t *testing.T, want toldOf) {
 	}
 }
 
-// takenUp has comment 8 ask for a review, and the task's next pass take that up.
-func takenUp(t *testing.T, task Task) {
+// askedReviewTakenUp has comment 8 ask for a review, and the task's next pass take that up.
+func askedReviewTakenUp(t *testing.T, task Task) {
 	t.Helper()
 	asked(t, task, 1, "comment 8")
 	data, err := worker.Data(worker.Reviewing{Review: 1})
@@ -189,7 +189,7 @@ func TestAPassAJudgeFollowsIsStillToldOf(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f, task, wt := handedOverTask(t, "3", 0)
 			f.tells(t, c.settings)
-			takenUp(t, task)
+			askedReviewTakenUp(t, task)
 			var at worker.BaseChecked = worker.Reviewing{Review: 1}
 			if c.ran {
 				ranReviews(t, task, wt, 1)
@@ -237,7 +237,7 @@ func TestAReplySaysWhatCameOfThePass(t *testing.T) {
 		t.Errorf("the reply is\n%s\nwant\n%s", got, want)
 	}
 	f.wantTold(t, toldOf{[]string{"comment 8: 1 automated review ran on this PR."},
-		[]string{"(review 1) ended while still fixing, and none of them read the last fixes. " + seeFindings}})
+		[]string{"(review 1) ended while still fixing, so no review read the last fixes. " + seeFindings}})
 }
 
 // The lead hears of a pass whose last review the Claude reviewer couldn't finish
@@ -246,8 +246,8 @@ func TestAPassTheClaudeReviewerDidntFinishIsIncomplete(t *testing.T) {
 	b := &summaryRecords{t: t}
 	b.review(wholePR(1, claude))
 	b.review(failing(sinceLast(2, claude), claude))
-	want := testTask + ": a pass of automated review (reviews 1 and 2) ended incomplete, since the Claude reviewer couldn't finish the last one. " + seeFindings
-	if got := passFrom(b.rs, 1, false).news(newTestCrew(t, "git").task(t)); got != want {
+	want := testTask + ": a pass of automated review (reviews 1 and 2) ended incomplete, since the Claude reviewer couldn't finish the last review. " + seeFindings
+	if got := passFrom(b.rs, 1, false).news(testTask); got != want {
 		t.Errorf("the lead hears %q, want %q", got, want)
 	}
 }
@@ -255,7 +255,7 @@ func TestAPassTheClaudeReviewerDidntFinishIsIncomplete(t *testing.T) {
 // A driver stopped as it tells of a pass leaves the next one to tell of it, with
 // one comment on the PR. The lead hears of it once, or twice when the stop came
 // between its news and the move.
-func TestAStopWhileTellingOfAPassTellsItOnce(t *testing.T) {
+func TestAStopWhileTellingOfAPassLeavesOneComment(t *testing.T) {
 	for where, stop := range map[string]struct {
 		at     func(t *testing.T, f testCrew, task Task)
 		before int // the comments it had posted
@@ -292,7 +292,7 @@ func TestAStopWhileTellingOfAPassTellsItOnce(t *testing.T) {
 			t.Run(name+", "+where, func(t *testing.T) {
 				f, task, wt := handedOverTask(t, "3", 0)
 				f.tells(t, c.settings)
-				takenUp(t, task)
+				askedReviewTakenUp(t, task)
 				ranReviews(t, task, wt, 1)
 				f.moves(t, task, "Clean", worker.HandingOver{})
 				already := len(f.fakes.gh.Comments)

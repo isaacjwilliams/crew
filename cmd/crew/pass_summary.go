@@ -18,12 +18,12 @@ type reviewPass struct {
 	// afterHandOver: the task had been handed over when the last of the reviews ran.
 	afterHandOver bool
 	// summarized: the PR has the summary of an earlier pass. The reviews before
-	// this one's may never have had one.
+	// this one's may never have had one. Only the PR tells, so postSummary sets it.
 	summarized bool
 	// requests are the PR comments that asked for the pass.
 	requests []UserComment
-	// told is how many of the reviews an earlier hand-over told of.
-	told int
+	// toldReviews is how many of the reviews an earlier hand-over told of.
+	toldReviews int
 }
 
 // summary is the pass's summary, as templates/review-comment.md asks for it. base
@@ -199,6 +199,22 @@ func (p reviewPass) ending() string {
 		return "The Claude reviewer couldn't finish " + theLast + ", so only Codex has seen the latest fixes."
 	}
 	return sentence(theLast) + " couldn't finish, so the latest fixes haven't been reviewed again."
+}
+
+// news is how the pass ended, as the lead hears it of the task with this ID. Its
+// cases are ending's, with the ones where the Claude reviewer didn't report as one.
+func (p reviewPass) news(task string) string {
+	var ended string
+	switch last := p.last(); {
+	case last.Clean():
+		ended = "ended clean"
+	case last.fixedMustOrShouldFix():
+		ended = "ended while still fixing, so no review read the last fixes"
+	case !last.ClaudeReported():
+		ended = "ended incomplete, since the Claude reviewer couldn't finish the last review"
+	}
+	all := p.numbers(func(AutomatedReview) bool { return true })
+	return fmt.Sprintf("%s: a pass of automated review (%s) %s. crew show %s gives each finding, and what's left for the user.", task, reviewList(all), ended, task)
 }
 
 // improvements follow a clean last review's "came back clean": the fixes made
