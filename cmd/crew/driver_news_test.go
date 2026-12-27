@@ -112,40 +112,40 @@ func TestLeadsHearOfAHandOverAfterACallMovedTheBranch(t *testing.T) {
 func TestLeadsHearWhoATaskWaitsOn(t *testing.T) {
 	for name, c := range map[string]struct {
 		// ready gets a task ready to ask, and gives back what has it ask.
-		ready func(t *testing.T, fields []string) (testCrew, func())
+		ready func(t *testing.T, goal string) (testCrew, func())
 		about string
 		user  bool // the user answers outside a goal, not the lead
 	}{
-		"a base question": {ready: func(t *testing.T, fields []string) (testCrew, func()) {
+		"a base question": {ready: func(t *testing.T, goal string) (testCrew, func()) {
 			f, task := baseCheckedTask(t, true)
-			f.setFields(t, task, fields)
+			f.set(t, task, "goal", goal)
 			if err := f.parent().SetStatus(Abandoned, "test"); err != nil {
 				t.Fatal(err)
 			}
 			f.enter(t, task, worker.Observing{})
 			return f, func() { f.driveOn(t, task) }
 		}, about: "abandoned parent"},
-		"a size question": {ready: func(t *testing.T, fields []string) (testCrew, func()) {
-			f, task, made := proposingOn(t, fields...)
+		"a size question": {ready: func(t *testing.T, goal string) (testCrew, func()) {
+			f, task, made := proposingOn(t, "goal: "+goal)
 			return f, func() { f.driveTurns(t, task, takingTurns(t, replies(returning(splitInTwo(made))))) }
 		}, about: "split proposal", user: true},
-		"a chosen split": {ready: func(t *testing.T, fields []string) (testCrew, func()) {
-			f, task, q := proposed(t, fields...)
+		"a chosen split": {ready: func(t *testing.T, goal string) (testCrew, func()) {
+			f, task, q := proposed(t, "goal: "+goal)
 			answerSplit(t, f, q, "--split")
 			return f, func() { f.driveTurns(t, task, takingTurns(t)) }
 		}, about: "chosen split"},
-		"a refused hand-over": {ready: func(t *testing.T, fields []string) (testCrew, func()) {
+		"a refused hand-over": {ready: func(t *testing.T, goal string) (testCrew, func()) {
 			f, task, _ := prTask(t)
-			f.setFields(t, task, fields)
+			f.set(t, task, "goal", goal)
 			brief := strings.ReplaceAll(contents(t, task.Doc), "\n- ", "\n")
 			if err := os.WriteFile(task.Path, []byte(brief), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			return f, func() { f.handedOver(t, task) }
 		}, about: "refused hand-over"},
-		"a worker's question": {ready: func(t *testing.T, fields []string) (testCrew, func()) {
+		"a worker's question": {ready: func(t *testing.T, goal string) (testCrew, func()) {
 			f := newTestCrew(t, "git")
-			task := f.taskAt(t, worker.Observing{}, fields...)
+			task := f.taskAt(t, worker.Observing{}, "goal: "+goal)
 			return f, func() { f.driveWith(task, watched(t, agenttest.Returns(asks))) }
 		}, about: "question", user: true},
 	} {
@@ -154,24 +154,13 @@ func TestLeadsHearWhoATaskWaitsOn(t *testing.T) {
 			lead = "user"
 		}
 		for _, on := range []struct {
-			where  string
-			fields []string
-			who    string
-		}{{"outside a goal", nil, lead}, {"in a goal", []string{"goal: 004-dates"}, "goal lead"}} {
+			where, goal, who string
+		}{{"outside a goal", "", lead}, {"in a goal", "004-dates", "goal lead"}} {
 			t.Run(name+" "+on.where, func(t *testing.T) {
-				f, ask := c.ready(t, on.fields)
+				f, ask := c.ready(t, on.goal)
 				wantHeard(t, f.leadsHear(t, ask), testTask+": waits on the "+on.who+" ("+c.about+")")
 			})
 		}
-	}
-}
-
-// setFields sets front matter given as "key: value" lines.
-func (f testCrew) setFields(t *testing.T, task Task, fields []string) {
-	t.Helper()
-	for _, field := range fields {
-		key, value, _ := strings.Cut(field, ": ")
-		f.set(t, task, key, value)
 	}
 }
 

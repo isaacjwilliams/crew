@@ -383,8 +383,8 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 // ownMove records next, the move crew made itself out of step, which makes no
 // call, in a commit of its own. A driver stopped before that commit has moved
 // nothing, so the next one makes the move again from git and the records. why
-// is what the step it enters has to know, or why a move to the task's base was
-// due, if either (Stepped.Why). also is what else the move puts on record.
+// goes on record as Stepped.Why, and may be "". also is what else the move puts
+// on record.
 func (d driver) ownMove(step worker.Step, next stepMove, why string, also ...Payload) error {
 	return d.ownMoveWith(step, next, why, func(add func(Payload) Record) error {
 		for _, p := range also {
@@ -460,9 +460,9 @@ func (d driver) record(msg string, change func(add func(Payload) Record) error) 
 	if news == "" {
 		return d.commitRecords(msg, added)
 	}
-	d.oweNews(d.task, moved.ID, news)
+	d.oweNews(d.task, moved, news)
 	err = d.commitRecords(msg, added)
-	d.tellOwedNews(moved.ID)
+	d.tellOwedNews(moved)
 	return err
 }
 

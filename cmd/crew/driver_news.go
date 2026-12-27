@@ -14,13 +14,13 @@ import (
 // moveConcluded hands a spike's report to its reader.
 const moveConcluded = "Concluded"
 
-// newsOf is what leads hear of a move of t, and the record the news is of. added
-// are the records the move adds to the task's. The news is "" for a move that
-// waits on nobody.
-func newsOf(t Task, records, added []Record) (Record, string) {
+// newsOf is what leads hear of a move of t, and the ID of the record the news is
+// of. added are the records the move adds to the task's. The news is "" for a
+// move that waits on nobody.
+func newsOf(t Task, records, added []Record) (record, news string) {
 	for _, r := range added {
 		if q := r.Question(); q != nil {
-			return r, fmt.Sprintf("%s: waits on the %s (%s)", t.ID(), roleName(q.For), q.about())
+			return r.ID, fmt.Sprintf("%s: waits on the %s (%s)", t.ID(), roleName(q.For), q.about())
 		}
 		s := r.Stepped()
 		if s == nil {
@@ -28,12 +28,12 @@ func newsOf(t Task, records, added []Record) (Record, string) {
 		}
 		switch s.Move {
 		case moveHandedOver:
-			return r, handOverNews(t, records)
+			return r.ID, handOverNews(t, records)
 		case moveConcluded:
-			return r, handedOverNews(t, Reported)
+			return r.ID, handedOverNews(t, Reported)
 		}
 	}
-	return Record{}, ""
+	return "", ""
 }
 
 // handOverNews is what leads hear of the driver's hand-over of t, whose records
@@ -60,24 +60,20 @@ func handOverNews(t Task, records []Record) string {
 // movedToBase is the move to its base that took the task from the user, or nil
 // when something else did, or a call has worked on the task since.
 func movedToBase(records []Record) *Stepped {
-	var left *Stepped // the move after the ones read so far
 	for _, r := range slices.Backward(inOrder(records)) {
 		if r.Called() != nil {
 			return nil
 		}
 		s := r.Stepped()
-		if s == nil {
-			continue
+		switch {
+		case s == nil:
+		case s.Move == moveParentMoved || s.Move == moveBaseChanged:
+			return s
+		case s.Step == (worker.WithUser{}).Name():
+			return nil
 		}
-		if s.Step == (worker.WithUser{}).Name() {
-			break
-		}
-		left = s
 	}
-	if left == nil || left.Move != moveParentMoved && left.Move != moveBaseChanged {
-		return nil
-	}
-	return left
+	return nil
 }
 
 // declinedNews ends the news of a task's first hand-over with how many findings
