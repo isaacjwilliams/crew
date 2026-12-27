@@ -8,7 +8,8 @@ import (
 // EvidenceOverruled, an evidence_overruled record, says that the user wants a
 // criterion's check run again, whatever crew kept its evidence for. The evidence
 // it names counts for nothing from then on. The driver writes one for each
-// criterion that Answering returned in check_again.
+// criterion that Answering returned in check_again. It holds for good, so it needs
+// no place in the driver's order.
 type EvidenceOverruled struct {
 	Evidence string `json:"evidence"` // the evidence record's ID
 }

@@ -56,7 +56,7 @@ func (d driver) tellOfJudgings() (news []string, err error) {
 }
 
 // comment is what the PR is told of a judging: the commits the change spans, the
-// criteria whose evidence was kept, and those whose checks run again, each with
+// criteria whose evidence was kept, and those whose checks had to run, each with
 // why. criteria are the brief's, by their first lines.
 func (j *EvidenceJudged) comment(criteria []string, records []Record) string {
 	var from, kept, again []string
@@ -65,7 +65,7 @@ func (j *EvidenceJudged) comment(criteria []string, records []Record) string {
 		reason := inComment(v.Reason, 500)
 		if v.Evidence != "" {
 			commit := recordOf(records, v.Evidence).Evidence().Commit
-			if !slices.Contains(from, commit) {
+			if commit != j.Commit && !slices.Contains(from, commit) {
 				from = append(from, commit)
 			}
 			reason = "Checked on " + commit + ". " + reason
@@ -82,7 +82,7 @@ func (j *EvidenceJudged) comment(criteria []string, records []Record) string {
 		text = append(text, "Kept without running the check again, since the change can't affect what it showed:", strings.Join(kept, "\n"))
 	}
 	if len(again) > 0 {
-		text = append(text, "Run again:", strings.Join(again, "\n"))
+		text = append(text, "Checks run on the changed branch:", strings.Join(again, "\n"))
 	}
 	if len(kept) > 0 {
 		text = append(text, "To have a kept check run again, say so in a comment.")

@@ -88,6 +88,8 @@ func checkGathered(d driver, records []Record, r worker.Gathered) error {
 		}
 		ranOn[e.Commit] = append(ranOn[e.Commit], n)
 	}
+	// These are the checks the call was told of, unless the brief changed meanwhile:
+	// a call that changed the branch's own work enters the step again instead.
 	due, err := checksDue(d.task, records)
 	if err != nil {
 		refuse("crew couldn't tell which checks are due: %w", err)

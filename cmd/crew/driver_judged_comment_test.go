@@ -66,6 +66,7 @@ func TestJudgingComment(t *testing.T) {
 	records := []Record{
 		{ID: "aaaaaaaa", Payload: &CriterionEvidence{Criterion: 1, Commit: then, Ran: true, Shows: "ok"}},
 		{ID: "bbbbbbbb", Payload: &CriterionEvidence{Criterion: 2, Commit: then, Ran: true, Shows: "ok"}},
+		{ID: "cccccccc", Payload: &CriterionEvidence{Criterion: 3, Commit: now, Ran: true, Failed: true, Shows: "no"}},
 	}
 	criteria := []string{"It pages.", "It sorts.", "It looks right."}
 	kept := EvidenceVerdict{Criterion: 1, Evidence: "aaaaaaaa", Kept: true, Reason: "It only changes the guide, as @sam asked. <!-- x -->"}
@@ -74,24 +75,24 @@ func TestJudgingComment(t *testing.T) {
 		verdicts []EvidenceVerdict
 		want     string
 	}{
-		"some kept": {[]EvidenceVerdict{kept, again, {Criterion: 3, Reason: "It has no evidence yet."}}, `**Evidence after a change to the branch**, from ` + then + ` to ` + now + `.
+		"some kept": {[]EvidenceVerdict{kept, again, {Criterion: 3, Evidence: "cccccccc", Reason: "Its check failed."}}, `**Evidence after a change to the branch**, from ` + then + ` to ` + now + `.
 
 Kept without running the check again, since the change can't affect what it showed:
 
 - **1.** It pages.
   Checked on ` + then + ". It only changes the guide, as @\u200bsam asked. &lt;!-- x -->" + `
 
-Run again:
+Checks run on the changed branch:
 
 - **2.** It sorts.
   Checked on ` + then + `. sort.go changed.
 - **3.** It looks right.
-  It has no evidence yet.
+  Checked on ` + now + `. Its check failed.
 
 To have a kept check run again, say so in a comment.`},
 		"none kept": {[]EvidenceVerdict{again}, `**Evidence after a change to the branch**, from ` + then + ` to ` + now + `.
 
-Run again:
+Checks run on the changed branch:
 
 - **2.** It sorts.
   Checked on ` + then + `. sort.go changed.`},

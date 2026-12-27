@@ -34,20 +34,16 @@ func (s evidenceStanding) holdsFor(evidence Record, w branchWork) (bool, error) 
 	return false, nil
 }
 
-// whyRerun is why the check that gave evidence has to run again for the work w, as
-// crew last judged it for that work, or "" when it hasn't or it kept the evidence.
-func (s evidenceStanding) whyRerun(evidence Record, w branchWork) string {
+// whyRerun is why the check that gave evidence has to run again for the work w.
+// rerun is false when crew's newest judging of it isn't for that work, or kept it.
+func (s evidenceStanding) whyRerun(evidence Record, w branchWork) (why string, rerun bool) {
 	for _, r := range slices.Backward(inOrder(s.records)) {
-		v, judged := r.EvidenceJudged().verdictOn(evidence.ID)
-		if !judged {
-			continue
+		if v, found := r.EvidenceJudged().verdictOn(evidence.ID); found {
+			same, err := s.sameWork(r.EvidenceJudged().Commit, w)
+			return v.Reason, same && err == nil && !v.Kept
 		}
-		if same, err := s.sameWork(r.EvidenceJudged().Commit, w); same && err == nil && !v.Kept {
-			return v.Reason
-		}
-		return ""
 	}
-	return ""
+	return "", false
 }
 
 // sameWork says whether commit holds the work w. It remembers each answer, since

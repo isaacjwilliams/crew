@@ -934,8 +934,9 @@ func checkEvidence(t Task, repo string) error {
 		}
 		recorded[c] = EvidenceItem{Commit: evidence[c].Evidence().Commit}
 		_, userCheck := userChecked[c]
-		f := flawIn(evidence[c], userCheck, records)
-		flawed[f] = append(flawed[f], c)
+		if f := flawIn(evidence[c], userCheck, records); f != "" {
+			flawed[f] = append(flawed[f], c)
+		}
 	}
 	if gaps := recorded.Gaps(n); len(gaps) > 0 {
 		return refuseEvidence(fmt.Sprintf("no evidence recorded for acceptance criteria %s of %d", numberList(gaps), n),

@@ -17,19 +17,19 @@ import (
 )
 
 // A dueCheck is the check of a criterion that has no evidence for the work the
-// branch has now.
+// branch has now. It has to run, unless it's still to be judged and is spared.
 type dueCheck struct {
 	criterion int
 	evidence  Record // the criterion's newest, or none: the zero Record
-	// why the check has to run, or "" while the judge can still say that it
-	// doesn't. The PR's readers see it.
-	why string
+	why       string // why the check has to run, for the PR's readers, or toBeJudged
 }
 
-func (c dueCheck) toJudge() bool { return c.why == "" }
+const toBeJudged = ""
+
+func (c dueCheck) toJudge() bool { return c.why == toBeJudged }
 
 // checksDue are the task's checks that are due on the branch's own work here, by
-// criterion. crew hand-over refuses no other criterion's evidence.
+// criterion. Each one whose evidence crew hand-over would refuse here is among them.
 func checksDue(t Task, records []Record) ([]dueCheck, error) {
 	criteria := t.CriteriaInFull()
 	if len(criteria) == 0 {
@@ -50,34 +50,40 @@ func checksDue(t Task, records []Record) ([]dueCheck, error) {
 			due = append(due, dueCheck{criterion: n, why: "It has no evidence yet."})
 			continue
 		}
-		run := func(why string) { due = append(due, dueCheck{n, r, why}) }
 		e := r.Evidence()
 		_, userCheck := userChecked[n]
 		flaw := flawIn(r, userCheck, records)
 		holds, err := standing.holdsFor(r, now)
+		why := toBeJudged
 		switch {
 		case flaw != "":
-			run(string(flaw))
-		case e.Wording != words:
-			run("The criterion's words may have changed since its evidence.")
+			why = string(flaw)
+		case e.Wording != words: // crew record-evidence keeps no words, so its evidence can't be shown to be for these
+			why = "The criterion's words may have changed since its evidence."
 		case err != nil:
-			run("The commit its check ran on can't be compared with the branch.")
+			why = "The commit its check ran on can't be compared with the branch."
 		case holds:
+			continue
 		case !e.Ran:
-			run("Its check is the user's to make, and what it says to try may have changed.")
+			why = "Its check is the user's to make, and what it says to try may have changed."
 		case t.PR() == "" && t.Get("pr_mode") == "none":
-			run("There's no PR to say on that its evidence is from an earlier commit.")
+			why = "There's no PR to say on that its evidence is from an earlier commit."
 		default:
-			run(standing.whyRerun(r, now))
+			if reason, rerun := standing.whyRerun(r, now); rerun {
+				why = reason
+			}
 		}
+		due = append(due, dueCheck{n, r, why})
 	}
 	return due, nil
 }
 
 // beforeGathering deals with the checks due as the task comes to step: it has the
-// judge read each one it can, and records what it said. When no check is due, it
-// makes the move that the evidence on record leads to. done is false when step's
-// call is next, to run the checks that are due.
+// judge read each one it can, and records what it said. The driver then comes to
+// step again, where a kept check is no longer due and any other has the judge's
+// reason to run, so none is judged twice. When no check is due, it makes the move
+// that the evidence on record leads to. done is false when step's call is next, to
+// run the checks that are due.
 func (d driver) beforeGathering(p taskPlace, step worker.GatheringEvidence) (done bool, err error) {
 	due, err := checksDue(d.task, p.records)
 	if err != nil {
