@@ -165,10 +165,10 @@ func TestWhichResolutionsAreJudged(t *testing.T) {
 	}
 }
 
-// The judge is told all that settling the conflict changed, however many commits and
-// calls it took, and nothing else of the branch. SINCE is the base's commit, WAS the
+// The judge is told all that settling the conflict changed, however many commits it
+// took, and nothing else of the branch. SINCE is the base's commit, WAS the
 // branch's before, and START the one the task's own work started from.
-func TestTheJudgeIsToldAllThatSettlingChanged(t *testing.T) {
+func TestResolutionToldHoldsAllThatSettlingChanged(t *testing.T) {
 	aMerge := func(t *testing.T) (testCrew, Task) {
 		f, task, _, _ := roundsConflict(t)
 		return f, task
@@ -221,18 +221,18 @@ new file mode 100644
 		wt.commit("Make the checks pass", "fix.go", "package a // neither side's\n")
 	}
 	for name, c := range map[string]struct {
-		ready func(t *testing.T) (testCrew, Task)
-		calls []func(wt gitRepo, c worker.Conflict)
-		want  string
+		ready  func(t *testing.T) (testCrew, Task)
+		settle func(wt gitRepo, c worker.Conflict)
+		want   string
 	}{
-		"a merge":                     {aMerge, []func(gitRepo, worker.Conflict){settle}, conflict("a.go", merged)},
-		"a merge and a commit after":  {aMerge, []func(gitRepo, worker.Conflict){andMore}, conflict("a.go", merged+fixed)},
-		"a rebase":                    {rebaseOn(conflictingParent), []func(gitRepo, worker.Conflict){settle}, conflict("page.go", rebased)},
-		"a rebase and a commit after": {rebaseOn(conflictingParent), []func(gitRepo, worker.Conflict){andMore}, conflict("page.go", fixed+rebased)},
+		"a merge":                     {aMerge, settle, conflict("a.go", merged)},
+		"a merge and a commit after":  {aMerge, andMore, conflict("a.go", merged+fixed)},
+		"a rebase":                    {rebaseOn(conflictingParent), settle, conflict("page.go", rebased)},
+		"a rebase and a commit after": {rebaseOn(conflictingParent), andMore, conflict("page.go", fixed+rebased)},
 		"a rebase that dropped a merge's change": {rebaseOn(func(t *testing.T, f testCrew) {
 			f.changeInAMerge(t)
 			parentRebased(t, f)
-		}), []func(gitRepo, worker.Conflict){settle}, "git put the two sides together with no conflict.\n\nWhat settling it changed from there:\n\n<diff>" + `
+		}), settle, "git put the two sides together with no conflict.\n\nWhat settling it changed from there:\n\n<diff>" + `
 diff --git a/merged.go b/merged.go
 deleted file mode 100644
 --- a/merged.go
@@ -240,32 +240,16 @@ deleted file mode 100644
 @@ -1 +0,0 @@
 -package a // made in the merge
 </diff>`},
-		"two calls": {aMerge, []func(gitRepo, worker.Conflict){settle, func(wt gitRepo, _ worker.Conflict) {
-			wt.commit("Make the checks pass", "fix.go", "package a // neither side's\n")
-		}}, conflict("a.go", merged+fixed)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task := c.ready(t)
-			recordReviews(t, task, aReview)
 			wt, settles := gitRepo{t, f.worktree()}, f.toSettle(t, task)
-			a := watched(t)
-			a.starting = func(agent.Spec) error {
-				n := len(a.started)
-				if n >= len(c.calls) {
-					a.Then(agenttest.EndsWith(limitOver))
-					return nil
-				}
-				c.calls[n](wt, settles)
-				if n < len(c.calls)-1 {
-					a.Then(agenttest.Exits())
-				} else {
-					a.Then(agenttest.Returns(returning(worker.Resolved{Head: worker.Commit(wt.git("rev-parse", "HEAD"))})))
-				}
-				return nil
+			c.settle(wt, settles)
+			judging := worker.JudgingResolution{Conflict: settles, Then: worker.HandingOver{}}
+			told, err := resolutionTold(f.enter(t, task, judging), judging)
+			if err != nil {
+				t.Fatal(err)
 			}
-			calls := f.driveTurns(t, task, a)
-			prompt := calls[len(calls)-1].Prompt
-			_, told, _ := strings.Cut(prompt, "# The resolution\n\n")
 			told = regexp.MustCompile(`(?m)^index .*\n`).ReplaceAllString(told, "")
 			told = regexp.MustCompile(`(?m)^(-\|{7}) .*$`).ReplaceAllString(told, "$1 START")
 			told = strings.NewReplacer(string(settles.Onto), "SINCE", string(settles.Was), "WAS").Replace(told)
@@ -274,6 +258,34 @@ deleted file mode 100644
 				t.Errorf("the judge is told\n%s\nwant\n%s", told, want)
 			}
 		})
+	}
+}
+
+// The judge's call is given the resolution, with what each of the calls that settled it
+// changed.
+func TestTheJudgeIsGivenWhatEveryCallSettled(t *testing.T) {
+	f, task, wt, settles := roundsConflict(t)
+	recordReviews(t, task, aReview)
+	a := watched(t)
+	a.starting = func(agent.Spec) error {
+		switch len(a.started) {
+		case 0:
+			wt.settle(settles)
+			a.Then(agenttest.Exits())
+		case 1:
+			head := wt.commit("Make the checks pass", "fix.go", "package a // neither side's\n")
+			a.Then(agenttest.Returns(returning(worker.Resolved{Head: worker.Commit(head)})))
+		default:
+			a.Then(agenttest.EndsWith(limitOver))
+		}
+		return nil
+	}
+	calls := f.driveTurns(t, task, a)
+	prompt := calls[len(calls)-1].Prompt
+	for _, line := range []string{"+package a // pages both ways", "+package a // neither side's"} {
+		if !strings.Contains(prompt, "\n"+line+"\n") {
+			t.Errorf("the judge's prompt is\n%s\nwant it to hold the line %q", prompt, line)
+		}
 	}
 }
 
