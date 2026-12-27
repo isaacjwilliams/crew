@@ -109,6 +109,13 @@ const quickLook, slowLook = 10 * time.Millisecond, 1500 * time.Millisecond
 // stubborn is a process that only a KILL ends.
 func stubborn(pid int) timedProc { return timedProc{pid: pid, ignoresTERM: true} }
 
+// neverGoes is a group of one process that no signal ends.
+func neverGoes(g *timedGroup) {
+	p := stubborn(1)
+	p.ignoresKILL = true
+	g.start(0, p)
+}
+
 // Each case sets up a group: the processes it holds, and when others start.
 // What End does with it is given for quick looks and for slow ones.
 var endCases = []struct {
@@ -212,12 +219,8 @@ var endCases = []struct {
 		slow:  `["terminated [1]" "killed [1]"] left [], running [], 4 looks in 6.25s`,
 	},
 	{
-		name: "a process that never goes",
-		group: func(g *timedGroup) {
-			p := stubborn(1)
-			p.ignoresKILL = true
-			g.start(0, p)
-		},
+		name:  "a process that never goes",
+		group: neverGoes,
 		quick: `["terminated [1]" "killed [1]"] left [1], running [1], 11 looks in 2.11s`,
 		slow:  `["terminated [1]" "killed [1]"] left [1], running [1], 5 looks in 8s`,
 	},
@@ -266,9 +269,7 @@ func TestEndFailsWhenAnyLookFails(t *testing.T) {
 			t.Run(fmt.Sprintf("look %d, %v looks", failing, looks), func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					g := &timedGroup{t: t, lookTime: looks, failing: failing}
-					p := stubborn(1)
-					p.ignoresKILL = true
-					g.start(0, p)
+					neverGoes(g)
 					left, err := machine{signal: g.signal}.end(g.list, time.Second)
 					if left != nil || !errors.Is(err, errLook) || g.looks != failing {
 						t.Errorf("end = %v, %v after %d looks; want nothing and the look's error", left, err, g.looks)

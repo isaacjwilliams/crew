@@ -52,16 +52,10 @@ func (g Group) End(grace time.Duration) ([]int, error) {
 	return thisMachine.end(g.members(), grace)
 }
 
-// killLooks is the fewest looks end takes after its first KILL, however long
-// they take: one to find what that KILL missed, one to find what that started
-// before its own KILL, and one to see it gone.
-const killLooks = 3
-
 // end sends TERM to the processes running lists, then KILL to those still
-// running after grace. A look misses a process started once it has begun, so a
-// KILL also goes to each process a later look finds. end returns what its last
-// look names, once that's nothing, or a second and killLooks looks after the
-// first KILL. When running fails, end returns its error.
+// running after grace (killAll), and returns those still running after that.
+// running is asked afresh each time, so a process started after the TERM gets
+// the KILL. When running fails, end returns its error.
 func (m machine) end(running func() ([]int, error), grace time.Duration) ([]int, error) {
 	left, err := running()
 	if err != nil || len(left) == 0 {
@@ -70,21 +64,39 @@ func (m machine) end(running func() ([]int, error), grace time.Duration) ([]int,
 	// The group is listed afresh, not narrowed to what the last look found.
 	relist := func([]int) ([]int, error) { return running() }
 	m.signal(left, syscall.SIGTERM)
-	if left, err = waitFor(relist, left, grace, 1, nil); err != nil || len(left) == 0 {
+	if left, err = waitFor(relist, left, grace); err != nil || len(left) == 0 {
 		return left, err
 	}
+	return m.killAll(running, left)
+}
+
+// killLooks is the fewest looks killAll takes, however long they take: one to
+// find what its first KILL missed, one to find what that started before its own
+// KILL, and one to see it gone.
+const killLooks = 3
+
+// killAll sends KILL to left, then looks until running names nothing, or until
+// a second has passed and it has looked killLooks times. A look misses a
+// process started once it has begun, so when another look is to follow, each
+// process the last one found for the first time gets a KILL too. It returns
+// what the last look names: that gets no new KILL, so none is named for still
+// going from one.
+func (m machine) killAll(running func() ([]int, error), left []int) ([]int, error) {
 	m.signal(left, syscall.SIGKILL)
-	// What the last look named has all had its KILL, so only a process it
-	// didn't name needs one.
 	killed := left
-	killNew := func(found []int) {
-		isKilled := func(pid int) bool { return slices.Contains(killed, pid) }
-		if unkilled := slices.DeleteFunc(slices.Clone(found), isKilled); len(unkilled) > 0 {
+	deadline := time.Now().Add(time.Second)
+	for looks := 1; ; looks++ {
+		found, err := running()
+		if err != nil || len(found) == 0 || looks >= killLooks && !time.Now().Before(deadline) {
+			return found, err
+		}
+		unkilled := slices.DeleteFunc(slices.Clone(found), func(pid int) bool { return slices.Contains(killed, pid) })
+		if len(unkilled) > 0 {
 			m.signal(unkilled, syscall.SIGKILL)
 		}
 		killed = found
+		time.Sleep(lookPause)
 	}
-	return waitFor(relist, left, time.Second, killLooks, killNew)
 }
 
 // Unwrap is the command line Command was given, name and args, from the
