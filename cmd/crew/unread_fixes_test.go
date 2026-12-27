@@ -38,8 +38,8 @@ func only(setting string) map[string]noteSetting {
 }
 
 var (
-	noteInBody    = regexp.MustCompile(`(?s)\n\n## No automated review read\n\n(.*?)\n\n## Evidence\n`)
-	noteInSummary = regexp.MustCompile(`(?s)\n\n\*\*No automated review read\*\*\n\n(.*?)\n\n<!-- crew review-summary: `)
+	noteInBody    = regexp.MustCompile(`(?s)\n\n## What automated review may not have read\n\n(.*?)\n\n## Evidence\n`)
+	noteInSummary = regexp.MustCompile(`(?s)\n\n\*\*What automated review may not have read\*\*\n\n(.*?)\n\n<!-- crew review-summary: `)
 	commitNamed   = regexp.MustCompile(`<([^>]+)>`)
 )
 
@@ -61,7 +61,7 @@ func (s noteSetting) wantNote(t *testing.T, f testCrew, task Task, wt gitRepo, w
 	var callingUnread int // the comments that say a fix is unread
 	for _, cm := range f.fakes.gh.Comments {
 		onPR += "\n" + cm.Body
-		if strings.Contains(cm.Body, "been reviewed again") || strings.Contains(cm.Body, "no review has read") {
+		if strings.Contains(cm.Body, "been reviewed a") || strings.Contains(cm.Body, "may not have read") {
 			callingUnread++
 		}
 		for _, m := range noteInSummary.FindAllStringSubmatch(cm.Body, -1) {
@@ -78,7 +78,7 @@ func (s noteSetting) wantNote(t *testing.T, f testCrew, task Task, wt gitRepo, w
 		}
 		notes["lead"] = append(notes["lead"], heard)
 	}
-	if shown, err := shownTask(task.Path); err != nil || strings.Contains(shown, "## No automated review read\n"+want+"\n") != (want != "") {
+	if shown, err := shownTask(task.Path); err != nil || strings.Contains(shown, "## What automated review may not have read\n"+want+"\n") != (want != "") {
 		t.Errorf("crew show prints\n%s (%v)\nwant it to hold the note\n%s", shown, err, want)
 	}
 	for place, got := range notes {
@@ -128,7 +128,7 @@ func TestWhereTheUnreadFixesAreNamed(t *testing.T) {
 // true through all that follows, wherever the project's settings have crew tell them.
 func TestTheUserIsToldOfTheFixesNoReviewRead(t *testing.T) {
 	const (
-		theseAfter1 = "No automated review has read this fix, made after review 1, the last one to finish.\n\n"
+		theseAfter1 = "No automated review has read this commit as it is now. Review 1 was the last one to finish.\n\n"
 		fix1        = "- <Fix 1> — [must fix] It crashes"
 	)
 	type event struct {
@@ -170,8 +170,8 @@ func TestTheUserIsToldOfTheFixesNoReviewRead(t *testing.T) {
 					return replying("9")()
 				}, gathersHere(wt, 2), fixes(wt, commitsAFix, ""), gathersHere(wt)}
 			}, []string{"answering", "gathering-evidence", "fixing-evidence", "gathering-evidence"},
-				"No automated review has read these fixes, made after review 1, the last one to finish.\n\n" + fix1 +
-					"\n- <Sort it> — for a check that failed" + diagnosedBy("Fix 1")},
+				"No automated review has read these commits as they are now. Review 1 was the last one to finish.\n\n" + fix1 +
+					"\n- <Sort it>" + diagnosedBy("Fix 1")},
 			{"a pass the user asks for is clean", func(_ testCrew, task Task, _ gitRepo) {
 				asked(t, task, 4, "comment 8")
 			}, func(gitRepo) []func() string { return []func() string{reports()} }, []string{"reviewing"}, ""},
@@ -183,15 +183,15 @@ func TestTheUserIsToldOfTheFixesNoReviewRead(t *testing.T) {
 			}, func(wt gitRepo) []func() string {
 				return []func() string{reports(mustFix), settlesTheLast(wt, mustFix, "Fix 2"), gathersHere(wt)}
 			}, []string{"reviewing", "addressing-review", "gathering-evidence"},
-				"No automated review has read this fix, made after review 2, the last one to finish.\n\n- <Fix 2> — [must fix] It crashes" + diagnosedBy("Fix 2")},
+				"No automated review has read this commit as it is now. Review 2 was the last one to finish.\n\n- <Fix 2> — [must fix] It crashes" + diagnosedBy("Fix 2")},
 		}},
 		"a clean pass, with a nitpick and a gate fixed after it": {"2", only(crewsWithSummary), []event{
 			{"the second review is clean", nil, func(wt gitRepo) []func() string {
 				return []func() string{reports(mustFix), settles(wt, mustFix, "Fix 1"), reports(nitpick), settles(wt, nitpick, "Fix 2"),
 					gathersHere(wt, 2), fixes(wt, commitsAFix, ""), gathersHere(wt)}
 			}, []string{"reviewing", "addressing-review", "reviewing", "addressing-review", "gathering-evidence", "fixing-evidence", "gathering-evidence"},
-				"No automated review has read these fixes, made after review 2, the last one to finish.\n\n" +
-					"- <Fix 2> — [nitpick] A typo\n- <Sort it> — for a check that failed"},
+				"No automated review has read these commits as they are now. Review 2 was the last one to finish.\n\n" +
+					"- <Fix 2> — [nitpick] A typo\n- <Sort it>"},
 		}},
 		"a clean pass with nothing fixed after it": {"1", only(crewsWithSummary), []event{
 			{"the review is clean", nil, func(gitRepo) []func() string { return []func() string{reports()} }, []string{"reviewing"}, ""},
@@ -301,111 +301,17 @@ func TestCommitsMadeOutsideAFixingCallAreNamed(t *testing.T) {
 				c.partway(t, f, task, wt, a)
 			}
 			f.drivesToTheUser(t, task, a, c.calls...)
-			these := "this fix"
+			these := "this commit as it is"
 			if strings.Contains(c.listed, "\n") {
-				these = "these fixes"
+				these = "these commits as they are"
 			}
 			noteSettings[crewsWithSummary].wantNote(t, f, task, wt,
-				"No automated review has read "+these+", made after review 1, the last one to finish.\n\n"+c.listed+diagnosedBy("Fix 1"))
+				"No automated review has read "+these+" now. Review 1 was the last one to finish.\n\n"+c.listed+diagnosedBy("Fix 1"))
 		})
 	}
 }
 
-// The move out of a review carries the commits the review didn't read: those made after
-// the head it read, or all of the step's when no reviewer finished.
-func TestAReviewsMoveCarriesWhatNoReviewerRead(t *testing.T) {
-	for name, c := range map[string]struct {
-		failed []string
-		ahead  time.Duration // how fast the clock was where the step was entered
-		want   []string
-	}{
-		"a review that finished":               {nil, 0, []string{"After it"}},
-		"one that finished, on a slower clock": {nil, time.Hour, []string{"After it"}},
-		"one no reviewer did":                  {[]string{reviewerClaude}, 0, []string{"Before it", "After it"}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f, task, wt := unreviewedTask(t, "2")
-			ranReviews(t, task, wt, 1)
-			reviewing := worker.Reviewing{Review: 2}
-			f.enter(t, task, reviewing)
-			dateAhead(t, task, c.ahead, currentStep)
-			fork, from := wt.git("rev-parse", "origin/main"), wt.git("rev-parse", "HEAD")
-			read := wt.commit("Before it", "before.go", "package a\n")
-			wt.commit("After it", "after.go", "package a\n")
-
-			err := driver{Crew: f.Crew, task: task}.recordReview(reviewing, worker.Reviewed{From: worker.Commit(from),
-				Fork: worker.Commit(fork), Head: worker.Commit(read), Reviewers: []string{reviewerClaude}, Failed: c.failed})
-			if err != nil {
-				t.Fatal(err)
-			}
-			wantCommitsCarried(t, task, c.want...)
-		})
-	}
-}
-
-// A commit made while the lead is asked about the base is carried too, for a step that
-// makes no commit of its own.
-func TestABaseQuestionsMoveCarriesWhatWasCommittedMeanwhile(t *testing.T) {
-	f, task, wt := unreviewedTask(t, "1")
-	ranReviews(t, task, wt, 1)
-	waiting := worker.BaseQuestion{Question: "q", Then: worker.HandingOver{}}
-	f.enter(t, task, waiting)
-	wt.commit("Fix 1", "fix-1.go", "package a\n")
-	if err := (driver{Crew: f.Crew, task: task}).ownMove(waiting, stepMove{"Answered", waiting.Answered()}, ""); err != nil {
-		t.Fatal(err)
-	}
-	wantCommitsCarried(t, task, "Fix 1")
-}
-
-// The move out of a step whose commits the user hears of another way carries none.
-func TestCommitsTheUserHearsOfAnotherWayAreNotCarried(t *testing.T) {
-	over := worker.HandingOver{}
-	for _, c := range []struct {
-		step worker.Step
-		next stepMove
-	}{
-		{worker.WithUser{}, stepMove{"CIRed", worker.FixingCI{}}},
-		{worker.MergingBase{}, stepMove{"Clean", over}},
-		{worker.Restacking{}, stepMove{"Clean", over}},
-		{worker.Retargeting{}, stepMove{"Retargeted", over}},
-		{worker.Resolving{Then: over}, stepMove{moveResolved, over}},
-		{worker.ResolvingRestack{}, stepMove{moveResolved, over}},
-	} {
-		t.Run(c.step.Name(), func(t *testing.T) {
-			f, task, wt := unreviewedTask(t, "1")
-			ranReviews(t, task, wt, 1)
-			f.enter(t, task, c.step)
-			wt.commit("Settle it", "settled.go", "package a\n")
-			if err := (driver{Crew: f.Crew, task: task}).ownMove(c.step, c.next, ""); err != nil {
-				t.Fatal(err)
-			}
-			wantCommitsCarried(t, task)
-		})
-	}
-}
-
-// wantCommitsCarried checks the subjects of the commits the task's last move carries.
-func wantCommitsCarried(t *testing.T, task Task, want ...string) {
-	t.Helper()
-	last, _, err := stepIn(recordsAfter(t, task, 0))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := subjects(last.Stepped().Commits); !slices.Equal(got, want) {
-		t.Errorf("the move %s carries %q, want %q", last.Stepped().Move, got, want)
-	}
-}
-
-func subjects(commits []SteppedCommit) []string {
-	var out []string
-	for _, c := range commits {
-		out = append(out, c.Subject)
-	}
-	return out
-}
-
-// The user still hears why review didn't settle when crew couldn't list the fixes, as on
-// a clone that lacks the commit their step started at.
+// The user still hears why review didn't settle when no fix is left on the branch.
 func TestTheDiagnosisIsToldWhenNoFixIsListed(t *testing.T) {
 	f, task, wt := unreviewedTask(t, "1")
 	ranReviews(t, task, wt, 1)
@@ -413,59 +319,8 @@ func TestTheDiagnosisIsToldWhenNoFixIsListed(t *testing.T) {
 	returnedCall(t, task, worker.AddressingReview{}, worker.Return[worker.ReviewAddressed]{Result: &worker.ReviewAddressed{Diagnosis: whyFor("Fix 1")}})
 	f.moves(t, task, moveOutOfBudget, worker.GatheringEvidence{})
 	want := "No automated review has read what was done after review 1, the last one to finish." + diagnosedBy("Fix 1")
-	if got := unreadIn(task, recordsAfter(t, task, 0)); !got.any() || got.markdown() != want {
-		t.Errorf("the user is told\n%s\nwant\n%s", got.markdown(), want)
-	}
-}
-
-// crew's rebases during a step rewrite the commits from before it, which aren't the
-// step's. The step's own are kept, whichever rebases they were made between.
-func TestAStepsCommitsAreFollowedThroughItsRebases(t *testing.T) {
-	f, task, _ := handedOverOnAParent(t)
-	nothingLeftRunning(t)
-	wt := gitRepo{t, f.worktree()}
-	d, place := f.driverAt(t, task, worker.GatheringEvidence{})
-	rebased := func() {
-		t.Helper()
-		before := wt.git("rev-parse", "HEAD")
-		if left, err := d.checkBase(place, worker.GatheringEvidence{}); left || err != nil {
-			t.Fatalf("the base check left the step (%v), and says %v; want neither", left, err)
-		}
-		if isAncestor(f.worktree(), before, "HEAD") {
-			t.Fatal("the branch wasn't rebased")
-		}
-	}
-	wt.commit("Fix 1", "fix-1.go", "package a\n")
-	parentGetsCommits(t, f)
-	rebased()
-	f.pushFromElsewhere(t, parentBranch, "parent3.go", "package a // the parent's third\n")
-	rebased()
-	wt.commit("Fix 2", "fix-2.go", "package a\n")
-
-	made, err := d.committedIn(recordsAfter(t, task, 0), wt.git("rev-parse", "HEAD"))
-	if got, want := subjects(made), []string{"Fix 1", "Fix 2"}; err != nil || !slices.Equal(got, want) {
-		t.Errorf("the step's commits are %q, %v, want %q", got, err, want)
-	}
-}
-
-// A rebase from before the step isn't gone back through, even when the step rewrote a
-// commit it started from.
-func TestAStepsCommitsStopAtTheRebasesBeforeIt(t *testing.T) {
-	f, task, _ := handedOverOnAParent(t)
-	nothingLeftRunning(t)
-	wt := gitRepo{t, f.worktree()}
-	d, place := f.driverAt(t, task, worker.GatheringEvidence{})
-	parentGetsCommits(t, f)
-	if left, err := d.checkBase(place, worker.GatheringEvidence{}); left || err != nil {
-		t.Fatalf("the base check left the step (%v), and says %v; want neither", left, err)
-	}
-	wt.commit("Before the step", "fix.go", "package a\n")
-	f.enter(t, task, worker.FixingEvidence{})
-	head := wt.amend("fix.go", "package a // fixed\n")
-
-	made, err := d.committedIn(recordsAfter(t, task, 0), head)
-	if got, want := subjects(made), []string{"Before the step"}; err != nil || !slices.Equal(got, want) {
-		t.Errorf("the step's commits are %q, %v, want %q", got, err, want)
+	if got, err := unreadIn(task, recordsAfter(t, task, 0)); err != nil || !got.any() || got.markdown() != want {
+		t.Errorf("the user is told\n%s (%v)\nwant\n%s", got.markdown(), err, want)
 	}
 }
 
@@ -480,12 +335,12 @@ func TestTheLeadHearsOfUnreadFixesNoSummaryNames(t *testing.T) {
 	f.drivesToTheUser(t, task, takingTurns(t, gathersHere(wt, 2), fixes(wt, commitsAFix, ""), gathersHere(wt)),
 		"gathering-evidence", "fixing-evidence", "gathering-evidence")
 	s.place = "lead"
-	s.wantNote(t, f, task, wt, "No automated review has read this fix, made after review 1, the last one to finish.\n\n- <Sort it> — for a check that failed")
+	s.wantNote(t, f, task, wt, "No automated review has read this commit as it is now. Review 1 was the last one to finish.\n\n- <Sort it>")
 }
 
-// After a rebase the SHAs crew has on record lead nowhere, so the note says the branch
-// was rebased, and names each fix by its subject and what it was for. The SHAs stay out
-// of crew show once crew cleanup has removed the branch that showed they were replaced.
+// After a rebase the SHAs in the reviews lead nowhere, so the note says the branch was
+// rebased, and names each fix by its subject and its finding. Once crew cleanup has
+// removed the branch, only why review didn't settle is left to tell.
 func TestARebaseLeavesTheUnreadFixesNamedBySubject(t *testing.T) {
 	s := noteSettings[crewsWithSummary]
 	f, task, _ := handedOverOnAParent(t)
@@ -498,105 +353,130 @@ func TestARebaseLeavesTheUnreadFixesNamedBySubject(t *testing.T) {
 	f.moves(t, task, moveReviewAsked, worker.Reviewing{Review: 1})
 	f.drivesToTheUser(t, task, takingTurns(t, reports(mustFix), settlesTheLast(wt, mustFix, "Fix 1"), gathersHere(wt)),
 		"reviewing", "addressing-review", "gathering-evidence")
-	s.wantNote(t, f, task, wt, "No automated review has read this fix, made after review 1, the last one to finish.\n\n"+
+	s.wantNote(t, f, task, wt, "No automated review has read this commit as it is now. Review 1 was the last one to finish.\n\n"+
 		"- <Fix 1> — [must fix] It crashes"+diagnosedBy("Fix 1"))
 
 	parentGetsCommits(t, f)
 	f.followed(t, task, worker.WithUser{}, "ParentMoved", "Clean", moveHandedOver)
-	s.wantNote(t, f, task, wt, "No automated review has read this fix, made after review 1, the last one to finish. The branch has been rebased since, so it's listed without a commit ID.\n\n"+
+	s.wantNote(t, f, task, wt, "No automated review has read this commit as it is now. Review 1 was the last one to finish. The branch has been rebased since, so it's listed without a commit ID.\n\n"+
 		"- Fix 1 — [must fix] It crashes"+diagnosedBy("Fix 1"))
 
 	f.cleanupWith(t, "--force", task.ID())
-	want := "This machine no longer has the branch, so it's listed without a commit ID.\n\n- Fix 1 — [must fix] It crashes\n"
+	want := "\nNo automated review has read what was done after review 1, the last one to finish." + diagnosedBy("Fix 1") + "\n"
 	if shown, err := shownTask(task.Path); err != nil || !strings.Contains(shown, want) {
 		t.Errorf("after crew cleanup, crew show prints\n%s (%v)\nwant it to hold\n%s", shown, err, want)
 	}
 }
 
-// What's unread is what was committed since the last review a reviewer finished, less
-// what a fix that left the branch's own work as it was committed.
-func TestUnreadFixes(t *testing.T) {
-	type event = func(t *testing.T, rs *testRecords)
-	const at = "2026-12-20 16:00"
-	review := func(n int, failed []string, commits ...string) event {
-		return func(t *testing.T, rs *testRecords) {
-			var found []testFinding
-			for _, c := range commits {
-				found = append(found, handled(Finding{Severity: SeverityMustFix, Title: "It crashes"}, OutcomeFixed, inCommits(c)))
-			}
-			rs.review(t, at, AutomatedReview{Number: n, Reviewers: []string{reviewerClaude}, Failed: failed}, found...)
-		}
+// A commit made while a review runs, which the review doesn't read, is still named once
+// a conflict with the base is settled: by a merge, which isn't named itself, or by a
+// rebase that changes what the branch's commits do.
+func TestACommitMadeWhileAReviewRunsIsNamedAfterAConflict(t *testing.T) {
+	s := noteSettings[crewsWithSummary]
+	const unread = "No automated review has read this commit as it is now. Review 1 was the last one to finish."
+	meanwhile := func(wt gitRepo, file, text string) func() string {
+		return func() string { wt.commit("Meanwhile", file, text); return reports()() }
 	}
-	moved := func(move string, to worker.Step, commits ...string) event {
-		return func(t *testing.T, rs *testRecords) {
-			s := &Stepped{Step: to.Name(), Move: move}
-			for _, c := range commits {
-				s.Commits = append(s.Commits, SteppedCommit{string(inCommits(c).Commits[0]), "Fix " + c[:1]})
-			}
-			rs.add(t, at, s)
-		}
-	}
-	const forIt = " — [must fix] It crashes"
-	// The task's branch holds none of these commits, so a line has a commit's subject alone.
-	for name, c := range map[string]struct {
-		history []event
-		review  int
-		want    []string
-	}{
-		"nothing before the first review": {[]event{moved("SomeFailed", worker.FixingEvidence{}), moved("Fixed", worker.GatheringEvidence{}, "aaaaaaa"),
-			review(1, nil)}, 0, nil},
-		"the findings' fixes, and one that fixed no finding": {[]event{review(1, nil, "aaaaaaa"), moved("Found", worker.AddressingReview{}),
-			moved("ReviewAgain", worker.Reviewing{}, "aaaaaaa", "bbbbbbb")}, 1, []string{"Fix a" + forIt, "Fix b"}},
-		"none once the next review ran": {[]event{review(1, nil, "aaaaaaa"), moved("Found", worker.AddressingReview{}),
-			moved("ReviewAgain", worker.Reviewing{}, "aaaaaaa"), review(2, nil)}, 0, nil},
-		"still, when no reviewer finished the next review": {[]event{review(1, nil, "aaaaaaa"), moved("Found", worker.AddressingReview{}),
-			moved("ReviewAgain", worker.Reviewing{}, "aaaaaaa"), review(2, []string{reviewerClaude})}, 1, []string{"Fix a" + forIt}},
-		"a security review's": {[]event{review(1, nil), moved("Found", worker.AddressingSecurity{}),
-			moved("Addressed", worker.GatheringEvidence{}, "aaaaaaa")}, 1, []string{"Fix a — for the security review"}},
-		"a gate's, committed while its fix waited for an answer": {[]event{review(1, nil), moved("SomeFailed", worker.FixingEvidence{}), moved("Asked", worker.Blocked{}),
-			moved("Answered", worker.FixingEvidence{}, "aaaaaaa"), moved("Fixed", worker.GatheringEvidence{})}, 1, []string{"Fix a — for a check that failed"}},
-		"a gate's, but none it undid": {[]event{review(1, nil), moved("SomeFailed", worker.FixingEvidence{}), moved("Fixed", worker.GatheringEvidence{}, "aaaaaaa"),
-			moved("SomeFailed", worker.FixingEvidence{}), moved("Asked", worker.Blocked{}, "bbbbbbb"), moved("Answered", worker.FixingEvidence{}),
-			moved("FixedOutsideCode", worker.GatheringEvidence{}, "ccccccc")}, 1, []string{"Fix a — for a check that failed"}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			var rs testRecords
-			for _, happens := range c.history {
-				happens(t, &rs)
-			}
-			got := unreadIn(newTestCrew(t, "git").task(t), rs)
-			if !slices.Equal(got.lines(), c.want) || got.review != c.review {
-				t.Errorf("the fixes since review %d are %q, want since review %d %q", got.review, got.lines(), c.review, c.want)
-			}
-		})
-	}
+	t.Run("settled by a merge", func(t *testing.T) {
+		f, task, wt := unreviewedTask(t, "1")
+		f.tells(t, s.settings)
+		f.enter(t, task, worker.OpeningPR{})
+		f.moves(t, task, moveOpened, worker.Reviewing{Review: 1})
+		a := takingTurns(t, meanwhile(wt, "a.go", "package a // pages by cursor\n"), gathersHere(wt), f.settles(t, task), gathersHere(wt))
+		f.drivesToTheUser(t, task, a, "reviewing", "gathering-evidence")
+		s.wantNote(t, f, task, wt, unread+"\n\n- <Meanwhile>")
+
+		conflictingBase(t, f)
+		conflictRound(t, task, 1, "main")
+		f.drivesToTheUser(t, task, a, "resolving", "gathering-evidence")
+		s.wantNote(t, f, task, wt, unread+"\n\n- <Meanwhile>")
+	})
+	t.Run("settled by a rebase", func(t *testing.T) {
+		f, task, _ := handedOverOnAParent(t)
+		nothingLeftRunning(t)
+		f.fakes.onSleep = time.Sleep // the reviewer's call waits its turn at the ledger lock
+		f.tells(t, s.settings)
+		f.setting(t, "CODEX_REVIEW=no")
+		f.setting(t, "AUTO_REVIEWS=1")
+		wt := gitRepo{t, f.worktree()}
+		f.moves(t, task, moveReviewAsked, worker.Reviewing{Review: 1})
+		a := takingTurns(t, meanwhile(wt, "main.go", "package a // the task's\n"), gathersHere(wt), f.settles(t, task), gathersHere(wt))
+		f.drivesToTheUser(t, task, a, "reviewing", "gathering-evidence")
+
+		squashedDifferently(t, f)
+		f.pushFromElsewhere(t, "main", "main.go", "package a // main's\n")
+		f.drivesToTheUser(t, task, a, "resolving-restack", "gathering-evidence")
+		// The review read "page", but the rebase changed what it does.
+		s.wantNote(t, f, task, wt, "No automated review has read these commits as they are now. Review 1 was the last one to finish. "+
+			"The branch has been rebased since, so they're listed without a commit ID.\n\n- page\n- Meanwhile")
+	})
 }
 
-// A fixing step's commits are the branch's own: what a merge of the base brought in
-// was its own PR's to have read. A clean merge alone changes none of the branch's work,
-// so it leaves nothing to name.
-func TestAFixingStepsCommitsLeaveOutTheBases(t *testing.T) {
-	f, task, wt := unreviewedTask(t, "1")
-	f.enter(t, task, worker.FixingEvidence{})
-	start := wt.git("rev-parse", "HEAD")
-	add(t, task, Record{Payload: &Stepped{Step: worker.FixingEvidence{}.Name(), Move: "SomeFailed", Head: start}})
-	fix := wt.commit("Page by cursor", "a.go", "package fixed\n")
-	wt.git("checkout", "-q", "--detach", "origin/main")
-	bases := wt.commit("Someone else's", "other.go", "package a\n")
-	wt.git("update-ref", "refs/remotes/origin/main", bases)
-	wt.git("checkout", "-q", testBranch)
-	wt.git("merge", "-q", "--no-ff", "-m", "Merge main", "origin/main")
-	head := wt.git("rev-parse", "HEAD")
-
-	got, err := driver{Crew: f.Crew, task: task}.committedIn(recordsAfter(t, task, 0), head)
-	want := []SteppedCommit{{fix, "Page by cursor"}, {head, "Merge main"}}
-	if err != nil || !slices.Equal(got, want) {
-		t.Errorf("the step's commits are %+v, %v, want %+v", got, err, want)
+// What's unread is what the branch holds that no review read, less what was made for CI
+// or for comments. crew says so when it doesn't know what a review read.
+func TestUnreadFixes(t *testing.T) {
+	const (
+		unread  = "No automated review has read this commit as it is now. Review 1 was the last one to finish.\n\n- <Fix 1>"
+		unknown = "Whether automated review has read the rest of this PR isn't known: review 1 was recorded before crew kept what each one reads."
+	)
+	type history struct {
+		testCrew
+		task Task
+		gitRepo
 	}
-
-	wt.git("reset", "-q", "--hard", start)
-	wt.git("merge", "-q", "--no-ff", "-m", "Merge main", "origin/main")
-	if got, err := (driver{Crew: f.Crew, task: task}).committedIn(recordsAfter(t, task, 0), wt.git("rev-parse", "HEAD")); err != nil || len(got) > 0 {
-		t.Errorf("the commits of a step that only merged main are %+v, %v, want none", got, err)
+	commit := func(subject string) func(h history) {
+		return func(h history) { h.commit(subject, subject+".go", "package a\n") }
+	}
+	at := func(step worker.Step) func(h history) {
+		return func(h history) { h.moves(h.t, h.task, "dispatch", step) }
+	}
+	// review is one of the branch as it is, from the last commit called since, or of the
+	// whole branch when that's empty. unrecorded ones don't say what they read.
+	review := func(n int, since string, unrecorded bool, failed ...string) func(h history) {
+		return func(h history) {
+			fork := h.git("rev-parse", "origin/main")
+			r := &AutomatedReview{Number: n, From: fork, Fork: fork, Head: h.git("rev-parse", "HEAD"), Reviewers: []string{reviewerClaude}, Failed: failed}
+			if since != "" {
+				r.From = h.git("rev-parse", h.shortSHAOf(since))
+			}
+			if !unrecorded {
+				read, err := ownPatches(h.task, r.From+".."+r.Head)
+				if err != nil {
+					h.t.Fatal(err)
+				}
+				r.Read = read
+			}
+			add(h.t, h.task, Record{Payload: r})
+		}
+	}
+	for name, c := range map[string]struct {
+		events []func(h history)
+		want   string
+	}{
+		"nothing before the first review": {[]func(h history){at(worker.FixingEvidence{}), commit("Fix 1")}, ""},
+		"what came after a review, when no reviewer finished the next": {[]func(h history){review(1, "", false), at(worker.AddressingReview{}), commit("Fix 1"),
+			review(2, "", false, reviewerClaude), at(worker.GatheringEvidence{})}, unread},
+		"nothing made for red CI, even while its fix waits for an answer": {[]func(h history){review(1, "", false), at(worker.FixingCI{}), commit("CI 1"),
+			at(worker.Blocked{Then: worker.FixingCI{}}), commit("CI 2"), at(worker.FixingCI{}), at(worker.GatheringEvidence{}), commit("Fix 1")}, unread},
+		"what's made on the way from a comment, once the branch is as the user gets it": {[]func(h history){review(1, "", false), at(worker.Answering{}), commit("Rename it"),
+			at(worker.HandingOver{}), commit("Fix 1")}, unread},
+		"what followed a review that didn't record what it read, and that the rest isn't known": {[]func(h history){commit("Before"), review(1, "", true),
+			at(worker.AddressingReview{}), commit("Fix 1")}, unread + "\n\n" + unknown},
+		"that the rest isn't known, once a later review has read what followed": {[]func(h history){commit("Before"), review(1, "", true),
+			at(worker.AddressingReview{}), commit("Fix 1"), review(2, "Before", false), at(worker.GatheringEvidence{})}, unknown},
+		"nothing once a later review has read the whole change": {[]func(h history){commit("Before"), review(1, "", true),
+			at(worker.AddressingReview{}), commit("Fix 1"), review(2, "", false), at(worker.GatheringEvidence{})}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, wt := unreviewedTask(t, "1")
+			for _, happens := range c.events {
+				happens(history{f, task, wt})
+			}
+			want := strings.ReplaceAll(c.want, "<Fix 1>", wt.shortSHAOf("Fix 1")+" Fix 1")
+			got, err := unreadIn(task, recordsAfter(t, task, 0))
+			if err != nil || got.any() != (want != "") || got.any() && got.markdown() != want {
+				t.Errorf("the user is told\n%s (%v)\nwant\n%s", got.markdown(), err, want)
+			}
+		})
 	}
 }

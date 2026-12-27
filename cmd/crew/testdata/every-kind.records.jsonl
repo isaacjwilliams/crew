@@ -88,4 +88,3 @@
 {"id":"a000005e","at":"2026-11-25T14:26:00Z","by":"crew drive","called":{"step":"a000002c","session":"b2d4","fresh":false,"worker":true,"host":"tower","notes":["a000005d"]}}
 {"id":"a000005f","at":"2026-11-25T14:27:00Z","by":"crew drive","followed_up":{"delivers":"a000005d","call":"a000005e"}}
 {"id":"a0000060","at":"2026-11-25T14:28:00Z","by":"crew drive","followed_up":{"note":"And the step.","call":"a000005e"}}
-{"id":"a0000061","at":"2026-11-25T14:29:00Z","by":"crew drive","stepped":{"step":"gathering-evidence","move":"Fixed","head":"5555555555555555555555555555555555555555","commits":[{"commit":"5555555555555555555555555555555555555555","subject":"Sort it"}]}}

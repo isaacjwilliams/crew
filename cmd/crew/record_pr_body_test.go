@@ -66,9 +66,9 @@ func TestPRBodyNamesTheUnreadFixes(t *testing.T) {
 	r := newRecord("test", nil)
 	r.Payload = &PRBody{Text: "Adds paging."}
 	records := []Record{r}
-	unread := unreadFixes{review: 1, fixes: []unreadFix{{SteppedCommit{"abc12345", "Guard it"}, nil}}}
+	unread := unreadFixes{review: 1, fixes: []unreadFix{{commit: "abc12345", subject: "Guard it"}}}
 	for conventions, after := range map[string]string{
-		"crew": "\n\n## No automated review read\n\n" + unread.markdown() + "\n\n" + strings.TrimRight(prEvidenceList(task, records), "\n"),
+		"crew": "\n\n## What automated review may not have read\n\n" + unread.markdown() + "\n\n" + strings.TrimRight(prEvidenceList(task, records), "\n"),
 		"repo": "",
 	} {
 		p := &Project{Settings: Settings{"PR_CONVENTIONS": conventions}}

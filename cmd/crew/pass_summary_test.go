@@ -250,10 +250,10 @@ func TestHowAPassEnded(t *testing.T) {
 	}
 }
 
-// The summary counts the fixes made after a clean pass. It lists the fixes no review
+// The summary of a clean pass counts the commits no review has read. It lists the fixes no review
 // has read only where the PR's body doesn't, and otherwise says that the body does.
 func TestPassSummaryTellsOfTheFixesNoReviewRead(t *testing.T) {
-	fix := func(subject string) unreadFix { return unreadFix{SteppedCommit{"abc12345", subject}, nil} }
+	fix := func(subject string) unreadFix { return unreadFix{commit: "abc12345", subject: subject} }
 	one, two := unreadFixes{review: 1, fixes: []unreadFix{fix("Guard it")}}, unreadFixes{review: 1, fixes: []unreadFix{fix("Guard it"), fix("Sort it")}}
 	const ran = "## Automated review\n\n1 automated review ran on this PR. It was by a Claude reviewer. It read the whole PR. "
 	fixedOne := "\n\n**Fixed**\n- [must fix] a nil map (abc1234)\n"
@@ -264,13 +264,13 @@ func TestPassSummaryTellsOfTheFixesNoReviewRead(t *testing.T) {
 		want   string
 	}{
 		"one after a clean pass, in the body": {nil, one, inPRBody,
-			"It came back clean; the fix made after it hasn't been reviewed again. The PR's description names the fixes no review has read.\n"},
+			"It came back clean; one commit hasn't been reviewed as it is now. The PR's description says what automated review may not have read.\n"},
 		"two after a clean pass": {nil, two, inSummary,
-			"It came back clean; the 2 fixes made after it haven't been reviewed again.\n\n**No automated review read**\n\n" + two.markdown() + "\n"},
+			"It came back clean; 2 commits haven't been reviewed as they are now.\n\n**What automated review may not have read**\n\n" + two.markdown() + "\n"},
 		"a pass that didn't settle, in the body": {[]testFinding{fixed(SeverityMustFix, "a nil map")}, one, inPRBody,
-			"Review didn't settle after 1 review. The latest fixes haven't been reviewed again. The PR's description names the fixes no review has read." + fixedOne},
+			"Review didn't settle after 1 review. The latest fixes haven't been reviewed again. The PR's description says what automated review may not have read." + fixedOne},
 		"a pass that didn't settle": {[]testFinding{fixed(SeverityMustFix, "a nil map")}, one, inSummary,
-			"Review didn't settle after 1 review. The latest fixes haven't been reviewed again." + fixedOne + "\n**No automated review read**\n\n" + one.markdown() + "\n"},
+			"Review didn't settle after 1 review. The latest fixes haven't been reviewed again." + fixedOne + "\n**What automated review may not have read**\n\n" + one.markdown() + "\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var b summaryRecords

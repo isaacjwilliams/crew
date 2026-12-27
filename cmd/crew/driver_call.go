@@ -505,9 +505,8 @@ func (d driver) leave(step worker.Step, end *CallEnded, question *Question, out 
 // back into that step after a question names none: it keeps the rounds it had.
 // Once the task is over, its last move is the only one left to make. That one
 // does without a head crew can't read: crew cleanup may have removed the
-// worktree and the branch by then. with are the records the same commit writes before
-// it, where one may be a review. Call it with the ledger lock held, as mayCall.
-func (d driver) stepped(step worker.Step, next stepMove, with ...Record) (*Stepped, error) {
+// worktree and the branch by then. Call it with the ledger lock held, as mayCall.
+func (d driver) stepped(step worker.Step, next stepMove) (*Stepped, error) {
 	over, err := d.overNow()
 	if err != nil {
 		return nil, err
@@ -524,19 +523,14 @@ func (d driver) stepped(step worker.Step, next stepMove, with ...Record) (*Stepp
 	if err != nil {
 		return nil, err
 	}
-	records, err := d.task.Records()
-	if err != nil {
-		return nil, err
-	}
 	if _, withUser := step.(worker.WithUser); withUser {
+		records, err := d.task.Records()
+		if err != nil {
+			return nil, err
+		}
 		made.Round = lastPending(records, next.to)
 	}
-	// Until a review has read the PR, no commit is one made after it.
-	records = append(records, setAfter(records, with)...)
-	if recordsCommits(step) && newestReview(records) != nil && head != "" {
-		made.Commits, err = d.committedIn(records, head)
-	}
-	return made, err
+	return made, nil
 }
 
 // list writes a question the driver has recorded under Open questions, and in

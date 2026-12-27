@@ -23,10 +23,10 @@
      this PR." When another pass followed, it says how that one ended in place of what this one
      left unread: "Review didn't settle after 3 reviews. Review 4 ran since. It came back clean."
      It never says the PR isn't ready yet, since that pass is handed over too. What it says of
-     fixes made since a clean review counts every one, a failed check's too: "The last came back
-     clean; the 2 fixes made after it haven't been reviewed again." It adds "The PR's description
-     names the fixes no review has read.", or, on a PR that follows its repo's own conventions,
-     ends with them, under "No automated review read".
+     commits no review has read counts every one, a failed check's fix too: "The last came back
+     clean; 2 commits haven't been reviewed as they are now." It adds "The PR's description says
+     what automated review may not have read.", or, on a PR that follows its repo's own
+     conventions, ends with that, under "What automated review may not have read".
 
      <N> counts every review in this pass, including one whose reviewers failed. When the record
      has a "Summary posted" line before this pass's reviews, open instead of the line below with

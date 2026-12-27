@@ -44,7 +44,7 @@ func (p reviewPass) isTold() bool { return len(p.reviews) == p.toldReviews }
 func (p reviewPass) summary(base string) (string, error) {
 	sentences := slices.Concat([]string{p.opening()}, p.who(), []string{p.read(), p.ending()})
 	if p.unread.any() && p.unreadPlace == inPRBody {
-		sentences = append(sentences, "The PR's description names the fixes no review has read.")
+		sentences = append(sentences, "The PR's description says what automated review may not have read.")
 	}
 	text, err := p.withFindings("## Automated review\n\n"+strings.Join(sentences, " "), base)
 	if err == nil && p.unread.any() && p.unreadPlace == inSummary {
@@ -231,13 +231,13 @@ func (p reviewPass) ended() (how, leaving string) {
 	}
 	switch {
 	case last.Clean():
-		return sentence(theLast) + " came back clean", p.madeAfter()
+		return sentence(theLast) + " came back clean", p.leftUnread()
 	case last.fixedMustOrShouldFix():
 		return "Review didn't settle after " + plural(len(p.reviews), "review"), ". The latest fixes haven't been reviewed again"
 	case p.noneReported():
 		return "None could finish", ", so this PR hasn't had an automated review"
 	case last.reported(reviewerCodex) && p.unread.any(): // so Codex hasn't seen the latest fixes either
-		return "The Claude reviewer couldn't finish " + theLast, ", so only Codex did" + p.madeAfter()
+		return "The Claude reviewer couldn't finish " + theLast, ", so only Codex did" + p.leftUnread()
 	case last.reported(reviewerCodex):
 		return "The Claude reviewer couldn't finish " + theLast, ", so only Codex has seen the latest fixes"
 	}
@@ -261,15 +261,15 @@ func (p reviewPass) news(task string) string {
 	return fmt.Sprintf("%s: a pass of automated review (%s) %s. crew show %s gives each finding, and what's left for the user.", task, reviewList(numbersOf(p.reviews)), ended, task)
 }
 
-// madeAfter counts the fixes made after the last review, to follow how it ended.
-func (p reviewPass) madeAfter() string {
+// leftUnread counts the commits no review has read, to follow how the last one ended.
+func (p reviewPass) leftUnread() string {
 	switch n := len(p.unread.fixes); n {
 	case 0:
 		return ""
 	case 1:
-		return "; the fix made after it hasn't been reviewed again"
+		return "; one commit hasn't been reviewed as it is now"
 	default:
-		return fmt.Sprintf("; the %d fixes made after it haven't been reviewed again", n)
+		return fmt.Sprintf("; %d commits haven't been reviewed as they are now", n)
 	}
 }
 

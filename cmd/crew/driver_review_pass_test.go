@@ -31,8 +31,12 @@ func handedOverTask(t *testing.T, limit string, ran int) (testCrew, Task, gitRep
 func ranReviews(t *testing.T, task Task, wt gitRepo, ran int) {
 	t.Helper()
 	fork, head := wt.git("rev-parse", "origin/main"), wt.git("rev-parse", "HEAD")
+	read, err := ownPatches(task, head)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for n := range ran {
-		add(t, task, Record{Payload: &AutomatedReview{Number: n + 1, From: fork, Fork: fork, Head: head, Reviewers: []string{reviewerClaude}}})
+		add(t, task, Record{Payload: &AutomatedReview{Number: n + 1, From: fork, Fork: fork, Head: head, Read: read, Reviewers: []string{reviewerClaude}}})
 	}
 }
 

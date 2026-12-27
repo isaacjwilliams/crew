@@ -699,10 +699,10 @@ func refuse[S worker.Step](move string, enter func(from worker.HandingOver, why 
 
 // prBodyEdit is a body for crew hand-over to write to a PR: the body on
 // record, and, unless the project follows its repo's own PR conventions, the
-// fixes no automated review has read and the Evidence list, each from the records,
-// so it always matches them (prBodyNaming). Each hand-over writes it again, so both
-// follow the newest records. A failed write refuses the hand-over and leaves it to
-// try again.
+// fixes no automated review has read (unreadIn) and the Evidence list from the
+// evidence records (prBodyNaming). Each hand-over writes it again, so both follow the
+// newest records and the branch as it is. A failed write refuses the hand-over and
+// leaves it to try again.
 type prBodyEdit struct {
 	p         *Project
 	url, body string
@@ -716,7 +716,11 @@ func prBodyFor(p *Project, t Task) (prBodyEdit, error) {
 	if err != nil {
 		return prBodyEdit{}, fail("can't read the PR body recorded for this task: %v", err)
 	}
-	body, ok := prBodyNaming(unreadIn(t, records), p, t, records)
+	unread, err := unreadIn(t, records)
+	if err != nil {
+		return prBodyEdit{}, err
+	}
+	body, ok := prBodyNaming(unread, p, t, records)
 	if !ok {
 		how := "write it from templates/pr-body.md, all but its Evidence, which crew hand-over adds"
 		if p.FollowsRepoPRConventions() {
