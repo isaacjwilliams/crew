@@ -3,8 +3,9 @@ package main
 // Resolving and ResolvingRestack, the steps for a merge of the base, or a move of
 // the branch onto it, that crew couldn't make itself. Their call does that, and crew
 // checks where it left the branch. Until that holds, nothing the call did goes to
-// origin (syncWithOrigin). Then the next step's base check pushes the branch and
-// points the PR at its base.
+// origin (syncWithOrigin). Then crew pushes the branch: before a call judges how the
+// conflict was settled, or else in the next step's base check, which also points the
+// PR at its base.
 
 import (
 	"errors"
