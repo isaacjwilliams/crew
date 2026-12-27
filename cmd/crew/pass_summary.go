@@ -209,7 +209,8 @@ func (p reviewPass) since() string {
 }
 
 // ending says how the pass ended, and what that leaves unread. Once other reviews
-// followed it, they may have read that, so ending says how they ended instead.
+// followed it, they may have read that, so ending says how they ended instead: what's
+// unread now is for the last pass's comment to say.
 func (p reviewPass) ending() string {
 	ended, leaving := p.ended()
 	if len(p.after) == 0 {
@@ -221,7 +222,8 @@ func (p reviewPass) ending() string {
 }
 
 // ended is how the pass's last review ended, and what that leaves unread, to follow
-// it in the same sentence. When more than one way fits, the first wins.
+// it in the same sentence. When more than one way fits, the first wins. Only the PR's
+// last pass has unread fixes to count (unread).
 func (p reviewPass) ended() (how, leaving string) {
 	last, theLast := p.last(), "the last"
 	if p.single() {
@@ -234,7 +236,7 @@ func (p reviewPass) ended() (how, leaving string) {
 		return "Review didn't settle after " + plural(len(p.reviews), "review"), ". The latest fixes haven't been reviewed again"
 	case p.noneReported():
 		return "None could finish", ", so this PR hasn't had an automated review"
-	case last.reported(reviewerCodex) && p.unread.any():
+	case last.reported(reviewerCodex) && p.unread.any(): // so Codex hasn't seen the latest fixes either
 		return "The Claude reviewer couldn't finish " + theLast, ", so only Codex did" + p.madeAfter()
 	case last.reported(reviewerCodex):
 		return "The Claude reviewer couldn't finish " + theLast, ", so only Codex has seen the latest fixes"

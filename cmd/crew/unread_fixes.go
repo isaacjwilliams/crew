@@ -11,11 +11,11 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
-// fixesUnread says whether step can make fixes after the PR's last automated review.
-// The steps that work on what the user or CI says aren't among them: whoever reads
-// the PR asked for those. None of these three starts with a base check, so all that's
-// committed while the task is at one is its own.
-func fixesUnread(step worker.Step) bool {
+// recordsCommits says whether crew keeps the commits made in step on the move out of
+// it: it does for the steps whose fixes a hand-over names while no review has read
+// them. A fix for red CI or for the user's comments goes to the user without a review
+// by design, so FixingCI and Answering aren't among them.
+func recordsCommits(step worker.Step) bool {
 	switch step.(type) {
 	case worker.FixingEvidence, worker.AddressingReview, worker.AddressingSecurity:
 		return true
@@ -102,7 +102,7 @@ type unreadFix struct {
 // PR no review has read has none of these: all of it is unread.
 func unreadIn(t Task, records []Record) unreadFixes {
 	reviews := map[string]AutomatedReview{} // by the review's record
-	fixedFor := map[string][]string{}       // the findings each commit fixed, by its SHA
+	fixedFor := map[string][]string{}       // the findings each commit fixed, by its full SHA (branchHas)
 	for _, r := range wholeReviews(records) {
 		review := r.judged()
 		reviews[r.ID] = review
@@ -114,12 +114,12 @@ func unreadIn(t Task, records []Record) unreadFixes {
 	}
 	var last AutomatedReview
 	var unread unreadFixes
-	left := ""        // the step each move left
+	prevStep := ""    // the step a move left, which made the move's commits
 	beforeChecks := 0 // how many fixes there were when checks last failed
 	ordered := inOrder(records)
 	for i, r := range ordered {
 		if review, ok := reviews[r.ID]; ok && !review.noneReported() {
-			last, unread = review, unreadFixes{review: review.Number}
+			last, unread, beforeChecks = review, unreadFixes{review: review.Number}, 0
 		}
 		s := r.Stepped()
 		if s == nil {
@@ -127,19 +127,19 @@ func unreadIn(t Task, records []Record) unreadFixes {
 		}
 		if unread.review > 0 {
 			for _, c := range s.Commits {
-				unread.fixes = append(unread.fixes, unreadFix{c, whatFor(left, fixedFor[c.Commit])})
+				unread.fixes = append(unread.fixes, unreadFix{c, whatFor(prevStep, fixedFor[c.Commit])})
 			}
 		}
 		switch s.Move {
 		case moveSomeFailed:
 			beforeChecks = len(unread.fixes)
-		case moveFixedOutsideCode: // it undid whatever it committed, so there's nothing to read
+		case moveFixedOutsideCode: // its commits left the branch's own work as it was, so there's nothing to read
 			unread.fixes = unread.fixes[:beforeChecks]
-		case moveOutOfBudget:
+		case moveOutOfBudget: // the call it ends returned the diagnosis, which is kept nowhere else
 			addressed, _, _ := lastResult[worker.ReviewAddressed](ordered[:i], worker.AddressingReview{})
 			unread.diagnosis = addressed.Diagnosis
 		}
-		left = s.Step
+		prevStep = s.Step
 	}
 	if len(unread.fixes) == 0 {
 		return unreadFixes{}

@@ -92,44 +92,48 @@ func (d driver) tellOfPasses(p *Project, passes []reviewPass, unread unreadFixes
 		return nil, err
 	}
 	place := unreadPlaceFor(p)
-	leadNamesFixes := unread.any() && place == inLeadsNews
-	summarized := false // whether the PR now has the summary of a pass before
+	named := place == inPRBody // whether the PR names the unread fixes
+	summarized := false        // whether the PR now has the summary of a pass before
 	for i, pass := range passes {
-		if i == len(passes)-1 {
+		isLast := i == len(passes)-1
+		pass.summarized = summarized
+		if isLast {
 			pass.unread, pass.unreadPlace = unread, place
 		}
-		var gaveUp []string
-		if p.PostsReviewSummary() {
-			pass.summarized = summarized
-			gaveUp, err = d.postSummary(pass, onPR, me)
-			summarized = summarized || len(gaveUp) == 0
-		} else if p.Settings["REPLY_TO_THREADS"] == "yes" {
-			gaveUp, err = d.postAnswers(pass, onPR, me)
-		}
+		gaveUp, err := d.tellOnPR(p, pass, onPR, me)
 		if err != nil {
 			return nil, err
 		}
-		// The summary was to name the fixes, and there's none.
-		lostFixes := pass.unread.any() && place == inSummary && len(gaveUp) > 0
-		leadNamesFixes = leadNamesFixes || lostFixes
-		if pass.isTold() && !lostFixes {
-			continue // an earlier hand-over told of it
+		if p.PostsReviewSummary() && len(gaveUp) == 0 {
+			summarized = true
+			named = named || isLast
+		}
+		if pass.isTold() {
+			continue
 		}
 		for _, what := range gaveUp {
 			d.note("a pass of automated review", what)
 		}
-		leadLearnsHow := !p.PostsReviewSummary() && !pass.isTold()
-		if len(gaveUp) > 0 || leadLearnsHow {
+		if len(gaveUp) > 0 || !p.PostsReviewSummary() {
 			news = append(news, sentences(append([]string{pass.news(d.task.ID())}, gaveUp...)...))
 		}
 	}
-	if leadNamesFixes {
-		if len(news) == 0 {
-			news = []string{d.task.ID() + ":"}
-		}
-		news[len(news)-1] += " " + unread.news()
+	if unread.any() && !named {
+		news = append(news, d.task.ID()+": "+unread.news())
 	}
 	return news, nil
+}
+
+// tellOnPR has the PR say how the pass ended, in the project's way: a summary, a reply
+// to each comment that asked for it, or nothing. gaveUp is what GitHub will never take.
+func (d driver) tellOnPR(p *Project, pass reviewPass, onPR []ghComment, me string) (gaveUp []string, err error) {
+	switch {
+	case p.PostsReviewSummary():
+		return d.postSummary(pass, onPR, me)
+	case p.Settings["REPLY_TO_THREADS"] == "yes":
+		return d.postAnswers(pass, onPR, me)
+	}
+	return nil, nil
 }
 
 // conversationFor reads the comments on the PR, when there's one crew may have to

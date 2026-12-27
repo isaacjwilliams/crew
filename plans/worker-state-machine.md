@@ -1657,7 +1657,7 @@ type Stepped struct {
 	Round int    `json:"round,omitempty"` // the last round the move took up
 	Head  string `json:"head,omitempty"`  // the branch's head when the move was made, in full
 	Why   string `json:"why,omitempty"`   // what stopped crew, when that's what led here: why it refused a hand-over, say
-	// What the step the move left committed, when it's one whose fixes a review reads.
+	// What the step the move left committed, when it's one whose unread fixes a hand-over names.
 	Commits []SteppedCommit `json:"commits,omitempty"`
 	// The step's own fields (a review's number, a restack's target, the step a
 	// Resolving, Blocked or BaseQuestion goes back to), as the step marshals them.

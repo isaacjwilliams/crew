@@ -58,12 +58,13 @@ func (s noteSetting) wantNote(t *testing.T, f testCrew, task Task, wt gitRepo, w
 	}
 	news := f.leadNews("lead", "p", false, 10000)
 	if strings.Contains(news, "No automated review has read") {
-		notes["lead"] = append(notes["lead"], want)
+		heard := want // the news has the note on one line, with no Markdown
 		for _, line := range strings.Split(want, "\n") {
-			if line = strings.TrimLeft(line, "->* "); !strings.Contains(news, strings.Trim(line, "*")) {
-				t.Errorf("the lead heard\n%s\nwant %q in it", news, line)
+			if !strings.Contains(news, strings.Trim(line, "->* ")) {
+				heard = news
 			}
 		}
+		notes["lead"] = append(notes["lead"], heard)
 	}
 	if shown, err := shownTask(task.Path); err != nil || strings.Contains(shown, "## No automated review read\n"+want+"\n") != (want != "") {
 		t.Errorf("crew show prints\n%s (%v)\nwant it to hold the note\n%s", shown, err, want)
@@ -189,6 +190,20 @@ func TestTheUserIsToldOfTheFixesNoReviewRead(t *testing.T) {
 			})
 		}
 	}
+}
+
+// A project whose summaries are to name the fixes gets none when the only review ran
+// before the driver, so the lead hears of them.
+func TestTheLeadHearsOfUnreadFixesNoSummaryNames(t *testing.T) {
+	f, task, wt := unreviewedTask(t, "1")
+	s := noteSettings["the repo's conventions, with a summary"]
+	f.tells(t, s.settings)
+	ranReviews(t, task, wt, 1)
+	f.enter(t, task, worker.GatheringEvidence{})
+	f.drivesToTheUser(t, task, takingTurns(t, gathersHere(wt, 2), fixes(wt, commitsAFix, ""), gathersHere(wt)),
+		"gathering-evidence", "fixing-evidence", "gathering-evidence")
+	s.place = "lead"
+	s.wantNote(t, f, task, wt, "No automated review has read this fix, made after the last one (review 1).\n\n- <Sort it> — for a check that failed")
 }
 
 // After a rebase the SHAs crew has on record lead nowhere, so the note says the branch

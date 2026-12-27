@@ -522,7 +522,7 @@ func (d driver) stepped(step worker.Step, next stepMove) (*Stepped, error) {
 	if _, withUser := step.(worker.WithUser); withUser {
 		made.Round = lastPending(records, next.to)
 	}
-	if fixesUnread(step) && head != "" {
+	if recordsCommits(step) && head != "" {
 		made.Commits, err = d.committedIn(records, head)
 	}
 	return made, err
