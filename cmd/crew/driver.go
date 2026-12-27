@@ -74,6 +74,7 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 	if d.inbox, err = d.listen(); err != nil {
 		return fail("%s's driver can't listen for commands: %v", t.ID(), err)
 	}
+	d.writeRounds() // any that the driver before it couldn't
 	// Before the first step, so its work starts from what origin has; and on
 	// every way out, so no finished step's work stays only on this machine.
 	d.syncWithOrigin()

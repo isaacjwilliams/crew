@@ -110,9 +110,12 @@ func (d driver) answerCommentsAndNotes(step worker.Step, next stepMove) error {
 }
 
 // writeRounds writes the rounds on record that the task file doesn't show yet into it.
-// They're for people, so it only warns when it can't: the next command that writes a
-// round, or crew tick, does it then.
+// They're for people, so it only warns when it can't: the task's next driver does it
+// then, unless a command that writes rounds comes first.
 func (d driver) writeRounds() {
+	if !d.task.hasUnwrittenRounds() {
+		return
+	}
 	write := func() error {
 		defer d.unlock()
 		if err := d.lock(); err != nil {

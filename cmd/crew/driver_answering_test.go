@@ -266,6 +266,20 @@ func TestEachRoundOfCommentsIsAnsweredOnce(t *testing.T) {
 	})
 }
 
+// A driver writes the rounds that the one before it recorded but couldn't write into the
+// task file, also for a task with no PR, which crew feedback refuses.
+func TestADriverWritesTheRoundsLeftUnwritten(t *testing.T) {
+	f, task, _ := withUserTask(t)
+	f.set(t, task, "pr", "", "pr_mode", "none")
+	note := add(t, task, Record{Payload: &FollowedUp{Note: testNote}})
+	add(t, task, Record{Payload: &Round{Number: 1, Notes: []string{note.ID}}})
+	add(t, task, Record{Payload: &Stepped{Step: "answering", Move: "Comments", Round: 1}})
+	f.driveTurns(t, task, takingTurns(t, replying()))
+	if text := contents(t, task.Doc); strings.Count(text, "### Round 1 ") != 1 {
+		t.Errorf("the task file holds\n%s\nwant round 1 in it, once", text)
+	}
+}
+
 // noteTo sends the task's worker words with crew followup, or with crew send-back
 // when sentBack, as each is to do once a driver runs the task.
 func (f testCrew) noteTo(t *testing.T, task Task, sentBack bool, words string) {
