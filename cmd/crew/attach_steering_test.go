@@ -34,6 +34,22 @@ func wantFoot(t *testing.T, m *attachView, want ...string) {
 	}
 }
 
+// wantAnswer checks what the view's transcript tells as crew's, and that the view waits
+// for nothing more.
+func wantAnswer(t *testing.T, m *attachView, want ...string) {
+	t.Helper()
+	var got []string
+	for _, line := range m.says() {
+		if said, crews := strings.CutPrefix(line, "crew: "); crews {
+			got = append(got, said)
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("crew says\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	wantFoot(t, m)
+}
+
 // pressToOrder presses keys, the last of which gives the driver an order, and has the
 // view wait for the answer. The function it returns hands the view that answer.
 func pressToOrder(t *testing.T, m *attachView, keys ...string) (answer func()) {
@@ -81,7 +97,7 @@ func TestTheLiveViewsStopEndsTheCallThatRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	answer()
-	wantFoot(t, m, stoppedAt(task, step)+endedLeft(t, task))
+	wantAnswer(t, m, stoppedAt(task, step)+endedLeft(t, task))
 	wantMoves(t, task, moveStop)
 	f.wantStaysStopped(t, task)
 }
@@ -101,7 +117,7 @@ func TestTheLiveViewsReleaseHasTheDriverGoOn(t *testing.T) {
 	waitUntil(t, "the driver had the order", d.inbox.hasOrders)
 	d.carryOutOrders()
 	answer()
-	wantFoot(t, m, task.ID()+" is released, and goes on at "+step.Name())
+	wantAnswer(t, m, task.ID()+" is released, and goes on at "+step.Name())
 	wantMoves(t, task, moveStop, moveReleased)
 }
 
@@ -160,7 +176,7 @@ func TestTheLiveViewsNoteNowStopsTheWorkersCall(t *testing.T) {
 		t.Fatal(err)
 	}
 	answer()
-	wantFoot(t, m, task.ID()+" is released, and goes on at "+step.Name()+", with the note")
+	wantAnswer(t, m, task.ID()+" is released, and goes on at "+step.Name()+", with the note")
 	wantMade(t, callsMade(t, task, a), []made{
 		{"a", callStopped, told(step)},
 		{"a", callReturned, noteTold(testNote) + "\n\n" + told(step, stoppedTold)},
@@ -187,7 +203,7 @@ func TestTheLiveViewSaysThatANoteWaitsForASideCall(t *testing.T) {
 				t.Fatal(err)
 			}
 			<-answered
-			wantFoot(t, m, "the note waits for the next call of "+task.ID()+"'s worker: it's at reviewing, whose call isn't the worker's")
+			wantAnswer(t, m, "the note waits for the next call of "+task.ID()+"'s worker: it's at reviewing, whose call isn't the worker's")
 			if end := callEnds(t, task)[0]; end.Outcome != callReturned {
 				t.Errorf("the reviewer's call ended %q, want %q", end.Outcome, callReturned)
 			}
@@ -283,8 +299,31 @@ func TestTheLiveViewSaysWhatCameOfACommand(t *testing.T) {
 			for _, says := range c.says {
 				want = append(want, strings.NewReplacer("TASK", task.ID(), "LOG", driver{Crew: f.Crew, task: task}.driveLog()).Replace(says))
 			}
-			wantFoot(t, m, want...)
+			wantAnswer(t, m, want...)
 		})
+	}
+}
+
+// What came of a command stays to be read, however long it is and wherever the user had
+// scrolled to: the view goes to its end, and scrolls back over the rest.
+func TestTheLiveViewKeepsWhatCameOfACommand(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Implementing{})
+	call := f.startCall(t, task, "s", time.Now())
+	f.does(t, call, agent.Said{Text: strings.Repeat("Reading.\n", 20)})
+	m := f.steeringView(task, watched(t))
+	m.Update(tea.WindowSizeMsg{Width: 40, Height: 10})
+	press(m, "g")
+	f.does(t, call, agent.Said{Text: "The last thing it did."})
+	did := strings.Repeat("a long answer ", 40) + "its end"
+	m.Update(steered{did: did, warnings: []string{"a warning"}})
+	if screen := m.View().Content; !strings.Contains(screen, "its end") || !strings.Contains(screen, "crew: a warning") {
+		t.Errorf("the screen shows\n%s\nwant the end of the answer", screen)
+	}
+	press(m, "k", "g")
+	told := strings.Join(strings.Fields(strings.Join(m.says(), " ")), " ")
+	if want := "The last thing it did. crew: " + did + " crew: a warning"; !strings.HasSuffix(told, want) {
+		t.Errorf("the transcript holds\n%s\nwant it to end with\n%s", told, want)
 	}
 }
 

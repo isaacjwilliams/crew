@@ -1,9 +1,9 @@
 package main
 
 // How the user steers a task from its live view: a key for each thing the driver
-// can be asked to do, a yes or no before a stop, an entry to type a note in, and
-// what came of it. The driver's work runs outside the view's key handling, so the
-// view reads on while a command waits for its answer.
+// can be asked to do, a yes or no before a stop, and an entry to type a note in.
+// What came of it goes in the view's transcript. The driver's work runs outside the
+// view's key handling, so the view reads on while a command waits for its answer.
 
 import (
 	"errors"
@@ -23,7 +23,6 @@ type steering struct {
 	asksStop bool       // whether it asks for a yes before a stop
 	note     *noteEntry // the note the user is typing, if any
 	waiting  string     // while a command waits for its answer, the line that says so: "Stopping X…"
-	said     []string   // what came of the last command, until the next key
 	draft    string     // the note of a command that failed without it, for the next entry to start from
 }
 
@@ -52,7 +51,6 @@ func (s *steering) paste(msg tea.PasteMsg) tea.Cmd {
 // press takes a key, and says whether it was for steering. While it asks for a yes
 // or takes a note, every key is.
 func (s *steering) press(msg tea.KeyPressMsg) (cmd tea.Cmd, taken bool) {
-	s.said = nil
 	pressed := msg.String()
 	switch {
 	case s.asksStop:
@@ -147,8 +145,10 @@ func (s *steering) send(o order) tea.Cmd {
 	}
 }
 
-// answered takes what came of the order it waited for.
-func (s *steering) answered(a steered) {
+// answered takes what came of the order it waited for, and gives back what to tell the
+// user of it.
+func (s *steering) answered(a steered) (tell []string) {
+	s.waiting = ""
 	cameOfIt := a.did
 	if a.err != nil {
 		cameOfIt = a.err.Error()
@@ -157,17 +157,15 @@ func (s *steering) answered(a steered) {
 			s.draft = a.order.Note
 		}
 	}
-	s.waiting, s.said = "", append([]string{cameOfIt}, a.warnings...)
+	return append([]string{cameOfIt}, a.warnings...)
 }
 
 // lines are what steering has on the screen, in room lines at most: what it asks,
-// the note being typed, what it waits for, or what came of the last command.
+// the note being typed, or what it waits for.
 func (s *steering) lines(width, room int) []string {
 	id := s.d.task.ID()
-	say := func(texts ...string) (lines []string) {
-		for _, text := range texts {
-			lines = append(lines, (&entry{text: text, style: boldText}).lines(max(1, width-1))...) // a cell for firstRows' …
-		}
+	say := func(text string) []string {
+		lines := (&entry{text: text, style: boldText}).lines(max(1, width-1)) // a cell for firstRows' …
 		return firstRows(lines, max(1, room))
 	}
 	switch {
@@ -184,7 +182,7 @@ func (s *steering) lines(width, room int) []string {
 	case s.waiting != "":
 		return say(s.waiting)
 	}
-	return say(s.said...)
+	return nil
 }
 
 // takesAll is whether every key is steering's, so the view's own do nothing.

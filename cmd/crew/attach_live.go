@@ -88,8 +88,8 @@ func (m *attachView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.scroll(min(wheelStep, m.bodyHeight()))
 		}
 	case steered:
-		m.steering.answered(msg)
-		m.layOut()
+		m.atEnd = true // the user waits for the answer, wherever they've scrolled to
+		m.read(m.steering.answered(msg)...)
 	case tea.PasteMsg:
 		cmd := m.steering.paste(msg)
 		m.layOut()
@@ -132,13 +132,28 @@ func (m *attachView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // Crew's new lines go before a call it hasn't shown yet, and otherwise after what
 // the calls did. So as the view opens, all that crew wrote before is above the
 // last call, even what it wrote since that call.
-func (m *attachView) read() {
+//
+// answer is what came of a command, if one has just ended. It goes after what the
+// calls did until then, and before where the task stands.
+func (m *attachView) read(answer ...string) {
 	m.lastProblems, m.problems = m.problems, nil
-	defer m.layOut()
+	read := m.readCalls()
+	for _, line := range answer {
+		m.transcript.crewSaid(line)
+	}
+	if read {
+		m.transcript.stands(m.standing())
+	}
+	m.layOut()
+}
+
+// readCalls adds what the calls and crew have written, and says whether it could read
+// the task's records, which say what the calls are.
+func (m *attachView) readCalls() bool {
 	place, err := m.d.current()
 	if err != nil {
 		m.problem(err)
-		return
+		return false
 	}
 	m.place = place
 	calls := slices.DeleteFunc(inOrder(place.records), func(r Record) bool { return r.Called() == nil })
@@ -160,8 +175,8 @@ func (m *attachView) read() {
 		}
 	}
 	m.tellCrewsLines()
-	m.transcript.stands(m.standing())
 	m.opened = true
+	return true
 }
 
 // follows is whether the call is the one the view follows.
