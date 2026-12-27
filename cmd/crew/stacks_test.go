@@ -361,6 +361,12 @@ func (g gitRepo) commit(msg string, files ...string) string {
 	return g.git("rev-parse", "HEAD")
 }
 
+// shortSHAOf is the short SHA of the branch's commit called subject.
+func (g gitRepo) shortSHAOf(subject string) string {
+	g.t.Helper()
+	return shortSHA(g.git("log", "-1", "--format=%H", "--grep=^"+subject+"$"))
+}
+
 // amend writes the files named, each with its text, into the last commit.
 func (g gitRepo) amend(files ...string) string {
 	g.t.Helper()

@@ -45,8 +45,12 @@ func addressingTask(t *testing.T, failed []string, findings ...Finding) (testCre
 	t.Helper()
 	f, task, wt := gatheringTask(t)
 	fork, head := wt.git("rev-parse", "origin/main"), wt.git("rev-parse", "HEAD")
+	read, err := ownPatches(task, head)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var rs testRecords
-	earlier := rs.review(t, "2026-12-08 10:00", AutomatedReview{Number: 1, From: fork, Fork: fork, Head: head, Reviewers: reviewers}, repeated...)
+	earlier := rs.review(t, "2026-12-08 10:00", AutomatedReview{Number: 1, From: fork, Fork: fork, Head: head, Read: read, Reviewers: reviewers}, repeated...)
 	for _, decided := range earlier[2:] {
 		rs.add(t, "2026-12-08 11:00", &UserDecided{Finding: decided, Decision: theirDecision})
 	}
@@ -62,7 +66,7 @@ func addressingTask(t *testing.T, failed []string, findings ...Finding) (testCre
 		raised = append(raised, testFinding{Finding: finding})
 	}
 	var newest testRecords
-	newest.review(t, time.Now().Format("2006-01-02 15:04"), AutomatedReview{Number: 2, From: head, Fork: fork, Head: head, Reviewers: reviewers, Failed: failed}, raised...)
+	newest.review(t, time.Now().Format("2006-01-02 15:04"), AutomatedReview{Number: 2, From: head, Fork: fork, Head: head, Read: []Patch{}, Reviewers: reviewers, Failed: failed}, raised...)
 	if err := task.AddRecords(newest...); err != nil {
 		t.Fatal(err)
 	}
@@ -321,28 +325,35 @@ func TestADecisionTakenBackDuringTheCallCounts(t *testing.T) {
 	refusedForTheDecision(t, task)
 }
 
-// One the user takes back once crew has checked the return counts too: crew records
-// nothing of the return, and the next driver refuses it.
-func TestADecisionTakenBackAfterTheCheckCounts(t *testing.T) {
-	f, task, takeBack, fix := fixingADecided(t)
+// afterTheCheck has happens run once, as crew has checked an AddressingReview call's
+// return and before it records the move.
+func afterTheCheck(t *testing.T, happens func()) {
+	t.Helper()
 	var once sync.Once
 	swapReading(t, func(step worker.AddressingReview) reading {
 		return func(b json.RawMessage) (returned, error) {
 			got, err := readReviewAddressed(step)(b)
 			check, next := got.stepCheck, got.next
 			got.stepCheck = func(d driver, records []Record) error {
-				defer once.Do(takeBack)
+				defer once.Do(happens)
 				return check(d, records)
 			}
 			got.next = func(d driver) (stepMove, []Payload, error) {
 				if d.ledgerLock == nil {
-					t.Error("crew looks at who settles each finding again without the ledger lock, so another decision could still land before the move")
+					t.Error("crew checks the return again without the ledger lock, so another change could still land before the move")
 				}
 				return next(d)
 			}
 			return got, err
 		}
 	})
+}
+
+// One the user takes back once crew has checked the return counts too: crew records
+// nothing of the return, and the next driver refuses it.
+func TestADecisionTakenBackAfterTheCheckCounts(t *testing.T) {
+	f, task, takeBack, fix := fixingADecided(t)
+	afterTheCheck(t, takeBack)
 	a := takingTurns(t, fix)
 
 	d, p := f.driverOf(t, task, a)
@@ -355,6 +366,22 @@ func TestADecisionTakenBackAfterTheCheckCounts(t *testing.T) {
 	}
 	f.advanceOnce(t, task, a)
 	refusedForTheDecision(t, task)
+}
+
+// The same goes for the pass's budget: once it's the last review its pass may run, the
+// return owes a diagnosis.
+func TestABudgetCutAfterTheCheckCounts(t *testing.T) {
+	f, task, wt := addressingTask(t, nil, Finding{Reviewer: reviewerClaude, Severity: SeverityMustFix, Title: "It crashes"})
+	f.setting(t, "AUTO_REVIEWS=2")
+	afterTheCheck(t, func() { f.setting(t, "AUTO_REVIEWS=1") })
+	a := takingTurns(t, func() string {
+		return returning(withOutcomes(agrees(SeverityMustFix, OutcomeFixed, inCommits(wt.commit("Fix 1", "fix-1.go", "package a\n")))))
+	})
+
+	d, p := f.driverOf(t, task, a)
+	if _, err := d.advance(p); err == nil || !strings.HasSuffix(err.Error(), "couldn't record the move from addressing-review: "+owesADiagnosis) {
+		t.Errorf("the driver says %v, want that it couldn't record the move, for %q", err, owesADiagnosis)
+	}
 }
 
 // Two findings of one defect are settled apart in each field whose values differ, but
@@ -438,7 +465,7 @@ func TestAnAddressedReviewsMove(t *testing.T) {
 			return withOutcomes(agrees(SeverityMustFix, OutcomeFixed, inCommits(sha)))
 		}, `ReviewAgain: reviewing {"review":2}`},
 		"a must fix fixed, with none left": {nil, "1", []Finding{bad}, func(sha string) worker.ReviewAddressed {
-			return withOutcomes(agrees(SeverityMustFix, OutcomeFixed, inCommits(sha)))
+			return diagnosed(withOutcomes(agrees(SeverityMustFix, OutcomeFixed, inCommits(sha))), "Each finding is an empty page.")
 		}, "OutOfBudget: handing-over"},
 		"a must fix the author holds at nitpick, fixed": {nil, "2", []Finding{bad}, func(sha string) worker.ReviewAddressed {
 			return withOutcomes(agrees(SeverityNitpick, OutcomeFixed, inCommits(sha)))

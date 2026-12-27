@@ -125,13 +125,16 @@ func branchCommit(t Task, checkout, on string) (string, error) {
 	return sha, nil
 }
 
-// heldByBase says whether the task's branch has commit sha only from its base. The
-// task's own work comes after its base, and after each commit crew recorded it
-// starting from: base_sha, and the earlier_base_shas a restack moved it from,
-// which a rebased parent no longer has.
+// heldByBase says whether the task's branch has commit sha only from its base.
 func heldByBase(t Task, checkout, sha string) bool {
-	bases := append([]string{"refs/remotes/origin/" + t.Base()}, strings.Fields(t.Get("base_sha")+" "+t.Get("earlier_base_shas"))...)
-	return slices.ContainsFunc(bases, func(base string) bool { return gitOK(checkout, "merge-base", "--is-ancestor", sha, base) })
+	return slices.ContainsFunc(basesOf(t), func(base string) bool { return gitOK(checkout, "merge-base", "--is-ancestor", sha, base) })
+}
+
+// basesOf are the commits the task's own work comes after: its base, and each commit
+// crew recorded it starting from: base_sha, and the earlier_base_shas a restack moved
+// it from, which a rebased parent no longer has.
+func basesOf(t Task) []string {
+	return append([]string{"refs/remotes/origin/" + t.Base()}, strings.Fields(t.Get("base_sha")+" "+t.Get("earlier_base_shas"))...)
 }
 
 func init() {

@@ -386,6 +386,10 @@ type AutomatedReview struct {
 	From string `json:"from"`
 	Fork string `json:"fork"`
 	Head string `json:"head"`
+	// Read is what those commits change, the base's left out, in a review the driver ran.
+	// It's nil in any other, and in one recorded before crew kept it: what that review
+	// read isn't known (patchesRead).
+	Read []Patch `json:"read,omitzero"`
 	// Reviewers ran it, and Failed didn't report: one that failed only in a
 	// round reported first.
 	Reviewers []string `json:"reviewers"`
@@ -425,6 +429,10 @@ func (r AutomatedReview) reported(reviewer string) bool {
 
 // noneReported: no reviewer that ran the review reported.
 func (r AutomatedReview) noneReported() bool { return len(r.Failed) == len(r.Reviewers) }
+
+// readWholeChange: it read the PR from its fork point on, not only the commits since the
+// review before.
+func (r AutomatedReview) readWholeChange() bool { return r.From == r.Fork }
 
 // A finding of an automated review: its number in the review, the severity the
 // review gave it and the labels on it, then what the worker did about it. It

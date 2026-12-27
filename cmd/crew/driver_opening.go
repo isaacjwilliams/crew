@@ -111,10 +111,11 @@ func checkPRText(d driver, records []Record, r worker.PRText) error {
 
 // checkReturnedBody refuses body, which a call returned and the refusal calls name,
 // when crew pr-body would refuse it, or when GitHub wouldn't take what crew makes of
-// it. No later try would put that right.
+// it. No later try would put that right. It doesn't count what a hand-over adds on the
+// commits no review has read, which only the hand-over knows.
 func (d driver) checkReturnedBody(p *Project, name string, body *PRBody, records []Record) error {
 	err := p.checkPRBody(name, body.Text)
-	if long := tooLong(body.whole(p, d.task, records)); long != "" {
+	if long := tooLong(body.whole(unreadWork{}, p, d.task, records)); long != "" {
 		err = errors.Join(err, fmt.Errorf("with what crew adds to it, %s makes a body %s: shorten it, or ask a question when the recorded evidence leaves it too little room", name, long))
 	}
 	return err
@@ -180,7 +181,7 @@ func (d driver) openThePR(r worker.PRText, writtenAt string) error {
 	if d.workChangedSince(writtenAt) {
 		return wait{"new evidence and text", "the branch has commits that the PR's text was written without"}
 	}
-	body := prBodyOf(r, d.task.Risk()).whole(p, d.task, records)
+	body := prBodyOf(r, d.task.Risk()).whole(unreadWork{}, p, d.task, records)
 	// It fitted when the call returned it, but this may be a later try, with longer
 	// evidence recorded since.
 	if long := tooLong(body); long != "" {

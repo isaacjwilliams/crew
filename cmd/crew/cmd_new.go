@@ -502,7 +502,15 @@ func checkHandOver(c *Crew, t Task, rules kindRules, check func() error) (prBody
 	if err != nil {
 		return prBodyEdit{}, err
 	}
-	return prBodyFor(p, t)
+	records, err := t.Records()
+	if err != nil {
+		return prBodyEdit{}, fail("can't read the PR body recorded for this task: %v", err)
+	}
+	unread, err := unreadIn(t, records)
+	if err != nil {
+		return prBodyEdit{}, err
+	}
+	return prBodyFor(p, t, records, unread)
 }
 
 func init() {
@@ -699,9 +707,10 @@ func refuse[S worker.Step](move string, enter func(from worker.HandingOver, why 
 
 // prBodyEdit is a body for crew hand-over to write to a PR: the body on
 // record, and, unless the project follows its repo's own PR conventions, the
-// Evidence list from the evidence records, so the list always matches them
-// (prBody). Each hand-over writes it again, so the list follows the newest
-// records. A failed write refuses the hand-over and leaves it to try again.
+// commits no automated review has read (unreadIn) and the Evidence list from the
+// evidence records (handOverBody). Each hand-over writes it again, so both follow the
+// newest records and the branch as it is. A failed write refuses the hand-over and
+// leaves it to try again.
 type prBodyEdit struct {
 	p         *Project
 	url, body string
@@ -710,12 +719,8 @@ type prBodyEdit struct {
 // prBodyFor is the edit that writes the task's whole PR body to its PR. It
 // comes once nothing refuses: the list then has an item for every criterion,
 // and evidence from the branch as it is now.
-func prBodyFor(p *Project, t Task) (prBodyEdit, error) {
-	records, err := t.Records()
-	if err != nil {
-		return prBodyEdit{}, fail("can't read the PR body recorded for this task: %v", err)
-	}
-	body, ok := prBody(p, t, records)
+func prBodyFor(p *Project, t Task, records []Record, unread unreadWork) (prBodyEdit, error) {
+	body, ok := handOverBody(unread, p, t, records)
 	if !ok {
 		how := "write it from templates/pr-body.md, all but its Evidence, which crew hand-over adds"
 		if p.FollowsRepoPRConventions() {

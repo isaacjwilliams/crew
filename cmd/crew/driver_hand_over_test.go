@@ -124,7 +124,7 @@ func TestEachHandOverRefusalLeadsToTheStepThatSettlesIt(t *testing.T) {
 			}
 			defer f.unlock()
 
-			_, err = driver{Crew: f.Crew, task: task}.readyToHandOver(p)
+			_, _, err = driver{Crew: f.Crew, task: task}.readyToHandOver(p)
 			refused, ok := errors.AsType[handOverRefusal](err)
 			if !ok {
 				t.Fatalf("the checks gave %v, want a refusal", err)

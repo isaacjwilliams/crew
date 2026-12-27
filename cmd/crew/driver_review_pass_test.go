@@ -31,8 +31,12 @@ func handedOverTask(t *testing.T, limit string, ran int) (testCrew, Task, gitRep
 func ranReviews(t *testing.T, task Task, wt gitRepo, ran int) {
 	t.Helper()
 	fork, head := wt.git("rev-parse", "origin/main"), wt.git("rev-parse", "HEAD")
+	read, err := ownPatches(task, head)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for n := range ran {
-		add(t, task, Record{Payload: &AutomatedReview{Number: n + 1, From: fork, Fork: fork, Head: head, Reviewers: []string{reviewerClaude}}})
+		add(t, task, Record{Payload: &AutomatedReview{Number: n + 1, From: fork, Fork: fork, Head: head, Read: read, Reviewers: []string{reviewerClaude}}})
 	}
 }
 
@@ -72,10 +76,31 @@ func reports(findings ...worker.ReportedFinding) func() string {
 // settles is a turn that fixes a review's one finding, found, in a commit called
 // subject.
 func settles(wt gitRepo, found worker.ReportedFinding, subject string) func() string {
-	return func() string {
-		sha := wt.commit(subject, subject+".go", "package a\n")
-		return returning(withOutcomes(agrees(Severity(found.Severity), OutcomeFixed, inCommits(sha))))
-	}
+	return func() string { return returning(addressedBy(wt, found, subject)) }
+}
+
+// addressedBy commits the fix of a review's one finding, found, as subject, and is what a
+// call that made it returns.
+func addressedBy(wt gitRepo, found worker.ReportedFinding, subject string) worker.ReviewAddressed {
+	sha := wt.commit(subject, subject+".go", "package a\n")
+	return withOutcomes(agrees(Severity(found.Severity), OutcomeFixed, inCommits(sha)))
+}
+
+// settlesTheLast is settles' turn for the last review its pass may run, which says why
+// review didn't settle.
+func settlesTheLast(wt gitRepo, found worker.ReportedFinding, subject string) func() string {
+	return func() string { return returning(diagnosed(addressedBy(wt, found, subject), whyFor(subject))) }
+}
+
+// diagnosed is r with why review didn't settle.
+func diagnosed(r worker.ReviewAddressed, why string) worker.ReviewAddressed {
+	r.Diagnosis = why
+	return r
+}
+
+// whyFor is the diagnosis settlesTheLast returns with the commit called subject.
+func whyFor(subject string) string {
+	return "Each finding is an empty page.\n\n- " + subject + " guards one more caller.\n- A way out: never make an empty page."
 }
 
 // renames is a turn that answers comment 5 with a commit.
@@ -90,17 +115,11 @@ func renames(wt gitRepo) func() string {
 // the user with nothing asked, after calls of steps.
 func (f testCrew) drivesToTheUser(t *testing.T, task Task, a *watchedAgent, steps ...string) {
 	t.Helper()
-	before := len(recordsAfter(t, task, 0))
+	before := len(stepsCalled(t, task))
 	if err := f.drive(task, a, stepPrompt); err != nil {
 		t.Fatal(err)
 	}
-	records := recordsAfter(t, task, 0)
-	var called []string
-	for _, r := range records[before:] {
-		if r.Called() != nil {
-			called = append(called, stepOf(records, r).Step)
-		}
-	}
+	called := stepsCalled(t, task)[before:]
 	if !slices.Equal(called, steps) {
 		t.Errorf("crew called %q, want %q; drive.log holds\n%s", called, steps, f.driveLog(t))
 	}
@@ -141,7 +160,7 @@ func TestEachEndOfAPassIsHandedOver(t *testing.T) {
 			[]string{"Clean: handing-over"}},
 		"out of budget": {
 			func(wt gitRepo) []func() string {
-				return []func() string{reports(mustFix), settles(wt, mustFix, "Fix 2")}
+				return []func() string{reports(mustFix), settlesTheLast(wt, mustFix, "Fix 2")}
 			},
 			[]string{"reviewing", "addressing-review"},
 			[]string{`Found: addressing-review {"review":2}`, "OutOfBudget: handing-over"}},
