@@ -406,6 +406,30 @@ func TestAVerdictWaitsForThePR(t *testing.T) {
 	}
 }
 
+// Once a rebase is on origin, a machine the task moves to can't get the branch as it was
+// before, which a judge would need. The task is then reviewed with no verdict.
+func TestAResolutionIsReviewedWhereItCantBeJudged(t *testing.T) {
+	s := judgedSettling(t, settlings["a restack"])
+	var was string
+	s.f.driveTurns(t, s.task, takingTurns(t, func() string {
+		was = string(s.f.toSettle(t, s.task).Was)
+		return s.f.settles(t, s.task)()
+	}))
+	s.f.movesHere(t, s.task)
+	clone := gitRepo{t, s.f.repo}
+	clone.git("reflog", "expire", "--expire=now", "--expire-unreachable=now", "--all")
+	clone.git("gc", "-q", "--prune=now")
+	if gitOK(clone.repo, "cat-file", "-e", was) {
+		t.Fatalf("this machine still has %s, where the branch was", was)
+	}
+
+	s.f.driveTurns(t, s.task, takingTurns(t))
+	wantSteps(t, s.task, "restacking", "resolving-restack", "judging-resolution", "gathering-evidence")
+	if moves := movesOf(t, s.task); moves[len(moves)-1] != moveNeedsReview {
+		t.Errorf("the task made the moves %q, want the last to be %s", moves, moveNeedsReview)
+	}
+}
+
 // crew feedback, reading the whole PR again, finds nothing new in a verdict.
 func TestFeedbackReadsNoVerdict(t *testing.T) {
 	s := judgedSettling(t, settlings["a round"])

@@ -393,6 +393,12 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 		if d.owesSecurity(place.records) {
 			return &stepMove{moveSecurityOwed, s.SecurityOwed()}, nil
 		}
+	case worker.JudgingResolution:
+		// A verdict that's kept is still to be posted, wherever it was made.
+		if !place.returnWaits() && !d.canJudge(s) {
+			d.printf("%s: the branch from before its conflict was settled isn't on this machine or origin, so a review reads the branch in place of a judge\n", d.task.ID())
+			return &stepMove{moveNeedsReview, s.NeedsReview(worker.ResolutionJudged{})}, nil
+		}
 	case worker.OpeningPR:
 		// The text its call returned is about the work as it was then.
 		if place.kept != nil && d.workChangedSince(place.kept.Head) {

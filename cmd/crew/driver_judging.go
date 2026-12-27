@@ -39,6 +39,13 @@ func (d driver) needsJudging(c worker.Conflict, next worker.Step) (bool, error) 
 	return !same, nil
 }
 
+// canJudge says whether this machine has the branch as it was before the conflict,
+// which the judge's diff starts from. Once a rebase is pushed, only the machine that
+// made it still has the commits it replaced.
+func (d driver) canJudge(judging worker.JudgingResolution) bool {
+	return gitOK(d.task.Worktree(), "rev-parse", "--verify", "--quiet", string(judging.Conflict.Was)+"^{commit}")
+}
+
 // resolutionTold gives JudgingResolution's call all that settling the conflict
 // changed, and nothing else of the branch: how the settled branch differs from what
 // git makes of the task's work, as it was before, on the base it's on now. That shows
