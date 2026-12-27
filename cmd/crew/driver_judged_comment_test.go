@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -13,11 +14,11 @@ func judgedOn(t *testing.T, task Task, then, now string) {
 	t.Helper()
 	evidence := add(t, task, Record{Payload: &CriterionEvidence{Criterion: 1, Commit: then, Ran: true, Shows: "ok"}})
 	add(t, task, Record{Payload: &EvidenceJudged{Commit: now, Verdicts: []EvidenceVerdict{
-		{Criterion: 1, Evidence: evidence.ID, Kept: true, Reason: "It only rewords the guide."}}}})
+		{Criterion: 1, Wording: "It pages.", Evidence: evidence.ID, Kept: true, Reason: "It only rewords the guide."}}}})
 }
 
-// Each judging is told on the PR once, in a comment of its own that no later
-// hand-over edits.
+// Each judging is told on the PR once, by the criteria as they were judged, in a
+// comment of its own that no later hand-over edits.
 func TestEachJudgingHasAPRCommentOfItsOwn(t *testing.T) {
 	f, task, sha := prTask(t)
 	f.recordAll(t, task, sha)
@@ -34,8 +35,15 @@ func TestEachJudgingHasAPRCommentOfItsOwn(t *testing.T) {
 	}
 
 	judgedOn(t, task, sha, later)
+	edited := strings.Replace(contents(t, task.Doc), "- It pages.\n", "- It scrolls.\n", 1)
+	if err := os.WriteFile(task.Path, []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	tell(1)
 	first := f.fakes.gh.Comments[0].Body
+	if !strings.Contains(first, "**1.** It pages.\n") {
+		t.Errorf("the PR is told\n%s\nwant criterion 1 as it was judged", first)
+	}
 	tell(1)
 	judgedOn(t, task, sha, strings.Repeat("c", 40))
 	tell(2)
@@ -79,14 +87,13 @@ func TestJudgingComment(t *testing.T) {
 		{ID: "bbbbbbbb", Payload: &CriterionEvidence{Criterion: 2, Commit: then, Ran: true, Shows: "ok"}},
 		{ID: "cccccccc", Payload: &CriterionEvidence{Criterion: 3, Commit: now, Ran: true, Failed: true, Shows: "no"}},
 	}
-	criteria := []string{"It pages.", "It sorts.", "It looks right."}
-	kept := EvidenceVerdict{Criterion: 1, Evidence: "aaaaaaaa", Kept: true, Reason: "It only changes the guide, as @sam asked. <!-- x -->"}
-	again := EvidenceVerdict{Criterion: 2, Evidence: "bbbbbbbb", Reason: "sort.go changed."}
+	kept := EvidenceVerdict{Criterion: 1, Wording: "It pages.\nTen rows a page.", Evidence: "aaaaaaaa", Kept: true, Reason: "It only changes the guide, as @sam asked. <!-- x -->"}
+	again := EvidenceVerdict{Criterion: 2, Wording: "It sorts.", Evidence: "bbbbbbbb", Reason: "sort.go changed."}
 	for name, c := range map[string]struct {
 		verdicts []EvidenceVerdict
 		want     string
 	}{
-		"some kept": {[]EvidenceVerdict{kept, again, {Criterion: 3, Evidence: "cccccccc", Reason: "Its check failed."}}, `**Evidence after a change to the branch**, from ` + then + ` to ` + now + `.
+		"some kept": {[]EvidenceVerdict{kept, again, {Criterion: 3, Wording: "It looks right.", Evidence: "cccccccc", Reason: "Its check failed."}}, `**Evidence after a change to the branch**, from ` + then + ` to ` + now + `.
 
 Kept without running the check again, since the change can't affect what it showed:
 
@@ -109,7 +116,7 @@ Checks run on the changed branch:
   Checked on ` + then + `. sort.go changed.`},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if got := (&EvidenceJudged{Commit: now, Verdicts: c.verdicts}).comment(criteria, records); got != c.want {
+			if got := (&EvidenceJudged{Commit: now, Verdicts: c.verdicts}).comment(records); got != c.want {
 				t.Errorf("the comment is\n%s\nwant\n%s", got, c.want)
 			}
 		})

@@ -32,7 +32,7 @@ func (d driver) tellOfJudgings(p *Project) (news []string, err error) {
 		}
 	}
 	for _, r := range judgings {
-		text := r.EvidenceJudged().comment(d.task.AcceptanceCriteria(), records)
+		text := r.EvidenceJudged().comment(records)
 		unsaid := "its project keeps evidence off its PRs"
 		if !p.FollowsRepoPRConventions() {
 			if unsaid, err = d.postOnce(text, "<!-- crew evidence-judged: "+r.ID+" -->"); err != nil {
@@ -57,12 +57,13 @@ func (d driver) postOnce(text, tag string) (never string, err error) {
 }
 
 // comment is what the PR is told of a judging: the commits the change spans, the
-// criteria whose evidence was kept, and those whose checks had to run, each with
-// why. criteria are the brief's, by their first lines.
-func (j *EvidenceJudged) comment(criteria []string, records []Record) string {
+// criteria whose evidence was kept, and those whose checks had to run, each by its
+// first line then and with why.
+func (j *EvidenceJudged) comment(records []Record) string {
 	var from, kept, again []string
 	for _, v := range j.Verdicts {
-		item := fmt.Sprintf("- **%d.** %s", v.Criterion, inComment(criterionLine(criteria, v.Criterion), 200))
+		first, _, _ := strings.Cut(v.Wording, "\n")
+		item := fmt.Sprintf("- **%d.** %s", v.Criterion, inComment(first, 200))
 		reason := inComment(v.Reason, 500)
 		if v.Evidence != "" {
 			commit := recordOf(records, v.Evidence).Evidence().Commit

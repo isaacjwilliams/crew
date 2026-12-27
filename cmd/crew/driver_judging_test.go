@@ -109,9 +109,9 @@ func TestACheckRunsWhenItsEvidenceCantBeJudged(t *testing.T) {
 
 	const skip = "It only rewords the guide."
 	want := EvidenceJudged{Commit: now, Verdicts: []EvidenceVerdict{
-		{Criterion: 1, Reason: "Whether the change affects it couldn't be judged."},
-		{Criterion: 2, Kept: true, Reason: skip},
-		{Criterion: 3, Kept: true, Reason: skip},
+		{Criterion: 1, Wording: "It pages.", Reason: "Whether the change affects it couldn't be judged."},
+		{Criterion: 2, Wording: "It sorts.", Kept: true, Reason: skip},
+		{Criterion: 3, Wording: "User check: it looks right.", Kept: true, Reason: skip},
 	}}
 	for i := range want.Verdicts {
 		want.Verdicts[i].Evidence = before[i+1].ID
@@ -233,7 +233,7 @@ func TestChecksDue(t *testing.T) {
 			t.Fatal(err)
 		}
 		due, err := checksDue(task, recordsAfter(t, task, 0))
-		if want := []dueCheck{{criterion: 1, why: "It has no evidence yet."}}; err != nil || !reflect.DeepEqual(due, want) {
+		if want := []dueCheck{{criterion: 1, words: "It pages.", why: "It has no evidence yet."}}; err != nil || !reflect.DeepEqual(due, want) {
 			t.Errorf("the checks due are %+v, %v, want %+v", due, err, want)
 		}
 	})

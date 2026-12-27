@@ -19,6 +19,7 @@ type EvidenceJudged struct {
 // EvidenceVerdict is what crew decided about one criterion.
 type EvidenceVerdict struct {
 	Criterion int    `json:"criterion"`
+	Wording   string `json:"wording"`            // the criterion's words then, in full
 	Evidence  string `json:"evidence,omitempty"` // its evidence record's ID, unless it has none
 	Kept      bool   `json:"kept,omitempty"`     // or else its check runs again
 	Reason    string `json:"reason"`
@@ -36,8 +37,8 @@ func (j *EvidenceJudged) check() error {
 		return errors.New("an evidence_judged record needs its commit in full and its verdicts")
 	}
 	for _, v := range j.Verdicts {
-		if v.Criterion < 1 || strings.TrimSpace(v.Reason) == "" {
-			return errors.New("an evidence_judged record's verdict needs its criterion and its reason")
+		if v.Criterion < 1 || strings.TrimSpace(v.Wording) == "" || strings.TrimSpace(v.Reason) == "" {
+			return errors.New("an evidence_judged record's verdict needs its criterion, its words and its reason")
 		}
 		if v.Kept && v.Evidence == "" {
 			return fmt.Errorf("an evidence_judged record keeps criterion %d's evidence without naming it", v.Criterion)

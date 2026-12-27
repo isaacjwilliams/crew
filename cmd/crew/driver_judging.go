@@ -20,6 +20,7 @@ import (
 // branch has now. It has to run, unless it's still to be judged and is spared.
 type dueCheck struct {
 	criterion int
+	words     string // the criterion's, in full
 	evidence  Record // the criterion's newest, or none: the zero Record
 	why       string // why the check has to run, for the PR's readers, or toBeJudged
 }
@@ -47,7 +48,7 @@ func checksDue(t Task, records []Record) ([]dueCheck, error) {
 		n := i + 1
 		r, recorded := evidence[n]
 		if !recorded {
-			due = append(due, dueCheck{criterion: n, why: "It has no evidence yet."})
+			due = append(due, dueCheck{criterion: n, words: words, why: "It has no evidence yet."})
 			continue
 		}
 		e := r.Evidence()
@@ -73,7 +74,7 @@ func checksDue(t Task, records []Record) ([]dueCheck, error) {
 				why = reason
 			}
 		}
-		due = append(due, dueCheck{n, r, why})
+		due = append(due, dueCheck{n, words, r, why})
 	}
 	return due, nil
 }
@@ -136,7 +137,7 @@ func (d driver) judgeDue(due []dueCheck) error {
 	failures := make([]error, len(due))
 	var judging sync.WaitGroup
 	for i, c := range due {
-		verdicts[i] = EvidenceVerdict{Criterion: c.criterion, Evidence: c.evidence.ID, Reason: c.why}
+		verdicts[i] = EvidenceVerdict{Criterion: c.criterion, Wording: c.words, Evidence: c.evidence.ID, Reason: c.why}
 		if !c.toJudge() {
 			continue
 		}
@@ -199,10 +200,10 @@ func checksDueTold(t Task) (string, error) {
 	if len(due) == 0 {
 		return "None: each criterion has evidence for the work the branch has now. If the answer to your question has you run a check again, return its evidence.", nil
 	}
-	criteria := t.AcceptanceCriteria()
 	var lines []string
 	for _, c := range due {
-		lines = append(lines, strings.TrimSpace(fmt.Sprintf("- Criterion %d, \"%s\". %s", c.criterion, criteria[c.criterion-1], c.why)))
+		first, _, _ := strings.Cut(c.words, "\n")
+		lines = append(lines, strings.TrimSpace(fmt.Sprintf("- Criterion %d, \"%s\". %s", c.criterion, first, c.why)))
 	}
 	return strings.Join(lines, "\n"), nil
 }

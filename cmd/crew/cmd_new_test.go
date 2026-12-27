@@ -690,7 +690,7 @@ func TestHandOverTakesEvidenceKeptForTheBranchsWork(t *testing.T) {
 				t.Fatal(err)
 			}
 			for n, r := range recordedEvidence(records) {
-				judged.Verdicts = append(judged.Verdicts, EvidenceVerdict{Criterion: n, Evidence: r.ID, Kept: n != 1 || c.kept, Reason: "b.go isn't tested."})
+				judged.Verdicts = append(judged.Verdicts, EvidenceVerdict{Criterion: n, Wording: "It works.", Evidence: r.ID, Kept: n != 1 || c.kept, Reason: "b.go isn't tested."})
 			}
 			add(t, task, Record{Payload: judged})
 			if c.after {
