@@ -588,7 +588,7 @@ func TestANoteNowStopsTheWorkersCall(t *testing.T) {
 				defer func() { wantSaid(t, replied(), reply) }()
 			} else {
 				wantSaid(t, f.steerNow(task, a, doNow, testNote), reply)
-				waitUntil(t, "the command started a driver", func() bool { return slices.Contains(steps(), "drive "+task.ID()) })
+				waitUntil(t, "the command started a driver", func() bool { return slices.Contains(steps(), "drive "+task.Path) })
 			}
 			if err := f.driveWith(task, a); err != nil {
 				t.Fatal(err)

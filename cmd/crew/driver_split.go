@@ -185,33 +185,38 @@ func commitLines(repo, format string, commits []worker.Commit) ([]string, error)
 	return strings.Split(out, "\n"), err
 }
 
-// takeChoice moves the task on from s once its question is answered, by the
-// choice the answer records and never its words: to the observer, or to wait on
-// the lead, whom it asks to open the pieces. chosen is false while there's no
-// choice.
-func (d driver) takeChoice(records []Record, s worker.SizeQuestion) (chosen bool, err error) {
+// takeChoice makes next, the move out of s that the answer to its question chose
+// (choiceMove): to the observer, or to wait on the lead, whom it asks to open the
+// pieces.
+func (d driver) takeChoice(records []Record, s worker.SizeQuestion, next stepMove) error {
 	_, answer := answerTo(records, s.Question)
-	if answer == nil || answer.Choice == "" {
-		return false, nil // no move, so no worktree either
-	}
-	if err := d.needWorktree(); err != nil {
-		return false, err
-	}
-	switch answer.Choice {
-	case worker.ChoseReview:
+	if answer.Choice == worker.ChoseReview {
 		// The worker's calls are told what was said with it (choiceTold).
-		return true, d.ownMove(s, stepMove{moveReviewAnyway, s.ReviewAnyway()}, "")
-	case worker.ChoseSplit:
-		q := Question{Kind: QuestionOpenPieces, Asker: "crew", For: leadOf(d.task), Text: "Split as question " + s.Question + " proposes: open its pieces as tasks and abandon this one."}
-		if answer.Text != "" {
-			q.Text += "\nWhat was said with the choice:\n" + answer.Text
-		}
-		if err := d.leave(s, nil, &q, asking(func(string) stepMove { return stepMove{"Split", s.Split()} })); err != nil {
-			return false, fail("%s goes no further: crew couldn't ask the lead to open the pieces: %v", d.task.ID(), err)
-		}
-		return true, nil
+		return d.ownMove(s, next, "")
 	}
-	return false, nil
+	q := Question{Kind: QuestionOpenPieces, Asker: "crew", For: leadOf(d.task), Text: "Split as question " + s.Question + " proposes: open its pieces as tasks and abandon this one."}
+	if answer.Text != "" {
+		q.Text += "\nWhat was said with the choice:\n" + answer.Text
+	}
+	if err := d.leave(s, nil, &q, asking(func(string) stepMove { return next })); err != nil {
+		return fail("%s goes no further: crew couldn't ask the lead to open the pieces: %v", d.task.ID(), err)
+	}
+	return nil
+}
+
+// choiceMove is the move out of s that the answer to its question chose, or nil while
+// there's no choice. It goes by the choice the answer records, never by its words.
+func choiceMove(records []Record, s worker.SizeQuestion) *stepMove {
+	_, answer := answerTo(records, s.Question)
+	switch {
+	case answer == nil:
+		return nil
+	case answer.Choice == worker.ChoseReview:
+		return &stepMove{moveReviewAnyway, s.ReviewAnyway()}
+	case answer.Choice == worker.ChoseSplit:
+		return &stepMove{"Split", s.Split()}
+	}
+	return nil
 }
 
 // moveReviewAnyway takes a branch past its size limit on to its review.

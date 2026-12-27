@@ -6,14 +6,16 @@ package main
 // stacked tasks once their workers are idle, nudge workers whose turn ended
 // mid-task, mark tasks that wait on the user, clean up those that delivered
 // (merged, or a spike done), pass goal leads their input and close finished
-// goals. Last, it dispatches the ready tasks of running goals, highest
+// goals. A task with a step on record gets a driver in place of all it would send
+// a worker (driver_due.go). Last, it dispatches the ready tasks of running goals, highest
 // priority first, and those outside a goal whose go-ahead is met.
 // The crew-tick service runs it every few minutes; the lead runs it too. It
 // prints one line per thing it did, and one per thing it held back and why, and
-// keeps them as news for the leads (news.go).
+// keeps them as news for the leads (news.go), all but a driver's start.
 //
 // Every step is a crew command run as a process of its own, so one that refuses
-// skips that step and not the rest. The stand-down and the lease check are gates,
+// skips that step and not the rest. A tick waits for each but a driver, which can
+// run for hours. The stand-down and the lease check are gates,
 // not steps: they decide whether the tick does anything, so they run here.
 
 import (
@@ -37,7 +39,8 @@ func init() {
 		usage:   `crew tick [--project P]`,
 		text: `Do what needs no decision, across all projects
 (or one): sync, record new PR comments, red CI and
-conflicts, send review rounds to idle workers,
+conflicts, start the drivers of tasks with a step
+to take, send review rounds to idle workers,
 restack stacked tasks once their workers are
 idle, nudge workers whose turn ended mid-task,
 mark tasks waiting on you, clean up merged
@@ -137,16 +140,22 @@ func (c *Crew) tickProjects(scope string, news *tickNews) {
 		idx := c.branches(name)
 		var tasks []Task
 		for _, t := range c.tasks(name) {
-			// Every step below goes by the task's status.
+			// Every step below but a driver's start goes by the task's status.
 			if _, err := t.readStatus(); err != nil {
-				news.heldBack(name, "%s: crew tick does nothing for it, since crew can't tell its status: %v", t.ID(), err)
+				c.tickDriver(p, idx, t) // whose drive.log says why it goes no further
+				news.heldBack(name, "%s: crew tick only tries its driver, since crew can't tell its status: %v", t.ID(), err)
 				continue
 			}
 			tasks = append(tasks, t)
 		}
-		// What only records goes first, and goes on whatever the listing says.
+		// What only records goes first, and goes on whatever the listing says. So do the
+		// drivers: they start on what was just recorded. A delivered task's waits for its
+		// cleanup (tickTask), unless there will be none.
 		for _, t := range tasks {
 			c.tickRecords(p, idx, t, news)
+			if !t.Status().Delivered() || listErr != nil {
+				c.tickDriver(p, idx, t)
+			}
 		}
 		if listErr != nil {
 			news.heldBack(name, "crew tick sent workers and goal leads nothing, cleaned up no worktree, marked no task waiting on you, closed no goal and dispatched nothing, since crew %v", listErr)
@@ -259,10 +268,10 @@ func splitRefusal(stderr string) (rest, why string) {
 // tickRecords is the share of a tick that only records, for a task in flight,
 // paused or not: a restack crew was stopped in, or one a refused push holds
 // up (each tick counts toward a session), what settles its nudge
-// questions, its PR's new comments, red CI and conflicts. None of it reads the
-// sessions. It goes before tickTask's, so the nudge and waiting-on-you rules
-// there see a task whose worker moved on as the worker's, not as waiting on a
-// settled question.
+// questions, its PR's new comments, red CI and conflicts. A driven task's
+// restack is its driver's. None of it reads the sessions. It goes before
+// tickTask's, so the nudge and waiting-on-you rules there see a task whose
+// worker moved on as the worker's, not as waiting on a settled question.
 func (c *Crew) tickRecords(p *Project, idx Branches, t Task, news *tickNews) {
 	id, st := t.ID(), t.Status()
 	if !st.InFlight() {
@@ -270,13 +279,17 @@ func (c *Crew) tickRecords(p *Project, idx Branches, t Task, news *tickNews) {
 	}
 	// No session starts in the worktree until the restack is through
 	// (launchSession). crew restack exits 4 while another is still at it.
-	if t.restacking() {
+	switch {
+	case t.stepStatus().driven: // its driver settles it
+	case t.restacking():
 		if c.step(nil, "restack", t.Path, "--tick") == 0 {
 			news.did(p.Name, "%s: the restack crew was stopped in is through", id)
 		}
-	} else if _, refused := refusedRestack(t, p.Repo()); refused {
-		// Only counts the tick: crew status already says the restack is stuck.
-		c.step(nil, "restack", t.Path, "--tick")
+	default:
+		if _, refused := refusedRestack(t, p.Repo()); refused {
+			// Only counts the tick: crew status already says the restack is stuck.
+			c.step(nil, "restack", t.Path, "--tick")
+		}
 	}
 	// Questions crew can't read count as none here: crew settle couldn't read
 	// them either, and the needs-input check below holds the task back.
@@ -332,17 +345,20 @@ func (c *Crew) tickRecords(p *Project, idx Branches, t Task, news *tickNews) {
 // tickTask is the rest of one task's share of a tick, for a task already under
 // way, with as what claude agents lists: its cleanup once it has delivered
 // (Status.Delivered), or what its worker is sent while it's in flight, which is
-// nothing while its project is paused. Dispatching ready tasks is
-// dispatchReady's.
+// nothing while its project is paused. A driven task's worker is sent nothing: its
+// driver does all that (tickDriver). Dispatching ready tasks is dispatchReady's.
 func (c *Crew) tickTask(p *Project, idx Branches, t Task, as Agents, paused bool, news *tickNews) {
 	id, st := t.ID(), t.Status()
 	if st.Delivered() {
 		if t.Worktree() != "" {
 			c.tickCleanup(p, t, news)
 		}
+		// After the cleanup, which a running driver holds up: with a driver that fails on
+		// every tick, it would never be done. A last move needs no worktree.
+		c.tickDriver(p, idx, t)
 		return
 	}
-	if !st.InFlight() {
+	if !st.InFlight() || t.stepStatus().driven {
 		return
 	}
 	job := t.WorkerJob()
@@ -400,11 +416,6 @@ func (c *Crew) tickTask(p *Project, idx Branches, t Task, as Agents, paused bool
 		news.did(p.Name, "%s: %s", id, send.asked)
 	}
 	if busy { // it may still be answering its open questions
-		return
-	}
-	// The status set below isn't for a driven task: its step says when it waits on
-	// the user, and one that's with the user stays theirs to review meanwhile.
-	if t.stepStatus().driven {
 		return
 	}
 	// Read the status again: the task may have been merged or abandoned while

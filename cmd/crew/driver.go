@@ -2,8 +2,8 @@ package main
 
 // The driver takes a task through the steps of the worker's machine (package
 // worker), one after another, until the task waits on someone. It makes every
-// move: a step's call only returns what the move is decided from. No command
-// starts it yet: plans/worker-state-machine.md says when one will.
+// move: a step's call only returns what the move is decided from. crew drive runs
+// it, and crew tick starts that for each task with something to do (driver_due.go).
 
 import (
 	"errors"
@@ -122,122 +122,112 @@ func (d driver) takeSteps() (waitsOn string, err error) {
 	}
 }
 
-// advance does what the task's place calls for: it picks up a call another
-// driver left, makes the last move of a task that's over, makes a worktree that's
-// missing here, settles a restack crew was stopped in, makes a move of crew's
-// own, takes a kept return, carries out what commands have asked or runs the
-// step's call. rests is whether there's nothing to do there.
-func (d driver) advance(p taskPlace) (rests bool, err error) {
-	if p.open != nil {
-		if err := d.pickUp(p); err != nil {
+// advance does what the task's place calls for next (nextWork). rests is whether that's
+// nothing. A worktree that's missing here comes before it, but for an open call: picking
+// that up is what finds out where it ran.
+func (d driver) advance(at taskPlace) (rests bool, err error) {
+	if at.open == nil {
+		if made, err := d.makeLackingWorktree(at); err != nil || made {
+			return false, err
+		}
+	}
+	p, err := d.loadProject(d.task.Project())
+	if err != nil {
+		return false, err
+	}
+	// The head is read before the move is chosen, as in leave: a commit made after this is
+	// new to the next step.
+	head, _ := branchHead(d.task)
+	next, err := d.nextWork(p, d.branches(p.Name), at)
+	if err != nil {
+		return false, err
+	}
+	d.noteWait("the move to the task's base waits", next.baseWait)
+	switch next.kind {
+	case pickUpCall:
+		if err := d.pickUp(at); err != nil {
 			return false, err
 		}
 		d.syncWithOrigin() // drive's first sync left the branch alone, with the call open
 		return false, nil
-	}
-	_, ongoing := p.step.(worker.Ongoing)
-	// Before a restack is settled: the branch of a task that's over is no longer
-	// crew's to move.
-	if ongoing && p.over != nil {
+	case endTask:
 		// A reviewer's or an observer's call cut short leaves its copy for the next
 		// call to replace, and none comes now.
 		if err := d.dropReviewCopies(); err != nil {
 			return false, err
 		}
-		return false, d.lastMove(p)
-	}
-	lacks, err := d.lacksWorktree(p)
-	if err != nil {
-		return false, err
-	}
-	if lacks {
-		if err := d.needWorktree(); err != nil {
-			return false, err
-		}
-		// drive's first sync had no worktree to push from. A restack crew was stopped in
-		// is settled first: the branch here may be the older one.
-		if _, restacking := openRestack(p.records); !restacking {
-			d.syncWithOrigin()
-		}
-		return false, nil
-	}
-	// Before anything the step does: its call starts in the worktree the restack
-	// left, and crew's own moves read the branch.
-	if _, restacking := openRestack(p.records); ongoing && restacking {
+		return false, d.lastMove(at)
+	case settleRestack:
 		return false, d.lockAndSettleRestack()
+	case recordBase:
+		return false, d.recordItsBase(p)
+	case makeMove:
+		return false, d.makeOwnMove(head, at, next)
+	case workStep:
+		return false, d.workOn(at)
 	}
-	// Apart from crewsMove, whose moves ask nothing: the choice to split has crew
-	// ask the lead to open the pieces.
-	if s, waits := p.step.(worker.SizeQuestion); waits {
-		if chosen, err := d.takeChoice(p.records, s); err != nil || chosen {
-			return false, err
+	d.printf("%s is at %s, where crew has nothing to run\n", d.task.ID(), at.step.Name())
+	return true, nil
+}
+
+// makeOwnMove makes next's move, and what goes with it. head is where the task's branch
+// was before the move was chosen, or empty when there was no worktree here to read it in.
+func (d driver) makeOwnMove(head string, at taskPlace, next driverWork) error {
+	// A task that rested until now may have no worktree here yet.
+	if err := d.needWorktree(); err != nil {
+		return err
+	}
+	// The choice to split has crew ask the lead to open the pieces.
+	if s, waits := at.step.(worker.SizeQuestion); waits {
+		return d.takeChoice(at.records, s, *next.move)
+	}
+	if head == "" {
+		var err error
+		if head, err = branchHead(d.task); err != nil {
+			return d.moveNotRecorded(at.step, err)
 		}
 	}
-	// Before the check for a resting step: one that waits on a question rests
-	// only until it's answered.
-	//
-	// The head is read before followBase and crewsMove decide, as in leave: a commit
-	// made after this is new to the next step. A task that rested until now may have no
-	// worktree here yet, and so no head.
-	head, _ := branchHead(d.task)
-	var next *stepMove
-	var why string
-	// The base before any round, so a round's work starts from where the branch
-	// belongs.
-	if s, ok := p.step.(worker.WithUser); ok {
-		next, why, err = d.followBase(p.records, s)
+	// The lead's notes get their round with this move.
+	if _, answers := next.move.to.(worker.Answering); at.withUser() && answers {
+		return d.answerCommentsAndNotes(head, at.step, *next.move)
 	}
-	if next == nil && err == nil {
-		next, err = d.crewsMove(p)
-	}
-	if err != nil {
-		return false, err
-	}
-	if next != nil {
-		if err := d.needWorktree(); err != nil {
-			return false, err
+	return d.ownMoveAt(head, at.step, *next.move, next.why, nil)
+}
+
+// workOn does the work of the step the task is at: crew's own, or its call. It takes a
+// kept return first, and carries out what commands have asked.
+func (d driver) workOn(p taskPlace) error {
+	if s, judges := p.step.(worker.JudgingResolution); judges && !p.returnWaits() {
+		if moved, err := d.reviewWhatCantBeJudged(p, s); err != nil || moved {
+			return err
 		}
-		if head == "" {
-			if head, err = branchHead(d.task); err != nil {
-				return false, d.moveNotRecorded(p.step, err)
-			}
-		}
-		// The lead's notes get their round with this move.
-		if _, answers := next.to.(worker.Answering); p.withUser() && answers {
-			return false, d.answerCommentsAndNotes(head, p.step, *next)
-		}
-		return false, d.ownMoveAt(head, p.step, *next, why, nil)
-	}
-	if _, ok := p.step.(worker.Resting); ok {
-		d.printf("%s is at %s, where crew has nothing to run\n", d.task.ID(), p.step.Name())
-		return true, nil
 	}
 	// Before the base check, which may ask a question of its own: the task would
 	// wait on that one, and the lead wouldn't hear of the refusals.
 	if caller, calls := p.step.(worker.Caller); calls {
 		if asked, err := d.askAboutRefusedHandOver(p, caller); err != nil || asked {
-			return false, err
+			return err
 		}
 	}
 	if s, fixes := p.step.(worker.FixingEvidence); fixes {
 		if asked, err := d.askAboutFailedChecks(p.records, s); err != nil || asked {
-			return false, err
+			return err
 		}
 	}
 	if s, checks := p.step.(worker.BaseChecked); checks {
 		if leftStep, err := d.checkBase(p, s); err != nil || leftStep {
-			return false, err
+			return err
 		}
 	}
 	switch s := p.step.(type) {
 	case worker.HandingOver:
-		return false, d.handOver(s)
+		return d.handOver(s)
 	case worker.Restacking:
-		return false, d.restackStep(s)
+		return d.restackStep(s)
 	case worker.Retargeting:
-		return false, d.retargetStep(s)
+		return d.retargetStep(s)
 	case worker.MergingBase:
-		return false, d.mergeBase(s)
+		return d.mergeBase(s)
 	case worker.Settling:
 		// What the steps before did, a rebase say, goes to origin now: once the call has
 		// moved the branch, crew can't always tell whether it may replace origin's.
@@ -245,31 +235,31 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 	}
 	step, read, err := d.callOf(p.step)
 	if err != nil {
-		return false, err
+		return err
 	}
 	if p.returnWaits() {
 		if asked, err := d.askAboutLostResolution(p, step); err != nil || asked {
-			return false, err
+			return err
 		}
-		return false, d.retake(step, *p.kept, read)
+		return d.retake(step, *p.kept, read)
 	}
 	if err := d.offBranchSinceRelease(p); err != nil {
-		return false, err
+		return err
 	}
 	// Last, so a stop holds the task at the call it was about to make.
 	if d.inbox.hasOrders() {
 		d.carryOutOrders()
-		return false, nil // even a refused one may have found the task elsewhere
+		return nil // even a refused one may have found the task elsewhere
 	}
 	switch s := p.step.(type) {
 	case worker.Reviewing:
-		return false, d.review(p, s)
+		return d.review(p, s)
 	case worker.GatheringEvidence:
 		if done, err := d.beforeGathering(p, s); err != nil || done {
-			return false, err
+			return err
 		}
 	}
-	return false, d.call(p, step, read)
+	return d.call(p, step, read)
 }
 
 // callOf is step as one that makes a call, and how crew reads what it returns.
@@ -336,19 +326,31 @@ func (d driver) current() (taskPlace, error) {
 	}
 	entry, _ := lastDriverRecord(records, isEntry)
 	p := taskPlace{records: records, step: step, entry: entry, over: endOfTask(records)}
-	last, called := lastDriverRecord(records, func(r Record) bool { return r.Called() != nil })
-	end, ended := endOf(records, last.ID)
-	if called && !ended {
-		p.open = &last
+	last, end := lastCall(records)
+	if last != nil && end == nil {
+		p.open = last
 	}
 	// A call that returned and made its move recorded its end in the move's
 	// commit, so a returned end with no move after it was kept: its step's
 	// work waited (take), or it's a reviewer's report (finishReviewer). The PR is
 	// still to open from one whose work needed an answer first (needsAnswer).
-	if ended && last.Called().Step == entryBeforeOpeningQuestions(records, entry).ID && end.CallEnded().Outcome == callReturned {
-		p.kept = end.CallEnded()
+	if end != nil && last.Called().Step == entryBeforeOpeningQuestions(records, entry).ID && end.Outcome == callReturned {
+		p.kept = end
 	}
 	return p, nil
+}
+
+// lastCall is the task's last call, and how it ended. end is nil while it has no end
+// on record, and both are when the task has had no call.
+func lastCall(records []Record) (call *Record, end *CallEnded) {
+	last, called := lastDriverRecord(records, func(r Record) bool { return r.Called() != nil })
+	if !called {
+		return nil, nil
+	}
+	if ended, ok := endOf(records, last.ID); ok {
+		end = ended.CallEnded()
+	}
+	return &last, end
 }
 
 // entryBeforeOpeningQuestions is the entry whose call wrote the text of the PR to
@@ -371,7 +373,7 @@ func entryBeforeOpeningQuestions(records []Record, at Record) Record {
 
 // crewsMove is the move crew makes itself out of the step place is at, with no
 // call and no work of the step's own, or nil when it has none to make. A move to
-// the task's base is followBase's.
+// the task's base is baseMove's. It only reads.
 func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 	if s, ok := place.step.(worker.Raisable); ok && d.owesSkippedPasses(place.records) {
 		return &stepMove{moveRiskRaised, s.RiskRaised()}, nil
@@ -408,17 +410,6 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 		if d.owesSecurity(place.records) {
 			return &stepMove{moveSecurityOwed, s.SecurityOwed()}, nil
 		}
-	case worker.JudgingResolution:
-		// A verdict that's kept is still to be posted, wherever it was made.
-		if place.returnWaits() {
-			return nil, nil
-		}
-		can, err := d.canJudge(place.records, s)
-		if err != nil || can {
-			return nil, err
-		}
-		d.printf("%s: this machine can't get the commits a judge would compare, so a review reads the branch instead\n", d.task.ID())
-		return &stepMove{moveNeedsReview, s.NeedsReview(worker.ResolutionJudged{})}, nil
 	case worker.OpeningPR:
 		// The text its call returned is about the work as it was then.
 		if place.kept != nil && d.workChangedSince(place.kept.Head) {
@@ -430,6 +421,8 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 	case worker.CheckingSize:
 		next, err := d.checkSize(s)
 		return &next, err
+	case worker.SizeQuestion:
+		return choiceMove(place.records, s), nil
 	case worker.Blocked:
 		return d.answered(s.Question, func(answer string) worker.Step { return s.Answered(answer) })
 	case worker.BaseQuestion:
@@ -437,8 +430,10 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 	case worker.WithUser:
 		// A conflict first, so the later rounds' work starts from the merge. A stacked
 		// task's waits for its restack: its parent is never merged in.
-		if _, stacked := d.branches(d.task.Project()).parentOf(d.task); !stacked && len(pendingRounds(place.records, worker.MergingBase{})) > 0 {
-			return &stepMove{"Conflict", s.Conflict()}, nil
+		if len(pendingRounds(place.records, worker.MergingBase{})) > 0 {
+			if _, stacked := d.branches(d.task.Project()).parentOf(d.task); !stacked {
+				return &stepMove{"Conflict", s.Conflict()}, nil
+			}
 		}
 		// Red CI before comments, so they're answered on a branch that's green.
 		if len(pendingRounds(place.records, worker.FixingCI{})) > 0 {

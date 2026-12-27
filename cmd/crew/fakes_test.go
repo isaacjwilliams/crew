@@ -333,6 +333,7 @@ type fakes struct {
 	slept    time.Duration // the time crew waited on the tools and for the ledger lock
 	ran      []string      // every command line crew ran, its words joined by spaces
 	misses   []string      // command lines no fake knows
+	steps    []string      // the steps crew tick ran in this process (testCrew.tick), as recordSteps gives them
 	// onSleep, when a test sets it, runs each time crew waits, once the wait is
 	// counted: a test can act there while crew waits.
 	onSleep func(d time.Duration)

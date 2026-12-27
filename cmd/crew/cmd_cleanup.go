@@ -101,11 +101,12 @@ func cmdCleanup(c *Crew, args []string) error {
 }
 
 // cleanUp stops a task's worker, ends what it left running in its worktree,
-// removes the worktree, and deletes the branch of a task that delivered. It
-// says why when it leaves the worktree. Each of those can wait a long time, on
-// the session, the processes or the worktree tool's hooks, so they run without
-// the ledger lock. t reads its file afresh for each value, so each check after
-// a wait sees the task as it is then.
+// removes the worktree and any copies made for a review, and deletes the branch
+// of a task that delivered. It says why when it leaves the worktree. While a
+// driven task's driver or call runs, it leaves it even with force. Each of those
+// can wait a long time, on the session, the processes or the worktree tool's
+// hooks, so they run without the ledger lock. t reads its file afresh for each
+// value, so each check after a wait sees the task as it is then.
 func (c *Crew) cleanUp(p *Project, t Task, force bool) (why string, err error) {
 	// Held until the worktree is gone, so no restack works in it and no session
 	// starts in it meanwhile. The worker it stops is the one on record now.
@@ -118,6 +119,20 @@ func (c *Crew) cleanUp(p *Project, t Task, force bool) (why string, err error) {
 		return "", err
 	}
 	defer held.Close()
+	if t.stepStatus().driven {
+		// Held until the worktree is gone, so no driver starts in it meanwhile.
+		driving, err := c.driverLock(t)
+		if errors.Is(err, errLocked) {
+			return "its driver is still running", nil
+		}
+		if err != nil {
+			return "", err
+		}
+		defer driving.Close()
+		if why := c.callRunning(t); why != "" {
+			return why, nil
+		}
+	}
 	// Read before anything that waits, so the branch it deletes is the one its
 	// worktree was on.
 	branch := t.Branch()
@@ -155,7 +170,33 @@ func (c *Crew) cleanUp(p *Project, t Task, force bool) (why string, err error) {
 			return fmt.Sprintf("the worktree tool couldn't remove %s", dir), nil
 		}
 	}
+	// Found by the worktree on record, which goes next. A driver that died in a review
+	// left them.
+	if err := (driver{Crew: c, task: t}).dropReviewCopies(); err != nil {
+		return "", err
+	}
 	return c.recordCleanup(p, t, branch, removed)
+}
+
+// callRunning says why cleanUp has to leave a driven task's worktree when its last call,
+// which a driver that's gone left with no end on record, may still work in it.
+func (c *Crew) callRunning(t Task) string {
+	records, err := t.Records()
+	if err != nil {
+		return fmt.Sprintf("crew can't tell whether its call is still running: %v", err)
+	}
+	call, end := lastCall(records)
+	if call == nil || end != nil {
+		return ""
+	}
+	running, err := callGroupRunning(driver{Crew: c, task: t}.spec(*call).Group)
+	switch {
+	case err != nil:
+		return fmt.Sprintf("crew can't tell whether its call %s is still running: %v", call.ID, err)
+	case len(running) > 0:
+		return fmt.Sprintf("its call %s is still running", call.ID)
+	}
+	return ""
 }
 
 // recordCleanup records that cleanUp removed the task's worktrees, from the

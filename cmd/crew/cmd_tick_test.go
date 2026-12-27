@@ -627,8 +627,8 @@ func TestTickLeavesADrivenTaskItsStatus(t *testing.T) {
 	}
 }
 
-// The tick does nothing for a driven task whose status crew can't tell, and says
-// why.
+// The tick changes nothing of a driven task whose status crew can't tell, and says
+// why: it only starts its driver, which leaves the reason in drive.log.
 func TestTickLeavesATaskWhoseStatusItCantTell(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.WithUser{}, "pr: "+testPR)
@@ -636,7 +636,7 @@ func TestTickLeavesATaskWhoseStatusItCantTell(t *testing.T) {
 	before := ledgerFiles(t, task)
 	said := watchTerminal(t)
 	f.tick(t)
-	if out, want := said(), testTask+`: crew tick does nothing for it, since crew can't tell its status: crew can't load the step it's in: no step is named "waiting"`; !strings.Contains(out, want) {
+	if out, want := said(), testTask+`: crew tick only tries its driver, since crew can't tell its status: crew can't load the step it's in: no step is named "waiting"`; !strings.Contains(out, want) {
 		t.Errorf("crew tick says\n%s\nwant %s", out, want)
 	}
 	if after := ledgerFiles(t, task); after != before {
