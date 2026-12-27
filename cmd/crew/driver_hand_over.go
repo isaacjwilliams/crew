@@ -122,10 +122,10 @@ func (d driver) handOver(step worker.HandingOver) error {
 // marksReady says whether the hand-over about to be made marks the task's PR
 // ready. Only the first one does, and only when pr_mode is ready: later ones leave
 // the PR as the user has it. GitHub never marks a PR the user closed, so crew
-// doesn't ask it to. After a review that led to a fix at must fix or should fix, a
-// pass reviews again while it can. So when the newest review is one of those, its
-// pass ran out of reviews, and the PR stays a draft for the user to judge. Call it
-// with the ledger lock held.
+// doesn't ask it to. The PR stays a draft, for the user to judge, when the Claude
+// reviewer never read the last fix made at must fix or should fix: the pass ran out
+// of reviews, or that reviewer couldn't finish the ones after it. Call it with the
+// ledger lock held.
 func (d driver) marksReady() (bool, error) {
 	records, err := d.task.Records()
 	if err != nil {
@@ -134,8 +134,15 @@ func (d driver) marksReady() (bool, error) {
 	if d.task.Get("pr_mode") != "ready" || !d.task.HasOpenPR() || handedOverIn(records) {
 		return false, nil
 	}
-	reviews := recordedReviews(records)
-	return len(reviews) == 0 || !reviews[len(reviews)-1].fixedMustOrShouldFix(), nil
+	for _, review := range slices.Backward(recordedReviews(records)) {
+		if review.fixedMustOrShouldFix() {
+			return false, nil
+		}
+		if review.ClaudeReported() {
+			break
+		}
+	}
+	return true, nil
 }
 
 // reviewStanding is how automated review of a PR stands: its passes, and the commits

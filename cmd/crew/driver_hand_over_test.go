@@ -390,8 +390,8 @@ func draftToHandOver(t *testing.T) (testCrew, Task) {
 	return f, task
 }
 
-// The first hand-over that passes marks the PR ready, when pr_mode says so and the
-// newest pass of automated review didn't run out while still fixing.
+// The first hand-over that passes marks the PR ready, when pr_mode says so and
+// automated review didn't end with a fix still to read.
 func TestWhichHandOverMarksThePRReady(t *testing.T) {
 	fixing := testReview{at: "2026-12-20 10:00", findings: []testFinding{{Finding: Finding{Reviewer: reviewerClaude, Severity: SeverityMustFix, Title: "It crashes"}, outcome: "fixed in abc1234"}}}
 	clean := testReview{at: "2026-12-20 11:00"}
@@ -411,10 +411,11 @@ func TestWhichHandOverMarksThePRReady(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, true},
-		"a refused one":                     {func(t *testing.T, f testCrew, task Task) { f.set(t, task, "risk", "high") }, true},
-		"after a pass still fixing":         {reviewed(fixing), true},
-		"after a clean pass since that one": {reviewed(fixing, clean), false},
-		"after an incomplete pass":          {reviewed(incomplete), false},
+		"a refused one":                                {func(t *testing.T, f testCrew, task Task) { f.set(t, task, "risk", "high") }, true},
+		"after a pass still fixing":                    {reviewed(fixing), true},
+		"after a clean pass since that one":            {reviewed(fixing, clean), false},
+		"after an incomplete pass":                     {reviewed(incomplete), false},
+		"after a fix whose next review was incomplete": {reviewed(fixing, incomplete), true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task := draftToHandOver(t)
