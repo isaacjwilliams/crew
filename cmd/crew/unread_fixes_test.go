@@ -421,6 +421,27 @@ func TestAStepsCommitsAreFollowedThroughItsRebases(t *testing.T) {
 	}
 }
 
+// A rebase from before the step isn't gone back through, even when the step rewrote a
+// commit it started from.
+func TestAStepsCommitsStopAtTheRebasesBeforeIt(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	nothingLeftRunning(t)
+	wt := gitRepo{t, f.worktree()}
+	d, place := f.driverAt(t, task, worker.GatheringEvidence{})
+	parentGetsCommits(t, f)
+	if left, err := d.checkBase(place, worker.GatheringEvidence{}); left || err != nil {
+		t.Fatalf("the base check left the step (%v), and says %v; want neither", left, err)
+	}
+	wt.commit("Before the step", "fix.go", "package a\n")
+	f.enter(t, task, worker.FixingEvidence{})
+	head := wt.amend("fix.go", "package a // fixed\n")
+
+	made, err := d.committedIn(recordsAfter(t, task, 0), head)
+	if got, want := subjects(made), []string{"Before the step"}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("the step's commits are %q, %v, want %q", got, err, want)
+	}
+}
+
 // A project whose summaries are to name the fixes gets none when the only review ran
 // before the driver, so the lead hears of them.
 func TestTheLeadHearsOfUnreadFixesNoSummaryNames(t *testing.T) {

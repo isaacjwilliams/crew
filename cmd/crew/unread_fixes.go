@@ -56,8 +56,8 @@ func (d driver) committedIn(records []Record, head string) ([]SteppedCommit, err
 			break
 		}
 		made := rebasedCommit(restack)
-		if !isAncestor(wt, made, head) {
-			continue // it was given up
+		if !isAncestor(wt, made, head) || isAncestor(wt, made, since) {
+			continue // it was given up, or made before the step
 		}
 		after, err := d.ownCommits(made, head)
 		if err != nil {
