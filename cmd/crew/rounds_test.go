@@ -52,10 +52,10 @@ func recordsMatchTheText(t *testing.T, task Task) {
 // comments on the PR: under a heading of their own, as a note that has no
 // link and nothing on GitHub to react or reply to. The note's item names it
 // "note 1".
-func TestARoundsTextSetsTheLeadsNotesApart(t *testing.T) {
+func TestARoundsTextSetsWhatALeadPassedOnApart(t *testing.T) {
 	round := Round{Number: 1, PR: "7", Comments: []UserComment{
 		{Kind: convoComment, ID: "100", URL: "u100", Text: "Rename `f`."},
-		{Kind: leadNote, ID: "1", Text: "Keep the cutover dates.\nThe old ones still apply."},
+		{Kind: passedOn, ID: "1", Text: "Keep the cutover dates.\nThe old ones still apply."},
 	}}
 	at := time.Date(2026, 12, 10, 9, 15, 0, 0, time.Local)
 	want := "### Round 1 — 2026-12-10 09:15 (PR #7)\n\n" +
@@ -67,6 +67,22 @@ func TestARoundsTextSetsTheLeadsNotesApart(t *testing.T) {
 	}
 	if got := round.Comments[1].name(); got != "note 1" {
 		t.Errorf("the note's item is named %q, want note 1", got)
+	}
+}
+
+// A round of the lead's own notes says whose they are and where to read them, and
+// names no PR when the task has none.
+func TestTheTextOfARoundOfTheLeadsOwnNotes(t *testing.T) {
+	at := time.Date(2026, 12, 10, 9, 15, 0, 0, time.Local)
+	for pr, title := range map[string]string{
+		"7": "### Round 2 — 2026-12-10 09:15 (PR #7)",
+		"":  "### Round 2 — 2026-12-10 09:15",
+	} {
+		round := Round{Number: 2, PR: pr, Notes: []string{"n1"}}
+		want := title + "\n\nFrom the lead, not the user. `crew show` quotes it under \"Recorded by crew\", at the top of this section.\n\n"
+		if got := round.text(at); got != want {
+			t.Errorf("the round reads\n%q\nwant\n%q", got, want)
+		}
 	}
 }
 
@@ -111,6 +127,32 @@ func TestReviewRoundLandsWithItsRecord(t *testing.T) {
 		if got != c.want {
 			t.Errorf("when %s, the task has %s; want %s", c.name, got, c.want)
 		}
+	}
+}
+
+// A round recorded while another isn't written yet takes the number after it, so both
+// are then written, in order.
+func TestARoundRecordedAfterAnUnwrittenOneTakesTheNextNumber(t *testing.T) {
+	task := learnTask(t, "---\nid: 001-a\nreview_rounds: 1\n---\n\n## Review rounds\n\n## Log\n")
+	for _, number := range []int{1, 2} {
+		add(t, task, Record{Payload: &Round{Number: number, PR: "7", Comments: []UserComment{convo("5", "Why?")}}})
+	}
+	records, err := task.Records()
+	if err != nil {
+		t.Fatal(err)
+	}
+	add(t, task, Record{Payload: &Round{Number: task.nextRound(records), PR: "7", Comments: []UserComment{convo("6", "Rename it.")}}})
+
+	_, written, err := task.finishRounds()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var numbers []int
+	for _, r := range written {
+		numbers = append(numbers, r.Round().Number)
+	}
+	if want := []int{2, 3}; !slices.Equal(numbers, want) {
+		t.Errorf("finishRounds wrote the rounds %v, want %v", numbers, want)
 	}
 }
 

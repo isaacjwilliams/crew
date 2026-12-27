@@ -638,6 +638,43 @@ func TestAReleaseReachesADriverThatIsExiting(t *testing.T) {
 	}
 }
 
+// Words sent back to a driver that has read its last records, and is about to exit, keep
+// it running, so it reads the new round too.
+func TestASendBackKeepsADriverFromExiting(t *testing.T) {
+	f, task, _ := withUserTask(t)
+	f.fakes.gh.Login = "isaac"
+	started := recordSteps(t)
+	held, err := f.driverLock(task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	d := driver{Crew: f.Crew, task: task}
+	if d.inbox, err = d.listen(); err != nil {
+		t.Fatal(err)
+	}
+
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent := make(chan error, 1)
+	go func() { sent <- f.sendBackToDriver(p, task, testNote) }()
+	waitUntil(t, "the driver heard of the round", d.inbox.hasOrders)
+	if d.inbox.closeIfEmpty() {
+		t.Error("the driver exits, want it to go on")
+	}
+	if !d.carryOutOrders() {
+		t.Error("the driver has nothing more to do, want it to read the records again")
+	}
+	if err := <-sent; err != nil {
+		t.Fatal(err)
+	}
+	if ran := started(); slices.Contains(ran, "drive "+task.ID()) {
+		t.Errorf("the send-back started %q, want the driver that runs to go on", ran)
+	}
+}
+
 // A stop holds a task whose next call waits on its base check, for someone to move
 // the branch, whether or not a driver runs.
 func TestAStopHoldsACallThatWaitsOnItsBaseCheck(t *testing.T) {

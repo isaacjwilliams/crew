@@ -73,6 +73,7 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 	if d.inbox, err = d.listen(); err != nil {
 		return fail("%s's driver can't listen for commands: %v", t.ID(), err)
 	}
+	d.writeRounds() // any that the driver before it couldn't
 	// Before the first step, so its work starts from what origin has; and on
 	// every way out, so no finished step's work stays only on this machine.
 	d.syncWithOrigin()
@@ -183,6 +184,10 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 		if err := d.needWorktree(); err != nil {
 			return false, err
 		}
+		// The lead's notes get their round with this move.
+		if _, answers := next.to.(worker.Answering); p.withUser() && answers {
+			return false, d.answerCommentsAndNotes(p.step, *next)
+		}
 		return false, d.ownMove(p.step, *next, "")
 	}
 	if _, ok := p.step.(worker.Resting); ok {
@@ -282,6 +287,12 @@ type taskPlace struct {
 func (p taskPlace) returnWaits() bool {
 	_, reviews := p.step.(worker.Reviewing)
 	return p.kept != nil && !reviews
+}
+
+// withUser says whether the task is handed over, and waits on the user.
+func (p taskPlace) withUser() bool {
+	_, withUser := p.step.(worker.WithUser)
+	return withUser
 }
 
 // current is the task's place now. It refuses a task in a step crew can't load.
@@ -399,7 +410,7 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 		if len(pendingRounds(place.records, worker.FixingCI{})) > 0 {
 			return &stepMove{"CIRed", s.CIRed()}, nil
 		}
-		if len(pendingRounds(place.records, worker.Answering{})) > 0 {
+		if len(pendingRounds(place.records, worker.Answering{})) > 0 || len(waitingNotes(place.records)) > 0 {
 			return &stepMove{"Comments", s.Comments()}, nil
 		}
 		// The reviews the user asked for come last, to read what the other rounds changed.
@@ -442,10 +453,18 @@ func (d driver) ownMoveWith(step worker.Step, next stepMove, why string, alongsi
 // record leads to.
 func (d driver) writeMove(step worker.Step, next stepMove, why string, alongside func(add func(Payload) Record) error) error {
 	err := d.write("from "+step.Name(), func(add func(Payload) Record) error {
-		if err := alongside(add); err != nil {
+		// stepped can't read these from the file yet, and the move may name a round
+		// among them.
+		var added []Record
+		err := alongside(func(p Payload) Record {
+			r := add(p)
+			added = append(added, r)
+			return r
+		})
+		if err != nil {
 			return err
 		}
-		stepped, err := d.stepped(step, next)
+		stepped, err := d.stepped(step, next, added...)
 		if err != nil {
 			return err
 		}

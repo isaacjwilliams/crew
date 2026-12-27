@@ -18,7 +18,7 @@ func (d driver) react(p taskPlace) {
 	var reactions []string
 	switch p.step.(type) {
 	case worker.Answering:
-		comments, reactions = commentsInHand(p.records), []string{"eyes"}
+		comments, reactions = commentsToAnswer(p.records), []string{"eyes"}
 	case worker.Reviewing:
 		comments, reactions = requestsInHand(p.records), []string{"eyes", "rocket"}
 	}

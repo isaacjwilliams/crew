@@ -507,12 +507,13 @@ func (d driver) leave(step worker.Step, end *CallEnded, question *Question, out 
 }
 
 // stepped is the record of next's move out of step, made at the branch's head.
-// A move from the user names the last round pending for the step it enters. One
-// back into that step after a question names none: it keeps the rounds it had.
+// A move from the user names the last round pending for the step it enters, with
+// those recorded alongside the move. One back into that step after a question names
+// none: it keeps the rounds it had.
 // Once the task is over, its last move is the only one left to make. That one
 // does without a head crew can't read: crew cleanup may have removed the
 // worktree and the branch by then. Call it with the ledger lock held, as mayCall.
-func (d driver) stepped(step worker.Step, next stepMove) (*Stepped, error) {
+func (d driver) stepped(step worker.Step, next stepMove, alongside ...Record) (*Stepped, error) {
 	over, err := d.overNow()
 	if err != nil {
 		return nil, err
@@ -534,7 +535,7 @@ func (d driver) stepped(step worker.Step, next stepMove) (*Stepped, error) {
 		if err != nil {
 			return nil, err
 		}
-		made.Round = lastPending(records, next.to)
+		made.Round = lastPending(append(records, alongside...), next.to)
 	}
 	return made, nil
 }

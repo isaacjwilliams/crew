@@ -21,7 +21,7 @@ import (
 func (r *Round) hasWorkFor(step worker.Step) bool {
 	switch step.(type) {
 	case worker.Answering:
-		return len(r.Comments) > 0
+		return len(r.Comments)+len(r.Notes) > 0
 	case worker.FixingCI:
 		return !r.RedCI.IsZero()
 	case worker.MergingBase:
@@ -86,4 +86,49 @@ func takenUpThrough(entries []Record, step worker.Step) int {
 		}
 	}
 	return through
+}
+
+// answerCommentsAndNotes makes next, the move from the user into Answering, which takes
+// up the user's comments. When notes of the lead's wait, it records a round of them in
+// the same commit, so one call answers them all.
+func (d driver) answerCommentsAndNotes(step worker.Step, next stepMove) error {
+	err := d.ownMoveWith(step, next, "", func(add func(Payload) Record) error {
+		records, err := d.task.Records()
+		if err != nil {
+			return err
+		}
+		if notes := waitingNotes(records); len(notes) > 0 {
+			add(&Round{Number: d.task.nextRound(records), PR: d.task.PRNumber(), Notes: notes})
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	d.writeRounds()
+	return nil
+}
+
+// writeRounds writes the rounds on record that the task file doesn't show yet into it.
+// They're for people, so it only warns when it can't: the task's next driver does it
+// then, unless a command that writes rounds comes first.
+func (d driver) writeRounds() {
+	if !d.task.hasUnwrittenRounds() {
+		return
+	}
+	write := func() error {
+		defer d.unlock()
+		if err := d.lock(); err != nil {
+			return err
+		}
+		_, written, err := d.task.finishRounds()
+		if err != nil || len(written) == 0 {
+			return err
+		}
+		d.task.Touch()
+		return d.commitWrite("write the review rounds")
+	}
+	if err := write(); err != nil {
+		d.warn("crew couldn't write %s's review rounds into its file: %v", d.task.ID(), err)
+	}
 }

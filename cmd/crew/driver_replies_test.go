@@ -23,9 +23,6 @@ func commentedPR(t *testing.T) (testCrew, Task, gitRepo) {
 	t.Cleanup(func() { besideTheCall = run })
 	besideTheCall = func(func()) {}
 	f, task, wt := withUserTask(t)
-	if err := task.InsertBefore("## Log", roundsHeading+"\n"); err != nil {
-		t.Fatal(err)
-	}
 	at := time.Now().Add(-time.Hour)
 	gh := &f.fakes.gh
 	gh.Login = "me"

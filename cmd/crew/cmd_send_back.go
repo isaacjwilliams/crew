@@ -54,7 +54,7 @@ func cmdSendBack(c *Crew, args []string) error {
 		return err
 	}
 	// feedback always writes the note's round, so it's among written.
-	i := slices.IndexFunc(written, func(r Record) bool { return r.Round().holdsNote(text) })
+	i := slices.IndexFunc(written, func(r Record) bool { return r.Round().holdsPassedOn(text) })
 	c.unlock()
 	return c.sendRound(p, t, fmt.Sprintf("round %d passes your words on", written[i].Round().Number), "crew send-back")
 }
