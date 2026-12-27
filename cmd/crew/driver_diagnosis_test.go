@@ -135,7 +135,7 @@ func TestAStopAfterTheDiagnosisAsksForNoOther(t *testing.T) {
 				if at := lastStep(t, task); len(addressed) != 1 || at != "with-user" {
 					t.Errorf("the review was addressed %d times and the task is at %s, want once, and with the user; drive.log holds\n%s", len(addressed), at, f.driveLog(t))
 				}
-				s.wantNote(t, f, task, wt, "No automated review has read this fix, made after the last one (review 1).\n\n- <Fix 1> — [must fix] It crashes"+diagnosedBy("Fix 1"))
+				s.wantNote(t, f, task, wt, "No automated review has read this fix, made after review 1, the last one to finish.\n\n- <Fix 1> — [must fix] It crashes"+diagnosedBy("Fix 1"))
 			})
 		}
 	}

@@ -99,7 +99,7 @@ func diagnosedBy(subject string) string {
 // true through all that follows.
 func TestTheUserIsToldOfTheFixesNoReviewRead(t *testing.T) {
 	const (
-		theseAfter1 = "No automated review has read this fix, made after the last one (review 1).\n\n"
+		theseAfter1 = "No automated review has read this fix, made after review 1, the last one to finish.\n\n"
 		fix1        = "- <Fix 1> — [must fix] It crashes"
 	)
 	type event struct {
@@ -140,7 +140,7 @@ func TestTheUserIsToldOfTheFixesNoReviewRead(t *testing.T) {
 					return replying("9")()
 				}, gathersHere(wt, 2), fixes(wt, commitsAFix, ""), gathersHere(wt)}
 			}, []string{"answering", "gathering-evidence", "fixing-evidence", "gathering-evidence"},
-				"No automated review has read these fixes, made after the last one (review 1).\n\n" + fix1 +
+				"No automated review has read these fixes, made after review 1, the last one to finish.\n\n" + fix1 +
 					"\n- <Sort it> — for a check that failed" + diagnosedBy("Fix 1")},
 			{"a pass the user asks for is clean", func(_ testCrew, task Task, _ gitRepo) {
 				asked(t, task, 4, "comment 8")
@@ -153,14 +153,14 @@ func TestTheUserIsToldOfTheFixesNoReviewRead(t *testing.T) {
 			}, func(wt gitRepo) []func() string {
 				return []func() string{reports(mustFix), settlesTheLast(wt, mustFix, "Fix 2"), gathersHere(wt)}
 			}, []string{"reviewing", "addressing-review", "gathering-evidence"},
-				"No automated review has read this fix, made after the last one (review 2).\n\n- <Fix 2> — [must fix] It crashes" + diagnosedBy("Fix 2")},
+				"No automated review has read this fix, made after review 2, the last one to finish.\n\n- <Fix 2> — [must fix] It crashes" + diagnosedBy("Fix 2")},
 		}},
 		"a clean pass, with a nitpick and a gate fixed after it": {"2", []event{
 			{"the second review is clean", nil, func(wt gitRepo) []func() string {
 				return []func() string{reports(mustFix), settles(wt, mustFix, "Fix 1"), reports(nitpick), settles(wt, nitpick, "Fix 2"),
 					gathersHere(wt, 2), fixes(wt, commitsAFix, ""), gathersHere(wt)}
 			}, []string{"reviewing", "addressing-review", "reviewing", "addressing-review", "gathering-evidence", "fixing-evidence", "gathering-evidence"},
-				"No automated review has read these fixes, made after the last one (review 2).\n\n" +
+				"No automated review has read these fixes, made after review 2, the last one to finish.\n\n" +
 					"- <Fix 2> — [nitpick] A typo\n- <Sort it> — for a check that failed"},
 		}},
 		"a clean pass with nothing fixed after it": {"1", []event{
@@ -269,7 +269,7 @@ func TestCommitsMadeOutsideAFixingCallAreNamed(t *testing.T) {
 				these = "these fixes"
 			}
 			noteSettings["crew's conventions, with a summary"].wantNote(t, f, task, wt,
-				"No automated review has read "+these+", made after the last one (review 1).\n\n"+c.listed+diagnosedBy("Fix 1"))
+				"No automated review has read "+these+", made after review 1, the last one to finish.\n\n"+c.listed+diagnosedBy("Fix 1"))
 		})
 	}
 }
@@ -282,7 +282,7 @@ func TestTheDiagnosisIsToldWhenNoFixIsListed(t *testing.T) {
 	f.enter(t, task, worker.AddressingReview{})
 	returnedCall(t, task, worker.AddressingReview{}, worker.Return[worker.ReviewAddressed]{Result: &worker.ReviewAddressed{Diagnosis: whyFor("Fix 1")}})
 	f.moves(t, task, moveOutOfBudget, worker.GatheringEvidence{})
-	want := "No automated review has read what was done after the last one (review 1)." + diagnosedBy("Fix 1")
+	want := "No automated review has read what was done after review 1, the last one to finish." + diagnosedBy("Fix 1")
 	if got := unreadIn(task, recordsAfter(t, task, 0)); !got.any() || got.markdown() != want {
 		t.Errorf("the user is told\n%s\nwant\n%s", got.markdown(), want)
 	}
@@ -328,7 +328,7 @@ func TestTheLeadHearsOfUnreadFixesNoSummaryNames(t *testing.T) {
 	f.drivesToTheUser(t, task, takingTurns(t, gathersHere(wt, 2), fixes(wt, commitsAFix, ""), gathersHere(wt)),
 		"gathering-evidence", "fixing-evidence", "gathering-evidence")
 	s.place = "lead"
-	s.wantNote(t, f, task, wt, "No automated review has read this fix, made after the last one (review 1).\n\n- <Sort it> — for a check that failed")
+	s.wantNote(t, f, task, wt, "No automated review has read this fix, made after review 1, the last one to finish.\n\n- <Sort it> — for a check that failed")
 }
 
 // After a rebase the SHAs crew has on record lead nowhere, so the note says the branch
@@ -347,12 +347,12 @@ func TestARebaseLeavesTheUnreadFixesNamedBySubject(t *testing.T) {
 			f.moves(t, task, moveReviewAsked, worker.Reviewing{Review: 1})
 			f.drivesToTheUser(t, task, takingTurns(t, reports(mustFix), settlesTheLast(wt, mustFix, "Fix 1"), gathersHere(wt)),
 				"reviewing", "addressing-review", "gathering-evidence")
-			s.wantNote(t, f, task, wt, "No automated review has read this fix, made after the last one (review 1).\n\n"+
+			s.wantNote(t, f, task, wt, "No automated review has read this fix, made after review 1, the last one to finish.\n\n"+
 				"- <Fix 1> — [must fix] It crashes"+diagnosedBy("Fix 1"))
 
 			parentGetsCommits(t, f)
 			f.followed(t, task, worker.WithUser{}, "ParentMoved", "Clean", moveHandedOver)
-			s.wantNote(t, f, task, wt, "No automated review has read this fix, made after the last one (review 1). The branch has been rebased since, so it's listed without a commit ID.\n\n"+
+			s.wantNote(t, f, task, wt, "No automated review has read this fix, made after review 1, the last one to finish. The branch has been rebased since, so it's listed without a commit ID.\n\n"+
 				"- Fix 1 — [must fix] It crashes"+diagnosedBy("Fix 1"))
 
 			f.cleanupWith(t, "--force", task.ID())

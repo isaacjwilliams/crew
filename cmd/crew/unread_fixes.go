@@ -225,13 +225,13 @@ func (u unreadFixes) any() bool { return len(u.fixes) > 0 || u.diagnosis != "" }
 // intro begins the list of the fixes.
 func (u unreadFixes) intro() string {
 	if len(u.fixes) == 0 {
-		return fmt.Sprintf("No automated review has read what was done after the last one (review %d).", u.review)
+		return fmt.Sprintf("No automated review has read what was done after review %d, the last one to finish.", u.review)
 	}
 	these, listed := "these fixes", "they're"
 	if len(u.fixes) == 1 {
 		these, listed = "this fix", "it's"
 	}
-	intro := fmt.Sprintf("No automated review has read %s, made after the last one (review %d).", these, u.review)
+	intro := fmt.Sprintf("No automated review has read %s, made after review %d, the last one to finish.", these, u.review)
 	if u.noIDs != "" {
 		intro += fmt.Sprintf(" %s, so %s listed without a commit ID.", u.noIDs, listed)
 	}
