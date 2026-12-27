@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
@@ -353,6 +354,27 @@ func TestAPassGitHubNeverTakesWordOfReachesTheLead(t *testing.T) {
 				}
 			}
 			f.wantTold(t, toldOf{})
+		})
+	}
+}
+
+// Someone can record a finding's outcome in words with crew outcome while a driver has
+// the task. crew can't write that finding's line, which holds up no hand-over.
+func TestAPassWithAnOutcomeInWordsReachesTheLead(t *testing.T) {
+	for what, settings := range map[string][]string{"summary": summaryOn, "reply": repliesOnly} {
+		t.Run(what, func(t *testing.T) {
+			f, task, wt := handedOverTask(t, "3", 0)
+			f.tells(t, settings)
+			askedReviewTakenUp(t, task)
+			fork, head := wt.git("rev-parse", "origin/main"), wt.git("rev-parse", "HEAD")
+			var rs testRecords
+			rs.review(t, time.Now().Format("2006-01-02 15:04"), AutomatedReview{Number: 1, From: fork, Fork: fork, Head: head, Reviewers: []string{reviewerClaude}}, inWords("left for the user: a cost"))
+			if err := task.AddRecords(rs...); err != nil {
+				t.Fatal(err)
+			}
+			f.moves(t, task, "Clean", worker.HandingOver{})
+			f.drivesToTheUser(t, task, takingTurns(t))
+			f.wantTold(t, toldOf{lead: []string{endedClean("review 1") + " crew gave up on writing its " + what + ": finding 1.1 has its outcome recorded only in words."}})
 		})
 	}
 }

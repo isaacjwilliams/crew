@@ -102,7 +102,7 @@ func (d driver) tellOfPasses(p *Project) (news []string, err error) {
 }
 
 // postSummary has the PR hold the pass's summary. gaveUp says so when GitHub will
-// never take it.
+// never take it, or an outcome recorded in words leaves crew unable to write it.
 func (d driver) postSummary(pass reviewPass) (gaveUp []string, err error) {
 	if d.task.PR() == "" {
 		return []string{"Its summary has no PR to go on."}, nil
@@ -115,8 +115,8 @@ func (d driver) postSummary(pass reviewPass) (gaveUp []string, err error) {
 		return markedComment(onPR, me, summaryMarker(r.Number)) != ""
 	})
 	text, err := pass.summary(d.task.Base())
-	if err != nil {
-		return nil, err
+	if err != nil { // the next driver would read the same records, so it's no wait
+		return []string{"crew gave up on writing its summary: " + err.Error() + "."}, nil
 	}
 	tag := summaryMarker(pass.reviews[0].Number)
 	never, err := d.tellInOneComment(pass.toldReviews > 0, markedComment(onPR, me, tag), commentBody(text, tag))
@@ -127,8 +127,8 @@ func (d driver) postSummary(pass reviewPass) (gaveUp []string, err error) {
 }
 
 // postAnswers has the PR hold a reply to each comment that asked for the pass.
-// gaveUp names each one GitHub will never take. A reply that has to wait holds up
-// none after it.
+// gaveUp names each one GitHub will never take, or says that crew can't write them,
+// as postSummary's does. A reply that has to wait holds up none after it.
 func (d driver) postAnswers(pass reviewPass) (gaveUp []string, err error) {
 	if len(pass.requests) == 0 {
 		return nil, nil
@@ -139,7 +139,7 @@ func (d driver) postAnswers(pass reviewPass) (gaveUp []string, err error) {
 	}
 	answer, err := pass.answer(d.task.Base())
 	if err != nil {
-		return nil, err
+		return []string{"crew gave up on writing its reply: " + err.Error() + "."}, nil
 	}
 	var errs []error
 	for _, request := range pass.requests {
