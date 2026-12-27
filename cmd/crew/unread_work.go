@@ -251,7 +251,11 @@ func (u unreadWork) unknown() string {
 	if u.unrecorded == 0 {
 		return ""
 	}
-	return fmt.Sprintf("Whether automated review has read the rest of this PR isn't known: review %d was recorded before crew kept what each one reads.", u.unrecorded)
+	these := "all"
+	if len(u.commits) > 0 {
+		these = "the rest"
+	}
+	return fmt.Sprintf("Whether automated review has read %s of this PR isn't known: review %d was recorded before crew kept what each one reads.", these, u.unrecorded)
 }
 
 // lines name each commit, without its ID after a rebase, and the findings it fixed.

@@ -45,8 +45,12 @@ func addressingTask(t *testing.T, failed []string, findings ...Finding) (testCre
 	t.Helper()
 	f, task, wt := gatheringTask(t)
 	fork, head := wt.git("rev-parse", "origin/main"), wt.git("rev-parse", "HEAD")
+	read, err := ownPatches(task, head)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var rs testRecords
-	earlier := rs.review(t, "2026-12-08 10:00", AutomatedReview{Number: 1, From: fork, Fork: fork, Head: head, Reviewers: reviewers}, repeated...)
+	earlier := rs.review(t, "2026-12-08 10:00", AutomatedReview{Number: 1, From: fork, Fork: fork, Head: head, Read: read, Reviewers: reviewers}, repeated...)
 	for _, decided := range earlier[2:] {
 		rs.add(t, "2026-12-08 11:00", &UserDecided{Finding: decided, Decision: theirDecision})
 	}
@@ -62,7 +66,7 @@ func addressingTask(t *testing.T, failed []string, findings ...Finding) (testCre
 		raised = append(raised, testFinding{Finding: finding})
 	}
 	var newest testRecords
-	newest.review(t, time.Now().Format("2006-01-02 15:04"), AutomatedReview{Number: 2, From: head, Fork: fork, Head: head, Reviewers: reviewers, Failed: failed}, raised...)
+	newest.review(t, time.Now().Format("2006-01-02 15:04"), AutomatedReview{Number: 2, From: head, Fork: fork, Head: head, Read: []Patch{}, Reviewers: reviewers, Failed: failed}, raised...)
 	if err := task.AddRecords(newest...); err != nil {
 		t.Fatal(err)
 	}

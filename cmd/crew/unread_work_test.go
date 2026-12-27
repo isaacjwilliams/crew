@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -422,7 +423,7 @@ func TestACommitMadeWhileAReviewRunsIsNamedAfterAConflict(t *testing.T) {
 func TestUnreadIn(t *testing.T) {
 	const (
 		unread  = "No automated review has read this commit as it is now. Review 1 was the last one to finish.\n\n- <Fix 1>"
-		unknown = "Whether automated review has read the rest of this PR isn't known: review 1 was recorded before crew kept what each one reads."
+		unknown = "Whether automated review has read %s of this PR isn't known: review 1 was recorded before crew kept what each one reads."
 	)
 	type history struct {
 		testCrew
@@ -466,9 +467,9 @@ func TestUnreadIn(t *testing.T) {
 		"what's made on the way from a comment, once the branch is as the user gets it": {[]func(h history){review(1, "", false), at(worker.Answering{}), commit("Rename it"),
 			at(worker.HandingOver{}), commit("Fix 1")}, unread},
 		"what followed a review that didn't record what it read, and that the rest isn't known": {[]func(h history){commit("Before"), review(1, "", true),
-			at(worker.AddressingReview{}), commit("Fix 1")}, unread + "\n\n" + unknown},
+			at(worker.AddressingReview{}), commit("Fix 1")}, unread + "\n\n" + fmt.Sprintf(unknown, "the rest")},
 		"that the rest isn't known, once a later review has read what followed": {[]func(h history){commit("Before"), review(1, "", true),
-			at(worker.AddressingReview{}), commit("Fix 1"), review(2, "Before", false), at(worker.GatheringEvidence{})}, unknown},
+			at(worker.AddressingReview{}), commit("Fix 1"), review(2, "Before", false), at(worker.GatheringEvidence{})}, fmt.Sprintf(unknown, "all")},
 		"nothing once a later review has read the whole change": {[]func(h history){commit("Before"), review(1, "", true),
 			at(worker.AddressingReview{}), commit("Fix 1"), review(2, "", false), at(worker.GatheringEvidence{})}, ""},
 	} {
