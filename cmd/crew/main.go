@@ -177,18 +177,14 @@ func run(args []string) int {
 // exitError ends a command with a code: 1 for a refusal, 4 for one that only has
 // to wait (notYet). Its message, if it has one, goes to stderr as "crew: <msg>".
 type exitError struct {
-	code  int
-	msg   string
-	cause error // what a %w in msg's format wrapped, if anything
+	code int
+	msg  string
 }
 
 func (e *exitError) Error() string { return e.msg }
 
-func (e *exitError) Unwrap() error { return e.cause }
-
 func fail(format string, a ...any) error {
-	err := fmt.Errorf(format, a...)
-	return &exitError{1, err.Error(), errors.Unwrap(err)}
+	return &exitError{1, fmt.Sprintf(format, a...)}
 }
 
 // exitNotYet is the exit code of a refusal that only has to wait, such as a
@@ -197,11 +193,11 @@ func fail(format string, a ...any) error {
 const exitNotYet = 4
 
 func notYet(format string, a ...any) error {
-	return &exitError{code: exitNotYet, msg: fmt.Sprintf(format, a...)}
+	return &exitError{exitNotYet, fmt.Sprintf(format, a...)}
 }
 
 // exitQuietly ends a command with code and no message of its own.
-func exitQuietly(code int) error { return &exitError{code: code} }
+func exitQuietly(code int) error { return &exitError{code, ""} }
 
 func usage(text string) error { return fail("usage: %s", text) }
 

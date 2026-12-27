@@ -7,7 +7,6 @@ package main
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"time"
 
@@ -411,7 +410,7 @@ func adding(payloads []Payload) func(add func(Payload) Record) error {
 // move.
 func (d driver) ownMoveWith(step worker.Step, next stepMove, why string, alongside func(add func(Payload) Record) error) error {
 	if err := d.writeMove(step, next, why, alongside); err != nil {
-		return fail("%s goes no further: crew couldn't record its move from %s: %w", d.task.ID(), step.Name(), err)
+		return fail("%s goes no further: crew couldn't record its move from %s: %v", d.task.ID(), step.Name(), err)
 	}
 	return nil
 }
@@ -450,9 +449,11 @@ func (d driver) write(msg string, change func(add func(Payload) Record) error) e
 
 // record records what change adds to the task, and commits it. Call it with
 // the ledger lock held. When it can't, it puts the records back as they were,
-// so nothing of them is left to land with another command's commit. It writes
-// nothing else itself. change may set a front-matter key that code outside the
-// driver reads (setKey). Lines for people come after the commit (list).
+// so nothing of them is left to land with another command's commit. Records it
+// can't put back stand, since all of crew reads them: record warns, and gives no
+// error. It writes nothing else itself. change may set a front-matter key that
+// code outside the driver reads (setKey). Lines for people come after the commit
+// (list).
 func (d driver) record(msg string, change func(add func(Payload) Record) error) error {
 	records, err := d.task.Records()
 	if err != nil {
@@ -478,22 +479,13 @@ func (d driver) record(msg string, change func(add func(Payload) Record) error) 
 	}
 	if err := d.commitWrite(msg); err != nil {
 		if putBack := replaceFile(path, before); putBack != nil {
-			err = errors.Join(err, notPutBack{path, putBack})
+			d.warn("%s's records %q stand, and land with the ledger's next commit: crew couldn't commit them (%v), nor put %s back as it was (%v)",
+				d.task.ID(), msg, err, path, putBack)
+			return nil
 		}
 		return err
 	}
 	return nil
-}
-
-// notPutBack is the error of records that a failed write left in the task's file at
-// path. They're on record for all of crew, and land with its next commit.
-type notPutBack struct {
-	path string
-	why  error
-}
-
-func (e notPutBack) Error() string {
-	return fmt.Sprintf("crew couldn't put %s back as it was: %v", e.path, e.why)
 }
 
 // commitWrite commits the ledger for one of the driver's writes, which holds
