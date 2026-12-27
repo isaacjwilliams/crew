@@ -40,11 +40,16 @@ jobs:
         run: tests/run.sh ${{ matrix.suite }}
 
   # The shell suites need Linux. On a Mac, the Go tests check the parsing they
-  # share with Linux, and that the macOS code builds and runs. suites-passed.sh
-  # finds this job by its name, macos.
+  # share with Linux, and that the macOS code builds and runs. They're split over
+  # two Macs, since one can take most of its limit over them. suites-passed.sh
+  # finds these jobs by their name: "macos (1)" and "macos (2)".
   macos:
     if: github.repository == 'isaacjwilliams/crew'
     runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [1, 2]
     # A hung test turns the check red within 20 minutes. When it's in cmd/crew,
     # go test's own limit below fires first while everything before the tests
     # takes under 5 minutes, so the log says which test hung; this one catches
@@ -69,9 +74,12 @@ jobs:
       # lint.sh. A Mac still takes several times as long as Linux over cmd/crew:
       # give it more than go test's 10 minutes, and with -p 1 the whole machine.
       - name: Go tests
+        env:
+          PART: ${{ matrix.half }}/2
         run: go test -p 1 -timeout 15m -exec "$PWD/tests/side-by-side.sh" ./...
       # Again for the process groups' tests on real processes (those named
       # TestGroup…), case by case, so the log shows each one passing rather
-      # than skipped.
+      # than skipped. One Mac is enough for them.
       - name: Process groups
+        if: matrix.half == 1
         run: go test -v -run TestGroup ./cmd/crew/proc

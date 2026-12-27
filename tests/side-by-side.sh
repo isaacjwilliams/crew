@@ -11,8 +11,12 @@
 # all of them together: a process that starts late gets what's left of it, so a
 # test that hangs is named before go test gives up on the package.
 #
+# PART=1/2 runs only half of the package's tests, every second one, and PART=2/2
+# the others. CI's two Macs each run one half.
+#
 # With -run or -coverprofile there's one process, as without this script: each
-# process here needs a -run of its own, and they'd all write one profile.
+# process here needs a -run of its own, and they'd all write one profile. PART
+# changes nothing then.
 #
 # The output comes once every process has ended. And go test caches no result
 # with -exec, so every test runs each time.
@@ -21,6 +25,8 @@
 set -euo pipefail
 binary=$1
 shift
+part=${PART:-1/1}
+unset PART # this script's own tests run it again, on tests of their own
 case " $* " in
   *" -test.run="* | *" -test.coverprofile="*) exec "$binary" "$@" ;;
 esac
@@ -44,7 +50,9 @@ for flag; do
 done
 export deadline
 
-"$binary" -test.list '^(Test|Fuzz|Example)' >"$out/tests"
+"$binary" -test.list '^(Test|Fuzz|Example)' |
+  awk -v part="${part%/*}" -v parts="${part#*/}" 'NR % parts == part % parts' >"$out/tests"
+[ -s "$out/tests" ] || exit 0 # a package with fewer tests than parts
 
 # One line for each batch of tests: a -run pattern that names them. A process runs
 # one batch, and the next starts as soon as one ends. With eight batches for each

@@ -169,12 +169,12 @@ job() {  # NAME CONCLUSION RUNNER_ID: a job of a run, as GitHub's REST API gives
   jq -nc --arg n "$1" --arg c "$2" --argjson r "$3" \
     '{name: $n, conclusion: $c, runner_id: $r}'
 }
-# Jobs as test run 46707643401's ended: Linux passed, macOS got no runner.
+# Jobs of a run in which Linux passed and neither macOS job got a runner.
 linux_jobs() {  # [PREFIX]: the five Linux jobs, passed
   local suite
   for suite in lint contract guard crew-e2e host; do job "${1:-}linux ($suite)" success 1000001653; done
 }
-no_runner_mac() { job "${1:-}macos" cancelled 0; }  # [PREFIX]
+no_runner_mac() { job "${1:-}macos (1)" cancelled 0; job "${1:-}macos (2)" cancelled 0; }  # [PREFIX]
 gh_attempt() {  # JOB...: after gh_answers, the run's next attempt, with these jobs
   local n=1
   while [[ -e $R/answers/jobs-$n.json ]]; do n=$((n + 1)); done
@@ -197,8 +197,8 @@ gh_answers "$(test_run queued '' 7)" "$(test_run in_progress '' 7)" "$(test_run 
 check "it waits for main's test run to finish, then reuses it (rc=$rc, output=$output, calls=$(wc -l <"$R/answers/calls"))" \
   '[[ $rc == 0 && $output == passed=true && $(wc -l <"$R/answers/calls") == 3 && $said == *"Waiting for https://github.com/o/r/actions/runs/7"* ]]'
 gh_answers "$(test_run in_progress '' 7)" "$(test_run completed failure 7)"; gh_attempt "$(linux_jobs)" "$(no_runner_mac)"; main_checks
-check "the release reuses main's test run when only its macOS job didn't pass, having got no runner (rc=$rc, output=$output): $said" \
-  '[[ $rc == 0 && $output == passed=true && $said == *"::warning::The macOS job never got a runner"* ]]'
+check "the release reuses main's test run when only its macOS jobs didn't pass, having got no runner (rc=$rc, output=$output): $said" \
+  '[[ $rc == 0 && $output == passed=true && $said == *"::warning::A macOS job never got a runner"* ]]'
 check "it asks for the jobs of that run (asked: $(cat "$R/answers/calls"))" \
   'grep -q "^api repos/o/r/actions/runs/7/attempts/1/jobs " "$R/answers/calls"'
 # fails_main_run WHEN JOB...: main's test run failed, with these jobs.
@@ -208,8 +208,8 @@ fails_main_run() {
   check "it fails, naming main's test run, when $when (rc=$rc, output=$output): $said" \
     '[[ $rc == 1 && -z $output && $said == *"::error::"*"https://github.com/o/r/actions/runs/7"* ]]'
 }
-fails_main_run "its macOS job ran and failed" "$(linux_jobs)" "$(job macos failure 1000001660)"
-fails_main_run "its macOS job was cancelled after it got a runner" "$(linux_jobs)" "$(job macos cancelled 1000001660)"
+fails_main_run "a macOS job ran and failed" "$(linux_jobs)" "$(job 'macos (1)' success 1000001660)" "$(job 'macos (2)' failure 1000001661)"
+fails_main_run "a macOS job was cancelled after it got a runner" "$(linux_jobs)" "$(job 'macos (1)' success 1000001660)" "$(job 'macos (2)' cancelled 1000001661)"
 fails_main_run "a Linux job failed" "$(linux_jobs)" "$(job 'linux (lint)' failure 1000001654)" "$(no_runner_mac)"
 fails_main_run "a Linux job got no runner" "$(linux_jobs)" "$(job 'linux (lint)' cancelled 0)" "$(no_runner_mac)"
 fails_main_run "it has no jobs"
@@ -230,26 +230,28 @@ own_run() {
   check "the release's own suites $what (rc=$rc): $said" "[[ \$rc == $expected ]]"
 }
 passed=$(linux_jobs "test / ")
-own_run 0 "pass when every job passed" "$passed" "$(job 'test / macos' success 1000001660)"
-own_run 0 "pass when only the macOS job didn't, having got no runner" "$passed" "$(no_runner_mac "test / ")"
-own_run 1 "fail when the macOS job ran and failed" "$passed" "$(job 'test / macos' failure 1000001660)"
+mac_1_passed=$(job 'test / macos (1)' success 1000001660) mac_1_failed=$(job 'test / macos (1)' failure 1000001660)
+mac_2_passed=$(job 'test / macos (2)' success 1000001661)
+mac_1_no_runner=$(job 'test / macos (1)' cancelled 0) mac_2_no_runner=$(job 'test / macos (2)' cancelled 0)
+own_run 0 "pass when every job passed" "$passed" "$mac_1_passed" "$mac_2_passed"
+own_run 0 "pass when only the macOS jobs didn't, having got no runner" "$passed" "$(no_runner_mac "test / ")"
+own_run 0 "pass when one macOS job passed and the other got no runner" "$passed" "$mac_1_passed" "$mac_2_no_runner"
+own_run 1 "fail when one macOS job failed and the other got no runner" "$passed" "$mac_1_failed" "$mac_2_no_runner"
 own_run 1 "fail when a Linux job failed" "$passed" "$(job 'test / linux (lint)' failure 1000001654)" "$(no_runner_mac "test / ")"
 own_run 1 "fail when a Linux job got no runner" "$passed" "$(job 'test / linux (lint)' cancelled 0)" "$(no_runner_mac "test / ")"
 own_run 1 "fail when the run lists none of test.yml's jobs"
-# own_reruns EXPECTED_RC WHAT MAC_JOB...: an attempt for each Mac job, in order,
-# beside Linux jobs that passed.
+# own_reruns EXPECTED_RC WHAT MAC_JOB...: an attempt for each result of the first
+# macOS job, in order, beside the other jobs, which passed.
 own_reruns() {
   local expected=$1 what=$2 mac; shift 2
-  gh_answers; for mac; do gh_attempt "$passed" "$mac"; done
+  gh_answers; for mac; do gh_attempt "$passed" "$mac" "$mac_2_passed"; done
   release_script suites-passed.sh 9 "test / "
   check "the release's own suites $what (rc=$rc): $said" "[[ \$rc == $expected ]]"
 }
-mac_passed=$(job 'test / macos' success 1000001660) mac_failed=$(job 'test / macos' failure 1000001660)
-no_mac=$(no_runner_mac "test / ")
-own_reruns 1 "fail when the macOS job failed and its rerun got no runner" "$mac_failed" "$no_mac"
-own_reruns 0 "pass when the macOS job passed on a rerun after failing, whatever a later rerun got" "$mac_failed" "$mac_passed" "$no_mac"
-own_reruns 0 "pass when the macOS job got no runner on any attempt" "$no_mac" "$no_mac"
-check "the workflows name the Mac job \"test / macos\", as suites-passed.sh expects: release.yml's job test calls test.yml, whose Mac job is macos" \
+own_reruns 1 "fail when a macOS job failed and its rerun got no runner" "$mac_1_failed" "$mac_1_no_runner"
+own_reruns 0 "pass when a macOS job passed on a rerun after failing, whatever a later rerun got" "$mac_1_failed" "$mac_1_passed" "$mac_1_no_runner"
+own_reruns 0 "pass when a macOS job got no runner on any attempt" "$mac_1_no_runner" "$mac_1_no_runner"
+check "the workflows start the Mac jobs' names with \"test / macos\", as suites-passed.sh expects: release.yml's job test calls test.yml, whose Mac job is macos" \
   'grep -A3 -x "  test:" "$REPO_DIR/.github/workflows/release.yml" | grep -q "uses: ./.github/workflows/test.yml" && grep -qx "  macos:" "$REPO_DIR/.github/workflows/test.yml"'
 
 # --- the guard takes one argument, the role; any other argument, or none, blocks

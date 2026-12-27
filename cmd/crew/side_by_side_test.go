@@ -51,6 +51,44 @@ func Example() {
 	}
 }
 
+// CI's two Macs each run one half, so a test that neither had would never run on
+// a Mac.
+func TestSideBySideRunsEachTestInOneHalf(t *testing.T) {
+	source := "package a\n\nimport \"testing\"\n"
+	for i := range 5 {
+		source += fmt.Sprintf("\nfunc Test%d(*testing.T) {}\n", i)
+	}
+	var halves [2]string
+	for i := range halves {
+		t.Setenv("PART", fmt.Sprintf("%d/2", i+1))
+		out, err := goTestSideBySide(t, source)
+		if err != nil {
+			t.Errorf("go test of half %d: %v\n%s", i+1, err, out)
+		}
+		halves[i] = out
+	}
+
+	for i := range 5 {
+		ran := fmt.Sprintf("=== RUN   Test%d\n", i)
+		if first, second := strings.Count(halves[0], ran), strings.Count(halves[1], ran); first+second != 1 {
+			t.Errorf("Test%d ran %d times in the first half and %d in the second, want once in one of them", i, first, second)
+		}
+	}
+	if !strings.Contains(halves[0], "=== RUN") || !strings.Contains(halves[1], "=== RUN") {
+		t.Errorf("one half ran every test:\n%s\n%s", halves[0], halves[1])
+	}
+}
+
+func TestSideBySidePassesAHalfWithNoTests(t *testing.T) {
+	t.Setenv("PART", "2/2")
+
+	out, err := goTestSideBySide(t, "package a\n\nimport \"testing\"\n\nfunc TestAlone(*testing.T) {}\n")
+
+	if err != nil || strings.Contains(out, "=== RUN") {
+		t.Errorf("go test of the half with no tests: %v, want it to pass and run none\n%s", err, out)
+	}
+}
+
 func TestSideBySideFailsWhenOneTestDoes(t *testing.T) {
 	out, err := goTestSideBySide(t, `package a
 
