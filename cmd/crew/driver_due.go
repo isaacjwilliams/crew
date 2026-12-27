@@ -107,7 +107,9 @@ func (c *Crew) tickDriver(p *Project, idx Branches, t Task) (started bool) {
 }
 
 // driverDue says whether a driver of t, a driven task, has something to do (nextWork)
-// that nothing holds back. One that would fail is due: drive.log then says why.
+// that nothing holds back. One that would fail is due: drive.log then says why. But one
+// that can't read the place of a task that's over has nothing left to do: crew cleanup
+// needs no driver for it.
 //
 // Nothing holds picking up an open call, or the last move of a task that's over. A pause
 // and a stop hold everything else, and a usage limit only what leads to a call.
@@ -118,7 +120,7 @@ func (c *Crew) driverDue(p *Project, idx Branches, t Task) bool {
 	d := driver{Crew: c, task: t}
 	at, err := d.current()
 	if err != nil {
-		return true
+		return !t.Status().Finished()
 	}
 	next, err := d.nextWork(p, idx, at)
 	_, stopped := at.step.(worker.Stopped)

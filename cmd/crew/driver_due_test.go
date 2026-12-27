@@ -81,6 +81,13 @@ func atStep(step worker.Step) makesTask {
 	}
 }
 
+// atAStepCrewCantLoad is a task whose step this crew doesn't know.
+func atAStepCrewCantLoad(t *testing.T) (testCrew, Task) {
+	f, task := atStep(worker.WithUser{})(t)
+	addUnchecked(t, task, Stepped{Step: "waiting", Move: "Implemented"})
+	return f, task
+}
+
 // withAQuestion is a task whose worker asked a question.
 func withAQuestion(t *testing.T) (testCrew, Task) {
 	f := newTestCrew(t, "git")
@@ -147,14 +154,10 @@ func TestADriverIsDue(t *testing.T) {
 			f, task := withALeftCall(t)
 			return f, f.enter(t, task, worker.Stop(worker.Observing{}))
 		}, always},
-		"a merge":              {endedAs(Merged, atStep(worker.WithUser{})), always},
-		"an abandon":           {endedAs(Abandoned, atStep(worker.Observing{})), always},
-		"a merge once stopped": {endedAs(Merged, stopped), always},
-		"a step crew can't load": {func(t *testing.T) (testCrew, Task) {
-			f, task := atStep(worker.WithUser{})(t)
-			addUnchecked(t, task, Stepped{Step: "waiting", Move: "Implemented"})
-			return f, task
-		}, always},
+		"a merge":                {endedAs(Merged, atStep(worker.WithUser{})), always},
+		"an abandon":             {endedAs(Abandoned, atStep(worker.Observing{})), always},
+		"a merge once stopped":   {endedAs(Merged, stopped), always},
+		"a step crew can't load": {atAStepCrewCantLoad, always},
 
 		"a restack crew was stopped in": {func(t *testing.T) (testCrew, Task) {
 			f, task := baseCheckedTask(t, true)
@@ -200,6 +203,8 @@ func TestADriverIsDue(t *testing.T) {
 		"a base to be given": {asksForABase, never},
 		"stopped":            {stopped, never},
 		"delivered":          {endedAs(Merged, atStep(worker.Delivered{})), never},
+		// Its cleanup, which a tick leaves for later once it starts a driver, needs none.
+		"a merge at a step crew can't load": {endedAs(Merged, atAStepCrewCantLoad), never},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task := c.task(t)
