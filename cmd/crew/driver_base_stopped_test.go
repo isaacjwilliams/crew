@@ -622,6 +622,13 @@ func TestDriverFinishesAStoppedRestackByItsRecord(t *testing.T) {
 		"on record, on no branch": {restackStops[1].stop, true},
 		"on origin's branch":      {restackStops[2].stop, false},
 		"on both branches":        {restackStops[3].stop, false},
+		"on origin's branch, and the one here was moved back off it": {func(t *testing.T, wt gitRepo, onto, cut string) string {
+			from := wt.git("rev-parse", testBranch)
+			made := restackStops[2].stop(t, wt, onto, cut)
+			wt.git("update-ref", "refs/heads/"+testBranch, made)
+			wt.git("update-ref", "refs/heads/"+testBranch, from)
+			return made
+		}, false},
 		"on the branch here": {func(t *testing.T, wt gitRepo, onto, cut string) string {
 			made := restackStops[1].stop(t, wt, onto, cut)
 			wt.git("switch", "-q", "-C", testBranch)

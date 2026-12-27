@@ -150,7 +150,11 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 		if err := d.needWorktree(); err != nil {
 			return false, err
 		}
-		d.syncWithOrigin() // drive's first sync had no worktree to push from
+		// drive's first sync had no worktree to push from. A restack crew was stopped in
+		// is settled first: the branch here may be the older one.
+		if _, restacking := openRestack(p.records); !restacking {
+			d.syncWithOrigin()
+		}
 		return false, nil
 	}
 	// Before anything the step does: its call starts in the worktree the restack
