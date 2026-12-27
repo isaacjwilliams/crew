@@ -13,10 +13,13 @@ import (
 )
 
 // postReplies posts each of the replies that isn't on the task's PR yet, once
-// origin has the branch's commits. It does nothing in a project whose
-// REPLY_TO_THREADS is off. A reply that has to wait holds up none after it, and
-// the next driver posts it.
+// origin has the branch's commits. It does nothing when there are none, as for a
+// task without a PR, or in a project whose REPLY_TO_THREADS is off. A reply that has
+// to wait holds up none after it, and the next driver posts it.
 func (d driver) postReplies(replies []worker.Reply) error {
+	if len(replies) == 0 {
+		return nil
+	}
 	p, err := d.loadProject(d.task.Project())
 	if err != nil {
 		return err
