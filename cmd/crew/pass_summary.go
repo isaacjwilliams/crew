@@ -9,36 +9,47 @@ import (
 	"strings"
 )
 
-// passSummary is the summary of a pass of automated review, as
-// templates/review-comment.md asks for it, from the task's reviews alone
-// (Task.AutomatedReviews), oldest first. The pass is the reviews from number
-// first on. summarized says whether the PR has the summary of an earlier pass:
-// the reviews before first may never have had one. base is the PR's base branch.
-// It fails on a finding of the pass with no outcome recorded, since a pass ends
-// only once each has one, and on an outcome recorded in words.
-func passSummary(reviews []AutomatedReview, first int, summarized bool, base string) (string, error) {
-	i := slices.IndexFunc(reviews, func(r AutomatedReview) bool { return r.Number == first })
-	if i < 0 {
-		return "", fmt.Errorf("there's no review %d to start the pass", first)
-	}
-	p := reviewPass{before: reviews[:i], reviews: reviews[i:], summarized: summarized}
+// A reviewPass is a pass of automated review as a hand-over tells of it: its
+// reviews so far, oldest first, and the task's reviews before them.
+type reviewPass struct {
+	before, reviews []AutomatedReview
+	// afterHandOver: the task had been handed over when the last of the reviews ran.
+	afterHandOver bool
+	// summarized: the PR has the summary of an earlier pass. The reviews before
+	// this one's may never have had one.
+	summarized bool
+	// requests are the PR comments that asked for the pass.
+	requests []UserComment
+	// told is how many of the reviews an earlier hand-over told of.
+	told int
+}
+
+// summary is the pass's summary, as templates/review-comment.md asks for it. base
+// is the PR's base branch. It fails on a finding with no outcome recorded, since a
+// pass ends only once each has one, and on an outcome recorded in words.
+func (p reviewPass) summary(base string) (string, error) {
+	sentences := slices.Concat([]string{p.opening()}, p.who(), []string{p.read(), p.ending()})
+	return p.withFindings("## Automated review\n\n"+strings.Join(sentences, " "), base)
+}
+
+// answer is what crew replies to a comment that asked for the pass, in a project
+// that wants no summary: how many reviews ran, how they ended, and what came of
+// their findings. It fails as summary does.
+func (p reviewPass) answer(base string) (string, error) {
+	return p.withFindings(p.opening()+" "+p.ending(), base)
+}
+
+// withFindings is text, then the pass's findings under their headings.
+func (p reviewPass) withFindings(text, base string) (string, error) {
 	sections, err := p.findings(base)
 	if err != nil {
 		return "", err
 	}
-	sentences := slices.Concat([]string{p.opening()}, p.who(), []string{p.read(), p.ending()})
-	out := "## Automated review\n\n" + strings.Join(sentences, " ") + "\n"
+	text += "\n"
 	for _, s := range sections {
-		out += "\n**" + s.heading + "**\n- " + strings.Join(s.lines, "\n- ") + "\n"
+		text += "\n**" + s.heading + "**\n- " + strings.Join(s.lines, "\n- ") + "\n"
 	}
-	return out, nil
-}
-
-// A reviewPass is the reviews of a pass, oldest first, the task's reviews before
-// them, and whether the PR has the summary of an earlier pass.
-type reviewPass struct {
-	before, reviews []AutomatedReview
-	summarized      bool
+	return text, nil
 }
 
 func (p reviewPass) single() bool { return len(p.reviews) == 1 }
@@ -82,7 +93,7 @@ func (p reviewPass) opening() string {
 	switch {
 	case p.summarized:
 		return plural(n, "more automated review") + " of this PR ran since the last summary."
-	case p.last().fixedMustOrShouldFix():
+	case p.afterHandOver || p.last().fixedMustOrShouldFix():
 		return plural(n, "automated review") + " ran on this PR."
 	}
 	return plural(n, "automated review") + " ran before this PR was ready for you."

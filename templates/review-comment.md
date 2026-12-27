@@ -13,11 +13,14 @@
      "Left for later" otherwise. Old instances a fixed finding's outcome also proposes aren't
      listed. What it leaves for the user is: the finding goes under "Left for you" too, with why.
 
-     crew's passSummary (cmd/crew/pass_summary.go) makes the same summary from the same records,
-     though nothing calls it yet: change it with these rules. It reads only outcomes recorded with
-     the author's verdict, which none is yet. So it has no "Set aside", since an author can't
-     give "not a defect" or "withdrawn", and it shows the author's severity beside the reviewer's
-     where the author changed it. It also names both reviewers of a finding that each of them raised.
+     crew's own hand-over, which no command runs yet, makes the same summary from the same records
+     (reviewPass.summary, cmd/crew/pass_summary.go): change it with these rules. It reads only
+     outcomes recorded with the author's verdict, which none is yet. So it has no "Set aside",
+     since an author can't give "not a defect" or "withdrawn", and it shows the author's severity
+     beside the reviewer's where the author changed it. It also names both reviewers of a finding
+     that each of them raised. It never says a pass that ran after a hand-over ran before the PR
+     was ready: with no earlier summary to follow, that one opens "<N> automated reviews ran on
+     this PR."
 
      <N> counts every review in this pass, including one whose reviewers failed. When the record
      has a "Summary posted" line before this pass's reviews, open instead of the line below with
