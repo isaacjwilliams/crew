@@ -198,6 +198,69 @@ func TestPassSummaryAfterReviewsWithNoSummary(t *testing.T) {
 	}
 }
 
+// A reply and the lead's news each say how the pass ended. When another followed it
+// before the hand-over, they don't call its fixes unread: that one may have read them.
+func TestHowAPassEnded(t *testing.T) {
+	const fixedOne = "\n**Fixed**\n- [must fix] a nil map (abc1234)\n"
+	stillFixing := func(b *summaryRecords) { b.review(wholePR(1, claude), fixed(SeverityMustFix, "a nil map")) }
+	for name, c := range map[string]struct {
+		ran          func(b *summaryRecords) // review 1, the pass
+		after        func(b *summaryRecords) // the next pass's reviews, or nil
+		answer, news string
+	}{
+		"clean": {func(b *summaryRecords) { b.review(wholePR(1, claude)) }, nil,
+			"1 automated review ran before this PR was ready for you. It came back clean.\n",
+			"ended clean"},
+		"still fixing": {stillFixing, nil,
+			"1 automated review ran on this PR. Review didn't settle after 1 review, so this PR isn't ready yet. The latest fixes haven't been reviewed again.\n" + fixedOne,
+			"ended while still fixing, so no review read the last fixes"},
+		"still fixing, then a clean pass": {stillFixing, func(b *summaryRecords) { b.review(sinceLast(2, claude)) },
+			"1 automated review ran on this PR. Review didn't settle after 1 review. Review 2 ran since. It came back clean.\n" + fixedOne,
+			"ended while still fixing, and review 2 ran since"},
+		"still fixing, then a pass still fixing": {stillFixing, func(b *summaryRecords) {
+			b.review(sinceLast(2, claude), fixed(SeverityMustFix, "a race"))
+			b.review(sinceLast(3, claude), fixed(SeverityMustFix, "a leak"))
+		},
+			"1 automated review ran on this PR. Review didn't settle after 1 review. Reviews 2 and 3 ran since. Review didn't settle after 2 reviews.\n" + fixedOne,
+			"ended while still fixing, and reviews 2 and 3 ran since"},
+		"the Claude reviewer failing": {func(b *summaryRecords) { b.review(failing(wholePR(1, claude, codex), claude)) }, nil,
+			"1 automated review ran before this PR was ready for you. The Claude reviewer couldn't finish it, so only Codex has seen the latest fixes.\n",
+			"ended incomplete, since the Claude reviewer couldn't finish the last review"},
+		"no reviewer reporting, then a clean pass": {func(b *summaryRecords) { b.review(failing(wholePR(1, claude), claude)) },
+			func(b *summaryRecords) { b.review(wholePR(2, claude)) },
+			"1 automated review ran before this PR was ready for you. None could finish. Review 2 ran since. It came back clean.\n",
+			"ended incomplete, since the Claude reviewer couldn't finish the last review"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := &summaryRecords{t: t}
+			c.ran(b)
+			if c.after != nil {
+				c.after(b)
+			}
+			reviews := recordedReviews(b.rs)
+			pass := reviewPass{reviews: reviews[:1], after: reviews[1:]}
+			if got, err := pass.answer("main"); err != nil || got != c.answer {
+				t.Errorf("answer = %v\n%s\nwant\n%s", err, got, c.answer)
+			}
+			want := testTask + ": a pass of automated review (review 1) " + c.news + ". " + seeFindings
+			if got := pass.news(testTask); got != want {
+				t.Errorf("the lead hears %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// A pass whose last review ran after a hand-over never says it ran before the PR
+// was ready.
+func TestAPassAfterAHandOverDoesntSayItCameBefore(t *testing.T) {
+	b := &summaryRecords{t: t}
+	b.review(wholePR(1, claude))
+	pass := reviewPass{reviews: recordedReviews(b.rs), afterHandOver: true}
+	if got, want := pass.opening(), "1 automated review ran on this PR."; got != want {
+		t.Errorf("the pass opens %q, want %q", got, want)
+	}
+}
+
 // A finding a later review of the pass repeats shows once, from the latest
 // outcome, told from the finding records alone. One repeated from before the
 // pass shows in its own pass's summary.

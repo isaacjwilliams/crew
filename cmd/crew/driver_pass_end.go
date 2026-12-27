@@ -64,15 +64,20 @@ func reviewPasses(records []Record) []reviewPass {
 		}
 		steps = append(steps, r)
 	}
+	for i := range passes {
+		if pass := &passes[i]; pass.reviews != nil {
+			pass.after = reviews[len(pass.before)+len(pass.reviews):]
+		}
+	}
 	return passes
 }
 
 // tellOfPasses tells whoever asked for a pass how it ended, for each of the task's
-// passes that ran a review since the last hand-over. It gives back what the lead is to hear once the
-// task is handed over: how each pass ended, in a project that wants no summary, or
-// else how the ones did whose summary crew gave up on. It's safe to repeat, as when
-// a driver was stopped before the hand-over's move: crew finds its own comments by
-// their tags, and edits them.
+// passes that ran a review since the last hand-over. It gives back what the lead is
+// to hear once the task is handed over: how each pass ended, in a project that wants
+// no summary, or else how the ones did whose summary crew gave up on. It's safe to
+// repeat, as when a driver was stopped before the hand-over's move: crew finds its
+// own comments by their tags, and edits them.
 func (d driver) tellOfPasses(p *Project, passes []reviewPass) (news []string, err error) {
 	for _, pass := range passes {
 		if len(pass.reviews) == pass.toldReviews {

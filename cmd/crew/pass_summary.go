@@ -10,9 +10,9 @@ import (
 )
 
 // A reviewPass is a pass of automated review: its reviews so far, oldest first, the
-// task's reviews before them, and what a hand-over needs to tell of it.
+// task's reviews before and after them, and what a hand-over needs to tell of it.
 type reviewPass struct {
-	before, reviews []AutomatedReview
+	before, reviews, after []AutomatedReview
 	// asked: the user or a judge asked for it.
 	asked bool
 	// afterHandOver: the task had been handed over when the last of the reviews ran.
@@ -72,6 +72,14 @@ func (p reviewPass) numbers(match func(AutomatedReview) bool) []int {
 		if match(r) {
 			ns = append(ns, r.Number)
 		}
+	}
+	return ns
+}
+
+func numbersOf(reviews []AutomatedReview) []int {
+	var ns []int
+	for _, r := range reviews {
+		ns = append(ns, r.Number)
 	}
 	return ns
 }
@@ -181,40 +189,54 @@ func (p reviewPass) since() string {
 	return "the last finished review"
 }
 
-// ending says how the last review ended. When more than one way fits, the
-// first wins.
+// ending says how the pass ended, and what that leaves unread. A pass that followed
+// it before the hand-over may have read that, so ending then says how that one ended
+// instead.
 func (p reviewPass) ending() string {
+	ended, leaving := p.ended()
+	if len(p.after) == 0 {
+		return ended + leaving + "."
+	}
+	since := reviewPass{before: slices.Concat(p.before, p.reviews), reviews: p.after}
+	sinceEnded, _ := since.ended()
+	return ended + ". " + sentence(reviewList(numbersOf(p.after))) + " ran since. " + sinceEnded + "."
+}
+
+// ended is how the pass's last review ended, and what that leaves unread, to follow
+// it in the same sentence. When more than one way fits, the first wins.
+func (p reviewPass) ended() (how, leaving string) {
 	last, theLast := p.last(), "the last"
 	if p.single() {
 		theLast = "it"
 	}
 	switch {
 	case last.Clean():
-		return sentence(theLast) + " came back clean" + p.improvements() + "."
+		return sentence(theLast) + " came back clean", p.improvements()
 	case last.fixedMustOrShouldFix():
-		return fmt.Sprintf("Review didn't settle after %s, so this PR isn't ready yet. The latest fixes haven't been reviewed again.", plural(len(p.reviews), "review"))
+		return "Review didn't settle after " + plural(len(p.reviews), "review"), ", so this PR isn't ready yet. The latest fixes haven't been reviewed again"
 	case p.noneReported():
-		return "None could finish, so this PR hasn't had an automated review."
+		return "None could finish", ", so this PR hasn't had an automated review"
 	case last.reported(reviewerCodex):
-		return "The Claude reviewer couldn't finish " + theLast + ", so only Codex has seen the latest fixes."
+		return "The Claude reviewer couldn't finish " + theLast, ", so only Codex has seen the latest fixes"
 	}
-	return sentence(theLast) + " couldn't finish, so the latest fixes haven't been reviewed again."
+	return sentence(theLast) + " couldn't finish", ", so the latest fixes haven't been reviewed again"
 }
 
 // news is how the pass ended, as the lead hears it of the task with this ID. Its
-// cases are ending's, with the ones where the Claude reviewer didn't report as one.
+// cases are ended's, with the ones where the Claude reviewer didn't report as one.
 func (p reviewPass) news(task string) string {
 	var ended string
 	switch last := p.last(); {
 	case last.Clean():
 		ended = "ended clean"
+	case last.fixedMustOrShouldFix() && len(p.after) > 0:
+		ended = "ended while still fixing, and " + reviewList(numbersOf(p.after)) + " ran since"
 	case last.fixedMustOrShouldFix():
 		ended = "ended while still fixing, so no review read the last fixes"
 	case !last.ClaudeReported():
 		ended = "ended incomplete, since the Claude reviewer couldn't finish the last review"
 	}
-	all := p.numbers(func(AutomatedReview) bool { return true })
-	return fmt.Sprintf("%s: a pass of automated review (%s) %s. crew show %s gives each finding, and what's left for the user.", task, reviewList(all), ended, task)
+	return fmt.Sprintf("%s: a pass of automated review (%s) %s. crew show %s gives each finding, and what's left for the user.", task, reviewList(numbersOf(p.reviews)), ended, task)
 }
 
 // improvements follow a clean last review's "came back clean": the fixes made
