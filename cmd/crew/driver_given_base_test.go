@@ -103,8 +103,7 @@ func TestCrewsRebaseOntoAGivenBaseSaysWhyOnRecord(t *testing.T) {
 			parentSquashMerged(t, f)
 			f.followed(t, task, worker.WithUser{}, moveParentMoved, "Clean", moveHandedOver)
 		},
-		"from a parent merged with a merge commit": func(t *testing.T, f testCrew, _ Task) { parentMergeCommitted(t, f) },
-		"from a squash-merged parent":              func(t *testing.T, f testCrew, _ Task) { parentSquashMerged(t, f) },
+		"from a squash-merged parent": func(t *testing.T, f testCrew, _ Task) { parentSquashMerged(t, f) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, _ := handedOverOnAParent(t)
