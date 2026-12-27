@@ -9,6 +9,7 @@ import (
 func TestPRBodyRefusals(t *testing.T) {
 	checkPayloadRefusals(t, map[string]string{
 		`"pr_body":{"text":" \n"}`: "a pr_body record needs its text",
+		`"pr_body":{"text":"Pages.","tier_line":"Low risk: approve from the evidence."}`: "a pr_body record's text has to hold its tier_line",
 	})
 }
 
@@ -34,6 +35,24 @@ func TestPRBodyIsTheRecordedPartThenTheEvidenceList(t *testing.T) {
 	}
 	if _, ok := prBody(crewShaped, task, records[1:]); ok {
 		t.Error("prBody with no body recorded is ok")
+	}
+}
+
+// The tier crew wrote in a body follows the task's, which can be raised after the
+// body is recorded. A sentence the worker wrote stays as it is.
+func TestPRBodyGivesTheTiersOfCrewsSentenceNow(t *testing.T) {
+	was := "Adds paging.\n\n## Risk\n\nMedium risk: read the diff.\n\nA page could be skipped."
+	now := "Adds paging.\n\n## Risk\n\nHigh risk: read the diff; security review ran.\n\nA page could be skipped."
+	for name, c := range map[string]struct {
+		body *PRBody
+		want string
+	}{
+		"crew's":       {&PRBody{Text: was, TierLine: RiskMedium.PRLine()}, now},
+		"the worker's": {&PRBody{Text: was}, was},
+	} {
+		if got := c.body.workersPart(RiskHigh); got != c.want {
+			t.Errorf("%s: workersPart = %q, want %q", name, got, c.want)
+		}
 	}
 }
 

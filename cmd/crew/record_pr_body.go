@@ -8,12 +8,17 @@ import (
 
 // PRBody, a pr_body record, is the PR body its worker wrote. crew pr-body records
 // the one in the file it's given, and the driver records the one a call of
-// AddressingReview returns, each as the worker wrote it. A later record replaces it.
-// Each time crew writes it to the PR, it takes out Claude Code's line, adds the
-// Evidence list from the evidence records (unless the project follows its repo's own
-// PR conventions) and begins the body with the attribution line.
+// AddressingReview returns, each as the worker wrote it. The driver also records one
+// as it leaves OpeningPR, from what its call returned. A later record replaces it.
+// Each time crew writes it to the PR, it takes out Claude Code's line, puts the
+// task's current risk tier in TierLine's place, adds the Evidence list from the
+// evidence records (unless the project follows its repo's own PR conventions) and
+// begins the body with the attribution line.
 type PRBody struct {
 	Text string `json:"text"`
+	// TierLine is the sentence in Text that crew wrote, which gives the task's risk
+	// tier (Risk.PRLine). It's empty when the worker wrote the whole body.
+	TierLine string `json:"tier_line,omitempty"`
 }
 
 func init() { registerPayload("pr_body", &PRBody{}) }
@@ -24,12 +29,31 @@ func (b *PRBody) check() error {
 	if strings.TrimSpace(b.Text) == "" {
 		return errors.New("a pr_body record needs its text")
 	}
+	if !strings.Contains(b.Text, b.TierLine) {
+		return errors.New("a pr_body record's text has to hold its tier_line")
+	}
 	return nil
 }
 
 // workersPart is the body without the attribution line and without Claude Code's,
-// since either may be in the recorded text.
-func (b *PRBody) workersPart() string { return unattributed(withoutClaudeCodeLine(b.Text)) }
+// since either may be in the recorded text. Where crew wrote the tier, it's now.
+func (b *PRBody) workersPart(now Risk) string {
+	text := unattributed(withoutClaudeCodeLine(b.Text))
+	if b.TierLine != "" {
+		text = strings.ReplaceAll(text, b.TierLine, now.PRLine())
+	}
+	return text
+}
+
+// rewritten is text as the body that replaces b. Where crew wrote b's tier, text
+// has to hold it too, as it's now.
+func (b *PRBody) rewritten(text string, now Risk) *PRBody {
+	next := &PRBody{Text: text}
+	if b.TierLine != "" {
+		next.TierLine = now.PRLine()
+	}
+	return next
+}
 
 // prBodyRecord is the newest PR body recorded through crew, if there is one.
 func prBodyRecord(records []Record) (Record, bool) {
@@ -47,7 +71,7 @@ func prBody(p *Project, t Task, records []Record) (string, bool) {
 	}
 	// The worker may record the same file again, which then has the line
 	// already. workersPart takes it off, so attributed adds the only one.
-	body := r.PRBody().workersPart()
+	body := r.PRBody().workersPart(t.Risk())
 	if !p.FollowsRepoPRConventions() {
 		body += "\n\n" + prEvidenceList(t, records)
 	}

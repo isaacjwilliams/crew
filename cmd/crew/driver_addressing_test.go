@@ -654,6 +654,31 @@ func TestAddressingStartsOnTheCommitReviewed(t *testing.T) {
 	}
 }
 
+// Where crew wrote the task's risk tier in the body, a new body has to hold it too,
+// as it is now, and crew goes on keeping it true.
+func TestANewBodyKeepsCrewsSentenceOnTheTier(t *testing.T) {
+	f, task, _ := addressingTask(t, nil, everyKind...)
+	d := driver{Crew: f.Crew, task: task}
+	add(t, task, Record{Payload: &PRBody{Text: "Pages.\n\n## Risk\n\nLow risk: approve from the evidence.", TierLine: RiskLow.PRLine()}})
+	f.set(t, task, "risk", "high") // raised since
+	records := recordsAfter(t, task, 0)
+	fixes := worker.ReviewAddressed{Outcomes: []worker.Outcome{{Handling: inDescription}}}
+
+	fixes.PRBody = "Pages, 50 at a time.\n\n## Risk\n\nLow risk: approve from the evidence."
+	want := `the PR's new body (pr_body) leaves out crew's sentence on the task's risk tier: open its Risk section with "High risk: read the diff; security review ran."`
+	if err := d.checkNewBody(records, fixes); err == nil || err.Error() != want {
+		t.Errorf("checkNewBody of a body with the old tier = %v, want %q", err, want)
+	}
+
+	fixes.PRBody = "Pages, 50 at a time.\n\n## Risk\n\nHigh risk: read the diff; security review ran."
+	if err := d.checkNewBody(records, fixes); err != nil {
+		t.Errorf("checkNewBody of a body with the tier = %v, want it taken", err)
+	}
+	if got := bodyInHand(records).rewritten(fixes.PRBody, task.Risk()).TierLine; got != RiskHigh.PRLine() {
+		t.Errorf("the new body's tier line is %q, want %q", got, RiskHigh.PRLine())
+	}
+}
+
 // With no body on record, the call is told what to start a new one from.
 func TestPRBodyToldWithNoneOnRecord(t *testing.T) {
 	told, err := prBodyTold(newTestCrew(t, "git").task(t))
