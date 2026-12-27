@@ -316,16 +316,19 @@ func TestCommitsMadeOutsideAFixingCallAreNamed(t *testing.T) {
 func TestAReviewsMoveCarriesWhatNoReviewerRead(t *testing.T) {
 	for name, c := range map[string]struct {
 		failed []string
+		ahead  time.Duration // how fast the clock was where the step was entered
 		want   []string
 	}{
-		"a review that finished": {nil, []string{"After it"}},
-		"one no reviewer did":    {[]string{reviewerClaude}, []string{"Before it", "After it"}},
+		"a review that finished":               {nil, 0, []string{"After it"}},
+		"one that finished, on a slower clock": {nil, time.Hour, []string{"After it"}},
+		"one no reviewer did":                  {[]string{reviewerClaude}, 0, []string{"Before it", "After it"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, wt := unreviewedTask(t, "2")
 			ranReviews(t, task, wt, 1)
 			reviewing := worker.Reviewing{Review: 2}
 			f.enter(t, task, reviewing)
+			dateAhead(t, task, c.ahead, currentStep)
 			fork, from := wt.git("rev-parse", "origin/main"), wt.git("rev-parse", "HEAD")
 			read := wt.commit("Before it", "before.go", "package a\n")
 			wt.commit("After it", "after.go", "package a\n")

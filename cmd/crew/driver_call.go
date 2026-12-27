@@ -524,7 +524,7 @@ func (d driver) stepped(step worker.Step, next stepMove, with ...Record) (*Stepp
 		made.Round = lastPending(records, next.to)
 	}
 	// Until a review has read the PR, no commit is one made after it.
-	records = append(records, with...)
+	records = append(records, setAfter(records, with)...)
 	if recordsCommits(step) && newestReview(records) != nil && head != "" {
 		made.Commits, err = d.committedIn(records, head)
 	}
