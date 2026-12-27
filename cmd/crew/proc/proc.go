@@ -111,22 +111,27 @@ func (m machine) signalAndWait(pids []int, sig syscall.Signal, d time.Duration) 
 	m.signal(pids, sig)
 	// Each look is narrowed to what the last found. alive can't fail, so
 	// neither can the wait.
-	left, _ := waitFor(func(last []int) ([]int, error) { return m.alive(last), nil }, pids, d)
+	left, _ := waitFor(func(last []int) ([]int, error) { return m.alive(last), nil }, pids, d, 1, nil)
 	return left
 }
 
-// waitFor waits up to d for list to name nothing, and returns what it names
-// last. Each time, list is given what it named the time before: from, at first.
+// waitFor waits up to d for list to name nothing, looking at least atLeast
+// times, and returns what it names last. When it's going to look again, it
+// first calls between, if there is one, with what list just named.
+// Each time, list is given what it named the time before: from, at first.
 // Looking only at those, as Term and Kill do, never looks again at a pid that
 // has exited, which another process may have taken. A group lists itself
 // afresh instead, so a process started since the last look is found.
-func waitFor(list func(last []int) ([]int, error), from []int, d time.Duration) ([]int, error) {
+func waitFor(list func(last []int) ([]int, error), from []int, d time.Duration, atLeast int, between func(named []int)) ([]int, error) {
 	deadline := time.Now().Add(d)
 	left := from
-	for {
+	for looks := 1; ; looks++ {
 		var err error
-		if left, err = list(left); err != nil || len(left) == 0 || !time.Now().Before(deadline) {
+		if left, err = list(left); err != nil || len(left) == 0 || looks >= atLeast && !time.Now().Before(deadline) {
 			return left, err
+		}
+		if between != nil {
+			between(left)
 		}
 		time.Sleep(250 * time.Millisecond)
 	}

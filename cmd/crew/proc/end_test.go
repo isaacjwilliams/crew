@@ -172,7 +172,7 @@ var endCases = []struct {
 			}
 		},
 		quick: `["terminated [1]" "killed [1 2]"] left [], running [], 7 looks in 1.07s`,
-		slow:  `["terminated [1]" "killed [1]"] left [2], running [2], 3 looks in 4.5s`,
+		slow:  `["terminated [1]" "killed [1]" "killed [2]"] left [], running [], 4 looks in 6.25s`,
 	},
 	{
 		// The sixth look is the last of the grace when looks are quick.
@@ -185,7 +185,7 @@ var endCases = []struct {
 				}
 			}
 		},
-		quick: `["terminated [1]" "killed [1]"] left [2], running [2], 11 looks in 2.11s`,
+		quick: `["terminated [1]" "killed [1]" "killed [2]"] left [], running [], 8 looks in 1.33s`,
 		slow:  `["terminated [1]" "killed [1]"] left [], running [], 3 looks in 4.5s`,
 	},
 	{
@@ -199,7 +199,7 @@ var endCases = []struct {
 			}
 		},
 		quick: `["terminated [1]" "killed [1 2 3]"] left [], running [], 7 looks in 1.07s`,
-		slow:  `["terminated [1]" "killed [1]"] left [2], running [2 3], 3 looks in 4.5s`,
+		slow:  `["terminated [1]" "killed [1]" "killed [2]" "killed [3]"] left [], running [], 5 looks in 8s`,
 	},
 	{
 		name: "a process that goes a moment after its KILL",
@@ -209,7 +209,7 @@ var endCases = []struct {
 			g.start(0, p)
 		},
 		quick: `["terminated [1]" "killed [1]"] left [], running [], 8 looks in 1.33s`,
-		slow:  `["terminated [1]" "killed [1]"] left [1], running [], 3 looks in 4.5s`,
+		slow:  `["terminated [1]" "killed [1]"] left [], running [], 4 looks in 6.25s`,
 	},
 	{
 		name: "a process that never goes",
@@ -219,7 +219,7 @@ var endCases = []struct {
 			g.start(0, p)
 		},
 		quick: `["terminated [1]" "killed [1]"] left [1], running [1], 11 looks in 2.11s`,
-		slow:  `["terminated [1]" "killed [1]"] left [1], running [1], 3 looks in 4.5s`,
+		slow:  `["terminated [1]" "killed [1]"] left [1], running [1], 5 looks in 8s`,
 	},
 	{
 		name: "a new process at every look",
@@ -227,8 +227,8 @@ var endCases = []struct {
 			g.start(0, stubborn(1))
 			g.onLook = func(look int) { g.start(time.Millisecond, stubborn(look+1)) }
 		},
-		quick: `["terminated [1]" "killed [1 2 3 4 5 6]"] left [7 8 9 10 11], running [7 8 9 10 11 12], 11 looks in 2.11s`,
-		slow:  `["terminated [1]" "killed [1 2]"] left [3], running [3 4], 3 looks in 4.5s`,
+		quick: `["terminated [1]" "killed [1 2 3 4 5 6]" "killed [7]" "killed [8]" "killed [9]" "killed [10]"] left [11], running [11 12], 11 looks in 2.11s`,
+		slow:  `["terminated [1]" "killed [1 2]" "killed [3]" "killed [4]"] left [5], running [5 6], 5 looks in 8s`,
 	},
 	{
 		// 2 exits on the TERM, and an outsider takes its pid.
@@ -261,7 +261,7 @@ func TestEndAGroupThatTakesTimeToLookAt(t *testing.T) {
 
 // Every look End makes of a group that never goes fails in turn.
 func TestEndFailsWhenAnyLookFails(t *testing.T) {
-	for looks, made := range map[time.Duration]int{quickLook: 11, slowLook: 3} {
+	for looks, made := range map[time.Duration]int{quickLook: 11, slowLook: 5} {
 		for failing := 1; failing <= made; failing++ {
 			t.Run(fmt.Sprintf("look %d, %v looks", failing, looks), func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
