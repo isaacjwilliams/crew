@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -42,14 +43,30 @@ func unreviewedTask(t *testing.T, limit string) (testCrew, Task, gitRepo) {
 	t.Helper()
 	nothingLeftRunning(t)
 	f, task, sha := prTask(t)
+	f.fakes.gh.Comments = []fakeComment{{ID: 5, Login: "isaac"}, {ID: 8, Login: "isaac"}, {ID: 9, Login: "isaac"}}
+	f.recordAll(t, task, sha)
+	f.reviewedByClaude(t, task, limit)
+	return f, task, gitRepo{t, f.worktree()}
+}
+
+// firstRunTask is openingTask's, whose PR is to be marked ready. Its pass runs up to
+// limit reviews, by Claude alone.
+func firstRunTask(t *testing.T, limit string) (testCrew, Task, gitRepo) {
+	t.Helper()
+	f, task := openingTask(t)
+	f.reviewedByClaude(t, task, limit)
+	return f, task, gitRepo{t, f.worktree()}
+}
+
+// reviewedByClaude has each of the task's passes run up to limit reviews, by Claude
+// alone, and its first hand-over mark the PR ready.
+func (f testCrew) reviewedByClaude(t *testing.T, task Task, limit string) {
+	t.Helper()
 	f.fakes.onSleep = time.Sleep // the reviewer's call waits its turn at the ledger lock
 	f.fakes.gh.Login = "isaac"
-	f.fakes.gh.Comments = []fakeComment{{ID: 5, Login: "isaac"}, {ID: 8, Login: "isaac"}, {ID: 9, Login: "isaac"}}
 	f.setting(t, "CODEX_REVIEW=no")
-	f.recordAll(t, task, sha)
 	f.setting(t, "AUTO_REVIEWS="+limit)
 	f.set(t, task, "auto_review", "yes", "pr_mode", "ready")
-	return f, task, gitRepo{t, f.worktree()}
 }
 
 // asked records a round with the user's requests for a review.
@@ -162,6 +179,55 @@ func TestEachEndOfAPassIsHandedOver(t *testing.T) {
 			}
 			wantReviews(t, task, wt, "1: work", "2: work", "3: work", "4: Fix 1")
 		})
+	}
+}
+
+// writesPR is the turn that gives crew the text of the PR to open.
+func writesPR() string { return prText }
+
+// Once its PR is open, a first run's pass runs as many reviews as the project allows,
+// with no minimum of one. A task can turn it off, but not at high risk.
+func TestAFirstRunIsReviewedAsItsSettingsAllow(t *testing.T) {
+	for name, c := range map[string]struct {
+		limit, autoReview, risk string
+		reviewed                bool
+	}{
+		"on":                                 {"2", "", "medium", true},
+		"off for the task":                   {"2", "no", "medium", false},
+		"off for the task, at high risk":     {"2", "no", "high", true},
+		"none for the project":               {"0", "", "medium", false},
+		"none for the project, at high risk": {"0", "", "high", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, _ := firstRunTask(t, c.limit)
+			f.set(t, task, "auto_review", c.autoReview, "risk", c.risk)
+			add(t, task, Record{Payload: &SecurityReview{Findings: "Nothing found."}}) // which high risk needs
+			before := len(recordsAfter(t, task, 0))
+			calls, moves := []string{"opening-pr"}, []string{"NoReview: handing-over"}
+			if c.reviewed {
+				calls, moves = append(calls, "reviewing"), []string{`Opened: reviewing {"review":1}`, "Clean: handing-over"}
+			}
+			f.drivesToTheUser(t, task, takingTurns(t, writesPR, reports()), calls...)
+			if got, want := stepsSince(t, task, before), append(moves, "HandedOver: with-user"); !slices.Equal(got, want) {
+				t.Errorf("the task made the moves\n%q\nwant\n%q", got, want)
+			}
+		})
+	}
+}
+
+// With pr_mode none, a first run has nothing to review or mark ready.
+func TestAFirstRunWithNoPRIsHandedOverUnreviewed(t *testing.T) {
+	f, task, wt := unreviewedTask(t, "2")
+	f.fakes.gh.PRs = nil
+	f.set(t, task, "pr", "", "pr_mode", "none")
+	f.enter(t, task, worker.GatheringEvidence{})
+	f.drivesToTheUser(t, task, takingTurns(t, gathersHere(wt)), "gathering-evidence")
+	wantSteps(t, task, "handing-over", "with-user")
+	wantReviews(t, task, wt)
+	for _, ran := range f.fakes.ran {
+		if strings.HasPrefix(ran, "gh pr ") {
+			t.Errorf("crew ran %q, want no gh pr command", ran)
+		}
 	}
 }
 
