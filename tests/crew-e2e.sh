@@ -443,6 +443,12 @@ git clone -q "$SB/home.git" "$SB/home2"
 (cd "$SB/home2" && mkdir -p reports && echo "from the other clone" >reports/note.md && git add reports && git commit -qm "a note" && git push -q origin main)
 crew set 1 title "Saved search filters, kept" >/dev/null
 check "a commit pushed from elsewhere is rebased in, and the ledger still reaches origin" 'pushed && [[ -f $L/reports/note.md && $(git -C "$L" log -2 --format=%s) == *"set 001-saved-search-filters title"*"a note"* ]]'
+# A rebase starts by putting HEAD on origin's main, with the home's commits still to replay. Set that
+# state up by hand, and have pushed look once.
+git -C "$L" commit -q --allow-empty -m "not pushed" && git -C "$L" checkout -q --detach HEAD~1
+check "waiting for a push doesn't count a HEAD on origin's main while the home's main is ahead" \
+  '(wait_for() { eval "$1"; }; ! pushed >/dev/null)'
+git -C "$L" checkout -q main && git -C "$L" reset -q --soft HEAD~1
 git -C "$L" remote set-url origin "$SB/nowhere.git"; crew log 1 "made while origin is out of reach" >/dev/null
 wait_for 'grep -q nowhere "$L/logs/push.log"'; flock "$L/.crew-push.lock" true   # until the background push has given up
 check "a push that fails in the background gives up and leaves the commit" '[[ $(git -C "$L" rev-parse @) != "$(git --git-dir="$SB/home.git" rev-parse main)" ]] && grep -q nowhere "$L/logs/push.log"'
