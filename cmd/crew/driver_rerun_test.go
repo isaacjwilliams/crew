@@ -977,9 +977,9 @@ func TestDriverTellsACallItsAnswerAfterAResolutionThatNeedsNoReview(t *testing.T
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, gathering)
 	f.asksAndIsAnswered(t, task, gathering, "Keep the flag?", "Drop it.")
-	f.moves(t, task, moveConflicted, worker.Conflicted(gathering, worker.Conflict{}))
-
 	head := gitRepo{t, task.Worktree()}.git("rev-parse", "HEAD")
+	f.moves(t, task, moveConflicted, worker.Conflicted(gathering, worker.Conflict{Was: worker.Commit(head)}))
+
 	resolved := try{outcome: agenttest.Returns(`{"result":{"head":"` + head + `"}}`)}
 	judged := try{outcome: agenttest.Returns(`{"result":{"conflicts":"a.go","settled":"ours","needs_review":false,"why":"trivial"}}`)}
 	// The step's call asks, so that the drive ends.
