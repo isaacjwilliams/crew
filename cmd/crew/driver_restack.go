@@ -39,12 +39,16 @@ const (
 // move, waits for nothing: someone has pointed it elsewhere since.
 func (d driver) baseMove(p *Project, idx Branches, records []Record, step worker.WithUser, given *givenBase) (*stepMove, string, error) {
 	t, repo := d.task, p.Repo()
-	base, target := idx.effectiveBase(t), idx.restackTarget(t, repo)
+	base := idx.effectiveBase(t)
 	reason := idx.restackReason(t, repo)
 	// A branch that may hold another task's commits has to move, stacked or not.
 	if given != nil && (given.stacked || given.moved) {
 		reason = "the task belongs on " + base + " now"
 	}
+	if reason == "" && given == nil && !idx.prOffBase(t) {
+		return nil, "", nil
+	}
+	target := idx.restackTarget(t, repo)
 	if reason != "" {
 		gone, abandoned := idx.abandonedParent(t)
 		restack := stepMove{moveParentMoved, step.ParentMoved(target)}
@@ -71,7 +75,7 @@ func (d driver) baseMove(p *Project, idx Branches, records []Record, step worker
 		return &restack, "", nil
 	}
 	// restackReason and retargetReason say nothing of a base that origin lacks.
-	if target == "" && (given != nil || idx.prOffBase(t)) {
+	if target == "" {
 		return nil, "", originWait(fmt.Sprintf("origin has no branch %s, the task's base", base))
 	}
 	reason = idx.retargetReason(t, repo)

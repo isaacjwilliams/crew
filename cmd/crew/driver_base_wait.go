@@ -22,11 +22,18 @@ func (c *Crew) tickBaseWait(p *Project, idx Branches, t Task, news *tickNews) {
 }
 
 // baseWait is why the task, when it's with the user, can't move to its base by itself. It's
-// nil when it can, or has nowhere to go. A pause holds back a move that could go.
+// nil when the move can go now, or there's none to make. A move that only a pause holds
+// back waits for the pause.
 func (d driver) baseWait(p *Project, idx Branches) error {
+	if !d.task.Status().InFlight() {
+		return nil
+	}
 	at, err := d.current()
 	if err != nil {
 		return nil // its driver fails on it, and drive.log says why
+	}
+	if !at.withUser() {
+		return nil // its steps check its base
 	}
 	next, _ := d.nextWork(p, idx, at)
 	if !p.Paused() {
@@ -42,19 +49,19 @@ func (d driver) baseWait(p *Project, idx Branches) error {
 	return wait
 }
 
-// moveOnceRecorded is what the base of a task with something to record (recordBase) asks
-// of it after that: whether a move to its base is due, or why one waits. A pause holds
-// back the record too, so only this tells the two from a task that's on its base.
+// moveOnceRecorded says whether a move to its base will be due, or why it will wait, once
+// what git shows of the task's branch and base is recorded (recordBase). A pause holds
+// back that record too, so this works it out without writing it.
 func (d driver) moveOnceRecorded(p *Project, idx Branches, at taskPlace) (due bool, wait error) {
 	t, repo, step := d.task, p.Repo(), at.step.(worker.WithUser)
 	given := idx.givenBase(t, at.records, repo)
 	start, found := idx.foundOnBase(t, given, repo)
-	if start != "" {
-		// The branch is on its base, which may have moved on since. The PR can be off it.
-		_, stacked := idx.liveParent(t)
-		behind := stacked && !isAncestor(repo, idx.restackTarget(t, repo), "refs/heads/"+t.Branch())
+	_, stacked := idx.liveParent(t)
+	behind := stacked && !isAncestor(repo, idx.restackTarget(t, repo), "refs/heads/"+t.Branch())
+	if start != "" && !behind {
+		// The branch is on its base, so only its PR can be off it, and it can follow.
 		retarget := step.BaseChanged(idx.effectiveBase(t))
-		return behind || idx.prOffBase(t) && !wasLastBaseMove(at.records, retarget), nil
+		return idx.prOffBase(t) && !wasLastBaseMove(at.records, retarget), nil
 	}
 	if found {
 		given = nil // the branch follows this base from then on, as it follows any parent

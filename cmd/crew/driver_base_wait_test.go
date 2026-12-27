@@ -72,6 +72,18 @@ func givenABaseNotPushed(t *testing.T, f testCrew, task Task) {
 	f.giveBase(t, task, otherBranch)
 }
 
+// behindItsNewBase is a task whose branch a call took to another task's, which has got
+// commits since.
+func behindItsNewBase(t *testing.T, f testCrew, task Task) {
+	f.otherTask(t, otherBranch)
+	f.giveBase(t, task, otherBranch)
+	f.followed(t, task, worker.WithUser{}, "ParentMoved", moveConflicted)
+	f.moveBranch(t, task, "origin/"+otherBranch)
+	f.prTargets(t, task, otherBranch)
+	f.enter(t, task, worker.WithUser{})
+	otherGetsCommits(t, f)
+}
+
 // Whatever keeps a task that's with the user off its base, the tick says why, and each
 // lead's session hears it once. Neither takes an agent call.
 func TestLeadsHearWhyAMoveToTheBaseWaits(t *testing.T) {
@@ -80,6 +92,7 @@ func TestLeadsHearWhyAMoveToTheBaseWaits(t *testing.T) {
 	pushOther := func(t *testing.T, f testCrew, _ Task) {
 		gitRepo{t, f.origin}.git("branch", otherBranch, "main")
 	}
+	other := func(f testCrew) Task { return Task{Doc{f.path("projects", "p", "tasks", "002-other.md")}} }
 	leftOff := func(base string) string {
 		return "the last move left the branch off " + base + ", the task's base; move it there, or give the task another base with 'crew set 001-task base <branch>'"
 	}
@@ -149,15 +162,17 @@ func TestLeadsHearWhyAMoveToTheBaseWaits(t *testing.T) {
 			f.moveBranch(t, task, "origin/main")
 			f.set(t, task, "base", "main")
 		})), paused, resume},
-		"a pause, with a branch behind the base a call took it to": {inAPause(onItsParent(func(t *testing.T, f testCrew, task Task) {
-			f.otherTask(t, otherBranch)
-			f.giveBase(t, task, otherBranch)
-			f.followed(t, task, worker.WithUser{}, "ParentMoved", moveConflicted)
-			f.moveBranch(t, task, "origin/"+otherBranch)
-			f.prTargets(t, task, otherBranch)
-			f.enter(t, task, worker.WithUser{})
-			otherGetsCommits(t, f)
-		})), paused, resume},
+		"a pause, with a branch behind the base a call took it to": {inAPause(onItsParent(behindItsNewBase)), paused, resume},
+		"a pause, with a branch behind a base that needs a restack first": {inAPause(onItsParent(func(t *testing.T, f testCrew, task Task) {
+			behindItsNewBase(t, f, task)
+			gitRepo{t, f.repo}.git("fetch", "-q", "origin")
+			gitRepo{t, f.repo}.git("branch", otherBranch, "origin/"+otherBranch)
+			f.set(t, other(f), "base", parentBranch)
+			f.enter(t, other(f), worker.WithUser{})
+		})), "002-other moved, and " + otherBranch + " needs a restack of its own first", func(t *testing.T, f testCrew, task Task) {
+			f.set(t, other(f), "base", "main")
+			resume(t, f, task)
+		}},
 		"a pause, with its new base not pushed": {inAPause(onItsParent(givenABaseNotPushed)),
 			"the task belongs on " + otherBranch + " now, and origin has no branch " + otherBranch, func(t *testing.T, f testCrew, task Task) {
 				pushOther(t, f, task)
@@ -182,10 +197,6 @@ func TestLeadsHearWhyAMoveToTheBaseWaits(t *testing.T) {
 			}
 			tick("at first", c.why, c.why)
 			tick("a tick later", c.why, "")
-			brokenListings[0].breaks(f.fakes)
-			tick("with no listing of the sessions", c.why, "")
-			brokenListing{}.breaks(f.fakes)
-			tick("with the sessions listed again", c.why, "")
 			f.fakes.change(func() {
 				for _, cmd := range f.fakes.ran {
 					if strings.HasPrefix(cmd, "claude ") && !strings.HasPrefix(cmd, "claude agents") {
@@ -197,6 +208,26 @@ func TestLeadsHearWhyAMoveToTheBaseWaits(t *testing.T) {
 			c.clear(t, f, task)
 			tick("once the reason is gone", "", "")
 		})
+	}
+}
+
+// A tick that can't list the sessions says why the move waits all the same, so the
+// leads don't hear it again from the next tick that can.
+func TestAWaitForTheBaseOutlastsATickWithNoListing(t *testing.T) {
+	f, _ := onItsParent(func(t *testing.T, f testCrew, _ Task) { end(t, f.parent(), Abandoned) })(t)
+	f.leadNews("lead", "p", false, 10000)
+	why := f.tickSaysOfTheBase(t)
+	if got := baseWaitIn(f.leadNews("lead", "p", false, 10000)); got == "" || got != why {
+		t.Fatalf("the lead hears %q, want what the tick says, %q", got, why)
+	}
+	for _, listing := range []brokenListing{brokenListings[0], {}} {
+		listing.breaks(f.fakes)
+		if got := f.tickSaysOfTheBase(t); got != why {
+			t.Errorf("the tick says %q, want %q", got, why)
+		}
+		if got := baseWaitIn(f.leadNews("lead", "p", false, 10000)); got != "" {
+			t.Errorf("the lead hears it again: %q", got)
+		}
 	}
 }
 
