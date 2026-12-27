@@ -417,6 +417,7 @@ func TestCheckPRText(t *testing.T) {
 		"a whole body among crew's":      {false, func(r *worker.PRText) { r.Body = "b" }, []string{noPlace("body")}},
 		"an Evidence section in a part":  {false, func(r *worker.PRText) { r.Revert = "v\n\n## Evidence\n\nRan it." }, []string{"the PR's text has an ## Evidence section of its own: leave it out, since crew hand-over adds the Evidence list from the recorded evidence"}},
 		"no body in the repo's shape":    {true, func(r *worker.PRText) { r.Body = "" }, []string{"the PR's text leaves out body"}},
+		"a Risk heading of its own":      {false, func(r *worker.PRText) { r.Objective = "o\n\n## Risk\n\nMedium risk: read the diff." }, []string{"the PR's objective has a Risk heading, or a code block that's never closed: crew writes the Risk section below it"}},
 		"crew's parts in the repo's one": {true, func(r *worker.PRText) { r.Risk, r.Notes = "r", "n" }, []string{noPlace("risk"), noPlace("notes")}},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -97,7 +97,11 @@ func checkPRText(d driver, _ []Record, r worker.PRText) error {
 			refuse("the PR's text gives %s, which this project's PRs have no place for: leave it out", f.name)
 		}
 	}
-	if err := p.checkPRBody("the PR's text", prBodyOf(r, d.task.Risk()).Text); err != nil {
+	body := prBodyOf(r, d.task.Risk())
+	if body.TierLine != "" && riskSection(body.Text) != len(strings.TrimSpace(r.Objective)+"\n\n## Risk\n\n") {
+		refuse("the PR's objective has a Risk heading, or a code block that's never closed: crew writes the Risk section below it")
+	}
+	if err := p.checkPRBody("the PR's text", body.Text); err != nil {
 		whys = append(whys, err)
 	}
 	return errors.Join(whys...)

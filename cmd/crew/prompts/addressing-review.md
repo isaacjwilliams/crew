@@ -66,7 +66,7 @@ Fix a finding about the PR's description in the description, not in a commit: re
 
 {{PR_BODY}}
 
-When its Risk section opens with a risk tier and the look it asks for, such as "Medium risk: read the diff.", keep that sentence as it is: the task's tier decides it, not a finding. Where crew wrote that sentence, it refuses a new body without it.
+When its Risk section opens with a risk tier and the look it asks for, such as "Medium risk: read the diff.", keep that sentence as it is, first in the section: the task's tier decides it, not a finding. Where crew wrote that sentence, it refuses a new body that doesn't open the section with one.
 
 The reviewers also read the PR's title, the line at its top that says Claude posted it, and the Evidence list at its end, which crew writes from the recorded evidence. None of them is in that body, so a new one can't fix them. Leave a finding about one for the user, with a `why` that names the part and says what it should say instead. When `crew config PR_CONVENTIONS --task {{TASK}}` says `repo`, crew adds no Evidence list: any evidence is in the body above, and a new body can fix it.
 

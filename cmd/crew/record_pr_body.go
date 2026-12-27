@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -16,8 +17,8 @@ import (
 // begins the body with the attribution line.
 type PRBody struct {
 	Text string `json:"text"`
-	// TierLine is the sentence in Text that crew wrote, which gives the task's risk
-	// tier (Risk.PRLine). It's empty when the worker wrote the whole body.
+	// TierLine is the sentence crew wrote, which opens Text's Risk section with the
+	// task's risk tier (Risk.PRLine). It's empty when the worker wrote the whole body.
 	TierLine string `json:"tier_line,omitempty"`
 }
 
@@ -29,8 +30,8 @@ func (b *PRBody) check() error {
 	if strings.TrimSpace(b.Text) == "" {
 		return errors.New("a pr_body record needs its text")
 	}
-	if !strings.Contains(b.Text, b.TierLine) {
-		return errors.New("a pr_body record's text has to hold its tier_line")
+	if b.TierLine != "" && !strings.HasPrefix(b.Text[riskSection(b.Text):], b.TierLine) {
+		return errors.New("a pr_body record's Risk section has to open with its tier_line")
 	}
 	return nil
 }
@@ -39,20 +40,38 @@ func (b *PRBody) check() error {
 // since either may be in the recorded text. Where crew wrote the tier, it's now.
 func (b *PRBody) workersPart(now Risk) string {
 	text := unattributed(withoutClaudeCodeLine(b.Text))
-	if b.TierLine != "" {
-		text = strings.ReplaceAll(text, b.TierLine, now.PRLine())
+	at := riskSection(text)
+	if rest, crews := strings.CutPrefix(text[at:], b.TierLine); crews && b.TierLine != "" {
+		return text[:at] + now.PRLine() + rest
 	}
 	return text
 }
 
-// replacedBy is text as the body that replaces b. Where crew wrote b's tier, text
-// has to hold it too, as it's now.
-func (b *PRBody) replacedBy(text string, now Risk) *PRBody {
+// replacedBy is text as the body that replaces b. Where crew wrote b's tier, crew's
+// sentence is the one that opens text's Risk section, whichever tier it gives: the
+// task's may have changed since text was written. TierLine is empty when none does.
+func (b *PRBody) replacedBy(text string) *PRBody {
 	next := &PRBody{Text: text}
-	if b.TierLine != "" {
-		next.TierLine = now.PRLine()
+	for _, tier := range append(slices.Clip(risks), "") {
+		if b.TierLine != "" && strings.HasPrefix(text[riskSection(text):], tier.PRLine()) {
+			next.TierLine = tier.PRLine()
+		}
 	}
 	return next
+}
+
+// riskSection is where the words under a PR body's Risk heading start, or the end of
+// text when it has none.
+func riskSection(text string) int {
+	at, inRisk := 0, false
+	for l, fenced := range markdownLines(text) {
+		if inRisk && strings.TrimSpace(l) != "" {
+			return at
+		}
+		inRisk = inRisk || !fenced && strings.TrimRight(l, " \t\r") == "## Risk"
+		at += len(l) + 1
+	}
+	return len(text)
 }
 
 // prBodyRecord is the newest PR body recorded through crew, if there is one.

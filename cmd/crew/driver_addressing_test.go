@@ -654,8 +654,9 @@ func TestAddressingStartsOnTheCommitReviewed(t *testing.T) {
 	}
 }
 
-// Where crew wrote the task's risk tier in the body, a new body has to hold it too,
-// as it is now, and crew goes on keeping it true.
+// Where crew wrote the task's risk tier in the body, a new body has to open its Risk
+// section with it too. The tier may have changed since the call was told of it: crew
+// takes either, and goes on keeping it true.
 func TestANewBodyKeepsCrewsSentenceOnTheTier(t *testing.T) {
 	f, task, _ := addressingTask(t, nil, everyKind...)
 	d := driver{Crew: f.Crew, task: task}
@@ -664,18 +665,20 @@ func TestANewBodyKeepsCrewsSentenceOnTheTier(t *testing.T) {
 	records := recordsAfter(t, task, 0)
 	fixes := worker.ReviewAddressed{Outcomes: []worker.Outcome{{Handling: inDescription}}}
 
-	fixes.PRBody = "Pages, 50 at a time.\n\n## Risk\n\nLow risk: approve from the evidence."
+	fixes.PRBody = "Pages, 50 at a time. High risk: read the diff; security review ran.\n\n## Risk\n\nNone."
 	want := `the PR's new body (pr_body) leaves out crew's sentence on the task's risk tier: open its Risk section with "High risk: read the diff; security review ran."`
 	if err := d.checkNewBody(records, fixes); err == nil || err.Error() != want {
-		t.Errorf("checkNewBody of a body with the old tier = %v, want %q", err, want)
+		t.Errorf("checkNewBody of a body whose Risk section opens with no tier = %v, want %q", err, want)
 	}
 
-	fixes.PRBody = "Pages, 50 at a time.\n\n## Risk\n\nHigh risk: read the diff; security review ran."
-	if err := d.checkNewBody(records, fixes); err != nil {
-		t.Errorf("checkNewBody of a body with the tier = %v, want it taken", err)
-	}
-	if got := recordedPRBody(records).replacedBy(fixes.PRBody, task.Risk()).TierLine; got != RiskHigh.PRLine() {
-		t.Errorf("the new body's tier line is %q, want %q", got, RiskHigh.PRLine())
+	now := "Pages, 50 at a time.\n\n## Risk\n\nHigh risk: read the diff; security review ran."
+	for _, fixes.PRBody = range []string{now, "Pages, 50 at a time.\n\n## Risk\n\nLow risk: approve from the evidence."} {
+		if err := d.checkNewBody(records, fixes); err != nil {
+			t.Errorf("checkNewBody of\n%s\n= %v, want it taken", fixes.PRBody, err)
+		}
+		if got := recordedPRBody(records).replacedBy(fixes.PRBody).workersPart(RiskHigh); got != now {
+			t.Errorf("the new body, as crew writes it, is\n%s\nwant\n%s", got, now)
+		}
 	}
 }
 
