@@ -377,7 +377,9 @@ func (f *fakes) record(line []string) (hangs bool) {
 // with limit l, as crew runs a real tool, so the runner stops it as it would
 // the tool. A stand-in runs in the tool's place: this binary, under cmd's own
 // name and arguments, which starts a sleep in its group and waits (standIn).
-// With pastTERM, the stand-in ignores TERM.
+// With pastTERM, the stand-in ignores TERM. The limit starts once the stand-in
+// has written its pids: a busy machine could take longer than a test's short
+// limit to get there, and crew would stop it before then.
 func (f *fakes) waitOut(cmd *exec.Cmd, l limit, pastTERM bool) error {
 	cmd.Path, cmd.Err = os.Args[0], nil // Err: the tool isn't installed
 	if cmd.Env == nil {
@@ -387,7 +389,23 @@ func (f *fakes) waitOut(cmd *exec.Cmd, l limit, pastTERM bool) error {
 	if pastTERM {
 		cmd.Env = append(cmd.Env, "CREW_TEST_IGNORE_TERM=1")
 	}
-	return runWithin(cmd, l)
+	untilUp := l
+	untilUp.after = time.Minute
+	c, err := startWithin(cmd, untilUp)
+	if err != nil {
+		return err
+	}
+	for deadline := time.Now().Add(10 * time.Second); !f.standInIsUp(cmd.Process.Pid) && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
+	c.limit = l
+	c.timer.Reset(l.after)
+	return c.wait()
+}
+
+// standInIsUp says whether the stand-in pid has written its pids.
+func (f *fakes) standInIsUp(pid int) bool {
+	return slices.ContainsFunc(f.standInPids(), func(pids []int) bool { return pids[0] == pid })
 }
 
 // leftWhatTheyStarted fails t unless crew ran a hung command, and each one has
