@@ -173,10 +173,18 @@ func TestADriverIsDue(t *testing.T) {
 			f.giveBase(t, task, "main")
 			return f, task
 		}, unlessPaused},
-		"a step crew does":     {atStep(worker.Restacking{}), unlessPaused},
-		"a return to act on":   {withAKeptReturn, unlessPaused},
-		"a call to make":       {atStep(worker.Observing{}), unlessHeld},
-		"a round":              {withARound, unlessHeld},
+		"a step crew does":   {atStep(worker.Restacking{}), unlessPaused},
+		"a return to act on": {withAKeptReturn, unlessPaused},
+		"a call to make":     {atStep(worker.Observing{}), unlessHeld},
+		"a round":            {withARound, unlessHeld},
+		// Only a fetch would show whether the resolution can be judged here. That's the
+		// driver's to make: one made here would fail, and a limit wouldn't hold the driver.
+		"a resolution to judge, whose branch isn't here": {func(t *testing.T) (testCrew, Task) {
+			f, task := atStep(worker.JudgingResolution{Then: worker.GatheringEvidence{}})(t)
+			f.movesHere(t, task)
+			cutOff(gitRepo{t, f.repo})
+			return f, task
+		}, unlessHeld},
 		"an answered question": {withAnAnswer, unlessHeld},
 
 		"with the user": {withUser, never},

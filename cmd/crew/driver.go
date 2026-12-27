@@ -197,6 +197,11 @@ func (d driver) makeOwnMove(head string, at taskPlace, next driverWork) error {
 // workOn does the work of the step the task is at: crew's own, or its call. It takes a
 // kept return first, and carries out what commands have asked.
 func (d driver) workOn(p taskPlace) error {
+	if s, judges := p.step.(worker.JudgingResolution); judges && !p.returnWaits() {
+		if moved, err := d.reviewWhatCantBeJudged(p, s); err != nil || moved {
+			return err
+		}
+	}
 	// Before the base check, which may ask a question of its own: the task would
 	// wait on that one, and the lead wouldn't hear of the refusals.
 	if caller, calls := p.step.(worker.Caller); calls {
@@ -400,17 +405,6 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 		if d.owesSecurity(place.records) {
 			return &stepMove{moveSecurityOwed, s.SecurityOwed()}, nil
 		}
-	case worker.JudgingResolution:
-		// A verdict that's kept is still to be posted, wherever it was made.
-		if place.returnWaits() {
-			return nil, nil
-		}
-		can, err := d.canJudge(place.records, s)
-		if err != nil || can {
-			return nil, err
-		}
-		d.printf("%s: this machine can't get the commits a judge would compare, so a review reads the branch instead\n", d.task.ID())
-		return &stepMove{moveNeedsReview, s.NeedsReview(worker.ResolutionJudged{})}, nil
 	case worker.OpeningPR:
 		// The text its call returned is about the work as it was then.
 		if place.kept != nil && d.workChangedSince(place.kept.Head) {
