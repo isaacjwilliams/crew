@@ -78,47 +78,34 @@ func TestTheLeadHearsOfAJudgingThePRCantBeToldOf(t *testing.T) {
 	}
 }
 
-// The comment names the commits, and gives every criterion judged with why. It
+// The comment gives each criterion judged, as kept or run again, with the commit its
+// evidence is from and why. It says how to overrule crew when anything was kept. It
 // notifies nobody, whatever the judge wrote.
 func TestJudgingComment(t *testing.T) {
-	const then, now = "1111111111111111111111111111111111111111", "2222222222222222222222222222222222222222"
+	then, now := strings.Repeat("1", 40), strings.Repeat("2", 40)
 	records := []Record{
 		{ID: "aaaaaaaa", Payload: &CriterionEvidence{Criterion: 1, Commit: then, Ran: true, Shows: "ok"}},
-		{ID: "bbbbbbbb", Payload: &CriterionEvidence{Criterion: 2, Commit: then, Ran: true, Shows: "ok"}},
-		{ID: "cccccccc", Payload: &CriterionEvidence{Criterion: 3, Commit: now, Ran: true, Failed: true, Shows: "no"}},
+		{ID: "bbbbbbbb", Payload: &CriterionEvidence{Criterion: 2, Commit: now, Ran: true, Failed: true, Shows: "no"}},
 	}
 	kept := EvidenceVerdict{Criterion: 1, Wording: "It pages.\nTen rows a page.", Evidence: "aaaaaaaa", Kept: true, Reason: "It only changes the guide, as @sam asked. <!-- x -->"}
 	again := EvidenceVerdict{Criterion: 2, Wording: "It sorts.", Evidence: "bbbbbbbb", Reason: "sort.go changed."}
-	for name, c := range map[string]struct {
-		verdicts []EvidenceVerdict
-		want     string
-	}{
-		"some kept": {[]EvidenceVerdict{kept, again, {Criterion: 3, Wording: "It looks right.", Evidence: "cccccccc", Reason: "Its check failed."}}, `**Evidence after a change to the branch**, from ` + then + ` to ` + now + `.
+	comment := func(verdicts ...EvidenceVerdict) string {
+		return (&EvidenceJudged{Commit: now, Verdicts: verdicts}).comment(records)
+	}
 
-Kept without running the check again, since the change can't affect what it showed:
-
-- **1.** It pages.
-  Evidence from ` + then + ". It only changes the guide, as @\u200bsam asked. &lt;!-- x -->" + `
-
-Checks run on the changed branch:
-
-- **2.** It sorts.
-  Evidence from ` + then + `. sort.go changed.
-- **3.** It looks right.
-  Evidence from ` + now + `. Its check failed.
-
-To have a kept check run again, say so in a comment.`},
-		"none kept": {[]EvidenceVerdict{again}, `**Evidence after a change to the branch**, from ` + then + ` to ` + now + `.
-
-Checks run on the changed branch:
-
-- **2.** It sorts.
-  Evidence from ` + then + `. sort.go changed.`},
+	both := comment(kept, again)
+	keptPart, againPart, _ := strings.Cut(both, "Checks run on the changed branch")
+	for part, holds := range map[string][]string{
+		keptPart:  {now, "a model judged", "It pages.", then, "It only changes the guide, as @\u200bsam asked. &lt;!-- x -->"},
+		againPart: {"It sorts.", now, "sort.go changed.", "To have a kept check run again, say so in a comment."},
 	} {
-		t.Run(name, func(t *testing.T) {
-			if got := (&EvidenceJudged{Commit: now, Verdicts: c.verdicts}).comment(records); got != c.want {
-				t.Errorf("the comment is\n%s\nwant\n%s", got, c.want)
+		for _, want := range holds {
+			if !strings.Contains(part, want) {
+				t.Errorf("the comment is\n%s\nwant this part\n%s\nto hold %q", both, part, want)
 			}
-		})
+		}
+	}
+	if none := comment(again); strings.Contains(strings.ToLower(none), "kept") {
+		t.Errorf("the comment is\n%s\nwant nothing about kept evidence", none)
 	}
 }

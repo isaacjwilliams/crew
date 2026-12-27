@@ -81,7 +81,7 @@ func (j *EvidenceJudged) comment(records []Record) string {
 	}
 	text := []string{fmt.Sprintf("**Evidence after a change to the branch**, from %s to %s.", strings.Join(from, " and "), j.Commit)}
 	if len(kept) > 0 {
-		text = append(text, "Kept without running the check again, since the change can't affect what it showed:", strings.Join(kept, "\n"))
+		text = append(text, "Kept without running the check again: a model judged that the change doesn't affect what it showed.", strings.Join(kept, "\n"))
 	}
 	if len(again) > 0 {
 		text = append(text, "Checks run on the changed branch:", strings.Join(again, "\n"))
