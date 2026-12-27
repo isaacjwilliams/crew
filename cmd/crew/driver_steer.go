@@ -339,7 +339,8 @@ func (d driver) release() (did string, err error) {
 	if err := d.endStoppedCall(); err != nil {
 		return "", fail("%s isn't released: %v", d.task.ID(), err)
 	}
-	// The driver makes a stopped task's worktree only when it has commits to push.
+	// A stopped task may have no worktree here: the driver makes one only to push its
+	// commits or settle a restack.
 	if err := d.needWorktree(); err != nil {
 		return "", fail("%s isn't released, since crew couldn't make its worktree: %v", d.task.ID(), err)
 	}

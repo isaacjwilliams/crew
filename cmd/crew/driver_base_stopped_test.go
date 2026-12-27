@@ -690,7 +690,7 @@ func TestDriverLeavesAStoppedRestackItsRecordDoesntExplain(t *testing.T) {
 		then    func(t *testing.T, f testCrew, task Task)
 		says    string
 		lost    bool   // the task's branch is nowhere, which the command can't settle
-		only    string // who began the restack, when only one can have
+		only    string // who began the restack, when the driver finishes the other's
 	}{
 		"of another branch": {then: func(t *testing.T, f testCrew, task Task) {
 			gitRepo{t, f.repo}.git("branch", "renamed", testBranch)
