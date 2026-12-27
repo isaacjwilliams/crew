@@ -19,12 +19,22 @@ type noteSetting struct {
 	place    string // body, summary or lead
 }
 
+const (
+	crewsWithSummary = "crew's conventions, with a summary"
+	reposWithSummary = "the repo's conventions, with a summary"
+)
+
 var noteSettings = map[string]noteSetting{
-	"crew's conventions, with a summary":     {[]string{"PR_CONVENTIONS=crew", "REVIEW_SUMMARY=yes"}, "body"},
-	"crew's conventions, with no summary":    {[]string{"PR_CONVENTIONS=crew", "REVIEW_SUMMARY=no", "REPLY_TO_THREADS=yes"}, "body"},
-	"the repo's conventions, with a summary": {[]string{"PR_CONVENTIONS=repo", "REVIEW_SUMMARY=yes"}, "summary"},
+	crewsWithSummary:                      {[]string{"PR_CONVENTIONS=crew", "REVIEW_SUMMARY=yes"}, "body"},
+	"crew's conventions, with no summary": {[]string{"PR_CONVENTIONS=crew", "REVIEW_SUMMARY=no", "REPLY_TO_THREADS=yes"}, "body"},
+	reposWithSummary:                      {[]string{"PR_CONVENTIONS=repo", "REVIEW_SUMMARY=yes"}, "summary"},
 	"the repo's conventions, with no summary": {[]string{"PR_CONVENTIONS=repo", "REVIEW_SUMMARY=no", "REPLY_TO_THREADS=yes"},
 		"lead"},
+}
+
+// only is one of the noteSettings, for a case that turns out the same in each.
+func only(setting string) map[string]noteSetting {
+	return map[string]noteSetting{setting: noteSettings[setting]}
 }
 
 var (
@@ -94,9 +104,28 @@ func diagnosedBy(subject string) string {
 	return "\n\n**Why review didn't settle**\n\n" + blockquote(whyFor(subject))
 }
 
+// A project's settings give the fixes one place: the PR's body when it follows crew's
+// conventions, else the summary, else the lead's news.
+func TestWhereTheUnreadFixesAreNamed(t *testing.T) {
+	for _, c := range []struct {
+		conventions, summary string
+		want                 unreadPlace
+	}{
+		{"crew", "yes", inPRBody},
+		{"crew", "no", inPRBody},
+		{"repo", "yes", inSummary},
+		{"repo", "no", inLeadsNews},
+	} {
+		p := &Project{Settings: Settings{"PR_CONVENTIONS": c.conventions, "REVIEW_SUMMARY": c.summary}}
+		if got := unreadPlaceFor(p); got != c.want {
+			t.Errorf("with PR_CONVENTIONS=%s and REVIEW_SUMMARY=%s the place is %d, want %d", c.conventions, c.summary, got, c.want)
+		}
+	}
+}
+
 // The user is told of each fix made after the last review, by a step that works on
 // findings or failed checks, and of why review didn't settle. What they're told stays
-// true through all that follows.
+// true through all that follows, wherever the project's settings have crew tell them.
 func TestTheUserIsToldOfTheFixesNoReviewRead(t *testing.T) {
 	const (
 		theseAfter1 = "No automated review has read this fix, made after review 1, the last one to finish.\n\n"
@@ -114,10 +143,11 @@ func TestTheUserIsToldOfTheFixesNoReviewRead(t *testing.T) {
 	}, []string{"reviewing", "addressing-review", "gathering-evidence"}, theseAfter1 + fix1 + diagnosedBy("Fix 1")}
 
 	for name, c := range map[string]struct {
-		limit  string
-		events []event
+		limit    string
+		settings map[string]noteSetting
+		events   []event
 	}{
-		"a pass that ran out, then rounds, a gate's fix and a clean pass": {"1", []event{
+		"a pass that ran out, then rounds, a gate's fix and a clean pass": {"1", noteSettings, []event{
 			ranOut,
 			{"a comment is answered with a commit", func(_ testCrew, task Task, _ gitRepo) {
 				commented(t, task, 1, convo("5", "Rename it."))
@@ -146,7 +176,7 @@ func TestTheUserIsToldOfTheFixesNoReviewRead(t *testing.T) {
 				asked(t, task, 4, "comment 8")
 			}, func(gitRepo) []func() string { return []func() string{reports()} }, []string{"reviewing"}, ""},
 		}},
-		"a pass that ran out, then another that did": {"1", []event{
+		"a pass that ran out, then another that did": {"1", only(reposWithSummary), []event{ // each pass has a summary
 			ranOut,
 			{"a pass the user asks for runs out too", func(_ testCrew, task Task, _ gitRepo) {
 				asked(t, task, 1, "comment 8")
@@ -155,7 +185,7 @@ func TestTheUserIsToldOfTheFixesNoReviewRead(t *testing.T) {
 			}, []string{"reviewing", "addressing-review", "gathering-evidence"},
 				"No automated review has read this fix, made after review 2, the last one to finish.\n\n- <Fix 2> — [must fix] It crashes" + diagnosedBy("Fix 2")},
 		}},
-		"a clean pass, with a nitpick and a gate fixed after it": {"2", []event{
+		"a clean pass, with a nitpick and a gate fixed after it": {"2", only(crewsWithSummary), []event{
 			{"the second review is clean", nil, func(wt gitRepo) []func() string {
 				return []func() string{reports(mustFix), settles(wt, mustFix, "Fix 1"), reports(nitpick), settles(wt, nitpick, "Fix 2"),
 					gathersHere(wt, 2), fixes(wt, commitsAFix, ""), gathersHere(wt)}
@@ -163,11 +193,11 @@ func TestTheUserIsToldOfTheFixesNoReviewRead(t *testing.T) {
 				"No automated review has read these fixes, made after review 2, the last one to finish.\n\n" +
 					"- <Fix 2> — [nitpick] A typo\n- <Sort it> — for a check that failed"},
 		}},
-		"a clean pass with nothing fixed after it": {"1", []event{
+		"a clean pass with nothing fixed after it": {"1", only(crewsWithSummary), []event{
 			{"the review is clean", nil, func(gitRepo) []func() string { return []func() string{reports()} }, []string{"reviewing"}, ""},
 		}},
 	} {
-		for setting, s := range noteSettings {
+		for setting, s := range c.settings {
 			t.Run(name+", "+setting, func(t *testing.T) {
 				f, task, wt := unreviewedTask(t, c.limit)
 				if err := task.AppendToSection("## Review rounds", ""); err != nil { // crew ci-fix writes its round there
@@ -268,7 +298,7 @@ func TestCommitsMadeOutsideAFixingCallAreNamed(t *testing.T) {
 			if strings.Contains(c.listed, "\n") {
 				these = "these fixes"
 			}
-			noteSettings["crew's conventions, with a summary"].wantNote(t, f, task, wt,
+			noteSettings[crewsWithSummary].wantNote(t, f, task, wt,
 				"No automated review has read "+these+", made after review 1, the last one to finish.\n\n"+c.listed+diagnosedBy("Fix 1"))
 		})
 	}
@@ -321,7 +351,7 @@ func TestAStepsCommitsLeaveOutThoseARebaseRewrote(t *testing.T) {
 // before the driver, so the lead hears of them.
 func TestTheLeadHearsOfUnreadFixesNoSummaryNames(t *testing.T) {
 	f, task, wt := unreviewedTask(t, "1")
-	s := noteSettings["the repo's conventions, with a summary"]
+	s := noteSettings[reposWithSummary]
 	f.tells(t, s.settings)
 	ranReviews(t, task, wt, 1)
 	f.enter(t, task, worker.GatheringEvidence{})
@@ -335,32 +365,29 @@ func TestTheLeadHearsOfUnreadFixesNoSummaryNames(t *testing.T) {
 // was rebased, and names each fix by its subject and what it was for. The SHAs stay out
 // of crew show once crew cleanup has removed the branch that showed they were replaced.
 func TestARebaseLeavesTheUnreadFixesNamedBySubject(t *testing.T) {
-	for setting, s := range noteSettings {
-		t.Run(setting, func(t *testing.T) {
-			f, task, _ := handedOverOnAParent(t)
-			nothingLeftRunning(t)
-			f.fakes.onSleep = time.Sleep // the reviewer's call waits its turn at the ledger lock
-			f.tells(t, s.settings)
-			f.setting(t, "CODEX_REVIEW=no")
-			f.setting(t, "AUTO_REVIEWS=1")
-			wt := gitRepo{t, f.worktree()}
-			f.moves(t, task, moveReviewAsked, worker.Reviewing{Review: 1})
-			f.drivesToTheUser(t, task, takingTurns(t, reports(mustFix), settlesTheLast(wt, mustFix, "Fix 1"), gathersHere(wt)),
-				"reviewing", "addressing-review", "gathering-evidence")
-			s.wantNote(t, f, task, wt, "No automated review has read this fix, made after review 1, the last one to finish.\n\n"+
-				"- <Fix 1> — [must fix] It crashes"+diagnosedBy("Fix 1"))
+	s := noteSettings[crewsWithSummary]
+	f, task, _ := handedOverOnAParent(t)
+	nothingLeftRunning(t)
+	f.fakes.onSleep = time.Sleep // the reviewer's call waits its turn at the ledger lock
+	f.tells(t, s.settings)
+	f.setting(t, "CODEX_REVIEW=no")
+	f.setting(t, "AUTO_REVIEWS=1")
+	wt := gitRepo{t, f.worktree()}
+	f.moves(t, task, moveReviewAsked, worker.Reviewing{Review: 1})
+	f.drivesToTheUser(t, task, takingTurns(t, reports(mustFix), settlesTheLast(wt, mustFix, "Fix 1"), gathersHere(wt)),
+		"reviewing", "addressing-review", "gathering-evidence")
+	s.wantNote(t, f, task, wt, "No automated review has read this fix, made after review 1, the last one to finish.\n\n"+
+		"- <Fix 1> — [must fix] It crashes"+diagnosedBy("Fix 1"))
 
-			parentGetsCommits(t, f)
-			f.followed(t, task, worker.WithUser{}, "ParentMoved", "Clean", moveHandedOver)
-			s.wantNote(t, f, task, wt, "No automated review has read this fix, made after review 1, the last one to finish. The branch has been rebased since, so it's listed without a commit ID.\n\n"+
-				"- Fix 1 — [must fix] It crashes"+diagnosedBy("Fix 1"))
+	parentGetsCommits(t, f)
+	f.followed(t, task, worker.WithUser{}, "ParentMoved", "Clean", moveHandedOver)
+	s.wantNote(t, f, task, wt, "No automated review has read this fix, made after review 1, the last one to finish. The branch has been rebased since, so it's listed without a commit ID.\n\n"+
+		"- Fix 1 — [must fix] It crashes"+diagnosedBy("Fix 1"))
 
-			f.cleanupWith(t, "--force", task.ID())
-			want := "This machine no longer has the branch, so it's listed without a commit ID.\n\n- Fix 1 — [must fix] It crashes\n"
-			if shown, err := shownTask(task.Path); err != nil || !strings.Contains(shown, want) {
-				t.Errorf("after crew cleanup, crew show prints\n%s (%v)\nwant it to hold\n%s", shown, err, want)
-			}
-		})
+	f.cleanupWith(t, "--force", task.ID())
+	want := "This machine no longer has the branch, so it's listed without a commit ID.\n\n- Fix 1 — [must fix] It crashes\n"
+	if shown, err := shownTask(task.Path); err != nil || !strings.Contains(shown, want) {
+		t.Errorf("after crew cleanup, crew show prints\n%s (%v)\nwant it to hold\n%s", shown, err, want)
 	}
 }
 

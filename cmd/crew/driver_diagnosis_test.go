@@ -110,23 +110,28 @@ func TestAStopAfterTheDiagnosisAsksForNoOther(t *testing.T) {
 			k.clear()
 		}
 	}
-	for where, stop := range map[string]func(t *testing.T, f testCrew, drive func()){
-		"once the diagnosis is on record":      killedAt(`"diagnosis":`, true),
-		"before the move to the evidence":      killedAt(`"move":"RefusedEvidence"`, false),
-		"after the move to the evidence":       killedAt(`"move":"RefusedEvidence"`, true),
-		"before the move back to handing over": killedAt(`"move":"AllHeldNoPR"`, false),
-		"after the move back to handing over":  killedAt(`"move":"AllHeldNoPR"`, true),
-		"once the PR has the note":             killedAt(`"move":"`+moveHandedOver+`"`, false),
-		"once the task is handed over":         killedAt(`"move":"`+moveHandedOver+`"`, true),
+	// Where the note goes matters only to the stops around the hand-over that writes it.
+	early := only(crewsWithSummary)
+	for where, c := range map[string]struct {
+		stop     func(t *testing.T, f testCrew, drive func())
+		settings map[string]noteSetting
+	}{
+		"once the diagnosis is on record":      {killedAt(`"diagnosis":`, true), early},
+		"before the move to the evidence":      {killedAt(`"move":"RefusedEvidence"`, false), early},
+		"after the move to the evidence":       {killedAt(`"move":"RefusedEvidence"`, true), early},
+		"before the move back to handing over": {killedAt(`"move":"AllHeldNoPR"`, false), early},
+		"after the move back to handing over":  {killedAt(`"move":"AllHeldNoPR"`, true), early},
+		"once the PR has the note":             {killedAt(`"move":"`+moveHandedOver+`"`, false), noteSettings},
+		"once the task is handed over":         {killedAt(`"move":"`+moveHandedOver+`"`, true), noteSettings},
 	} {
-		for setting, s := range noteSettings {
+		for setting, s := range c.settings {
 			t.Run(where+", "+setting, func(t *testing.T) {
 				f, task, wt := unreviewedTask(t, "1")
 				f.tells(t, s.settings)
 				f.enter(t, task, worker.OpeningPR{})
 				f.moves(t, task, moveOpened, worker.Reviewing{Review: 1})
 				a := takingTurns(t, reports(mustFix), settlesTheLast(wt, mustFix, "Fix 1"), gathersHere(wt))
-				stop(t, f, func() { f.driveUntilDead(task, a) })
+				c.stop(t, f, func() { f.driveUntilDead(task, a) })
 
 				if err := f.driveWith(task, a); err != nil {
 					t.Fatal(err)
