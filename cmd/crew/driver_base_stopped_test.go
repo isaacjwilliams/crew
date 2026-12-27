@@ -674,7 +674,7 @@ func TestDriverFinishesAStoppedRestackByItsRecord(t *testing.T) {
 }
 
 // A stopped restack whose record doesn't say where the branches are waits for a
-// person, with neither of them moved.
+// person, with neither of them moved, and names the command that only settles it.
 func TestDriverLeavesAStoppedRestackItsRecordDoesntExplain(t *testing.T) {
 	missing := strings.Repeat("1", 40)
 	for name, c := range map[string]struct {
@@ -695,6 +695,11 @@ func TestDriverLeavesAStoppedRestackItsRecordDoesntExplain(t *testing.T) {
 			f.pushFromElsewhere(t, testBranch, "since.go", "package a // since\n")
 		}, says: "origin's " + testBranch + " is at "},
 		"with a rebase this machine doesn't have": {rebased: missing, says: "it made " + missing},
+		"with its branch neither here nor on origin": {then: func(t *testing.T, f testCrew, _ Task) {
+			gitRepo{t, f.worktree()}.git("switch", "-q", "--detach")
+			gitRepo{t, f.repo}.git("update-ref", "-d", "refs/heads/"+testBranch)
+			gitRepo{t, f.origin}.git("update-ref", "-d", "refs/heads/"+testBranch)
+		}, says: testBranch + " is neither here nor on origin. Push it from the machine that has its commits"},
 	} {
 		for _, by := range []string{"crew restack", byCrewDrive} {
 			for where, leave := range awayFromItsBranch {
@@ -709,11 +714,14 @@ func TestDriverLeavesAStoppedRestackItsRecordDoesntExplain(t *testing.T) {
 					}
 					leave(t, f)
 					f.enter(t, task, worker.Observing{})
-					clone := gitRepo{t, f.repo}
-					here, origins, pushes := clone.git("rev-parse", testBranch), f.originsBranch(t), countPushes(t, f)
+					tip := func() string {
+						at, _ := git(f.repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+testBranch)
+						return at
+					}
+					here, origins, pushes := tip(), f.originsBranch(t), countPushes(t, f)
 
 					a := f.drives(t, task)
-					if at := clone.git("rev-parse", testBranch); at != here || f.originsBranch(t) != origins || pushes() > 0 {
+					if at := tip(); at != here || f.originsBranch(t) != origins || pushes() > 0 {
 						t.Errorf("the branch is at %s here and %s on origin after %d pushes, want it left at %s and %s", at, f.originsBranch(t), pushes(), here, origins)
 					}
 					if len(a.started) > 0 {
@@ -721,6 +729,8 @@ func TestDriverLeavesAStoppedRestackItsRecordDoesntExplain(t *testing.T) {
 					}
 					if log := f.driveLog(t); !strings.Contains(log, "waits on a person: ") || !strings.Contains(log, c.says) {
 						t.Errorf("drive.log holds\n%s\nwant it to wait on a person, and say %q", log, c.says)
+					} else if settle := "run crew restack " + task.ID() + " --tick"; !strings.Contains(log, settle) {
+						t.Errorf("drive.log holds\n%s\nwant it to say %q", log, settle)
 					}
 				})
 			}

@@ -185,12 +185,17 @@ func (d driver) bringStoppedRestack(p *Project, stopped Item) error {
 // was stopped in, says how to finish it. It does when the branch here and origin's, in
 // repo as last fetched, are each at the commit the rebase made or where the restack
 // found them: one has the rebase and the other can follow, or neither has and it can
-// be made again. The branch may also be missing here, as on another machine.
+// be made again. The branch may also be missing here, as on another machine. When
+// origin lacks it too, its commits may be on the machine that had the task before.
 func (d driver) checkStoppedRestack(repo string, stopped Item) error {
 	rs, made, branch := stopped.Restack(), rebasedCommit(stopped), d.task.Branch()
 	unclear := func(format string, args ...any) error {
 		id, why := d.task.ID(), fmt.Sprintf(format, args...)
 		return personWait(fmt.Sprintf("crew was stopped in %s's restack, and its record doesn't say how to finish it: %s. Look at both branches, then run crew restack %s --tick: it settles the restack, or says what to do first, and drops no commits", id, why, id))
+	}
+	if !hasBranch(repo, branch) && !gitOK(repo, "show-ref", "--verify", "--quiet", "refs/remotes/origin/"+branch) {
+		id := d.task.ID()
+		return personWait(fmt.Sprintf("crew was stopped in %s's restack, and %s is neither here nor on origin. Push it from the machine that has its commits. If none does, run crew restack %s --tick, which starts it over from its base", id, branch, id))
 	}
 	if branch != rs.Branch {
 		return unclear("it moved %s, and the task's branch is %s now", rs.Branch, branch)
