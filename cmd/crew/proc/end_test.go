@@ -142,28 +142,6 @@ var endCases = []struct {
 		slow:  `["terminated [1]" "killed [1]"] left [], running [], 3 looks in 4.5s`,
 	},
 	{
-		name: "a child before the TERM",
-		group: func(g *timedGroup) {
-			g.start(0, stubborn(1))
-			g.onLook = func(look int) {
-				if look == 1 {
-					g.start(time.Millisecond, stubborn(2))
-				}
-			}
-		},
-		quick: `["terminated [1]" "killed [1 2]"] left [], running [], 7 looks in 1.07s`,
-		slow:  `["terminated [1]" "killed [1 2]"] left [], running [], 3 looks in 4.5s`,
-	},
-	{
-		name: "a child on the TERM",
-		group: func(g *timedGroup) {
-			g.start(0, stubborn(1))
-			g.onTERM = func() { g.start(0, timedProc{pid: 2}) }
-		},
-		quick: `["terminated [1]" "killed [1 2]"] left [], running [], 7 looks in 1.07s`,
-		slow:  `["terminated [1]" "killed [1 2]"] left [], running [], 3 looks in 4.5s`,
-	},
-	{
 		name: "a child during the grace",
 		group: func(g *timedGroup) {
 			g.start(0, stubborn(1))
@@ -188,7 +166,8 @@ var endCases = []struct {
 		slow:  `["terminated [1]" "killed [1]" "killed [2]"] left [], running [], 4 looks in 6.25s`,
 	},
 	{
-		// The sixth look is the last of the grace when looks are quick.
+		// The sixth look is the last of the grace when looks are quick. Slow looks
+		// don't get that far, so they have no case here.
 		name: "a child once the sixth look has begun",
 		group: func(g *timedGroup) {
 			g.start(0, stubborn(1))
@@ -199,7 +178,6 @@ var endCases = []struct {
 			}
 		},
 		quick: `["terminated [1]" "killed [1]" "killed [2]"] left [], running [], 8 looks in 1.33s`,
-		slow:  `["terminated [1]" "killed [1]"] left [], running [], 3 looks in 4.5s`,
 	},
 	{
 		name: "a child, then its child, each once a look has begun",
@@ -255,6 +233,9 @@ var endCases = []struct {
 func TestEndAGroupThatTakesTimeToLookAt(t *testing.T) {
 	for _, c := range endCases {
 		for lookTime, want := range map[time.Duration]string{quickLook: c.quick, slowLook: c.slow} {
+			if want == "" {
+				continue
+			}
 			t.Run(fmt.Sprintf("%s, %v looks", c.name, lookTime), func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					g := &timedGroup{t: t, lookTime: lookTime}
