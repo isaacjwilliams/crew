@@ -142,10 +142,14 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 		}
 		return false, d.lastMove(p)
 	}
-	if worksInWorktree(p) {
+	if lacks, err := d.lacksWorktree(p); err != nil {
+		return false, err
+	} else if lacks {
 		if err := d.needWorktree(); err != nil {
 			return false, err
 		}
+		d.syncWithOrigin() // drive's first sync had no worktree to push from
+		return false, nil
 	}
 	// Before anything the step does: its call starts in the worktree the restack
 	// left, and crew's own moves read the branch.

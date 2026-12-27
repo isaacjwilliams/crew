@@ -3,9 +3,9 @@ package main
 // How the driver makes a task's worktree when it isn't on this machine: the task
 // moved here from another, say, or someone removed the folder
 // (plans/worker-state-machine.md, "Another machine"). A task gets one only when
-// the driver is about to work in it, or a stop or a release needs it to record its
-// move, which names the branch's head there. Until then git works on the task's
-// branch in the project's clone.
+// the driver is about to work in it or has commits to push from it, or a stop or a
+// release needs it to record its move, which names the branch's head there. Until
+// then git works on the task's branch in the project's clone.
 
 import (
 	"cmp"
@@ -28,6 +28,23 @@ func worksInWorktree(p taskPlace) bool {
 	return ongoing && p.over == nil && (!resting || restacking)
 }
 
+// hasFinishedWorktree says whether the worktree the task has on record is on this
+// machine, and its setup here has finished. records are the task's.
+func (d driver) hasFinishedWorktree(p *Project, records []Record) bool {
+	_, unfinished := unfinishedWorktree(records, d.Host)
+	return !unfinished && p.isWorktree(d.task.Worktree())
+}
+
+// lacksWorktree says whether the task at place has something to do that needs its
+// worktree, a push included, and has no finished one here.
+func (d driver) lacksWorktree(place taskPlace) (bool, error) {
+	p, err := d.loadProject(d.task.Project())
+	if err != nil {
+		return false, err
+	}
+	return !d.hasFinishedWorktree(p, place.records) && (worksInWorktree(place) || d.hasWorkToPush(p, place)), nil
+}
+
 // needWorktree makes the task's worktree when it isn't on this machine. When it
 // can't, it fails with a wait, and has lost nothing: the next driver tries again.
 // A worktree that's here is left as it is.
@@ -40,10 +57,10 @@ func (d driver) needWorktree() error {
 	if err != nil {
 		return fail("%v", err)
 	}
-	begun, unfinished := unfinishedWorktree(records, d.Host) // begun is empty with none
-	if !unfinished && p.isWorktree(d.task.Worktree()) {
+	if d.hasFinishedWorktree(p, records) {
 		return nil
 	}
+	begun, unfinished := unfinishedWorktree(records, d.Host) // begun is empty with none
 	held, err := d.worktreeLock(p, d.task)
 	if err != nil {
 		return err
