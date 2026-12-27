@@ -606,8 +606,7 @@ const fixedInDescription = string(OutcomeFixed) + " in the PR description"
 // Clean is the rule for a review that ends a pass, as implementer.md's
 // "Workflow: automated review" step 3 states it: the worker fixed nothing at
 // must fix or should fix for it, and the Claude reviewer reported. A fix to the
-// PR's description alone doesn't count: the next review couldn't read it before
-// the hand-over writes it.
+// PR's description alone doesn't count: it changes no code.
 func (r AutomatedReview) Clean() bool { return !r.fixedMustOrShouldFix() && r.ClaudeReported() }
 
 // fixedMustOrShouldFix: the worker fixed a finding held at must fix or should

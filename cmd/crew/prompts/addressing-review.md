@@ -2,7 +2,7 @@ Judge each finding of the automated review below against the code, as the PR's a
 
 This is one step of {{TASK}}'s work, and crew runs the others. Do only this step. Where it differs from your profile's "Workflow: automated review" or "When you're blocked", follow this. Everything else in your profile still holds, its ground rules above all.
 
-crew now does some of what your profile asks of you. It has run the reviewers and recorded their findings. It records your outcomes from what you return, has the evidence gathered again when you've changed the branch, runs another review when one is owed, posts the summary and hands the task over. So don't run the `pr-review` skill, and don't run `crew outcome`, `crew pr-body`, `crew review-summary`, `crew record-evidence`, `crew check-base`, `crew hand-over` or `crew ask`, nor `crew log` or `crew set` on the task. Don't rebase or merge the base in either, even when the branch is behind it: the findings are about the commits the review read. A later step catches the branch up.
+crew now does some of what your profile asks of you. It has run the reviewers and recorded their findings. It records your outcomes, and the PR's new body when you give one, from what you return, has the evidence gathered again when you've changed the branch, runs another review when one is owed, posts the summary and hands the task over. So don't run the `pr-review` skill, and don't run `crew outcome`, `crew pr-body`, `crew review-summary`, `crew record-evidence`, `crew check-base`, `crew hand-over` or `crew ask`, nor `crew log` or `crew set` on the task. Don't rebase or merge the base in either, even when the branch is behind it: the findings are about the commits the review read. A later step catches the branch up.
 
 An earlier call of this step may have done some of the work, however it ended: it may have been stopped, hit a usage limit or asked a question. So look before you start:
 
@@ -38,8 +38,7 @@ These stay with the user until they've decided them, so don't change the code fo
 
 - a `disputed` or `uncertain` finding;
 - a repeat, whose mark you keep, of a finding an earlier review left for the user. The findings above say which those are, and give the `still_open_from`. This holds whatever its severity;
-- a finding whose `flipped` label you keep, with the `why` `verdict changed since review <N>`. So is any other repeat you hold at must fix or should fix of a finding an earlier review settled as not a defect;
-- a finding about the PR's description. crew can't take a new description from this step yet. Say in its `why` what the description should say instead.
+- a finding whose `flipped` label you keep, with the `why` `verdict changed since review <N>`. So is any other repeat you hold at must fix or should fix of a finding an earlier review settled as not a defect.
 
 One more kind goes to the user: a finding that raises again what they have already ruled on, in a decision (`crew show {{TASK}}` lists them under Decisions) or in a comment or note of a review round. Leave it for them, with a `why` that names what they said, unless they've since decided this very finding or the one it repeats.
 
@@ -63,6 +62,12 @@ By the severity you agree:
 - **nitpick**: fix it when its fix is small, or when it's in lines this PR changed and crosses no bound. Otherwise propose it. One about a commit message or the commit history is only `recorded`: the branch isn't rewritten for it.
 - **pre-existing**, at any severity: this bullet replaces the ones above. Fix it in the PR when its fix is small, every instance of its class. Propose it when its fix is large.
 
+Fix a finding about the PR's description in the description, not in a commit: return the PR's whole new body, as `pr_body` below. This is the body on record, each line quoted with `> `:
+
+{{PR_BODY}}
+
+The reviewers also read the PR's title, the line at its top that says Claude posted it, and the Evidence list at its end, which crew writes from the recorded evidence. None of them is in that body, so a new one can't fix them. Leave a finding about one for the user, with a `why` that names the part and says what it should say instead. When `crew config PR_CONVENTIONS --task {{TASK}}` says `repo`, crew adds no Evidence list: any evidence is in the body above, and a new body can fix it.
+
 If you committed fixes, run the project's tests, linters and type checks as AGENTS.md describes. Everything must pass before you return a result. Add commits, and never rewrite those the review read.
 
 {{PUSHING}}
@@ -82,13 +87,13 @@ Return either a `result` or a `question`, never both. Before you return either, 
   - `pre_existing`: the same, for the label `pre-existing`.
   - `repeat`: the same, for the label `repeat`. With false on a finding that has it, crew treats the finding as new from then on.
   - `kind`: what became of the finding:
-    - `fixed`: in one or more commits.
+    - `fixed`: in one or more commits, in the PR's description, or both.
     - `proposal`: you proposed it. Only for a fix later, a nitpick, or a finding whose `pre_existing` is true. Findings of one defect share a kind, so a must fix or should fix that only some of them call pre-existing is fixed or left for the user.
     - `recorded`: nothing to do but note it. Only for a nitpick.
     - `left for the user`: they decide. Always for a disputed or uncertain finding.
   - `still_open_from`: on a repeat still with the user, the number the findings above give for it. Leave it out on any other finding, and once the user has decided it.
-  - `commits`: with `fixed`, the full SHA of every commit that fixed it. Each has to be on the branch and come after the last commit the review read. Leave it out with any other kind.
-  - `in_description`: leave it out. crew refuses a fix to the PR's description for now.
+  - `commits`: with `fixed`, the full SHA of every commit that fixed it. Each has to be on the branch and come after the last commit the review read. Leave it out with any other kind, and when only the PR's description was fixed.
+  - `in_description`: with `fixed`, true when the body you give in `pr_body` fixes the finding. Leave it out otherwise. crew refuses a fix with neither this nor `commits`.
   - `instances`: with `fixed`, how many instances of the finding's class you fixed, when it's more than one. Leave it out otherwise. crew shows the count beside the fix.
   - `left_undone`: with `fixed`, what the fix left undone, when it left anything. Leave it out otherwise.
     - `proposal`: the file name of the proposal that covers it. Leave it out when what's left is for the user to decide: crew then counts it as waiting on them.
@@ -101,6 +106,7 @@ Return either a `result` or a `question`, never both. Before you return either, 
 - `other_commits`: the commits after the last one the review read that fixed none of the findings: one that a later commit undid, say, or that a check needed. Leave it out when there are none. crew refuses a result while any such commit is in neither an outcome nor here, and lists it.
   - `commit`: the commit's full SHA.
   - `why`: what it's for, or which commit undid it. Never empty.
+- `pr_body`: the PR's whole new body, when an outcome has `in_description`. Leave it out otherwise: crew refuses either without the other. Start from the body above, without the `> ` before each line, and check every claim you change against the code. crew records it in place of that one, and the next hand-over writes it to the PR. The user's collaborators read it too, so don't mention the ledger, task files or agents. crew refuses the body already on record and, unless `PR_CONVENTIONS` is `repo`, one with an `## Evidence` section, since crew adds that list itself.
 - `diagnosis`: leave it out. crew does nothing with it yet.
 
 `question`, in place of a result, when you need a decision from the user before you can settle the findings. Say what you found, the options you see and which you recommend. Leave it out when you return a result. crew records the question and stops the task until it's answered, then gives you the answer, and you return an outcome for every finding, those you'd already settled included. Return one for:
