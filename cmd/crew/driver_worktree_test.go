@@ -319,8 +319,12 @@ func TestDriverPushesOnlyFromAFinishedWorktree(t *testing.T) {
 				if at := f.originsBranch(t); at != want {
 					t.Errorf("origin's branch is at %s, want %s; drive.log holds\n%s", at, want, f.driveLog(t))
 				}
-				if from, _ := os.ReadFile(pushedFrom); string(from) != f.worktree()+"\n" {
-					t.Errorf("crew pushed from %q, want one push, from %s", from, f.worktree())
+				worktree, err := filepath.EvalSymlinks(f.worktree()) // as the hook's pwd gives it
+				if err != nil {
+					t.Fatal(err)
+				}
+				if from, _ := os.ReadFile(pushedFrom); string(from) != worktree+"\n" {
+					t.Errorf("crew pushed from %q, want one push, from %s", from, worktree)
 				}
 			})
 		}

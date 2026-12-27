@@ -212,5 +212,11 @@ func checkAnswered(d driver, records []Record, r worker.Answered) error {
 	}
 	_, err := userDecisions(d.task, records, r.Decided)
 	errs = append(errs, err, checkTakenBack(d.task, records, r.Decided), checkSplitAnswers(d, records, r))
+	evidence := recordedEvidence(records)
+	for _, n := range r.CheckAgain {
+		if _, recorded := evidence[n]; !recorded {
+			refuse("it asks for the check of criterion %d to run again, which has no evidence recorded (check_again)", n)
+		}
+	}
 	return errors.Join(errs...)
 }

@@ -80,7 +80,7 @@ Return either a `result` or a `question`, never both. Before you return either, 
 
 `result`, once every finding is settled:
 
-- `outcomes`: one entry for each finding above, those you matched included. crew refuses a result that leaves one out, gives one twice, or names any other. It records each entry as the finding's verdict and outcome, and decides from them whether another review runs: one does while the pass has a review left and a must fix or should fix was fixed in a commit.
+- `outcomes`: one entry for each finding above, those you matched included. crew refuses a result that leaves one out, gives one twice, or names any other. It records each entry as the finding's verdict and outcome, and decides from them whether another review runs: one does while the pass has a review left and a must fix or should fix was fixed in a commit, unless every such fix was in tests alone (`in_tests`) and the Claude reviewer reported. Then the review is clean, and the pass ends with no review of those fixes.
   - `finding`: the finding's number in the list above, from 1.
   - `same_as`: on a later finding of a defect you matched, the number of an earlier finding of the defect: its first, say. Leave it out on that first one, and on every finding you matched with none. crew then shows the defect once, naming each reviewer. Findings of one defect get the same verdict and the same outcome, so copy every field from the first, word for word: crew refuses them when a field differs, and names it. Only `flipped`, `pre_existing`, `repeat` and `still_open_from` are each finding's own. When one of them repeats a finding still with the user, that one gives `still_open_from`, and the others are left for the user with a `why`.
   - `verdict`: `agree`, `disagree` or `uncertain`, as above.
@@ -95,6 +95,7 @@ Return either a `result` or a `question`, never both. Before you return either, 
     - `left for the user`: they decide. Always for a disputed or uncertain finding.
   - `still_open_from`: on a repeat still with the user, the number the findings above give for it. Leave it out on any other finding, and once the user has decided it.
   - `commits`: with `fixed`, the full SHA of every commit that fixed it. Each has to be on the branch and come after the last commit the review read. Leave it out with any other kind, and when only the PR's description was fixed.
+  - `in_tests`: with `commits`, true when all you changed to fix this finding is tests: test files, or the helpers, fixtures and recorded data that only tests use. Leave it out otherwise. It isn't true of a check that ships with the product, one its users run or that runs in production, even when it's called a test or a check, nor of a fix that also changed anything else in the repo, docs included. A commit you share with another finding's fix doesn't matter: go by what fixed this one. crew takes your word for it when it decides whether another review runs, as above. When a must fix or should fix isn't reviewed again because of it, crew's summary on the PR says so, in a project that has one. crew refuses it without `commits`.
   - `in_description`: with `fixed`, true when the body you give in `pr_body` fixes the finding. Leave it out otherwise. crew refuses a fix with neither this nor `commits`.
   - `instances`: with `fixed`, how many instances of the finding's class you fixed, when it's more than one. Leave it out otherwise. crew shows the count beside the fix.
   - `left_undone`: with `fixed`, what the fix left undone, when it left anything. Leave it out otherwise.
@@ -109,7 +110,7 @@ Return either a `result` or a `question`, never both. Before you return either, 
   - `commit`: the commit's full SHA.
   - `why`: what it's for, or which commit undid it. Never empty.
 - `pr_body`: the PR's whole new body, when an outcome has `in_description`. Leave it out otherwise: crew refuses either without the other. Start from the body above, without the `> ` before each line, and check every claim you change against the code. crew records it in place of that one, and the next hand-over writes it to the PR. The user's collaborators read it too, so don't mention the ledger, task files or agents. crew refuses the body already on record and, unless `PR_CONVENTIONS` is `repo`, one with an `## Evidence` section, since crew adds that list itself.
-- `diagnosis`: why review didn't settle, when crew says below that this is the last review the pass may run and you fixed a must fix or should fix for it in a commit. Leave it out otherwise.
+- `diagnosis`: why review didn't settle, when crew asks for one below. Leave it out otherwise.
 
 `question`, in place of a result, when you need a decision from the user before you can settle the findings. Say what you found, the options you see and which you recommend. Leave it out when you return a result. crew records the question and stops the task until it's answered, then gives you the answer, and you return an outcome for every finding, those you'd already settled included. Return one for:
 

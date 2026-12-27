@@ -1,8 +1,8 @@
 package main
 
 // What the driver does with a call of GatheringEvidence, the step that runs
-// each acceptance criterion's check, and with one of any step that changes no
-// code (worker.ChangesNoCode) but moved the branch or left edits.
+// the acceptance criteria's checks that are due, and with one of any step that
+// changes no code (worker.ChangesNoCode) but moved the branch or left edits.
 
 import (
 	"errors"
@@ -19,6 +19,7 @@ func readGathered(step worker.GatheringEvidence) reading {
 	return readResult(checkGathered, func(got *returned, r worker.Gathered) {
 		got.next = func(d driver) (stepMove, []Payload, error) {
 			var records []Payload
+			criteria := d.task.CriteriaInFull()
 			for _, e := range r.Evidence {
 				records = append(records, &CriterionEvidence{
 					Criterion: e.Criterion,
@@ -26,6 +27,7 @@ func readGathered(step worker.GatheringEvidence) reading {
 					Ran:       e.Ran,
 					Failed:    checkFailed(e),
 					Shows:     strings.TrimSpace(e.Shows),
+					Wording:   criteria[e.Criterion-1], // checkGathered has passed the number
 				})
 			}
 			next, err := d.afterGathering(step, r)
@@ -48,10 +50,10 @@ func headStayed(from, now string) error {
 	return fmt.Errorf("the branch's head moved from %s to %s during the call, and this step changes no code. crew leaves the branch as it is now, so do this step again on that", from, now)
 }
 
-// checkGathered checks what a call says of the criteria's checks: each
-// criterion is there once, says what its check showed, ran unless it's a user
-// check, and ran on the branch's own work as it is here now. Whether a check
-// held is the agent's to say.
+// checkGathered checks what a call says of the criteria's checks: each one that
+// was due is there (checksDue). None is there twice, and each says what its check
+// showed, ran unless it's a user check, and ran on the branch's own work as it is
+// here now. Whether a check held is the agent's to say.
 func checkGathered(d driver, records []Record, r worker.Gathered) error {
 	var errs []error
 	refuse := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
@@ -61,7 +63,7 @@ func checkGathered(d driver, records []Record, r worker.Gathered) error {
 		return errors.New("the brief's ## Acceptance criteria has no '- ' items to record evidence for: return a question that asks for them to be written that way")
 	}
 	userChecked, _ := userChecks(criteria, records)
-	given := Evidence{} // only which criteria the return has, for Gaps
+	given := map[int]bool{}
 	var commits []worker.Commit
 	ranOn := map[worker.Commit][]int{} // the criteria whose evidence names each commit
 	for _, e := range r.Evidence {
@@ -70,11 +72,11 @@ func checkGathered(d driver, records []Record, r worker.Gathered) error {
 			refuse("it gives evidence for criterion %d, but the brief has criteria 1 to %d", n, len(criteria))
 			continue
 		}
-		if _, twice := given[n]; twice {
+		if given[n] {
 			refuse("it gives evidence for criterion %d more than once", n)
 			continue
 		}
-		given[n] = EvidenceItem{}
+		given[n] = true
 		if strings.TrimSpace(e.Shows) == "" {
 			refuse("it doesn't say what criterion %d's check showed, or why it can't run (shows)", n)
 		}
@@ -86,7 +88,19 @@ func checkGathered(d driver, records []Record, r worker.Gathered) error {
 		}
 		ranOn[e.Commit] = append(ranOn[e.Commit], n)
 	}
-	if missing := given.Gaps(len(criteria)); len(missing) > 0 {
+	// These are the checks the call was told of, unless the brief changed meanwhile:
+	// a call that changed the branch's own work enters the step again instead.
+	due, err := checksDue(d.task, records)
+	if err != nil {
+		refuse("crew couldn't tell which checks are due: %w", err)
+	}
+	var missing []int
+	for _, c := range due {
+		if !given[c.criterion] {
+			missing = append(missing, c.criterion)
+		}
+	}
+	if len(missing) > 0 {
 		refuse("it leaves out acceptance criteria %s of %d", numberList(missing), len(criteria))
 	}
 	for _, commit := range commits {
@@ -151,7 +165,6 @@ func (d driver) afterGathering(step worker.GatheringEvidence, r worker.Gathered)
 	if slices.ContainsFunc(r.Evidence, checkFailed) {
 		return stepMove{moveSomeFailed, step.SomeFailed(r)}, nil
 	}
-	// The hand-over tells these moves by how their names begin (moveAllHeld).
 	handOver := stepMove{"AllHeldNoPR", step.AllHeldNoPR(r)} // with the PR open too, when no review comes first
 	switch {
 	case d.task.Get("pr_mode") == "none":
@@ -173,22 +186,25 @@ func (d driver) afterGathering(step worker.GatheringEvidence, r worker.Gathered)
 
 // committedAtStep says whether the branch's own work has changed since the task
 // came to the step it's at: a call committed, or someone did while a question was
-// open, say. Call it with no call still running.
+// open, say. A step that a refused hand-over led to counts from when that hand-over
+// began, since HandingOver doesn't look for a change itself. Call it with no call
+// still running.
 func (d driver) committedAtStep(records []Record) bool {
 	entries := entriesInOrder(records)
-	i := len(entries) - 1
-	for i > 0 && sameStep(records, entries[i-1], entries[i]) {
-		i--
+	at := stayBegan(records, entries)
+	if isRefusal(entries[at].Stepped().Move) {
+		at = stayBegan(records, entries[:at])
 	}
+	came := entries[at]
 	for _, r := range slices.Backward(inOrder(records)) {
-		if r.ID == entries[i].ID {
+		if r.ID == came.ID {
 			break
 		}
 		if r.CallEnded() != nil && r.CallEnded().Head == "" {
 			return true // crew couldn't tell where the call left the branch
 		}
 	}
-	return d.workChangedSince(entries[i].Stepped().Head)
+	return d.workChangedSince(came.Stepped().Head)
 }
 
 // askAboutEdits asks the lead what to do with the uncommitted changes that

@@ -141,7 +141,8 @@ type (
 	// Then is where the task goes when it doesn't.
 	JudgingResolution struct {
 		withPR
-		Then BaseChecked
+		Conflict Conflict // as it was before it was settled
+		Then     BaseChecked
 	}
 	Retargeting struct {
 		withPR
@@ -165,11 +166,12 @@ type (
 		ongoing
 		ReviewOwed bool `json:"review_owed,omitempty"`
 	}
-	// GatheringEvidence runs every criterion's check. ReviewOwed says the
-	// branch holds a change that no review has read and that is owed one: a
-	// FixingEvidence or AddressingSecurity fix, a resolution JudgingResolution
-	// sent for review, or a commit made at a step that changes no code
-	// (Committed) or while the PR waited to open (WorkChanged).
+	// GatheringEvidence runs the check of each criterion with no evidence for the
+	// branch's work as it is now. ReviewOwed says the branch holds a change that
+	// no review has read and that is owed one: a FixingEvidence or
+	// AddressingSecurity fix, a resolution JudgingResolution sent for review, or
+	// a commit made at a step that changes no code (Committed) or while the PR
+	// waited to open (WorkChanged).
 	GatheringEvidence struct {
 		raisable
 		ReviewOwed bool `json:"review_owed,omitempty"`
@@ -341,6 +343,7 @@ func (r ResolvingRestack) ToSettle() Conflict { return r.Conflict }
 func (SecurityReviewing) changesNoCode() {}
 func (GatheringEvidence) changesNoCode() {}
 func (OpeningPR) changesNoCode()         {}
+func (JudgingResolution) changesNoCode() {}
 
 // The steps that wait on someone, then the two that end a task.
 

@@ -23,20 +23,16 @@ const (
 	moveRefusedCriteria = "RefusedCriteria"
 )
 
-// moveAllHeld begins the name of each move out of GatheringEvidence once every
-// criterion's check held. No other move's name begins with it.
-const moveAllHeld = "AllHeld"
-
 // isRefusal is whether the move is a refused hand-over's. Those are the methods
 // of worker.HandingOver named Refused…, and no other step has one.
 func isRefusal(move string) bool { return strings.HasPrefix(move, "Refused") }
 
 // handOver is HandingOver's work, which makes no call: crew hand-over's checks,
-// then the task's whole PR body written from the records, and word of the passes
-// of automated review that ended and the fixes none of them read (tellOfPasses).
-// The task moves to WithUser, or to the step that settles what the checks refused.
-// The base check comes first, so origin has the branch by now, and the PR targets
-// its base.
+// then the task's whole PR body written from the records, and word of the evidence
+// crew kept (tellOfJudgings), the passes of automated review that ended and the
+// fixes none of them read (tellOfPasses). The task moves to WithUser, or to the
+// step that settles what the checks refused. The base check comes first, so origin
+// has the branch by now, and the PR targets its base.
 //
 // GitHub can be slow, so crew writes there without the ledger lock, then checks
 // again. It hands the task over only once a check passes with the body it wrote
@@ -47,7 +43,11 @@ func isRefusal(move string) bool { return strings.HasPrefix(move, "Refused") }
 // leaves the lead to hear it twice, never not at all. When the second check refuses,
 // the comments stay, and the next hand-over edits them and tells the lead.
 //
-// It doesn't mark the PR ready yet.
+// The first hand-over marks the PR ready when it should (marksReady), once
+// nothing refuses it any more. That's the one write to GitHub it makes with the
+// ledger lock held: if it let go of the lock, the records could change meanwhile,
+// and the user would have a ready PR whose hand-over crew then refused. It's safe to
+// repeat, so a driver stopped after it leaves the next one to make the move.
 func (d driver) handOver(step worker.HandingOver) error {
 	if err := d.evidenceOnOrigin(); err != nil {
 		return err
@@ -63,6 +63,10 @@ func (d driver) handOver(step worker.HandingOver) error {
 	}
 	defer held.Close()
 	defer d.unlock()
+	judgingNews, err := d.tellOfJudgings(p)
+	if err != nil {
+		return err
+	}
 	var written prBodyEdit // none yet, which is also what a task with no PR needs
 	var told reviewStanding
 	var news []string // for the lead, of what it told
@@ -83,7 +87,17 @@ func (d driver) handOver(step worker.HandingOver) error {
 			return err
 		}
 		if edit == written && reflect.DeepEqual(now, told) {
-			for _, line := range news {
+			marks, err := d.marksReady()
+			if err != nil {
+				return err
+			}
+			if marks {
+				var said bytes.Buffer
+				if err := p.markPRReady(edit.url, &said); err != nil {
+					return waitOn(said.Bytes(), err)
+				}
+			}
+			for _, line := range slices.Concat(judgingNews, news) {
 				d.recordNews(taskProjectDir(d.task), line)
 			}
 			return d.ownMove(step, stepMove{moveHandedOver, step.HandedOver()}, "")
@@ -105,6 +119,32 @@ func (d driver) handOver(step worker.HandingOver) error {
 	}
 }
 
+// marksReady says whether the hand-over about to be made marks the task's PR
+// ready. Only the first one does, and only when pr_mode is ready: later ones leave
+// the PR as the user has it. GitHub never marks a PR the user closed, so crew
+// doesn't ask it to. The PR stays a draft, for the user to judge, when a review's
+// fixes needed another (needsAnother) and the Claude reviewer never read them: the
+// pass ran out of reviews, or that reviewer couldn't finish the ones after it. Call it
+// with the ledger lock held.
+func (d driver) marksReady() (bool, error) {
+	records, err := d.task.Records()
+	if err != nil {
+		return false, err
+	}
+	if d.task.Get("pr_mode") != "ready" || !d.task.HasOpenPR() || handedOverIn(records) {
+		return false, nil
+	}
+	for _, review := range slices.Backward(recordedReviews(records)) {
+		if review.needsAnother() {
+			return false, nil
+		}
+		if review.ClaudeReported() {
+			break
+		}
+	}
+	return true, nil
+}
+
 // reviewStanding is how automated review of a PR stands: its passes, and the commits
 // no review has read.
 type reviewStanding struct {
@@ -113,10 +153,8 @@ type reviewStanding struct {
 }
 
 // readyToHandOver makes crew hand-over's checks. It gives the body the records give the
-// task's PR, or no edit for a task with none, and how the review of it stands. It also
-// refuses evidence from before a conflict was settled in Resolving
-// (gatheredSinceResolving). crew hand-over lets that through when the call left the
-// branch's own work reading as it did. Call it with the ledger lock held.
+// task's PR, or no edit for a task with none, and how the review of it stands. Call it
+// with the ledger lock held.
 func (d driver) readyToHandOver(p *Project) (edit prBodyEdit, standing reviewStanding, err error) {
 	if err := d.checkReadyForUser(p, d.task); err != nil {
 		return edit, standing, err
@@ -124,9 +162,6 @@ func (d driver) readyToHandOver(p *Project) (edit prBodyEdit, standing reviewSta
 	records, err := d.task.Records()
 	if err != nil {
 		return edit, standing, err
-	}
-	if !gatheredSinceResolving(records) {
-		return edit, standing, refuseEvidence("a conflict was settled since the evidence was gathered", ". Gather it again")
 	}
 	standing.passes = reviewPasses(records)
 	if standing.unread, err = unreadIn(d.task, records); err != nil || d.task.PR() == "" {
@@ -136,28 +171,14 @@ func (d driver) readyToHandOver(p *Project) (edit prBodyEdit, standing reviewSta
 	return edit, standing, err
 }
 
-// gatheredSinceResolving says whether every criterion's check has held since a call
-// last settled a conflict in Resolving. It's true when none ever did. A restack that a
-// call settled, in ResolvingRestack, has to end as a clean one does, so checkEvidence
-// alone decides whether its evidence still counts.
-func gatheredSinceResolving(records []Record) bool {
-	for _, r := range slices.Backward(steppedInOrder(records)) {
-		switch s := r.Stepped(); {
-		case strings.HasPrefix(s.Move, moveAllHeld):
-			return true
-		case s.Step == worker.Resolving{}.Name():
-			return false
-		}
-	}
-	return true
-}
-
 // askAboutRefusedHandOver asks the lead what to do when the hand-over crew just
 // refused was the last of maxRefusals, or was refused for the brief, which only
 // the lead changes. It asks from step, the one the refusal led to, before that
 // step's base check and its call. asked is false when there's nothing to ask.
 func (d driver) askAboutRefusedHandOver(p taskPlace, step worker.Caller) (asked bool, err error) {
-	move := p.entry.Stepped().Move
+	// A commit made since the refusal has the task enter the step again.
+	_, entered := stepBefore(p.records, p.entry)
+	move := entered[0].Stepped().Move
 	if !isRefusal(move) {
 		return false, nil
 	}

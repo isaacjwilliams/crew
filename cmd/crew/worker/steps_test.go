@@ -51,7 +51,7 @@ func TestWhichStepsChangeNoCode(t *testing.T) {
 			got = append(got, c.name)
 		}
 	}
-	want := []string{"security-reviewing", "gathering-evidence", "opening-pr"}
+	want := []string{"security-reviewing", "gathering-evidence", "opening-pr", "judging-resolution"}
 	if !slices.Equal(got, want) {
 		t.Errorf("the steps that change no code are %q, want %q", got, want)
 	}

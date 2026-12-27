@@ -93,7 +93,10 @@ func (d driver) lastMove(p taskPlace) error {
 	if err != nil || over == nil {
 		return err
 	}
-	return d.ownMove(p.step, over.next, "")
+	// This move does without a head crew can't read: crew cleanup may have removed the
+	// worktree and the branch by now.
+	head, _ := branchHead(d.task)
+	return d.ownMoveAt(head, p.step, over.next, "", nil)
 }
 
 // refuseIfOver fails once the task is over. drive then looks at the task again,

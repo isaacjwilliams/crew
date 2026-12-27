@@ -122,7 +122,7 @@ func (p reviewPass) opening() string {
 	switch {
 	case p.summarized:
 		return plural(n, "more automated review") + " of this PR ran since the last summary."
-	case p.afterHandOver || p.last().fixedMustOrShouldFix():
+	case p.afterHandOver || p.last().needsAnother():
 		return plural(n, "automated review") + " ran on this PR."
 	}
 	return plural(n, "automated review") + " ran before this PR was ready for you."
@@ -231,8 +231,8 @@ func (p reviewPass) ended() (how, leaving string) {
 	}
 	switch {
 	case last.Clean():
-		return sentence(theLast) + " came back clean", p.leftUnread()
-	case last.fixedMustOrShouldFix():
+		return sentence(theLast) + " came back clean", p.leftUnread() + p.testFixesUnread()
+	case last.needsAnother():
 		return "Review didn't settle after " + plural(len(p.reviews), "review"), ". The latest fixes haven't been reviewed again"
 	case p.noneReported():
 		return "None could finish", ", so this PR hasn't had an automated review"
@@ -251,9 +251,9 @@ func (p reviewPass) news(task string) string {
 	switch last := p.last(); {
 	case last.Clean():
 		ended = "ended clean"
-	case last.fixedMustOrShouldFix() && len(p.after) > 0:
+	case last.needsAnother() && len(p.after) > 0:
 		ended = "ended while still fixing, and " + reviewList(numbersOf(p.after)) + " ran since"
-	case last.fixedMustOrShouldFix():
+	case last.needsAnother():
 		ended = "ended while still fixing, so no review read the last fixes"
 	case !last.ClaudeReported():
 		ended = "ended incomplete, since the Claude reviewer couldn't finish the last review"
@@ -271,6 +271,32 @@ func (p reviewPass) leftUnread() string {
 	default:
 		return fmt.Sprintf("; %d commits haven't been reviewed as they are now", n)
 	}
+}
+
+// testFixesUnread says that the last review's fixes in tests alone, for a must fix or
+// should fix, have had no review, to follow how a clean one ended. It names their commits,
+// which may hold other fixes too, but not once a rebase has replaced them: the unread
+// commits then name what each one fixed.
+func (p reviewPass) testFixesUnread() string {
+	var commits []string
+	for _, f := range p.last().fixedMustOrShouldFix() {
+		if !f.Outcome.InTests {
+			continue
+		}
+		for _, c := range f.Outcome.Commits {
+			if sha := shortSHA(string(c)); !slices.Contains(commits, sha) {
+				commits = append(commits, sha)
+			}
+		}
+	}
+	if len(commits) == 0 {
+		return ""
+	}
+	named := " (" + strings.Join(commits, ", ") + ")"
+	if p.unread.rebased {
+		named = ""
+	}
+	return ". Fixes made in tests alone for must fix or should fix findings" + named + " haven't been reviewed again"
 }
 
 // noneReported: no reviewer reported in any of the PR's reviews.

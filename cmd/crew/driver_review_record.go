@@ -30,7 +30,7 @@ func (d driver) recordReview(step worker.Reviewing, reviewed worker.Reviewed) er
 	if err != nil {
 		return err
 	}
-	return d.ownMoveWith(step, reviewMove(step, reviewed), "", func(add func(Payload) Record) error {
+	return d.ownMoveAt(head, step, reviewMove(step, reviewed), "", func(add func(Payload) Record) error {
 		review := AutomatedReview{Number: 1, From: from, Fork: fork, Head: head, Read: read, Reviewers: reviewed.Reviewers, Failed: reviewed.Failed,
 			CodexRuns: reviewed.CodexRuns, FindingCount: len(reviewed.Findings)}
 		records, err := d.task.Records()

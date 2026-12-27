@@ -62,7 +62,9 @@ func TestMain(m *testing.M) {
 	}
 	os.Setenv("GIT_CONFIG_COUNT", "3")
 	code := m.Run()
-	os.RemoveAll(startingRepos.dir)
+	for _, dir := range startingFiles {
+		os.RemoveAll(dir)
+	}
 	os.RemoveAll(startingStack.dir)
 	os.Exit(code)
 }

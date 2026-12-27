@@ -100,64 +100,63 @@ func loadThen[S Step](st stored) (S, error) {
 	return then, nil
 }
 
-// withThen is how a step that goes back to another stores it.
-type withThen struct {
-	Then stored `json:"then"`
-}
-
-func marshalThen(then Step) ([]byte, error) {
-	st, err := store(then)
-	if err != nil {
-		return nil, err
-	}
-	return json.Marshal(withThen{st})
-}
-
-func unmarshalThen[S Step](b []byte) (S, error) {
-	var v withThen
-	if err := decode(b, &v); err != nil {
-		var none S
-		return none, err
-	}
-	return loadThen[S](v.Then)
-}
-
-// withConflict is how Resolving stores the conflict it settles, beside the step
-// it goes back to.
+// withConflict is how a step that settles a conflict, or judges how one was
+// settled, stores it beside the step it goes back to.
 type withConflict struct {
 	Conflict Conflict `json:"conflict"`
 	Then     stored   `json:"then"`
 }
 
-func (r Resolving) MarshalJSON() ([]byte, error) {
-	then, err := store(r.Then)
+func marshalConflict(c Conflict, then Step) ([]byte, error) {
+	st, err := store(then)
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(withConflict{r.Conflict, then})
+	return json.Marshal(withConflict{c, st})
 }
 
-func (r *Resolving) UnmarshalJSON(b []byte) (err error) {
+func unmarshalConflict(b []byte) (c Conflict, then BaseChecked, err error) {
 	var v withConflict
+	if err := decode(b, &v); err != nil {
+		return c, nil, err
+	}
+	then, err = loadThen[BaseChecked](v.Then)
+	return v.Conflict, then, err
+}
+
+func (r Resolving) MarshalJSON() ([]byte, error) { return marshalConflict(r.Conflict, r.Then) }
+
+func (r *Resolving) UnmarshalJSON(b []byte) (err error) {
+	r.Conflict, r.Then, err = unmarshalConflict(b)
+	return err
+}
+
+func (j JudgingResolution) MarshalJSON() ([]byte, error) { return marshalConflict(j.Conflict, j.Then) }
+
+func (j *JudgingResolution) UnmarshalJSON(b []byte) (err error) {
+	j.Conflict, j.Then, err = unmarshalConflict(b)
+	return err
+}
+
+// withThen is how Stopped stores the step it goes back to.
+type withThen struct {
+	Then stored `json:"then"`
+}
+
+func (s Stopped) MarshalJSON() ([]byte, error) {
+	then, err := store(s.Then)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(withThen{then})
+}
+
+func (s *Stopped) UnmarshalJSON(b []byte) (err error) {
+	var v withThen
 	if err := decode(b, &v); err != nil {
 		return err
 	}
-	r.Conflict = v.Conflict
-	r.Then, err = loadThen[BaseChecked](v.Then)
-	return err
-}
-
-func (j JudgingResolution) MarshalJSON() ([]byte, error) { return marshalThen(j.Then) }
-
-func (j *JudgingResolution) UnmarshalJSON(b []byte) (err error) {
-	j.Then, err = unmarshalThen[BaseChecked](b)
-	return err
-}
-
-func (s Stopped) MarshalJSON() ([]byte, error) { return marshalThen(s.Then) }
-
-func (s *Stopped) UnmarshalJSON(b []byte) (err error) {
-	s.Then, err = unmarshalThen[Caller](b)
+	s.Then, err = loadThen[Caller](v.Then)
 	return err
 }
 

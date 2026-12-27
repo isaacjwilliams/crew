@@ -11,20 +11,33 @@ import (
 	"iter"
 	"maps"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 )
 
-// AcceptanceCriteria is the first line of each of the task's criteria: the
-// top-level "- " items under ## Acceptance criteria, in order. Nested items and
-// the lines that continue an item aren't criteria of their own.
+// AcceptanceCriteria is the first line of each of the task's criteria.
 func (t Task) AcceptanceCriteria() []string {
+	criteria := t.CriteriaInFull()
+	for i, c := range criteria {
+		criteria[i], _, _ = strings.Cut(c, "\n")
+	}
+	return criteria
+}
+
+// CriteriaInFull is each of the task's criteria: the top-level "- " items under
+// ## Acceptance criteria, in order, each with the lines that continue it. Nested
+// items are among those lines: they aren't criteria of their own.
+func (t Task) CriteriaInFull() []string {
 	var criteria []string
 	for _, l := range strings.Split(t.Section("## Acceptance criteria"), "\n") {
 		if item, ok := strings.CutPrefix(l, "- "); ok {
 			criteria = append(criteria, item)
+		} else if last := len(criteria) - 1; last >= 0 {
+			criteria[last] += "\n" + l
 		}
+	}
+	for i, c := range criteria {
+		criteria[i] = strings.TrimRight(c, "\n")
 	}
 	return criteria
 }
@@ -85,15 +98,13 @@ func (e Evidence) Gaps(n int) []int {
 	return gaps
 }
 
-// Naming is the items that name one of the commits marked true, as
-// "<n> (on <sha>)", in order, or "" when there are none. Records hold the full
-// SHA, so it's cut to 12 characters, as crew show prints it.
-func (e Evidence) Naming(commits map[string]bool) string {
+// Naming is the items of criteria, as "<n> (on <sha>)", or "" when there are
+// none. Records hold the full SHA, so it's cut to 12 characters, as crew show
+// prints it.
+func (e Evidence) Naming(criteria []int) string {
 	var items []string
-	for _, n := range slices.Sorted(maps.Keys(e)) {
-		if commits[e[n].Commit] {
-			items = append(items, fmt.Sprintf("%d (on %s)", n, cut(e[n].Commit, 12)))
-		}
+	for _, n := range criteria {
+		items = append(items, fmt.Sprintf("%d (on %s)", n, cut(e[n].Commit, 12)))
 	}
 	return strings.Join(items, ", ")
 }

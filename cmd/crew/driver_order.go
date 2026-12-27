@@ -10,9 +10,10 @@ import "slices"
 // then timed later than the ones that come after it.
 
 // isDrivers says whether the record is of a kind only the driver writes: the steps
-// a task enters, the calls made there and what its security reviews found.
+// a task enters, the calls made there, what its security reviews found and what it
+// decided of evidence from before a change.
 func (r Record) isDrivers() bool {
-	return r.Stepped() != nil || r.Called() != nil || r.CallEnded() != nil || r.SecurityFindings() != nil
+	return r.Stepped() != nil || r.Called() != nil || r.CallEnded() != nil || r.SecurityFindings() != nil || r.EvidenceJudged() != nil
 }
 
 // isOrdered says whether the record is one of the ordered ones, whichever command

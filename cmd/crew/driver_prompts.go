@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"strconv"
 	"strings"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
@@ -44,7 +45,7 @@ func stepPrompt(p *Project, t Task, step worker.Caller) (string, error) {
 		return "", err
 	}
 	text := string(b)
-	vals := map[string]string{"TASK": t.ID(), "PROJECT": t.Project(), "BASE": t.Base(), "KIND": string(t.Kind()), "PLAN": t.Section("## Plan"), "OBSERVERS_CHANGE": observersChange}
+	vals := map[string]string{"TASK": t.ID(), "PROJECT": t.Project(), "BASE": t.Base(), "KIND": string(t.Kind()), "PLAN": t.Section("## Plan"), "OBSERVERS_CHANGE": observersChange, "MAX_VERDICT": strconv.Itoa(maxVerdictLength)}
 	prText := "pr-text.md"
 	if p.FollowsRepoPRConventions() {
 		prText = "pr-text-repo.md"
@@ -66,6 +67,11 @@ func stepPrompt(p *Project, t Task, step worker.Caller) (string, error) {
 	}
 	if ok {
 		vals["CONFLICT"] = conflictTold(settling.ToSettle(), t.Branch())
+	}
+	if judging, ok := step.(worker.JudgingResolution); ok {
+		if vals["RESOLUTION"], err = resolutionTold(t, judging); err != nil {
+			return "", err
+		}
 	}
 	return fillIn(text, vals), nil
 }
@@ -102,6 +108,7 @@ var computedValues = map[string]func(Task) (string, error){
 		records, err := t.Records()
 		return numbered(securityFindingTexts(records)), err
 	},
+	"CHECKS_DUE":       checksDueTold,
 	"FAILED_CHECKS":    failedChecks,
 	"COMMENTS":         commentsTold,
 	"FINDINGS_WAITING": findingsWaiting,

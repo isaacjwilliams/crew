@@ -88,8 +88,9 @@ func (g GatheringEvidence) SecurityOwed() SecurityReviewing {
 func (OpeningPR) SecurityOwed() SecurityReviewing { return SecurityReviewing{} }
 
 // The branch's own work changed after the call wrote the PR's text, while the PR
-// waited to open. Every check runs on the new work, then a new call writes the
-// text. The new work is owed a review, as for GatheringEvidence.Committed.
+// waited to open. The checks the new work could affect run on it, then a new call
+// writes the text. The new work is owed a review, as for
+// GatheringEvidence.Committed.
 func (OpeningPR) WorkChanged() GatheringEvidence { return GatheringEvidence{ReviewOwed: true} }
 
 // Every criterion's check held, there's no PR yet, and pr_mode isn't none,
@@ -116,13 +117,13 @@ func (g GatheringEvidence) SomeFailed(Gathered) FixingEvidence {
 
 // The branch's own work changed while the task was at the step: its call
 // committed, though the step changes no code, or someone did while a question was
-// open. Every check runs on the new work, which is owed a review as a
-// FixingEvidence fix is.
+// open. The checks the new work could affect run on it, and it's owed a review as
+// a FixingEvidence fix is.
 func (GatheringEvidence) Committed() GatheringEvidence { return GatheringEvidence{ReviewOwed: true} }
 
-// Every fix goes back to have every check run again, so a review only reads a
-// head whose checks hold. A fix that changed the branch's own work is owed a
-// review.
+// Every fix goes back to have the checks it could affect run again, so a review
+// only reads a head whose checks hold. A fix that changed the branch's own work
+// is owed a review.
 func (FixingEvidence) Fixed(Fixed) GatheringEvidence { return GatheringEvidence{ReviewOwed: true} }
 
 // The fix left the branch's own work as it was (a service restarted, say),
@@ -144,16 +145,18 @@ func (s Reviewing) Found(Reviewed) AddressingReview { return AddressingReview{Re
 func (Reviewing) Clean(Reviewed) HandingOver        { return HandingOver{} }                      // no findings, and the Claude reviewer reported
 func (Reviewing) Incomplete(Reviewed) HandingOver   { return HandingOver{} }                      // no findings, and the Claude reviewer failed after its rerun
 
-// The review is clean: nothing was fixed at must or should fix.
+// The review is clean: nothing was fixed at must or should fix, except in tests
+// alone or in the PR's description.
 func (AddressingReview) Clean(ReviewAddressed) HandingOver { return HandingOver{} }
 
-// Something was fixed at must or should fix, and the pass has reviews left.
+// What was fixed at must or should fix needs another review, and the pass has
+// reviews left.
 func (s AddressingReview) ReviewAgain(ReviewAddressed) Reviewing {
 	return Reviewing{Review: s.Review + 1}
 }
 
-// Something was fixed at must or should fix, and the pass has no reviews left.
-// The return holds the diagnosis of why review didn't settle.
+// What was fixed at must or should fix needs another review, and the pass has none
+// left. The return holds the diagnosis of why review didn't settle.
 func (AddressingReview) OutOfBudget(ReviewAddressed) HandingOver { return HandingOver{} }
 
 // The Claude reviewer failed, and nothing was fixed at must or should fix:
@@ -208,24 +211,27 @@ func (Retargeting) Retargeted() HandingOver { return HandingOver{} }
 func (Restacking) Conflicted(c Conflict) ResolvingRestack { return ResolvingRestack{Conflict: c} }
 
 // A resolution goes straight on when no automated review has read the
-// branch, or when it goes back to Reviewing, which reads it anyway. Otherwise
+// branch, when it goes back to Reviewing, which reads it anyway, or when the
+// branch holds only what git makes of the task's work by itself. Otherwise
 // JudgingResolution judges it first.
 func (r Resolving) Resolved(Resolved) BaseChecked { return r.Then }
 func (r Resolving) ResolvedAfterReview(Resolved) JudgingResolution {
-	return JudgingResolution{Then: r.Then}
+	return JudgingResolution{Conflict: r.Conflict, Then: r.Then}
 }
 func (ResolvingRestack) Resolved(Resolved) HandingOver { return HandingOver{} }
-func (ResolvingRestack) ResolvedAfterReview(Resolved) JudgingResolution {
-	return JudgingResolution{Then: HandingOver{}}
+func (r ResolvingRestack) ResolvedAfterReview(Resolved) JudgingResolution {
+	return JudgingResolution{Conflict: r.Conflict, Then: HandingOver{}}
 }
 
 // The resolution needs no review: the task goes on to where it was going.
 func (j JudgingResolution) NoReview(ResolutionJudged) BaseChecked { return j.Then }
 
-// The resolution needs a review: a pass starts, which runs at least one
-// review, as WithUser.ReviewAsked's does. The resolution changed the branch's
-// own work, so every check runs first, and AllHeldForReview sends the task to
-// the review once they hold.
+// A review has to read the branch: the resolution needs one, the branch's own
+// work changed while it was judged, or this machine lacks the commits to judge it
+// by, so there's no verdict. A pass starts, which runs at least one review, as
+// WithUser.ReviewAsked's does. The resolution changed the branch's own work, so
+// the checks it could affect run first, and AllHeldForReview sends the task to the
+// review once they hold.
 func (JudgingResolution) NeedsReview(ResolutionJudged) GatheringEvidence {
 	return GatheringEvidence{ReviewOwed: true}
 }

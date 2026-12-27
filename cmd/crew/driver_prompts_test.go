@@ -31,9 +31,11 @@ func TestStepPromptsExplainEveryField(t *testing.T) {
 	f, task, _ := addressingTask(t, nil, everyKind...)
 	f.failsChecks(t, task, worker.FixingEvidence{}, 2) // which FixingEvidence's prompt gives
 	implemented(t, task)                               // which Observing's gives the purpose of
+	judging := worker.JudgingResolution{Conflict: worker.Conflict{Was: "HEAD"}, Then: worker.HandingOver{}}
+	f.enter(t, task, judging) // whose prompt gives how the branch here was settled
 	for _, step := range []worker.Caller{worker.Implementing{}, worker.Exhaling{}, worker.ProposingSplit{}, worker.Observing{}, worker.AddressingObserver{}, worker.AddressingReview{},
 		worker.SecurityReviewing{}, worker.AddressingSecurity{}, worker.GatheringEvidence{}, worker.FixingEvidence{}, worker.OpeningPR{}, worker.Answering{}, worker.FixingCI{},
-		worker.Resolving{Then: worker.HandingOver{}}, worker.ResolvingRestack{}, worker.Trying{}} {
+		worker.Resolving{Then: worker.HandingOver{}}, worker.ResolvingRestack{}, judging, worker.Trying{}} {
 		t.Run(step.Name(), func(t *testing.T) {
 			prompt := f.stepPrompt(t, task, step)
 			explainsEveryField(t, prompt, step.Call().Schema)
@@ -84,18 +86,24 @@ func explainsEveryField(t *testing.T, prompt string, schema json.RawMessage) {
 	}
 }
 
-// Gathering evidence changes no code. A fresh call is told to carry on from the
-// changes an earlier session left, so the step's own prompt says to leave them
-// until crew's question about them has its answer.
-func TestGatheringEvidenceLeavesUncommittedChangesUntilToldWhatToDo(t *testing.T) {
-	f := newTestCrew(t, "git")
-	prompt := f.stepPrompt(t, f.task(t), worker.GatheringEvidence{})
-	for _, want := range []string{
-		"an earlier session's included, leave them as they are, even if you're told to carry on from them",
-		"When you're given the answer, do what it says.",
-	} {
-		if !strings.Contains(prompt, want) {
-			t.Errorf("the prompt lacks %q", want)
+// Gathering evidence and judging a resolution change no code. A fresh call is told to
+// carry on from the changes an earlier session left, so each step's own prompt says to
+// leave them until crew's question about them has its answer. The files are read as they
+// are, since filling the judge's in takes a settled conflict. One starts its sentence
+// with "Leave", and the other doesn't.
+func TestStepsThatChangeNoCodeLeaveUncommittedChangesUntilToldWhatToDo(t *testing.T) {
+	for _, step := range []worker.Caller{worker.GatheringEvidence{}, worker.JudgingResolution{}} {
+		b, err := prompts.ReadFile("prompts/" + step.Name() + ".md")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{
+			"eave them as they are, even if you're told to carry on from them",
+			"When you're given the answer, do what it says.",
+		} {
+			if !strings.Contains(string(b), want) {
+				t.Errorf("the prompt of %s lacks %q", step.Name(), want)
+			}
 		}
 	}
 }

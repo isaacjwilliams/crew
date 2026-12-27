@@ -91,8 +91,8 @@ func takenUpThrough(entries []Record, step worker.Step) int {
 // answerCommentsAndNotes makes next, the move from the user into Answering, which takes
 // up the user's comments. When notes of the lead's wait, it records a round of them in
 // the same commit, so one call answers them all.
-func (d driver) answerCommentsAndNotes(step worker.Step, next stepMove) error {
-	err := d.ownMoveWith(step, next, "", func(add func(Payload) Record) error {
+func (d driver) answerCommentsAndNotes(head string, step worker.Step, next stepMove) error {
+	err := d.ownMoveAt(head, step, next, "", func(add func(Payload) Record) error {
 		records, err := d.task.Records()
 		if err != nil {
 			return err

@@ -88,6 +88,16 @@ func TestSchemaRefusesANegativeCount(t *testing.T) {
 	}
 }
 
+// TestTheJudgeGivesItsReasonBeforeItDecides checks the order of the fields an agent
+// is asked for, which is the order it writes them in.
+func TestTheJudgeGivesItsReasonBeforeItDecides(t *testing.T) {
+	schema := string(JudgementSchema())
+	reason, decision := strings.Index(schema, `"reason":{`), strings.Index(schema, `"decision":{`)
+	if reason < 0 || decision < reason {
+		t.Errorf("the judge's schema is %s, want the reason before the decision", schema)
+	}
+}
+
 // TestReviewersSchemasRequireEveryFieldOfAReport checks that neither reviewer can
 // leave out a field crew would then read as empty. Codex takes no schema with an
 // optional field, wherever it is, so only the Claude reviewer's return has any.

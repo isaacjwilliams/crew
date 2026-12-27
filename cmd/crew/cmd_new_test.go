@@ -667,6 +667,25 @@ func TestHandOverRefusesTheSameUnderEitherPRConvention(t *testing.T) {
 	}
 }
 
+// Hand-over takes the evidence crew kept for the branch's work, and still refuses
+// what it sent to run again.
+func TestHandOverTakesOnlyTheOldEvidenceCrewKept(t *testing.T) {
+	f, task, sha := prTask(t)
+	f.recordAll(t, task, sha)
+	repo := gitRepo{t, f.worktree()}
+	judged := &EvidenceJudged{Commit: repo.commit("more work", "b.go", "package a\n")}
+	repo.git("push", "-q", "origin", "HEAD:"+testBranch)
+	for n, r := range recordedEvidence(recordsAfter(t, task, 0)) {
+		judged.Verdicts = append(judged.Verdicts, EvidenceVerdict{Criterion: n, Wording: "It works.", Evidence: r.ID, Kept: n != 1, Reason: "b.go isn't tested."})
+	}
+	add(t, task, Record{Payload: judged})
+
+	err := cmdHandOver(f.Crew, []string{testTask})
+	if want := "acceptance criteria 1 (on " + sha[:12] + ") ran on other work than the branch has now"; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("hand-over = %v, want criterion 1's evidence alone refused: %s", err, want)
+	}
+}
+
 // Where a project follows its repo's own PR conventions, hand-over takes a body
 // in the repo's shape, an Evidence section of its own included, and writes it
 // in that project's shape (prBody).

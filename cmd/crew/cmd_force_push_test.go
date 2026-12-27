@@ -122,12 +122,8 @@ func TestForcePushRunsTheHooksInTheTasksWorktree(t *testing.T) {
 	wt := gitRepo{t, f.worktree()}
 	seen := wt.git("rev-parse", "origin/"+testBranch)
 	wt.amend("a.txt", "rebased")
-	t.Setenv("GIT_CONFIG_COUNT", "2") // drops TestMain's core.hooksPath, so hooks run
 	ranIn := filepath.Join(t.TempDir(), "ran-in")
-	hook := "#!/bin/sh\npwd >" + ranIn + "\n"
-	if err := os.WriteFile(filepath.Join(f.repo, ".git", "hooks", "pre-push"), []byte(hook), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	gitHook(t, f.repo, "pre-push", "pwd >"+ranIn)
 	if err := cmdForcePush(f.Crew, []string{testTask, seen}); err != nil {
 		t.Fatalf("crew force-push: %v", err)
 	}
