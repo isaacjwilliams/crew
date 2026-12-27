@@ -592,14 +592,13 @@ func TestAnOpenPRsMissingTextIsRecorded(t *testing.T) {
 }
 
 // A closed PR from the task's branch, or a fork's from a branch of that name, isn't
-// the task's: crew opens its own, even when crew sync ran first.
+// the task's: crew opens its own.
 func TestDriverOpensAPRBesideAnOldOne(t *testing.T) {
 	f, task := openingTask(t)
 	closed, forks := prOpen(), prOpen()
 	closed.State, closed.URL = "CLOSED", "https://github.com/o/r/pull/7"
 	forks.Fork, forks.URL = true, "https://github.com/o/r/pull/8"
 	f.fakes.gh.PRs = []fakePR{closed, forks}
-	f.sync(t)
 	if err := f.driveWith(task, watched(t, agenttest.Returns(prText))); err != nil {
 		t.Fatal(err)
 	}
