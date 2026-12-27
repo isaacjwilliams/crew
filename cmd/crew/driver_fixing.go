@@ -22,6 +22,10 @@ const maxFailedGathers = 3
 // FixingEvidence. No other move does.
 const moveSomeFailed = "SomeFailed"
 
+// moveFixedOutsideCode is the move out of FixingEvidence when the branch's own work
+// is as it was when the checks failed.
+const moveFixedOutsideCode = "FixedOutsideCode"
+
 // readFixed reads the return of step's call. Its check refuses a fix that leads
 // to no move. The check and next share one answer, worked out for whichever asks
 // first. Whether the failed checks hold now is for the next gathering to show.
@@ -55,7 +59,7 @@ func (d driver) afterFixing(step worker.FixingEvidence, r worker.Fixed) (stepMov
 	if strings.TrimSpace(r.Summary) == "" {
 		return stepMove{}, errors.New("the branch's own work is still what the failed checks ran on, and it doesn't say what was done instead of a code change (summary)")
 	}
-	return stepMove{"FixedOutsideCode", step.FixedOutsideCode(r)}, nil
+	return stepMove{moveFixedOutsideCode, step.FixedOutsideCode(r)}, nil
 }
 
 // changedSinceFailing says whether the branch's own work here has changed since

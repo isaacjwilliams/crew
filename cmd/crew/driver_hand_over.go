@@ -33,20 +33,21 @@ func isRefusal(move string) bool { return strings.HasPrefix(move, "Refused") }
 
 // handOver is HandingOver's work, which makes no call: crew hand-over's checks,
 // then the task's whole PR body written from the records, and word of the passes
-// of automated review that ended (tellOfPasses). The task moves to WithUser, or to
-// the step that settles what the checks refused. The base check comes first, so
-// origin has the branch by now, and the PR targets its base.
+// of automated review that ended and the fixes none of them read (tellOfPasses).
+// The task moves to WithUser, or to the step that settles what the checks refused.
+// The base check comes first, so origin has the branch by now, and the PR targets
+// its base.
 //
 // GitHub can be slow, so crew writes there without the ledger lock, then checks
 // again. It hands the task over only once a check passes with the body it wrote
-// last still the one the records give, the passes it told of still as they are
-// there, and the task on its base.
+// last still the one the records give, the passes and the unread fixes it told of
+// still as they are there, and the task on its base.
 //
 // The lead's news is written just before the move: a driver stopped between them
 // leaves the lead to hear it twice, never not at all. When the second check refuses,
 // the comments stay, and the next hand-over edits them and tells the lead.
 //
-// It doesn't tell the user which fixes no review read, or mark the PR ready yet.
+// It doesn't mark the PR ready yet.
 func (d driver) handOver(step worker.HandingOver) error {
 	if err := d.evidenceOnOrigin(); err != nil {
 		return err
@@ -63,8 +64,13 @@ func (d driver) handOver(step worker.HandingOver) error {
 	defer held.Close()
 	defer d.unlock()
 	var written prBodyEdit // none yet, which is also what a task with no PR needs
-	var told []reviewPass  // the passes as crew last told of them
-	var news []string      // for the lead, of those passes
+	// The passes and the unread fixes, now and as crew last told of them.
+	type tellable struct {
+		passes []reviewPass
+		unread unreadFixes
+	}
+	var told tellable
+	var news []string // for the lead, of what it told
 	for {
 		if err := d.lock(); err != nil {
 			return err
@@ -85,8 +91,8 @@ func (d driver) handOver(step worker.HandingOver) error {
 		if err != nil {
 			return err
 		}
-		passes := reviewPasses(records)
-		if edit == written && reflect.DeepEqual(passes, told) {
+		now := tellable{reviewPasses(records), unreadIn(d.task, records)}
+		if edit == written && reflect.DeepEqual(now, told) {
 			for _, line := range news {
 				d.recordNews(taskProjectDir(d.task), line)
 			}
@@ -100,11 +106,11 @@ func (d driver) handOver(step worker.HandingOver) error {
 			}
 			written = edit
 		}
-		if !reflect.DeepEqual(passes, told) {
-			if news, err = d.tellOfPasses(p, passes); err != nil {
+		if !reflect.DeepEqual(now, told) {
+			if news, err = d.tellOfPasses(p, now.passes, now.unread); err != nil {
 				return err
 			}
-			told = passes
+			told = now
 		}
 	}
 }
