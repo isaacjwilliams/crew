@@ -165,6 +165,18 @@ func inTime(t *testing.T) {
 	}
 }
 
+// The script can't share out part of a second, and a limit it ignored would leave a
+// hung test unnamed.
+func TestSideBySideRefusesALimitWithPartOfASecond(t *testing.T) {
+	source := "package a\n\nimport \"testing\"\n\nfunc TestPasses(*testing.T) {}\n"
+	for _, limit := range []string{"1m0.5s", "500ms"} {
+		out, err := goTestSideBySide(t, source, "-timeout", limit)
+		if want := "give -timeout in whole seconds, not " + limit; err == nil || !strings.Contains(out, want) {
+			t.Errorf("with -timeout %s, go test ended with %v, want a failure that says %q:\n%s", limit, err, want, out)
+		}
+	}
+}
+
 // goTestSideBySide runs go test -v with flags, through side-by-side.sh, on a
 // package whose tests are testSource, and returns what it printed.
 func goTestSideBySide(t *testing.T, testSource string, flags ...string) (out string, err error) {

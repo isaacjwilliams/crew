@@ -9,7 +9,8 @@
 #
 # Every process gets the flags go test gives the binary. -timeout's limit is for
 # all of them together: a process that starts late gets what's left of it, so a
-# test that hangs is named before go test gives up on the package.
+# test that hangs is named before go test gives up on the package. It has to be in
+# whole seconds, as bash counts.
 #
 # PART=1/2 runs only half of the package's tests, every second one, and PART=2/2
 # the others. CI's two Macs each run one half.
@@ -42,6 +43,10 @@ deadline=
 for flag; do
   case $flag in
     -test.timeout=0 | -test.timeout=0s) ;;
+    -test.timeout=*.* | -test.timeout=*[!0-9]s) # 1m0.5s, or 500ms
+      echo "side-by-side.sh: give -timeout in whole seconds, not ${flag#*=}" >&2
+      exit 2
+      ;;
     -test.timeout=*)
       limit=${flag#*=} limit=${limit/h/*3600+} limit=${limit/m/*60+}
       deadline=$(($(date +%s) + ${limit%s}))
