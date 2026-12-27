@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
@@ -36,33 +37,27 @@ func changedSinceEvidence(t *testing.T, evidence func(commit string) []worker.Ev
 	return f, task, then, now
 }
 
-// judging has claude judge evidence: says maps a criterion's first words to the
-// answer about it. Any other criterion's check runs again.
-func (f testCrew) judging(t *testing.T, says map[string]string) {
-	t.Helper()
-	answers := map[string]string{}
-	for words, said := range says {
-		answers[words] = claudeSaying(t, said)
-	}
-	other := claudeSaying(t, `{"decision": "RERUN", "reason": "It may have changed."}`)
+// judging has claude judge evidence: says maps a criterion's first words to what
+// claude writes about it. Any other criterion's check runs again.
+func (f testCrew) judging(says map[string]string) {
 	f.fakes.claude.StreamAnswers = func(prompt string) string {
 		_, criterion, _ := strings.Cut(prompt, "# The criterion\n\n")
 		words, _, _ := strings.Cut(criterion, "\n")
-		if said, ok := answers[words]; ok {
+		if said, ok := says[words]; ok {
 			return said
 		}
-		return other
+		return judgement("RERUN", "It may have changed.")
 	}
 }
 
-const skipped = `{"decision": "SKIP", "reason": "It only rewords the guide."}`
+var skipped = judgement("SKIP", "It only rewords the guide.")
 
 // After a change, only the checks it could affect run again. The call is told
 // which those are and why, and one crew refuses doesn't have them judged again.
 // The hand-over takes the evidence crew kept with the new.
 func TestOnlyTheChecksAChangeCouldAffectRunAgain(t *testing.T) {
 	f, task, then, now := changedSinceEvidence(t, checked)
-	f.judging(t, map[string]string{"It pages.": skipped})
+	f.judging(map[string]string{"It pages.": skipped})
 	before := len(recordsAfter(t, task, 0))
 	evidence := checked(now)[1:]
 
@@ -103,7 +98,7 @@ func TestOnlyTheChecksAChangeCouldAffectRunAgain(t *testing.T) {
 // shown what went wrong.
 func TestACheckRunsWhenItsEvidenceCantBeJudged(t *testing.T) {
 	f, task, _, now := changedSinceEvidence(t, evidenceOn)
-	f.judging(t, map[string]string{"It pages.": "I can't tell.", "It sorts.": skipped, "User check: it looks right.": skipped})
+	f.judging(map[string]string{"It pages.": turnEnds("I can't tell."), "It sorts.": skipped, "User check: it looks right.": skipped})
 	before := recordedEvidence(recordsAfter(t, task, 0))
 	f.driveTurns(t, task, takingTurns(t, gathers(checked(now)[:1])))
 
@@ -120,8 +115,8 @@ func TestACheckRunsWhenItsEvidenceCantBeJudged(t *testing.T) {
 	if len(judged) != 1 || !reflect.DeepEqual(*judged[0].EvidenceJudged(), want) {
 		t.Errorf("crew recorded %+v, want one judging, %+v", judged, want)
 	}
-	if log := f.driveLog(t); !strings.Contains(log, "I can't tell.") {
-		t.Errorf("drive.log doesn't hold the judge's answer:\n%s", log)
+	if log := f.driveLog(t); !strings.Contains(log, agent.ErrNoResult.Error()) {
+		t.Errorf("drive.log doesn't say what went wrong:\n%s", log)
 	}
 }
 
@@ -258,7 +253,7 @@ func TestNoCheckIsAskedForWhenNoneIsDue(t *testing.T) {
 func TestAUsersCommentHasAKeptCheckRunAgain(t *testing.T) {
 	f, task, then, now := changedSinceEvidence(t, evidenceOn)
 	f.set(t, task, "auto_review", "no")
-	f.judging(t, map[string]string{"It pages.": skipped, "It sorts.": skipped, "User check: it looks right.": skipped})
+	f.judging(map[string]string{"It pages.": skipped, "It sorts.": skipped, "User check: it looks right.": skipped})
 	if err := task.InsertBefore("## Log", roundsHeading+"\n"); err != nil {
 		t.Fatal(err)
 	}

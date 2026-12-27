@@ -6,10 +6,11 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
 // judgedDiffLimit is how many bytes of diff the judge is given. It can't judge
@@ -61,28 +62,19 @@ func (c *Crew) judgeEvidence(ctx context.Context, criterion, evidence string, ch
 	if err != nil {
 		return false, "", err
 	}
-	answer, err := c.answer(ctx, question{role: agent.EvidenceJudge, prompt: fillIn(string(prompt), map[string]string{
+	answer, err := c.answer(ctx, question{role: agent.EvidenceJudge, schema: worker.JudgementSchema(), prompt: fillIn(string(prompt), map[string]string{
 		"CRITERION": criterion, "EVIDENCE": evidence, "COMMITS": change.commits, "DIFF_IS": change.diffIs, "DIFF": change.diff,
 	})}, evidenceJudgeLimit)
 	if err != nil {
 		return false, "", err
 	}
-	return readJudgement(answer)
-}
-
-// readJudgement reads the judge's answer: one JSON object, whatever is around it.
-func readJudgement(answer string) (keep bool, reason string, err error) {
-	var said struct{ Decision, Reason string }
-	object := answer
-	if from, to := strings.Index(answer, "{"), strings.LastIndex(answer, "}"); from >= 0 && from < to {
-		object = answer[from : to+1]
-	}
-	if err := json.Unmarshal([]byte(object), &said); err != nil {
-		return false, "", fmt.Errorf("the judge answered %q: %w", cut(answer, 200), err)
+	var said worker.Judgement
+	if err := json.Unmarshal([]byte(answer), &said); err != nil {
+		return false, "", err
 	}
 	reason = oneLine(said.Reason)
-	if said.Decision != "SKIP" && said.Decision != "RERUN" || reason == "" {
-		return false, "", fmt.Errorf("the judge answered %q, which lacks a decision or a reason", cut(answer, 200))
+	if reason == "" {
+		return false, "", errors.New("the judge gave no reason")
 	}
 	return said.Decision == "SKIP", reason, nil
 }

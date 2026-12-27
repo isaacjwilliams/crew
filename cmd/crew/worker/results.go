@@ -112,6 +112,10 @@ func Schema[R any]() []byte { return schemaOf(new(Return[R])) }
 // message is a bare CodexReport: Return's fields are each left out at times.
 func CodexSchema() []byte { return schemaOf(new(CodexReport)) }
 
+// JudgementSchema is the JSON Schema the evidence judge's answer is held to: a bare
+// Judgement, since the judge can't ask a question.
+func JudgementSchema() []byte { return schemaOf(new(Judgement)) }
+
 func schemaOf(v any) []byte {
 	r := jsonschema.Reflector{DoNotReference: true, Anonymous: true}
 	s := r.Reflect(v)
@@ -219,6 +223,12 @@ type (
 	CodexReport struct {
 		Report
 		CouldNotReview string `json:"could_not_review"` // "" when it reviewed
+	}
+	// Judgement is the evidence judge's answer: whether a check has to run again
+	// after a change to the branch.
+	Judgement struct {
+		Decision string `json:"decision" jsonschema:"enum=SKIP,enum=RERUN"`
+		Reason   string `json:"reason"`
 	}
 	// Reviewed is what Reviewing's reviewers return between them, which crew
 	// records before any fix. crew puts it together: no agent returns it.

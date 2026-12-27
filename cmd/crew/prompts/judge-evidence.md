@@ -10,8 +10,6 @@ Work it out in this order:
 
 A wrong SKIP shows the user evidence that may be false; a wrong RERUN only costs a rerun. When you can't tell, answer RERUN.
 
-Reply with one line of JSON and nothing else: {"decision": "SKIP" or "RERUN", "reason": "<one or two sentences>"}
-
 # The criterion
 
 {{CRITERION}}
@@ -32,4 +30,4 @@ Reply with one line of JSON and nothing else: {"decision": "SKIP" or "RERUN", "r
 
 # Your answer
 
-The one line of JSON, and nothing else.
+SKIP or RERUN, and your reason in one or two sentences.

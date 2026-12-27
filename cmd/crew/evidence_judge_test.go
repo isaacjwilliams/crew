@@ -7,20 +7,33 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
+
+// judgement is what claude writes when the evidence judge answers with decision
+// and reason.
+func judgement(decision, reason string) string {
+	return resultLine(map[string]any{"subtype": "success", "num_turns": 1, "terminal_reason": "completed",
+		"structured_output": worker.Judgement{Decision: decision, Reason: reason}})
+}
 
 // The judge gets the criterion, its evidence and the whole change, and nothing to
 // act on them with: no tools, no saved session, no customizations and no repo.
 func TestTheJudgeOnlyReadsWhatItsGiven(t *testing.T) {
 	f := newTestCrew(t, "git")
 	claude := &f.fakes.claude
-	claude.StreamSays = claudeSaying(t, `{"decision": "SKIP", "reason": "It only\nrewords the guide."}`)
+	claude.StreamSays = judgement("SKIP", "It only\nrewords the guide.")
 	change := workChange{commits: "1a2b3c4 Reword the guide", diff: "+Pages are sorted.\n", diffIs: "What the diff compares."}
 	keep, reason, err := f.judgeEvidence(context.Background(), "It pages.", "go test -run Page: ok", change)
 	if !keep || reason != "It only rewords the guide." || err != nil {
 		t.Errorf("the judge's answer reads as %v, %q, %v", keep, reason, err)
 	}
 	args := claude.Prints[0]
+	if at := slices.Index(args, "--json-schema"); at < 0 || args[at+1] != string(worker.JudgementSchema()) {
+		t.Errorf("the judge ran with %q, want its answer held to JudgementSchema", args)
+	}
 	want := []string{"--model", "sonnet", "--tools", "", "--disallowedTools", "mcp__*", "--strict-mcp-config", "--safe-mode", "--no-session-persistence"}
 	if options := args[slices.Index(args, "--session-id")+2:]; !slices.Equal(options, want) {
 		t.Errorf("the judge ran with %q, want %q", options, want)
@@ -37,24 +50,17 @@ func TestTheJudgeOnlyReadsWhatItsGiven(t *testing.T) {
 }
 
 // Only a decision with its reason counts as a judgement.
-func TestReadJudgement(t *testing.T) {
-	for name, c := range map[string]struct {
-		answer string
-		keep   bool
-		reason string // "" when it's no judgement
-	}{
-		"kept":                {`{"decision": "SKIP", "reason": "It's untouched."}`, true, "It's untouched."},
-		"to run again":        {`{"decision": "RERUN", "reason": "Its test changed."}`, false, "Its test changed."},
-		"in a code block":     {"```json\n{\"decision\": \"SKIP\", \"reason\": \"It's untouched.\"}\n```", true, "It's untouched."},
-		"no reason":           {`{"decision": "SKIP", "reason": " "}`, false, ""},
-		"another decision":    {`{"decision": "MAYBE", "reason": "It's hard to say."}`, false, ""},
-		"no JSON":             {"SKIP", false, ""},
-		"braces out of order": {"} SKIP {", false, ""},
+func TestAJudgementNeedsItsReason(t *testing.T) {
+	for name, c := range map[string]struct{ says, want string }{
+		"no reason": {judgement("SKIP", " "), "the judge gave no reason"},
+		"no answer": {turnEnds("I can't tell."), agent.ErrNoResult.Error()},
 	} {
 		t.Run(name, func(t *testing.T) {
-			keep, reason, err := readJudgement(c.answer)
-			if keep != c.keep || reason != c.reason || (err == nil) != (c.reason != "") {
-				t.Errorf("readJudgement = %v, %q, %v, want %v, %q", keep, reason, err, c.keep, c.reason)
+			f := newTestCrew(t, "git")
+			f.fakes.claude.StreamSays = c.says
+			keep, _, err := f.judgeEvidence(context.Background(), "It pages.", "ok", workChange{})
+			if keep || err == nil || err.Error() != c.want {
+				t.Errorf("judgeEvidence = %v, %v, want no judgement: %s", keep, err, c.want)
 			}
 		})
 	}
