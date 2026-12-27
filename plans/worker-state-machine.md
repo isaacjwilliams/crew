@@ -227,7 +227,7 @@ A pass goes on through `AddressingReview.ReviewAgain`, and through `GatheringEvi
 - With `REVIEW_SUMMARY` on, the PR gets one summary comment for each pass.
 - With it off, the lead's news says that the pass ended and how. With `REPLY_TO_THREADS` on, each PR comment that asked for the pass also gets one reply: how many reviews ran, how they ended, and what came of the findings.
 
-crew works out the passes from the records (`reviewPasses`): a review belongs to the pass started last before it. So two passes that end before one hand-over are each told of, the first with how the second ended in place of what it left unread, and a review recorded before the driver's first pass is in none. When a pass runs another review after a hand-over, for a gate's fix say, the next hand-over edits what the PR says of it, and with `REVIEW_SUMMARY` off the lead hears how it now stands.
+crew works out the passes from the records (`reviewPasses`): a review belongs to the pass started last before it. So two passes that end before one hand-over are each told of, the first with how the second ended in place of what it left unread, and a review recorded before the driver's first pass is in none. When a pass runs another review after a hand-over, for a gate's fix say, the next hand-over edits what the PR says of it, and of a pass told of together with it. With `REVIEW_SUMMARY` off the lead hears how it now stands.
 
 A driver stopped here leaves the next one to do it again. It finds crew's own comments by their hidden tags and edits them, so the PR holds each once. The lead's news is written just before the move, so a stop between them has the lead hear it twice.
 

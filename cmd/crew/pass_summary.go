@@ -10,9 +10,12 @@ import (
 )
 
 // A reviewPass is a pass of automated review: its reviews so far, oldest first, the
-// task's reviews before and after them, and what a hand-over needs to tell of it.
+// task's reviews before them, and what a hand-over needs to tell of it.
 type reviewPass struct {
-	before, reviews, after []AutomatedReview
+	before, reviews []AutomatedReview
+	// after are the reviews of the passes that followed it before a hand-over told of
+	// it. What's said of it says how they ended too.
+	after []AutomatedReview
 	// asked: the user or a judge asked for it.
 	asked bool
 	// afterHandOver: the task had been handed over when the last of the reviews ran.
@@ -22,8 +25,14 @@ type reviewPass struct {
 	summarized bool
 	// requests are the PR comments that asked for the pass.
 	requests []UserComment
-	// toldReviews is how many of the reviews an earlier hand-over told of.
-	toldReviews int
+	// toldReviews and toldAfter are how many of reviews and after an earlier hand-over
+	// told of.
+	toldReviews, toldAfter int
+}
+
+// isTold says whether an earlier hand-over told of all there is to tell.
+func (p reviewPass) isTold() bool {
+	return len(p.reviews) == p.toldReviews && len(p.after) == p.toldAfter
 }
 
 // summary is the pass's summary, as templates/review-comment.md asks for it. base

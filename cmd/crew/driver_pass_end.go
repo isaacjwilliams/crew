@@ -16,25 +16,33 @@ import (
 // belongs to the pass started last before it. One recorded before any pass
 // started, by a worker with no driver, belongs to none.
 func reviewPasses(records []Record) []reviewPass {
-	var reviews []AutomatedReview
-	place := map[string]int{} // a review's record → its place in reviews
-	for i, r := range wholeReviews(records) {
-		reviews = append(reviews, r.judged())
-		place[r.ID] = i
+	reviews := map[string]AutomatedReview{} // by the review's record
+	for _, r := range wholeReviews(records) {
+		reviews[r.ID] = r.judged()
 	}
 	// A crew hand-over left no step, so it came before the task had a driver, and
 	// before every pass here.
 	handedOver := slices.ContainsFunc(records, func(r Record) bool { return r.Stepped() == nil && handsOver(r) })
 	var passes []reviewPass
-	var steps []Record // so far
+	// The first of the passes that one hand-over tells of together with the last.
+	together := 0
+	// The reviews and the steps so far.
+	var ran []AutomatedReview
+	var steps []Record
 	for _, r := range inOrder(records) {
-		if i, isReview := place[r.ID]; isReview && len(passes) > 0 {
-			pass := &passes[len(passes)-1]
-			if pass.reviews == nil {
-				pass.before = reviews[:i]
+		if review, isReview := reviews[r.ID]; isReview {
+			if last := len(passes) - 1; last >= 0 {
+				pass := &passes[last]
+				if pass.reviews == nil {
+					pass.before = slices.Clone(ran)
+				}
+				pass.reviews = append(pass.reviews, review)
+				pass.afterHandOver = handedOver
+				for i := together; i < last; i++ {
+					passes[i].after = append(passes[i].after, review)
+				}
 			}
-			pass.reviews = append(pass.reviews, reviews[i])
-			pass.afterHandOver = handedOver
+			ran = append(ran, review)
 		}
 		s := r.Stepped()
 		if s == nil {
@@ -54,33 +62,32 @@ func reviewPasses(records []Record) []reviewPass {
 					next.requests = append(next.requests, round.requestComments()...)
 				}
 			}
+			if last := len(passes) - 1; last < 0 || passes[last].isTold() {
+				together = len(passes)
+			}
 			passes = append(passes, next)
 		}
 		if handsOver(r) {
 			handedOver = true
 			for i := range passes {
-				passes[i].toldReviews = len(passes[i].reviews)
+				passes[i].toldReviews, passes[i].toldAfter = len(passes[i].reviews), len(passes[i].after)
 			}
 		}
 		steps = append(steps, r)
-	}
-	for i := range passes {
-		if pass := &passes[i]; pass.reviews != nil {
-			pass.after = reviews[len(pass.before)+len(pass.reviews):]
-		}
 	}
 	return passes
 }
 
 // tellOfPasses tells whoever asked for a pass how it ended, for each of the task's
-// passes that ran a review since the last hand-over. It gives back what the lead is
-// to hear once the task is handed over: how each pass ended, in a project that wants
-// no summary, or else how the ones did whose summary crew gave up on. It's safe to
-// repeat, as when a driver was stopped before the hand-over's move: crew finds its
-// own comments by their tags, and edits them.
+// passes that ran a review since the last hand-over. What the PR says of a pass told
+// of together with one of those is brought up to date too. It gives back what the
+// lead is to hear once the task is handed over: how each pass ended, in a project
+// that wants no summary, or else how the ones did whose summary crew gave up on.
+// It's safe to repeat, as when a driver was stopped before the hand-over's move:
+// crew finds its own comments by their tags, and edits them.
 func (d driver) tellOfPasses(p *Project, passes []reviewPass) (news []string, err error) {
 	for _, pass := range passes {
-		if len(pass.reviews) == pass.toldReviews {
+		if pass.isTold() {
 			continue
 		}
 		var gaveUp []string
@@ -95,7 +102,8 @@ func (d driver) tellOfPasses(p *Project, passes []reviewPass) (news []string, er
 		for _, what := range gaveUp {
 			d.note("a pass of automated review", what)
 		}
-		if len(gaveUp) > 0 || !p.PostsReviewSummary() {
+		leadLearnsHow := !p.PostsReviewSummary() && len(pass.reviews) > pass.toldReviews
+		if len(gaveUp) > 0 || leadLearnsHow {
 			news = append(news, sentences(append([]string{pass.news(d.task.ID())}, gaveUp...)...))
 		}
 	}

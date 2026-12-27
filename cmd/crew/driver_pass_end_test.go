@@ -100,7 +100,7 @@ func TestReviewPasses(t *testing.T) {
 	type pass struct {
 		before, reviews, after, requests []int
 		asked, afterHandOver             bool
-		told                             int
+		told, toldAfter                  int
 	}
 	for name, c := range map[string]struct {
 		history []func(h *history)
@@ -114,6 +114,11 @@ func TestReviewPasses(t *testing.T) {
 			[]pass{{reviews: []int{1}, requests: []int{1, 2}, asked: true}}},
 		"a review after the pass was told of": {[]func(h *history){starts(moveOpened), reviews, handsOver, reviews},
 			[]pass{{reviews: []int{1, 2}, afterHandOver: true, told: 1}}},
+		"a pass after the last was told of": {[]func(h *history){starts(moveOpened), reviews, handsOver, asks(1), reviews},
+			[]pass{{reviews: []int{1}, told: 1}, {before: []int{1}, reviews: []int{2}, requests: []int{1}, asked: true, afterHandOver: true}}},
+		"a review after two passes were told of": {[]func(h *history){asks(1), reviews, starts(moveNeedsReview), reviews, handsOver, reviews},
+			[]pass{{reviews: []int{1}, after: []int{2, 3}, requests: []int{1}, asked: true, told: 1, toldAfter: 1},
+				{before: []int{1}, reviews: []int{2, 3}, asked: true, afterHandOver: true, told: 1}}},
 		"a pass after crew hand-over": {[]func(h *history){reviews, crewHandsOver, asks(1), reviews},
 			[]pass{{before: []int{1}, reviews: []int{2}, requests: []int{1}, asked: true, afterHandOver: true}}},
 	} {
@@ -132,12 +137,42 @@ func TestReviewPasses(t *testing.T) {
 					}
 					requests = append(requests, n)
 				}
-				got = append(got, pass{numbersOf(p.before), numbersOf(p.reviews), numbersOf(p.after), requests, p.asked, p.afterHandOver, p.toldReviews})
+				got = append(got, pass{numbersOf(p.before), numbersOf(p.reviews), numbersOf(p.after), requests, p.asked, p.afterHandOver, p.toldReviews, p.toldAfter})
 			}
 			if !reflect.DeepEqual(got, c.want) {
 				t.Errorf("the passes are %+v, want %+v", got, c.want)
 			}
 		})
+	}
+}
+
+// Once git has merged two clones that each ran a review in the same pass, the pass
+// has both, in the order they ran, whichever clone's lines come first.
+func TestAPassHasTheReviewsOfBothClones(t *testing.T) {
+	var shared passRecords
+	noon := localTime(t, "2026-12-01 12:00")
+	shared.move(t, noon, moveOpened)
+	shared.review(t, noon)
+	shared.move(t, noon, moveNeedsReview)
+	merged := setAfter(nil, shared.testRecords)
+	for _, clone := range []struct {
+		at   string
+		head string
+	}{{"2026-12-01 14:00", "later"}, {"2026-12-01 13:00", "earlier"}} {
+		var its testRecords
+		its.review(t, clone.at, AutomatedReview{Number: 2, From: "h1", Fork: "f1", Head: clone.head, Reviewers: reviewers})
+		merged = append(merged, setAfter(merged[:3], its)...)
+	}
+	passes := reviewPasses(merged)
+	var heads []string
+	for _, r := range passes[len(passes)-1].reviews {
+		heads = append(heads, r.Head)
+	}
+	if want := []string{"earlier", "later"}; !slices.Equal(heads, want) {
+		t.Errorf("the pass has the reviews of %q, want %q", heads, want)
+	}
+	if before := numbersOf(passes[1].before); !slices.Equal(before, []int{1}) {
+		t.Errorf("reviews %v ran before the pass, want review 1", before)
 	}
 }
 
@@ -267,6 +302,35 @@ func TestAPassAJudgeFollowsIsStillToldOf(t *testing.T) {
 			f.wantTold(t, c.want)
 		})
 	}
+}
+
+// The reply to a request says how the judge's pass that followed ended, so it's kept
+// true when that one runs another review. The lead hears only of the pass that did.
+func TestAReplyStaysTrueOfTheJudgesPassToo(t *testing.T) {
+	f, task, wt := handedOverTask(t, "3", 0)
+	f.tells(t, repliesOnly)
+	askedReviewTakenUp(t, task)
+	ranReviews(t, task, wt, 1)
+	f.moves(t, task, "Clean", worker.HandingOver{})
+	f.judgesAConflict(t, task, worker.HandingOver{}, moveNeedsReview)
+	f.drivesToTheUser(t, task, takingTurns(t, gathersHere(wt), reports()), "gathering-evidence", "reviewing")
+	says := func(since string) {
+		t.Helper()
+		want := "1 automated review ran on this PR. It came back clean. " + since
+		reply := f.fakes.gh.Comments[len(f.fakes.gh.Comments)-1].Body
+		if !strings.Contains(reply, want) {
+			t.Errorf("the reply is\n%s\nwant %q in it", reply, want)
+		}
+	}
+	says("Review 2 ran since. It came back clean.")
+	f.wantTold(t, toldOf{[]string{"comment 8: 1 automated review ran on this PR."}, []string{endedClean("review 1"), endedClean("review 2")}})
+
+	fork, head := wt.git("rev-parse", "origin/main"), wt.git("rev-parse", "HEAD")
+	add(t, task, Record{Payload: &AutomatedReview{Number: 3, From: fork, Fork: fork, Head: head, Reviewers: []string{reviewerClaude}}})
+	f.enter(t, task, worker.HandingOver{})
+	f.drivesToTheUser(t, task, takingTurns(t))
+	says("Reviews 2 and 3 ran since. The last came back clean.")
+	f.wantTold(t, toldOf{[]string{"comment 8: 1 automated review ran on this PR."}, []string{endedClean("reviews 2 and 3")}})
 }
 
 // A hand-over with no review by the driver's own passes has nothing to tell.
