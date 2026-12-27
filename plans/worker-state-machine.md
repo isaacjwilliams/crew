@@ -1366,9 +1366,9 @@ func (b Blocked) Answered(string) Caller { return b.Then }
 func (b BaseQuestion) Answered() BaseChecked { return b.Then }
 
 // Outside: crew release, crew followup --now, or a key in crew attach. The
-// step's call runs again, resuming the session. The note is for the worker's
-// next call.
-func (s Stopped) Released(note string) Caller { return s.Then }
+// step's call runs again, resuming the session. A note that comes with it is a
+// record of its own, for the worker's next call.
+func (s Stopped) Released() Caller { return s.Then }
 
 // Outside: crew release, with --to naming one of the steps that made the
 // missing commits, or without it for the step the task was in. That step's

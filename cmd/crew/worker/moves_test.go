@@ -107,7 +107,7 @@ var moves = []move{
 	{JudgingResolution{Then: HandingOver{}}, "NeedsReview", JudgingResolution{Then: HandingOver{}}.NeedsReview(ResolutionJudged{}), GatheringEvidence{ReviewOwed: true}},
 	{Blocked{Question: "q1", Then: Answering{}}, "Answered", Blocked{Question: "q1", Then: Answering{}}.Answered("yes"), Answering{}},
 	{BaseQuestion{Question: "q1", Then: HandingOver{}}, "Answered", BaseQuestion{Question: "q1", Then: HandingOver{}}.Answered(), HandingOver{}},
-	{Stopped{Then: AddressingReview{Review: 2}}, "Released", Stopped{Then: AddressingReview{Review: 2}}.Released("go on"), AddressingReview{Review: 2}},
+	{Stopped{Then: AddressingReview{Review: 2}}, "Released", Stopped{Then: AddressingReview{Review: 2}}.Released(), AddressingReview{Review: 2}},
 	{Trying{}, "Concluded", Trying{}.Concluded(Concluded{}, "goal-lead"), WithReader{Reader: "goal-lead"}},
 	{WithReader{Reader: "goal-lead"}, "Dismissed", WithReader{Reader: "goal-lead"}.Dismissed(), Delivered{}},
 

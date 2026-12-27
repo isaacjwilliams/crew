@@ -235,8 +235,8 @@ func (b Blocked) Answered(answer string) Caller { return b.Then }
 func (b BaseQuestion) Answered() BaseChecked { return b.Then }
 
 // The user releases the task: the step's call runs again, resuming its
-// session. The user's note, if there's one, is for the worker's next call.
-func (s Stopped) Released(note string) Caller { return s.Then }
+// session.
+func (s Stopped) Released() Caller { return s.Then }
 
 // The return has a conclusion, and origin has no branch for the spike. reader is
 // who the report waits on: the goal lead for a goal's spike, else the user.

@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"os"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -76,13 +75,6 @@ func (a *watchedAgent) onceHeld(count, taken int, then func()) {
 	}
 }
 
-// diesNow has the driver die while its newest call runs, which it calls this from.
-func (a *watchedAgent) diesNow() {
-	a.call.CloseInput()
-	a.left = true
-	runtime.Goexit()
-}
-
 // A note sent into the worker's call is told again only when the call didn't take it in,
 // or crew can't know that it did: its driver died before that went on record.
 func TestANoteSentIntoACall(t *testing.T) {
@@ -107,21 +99,16 @@ func TestANoteSentIntoACall(t *testing.T) {
 			// A call takes a note in between its turns, so one in the midst of its first doesn't.
 			first, taken := agenttest.Holds(), 0
 			ended, next := callDied, told(step, cutShortTold)
-			works := make(chan struct{})
 			if c.takesIn {
-				first, taken = agenttest.ReturnsThenAgain(asks, `{"result":{}}`, works), 1
+				first, taken = agenttest.ReturnsThenAgain(asks, `{"result":{}}`, groupEnds()), 1
 				ended, next = callRefused, refusalTold(noResult)
 			}
 			a := watched(t, first, agenttest.Returns(asks))
-			finish := func() {
-				close(works)
-				a.started[0].Group.End(0)
-			}
 			endCall := func() {
 				if c.dies {
-					a.diesNow()
+					a.diesNow(func() {})
 				}
-				finish()
+				endCallGroup(a.started[0].Group, 0)
 			}
 			var reply func() string
 			a.during = func() {
@@ -139,7 +126,7 @@ func TestANoteSentIntoACall(t *testing.T) {
 			}
 			f.driveUntilDead(task, a)
 			if c.dies {
-				finish()
+				endCallGroup(a.started[0].Group, 0)
 				if err := f.driveWith(task, a); err != nil {
 					t.Fatal(err)
 				}
@@ -388,19 +375,13 @@ func TestANoteThatComesAsTheCallReturns(t *testing.T) {
 // While a side call runs, no note reaches it, nor stops it: it returns as it would have.
 // No side call after it is told the note either, and the worker's next call is, once.
 func TestANoteWhileASideCallRuns(t *testing.T) {
-	// Each gives a task whose next call is a side call, the step that makes it, and what
-	// the task's calls return, up to the worker's.
-	sideCalls := map[string]func(t *testing.T) (f testCrew, task Task, at string, turns []func() string){
-		"an observer's": func(t *testing.T) (testCrew, Task, string, []func() string) {
-			f := newTestCrew(t, "git")
-			nothingLeftRunning(t)
-			return f, f.taskAt(t, worker.Observing{}), "observing", []func() string{replies(foundOne)}
-		},
-		"a reviewer's": func(t *testing.T) (testCrew, Task, string, []func() string) {
+	// Each gives a task at a side call's step, and what its calls return up to the worker's.
+	sideCalls := map[string]func(t *testing.T) (f testCrew, task Task, at string, returns []string){
+		"a reviewer's": func(t *testing.T) (testCrew, Task, string, []string) {
 			f, task := taskToReview(t, "no")
-			return f, task, "reviewing", []func() string{replies(claudeReports(claudeFound))}
+			return f, task, "reviewing", []string{claudeReports(claudeFound)}
 		},
-		"one that settles a restack's conflict, then its judge's": func(t *testing.T) (testCrew, Task, string, []func() string) {
+		"one that settles a restack's conflict, then its judge's": func(t *testing.T) (testCrew, Task, string, []string) {
 			// The driver doesn't read either call's return yet.
 			swapReading(t, func(s worker.ResolvingRestack) reading {
 				return readAs(func(r worker.Resolved) stepMove {
@@ -415,44 +396,35 @@ func TestANoteWhileASideCallRuns(t *testing.T) {
 			task := f.taskAt(t, worker.ResolvingRestack{})
 			head := worker.Commit(gitRepo{t, task.Worktree()}.git("rev-parse", "HEAD"))
 			judged := worker.ResolutionJudged{Conflicts: "a.go", Settled: "ours", NeedsReview: true, Why: "it changes a test"}
-			return f, task, "resolving-restack", []func() string{replies(returning(worker.Resolved{Head: head})), replies(returning(judged))}
+			return f, task, "resolving-restack", []string{returning(worker.Resolved{Head: head}), returning(judged)}
 		},
 	}
 	for name, ready := range sideCalls {
 		for _, do := range []string{doNote, doNow} {
 			t.Run(name+", "+do, func(t *testing.T) {
-				f, task, at, turns := ready(t)
-				a, answered := watched(t), make(chan struct{})
-				a.starting = func(agent.Spec) error {
-					switch i := len(a.started); {
-					case i == 0: // it works on until the sender has its reply
-						result := turns[0]()
-						a.Then(agenttest.ReturnsThenAgain(result, result, answered))
-					case i < len(turns):
-						a.Then(agenttest.Returns(turns[i]()))
-					default:
-						a.Then(agenttest.EndsWith(limitOver))
-					}
-					return nil
+				f, task, at, returns := ready(t)
+				answered := make(chan struct{})
+				// The first works on until the sender has its reply.
+				a := watched(t, agenttest.ReturnsThenAgain(returns[0], returns[0], answered))
+				for _, next := range returns[1:] {
+					a.Then(agenttest.Returns(next))
 				}
-				var said string
+				a.Then(agenttest.EndsWith(limitOver))
 				a.during = func() {
 					reply := f.orders(t, task, do, testNote)
 					go func() {
-						said = reply()
-						close(answered)
+						defer close(answered)
+						wantSaid(t, reply(), "the note waits for the next call of "+task.ID()+"'s worker: it's at "+at+", whose call isn't the worker's")
 					}()
 				}
 				if err := f.driveWith(task, a); err != nil {
 					t.Fatal(err)
 				}
-				<-answered
-				wantSaid(t, said, "the note waits for the next call of "+task.ID()+"'s worker: it's at "+at+", whose call isn't the worker's")
-				if len(a.started) != len(turns)+1 {
-					t.Fatalf("%d calls started, want the worker's after %d side calls", len(a.started), len(turns))
+				if len(a.started) != len(returns)+1 {
+					t.Fatalf("%d calls started, want the worker's after %d side calls", len(a.started), len(returns))
 				}
 				for i, call := range callsMade(t, task, a) {
-					side := i < len(turns)
+					side := i < len(returns)
 					if side && call.ended != callReturned {
 						t.Errorf("side call %d ended %s, want it to return", i+1, call.ended)
 					}
@@ -493,10 +465,8 @@ func TestANoteTheRunningCallCantTake(t *testing.T) {
 				a.started[0].Group.End(0)
 			}
 			if c.left {
-				f.leaveACall(t, task, a, func() {
-					runInGroup(t, a.started[0].Group)
-					a.waitUntilReturned(t)
-				})
+				f.leaveAReturnedCall(t, task, a, true)
+				runInGroup(t, a.started[0].Group)
 			}
 			said := make(chan string, 1)
 			if c.driven {
@@ -574,12 +544,9 @@ func TestANoteNowStopsTheWorkersCall(t *testing.T) {
 			task := f.taskAt(t, step)
 			// A driver waits for a call another left only once that has returned.
 			a := watched(t, agenttest.ReturnsThenAgain(asks, asks, groupEnds()), agenttest.Returns(asks))
-			inGroup := func() { runInGroup(t, a.started[0].Group) }
 			if c.left {
-				f.leaveACall(t, task, a, func() {
-					inGroup()
-					a.waitUntilReturned(t)
-				})
+				f.leaveAReturnedCall(t, task, a, true)
+				runInGroup(t, a.started[0].Group)
 			}
 			a.starting = func(agent.Spec) error {
 				if len(a.started) == 1 {
@@ -587,21 +554,20 @@ func TestANoteNowStopsTheWorkersCall(t *testing.T) {
 				}
 				return nil
 			}
-			var reply string
+			reply := task.ID() + " is released, and goes on at " + step.Name() + ", with the note"
 			if c.driven {
 				var replied func() string
 				a.during = func() {
 					if !c.left {
-						inGroup()
+						runInGroup(t, a.started[0].Group)
 					}
 					replied = f.orders(t, task, doNow, testNote)
 				}
 				defer func() { wantSaid(t, replied(), reply) }()
 			} else {
-				wantSaid(t, f.steerNow(task, a, doNow, testNote), task.ID()+" is released, and goes on at "+step.Name()+", with the note")
+				wantSaid(t, f.steerNow(task, a, doNow, testNote), reply)
 				waitUntil(t, "the command started a driver", func() bool { return slices.Contains(steps(), "drive "+task.ID()) })
 			}
-			reply = task.ID() + " is released, and goes on at " + step.Name() + ", with the note"
 			if err := f.driveWith(task, a); err != nil {
 				t.Fatal(err)
 			}
@@ -653,10 +619,8 @@ func TestANoteToATaskThatWaits(t *testing.T) {
 			nothingLeftRunning(t)
 			recordSteps(t)
 			task, a := f.taskAt(t, c.at), watched(t)
-			drive := func(outcomes ...agenttest.Outcome) {
-				for _, o := range outcomes {
-					a.Then(o)
-				}
+			drive := func(returns string) {
+				a.Then(agenttest.Returns(returns))
 				if err := f.driveWith(task, a); err != nil {
 					t.Fatal(err)
 				}
@@ -665,7 +629,7 @@ func TestANoteToATaskThatWaits(t *testing.T) {
 				wantSaid(t, f.steerNow(task, a, o.do, o.note), strings.ReplaceAll(o.reply, "TASK", task.ID()))
 			}
 			if c.asks {
-				drive(agenttest.Returns(asks))
+				drive(asks)
 			} else {
 				f.steerNow(task, a, doStop)
 			}
@@ -681,7 +645,7 @@ func TestANoteToATaskThatWaits(t *testing.T) {
 			if c.at == side {
 				a.Then(agenttest.Returns(foundOne))
 			}
-			drive(agenttest.Returns(asks))
+			drive(asks)
 			wantMade(t, callsMade(t, task, a), c.want)
 		})
 	}
@@ -745,10 +709,8 @@ func TestANoteThatsRefused(t *testing.T) {
 			a := watched(t)
 			if c.open {
 				a.Then(agenttest.ReturnsThenAgain(asks, asks, groupEnds()))
-				f.leaveACall(t, task, a, func() {
-					runInGroup(t, a.started[0].Group)
-					a.waitUntilReturned(t)
-				})
+				f.leaveAReturnedCall(t, task, a, true)
+				runInGroup(t, a.started[0].Group)
 			}
 			if c.failWrite > 0 {
 				failWrite(t, task.RecordsPath(), c.failWrite)

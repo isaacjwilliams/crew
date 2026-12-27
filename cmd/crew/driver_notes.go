@@ -125,9 +125,6 @@ func newWorkersCall(call Record, input agent.Call) *workersCall {
 	return running
 }
 
-// takesNotes says whether a call of the worker's runs that crew can send a note into.
-func (d driver) takesNotes() bool { return d.workersCall != nil && d.workersCall.input != nil }
-
 // sendNote sends a note into the worker's call that runs, and says that it did. The
 // note goes on record first, and waits there until the call takes it in.
 func (d driver) sendNote(note string) (did string, err error) {
@@ -148,13 +145,13 @@ func (d driver) sendNote(note string) (did string, err error) {
 func (d driver) keepNote(note string) (did string, err error) {
 	p, err := d.current()
 	if err != nil {
-		return "", err
+		return "", notSent(note, err)
 	}
 	if err := d.refuseEnded(p); err != nil {
-		return "", err
+		return "", notSent(note, err)
 	}
 	if _, err := d.recordNote(&FollowedUp{Note: note}); err != nil {
-		return "", err
+		return "", notSent(note, err)
 	}
 	caller, calls := p.step.(worker.Caller)
 	_, stopped := p.step.(worker.Stopped)
@@ -181,8 +178,7 @@ func (d driver) noteNow(note string) (did string, err error) {
 	if _, stopped := p.step.(worker.Stopped); !stopped {
 		// A call that's done has a return for the next driver to take first.
 		if p.open == nil || !p.open.Called().Worker || d.pickUpBeforeStop(p) {
-			did, err = d.keepNote(note)
-			return did, notSent(note, err)
+			return d.keepNote(note)
 		}
 		if _, err := d.hold(p, waitingNote(note)...); err != nil {
 			return "", notSent(note, err)
@@ -248,7 +244,7 @@ func notesAtRelease(p taskPlace) string {
 	}
 	notes := "the note"
 	if count > 1 {
-		notes = fmt.Sprintf("%d notes", count)
+		notes = plural(count, "note")
 	}
 	if caller, calls := p.step.(worker.Caller); calls && callsWorker(caller) {
 		return ", with " + notes

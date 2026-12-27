@@ -104,7 +104,7 @@ func (d driver) heedStop(done func() bool) (stopped bool) {
 		if !ok {
 			return false
 		}
-		if o.Do == doNote && d.takesNotes() && !done() {
+		if o.Do == doNote && d.workersCall != nil && d.workersCall.input != nil && !done() {
 			d.inbox.answerNext(d.sendNote(o.Note))
 			continue
 		}
@@ -164,8 +164,7 @@ func (d driver) carryOut(o order) (did string, err error) {
 		did, err = d.release(o.Note)
 		return did, notSent(o.Note, err)
 	case doNote:
-		did, err = d.keepNote(o.Note)
-		return did, notSent(o.Note, err)
+		return d.keepNote(o.Note)
 	case doNow:
 		return d.noteNow(o.Note)
 	}
@@ -363,7 +362,7 @@ func (d driver) release(note string) (did string, err error) {
 	if err := d.needWorktree(); err != nil {
 		return "", fail("%s isn't released, since crew couldn't make its worktree: %v", d.task.ID(), err)
 	}
-	if err := d.ownMove(stopped, stepMove{moveReleased, stopped.Released("")}, "", waitingNote(note)...); err != nil {
+	if err := d.ownMove(stopped, stepMove{moveReleased, stopped.Released()}, "", waitingNote(note)...); err != nil {
 		return "", err
 	}
 	did = fmt.Sprintf("%s is released, and goes on at %s", d.task.ID(), stopped.Then.Name())
