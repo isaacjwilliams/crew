@@ -225,10 +225,11 @@ type (
 		CouldNotReview string `json:"could_not_review"` // "" when it reviewed
 	}
 	// Judgement is the evidence judge's answer: whether a check has to run again
-	// after a change to the branch.
+	// after a change to the branch. The reason comes first, since the judge writes
+	// the fields in order and decides best from a reason it has worked out.
 	Judgement struct {
-		Decision string `json:"decision" jsonschema:"enum=SKIP,enum=RERUN"`
 		Reason   string `json:"reason"`
+		Decision string `json:"decision" jsonschema:"enum=SKIP,enum=RERUN"`
 	}
 	// Reviewed is what Reviewing's reviewers return between them, which crew
 	// records before any fix. crew puts it together: no agent returns it.

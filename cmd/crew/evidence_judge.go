@@ -6,7 +6,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
@@ -16,6 +15,10 @@ import (
 // judgedDiffLimit is how many bytes of diff the judge is given. It can't judge
 // part of a change, so past this the check runs again.
 const judgedDiffLimit = 400_000
+
+// shortestReason is how many bytes a reason needs to say anything. The judge has
+// given "placeholder" as one, which would tell the user nothing.
+const shortestReason = 20
 
 // workChange is how a branch's own work changed from one of its commits to a
 // later one.
@@ -73,8 +76,8 @@ func (c *Crew) judgeEvidence(ctx context.Context, criterion, evidence string, ch
 		return false, "", err
 	}
 	reason = oneLine(said.Reason)
-	if reason == "" {
-		return false, "", errors.New("the judge gave no reason")
+	if len(reason) < shortestReason {
+		return false, "", fmt.Errorf("the judge gave no reason, only %q", reason)
 	}
 	return said.Decision == "SKIP", reason, nil
 }

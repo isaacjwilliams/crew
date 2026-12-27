@@ -33,4 +33,4 @@ A wrong SKIP shows the user evidence that may be false; a wrong RERUN only costs
 
 # Your answer
 
-SKIP or RERUN, and your reason in one or two sentences.
+Your reason, in one or two sentences the user reads, then SKIP or RERUN.
