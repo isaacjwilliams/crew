@@ -221,7 +221,7 @@ func TestHowAPassEnded(t *testing.T) {
 			b.review(sinceLast(2, claude), fixed(SeverityMustFix, "a race"))
 			b.review(sinceLast(3, claude), fixed(SeverityMustFix, "a leak"))
 		},
-			"1 automated review ran on this PR. Review didn't settle after 1 review. Reviews 2 and 3 ran since. Review didn't settle after 2 reviews.\n" + fixedOne,
+			"1 automated review ran on this PR. Review didn't settle after 1 review. Reviews 2 and 3 ran since. Review didn't settle after 2 reviews, so this PR isn't ready yet. The latest fixes haven't been reviewed again.\n" + fixedOne,
 			"ended while still fixing, and reviews 2 and 3 ran since"},
 		"the Claude reviewer failing": {func(b *summaryRecords) { b.review(failing(wholePR(1, claude, codex), claude)) }, nil,
 			"1 automated review ran before this PR was ready for you. The Claude reviewer couldn't finish it, so only Codex has seen the latest fixes.\n",

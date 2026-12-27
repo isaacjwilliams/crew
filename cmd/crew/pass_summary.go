@@ -199,16 +199,15 @@ func (p reviewPass) since() string {
 }
 
 // ending says how the pass ended, and what that leaves unread. A pass that followed
-// it before the hand-over may have read that, so ending then says how that one ended
-// instead.
+// it before the hand-over may have read that, so ending then says how that one ended,
+// and what that leaves unread, instead.
 func (p reviewPass) ending() string {
 	ended, leaving := p.ended()
 	if len(p.after) == 0 {
 		return ended + leaving + "."
 	}
 	since := reviewPass{before: slices.Concat(p.before, p.reviews), reviews: p.after}
-	sinceEnded, _ := since.ended()
-	return ended + ". " + sentence(reviewList(numbersOf(p.after))) + " ran since. " + sinceEnded + "."
+	return ended + ". " + sentence(reviewList(numbersOf(p.after))) + " ran since. " + since.ending()
 }
 
 // ended is how the pass's last review ended, and what that leaves unread, to follow

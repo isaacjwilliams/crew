@@ -20,9 +20,9 @@
      beside the reviewer's where the author changed it. It also names both reviewers of a finding
      that each of them raised. It never says a pass that ran after a hand-over ran before the PR
      was ready: with no earlier summary to follow, that one opens "<N> automated reviews ran on
-     this PR." When another pass followed before the hand-over, it says how that one ended in place
-     of what this one left unread: "Review didn't settle after 3 reviews. Review 4 ran since. It
-     came back clean."
+     this PR." When another pass followed before the hand-over, it says how that one ended, and
+     what that left unread, in place of what this one left unread: "Review didn't settle after 3
+     reviews. Review 4 ran since. It came back clean."
 
      <N> counts every review in this pass, including one whose reviewers failed. When the record
      has a "Summary posted" line before this pass's reviews, open instead of the line below with
