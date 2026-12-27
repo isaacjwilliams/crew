@@ -90,8 +90,8 @@ func aCallEnded(end CallEnded) makesTask {
 	}
 }
 
-// at is a task that has just entered step.
-func at(step worker.Step) makesTask {
+// atStep is a task that has just entered step.
+func atStep(step worker.Step) makesTask {
 	return func(t *testing.T) (testCrew, Task) {
 		f := newTestCrew(t, "git")
 		return f, f.enter(t, implemented(t, f.task(t)), step)
@@ -108,7 +108,7 @@ func withAQuestion(t *testing.T) (testCrew, Task) {
 	return f, task
 }
 
-func answered(t *testing.T) (testCrew, Task) {
+func withAnAnswer(t *testing.T) (testCrew, Task) {
 	f, task := withAQuestion(t)
 	answerOpen(t, task, "The first.")
 	return f, task
@@ -130,8 +130,8 @@ func parentMoved(t *testing.T) (testCrew, Task) {
 	return f, f.enter(t, task, worker.WithUser{})
 }
 
-// since is a task from made that change was made to afterwards.
-func since(made makesTask, change func(t *testing.T, f testCrew, task Task)) makesTask {
+// changedAfter is a task from made that change was made to afterwards.
+func changedAfter(made makesTask, change func(t *testing.T, f testCrew, task Task)) makesTask {
 	return func(t *testing.T) (testCrew, Task) {
 		f, task := made(t)
 		change(t, f, task)
@@ -139,19 +139,19 @@ func since(made makesTask, change func(t *testing.T, f testCrew, task Task)) mak
 	}
 }
 
-// ended is a task from made that was merged or abandoned since.
-func ended(to Status, made makesTask) makesTask {
-	return since(made, func(t *testing.T, _ testCrew, task Task) { end(t, task, to) })
+// endedAs is a task from made that was merged or abandoned since.
+func endedAs(to Status, made makesTask) makesTask {
+	return changedAfter(made, func(t *testing.T, _ testCrew, task Task) { end(t, task, to) })
 }
 
 // paused is a task from made whose project was paused since.
 func paused(made makesTask) makesTask {
-	return since(made, func(t *testing.T, f testCrew, _ Task) { pause(t, f, "p") })
+	return changedAfter(made, func(t *testing.T, f testCrew, _ Task) { pause(t, f, "p") })
 }
 
 // underALimit is a task from made whose project a usage limit holds.
 func underALimit(made makesTask) makesTask {
-	return since(made, func(t *testing.T, f testCrew, _ Task) { f.holdAtALimit(t) })
+	return changedAfter(made, func(t *testing.T, f testCrew, _ Task) { f.holdAtALimit(t) })
 }
 
 // holdAtALimit has the project's calls wait at a usage limit that the last call of
@@ -168,7 +168,7 @@ func (f testCrew) holdAtALimit(t *testing.T) (lift func()) {
 // A tick starts a driver for each task with a move to make, and that driver makes it.
 func TestTickStartsADriverForATaskWithAMoveToMake(t *testing.T) {
 	comments := withARound(Round{Comments: []UserComment{convo("5", "Rename it.")}})
-	stopped := at(worker.Stop(worker.Observing{}))
+	stopped := atStep(worker.Stop(worker.Observing{}))
 	for name, c := range map[string]struct {
 		task makesTask
 		does string // what the driver does first
@@ -190,7 +190,7 @@ func TestTickStartsADriverForATaskWithAMoveToMake(t *testing.T) {
 			f.giveBase(t, task, "main")
 			return f, task
 		}, "ParentMoved"},
-		"an answered question": {answered, moveAnswered},
+		"an answered question": {withAnAnswer, moveAnswered},
 		"a choice about a split": {func(t *testing.T) (testCrew, Task) {
 			f, task, q := proposed(t)
 			answerSplit(t, f, q, "--review")
@@ -209,19 +209,19 @@ func TestTickStartsADriverForATaskWithAMoveToMake(t *testing.T) {
 		"a call crew refused":         {aCallEnded(CallEnded{Outcome: callRefused, Why: "no result"}), "a call"},
 		"a call at a lifted limit":    {aCallEnded(CallEnded{Outcome: callUsageLimited, Until: limitOver.Until}), "a call"},
 		"a return with no move":       {aCallEnded(CallEnded{Outcome: callReturned, Result: []byte(foundOne)}), "Found"},
-		"a step with no call yet":     {at(worker.Observing{}), "a call"},
-		"a merge":                     {ended(Merged, at(worker.WithUser{})), "Merged"},
-		"an abandon":                  {ended(Abandoned, at(worker.Observing{})), "Abandon"},
-		"a merge, paused":             {paused(ended(Merged, at(worker.WithUser{}))), "Merged"},
-		"an abandon, paused":          {paused(ended(Abandoned, at(worker.Observing{}))), "Abandon"},
-		"a merge, at a usage limit":   {underALimit(ended(Merged, at(worker.WithUser{}))), "Merged"},
-		"an abandon, at a limit":      {underALimit(ended(Abandoned, at(worker.Observing{}))), "Abandon"},
-		"a merge once stopped":        {ended(Merged, stopped), "Merged"},
-		"an abandon once stopped":     {ended(Abandoned, stopped), "Abandon"},
+		"a step with no call yet":     {atStep(worker.Observing{}), "a call"},
+		"a merge":                     {endedAs(Merged, atStep(worker.WithUser{})), "Merged"},
+		"an abandon":                  {endedAs(Abandoned, atStep(worker.Observing{})), "Abandon"},
+		"a merge, paused":             {paused(endedAs(Merged, atStep(worker.WithUser{}))), "Merged"},
+		"an abandon, paused":          {paused(endedAs(Abandoned, atStep(worker.Observing{}))), "Abandon"},
+		"a merge, at a usage limit":   {underALimit(endedAs(Merged, atStep(worker.WithUser{}))), "Merged"},
+		"an abandon, at a limit":      {underALimit(endedAs(Abandoned, atStep(worker.Observing{}))), "Abandon"},
+		"a merge once stopped":        {endedAs(Merged, stopped), "Merged"},
+		"an abandon once stopped":     {endedAs(Abandoned, stopped), "Abandon"},
 		"a return, at a usage limit":  {underALimit(aCallEnded(CallEnded{Outcome: callReturned, Result: []byte(foundOne)})), "Found"},
-		"crew's own step, at a limit": {underALimit(at(worker.Restacking{})), "Clean"},
+		"crew's own step, at a limit": {underALimit(atStep(worker.Restacking{})), "Clean"},
 		"its worktree not here": {func(t *testing.T) (testCrew, Task) {
-			f, task := at(worker.Observing{})(t)
+			f, task := atStep(worker.Observing{})(t)
 			f.movesHere(t, task)
 			return f, task
 		}, "a call"},
@@ -252,11 +252,11 @@ func TestTickStartsNoDriverForATaskThatWaits(t *testing.T) {
 		"an open question":        withAQuestion,
 		"a split to choose":       splitToChoose,
 		"a base to be given":      asksForABase,
-		"a split that was chosen": at(worker.SplitChosen{}),
-		"with its reader":         at(worker.WithReader{}),
-		"stopped":                 at(worker.Stop(worker.Observing{})),
-		"delivered":               ended(Merged, at(worker.Delivered{})),
-		"abandoned":               ended(Abandoned, at(worker.Abandoned{})),
+		"a split that was chosen": atStep(worker.SplitChosen{}),
+		"with its reader":         atStep(worker.WithReader{}),
+		"stopped":                 atStep(worker.Stop(worker.Observing{})),
+		"delivered":               endedAs(Merged, atStep(worker.Delivered{})),
+		"abandoned":               endedAs(Abandoned, atStep(worker.Abandoned{})),
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task := made(t)
@@ -277,8 +277,8 @@ func TestTickHoldsADriverBack(t *testing.T) {
 	made := map[string]makesTask{
 		"a round":        withARound(Round{Comments: []UserComment{convo("5", "Rename it.")}}),
 		"a moved parent": parentMoved,
-		"an answer":      answered,
-		"a call to make": at(worker.Observing{}),
+		"an answer":      withAnAnswer,
+		"a call to make": atStep(worker.Observing{}),
 	}
 	for name, ready := range made {
 		t.Run(name+", in a paused project", func(t *testing.T) {
@@ -337,7 +337,7 @@ func TestTickStartsADriverForACallWhoseDriverDied(t *testing.T) {
 // A merge while the driver's call runs: the driver that runs ends it all, and the tick
 // leaves the worktree to it. Once it's gone, a later tick cleans up.
 func TestTickLeavesTheWorktreeOfAMergedTaskToItsDriver(t *testing.T) {
-	f, task := at(worker.Observing{})(t)
+	f, task := atStep(worker.Observing{})(t)
 	held, err := f.driverLock(task)
 	if err != nil {
 		t.Fatal(err)
@@ -361,7 +361,7 @@ func TestTickLeavesTheWorktreeOfAMergedTaskToItsDriver(t *testing.T) {
 }
 
 func TestTickStartsNoDriverBesideAnother(t *testing.T) {
-	f, task := at(worker.Observing{})(t)
+	f, task := atStep(worker.Observing{})(t)
 	held, err := f.driverLock(task)
 	if err != nil {
 		t.Fatal(err)
@@ -375,7 +375,7 @@ func TestTickStartsNoDriverBesideAnother(t *testing.T) {
 
 // The background sessions have no say in a driven task's driver.
 func TestTickStartsADriverWhenItCantListTheSessions(t *testing.T) {
-	f, task := at(worker.Observing{})(t)
+	f, task := atStep(worker.Observing{})(t)
 	brokenListings[0].breaks(f.fakes)
 	f.startsADriver(t, task)
 }
@@ -402,7 +402,7 @@ func TestTickStartsADriverForTheCommentsItReads(t *testing.T) {
 
 // A task crew can't read gets a driver, whose drive.log then says why.
 func TestTickStartsADriverForATaskItCantRead(t *testing.T) {
-	f, task := at(worker.WithUser{})(t)
+	f, task := atStep(worker.WithUser{})(t)
 	addUnchecked(t, task, Stepped{Step: "waiting", Move: "Implemented"})
 	f.startsADriver(t, task)
 }

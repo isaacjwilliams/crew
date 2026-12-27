@@ -75,7 +75,7 @@ func (c *Crew) driverAgent(p *Project) (agent.Agent, error) {
 	if err != nil {
 		return nil, err
 	}
-	as := func(profile agent.Role) claudecode.Options {
+	workerOptions := func(profile agent.Role) claudecode.Options {
 		return claudecode.Options{
 			Profile:         string(profile),
 			PermissionMode:  p.Settings["WORKER_PERMISSION_MODE"],
@@ -88,10 +88,10 @@ func (c *Crew) driverAgent(p *Project) (agent.Agent, error) {
 	return claudecode.New(claudecode.Config{
 		Run: c.claudeRunner(context.Background(), limit{}),
 		Roles: map[agent.Role]claudecode.Options{
-			agent.Implementer: as(agent.Implementer),
-			agent.Reviewer:    as(agent.Reviewer),
+			agent.Implementer: workerOptions(agent.Implementer),
+			agent.Reviewer:    workerOptions(agent.Reviewer),
 			agent.Observer:    observer,
-			"":                as(""),
+			"":                workerOptions(""),
 		},
 		Profiles:  installedAgents(),
 		Subagents: c.subagents(),

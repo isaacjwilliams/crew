@@ -71,6 +71,7 @@ func (c *Crew) steer(t Task, a agent.Agent, o order) (did string, err error) {
 // warning, when it couldn't start.
 func (c *Crew) startDriver(t Task) (started bool) {
 	d := driver{Crew: c, task: t}
+	// By its path: two projects can each have a task with this ID.
 	if err := startDetached(d.driveLog(), "drive", t.Path); err != nil {
 		c.warn("couldn't start %s's driver, so the task waits for the next crew tick: %v", t.ID(), err)
 		return false

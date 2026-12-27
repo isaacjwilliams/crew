@@ -61,7 +61,8 @@ if [[ $# == 0 && -f $HOME/claude-interrupt ]]; then
   kill -"$sig" 0
 fi
 
-# --add-dir and --mcp-config are variadic in the real CLI: a token after their value must be a flag.
+# --add-dir and --mcp-config are variadic in the real CLI: a token after their value must be a flag,
+# or nothing (which defaults to -- here).
 args=("$@") resume="" session="" name="" flags=0
 for ((i = 0; i < ${#args[@]}; i++)); do
   if [[ (${args[i]} == --add-dir || ${args[i]} == --mcp-config) && ${args[i+2]:---} != --* ]]; then
