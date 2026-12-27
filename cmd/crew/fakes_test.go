@@ -926,6 +926,7 @@ type fakeGH struct {
 	Posted    func()
 	Edits     int      // how many times gh edited a comment
 	NoEdits   bool     // gh pr edit fails, of a body or a base, as for an account that can't edit the PR
+	NotReady  bool     // gh pr ready fails, as for an account that can't edit the PR
 	Reactions []string // each reaction crew added, as "EYES IC_5": its content and its comment's node ID
 	Opened    []string // the PRs gh pr view --web opened in the browser
 	Browser   string   // the browser gh's config names, which gh config get browser prints
@@ -1081,7 +1082,8 @@ func (g *fakeGH) run(args []string, dir string, stdin io.Reader, stdout, stderr 
 	_, editingBody := match(args, "pr", "edit", "*", "--body-file", "-")
 	retarget, retargeting := match(args, "pr", "edit", "*", "--base", "*")
 	editing := editingBody || retargeting // args[2] is the PR either way
-	if !list && !viewing && !browsing && !editing {
+	_, readying := match(args, "pr", "ready", "*")
+	if !list && !viewing && !browsing && !editing && !readying {
 		return false, nil
 	}
 	for i, pr := range g.PRs {
@@ -1093,6 +1095,17 @@ func (g *fakeGH) run(args []string, dir string, stdin io.Reader, stdout, stderr 
 			return true, json.NewEncoder(stdout).Encode(pr.fields(strings.Split(view[1], ",")))
 		case browsing && pr.URL == browse[0]:
 			g.Opened = append(g.Opened, pr.URL)
+			return true, nil
+		case readying && pr.URL == args[2]:
+			if pr.State != "OPEN" {
+				fmt.Fprintf(stderr, "X Pull request %s is closed. Only draft pull requests can be marked as \"ready for review\"\n", pr.URL)
+				return true, fakeExit(1)
+			}
+			if g.NotReady {
+				fmt.Fprintln(stderr, "GraphQL: Resource not accessible by integration (markPullRequestReadyForReview)")
+				return true, fakeExit(1)
+			}
+			g.PRs[i].Draft = false
 			return true, nil
 		case editing && pr.URL == args[2]:
 			if g.NoEdits {
@@ -1108,7 +1121,7 @@ func (g *fakeGH) run(args []string, dir string, stdin io.Reader, stdout, stderr 
 			return true, err
 		}
 	}
-	if viewing || browsing || editing {
+	if viewing || browsing || editing || readying {
 		fmt.Fprintf(stderr, "no pull requests found for %s\n", args[2])
 		return true, fakeExit(1)
 	}

@@ -46,14 +46,30 @@ func unreviewedTask(t *testing.T, limit string) (testCrew, Task, gitRepo) {
 	t.Helper()
 	nothingLeftRunning(t)
 	f, task, sha := prTask(t)
+	f.fakes.gh.Comments = []fakeComment{{ID: 5, Login: "isaac"}, {ID: 8, Login: "isaac"}, {ID: 9, Login: "isaac"}}
+	f.recordAll(t, task, sha)
+	f.claudeReviews(t, task, limit)
+	return f, task, gitRepo{t, f.worktree()}
+}
+
+// firstRunTask is openingTask's, with pr_mode ready and a pass of up to limit reviews,
+// by Claude alone.
+func firstRunTask(t *testing.T, limit string) (testCrew, Task, gitRepo) {
+	t.Helper()
+	f, task := openingTask(t)
+	f.claudeReviews(t, task, limit)
+	return f, task, gitRepo{t, f.worktree()}
+}
+
+// claudeReviews has each of the task's passes run up to limit reviews, by Claude
+// alone, and its first hand-over mark the PR ready.
+func (f testCrew) claudeReviews(t *testing.T, task Task, limit string) {
+	t.Helper()
 	f.fakes.onSleep = time.Sleep // the reviewer's call waits its turn at the ledger lock
 	f.fakes.gh.Login = "isaac"
-	f.fakes.gh.Comments = []fakeComment{{ID: 5, Login: "isaac"}, {ID: 8, Login: "isaac"}, {ID: 9, Login: "isaac"}}
 	f.setting(t, "CODEX_REVIEW=no")
-	f.recordAll(t, task, sha)
 	f.setting(t, "AUTO_REVIEWS="+limit)
 	f.set(t, task, "auto_review", "yes", "pr_mode", "ready")
-	return f, task, gitRepo{t, f.worktree()}
 }
 
 // asked records a round with the user's requests for a review.
@@ -180,6 +196,43 @@ func TestEachEndOfAPassIsHandedOver(t *testing.T) {
 				t.Errorf("the task made the moves\n%q\nwant\n%q", got, want)
 			}
 			wantReviews(t, task, wt, "1: work", "2: work", "3: work", "4: Fix 1")
+		})
+	}
+}
+
+// A first run's pass ends as a requested one does, with the task handed over and
+// nothing asked. Its PR is marked ready, unless the pass ran out of reviews while
+// still fixing. What the pass fixed leaves the evidence stale, so the hand-over is
+// refused once and the evidence gathered again.
+func TestEachEndOfAFirstRunsPassIsHandedOver(t *testing.T) {
+	for name, c := range map[string]struct {
+		limit string
+		turns func(wt gitRepo) []func() string // after the PR's text
+		calls []string
+		moves []string
+		draft bool
+	}{
+		"clean": {"2",
+			func(wt gitRepo) []func() string {
+				return []func() string{reports(mustFix), settles(wt, mustFix, "Fix 1"), reports(), gathersHere(wt)}
+			},
+			[]string{"reviewing", "addressing-review", "reviewing", "gathering-evidence"},
+			[]string{"Found", "ReviewAgain", "Clean"}, false},
+		"out of budget": {"1",
+			func(wt gitRepo) []func() string {
+				return []func() string{reports(mustFix), settlesTheLast(wt, mustFix, "Fix 1"), gathersHere(wt)}
+			},
+			[]string{"reviewing", "addressing-review", "gathering-evidence"},
+			[]string{"Found", "OutOfBudget"}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, wt := firstRunTask(t, c.limit)
+			turns := append([]func() string{func() string { return prText }}, c.turns(wt)...)
+			f.drivesToTheUser(t, task, takingTurns(t, turns...), append([]string{"opening-pr"}, c.calls...)...)
+			wantMoves(t, task, slices.Concat([]string{moveOpened}, c.moves, []string{"RefusedEvidence", "AllHeldNoPR", moveHandedOver})...)
+			if draft := f.fakes.gh.PRs[0].Draft; draft != c.draft {
+				t.Errorf("the PR is a draft: %t, want %t", draft, c.draft)
+			}
 		})
 	}
 }

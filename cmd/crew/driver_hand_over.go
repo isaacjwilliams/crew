@@ -47,7 +47,11 @@ func isRefusal(move string) bool { return strings.HasPrefix(move, "Refused") }
 // leaves the lead to hear it twice, never not at all. When the second check refuses,
 // the comments stay, and the next hand-over edits them and tells the lead.
 //
-// It doesn't mark the PR ready yet.
+// The first hand-over marks the PR ready when it should (marksReady), once
+// nothing refuses it any more. That's the one write to GitHub it makes with the
+// ledger lock held: if it let go of the lock, the records could change meanwhile,
+// and the user would have a ready PR whose hand-over crew then refused. It's safe to
+// repeat, so a driver stopped after it leaves the next one to make the move.
 func (d driver) handOver(step worker.HandingOver) error {
 	if err := d.evidenceOnOrigin(); err != nil {
 		return err
@@ -83,6 +87,16 @@ func (d driver) handOver(step worker.HandingOver) error {
 			return err
 		}
 		if edit == written && reflect.DeepEqual(now, told) {
+			marks, err := d.marksReady()
+			if err != nil {
+				return err
+			}
+			if marks {
+				var said bytes.Buffer
+				if err := p.markPRReady(edit.url, &said); err != nil {
+					return waitOn(said.Bytes(), err)
+				}
+			}
 			for _, line := range news {
 				d.recordNews(taskProjectDir(d.task), line)
 			}
@@ -103,6 +117,32 @@ func (d driver) handOver(step worker.HandingOver) error {
 			told = now
 		}
 	}
+}
+
+// marksReady says whether the hand-over about to be made marks the task's PR
+// ready. Only the first one does, and only when pr_mode is ready: later ones leave
+// the PR as the user has it. GitHub never marks a PR the user closed, so crew
+// doesn't ask it to. The PR stays a draft, for the user to judge, when the Claude
+// reviewer never read the last fix made at must fix or should fix: the pass ran out
+// of reviews, or that reviewer couldn't finish the ones after it. Call it with the
+// ledger lock held.
+func (d driver) marksReady() (bool, error) {
+	records, err := d.task.Records()
+	if err != nil {
+		return false, err
+	}
+	if d.task.Get("pr_mode") != "ready" || !d.task.HasOpenPR() || handedOverIn(records) {
+		return false, nil
+	}
+	for _, review := range slices.Backward(recordedReviews(records)) {
+		if review.fixedMustOrShouldFix() {
+			return false, nil
+		}
+		if review.ClaudeReported() {
+			break
+		}
+	}
+	return true, nil
 }
 
 // reviewStanding is how automated review of a PR stands: its passes, and the commits
