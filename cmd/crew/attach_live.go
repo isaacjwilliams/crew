@@ -50,6 +50,7 @@ type attachView struct {
 	lastNote     string     // the last thing crew wrote there: a line that starts with its time, and any after it
 	notedAt      time.Time  // when that was, by the file: its line gives only the minute, in local time
 	transcript   callTranscript
+	answers      []string // what came of each command, which is on no file to read again
 	problems     []string // why it couldn't read all there is, at the latest beat
 	lastProblems []string // and at the one before
 
@@ -138,9 +139,8 @@ func (m *attachView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m *attachView) read(answer ...string) {
 	m.lastProblems, m.problems = m.problems, nil
 	read := m.readCalls()
-	for _, line := range answer {
-		m.transcript.crewSaid(line)
-	}
+	m.transcript.crewSaid(answer...)
+	m.answers = append(m.answers, answer...)
 	if read {
 		m.transcript.stands(m.standing())
 	}
@@ -183,10 +183,11 @@ func (m *attachView) readCalls() bool {
 func (m *attachView) follows(call Record) bool { return call.ID == m.call.ID }
 
 // startOver empties the transcript, for the view to open afresh. What it can't
-// read is then told again.
+// read is then told again, and what came of the user's commands stays, at the top.
 func (m *attachView) startOver() {
 	m.call, m.output, m.logOffset = Record{}, callOutput{}, 0
 	m.transcript, m.lastProblems = callTranscript{}, nil
+	m.transcript.crewSaid(m.answers...)
 	m.opened, m.atEnd = false, true
 }
 

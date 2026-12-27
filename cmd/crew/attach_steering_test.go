@@ -327,6 +327,18 @@ func TestTheLiveViewKeepsWhatCameOfACommand(t *testing.T) {
 	}
 }
 
+// What came of a command is on no file, so the view keeps it when it starts its
+// transcript over.
+func TestTheLiveViewKeepsWhatCameOfACommandWhenACallGoesOffTheRecord(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Implementing{})
+	m := f.steeringView(task, watched(t))
+	m.Update(steered{did: "it's released", warnings: []string{"a warning"}})
+	f.putsBack(t, task, func() { m.Update(beat{}) })
+	m.Update(beat{})
+	wantAnswer(t, m, "it's released", "a warning")
+}
+
 // A note needn't be typed again when its command failed, or when the driver never said
 // what it did.
 func TestUpBringsBackTheLastNote(t *testing.T) {
