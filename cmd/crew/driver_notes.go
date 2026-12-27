@@ -199,10 +199,14 @@ func noteNowFailed(note string, err error) error {
 }
 
 // notSent adds to err, which refuses an order with a note, that the note is nowhere on
-// record. An order without one is refused with err as it is.
+// record, unless crew couldn't take it back off. An order without one is refused with err
+// as it is.
 func notSent(note string, err error) error {
 	if err == nil || note == "" {
 		return err
+	}
+	if _, left := errors.AsType[notPutBack](err); left {
+		return fail("%s. So the note is still there, and the worker may be told it", strings.TrimSuffix(err.Error(), "."))
 	}
 	return fail("%s. The note wasn't sent", strings.TrimSuffix(err.Error(), "."))
 }
@@ -214,7 +218,7 @@ func (d driver) recordNote(note *FollowedUp) (recorded Record, err error) {
 		return nil
 	})
 	if err != nil {
-		return Record{}, fail("crew couldn't record the note: %v", err)
+		return Record{}, fail("crew couldn't record the note: %w", err)
 	}
 	return recorded, nil
 }

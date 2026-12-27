@@ -699,15 +699,18 @@ func TestAFreshCallIsToldOfTheRoundsBeforeTheNote(t *testing.T) {
 }
 
 // A note crew refuses is nowhere on record, and the sender is told so. Only one whose
-// stop held may be on record by the time its release is refused.
+// stop held may be on record by the time its release is refused, or one that crew can
+// neither commit nor take back off.
 func TestANoteThatsRefused(t *testing.T) {
 	step := worker.AddressingObserver{}
 	const cantRecord = "crew couldn't record the note: the write didn't land. The note wasn't sent"
+	const leftThere = "WHY\ncrew couldn't put RECORDS back as it was: the write didn't land. So the note is still there, and the worker may be told it"
 	for name, c := range map[string]struct {
 		at        worker.Step
 		open      bool // a dead driver left the worker's call running
 		do, note  string
 		failWrite int // which write of the task's records fails, if any
+		noCommit  bool
 		refused   string
 		onRecord  []string
 	}{
@@ -721,6 +724,12 @@ func TestANoteThatsRefused(t *testing.T) {
 			refused: "TASK isn't held: it goes on from " + step.Name() + ", since crew couldn't record the stop: the write didn't land. The note wasn't sent"},
 		"for now, once the stop holds": {at: step, open: true, do: doNow, note: testNote, failWrite: 3,
 			refused: "TASK goes no further: crew couldn't record its move from stopped: the write didn't land. The note is on record, and waits for the worker's next call", onRecord: []string{"waits"}},
+		"that crew can't take back off": {at: step, do: doNote, note: testNote, noCommit: true, failWrite: 2,
+			refused: "crew couldn't record the note: " + leftThere, onRecord: []string{"waits"}},
+		"for now, that crew can't take back off": {at: step, open: true, do: doNow, note: testNote, noCommit: true, failWrite: 2,
+			refused: "TASK isn't held: it goes on from " + step.Name() + ", since crew couldn't record the stop: " + leftThere, onRecord: []string{"waits"}},
+		"with a release, that crew can't take back off": {at: worker.Stop(step), do: doRelease, note: testNote, noCommit: true, failWrite: 2,
+			refused: "TASK goes no further: crew couldn't record its move from stopped: " + leftThere, onRecord: []string{"waits"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
@@ -736,7 +745,12 @@ func TestANoteThatsRefused(t *testing.T) {
 			if c.failWrite > 0 {
 				failWrite(t, task.RecordsPath(), c.failWrite)
 			}
-			wantSaid(t, f.steerNow(task, a, c.do, c.note), "refused: "+strings.ReplaceAll(c.refused, "TASK", task.ID()))
+			refuses := uncommittable["git refuses the commit"]
+			if c.noCommit {
+				refuses.breaks(t, f)
+			}
+			refused := strings.NewReplacer("TASK", task.ID(), "WHY", refuses.why, "RECORDS", task.RecordsPath()).Replace(c.refused)
+			wantSaid(t, f.steerNow(task, a, c.do, c.note), "refused: "+refused)
 			wantNotes(t, task, c.onRecord...)
 		})
 	}

@@ -411,7 +411,7 @@ func adding(payloads []Payload) func(add func(Payload) Record) error {
 // move.
 func (d driver) ownMoveWith(step worker.Step, next stepMove, why string, alongside func(add func(Payload) Record) error) error {
 	if err := d.writeMove(step, next, why, alongside); err != nil {
-		return fail("%s goes no further: crew couldn't record its move from %s: %v", d.task.ID(), step.Name(), err)
+		return fail("%s goes no further: crew couldn't record its move from %s: %w", d.task.ID(), step.Name(), err)
 	}
 	return nil
 }
@@ -478,11 +478,22 @@ func (d driver) record(msg string, change func(add func(Payload) Record) error) 
 	}
 	if err := d.commitWrite(msg); err != nil {
 		if putBack := replaceFile(path, before); putBack != nil {
-			err = errors.Join(err, fmt.Errorf("crew couldn't put %s back as it was: %w", path, putBack))
+			err = errors.Join(err, notPutBack{path, putBack})
 		}
 		return err
 	}
 	return nil
+}
+
+// notPutBack is the error of records that a failed write left in the task's file at
+// path. They're on record for all of crew, and land with its next commit.
+type notPutBack struct {
+	path string
+	why  error
+}
+
+func (e notPutBack) Error() string {
+	return fmt.Sprintf("crew couldn't put %s back as it was: %v", e.path, e.why)
 }
 
 // commitWrite commits the ledger for one of the driver's writes, which holds

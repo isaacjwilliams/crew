@@ -323,7 +323,7 @@ func (d driver) hold(p taskPlace, also ...Payload) (worker.Stopped, error) {
 	stopped := worker.Stop(step)
 	err := d.writeMove(step, stepMove{moveStop, stopped}, "", adding(also))
 	if err != nil {
-		return worker.Stopped{}, fail("%s isn't held: it goes on from %s, since crew couldn't record the stop: %v", d.task.ID(), step.Name(), err)
+		return worker.Stopped{}, fail("%s isn't held: it goes on from %s, since crew couldn't record the stop: %w", d.task.ID(), step.Name(), err)
 	}
 	return stopped, nil
 }
