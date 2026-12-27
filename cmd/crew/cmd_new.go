@@ -562,13 +562,13 @@ func cmdCheckBase(c *Crew, args []string) error {
 // handOverPR checks a build is ready for the user: the evidence recorded shows
 // every acceptance criterion holding on the code they would merge
 // (checkEvidence), a high-risk task has a security review (which a branch that
-// touches a sensitive path needs), and automated review has run, while it's on
-// for the task. At the first hand-over, the branch and the PR are also where
-// the task belongs (refuseOffBase), and the automated review read the branch's
-// own commits as they are now (staleReview). It reads the branch and the PR
-// first, before crew hand-over takes the lock, so a slow network doesn't hold
-// up other crew commands. Once nothing refuses, crew hand-over writes the PR
-// body (prBodyFor).
+// touches a sensitive path needs), no security finding is still to be dealt with,
+// and automated review has run, while it's on for the task. At the first
+// hand-over, the branch and the PR are also where the task belongs
+// (refuseOffBase), and the automated review read the branch's own commits as
+// they are now (staleReview). It reads the branch and the PR first, before crew
+// hand-over takes the lock, so a slow network doesn't hold up other crew
+// commands. Once nothing refuses, crew hand-over writes the PR body (prBodyFor).
 func handOverPR(c *Crew, t Task) (func() error, error) {
 	p, err := c.loadProject(t.Project())
 	if err != nil {
@@ -650,13 +650,22 @@ func (c *Crew) checkReadyForUser(p *Project, t Task) error {
 		c.printf("%s\n", raised)
 		c.commit("raise risk " + t.ID())
 	}
+	records, err := t.Records()
+	if err != nil {
+		return fail("can't tell whether this task's security findings are dealt with: %v", err)
+	}
+	settle := fmt.Sprintf("act on its findings, record them with crew record-security-review %s '<what it found, and what you did about each>', then hand over again", t.ID())
+	if _, open := openSecurityFindings(records); open {
+		return refuse("RefusedSecurity", worker.HandingOver.RefusedSecurity,
+			"nothing on record says what was done about what its security review found", ": "+settle)
+	}
 	awaitsSecurity, err := t.AwaitsSecurityReview()
 	if err != nil {
 		return fail("can't tell whether this task's security review is recorded: %v", err)
 	}
 	if awaitsSecurity {
 		return refuse("RefusedSecurity", worker.HandingOver.RefusedSecurity,
-			"no security review recorded, and the task is high risk", fmt.Sprintf(": run /security-review, act on its findings, record them with crew record-security-review %s '<what it found, and what you did about each>', then hand over again", t.ID()))
+			"no security review recorded, and the task is high risk", ": run /security-review, "+settle)
 	}
 	awaits, err := t.AwaitsAutomatedReview(p.Settings["AUTO_REVIEWS"])
 	if err != nil {
@@ -688,12 +697,11 @@ func refuse[S worker.Step](move string, enter func(from worker.HandingOver, why 
 	return handOverRefusal{fail("%s", why+whatToDo), why, stepMove{move, enter(worker.HandingOver{}, why)}}
 }
 
-// prBodyEdit is a body for crew hand-over to write to a PR: the body its
-// worker recorded with crew pr-body, and, unless the project follows its
-// repo's own PR conventions, the Evidence list from the evidence records, so
-// the list always matches them (prBody). Each hand-over writes it again, so
-// the list follows the newest records. A failed write refuses the hand-over and
-// leaves it to try again.
+// prBodyEdit is a body for crew hand-over to write to a PR: the body on
+// record, and, unless the project follows its repo's own PR conventions, the
+// Evidence list from the evidence records, so the list always matches them
+// (prBody). Each hand-over writes it again, so the list follows the newest
+// records. A failed write refuses the hand-over and leaves it to try again.
 type prBodyEdit struct {
 	p         *Project
 	url, body string
@@ -984,7 +992,7 @@ func checkEvidence(t Task, repo string) error {
 
 // refuseEvidence refuses a hand-over whose evidence has to be gathered again.
 func refuseEvidence(why, whatToDo string) error {
-	return refuse("RefusedEvidence", worker.HandingOver.RefusedEvidence, why, whatToDo)
+	return refuse(moveRefusedEvidence, worker.HandingOver.RefusedEvidence, why, whatToDo)
 }
 
 // numberList is the numbers ns, comma-separated.

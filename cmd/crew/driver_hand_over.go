@@ -11,12 +11,14 @@ import (
 
 // maxRefusals is how many hand-overs of a task crew may refuse, since the last
 // one that passed or the last answered question, before it asks the lead what to
-// do rather than run the step the last refusal leads to.
+// do rather than run the step the last refusal leads to. A refusal that a
+// review's fixes made inevitable isn't counted (staledByReview).
 const maxRefusals = 3
 
 // The moves out of HandingOver that crew looks for in the task's records.
 const (
 	moveHandedOver      = "HandedOver"
+	moveRefusedEvidence = "RefusedEvidence"
 	moveRefusedCriteria = "RefusedCriteria"
 )
 
@@ -37,7 +39,8 @@ func isRefusal(move string) bool { return strings.HasPrefix(move, "Refused") }
 // then checks again. It hands the task over only once a check passes with the
 // body it wrote last still the one the records give, and the task on its base.
 //
-// It doesn't post the review summary or mark the PR ready yet.
+// It doesn't post the review summary, tell the user which fixes no review read, or
+// mark the PR ready yet.
 func (d driver) handOver(step worker.HandingOver) error {
 	if err := d.evidenceOnOrigin(); err != nil {
 		return err
@@ -129,7 +132,9 @@ func (d driver) askAboutRefusedHandOver(p taskPlace, step worker.Caller) (asked 
 	if !isRefusal(move) {
 		return false, nil
 	}
-	refused := movesSinceHandOverOrAnswer(p.records, isRefusal)
+	refused := slices.DeleteFunc(movesSinceHandOverOrAnswer(p.records, isRefusal), func(r Record) bool {
+		return staledByReview(p.records, r)
+	})
 	if len(refused) < maxRefusals && move != moveRefusedCriteria {
 		return false, nil
 	}
@@ -142,6 +147,27 @@ func (d driver) askAboutRefusedHandOver(p taskPlace, step worker.Caller) (asked 
 		return false, fail("%s goes no further: crew couldn't record its question about the refused hand-over: %v", d.task.ID(), err)
 	}
 	return true, nil
+}
+
+// staledByReview says whether refusal, a move out of HandingOver, refused evidence
+// that a review's fixes had staled: the task went through AddressingReview after it
+// last gathered evidence or was last with the user. Nothing went wrong then, and the
+// pass's budget bounds how often it happens.
+func staledByReview(records []Record, refusal Record) bool {
+	if refusal.Stepped().Move != moveRefusedEvidence {
+		return false
+	}
+	entries := entriesInOrder(records)
+	at := slices.IndexFunc(entries, func(r Record) bool { return r.ID == refusal.ID })
+	for _, r := range slices.Backward(entries[:at]) {
+		switch r.Stepped().Step {
+		case worker.AddressingReview{}.Name():
+			return true
+		case worker.GatheringEvidence{}.Name(), worker.WithUser{}.Name():
+			return false
+		}
+	}
+	return false
 }
 
 // movesSinceHandOverOrAnswer are the moves that counted picks out since the last

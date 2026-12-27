@@ -1,7 +1,7 @@
 package main
 
-// What the driver does with the findings of a judging step, and with what the
-// worker's session then did about each.
+// What the driver does with the findings of a judging step, the observer or the
+// security review, and with what the worker's session then did about each.
 
 import (
 	"errors"
@@ -23,16 +23,83 @@ func checkFindings(findings []string) error {
 	return errors.Join(errs...)
 }
 
+// readSecurityReviewed reads the return of step's call. What the review found
+// goes on record with the move, before anything is fixed. A clean review is the
+// whole of the task's security review, so that's what it records.
+func readSecurityReviewed(step worker.SecurityReviewing) reading {
+	check := func(_ driver, _ []Record, r worker.SecurityReviewed) error { return checkFindings(r.Findings) }
+	return readResult(check, func(got *returned, r worker.SecurityReviewed) {
+		got.next = func(driver) (stepMove, []Payload, error) {
+			if len(r.Findings) > 0 {
+				return stepMove{"Found", step.Found(r)}, []Payload{(*SecurityFindings)(&r)}, nil
+			}
+			return stepMove{"Nothing", step.Nothing(r)}, []Payload{&SecurityReview{Findings: "/security-review found nothing."}}, nil
+		}
+	})
+}
+
+// readSecurityAddressed reads the return of step's call. It records the task's
+// security review: each finding, with what was done about it.
+func readSecurityAddressed(step worker.AddressingSecurity) reading {
+	check := func(d driver, records []Record, r worker.Addressed) error {
+		return checkAddressed(d, records, securityFindingTexts(records), r)
+	}
+	return readResult(check, func(got *returned, r worker.Addressed) {
+		got.next = func(d driver) (stepMove, []Payload, error) {
+			records, err := d.task.Records()
+			if err != nil {
+				return stepMove{}, nil, err
+			}
+			return d.afterSecurity(step, r, records), []Payload{&SecurityReview{Findings: findingsHandled(securityFindingTexts(records), r)}}, nil
+		}
+	})
+}
+
+// afterSecurity is the move out of step, whose call did r. Once the branch's own
+// work has changed at the step, it's owed a review, whether or not a finding was
+// taken.
+func (d driver) afterSecurity(step worker.AddressingSecurity, r worker.Addressed, records []Record) stepMove {
+	if len(r.Taken) == 0 && !d.committedAtStep(records) {
+		return stepMove{"AllDeclined", step.AllDeclined(r)}
+	}
+	return stepMove{"Addressed", step.Addressed(r)}
+}
+
 // observersFindings are what the task's last observer found.
 func observersFindings(records []Record) []string {
-	observed, _ := lastResult[worker.Observed](records, worker.Observing{})
+	observed, _, _ := lastResult[worker.Observed](records, worker.Observing{})
 	return observed.Findings
 }
 
-// checkAddressed checks what a call says it did about the observer's findings:
-// each is named once, taken in a commit a call of the step made or declined with
-// a reason.
-func checkAddressed(d driver, records []Record, r worker.Addressed) error {
+// securityFindingTexts are what the task's last security review to find something
+// found, whether or not it's settled yet: the call that settles it answers these,
+// even when someone records a security review of their own meanwhile.
+func securityFindingTexts(records []Record) []string {
+	if found, ok := lastSecurityFindings(records); ok {
+		return found.SecurityFindings().Findings
+	}
+	return nil
+}
+
+// moveSecurityOwed goes back to the security review.
+const moveSecurityOwed = "SecurityOwed"
+
+// owesSecurity says whether the task has to go to its security review before it
+// goes on. It does while a finding is still open. It does too when it's high risk
+// with no review on record, as when it was raised since, but only until its PR is
+// open: from then on, the hand-over asks for the missing review.
+func (d driver) owesSecurity(records []Record) bool {
+	if _, open := openSecurityFindings(records); open {
+		return true
+	}
+	_, reviewed := securityReviewRecord(records)
+	return !reviewed && d.task.Risk() == RiskHigh && d.task.PR() == ""
+}
+
+// checkAddressed checks what a call says it did about its step's findings: each
+// is named once, taken in a commit a call of the step made or declined with a
+// reason.
+func checkAddressed(d driver, records []Record, findings []string, r worker.Addressed) error {
 	var errs []error
 	refuse := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
 
@@ -51,7 +118,7 @@ func checkAddressed(d driver, records []Record, r worker.Addressed) error {
 			refuse("it declines finding %d without saying why", declined.Finding)
 		}
 	}
-	return errors.Join(append(errs, checkNamedOnce(len(observersFindings(records)), named))...)
+	return errors.Join(append(errs, checkNamedOnce(len(findings), named))...)
 }
 
 // checkNamedOnce checks that the findings a return names are those the call was
@@ -110,11 +177,11 @@ func init() { registerView(prePRReviewHeading, withDeclinedFindings) }
 // sections say so.
 func withDeclinedFindings(t Task, ls []string) []string {
 	records, _ := t.Records()
-	addressed, ok := lastResult[worker.Addressed](records, worker.AddressingObserver{})
+	addressed, before, ok := lastResult[worker.Addressed](records, worker.AddressingObserver{})
 	if !ok {
 		return ls
 	}
-	findings := observersFindings(records)
+	findings := observersFindings(before) // those it answered: the observer may have run again since
 	lines := []string{fmt.Sprintf("The observer raised %d, and the worker took %d and declined %d.", len(findings), len(addressed.Taken), len(addressed.Declined))}
 	for i, finding := range findings {
 		for _, declined := range addressed.Declined {
@@ -124,6 +191,22 @@ func withDeclinedFindings(t Task, ls []string) []string {
 		}
 	}
 	return withRecorded(ls, prePRReviewHeading, lines, "")
+}
+
+// findingsHandled lists findings, each with what r says was done about it.
+func findingsHandled(findings []string, r worker.Addressed) string {
+	done := map[int]string{} // by the finding's number
+	for _, taken := range r.Taken {
+		done[taken.Finding] = "Fixed in " + string(taken.Commit)
+	}
+	for _, declined := range r.Declined {
+		done[declined.Finding] = "Not fixed: " + strings.TrimSpace(declined.Why)
+	}
+	handled := make([]string, len(findings))
+	for i, finding := range findings {
+		handled[i] = strings.TrimSpace(finding) + "\n" + done[i+1]
+	}
+	return numbered(handled)
 }
 
 // numbered lists items, numbered from 1, with an item's later lines indented

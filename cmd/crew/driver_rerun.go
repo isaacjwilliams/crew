@@ -127,8 +127,8 @@ const (
 	moveNeedsReview = "NeedsReview"
 )
 
-// moveCommitted enters GatheringEvidence again, to owe a review for a commit
-// (committedWhileGathering).
+// moveCommitted enters a step that changes no code again, to owe a review for a
+// commit made there (committedAtStep).
 const moveCommitted = "Committed"
 
 // The moves the user makes when they stop a task and release it. The task is

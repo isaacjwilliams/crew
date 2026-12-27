@@ -22,6 +22,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -74,10 +75,12 @@ type inbox struct {
 	handovers    int        // under way: each may still bring an order
 	handoverEnds *sync.Cond // signalled when handovers falls
 	closed       bool
+
+	came chan struct{} // holds a signal once an order has come that sleepUntilOrdered hasn't seen
 }
 
 func newInbox(listener net.Listener) *inbox {
-	in := &inbox{listener: listener}
+	in := &inbox{listener: listener, came: make(chan struct{}, 1)}
 	in.handoverEnds = sync.NewCond(&in.mu)
 	return in
 }
@@ -171,6 +174,10 @@ func (in *inbox) endHandover(o takenOrder, confirmed bool) {
 	defer in.mu.Unlock()
 	if confirmed {
 		in.orders = append(in.orders, o)
+		select {
+		case in.came <- struct{}{}:
+		default: // signalled already
+		}
 	}
 	in.handovers--
 	in.handoverEnds.Broadcast()
@@ -205,6 +212,38 @@ func (in *inbox) next() (o takenOrder, ok bool) {
 func (in *inbox) hasOrders() bool {
 	_, has := in.next()
 	return has
+}
+
+// holdsStop says whether the inbox holds a stop to answer, once it's clear whether one
+// is on its way.
+func (in *inbox) holdsStop() bool {
+	if in == nil {
+		return false
+	}
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	for {
+		if slices.ContainsFunc(in.orders, func(o takenOrder) bool { return o.Do == doStop }) {
+			return true
+		}
+		if in.handovers == 0 {
+			return false
+		}
+		in.handoverEnds.Wait()
+	}
+}
+
+// sleepUntilOrdered waits until an order has come since the last sleepUntilOrdered, or for limit at
+// most. None comes to a nil inbox.
+func (in *inbox) sleepUntilOrdered(limit time.Duration) {
+	var came chan struct{}
+	if in != nil {
+		came = in.came
+	}
+	select {
+	case <-came:
+	case <-time.After(limit):
+	}
 }
 
 // answerNext takes the oldest order out of the inbox, and tells its command what

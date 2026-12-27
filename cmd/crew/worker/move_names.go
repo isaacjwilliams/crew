@@ -17,11 +17,11 @@ var moveNames = map[string][]string{
 	"size-question":       {"Split", "ReviewAnyway"},
 	"observing":           {"Found", "Nothing", "Skipped"},
 	"addressing-observer": {"Addressed"},
-	"security-reviewing":  {"Found", "Nothing", "Skipped"},
+	"security-reviewing":  {"Found", "Nothing", "Skipped", "Committed"},
 	"addressing-security": {"Addressed", "AllDeclined"},
-	"gathering-evidence":  {"AllHeld", "AllHeldForReview", "AllHeldNoPR", "SomeFailed", "Committed"},
+	"gathering-evidence":  {"AllHeld", "AllHeldForReview", "AllHeldNoPR", "SomeFailed", "Committed", "SecurityOwed"},
 	"fixing-evidence":     {"Fixed", "FixedOutsideCode"},
-	"opening-pr":          {"Opened", "NoReview", "TextRecorded"},
+	"opening-pr":          {"Opened", "NoReview", "TextRecorded", "SecurityOwed"},
 	"reviewing":           {"Found", "Clean", "Incomplete"},
 	"addressing-review":   {"Clean", "ReviewAgain", "OutOfBudget", "Incomplete"},
 	"handing-over":        {"HandedOver", "RefusedNoPR", "RefusedNoText", "RefusedEvidence", "RefusedNoReview", "RefusedSecurity", "RefusedCriteria"},
@@ -43,7 +43,7 @@ var moveNames = map[string][]string{
 
 // sharedMoveNames are the names of the moves that leave no one step: dispatch,
 // which enters the machine, and those many steps share.
-var sharedMoveNames = []string{"dispatch", "Abandon", "Merged", "Asked", "Conflicted", "AskedBase", "Stop"}
+var sharedMoveNames = []string{"dispatch", "Abandon", "Merged", "RiskRaised", "Asked", "Conflicted", "AskedBase", "Stop"}
 
 // CheckMove refuses a name that no move of the machine is stored under.
 func CheckMove(name string) error {

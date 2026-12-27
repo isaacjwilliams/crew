@@ -103,6 +103,18 @@ func (r *Round) Feedback() bool { return len(r.Comments)+len(r.ReviewRequests) >
 // the crew review command makes.
 func (r *Round) crewReview() bool { return slices.Contains(r.ReviewRequests, "crew review") }
 
+// requestComments are the PR comments among the round's requests for another
+// automated review. crew review's request has none.
+func (r *Round) requestComments() []UserComment {
+	var comments []UserComment
+	for _, source := range r.ReviewRequests {
+		if id, onPR := strings.CutPrefix(source, commentKey(convoComment, "")); onPR {
+			comments = append(comments, UserComment{Kind: convoComment, ID: id})
+		}
+	}
+	return comments
+}
+
 const roundsHeading = "## Review rounds"
 
 // withRounds is the task file's lines with the review rounds crew recorded at

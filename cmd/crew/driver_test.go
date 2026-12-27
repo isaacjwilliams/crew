@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,17 +26,19 @@ import (
 // It fails the test when a call starts while another runs.
 type watchedAgent struct {
 	*agenttest.Fake
-	t        *testing.T
-	started  []agent.Spec
-	starting func(agent.Spec) error // before each call starts; its error is Start's
-	during   func()                 // once, while a call runs, before a read
-	exited   chan struct{}          // closed once the newest call has exited
-	call     agent.Call             // the newest call
-	readAs   agent.Spec             // what the newest read was given
-	readErr  error                  // why crew can't read any call
-	exit     func(error) error      // what each call's Wait gives, from what the fake's gave
-	running  bool
-	left     bool // the newest call's driver died while it ran (leavesNextCall)
+	t         *testing.T
+	started   []agent.Spec
+	starting  func(agent.Spec) error // before each call starts; its error is Start's
+	during    func()                 // once, while a call runs, before a read
+	exited    chan struct{}          // closed once the newest call has exited
+	call      agent.Call             // the newest call
+	readAs    agent.Spec             // what the newest read was given
+	reads     atomic.Int64           // how many reads there have been
+	readErr   error                  // why crew can't read any call
+	exit      func(error) error      // what each call's Wait gives, from what the fake's gave
+	interrupt func() error           // in place of each call's Interrupt
+	running   bool
+	left      bool // the newest call's driver died while it ran (leavesNextCall)
 }
 
 type watchedCall struct {
@@ -83,6 +86,7 @@ func (a *watchedAgent) Read(spec agent.Spec, offset int64) ([]agent.Event, int64
 		during()
 	}
 	a.readAs = spec
+	a.reads.Add(1)
 	events, next, err := a.Fake.Read(spec, offset)
 	if a.readErr != nil {
 		return nil, offset, a.readErr
@@ -98,6 +102,13 @@ func (c watchedCall) Wait() error {
 		return c.a.exit(err)
 	}
 	return err
+}
+
+func (c watchedCall) Interrupt() error {
+	if c.a.interrupt != nil {
+		return c.a.interrupt()
+	}
+	return c.Call.Interrupt()
 }
 
 // The ways a watched call exits, for watchedAgent.exit.

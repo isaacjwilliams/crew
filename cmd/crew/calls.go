@@ -55,6 +55,9 @@ type limit struct {
 	// endsWithCrew: a call in a group ends as crew does, as every other call
 	// always does. Without it, a call in a group outlives crew (startInGroup).
 	endsWithCrew bool
+	// leavesNothing: once the call's own process has exited, whatever is left in its
+	// process group ends too.
+	leavesNothing bool
 }
 
 // The limits of crew's calls to claude, gh, wt, codex, rex and tmux, by what
@@ -330,6 +333,8 @@ func (c *call) wait() error {
 	stoppedFirst := !c.decided.CompareAndSwap(false, true)
 	if stoppedFirst {
 		<-c.stopped // so no stop outlives the call
+	} else if c.limit.leavesNothing {
+		endGroup(c.cmd.Process.Pid, cmp.Or(c.limit.grace, stopGrace))
 	}
 	c.out.wait()
 	calls.done(c)

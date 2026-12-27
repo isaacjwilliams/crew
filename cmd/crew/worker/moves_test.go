@@ -31,6 +31,7 @@ var moves = []move{
 	// A move every step embeds is made from one of them.
 	{Implementing{}, "Abandon", Implementing{}.Abandon(), Abandoned{}},
 	{WithUser{}, "Merged", WithUser{}.Merged(), Delivered{}},
+	{OpeningPR{}, "RiskRaised", OpeningPR{}.RiskRaised(), Exhaling{}},
 
 	{Implementing{}, "Implemented", Implementing{}.Implemented(Implemented{}), Exhaling{}},
 	{Exhaling{}, "Exhaled", Exhaling{}.Exhaled(Exhaled{}), CheckingSize{}},
@@ -48,6 +49,12 @@ var moves = []move{
 	{SecurityReviewing{}, "Found", SecurityReviewing{}.Found(SecurityReviewed{}), AddressingSecurity{}},
 	{SecurityReviewing{}, "Nothing", SecurityReviewing{}.Nothing(SecurityReviewed{}), GatheringEvidence{}},
 	{SecurityReviewing{}, "Skipped", SecurityReviewing{}.Skipped(), GatheringEvidence{}},
+	{SecurityReviewing{}, "Committed", SecurityReviewing{}.Committed(), SecurityReviewing{ReviewOwed: true}},
+	// A review owed before the security review is owed after it, whatever that finds.
+	{SecurityReviewing{ReviewOwed: true}, "Found", SecurityReviewing{ReviewOwed: true}.Found(SecurityReviewed{}), AddressingSecurity{ReviewOwed: true}},
+	{SecurityReviewing{ReviewOwed: true}, "Nothing", SecurityReviewing{ReviewOwed: true}.Nothing(SecurityReviewed{}), GatheringEvidence{ReviewOwed: true}},
+	{SecurityReviewing{ReviewOwed: true}, "Skipped", SecurityReviewing{ReviewOwed: true}.Skipped(), GatheringEvidence{ReviewOwed: true}},
+	{AddressingSecurity{ReviewOwed: true}, "AllDeclined", AddressingSecurity{ReviewOwed: true}.AllDeclined(Addressed{}), GatheringEvidence{ReviewOwed: true}},
 	{AddressingSecurity{}, "Addressed", AddressingSecurity{}.Addressed(Addressed{}), GatheringEvidence{ReviewOwed: true}},
 	{AddressingSecurity{}, "AllDeclined", AddressingSecurity{}.AllDeclined(Addressed{}), GatheringEvidence{}},
 	{GatheringEvidence{}, "AllHeld", GatheringEvidence{}.AllHeld(Gathered{}), OpeningPR{}},
@@ -56,10 +63,12 @@ var moves = []move{
 	{GatheringEvidence{}, "SomeFailed", GatheringEvidence{}.SomeFailed(Gathered{}), FixingEvidence{}},
 	{GatheringEvidence{ReviewOwed: true}, "SomeFailed", GatheringEvidence{ReviewOwed: true}.SomeFailed(Gathered{}), FixingEvidence{ReviewOwed: true}},
 	{GatheringEvidence{}, "Committed", GatheringEvidence{}.Committed(), GatheringEvidence{ReviewOwed: true}},
+	{GatheringEvidence{ReviewOwed: true}, "SecurityOwed", GatheringEvidence{ReviewOwed: true}.SecurityOwed(), SecurityReviewing{ReviewOwed: true}},
 	{FixingEvidence{}, "Fixed", FixingEvidence{}.Fixed(Fixed{}), GatheringEvidence{ReviewOwed: true}},
 	{FixingEvidence{}, "FixedOutsideCode", FixingEvidence{}.FixedOutsideCode(Fixed{}), GatheringEvidence{}},
 	{FixingEvidence{ReviewOwed: true}, "FixedOutsideCode", FixingEvidence{ReviewOwed: true}.FixedOutsideCode(Fixed{}), GatheringEvidence{ReviewOwed: true}},
 	{OpeningPR{}, "Opened", OpeningPR{}.Opened(PRText{}), Reviewing{Review: 1}},
+	{OpeningPR{}, "SecurityOwed", OpeningPR{}.SecurityOwed(), SecurityReviewing{}},
 	{OpeningPR{}, "NoReview", OpeningPR{}.NoReview(PRText{}), HandingOver{}},
 	{OpeningPR{TextOnly: true}, "TextRecorded", OpeningPR{TextOnly: true}.TextRecorded(PRText{}), HandingOver{}},
 	{Reviewing{Review: 2}, "Found", Reviewing{Review: 2}.Found(Reviewed{}), AddressingReview{Review: 2}},

@@ -26,6 +26,9 @@ type driver struct {
 	// inbox holds what commands ask of the driver as it runs (steer). A command
 	// that carries out its own order has none.
 	inbox *inbox
+	// onStop, unless it's nil, ends what runs beside the task's call, a review's Codex,
+	// as soon as a stop holds the task. runReviewers sets it.
+	onStop func()
 	// waitsOn is what the task waits on, or "" when crew doesn't know. drive sets it
 	// once no step can be run, and a stop once it has picked up a call. Only a stop
 	// that's refused reads it, for its reply (notHeld).
@@ -51,8 +54,9 @@ const byCrewDrive = "crew drive"
 // record what it did. A wait is no failure: it goes in drive.log, and the next
 // driver tries again. A worktree it can't make here is such a wait.
 //
-// While it runs, it carries out what commands ask of it (steer), between calls. It
-// exits only once it has answered them all.
+// While it runs, it carries out what commands ask of it (steer), between calls. A
+// stop doesn't wait for that: it ends the call that runs (heedStop). The driver exits
+// only once it has answered them all.
 func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 	held, err := c.driverLock(t)
 	if errors.Is(err, errLocked) {
@@ -299,22 +303,44 @@ func (d driver) current() (taskPlace, error) {
 // crewsMove is the move crew makes itself out of the step place is at, with no
 // call and no work of the step's own, or nil when it has none to make.
 func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
+	if s, ok := place.step.(worker.Raisable); ok && d.owesSkippedPasses(place.records) {
+		return &stepMove{moveRiskRaised, s.RiskRaised()}, nil
+	}
 	switch s := place.step.(type) {
 	case worker.Exhaling:
 		if d.task.PrePRReviewOff() {
-			return &stepMove{"Skipped", s.Skipped()}, nil
+			return &stepMove{moveSkipped, s.Skipped()}, nil
 		}
 	case worker.Observing:
 		if d.task.PrePRReviewOff() {
-			return &stepMove{"Skipped", s.Skipped()}, nil
+			return &stepMove{moveSkipped, s.Skipped()}, nil
 		}
 	case worker.SecurityReviewing:
-		if d.task.Risk() != RiskHigh {
-			return &stepMove{"Skipped", s.Skipped()}, nil
+		if !s.ReviewOwed && d.committedAtStep(place.records) {
+			return &stepMove{moveCommitted, s.Committed()}, nil
+		}
+		// Findings still open are dealt with before anything is reviewed again.
+		// They're on record already, so the result here only picks the move.
+		if open, ok := openSecurityFindings(place.records); ok {
+			return &stepMove{"Found", s.Found(worker.SecurityReviewed{Findings: open.SecurityFindings().Findings})}, nil
+		}
+		// A review on record is the task's, even one somebody ran while this step
+		// waited on a question: another would only take its place.
+		if _, reviewed := securityReviewRecord(place.records); reviewed || d.task.Risk() != RiskHigh {
+			return &stepMove{moveSkipped, s.Skipped()}, nil
 		}
 	case worker.GatheringEvidence:
-		if !s.ReviewOwed && d.committedWhileGathering(place.records) {
+		// First, so a review owed for a commit made here is owed after the
+		// security review too.
+		if !s.ReviewOwed && d.committedAtStep(place.records) {
 			return &stepMove{moveCommitted, s.Committed()}, nil
+		}
+		if d.owesSecurity(place.records) {
+			return &stepMove{moveSecurityOwed, s.SecurityOwed()}, nil
+		}
+	case worker.OpeningPR:
+		if d.owesSecurity(place.records) {
+			return &stepMove{moveSecurityOwed, s.SecurityOwed()}, nil
 		}
 	case worker.CheckingSize:
 		next, err := d.checkSize(s)
@@ -340,6 +366,10 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 		if len(pendingRounds(place.records, worker.Answering{})) > 0 {
 			return &stepMove{"Comments", s.Comments()}, nil
 		}
+		// The reviews the user asked for come last, to read what the other rounds changed.
+		if len(pendingRounds(place.records, worker.Reviewing{})) > 0 {
+			return &stepMove{moveReviewAsked, s.ReviewAsked()}, nil
+		}
 	}
 	return nil, nil
 }
@@ -361,6 +391,15 @@ func (d driver) ownMove(step worker.Step, next stepMove, why string, also ...Pay
 // ownMoveWith is ownMove with what alongside adds, in the same commit before the
 // move.
 func (d driver) ownMoveWith(step worker.Step, next stepMove, why string, alongside func(add func(Payload) Record) error) error {
+	if err := d.writeMove(step, next, why, alongside); err != nil {
+		return fail("%s goes no further: crew couldn't record its move from %s: %v", d.task.ID(), step.Name(), err)
+	}
+	return nil
+}
+
+// writeMove is ownMoveWith for a caller that says itself what a move crew couldn't
+// record leads to.
+func (d driver) writeMove(step worker.Step, next stepMove, why string, alongside func(add func(Payload) Record) error) error {
 	err := d.write("from "+step.Name(), func(add func(Payload) Record) error {
 		if err := alongside(add); err != nil {
 			return err
@@ -374,7 +413,7 @@ func (d driver) ownMoveWith(step worker.Step, next stepMove, why string, alongsi
 		return nil
 	})
 	if err != nil {
-		return fail("%s goes no further: crew couldn't record its move from %s: %v", d.task.ID(), step.Name(), err)
+		return err
 	}
 	d.printf("%s: %s, now %s\n", d.task.ID(), next.name, next.to.Name())
 	return nil

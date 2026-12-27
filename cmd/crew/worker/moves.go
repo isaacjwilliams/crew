@@ -19,6 +19,12 @@ func (ongoing) Abandon() Abandoned { return Abandoned{} }
 // Merged: GitHub says the PR merged, or the lead marks a task with no PR merged.
 func (withPR) Merged() Delivered { return Delivered{} }
 
+// RiskRaised: the task's risk was raised to high before its first hand-over, with
+// no PR open, and the task had skipped the exhale or the observer, which a
+// high-risk task doesn't. It drops any review owed: the ones that opening the PR
+// leads to read the whole branch.
+func (raisable) RiskRaised() Exhaling { return Exhaling{} }
+
 func (Implementing) Implemented(Implemented) Exhaling { return Exhaling{} }
 
 func (Exhaling) Exhaled(Exhaled) CheckingSize { return CheckingSize{} }
@@ -42,18 +48,44 @@ func (Observing) Skipped() SecurityReviewing         { return SecurityReviewing{
 
 func (AddressingObserver) Addressed(Addressed) SecurityReviewing { return SecurityReviewing{} }
 
-func (SecurityReviewing) Found(SecurityReviewed) AddressingSecurity  { return AddressingSecurity{} } // the return holds findings
-func (SecurityReviewing) Nothing(SecurityReviewed) GatheringEvidence { return GatheringEvidence{} }  // it holds none
-func (SecurityReviewing) Skipped() GatheringEvidence                 { return GatheringEvidence{} }  // the risk isn't high
+// The return holds findings, or the last review's are still open.
+func (s SecurityReviewing) Found(SecurityReviewed) AddressingSecurity {
+	return AddressingSecurity{ReviewOwed: s.ReviewOwed}
+}
 
-// Some finding was taken, which moved the head: the fix is owed a review, as a
+// The return holds no finding.
+func (s SecurityReviewing) Nothing(SecurityReviewed) GatheringEvidence {
+	return GatheringEvidence{ReviewOwed: s.ReviewOwed}
+}
+
+// No finding is open, and the risk isn't high or a review is on record already.
+func (s SecurityReviewing) Skipped() GatheringEvidence {
+	return GatheringEvidence{ReviewOwed: s.ReviewOwed}
+}
+
+// The branch's own work changed while the task was at the step, as for
+// GatheringEvidence.Committed. The review reads the new work.
+func (SecurityReviewing) Committed() SecurityReviewing { return SecurityReviewing{ReviewOwed: true} }
+
+// The step changed the branch's own work: the fix is owed a review, as a
 // FixingEvidence fix is.
 func (AddressingSecurity) Addressed(Addressed) GatheringEvidence {
 	return GatheringEvidence{ReviewOwed: true}
 }
 
-// Every finding was declined, so the head didn't move and no review is owed.
-func (AddressingSecurity) AllDeclined(Addressed) GatheringEvidence { return GatheringEvidence{} }
+// Every finding was declined, and the branch's own work is as it was, so the step
+// adds no review to any owed already.
+func (a AddressingSecurity) AllDeclined(Addressed) GatheringEvidence {
+	return GatheringEvidence{ReviewOwed: a.ReviewOwed}
+}
+
+// SecurityOwed: a finding of the security review is still open, whether or not
+// there's a PR. Or the task is high risk with no security review, and no PR is
+// open yet: once it is, the hand-over asks for the review (RefusedSecurity).
+func (g GatheringEvidence) SecurityOwed() SecurityReviewing {
+	return SecurityReviewing{ReviewOwed: g.ReviewOwed}
+}
+func (OpeningPR) SecurityOwed() SecurityReviewing { return SecurityReviewing{} }
 
 // Every criterion's check held, there's no PR yet, and pr_mode isn't none,
 // whatever ReviewOwed says: any review that opening the PR leads to reads the
@@ -129,7 +161,8 @@ func (HandingOver) HandedOver() WithUser { return WithUser{} }
 // crew hand-over's refusals, by what settles them: the task has no PR; its PR
 // has no text recorded; the evidence is missing, wasn't run, says its check
 // failed, or is older than the branch's own work; no automated review is recorded
-// while AUTO_REVIEWS is above 0; the task is high risk, and has no security review.
+// while AUTO_REVIEWS is above 0; the task is high risk, and has no security review;
+// or, whatever its risk, a security finding hasn't been dealt with.
 func (HandingOver) RefusedNoPR(why string) OpeningPR             { return OpeningPR{} }
 func (HandingOver) RefusedNoText(why string) OpeningPR           { return OpeningPR{TextOnly: true} }
 func (HandingOver) RefusedEvidence(why string) GatheringEvidence { return GatheringEvidence{} }

@@ -97,8 +97,8 @@ func (d driver) pickUp(p taskPlace) error {
 
 // reasonToEnd is how a call ends that crew has a reason to end, with the task at
 // p: its Outcome and Why alone. It's nil when crew has none. mayBeDone is whether
-// the call is done, as far as crew can tell. A stop is a move this driver makes
-// itself, and never while it picks up a call, so p says whether there's one.
+// the call is done, as far as crew can tell. A stop that comes while the driver picks
+// the call up isn't in p: awaitCall hears it.
 func (d driver) reasonToEnd(p taskPlace, mayBeDone bool) (*CallEnded, error) {
 	over, err := d.overNow()
 	if err != nil {
@@ -108,7 +108,7 @@ func (d driver) reasonToEnd(p taskPlace, mayBeDone bool) (*CallEnded, error) {
 		return &CallEnded{Outcome: callCutShort, Why: over.why}, nil
 	}
 	if _, stopped := p.step.(worker.Stopped); stopped {
-		return &CallEnded{Outcome: callStopped, Why: "the user stopped the task"}, nil
+		return stoppedByUser(), nil
 	}
 	if mayBeDone {
 		return nil, nil // it still makes its move while the project is paused
@@ -121,6 +121,11 @@ func (d driver) reasonToEnd(p taskPlace, mayBeDone bool) (*CallEnded, error) {
 		return &CallEnded{Outcome: callCutShort, Why: "the project is paused"}, nil
 	}
 	return nil, nil
+}
+
+// stoppedByUser is how a call ends that a stop cut short: its Outcome and Why alone.
+func stoppedByUser() *CallEnded {
+	return &CallEnded{Outcome: callStopped, Why: "the user stopped the task"}
 }
 
 // errStillWorking is why the last return of a call that isn't done can't be
@@ -143,18 +148,23 @@ var lookEvery = 5 * time.Second
 //   - nothing of the call runs;
 //   - the call is done and quiet, whatever it left running.
 //
-// It gives back crew's reason to end the call, if it has one. A pause, a merge or
-// an abandon may come while it waits, so it asks at each look. It fails when it
-// can't read what the call wrote, unless crew has a reason to end the call.
+// It gives back crew's reason to end the call, if it has one. A stop, a pause, a
+// merge or an abandon may come while it waits, so it asks at each look, and a stop
+// has it look at once. It fails when it can't read what the call wrote, unless crew
+// has a reason to end the call.
 //
 // An agent that crashed while it worked looks like one that still works. What
 // it left running then holds the task until that ends, or the project is
 // paused. So drive.log says that the driver waits. Once nothing of the call
 // runs, a call that isn't done has died.
 func (d driver) awaitCall(p taskPlace, spec agent.Spec, said *callOutput) (endReason *CallEnded, err error) {
-	for noted := false; ; time.Sleep(lookEvery) {
+	_, stoppedBefore := p.step.(worker.Stopped)
+	for noted := false; ; d.inbox.sleepUntilOrdered(lookEvery) {
 		// Listed before the read, so the output of a call that's gone is read whole.
 		running, listErr := callGroupRunning(spec.Group)
+		if !stoppedBefore && d.heedStop(func() bool { return d.isDone(spec, said) }) {
+			return stoppedByUser(), nil // whatever still runs
+		}
 		readErr := d.readLeft(spec, said)
 		done := said.progress.Done()
 		if endReason, err = d.reasonToEnd(p, done || readErr != nil); err != nil {
@@ -190,6 +200,12 @@ func (d driver) readLeft(spec agent.Spec, said *callOutput) error {
 		return cantRead(spec, err)
 	}
 	return nil
+}
+
+// isDone reads on in the output of the call spec started, and says whether the call
+// is done by now. One whose output crew can't read isn't, as far as crew can tell.
+func (d driver) isDone(spec agent.Spec, said *callOutput) bool {
+	return d.readLeft(spec, said) == nil && said.progress.Done()
 }
 
 // lastWrote is when a call last wrote to its output, or the zero time when it

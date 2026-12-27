@@ -119,3 +119,37 @@ func headsMoved(records []Record, calls map[string]bool) []headMove {
 	}
 	return moves
 }
+
+// moveSkipped leaves a pass before the PR that the task doesn't run, and
+// moveRiskRaised goes back to the ones it skipped.
+const (
+	moveSkipped    = "Skipped"
+	moveRiskRaised = "RiskRaised"
+)
+
+// owesSkippedPasses says whether the task skipped its exhale or its observer,
+// and has to run them now that its risk is high. Both come before a review by
+// anyone else, so it never does once the PR is open or the task has come to its
+// first hand-over: with pr_mode none there's no PR to go by.
+func (d driver) owesSkippedPasses(records []Record) bool {
+	if d.task.Risk() != RiskHigh || d.task.PR() != "" {
+		return false
+	}
+	skipped := false
+	left := "" // a record names the step it went to, so the one before names the step it left
+	for _, r := range steppedInOrder(records) {
+		move := r.Stepped().Move
+		switch left {
+		case worker.Exhaling{}.Name():
+			// The exhale comes first, so leaving it again starts the two afresh:
+			// what was skipped before no longer counts.
+			skipped = move == moveSkipped
+		case worker.Observing{}.Name():
+			skipped = skipped || move == moveSkipped
+		case worker.HandingOver{}.Name():
+			return false
+		}
+		left = r.Stepped().Step
+	}
+	return skipped
+}

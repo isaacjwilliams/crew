@@ -221,3 +221,34 @@ func TestSkillReadsWhetherClaudeReported(t *testing.T) {
 		}
 	}
 }
+
+// misses.md sends the misses agent to a finding's words under its reviewer's name, as
+// crew show prints them, or, when no reviewer is named, under the heading the pr-review
+// skill writes them below.
+func TestMissesPromptNamesWhereAFindingsWordsAre(t *testing.T) {
+	var rs testRecords
+	rs.review(t, "2026-12-08 10:00", AutomatedReview{Number: 1, From: "aaaa", Fork: "aaaa", Head: "bbbb", Reviewers: []string{reviewerClaude}},
+		testFinding{Finding: Finding{Severity: SeverityMustFix, Title: "a stale cache", Reviewer: reviewerClaude,
+			Place: "cache.go:1", Text: "It serves old results."}})
+	const named = "- claude, at cache.go:1:"
+	quoted := "    " + named + "\n      > It serves old results."
+	if got := strings.Join(reviewLines(reviewRecords(rs)), "\n"); !strings.Contains(got, quoted) {
+		t.Errorf("crew show prints\n%s\nwant the finding's words under its reviewer:\n%s", got, quoted)
+	}
+
+	const heading = "### Automated review <N>"
+	for file, says := range map[string][]string{
+		"../../agents/misses.md":                  {"as in `" + named + "`, the words are quoted there", "under `" + heading + "`"},
+		"../../.claude/skills/pr-review/SKILL.md": {"\n" + heading + " — "},
+	} {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range says {
+			if !strings.Contains(string(b), want) {
+				t.Errorf("%s doesn't say %q, where a finding's words are", file, want)
+			}
+		}
+	}
+}
