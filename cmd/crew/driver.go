@@ -26,6 +26,9 @@ type driver struct {
 	// inbox holds what commands ask of the driver as it runs (steer). A command
 	// that carries out its own order has none.
 	inbox *inbox
+	// onStop, unless it's nil, ends what runs beside the task's call, a review's Codex,
+	// as soon as a stop holds the task. runReviewers sets it.
+	onStop func()
 	// waitsOn is what the task waits on, or "" when crew doesn't know. drive sets it
 	// once no step can be run, and a stop once it has picked up a call. Only a stop
 	// that's refused reads it, for its reply (notHeld).
@@ -51,8 +54,9 @@ const byCrewDrive = "crew drive"
 // record what it did. A wait is no failure: it goes in drive.log, and the next
 // driver tries again. A worktree it can't make here is such a wait.
 //
-// While it runs, it carries out what commands ask of it (steer), between calls. It
-// exits only once it has answered them all.
+// While it runs, it carries out what commands ask of it (steer), between calls. A
+// stop doesn't wait for that: it ends the call that runs (heedStop). The driver exits
+// only once it has answered them all.
 func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 	held, err := c.driverLock(t)
 	if errors.Is(err, errLocked) {
@@ -361,6 +365,15 @@ func (d driver) ownMove(step worker.Step, next stepMove, why string, also ...Pay
 // ownMoveWith is ownMove with what alongside adds, in the same commit before the
 // move.
 func (d driver) ownMoveWith(step worker.Step, next stepMove, why string, alongside func(add func(Payload) Record) error) error {
+	if err := d.writeMove(step, next, why, alongside); err != nil {
+		return fail("%s goes no further: crew couldn't record its move from %s: %v", d.task.ID(), step.Name(), err)
+	}
+	return nil
+}
+
+// writeMove is ownMoveWith for a caller that says itself what a move crew couldn't
+// record leads to.
+func (d driver) writeMove(step worker.Step, next stepMove, why string, alongside func(add func(Payload) Record) error) error {
 	err := d.write("from "+step.Name(), func(add func(Payload) Record) error {
 		if err := alongside(add); err != nil {
 			return err
@@ -374,7 +387,7 @@ func (d driver) ownMoveWith(step worker.Step, next stepMove, why string, alongsi
 		return nil
 	})
 	if err != nil {
-		return fail("%s goes no further: crew couldn't record its move from %s: %v", d.task.ID(), step.Name(), err)
+		return err
 	}
 	d.printf("%s: %s, now %s\n", d.task.ID(), next.name, next.to.Name())
 	return nil

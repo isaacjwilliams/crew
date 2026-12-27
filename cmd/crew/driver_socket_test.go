@@ -135,7 +135,7 @@ func halfGiven(t *testing.T, in *inbox) (command net.Conn, lines *json.Decoder) 
 	command, conn := net.Pipe()
 	t.Cleanup(func() { command.Close() })
 	go in.receive(conn)
-	json.NewEncoder(command).Encode(order{"half given"})
+	json.NewEncoder(command).Encode(order{doStop})
 	lines = json.NewDecoder(command)
 	if err := lines.Decode(&orderReply{}); err != nil {
 		t.Fatalf("the driver doesn't say it has the order: %v", err)
@@ -185,6 +185,52 @@ func TestADriverWaitsForAnOrderItSaidItHas(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// With another order in its inbox, a driver that looks for a stop still waits for one
+// it said it has.
+func TestADriverFindsAStopBehindAnotherOrder(t *testing.T) {
+	d := socketDriver(t, t.TempDir())
+	in := d.mustListen(t)
+	d.mustGive(t, doRelease)
+	if in.holdsStop() {
+		t.Error("the driver takes a release for a stop")
+	}
+	synctest.Test(t, func(t *testing.T) {
+		command, _ := halfGiven(t, in)
+		looked := make(chan bool, 1)
+		go func() { looked <- in.holdsStop() }()
+		synctest.Wait()
+		if len(looked) > 0 {
+			t.Fatal("the driver didn't wait for the stop's command")
+		}
+		json.NewEncoder(command).Encode(order{})
+		if !<-looked {
+			t.Error("the driver doesn't find the stop behind the release")
+		}
+	})
+}
+
+// An order wakes a driver that sleeps, once: its next sleep lasts its time, even with
+// the order unanswered.
+func TestAnOrderWakesASleepingDriverOnce(t *testing.T) {
+	d := socketDriver(t, t.TempDir())
+	in := d.mustListen(t)
+	woke := make(chan struct{})
+	go func() { in.sleepUntilOrdered(time.Hour); close(woke) }()
+	d.mustGive(t, doStop)
+	select {
+	case <-woke:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the driver sleeps on")
+	}
+
+	const nap = 20 * time.Millisecond
+	start := time.Now()
+	in.sleepUntilOrdered(nap)
+	if slept := time.Since(start); slept < nap {
+		t.Errorf("the driver slept %s, want %s", slept, nap)
 	}
 }
 

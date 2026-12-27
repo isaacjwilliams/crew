@@ -7,10 +7,12 @@ package main
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
+	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
@@ -79,6 +81,67 @@ func (d driver) carryOutOrders() (acted bool) {
 	}
 }
 
+// heedStop has the driver heed a stop while something runs for the task: a call, or
+// Codex. It says whether the task is stopped now, so the caller has to end what runs.
+// The stop stays in the inbox, for carryOutOrders to answer once that has ended. When
+// done says that what runs has finished by now, heedStop leaves the stop there and the
+// task as it is: the driver then goes on, and holds the task at its next call.
+//
+// Any other order, and a stop it can't hold the task for, heedStop answers at once. Don't
+// call it for a task that's stopped already: a release then waits until what ran has
+// ended.
+func (d driver) heedStop(done func() bool) (stopped bool) {
+	for {
+		o, ok := d.inbox.next()
+		if !ok {
+			return false
+		}
+		if o.Do != doStop {
+			d.inbox.answerNext(d.carryOut(o.order))
+			continue
+		}
+		if done() {
+			return false
+		}
+		p, err := d.current()
+		if err == nil {
+			_, err = d.hold(p)
+		}
+		if err == nil {
+			if d.onStop != nil {
+				d.onStop()
+			}
+			return true
+		}
+		d.inbox.answerNext("", err)
+	}
+}
+
+// interruptedIn is how long a stopped call has to end its turn and exit, before crew
+// ends it. Tests shorten it.
+var interruptedIn = 10 * time.Second
+
+// interrupt ends the call's turn, as Ctrl-C does, and gives back when crew is to end
+// a call that hasn't exited: at once when it can't be interrupted.
+func interrupt(call agent.Call) (endAt time.Time) {
+	if call.Interrupt() != nil {
+		return time.Now()
+	}
+	return time.Now().Add(interruptedIn)
+}
+
+// endInterrupted ends everything in g, the group of a call that crew has interrupted,
+// at endAt, or before that once only work in the background is left of the call. Until
+// then it does nothing: the call still writes what it cost as its turn ends, or as it
+// exits once it's done.
+func endInterrupted(g proc.Group, progress agent.Progress, endAt time.Time) error {
+	onlyBackground := progress.BetweenTurns() && !progress.Done()
+	if !onlyBackground && time.Now().Before(endAt) {
+		return nil
+	}
+	return endAll(g)
+}
+
 // carryOut does what o asks, and says what it did.
 func (d driver) carryOut(o order) (did string, err error) {
 	switch o.Do {
@@ -90,38 +153,64 @@ func (d driver) carryOut(o order) (did string, err error) {
 	return "", fail("%s's driver can't do %q", d.task.ID(), o.Do)
 }
 
-// stop holds the task at its next call until a release. It ends a call that a dead
-// driver left. When that call was done, crew takes its return first, as any driver
-// would, and holds the call after it. Otherwise the return is dropped, and the step
-// is held. stop refuses when no call comes next.
+// stop holds the task at its next call until a release, unless heedStop has held it
+// already, at the call that ran. It ends a call that's still open: one that a dead
+// driver left, or that this driver couldn't end. When that call was done, crew takes
+// its return first, as any driver would, and holds the call after it. Otherwise the
+// return is dropped, and the step is held. stop refuses when no call comes next.
 func (d driver) stop() (did string, err error) {
+	// This stop stays in the inbox until its reply, and picking up a call heeds the
+	// stops there. So the driver looks at no inbox here, in its own copy of d. finish
+	// needs none to end what a call left: pickUp has ended that before it.
+	d.inbox = nil
 	p, err := d.current()
 	if err != nil {
 		return "", err
 	}
-	caveats := codexMayRun(p.records) // what the reply ends with
+	ended := "" // what the reply says of a call it picked up
 	if p.open != nil && d.pickUpBeforeStop(p) {
 		call := *p.open
 		if p, err = d.pickUpNow(p); err != nil {
-			return "", fail("%v%s", err, caveats)
+			return "", fail("%v%s", err, codexMayRun(p.records))
 		}
-		caveats = d.endedNote(call) + caveats
+		ended = d.endedNote(call)
 		if p.open != nil { // its return waits, not on record yet
-			return "", fail("%v%s", d.notHeld(p), caveats)
+			return "", fail("%v%s%s", d.notHeld(p), ended, codexMayRun(p.records))
 		}
 	}
 	stopped, err := d.hold(p)
 	if err != nil {
-		return "", fail("%v%s", err, caveats)
+		return "", fail("%v%s%s", err, ended, codexMayRun(p.records))
 	}
 	at := fmt.Sprintf("%s is stopped at %s", d.task.ID(), stopped.Then.Name())
-	if p.open != nil {
-		if err := d.endStoppedCall(); err != nil {
-			return "", fail("%s, but no call can start, not even after a release, until crew can end this one: %v%s", at, err, caveats)
-		}
-		caveats = d.endedNote(*p.open) + caveats
+	endErr := d.endStoppedCall()
+	if p, err = d.current(); err != nil {
+		return "", err
 	}
-	return at + ", with no call running." + caveats, nil
+	ended += d.endedSinceStop(p.records)
+	if endErr != nil {
+		return "", fail("%s, but no call can start, not even after a release, until crew can end this one: %v%s%s", at, endErr, ended, codexMayRun(p.records))
+	}
+	return at + ", with no call running." + ended + codexMayRun(p.records), nil
+}
+
+// endedSinceStop is what a stop says of the call, and then of the run of Codex, whose
+// ends went on record after the move that stopped the task, the newest of its moves.
+func (d driver) endedSinceStop(records []Record) string {
+	call, codex := "", ""
+	for _, r := range slices.Backward(records) {
+		if r.Stepped() != nil {
+			break
+		}
+		if end := r.CallEnded(); end != nil {
+			call = d.endedNote(recordOf(records, end.Call)) + call
+		}
+		if end := r.CodexEnded(); end != nil {
+			codex = fmt.Sprintf(" The run of Codex that started at %s has ended, with every process in its process group.",
+				recordOf(records, end.Run).At.Local().Format(logTime)) + codex
+		}
+	}
+	return call + codex
 }
 
 // pickUpBeforeStop says whether to pick up the call left open at p before the task is
@@ -135,9 +224,7 @@ func (d driver) pickUpBeforeStop(p taskPlace) bool {
 	if p.over != nil || p.open.Called().Host != d.Host {
 		return true
 	}
-	var said callOutput
-	err := d.readLeft(d.specToRead(p.records, *p.open), &said)
-	return err == nil && said.progress.Done()
+	return d.isDone(d.specToRead(p.records, *p.open), &callOutput{})
 }
 
 // pickUpNow picks up the call left open at p, as any driver would, and gives back
@@ -164,8 +251,7 @@ func (d driver) endStoppedCall() error {
 	return d.pickUp(p)
 }
 
-// endedNote is what a stop says of a call that another driver left, once crew has picked
-// it up.
+// endedNote is what a stop says of a call that has ended.
 func (d driver) endedNote(call Record) string {
 	if host := call.Called().Host; host != d.Host {
 		return fmt.Sprintf(" Its call %s was made on %s, where crew can't end what it started.", call.ID, host)
@@ -176,11 +262,12 @@ func (d driver) endedNote(call Record) string {
 // cantSeeDaemons is what a stop can't promise.
 const cantSeeDaemons = "crew can't see work handed to a daemon, a 'docker run' container say."
 
-// codexMayRun is what a stop says of the runs of Codex whose driver died before it
-// recorded their end. No run of this driver's own is under way when it answers.
+// codexMayRun is what a stop says of the runs of Codex, in the review the task is
+// at, whose driver died before it recorded their end. No run of this driver's own is
+// under way when it answers.
 func codexMayRun(records []Record) string {
 	var said strings.Builder
-	for _, run := range items(records, kindCodexRun) {
+	for _, run := range codexRunsHere(records) {
 		if run.Open() {
 			fmt.Fprintf(&said, " The run of Codex that started at %s has no end on record: it may still run, and crew can't end it.", run.At.Local().Format(logTime))
 		}
@@ -207,7 +294,11 @@ func (d driver) hold(p taskPlace) (worker.Stopped, error) {
 		return worker.Stopped{}, fail("%s isn't held: it's at %s, and crew couldn't make its worktree: %v. The next driver goes on from there.", d.task.ID(), step.Name(), err)
 	}
 	stopped := worker.Stop(step)
-	return stopped, d.ownMove(step, stepMove{moveStop, stopped}, "")
+	err := d.writeMove(step, stepMove{moveStop, stopped}, "", func(func(Payload) Record) error { return nil })
+	if err != nil {
+		return worker.Stopped{}, fail("%s isn't held: it goes on from %s, since crew couldn't record the stop: %v", d.task.ID(), step.Name(), err)
+	}
+	return stopped, nil
 }
 
 // notHeld refuses a stop of the task at p, where no call comes next: crew has a step

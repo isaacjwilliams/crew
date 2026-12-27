@@ -45,3 +45,27 @@ func TestACallsProgressSaysWhenItsInputCanCloseAndWhenItIsDone(t *testing.T) {
 		}
 	}
 }
+
+// A call is between turns once one has ended, whatever runs in the background,
+// until the next begins.
+func TestACallsProgressSaysWhenItIsBetweenTurns(t *testing.T) {
+	starts, returns := TurnBegan{}, TurnEnded{}
+	for name, tc := range map[string]struct {
+		events []Event
+		want   bool
+	}{
+		"nothing written":        {nil, false},
+		"a turn under way":       {[]Event{starts}, false},
+		"a turn that returned":   {[]Event{starts, returns}, true},
+		"with work that runs":    {[]Event{starts, Background{Running: []string{"a"}, IDs: []string{"a"}}, returns}, true},
+		"a later turn under way": {[]Event{starts, returns, starts}, false},
+	} {
+		var p Progress
+		for _, e := range tc.events {
+			p.Add(e)
+		}
+		if p.BetweenTurns() != tc.want {
+			t.Errorf("%s: between turns is %v, want %v", name, p.BetweenTurns(), tc.want)
+		}
+	}
+}

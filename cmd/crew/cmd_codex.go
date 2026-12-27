@@ -103,6 +103,9 @@ type codexCall struct {
 	out           string // what the files it leaves start with: <out>.md, its final message, and <out>.events.jsonl
 	schema        string // the file with the JSON Schema its final message is held to, or "" for none
 	model, effort string
+	// leavesNothing: what a run that exits by itself leaves in its process group ends
+	// too. It's for a caller that says the group has ended; crew codex says no such thing.
+	leavesNothing bool
 }
 
 func (call codexCall) message() string { return call.out + ".md" }
@@ -175,7 +178,9 @@ func (t tools) waitForCodex(ctx context.Context, call codexCall, home reviewCode
 	// Codex isn't part of the Claude Code session that runs crew: a claude that
 	// Codex ran would otherwise take itself for a nested session and refuse.
 	cmd.Env = home.environ("CLAUDECODE")
-	proc, err := t.start(cmd, codexLimit)
+	l := codexLimit
+	l.leavesNothing = call.leavesNothing
+	proc, err := t.start(cmd, l)
 	if err != nil {
 		return 0, false, fail("can't run codex: %v", err)
 	}
