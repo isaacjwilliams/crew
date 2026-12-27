@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -38,7 +39,8 @@ func isRefusal(move string) bool { return strings.HasPrefix(move, "Refused") }
 //
 // GitHub can be slow, so crew writes there without the ledger lock, then checks
 // again. It hands the task over only once a check passes with the body it wrote
-// last still the one the records give, and the task on its base.
+// last still the one the records give, the passes it told of still as they are
+// there, and the task on its base.
 //
 // The lead's news is written just before the move: a driver stopped between them
 // leaves the lead to hear it twice, never not at all. When the second check refuses,
@@ -61,8 +63,8 @@ func (d driver) handOver(step worker.HandingOver) error {
 	defer held.Close()
 	defer d.unlock()
 	var written prBodyEdit // none yet, which is also what a task with no PR needs
-	passesTold := false
-	var news []string // for the lead, of those passes
+	var told []reviewPass  // the passes as crew last told of them
+	var news []string      // for the lead, of those passes
 	for {
 		if err := d.lock(); err != nil {
 			return err
@@ -79,7 +81,12 @@ func (d driver) handOver(step worker.HandingOver) error {
 		if err != nil {
 			return err
 		}
-		if passesTold && edit == written {
+		records, err := d.task.Records()
+		if err != nil {
+			return err
+		}
+		passes := reviewPasses(records)
+		if edit == written && reflect.DeepEqual(passes, told) {
 			for _, line := range news {
 				d.recordNews(taskProjectDir(d.task), line)
 			}
@@ -93,11 +100,11 @@ func (d driver) handOver(step worker.HandingOver) error {
 			}
 			written = edit
 		}
-		if !passesTold {
-			if news, err = d.tellOfPasses(p); err != nil {
+		if !reflect.DeepEqual(passes, told) {
+			if news, err = d.tellOfPasses(p, passes); err != nil {
 				return err
 			}
-			passesTold = true
+			told = passes
 		}
 	}
 }

@@ -379,6 +379,33 @@ func TestAPassWithAnOutcomeInWordsReachesTheLead(t *testing.T) {
 	}
 }
 
+// Someone can record another review of the pass while GitHub takes word of it. What
+// was said of the pass is then brought up to date before the task is handed over.
+func TestAReviewRecordedWhileTellingOfItsPassIsToldOfToo(t *testing.T) {
+	for name, c := range map[string]struct {
+		settings []string
+		want     toldOf
+	}{
+		"in a summary": {summaryOn, toldOf{onPR: []string{"review 1: 2 automated reviews ran on this PR."}}},
+		"in a reply":   {repliesOnly, toldOf{[]string{"comment 8: 2 automated reviews ran on this PR."}, []string{endedClean("reviews 1 and 2")}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, wt := handedOverTask(t, "3", 0)
+			f.tells(t, c.settings)
+			askedReviewTakenUp(t, task)
+			ranReviews(t, task, wt, 1)
+			f.moves(t, task, "Clean", worker.HandingOver{})
+			f.fakes.gh.Posted = func() {
+				f.fakes.gh.Posted = nil
+				head := wt.git("rev-parse", "HEAD")
+				add(t, task, Record{Payload: &AutomatedReview{Number: 2, From: head, Fork: head, Head: head, Reviewers: []string{reviewerClaude}}})
+			}
+			f.drivesToTheUser(t, task, takingTurns(t))
+			f.wantTold(t, c.want)
+		})
+	}
+}
+
 // The user can delete what crew said of a pass. A later review of the pass posts
 // it no second time, whether the comment went before crew read the PR or since.
 func TestADeletedWordOfAPassIsNotPostedAgain(t *testing.T) {
