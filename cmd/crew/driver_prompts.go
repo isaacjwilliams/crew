@@ -17,8 +17,9 @@ import (
 //
 // Each step's prompt repeats the instructions agents/implementer.md gives for it,
 // for as long as workers run from that file: change both together. A test
-// compares some of the words they share, not all. The rules for tests and for
-// pushing, which more than one step's prompt gives, are in prompts/shared. The
+// compares some of the words they share, not all. prompts/shared holds what fills
+// a placeholder: the rules for tests and for pushing, which more than one step's
+// prompt gives, and what a PR's text holds, by the project's PR conventions. The
 // reviewers' files repeat the pr-review skill's in the same way.
 //
 //go:embed prompts/*.md prompts/shared/*.md
@@ -43,7 +44,11 @@ func stepPrompt(p *Project, t Task, step worker.Caller) (string, error) {
 	}
 	text := string(b)
 	vals := map[string]string{"TASK": t.ID(), "PROJECT": t.Project(), "BASE": t.Base(), "KIND": string(t.Kind()), "PLAN": t.Section("## Plan"), "OBSERVERS_CHANGE": observersChange}
-	for name, file := range map[string]string{"TEST_RULES": "test-rules.md", "PUSHING": "pushing.md"} {
+	prText := "pr-text.md"
+	if p.FollowsRepoPRConventions() {
+		prText = "pr-text-repo.md"
+	}
+	for name, file := range map[string]string{"TEST_RULES": "test-rules.md", "PUSHING": "pushing.md", "PR_TEXT": prText} {
 		shared, err := prompts.ReadFile("prompts/shared/" + file)
 		if err != nil {
 			return "", err
@@ -100,4 +105,5 @@ var computedValues = map[string]func(Task) (string, error){
 	"FINDINGS_WAITING": findingsWaiting,
 	"REVIEW_FINDINGS":  reviewFindingsTold,
 	"PR_BODY":          prBodyTold,
+	"PR_STATE":         prStateTold,
 }

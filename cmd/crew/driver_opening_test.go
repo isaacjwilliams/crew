@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
@@ -516,4 +517,25 @@ func TestGithubRefused(t *testing.T) {
 			t.Errorf("GitHub refused, by %q: %v, want %v", says, got, refused)
 		}
 	}
+}
+
+// A call that commits while it writes the PR's text is refused, since the text is
+// about the branch as it was. The next one's text opens the PR.
+func TestATextWrittenOverACommitIsRefused(t *testing.T) {
+	f, task := openingTask(t)
+	stopsAtReviewing(t)
+	f.set(t, task, "auto_review", "")
+	a := watched(t, agenttest.Returns(prText), agenttest.Returns(prText))
+	a.starting = func(agent.Spec) error {
+		if len(a.started) == 0 {
+			gitRepo{t, task.Worktree()}.commit("a fix", "b.go", "package a\n")
+		}
+		return nil
+	}
+	f.driveTurns(t, task, a)
+	ends := endsOf(t, task, worker.OpeningPR{})
+	if len(ends) != 2 || ends[0].Outcome != callRefused || !strings.Contains(ends[0].Why, "this step changes no code") || ends[1].Outcome != callReturned {
+		t.Errorf("the calls ended %+v, want the first refused for its commit and the second taken", ends)
+	}
+	f.theOnePR(t, task, "main")
 }

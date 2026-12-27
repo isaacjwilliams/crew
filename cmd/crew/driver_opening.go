@@ -34,6 +34,15 @@ func readPRText(step worker.OpeningPR) reading {
 	})
 }
 
+// prStateTold tells OpeningPR's call whether the PR is open yet, which decides
+// what becomes of the title and text it returns.
+func prStateTold(t Task) (string, error) {
+	if t.PR() == "" {
+		return "The PR isn't open yet. Every check of the task's acceptance criteria held, and crew opens the PR against the task's base with the title and text you return.", nil
+	}
+	return fmt.Sprintf("The PR is open already, at %s, but crew has no body on record for it. crew records the text you return, and the next hand-over writes it over the body the PR has now. crew leaves the PR's title as it is, so return the one it has. `gh pr view %[1]s` shows both.", t.PR()), nil
+}
+
 // afterOpening is the move out of step once the PR is open: to its first pass of
 // automated review, when the task has one, or to the hand-over.
 func (d driver) afterOpening(step worker.OpeningPR, r worker.PRText) (stepMove, error) {
