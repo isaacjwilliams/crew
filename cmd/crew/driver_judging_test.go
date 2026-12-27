@@ -401,28 +401,83 @@ func TestAVerdictWaitsForThePR(t *testing.T) {
 	}
 }
 
+// movesOffTheRebase moves the task, whose resolution waits to be judged, here from the
+// machine that rebased its branch. This one can't get the branch as it was before, since
+// origin has only the rebase.
+func (s settling) movesOffTheRebase(t *testing.T) {
+	t.Helper()
+	_, step, err := stepIn(recordsAfter(t, s.task, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.f.movesHere(t, s.task)
+	s.f.forgets(t, string(step.(worker.JudgingResolution).Conflict.Was))
+}
+
+// forgets has the clone drop what none of its branches hold, commit included.
+func (f testCrew) forgets(t *testing.T, commit string) {
+	t.Helper()
+	clone := gitRepo{t, f.repo}
+	clone.git("reflog", "expire", "--expire=now", "--expire-unreachable=now", "--all")
+	clone.git("gc", "-q", "--prune=now")
+	if gitOK(clone.repo, "cat-file", "-e", commit) {
+		t.Fatalf("this machine still has %s", commit)
+	}
+}
+
 // Once a rebase is on origin, a machine the task moves to can't get the branch as it was
 // before, which a judge would need. The task is then reviewed with no verdict.
 func TestAResolutionIsReviewedWhereItCantBeJudged(t *testing.T) {
 	s := judgedSettling(t, settlings["a restack"])
-	var was string
-	s.f.driveTurns(t, s.task, takingTurns(t, func() string {
-		was = string(s.f.toSettle(t, s.task).Was)
-		return s.f.settles(t, s.task)()
-	}))
-	s.f.movesHere(t, s.task)
-	clone := gitRepo{t, s.f.repo}
-	clone.git("reflog", "expire", "--expire=now", "--expire-unreachable=now", "--all")
-	clone.git("gc", "-q", "--prune=now")
-	if gitOK(clone.repo, "cat-file", "-e", was) {
-		t.Fatalf("this machine still has %s, where the branch was", was)
-	}
+	s.f.driveTurns(t, s.task, takingTurns(t, s.f.settles(t, s.task)))
+	s.movesOffTheRebase(t)
 
 	s.f.driveTurns(t, s.task, takingTurns(t))
 	wantSteps(t, s.task, "restacking", "resolving-restack", "judging-resolution", "gathering-evidence")
 	if moves := movesOf(t, s.task); moves[len(moves)-1] != moveNeedsReview {
 		t.Errorf("the task made the moves %q, want the last to be %s", moves, moveNeedsReview)
 	}
+}
+
+// A verdict that waits for GitHub is posted, and crew goes by it, on a machine that
+// couldn't have judged the resolution itself.
+func TestAKeptVerdictIsPostedWhereItCantBeJudged(t *testing.T) {
+	s := judgedSettling(t, settlings["a restack"])
+	s.f.driveTurns(t, s.task, takingTurns(t, s.f.settles(t, s.task), func() string {
+		s.f.fakes.change(func() { s.f.fakes.gh.Down = true })
+		return returning(verdict(false))
+	}))
+	s.f.wantVerdicts(t)
+	s.f.fakes.change(func() { s.f.fakes.gh.Down = false })
+	s.movesOffTheRebase(t)
+
+	s.f.driveWith(s.task, takingTurns(t)) // up to the hand-over, whose evidence names a commit that's gone too
+	s.f.wantVerdicts(t, noReview)
+	wantSteps(t, s.task, "restacking", "resolving-restack", "judging-resolution", "handing-over")
+}
+
+// While this machine lacks the settled branch itself, and origin is out of reach, crew
+// can't tell yet whether it can judge the resolution. It waits, and the resolution is
+// judged once origin is back.
+func TestAResolutionWaitsForOriginToBeJudged(t *testing.T) {
+	s := judgedSettling(t, settlings["a round"])
+	wt := gitRepo{t, s.f.worktree()}
+	s.f.driveTurns(t, s.task, takingTurns(t, s.f.settles(t, s.task)))
+	settled := wt.git("rev-parse", "HEAD")
+	wt.git("reset", "-q", "--hard", "HEAD~1") // as if another machine had settled it
+	wt.git("update-ref", "-d", "refs/remotes/origin/"+testBranch)
+	cutOff(wt)
+	s.f.forgets(t, settled)
+
+	a := takingTurns(t, replies(returning(verdict(false))))
+	s.f.driveTurns(t, s.task, a)
+	if at := lastStep(t, s.task); at != "judging-resolution" || !strings.Contains(s.f.driveLog(t), "isn't on this machine yet") {
+		t.Errorf("the task is at %s, want it to wait at judging-resolution for the settled branch; drive.log:\n%s", at, s.f.driveLog(t))
+	}
+	s.f.reconnect(wt)
+	s.f.driveTurns(t, s.task, a)
+	s.f.wantVerdicts(t, noReview)
+	wantSteps(t, s.task, s.steps...)
 }
 
 // crew feedback, reading the whole PR again, finds nothing new in a verdict.
