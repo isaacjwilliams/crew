@@ -109,6 +109,38 @@ func TestABaseMoveCrewDidntMakeIsAHandOver(t *testing.T) {
 	wantNews(t, news, testTask+": handed over (pr-open), "+task.PR())
 }
 
+// Nor did crew move the branch when it was stopped after its rebase was made, before
+// the branch took it, and someone else then moved the branch.
+func TestARebaseTheBranchNeverTookIsntNews(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	f.moves(t, task, moveHandedOver, worker.WithUser{})
+	parentGetsCommits(t, f)
+	tip := f.tipOf(t, parentBranch)
+	restacking := worker.Restacking{Target: tip}
+	f.moves(t, task, moveParentMoved, restacking)
+	f.killAt(t, `"rebased":{`, true).drive(task)
+	wt := gitRepo{t, f.worktree()}
+	wt.git("switch", "-q", testBranch)
+	wt.git("commit", "-q", "--amend", "-m", "by hand")
+	f.moveBranch(t, task, tip)
+	news := f.newsOfDoing(func() { f.followed(t, task, restacking, "Clean", moveHandedOver) })
+	wantNews(t, news, testTask+": handed over (pr-open), "+task.PR())
+}
+
+// The news names the parent crew rebased the task onto, though the parent has
+// another branch by the hand-over.
+func TestTheNewsOfABaseMoveNamesTheParentOfThen(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	f.moves(t, task, moveHandedOver, worker.WithUser{})
+	parentGetsCommits(t, f)
+	restacking := worker.Restacking{Target: f.tipOf(t, parentBranch)}
+	f.moves(t, task, moveParentMoved, restacking)
+	f.killAt(t, `"Clean"`, false).drive(task)
+	f.set(t, f.parent(), "branch", "agent/renamed")
+	news := f.newsOfDoing(func() { f.followed(t, task, restacking, "Clean", moveHandedOver) })
+	wantNews(t, news, testTask+": branch moved onto "+parentBranch+" (it lacked "+parentTask+"'s latest commits), "+task.PR())
+}
+
 // A move to the base that took a call has work to look at, so it's told as a
 // hand-over.
 func TestABaseMoveThatTookACallIsAHandOver(t *testing.T) {
