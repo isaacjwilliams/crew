@@ -674,7 +674,7 @@ func TestANewBodyKeepsCrewsSentenceOnTheTier(t *testing.T) {
 	if err := d.checkNewBody(records, fixes); err != nil {
 		t.Errorf("checkNewBody of a body with the tier = %v, want it taken", err)
 	}
-	if got := bodyInHand(records).rewritten(fixes.PRBody, task.Risk()).TierLine; got != RiskHigh.PRLine() {
+	if got := recordedPRBody(records).replacedBy(fixes.PRBody, task.Risk()).TierLine; got != RiskHigh.PRLine() {
 		t.Errorf("the new body's tier line is %q, want %q", got, RiskHigh.PRLine())
 	}
 }

@@ -45,8 +45,10 @@ type returned struct {
 	work func(driver) error
 }
 
-// needsAnswer is why a step's work can't go on: crew has to ask question first.
-// The result stays on record while the question is open.
+// needsAnswer is why a step's work can't go on: crew has to ask question first. The
+// call's end goes on record with the move that asks it. Once it's answered, current
+// finds that end again (entryBeforeOpeningQuestions), and the work is done from it
+// with no new call.
 type needsAnswer struct{ question Question }
 
 func (n needsAnswer) Error() string { return n.question.Text }

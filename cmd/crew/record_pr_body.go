@@ -45,9 +45,9 @@ func (b *PRBody) workersPart(now Risk) string {
 	return text
 }
 
-// rewritten is text as the body that replaces b. Where crew wrote b's tier, text
+// replacedBy is text as the body that replaces b. Where crew wrote b's tier, text
 // has to hold it too, as it's now.
-func (b *PRBody) rewritten(text string, now Risk) *PRBody {
+func (b *PRBody) replacedBy(text string, now Risk) *PRBody {
 	next := &PRBody{Text: text}
 	if b.TierLine != "" {
 		next.TierLine = now.PRLine()

@@ -371,7 +371,8 @@ func howItEnded(ended CallEnded) string {
 }
 
 // take does the work of step's call's return, which passed crew's checks, then
-// makes its move. When the work fails, a wait above all, it makes no move: it
+// makes its move. When the work needs a question answered first, the move is the one
+// that asks it. When the work fails, a wait above all, it makes no move: it
 // keeps the call's end on record, on its own, for the next driver to retake.
 func (d driver) take(step worker.Caller, ended CallEnded, got returned) error {
 	got, why := got.do(d, step)

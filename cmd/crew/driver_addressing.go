@@ -44,7 +44,7 @@ func readReviewAddressed(step worker.AddressingReview) reading {
 				return stepMove{}, nil, err
 			}
 			if r.PRBody != "" {
-				results = append(results, bodyInHand(records).rewritten(r.PRBody, d.task.Risk()))
+				results = append(results, recordedPRBody(records).replacedBy(r.PRBody, d.task.Risk()))
 			}
 			next, err := d.afterAddressing(step, r, settled.judged())
 			return next, results, err
@@ -170,8 +170,8 @@ func (d driver) checkNewBody(records []Record, r worker.ReviewAddressed) error {
 	case strings.TrimSpace(r.PRBody) == "":
 		return errors.New("it fixes a finding in the PR's description (in_description), but doesn't give the PR's new body (pr_body)")
 	}
-	on, tier := bodyInHand(records), d.task.Risk()
-	body := on.rewritten(r.PRBody, tier)
+	on, tier := recordedPRBody(records), d.task.Risk()
+	body := on.replacedBy(r.PRBody, tier)
 	if on.workersPart(tier) == body.workersPart(tier) {
 		return errors.New("the PR's new body (pr_body) is the one already on record, so it fixes no finding: change it, or leave for the user what a new body can't fix")
 	}
@@ -185,8 +185,8 @@ func (d driver) checkNewBody(records []Record, r worker.ReviewAddressed) error {
 	return p.checkPRBody("the PR's new body (pr_body)", body.Text)
 }
 
-// bodyInHand is the body on record for the PR, an empty one when there's none.
-func bodyInHand(records []Record) *PRBody {
+// recordedPRBody is the body on record for the PR, an empty one when there's none.
+func recordedPRBody(records []Record) *PRBody {
 	if on, ok := prBodyRecord(records); ok {
 		return on.PRBody()
 	}

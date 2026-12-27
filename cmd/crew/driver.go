@@ -309,10 +309,28 @@ func (d driver) current() (taskPlace, error) {
 	// commit, so a returned end with no move after it was kept: its step's
 	// work waited (take), or it's a reviewer's report (finishReviewer). The PR is
 	// still to open from one whose work needed an answer first (needsAnswer).
-	if ended && last.Called().Step == beforeOpeningQuestions(records, entry).ID && end.CallEnded().Outcome == callReturned {
+	if ended && last.Called().Step == entryBeforeOpeningQuestions(records, entry).ID && end.CallEnded().Outcome == callReturned {
 		p.kept = end.CallEnded()
 	}
 	return p, nil
+}
+
+// entryBeforeOpeningQuestions is the entry whose call wrote the text of the PR to
+// open, given the entry the task is at now. The answer to a question about opening
+// the PR enters the step again, with a new entry and no new call: this goes back
+// over those. It's the entry at itself when there are none.
+func entryBeforeOpeningQuestions(records []Record, at Record) Record {
+	for at.Stepped() != nil && at.Stepped().Move == moveAnswered {
+		asked, _ := stepBefore(records, at)
+		if asked.Stepped() == nil {
+			break
+		}
+		if q, waits := questionOf(records, asked); !waits || q.Question().Kind != QuestionOpening {
+			break
+		}
+		at, _ = stepBefore(records, asked)
+	}
+	return at
 }
 
 // crewsMove is the move crew makes itself out of the step place is at, with no

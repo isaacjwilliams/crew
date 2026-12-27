@@ -17,8 +17,9 @@ import (
 // maxPRTitle is the longest title GitHub takes, in characters.
 const maxPRTitle = 256
 
-// readPRText reads the return of step's call: the PR's title and text. The PR is
-// opened before the move, and its body recorded with it.
+// readPRText reads the return of step's call: the PR's title and text. Opening
+// the PR and recording its URL is the step's work, which may have to wait or ask.
+// The body goes on record with the move, once that work is done.
 func readPRText(step worker.OpeningPR) reading {
 	return readResult(checkPRText, func(got *returned, r worker.PRText) {
 		got.work = func(d driver) error {
@@ -79,8 +80,8 @@ func checkPRText(d driver, _ []Record, r worker.PRText) error {
 	}
 	repos := p.FollowsRepoPRConventions()
 	for _, f := range []struct {
-		name, text      string
-		given, required bool // whether the project's PR conventions have the field, and need it
+		name, text         string
+		hasPlace, required bool // whether the project's PRs have a place for the field, and need it
 	}{
 		{"objective", r.Objective, !repos, true},
 		{"risk", r.Risk, !repos, true},
@@ -90,9 +91,9 @@ func checkPRText(d driver, _ []Record, r worker.PRText) error {
 	} {
 		empty := strings.TrimSpace(f.text) == ""
 		switch {
-		case f.given && f.required && empty:
+		case f.hasPlace && f.required && empty:
 			refuse("the PR's text leaves out %s", f.name)
-		case !f.given && !empty:
+		case !f.hasPlace && !empty:
 			refuse("the PR's text gives %s, which this project's PRs have no place for: leave it out", f.name)
 		}
 	}
@@ -105,6 +106,7 @@ func checkPRText(d driver, _ []Record, r worker.PRText) error {
 // prBodyOf is the PR body r makes: the one it gives whole, as the repo's own PR
 // conventions have it, or crew's, with r's parts under the headings of
 // templates/pr-body.md. crew writes the tier there itself.
+// checkPRText lets through only the shape the project's PRs have.
 func prBodyOf(r worker.PRText, risk Risk) *PRBody {
 	if strings.TrimSpace(r.Body) != "" {
 		return &PRBody{Text: r.Body}
@@ -119,7 +121,7 @@ func prBodyOf(r worker.PRText, risk Risk) *PRBody {
 	return &PRBody{Text: strings.Join(parts, "\n\n") + "\n", TierLine: risk.PRLine()}
 }
 
-// openThePR opens the task's PR with r's title and body, and records it, unless
+// openThePR opens the task's PR with r's title and body, and records its URL, unless
 // the branch has an open one already. The PR holds every commit the branch here
 // has, and what its evidence links to is published before it.
 //
