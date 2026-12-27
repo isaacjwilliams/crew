@@ -56,6 +56,8 @@ func (c *Crew) options(q question) (options claudecode.Options, dirs []string, e
 	switch q.role {
 	case agent.Summarizer:
 		return claudecode.Options{Model: "haiku", NoTools: true, NoMCP: true, SafeMode: true, Unsaved: true}, nil, nil
+	case agent.EvidenceJudge:
+		return claudecode.Options{Model: "sonnet", NoTools: true, NoMCP: true, SafeMode: true, Unsaved: true}, nil, nil
 	case agent.Observer:
 		// It only reads, with nobody to ask. Its settings leave out crew's
 		// hook that gives a session the project's memory (crew memory --hook),

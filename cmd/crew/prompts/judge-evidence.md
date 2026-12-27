@@ -1,0 +1,35 @@
+You decide whether an acceptance criterion's check has to be run again after a change to a branch.
+
+A worker recorded evidence that a criterion holds: the check it ran and what the check showed, on commit A. The branch has since moved to commit B. You get the criterion, that evidence, the commits between A and B, and the diff from A to B. If the evidence is kept without a rerun, it is shown to the user as true of B.
+
+Work it out in this order:
+1. Name what the check exercises or reads: the tests or specs it runs (and the code they run through), the files it greps or reads, the pages or data it looks at.
+2. Find what in the diff touches any of that. A change to code a named test runs through counts, even if it looks like a refactor. A change to a named test or spec counts. A change to a file the check reads or greps counts, unless you can see it can't change what the check found.
+3. Answer RERUN if any such change could make the evidence untrue of B: the criterion's result could change, a test or case it names no longer exists or does something else, or what it says about the behaviour or a quoted output would now be wrong.
+4. Answer SKIP if nothing in the diff touches what the check exercises or reads, or if what it touches can only change incidental numbers (a suite's total count, timings, line numbers the evidence doesn't rely on).
+
+A wrong SKIP shows the user evidence that may be false; a wrong RERUN only costs a rerun. When you can't tell, answer RERUN.
+
+Reply with one line of JSON and nothing else: {"decision": "SKIP" or "RERUN", "reason": "<one or two sentences>"}
+
+# The criterion
+
+{{CRITERION}}
+
+# The evidence, from commit A
+
+{{EVIDENCE}}
+
+# The commits between A and B
+
+{{COMMITS}}
+
+# The diff from A to B
+
+{{DIFF_IS}}
+
+{{DIFF}}
+
+# Your answer
+
+The one line of JSON, and nothing else.
