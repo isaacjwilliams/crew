@@ -70,7 +70,7 @@ func (j *EvidenceJudged) comment(records []Record) string {
 			if commit != j.Commit && !slices.Contains(from, commit) {
 				from = append(from, commit)
 			}
-			reason = "Checked on " + commit + ". " + reason
+			reason = "Evidence from " + commit + ". " + reason
 		}
 		item += "\n  " + reason
 		if v.Kept {

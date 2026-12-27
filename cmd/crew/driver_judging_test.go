@@ -68,15 +68,15 @@ func TestOnlyTheChecksAChangeCouldAffectRunAgain(t *testing.T) {
 	}
 	told := "## The checks to run\n\n" +
 		"- Criterion 2, \"It sorts.\". It may have changed.\n" +
-		"- Criterion 3, \"User check: it looks right.\". Its check is the user's to make, and what it says to try may have changed.\n\n"
+		"- Criterion 3, \"User check: it looks right.\". It may have changed.\n\n"
 	if !strings.Contains(calls[0].Prompt, told) {
 		t.Errorf("the call is told\n%s\nwant it to hold\n%s", calls[0].Prompt, told)
 	}
 	if why := "it leaves out acceptance criteria 2 of 3"; !strings.Contains(calls[1].Prompt, why) {
 		t.Errorf("the next call is told\n%s\nwant it to hold\n%s", calls[1].Prompt, why)
 	}
-	if n := len(f.fakes.claude.Prints); n != 2 {
-		t.Errorf("claude judged %d times, want once for each criterion it can judge", n)
+	if n := len(f.fakes.claude.Prints); n != 3 {
+		t.Errorf("claude judged %d times, want once for each criterion, the user's check too", n)
 	}
 	if got, want := evidenceAfter(t, task, before), recorded(evidence); !reflect.DeepEqual(got, want) {
 		t.Errorf("crew recorded %+v, want %+v", got, want)

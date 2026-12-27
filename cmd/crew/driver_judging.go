@@ -65,8 +65,6 @@ func checksDue(t Task, records []Record) ([]dueCheck, error) {
 			why = "The commit its check ran on can't be compared with the branch."
 		case holds:
 			continue
-		case !e.Ran:
-			why = "Its check is the user's to make, and what it says to try may have changed."
 		case t.PR() == "" && t.Get("pr_mode") == "none":
 			why = "There's no PR to say on that its evidence is from an earlier commit."
 		default:

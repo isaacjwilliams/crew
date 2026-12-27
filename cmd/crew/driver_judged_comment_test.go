@@ -98,14 +98,14 @@ func TestJudgingComment(t *testing.T) {
 Kept without running the check again, since the change can't affect what it showed:
 
 - **1.** It pages.
-  Checked on ` + then + ". It only changes the guide, as @\u200bsam asked. &lt;!-- x -->" + `
+  Evidence from ` + then + ". It only changes the guide, as @\u200bsam asked. &lt;!-- x -->" + `
 
 Checks run on the changed branch:
 
 - **2.** It sorts.
-  Checked on ` + then + `. sort.go changed.
+  Evidence from ` + then + `. sort.go changed.
 - **3.** It looks right.
-  Checked on ` + now + `. Its check failed.
+  Evidence from ` + now + `. Its check failed.
 
 To have a kept check run again, say so in a comment.`},
 		"none kept": {[]EvidenceVerdict{again}, `**Evidence after a change to the branch**, from ` + then + ` to ` + now + `.
@@ -113,7 +113,7 @@ To have a kept check run again, say so in a comment.`},
 Checks run on the changed branch:
 
 - **2.** It sorts.
-  Checked on ` + then + `. sort.go changed.`},
+  Evidence from ` + then + `. sort.go changed.`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := (&EvidenceJudged{Commit: now, Verdicts: c.verdicts}).comment(records); got != c.want {
