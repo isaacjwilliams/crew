@@ -47,8 +47,8 @@ var (
 	everyWay     = []baseCheckWay{prAnswered, prOriginAway, {"before its PR", false, true}, {"before its PR, origin away", false, false}}
 )
 
-// eachWay runs test in each of ways. Of a table's cases one has everyWay, and the others
-// the way that asks most of the base check.
+// eachWay runs test in each of ways. A case that doesn't need everyWay has one: origin
+// away in a test that then brings it back, which checks both, and answering in another.
 func eachWay(t *testing.T, ways []baseCheckWay, test func(t *testing.T, withPR, answering bool)) {
 	for _, way := range ways {
 		t.Run(way.name, func(t *testing.T) { test(t, way.withPR, way.answering) })
@@ -612,6 +612,8 @@ func TestNoBaseCheckedStepStartsOnAWorktreeOffItsBranch(t *testing.T) {
 			return f.originsBranch(t)
 		},
 	}
+	// Each place off the branch and each state of origin has a case at the first step.
+	// The hand-over, which alone waits on origin, has two: with origin level and ahead.
 	for _, c := range []struct {
 		step   worker.Step
 		off    string // which of offTheBranch

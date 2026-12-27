@@ -62,7 +62,9 @@ func TestDriverEndsTheCallOfATaskThatsOver(t *testing.T) {
 		to      Status
 		move    string
 	}{
-		// Only some steps have the machine's Merged move of their own.
+		// Answering has the machine's Merged move of its own; GatheringEvidence, which
+		// also runs before there's a PR, doesn't. An abandoned task's move is the same
+		// from every step, so it needs only a call that runs and one a dead driver left.
 		"merged as it answers comments":                             {worker.Answering{}, "", false, Merged, "Merged"},
 		"merged as it answers comments, its driver dead":            {worker.Answering{}, "", true, Merged, "Merged"},
 		"merged once it answered comments":                          {worker.Answering{}, noReplies, false, Merged, "Merged"},

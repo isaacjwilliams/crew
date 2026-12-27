@@ -312,7 +312,7 @@ func holding(t *testing.T, task Task, holds func(*Round) bool) int {
 }
 
 // A run of any of the four commands that stops at any of its writes loses
-// nothing and sends nothing twice, whatever runs next: another of the four,
+// nothing and sends nothing twice, whatever runs next: one of the four,
 // with a round of its own, or, with nothing new, crew tick or the same command
 // again; then crew tick, which reads what is new since. The worker is sent each
 // round once, under its own number, each round has its record, and each
@@ -347,7 +347,7 @@ func TestAStoppedRoundIsSentOnce(t *testing.T) {
 			_, writes = h.stopAt(t, 0, stopped.command, testTask)
 		})
 		for write := 1; write <= writes; write++ {
-			// The commands take turns, so that each comes after every other.
+			// The commands take turns: each comes after some write, not after every one.
 			for _, then := range append(slices.Clip(nexts), commands[(i+write)%len(commands)]) {
 				t.Run(fmt.Sprintf("crew %s stops at write %d of %d, then %s", stopped.command, write, writes, then.name), func(t *testing.T) {
 					synctest.Test(t, func(t *testing.T) {

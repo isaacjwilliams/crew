@@ -30,8 +30,8 @@ export out
 trap 'rm -rf "$out"' EXIT
 processes=$(($(getconf _NPROCESSORS_ONLN) * 2))
 
-# When the limit runs out, in seconds since 1970. go test writes it as 10m0s or
-# 1h0m0s, which this makes a sum. A limit of 0 is none.
+# When the limit runs out, in seconds since 1970. go test writes 1h2m3s, which
+# becomes the sum 1*3600+2*60+3. A limit of 0 is none.
 deadline=
 for flag; do
   case $flag in

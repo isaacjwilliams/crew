@@ -57,8 +57,8 @@ jobs:
           go-version-file: go.mod
       # cmd/crew's tests start git well over 100,000 times, and about a third of
       # each start of the runner's own git goes to loading Apple's frameworks.
-      # This is the same version of git, built without them and without the parts
-      # crew doesn't use.
+      # This is the same version of git, built without them (BASIC_LDFLAGS= links
+      # none) and without the parts crew doesn't use.
       - name: Build a git that starts quickly
         run: |
           git clone -q --depth 1 --branch "v$(git version | awk '{ print $3 }')" https://github.com/git/git "$RUNNER_TEMP/git"
