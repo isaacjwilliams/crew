@@ -357,6 +357,33 @@ func TestABaseQuestionsMoveCarriesWhatWasCommittedMeanwhile(t *testing.T) {
 	wantCommitsCarried(t, task, "Fix 1")
 }
 
+// The move out of a step whose commits the user hears of another way carries none.
+func TestCommitsTheUserHearsOfAnotherWayAreNotCarried(t *testing.T) {
+	over := worker.HandingOver{}
+	for _, c := range []struct {
+		step worker.Step
+		next stepMove
+	}{
+		{worker.WithUser{}, stepMove{"CIRed", worker.FixingCI{}}},
+		{worker.MergingBase{}, stepMove{"Clean", over}},
+		{worker.Restacking{}, stepMove{"Clean", over}},
+		{worker.Retargeting{}, stepMove{"Retargeted", over}},
+		{worker.Resolving{Then: over}, stepMove{moveResolved, over}},
+		{worker.ResolvingRestack{}, stepMove{moveResolved, over}},
+	} {
+		t.Run(c.step.Name(), func(t *testing.T) {
+			f, task, wt := unreviewedTask(t, "1")
+			ranReviews(t, task, wt, 1)
+			f.enter(t, task, c.step)
+			wt.commit("Settle it", "settled.go", "package a\n")
+			if err := (driver{Crew: f.Crew, task: task}).ownMove(c.step, c.next, ""); err != nil {
+				t.Fatal(err)
+			}
+			wantCommitsCarried(t, task)
+		})
+	}
+}
+
 // wantCommitsCarried checks the subjects of the commits the task's last move carries.
 func wantCommitsCarried(t *testing.T, task Task, want ...string) {
 	t.Helper()
