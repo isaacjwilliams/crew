@@ -37,12 +37,13 @@ type returned struct {
 	// can't read the return. Its records are the task's, with this call's end as
 	// the last. Its error is every reason to refuse the return.
 	stepCheck func(d driver, records []Record) error
-	// work is the step's own work with the result, nil when it has none. It
-	// may need origin or GitHub (driver.branchOnOrigin, driver.gh), and fails
-	// with a wait when it can't reach them: the move is then made later, from
-	// the result on record, by a driver that does the work again. When it can't go
-	// on without a person, it fails with needsAnswer.
-	work func(driver) error
+	// work is the step's own work with the result, given the end of the call that
+	// returned it. It's nil when the step has none. It may need origin or GitHub
+	// (driver.branchOnOrigin, driver.gh), and fails with a wait when it can't reach
+	// them: the move is then made later, from the result on record, by a driver
+	// that does the work again. When it can't go on without a person, it fails with
+	// needsAnswer.
+	work func(driver, CallEnded) error
 }
 
 // needsAnswer is why a step's work can't go on: crew has to ask question first. The
@@ -60,14 +61,14 @@ type resultQuestion struct {
 	move func(question string) stepMove
 }
 
-// do does the work of step with the result, when it has some: a question
-// leaves it for later. It gives back what the task now leaves the step with: the
-// result's move, or the question the work needs answered first.
-func (got returned) do(d driver, step worker.Caller) (returned, error) {
+// do does the work of step with the result of the call that ended, when it has
+// some: a question leaves it for later. It gives back what the task now leaves the
+// step with: the result's move, or the question the work needs answered first.
+func (got returned) do(d driver, step worker.Caller, ended CallEnded) (returned, error) {
 	if got.work == nil || got.question != "" {
 		return got, nil
 	}
-	err := got.work(d)
+	err := got.work(d, ended)
 	if needs, asks := errors.AsType[needsAnswer](err); asks {
 		got.asks = &resultQuestion{
 			make: func(driver) (Question, error) { return needs.question, nil },
@@ -135,12 +136,12 @@ var readingOf = func(step worker.Step) reading {
 				decisions, err := userDecisions(d.task, records, r.Decided)
 				return stepMove{"Answered", s.Answered(r)}, decisions, err
 			}
-			got.work = func(d driver) error { return d.postReplies(r.Replies) }
+			got.work = func(d driver, _ CallEnded) error { return d.postReplies(r.Replies) }
 		})
 	case worker.FixingCI:
 		return readResult(checkCIExplained, func(got *returned, r worker.CIExplained) {
 			got.next = func(driver) (stepMove, []Payload, error) { return stepMove{"Explained", s.Explained(r)}, nil, nil }
-			got.work = func(d driver) error { return d.settleRedCI(r) }
+			got.work = func(d driver, _ CallEnded) error { return d.settleRedCI(r) }
 		})
 	case worker.Resolving:
 		return readResolved(s.Conflict, s.Resolved)

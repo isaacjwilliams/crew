@@ -25,11 +25,11 @@ const moveWorkChanged = "WorkChanged"
 // The body goes on record with the move, once that work is done.
 func readPRText(step worker.OpeningPR) reading {
 	return readResult(checkPRText, func(got *returned, r worker.PRText) {
-		got.work = func(d driver) error {
+		got.work = func(d driver, ended CallEnded) error {
 			if step.TextOnly {
 				return nil // the PR is open: the next hand-over writes its body
 			}
-			return d.openThePR(r)
+			return d.openThePR(r, ended.Head)
 		}
 		got.next = func(d driver) (stepMove, []Payload, error) {
 			next, err := d.afterOpening(step, r)
@@ -139,14 +139,15 @@ func prBodyOf(r worker.PRText, risk Risk) *PRBody {
 }
 
 // openThePR opens the task's PR with r's title and body, and records its URL, unless
-// the branch has an open one already. The PR holds every commit the branch here
-// has, and what its evidence links to is published before it.
+// the branch has an open one already. r is about the work as it was at the commit
+// writtenAt. The PR holds every commit the branch here has, and what its evidence
+// links to is published before it.
 //
-// Whatever origin or GitHub can't do for now is a wait, and so is work that comes
-// from origin only now, since r isn't about it. When crew can't tell
-// whether an earlier request opened a PR, or where this one belongs, it asks. It
-// also asks when the recorded evidence has outgrown the PR.
-func (d driver) openThePR(r worker.PRText) error {
+// Whatever origin or GitHub can't do for now is a wait, and so is work that has
+// changed since writtenAt. When crew can't tell whether an earlier request opened a
+// PR, or where this one belongs, it asks. It also asks when the recorded evidence
+// has outgrown the PR.
+func (d driver) openThePR(r worker.PRText, writtenAt string) error {
 	p, held, err := d.holdWorktree()
 	if err != nil {
 		return err
@@ -170,18 +171,14 @@ func (d driver) openThePR(r worker.PRText) error {
 	if err != nil {
 		return err
 	}
-	before, err := git(d.task.Worktree(), "rev-parse", "HEAD")
-	if err != nil {
-		return fail("crew can't read where %s's branch is: %v", d.task.ID(), err)
-	}
-	// The branch comes last, so that the PR's text is checked against origin as
-	// crew last fetched it.
+	// The branch comes last, so that the PR's text is checked against the commits
+	// the PR will hold.
 	if err := errors.Join(d.evidenceOnOrigin(), d.branchOnOrigin()); err != nil {
 		return err
 	}
 	// The next driver finds the work changed, and makes the move (crewsMove).
-	if d.workChangedSince(before) {
-		return wait{"new evidence and text", "the branch took commits from origin that the PR's text was written without"}
+	if d.workChangedSince(writtenAt) {
+		return wait{"new evidence and text", "the branch has commits that the PR's text was written without"}
 	}
 	body := prBodyOf(r, d.task.Risk()).whole(p, d.task, records)
 	// It fitted when the call returned it, but this may be a later try, with longer

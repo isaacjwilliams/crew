@@ -520,7 +520,7 @@ func observingLeavesWork(t *testing.T, work func() error) {
 		return func(json.RawMessage) (returned, error) {
 			return returned{
 				next: movesTo(stepMove{"Nothing", worker.Exhaling{}}),
-				work: func(driver) error { return work() },
+				work: func(driver, CallEnded) error { return work() },
 			}, nil
 		}
 	})

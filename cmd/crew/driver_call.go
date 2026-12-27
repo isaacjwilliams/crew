@@ -375,7 +375,7 @@ func howItEnded(ended CallEnded) string {
 // that asks it. When the work fails, a wait above all, it makes no move: it
 // keeps the call's end on record, on its own, for the next driver to retake.
 func (d driver) take(step worker.Caller, ended CallEnded, got returned) error {
-	got, why := got.do(d, step)
+	got, why := got.do(d, step, ended)
 	if why != nil {
 		return d.keep(step, ended, why)
 	}
@@ -400,7 +400,7 @@ func (d driver) retake(step worker.Caller, ended CallEnded, read reading) error 
 	if err != nil {
 		return fail("%s stays at %s: crew can't read the return of its call %s again: %v", d.task.ID(), step.Name(), ended.Call, err)
 	}
-	got, err = got.do(d, step)
+	got, err = got.do(d, step, ended)
 	if err != nil {
 		return err
 	}

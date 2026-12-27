@@ -596,7 +596,7 @@ func openingPRDoes(t *testing.T, work func(driver) error) {
 	swapReading(t, func(s worker.OpeningPR) reading {
 		return func(b json.RawMessage) (returned, error) {
 			got, err := readAs(func(r worker.PRText) stepMove { return stepMove{"Opened", s.Opened(r)} })(b)
-			got.work = work
+			got.work = func(d driver, _ CallEnded) error { return work(d) }
 			return got, err
 		}
 	})
