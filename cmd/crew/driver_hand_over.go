@@ -123,11 +123,12 @@ func (d driver) handOver(step worker.HandingOver) error {
 
 // marksReady says whether the hand-over of a task with these records marks its PR
 // ready. Only the first one does, and only when pr_mode is ready: later ones leave
-// the PR as the user has it. After a review that led to a fix at must fix or should
-// fix, a pass reviews again while it can. So when the newest review is one of those,
-// its pass ran out of reviews, and the PR stays a draft for the user to judge.
+// the PR as the user has it. GitHub never marks a PR the user closed, so crew
+// doesn't ask it to. After a review that led to a fix at must fix or should fix, a
+// pass reviews again while it can. So when the newest review is one of those, its
+// pass ran out of reviews, and the PR stays a draft for the user to judge.
 func (d driver) marksReady(records []Record) bool {
-	if d.task.Get("pr_mode") != "ready" || handedOverIn(records) {
+	if d.task.Get("pr_mode") != "ready" || !d.task.HasOpenPR() || handedOverIn(records) {
 		return false
 	}
 	reviews := recordedReviews(records)

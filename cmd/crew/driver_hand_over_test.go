@@ -427,6 +427,15 @@ func TestWhichHandOverMarksThePRReady(t *testing.T) {
 	}
 }
 
+// GitHub never marks a closed PR ready, so the first hand-over doesn't wait for it to.
+func TestATaskWhosePRWasClosedIsHandedOver(t *testing.T) {
+	f, task := draftToHandOver(t)
+	f.fakes.gh.PRs[0].State = "CLOSED"
+	if moved := f.handedOver(t, task); moved.Move != moveHandedOver {
+		t.Errorf("the hand-over made the move %s: %s; want %s", moved.Move, moved.Why, moveHandedOver)
+	}
+}
+
 // While GitHub won't mark the PR ready, however many drivers ask, the task isn't
 // handed over and nothing is recorded, a refusal least of all. The next driver to
 // get an answer does both.

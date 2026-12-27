@@ -1065,6 +1065,10 @@ func (g *fakeGH) run(args []string, dir string, stdin io.Reader, stdout, stderr 
 			g.Opened = append(g.Opened, pr.URL)
 			return true, nil
 		case readying && pr.URL == args[2]:
+			if pr.State != "OPEN" {
+				fmt.Fprintf(stderr, "X Pull request %s is closed. Only draft pull requests can be marked as \"ready for review\"\n", pr.URL)
+				return true, fakeExit(1)
+			}
 			if g.NotReady {
 				fmt.Fprintln(stderr, "GraphQL: Resource not accessible by integration (markPullRequestReadyForReview)")
 				return true, fakeExit(1)
