@@ -103,23 +103,11 @@ func splitQuestion(d driver, p worker.SplitPlan) (Question, error) {
 		"What got in the way: " + oneLine(p.InTheWay),
 	}
 	for i, piece := range p.Pieces {
-		args := []string{"log", "--no-walk=unsorted", "--format=    %h %s"}
-		for _, commit := range piece.Commits {
-			args = append(args, string(commit))
-		}
-		commits, err := git(d.task.Worktree(), args...)
+		commits, err := commitLines(d.task.Worktree(), piece.Commits)
 		if err != nil {
 			return Question{}, fmt.Errorf("crew can't read the commits of piece %d: %w", i+1, err)
 		}
-		text = append(text,
-			fmt.Sprintf("Piece %d: %s", i+1, oneLine(piece.Title)),
-			"  What a person gets: "+oneLine(piece.Gives),
-			"  Commits:",
-			"    "+strings.TrimSpace(commits),
-			"  Takes: "+oneLine(piece.Takes),
-			"  Still to write: "+cmp.Or(oneLine(piece.ToWrite), "nothing"),
-			"  Builds on: "+cmp.Or(oneLine(piece.BuildsOn), "no other piece"),
-			"  Why it should come back clean: "+oneLine(piece.WhyClean))
+		text = append(text, pieceText(i+1, piece, commits))
 	}
 	recommends := map[worker.SplitChoice]string{worker.ChoseSplit: "splitting it", worker.ChoseReview: "reviewing it as it is"}
 	// The question has no ID until its record is made, so its text can't give it.
@@ -128,6 +116,34 @@ func splitQuestion(d driver, p worker.SplitPlan) (Question, error) {
 	q := workersQuestion(d.task)
 	q.Kind, q.Text = QuestionSplit, strings.Join(text, "\n")
 	return q, nil
+}
+
+// pieceText says all a split plan gives about its piece n, with commits, the lines
+// that name the piece's commits.
+func pieceText(n int, piece worker.Piece, commits []string) string {
+	return strings.Join([]string{
+		fmt.Sprintf("Piece %d: %s", n, oneLine(piece.Title)),
+		"  What a person gets: " + oneLine(piece.Gives),
+		"  Commits:",
+		"    " + strings.Join(commits, "\n    "),
+		"  Takes: " + oneLine(piece.Takes),
+		"  Still to write: " + cmp.Or(oneLine(piece.ToWrite), "nothing"),
+		"  Builds on: " + cmp.Or(oneLine(piece.BuildsOn), "no other piece"),
+		"  Why it should come back clean: " + oneLine(piece.WhyClean),
+	}, "\n")
+}
+
+// commitLines names each of commits by its short SHA and its subject.
+func commitLines(repo string, commits []worker.Commit) ([]string, error) {
+	if len(commits) == 0 {
+		return nil, nil // git log would list HEAD
+	}
+	args := []string{"log", "--no-walk=unsorted", "--format=%h %s"}
+	for _, commit := range commits {
+		args = append(args, string(commit))
+	}
+	out, err := git(repo, args...)
+	return strings.Split(out, "\n"), err
 }
 
 // takeChoice moves the task on from s once its question is answered, by the
