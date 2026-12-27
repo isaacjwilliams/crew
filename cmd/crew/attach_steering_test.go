@@ -441,3 +441,15 @@ func TestALongNoteLeavesRoomForTheTranscript(t *testing.T) {
 		t.Errorf("the screen shows\n%s", strings.Join(screen, "\n"))
 	}
 }
+
+// The cursor is at the draft's end, so that's the part to show.
+func TestALongDraftOpensAtItsEnd(t *testing.T) {
+	f := newTestCrew(t, "git")
+	m := f.steeringView(f.taskAt(t, worker.Implementing{}), watched(t))
+	m.Update(tea.WindowSizeMsg{Width: 160, Height: 12})
+	m.Update(steered{order: order{Do: doNote, Note: strings.Repeat("line\n", 200) + "the end"}, err: fail("not sent")})
+	press(m, "n")
+	if screen := m.View().Content; !strings.Contains(screen, "the end") {
+		t.Errorf("the screen shows\n%s\nwant the end of the draft", screen)
+	}
+}

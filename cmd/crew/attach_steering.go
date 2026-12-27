@@ -91,10 +91,10 @@ func (s *steering) openNote(do string) {
 	text.KeyMap.CopySelection.SetEnabled(false)
 	// In the terminal's own colours, with a cursor that doesn't blink.
 	text.SetStyles(textarea.Styles{Focused: textarea.StyleState{Selection: lipgloss.NewStyle().Reverse(true)}})
-	text.SetValue(s.draft)
 	text.Focus()
-	s.draft = ""
 	s.note = &noteEntry{do, text}
+	s.typeNote(tea.PasteMsg{Content: s.draft}) // unlike SetValue, this scrolls to the cursor
+	s.draft = ""
 }
 
 // typeNote takes a key or a paste into the note. Enter sends the note, unless
