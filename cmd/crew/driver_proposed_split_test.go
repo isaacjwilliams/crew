@@ -239,8 +239,15 @@ func TestCheckMadeAfter(t *testing.T) {
 			f, task, _, _ := splitProposed(t, replies)
 			records := recordsAfter(t, task, 0)
 			p := newestProposal(records)
-			reached := p.firstHandOver(records)
-			if replies == "yes" { // the reply is what reached them, however late it was
+			// The hand-over came an hour after the call that proposed them, and any
+			// reply an hour after that.
+			reached := p.end.At.Add(time.Hour)
+			for i := range records {
+				if handsOver(records[i]) {
+					records[i].At = reached
+				}
+			}
+			if replies == "yes" {
 				reached = reached.Add(time.Hour)
 				f.fakes.gh.Comments[len(f.fakes.gh.Comments)-1].At = reached
 			}
