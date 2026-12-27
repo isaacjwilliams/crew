@@ -157,6 +157,18 @@ func TestARefusedHandOverMovesTheTaskAndLeavesItsPR(t *testing.T) {
 	}
 }
 
+// A conflict settled since the evidence was gathered refuses none of it, while it's
+// still for the work the branch has: what the settling could affect was judged.
+func TestAHandOverTakesEvidenceFromBeforeASettledConflict(t *testing.T) {
+	f, task, sha := prTask(t)
+	f.recordAll(t, task, sha)
+	f.moves(t, task, moveConflicted, worker.Resolving{Then: worker.HandingOver{}})
+	f.moves(t, task, moveResolved, worker.HandingOver{})
+	if moved := f.handedOver(t, task); moved.Move != moveHandedOver {
+		t.Errorf("the hand-over made the move %s: %s; want %s", moved.Move, moved.Why, moveHandedOver)
+	}
+}
+
 // A task whose pr_mode is none has no PR to write a body to, and needs none
 // recorded.
 func TestATaskWithNoPRIsHandedOverWithoutABody(t *testing.T) {
