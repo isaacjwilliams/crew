@@ -328,9 +328,12 @@ func TestDriverPushesOnlyFromAFinishedWorktree(t *testing.T) {
 }
 
 // The live view releases a task in its own process, where text on the terminal would
-// spoil the screen.
-func TestReleaseInProcessPrintsNothingWhenAWorktreeCantBeRemoved(t *testing.T) {
-	for _, tool := range []string{"git", "worktrunk"} {
+// spoil the screen. So the answer holds what the worktree tool said.
+func TestReleaseInProcessSaysWhyAWorktreeCantBeRemoved(t *testing.T) {
+	for tool, why := range map[string]string{
+		"git":       "cannot remove a locked working tree",
+		"worktrunk": "✗ Cannot remove: worktree has changes",
+	} {
 		t.Run(tool, func(t *testing.T) {
 			f := newTestCrew(t, tool)
 			task := f.taskAt(t, worker.Stop(worker.AddressingObserver{}))
@@ -344,8 +347,8 @@ func TestReleaseInProcessPrintsNothingWhenAWorktreeCantBeRemoved(t *testing.T) {
 			if got := printed(); got != "" {
 				t.Errorf("the release prints\n%s\nwant nothing on the terminal", got)
 			}
-			if !strings.Contains(said, "crew can't remove what's at "+f.worktree()) {
-				t.Errorf("the release says %q, want it to say that the worktree is in its way", said)
+			if !strings.Contains(said, "crew can't remove what's at "+f.worktree()) || !strings.Contains(said, why) {
+				t.Errorf("the release says %q, want it to say that the worktree is in its way, and %q", said, why)
 			}
 		})
 	}
@@ -413,7 +416,7 @@ func TestDriverWaitsForAWorktreeItCantMake(t *testing.T) {
 			killedMaking(t, f)()
 			f.fakes.wt.RemoveFails = true
 			return func() { f.fakes.wt.RemoveFails = false }
-		}, testTask + ".log says why", true},
+		}, "✗ Cannot remove: worktree has changes", true},
 		"git was killed before it linked the folder": {"git", func(t *testing.T, f testCrew) func() {
 			unlock := killedMaking(t, f)
 			if err := os.Remove(filepath.Join(f.worktree(), ".git")); err != nil {

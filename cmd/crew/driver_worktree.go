@@ -117,16 +117,21 @@ func (d driver) needWorktree() error {
 // person: a worktree git still locks, as when it was killed making it, or a
 // folder git hadn't made a worktree yet.
 func (d driver) removeUnfinished(p *Project, wt string) error {
-	logf := p.worktreeLog(d.task)
+	refused := ""
 	if p.isWorktree(wt) {
-		if _, err := p.worktreeRemove(wt, true, logf, d.out()); err != nil {
+		var err error
+		if refused, err = p.worktreeRemove(wt, true, p.worktreeLog(d.task)); err != nil {
 			return worktreeWait(err.Error())
 		}
 	}
-	if exists(wt) {
-		return worktreeWait(fmt.Sprintf("its last setup didn't finish, and crew can't remove what's at %s. If wt refused, %s says why: put that right first. If git has it locked, run: git -C %s worktree unlock %s. Remove it yourself only if the next driver still can't", wt, logf, p.Repo(), wt))
+	if !exists(wt) {
+		return nil
 	}
-	return nil
+	why := fmt.Sprintf("its last setup didn't finish, and crew can't remove what's at %s. If git has it locked, run: git -C %s worktree unlock %s. Remove it yourself only if the next driver still can't", wt, p.Repo(), wt)
+	if refused != "" {
+		why += ". The worktree tool says:\n" + refused
+	}
+	return worktreeWait(why)
 }
 
 // bringBranch has the task's branch here, with every commit it has here or on

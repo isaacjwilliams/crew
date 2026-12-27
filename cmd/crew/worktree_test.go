@@ -1,7 +1,6 @@
 package main
 
 import (
-	"io"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -19,21 +18,18 @@ func TestWorktreeRemoveThroughWorktrunk(t *testing.T) {
 	}
 	logf := filepath.Join(t.TempDir(), "wt.log")
 
-	var said strings.Builder
 	f.fakes.wt.RemoveFails = true
-	if removed, err := p.worktreeRemove(f.worktree(), false, logf, &said); err != nil || removed {
-		t.Errorf("worktreeRemove with wt failing = %v, %v; want false, nil", removed, err)
+	why, err := p.worktreeRemove(f.worktree(), false, logf)
+	if want := "✗ Cannot remove: worktree has changes\ncrew: full output in " + logf; err != nil || !strings.HasSuffix(why, want) {
+		t.Errorf("worktreeRemove with wt failing = %q, %v; want how wt failed, and where its output is", why, err)
 	}
 	if !isDir(f.worktree()) {
 		t.Error("the worktree is gone though wt failed")
 	}
-	if !strings.HasSuffix(said.String(), "✗ Cannot remove: worktree has changes\ncrew: full output in "+logf+"\n") {
-		t.Errorf("worktreeRemove says\n%s\nwant how wt failed, and where its output is", said.String())
-	}
 
 	f.fakes.wt.RemoveFails = false
-	if removed, err := p.worktreeRemove(f.worktree(), false, logf, io.Discard); err != nil || !removed {
-		t.Errorf("worktreeRemove = %v, %v; want true, nil", removed, err)
+	if why, err := p.worktreeRemove(f.worktree(), false, logf); err != nil || why != "" {
+		t.Errorf("worktreeRemove = %q, %v; want no refusal", why, err)
 	}
 	if isDir(f.worktree()) {
 		t.Error("the worktree is still there after wt removed it")

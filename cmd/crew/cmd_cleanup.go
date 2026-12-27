@@ -146,11 +146,12 @@ func (c *Crew) cleanUp(p *Project, t Task, force bool) (why string, err error) {
 			continue
 		}
 		stopProcessesIn(dir)
-		ok, err := p.worktreeRemove(dir, force, p.worktreeLog(t), os.Stderr)
+		refused, err := p.worktreeRemove(dir, force, p.worktreeLog(t))
 		if err != nil {
 			return "", err
 		}
-		if !ok {
+		if refused != "" {
+			fmt.Fprintln(os.Stderr, refused)
 			return fmt.Sprintf("the worktree tool couldn't remove %s", dir), nil
 		}
 	}

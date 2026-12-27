@@ -40,12 +40,7 @@ func (p *Project) worktreeCreate(wt, branch, startRef, logf string, out io.Write
 		if startRef != "" {
 			args = []string{"worktree", "add", "--quiet", "--no-track", "-b", branch, wt, startRef}
 		}
-		if said, err := gitCombined(p.Repo(), args...); err != nil {
-			why := strings.TrimSpace(string(said))
-			if errors.As(err, new(timedOut)) {
-				// The hooks' output, cut off by the stop, would mislead.
-				why = err.Error()
-			}
+		if why := whyGitFails(p.Repo(), args...); why != "" {
 			return fail("git couldn't create the worktree: %s", why)
 		}
 		return nil
@@ -89,38 +84,49 @@ func (p *Project) worktreeCreate(wt, branch, startRef, logf string, out io.Write
 	}
 }
 
-// worktreeRemove removes a worktree, and its changes too when force is set. It
-// reports whether it did; the error is for a worktree tool it can't run at all. It
-// tells out why the tool wouldn't. crew deletes merged branches itself, the same way for
-// both tools.
-func (p *Project) worktreeRemove(wt string, force bool, logf string, out io.Writer) (bool, error) {
+// whyGitFails runs git in dir and gives back why it failed, or "" when it didn't.
+func whyGitFails(dir string, args ...string) string {
+	said, err := gitCombined(dir, args...)
+	if err == nil {
+		return ""
+	}
+	why := strings.TrimSpace(string(said))
+	if why == "" || errors.As(err, new(timedOut)) {
+		// What a hook said before it was stopped would mislead.
+		return err.Error()
+	}
+	return why
+}
+
+// worktreeRemove removes a worktree, and its changes too when force is set. It gives
+// back why the worktree tool wouldn't, or "" when it did; the error is for a tool it
+// can't run at all. crew deletes merged branches itself, the same way for both tools.
+func (p *Project) worktreeRemove(wt string, force bool, logf string) (why string, err error) {
 	var flags []string
 	if force {
 		flags = []string{"--force"}
 	}
 	switch tool := p.Settings["WORKTREE_TOOL"]; tool {
 	case "git":
-		return gitTo(out, p.Repo(), append(append([]string{"worktree", "remove"}, flags...), wt)...), nil
+		return whyGitFails(p.Repo(), append(append([]string{"worktree", "remove"}, flags...), wt)...), nil
 	case "worktrunk":
 		if err := p.tools.need("wt"); err != nil {
-			return false, err
+			return "", err
 		}
 		log, err := openLog(logf)
 		if err != nil {
-			return false, err
+			return "", err
 		}
 		defer log.Close()
 		fmt.Fprintf(log, "== %s wt remove %s\n", now(), wt)
 		cmd := exec.Command("wt", append(append([]string{"-C", p.Repo(), "remove", "--no-delete-branch", "--foreground"}, flags...), wt)...)
 		cmd.Stdout, cmd.Stderr = log, log
 		if p.tools.run(cmd, wtLimit) != nil {
-			tailTo(out, logf, 15)
-			fmt.Fprintf(out, "crew: full output in %s\n", logf)
-			return false, nil
+			return fmt.Sprintf("%s\ncrew: full output in %s", strings.Join(lastLines(logf, 15), "\n"), logf), nil
 		}
-		return true, nil
+		return "", nil
 	default:
-		return false, unknownTool(tool)
+		return "", unknownTool(tool)
 	}
 }
 
@@ -132,7 +138,7 @@ func openLog(path string) (*os.File, error) {
 }
 
 // tailTo copies the last n lines of a file to w.
-func tailTo(w io.Writer, path string, n int) {
+func tailTo(w *os.File, path string, n int) {
 	for _, l := range lastLines(path, n) {
 		fmt.Fprintln(w, l)
 	}
