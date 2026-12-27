@@ -110,7 +110,7 @@ Return either a `result` or a `question`, never both. Before you return either, 
   - `commit`: the commit's full SHA.
   - `why`: what it's for, or which commit undid it. Never empty.
 - `pr_body`: the PR's whole new body, when an outcome has `in_description`. Leave it out otherwise: crew refuses either without the other. Start from the body above, without the `> ` before each line, and check every claim you change against the code. crew records it in place of that one, and the next hand-over writes it to the PR. The user's collaborators read it too, so don't mention the ledger, task files or agents. crew refuses the body already on record and, unless `PR_CONVENTIONS` is `repo`, one with an `## Evidence` section, since crew adds that list itself.
-- `diagnosis`: why review didn't settle, when crew says below that this is the last review the pass may run and your fixes for it need one more, as it says there. Leave it out otherwise.
+- `diagnosis`: why review didn't settle, when crew asks for one below. Leave it out otherwise.
 
 `question`, in place of a result, when you need a decision from the user before you can settle the findings. Say what you found, the options you see and which you recommend. Leave it out when you return a result. crew records the question and stops the task until it's answered, then gives you the answer, and you return an outcome for every finding, those you'd already settled included. Return one for:
 

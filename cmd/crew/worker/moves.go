@@ -144,8 +144,8 @@ func (s Reviewing) Found(Reviewed) AddressingReview { return AddressingReview{Re
 func (Reviewing) Clean(Reviewed) HandingOver        { return HandingOver{} }                      // no findings, and the Claude reviewer reported
 func (Reviewing) Incomplete(Reviewed) HandingOver   { return HandingOver{} }                      // no findings, and the Claude reviewer failed after its rerun
 
-// The review is clean: nothing was fixed at must or should fix, but in tests alone
-// or in the PR's description.
+// The review is clean: nothing was fixed at must or should fix, except in tests
+// alone or in the PR's description.
 func (AddressingReview) Clean(ReviewAddressed) HandingOver { return HandingOver{} }
 
 // What was fixed at must or should fix needs another review, and the pass has

@@ -339,7 +339,7 @@ func reviewFindingsTold(t Task) (string, error) {
 	}
 	r := review.AutomatedReview()
 	told := fmt.Sprintf("Automated review %d read `%s..%s`. The PR's fork point is `%s`.\n", r.Number, r.From, r.Head, r.Fork)
-	if !r.ClaudeReported() {
+	if !r.ClaudeReported() { // so a fix in tests alone needs another review too, as addressing-review.md and diagnosing.md say
 		told += "The Claude reviewer didn't report in it.\n"
 	}
 	for _, f := range review.findings {

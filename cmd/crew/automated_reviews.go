@@ -612,11 +612,12 @@ const stillOpenFromReview = string(OutcomeLeftForUser) + ": still open from revi
 const fixedInDescription = string(OutcomeFixed) + " in the PR description"
 
 // Clean is the rule for a review that ends a pass: the Claude reviewer reported,
-// and the worker fixed nothing at must fix or should fix for it, but in tests alone
+// and the worker fixed nothing at must fix or should fix for it, except in tests alone
 // or in the PR's description. The worker says which fixes were in tests alone.
 //
-// implementer.md's "Workflow: automated review" step 3 states the rule for a worker
-// who records outcomes in words, which can't say that a fix was in tests alone.
+// A worker that records its outcomes with crew outcome can't set InTests, so for it any
+// such commit needs another review, as implementer.md's "Workflow: automated review"
+// step 3 says.
 func (r AutomatedReview) Clean() bool {
 	return r.ClaudeReported() && !slices.ContainsFunc(r.fixedMustOrShouldFix(), func(f Finding) bool { return !f.Outcome.InTests })
 }

@@ -114,7 +114,7 @@ func (o FindingOutcome) sentence() string {
 			told += fmt.Sprintf(" (%d instances)", o.Instances)
 		}
 		if o.InTests {
-			told += ", changing no code but tests"
+			told += ", changing tests alone"
 		}
 	case o.Kind == OutcomeProposal:
 		told += " " + o.Proposal

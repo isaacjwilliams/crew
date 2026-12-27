@@ -286,7 +286,7 @@ type (
 
 		// Of a fixed one.
 		Commits       []Commit   `json:"commits,omitempty"`        // every commit that fixed it
-		InTests       bool       `json:"in_tests,omitempty"`       // whether what those commits did to fix it changed tests alone
+		InTests       bool       `json:"in_tests,omitempty"`       // whether fixing it changed tests alone, whatever else those commits hold
 		InDescription bool       `json:"in_description,omitempty"` // whether the PR's description was fixed, which no commit holds
 		Instances     int        `json:"instances,omitempty"`      // how many instances of it were fixed, when it's more than one
 		LeftUndone    LeftUndone `json:"left_undone,omitzero"`     // what the fix left undone

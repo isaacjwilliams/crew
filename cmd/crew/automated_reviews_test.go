@@ -446,7 +446,7 @@ func TestAFixedDefectIsntStillOpen(t *testing.T) {
 
 // A must fix or should fix fixed in tests alone, or in the PR's description, leaves
 // the review clean. One such finding with any other fix doesn't.
-func TestCleanReadsWhereAFixWas(t *testing.T) {
+func TestFixesInTestsOrTheDescriptionLeaveAReviewClean(t *testing.T) {
 	inTestsAndDescription := inTests("abc1234")
 	inTestsAndDescription.InDescription = true
 	mustFix := func(h worker.Handling) testFinding {

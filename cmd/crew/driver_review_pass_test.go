@@ -186,7 +186,7 @@ func TestEachEndOfAPassIsHandedOver(t *testing.T) {
 
 // A must fix fixed in tests alone ends the pass with a review left to it. It goes to
 // another review when the Claude reviewer didn't report.
-func TestAMustFixFixedInTestsAlone(t *testing.T) {
+func TestAFixInTestsAloneEndsThePassIfClaudeReported(t *testing.T) {
 	for name, c := range map[string]struct {
 		failed []string
 		found  Finding

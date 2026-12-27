@@ -82,7 +82,7 @@ func TestReturnedOutcomeIsToldFromItsFields(t *testing.T) {
 		{`"kind":"fixed","commits":["` + abc + `"]`, "fixed in abc1234"},
 		{`"kind":"fixed","commits":["` + abc + `","` + def + `"],"instances":2`, "fixed in abc1234 and def5678 (2 instances)"},
 		{`"kind":"fixed","in_description":true`, "fixed in the PR description"},
-		{`"kind":"fixed","commits":["` + abc + `"],"in_tests":true,"instances":2`, "fixed in abc1234 (2 instances), changing no code but tests"},
+		{`"kind":"fixed","commits":["` + abc + `"],"in_tests":true,"instances":2`, "fixed in abc1234 (2 instances), changing tests alone"},
 		{`"kind":"fixed","commits":["` + abc + `"],"in_description":true`, "fixed in abc1234 and the PR description"},
 		{`"kind":"fixed","commits":["` + abc + `"],"instances":2,"left_undone":{"proposal":"013-h.md","why":"its fix is large"}`, "fixed in abc1234 (2 instances); proposal 013-h.md: its fix is large"},
 		{`"kind":"fixed","commits":["` + abc + `"],"instances":2,"left_undone":{"why":"also at the fork point, f.go:9"}`, "fixed in abc1234 (2 instances); left for the user: also at the fork point, f.go:9"},
