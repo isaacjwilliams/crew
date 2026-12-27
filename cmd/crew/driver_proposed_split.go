@@ -173,10 +173,10 @@ func proposedNews(t Task, records []Record) string {
 }
 
 // takenQuestion asks the lead to open the pieces proposed last, which the comment
-// chosen takes, and to abandon the task. The branch may have changed since they were
-// proposed, so it gives each piece's commits as the branch has them now, and names the
-// work that no piece holds. checkSplitAnswers has seen that both the pieces and the
-// comment are there.
+// chosen takes, and to abandon the task. It quotes every comment in hand, that one
+// first. The branch may have changed since the pieces were proposed, so it gives each
+// piece's commits as the branch has them now, and names the work that no piece holds.
+// checkSplitAnswers has seen that both the pieces and the comment are there.
 func takenQuestion(d driver, chosen string) (Question, error) {
 	records, err := d.task.Records()
 	if err != nil {
@@ -192,11 +192,16 @@ func takenQuestion(d driver, chosen string) (Question, error) {
 	if d.task.PR() != "" {
 		open += " Its PR, " + d.task.PR() + ", is the user's to close."
 	}
-	said := "What the user said, in " + cm.key()
-	if cm.URL != "" {
-		said += ", " + cm.URL
+	text := []string{open, "What the user said, " + quotedFrom(cm.UserComment)}
+	// A change they want to the pieces may be in another comment, such as an inline one
+	// beside the review that takes them.
+	for _, round := range roundsInHand(records, worker.Answering{}) {
+		for _, other := range round.Comments {
+			if other.key() != chosen && other.Text != "" {
+				text = append(text, "They also said, "+quotedFrom(other))
+			}
+		}
 	}
-	text := []string{open, said + ":\n" + cmp.Or(blockquote(cm.Text), "(nothing)")}
 	for i, piece := range p.Pieces {
 		text = append(text, pieceText(i+1, piece, commits.ofPiece[i]))
 	}
@@ -206,6 +211,15 @@ func takenQuestion(d driver, chosen string) (Question, error) {
 			"\n  Of a merge, that's only what it changed itself: `git show --remerge-diff <commit>`.")
 	}
 	return Question{Kind: QuestionOpenPieces, Asker: "crew", For: leadOf(d.task), Text: strings.Join(text, "\n")}, nil
+}
+
+// quotedFrom is where the user made the comment, then what it says.
+func quotedFrom(cm UserComment) string {
+	from := "in " + cm.shownName()
+	if cm.URL != "" {
+		from += ", " + cm.URL
+	}
+	return from + ":\n" + cmp.Or(blockquote(cm.Text), "(nothing)")
 }
 
 // branchCommits are lines that name the branch's commits as it is now: those of

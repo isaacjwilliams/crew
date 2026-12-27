@@ -245,7 +245,7 @@ func TestTakingThePiecesAsksTheLeadToOpenThem(t *testing.T) {
 			}
 			first, second, third := wt.shortSHAOf("work"), wt.shortSHAOf("Parse and show zones"), wt.shortSHAOf("Style the page")
 			wantHolds(t, "the ask", asks[0],
-				"The user takes these 2 pieces in place of the branch. Open each as a task, and abandon this one. Its PR, "+testPR+", is the user's to close.\nWhat the user said, in comment 6, ",
+				"The user takes these 2 pieces in place of the branch. Open each as a task, and abandon this one. Its PR, "+testPR+", is the user's to close.\nWhat the user said, in conversation comment 6, u6:",
 				"\n> Split it, with one change:\n> call the first one Dates.\n",
 				"Piece 1: Read dates in any format\n  What a person gets: People paste dates as they have them.\n  Commits:\n    "+first+" work\n    "+second+" Parse and show zones\n",
 				"Piece 2: Show the date's zone\n  What a person gets: People see which zone a date is in.\n  Commits:\n    "+second+" Parse and show zones\n    "+third+" Style the page\n")
@@ -269,7 +269,7 @@ func TestWordsTheLeadPassedOnTakeThePieces(t *testing.T) {
 	if len(asks) != 1 {
 		t.Fatalf("crew asks the lead %q, want one ask", asks)
 	}
-	wantHolds(t, "the ask", asks[0], "What the user said, in note 1:\n> Split it as proposed.\n")
+	wantHolds(t, "the ask", asks[0], "What the user said, in note 1, passed on by the lead:\n> Split it as proposed.\n")
 }
 
 // The pieces stay there to be taken through a round about something else, and the
@@ -303,6 +303,28 @@ func TestTheNewestPiecesAreTaken(t *testing.T) {
 			wantHolds(t, "the ask", asks[0], c.want)
 		}
 	}
+}
+
+// A change to the pieces may be in an inline comment beside the review that takes them.
+func TestTheAskQuotesTheRoundsOtherComments(t *testing.T) {
+	f, task, _, _ := splitProposed(t, "no")
+	at := inAMinute()
+	f.fakes.gh.Reviews = []fakeComment{{ID: 7, Login: "me", Body: "Take them.", At: at, State: "COMMENTED"}}
+	f.fakes.gh.Inline = []fakeComment{{ID: 9, Login: "me", Body: "Put this in piece 2.", At: at, Path: "a.go", Line: 3}}
+	commented(t, task, 2,
+		UserComment{Kind: inlineComment, ID: "9", Path: "a.go", Line: 3, URL: "u9", Text: "Put this in piece 2."},
+		UserComment{Kind: reviewSummary, ID: "7", State: "commented", URL: "u7", Text: "Take them."})
+	f.driveTurns(t, task, takingTurns(t, func() string {
+		return returning(worker.Answered{SplitChosen: "review 7",
+			Replies: []worker.Reply{{Comment: "review 7", Text: "I will."}, {Comment: "inline comment 9", Text: "It will be."}}})
+	}))
+
+	asks := openPieces(t, task)
+	if len(asks) != 1 {
+		t.Fatalf("crew asks the lead %q, want one ask", asks)
+	}
+	wantHolds(t, "the ask", asks[0],
+		"What the user said, in review 7 (commented), u7:\n> Take them.\nThey also said, in inline comment 9 on `a.go:3`, u9:\n> Put this in piece 2.\nPiece 1: ")
 }
 
 // Whatever changed on the branch since the pieces were proposed, the ask names only
