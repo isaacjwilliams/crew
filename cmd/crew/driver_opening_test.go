@@ -301,6 +301,41 @@ func TestAPRWaitsForItsBasesFirstPush(t *testing.T) {
 	f.theOnePR(t, task, otherBranch)
 }
 
+// Evidence recorded while the PR waits can make its body more than GitHub takes. No
+// later try would open that PR, so crew asks for shorter evidence.
+func TestDriverAsksForEvidenceThatFitsThePR(t *testing.T) {
+	f, task := openingTask(t)
+	shows := func(shows string) {
+		evidence := *recordedEvidence(recordsAfter(t, task, 0))[1].Evidence()
+		evidence.Shows = shows
+		add(t, task, Record{Payload: &evidence})
+	}
+	a := watched(t, agenttest.Returns(prText))
+	drive := func() {
+		t.Helper()
+		if err := f.driveWith(task, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.fakes.gh.Down = true
+	drive()
+	f.fakes.gh.Down = false
+	shows(strings.Repeat("ok\n", 30000))
+	drive()
+	q := openQuestion(t, task)
+	if q == nil || q.For != "lead" || !strings.Contains(q.Text, "Record shorter evidence with `crew record-evidence "+testTask+"` before you answer.") {
+		t.Fatalf("the task's question is %+v, want the lead asked for shorter evidence", q)
+	}
+
+	shows("ok")
+	answerOpen(t, task, "It's shorter now.")
+	drive()
+	f.theOnePR(t, task, "main")
+	if len(a.started) != 1 {
+		t.Errorf("the drivers started %d calls, want one", len(a.started))
+	}
+}
+
 // What a PR's evidence links to is on the evidence repo by the time the PR is
 // open.
 func TestAPROpensOnceItsEvidenceIsPublished(t *testing.T) {
@@ -493,7 +528,7 @@ func TestCheckPRTextCountsTheWholeBody(t *testing.T) {
 		t.Errorf("crew refuses the longest body GitHub takes: %v", err)
 	}
 	text.Risk += "é"
-	want := "the PR's text makes a PR body of 65537 characters, with what crew adds to it, and GitHub takes 65536: shorten it, or ask a question when the recorded evidence leaves it too little room"
+	want := "with what crew adds to it, the PR's text makes a body 65537 characters long, and GitHub takes 65536: shorten it, or ask a question when the recorded evidence leaves it too little room"
 	if err := checkPRText(d, records, text); err == nil || err.Error() != want {
 		t.Errorf("checkPRText of one character more = %v, want %q", err, want)
 	}

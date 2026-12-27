@@ -109,8 +109,8 @@ func checkPRText(d driver, records []Record, r worker.PRText) error {
 // it. No later try would put that right.
 func (d driver) checkReturnedBody(p *Project, name string, body *PRBody, records []Record) error {
 	err := p.checkPRBody(name, body.Text)
-	if length := utf8.RuneCountInString(body.whole(p, d.task, records)); length > maxBodyLength {
-		err = errors.Join(err, fmt.Errorf("%s makes a PR body of %d characters, with what crew adds to it, and GitHub takes %d: shorten it, or ask a question when the recorded evidence leaves it too little room", name, length, maxBodyLength))
+	if long := tooLong(body.whole(p, d.task, records)); long != "" {
+		err = errors.Join(err, fmt.Errorf("with what crew adds to it, %s makes a body %s: shorten it, or ask a question when the recorded evidence leaves it too little room", name, long))
 	}
 	return err
 }
@@ -138,7 +138,8 @@ func prBodyOf(r worker.PRText, risk Risk) *PRBody {
 // has, and what its evidence links to is published before it.
 //
 // Whatever origin or GitHub can't do for now is a wait. When crew can't tell
-// whether an earlier request opened a PR, or where this one belongs, it asks.
+// whether an earlier request opened a PR, or where this one belongs, it asks. It
+// also asks when the recorded evidence has outgrown the PR.
 func (d driver) openThePR(r worker.PRText) error {
 	p, held, err := d.holdWorktree()
 	if err != nil {
@@ -166,7 +167,13 @@ func (d driver) openThePR(r worker.PRText) error {
 	if err != nil {
 		return err
 	}
-	return d.requestPR(base, strings.TrimSpace(r.Title), prBodyOf(r, d.task.Risk()).whole(p, d.task, records))
+	body := prBodyOf(r, d.task.Risk()).whole(p, d.task, records)
+	// It fitted when the call returned it, but this may be a later try, with longer
+	// evidence recorded since.
+	if long := tooLong(body); long != "" {
+		return d.openingQuestion("crew can't open the task's PR: with the evidence recorded for it, its body is %s. Record shorter evidence with `crew record-evidence %s` before you answer.", long, d.task.ID())
+	}
+	return d.requestPR(base, strings.TrimSpace(r.Title), body)
 }
 
 // recordOpenPR records the open PR of the task's branch as the task's, when the
