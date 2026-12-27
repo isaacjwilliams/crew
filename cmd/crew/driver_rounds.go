@@ -98,8 +98,7 @@ func (d driver) startCommentRound(step worker.Step, next stepMove) error {
 			return err
 		}
 		if notes := waitingNotes(records); len(notes) > 0 {
-			before := atoiOr0(d.task.Get("review_rounds")) + len(d.task.unwrittenRounds(records))
-			add(&Round{Number: before + 1, PR: d.task.PRNumber(), Notes: notes})
+			add(&Round{Number: d.task.nextRound(records), PR: d.task.PRNumber(), Notes: notes})
 		}
 		return nil
 	})
@@ -114,16 +113,19 @@ func (d driver) startCommentRound(step worker.Step, next stepMove) error {
 // They're for people, so it only warns when it can't: the next command that writes a
 // round, or crew tick, does it then.
 func (d driver) writeRounds() {
-	defer d.unlock()
-	err := d.lock()
-	var written []Record
-	if err == nil {
-		_, written, err = d.task.finishRounds()
+	write := func() error {
+		defer d.unlock()
+		if err := d.lock(); err != nil {
+			return err
+		}
+		_, written, err := d.task.finishRounds()
+		if err != nil || len(written) == 0 {
+			return err
+		}
+		d.task.Touch()
+		return d.commitWrite("write the review rounds")
 	}
-	if err == nil && len(written) > 0 {
-		err = d.commitWrite("write the review rounds")
-	}
-	if err != nil {
+	if err := write(); err != nil {
 		d.warn("crew couldn't write %s's review rounds into its file: %v", d.task.ID(), err)
 	}
 }

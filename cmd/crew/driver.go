@@ -184,8 +184,7 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 		if err := d.needWorktree(); err != nil {
 			return false, err
 		}
-		_, withUser := p.step.(worker.WithUser)
-		if _, answers := next.to.(worker.Answering); withUser && answers {
+		if _, answers := next.to.(worker.Answering); p.withUser() && answers {
 			return false, d.startCommentRound(p.step, *next)
 		}
 		return false, d.ownMove(p.step, *next, "")
@@ -287,6 +286,12 @@ type taskPlace struct {
 func (p taskPlace) returnWaits() bool {
 	_, reviews := p.step.(worker.Reviewing)
 	return p.kept != nil && !reviews
+}
+
+// withUser says whether the task is handed over, and waits on the user.
+func (p taskPlace) withUser() bool {
+	_, withUser := p.step.(worker.WithUser)
+	return withUser
 }
 
 // current is the task's place now. It refuses a task in a step crew can't load.

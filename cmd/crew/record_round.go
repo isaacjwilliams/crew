@@ -144,10 +144,11 @@ func withRounds(t Task, ls []string) []string {
 	var shown []string
 	for _, r := range records {
 		if round := r.Round(); round != nil {
-			shown = append(shown, round.shownLines(r.At, words[round.RedCI.Head], answers)...)
-			for _, note := range round.Notes {
-				shown = append(append(shown, "  - the lead's note"), shownQuote("    ", recordOf(records, note).FollowedUp().Note)...)
+			var notes []string
+			for _, id := range round.Notes {
+				notes = append(notes, recordOf(records, id).FollowedUp().Note)
 			}
+			shown = append(shown, round.shownLines(r.At, notes, words[round.RedCI.Head], answers)...)
 		}
 	}
 	if len(shown) > 0 {
@@ -160,13 +161,13 @@ func withRounds(t Task, ls []string) []string {
 
 // shownLines are the round as crew show lists it, recorded at time at: its
 // number and time, whether it holds the user's feedback, the lead's own notes or
-// only crew's report, and under it what it holds but for those notes, which only
-// their records hold. Each comment has its text quoted, then the worker's answer
-// to it, if answers has one by the comment's key. Its red CI
+// only crew's report, and under it what it holds. notes are the texts of the lead's
+// notes it names, and each is quoted. Each comment has its text quoted, then the
+// worker's answer to it, if answers has one by the comment's key. Its red CI
 // says whether it counts toward MAX_CI_FIXES, and lists the worker's words on
 // it. It's a summary for reading, so unlike the round's text (text), it has no
 // checkboxes or links.
-func (r *Round) shownLines(at time.Time, words CIWords, answers map[string]string) []string {
+func (r *Round) shownLines(at time.Time, notes []string, words CIWords, answers map[string]string) []string {
 	holds := "only crew's report"
 	switch {
 	case r.Feedback():
@@ -193,6 +194,9 @@ func (r *Round) shownLines(at time.Time, words CIWords, answers map[string]strin
 		if answer := answers[cm.key()]; answer != "" {
 			out = append(append(out, "    - the worker's answer:"), shownQuote("      ", answer)...)
 		}
+	}
+	for _, note := range notes {
+		out = append(append(out, "  - the lead's note"), shownQuote("    ", note)...)
 	}
 	for _, source := range r.ReviewRequests {
 		out = append(out, "  - a request for another automated review ("+source+")")

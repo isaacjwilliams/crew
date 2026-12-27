@@ -167,9 +167,8 @@ func (d driver) keepNote(note string) (did string, err error) {
 	}
 	caller, calls := p.step.(worker.Caller)
 	_, stopped := p.step.(worker.Stopped)
-	_, withUser := p.step.(worker.WithUser)
 	switch {
-	case withUser:
+	case p.withUser():
 		return fmt.Sprintf("the note goes to %s's worker in a review round, which starts now", d.task.ID()), nil
 	case stopped:
 		return d.noteWaits("the task is stopped"), nil

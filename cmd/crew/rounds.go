@@ -137,8 +137,8 @@ func (t Task) addRound(by string, round Round) (Record, error) {
 	if err != nil {
 		return Record{}, fmt.Errorf("can't record a review round on %s: %w", t.ID(), err)
 	}
-	round.Number = atoiOr0(t.Get("review_rounds")) + 1
-	if slices.ContainsFunc(records, func(r Record) bool { return r.Round() != nil && r.Round().Number >= round.Number }) {
+	round.Number = t.nextRound(records)
+	if len(t.unwrittenRounds(records)) > 0 {
 		return Record{}, fmt.Errorf("can't record review round %d on %s: a round from an earlier run isn't written yet", round.Number, t.ID())
 	}
 	r := newRecord(by, records)
@@ -163,6 +163,11 @@ func (t Task) writeRound(r Record) error {
 		return fmt.Errorf("review round %d is recorded on %s, but can't be written to its file: %w. crew feedback %s writes it, and crew tick runs that on its own", round.Number, t.ID(), err, t.ID())
 	}
 	return nil
+}
+
+// nextRound is the number of the round to record next, after those in records.
+func (t Task) nextRound(records []Record) int {
+	return atoiOr0(t.Get("review_rounds")) + len(t.unwrittenRounds(records)) + 1
 }
 
 // unwrittenRounds are the rounds a stopped run recorded but didn't write into

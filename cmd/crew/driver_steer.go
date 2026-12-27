@@ -30,9 +30,9 @@ var steerWithin = 5 * time.Second
 
 // steer has o carried out on t, and says what was done. The driver that runs t does
 // it. With none running, steer does it itself, holding the driver lock, and starts a
-// driver for a task it released, or whose worker a note has to reach now. A note to a
-// task that's handed over does too. When a driver holds the lock but doesn't answer,
-// steer does nothing.
+// driver for a task it released, for one whose worker a note has to reach now, and for
+// one that's handed over, where a note starts a review round. When a driver holds the
+// lock but doesn't answer, steer does nothing.
 func (c *Crew) steer(t Task, a agent.Agent, o order) (did string, err error) {
 	if (o.Do == doNote || o.Do == doNow) && o.Note == "" {
 		return "", fail("a note needs its text")
@@ -89,11 +89,7 @@ func (c *Crew) sendBackToDriver(p *Project, t Task, words string) error {
 // isWithUser says whether the task is handed over, and waits on the user.
 func (d driver) isWithUser() bool {
 	p, err := d.current()
-	if err != nil {
-		return false
-	}
-	_, withUser := p.step.(worker.WithUser)
-	return withUser
+	return err == nil && p.withUser()
 }
 
 // carryOutOrders answers the orders in the driver's inbox, and says whether it did
