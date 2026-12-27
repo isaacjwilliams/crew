@@ -14,13 +14,13 @@ import (
 // moveConcluded hands a spike's report to its reader.
 const moveConcluded = "Concluded"
 
-// newsOf is what leads hear of a move of t, and the ID of the record the news is
-// of. added are the records the move adds to the task's. The news is "" for a
-// move that waits on nobody.
-func newsOf(t Task, records, added []Record) (recordID, news string) {
+// newsOf is what leads hear of a move of the task, and the ID of the record the
+// news is of. added are the records the move adds to the task's. The news is ""
+// for a move that waits on nobody.
+func (d driver) newsOf(records, added []Record) (recordID, news string) {
 	for _, r := range added {
 		if q := r.Question(); q != nil {
-			return r.ID, fmt.Sprintf("%s: waits on the %s (%s)", t.ID(), roleName(q.For), q.about())
+			return r.ID, fmt.Sprintf("%s: waits on the %s (%s)", d.task.ID(), roleName(q.For), q.about())
 		}
 		s := r.Stepped()
 		if s == nil {
@@ -28,21 +28,22 @@ func newsOf(t Task, records, added []Record) (recordID, news string) {
 		}
 		switch s.Move {
 		case moveHandedOver:
-			return r.ID, newsWithUser(t, records)
+			return r.ID, d.newsWithUser(records)
 		case moveConcluded:
-			return r.ID, handedOverNews(t, Reported)
+			return r.ID, handedOverNews(d.task, Reported)
 		}
 	}
 	return "", ""
 }
 
-// newsWithUser is what leads hear of the driver's hand-over of t, whose records
-// before it are records. One that only ends a move to the task's base says what
-// moved instead: there's no new work to look at.
-func newsWithUser(t Task, records []Record) string {
-	news := handedOverNews(t, PROpen)
-	if moved := movedToBase(records); moved.Stepped() != nil {
-		news = baseMoveNews(t, records, moved)
+// newsWithUser is what leads hear of the driver's hand-over of the task, whose
+// records before it are records. One that only ends a move to the task's base says
+// what moved instead: there's no new work to look at.
+func (d driver) newsWithUser(records []Record) string {
+	t := d.task
+	news := d.baseMoveNews(records)
+	if news == "" {
+		news = handedOverNews(t, PROpen)
 	}
 	if t.PR() != "" {
 		news += ", " + t.PR()
@@ -74,21 +75,37 @@ func movedToBase(records []Record) Record {
 	return Record{}
 }
 
-// baseMoveNews says what moved, the branch or the PR, and why. The base can move
-// again between the move on record and the rebase, so a rebase made since is what
-// moved, for its own reason.
-func baseMoveNews(t Task, records []Record, moved Record) string {
-	what, why := "branch moved onto", moved.Stepped().Why
-	if moved.Stepped().Move == moveBaseChanged {
-		what = "PR retargeted to"
+// baseMoveNews says what crew moved to the task's base, the branch or its PR alone,
+// and why. The branch moved if crew has rebased it since the task left the user. It's
+// "" when crew moved neither: someone else may have moved the branch first.
+func (d driver) baseMoveNews(records []Record) string {
+	moved := movedToBase(records)
+	if moved.Stepped() == nil {
+		return ""
 	}
+	t := d.task
 	began := slices.IndexFunc(records, func(r Record) bool { return r.ID == moved.ID })
-	for _, r := range records[began:] {
+	for _, r := range slices.Backward(records[began:]) {
 		if rebase := r.Restack(); rebase != nil {
-			what, why = "branch moved onto", rebase.Reason
+			return fmt.Sprintf("%s: branch moved onto %s (%s)", t.ID(), t.Base(), d.whyRebased(rebase))
 		}
 	}
-	return fmt.Sprintf("%s: %s %s (%s)", t.ID(), what, t.Base(), why)
+	if moved.Stepped().Move == moveBaseChanged {
+		return fmt.Sprintf("%s: PR retargeted to %s (%s)", t.ID(), t.Base(), moved.Stepped().Why)
+	}
+	return ""
+}
+
+// whyRebased says why crew made rebase, as far as crew can know. Its parent merged if
+// the rebase moved the task to another base. Otherwise the branch lacked commits its
+// parent's has, and crew can't tell why: the parent got new ones, or someone gave the
+// task that base.
+func (d driver) whyRebased(rebase *Restack) string {
+	parent, _ := d.branches(d.task.Project()).parentWith(d.task, rebase.Base)
+	if rebase.NewBase != rebase.Base {
+		return parent.ID() + " merged"
+	}
+	return "it lacked " + parent.ID() + "'s latest commits"
 }
 
 // declinedNews ends the news of a task's first hand-over with how many findings

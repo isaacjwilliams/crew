@@ -3,8 +3,6 @@ package main
 import (
 	"reflect"
 	"testing"
-
-	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
 // givenOther is the child of r given agent/other as its base, with the records of
@@ -117,45 +115,6 @@ func TestWhenABranchHasNothingToLeave(t *testing.T) {
 		}
 		if got := idx.nothingToLeave(child, idx.givenBase(child, records, r.repo), r.repo); got != c.want {
 			t.Errorf("%s: nothingToLeave = %v, want %v", c.name, got, c.want)
-		}
-	}
-}
-
-// The base someone gave the task is why its branch has to move until the branch has been
-// there. From then on, it's what became of the task whose branch that is.
-func TestWhyABranchHasToMove(t *testing.T) {
-	r := newParentAndChild(t)
-	r.git("checkout", "-q", r.parent)
-	other := r.commit("the other's, on the parent", "other", "other\n")
-	next := r.commit("more of the other's", "other2", "other\n")
-	r.git("checkout", "-q", r.start)
-	apart := r.commit("the other's", "other", "other\n")
-	const given, moved = "the task belongs on agent/other now", "002-other moved"
-	prMoved := &Stepped{Step: worker.Retargeting{}.Name(), Move: moveBaseChanged}
-	for _, c := range []struct {
-		name          string
-		since         []Payload
-		branch, other string // the task's branch, and origin's agent/other
-		merged        bool   // agent/other's task has merged
-		want          string
-	}{
-		{name: "it still holds its old parent's commits", branch: r.child, other: apart, want: given},
-		{name: "it had nothing to leave", since: []Payload{&BaseFollowed{}}, branch: r.child, other: other, want: given},
-		{name: "it has moved there since", since: []Payload{&BaseFollowed{}}, branch: r.childOn(other), other: next, want: moved},
-		{name: "it was there, so its PR alone moved", since: []Payload{&BaseFollowed{}, prMoved}, branch: r.child, other: other, want: moved},
-		{name: "that base merged first", since: []Payload{&BaseFollowed{}}, branch: r.child, other: other, merged: true, want: "002-other merged"},
-		{name: "it's on that base", since: []Payload{&BaseFollowed{}}, branch: r.child, other: r.parent},
-	} {
-		idx, child, records := r.givenOther(Merged, c.other, c.since...)
-		r.git("update-ref", "refs/heads/agent/child", c.branch)
-		if c.merged {
-			task, _ := idx.parentWith(child, "agent/other")
-			if err := task.Set("status", string(Merged)); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if got := idx.whyMove(child, idx.givenBase(child, records, r.repo), records, r.repo); got != c.want {
-			t.Errorf("%s: why it has to move = %q, want %q", c.name, got, c.want)
 		}
 	}
 }

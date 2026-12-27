@@ -456,7 +456,7 @@ func (d driver) record(msg string, change func(add func(Payload) Record) error) 
 	if err != nil {
 		return err
 	}
-	recordID, news := newsOf(d.task, records, added)
+	recordID, news := d.newsOf(records, added)
 	if news == "" {
 		return d.commitRecords(msg, added)
 	}

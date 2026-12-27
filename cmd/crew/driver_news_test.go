@@ -41,7 +41,12 @@ func TestTheNewsOfABaseMoveSaysWhatMoved(t *testing.T) {
 		want  string
 	}{
 		"the branch": {func(t *testing.T, f testCrew, _ Task) { parentGetsCommits(t, f) },
-			[]string{moveParentMoved, "Clean", moveHandedOver}, "branch moved onto " + parentBranch + " (" + parentTask + " moved)"},
+			[]string{moveParentMoved, "Clean", moveHandedOver}, "branch moved onto " + parentBranch + " (it lacked " + parentTask + "'s latest commits)"},
+		"the branch, to a base someone gave the task": {func(t *testing.T, f testCrew, task Task) {
+			parentSquashMerged(t, f)
+			f.otherTask(t, otherBranch)
+			f.giveBase(t, task, otherBranch)
+		}, []string{moveParentMoved, "Clean", moveHandedOver}, "branch moved onto " + otherBranch + " (it lacked 002-other's latest commits)"},
 		"the PR": {func(t *testing.T, f testCrew, task Task) { f.prTargets(t, task, "main") },
 			[]string{moveBaseChanged, "Retargeted", moveHandedOver}, "PR retargeted to " + parentBranch + " (PR targets main, not " + parentBranch + ")"},
 	} {
@@ -69,7 +74,7 @@ func TestTheNewsOfABaseMoveSaysWhereItEnded(t *testing.T) {
 			parentSquashMerged, []string{"Clean", moveHandedOver}, "main (" + parentTask + " merged)"},
 		"the parent moves before the PR does": {
 			func(string) stepMove { return stepMove{moveBaseChanged, worker.WithUser{}.BaseChanged(parentBranch)} },
-			parentGetsCommits, []string{"Retargeted", moveHandedOver}, parentBranch + " (" + parentTask + " moved)"},
+			parentGetsCommits, []string{"Retargeted", moveHandedOver}, parentBranch + " (it lacked " + parentTask + "'s latest commits)"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, _ := handedOverOnAParent(t)
@@ -91,6 +96,17 @@ func TestTheNewsOfARetargetPassesOverAnEarlierRebase(t *testing.T) {
 	f.prTargets(t, task, "main")
 	news := f.newsOfDoing(func() { f.followed(t, task, worker.WithUser{}, moveBaseChanged, "Retargeted", moveHandedOver) })
 	wantNews(t, news, testTask+": PR retargeted to "+parentBranch+" (PR targets main, not "+parentBranch+"), "+task.PR())
+}
+
+// When someone else moved the branch to its base first, crew moved nothing, so it's
+// told as a hand-over.
+func TestABaseMoveCrewDidntMakeIsAHandOver(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	restacking := worker.Restacking{Target: f.tipOf(t, parentBranch)}
+	f.moves(t, task, moveHandedOver, worker.WithUser{})
+	f.moves(t, task, moveParentMoved, restacking)
+	news := f.newsOfDoing(func() { f.followed(t, task, restacking, "Clean", moveHandedOver) })
+	wantNews(t, news, testTask+": handed over (pr-open), "+task.PR())
 }
 
 // A move to the base that took a call has work to look at, so it's told as a
