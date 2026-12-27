@@ -35,7 +35,7 @@ The coordination state for the crew: the `lead`, `implementer` workers, `casual-
   reports/               free-form notes the lead keeps
   host                   the machine that runs the crew; `crew host up` claims it
   logs/                  gardener and misses runs, Worktrunk hook output and background pushes (not committed)
-  runs/                  what each call the driver makes writes, a file a call, and the earlier reviews its reviewers are given, by project and task (not committed); no command starts the driver yet
+  runs/                  what each call the driver makes writes, a file a call, and the earlier reviews its reviewers are given, by project and task (not committed), with the driver's own log, `drive.log`
 ```
 
 `<project>` is `<owner>-<repo>` from the `origin` remote.
@@ -60,12 +60,12 @@ Only the machine named in `host` changes the ledger. On any other, `crew` reads 
 | `needs-input` | waiting on you: an open question (a worker's question, from `crew ask`, a collaborator's PR comment, CI still red after `MAX_CI_FIXES` CI rounds the branch caused, or a stalled worker `crew nudge` couldn't help; `crew settle` settles that last one, with what settled it, once its worker moves on, and then the task goes back to the status it had before). In a goal's task, the goal lead sees a worker's question first | worker, or `crew tick` once the worker is idle |
 | `pr-open` | PR is up and waiting for your review | `crew hand-over` only: the worker's, or the lead's for a task whose worker isn't running. It refuses until every acceptance criterion has evidence |
 | `addressing-feedback` | worker handling a review round | `crew followup` |
-| `reported` | a spike's driver has its conclusion, and its report waits on its reader: its goal lead for a goal's spike, else you. Neither in flight nor finished, so its worktree and local branch stay, and a task that `depends_on` it waits. `crew status` lists it as a report to read, like a done spike. No command starts a driver yet, so no spike gets here | nobody: crew works it out from the step its `stepped` records put it in, until `crew dismiss` makes it `done` |
+| `reported` | a spike's driver has its conclusion, and its report waits on its reader: its goal lead for a goal's spike, else you. Neither in flight nor finished, so its worktree and local branch stay, and a task that `depends_on` it waits. `crew status` lists it as a report to read, like a done spike. No command puts a task in its first step yet, so no spike gets here | nobody: crew works it out from the step its `stepped` records put it in, until `crew dismiss` makes it `done` |
 | `merged` | PR merged, or a task with no PR (`pr_mode` none) is finished with | `crew sync` (and so `crew tick`); with no PR, you or the lead via `crew set` |
 | `done` | a spike's conclusion is recorded (see Kinds of task) | `crew hand-over` |
 | `abandoned` | dropped | you or the lead via `crew set` |
 
-A task a driver runs has the status its step gives it, worked out from its `stepped` records, until its merge or abandon is on record. The `status` in its file is only what it was left with. No command starts a driver yet. `crew set <task> status` gives such a task only these. It refuses any other, and says what can be done instead:
+A task a driver runs has the status its step gives it, worked out from its `stepped` records, until its merge or abandon is on record. The `status` in its file is only what it was left with. `crew tick` starts the driver, but no command puts a task in its first step yet. `crew set <task> status` gives such a task only these. It refuses any other, and says what can be done instead:
 
 - `abandoned` abandons it. Until the driver has made the task's last move, `crew set` takes that back, to the status its step gives.
 - `merged` marks a task that's with you and has no PR (`pr_mode` none) as merged. `crew sync` marks the rest, once their PR merges.
@@ -190,7 +190,7 @@ A proposal from the misses agent may target a file outside the project: your `~/
 
 A session that's mid-turn when the pause starts gets `interrupted` set on its task or goal file, is told to record where it is and end its turn, and is stopped if it's still mid-turn after `WRAP_UP_SECONDS`. One idle then that starts a turn during the pause gets `interrupted` from the hook that tells it to stop. `--force` stops every worker and goal lead of the project at once instead, even one whose task or goal is finished. Every session a pause stops gets `interrupted` too, unless its task or goal is finished. `crew resume [--project P|--all]` removes the file, and the next `crew tick` follows up each worker and goal lead whose file has `interrupted`, telling it to carry on.
 
-A usage limit with no lift time holds a project too, but isn't a pause, and writes no `paused` file. It holds back only the calls the driver starts, and no command starts the driver yet. `crew status` shows the hold on the project's line. `crew resume` lifts it, with a record beside the limit in its task's records.
+A usage limit with no lift time holds a project too, but isn't a pause, and writes no `paused` file. It holds back only the calls the driver starts. `crew status` shows the hold on the project's line. `crew resume` lifts it, with a record beside the limit in its task's records.
 
 ## Stacked tasks
 

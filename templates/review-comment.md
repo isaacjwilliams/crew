@@ -13,7 +13,7 @@
      "Left for later" otherwise. Old instances a fixed finding's outcome also proposes aren't
      listed. What it leaves for the user is: the finding goes under "Left for you" too, with why.
 
-     crew's own hand-over, which no command runs yet, makes the same summary from the same records
+     crew's own hand-over, which no task gets to yet, makes the same summary from the same records
      (reviewPass.summary, cmd/crew/pass_summary.go): change it with these rules. It reads only
      outcomes recorded with the author's verdict, which none is yet. So it has no "Set aside",
      since an author can't give "not a defect" or "withdrawn", and it shows the author's severity

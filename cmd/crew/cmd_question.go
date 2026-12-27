@@ -165,7 +165,7 @@ const answerUse = `crew answer TASK QUESTION "<answer>"`
 // questions. The driver's split question takes a choice, --split or --review,
 // and any words with it (answerGiven).
 //
-// Nothing a user runs starts the driver yet, so nothing asks that question, and
+// No command puts a task in its first step yet, so nothing asks that question, and
 // crew help and the fish completions don't name its options.
 func cmdAnswer(c *Crew, args []string) error {
 	if len(args) != 3 && len(args) != 4 {
