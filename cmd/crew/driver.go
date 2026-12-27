@@ -249,8 +249,13 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 		d.carryOutOrders()
 		return false, nil // even a refused one may have found the task elsewhere
 	}
-	if reviewing, reviews := p.step.(worker.Reviewing); reviews {
-		return false, d.review(p, reviewing)
+	switch s := p.step.(type) {
+	case worker.Reviewing:
+		return false, d.review(p, s)
+	case worker.GatheringEvidence:
+		if done, err := d.judgeChecks(p, s); err != nil || done {
+			return false, err
+		}
 	}
 	return false, d.call(p, step, read)
 }

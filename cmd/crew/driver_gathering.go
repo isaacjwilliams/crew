@@ -1,7 +1,7 @@
 package main
 
 // What the driver does with a call of GatheringEvidence, the step that runs
-// each acceptance criterion's check, and with one of any step that changes no
+// the acceptance criteria's checks that are due, and with one of any step that changes no
 // code (worker.ChangesNoCode) but moved the branch or left edits.
 
 import (
@@ -19,6 +19,7 @@ func readGathered(step worker.GatheringEvidence) reading {
 	return readResult(checkGathered, func(got *returned, r worker.Gathered) {
 		got.next = func(d driver) (stepMove, []Payload, error) {
 			var records []Payload
+			criteria := d.task.CriteriaInFull()
 			for _, e := range r.Evidence {
 				records = append(records, &CriterionEvidence{
 					Criterion: e.Criterion,
@@ -26,6 +27,7 @@ func readGathered(step worker.GatheringEvidence) reading {
 					Ran:       e.Ran,
 					Failed:    checkFailed(e),
 					Shows:     strings.TrimSpace(e.Shows),
+					Wording:   criteria[e.Criterion-1], // checkGathered has passed the number
 				})
 			}
 			next, err := d.afterGathering(step, r)
@@ -48,10 +50,11 @@ func headStayed(from, now string) error {
 	return fmt.Errorf("the branch's head moved from %s to %s during the call, and this step changes no code. crew leaves the branch as it is now, so do this step again on that", from, now)
 }
 
-// checkGathered checks what a call says of the criteria's checks: each
-// criterion is there once, says what its check showed, ran unless it's a user
-// check, and ran on the branch's own work as it is here now. Whether a check
-// held is the agent's to say.
+// checkGathered checks what a call says of the criteria's checks: each one that
+// was due is there (checksDue), or every one when none was. None is there twice,
+// and each says what its check showed, ran unless it's a user check, and ran on
+// the branch's own work as it is here now. Whether a check held is the agent's to
+// say.
 func checkGathered(d driver, records []Record, r worker.Gathered) error {
 	var errs []error
 	refuse := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
@@ -86,7 +89,15 @@ func checkGathered(d driver, records []Record, r worker.Gathered) error {
 		}
 		ranOn[e.Commit] = append(ranOn[e.Commit], n)
 	}
-	if missing := given.Gaps(len(criteria)); len(missing) > 0 {
+	missing := given.Gaps(len(criteria))
+	if due, err := checksDue(d.task, records); err != nil {
+		refuse("crew couldn't tell which checks are due: %w", err)
+	} else if len(due) > 0 {
+		missing = slices.DeleteFunc(missing, func(n int) bool {
+			return !slices.ContainsFunc(due, func(c dueCheck) bool { return c.criterion == n })
+		})
+	}
+	if len(missing) > 0 {
 		refuse("it leaves out acceptance criteria %s of %d", numberList(missing), len(criteria))
 	}
 	for _, commit := range commits {

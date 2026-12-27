@@ -1,5 +1,7 @@
 package main
 
+import "slices"
+
 // evidenceStanding says which commits' work a task's evidence counts for, which
 // crew hand-over and the driver both go by. Evidence counts for the commit its
 // check ran on, and for each one crew has kept it for since (EvidenceJudged).
@@ -24,6 +26,22 @@ func (s evidenceStanding) holdsFor(evidence Record, w branchWork) (bool, error) 
 		}
 	}
 	return false, nil
+}
+
+// whyRerun is why the check that gave evidence has to run again for the work w, as
+// crew last judged it for that work, or "" when it hasn't or it kept the evidence.
+func (s evidenceStanding) whyRerun(evidence Record, w branchWork) string {
+	for _, r := range slices.Backward(inOrder(s.records)) {
+		v, judged := r.EvidenceJudged().verdictOn(evidence.ID)
+		if !judged {
+			continue
+		}
+		if same, err := s.sameWork(r.EvidenceJudged().Commit, w); same && err == nil && !v.Kept {
+			return v.Reason
+		}
+		return ""
+	}
+	return ""
 }
 
 // commits are the commits evidence counts for, newest first.

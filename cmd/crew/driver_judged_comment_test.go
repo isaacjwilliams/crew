@@ -1,0 +1,105 @@
+package main
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
+)
+
+// judgedOn records evidence for criterion 1 on then, and crew's keeping it for
+// now.
+func judgedOn(t *testing.T, task Task, then, now string) {
+	t.Helper()
+	evidence := add(t, task, Record{Payload: &CriterionEvidence{Criterion: 1, Commit: then, Ran: true, Shows: "ok"}})
+	add(t, task, Record{Payload: &EvidenceJudged{Commit: now, Verdicts: []EvidenceVerdict{
+		{Criterion: 1, Evidence: evidence.ID, Kept: true, Reason: "It only rewords the guide."}}}})
+}
+
+// Each judging is told on the PR once, in a comment of its own that no later
+// hand-over edits.
+func TestEachJudgingHasAPRCommentOfItsOwn(t *testing.T) {
+	f, task, sha := prTask(t)
+	f.recordAll(t, task, sha)
+	later := strings.Repeat("b", 40)
+	d := driver{Crew: f.Crew, task: task}
+	tell := func(want int) {
+		t.Helper()
+		if news, err := d.tellOfJudgings(); err != nil || len(news) != 0 {
+			t.Fatalf("telling the PR gave %q, %v", news, err)
+		}
+		if n := len(f.fakes.gh.Comments); n != want {
+			t.Fatalf("the PR has %d comments, want %d", n, want)
+		}
+	}
+
+	judgedOn(t, task, sha, later)
+	tell(1)
+	first := f.fakes.gh.Comments[0].Body
+	tell(1)
+	judgedOn(t, task, sha, strings.Repeat("c", 40))
+	tell(2)
+	if got := f.fakes.gh.Comments[0].Body; got != first {
+		t.Errorf("the first comment became\n%s\nwant it left as\n%s", got, first)
+	}
+	f.moves(t, task, moveHandedOver, worker.WithUser{})
+	f.fakes.gh.Comments = nil // so only the records can say it was told
+	tell(0)
+}
+
+// A comment GitHub will never take holds nothing up: the lead hears of it.
+func TestTheLeadHearsOfAJudgingThePRWontTake(t *testing.T) {
+	f, task, sha := prTask(t)
+	f.recordAll(t, task, sha)
+	judgedOn(t, task, sha, sha)
+	f.fakes.gh.Refuses = func(string) string { return "gh: Unable to create comment because issue is locked. (HTTP 403)" }
+	news, err := driver{Crew: f.Crew, task: task}.tellOfJudgings()
+	if err != nil || len(news) != 1 || !strings.HasPrefix(news[0], testTask+": crew kept evidence from before a change to the branch") {
+		t.Errorf("telling the PR gave %q, %v, want news of it for the lead", news, err)
+	}
+}
+
+// The comment names the commits, and gives every criterion judged with why. It
+// notifies nobody, whatever the judge wrote.
+func TestJudgingComment(t *testing.T) {
+	const then, now = "1111111111111111111111111111111111111111", "2222222222222222222222222222222222222222"
+	records := []Record{
+		{ID: "aaaaaaaa", Payload: &CriterionEvidence{Criterion: 1, Commit: then, Ran: true, Shows: "ok"}},
+		{ID: "bbbbbbbb", Payload: &CriterionEvidence{Criterion: 2, Commit: then, Ran: true, Shows: "ok"}},
+	}
+	criteria := []string{"It pages.", "It sorts.", "It looks right."}
+	kept := EvidenceVerdict{Criterion: 1, Evidence: "aaaaaaaa", Kept: true, Reason: "It only changes the guide, as @sam asked. <!-- x -->"}
+	again := EvidenceVerdict{Criterion: 2, Evidence: "bbbbbbbb", Reason: "sort.go changed."}
+	for name, c := range map[string]struct {
+		verdicts []EvidenceVerdict
+		want     string
+	}{
+		"some kept": {[]EvidenceVerdict{kept, again, {Criterion: 3, Reason: "It has no evidence yet."}}, `**Evidence after a change to the branch**, from ` + then + ` to ` + now + `.
+
+Kept without running the check again, since the change can't affect what it showed:
+
+- **1.** It pages.
+  Checked on ` + then + ". It only changes the guide, as @\u200bsam asked. &lt;!-- x -->" + `
+
+Run again:
+
+- **2.** It sorts.
+  Checked on ` + then + `. sort.go changed.
+- **3.** It looks right.
+  It has no evidence yet.
+
+To have a kept check run again, say so in a comment.`},
+		"none kept": {[]EvidenceVerdict{again}, `**Evidence after a change to the branch**, from ` + then + ` to ` + now + `.
+
+Run again:
+
+- **2.** It sorts.
+  Checked on ` + then + `. sort.go changed.`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := (&EvidenceJudged{Commit: now, Verdicts: c.verdicts}).comment(criteria, records); got != c.want {
+				t.Errorf("the comment is\n%s\nwant\n%s", got, c.want)
+			}
+		})
+	}
+}

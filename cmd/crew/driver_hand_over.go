@@ -32,11 +32,11 @@ const moveAllHeld = "AllHeld"
 func isRefusal(move string) bool { return strings.HasPrefix(move, "Refused") }
 
 // handOver is HandingOver's work, which makes no call: crew hand-over's checks,
-// then the task's whole PR body written from the records, and word of the passes
-// of automated review that ended and the fixes none of them read (tellOfPasses).
-// The task moves to WithUser, or to the step that settles what the checks refused.
-// The base check comes first, so origin has the branch by now, and the PR targets
-// its base.
+// then the task's whole PR body written from the records, and word of the evidence
+// crew kept (tellOfJudgings), the passes of automated review that ended and the
+// fixes none of them read (tellOfPasses). The task moves to WithUser, or to the
+// step that settles what the checks refused. The base check comes first, so origin
+// has the branch by now, and the PR targets its base.
 //
 // GitHub can be slow, so crew writes there without the ledger lock, then checks
 // again. It hands the task over only once a check passes with the body it wrote
@@ -63,6 +63,10 @@ func (d driver) handOver(step worker.HandingOver) error {
 	}
 	defer held.Close()
 	defer d.unlock()
+	judgingNews, err := d.tellOfJudgings()
+	if err != nil {
+		return err
+	}
 	var written prBodyEdit // none yet, which is also what a task with no PR needs
 	var told reviewStanding
 	var news []string // for the lead, of what it told
@@ -83,7 +87,7 @@ func (d driver) handOver(step worker.HandingOver) error {
 			return err
 		}
 		if edit == written && reflect.DeepEqual(now, told) {
-			for _, line := range news {
+			for _, line := range slices.Concat(judgingNews, news) {
 				d.recordNews(taskProjectDir(d.task), line)
 			}
 			return d.ownMove(step, stepMove{moveHandedOver, step.HandedOver()}, "")
