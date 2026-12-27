@@ -105,9 +105,6 @@ func (d driver) tellOfPasses(p *Project, passes []reviewPass) (news []string, er
 // postSummary has the PR hold the pass's summary. gaveUp says so when GitHub will
 // never take it, or an outcome recorded in words leaves crew unable to write it.
 func (d driver) postSummary(pass reviewPass) (gaveUp []string, err error) {
-	if d.task.PR() == "" {
-		return []string{"Its summary has no PR to go on."}, nil
-	}
 	onPR, me, err := d.readConversation()
 	if err != nil {
 		return nil, err
