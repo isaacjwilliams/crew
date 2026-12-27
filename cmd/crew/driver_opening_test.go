@@ -129,9 +129,8 @@ func TestAnOpenedPRGoesToItsFirstReview(t *testing.T) {
 	f.theOnePR(t, task, "main")
 }
 
-// A stacked task's PR goes into its parent's branch, and its body doesn't say
-// what it's stacked on. Once the parent has merged and its branch is gone, the PR
-// goes into the branch the parent went to.
+// A stacked task's PR goes into its parent's branch. Once the parent has merged
+// and its branch is gone, the PR goes into the branch the parent went to.
 func TestDriverOpensAStackedPROnItsBase(t *testing.T) {
 	for name, c := range map[string]struct {
 		move func(t *testing.T, f testCrew)
@@ -146,12 +145,7 @@ func TestDriverOpensAStackedPROnItsBase(t *testing.T) {
 			if err := f.driveWith(task, watched(t, agenttest.Returns(prText))); err == nil || err.Error() != cantRunReviewing {
 				t.Errorf("the driver = %v, want %s", err, cantRunReviewing)
 			}
-			pr := f.theOnePR(t, task, c.base)
-			for _, parents := range []string{parentTask, parentBranch, "tacked"} {
-				if strings.Contains(pr.Body, parents) {
-					t.Errorf("the PR's body names its parent (%s):\n%s", parents, pr.Body)
-				}
-			}
+			f.theOnePR(t, task, c.base)
 		})
 	}
 }

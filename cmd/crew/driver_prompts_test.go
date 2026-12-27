@@ -144,6 +144,16 @@ func TestOpeningPRsPromptSaysWhetherThePRIsOpen(t *testing.T) {
 	}
 }
 
+// The call that writes a stacked task's PR is told to leave its parent out of the
+// text: the PR's base shows it, and changes once the parent merges.
+func TestOpeningPRsPromptKeepsTheParentOutOfThePR(t *testing.T) {
+	f, task := openingStacked(t)
+	want := "When the task's base, `" + parentBranch + "`, is another PR's branch, don't name that PR or its branch"
+	if prompt := f.stepPrompt(t, task, worker.OpeningPR{}); !strings.Contains(prompt, want) {
+		t.Errorf("the prompt lacks %q", want)
+	}
+}
+
 // A reviewer's prompt and its rubric mean the same by each severity.
 func TestReviewFindingsTakesTheRubricsSeverities(t *testing.T) {
 	severities := func(file string) []string {
