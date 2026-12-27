@@ -34,16 +34,24 @@ func (f testCrew) set(t *testing.T, task Task, kv ...string) {
 	}
 }
 
-// eachWay runs test with the task's PR open and with none, each with origin and
-// GitHub answering and with neither.
-func eachWay(t *testing.T, test func(t *testing.T, withPR, answering bool)) {
-	for name, way := range map[string]struct{ withPR, answering bool }{
-		"with a PR":                  {true, true},
-		"with a PR, origin away":     {true, false},
-		"before its PR":              {false, true},
-		"before its PR, origin away": {false, false},
-	} {
-		t.Run(name, func(t *testing.T) { test(t, way.withPR, way.answering) })
+// A baseCheckWay is how a base check finds its task and the world: with the task's PR
+// open or with none, and with origin and GitHub answering or with neither.
+type baseCheckWay struct {
+	name              string
+	withPR, answering bool
+}
+
+var (
+	prAnswered   = baseCheckWay{"with a PR", true, true}
+	prOriginAway = baseCheckWay{"with a PR, origin away", true, false}
+	everyWay     = []baseCheckWay{prAnswered, prOriginAway, {"before its PR", false, true}, {"before its PR, origin away", false, false}}
+)
+
+// eachWay runs test in each of ways. A case that doesn't need everyWay has one: origin
+// away in a test that then brings it back, which checks both, and answering in another.
+func eachWay(t *testing.T, ways []baseCheckWay, test func(t *testing.T, withPR, answering bool)) {
+	for _, way := range ways {
+		t.Run(way.name, func(t *testing.T) { test(t, way.withPR, way.answering) })
 	}
 }
 
@@ -65,9 +73,7 @@ func (f testCrew) goAway(t *testing.T) (comeBack func()) {
 func (f testCrew) onPush(t *testing.T, script string) (hook string) {
 	t.Helper()
 	hook = filepath.Join(f.origin, "hooks", "pre-receive")
-	if err := os.WriteFile(hook, []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	writeScript(t, hook, script)
 	return hook
 }
 
@@ -211,8 +217,12 @@ func (f testCrew) wantUntouched(t *testing.T, task Task, before string) {
 // answer, with no second rebase.
 func TestBaseCheckRebasesTheBranch(t *testing.T) {
 	for _, m := range parentMoves {
+		ways := []baseCheckWay{prOriginAway}
+		if m.name == parentMoves[1].name { // it merged, which gives the PR another base
+			ways = everyWay
+		}
 		t.Run(m.name, func(t *testing.T) {
-			eachWay(t, func(t *testing.T, withPR, answering bool) {
+			eachWay(t, ways, func(t *testing.T, withPR, answering bool) {
 				f, task := baseCheckedTask(t, withPR)
 				old, pushed := task.Get("base_sha"), f.originsBranch(t)
 				onto, base := m.move(t, f)
@@ -236,30 +246,37 @@ func TestBaseCheckRebasesTheBranch(t *testing.T) {
 
 // Every step that checks its base does so each time it's entered: here it
 // starts on the first entry, on its parent's new commit, and on the next one
-// its rebase conflicts, which is settled for that step. With no PR yet, that
-// needs nothing of GitHub, which can't be reached.
+// its rebase conflicts, which is settled for that step. The steps before a task
+// opens its PR need nothing of GitHub for that, which can't be reached.
 func TestEveryBaseCheckedStepChecksItsBaseOnEachEntry(t *testing.T) {
-	for _, step := range []worker.BaseChecked{worker.Exhaling{}, worker.Observing{}, worker.GatheringEvidence{}, worker.Reviewing{}, worker.HandingOver{}} {
-		for name, withPR := range map[string]bool{"with a PR": true, "before its PR": false} {
-			t.Run(step.Name()+", "+name, func(t *testing.T) {
-				f, task := baseCheckedTask(t, withPR)
-				old := task.Get("base_sha")
-				onto, base := parentMoves[0].move(t, f)
-				f.fakes.gh.Down = !withPR
-				f.wantStarts(t, task, step)
-				f.wantOn(t, task, onto, base, old, 1)
-				f.wantOnOrigin(t, base)
+	for _, c := range []struct {
+		step   worker.BaseChecked
+		withPR bool
+	}{
+		{worker.Exhaling{}, false},
+		{worker.Observing{}, false},
+		{worker.GatheringEvidence{}, false},
+		{worker.Reviewing{}, true},
+		{worker.HandingOver{}, true},
+	} {
+		t.Run(c.step.Name(), func(t *testing.T) {
+			f, task := baseCheckedTask(t, c.withPR)
+			old := task.Get("base_sha")
+			onto, base := parentMoves[0].move(t, f)
+			f.fakes.gh.Down = !c.withPR
+			f.wantStarts(t, task, c.step)
+			f.wantOn(t, task, onto, base, old, 1)
+			f.wantOnOrigin(t, base)
 
-				conflictingParent(t, f)
-				f.enter(t, task, step)
-				if to := f.driveOn(t, task); to != "resolving" {
-					t.Fatalf("the driver came to the work of %q, want resolving", to)
-				}
-				if then := f.resolving(t, task).Then; then.Name() != step.Name() {
-					t.Errorf("once it's settled the task goes to %s, want %s", then.Name(), step.Name())
-				}
-			})
-		}
+			conflictingParent(t, f)
+			f.enter(t, task, c.step)
+			if to := f.driveOn(t, task); to != "resolving" {
+				t.Fatalf("the driver came to the work of %q, want resolving", to)
+			}
+			if then := f.resolving(t, task).Then; then.Name() != c.step.Name() {
+				t.Errorf("once it's settled the task goes to %s, want %s", then.Name(), c.step.Name())
+			}
+		})
 	}
 }
 
@@ -507,7 +524,7 @@ func TestBaseCheckGoesOnWhileOriginRefusesTheRebase(t *testing.T) {
 func TestBaseCheckLeavesABranchOnItsBase(t *testing.T) {
 	for name, unstacked := range map[string]bool{"on its parent": false, "on a base that moved on": true} {
 		t.Run(name, func(t *testing.T) {
-			eachWay(t, func(t *testing.T, withPR, answering bool) {
+			eachWay(t, everyWay, func(t *testing.T, withPR, answering bool) {
 				f, task := baseCheckedTask(t, withPR)
 				if unstacked {
 					wt := gitRepo{t, f.worktree()}
@@ -580,9 +597,9 @@ func (f testCrew) wantStopsOffBranch(t *testing.T, task Task, step worker.Step, 
 // checks its base starts, however often the task is driven, until the worktree
 // is back on it. Origin gets the task's own commits meanwhile.
 func TestNoBaseCheckedStepStartsOnAWorktreeOffItsBranch(t *testing.T) {
-	// Each moves one side of the branch, and returns what origin's is to hold:
-	// every commit made here, or what was pushed from elsewhere.
-	for name, origin := range map[string]func(t *testing.T, f testCrew, wt gitRepo) string{
+	// Each moves one side of the branch, and returns what origin's is to hold: every
+	// commit made here, or what was pushed from elsewhere.
+	origins := map[string]func(t *testing.T, f testCrew, wt gitRepo) string{
 		"with origin level": func(_ *testing.T, _ testCrew, wt gitRepo) string {
 			return wt.git("rev-parse", "HEAD")
 		},
@@ -594,29 +611,39 @@ func TestNoBaseCheckedStepStartsOnAWorktreeOffItsBranch(t *testing.T) {
 			f.pushFromElsewhere(t, testBranch, "theirs.go", "package a // pushed from elsewhere\n")
 			return f.originsBranch(t)
 		},
+	}
+	// Each place off the branch and each state of origin has a case at the first step.
+	// The hand-over, which alone waits on origin, has two: with origin level and ahead.
+	for _, c := range []struct {
+		step   worker.Step
+		off    string // which of offTheBranch
+		origin string // which of origins
+	}{
+		{worker.Observing{}, "on another branch", "with origin level"},
+		{worker.Observing{}, "on a detached HEAD", "with origin level"},
+		{worker.Observing{}, "on another branch", "with origin behind"},
+		{worker.Observing{}, "on another branch", "with origin ahead"},
+		{worker.HandingOver{}, "on another branch", "with origin level"},
+		{worker.HandingOver{}, "on a detached HEAD", "with origin ahead"},
 	} {
-		for how, off := range offTheBranch {
-			for _, step := range []worker.Step{worker.Observing{}, worker.HandingOver{}} {
-				t.Run(step.Name()+", "+how+", "+name, func(t *testing.T) {
-					f, task := baseCheckedTask(t, true)
-					wt := gitRepo{t, f.worktree()}
-					want := origin(t, f, wt)
-					wt.git(off.leave...)
-					f.enter(t, task, step)
-					for range 2 {
-						f.wantStopsOffBranch(t, task, step, wt, off.on)
-						if at := f.originsBranch(t); at != want {
-							t.Errorf("origin's branch is at %s, want %s", at, want)
-						}
-					}
-
-					wt.git("switch", "-q", testBranch)
-					if to := f.driveOn(t, task); to != step.Name() {
-						t.Errorf("back on its branch, the driver came to the work of %q, want %s", to, step.Name())
-					}
-				})
+		t.Run(c.step.Name()+", "+c.off+", "+c.origin, func(t *testing.T) {
+			f, task := baseCheckedTask(t, true)
+			wt, off := gitRepo{t, f.worktree()}, offTheBranch[c.off]
+			want := origins[c.origin](t, f, wt)
+			wt.git(off.leave...)
+			f.enter(t, task, c.step)
+			for range 2 {
+				f.wantStopsOffBranch(t, task, c.step, wt, off.on)
+				if at := f.originsBranch(t); at != want {
+					t.Errorf("origin's branch is at %s, want %s", at, want)
+				}
 			}
-		}
+
+			wt.git("switch", "-q", testBranch)
+			if to := f.driveOn(t, task); to != c.step.Name() {
+				t.Errorf("back on its branch, the driver came to the work of %q, want %s", to, c.step.Name())
+			}
+		})
 	}
 }
 
@@ -768,18 +795,19 @@ func TestBaseCheckSendsAHardRebaseToBeSettled(t *testing.T) {
 	for name, c := range map[string]struct {
 		ready func(t *testing.T, f testCrew)
 		faces stopReason
+		ways  []baseCheckWay
 	}{
-		"a conflict": {conflictingParent, inConflict + ": page.go"},
+		"a conflict": {conflictingParent, inConflict + ": page.go", everyWay},
 		"uncommitted changes": {func(t *testing.T, f testCrew) {
 			gitRepo{t, f.worktree()}.write("page.go", "package a // half done\n")
-		}, uncommittedWork},
+		}, uncommittedWork, []baseCheckWay{prAnswered}},
 		"a worktree off its branch": {func(t *testing.T, f testCrew) {
 			gitRepo{t, f.worktree()}.git("switch", "-q", "-c", "elsewhere")
-		}, offItsBranch},
-		"a change made in a merge": {func(t *testing.T, f testCrew) { f.changeInAMerge(t) }, workChanged},
+		}, offItsBranch, []baseCheckWay{prAnswered}},
+		"a change made in a merge": {func(t *testing.T, f testCrew) { f.changeInAMerge(t) }, workChanged, []baseCheckWay{prAnswered}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			eachWay(t, func(t *testing.T, withPR, answering bool) {
+			eachWay(t, c.ways, func(t *testing.T, withPR, answering bool) {
 				f, task := baseCheckedTask(t, withPR)
 				c.ready(t, f)
 				parentMoves[0].move(t, f)
@@ -1052,21 +1080,22 @@ func TestAStepLeavesAnAbandonedParent(t *testing.T) {
 		base    string
 		ready   func(t *testing.T, f testCrew)
 		unasked bool // the lead set the base before crew could ask
+		ways    []baseCheckWay
 	}{
-		"for the commit it started from":  {"main", func(*testing.T, testCrew) {}, false},
-		"for a base set before crew asks": {"main", func(*testing.T, testCrew) {}, true},
+		"for the commit it started from":  {"main", func(*testing.T, testCrew) {}, false, everyWay},
+		"for a base set before crew asks": {"main", func(*testing.T, testCrew) {}, true, []baseCheckWay{prOriginAway}},
 		"for a base that moved on": {"main", func(t *testing.T, f testCrew) {
 			f.pushFromElsewhere(t, "main", "main.go", "package a // main moved on\n")
-		}, false},
-		"for another task": {other, func(t *testing.T, f testCrew) { f.otherTask(t, other) }, false},
+		}, false, []baseCheckWay{prOriginAway}},
+		"for another task": {other, func(t *testing.T, f testCrew) { f.otherTask(t, other) }, false, []baseCheckWay{prOriginAway}},
 		"for the task the parent was itself on": {other, func(t *testing.T, f testCrew) {
 			gitRepo{t, f.origin}.git("branch", other, parentBranch+"~1")
 			reportTask(t, f.Crew, "p", "002-other", false, "project: p", "status: pr-open", "base: main", "branch: "+other)
 			f.set(t, f.parent(), "base", other)
-		}, false},
+		}, false, []baseCheckWay{prOriginAway}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			eachWay(t, func(t *testing.T, withPR, answering bool) {
+			eachWay(t, c.ways, func(t *testing.T, withPR, answering bool) {
 				f, task := baseCheckedTask(t, withPR)
 				c.ready(t, f)
 				if err := f.parent().SetStatus(Abandoned, "test"); err != nil {

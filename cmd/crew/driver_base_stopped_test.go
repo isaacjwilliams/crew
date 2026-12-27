@@ -115,7 +115,19 @@ type baseCheckStop struct {
 	rebased bool
 	// onlyRetargets: only a check that retargets the PR gets there.
 	onlyRetargets bool
+	others        otherMoves
 }
+
+// otherMoves says whether a stop is tested with the ways a parent moves that not
+// every stop gets (see movesAround). In each table one stop has them whose rebase
+// is still to be made, and one whose rebase has to be kept.
+type otherMoves int
+
+const (
+	noOtherMoves otherMoves = iota
+	allOtherMoves
+	allOtherMovesAwayFirst // the check after each finds origin away first
+)
 
 // killedAtWrite is a stop just before the write that puts text in a ledger file,
 // where ONTO is the commit the branch is rebased onto.
@@ -141,13 +153,13 @@ func killedAtPREdit(text string) func(*testing.T, testCrew, Task, string, string
 }
 
 var baseCheckStops = []baseCheckStop{
-	{name: "before the rebase", stop: killedAfterWrite(`"restack":{`)},
+	{name: "before the rebase", others: allOtherMoves, stop: killedAfterWrite(`"restack":{`)},
 	{name: "during the rebase", stop: func(t *testing.T, f testCrew, task Task, onto, _ string) {
 		f.stopDuringRebase(t, onto, func() { f.driveWith(task, watched(t)) })
 	}},
 	{name: "before its rebase was on record", stop: killedAtWrite(`"rebased":{`)},
 	{name: "once its rebase was on record, before the branch moved", stop: killedAfterWrite(`"rebased":{`)},
-	{name: "before the base was recorded", rebased: true, stop: killedAtWrite("\nbase_sha: ONTO\n")},
+	{name: "before the base was recorded", rebased: true, others: allOtherMovesAwayFirst, stop: killedAtWrite("\nbase_sha: ONTO\n")},
 	{name: "before the rebase's end was recorded", rebased: true, stop: killedAtWrite(`"restack_ended"`)},
 	{name: "after the push", rebased: true, stop: killedAtPREdit(`"called"`)},
 	{name: "after the retarget", rebased: true, onlyRetargets: true, stop: killedAtWrite("\npr_base: main\n")},
@@ -159,16 +171,37 @@ type stoppedMove struct {
 	name   string
 	before func(t *testing.T, f testCrew) (onto, base string)
 	after  func(t *testing.T, f testCrew) (onto, base string) // nil when it doesn't
+	// away: that check finds origin and GitHub away, before one that finds both.
+	away bool
 }
 
-func stoppedMoves() (moves []stoppedMove) {
-	for _, m := range allParentMoves {
-		moves = append(moves, stoppedMove{m.name, m.move, nil})
+// movesAround are the ways to move the parent around a stop. At every stop it merges,
+// which origin answers for, or it moves before the stop and merges after it, with
+// origin away first. The stop's others are the rest.
+func movesAround(others otherMoves) []stoppedMove {
+	getsCommits, merges := parentMoves[0], parentMoves[1]
+	moves := []stoppedMove{
+		{name: merges.name, before: merges.move},
+		{"a parent that moved, and merged after the stop, away first", getsCommits.move, func(t *testing.T, f testCrew) (string, string) {
+			f.pushFromElsewhere(t, "main", "parent3.go", "package a // the parent's third\n")
+			return merges.move(t, f)
+		}, true},
 	}
-	return append(moves, stoppedMove{"a parent that moved, and merged after the stop", parentMoves[0].move, func(t *testing.T, f testCrew) (string, string) {
-		f.pushFromElsewhere(t, "main", "parent3.go", "package a // the parent's third\n")
-		return parentMoves[1].move(t, f)
-	}})
+	if others == noOtherMoves {
+		return moves
+	}
+	awayFirst := others == allOtherMovesAwayFirst
+	for _, m := range allParentMoves {
+		if m.name == merges.name {
+			continue
+		}
+		name := m.name
+		if awayFirst {
+			name += ", away first"
+		}
+		moves = append(moves, stoppedMove{name: name, before: m.move, away: awayFirst})
+	}
+	return moves
 }
 
 // restacksDue is what a task whose base was old has recorded once a restack onto
@@ -185,53 +218,44 @@ func (m stoppedMove) restacksDue(made bool, onto, old string) (restacks int, ear
 	return 1, old
 }
 
-// awayFirst runs test with origin and GitHub answering the next base check, and
-// with that check finding neither, before one that finds both.
-func awayFirst(t *testing.T, test func(t *testing.T, away bool)) {
-	t.Run("answered", func(t *testing.T) { test(t, false) })
-	t.Run("away first", func(t *testing.T) { test(t, true) })
-}
-
 // Wherever crew was killed in a base check, the next one leaves what a check that
 // was never stopped leaves: the branch moved once for each move of the parent's,
 // with the task's own commits alone, here and on origin; the base and the PR to
 // match; and no restack open. With origin away, the step starts all the same.
 func TestBaseCheckFinishesOneThatWasKilled(t *testing.T) {
 	for _, s := range baseCheckStops {
-		for _, m := range stoppedMoves() {
+		for _, m := range movesAround(s.others) {
+			if s.onlyRetargets && m.after != nil {
+				continue // the parent only gets commits before the stop, so the PR keeps its base
+			}
 			t.Run(s.name+", "+m.name, func(t *testing.T) {
-				awayFirst(t, func(t *testing.T, away bool) {
-					f, task := baseCheckedTask(t, true)
-					old := task.Get("base_sha")
-					onto, base := m.before(t, f)
-					if s.onlyRetargets && base == parentBranch {
-						t.Skip("the PR stays on the parent's branch")
-					}
-					f.enter(t, task, worker.Observing{})
-					s.stop(t, f, task, onto, base)
-					moved := gitRepo{t, f.repo}.git("rev-parse", testBranch)
-					began, earlier := m.restacksDue(s.rebased, onto, old)
-					if m.after != nil {
-						onto, base = m.after(t, f)
-					}
+				f, task := baseCheckedTask(t, true)
+				old := task.Get("base_sha")
+				onto, base := m.before(t, f)
+				f.enter(t, task, worker.Observing{})
+				s.stop(t, f, task, onto, base)
+				moved := gitRepo{t, f.repo}.git("rev-parse", testBranch)
+				began, earlier := m.restacksDue(s.rebased, onto, old)
+				if m.after != nil {
+					onto, base = m.after(t, f)
+				}
 
-					if away {
-						comeBack := f.goAway(t)
-						if to := f.driveOn(t, task); to != "observing" {
-							t.Fatalf("with origin away, the driver came to the work of %q, want observing", to)
-						}
-						comeBack()
-						f.enter(t, task, worker.Observing{})
-					}
+				if m.away {
+					comeBack := f.goAway(t)
 					if to := f.driveOn(t, task); to != "observing" {
-						t.Fatalf("the driver came to the work of %q, want observing", to)
+						t.Fatalf("with origin away, the driver came to the work of %q, want observing", to)
 					}
-					f.wantOn(t, task, onto, base, earlier, began)
-					f.wantOnOrigin(t, base)
-					if at := (gitRepo{t, f.repo}).git("rev-parse", testBranch); s.rebased && m.after == nil && at != moved {
-						t.Errorf("the branch moved again, to %s from %s", at, moved)
-					}
-				})
+					comeBack()
+					f.enter(t, task, worker.Observing{})
+				}
+				if to := f.driveOn(t, task); to != "observing" {
+					t.Fatalf("the driver came to the work of %q, want observing", to)
+				}
+				f.wantOn(t, task, onto, base, earlier, began)
+				f.wantOnOrigin(t, base)
+				if at := (gitRepo{t, f.repo}).git("rev-parse", testBranch); s.rebased && m.after == nil && at != moved {
+					t.Errorf("the branch moved again, to %s from %s", at, moved)
+				}
 			})
 		}
 	}
@@ -288,47 +312,45 @@ func TestCrewRestackSettlesABaseCheckThatWasKilled(t *testing.T) {
 // older than the push.
 func TestBaseCheckFinishesARestackThatWasStopped(t *testing.T) {
 	for _, s := range crewRestackStops {
-		for _, m := range stoppedMoves() {
+		for _, m := range movesAround(s.others) {
 			t.Run(s.name+", "+m.name, func(t *testing.T) {
-				awayFirst(t, func(t *testing.T, away bool) {
-					f, task := baseCheckedTask(t, true)
-					wt := gitRepo{t, f.worktree()}
-					old, was := task.Get("base_sha"), wt.git("rev-parse", "HEAD")
-					onto, base := m.before(t, f)
-					f.workers("done", false)
-					s.stop(t, f, onto)
-					f.enter(t, task, worker.Observing{})
-					pushes := countPushes(t, f)
-					began, earlier := m.restacksDue(s.pushes == 0, onto, old)
-					if m.after != nil {
-						onto, base = m.after(t, f)
-					}
+				f, task := baseCheckedTask(t, true)
+				wt := gitRepo{t, f.worktree()}
+				old, was := task.Get("base_sha"), wt.git("rev-parse", "HEAD")
+				onto, base := m.before(t, f)
+				f.workers("done", false)
+				s.stop(t, f, onto)
+				f.enter(t, task, worker.Observing{})
+				pushes := countPushes(t, f)
+				began, earlier := m.restacksDue(s.pushes == 0, onto, old)
+				if m.after != nil {
+					onto, base = m.after(t, f)
+				}
 
-					if away {
-						comeBack := f.goAway(t)
-						wt.git("update-ref", "refs/remotes/origin/"+testBranch, was)
-						to, want := f.driveOn(t, task), ""
-						if !s.asksOrigin {
-							want = "observing"
-						}
-						if to != want {
-							t.Fatalf("with origin away, the driver came to the work of %q, want %q", to, want)
-						}
-						if waits := "can't see whether origin has its rebase"; s.asksOrigin && !strings.Contains(f.driveLog(t), waits) {
-							t.Errorf("drive.log doesn't say crew %s:\n%s", waits, f.driveLog(t))
-						}
-						comeBack()
-						f.enter(t, task, worker.Observing{})
+				if m.away {
+					comeBack := f.goAway(t)
+					wt.git("update-ref", "refs/remotes/origin/"+testBranch, was)
+					to, want := f.driveOn(t, task), ""
+					if !s.asksOrigin {
+						want = "observing"
 					}
-					if to := f.driveOn(t, task); to != "observing" {
-						t.Fatalf("the driver came to the work of %q, want observing", to)
+					if to != want {
+						t.Fatalf("with origin away, the driver came to the work of %q, want %q", to, want)
 					}
-					f.wantOn(t, task, onto, base, earlier, began)
-					f.wantOnOrigin(t, base)
-					if n, want := pushes(), began-1; n != want { // origin had the first, or never gets it
-						t.Errorf("crew pushed %d time(s), want %d", n, want)
+					if waits := "can't see whether origin has its rebase"; s.asksOrigin && !strings.Contains(f.driveLog(t), waits) {
+						t.Errorf("drive.log doesn't say crew %s:\n%s", waits, f.driveLog(t))
 					}
-				})
+					comeBack()
+					f.enter(t, task, worker.Observing{})
+				}
+				if to := f.driveOn(t, task); to != "observing" {
+					t.Fatalf("the driver came to the work of %q, want observing", to)
+				}
+				f.wantOn(t, task, onto, base, earlier, began)
+				f.wantOnOrigin(t, base)
+				if n, want := pushes(), began-1; n != want { // origin had the first, or never gets it
+					t.Errorf("crew pushed %d time(s), want %d", n, want)
+				}
 			})
 		}
 	}

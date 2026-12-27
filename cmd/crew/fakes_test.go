@@ -7,6 +7,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"errors"
@@ -54,23 +55,8 @@ func newTestCrew(t *testing.T, tool string) testCrew {
 func newTestCrewIn(t *testing.T, dir, tool string) testCrew {
 	t.Helper()
 	f := testCrewIn(t, dir)
-	defaults, err := os.ReadFile("../../config/defaults.env")
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, f.Crew, string(defaults), "config", "defaults.env")
-	writeFile(t, f.Crew, "{}\n", "config", "worker-settings.json")
-	writeFile(t, f.Crew, "here\n", "host")
+	copyStartingFiles(t, f, tool)
 	f.readSettings(t)
-
-	copyStartingRepos(t, dir)
-	if err := os.Mkdir(f.work, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, f.Crew, "REPO="+f.repo+"\nWORK_ROOT="+f.work+"\nDEFAULT_BRANCH=main\nWORKTREE_TOOL="+tool+"\n", "projects", "p", "project.env")
-	runIn(t, f.Home, "git", "init", "-q")
-	runIn(t, f.Home, "git", "add", "-A")
-	runIn(t, f.Home, "git", "commit", "-qm", "home")
 	return f
 }
 
@@ -82,6 +68,7 @@ func testCrewIn(t *testing.T, dir string) testCrew {
 	nothingLeftRunning(t) // git alone can't say what a call left
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("CREW_TEST_DIR", dir)
 	for _, k := range []string{"GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"} {
 		t.Setenv(k, "t")
 	}
@@ -106,41 +93,67 @@ func (f testCrew) readSettings(t *testing.T) {
 	}
 }
 
-// startingRepos holds the origin and the clone of it that every testCrew starts
-// with, made by the first test that needs them. TestMain removes it.
-var startingRepos struct {
-	once sync.Once
-	dir  string
-}
+// startingFiles holds the home, origin and the clone of it that every testCrew
+// starts with, in a directory for each worktree tool, made by the first test
+// that needs them. TestMain removes them.
+var startingFiles = map[string]string{}
 
-// copyStartingRepos copies startingRepos into dir, and points the clone at its
-// copy of origin. That takes one git process where making the repos takes
-// several, a push and a fetch among them, and starting processes is what's slow
-// on a Mac.
-func copyStartingRepos(t *testing.T, dir string) {
+// copyStartingFiles copies the startingFiles for tool to f's own. Making them
+// takes a dozen git processes, and starting processes is what's slow on a Mac.
+func copyStartingFiles(t *testing.T, f testCrew, tool string) {
 	t.Helper()
-	startingRepos.once.Do(func() {
-		dir, err := os.MkdirTemp("", "crew-starting-repos")
-		if err != nil {
-			t.Fatal(err)
-		}
-		from, clone := filepath.Join(dir, "origin"), filepath.Join(dir, "repo")
-		runIn(t, dir, "git", "init", "-q", "--bare", "-b", "main", from)
-		runIn(t, dir, "git", "clone", "-q", from, clone)
-		g := gitRepo{t, clone}
-		g.git("commit", "-q", "--allow-empty", "-m", "init")
-		g.git("push", "-q", "origin", "HEAD:main", "HEAD:"+testBranch)
-		g.git("fetch", "-q", "origin")
-		startingRepos.dir = dir
-	})
-	// The test that was making them may have failed, and once won't run again.
-	if startingRepos.dir == "" {
-		t.Fatal("the starting repos weren't made")
+	if startingFiles[tool] == "" {
+		startingFiles[tool] = makeStartingFiles(t, tool)
 	}
-	if err := os.CopyFS(dir, os.DirFS(startingRepos.dir)); err != nil {
+	from, to := startingFiles[tool], filepath.Dir(f.Home)
+	if err := os.CopyFS(to, os.DirFS(from)); err != nil {
 		t.Fatal(err)
 	}
-	runIn(t, filepath.Join(dir, "repo"), "git", "remote", "set-url", "origin", filepath.Join(dir, "origin"))
+	// The clone names its origin by path.
+	config := filepath.Join(f.repo, ".git", "config")
+	b, err := os.ReadFile(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config, bytes.ReplaceAll(b, []byte(from), []byte(to)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// makeStartingFiles makes the startingFiles for tool, and returns the directory
+// they're in.
+func makeStartingFiles(t *testing.T, tool string) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "crew-starting-files")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &Crew{Home: filepath.Join(dir, "home")}
+	defaults, err := os.ReadFile("../../config/defaults.env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, c, string(defaults), "config", "defaults.env")
+	writeFile(t, c, "{}\n", "config", "worker-settings.json")
+	writeFile(t, c, "here\n", "host")
+	// testCrewIn sets CREW_TEST_DIR to each test's own directory.
+	writeFile(t, c, "REPO=$CREW_TEST_DIR/repo\nWORK_ROOT=$CREW_TEST_DIR/work\nDEFAULT_BRANCH=main\nWORKTREE_TOOL="+tool+"\n", "projects", "p", "project.env")
+	// With no template there are no sample hooks to copy.
+	runIn(t, c.Home, "git", "init", "-q", "--template=")
+	runIn(t, c.Home, "git", "add", "-A")
+	runIn(t, c.Home, "git", "commit", "-qm", "home")
+
+	origin, repo := filepath.Join(dir, "origin"), filepath.Join(dir, "repo")
+	runIn(t, dir, "git", "init", "-q", "--bare", "-b", "main", "--template=", origin)
+	runIn(t, dir, "git", "clone", "-q", "--template=", origin, repo)
+	g := gitRepo{t, repo}
+	g.git("commit", "-q", "--allow-empty", "-m", "init")
+	g.git("push", "-q", "origin", "HEAD:main", "HEAD:"+testBranch)
+	g.git("fetch", "-q", "origin")
+	if err := os.Mkdir(filepath.Join(dir, "work"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }
 
 // goTestPath is the PATH go test ran with.
@@ -364,7 +377,9 @@ func (f *fakes) record(line []string) (hangs bool) {
 // with limit l, as crew runs a real tool, so the runner stops it as it would
 // the tool. A stand-in runs in the tool's place: this binary, under cmd's own
 // name and arguments, which starts a sleep in its group and waits (standIn).
-// With pastTERM, the stand-in ignores TERM.
+// With pastTERM, the stand-in ignores TERM. The limit starts once the stand-in
+// has written its pids: a busy machine could take longer than a test's short
+// limit to get there, and crew would stop it before then.
 func (f *fakes) waitOut(cmd *exec.Cmd, l limit, pastTERM bool) error {
 	cmd.Path, cmd.Err = os.Args[0], nil // Err: the tool isn't installed
 	if cmd.Env == nil {
@@ -374,7 +389,23 @@ func (f *fakes) waitOut(cmd *exec.Cmd, l limit, pastTERM bool) error {
 	if pastTERM {
 		cmd.Env = append(cmd.Env, "CREW_TEST_IGNORE_TERM=1")
 	}
-	return runWithin(cmd, l)
+	untilUp := l
+	untilUp.after = time.Minute
+	c, err := startWithin(cmd, untilUp)
+	if err != nil {
+		return err
+	}
+	for deadline := time.Now().Add(10 * time.Second); !f.standInIsUp(cmd.Process.Pid) && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
+	c.limit = l
+	c.timer.Reset(l.after)
+	return c.wait()
+}
+
+// standInIsUp says whether the stand-in pid has written its pids.
+func (f *fakes) standInIsUp(pid int) bool {
+	return slices.ContainsFunc(f.standInPids(), func(pids []int) bool { return pids[0] == pid })
 }
 
 // leftWhatTheyStarted fails t unless crew ran a hung command, and each one has

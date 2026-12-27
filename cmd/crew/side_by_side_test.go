@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -28,8 +29,8 @@ func Example() {
 	// Output: a
 }
 `
-	// More tests than the script starts processes.
-	for i := range 300 {
+	// More tests than the script makes batches, on a machine with up to 32 cores.
+	for i := range 600 {
 		name := fmt.Sprintf("Test%d", i)
 		names = append(names, name)
 		source += "func " + name + "(*testing.T) {}\n"
@@ -47,6 +48,44 @@ func Example() {
 	}
 	if t.Failed() {
 		t.Logf("go test said:\n%s", out)
+	}
+}
+
+// CI's two Macs each run one half, so a test that neither had would never run on
+// a Mac.
+func TestSideBySideRunsEachTestInOneHalf(t *testing.T) {
+	source := "package a\n\nimport \"testing\"\n"
+	for i := range 5 {
+		source += fmt.Sprintf("\nfunc Test%d(*testing.T) {}\n", i)
+	}
+	var halves [2]string
+	for i := range halves {
+		t.Setenv("PART", fmt.Sprintf("%d/2", i+1))
+		out, err := goTestSideBySide(t, source)
+		if err != nil {
+			t.Errorf("go test of half %d: %v\n%s", i+1, err, out)
+		}
+		halves[i] = out
+	}
+
+	for i := range 5 {
+		ran := fmt.Sprintf("=== RUN   Test%d\n", i)
+		if first, second := strings.Count(halves[0], ran), strings.Count(halves[1], ran); first+second != 1 {
+			t.Errorf("Test%d ran %d times in the first half and %d in the second, want once in one of them", i, first, second)
+		}
+	}
+	if !strings.Contains(halves[0], "=== RUN") || !strings.Contains(halves[1], "=== RUN") {
+		t.Errorf("one half ran every test:\n%s\n%s", halves[0], halves[1])
+	}
+}
+
+func TestSideBySidePassesAHalfWithNoTests(t *testing.T) {
+	t.Setenv("PART", "2/2")
+
+	out, err := goTestSideBySide(t, "package a\n\nimport \"testing\"\n\nfunc TestAlone(*testing.T) {}\n")
+
+	if err != nil || strings.Contains(out, "=== RUN") {
+		t.Errorf("go test of the half with no tests: %v, want it to pass and run none\n%s", err, out)
 	}
 }
 
@@ -88,6 +127,62 @@ func TestSideBySideProfilesInOneProcess(t *testing.T) {
 
 	if err != nil || strings.Count(out, "\ncoverage: ") != 1 || !strings.Contains(out, "\ncoverage: 100.0% ") {
 		t.Errorf("go test -coverprofile: %v, want one process to cover both functions\n%s", err, out)
+	}
+}
+
+// A test that hangs in a process that started late still has to end, and be named,
+// before go test gives up on the package.
+func TestSideBySideGivesALateProcessWhatsLeftOfTheLimit(t *testing.T) {
+	source := `package a
+
+import (
+	"os"
+	"testing"
+	"time"
+)
+
+// inTime takes a second, and fails t if its process may run past the limit of a
+// minute, counted from when the first test began.
+func inTime(t *testing.T) {
+	os.Mkdir("began", 0o755)
+	began, err := os.Stat("began")
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Second)
+	if deadline, _ := t.Deadline(); deadline.Sub(began.ModTime()) > 61*time.Second {
+		t.Errorf("the process may run for %v", deadline.Sub(began.ModTime()))
+	}
+}
+`
+	// The CPUs side-by-side.sh counts, which may be more than this process may use.
+	out, err := exec.Command("getconf", "_NPROCESSORS_ONLN").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cpus, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Three for each process that runs at once, so that some start after two seconds.
+	for i := range 6 * cpus {
+		source += fmt.Sprintf("func Test%d(t *testing.T) { inTime(t) }\n", i)
+	}
+
+	if out, err := goTestSideBySide(t, source, "-timeout", "1m"); err != nil {
+		t.Errorf("go test: %v\n%s", err, out)
+	}
+}
+
+// The script can't share out part of a second, and a limit it ignored would leave a
+// hung test unnamed.
+func TestSideBySideRefusesALimitWithPartOfASecond(t *testing.T) {
+	source := "package a\n\nimport \"testing\"\n\nfunc TestPasses(*testing.T) {}\n"
+	for _, limit := range []string{"1m0.5s", "500ms"} {
+		out, err := goTestSideBySide(t, source, "-timeout", limit)
+		if want := "give -timeout in whole seconds, not " + limit; err == nil || !strings.Contains(out, want) {
+			t.Errorf("with -timeout %s, go test ended with %v, want a failure that says %q:\n%s", limit, err, want, out)
+		}
 	}
 }
 

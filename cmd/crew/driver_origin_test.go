@@ -686,7 +686,7 @@ func TestStepWorkWaitsOnOrigin(t *testing.T) {
 			putRight := c.ready(t, f, wt)
 			a := watched(t, agenttest.Returns(prText))
 
-			for range 10 {
+			for range maxTries + 1 {
 				if err := f.driveWith(task, a); err != nil {
 					t.Fatalf("a driver whose step waits = %v, want no failure", err)
 				}
@@ -707,7 +707,7 @@ func TestStepWorkWaitsOnOrigin(t *testing.T) {
 				t.Errorf("the next driver = %v, want the move into reviewing made, then %q", err, cantRunReviewing)
 			}
 			if len(a.started) != 1 {
-				t.Errorf("eleven drivers started %d calls, want the one whose return waited", len(a.started))
+				t.Errorf("the drivers started %d calls, want the one whose return waited", len(a.started))
 			}
 			if commits := f.recordCommits(t, task, from); !slices.Equal(commits, []string{"called ", "call_ended ", "stepped "}) {
 				t.Errorf("the ledger commits added %q, want the move made last, with no record but its own", commits)

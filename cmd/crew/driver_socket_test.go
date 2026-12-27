@@ -217,6 +217,7 @@ func TestADriverTakesANoteNowForAStopOfTheWorkersCall(t *testing.T) {
 	d := socketDriver(t, t.TempDir())
 	in := d.mustListen(t)
 	d.mustGive(t, doNow, "first")
+	in.wantNext(t, doNow) // it's in the inbox, ahead of the second
 	d.mustGive(t, doNow, "second")
 	in.noteRecorded()
 	if !in.holdsStop(true) {
