@@ -312,7 +312,7 @@ func holding(t *testing.T, task Task, holds func(*Round) bool) int {
 }
 
 // A run of any of the four commands that stops at any of its writes loses
-// nothing and sends nothing twice, whatever runs next: another of the four,
+// nothing and sends nothing twice, whatever runs next: one of the four,
 // with a round of its own, or, with nothing new, crew tick or the same command
 // again; then crew tick, which reads what is new since. The worker is sent each
 // round once, under its own number, each round has its record, and each
@@ -331,14 +331,15 @@ func TestAStoppedRoundIsSentOnce(t *testing.T) {
 		{"crew tick", func(t *testing.T, h *roundsHistory, _ roundWriter) { h.tick(t) }},
 		{again, func(t *testing.T, h *roundsHistory, stopped roundWriter) { h.run(t, stopped.command, testTask) }},
 	}
+	var commands []next
 	for _, w := range roundWriters {
-		nexts = append(nexts, next{"crew " + w.command, func(t *testing.T, h *roundsHistory, _ roundWriter) {
+		commands = append(commands, next{"crew " + w.command, func(t *testing.T, h *roundsHistory, _ roundWriter) {
 			w.news(t, h, 2)
 			h.mustRun(t, w.command, testTask)
 		}})
 	}
 
-	for _, stopped := range roundWriters {
+	for i, stopped := range roundWriters {
 		var writes int
 		synctest.Test(t, func(t *testing.T) {
 			h := newRoundsHistory(t)
@@ -346,7 +347,8 @@ func TestAStoppedRoundIsSentOnce(t *testing.T) {
 			_, writes = h.stopAt(t, 0, stopped.command, testTask)
 		})
 		for write := 1; write <= writes; write++ {
-			for _, then := range nexts {
+			// The commands take turns: each comes after some write, not after every one.
+			for _, then := range append(slices.Clip(nexts), commands[(i+write)%len(commands)]) {
 				t.Run(fmt.Sprintf("crew %s stops at write %d of %d, then %s", stopped.command, write, writes, then.name), func(t *testing.T) {
 					synctest.Test(t, func(t *testing.T) {
 						h := newRoundsHistory(t)

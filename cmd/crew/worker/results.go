@@ -342,10 +342,10 @@ type (
 		Head Commit `json:"head"`
 	}
 	// ResolutionJudged is what JudgingResolution returns, which crew posts on
-	// the PR. NeedsReview picks the move.
+	// the PR. NeedsReview picks the move, unless the branch changed meanwhile.
 	ResolutionJudged struct {
 		Conflicts   string `json:"conflicts"` // what conflicted: each file, and what each side did there
-		Settled     string `json:"settled"`   // how the resolution settled each conflict
+		Settled     string `json:"settled"`   // how each conflict was settled, and anything added besides
 		NeedsReview bool   `json:"needs_review"`
 		Why         string `json:"why"`
 	}

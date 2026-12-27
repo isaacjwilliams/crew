@@ -90,6 +90,15 @@ func (p *Project) retargetPR(url, base string) error {
 	return nil
 }
 
+// markPRReady marks the PR at url ready for review, which changes nothing on one
+// that already is. What gh says of a failure goes to said.
+func (p *Project) markPRReady(url string, said io.Writer) error {
+	cmd := p.gh("pr", "ready", url)
+	cmd.Stderr = said
+	_, err := p.tools.output(cmd, readyLimit)
+	return err
+}
+
 // record writes the PR into the front matter of t, the task whose PR it is,
 // and says whether that changed anything. It writes nothing into a task whose
 // PR is another, as when the ledger changed while crew waited for GitHub.
