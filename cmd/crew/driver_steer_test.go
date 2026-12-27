@@ -28,16 +28,17 @@ func said(did string, err error) string {
 	return did
 }
 
-// steerNow has a command steer the task, and gives back what it says.
-func (f testCrew) steerNow(task Task, a agent.Agent, do string) string {
-	return said(f.steer(task, a, order{do}))
+// steerNow has a command steer the task, with a note if there's one, and gives back
+// what it says.
+func (f testCrew) steerNow(task Task, a agent.Agent, do string, note ...string) string {
+	return said(f.steer(task, a, order{Do: do, Note: strings.Join(note, "")}))
 }
 
-// orders gives the task's running driver an order. The function it returns waits
-// for the reply.
-func (f testCrew) orders(t *testing.T, task Task, do string) (reply func() string) {
+// orders gives the task's running driver an order, with a note if there's one. The
+// function it returns waits for the reply.
+func (f testCrew) orders(t *testing.T, task Task, do string, note ...string) (reply func() string) {
 	t.Helper()
-	given := driver{Crew: f.Crew, task: task}.mustGive(t, do)
+	given := driver{Crew: f.Crew, task: task}.mustGive(t, do, note...)
 	return func() string { return said(given.reply()) }
 }
 
@@ -261,6 +262,31 @@ func TestAStopEndsACallThatDoesntExitByItself(t *testing.T) {
 			wantMade(t, callsMade(t, task, a), []made{{"a", callStopped, told(step)}})
 			wantMoves(t, task, moveStop)
 		})
+	}
+}
+
+// A stop ends a call once the turn it interrupted has ended, even when crew reads that
+// end together with the start of another turn, on a note the call still held.
+func TestAStopDoesntWaitForATurnOnANote(t *testing.T) {
+	nothingLeftRunning(t)
+	ended := false
+	onceGroupEnded(func() { ended = true })
+	a := &scripted{reads: [][]agent.Event{
+		{agent.TurnBegan{}, agent.TurnEnded{}, agent.TurnBegan{}, agent.Queued{ID: "a"}},
+		{agent.TurnEnded{Return: agent.Return{Err: agent.ErrInterrupted}}, agent.Taken{ID: "a"}, agent.TurnBegan{}},
+	}}
+	var said callOutput
+	var stop *interruption
+	for i, want := range []bool{false, true} {
+		if err := said.read(a, agent.Spec{}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if stop == nil {
+			stop = interrupt(a, &said)
+		}
+		if err := stop.endCall(proc.Group{}, &said); err != nil || ended != want {
+			t.Errorf("after read %d the call was ended: %v (%v), want %v", i+1, ended, err, want)
+		}
 	}
 }
 

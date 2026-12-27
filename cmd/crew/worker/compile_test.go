@@ -22,7 +22,7 @@ func TestCompilerRefusesMovesTheMachineRulesOut(t *testing.T) {
 			s = worker.Asked(worker.Exhaling{}, "q1").Answered("yes")
 			s = worker.Conflicted(worker.Reviewing{Review: 2}, worker.Conflict{}).Resolved(worker.Resolved{})
 			s = worker.AskedBase(worker.HandingOver{}, "q1").Answered()
-			s = worker.Stop(worker.FixingCI{}).Released("go on")
+			s = worker.Stop(worker.FixingCI{}).Released()
 			s = worker.WithUser{}.Merged()
 			_ = s`, ""},
 		{"a move a step doesn't have", `_ = worker.Implementing{}.HandedOver()`,

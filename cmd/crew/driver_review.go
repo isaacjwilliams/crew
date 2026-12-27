@@ -167,7 +167,7 @@ func (d driver) waitUnlessStopped(codexDone <-chan struct{}) (stopped bool, err 
 			if err := d.refuseIfOver(); err != nil {
 				return false, err
 			}
-			if d.heedStop(reported) {
+			if d.heedOrders(reported) {
 				return true, nil
 			}
 		}
@@ -211,7 +211,7 @@ func (d driver) claudeReport(step worker.Reviewing, given reviewerBrief) (report
 		// No run of this reviewer is under way here, though Codex may run. The review
 		// still needs one, so a stop holds it now.
 		reviewed := func() bool { return false }
-		if d.heedStop(reviewed) {
+		if d.heedOrders(reviewed) {
 			return nil, true, nil
 		}
 		if err := given.freshCopy(); err != nil {

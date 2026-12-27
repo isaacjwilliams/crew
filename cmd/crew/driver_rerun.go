@@ -168,12 +168,12 @@ func answerTo(records []Record, id string) (*Question, *Answered) {
 }
 
 // callPrompt is the prompt of called, step's next call: for a fresh worker call,
-// the work it picks up; then the step's own; then why crew sent the task there, if
-// crew did, and what the step's earlier calls leave the next one to know. When the
-// session's last call returned, the session holds all but the newest part, so the
-// call is told that part alone. The step's own prompt would have it do the step
-// again. A call that settles red CI is told of it after its own prompt, as GitHub
-// has it: it's a wait while GitHub is out of reach.
+// the work it picks up; then the notes it's told; then the step's own; then why crew
+// sent the task there, if crew did, and what the step's earlier calls leave the next
+// one to know. When the session's last call returned, the session holds all but the
+// newest part, so the call is told that part alone, after any notes. The step's own
+// prompt would have it do the step again. A call that settles red CI is told of it
+// after its own prompt, as GitHub has it: it's a wait while GitHub is out of reach.
 // A worker call whose session hasn't been told what was said with the choice to
 // review the branch as it is gets that next (choiceTold).
 func (d driver) callPrompt(records []Record, step worker.Caller, called Called, tried tries) (string, error) {
@@ -189,9 +189,10 @@ func (d driver) callPrompt(records []Record, step worker.Caller, called Called, 
 	if tried.carryOnTold != "" && !worksInCopy(called) {
 		left = append(left, tried.carryOnTold)
 	}
+	notes := notesTold(records, called.Notes)
 	// That last call, or an earlier one of the session, was told what choiceTold gives.
 	if len(left) > 0 && lastReturned(records, called.Session, step.Name()) {
-		return left[len(left)-1], nil
+		return strings.Join(append(notes, left[len(left)-1]), "\n\n"), nil
 	}
 	var told []string
 	if called.Worker && called.Fresh {
@@ -203,6 +204,7 @@ func (d driver) callPrompt(records []Record, step worker.Caller, called Called, 
 			told = append(told, pickingUp)
 		}
 	}
+	told = append(told, notes...)
 	own, err := d.prompt(d.task, step)
 	if err != nil {
 		return "", err
