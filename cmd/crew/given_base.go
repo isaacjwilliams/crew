@@ -198,6 +198,20 @@ func (idx Branches) foundOnBase(t Task, g *givenBase, repo string) (start string
 	return start, g != nil || start != ""
 }
 
+// recordItsBase settles the task's base (settleGivenBase), while nobody has ended the
+// task.
+func (d driver) recordItsBase(p *Project) error {
+	defer d.unlock()
+	if err := d.lock(); err != nil {
+		return err
+	}
+	if !d.task.Status().InFlight() {
+		return nil // its PR merged, say, and GitHub deleted its branch
+	}
+	_, err := d.settleGivenBase(p)
+	return err
+}
+
 // settleGivenBase settles the base someone gave the task, if its branch is there: it
 // records where the branch starts, and that it followed the base. From then on,
 // whatever the new parent's branch drops, in a squash merge say, takes only a clean

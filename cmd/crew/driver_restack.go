@@ -17,40 +17,14 @@ const (
 	moveBaseChanged = "BaseChanged"
 )
 
-// followBase is the move of a task that's with the user to where its base went, and why
-// (baseMove), or nil when it has nowhere to go for now. It records first that the branch
-// is on the base someone gave the task, if it is. A move waits, and drive.log says why.
-func (d driver) followBase(records []Record, step worker.WithUser) (*stepMove, string, error) {
-	p, err := d.loadProject(d.task.Project())
-	if err != nil {
-		return nil, "", err
-	}
-	defer d.unlock()
-	if err := d.lock(); err != nil {
-		return nil, "", err
-	}
-	if !d.task.Status().InFlight() {
-		return nil, "", nil // its PR merged, say, and GitHub deleted its branch
-	}
-	// Someone may have moved the branch there by hand: its PR can follow it then.
-	given, err := d.settleGivenBase(p)
-	if err != nil {
-		return nil, "", err
-	}
-	next, why, err := d.baseMove(p, d.branches(p.Name), records, step, given)
-	if _, waits := onlyWaits(err); waits {
-		d.noteWait("the move to the task's base waits", err)
-		return nil, "", nil
-	}
-	return next, why, err
-}
-
-// baseMove is followBase's move for a task that still has the base given to follow, or
-// none when given is nil. It only reads, so crew tick asks it too (nextStep). When only
-// the PR moves, it says why too, for what leads hear of it (baseMoveNews). It goes by
-// what crew last read of origin and GitHub: the step it enters reads them again. The
-// branch comes first, since its restack takes the PR along, so a restack that has to
-// wait keeps the PR where it is too. The error is a wait:
+// baseMove is the move of a task that's with the user to where its base went, and why,
+// or nil when it has nowhere to go for now. given is the base someone gave it and its
+// branch has yet to follow, if any: one the branch is on already is recorded first
+// (recordItsBase). When only the PR moves, it says why too, for what leads hear of it
+// (baseMoveNews). It only reads, and goes by what crew last read of origin and GitHub:
+// the step it enters reads them again. The branch comes first, since its restack takes
+// the PR along, so a restack that has to wait keeps the PR where it is too. The error is
+// a wait:
 //   - while the parent waits for its own restack: the branch would move twice;
 //   - while origin has no branch to move onto;
 //   - when the parent was abandoned, until the lead gives the task another base;

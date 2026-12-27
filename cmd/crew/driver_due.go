@@ -1,8 +1,8 @@
 package main
 
-// Which tasks crew tick starts a driver for: each one whose driver would make a move
-// now. A driver is a process that syncs with origin, so none starts for a task that
-// only waits.
+// What a driver does next for its task, and which tasks crew tick starts one for: each
+// whose driver has something to do now. A driver is a process that syncs with origin, so
+// none starts for a task that only waits.
 
 import (
 	"errors"
@@ -10,6 +10,77 @@ import (
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
+
+// driverWork is what a driver does next for its task (nextWork).
+type driverWork struct {
+	kind workKind
+	// move is the move that makeMove makes, and why the reason to record with it, if any.
+	move *stepMove
+	why  string
+	// baseWait is why the task's move to its base waits, when it does. The driver goes on
+	// without it.
+	baseWait error
+}
+
+type workKind int
+
+const (
+	nothingNext   workKind = iota
+	pickUpCall             // end the call another driver left open, or take its return
+	endTask                // make the last move of a task that was merged or abandoned
+	settleRestack          // settle a restack crew was stopped in
+	recordBase             // record that the branch is on its base
+	makeMove               // make a move that takes no call
+	workStep               // do the work of the step the task is at, or start its call
+)
+
+// nextWork is what the driver does next with the task at at. The driver carries it out
+// (advance), and crew tick starts a driver by it (driverDue). It asks GitHub nothing and
+// writes nothing.
+func (d driver) nextWork(p *Project, idx Branches, at taskPlace) (driverWork, error) {
+	_, ongoing := at.step.(worker.Ongoing)
+	_, restacking := openRestack(at.records)
+	switch {
+	case at.open != nil:
+		return driverWork{kind: pickUpCall}, nil
+	// Before a restack is settled: the branch of a task that's over is no longer crew's
+	// to move.
+	case ongoing && at.over != nil:
+		return driverWork{kind: endTask}, nil
+	// Before anything the step does: its call starts in the worktree the restack left,
+	// and crew's own moves read the branch.
+	case ongoing && restacking:
+		return driverWork{kind: settleRestack}, nil
+	}
+	var baseWait error
+	// The base before any round, so a round's work starts from where the branch belongs.
+	if s, ok := at.step.(worker.WithUser); ok && d.task.Status().InFlight() {
+		given := idx.givenBase(d.task, at.records, p.Repo())
+		// Someone may have moved the branch there by hand: its PR can follow it then.
+		if _, found := idx.foundOnBase(d.task, given, p.Repo()); found {
+			return driverWork{kind: recordBase}, nil
+		}
+		move, why, err := d.baseMove(p, idx, at.records, s, given)
+		if _, waits := onlyWaits(err); waits {
+			baseWait = err
+		} else if err != nil || move != nil {
+			return driverWork{kind: makeMove, move: move, why: why}, err
+		}
+	}
+	// Before the check for a resting step: one that waits on a question rests only until
+	// it's answered.
+	move, err := d.crewsMove(at)
+	if err != nil {
+		return driverWork{}, err
+	}
+	next := driverWork{kind: workStep, baseWait: baseWait}
+	if move != nil {
+		next.kind, next.move = makeMove, move
+	} else if _, rests := at.step.(worker.Resting); rests {
+		next.kind = nothingNext
+	}
+	return next, nil
+}
 
 // tickDriver starts t's driver if it has something to do (driverDue) and none runs, and
 // says whether it did. It doesn't wait for the driver.
@@ -34,79 +105,49 @@ func (c *Crew) tickDriver(p *Project, idx Branches, t Task) (started bool) {
 	return true
 }
 
-// driverDue says whether t, a driven task, has a move for its driver to make that
-// nothing holds back. It goes by the records, the ledger and git here, asks GitHub
-// nothing and writes nothing. A driver that would fail is due: drive.log then says why.
+// driverDue says whether a driver of t, a driven task, has something to do (nextWork)
+// that nothing holds back. One that would fail is due: drive.log then says why.
 //
-// It follows driver.advance, so a move added there needs its like here. What advance does
-// on the way to a step's call, such as making a missing worktree, needs none: the call
-// makes the task due.
+// Nothing holds picking up an open call, or the last move of a task that's over. A pause
+// and a stop hold everything else, and a usage limit only what leads to a call.
 //
-// A pause holds every move but two: ending or picking up a call that's open, and the last
-// move of a task that's over. A stop holds the same, and a usage limit only what leads to
-// a call.
+// A driver also makes a worktree that's missing here, on the way to other work. That
+// alone starts none, even for a task with the user whose branch has commits to push.
 func (c *Crew) driverDue(p *Project, idx Branches, t Task) bool {
 	d := driver{Crew: c, task: t}
 	at, err := d.current()
 	if err != nil {
 		return true
 	}
-	_, ongoing := at.step.(worker.Ongoing)
+	next, err := d.nextWork(p, idx, at)
 	_, stopped := at.step.(worker.Stopped)
-	_, restacking := openRestack(at.records)
 	switch {
-	case at.open != nil, ongoing && at.over != nil:
+	case next.kind == pickUpCall, next.kind == endTask:
 		return true
-	case !ongoing, stopped, p.Paused():
+	case stopped, p.Paused():
 		return false
-	case restacking: // crew was stopped in it, and nothing goes on until it's settled
+	case err != nil:
 		return true
-	case d.hasBaseToRecord(p, idx, at):
+	case next.kind == nothingNext:
+		return false
+	case !next.leadsToCall(at):
 		return true
-	}
-	next, err := d.nextStep(p, idx, at)
-	if err != nil {
-		return true
-	}
-	if _, calls := next.(worker.Caller); !calls || at.returnWaits() {
-		return next != nil
 	}
 	_, held := onlyWaits(c.heldByLimit(p.Name))
 	return !held
 }
 
-// nextStep is the step a driver would work on from the task's place: the one it's at, or
-// the one that what it waited for leads to. It's nil while the task still waits.
-func (d driver) nextStep(p *Project, idx Branches, at taskPlace) (worker.Step, error) {
-	var next *stepMove
-	var err error
-	switch s := at.step.(type) {
-	case worker.SizeQuestion:
-		next = choiceMove(at.records, s)
-	case worker.Blocked, worker.BaseQuestion:
-		next, err = d.crewsMove(at)
-	case worker.WithUser:
-		// The base before any round, as in advance.
-		next, _, err = d.baseMove(p, idx, at.records, s, idx.givenBase(d.task, at.records, p.Repo()))
-		if _, waits := onlyWaits(err); waits || err == nil && next == nil {
-			next, err = d.crewsMove(at)
-		}
-	case worker.Resting:
+// leadsToCall says whether the work ends at a step that makes a call, with the call still
+// to make.
+func (w driverWork) leadsToCall(at taskPlace) bool {
+	step := at.step
+	switch w.kind {
+	case makeMove:
+		step = w.move.to
+	case workStep:
 	default:
-		return s, nil
-	}
-	if next == nil {
-		return nil, err
-	}
-	return next.to, nil
-}
-
-// hasBaseToRecord says whether the task is with the user and its branch turns out to be on
-// its base, which its driver has yet to record (settleGivenBase).
-func (d driver) hasBaseToRecord(p *Project, idx Branches, at taskPlace) bool {
-	if !at.withUser() {
 		return false
 	}
-	_, found := idx.foundOnBase(d.task, idx.givenBase(d.task, at.records, p.Repo()), p.Repo())
-	return found
+	_, calls := step.(worker.Caller)
+	return calls && !at.returnWaits()
 }
