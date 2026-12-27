@@ -588,9 +588,9 @@ func TestDriverReadsTheEvidenceCloneUnderItsLock(t *testing.T) {
 // prText is a return OpeningPR's call can make.
 const prText = `{"result":{"title":"Push on exit","objective":"o","risk":"r","revert":"v","notes":""}}`
 
-// openingPRDoes gives OpeningPR, whose reading is still to come, one whose work
-// with the result is work, and whose move is Opened, into Reviewing. A driver
-// that makes the move then stops there (stopsAtReviewing).
+// openingPRDoes gives OpeningPR, in place of its own reading, one whose work with
+// the result is work, and whose move is Opened, into Reviewing. A driver that
+// makes the move then stops there (stopsAtReviewing).
 func openingPRDoes(t *testing.T, work func(driver) error) {
 	t.Helper()
 	swapReading(t, func(s worker.OpeningPR) reading {

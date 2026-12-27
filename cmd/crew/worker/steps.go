@@ -182,8 +182,7 @@ type (
 		ReviewOwed bool `json:"review_owed,omitempty"`
 	}
 	// OpeningPR writes the PR's text, and crew opens the PR with it. TextOnly
-	// says the PR is open, and the hand-over found no text recorded for it. The
-	// driver can't run this step yet.
+	// says the PR is open, and the hand-over found no text recorded for it.
 	OpeningPR struct {
 		raisable
 		TextOnly bool `json:"text_only,omitempty"`

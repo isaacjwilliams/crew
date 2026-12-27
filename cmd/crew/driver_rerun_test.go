@@ -717,7 +717,8 @@ func TestDriverWaitsOnAQuestionAboutTheBase(t *testing.T) {
 
 	answerOpen(t, task, "I set it.")
 	answered := len(recordsAfter(t, task, 0))
-	// The task has no PR, so its hand-over leads to a step crew can't run yet.
+	// The task has no PR, so its hand-over leads to a step the driver stops at here.
+	swapReading(t, func(worker.OpeningPR) reading { return nil })
 	if err := f.driveWith(task, a); err == nil || !strings.Contains(err.Error(), "can't run "+testTask+"'s step opening-pr yet") {
 		t.Errorf("once it's answered, the driver says %v, want it to hand over, and stop at opening-pr", err)
 	}

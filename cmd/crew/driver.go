@@ -307,8 +307,9 @@ func (d driver) current() (taskPlace, error) {
 	}
 	// A call that returned and made its move recorded its end in the move's
 	// commit, so a returned end with no move after it was kept: its step's
-	// work waited (take), or it's a reviewer's report (finishReviewer).
-	if ended && last.Called().Step == entry.ID && end.CallEnded().Outcome == callReturned {
+	// work waited (take), or it's a reviewer's report (finishReviewer). The PR is
+	// still to open from one whose work needed an answer first (needsAnswer).
+	if ended && last.Called().Step == beforeOpeningQuestions(records, entry).ID && end.CallEnded().Outcome == callReturned {
 		p.kept = end.CallEnded()
 	}
 	return p, nil
