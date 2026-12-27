@@ -11,7 +11,7 @@ package main
 // priority first, and those outside a goal whose go-ahead is met.
 // The crew-tick service runs it every few minutes; the lead runs it too. It
 // prints one line per thing it did, and one per thing it held back and why, and
-// keeps them as news for the leads (news.go).
+// keeps them as news for the leads (news.go), all but a driver's start.
 //
 // Every step is a crew command run as a process of its own, so one that refuses
 // skips that step and not the rest. A tick waits for each but a driver, which can
