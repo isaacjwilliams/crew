@@ -141,7 +141,8 @@ type (
 	// Then is where the task goes when it doesn't.
 	JudgingResolution struct {
 		withPR
-		Then BaseChecked
+		Conflict Conflict // as it was before it was settled
+		Then     BaseChecked
 	}
 	Retargeting struct {
 		withPR
@@ -341,6 +342,7 @@ func (r ResolvingRestack) ToSettle() Conflict { return r.Conflict }
 func (SecurityReviewing) changesNoCode() {}
 func (GatheringEvidence) changesNoCode() {}
 func (OpeningPR) changesNoCode()         {}
+func (JudgingResolution) changesNoCode() {}
 
 // The steps that wait on someone, then the two that end a task.
 

@@ -175,6 +175,11 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 	}
 	// Before the check for a resting step: one that waits on a question rests
 	// only until it's answered.
+	//
+	// The head is read before followBase and crewsMove decide, as in leave: a commit
+	// made after this is new to the next step. A task that rested until now may have no
+	// worktree here yet, and so no head.
+	head, _ := branchHead(d.task)
 	var next *stepMove
 	var why string
 	// The base before any round, so a round's work starts from where the branch
@@ -189,15 +194,19 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 		return false, err
 	}
 	if next != nil {
-		// A task that rested until now may have no worktree here yet.
 		if err := d.needWorktree(); err != nil {
 			return false, err
 		}
+		if head == "" {
+			if head, err = branchHead(d.task); err != nil {
+				return false, d.moveNotRecorded(p.step, err)
+			}
+		}
 		// The lead's notes get their round with this move.
 		if _, answers := next.to.(worker.Answering); p.withUser() && answers {
-			return false, d.answerCommentsAndNotes(p.step, *next)
+			return false, d.answerCommentsAndNotes(head, p.step, *next)
 		}
-		return false, d.ownMove(p.step, *next, why)
+		return false, d.ownMoveAt(head, p.step, *next, why, nil)
 	}
 	if _, ok := p.step.(worker.Resting); ok {
 		d.printf("%s is at %s, where crew has nothing to run\n", d.task.ID(), p.step.Name())
@@ -239,6 +248,9 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 		return false, err
 	}
 	if p.returnWaits() {
+		if asked, err := d.askAboutLostResolution(p, step); err != nil || asked {
+			return false, err
+		}
 		return false, d.retake(step, *p.kept, read)
 	}
 	if err := d.offBranchSinceRelease(p); err != nil {
@@ -391,6 +403,17 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 		if d.owesSecurity(place.records) {
 			return &stepMove{moveSecurityOwed, s.SecurityOwed()}, nil
 		}
+	case worker.JudgingResolution:
+		// A verdict that's kept is still to be posted, wherever it was made.
+		if place.returnWaits() {
+			return nil, nil
+		}
+		can, err := d.canJudge(place.records, s)
+		if err != nil || can {
+			return nil, err
+		}
+		d.printf("%s: this machine can't get the commits a judge would compare, so a review reads the branch instead\n", d.task.ID())
+		return &stepMove{moveNeedsReview, s.NeedsReview(worker.ResolutionJudged{})}, nil
 	case worker.OpeningPR:
 		// The text its call returned is about the work as it was then.
 		if place.kept != nil && d.workChangedSince(place.kept.Head) {
@@ -431,9 +454,14 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 // call, in a commit of its own. A driver stopped before that commit has moved
 // nothing, so the next one makes the move again from git and the records. why
 // goes on record as Stepped.Why, and may be "". also is what else the move puts
-// on record.
+// on record. The move is made at the branch's head as it is now, after the step's
+// own work: when next was picked by what the branch holds, use ownMoveAt.
 func (d driver) ownMove(step worker.Step, next stepMove, why string, also ...Payload) error {
-	return d.ownMoveWith(step, next, why, adding(also))
+	head, err := branchHead(d.task)
+	if err != nil {
+		return d.moveNotRecorded(step, err)
+	}
+	return d.ownMoveAt(head, step, next, why, adding(also))
 }
 
 // adding has a write add each of payloads, for a move to put them on record with it.
@@ -446,31 +474,38 @@ func adding(payloads []Payload) func(add func(Payload) Record) error {
 	}
 }
 
-// ownMoveWith is ownMove with what alongside adds, in the same commit before the
-// move.
-func (d driver) ownMoveWith(step worker.Step, next stepMove, why string, alongside func(add func(Payload) Record) error) error {
-	if err := d.writeMove(step, next, why, alongside); err != nil {
-		return fail("%s goes no further: crew couldn't record its move from %s: %v", d.task.ID(), step.Name(), err)
+// ownMoveAt is ownMove at head, which the caller read before it picked next, with
+// what alongside adds, if it isn't nil, in the same commit before the move.
+func (d driver) ownMoveAt(head string, step worker.Step, next stepMove, why string, alongside func(add func(Payload) Record) error) error {
+	if err := d.writeMove(head, step, next, why, alongside); err != nil {
+		return d.moveNotRecorded(step, err)
 	}
 	return nil
 }
 
-// writeMove is ownMoveWith for a caller that says itself what a move crew couldn't
+// moveNotRecorded is the failure of a move of crew's own out of step.
+func (d driver) moveNotRecorded(step worker.Step, err error) error {
+	return fail("%s goes no further: crew couldn't record its move from %s: %v", d.task.ID(), step.Name(), err)
+}
+
+// writeMove is ownMoveAt for a caller that says itself what a move crew couldn't
 // record leads to.
-func (d driver) writeMove(step worker.Step, next stepMove, why string, alongside func(add func(Payload) Record) error) error {
+func (d driver) writeMove(head string, step worker.Step, next stepMove, why string, alongside func(add func(Payload) Record) error) error {
 	err := d.write("from "+step.Name(), func(add func(Payload) Record) error {
 		// stepped can't read these from the file yet, and the move may name a round
 		// among them.
 		var added []Record
-		err := alongside(func(p Payload) Record {
-			r := add(p)
-			added = append(added, r)
-			return r
-		})
-		if err != nil {
-			return err
+		if alongside != nil {
+			err := alongside(func(p Payload) Record {
+				r := add(p)
+				added = append(added, r)
+				return r
+			})
+			if err != nil {
+				return err
+			}
 		}
-		stepped, err := d.stepped(step, next, added...)
+		stepped, err := d.stepped(head, step, next, added...)
 		if err != nil {
 			return err
 		}

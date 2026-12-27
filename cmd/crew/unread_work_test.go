@@ -383,18 +383,19 @@ func TestACommitMadeWhileAReviewRunsIsNamedAfterAConflict(t *testing.T) {
 	meanwhile := func(wt gitRepo, file, text string) func() string {
 		return func() string { wt.commit("Meanwhile", file, text); return reports()() }
 	}
+	judged := func() string { return returning(verdict(false)) }
 	t.Run("settled by a merge", func(t *testing.T) {
 		f, task, wt := unreviewedTask(t, "1")
 		f.tells(t, s.settings)
 		f.enter(t, task, worker.OpeningPR{})
 		f.moves(t, task, moveOpened, worker.Reviewing{Review: 1})
-		a := takingTurns(t, meanwhile(wt, "a.go", "package a // pages by cursor\n"), gathersHere(wt), f.settles(t, task), gathersHere(wt))
+		a := takingTurns(t, meanwhile(wt, "a.go", "package a // pages by cursor\n"), gathersHere(wt), f.settles(t, task), judged, gathersHere(wt))
 		f.drivesToTheUser(t, task, a, "reviewing", "gathering-evidence")
 		s.wantNote(t, f, task, wt, unread+"\n\n- <Meanwhile>")
 
 		conflictingBase(t, f)
 		conflictRound(t, task, 1, "main")
-		f.drivesToTheUser(t, task, a, "resolving", "gathering-evidence")
+		f.drivesToTheUser(t, task, a, "resolving", "judging-resolution", "gathering-evidence")
 		s.wantNote(t, f, task, wt, unread+"\n\n- <Meanwhile>")
 	})
 	t.Run("settled by a rebase", func(t *testing.T) {
@@ -406,12 +407,12 @@ func TestACommitMadeWhileAReviewRunsIsNamedAfterAConflict(t *testing.T) {
 		f.setting(t, "AUTO_REVIEWS=1")
 		wt := gitRepo{t, f.worktree()}
 		f.moves(t, task, moveReviewAsked, worker.Reviewing{Review: 1})
-		a := takingTurns(t, meanwhile(wt, "main.go", "package a // the task's\n"), gathersHere(wt), f.settles(t, task), gathersHere(wt))
+		a := takingTurns(t, meanwhile(wt, "main.go", "package a // the task's\n"), gathersHere(wt), f.settles(t, task), judged, gathersHere(wt))
 		f.drivesToTheUser(t, task, a, "reviewing", "gathering-evidence")
 
 		squashedDifferently(t, f)
 		f.pushFromElsewhere(t, "main", "main.go", "package a // main's\n")
-		f.drivesToTheUser(t, task, a, "resolving-restack", "gathering-evidence")
+		f.drivesToTheUser(t, task, a, "resolving-restack", "judging-resolution", "gathering-evidence")
 		// The review read "page", but the rebase changed what it does.
 		s.wantNote(t, f, task, wt, "No automated review has read these commits as they are now. Review 1 was the last one to finish. "+
 			"The branch has been rebased since, so they're listed without a commit ID.\n\n- page\n- Meanwhile")

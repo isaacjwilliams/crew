@@ -1480,11 +1480,12 @@ func TestReadingOfASecurityReview(t *testing.T) {
 }
 
 func TestDriverRefusesAStepItCantRun(t *testing.T) {
+	swapReading(t, func(worker.Observing) reading { return nil })
 	f := newTestCrew(t, "git")
-	task := f.taskAt(t, worker.JudgingResolution{Then: worker.Observing{}})
+	task := f.taskAt(t, worker.Observing{})
 	a := watched(t)
 	err := f.driveWith(task, a)
-	if want := "crew can't run " + testTask + "'s step judging-resolution yet"; err == nil || err.Error() != want || len(a.started) != 0 {
+	if want := "crew can't run " + testTask + "'s step observing yet"; err == nil || err.Error() != want || len(a.started) != 0 {
 		t.Errorf("the driver says %v after %d calls, want %s and no call", err, len(a.started), want)
 	}
 }

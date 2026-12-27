@@ -463,6 +463,44 @@ func TestUnchangedSince(t *testing.T) {
 	}
 }
 
+// Where the work conflicts with what it's replayed onto, the tree has each side and what
+// both started from.
+func TestReplayOnto(t *testing.T) {
+	g := gitRepo{t, stackRepo(t)}
+	start := g.commit("start", "shared", "started\n")
+	g.git("checkout", "-q", "-b", "agent/t")
+	tip := g.commit("own work", "shared", "the task's\n", "own", "own work\n")
+	g.git("checkout", "-q", "main")
+	apart := g.commit("main adds a file", "base", "from main\n")
+	sameLine := g.commit("main changes the branch's line", "shared", "the base's\n")
+	for name, c := range map[string]struct {
+		onto, shared string // shared is the file both sides may change
+		conflicted   bool
+		said         string
+	}{
+		"apart from the work": {onto: apart, shared: "the task's"},
+		"in the work's way": {onto: sameLine, conflicted: true,
+			shared: "<<<<<<< " + sameLine + "\nthe base's\n||||||| " + start + "\nstarted\n=======\nthe task's\n>>>>>>> " + tip,
+			said:   "shared\n\nAuto-merging shared\nCONFLICT (content): Merge conflict in shared"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := branchWork{since: start, tip: tip}.replayOnto(g.repo, c.onto)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.conflicted != c.conflicted || got.said != c.said {
+				t.Errorf("conflicted: %t, and git said %q; want %t and %q", got.conflicted, got.said, c.conflicted, c.said)
+			}
+			if shared := g.git("show", got.tree+":shared"); shared != c.shared {
+				t.Errorf("the file both changed holds\n%s\nwant\n%s", shared, c.shared)
+			}
+			if own := g.git("show", got.tree+":own"); own != "own work" {
+				t.Errorf("the task's own file holds %q", own)
+			}
+		})
+	}
+}
+
 // A parent rebased with changes of its own leaves the child's evidence on its
 // old cut. noteBaseSHA keeps that cut, so the evidence still checks out once
 // the child is restacked.
