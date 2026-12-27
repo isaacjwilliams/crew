@@ -654,6 +654,27 @@ func TestAddressingStartsOnTheCommitReviewed(t *testing.T) {
 	}
 }
 
+// A body GitHub wouldn't take is refused, as is one that drops the sentence crew wrote
+// on the task's risk tier. The tier may have changed since the call was told of it, so
+// crew takes a body that gives the old one.
+func TestCheckNewBody(t *testing.T) {
+	f, task, _ := addressingTask(t, nil, everyKind...)
+	add(t, task, Record{Payload: &PRBody{Text: "Pages.\n\n## Risk\n\nLow risk: approve from the evidence.", TierLine: RiskLow.PRLine()}})
+	f.set(t, task, "risk", "high") // raised since
+	lowRisk := "Pages, 50 at a time.\n\n## Risk\n\nLow risk: approve from the evidence."
+	for name, c := range map[string]struct{ body, why string }{
+		"the tier it was told": {lowRisk, ""},
+		"no tier in its Risk section": {"High risk: read the diff; security review ran.\n\n## Risk\n\nNone.",
+			`the PR's new body (pr_body) leaves out crew's sentence on the task's risk tier: open its Risk section with "High risk: read the diff; security review ran."`},
+		"more than GitHub takes": {lowRisk + strings.Repeat("é", 65536), "and GitHub takes 65536: shorten it"},
+	} {
+		err := driver{Crew: f.Crew, task: task}.checkNewBody(recordsAfter(t, task, 0), worker.ReviewAddressed{PRBody: c.body, Outcomes: []worker.Outcome{{Handling: inDescription}}})
+		if (err == nil) != (c.why == "") || err != nil && !strings.Contains(err.Error(), c.why) {
+			t.Errorf("%s: checkNewBody = %v, want %q", name, err, c.why)
+		}
+	}
+}
+
 // With no body on record, the call is told what to start a new one from.
 func TestPRBodyToldWithNoneOnRecord(t *testing.T) {
 	told, err := prBodyTold(newTestCrew(t, "git").task(t))

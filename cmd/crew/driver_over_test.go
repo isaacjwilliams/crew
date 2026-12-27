@@ -52,7 +52,7 @@ func dropsReturns(t *testing.T) {
 	t.Helper()
 	swapReading(t, func(worker.Step) reading {
 		return func(json.RawMessage) (returned, error) {
-			return returned{next: movesTo(stepMove{"Stop", worker.Stop(worker.Observing{})}), work: func(driver) error {
+			return returned{next: movesTo(stepMove{"Stop", worker.Stop(worker.Observing{})}), work: func(driver, CallEnded) error {
 				t.Error("the driver did the work of a return it should drop")
 				return nil
 			}}, nil
@@ -241,7 +241,7 @@ func TestDriverStartsNoCallForATaskThatsJustOver(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
 	a := watched(t)
-	err := f.drive(task, a, func(Task, worker.Caller) (string, error) {
+	err := f.drive(task, a, func(*Project, Task, worker.Caller) (string, error) {
 		end(t, task, Abandoned)
 		return testPrompt("observing"), nil
 	})
@@ -268,13 +268,13 @@ func TestDriverMakesNoOtherMoveForATaskThatsJustOver(t *testing.T) {
 			return returned{next: movesTo(observed), stepCheck: func(driver, []Record) error { end(); return errors.New("refused") }}
 		}},
 		"its work fails": {worker.Observing{}, foundNone, func(end func()) returned {
-			return returned{next: movesTo(observed), work: func(driver) error { end(); return errors.New("GitHub is down") }}
+			return returned{next: movesTo(observed), work: func(driver, CallEnded) error { end(); return errors.New("GitHub is down") }}
 		}},
 		"its work is done": {worker.Observing{}, foundNone, func(end func()) returned {
-			return returned{next: movesTo(observed), work: func(driver) error { end(); return nil }}
+			return returned{next: movesTo(observed), work: func(driver, CallEnded) error { end(); return nil }}
 		}},
 		"its work is done, and a spike has concluded": {worker.Trying{}, `{"result":{"conclusion":"yes"}}`, func(end func()) returned {
-			return returned{next: movesTo(stepMove{"Concluded", worker.Delivered{}}), work: func(driver) error { end(); return nil }}
+			return returned{next: movesTo(stepMove{"Concluded", worker.Delivered{}}), work: func(driver, CallEnded) error { end(); return nil }}
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -432,7 +432,7 @@ func TestDriverCarriesOnWithAStepAbandonedAndTakenBack(t *testing.T) {
 	var once sync.Once
 	swapReading(t, func(worker.Step) reading {
 		return func(json.RawMessage) (returned, error) {
-			return returned{next: movesTo(stepMove{"Stop", worker.Stop(worker.Observing{})}), work: func(d driver) (err error) {
+			return returned{next: movesTo(stepMove{"Stop", worker.Stop(worker.Observing{})}), work: func(d driver, _ CallEnded) (err error) {
 				once.Do(func() {
 					end(t, task, Abandoned)
 					err = d.refuseIfOver()

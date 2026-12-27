@@ -46,7 +46,7 @@ func readResolved[S worker.Step](c worker.Conflict, next func(worker.Resolved) S
 	check := func(d driver, records []Record, r worker.Resolved) error { return checkResolved(d, records, c, r) }
 	return readResult(check, func(got *returned, r worker.Resolved) {
 		got.next = func(driver) (stepMove, []Payload, error) { return stepMove{moveResolved, next(r)}, nil, nil }
-		got.work = func(d driver) error { return d.recordResolved(c) }
+		got.work = func(d driver, _ CallEnded) error { return d.recordResolved(c) }
 	})
 }
 

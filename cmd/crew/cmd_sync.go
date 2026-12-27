@@ -119,7 +119,9 @@ type taskPR struct {
 
 // readTaskPRs asks GitHub for the PR of each task that has one, or may have:
 // a task past ready and not finished, whose kind makes a PR. A task with no PR
-// recorded has its PR looked for by its branch.
+// recorded has its PR looked for by its branch, unless crew's driver runs it: the
+// driver opens that one's PR, and looks for it itself. A closed PR from the branch
+// is an old one then, and recording it would keep the driver from opening its own.
 func readTaskPRs(p *Project, tasks []Task) []taskPR {
 	var reads []taskPR
 	for _, t := range tasks {
@@ -127,7 +129,7 @@ func readTaskPRs(p *Project, tasks []Task) []taskPR {
 			continue
 		}
 		r := taskPR{task: t, asked: syncedPR(t), url: t.PR()}
-		if branch := t.Branch(); r.url == "" && branch != "" {
+		if branch := t.Branch(); r.url == "" && branch != "" && !t.stepStatus().driven {
 			if r.url = p.prOfBranch(branch); r.url != "" {
 				r.foundBy = branch
 			}

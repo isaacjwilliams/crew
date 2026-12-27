@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
 // The URL of the task's PR on the fake GitHub.
@@ -116,6 +118,20 @@ func TestSyncFindsAMissingPRByItsBranch(t *testing.T) {
 	}
 	if task.PR() != testPR || task.Get("pr_state") != "open, approved" {
 		t.Errorf("the task's PR is %q, %q; want %s, open, approved", task.PR(), task.Get("pr_state"), testPR)
+	}
+}
+
+// crew's driver opens its task's PR, and looks for it itself: a closed one on the
+// task's branch is an old one.
+func TestSyncLeavesADrivenTasksPRToItsDriver(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.OpeningPR{})
+	closed := prOpen()
+	closed.State = "CLOSED"
+	f.fakes.gh.PRs = []fakePR{closed}
+	f.sync(t)
+	if task.PR() != "" {
+		t.Errorf("the task's PR is %s, want none: its driver has recorded none", task.PR())
 	}
 }
 

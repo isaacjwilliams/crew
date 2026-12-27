@@ -161,7 +161,9 @@ func (c *Crew) driveWith(task Task, a agent.Agent) error {
 func testPrompt(step string) string { return "- Remember the word " + step + "." }
 
 // testStepPrompt gives a driver testPrompt as each step's own prompt.
-func testStepPrompt(_ Task, step worker.Caller) (string, error) { return testPrompt(step.Name()), nil }
+func testStepPrompt(_ *Project, _ Task, step worker.Caller) (string, error) {
+	return testPrompt(step.Name()), nil
+}
 
 // recordsAfter are the task's records but the first n.
 func recordsAfter(t *testing.T, task Task, n int) []Record {
@@ -1474,10 +1476,10 @@ func TestReadingOfASecurityReview(t *testing.T) {
 
 func TestDriverRefusesAStepItCantRun(t *testing.T) {
 	f := newTestCrew(t, "git")
-	task := f.taskAt(t, worker.OpeningPR{})
+	task := f.taskAt(t, worker.JudgingResolution{Then: worker.Observing{}})
 	a := watched(t)
 	err := f.driveWith(task, a)
-	if want := "crew can't run " + testTask + "'s step opening-pr yet"; err == nil || err.Error() != want || len(a.started) != 0 {
+	if want := "crew can't run " + testTask + "'s step judging-resolution yet"; err == nil || err.Error() != want || len(a.started) != 0 {
 		t.Errorf("the driver says %v after %d calls, want %s and no call", err, len(a.started), want)
 	}
 }

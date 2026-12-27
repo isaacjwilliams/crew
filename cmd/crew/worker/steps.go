@@ -170,7 +170,7 @@ type (
 	// branch holds a change that no review has read and that is owed one: a
 	// FixingEvidence or AddressingSecurity fix, a resolution JudgingResolution
 	// sent for review, or a commit made at a step that changes no code
-	// (Committed).
+	// (Committed) or while the PR waited to open (WorkChanged).
 	GatheringEvidence struct {
 		raisable
 		ReviewOwed bool `json:"review_owed,omitempty"`
@@ -182,8 +182,7 @@ type (
 		ReviewOwed bool `json:"review_owed,omitempty"`
 	}
 	// OpeningPR writes the PR's text, and crew opens the PR with it. TextOnly
-	// says the PR is open, and the hand-over found no text recorded for it. The
-	// driver can't run this step yet.
+	// says the PR is open, and the hand-over found no text recorded for it.
 	OpeningPR struct {
 		raisable
 		TextOnly bool `json:"text_only,omitempty"`
@@ -342,6 +341,7 @@ func (r ResolvingRestack) ToSettle() Conflict { return r.Conflict }
 
 func (SecurityReviewing) changesNoCode() {}
 func (GatheringEvidence) changesNoCode() {}
+func (OpeningPR) changesNoCode()         {}
 
 // The steps that wait on someone, then the two that end a task.
 

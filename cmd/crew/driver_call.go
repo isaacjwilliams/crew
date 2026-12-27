@@ -371,10 +371,12 @@ func howItEnded(ended CallEnded) string {
 }
 
 // take does the work of step's call's return, which passed crew's checks, then
-// makes its move. When the work fails, a wait above all, it makes no move: it
+// makes its move. When the work needs a question answered first, the move is the one
+// that asks it. When the work fails, a wait above all, it makes no move: it
 // keeps the call's end on record, on its own, for the next driver to retake.
 func (d driver) take(step worker.Caller, ended CallEnded, got returned) error {
-	if why := got.do(d); why != nil {
+	got, why := got.do(d, step, ended)
+	if why != nil {
 		return d.keep(step, ended, why)
 	}
 	return d.move(step, ended, got, false)
@@ -398,8 +400,9 @@ func (d driver) retake(step worker.Caller, ended CallEnded, read reading) error 
 	if err != nil {
 		return fail("%s stays at %s: crew can't read the return of its call %s again: %v", d.task.ID(), step.Name(), ended.Call, err)
 	}
-	if why := got.do(d); why != nil {
-		return why
+	got, err = got.do(d, step, ended)
+	if err != nil {
+		return err
 	}
 	return d.move(step, ended, got, true)
 }
@@ -451,8 +454,11 @@ func asking(move func(question string) stepMove) wayOut {
 }
 
 // blockedOn is the way out of step that has it wait on its own question.
-func blockedOn(step worker.Caller) wayOut {
-	return asking(func(question string) stepMove { return stepMove{"Asked", worker.Asked(step, question)} })
+func blockedOn(step worker.Caller) wayOut { return asking(askedAt(step)) }
+
+// askedAt is the move that has step wait on a question.
+func askedAt(step worker.Caller) func(question string) stepMove {
+	return func(question string) stepMove { return stepMove{"Asked", worker.Asked(step, question)} }
 }
 
 // leave records how the task leaves step, in one commit: the end of the step's

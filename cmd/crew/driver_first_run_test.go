@@ -252,8 +252,8 @@ func TestDriverRunsAFirstRunToItsObserver(t *testing.T) {
 		t.Errorf("exhaling's calls ended %+v, want one with the result %s", exhaling, exhale)
 	}
 	for i, step := range map[int]worker.Caller{0: worker.Implementing{}, 2: worker.Exhaling{}} {
-		if prompt, err := stepPrompt(task, step); err != nil || calls[i].Prompt != prompt {
-			t.Errorf("%s's call was asked %q, want its step's prompt (%v)", step.Name(), calls[i].Prompt, err)
+		if calls[i].Prompt != f.stepPrompt(t, task, step) {
+			t.Errorf("%s's call was asked %q, want its step's prompt", step.Name(), calls[i].Prompt)
 		}
 	}
 }

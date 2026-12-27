@@ -135,6 +135,14 @@ func (d driver) workUnchangedSince(commit string) (bool, error) {
 	return now.unchangedSince(wt, then)
 }
 
+// workChangedSince says whether the branch's own work has changed since commit. A
+// change crew can't rule out counts, but a clean restack or merge of the base
+// changes none of the work.
+func (d driver) workChangedSince(commit string) bool {
+	same, err := d.workUnchangedSince(commit)
+	return err != nil || !same
+}
+
 // afterGathering is the move out of step once crew has taken what its checks
 // showed. Any check that failed goes to be fixed. When all held, the task goes
 // on: to open its PR; to the review it's owed, while its pass has one left; or
@@ -165,8 +173,7 @@ func (d driver) afterGathering(step worker.GatheringEvidence, r worker.Gathered)
 
 // committedAtStep says whether the branch's own work has changed since the task
 // came to the step it's at: a call committed, or someone did while a question was
-// open, say. A change crew can't rule out counts, but a clean restack or merge of
-// the base changes none of the work. Call it with no call still running.
+// open, say. Call it with no call still running.
 func (d driver) committedAtStep(records []Record) bool {
 	entries := entriesInOrder(records)
 	i := len(entries) - 1
@@ -181,8 +188,7 @@ func (d driver) committedAtStep(records []Record) bool {
 			return true // crew couldn't tell where the call left the branch
 		}
 	}
-	same, err := d.workUnchangedSince(entries[i].Stepped().Head)
-	return err != nil || !same
+	return d.workChangedSince(entries[i].Stepped().Head)
 }
 
 // askAboutEdits asks the lead what to do with the uncommitted changes that

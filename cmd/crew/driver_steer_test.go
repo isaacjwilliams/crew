@@ -520,7 +520,7 @@ func observingLeavesWork(t *testing.T, work func() error) {
 		return func(json.RawMessage) (returned, error) {
 			return returned{
 				next: movesTo(stepMove{"Nothing", worker.Exhaling{}}),
-				work: func(driver) error { return work() },
+				work: func(driver, CallEnded) error { return work() },
 			}, nil
 		}
 	})
@@ -552,7 +552,7 @@ func TestAStopAfterAnErrorKeepsTheErrorInTheLog(t *testing.T) {
 	step := worker.AddressingObserver{}
 	task := f.taskAt(t, step)
 	var stop func() string
-	err := f.drive(task, watched(t), func(Task, worker.Caller) (string, error) {
+	err := f.drive(task, watched(t), func(*Project, Task, worker.Caller) (string, error) {
 		stop = f.orders(t, task, doStop)
 		return "", errors.New("no prompt to give")
 	})

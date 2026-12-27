@@ -41,7 +41,7 @@ type driver struct {
 
 // A prompter gives what a step's call is asked to do: stepPrompt, outside
 // tests, but for a reviewer's call, which claudeReport gives its own.
-type prompter func(Task, worker.Caller) (string, error)
+type prompter func(*Project, Task, worker.Caller) (string, error)
 
 // byCrewDrive is who a driver's records say wrote them.
 const byCrewDrive = "crew drive"
@@ -307,11 +307,30 @@ func (d driver) current() (taskPlace, error) {
 	}
 	// A call that returned and made its move recorded its end in the move's
 	// commit, so a returned end with no move after it was kept: its step's
-	// work waited (take), or it's a reviewer's report (finishReviewer).
-	if ended && last.Called().Step == entry.ID && end.CallEnded().Outcome == callReturned {
+	// work waited (take), or it's a reviewer's report (finishReviewer). The PR is
+	// still to open from one whose work needed an answer first (needsAnswer).
+	if ended && last.Called().Step == entryBeforeOpeningQuestions(records, entry).ID && end.CallEnded().Outcome == callReturned {
 		p.kept = end.CallEnded()
 	}
 	return p, nil
+}
+
+// entryBeforeOpeningQuestions is the entry whose call wrote the text of the PR to
+// open, given the entry the task is at now. The answer to a question about opening
+// the PR enters the step again, with a new entry and no new call: this goes back
+// over those. It's the entry at itself when there are none.
+func entryBeforeOpeningQuestions(records []Record, at Record) Record {
+	for at.Stepped() != nil && at.Stepped().Move == moveAnswered {
+		asked, _ := stepBefore(records, at)
+		if asked.Stepped() == nil {
+			break
+		}
+		if q, waits := questionOf(records, asked); !waits || q.Question().Kind != QuestionOpening {
+			break
+		}
+		at, _ = stepBefore(records, asked)
+	}
+	return at
 }
 
 // crewsMove is the move crew makes itself out of the step place is at, with no
@@ -353,6 +372,10 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 			return &stepMove{moveSecurityOwed, s.SecurityOwed()}, nil
 		}
 	case worker.OpeningPR:
+		// The text its call returned is about the work as it was then.
+		if place.kept != nil && d.workChangedSince(place.kept.Head) {
+			return &stepMove{moveWorkChanged, s.WorkChanged()}, nil
+		}
 		if d.owesSecurity(place.records) {
 			return &stepMove{moveSecurityOwed, s.SecurityOwed()}, nil
 		}

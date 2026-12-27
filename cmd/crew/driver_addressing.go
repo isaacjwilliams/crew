@@ -44,7 +44,7 @@ func readReviewAddressed(step worker.AddressingReview) reading {
 				return stepMove{}, nil, err
 			}
 			if r.PRBody != "" {
-				results = append(results, &PRBody{Text: r.PRBody})
+				results = append(results, recordedPRBody(records).replacedBy(r.PRBody))
 			}
 			next, err := d.afterAddressing(step, r, settled.judged())
 			return next, results, err
@@ -170,15 +170,27 @@ func (d driver) checkNewBody(records []Record, r worker.ReviewAddressed) error {
 	case strings.TrimSpace(r.PRBody) == "":
 		return errors.New("it fixes a finding in the PR's description (in_description), but doesn't give the PR's new body (pr_body)")
 	}
-	body := PRBody{Text: r.PRBody}
-	if on, ok := prBodyRecord(records); ok && on.PRBody().workersPart() == body.workersPart() {
+	on, tier := recordedPRBody(records), d.task.Risk()
+	body := on.replacedBy(r.PRBody)
+	if on.workersPart(tier) == body.workersPart(tier) {
 		return errors.New("the PR's new body (pr_body) is the one already on record, so it fixes no finding: change it, or leave for the user what a new body can't fix")
+	}
+	if on.TierLine != "" && body.TierLine == "" {
+		return fmt.Errorf("the PR's new body (pr_body) leaves out crew's sentence on the task's risk tier: open its Risk section with %q", tier.PRLine())
 	}
 	p, err := d.ledgerProject(d.task.Project())
 	if err != nil {
 		return err
 	}
-	return p.checkPRBody("the PR's new body (pr_body)", body.Text)
+	return d.checkReturnedBody(p, "the PR's new body (pr_body)", body, records)
+}
+
+// recordedPRBody is the body on record for the PR, an empty one when there's none.
+func recordedPRBody(records []Record) *PRBody {
+	if on, ok := prBodyRecord(records); ok {
+		return on.PRBody()
+	}
+	return &PRBody{}
 }
 
 // settledApart names the fields of the return in which two findings of one defect
@@ -299,7 +311,7 @@ func prBodyTold(t Task) (string, error) {
 	if !ok {
 		return "None is on record. Start from the PR's own, without the parts named below.", nil
 	}
-	return blockquote(body.PRBody().workersPart()), nil
+	return blockquote(body.PRBody().workersPart(t.Risk())), nil
 }
 
 // reviewFindingsTold gives AddressingReview's call the review it works through: the

@@ -35,6 +35,16 @@ func (r Risk) Look() string {
 	return "read the diff"
 }
 
+// PRLine is the sentence a PR's Risk section opens with: the tier, and the look it
+// asks for.
+func (r Risk) PRLine() string {
+	tier := "No risk tier"
+	if r.Valid() {
+		tier = sentence(string(r)) + " risk"
+	}
+	return tier + ": " + r.Look() + "."
+}
+
 // Label names the tier, or says there's none.
 func (r Risk) Label() string {
 	if !r.Valid() {

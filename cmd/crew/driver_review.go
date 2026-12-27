@@ -181,7 +181,7 @@ func (d driver) waitUnlessStopped(codexDone <-chan struct{}) (stopped bool, err 
 // moved. A report on record for the same range is returned without a new run.
 func (d driver) claudeReport(step worker.Reviewing, given reviewerBrief) (report *worker.Report, noReview bool, err error) {
 	// Each call here is asked for its brief, not the step's prompt.
-	d.prompt = func(Task, worker.Caller) (string, error) { return given.prompt, nil }
+	d.prompt = func(*Project, Task, worker.Caller) (string, error) { return given.prompt, nil }
 	d.reads = given.reads
 	for {
 		p, err := d.current()

@@ -67,10 +67,8 @@ func TestCommentsTold(t *testing.T) {
 // crew reacts 👀 as the call starts, so the prompt takes that off the worker, whose
 // profile asks for it.
 func TestTheAnsweringPromptLeavesEyesToCrew(t *testing.T) {
-	prompt, err := stepPrompt(newTestCrew(t, "git").task(t), worker.Answering{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	f := newTestCrew(t, "git")
+	prompt := f.stepPrompt(t, f.task(t), worker.Answering{})
 	for _, want := range []string{"It reacts 👀 to the comments below", "don't react 👀 yourself"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("Answering's prompt lacks %q", want)
