@@ -186,16 +186,16 @@ func (c stopCase) name(stop string) string {
 
 // stopCases are the cases for the first of stops stops. Not every stop needs every move:
 // each has a parent that merged, and one that moved again after the stop, with origin
-// away. Each other way a parent moves has two stops, the first, before any rebase, and
-// one at made, once the rebase was.
-func stopCases(stops, made int) (cases []stopCase) {
+// away. Each other way a parent moves has two stops: the first, before any rebase, and
+// moved, once the branch had moved but its base wasn't recorded.
+func stopCases(stops, moved int) (cases []stopCase) {
 	for stop := range stops {
 		cases = append(cases, stopCase{stop, stoppedMove{parentMoves[1].name, parentMoves[1].move, nil}, false}, stopCase{stop, movedThenMerged, true})
 	}
 	for _, m := range allParentMoves {
 		if m.name != parentMoves[1].name {
 			move := stoppedMove{m.name, m.move, nil}
-			cases = append(cases, stopCase{0, move, false}, stopCase{made, move, true})
+			cases = append(cases, stopCase{0, move, false}, stopCase{moved, move, true})
 		}
 	}
 	return cases
@@ -220,7 +220,7 @@ func (m stoppedMove) restacksDue(made bool, onto, old string) (restacks int, ear
 // with the task's own commits alone, here and on origin; the base and the PR to
 // match; and no restack open. With origin away, the step starts all the same.
 func TestBaseCheckFinishesOneThatWasKilled(t *testing.T) {
-	for _, c := range stopCases(len(baseCheckStops), 5) {
+	for _, c := range stopCases(len(baseCheckStops), 4) {
 		s := baseCheckStops[c.stop]
 		if s.onlyRetargets && c.move.after != nil {
 			continue // the first of its moves leaves the PR's base as it was
@@ -307,7 +307,7 @@ func TestCrewRestackSettlesABaseCheckThatWasKilled(t *testing.T) {
 // say, no step starts until it does, even if this clone's view of origin is
 // older than the push.
 func TestBaseCheckFinishesARestackThatWasStopped(t *testing.T) {
-	for _, c := range stopCases(len(crewRestackStops), 5) {
+	for _, c := range stopCases(len(crewRestackStops), 6) {
 		s := crewRestackStops[c.stop]
 		t.Run(c.name(s.name), func(t *testing.T) {
 			f, task := baseCheckedTask(t, true)
