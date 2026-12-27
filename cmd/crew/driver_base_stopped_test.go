@@ -115,12 +115,19 @@ type baseCheckStop struct {
 	rebased bool
 	// onlyRetargets: only a check that retargets the PR gets there.
 	onlyRetargets bool
-	// everyMove: tested with every way a parent moves. One stop has it whose rebase
-	// the next check has to make, and one whose rebase it has to keep.
-	everyMove bool
-	// awayFirst: the check after most of those moves finds origin away first.
-	awayFirst bool
+	others        otherMoves
 }
+
+// otherMoves says whether a stop is tested with the ways a parent moves that not
+// every stop gets (see movesAround). In each table one stop has them whose rebase
+// is still to be made, and one whose rebase has to be kept.
+type otherMoves int
+
+const (
+	noOtherMoves otherMoves = iota
+	allOtherMoves
+	allOtherMovesAwayFirst // the check after each finds origin away first
+)
 
 // killedAtWrite is a stop just before the write that puts text in a ledger file,
 // where ONTO is the commit the branch is rebased onto.
@@ -146,13 +153,13 @@ func killedAtPREdit(text string) func(*testing.T, testCrew, Task, string, string
 }
 
 var baseCheckStops = []baseCheckStop{
-	{name: "before the rebase", everyMove: true, stop: killedAfterWrite(`"restack":{`)},
+	{name: "before the rebase", others: allOtherMoves, stop: killedAfterWrite(`"restack":{`)},
 	{name: "during the rebase", stop: func(t *testing.T, f testCrew, task Task, onto, _ string) {
 		f.stopDuringRebase(t, onto, func() { f.driveWith(task, watched(t)) })
 	}},
 	{name: "before its rebase was on record", stop: killedAtWrite(`"rebased":{`)},
 	{name: "once its rebase was on record, before the branch moved", stop: killedAfterWrite(`"rebased":{`)},
-	{name: "before the base was recorded", rebased: true, everyMove: true, awayFirst: true, stop: killedAtWrite("\nbase_sha: ONTO\n")},
+	{name: "before the base was recorded", rebased: true, others: allOtherMovesAwayFirst, stop: killedAtWrite("\nbase_sha: ONTO\n")},
 	{name: "before the rebase's end was recorded", rebased: true, stop: killedAtWrite(`"restack_ended"`)},
 	{name: "after the push", rebased: true, stop: killedAtPREdit(`"called"`)},
 	{name: "after the retarget", rebased: true, onlyRetargets: true, stop: killedAtWrite("\npr_base: main\n")},
@@ -170,9 +177,8 @@ type stoppedMove struct {
 
 // movesAround are the ways to move the parent around a stop. At every stop it merges,
 // which origin answers for, or it moves before the stop and merges after it, with
-// origin away first. With everyMove, it also moves in each other way, with origin
-// away first when awayFirst.
-func movesAround(everyMove, awayFirst bool) []stoppedMove {
+// origin away first. The stop's others are the rest.
+func movesAround(others otherMoves) []stoppedMove {
 	getsCommits, merges := parentMoves[0], parentMoves[1]
 	moves := []stoppedMove{
 		{name: merges.name, before: merges.move},
@@ -181,8 +187,12 @@ func movesAround(everyMove, awayFirst bool) []stoppedMove {
 			return merges.move(t, f)
 		}, true},
 	}
+	if others == noOtherMoves {
+		return moves
+	}
+	awayFirst := others == allOtherMovesAwayFirst
 	for _, m := range allParentMoves {
-		if !everyMove || m.name == merges.name {
+		if m.name == merges.name {
 			continue
 		}
 		name := m.name
@@ -214,7 +224,7 @@ func (m stoppedMove) restacksDue(made bool, onto, old string) (restacks int, ear
 // match; and no restack open. With origin away, the step starts all the same.
 func TestBaseCheckFinishesOneThatWasKilled(t *testing.T) {
 	for _, s := range baseCheckStops {
-		for _, m := range movesAround(s.everyMove, s.awayFirst) {
+		for _, m := range movesAround(s.others) {
 			if s.onlyRetargets && m.after != nil {
 				continue // the parent only gets commits before the stop, so the PR keeps its base
 			}
@@ -302,7 +312,7 @@ func TestCrewRestackSettlesABaseCheckThatWasKilled(t *testing.T) {
 // older than the push.
 func TestBaseCheckFinishesARestackThatWasStopped(t *testing.T) {
 	for _, s := range crewRestackStops {
-		for _, m := range movesAround(s.everyMove, s.awayFirst) {
+		for _, m := range movesAround(s.others) {
 			t.Run(s.name+", "+m.name, func(t *testing.T) {
 				f, task := baseCheckedTask(t, true)
 				wt := gitRepo{t, f.worktree()}

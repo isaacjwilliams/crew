@@ -13,8 +13,7 @@ type crewRestackStop struct {
 	name       string
 	pushes     int  // how many pushes the restack still needs from there
 	asksOrigin bool // only origin can say whether it has the rebase
-	everyMove  bool // as in baseCheckStop
-	awayFirst  bool // as in baseCheckStop
+	others     otherMoves
 	stop       func(t *testing.T, f testCrew, onto string)
 }
 
@@ -32,7 +31,7 @@ func restackKilledAfterWrite(text string) func(*testing.T, testCrew, string) {
 }
 
 var crewRestackStops = []crewRestackStop{
-	{name: "before the rebase", pushes: 1, everyMove: true, stop: restackKilledAfterWrite(`"restack":{`)},
+	{name: "before the rebase", pushes: 1, others: allOtherMoves, stop: restackKilledAfterWrite(`"restack":{`)},
 	{name: "during the rebase", pushes: 1, stop: func(t *testing.T, f testCrew, onto string) {
 		f.stopDuringRebase(t, onto, func() { f.restack() })
 	}},
@@ -44,7 +43,7 @@ var crewRestackStops = []crewRestackStop{
 	{name: "once origin had it, before the branch moved", asksOrigin: true, stop: func(t *testing.T, f testCrew, _ string) {
 		f.stopInHook(t, filepath.Join(f.origin, "hooks", "post-receive"), ": >LOCK", func() { f.restack() })
 	}},
-	{name: "once the branch moved, before its base was recorded", everyMove: true, awayFirst: true, stop: restackKilledAtWrite("\nbase_sha: ONTO\n")},
+	{name: "once the branch moved, before its base was recorded", others: allOtherMovesAwayFirst, stop: restackKilledAtWrite("\nbase_sha: ONTO\n")},
 	{name: "once its base was recorded, before the PR's retarget", stop: func(t *testing.T, f testCrew, _ string) {
 		// A move that needs no retarget never gets to gh pr edit: it's stopped
 		// at the next write instead.

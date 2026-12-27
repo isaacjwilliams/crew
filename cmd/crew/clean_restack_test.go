@@ -1599,7 +1599,7 @@ func countPushes(t *testing.T, f testCrew) func() int {
 func TestATickFinishesARestackCrewWasStoppedIn(t *testing.T) {
 	for _, s := range crewRestackStops {
 		moves := []parentMove{squashMergedBranchKept}
-		if s.everyMove {
+		if s.others != noOtherMoves {
 			moves = allParentMoves
 		}
 		for _, m := range moves {
