@@ -5,7 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -155,8 +155,17 @@ func inTime(t *testing.T) {
 	}
 }
 `
+	// The CPUs side-by-side.sh counts, which may be more than this process may use.
+	out, err := exec.Command("getconf", "_NPROCESSORS_ONLN").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cpus, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil {
+		t.Fatal(err)
+	}
 	// Three for each process that runs at once, so that some start after two seconds.
-	for i := range 6 * runtime.NumCPU() {
+	for i := range 6 * cpus {
 		source += fmt.Sprintf("func Test%d(t *testing.T) { inTime(t) }\n", i)
 	}
 
