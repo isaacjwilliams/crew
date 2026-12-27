@@ -231,8 +231,8 @@ func feedbackIn(rounds []Record) bool {
 }
 
 // hasUnwrittenRounds: a stopped run recorded a round it didn't write into the
-// task file. It's a filter for crew tick: a task whose records crew can't read
-// has none here, and the command crew tick would run says why.
+// task file. It's a filter for crew tick and the driver: a task whose records
+// crew can't read has none here, and what either does next says why.
 func (t Task) hasUnwrittenRounds() bool {
 	records, err := t.Records()
 	return err == nil && len(t.unwrittenRounds(records)) > 0
