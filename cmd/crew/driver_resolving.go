@@ -47,10 +47,13 @@ func readResolved[S worker.Step](c worker.Conflict, next func(worker.Resolved) S
 		got.next = func(d driver) (stepMove, []Payload, error) {
 			then := next(r)
 			judge, err := d.needsJudging(c, then)
-			if judge {
-				return stepMove{moveResolvedAfterReview, judged(r)}, nil, err
+			switch {
+			case err != nil:
+				return stepMove{}, nil, err
+			case judge:
+				return stepMove{moveResolvedAfterReview, judged(r)}, nil, nil
 			}
-			return stepMove{moveResolved, then}, nil, err
+			return stepMove{moveResolved, then}, nil, nil
 		}
 		got.work = func(d driver, _ CallEnded) error { return d.recordResolved(c) }
 	})

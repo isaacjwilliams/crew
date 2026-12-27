@@ -31,44 +31,27 @@ func verdict(needsReview bool) worker.ResolutionJudged {
 	return worker.ResolutionJudged{Conflicts: "Both sides page.", Settled: "It pages both ways.", NeedsReview: needsReview, Why: "It's what each side wrote."}
 }
 
-// rules is a turn that returns r.
-func rules(r worker.ResolutionJudged) func() string { return func() string { return returning(r) } }
-
-// verdicts are the texts of crew's comments on the PR, all of them verdicts, from what
-// conflicted on.
-func (f testCrew) verdicts(t *testing.T) (verdicts []string) {
-	t.Helper()
-	for _, c := range f.fakes.gh.Comments {
-		_, text, found := strings.Cut(c.Body, "## A conflict was settled after a review\n\n")
-		text, _, marked := strings.Cut(text, "\n\n<!-- crew resolution: ")
-		if !found || !marked {
-			t.Errorf("crew commented\n%s\nwant only how a conflict was settled", c.Body)
-		}
-		verdicts = append(verdicts, text)
-	}
-	return verdicts
-}
-
-// aVerdict is the comment on verdict's resolution, with whether it needs a review.
-func aVerdict(review string) string {
-	return "**What conflicted:** Both sides page.\n\n**How it was settled:** It pages both ways.\n\n**Does it need another review?** " + review
-}
-
 const (
 	noReview      = "No. It's what each side wrote."
 	needsReview   = "Yes. It's what each side wrote."
 	branchChanged = "Yes: the branch changed while the resolution was being judged, and no review has read that. The resolution itself doesn't need one. It's what each side wrote."
 )
 
-// wantVerdicts checks what crew said on the PR of each conflict's resolution.
-func (f testCrew) wantVerdicts(t *testing.T, want ...string) {
+// wantVerdicts checks that crew's comments on the PR are one for each resolution, with
+// what each says of needing a review.
+func (f testCrew) wantVerdicts(t *testing.T, reviews ...string) {
 	t.Helper()
-	var comments []string
-	for _, review := range want {
-		comments = append(comments, aVerdict(review))
+	var got, want []string
+	for _, c := range f.fakes.gh.Comments {
+		_, text, _ := strings.Cut(c.Body, "\n\n") // past crew's attribution line
+		text, _, _ = strings.Cut(text, "<!-- crew resolution: ")
+		got = append(got, text)
 	}
-	if got := f.verdicts(t); !slices.Equal(got, comments) {
-		t.Errorf("crew commented %q, want %q\ndrive.log:\n%s", got, comments, f.driveLog(t))
+	for _, review := range reviews {
+		want = append(want, "## A conflict was settled after a review\n\n**What conflicted:** Both sides page.\n\n**How it was settled:** It pages both ways.\n\n**Does it need another review?** "+review+"\n\n")
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("crew commented %q, want %q\ndrive.log:\n%s", got, want, f.driveLog(t))
 	}
 }
 
@@ -121,7 +104,7 @@ func TestAResolutionIsReviewedWithNoReviewsLeft(t *testing.T) {
 			gather := func(returns func([]worker.Evidence) []worker.Evidence) func() string {
 				return func() string { return gathers(returns(checked(wt.git("rev-parse", "HEAD"))))() }
 			}
-			s.f.driveTurns(t, s.task, takingTurns(t, s.f.settles(t, s.task), rules(verdict(true)), gather(oneFailed),
+			s.f.driveTurns(t, s.task, takingTurns(t, s.f.settles(t, s.task), replies(returning(verdict(true))), gather(oneFailed),
 				func() string {
 					wt.commit("fix the check", "b.go", "package a\n")
 					return returning(worker.Fixed{Head: worker.Commit(wt.git("rev-parse", "HEAD")), Summary: "Fixed it."})
@@ -304,18 +287,6 @@ deleted file mode 100644
 	}
 }
 
-// With no conflict on record before the step, no call is made: crew can't say what it
-// would judge.
-func TestAResolutionCrewHasNoRecordOfIsNotJudged(t *testing.T) {
-	f := newTestCrew(t, "git")
-	task := f.taskAt(t, worker.JudgingResolution{Then: worker.HandingOver{}})
-	a := takingTurns(t)
-	const why = "crew can't tell which resolution to judge: its records don't have the task come from settling a conflict"
-	if err := f.drive(task, a, stepPrompt); err == nil || !strings.Contains(err.Error(), why) || len(a.started) != 0 {
-		t.Errorf("the drive made %d calls and says %v, want none and %q", len(a.started), err, why)
-	}
-}
-
 // A verdict says all that the PR is told, or it's refused.
 func TestCheckJudged(t *testing.T) {
 	for name, c := range map[string]struct {
@@ -340,7 +311,7 @@ func TestARefusedVerdictIsJudgedAgain(t *testing.T) {
 	s := judgedSettling(t, settlings["a round"])
 	incomplete := verdict(false)
 	incomplete.Why = ""
-	calls := s.f.driveTurns(t, s.task, takingTurns(t, s.f.settles(t, s.task), rules(incomplete), rules(verdict(true))))
+	calls := s.f.driveTurns(t, s.task, takingTurns(t, s.f.settles(t, s.task), replies(returning(incomplete)), replies(returning(verdict(true)))))
 	if why := "it doesn't say why the resolution does or doesn't need a review (why)"; !strings.Contains(calls[2].Prompt, why) {
 		t.Errorf("the next call is told\n%s\nwant %q in it", calls[2].Prompt, why)
 	}
@@ -440,7 +411,7 @@ func TestAVerdictWaitsForThePR(t *testing.T) {
 func TestFeedbackReadsNoVerdict(t *testing.T) {
 	s := judgedSettling(t, settlings["a round"])
 	s.f.fakes.gh.Login = "me"
-	s.f.driveTurns(t, s.task, takingTurns(t, s.f.settles(t, s.task), rules(verdict(true))))
+	s.f.driveTurns(t, s.task, takingTurns(t, s.f.settles(t, s.task), replies(returning(verdict(true)))))
 	s.f.wantVerdicts(t, needsReview)
 	before, err := s.task.ReviewRounds()
 	if err != nil {
@@ -547,22 +518,12 @@ func TestAChangeMadeWhileJudgingIsReviewed(t *testing.T) {
 func TestAChangeFromAJudgeOnAnotherHostIsReviewed(t *testing.T) {
 	s := judgedSettling(t, settlings["a round"])
 	wt := gitRepo{t, s.f.worktree()}
-	settle := s.f.settles(t, s.task)
-	a := watched(t)
-	a.starting = func(agent.Spec) error {
-		if len(a.started) == 0 {
-			a.Then(agenttest.Returns(settle()))
-		} else {
-			a.Then(agenttest.EndsWith(limitOver))
-		}
-		return nil
-	}
-	s.f.driveTurns(t, s.task, a)
+	s.f.driveTurns(t, s.task, takingTurns(t, s.f.settles(t, s.task)))
 	_, judging := cameToStep(recordsAfter(t, s.task, 0))
 	add(t, s.task, Record{Payload: &Called{Step: judging.ID, Model: agent.Light, Session: "theirs", Fresh: true, Host: "elsewhere", Head: wt.git("rev-parse", "HEAD")}})
 	s.f.pushFromElsewhere(t, testBranch, "b.go", "package a\n")
 
-	s.f.driveTurns(t, s.task, takingTurns(t, rules(verdict(false))))
+	s.f.driveTurns(t, s.task, takingTurns(t, replies(returning(verdict(false)))))
 	s.f.wantVerdicts(t, branchChanged)
 	wantSteps(t, s.task, "merging-base 1", "resolving", "judging-resolution", "gathering-evidence")
 	if head := wt.git("rev-parse", "HEAD"); head != s.f.originsBranch(t) || wt.git("show", "HEAD:b.go") != "package a" {

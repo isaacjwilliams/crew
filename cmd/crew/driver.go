@@ -229,13 +229,10 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 		return false, d.retargetStep(s)
 	case worker.MergingBase:
 		return false, d.mergeBase(s)
-	case worker.Settling:
-		// What the steps before did, a rebase say, goes to origin now: once the call has
-		// moved the branch, crew can't always tell whether it may replace origin's.
-		d.syncWithOrigin()
-	case worker.JudgingResolution:
-		// It has no base check to push the resolution, which would be only on this
-		// machine while the call runs.
+	case worker.Settling, worker.JudgingResolution:
+		// Neither has a base check to send origin what the steps before did, a rebase or
+		// a resolution say. It goes now: once a call has moved the branch, crew can't
+		// always tell whether it may replace origin's.
 		d.syncWithOrigin()
 	}
 	step, read, err := d.callOf(p.step)

@@ -37,44 +37,23 @@ func (d driver) needsJudging(c worker.Conflict, then worker.Step) (bool, error) 
 	return !same, nil
 }
 
-// A settledConflict is one whose resolution JudgingResolution's call judges.
-type settledConflict struct {
-	id       string // the ID of the record that sent it to be judged
-	conflict worker.Conflict
-	head     string // where settling it left the branch
-}
-
-// conflictInHand is the one the task is at JudgingResolution for.
-func conflictInHand(records []Record) (settledConflict, error) {
-	before, came := cameToStep(records)
-	if before.Stepped() != nil {
-		step, err := before.Stepped().Load()
-		if settled, ok := step.(worker.Settling); ok && err == nil {
-			return settledConflict{came.ID, settled.ToSettle(), came.Stepped().Head}, nil
-		}
-	}
-	return settledConflict{}, errors.New("crew can't tell which resolution to judge: its records don't have the task come from settling a conflict")
-}
-
 // resolutionTold gives JudgingResolution's call all that settling the conflict
 // changed, and nothing else of the branch: how the settled branch differs from what
 // git makes of the task's work, as it was before, on the base it's on now. That shows
 // a merge and a rebase alike, however many commits or calls settled it.
-func resolutionTold(t Task) (string, error) {
+func resolutionTold(t Task, judging worker.JudgingResolution) (string, error) {
 	records, err := t.Records()
 	if err != nil {
 		return "", err
 	}
-	r, err := conflictInHand(records)
-	if err != nil {
-		return "", err
-	}
+	_, came := cameToStep(records)
+	head := came.Stepped().Head // where settling it left the branch
 	wt := t.Worktree()
-	was, err := workIn(t, wt, string(r.conflict.Was))
+	was, err := workIn(t, wt, string(judging.Conflict.Was))
 	if err != nil {
 		return "", err
 	}
-	settled, err := workIn(t, wt, r.head)
+	settled, err := workIn(t, wt, head)
 	if err != nil {
 		return "", err
 	}
@@ -82,7 +61,7 @@ func resolutionTold(t Task) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	diff, err := git(wt, "diff", "--no-color", "--no-ext-diff", replayed.tree, r.head)
+	diff, err := git(wt, "diff", "--no-color", "--no-ext-diff", "--no-textconv", replayed.tree, head)
 	if err != nil {
 		return "", fmt.Errorf("crew couldn't read what settling the conflict changed: %w", err)
 	}
@@ -151,16 +130,13 @@ func (d driver) postVerdict(r worker.ResolutionJudged) (changed bool, err error)
 	if err != nil {
 		return false, err
 	}
-	judged, err := conflictInHand(records)
-	if err != nil {
-		return false, err
-	}
 	changed = d.committedAtStep(records)
 	onPR, me, err := d.readConversation()
 	if err != nil {
 		return false, err
 	}
-	marker := fmt.Sprintf("<!-- crew resolution: %s -->", judged.id)
+	_, came := cameToStep(records) // its ID tells this resolution from the PR's others
+	marker := fmt.Sprintf("<!-- crew resolution: %s -->", came.ID)
 	never, err := d.postComment(d.conversation(), markedComment(onPR, me, marker), commentBody(verdictComment(r, changed), marker))
 	if never != "" {
 		// Within what checkJudged takes, only a locked conversation is never taken.
@@ -172,12 +148,14 @@ func (d driver) postVerdict(r worker.ResolutionJudged) (changed bool, err error)
 // verdictComment is what the PR says of a settled conflict.
 func verdictComment(r worker.ResolutionJudged, changed bool) string {
 	why := strings.TrimSpace(r.Why)
-	review := "No. " + why
+	var review string
 	switch {
 	case r.NeedsReview:
 		review = "Yes. " + why
 	case changed:
 		review = "Yes: the branch changed while the resolution was being judged, and no review has read that. The resolution itself doesn't need one. " + why
+	default:
+		review = "No. " + why
 	}
 	return fmt.Sprintf("## A conflict was settled after a review\n\n**What conflicted:** %s\n\n**How it was settled:** %s\n\n**Does it need another review?** %s\n",
 		strings.TrimSpace(r.Conflicts), strings.TrimSpace(r.Settled), review)

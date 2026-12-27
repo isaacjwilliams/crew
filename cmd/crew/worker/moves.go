@@ -213,11 +213,11 @@ func (Restacking) Conflicted(c Conflict) ResolvingRestack { return ResolvingRest
 // JudgingResolution judges it first.
 func (r Resolving) Resolved(Resolved) BaseChecked { return r.Then }
 func (r Resolving) ResolvedAfterReview(Resolved) JudgingResolution {
-	return JudgingResolution{Then: r.Then}
+	return JudgingResolution{Conflict: r.Conflict, Then: r.Then}
 }
 func (ResolvingRestack) Resolved(Resolved) HandingOver { return HandingOver{} }
-func (ResolvingRestack) ResolvedAfterReview(Resolved) JudgingResolution {
-	return JudgingResolution{Then: HandingOver{}}
+func (r ResolvingRestack) ResolvedAfterReview(Resolved) JudgingResolution {
+	return JudgingResolution{Conflict: r.Conflict, Then: HandingOver{}}
 }
 
 // The resolution needs no review: the task goes on to where it was going.

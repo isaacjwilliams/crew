@@ -68,6 +68,11 @@ func stepPrompt(p *Project, t Task, step worker.Caller) (string, error) {
 	if ok {
 		vals["CONFLICT"] = conflictTold(settling.ToSettle(), t.Branch())
 	}
+	if judging, ok := step.(worker.JudgingResolution); ok {
+		if vals["RESOLUTION"], err = resolutionTold(t, judging); err != nil {
+			return "", err
+		}
+	}
 	return fillIn(text, vals), nil
 }
 
@@ -108,5 +113,4 @@ var computedValues = map[string]func(Task) (string, error){
 	"REVIEW_FINDINGS":  reviewFindingsTold,
 	"PR_BODY":          prBodyTold,
 	"PR_STATE":         prStateTold,
-	"RESOLUTION":       resolutionTold,
 }

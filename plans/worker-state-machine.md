@@ -218,7 +218,7 @@ A pass goes on through `AddressingReview.ReviewAgain`, and through `GatheringEvi
 
 **An owed review rides on the step** ([decided](#whats-decided-and-whats-a-sketch), 2026-12-16). `GatheringEvidence`, `FixingEvidence`, `SecurityReviewing` and `AddressingSecurity` each carry `ReviewOwed`: the branch holds a change no review has read, and it's owed one. `FixingEvidence.Fixed` sets it, for a fix that changed the branch's own work, and so does `AddressingSecurity.Addressed`, whose step changed that work too; `JudgingResolution.NeedsReview` sets it for the resolution it judged, and `GatheringEvidence.Committed` and `SecurityReviewing.Committed` for a commit that changed the branch's own work while the task was at that step, by a call that may change no code or while a question was open. `OpeningPR.WorkChanged` sets it for work that changed while the PR waited to open. `GatheringEvidence.SomeFailed` passes it to `FixingEvidence`, and `FixingEvidence.FixedOutsideCode` (a fix that left that work as it was) passes it back, so a failing gate never drops it. A security review passes on what `GatheringEvidence.SecurityOwed` gave it, through `AddressingSecurity.AllDeclined` too. Every other way into `GatheringEvidence` enters it with nothing owed. Once every check holds, the step's own value and the budget pick the move: `AllHeld` whenever there's no PR yet and `pr_mode` isn't none, since any review that opening the PR leads to reads the whole branch; with the PR open, `AllHeldForReview` when a review is owed and the pass has reviews left; and `AllHeldNoPR` otherwise, which with `pr_mode` none is always, since there's no PR to review. The driver reads no earlier `stepped` record to pick it. Only the budget is counted from the records, as a count across a pass.
 
-**A conflict settled after a review** ([decided](#whats-decided-and-whats-a-sketch), 2026-12-16). `Resolving` and `ResolvingRestack` each have two moves out: `Resolved` goes straight on when no automated review has read the branch, when the step it goes back to is `Reviewing`, which reads the resolution anyway, or when the branch holds only what git makes of the task's work by itself; `ResolvedAfterReview` goes to `JudgingResolution`, carrying where the task was going. Its verdict picks the move: `NoReview` goes on there, and `NeedsReview` starts a pass, which runs at least one review ([the budget](#a-review-pass)). It goes through `GatheringEvidence` first, since the resolution changed the branch's own work and a review only reads a head whose gates hold: `AllHeldForReview` enters the review once every check holds. A clean rebase or merge doesn't change the task's own work, so nothing judges it, and no hand-over refuses for it.
+**A conflict settled after a review** ([decided](#whats-decided-and-whats-a-sketch), 2026-12-16). `Resolving` and `ResolvingRestack` each have two moves out: `Resolved` goes straight on when no automated review has read the branch, when the step it goes back to is `Reviewing`, which reads the resolution anyway, or when the branch holds only what git makes of the task's work by itself; `ResolvedAfterReview` goes to `JudgingResolution`, carrying the conflict and where the task was going. Its verdict picks the move: `NoReview` goes on there, and `NeedsReview` starts a pass, which runs at least one review ([the budget](#a-review-pass)). It goes through `GatheringEvidence` first, since the resolution changed the branch's own work and a review only reads a head whose gates hold: `AllHeldForReview` enters the review once every check holds. A clean rebase or merge doesn't change the task's own work, so nothing judges it, and no hand-over refuses for it.
 
 One comparison says whether a resolution is judged, and is what the judge reads. crew has git put the task's work, as it was before the conflict, together with the base the branch is on now (`git merge-tree --write-tree`), which leaves markers where the two conflict, and diffs that with the settled branch. So it holds all that the settling calls changed, for a merge and a rebase alike: what they made of each conflict, the changes left in the worktree that they committed, and the fixes they made for the checks. A merge's remerge-diff leaves out the commits after the merge, and a range-diff shows a commit written anew as one dropped and one added.
 
@@ -1061,7 +1061,8 @@ type (
 	// Then is where the task goes when it doesn't.
 	JudgingResolution struct {
 		withPR
-		Then BaseChecked
+		Conflict Conflict // as it was before it was settled
+		Then     BaseChecked
 	}
 	Retargeting struct {
 		withPR
@@ -1381,11 +1382,11 @@ func (Restacking) Conflicted(c Conflict) ResolvingRestack { return ResolvingRest
 // JudgingResolution judges it first.
 func (r Resolving) Resolved(Resolved) BaseChecked { return r.Then }
 func (r Resolving) ResolvedAfterReview(Resolved) JudgingResolution {
-	return JudgingResolution{Then: r.Then}
+	return JudgingResolution{Conflict: r.Conflict, Then: r.Then}
 }
 func (ResolvingRestack) Resolved(Resolved) HandingOver { return HandingOver{} }
-func (ResolvingRestack) ResolvedAfterReview(Resolved) JudgingResolution {
-	return JudgingResolution{Then: HandingOver{}}
+func (r ResolvingRestack) ResolvedAfterReview(Resolved) JudgingResolution {
+	return JudgingResolution{Conflict: r.Conflict, Then: HandingOver{}}
 }
 
 // The verdict picks the move, unless the branch's own work changed while the
