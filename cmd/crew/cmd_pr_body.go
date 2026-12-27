@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"os"
-	"strings"
 )
 
 func init() {
@@ -78,10 +77,8 @@ func (p *Project) checkPRBody(name, text string) error {
 	if p.FollowsRepoPRConventions() {
 		return nil
 	}
-	for l, fenced := range markdownLines(text) {
-		if !fenced && strings.TrimRight(l, " \t\r") == evidenceHeading {
-			return fail("%s has an %s section of its own: leave it out, since crew hand-over adds the Evidence list from the recorded evidence", name, evidenceHeading)
-		}
+	if hasHeading(text, evidenceHeading) {
+		return fail("%s has an %s section of its own: leave it out, since crew hand-over adds the Evidence list from the recorded evidence", name, evidenceHeading)
 	}
 	return nil
 }

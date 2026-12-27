@@ -2,7 +2,7 @@
 
 Return either a `result` or a `question`, never both. crew refuses either one when the branch's head moved during the call, or when the worktree is off the branch or has uncommitted changes. When crew refuses a return, it records nothing from it and tells you every reason, and you return again, in full.
 
-`result`, the PR's title and the parts of its body. crew puts each part in its place, under the headings it writes: "Risk", "How to revert" and "Notes for reviewers". So give the text alone, in Markdown, without those headings. From this alone, a reader should be able to tell whether to merge the PR outright, glance at the evidence, or read the code closely. Keep it short: the diff shows what changed.
+`result`, the PR's title and the parts of its body. crew puts each part in its place, under the headings it writes: "Risk", "How to revert" and "Notes for reviewers". So give the text alone, in Markdown, without those headings, and close every code block you open. From this alone, a reader should be able to tell whether to merge the PR outright, glance at the evidence, or read the code closely. Keep it short: the diff shows what changed.
 
 - `title`: what the change does, in one line of at most 256 characters, worded as the repo's commit subjects are. Never empty. It's the title crew opens the PR with.
 - `objective`: the objective, in a sentence: the outcome this PR reaches, from the task's Goal, and why it matters. Never empty. It opens the body.

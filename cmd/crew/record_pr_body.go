@@ -60,6 +60,9 @@ func (b *PRBody) replacedBy(text string) *PRBody {
 	return next
 }
 
+// riskHeading heads the section of a PR body that opens with the task's tier.
+const riskHeading = "## Risk"
+
 // riskSection is where the words under a PR body's Risk heading start, or the end of
 // text when it has none.
 func riskSection(text string) int {
@@ -68,7 +71,7 @@ func riskSection(text string) int {
 		if inRisk && strings.TrimSpace(l) != "" {
 			return at
 		}
-		inRisk = inRisk || !fenced && strings.TrimRight(l, " \t\r") == "## Risk"
+		inRisk = inRisk || !fenced && isHeading(l, riskHeading)
 		at += len(l) + 1
 	}
 	return len(text)

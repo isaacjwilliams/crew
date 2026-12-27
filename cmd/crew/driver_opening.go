@@ -96,12 +96,14 @@ func checkPRText(d driver, records []Record, r worker.PRText) error {
 		case !f.hasPlace && !empty:
 			refuse("the PR's text gives %s, which this project's PRs have no place for: leave it out", f.name)
 		}
+		if !repos && f.hasPlace && endsInFence(f.text) {
+			refuse("the PR's text never closes a code block in %s: what crew writes below it would show as code", f.name)
+		}
 	}
-	body := prBodyOf(r, d.task.Risk())
-	if body.TierLine != "" && riskSection(body.Text) != len(strings.TrimSpace(r.Objective)+"\n\n## Risk\n\n") {
-		refuse("the PR's objective has a Risk heading, or a code block that's never closed: crew writes the Risk section below it")
+	if !repos && hasHeading(r.Objective, riskHeading) {
+		refuse("the PR's objective has a Risk heading: crew writes the Risk section below it")
 	}
-	return errors.Join(append(whys, d.checkReturnedBody(p, "the PR's text", body, records))...)
+	return errors.Join(append(whys, d.checkReturnedBody(p, "the PR's text", prBodyOf(r, d.task.Risk()), records))...)
 }
 
 // checkReturnedBody refuses body, which a call returned and the refusal calls name,
@@ -123,7 +125,7 @@ func prBodyOf(r worker.PRText, risk Risk) *PRBody {
 	if strings.TrimSpace(r.Body) != "" {
 		return &PRBody{Text: r.Body}
 	}
-	parts := []string{r.Objective, "## Risk", risk.PRLine(), r.Risk, "## How to revert", r.Revert}
+	parts := []string{r.Objective, riskHeading, risk.PRLine(), r.Risk, "## How to revert", r.Revert}
 	if strings.TrimSpace(r.Notes) != "" {
 		parts = append(parts, "## Notes for reviewers", r.Notes)
 	}
