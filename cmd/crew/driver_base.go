@@ -525,11 +525,11 @@ func (d driver) conflicted(step worker.BaseChecked, found worker.Conflict, why s
 // task's ID.
 const askForBase = "What should its base be? Set it with `crew set %s base <branch>` before you answer."
 
-// askBase asks the lead what the task's base should be, now that parent, which
+// askBase asks the task's lead what its base should be, now that parent, which
 // it's stacked on, was abandoned, and moves the task from step to wait on the
 // answer. It lets go of the ledger lock.
 func (d driver) askBase(step worker.BaseChecked, parent string) error {
-	q := Question{Kind: QuestionBase, Asker: "crew", For: "lead", Text: fmt.Sprintf(
+	q := Question{Kind: QuestionBase, Asker: "crew", For: leadOf(d.task), Text: fmt.Sprintf(
 		"%s, the task this branch is stacked on, was abandoned, so the branch has nowhere to move. "+askForBase, parent, d.task.ID())}
 	askedBase := func(question string) stepMove { return stepMove{"AskedBase", worker.AskedBase(step, question)} }
 	if err := d.leave(step, nil, &q, asking(askedBase)); err != nil {

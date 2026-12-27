@@ -30,9 +30,8 @@ type returned struct {
 	// steps' moves depend on the task too, and so do AddressingReview's records: an
 	// outcome's record names its finding's. When it fails, nothing goes on record.
 	next    func(driver) (stepMove, []Payload, error)
-	asks    *resultQuestion   // in place of next, for a result that has crew ask a question
-	news    func(Task) string // what leads hear of the task once next is made, nil for nothing
-	commits []worker.Commit   // every commit its result names
+	asks    *resultQuestion // in place of next, for a result that has crew ask a question
+	commits []worker.Commit // every commit its result names
 	// stepCheck is the step's own check of the result, nil when it has none or crew
 	// can't read the return. Its records are the task's, with this call's end as
 	// the last. Its error is every reason to refuse the return.
@@ -150,9 +149,8 @@ var readingOf = func(step worker.Step) reading {
 	case worker.Trying:
 		return readResult(checkConcluded, func(got *returned, r worker.Concluded) {
 			got.next = func(d driver) (stepMove, []Payload, error) {
-				return stepMove{"Concluded", s.Concluded(r, reportsTo(d.task))}, []Payload{&Concluded{Conclusion: oneLine(r.Conclusion)}}, nil
+				return stepMove{moveConcluded, s.Concluded(r, reportsTo(d.task))}, []Payload{&Concluded{Conclusion: oneLine(r.Conclusion)}}, nil
 			}
-			got.news = func(t Task) string { return handedOverNews(t, Reported) }
 		})
 	}
 	return nil

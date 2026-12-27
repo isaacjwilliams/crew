@@ -22,7 +22,9 @@ type Stepped struct {
 	Move  string `json:"move"`            // the move's name ("Implemented"), or "dispatch" for the first (worker.CheckMove)
 	Round int    `json:"round,omitempty"` // the last round the move took up (driver_rounds.go)
 	Head  string `json:"head,omitempty"`  // the branch's head when the move was made, in full
-	Why   string `json:"why,omitempty"`   // what stopped crew, when that's what led here: why it refused what the last step did, say
+	// What stopped crew, when that's what led here: why it refused what the last
+	// step did, say. For a handed-over task's PR moved to its base, why that was due.
+	Why string `json:"why,omitempty"`
 	// The step's own fields, as worker.Data gives them: a review's number, a
 	// restack's target, the step a Resolving, Blocked or BaseQuestion goes back to.
 	Data json.RawMessage `json:"data,omitempty"`
