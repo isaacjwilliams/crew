@@ -43,7 +43,7 @@ func (c *Crew) steer(t Task, a agent.Agent, o order) (did string, err error) {
 		if err == nil {
 			d := driver{Crew: c, task: t, agent: a} // no prompt: an order starts no call
 			did, err := d.carryOut(o)
-			starts := err == nil && (o.Do == doRelease || o.Do == doNow || d.isWithUser())
+			starts := err == nil && (o.Do == doRelease || o.Do == doNow || o.Do == doNote && d.isWithUser())
 			held.Close() // before the new driver takes it
 			if starts {
 				c.startDriver(t)
@@ -75,12 +75,13 @@ func (c *Crew) startDriver(t Task) {
 
 // sendBackToDriver is what crew send-back is to do once a driver runs t: the user's
 // words go in a review round, as crew send-back writes it, and a driver starts on it
-// at once. One that runs already takes the round up itself.
+// at once. One that runs already takes the round up itself. No command calls it yet:
+// it's to take the place of cmdSendBack's feedback and sendRound.
 func (c *Crew) sendBackToDriver(p *Project, t Task, words string) error {
 	if _, err := c.feedback(p, t, "", "crew send-back", words); err != nil {
 		return err
 	}
-	c.unlock()
+	c.unlock() // feedback leaves the ledger locked
 	c.reportManyRounds(p, t)
 	c.startDriver(t)
 	return nil

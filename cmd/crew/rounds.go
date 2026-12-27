@@ -1,7 +1,7 @@
 package main
 
 // Writing review rounds: what crew feedback, crew send-back, crew review, crew
-// ci-fix, crew catch-up and the driver (startCommentRound) send a task's worker
+// ci-fix, crew catch-up and the driver (answerCommentsAndNotes) send a task's worker
 // once it's handed over.
 // Each round is recorded first (a Round record), then written into the task
 // file from the record: its text, the review_rounds count and its Log line, in
@@ -54,7 +54,7 @@ func (r *Round) text(at time.Time) string {
 		b.WriteString("\n")
 	}
 	if len(r.Notes) > 0 {
-		b.WriteString("From the lead, not the user: crew show quotes it above, from its record.\n\n")
+		b.WriteString("From the lead, not the user. `crew show` quotes it under \"Recorded by crew\", at the top of this section.\n\n")
 	}
 	return b.String()
 }
@@ -165,7 +165,9 @@ func (t Task) writeRound(r Record) error {
 	return nil
 }
 
-// nextRound is the number of the round to record next, after those in records.
+// nextRound is the number of the round to record next, after those in records. The
+// driver may record one while another isn't written yet, and then writes both in
+// order (writeRounds). addRound refuses to.
 func (t Task) nextRound(records []Record) int {
 	return atoiOr0(t.Get("review_rounds")) + len(t.unwrittenRounds(records)) + 1
 }

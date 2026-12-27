@@ -184,8 +184,9 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 		if err := d.needWorktree(); err != nil {
 			return false, err
 		}
+		// The lead's notes get their round with this move.
 		if _, answers := next.to.(worker.Answering); p.withUser() && answers {
-			return false, d.startCommentRound(p.step, *next)
+			return false, d.answerCommentsAndNotes(p.step, *next)
 		}
 		return false, d.ownMove(p.step, *next, "")
 	}
@@ -429,6 +430,8 @@ func (d driver) ownMoveWith(step worker.Step, next stepMove, why string, alongsi
 // record leads to.
 func (d driver) writeMove(step worker.Step, next stepMove, why string, alongside func(add func(Payload) Record) error) error {
 	err := d.write("from "+step.Name(), func(add func(Payload) Record) error {
+		// stepped can't read these from the file yet, and the move may name a round
+		// among them.
 		var added []Record
 		err := alongside(func(p Payload) Record {
 			r := add(p)

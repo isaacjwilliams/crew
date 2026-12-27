@@ -153,7 +153,7 @@ func (d driver) sendNote(note string) (did string, err error) {
 
 // keepNote puts a note on record to wait for the worker's next call, and says why it
 // waits. One for a task that's handed over doesn't: the driver starts a round for it
-// (startCommentRound).
+// (answerCommentsAndNotes).
 func (d driver) keepNote(note string) (did string, err error) {
 	p, err := d.current()
 	if err != nil {

@@ -13,7 +13,7 @@ import (
 // requests for another automated review (crew feedback, crew send-back, crew
 // review), crew's own report of red CI (crew ci-fix) or of a conflict with
 // the base (crew catch-up), or the lead's own notes to a task that's handed over
-// (the driver, startCommentRound). Its record's at is the round's time. Each of
+// (the driver, answerCommentsAndNotes). Its record's at is the round's time. Each of
 // those records the round first, then writes its text under ## Review rounds from
 // the record (rounds.go).
 type Round struct {
@@ -23,8 +23,10 @@ type Round struct {
 	Conflict       BaseConflict  `json:"conflict,omitzero"`
 	Comments       []UserComment `json:"comments,omitempty"`
 	ReviewRequests []string      `json:"review_requests,omitempty"` // where each came from: "comment <id>" or "crew review"
-	// Notes are the followed_up records of the lead's own notes. They aren't the
-	// user's words, so they're no comments: nothing counts them as feedback.
+	// Notes are the followed_up records of the lead's own notes, from crew followup.
+	// The user's words that a lead passed on are a comment instead (leadNote), and
+	// only comments count as feedback. A round's notes give Answering work to do. Its
+	// call is told their text as it is any note's (notesFor).
 	Notes []string `json:"notes,omitempty"`
 }
 

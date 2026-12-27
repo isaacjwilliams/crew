@@ -79,7 +79,7 @@ func TestTheTextOfARoundOfTheLeadsOwnNotes(t *testing.T) {
 		"":  "### Round 2 — 2026-12-10 09:15",
 	} {
 		round := Round{Number: 2, PR: pr, Notes: []string{"n1"}}
-		want := title + "\n\nFrom the lead, not the user: crew show quotes it above, from its record.\n\n"
+		want := title + "\n\nFrom the lead, not the user. `crew show` quotes it under \"Recorded by crew\", at the top of this section.\n\n"
 		if got := round.text(at); got != want {
 			t.Errorf("the round reads\n%q\nwant\n%q", got, want)
 		}
