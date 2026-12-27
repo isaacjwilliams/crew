@@ -6,7 +6,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -299,17 +298,25 @@ func TestACommandCantTellWhatADriverDidThatExitedWithItsOrder(t *testing.T) {
 	wantReply(t, g, "", "crew can't tell what was done: "+d.task.ID()+"'s driver exited before it said. Look at where the task is before you try again")
 }
 
+// Code that runs the command in-process hears nothing of the wait: by the time it
+// could, the wait is over.
 func TestACommandSaysWhenItWaitsLongForTheReply(t *testing.T) {
 	d := socketDriver(t, t.TempDir())
-	d.inProcess = true // keeps the warnings
-	synctest.Test(t, func(t *testing.T) {
-		command, conn := net.Pipe()
-		time.AfterFunc(longReply+time.Second, func() { takenOrder{conn: conn}.reply("did it", nil) })
-		wantReply(t, givenOrder{d.Crew, d.task, command, json.NewDecoder(command)}, "did it", "")
-	})
-	want := []string{d.task.ID() + "'s driver has what you asked for, and hasn't done it yet; still waiting"}
-	if !slices.Equal(d.warnings, want) {
-		t.Errorf("the command warns %q, want %q", d.warnings, want)
+	for inProcess, want := range map[bool]string{
+		false: d.task.ID() + "'s driver has what you asked for, and hasn't done it yet; still waiting\n",
+		true:  "",
+	} {
+		d.inProcess = inProcess
+		printed := printedBy(t, func() {
+			synctest.Test(t, func(t *testing.T) {
+				command, conn := net.Pipe()
+				time.AfterFunc(longReply+time.Second, func() { takenOrder{conn: conn}.reply("did it", nil) })
+				wantReply(t, givenOrder{d.Crew, d.task, command, json.NewDecoder(command)}, "did it", "")
+			})
+		})
+		if printed != want || len(d.warnings) != 0 {
+			t.Errorf("with inProcess %v, the command prints %q and warns %q, want %q and no warning", inProcess, printed, d.warnings, want)
+		}
 	}
 }
 

@@ -806,6 +806,19 @@ func TestSteeringATaskNoDriverRuns(t *testing.T) {
 	}
 }
 
+// A stop that crew can neither commit nor take back off its records holds, and says so.
+func TestAStopThatCantBeTakenBackHolds(t *testing.T) {
+	f := newTestCrew(t, "git")
+	step := worker.Observing{}
+	task := f.taskAt(t, step)
+	uncommittable["git refuses the commit"].breaks(t, f)
+	failWrite(t, task.RecordsPath(), 2) // the stop's own write is the first
+	wantSaid(t, f.steerNow(task, watched(t), doStop), stoppedAt(task, step))
+	if at := lastStep(t, task); at != "stopped" {
+		t.Errorf("the task is at %s, want stopped", at)
+	}
+}
+
 // When the call that a dead driver left was done, a stop with no driver running
 // takes its return as any driver would. Then it holds the task at its next call, or
 // is refused when none comes next. What the return led to isn't lost.

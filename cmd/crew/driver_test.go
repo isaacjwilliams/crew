@@ -1299,21 +1299,26 @@ func TestDriverStartedAgainStartsTheCallItCouldntRecord(t *testing.T) {
 	}
 }
 
-// When the driver can't put the records back either, it says so too.
-func TestDriverSaysWhenItCantPutTheRecordsBack(t *testing.T) {
+// Records that the driver can neither commit nor put back stand: it takes the
+// write as made, and carries on.
+func TestDriverCarriesOnWhenItCantPutTheRecordsBack(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
-	a := watched(t, agenttest.Returns(foundOne))
+	a := watched(t, agenttest.Returns(asks)) // a question's move, after which the task waits
 	a.during = func() {
 		uncommittable["git refuses the commit"].breaks(t, f)
 		failWrite(t, task.RecordsPath(), 2) // the move's own write is the first
 	}
-	err := f.driveWith(task, a)
-	want := testTask + " goes no further: its call " + recordsAfter(t, task, 1)[0].ID +
-		" returned, but crew couldn't record the move from observing: " + uncommittable["git refuses the commit"].why +
-		"\ncrew couldn't put " + task.RecordsPath() + " back as it was: the write didn't land"
-	if err == nil || err.Error() != want {
-		t.Errorf("the driver says %v, want %s", err, want)
+	if err := f.driveWith(task, a); err != nil {
+		t.Errorf("the driver says %v, want it to make the move", err)
+	}
+	if at := lastStep(t, task); at != "blocked" {
+		t.Errorf("the task is at %s, want blocked", at)
+	}
+	want := testTask + `'s records "from observing" stand, and land with the ledger's next commit: crew couldn't commit them (` +
+		uncommittable["git refuses the commit"].why + "), nor put " + task.RecordsPath() + " back as it was (the write didn't land)"
+	if len(f.warnings) == 0 || f.warnings[0] != want {
+		t.Errorf("the driver warned %q, want %s first", f.warnings, want)
 	}
 }
 

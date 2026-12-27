@@ -7,7 +7,6 @@ package main
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"time"
 
@@ -473,9 +472,11 @@ func (d driver) write(msg string, change func(add func(Payload) Record) error) e
 
 // record records what change adds to the task, and commits it. Call it with
 // the ledger lock held. When it can't, it puts the records back as they were,
-// so nothing of them is left to land with another command's commit. It writes
-// nothing else itself. change may set a front-matter key that code outside the
-// driver reads (setKey). Lines for people come after the commit (list).
+// so nothing of them is left to land with another command's commit. Records it
+// can't put back stand, since all of crew reads them: record warns, and gives no
+// error. It writes nothing else itself. change may set a front-matter key that
+// code outside the driver reads (setKey). Lines for people come after the commit
+// (list).
 func (d driver) record(msg string, change func(add func(Payload) Record) error) error {
 	records, err := d.task.Records()
 	if err != nil {
@@ -501,7 +502,9 @@ func (d driver) record(msg string, change func(add func(Payload) Record) error) 
 	}
 	if err := d.commitWrite(msg); err != nil {
 		if putBack := replaceFile(path, before); putBack != nil {
-			err = errors.Join(err, fmt.Errorf("crew couldn't put %s back as it was: %w", path, putBack))
+			d.warn("%s's records %q stand, and land with the ledger's next commit: crew couldn't commit them (%v), nor put %s back as it was (%v)",
+				d.task.ID(), msg, err, path, putBack)
+			return nil
 		}
 		return err
 	}
