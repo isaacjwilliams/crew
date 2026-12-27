@@ -339,7 +339,7 @@ func TestAStoppedRoundIsSentOnce(t *testing.T) {
 		}})
 	}
 
-	for _, stopped := range roundWriters {
+	for i, stopped := range roundWriters {
 		var writes int
 		synctest.Test(t, func(t *testing.T) {
 			h := newRoundsHistory(t)
@@ -347,8 +347,8 @@ func TestAStoppedRoundIsSentOnce(t *testing.T) {
 			_, writes = h.stopAt(t, 0, stopped.command, testTask)
 		})
 		for write := 1; write <= writes; write++ {
-			// The four commands take turns, each after one of the writes.
-			for _, then := range append(nexts[:2:2], commands[write%len(commands)]) {
+			// The commands take turns, so that each comes after every other.
+			for _, then := range append(nexts[:2:2], commands[(i+write)%len(commands)]) {
 				t.Run(fmt.Sprintf("crew %s stops at write %d of %d, then %s", stopped.command, write, writes, then.name), func(t *testing.T) {
 					synctest.Test(t, func(t *testing.T) {
 						h := newRoundsHistory(t)
