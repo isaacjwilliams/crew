@@ -45,6 +45,7 @@ func (d driver) baseMove(p *Project, idx Branches, records []Record, step worker
 	if given != nil && (given.stacked || given.moved) {
 		reason = "the task belongs on " + base + " now"
 	}
+	// With nothing to move, it doesn't matter whether origin has the base.
 	if reason == "" && given == nil && !idx.prOffBase(t) {
 		return nil, "", nil
 	}
@@ -92,11 +93,11 @@ func (d driver) baseMove(p *Project, idx Branches, records []Record, step worker
 	return &retarget, reason, nil
 }
 
-// wasLastBaseMove says whether the last move into Restacking or Retargeting was to to,
-// the same target included. That one is over, so another would only repeat what it
+// wasLastBaseMove says whether next is the step the task's last restack or retarget was,
+// with the same target. That one is over, so another would only repeat what it
 // couldn't settle (the branch of an abandoned parent, say), or undo what someone has
 // done since (point the PR elsewhere, say).
-func wasLastBaseMove(records []Record, to worker.Step) bool {
+func wasLastBaseMove(records []Record, next worker.Step) bool {
 	last, _ := lastDriverRecord(records, func(r Record) bool {
 		s := r.Stepped()
 		return s != nil && (s.Step == worker.Restacking{}.Name() || s.Step == worker.Retargeting{}.Name())
@@ -106,7 +107,7 @@ func wasLastBaseMove(records []Record, to worker.Step) bool {
 		return false
 	}
 	was, err := s.Load()
-	return err == nil && was == to
+	return err == nil && was == next
 }
 
 // restackStep is Restacking's work: it puts the branch on its base, on origin too,

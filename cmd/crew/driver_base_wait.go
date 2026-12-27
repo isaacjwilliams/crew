@@ -35,31 +35,34 @@ func (d driver) baseWait(p *Project, idx Branches) error {
 	if !at.withUser() {
 		return nil // its steps check its base
 	}
-	next, _ := d.nextWork(p, idx, at)
+	next, _ := d.nextWork(p, idx, at) // a move it fails to work out is due all the same
 	if !p.Paused() {
-		return next.baseWait
+		return next.baseWait // its driver makes a move that's due, or records first
 	}
-	due, wait := next.kind == moveToBase, next.baseWait
+	due, why := next.kind == moveToBase, next.baseWait
 	if next.kind == recordBase {
-		due, wait = d.moveOnceRecorded(p, idx, at)
+		due, why = d.moveOnceRecorded(p, idx, at)
 	}
 	if due {
 		return fmt.Errorf("%s is paused", p.Name)
 	}
-	return wait
+	return why
 }
 
 // moveOnceRecorded says whether a move to its base will be due, or why it will wait, once
 // what git shows of the task's branch and base is recorded (recordBase). A pause holds
-// back that record too, so this works it out without writing it.
-func (d driver) moveOnceRecorded(p *Project, idx Branches, at taskPlace) (due bool, wait error) {
+// back that record too, so this works it out without writing it: it has to agree with what
+// settleGivenBase records, and with what baseMove makes of that.
+func (d driver) moveOnceRecorded(p *Project, idx Branches, at taskPlace) (due bool, why error) {
 	t, repo, step := d.task, p.Repo(), at.step.(worker.WithUser)
 	given := idx.givenBase(t, at.records, repo)
 	start, found := idx.foundOnBase(t, given, repo)
 	_, stacked := idx.liveParent(t)
 	behind := stacked && !isAncestor(repo, idx.restackTarget(t, repo), "refs/heads/"+t.Branch())
 	if start != "" && !behind {
-		// The branch is on its base, so only its PR can be off it, and it can follow.
+		// The record is that the task's own commits start at start, a commit of its base.
+		// So only its PR can be off the base, and nothing keeps it from following
+		// (prCanFollow).
 		retarget := step.BaseChanged(idx.effectiveBase(t))
 		return idx.prOffBase(t) && !wasLastBaseMove(at.records, retarget), nil
 	}

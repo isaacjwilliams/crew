@@ -152,18 +152,17 @@ func TestLeadsHearWhyAMoveToTheBaseWaits(t *testing.T) {
 		"a pause, with another base": {inAPause(onItsParent(func(t *testing.T, f testCrew, task Task) {
 			f.giveBase(t, task, "main")
 		})), paused, resume},
-		// The next four have something to record first, which the pause holds back too.
-		"a pause, with another base the branch starts on": {inAPause(func(t *testing.T) (testCrew, Task) {
+		"a pause, with a record due: another base the branch starts on": {inAPause(func(t *testing.T) (testCrew, Task) {
 			f, task := toGiveRelease(t)
 			f.giveBase(t, task, "release")
 			return f, task
 		}), paused, resume},
-		"a pause, with another base the branch was moved to": {inAPause(onItsParent(func(t *testing.T, f testCrew, task Task) {
+		"a pause, with a record due: another base the branch was moved to": {inAPause(onItsParent(func(t *testing.T, f testCrew, task Task) {
 			f.moveBranch(t, task, "origin/main")
 			f.set(t, task, "base", "main")
 		})), paused, resume},
-		"a pause, with a branch behind the base a call took it to": {inAPause(onItsParent(behindItsNewBase)), paused, resume},
-		"a pause, with a branch behind a base that needs a restack first": {inAPause(onItsParent(func(t *testing.T, f testCrew, task Task) {
+		"a pause, with a record due: a branch behind the base a call took it to": {inAPause(onItsParent(behindItsNewBase)), paused, resume},
+		"a pause, with a record due: a branch behind a base that needs a restack first": {inAPause(onItsParent(func(t *testing.T, f testCrew, task Task) {
 			behindItsNewBase(t, f, task)
 			gitRepo{t, f.repo}.git("fetch", "-q", "origin")
 			gitRepo{t, f.repo}.git("branch", otherBranch, "origin/"+otherBranch)
@@ -234,7 +233,7 @@ func TestAWaitForTheBaseOutlastsATickWithNoListing(t *testing.T) {
 // The tick says nothing of the base of a task that a driver can move, that needn't move,
 // or that isn't the user's for now: its steps check its base.
 func TestTheTickSaysNothingOfABaseThatWaitsForNobody(t *testing.T) {
-	at := func(step worker.Step) makesTask {
+	abandonedParentAt := func(step worker.Step) makesTask {
 		return onItsParent(func(t *testing.T, f testCrew, task Task) {
 			end(t, f.parent(), Abandoned)
 			f.enter(t, task, step)
@@ -250,8 +249,8 @@ func TestTheTickSaysNothingOfABaseThatWaitsForNobody(t *testing.T) {
 	for name, made := range map[string]makesTask{
 		"its parent moved":             parentMoved,
 		"its parent merged":            onItsParent(func(t *testing.T, f testCrew, _ Task) { parentSquashMerged(t, f) }),
-		"it's being moved":             at(worker.Restacking{}),
-		"it's in a round":              at(worker.Answering{}),
+		"it's being moved":             abandonedParentAt(worker.Restacking{}),
+		"it's in a round":              abandonedParentAt(worker.Answering{}),
 		"it has a question":            asksForABase,
 		"it's on its base":             onItsBase,
 		"it's on its base, in a pause": inAPause(onItsBase),
