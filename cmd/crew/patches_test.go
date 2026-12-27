@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 )
@@ -71,5 +72,39 @@ func TestPatchesNotIn(t *testing.T) {
 		if got := patchesNotIn(c.known, c.patches); !slices.Equal(got, c.want) {
 			t.Errorf("%s: got %+v, want %+v", name, got, c.want)
 		}
+	}
+}
+
+// A review adds what it read to what the earlier ones did, unless it read the whole
+// change: then it alone counts.
+func TestPatchesRead(t *testing.T) {
+	const fork = "f"
+	first, second := Patch{"c1", "first"}, Patch{"c2", "second"}
+	review := func(n int, from string, read ...Patch) AutomatedReview {
+		return AutomatedReview{Number: n, From: from, Fork: fork, Reviewers: []string{reviewerClaude}, Read: read}
+	}
+	unfinished := review(2, "c1", second)
+	unfinished.Failed = unfinished.Reviewers
+	for name, c := range map[string]struct {
+		reviews    []AutomatedReview
+		read       []Patch
+		unrecorded int
+	}{
+		"two reviews, the second of what followed the first":       {[]AutomatedReview{review(1, fork, first), review(2, "c1", second)}, []Patch{first, second}, 0},
+		"one no reviewer finished":                                 {[]AutomatedReview{review(1, fork, first), unfinished}, []Patch{first}, 0},
+		"one of the whole change, after a rebase":                  {[]AutomatedReview{review(1, fork, first), review(2, fork, Patch{"r1", "first"})}, []Patch{{"r1", "first"}}, 0},
+		"one with no reading on record, and what followed":         {[]AutomatedReview{review(1, fork), review(2, "c1", second)}, []Patch{second}, 1},
+		"one with no reading on record, and then the whole change": {[]AutomatedReview{review(1, fork), review(2, fork, first, second)}, []Patch{first, second}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var records []Record
+			for _, r := range c.reviews {
+				records = append(records, Record{ID: fmt.Sprint("r", r.Number), Payload: &r})
+			}
+			read, unrecorded := patchesRead(records)
+			if !slices.Equal(read, c.read) || unrecorded != c.unrecorded {
+				t.Errorf("read is %+v, and unrecorded %d; want %+v and %d", read, unrecorded, c.read, c.unrecorded)
+			}
+		})
 	}
 }

@@ -180,8 +180,6 @@ func skipsReview(step worker.Step) bool {
 		return true
 	case worker.Blocked:
 		return skipsReview(s.Then)
-	case worker.BaseQuestion:
-		return skipsReview(s.Then)
 	case worker.Stopped:
 		return skipsReview(s.Then)
 	}

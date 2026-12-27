@@ -436,6 +436,11 @@ func TestUnreadIn(t *testing.T) {
 	at := func(step worker.Step) func(h history) {
 		return func(h history) { h.moves(h.t, h.task, "dispatch", step) }
 	}
+	atLostHead := func(step worker.Step) func(h history) {
+		return func(h history) {
+			add(h.t, h.task, Record{Payload: &Stepped{Step: step.Name(), Move: "dispatch", Head: strings.Repeat("a", 40)}})
+		}
+	}
 	// review is one of the branch as it is, from the last commit called since, or of the
 	// whole branch when that's empty. unrecorded ones don't say what they read.
 	review := func(n int, since string, unrecorded bool, failed ...string) func(h history) {
@@ -495,16 +500,17 @@ func TestUnreadIn(t *testing.T) {
 		"nothing before the first review": {[]func(h history){at(worker.FixingEvidence{}), commit("Fix 1")}, ""},
 		"what came after a review, when no reviewer finished the next": {[]func(h history){review(1, "", false), at(worker.AddressingReview{}), commit("Fix 1"),
 			review(2, "", false, reviewerClaude), at(worker.GatheringEvidence{})}, unread},
-		"nothing made for red CI, even while its fix waits for an answer": {[]func(h history){review(1, "", false), at(worker.FixingCI{}), commit("CI 1"),
-			at(worker.Blocked{Then: worker.FixingCI{}}), commit("CI 2"), at(worker.FixingCI{}), at(worker.GatheringEvidence{}), commit("Fix 1")}, unread},
+		"nothing made for red CI, even while its fix waits for an answer or is stopped": {[]func(h history){review(1, "", false), at(worker.FixingCI{}), commit("CI 1"),
+			at(worker.Blocked{Then: worker.FixingCI{}}), commit("CI 2"), at(worker.Stopped{Then: worker.FixingCI{}}), commit("CI 3"),
+			at(worker.FixingCI{}), at(worker.GatheringEvidence{}), commit("Fix 1")}, unread},
+		"what's made for red CI, when this clone lacks the head it began or ended at": {[]func(h history){review(1, "", false), at(worker.FixingCI{}), commit("Fix 1"),
+			atLostHead(worker.FixingCI{}), at(worker.GatheringEvidence{})}, unread},
 		"what's made on the way from a comment, once the branch is as the user gets it": {[]func(h history){review(1, "", false), at(worker.Answering{}), commit("Rename it"),
 			at(worker.HandingOver{}), commit("Fix 1")}, unread},
 		"what followed a review that didn't record what it read, and that the rest isn't known": {[]func(h history){commit("Before"), review(1, "", true),
 			at(worker.AddressingReview{}), commit("Fix 1")}, unread + "\n\n" + fmt.Sprintf(unknown, "the rest")},
-		"that the rest isn't known, once a later review has read what followed": {[]func(h history){commit("Before"), review(1, "", true),
-			at(worker.AddressingReview{}), commit("Fix 1"), review(2, "Before", false), at(worker.GatheringEvidence{})}, fmt.Sprintf(unknown, "all")},
-		"nothing once a later review has read the whole change": {[]func(h history){commit("Before"), review(1, "", true),
-			at(worker.AddressingReview{}), commit("Fix 1"), review(2, "", false), at(worker.GatheringEvidence{})}, ""},
+		"only that it isn't known, once a rebase hides what came after": {[]func(h history){commit("Before"), review(1, "", true),
+			at(worker.AddressingReview{}), commit("Fix 1"), rebase}, fmt.Sprintf(unknown, "all")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, wt := unreviewedTask(t, "1")

@@ -265,9 +265,13 @@ func TestWhatWasSaidOfAPassStaysTrueOfIt(t *testing.T) {
 
 			commented(t, task, 3, convo("9", "Why?"))
 			answers := replying("9")
+			edits := f.fakes.gh.Edits
 			// This agent can't resume the last round's session, so the call starts afresh.
 			f.drivesToTheUser(t, task, takingTurns(t, answers, answers), "answering", "answering")
 			f.wantTold(t, toldOf{c.reviewedMore, nil})
+			if more := f.fakes.gh.Edits - edits; more != 0 {
+				t.Errorf("crew edited %d comments that already said what's true", more)
+			}
 		})
 	}
 }
