@@ -231,7 +231,7 @@ func (p reviewPass) ended() (how, leaving string) {
 	}
 	switch {
 	case last.Clean():
-		return sentence(theLast) + " came back clean", p.leftUnread()
+		return sentence(theLast) + " came back clean", p.leftUnread() + last.fixedInTests()
 	case last.needsAnother():
 		return "Review didn't settle after " + plural(len(p.reviews), "review"), ". The latest fixes haven't been reviewed again"
 	case p.noneReported():
@@ -271,6 +271,24 @@ func (p reviewPass) leftUnread() string {
 	default:
 		return fmt.Sprintf("; %d commits haven't been reviewed as they are now", n)
 	}
+}
+
+// fixedInTests tells of the must fix and should fix findings of a clean review that were
+// fixed in tests alone, which no review has read since. It names the commits, so a reader
+// can check that they changed nothing else.
+func (r AutomatedReview) fixedInTests() string {
+	var commits []string
+	for _, f := range r.fixedMustOrShouldFix() {
+		for _, c := range f.Outcome.Commits {
+			if sha := shortSHA(string(c)); !slices.Contains(commits, sha) {
+				commits = append(commits, sha)
+			}
+		}
+	}
+	if len(commits) == 0 {
+		return ""
+	}
+	return ". Fixes made in tests alone for must fix or should fix findings (" + strings.Join(commits, ", ") + ") haven't been reviewed again"
 }
 
 // noneReported: no reviewer reported in any of the PR's reviews.
