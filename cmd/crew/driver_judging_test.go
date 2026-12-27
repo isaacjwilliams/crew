@@ -138,13 +138,34 @@ func TestEditsAreAskedAboutWhenNoCheckIsDue(t *testing.T) {
 	f, task, wt := withNoCheckDue(t)
 	wt.write("b.go", "package a // someone's edit\n")
 
-	calls := f.driveTurns(t, task, takingTurns(t, gathers(nil)))
+	calls := f.driveTurns(t, task, takingTurns(t, gathers([]worker.Evidence{})))
 
 	open, err := task.OpenQuestions()
-	if len(calls) != 1 || err != nil || len(open) != 1 || open[0].Question().Kind != QuestionEdits {
+	why := "the worktree has uncommitted changes"
+	if len(calls) != 1 || err != nil || len(open) != 1 || open[0].Question().Kind != QuestionEdits || !strings.HasSuffix(open[0].Question().Text, why) {
 		t.Errorf("crew made %d calls, and its open questions are %+v, %v, want one call, then a question about the edits", len(calls), open, err)
 	}
 	wantMoves(t, task, moveOpened, "dispatch", "Asked")
+}
+
+// A call that leaves the worktree on another branch is followed by one that puts it
+// back, even when no check is due. The task doesn't go on from another branch.
+func TestTheWorktreeGoesBackToItsBranchWhenNoCheckIsDue(t *testing.T) {
+	f, task, wt := withNoCheckDue(t)
+	wt.write("b.go", "package a // someone's edit\n")
+
+	calls := f.driveTurns(t, task, takingTurns(t, func() string {
+		wt.git("reset", "-q", "--hard")
+		wt.git("switch", "-q", "-c", "elsewhere")
+		return gathers([]worker.Evidence{})()
+	}, func() string {
+		wt.git("switch", "-q", testBranch)
+		return gathers([]worker.Evidence{})()
+	}))
+
+	if why := "the worktree isn't on the task's branch"; len(calls) != 2 || !strings.Contains(calls[1].Prompt, why) {
+		t.Errorf("crew made the calls %+v, want a second told that %s", calls, why)
+	}
 }
 
 // The answer to a question the step asked reaches a call, which may have a check
@@ -154,7 +175,7 @@ func TestAnAnswerReachesACallWhenNoCheckIsDue(t *testing.T) {
 	f.asksAndIsAnswered(t, task, worker.GatheringEvidence{}, "Is the list slow enough to time?", "Yes, time it.")
 	f.unlock()
 
-	calls := f.driveTurns(t, task, takingTurns(t, gathers(nil)))
+	calls := f.driveTurns(t, task, takingTurns(t, gathers([]worker.Evidence{})))
 
 	if len(calls) == 0 || !strings.Contains(calls[0].Prompt, "Yes, time it.") {
 		t.Errorf("crew made the calls %+v, want the first told the answer", calls)
