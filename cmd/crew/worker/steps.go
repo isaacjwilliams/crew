@@ -341,6 +341,7 @@ func (r ResolvingRestack) ToSettle() Conflict { return r.Conflict }
 func (SecurityReviewing) changesNoCode() {}
 func (GatheringEvidence) changesNoCode() {}
 func (OpeningPR) changesNoCode()         {}
+func (JudgingResolution) changesNoCode() {}
 
 // The steps that wait on someone, then the two that end a task.
 

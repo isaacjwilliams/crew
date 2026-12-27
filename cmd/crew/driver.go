@@ -233,6 +233,10 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 		// What the steps before did, a rebase say, goes to origin now: once the call has
 		// moved the branch, crew can't always tell whether it may replace origin's.
 		d.syncWithOrigin()
+	case worker.JudgingResolution:
+		// It has no base check to push the resolution, which would be only on this
+		// machine while the call runs.
+		d.syncWithOrigin()
 	}
 	step, read, err := d.callOf(p.step)
 	if err != nil {

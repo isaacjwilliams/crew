@@ -1,23 +1,571 @@
 package main
 
-import "testing"
+import (
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
+	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
+)
 
 // aReview is an automated review that found nothing.
 var aReview = testReview{at: "2026-12-08 10:00"}
 
-// Once an automated review has read the branch, a settled conflict takes the task on
-// as it does before one has.
-func TestAConflictSettledAfterAReview(t *testing.T) {
+// judgedSettling is a settling that comes after an automated review, so its resolution
+// is judged on the way.
+func judgedSettling(t *testing.T, ready func(t *testing.T) settling) settling {
+	t.Helper()
+	s := ready(t)
+	recordReviews(t, s.task, aReview)
+	settled := slices.Index(s.steps, s.at.Name()) + 1
+	s.steps = slices.Insert(s.steps, settled, "judging-resolution")
+	return s
+}
+
+// verdict is what a call says of a resolution.
+func verdict(needsReview bool) worker.ResolutionJudged {
+	return worker.ResolutionJudged{Conflicts: "Both sides page.", Settled: "It pages both ways.", NeedsReview: needsReview, Why: "It's what each side wrote."}
+}
+
+// rules is a turn that returns r.
+func rules(r worker.ResolutionJudged) func() string { return func() string { return returning(r) } }
+
+// verdicts are the texts of crew's comments on the PR, all of them verdicts, from what
+// conflicted on.
+func (f testCrew) verdicts(t *testing.T) (verdicts []string) {
+	t.Helper()
+	for _, c := range f.fakes.gh.Comments {
+		_, text, found := strings.Cut(c.Body, "## A conflict was settled after a review\n\n")
+		text, _, marked := strings.Cut(text, "\n\n<!-- crew resolution: ")
+		if !found || !marked {
+			t.Errorf("crew commented\n%s\nwant only how a conflict was settled", c.Body)
+		}
+		verdicts = append(verdicts, text)
+	}
+	return verdicts
+}
+
+// aVerdict is the comment on verdict's resolution, with whether it needs a review.
+func aVerdict(review string) string {
+	return "**What conflicted:** Both sides page.\n\n**How it was settled:** It pages both ways.\n\n**Does it need another review?** " + review
+}
+
+const (
+	noReview      = "No. It's what each side wrote."
+	needsReview   = "Yes. It's what each side wrote."
+	branchChanged = "Yes: the branch changed while the resolution was being judged, and no review has read that. The resolution itself doesn't need one. It's what each side wrote."
+)
+
+// wantVerdicts checks what crew said on the PR of each conflict's resolution.
+func (f testCrew) wantVerdicts(t *testing.T, want ...string) {
+	t.Helper()
+	var comments []string
+	for _, review := range want {
+		comments = append(comments, aVerdict(review))
+	}
+	if got := f.verdicts(t); !slices.Equal(got, comments) {
+		t.Errorf("crew commented %q, want %q\ndrive.log:\n%s", got, comments, f.driveLog(t))
+	}
+}
+
+// Once an automated review has read the branch, a call judges how a conflict was
+// settled, with the resolution on origin already. With no review needed, the task goes
+// on where it was going. Otherwise its evidence is gathered for one.
+func TestAConflictSettledAfterAReviewIsJudged(t *testing.T) {
 	for name, ready := range settlings {
+		for _, needs := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, needs a review: %t", name, needs), func(t *testing.T) {
+				s := judgedSettling(t, ready)
+				comment, moved := noReview, moveNoReview
+				if needs {
+					comment, moved = needsReview, moveNeedsReview
+					s.steps = append(s.steps[:slices.Index(s.steps, "judging-resolution")+1], "gathering-evidence")
+					s.want = func() {} // the PR moves onto its new base at the hand-over
+				}
+				pushes := countPushes(t, s.f)
+				var settled, onOrigin string
+				a := takingTurns(t, s.f.settles(t, s.task), func() string {
+					settled, onOrigin = gitRepo{t, s.f.worktree()}.git("rev-parse", "HEAD"), s.f.originsBranch(t)
+					return returning(verdict(needs))
+				})
+				s.f.driveTurns(t, s.task, a)
+
+				s.wantCarriedOn(t, pushes())
+				s.f.wantVerdicts(t, comment)
+				if onOrigin != settled {
+					t.Errorf("origin's branch is at %s as the judge starts, want the resolution, %s", onOrigin, settled)
+				}
+				if moves := movesOf(t, s.task); !slices.Contains(moves, moved) {
+					t.Errorf("the task made the moves %q, want %s", moves, moved)
+				}
+				if spec := a.started[1]; spec.Role != "" || spec.Model != agent.Light {
+					t.Errorf("the judge has the role %q and the model %q, want no role and the light model", spec.Role, spec.Model)
+				}
+			})
+		}
+	}
+}
+
+// A resolution that needs a review gets one once every check holds, whatever the task's
+// budget has left.
+func TestAResolutionIsReviewedWithNoReviewsLeft(t *testing.T) {
+	for name, reviews := range map[string]string{"automated review is off": "no", "the budget is spent": "1"} {
 		t.Run(name, func(t *testing.T) {
-			s := ready(t)
-			recordReviews(t, s.task, aReview)
-			pushes := countPushes(t, s.f)
-			s.f.driveTurns(t, s.task, takingTurns(t, s.f.settles(t, s.task)))
-			s.wantCarriedOn(t, pushes())
-			if comments := s.f.fakes.gh.Comments; len(comments) != 0 {
-				t.Errorf("the PR has the comments %+v, want none", comments)
+			s := judgedSettling(t, settlings["a round"])
+			s.f.set(t, s.task, "pr_mode", "ready", "auto_review", reviews)
+			wt := gitRepo{t, s.f.worktree()}
+			gather := func(returns func([]worker.Evidence) []worker.Evidence) func() string {
+				return func() string { return gathers(returns(checked(wt.git("rev-parse", "HEAD"))))() }
+			}
+			s.f.driveTurns(t, s.task, takingTurns(t, s.f.settles(t, s.task), rules(verdict(true)), gather(oneFailed),
+				func() string {
+					wt.commit("fix the check", "b.go", "package a\n")
+					return returning(worker.Fixed{Head: worker.Commit(wt.git("rev-parse", "HEAD")), Summary: "Fixed it."})
+				}, gather(allHeld)))
+			wantSteps(t, s.task, "merging-base 1", "resolving", "judging-resolution", "gathering-evidence", "fixing-evidence", "gathering-evidence", "reviewing")
+		})
+	}
+}
+
+// Which resolutions are judged is read from the branch and the records, whatever crew
+// said stopped it.
+func TestWhichResolutionsAreJudged(t *testing.T) {
+	noConflict := func(t *testing.T, f testCrew) {
+		f.pushFromElsewhere(t, parentBranch, "other.go", "package a // the parent's third\n")
+		gitRepo{t, f.worktree()}.write("sort.go", "package a // sorts both ways\n")
+	}
+	for name, c := range map[string]struct {
+		at      worker.BaseChecked
+		reviews []testReview
+		stops   func(t *testing.T, f testCrew) // what stops crew's own rebase
+		first   []string                       // git's arguments, before the call rebases
+		judged  bool
+		next    string
+	}{
+		"no conflict, and it committed changes that were left": {worker.Exhaling{}, []testReview{aReview}, noConflict, []string{"commit", "-qam", "Sort both ways"}, true, ""},
+		"no conflict, and it added nothing":                    {worker.Exhaling{}, []testReview{aReview}, noConflict, []string{"reset", "-q", "--hard"}, false, "exhaling"},
+		"a review comes next":                                  {worker.Reviewing{Review: 2}, []testReview{aReview}, conflictingParent, nil, false, "reviewing"},
+		"no review has read the branch":                        {worker.Exhaling{}, nil, conflictingParent, nil, false, "exhaling"},
+		"the only review's Claude reviewer didn't report":      {worker.Exhaling{}, []testReview{{at: aReview.at, failed: []string{reviewerClaude}}}, conflictingParent, nil, false, "exhaling"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task := baseCheckedTask(t, true)
+			recordReviews(t, task, c.reviews...)
+			c.stops(t, f)
+			f.enter(t, task, c.at)
+			f.driveTurns(t, task, takingTurns(t, func() string {
+				if c.first != nil {
+					gitRepo{t, f.worktree()}.git(c.first...)
+				}
+				return f.settles(t, task)()
+			}))
+			want := []string{"resolving", c.next}
+			if c.judged {
+				want = []string{"resolving", "judging-resolution"}
+			}
+			wantSteps(t, task, want...)
+		})
+	}
+}
+
+// The judge is told all that settling the conflict changed, however many commits and
+// calls it took, and nothing else of the branch. SINCE is the base's commit, WAS the
+// branch's before, and START the one the task's own work started from.
+func TestTheJudgeIsToldAllThatSettlingChanged(t *testing.T) {
+	aMerge := func(t *testing.T) (testCrew, Task) {
+		f, task, _, _ := roundsConflict(t)
+		return f, task
+	}
+	rebaseOn := func(stops func(t *testing.T, f testCrew)) func(t *testing.T) (testCrew, Task) {
+		return func(t *testing.T) (testCrew, Task) {
+			f, task, _, _ := stackedConflict(t, stops)
+			return f, task
+		}
+	}
+	// conflict is what the judge is told of a conflict in file, with diff the lines
+	// that differ from what git left there.
+	conflict := func(file, diff string) string {
+		return "The files in conflict, and what git said of them:\n\n<git>\n" + file + "\n\nAuto-merging " + file +
+			"\nCONFLICT (add/add): Merge conflict in " + file + "\n</git>\n\nWhat settling it changed from there:\n\n<diff>" + diff + "\n</diff>"
+	}
+	const merged = `
+diff --git a/a.go b/a.go
+--- a/a.go
++++ b/a.go
+@@ -1,6 +1 @@
+-<<<<<<< SINCE
+-package a // the base pages its own way
+-||||||| START
+-=======
+-package a
+->>>>>>> WAS
++package a // pages both ways`
+	const rebased = `
+diff --git a/page.go b/page.go
+--- a/page.go
++++ b/page.go
+@@ -1,6 +1 @@
+-<<<<<<< SINCE
+-package a // the parent pages its own way
+-||||||| START
+-=======
+ package a // pages
+->>>>>>> WAS`
+	const fixed = `
+diff --git a/fix.go b/fix.go
+new file mode 100644
+--- /dev/null
++++ b/fix.go
+@@ -0,0 +1 @@
++package a // neither side's`
+	settle := func(wt gitRepo, c worker.Conflict) { wt.settle(c) }
+	andMore := func(wt gitRepo, c worker.Conflict) {
+		wt.settle(c)
+		wt.commit("Make the checks pass", "fix.go", "package a // neither side's\n")
+	}
+	for name, c := range map[string]struct {
+		ready func(t *testing.T) (testCrew, Task)
+		calls []func(wt gitRepo, c worker.Conflict)
+		want  string
+	}{
+		"a merge":                     {aMerge, []func(gitRepo, worker.Conflict){settle}, conflict("a.go", merged)},
+		"a merge and a commit after":  {aMerge, []func(gitRepo, worker.Conflict){andMore}, conflict("a.go", merged+fixed)},
+		"a rebase":                    {rebaseOn(conflictingParent), []func(gitRepo, worker.Conflict){settle}, conflict("page.go", rebased)},
+		"a rebase and a commit after": {rebaseOn(conflictingParent), []func(gitRepo, worker.Conflict){andMore}, conflict("page.go", fixed+rebased)},
+		"a rebase that wrote a commit anew": {rebaseOn(conflictingParent), []func(gitRepo, worker.Conflict){func(wt gitRepo, c worker.Conflict) {
+			wt.settle(c)
+			wt.git("reset", "-q", "--hard", string(c.Onto))
+			wt.commit("Another way to page", "page.go", "package b\n\nfunc page() {}\n")
+			wt.commit("sort", "sort.go", "package a // sorts\n")
+		}}, conflict("page.go", `
+diff --git a/page.go b/page.go
+--- a/page.go
++++ b/page.go
+@@ -1,6 +1,3 @@
+-<<<<<<< SINCE
+-package a // the parent pages its own way
+-||||||| START
+-=======
+-package a // pages
+->>>>>>> WAS
++package b
++
++func page() {}`)},
+		"a rebase that dropped a merge's change": {rebaseOn(func(t *testing.T, f testCrew) {
+			f.changeInAMerge(t)
+			parentRebased(t, f)
+		}), []func(gitRepo, worker.Conflict){settle}, "git put the two sides together with no conflict.\n\nWhat settling it changed from there:\n\n<diff>" + `
+diff --git a/merged.go b/merged.go
+deleted file mode 100644
+--- a/merged.go
++++ /dev/null
+@@ -1 +0,0 @@
+-package a // made in the merge
+</diff>`},
+		"two calls": {aMerge, []func(gitRepo, worker.Conflict){settle, func(wt gitRepo, _ worker.Conflict) {
+			wt.commit("Make the checks pass", "fix.go", "package a // neither side's\n")
+		}}, conflict("a.go", merged+fixed)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task := c.ready(t)
+			recordReviews(t, task, aReview)
+			wt, settles := gitRepo{t, f.worktree()}, f.toSettle(t, task)
+			a := watched(t)
+			a.starting = func(agent.Spec) error {
+				n := len(a.started)
+				if n >= len(c.calls) {
+					a.Then(agenttest.EndsWith(limitOver))
+					return nil
+				}
+				c.calls[n](wt, settles)
+				if n < len(c.calls)-1 {
+					a.Then(agenttest.Exits())
+				} else {
+					a.Then(agenttest.Returns(returning(worker.Resolved{Head: worker.Commit(wt.git("rev-parse", "HEAD"))})))
+				}
+				return nil
+			}
+			calls := f.driveTurns(t, task, a)
+			prompt := calls[len(calls)-1].Prompt
+			explainsEveryField(t, prompt, worker.JudgingResolution{}.Call().Schema)
+			_, told, _ := strings.Cut(prompt, "# The resolution\n\n")
+			told = regexp.MustCompile(`(?m)^index .*\n`).ReplaceAllString(told, "")
+			told = regexp.MustCompile(`(?m)^(-\|{7}) .*$`).ReplaceAllString(told, "$1 START")
+			told = strings.NewReplacer(string(settles.Onto), "SINCE", string(settles.Was), "WAS").Replace(told)
+			want := "The base's side is at `SINCE`, and the task's side at `WAS`.\n\n" + c.want
+			if told != want {
+				t.Errorf("the judge is told\n%s\nwant\n%s", told, want)
 			}
 		})
+	}
+}
+
+// With no conflict on record before the step, no call is made: crew can't say what it
+// would judge.
+func TestAResolutionCrewHasNoRecordOfIsNotJudged(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.JudgingResolution{Then: worker.HandingOver{}})
+	a := takingTurns(t)
+	const why = "crew can't tell which resolution to judge: its records don't have the task come from settling a conflict"
+	if err := f.drive(task, a, stepPrompt); err == nil || !strings.Contains(err.Error(), why) || len(a.started) != 0 {
+		t.Errorf("the drive made %d calls and says %v, want none and %q", len(a.started), err, why)
+	}
+}
+
+// A verdict says all that the PR is told, or it's refused.
+func TestCheckJudged(t *testing.T) {
+	for name, c := range map[string]struct {
+		returns worker.ResolutionJudged
+		whys    []string
+	}{
+		"all of it": {verdict(true), nil},
+		"nothing": {worker.ResolutionJudged{Conflicts: " ", Settled: "\n"}, []string{
+			"it doesn't say what conflicted (conflicts)",
+			"it doesn't say how the conflict was settled (settled)",
+			"it doesn't say why the resolution does or doesn't need a review (why)"}},
+		"more than a comment holds": {worker.ResolutionJudged{Conflicts: strings.Repeat("a", 32000), Settled: strings.Repeat("b", 768), Why: "c"},
+			[]string{"its conflicts, settled and why are 32769 characters long together, and crew takes 32768"}},
+	} {
+		t.Run(name, func(t *testing.T) { wantRefusal(t, checkJudged(driver{}, nil, c.returns), c.whys...) })
+	}
+}
+
+// A refused verdict says nothing on the PR. The next call is told why, and its own
+// verdict stands.
+func TestARefusedVerdictIsJudgedAgain(t *testing.T) {
+	s := judgedSettling(t, settlings["a round"])
+	incomplete := verdict(false)
+	incomplete.Why = ""
+	calls := s.f.driveTurns(t, s.task, takingTurns(t, s.f.settles(t, s.task), rules(incomplete), rules(verdict(true))))
+	if why := "it doesn't say why the resolution does or doesn't need a review (why)"; !strings.Contains(calls[2].Prompt, why) {
+		t.Errorf("the next call is told\n%s\nwant %q in it", calls[2].Prompt, why)
+	}
+	s.f.wantVerdicts(t, needsReview)
+}
+
+// Wherever crew is killed once the judge has returned, the next driver carries on: the
+// judge isn't called again, and the PR has its verdict once.
+func TestAVerdictIsPostedOnceAfterAStop(t *testing.T) {
+	for _, landed := range []bool{false, true} {
+		for nth, stopped := 1, true; stopped; nth++ {
+			t.Run(fmt.Sprintf("at write %d, landed: %t", nth, landed), func(t *testing.T) {
+				s := judgedSettling(t, settlings["a round"])
+				pushes := countPushes(t, s.f)
+				returned := false
+				a := takingTurns(t, s.f.settles(t, s.task), func() string {
+					returned = true
+					return returning(verdict(false))
+				})
+				writes := 0
+				k := s.f.killWhen(t, func(string) bool {
+					if returned && len(a.started) == 2 { // up to the next step's call
+						writes++
+					}
+					return writes == nth
+				}, landed)
+				err := s.f.drive(s.task, a, stepPrompt)
+				if stopped = k.dead; stopped {
+					k.clear()
+					s.f.driveTurns(t, s.task, a)
+				} else if err != nil {
+					t.Fatal(err)
+				}
+				s.wantCarriedOn(t, pushes())
+				s.f.wantVerdicts(t, noReview)
+				if judged := endsOf(t, s.task, worker.JudgingResolution{}); len(judged) != 1 {
+					t.Errorf("the judge's calls ended %+v, want one", judged)
+				}
+			})
+		}
+	}
+}
+
+// While crew can't put a verdict on the PR, the task waits, with the reason in
+// drive.log. Once it can, the verdict is there with no second call.
+func TestAVerdictWaitsForThePR(t *testing.T) {
+	for name, c := range map[string]struct {
+		// stops keeps crew from posting, from before the conflict is settled or while the
+		// judge reads.
+		stops  func(t *testing.T, f testCrew) (mends func())
+		before bool
+		why    string
+	}{
+		"origin and GitHub are out of reach": {func(t *testing.T, f testCrew) func() { return f.goAway(t) }, false, "origin"},
+		"origin refuses the push":            {func(t *testing.T, f testCrew) func() { return f.refusePushes(t) }, true, "pushes are paused"},
+		"GitHub is out of reach": {func(_ *testing.T, f testCrew) func() {
+			f.fakes.change(func() { f.fakes.gh.Down = true })
+			return func() { f.fakes.change(func() { f.fakes.gh.Down = false }) }
+		}, false, "error connecting to api.github.com"},
+		"the PR's conversation is locked": {func(_ *testing.T, f testCrew) func() {
+			f.fakes.gh.Refuses = func(string) string { return "gh: Unable to create comment because issue is locked. (HTTP 403)" }
+			return func() { f.fakes.gh.Refuses = nil }
+		}, false, "the PR's conversation is locked. Unlock it"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := judgedSettling(t, settlings["a round"])
+			var mends func()
+			stop := func(now bool) {
+				if now {
+					mends = c.stops(t, s.f)
+				}
+			}
+			a := takingTurns(t, func() string {
+				stop(c.before)
+				return s.f.settles(t, s.task)()
+			}, func() string {
+				stop(!c.before)
+				return returning(verdict(false))
+			})
+			s.f.driveTurns(t, s.task, a)
+			s.f.wantVerdicts(t)
+			if at := lastStep(t, s.task); at != "judging-resolution" || !strings.Contains(s.f.driveLog(t), c.why) {
+				t.Errorf("the task is at %s, want it to wait at judging-resolution, with %q in drive.log:\n%s", at, c.why, s.f.driveLog(t))
+			}
+			mends()
+			s.f.driveTurns(t, s.task, a)
+			s.f.wantVerdicts(t, noReview)
+			if judged := endsOf(t, s.task, worker.JudgingResolution{}); len(judged) != 1 {
+				t.Errorf("the judge's calls ended %+v, want one", judged)
+			}
+			s.want()
+		})
+	}
+}
+
+// crew feedback, reading the whole PR again, finds nothing new in a verdict.
+func TestFeedbackReadsNoVerdict(t *testing.T) {
+	s := judgedSettling(t, settlings["a round"])
+	s.f.fakes.gh.Login = "me"
+	s.f.driveTurns(t, s.task, takingTurns(t, s.f.settles(t, s.task), rules(verdict(true))))
+	s.f.wantVerdicts(t, needsReview)
+	before, err := s.task.ReviewRounds()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdFeedback(s.f.Crew, []string{testTask, "--since", "1970-01-01T00:00:00Z"}); exitCode(err) != 3 {
+		t.Errorf("crew feedback = %v, want exit 3 for nothing new", err)
+	}
+	if rounds, err := s.task.ReviewRounds(); err != nil || len(rounds) != len(before) {
+		t.Errorf("the task has %d rounds after it (%v), want the %d it had", len(rounds), err, len(before))
+	}
+}
+
+// What a judging call commits, or leaves for the next call to deal with, is reviewed
+// though the resolution needs no review, however the call ended. The commit stays on
+// the branch, here and on origin. A call that changed nothing owes no review.
+func TestAChangeMadeWhileJudgingIsReviewed(t *testing.T) {
+	commits := func(_ *testing.T, wt gitRepo) { wt.commit("a fix", "b.go", "package a\n") }
+	edits := func(_ *testing.T, wt gitRepo) { wt.write("b.go", "package a\n") }
+	for name, c := range map[string]struct {
+		does    func(t *testing.T, wt gitRepo)
+		dies    bool // its driver dies while it runs
+		ends    agenttest.Outcome
+		answers bool // crew asks the lead about the edits
+		changed bool
+	}{
+		"it committed and returned":                {commits, false, agenttest.Returns(returning(verdict(false))), false, true},
+		"it committed and asked a question":        {commits, false, agenttest.Returns(asks), false, true},
+		"it committed and died":                    {commits, false, agenttest.Exits(), false, true},
+		"it committed and met a usage limit":       {commits, false, agenttest.EndsWith(limitOver), false, true},
+		"it left edits and returned":               {edits, false, agenttest.Returns(returning(verdict(false))), true, true},
+		"it left edits and died":                   {edits, false, agenttest.Exits(), true, true},
+		"it left edits and met a usage limit":      {edits, false, agenttest.EndsWith(limitOver), true, true},
+		"it committed, and its driver died":        {commits, true, agenttest.Exits(), false, true},
+		"it left edits, and its driver died":       {edits, true, agenttest.Exits(), true, true},
+		"it changed nothing, and its driver died":  {func(*testing.T, gitRepo) {}, true, agenttest.Exits(), false, false},
+		"it changed nothing and died":              {func(*testing.T, gitRepo) {}, false, agenttest.Exits(), false, false},
+		"it changed nothing and met a usage limit": {func(*testing.T, gitRepo) {}, false, agenttest.EndsWith(limitOver), false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := judgedSettling(t, settlings["a round"])
+			wt := gitRepo{t, s.f.worktree()}
+			settle := s.f.settles(t, s.task)
+			resolved := ""
+			a := watched(t)
+			a.starting = func(spec agent.Spec) error {
+				switch n := len(a.started); {
+				case n == 0:
+					a.Then(agenttest.Returns(settle()))
+					resolved = wt.git("rev-parse", "HEAD")
+				case n == 1:
+					c.does(t, wt)
+					a.Then(c.ends)
+					if c.dies {
+						a.leavesNextCall(func() {})
+					}
+				case strings.Contains(spec.Prompt, "Commit it."):
+					wt.git("add", "-A")
+					wt.git("commit", "-qm", "a fix")
+					a.Then(agenttest.Returns(returning(verdict(false))))
+				case lastStep(t, s.task) == "judging-resolution":
+					a.Then(agenttest.Returns(returning(verdict(false))))
+				default:
+					a.Then(agenttest.EndsWith(limitOver))
+				}
+				return nil
+			}
+			if err := s.f.driveUntilDead(s.task, a); err != nil {
+				t.Fatal(err)
+			}
+			// The usage limit, or the driver's death, ended that drive at the step.
+			if lastStep(t, s.task) == "judging-resolution" {
+				s.f.driveTurns(t, s.task, a)
+			}
+			if c.answers {
+				if left := wt.git("status", "--porcelain"); !strings.Contains(left, "b.go") {
+					t.Errorf("the worktree holds %q as crew asks, want the call's edit", left)
+				}
+				answerOpen(t, s.task, "Commit it.")
+				s.f.driveTurns(t, s.task, a)
+			}
+
+			comment, move := noReview, moveNoReview
+			if c.changed {
+				comment, move = branchChanged, moveNeedsReview
+			}
+			s.f.wantVerdicts(t, comment)
+			if moves := movesOf(t, s.task); moves[len(moves)-1] != move {
+				t.Errorf("the task made the moves %q, want the last to be %s", moves, move)
+			}
+			head := wt.git("rev-parse", "HEAD")
+			if onOrigin := s.f.originsBranch(t); onOrigin != head || (head != resolved) != c.changed || !holds(wt.repo, "HEAD", resolved) {
+				t.Errorf("the branch is at %s here and %s on origin, want both past the resolution, %s: %t", head, onOrigin, resolved, c.changed)
+			}
+			if left := wt.git("status", "--porcelain"); left != "" {
+				t.Errorf("the worktree holds %q, want nothing", left)
+			}
+		})
+	}
+}
+
+// A judging call on another host may have pushed a commit that no record here tells of.
+// What origin's branch gained is reviewed.
+func TestAChangeFromAJudgeOnAnotherHostIsReviewed(t *testing.T) {
+	s := judgedSettling(t, settlings["a round"])
+	wt := gitRepo{t, s.f.worktree()}
+	settle := s.f.settles(t, s.task)
+	a := watched(t)
+	a.starting = func(agent.Spec) error {
+		if len(a.started) == 0 {
+			a.Then(agenttest.Returns(settle()))
+		} else {
+			a.Then(agenttest.EndsWith(limitOver))
+		}
+		return nil
+	}
+	s.f.driveTurns(t, s.task, a)
+	_, judging := cameToStep(recordsAfter(t, s.task, 0))
+	add(t, s.task, Record{Payload: &Called{Step: judging.ID, Model: agent.Light, Session: "theirs", Fresh: true, Host: "elsewhere", Head: wt.git("rev-parse", "HEAD")}})
+	s.f.pushFromElsewhere(t, testBranch, "b.go", "package a\n")
+
+	s.f.driveTurns(t, s.task, takingTurns(t, rules(verdict(false))))
+	s.f.wantVerdicts(t, branchChanged)
+	wantSteps(t, s.task, "merging-base 1", "resolving", "judging-resolution", "gathering-evidence")
+	if head := wt.git("rev-parse", "HEAD"); head != s.f.originsBranch(t) || wt.git("show", "HEAD:b.go") != "package a" {
+		t.Errorf("the branch is at %s here and %s on origin, want both at the other host's commit", head, s.f.originsBranch(t))
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"strconv"
 	"strings"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
@@ -44,7 +45,7 @@ func stepPrompt(p *Project, t Task, step worker.Caller) (string, error) {
 		return "", err
 	}
 	text := string(b)
-	vals := map[string]string{"TASK": t.ID(), "PROJECT": t.Project(), "BASE": t.Base(), "KIND": string(t.Kind()), "PLAN": t.Section("## Plan"), "OBSERVERS_CHANGE": observersChange}
+	vals := map[string]string{"TASK": t.ID(), "PROJECT": t.Project(), "BASE": t.Base(), "KIND": string(t.Kind()), "PLAN": t.Section("## Plan"), "OBSERVERS_CHANGE": observersChange, "MAX_VERDICT": strconv.Itoa(maxVerdictLength)}
 	prText := "pr-text.md"
 	if p.FollowsRepoPRConventions() {
 		prText = "pr-text-repo.md"
@@ -107,4 +108,5 @@ var computedValues = map[string]func(Task) (string, error){
 	"REVIEW_FINDINGS":  reviewFindingsTold,
 	"PR_BODY":          prBodyTold,
 	"PR_STATE":         prStateTold,
+	"RESOLUTION":       resolutionTold,
 }

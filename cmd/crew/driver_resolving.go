@@ -40,12 +40,18 @@ func conflictTold(c worker.Conflict, branch string) string {
 }
 
 // readResolved reads the return of a call that settled c, which takes the task to
-// next's step. It never makes ResolvedAfterReview: JudgingResolution's call has no
-// reading yet.
-func readResolved[S worker.Step](c worker.Conflict, next func(worker.Resolved) S) reading {
+// next's step, or to have the resolution judged first (needsJudging).
+func readResolved[S worker.Step](c worker.Conflict, next func(worker.Resolved) S, judged func(worker.Resolved) worker.JudgingResolution) reading {
 	check := func(d driver, records []Record, r worker.Resolved) error { return checkResolved(d, records, c, r) }
 	return readResult(check, func(got *returned, r worker.Resolved) {
-		got.next = func(driver) (stepMove, []Payload, error) { return stepMove{moveResolved, next(r)}, nil, nil }
+		got.next = func(d driver) (stepMove, []Payload, error) {
+			then := next(r)
+			judge, err := d.needsJudging(c, then)
+			if judge {
+				return stepMove{moveResolvedAfterReview, judged(r)}, nil, err
+			}
+			return stepMove{moveResolved, then}, nil, err
+		}
 		got.work = func(d driver, _ CallEnded) error { return d.recordResolved(c) }
 	})
 }

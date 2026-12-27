@@ -208,7 +208,8 @@ func (Retargeting) Retargeted() HandingOver { return HandingOver{} }
 func (Restacking) Conflicted(c Conflict) ResolvingRestack { return ResolvingRestack{Conflict: c} }
 
 // A resolution goes straight on when no automated review has read the
-// branch, or when it goes back to Reviewing, which reads it anyway. Otherwise
+// branch, when it goes back to Reviewing, which reads it anyway, or when the
+// branch holds only what git makes of the task's work by itself. Otherwise
 // JudgingResolution judges it first.
 func (r Resolving) Resolved(Resolved) BaseChecked { return r.Then }
 func (r Resolving) ResolvedAfterReview(Resolved) JudgingResolution {
@@ -222,10 +223,11 @@ func (ResolvingRestack) ResolvedAfterReview(Resolved) JudgingResolution {
 // The resolution needs no review: the task goes on to where it was going.
 func (j JudgingResolution) NoReview(ResolutionJudged) BaseChecked { return j.Then }
 
-// The resolution needs a review: a pass starts, which runs at least one
-// review, as WithUser.ReviewAsked's does. The resolution changed the branch's
-// own work, so every check runs first, and AllHeldForReview sends the task to
-// the review once they hold.
+// The resolution needs a review, or the branch's own work changed while it was
+// judged: a pass starts, which runs at least one review, as
+// WithUser.ReviewAsked's does. The resolution changed the branch's own work, so
+// every check runs first, and AllHeldForReview sends the task to the review once
+// they hold.
 func (JudgingResolution) NeedsReview(ResolutionJudged) GatheringEvidence {
 	return GatheringEvidence{ReviewOwed: true}
 }

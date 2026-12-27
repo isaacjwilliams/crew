@@ -961,16 +961,15 @@ func TestDriverTellsACallItsAnswerFromBeforeAConflict(t *testing.T) {
 // whole prompt.
 func TestDriverTellsACallItsAnswerAfterAResolutionThatNeedsNoReview(t *testing.T) {
 	gathering := worker.GatheringEvidence{}
-	// JudgingResolution has no reading yet, and Resolving's never leads there, so the
-	// test gives them theirs. GatheringEvidence's own needs a brief with criteria and
-	// evidence.
+	// The steps' own readings need a conflict on the branch, a review of it, and a brief
+	// with criteria and evidence.
 	swapReading(t, func(s worker.Resolving) reading {
 		return readAs(func(r worker.Resolved) stepMove {
-			return stepMove{"ResolvedAfterReview", s.ResolvedAfterReview(r)}
+			return stepMove{moveResolvedAfterReview, s.ResolvedAfterReview(r)}
 		})
 	})
 	swapReading(t, func(s worker.JudgingResolution) reading {
-		return readAs(func(r worker.ResolutionJudged) stepMove { return stepMove{"NoReview", s.NoReview(r)} })
+		return readAs(func(r worker.ResolutionJudged) stepMove { return stepMove{moveNoReview, s.NoReview(r)} })
 	})
 	swapReading(t, func(s worker.GatheringEvidence) reading {
 		return readAs(func(r worker.Gathered) stepMove { return stepMove{"AllHeld", s.AllHeld(r)} })
@@ -1017,7 +1016,7 @@ func (f testCrew) judgesAConflict(t *testing.T, task Task, step worker.BaseCheck
 // own, and makes the move verdict.
 func (f testCrew) judges(t *testing.T, task Task, judging worker.JudgingResolution, verdict string) {
 	t.Helper()
-	f.moves(t, task, "ResolvedAfterReview", judging)
+	f.moves(t, task, moveResolvedAfterReview, judging)
 	f.asksAndIsAnswered(t, task, judging, "Is it trivial?", "Yes.")
 	next := worker.Step(judging.NoReview(worker.ResolutionJudged{}))
 	if verdict == moveNeedsReview {
