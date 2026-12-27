@@ -18,7 +18,7 @@ import (
 //     waits for a person (waitsForSomeone).
 //
 // A task that's with the user waits for a person at once when its PR can't follow, if it
-// was built on no task's branch and nobody has moved its branch since (followBase).
+// was built on no task's branch and nobody has moved its branch since (baseMove).
 type givenBase struct {
 	since []Item // the bases given since the branch was last known to be on its base, oldest first
 	// parent is the task whose branch it was built on then, if it was stacked on one.
@@ -186,6 +186,18 @@ func (g *givenBase) moveTo(base, onto string) string {
 	return fmt.Sprintf("the task's base is %s now, and the branch doesn't start there: move it onto %s, keeping only the task's own commits, which come after %s", base, onto, g.first().Start)
 }
 
+// foundOnBase says whether t's branch turns out to be on the base g, or on its own base
+// when g is nil, with the task's records yet to say so. start is where t's own commits
+// start then, or empty when only the base is to be settled.
+func (idx Branches) foundOnBase(t Task, g *givenBase, repo string) (start string, found bool) {
+	if g != nil && !idx.nothingToLeave(t, g, repo) {
+		start = idx.startAfterCall(t, g, repo)
+		return start, start != ""
+	}
+	start = idx.restackedOnto(t, repo)
+	return start, g != nil || start != ""
+}
+
 // settleGivenBase settles the base someone gave the task, if its branch is there: it
 // records where the branch starts, and that it followed the base. From then on,
 // whatever the new parent's branch drops, in a squash merge say, takes only a clean
@@ -201,16 +213,16 @@ func (d driver) settleGivenBase(p *Project) (*givenBase, error) {
 		return nil, err
 	}
 	g := idx.givenBase(t, records, repo)
-	var start string
-	if g == nil || idx.nothingToLeave(t, g, repo) {
-		start = idx.restackedOnto(t, repo)
-	} else if start = idx.startAfterCall(t, g, repo); start == "" {
+	start, found := idx.foundOnBase(t, g, repo)
+	switch {
+	case !found && g == nil:
+		return nil, nil
+	case !found:
 		return g, d.noteFirstStart(g)
 	}
 	// With no base to follow (g is nil), one can still be open: crew set recorded it and
-	// never set it, or it was cleared. It's settled only if the branch was just found on
-	// the task's base.
-	if followed := followedBase(records); followed != nil && (g != nil || start != "") {
+	// never set it, or it was cleared.
+	if followed := followedBase(records); followed != nil {
 		// Settle it before the task's base is recorded. That can change the base, and a
 		// driver stopped in between would leave an older one given open, for a second call.
 		err := d.record("on its base", func(add func(Payload) Record) error {
