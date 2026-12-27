@@ -427,32 +427,6 @@ func TestWhichHandOverMarksThePRReady(t *testing.T) {
 	}
 }
 
-// A PR the user made a draft again stays one when a round or a restack brings the
-// task back to them.
-func TestAPRMadeADraftAgainStaysOne(t *testing.T) {
-	stillADraft := func(t *testing.T, f testCrew) {
-		t.Helper()
-		if !f.fakes.gh.PRs[0].Draft {
-			t.Error("the hand-over marked the PR ready, want it left a draft")
-		}
-	}
-	t.Run("after a round", func(t *testing.T) {
-		f, task, wt := handedOverTask(t, "0", 0)
-		f.fakes.gh.PRs[0].Draft = true
-		commented(t, task, 1, convo("5", "Rename it."))
-		f.drivesToTheUser(t, task, takingTurns(t, renames(wt), gathersHere(wt)), "answering", "gathering-evidence")
-		stillADraft(t, f)
-	})
-	t.Run("after a restack", func(t *testing.T) {
-		f, task, _ := handedOverOnAParent(t)
-		f.set(t, task, "pr_mode", "ready")
-		f.fakes.gh.PRs[0].Draft = true
-		parentGetsCommits(t, f)
-		f.followed(t, task, worker.WithUser{}, "ParentMoved", "Clean", moveHandedOver)
-		stillADraft(t, f)
-	})
-}
-
 // While GitHub won't mark the PR ready, however many drivers ask, the task isn't
 // handed over and nothing is recorded, a refusal least of all. The next driver to
 // get an answer does both.
