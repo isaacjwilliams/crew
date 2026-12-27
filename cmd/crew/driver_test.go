@@ -39,6 +39,7 @@ type watchedAgent struct {
 	interrupt func() error           // in place of each call's Interrupt
 	running   bool
 	left      bool // the newest call's driver died while it ran (leavesNextCall)
+	sent      int  // how many messages crew has sent into the newest call
 }
 
 type watchedCall struct {
@@ -76,7 +77,7 @@ func (a *watchedAgent) Start(spec agent.Spec) (agent.Call, error) {
 	a.started = append(a.started, spec)
 	call, err := a.Fake.Start(spec)
 	a.running = err == nil
-	a.call, a.exited = call, make(chan struct{})
+	a.call, a.exited, a.sent = call, make(chan struct{}), 0
 	return watchedCall{call, a, a.exited}, err
 }
 
@@ -102,6 +103,11 @@ func (c watchedCall) Wait() error {
 		return c.a.exit(err)
 	}
 	return err
+}
+
+func (c watchedCall) Send(text string) (string, error) {
+	c.a.sent++
+	return c.Call.Send(text)
 }
 
 func (c watchedCall) Interrupt() error {
@@ -339,7 +345,7 @@ func TestDriverRecordsACallBeforeItStarts(t *testing.T) {
 		{Role: agent.Observer, Fresh: true, Model: agent.Light, Effort: "high", Fingerprint: string(agent.Observer), Host: "here"},
 		{Role: agent.Implementer, Fresh: true, Worker: true, Model: "opus", Effort: "high", Fingerprint: string(agent.Implementer), Host: "here"},
 	}
-	if !slices.Equal(calls, want) {
+	if !reflect.DeepEqual(calls, want) {
 		t.Errorf("the calls on record are %+v, want %+v", calls, want)
 	}
 }

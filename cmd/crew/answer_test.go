@@ -260,6 +260,8 @@ func (a *scripted) CloseInput() error {
 
 func (a *scripted) Wait() error { <-a.closed; return nil }
 
+func (a *scripted) Interrupt() error { return nil }
+
 // A call's input closes once a turn has ended and no background work runs. The
 // last turn's return counts, even one that ends after that.
 func TestLastReturnWaitsForBackgroundWork(t *testing.T) {
@@ -276,9 +278,9 @@ func TestLastReturnWaitsForBackgroundWork(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) { // the call's exit comes before the next poll
 				a := &scripted{reads: c.reads, closed: make(chan struct{})}
-				last, _, _ := lastReturn(a, a, agent.Spec{}, nil, nil)
-				if a.closedAfter != c.closedAfter || !reflect.DeepEqual(last, &c.want.Return) {
-					t.Errorf("the input closed after %d reads and the call returned %+v, want %d and %+v", a.closedAfter, last, c.closedAfter, c.want)
+				said, _, _ := lastReturn(a, a, agent.Spec{}, nil, nil)
+				if a.closedAfter != c.closedAfter || !reflect.DeepEqual(said.last, &c.want.Return) {
+					t.Errorf("the input closed after %d reads and the call returned %+v, want %d and %+v", a.closedAfter, said.last, c.closedAfter, c.want)
 				}
 			})
 		})
@@ -322,10 +324,10 @@ func TestLastReturnKeepsTheTotalsBeforeATurnWithNone(t *testing.T) {
 	second := agent.TurnEnded{Return: agent.Return{Turns: 2, Usage: none}}
 	synctest.Test(t, func(t *testing.T) {
 		a := &scripted{reads: [][]agent.Event{{working, first}, {idle}, {second}}, closed: make(chan struct{})}
-		last, _, _ := lastReturn(a, a, agent.Spec{}, nil, nil)
+		said, _, _ := lastReturn(a, a, agent.Spec{}, nil, nil)
 		want := agent.Return{Turns: 2, Usage: spent}
-		if !reflect.DeepEqual(last, &want) {
-			t.Errorf("the call returned %+v, want %+v", last, want)
+		if !reflect.DeepEqual(said.last, &want) {
+			t.Errorf("the call returned %+v, want %+v", said.last, want)
 		}
 	})
 }
@@ -362,5 +364,37 @@ func nothingLeftIn(t *testing.T, dir string) {
 	}
 	for _, f := range left {
 		t.Errorf("%s was left in %s", f.Name(), dir)
+	}
+}
+
+// What a call has taken in shows in its output: its prompt, once it uses a tool or ends a
+// turn that ran on the prompt, and each message, as it says so. Later reads keep both.
+func TestCallOutputKeepsWhatTheCallTookIn(t *testing.T) {
+	ended := func(err error) agent.Event { return agent.TurnEnded{Return: agent.Return{Err: err}} }
+	for name, c := range map[string]struct {
+		reads      [][]agent.Event
+		tookPrompt bool
+		taken      []string
+	}{
+		"its turn only began":             {reads: [][]agent.Event{{agent.TurnBegan{}, agent.Queued{ID: "a"}}}},
+		"it used a tool":                  {reads: [][]agent.Event{{agent.TurnBegan{}, agent.ToolCall{}}, {}}, tookPrompt: true},
+		"its turn returned":               {reads: [][]agent.Event{{ended(nil)}}, tookPrompt: true},
+		"its turn gave no result":         {reads: [][]agent.Event{{ended(agent.ErrNoResult)}}, tookPrompt: true},
+		"its turn was interrupted":        {reads: [][]agent.Event{{ended(agent.ErrInterrupted)}}, tookPrompt: true},
+		"its turn met a usage limit":      {reads: [][]agent.Event{{ended(agent.UsageLimit{})}}},
+		"it took in messages, in 2 reads": {reads: [][]agent.Event{{agent.Taken{ID: "a"}}, {agent.Taken{ID: "b"}}}, taken: []string{"a", "b"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := &scripted{reads: c.reads}
+			var said callOutput
+			for range c.reads {
+				if err := said.read(a, agent.Spec{}, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if said.tookPrompt != c.tookPrompt || !slices.Equal(said.taken, c.taken) {
+				t.Errorf("the call took its prompt in: %v, and the messages %q, want %v and %q", said.tookPrompt, said.taken, c.tookPrompt, c.taken)
+			}
+		})
 	}
 }

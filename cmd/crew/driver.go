@@ -29,6 +29,10 @@ type driver struct {
 	// onStop, unless it's nil, ends what runs beside the task's call, a review's Codex,
 	// as soon as a stop holds the task. runReviewers sets it.
 	onStop func()
+	// workersCall is the call of the worker's that runs now, or nil while none does or
+	// a side call runs. run and awaitCall each set it in their own copy of the driver,
+	// so it's gone once they return.
+	workersCall *workersCall
 	// waitsOn is what the task waits on, or "" when crew doesn't know. drive sets it
 	// once no step can be run, and a stop once it has picked up a call. Only a stop
 	// that's refused reads it, for its reply (notHeld).
@@ -55,7 +59,7 @@ const byCrewDrive = "crew drive"
 // driver tries again. A worktree it can't make here is such a wait.
 //
 // While it runs, it carries out what commands ask of it (steer), between calls. A
-// stop doesn't wait for that: it ends the call that runs (heedStop). The driver exits
+// stop doesn't wait for that: it ends the call that runs (heedOrders). The driver exits
 // only once it has answered them all.
 func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 	held, err := c.driverLock(t)
@@ -142,10 +146,20 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 		}
 		return false, d.lastMove(p)
 	}
-	if worksInWorktree(p) {
+	lacks, err := d.lacksWorktree(p)
+	if err != nil {
+		return false, err
+	}
+	if lacks {
 		if err := d.needWorktree(); err != nil {
 			return false, err
 		}
+		// drive's first sync had no worktree to push from. A restack crew was stopped in
+		// is settled first: the branch here may be the older one.
+		if _, restacking := openRestack(p.records); !restacking {
+			d.syncWithOrigin()
+		}
+		return false, nil
 	}
 	// Before anything the step does: its call starts in the worktree the restack
 	// left, and crew's own moves read the branch.
@@ -380,12 +394,17 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 // is what the step it enters has to know, if anything. also is what else the move
 // puts on record.
 func (d driver) ownMove(step worker.Step, next stepMove, why string, also ...Payload) error {
-	return d.ownMoveWith(step, next, why, func(add func(Payload) Record) error {
-		for _, p := range also {
+	return d.ownMoveWith(step, next, why, adding(also))
+}
+
+// adding has a write add each of payloads, for a move to put them on record with it.
+func adding(payloads []Payload) func(add func(Payload) Record) error {
+	return func(add func(Payload) Record) error {
+		for _, p := range payloads {
 			add(p)
 		}
 		return nil
-	})
+	}
 }
 
 // ownMoveWith is ownMove with what alongside adds, in the same commit before the

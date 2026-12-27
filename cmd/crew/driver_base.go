@@ -125,8 +125,8 @@ func (d driver) lockAndSettleRestack() error {
 // whether a base check or crew restack was making it. It keeps a rebase that was
 // made, and records the task's base for it. When none was, the branch is where it
 // was, and putOnBase makes the rebase if it's still due. The worktree is on a
-// branch again, or settleRestack fails. Call it with the task's worktree lock
-// held, and without the ledger lock.
+// branch again, or settleRestack fails, as when the restack waits for a person.
+// Call it with the task's worktree lock held, and without the ledger lock.
 func (d driver) settleRestack(p *Project) error {
 	records, err := d.task.Records()
 	if err != nil {
@@ -147,7 +147,16 @@ func (d driver) settleRestack(p *Project) error {
 	if !p.worktreeHere(d.task) {
 		return fail("crew was stopped in %s's restack, and can settle it only in the task's own worktree, %s: check that it's there, and that the task file names it", id, wt)
 	}
-	rebased, pushed, err := takeRebase(d.task, wt, stopped, d.fetch())
+	unfetched := d.fetch()
+	// A worktree still on no branch is as the stop left it, so only the record says
+	// where the branches should be. One on a branch may hold work made since, which
+	// takeRebase checks for.
+	if detached(wt) {
+		if err := d.checkStoppedRestack(p.Repo(), stopped); err != nil {
+			return err
+		}
+	}
+	rebased, pushed, err := takeRebase(d.task, wt, stopped, unfetched)
 	if err != nil {
 		return err
 	}

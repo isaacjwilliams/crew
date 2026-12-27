@@ -73,8 +73,8 @@ func TestRecordsComeAfterOnlyOnesOnFile(t *testing.T) {
 }
 
 // A call comes after the step it was made in, and its end and the next step,
-// added together, come after it in turn. A question says nothing of it. An
-// automated review says what it comes after too.
+// added together, come after it in turn. A question says nothing of it, and nor does
+// a followup without a note. An automated review and a note say what they come after too.
 func TestAddedRecordsComeAfterTheDriversLast(t *testing.T) {
 	task := learnTask(t, "## Log\n")
 	step := add(t, task, Record{Payload: &Stepped{Step: "observing", Move: "Under"}})
@@ -86,8 +86,10 @@ func TestAddedRecordsComeAfterTheDriversLast(t *testing.T) {
 	if err := task.AddRecords(end, asked, next); err != nil {
 		t.Fatal(err)
 	}
-	add(t, task, Record{Payload: &AutomatedReview{Number: 1, Reviewers: []string{reviewerClaude}}})
-	want := [][]string{nil, {step.ID}, {call.ID}, nil, {end.ID}, {next.ID}}
+	review := add(t, task, Record{Payload: &AutomatedReview{Number: 1, Reviewers: []string{reviewerClaude}}})
+	add(t, task, Record{Payload: &FollowedUp{}})
+	add(t, task, Record{Payload: &FollowedUp{Note: testNote}})
+	want := [][]string{nil, {step.ID}, {call.ID}, nil, {end.ID}, {next.ID}, nil, {review.ID}}
 	for i, r := range recordsAfter(t, task, 0) {
 		if !slices.Equal(r.After, want[i]) {
 			t.Errorf("record %d comes after %q, want %q", i+1, r.After, want[i])

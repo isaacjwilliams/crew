@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -173,15 +174,10 @@ func TestDriverMakesAMissingWorktreeOnTheBranchHere(t *testing.T) {
 		wantHere, wantOnOrigin string
 		says                   string // drive.log's words for a person, when the two diverged
 	}{
-		"behind origin's":            {task: inStep, theirs: true, wantHere: originsWas, wantOnOrigin: originsWas},
-		"with a commit origin lacks": {task: inStep, ours: true, wantHere: oursWas, wantOnOrigin: oursWas},
-		"a spike's, with a commit":   {task: func(t *testing.T, f testCrew) Task { return f.spikeAt(t) }, ours: true, wantHere: oursWas, wantOnOrigin: noBranch},
-		"gone a different way":       {task: inStep, ours: true, theirs: true, wantHere: oursWas, wantOnOrigin: originsWas, says: "waits on a person: " + testBranch + " here and on origin differ"},
-		"gone a different way, with a restack stopped": {task: func(t *testing.T, f testCrew) Task {
-			task := inStep(t, f)
-			add(t, task, Record{Payload: &Restack{Reason: "r", Branch: testBranch, From: "f", Base: "b", Cut: "c", Onto: "o", NewBase: "n"}})
-			return task
-		}, ours: true, theirs: true, wantHere: oursWas, wantOnOrigin: originsWas, says: "Or crew pushed it, in a restack it was stopped in"},
+		"behind origin's":             {task: inStep, theirs: true, wantHere: originsWas, wantOnOrigin: originsWas},
+		"with a commit origin lacks":  {task: inStep, ours: true, wantHere: oursWas, wantOnOrigin: oursWas},
+		"a spike's, with a commit":    {task: func(t *testing.T, f testCrew) Task { return f.spikeAt(t) }, ours: true, wantHere: oursWas, wantOnOrigin: noBranch},
+		"gone a different way":        {task: inStep, ours: true, theirs: true, wantHere: oursWas, wantOnOrigin: originsWas, says: "waits on a person: " + testBranch + " here and on origin differ"},
 		"with its worktree key empty": {task: inStep, theirs: true, noKey: true, wantHere: originsWas, wantOnOrigin: originsWas},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -269,6 +265,65 @@ func TestARestingTaskThatMovedHereGetsItsWorktreeWithItsNextMove(t *testing.T) {
 				t.Errorf("the task made the moves %q, want %s first; drive.log holds\n%s", steps, c.move, f.driveLog(t))
 			}
 		})
+	}
+}
+
+// Commits origin lacks go there from the task's finished worktree, which the driver
+// makes for them even while the task rests. Until it can, they stay here.
+func TestDriverPushesOnlyFromAFinishedWorktree(t *testing.T) {
+	for name, c := range map[string]struct {
+		step     func(was string) worker.Step // was: the branch's tip before its last commit
+		conflict bool                         // origin gets nothing past was
+	}{
+		"at work": {step: func(string) worker.Step { return worker.AddressingObserver{} }},
+		"resting": {step: func(string) worker.Step { return worker.WithUser{} }},
+		"held by a question, with a conflict unsettled": {step: func(was string) worker.Step {
+			conflict := worker.Conflict{Was: worker.Commit(was)}
+			return worker.Blocked{Question: "q1", Then: worker.Resolving{Conflict: conflict, Then: worker.Observing{}}}
+		}, conflict: true},
+	} {
+		for _, setUpFails := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, first setup fails: %v", name, setUpFails), func(t *testing.T) {
+				f := newTestCrew(t, "git")
+				task := f.task(t)
+				was := gitRepo{t, f.worktree()}.commit("before", "a.txt", "a")
+				ours := gitRepo{t, f.worktree()}.commit("ours", "ours.txt", "ours")
+				f.enter(t, task, c.step(was))
+				f.losesItsFolder(t)
+				pushedFrom := filepath.Join(t.TempDir(), "pushed-from")
+				gitHook(t, f.repo, "pre-push", "pwd >>"+pushedFrom)
+				origins := f.originsBranch(t)
+
+				if setUpFails {
+					gitHook(t, f.repo, "post-checkout", "exit 1")
+					for range 2 { // with no worktree, then with one whose setup failed
+						f.drives(t, task)
+						if here := (gitRepo{t, f.repo}).git("rev-parse", testBranch); here != ours || f.originsBranch(t) != origins || exists(pushedFrom) {
+							t.Fatalf("with no finished worktree, the branch is at %s here and %s on origin, want both left at %s and %s", here, f.originsBranch(t), ours, origins)
+						}
+						if log := f.driveLog(t); !strings.Contains(log, "has commits origin lacks, which wait for the task's worktree") {
+							t.Fatalf("drive.log doesn't say that the commits wait:\n%s", log)
+						}
+					}
+					if err := os.Remove(filepath.Join(f.repo, ".git", "hooks", "post-checkout")); err != nil {
+						t.Fatal(err)
+					}
+				}
+
+				f.drives(t, task, agenttest.Returns(asks))
+				f.wantWorktree(t, task, ours)
+				want := ours
+				if c.conflict {
+					want = was
+				}
+				if at := f.originsBranch(t); at != want {
+					t.Errorf("origin's branch is at %s, want %s; drive.log holds\n%s", at, want, f.driveLog(t))
+				}
+				if from, _ := os.ReadFile(pushedFrom); string(from) != f.worktree()+"\n" {
+					t.Errorf("crew pushed from %q, want one push, from %s", from, f.worktree())
+				}
+			})
+		}
 	}
 }
 

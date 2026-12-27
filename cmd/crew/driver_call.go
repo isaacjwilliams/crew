@@ -32,7 +32,7 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 	called := &Called{
 		Step:        p.entry.ID,
 		Role:        asks.Role,
-		Worker:      asks.Session == worker.WorkerSession,
+		Worker:      callsWorker(step),
 		Model:       cmp.Or(asks.Model, d.task.Model()),
 		Effort:      d.task.Effort(),
 		Fingerprint: d.agent.Fingerprint(asks.Role),
@@ -42,6 +42,7 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 	}
 	// The session is chosen by the call's other fields, set above.
 	called.Session, called.Fresh = d.sessionFor(p.records, *called)
+	called.Notes = notesFor(p.records, *called)
 	prompt, err := d.callPrompt(p.records, step, *called, tried)
 	if err != nil {
 		return err
@@ -68,7 +69,7 @@ func (d driver) call(p taskPlace, step worker.Caller, read reading) error {
 	spec := d.spec(call)
 	spec.Prompt, spec.Schema = prompt, asks.Schema
 	d.react(p)
-	ended, got, err := d.run(spec, read)
+	ended, got, err := d.run(call, spec, read)
 	if err != nil {
 		return d.noEnd(step, call, err)
 	}
@@ -187,7 +188,7 @@ func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) 
 		return d.finishReviewer(p, s, call, ended, got)
 	}
 	inCopy := worksInCopy(*call.Called())
-	if inCopy || !ended.gaveReturn() || d.inbox.holdsStop() {
+	if inCopy || !ended.gaveReturn() || d.inbox.holdsStop(call.Called().Worker) {
 		if err := endAll(d.spec(call).Group); err != nil {
 			return d.noEnd(p.step, call, err)
 		}
@@ -244,40 +245,47 @@ func cantEndAll(err error) error {
 // that won't end (which no test can start), or an error.
 var endCallGroup = proc.Group.End
 
-// run starts the call spec describes, waits until it exits, and says how it
-// ended (reading.end), with what crew takes from its return. Once the task is
-// over, it ends the call without waiting for it to return (endIfOver). Once the user
-// stops the task, it interrupts the call and ends it (heedStop), and what the call
-// returned is dropped. A call that can't start has ended too: it failed. run fails
-// only when crew can't read what the call did, or can't end it, since then it can't
-// say how it ended.
-func (d driver) run(spec agent.Spec, read reading) (CallEnded, returned, error) {
+// run starts the call on record as called, which spec describes, waits until it exits,
+// and says how it ended (reading.end), with what crew takes from its return. It records
+// each note the call takes in (recordTaken). Once the task is over, it ends the call
+// without waiting for it to return (endIfOver). Once the user stops the task, it
+// interrupts the call and ends it (heedOrders), and what the call returned is dropped. A
+// call that can't start has ended too: it failed. run fails only when crew can't read
+// what the call did, can't record a note it took in, or can't end it: the next driver
+// then picks the call up.
+func (d driver) run(called Record, spec agent.Spec, read reading) (CallEnded, returned, error) {
 	call, err := d.start(spec)
 	if err != nil {
 		return CallEnded{Outcome: callFailed, Why: "it didn't start: " + err.Error()}, returned{}, nil
 	}
-	var endAt time.Time // when crew ends the call, once a stop has come
+	d.workersCall = newWorkersCall(called, call)
+	var stop *interruption // once a stop has come
 	var endErr error
-	last, crash, err := lastReturn(d.agent, call, spec, nil, func(said *callOutput) error {
+	said, crash, err := lastReturn(d.agent, call, spec, nil, func(said *callOutput) error {
 		if endErr = d.endIfOver(spec.Group); endErr != nil {
 			return endErr
 		}
-		if endAt.IsZero() && d.heedStop(func() bool { return d.isDone(spec, said) }) {
-			endAt = interrupt(call)
+		d.recordTaken(*said) // when it can't, it tries again at the next look
+		if stop == nil && d.heedOrders(func() bool { return d.isDone(spec, said) }) {
+			stop = interrupt(call, said)
 		}
-		if !endAt.IsZero() {
-			endErr = endInterrupted(spec.Group, said.progress, endAt)
+		if stop != nil {
+			endErr = stop.endCall(spec.Group, said)
 		}
 		return endErr
 	})
+	takenErr := d.recordTaken(said)
 	if endErr != nil {
 		return CallEnded{}, returned{}, endErr
 	}
 	if err != nil {
 		return CallEnded{}, returned{}, cantRead(spec, err)
 	}
-	ended, got := read.end(last, crash, spec)
-	if !endAt.IsZero() {
+	if takenErr != nil {
+		return CallEnded{}, returned{}, takenErr
+	}
+	ended, got := read.end(said.last, crash, spec)
+	if stop != nil {
 		stopped := stoppedByUser()
 		stopped.Turns, stopped.Usage, stopped.Exited = ended.Turns, ended.Usage, ended.Exited
 		return *stopped, returned{}, nil

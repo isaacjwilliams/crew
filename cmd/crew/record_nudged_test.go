@@ -46,3 +46,19 @@ func TestWorkerMovedOnWithNoKnownHead(t *testing.T) {
 		t.Errorf("WorkerMovedOn with no known head = %q, %v; want none", by, err)
 	}
 }
+
+// A note counts as the worker moving on only once a call took it in.
+func TestWorkerMovedOnOnlyOnceItsNoteArrives(t *testing.T) {
+	task := learnTask(t, "## Log\n")
+	recordAt(t, task, 10, &Nudged{Head: "aaa1111"})
+	step := add(t, task, Record{Payload: &Stepped{Step: "implementing", Move: "dispatch"}})
+	call := add(t, task, Record{Payload: &Called{Step: step.ID, Session: "s1", Worker: true, Host: "tower"}})
+	note := add(t, task, Record{Payload: &FollowedUp{Note: "Go on.", Call: call.ID}})
+	if by, err := task.WorkerMovedOn("aaa1111"); err != nil || by != "" {
+		t.Errorf("WorkerMovedOn while the note waits = %q, %v; want none", by, err)
+	}
+	add(t, task, Record{Payload: &FollowedUp{Delivers: note.ID, Call: call.ID}})
+	if by, err := task.WorkerMovedOn("aaa1111"); err != nil || by != "a followup to its worker" {
+		t.Errorf("WorkerMovedOn once a call took the note in = %q, %v; want the followup", by, err)
+	}
+}

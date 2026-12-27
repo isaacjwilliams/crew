@@ -48,9 +48,9 @@ func (d driver) listenOnly(t *testing.T) net.Listener {
 	return listener
 }
 
-func (d driver) mustGive(t *testing.T, do string) givenOrder {
+func (d driver) mustGive(t *testing.T, do string, note ...string) givenOrder {
 	t.Helper()
-	g, err := d.give(d.task, order{do}, time.Now().Add(10*time.Second))
+	g, err := d.give(d.task, order{Do: do, Note: strings.Join(note, "")}, time.Now().Add(10*time.Second))
 	if err != nil {
 		t.Fatalf("%s: %v", do, err)
 	}
@@ -94,7 +94,7 @@ func TestADriverAnswersEachOrderInTurn(t *testing.T) {
 
 func TestNoDriverTakesAnOrderWhenNoneListens(t *testing.T) {
 	d := socketDriver(t, t.TempDir())
-	if _, err := d.give(d.task, order{"anything"}, time.Now().Add(10*time.Second)); err != errNotTaken {
+	if _, err := d.give(d.task, order{Do: "anything"}, time.Now().Add(10*time.Second)); err != errNotTaken {
 		t.Errorf("give fails with %v, want %v", err, errNotTaken)
 	}
 }
@@ -102,7 +102,7 @@ func TestNoDriverTakesAnOrderWhenNoneListens(t *testing.T) {
 func TestAStuckDriverDoesntTakeAnOrder(t *testing.T) {
 	d := socketDriver(t, t.TempDir())
 	d.listenOnly(t)
-	if _, err := d.give(d.task, order{"anything"}, time.Now().Add(20*time.Millisecond)); err != errNotTaken {
+	if _, err := d.give(d.task, order{Do: "anything"}, time.Now().Add(20*time.Millisecond)); err != errNotTaken {
 		t.Errorf("give fails with %v, want %v", err, errNotTaken)
 	}
 }
@@ -118,7 +118,7 @@ func TestADriverThatWakesUpDropsAnOrderItsCommandGaveUpOn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	json.NewEncoder(command).Encode(order{"late"})
+	json.NewEncoder(command).Encode(order{Do: "late"})
 	command.Close()
 
 	in := newInbox(listener)
@@ -135,7 +135,7 @@ func halfGiven(t *testing.T, in *inbox) (command net.Conn, lines *json.Decoder) 
 	command, conn := net.Pipe()
 	t.Cleanup(func() { command.Close() })
 	go in.receive(conn)
-	json.NewEncoder(command).Encode(order{doStop})
+	json.NewEncoder(command).Encode(order{Do: doStop})
 	lines = json.NewDecoder(command)
 	if err := lines.Decode(&orderReply{}); err != nil {
 		t.Fatalf("the driver doesn't say it has the order: %v", err)
@@ -159,7 +159,7 @@ func TestACommandThatCantSayItKnowsGivesUp(t *testing.T) {
 		json.NewEncoder(conn).Encode(orderReply{}) // the driver has it
 		conn.Close()
 	}()
-	if handOverOrder(order{"anything"}, command, json.NewDecoder(command)) == nil {
+	if handOverOrder(order{Do: "anything"}, command, json.NewDecoder(command)) == nil {
 		t.Error("the command takes its order for taken")
 	}
 }
@@ -194,13 +194,13 @@ func TestADriverFindsAStopBehindAnotherOrder(t *testing.T) {
 	d := socketDriver(t, t.TempDir())
 	in := d.mustListen(t)
 	d.mustGive(t, doRelease)
-	if in.holdsStop() {
+	if in.holdsStop(false) {
 		t.Error("the driver takes a release for a stop")
 	}
 	synctest.Test(t, func(t *testing.T) {
 		command, _ := halfGiven(t, in)
 		looked := make(chan bool, 1)
-		go func() { looked <- in.holdsStop() }()
+		go func() { looked <- in.holdsStop(false) }()
 		synctest.Wait()
 		if len(looked) > 0 {
 			t.Fatal("the driver didn't wait for the stop's command")
@@ -210,6 +210,29 @@ func TestADriverFindsAStopBehindAnotherOrder(t *testing.T) {
 			t.Error("the driver doesn't find the stop behind the release")
 		}
 	})
+}
+
+// To a driver that looks for a stop, a note now is one only while the worker's call runs,
+// and stays one once its note is on record. Only that order's note is taken out then.
+func TestADriverTakesANoteNowForAStopOfTheWorkersCall(t *testing.T) {
+	d := socketDriver(t, t.TempDir())
+	in := d.mustListen(t)
+	d.mustGive(t, doNow, "first")
+	d.mustGive(t, doNow, "second")
+	in.noteRecorded()
+	if !in.holdsStop(true) {
+		t.Error("the driver doesn't take a note now for a stop of the worker's call")
+	}
+	if in.holdsStop(false) {
+		t.Error("the driver takes a note now for a stop of a side call")
+	}
+	for _, want := range []string{"", "second"} {
+		in.wantNext(t, doNow)
+		if o, _ := in.next(); o.Note != want {
+			t.Errorf("the order's note is %q, want %q", o.Note, want)
+		}
+		in.answerNext("", nil)
+	}
 }
 
 // An order wakes a driver that sleeps, once: its next sleep lasts its time, even with
@@ -243,7 +266,7 @@ func TestAnExitedDriverTakesNoOrder(t *testing.T) {
 	command, conn := net.Pipe()
 	defer command.Close()
 	go in.receive(conn)
-	json.NewEncoder(command).Encode(order{"too late"})
+	json.NewEncoder(command).Encode(order{Do: "too late"})
 	if err := json.NewDecoder(command).Decode(&orderReply{}); err == nil {
 		t.Error("the driver says it has the order")
 	}
@@ -316,7 +339,7 @@ func TestACommandGivesNoOrderToAnotherUsersSocket(t *testing.T) {
 	t.Cleanup(func() { userID = before })
 	userID = func() int { return before() + 1 } // so the socket is another user's
 
-	if _, err := d.give(d.task, order{"anything"}, time.Now().Add(10*time.Second)); err != errNotTaken {
+	if _, err := d.give(d.task, order{Do: "anything"}, time.Now().Add(10*time.Second)); err != errNotTaken {
 		t.Errorf("give fails with %v, want %v", err, errNotTaken)
 	}
 	if !in.closeIfEmpty() {
