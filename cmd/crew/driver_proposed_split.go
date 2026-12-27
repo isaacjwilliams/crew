@@ -195,11 +195,9 @@ func takenQuestion(d driver, chosen string) (Question, error) {
 	text := []string{open, "What the user said, " + quotedFrom(cm.UserComment)}
 	// A change they want to the pieces may be in another comment, such as an inline one
 	// beside the review that takes them.
-	for _, round := range roundsInHand(records, worker.Answering{}) {
-		for _, other := range round.Comments {
-			if other.key() != chosen && other.Text != "" {
-				text = append(text, "They also said, "+quotedFrom(other))
-			}
+	for _, other := range commentsInHand(records) {
+		if other.key() != chosen && other.Text != "" {
+			text = append(text, "They also said, "+quotedFrom(other))
 		}
 	}
 	for i, piece := range p.Pieces {
