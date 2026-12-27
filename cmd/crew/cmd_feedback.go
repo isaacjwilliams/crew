@@ -832,8 +832,9 @@ func (p *Project) addReaction(cm ghComment, content string) error {
 	return err
 }
 
-// summaryMarker tags the automated-review summary a worker posts on its PR with
-// the newest review it covers, so crew review-summary can find it again.
+// summaryMarker tags an automated-review summary on a PR with one of the reviews it
+// covers, so crew can find it again: the newest in one a worker posts with crew
+// review-summary, and the pass's first in one the driver posts (postSummary).
 func summaryMarker(review int) string {
 	return fmt.Sprintf("<!-- crew review-summary: review %d -->", review)
 }

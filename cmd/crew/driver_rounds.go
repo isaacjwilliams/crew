@@ -64,10 +64,16 @@ func roundsInHand(records []Record, step worker.Step) []ReviewRound {
 	for i, e := range slices.Backward(entries) {
 		s := e.Stepped()
 		if s.Step == step.Name() && s.Round != 0 {
-			return roundsBetween(records, step, takenUpThrough(entries[:i], step), s.Round)
+			return roundsTakenUp(records, entries[:i], step, s.Round)
 		}
 	}
 	return nil
+}
+
+// roundsTakenUp are the rounds that a move into step naming round took up, after the
+// stepped records in before.
+func roundsTakenUp(records, before []Record, step worker.Step, round int) []ReviewRound {
+	return roundsBetween(records, step, takenUpThrough(before, step), round)
 }
 
 // takenUpThrough is the number of the round up to which entries, stepped records,
