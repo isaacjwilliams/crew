@@ -250,16 +250,16 @@ func TestHowAPassEnded(t *testing.T) {
 	}
 }
 
-// The summary of a clean pass counts the commits no review has read. It lists the fixes no review
+// The summary of a clean pass counts the commits no review has read. It lists the commits no review
 // has read only where the PR's body doesn't, and otherwise says that the body does.
-func TestPassSummaryTellsOfTheFixesNoReviewRead(t *testing.T) {
-	fix := func(subject string) unreadFix { return unreadFix{commit: "abc12345", subject: subject} }
-	one, two := unreadFixes{review: 1, fixes: []unreadFix{fix("Guard it")}}, unreadFixes{review: 1, fixes: []unreadFix{fix("Guard it"), fix("Sort it")}}
+func TestPassSummaryTellsOfTheCommitsNoReviewRead(t *testing.T) {
+	fix := func(subject string) unreadCommit { return unreadCommit{commit: "abc12345", subject: subject} }
+	one, two := unreadWork{review: 1, commits: []unreadCommit{fix("Guard it")}}, unreadWork{review: 1, commits: []unreadCommit{fix("Guard it"), fix("Sort it")}}
 	const ran = "## Automated review\n\n1 automated review ran on this PR. It was by a Claude reviewer. It read the whole PR. "
 	fixedOne := "\n\n**Fixed**\n- [must fix] a nil map (abc1234)\n"
 	for name, c := range map[string]struct {
 		found  []testFinding
-		unread unreadFixes
+		unread unreadWork
 		place  unreadPlace
 		want   string
 	}{
@@ -277,7 +277,7 @@ func TestPassSummaryTellsOfTheFixesNoReviewRead(t *testing.T) {
 			b.t = t
 			b.review(wholePR(1, claude), c.found...)
 			p := passFrom(b.rs, 1, false)
-			p.afterHandOver, p.unread, p.unreadPlace = true, c.unread, c.place
+			p.afterHandOver, p.unread, p.listedIn = true, c.unread, c.place
 			if got, err := p.summary("main"); err != nil || got != ran+c.want {
 				t.Errorf("summary = %v\n%s\nwant\n%s", err, got, ran+c.want)
 			}

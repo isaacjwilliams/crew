@@ -22,11 +22,12 @@
      was ready: with no earlier summary to follow, that one opens "<N> automated reviews ran on
      this PR." When another pass followed, it says how that one ended in place of what this one
      left unread: "Review didn't settle after 3 reviews. Review 4 ran since. It came back clean."
-     It never says the PR isn't ready yet, since that pass is handed over too. What it says of
-     commits no review has read counts every one, a failed check's fix too: "The last came back
-     clean; 2 commits haven't been reviewed as they are now." It adds "The PR's description says
-     what automated review may not have read.", or, on a PR that follows its repo's own
-     conventions, ends with that, under "What automated review may not have read".
+     It never says the PR isn't ready yet: the PR has been handed over by the time the summary is
+     read. It counts every commit no review has read, a failed check's fix too: "The last came back
+     clean; 2 commits haven't been reviewed as they are now." The PR's description lists those
+     commits, so the summary points there: "The PR's description says what automated review may not
+     have read." On a PR that follows its repo's own conventions, the summary ends with the list
+     itself, under "What automated review may not have read".
 
      <N> counts every review in this pass, including one whose reviewers failed. When the record
      has a "Summary posted" line before this pass's reviews, open instead of the line below with

@@ -1,6 +1,6 @@
 package main
 
-// The fixes no automated review has read, which a hand-over names to the user: what the
+// The commits no automated review has read, which a hand-over names to the user: what the
 // branch holds that no review of the PR read, less what was made for CI or for comments,
 // or to bring the branch up to its base.
 
@@ -11,7 +11,7 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
-// An unreadPlace is where a hand-over names the fixes no review has read.
+// An unreadPlace is where a hand-over names the commits no review has read.
 type unreadPlace int
 
 const (
@@ -33,10 +33,10 @@ func unreadPlaceFor(p *Project) unreadPlace {
 	return inLeadsNews
 }
 
-// unreadFixes are the fixes on the PR that no automated review has read.
-type unreadFixes struct {
-	review int // the last review's number
-	fixes  []unreadFix
+// unreadWork is what a hand-over tells of the work no automated review has read.
+type unreadWork struct {
+	review  int // the last review's number
+	commits []unreadCommit
 	// unrecorded is a review recorded before crew kept what each one reads, when that
 	// leaves crew not knowing whether some of the branch's other commits have been read.
 	unrecorded int
@@ -48,101 +48,114 @@ type unreadFixes struct {
 	rebased bool
 }
 
-// An unreadFix is a commit no review has read, with the findings it fixed.
-type unreadFix struct {
+// An unreadCommit is a commit no review has read, with the findings it fixed.
+type unreadCommit struct {
 	commit, subject string
 	findings        []string
 }
 
-// unreadIn are the fixes on t's branch that no automated review of its PR has read. A
+// unreadIn is the work on t's branch that no automated review of its PR has read. A
 // review that no reviewer finished read nothing, so the one before it is the last. A PR
-// no review has read has none of these: all of it is unread. Nor has a task the driver
+// no review has read has nothing to tell apart: all of it is unread. Nor has a task the driver
 // never ran, which has no step on record to say what each commit was made for.
 //
 // Once crew cleanup has removed the branch, only the diagnosis is left to tell.
-func unreadIn(t Task, records []Record) (unreadFixes, error) {
+func unreadIn(t Task, records []Record) (unreadWork, error) {
+	since, ok := sinceLastReview(records)
+	if !ok {
+		return unreadWork{}, nil
+	}
+	unread := unreadWork{review: since.review.Number, diagnosis: since.diagnosis}
+	if t.Worktree() == "" {
+		return unread, nil
+	}
+	head, err := branchHead(t)
+	if err != nil {
+		return unreadWork{}, fmt.Errorf("crew couldn't read %s's branch: %w", t.ID(), err)
+	}
+	unread.rebased = !isAncestor(t.Worktree(), since.review.Head, head)
+
+	own, err := ownPatches(t, head, "--no-merges") // a merge brings the branch up to its base
+	if err != nil {
+		return unreadWork{}, err
+	}
+	read, unrecorded := patchesRead(records)
+	notRead := patchesNotIn(read, own)
+	if len(notRead) == 0 {
+		return unread, nil
+	}
+	forCIOrComments, err := madeForCIOrComments(t, since.steps, head)
+	if err != nil {
+		return unreadWork{}, err
+	}
+	var toName []Patch
+	for _, p := range patchesNotIn(forCIOrComments, notRead) {
+		// What came after the last review is unread whatever the earlier ones read.
+		if unrecorded > 0 && (unread.rebased || isAncestor(t.Worktree(), p.Commit, since.review.Head)) {
+			unread.unrecorded = unrecorded
+			continue
+		}
+		toName = append(toName, p)
+	}
+	unread.commits, err = withFindingsFixed(t, toName, recordedReviews(records))
+	return unread, err
+}
+
+// A sinceReview is the last review that finished, and what's on record since.
+type sinceReview struct {
+	review AutomatedReview
+	steps  []*Stepped
+	// diagnosis is why review didn't settle, when the review's pass ran out of budget.
+	diagnosis string
+}
+
+// sinceLastReview is false when no review has finished, or the driver never ran the task.
+func sinceLastReview(records []Record) (since sinceReview, ok bool) {
 	reviews := map[string]AutomatedReview{} // by the review's record
 	for _, r := range wholeReviews(records) {
 		reviews[r.ID] = r.judged()
 	}
-	var last AutomatedReview
-	var unread unreadFixes
-	driven, stayed := false, []*Stepped(nil) // stayed are the steps since the last review
+	driven := false
 	ordered := inOrder(records)
 	for i, r := range ordered {
 		if review, ok := reviews[r.ID]; ok && !review.noneReported() {
-			last, unread, stayed = review, unreadFixes{review: review.Number}, nil
+			since = sinceReview{review: review}
 		}
 		s := r.Stepped()
 		if s == nil {
 			continue
 		}
 		driven = true
+		since.steps = append(since.steps, s)
 		if s.Move == moveOutOfBudget { // the call it ends returned the diagnosis, which is kept nowhere else
 			addressed, _, _ := lastResult[worker.ReviewAddressed](ordered[:i], worker.AddressingReview{})
-			unread.diagnosis = addressed.Diagnosis
+			since.diagnosis = addressed.Diagnosis
 		}
-		stayed = append(stayed, s)
 	}
-	if unread.review == 0 || !driven {
-		return unreadFixes{}, nil
-	}
-	if t.Worktree() == "" {
-		return unread, nil
-	}
-	head, err := branchHead(t)
-	if err != nil {
-		return unreadFixes{}, fmt.Errorf("crew couldn't read %s's branch: %w", t.ID(), err)
-	}
-	unread.rebased = !isAncestor(t.Worktree(), last.Head, head)
-
-	read, unrecorded := patchesRead(records)
-	patches, err := ownPatches(t, head, "--no-merges") // a merge brings the branch up to its base
-	if err != nil {
-		return unreadFixes{}, err
-	}
-	unreadPatches := patchesNotIn(read, patches)
-	if len(unreadPatches) == 0 {
-		return unread, nil
-	}
-	elsewhere, err := madeForCIOrComments(t, stayed, head)
-	if err != nil {
-		return unreadFixes{}, err
-	}
-	var left []Patch
-	for _, p := range patchesNotIn(elsewhere, unreadPatches) {
-		// What came after the last review is unread whatever the earlier ones read.
-		if unrecorded > 0 && (unread.rebased || isAncestor(t.Worktree(), p.Commit, last.Head)) {
-			unread.unrecorded = unrecorded
-			continue
-		}
-		left = append(left, p)
-	}
-	unread.fixes, err = fixesOf(t, left, recordedReviews(records))
-	return unread, err
+	return since, driven && since.review.Number > 0
 }
 
-// madeForCIOrComments are the patches the branch gained while the task was at a step whose
-// work goes to the user without a review, by design. The branch was at stayed's Head as
-// each step began and at the next one's as it ended, or at head for the last. A head this
-// clone lacks, as it can after a rebase on another host, leaves nothing to compare: what
-// was made then is named with the rest, since no review has read it either.
-func madeForCIOrComments(t Task, stayed []*Stepped, head string) ([]Patch, error) {
+// madeForCIOrComments are the patches the branch gained at those of steps whose work goes
+// to the user without a review, by design. The branch was at a step's Head as it began and
+// at the next one's as it ended, or at head for the last. When crew can't load the step, or
+// this clone lacks one of those heads, as it can after a rebase on another host, what was
+// made then is named with the rest: no review has read it either.
+func madeForCIOrComments(t Task, steps []*Stepped, head string) ([]Patch, error) {
 	var made []Patch
-	for i, s := range stayed {
-		entered, left := s.Head, head
-		if i+1 < len(stayed) {
-			left = stayed[i+1].Head
+	for i, s := range steps {
+		began, ended := s.Head, head
+		if i+1 < len(steps) {
+			ended = steps[i+1].Head
 		}
 		step, err := s.Load()
-		if err != nil || !skipsReview(step) || entered == left || !hasCommit(t.Worktree(), entered) || !hasCommit(t.Worktree(), left) {
+		if err != nil || !skipsReview(step) || began == ended || !hasCommit(t.Worktree(), began) || !hasCommit(t.Worktree(), ended) {
 			continue
 		}
-		before, err := ownPatches(t, entered)
+		before, err := ownPatches(t, began)
 		if err != nil {
 			return nil, err
 		}
-		after, err := ownPatches(t, left)
+		after, err := ownPatches(t, ended)
 		if err != nil {
 			return nil, err
 		}
@@ -167,10 +180,10 @@ func skipsReview(step worker.Step) bool {
 	return false
 }
 
-// fixesOf are the commits of patches, each with the findings of reviews it fixed. A
+// withFindingsFixed are the commits of patches, each with the findings of reviews it fixed. A
 // finding's outcome names the commit as it was when it was made, so they're matched by
 // what they change.
-func fixesOf(t Task, patches []Patch, reviews []AutomatedReview) ([]unreadFix, error) {
+func withFindingsFixed(t Task, patches []Patch, reviews []AutomatedReview) ([]unreadCommit, error) {
 	fixedBy := map[string][]string{} // the findings, by the full SHA of the commit that fixed them
 	var named []string
 	for _, review := range reviews {
@@ -191,15 +204,15 @@ func fixesOf(t Task, patches []Patch, reviews []AutomatedReview) ([]unreadFix, e
 			findings[p.ID] = append(findings[p.ID], fixedBy[p.Commit]...)
 		}
 	}
-	var fixes []unreadFix
+	var commits []unreadCommit
 	for _, p := range patches {
 		subject, err := git(t.Worktree(), "show", "-s", "--format=%s", p.Commit)
 		if err != nil {
 			return nil, fmt.Errorf("crew couldn't read commit %s: %w", p.Commit, err)
 		}
-		fixes = append(fixes, unreadFix{p.Commit, subject, findings[p.ID]})
+		commits = append(commits, unreadCommit{p.Commit, subject, findings[p.ID]})
 	}
-	return fixes, nil
+	return commits, nil
 }
 
 const (
@@ -207,22 +220,22 @@ const (
 	diagnosisHeading = "Why review didn't settle"
 )
 
-// any says whether there's something to tell the user: a diagnosis is, even when no fix
-// is left on the branch.
-func (u unreadFixes) any() bool {
-	return len(u.fixes) > 0 || u.diagnosis != "" || u.unrecorded > 0
+// any says whether there's something to tell the user: a diagnosis is, even when no
+// commit is left to name.
+func (u unreadWork) any() bool {
+	return len(u.commits) > 0 || u.diagnosis != "" || u.unrecorded > 0
 }
 
-// intro begins the list of the fixes. With none to list it introduces the diagnosis, or
+// intro begins the list of the commits. With none to list it introduces the diagnosis, or
 // is empty when crew doesn't know what's been read.
-func (u unreadFixes) intro() string {
+func (u unreadWork) intro() string {
 	these, listed := "these commits as they are now", "they're"
 	switch {
-	case len(u.fixes) == 0 && u.unrecorded > 0:
+	case len(u.commits) == 0 && u.unrecorded > 0:
 		return ""
-	case len(u.fixes) == 0:
+	case len(u.commits) == 0:
 		return fmt.Sprintf("No automated review has read what was done after review %d, the last one to finish.", u.review)
-	case len(u.fixes) == 1:
+	case len(u.commits) == 1:
 		these, listed = "this commit as it is now", "it's"
 	}
 	intro := fmt.Sprintf("No automated review has read %s. Review %d was the last one to finish.", these, u.review)
@@ -234,32 +247,31 @@ func (u unreadFixes) intro() string {
 
 // unknown says that crew can't tell whether the commits it doesn't list have been read,
 // when it can't.
-func (u unreadFixes) unknown() string {
+func (u unreadWork) unknown() string {
 	if u.unrecorded == 0 {
 		return ""
 	}
 	return fmt.Sprintf("Whether automated review has read the rest of this PR isn't known: review %d was recorded before crew kept what each one reads.", u.unrecorded)
 }
 
-// lines name each fix: its commit, without its ID after a rebase, and the findings it
-// fixed.
-func (u unreadFixes) lines() []string {
+// lines name each commit, without its ID after a rebase, and the findings it fixed.
+func (u unreadWork) lines() []string {
 	var lines []string
-	for _, f := range u.fixes {
-		line := f.subject
+	for _, c := range u.commits {
+		line := c.subject
 		if !u.rebased {
-			line = shortSHA(f.commit) + " " + line
+			line = shortSHA(c.commit) + " " + line
 		}
-		lines = append(lines, withWhy(line, strings.Join(f.findings, "; ")))
+		lines = append(lines, withWhy(line, strings.Join(c.findings, "; ")))
 	}
 	return lines
 }
 
-// markdown tells of the fixes on the PR and in crew show, which each put a heading
+// markdown tells of the commits on the PR and in crew show, which each put a heading
 // above it. The diagnosis is quoted, so no Markdown in it changes how the rest reads.
-func (u unreadFixes) markdown() string {
+func (u unreadWork) markdown() string {
 	parts := []string{u.intro()}
-	if len(u.fixes) > 0 {
+	if len(u.commits) > 0 {
 		parts = append(parts, "- "+strings.Join(u.lines(), "\n- "))
 	}
 	parts = append(parts, u.unknown())
@@ -269,10 +281,10 @@ func (u unreadFixes) markdown() string {
 	return joinSaid(parts, "\n\n")
 }
 
-// news tells the lead of the fixes, on one line.
-func (u unreadFixes) news() string {
+// news tells the lead of the commits, on one line.
+func (u unreadWork) news() string {
 	parts := []string{u.intro()}
-	if len(u.fixes) > 0 {
+	if len(u.commits) > 0 {
 		parts = append(parts, strings.Join(u.lines(), "; ")+".")
 	}
 	parts = append(parts, u.unknown())
@@ -282,10 +294,10 @@ func (u unreadFixes) news() string {
 	return oneLine(sentences(parts...))
 }
 
-func init() { registerView("## "+unreadHeading, withUnreadFixes) }
+func init() { registerView("## "+unreadHeading, withUnreadWork) }
 
-// withUnreadFixes shows the fixes no review has read, just before the Log.
-func withUnreadFixes(t Task, ls []string) []string {
+// withUnreadWork shows the commits no review has read, just before the Log.
+func withUnreadWork(t Task, ls []string) []string {
 	records, err := t.Records()
 	if err != nil {
 		return ls // questionsNote says crew can't read them

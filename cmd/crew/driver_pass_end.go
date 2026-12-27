@@ -78,12 +78,12 @@ func reviewPasses(records []Record) []reviewPass {
 // pass is brought up to date too, since later reviews and fixes change what's true of
 // it. It gives back what the lead is to hear once the task is handed over: how each
 // pass ended, in a project that wants no summary, or else how the ones did whose
-// summary crew gave up on; and the unread fixes, when the PR doesn't name them
+// summary crew gave up on; and the unread commits, when the PR doesn't name them
 // (unreadPlaceFor).
 //
 // It's safe to repeat, as when a driver was stopped before the hand-over's move:
 // crew finds its own comments by their tags, and edits those that say something else.
-func (d driver) tellOfPasses(p *Project, passes []reviewPass, unread unreadFixes) (news []string, err error) {
+func (d driver) tellOfPasses(p *Project, passes []reviewPass, unread unreadWork) (news []string, err error) {
 	if last := len(passes) - 1; last >= 0 && passes[last].reviews == nil {
 		passes = passes[:last] // only the last can have run no review yet
 	}
@@ -92,21 +92,22 @@ func (d driver) tellOfPasses(p *Project, passes []reviewPass, unread unreadFixes
 		return nil, err
 	}
 	place := unreadPlaceFor(p)
-	named := place == inPRBody // whether the PR names the unread fixes
-	summarized := false        // whether the PR now has the summary of a pass before
+	prNamesUnread := place == inPRBody
+	earlierSummary := false // whether the PR now has the summary of an earlier pass
 	for i, pass := range passes {
 		isLast := i == len(passes)-1
-		pass.summarized = summarized
+		pass.summarized = earlierSummary
 		if isLast {
-			pass.unread, pass.unreadPlace = unread, place
+			pass.unread, pass.listedIn = unread, place
 		}
 		gaveUp, err := d.tellOnPR(p, pass, onPR, me)
 		if err != nil {
 			return nil, err
 		}
 		if p.PostsReviewSummary() && len(gaveUp) == 0 {
-			summarized = true
-			named = named || isLast
+			earlierSummary = true
+			// The last pass's summary names them when the body doesn't.
+			prNamesUnread = prNamesUnread || isLast
 		}
 		if pass.isTold() {
 			continue
@@ -118,7 +119,7 @@ func (d driver) tellOfPasses(p *Project, passes []reviewPass, unread unreadFixes
 			news = append(news, sentences(append([]string{pass.news(d.task.ID())}, gaveUp...)...))
 		}
 	}
-	if unread.any() && !named {
+	if unread.any() && !prNamesUnread {
 		news = append(news, d.task.ID()+": "+unread.news())
 	}
 	return news, nil

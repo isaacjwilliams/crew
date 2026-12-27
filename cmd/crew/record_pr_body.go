@@ -11,7 +11,7 @@ import (
 // AddressingReview returns, each as the worker wrote it. A later record replaces it.
 // Each time crew writes it to the PR, it takes out Claude Code's line and begins the
 // body with the attribution line. Unless the project follows its repo's own PR
-// conventions, it also adds the fixes no automated review has read (unreadIn), and the
+// conventions, it also adds the commits no automated review has read (unreadIn), and the
 // Evidence list from the evidence records.
 type PRBody struct {
 	Text string `json:"text"`
@@ -38,17 +38,17 @@ func prBodyRecord(records []Record) (Record, bool) {
 }
 
 // prBody is the task's PR body as its reviewers are given it: all that a hand-over
-// writes but the fixes no review has read, so they read those as cold as the rest.
+// writes but the commits no review has read, so they read those as cold as the rest.
 func prBody(p *Project, t Task, records []Record) (string, bool) {
-	return prBodyNaming(unreadFixes{}, p, t, records)
+	return handOverBody(unreadWork{}, p, t, records)
 }
 
-// prBodyNaming is the task's whole PR body, as crew hand-over writes it: the
-// attribution line, then the body on record, then the fixes unread names, if any,
+// handOverBody is the task's whole PR body, as crew hand-over writes it: the
+// attribution line, then the body on record, then what unread tells of, if anything,
 // and the Evidence list from the evidence records. A project that follows its repo's
 // own PR conventions gets neither of those two, which would look foreign there. It's
 // false when no body is recorded.
-func prBodyNaming(unread unreadFixes, p *Project, t Task, records []Record) (string, bool) {
+func handOverBody(unread unreadWork, p *Project, t Task, records []Record) (string, bool) {
 	r, ok := prBodyRecord(records)
 	if !ok {
 		return "", false
@@ -56,10 +56,10 @@ func prBodyNaming(unread unreadFixes, p *Project, t Task, records []Record) (str
 	// The worker may record the same file again, which then has the line
 	// already. workersPart takes it off, so attributed adds the only one.
 	body := r.PRBody().workersPart()
-	if unread.any() && unreadPlaceFor(p) == inPRBody {
-		body += "\n\n## " + unreadHeading + "\n\n" + unread.markdown()
-	}
-	if !p.FollowsRepoPRConventions() {
+	if !p.FollowsRepoPRConventions() { // as unreadPlaceFor says
+		if unread.any() {
+			body += "\n\n## " + unreadHeading + "\n\n" + unread.markdown()
+		}
 		body += "\n\n" + prEvidenceList(t, records)
 	}
 	return attributed(body), true

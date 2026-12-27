@@ -430,6 +430,10 @@ func (r AutomatedReview) reported(reviewer string) bool {
 // noneReported: no reviewer that ran the review reported.
 func (r AutomatedReview) noneReported() bool { return len(r.Failed) == len(r.Reviewers) }
 
+// readWholeChange: it read the PR from its fork point on, not only the commits since the
+// review before.
+func (r AutomatedReview) readWholeChange() bool { return r.From == r.Fork }
+
 // A finding of an automated review: its number in the review, the severity the
 // review gave it and the labels on it, then what the worker did about it. It
 // is also the payload of a finding record, which holds what the review gave

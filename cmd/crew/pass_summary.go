@@ -27,11 +27,11 @@ type reviewPass struct {
 	requests []UserComment
 	// toldReviews is how many of the reviews an earlier hand-over told of.
 	toldReviews int
-	// unread are the fixes no review has read. Only the last pass's comment says there
+	// unread are the commits no review has read. Only the last pass's comment says there
 	// are any, so tellOfPasses sets it there.
-	unread unreadFixes
-	// unreadPlace is where they're named.
-	unreadPlace unreadPlace
+	unread unreadWork
+	// listedIn is where they're named.
+	listedIn unreadPlace
 }
 
 // isTold says whether an earlier hand-over told of all the pass's reviews.
@@ -40,14 +40,14 @@ func (p reviewPass) isTold() bool { return len(p.reviews) == p.toldReviews }
 // summary is the pass's summary, as templates/review-comment.md asks for it. base
 // is the PR's base branch. It fails on a finding with no outcome recorded, since a
 // pass ends only once each has one, and on an outcome recorded in words. It names the
-// fixes no review has read when it's the place for them.
+// commits no review has read when it's the place for them.
 func (p reviewPass) summary(base string) (string, error) {
 	sentences := slices.Concat([]string{p.opening()}, p.who(), []string{p.read(), p.ending()})
-	if p.unread.any() && p.unreadPlace == inPRBody {
+	if p.unread.any() && p.listedIn == inPRBody {
 		sentences = append(sentences, "The PR's description says what automated review may not have read.")
 	}
 	text, err := p.withFindings("## Automated review\n\n"+strings.Join(sentences, " "), base)
-	if err == nil && p.unread.any() && p.unreadPlace == inSummary {
+	if err == nil && p.unread.any() && p.listedIn == inSummary {
 		text += "\n**" + unreadHeading + "**\n\n" + p.unread.markdown() + "\n"
 	}
 	return text, err
@@ -181,7 +181,7 @@ func (p reviewPass) those(ns []int) string {
 // read says what the pass's reviews read: the whole PR, or only the commits
 // since the review before.
 func (p reviewPass) read() string {
-	whole := p.numbers(func(r AutomatedReview) bool { return r.From == r.Fork })
+	whole := p.numbers(AutomatedReview.readWholeChange)
 	switch {
 	case len(whole) == len(p.reviews):
 		return p.each() + " read the whole PR."
@@ -223,7 +223,7 @@ func (p reviewPass) ending() string {
 
 // ended is how the pass's last review ended, and what that leaves unread, to follow
 // it in the same sentence. When more than one way fits, the first wins. Only the PR's
-// last pass has unread fixes to count (unread).
+// last pass has unread commits to count (unread).
 func (p reviewPass) ended() (how, leaving string) {
 	last, theLast := p.last(), "the last"
 	if p.single() {
@@ -236,7 +236,7 @@ func (p reviewPass) ended() (how, leaving string) {
 		return "Review didn't settle after " + plural(len(p.reviews), "review"), ". The latest fixes haven't been reviewed again"
 	case p.noneReported():
 		return "None could finish", ", so this PR hasn't had an automated review"
-	case last.reported(reviewerCodex) && p.unread.any(): // so Codex hasn't seen the latest fixes either
+	case last.reported(reviewerCodex) && p.unread.any(): // so Codex hasn't seen all of the latest fixes
 		return "The Claude reviewer couldn't finish " + theLast, ", so only Codex did" + p.leftUnread()
 	case last.reported(reviewerCodex):
 		return "The Claude reviewer couldn't finish " + theLast, ", so only Codex has seen the latest fixes"
@@ -263,7 +263,7 @@ func (p reviewPass) news(task string) string {
 
 // leftUnread counts the commits no review has read, to follow how the last one ended.
 func (p reviewPass) leftUnread() string {
-	switch n := len(p.unread.fixes); n {
+	switch n := len(p.unread.commits); n {
 	case 0:
 		return ""
 	case 1:

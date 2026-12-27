@@ -12,7 +12,7 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
-// A noteSetting is a project's settings that decide where the fixes no review has read
+// A noteSetting is a project's settings that decide where the commits no review has read
 // are named, and where that is.
 type noteSetting struct {
 	settings []string
@@ -43,7 +43,7 @@ var (
 	commitNamed   = regexp.MustCompile(`<([^>]+)>`)
 )
 
-// wantNote checks that the fixes no review has read are named once, in the setting's
+// wantNote checks that the commits no review has read are named once, in the setting's
 // place, by the note want, and that nothing else on the PR or in the lead's news calls
 // a fix unread. In want, <Fix 1> stands for the commit with that subject. An empty want
 // is no note.
@@ -68,13 +68,10 @@ func (s noteSetting) wantNote(t *testing.T, f testCrew, task Task, wt gitRepo, w
 			notes["summary"] = append(notes["summary"], m[1])
 		}
 	}
-	news := f.leadNews("lead", "p", false, 10000)
-	if strings.Contains(news, "No automated review has read") {
-		heard := want // the news has the note on one line, with no Markdown
-		for _, line := range strings.Split(want, "\n") {
-			if !strings.Contains(news, strings.Trim(line, "->* ")) {
-				heard = news
-			}
+	if news := f.leadNews("lead", "p", false, 10000); strings.Contains(news, "No automated review has read") {
+		heard := news
+		if holdsNote(news, want) {
+			heard = want
 		}
 		notes["lead"] = append(notes["lead"], heard)
 	}
@@ -98,6 +95,17 @@ func (s noteSetting) wantNote(t *testing.T, f testCrew, task Task, wt gitRepo, w
 	}
 }
 
+// holdsNote says whether news has all of note, which it gives on one line with no
+// Markdown.
+func holdsNote(news, note string) bool {
+	for _, line := range strings.Split(note, "\n") {
+		if !strings.Contains(news, strings.Trim(line, "->* ")) {
+			return false
+		}
+	}
+	return true
+}
+
 // diagnosedBy is how a note gives the diagnosis settlesTheLast returned with the commit
 // called subject.
 func diagnosedBy(subject string) string {
@@ -106,7 +114,7 @@ func diagnosedBy(subject string) string {
 
 // A project's settings give the fixes one place: the PR's body when it follows crew's
 // conventions, else the summary, else the lead's news.
-func TestWhereTheUnreadFixesAreNamed(t *testing.T) {
+func TestWhereTheUnreadCommitsAreNamed(t *testing.T) {
 	for _, c := range []struct {
 		conventions, summary string
 		want                 unreadPlace
@@ -126,7 +134,7 @@ func TestWhereTheUnreadFixesAreNamed(t *testing.T) {
 // The user is told of each fix made after the last review, by a step that works on
 // findings or failed checks, and of why review didn't settle. What they're told stays
 // true through all that follows, wherever the project's settings have crew tell them.
-func TestTheUserIsToldOfTheFixesNoReviewRead(t *testing.T) {
+func TestTheUserIsToldOfTheCommitsNoReviewRead(t *testing.T) {
 	const (
 		theseAfter1 = "No automated review has read this commit as it is now. Review 1 was the last one to finish.\n\n"
 		fix1        = "- <Fix 1> — [must fix] It crashes"
@@ -323,7 +331,7 @@ func TestTheDiagnosisIsToldWhenNoFixIsListed(t *testing.T) {
 
 // A project whose summaries are to name the fixes gets none when the only review ran
 // before the driver, so the lead hears of them.
-func TestTheLeadHearsOfUnreadFixesNoSummaryNames(t *testing.T) {
+func TestTheLeadHearsOfUnreadCommitsNoSummaryNames(t *testing.T) {
 	f, task, wt := unreviewedTask(t, "1")
 	s := noteSettings[reposWithSummary]
 	f.tells(t, s.settings)
@@ -338,7 +346,7 @@ func TestTheLeadHearsOfUnreadFixesNoSummaryNames(t *testing.T) {
 // After a rebase the SHAs in the reviews lead nowhere, so the note says the branch was
 // rebased, and names each fix by its subject and its finding. Once crew cleanup has
 // removed the branch, only why review didn't settle is left to tell.
-func TestARebaseLeavesTheUnreadFixesNamedBySubject(t *testing.T) {
+func TestARebaseLeavesTheUnreadCommitsNamedBySubject(t *testing.T) {
 	s := noteSettings[crewsWithSummary]
 	f, task, _ := handedOverOnAParent(t)
 	nothingLeftRunning(t)
@@ -411,7 +419,7 @@ func TestACommitMadeWhileAReviewRunsIsNamedAfterAConflict(t *testing.T) {
 
 // What's unread is what the branch holds that no review read, less what was made for CI
 // or for comments. crew says so when it doesn't know what a review read.
-func TestUnreadFixes(t *testing.T) {
+func TestUnreadIn(t *testing.T) {
 	const (
 		unread  = "No automated review has read this commit as it is now. Review 1 was the last one to finish.\n\n- <Fix 1>"
 		unknown = "Whether automated review has read the rest of this PR isn't known: review 1 was recorded before crew kept what each one reads."

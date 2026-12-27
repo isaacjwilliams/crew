@@ -109,7 +109,7 @@ func patchesRead(records []Record) (read []Patch, unrecorded int) {
 		if review.noneReported() {
 			continue
 		}
-		if review.From == review.Fork {
+		if review.readWholeChange() { // after a rebase, the earlier reads would count its changes twice
 			read, unrecorded = nil, 0
 		}
 		if review.Read == nil {

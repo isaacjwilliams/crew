@@ -40,7 +40,7 @@ func isRefusal(move string) bool { return strings.HasPrefix(move, "Refused") }
 //
 // GitHub can be slow, so crew writes there without the ledger lock, then checks
 // again. It hands the task over only once a check passes with the body it wrote
-// last still the one the records give, the passes and the unread fixes it told of
+// last still the one the records give, the passes and the unread commits it told of
 // still as they are there, and the task on its base.
 //
 // The lead's news is written just before the move: a driver stopped between them
@@ -64,10 +64,10 @@ func (d driver) handOver(step worker.HandingOver) error {
 	defer held.Close()
 	defer d.unlock()
 	var written prBodyEdit // none yet, which is also what a task with no PR needs
-	// The passes and the unread fixes, now and as crew last told of them.
+	// The passes and the unread commits, now and as crew last told of them.
 	type tellable struct {
 		passes []reviewPass
-		unread unreadFixes
+		unread unreadWork
 	}
 	var told tellable
 	var news []string // for the lead, of what it told
