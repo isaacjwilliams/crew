@@ -12,7 +12,8 @@ import (
 
 // timedGroup stands in for a group on a system that takes time to look at it.
 // A look reports what ran when it began, however long it takes. Processes
-// start at the moments a test sets, and pids are theirs to reuse.
+// start at the moments a test sets, and pids are theirs to reuse. fakeMachine
+// can't stand in here: it takes no time, so nothing happens during a look.
 type timedGroup struct {
 	t        *testing.T
 	lookTime time.Duration
@@ -117,7 +118,12 @@ func neverGoes(g *timedGroup) {
 }
 
 // Each case sets up a group: the processes it holds, and when others start.
-// What End does with it is given for quick looks and for slow ones.
+// What End does with it is given for quick looks and for slow ones, with the
+// looks it took and the time, since both are bounded. A stubborn group, say:
+//
+//   - quick: TERM, a second of looks 250ms apart, KILL, one more look;
+//   - slow: a look, TERM, a look that outlasts the grace, KILL, one more look,
+//     each 1.5s.
 var endCases = []struct {
 	name        string
 	group       func(g *timedGroup)
@@ -248,10 +254,10 @@ var endCases = []struct {
 
 func TestEndAGroupThatTakesTimeToLookAt(t *testing.T) {
 	for _, c := range endCases {
-		for looks, want := range map[time.Duration]string{quickLook: c.quick, slowLook: c.slow} {
-			t.Run(fmt.Sprintf("%s, %v looks", c.name, looks), func(t *testing.T) {
+		for lookTime, want := range map[time.Duration]string{quickLook: c.quick, slowLook: c.slow} {
+			t.Run(fmt.Sprintf("%s, %v looks", c.name, lookTime), func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
-					g := &timedGroup{t: t, lookTime: looks}
+					g := &timedGroup{t: t, lookTime: lookTime}
 					c.group(g)
 					if got, err := g.end(); err != nil || got != want {
 						t.Errorf("end: %v\n got %s\nwant %s", err, got, want)
@@ -264,11 +270,11 @@ func TestEndAGroupThatTakesTimeToLookAt(t *testing.T) {
 
 // Every look End makes of a group that never goes fails in turn.
 func TestEndFailsWhenAnyLookFails(t *testing.T) {
-	for looks, made := range map[time.Duration]int{quickLook: 11, slowLook: 5} {
-		for failing := 1; failing <= made; failing++ {
-			t.Run(fmt.Sprintf("look %d, %v looks", failing, looks), func(t *testing.T) {
+	for lookTime, total := range map[time.Duration]int{quickLook: 11, slowLook: 5} {
+		for failing := 1; failing <= total; failing++ {
+			t.Run(fmt.Sprintf("look %d, %v looks", failing, lookTime), func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
-					g := &timedGroup{t: t, lookTime: looks, failing: failing}
+					g := &timedGroup{t: t, lookTime: lookTime, failing: failing}
 					neverGoes(g)
 					left, err := machine{signal: g.signal}.end(g.list, time.Second)
 					if left != nil || !errors.Is(err, errLook) || g.looks != failing {

@@ -70,24 +70,28 @@ func (m machine) end(running func() ([]int, error), grace time.Duration) ([]int,
 	return m.killAll(running, left)
 }
 
-// killLooks is the fewest looks killAll takes, however long they take: one to
-// find what its first KILL missed, one to find what that started before its own
-// KILL, and one to see it gone.
-const killLooks = 3
+// killAll waits at least killWait for what it sends KILL to go, and looks at
+// least killLooks times, however long a look takes: one look to find a process
+// the first KILL missed, one to find another that process started before its
+// own KILL, and one to see that one gone.
+const (
+	killWait  = time.Second
+	killLooks = 3
+)
 
 // killAll sends KILL to left, then looks until running names nothing, or until
-// a second has passed and it has looked killLooks times. A look misses a
-// process started once it has begun, so when another look is to follow, each
-// process the last one found for the first time gets a KILL too. It returns
-// what the last look names: that gets no new KILL, so none is named for still
-// going from one.
+// killWait has passed and it has looked killLooks times. A look misses a
+// process started once it has begun, so each look sends KILL to what the look
+// before didn't name. The last look sends none: a process sent KILL a moment
+// ago would be returned as left, though it's only on its way out.
 func (m machine) killAll(running func() ([]int, error), left []int) ([]int, error) {
 	m.signal(left, syscall.SIGKILL)
 	killed := left
-	deadline := time.Now().Add(time.Second)
+	deadline := time.Now().Add(killWait)
 	for looks := 1; ; looks++ {
 		found, err := running()
-		if err != nil || len(found) == 0 || looks >= killLooks && !time.Now().Before(deadline) {
+		timeUp := looks >= killLooks && !time.Now().Before(deadline)
+		if err != nil || len(found) == 0 || timeUp {
 			return found, err
 		}
 		unkilled := slices.DeleteFunc(slices.Clone(found), func(pid int) bool { return slices.Contains(killed, pid) })
