@@ -189,17 +189,13 @@ func (d driver) noteNow(note string) (did string, err error) {
 	return did, noteNowFailed(note, err)
 }
 
-// noteMayStand is the error of an order whose note is on record, or may be. The worker
-// could be told the note twice if it were sent again.
-type noteMayStand struct{ error }
-
 // noteNowFailed adds to err, which refuses a note now, where that leaves the note: not
 // sent, or on record already, and then note is "".
 func noteNowFailed(note string, err error) error {
 	if err == nil || note != "" {
 		return notSent(note, err)
 	}
-	return noteMayStand{fail("%s. The note is on record, and waits for the worker's next call", strings.TrimSuffix(err.Error(), "."))}
+	return fail("%s. The note is on record, and waits for the worker's next call", strings.TrimSuffix(err.Error(), "."))
 }
 
 // notSent adds to err, which refuses an order with a note, that the note is nowhere on

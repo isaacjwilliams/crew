@@ -6,7 +6,6 @@ package main
 // view's key handling, so the view reads on while a command waits for its answer.
 
 import (
-	"errors"
 	"strings"
 
 	"charm.land/bubbles/v2/key"
@@ -23,7 +22,7 @@ type steering struct {
 	asksStop bool       // whether it asks for a yes before a stop
 	note     *noteEntry // the note the user is typing, if any
 	waiting  string     // while a command waits for its answer, the line that says so: "Stopping X…"
-	draft    string     // the note of a command that failed without it, for the next entry to start from
+	lastNote string     // the last note sent, for up to bring back into an empty entry
 }
 
 // A noteEntry is where the user types a note.
@@ -34,7 +33,6 @@ type noteEntry struct {
 
 // steered is what came of an order the view gave.
 type steered struct {
-	order    order
 	did      string
 	warnings []string
 	err      error
@@ -79,8 +77,7 @@ func (s *steering) press(msg tea.KeyPressMsg) (cmd tea.Cmd, taken bool) {
 	return nil, true
 }
 
-// openNote opens an entry for a note. It starts from the last note if that wasn't sent
-// after all, so the user needn't type it again.
+// openNote opens an empty entry for a note.
 func (s *steering) openNote(do string) {
 	text := textarea.New()
 	text.Prompt, text.ShowLineNumbers = "", false
@@ -93,12 +90,11 @@ func (s *steering) openNote(do string) {
 	text.SetStyles(textarea.Styles{Focused: textarea.StyleState{Selection: lipgloss.NewStyle().Reverse(true)}})
 	text.Focus()
 	s.note = &noteEntry{do, text}
-	s.typeNote(tea.PasteMsg{Content: s.draft}) // unlike SetValue, this scrolls to the cursor
-	s.draft = ""
 }
 
 // typeNote takes a key or a paste into the note. Enter sends the note, unless
-// it's blank, and esc drops it.
+// it's blank, and esc drops it. While the entry is empty, up brings back the last note
+// sent, so one that failed needn't be typed again.
 func (s *steering) typeNote(msg tea.Msg) tea.Cmd {
 	if pressed, ok := msg.(tea.KeyPressMsg); ok {
 		switch pressed.String() {
@@ -111,7 +107,12 @@ func (s *steering) typeNote(msg tea.Msg) tea.Cmd {
 			if strings.TrimSpace(o.Note) == "" {
 				return nil
 			}
+			s.lastNote = o.Note
 			return s.send(o)
+		case "up":
+			if s.note.text.Value() == "" {
+				return s.typeNote(tea.PasteMsg{Content: s.lastNote}) // unlike SetValue, this scrolls to the cursor
+			}
 		}
 	}
 	var cmd tea.Cmd
@@ -141,7 +142,7 @@ func (s *steering) send(o order) tea.Cmd {
 	d := s.d
 	return func() tea.Msg {
 		did, warnings, err := runInProcess(d.Crew, func(c *Crew) (string, error) { return c.steer(d.task, d.agent, o) })
-		return steered{o, did, warnings, err}
+		return steered{did, warnings, err}
 	}
 }
 
@@ -152,10 +153,6 @@ func (s *steering) answered(a steered) (tell []string) {
 	cameOfIt := a.did
 	if a.err != nil {
 		cameOfIt = a.err.Error()
-		_, mayStand := errors.AsType[noteMayStand](a.err)
-		if a.order.Note != "" && !mayStand { // a stop or a release that fails leaves the draft there is
-			s.draft = a.order.Note
-		}
 	}
 	return append([]string{cameOfIt}, a.warnings...)
 }
@@ -194,7 +191,11 @@ func (s *steering) keys() []string {
 	case s.asksStop:
 		return []string{"y stop", "any other key cancels"}
 	case s.note != nil:
-		return []string{"enter send", "alt+enter new line", "esc cancel"}
+		keys := []string{"enter send", "alt+enter new line", "esc cancel"}
+		if s.lastNote != "" && s.note.text.Value() == "" {
+			keys = append(keys, "up last note")
+		}
+		return keys
 	case s.waiting != "":
 		return nil
 	}

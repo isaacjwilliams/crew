@@ -327,53 +327,21 @@ func TestTheLiveViewKeepsWhatCameOfACommand(t *testing.T) {
 	}
 }
 
-// A note whose command failed needn't be typed again.
-func TestTheLiveViewKeepsANoteThatFailed(t *testing.T) {
+// A note needn't be typed again when its command failed, or when the driver never said
+// what it did.
+func TestUpBringsBackTheLastNote(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Implementing{})
 	m := f.steeringView(task, watched(t))
 	end(t, task, Abandoned)
 	pressToOrder(t, m, typed("n", testNote)...)()
-	pressToOrder(t, m, "r")() // fails too
 	press(m, "n")
 	title := "A note to " + task.ID() + "'s worker:"
-	wantFoot(t, m, title, testNote)
-	press(m, "esc", "n")
 	wantFoot(t, m, title, "")
-}
-
-// A note that's on record already, or may be, isn't offered to be sent again.
-func TestTheLiveViewKeepsNoNoteThatMayBeOnRecord(t *testing.T) {
-	for name, answers := range map[string]func(t *testing.T, d driver){
-		"its driver fails once the note is on record": func(t *testing.T, d driver) {
-			failWrite(t, d.task.RecordsPath(), 3)
-			d.carryOutOrders()
-			wantNotes(t, d.task, "waits")
-		},
-		"its driver exits before it answers": func(_ *testing.T, d driver) {
-			o, _ := d.inbox.next()
-			o.conn.Close()
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newTestCrew(t, "git")
-			allowGroups(t)
-			task := f.taskAt(t, worker.AddressingObserver{})
-			a := watched(t, agenttest.ReturnsThenAgain(asks, asks, groupEnds()))
-			f.leaveAReturnedCall(t, task, a, true)
-			runInGroup(t, a.started[0].Group)
-			f.holdDriverLock(t, task)
-			d, _ := f.driverOf(t, task, a)
-			d.inbox = d.mustListen(t)
-			m := f.steeringView(task, a)
-			answer := pressToOrder(t, m, typed("N", testNote)...)
-			waitUntil(t, "the driver had the order", d.inbox.hasOrders)
-			answers(t, d)
-			answer()
-			press(m, "n")
-			wantFoot(t, m, "A note to "+task.ID()+"'s worker:", "")
-		})
-	}
+	press(m, "up")
+	wantFoot(t, m, title, testNote)
+	press(m, "esc", "n", "x", "up")
+	wantFoot(t, m, title, "x")
 }
 
 // While a command waits for its answer, the view shows what the call does, scrolls
@@ -442,14 +410,17 @@ func TestALongNoteLeavesRoomForTheTranscript(t *testing.T) {
 	}
 }
 
-// The cursor is at the draft's end, so that's the part to show.
-func TestALongDraftOpensAtItsEnd(t *testing.T) {
+// The cursor is at the note's end, so that's the part to show.
+func TestALongNoteComesBackAtItsEnd(t *testing.T) {
 	f := newTestCrew(t, "git")
 	m := f.steeringView(f.taskAt(t, worker.Implementing{}), watched(t))
 	m.Update(tea.WindowSizeMsg{Width: 160, Height: 12})
-	m.Update(steered{order: order{Do: doNote, Note: strings.Repeat("line\n", 200) + "the end"}, err: fail("not sent")})
 	press(m, "n")
+	m.Update(tea.PasteMsg{Content: strings.Repeat("line\n", 200) + "the end"})
+	press(m, "enter")
+	m.Update(steered{err: fail("not sent")})
+	press(m, "n", "up")
 	if screen := m.View().Content; !strings.Contains(screen, "the end") {
-		t.Errorf("the screen shows\n%s\nwant the end of the draft", screen)
+		t.Errorf("the screen shows\n%s\nwant the end of the note", screen)
 	}
 }
