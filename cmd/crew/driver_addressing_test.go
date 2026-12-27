@@ -725,6 +725,16 @@ func TestPRBodyToldWithNoneOnRecord(t *testing.T) {
 	}
 }
 
+// The call hears that the Claude reviewer didn't report, since a fix in tests alone needs
+// another review then.
+func TestTheCallIsToldThatTheClaudeReviewerDidntReport(t *testing.T) {
+	_, task, _ := addressingTask(t, []string{reviewerClaude}, Finding{Reviewer: reviewerCodex, Severity: SeverityMustFix, Title: "A crash"})
+	told, err := reviewFindingsTold(task)
+	if want := "\nThe Claude reviewer didn't report in it.\n"; err != nil || !strings.Contains(told, want) {
+		t.Errorf("the call is told, %v,\n%s\nwant %q in it", err, told, want)
+	}
+}
+
 // The call reads each finding in its reviewer's words, and of a repeat, how the
 // earlier finding was settled and whether the user has decided it since.
 func TestFindingsAreToldInTheirReviewersWords(t *testing.T) {

@@ -339,6 +339,9 @@ func reviewFindingsTold(t Task) (string, error) {
 	}
 	r := review.AutomatedReview()
 	told := fmt.Sprintf("Automated review %d read `%s..%s`. The PR's fork point is `%s`.\n", r.Number, r.From, r.Head, r.Fork)
+	if !r.ClaudeReported() {
+		told += "The Claude reviewer didn't report in it.\n"
+	}
 	for _, f := range review.findings {
 		finding, before := f.Finding(), f.historyBefore(earlier)
 		told += "\n" + f.asRaised() + "- Raised by: " + finding.Reviewer + "\n"

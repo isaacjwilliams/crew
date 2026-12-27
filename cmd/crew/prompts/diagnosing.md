@@ -1,4 +1,4 @@
-This is the last review the pass may run. So if you fix a must fix or should fix for it in a commit, the pass ends with fixes that no review has read. That's a sign something is wrong in the brief or the design. Before you return, diagnose it, and return the diagnosis in `diagnosis`: crew refuses a result without one then. Leave `diagnosis` out when you fixed no must fix or should fix in a commit, at the severity you hold.
+This is the last review the pass may run. So if you fix a must fix or should fix for it in a commit, the pass ends with fixes that no review has read. That's a sign something is wrong in the brief or the design. Before you return, diagnose it, and return the diagnosis in `diagnosis`: crew refuses a result without one then. Leave `diagnosis` out when you fixed no must fix or should fix in a commit, at the severity you hold. Leave it out too when each one you did was in tests alone (`in_tests`), unless the findings above say the Claude reviewer didn't report.
 
 Diagnose it from your brief, the findings above, and what the pass found before them:
 
