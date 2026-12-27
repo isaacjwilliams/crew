@@ -58,7 +58,7 @@ func TestOwnPatches(t *testing.T) {
 
 func TestPatchesNotIn(t *testing.T) {
 	once, again, other := Patch{"c1", "same"}, Patch{"c2", "same"}, Patch{"c3", "other"}
-	rebased := Patch{"r1", "same"}
+	rebased, rebasedAgain := Patch{"r1", "same"}, Patch{"r2", "same"}
 	for name, c := range map[string]struct {
 		known, patches, want []Patch
 	}{
@@ -67,6 +67,8 @@ func TestPatchesNotIn(t *testing.T) {
 		"a change made twice and known from the second":    {[]Patch{again}, []Patch{once, again}, []Patch{once}},
 		"a change made twice by a commit two reviews read": {[]Patch{once, once}, []Patch{once, again}, []Patch{again}},
 		"a change made twice and known from two commits":   {[]Patch{once, again}, []Patch{once, again}, nil},
+		"a change made twice, once known, both rebased":    {[]Patch{once}, []Patch{rebased, rebasedAgain}, []Patch{rebasedAgain}},
+		"a change made twice, both known, one rebased":     {[]Patch{once, again}, []Patch{once, rebasedAgain}, nil},
 		"nothing known": {nil, []Patch{once, other}, []Patch{once, other}},
 	} {
 		if got := patchesNotIn(c.known, c.patches); !slices.Equal(got, c.want) {
