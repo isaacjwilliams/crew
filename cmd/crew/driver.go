@@ -29,6 +29,9 @@ type driver struct {
 	// onStop, unless it's nil, ends what runs beside the task's call, a review's Codex,
 	// as soon as a stop holds the task. runReviewers sets it.
 	onStop func()
+	// workersCall is the call of the worker's that runs now, or nil while none does or
+	// a side call runs.
+	workersCall *workersCall
 	// waitsOn is what the task waits on, or "" when crew doesn't know. drive sets it
 	// once no step can be run, and a stop once it has picked up a call. Only a stop
 	// that's refused reads it, for its reply (notHeld).
@@ -380,12 +383,17 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 // is what the step it enters has to know, if anything. also is what else the move
 // puts on record.
 func (d driver) ownMove(step worker.Step, next stepMove, why string, also ...Payload) error {
-	return d.ownMoveWith(step, next, why, func(add func(Payload) Record) error {
-		for _, p := range also {
+	return d.ownMoveWith(step, next, why, adding(also))
+}
+
+// adding has a write add each of payloads, for a move to put them on record with it.
+func adding(payloads []Payload) func(add func(Payload) Record) error {
+	return func(add func(Payload) Record) error {
+		for _, p := range payloads {
 			add(p)
 		}
 		return nil
-	})
+	}
 }
 
 // ownMoveWith is ownMove with what alongside adds, in the same commit before the

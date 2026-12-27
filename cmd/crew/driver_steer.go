@@ -1,8 +1,8 @@
 package main
 
-// How a user stops and releases a task the driver runs
+// How a user stops and releases a task the driver runs, and sends its worker a note
 // (plans/worker-state-machine.md, "Watching and steering a call"). No command
-// does yet: crew stop and crew release are to.
+// does yet: crew stop, crew release and crew followup are to.
 
 import (
 	"errors"
@@ -19,7 +19,9 @@ import (
 // What an order may ask for.
 const (
 	doStop    = "stop"    // hold the task at its next call, until a release
-	doRelease = "release" // go on from where a stop held it
+	doRelease = "release" // go on from where a stop held it, with a note if there's one
+	doNote    = "note"    // tell the worker a note, in the call it runs or its next one
+	doNow     = "now"     // the same, but stop the call it runs and start the next at once
 )
 
 // steerWithin is how long a command tries to reach a task's driver, or to take its
@@ -28,9 +30,12 @@ var steerWithin = 5 * time.Second
 
 // steer has o carried out on t, and says what was done. The driver that runs t does
 // it. With none running, steer does it itself, holding the driver lock, and starts a
-// driver for a task it released. When a driver holds the lock but doesn't answer,
-// steer does nothing.
+// driver for a task it released, or whose worker a note has to reach now. When a
+// driver holds the lock but doesn't answer, steer does nothing.
 func (c *Crew) steer(t Task, a agent.Agent, o order) (did string, err error) {
+	if (o.Do == doNote || o.Do == doNow) && o.Note == "" {
+		return "", fail("a note needs its text")
+	}
 	deadline := time.Now().Add(steerWithin)
 	for ; time.Now().Before(deadline); time.Sleep(readEvery) {
 		held, err := c.driverLock(t)
@@ -38,7 +43,7 @@ func (c *Crew) steer(t Task, a agent.Agent, o order) (did string, err error) {
 			d := driver{Crew: c, task: t, agent: a} // no prompt: an order starts no call
 			did, err := d.carryOut(o)
 			held.Close() // before the new driver takes it
-			if err == nil && o.Do == doRelease {
+			if err == nil && (o.Do == doRelease || o.Do == doNow) {
 				d.startDriver()
 			}
 			return did, err
@@ -87,6 +92,9 @@ func (d driver) carryOutOrders() (acted bool) {
 // done says that what runs has finished by now, heedStop leaves the stop there and the
 // task as it is: the driver then goes on, and holds the task at its next call.
 //
+// A note now is a stop too while the worker's own call runs. Its note goes on record
+// with the stop, and carryOutOrders then releases the task.
+//
 // Any other order, and a stop it can't hold the task for, heedStop answers at once. Don't
 // call it for a task that's stopped already: a release then waits until what ran has
 // ended.
@@ -96,7 +104,11 @@ func (d driver) heedStop(done func() bool) (stopped bool) {
 		if !ok {
 			return false
 		}
-		if o.Do != doStop {
+		if o.Do == doNote && d.takesNotes() && !done() {
+			d.inbox.answerNext(d.sendNote(o.Note))
+			continue
+		}
+		if !o.stops(d.workersCall != nil) {
 			d.inbox.answerNext(d.carryOut(o.order))
 			continue
 		}
@@ -105,15 +117,16 @@ func (d driver) heedStop(done func() bool) (stopped bool) {
 		}
 		p, err := d.current()
 		if err == nil {
-			_, err = d.hold(p)
+			_, err = d.hold(p, waitingNote(o.Note)...)
 		}
 		if err == nil {
+			d.inbox.noteRecorded()
 			if d.onStop != nil {
 				d.onStop()
 			}
 			return true
 		}
-		d.inbox.answerNext("", err)
+		d.inbox.answerNext("", notSent(o.Note, err))
 	}
 }
 
@@ -148,7 +161,13 @@ func (d driver) carryOut(o order) (did string, err error) {
 	case doStop:
 		return d.stop()
 	case doRelease:
-		return d.release()
+		did, err = d.release(o.Note)
+		return did, notSent(o.Note, err)
+	case doNote:
+		did, err = d.keepNote(o.Note)
+		return did, notSent(o.Note, err)
+	case doNow:
+		return d.noteNow(o.Note)
 	}
 	return "", fail("%s's driver can't do %q", d.task.ID(), o.Do)
 }
@@ -276,8 +295,9 @@ func codexMayRun(records []Record) string {
 }
 
 // hold moves the task at p to Stopped, unless it's there already, and gives back
-// where that leaves it. It refuses when no call comes next.
-func (d driver) hold(p taskPlace) (worker.Stopped, error) {
+// where that leaves it. It refuses when no call comes next. also is what else the move
+// puts on record.
+func (d driver) hold(p taskPlace, also ...Payload) (worker.Stopped, error) {
 	if err := d.refuseEnded(p); err != nil {
 		return worker.Stopped{}, err
 	}
@@ -294,7 +314,7 @@ func (d driver) hold(p taskPlace) (worker.Stopped, error) {
 		return worker.Stopped{}, fail("%s isn't held: it's at %s, and crew couldn't make its worktree: %v. The next driver goes on from there.", d.task.ID(), step.Name(), err)
 	}
 	stopped := worker.Stop(step)
-	err := d.writeMove(step, stepMove{moveStop, stopped}, "", func(func(Payload) Record) error { return nil })
+	err := d.writeMove(step, stepMove{moveStop, stopped}, "", adding(also))
 	if err != nil {
 		return worker.Stopped{}, fail("%s isn't held: it goes on from %s, since crew couldn't record the stop: %v", d.task.ID(), step.Name(), err)
 	}
@@ -311,7 +331,7 @@ func (d driver) notHeld(p taskPlace) error {
 	return fail("%s isn't held: it's at %s, with no call to hold%s. The next driver goes on from there.", d.task.ID(), p.step.Name(), waits)
 }
 
-// refuseEnded refuses to stop or release a task that has ended.
+// refuseEnded refuses to stop or release a task that has ended, or to take a note for it.
 func (d driver) refuseEnded(p taskPlace) error {
 	if p.over != nil {
 		return fail("%s has ended: %s.", d.task.ID(), p.over.why)
@@ -322,9 +342,9 @@ func (d driver) refuseEnded(p taskPlace) error {
 	return nil
 }
 
-// release goes on from where a stop held the task. It refuses while something the
-// stopped call started still runs.
-func (d driver) release() (did string, err error) {
+// release goes on from where a stop held the task, with note for its worker unless
+// that's "". It refuses while something the stopped call started still runs.
+func (d driver) release(note string) (did string, err error) {
 	p, err := d.current()
 	if err != nil {
 		return "", err
@@ -343,8 +363,12 @@ func (d driver) release() (did string, err error) {
 	if err := d.needWorktree(); err != nil {
 		return "", fail("%s isn't released, since crew couldn't make its worktree: %v", d.task.ID(), err)
 	}
-	if err := d.ownMove(stopped, stepMove{moveReleased, stopped.Released("")}, ""); err != nil {
+	if err := d.ownMove(stopped, stepMove{moveReleased, stopped.Released("")}, "", waitingNote(note)...); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("%s is released, and goes on at %s", d.task.ID(), stopped.Then.Name()), nil
+	did = fmt.Sprintf("%s is released, and goes on at %s", d.task.ID(), stopped.Then.Name())
+	if p, err = d.current(); err != nil {
+		return did, nil
+	}
+	return did + notesAtRelease(p), nil
 }

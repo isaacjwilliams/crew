@@ -30,8 +30,13 @@ import (
 
 // An order is what a command asks of a task's driver.
 type order struct {
-	Do string `json:"do,omitempty"`
+	Do   string `json:"do,omitempty"`
+	Note string `json:"note,omitempty"` // for the worker, or "" for none
 }
+
+// stops says whether the order stops the call that runs. A note now stops only one of
+// the worker's own, as workersCall says it is.
+func (o order) stops(workersCall bool) bool { return o.Do == doStop || o.Do == doNow && workersCall }
 
 // An orderReply says what the driver did, or why it did nothing.
 type orderReply struct {
@@ -214,16 +219,16 @@ func (in *inbox) hasOrders() bool {
 	return has
 }
 
-// holdsStop says whether the inbox holds a stop to answer, once it's clear whether one
-// is on its way.
-func (in *inbox) holdsStop() bool {
+// holdsStop says whether the inbox holds an order to answer that stops the call that
+// ran (order.stops), once it's clear whether one is on its way.
+func (in *inbox) holdsStop(workersCall bool) bool {
 	if in == nil {
 		return false
 	}
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	for {
-		if slices.ContainsFunc(in.orders, func(o takenOrder) bool { return o.Do == doStop }) {
+		if slices.ContainsFunc(in.orders, func(o takenOrder) bool { return o.stops(workersCall) }) {
 			return true
 		}
 		if in.handovers == 0 {
@@ -254,6 +259,14 @@ func (in *inbox) answerNext(did string, err error) {
 	in.orders = in.orders[1:]
 	in.mu.Unlock()
 	o.reply(did, err)
+}
+
+// noteRecorded takes the note out of the oldest order, which the inbox still holds,
+// once the note is on record: nothing then records it again.
+func (in *inbox) noteRecorded() {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	in.orders[0].Note = ""
 }
 
 // closeIfEmpty stops taking orders, so the driver can exit, unless the inbox holds

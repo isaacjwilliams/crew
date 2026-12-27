@@ -159,6 +159,7 @@ var lookEvery = 5 * time.Second
 // runs, a call that isn't done has died.
 func (d driver) awaitCall(p taskPlace, spec agent.Spec, said *callOutput) (endReason *CallEnded, err error) {
 	_, stoppedBefore := p.step.(worker.Stopped)
+	d.workersCall = newWorkersCall(*p.open, nil)
 	for noted := false; ; d.inbox.sleepUntilOrdered(lookEvery) {
 		// Listed before the read, so the output of a call that's gone is read whole.
 		running, listErr := callGroupRunning(spec.Group)

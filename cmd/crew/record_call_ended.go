@@ -79,6 +79,10 @@ func (c *CallEnded) gaveReturn() bool {
 	return c.Outcome == callReturned || c.Outcome == callRefused
 }
 
+// leftByItsDriver says whether the driver that started the call was gone before the
+// call ended, so another one recorded its end.
+func (c *CallEnded) leftByItsDriver() bool { return !c.LastActive.IsZero() }
+
 func (c *CallEnded) check() error {
 	switch {
 	case c.Call == "":
