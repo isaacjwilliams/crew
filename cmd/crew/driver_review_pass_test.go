@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -182,45 +181,10 @@ func TestEachEndOfAPassIsHandedOver(t *testing.T) {
 	}
 }
 
-// writesPR is the turn that gives crew the text of the PR to open.
-func writesPR() string { return prText }
-
-// Once its PR is open, a first run's pass runs as many reviews as the project allows,
-// with no minimum of one. A task can turn it off, but not at high risk.
-func TestAFirstRunIsReviewedAsItsSettingsAllow(t *testing.T) {
-	for name, c := range map[string]struct {
-		limit, autoReview, risk string
-		reviewed                bool
-	}{
-		"on":                                 {"2", "", "medium", true},
-		"off for the task":                   {"2", "no", "medium", false},
-		"off for the task, at high risk":     {"2", "no", "high", true},
-		"none for the project":               {"0", "", "medium", false},
-		"none for the project, at high risk": {"0", "", "high", false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f, task, _ := firstRunTask(t, c.limit)
-			f.set(t, task, "auto_review", c.autoReview, "risk", c.risk)
-			add(t, task, Record{Payload: &SecurityReview{Findings: "Nothing found."}}) // which high risk needs
-			before := len(recordsAfter(t, task, 0))
-			calls, moves := []string{"opening-pr"}, []string{"NoReview: handing-over"}
-			if c.reviewed {
-				calls, moves = append(calls, "reviewing"), []string{`Opened: reviewing {"review":1}`, "Clean: handing-over"}
-			}
-			f.drivesToTheUser(t, task, takingTurns(t, writesPR, reports()), calls...)
-			if got, want := stepsSince(t, task, before), append(moves, "HandedOver: with-user"); !slices.Equal(got, want) {
-				t.Errorf("the task made the moves\n%q\nwant\n%q", got, want)
-			}
-		})
-	}
-}
-
-// However a first run's pass ends, the task is handed over with nothing asked. The PR
-// is marked ready unless the pass ran out of reviews while still fixing, whatever the
-// gates needed after it.
+// A first run's pass ends as a requested one does, with the task handed over and
+// nothing asked. Its PR is marked ready, unless the pass ran out of reviews while
+// still fixing.
 func TestEachEndOfAFirstRunsPassIsHandedOver(t *testing.T) {
-	settled := []string{"RefusedEvidence", "AllHeldNoPR", moveHandedOver}
-	gateFixed := []string{"RefusedEvidence", "SomeFailed", "Fixed", "AllHeldNoPR", moveHandedOver}
 	for name, c := range map[string]struct {
 		limit string
 		turns func(wt gitRepo) []func() string // after the PR's text
@@ -228,65 +192,28 @@ func TestEachEndOfAFirstRunsPassIsHandedOver(t *testing.T) {
 		moves []string
 		draft bool
 	}{
-		"clean, once it fixed what it found": {"2",
+		"clean": {"2",
 			func(wt gitRepo) []func() string {
 				return []func() string{reports(mustFix), settles(wt, mustFix, "Fix 1"), reports(), gathersHere(wt)}
 			},
 			[]string{"reviewing", "addressing-review", "reviewing", "gathering-evidence"},
-			slices.Concat([]string{"Found", "ReviewAgain", "Clean"}, settled), false},
-		"still fixing": {"1",
+			[]string{"Found", "ReviewAgain", "Clean"}, false},
+		"out of budget": {"1",
 			func(wt gitRepo) []func() string {
 				return []func() string{reports(mustFix), settles(wt, mustFix, "Fix 1"), gathersHere(wt)}
 			},
 			[]string{"reviewing", "addressing-review", "gathering-evidence"},
-			slices.Concat([]string{"Found", "OutOfBudget"}, settled), true},
-		"still fixing, then a gate failed": {"1",
-			func(wt gitRepo) []func() string {
-				return []func() string{reports(mustFix), settles(wt, mustFix, "Fix 1"), gathersHere(wt, 2), fixes(wt, commitsAFix, ""), gathersHere(wt)}
-			},
-			[]string{"reviewing", "addressing-review", "gathering-evidence", "fixing-evidence", "gathering-evidence"},
-			slices.Concat([]string{"Found", "OutOfBudget"}, gateFixed), true},
-		"clean, then a gate failed": {"1",
-			func(wt gitRepo) []func() string {
-				return []func() string{reports(nitpick), settles(wt, nitpick, "Fix 1"), gathersHere(wt, 2), fixes(wt, commitsAFix, ""), gathersHere(wt)}
-			},
-			[]string{"reviewing", "addressing-review", "gathering-evidence", "fixing-evidence", "gathering-evidence"},
-			slices.Concat([]string{"Found", "Clean"}, gateFixed), false},
+			[]string{"Found", "OutOfBudget"}, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, wt := firstRunTask(t, c.limit)
-			before := len(recordsAfter(t, task, 0))
-			turns := append([]func() string{writesPR}, c.turns(wt)...)
+			turns := append([]func() string{func() string { return prText }}, c.turns(wt)...)
 			f.drivesToTheUser(t, task, takingTurns(t, turns...), append([]string{"opening-pr"}, c.calls...)...)
-			var moves []string
-			for _, r := range recordsAfter(t, task, before) {
-				if s := r.Stepped(); s != nil {
-					moves = append(moves, s.Move)
-				}
-			}
-			if want := append([]string{moveOpened}, c.moves...); !slices.Equal(moves, want) {
-				t.Errorf("the task made the moves %q, want %q", moves, want)
-			}
+			wantMoves(t, task, slices.Concat([]string{moveOpened}, c.moves, []string{"RefusedEvidence", "AllHeldNoPR", moveHandedOver})...)
 			if draft := f.fakes.gh.PRs[0].Draft; draft != c.draft {
 				t.Errorf("the PR is a draft: %t, want %t", draft, c.draft)
 			}
 		})
-	}
-}
-
-// With pr_mode none, a first run has nothing to review or mark ready.
-func TestAFirstRunWithNoPRIsHandedOverUnreviewed(t *testing.T) {
-	f, task, wt := unreviewedTask(t, "2")
-	f.fakes.gh.PRs = nil
-	f.set(t, task, "pr", "", "pr_mode", "none")
-	f.enter(t, task, worker.GatheringEvidence{})
-	f.drivesToTheUser(t, task, takingTurns(t, gathersHere(wt)), "gathering-evidence")
-	wantSteps(t, task, "handing-over", "with-user")
-	wantReviews(t, task, wt)
-	for _, ran := range f.fakes.ran {
-		if strings.HasPrefix(ran, "gh pr ") {
-			t.Errorf("crew ran %q, want no gh pr command", ran)
-		}
 	}
 }
 

@@ -159,14 +159,19 @@ func TestARefusedHandOverMovesTheTaskAndLeavesItsPR(t *testing.T) {
 	}
 }
 
-// A task whose pr_mode is none has no PR to write a body to, and needs none
-// recorded.
+// A task whose pr_mode is none has no PR to write a body to or mark ready, and
+// needs no body recorded.
 func TestATaskWithNoPRIsHandedOverWithoutABody(t *testing.T) {
 	f, task, sha := prTask(t)
 	f.recordAllButTheBody(t, task, sha)
 	f.set(t, task, "pr", "", "pr_mode", "none")
 	if moved := f.handedOver(t, task); moved.Move != moveHandedOver || moved.Step != "with-user" {
 		t.Errorf("the hand-over made the move %s to %s: %s; want %s to with-user", moved.Move, moved.Step, moved.Why, moveHandedOver)
+	}
+	for _, ran := range f.fakes.ran {
+		if strings.HasPrefix(ran, "gh pr ") {
+			t.Errorf("crew ran %q, want no gh pr command", ran)
+		}
 	}
 }
 
