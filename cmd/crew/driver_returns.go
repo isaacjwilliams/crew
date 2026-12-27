@@ -283,8 +283,9 @@ func (read reading) take(ret agent.Return) (returned, error) {
 // if the step changes no code. Then come the step's own checks
 // (returned.stepCheck). Whether origin has the commits decides nothing, so
 // origin out of reach refuses no return. A return that fails a check is refused,
-// with every reason at once: take's first, if it refused it too.
-func (d driver) check(p taskPlace, call Record, ended CallEnded, got returned) CallEnded {
+// with every reason at once: take's first, if it refused it too. It fails with a wait
+// when nothing's wrong so far and the step's own checks need GitHub, out of reach.
+func (d driver) check(p taskPlace, call Record, ended CallEnded, got returned) (CallEnded, error) {
 	head, err := branchHead(d.task)
 	ended.Head = head
 	if err != nil {
@@ -307,7 +308,10 @@ func (d driver) check(p taskPlace, call Record, ended CallEnded, got returned) C
 	if got.stepCheck != nil {
 		err = errors.Join(err, got.stepCheck(d, append(slices.Clip(p.records), Record{Payload: &ended})))
 	}
-	return refuseReturn(ended, err)
+	if w, waits := onlyWaits(err); waits {
+		return ended, w
+	}
+	return refuseReturn(ended, faultsIn(err)), nil
 }
 
 // refuseReturn is ended, refused for every reason in err, after any it was refused for
