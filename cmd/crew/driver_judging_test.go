@@ -457,7 +457,7 @@ func TestAResolutionIsReviewedWhereItCantBeJudged(t *testing.T) {
 // When the settled branch was rewritten on origin before the task moved here, nothing can
 // bring the commit it was settled at. The task is reviewed rather than left waiting.
 func TestAResolutionRewrittenOnOriginIsReviewed(t *testing.T) {
-	s := judgedSettling(t, settlings["a restack"])
+	s := judgedSettling(t, settlings["a round"]) // whose merge leaves the earlier commits here
 	s.f.driveTurns(t, s.task, takingTurns(t, s.f.settles(t, s.task)))
 	wt := gitRepo{t, s.f.worktree()}
 	settled := wt.git("rev-parse", "HEAD")
@@ -467,7 +467,7 @@ func TestAResolutionRewrittenOnOriginIsReviewed(t *testing.T) {
 	s.f.forgets(t, settled)
 
 	s.f.driveTurns(t, s.task, takingTurns(t))
-	wantSteps(t, s.task, "restacking", "resolving-restack", "judging-resolution", "gathering-evidence")
+	wantSteps(t, s.task, "merging-base 1", "resolving", "judging-resolution", "gathering-evidence")
 }
 
 // A verdict that waits for GitHub is posted, and crew goes by it, on a machine that
