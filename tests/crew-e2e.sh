@@ -15,17 +15,24 @@ install_agents() { mkdir -p "$HOME/.claude/agents" && cp "$L"/agents/*.md "$HOME
 install_agents
 # The home's origin: the person's private repo, which the ledger is pushed to.
 git init -q --bare "$SB/home.git" && git -C "$L" remote add origin "$SB/home.git" && git -C "$L" push -q -u origin main
+# No tidying after a push: it goes on in the background, and removes objects a clone by path is copying.
+git --git-dir="$SB/home.git" config receive.autogc false
 # This machine runs the crew: it holds the lease, as `crew host up` would leave it.
 export CREW_HOST=tower
 echo tower >"$L/host" && git -C "$L" add host && git -C "$L" commit -qm "host: tower" && git -C "$L" push -q
 echo crew-tick.timer >"$HOME/systemctl-enabled"
-# Waits up to 5 seconds for origin to have every commit the home has.
+# Waits up to 5 seconds for origin to have every commit the home has. It reads the home's main, not
+# HEAD: a rebase checks out origin's main first, so HEAD matches it for a moment with nothing pushed.
+# When the wait runs out, it says whether a push is still running, and what the pushes logged.
 pushed() {
-  local _
+  local _ push="no push is running"
   for _ in $(seq 1 50); do
-    [[ $(git -C "$L" rev-parse @) == "$(git --git-dir="$SB/home.git" rev-parse main)" ]] && return 0
+    [[ $(git -C "$L" rev-parse main) == "$(git --git-dir="$SB/home.git" rev-parse main)" ]] && return 0
     sleep 0.1
   done
+  flock -n "$L/.crew-push.lock" true || push="a push is still running"
+  printf '  origin lacks commits of the home after 5 seconds, and %s. logs/push.log ends:\n' "$push"
+  tail -n 20 "$L/logs/push.log" | sed 's/^/    /'
   return 1
 }
 export PATH="$L/bin:$PATH"
