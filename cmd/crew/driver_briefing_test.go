@@ -128,13 +128,15 @@ func TestReviewBriefing(t *testing.T) {
 
 	add(t, task, Record{At: localTime(t, "2026-12-20 12:00"), Payload: &AutomatedReview{Number: 1, Fork: fork, From: fork, Head: first, Reviewers: []string{reviewerClaude}}})
 	decide("2026-12-20 15:00", "user", "Cache per team\n## Why\nPeople share.") // on the day of the review
+	note := add(t, task, Record{Payload: &FollowedUp{Note: testNote}})
 	recordRounds(t, task,
 		testRound{"2026-12-20 16:00", Round{Number: 1, Comments: []UserComment{
 			{Kind: reviewSummary, ID: "5", State: "changes_requested"},
 			{Kind: inlineComment, ID: "6", Path: "a.go", Line: 3, Text: "Why?\n\n## Really"},
 			convo("7", "Name it Results.")}}},
 		testRound{"2026-12-20 17:00", Round{Number: 2, ReviewRequests: []string{"comment 8"}}},
-		testRound{"2026-12-20 18:00", Round{Number: 3, Comments: []UserComment{{Kind: leadNote, ID: "1", Text: "Ship it soon."}}}})
+		testRound{"2026-12-20 18:00", Round{Number: 3, Comments: []UserComment{{Kind: leadNote, ID: "1", Text: "Ship it soon."}}}},
+		testRound{"2026-12-20 19:00", Round{Number: 4, Notes: []string{note.ID}}})
 	second := wt.commit("Cache per team")
 	third := wt.commit("Name it Results\n\n## Note\n\nAsked for in review.")
 

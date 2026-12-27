@@ -12,7 +12,7 @@ import (
 func TestRoundRecordRefusals(t *testing.T) {
 	checkPayloadRefusals(t, map[string]string{
 		`"round":{"pr":"7","review_requests":["crew review"]}`:                                     "a round needs its number",
-		`"round":{"number":1,"pr":"7"}`:                                                            "a round holds comments, review requests, red CI or a conflict",
+		`"round":{"number":1,"pr":"7"}`:                                                            "a round holds comments, review requests, red CI, a conflict or notes",
 		`"round":{"number":1,"pr":"7","red_ci":{"head":"abc1234","checks":[]}}`:                    "a round's red CI needs its head and its checks",
 		`"round":{"number":1,"pr":"7","red_ci":{"head":"","checks":["test"]}}`:                     "a round's red CI needs its head and its checks",
 		`"round":{"number":1,"pr":"7","conflict":{"base":"main","at":""}}`:                         "a round's conflict needs its base and its commit",
@@ -20,6 +20,8 @@ func TestRoundRecordRefusals(t *testing.T) {
 		`"round":{"number":1,"pr":"7","comments":[{"kind":"comment","id":"","text":"T"}]}`:         "a round's comment needs its id",
 		`"round":{"number":1,"pr":"7","comments":[{"kind":"inline comment","id":"9","text":"T"}]}`: "a round's inline comment needs its path",
 		`"round":{"number":1,"pr":"7","comments":[{"kind":"note","id":"1","text":""}]}`:            "a round's note needs its text",
+		`"round":{"number":1,"notes":["cccccccc"]}`:                                                `its round names "cccccccc", which isn't a note on record`,
+		`"round":{"number":1,"notes":["aaaaaaaa"]}`:                                                `its round names "aaaaaaaa", which isn't a note on record`,
 	})
 }
 
@@ -59,9 +61,10 @@ func TestTaskWithRecordsRounds(t *testing.T) {
 		{Number: 3, PR: "12", Conflict: BaseConflict{Base: "main", At: "def5678"}},
 		{Number: 4, PR: "12", ReviewRequests: []string{"comment 12", "crew review"}},
 		{Number: 5, PR: "12", RedCI: RedCI{Head: "cccc333", Checks: []string{"e2e"}}},
+		{Number: 6, Notes: []string{"n1"}},
 	}
 	var text string
-	var records []Record
+	records := []Record{{ID: "n1", At: at, By: "crew drive", Payload: &FollowedUp{Note: "Mind the gap.\nBoth of them."}}}
 	for i, round := range rounds {
 		r := Record{ID: fmt.Sprintf("r%d", round.Number), At: at.Add(time.Duration(i) * time.Hour), By: "crew feedback", Payload: &round}
 		records = append(records, r)
@@ -88,7 +91,8 @@ func TestTaskWithRecordsRounds(t *testing.T) {
 		"- Round 4, 2026-11-25 13:00: the user's feedback\n" +
 		"  - a request for another automated review (comment 12)\n" +
 		"  - a request for another automated review (crew review)\n" +
-		"- Round 5, 2026-11-25 14:00: only crew's report\n  - red CI on cccc333: e2e (counts toward MAX_CI_FIXES)\n\n" +
+		"- Round 5, 2026-11-25 14:00: only crew's report\n  - red CI on cccc333: e2e (counts toward MAX_CI_FIXES)\n" +
+		"- Round 6, 2026-11-25 15:00: from the lead, not the user\n  - the lead's note\n    > Mind the gap.\n    > Both of them.\n\n" +
 		text + "## Log\n- x\n"
 	if got, err := taskWithRecords(task.Path); err != nil || got != want {
 		t.Errorf("taskWithRecords =\n%s\nwant\n%s", got, want)

@@ -70,6 +70,22 @@ func TestARoundsTextSetsTheLeadsNotesApart(t *testing.T) {
 	}
 }
 
+// A round of the lead's own notes says whose they are and where to read them, and
+// names no PR when the task has none.
+func TestTheTextOfARoundOfTheLeadsOwnNotes(t *testing.T) {
+	at := time.Date(2026, 12, 10, 9, 15, 0, 0, time.Local)
+	for pr, title := range map[string]string{
+		"7": "### Round 2 — 2026-12-10 09:15 (PR #7)",
+		"":  "### Round 2 — 2026-12-10 09:15",
+	} {
+		round := Round{Number: 2, PR: pr, Notes: []string{"n1"}}
+		want := title + "\n\nFrom the lead, not the user: crew show quotes it above, from its record.\n\n"
+		if got := round.text(at); got != want {
+			t.Errorf("the round reads\n%q\nwant\n%q", got, want)
+		}
+	}
+}
+
 // A review round's record comes first, then its text, its count and its Log
 // line in one write. When a write fails, or the run stops between them, the
 // next finishRounds writes what's missing, so the task ends up with the round

@@ -1,7 +1,8 @@
 package main
 
 // Writing review rounds: what crew feedback, crew send-back, crew review, crew
-// ci-fix and crew catch-up send a task's worker once its PR is handed over.
+// ci-fix, crew catch-up and the driver (startCommentRound) send a task's worker
+// once it's handed over.
 // Each round is recorded first (a Round record), then written into the task
 // file from the record: its text, the review_rounds count and its Log line, in
 // one write. A run that stops between the two writes leaves a recorded round
@@ -21,7 +22,11 @@ import (
 // text is the round as the task file shows it, written at time at.
 func (r *Round) text(at time.Time) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "### Round %d — %s (PR #%s)\n\n", r.Number, at.Local().Format(logTime), r.PR)
+	fmt.Fprintf(&b, "### Round %d — %s", r.Number, at.Local().Format(logTime))
+	if r.PR != "" {
+		fmt.Fprintf(&b, " (PR #%s)", r.PR)
+	}
+	b.WriteString("\n\n")
 	if !r.RedCI.IsZero() {
 		fmt.Fprintf(&b, "- [ ] %s%s: %s\n\n", ciFailedOn, r.RedCI.Head, strings.Join(r.RedCI.Checks, ", "))
 	}
@@ -47,6 +52,9 @@ func (r *Round) text(at time.Time) string {
 	}
 	if len(r.ReviewRequests) > 0 {
 		b.WriteString("\n")
+	}
+	if len(r.Notes) > 0 {
+		b.WriteString("From the lead, not the user: crew show quotes it above, from its record.\n\n")
 	}
 	return b.String()
 }
@@ -103,6 +111,8 @@ func (r *Round) logMessage() string {
 		return fmt.Sprintf("review round %d recorded: conflicts with %s at %s", r.Number, r.Conflict.Base, r.Conflict.At)
 	case r.crewReview():
 		return fmt.Sprintf("review round %d recorded: a request for another automated review", r.Number)
+	case len(r.Notes) > 0:
+		return fmt.Sprintf("review round %d recorded: %s from the lead", r.Number, plural(len(r.Notes), "note"))
 	}
 	count := map[commentKind]int{}
 	for _, cm := range r.Comments {

@@ -84,10 +84,13 @@ func TestAutomatedReviews(t *testing.T) {
 // Round 1 comes before any automated review; review 1 follows it. Round 2
 // only reports red CI, round 3 has a review summary and an inline comment, and
 // round 4 a conversation comment, after review 2. Round 5 only asks for
-// another review.
+// another review. Round 6 holds the user's words that a lead passed on, and round 7
+// the lead's own note.
 func commentedTask(t *testing.T) Task {
 	t.Helper()
-	task := recordRounds(t, learnTask(t, "## Review rounds\n\n## Log\n"),
+	task := learnTask(t, "## Review rounds\n\n## Log\n")
+	note := add(t, task, Record{At: localTime(t, "2026-11-10 09:00"), Payload: &FollowedUp{Note: "Mind the gap."}})
+	recordRounds(t, task,
 		testRound{"2026-11-10 10:00", Round{Number: 1, Comments: []UserComment{convo("5", "too early")}}},
 		testRound{"2026-11-10 13:00", Round{Number: 2, RedCI: RedCI{Head: "aaa1111", Checks: []string{"test"}}}},
 		testRound{"2026-11-10 14:00", Round{Number: 3, Comments: []UserComment{
@@ -96,6 +99,8 @@ func commentedTask(t *testing.T) Task {
 		}}},
 		testRound{"2026-11-11 10:00", Round{Number: 4, Comments: []UserComment{convo("12", "ok")}}},
 		testRound{"2026-11-11 11:00", Round{Number: 5, ReviewRequests: []string{"crew review"}}},
+		testRound{"2026-11-11 12:00", Round{Number: 6, Comments: []UserComment{{Kind: leadNote, ID: "1", Text: "Ship it soon."}}}},
+		testRound{"2026-11-11 13:00", Round{Number: 7, Notes: []string{note.ID}}},
 	)
 	return recordReviews(t, task,
 		testReview{"2026-11-10 12:00", nil, []testFinding{{Finding{Severity: SeverityShouldFix, Title: "a"}, "fixed in abc1234", ""}}},
@@ -116,8 +121,9 @@ func TestCommentsAfterReview(t *testing.T) {
 	for _, c := range comments {
 		got = append(got, fmt.Sprintf("round %d, %s, after review %d", c.Round, c.Comment.name(), c.Review.Number))
 	}
-	// Round 1 came before any review, and rounds 2 and 5 hold no comment.
-	want := []string{"round 3, review 7, after review 1", "round 3, comment 9, after review 1", "round 4, comment 12, after review 2"}
+	// Round 1 came before any review, and rounds 2, 5 and 7 hold no comment.
+	want := []string{"round 3, review 7, after review 1", "round 3, comment 9, after review 1", "round 4, comment 12, after review 2",
+		"round 6, note 1, after review 2"}
 	if !slices.Equal(got, want) {
 		t.Errorf("CommentsAfterReview = %q\nwant %q", got, want)
 	}
