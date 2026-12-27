@@ -82,8 +82,10 @@ const (
 // killAll sends KILL to left, then looks until running names nothing, or until
 // killWait has passed and it has looked killLooks times. A look misses a
 // process started once it has begun, so each look sends KILL to what the look
-// before didn't name. The last look sends none: a process sent KILL a moment
-// ago would be returned as left, though it's only on its way out.
+// before didn't name. It doesn't send one again to a pid that look named: the
+// KILL is on its way, and by now the pid could be another process's. The last
+// look sends none: a process sent KILL a moment ago would be returned as left,
+// though it's only on its way out.
 func (m machine) killAll(running func() ([]int, error), left []int) ([]int, error) {
 	m.signal(left, syscall.SIGKILL)
 	killed := left
