@@ -48,8 +48,8 @@ func isRefusal(move string) bool { return strings.HasPrefix(move, "Refused") }
 //
 // The first hand-over marks the PR ready when it should (marksReady), once
 // nothing refuses it any more. That's the one write to GitHub it makes with the
-// ledger lock held: without it, the records could change meanwhile, and the
-// user would have a ready PR whose hand-over crew then refused. It's safe to
+// ledger lock held: if it let go of the lock, the records could change meanwhile,
+// and the user would have a ready PR whose hand-over crew then refused. It's safe to
 // repeat, so a driver stopped after it leaves the next one to make the move.
 //
 // It doesn't tell the user which fixes no review read yet.
@@ -122,10 +122,10 @@ func (d driver) handOver(step worker.HandingOver) error {
 }
 
 // marksReady says whether the hand-over of a task with these records marks its PR
-// ready: the first one does, when pr_mode is ready. A PR that's a draft after that
-// is one the user made a draft again. When the last review's findings were still
-// being fixed, its pass ran out of reviews, and the PR stays a draft for the user
-// to judge.
+// ready. Only the first one does, and only when pr_mode is ready: later ones leave
+// the PR as the user has it. After a review that led to a fix at must fix or should
+// fix, a pass reviews again while it can. So when the newest review is one of those,
+// its pass ran out of reviews, and the PR stays a draft for the user to judge.
 func (d driver) marksReady(records []Record) bool {
 	if d.task.Get("pr_mode") != "ready" || handedOverIn(records) {
 		return false

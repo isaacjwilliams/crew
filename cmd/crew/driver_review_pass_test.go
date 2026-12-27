@@ -44,22 +44,22 @@ func unreviewedTask(t *testing.T, limit string) (testCrew, Task, gitRepo) {
 	f, task, sha := prTask(t)
 	f.fakes.gh.Comments = []fakeComment{{ID: 5, Login: "isaac"}, {ID: 8, Login: "isaac"}, {ID: 9, Login: "isaac"}}
 	f.recordAll(t, task, sha)
-	f.reviewedByClaude(t, task, limit)
+	f.claudeReviews(t, task, limit)
 	return f, task, gitRepo{t, f.worktree()}
 }
 
-// firstRunTask is openingTask's, whose PR is to be marked ready. Its pass runs up to
-// limit reviews, by Claude alone.
+// firstRunTask is openingTask's, with pr_mode ready and a pass of up to limit reviews,
+// by Claude alone.
 func firstRunTask(t *testing.T, limit string) (testCrew, Task, gitRepo) {
 	t.Helper()
 	f, task := openingTask(t)
-	f.reviewedByClaude(t, task, limit)
+	f.claudeReviews(t, task, limit)
 	return f, task, gitRepo{t, f.worktree()}
 }
 
-// reviewedByClaude has each of the task's passes run up to limit reviews, by Claude
+// claudeReviews has each of the task's passes run up to limit reviews, by Claude
 // alone, and its first hand-over mark the PR ready.
-func (f testCrew) reviewedByClaude(t *testing.T, task Task, limit string) {
+func (f testCrew) claudeReviews(t *testing.T, task Task, limit string) {
 	t.Helper()
 	f.fakes.onSleep = time.Sleep // the reviewer's call waits its turn at the ledger lock
 	f.fakes.gh.Login = "isaac"
@@ -183,7 +183,8 @@ func TestEachEndOfAPassIsHandedOver(t *testing.T) {
 
 // A first run's pass ends as a requested one does, with the task handed over and
 // nothing asked. Its PR is marked ready, unless the pass ran out of reviews while
-// still fixing.
+// still fixing. What the pass fixed leaves the evidence stale, so the hand-over is
+// refused once and the evidence gathered again.
 func TestEachEndOfAFirstRunsPassIsHandedOver(t *testing.T) {
 	for name, c := range map[string]struct {
 		limit string

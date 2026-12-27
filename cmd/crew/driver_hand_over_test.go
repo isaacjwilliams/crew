@@ -400,8 +400,8 @@ func TestWhichHandOverMarksThePRReady(t *testing.T) {
 		return func(t *testing.T, _ testCrew, task Task) { recordReviews(t, task, reviews...) }
 	}
 	for name, c := range map[string]struct {
-		ready func(t *testing.T, f testCrew, task Task)
-		draft bool // after the hand-over
+		setUp     func(t *testing.T, f testCrew, task Task)
+		wantDraft bool // after the hand-over
 	}{
 		"the first":                     {func(*testing.T, testCrew, Task) {}, false},
 		"the first, with pr_mode draft": {func(t *testing.T, f testCrew, task Task) { f.set(t, task, "pr_mode", "draft") }, true},
@@ -418,10 +418,10 @@ func TestWhichHandOverMarksThePRReady(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task := draftToHandOver(t)
-			c.ready(t, f, task)
+			c.setUp(t, f, task)
 			f.handedOver(t, task)
-			if draft := f.fakes.gh.PRs[0].Draft; draft != c.draft {
-				t.Errorf("the PR is a draft: %t, want %t", draft, c.draft)
+			if draft := f.fakes.gh.PRs[0].Draft; draft != c.wantDraft {
+				t.Errorf("the PR is a draft: %t, want %t", draft, c.wantDraft)
 			}
 		})
 	}
