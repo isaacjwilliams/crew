@@ -58,9 +58,9 @@ func waitOn(out []byte, err error) wait { return originWait(whatGitSaid(string(o
 // syncWithOrigin brings crew's clone of the evidence repo, and the task's
 // branch when it's the driver's to move, level with origin, as far as it can.
 // The driver does this before its first step and whenever it exits, and in
-// between after it picks up a call and before one settles a conflict. Whatever
-// stops it, a wait or another error, holds up no step: it goes in drive.log, and
-// the next driver tries again.
+// between after it picks up a call, after it makes a missing worktree and before a
+// call settles a conflict. Whatever stops it, a wait or another error, holds up no
+// step: it goes in drive.log, and the next driver tries again.
 //
 // Until a conflict is settled, only the branch as crew found it goes to origin:
 // what a call has made of it since may be a resolution crew refused.
@@ -89,12 +89,13 @@ func unsettledConflict(step worker.Step) *worker.Conflict {
 }
 
 // branchIsTheDrivers says whether the driver may move the task's branch, here
-// or on origin, with the task at p. A spike's stays off origin. Once a task is over, its last move
-// made or not, its branch is no longer crew's: GitHub deletes a merged PR's
-// branch, and a push would bring it back. Nor is a branch the driver's while the
-// last call has no end on record, since what the call started may still be
-// working in the worktree: only picking up a call made on another host, which
-// works in no worktree here, fast-forwards it then (fastForwardForMovedCall).
+// or on origin, with the task at p. A spike's stays off origin. Once a task is
+// over, its last move made or not, its branch is no longer crew's: GitHub deletes
+// a merged PR's branch, and a push would bring it back. Nor is a branch the
+// driver's while the last call has no end on record, since what the call started
+// may still be working in the worktree: only picking up a call made on another
+// host, which works in no worktree here, fast-forwards it then
+// (fastForwardForMovedCall).
 // While a restack crew was stopped in is open, the branch stays put until the
 // worktree is finished and on a branch: crew checks the restack's record first
 // (checkStoppedRestack).

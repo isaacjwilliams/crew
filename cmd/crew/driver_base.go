@@ -125,8 +125,8 @@ func (d driver) lockAndSettleRestack() error {
 // whether a base check or crew restack was making it. It keeps a rebase that was
 // made, and records the task's base for it. When none was, the branch is where it
 // was, and putOnBase makes the rebase if it's still due. The worktree is on a
-// branch again, or settleRestack fails, as when the restack waits for a person. Call it with the task's worktree lock
-// held, and without the ledger lock.
+// branch again, or settleRestack fails, as when the restack waits for a person.
+// Call it with the task's worktree lock held, and without the ledger lock.
 func (d driver) settleRestack(p *Project) error {
 	records, err := d.task.Records()
 	if err != nil {
