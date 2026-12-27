@@ -339,7 +339,7 @@ func TestDriverRecordsACallBeforeItStarts(t *testing.T) {
 		{Role: agent.Observer, Fresh: true, Model: agent.Light, Effort: "high", Fingerprint: string(agent.Observer), Host: "here"},
 		{Role: agent.Implementer, Fresh: true, Worker: true, Model: "opus", Effort: "high", Fingerprint: string(agent.Implementer), Host: "here"},
 	}
-	if !slices.Equal(calls, want) {
+	if !reflect.DeepEqual(calls, want) {
 		t.Errorf("the calls on record are %+v, want %+v", calls, want)
 	}
 }

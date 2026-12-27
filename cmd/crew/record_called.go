@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 )
@@ -31,6 +32,9 @@ type Called struct {
 	Head        string `json:"head,omitempty"` // the branch's head as the call starts, in full
 	// Range is what a reviewer's call was asked to read, none for any other call.
 	Range reviewRange `json:"range,omitzero"`
+	// Notes are the followed_up records of the notes its prompt holds. None has
+	// reached the worker until a record says the call took it in.
+	Notes []string `json:"notes,omitempty"`
 }
 
 func init() { registerPayload("called", &Called{}) }
@@ -42,6 +46,18 @@ func (r Record) Called() *Called { p, _ := r.Payload.(*Called); return p }
 func (c *Called) check() error {
 	if c.Step == "" || c.Session == "" || c.Host == "" {
 		return errors.New("a called record needs its step, its session and its host")
+	}
+	if len(c.Notes) > 0 && !c.Worker {
+		return errors.New("a called record of a side call names no notes: only the worker is told them")
+	}
+	return nil
+}
+
+func (c *Called) checkAmong(byID map[string]Record) error {
+	for _, id := range c.Notes {
+		if !byID[id].FollowedUp().waits() {
+			return fmt.Errorf("its prompt holds %s, which isn't a note", id)
+		}
 	}
 	return nil
 }
