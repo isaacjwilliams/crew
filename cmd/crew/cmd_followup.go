@@ -379,9 +379,8 @@ a merge commit's change the rebase would drop,
 uncommitted changes, a worktree off its branch, branches
 that disagree); only for a pr-open task; --again sends a
 rebase, or makes a retarget, crew has already sent or
-made; --tick is crew tick's own: it finishes a restack
-crew was stopped in, and counts a tick while git refuses
-crew's push of one`,
+made; --tick only finishes a restack crew was stopped in,
+and counts a tick while git refuses crew's push of one`,
 	})
 }
 
