@@ -126,14 +126,16 @@ func TestWhichResolutionsAreJudged(t *testing.T) {
 		reviews []testReview
 		stops   func(t *testing.T, f testCrew) // what stops crew's own rebase
 		first   []string                       // git's arguments, before the call rebases
-		judged  bool
-		next    string
+		next    string                         // the step after the call's
 	}{
-		"no conflict, and it committed changes that were left": {worker.Exhaling{}, []testReview{aReview}, noConflict, []string{"commit", "-qam", "Sort both ways"}, true, ""},
-		"no conflict, and it added nothing":                    {worker.Exhaling{}, []testReview{aReview}, noConflict, []string{"reset", "-q", "--hard"}, false, "exhaling"},
-		"a review comes next":                                  {worker.Reviewing{Review: 2}, []testReview{aReview}, conflictingParent, nil, false, "reviewing"},
-		"no review has read the branch":                        {worker.Exhaling{}, nil, conflictingParent, nil, false, "exhaling"},
-		"the only review's Claude reviewer didn't report":      {worker.Exhaling{}, []testReview{{at: aReview.at, failed: []string{reviewerClaude}}}, conflictingParent, nil, false, "exhaling"},
+		"no conflict, and it committed changes that were left": {at: worker.Exhaling{}, reviews: []testReview{aReview}, stops: noConflict,
+			first: []string{"commit", "-qam", "Sort both ways"}, next: "judging-resolution"},
+		"no conflict, and it added nothing": {at: worker.Exhaling{}, reviews: []testReview{aReview}, stops: noConflict,
+			first: []string{"reset", "-q", "--hard"}, next: "exhaling"},
+		"a review comes next":           {at: worker.Reviewing{Review: 2}, reviews: []testReview{aReview}, stops: conflictingParent, next: "reviewing"},
+		"no review has read the branch": {at: worker.Exhaling{}, stops: conflictingParent, next: "exhaling"},
+		"the only review's Claude reviewer didn't report": {at: worker.Exhaling{}, reviews: []testReview{{at: aReview.at, failed: []string{reviewerClaude}}},
+			stops: conflictingParent, next: "exhaling"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task := baseCheckedTask(t, true)
@@ -146,11 +148,7 @@ func TestWhichResolutionsAreJudged(t *testing.T) {
 				}
 				return f.settles(t, task)()
 			}))
-			want := []string{"resolving", c.next}
-			if c.judged {
-				want = []string{"resolving", "judging-resolution"}
-			}
-			wantSteps(t, task, want...)
+			wantSteps(t, task, "resolving", c.next)
 		})
 	}
 }
@@ -431,25 +429,26 @@ func TestFeedbackReadsNoVerdict(t *testing.T) {
 func TestAChangeMadeWhileJudgingIsReviewed(t *testing.T) {
 	commits := func(_ *testing.T, wt gitRepo) { wt.commit("a fix", "b.go", "package a\n") }
 	edits := func(_ *testing.T, wt gitRepo) { wt.write("b.go", "package a\n") }
+	nothing := func(*testing.T, gitRepo) {}
 	for name, c := range map[string]struct {
 		does    func(t *testing.T, wt gitRepo)
-		dies    bool // its driver dies while it runs
 		ends    agenttest.Outcome
-		answers bool // crew asks the lead about the edits
-		changed bool
+		dies    bool // its driver dies while it runs
+		asked   bool // crew asks the lead about the edits
+		changed bool // the branch's own work, by the end
 	}{
-		"it committed and returned":                {commits, false, agenttest.Returns(returning(verdict(false))), false, true},
-		"it committed and asked a question":        {commits, false, agenttest.Returns(asks), false, true},
-		"it committed and died":                    {commits, false, agenttest.Exits(), false, true},
-		"it committed and met a usage limit":       {commits, false, agenttest.EndsWith(limitOver), false, true},
-		"it left edits and returned":               {edits, false, agenttest.Returns(returning(verdict(false))), true, true},
-		"it left edits and died":                   {edits, false, agenttest.Exits(), true, true},
-		"it left edits and met a usage limit":      {edits, false, agenttest.EndsWith(limitOver), true, true},
-		"it committed, and its driver died":        {commits, true, agenttest.Exits(), false, true},
-		"it left edits, and its driver died":       {edits, true, agenttest.Exits(), true, true},
-		"it changed nothing, and its driver died":  {func(*testing.T, gitRepo) {}, true, agenttest.Exits(), false, false},
-		"it changed nothing and died":              {func(*testing.T, gitRepo) {}, false, agenttest.Exits(), false, false},
-		"it changed nothing and met a usage limit": {func(*testing.T, gitRepo) {}, false, agenttest.EndsWith(limitOver), false, false},
+		"it committed and returned":                {does: commits, ends: agenttest.Returns(returning(verdict(false))), changed: true},
+		"it committed and asked a question":        {does: commits, ends: agenttest.Returns(asks), changed: true},
+		"it committed and died":                    {does: commits, ends: agenttest.Exits(), changed: true},
+		"it committed and met a usage limit":       {does: commits, ends: agenttest.EndsWith(limitOver), changed: true},
+		"it left edits and returned":               {does: edits, ends: agenttest.Returns(returning(verdict(false))), asked: true, changed: true},
+		"it left edits and died":                   {does: edits, ends: agenttest.Exits(), asked: true, changed: true},
+		"it left edits and met a usage limit":      {does: edits, ends: agenttest.EndsWith(limitOver), asked: true, changed: true},
+		"it committed, and its driver died":        {does: commits, ends: agenttest.Exits(), dies: true, changed: true},
+		"it left edits, and its driver died":       {does: edits, ends: agenttest.Exits(), dies: true, asked: true, changed: true},
+		"it changed nothing, and its driver died":  {does: nothing, ends: agenttest.Exits(), dies: true},
+		"it changed nothing and died":              {does: nothing, ends: agenttest.Exits()},
+		"it changed nothing and met a usage limit": {does: nothing, ends: agenttest.EndsWith(limitOver)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := judgedSettling(t, settlings["a round"])
@@ -486,7 +485,7 @@ func TestAChangeMadeWhileJudgingIsReviewed(t *testing.T) {
 			if lastStep(t, s.task) == "judging-resolution" {
 				s.f.driveTurns(t, s.task, a)
 			}
-			if c.answers {
+			if c.asked {
 				if left := wt.git("status", "--porcelain"); !strings.Contains(left, "b.go") {
 					t.Errorf("the worktree holds %q as crew asks, want the call's edit", left)
 				}
@@ -519,7 +518,7 @@ func TestAChangeFromAJudgeOnAnotherHostIsReviewed(t *testing.T) {
 	s := judgedSettling(t, settlings["a round"])
 	wt := gitRepo{t, s.f.worktree()}
 	s.f.driveTurns(t, s.task, takingTurns(t, s.f.settles(t, s.task)))
-	_, judging := cameToStep(recordsAfter(t, s.task, 0))
+	judging := cameToStep(recordsAfter(t, s.task, 0))
 	add(t, s.task, Record{Payload: &Called{Step: judging.ID, Model: agent.Light, Session: "theirs", Fresh: true, Host: "elsewhere", Head: wt.git("rev-parse", "HEAD")}})
 	s.f.pushFromElsewhere(t, testBranch, "b.go", "package a\n")
 

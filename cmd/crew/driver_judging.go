@@ -14,19 +14,21 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
-// needsJudging says whether the way a call settled c is judged before the task goes
-// on to then: an automated review has read the branch, then isn't another, and the
-// branch holds more than git makes of the task's own work by itself. That's read from
-// the branch, not from why crew came to the conflict, since a call that met no
-// conflict may have added code too.
-func (d driver) needsJudging(c worker.Conflict, then worker.Step) (bool, error) {
-	if _, reviews := then.(worker.Reviewing); reviews {
+// needsJudging says whether the way a call settled c has to be judged before the task
+// goes on to next. It has to when an automated review has read the branch, next isn't a
+// review itself, and the branch holds more than git makes of the task's own work by
+// itself. That's read from the branch, not from why crew came to the conflict, since a
+// call that met no conflict may have added code too.
+func (d driver) needsJudging(c worker.Conflict, next worker.Step) (bool, error) {
+	if _, ok := next.(worker.Reviewing); ok {
 		return false, nil
 	}
 	reviews, err := d.task.AutomatedReviews()
 	if err != nil {
 		return false, err
 	}
+	// As for what the next review reads (nextReviewRange), only the Claude reviewer's
+	// report counts as a read of the branch.
 	if !slices.ContainsFunc(reviews, func(r AutomatedReview) bool { return r.reported(reviewerClaude) }) {
 		return false, nil
 	}
@@ -46,8 +48,7 @@ func resolutionTold(t Task, judging worker.JudgingResolution) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	_, came := cameToStep(records)
-	head := came.Stepped().Head // where settling it left the branch
+	head := cameToStep(records).Stepped().Head // where settling it left the branch
 	wt := t.Worktree()
 	was, err := workIn(t, wt, string(judging.Conflict.Was))
 	if err != nil {
@@ -79,11 +80,21 @@ func resolutionTold(t Task, judging worker.JudgingResolution) (string, error) {
 // readJudged reads the return of step's call: whether the resolution needs a review.
 func readJudged(step worker.JudgingResolution) reading {
 	return readResult(checkJudged, func(got *returned, r worker.ResolutionJudged) {
-		// Worked out once, so the move is the one the PR was told of.
+		// changed is whether the branch's own work changed while the resolution was
+		// judged. crew can't say who changed it, so it's reviewed whatever the verdict.
+		// work always runs before next, so the move is the one the PR was told of.
 		var changed bool
-		got.work = func(d driver, _ CallEnded) (err error) {
-			changed, err = d.postVerdict(r)
-			return err
+		got.work = func(d driver, _ CallEnded) error {
+			// First, since it can bring in a commit made on origin meanwhile.
+			if err := d.branchOnOrigin(); err != nil {
+				return err
+			}
+			records, err := d.task.Records()
+			if err != nil {
+				return err
+			}
+			changed = d.committedAtStep(records)
+			return d.postVerdict(cameToStep(records).ID, r, changed)
 		}
 		got.next = func(driver) (stepMove, []Payload, error) {
 			if r.NeedsReview || changed {
@@ -117,32 +128,21 @@ func checkJudged(_ driver, _ []Record, r worker.ResolutionJudged) error {
 	return errors.Join(errs...)
 }
 
-// postVerdict puts r on the PR once origin's branch holds the resolution, and edits
-// the comment it posted before a stop. changed is whether the branch's own work
-// changed while the resolution was judged. That's then reviewed whatever the verdict,
-// since crew can't say who changed it.
-func (d driver) postVerdict(r worker.ResolutionJudged) (changed bool, err error) {
-	// First, since it can bring in a commit made on origin meanwhile.
-	if err := d.branchOnOrigin(); err != nil {
-		return false, err
-	}
-	records, err := d.task.Records()
-	if err != nil {
-		return false, err
-	}
-	changed = d.committedAtStep(records)
+// postVerdict puts r on the PR, or edits the comment it posted before a stop. entry is
+// the ID of the record that sent the resolution to be judged, which tells its comment
+// from those on the PR's other conflicts.
+func (d driver) postVerdict(entry string, r worker.ResolutionJudged, changed bool) error {
 	onPR, me, err := d.readConversation()
 	if err != nil {
-		return false, err
+		return err
 	}
-	_, came := cameToStep(records) // its ID tells this resolution from the PR's others
-	marker := fmt.Sprintf("<!-- crew resolution: %s -->", came.ID)
+	marker := fmt.Sprintf("<!-- crew resolution: %s -->", entry)
 	never, err := d.postComment(d.conversation(), markedComment(onPR, me, marker), commentBody(verdictComment(r, changed), marker))
 	if never != "" {
 		// Within what checkJudged takes, only a locked conversation is never taken.
-		return false, wait{"the PR", fmt.Sprintf("crew can't say on it how the conflict was settled: %s. Unlock it, and crew carries on", never)}
+		return wait{"the PR", fmt.Sprintf("crew can't say on it how the conflict was settled: %s. Unlock it, and crew carries on", never)}
 	}
-	return changed, err
+	return err
 }
 
 // verdictComment is what the PR says of a settled conflict.

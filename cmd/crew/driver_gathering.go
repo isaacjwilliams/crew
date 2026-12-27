@@ -175,7 +175,7 @@ func (d driver) afterGathering(step worker.GatheringEvidence, r worker.Gathered)
 // came to the step it's at: a call committed, or someone did while a question was
 // open, say. Call it with no call still running.
 func (d driver) committedAtStep(records []Record) bool {
-	_, came := cameToStep(records)
+	came := cameToStep(records)
 	for _, r := range slices.Backward(inOrder(records)) {
 		if r.ID == came.ID {
 			break

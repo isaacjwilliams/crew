@@ -40,20 +40,20 @@ func conflictTold(c worker.Conflict, branch string) string {
 }
 
 // readResolved reads the return of a call that settled c, which takes the task to
-// next's step, or to have the resolution judged first (needsJudging).
-func readResolved[S worker.Step](c worker.Conflict, next func(worker.Resolved) S, judged func(worker.Resolved) worker.JudgingResolution) reading {
+// goOn's step, or to toJudge's first to have the resolution judged (needsJudging).
+func readResolved[S worker.Step](c worker.Conflict, goOn func(worker.Resolved) S, toJudge func(worker.Resolved) worker.JudgingResolution) reading {
 	check := func(d driver, records []Record, r worker.Resolved) error { return checkResolved(d, records, c, r) }
 	return readResult(check, func(got *returned, r worker.Resolved) {
 		got.next = func(d driver) (stepMove, []Payload, error) {
-			then := next(r)
-			judge, err := d.needsJudging(c, then)
+			next := goOn(r)
+			judge, err := d.needsJudging(c, next)
 			switch {
 			case err != nil:
 				return stepMove{}, nil, err
 			case judge:
-				return stepMove{moveResolvedAfterReview, judged(r)}, nil, nil
+				return stepMove{moveResolvedAfterReview, toJudge(r)}, nil, nil
 			}
-			return stepMove{moveResolved, then}, nil, nil
+			return stepMove{moveResolved, next}, nil, nil
 		}
 		got.work = func(d driver, _ CallEnded) error { return d.recordResolved(c) }
 	})

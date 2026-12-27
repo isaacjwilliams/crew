@@ -86,7 +86,9 @@ func explainsEveryField(t *testing.T, prompt string, schema json.RawMessage) {
 
 // Gathering evidence and judging a resolution change no code. A fresh call is told to
 // carry on from the changes an earlier session left, so each step's own prompt says to
-// leave them until crew's question about them has its answer.
+// leave them until crew's question about them has its answer. The files are read as they
+// are, since filling the judge's in takes a settled conflict. One starts its sentence
+// with "Leave", and the other doesn't.
 func TestStepsThatChangeNoCodeLeaveUncommittedChangesUntilToldWhatToDo(t *testing.T) {
 	for _, step := range []worker.Caller{worker.GatheringEvidence{}, worker.JudgingResolution{}} {
 		b, err := prompts.ReadFile("prompts/" + step.Name() + ".md")

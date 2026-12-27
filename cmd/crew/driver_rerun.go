@@ -395,18 +395,14 @@ func sameStep(records []Record, first, second Record) bool {
 }
 
 // cameToStep is the entry that brought the task to the step it's at, whatever
-// questions it has asked there since, and the entry before that one, the zero Record
-// when there's none.
-func cameToStep(records []Record) (before, came Record) {
+// questions it has asked there since.
+func cameToStep(records []Record) Record {
 	entries := entriesInOrder(records)
 	i := len(entries) - 1
 	for i > 0 && sameStep(records, entries[i-1], entries[i]) {
 		i--
 	}
-	if i > 0 {
-		before = entries[i-1]
-	}
-	return before, entries[i]
+	return entries[i]
 }
 
 // aCallReturned says whether a call of the step entered at the record at
