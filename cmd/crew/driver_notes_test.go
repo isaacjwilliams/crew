@@ -382,7 +382,7 @@ func TestANoteWhileASideCallRuns(t *testing.T) {
 			return f, task, "reviewing", []string{claudeReports(claudeFound)}
 		},
 		"one that settles a restack's conflict, then its judge's": func(t *testing.T) (testCrew, Task, string, []string) {
-			// The driver doesn't read either call's return yet.
+			// What each call leads to doesn't matter here, only that it returns.
 			swapReading(t, func(s worker.ResolvingRestack) reading {
 				return readAs(func(r worker.Resolved) stepMove {
 					return stepMove{"ResolvedAfterReview", s.ResolvedAfterReview(r)}
@@ -393,8 +393,9 @@ func TestANoteWhileASideCallRuns(t *testing.T) {
 			})
 			f := newTestCrew(t, "git")
 			nothingLeftRunning(t)
-			task := f.taskAt(t, worker.ResolvingRestack{})
+			task := f.task(t)
 			head := worker.Commit(gitRepo{t, task.Worktree()}.git("rev-parse", "HEAD"))
+			f.enter(t, task, worker.ResolvingRestack{Conflict: worker.Conflict{Was: head}})
 			judged := worker.ResolutionJudged{Conflicts: "a.go", Settled: "ours", NeedsReview: true, Why: "it changes a test"}
 			return f, task, "resolving-restack", []string{returning(worker.Resolved{Head: head}), returning(judged)}
 		},

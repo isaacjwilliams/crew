@@ -349,7 +349,10 @@ func (d driver) hold(p taskPlace, also ...Payload) (worker.Stopped, error) {
 		return worker.Stopped{}, fail("%s isn't held: it's at %s, and crew couldn't make its worktree: %v. The next driver goes on from there.", d.task.ID(), step.Name(), err)
 	}
 	stopped := worker.Stop(step)
-	err := d.writeMove(step, stepMove{moveStop, stopped}, "", adding(also))
+	head, err := branchHead(d.task)
+	if err == nil {
+		err = d.writeMove(head, step, stepMove{moveStop, stopped}, "", adding(also))
+	}
 	if err != nil {
 		return worker.Stopped{}, fail("%s isn't held: it goes on from %s, since crew couldn't record the stop: %v", d.task.ID(), step.Name(), err)
 	}

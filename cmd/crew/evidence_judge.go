@@ -36,13 +36,13 @@ func (w branchWork) changeSince(repo string, then branchWork) (workChange, error
 	}
 	// What the base changed is no change to the branch's own work, so the diff
 	// starts from the earlier work as it would be on the base the branch has now.
-	from, clean, err := w.replay(repo, then)
+	replayed, err := then.replayOnto(repo, w.since)
 	if err != nil {
 		return workChange{}, err
 	}
-	diffIs := "The branch is on the same base at A and at B."
+	from, diffIs := replayed.tree, "The branch is on the same base at A and at B."
 	switch {
-	case !clean:
+	case replayed.conflicted:
 		from, diffIs = then.tip, "The branch's base moved between A and B, and the diff holds what the base changed too."
 	case then.since != w.since:
 		diffIs = "The branch's base moved between A and B. The diff holds only what the branch itself changed, and leaves out what its base did."

@@ -83,8 +83,8 @@ type reading func(json.RawMessage) (returned, error)
 
 // readingOf is how the driver reads what step's call returns, or nil for a
 // step it can't run yet. Each step is added here with its own checks, the
-// records its result becomes and its prompt (stepPrompt). Tests swap it, to run
-// steps whose readings are still to come.
+// records its result becomes and its prompt (stepPrompt). Tests swap it, to stop
+// at a step or to choose its move.
 var readingOf = func(step worker.Step) reading {
 	switch s := step.(type) {
 	case worker.Implementing:
@@ -146,9 +146,11 @@ var readingOf = func(step worker.Step) reading {
 			got.work = func(d driver, _ CallEnded) error { return d.settleRedCI(r) }
 		})
 	case worker.Resolving:
-		return readResolved(s.Conflict, s.Resolved)
+		return readResolved(s.Conflict, s.Resolved, s.ResolvedAfterReview)
 	case worker.ResolvingRestack:
-		return readResolved(s.Conflict, s.Resolved)
+		return readResolved(s.Conflict, s.Resolved, s.ResolvedAfterReview)
+	case worker.JudgingResolution:
+		return readJudged(s)
 	case worker.Trying:
 		return readResult(checkConcluded, func(got *returned, r worker.Concluded) {
 			got.next = func(d driver) (stepMove, []Payload, error) {

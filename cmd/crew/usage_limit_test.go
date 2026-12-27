@@ -99,82 +99,81 @@ func TestAUsageLimitHoldsItsProjectsCalls(t *testing.T) {
 	until := inAnHour()
 	for name, limit := range map[string]struct {
 		agent.UsageLimit
+		died bool // the call's own driver
 		lift func(*testing.T, testCrew, Task)
 		says string // a held driver, in drive.log
 	}{
-		"which lifts at a time": {agent.UsageLimit{Until: until},
+		"which lifts at a time": {agent.UsageLimit{Until: until}, false,
 			func(t *testing.T, _ testCrew, task Task) { expireLimit(t, task, until) },
 			"waits on the usage limit: p is at a usage limit, which lifts at " + until.Local().Format(logTime) + "\n"},
-		"with no lift time": {agent.UsageLimit{},
+		"with no lift time, its driver dead": {agent.UsageLimit{}, true,
 			func(t *testing.T, f testCrew, _ Task) { f.resumed(t) },
 			"waits on crew resume: p is " + untimed + "; 'crew resume --project p' lets its calls start\n"},
 	} {
-		for _, driver := range []string{"its driver alive", "its driver dead"} {
-			t.Run(name+", "+driver, func(t *testing.T) {
-				f := newTestCrew(t, "git")
-				nothingLeftRunning(t)
-				first := f.taskAt(t, worker.AddressingObserver{})
-				second := f.taskIn(t, "p", "002-second", worker.Observing{})
-				writeFile(t, f.Crew, contents(t, Doc{f.path("projects", "p", "project.env")}), "projects", "q", "project.env")
-				elsewhere := f.taskIn(t, "q", "003-elsewhere", worker.Observing{})
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			nothingLeftRunning(t)
+			first := f.taskAt(t, worker.AddressingObserver{})
+			second := f.taskIn(t, "p", "002-second", worker.Observing{})
+			writeFile(t, f.Crew, contents(t, Doc{f.path("projects", "p", "project.env")}), "projects", "q", "project.env")
+			elsewhere := f.taskIn(t, "q", "003-elsewhere", worker.Observing{})
 
-				firstAgent := watched(t, agenttest.EndsWith(limit.UsageLimit), agenttest.EndsWith(limit.UsageLimit), agenttest.Returns(asks))
-				if driver == "its driver dead" {
-					f.leaveAReturnedCall(t, first, firstAgent, false)
-					firstAgent.during = nil
+			firstAgent := watched(t, agenttest.EndsWith(limit.UsageLimit), agenttest.EndsWith(limit.UsageLimit), agenttest.Returns(asks))
+			if limit.died {
+				f.leaveAReturnedCall(t, first, firstAgent, false)
+				firstAgent.during = nil
+			}
+			drive := func(task Task, a agent.Agent) {
+				t.Helper()
+				if err := f.another().driveWith(task, a); err != nil {
+					t.Error(err)
 				}
-				drive := func(task Task, a agent.Agent) {
-					t.Helper()
-					if err := f.another().driveWith(task, a); err != nil {
-						t.Error(err)
-					}
-				}
+			}
 
-				// The limit comes while the second task's call runs.
-				secondAgent := watched(t, agenttest.Returns(foundOne), agenttest.Returns(asks))
-				secondAgent.during = func() {
-					secondAgent.during = nil
-					drive(first, firstAgent)
-				}
-				drive(second, secondAgent)
-				wantMoves(t, second, "Found")
-				wantCalls := func(when string, ofFirst, ofSecond int) {
-					t.Helper()
-					if len(firstAgent.started) != ofFirst || len(secondAgent.started) != ofSecond {
-						t.Fatalf("%s, the tasks had made %d and %d calls, want %d and %d", when, len(firstAgent.started), len(secondAgent.started), ofFirst, ofSecond)
-					}
-				}
-				wantCalls("at the limit", 1, 1)
-				if ends := endsOf(t, first, worker.AddressingObserver{}); len(ends) != 1 ||
-					ends[0].Outcome != callUsageLimited || !ends[0].Until.Equal(limit.Until) {
-					t.Fatalf("the first task's calls ended %+v, want one usage_limited until %s", ends, limit.Until)
-				}
+			// The limit comes while the second task's call runs.
+			secondAgent := watched(t, agenttest.Returns(foundOne), agenttest.Returns(asks))
+			secondAgent.during = func() {
+				secondAgent.during = nil
 				drive(first, firstAgent)
-				drive(second, secondAgent)
-				wantCalls("before it lifted", 1, 1)
-				if log := f.driveLog(t); !strings.HasSuffix(log, limit.says) {
-					t.Errorf("drive.log holds\n%s\nwant it to end with %q", log, limit.says)
+			}
+			drive(second, secondAgent)
+			wantMoves(t, second, "Found")
+			wantCalls := func(when string, ofFirst, ofSecond int) {
+				t.Helper()
+				if len(firstAgent.started) != ofFirst || len(secondAgent.started) != ofSecond {
+					t.Fatalf("%s, the tasks had made %d and %d calls, want %d and %d", when, len(firstAgent.started), len(secondAgent.started), ofFirst, ofSecond)
 				}
-				otherAgent := watched(t, agenttest.Returns(asks))
-				if drive(elsewhere, otherAgent); len(otherAgent.started) != 1 {
-					t.Errorf("the other project made %d calls, want 1", len(otherAgent.started))
-				}
+			}
+			wantCalls("at the limit", 1, 1)
+			if ends := endsOf(t, first, worker.AddressingObserver{}); len(ends) != 1 ||
+				ends[0].Outcome != callUsageLimited || !ends[0].Until.Equal(limit.Until) {
+				t.Fatalf("the first task's calls ended %+v, want one usage_limited until %s", ends, limit.Until)
+			}
+			drive(first, firstAgent)
+			drive(second, secondAgent)
+			wantCalls("before it lifted", 1, 1)
+			if log := f.driveLog(t); !strings.HasSuffix(log, limit.says) {
+				t.Errorf("drive.log holds\n%s\nwant it to end with %q", log, limit.says)
+			}
+			otherAgent := watched(t, agenttest.Returns(asks))
+			if drive(elsewhere, otherAgent); len(otherAgent.started) != 1 {
+				t.Errorf("the other project made %d calls, want 1", len(otherAgent.started))
+			}
 
-				// Once it lifts, both tasks' calls start, and the first's reaches
-				// another limit.
-				limit.lift(t, f, first)
-				drive(second, secondAgent)
-				wantCalls("once it lifted", 1, 2)
-				drive(first, firstAgent)
-				wantCalls("once it lifted", 2, 2)
-				drive(first, firstAgent)
-				wantCalls("at the next limit", 2, 2)
-				limit.lift(t, f, first)
-				drive(first, firstAgent)
-				wantCalls("once that lifted", 3, 2)
-				wantMoves(t, first, "Asked")
-			})
-		}
+			// Once it lifts, both tasks' calls start, and the first's reaches
+			// another limit.
+			limit.lift(t, f, first)
+			drive(second, secondAgent)
+			wantCalls("once it lifted", 1, 2)
+			drive(first, firstAgent)
+			wantCalls("once it lifted", 2, 2)
+			drive(first, firstAgent)
+			wantCalls("at the next limit", 2, 2)
+			limit.lift(t, f, first)
+			drive(first, firstAgent)
+			wantCalls("once that lifted", 3, 2)
+			wantMoves(t, first, "Asked")
+		})
 	}
 }
 

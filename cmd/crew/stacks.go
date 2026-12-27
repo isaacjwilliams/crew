@@ -263,28 +263,36 @@ func workIn(t Task, repo, c string) (branchWork, error) {
 // starts, then's work gives exactly w's tree, so a restack or a merge of the
 // base that git made on its own keeps it, and any other change doesn't.
 func (w branchWork) unchangedSince(repo string, then branchWork) (bool, error) {
-	replayed, clean, err := w.replay(repo, then)
-	if err != nil || !clean {
+	replayed, err := then.replayOnto(repo, w.since)
+	if err != nil || replayed.conflicted {
 		return false, err
 	}
 	tree, err := git(repo, "rev-parse", w.tip+"^{tree}")
 	if err != nil {
 		return false, fmt.Errorf("git rev-parse %s^{tree} failed in %s", w.tip, repo)
 	}
-	return replayed == tree, nil
+	return replayed.tree == tree, nil
 }
 
-// replay is the tree that then's work gives, replayed onto where w starts, and
-// whether git replayed it without a conflict.
-func (w branchWork) replay(repo string, then branchWork) (tree string, clean bool, err error) {
+// A replay is what git makes of a task's own work, put onto another commit in one
+// merge.
+type replay struct {
+	tree       string // holds conflict markers where git couldn't put the two together
+	conflicted bool
+	said       string // the files in conflict, and what git says of each
+}
+
+// replayOnto replays w's work onto the commit onto. The markers in its tree show
+// what each side has, and what both started from.
+func (w branchWork) replayOnto(repo, onto string) (replay, error) {
 	// git writes the tree on the first line, and exits 1 when the replay
 	// conflicts. With nothing on that line, it couldn't replay at all.
-	out, conflicts := git(repo, "merge-tree", "--write-tree", "--merge-base="+then.since, w.since, then.tip)
-	tree, _, _ = strings.Cut(out, "\n")
+	out, err := git(repo, "-c", "merge.conflictStyle=diff3", "merge-tree", "--write-tree", "--name-only", "--merge-base="+w.since, onto, w.tip)
+	tree, said, _ := strings.Cut(out, "\n")
 	if tree == "" {
-		return "", false, fmt.Errorf("git merge-tree couldn't replay %s onto %s in %s (crew needs git 2.40 or later)", then.tip, w.since, repo)
+		return replay{}, fmt.Errorf("git merge-tree couldn't replay %s onto %s in %s (crew needs git 2.40 or later)", w.tip, onto, repo)
 	}
-	return tree, conflicts == nil, nil
+	return replay{tree, err != nil, said}, nil
 }
 
 // retargetReason says why a task's open PR has to be pointed at another branch,

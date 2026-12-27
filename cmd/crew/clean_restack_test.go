@@ -123,12 +123,14 @@ func (f testCrew) parent() Task {
 	return Task{Doc{f.path("projects", "p", "tasks", parentTask+".md")}}
 }
 
-// The ways a parent moves that a clean restack follows: each moves it, and
-// gives back the commit and the base the task's branch belongs on now.
-var parentMoves = []struct {
+// A parentMove is a way a parent moves that a clean restack follows: move moves
+// it, and gives back the commit and the base the task's branch belongs on now.
+type parentMove struct {
 	name string
 	move func(t *testing.T, f testCrew) (onto, base string)
-}{
+}
+
+var parentMoves = []parentMove{
 	{"a parent that got new commits", func(t *testing.T, f testCrew) (string, string) {
 		f.pushFromElsewhere(t, parentBranch, "parent3.go", "package a // the parent's third\n")
 		return gitRepo{t, f.origin}.git("rev-parse", parentBranch), parentBranch
@@ -151,18 +153,17 @@ var parentMoves = []struct {
 	}},
 }
 
-// allParentMoves is parentMoves, and a merge that leaves the parent's branch on
-// origin, where git still finds the task's branch starting on it.
-var allParentMoves = append(slices.Clone(parentMoves), struct {
-	name string
-	move func(t *testing.T, f testCrew) (onto, base string)
-}{"a parent squash-merged whose branch origin keeps", func(t *testing.T, f testCrew) (string, string) {
+// squashMergedBranchKept is a merge that leaves the parent's branch on origin,
+// where git still finds the task's branch starting on it.
+var squashMergedBranchKept = parentMove{"a parent squash-merged whose branch origin keeps", func(t *testing.T, f testCrew) (string, string) {
 	f.pushFromElsewhere(t, "main", "parent.go", "package a // the parent's first\n", "parent2.go", "package a // the parent's second\n")
 	if err := f.parent().SetStatus(Merged, "crew sync"); err != nil {
 		t.Fatal(err)
 	}
 	return gitRepo{t, f.origin}.git("rev-parse", "main"), "main"
-}})
+}}
+
+var allParentMoves = append(slices.Clone(parentMoves), squashMergedBranchKept)
 
 // restack runs crew restack on the task, and gives back the ledger lock it
 // may have kept.
@@ -806,9 +807,7 @@ func TestSwitchTo(t *testing.T) {
 func gitHook(t *testing.T, repo, name, script string) {
 	t.Helper()
 	t.Setenv("GIT_CONFIG_COUNT", "2") // drops TestMain's core.hooksPath, so hooks run
-	if err := os.WriteFile(filepath.Join(repo, ".git", "hooks", name), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	writeScript(t, filepath.Join(repo, ".git", "hooks", name), script)
 }
 
 // wantASessionTold checks that the restack session's prompt says want, and
@@ -1596,10 +1595,14 @@ func countPushes(t *testing.T, f testCrew) func() int {
 // its PR's end up where they belong, and a session can start in the worktree
 // afterwards. Ticks run sync too, which must not record a base_sha of its
 // own meanwhile: a parent squash-merged while origin keeps its branch is the
-// case where it would.
+// case where it would, so every stop has that one.
 func TestATickFinishesARestackCrewWasStoppedIn(t *testing.T) {
 	for _, s := range crewRestackStops {
-		for _, m := range allParentMoves {
+		moves := []parentMove{squashMergedBranchKept}
+		if s.others != noOtherMoves {
+			moves = allParentMoves
+		}
+		for _, m := range moves {
 			t.Run(s.name+", "+m.name, func(t *testing.T) {
 				f, task, _ := handedOverOnAParent(t)
 				f.workers("done", false)

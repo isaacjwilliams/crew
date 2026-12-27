@@ -21,7 +21,8 @@ package main
 // hooks. A command makes such a call without it, then takes it and checks the
 // ledger again before it records what it decided. crew upgrade, crew host,
 // crew pause and crew project add hold it across them on purpose, and so does
-// launchSession, to close the process of a session it resumes or replaces.
+// launchSession, to close the process of a session it resumes or replaces, and
+// the driver's first hand-over, to mark the PR ready (handOver).
 
 import (
 	"errors"
@@ -58,6 +59,9 @@ func flock(path string, wait time.Duration, sleep func(time.Duration)) (*os.File
 	}
 }
 
+// ledgerLockWait is how long a command waits for the ledger lock another holds.
+const ledgerLockWait = 30 * time.Second
+
 // takeLock takes the ledger lock until unlock or the end of the process. Every
 // change to the ledger takes it through lock, which also checks that this machine
 // runs the crew; takeLock alone is for the commands that move the lease. It
@@ -66,7 +70,7 @@ func (c *Crew) takeLock() error {
 	if c.ledgerLock != nil {
 		return nil
 	}
-	f, err := flock(c.path(".crew.lock"), 30*time.Second, c.tools.sleep)
+	f, err := flock(c.path(".crew.lock"), ledgerLockWait, c.tools.sleep)
 	if err != nil {
 		return fail("ledger is locked by another crew command")
 	}

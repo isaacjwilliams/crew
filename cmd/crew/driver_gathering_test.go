@@ -7,7 +7,9 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
@@ -460,6 +462,60 @@ func TestACommitBeforeTheFirstGatheringCallIsReviewed(t *testing.T) {
 	if moves := movesOf(t, task); !slices.Equal(moves[len(moves)-2:], []string{moveAnswered, moveCommitted}) {
 		t.Errorf("the task made the moves %q, want the last to be %s", moves, moveCommitted)
 	}
+}
+
+// A commit made while a hand-over waited to hear the task's base owes a review once the
+// hand-over refuses the evidence for it.
+func TestACommitWhileAHandOverAskedForItsBaseIsReviewed(t *testing.T) {
+	f, task, sha := prTask(t)
+	f.recordAll(t, task, sha)
+	f.enter(t, task, worker.HandingOver{})
+	f.asksItsBase(t, task, worker.HandingOver{})
+	gitRepo{t, f.worktree()}.commit("a fix", "b.go", "package a\n")
+	answerOpen(t, task, "Keep its base.")
+	f.driveTurns(t, task, watched(t, agenttest.EndsWith(limitOver)))
+	wantLastMoves(t, task, moveAnswered, moveRefusedEvidence, moveCommitted)
+}
+
+// A commit made once crew has decided to move the task on, before the move is on
+// record, is new to the next step, and owes a review there.
+func TestACommitMadeAsCrewMovesTheTaskIsReviewed(t *testing.T) {
+	f, task, wt := gatheringTask(t)
+	add(t, task, Record{Payload: &SecurityFindings{Findings: []string{"a"}}}) // so the next move is SecurityOwed
+	d := driver{Crew: f.Crew, task: task}
+	place, err := d.current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := f.another()
+	if err := other.lock(); err != nil {
+		t.Fatal(err)
+	}
+	var once sync.Once
+	f.fakes.onSleep = func(time.Duration) { // the move waits for the ledger lock
+		once.Do(func() {
+			wt.commit("a fix", "b.go", "package a\n")
+			other.unlock()
+		})
+	}
+	if _, err := d.advance(place); err != nil {
+		t.Fatal(err)
+	}
+	f.driveTurns(t, task, takingTurns(t))
+	wantLastMoves(t, task, moveSecurityOwed, moveCommitted, "Found")
+}
+
+// A commit made while the reviewers read isn't one they read, so it owes a review
+// though they found nothing.
+func TestACommitMadeDuringACleanReviewIsReviewed(t *testing.T) {
+	f, task, wt := gatheringTask(t)
+	f.enter(t, task, worker.Reviewing{Review: 1})
+	f.advanceOnce(t, task, takingTurns(t, func() string {
+		wt.commit("a fix", "b.go", "package a\n")
+		return claudeReports()
+	}))
+	f.driveTurns(t, task, takingTurns(t))
+	wantLastMoves(t, task, "Clean", moveRefusedEvidence, moveCommitted)
 }
 
 // What a call committed before the user stopped its task owes a review once

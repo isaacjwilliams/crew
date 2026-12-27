@@ -328,6 +328,8 @@ func (q Question) about() string {
 		return "uncommitted changes"
 	case QuestionOpening:
 		return "PR not opened"
+	case QuestionResolution:
+		return "lost resolution"
 	}
 	return string(q.Kind)
 }

@@ -177,67 +177,28 @@ func TestAnAddressedReviewIsRecordedWholeWithItsMove(t *testing.T) {
 	}
 }
 
-// Crew records nothing from a return that doesn't settle the findings, and tells
-// the next call why. Each case spoils a return crew takes, whose every finding is
-// settled.
+// spoiled changes a return whose every finding is settled into one crew refuses. head
+// is the last commit the review read.
+type spoiled = func(r *worker.ReviewAddressed, head string)
+
+// settledAs settles finding n as kind instead, handled as h.
+func settledAs(n int, kind Outcome, h worker.Handling) spoiled {
+	return func(r *worker.ReviewAddressed, _ string) {
+		r.Outcomes[n-1].Kind, r.Outcomes[n-1].Handling = string(kind), h
+	}
+}
+
+// Crew records nothing from a return that doesn't settle the findings, and tells the
+// next call why. TestCheckReviewAddressed has the rest of the reasons.
 func TestAReturnThatDoesntSettleTheFindingsIsRefused(t *testing.T) {
-	type spoil = func(r *worker.ReviewAddressed, head string)
-	settle := func(n int, kind Outcome, h worker.Handling) spoil {
-		return func(r *worker.ReviewAddressed, _ string) {
-			r.Outcomes[n-1].Kind, r.Outcomes[n-1].Handling = string(kind), h
-		}
-	}
-	fixes := func(findings ...int) spoil {
-		return func(r *worker.ReviewAddressed, _ string) {
-			for _, n := range findings {
-				r.Outcomes[n-1].Kind, r.Outcomes[n-1].Handling = string(OutcomeFixed), r.Outcomes[0].Handling
-			}
-		}
-	}
-	gives := func(body string) spoil {
-		return func(r *worker.ReviewAddressed, _ string) { r.PRBody = body }
-	}
 	for name, c := range map[string]struct {
-		spoil spoil
-		whys  []string // <head> is the last commit the review read
+		spoil spoiled
+		why   string
 	}{
-		"a must fix is only recorded": {settle(5, OutcomeRecorded, worker.Handling{}), []string{
-			"finding 5: with the author's severity must fix, the outcome is fixed or left for the user, not 'recorded'"}},
-		"a disputed finding is settled as not a defect": {settle(9, OutcomeNotADefect, worker.Handling{Why: "a.go:9"}), []string{noResult}},
-		"a finding is settled as withdrawn":             {settle(9, OutcomeWithdrawn, worker.Handling{}), []string{noResult}},
-		"a flipped finding is fixed": {fixes(4), []string{
-			"finding 4: an earlier review settled it as not a defect, and the user hasn't decided it since, so it's theirs: its kind is 'left for the user'"}},
-		"a repeat of one left for the user is fixed": {fixes(3, 13), []string{
-			"finding 3: it repeats one that review 1 left for the user, who hasn't decided it, so it's still theirs: its kind is 'left for the user', with still_open_from 1"}},
-		"a flipped finding drops that label alone": {func(r *worker.ReviewAddressed, _ string) { r.Outcomes[3].Flipped = false }, []string{
-			"finding 4: it drops the label flipped, but keeps the label repeat at must fix, and a repeat held there of a finding that was settled as not a defect is flipped"}},
-		"a repeat the user decided is still open": {settle(5, OutcomeLeftForUser, worker.Handling{StillOpenFrom: 1}), []string{
-			"finding 5: it gives still_open_from 1, but it repeats no finding that the user still has to decide"}},
-		"the description is fixed with no new body": {gives(" \n"), []string{
-			"it fixes a finding in the PR's description (in_description), but doesn't give the PR's new body (pr_body)"}},
-		"a new body fixes nothing": {settle(12, OutcomeLeftForUser, leftForThem), []string{
-			"it gives the PR a new body (pr_body), but no outcome says a finding was fixed there (in_description)"}},
-		"the new body is the one on record, but for crew's line": {gives(attributed(bodyOnRecord)), []string{
-			"the PR's new body (pr_body) is the one already on record, so it fixes no finding: change it, or leave for the user what a new body can't fix"}},
-		"the new body has an Evidence section": {gives(newBody + "\n## Evidence\n\n- Ran it.\n"), []string{
-			"the PR's new body (pr_body) has an ## Evidence section of its own: leave it out, since crew hand-over adds the Evidence list from the recorded evidence"}},
-		"a fix isn't after the review": {func(r *worker.ReviewAddressed, head string) {
-			r.Outcomes[4].Handling = inCommits(head)
-		}, []string{
-			"finding 5: it names commit <head> as its fix, which isn't one of the branch's own commits since <head>, the last commit the review read"}},
-		"matched findings are settled apart": {settle(2, OutcomeLeftForUser, leftForThem), []string{
-			"findings 1 and 2 are one defect, but they're settled apart in kind, commits, why: give both the same there, word for word"}},
-		"a finding is matched with one the review doesn't have": {func(r *worker.ReviewAddressed, _ string) { r.Outcomes[1].SameAs = 14 }, []string{
-			"finding 2 is matched with finding 14, which the review doesn't have"}},
-		"findings are left out, one that another is matched with, given twice and made up": {func(r *worker.ReviewAddressed, _ string) {
-			r.Outcomes[0].Finding, r.Outcomes[10].Finding = 14, 10
-		}, []string{
-			"it names finding 14, but the findings are 1 to 13",
-			"it names finding 10 more than once",
-			"it leaves out findings 1, 11 of 13"}},
-		"a commit in other_commits has no why": {func(r *worker.ReviewAddressed, head string) {
-			r.OtherCommits = []worker.OtherCommit{{Commit: worker.Commit(head), Why: " "}}
-		}, []string{"it names commit <head> in other_commits without saying why"}},
+		"a must fix is only recorded": {settledAs(5, OutcomeRecorded, worker.Handling{}),
+			"finding 5: with the author's severity must fix, the outcome is fixed or left for the user, not 'recorded'"},
+		"a disputed finding is settled as not a defect": {settledAs(9, OutcomeNotADefect, worker.Handling{Why: "a.go:9"}), noResult},
+		"a finding is settled as withdrawn":             {settledAs(9, OutcomeWithdrawn, worker.Handling{}), noResult},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, wt := addressingTask(t, nil, everyKind...)
@@ -252,21 +213,85 @@ func TestAReturnThatDoesntSettleTheFindingsIsRefused(t *testing.T) {
 			if len(calls) != 2 {
 				t.Fatalf("crew made %d calls, want 2", len(calls))
 			}
-			for i, why := range c.whys {
-				c.whys[i] = strings.ReplaceAll(why, "<head>", head)
-				if why = c.whys[i]; !strings.Contains(calls[1].Prompt, why) {
-					t.Errorf("the next call isn't told %q:\n%.600s", why, calls[1].Prompt)
-				}
+			if !strings.Contains(calls[1].Prompt, c.why) {
+				t.Errorf("the next call isn't told %q:\n%.600s", c.why, calls[1].Prompt)
 			}
 			records := recordsAfter(t, task, before)
-			if got, want := records[1].CallEnded().Why, strings.Join(c.whys, "\n"); got != want {
-				t.Errorf("crew refused the return for\n%s\nwant\n%s", got, want)
+			if got := records[1].CallEnded().Why; got != c.why {
+				t.Errorf("crew refused the return for\n%s\nwant\n%s", got, c.why)
 			}
 			for _, record := range records {
 				if record.Called() == nil && record.CallEnded() == nil {
 					t.Errorf("crew recorded %+v", record.Payload)
 				}
 			}
+		})
+	}
+}
+
+// Each case spoils a return the check takes, whose every finding is settled.
+func TestCheckReviewAddressed(t *testing.T) {
+	fixes := func(findings ...int) spoiled {
+		return func(r *worker.ReviewAddressed, _ string) {
+			for _, n := range findings {
+				r.Outcomes[n-1].Kind, r.Outcomes[n-1].Handling = string(OutcomeFixed), r.Outcomes[0].Handling
+			}
+		}
+	}
+	gives := func(body string) spoiled {
+		return func(r *worker.ReviewAddressed, _ string) { r.PRBody = body }
+	}
+	f, task, wt := addressingTask(t, nil, everyKind...)
+	records, head := recordsAfter(t, task, 0), wt.git("rev-parse", "HEAD")
+	fix := wt.commit("Expire the cache", "cache.go", "package a\n")
+	for name, c := range map[string]struct {
+		spoil spoiled
+		whys  []string // <head> is the last commit the review read
+	}{
+		"a flipped finding is fixed": {fixes(4), []string{
+			"finding 4: an earlier review settled it as not a defect, and the user hasn't decided it since, so it's theirs: its kind is 'left for the user'"}},
+		"a repeat of one left for the user is fixed": {fixes(3, 13), []string{
+			"finding 3: it repeats one that review 1 left for the user, who hasn't decided it, so it's still theirs: its kind is 'left for the user', with still_open_from 1"}},
+		"a flipped finding drops that label alone": {func(r *worker.ReviewAddressed, _ string) { r.Outcomes[3].Flipped = false }, []string{
+			"finding 4: it drops the label flipped, but keeps the label repeat at must fix, and a repeat held there of a finding that was settled as not a defect is flipped"}},
+		"a repeat the user decided is still open": {settledAs(5, OutcomeLeftForUser, worker.Handling{StillOpenFrom: 1}), []string{
+			"finding 5: it gives still_open_from 1, but it repeats no finding that the user still has to decide"}},
+		"the description is fixed with no new body": {gives(" \n"), []string{
+			"it fixes a finding in the PR's description (in_description), but doesn't give the PR's new body (pr_body)"}},
+		"a new body fixes nothing": {settledAs(12, OutcomeLeftForUser, leftForThem), []string{
+			"it gives the PR a new body (pr_body), but no outcome says a finding was fixed there (in_description)"}},
+		"the new body is the one on record, but for crew's line": {gives(attributed(bodyOnRecord)), []string{
+			"the PR's new body (pr_body) is the one already on record, so it fixes no finding: change it, or leave for the user what a new body can't fix"}},
+		"the new body has an Evidence section": {gives(newBody + "\n## Evidence\n\n- Ran it.\n"), []string{
+			"the PR's new body (pr_body) has an ## Evidence section of its own: leave it out, since crew hand-over adds the Evidence list from the recorded evidence"}},
+		"a fix isn't after the review": {func(r *worker.ReviewAddressed, head string) {
+			r.Outcomes[4].Handling = inCommits(head)
+		}, []string{
+			"finding 5: it names commit <head> as its fix, which isn't one of the branch's own commits since <head>, the last commit the review read"}},
+		"matched findings are settled apart": {settledAs(2, OutcomeLeftForUser, leftForThem), []string{
+			"findings 1 and 2 are one defect, but they're settled apart in kind, commits, why: give both the same there, word for word"}},
+		"a finding is matched with one the review doesn't have": {func(r *worker.ReviewAddressed, _ string) { r.Outcomes[1].SameAs = 14 }, []string{
+			"finding 2 is matched with finding 14, which the review doesn't have"}},
+		"findings are left out, one that another is matched with, given twice and made up": {func(r *worker.ReviewAddressed, _ string) {
+			r.Outcomes[0].Finding, r.Outcomes[10].Finding = 14, 10
+		}, []string{
+			"it names finding 14, but the findings are 1 to 13",
+			"it names finding 10 more than once",
+			"it leaves out findings 1, 11 of 13"}},
+		"a commit in other_commits has no why": {func(r *worker.ReviewAddressed, head string) {
+			r.OtherCommits = []worker.OtherCommit{{Commit: worker.Commit(head), Why: " "}}
+		}, []string{"it names commit <head> in other_commits without saying why"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := everyKindAddressed(fix)
+			c.spoil(&r, head)
+
+			err := checkReviewAddressed(driver{Crew: f.Crew, task: task}, records, r)
+
+			for i, why := range c.whys {
+				c.whys[i] = strings.ReplaceAll(why, "<head>", head)
+			}
+			wantRefusal(t, err, c.whys...)
 		})
 	}
 }

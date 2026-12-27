@@ -186,22 +186,25 @@ func (d driver) afterGathering(step worker.GatheringEvidence, r worker.Gathered)
 
 // committedAtStep says whether the branch's own work has changed since the task
 // came to the step it's at: a call committed, or someone did while a question was
-// open, say. Call it with no call still running.
+// open, say. A step that a refused hand-over led to counts from when that hand-over
+// began, since HandingOver doesn't look for a change itself. Call it with no call
+// still running.
 func (d driver) committedAtStep(records []Record) bool {
 	entries := entriesInOrder(records)
-	i := len(entries) - 1
-	for i > 0 && sameStep(records, entries[i-1], entries[i]) {
-		i--
+	at := stayBegan(records, entries)
+	if isRefusal(entries[at].Stepped().Move) {
+		at = stayBegan(records, entries[:at])
 	}
+	came := entries[at]
 	for _, r := range slices.Backward(inOrder(records)) {
-		if r.ID == entries[i].ID {
+		if r.ID == came.ID {
 			break
 		}
 		if r.CallEnded() != nil && r.CallEnded().Head == "" {
 			return true // crew couldn't tell where the call left the branch
 		}
 	}
-	return d.workChangedSince(entries[i].Stepped().Head)
+	return d.workChangedSince(came.Stepped().Head)
 }
 
 // askAboutEdits asks the lead what to do with the uncommitted changes that

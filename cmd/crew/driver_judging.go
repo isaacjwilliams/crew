@@ -1,207 +1,170 @@
 package main
 
-// What the driver does as the task comes to GatheringEvidence, before its call:
-// it finds the criteria whose evidence isn't for the work the branch has now, and
-// has each one judged whose evidence may still be true. The call then runs only
-// the checks that are left.
+// JudgingResolution, the step that reads how a conflict was settled once an automated
+// review has read the branch. Its call says whether the resolution needs a review of
+// its own, and crew puts that verdict on the PR before the task goes on.
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
-	"sync"
+	"unicode/utf8"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
-// A dueCheck is the check of a criterion that has no evidence for the work the
-// branch has now. It has to run, unless it's still to be judged and is spared.
-type dueCheck struct {
-	criterion int
-	words     string // the criterion's, in full
-	evidence  Record // the criterion's newest, or none: the zero Record
-	why       string // why the check has to run, for the PR's readers, or toBeJudged
-}
-
-const toBeJudged = ""
-
-func (c dueCheck) toJudge() bool { return c.why == toBeJudged }
-
-// checksDue are the task's checks that are due on the branch's own work here, by
-// criterion. Each one whose evidence crew hand-over would refuse here is among them.
-func checksDue(t Task, records []Record) ([]dueCheck, error) {
-	criteria := t.CriteriaInFull()
-	if len(criteria) == 0 {
-		return nil, nil
+// needsJudging says whether the way a call settled c has to be judged before the task
+// goes on to next. It has to when an automated review has read the branch, next isn't a
+// review itself, and the branch holds more than git makes of the task's own work by
+// itself. That's read from the branch, not from why crew came to the conflict, since a
+// call that met no conflict may have added code too.
+func (d driver) needsJudging(c worker.Conflict, next worker.Step) (bool, error) {
+	if _, ok := next.(worker.Reviewing); ok {
+		return false, nil
 	}
-	now, err := workIn(t, t.Worktree(), "refs/heads/"+t.Branch())
-	if err != nil {
-		return nil, err
-	}
-	userChecked, _ := userChecks(t.AcceptanceCriteria(), records)
-	evidence := recordedEvidence(records)
-	standing := newEvidenceStanding(t, t.Worktree(), records)
-	var due []dueCheck
-	for i, words := range criteria {
-		n := i + 1
-		r, recorded := evidence[n]
-		if !recorded {
-			due = append(due, dueCheck{criterion: n, words: words, why: "It has no evidence yet."})
-			continue
-		}
-		e := r.Evidence()
-		_, userCheck := userChecked[n]
-		flaw := flawIn(r, userCheck, records)
-		holds, err := standing.holdsFor(r, now)
-		why := toBeJudged
-		switch {
-		case flaw != "":
-			why = string(flaw)
-		case e.Wording != words: // crew record-evidence keeps no words, so its evidence can't be shown to be for these
-			why = "The criterion's words may have changed since its evidence."
-		case err != nil:
-			why = "The commit its evidence is from can't be compared with the branch."
-		case holds:
-			continue
-		case t.PR() == "" && t.Get("pr_mode") == "none":
-			why = "There's no PR to say on that its evidence is from an earlier commit."
-		default:
-			if reason, rerun := standing.whyRerun(r, now); rerun {
-				why = reason
-			}
-		}
-		due = append(due, dueCheck{n, words, r, why})
-	}
-	return due, nil
-}
-
-// beforeGathering deals with the checks due as the task comes to step: it has the
-// judge read each one it can, and records what it said. The driver then comes to
-// step again, where a kept check is no longer due and any other has the judge's
-// reason to run, so none is judged twice. When no check is due, it makes the move
-// that the evidence on record leads to. done is false when step's call is next, to
-// run the checks that are due.
-func (d driver) beforeGathering(p taskPlace, step worker.GatheringEvidence) (done bool, err error) {
-	due, err := checksDue(d.task, p.records)
+	reviews, err := d.task.AutomatedReviews()
 	if err != nil {
 		return false, err
 	}
-	if slices.ContainsFunc(due, dueCheck.toJudge) {
-		return true, d.judgeDue(due)
-	}
-	// Without criteria, the call asks for some. An answer to a question the step
-	// asked is the call's to act on.
-	if len(due) > 0 || len(d.task.AcceptanceCriteria()) == 0 || len(answersTold(p.records)) > 0 {
+	// As for what the next review reads (nextReviewRange), only the Claude reviewer's
+	// report counts as a read of the branch.
+	if !slices.ContainsFunc(reviews, func(r AutomatedReview) bool { return r.reported(reviewerClaude) }) {
 		return false, nil
 	}
-	// The call settles what's wrong with the worktree: crew asks about any edits there
-	// once it returns (askAboutEdits).
-	if clean(d.task.Worktree()) != nil || onBranch(d.task.Worktree(), d.task.Branch()) != nil {
-		return false, nil
-	}
-	next, err := d.afterGathering(step, worker.Gathered{})
-	if err != nil {
-		return false, err
-	}
-	return true, d.ownMove(step, next, "")
+	// Where the branch as it was isn't here to compare with, canJudge has it reviewed.
+	return d.workChangedSince(string(c.Was)), nil
 }
 
-// judgeDue has the judge read the evidence of each check in due that it can,
-// and records in one record which are kept and which run again, with why. A stop
-// ends the judging, with nothing recorded.
-func (d driver) judgeDue(due []dueCheck) error {
-	if err := d.lock(); err != nil {
-		return err
-	}
-	err := d.mayCall()
-	d.unlock()
-	if err != nil {
-		return err
-	}
-	head, err := git(d.task.Worktree(), "rev-parse", "refs/heads/"+d.task.Branch())
-	if err != nil {
-		return err
-	}
-	now, err := workIn(d.task, d.task.Worktree(), head) // a commit made meanwhile isn't judged
-	if err != nil {
-		return err
-	}
-	d.printf("%s: judging which checks the change can affect\n", d.task.ID())
-	ctx, cancel := context.WithCancel(context.Background())
-	d.onStop = cancel
-	verdicts := make([]EvidenceVerdict, len(due))
-	failures := make([]error, len(due))
-	var judging sync.WaitGroup
-	for i, c := range due {
-		verdicts[i] = EvidenceVerdict{Criterion: c.criterion, Wording: c.words, Evidence: c.evidence.ID, Reason: c.why}
-		if !c.toJudge() {
-			continue
+// canJudge says whether this machine has the two commits the judge's diff compares: the
+// branch as it was before the conflict, and as it was settled. Once a rebase is pushed,
+// only the machine that made it still has the commits it replaced. A settled branch that
+// isn't here comes from origin, which had it before the task came to this step
+// (readResolved). When it doesn't, the branch was rewritten there since.
+func (d driver) canJudge(records []Record, judging worker.JudgingResolution) (bool, error) {
+	wt, settled := d.task.Worktree(), cameToStep(records).Stepped().Head
+	if !hasCommit(wt, settled) {
+		if err := d.fetch(); err != nil {
+			return false, err
 		}
-		judging.Go(func() {
-			keep, reason, err := d.judgeOne(ctx, c, now)
-			if err != nil {
-				failures[i], reason = err, "Whether the change affects it couldn't be judged."
-			}
-			verdicts[i].Kept, verdicts[i].Reason = keep, reason
-		})
 	}
-	judged := make(chan struct{})
-	go func() {
-		judging.Wait()
-		close(judged)
-	}()
-	stopped, err := d.waitUnlessStopped(judged)
-	cancel()
-	<-judged
-	if err != nil || stopped {
-		return err
-	}
-	if err := errors.Join(failures...); err != nil {
-		d.note("a check runs again, since its evidence couldn't be judged", err.Error())
-	}
-	return d.write("which evidence still holds", func(add func(Payload) Record) error {
-		if err := d.refuseIfOver(); err != nil {
-			return err
-		}
-		add(&EvidenceJudged{Commit: head, Verdicts: verdicts})
-		return nil
-	})
+	return hasCommit(wt, settled) && hasCommit(wt, string(judging.Conflict.Was)), nil
 }
 
-// judgeOne has the judge read c's evidence against the change to the branch's
-// own work since the commit its check ran on, up to now.
-func (d driver) judgeOne(ctx context.Context, c dueCheck, now branchWork) (keep bool, reason string, err error) {
-	e := c.evidence.Evidence()
-	then, err := workIn(d.task, d.task.Worktree(), e.Commit)
-	if err != nil {
-		return false, "", err
-	}
-	change, err := now.changeSince(d.task.Worktree(), then)
-	if err != nil {
-		return false, "", err
-	}
-	return d.judgeEvidence(ctx, e.Wording, e.Shows, change)
-}
-
-// checksDueTold lists the checks a gathering call has to run, each with why.
-func checksDueTold(t Task) (string, error) {
+// resolutionTold gives JudgingResolution's call all that settling the conflict
+// changed, and nothing else of the branch: how the settled branch differs from what
+// git makes of the task's work, as it was before, on the base it's on now. That shows
+// a merge and a rebase alike, however many commits or calls settled it.
+func resolutionTold(t Task, judging worker.JudgingResolution) (string, error) {
 	records, err := t.Records()
 	if err != nil {
 		return "", err
 	}
-	due, err := checksDue(t, records)
+	head := cameToStep(records).Stepped().Head // where settling it left the branch
+	wt := t.Worktree()
+	was, err := workIn(t, wt, string(judging.Conflict.Was))
 	if err != nil {
 		return "", err
 	}
-	if len(due) == 0 {
-		return "None: each criterion has evidence for the work the branch has now. If the answer to your question has you run a check again, return its evidence.", nil
+	settled, err := workIn(t, wt, head)
+	if err != nil {
+		return "", err
 	}
-	var lines []string
-	for _, c := range due {
-		first, _, _ := strings.Cut(c.words, "\n")
-		lines = append(lines, strings.TrimSpace(fmt.Sprintf("- Criterion %d, \"%s\". %s", c.criterion, first, c.why)))
+	replayed, err := was.replayOnto(wt, settled.since)
+	if err != nil {
+		return "", err
 	}
-	return strings.Join(lines, "\n"), nil
+	diff, err := git(wt, "diff", "--no-color", "--no-ext-diff", "--no-textconv", replayed.tree, head)
+	if err != nil {
+		return "", fmt.Errorf("crew couldn't read what settling the conflict changed: %w", err)
+	}
+	said := "git put the two sides together with no conflict."
+	if replayed.conflicted {
+		said = "The files in conflict, and what git said of them:\n\n<git>\n" + replayed.said + "\n</git>"
+	}
+	changed := "The settled branch is what git left, with nothing changed."
+	if diff != "" {
+		changed = "What settling it changed from there:\n\n<diff>\n" + diff + "\n</diff>"
+	}
+	return fmt.Sprintf("The base's side is at `%s`, and the task's side at `%s`.\n\n%s\n\n%s", settled.since, was.tip, said, changed), nil
+}
+
+// readJudged reads the return of step's call: whether the resolution needs a review.
+func readJudged(step worker.JudgingResolution) reading {
+	return readResult(checkJudged, func(got *returned, r worker.ResolutionJudged) {
+		got.work = func(d driver, _ CallEnded) error {
+			if err := d.branchOnOrigin(); err != nil {
+				return err
+			}
+			records, err := d.task.Records()
+			if err != nil {
+				return err
+			}
+			return d.postVerdict(cameToStep(records).ID, r)
+		}
+		got.next = func(d driver) (stepMove, []Payload, error) {
+			records, err := d.task.Records()
+			if err != nil {
+				return stepMove{}, nil, err
+			}
+			// When the branch's own work changed while the resolution was judged, crew can't
+			// say who changed it, so it's reviewed whatever the verdict.
+			if r.NeedsReview || d.committedAtStep(records) {
+				return stepMove{moveNeedsReview, step.NeedsReview(r)}, nil, nil
+			}
+			return stepMove{moveNoReview, step.NoReview(r)}, nil, nil
+		}
+	})
+}
+
+// maxVerdictLength is how many characters a verdict's texts may take together: half
+// of what GitHub takes, so the comment crew makes of them always fits.
+const maxVerdictLength = maxBodyLength / 2
+
+// checkJudged checks that a verdict says all that the PR is told.
+func checkJudged(_ driver, _ []Record, r worker.ResolutionJudged) error {
+	var errs []error
+	refuse := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
+	if strings.TrimSpace(r.Conflicts) == "" {
+		refuse("it doesn't say what conflicted (conflicts)")
+	}
+	if strings.TrimSpace(r.Settled) == "" {
+		refuse("it doesn't say how the conflict was settled (settled)")
+	}
+	if strings.TrimSpace(r.Why) == "" {
+		refuse("it doesn't say why the resolution does or doesn't need a review (why)")
+	}
+	if length := utf8.RuneCountInString(r.Conflicts + r.Settled + r.Why); length > maxVerdictLength {
+		refuse("its conflicts, settled and why are %d characters long together, and crew takes %d", length, maxVerdictLength)
+	}
+	return errors.Join(errs...)
+}
+
+// postVerdict puts r on the PR, or edits the comment it posted before a stop. entry is
+// the ID of the record that sent the resolution to be judged, which tells its comment
+// from those on the PR's other conflicts.
+func (d driver) postVerdict(entry string, r worker.ResolutionJudged) error {
+	onPR, me, err := d.readConversation()
+	if err != nil {
+		return err
+	}
+	marker := fmt.Sprintf("<!-- crew resolution: %s -->", entry)
+	never, err := d.postComment(d.conversation(), markedComment(onPR, me, marker), commentBody(verdictComment(r), marker))
+	if never != "" {
+		// Within what checkJudged takes, only a locked conversation is never taken.
+		return wait{"the PR", fmt.Sprintf("crew can't say on it how the conflict was settled: %s. Unlock it, and crew carries on", never)}
+	}
+	return err
+}
+
+// verdictComment is what the PR says of a settled conflict. Each of the verdict's texts
+// is a paragraph of its own, since it may be a list. It speaks only of the resolution:
+// a change made to the branch meanwhile may have it reviewed all the same.
+func verdictComment(r worker.ResolutionJudged) string {
+	review := "No."
+	if r.NeedsReview {
+		review = "Yes."
+	}
+	return fmt.Sprintf("## A conflict was settled after a review\n\n**What conflicted**\n\n%s\n\n**How it was settled**\n\n%s\n\n**Does the resolution need another review?** %s\n\n%s\n",
+		strings.TrimSpace(r.Conflicts), strings.TrimSpace(r.Settled), review, strings.TrimSpace(r.Why))
 }

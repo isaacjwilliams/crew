@@ -2258,7 +2258,12 @@ var mouseLayouts = map[string]tea.WindowSizeMsg{"table": {Width: 120, Height: 14
 // mouseOn is the live view at size, showing the varied report with every line
 // open.
 func mouseOn(t *testing.T, size tea.WindowSizeMsg) *liveStatus {
-	m := liveOn(variedReport(t))
+	return openedOn(variedReport(t), size)
+}
+
+// openedOn is the live view at size, showing r with every line open.
+func openedOn(r statusReport, size tea.WindowSizeMsg) *liveStatus {
+	m := liveOn(r)
 	openAll(m)
 	m.Update(size)
 	return m
@@ -2346,11 +2351,12 @@ func TestLiveStatusWheelShowsEveryRowOnTheWay(t *testing.T) {
 }
 
 func TestLiveStatusWheelNeverMovesTheScreenAgainstItsTurn(t *testing.T) {
+	r := variedReport(t)
 	for _, size := range []tea.WindowSizeMsg{{Width: 24, Height: 5}, {Width: 24, Height: 7}, {Width: 40, Height: 6}, {Width: 60, Height: 5}} {
 		for turns := 0; turns < 10; turns++ {
 			for y := 0; y < size.Height-1; y++ {
 				for _, button := range []tea.MouseButton{tea.MouseWheelUp, tea.MouseWheelDown} {
-					m := mouseOn(t, size)
+					m := openedOn(r, size)
 					wheeled(m, tea.MouseWheelDown, turns)
 					clicked(m, m.width-1, y)
 					top := m.top
