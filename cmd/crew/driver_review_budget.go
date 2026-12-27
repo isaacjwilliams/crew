@@ -41,27 +41,13 @@ func (d driver) nextInPass() (review int, left bool, err error) {
 // user or a judge asked for runs at least one. With no start on record there's
 // no pass, so none is left.
 func reviewBudget(records []Record, limit int) (review int, left bool) {
-	// A review with findings missing is recorded again, so it isn't one yet.
-	// Which have them all takes the findings too, which have no order.
-	ran := map[string]bool{}
-	for _, r := range reviewRecords(records) {
-		ran[r.ID] = r.whole()
-	}
-	started, asked := false, false
-	for _, r := range inOrder(records) {
-		if s := r.Stepped(); s != nil {
-			if byAsking, starts := passStarts[s.Move]; starts {
-				started, asked, review = true, byAsking, 1
-			}
-		}
-		if ran[r.ID] {
-			review++
-		}
-	}
-	if !started {
+	passes := reviewPasses(records)
+	if len(passes) == 0 {
 		return 0, false
 	}
-	if asked {
+	pass := passes[len(passes)-1]
+	review = len(pass.reviews) + 1
+	if pass.asked {
 		limit = max(limit, 1)
 	}
 	return review, review <= limit

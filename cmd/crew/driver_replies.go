@@ -79,19 +79,12 @@ func (d driver) readPRComments() (prComments, error) {
 // holdsReplyTo says whether crew's reply to the comment with this key is on the
 // PR.
 func (onPR prComments) holdsReplyTo(key string) bool {
-	_, there := onPR.crewsOwn(replyTag(key))
-	return there
-}
-
-// crewsOwn is the comment on the PR that crew posted with this hidden tag, if it's
-// there.
-func (onPR prComments) crewsOwn(tag string) (cm prComment, there bool) {
 	for _, cm := range onPR.byKey {
-		if cm.whose(onPR.me) == "me" && strings.Contains(cm.Body, tag) {
-			return cm, true
+		if cm.whose(onPR.me) == "me" && strings.Contains(cm.Body, replyTag(key)) {
+			return true
 		}
 	}
-	return prComment{}, false
+	return false
 }
 
 // replyTag marks crew's reply to the comment with this key. It's hidden, and
@@ -111,26 +104,54 @@ func (d driver) postReply(onPR prComments, r worker.Reply) error {
 	if !there {
 		return giveUp("the comment is no longer on the PR")
 	}
-	num := d.task.PRNumber()
-	endpoint := "repos/{owner}/{repo}/issues/" + num + "/comments"
+	endpoint := d.conversation()
 	if cm.kind == inlineComment {
 		// Once the comment that opened the thread is deleted, GitHub has nothing to
 		// take the reply under, so it goes in the conversation.
 		root := cm.threadRoot()
 		if _, there := onPR.byKey[commentKey(inlineComment, root)]; there {
-			endpoint = "repos/{owner}/{repo}/pulls/" + num + "/comments/" + root + "/replies"
+			endpoint = "repos/{owner}/{repo}/pulls/" + d.task.PRNumber() + "/comments/" + root + "/replies"
 		}
 	}
 	text := cm.linkedQuote(cm.kind) + "\n\n" + r.Text + changedIn(d.onOrigin(r.Commits))
 	body := commentBody(text, replyTag(r.Comment))
-	_, err := d.ghWithStdin(body, "api", "--silent", endpoint, "-F", "body=@-")
-	if err == nil {
-		return nil
-	}
-	if why := neverTaken(body, err); why != "" {
-		return giveUp(why)
+	never, err := d.postComment(endpoint, "", body)
+	if never != "" {
+		return giveUp(never)
 	}
 	return err
+}
+
+// conversation is the endpoint of the PR's conversation comments.
+func (d driver) conversation() string {
+	return "repos/{owner}/{repo}/issues/" + d.task.PRNumber() + "/comments"
+}
+
+// readConversation reads the PR's conversation comments, and the GitHub account
+// crew posts from.
+func (d driver) readConversation() (comments []ghComment, me string, err error) {
+	if me, err = d.gh("api", "user", "--jq", ".login"); err != nil {
+		return nil, "", err
+	}
+	comments, err = d.ghList(d.conversation())
+	return comments, me, err
+}
+
+// postComment posts body at endpoint, or edits the conversation comment with the ID
+// posted to say it, unless that's empty. never is why GitHub will never take it.
+// Any other failure is a wait, which is why this isn't postOrEditComment.
+func (d driver) postComment(endpoint, posted, body string) (never string, err error) {
+	args := []string{"api", "--silent", endpoint}
+	if posted != "" {
+		args = []string{"api", "--silent", "--method", "PATCH", "repos/{owner}/{repo}/issues/comments/" + posted}
+	}
+	if _, err = d.ghWithStdin(body, append(args, "-F", "body=@-")...); err == nil {
+		return "", nil
+	}
+	if never = neverTaken(body, err); never != "" {
+		return never, nil
+	}
+	return "", err
 }
 
 // onOrigin are those of commits that origin's branch holds. It lacks one when

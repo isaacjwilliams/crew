@@ -17,9 +17,10 @@ import (
 // belongs to the pass started last before it. One recorded before any pass
 // started, by a worker with no driver, belongs to none.
 func reviewPasses(records []Record) []reviewPass {
-	reviews := recordedReviews(records)
+	var reviews []AutomatedReview
 	place := map[string]int{} // a review's record → its place in reviews
 	for i, r := range wholeReviews(records) {
+		reviews = append(reviews, r.judged())
 		place[r.ID] = i
 	}
 	// crew hand-over, before the task had a driver, left a status and no step.
@@ -39,8 +40,8 @@ func reviewPasses(records []Record) []reviewPass {
 		if s == nil {
 			continue
 		}
-		if _, starts := passStarts[s.Move]; starts {
-			var next reviewPass
+		if asked, starts := passStarts[s.Move]; starts {
+			next := reviewPass{asked: asked}
 			// A judge can start a pass before the one the user asked for has run a
 			// review. The judge's then answers the user.
 			if last := len(passes) - 1; last >= 0 && passes[last].reviews == nil {
@@ -118,21 +119,21 @@ func (d driver) postSummary(pass reviewPass) (gaveUp []string, err error) {
 	if d.task.PR() == "" {
 		return []string{"Its summary has no PR to go on."}, nil
 	}
-	onPR, err := d.readPRComments()
+	onPR, me, err := d.readConversation()
 	if err != nil {
 		return nil, err
 	}
 	pass.summarized = slices.ContainsFunc(pass.before, func(r AutomatedReview) bool {
-		_, there := onPR.crewsOwn(summaryMarker(r.Number))
-		return there
+		return markedComment(onPR, me, summaryMarker(r.Number)) != ""
 	})
 	text, err := pass.summary(d.task.Base())
 	if err != nil {
 		return nil, err
 	}
-	why, err := d.postOnce(onPR, pass, summaryMarker(pass.reviews[0].Number), text)
-	if why != "" {
-		gaveUp = append(gaveUp, "crew gave up on posting its summary: "+why+".")
+	tag := summaryMarker(pass.reviews[0].Number)
+	never, err := d.tellOnce(pass, markedComment(onPR, me, tag), commentBody(text, tag))
+	if never != "" {
+		gaveUp = append(gaveUp, "crew gave up on posting its summary: "+never+".")
 	}
 	return gaveUp, err
 }
@@ -144,7 +145,7 @@ func (d driver) postAnswers(pass reviewPass) (gaveUp []string, err error) {
 	if len(pass.requests) == 0 {
 		return nil, nil
 	}
-	onPR, err := d.readPRComments()
+	onPR, me, err := d.readConversation()
 	if err != nil {
 		return nil, err
 	}
@@ -154,41 +155,31 @@ func (d driver) postAnswers(pass reviewPass) (gaveUp []string, err error) {
 	}
 	var errs []error
 	for _, request := range pass.requests {
-		why := "the comment is no longer on the PR"
-		if cm, there := onPR.byKey[request.key()]; there {
-			why, err = d.postOnce(onPR, pass, replyTag(request.key()), cm.linkedQuote(cm.kind)+"\n\n"+answer)
+		never := "the comment is no longer on the PR"
+		if i := slices.IndexFunc(onPR, func(cm ghComment) bool { return cm.ID.String() == request.ID }); i >= 0 {
+			tag := replyTag(request.key())
+			text := onPR[i].linkedQuote(convoComment) + "\n\n" + answer
+			never, err = d.tellOnce(pass, markedComment(onPR, me, tag), commentBody(text, tag))
 			errs = append(errs, err)
 		}
-		if why != "" {
-			gaveUp = append(gaveUp, "crew gave up on replying to "+request.key()+": "+why+".")
+		if never != "" {
+			gaveUp = append(gaveUp, "crew gave up on replying to "+request.key()+": "+never+".")
 		}
 	}
 	return gaveUp, errors.Join(errs...)
 }
 
-// postOnce has the PR's conversation hold text in one comment of crew's with this
-// tag, which it edits when it's there already. never is why GitHub will never take
-// it, and any other failure is a wait. A pass told of at an earlier hand-over whose
-// comment is gone isn't told of again: someone deleted it, or GitHub never took it.
-func (d driver) postOnce(onPR prComments, pass reviewPass, tag, text string) (never string, err error) {
-	body, endpoint := commentBody(text, tag), "repos/{owner}/{repo}/issues/"
-	mine, there := onPR.crewsOwn(tag)
-	switch {
-	case there:
-		_, err = d.ghWithStdin(body, "api", "--silent", "--method", "PATCH", endpoint+"comments/"+mine.ID.String(), "-F", "body=@-")
-	case pass.told > 0:
+// tellOnce has the PR's conversation say body of the pass in one comment: the one
+// with the ID posted, or a new one when that's empty. never is why it can't, and an
+// error is a wait. A pass told of at an earlier hand-over whose comment is gone
+// isn't told of again: someone deleted it, or GitHub never took it.
+func (d driver) tellOnce(pass reviewPass, posted, body string) (never string, err error) {
+	if posted == "" && pass.told > 0 {
 		return "its comment from an earlier hand-over isn't on the PR", nil
-	default:
-		_, err = d.ghWithStdin(body, "api", "--silent", endpoint+d.task.PRNumber()+"/comments", "-F", "body=@-")
 	}
-	switch {
-	case err == nil:
-		return "", nil
-	case there && strings.Contains(err.Error(), "(HTTP 404)"): // crew just read it, so it's gone since
+	never, err = d.postComment(d.conversation(), posted, body)
+	if err != nil && posted != "" && strings.Contains(err.Error(), "(HTTP 404)") { // crew just read it, so it's gone since
 		return "its comment is no longer on the PR", nil
 	}
-	if never = neverTaken(body, err); never != "" {
-		return never, nil
-	}
-	return "", err
+	return never, err
 }

@@ -9,10 +9,12 @@ import (
 	"strings"
 )
 
-// A reviewPass is a pass of automated review as a hand-over tells of it: its
-// reviews so far, oldest first, and the task's reviews before them.
+// A reviewPass is a pass of automated review: its reviews so far, oldest first, the
+// task's reviews before them, and what a hand-over needs to tell of it.
 type reviewPass struct {
 	before, reviews []AutomatedReview
+	// asked: the user or a judge asked for it.
+	asked bool
 	// afterHandOver: the task had been handed over when the last of the reviews ran.
 	afterHandOver bool
 	// summarized: the PR has the summary of an earlier pass. The reviews before
