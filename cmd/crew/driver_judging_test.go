@@ -41,17 +41,32 @@ const (
 // what each says of needing a review.
 func (f testCrew) wantVerdicts(t *testing.T, reviews ...string) {
 	t.Helper()
-	var got, want []string
+	var got []string
 	for _, c := range f.fakes.gh.Comments {
-		_, text, _ := strings.Cut(c.Body, "\n\n") // past crew's attribution line
-		text, _, _ = strings.Cut(text, "<!-- crew resolution: ")
-		got = append(got, text)
+		_, answer, _ := strings.Cut(c.Body, "**Does the resolution need another review?** ")
+		answer, _, _ = strings.Cut(answer, "\n")
+		got = append(got, answer)
 	}
-	for _, review := range reviews {
-		want = append(want, "## A conflict was settled after a review\n\n**What conflicted**\n\nBoth sides page.\n\n**How it was settled**\n\nIt pages both ways.\n\n**Does the resolution need another review?** "+review+"\n\nIt's what each side wrote.\n\n")
+	if !slices.Equal(got, reviews) {
+		t.Errorf("crew's comments say of a review %q, want %q\ndrive.log:\n%s", got, reviews, f.driveLog(t))
 	}
-	if !slices.Equal(got, want) {
-		t.Errorf("crew commented %q, want %q\ndrive.log:\n%s", got, want, f.driveLog(t))
+}
+
+// Each of a verdict's texts starts a paragraph of its own, so one that's a list reads as
+// a list.
+func TestVerdictCommentKeepsEachTextApart(t *testing.T) {
+	said := verdictComment(worker.ResolutionJudged{
+		Conflicts:   "- a.go: both page\n- b.go: both sort\n",
+		Settled:     "- a.go: pages both ways\n- b.go: sorts once",
+		NeedsReview: true,
+		Why:         "Neither side wrote b.go's sort.\n",
+	})
+	want := "## A conflict was settled after a review\n\n" +
+		"**What conflicted**\n\n- a.go: both page\n- b.go: both sort\n\n" +
+		"**How it was settled**\n\n- a.go: pages both ways\n- b.go: sorts once\n\n" +
+		"**Does the resolution need another review?** Yes.\n\nNeither side wrote b.go's sort.\n"
+	if said != want {
+		t.Errorf("the comment is %q, want %q", said, want)
 	}
 }
 
