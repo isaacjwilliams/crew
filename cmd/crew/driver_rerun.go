@@ -120,11 +120,12 @@ func (d driver) askAtLimit(step worker.Caller, tried tries) error {
 // The moves back into a step whose question was answered, and those into and out of a
 // conflict's settling, with or without a judge's say.
 const (
-	moveAnswered    = "Answered"
-	moveConflicted  = "Conflicted"
-	moveResolved    = "Resolved"
-	moveNoReview    = "NoReview"
-	moveNeedsReview = "NeedsReview"
+	moveAnswered            = "Answered"
+	moveConflicted          = "Conflicted"
+	moveResolved            = "Resolved"
+	moveResolvedAfterReview = "ResolvedAfterReview"
+	moveNoReview            = "NoReview"
+	moveNeedsReview         = "NeedsReview"
 )
 
 // moveCommitted enters a step that changes no code again, to owe a review for a
@@ -391,6 +392,21 @@ func sameStep(records []Record, first, second Record) bool {
 	_, err1 := first.Stepped().Load()
 	_, err2 := second.Stepped().Load()
 	return (err1 != nil || err2 != nil) && !aCallReturned(records, first)
+}
+
+// cameToStep is the entry that brought the task to the step it's at, whatever
+// questions it has asked there since, and the entry before that one, the zero Record
+// when there's none.
+func cameToStep(records []Record) (before, came Record) {
+	entries := entriesInOrder(records)
+	i := len(entries) - 1
+	for i > 0 && sameStep(records, entries[i-1], entries[i]) {
+		i--
+	}
+	if i > 0 {
+		before = entries[i-1]
+	}
+	return before, entries[i]
 }
 
 // aCallReturned says whether a call of the step entered at the record at
