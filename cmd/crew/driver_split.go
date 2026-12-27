@@ -157,18 +157,21 @@ func splitQuestion(d driver, p worker.SplitPlan) (Question, error) {
 }
 
 // pieceText says all a split plan gives about its piece n, with commits, the lines
-// that name the piece's commits.
+// that name the piece's commits, when there are any.
 func pieceText(n int, piece worker.Piece, commits []string) string {
-	return strings.Join([]string{
+	text := []string{
 		fmt.Sprintf("Piece %d: %s", n, oneLine(piece.Title)),
 		"  What a person gets: " + oneLine(piece.Gives),
-		"  Commits:",
-		"    " + strings.Join(commits, "\n    "),
-		"  Takes: " + oneLine(piece.Takes),
-		"  Still to write: " + cmp.Or(oneLine(piece.ToWrite), "nothing"),
-		"  Builds on: " + cmp.Or(oneLine(piece.BuildsOn), "no other piece"),
-		"  Why it should come back clean: " + oneLine(piece.WhyClean),
-	}, "\n")
+	}
+	if len(commits) > 0 {
+		text = append(text, "  Commits:", "    "+strings.Join(commits, "\n    "))
+	}
+	return strings.Join(append(text,
+		"  Takes: "+oneLine(piece.Takes),
+		"  Still to write: "+cmp.Or(oneLine(piece.ToWrite), "nothing"),
+		"  Builds on: "+cmp.Or(oneLine(piece.BuildsOn), "no other piece"),
+		"  Why it should come back clean: "+oneLine(piece.WhyClean),
+	), "\n")
 }
 
 // commitLines is a line for each of commits, in git log's format.

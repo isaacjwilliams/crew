@@ -34,7 +34,7 @@ func TestSchemaHoldsAReturnToItsResultType(t *testing.T) {
 	schema := Schema[Answered]()
 	for _, ret := range []string{
 		`{"result":{"replies":[{"comment":"c1","text":"Done in abc123."}]}}`,
-		`{"result":{"replies":[],"split":{"in_the_way":"","pieces":[{"title":"Docs","gives":"","commits":["abc123"],"takes":"","to_write":"","builds_on":"","why_clean":""}],"recommends":"split"},"split_chosen":true}}`,
+		`{"result":{"replies":[],"split":{"comment":"c1","in_the_way":"","pieces":[{"title":"Docs","gives":"","commits":["abc123"],"takes":"","to_write":"","builds_on":"","why_clean":""}],"recommends":"split"},"split_chosen":"c1"}}`,
 		`{"result":{"replies":[],"decided":[{"finding":"1.1","decision":"leave it"},{"finding":"1.2","undone":true}]}}`,
 		`{"question":"Split it in two, or review it as it is? I'd split it."}`,
 	} {
@@ -43,7 +43,7 @@ func TestSchemaHoldsAReturnToItsResultType(t *testing.T) {
 		}
 	}
 	for how, ret := range map[string]string{
-		"a required field left out":                        `{"result":{"split_chosen":true}}`,
+		"a required field left out":                        `{"result":{"split_chosen":"c1"}}`,
 		"a required field left out of an item":             `{"result":{"replies":[{"comment":"c1"}]}}`,
 		"a field of the wrong type":                        `{"result":{"replies":"Done."}}`,
 		"an item's field of the wrong type":                `{"result":{"replies":[{"comment":1,"text":"Done."}]}}`,

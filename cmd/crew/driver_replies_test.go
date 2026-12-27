@@ -251,7 +251,7 @@ func TestARefusalThatMayPassIsNotForGood(t *testing.T) {
 func TestATagInSomeoneElsesCommentIsNoReply(t *testing.T) {
 	f, task, _ := commentedPR(t)
 	f.fakes.gh.Comments = append(f.fakes.gh.Comments, fakeComment{ID: 12, Login: "stranger", Body: replyTag("comment 10")})
-	if err := (driver{Crew: f.Crew, task: task}).postReplies([]worker.Reply{{Comment: "comment 10", Text: "Done."}}); err != nil {
+	if err := (driver{Crew: f.Crew, task: task}).postReplies(worker.Answered{Replies: []worker.Reply{{Comment: "comment 10", Text: "Done."}}}); err != nil {
 		t.Fatal(err)
 	}
 	if last := f.fakes.gh.Comments[len(f.fakes.gh.Comments)-1]; !strings.Contains(last.Body, "Done.") {
@@ -300,7 +300,7 @@ func TestAReplyLeavesOutACommitOriginLacks(t *testing.T) {
 	gone := wt.commit("Rename it", "b.go", "package a\n")
 	wt.git("reset", "-q", "--hard", held)
 	d := driver{Crew: f.Crew, task: task}
-	if err := d.postReplies([]worker.Reply{{Comment: "comment 10", Text: "Done.", Commits: []worker.Commit{worker.Commit(gone), worker.Commit(held)}}}); err != nil {
+	if err := d.postReplies(worker.Answered{Replies: []worker.Reply{{Comment: "comment 10", Text: "Done.", Commits: []worker.Commit{worker.Commit(gone), worker.Commit(held)}}}}); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := f.fakes.gh.Comments[1].Body, "Done.\n\nChanged in "+held+".\n"; !strings.Contains(got, want) {

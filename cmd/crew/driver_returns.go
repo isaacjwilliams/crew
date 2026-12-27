@@ -140,15 +140,33 @@ var readingOf = func(step worker.Step) reading {
 		return readReviewAddressed(s)
 	case worker.Answering:
 		return readResult(checkAnswered, func(got *returned, r worker.Answered) {
-			got.next = func(d driver) (stepMove, []Payload, error) {
+			decisions := func(d driver) ([]Payload, error) {
 				records, err := d.task.Records()
 				if err != nil {
-					return stepMove{}, nil, err
+					return nil, err
 				}
-				decisions, err := userDecisions(d.task, records, r.Decided)
-				return stepMove{"Answered", s.Answered(r)}, decisions, err
+				return userDecisions(d.task, records, r.Decided)
 			}
-			got.work = func(d driver, _ CallEnded) error { return d.postReplies(r.Replies) }
+			if r.SplitChosen != "" {
+				got.asks = &resultQuestion{
+					make:    func(d driver) (Question, error) { return takenQuestion(d, r.SplitChosen) },
+					move:    func(string) stepMove { return stepMove{"SplitChosen", s.SplitChosen(r)} },
+					records: decisions,
+				}
+				got.work = func(d driver, _ CallEnded) error {
+					// The lead opens the pieces from origin's copy of the branch.
+					if err := d.branchOnOrigin(); err != nil {
+						return err
+					}
+					return d.postReplies(r)
+				}
+				return
+			}
+			got.next = func(d driver) (stepMove, []Payload, error) {
+				records, err := decisions(d)
+				return stepMove{"Answered", s.Answered(r)}, records, err
+			}
+			got.work = func(d driver, _ CallEnded) error { return d.postReplies(r) }
 		})
 	case worker.FixingCI:
 		return readResult(checkCIExplained, func(got *returned, r worker.CIExplained) {

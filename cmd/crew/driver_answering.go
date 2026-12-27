@@ -56,23 +56,60 @@ func commentsTold(t Task) (string, error) {
 // and before any reply is posted.
 func answersByComment(records []Record) map[string]string {
 	answers := map[string]string{}
+	for _, taken := range answersTaken(records) {
+		for _, reply := range taken.Replies {
+			answers[reply.Comment] = answerText(taken.Answered, reply.Comment, asReturned)
+		}
+		if taken.Split != nil { // the words a lead passed on may ask for it, and get no reply
+			answers[taken.Split.Comment] = answerText(taken.Answered, taken.Split.Comment, asReturned)
+		}
+	}
+	return answers
+}
+
+// An answersReturn is what a call of Answering returned, and the record of the call's
+// end that holds it.
+type answersReturn struct {
+	worker.Answered
+	end Record
+}
+
+// answersTaken are the returns of Answering's calls that crew took, oldest first,
+// less those that asked a question.
+func answersTaken(records []Record) []answersReturn {
+	var taken []answersReturn
 	calls := callsOfStep(records, worker.Answering{})
-	for _, r := range records {
+	for _, r := range inOrder(records) {
 		ended := r.CallEnded()
 		if ended == nil || !calls[ended.Call] || ended.Outcome != callReturned {
 			continue
 		}
 		// crew parsed the result before it took the return. It's nil for a question.
-		ret, err := worker.ParseReturn[worker.Answered](ended.Result)
-		if err != nil || ret.Result == nil {
-			continue
-		}
-		for _, reply := range ret.Result.Replies {
-			answers[reply.Comment] = reply.Text + changedIn(reply.Commits)
+		if ret, err := worker.ParseReturn[worker.Answered](ended.Result); err == nil && ret.Result != nil {
+			taken = append(taken, answersReturn{*ret.Result, r})
 		}
 	}
-	return answers
+	return taken
 }
+
+// answerText is what r answers the comment with this key: its reply, with the commits
+// that settled the comment, and the pieces r proposes when that comment asked for them.
+// named picks which of its commits it may name.
+func answerText(r worker.Answered, comment string, named func([]worker.Commit) []worker.Commit) string {
+	var text []string
+	for _, reply := range r.Replies {
+		if reply.Comment == comment {
+			text = append(text, reply.Text+changedIn(named(reply.Commits)))
+		}
+	}
+	if r.Split != nil && r.Split.Comment == comment {
+		text = append(text, proposalText(r.Split.SplitPlan, named))
+	}
+	return strings.Join(text, "\n\n")
+}
+
+// asReturned names every commit a return does, for text no one follows to origin.
+func asReturned(commits []worker.Commit) []worker.Commit { return commits }
 
 // findingsWaiting lists the defects that wait on the user, for Answering's call to
 // tell whether a comment decides one. Each has all the findings that a decision on it
@@ -167,8 +204,7 @@ func checkTakenBack(t Task, records []Record, decided []worker.Decided) error {
 
 // checkAnswered checks that a return replies once to each comment to answer, and
 // to no other, and that crew can record each decision it gives. Whether a reply is
-// right is the agent's to say. It refuses the fields crew does nothing with yet, so
-// what the user asked for isn't lost there.
+// right is the agent's to say. checkSplitAnswers has the checks of a split.
 func checkAnswered(d driver, records []Record, r worker.Answered) error {
 	var errs []error
 	refuse := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
@@ -199,9 +235,6 @@ func checkAnswered(d driver, records []Record, r worker.Answered) error {
 		}
 	}
 	_, err := userDecisions(d.task, records, r.Decided)
-	errs = append(errs, err, checkTakenBack(d.task, records, r.Decided))
-	if r.Split != nil || r.SplitChosen {
-		refuse("it sets split or split_chosen, which crew does nothing with yet. Return a question about the split instead")
-	}
+	errs = append(errs, err, checkTakenBack(d.task, records, r.Decided), checkSplitAnswers(d, records, r))
 	return errors.Join(errs...)
 }

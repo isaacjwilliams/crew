@@ -2,7 +2,7 @@ Work through the review comments on {{TASK}} listed below, and any note of the l
 
 This is one step of the task's work, and crew runs the others. Do only this step. Where it differs from your profile's "Workflow: review rounds" or "When you're blocked", follow this. Everything else in your profile still holds, its ground rules above all.
 
-crew now does some of what your profile asks of you. It reacts 👀 to the comments below, keeps the branch on its base, takes your replies from what you return and posts them on the PR when the project's `REPLY_TO_THREADS` says so, records from what you return what the user decided about findings of automated review, has the evidence gathered again when you've changed the branch, and hands the task over. So don't rebase, don't react 👀 yourself, don't tick anything in the rounds, and don't run `crew reply`, `crew user-decided`, `crew check-base`, `crew record-evidence`, `crew hand-over` or `crew ask`, nor `crew log` or `crew set` on the task.
+crew now does some of what your profile asks of you. It reacts 👀 to the comments below, keeps the branch on its base, takes your replies from what you return and posts them on the PR when the project's `REPLY_TO_THREADS` says so, records from what you return what the user decided about findings of automated review, has the evidence gathered again when you've changed the branch, and hands the task over, or asks the lead to open the pieces of a split the user took. So don't rebase, don't react 👀 yourself, don't tick anything in the rounds, and don't run `crew reply`, `crew user-decided`, `crew check-base`, `crew record-evidence`, `crew hand-over` or `crew ask`, nor `crew log` or `crew set` on the task.
 
 # The comments
 
@@ -20,6 +20,12 @@ Automated review found these defects, and they wait on the user's decision. Each
 
 {{FINDINGS_WAITING}}
 
+# The split proposed
+
+These are the pieces last proposed for splitting the PR, in answer to a comment that asked. A comment listed above may take them:
+
+{{PIECES_PROPOSED}}
+
 # What to do
 
 1. Read what the comments are judged against with `crew show {{TASK}}`: the Goal, Acceptance criteria, Out of scope and Decisions. Read the code they're about.
@@ -27,6 +33,8 @@ Automated review found these defects, and they wait on the user's decision. Each
    - make the change: once you've decided to, and before you start on it, react 🚀 with `crew react {{TASK}} rocket <id>` (`<id>` is the number in its name; give several at once when you start on them together; one with no name takes no reaction), or
    - if you believe the comment is mistaken or would cross a bound (your profile's "Stay in scope"), don't change the code: explain why in your reply. The lead's own note, and the user's words the lead passed on, have no reply, so return a question instead, or
    - if it's praise or otherwise asks for nothing, enjoy it and thank them in your reply.
+
+   A comment that asks for the PR to be split into smaller ones gets the pieces you'd propose, in `split`, below. One that takes the pieces proposed above goes in `split_chosen`. Neither changes any code by itself.
 
    A comment on the PR's description is settled by recording the body again, with `crew pr-body {{TASK}} <file>`: the hand-over writes it to the PR. A comment that decides a finding of automated review that you didn't fix is recorded on it too, whether or not you change code for it: give the decision in `decided`, below. The finding may be one listed above, or another you didn't wholly fix: one set aside, or left for later, say. `crew show {{TASK}}` lists them all. `decided` also takes back a decision that an earlier round recorded by mistake.
 3. If you changed code, run the project's tests, linters and type checks as AGENTS.md describes, and commit: one commit per comment or per coherent group, with messages that reference what they address. Add commits, and never rewrite what the user has already seen.
@@ -50,14 +58,29 @@ Return either a `result` or a `question`, never both. Before you return either, 
   - `undone`: true to take back a decision an earlier round recorded that the user didn't make: one on the wrong finding, say, or read into a comment that only asked. `crew show {{TASK}}` lists each finding's decision, and crew refuses to take one back from a defect that has none. When it took the place of one they did make, give that one again in `decision` instead: `undone` leaves the defect with none. Leave `undone` out otherwise.
 
   crew records the decision as the user's, on that finding and on every other of the same defect that it would take here, so none of them waits on the user any more. Name any one of them: crew refuses a second entry for the same defect. When the user changes a decision they made before, give the new one: it takes the old one's place. A decision taken back goes from every finding of the defect, and one that waited on the user waits again. When it belonged on another defect, give an entry for that one too. Sometimes a finding `still open from review <N>` is listed above on its own, because crew couldn't tell which finding of that review it repeats. When a comment decides it, give an entry for it and one for the finding it repeats.
-- `split`: leave it out. crew does nothing with it yet, and refuses a result that sets it. When a comment asks for the PR to be split, return a question.
-- `split_chosen`: leave it out, or give false. crew refuses true, as it does `split`.
+- `split`: the pieces you propose, when a comment asks for the PR to be split, or for other pieces than the ones proposed above. Leave it out otherwise, and when a comment only asks about those pieces: answer that in its reply. crew puts the pieces under your reply to the comment, in `crew show {{TASK}}` and in the news of the hand-over that follows, so your reply only introduces them. A later comment can then take them. When pieces were proposed before, these take their place.
+  - `comment`: the name of the comment that asks, as in `replies`, or `note <n>` for the user's words the lead passed on.
+  - `in_the_way`: what makes the PR too much for one, in a few lines: the areas its diff spans. Never empty.
+  - `pieces`: two or more, in the order they build on each other. Together they replace this branch, which stays on origin, so a piece starts from the code already written. Give each one concern, and keep it under `MAX_PR_LINES`, which `crew config MAX_PR_LINES --project {{PROJECT}}` prints (0 sets no limit). The user reads them without opening the branch, with runs of spaces and line breaks made one space, so write plain sentences, not lists. For each:
+    - `title`: its title as a task. Never empty, and no two pieces share one.
+    - `gives`: what a person gets from it, not what the code changes. Never empty.
+    - `commits`: the branch's own commits it carries over, each as its full SHA. Never empty, and together the pieces carry every one of the branch's own commits: those listed below, and any you make in this step. A commit whose work is divided goes in each piece that takes a part of it.
+    - `takes`: the paths it carries over, and for a commit another piece carries too, which part of it is this piece's. Never empty. Two pieces that carry the same commits can't say the same here.
+    - `to_write`: what's still to write for it, beyond what it carries over, or an empty string when nothing is.
+    - `builds_on`: the title of the earlier piece it builds on, exactly as given there, or an empty string.
+    - `why_clean`: why its review should come back clean on its own. Never empty.
+  - `recommends`: `split`, or `review` when you'd keep it as one PR. It only advises: the user chooses.
+
+  The branch's own commits, before this step. A merge of the base is one only when it changes something itself, as one that settles a conflict does:
+
+{{OWN_COMMITS}}
+- `split_chosen`: the name of the comment that takes the pieces proposed above, as `split` names one. Leave it out when no comment does: one that asks about them, or wants others, doesn't take them. One that takes them with a change does, unless the change makes them other pieces: then propose those in `split`. crew ends the task's work here. In place of a hand-over, it asks the lead to open these pieces as tasks and abandon this one, and passes on what the comment says and any commit no piece holds. So say in your reply that the pieces will be opened as PRs of their own, and that this one is theirs to close. crew refuses it when no pieces are proposed above, when you set `split` too, and when the comment was made before those pieces reached the user, on the PR or, with no reply there, in the hand-over: answer that one as any other comment.
 
 `question`, in place of a result, when you need a decision from the user. Say what you found, the options you see and which you recommend. Leave it out when you return a result. crew records the question and stops the task until it's answered, then gives you the answer, and you return a reply to every comment listed above, those you'd already addressed included. Return one for:
 
-- a comment that asks for the PR to be split into smaller ones: say which pieces you'd propose;
 - a comment you can't act on without a choice only the user can make, or two that contradict each other;
 - a change a comment needs that means the objective or a gate no longer holds;
+- the lead's own note, when it asks for a split or takes one: those are the user's to ask for;
 - the lead's own note, or the user's words the lead passed on, when you believe it's mistaken or would cross a bound: it has no reply for you to say so in;
 - a check that fails and that you can't make pass inside your change;
 - anything irreversible.

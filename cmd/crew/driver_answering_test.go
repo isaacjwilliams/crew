@@ -161,10 +161,6 @@ func TestCheckAnswered(t *testing.T) {
 		"a decision taken back": {worker.Answered{Replies: both, Decided: []worker.Decided{{Finding: "2.1", Undone: true}}}, nil},
 		"a decision taken back from a defect with none": {worker.Answered{Replies: both, Decided: []worker.Decided{{Finding: "1.1", Undone: true}}},
 			[]string{"it takes back the decision on finding 1.1, which has none"}},
-		"a split": {worker.Answered{Replies: both, Split: &worker.SplitPlan{}},
-			[]string{"it sets split or split_chosen, which crew does nothing with yet. Return a question about the split instead"}},
-		"a split chosen": {worker.Answered{Replies: both, SplitChosen: true},
-			[]string{"it sets split or split_chosen, which crew does nothing with yet. Return a question about the split instead"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var records testRecords
