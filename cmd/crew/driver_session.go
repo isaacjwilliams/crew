@@ -10,8 +10,9 @@ import (
 // sessionFor is the session a call made as next runs in, and whether it's a
 // fresh one. A worker call would resume the task's worker session, and a side
 // call the session of the step's call before it, if crew refused that one's
-// return: what it did is still there, so only the return is made again. Any
-// other side call starts afresh.
+// return: what it did is still there, so only the return is made again. It's the
+// same step after a Committed move too (stepBefore). Any other side call starts
+// afresh.
 //
 // Neither resumes a session whose last call shows it shouldn't: the agent
 // couldn't resume it, it ran on another host or with another model, effort or
@@ -37,7 +38,7 @@ func (d driver) sessionFor(records []Record, next Called) (session string, fresh
 	}
 	was, outcome := last.Called(), ended.CallEnded().Outcome
 	idle := time.Since(ended.lastActive())
-	redoesRefused := was.Step == next.Step && outcome == callRefused
+	redoesRefused := outcome == callRefused && callsSince(records, Record{ID: next.Step})[last.ID]
 	if !next.Worker && !redoesRefused || outcome == callCannotResume ||
 		was.Host != next.Host || was.Model != next.Model || was.Effort != next.Effort || was.Fingerprint != next.Fingerprint || was.Range != next.Range ||
 		d.agent.Cold(idle, lastContext(records, was.Session)) {

@@ -180,7 +180,7 @@ func choiceTold(records []Record, session string) string {
 		return ""
 	}
 	since := ordered[chosen:]
-	_, written := lastResult[worker.PRText](since, worker.OpeningPR{})
+	_, _, written := lastResult[worker.PRText](since, worker.OpeningPR{})
 	if written || handedOverIn(since) || sessionReturned(since, session) {
 		return ""
 	}

@@ -65,9 +65,8 @@ type reading func(json.RawMessage) (returned, error)
 
 // readingOf is how the driver reads what step's call returns, or nil for a
 // step it can't run yet. Each step is added here with its own checks, the
-// records its result becomes and its prompt (stepPrompt). SecurityReviewing has
-// only its moves so far, enough to run a task to a question. Tests swap it, to
-// run steps whose readings are still to come.
+// records its result becomes and its prompt (stepPrompt). Tests swap it, to run
+// steps whose readings are still to come.
 var readingOf = func(step worker.Step) reading {
 	switch s := step.(type) {
 	case worker.Implementing:
@@ -89,14 +88,14 @@ var readingOf = func(step worker.Step) reading {
 			return stepMove{"Nothing", s.Nothing(r)}
 		}, func(_ driver, _ []Record, r worker.Observed) error { return checkFindings(r.Findings) })
 	case worker.AddressingObserver:
-		return readChecked(func(r worker.Addressed) stepMove { return stepMove{"Addressed", s.Addressed(r)} }, checkAddressed)
+		return readChecked(func(r worker.Addressed) stepMove { return stepMove{"Addressed", s.Addressed(r)} },
+			func(d driver, records []Record, r worker.Addressed) error {
+				return checkAddressed(d, records, observersFindings(records), r)
+			})
 	case worker.SecurityReviewing:
-		return readAs(func(r worker.SecurityReviewed) stepMove {
-			if len(r.Findings) > 0 {
-				return stepMove{"Found", s.Found(r)}
-			}
-			return stepMove{"Nothing", s.Nothing(r)}
-		})
+		return readSecurityReviewed(s)
+	case worker.AddressingSecurity:
+		return readSecurityAddressed(s)
 	case worker.GatheringEvidence:
 		return readGathered(s)
 	case worker.FixingEvidence:
@@ -171,20 +170,21 @@ func readResult[R any](check func(driver, []Record, R) error, take func(got *ret
 	}
 }
 
-// lastResult is what the last of step's calls to return a result gave, or false
-// when none has.
-func lastResult[R any](records []Record, step worker.Step) (R, bool) {
+// lastResult is what the last of step's calls to return a result gave, and the
+// ordered records before that return, or false when none has.
+func lastResult[R any](records []Record, step worker.Step) (result R, before []Record, ok bool) {
 	calls := callsOfStep(records, step)
-	for _, r := range slices.Backward(inOrder(records)) {
+	ordered := inOrder(records)
+	for i, r := range slices.Backward(ordered) {
 		e := r.CallEnded()
 		if e == nil || !calls[e.Call] || e.Outcome != callReturned {
 			continue
 		}
 		if ret, err := worker.ParseReturn[R](e.Result); err == nil && ret.Result != nil {
-			return *ret.Result, true
+			return *ret.Result, ordered[:i], true
 		}
 	}
-	return *new(R), false
+	return result, nil, false
 }
 
 // end says how the call spec started ended, from its last return (nil when no
@@ -274,8 +274,7 @@ func (d driver) check(p taskPlace, call Record, ended CallEnded, got returned) C
 		}
 		err = errors.Join(err, branchHas(wt, branch, commit))
 	}
-	// Of the steps crew runs so far, only this one's result holds for one head alone.
-	if _, ok := p.step.(worker.GatheringEvidence); ok {
+	if _, ok := p.step.(worker.ChangesNoCode); ok {
 		err = errors.Join(err, headStayed(call.Called().Head, head))
 	}
 	if got.stepCheck != nil {

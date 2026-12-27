@@ -75,7 +75,7 @@ var computedValues = map[string]func(Task) (string, error){
 		if err != nil {
 			return "", err
 		}
-		implemented, ok := lastResult[worker.Implemented](records, worker.Implementing{})
+		implemented, _, ok := lastResult[worker.Implemented](records, worker.Implementing{})
 		if !ok {
 			return "", fail("crew can't say what %s's change is for: no call that implemented it has said", t.ID())
 		}
@@ -84,6 +84,10 @@ var computedValues = map[string]func(Task) (string, error){
 	"OBSERVERS_FINDINGS": func(t Task) (string, error) {
 		records, err := t.Records()
 		return numbered(observersFindings(records)), err
+	},
+	"SECURITY_FINDINGS": func(t Task) (string, error) {
+		records, err := t.Records()
+		return numbered(securityFindingTexts(records)), err
 	},
 	"FAILED_CHECKS":    failedChecks,
 	"COMMENTS":         commentsTold,

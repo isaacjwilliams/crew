@@ -18,7 +18,8 @@ func TestStepPromptsExplainEveryField(t *testing.T) {
 	f.failsChecks(t, task, worker.FixingEvidence{}, 2) // which FixingEvidence's prompt gives
 	implemented(t, task)                               // which Observing's gives the purpose of
 	for _, step := range []worker.Caller{worker.Implementing{}, worker.Exhaling{}, worker.ProposingSplit{}, worker.Observing{}, worker.AddressingObserver{}, worker.AddressingReview{},
-		worker.GatheringEvidence{}, worker.FixingEvidence{}, worker.Answering{}, worker.FixingCI{}, worker.Resolving{Then: worker.HandingOver{}}, worker.Trying{}} {
+		worker.SecurityReviewing{}, worker.AddressingSecurity{}, worker.GatheringEvidence{}, worker.FixingEvidence{}, worker.Answering{}, worker.FixingCI{},
+		worker.Resolving{Then: worker.HandingOver{}}, worker.Trying{}} {
 		t.Run(step.Name(), func(t *testing.T) {
 			prompt, err := stepPrompt(task, step)
 			if err != nil {
@@ -178,6 +179,7 @@ func TestStepPromptIsFilledInFromTheTask(t *testing.T) {
 		worker.Implementing{}:      {"`crew show " + testTask + "`", "This task's kind is `fix`."},
 		worker.Exhaling{}:          {"`git merge-base origin/release HEAD`"},
 		worker.ProposingSplit{}:    {"`crew config MAX_PR_LINES --project p`"},
+		worker.SecurityReviewing{}: {"`git diff " + gitRepo{t, task.Worktree()}.git("rev-parse", "HEAD") + "..HEAD`"},
 		worker.FixingEvidence{}:    {"`crew show " + testTask + "`", "### 1. ", "\n\nthe check of 1: FAIL"},
 		worker.GatheringEvidence{}: {"`/tmp/crew-evidence/p/" + testTask + "/`"},
 		worker.Answering{}:         {"`crew react " + testTask + " rocket <id>`"},
@@ -220,6 +222,13 @@ func TestStepPromptsAgreeWithTheImplementersProfile(t *testing.T) {
 		"`git push -u origin HEAD` the first time and `git push` after that",
 		"AGENTS.md has you run a review agent of the project's own",
 	)
+	onFindings := []string{
+		"If it's right, fix it (a separate commit is fine).",
+		"If it's right but its fix would cross a bound",
+		"naming the finding and the bound",
+		"If you disagree, don't change the code",
+		"with your reason from the code",
+	}
 	for step, shared := range map[worker.Caller][]string{
 		worker.Implementing{}:   append(changingCode, "it still comes before the fix commit"),
 		worker.FixingEvidence{}: changingCode,
@@ -235,13 +244,8 @@ func TestStepPromptsAgreeWithTheImplementersProfile(t *testing.T) {
 			"a piece starts from the code already written rather than rebuilding it",
 			"why it should come back clean on its own: it has one concern, and it's under `MAX_PR_LINES`",
 		},
-		worker.AddressingObserver{}: {
-			"If it's right, fix it (a separate commit is fine).",
-			"If it's right but its fix would cross a bound",
-			"naming the finding and the bound",
-			"If you disagree, don't change the code",
-			"with your reason from the code",
-		},
+		worker.AddressingObserver{}: onFindings,
+		worker.AddressingSecurity{}: onFindings,
 		worker.AddressingReview{}: {
 			"changes no sensitive file the PR doesn't already change",
 			"its fix would cross <the bound>",
