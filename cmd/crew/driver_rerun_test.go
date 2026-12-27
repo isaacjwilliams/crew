@@ -1049,32 +1049,40 @@ func (f testCrew) moves(t *testing.T, task Task, move string, step worker.Step) 
 	add(t, task, Record{Payload: &Stepped{Step: step.Name(), Move: move, Head: head, Data: data}})
 }
 
+// printedBy is what do prints on stdout.
+func printedBy(t *testing.T, do func()) string {
+	t.Helper()
+	file, err := os.Create(filepath.Join(t.TempDir(), "stdout"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	defer func() { os.Stdout = stdout; file.Close() }()
+	os.Stdout = file
+	do()
+	printed, err := os.ReadFile(file.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(printed)
+}
+
 // A call that runs again leaves no error to say how the one before it ended, so
 // the driver prints that, with the agent's reason.
 func TestDriverSaysHowACallItRunsAgainEnded(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
 	f.inProcess = false // an operation in-process prints nothing
-	printed := filepath.Join(t.TempDir(), "stdout")
-	file, err := os.Create(printed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	stdout := os.Stdout
-	t.Cleanup(func() { os.Stdout = stdout; file.Close() })
-	os.Stdout = file
-	f.driveTries(t, task, []try{tryRefused, tryCannotResume, tryFails, tryExitsMidTurn})
-	says, err := os.ReadFile(printed)
-	if err != nil {
-		t.Fatal(err)
-	}
+	says := printedBy(t, func() {
+		f.driveTries(t, task, []try{tryRefused, tryCannotResume, tryFails, tryExitsMidTurn})
+	})
 	for _, how := range []string{
 		"crew refused its call's return: " + noResult,
 		"its call did nothing: " + agent.ErrCannotResume.Error(),
 		"its call failed: " + overloaded,
 		"its call died: " + exitedMidTurn,
 	} {
-		if line := testTask + " stays at observing, since " + how + "\n"; !strings.Contains(withoutPaths(string(says)), line) {
+		if line := testTask + " stays at observing, since " + how + "\n"; !strings.Contains(withoutPaths(says), line) {
 			t.Errorf("the driver printed\n%s\nwithout %q", says, line)
 		}
 	}

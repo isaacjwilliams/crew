@@ -341,7 +341,8 @@ func (g givenOrder) reply() (did string, err error) {
 	select {
 	case err = <-read:
 	case <-time.After(longReply):
-		g.warn("%s's driver has what you asked for, and hasn't done it yet; still waiting", g.task.ID())
+		// Printed, not warned: a caller in-process hears of a warning only once the wait is over.
+		g.printf("%s's driver has what you asked for, and hasn't done it yet; still waiting\n", g.task.ID())
 		err = <-read
 	}
 	if err != nil {
