@@ -401,17 +401,12 @@ func TestAVerdictWaitsForThePR(t *testing.T) {
 	}
 }
 
-// movesOffTheRebase moves the task, whose resolution waits to be judged, here from the
-// machine that rebased its branch. This one can't get the branch as it was before, since
-// origin has only the rebase.
-func (s settling) movesOffTheRebase(t *testing.T) {
+// movesOffTheRebase moves the task here from the machine that rebased its branch. This one
+// can't get the branch as it was before, at was, since origin has only the rebase.
+func (s settling) movesOffTheRebase(t *testing.T, was string) {
 	t.Helper()
-	_, step, err := stepIn(recordsAfter(t, s.task, 0))
-	if err != nil {
-		t.Fatal(err)
-	}
 	s.f.movesHere(t, s.task)
-	s.f.forgets(t, string(step.(worker.JudgingResolution).Conflict.Was))
+	s.f.forgets(t, was)
 }
 
 // forgets has the clone drop what none of its branches hold, commit included.
@@ -428,13 +423,28 @@ func (f testCrew) forgets(t *testing.T, commit string) {
 // Once a rebase is on origin, a machine the task moves to can't get the branch as it was
 // before, which a judge would need. The task is then reviewed with no verdict.
 func TestAResolutionIsReviewedWhereItCantBeJudged(t *testing.T) {
-	s := judgedSettling(t, settlings["a restack"])
-	s.f.driveTurns(t, s.task, takingTurns(t, s.f.settles(t, s.task)))
-	s.movesOffTheRebase(t)
+	for name, pushedByHand := range map[string]bool{
+		"moved at the judging step":                                   false,
+		"moved at the settling step, after a push crew couldn't make": true,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := judgedSettling(t, settlings["a restack"])
+			wt := gitRepo{t, s.f.worktree()}
+			was := wt.git("rev-parse", "HEAD")
+			accept := func() {}
+			if pushedByHand {
+				accept = s.f.refusePushes(t)
+			}
+			s.f.driveTurns(t, s.task, takingTurns(t, s.f.settles(t, s.task)))
+			accept()
+			wt.git("push", "-q", "--force", "origin", testBranch)
+			s.movesOffTheRebase(t, was)
 
-	s.f.driveTurns(t, s.task, takingTurns(t))
-	wantSteps(t, s.task, "restacking", "resolving-restack", "judging-resolution", "gathering-evidence")
-	wantLastMoves(t, s.task, moveNeedsReview)
+			s.f.driveTurns(t, s.task, takingTurns(t))
+			wantSteps(t, s.task, "restacking", "resolving-restack", "judging-resolution", "gathering-evidence")
+			wantLastMoves(t, s.task, moveNeedsReview)
+		})
+	}
 }
 
 // When the settled branch was rewritten on origin before the task moved here, nothing can
@@ -516,13 +526,14 @@ func TestAResolutionLostWithItsMachineIsAskedAbout(t *testing.T) {
 // couldn't have judged the resolution itself.
 func TestAKeptVerdictIsPostedWhereItCantBeJudged(t *testing.T) {
 	s := judgedSettling(t, settlings["a restack"])
+	was := gitRepo{t, s.f.worktree()}.git("rev-parse", "HEAD")
 	s.f.driveTurns(t, s.task, takingTurns(t, s.f.settles(t, s.task), func() string {
 		s.f.fakes.change(func() { s.f.fakes.gh.Down = true })
 		return returning(verdict(false))
 	}))
 	s.f.wantVerdicts(t)
 	s.f.fakes.change(func() { s.f.fakes.gh.Down = false })
-	s.movesOffTheRebase(t)
+	s.movesOffTheRebase(t, was)
 
 	s.f.driveWith(s.task, takingTurns(t)) // up to the hand-over, whose evidence names a commit that's gone too
 	s.f.wantVerdicts(t, noReview)

@@ -32,11 +32,8 @@ func (d driver) needsJudging(c worker.Conflict, next worker.Step) (bool, error) 
 	if !slices.ContainsFunc(reviews, func(r AutomatedReview) bool { return r.reported(reviewerClaude) }) {
 		return false, nil
 	}
-	same, err := d.workUnchangedSince(string(c.Was))
-	if err != nil {
-		return false, fmt.Errorf("crew can't tell what settling the conflict changed: %w", err)
-	}
-	return !same, nil
+	// Where the branch as it was isn't here to compare with, canJudge has it reviewed.
+	return d.workChangedSince(string(c.Was)), nil
 }
 
 // canJudge says whether this machine has the two commits the judge's diff compares: the
