@@ -97,6 +97,22 @@ func TestLeadsHearWhatMovedToTheBase(t *testing.T) {
 	}
 }
 
+// The base can move again before crew makes the move, so leads hear why the branch
+// moved, which may not be why the task left the user.
+func TestLeadsHearWhyTheBranchMovedInTheEnd(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	parentGetsCommits(t, f)
+	step := worker.Restacking{Target: gitRepo{t, f.origin}.git("rev-parse", parentBranch)}
+	data, err := worker.Data(step)
+	if err != nil {
+		t.Fatal(err)
+	}
+	add(t, task, Record{Payload: &Stepped{Step: step.Name(), Move: moveParentMoved, Data: data, Why: parentTask + " moved"}})
+	parentSquashMerged(t, f)
+	heard := f.leadsHear(t, func() { f.followed(t, task, step, "Clean", moveHandedOver) })
+	wantHeard(t, heard, testTask+": branch moved onto main ("+parentTask+" merged), "+task.PR())
+}
+
 // A move to the base that took a call has work to look at, so it's told as a
 // hand-over.
 func TestLeadsHearOfAHandOverAfterACallMovedTheBranch(t *testing.T) {

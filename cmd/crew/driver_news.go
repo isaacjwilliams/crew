@@ -40,14 +40,9 @@ func newsOf(t Task, records, added []Record) (recordID, news string) {
 // before it are records. One that only ends a move to the task's base says what
 // moved instead: there's no new work to look at.
 func newsWithUser(t Task, records []Record) string {
-	var news string
-	switch moved := movedToBase(records); {
-	case moved == nil:
-		news = handedOverNews(t, PROpen)
-	case moved.Move == moveBaseChanged:
-		news = fmt.Sprintf("%s: PR retargeted to %s (%s)", t.ID(), t.Base(), moved.Why)
-	default:
-		news = fmt.Sprintf("%s: branch moved onto %s (%s)", t.ID(), t.Base(), moved.Why)
+	news := handedOverNews(t, PROpen)
+	if moved := movedToBase(records); moved.Stepped() != nil {
+		news = baseMoveNews(t, records, moved)
 	}
 	if t.PR() != "" {
 		news += ", " + t.PR()
@@ -58,12 +53,12 @@ func newsWithUser(t Task, records []Record) string {
 	return news
 }
 
-// movedToBase is the move to its base that took the task from the user, or nil
-// when something else did, or a call has worked on the task since.
-func movedToBase(records []Record) *Stepped {
+// movedToBase is the record of the move to its base that took the task from the
+// user. It's empty when something else did, or a call has worked on the task since.
+func movedToBase(records []Record) Record {
 	for _, r := range slices.Backward(inOrder(records)) {
 		if r.Called() != nil {
-			return nil
+			return Record{}
 		}
 		s := r.Stepped()
 		if s == nil {
@@ -71,12 +66,28 @@ func movedToBase(records []Record) *Stepped {
 		}
 		switch {
 		case s.Move == moveParentMoved || s.Move == moveBaseChanged:
-			return s
+			return r
 		case s.Step == (worker.WithUser{}).Name():
-			return nil // it came to the user here, and something else took it from them
+			return Record{} // it came to the user here, and something else took it from them
 		}
 	}
-	return nil
+	return Record{}
+}
+
+// baseMoveNews says what moved, the branch or the PR, and why. The base can move
+// again between the move on record and the rebase, so a rebase made since is what
+// moved, for its own reason.
+func baseMoveNews(t Task, records []Record, moved Record) string {
+	what, why := "branch moved onto", moved.Stepped().Why
+	if moved.Stepped().Move == moveBaseChanged {
+		what = "PR retargeted to"
+	}
+	for _, r := range records {
+		if rebase := r.Restack(); rebase != nil && !r.At.Before(moved.At) {
+			what, why = "branch moved onto", rebase.Reason
+		}
+	}
+	return fmt.Sprintf("%s: %s %s (%s)", t.ID(), what, t.Base(), why)
 }
 
 // declinedNews ends the news of a task's first hand-over with how many findings
