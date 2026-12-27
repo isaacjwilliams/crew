@@ -238,11 +238,8 @@ func TestCommitsMadeOutsideAFixingCallAreNamed(t *testing.T) {
 			return returning(diagnosed(settled, whyFor("Fix 1")))
 		}
 	}
-	commitsFix1 := func(wt gitRepo, then func() string) func() string {
-		return func() string { fixIt(wt); return then() }
-	}
-	commitsFix2 := func(wt gitRepo, then func() string) func() string {
-		return func() string { wt.commit("Fix 2", "fix-2.go", "package a\n"); return then() }
+	commits := func(wt gitRepo, subject string, then func() string) func() string {
+		return func() string { wt.commit(subject, subject+".go", "package a\n"); return then() }
 	}
 	for name, c := range map[string]struct {
 		risk  string
@@ -281,14 +278,14 @@ func TestCommitsMadeOutsideAFixingCallAreNamed(t *testing.T) {
 			answerOpen(t, task, "I fixed it.")
 		}, []string{"addressing-review", "gathering-evidence"}, fix1},
 		"while the review runs": {"medium", func(wt gitRepo) []func() string {
-			return []func() string{commitsFix1(wt, reports(mustFix)), settlesWithFix1(wt), gathersHere(wt)}
+			return []func() string{commits(wt, "Fix 1", reports(mustFix)), settlesWithFix1(wt), gathersHere(wt)}
 		}, nil, []string{"reviewing", "addressing-review", "gathering-evidence"}, fix1},
 		"while the evidence is gathered": {"medium", func(wt gitRepo) []func() string {
-			return []func() string{reports(mustFix), settlesTheLast(wt, mustFix, "Fix 1"), commitsFix2(wt, gathersHere(wt)), gathersHere(wt)}
+			return []func() string{reports(mustFix), settlesTheLast(wt, mustFix, "Fix 1"), commits(wt, "Fix 2", gathersHere(wt)), gathersHere(wt)}
 		}, nil, []string{"reviewing", "addressing-review", "gathering-evidence", "gathering-evidence"}, fix1 + "\n" + fix2},
 		"while security is reviewed": {"high", func(wt gitRepo) []func() string {
 			return []func() string{reports(mustFix), settlesTheLast(wt, mustFix, "Fix 1"), gathersHere(wt),
-				commitsFix2(wt, replies(foundNone)), replies(foundNone), gathersHere(wt)}
+				commits(wt, "Fix 2", replies(foundNone)), replies(foundNone), gathersHere(wt)}
 		}, nil, []string{"reviewing", "addressing-review", "gathering-evidence", "security-reviewing", "security-reviewing", "gathering-evidence"}, fix1 + "\n" + fix2},
 	} {
 		t.Run(name, func(t *testing.T) {

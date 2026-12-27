@@ -199,7 +199,7 @@ func (d driver) checkStoppedRestack(repo string, stopped Item) error {
 	if branch != rs.Branch {
 		return unclear("it moved %s, and the task's branch is %s now", rs.Branch, branch)
 	}
-	if made != "" && !gitOK(repo, "cat-file", "-e", made+"^{commit}") {
+	if made != "" && !hasCommit(repo, made) {
 		return unclear("it made %s, a commit this machine doesn't have", made)
 	}
 	onRecord := func(tip string) bool { return tip != "" && (tip == rs.From || tip == made) }

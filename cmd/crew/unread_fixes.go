@@ -6,7 +6,6 @@ package main
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
@@ -68,7 +67,7 @@ func unreadIn(t Task, records []Record) (unreadFixes, error) {
 	}
 	var last AutomatedReview
 	var unread unreadFixes
-	driven, stayed := false, []stay(nil) // the steps since the last review
+	driven, stayed := false, []*Stepped(nil) // stayed are the steps since the last review
 	ordered := inOrder(records)
 	for i, r := range ordered {
 		if review, ok := reviews[r.ID]; ok && !review.noneReported() {
@@ -83,10 +82,7 @@ func unreadIn(t Task, records []Record) (unreadFixes, error) {
 			addressed, _, _ := lastResult[worker.ReviewAddressed](ordered[:i], worker.AddressingReview{})
 			unread.diagnosis = addressed.Diagnosis
 		}
-		if len(stayed) > 0 {
-			stayed[len(stayed)-1].left = s.Head
-		}
-		stayed = append(stayed, stay{at: s, entered: s.Head})
+		stayed = append(stayed, s)
 	}
 	if unread.review == 0 || !driven {
 		return unreadFixes{}, nil
@@ -98,9 +94,6 @@ func unreadIn(t Task, records []Record) (unreadFixes, error) {
 	if err != nil {
 		return unreadFixes{}, fmt.Errorf("crew couldn't read %s's branch: %w", t.ID(), err)
 	}
-	if len(stayed) > 0 {
-		stayed[len(stayed)-1].left = head
-	}
 	unread.rebased = !isAncestor(t.Worktree(), last.Head, head)
 
 	read, unrecorded := patchesRead(records)
@@ -108,12 +101,16 @@ func unreadIn(t Task, records []Record) (unreadFixes, error) {
 	if err != nil {
 		return unreadFixes{}, err
 	}
-	elsewhere, err := madeForCIOrComments(t, stayed)
+	unreadPatches := patchesNotIn(read, patches)
+	if len(unreadPatches) == 0 {
+		return unread, nil
+	}
+	elsewhere, err := madeForCIOrComments(t, stayed, head)
 	if err != nil {
 		return unreadFixes{}, err
 	}
 	var left []Patch
-	for _, p := range patchesNotIn(elsewhere, patchesNotIn(read, patches)) {
+	for _, p := range patchesNotIn(elsewhere, unreadPatches) {
 		// What came after the last review is unread whatever the earlier ones read.
 		if unrecorded > 0 && (unread.rebased || isAncestor(t.Worktree(), p.Commit, last.Head)) {
 			unread.unrecorded = unrecorded
@@ -125,28 +122,27 @@ func unreadIn(t Task, records []Record) (unreadFixes, error) {
 	return unread, err
 }
 
-// A stay is the task's time at a step: the branch's head as it entered, and as it left.
-type stay struct {
-	at            *Stepped
-	entered, left string
-}
-
 // madeForCIOrComments are the patches the branch gained while the task was at a step whose
-// work goes to the user without a review, by design. A head this clone lacks, as it can
-// after a rebase on another host, leaves nothing to compare: what was made then is named
-// with the rest, since no review has read it either.
-func madeForCIOrComments(t Task, stayed []stay) ([]Patch, error) {
+// work goes to the user without a review, by design. The branch was at stayed's Head as
+// each step began and at the next one's as it ended, or at head for the last. A head this
+// clone lacks, as it can after a rebase on another host, leaves nothing to compare: what
+// was made then is named with the rest, since no review has read it either.
+func madeForCIOrComments(t Task, stayed []*Stepped, head string) ([]Patch, error) {
 	var made []Patch
-	for _, s := range stayed {
-		step, err := s.at.Load()
-		if err != nil || !skipsReview(step) || !hasCommit(t.Worktree(), s.entered) || !hasCommit(t.Worktree(), s.left) {
+	for i, s := range stayed {
+		entered, left := s.Head, head
+		if i+1 < len(stayed) {
+			left = stayed[i+1].Head
+		}
+		step, err := s.Load()
+		if err != nil || !skipsReview(step) || entered == left || !hasCommit(t.Worktree(), entered) || !hasCommit(t.Worktree(), left) {
 			continue
 		}
-		before, err := ownPatches(t, s.entered)
+		before, err := ownPatches(t, entered)
 		if err != nil {
 			return nil, err
 		}
-		after, err := ownPatches(t, s.left)
+		after, err := ownPatches(t, left)
 		if err != nil {
 			return nil, err
 		}
@@ -283,12 +279,7 @@ func (u unreadFixes) news() string {
 	if u.diagnosis != "" {
 		parts = append(parts, diagnosisHeading+": "+u.diagnosis)
 	}
-	return oneLine(joinSaid(parts, " "))
-}
-
-// joinSaid joins the parts that say something.
-func joinSaid(parts []string, sep string) string {
-	return strings.Join(slices.DeleteFunc(parts, func(p string) bool { return p == "" }), sep)
+	return oneLine(sentences(parts...))
 }
 
 func init() { registerView("## "+unreadHeading, withUnreadFixes) }
