@@ -32,7 +32,7 @@ var steerWithin = 5 * time.Second
 // steer has o carried out on t, and says what was done. The driver that runs t does
 // it. With none running, steer does it itself, holding the driver lock, and starts a
 // driver for a task it released, for one whose worker a note has to reach now, for one
-// that's handed over, where a note starts a review round, and for one with a new round.
+// that's handed over when it gets a note, and for one with a new round.
 // When a driver holds the lock but doesn't answer, steer does nothing.
 func (c *Crew) steer(t Task, a agent.Agent, o order) (did string, err error) {
 	if (o.Do == doNote || o.Do == doNow) && o.Note == "" {

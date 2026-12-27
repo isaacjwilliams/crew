@@ -152,8 +152,9 @@ func (d driver) sendNote(note string) (did string, err error) {
 }
 
 // keepNote puts a note on record to wait for the worker's next call, and says why it
-// waits. One for a task that's handed over doesn't: the driver starts a round for it
-// (answerCommentsAndNotes).
+// waits. One for a task that's handed over doesn't: the driver calls the worker now. It
+// starts a round for the note (answerCommentsAndNotes), unless a call to fix red CI, say,
+// comes first and takes the note in.
 func (d driver) keepNote(note string) (did string, err error) {
 	p, err := d.current()
 	if err != nil {
