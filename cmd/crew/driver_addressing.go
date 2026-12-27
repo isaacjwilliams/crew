@@ -100,7 +100,7 @@ func (d driver) afterAddressing(step worker.AddressingReview, r worker.ReviewAdd
 	switch {
 	case review.Clean():
 		return stepMove{"Clean", step.Clean(r)}, nil
-	case !review.fixedMustOrShouldFix(): // so it isn't clean because the Claude reviewer failed
+	case !review.needsAnother(): // so it isn't clean because the Claude reviewer failed
 		return stepMove{"Incomplete", step.Incomplete(r)}, nil
 	}
 	_, left, err := d.nextInPass()
@@ -217,6 +217,7 @@ func settledApart(a, b FindingOutcome) []string {
 	compare("severity", a.Severity == b.Severity)
 	compare("kind", a.Kind == b.Kind)
 	compare("commits", slices.Equal(slices.Sorted(slices.Values(a.Commits)), slices.Sorted(slices.Values(b.Commits))))
+	compare("in_tests", a.InTests == b.InTests)
 	compare("in_description", a.InDescription == b.InDescription)
 	compare("instances", a.Instances == b.Instances)
 	compare("left_undone", a.LeftUndone == b.LeftUndone)

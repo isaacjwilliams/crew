@@ -122,7 +122,7 @@ func (p reviewPass) opening() string {
 	switch {
 	case p.summarized:
 		return plural(n, "more automated review") + " of this PR ran since the last summary."
-	case p.afterHandOver || p.last().fixedMustOrShouldFix():
+	case p.afterHandOver || p.last().needsAnother():
 		return plural(n, "automated review") + " ran on this PR."
 	}
 	return plural(n, "automated review") + " ran before this PR was ready for you."
@@ -232,7 +232,7 @@ func (p reviewPass) ended() (how, leaving string) {
 	switch {
 	case last.Clean():
 		return sentence(theLast) + " came back clean", p.leftUnread()
-	case last.fixedMustOrShouldFix():
+	case last.needsAnother():
 		return "Review didn't settle after " + plural(len(p.reviews), "review"), ". The latest fixes haven't been reviewed again"
 	case p.noneReported():
 		return "None could finish", ", so this PR hasn't had an automated review"
@@ -251,9 +251,9 @@ func (p reviewPass) news(task string) string {
 	switch last := p.last(); {
 	case last.Clean():
 		ended = "ended clean"
-	case last.fixedMustOrShouldFix() && len(p.after) > 0:
+	case last.needsAnother() && len(p.after) > 0:
 		ended = "ended while still fixing, and " + reviewList(numbersOf(p.after)) + " ran since"
-	case last.fixedMustOrShouldFix():
+	case last.needsAnother():
 		ended = "ended while still fixing, so no review read the last fixes"
 	case !last.ClaudeReported():
 		ended = "ended incomplete, since the Claude reviewer couldn't finish the last review"

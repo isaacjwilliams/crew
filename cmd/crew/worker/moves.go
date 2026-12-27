@@ -144,16 +144,19 @@ func (s Reviewing) Found(Reviewed) AddressingReview { return AddressingReview{Re
 func (Reviewing) Clean(Reviewed) HandingOver        { return HandingOver{} }                      // no findings, and the Claude reviewer reported
 func (Reviewing) Incomplete(Reviewed) HandingOver   { return HandingOver{} }                      // no findings, and the Claude reviewer failed after its rerun
 
-// The review is clean: nothing was fixed at must or should fix.
+// The review is clean: nothing was fixed at must or should fix, but in tests alone
+// or in the PR's description.
 func (AddressingReview) Clean(ReviewAddressed) HandingOver { return HandingOver{} }
 
-// Something was fixed at must or should fix, and the pass has reviews left.
+// The review isn't clean, because something was fixed at must or should fix, and
+// the pass has reviews left.
 func (s AddressingReview) ReviewAgain(ReviewAddressed) Reviewing {
 	return Reviewing{Review: s.Review + 1}
 }
 
-// Something was fixed at must or should fix, and the pass has no reviews left.
-// The return holds the diagnosis of why review didn't settle.
+// The review isn't clean, because something was fixed at must or should fix, and
+// the pass has no reviews left. The return holds the diagnosis of why review
+// didn't settle.
 func (AddressingReview) OutOfBudget(ReviewAddressed) HandingOver { return HandingOver{} }
 
 // The Claude reviewer failed, and nothing was fixed at must or should fix:

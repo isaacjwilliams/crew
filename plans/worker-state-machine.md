@@ -210,7 +210,7 @@ No section of implementer.md stops a worker: today you stop one in agent view. H
 
 **A pass ends three ways.** Each ending is a move into `HandingOver`, which tells of it; crew logs the pass as the Log line says today.
 
-1. **Clean**: `Reviewing.Clean` or `AddressingReview.Clean`. `AutomatedReview.Clean()`, which `AddressingReview.Clean` takes, says whether a review is clean, from the findings' and outcomes' records: the Claude reviewer reported, and nothing was fixed at must fix or should fix.
+1. **Clean**: `Reviewing.Clean` or `AddressingReview.Clean`. `AutomatedReview.Clean()`, which `AddressingReview.Clean` takes, says whether a review is clean, from the findings' and outcomes' records: the Claude reviewer reported, and nothing was fixed at must fix or should fix, except in tests alone, as the author reports it (`in_tests`), or in the PR's description. The pass's summary names the commits of those fixes in tests, which no review has read.
 2. **Out of budget while still fixing**: `AddressingReview.OutOfBudget`, with the diagnosis below.
 3. **Incomplete**: `Reviewing.Incomplete` or `AddressingReview.Incomplete`. The PR says no complete review read the branch.
 
@@ -220,7 +220,7 @@ A pass goes on through `AddressingReview.ReviewAgain`, and through `GatheringEvi
 
 **A conflict settled after a review** ([decided](#whats-decided-and-whats-a-sketch), 2026-12-16). `Resolving` and `ResolvingRestack` each have two moves out: `Resolved` goes straight on when no automated review has read the branch, or when the step it goes back to is `Reviewing`, which reads the resolution anyway; `ResolvedAfterReview` goes to `JudgingResolution`, carrying where the task was going. Its verdict picks the move: `NoReview` goes on there, and `NeedsReview` starts a pass, which runs at least one review ([the budget](#a-review-pass)). It goes through `GatheringEvidence` first, since the resolution changed the branch's own work and a review only reads a head whose gates hold: `AllHeldForReview` enters the review once every check holds. A clean rebase or merge doesn't change the task's own work, so nothing judges it, and no hand-over refuses for it.
 
-**The diagnosis.** It's written by the `AddressingReview` call that follows the pass's last review: crew's prompt tells it that this is the last review the pass may run (`diagnosisTold`), and its return has a `Diagnosis` that crew requires when a must or should fix was fixed (`checkDiagnosis`). The prompt gives it every finding of the pass's reviews with its outcome, from the records, since its session may not hold them all. It says what the findings have in common, whether a line of the brief or the design steered into it, and a way out. crew passes it on in the PR without deciding from it, and keeps it in the call's `Result`.
+**The diagnosis.** It's written by the `AddressingReview` call that follows the pass's last review: crew's prompt tells it that this is the last review the pass may run (`diagnosisTold`), and its return has a `Diagnosis` that crew requires when what was fixed at must or should fix needs another review (`checkDiagnosis`). The prompt gives it every finding of the pass's reviews with its outcome, from the records, since its session may not hold them all. It says what the findings have in common, whether a line of the brief or the design steered into it, and a way out. crew passes it on in the PR without deciding from it, and keeps it in the call's `Result`.
 
 **Who hears that a pass ended.** The hand-over tells whoever asked for the pass, once its checks hold and before its move to `WithUser`:
 
@@ -873,6 +873,7 @@ type (
 
 		// Of a fixed one.
 		Commits       []Commit   `json:"commits,omitempty"`        // every commit that fixed it
+		InTests       bool       `json:"in_tests,omitempty"`       // whether what those commits did to fix it changed tests alone
 		InDescription bool       `json:"in_description,omitempty"` // whether the PR's description was fixed, which no commit holds
 		Instances     int        `json:"instances,omitempty"`      // how many instances of it were fixed, when it's more than one
 		LeftUndone    LeftUndone `json:"left_undone,omitzero"`     // what the fix left undone

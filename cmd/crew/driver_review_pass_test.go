@@ -184,6 +184,40 @@ func TestEachEndOfAPassIsHandedOver(t *testing.T) {
 	}
 }
 
+// A must fix fixed in tests alone ends the pass with a review left to it. It goes to
+// another review when the Claude reviewer didn't report.
+func TestAMustFixFixedInTestsAlone(t *testing.T) {
+	for name, c := range map[string]struct {
+		failed []string
+		found  Finding
+		again  []func() string // the turns of a second review
+		calls  []string
+		moves  []string
+	}{
+		"ends the pass": {nil, Finding{Reviewer: reviewerClaude, Severity: SeverityMustFix, Title: "It crashes"}, nil,
+			[]string{"addressing-review", "gathering-evidence"},
+			[]string{"Clean: handing-over"}},
+		"is reviewed again when Claude failed": {[]string{reviewerClaude}, Finding{Reviewer: reviewerCodex, Severity: SeverityMustFix, Title: "It crashes"}, []func() string{reports()},
+			[]string{"addressing-review", "reviewing", "gathering-evidence"},
+			[]string{`ReviewAgain: reviewing {"review":2}`, "Clean: handing-over"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, wt := addressingTask(t, c.failed, c.found)
+			f.setting(t, "AUTO_REVIEWS=2")
+			before := len(recordsAfter(t, task, 0))
+			fixesATest := func() string {
+				sha := wt.commit("Test it", "a_test.go", "package a\n")
+				return returning(withOutcomes(agrees(SeverityMustFix, OutcomeFixed, inTests(sha))))
+			}
+			f.drivesToTheUser(t, task, takingTurns(t, slices.Concat([]func() string{fixesATest}, c.again, []func() string{gathersHere(wt)})...), c.calls...)
+			want := append(c.moves, "RefusedEvidence: gathering-evidence", "AllHeldNoPR: handing-over", "HandedOver: with-user")
+			if got := stepsSince(t, task, before); !slices.Equal(got, want) {
+				t.Errorf("the task made the moves\n%q\nwant\n%q", got, want)
+			}
+		})
+	}
+}
+
 // When a check fails on what a clean pass changed, its fix is reviewed while the
 // pass has a review left.
 func TestAFailedChecksFixIsReviewedAfterACleanPass(t *testing.T) {

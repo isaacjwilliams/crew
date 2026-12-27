@@ -25,6 +25,13 @@ var leftForThem = worker.Handling{Why: "its fix would cross criterion 2"}
 // inDescription is a fix that the PR's new body, newBody, makes.
 var inDescription = worker.Handling{InDescription: true}
 
+// inTests is a fix that a commit made in tests alone.
+func inTests(sha string) worker.Handling {
+	h := inCommits(sha)
+	h.InTests = true
+	return h
+}
+
 const newBody = "Adds paging, 100 rows a page.\n"
 
 // repeated are the findings of an earlier review that those of a later one repeat:
@@ -423,6 +430,7 @@ func TestSettledApart(t *testing.T) {
 func TestSettledApartComparesEachFieldOfHandling(t *testing.T) {
 	full := reflect.ValueOf(worker.Handling{
 		Commits:       []worker.Commit{"abc1234"},
+		InTests:       true,
 		InDescription: true,
 		Instances:     2,
 		LeftUndone:    worker.LeftUndone{Why: "b.go:3"},
