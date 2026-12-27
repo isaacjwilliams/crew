@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"slices"
@@ -509,6 +510,46 @@ func TestAChangeMadeWhileJudgingIsReviewed(t *testing.T) {
 				t.Errorf("the worktree holds %q, want nothing", left)
 			}
 		})
+	}
+}
+
+// Someone may commit while GitHub takes the verdict. That's reviewed too, and the PR
+// says so.
+func TestAChangeMadeWhileTheVerdictIsPostedIsReviewed(t *testing.T) {
+	s := judgedSettling(t, settlings["a round"])
+	wt := gitRepo{t, s.f.worktree()}
+	s.f.fakes.gh.Posted = func() {
+		s.f.fakes.gh.Posted = nil
+		wt.commit("a fix", "b.go", "package a\n")
+	}
+	s.f.driveTurns(t, s.task, takingTurns(t, s.f.settles(t, s.task), replies(returning(verdict(false)))))
+	s.f.wantVerdicts(t, branchChanged)
+	wantSteps(t, s.task, "merging-base 1", "resolving", "judging-resolution", "gathering-evidence")
+	if head := wt.git("rev-parse", "HEAD"); head != s.f.originsBranch(t) || wt.git("show", "HEAD:b.go") != "package a" {
+		t.Errorf("the branch is at %s here and %s on origin, want both at the commit", head, s.f.originsBranch(t))
+	}
+}
+
+// A commit made once the PR has the verdict, just before crew records the move, is
+// reviewed too.
+func TestAChangeMadeBeforeTheMoveIsReviewed(t *testing.T) {
+	s := judgedSettling(t, settlings["a round"])
+	s.f.driveTurns(t, s.task, takingTurns(t, s.f.settles(t, s.task)))
+	d := driver{Crew: s.f.Crew, task: s.task}
+	place, err := d.current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := readingOf(place.step)(json.RawMessage(returning(verdict(false))))
+	if err == nil {
+		got, err = got.do(d, place.step.(worker.Caller), CallEnded{})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitRepo{t, s.f.worktree()}.commit("a fix", "b.go", "package a\n")
+	if move, _, err := got.next(d); err != nil || move.name != moveNeedsReview {
+		t.Errorf("the move is %s (%v), want %s", move.name, err, moveNeedsReview)
 	}
 }
 

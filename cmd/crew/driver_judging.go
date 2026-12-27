@@ -80,10 +80,8 @@ func resolutionTold(t Task, judging worker.JudgingResolution) (string, error) {
 // readJudged reads the return of step's call: whether the resolution needs a review.
 func readJudged(step worker.JudgingResolution) reading {
 	return readResult(checkJudged, func(got *returned, r worker.ResolutionJudged) {
-		// changed is whether the branch's own work changed while the resolution was
-		// judged. crew can't say who changed it, so it's reviewed whatever the verdict.
-		// work always runs before next, so the move is the one the PR was told of.
-		var changed bool
+		// When the branch's own work changed while the resolution was judged, crew can't
+		// say who changed it, so it's reviewed whatever the verdict.
 		got.work = func(d driver, _ CallEnded) error {
 			// First, since it can bring in a commit made on origin meanwhile.
 			if err := d.branchOnOrigin(); err != nil {
@@ -93,11 +91,23 @@ func readJudged(step worker.JudgingResolution) reading {
 			if err != nil {
 				return err
 			}
-			changed = d.committedAtStep(records)
-			return d.postVerdict(cameToStep(records).ID, r, changed)
+			changed := d.committedAtStep(records)
+			if err := d.postVerdict(cameToStep(records).ID, r, changed); err != nil {
+				return err
+			}
+			if !changed && d.committedAtStep(records) { // while GitHub took the verdict
+				return d.postVerdict(cameToStep(records).ID, r, true)
+			}
+			return nil
 		}
-		got.next = func(driver) (stepMove, []Payload, error) {
-			if r.NeedsReview || changed {
+		got.next = func(d driver) (stepMove, []Payload, error) {
+			records, err := d.task.Records()
+			if err != nil {
+				return stepMove{}, nil, err
+			}
+			// Asked again as the move is made: the next step takes the branch as it is
+			// then for its start, so nothing after this would see the change.
+			if r.NeedsReview || d.committedAtStep(records) {
 				return stepMove{moveNeedsReview, step.NeedsReview(r)}, nil, nil
 			}
 			return stepMove{moveNoReview, step.NoReview(r)}, nil, nil
