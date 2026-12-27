@@ -33,9 +33,8 @@ func verdict(needsReview bool) worker.ResolutionJudged {
 }
 
 const (
-	noReview      = "No."
-	needsReview   = "Yes."
-	branchChanged = "Yes: the branch changed while the resolution was being judged, and no review has read that. The resolution itself doesn't need one."
+	noReview    = "No."
+	needsReview = "Yes."
 )
 
 // wantVerdicts checks that crew's comments on the PR are one for each resolution, with
@@ -49,7 +48,7 @@ func (f testCrew) wantVerdicts(t *testing.T, reviews ...string) {
 		got = append(got, text)
 	}
 	for _, review := range reviews {
-		want = append(want, "## A conflict was settled after a review\n\n**What conflicted**\n\nBoth sides page.\n\n**How it was settled**\n\nIt pages both ways.\n\n**Does it need another review?** "+review+"\n\nIt's what each side wrote.\n\n")
+		want = append(want, "## A conflict was settled after a review\n\n**What conflicted**\n\nBoth sides page.\n\n**How it was settled**\n\nIt pages both ways.\n\n**Does the resolution need another review?** "+review+"\n\nIt's what each side wrote.\n\n")
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("crew commented %q, want %q\ndrive.log:\n%s", got, want, f.driveLog(t))
@@ -514,11 +513,11 @@ func TestAChangeMadeWhileJudgingIsReviewed(t *testing.T) {
 				s.f.driveTurns(t, s.task, a)
 			}
 
-			comment, move := noReview, moveNoReview
+			move := moveNoReview
 			if c.changed {
-				comment, move = branchChanged, moveNeedsReview
+				move = moveNeedsReview
 			}
-			s.f.wantVerdicts(t, comment)
+			s.f.wantVerdicts(t, noReview) // which speaks only of the resolution
 			if moves := movesOf(t, s.task); moves[len(moves)-1] != move {
 				t.Errorf("the task made the moves %q, want the last to be %s", moves, move)
 			}
@@ -533,8 +532,7 @@ func TestAChangeMadeWhileJudgingIsReviewed(t *testing.T) {
 	}
 }
 
-// Someone may commit while GitHub takes the verdict. That's reviewed too, and the PR
-// says so.
+// Someone may commit while GitHub takes the verdict. That's reviewed too.
 func TestAChangeMadeWhileTheVerdictIsPostedIsReviewed(t *testing.T) {
 	s := judgedSettling(t, settlings["a round"])
 	wt := gitRepo{t, s.f.worktree()}
@@ -543,7 +541,7 @@ func TestAChangeMadeWhileTheVerdictIsPostedIsReviewed(t *testing.T) {
 		wt.commit("a fix", "b.go", "package a\n")
 	}
 	s.f.driveTurns(t, s.task, takingTurns(t, s.f.settles(t, s.task), replies(returning(verdict(false)))))
-	s.f.wantVerdicts(t, branchChanged)
+	s.f.wantVerdicts(t, noReview)
 	wantSteps(t, s.task, "merging-base 1", "resolving", "judging-resolution", "gathering-evidence")
 	if head := wt.git("rev-parse", "HEAD"); head != s.f.originsBranch(t) || wt.git("show", "HEAD:b.go") != "package a" {
 		t.Errorf("the branch is at %s here and %s on origin, want both at the commit", head, s.f.originsBranch(t))
@@ -597,7 +595,7 @@ func TestAChangeFromAJudgeOnAnotherHostIsReviewed(t *testing.T) {
 	s.f.pushFromElsewhere(t, testBranch, "b.go", "package a\n")
 
 	s.f.driveTurns(t, s.task, takingTurns(t, replies(returning(verdict(false)))))
-	s.f.wantVerdicts(t, branchChanged)
+	s.f.wantVerdicts(t, noReview)
 	wantSteps(t, s.task, "merging-base 1", "resolving", "judging-resolution", "gathering-evidence")
 	if head := wt.git("rev-parse", "HEAD"); head != s.f.originsBranch(t) || wt.git("show", "HEAD:b.go") != "package a" {
 		t.Errorf("the branch is at %s here and %s on origin, want both at the other host's commit", head, s.f.originsBranch(t))

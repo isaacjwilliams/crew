@@ -87,10 +87,7 @@ func resolutionTold(t Task, judging worker.JudgingResolution) (string, error) {
 // readJudged reads the return of step's call: whether the resolution needs a review.
 func readJudged(step worker.JudgingResolution) reading {
 	return readResult(checkJudged, func(got *returned, r worker.ResolutionJudged) {
-		// When the branch's own work changed while the resolution was judged, crew can't
-		// say who changed it, so it's reviewed whatever the verdict.
 		got.work = func(d driver, _ CallEnded) error {
-			// First, since it can bring in a commit made on origin meanwhile.
 			if err := d.branchOnOrigin(); err != nil {
 				return err
 			}
@@ -98,22 +95,15 @@ func readJudged(step worker.JudgingResolution) reading {
 			if err != nil {
 				return err
 			}
-			changed := d.committedAtStep(records)
-			if err := d.postVerdict(cameToStep(records).ID, r, changed); err != nil {
-				return err
-			}
-			if !changed && d.committedAtStep(records) { // while GitHub took the verdict
-				return d.postVerdict(cameToStep(records).ID, r, true)
-			}
-			return nil
+			return d.postVerdict(cameToStep(records).ID, r)
 		}
 		got.next = func(d driver) (stepMove, []Payload, error) {
 			records, err := d.task.Records()
 			if err != nil {
 				return stepMove{}, nil, err
 			}
-			// Asked again as the move is made: the next step takes the branch as it is
-			// then for its start, so nothing after this would see the change.
+			// When the branch's own work changed while the resolution was judged, crew can't
+			// say who changed it, so it's reviewed whatever the verdict.
 			if r.NeedsReview || d.committedAtStep(records) {
 				return stepMove{moveNeedsReview, step.NeedsReview(r)}, nil, nil
 			}
@@ -148,13 +138,13 @@ func checkJudged(_ driver, _ []Record, r worker.ResolutionJudged) error {
 // postVerdict puts r on the PR, or edits the comment it posted before a stop. entry is
 // the ID of the record that sent the resolution to be judged, which tells its comment
 // from those on the PR's other conflicts.
-func (d driver) postVerdict(entry string, r worker.ResolutionJudged, changed bool) error {
+func (d driver) postVerdict(entry string, r worker.ResolutionJudged) error {
 	onPR, me, err := d.readConversation()
 	if err != nil {
 		return err
 	}
 	marker := fmt.Sprintf("<!-- crew resolution: %s -->", entry)
-	never, err := d.postComment(d.conversation(), markedComment(onPR, me, marker), commentBody(verdictComment(r, changed), marker))
+	never, err := d.postComment(d.conversation(), markedComment(onPR, me, marker), commentBody(verdictComment(r), marker))
 	if never != "" {
 		// Within what checkJudged takes, only a locked conversation is never taken.
 		return wait{"the PR", fmt.Sprintf("crew can't say on it how the conflict was settled: %s. Unlock it, and crew carries on", never)}
@@ -163,15 +153,13 @@ func (d driver) postVerdict(entry string, r worker.ResolutionJudged, changed boo
 }
 
 // verdictComment is what the PR says of a settled conflict. Each of the verdict's texts
-// is a paragraph of its own, since it may be a list.
-func verdictComment(r worker.ResolutionJudged, changed bool) string {
+// is a paragraph of its own, since it may be a list. It speaks only of the resolution:
+// a change made to the branch meanwhile may have it reviewed all the same.
+func verdictComment(r worker.ResolutionJudged) string {
 	review := "No."
-	switch {
-	case r.NeedsReview:
+	if r.NeedsReview {
 		review = "Yes."
-	case changed:
-		review = "Yes: the branch changed while the resolution was being judged, and no review has read that. The resolution itself doesn't need one."
 	}
-	return fmt.Sprintf("## A conflict was settled after a review\n\n**What conflicted**\n\n%s\n\n**How it was settled**\n\n%s\n\n**Does it need another review?** %s\n\n%s\n",
+	return fmt.Sprintf("## A conflict was settled after a review\n\n**What conflicted**\n\n%s\n\n**How it was settled**\n\n%s\n\n**Does the resolution need another review?** %s\n\n%s\n",
 		strings.TrimSpace(r.Conflicts), strings.TrimSpace(r.Settled), review, strings.TrimSpace(r.Why))
 }
