@@ -615,8 +615,8 @@ const fixedInDescription = string(OutcomeFixed) + " in the PR description"
 // and the worker fixed nothing at must fix or should fix for it, but in tests alone
 // or in the PR's description. The worker says which fixes were in tests alone.
 //
-// An outcome in words never says so. implementer.md's "Workflow: automated review"
-// step 3 states the rule for a worker who records those.
+// implementer.md's "Workflow: automated review" step 3 states the rule for a worker
+// who records outcomes in words, which can't say that a fix was in tests alone.
 func (r AutomatedReview) Clean() bool {
 	return r.ClaudeReported() && !slices.ContainsFunc(r.fixedMustOrShouldFix(), func(f Finding) bool { return !f.Outcome.InTests })
 }

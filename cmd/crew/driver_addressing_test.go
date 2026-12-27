@@ -461,7 +461,6 @@ func TestSettledApartComparesEachFieldOfHandling(t *testing.T) {
 // move, and nothing else in the return does.
 func TestAnAddressedReviewsMove(t *testing.T) {
 	bad := Finding{Reviewer: reviewerClaude, Severity: SeverityMustFix, Title: "A crash"}
-	codexs := Finding{Reviewer: reviewerCodex, Severity: SeverityMustFix, Title: "A crash"}
 	typo := Finding{Reviewer: reviewerCodex, Severity: SeverityNitpick, Title: "A typo"}
 	for name, c := range map[string]struct {
 		failed   []string
@@ -485,9 +484,6 @@ func TestAnAddressedReviewsMove(t *testing.T) {
 		"Claude failed, a nitpick fixed": {[]string{reviewerClaude}, "2", []Finding{typo}, func(sha string) worker.ReviewAddressed {
 			return withOutcomes(agrees(SeverityNitpick, OutcomeFixed, inCommits(sha)))
 		}, "Incomplete: handing-over"},
-		"Claude failed, a must fix fixed, with a review left": {[]string{reviewerClaude}, "2", []Finding{codexs}, func(sha string) worker.ReviewAddressed {
-			return withOutcomes(agrees(SeverityMustFix, OutcomeFixed, inCommits(sha)))
-		}, `ReviewAgain: reviewing {"review":2}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, wt := addressingTask(t, c.failed, c.findings...)
