@@ -161,7 +161,16 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 	}
 	// Before the check for a resting step: one that waits on a question rests
 	// only until it's answered.
-	next, err := d.crewsMove(p)
+	var next *stepMove
+	var why string
+	// The base before any round, so a round's work starts from where the branch
+	// belongs.
+	if s, ok := p.step.(worker.WithUser); ok {
+		next, why, err = d.followBase(p.records, s)
+	}
+	if next == nil && err == nil {
+		next, err = d.crewsMove(p)
+	}
 	if err != nil {
 		return false, err
 	}
@@ -170,7 +179,7 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 		if err := d.needWorktree(); err != nil {
 			return false, err
 		}
-		return false, d.ownMove(p.step, *next, "")
+		return false, d.ownMove(p.step, *next, why)
 	}
 	if _, ok := p.step.(worker.Resting); ok {
 		d.printf("%s is at %s, where crew has nothing to run\n", d.task.ID(), p.step.Name())
@@ -301,7 +310,8 @@ func (d driver) current() (taskPlace, error) {
 }
 
 // crewsMove is the move crew makes itself out of the step place is at, with no
-// call and no work of the step's own, or nil when it has none to make.
+// call and no work of the step's own, or nil when it has none to make. A move to
+// the task's base is followBase's.
 func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 	if s, ok := place.step.(worker.Raisable); ok && d.owesSkippedPasses(place.records) {
 		return &stepMove{moveRiskRaised, s.RiskRaised()}, nil
@@ -350,11 +360,7 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 	case worker.BaseQuestion:
 		return d.answered(s.Question, func(string) worker.Step { return s.Answered() })
 	case worker.WithUser:
-		// The base first, so a round's work starts from where the branch belongs.
-		if next, err := d.followBase(place.records, s); err != nil || next != nil {
-			return next, err
-		}
-		// Then a conflict, so the later rounds' work starts from the merge. A stacked
+		// A conflict first, so the later rounds' work starts from the merge. A stacked
 		// task's waits for its restack: its parent is never merged in.
 		if _, stacked := d.branches(d.task.Project()).parentOf(d.task); !stacked && len(pendingRounds(place.records, worker.MergingBase{})) > 0 {
 			return &stepMove{"Conflict", s.Conflict()}, nil
@@ -377,8 +383,8 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 // ownMove records next, the move crew made itself out of step, which makes no
 // call, in a commit of its own. A driver stopped before that commit has moved
 // nothing, so the next one makes the move again from git and the records. why
-// is what the step it enters has to know, if anything. also is what else the move
-// puts on record.
+// is what the step it enters has to know, or why a move to the task's base was
+// due, if either (Stepped.Why). also is what else the move puts on record.
 func (d driver) ownMove(step worker.Step, next stepMove, why string, also ...Payload) error {
 	return d.ownMoveWith(step, next, why, func(add func(Payload) Record) error {
 		for _, p := range also {
