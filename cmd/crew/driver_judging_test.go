@@ -454,6 +454,22 @@ func TestAResolutionIsReviewedWhereItCantBeJudged(t *testing.T) {
 	}
 }
 
+// When the settled branch was rewritten on origin before the task moved here, nothing can
+// bring the commit it was settled at. The task is reviewed rather than left waiting.
+func TestAResolutionRewrittenOnOriginIsReviewed(t *testing.T) {
+	s := judgedSettling(t, settlings["a restack"])
+	s.f.driveTurns(t, s.task, takingTurns(t, s.f.settles(t, s.task)))
+	wt := gitRepo{t, s.f.worktree()}
+	settled := wt.git("rev-parse", "HEAD")
+	wt.amend("b.go", "package a\n")
+	wt.git("push", "-q", "--force", "origin", testBranch)
+	s.f.movesHere(t, s.task)
+	s.f.forgets(t, settled)
+
+	s.f.driveTurns(t, s.task, takingTurns(t))
+	wantSteps(t, s.task, "restacking", "resolving-restack", "judging-resolution", "gathering-evidence")
+}
+
 // A verdict that waits for GitHub is posted, and crew goes by it, on a machine that
 // couldn't have judged the resolution itself.
 func TestAKeptVerdictIsPostedWhereItCantBeJudged(t *testing.T) {
@@ -486,7 +502,7 @@ func TestAResolutionWaitsForOriginToBeJudged(t *testing.T) {
 
 	a := takingTurns(t, replies(returning(verdict(false))))
 	s.f.driveTurns(t, s.task, a)
-	if at := lastStep(t, s.task); at != "judging-resolution" || !strings.Contains(s.f.driveLog(t), "isn't on this machine yet") {
+	if at := lastStep(t, s.task); at != "judging-resolution" || !strings.Contains(s.f.driveLog(t), "judging-resolution waits on origin") {
 		t.Errorf("the task is at %s, want it to wait at judging-resolution for the settled branch; drive.log:\n%s", at, s.f.driveLog(t))
 	}
 	s.f.reconnect(wt)

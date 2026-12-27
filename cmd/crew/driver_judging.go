@@ -41,16 +41,21 @@ func (d driver) needsJudging(c worker.Conflict, next worker.Step) (bool, error) 
 
 // canJudge says whether this machine has the branch as it was before the conflict,
 // which the judge's diff starts from. Once a rebase is pushed, only the machine that
-// made it still has the commits it replaced. It waits for origin while the settled
-// branch isn't here either: once that comes, the earlier commits may come with it.
+// made it still has the commits it replaced. When the settled branch isn't here either,
+// it gets that from origin, since the earlier commits may come with it. It waits while
+// origin is out of reach. Once origin has been read, a commit that's still missing is
+// gone, rewritten there say.
 func (d driver) canJudge(records []Record, judging worker.JudgingResolution) (bool, error) {
 	here := func(commit string) bool {
 		return gitOK(d.task.Worktree(), "rev-parse", "--verify", "--quiet", commit+"^{commit}")
 	}
-	if settled := cameToStep(records).Stepped().Head; !here(settled) {
-		return false, originWait(fmt.Sprintf("the branch with its conflict settled, at %s, isn't on this machine yet, and crew couldn't get it from origin", settled))
+	settled := cameToStep(records).Stepped().Head
+	if !here(settled) {
+		if err := d.fetch(); err != nil {
+			return false, err
+		}
 	}
-	return here(string(judging.Conflict.Was)), nil
+	return here(settled) && here(string(judging.Conflict.Was)), nil
 }
 
 // resolutionTold gives JudgingResolution's call all that settling the conflict
