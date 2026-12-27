@@ -95,6 +95,44 @@ func TestAGivenBaseTakesNoCall(t *testing.T) {
 	}
 }
 
+// The move to a base someone gave the task, and crew's rebase there, both go on record
+// with that as their reason. TestWhyABranchHasToMove has the rule.
+func TestCrewsRebaseOntoAGivenBaseSaysWhyOnRecord(t *testing.T) {
+	for name, base := range map[string]func(t *testing.T, f testCrew, task Task){
+		"from main": func(t *testing.T, f testCrew, task Task) {
+			parentSquashMerged(t, f)
+			f.followed(t, task, worker.WithUser{}, moveParentMoved, "Clean", moveHandedOver)
+		},
+		"from a parent merged with a merge commit": func(t *testing.T, f testCrew, _ Task) { parentMergeCommitted(t, f) },
+		"from a squash-merged parent":              func(t *testing.T, f testCrew, _ Task) { parentSquashMerged(t, f) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, _ := handedOverOnAParent(t)
+			base(t, f, task)
+			f.otherTask(t, otherBranch)
+			f.giveBase(t, task, otherBranch)
+			f.followed(t, task, worker.WithUser{}, moveParentMoved, "Clean", moveHandedOver)
+
+			records, err := task.Records()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var move, rebase string // the last of each
+			for _, r := range records {
+				if s := r.Stepped(); s != nil && s.Move == moveParentMoved {
+					move = s.Why
+				}
+				if r.Restack() != nil {
+					rebase = r.Restack().Reason
+				}
+			}
+			if want := "the task belongs on " + otherBranch + " now"; move != want || rebase != want {
+				t.Errorf("the move is on record as made because %q, and its rebase because %q; want %q for both", move, rebase, want)
+			}
+		})
+	}
+}
+
 // Once crew's own rebase has put the branch on a given base, the branch has followed it
 // for good: a call that later moves it to that base's new commits is the last.
 func TestAGivenBaseCrewReachedItselfIsFollowedForGood(t *testing.T) {

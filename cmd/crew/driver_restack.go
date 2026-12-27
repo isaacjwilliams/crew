@@ -5,7 +5,6 @@ package main
 // A call starts only for a rebase that needs judgment, in the step after.
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 
@@ -57,7 +56,11 @@ func (d driver) followBase(records []Record, step worker.WithUser) (*stepMove, s
 		d.noteWait("the move to the task's base waits", fmt.Errorf(format, args...))
 		return nil, "", nil
 	}
-	reason := cmp.Or(given.whyMove(idx.effectiveBase(t)), idx.restackReason(t, repo))
+	latest, err := t.Records() // someone may have given it another base since records was read
+	if err != nil {
+		return nil, "", err
+	}
+	reason := idx.whyMove(t, given, latest, repo)
 	if reason != "" {
 		gone, abandoned := idx.abandonedParent(t)
 		target := idx.restackTarget(t, repo)

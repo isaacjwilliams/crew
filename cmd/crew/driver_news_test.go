@@ -44,11 +44,6 @@ func TestTheNewsOfABaseMoveSaysWhatMoved(t *testing.T) {
 			[]string{moveParentMoved, "Clean", moveHandedOver}, "branch moved onto " + parentBranch + " (" + parentTask + " moved)"},
 		"the PR": {func(t *testing.T, f testCrew, task Task) { f.prTargets(t, task, "main") },
 			[]string{moveBaseChanged, "Retargeted", moveHandedOver}, "PR retargeted to " + parentBranch + " (PR targets main, not " + parentBranch + ")"},
-		"the branch, to a base someone gave the task": {func(t *testing.T, f testCrew, task Task) {
-			parentSquashMerged(t, f)
-			f.otherTask(t, otherBranch)
-			f.giveBase(t, task, otherBranch)
-		}, []string{moveParentMoved, "Clean", moveHandedOver}, "branch moved onto " + otherBranch + " (the task belongs on " + otherBranch + " now)"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, _ := handedOverOnAParent(t)

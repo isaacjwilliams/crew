@@ -4,7 +4,6 @@ package main
 // branch is there, and whether crew can move it itself or that takes a call.
 
 import (
-	"cmp"
 	"fmt"
 	"slices"
 )
@@ -57,14 +56,31 @@ func (idx Branches) givenBase(t Task, records []Record, repo string) *givenBase 
 	return g
 }
 
-// whyMove is why the branch has to go to base, the task's base now. It's "" when nobody
-// gave it that base, and when the branch can't hold another task's commits: it then
-// moves only as its base does.
-func (g *givenBase) whyMove(base string) string {
-	if g == nil || !g.stacked && !g.moved {
-		return ""
+// whyMove is why t's branch has to move to its base, or "" when it hasn't to. g is the
+// base it still has to follow, if any. The branch lacks a new base's commits just as it
+// lacks a parent's new ones, so git can't tell whether the parent moved or someone gave
+// the task that base (restackReason). The records can.
+func (idx Branches) whyMove(t Task, g *givenBase, records []Record, repo string) string {
+	reason := idx.restackReason(t, repo)
+	hasToLeave := g != nil && (g.stacked || g.moved) // even when its base is no task's branch
+	if hasToLeave || reason != "" && idx.notYetOnGivenBase(t, records, repo) {
+		return "the task belongs on " + idx.effectiveBase(t) + " now"
 	}
-	return "the task belongs on " + base + " now"
+	return reason
+}
+
+// notYetOnGivenBase says whether someone gave t the base its branch goes to, and neither
+// its branch nor its PR has moved since. Its PR alone moves once the branch is there.
+func (idx Branches) notYetOnGivenBase(t Task, records []Record, repo string) bool {
+	for _, r := range slices.Backward(records) {
+		if s := r.Stepped(); s != nil && s.Move == moveBaseChanged {
+			return false
+		}
+		if g := r.BaseGiven(); g != nil {
+			return g.To == idx.effectiveBase(t) && isAncestor(repo, g.Head, "refs/heads/"+t.Branch())
+		}
+	}
+	return false
 }
 
 // first is the base that took the branch off the one it was built on, and says where
@@ -261,16 +277,21 @@ func (d driver) recordStart(start string) error {
 
 // offBaseGiven is offBase for the task given the base given, if any. When someone has
 // moved the branch, crew may find no start to rebase from: the call it goes to finds
-// out where that is. A rebase that's due says the base was given, when that's why.
+// out where that is. A rebase that's due gives the reason a move there does (whyMove).
 func (d driver) offBaseGiven(p *Project, given *givenBase) (offBase, error) {
 	off, err := d.offBase(p, d.task)
 	if given != nil && given.moved {
 		err = nil
 	}
-	if r := &off.rebase; r.reason != "" {
-		r.reason = cmp.Or(given.whyMove(r.newBase), r.reason)
+	if err != nil || off.rebase.reason == "" {
+		return off, err
 	}
-	return off, err
+	records, err := d.task.Records()
+	if err != nil {
+		return off, err
+	}
+	off.rebase.reason = d.branches(p.Name).whyMove(d.task, given, records, p.Repo())
+	return off, nil
 }
 
 // leftOffBase is the wait of a task whose branch a call was to take to its base,
