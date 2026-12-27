@@ -153,20 +153,21 @@ var readingOf = func(step worker.Step) reading {
 					move:    func(string) stepMove { return stepMove{"SplitChosen", s.SplitChosen(r)} },
 					records: decisions,
 				}
-				got.work = func(d driver, _ CallEnded) error {
+			} else {
+				got.next = func(d driver) (stepMove, []Payload, error) {
+					records, err := decisions(d)
+					return stepMove{"Answered", s.Answered(r)}, records, err
+				}
+			}
+			got.work = func(d driver, _ CallEnded) error {
+				if r.SplitChosen != "" {
 					// The lead opens the pieces from origin's copy of the branch.
 					if err := d.branchOnOrigin(); err != nil {
 						return err
 					}
-					return d.postReplies(r)
 				}
-				return
+				return d.postReplies(r)
 			}
-			got.next = func(d driver) (stepMove, []Payload, error) {
-				records, err := decisions(d)
-				return stepMove{"Answered", s.Answered(r)}, records, err
-			}
-			got.work = func(d driver, _ CallEnded) error { return d.postReplies(r) }
 		})
 	case worker.FixingCI:
 		return readResult(checkCIExplained, func(got *returned, r worker.CIExplained) {
@@ -215,21 +216,41 @@ func readResult[R any](check func(driver, []Record, R) error, take func(got *ret
 	}
 }
 
-// lastResult is what the last of step's calls to return a result gave, and the
-// ordered records before that return, or false when none has.
-func lastResult[R any](records []Record, step worker.Step) (result R, before []Record, ok bool) {
+// A stepResult is a result that one of a step's calls returned and crew took, the
+// record of the call's end that holds it, and the ordered records before that one.
+type stepResult[R any] struct {
+	result R
+	end    Record
+	before []Record
+}
+
+// resultsOf are the results of step's calls, oldest first. A return that asked a
+// question holds none.
+func resultsOf[R any](records []Record, step worker.Step) []stepResult[R] {
 	calls := callsOfStep(records, step)
 	ordered := inOrder(records)
-	for i, r := range slices.Backward(ordered) {
+	var results []stepResult[R]
+	for i, r := range ordered {
 		e := r.CallEnded()
 		if e == nil || !calls[e.Call] || e.Outcome != callReturned {
 			continue
 		}
 		if ret, err := worker.ParseReturn[R](e.Result); err == nil && ret.Result != nil {
-			return *ret.Result, ordered[:i], true
+			results = append(results, stepResult[R]{*ret.Result, r, ordered[:i]})
 		}
 	}
-	return result, nil, false
+	return results
+}
+
+// lastResult is what the last of step's calls to return a result gave, and the
+// ordered records before that return, or false when none has.
+func lastResult[R any](records []Record, step worker.Step) (result R, before []Record, ok bool) {
+	results := resultsOf[R](records, step)
+	if len(results) == 0 {
+		return result, nil, false
+	}
+	last := results[len(results)-1]
+	return last.result, last.before, true
 }
 
 // end says how the call spec started ended, from its last return (nil when no

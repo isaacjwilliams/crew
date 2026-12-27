@@ -23,9 +23,9 @@ type splitProposal struct {
 
 // newestProposal is the last split a call of Answering proposed, or nil when none has.
 func newestProposal(records []Record) *splitProposal {
-	for _, taken := range slices.Backward(answersTaken(records)) {
-		if taken.Split != nil {
-			return &splitProposal{*taken.Split, taken.end}
+	for _, returned := range slices.Backward(resultsOf[worker.Answered](records, worker.Answering{})) {
+		if split := returned.result.Split; split != nil {
+			return &splitProposal{*split, returned.end}
 		}
 	}
 	return nil

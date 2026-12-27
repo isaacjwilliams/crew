@@ -36,8 +36,12 @@ func proposingOn(t *testing.T, fields ...string) (testCrew, Task, []worker.Commi
 	f.setting(t, "MAX_PR_LINES=4")
 	task := f.enter(t, implemented(t, f.task(t, fields...)), worker.ProposingSplit{})
 	wt := gitRepo{t, task.Worktree()}
-	return f, task, []worker.Commit{
-		worker.Commit(wt.commit("Parse dates", "parse.go", linesOf(3))),
+	return f, task, append([]worker.Commit{worker.Commit(wt.commit("Parse dates", "parse.go", linesOf(3)))}, zoneCommits(wt)...)
+}
+
+// zoneCommits makes the last two of the three commits that splitInTwo's pieces share out.
+func zoneCommits(wt gitRepo) []worker.Commit {
+	return []worker.Commit{
 		worker.Commit(wt.commit("Parse and show zones", "parse.go", linesOf(4), "page.go", linesOf(1))),
 		worker.Commit(wt.commit("Style the page", "page.go", linesOf(2))),
 	}

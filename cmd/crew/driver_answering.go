@@ -56,40 +56,16 @@ func commentsTold(t Task) (string, error) {
 // and before any reply is posted.
 func answersByComment(records []Record) map[string]string {
 	answers := map[string]string{}
-	for _, taken := range answersTaken(records) {
-		for _, reply := range taken.Replies {
-			answers[reply.Comment] = answerText(taken.Answered, reply.Comment, asReturned)
+	for _, returned := range resultsOf[worker.Answered](records, worker.Answering{}) {
+		answered := returned.result
+		for _, reply := range answered.Replies {
+			answers[reply.Comment] = answerText(answered, reply.Comment, asReturned)
 		}
-		if taken.Split != nil { // the words a lead passed on may ask for it, and get no reply
-			answers[taken.Split.Comment] = answerText(taken.Answered, taken.Split.Comment, asReturned)
+		if answered.Split != nil { // the words a lead passed on may ask for it, and get no reply
+			answers[answered.Split.Comment] = answerText(answered, answered.Split.Comment, asReturned)
 		}
 	}
 	return answers
-}
-
-// An answersReturn is what a call of Answering returned, and the record of the call's
-// end that holds it.
-type answersReturn struct {
-	worker.Answered
-	end Record
-}
-
-// answersTaken are the returns of Answering's calls that crew took, oldest first,
-// less those that asked a question.
-func answersTaken(records []Record) []answersReturn {
-	var taken []answersReturn
-	calls := callsOfStep(records, worker.Answering{})
-	for _, r := range inOrder(records) {
-		ended := r.CallEnded()
-		if ended == nil || !calls[ended.Call] || ended.Outcome != callReturned {
-			continue
-		}
-		// crew parsed the result before it took the return. It's nil for a question.
-		if ret, err := worker.ParseReturn[worker.Answered](ended.Result); err == nil && ret.Result != nil {
-			taken = append(taken, answersReturn{*ret.Result, r})
-		}
-	}
-	return taken
 }
 
 // answerText is what r answers the comment with this key: its reply, with the commits

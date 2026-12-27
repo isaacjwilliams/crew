@@ -20,17 +20,11 @@ var bothReplySettings = []string{"yes", "no"}
 // for a split.
 func splitAskedFor(t *testing.T, replies string) (testCrew, Task, gitRepo, []worker.Commit) {
 	t.Helper()
-	run := besideTheCall
-	t.Cleanup(func() { besideTheCall = run })
-	besideTheCall = func(func()) {} // no 👀, which would read the PR as a test changes it
+	withoutEyes(t)
 	f, task, first := prTask(t)
 	f.setting(t, "REPLY_TO_THREADS="+replies)
 	wt := gitRepo{t, f.worktree()}
-	made := []worker.Commit{
-		worker.Commit(first),
-		worker.Commit(wt.commit("Parse and show zones", "parse.go", linesOf(4), "page.go", linesOf(1))),
-		worker.Commit(wt.commit("Style the page", "page.go", linesOf(2))),
-	}
+	made := append([]worker.Commit{worker.Commit(first)}, zoneCommits(wt)...)
 	wt.git("push", "-q", "origin", "HEAD:"+testBranch)
 	f.recordAll(t, task, string(made[2]))
 	if err := task.InsertBefore("## Log", roundsHeading+"\n"); err != nil {
@@ -86,10 +80,8 @@ func splitProposed(t *testing.T, replies string) (testCrew, Task, gitRepo, []wor
 // openPieces are the texts of the questions that ask the lead to open pieces.
 func openPieces(t *testing.T, task Task) (asks []string) {
 	t.Helper()
-	for _, q := range items(recordsAfter(t, task, 0), kindQuestion) {
-		if q.Question().Kind == QuestionOpenPieces {
-			asks = append(asks, q.Question().Text)
-		}
+	for _, q := range ofKind(items(recordsAfter(t, task, 0), kindQuestion), QuestionOpenPieces) {
+		asks = append(asks, q.Question().Text)
 	}
 	return asks
 }

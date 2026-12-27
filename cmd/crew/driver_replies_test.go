@@ -13,15 +13,20 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
-// commentedPR is withUserTask's, with a round of the user's comments that crew
-// feedback read from its PR: a review, two inline comments in one thread, and a
-// conversation comment. Calls run without crew's 👀, which would read the PR in
-// the background as a test changes it.
-func commentedPR(t *testing.T) (testCrew, Task, gitRepo) {
-	t.Helper()
+// withoutEyes runs the test's calls without crew's 👀, which would read the PR in the
+// background as the test changes it.
+func withoutEyes(t *testing.T) {
 	run := besideTheCall
 	t.Cleanup(func() { besideTheCall = run })
 	besideTheCall = func(func()) {}
+}
+
+// commentedPR is withUserTask's, with a round of the user's comments that crew
+// feedback read from its PR: a review, two inline comments in one thread, and a
+// conversation comment. Calls run without crew's 👀.
+func commentedPR(t *testing.T) (testCrew, Task, gitRepo) {
+	t.Helper()
+	withoutEyes(t)
 	f, task, wt := withUserTask(t)
 	at := time.Now().Add(-time.Hour)
 	gh := &f.fakes.gh

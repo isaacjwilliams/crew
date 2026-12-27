@@ -82,7 +82,8 @@ func (d driver) readPRComments() (prComments, error) {
 }
 
 // madeAt is when the comment was made, as GitHub has it. A review is made once it's
-// submitted.
+// submitted. An inline comment is made when it's drafted, even in a review submitted
+// later, since what it says goes on what its author could see then.
 func (cm prComment) madeAt() time.Time {
 	at, _ := time.Parse(time.RFC3339, cmp.Or(cm.SubmittedAt, cm.CreatedAt))
 	return at

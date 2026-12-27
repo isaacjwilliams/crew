@@ -77,17 +77,15 @@ func ownCommits(t Task) ([]worker.Commit, error) {
 	if err != nil {
 		return nil, err
 	}
-	lacked, err := git(wt, "rev-list", "--reverse", own.since+".."+own.tip)
-	if err != nil {
-		return nil, err
-	}
-	merges, err := git(wt, "rev-list", "--merges", own.since+".."+own.tip)
+	lacked, err := git(wt, "rev-list", "--reverse", "--parents", own.since+".."+own.tip)
 	if err != nil {
 		return nil, err
 	}
 	var commits []worker.Commit
-	for _, sha := range strings.Fields(lacked) {
-		if slices.Contains(strings.Fields(merges), sha) {
+	for line := range strings.Lines(lacked) {
+		shas := strings.Fields(line) // the commit, then its parents
+		sha, isMerge := shas[0], len(shas) > 2
+		if isMerge {
 			holdsWork, err := mergeHoldsWork(wt, sha)
 			if err != nil {
 				return nil, err
