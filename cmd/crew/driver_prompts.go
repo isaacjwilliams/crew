@@ -11,8 +11,9 @@ import (
 )
 
 // prompts are the steps' prompts, prompts/<step>.md (ResolvingRestack has
-// Resolving's), and what a review's reviewers are given (briefReviewer),
-// prompts/review-*.md. They're built into the binary, so a prompt always explains the
+// Resolving's), what AddressingReview's is given besides for the last review a pass
+// may run (diagnosisTold), prompts/diagnosing.md, and what a review's reviewers are
+// given (briefReviewer), prompts/review-*.md. They're built into the binary, so a prompt always explains the
 // result type its call is held to.
 //
 // Each step's prompt repeats the instructions agents/implementer.md gives for it,

@@ -78,6 +78,26 @@ func settles(wt gitRepo, found worker.ReportedFinding, subject string) func() st
 	}
 }
 
+// settlesTheLast is settles' turn for the last review its pass may run, which says why
+// review didn't settle.
+func settlesTheLast(wt gitRepo, found worker.ReportedFinding, subject string) func() string {
+	return func() string {
+		sha := wt.commit(subject, subject+".go", "package a\n")
+		return returning(diagnosed(withOutcomes(agrees(Severity(found.Severity), OutcomeFixed, inCommits(sha))), whyFor(subject)))
+	}
+}
+
+// diagnosed is r with why review didn't settle.
+func diagnosed(r worker.ReviewAddressed, why string) worker.ReviewAddressed {
+	r.Diagnosis = why
+	return r
+}
+
+// whyFor is the diagnosis settlesTheLast returns with the commit called subject.
+func whyFor(subject string) string {
+	return "Each finding is an empty page.\n\n- " + subject + " guards one more caller.\n- A way out: never make an empty page."
+}
+
 // renames is a turn that answers comment 5 with a commit.
 func renames(wt gitRepo) func() string {
 	return func() string {
@@ -90,17 +110,11 @@ func renames(wt gitRepo) func() string {
 // the user with nothing asked, after calls of steps.
 func (f testCrew) drivesToTheUser(t *testing.T, task Task, a *watchedAgent, steps ...string) {
 	t.Helper()
-	before := len(recordsAfter(t, task, 0))
+	before := len(stepsCalled(t, task))
 	if err := f.drive(task, a, stepPrompt); err != nil {
 		t.Fatal(err)
 	}
-	records := recordsAfter(t, task, 0)
-	var called []string
-	for _, r := range records[before:] {
-		if r.Called() != nil {
-			called = append(called, stepOf(records, r).Step)
-		}
-	}
+	called := stepsCalled(t, task)[before:]
 	if !slices.Equal(called, steps) {
 		t.Errorf("crew called %q, want %q; drive.log holds\n%s", called, steps, f.driveLog(t))
 	}
@@ -141,7 +155,7 @@ func TestEachEndOfAPassIsHandedOver(t *testing.T) {
 			[]string{"Clean: handing-over"}},
 		"out of budget": {
 			func(wt gitRepo) []func() string {
-				return []func() string{reports(mustFix), settles(wt, mustFix, "Fix 2")}
+				return []func() string{reports(mustFix), settlesTheLast(wt, mustFix, "Fix 2")}
 			},
 			[]string{"reviewing", "addressing-review"},
 			[]string{`Found: addressing-review {"review":2}`, "OutOfBudget: handing-over"}},

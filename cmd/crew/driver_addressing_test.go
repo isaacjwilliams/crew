@@ -438,7 +438,7 @@ func TestAnAddressedReviewsMove(t *testing.T) {
 			return withOutcomes(agrees(SeverityMustFix, OutcomeFixed, inCommits(sha)))
 		}, `ReviewAgain: reviewing {"review":2}`},
 		"a must fix fixed, with none left": {nil, "1", []Finding{bad}, func(sha string) worker.ReviewAddressed {
-			return withOutcomes(agrees(SeverityMustFix, OutcomeFixed, inCommits(sha)))
+			return diagnosed(withOutcomes(agrees(SeverityMustFix, OutcomeFixed, inCommits(sha))), "Each finding is an empty page.")
 		}, "OutOfBudget: handing-over"},
 		"a must fix the author holds at nitpick, fixed": {nil, "2", []Finding{bad}, func(sha string) worker.ReviewAddressed {
 			return withOutcomes(agrees(SeverityNitpick, OutcomeFixed, inCommits(sha)))

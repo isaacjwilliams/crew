@@ -12,6 +12,10 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
+// moveOutOfBudget is the move out of AddressingReview that ends a pass while its
+// fixes still need a review.
+const moveOutOfBudget = "OutOfBudget"
+
 // readReviewAddressed reads the return of step's call: the author's verdict on
 // each finding, and what was done about it.
 func readReviewAddressed(step worker.AddressingReview) reading {
@@ -41,6 +45,11 @@ func readReviewAddressed(step worker.AddressingReview) reading {
 			// with no end on record, so the next driver checks its return again, and
 			// refuses it.
 			if err := checkWhoSettles(earlier, settled); err != nil {
+				return stepMove{}, nil, err
+			}
+			// So may the pass's budget have changed, which decides whether the return
+			// owes a diagnosis.
+			if err := d.checkDiagnosis(settled.judged(), r); err != nil {
 				return stepMove{}, nil, err
 			}
 			if r.PRBody != "" {
@@ -99,14 +108,15 @@ func (d driver) afterAddressing(step worker.AddressingReview, r worker.ReviewAdd
 		return stepMove{}, err
 	}
 	if !left {
-		return stepMove{"OutOfBudget", step.OutOfBudget(r)}, nil
+		return stepMove{moveOutOfBudget, step.OutOfBudget(r)}, nil
 	}
 	return stepMove{"ReviewAgain", step.ReviewAgain(r)}, nil
 }
 
 // checkReviewAddressed checks that a return settles each of the review's findings
 // once, that what it says of each fits together, that it accounts for every commit
-// made since the review, and that it gives a new PR body when a fix needs one.
+// made since the review, and that it gives a new PR body when a fix needs one, and a
+// diagnosis when the pass ends on it.
 // Whether a verdict is right, or a fix fixes its finding, is the agent's to say.
 func checkReviewAddressed(d driver, records []Record, r worker.ReviewAddressed) error {
 	earlier, review, err := reviewInHand(records)
@@ -154,7 +164,7 @@ func checkReviewAddressed(d driver, records []Record, r worker.ReviewAddressed) 
 			}
 		}
 	}
-	return errors.Join(append(errs, d.checkCommitsSince(review.AutomatedReview().Head, r), d.checkNewBody(records, r))...)
+	return errors.Join(append(errs, d.checkCommitsSince(review.AutomatedReview().Head, r), d.checkNewBody(records, r), d.checkDiagnosis(settled.judged(), r))...)
 }
 
 // checkNewBody checks that r gives the PR a new body when it fixes a finding in the

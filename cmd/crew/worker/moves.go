@@ -148,7 +148,7 @@ func (s AddressingReview) ReviewAgain(ReviewAddressed) Reviewing {
 }
 
 // Something was fixed at must or should fix, and the pass has no reviews left.
-// The return is to hold the diagnosis, which crew doesn't ask for yet.
+// The return holds the diagnosis of why review didn't settle.
 func (AddressingReview) OutOfBudget(ReviewAddressed) HandingOver { return HandingOver{} }
 
 // The Claude reviewer failed, and nothing was fixed at must or should fix:
