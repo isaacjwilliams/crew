@@ -470,6 +470,24 @@ func TestAResolutionRewrittenOnOriginIsReviewed(t *testing.T) {
 	wantSteps(t, s.task, "merging-base 1", "resolving", "judging-resolution", "gathering-evidence")
 }
 
+// A resolution whose push was refused is only on the machine that made it. Where the task
+// moves next, it waits for a person rather than going on without that resolution.
+func TestAResolutionThatNeverReachedOriginWaits(t *testing.T) {
+	s := judgedSettling(t, settlings["a round"])
+	s.f.driveTurns(t, s.task, takingTurns(t, func() string {
+		s.f.refusePushes(t)
+		return s.f.settles(t, s.task)()
+	}))
+	settled := gitRepo{t, s.f.worktree()}.git("rev-parse", "HEAD")
+	s.f.movesHere(t, s.task)
+	s.f.forgets(t, settled)
+
+	s.f.driveTurns(t, s.task, takingTurns(t))
+	if at := lastStep(t, s.task); at != "judging-resolution" || !strings.Contains(s.f.driveLog(t), "judging-resolution waits on a person: the conflict was settled at "+settled) {
+		t.Errorf("the task is at %s, want it to wait at judging-resolution for a person; drive.log:\n%s", at, s.f.driveLog(t))
+	}
+}
+
 // A verdict that waits for GitHub is posted, and crew goes by it, on a machine that
 // couldn't have judged the resolution itself.
 func TestAKeptVerdictIsPostedWhereItCantBeJudged(t *testing.T) {

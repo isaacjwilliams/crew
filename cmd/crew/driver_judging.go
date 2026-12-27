@@ -43,8 +43,9 @@ func (d driver) needsJudging(c worker.Conflict, next worker.Step) (bool, error) 
 // which the judge's diff starts from. Once a rebase is pushed, only the machine that
 // made it still has the commits it replaced. When the settled branch isn't here either,
 // it gets that from origin, since the earlier commits may come with it. It waits while
-// origin is out of reach. Once origin has been read, a commit that's still missing is
-// gone, rewritten there say.
+// origin is out of reach, and for a person when origin's branch is still as it was
+// before the conflict: the resolution was never pushed, so another machine may have it.
+// Any other commit origin lacks is gone, rewritten there say.
 func (d driver) canJudge(records []Record, judging worker.JudgingResolution) (bool, error) {
 	here := func(commit string) bool {
 		return gitOK(d.task.Worktree(), "rev-parse", "--verify", "--quiet", commit+"^{commit}")
@@ -53,6 +54,13 @@ func (d driver) canJudge(records []Record, judging worker.JudgingResolution) (bo
 	if !here(settled) {
 		if err := d.fetch(); err != nil {
 			return false, err
+		}
+		_, there, err := tips(d.task.Worktree(), d.task.Branch())
+		if err != nil {
+			return false, err
+		}
+		if there == string(judging.Conflict.Was) {
+			return false, wait{"a person", fmt.Sprintf("the conflict was settled at %s, which never reached origin and isn't on this machine", settled)}
 		}
 	}
 	return here(settled) && here(string(judging.Conflict.Was)), nil
