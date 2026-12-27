@@ -170,7 +170,7 @@ type (
 	// branch holds a change that no review has read and that is owed one: a
 	// FixingEvidence or AddressingSecurity fix, a resolution JudgingResolution
 	// sent for review, or a commit made at a step that changes no code
-	// (Committed).
+	// (Committed) or while the PR waited to open (WorkChanged).
 	GatheringEvidence struct {
 		raisable
 		ReviewOwed bool `json:"review_owed,omitempty"`

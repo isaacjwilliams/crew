@@ -372,6 +372,10 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 			return &stepMove{moveSecurityOwed, s.SecurityOwed()}, nil
 		}
 	case worker.OpeningPR:
+		// The text its call returned is about the work as it was then.
+		if place.kept != nil && d.workChangedSince(place.kept.Head) {
+			return &stepMove{moveWorkChanged, s.WorkChanged()}, nil
+		}
 		if d.owesSecurity(place.records) {
 			return &stepMove{moveSecurityOwed, s.SecurityOwed()}, nil
 		}

@@ -17,6 +17,9 @@ import (
 // maxPRTitle is the longest title GitHub takes, in characters.
 const maxPRTitle = 256
 
+// moveWorkChanged goes back to the evidence step from a PR that waited to open.
+const moveWorkChanged = "WorkChanged"
+
 // readPRText reads the return of step's call: the PR's title and text. Opening
 // the PR and recording its URL is the step's work, which may have to wait or ask.
 // The body goes on record with the move, once that work is done.
@@ -139,7 +142,8 @@ func prBodyOf(r worker.PRText, risk Risk) *PRBody {
 // the branch has an open one already. The PR holds every commit the branch here
 // has, and what its evidence links to is published before it.
 //
-// Whatever origin or GitHub can't do for now is a wait. When crew can't tell
+// Whatever origin or GitHub can't do for now is a wait, and so is work that comes
+// from origin only now, since r isn't about it. When crew can't tell
 // whether an earlier request opened a PR, or where this one belongs, it asks. It
 // also asks when the recorded evidence has outgrown the PR.
 func (d driver) openThePR(r worker.PRText) error {
@@ -162,8 +166,16 @@ func (d driver) openThePR(r worker.PRText) error {
 		return d.openingQuestion("crew asked GitHub to open this task's PR, and doesn't know whether it did: one may be open. Look for one from the branch %s. If it's there, record it with `crew set %s pr <url>` before you answer. If you answer with none recorded, crew opens one.",
 			d.task.Branch(), d.task.ID())
 	}
+	before, err := git(d.task.Worktree(), "rev-parse", "HEAD")
+	if err != nil {
+		return fail("crew can't read where %s's branch is: %v", d.task.ID(), err)
+	}
 	if err := errors.Join(d.evidenceOnOrigin(), d.branchOnOrigin()); err != nil {
 		return err
+	}
+	// The next driver finds the work changed, and makes the move (crewsMove).
+	if d.workChangedSince(before) {
+		return wait{"new evidence and text", "the branch took commits from origin that the PR's text was written without"}
 	}
 	base, err := d.baseToOpenOn(p)
 	if err != nil {

@@ -653,10 +653,11 @@ func TestStepWorkWaitsOnOrigin(t *testing.T) {
 			},
 			says: "error connecting to api.github.com",
 		},
-		"someone else pushed to the branch": {
+		"someone else merged the base into the branch": {
 			work: driver.branchOnOrigin,
 			ready: func(t *testing.T, f testCrew, wt gitRepo) func() {
-				f.pushFromElsewhere(t, testBranch, "theirs.txt", "theirs")
+				f.pushFromElsewhere(t, "main", "base.txt", "base")
+				f.updateBranch(t)
 				return func() {
 					wt.git("fetch", "-q", "origin")
 					wt.git("merge", "-q", "--no-edit", "origin/"+testBranch)

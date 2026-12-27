@@ -279,6 +279,66 @@ func TestAPRThatCantOpenYetWaits(t *testing.T) {
 	}
 }
 
+// Commits that reach the branch from elsewhere before the PR opens make its text out
+// of date: every check runs again, then a new call writes the text the PR opens with.
+// A merge of the base changes nothing the text is about, so the PR opens with it.
+func TestAPROpensWithTextAboutTheWorkItHolds(t *testing.T) {
+	addsWork := func(t *testing.T, f testCrew) { f.pushFromElsewhere(t, testBranch, "b.go", "package a\n") }
+	mergesBase := func(t *testing.T, f testCrew) {
+		f.pushFromElsewhere(t, "main", "base.go", "package a\n")
+		f.updateBranch(t)
+	}
+	for name, c := range map[string]struct {
+		opening bool // pushed as crew opens the PR, not while it waits to
+		pushes  func(*testing.T, testCrew)
+		title   string
+		moves   []string
+	}{
+		"work pushed while the PR waits":       {false, addsWork, "New", []string{moveWorkChanged, "AllHeld", moveNoReview, moveHandedOver}},
+		"work pushed as crew opens the PR":     {true, addsWork, "New", []string{moveWorkChanged, "AllHeld", moveNoReview, moveHandedOver}},
+		"its base merged while the PR waits":   {false, mergesBase, "Old", []string{moveNoReview, moveHandedOver}},
+		"its base merged as crew opens the PR": {true, mergesBase, "Old", []string{moveNoReview, moveHandedOver}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task := openingTask(t)
+			wt := gitRepo{t, task.Worktree()}
+			wt.git("push", "-q", "origin", testBranch)
+			var pushed string
+			push := func() {
+				c.pushes(t, f)
+				pushed = f.originsBranch(t)
+			}
+			titled := func(title string) func() string {
+				return func() string {
+					return returning(worker.PRText{Title: title, Objective: "o", Risk: "r", Revert: "v"})
+				}
+			}
+			a := takingTurns(t, titled("Old"), gathersHere(wt), titled("New"))
+			drive := func() {
+				t.Helper()
+				if err := f.driveWith(task, a); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.opening {
+				f.whileRuns([]string{"gh", "pr", "list"}, push)
+				drive()
+			} else {
+				f.fakes.gh.Down = true
+				drive()
+				f.fakes.gh.Down = false
+				push()
+			}
+			drive()
+
+			wantMoves(t, task, c.moves...)
+			if pr := f.theOnePR(t, task, "main"); pr.Title != c.title || pr.Head != pushed {
+				t.Errorf("the PR is %q at %s, want %q at the commit pushed from elsewhere, %s", pr.Title, pr.Head, c.title, pushed)
+			}
+		})
+	}
+}
+
 // While the task whose branch is the PR's base hasn't pushed it, the PR waits: its
 // first push settles that, so nobody is asked.
 func TestAPRWaitsForItsBasesFirstPush(t *testing.T) {
