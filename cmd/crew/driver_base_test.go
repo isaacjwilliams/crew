@@ -597,32 +597,39 @@ func (f testCrew) wantStopsOffBranch(t *testing.T, task Task, step worker.Step, 
 // checks its base starts, however often the task is driven, until the worktree
 // is back on it. Origin gets the task's own commits meanwhile.
 func TestNoBaseCheckedStepStartsOnAWorktreeOffItsBranch(t *testing.T) {
-	level := func(_ *testing.T, _ testCrew, wt gitRepo) string { return wt.git("rev-parse", "HEAD") }
+	// Each moves one side of the branch, and returns what origin's is to hold: every
+	// commit made here, or what was pushed from elsewhere.
+	type moves struct {
+		name string
+		by   func(t *testing.T, f testCrew, wt gitRepo) string
+	}
+	level := moves{"with origin level", func(_ *testing.T, _ testCrew, wt gitRepo) string {
+		return wt.git("rev-parse", "HEAD")
+	}}
+	behind := moves{"with origin behind", func(_ *testing.T, _ testCrew, wt gitRepo) string {
+		wt.commit("more", "more.go", "package a // more\n")
+		return wt.git("rev-parse", "HEAD")
+	}}
+	ahead := moves{"with origin ahead", func(t *testing.T, f testCrew, _ gitRepo) string {
+		f.pushFromElsewhere(t, testBranch, "theirs.go", "package a // pushed from elsewhere\n")
+		return f.originsBranch(t)
+	}}
 	for _, c := range []struct {
-		step worker.Step
-		off  string // which of offTheBranch
-		// origin moves one side of the branch, and returns what origin's is to hold:
-		// every commit made here, or what was pushed from elsewhere.
-		origin func(t *testing.T, f testCrew, wt gitRepo) string
-		name   string
+		step   worker.Step
+		off    string // which of offTheBranch
+		origin moves
 	}{
-		{worker.Observing{}, "on another branch", level, "with origin level"},
-		{worker.Observing{}, "on a detached HEAD", level, "with origin level"},
-		{worker.HandingOver{}, "on another branch", level, "with origin level"},
-		{worker.HandingOver{}, "on a detached HEAD", level, "with origin level"},
-		{worker.Observing{}, "on another branch", func(_ *testing.T, _ testCrew, wt gitRepo) string {
-			wt.commit("more", "more.go", "package a // more\n")
-			return wt.git("rev-parse", "HEAD")
-		}, "with origin behind"},
-		{worker.Observing{}, "on another branch", func(t *testing.T, f testCrew, _ gitRepo) string {
-			f.pushFromElsewhere(t, testBranch, "theirs.go", "package a // pushed from elsewhere\n")
-			return f.originsBranch(t)
-		}, "with origin ahead"},
+		{worker.Observing{}, "on another branch", level},
+		{worker.Observing{}, "on a detached HEAD", level},
+		{worker.Observing{}, "on another branch", behind},
+		{worker.Observing{}, "on another branch", ahead},
+		{worker.HandingOver{}, "on another branch", level},
+		{worker.HandingOver{}, "on a detached HEAD", ahead},
 	} {
-		t.Run(c.step.Name()+", "+c.off+", "+c.name, func(t *testing.T) {
+		t.Run(c.step.Name()+", "+c.off+", "+c.origin.name, func(t *testing.T) {
 			f, task := baseCheckedTask(t, true)
 			wt, off := gitRepo{t, f.worktree()}, offTheBranch[c.off]
-			want := c.origin(t, f, wt)
+			want := c.origin.by(t, f, wt)
 			wt.git(off.leave...)
 			f.enter(t, task, c.step)
 			for range 2 {
