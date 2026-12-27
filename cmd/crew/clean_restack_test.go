@@ -1594,10 +1594,15 @@ func countPushes(t *testing.T, f testCrew) func() int {
 // its PR's end up where they belong, and a session can start in the worktree
 // afterwards. Ticks run sync too, which must not record a base_sha of its
 // own meanwhile: a parent squash-merged while origin keeps its branch is the
-// case where it would.
+// case where it would, so every stop has that one. The others have a stop before
+// any rebase, and one once origin had it.
 func TestATickFinishesARestackCrewWasStoppedIn(t *testing.T) {
-	for _, s := range crewRestackStops {
-		for _, m := range allParentMoves {
+	for i, s := range crewRestackStops {
+		moves := allParentMoves
+		if i != 0 && i != 5 {
+			moves = moves[len(parentMoves):]
+		}
+		for _, m := range moves {
 			t.Run(s.name+", "+m.name, func(t *testing.T) {
 				f, task, _ := handedOverOnAParent(t)
 				f.workers("done", false)

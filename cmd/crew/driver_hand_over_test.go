@@ -215,9 +215,9 @@ func TestAHandOverThatPassesWritesCrewHandOversBody(t *testing.T) {
 	}
 }
 
-// A hand-over that git or GitHub keeps from going through waits, however often
-// it's tried: it makes no move, so it never counts as a refusal. It goes through
-// once they answer.
+// A hand-over that git or GitHub keeps from going through waits, even after more tries
+// than a refused one gets: it makes no move, so it never counts as a refusal. It goes
+// through once they answer.
 func TestHandOverWaitsAsLongAsGitOrGitHubFails(t *testing.T) {
 	const parentPR = "https://github.com/o/r/pull/11"
 	noEdits := func(t *testing.T, f testCrew) func() {
@@ -266,7 +266,7 @@ func TestHandOverWaitsAsLongAsGitOrGitHubFails(t *testing.T) {
 			f.enter(t, task, worker.HandingOver{})
 			before, a := len(recordsAfter(t, task, 0)), watched(t)
 
-			for range 10 {
+			for range maxTries + 1 {
 				if err := f.driveWith(task, a); err != nil {
 					t.Fatalf("a hand-over that has to wait = %v, want no failure", err)
 				}
