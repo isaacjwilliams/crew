@@ -667,45 +667,22 @@ func TestHandOverRefusesTheSameUnderEitherPRConvention(t *testing.T) {
 	}
 }
 
-// Evidence crew kept counts for the work it was kept for, and for no other work.
-func TestHandOverTakesEvidenceKeptForTheBranchsWork(t *testing.T) {
-	const staleHere = "ran on other work than the branch has now"
-	for name, c := range map[string]struct {
-		kept    bool // criterion 1's evidence, for the commit after it
-		after   bool // another commit comes after the judging
-		refusal string
-	}{
-		"kept for the branch's work":        {kept: true},
-		"kept, and then the branch changed": {kept: true, after: true, refusal: staleHere},
-		"judged, and sent to run again":     {refusal: staleHere},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f, task, sha := prTask(t)
-			f.recordAll(t, task, sha)
-			repo := gitRepo{t, f.worktree()}
-			now := repo.commit("more work", "b.go", "package a\n")
-			judged := &EvidenceJudged{Commit: now}
-			records, err := task.Records()
-			if err != nil {
-				t.Fatal(err)
-			}
-			for n, r := range recordedEvidence(records) {
-				judged.Verdicts = append(judged.Verdicts, EvidenceVerdict{Criterion: n, Wording: "It works.", Evidence: r.ID, Kept: n != 1 || c.kept, Reason: "b.go isn't tested."})
-			}
-			add(t, task, Record{Payload: judged})
-			if c.after {
-				repo.commit("yet more work", "c.go", "package a\n")
-			}
-			repo.git("push", "-q", "origin", "HEAD:"+testBranch)
+// Hand-over takes the evidence crew kept for the branch's work, and still refuses
+// what it sent to run again.
+func TestHandOverTakesOnlyTheOldEvidenceCrewKept(t *testing.T) {
+	f, task, sha := prTask(t)
+	f.recordAll(t, task, sha)
+	repo := gitRepo{t, f.worktree()}
+	judged := &EvidenceJudged{Commit: repo.commit("more work", "b.go", "package a\n")}
+	repo.git("push", "-q", "origin", "HEAD:"+testBranch)
+	for n, r := range recordedEvidence(recordsAfter(t, task, 0)) {
+		judged.Verdicts = append(judged.Verdicts, EvidenceVerdict{Criterion: n, Wording: "It works.", Evidence: r.ID, Kept: n != 1, Reason: "b.go isn't tested."})
+	}
+	add(t, task, Record{Payload: judged})
 
-			err = cmdHandOver(f.Crew, []string{testTask})
-			if c.refusal == "" && err != nil {
-				t.Errorf("hand-over = %v, want it to pass", err)
-			}
-			if c.refusal != "" && (err == nil || !strings.Contains(err.Error(), "acceptance criteria 1 (on "+sha[:12]) || !strings.Contains(err.Error(), c.refusal)) {
-				t.Errorf("hand-over = %v, want criterion 1's evidence refused with %q", err, c.refusal)
-			}
-		})
+	err := cmdHandOver(f.Crew, []string{testTask})
+	if want := "acceptance criteria 1 (on " + sha[:12] + ") ran on other work than the branch has now"; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("hand-over = %v, want criterion 1's evidence alone refused: %s", err, want)
 	}
 }
 

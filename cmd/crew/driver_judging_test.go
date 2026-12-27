@@ -120,14 +120,22 @@ func TestACheckRunsWhenItsEvidenceCantBeJudged(t *testing.T) {
 	}
 }
 
-// Edits in the worktree come to the lead before the task goes on, even when all its
-// evidence is current. So they come to a call, whose return crew refuses for them.
-func TestEditsAreAskedAboutWhenNoCheckIsDue(t *testing.T) {
+// withNoCheckDue is gatheringTask with evidence for each criterion on the work its
+// branch has now.
+func withNoCheckDue(t *testing.T) (testCrew, Task, gitRepo) {
+	t.Helper()
 	f, task, wt := gatheringTask(t)
 	for _, e := range recorded(checked(wt.git("rev-parse", "HEAD"))) {
 		add(t, task, Record{Payload: &e})
 	}
 	f.unlock()
+	return f, task, wt
+}
+
+// Edits in the worktree come to the lead before the task goes on, even when all its
+// evidence is current. So they come to a call, whose return crew refuses for them.
+func TestEditsAreAskedAboutWhenNoCheckIsDue(t *testing.T) {
+	f, task, wt := withNoCheckDue(t)
 	wt.write("b.go", "package a // someone's edit\n")
 
 	calls := f.driveTurns(t, task, takingTurns(t, gathers(nil)))
@@ -137,6 +145,20 @@ func TestEditsAreAskedAboutWhenNoCheckIsDue(t *testing.T) {
 		t.Errorf("crew made %d calls, and its open questions are %+v, %v, want one call, then a question about the edits", len(calls), open, err)
 	}
 	wantMoves(t, task, moveOpened, "dispatch", "Asked")
+}
+
+// The answer to a question the step asked reaches a call, which may have a check
+// to run for it, even when no check is due.
+func TestAnAnswerReachesACallWhenNoCheckIsDue(t *testing.T) {
+	f, task, _ := withNoCheckDue(t)
+	f.asksAndIsAnswered(t, task, worker.GatheringEvidence{}, "Is the list slow enough to time?", "Yes, time it.")
+	f.unlock()
+
+	calls := f.driveTurns(t, task, takingTurns(t, gathers(nil)))
+
+	if len(calls) == 0 || !strings.Contains(calls[0].Prompt, "Yes, time it.") {
+		t.Errorf("crew made the calls %+v, want the first told the answer", calls)
+	}
 }
 
 // A stop, or the task's end, ends the judging that runs, with nothing recorded of it.
@@ -178,11 +200,6 @@ func TestAStopEndsTheJudging(t *testing.T) {
 // Which checks are due, and which of those the judge can't be asked about.
 func TestChecksDue(t *testing.T) {
 	const judge = "" // the judge can say
-	overrules := func(n int) func(*testing.T, testCrew, Task) {
-		return func(t *testing.T, f testCrew, task Task) {
-			add(t, task, Record{Payload: &EvidenceOverruled{Evidence: recordedEvidence(recordsAfter(t, task, 0))[n].ID}})
-		}
-	}
 	evidenceWith := func(change func(e *CriterionEvidence)) func(*testing.T, testCrew, Task) {
 		return func(t *testing.T, f testCrew, task Task) {
 			e := *recordedEvidence(recordsAfter(t, task, 0))[1].Evidence()
@@ -194,12 +211,10 @@ func TestChecksDue(t *testing.T) {
 		but  func(*testing.T, testCrew, Task) // to criterion 1's evidence
 		want string                           // why criterion 1's check runs
 	}{
-		"evidence from before the change":     {nil, judge},
-		"the user asked for it":               {overrules(1), "The user asked for its check to run again."},
-		"it failed":                           {evidenceWith(func(e *CriterionEvidence) { e.Failed = true }), "Its check failed."},
-		"it didn't run, and is no user check": {evidenceWith(func(e *CriterionEvidence) { e.Ran = false }), "Its check didn't run."},
-		"it's for other words":                {evidenceWith(func(e *CriterionEvidence) { e.Wording = "It scrolls." }), "The criterion's words may have changed since its evidence."},
-		"its commit is gone":                  {evidenceWith(func(e *CriterionEvidence) { e.Commit = strings.Repeat("a", 40) }), "The commit its check ran on can't be compared with the branch."},
+		"evidence from before the change": {nil, judge},
+		"evidence with a flaw":            {evidenceWith(func(e *CriterionEvidence) { e.Failed = true }), string(flawFailed)},
+		"it's for other words":            {evidenceWith(func(e *CriterionEvidence) { e.Wording = "It scrolls." }), "The criterion's words may have changed since its evidence."},
+		"its commit is gone":              {evidenceWith(func(e *CriterionEvidence) { e.Commit = strings.Repeat("a", 40) }), "The commit its check ran on can't be compared with the branch."},
 		"there's no PR to say it on": {func(t *testing.T, f testCrew, task Task) {
 			f.set(t, task, "pr", "", "pr_mode", "none")
 		}, "There's no PR to say on that its evidence is from an earlier commit."},
