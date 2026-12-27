@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -28,8 +29,8 @@ func Example() {
 	// Output: a
 }
 `
-	// More tests than the script starts processes.
-	for i := range 300 {
+	// More tests than the script makes batches, on a machine with up to 32 cores.
+	for i := range 600 {
 		name := fmt.Sprintf("Test%d", i)
 		names = append(names, name)
 		source += "func " + name + "(*testing.T) {}\n"
@@ -88,6 +89,41 @@ func TestSideBySideProfilesInOneProcess(t *testing.T) {
 
 	if err != nil || strings.Count(out, "\ncoverage: ") != 1 || !strings.Contains(out, "\ncoverage: 100.0% ") {
 		t.Errorf("go test -coverprofile: %v, want one process to cover both functions\n%s", err, out)
+	}
+}
+
+// A test that hangs in a process that started late still has to end, and be named,
+// before go test gives up on the package.
+func TestSideBySideGivesALateProcessWhatsLeftOfTheLimit(t *testing.T) {
+	source := `package a
+
+import (
+	"os"
+	"testing"
+	"time"
+)
+
+// inTime takes a second, and fails t if its process may run past the limit of a
+// minute, counted from when the first test began.
+func inTime(t *testing.T) {
+	os.Mkdir("began", 0o755)
+	began, err := os.Stat("began")
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Second)
+	if deadline, _ := t.Deadline(); deadline.Sub(began.ModTime()) > 61*time.Second {
+		t.Errorf("the process may run for %v", deadline.Sub(began.ModTime()))
+	}
+}
+`
+	// Three for each process that runs at once, so that some start after two seconds.
+	for i := range 6 * runtime.NumCPU() {
+		source += fmt.Sprintf("func Test%d(t *testing.T) { inTime(t) }\n", i)
+	}
+
+	if out, err := goTestSideBySide(t, source, "-timeout", "1m"); err != nil {
+		t.Errorf("go test: %v\n%s", err, out)
 	}
 }
 
