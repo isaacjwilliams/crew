@@ -93,12 +93,15 @@ func (f testCrew) leaveACall(t *testing.T, task Task, a *watchedAgent, meanwhile
 // leavesNextCall has the driver of the next call to run die while it does, after
 // meanwhile. Drive it with driveUntilDead.
 func (a *watchedAgent) leavesNextCall(meanwhile func()) {
-	a.during = func() {
-		a.call.CloseInput()
-		meanwhile()
-		a.left = true
-		runtime.Goexit()
-	}
+	a.during = func() { a.diesNow(meanwhile) }
+}
+
+// diesNow has the driver that runs the newest call die, after meanwhile.
+func (a *watchedAgent) diesNow(meanwhile func()) {
+	a.call.CloseInput()
+	meanwhile()
+	a.left = true
+	runtime.Goexit()
 }
 
 // stopAndRelease has the user stop the task at the step it's in, and release it

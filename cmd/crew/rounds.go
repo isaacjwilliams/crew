@@ -1,14 +1,15 @@
 package main
 
 // Writing review rounds: what crew feedback, crew send-back, crew review, crew
-// ci-fix and crew catch-up send a task's worker once its PR is handed over.
+// ci-fix, crew catch-up and the driver (answerCommentsAndNotes) send a task's worker
+// once it's handed over.
 // Each round is recorded first (a Round record), then written into the task
 // file from the record: its text, the review_rounds count and its Log line, in
 // one write. A run that stops between the two writes leaves a recorded round
 // whose number is past review_rounds. Each of those commands writes such
 // rounds before it records one of its own (finishRounds), crew tick runs crew
-// feedback for a task that has one, and a task that finishes has them written
-// first.
+// feedback for a task with a PR that has one, a driver writes them as it starts,
+// and a task that finishes has them written first.
 
 import (
 	"fmt"
@@ -21,7 +22,11 @@ import (
 // text is the round as the task file shows it, written at time at.
 func (r *Round) text(at time.Time) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "### Round %d — %s (PR #%s)\n\n", r.Number, at.Local().Format(logTime), r.PR)
+	fmt.Fprintf(&b, "### Round %d — %s", r.Number, at.Local().Format(logTime))
+	if r.PR != "" {
+		fmt.Fprintf(&b, " (PR #%s)", r.PR)
+	}
+	b.WriteString("\n\n")
 	if !r.RedCI.IsZero() {
 		fmt.Fprintf(&b, "- [ ] %s%s: %s\n\n", ciFailedOn, r.RedCI.Head, strings.Join(r.RedCI.Checks, ", "))
 	}
@@ -31,7 +36,7 @@ func (r *Round) text(at time.Time) string {
 	for _, group := range []struct {
 		kind  commentKind
 		title string
-	}{{reviewSummary, "Review summaries"}, {inlineComment, "Inline comments"}, {convoComment, "Conversation comments"}, {leadNote, "Passed on by the lead"}} {
+	}{{reviewSummary, "Review summaries"}, {inlineComment, "Inline comments"}, {convoComment, "Conversation comments"}, {passedOn, "Passed on by the lead"}} {
 		comments := slices.DeleteFunc(slices.Clone(r.Comments), func(cm UserComment) bool { return cm.Kind != group.kind })
 		if len(comments) == 0 {
 			continue
@@ -47,6 +52,9 @@ func (r *Round) text(at time.Time) string {
 	}
 	if len(r.ReviewRequests) > 0 {
 		b.WriteString("\n")
+	}
+	if len(r.Notes) > 0 {
+		b.WriteString("From the lead, not the user. `crew show` quotes it under \"Recorded by crew\", at the top of this section.\n\n")
 	}
 	return b.String()
 }
@@ -65,7 +73,7 @@ func (cm UserComment) item() string {
 			thread = " (in thread " + cm.Thread + ")"
 		}
 		return fmt.Sprintf("%s — comment %s%s — [link](%s)", place(cm.Path, cm.Line), cm.ID, thread, cm.URL)
-	case leadNote:
+	case passedOn:
 		return "note " + cm.ID + " — not on GitHub, so there's nothing to react or reply to"
 	}
 	return fmt.Sprintf("comment %s — [link](%s)", cm.ID, cm.URL)
@@ -78,7 +86,7 @@ func (cm UserComment) name() string {
 	switch cm.Kind {
 	case reviewSummary:
 		return "review " + cm.ID
-	case leadNote:
+	case passedOn:
 		return "note " + cm.ID
 	}
 	return "comment " + cm.ID
@@ -103,13 +111,15 @@ func (r *Round) logMessage() string {
 		return fmt.Sprintf("review round %d recorded: conflicts with %s at %s", r.Number, r.Conflict.Base, r.Conflict.At)
 	case r.crewReview():
 		return fmt.Sprintf("review round %d recorded: a request for another automated review", r.Number)
+	case len(r.Notes) > 0:
+		return fmt.Sprintf("review round %d recorded: %s from the lead", r.Number, plural(len(r.Notes), "note"))
 	}
 	count := map[commentKind]int{}
 	for _, cm := range r.Comments {
 		count[cm.Kind]++
 	}
 	msg := fmt.Sprintf("review round %d recorded (%d reviews, %d inline, %d conversation)", r.Number, count[reviewSummary], count[inlineComment], count[convoComment])
-	if count[leadNote] > 0 {
+	if count[passedOn] > 0 {
 		msg += ", with a note passed on by the lead"
 	}
 	if len(r.ReviewRequests) > 0 {
@@ -127,8 +137,8 @@ func (t Task) addRound(by string, round Round) (Record, error) {
 	if err != nil {
 		return Record{}, fmt.Errorf("can't record a review round on %s: %w", t.ID(), err)
 	}
-	round.Number = atoiOr0(t.Get("review_rounds")) + 1
-	if slices.ContainsFunc(records, func(r Record) bool { return r.Round() != nil && r.Round().Number >= round.Number }) {
+	round.Number = t.nextRound(records)
+	if len(t.unwrittenRounds(records)) > 0 {
 		return Record{}, fmt.Errorf("can't record review round %d on %s: a round from an earlier run isn't written yet", round.Number, t.ID())
 	}
 	r := newRecord(by, records)
@@ -150,9 +160,16 @@ func (t Task) writeRound(r Record) error {
 		err = t.writeLines(append(ls, logLine(round.logMessage())))
 	}
 	if err != nil {
-		return fmt.Errorf("review round %d is recorded on %s, but can't be written to its file: %w. crew feedback %s writes it, and crew tick runs that on its own", round.Number, t.ID(), err, t.ID())
+		return fmt.Errorf("review round %d is recorded on %s, but can't be written to its file: %w. crew tries again on its own", round.Number, t.ID(), err)
 	}
 	return nil
+}
+
+// nextRound is the number of the round to record next, after those in records. The
+// driver may record one while another isn't written yet, and then writes both in
+// order (writeRounds). addRound refuses to.
+func (t Task) nextRound(records []Record) int {
+	return atoiOr0(t.Get("review_rounds")) + len(t.unwrittenRounds(records)) + 1
 }
 
 // unwrittenRounds are the rounds a stopped run recorded but didn't write into
@@ -214,8 +231,8 @@ func feedbackIn(rounds []Record) bool {
 }
 
 // hasUnwrittenRounds: a stopped run recorded a round it didn't write into the
-// task file. It's a filter for crew tick: a task whose records crew can't read
-// has none here, and the command crew tick would run says why.
+// task file. It's a filter for crew tick and the driver: a task whose records
+// crew can't read has none here, and what either does next says why.
 func (t Task) hasUnwrittenRounds() bool {
 	records, err := t.Records()
 	return err == nil && len(t.unwrittenRounds(records)) > 0
@@ -234,18 +251,18 @@ func (r Round) without(held map[string]bool) Round {
 	return r
 }
 
-// holdsNote: the round holds a note the lead passed on with this text.
-func (r *Round) holdsNote(text string) bool {
-	return slices.ContainsFunc(r.Comments, func(cm UserComment) bool { return cm.Kind == leadNote && cm.Text == text })
+// holdsPassedOn: the round holds these words of the user's, which a lead passed on.
+func (r *Round) holdsPassedOn(text string) bool {
+	return slices.ContainsFunc(r.Comments, func(cm UserComment) bool { return cm.Kind == passedOn && cm.Text == text })
 }
 
-// notes counts the notes the lead passed on in the task's rounds.
-func notes(records []Record) int {
+// passedOnCount counts the comments in the task's rounds that a lead passed on.
+func passedOnCount(records []Record) int {
 	n := 0
 	for _, r := range records {
 		if round := r.Round(); round != nil {
 			for _, cm := range round.Comments {
-				if cm.Kind == leadNote {
+				if cm.Kind == passedOn {
 					n++
 				}
 			}

@@ -1,4 +1,4 @@
-Work through the user's review comments on {{TASK}}'s PR, listed below, and return a reply to each.
+Work through the review comments on {{TASK}} listed below, and any note of the lead's own above, and return a reply to each comment that's on the PR.
 
 This is one step of the task's work, and crew runs the others. Do only this step. Where it differs from your profile's "Workflow: review rounds" or "When you're blocked", follow this. Everything else in your profile still holds, its ground rules above all.
 
@@ -6,9 +6,11 @@ crew now does some of what your profile asks of you. It reacts 👀 to the comme
 
 # The comments
 
-These are all this step's comments, each after its name:
+These are all this step's comments. Each one on the PR comes after its name. One with no name holds the user's words, which the lead passed on: address it like the rest, but it isn't on GitHub, so it takes no reply and no reaction.
 
 {{COMMENTS}}
+
+The lead may also have sent you a note of their own. It's above, as a note sent through crew, and it's the lead's word rather than the user's. When there's one, address it too. It takes no reply and no reaction either, and with no comments listed here it's all there is to do.
 
 The task's rounds may hold more: red CI, a conflict with the base, a request for another automated review, or a comment that came in later. Leave those alone: they aren't this step's.
 
@@ -21,9 +23,9 @@ Automated review found these defects, and they wait on the user's decision. Each
 # What to do
 
 1. Read what the comments are judged against with `crew show {{TASK}}`: the Goal, Acceptance criteria, Out of scope and Decisions. Read the code they're about.
-2. Address every comment. For each one:
-   - make the change: once you've decided to, and before you start on it, react 🚀 with `crew react {{TASK}} rocket <id>` (`<id>` is the number in its name; give several at once when you start on them together), or
-   - if you believe the comment is mistaken or would cross a bound (your profile's "Stay in scope"), don't change the code: explain why in your reply, or
+2. Address every comment, and the lead's own note. For each one:
+   - make the change: once you've decided to, and before you start on it, react 🚀 with `crew react {{TASK}} rocket <id>` (`<id>` is the number in its name; give several at once when you start on them together; one with no name takes no reaction), or
+   - if you believe the comment is mistaken or would cross a bound (your profile's "Stay in scope"), don't change the code: explain why in your reply. The lead's own note, and the user's words the lead passed on, have no reply, so return a question instead, or
    - if it's praise or otherwise asks for nothing, enjoy it and thank them in your reply.
 
    A comment on the PR's description is settled by recording the body again, with `crew pr-body {{TASK}} <file>`: the hand-over writes it to the PR. A comment that decides a finding of automated review that you didn't fix is recorded on it too, whether or not you change code for it: give the decision in `decided`, below. The finding may be one listed above, or another you didn't wholly fix: one set aside, or left for later, say. `crew show {{TASK}}` lists them all. `decided` also takes back a decision that an earlier round recorded by mistake.
@@ -36,9 +38,9 @@ You may push your commits with `git push`. crew doesn't check that you did. When
 
 Return either a `result` or a `question`, never both. Before you return either, commit everything and stay on the task's branch: crew refuses a return that leaves uncommitted changes in the worktree, or the worktree off the branch. When crew refuses a return, it records no reply or decision from it and tells you why, and you return again, in full.
 
-`result`, once you've addressed every comment:
+`result`, once you've addressed every comment, and the lead's own note:
 
-- `replies`: one entry for each comment listed above, praise and a review with no text included. crew refuses a result that leaves one out, replies to one twice, or replies to anything else. That holds whatever the project's `REPLY_TO_THREADS` says.
+- `replies`: one entry for each comment listed above with a name, praise and a review with no text included, or an empty list when there's none. crew refuses a result that leaves one out, replies to one twice, or replies to anything else: the lead's own note, say, or the user's words the lead passed on. That holds whatever the project's `REPLY_TO_THREADS` says.
   - `comment`: the name of the comment you're replying to, whole, as the list gives it first: `review 7`, `inline comment 9` or `comment 10`, say. The number alone isn't enough: a review and a comment can have the same one. Two comments in one thread each get a reply under their own name.
   - `text`: your reply, in one or two lines: what you changed, why you didn't change anything, or a short, genuine thank-you for praise. Never empty. Write it as you would on the PR, for the user and their collaborators: friendly and professional, with no mention of the ledger, task files, agents or crew. Name no commit in it: crew shows those in `commits` under it.
   - `commits`: the commits that settled the comment, each as its full SHA. Leave it out when none did. crew refuses a commit the task's branch doesn't hold.
@@ -56,6 +58,7 @@ Return either a `result` or a `question`, never both. Before you return either, 
 - a comment that asks for the PR to be split into smaller ones: say which pieces you'd propose;
 - a comment you can't act on without a choice only the user can make, or two that contradict each other;
 - a change a comment needs that means the objective or a gate no longer holds;
+- the lead's own note, or the user's words the lead passed on, when you believe it's mistaken or would cross a bound: it has no reply for you to say so in;
 - a check that fails and that you can't make pass inside your change;
 - anything irreversible.
 

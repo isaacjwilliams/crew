@@ -9,36 +9,58 @@ import (
 	"strings"
 )
 
-// passSummary is the summary of a pass of automated review, as
-// templates/review-comment.md asks for it, from the task's reviews alone
-// (Task.AutomatedReviews), oldest first. The pass is the reviews from number
-// first on. summarized says whether the PR has the summary of an earlier pass:
-// the reviews before first may never have had one. base is the PR's base branch.
-// It fails on a finding of the pass with no outcome recorded, since a pass ends
-// only once each has one, and on an outcome recorded in words.
-func passSummary(reviews []AutomatedReview, first int, summarized bool, base string) (string, error) {
-	i := slices.IndexFunc(reviews, func(r AutomatedReview) bool { return r.Number == first })
-	if i < 0 {
-		return "", fmt.Errorf("there's no review %d to start the pass", first)
-	}
-	p := reviewPass{before: reviews[:i], reviews: reviews[i:], summarized: summarized}
+// A reviewPass is a pass of automated review: its reviews so far, oldest first, the
+// task's reviews before them, and what a hand-over needs to tell of it.
+type reviewPass struct {
+	before, reviews []AutomatedReview
+	// after are the reviews of the passes that followed it before a hand-over told of
+	// it. What's said of it says how they ended too.
+	after []AutomatedReview
+	// asked: the user or a judge asked for it.
+	asked bool
+	// afterHandOver: the task had been handed over when the last of the reviews ran.
+	afterHandOver bool
+	// summarized: the PR has the summary of an earlier pass. The reviews before
+	// this one's may never have had one. Only the PR tells, so postSummary sets it.
+	summarized bool
+	// requests are the PR comments that asked for the pass.
+	requests []UserComment
+	// toldReviews and toldAfter are how many of reviews and after an earlier hand-over
+	// told of.
+	toldReviews, toldAfter int
+}
+
+// isTold says whether an earlier hand-over told of all there is to tell.
+func (p reviewPass) isTold() bool {
+	return len(p.reviews) == p.toldReviews && len(p.after) == p.toldAfter
+}
+
+// summary is the pass's summary, as templates/review-comment.md asks for it. base
+// is the PR's base branch. It fails on a finding with no outcome recorded, since a
+// pass ends only once each has one, and on an outcome recorded in words.
+func (p reviewPass) summary(base string) (string, error) {
+	sentences := slices.Concat([]string{p.opening()}, p.who(), []string{p.read(), p.ending()})
+	return p.withFindings("## Automated review\n\n"+strings.Join(sentences, " "), base)
+}
+
+// answer is what crew replies to a comment that asked for the pass, in a project
+// that wants no summary: how many reviews ran, how they ended, and what came of
+// their findings. It fails as summary does.
+func (p reviewPass) answer(base string) (string, error) {
+	return p.withFindings(p.opening()+" "+p.ending(), base)
+}
+
+// withFindings is text, then the pass's findings under their headings.
+func (p reviewPass) withFindings(text, base string) (string, error) {
 	sections, err := p.findings(base)
 	if err != nil {
 		return "", err
 	}
-	sentences := slices.Concat([]string{p.opening()}, p.who(), []string{p.read(), p.ending()})
-	out := "## Automated review\n\n" + strings.Join(sentences, " ") + "\n"
+	text += "\n"
 	for _, s := range sections {
-		out += "\n**" + s.heading + "**\n- " + strings.Join(s.lines, "\n- ") + "\n"
+		text += "\n**" + s.heading + "**\n- " + strings.Join(s.lines, "\n- ") + "\n"
 	}
-	return out, nil
-}
-
-// A reviewPass is the reviews of a pass, oldest first, the task's reviews before
-// them, and whether the PR has the summary of an earlier pass.
-type reviewPass struct {
-	before, reviews []AutomatedReview
-	summarized      bool
+	return text, nil
 }
 
 func (p reviewPass) single() bool { return len(p.reviews) == 1 }
@@ -63,6 +85,14 @@ func (p reviewPass) numbers(match func(AutomatedReview) bool) []int {
 	return ns
 }
 
+func numbersOf(reviews []AutomatedReview) []int {
+	var ns []int
+	for _, r := range reviews {
+		ns = append(ns, r.Number)
+	}
+	return ns
+}
+
 // in names the reviews ns among the pass's, after a verb: nothing in a pass of
 // one review, all when they're all of them ("in each"), or each one ("in
 // reviews 1 and 2").
@@ -82,7 +112,7 @@ func (p reviewPass) opening() string {
 	switch {
 	case p.summarized:
 		return plural(n, "more automated review") + " of this PR ran since the last summary."
-	case p.last().fixedMustOrShouldFix():
+	case p.afterHandOver || p.last().fixedMustOrShouldFix():
 		return plural(n, "automated review") + " ran on this PR."
 	}
 	return plural(n, "automated review") + " ran before this PR was ready for you."
@@ -168,24 +198,53 @@ func (p reviewPass) since() string {
 	return "the last finished review"
 }
 
-// ending says how the last review ended. When more than one way fits, the
-// first wins.
+// ending says how the pass ended, and what that leaves unread. A pass that followed
+// it before the hand-over may have read that, so ending then says how that one ended,
+// and what that leaves unread, instead.
 func (p reviewPass) ending() string {
+	ended, leaving := p.ended()
+	if len(p.after) == 0 {
+		return ended + leaving + "."
+	}
+	since := reviewPass{before: slices.Concat(p.before, p.reviews), reviews: p.after}
+	return ended + ". " + sentence(reviewList(numbersOf(p.after))) + " ran since. " + since.ending()
+}
+
+// ended is how the pass's last review ended, and what that leaves unread, to follow
+// it in the same sentence. When more than one way fits, the first wins.
+func (p reviewPass) ended() (how, leaving string) {
 	last, theLast := p.last(), "the last"
 	if p.single() {
 		theLast = "it"
 	}
 	switch {
 	case last.Clean():
-		return sentence(theLast) + " came back clean" + p.improvements() + "."
+		return sentence(theLast) + " came back clean", p.improvements()
 	case last.fixedMustOrShouldFix():
-		return fmt.Sprintf("Review didn't settle after %s, so this PR isn't ready yet. The latest fixes haven't been reviewed again.", plural(len(p.reviews), "review"))
+		return "Review didn't settle after " + plural(len(p.reviews), "review"), ", so this PR isn't ready yet. The latest fixes haven't been reviewed again"
 	case p.noneReported():
-		return "None could finish, so this PR hasn't had an automated review."
+		return "None could finish", ", so this PR hasn't had an automated review"
 	case last.reported(reviewerCodex):
-		return "The Claude reviewer couldn't finish " + theLast + ", so only Codex has seen the latest fixes."
+		return "The Claude reviewer couldn't finish " + theLast, ", so only Codex has seen the latest fixes"
 	}
-	return sentence(theLast) + " couldn't finish, so the latest fixes haven't been reviewed again."
+	return sentence(theLast) + " couldn't finish", ", so the latest fixes haven't been reviewed again"
+}
+
+// news is how the pass ended, as the lead hears it of the task with this ID. Its
+// cases are ended's, with the ones where the Claude reviewer didn't report as one.
+func (p reviewPass) news(task string) string {
+	var ended string
+	switch last := p.last(); {
+	case last.Clean():
+		ended = "ended clean"
+	case last.fixedMustOrShouldFix() && len(p.after) > 0:
+		ended = "ended while still fixing, and " + reviewList(numbersOf(p.after)) + " ran since"
+	case last.fixedMustOrShouldFix():
+		ended = "ended while still fixing, so no review read the last fixes"
+	case !last.ClaudeReported():
+		ended = "ended incomplete, since the Claude reviewer couldn't finish the last review"
+	}
+	return fmt.Sprintf("%s: a pass of automated review (%s) %s. crew show %s gives each finding, and what's left for the user.", task, reviewList(numbersOf(p.reviews)), ended, task)
 }
 
 // improvements follow a clean last review's "came back clean": the fixes made

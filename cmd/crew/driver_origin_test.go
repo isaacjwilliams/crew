@@ -103,6 +103,9 @@ func TestDriverPushesOnlyTheWorkFromBeforeAnUnsettledConflict(t *testing.T) {
 	}
 	for name, at := range map[string]func(was string) worker.Step{
 		"while a call settles it": func(was string) worker.Step { return resolving(was) },
+		"while a call settles a restack's": func(was string) worker.Step {
+			return worker.ResolvingRestack{Conflict: worker.Conflict{Was: worker.Commit(was)}}
+		},
 		"while a question waits":  func(was string) worker.Step { return worker.Blocked{Question: "q1", Then: resolving(was)} },
 		"while the user stops it": func(was string) worker.Step { return worker.Stopped{Then: resolving(was)} },
 	} {
@@ -585,15 +588,15 @@ func TestDriverReadsTheEvidenceCloneUnderItsLock(t *testing.T) {
 // prText is a return OpeningPR's call can make.
 const prText = `{"result":{"title":"Push on exit","objective":"o","risk":"r","revert":"v","notes":""}}`
 
-// openingPRDoes gives OpeningPR, whose reading is still to come, one whose work
-// with the result is work, and whose move is Opened, into Reviewing. A driver
-// that makes the move then stops there (stopsAtReviewing).
+// openingPRDoes gives OpeningPR, in place of its own reading, one whose work with
+// the result is work, and whose move is Opened, into Reviewing. A driver that
+// makes the move then stops there (stopsAtReviewing).
 func openingPRDoes(t *testing.T, work func(driver) error) {
 	t.Helper()
 	swapReading(t, func(s worker.OpeningPR) reading {
 		return func(b json.RawMessage) (returned, error) {
 			got, err := readAs(func(r worker.PRText) stepMove { return stepMove{"Opened", s.Opened(r)} })(b)
-			got.work = work
+			got.work = func(d driver, _ CallEnded) error { return work(d) }
 			return got, err
 		}
 	})
@@ -650,10 +653,11 @@ func TestStepWorkWaitsOnOrigin(t *testing.T) {
 			},
 			says: "error connecting to api.github.com",
 		},
-		"someone else pushed to the branch": {
+		"someone else merged the base into the branch": {
 			work: driver.branchOnOrigin,
 			ready: func(t *testing.T, f testCrew, wt gitRepo) func() {
-				f.pushFromElsewhere(t, testBranch, "theirs.txt", "theirs")
+				f.pushFromElsewhere(t, "main", "base.txt", "base")
+				f.updateBranch(t)
 				return func() {
 					wt.git("fetch", "-q", "origin")
 					wt.git("merge", "-q", "--no-edit", "origin/"+testBranch)

@@ -2,7 +2,7 @@ Bring {{TASK}}'s branch up to its base where crew couldn't, and return.
 
 This is one step of the task's work, and crew runs the others. Do only this step. Where it differs from your profile's "Workflow: restack", "Workflow: review rounds" or "When you're blocked", follow this. Everything else in your profile still holds, its ground rules above all.
 
-crew tried this itself and stopped, or saw that it takes judgment: after these instructions, it says why. It left the branch and the worktree as they were. Once you return, crew pushes the branch, over origin's when you moved it, records the task's base, and points the PR there when there is one. The task then goes on from the step it was at. So don't run `git push`, `crew force-push`, `gh pr edit`, `crew check-base`, `crew record-evidence`, `crew hand-over`, `crew log`, `crew ask` or `crew set`.
+crew tried this itself and stopped, or saw that it takes judgment: after these instructions, it says why. It left the branch and the worktree as they were. Once you return, crew pushes the branch, over origin's when you moved it, records the task's base, and points the PR there when there is one. The task then goes on. So don't run `git push`, `crew force-push`, `gh pr edit`, `crew check-base`, `crew record-evidence`, `crew hand-over`, `crew log`, `crew ask` or `crew set`.
 
 # What to do
 
@@ -11,7 +11,7 @@ crew tried this itself and stopped, or saw that it takes judgment: after these i
    - a worktree that's off the branch: get the branch back, keeping what's there;
    - a merge or a rebase someone left unfinished: finish it, or abort it once you've made sure that loses nothing.
 2. {{CONFLICT}}
-3. Resolve each conflict so both sides still do what they did. The base's side may have renamed or moved what your side uses: look past the lines git marks.
+3. Resolve each conflict so both sides still do what they did. The base's side may have renamed or moved what your side uses: look past the lines git marks. To judge what your side has to do, read the Goal, Acceptance criteria, Out of scope and Decisions with `crew show {{TASK}}`.
 4. Run the project's checks, as AGENTS.md describes, and commit any fix they need. Leave no conflict marker in any file.
 
 # What to return

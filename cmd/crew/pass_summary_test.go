@@ -45,6 +45,13 @@ func description(severity Severity, title string) testFinding {
 	return handled(Finding{Severity: severity, Title: title}, OutcomeFixed, worker.Handling{InDescription: true})
 }
 
+// passFrom is the pass of the reviews in records from number first on.
+// summarized says whether the PR has an earlier pass's summary.
+func passFrom(records []Record, first int, summarized bool) reviewPass {
+	reviews := recordedReviews(records)
+	return reviewPass{before: reviews[:first-1], reviews: reviews[first-1:], summarized: summarized}
+}
+
 const claude, codex = reviewerClaude, reviewerCodex
 
 // The summary of a pass says what templates/review-comment.md asks for, in
@@ -171,9 +178,9 @@ func TestPassSummary(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			b := &summaryRecords{t: t}
 			c.reviews(b)
-			got, err := passSummary(recordedReviews(b.rs), c.first, c.first > 1, "main")
+			got, err := passFrom(b.rs, c.first, c.first > 1).summary("main")
 			if err != nil || got != c.want {
-				t.Errorf("passSummary = %v\n%s\nwant\n%s", err, got, c.want)
+				t.Errorf("summary = %v\n%s\nwant\n%s", err, got, c.want)
 			}
 		})
 	}
@@ -186,8 +193,71 @@ func TestPassSummaryAfterReviewsWithNoSummary(t *testing.T) {
 	b.review(wholePR(1, claude))
 	b.review(sinceLast(2, claude))
 	want := "## Automated review\n\n1 automated review ran before this PR was ready for you. It was by a Claude reviewer. It read only the commits since review 1. It came back clean.\n"
-	if got, err := passSummary(recordedReviews(b.rs), 2, false, "main"); err != nil || got != want {
-		t.Errorf("passSummary = %v\n%s\nwant\n%s", err, got, want)
+	if got, err := passFrom(b.rs, 2, false).summary("main"); err != nil || got != want {
+		t.Errorf("summary = %v\n%s\nwant\n%s", err, got, want)
+	}
+}
+
+// A reply and the lead's news each say how the pass ended. When another followed it
+// before the hand-over, they don't call its fixes unread: that one may have read them.
+func TestHowAPassEnded(t *testing.T) {
+	const fixedOne = "\n**Fixed**\n- [must fix] a nil map (abc1234)\n"
+	stillFixing := func(b *summaryRecords) { b.review(wholePR(1, claude), fixed(SeverityMustFix, "a nil map")) }
+	for name, c := range map[string]struct {
+		ran          func(b *summaryRecords) // review 1, the pass
+		after        func(b *summaryRecords) // the next pass's reviews, or nil
+		answer, news string
+	}{
+		"clean": {func(b *summaryRecords) { b.review(wholePR(1, claude)) }, nil,
+			"1 automated review ran before this PR was ready for you. It came back clean.\n",
+			"ended clean"},
+		"still fixing": {stillFixing, nil,
+			"1 automated review ran on this PR. Review didn't settle after 1 review, so this PR isn't ready yet. The latest fixes haven't been reviewed again.\n" + fixedOne,
+			"ended while still fixing, so no review read the last fixes"},
+		"still fixing, then a clean pass": {stillFixing, func(b *summaryRecords) { b.review(sinceLast(2, claude)) },
+			"1 automated review ran on this PR. Review didn't settle after 1 review. Review 2 ran since. It came back clean.\n" + fixedOne,
+			"ended while still fixing, and review 2 ran since"},
+		"still fixing, then a pass still fixing": {stillFixing, func(b *summaryRecords) {
+			b.review(sinceLast(2, claude), fixed(SeverityMustFix, "a race"))
+			b.review(sinceLast(3, claude), fixed(SeverityMustFix, "a leak"))
+		},
+			"1 automated review ran on this PR. Review didn't settle after 1 review. Reviews 2 and 3 ran since. Review didn't settle after 2 reviews, so this PR isn't ready yet. The latest fixes haven't been reviewed again.\n" + fixedOne,
+			"ended while still fixing, and reviews 2 and 3 ran since"},
+		"the Claude reviewer failing": {func(b *summaryRecords) { b.review(failing(wholePR(1, claude, codex), claude)) }, nil,
+			"1 automated review ran before this PR was ready for you. The Claude reviewer couldn't finish it, so only Codex has seen the latest fixes.\n",
+			"ended incomplete, since the Claude reviewer couldn't finish the last review"},
+		"no reviewer reporting, then a clean pass": {func(b *summaryRecords) { b.review(failing(wholePR(1, claude), claude)) },
+			func(b *summaryRecords) { b.review(wholePR(2, claude)) },
+			"1 automated review ran before this PR was ready for you. None could finish. Review 2 ran since. It came back clean.\n",
+			"ended incomplete, since the Claude reviewer couldn't finish the last review"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := &summaryRecords{t: t}
+			c.ran(b)
+			if c.after != nil {
+				c.after(b)
+			}
+			reviews := recordedReviews(b.rs)
+			pass := reviewPass{reviews: reviews[:1], after: reviews[1:]}
+			if got, err := pass.answer("main"); err != nil || got != c.answer {
+				t.Errorf("answer = %v\n%s\nwant\n%s", err, got, c.answer)
+			}
+			want := testTask + ": a pass of automated review (review 1) " + c.news + ". " + seeFindings
+			if got := pass.news(testTask); got != want {
+				t.Errorf("the lead hears %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// A pass whose last review ran after a hand-over never says it ran before the PR
+// was ready.
+func TestAPassAfterAHandOverDoesntSayItCameBefore(t *testing.T) {
+	b := &summaryRecords{t: t}
+	b.review(wholePR(1, claude))
+	pass := reviewPass{reviews: recordedReviews(b.rs), afterHandOver: true}
+	if got, want := pass.opening(), "1 automated review ran on this PR."; got != want {
+		t.Errorf("the pass opens %q, want %q", got, want)
 	}
 }
 
@@ -201,13 +271,13 @@ func TestPassSummaryShowsARepeatOnce(t *testing.T) {
 	b.review(sinceLast(3, claude))
 	want := "## Automated review\n\n3 automated reviews ran before this PR was ready for you. Each was by a Claude reviewer. Review 1 read the whole PR, and the others only the commits since the last finished review. The last came back clean.\n\n" +
 		"**Fixed**\n- [should fix] a slow scan (def5678)\n"
-	if got, err := passSummary(recordedReviews(b.rs), 1, false, "main"); err != nil || got != want {
-		t.Errorf("passSummary = %v\n%s\nwant\n%s", err, got, want)
+	if got, err := passFrom(b.rs, 1, false).summary("main"); err != nil || got != want {
+		t.Errorf("summary = %v\n%s\nwant\n%s", err, got, want)
 	}
 	want = "## Automated review\n\n2 more automated reviews of this PR ran since the last summary. Each was by a Claude reviewer. Each read only the commits since the last finished review. The last came back clean.\n\n" +
 		"**Fixed**\n- [should fix] a slow scan (def5678)\n"
-	if got, err := passSummary(recordedReviews(b.rs), 2, true, "main"); err != nil || got != want {
-		t.Errorf("passSummary from review 2 = %v\n%s\nwant\n%s", err, got, want)
+	if got, err := passFrom(b.rs, 2, true).summary("main"); err != nil || got != want {
+		t.Errorf("summary from review 2 = %v\n%s\nwant\n%s", err, got, want)
 	}
 }
 
@@ -222,8 +292,8 @@ func TestPassSummaryKeepsTheLineARepeatDidntSettle(t *testing.T) {
 	want := "## Automated review\n\n2 automated reviews ran before this PR was ready for you. Each was by a Claude reviewer and Codex. Review 1 read the whole PR, and the other only the commits since the last finished review. The last came back clean.\n\n" +
 		"**Fixed**\n- [must fix] a nil map (abc1234)\n\n" +
 		"**Left for you**\n- a breaking rename — its fix would cross criterion 2\n"
-	if got, err := passSummary(recordedReviews(b.rs), 1, false, "main"); err != nil || got != want {
-		t.Errorf("passSummary = %v\n%s\nwant\n%s", err, got, want)
+	if got, err := passFrom(b.rs, 1, false).summary("main"); err != nil || got != want {
+		t.Errorf("summary = %v\n%s\nwant\n%s", err, got, want)
 	}
 }
 
@@ -239,8 +309,8 @@ func TestPassSummaryFollowsRepeatsThroughOnesThatSettledNothing(t *testing.T) {
 		handled(Finding{Severity: SeverityMustFix, Title: "a breaking rename", Repeats: second[0]}, OutcomeFixed, inCommits("def5678")))
 	want := "## Automated review\n\n3 automated reviews ran on this PR. Each was by a Claude reviewer and Codex. Review 1 read the whole PR, and the others only the commits since the last finished review. Review didn't settle after 3 reviews, so this PR isn't ready yet. The latest fixes haven't been reviewed again.\n\n" +
 		"**Fixed**\n- [must fix] a nil map (abc1234)\n- [must fix] a breaking rename (def5678)\n"
-	if got, err := passSummary(recordedReviews(b.rs), 1, false, "main"); err != nil || got != want {
-		t.Errorf("passSummary = %v\n%s\nwant\n%s", err, got, want)
+	if got, err := passFrom(b.rs, 1, false).summary("main"); err != nil || got != want {
+		t.Errorf("summary = %v\n%s\nwant\n%s", err, got, want)
 	}
 }
 
@@ -359,8 +429,8 @@ func TestPassSummaryTakesTheAuthorsJudgement(t *testing.T) {
 		"**Fixed**\n- [must fix] a nil map (abc1234)\n- [nitpick; its reviewer said must fix] another nil map (def5678)\n\n" +
 		"**Left for later**\n- a long function — its fix would take the PR past 1000 lines\n\n" +
 		"**Left for you**\n- [nitpick; its reviewer said must fix] another nil map — also in the importer\n- [disputed; its reviewer said must fix] a missing index — disputed\n- [disputed; its reviewer said must fix] a race — disputed, reviews disagreed about it\n- a breaking rename — its fix would cross criterion 2\n"
-	if got, err := passSummary(recordedReviews(b.rs), 1, false, "main"); err != nil || got != want {
-		t.Errorf("passSummary = %v\n%s\nwant\n%s", err, got, want)
+	if got, err := passFrom(b.rs, 1, false).summary("main"); err != nil || got != want {
+		t.Errorf("summary = %v\n%s\nwant\n%s", err, got, want)
 	}
 }
 
@@ -452,19 +522,17 @@ func TestPassSummaryShowsADefectThatRepeatsTwoOnce(t *testing.T) {
 
 // A pass ends once each of its findings has an outcome, so a summary of one
 // that hasn't fails. So does one of an outcome recorded in words, whose parts
-// crew can't tell, and one of a pass with no reviews.
+// crew can't tell.
 func TestPassSummaryRefusals(t *testing.T) {
 	b := &summaryRecords{t: t}
 	b.review(wholePR(1, claude), testFinding{Finding{Severity: SeverityMustFix, Title: "a nil map"}, "", ""})
 	b.review(sinceLast(2, claude), testFinding{Finding{Severity: SeverityMustFix, Title: "a race"}, "fixed in abc1234", ""})
-	reviews := recordedReviews(b.rs)
 	for first, want := range map[int]string{
 		1: "finding 1.1 has no outcome recorded yet",
 		2: "finding 2.1 has its outcome recorded only in words",
-		3: "there's no review 3 to start the pass",
 	} {
-		if _, err := passSummary(reviews, first, false, "main"); err == nil || err.Error() != want {
-			t.Errorf("passSummary from review %d: %v, want %s", first, err, want)
+		if _, err := passFrom(b.rs, first, false).summary("main"); err == nil || err.Error() != want {
+			t.Errorf("summary from review %d: %v, want %s", first, err, want)
 		}
 	}
 }

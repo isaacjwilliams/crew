@@ -125,8 +125,8 @@ func (d driver) lockAndSettleRestack() error {
 // whether a base check or crew restack was making it. It keeps a rebase that was
 // made, and records the task's base for it. When none was, the branch is where it
 // was, and putOnBase makes the rebase if it's still due. The worktree is on a
-// branch again, or settleRestack fails. Call it with the task's worktree lock
-// held, and without the ledger lock.
+// branch again, or settleRestack fails, as when the restack waits for a person.
+// Call it with the task's worktree lock held, and without the ledger lock.
 func (d driver) settleRestack(p *Project) error {
 	records, err := d.task.Records()
 	if err != nil {
@@ -147,7 +147,16 @@ func (d driver) settleRestack(p *Project) error {
 	if !p.worktreeHere(d.task) {
 		return fail("crew was stopped in %s's restack, and can settle it only in the task's own worktree, %s: check that it's there, and that the task file names it", id, wt)
 	}
-	rebased, pushed, err := takeRebase(d.task, wt, stopped, d.fetch())
+	unfetched := d.fetch()
+	// A worktree still on no branch is as the stop left it, so only the record says
+	// where the branches should be. One on a branch may hold work made since, which
+	// takeRebase checks for.
+	if detached(wt) {
+		if err := d.checkStoppedRestack(p.Repo(), stopped); err != nil {
+			return err
+		}
+	}
+	rebased, pushed, err := takeRebase(d.task, wt, stopped, unfetched)
 	if err != nil {
 		return err
 	}
@@ -187,11 +196,7 @@ func editsAnswered(records []Record, at Record) bool {
 // meanwhile. It's nil at a step that settles a conflict, since a worktree off its
 // branch can be what that step is there to put right.
 func (d driver) offBranchSinceRelease(place taskPlace) error {
-	switch place.step.(type) {
-	case worker.Resolving, worker.ResolvingRestack:
-		return nil
-	}
-	if !releasedSinceLastCall(place.records) {
+	if _, settling := place.step.(worker.Settling); settling || !releasedSinceLastCall(place.records) {
 		return nil
 	}
 	return d.offBranchFault()
@@ -516,12 +521,16 @@ func (d driver) conflicted(step worker.BaseChecked, found worker.Conflict, why s
 	return d.ownMove(step, stepMove{moveConflicted, worker.Conflicted(step, found)}, why, also...)
 }
 
+// askForBase ends a question about which base a task should have. It takes the
+// task's ID.
+const askForBase = "What should its base be? Set it with `crew set %s base <branch>` before you answer."
+
 // askBase asks the task's lead what its base should be, now that parent, which
 // it's stacked on, was abandoned, and moves the task from step to wait on the
 // answer. It lets go of the ledger lock.
 func (d driver) askBase(step worker.BaseChecked, parent string) error {
 	q := Question{Kind: QuestionBase, Asker: "crew", For: leadOf(d.task), Text: fmt.Sprintf(
-		"%s, the task this branch is stacked on, was abandoned, so the branch has nowhere to move. What should its base be? Set it with `crew set %s base <branch>` before you answer.", parent, d.task.ID())}
+		"%s, the task this branch is stacked on, was abandoned, so the branch has nowhere to move. "+askForBase, parent, d.task.ID())}
 	askedBase := func(question string) stepMove { return stepMove{"AskedBase", worker.AskedBase(step, question)} }
 	if err := d.leave(step, nil, &q, asking(askedBase)); err != nil {
 		return fail("%s goes no further: crew couldn't record its question about the task's base: %v", d.task.ID(), err)

@@ -10,14 +10,16 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
-// prompts are the steps' prompts, prompts/<step>.md, and what a review's
-// reviewers are given (briefReviewer), prompts/review-*.md. They're built into the
-// binary, so a prompt always explains the result type its call is held to.
+// prompts are the steps' prompts, prompts/<step>.md (ResolvingRestack has
+// Resolving's), and what a review's reviewers are given (briefReviewer),
+// prompts/review-*.md. They're built into the binary, so a prompt always explains the
+// result type its call is held to.
 //
 // Each step's prompt repeats the instructions agents/implementer.md gives for it,
 // for as long as workers run from that file: change both together. A test
-// compares some of the words they share, not all. The rules for tests and for
-// pushing, which more than one step's prompt gives, are in prompts/shared. The
+// compares some of the words they share, not all. prompts/shared holds what fills
+// a placeholder: the rules for tests and for pushing, which more than one step's
+// prompt gives, and what a PR's text holds, by the project's PR conventions. The
 // reviewers' files repeat the pr-review skill's in the same way.
 //
 //go:embed prompts/*.md prompts/shared/*.md
@@ -27,8 +29,13 @@ var prompts embed.FS
 // each field of its result means, which the call's schema doesn't say. It fails
 // for a step whose prompt is still to come, or when git or the records can't give
 // what the prompt names.
-func stepPrompt(t Task, step worker.Caller) (string, error) {
-	b, err := prompts.ReadFile("prompts/" + step.Name() + ".md")
+func stepPrompt(p *Project, t Task, step worker.Caller) (string, error) {
+	name := step.Name()
+	settling, ok := step.(worker.Settling)
+	if ok {
+		name = worker.Resolving{}.Name() // a restack's conflict is settled the same way
+	}
+	b, err := prompts.ReadFile("prompts/" + name + ".md")
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", fail("crew can't run %s's step %s yet", t.ID(), step.Name())
 	}
@@ -37,7 +44,11 @@ func stepPrompt(t Task, step worker.Caller) (string, error) {
 	}
 	text := string(b)
 	vals := map[string]string{"TASK": t.ID(), "PROJECT": t.Project(), "BASE": t.Base(), "KIND": string(t.Kind()), "PLAN": t.Section("## Plan"), "OBSERVERS_CHANGE": observersChange}
-	for name, file := range map[string]string{"TEST_RULES": "test-rules.md", "PUSHING": "pushing.md"} {
+	prText := "pr-text.md"
+	if p.FollowsRepoPRConventions() {
+		prText = "pr-text-repo.md"
+	}
+	for name, file := range map[string]string{"TEST_RULES": "test-rules.md", "PUSHING": "pushing.md", "PR_TEXT": prText} {
 		shared, err := prompts.ReadFile("prompts/shared/" + file)
 		if err != nil {
 			return "", err
@@ -52,8 +63,8 @@ func stepPrompt(t Task, step worker.Caller) (string, error) {
 			return "", err
 		}
 	}
-	if s, ok := step.(worker.Resolving); ok {
-		vals["CONFLICT"] = conflictTold(s.Conflict, t.Branch())
+	if ok {
+		vals["CONFLICT"] = conflictTold(settling.ToSettle(), t.Branch())
 	}
 	return fillIn(text, vals), nil
 }
@@ -94,4 +105,5 @@ var computedValues = map[string]func(Task) (string, error){
 	"FINDINGS_WAITING": findingsWaiting,
 	"REVIEW_FINDINGS":  reviewFindingsTold,
 	"PR_BODY":          prBodyTold,
+	"PR_STATE":         prStateTold,
 }

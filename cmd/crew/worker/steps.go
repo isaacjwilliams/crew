@@ -50,6 +50,12 @@ type BaseChecked interface {
 	baseChecked()
 }
 
+// Settling is a step whose call settles a conflict that stopped crew.
+type Settling interface {
+	Caller
+	ToSettle() Conflict
+}
+
 // Resting is a step in which crew has nothing to run: the task waits on someone
 // outside crew, or has ended.
 type Resting interface {
@@ -70,8 +76,7 @@ type Ongoing interface {
 }
 
 // withPR is embedded in every step a task's PR can merge from, and gives each
-// Merged. A task with pr_mode none reaches two of them, HandingOver and
-// WithUser, with no PR.
+// Merged. A task with pr_mode none has no PR, and still reaches some of them.
 type withPR struct{ ongoing }
 
 // raisable is embedded in the steps where the driver can still send a task back
@@ -127,7 +132,10 @@ type (
 		Target string `json:"target"` // the commit it rebases onto
 	}
 	// ResolvingRestack settles a restack's conflict in a side session.
-	ResolvingRestack struct{ withPR }
+	ResolvingRestack struct {
+		withPR
+		Conflict Conflict `json:"conflict"`
+	}
 	// JudgingResolution reads how a conflict was settled after a review read
 	// the branch, and judges whether the resolution needs a review of its own.
 	// Then is where the task goes when it doesn't.
@@ -161,7 +169,7 @@ type (
 	// branch holds a change that no review has read and that is owed one: a
 	// FixingEvidence or AddressingSecurity fix, a resolution JudgingResolution
 	// sent for review, or a commit made at a step that changes no code
-	// (Committed).
+	// (Committed) or while the PR waited to open (WorkChanged).
 	GatheringEvidence struct {
 		raisable
 		ReviewOwed bool `json:"review_owed,omitempty"`
@@ -173,8 +181,7 @@ type (
 		ReviewOwed bool `json:"review_owed,omitempty"`
 	}
 	// OpeningPR writes the PR's text, and crew opens the PR with it. TextOnly
-	// says the PR is open, and the hand-over found no text recorded for it. The
-	// driver can't run this step yet.
+	// says the PR is open, and the hand-over found no text recorded for it.
 	OpeningPR struct {
 		raisable
 		TextOnly bool `json:"text_only,omitempty"`
@@ -323,6 +330,9 @@ func (GatheringEvidence) baseChecked() {}
 func (Reviewing) baseChecked()         {}
 func (HandingOver) baseChecked()       {}
 
+func (r Resolving) ToSettle() Conflict        { return r.Conflict }
+func (r ResolvingRestack) ToSettle() Conflict { return r.Conflict }
+
 // FixingEvidence, AddressingObserver, AddressingReview and AddressingSecurity
 // aren't BaseChecked: each works on the head the judging step before it read, so
 // a rebase inside it would move the head under the findings or failed checks it
@@ -330,6 +340,7 @@ func (HandingOver) baseChecked()       {}
 
 func (SecurityReviewing) changesNoCode() {}
 func (GatheringEvidence) changesNoCode() {}
+func (OpeningPR) changesNoCode()         {}
 
 // The steps that wait on someone, then the two that end a task.
 

@@ -9,6 +9,7 @@ import (
 func TestPRBodyRefusals(t *testing.T) {
 	checkPayloadRefusals(t, map[string]string{
 		`"pr_body":{"text":" \n"}`: "a pr_body record needs its text",
+		`"pr_body":{"text":"Low risk: approve from the evidence.\n\n## Risk\n\nNone.","tier_line":"Low risk: approve from the evidence."}`: "a pr_body record's Risk section has to open with its tier_line",
 	})
 }
 
@@ -34,6 +35,37 @@ func TestPRBodyIsTheRecordedPartThenTheEvidenceList(t *testing.T) {
 	}
 	if _, ok := prBody(crewShaped, task, records[1:]); ok {
 		t.Error("prBody with no body recorded is ok")
+	}
+}
+
+// The tier crew wrote in a body follows the task's, which can be raised after the
+// body is recorded. A sentence the worker wrote stays as it is, even in crew's words.
+func TestPRBodyGivesTheTiersOfCrewsSentenceNow(t *testing.T) {
+	quotes := "Shows \"Medium risk: read the diff.\"\n\n```\n## Risk\n\nMedium risk: read the diff.\n```\n\n"
+	was := quotes + "## Risk\n\nMedium risk: read the diff.\n\nMedium risk: read the diff."
+	now := quotes + "## Risk\n\nHigh risk: read the diff; security review ran.\n\nMedium risk: read the diff."
+	for name, c := range map[string]struct {
+		body *PRBody
+		want string
+	}{
+		"crew's":       {&PRBody{Text: was, TierLine: RiskMedium.PRLine()}, now},
+		"the worker's": {&PRBody{Text: was}, was},
+	} {
+		if got := c.body.workersPart(RiskHigh); got != c.want {
+			t.Errorf("%s: workersPart = %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+// A body that replaces one with crew's sentence keeps the tier true too, whichever
+// tier it was written with.
+func TestABodyThatReplacesAnotherKeepsCrewsSentence(t *testing.T) {
+	was := &PRBody{Text: "Pages.\n\n## Risk\n\nLow risk: approve from the evidence.", TierLine: RiskLow.PRLine()}
+	now := "Pages, 50 at a time.\n\n## Risk\n\nHigh risk: read the diff; security review ran."
+	for _, text := range []string{now, "Pages, 50 at a time.\n\n## Risk\n\nLow risk: approve from the evidence."} {
+		if got := was.replacedBy(text).workersPart(RiskHigh); got != now {
+			t.Errorf("the body that gives the text\n%s\nis written as\n%s\nwant\n%s", text, got, now)
+		}
 	}
 }
 

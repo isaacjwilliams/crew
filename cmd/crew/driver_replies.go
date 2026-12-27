@@ -13,10 +13,13 @@ import (
 )
 
 // postReplies posts each of the replies that isn't on the task's PR yet, once
-// origin has the branch's commits. It does nothing in a project whose
-// REPLY_TO_THREADS is off. A reply that has to wait holds up none after it, and
-// the next driver posts it.
+// origin has the branch's commits. It does nothing when there are none, as for a
+// task without a PR, or in a project whose REPLY_TO_THREADS is off. A reply that has
+// to wait holds up none after it, and the next driver posts it.
 func (d driver) postReplies(replies []worker.Reply) error {
+	if len(replies) == 0 {
+		return nil
+	}
 	p, err := d.loadProject(d.task.Project())
 	if err != nil {
 		return err
@@ -104,26 +107,54 @@ func (d driver) postReply(onPR prComments, r worker.Reply) error {
 	if !there {
 		return giveUp("the comment is no longer on the PR")
 	}
-	num := d.task.PRNumber()
-	endpoint := "repos/{owner}/{repo}/issues/" + num + "/comments"
+	endpoint := d.conversation()
 	if cm.kind == inlineComment {
 		// Once the comment that opened the thread is deleted, GitHub has nothing to
 		// take the reply under, so it goes in the conversation.
 		root := cm.threadRoot()
 		if _, there := onPR.byKey[commentKey(inlineComment, root)]; there {
-			endpoint = "repos/{owner}/{repo}/pulls/" + num + "/comments/" + root + "/replies"
+			endpoint = "repos/{owner}/{repo}/pulls/" + d.task.PRNumber() + "/comments/" + root + "/replies"
 		}
 	}
 	text := cm.linkedQuote(cm.kind) + "\n\n" + r.Text + changedIn(d.onOrigin(r.Commits))
 	body := commentBody(text, replyTag(r.Comment))
-	_, err := d.ghWithStdin(body, "api", "--silent", endpoint, "-F", "body=@-")
-	if err == nil {
-		return nil
-	}
-	if why := neverTaken(body, err); why != "" {
-		return giveUp(why)
+	never, err := d.postComment(endpoint, "", body)
+	if never != "" {
+		return giveUp(never)
 	}
 	return err
+}
+
+// conversation is the endpoint of the PR's conversation comments.
+func (d driver) conversation() string {
+	return "repos/{owner}/{repo}/issues/" + d.task.PRNumber() + "/comments"
+}
+
+// readConversation reads the PR's conversation comments, and the GitHub account
+// crew posts from.
+func (d driver) readConversation() (comments []ghComment, me string, err error) {
+	if me, err = d.gh("api", "user", "--jq", ".login"); err != nil {
+		return nil, "", err
+	}
+	comments, err = d.ghList(d.conversation())
+	return comments, me, err
+}
+
+// postComment posts body at endpoint. With a commentID, it has that comment of the
+// conversation say body instead. never is why GitHub will never take it.
+// Any other failure is a wait, which is why this isn't postOrEditComment.
+func (d driver) postComment(endpoint, commentID, body string) (never string, err error) {
+	args := []string{"api", "--silent", endpoint}
+	if commentID != "" {
+		args = []string{"api", "--silent", "--method", "PATCH", "repos/{owner}/{repo}/issues/comments/" + commentID}
+	}
+	if _, err = d.ghWithStdin(body, append(args, "-F", "body=@-")...); err == nil {
+		return "", nil
+	}
+	if never = neverTaken(body, err); never != "" {
+		return never, nil
+	}
+	return "", err
 }
 
 // onOrigin are those of commits that origin's branch holds. It lacks one when
@@ -151,15 +182,24 @@ func changedIn(commits []worker.Commit) string {
 	return "\n\nChanged in " + strings.Join(shas, ", ") + "."
 }
 
-// maxCommentLength is how many characters GitHub takes in a comment.
-const maxCommentLength = 65536
+// maxBodyLength is how many characters GitHub takes in the body of a comment or a PR.
+const maxBodyLength = 65536
+
+// tooLong says how long body is when that's more than GitHub takes, and is empty
+// otherwise.
+func tooLong(body string) string {
+	if length := utf8.RuneCountInString(body); length > maxBodyLength {
+		return fmt.Sprintf("%d characters long, and GitHub takes %d", length, maxBodyLength)
+	}
+	return ""
+}
 
 // neverTaken is why GitHub will never take the comment body, which it refused
 // with refusal. It's empty when GitHub may take it later, or crew can't tell.
 func neverTaken(body string, refusal error) string {
 	said := refusal.Error()
-	if length := utf8.RuneCountInString(body); strings.Contains(said, "(HTTP 422)") && length > maxCommentLength {
-		return fmt.Sprintf("it's %d characters long, and GitHub takes %d", length, maxCommentLength)
+	if long := tooLong(body); long != "" && strings.Contains(said, "(HTTP 422)") {
+		return "it's " + long
 	}
 	// GitHub answers 403 to a token that can't post, and to too many requests,
 	// too. Only its words tell a locked conversation from those.

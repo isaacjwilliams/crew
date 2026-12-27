@@ -22,6 +22,9 @@ import (
 // otherwise hold up ending a group, and whatever waits on that, for good.
 const lookLimit = 10 * time.Second
 
+// lookPause is how long a wait for processes to end rests between two looks.
+const lookPause = 250 * time.Millisecond
+
 // outputWithin is cmd's stdout, as exec.Cmd.Output gives it, unless cmd hasn't
 // exited after limit: then it's killed, and outputWithin says so. It takes a
 // command its caller has made, with what that caller sets on it, which
@@ -128,7 +131,7 @@ func waitFor(list func(last []int) ([]int, error), from []int, d time.Duration) 
 		if left, err = list(left); err != nil || len(left) == 0 || !time.Now().Before(deadline) {
 			return left, err
 		}
-		time.Sleep(250 * time.Millisecond)
+		time.Sleep(lookPause)
 	}
 }
 

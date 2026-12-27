@@ -56,6 +56,7 @@ var pinnedMoves = map[string]string{
 	"OpeningPR.NoReview":                   "NoReview",
 	"OpeningPR.TextRecorded":               "TextRecorded",
 	"OpeningPR.SecurityOwed":               "SecurityOwed",
+	"OpeningPR.WorkChanged":                "WorkChanged",
 	"Reviewing.Found":                      "Found",
 	"Reviewing.Clean":                      "Clean",
 	"Reviewing.Incomplete":                 "Incomplete",

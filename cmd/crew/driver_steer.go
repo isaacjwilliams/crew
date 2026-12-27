@@ -1,8 +1,8 @@
 package main
 
-// How a user stops and releases a task the driver runs
+// How a user stops and releases a task the driver runs, and sends its worker a note
 // (plans/worker-state-machine.md, "Watching and steering a call"). No command
-// does yet: crew stop and crew release are to.
+// does yet: crew stop, crew release, crew followup and crew send-back are to.
 
 import (
 	"errors"
@@ -19,7 +19,10 @@ import (
 // What an order may ask for.
 const (
 	doStop    = "stop"    // hold the task at its next call, until a release
-	doRelease = "release" // go on from where a stop held it
+	doRelease = "release" // go on from where a stop held it, with a note if there's one
+	doNote    = "note"    // tell the worker a note, in the call it runs or its next one
+	doNow     = "now"     // the same, but stop the call it runs and start the next at once
+	doRound   = "round"   // look for a review round that has just gone on record
 )
 
 // steerWithin is how long a command tries to reach a task's driver, or to take its
@@ -28,18 +31,23 @@ var steerWithin = 5 * time.Second
 
 // steer has o carried out on t, and says what was done. The driver that runs t does
 // it. With none running, steer does it itself, holding the driver lock, and starts a
-// driver for a task it released. When a driver holds the lock but doesn't answer,
-// steer does nothing.
+// driver for a task it released, for one whose worker a note has to reach now, for one
+// that's handed over when it gets a note, and for one with a new round.
+// When a driver holds the lock but doesn't answer, steer does nothing.
 func (c *Crew) steer(t Task, a agent.Agent, o order) (did string, err error) {
+	if (o.Do == doNote || o.Do == doNow) && o.Note == "" {
+		return "", fail("a note needs its text")
+	}
 	deadline := time.Now().Add(steerWithin)
 	for ; time.Now().Before(deadline); time.Sleep(readEvery) {
 		held, err := c.driverLock(t)
 		if err == nil {
 			d := driver{Crew: c, task: t, agent: a} // no prompt: an order starts no call
 			did, err := d.carryOut(o)
+			starts := err == nil && (o.Do == doRelease || o.Do == doNow || o.Do == doRound || o.Do == doNote && d.isWithUser())
 			held.Close() // before the new driver takes it
-			if err == nil && o.Do == doRelease {
-				d.startDriver()
+			if starts {
+				c.startDriver(t)
 			}
 			return did, err
 		}
@@ -58,12 +66,35 @@ func (c *Crew) steer(t Task, a agent.Agent, o order) (did string, err error) {
 	return "", fail("a driver runs %s but doesn't answer, so nothing was done: it's stuck, or only just starting", t.ID())
 }
 
-// startDriver starts the task's driver in a process of its own, and doesn't wait for
-// it.
-func (d driver) startDriver() {
-	if err := startDetached(d.driveLog(), "drive", d.task.ID()); err != nil {
-		d.warn("couldn't start %s's driver, so the task waits for the next crew tick: %v", d.task.ID(), err)
+// startDriver starts t's driver in a process of its own, and doesn't wait for it.
+func (c *Crew) startDriver(t Task) {
+	d := driver{Crew: c, task: t}
+	if err := startDetached(d.driveLog(), "drive", t.ID()); err != nil {
+		c.warn("couldn't start %s's driver, so the task waits for the next crew tick: %v", t.ID(), err)
 	}
+}
+
+// sendBackToDriver is what crew send-back is to do once a driver runs t: the user's
+// words go in a review round, as crew send-back writes it, and a driver starts on it
+// at once. One that runs already is told of the round, since it may be about to exit.
+// No command calls it yet: it's to take the place of cmdSendBack's feedback and
+// sendRound.
+func (c *Crew) sendBackToDriver(p *Project, t Task, words string) error {
+	if _, err := c.feedback(p, t, "", "crew send-back", words); err != nil {
+		return err
+	}
+	c.unlock() // feedback leaves the ledger locked
+	c.reportManyRounds(p, t)
+	if _, err := c.steer(t, nil, order{Do: doRound}); err != nil { // no agent: the order touches no call
+		c.warn("the round is on record, and waits for %s's next driver: %v", t.ID(), err)
+	}
+	return nil
+}
+
+// isWithUser says whether the task is handed over, and waits on the user.
+func (d driver) isWithUser() bool {
+	p, err := d.current()
+	return err == nil && p.withUser()
 }
 
 // carryOutOrders answers the orders in the driver's inbox, and says whether it did
@@ -81,22 +112,30 @@ func (d driver) carryOutOrders() (acted bool) {
 	}
 }
 
-// heedStop has the driver heed a stop while something runs for the task: a call, or
-// Codex. It says whether the task is stopped now, so the caller has to end what runs.
-// The stop stays in the inbox, for carryOutOrders to answer once that has ended. When
-// done says that what runs has finished by now, heedStop leaves the stop there and the
+// heedOrders has the driver heed its orders while something runs for the task: a call,
+// or Codex. It says whether the task is stopped now, so the caller has to end what runs.
+// A stop stays in the inbox, for carryOutOrders to answer once that has ended. When
+// done says that what runs has finished by now, heedOrders leaves the stop there and the
 // task as it is: the driver then goes on, and holds the task at its next call.
 //
-// Any other order, and a stop it can't hold the task for, heedStop answers at once. Don't
-// call it for a task that's stopped already: a release then waits until what ran has
-// ended.
-func (d driver) heedStop(done func() bool) (stopped bool) {
+// A note goes into the worker's own call, when that can take one.
+// A note now is a stop too while the worker's own call runs. Its note goes on record
+// with the stop, and carryOutOrders then releases the task.
+//
+// Any other order, and a stop it can't hold the task for, heedOrders answers at once.
+// Don't call it for a task that's stopped already: a release then waits until what ran
+// has ended.
+func (d driver) heedOrders(done func() bool) (stopped bool) {
 	for {
 		o, ok := d.inbox.next()
 		if !ok {
 			return false
 		}
-		if o.Do != doStop {
+		if o.Do == doNote && d.workersCall != nil && d.workersCall.input != nil && !done() {
+			d.inbox.answerNext(d.sendNote(o.Note))
+			continue
+		}
+		if !o.stops(d.workersCall != nil) {
 			d.inbox.answerNext(d.carryOut(o.order))
 			continue
 		}
@@ -105,15 +144,16 @@ func (d driver) heedStop(done func() bool) (stopped bool) {
 		}
 		p, err := d.current()
 		if err == nil {
-			_, err = d.hold(p)
+			_, err = d.hold(p, waitingNote(o.Note)...)
 		}
 		if err == nil {
+			d.inbox.noteRecorded()
 			if d.onStop != nil {
 				d.onStop()
 			}
 			return true
 		}
-		d.inbox.answerNext("", err)
+		d.inbox.answerNext("", notSent(o.Note, err))
 	}
 }
 
@@ -121,22 +161,29 @@ func (d driver) heedStop(done func() bool) (stopped bool) {
 // ends it. Tests shorten it.
 var interruptedIn = 10 * time.Second
 
-// interrupt ends the call's turn, as Ctrl-C does, and gives back when crew is to end
-// a call that hasn't exited: at once when it can't be interrupted.
-func interrupt(call agent.Call) (endAt time.Time) {
-	if call.Interrupt() != nil {
-		return time.Now()
-	}
-	return time.Now().Add(interruptedIn)
+// interruption is a stop's interrupt of a call, which then has to end its turn and exit.
+type interruption struct {
+	last  *agent.Return // of the call's last turn to end before the interrupt
+	endAt time.Time     // when crew ends the call, unless it has exited
 }
 
-// endInterrupted ends everything in g, the group of a call that crew has interrupted,
-// at endAt, or before that once only work in the background is left of the call. Until
-// then it does nothing: the call still writes what it cost as its turn ends, or as it
-// exits once it's done.
-func endInterrupted(g proc.Group, progress agent.Progress, endAt time.Time) error {
-	onlyBackground := progress.BetweenTurns() && !progress.Done()
-	if !onlyBackground && time.Now().Before(endAt) {
+// interrupt ends the turn the call is in, as Ctrl-C does. said is what crew has read of
+// the call's output. A call that can't be interrupted gets no time to end its turn.
+func interrupt(call agent.Call, said *callOutput) *interruption {
+	endAt := time.Now()
+	if call.Interrupt() == nil {
+		endAt = endAt.Add(interruptedIn)
+	}
+	return &interruption{said.last, endAt}
+}
+
+// endCall ends everything in g, the interrupted call's group, once the call's turn has
+// ended or endAt has come. It doesn't wait for a turn the call begins after that one, on
+// a note it still held say. Until then it does nothing, and nor does it to a call that's
+// done: the call still writes what it cost, as its turn ends or as it exits.
+func (i interruption) endCall(g proc.Group, said *callOutput) error {
+	turnEnded := said.progress.BetweenTurns() || said.last != i.last
+	if (!turnEnded || said.progress.Done()) && time.Now().Before(i.endAt) {
 		return nil
 	}
 	return endAll(g)
@@ -148,12 +195,19 @@ func (d driver) carryOut(o order) (did string, err error) {
 	case doStop:
 		return d.stop()
 	case doRelease:
-		return d.release()
+		did, err = d.release(o.Note)
+		return did, notSent(o.Note, err)
+	case doNote:
+		return d.keepNote(o.Note)
+	case doNow:
+		return d.noteNow(o.Note)
+	case doRound:
+		return "", nil // the driver reads the records again after any order it did
 	}
 	return "", fail("%s's driver can't do %q", d.task.ID(), o.Do)
 }
 
-// stop holds the task at its next call until a release, unless heedStop has held it
+// stop holds the task at its next call until a release, unless heedOrders has held it
 // already, at the call that ran. It ends a call that's still open: one that a dead
 // driver left, or that this driver couldn't end. When that call was done, crew takes
 // its return first, as any driver would, and holds the call after it. Otherwise the
@@ -276,8 +330,9 @@ func codexMayRun(records []Record) string {
 }
 
 // hold moves the task at p to Stopped, unless it's there already, and gives back
-// where that leaves it. It refuses when no call comes next.
-func (d driver) hold(p taskPlace) (worker.Stopped, error) {
+// where that leaves it. It refuses when no call comes next. also is what else the move
+// puts on record.
+func (d driver) hold(p taskPlace, also ...Payload) (worker.Stopped, error) {
 	if err := d.refuseEnded(p); err != nil {
 		return worker.Stopped{}, err
 	}
@@ -294,7 +349,7 @@ func (d driver) hold(p taskPlace) (worker.Stopped, error) {
 		return worker.Stopped{}, fail("%s isn't held: it's at %s, and crew couldn't make its worktree: %v. The next driver goes on from there.", d.task.ID(), step.Name(), err)
 	}
 	stopped := worker.Stop(step)
-	err := d.writeMove(step, stepMove{moveStop, stopped}, "", func(func(Payload) Record) error { return nil })
+	err := d.writeMove(step, stepMove{moveStop, stopped}, "", adding(also))
 	if err != nil {
 		return worker.Stopped{}, fail("%s isn't held: it goes on from %s, since crew couldn't record the stop: %v", d.task.ID(), step.Name(), err)
 	}
@@ -311,7 +366,7 @@ func (d driver) notHeld(p taskPlace) error {
 	return fail("%s isn't held: it's at %s, with no call to hold%s. The next driver goes on from there.", d.task.ID(), p.step.Name(), waits)
 }
 
-// refuseEnded refuses to stop or release a task that has ended.
+// refuseEnded refuses to stop or release a task that has ended, or to take a note for it.
 func (d driver) refuseEnded(p taskPlace) error {
 	if p.over != nil {
 		return fail("%s has ended: %s.", d.task.ID(), p.over.why)
@@ -322,9 +377,9 @@ func (d driver) refuseEnded(p taskPlace) error {
 	return nil
 }
 
-// release goes on from where a stop held the task. It refuses while something the
-// stopped call started still runs.
-func (d driver) release() (did string, err error) {
+// release goes on from where a stop held the task, with note for its worker unless
+// that's "". It refuses while something the stopped call started still runs.
+func (d driver) release(note string) (did string, err error) {
 	p, err := d.current()
 	if err != nil {
 		return "", err
@@ -339,12 +394,17 @@ func (d driver) release() (did string, err error) {
 	if err := d.endStoppedCall(); err != nil {
 		return "", fail("%s isn't released: %v", d.task.ID(), err)
 	}
-	// No driver makes the worktree of a task that's stopped.
+	// A stopped task may have no worktree here: the driver makes one only to push its
+	// commits or settle a restack.
 	if err := d.needWorktree(); err != nil {
 		return "", fail("%s isn't released, since crew couldn't make its worktree: %v", d.task.ID(), err)
 	}
-	if err := d.ownMove(stopped, stepMove{moveReleased, stopped.Released("")}, ""); err != nil {
+	if err := d.ownMove(stopped, stepMove{moveReleased, stopped.Released()}, "", waitingNote(note)...); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("%s is released, and goes on at %s", d.task.ID(), stopped.Then.Name()), nil
+	did = fmt.Sprintf("%s is released, and goes on at %s", d.task.ID(), stopped.Then.Name())
+	if p, err = d.current(); err != nil {
+		return did, nil
+	}
+	return did + notesAtRelease(p), nil
 }

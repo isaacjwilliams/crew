@@ -100,10 +100,12 @@ func (t *callTranscript) newCall(heading string) {
 	t.add("", entry{text: heading, style: callHeading})
 }
 
-// crewSaid adds lines of crew's own.
-func (t *callTranscript) crewSaid(text string) {
-	for line := range strings.Lines(text) {
-		t.add("", entry{text: "crew: " + line, style: crewsLines})
+// crewSaid adds texts of crew's own, a line at a time.
+func (t *callTranscript) crewSaid(texts ...string) {
+	for _, text := range texts {
+		for line := range strings.Lines(text) {
+			t.add("", entry{text: "crew: " + line, style: crewsLines})
+		}
 	}
 }
 

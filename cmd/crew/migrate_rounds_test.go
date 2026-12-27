@@ -145,7 +145,7 @@ func TestMigrateRoundsNamesWhatItCantRecord(t *testing.T) {
 		"### Round 1 — 2026-10-02 09:00 (PR #7)\n- [ ] CI failed on aaa1111\n": {
 			"round 1: a round's red CI needs its head and its checks"},
 		"### Round 1 — 2026-10-02 09:00 (PR #7)\nNothing crew wrote.\n": {
-			"round 1: a round holds comments, review requests, red CI or a conflict"},
+			"round 1: a round holds comments, review requests, red CI, a conflict or notes"},
 		"### Round 1 — 2026-10-02 09:00 (PR #7)\n" + ci + "### Round 1 — 2026-10-02 10:00 (PR #7)\n" + ci: {
 			"round 1 comes twice"},
 		"### Round 1 — 2026-10-02 09:00 (PR #7)\n" + ci + "### Round 3 — 2026-10-02 10:00 (PR #7)\n" + ci: {

@@ -16,6 +16,9 @@ func withUserTask(t *testing.T) (testCrew, Task, gitRepo) {
 	t.Helper()
 	f, task, sha := prTask(t)
 	f.recordAll(t, task, sha)
+	if err := task.InsertBefore("## Log", roundsHeading+"\n"); err != nil {
+		t.Fatal(err)
+	}
 	f.enter(t, task, worker.WithUser{})
 	return f, task, gitRepo{t, f.worktree()}
 }
@@ -27,7 +30,8 @@ func commented(t *testing.T, task Task, number int, comments ...UserComment) {
 }
 
 // repliesTo are replies to the conversation comments with these IDs.
-func repliesTo(ids ...string) (replies []worker.Reply) {
+func repliesTo(ids ...string) []worker.Reply {
+	replies := []worker.Reply{} // a return's list, never null
 	for _, id := range ids {
 		replies = append(replies, worker.Reply{Comment: "comment " + id, Text: "Done for " + id + "."})
 	}
@@ -41,14 +45,19 @@ func replying(ids ...string) func() string {
 }
 
 // The call is told each comment's name, which tells apart two that share an ID,
-// and the comment as its round lists it.
+// and the comment as its round lists it. A note the lead passed on has no name to
+// reply to.
 func TestCommentsTold(t *testing.T) {
 	task := newTestCrew(t, "git").task(t)
+	if got, err := commentsTold(task); got != "None." || err != nil {
+		t.Errorf("with no comments in hand, the call is told %q, %v; want None.", got, err)
+	}
 	commented(t, task, 1,
 		UserComment{Kind: reviewSummary, ID: "9", State: "approved"},
 		UserComment{Kind: inlineComment, ID: "9", Path: "a.go", Line: 3, URL: "u9", Text: "Rename it.\nIt's vague."},
 		UserComment{Kind: inlineComment, ID: "11", Path: "a.go", Line: 3, Thread: "9", URL: "u11", Text: "Or drop it."},
-		convo("10", "Why?"))
+		convo("10", "Why?"),
+		UserComment{Kind: passedOn, ID: "1", Text: "Ship it soon."})
 	add(t, task, Record{Payload: &Stepped{Step: "answering", Move: "Comments", Round: 1}})
 
 	got, err := commentsTold(task)
@@ -58,7 +67,8 @@ func TestCommentsTold(t *testing.T) {
 	want := "- `review 9`: review 9 (approved)\n" +
 		"- `inline comment 9`: `a.go:3` — comment 9 — [link](u9)\n  > Rename it.\n  > It's vague.\n" +
 		"- `inline comment 11`: `a.go:3` — comment 11 (in thread 9) — [link](u11)\n  > Or drop it.\n" +
-		"- `comment 10`: comment 10 — [link](u10)\n  > Why?"
+		"- `comment 10`: comment 10 — [link](u10)\n  > Why?\n" +
+		"- note 1 — not on GitHub, so there's nothing to react or reply to\n  > Ship it soon."
 	if got != want {
 		t.Errorf("the call is told\n%s\nwant\n%s", got, want)
 	}
@@ -67,10 +77,8 @@ func TestCommentsTold(t *testing.T) {
 // crew reacts 👀 as the call starts, so the prompt takes that off the worker, whose
 // profile asks for it.
 func TestTheAnsweringPromptLeavesEyesToCrew(t *testing.T) {
-	prompt, err := stepPrompt(newTestCrew(t, "git").task(t), worker.Answering{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	f := newTestCrew(t, "git")
+	prompt := f.stepPrompt(t, f.task(t), worker.Answering{})
 	for _, want := range []string{"It reacts 👀 to the comments below", "don't react 👀 yourself"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("Answering's prompt lacks %q", want)
@@ -128,7 +136,7 @@ func wantAnswered(t *testing.T, task Task, want ...[]string) {
 }
 
 // The comments in hand are a conversation comment and an inline one that share
-// an ID. Findings 1.1 and 1.2 are left for the user, who decided 1.2, and 2.1 repeats it.
+// an ID, and a note the lead passed on, which needs no reply. Findings 1.1 and 1.2 are left for the user, who decided 1.2, and 2.1 repeats it.
 func TestCheckAnswered(t *testing.T) {
 	decided := leftForUser("a race")
 	decided.decision = "take it"
@@ -143,7 +151,9 @@ func TestCheckAnswered(t *testing.T) {
 		"one, to the ID of both": {worker.Answered{Replies: repliesTo("5")}, []string{"it has no reply to inline comment 5"}},
 		"two to one comment":     {worker.Answered{Replies: append(repliesTo("5"), both...)}, []string{"it replies to comment 5 more than once"}},
 		"one to another comment": {worker.Answered{Replies: append(repliesTo("99"), both...)},
-			[]string{`it replies to "comment 99", which isn't the name of a comment this step was given`}},
+			[]string{`it replies to "comment 99", which isn't the name of a comment that needs a reply`}},
+		"one to words a lead passed on": {worker.Answered{Replies: append([]worker.Reply{{Comment: "note 1", Text: "Done."}}, both...)},
+			[]string{`it replies to "note 1", which isn't the name of a comment that needs a reply`}},
 		"an empty one": {worker.Answered{Replies: []worker.Reply{{Comment: "comment 5", Text: " "}, inline}},
 			[]string{"its reply to comment 5 is empty (text)"}},
 		"a decision crew can't record": {worker.Answered{Replies: both, Decided: deciding(" ", "1.1")},
@@ -160,7 +170,7 @@ func TestCheckAnswered(t *testing.T) {
 			var records testRecords
 			records.raised(t, []testFinding{leftForUser("a leak"), decided}, []testFinding{stillOpen("1.2")})
 			records = append(records,
-				Record{Payload: &Round{Number: 1, Comments: []UserComment{convo("5", "Why?"), {Kind: inlineComment, ID: "5", Path: "a.go", Text: "Rename it."}}}},
+				Record{Payload: &Round{Number: 1, Comments: []UserComment{convo("5", "Why?"), {Kind: inlineComment, ID: "5", Path: "a.go", Text: "Rename it."}, {Kind: passedOn, ID: "1", Text: "Ship it soon."}}}},
 				Record{Payload: &Stepped{Step: "answering", Move: "Comments", Round: 1}})
 			wantRefusal(t, checkAnswered(driver{}, records, c.result), c.whys...)
 		})
@@ -254,18 +264,116 @@ func TestEachRoundOfCommentsIsAnsweredOnce(t *testing.T) {
 	})
 }
 
-// crew has no way to answer a note the lead passed on yet, so it makes no call
-// for a round that holds one, and says so.
-func TestARoundWithALeadsNoteIsNotAnsweredYet(t *testing.T) {
+// A driver writes the rounds that the one before it recorded but couldn't write into the
+// task file, also for a task with no PR, which crew feedback refuses.
+func TestADriverWritesTheRoundsLeftUnwritten(t *testing.T) {
 	f, task, _ := withUserTask(t)
-	commented(t, task, 1, convo("5", "Why?"), UserComment{Kind: leadNote, ID: "1", Text: "Ship it soon."})
-	a := takingTurns(t, replying("5"))
-	err := f.drive(task, a, stepPrompt)
-	if want := "can't run " + testTask + "'s step answering yet for a round that holds a note the lead passed on"; err == nil || !strings.Contains(err.Error(), want) {
-		t.Errorf("the driver says %v, want it to hold %q", err, want)
+	f.set(t, task, "pr", "", "pr_mode", "none")
+	note := add(t, task, Record{Payload: &FollowedUp{Note: testNote}})
+	add(t, task, Record{Payload: &Round{Number: 1, Notes: []string{note.ID}}})
+	add(t, task, Record{Payload: &Stepped{Step: "answering", Move: "Comments", Round: 1}})
+	f.driveTurns(t, task, takingTurns(t, replying()))
+	if text := contents(t, task.Doc); strings.Count(text, "### Round 1 ") != 1 {
+		t.Errorf("the task file holds\n%s\nwant round 1 in it, once", text)
 	}
-	if len(a.started) != 0 {
-		t.Errorf("crew made the calls %+v, want none", a.started)
+}
+
+// noteTo sends the task's worker words with crew followup, or with crew send-back
+// when sentBack, as each is to do once a driver runs the task.
+func (f testCrew) noteTo(t *testing.T, task Task, sentBack bool, words string) {
+	t.Helper()
+	if !sentBack {
+		wantSaid(t, f.steerNow(task, watched(t), doNote, words), "the note goes to "+task.ID()+"'s worker now")
+		return
+	}
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.sendBackToDriver(p, task, words); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A note to a task that's handed over, the lead's own or the user's words sent back
+// through the lead, starts a driver at once. One call answers it, with nothing on
+// GitHub, and the task is handed over again: once its evidence is gathered on the new
+// head when the call committed something. The next driver has nothing to do.
+func TestANoteToAHandedOverTaskIsAnsweredInARound(t *testing.T) {
+	for name, c := range map[string]struct {
+		sentBack, commits, noPR bool
+		steps                   []string
+	}{
+		"the lead's own":                {steps: []string{"answering 1", "handing-over", "with-user"}},
+		"the lead's own, with a commit": {commits: true, steps: []string{"answering 1", "handing-over", "gathering-evidence", "handing-over", "with-user"}},
+		"the lead's own, with no PR":    {noPR: true, steps: []string{"answering 1", "handing-over", "with-user"}},
+		"sent back":                     {sentBack: true, steps: []string{"answering 1", "handing-over", "with-user"}},
+		"sent back, with a commit":      {sentBack: true, commits: true, steps: []string{"answering 1", "handing-over", "gathering-evidence", "handing-over", "with-user"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, wt := withUserTask(t)
+			if c.noPR {
+				f.set(t, task, "pr", "", "pr_mode", "none")
+			}
+			wantReactions, started := f.watchReactions(t), recordSteps(t)
+			f.fakes.gh.Login = "isaac"
+			f.fakes.ran = nil
+
+			f.noteTo(t, task, c.sentBack, testNote)
+			waitUntil(t, "the note started a driver", func() bool { return slices.Contains(started(), "drive "+task.ID()) })
+			a := takingTurns(t, func() string {
+				if c.commits {
+					wt.commit("Mind the gap", "b.go", "package a\n")
+				}
+				return replying()()
+			}, func() string { return gathers(checked(wt.git("rev-parse", "HEAD")))() })
+			f.driveTurns(t, task, a)
+			calls := len(a.started)
+			f.driveTurns(t, task, a)
+
+			if len(a.started) != calls {
+				t.Errorf("the next driver made %d more call(s), want none", len(a.started)-calls)
+			}
+			if prompt := a.started[0].Prompt; strings.Count(prompt, testNote) != 1 {
+				t.Errorf("the call is told the note %d times, want once:\n%s", strings.Count(prompt, testNote), prompt)
+			}
+			wantAnswered(t, task, []string{})
+			wantSteps(t, task, c.steps...)
+			wantReactions()
+			if got := f.fakes.gh.Comments; len(got) != 0 {
+				t.Errorf("the PR holds the comments %+v, want none", got)
+			}
+			if c.noPR {
+				for _, ran := range f.fakes.ran {
+					if strings.HasPrefix(ran, "gh ") {
+						t.Errorf("crew ran %q for a task with no PR", ran)
+					}
+				}
+			}
+		})
+	}
+}
+
+// A note that waits beside the user's comments is answered by the same call as they
+// are. They get their replies and reactions, and it gets none.
+func TestANoteBesideCommentsIsAnsweredInTheirCall(t *testing.T) {
+	for name, sentBack := range map[string]bool{"the lead's own": false, "sent back": true} {
+		t.Run(name, func(t *testing.T) {
+			f, task, _ := commentedPR(t)
+			wantReactions := f.watchReactions(t)
+			recordSteps(t)
+			f.noteTo(t, task, sentBack, testNote)
+			a := takingTurns(t, returningAnswers)
+			f.driveTurns(t, task, a)
+			f.driveTurns(t, task, a)
+
+			if len(a.started) != 1 || !strings.Contains(a.started[0].Prompt, testNote) || !strings.Contains(a.started[0].Prompt, "Rename it.") {
+				t.Errorf("crew made the calls %+v, want one, told the note and the comments", a.started)
+			}
+			wantSteps(t, task, "answering 2", "handing-over", "with-user")
+			f.wantPosted(t, allPosted...)
+			wantReactions("EYES PRR_7", "EYES PRRC_9", "EYES PRRC_11", "EYES IC_10")
+		})
 	}
 }
 

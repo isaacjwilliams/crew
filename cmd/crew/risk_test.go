@@ -52,3 +52,21 @@ func TestRisksMatchLedgerDoc(t *testing.T) {
 		t.Errorf("risk tiers in LEDGER.md %q, in crew %q", documented, known)
 	}
 }
+
+// The sentence crew writes in a PR's Risk section is one of those the PR body's
+// template gives workers to write.
+func TestPRLineIsOneOfTheTemplates(t *testing.T) {
+	template, err := os.ReadFile("../../templates/pr-body.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	given := strings.Join(strings.Fields(string(template)), " ")
+	for _, r := range risks {
+		if line := strings.TrimSuffix(r.PRLine(), "."); !strings.Contains(given, `"`+line+`"`) {
+			t.Errorf("templates/pr-body.md doesn't give %q", line)
+		}
+	}
+	if got, want := Risk("").PRLine(), "No risk tier: read the diff."; got != want {
+		t.Errorf("a task with no tier gets %q, want %q", got, want)
+	}
+}

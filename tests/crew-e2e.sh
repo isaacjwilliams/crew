@@ -19,13 +19,15 @@ git init -q --bare "$SB/home.git" && git -C "$L" remote add origin "$SB/home.git
 export CREW_HOST=tower
 echo tower >"$L/host" && git -C "$L" add host && git -C "$L" commit -qm "host: tower" && git -C "$L" push -q
 echo crew-tick.timer >"$HOME/systemctl-enabled"
-# Waits up to 5 seconds for origin to have every commit the home has.
+# Waits up to 5 seconds for origin to have every commit the home has. It reads the home's main, not
+# HEAD: a rebase checks out origin's main first, so HEAD matches it for a moment with nothing pushed.
+# When the wait runs out, it says whether a push is still running, and what the pushes logged.
 pushed() {
-  local _
-  for _ in $(seq 1 50); do
-    [[ $(git -C "$L" rev-parse @) == "$(git --git-dir="$SB/home.git" rev-parse main)" ]] && return 0
-    sleep 0.1
-  done
+  wait_for '[[ $(git -C "$L" rev-parse main) == "$(git --git-dir="$SB/home.git" rev-parse main)" ]]' && return 0
+  local push="no push is running"
+  flock -n "$L/.crew-push.lock" true || push="a push is still running"
+  printf '  origin lacks commits of the home after 5 seconds, and %s. logs/push.log ends:\n' "$push"
+  tail -n 20 "$L/logs/push.log" | sed 's/^/    /'
   return 1
 }
 export PATH="$L/bin:$PATH"
@@ -423,7 +425,7 @@ check "a ledger push leaves the home's git config alone, so crew tick always fin
 # A slow push: origin's hook says it has been reached, then waits for the test to let it go. If nothing
 # lets it go within 10 seconds it leaves a note, so the check can't pass on a push that has already ended.
 # While the hook waits the push is still running, so the check looks at .crew.lock and .crew-tick.lock then.
-# The test never probes .crew-push.lock: a starting background push would find it taken and leave its push to the probe.
+# This check never probes .crew-push.lock: a starting background push would find it taken and leave its push to the probe.
 cat >"$SB/home.git/hooks/pre-receive" <<HOOK
 #!/bin/sh
 touch "$SB/push-reached-origin"
@@ -441,6 +443,11 @@ git clone -q "$SB/home.git" "$SB/home2"
 (cd "$SB/home2" && mkdir -p reports && echo "from the other clone" >reports/note.md && git add reports && git commit -qm "a note" && git push -q origin main)
 crew set 1 title "Saved search filters, kept" >/dev/null
 check "a commit pushed from elsewhere is rebased in, and the ledger still reaches origin" 'pushed && [[ -f $L/reports/note.md && $(git -C "$L" log -2 --format=%s) == *"set 001-saved-search-filters title"*"a note"* ]]'
+# A rebase starts by putting HEAD on origin's main, with the home's commits still to replay. Set that
+# state up by hand, in the other clone, where no background push can act on it. Then have pushed look once.
+git -C "$SB/home2" pull -q && git -C "$SB/home2" commit -q --allow-empty -m "not pushed" && git -C "$SB/home2" checkout -q --detach HEAD~1
+check "waiting for a push doesn't count a HEAD on origin's main while the home's main is ahead" \
+  '(L=$SB/home2; wait_for() { eval "$1"; }; ! pushed >/dev/null 2>&1)'
 git -C "$L" remote set-url origin "$SB/nowhere.git"; crew log 1 "made while origin is out of reach" >/dev/null
 wait_for 'grep -q nowhere "$L/logs/push.log"'; flock "$L/.crew-push.lock" true   # until the background push has given up
 check "a push that fails in the background gives up and leaves the commit" '[[ $(git -C "$L" rev-parse @) != "$(git --git-dir="$SB/home.git" rev-parse main)" ]] && grep -q nowhere "$L/logs/push.log"'

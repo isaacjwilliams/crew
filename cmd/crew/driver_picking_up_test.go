@@ -56,8 +56,10 @@ func (f testCrew) freshCallsPrompt(t *testing.T, task Task, step worker.Caller, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := driver{Crew: f.Crew, task: task, prompt: testStepPrompt}
-	told, err := d.callPrompt(recordsAfter(t, task, 0), step, Called{Session: "a new session", Worker: true, Fresh: true, Head: head}, tried)
+	d, records := driver{Crew: f.Crew, task: task, prompt: testStepPrompt}, recordsAfter(t, task, 0)
+	called := Called{Session: "a new session", Worker: true, Fresh: true, Head: head}
+	called.Notes = notesFor(records, called)
+	told, err := d.callPrompt(records, step, called, tried)
 	if err != nil {
 		t.Fatal(err)
 	}

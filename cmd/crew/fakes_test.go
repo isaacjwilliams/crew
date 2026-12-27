@@ -250,11 +250,12 @@ func (f testCrew) setting(t *testing.T, line string) {
 // branch on origin, as a push from another machine, or a suggestion applied on
 // GitHub, would. git fast-import makes it in origin itself, in one process: a
 // clone, a commit and a push take a dozen, and starting processes is what's
-// slow on a Mac.
+// slow on a Mac. Its subject names the branch: crew takes two commits with the same
+// subject, author and second, on the parent's branch and the task's say, for copies.
 func (f testCrew) pushFromElsewhere(t *testing.T, branch string, files ...string) {
 	t.Helper()
 	// ^0 is the branch's tip as it is before this commit.
-	commit := "commit refs/heads/" + branch + "\ncommitter t <t@t> now\n" + importData("from elsewhere") + "from refs/heads/" + branch + "^0\n"
+	commit := "commit refs/heads/" + branch + "\ncommitter t <t@t> now\n" + importData("from elsewhere to "+branch) + "from refs/heads/" + branch + "^0\n"
 	for i := 0; i < len(files); i += 2 {
 		commit += "M 100644 inline " + files[i] + "\n" + importData(files[i+1])
 	}
@@ -890,7 +891,7 @@ type fakeGH struct {
 	// Refuses is what gh says as it fails to post body as a comment, "" when
 	// GitHub takes it. nil takes every one.
 	Refuses func(body string) string
-	// Posted runs once a comment is posted, before gh says so.
+	// Posted runs once a comment is posted or edited, before gh says so.
 	Posted    func()
 	NoEdits   bool     // gh pr edit fails, of a body or a base, as for an account that can't edit the PR
 	Reactions []string // each reaction crew added, as "EYES IC_5": its content and its comment's node ID
@@ -902,6 +903,9 @@ type fakeGH struct {
 	// RerunFails has gh run rerun fail: "refused" by GitHub, or with its answer
 	// "lost" though GitHub took it.
 	RerunFails string
+	// CreateFails has gh pr create fail: with what GitHub says as it refuses, or with
+	// its answer "lost" though GitHub opened the PR.
+	CreateFails string
 }
 
 // fakeComment is a conversation comment, a review or an inline comment as the
@@ -967,11 +971,13 @@ type fakePR struct {
 	// PR named by its number alone is named within its repository.
 	Repo           string
 	State          string // OPEN, MERGED or CLOSED
+	Fork           bool   // its branch is a fork's
 	Draft          bool
+	Title          string
 	ReviewDecision string   // APPROVED, CHANGES_REQUESTED, …
-	Base           string   // as the last `gh pr edit --base` set it
+	Base           string   // as gh pr create or the last `gh pr edit --base` set it
 	Mergeable      string   // MERGEABLE, CONFLICTING or UNKNOWN
-	Body           string   // as the last `gh pr edit --body-file -` wrote it
+	Body           string   // as gh pr create or the last `gh pr edit --body-file -` wrote it
 	Head           string   // the head commit's SHA
 	Failed         []string // the checks that finished red on the head
 }
@@ -1024,6 +1030,19 @@ func (g *fakeGH) run(args []string, dir string, stdin io.Reader, stdout, stderr 
 		}
 		return true, nil
 	}
+	if made, ok := match(args, "pr", "create", "--draft", "--head", "*", "--base", "*", "--title", "*", "--body-file", "-"); ok {
+		return true, g.createPR(made[0], made[1], made[2], dir, stdin, stdout, stderr)
+	}
+	if head, ok := match(args, "pr", "list", "--head", "*", "--state", "open", "--json", "url,isCrossRepository",
+		"--jq", "map(select(.isCrossRepository | not)) | .[0].url // empty"); ok {
+		for _, pr := range g.PRs {
+			if pr.Branch == head[0] && pr.State == "OPEN" && !pr.Fork {
+				fmt.Fprintln(stdout, pr.URL)
+				break
+			}
+		}
+		return true, nil
+	}
 	branch, list := match(args, "pr", "list", "--head", "*", "--state", "all", "--json", "url", "--jq", ".[0].url // empty")
 	view, viewing := match(args, "pr", "view", "*", "--json", "*")
 	browse, browsing := match(args, "pr", "view", "*", "--web")
@@ -1062,6 +1081,40 @@ func (g *fakeGH) run(args []string, dir string, stdin io.Reader, stdout, stderr 
 		return true, fakeExit(1)
 	}
 	return true, nil
+}
+
+// createPR opens a draft PR from head, a branch of the repo dir is a clone of, as
+// GitHub does: at the commit origin has it at, and only into a branch origin has.
+func (g *fakeGH) createPR(head, base, title, dir string, stdin io.Reader, stdout, stderr io.Writer) error {
+	body, err := io.ReadAll(stdin)
+	if err != nil {
+		return err
+	}
+	refuse := func(why string) error {
+		fmt.Fprintln(stderr, "pull request create failed: "+why)
+		return fakeExit(1)
+	}
+	onOrigin := func(branch string) string {
+		out, _ := git(dir, "ls-remote", "origin", "refs/heads/"+branch)
+		sha, _, _ := strings.Cut(out, "\t")
+		return sha
+	}
+	switch {
+	case g.CreateFails != "" && g.CreateFails != "lost":
+		return refuse(g.CreateFails)
+	case onOrigin(head) == "":
+		return refuse("GraphQL: Head sha can't be blank, Head ref must be a branch (createPullRequest)")
+	case onOrigin(base) == "":
+		return refuse("GraphQL: Base ref must be a branch (createPullRequest)")
+	}
+	url := fmt.Sprintf("https://github.com/o/r/pull/%d", 100+len(g.PRs))
+	g.PRs = append(g.PRs, fakePR{URL: url, Branch: head, State: "OPEN", Draft: true, Title: title, Base: base, Body: string(body), Head: onOrigin(head)})
+	if g.CreateFails == "lost" {
+		fmt.Fprintln(stderr, "unexpected EOF")
+		return fakeExit(1)
+	}
+	fmt.Fprintln(stdout, url)
+	return nil
 }
 
 // fields is the JSON `gh pr view --json <names>` prints: those fields only.
@@ -1195,7 +1248,7 @@ func (g *fakeGH) runAPI(args []string, stdin io.Reader, stdout, stderr io.Writer
 		return true, g.post(took[0], stdin, stderr)
 	}
 	if took, ok := match(args, "api", "--silent", "--method", "PATCH", "*", "-F", "body=@-"); ok {
-		return true, g.edit(took[0], stdin)
+		return true, g.edit(took[0], stdin, stderr)
 	}
 	if _, ok := match(args, "api", "user", "--jq", ".login"); ok {
 		fmt.Fprintln(stdout, g.Login)
@@ -1252,36 +1305,55 @@ func (g *fakeGH) runAPI(args []string, stdin io.Reader, stdout, stderr io.Writer
 	}
 	if took, ok := match(args, "api", "--silent", "--method", "PATCH", "*", "-f", "*"); ok {
 		body, _ := strings.CutPrefix(took[1], "body=")
-		return true, g.edit(took[0], strings.NewReader(body))
+		return true, g.edit(took[0], strings.NewReader(body), stderr)
 	}
 	return false, nil
 }
 
 // edit has the conversation comment at endpoint say what text holds.
-func (g *fakeGH) edit(endpoint string, text io.Reader) error {
-	read, err := io.ReadAll(text)
-	_, id, _ := strings.Cut(endpoint, "/issues/comments/")
-	for i := range g.Comments {
-		if fmt.Sprint(g.Comments[i].ID) == id {
-			g.Comments[i].Body = string(read)
-		}
-	}
-	return err
-}
-
-// post posts the comment text holds at endpoint: the conversation's, or the
-// replies to an inline comment. GitHub takes no more than 65,536 characters.
-func (g *fakeGH) post(endpoint string, text io.Reader, stderr io.Writer) error {
-	read, err := io.ReadAll(text)
+func (g *fakeGH) edit(endpoint string, text io.Reader, stderr io.Writer) error {
+	body, said, err := g.takes(text)
 	if err != nil {
 		return err
 	}
-	body, said := string(read), ""
+	_, id, _ := strings.Cut(endpoint, "/issues/comments/")
+	i := slices.IndexFunc(g.Comments, func(c fakeComment) bool { return fmt.Sprint(c.ID) == id })
+	if i < 0 {
+		said = "gh: Not Found (HTTP 404)"
+	}
+	if said != "" {
+		fmt.Fprintln(stderr, said)
+		return fakeExit(1)
+	}
+	g.Comments[i].Body = body
+	if g.Posted != nil {
+		g.Posted()
+	}
+	return nil
+}
+
+// takes reads the body of a comment from text, and what gh says when GitHub won't
+// take it, "" when it does. GitHub takes no more than 65,536 characters.
+func (g *fakeGH) takes(text io.Reader) (body, said string, err error) {
+	read, err := io.ReadAll(text)
+	if err != nil {
+		return "", "", err
+	}
 	if g.Refuses != nil {
-		said = g.Refuses(body)
+		said = g.Refuses(string(read))
 	}
 	if utf8.RuneCount(read) > 65536 {
 		said = "gh: Validation Failed (HTTP 422)"
+	}
+	return string(read), said, nil
+}
+
+// post posts the comment text holds at endpoint: the conversation's, or the
+// replies to an inline comment.
+func (g *fakeGH) post(endpoint string, text io.Reader, stderr io.Writer) error {
+	body, said, err := g.takes(text)
+	if err != nil {
+		return err
 	}
 	posted := fakeComment{ID: 100 + len(g.Comments) + len(g.Inline), Login: g.Login, Body: body, At: time.Now()}
 	_, thread, inThread := strings.Cut(endpoint, "/comments/")

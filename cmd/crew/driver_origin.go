@@ -58,9 +58,9 @@ func waitOn(out []byte, err error) wait { return originWait(whatGitSaid(string(o
 // syncWithOrigin brings crew's clone of the evidence repo, and the task's
 // branch when it's the driver's to move, level with origin, as far as it can.
 // The driver does this before its first step and whenever it exits, and in
-// between after it picks up a call and before one settles a conflict. Whatever
-// stops it, a wait or another error, holds up no step: it goes in drive.log, and
-// the next driver tries again.
+// between after it picks up a call, after it makes a missing worktree and before a
+// call settles a conflict. Whatever stops it, a wait or another error, holds up no
+// step: it goes in drive.log, and the next driver tries again.
 //
 // Until a conflict is settled, only the branch as crew found it goes to origin:
 // what a call has made of it since may be a resolution crew refused.
@@ -68,12 +68,7 @@ func (d driver) syncWithOrigin() {
 	// When current fails, the branch stays as it is, and the driver's first step
 	// reports why.
 	if p, err := d.current(); err == nil && d.branchIsTheDrivers(p) {
-		if conflict := unsettledConflict(p.step); conflict != nil {
-			err = d.workBeforeConflictOnOrigin(*conflict)
-		} else {
-			err = d.branchOnOrigin()
-		}
-		d.noteWait("the branch isn't level with origin", err)
+		d.noteWait("the branch isn't level with origin", d.syncBranch(unsettledConflict(p.step)))
 	}
 	d.noteWait("the evidence clone isn't on origin", d.evidenceOnOrigin())
 }
@@ -82,8 +77,9 @@ func (d driver) syncWithOrigin() {
 // question or a stop holds it there. It's nil when there's none.
 func unsettledConflict(step worker.Step) *worker.Conflict {
 	switch s := step.(type) {
-	case worker.Resolving:
-		return &s.Conflict
+	case worker.Settling:
+		c := s.ToSettle()
+		return &c
 	case worker.Blocked:
 		return unsettledConflict(s.Then)
 	case worker.Stopped:
@@ -93,14 +89,25 @@ func unsettledConflict(step worker.Step) *worker.Conflict {
 }
 
 // branchIsTheDrivers says whether the driver may move the task's branch, here
-// or on origin, with the task at p. A spike's stays off origin. Once a task is over, its last move
-// made or not, its branch is no longer crew's: GitHub deletes a merged PR's
-// branch, and a push would bring it back. Nor is a branch the driver's while the
-// last call has no end on record, since what the call started may still be
-// working in the worktree: only picking up a call made on another host, which
-// works in no worktree here, fast-forwards it then (fastForwardForMovedCall).
+// or on origin, with the task at p. A spike's stays off origin. Once a task is
+// over, its last move made or not, its branch is no longer crew's: GitHub deletes
+// a merged PR's branch, and a push would bring it back. Nor is a branch the
+// driver's while the last call has no end on record, since what the call started
+// may still be working in the worktree: only picking up a call made on another
+// host, which works in no worktree here, fast-forwards it then
+// (fastForwardForMovedCall).
+// While a restack crew was stopped in is open, the branch stays put until the
+// worktree is finished and on a branch: crew checks the restack's record first
+// (checkStoppedRestack).
 func (d driver) branchIsTheDrivers(p taskPlace) bool {
-	return p.open == nil && d.crewsBranch(p)
+	if p.open != nil || !d.crewsBranch(p) {
+		return false
+	}
+	if _, restacking := openRestack(p.records); !restacking {
+		return true
+	}
+	project, err := d.loadProject(d.task.Project())
+	return err == nil && d.hasFinishedWorktree(project, p.records) && !detached(d.task.Worktree())
 }
 
 // crewsBranch says whether the task's branch is crew's to move with the task at
@@ -148,42 +155,18 @@ func (d driver) fastForwardForMovedCall(p taskPlace, started string) string {
 //     found it, so a push made since is never lost.
 //
 // A git command that fails is a wait too.
-func (d driver) branchOnOrigin() error {
-	if err := d.fetch(); err != nil {
-		return err
-	}
-	if err := d.catchUp(); err != nil {
-		return err
-	}
-	return d.pushBranch()
-}
+func (d driver) branchOnOrigin() error { return d.syncBranch(nil) }
 
-// workBeforeConflictOnOrigin brings origin's branch up to the commit the task's
-// branch was at when crew came to the conflict c, after a fetch. While the branch
-// here is still at that commit, it goes to origin as any other does (pushBranch).
-// Once a call has moved it, crew only adds commits to origin's branch: one at a
-// commit they don't build on may be where a person settled the conflict, so it stays
-// as it is.
-func (d driver) workBeforeConflictOnOrigin(c worker.Conflict) error {
+// syncBranch is branchOnOrigin for a branch that may hold a conflict nobody has
+// settled yet: then crew pushes only the work from before it (toPush).
+func (d driver) syncBranch(unsettled *worker.Conflict) error {
 	if err := d.fetch(); err != nil {
 		return err
 	}
 	if err := d.catchUp(); err != nil {
 		return err
 	}
-	wt, branch, was := d.task.Worktree(), d.task.Branch(), string(c.Was)
-	here, there, err := tips(wt, branch)
-	switch {
-	case err != nil:
-		return err
-	case here == was:
-		return d.pushBranch()
-	case there == "" || holds(wt, was, there):
-		return d.pushCommit(wt, branch, was, there)
-	case there == here || holds(wt, there, was):
-		return nil
-	}
-	return originWait(fmt.Sprintf("origin's %s is at %s, and the branch was at %s when crew came to the conflict: crew leaves origin's as it is until the conflict is settled", branch, there, was))
+	return d.push(unsettled)
 }
 
 // fetch brings origin's branches here as they are now, and drops the ones origin
@@ -331,32 +314,84 @@ func waitIfDiverged(wt, branch, here, there string) error {
 
 // pushBranch pushes the task's branch when origin's, as last fetched, lacks
 // commits it has, unless the two have diverged.
-func (d driver) pushBranch() error {
-	wt, branch := d.task.Worktree(), d.task.Branch()
-	here, there, err := tips(wt, branch)
+func (d driver) pushBranch() error { return d.push(nil) }
+
+// push moves origin's copy of the task's branch to the commit toPush gives.
+func (d driver) push(unsettled *worker.Conflict) error {
+	p, err := d.loadProject(d.task.Project())
 	if err != nil {
 		return err
 	}
-	if err := waitIfDiverged(wt, branch, here, there); err != nil {
+	wt, branch := d.task.Worktree(), d.task.Branch()
+	commit, there, err := toPush(p.Repo(), branch, unsettled)
+	if err != nil {
 		return err
 	}
-	return d.pushCommit(wt, branch, here, there)
+	return d.pushCommit(wt, branch, commit, there)
+}
+
+// toPush is the commit origin's copy of a task's branch should hold, and there, the
+// one it's at as last fetched. It's the tip of the branch here, and toPush fails when
+// the two have diverged. When the two are the same commit, there's nothing to push.
+//
+// While a conflict is unsettled and a call has moved the branch, it's the commit the
+// branch was at when crew came to the conflict. Then crew only adds commits to origin's
+// branch: one at a commit they don't build on may be where a person settled the
+// conflict, so it stays as it is.
+func toPush(repo, branch string, unsettled *worker.Conflict) (commit, there string, err error) {
+	here, there, err := tips(repo, branch)
+	if err != nil {
+		return "", "", err
+	}
+	if unsettled == nil || here == string(unsettled.Was) {
+		return here, there, waitIfDiverged(repo, branch, here, there)
+	}
+	was := string(unsettled.Was)
+	switch {
+	case there == "" || holds(repo, was, there):
+		return was, there, nil
+	case there == here || holds(repo, there, was): // origin has that work already
+		return there, there, nil
+	}
+	return "", "", originWait(fmt.Sprintf("origin's %s is at %s, and the branch was at %s when crew came to the conflict: crew leaves origin's as it is until the conflict is settled", branch, there, was))
+}
+
+// hasWorkToPush says whether crew has commits to push of the task at place, going by
+// origin's branches as last fetched. It's false when something else is in the way of
+// the push: syncWithOrigin says what.
+func (d driver) hasWorkToPush(p *Project, place taskPlace) bool {
+	if !d.branchIsTheDrivers(place) {
+		return false
+	}
+	commit, there, err := toPush(p.Repo(), d.task.Branch(), unsettledConflict(place.step))
+	return err == nil && !holds(p.Repo(), there, commit)
 }
 
 // pushCommit moves origin's copy of branch, the task's when its caller read it
 // and at there as last fetched, to commit, unless it holds commit already. commit
 // needn't be on the branch here yet. It pushes nothing once the task is over,
 // which it may be since its caller looked: a fetch or a merge can take long.
+//
+// The push runs in wt, the task's worktree, and waits until that's finished: the
+// repo's pre-push hooks check the code they run beside, and may need what the setup
+// makes.
 func (d driver) pushCommit(wt, branch, commit, there string) error {
-	if holds(wt, there, commit) {
+	p, err := d.loadProject(d.task.Project())
+	if err != nil {
+		return err
+	}
+	if holds(p.Repo(), there, commit) {
 		return nil
 	}
 	if err := d.refuseIfOver(); err != nil {
 		return err
 	}
-	p, err := d.loadProject(d.task.Project())
+	records, err := d.task.Records()
 	if err != nil {
-		return err
+		return fail("%v", err)
+	}
+	if !d.hasFinishedWorktree(p, records) {
+		return worktreeWait(fmt.Sprintf("%s has commits origin lacks, which wait for the task's worktree: crew pushes only from there, and it isn't here, or its setup hasn't finished", branch))
 	}
 	var said bytes.Buffer
 	if err := d.forcePush(p, d.task, wt, branch, commit, there, &said); err != nil {

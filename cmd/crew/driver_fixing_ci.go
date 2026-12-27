@@ -176,12 +176,7 @@ func (d driver) settleRedCI(r worker.CIExplained) error {
 	if err != nil {
 		return err
 	}
-	me, err := d.gh("api", "user", "--jq", ".login")
-	if err != nil {
-		return err
-	}
-	conversation := "repos/{owner}/{repo}/issues/" + d.task.PRNumber() + "/comments"
-	onPR, err := d.ghList(conversation)
+	onPR, me, err := d.readConversation()
 	if err != nil {
 		return err
 	}
@@ -189,7 +184,7 @@ func (d driver) settleRedCI(r worker.CIExplained) error {
 		// It's there: checkCIExplained refuses a return that leaves a red commit out.
 		c := r.Commits[slices.IndexFunc(r.Commits, func(c worker.RedCommit) bool { return c.Commit == ci.Head })]
 		posted := markedComment(onPR, me, ciSummaryMarker(ci.Head))
-		if err := d.postCIComment(conversation, posted, ci, strings.TrimSpace(c.Why), d.doneAbout(ci, c, outcomes[ci.Head])); err != nil {
+		if err := d.postCIComment(posted, ci, strings.TrimSpace(c.Why), d.doneAbout(ci, c, outcomes[ci.Head])); err != nil {
 			return err
 		}
 		if err := d.recordCause(ci.Head, c.BranchCaused); err != nil {
@@ -215,24 +210,14 @@ func (d driver) recordCause(head string, branchCaused bool) error {
 	})
 }
 
-// postCIComment posts why CI was red on a commit and what was done about it at
-// conversation, the endpoint of the PR's comments, or edits the comment that
-// says so already: the one with the ID posted, unless that's empty. It gives up
-// on one GitHub will never take, and says so in drive.log. Any other failure is
-// a wait, which is why this isn't postOrEditComment.
-func (d driver) postCIComment(conversation, posted string, ci RedCI, why, done string) error {
+// postCIComment posts why CI was red on a commit and what was done about it on the
+// PR, or edits the comment that says so already: the one with the ID posted, unless
+// that's empty. It gives up on one GitHub will never take, and says so in drive.log.
+func (d driver) postCIComment(posted string, ci RedCI, why, done string) error {
 	body := commentBody(ciComment(ci, why, done), ciSummaryMarker(ci.Head))
-	args := []string{"api", "--silent", conversation}
-	if posted != "" {
-		args = []string{"api", "--silent", "--method", "PATCH", "repos/{owner}/{repo}/issues/comments/" + posted}
-	}
-	_, err := d.ghWithStdin(body, append(args, "-F", "body=@-")...)
-	if err == nil {
-		return nil
-	}
-	if refused := neverTaken(body, err); refused != "" {
-		d.note("crew gave up on saying on the PR why CI was red on "+ci.Head, refused)
-		return nil
+	never, err := d.postComment(d.conversation(), posted, body)
+	if never != "" {
+		d.note("crew gave up on saying on the PR why CI was red on "+ci.Head, never)
 	}
 	return err
 }

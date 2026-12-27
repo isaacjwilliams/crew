@@ -39,6 +39,7 @@ type watchedAgent struct {
 	interrupt func() error           // in place of each call's Interrupt
 	running   bool
 	left      bool // the newest call's driver died while it ran (leavesNextCall)
+	sent      int  // how many messages crew has sent into the newest call
 }
 
 type watchedCall struct {
@@ -76,7 +77,7 @@ func (a *watchedAgent) Start(spec agent.Spec) (agent.Call, error) {
 	a.started = append(a.started, spec)
 	call, err := a.Fake.Start(spec)
 	a.running = err == nil
-	a.call, a.exited = call, make(chan struct{})
+	a.call, a.exited, a.sent = call, make(chan struct{}), 0
 	return watchedCall{call, a, a.exited}, err
 }
 
@@ -102,6 +103,11 @@ func (c watchedCall) Wait() error {
 		return c.a.exit(err)
 	}
 	return err
+}
+
+func (c watchedCall) Send(text string) (string, error) {
+	c.a.sent++
+	return c.Call.Send(text)
 }
 
 func (c watchedCall) Interrupt() error {
@@ -155,7 +161,9 @@ func (c *Crew) driveWith(task Task, a agent.Agent) error {
 func testPrompt(step string) string { return "- Remember the word " + step + "." }
 
 // testStepPrompt gives a driver testPrompt as each step's own prompt.
-func testStepPrompt(_ Task, step worker.Caller) (string, error) { return testPrompt(step.Name()), nil }
+func testStepPrompt(_ *Project, _ Task, step worker.Caller) (string, error) {
+	return testPrompt(step.Name()), nil
+}
 
 // recordsAfter are the task's records but the first n.
 func recordsAfter(t *testing.T, task Task, n int) []Record {
@@ -339,7 +347,7 @@ func TestDriverRecordsACallBeforeItStarts(t *testing.T) {
 		{Role: agent.Observer, Fresh: true, Model: agent.Light, Effort: "high", Fingerprint: string(agent.Observer), Host: "here"},
 		{Role: agent.Implementer, Fresh: true, Worker: true, Model: "opus", Effort: "high", Fingerprint: string(agent.Implementer), Host: "here"},
 	}
-	if !slices.Equal(calls, want) {
+	if !reflect.DeepEqual(calls, want) {
 		t.Errorf("the calls on record are %+v, want %+v", calls, want)
 	}
 }
@@ -1291,21 +1299,26 @@ func TestDriverStartedAgainStartsTheCallItCouldntRecord(t *testing.T) {
 	}
 }
 
-// When the driver can't put the records back either, it says so too.
-func TestDriverSaysWhenItCantPutTheRecordsBack(t *testing.T) {
+// Records that the driver can neither commit nor put back stand: it takes the
+// write as made, and carries on.
+func TestDriverCarriesOnWhenItCantPutTheRecordsBack(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
-	a := watched(t, agenttest.Returns(foundOne))
+	a := watched(t, agenttest.Returns(asks)) // a question's move, after which the task waits
 	a.during = func() {
 		uncommittable["git refuses the commit"].breaks(t, f)
 		failWrite(t, task.RecordsPath(), 2) // the move's own write is the first
 	}
-	err := f.driveWith(task, a)
-	want := testTask + " goes no further: its call " + recordsAfter(t, task, 1)[0].ID +
-		" returned, but crew couldn't record the move from observing: " + uncommittable["git refuses the commit"].why +
-		"\ncrew couldn't put " + task.RecordsPath() + " back as it was: the write didn't land"
-	if err == nil || err.Error() != want {
-		t.Errorf("the driver says %v, want %s", err, want)
+	if err := f.driveWith(task, a); err != nil {
+		t.Errorf("the driver says %v, want it to make the move", err)
+	}
+	if at := lastStep(t, task); at != "blocked" {
+		t.Errorf("the task is at %s, want blocked", at)
+	}
+	want := testTask + `'s records "from observing" stand, and land with the ledger's next commit: crew couldn't commit them (` +
+		uncommittable["git refuses the commit"].why + "), nor put " + task.RecordsPath() + " back as it was (the write didn't land)"
+	if len(f.warnings) == 0 || f.warnings[0] != want {
+		t.Errorf("the driver warned %q, want %s first", f.warnings, want)
 	}
 }
 
@@ -1468,10 +1481,10 @@ func TestReadingOfASecurityReview(t *testing.T) {
 
 func TestDriverRefusesAStepItCantRun(t *testing.T) {
 	f := newTestCrew(t, "git")
-	task := f.taskAt(t, worker.OpeningPR{})
+	task := f.taskAt(t, worker.JudgingResolution{Then: worker.Observing{}})
 	a := watched(t)
 	err := f.driveWith(task, a)
-	if want := "crew can't run " + testTask + "'s step opening-pr yet"; err == nil || err.Error() != want || len(a.started) != 0 {
+	if want := "crew can't run " + testTask + "'s step judging-resolution yet"; err == nil || err.Error() != want || len(a.started) != 0 {
 		t.Errorf("the driver says %v after %d calls, want %s and no call", err, len(a.started), want)
 	}
 }

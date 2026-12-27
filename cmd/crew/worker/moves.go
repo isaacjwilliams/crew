@@ -87,6 +87,11 @@ func (g GatheringEvidence) SecurityOwed() SecurityReviewing {
 }
 func (OpeningPR) SecurityOwed() SecurityReviewing { return SecurityReviewing{} }
 
+// The branch's own work changed after the call wrote the PR's text, while the PR
+// waited to open. Every check runs on the new work, then a new call writes the
+// text. The new work is owed a review, as for GatheringEvidence.Committed.
+func (OpeningPR) WorkChanged() GatheringEvidence { return GatheringEvidence{ReviewOwed: true} }
+
 // Every criterion's check held, there's no PR yet, and pr_mode isn't none,
 // whatever ReviewOwed says: any review that opening the PR leads to reads the
 // whole branch.
@@ -200,7 +205,7 @@ func (Restacking) Clean() HandingOver       { return HandingOver{} }
 func (Retargeting) Retargeted() HandingOver { return HandingOver{} }
 
 // Conflicted is every rebase crew can't make itself, not only one with conflicts.
-func (Restacking) Conflicted() ResolvingRestack { return ResolvingRestack{} }
+func (Restacking) Conflicted(c Conflict) ResolvingRestack { return ResolvingRestack{Conflict: c} }
 
 // A resolution goes straight on when no automated review has read the
 // branch, or when it goes back to Reviewing, which reads it anyway. Otherwise
@@ -235,8 +240,8 @@ func (b Blocked) Answered(answer string) Caller { return b.Then }
 func (b BaseQuestion) Answered() BaseChecked { return b.Then }
 
 // The user releases the task: the step's call runs again, resuming its
-// session, with the user's note on top.
-func (s Stopped) Released(note string) Caller { return s.Then }
+// session.
+func (s Stopped) Released() Caller { return s.Then }
 
 // The return has a conclusion, and origin has no branch for the spike. reader is
 // who the report waits on: the goal lead for a goal's spike, else the user.

@@ -67,12 +67,14 @@ func TestReviewRounds(t *testing.T) {
 		`3 2026-11-10 14:00, feedback true: [review 7: "Two things.\n- [ ] not an item"] [comment 9: "why?"]`,
 		`4 2026-11-11 10:00, feedback true: [comment 12: "ok"]`,
 		`5 2026-11-11 11:00, feedback true:`,
+		`6 2026-11-11 12:00, feedback true: [note 1: "Ship it soon."]`,
+		`7 2026-11-11 13:00, feedback false:`,
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("ReviewRounds =\n%q\nwant\n%q", got, want)
 	}
-	if n, err := commentedTask(t).FeedbackRounds(); n != 4 || err != nil {
-		t.Errorf("FeedbackRounds = %d, %v; want 4", n, err)
+	if n, err := commentedTask(t).FeedbackRounds(); n != 5 || err != nil {
+		t.Errorf("FeedbackRounds = %d, %v; want 5", n, err)
 	}
 	if rounds, err := learnTask(t, sampleTask).ReviewRounds(); rounds != nil || err != nil {
 		t.Errorf("a task without review rounds: %v, %v", rounds, err)

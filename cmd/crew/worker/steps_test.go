@@ -44,6 +44,19 @@ func TestWhichStepsRest(t *testing.T) {
 	}
 }
 
+func TestWhichStepsChangeNoCode(t *testing.T) {
+	var got []string
+	for _, c := range steps {
+		if _, changesNone := c.step.(ChangesNoCode); changesNone {
+			got = append(got, c.name)
+		}
+	}
+	want := []string{"security-reviewing", "gathering-evidence", "opening-pr"}
+	if !slices.Equal(got, want) {
+		t.Errorf("the steps that change no code are %q, want %q", got, want)
+	}
+}
+
 func TestOnlyDeliveredAndAbandonedEnd(t *testing.T) {
 	for _, c := range steps {
 		_, ongoing := c.step.(Ongoing)
