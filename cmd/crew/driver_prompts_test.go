@@ -11,6 +11,20 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
+// stepPrompt is what step's call for task is asked to do.
+func (f testCrew) stepPrompt(t *testing.T, task Task, step worker.Caller) string {
+	t.Helper()
+	p, err := f.ledgerProject(task.Project())
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompt, err := stepPrompt(p, task, step)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return prompt
+}
+
 // The schema a call is held to names its result's fields but doesn't explain
 // them, so each step's prompt has an entry for every one.
 func TestStepPromptsExplainEveryField(t *testing.T) {
@@ -21,10 +35,7 @@ func TestStepPromptsExplainEveryField(t *testing.T) {
 		worker.SecurityReviewing{}, worker.AddressingSecurity{}, worker.GatheringEvidence{}, worker.FixingEvidence{}, worker.Answering{}, worker.FixingCI{},
 		worker.Resolving{Then: worker.HandingOver{}}, worker.ResolvingRestack{}, worker.Trying{}} {
 		t.Run(step.Name(), func(t *testing.T) {
-			prompt, err := stepPrompt(task, step)
-			if err != nil {
-				t.Fatal(err)
-			}
+			prompt := f.stepPrompt(t, task, step)
 			explainsEveryField(t, prompt, step.Call().Schema)
 		})
 	}
@@ -73,10 +84,8 @@ func explainsEveryField(t *testing.T, prompt string, schema json.RawMessage) {
 // changes an earlier session left, so the step's own prompt says to leave them
 // until crew's question about them has its answer.
 func TestGatheringEvidenceLeavesUncommittedChangesUntilToldWhatToDo(t *testing.T) {
-	prompt, err := stepPrompt(newTestCrew(t, "git").task(t), worker.GatheringEvidence{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	f := newTestCrew(t, "git")
+	prompt := f.stepPrompt(t, f.task(t), worker.GatheringEvidence{})
 	for _, want := range []string{
 		"an earlier session's included, leave them as they are, even if you're told to carry on from them",
 		"When you're given the answer, do what it says.",
@@ -188,10 +197,7 @@ func TestStepPromptIsFilledInFromTheTask(t *testing.T) {
 		worker.FixingCI{}:          {"CI is red on " + testTask + "'s PR", "a conflict with `release`"},
 		worker.Trying{}:            {"`crew show " + testTask + "`", "<plan>\n1. Page through the API.\n2. Time box: two hours.\n</plan>"},
 	} {
-		prompt, err := stepPrompt(task, step)
-		if err != nil {
-			t.Fatal(err)
-		}
+		prompt := f.stepPrompt(t, task, step)
 		for _, want := range says {
 			if !strings.Contains(prompt, want) {
 				t.Errorf("%s's prompt lacks %q", step.Name(), want)
@@ -293,10 +299,7 @@ func TestStepPromptsAgreeWithTheImplementersProfile(t *testing.T) {
 		},
 	} {
 		name := step.Name() + "'s prompt"
-		prompt, err := stepPrompt(task, step)
-		if err != nil {
-			t.Fatal(err)
-		}
+		prompt := f.stepPrompt(t, task, step)
 		for _, words := range shared {
 			words = strings.TrimSpace(words)
 			for file, text := range map[string]string{name: prompt, "agents/implementer.md": profile} {

@@ -205,7 +205,7 @@ func TestNoCallStartsOnceARestackOpensWhileItIsPrepared(t *testing.T) {
 	want := f.whereItIs(t, task)
 
 	a := watched(t)
-	err := f.drive(task, a, func(_ Task, step worker.Caller) (string, error) {
+	err := f.drive(task, a, func(_ *Project, _ Task, step worker.Caller) (string, error) {
 		f.stoppedRestack(t, task, onto, base, restackStops[0].stop)
 		return testPrompt(step.Name()), nil
 	})

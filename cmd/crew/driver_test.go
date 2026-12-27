@@ -161,7 +161,9 @@ func (c *Crew) driveWith(task Task, a agent.Agent) error {
 func testPrompt(step string) string { return "- Remember the word " + step + "." }
 
 // testStepPrompt gives a driver testPrompt as each step's own prompt.
-func testStepPrompt(_ Task, step worker.Caller) (string, error) { return testPrompt(step.Name()), nil }
+func testStepPrompt(_ *Project, _ Task, step worker.Caller) (string, error) {
+	return testPrompt(step.Name()), nil
+}
 
 // recordsAfter are the task's records but the first n.
 func recordsAfter(t *testing.T, task Task, n int) []Record {

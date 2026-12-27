@@ -28,7 +28,7 @@ var prompts embed.FS
 // each field of its result means, which the call's schema doesn't say. It fails
 // for a step whose prompt is still to come, or when git or the records can't give
 // what the prompt names.
-func stepPrompt(t Task, step worker.Caller) (string, error) {
+func stepPrompt(p *Project, t Task, step worker.Caller) (string, error) {
 	name := step.Name()
 	settling, ok := step.(worker.Settling)
 	if ok {

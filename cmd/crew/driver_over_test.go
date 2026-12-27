@@ -241,7 +241,7 @@ func TestDriverStartsNoCallForATaskThatsJustOver(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
 	a := watched(t)
-	err := f.drive(task, a, func(Task, worker.Caller) (string, error) {
+	err := f.drive(task, a, func(*Project, Task, worker.Caller) (string, error) {
 		end(t, task, Abandoned)
 		return testPrompt("observing"), nil
 	})

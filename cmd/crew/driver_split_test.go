@@ -56,10 +56,7 @@ func TestSplitPromptListsTheCommitsThePlanMustCarry(t *testing.T) {
 			move(t, f)
 			wt.git("fetch", "-q", "--prune", "origin")
 
-			prompt, err := stepPrompt(task, worker.ProposingSplit{})
-			if err != nil {
-				t.Fatal(err)
-			}
+			prompt := f.stepPrompt(t, task, worker.ProposingSplit{})
 			list := exec.Command("/bin/sh", "-c", regexp.MustCompile("`(git log .*?)`").FindStringSubmatch(prompt)[1])
 			list.Dir = wt.repo
 			listed, err := list.CombinedOutput()

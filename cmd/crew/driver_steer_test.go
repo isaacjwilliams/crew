@@ -552,7 +552,7 @@ func TestAStopAfterAnErrorKeepsTheErrorInTheLog(t *testing.T) {
 	step := worker.AddressingObserver{}
 	task := f.taskAt(t, step)
 	var stop func() string
-	err := f.drive(task, watched(t), func(Task, worker.Caller) (string, error) {
+	err := f.drive(task, watched(t), func(*Project, Task, worker.Caller) (string, error) {
 		stop = f.orders(t, task, doStop)
 		return "", errors.New("no prompt to give")
 	})
