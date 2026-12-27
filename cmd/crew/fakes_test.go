@@ -697,15 +697,15 @@ func (c *fakeClaude) printExit() error {
 
 // fakeStream is a running `-p` run that takes its messages on its input.
 type fakeStream struct {
-	input *os.File // the end of its input it reads
-	heard *string  // where what it reads goes; nil when it exits at once
-	dies  bool     // it reads only its prompt
-	// answers is what it writes to the file output once it has read its prompt,
-	// unless it's nil.
+	input  *os.File // the end of its input it reads
+	heard  *string  // where what it reads goes; nil when it exits at once
+	dies   bool     // it reads only its prompt
+	onWait func()   // runs as a wait for it starts, unless it's nil
+	exit   error
+	// answers, unless it's nil, is what it writes to the file output once it has
+	// read its prompt.
 	answers func(prompt string) string
 	output  string
-	onWait  func() // runs as a wait for it starts, unless it's nil
-	exit    error
 	// hangs makes it run until its limit, as crew's runner ends a call that
 	// runs past it, or until it's killed.
 	hangs  bool
@@ -735,7 +735,7 @@ func (s *fakeStream) wait() error {
 	case s.answers != nil:
 		input := bufio.NewReader(s.input)
 		first, _ := input.ReadString('\n')
-		if err := appendTo(s.output, s.answers(promptIn(first))); err != nil {
+		if err := os.WriteFile(s.output, []byte(s.answers(promptIn(first))), 0); err != nil {
 			return err
 		}
 		io.Copy(io.Discard, input) // until the input closes, as it does once crew has the answer
@@ -798,15 +798,6 @@ func promptIn(message string) string {
 	return m.Message.Content
 }
 
-func appendTo(path, text string) error {
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
-	if err != nil {
-		return err
-	}
-	_, err = f.WriteString(text)
-	return errors.Join(err, f.Close())
-}
-
 // recordedSummary is what Claude Code wrote, asked for a summary of go test
 // ./..., in a recording whose call had the summary's options, and
 // summaryRecorded is its answer.
@@ -820,6 +811,16 @@ func recordedSummary(t *testing.T) string {
 		t.Fatalf("the recording doesn't answer %q", summaryRecorded)
 	}
 	return string(b)
+}
+
+// claudeSaying is a recorded call of Claude Code's that answers with text.
+func claudeSaying(t *testing.T, text string) string {
+	t.Helper()
+	inJSON, err := json.Marshal(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.ReplaceAll(recordedSummary(t), summaryRecorded, strings.Trim(string(inJSON), `"`))
 }
 
 const summaryRecorded = "runs all Go tests in the module"

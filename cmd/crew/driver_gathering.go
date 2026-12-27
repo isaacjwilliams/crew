@@ -51,10 +51,9 @@ func headStayed(from, now string) error {
 }
 
 // checkGathered checks what a call says of the criteria's checks: each one that
-// was due is there (checksDue), or every one when none was. None is there twice,
-// and each says what its check showed, ran unless it's a user check, and ran on
-// the branch's own work as it is here now. Whether a check held is the agent's to
-// say.
+// was due is there (checksDue). None is there twice, and each says what its check
+// showed, ran unless it's a user check, and ran on the branch's own work as it is
+// here now. Whether a check held is the agent's to say.
 func checkGathered(d driver, records []Record, r worker.Gathered) error {
 	var errs []error
 	refuse := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
@@ -64,7 +63,7 @@ func checkGathered(d driver, records []Record, r worker.Gathered) error {
 		return errors.New("the brief's ## Acceptance criteria has no '- ' items to record evidence for: return a question that asks for them to be written that way")
 	}
 	userChecked, _ := userChecks(criteria, records)
-	given := Evidence{} // only which criteria the return has, for Gaps
+	given := map[int]bool{}
 	var commits []worker.Commit
 	ranOn := map[worker.Commit][]int{} // the criteria whose evidence names each commit
 	for _, e := range r.Evidence {
@@ -73,11 +72,11 @@ func checkGathered(d driver, records []Record, r worker.Gathered) error {
 			refuse("it gives evidence for criterion %d, but the brief has criteria 1 to %d", n, len(criteria))
 			continue
 		}
-		if _, twice := given[n]; twice {
+		if given[n] {
 			refuse("it gives evidence for criterion %d more than once", n)
 			continue
 		}
-		given[n] = EvidenceItem{}
+		given[n] = true
 		if strings.TrimSpace(e.Shows) == "" {
 			refuse("it doesn't say what criterion %d's check showed, or why it can't run (shows)", n)
 		}
@@ -89,13 +88,15 @@ func checkGathered(d driver, records []Record, r worker.Gathered) error {
 		}
 		ranOn[e.Commit] = append(ranOn[e.Commit], n)
 	}
-	missing := given.Gaps(len(criteria))
-	if due, err := checksDue(d.task, records); err != nil {
+	due, err := checksDue(d.task, records)
+	if err != nil {
 		refuse("crew couldn't tell which checks are due: %w", err)
-	} else if len(due) > 0 {
-		missing = slices.DeleteFunc(missing, func(n int) bool {
-			return !slices.ContainsFunc(due, func(c dueCheck) bool { return c.criterion == n })
-		})
+	}
+	var missing []int
+	for _, c := range due {
+		if !given[c.criterion] {
+			missing = append(missing, c.criterion)
+		}
 	}
 	if len(missing) > 0 {
 		refuse("it leaves out acceptance criteria %s of %d", numberList(missing), len(criteria))

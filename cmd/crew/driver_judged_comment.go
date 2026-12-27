@@ -61,11 +61,7 @@ func (d driver) tellOfJudgings() (news []string, err error) {
 func (j *EvidenceJudged) comment(criteria []string, records []Record) string {
 	var from, kept, again []string
 	for _, v := range j.Verdicts {
-		words := "(a criterion the brief no longer has)"
-		if v.Criterion <= len(criteria) {
-			words = inComment(criteria[v.Criterion-1], 200)
-		}
-		item := fmt.Sprintf("- **%d.** %s", v.Criterion, words)
+		item := fmt.Sprintf("- **%d.** %s", v.Criterion, inComment(criterionLine(criteria, v.Criterion), 200))
 		reason := inComment(v.Reason, 500)
 		if v.Evidence != "" {
 			commit := recordOf(records, v.Evidence).Evidence().Commit

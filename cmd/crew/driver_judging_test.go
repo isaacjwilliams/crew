@@ -56,17 +56,6 @@ func (f testCrew) judging(t *testing.T, says map[string]string) {
 
 const skipped = `{"decision": "SKIP", "reason": "It only rewords the guide."}`
 
-// verdictsOf are what crew recorded of each time the task's evidence was judged.
-func verdictsOf(t *testing.T, task Task) (judged []EvidenceJudged) {
-	t.Helper()
-	for _, r := range recordsAfter(t, task, 0) {
-		if j := r.EvidenceJudged(); j != nil {
-			judged = append(judged, *j)
-		}
-	}
-	return judged
-}
-
 // After a change, only the checks it could affect run again. The call is told
 // which those are and why, and one crew refuses doesn't have them judged again.
 // The hand-over takes the evidence crew kept with the new.
@@ -109,39 +98,26 @@ func TestOnlyTheChecksAChangeCouldAffectRunAgain(t *testing.T) {
 	}
 }
 
-// With every check's evidence kept there's nothing for a call to do, so the task
-// goes on without one.
-func TestNoCallIsMadeWhenEveryCheckIsKept(t *testing.T) {
-	f, task, _, _ := changedSinceEvidence(t, evidenceOn)
-	f.judging(t, map[string]string{"It pages.": skipped, "It sorts.": skipped, "User check: it looks right.": skipped})
-	if calls := f.driveTurns(t, task, takingTurns(t)); len(calls) != 0 {
-		t.Errorf("crew made %d calls, want none", len(calls))
-	}
-	wantMoves(t, task, moveOpened, "dispatch", moveRefusedEvidence, "AllHeldNoPR", "RefusedNoReview")
-}
-
 // The check runs when the judge gives no judgement, and the PR's readers aren't
 // shown what went wrong.
 func TestACheckRunsWhenItsEvidenceCantBeJudged(t *testing.T) {
 	f, task, _, now := changedSinceEvidence(t, evidenceOn)
 	f.judging(t, map[string]string{"It pages.": "I can't tell.", "It sorts.": skipped, "User check: it looks right.": skipped})
+	before := recordedEvidence(recordsAfter(t, task, 0))
 	f.driveTurns(t, task, takingTurns(t, gathers(checked(now)[:1])))
 
-	want := []EvidenceVerdict{
+	const skip = "It only rewords the guide."
+	want := EvidenceJudged{Commit: now, Verdicts: []EvidenceVerdict{
 		{Criterion: 1, Reason: "Whether the change affects it couldn't be judged."},
-		{Criterion: 2, Kept: true, Reason: "It only rewords the guide."},
-		{Criterion: 3, Kept: true, Reason: "It only rewords the guide."},
+		{Criterion: 2, Kept: true, Reason: skip},
+		{Criterion: 3, Kept: true, Reason: skip},
+	}}
+	for i := range want.Verdicts {
+		want.Verdicts[i].Evidence = before[i+1].ID
 	}
-	judged := verdictsOf(t, task)
-	if len(judged) != 1 || judged[0].Commit != now {
-		t.Fatalf("crew recorded %+v, want one judging, of %s", judged, now)
-	}
-	got := slices.Clone(judged[0].Verdicts)
-	for i := range got {
-		got[i].Evidence = ""
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("crew recorded %+v, want %+v", got, want)
+	judged := slices.DeleteFunc(recordsAfter(t, task, 0), func(r Record) bool { return r.EvidenceJudged() == nil })
+	if len(judged) != 1 || !reflect.DeepEqual(*judged[0].EvidenceJudged(), want) {
+		t.Errorf("crew recorded %+v, want one judging, %+v", judged, want)
 	}
 	if log := f.driveLog(t); !strings.Contains(log, "I can't tell.") {
 		t.Errorf("drive.log doesn't hold the judge's answer:\n%s", log)
@@ -171,7 +147,7 @@ func TestChecksDue(t *testing.T) {
 		"the user asked for it":               {overrules(1), "The user asked for its check to run again."},
 		"it failed":                           {evidenceWith(func(e *CriterionEvidence) { e.Failed = true }), "Its check failed."},
 		"it didn't run, and is no user check": {evidenceWith(func(e *CriterionEvidence) { e.Ran = false }), "Its check didn't run."},
-		"it's for other words":                {evidenceWith(func(e *CriterionEvidence) { e.Wording = "It scrolls." }), "Its evidence isn't for the criterion as it's worded now."},
+		"it's for other words":                {evidenceWith(func(e *CriterionEvidence) { e.Wording = "It scrolls." }), "The criterion's words may have changed since its evidence."},
 		"its commit is gone":                  {evidenceWith(func(e *CriterionEvidence) { e.Commit = strings.Repeat("a", 40) }), "The commit its check ran on can't be compared with the branch."},
 		"there's no PR to say it on": {func(t *testing.T, f testCrew, task Task) {
 			f.set(t, task, "pr", "", "pr_mode", "none")
@@ -207,6 +183,20 @@ func TestChecksDue(t *testing.T) {
 	})
 }
 
+// A call can come to the step for the answer to a question, with no check due.
+func TestNoCheckIsAskedForWhenNoneIsDue(t *testing.T) {
+	f, task, sha := prTask(t)
+	for _, e := range recorded(evidenceOn(sha)) {
+		add(t, task, Record{Payload: &e})
+	}
+	if told, err := checksDueTold(task); !strings.HasPrefix(told, "None: ") || err != nil {
+		t.Errorf("the call is told %q, %v, want that no check is due", told, err)
+	}
+	if err := checkGathered(driver{Crew: f.Crew, task: task}, recordsAfter(t, task, 0), worker.Gathered{}); err != nil {
+		t.Errorf("crew refuses a return without evidence: %v", err)
+	}
+}
+
 // The user can have a kept check run again with a comment on the PR. It runs
 // before the next hand-over, and its new evidence takes the kept one's place.
 func TestAUsersCommentHasAKeptCheckRunAgain(t *testing.T) {
@@ -216,7 +206,7 @@ func TestAUsersCommentHasAKeptCheckRunAgain(t *testing.T) {
 	if err := task.InsertBefore("## Log", roundsHeading+"\n"); err != nil {
 		t.Fatal(err)
 	}
-	f.driveTurns(t, task, takingTurns(t))
+	f.driveTurns(t, task, takingTurns(t)) // every check is kept, so no call is made
 	commented(t, task, 1, convo("5", "I don't trust criterion 1's evidence. Run it again."))
 	before := recordedEvidence(recordsAfter(t, task, 0))[1].Evidence()
 

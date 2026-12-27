@@ -926,38 +926,31 @@ func checkEvidence(t Task, repo string) error {
 	userChecked, _ := userChecks(t.AcceptanceCriteria(), records)
 	// Only the evidence's commit goes into recorded: Gaps and Naming need no more.
 	recorded := Evidence{}
-	var notRun, failed, again []int
+	flawed := map[flaw][]int{}
 	evidence := recordedEvidence(records)
 	for _, c := range slices.Sorted(maps.Keys(evidence)) {
 		if c > n {
 			continue // a criterion the brief no longer has
 		}
-		e := evidence[c].Evidence()
-		recorded[c] = EvidenceItem{Commit: e.Commit}
-		if _, userCheck := userChecked[c]; !e.Ran && !userCheck {
-			notRun = append(notRun, c)
-		}
-		if e.Failed {
-			failed = append(failed, c)
-		}
-		if overruled(records, evidence[c]) {
-			again = append(again, c)
-		}
+		recorded[c] = EvidenceItem{Commit: evidence[c].Evidence().Commit}
+		_, userCheck := userChecked[c]
+		f := flawIn(evidence[c], userCheck, records)
+		flawed[f] = append(flawed[f], c)
 	}
 	if gaps := recorded.Gaps(n); len(gaps) > 0 {
 		return refuseEvidence(fmt.Sprintf("no evidence recorded for acceptance criteria %s of %d", numberList(gaps), n),
 			fmt.Sprintf(": run each one's check, and record it with crew record-evidence %s <n> --on <sha> --ran '<what ran and what it showed>'", t.ID()))
 	}
-	if len(notRun) > 0 {
-		return refuseEvidence(fmt.Sprintf("evidence for acceptance criteria %s is recorded as not run", numberList(notRun)),
+	if criteria := flawed[flawNotRun]; len(criteria) > 0 {
+		return refuseEvidence(fmt.Sprintf("evidence for acceptance criteria %s is recorded as not run", numberList(criteria)),
 			". Run each check the ways the project's AGENTS.md, docs and memory give, and record it with --ran; if none works, ask with crew ask, saying what you tried, and set status needs-input. Only a user check may be left to the user: one the user agreed to, recorded with crew user-check")
 	}
-	if len(failed) > 0 {
-		return refuseEvidence(fmt.Sprintf("the newest evidence for acceptance criteria %s says the check failed", numberList(failed)),
+	if criteria := flawed[flawFailed]; len(criteria) > 0 {
+		return refuseEvidence(fmt.Sprintf("the newest evidence for acceptance criteria %s says the check failed", numberList(criteria)),
 			fmt.Sprintf(": fix what each found, run its check again, and record it with crew record-evidence %s <n> --on <sha> --ran '<what ran and what it showed>'", t.ID()))
 	}
-	if len(again) > 0 {
-		return refuseEvidence(fmt.Sprintf("the user asked for the checks of acceptance criteria %s to run again", numberList(again)),
+	if criteria := flawed[flawOverruled]; len(criteria) > 0 {
+		return refuseEvidence(fmt.Sprintf("the user asked for the checks of acceptance criteria %s to run again", numberList(criteria)),
 			fmt.Sprintf(": run each one, and record it with crew record-evidence %s <n> --on <sha> --ran '<what ran and what it showed>'", t.ID()))
 	}
 	work, err := ownWork(t, repo)

@@ -50,11 +50,15 @@ func (e *CriterionEvidence) check() error {
 // criterion is the criterion the evidence is for, by its number and its first
 // line in criteria, the brief's.
 func (e *CriterionEvidence) criterion(criteria []string) string {
-	line := "(a criterion the brief no longer has)" // its criteria were edited since
-	if e.Criterion <= len(criteria) {
-		line = criteria[e.Criterion-1]
+	return fmt.Sprintf("%d. %s", e.Criterion, criterionLine(criteria, e.Criterion))
+}
+
+// criterionLine is criterion n's first line in criteria, the brief's.
+func criterionLine(criteria []string, n int) string {
+	if n > len(criteria) {
+		return "(a criterion the brief no longer has)" // its criteria were edited since
 	}
-	return fmt.Sprintf("%d. %s", e.Criterion, line)
+	return criteria[n-1]
 }
 
 // heading heads the evidence where crew prints it: its criterion, and the commit

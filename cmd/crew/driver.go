@@ -253,7 +253,7 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 	case worker.Reviewing:
 		return false, d.review(p, s)
 	case worker.GatheringEvidence:
-		if done, err := d.judgeChecks(p, s); err != nil || done {
+		if done, err := d.beforeGathering(p, s); err != nil || done {
 			return false, err
 		}
 	}

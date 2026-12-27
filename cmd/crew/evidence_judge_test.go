@@ -2,22 +2,12 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 )
-
-// claudeSaying is a recorded call of Claude Code's that answers with text.
-func claudeSaying(t *testing.T, text string) string {
-	t.Helper()
-	inJSON, err := json.Marshal(text)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return strings.ReplaceAll(recordedSummary(t), summaryRecorded, strings.Trim(string(inJSON), `"`))
-}
 
 // The judge gets the criterion, its evidence and the whole change, and nothing to
 // act on them with: no tools, no saved session, no customizations and no repo.
@@ -125,10 +115,8 @@ func TestChangeSinceIsTheBranchsOwn(t *testing.T) {
 				t.Fatal(err)
 			}
 			var files []string
-			for line := range strings.Lines(change.diff) {
-				if name, ok := strings.CutPrefix(line, "+++ b/"); ok {
-					files = append(files, strings.TrimSpace(name))
-				}
+			for _, m := range regexp.MustCompile(`(?m)^\+\+\+ b/(.+)$`).FindAllStringSubmatch(change.diff, -1) {
+				files = append(files, m[1])
 			}
 			if !slices.Equal(files, c.diff) || change.diffIs != c.diffIs {
 				t.Errorf("the change is to %q (%s), want %q (%s)", files, change.diffIs, c.diff, c.diffIs)

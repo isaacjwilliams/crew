@@ -53,22 +53,13 @@ func checksDue(t Task, records []Record) ([]dueCheck, error) {
 		run := func(why string) { due = append(due, dueCheck{n, r, why}) }
 		e := r.Evidence()
 		_, userCheck := userChecked[n]
-		switch {
-		case overruled(records, r):
-			run("The user asked for its check to run again.")
-			continue
-		case e.Failed:
-			run("Its check failed.")
-			continue
-		case !e.Ran && !userCheck:
-			run("Its check didn't run.")
-			continue
-		case e.Wording != words:
-			run("Its evidence isn't for the criterion as it's worded now.")
-			continue
-		}
+		flaw := flawIn(r, userCheck, records)
 		holds, err := standing.holdsFor(r, now)
 		switch {
+		case flaw != "":
+			run(string(flaw))
+		case e.Wording != words:
+			run("The criterion's words may have changed since its evidence.")
 		case err != nil:
 			run("The commit its check ran on can't be compared with the branch.")
 		case holds:
@@ -83,17 +74,17 @@ func checksDue(t Task, records []Record) ([]dueCheck, error) {
 	return due, nil
 }
 
-// judgeChecks deals with the checks due as the task comes to step: it has the
+// beforeGathering deals with the checks due as the task comes to step: it has the
 // judge read each one it can, and records what it said. When no check is due, it
 // makes the move that the evidence on record leads to. done is false when step's
 // call is next, to run the checks that are due.
-func (d driver) judgeChecks(p taskPlace, step worker.GatheringEvidence) (done bool, err error) {
+func (d driver) beforeGathering(p taskPlace, step worker.GatheringEvidence) (done bool, err error) {
 	due, err := checksDue(d.task, p.records)
 	if err != nil {
 		return false, err
 	}
 	if slices.ContainsFunc(due, dueCheck.toJudge) {
-		return true, d.judgeEach(due)
+		return true, d.judgeDue(due)
 	}
 	// Without criteria, the call asks for some. An answer to a question the step
 	// asked is the call's to act on.
@@ -107,9 +98,9 @@ func (d driver) judgeChecks(p taskPlace, step worker.GatheringEvidence) (done bo
 	return true, d.ownMove(step, next, "")
 }
 
-// judgeEach has the judge read the evidence of each check in due that it can,
+// judgeDue has the judge read the evidence of each check in due that it can,
 // and records in one record which are kept and which run again, with why.
-func (d driver) judgeEach(due []dueCheck) error {
+func (d driver) judgeDue(due []dueCheck) error {
 	if err := d.lock(); err != nil {
 		return err
 	}
@@ -118,15 +109,14 @@ func (d driver) judgeEach(due []dueCheck) error {
 	if err != nil {
 		return err
 	}
-	now, err := workIn(d.task, d.task.Worktree(), "refs/heads/"+d.task.Branch())
+	head, err := git(d.task.Worktree(), "rev-parse", "refs/heads/"+d.task.Branch())
 	if err != nil {
 		return err
 	}
-	head, err := git(d.task.Worktree(), "rev-parse", now.tip)
+	now, err := workIn(d.task, d.task.Worktree(), head) // a commit made meanwhile isn't judged
 	if err != nil {
 		return err
 	}
-	now.tip = head // a commit made meanwhile isn't judged
 	d.printf("%s: judging which checks the change can affect\n", d.task.ID())
 	verdicts := make([]EvidenceVerdict, len(due))
 	failures := make([]error, len(due))
@@ -137,7 +127,7 @@ func (d driver) judgeEach(due []dueCheck) error {
 			continue
 		}
 		judging.Go(func() {
-			keep, reason, err := d.judgeCheck(c, now)
+			keep, reason, err := d.judgeOne(c, now)
 			if err != nil {
 				failures[i], reason = err, "Whether the change affects it couldn't be judged."
 			}
@@ -157,9 +147,9 @@ func (d driver) judgeEach(due []dueCheck) error {
 	})
 }
 
-// judgeCheck has the judge read c's evidence against the change to the branch's
+// judgeOne has the judge read c's evidence against the change to the branch's
 // own work since the commit its check ran on, up to now.
-func (d driver) judgeCheck(c dueCheck, now branchWork) (keep bool, reason string, err error) {
+func (d driver) judgeOne(c dueCheck, now branchWork) (keep bool, reason string, err error) {
 	e := c.evidence.Evidence()
 	then, err := workIn(d.task, d.task.Worktree(), e.Commit)
 	if err != nil {
@@ -183,7 +173,7 @@ func checksDueTold(t Task) (string, error) {
 		return "", err
 	}
 	if len(due) == 0 {
-		return "Every criterion's check is to run.", nil
+		return "None: each criterion has evidence for the work the branch has now. If the answer to your question has you run a check again, return its evidence.", nil
 	}
 	criteria := t.AcceptanceCriteria()
 	var lines []string

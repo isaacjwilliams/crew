@@ -9,7 +9,7 @@ import (
 // EvidenceJudged, an evidence_judged record, says which of a task's acceptance
 // criteria crew kept the evidence of after the branch's own work changed, and
 // which have their checks run again. The driver writes it before the call that
-// runs them (judgeEach). Evidence it keeps counts for Commit too, as well as
+// runs them (judgeDue). Evidence it keeps counts for Commit too, as well as
 // for the commit its check ran on (evidenceStanding).
 type EvidenceJudged struct {
 	Commit   string            `json:"commit"` // the branch's head the evidence was judged for, in full

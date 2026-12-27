@@ -19,7 +19,13 @@ func newEvidenceStanding(t Task, repo string, records []Record) evidenceStanding
 // holdsFor says whether evidence counts for the work w: one of its commits holds
 // that work, wherever each starts.
 func (s evidenceStanding) holdsFor(evidence Record, w branchWork) (bool, error) {
-	for _, commit := range s.commits(evidence) {
+	commits := []string{evidence.Evidence().Commit}
+	for _, r := range s.records {
+		if v, judged := r.EvidenceJudged().verdictOn(evidence.ID); judged && v.Kept {
+			commits = append(commits, r.EvidenceJudged().Commit)
+		}
+	}
+	for _, commit := range commits {
 		same, err := s.sameWork(commit, w)
 		if same || err != nil {
 			return same, err
@@ -44,17 +50,6 @@ func (s evidenceStanding) whyRerun(evidence Record, w branchWork) string {
 	return ""
 }
 
-// commits are the commits evidence counts for, newest first.
-func (s evidenceStanding) commits(evidence Record) []string {
-	commits := []string{evidence.Evidence().Commit}
-	for _, r := range inOrder(s.records) {
-		if v, judged := r.EvidenceJudged().verdictOn(evidence.ID); judged && v.Kept {
-			commits = append([]string{r.EvidenceJudged().Commit}, commits...)
-		}
-	}
-	return commits
-}
-
 // sameWork says whether commit holds the work w. It remembers each answer, since
 // the evidence of several criteria usually names one commit.
 func (s evidenceStanding) sameWork(commit string, w branchWork) (bool, error) {
@@ -72,4 +67,27 @@ func (s evidenceStanding) sameWork(commit string, w branchWork) (bool, error) {
 	}
 	s.same[pair] = same
 	return same, nil
+}
+
+// A flaw is what rules evidence out whatever work the branch has, as crew says it
+// to the PR's readers.
+type flaw string
+
+const (
+	flawNotRun    flaw = "Its check didn't run." // and it's no user check
+	flawFailed    flaw = "Its check failed."
+	flawOverruled flaw = "The user asked for its check to run again."
+)
+
+// flawIn is evidence's flaw, or "" when it has none.
+func flawIn(evidence Record, userCheck bool, records []Record) flaw {
+	switch e := evidence.Evidence(); {
+	case !e.Ran && !userCheck:
+		return flawNotRun
+	case e.Failed:
+		return flawFailed
+	case overruled(records, evidence):
+		return flawOverruled
+	}
+	return ""
 }
