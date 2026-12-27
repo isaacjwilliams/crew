@@ -616,32 +616,40 @@ var awayFromItsBranch = map[string]func(t *testing.T, f testCrew){
 func TestDriverFinishesAStoppedRestackByItsRecord(t *testing.T) {
 	for name, c := range map[string]struct {
 		stop  func(t *testing.T, wt gitRepo, onto, cut string) (rebased string)
-		again bool // no branch had the rebase, so it's made again
+		again bool   // no branch had the rebase, so it's made again
+		only  string // who began the restack, when only one can have
 	}{
-		"none on record":          {restackStops[0].stop, true},
-		"on record, on no branch": {restackStops[1].stop, true},
-		"on origin's branch":      {restackStops[2].stop, false},
-		"on both branches":        {restackStops[3].stop, false},
-		"on origin's branch, and the one here was moved back off it": {func(t *testing.T, wt gitRepo, onto, cut string) string {
+		"none on record":          {stop: restackStops[0].stop, again: true},
+		"on record, on no branch": {stop: restackStops[1].stop, again: true},
+		"on record, on no branch, and origin never had the task's": {stop: func(t *testing.T, wt gitRepo, onto, cut string) string {
+			wt.git("push", "-q", "origin", ":"+testBranch)
+			return restackStops[1].stop(t, wt, onto, cut)
+		}, again: true, only: byCrewDrive},
+		"on origin's branch": {stop: restackStops[2].stop},
+		"on both branches":   {stop: restackStops[3].stop},
+		"on origin's branch, and the one here was moved back off it": {stop: func(t *testing.T, wt gitRepo, onto, cut string) string {
 			from := wt.git("rev-parse", testBranch)
 			made := restackStops[2].stop(t, wt, onto, cut)
 			wt.git("update-ref", "refs/heads/"+testBranch, made)
 			wt.git("update-ref", "refs/heads/"+testBranch, from)
 			return made
-		}, false},
-		"on the branch here": {func(t *testing.T, wt gitRepo, onto, cut string) string {
+		}},
+		"on the branch here": {stop: func(t *testing.T, wt gitRepo, onto, cut string) string {
 			made := restackStops[1].stop(t, wt, onto, cut)
 			wt.git("switch", "-q", "-C", testBranch)
 			return made
-		}, false},
-		"on the branch here, and origin's was behind": {func(t *testing.T, wt gitRepo, onto, cut string) string {
+		}},
+		"on the branch here, and origin's was behind": {stop: func(t *testing.T, wt gitRepo, onto, cut string) string {
 			wt.git("push", "-q", "--force", "origin", testBranch+"~1:"+testBranch)
 			made := restackStops[1].stop(t, wt, onto, cut)
 			wt.git("switch", "-q", "-C", testBranch)
 			return made
-		}, false},
+		}},
 	} {
 		for _, by := range []string{"crew restack", byCrewDrive} {
+			if c.only != "" && by != c.only {
+				continue
+			}
 			for where, leave := range awayFromItsBranch {
 				t.Run(fmt.Sprintf("%s, by %s, %s", name, by, where), func(t *testing.T) {
 					f, task := baseCheckedTask(t, true)
@@ -681,6 +689,7 @@ func TestDriverLeavesAStoppedRestackItsRecordDoesntExplain(t *testing.T) {
 		rebased string // the commit on record for the rebase, when it isn't the one made
 		then    func(t *testing.T, f testCrew, task Task)
 		says    string
+		only    string // who began the restack, when only one can have
 	}{
 		"of another branch": {then: func(t *testing.T, f testCrew, task Task) {
 			gitRepo{t, f.repo}.git("branch", "renamed", testBranch)
@@ -694,6 +703,9 @@ func TestDriverLeavesAStoppedRestackItsRecordDoesntExplain(t *testing.T) {
 		"with a commit since on origin's branch": {then: func(t *testing.T, f testCrew, _ Task) {
 			f.pushFromElsewhere(t, testBranch, "since.go", "package a // since\n")
 		}, says: "origin's " + testBranch + " is at "},
+		"with its branch gone from origin": {then: func(t *testing.T, f testCrew, _ Task) {
+			gitRepo{t, f.repo}.git("push", "-q", "origin", ":"+testBranch)
+		}, says: "origin's " + testBranch + " is at no commit", only: "crew restack"},
 		"with a rebase this machine doesn't have": {rebased: missing, says: "it made " + missing},
 		"with its branch neither here nor on origin": {then: func(t *testing.T, f testCrew, _ Task) {
 			gitRepo{t, f.worktree()}.git("switch", "-q", "--detach")
@@ -702,6 +714,9 @@ func TestDriverLeavesAStoppedRestackItsRecordDoesntExplain(t *testing.T) {
 		}, says: testBranch + " is neither here nor on origin. Push it from the machine that has its commits"},
 	} {
 		for _, by := range []string{"crew restack", byCrewDrive} {
+			if c.only != "" && by != c.only {
+				continue
+			}
 			for where, leave := range awayFromItsBranch {
 				t.Run(fmt.Sprintf("%s, by %s, %s", name, by, where), func(t *testing.T) {
 					f, task := baseCheckedTask(t, true)
