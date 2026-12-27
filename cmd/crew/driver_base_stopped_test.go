@@ -689,7 +689,7 @@ func TestDriverLeavesAStoppedRestackItsRecordDoesntExplain(t *testing.T) {
 		rebased string // the commit on record for the rebase, when it isn't the one made
 		then    func(t *testing.T, f testCrew, task Task)
 		says    string
-		advises string // when it isn't to run the command
+		lost    bool   // the task's branch is nowhere, which the command can't settle
 		only    string // who began the restack, when only one can have
 	}{
 		"of another branch": {then: func(t *testing.T, f testCrew, task Task) {
@@ -712,7 +712,10 @@ func TestDriverLeavesAStoppedRestackItsRecordDoesntExplain(t *testing.T) {
 			gitRepo{t, f.worktree()}.git("switch", "-q", "--detach")
 			gitRepo{t, f.repo}.git("update-ref", "-d", "refs/heads/"+testBranch)
 			gitRepo{t, f.origin}.git("update-ref", "-d", "refs/heads/"+testBranch)
-		}, says: testBranch + " is neither here nor on origin", advises: "make it here again at that commit"},
+		}, says: "The task's branch, " + testBranch + ", is neither here nor on origin", lost: true},
+		"of another branch, with the task's neither here nor on origin": {then: func(t *testing.T, f testCrew, task Task) {
+			f.set(t, task, "branch", "renamed")
+		}, says: "The task's branch, renamed, is neither here nor on origin", lost: true},
 	} {
 		for _, by := range []string{"crew restack", byCrewDrive} {
 			if c.only != "" && by != c.only {
@@ -722,6 +725,10 @@ func TestDriverLeavesAStoppedRestackItsRecordDoesntExplain(t *testing.T) {
 				t.Run(fmt.Sprintf("%s, by %s, %s", name, by, where), func(t *testing.T) {
 					f, task := baseCheckedTask(t, true)
 					onto, base := parentMoves[1].move(t, f)
+					advises := "run crew restack " + task.ID() + " --tick"
+					if c.lost {
+						advises = "restack of " + testBranch + ", which it found at " + (gitRepo{t, f.repo}).git("rev-parse", testBranch)
+					}
 					f.stoppedRestackBy(t, task, by, onto, base, func(t *testing.T, wt gitRepo, onto, cut string) string {
 						return cmp.Or(c.rebased, restackStops[1].stop(t, wt, onto, cut))
 					})
@@ -745,7 +752,7 @@ func TestDriverLeavesAStoppedRestackItsRecordDoesntExplain(t *testing.T) {
 					}
 					if log := f.driveLog(t); !strings.Contains(log, "waits on a person: ") || !strings.Contains(log, c.says) {
 						t.Errorf("drive.log holds\n%s\nwant it to wait on a person, and say %q", log, c.says)
-					} else if advises := cmp.Or(c.advises, "run crew restack "+task.ID()+" --tick"); !strings.Contains(log, advises) {
+					} else if !strings.Contains(log, advises) {
 						t.Errorf("drive.log holds\n%s\nwant it to say %q", log, advises)
 					}
 				})
