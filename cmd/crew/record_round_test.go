@@ -55,7 +55,7 @@ func TestTaskWithRecordsRounds(t *testing.T) {
 			{Kind: reviewSummary, ID: "7", State: "changes_requested", Text: "Two things.\n\n- [ ] not an item"},
 			{Kind: inlineComment, ID: "9", Path: "a.go", Line: 3, Thread: "8", URL: "u9", Text: "why?"},
 			{Kind: convoComment, ID: "10", URL: "u10", Text: "ok"},
-			{Kind: leadNote, ID: "1", Text: "Keep the dates."},
+			{Kind: passedOn, ID: "1", Text: "Keep the dates."},
 		}},
 		{Number: 2, PR: "12", RedCI: RedCI{Head: "abc1234", Checks: []string{"lint", "test"}}},
 		{Number: 3, PR: "12", Conflict: BaseConflict{Base: "main", At: "def5678"}},

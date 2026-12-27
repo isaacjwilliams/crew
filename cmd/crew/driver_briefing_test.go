@@ -135,7 +135,7 @@ func TestReviewBriefing(t *testing.T) {
 			{Kind: inlineComment, ID: "6", Path: "a.go", Line: 3, Text: "Why?\n\n## Really"},
 			convo("7", "Name it Results.")}}},
 		testRound{"2026-12-20 17:00", Round{Number: 2, ReviewRequests: []string{"comment 8"}}},
-		testRound{"2026-12-20 18:00", Round{Number: 3, Comments: []UserComment{{Kind: leadNote, ID: "1", Text: "Ship it soon."}}}},
+		testRound{"2026-12-20 18:00", Round{Number: 3, Comments: []UserComment{{Kind: passedOn, ID: "1", Text: "Ship it soon."}}}},
 		testRound{"2026-12-20 19:00", Round{Number: 4, Notes: []string{note.ID}}})
 	second := wt.commit("Cache per team")
 	third := wt.commit("Name it Results\n\n## Note\n\nAsked for in review.")

@@ -24,7 +24,7 @@ type Round struct {
 	Comments       []UserComment `json:"comments,omitempty"`
 	ReviewRequests []string      `json:"review_requests,omitempty"` // where each came from: "comment <id>" or "crew review"
 	// Notes are the followed_up records of the lead's own notes, from crew followup.
-	// The user's words that a lead passed on are a comment instead (leadNote), and
+	// The user's words that a lead passed on are a comment instead (passedOn), and
 	// only comments count as feedback. A round's notes give Answering work to do. Its
 	// call is told their text as it is any note's (notesFor).
 	Notes []string `json:"notes,omitempty"`
@@ -49,7 +49,7 @@ type BaseConflict struct {
 func (c BaseConflict) IsZero() bool { return c == BaseConflict{} }
 
 // A UserComment is one of the user's comments, as a round holds it: one they
-// made on the PR, or their words a lead passed on (leadNote).
+// made on the PR, or their words a lead passed on (passedOn).
 type UserComment struct {
 	Kind  commentKind `json:"kind"`
 	ID    string      `json:"id"`
@@ -65,7 +65,7 @@ type UserComment struct {
 	Text string `json:"text"`
 }
 
-var commentKinds = []commentKind{reviewSummary, inlineComment, convoComment, leadNote}
+var commentKinds = []commentKind{reviewSummary, inlineComment, convoComment, passedOn}
 
 func init() {
 	registerPayload("round", &Round{})
@@ -93,7 +93,7 @@ func (r *Round) check() error {
 			return errors.New("a round's comment needs its id")
 		case cm.Kind == inlineComment && cm.Path == "":
 			return errors.New("a round's inline comment needs its path")
-		case cm.Kind == leadNote && cm.Text == "":
+		case cm.Kind == passedOn && cm.Text == "":
 			return errors.New("a round's note needs its text")
 		}
 	}
@@ -229,7 +229,7 @@ func (cm UserComment) shownName() string {
 		return fmt.Sprintf("review %s (%s)", cm.ID, strings.ReplaceAll(cm.State, "_", " "))
 	case inlineComment:
 		return fmt.Sprintf("inline comment %s on %s", cm.ID, place(cm.Path, cm.Line))
-	case leadNote:
+	case passedOn:
 		return "note " + cm.ID + ", passed on by the lead"
 	}
 	return "conversation comment " + cm.ID

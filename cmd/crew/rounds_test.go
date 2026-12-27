@@ -52,10 +52,10 @@ func recordsMatchTheText(t *testing.T, task Task) {
 // comments on the PR: under a heading of their own, as a note that has no
 // link and nothing on GitHub to react or reply to. The note's item names it
 // "note 1".
-func TestARoundsTextSetsTheLeadsNotesApart(t *testing.T) {
+func TestARoundsTextSetsWhatALeadPassedOnApart(t *testing.T) {
 	round := Round{Number: 1, PR: "7", Comments: []UserComment{
 		{Kind: convoComment, ID: "100", URL: "u100", Text: "Rename `f`."},
-		{Kind: leadNote, ID: "1", Text: "Keep the cutover dates.\nThe old ones still apply."},
+		{Kind: passedOn, ID: "1", Text: "Keep the cutover dates.\nThe old ones still apply."},
 	}}
 	at := time.Date(2026, 12, 10, 9, 15, 0, 0, time.Local)
 	want := "### Round 1 — 2026-12-10 09:15 (PR #7)\n\n" +

@@ -57,7 +57,7 @@ func TestCommentsTold(t *testing.T) {
 		UserComment{Kind: inlineComment, ID: "9", Path: "a.go", Line: 3, URL: "u9", Text: "Rename it.\nIt's vague."},
 		UserComment{Kind: inlineComment, ID: "11", Path: "a.go", Line: 3, Thread: "9", URL: "u11", Text: "Or drop it."},
 		convo("10", "Why?"),
-		UserComment{Kind: leadNote, ID: "1", Text: "Ship it soon."})
+		UserComment{Kind: passedOn, ID: "1", Text: "Ship it soon."})
 	add(t, task, Record{Payload: &Stepped{Step: "answering", Move: "Comments", Round: 1}})
 
 	got, err := commentsTold(task)
@@ -154,7 +154,7 @@ func TestCheckAnswered(t *testing.T) {
 		"two to one comment":     {worker.Answered{Replies: append(repliesTo("5"), both...)}, []string{"it replies to comment 5 more than once"}},
 		"one to another comment": {worker.Answered{Replies: append(repliesTo("99"), both...)},
 			[]string{`it replies to "comment 99", which isn't the name of a comment that needs a reply`}},
-		"one to the lead's note": {worker.Answered{Replies: append([]worker.Reply{{Comment: "note 1", Text: "Done."}}, both...)},
+		"one to words a lead passed on": {worker.Answered{Replies: append([]worker.Reply{{Comment: "note 1", Text: "Done."}}, both...)},
 			[]string{`it replies to "note 1", which isn't the name of a comment that needs a reply`}},
 		"an empty one": {worker.Answered{Replies: []worker.Reply{{Comment: "comment 5", Text: " "}, inline}},
 			[]string{"its reply to comment 5 is empty (text)"}},
@@ -172,7 +172,7 @@ func TestCheckAnswered(t *testing.T) {
 			var records testRecords
 			records.raised(t, []testFinding{leftForUser("a leak"), decided}, []testFinding{stillOpen("1.2")})
 			records = append(records,
-				Record{Payload: &Round{Number: 1, Comments: []UserComment{convo("5", "Why?"), {Kind: inlineComment, ID: "5", Path: "a.go", Text: "Rename it."}, {Kind: leadNote, ID: "1", Text: "Ship it soon."}}}},
+				Record{Payload: &Round{Number: 1, Comments: []UserComment{convo("5", "Why?"), {Kind: inlineComment, ID: "5", Path: "a.go", Text: "Rename it."}, {Kind: passedOn, ID: "1", Text: "Ship it soon."}}}},
 				Record{Payload: &Stepped{Step: "answering", Move: "Comments", Round: 1}})
 			wantRefusal(t, checkAnswered(driver{}, records, c.result), c.whys...)
 		})

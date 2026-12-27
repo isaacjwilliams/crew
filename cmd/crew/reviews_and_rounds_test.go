@@ -99,7 +99,7 @@ func commentedTask(t *testing.T) Task {
 		}}},
 		testRound{"2026-11-11 10:00", Round{Number: 4, Comments: []UserComment{convo("12", "ok")}}},
 		testRound{"2026-11-11 11:00", Round{Number: 5, ReviewRequests: []string{"crew review"}}},
-		testRound{"2026-11-11 12:00", Round{Number: 6, Comments: []UserComment{{Kind: leadNote, ID: "1", Text: "Ship it soon."}}}},
+		testRound{"2026-11-11 12:00", Round{Number: 6, Comments: []UserComment{{Kind: passedOn, ID: "1", Text: "Ship it soon."}}}},
 		testRound{"2026-11-11 13:00", Round{Number: 7, Notes: []string{note.ID}}},
 	)
 	return recordReviews(t, task,

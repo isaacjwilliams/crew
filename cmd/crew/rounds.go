@@ -36,7 +36,7 @@ func (r *Round) text(at time.Time) string {
 	for _, group := range []struct {
 		kind  commentKind
 		title string
-	}{{reviewSummary, "Review summaries"}, {inlineComment, "Inline comments"}, {convoComment, "Conversation comments"}, {leadNote, "Passed on by the lead"}} {
+	}{{reviewSummary, "Review summaries"}, {inlineComment, "Inline comments"}, {convoComment, "Conversation comments"}, {passedOn, "Passed on by the lead"}} {
 		comments := slices.DeleteFunc(slices.Clone(r.Comments), func(cm UserComment) bool { return cm.Kind != group.kind })
 		if len(comments) == 0 {
 			continue
@@ -73,7 +73,7 @@ func (cm UserComment) item() string {
 			thread = " (in thread " + cm.Thread + ")"
 		}
 		return fmt.Sprintf("%s — comment %s%s — [link](%s)", place(cm.Path, cm.Line), cm.ID, thread, cm.URL)
-	case leadNote:
+	case passedOn:
 		return "note " + cm.ID + " — not on GitHub, so there's nothing to react or reply to"
 	}
 	return fmt.Sprintf("comment %s — [link](%s)", cm.ID, cm.URL)
@@ -86,7 +86,7 @@ func (cm UserComment) name() string {
 	switch cm.Kind {
 	case reviewSummary:
 		return "review " + cm.ID
-	case leadNote:
+	case passedOn:
 		return "note " + cm.ID
 	}
 	return "comment " + cm.ID
@@ -119,7 +119,7 @@ func (r *Round) logMessage() string {
 		count[cm.Kind]++
 	}
 	msg := fmt.Sprintf("review round %d recorded (%d reviews, %d inline, %d conversation)", r.Number, count[reviewSummary], count[inlineComment], count[convoComment])
-	if count[leadNote] > 0 {
+	if count[passedOn] > 0 {
 		msg += ", with a note passed on by the lead"
 	}
 	if len(r.ReviewRequests) > 0 {
@@ -251,18 +251,18 @@ func (r Round) without(held map[string]bool) Round {
 	return r
 }
 
-// holdsNote: the round holds a note the lead passed on with this text.
-func (r *Round) holdsNote(text string) bool {
-	return slices.ContainsFunc(r.Comments, func(cm UserComment) bool { return cm.Kind == leadNote && cm.Text == text })
+// holdsPassedOn: the round holds these words of the user's, which a lead passed on.
+func (r *Round) holdsPassedOn(text string) bool {
+	return slices.ContainsFunc(r.Comments, func(cm UserComment) bool { return cm.Kind == passedOn && cm.Text == text })
 }
 
-// notes counts the notes the lead passed on in the task's rounds.
-func notes(records []Record) int {
+// passedOnCount counts the comments in the task's rounds that a lead passed on.
+func passedOnCount(records []Record) int {
 	n := 0
 	for _, r := range records {
 		if round := r.Round(); round != nil {
 			for _, cm := range round.Comments {
-				if cm.Kind == leadNote {
+				if cm.Kind == passedOn {
 					n++
 				}
 			}

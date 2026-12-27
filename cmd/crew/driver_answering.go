@@ -24,7 +24,7 @@ func commentsInHand(records []Record) []UserComment {
 // commentsToAnswer are the comments in hand that are on GitHub, so each gets a
 // reaction and a reply. The user's words a lead passed on get neither.
 func commentsToAnswer(records []Record) []UserComment {
-	return slices.DeleteFunc(commentsInHand(records), func(cm UserComment) bool { return cm.Kind == leadNote })
+	return slices.DeleteFunc(commentsInHand(records), func(cm UserComment) bool { return cm.Kind == passedOn })
 }
 
 // commentsTold lists the comments Answering's call has to address, each as its round
@@ -39,7 +39,7 @@ func commentsTold(t Task) (string, error) {
 	var told []string
 	for _, cm := range commentsInHand(records) {
 		name := "`" + cm.key() + "`: "
-		if cm.Kind == leadNote {
+		if cm.Kind == passedOn {
 			name = ""
 		}
 		told = append(told, strings.TrimRight("- "+name+cm.item()+"\n"+quoted(cm.Text), "\n"))
