@@ -231,7 +231,7 @@ func (p reviewPass) ended() (how, leaving string) {
 	}
 	switch {
 	case last.Clean():
-		return sentence(theLast) + " came back clean", p.leftUnread() + last.testFixesUnread()
+		return sentence(theLast) + " came back clean", p.leftUnread() + p.testFixesUnread()
 	case last.needsAnother():
 		return "Review didn't settle after " + plural(len(p.reviews), "review"), ". The latest fixes haven't been reviewed again"
 	case p.noneReported():
@@ -273,12 +273,13 @@ func (p reviewPass) leftUnread() string {
 	}
 }
 
-// testFixesUnread says which commits fixed a must fix or should fix in tests alone for
-// the review, to follow how it ended: a clean review's have had no review since. A commit
-// may hold other fixes too.
-func (r AutomatedReview) testFixesUnread() string {
+// testFixesUnread says that the last review's fixes in tests alone, for a must fix or
+// should fix, have had no review, to follow how a clean one ended. It names their commits,
+// which may hold other fixes too, but not once a rebase has replaced them: the unread
+// commits then name what each one fixed.
+func (p reviewPass) testFixesUnread() string {
 	var commits []string
-	for _, f := range r.fixedMustOrShouldFix() {
+	for _, f := range p.last().fixedMustOrShouldFix() {
 		if !f.Outcome.InTests {
 			continue
 		}
@@ -291,7 +292,11 @@ func (r AutomatedReview) testFixesUnread() string {
 	if len(commits) == 0 {
 		return ""
 	}
-	return ". Fixes made in tests alone for must fix or should fix findings (" + strings.Join(commits, ", ") + ") haven't been reviewed again"
+	named := " (" + strings.Join(commits, ", ") + ")"
+	if p.unread.rebased {
+		named = ""
+	}
+	return ". Fixes made in tests alone for must fix or should fix findings" + named + " haven't been reviewed again"
 }
 
 // noneReported: no reviewer reported in any of the PR's reviews.

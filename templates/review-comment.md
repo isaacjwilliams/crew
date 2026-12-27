@@ -29,7 +29,8 @@
      the summary points there: "The PR's description says what automated review may not have read."
      When must-fix or should-fix findings of that clean review were fixed in tests alone, it names
      those fixes' commits before that: "Fixes made in tests alone for must fix or should fix
-     findings (abc1234) haven't been reviewed again."
+     findings (abc1234) haven't been reviewed again." After a rebase it leaves the commits out,
+     since those IDs are gone from the branch.
      On a PR that follows its repo's own conventions, the summary ends with the list
      itself, under "What automated review may not have read".
 

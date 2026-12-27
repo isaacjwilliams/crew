@@ -260,6 +260,8 @@ func TestHowAPassEnded(t *testing.T) {
 func TestPassSummaryTellsOfTheCommitsNoReviewRead(t *testing.T) {
 	fix := func(subject string) unreadCommit { return unreadCommit{commit: "abc12345", subject: subject} }
 	one, two := unreadWork{review: 1, commits: []unreadCommit{fix("Guard it")}}, unreadWork{review: 1, commits: []unreadCommit{fix("Guard it"), fix("Sort it")}}
+	rebased := one
+	rebased.rebased = true
 	const ran = "## Automated review\n\n1 automated review ran on this PR. It was by a Claude reviewer. It read the whole PR. "
 	fixedOne := "\n\n**Fixed**\n- [must fix] a nil map (abc1234)\n"
 	inTest := func(severity Severity, title, sha string) testFinding {
@@ -278,6 +280,9 @@ func TestPassSummaryTellsOfTheCommitsNoReviewRead(t *testing.T) {
 		"a must fix and a should fix fixed in one commit to tests": {[]testFinding{inTest(SeverityMustFix, "a nil map", "abc1234"), inTest(SeverityShouldFix, "a slow scan", "abc1234")}, one, inPRBody,
 			"It came back clean; one commit hasn't been reviewed as it is now. Fixes made in tests alone for must fix or should fix findings (abc1234) haven't been reviewed again. The PR's description says what automated review may not have read." +
 				fixedOne + "- [should fix] a slow scan (abc1234)\n"},
+		"a must fix fixed in tests, then a rebase": {[]testFinding{inTest(SeverityMustFix, "a nil map", "abc1234")}, rebased, inPRBody,
+			"It came back clean; one commit hasn't been reviewed as it is now. Fixes made in tests alone for must fix or should fix findings haven't been reviewed again. The PR's description says what automated review may not have read." +
+				fixedOne},
 		"a nitpick fixed in tests": {[]testFinding{inTest(SeverityNitpick, "a typo", "abc1234")}, one, inPRBody,
 			"It came back clean; one commit hasn't been reviewed as it is now. The PR's description says what automated review may not have read.\n\n**Fixed**\n- [nitpick] a typo (abc1234)\n"},
 		"a must fix fixed in tests, and a nitpick": {[]testFinding{inTest(SeverityMustFix, "a nil map", "abc1234"), inTest(SeverityNitpick, "a typo", "def5678")}, two, inPRBody,
