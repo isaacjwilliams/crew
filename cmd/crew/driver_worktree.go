@@ -22,8 +22,8 @@ func personWait(why string) wait { return wait{"a person", why} }
 
 // worksInWorktree says whether the driver needs the worktree of the task at p
 // whatever it does there next: the task isn't over, and its step isn't a resting
-// one, or a restack is open. A path that moves a task on from a resting step
-// calls needWorktree itself.
+// one, or a restack is open. A push needs it too (lacksWorktree), and a path that
+// moves a task on from a resting step calls needWorktree itself.
 func worksInWorktree(p taskPlace) bool {
 	_, ongoing := p.step.(worker.Ongoing)
 	_, resting := p.step.(worker.Resting)
@@ -182,9 +182,10 @@ func (d driver) bringStoppedRestack(p *Project, stopped Item) error {
 }
 
 // checkStoppedRestack waits for a person unless the record of stopped, a restack crew
-// was stopped in, says how to finish it: the branch here and origin's, in repo as last
-// fetched, are each at the commit the rebase made or where the restack found them. Then
-// one has the rebase and the other can follow, or neither has and it can be made again.
+// was stopped in, says how to finish it. It does when the branch here and origin's, in
+// repo as last fetched, are each at the commit the rebase made or where the restack
+// found them: one has the rebase and the other can follow, or neither has and it can
+// be made again. The branch may also be missing here, as on another machine.
 func (d driver) checkStoppedRestack(repo string, stopped Item) error {
 	rs, made, branch := stopped.Restack(), rebasedCommit(stopped), d.task.Branch()
 	unclear := func(format string, args ...any) error {
@@ -196,16 +197,16 @@ func (d driver) checkStoppedRestack(repo string, stopped Item) error {
 	if made != "" && !gitOK(repo, "cat-file", "-e", made+"^{commit}") {
 		return unclear("it made %s, a commit this machine doesn't have", made)
 	}
-	named := func(tip string) bool { return tip != "" && (tip == rs.From || tip == made) }
+	onRecord := func(tip string) bool { return tip != "" && (tip == rs.From || tip == made) }
 	here, _ := git(repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
 	there := rs.tipOnOrigin(repo)
-	// A base check doesn't wait for origin to have the branch before it moves it, so
-	// origin's may lack some of From, or all of it.
-	behind := !pushesFirst(stopped.Record) && here != "" && (there == "" || holds(repo, rs.From, there))
+	// A base check may move the branch here while origin's still lacks some of its
+	// commits, or isn't there at all.
+	lagging := !pushesFirst(stopped.Record) && here != "" && (there == "" || holds(repo, rs.From, there))
 	switch {
-	case here != "" && !named(here):
+	case here != "" && !onRecord(here):
 		return unclear("%s here is at %s, which it doesn't name", branch, here)
-	case !named(there) && !behind:
+	case !onRecord(there) && !lagging:
 		return unclear("origin's %s is at %s, which it doesn't name", branch, cmp.Or(there, "no commit"))
 	}
 	return nil

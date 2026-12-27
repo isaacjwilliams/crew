@@ -68,7 +68,7 @@ func (d driver) syncWithOrigin() {
 	// When current fails, the branch stays as it is, and the driver's first step
 	// reports why.
 	if p, err := d.current(); err == nil && d.branchIsTheDrivers(p) {
-		d.noteWait("the branch isn't level with origin", d.workOnOrigin(unsettledConflict(p.step)))
+		d.noteWait("the branch isn't level with origin", d.syncBranch(unsettledConflict(p.step)))
 	}
 	d.noteWait("the evidence clone isn't on origin", d.evidenceOnOrigin())
 }
@@ -94,9 +94,10 @@ func unsettledConflict(step worker.Step) *worker.Conflict {
 // branch, and a push would bring it back. Nor is a branch the driver's while the
 // last call has no end on record, since what the call started may still be
 // working in the worktree: only picking up a call made on another host, which
-// works in no worktree here, fast-forwards it then (fastForwardForMovedCall). Nor
-// while a restack crew was stopped in has no finished worktree on a branch: crew
-// first checks both branches against its record (checkStoppedRestack).
+// works in no worktree here, fast-forwards it then (fastForwardForMovedCall).
+// While a restack crew was stopped in is open, the branch stays put until the
+// worktree is finished and on a branch: crew checks the restack's record first
+// (checkStoppedRestack).
 func (d driver) branchIsTheDrivers(p taskPlace) bool {
 	if p.open != nil || !d.crewsBranch(p) {
 		return false
@@ -153,11 +154,11 @@ func (d driver) fastForwardForMovedCall(p taskPlace, started string) string {
 //     found it, so a push made since is never lost.
 //
 // A git command that fails is a wait too.
-func (d driver) branchOnOrigin() error { return d.workOnOrigin(nil) }
+func (d driver) branchOnOrigin() error { return d.syncBranch(nil) }
 
-// workOnOrigin is branchOnOrigin for a branch that may hold a conflict nobody has
+// syncBranch is branchOnOrigin for a branch that may hold a conflict nobody has
 // settled yet: then crew pushes only the work from before it (toPush).
-func (d driver) workOnOrigin(unsettled *worker.Conflict) error {
+func (d driver) syncBranch(unsettled *worker.Conflict) error {
 	if err := d.fetch(); err != nil {
 		return err
 	}
@@ -330,7 +331,7 @@ func (d driver) push(unsettled *worker.Conflict) error {
 
 // toPush is the commit origin's copy of a task's branch should hold, and there, the
 // one it's at as last fetched. It's the tip of the branch here, and toPush fails when
-// the two have diverged.
+// the two have diverged. When the two are the same commit, there's nothing to push.
 //
 // While a conflict is unsettled and a call has moved the branch, it's the commit the
 // branch was at when crew came to the conflict. Then crew only adds commits to origin's
@@ -348,13 +349,13 @@ func toPush(repo, branch string, unsettled *worker.Conflict) (commit, there stri
 	switch {
 	case there == "" || holds(repo, was, there):
 		return was, there, nil
-	case there == here || holds(repo, there, was):
+	case there == here || holds(repo, there, was): // origin has that work already
 		return there, there, nil
 	}
 	return "", "", originWait(fmt.Sprintf("origin's %s is at %s, and the branch was at %s when crew came to the conflict: crew leaves origin's as it is until the conflict is settled", branch, there, was))
 }
 
-// hasWorkToPush says whether crew has commits to push of the task at p, going by
+// hasWorkToPush says whether crew has commits to push of the task at place, going by
 // origin's branches as last fetched. It's false when something else is in the way of
 // the push: syncWithOrigin says what.
 func (d driver) hasWorkToPush(p *Project, place taskPlace) bool {
