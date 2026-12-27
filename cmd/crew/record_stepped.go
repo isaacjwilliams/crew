@@ -23,8 +23,8 @@ type Stepped struct {
 	Round int    `json:"round,omitempty"` // the last round the move took up (driver_rounds.go)
 	Head  string `json:"head,omitempty"`  // the branch's head when the move was made, in full
 	Why   string `json:"why,omitempty"`   // what stopped crew, when that's what led here: why it refused what the last step did, say
-	// What the step the move left committed while the task was at it, oldest first,
-	// when a hand-over names what that step commits (recordsCommits).
+	// What was committed while the task was at the step the move left and no review it ran
+	// has read, oldest first, when a hand-over names what that step commits (recordsCommits).
 	Commits []SteppedCommit `json:"commits,omitempty"`
 	// The step's own fields, as worker.Data gives them: a review's number, a
 	// restack's target, the step a Resolving, Blocked or BaseQuestion goes back to.

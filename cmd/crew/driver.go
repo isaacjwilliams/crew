@@ -401,10 +401,15 @@ func (d driver) ownMoveWith(step worker.Step, next stepMove, why string, alongsi
 // record leads to.
 func (d driver) writeMove(step worker.Step, next stepMove, why string, alongside func(add func(Payload) Record) error) error {
 	err := d.write("from "+step.Name(), func(add func(Payload) Record) error {
-		if err := alongside(add); err != nil {
+		var with []Record
+		err := alongside(func(p Payload) Record {
+			with = append(with, add(p))
+			return with[len(with)-1]
+		})
+		if err != nil {
 			return err
 		}
-		stepped, err := d.stepped(step, next)
+		stepped, err := d.stepped(step, next, with...)
 		if err != nil {
 			return err
 		}

@@ -225,9 +225,10 @@ func TestTheUserIsToldOfTheFixesNoReviewRead(t *testing.T) {
 }
 
 // A commit no review has read is named wherever the task was when it was made: at a
-// step that only checks the work, while the task waits for an answer, or as a stop ends
-// the call that makes it. The last two could be a finding's fix, so the call that
-// settles the finding names it, and says why review didn't settle.
+// step that only checks the work, while the review it missed was running, while the task
+// waits for an answer, or as a stop ends the call that makes it. The last three could be
+// a finding's fix, so the call that settles the finding names it, and says why review
+// didn't settle.
 func TestCommitsMadeOutsideAFixingCallAreNamed(t *testing.T) {
 	const fix1, fix2 = "- <Fix 1> — [must fix] It crashes", "- <Fix 2>"
 	fixIt := func(wt gitRepo) { wt.commit("Fix 1", "fix-1.go", "package a\n") }
@@ -236,6 +237,9 @@ func TestCommitsMadeOutsideAFixingCallAreNamed(t *testing.T) {
 			settled := withOutcomes(agrees(SeverityMustFix, OutcomeFixed, inCommits(wt.git("rev-parse", "HEAD"))))
 			return returning(diagnosed(settled, whyFor("Fix 1")))
 		}
+	}
+	commitsFix1 := func(wt gitRepo, then func() string) func() string {
+		return func() string { fixIt(wt); return then() }
 	}
 	commitsFix2 := func(wt gitRepo, then func() string) func() string {
 		return func() string { wt.commit("Fix 2", "fix-2.go", "package a\n"); return then() }
@@ -276,6 +280,9 @@ func TestCommitsMadeOutsideAFixingCallAreNamed(t *testing.T) {
 			fixIt(wt)
 			answerOpen(t, task, "I fixed it.")
 		}, []string{"addressing-review", "gathering-evidence"}, fix1},
+		"while the review runs": {"medium", func(wt gitRepo) []func() string {
+			return []func() string{commitsFix1(wt, reports(mustFix)), settlesWithFix1(wt), gathersHere(wt)}
+		}, nil, []string{"reviewing", "addressing-review", "gathering-evidence"}, fix1},
 		"while the evidence is gathered": {"medium", func(wt gitRepo) []func() string {
 			return []func() string{reports(mustFix), settlesTheLast(wt, mustFix, "Fix 1"), commitsFix2(wt, gathersHere(wt)), gathersHere(wt)}
 		}, nil, []string{"reviewing", "addressing-review", "gathering-evidence", "gathering-evidence"}, fix1 + "\n" + fix2},
@@ -302,6 +309,69 @@ func TestCommitsMadeOutsideAFixingCallAreNamed(t *testing.T) {
 				"No automated review has read "+these+", made after review 1, the last one to finish.\n\n"+c.listed+diagnosedBy("Fix 1"))
 		})
 	}
+}
+
+// The move out of a review carries the commits the review didn't read: those made after
+// the head it read, or all of the step's when no reviewer finished.
+func TestAReviewsMoveCarriesWhatNoReviewerRead(t *testing.T) {
+	for name, c := range map[string]struct {
+		failed []string
+		want   []string
+	}{
+		"a review that finished": {nil, []string{"After it"}},
+		"one no reviewer did":    {[]string{reviewerClaude}, []string{"Before it", "After it"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, wt := unreviewedTask(t, "2")
+			ranReviews(t, task, wt, 1)
+			reviewing := worker.Reviewing{Review: 2}
+			f.enter(t, task, reviewing)
+			fork, from := wt.git("rev-parse", "origin/main"), wt.git("rev-parse", "HEAD")
+			read := wt.commit("Before it", "before.go", "package a\n")
+			wt.commit("After it", "after.go", "package a\n")
+
+			err := driver{Crew: f.Crew, task: task}.recordReview(reviewing, worker.Reviewed{From: worker.Commit(from),
+				Fork: worker.Commit(fork), Head: worker.Commit(read), Reviewers: []string{reviewerClaude}, Failed: c.failed})
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantCommitsCarried(t, task, c.want...)
+		})
+	}
+}
+
+// A commit made while the lead is asked about the base is carried too, for a step that
+// makes no commit of its own.
+func TestABaseQuestionsMoveCarriesWhatWasCommittedMeanwhile(t *testing.T) {
+	f, task, wt := unreviewedTask(t, "1")
+	ranReviews(t, task, wt, 1)
+	waiting := worker.BaseQuestion{Question: "q", Then: worker.HandingOver{}}
+	f.enter(t, task, waiting)
+	wt.commit("Fix 1", "fix-1.go", "package a\n")
+	if err := (driver{Crew: f.Crew, task: task}).ownMove(waiting, stepMove{"Answered", waiting.Answered()}, ""); err != nil {
+		t.Fatal(err)
+	}
+	wantCommitsCarried(t, task, "Fix 1")
+}
+
+// wantCommitsCarried checks the subjects of the commits the task's last move carries.
+func wantCommitsCarried(t *testing.T, task Task, want ...string) {
+	t.Helper()
+	last, _, err := stepIn(recordsAfter(t, task, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := subjects(last.Stepped().Commits); !slices.Equal(got, want) {
+		t.Errorf("the move %s carries %q, want %q", last.Stepped().Move, got, want)
+	}
+}
+
+func subjects(commits []SteppedCommit) []string {
+	var out []string
+	for _, c := range commits {
+		out = append(out, c.Subject)
+	}
+	return out
 }
 
 // The user still hears why review didn't settle when crew couldn't list the fixes, as on
@@ -343,11 +413,7 @@ func TestAStepsCommitsAreFollowedThroughItsRebases(t *testing.T) {
 	wt.commit("Fix 2", "fix-2.go", "package a\n")
 
 	made, err := d.committedIn(recordsAfter(t, task, 0), wt.git("rev-parse", "HEAD"))
-	var got []string
-	for _, c := range made {
-		got = append(got, c.Subject)
-	}
-	if want := []string{"Fix 1", "Fix 2"}; err != nil || !slices.Equal(got, want) {
+	if got, want := subjects(made), []string{"Fix 1", "Fix 2"}; err != nil || !slices.Equal(got, want) {
 		t.Errorf("the step's commits are %q, %v, want %q", got, err, want)
 	}
 }

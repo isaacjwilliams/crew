@@ -12,15 +12,17 @@ import (
 )
 
 // recordsCommits says whether crew keeps the commits made in step on the move out of
-// it, for a hand-over to name while no review has read them. A step that only checks the
-// work may still commit, and so may someone while a step waits, for an answer say. A fix
-// for red CI or for the user's comments goes to the user without a review by design, so
-// FixingCI and Answering aren't among them.
+// it, for a hand-over to name while no review has read them. Someone may commit at any
+// step, one that only checks the work or waits for an answer included, so it's every
+// step but those whose commits the user hears of another way.
 func recordsCommits(step worker.Step) bool {
 	switch s := step.(type) {
-	case worker.FixingEvidence, worker.AddressingReview, worker.AddressingSecurity,
-		worker.GatheringEvidence, worker.SecurityReviewing:
-		return true
+	case worker.FixingCI, worker.Answering:
+		return false // they go to the user without a review by design
+	case worker.WithUser:
+		return false // the user has the PR
+	case worker.MergingBase, worker.Restacking, worker.Retargeting, worker.Resolving, worker.ResolvingRestack:
+		return false // they bring the branch up to its base, and JudgingResolution tells of a resolution
 	case worker.Blocked:
 		return recordsCommits(s.Then)
 	case worker.BaseQuestion:
@@ -28,22 +30,18 @@ func recordsCommits(step worker.Step) bool {
 	case worker.Stopped:
 		return recordsCommits(s.Then)
 	}
-	return false
+	return true
 }
 
-// committedIn are the commits made in the step the task is in, up to head, the
-// branch's now: those past the head the step was entered at, oldest first. There are
-// none when they left the branch's own work as it was, as a clean merge of its base
-// does, since that leaves nothing to read. Nor are there any to list when this clone
-// lacks that head, as it can on another host.
+// committedIn are the commits made in the step the task is in that no review it ran has
+// read, up to head, the branch's now, oldest first. There are none when they left the
+// branch's own work as it was, as a clean merge of its base does, since that leaves
+// nothing to read. Nor are there any to list when this clone lacks the head they start
+// from, as it can on another host.
 func (d driver) committedIn(records []Record, head string) ([]SteppedCommit, error) {
-	entered, _, err := stepIn(records)
-	if err != nil {
-		return nil, err
-	}
-	wt, since := d.task.Worktree(), entered.Stepped().Head
+	wt, since := d.task.Worktree(), readOrEntered(records)
 	if !gitOK(wt, "cat-file", "-e", since+"^{commit}") {
-		d.warn("crew can't list the commits made in %s: this clone lacks %s, where it started", entered.Stepped().Step, shortSHA(since))
+		d.warn("crew can't list the commits made since %s: this clone lacks it", shortSHA(since))
 		return nil, nil
 	}
 	if same, err := d.workUnchangedSince(since); err == nil && same {
@@ -69,6 +67,20 @@ func (d driver) committedIn(records []Record, head string) ([]SteppedCommit, err
 	}
 	first, err := d.ownCommits(since, head)
 	return append(first, commits...), err
+}
+
+// readOrEntered is the head the step the task is in was entered at, or the one a review
+// has read since.
+func readOrEntered(records []Record) string {
+	for _, r := range slices.Backward(inOrder(records)) {
+		if review := r.AutomatedReview(); review != nil && !review.noneReported() {
+			return review.Head
+		}
+		if r.Stepped() != nil {
+			return r.Stepped().Head
+		}
+	}
+	return ""
 }
 
 // ownCommits are the branch's own commits after since, up to head, oldest first:
