@@ -204,6 +204,12 @@ func (d driver) openingQuestion(format string, args ...any) error {
 func (d driver) requestPR(base, title, body string) error {
 	note := func(o PROpening) error {
 		err := d.write("asks GitHub to open its PR", func(add func(Payload) Record) error {
+			// GitHub's refusal goes on record even once the task is over.
+			if o.Refused == "" {
+				if err := d.refuseIfOver(); err != nil {
+					return err
+				}
+			}
 			add(&o)
 			return nil
 		})

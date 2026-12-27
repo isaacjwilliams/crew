@@ -323,6 +323,21 @@ func TestDriverFindsThePRItOpenedUnawares(t *testing.T) {
 	}
 }
 
+// Once the task is over, crew asks GitHub for no PR, even when it was about to: the
+// branch is on origin already, so no push is left to stop it.
+func TestNoPROpensForATaskAbandonedMeanwhile(t *testing.T) {
+	f, task := openingTask(t)
+	gitRepo{t, task.Worktree()}.git("push", "-q", "origin", testBranch)
+	f.whileRuns([]string{"gh", "pr", "list"}, func() { end(t, task, Abandoned) })
+	if err := f.driveWith(task, watched(t, agenttest.Returns(prText))); err != nil {
+		t.Fatal(err)
+	}
+	wantMoves(t, task, "Abandon")
+	if n := len(f.fakes.gh.PRs); n != 0 {
+		t.Errorf("GitHub has %d PRs, want none", n)
+	}
+}
+
 // createHangs has gh never answer when crew asks it to open a PR, until answers
 // runs.
 func (f testCrew) createHangs(t *testing.T) (answers func()) {
