@@ -420,7 +420,7 @@ func TestTakingThePiecesRecordsWhatTheRoundDecides(t *testing.T) {
 func TestCommitsNow(t *testing.T) {
 	const parse, both, style = "Parse dates", "Parse and show zones", "Style the page"
 	rebase := func(f testCrew, wt gitRepo) {
-		f.pushFromElsewhere(t, "main", "theirs.go", "package a\n")
+		f.pushFromElsewhere(wt.t, "main", "theirs.go", "package a\n")
 		wt.git("fetch", "-q", "origin")
 		wt.git("rebase", "-q", "origin/main")
 	}
@@ -436,7 +436,7 @@ func TestCommitsNow(t *testing.T) {
 		}, proposed, []string{"Fix the page"}},
 		"a rebase": {rebase, proposed, nil},
 		"a rebase that changed a commit": {func(f testCrew, wt gitRepo) {
-			f.pushFromElsewhere(t, "main", "page.go", "theirs\n")
+			f.pushFromElsewhere(wt.t, "main", "page.go", "theirs\n")
 			wt.git("fetch", "-q", "origin")
 			wt.rebaseKeepingBoth("origin/main")
 		}, [][]string{{parse, "(no longer on the branch as it was: " + both + ")"}, {style, "(no longer on the branch as it was: " + both + ")"}}, []string{both}},
@@ -447,7 +447,7 @@ func TestCommitsNow(t *testing.T) {
 		}, [][]string{{"(2 commits that git no longer has)"}, {"(2 commits that git no longer has)"}}, []string{parse, both, style}},
 		"a merge of the base": {func(_ testCrew, wt gitRepo) { wt.mergeNewBase() }, proposed, nil},
 		"a merge of the base that settled a conflict": {func(f testCrew, wt gitRepo) {
-			f.pushFromElsewhere(t, "main", "a.go", "theirs\n")
+			f.pushFromElsewhere(wt.t, "main", "a.go", "theirs\n")
 			wt.commit("Page both ways", "a.go", "package a // pages\n")
 			wt.git("fetch", "-q", "origin")
 			wt.mergeKeepingBoth("origin/main")
