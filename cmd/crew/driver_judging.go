@@ -162,18 +162,16 @@ func (d driver) postVerdict(entry string, r worker.ResolutionJudged, changed boo
 	return err
 }
 
-// verdictComment is what the PR says of a settled conflict.
+// verdictComment is what the PR says of a settled conflict. Each of the verdict's texts
+// is a paragraph of its own, since it may be a list.
 func verdictComment(r worker.ResolutionJudged, changed bool) string {
-	why := strings.TrimSpace(r.Why)
-	var review string
+	review := "No."
 	switch {
 	case r.NeedsReview:
-		review = "Yes. " + why
+		review = "Yes."
 	case changed:
-		review = "Yes: the branch changed while the resolution was being judged, and no review has read that. The resolution itself doesn't need one. " + why
-	default:
-		review = "No. " + why
+		review = "Yes: the branch changed while the resolution was being judged, and no review has read that. The resolution itself doesn't need one."
 	}
-	return fmt.Sprintf("## A conflict was settled after a review\n\n**What conflicted:** %s\n\n**How it was settled:** %s\n\n**Does it need another review?** %s\n",
-		strings.TrimSpace(r.Conflicts), strings.TrimSpace(r.Settled), review)
+	return fmt.Sprintf("## A conflict was settled after a review\n\n**What conflicted**\n\n%s\n\n**How it was settled**\n\n%s\n\n**Does it need another review?** %s\n\n%s\n",
+		strings.TrimSpace(r.Conflicts), strings.TrimSpace(r.Settled), review, strings.TrimSpace(r.Why))
 }

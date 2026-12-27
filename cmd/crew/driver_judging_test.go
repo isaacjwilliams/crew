@@ -33,9 +33,9 @@ func verdict(needsReview bool) worker.ResolutionJudged {
 }
 
 const (
-	noReview      = "No. It's what each side wrote."
-	needsReview   = "Yes. It's what each side wrote."
-	branchChanged = "Yes: the branch changed while the resolution was being judged, and no review has read that. The resolution itself doesn't need one. It's what each side wrote."
+	noReview      = "No."
+	needsReview   = "Yes."
+	branchChanged = "Yes: the branch changed while the resolution was being judged, and no review has read that. The resolution itself doesn't need one."
 )
 
 // wantVerdicts checks that crew's comments on the PR are one for each resolution, with
@@ -49,7 +49,7 @@ func (f testCrew) wantVerdicts(t *testing.T, reviews ...string) {
 		got = append(got, text)
 	}
 	for _, review := range reviews {
-		want = append(want, "## A conflict was settled after a review\n\n**What conflicted:** Both sides page.\n\n**How it was settled:** It pages both ways.\n\n**Does it need another review?** "+review+"\n\n")
+		want = append(want, "## A conflict was settled after a review\n\n**What conflicted**\n\nBoth sides page.\n\n**How it was settled**\n\nIt pages both ways.\n\n**Does it need another review?** "+review+"\n\nIt's what each side wrote.\n\n")
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("crew commented %q, want %q\ndrive.log:\n%s", got, want, f.driveLog(t))
