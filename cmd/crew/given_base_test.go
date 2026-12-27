@@ -119,6 +119,33 @@ func TestWhenABranchHasNothingToLeave(t *testing.T) {
 	}
 }
 
+// Settling a base has something to record once the branch is on it. Until then, that's
+// only where the task's own commits started when the base was given, unless someone has
+// moved the branch since.
+func TestWhenAGivenBaseHasSomethingToRecord(t *testing.T) {
+	r := newParentAndChild(t)
+	for _, c := range []struct {
+		name          string
+		branch, other string // the branch now, and origin's agent/other
+		baseSHA       string // where its file says its own commits start
+		want          bool
+	}{
+		{"its start is still to be recorded", r.child, r.start, r.start, true},
+		{"its start is recorded", r.child, r.start, r.parent, false},
+		{"its start isn't, but someone has moved the branch", r.childOn(r.start), r.start, r.start, false},
+		{"the branch is on the base", r.child, r.parent, r.parent, true},
+	} {
+		idx, child, records := r.givenOther(PROpen, c.other)
+		r.git("update-ref", "refs/heads/agent/child", c.branch)
+		if err := child.Set("base_sha", c.baseSHA); err != nil {
+			t.Fatal(err)
+		}
+		if got := idx.baseUnrecorded(child, idx.givenBase(child, records, r.repo), r.repo); got != c.want {
+			t.Errorf("%s: baseUnrecorded = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
 // A call is recorded with the commits it's to leave: the last ones the branch has of
 // its other bases that the new one lacks.
 func TestWhatACallIsToLeave(t *testing.T) {
