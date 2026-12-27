@@ -18,7 +18,7 @@ import (
 // A rebased record follows it with the commit the rebase made. It doesn't say
 // which branches have it: takeRebase asks the branch here and origin's.
 type Restack struct {
-	Reason   string `json:"reason"`             // why it's needed: restackReason's answer
+	Reason   string `json:"reason"`             // why it's needed (rebase.reason)
 	Branch   string `json:"branch"`             // the task's branch
 	From     string `json:"from"`               // the branch's tip before the rebase
 	Base     string `json:"base"`               // the task's base then

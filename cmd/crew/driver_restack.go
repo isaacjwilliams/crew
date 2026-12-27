@@ -5,6 +5,7 @@ package main
 // A call starts only for a rebase that needs judgment, in the step after.
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 
@@ -56,11 +57,7 @@ func (d driver) followBase(records []Record, step worker.WithUser) (*stepMove, s
 		d.noteWait("the move to the task's base waits", fmt.Errorf(format, args...))
 		return nil, "", nil
 	}
-	reason := idx.restackReason(t, repo)
-	// A branch that may hold another task's commits has to move, stacked or not.
-	if given != nil && (given.stacked || given.moved) {
-		reason = "the task belongs on " + idx.effectiveBase(t) + " now"
-	}
+	reason := cmp.Or(given.whyMove(idx.effectiveBase(t)), idx.restackReason(t, repo))
 	if reason != "" {
 		gone, abandoned := idx.abandonedParent(t)
 		target := idx.restackTarget(t, repo)

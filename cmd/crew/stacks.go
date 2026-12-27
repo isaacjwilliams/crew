@@ -362,7 +362,7 @@ func (idx Branches) restackTarget(t Task, repo string) string {
 // rebase is what moves a stacked task's branch onto its parent's latest commit,
 // or onto the branch the parent merged into, and how a worker is told to run it.
 type rebase struct {
-	reason  string // why it's needed: restackReason's answer
+	reason  string // why it's needed: restackReason's answer, or that someone gave the task its base (offBaseGiven)
 	onto    string // origin's tip of newBase
 	baseSHA string // base_sha: the last of the parent's commits in the branch
 	newBase string // the branch the task belongs on now (effectiveBase)

@@ -4,6 +4,7 @@ package main
 // branch is there, and whether crew can move it itself or that takes a call.
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 )
@@ -54,6 +55,16 @@ func (idx Branches) givenBase(t Task, records []Record, repo string) *givenBase 
 	g.moved = !isAncestor(repo, first.Head, "refs/heads/"+t.Branch()) ||
 		slices.ContainsFunc(idx.fromOtherBases(t, g, repo), gained)
 	return g
+}
+
+// whyMove is why the branch has to go to base, the task's base now. It's "" when nobody
+// gave it that base, and when the branch can't hold another task's commits: it then
+// moves only as its base does.
+func (g *givenBase) whyMove(base string) string {
+	if g == nil || !g.stacked && !g.moved {
+		return ""
+	}
+	return "the task belongs on " + base + " now"
 }
 
 // first is the base that took the branch off the one it was built on, and says where
@@ -250,11 +261,14 @@ func (d driver) recordStart(start string) error {
 
 // offBaseGiven is offBase for the task given the base given, if any. When someone has
 // moved the branch, crew may find no start to rebase from: the call it goes to finds
-// out where that is.
+// out where that is. A rebase that's due says the base was given, when that's why.
 func (d driver) offBaseGiven(p *Project, given *givenBase) (offBase, error) {
 	off, err := d.offBase(p, d.task)
 	if given != nil && given.moved {
 		err = nil
+	}
+	if r := &off.rebase; r.reason != "" {
+		r.reason = cmp.Or(given.whyMove(r.newBase), r.reason)
 	}
 	return off, err
 }
