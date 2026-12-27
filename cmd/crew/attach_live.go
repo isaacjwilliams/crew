@@ -1,9 +1,10 @@
 package main
 
 // The live view of a task's calls: what the running call does, as it does it,
-// and what the task waits on between calls. It only reads, so it works whether
-// or not a driver runs the task. No command opens it yet:
-// plans/worker-state-machine.md says when crew attach will.
+// and what the task waits on between calls. Watching only reads, so it works
+// whether or not a driver runs the task. The view's keys steer the task too
+// (attach_steering.go). No command opens it yet: plans/worker-state-machine.md
+// says when crew attach will.
 
 import (
 	"bytes"
@@ -23,16 +24,22 @@ import (
 // watchCalls shows t's calls until the user quits. a made them. Tests give it
 // options, for a program with no terminal.
 func (c *Crew) watchCalls(t Task, a agent.Agent, opts ...tea.ProgramOption) error {
-	return runView(newAttachView(c, t, a), opts...)
+	m := newAttachView(c, t, a)
+	err := runView(m, opts...)
+	if asked := m.steering.waitsFor; asked != "" {
+		c.warn("the view closed before crew said what came of this: %s Look at where the task is before you try again", asked)
+	}
+	return err
 }
 
 // attachView is the live view of a task's calls. Each beat reads what's new and
 // adds it to the transcript.
 type attachView struct {
 	// d knows where the task is and where its calls write. The view only asks it:
-	// it takes no driver lock and makes no move.
-	d   driver
-	now func() time.Time
+	// steering reaches the task's driver with a Crew of its own.
+	d        driver
+	now      func() time.Time
+	steering steering
 
 	opened       bool // whether it has shown where the task is
 	place        taskPlace
@@ -49,13 +56,15 @@ type attachView struct {
 	width, height int
 	head          []string        // the top line, on as many screen lines as it takes
 	lines         []string        // the transcript's
+	foot          []string        // what steering says, above the bar
 	top           int             // the first line on the screen
 	atEnd         bool            // it stays at the end as lines come
 	scrolledTo    transcriptPlace // where the first line was when last scrolled
 }
 
 func newAttachView(c *Crew, t Task, a agent.Agent) *attachView {
-	m := &attachView{d: driver{Crew: c, task: t, agent: a}, now: time.Now, width: 80, height: 24, atEnd: true}
+	d := driver{Crew: c, task: t, agent: a}
+	m := &attachView{d: d, now: time.Now, steering: steering{d: d}, width: 80, height: 24, atEnd: true}
 	m.read()
 	return m
 }
@@ -78,7 +87,24 @@ func (m *attachView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case tea.MouseWheelDown:
 			m.scroll(min(wheelStep, m.bodyHeight()))
 		}
+	case steered:
+		m.steering.answered(msg)
+		m.layOut()
+	case tea.PasteMsg:
+		if m.steering.note != nil {
+			cmd := m.steering.typeNote(msg)
+			m.layOut()
+			return m, cmd
+		}
 	case tea.KeyPressMsg:
+		if msg.String() == "ctrl+c" {
+			return m, tea.Quit
+		}
+		cmd, taken := m.steering.press(msg)
+		m.layOut() // steering may take more lines now, or fewer
+		if taken {
+			return m, cmd
+		}
 		switch msg.String() {
 		case "up", "k":
 			m.scroll(-1)
@@ -92,7 +118,7 @@ func (m *attachView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.scroll(-len(m.lines))
 		case "end", "G":
 			m.scroll(len(m.lines))
-		case "q", "ctrl+c":
+		case "q":
 			return m, tea.Quit
 		}
 	}
@@ -350,12 +376,13 @@ func (m *attachView) crewGoesOn() string {
 	return goesOn
 }
 
-// layOut draws the top line and the lines for the screen's width, and keeps the
-// screen where it was, or at the end.
+// layOut draws the top line, the lines and what steering says for the screen's
+// width, and keeps the screen where it was, or at the end.
 func (m *attachView) layOut() {
 	// An entry wraps its text to the width.
 	m.head = (&entry{text: m.topLine(), style: boldText}).lines(m.width)
 	m.lines = m.transcript.lines(m.width)
+	m.foot = m.steering.lines(m.width, m.height/2)
 	if m.atEnd {
 		m.top = len(m.lines)
 	}
@@ -374,13 +401,22 @@ func (m *attachView) scroll(by int) {
 	}
 }
 
-// bodyHeight is how many lines are on the screen between the head and the bar.
-func (m *attachView) bodyHeight() int { return max(1, m.height-len(m.head)-1) }
+// bodyHeight is how many of the transcript's lines are on the screen.
+func (m *attachView) bodyHeight() int { return max(1, m.height-len(m.head)-len(m.foot)-1) }
+
+// bar names the keys that do something now.
+func (m *attachView) bar() string {
+	keys := m.steering.keys()
+	if !m.steering.takesAll() {
+		keys = slices.Concat([]string{"↑↓ scroll", "end newest"}, keys, []string{"q quit"})
+	}
+	return cutWithEllipsis(strings.Join(keys, " · "), m.width)
+}
 
 func (m *attachView) View() tea.View {
 	body := make([]string, m.bodyHeight())
 	copy(body, m.lines[m.top:])
-	screen := slices.Concat(m.head, body, []string{cutWithEllipsis("↑↓ scroll · end newest · q quit", m.width)})
+	screen := slices.Concat(m.head, body, m.foot, []string{m.bar()})
 	v := tea.NewView(strings.Join(screen, "\n"))
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
