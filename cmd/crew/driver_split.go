@@ -45,7 +45,7 @@ func checkSplitPlan(d driver, _ []Record, p worker.SplitPlan) error {
 		for _, commit := range piece.Commits {
 			// driver.check gives the reason for a commit that isn't on the branch.
 			if !slices.Contains(own, commit) && branchHas(wt, branch, commit) == nil {
-				refuse("piece %d names commit %s, which isn't one of the branch's own", i+1, commit)
+				refuse("piece %d names commit %s, which holds no work of the branch's own", i+1, commit)
 			}
 		}
 		isBase := func(earlier worker.Piece) bool { return oneLine(earlier.Title) == oneLine(piece.BuildsOn) }
@@ -69,19 +69,57 @@ func checkSplitPlan(d driver, _ []Record, p worker.SplitPlan) error {
 	return errors.Join(errs...)
 }
 
-// ownCommits are the commits of t's branch that its base lacks, oldest first:
-// the ones branchSize counts.
+// ownCommits are the commits of t's branch that hold work of its own, oldest first:
+// those its base lacks, less each merge that changes nothing itself.
 func ownCommits(t Task) ([]worker.Commit, error) {
-	own, err := workIn(t, t.Worktree(), "HEAD")
+	wt := t.Worktree()
+	own, err := workIn(t, wt, "HEAD")
 	if err != nil {
 		return nil, err
 	}
-	out, err := git(t.Worktree(), "rev-list", "--reverse", own.since+".."+own.tip)
+	lacked, err := git(wt, "rev-list", "--reverse", own.since+".."+own.tip)
+	if err != nil {
+		return nil, err
+	}
+	merges, err := git(wt, "rev-list", "--merges", own.since+".."+own.tip)
+	if err != nil {
+		return nil, err
+	}
 	var commits []worker.Commit
-	for _, sha := range strings.Fields(out) {
+	for _, sha := range strings.Fields(lacked) {
+		if slices.Contains(strings.Fields(merges), sha) {
+			holdsWork, err := mergeHoldsWork(wt, sha)
+			if err != nil {
+				return nil, err
+			}
+			if !holdsWork {
+				continue
+			}
+		}
 		commits = append(commits, worker.Commit(sha))
 	}
-	return commits, err
+	return commits, nil
+}
+
+// mergeHoldsWork says whether a merge changes more than git does by merging its
+// parents, as one that settles a conflict does.
+func mergeHoldsWork(repo, merge string) (bool, error) {
+	changes, err := git(repo, "show", "--format=", "--remerge-diff", merge)
+	return changes != "", err
+}
+
+// ownCommitsTold lists the branch's own commits, for a call to share out among a
+// split's pieces: each one's full SHA and subject.
+func ownCommitsTold(t Task) (string, error) {
+	own, err := ownCommits(t)
+	if err != nil {
+		return "", fmt.Errorf("crew can't list the branch's own commits: %w", err)
+	}
+	if len(own) == 0 {
+		return "None.", nil
+	}
+	lines, err := commitLines(t.Worktree(), "%H %s", own)
+	return "- " + strings.Join(lines, "\n- "), err
 }
 
 // sameCommits says whether two pieces carry the same commits, in any order.
@@ -103,7 +141,7 @@ func splitQuestion(d driver, p worker.SplitPlan) (Question, error) {
 		"What got in the way: " + oneLine(p.InTheWay),
 	}
 	for i, piece := range p.Pieces {
-		commits, err := commitLines(d.task.Worktree(), piece.Commits)
+		commits, err := commitLines(d.task.Worktree(), "%h %s", piece.Commits)
 		if err != nil {
 			return Question{}, fmt.Errorf("crew can't read the commits of piece %d: %w", i+1, err)
 		}
@@ -133,12 +171,12 @@ func pieceText(n int, piece worker.Piece, commits []string) string {
 	}, "\n")
 }
 
-// commitLines names each of commits by its short SHA and its subject.
-func commitLines(repo string, commits []worker.Commit) ([]string, error) {
+// commitLines is a line for each of commits, in git log's format.
+func commitLines(repo, format string, commits []worker.Commit) ([]string, error) {
 	if len(commits) == 0 {
 		return nil, nil // git log would list HEAD
 	}
-	args := []string{"log", "--no-walk=unsorted", "--format=%h %s"}
+	args := []string{"log", "--no-walk=unsorted", "--format=" + format}
 	for _, commit := range commits {
 		args = append(args, string(commit))
 	}

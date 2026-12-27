@@ -3,8 +3,6 @@ package main
 import (
 	"encoding/json"
 	"os"
-	"os/exec"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -52,16 +50,12 @@ func TestSplitPromptListsTheCommitsThePlanMustCarry(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f, task, _ := handedOverOnAParent(t)
 			wt := gitRepo{t, task.Worktree()}
-			made := wt.git("log", "--reverse", "--format=%H %s", "origin/"+parentBranch+"..HEAD")
+			made := wt.git("log", "--reverse", "--format=- %H %s", "origin/"+parentBranch+"..HEAD")
 			move(t, f)
 			wt.git("fetch", "-q", "--prune", "origin")
 
-			prompt := f.stepPrompt(t, task, worker.ProposingSplit{})
-			list := exec.Command("/bin/sh", "-c", regexp.MustCompile("`(git log .*?)`").FindStringSubmatch(prompt)[1])
-			list.Dir = wt.repo
-			listed, err := list.CombinedOutput()
-			if err != nil || strings.TrimSpace(string(listed)) != made {
-				t.Errorf("%s lists (%v)\n%s\nwant\n%s", list.Args[2], err, listed, made)
+			if prompt := f.stepPrompt(t, task, worker.ProposingSplit{}); !strings.Contains(prompt, "\n\n"+made+"\n3. ") {
+				t.Errorf("the prompt doesn't list just\n%s\nin\n%s", made, prompt)
 			}
 			own, err := ownCommits(task)
 			if err != nil || len(own) != len(strings.Split(made, "\n")) {
@@ -69,6 +63,28 @@ func TestSplitPromptListsTheCommitsThePlanMustCarry(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A merge of the base is work of the branch's own only when it changes something itself.
+func TestOwnCommitsLeaveOutAMergeThatOnlyBringsInTheBase(t *testing.T) {
+	f, task, made := proposingOn(t)
+	wt := gitRepo{t, task.Worktree()}
+	wantOwn := func(want ...worker.Commit) {
+		t.Helper()
+		if own, err := ownCommits(task); err != nil || !slices.Equal(own, want) {
+			t.Errorf("the branch's own commits are %q (%v), want %q", own, err, want)
+		}
+	}
+	wt.mergeNewBase()
+	wantOwn(made...)
+
+	f.pushFromElsewhere(t, "main", "page.go", "package a // main's page\n")
+	wt.git("fetch", "-q", "origin")
+	if gitOK(wt.repo, "merge", "--no-edit", "origin/main") {
+		t.Fatal("the merge of the base's page.go doesn't conflict")
+	}
+	settled := wt.commit("Merge the base", "page.go", "package a // both\n")
+	wantOwn(append(made, worker.Commit(settled))...)
 }
 
 // Each case changes a plan crew takes into one it refuses, and gives the
@@ -87,7 +103,7 @@ func TestDriverRefusesASplitPlan(t *testing.T) {
 		},
 		"a commit of the base's": func(p *worker.SplitPlan, _ []worker.Commit, base worker.Commit) []string {
 			p.Pieces[0].Commits = append(p.Pieces[0].Commits, base)
-			return []string{"piece 1 names commit " + string(base) + ", which isn't one of the branch's own"}
+			return []string{"piece 1 names commit " + string(base) + ", which holds no work of the branch's own"}
 		},
 		"a commit two pieces name that isn't on the branch": func(p *worker.SplitPlan, _ []worker.Commit, _ worker.Commit) []string {
 			unknown := worker.Commit(strings.Repeat("0123456789", 4))

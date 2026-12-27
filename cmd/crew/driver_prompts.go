@@ -82,6 +82,7 @@ var computedValues = map[string]func(Task) (string, error){
 		}
 		return own.since, nil
 	},
+	"OWN_COMMITS": ownCommitsTold,
 	"PURPOSE": func(t Task) (string, error) {
 		records, err := t.Records()
 		if err != nil {
