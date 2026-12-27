@@ -64,12 +64,7 @@ func (d driver) handOver(step worker.HandingOver) error {
 	defer held.Close()
 	defer d.unlock()
 	var written prBodyEdit // none yet, which is also what a task with no PR needs
-	// The passes and the unread commits, now and as crew last told of them.
-	type tellable struct {
-		passes []reviewPass
-		unread unreadWork
-	}
-	var told tellable
+	var told handOverNews
 	var news []string // for the lead, of what it told
 	for {
 		if err := d.lock(); err != nil {
@@ -80,22 +75,13 @@ func (d driver) handOver(step worker.HandingOver) error {
 		if off, err := d.offBase(p, d.task); err != nil || off != (offBase{}) {
 			return err
 		}
-		edit, err := d.readyToHandOver(p)
+		edit, now, err := d.readyToHandOver(p)
 		if refused, ok := errors.AsType[handOverRefusal](err); ok {
 			return d.ownMove(step, refused.next, refused.why)
 		}
 		if err != nil {
 			return err
 		}
-		records, err := d.task.Records()
-		if err != nil {
-			return err
-		}
-		unread, err := unreadIn(d.task, records)
-		if err != nil {
-			return err
-		}
-		now := tellable{reviewPasses(records), unread}
 		if edit == written && reflect.DeepEqual(now, told) {
 			for _, line := range news {
 				d.recordNews(taskProjectDir(d.task), line)
@@ -119,26 +105,35 @@ func (d driver) handOver(step worker.HandingOver) error {
 	}
 }
 
-// readyToHandOver makes crew hand-over's checks, and gives the body the records
-// give the task's PR, or no edit for a task with none. It also refuses evidence
+// handOverNews is what a hand-over tells of besides the PR's body: the passes of
+// automated review, and the commits none has read.
+type handOverNews struct {
+	passes []reviewPass
+	unread unreadWork
+}
+
+// readyToHandOver makes crew hand-over's checks, and gives what the records say to
+// tell: the PR's body, or no edit for a task with none, and the news. It also refuses evidence
 // from before a conflict was settled in Resolving (gatheredSinceResolving). crew
 // hand-over lets that through when the call left the branch's own work reading as it
 // did. Call it with the ledger lock held.
-func (d driver) readyToHandOver(p *Project) (prBodyEdit, error) {
+func (d driver) readyToHandOver(p *Project) (edit prBodyEdit, news handOverNews, err error) {
 	if err := d.checkReadyForUser(p, d.task); err != nil {
-		return prBodyEdit{}, err
+		return edit, news, err
 	}
 	records, err := d.task.Records()
 	if err != nil {
-		return prBodyEdit{}, err
+		return edit, news, err
 	}
 	if !gatheredSinceResolving(records) {
-		return prBodyEdit{}, refuseEvidence("a conflict was settled since the evidence was gathered", ". Gather it again")
+		return edit, news, refuseEvidence("a conflict was settled since the evidence was gathered", ". Gather it again")
 	}
-	if d.task.PR() == "" {
-		return prBodyEdit{}, nil
+	news.passes = reviewPasses(records)
+	if news.unread, err = unreadIn(d.task, records); err != nil || d.task.PR() == "" {
+		return edit, news, err
 	}
-	return prBodyFor(p, d.task)
+	edit, err = prBodyFor(p, d.task, records, news.unread)
+	return edit, news, err
 }
 
 // gatheredSinceResolving says whether every criterion's check has held since a call

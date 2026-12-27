@@ -502,7 +502,15 @@ func checkHandOver(c *Crew, t Task, rules kindRules, check func() error) (prBody
 	if err != nil {
 		return prBodyEdit{}, err
 	}
-	return prBodyFor(p, t)
+	records, err := t.Records()
+	if err != nil {
+		return prBodyEdit{}, fail("can't read the PR body recorded for this task: %v", err)
+	}
+	unread, err := unreadIn(t, records)
+	if err != nil {
+		return prBodyEdit{}, err
+	}
+	return prBodyFor(p, t, records, unread)
 }
 
 func init() {
@@ -711,15 +719,7 @@ type prBodyEdit struct {
 // prBodyFor is the edit that writes the task's whole PR body to its PR. It
 // comes once nothing refuses: the list then has an item for every criterion,
 // and evidence from the branch as it is now.
-func prBodyFor(p *Project, t Task) (prBodyEdit, error) {
-	records, err := t.Records()
-	if err != nil {
-		return prBodyEdit{}, fail("can't read the PR body recorded for this task: %v", err)
-	}
-	unread, err := unreadIn(t, records)
-	if err != nil {
-		return prBodyEdit{}, err
-	}
+func prBodyFor(p *Project, t Task, records []Record, unread unreadWork) (prBodyEdit, error) {
 	body, ok := handOverBody(unread, p, t, records)
 	if !ok {
 		how := "write it from templates/pr-body.md, all but its Evidence, which crew hand-over adds"
