@@ -65,9 +65,7 @@ func (f testCrew) goAway(t *testing.T) (comeBack func()) {
 func (f testCrew) onPush(t *testing.T, script string) (hook string) {
 	t.Helper()
 	hook = filepath.Join(f.origin, "hooks", "pre-receive")
-	if err := os.WriteFile(hook, []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	writeScript(t, hook, script)
 	return hook
 }
 

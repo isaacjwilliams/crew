@@ -806,9 +806,7 @@ func TestSwitchTo(t *testing.T) {
 func gitHook(t *testing.T, repo, name, script string) {
 	t.Helper()
 	t.Setenv("GIT_CONFIG_COUNT", "2") // drops TestMain's core.hooksPath, so hooks run
-	if err := os.WriteFile(filepath.Join(repo, ".git", "hooks", name), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	writeScript(t, filepath.Join(repo, ".git", "hooks", name), script)
 }
 
 // wantASessionTold checks that the restack session's prompt says want, and
