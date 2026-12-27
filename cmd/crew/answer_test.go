@@ -260,6 +260,8 @@ func (a *scripted) CloseInput() error {
 
 func (a *scripted) Wait() error { <-a.closed; return nil }
 
+func (a *scripted) Interrupt() error { return nil }
+
 // A call's input closes once a turn has ended and no background work runs. The
 // last turn's return counts, even one that ends after that.
 func TestLastReturnWaitsForBackgroundWork(t *testing.T) {

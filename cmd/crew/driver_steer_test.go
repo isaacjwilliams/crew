@@ -265,6 +265,31 @@ func TestAStopEndsACallThatDoesntExitByItself(t *testing.T) {
 	}
 }
 
+// A stop ends a call once the turn it interrupted has ended, even when crew reads that
+// end together with the start of another turn, on a note the call still held.
+func TestAStopDoesntWaitForATurnOnANote(t *testing.T) {
+	nothingLeftRunning(t)
+	ended := false
+	onceGroupEnded(func() { ended = true })
+	a := &scripted{reads: [][]agent.Event{
+		{agent.TurnBegan{}, agent.TurnEnded{}, agent.TurnBegan{}, agent.Queued{ID: "a"}},
+		{agent.TurnEnded{Return: agent.Return{Err: agent.ErrInterrupted}}, agent.Taken{ID: "a"}, agent.TurnBegan{}},
+	}}
+	var said callOutput
+	var stop *interruption
+	for i, want := range []bool{false, true} {
+		if err := said.read(a, agent.Spec{}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if stop == nil {
+			stop = interrupt(a, &said)
+		}
+		if err := stop.endCall(proc.Group{}, &said); err != nil || ended != want {
+			t.Errorf("after read %d the call was ended: %v (%v), want %v", i+1, ended, err, want)
+		}
+	}
+}
+
 // groupEnds is closed once crew has ended a call's group: the fake's subagent, which
 // is no process, works until then.
 func groupEnds() <-chan struct{} {
