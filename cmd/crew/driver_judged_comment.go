@@ -1,7 +1,7 @@
 package main
 
 // The PR comment that says which criteria's evidence crew kept after the branch
-// changed, and which checks ran again.
+// changed, and which had theirs gathered again.
 
 import (
 	"fmt"
@@ -57,8 +57,8 @@ func (d driver) postOnce(text, tag string) (never string, err error) {
 }
 
 // comment is what the PR is told of a judging: the commits the change spans, the
-// criteria whose evidence was kept, and those whose checks had to run, each by its
-// first line then and with why.
+// criteria whose evidence was kept, and those whose evidence was gathered again, each
+// by its first line then and with why.
 func (j *EvidenceJudged) comment(records []Record) string {
 	var from, kept, again []string
 	for _, v := range j.Verdicts {
@@ -81,13 +81,13 @@ func (j *EvidenceJudged) comment(records []Record) string {
 	}
 	text := []string{fmt.Sprintf("**Evidence after a change to the branch**, from %s to %s.", strings.Join(from, " and "), j.Commit)}
 	if len(kept) > 0 {
-		text = append(text, "Kept without running the check again: a model judged that the change doesn't affect what it showed.", strings.Join(kept, "\n"))
+		text = append(text, "Kept as it was: a model judged that the change doesn't affect it.", strings.Join(kept, "\n"))
 	}
 	if len(again) > 0 {
-		text = append(text, "Checks run on the changed branch:", strings.Join(again, "\n"))
+		text = append(text, "Gathered again on the changed branch:", strings.Join(again, "\n"))
 	}
 	if len(kept) > 0 {
-		text = append(text, "To have a kept check run again, say so in a comment.")
+		text = append(text, "To have kept evidence gathered again, say so in a comment.")
 	}
 	return strings.Join(text, "\n\n")
 }

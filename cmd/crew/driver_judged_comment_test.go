@@ -78,26 +78,27 @@ func TestTheLeadHearsOfAJudgingThePRCantBeToldOf(t *testing.T) {
 	}
 }
 
-// The comment gives each criterion judged, as kept or run again, with the commit its
-// evidence is from and why. It says how to overrule crew when anything was kept. It
-// notifies nobody, whatever the judge wrote.
+// The comment gives each criterion judged, as kept or gathered again, with the commit
+// its evidence is from and why. It says no check ran, since a user check may not have.
+// It says how to overrule crew when anything was kept. It notifies nobody, whatever the
+// judge wrote.
 func TestJudgingComment(t *testing.T) {
 	then, now := strings.Repeat("1", 40), strings.Repeat("2", 40)
 	records := []Record{
 		{ID: "aaaaaaaa", Payload: &CriterionEvidence{Criterion: 1, Commit: then, Ran: true, Shows: "ok"}},
-		{ID: "bbbbbbbb", Payload: &CriterionEvidence{Criterion: 2, Commit: now, Ran: true, Failed: true, Shows: "no"}},
+		{ID: "bbbbbbbb", Payload: &CriterionEvidence{Criterion: 2, Commit: now, Shows: "To try: open the list."}},
 	}
 	kept := EvidenceVerdict{Criterion: 1, Wording: "It pages.\nTen rows a page.", Evidence: "aaaaaaaa", Kept: true, Reason: "It only changes the guide, as @sam asked. <!-- x -->"}
-	again := EvidenceVerdict{Criterion: 2, Wording: "It sorts.", Evidence: "bbbbbbbb", Reason: "sort.go changed."}
+	again := EvidenceVerdict{Criterion: 2, Wording: "User check: it looks right.", Evidence: "bbbbbbbb", Reason: "sort.go changed."}
 	comment := func(verdicts ...EvidenceVerdict) string {
 		return (&EvidenceJudged{Commit: now, Verdicts: verdicts}).comment(records)
 	}
 
 	both := comment(kept, again)
-	keptPart, againPart, _ := strings.Cut(both, "Checks run on the changed branch")
+	keptPart, againPart, _ := strings.Cut(both, "Gathered again on the changed branch")
 	for part, holds := range map[string][]string{
 		keptPart:  {now, "a model judged", "It pages.", then, "It only changes the guide, as @\u200bsam asked. &lt;!-- x -->"},
-		againPart: {"It sorts.", now, "sort.go changed.", "To have a kept check run again, say so in a comment."},
+		againPart: {"User check: it looks right.", now, "sort.go changed.", "To have kept evidence gathered again, say so in a comment."},
 	} {
 		for _, want := range holds {
 			if !strings.Contains(part, want) {
