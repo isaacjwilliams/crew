@@ -212,6 +212,29 @@ func TestADriverFindsAStopBehindAnotherOrder(t *testing.T) {
 	})
 }
 
+// To a driver that looks for a stop, a note now is one only while the worker's call runs,
+// and stays one once its note is on record. Only that order's note is taken out then.
+func TestADriverTakesANoteNowForAStopOfTheWorkersCall(t *testing.T) {
+	d := socketDriver(t, t.TempDir())
+	in := d.mustListen(t)
+	d.mustGive(t, doNow, "first")
+	d.mustGive(t, doNow, "second")
+	in.noteRecorded()
+	if !in.holdsStop(true) {
+		t.Error("the driver doesn't take a note now for a stop of the worker's call")
+	}
+	if in.holdsStop(false) {
+		t.Error("the driver takes a note now for a stop of a side call")
+	}
+	for _, want := range []string{"", "second"} {
+		in.wantNext(t, doNow)
+		if o, _ := in.next(); o.Note != want {
+			t.Errorf("the order's note is %q, want %q", o.Note, want)
+		}
+		in.answerNext("", nil)
+	}
+}
+
 // An order wakes a driver that sleeps, once: its next sleep lasts its time, even with
 // the order unanswered.
 func TestAnOrderWakesASleepingDriverOnce(t *testing.T) {

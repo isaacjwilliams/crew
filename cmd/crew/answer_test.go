@@ -364,3 +364,35 @@ func nothingLeftIn(t *testing.T, dir string) {
 		t.Errorf("%s was left in %s", f.Name(), dir)
 	}
 }
+
+// What a call has taken in shows in its output: its prompt, once it uses a tool or ends a
+// turn that ran on the prompt, and each message, as it says so. Later reads keep both.
+func TestCallOutputKeepsWhatTheCallTookIn(t *testing.T) {
+	ended := func(err error) agent.Event { return agent.TurnEnded{Return: agent.Return{Err: err}} }
+	for name, c := range map[string]struct {
+		reads      [][]agent.Event
+		tookPrompt bool
+		taken      []string
+	}{
+		"its turn only began":             {reads: [][]agent.Event{{agent.TurnBegan{}, agent.Queued{ID: "a"}}}},
+		"it used a tool":                  {reads: [][]agent.Event{{agent.TurnBegan{}, agent.ToolCall{}}, {}}, tookPrompt: true},
+		"its turn returned":               {reads: [][]agent.Event{{ended(nil)}}, tookPrompt: true},
+		"its turn gave no result":         {reads: [][]agent.Event{{ended(agent.ErrNoResult)}}, tookPrompt: true},
+		"its turn was interrupted":        {reads: [][]agent.Event{{ended(agent.ErrInterrupted)}}, tookPrompt: true},
+		"its turn met a usage limit":      {reads: [][]agent.Event{{ended(agent.UsageLimit{})}}},
+		"it took in messages, in 2 reads": {reads: [][]agent.Event{{agent.Taken{ID: "a"}}, {agent.Taken{ID: "b"}}}, taken: []string{"a", "b"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := &scripted{reads: c.reads}
+			var said callOutput
+			for range c.reads {
+				if err := said.read(a, agent.Spec{}, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if said.tookPrompt != c.tookPrompt || !slices.Equal(said.taken, c.taken) {
+				t.Errorf("the call took its prompt in: %v, and the messages %q, want %v and %q", said.tookPrompt, said.taken, c.tookPrompt, c.taken)
+			}
+		})
+	}
+}
