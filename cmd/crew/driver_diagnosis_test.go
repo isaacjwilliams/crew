@@ -42,7 +42,7 @@ func TestTheLastReviewsCallSaysWhyReviewDidntSettle(t *testing.T) {
 	if strings.Contains(first, toldItsTheLast) {
 		t.Errorf("with a review left, the call was told\n%s\nwant nothing of a last review", first)
 	}
-	fix1 := shortSHA(wt.git("log", "-1", "--format=%H", "--grep=^Fix 1$"))
+	fix1 := wt.shortSHAOf("Fix 1")
 	for _, told := range []string{
 		toldItsTheLast,
 		"It hangs", // the review in hand

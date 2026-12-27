@@ -39,7 +39,7 @@ func (s noteSetting) wantNote(t *testing.T, f testCrew, task Task, wt gitRepo, w
 	t.Helper()
 	want = commitNamed.ReplaceAllStringFunc(want, func(named string) string {
 		subject := strings.Trim(named, "<>")
-		return shortSHA(wt.git("log", "-1", "--format=%H", "--grep=^"+subject+"$")) + " " + subject
+		return wt.shortSHAOf(subject) + " " + subject
 	})
 	notes := map[string][]string{}
 	for _, m := range noteInBody.FindAllStringSubmatch(f.fakes.gh.PRs[0].Body, -1) {

@@ -56,10 +56,10 @@ func prBodyNaming(unread unreadFixes, p *Project, t Task, records []Record) (str
 	// The worker may record the same file again, which then has the line
 	// already. workersPart takes it off, so attributed adds the only one.
 	body := r.PRBody().workersPart()
+	if unread.any() && unreadPlaceFor(p) == inPRBody {
+		body += "\n\n## " + unreadHeading + "\n\n" + unread.markdown()
+	}
 	if !p.FollowsRepoPRConventions() {
-		if unread.any() {
-			body += "\n\n## " + unreadHeading + "\n\n" + unread.markdown()
-		}
 		body += "\n\n" + prEvidenceList(t, records)
 	}
 	return attributed(body), true

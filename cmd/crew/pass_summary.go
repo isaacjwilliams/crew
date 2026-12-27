@@ -30,8 +30,8 @@ type reviewPass struct {
 	// unread are the fixes no review has read. Only the last pass's comment says there
 	// are any, so tellOfPasses sets it there.
 	unread unreadFixes
-	// unreadInBody: the PR's body names them, so the summary doesn't.
-	unreadInBody bool
+	// unreadPlace is where they're named.
+	unreadPlace unreadPlace
 }
 
 // isTold says whether an earlier hand-over told of all the pass's reviews.
@@ -40,14 +40,14 @@ func (p reviewPass) isTold() bool { return len(p.reviews) == p.toldReviews }
 // summary is the pass's summary, as templates/review-comment.md asks for it. base
 // is the PR's base branch. It fails on a finding with no outcome recorded, since a
 // pass ends only once each has one, and on an outcome recorded in words. It names the
-// fixes no review has read, unless the PR's body does.
+// fixes no review has read when it's the place for them.
 func (p reviewPass) summary(base string) (string, error) {
 	sentences := slices.Concat([]string{p.opening()}, p.who(), []string{p.read(), p.ending()})
-	if p.unread.any() && p.unreadInBody {
+	if p.unread.any() && p.unreadPlace == inPRBody {
 		sentences = append(sentences, "The PR's description names the fixes no review has read.")
 	}
 	text, err := p.withFindings("## Automated review\n\n"+strings.Join(sentences, " "), base)
-	if err == nil && p.unread.any() && !p.unreadInBody {
+	if err == nil && p.unread.any() && p.unreadPlace == inSummary {
 		text += "\n**" + unreadHeading + "**\n\n" + p.unread.markdown() + "\n"
 	}
 	return text, err

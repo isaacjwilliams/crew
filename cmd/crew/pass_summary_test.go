@@ -260,16 +260,16 @@ func TestPassSummaryTellsOfTheFixesNoReviewRead(t *testing.T) {
 	for name, c := range map[string]struct {
 		found  []testFinding
 		unread unreadFixes
-		inBody bool
+		place  unreadPlace
 		want   string
 	}{
-		"one after a clean pass, in the body": {nil, one, true,
+		"one after a clean pass, in the body": {nil, one, inPRBody,
 			"It came back clean; the fix made after it hasn't been reviewed again. The PR's description names the fixes no review has read.\n"},
-		"two after a clean pass": {nil, two, false,
+		"two after a clean pass": {nil, two, inSummary,
 			"It came back clean; the 2 fixes made after it haven't been reviewed again.\n\n**No automated review read**\n\n" + two.markdown() + "\n"},
-		"a pass that didn't settle, in the body": {[]testFinding{fixed(SeverityMustFix, "a nil map")}, one, true,
+		"a pass that didn't settle, in the body": {[]testFinding{fixed(SeverityMustFix, "a nil map")}, one, inPRBody,
 			"Review didn't settle after 1 review. The latest fixes haven't been reviewed again. The PR's description names the fixes no review has read." + fixedOne},
-		"a pass that didn't settle": {[]testFinding{fixed(SeverityMustFix, "a nil map")}, one, false,
+		"a pass that didn't settle": {[]testFinding{fixed(SeverityMustFix, "a nil map")}, one, inSummary,
 			"Review didn't settle after 1 review. The latest fixes haven't been reviewed again." + fixedOne + "\n**No automated review read**\n\n" + one.markdown() + "\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -277,7 +277,7 @@ func TestPassSummaryTellsOfTheFixesNoReviewRead(t *testing.T) {
 			b.t = t
 			b.review(wholePR(1, claude), c.found...)
 			p := passFrom(b.rs, 1, false)
-			p.afterHandOver, p.unread, p.unreadInBody = true, c.unread, c.inBody
+			p.afterHandOver, p.unread, p.unreadPlace = true, c.unread, c.place
 			if got, err := p.summary("main"); err != nil || got != ran+c.want {
 				t.Errorf("summary = %v\n%s\nwant\n%s", err, got, ran+c.want)
 			}

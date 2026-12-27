@@ -270,11 +270,14 @@ func (d driver) checkCommitsSince(head string, r worker.ReviewAddressed) error {
 	refuse := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
 
 	wt, branch := d.task.Worktree(), d.task.Branch()
-	listed, err := git(wt, "rev-list", "--reverse", head+"..refs/heads/"+branch)
+	own, err := d.ownCommits(head, "refs/heads/"+branch)
 	if err != nil {
-		return fmt.Errorf("crew couldn't list the commits made since the review: %w", err)
+		return err
 	}
-	since := slices.DeleteFunc(strings.Fields(listed), func(sha string) bool { return heldByBase(d.task, wt, sha) })
+	var since []string
+	for _, c := range own {
+		since = append(since, c.Commit)
+	}
 
 	var named []string
 	for _, o := range r.Outcomes {

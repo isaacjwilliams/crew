@@ -78,26 +78,25 @@ func reviewPasses(records []Record) []reviewPass {
 // pass is brought up to date too, since later reviews and fixes change what's true of
 // it. It gives back what the lead is to hear once the task is handed over: how each
 // pass ended, in a project that wants no summary, or else how the ones did whose
-// summary crew gave up on; and the unread fixes, when the PR doesn't name them.
-//
-// The PR's body names those fixes, unless the project follows its repo's own PR
-// conventions. The last pass's summary does then, in a project that wants one.
+// summary crew gave up on; and the unread fixes, when the PR doesn't name them
+// (unreadPlaceFor).
 //
 // It's safe to repeat, as when a driver was stopped before the hand-over's move:
 // crew finds its own comments by their tags, and edits those that say something else.
 func (d driver) tellOfPasses(p *Project, passes []reviewPass, unread unreadFixes) (news []string, err error) {
-	passes = slices.DeleteFunc(slices.Clone(passes), func(pass reviewPass) bool { return pass.reviews == nil })
+	if last := len(passes) - 1; last >= 0 && passes[last].reviews == nil {
+		passes = passes[:last] // only the last can have run no review yet
+	}
 	onPR, me, err := d.conversationFor(p, passes)
 	if err != nil {
 		return nil, err
 	}
-	leadNamesFixes := unread.any() && p.FollowsRepoPRConventions()
+	place := unreadPlaceFor(p)
+	leadNamesFixes := unread.any() && place == inLeadsNews
 	summarized := false // whether the PR now has the summary of a pass before
 	for i, pass := range passes {
-		namesFixes := false
 		if i == len(passes)-1 {
-			pass.unread, pass.unreadInBody = unread, !p.FollowsRepoPRConventions()
-			namesFixes = leadNamesFixes && p.PostsReviewSummary()
+			pass.unread, pass.unreadPlace = unread, place
 		}
 		var gaveUp []string
 		if p.PostsReviewSummary() {
@@ -110,11 +109,11 @@ func (d driver) tellOfPasses(p *Project, passes []reviewPass, unread unreadFixes
 		if err != nil {
 			return nil, err
 		}
-		if namesFixes {
-			leadNamesFixes = len(gaveUp) > 0
-		}
-		if pass.isTold() && !namesFixes {
-			continue // whoever asked for it has heard, and so has the lead of a comment that's gone
+		// The summary was to name the fixes, and there's none.
+		lostFixes := pass.unread.any() && place == inSummary && len(gaveUp) > 0
+		leadNamesFixes = leadNamesFixes || lostFixes
+		if pass.isTold() && !lostFixes {
+			continue // an earlier hand-over told of it
 		}
 		for _, what := range gaveUp {
 			d.note("a pass of automated review", what)

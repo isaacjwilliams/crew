@@ -72,19 +72,20 @@ func reports(findings ...worker.ReportedFinding) func() string {
 // settles is a turn that fixes a review's one finding, found, in a commit called
 // subject.
 func settles(wt gitRepo, found worker.ReportedFinding, subject string) func() string {
-	return func() string {
-		sha := wt.commit(subject, subject+".go", "package a\n")
-		return returning(withOutcomes(agrees(Severity(found.Severity), OutcomeFixed, inCommits(sha))))
-	}
+	return func() string { return returning(addressedBy(wt, found, subject)) }
+}
+
+// addressedBy commits the fix of a review's one finding, found, as subject, and is what a
+// call that made it returns.
+func addressedBy(wt gitRepo, found worker.ReportedFinding, subject string) worker.ReviewAddressed {
+	sha := wt.commit(subject, subject+".go", "package a\n")
+	return withOutcomes(agrees(Severity(found.Severity), OutcomeFixed, inCommits(sha)))
 }
 
 // settlesTheLast is settles' turn for the last review its pass may run, which says why
 // review didn't settle.
 func settlesTheLast(wt gitRepo, found worker.ReportedFinding, subject string) func() string {
-	return func() string {
-		sha := wt.commit(subject, subject+".go", "package a\n")
-		return returning(diagnosed(withOutcomes(agrees(Severity(found.Severity), OutcomeFixed, inCommits(sha))), whyFor(subject)))
-	}
+	return func() string { return returning(diagnosed(addressedBy(wt, found, subject), whyFor(subject))) }
 }
 
 // diagnosed is r with why review didn't settle.

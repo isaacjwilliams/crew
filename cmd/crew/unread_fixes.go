@@ -27,13 +27,22 @@ func fixesUnread(step worker.Step) bool {
 // branch's now: those past the head the step was entered at, oldest first. There are
 // none to list when this clone lacks that head, as it can on another host.
 func (d driver) committedIn(records []Record, head string) ([]SteppedCommit, error) {
-	entered, _ := lastDriverRecord(records, func(r Record) bool { return r.Stepped() != nil })
+	entered, _, err := stepIn(records)
+	if err != nil {
+		return nil, err
+	}
 	since := entered.Stepped().Head
-	wt := d.task.Worktree()
-	if !gitOK(wt, "cat-file", "-e", since+"^{commit}") {
+	if !gitOK(d.task.Worktree(), "cat-file", "-e", since+"^{commit}") {
 		d.warn("crew can't list the commits made in %s: this clone lacks %s, where it started", entered.Stepped().Step, shortSHA(since))
 		return nil, nil
 	}
+	return d.ownCommits(since, head)
+}
+
+// ownCommits are the branch's own commits after since, up to head, oldest first:
+// those it doesn't have from its base.
+func (d driver) ownCommits(since, head string) ([]SteppedCommit, error) {
+	wt := d.task.Worktree()
 	out, err := git(wt, "log", "--reverse", "--format=%H%x00%s", since+".."+head)
 	if err != nil {
 		return nil, fmt.Errorf("crew couldn't list the commits made since %s: %w", since, err)
@@ -46,6 +55,28 @@ func (d driver) committedIn(records []Record, head string) ([]SteppedCommit, err
 		}
 	}
 	return commits, nil
+}
+
+// An unreadPlace is where a hand-over names the fixes no review has read.
+type unreadPlace int
+
+const (
+	inPRBody unreadPlace = iota
+	inSummary
+	inLeadsNews
+)
+
+// unreadPlaceFor is that place in p. A project that follows its repo's own PR
+// conventions keeps them out of the body, where they'd look foreign. They go in the
+// last pass's summary then, or to the lead when the project wants no summary.
+func unreadPlaceFor(p *Project) unreadPlace {
+	switch {
+	case !p.FollowsRepoPRConventions():
+		return inPRBody
+	case p.PostsReviewSummary():
+		return inSummary
+	}
+	return inLeadsNews
 }
 
 // unreadFixes are the fixes made since the PR's last automated review.
