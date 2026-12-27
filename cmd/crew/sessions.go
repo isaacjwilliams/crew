@@ -740,7 +740,8 @@ func (c *Crew) removeSession(as Agents, job string) bool {
 // A launcher starts or resumes the session a ledger file records: a task's
 // worker, or a goal's goal lead. launchWorker and launchGoalLead build one, and
 // are the only places a worker's or goal lead's launch flags are chosen;
-// launchSession builds the command line around them.
+// launchSession builds the command line around them. A driven task's worker has no
+// launcher: driverAgent chooses what its calls run with.
 type launcher struct {
 	p      *Project
 	prefix string   // of the file's keys for the session: worker_name, lead_session, …

@@ -66,12 +66,16 @@ func (c *Crew) steer(t Task, a agent.Agent, o order) (did string, err error) {
 	return "", fail("a driver runs %s but doesn't answer, so nothing was done: it's stuck, or only just starting", t.ID())
 }
 
-// startDriver starts t's driver in a process of its own, and doesn't wait for it.
-func (c *Crew) startDriver(t Task) {
+// startDriver starts t's driver in a process of its own, and doesn't wait for it. All
+// it prints goes in drive.log, so that says why one failed. started is false, with a
+// warning, when it couldn't start.
+func (c *Crew) startDriver(t Task) (started bool) {
 	d := driver{Crew: c, task: t}
-	if err := startDetached(d.driveLog(), "drive", t.ID()); err != nil {
+	if err := startDetached(d.driveLog(), "drive", t.Path); err != nil {
 		c.warn("couldn't start %s's driver, so the task waits for the next crew tick: %v", t.ID(), err)
+		return false
 	}
+	return true
 }
 
 // sendBackToDriver is what crew send-back is to do once a driver runs t: the user's
