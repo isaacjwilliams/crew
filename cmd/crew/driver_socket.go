@@ -40,8 +40,9 @@ func (o order) stops(workerRuns bool) bool { return o.Do == doStop || o.Do == do
 
 // An orderReply says what the driver did, or why it did nothing.
 type orderReply struct {
-	Did     string `json:"did,omitempty"`
-	Refused string `json:"refused,omitempty"`
+	Did          string `json:"did,omitempty"`
+	Refused      string `json:"refused,omitempty"`
+	NoteMayStand bool   `json:"noteMayStand,omitempty"` // Refused was a noteMayStand
 }
 
 const (
@@ -65,7 +66,8 @@ func (o takenOrder) reply(did string, err error) {
 	defer o.conn.Close()
 	reply := orderReply{Did: did}
 	if err != nil {
-		reply = orderReply{Refused: err.Error()}
+		_, mayStand := errors.AsType[noteMayStand](err)
+		reply = orderReply{Refused: err.Error(), NoteMayStand: mayStand}
 	}
 	o.conn.SetDeadline(time.Now().Add(driverHearsIn))
 	json.NewEncoder(o.conn).Encode(reply)
@@ -347,7 +349,10 @@ func (g givenOrder) reply() (did string, err error) {
 		err = <-read
 	}
 	if err != nil {
-		return "", fail("crew can't tell what was done: %s's driver exited before it said. Look at where the task is before you try again", g.task.ID())
+		return "", noteMayStand{fail("crew can't tell what was done: %s's driver exited before it said. Look at where the task is before you try again", g.task.ID())}
+	}
+	if reply.NoteMayStand {
+		return "", noteMayStand{fail("%s", reply.Refused)}
 	}
 	if reply.Refused != "" {
 		return "", fail("%s", reply.Refused)

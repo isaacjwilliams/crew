@@ -303,6 +303,40 @@ func TestTheLiveViewKeepsANoteThatFailed(t *testing.T) {
 	wantFoot(t, m, title, "")
 }
 
+// A note that's on record already, or may be, isn't offered to be sent again.
+func TestTheLiveViewKeepsNoNoteThatMayBeOnRecord(t *testing.T) {
+	for name, answers := range map[string]func(t *testing.T, d driver){
+		"its driver fails once the note is on record": func(t *testing.T, d driver) {
+			failWrite(t, d.task.RecordsPath(), 3)
+			d.carryOutOrders()
+			wantNotes(t, d.task, "waits")
+		},
+		"its driver exits before it answers": func(_ *testing.T, d driver) {
+			o, _ := d.inbox.next()
+			o.conn.Close()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			allowGroups(t)
+			task := f.taskAt(t, worker.AddressingObserver{})
+			a := watched(t, agenttest.ReturnsThenAgain(asks, asks, groupEnds()))
+			f.leaveAReturnedCall(t, task, a, true)
+			runInGroup(t, a.started[0].Group)
+			f.holdDriverLock(t, task)
+			d, _ := f.driverOf(t, task, a)
+			d.inbox = d.mustListen(t)
+			m := f.steeringView(task, a)
+			answer := pressToOrder(t, m, typed("N", testNote)...)
+			waitUntil(t, "the driver had the order", d.inbox.hasOrders)
+			answers(t, d)
+			answer()
+			press(m, "n")
+			wantFoot(t, m, "A note to "+task.ID()+"'s worker:", "")
+		})
+	}
+}
+
 // While a command waits for its answer, the view shows what the call does, scrolls
 // and closes. It gives no other order.
 func TestTheLiveViewReadsOnWhileACommandWaits(t *testing.T) {

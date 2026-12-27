@@ -6,6 +6,7 @@ package main
 // view reads on while a command waits for its answer.
 
 import (
+	"errors"
 	"strings"
 
 	"charm.land/bubbles/v2/key"
@@ -23,7 +24,7 @@ type steering struct {
 	note     *noteEntry // the note the user is typing, if any
 	waiting  string     // while a command waits for its answer, the line that says so: "Stopping X…"
 	said     []string   // what came of the last command, until the next key
-	draft    string     // the note of a command that failed, for the next entry to start from
+	draft    string     // the note of a command that failed without it, for the next entry to start from
 }
 
 // A noteEntry is where the user types a note.
@@ -80,8 +81,8 @@ func (s *steering) press(msg tea.KeyPressMsg) (cmd tea.Cmd, taken bool) {
 	return nil, true
 }
 
-// openNote opens an entry for a note. It starts from the last note if sending that
-// failed, so the user needn't type it again.
+// openNote opens an entry for a note. It starts from the last note if that wasn't sent
+// after all, so the user needn't type it again.
 func (s *steering) openNote(do string) {
 	text := textarea.New()
 	text.Prompt, text.ShowLineNumbers = "", false
@@ -151,7 +152,8 @@ func (s *steering) answered(a steered) {
 	cameOfIt := a.did
 	if a.err != nil {
 		cameOfIt = a.err.Error()
-		if a.order.Note != "" { // a stop or a release that fails leaves the draft there is
+		_, mayStand := errors.AsType[noteMayStand](a.err)
+		if a.order.Note != "" && !mayStand { // a stop or a release that fails leaves the draft there is
 			s.draft = a.order.Note
 		}
 	}
