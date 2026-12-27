@@ -682,13 +682,14 @@ func TestDriverFinishesAStoppedRestackByItsRecord(t *testing.T) {
 }
 
 // A stopped restack whose record doesn't say where the branches are waits for a
-// person, with neither of them moved, and names the command that only settles it.
+// person, with neither of them moved, and says what to do.
 func TestDriverLeavesAStoppedRestackItsRecordDoesntExplain(t *testing.T) {
 	missing := strings.Repeat("1", 40)
 	for name, c := range map[string]struct {
 		rebased string // the commit on record for the rebase, when it isn't the one made
 		then    func(t *testing.T, f testCrew, task Task)
 		says    string
+		advises string // when it isn't to run the command
 		only    string // who began the restack, when only one can have
 	}{
 		"of another branch": {then: func(t *testing.T, f testCrew, task Task) {
@@ -711,7 +712,7 @@ func TestDriverLeavesAStoppedRestackItsRecordDoesntExplain(t *testing.T) {
 			gitRepo{t, f.worktree()}.git("switch", "-q", "--detach")
 			gitRepo{t, f.repo}.git("update-ref", "-d", "refs/heads/"+testBranch)
 			gitRepo{t, f.origin}.git("update-ref", "-d", "refs/heads/"+testBranch)
-		}, says: testBranch + " is neither here nor on origin. Push it from the machine that has its commits"},
+		}, says: testBranch + " is neither here nor on origin", advises: "make it here again at that commit"},
 	} {
 		for _, by := range []string{"crew restack", byCrewDrive} {
 			if c.only != "" && by != c.only {
@@ -744,8 +745,8 @@ func TestDriverLeavesAStoppedRestackItsRecordDoesntExplain(t *testing.T) {
 					}
 					if log := f.driveLog(t); !strings.Contains(log, "waits on a person: ") || !strings.Contains(log, c.says) {
 						t.Errorf("drive.log holds\n%s\nwant it to wait on a person, and say %q", log, c.says)
-					} else if settle := "run crew restack " + task.ID() + " --tick"; !strings.Contains(log, settle) {
-						t.Errorf("drive.log holds\n%s\nwant it to say %q", log, settle)
+					} else if advises := cmp.Or(c.advises, "run crew restack "+task.ID()+" --tick"); !strings.Contains(log, advises) {
+						t.Errorf("drive.log holds\n%s\nwant it to say %q", log, advises)
 					}
 				})
 			}
