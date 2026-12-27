@@ -33,14 +33,15 @@ func isRefusal(move string) bool { return strings.HasPrefix(move, "Refused") }
 
 // handOver is HandingOver's work, which makes no call: crew hand-over's checks,
 // then the task's whole PR body written from the records, and word of the passes
-// of automated review that ended (tellOfPasses). The task moves to WithUser, or to
-// the step that settles what the checks refused. The base check comes first, so
-// origin has the branch by now, and the PR targets its base.
+// of automated review that ended and the fixes none of them read (tellOfPasses).
+// The task moves to WithUser, or to the step that settles what the checks refused.
+// The base check comes first, so origin has the branch by now, and the PR targets
+// its base.
 //
 // GitHub can be slow, so crew writes there without the ledger lock, then checks
 // again. It hands the task over only once a check passes with the body it wrote
-// last still the one the records give, the passes it told of still as they are
-// there, and the task on its base.
+// last still the one the records give, the passes and the unread commits it told of
+// still as they are there, and the task on its base.
 //
 // The lead's news is written just before the move: a driver stopped between them
 // leaves the lead to hear it twice, never not at all. When the second check refuses,
@@ -51,8 +52,6 @@ func isRefusal(move string) bool { return strings.HasPrefix(move, "Refused") }
 // ledger lock held: if it let go of the lock, the records could change meanwhile,
 // and the user would have a ready PR whose hand-over crew then refused. It's safe to
 // repeat, so a driver stopped after it leaves the next one to make the move.
-//
-// It doesn't tell the user which fixes no review read yet.
 func (d driver) handOver(step worker.HandingOver) error {
 	if err := d.evidenceOnOrigin(); err != nil {
 		return err
@@ -69,8 +68,8 @@ func (d driver) handOver(step worker.HandingOver) error {
 	defer held.Close()
 	defer d.unlock()
 	var written prBodyEdit // none yet, which is also what a task with no PR needs
-	var told []reviewPass  // the passes as crew last told of them
-	var news []string      // for the lead, of those passes
+	var told reviewStanding
+	var news []string // for the lead, of what it told
 	for {
 		if err := d.lock(); err != nil {
 			return err
@@ -80,20 +79,19 @@ func (d driver) handOver(step worker.HandingOver) error {
 		if off, err := d.offBase(p, d.task); err != nil || off != (offBase{}) {
 			return err
 		}
-		edit, err := d.readyToHandOver(p)
+		edit, now, err := d.readyToHandOver(p)
 		if refused, ok := errors.AsType[handOverRefusal](err); ok {
 			return d.ownMove(step, refused.next, refused.why)
 		}
 		if err != nil {
 			return err
 		}
-		records, err := d.task.Records()
-		if err != nil {
-			return err
-		}
-		passes := reviewPasses(records)
-		if edit == written && reflect.DeepEqual(passes, told) {
-			if d.marksReady(records) {
+		if edit == written && reflect.DeepEqual(now, told) {
+			marks, err := d.marksReady()
+			if err != nil {
+				return err
+			}
+			if marks {
 				var said bytes.Buffer
 				if err := p.markPRReady(edit.url, &said); err != nil {
 					return waitOn(said.Bytes(), err)
@@ -112,49 +110,63 @@ func (d driver) handOver(step worker.HandingOver) error {
 			}
 			written = edit
 		}
-		if !reflect.DeepEqual(passes, told) {
-			if news, err = d.tellOfPasses(p, passes); err != nil {
+		if !reflect.DeepEqual(now, told) {
+			if news, err = d.tellOfPasses(p, now.passes, now.unread); err != nil {
 				return err
 			}
-			told = passes
+			told = now
 		}
 	}
 }
 
-// marksReady says whether the hand-over of a task with these records marks its PR
+// marksReady says whether the hand-over about to be made marks the task's PR
 // ready. Only the first one does, and only when pr_mode is ready: later ones leave
 // the PR as the user has it. GitHub never marks a PR the user closed, so crew
 // doesn't ask it to. After a review that led to a fix at must fix or should fix, a
 // pass reviews again while it can. So when the newest review is one of those, its
-// pass ran out of reviews, and the PR stays a draft for the user to judge.
-func (d driver) marksReady(records []Record) bool {
+// pass ran out of reviews, and the PR stays a draft for the user to judge. Call it
+// with the ledger lock held.
+func (d driver) marksReady() (bool, error) {
+	records, err := d.task.Records()
+	if err != nil {
+		return false, err
+	}
 	if d.task.Get("pr_mode") != "ready" || !d.task.HasOpenPR() || handedOverIn(records) {
-		return false
+		return false, nil
 	}
 	reviews := recordedReviews(records)
-	return len(reviews) == 0 || !reviews[len(reviews)-1].fixedMustOrShouldFix()
+	return len(reviews) == 0 || !reviews[len(reviews)-1].fixedMustOrShouldFix(), nil
 }
 
-// readyToHandOver makes crew hand-over's checks, and gives the body the records
-// give the task's PR, or no edit for a task with none. It also refuses evidence
-// from before a conflict was settled in Resolving (gatheredSinceResolving). crew
-// hand-over lets that through when the call left the branch's own work reading as it
-// did. Call it with the ledger lock held.
-func (d driver) readyToHandOver(p *Project) (prBodyEdit, error) {
+// reviewStanding is how automated review of a PR stands: its passes, and the commits
+// no review has read.
+type reviewStanding struct {
+	passes []reviewPass
+	unread unreadWork
+}
+
+// readyToHandOver makes crew hand-over's checks. It gives the body the records give the
+// task's PR, or no edit for a task with none, and how the review of it stands. It also
+// refuses evidence from before a conflict was settled in Resolving
+// (gatheredSinceResolving). crew hand-over lets that through when the call left the
+// branch's own work reading as it did. Call it with the ledger lock held.
+func (d driver) readyToHandOver(p *Project) (edit prBodyEdit, standing reviewStanding, err error) {
 	if err := d.checkReadyForUser(p, d.task); err != nil {
-		return prBodyEdit{}, err
+		return edit, standing, err
 	}
 	records, err := d.task.Records()
 	if err != nil {
-		return prBodyEdit{}, err
+		return edit, standing, err
 	}
 	if !gatheredSinceResolving(records) {
-		return prBodyEdit{}, refuseEvidence("a conflict was settled since the evidence was gathered", ". Gather it again")
+		return edit, standing, refuseEvidence("a conflict was settled since the evidence was gathered", ". Gather it again")
 	}
-	if d.task.PR() == "" {
-		return prBodyEdit{}, nil
+	standing.passes = reviewPasses(records)
+	if standing.unread, err = unreadIn(d.task, records); err != nil || d.task.PR() == "" {
+		return edit, standing, err
 	}
-	return prBodyFor(p, d.task)
+	edit, err = prBodyFor(p, d.task, records, standing.unread)
+	return edit, standing, err
 }
 
 // gatheredSinceResolving says whether every criterion's check has held since a call

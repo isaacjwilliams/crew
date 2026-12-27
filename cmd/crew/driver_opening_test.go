@@ -626,7 +626,7 @@ func TestCheckPRTextCountsTheWholeBody(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := worker.PRText{Title: "t", Objective: "o", Risk: "é", Revert: "v"}
-	room := 65536 - utf8.RuneCountInString(prBodyOf(text, RiskMedium).whole(p, task, records))
+	room := 65536 - utf8.RuneCountInString(prBodyOf(text, RiskMedium).whole(unreadWork{}, p, task, records))
 	text.Risk += strings.Repeat("é", room)
 	if err := checkPRText(d, records, text); err != nil {
 		t.Errorf("crew refuses the longest body GitHub takes: %v", err)

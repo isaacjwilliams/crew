@@ -893,6 +893,7 @@ type fakeGH struct {
 	Refuses func(body string) string
 	// Posted runs once a comment is posted or edited, before gh says so.
 	Posted    func()
+	Edits     int      // how many times gh edited a comment
 	NoEdits   bool     // gh pr edit fails, of a body or a base, as for an account that can't edit the PR
 	NotReady  bool     // gh pr ready fails, as for an account that can't edit the PR
 	Reactions []string // each reaction crew added, as "EYES IC_5": its content and its comment's node ID
@@ -1339,6 +1340,7 @@ func (g *fakeGH) edit(endpoint string, text io.Reader, stderr io.Writer) error {
 		return fakeExit(1)
 	}
 	g.Comments[i].Body = body
+	g.Edits++
 	if g.Posted != nil {
 		g.Posted()
 	}

@@ -177,6 +177,18 @@ func TestATaskWithTheUserIsSentToATargetOnce(t *testing.T) {
 	}
 }
 
+// A move to the base that isn't made again leaves nothing of its reason to the
+// move made instead: a call sent to answer comments isn't told of the base.
+func TestABaseMoveNotMadeAgainLeavesNoReason(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	f.prTargets(t, task, "main")
+	f.enter(t, task, worker.Retargeting{Base: parentBranch})
+	commented(t, task, 1, convo("10", "Why?"))
+	if made := f.followed(t, task, worker.WithUser{}, "Comments"); made.Why != "" {
+		t.Errorf("the comments' move gives the reason %q, want none", made.Why)
+	}
+}
+
 // The last restack or retarget is the one recorded last, though an earlier one is
 // timed after it: it came from a machine whose clock was fast, say.
 func TestTheLastTargetSentGoesByTheOrderNotTheTimes(t *testing.T) {

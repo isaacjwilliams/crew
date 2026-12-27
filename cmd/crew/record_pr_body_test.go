@@ -91,6 +91,26 @@ func TestPRBodyHasNoEvidenceListUnderRepoConventions(t *testing.T) {
 	}
 }
 
+// The commits no automated review has read go between the worker's body and the Evidence
+// list, and only where a project's PRs follow crew's conventions.
+func TestPRBodyNamesTheUnreadCommits(t *testing.T) {
+	task := learnTask(t, "## Acceptance criteria\n- It pages.\n\n## Log\n")
+	r := newRecord("test", nil)
+	r.Payload = &PRBody{Text: "Adds paging."}
+	records := []Record{r}
+	unread := unreadWork{review: 1, commits: []unreadCommit{{commit: "abc12345", subject: "Guard it"}}}
+	for conventions, after := range map[string]string{
+		"crew": "\n\n## What automated review may not have read\n\n" + unread.markdown() + "\n\n" + strings.TrimRight(prEvidenceList(task, records), "\n"),
+		"repo": "",
+	} {
+		p := &Project{Settings: Settings{"PR_CONVENTIONS": conventions}}
+		want := attribution + "\n\nAdds paging." + after + "\n"
+		if got, ok := handOverBody(unread, p, task, records); !ok || got != want {
+			t.Errorf("with PR_CONVENTIONS=%s the body is %q, %v; want %q", conventions, got, ok, want)
+		}
+	}
+}
+
 // Each criterion with a record gets an item: its number and words, the commit,
 // then what the record shows, indented to the item's text so a fence or a
 // blank line in it stays in the item, and so does a published file's link.

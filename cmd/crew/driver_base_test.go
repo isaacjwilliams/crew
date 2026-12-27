@@ -917,8 +917,20 @@ func TestBaseCheckAsksWhenTheParentIsAbandonedMeanwhile(t *testing.T) {
 	if to != "" {
 		t.Fatalf("the driver came to the work of %q, want it to ask", to)
 	}
-	f.wantAsked(t, task)
+	f.wantAsked(t, task, "lead")
 	f.wantUntouched(t, task, before)
+}
+
+// The goal lead is asked for the base of a goal's task.
+func TestAGoalsAbandonedParentIsAskedOfItsLead(t *testing.T) {
+	f, task := baseCheckedTask(t, true)
+	f.set(t, task, "goal", "004-dates")
+	if err := f.parent().SetStatus(Abandoned, "test"); err != nil {
+		t.Fatal(err)
+	}
+	f.enter(t, task, worker.Observing{})
+	f.driveOn(t, task)
+	f.wantAsked(t, task, "goal-lead")
 }
 
 // A rebase that cut where the task's base_sha no longer says to is made again,
@@ -1072,7 +1084,7 @@ func TestAStepLeavesAnAbandonedParent(t *testing.T) {
 					if to := f.driveOn(t, task); to != "" {
 						t.Fatalf("the driver came to the work of %q, want it to ask", to)
 					}
-					f.wantAsked(t, task)
+					f.wantAsked(t, task, "lead")
 					answerOpen(t, task, "I set it.")
 				}
 				f.giveBase(t, task, c.base)
@@ -1109,9 +1121,9 @@ func (f testCrew) otherTask(t *testing.T, branch string) Task {
 	return reportTask(t, f.Crew, "p", "002-other", false, "project: p", "status: pr-open", "base: main", "branch: "+branch)
 }
 
-// wantAsked checks that the task, at observing, waits on a question for the
-// lead about its abandoned parent, on its records and in its file.
-func (f testCrew) wantAsked(t *testing.T, task Task) {
+// wantAsked checks that the task, at observing, waits on a question for who about
+// its abandoned parent, on its records and in its file.
+func (f testCrew) wantAsked(t *testing.T, task Task, who string) {
 	t.Helper()
 	place, err := driver{Crew: f.Crew, task: task}.current()
 	waiting, ok := place.step.(worker.BaseQuestion)
@@ -1123,8 +1135,8 @@ func (f testCrew) wantAsked(t *testing.T, task Task) {
 		t.Fatalf("the open questions are %+v (%v), want one, %s", open, err, waiting.Question)
 	}
 	q := open[0].Question()
-	if q.Kind != QuestionBase || q.For != "lead" || !strings.Contains(q.Text, parentTask) || !strings.Contains(q.Text, "crew set "+testTask+" base") {
-		t.Errorf("the question is %+v, want the lead asked to set the base %s's end leaves open", q, parentTask)
+	if q.Kind != QuestionBase || q.For != who || !strings.Contains(q.Text, parentTask) || !strings.Contains(q.Text, "crew set "+testTask+" base") {
+		t.Errorf("the question is %+v, want the %s asked to set the base %s's end leaves open", q, who, parentTask)
 	}
 	if section := task.Section(questionsHeading); strings.Count(section, "- [ ] ") != 1 {
 		t.Errorf("the task file doesn't list the question once:\n%s", section)

@@ -19,6 +19,7 @@ import (
 // which branches have it: takeRebase asks the branch here and origin's.
 type Restack struct {
 	Reason   string `json:"reason"`             // why it's needed: restackReason's answer
+	Parent   string `json:"parent,omitempty"`   // the ID of the task it's stacked on; older records lack it
 	Branch   string `json:"branch"`             // the task's branch
 	From     string `json:"from"`               // the branch's tip before the rebase
 	Base     string `json:"base"`               // the task's base then

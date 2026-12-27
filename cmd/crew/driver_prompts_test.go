@@ -273,6 +273,11 @@ func TestStepPromptIsFilledInFromTheTask(t *testing.T) {
 // one side changes its words, the other's need the same change.
 func TestStepPromptsAgreeWithTheImplementersProfile(t *testing.T) {
 	f, task, _ := addressingTask(t, nil, everyKind...)
+	f.setting(t, "AUTO_REVIEWS=1") // so review 2 is the last its pass may run
+	diagnosing, err := driver{Crew: f.Crew, task: task}.diagnosisTold(recordsAfter(t, task, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
 	f.failsChecks(t, task, worker.FixingEvidence{}, 2) // which FixingEvidence's prompt gives
 	profile := implementerMD(t)
 	_, after, _ := strings.Cut(profile, "**Write tests to the narrowest-layer rule.** ")
@@ -331,6 +336,11 @@ func TestStepPromptsAgreeWithTheImplementersProfile(t *testing.T) {
 			"Only a code change that removes the failure fixes a must fix. A deploy step, a note in the docs or a paragraph in the PR description doesn't.",
 			"first ask whether the objective can be met without that mechanism: patching only grows it, and the next review finds the next hole.",
 			"fix it when its fix is small, or when it's in lines this PR changed and crosses no bound",
+			// The call for the last review its pass may run is told these too.
+			"That's a sign something is wrong in the brief or the design",
+			"the mechanism or assumption they keep breaking",
+			"whether a line of the brief steered you into it, even one that didn't ask for it (quote it), or the design alone did (name the code)",
+			"a way out of that cause, which may be another approach rather than another fix",
 		},
 		// All of the profile's spike workflow but its two crew commands.
 		worker.Trying{}: {
@@ -375,7 +385,11 @@ func TestStepPromptsAgreeWithTheImplementersProfile(t *testing.T) {
 			"why you didn't change anything, or a short, genuine thank-you for praise",
 		},
 	} {
-		agrees(step.Name()+"'s prompt", f.stepPrompt(t, task, step), shared)
+		prompt := f.stepPrompt(t, task, step)
+		if step == (worker.AddressingReview{}) {
+			prompt += "\n\n" + diagnosing
+		}
+		agrees(step.Name()+"'s prompt", prompt, shared)
 	}
 	f.setting(t, "PR_CONVENTIONS=repo")
 	agrees("opening-pr's prompt, with the repo's own PR conventions,", f.stepPrompt(t, task, worker.OpeningPR{}), []string{

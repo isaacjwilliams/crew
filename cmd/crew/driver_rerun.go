@@ -174,8 +174,9 @@ func answerTo(records []Record, id string) (*Question, *Answered) {
 // newest part, so the call is told that part alone, after any notes. The step's own
 // prompt would have it do the step again. A call that settles red CI is told of it
 // after its own prompt, as GitHub has it: it's a wait while GitHub is out of reach.
-// A worker call whose session hasn't been told what was said with the choice to
-// review the branch as it is gets that next (choiceTold).
+// One that addresses the last review a pass may run is told there to say why review
+// didn't settle. A worker call whose session hasn't been told what was said with the
+// choice to review the branch as it is gets that next (choiceTold).
 func (d driver) callPrompt(records []Record, step worker.Caller, called Called, tried tries) (string, error) {
 	var left []string
 	if why := sinceItCame(records)[0].Stepped().Why; why != "" {
@@ -214,12 +215,21 @@ func (d driver) callPrompt(records []Record, step worker.Caller, called Called, 
 		return "", err
 	}
 	told = append(told, own)
-	if _, fixesCI := step.(worker.FixingCI); fixesCI {
+	switch step.(type) {
+	case worker.FixingCI:
 		red, err := d.redCITold(records)
 		if err != nil {
 			return "", err
 		}
 		told = append(told, red)
+	case worker.AddressingReview:
+		diagnose, err := d.diagnosisTold(records)
+		if err != nil {
+			return "", err
+		}
+		if diagnose != "" {
+			told = append(told, diagnose)
+		}
 	}
 	if called.Worker {
 		if choice := choiceTold(records, called.Session); choice != "" {

@@ -250,7 +250,7 @@ type (
 		Outcomes     []Outcome     `json:"outcomes"`
 		OtherCommits []OtherCommit `json:"other_commits,omitempty"`
 		PRBody       string        `json:"pr_body,omitempty"`   // the PR's whole new body, when an outcome is in_description
-		Diagnosis    string        `json:"diagnosis,omitempty"` // when the pass ends out of budget; crew doesn't ask for it yet
+		Diagnosis    string        `json:"diagnosis,omitempty"` // why review didn't settle, when the pass ends out of budget
 	}
 	// OtherCommit is a commit made since the review that fixes none of its findings.
 	OtherCommit struct {

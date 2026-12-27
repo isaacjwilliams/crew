@@ -100,7 +100,7 @@ func TestReviewPasses(t *testing.T) {
 	type pass struct {
 		before, reviews, after, requests []int
 		asked, afterHandOver             bool
-		told, toldAfter                  int
+		told                             int
 	}
 	for name, c := range map[string]struct {
 		history []func(h *history)
@@ -115,9 +115,9 @@ func TestReviewPasses(t *testing.T) {
 		"a review after the pass was told of": {[]func(h *history){starts(moveOpened), reviews, handsOver, reviews},
 			[]pass{{reviews: []int{1, 2}, afterHandOver: true, told: 1}}},
 		"a pass after the last was told of": {[]func(h *history){starts(moveOpened), reviews, handsOver, asks(1), reviews},
-			[]pass{{reviews: []int{1}, told: 1}, {before: []int{1}, reviews: []int{2}, requests: []int{1}, asked: true, afterHandOver: true}}},
+			[]pass{{reviews: []int{1}, after: []int{2}, told: 1}, {before: []int{1}, reviews: []int{2}, requests: []int{1}, asked: true, afterHandOver: true}}},
 		"a review after two passes were told of": {[]func(h *history){asks(1), reviews, starts(moveNeedsReview), reviews, handsOver, reviews},
-			[]pass{{reviews: []int{1}, after: []int{2, 3}, requests: []int{1}, asked: true, told: 1, toldAfter: 1},
+			[]pass{{reviews: []int{1}, after: []int{2, 3}, requests: []int{1}, asked: true, told: 1},
 				{before: []int{1}, reviews: []int{2, 3}, asked: true, afterHandOver: true, told: 1}}},
 		"a pass after crew hand-over": {[]func(h *history){reviews, crewHandsOver, asks(1), reviews},
 			[]pass{{before: []int{1}, reviews: []int{2}, requests: []int{1}, asked: true, afterHandOver: true}}},
@@ -137,7 +137,7 @@ func TestReviewPasses(t *testing.T) {
 					}
 					requests = append(requests, n)
 				}
-				got = append(got, pass{numbersOf(p.before), numbersOf(p.reviews), numbersOf(p.after), requests, p.asked, p.afterHandOver, p.toldReviews, p.toldAfter})
+				got = append(got, pass{numbersOf(p.before), numbersOf(p.reviews), numbersOf(p.after), requests, p.asked, p.afterHandOver, p.toldReviews})
 			}
 			if !reflect.DeepEqual(got, c.want) {
 				t.Errorf("the passes are %+v, want %+v", got, c.want)
@@ -265,9 +265,13 @@ func TestWhatWasSaidOfAPassStaysTrueOfIt(t *testing.T) {
 
 			commented(t, task, 3, convo("9", "Why?"))
 			answers := replying("9")
+			edits := f.fakes.gh.Edits
 			// This agent can't resume the last round's session, so the call starts afresh.
 			f.drivesToTheUser(t, task, takingTurns(t, answers, answers), "answering", "answering")
 			f.wantTold(t, toldOf{c.reviewedMore, nil})
+			if more := f.fakes.gh.Edits - edits; more != 0 {
+				t.Errorf("crew edited %d comments that already said what's true", more)
+			}
 		})
 	}
 }

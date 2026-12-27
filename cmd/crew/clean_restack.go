@@ -113,7 +113,7 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 // record is the record of r, about to be made of t's branch, which is at tip.
 // retargetTo is the branch t's PR moves to after it, if it moves.
 func (r rebase) record(t Task, tip, retargetTo string) *Restack {
-	return &Restack{Reason: r.reason, Branch: r.branch, From: tip, Base: t.Base(), Cut: r.baseSHA, Onto: r.onto, NewBase: r.newBase, Retarget: retargetTo}
+	return &Restack{Reason: r.reason, Parent: r.parent, Branch: r.branch, From: tip, Base: t.Base(), Cut: r.baseSHA, Onto: r.onto, NewBase: r.newBase, Retarget: retargetTo}
 }
 
 // A rebaseStop is what stopped crew from making a rebase itself, for a session

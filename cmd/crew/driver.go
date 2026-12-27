@@ -175,7 +175,16 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 	}
 	// Before the check for a resting step: one that waits on a question rests
 	// only until it's answered.
-	next, err := d.crewsMove(p)
+	var next *stepMove
+	var why string
+	// The base before any round, so a round's work starts from where the branch
+	// belongs.
+	if s, ok := p.step.(worker.WithUser); ok {
+		next, why, err = d.followBase(p.records, s)
+	}
+	if next == nil && err == nil {
+		next, err = d.crewsMove(p)
+	}
 	if err != nil {
 		return false, err
 	}
@@ -188,7 +197,7 @@ func (d driver) advance(p taskPlace) (rests bool, err error) {
 		if _, answers := next.to.(worker.Answering); p.withUser() && answers {
 			return false, d.answerCommentsAndNotes(p.step, *next)
 		}
-		return false, d.ownMove(p.step, *next, "")
+		return false, d.ownMove(p.step, *next, why)
 	}
 	if _, ok := p.step.(worker.Resting); ok {
 		d.printf("%s is at %s, where crew has nothing to run\n", d.task.ID(), p.step.Name())
@@ -344,7 +353,8 @@ func entryBeforeOpeningQuestions(records []Record, at Record) Record {
 }
 
 // crewsMove is the move crew makes itself out of the step place is at, with no
-// call and no work of the step's own, or nil when it has none to make.
+// call and no work of the step's own, or nil when it has none to make. A move to
+// the task's base is followBase's.
 func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 	if s, ok := place.step.(worker.Raisable); ok && d.owesSkippedPasses(place.records) {
 		return &stepMove{moveRiskRaised, s.RiskRaised()}, nil
@@ -397,11 +407,7 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 	case worker.BaseQuestion:
 		return d.answered(s.Question, func(string) worker.Step { return s.Answered() })
 	case worker.WithUser:
-		// The base first, so a round's work starts from where the branch belongs.
-		if next, err := d.followBase(place.records, s); err != nil || next != nil {
-			return next, err
-		}
-		// Then a conflict, so the later rounds' work starts from the merge. A stacked
+		// A conflict first, so the later rounds' work starts from the merge. A stacked
 		// task's waits for its restack: its parent is never merged in.
 		if _, stacked := d.branches(d.task.Project()).parentOf(d.task); !stacked && len(pendingRounds(place.records, worker.MergingBase{})) > 0 {
 			return &stepMove{"Conflict", s.Conflict()}, nil
@@ -424,8 +430,8 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 // ownMove records next, the move crew made itself out of step, which makes no
 // call, in a commit of its own. A driver stopped before that commit has moved
 // nothing, so the next one makes the move again from git and the records. why
-// is what the step it enters has to know, if anything. also is what else the move
-// puts on record.
+// goes on record as Stepped.Why, and may be "". also is what else the move puts
+// on record.
 func (d driver) ownMove(step worker.Step, next stepMove, why string, also ...Payload) error {
 	return d.ownMoveWith(step, next, why, adding(also))
 }
@@ -495,7 +501,7 @@ func (d driver) write(msg string, change func(add func(Payload) Record) error) e
 // can't put back stand, since all of crew reads them: record warns, and gives no
 // error. It writes nothing else itself. change may set a front-matter key that
 // code outside the driver reads (setKey). Lines for people come after the commit
-// (list).
+// (list), and so does what leads hear of it (newsOf).
 func (d driver) record(msg string, change func(add func(Payload) Record) error) error {
 	records, err := d.task.Records()
 	if err != nil {
@@ -511,6 +517,19 @@ func (d driver) record(msg string, change func(add func(Payload) Record) error) 
 	if err != nil {
 		return err
 	}
+	recordID, news := newsOf(d.task, records, added)
+	if news == "" {
+		return d.commitRecords(msg, added)
+	}
+	d.oweNews(d.task, recordID, news)
+	err = d.commitRecords(msg, added)
+	d.tellOwedNews(recordID)
+	return err
+}
+
+// commitRecords adds the records to the task and commits them, or puts the
+// records back as they were.
+func (d driver) commitRecords(msg string, added []Record) error {
 	path := d.task.RecordsPath()
 	before, err := os.ReadFile(path)
 	if err != nil {

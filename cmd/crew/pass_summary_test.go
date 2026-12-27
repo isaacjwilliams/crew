@@ -76,20 +76,20 @@ func TestPassSummary(t *testing.T) {
 		{"a pass that didn't converge", 1, func(b *summaryRecords) {
 			b.review(wholePR(1, claude), fixed(SeverityMustFix, "a nil map"))
 			b.review(sinceLast(2, claude), fixed(SeverityShouldFix, "a slow scan"))
-		}, top + "2 automated reviews ran on this PR. Each was by a Claude reviewer. Review 1 read the whole PR, and the other only the commits since the last finished review. Review didn't settle after 2 reviews, so this PR isn't ready yet. The latest fixes haven't been reviewed again.\n\n" +
+		}, top + "2 automated reviews ran on this PR. Each was by a Claude reviewer. Review 1 read the whole PR, and the other only the commits since the last finished review. Review didn't settle after 2 reviews. The latest fixes haven't been reviewed again.\n\n" +
 			"**Fixed**\n- [must fix] a nil map (abc1234)\n- [should fix] a slow scan (abc1234)\n"},
-		{"clean, with a small improvement made after it", 1, func(b *summaryRecords) {
+		{"clean, with a nitpick fixed", 1, func(b *summaryRecords) {
 			b.review(wholePR(1, claude), fixed(SeverityNitpick, "a name"))
-		}, top + "1 automated review ran before this PR was ready for you. It was by a Claude reviewer. It read the whole PR. It came back clean; the small improvement made after it hasn't been reviewed again.\n\n" +
+		}, top + "1 automated review ran before this PR was ready for you. It was by a Claude reviewer. It read the whole PR. It came back clean.\n\n" +
 			"**Fixed**\n- [nitpick] a name (abc1234)\n"},
 		{"clean, with only a fix to the PR description", 1, func(b *summaryRecords) {
 			b.review(wholePR(1, claude), description(SeverityNitpick, "a stale claim"))
 		}, top + "1 automated review ran before this PR was ready for you. It was by a Claude reviewer. It read the whole PR. It came back clean.\n\n" +
 			"**Fixed**\n- [nitpick] a stale claim (PR description)\n"},
-		{"clean, with small improvements made after the last", 1, func(b *summaryRecords) {
+		{"clean, with small fixes for the last", 1, func(b *summaryRecords) {
 			b.review(wholePR(1, claude), fixed(SeverityMustFix, "a nil map"))
 			b.review(sinceLast(2, claude), fixed(SeverityNitpick, "a name"), fixed(SeverityFixLater, "a long function"))
-		}, top + "2 automated reviews ran before this PR was ready for you. Each was by a Claude reviewer. Review 1 read the whole PR, and the other only the commits since the last finished review. The last came back clean; the 2 small improvements made after it haven't been reviewed again.\n\n" +
+		}, top + "2 automated reviews ran before this PR was ready for you. Each was by a Claude reviewer. Review 1 read the whole PR, and the other only the commits since the last finished review. The last came back clean.\n\n" +
 			"**Fixed**\n- [must fix] a nil map (abc1234)\n- [nitpick] a name (abc1234)\n- [fix later] a long function (abc1234)\n"},
 		{"the Claude reviewer couldn't finish the last", 1, func(b *summaryRecords) {
 			b.review(wholePR(1, claude, codex), fixed(SeverityMustFix, "a nil map"))
@@ -212,7 +212,7 @@ func TestHowAPassEnded(t *testing.T) {
 			"1 automated review ran before this PR was ready for you. It came back clean.\n",
 			"ended clean"},
 		"still fixing": {stillFixing, nil,
-			"1 automated review ran on this PR. Review didn't settle after 1 review, so this PR isn't ready yet. The latest fixes haven't been reviewed again.\n" + fixedOne,
+			"1 automated review ran on this PR. Review didn't settle after 1 review. The latest fixes haven't been reviewed again.\n" + fixedOne,
 			"ended while still fixing, so no review read the last fixes"},
 		"still fixing, then a clean pass": {stillFixing, func(b *summaryRecords) { b.review(sinceLast(2, claude)) },
 			"1 automated review ran on this PR. Review didn't settle after 1 review. Review 2 ran since. It came back clean.\n" + fixedOne,
@@ -221,7 +221,7 @@ func TestHowAPassEnded(t *testing.T) {
 			b.review(sinceLast(2, claude), fixed(SeverityMustFix, "a race"))
 			b.review(sinceLast(3, claude), fixed(SeverityMustFix, "a leak"))
 		},
-			"1 automated review ran on this PR. Review didn't settle after 1 review. Reviews 2 and 3 ran since. Review didn't settle after 2 reviews, so this PR isn't ready yet. The latest fixes haven't been reviewed again.\n" + fixedOne,
+			"1 automated review ran on this PR. Review didn't settle after 1 review. Reviews 2 and 3 ran since. Review didn't settle after 2 reviews.\n" + fixedOne,
 			"ended while still fixing, and reviews 2 and 3 ran since"},
 		"the Claude reviewer failing": {func(b *summaryRecords) { b.review(failing(wholePR(1, claude, codex), claude)) }, nil,
 			"1 automated review ran before this PR was ready for you. The Claude reviewer couldn't finish it, so only Codex has seen the latest fixes.\n",
@@ -245,6 +245,41 @@ func TestHowAPassEnded(t *testing.T) {
 			want := testTask + ": a pass of automated review (review 1) " + c.news + ". " + seeFindings
 			if got := pass.news(testTask); got != want {
 				t.Errorf("the lead hears %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// The summary of a clean pass counts the commits no review has read. It lists them only
+// where the PR's body doesn't, and otherwise says that the body does.
+func TestPassSummaryTellsOfTheCommitsNoReviewRead(t *testing.T) {
+	fix := func(subject string) unreadCommit { return unreadCommit{commit: "abc12345", subject: subject} }
+	one, two := unreadWork{review: 1, commits: []unreadCommit{fix("Guard it")}}, unreadWork{review: 1, commits: []unreadCommit{fix("Guard it"), fix("Sort it")}}
+	const ran = "## Automated review\n\n1 automated review ran on this PR. It was by a Claude reviewer. It read the whole PR. "
+	fixedOne := "\n\n**Fixed**\n- [must fix] a nil map (abc1234)\n"
+	for name, c := range map[string]struct {
+		found  []testFinding
+		unread unreadWork
+		place  unreadPlace
+		want   string
+	}{
+		"one after a clean pass, in the body": {nil, one, inPRBody,
+			"It came back clean; one commit hasn't been reviewed as it is now. The PR's description says what automated review may not have read.\n"},
+		"two after a clean pass": {nil, two, inSummary,
+			"It came back clean; 2 commits haven't been reviewed as they are now.\n\n**What automated review may not have read**\n\n" + two.markdown() + "\n"},
+		"a pass that didn't settle, in the body": {[]testFinding{fixed(SeverityMustFix, "a nil map")}, one, inPRBody,
+			"Review didn't settle after 1 review. The latest fixes haven't been reviewed again. The PR's description says what automated review may not have read." + fixedOne},
+		"a pass that didn't settle": {[]testFinding{fixed(SeverityMustFix, "a nil map")}, one, inSummary,
+			"Review didn't settle after 1 review. The latest fixes haven't been reviewed again." + fixedOne + "\n**What automated review may not have read**\n\n" + one.markdown() + "\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var b summaryRecords
+			b.t = t
+			b.review(wholePR(1, claude), c.found...)
+			p := passFrom(b.rs, 1, false)
+			p.afterHandOver, p.unread, p.listedIn = true, c.unread, c.place
+			if got, err := p.summary("main"); err != nil || got != ran+c.want {
+				t.Errorf("summary = %v\n%s\nwant\n%s", err, got, ran+c.want)
 			}
 		})
 	}
@@ -307,7 +342,7 @@ func TestPassSummaryFollowsRepeatsThroughOnesThatSettledNothing(t *testing.T) {
 		handled(Finding{Severity: SeverityMustFix, Title: "a breaking rename", Repeats: first[1]}, OutcomeLeftForUser, worker.Handling{StillOpenFrom: 1}))
 	b.review(sinceLast(3, claude, codex),
 		handled(Finding{Severity: SeverityMustFix, Title: "a breaking rename", Repeats: second[0]}, OutcomeFixed, inCommits("def5678")))
-	want := "## Automated review\n\n3 automated reviews ran on this PR. Each was by a Claude reviewer and Codex. Review 1 read the whole PR, and the others only the commits since the last finished review. Review didn't settle after 3 reviews, so this PR isn't ready yet. The latest fixes haven't been reviewed again.\n\n" +
+	want := "## Automated review\n\n3 automated reviews ran on this PR. Each was by a Claude reviewer and Codex. Review 1 read the whole PR, and the others only the commits since the last finished review. Review didn't settle after 3 reviews. The latest fixes haven't been reviewed again.\n\n" +
 		"**Fixed**\n- [must fix] a nil map (abc1234)\n- [must fix] a breaking rename (def5678)\n"
 	if got, err := passFrom(b.rs, 1, false).summary("main"); err != nil || got != want {
 		t.Errorf("summary = %v\n%s\nwant\n%s", err, got, want)
@@ -425,7 +460,7 @@ func TestPassSummaryTakesTheAuthorsJudgement(t *testing.T) {
 	judge(second[1], FindingOutcome{Kind: OutcomeLeftForUser, Verdict: VerdictDisagree, Severity: SeverityDisputed})
 	judge(second[2], FindingOutcome{Kind: OutcomeLeftForUser, Handling: worker.Handling{Why: "verdict changed since review 1"}, Verdict: VerdictDisagree, Severity: SeverityDisputed, Flipped: true})
 	judge(second[3], FindingOutcome{Kind: OutcomeLeftForUser, Handling: worker.Handling{Why: "its fix would cross criterion 2"}, Verdict: VerdictAgree, Severity: SeverityMustFix})
-	want := "## Automated review\n\n2 automated reviews ran before this PR was ready for you. Each was by a Claude reviewer. Review 1 read the whole PR, and the other only the commits since the last finished review. The last came back clean; the small improvement made after it hasn't been reviewed again.\n\n" +
+	want := "## Automated review\n\n2 automated reviews ran before this PR was ready for you. Each was by a Claude reviewer. Review 1 read the whole PR, and the other only the commits since the last finished review. The last came back clean.\n\n" +
 		"**Fixed**\n- [must fix] a nil map (abc1234)\n- [nitpick; its reviewer said must fix] another nil map (def5678)\n\n" +
 		"**Left for later**\n- a long function — its fix would take the PR past 1000 lines\n\n" +
 		"**Left for you**\n- [nitpick; its reviewer said must fix] another nil map — also in the importer\n- [disputed; its reviewer said must fix] a missing index — disputed\n- [disputed; its reviewer said must fix] a race — disputed, reviews disagreed about it\n- a breaking rename — its fix would cross criterion 2\n"

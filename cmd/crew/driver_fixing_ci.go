@@ -264,8 +264,11 @@ func (d driver) doneAbout(ci RedCI, c worker.RedCommit, outcome ciOutcome) strin
 }
 
 // sentences joins those that say something.
-func sentences(all ...string) string {
-	return strings.Join(slices.DeleteFunc(all, func(s string) bool { return s == "" }), " ")
+func sentences(all ...string) string { return joinSaid(all, " ") }
+
+// joinSaid joins the parts that say something.
+func joinSaid(parts []string, sep string) string {
+	return strings.Join(slices.DeleteFunc(parts, func(p string) bool { return p == "" }), sep)
 }
 
 // A ciOutcome is what came of a red commit the branch didn't break, once none of

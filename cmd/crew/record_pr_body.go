@@ -12,9 +12,10 @@ import (
 // AddressingReview returns, each as the worker wrote it. The driver also records one
 // as it leaves OpeningPR, from what its call returned. A later record replaces it.
 // Each time crew writes it to the PR, it takes out Claude Code's line, puts the
-// task's current risk tier in TierLine's place, adds the Evidence list from the
-// evidence records (unless the project follows its repo's own PR conventions) and
-// begins the body with the attribution line.
+// task's current risk tier in TierLine's place and begins the body with the
+// attribution line. Unless the project follows its repo's own PR conventions, it also
+// adds the commits no automated review has read (unreadIn), and the Evidence list from
+// the evidence records.
 type PRBody struct {
 	Text string `json:"text"`
 	// TierLine is the sentence crew wrote, which opens Text's Risk section with the
@@ -82,24 +83,35 @@ func prBodyRecord(records []Record) (Record, bool) {
 	return newest(records, func(r Record) bool { return r.PRBody() != nil })
 }
 
-// prBody is the task's whole PR body, as crew hand-over writes it, from the body on
-// record. It's false when no body is recorded.
+// prBody is the task's PR body as its reviewers are given it: all that a hand-over
+// writes but the commits no review has read, so they read those as cold as the rest.
+// It's false when no body is recorded.
 func prBody(p *Project, t Task, records []Record) (string, bool) {
+	return handOverBody(unreadWork{}, p, t, records)
+}
+
+// handOverBody is the task's whole PR body, as crew hand-over writes it, from the body
+// on record and what unread tells of. It's false when no body is recorded.
+func handOverBody(unread unreadWork, p *Project, t Task, records []Record) (string, bool) {
 	r, ok := prBodyRecord(records)
 	if !ok {
 		return "", false
 	}
-	return r.PRBody().whole(p, t, records), true
+	return r.PRBody().whole(unread, p, t, records), true
 }
 
 // whole is the body as crew writes it to the task's PR: the attribution line, then
-// the body, then the Evidence list from the evidence records. A project that follows
-// its repo's own PR conventions gets no list, which would look foreign there.
-func (b *PRBody) whole(p *Project, t Task, records []Record) string {
+// the body, then what unread tells of, if anything, and the Evidence list from the
+// evidence records. A project that follows its repo's own PR conventions gets neither
+// of those two, which would look foreign there.
+func (b *PRBody) whole(unread unreadWork, p *Project, t Task, records []Record) string {
 	// The worker may record the same file again, which then has the line
 	// already. workersPart takes it off, so attributed adds the only one.
 	body := b.workersPart(t.Risk())
-	if !p.FollowsRepoPRConventions() {
+	if !p.FollowsRepoPRConventions() { // as unreadPlaceFor says
+		if unread.any() {
+			body += "\n\n## " + unreadHeading + "\n\n" + unread.markdown()
+		}
 		body += "\n\n" + prEvidenceList(t, records)
 	}
 	return attributed(body)
