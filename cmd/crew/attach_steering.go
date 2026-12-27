@@ -6,7 +6,6 @@ package main
 // view reads on while a command waits for its answer.
 
 import (
-	"math"
 	"strings"
 
 	"charm.land/bubbles/v2/key"
@@ -39,6 +38,14 @@ type steered struct {
 	did      string
 	warnings []string
 	err      error
+}
+
+// paste takes pasted text into the note the user is typing, if any.
+func (s *steering) paste(msg tea.PasteMsg) tea.Cmd {
+	if s.note == nil {
+		return nil
+	}
+	return s.typeNote(msg)
 }
 
 // press takes a key, and says whether it was for steering. While it asks for a yes
@@ -78,7 +85,7 @@ func (s *steering) press(msg tea.KeyPressMsg) (cmd tea.Cmd, taken bool) {
 func (s *steering) openNote(do string) {
 	text := textarea.New()
 	text.Prompt, text.ShowLineNumbers = "", false
-	text.DynamicHeight, text.MaxContentHeight = true, math.MaxInt // as high as its text, up to MaxHeight, which lines sets
+	text.DynamicHeight, text.MaxHeight = true, 0 // as high as its text, which lines cuts to its room
 	text.KeyMap.InsertNewline = key.NewBinding(key.WithKeys("alt+enter", "shift+enter", "ctrl+j"))
 	// These two run a clipboard program. The terminal's own paste comes as a PasteMsg.
 	text.KeyMap.Paste.SetEnabled(false)
@@ -137,7 +144,9 @@ func (s *steering) answered(a steered) {
 	cameOfIt := a.did
 	if a.err != nil {
 		cameOfIt = a.err.Error()
-		s.draft = a.order.Note
+		if a.order.Note != "" { // a stop or a release that fails leaves the draft there is
+			s.draft = a.order.Note
+		}
 	}
 	s.waitsFor, s.said = "", append([]string{cameOfIt}, a.warnings...)
 }
@@ -161,9 +170,10 @@ func (s *steering) lines(width, room int) []string {
 			title = "A note to " + id + "'s worker now, which stops the call it's in:"
 		}
 		lines := say(title)
-		s.note.text.MaxHeight = max(1, room-len(lines))
-		s.note.text.SetWidth(width)
-		return append(lines, strings.Split(s.note.text.View(), "\n")...)
+		text := &s.note.text
+		text.SetWidth(width) // as high as its text again
+		text.SetHeight(min(text.Height(), room-len(lines)))
+		return append(lines, strings.Split(text.View(), "\n")...)
 	case s.waitsFor != "":
 		return say(s.waitsFor)
 	}

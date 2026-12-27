@@ -91,11 +91,9 @@ func (m *attachView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.steering.answered(msg)
 		m.layOut()
 	case tea.PasteMsg:
-		if m.steering.note != nil {
-			cmd := m.steering.typeNote(msg)
-			m.layOut()
-			return m, cmd
-		}
+		cmd := m.steering.paste(msg)
+		m.layOut()
+		return m, cmd
 	case tea.KeyPressMsg:
 		if msg.String() == "ctrl+c" {
 			return m, tea.Quit
