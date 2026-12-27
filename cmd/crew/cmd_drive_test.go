@@ -64,3 +64,26 @@ func TestADriversCallsRunWithAWorkersSettings(t *testing.T) {
 		}
 	}
 }
+
+// crew turns your own setup off in a driver's calls, so a change to it leaves their
+// fingerprint as it was.
+func TestADriversCallsKeepTheirFingerprintWhenYourSetupChanges(t *testing.T) {
+	f := newTestCrew(t, "git")
+	home := fakeYourSetup(t)
+	fingerprint := func() string {
+		p, err := f.loadProject("p")
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, err := f.driverAgent(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a.Fingerprint(agent.Implementer)
+	}
+	before := fingerprint()
+	writeFile(t, &Crew{Home: home}, "Tidy it.", ".claude/skills/tidy/SKILL.md")
+	if after := fingerprint(); after != before {
+		t.Errorf("a new skill of yours moved the fingerprint from %s to %s", before, after)
+	}
+}
