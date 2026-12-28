@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // crew review-summary posts the summary as a PR comment tagged with the
@@ -175,6 +176,32 @@ func TestFeedbackSaysWhenItCouldntLookForThePR(t *testing.T) {
 	err := cmdFeedback(f.Crew, []string{task.Path})
 	if want := "crew couldn't ask GitHub for 001-a's PR: error connecting to api.github.com"; err == nil || err.Error() != want {
 		t.Errorf("crew feedback fails with %v, want %q", err, want)
+	}
+}
+
+// ghQuiet's error gives what gh said, and still tells a gh that never answered from one that
+// refused.
+func TestGhQuietSaysHowGhFailed(t *testing.T) {
+	for name, c := range map[string]struct {
+		breaks     func(t *testing.T, f testCrew)
+		want       string
+		unanswered bool
+	}{
+		"gh refuses":       {func(t *testing.T, f testCrew) { f.fakes.gh.Down = true }, "error connecting to api.github.com", false},
+		"gh never answers": {func(t *testing.T, f testCrew) { shorten(t, &ghLimit, 100*time.Millisecond); f.fakes.hang("gh") }, "", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "")
+			c.breaks(t, f)
+			p, err := f.loadProject("p")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = p.ghQuiet("pr", "list")
+			if err == nil || !strings.Contains(err.Error(), c.want) || unanswered(err) != c.unanswered {
+				t.Errorf("ghQuiet = %v, unanswered %v; want it to say %q, unanswered %v", err, unanswered(err), c.want, c.unanswered)
+			}
+		})
 	}
 }
 
