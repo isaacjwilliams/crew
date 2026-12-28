@@ -7,7 +7,8 @@ import (
 
 // RestackTick, a restack_tick record, is a run of crew tick that passed while
 // a refused push held up the task's restack (refusedRestack), whether that
-// tick tried the push again or not. crew restack --tick writes it.
+// tick tried the push again or not. Only restackByWorker writes it,
+// and no command runs that any more.
 type RestackTick struct{}
 
 func init() {

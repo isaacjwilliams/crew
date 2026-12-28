@@ -91,7 +91,7 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 		return stop.faces(r.branch), err
 	}
 	if err := c.lock(); err != nil {
-		return "", fail("pushed %s's restack, but couldn't record it: %v. 'crew restack %s' records it", t.ID(), err, c.taskArg(t))
+		return "", fail("pushed %s's restack, but couldn't record it: %v. 'crew restack %s --finish' records it", t.ID(), err, c.taskArg(t))
 	}
 	onNewBase, err := c.finishRestack(t, push, wt, rebased)
 	if err != nil {
@@ -261,7 +261,7 @@ func (c *Crew) retargetRestacked(p *Project, t Task, reason, base string) error 
 func (c *Crew) finishRestack(t Task, push Record, wt, commit string) (onNewBase bool, err error) {
 	rs := push.Restack()
 	cantRecord := func(err error) error {
-		return fail("pushed %s's restack onto %s, but couldn't record its base (%v). Once the task file can be written, 'crew restack %s' records it", t.ID(), cut(rs.Onto, 12), err, c.taskArg(t))
+		return fail("pushed %s's restack onto %s, but couldn't record its base (%v). Once the task file can be written, 'crew restack %s --finish' records it", t.ID(), cut(rs.Onto, 12), err, c.taskArg(t))
 	}
 	ls, err := t.read()
 	if err != nil {
@@ -270,9 +270,9 @@ func (c *Crew) finishRestack(t Task, push Record, wt, commit string) (onNewBase 
 	left := t.Branch() != rs.Branch
 	switch {
 	case left && !reattach(t, wt):
-		return false, fail("pushed %s's restack, but couldn't check out its new branch, %s: run git switch %s in %s, and 'crew restack %s' records the restack", t.ID(), t.Branch(), t.Branch(), wt, c.taskArg(t))
+		return false, fail("pushed %s's restack, but couldn't check out its new branch, %s: run git switch %s in %s, and 'crew restack %s --finish' records the restack", t.ID(), t.Branch(), t.Branch(), wt, c.taskArg(t))
 	case !left && !rs.moveBranch(wt, commit):
-		return false, fail("pushed %s's restack, but couldn't move %s here to %s: run git switch -C %s %s in %s, and 'crew restack %s' records the restack", t.ID(), rs.Branch, cut(commit, 12), rs.Branch, commit, wt, c.taskArg(t))
+		return false, fail("pushed %s's restack, but couldn't move %s here to %s: run git switch -C %s %s in %s, and 'crew restack %s --finish' records the restack", t.ID(), rs.Branch, cut(commit, 12), rs.Branch, commit, wt, c.taskArg(t))
 	}
 	line := fmt.Sprintf("restack (%s): crew rebased the branch onto %s at %s and pushed it", rs.Reason, rs.NewBase, cut(rs.Onto, 12))
 	base, _ := lookupKey(ls, "base")

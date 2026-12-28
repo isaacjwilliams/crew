@@ -1,8 +1,7 @@
 package main
 
 // Commands that act on a task's worker session: crew followup resumes it,
-// crew attach opens it in this terminal, and crew restack starts a fresh one with a
-// rebase to run (or retargets a PR itself).
+// and crew attach opens it in this terminal.
 
 import (
 	"fmt"
@@ -372,28 +371,13 @@ func cmdAttach(c *Crew, args []string) error {
 	return c.tools.execClaude(c.claude("attach", t.WorkerJob()))
 }
 
-func init() {
-	addCommand("restack", cmdRestack)
-	addHelp(helpEntry{
-		section: helpTasks,
-		order:   130,
-		usage:   `crew restack TASK [--again | --tick]`,
-		text: `Rebase a stacked task after its parent moved or
-merged (bottom of the stack first), push it, and point
-its PR at its base, with no session; a fresh worker on
-Sonnet does a rebase that needs judgment (a conflict,
-a merge commit's change the rebase would drop,
-uncommitted changes, a worktree off its branch, branches
-that disagree); only for a pr-open task; --again sends a
-rebase, or makes a retarget, crew has already sent or
-made; --tick only finishes a restack crew was stopped in,
-and counts a tick while git refuses crew's push of one`,
-	})
-}
-
-// crew restack TASK [--again | --tick]: rebases a task's branch after its
-// parent moved or merged, or points its PR at the task's base when GitHub has
-// it targeting another branch, or both. crew does a rebase itself when nothing needs
+// restackByWorker was crew restack TASK [--again | --tick]. No command runs it any more: it
+// goes with the rest of what runs a background worker, and a task's driver moves it to its
+// base instead (cmd_restack.go).
+//
+// It rebases a task's branch after its parent moved or merged, or points its PR at
+// the task's base when GitHub has it targeting another branch, or both. crew does a
+// rebase itself when nothing needs
 // judgment (cleanRestack), and otherwise has a fresh worker (startRestack) do
 // the rebase, the push and any retarget. Either records a new base only once
 // the push has succeeded, so a failed restack still shows as one that's needed.
@@ -409,9 +393,8 @@ and counts a tick while git refuses crew's push of one`,
 // since a clean restack lets go of the ledger lock while it pushes. Each first
 // finishes a restack crew was stopped in (finishCutShort). With --tick, that's
 // all it does, besides counting a tick while a refused push holds the restack
-// up (countRefusedTick). crew tick no longer runs crew restack, with --tick or
-// without: a task's driver does its restacks.
-func cmdRestack(c *Crew, args []string) error {
+// up (countRefusedTick).
+func restackByWorker(c *Crew, args []string) error {
 	if err := c.tools.need("git"); err != nil {
 		return err
 	}

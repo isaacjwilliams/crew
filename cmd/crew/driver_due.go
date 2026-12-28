@@ -91,17 +91,23 @@ func (c *Crew) tickDriver(p *Project, idx Branches, t Task) {
 	if !t.stepStatus().driven || !c.driverDue(p, idx, t) {
 		return
 	}
-	// On an error other than errLocked, the driver fails too, and drive.log says why.
-	lock, err := c.driverLock(t)
-	if errors.Is(err, errLocked) {
+	if c.driverRuns(t) {
 		return
-	}
-	if err == nil {
-		lock.Close()
 	}
 	if _, started := c.startDriver(t); started {
 		fmt.Printf("%s: its driver started\n", t.ID())
 	}
+}
+
+// driverRuns says whether a driver runs t now. It holds the driver lock while it looks,
+// for a moment that a driver starting just then waits out. An error counts as none
+// running: a driver fails on it too, and drive.log says why.
+func (c *Crew) driverRuns(t Task) bool {
+	lock, err := c.driverLock(t)
+	if err == nil {
+		lock.Close()
+	}
+	return errors.Is(err, errLocked)
 }
 
 // driverDue says whether a driver of t, a driven task, has something to do (nextWork)

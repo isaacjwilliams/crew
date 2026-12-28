@@ -168,7 +168,7 @@ var allParentMoves = append(slices.Clone(parentMoves), squashMergedBranchKept)
 // restack runs crew restack on the task, and gives back the ledger lock it
 // may have kept.
 func (f testCrew) restack() error {
-	err := cmdRestack(f.Crew, []string{testTask})
+	err := restackByWorker(f.Crew, []string{testTask})
 	f.unlock()
 	return err
 }
@@ -922,10 +922,10 @@ func TestACleanRestackThatCantRecordItsBaseLeavesItOpen(t *testing.T) {
 	t.Cleanup(func() { os.Chmod(tasks, 0o755) })
 	gitHook(t, f.repo, "pre-push", "/bin/chmod a-w "+tasks)
 
-	err := cmdRestack(f.Crew, []string{testTask, "--again"})
+	err := restackByWorker(f.Crew, []string{testTask, "--again"})
 	f.unlock()
 	want := "pushed " + testTask + "'s restack onto " + cut(onto, 12) + ", but couldn't record its base ("
-	later := "). Once the task file can be written, 'crew restack 001-task' records it"
+	later := "). Once the task file can be written, 'crew restack 001-task --finish' records it"
 	if err == nil || !strings.HasPrefix(err.Error(), want) || !strings.HasSuffix(err.Error(), later) {
 		t.Fatalf("restack that can't write the task file = %v, want it to say %q and end %q", err, want, later)
 	}
@@ -1039,7 +1039,7 @@ func TestARestackWhoseRetargetGitHubRefusesLeavesTheRetargetDue(t *testing.T) {
 			}
 			f.fakes.gh.NoEdits = true
 
-			err := cmdRestack(f.Crew, args)
+			err := restackByWorker(f.Crew, args)
 			f.unlock()
 			if err != nil {
 				t.Fatalf("restack: %v", err)
@@ -1395,7 +1395,7 @@ func TestACleanRestackThatCantTakeTheLockBackLeavesItOpen(t *testing.T) {
 	release()
 	err = restacked()
 	lock.Close()
-	want := "pushed " + testTask + "'s restack, but couldn't record it: ledger is locked by another crew command. 'crew restack 001-task' records it"
+	want := "pushed " + testTask + "'s restack, but couldn't record it: ledger is locked by another crew command. 'crew restack 001-task --finish' records it"
 	if err == nil || err.Error() != want {
 		t.Fatalf("restack that can't take the lock back = %v, want %q", err, want)
 	}
@@ -1802,7 +1802,7 @@ func (f testCrew) mergeMainIn(t *testing.T) {
 // restackTick runs crew restack --tick on the task, and gives back the ledger
 // lock it may have kept.
 func (f testCrew) restackTick() error {
-	err := cmdRestack(f.Crew, []string{testTask, "--tick"})
+	err := restackByWorker(f.Crew, []string{testTask, "--tick"})
 	f.unlock()
 	return err
 }
