@@ -83,7 +83,7 @@ crew upgrade runs it`,
 //
 // Format 13 puts each task in flight on the step of the worker state machine
 // that its work was at, and drops the task keys that only the sessions before
-// the machine used (migrateSteps). It names each task that may have lost a note.
+// the machine used (migrateTaskSteps). It names each task that may have lost a note.
 func cmdMigrate(c *Crew, args []string) error {
 	if len(args) != 0 {
 		return usage("crew migrate")

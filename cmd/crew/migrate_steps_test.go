@@ -13,59 +13,59 @@ import (
 
 // An oldTask is a task as crew left it before the worker state machine ran any.
 type oldTask struct {
-	fields []string // its front matter
-	did    []did    // what its records say happened, oldest first
+	fields []string     // its front matter
+	did    []oldCommand // what its records say happened, oldest first
 }
 
-// A did is the records that one crew command wrote.
-type did struct {
+// An oldCommand is the records that one crew command wrote.
+type oldCommand struct {
 	by   string
 	what []Payload
 }
 
 var (
-	dispatched = did{"crew dispatch", []Payload{&StatusChanged{To: Working}}}
-	handedOff  = did{"crew hand-over", []Payload{&StatusChanged{To: PROpen}}}
+	dispatched = oldCommand{"crew dispatch", []Payload{&StatusChanged{To: Working}}}
+	handedOff  = oldCommand{"crew hand-over", []Payload{&StatusChanged{To: PROpen}}}
 	// A followup with review rounds changes the status, and one with a note alone,
 	// or with a round for a worker that's still on others, doesn't.
-	roundsSent = did{"crew followup", []Payload{&StatusChanged{To: AddressingFeedback}, &FollowedUp{}}}
-	followed   = did{"crew followup", []Payload{&FollowedUp{}}}
-	sentBack   = did{"crew followup", []Payload{&StatusChanged{To: Working}, &FollowedUp{}}}
-	waits      = did{"crew set", []Payload{&StatusChanged{To: NeedsInput}}}
+	roundsSent     = oldCommand{"crew followup", []Payload{&StatusChanged{To: AddressingFeedback}, &FollowedUp{}}}
+	followed       = oldCommand{"crew followup", []Payload{&FollowedUp{}}}
+	resumedWorking = oldCommand{"crew followup", []Payload{&StatusChanged{To: Working}, &FollowedUp{}}}
+	waits          = oldCommand{"crew set", []Payload{&StatusChanged{To: NeedsInput}}}
 )
 
-func round(n int, r Round) did {
+func round(n int, r Round) oldCommand {
 	r.Number, r.PR = n, "7"
-	return did{"crew feedback", []Payload{&r}}
+	return oldCommand{"crew feedback", []Payload{&r}}
 }
 
-func commentsRound(n int) did {
+func commentsRound(n int) oldCommand {
 	return round(n, Round{Comments: []UserComment{convo(fmt.Sprint(n), fmt.Sprintf("Comment %d.", n))}})
 }
 
-func redRound(n int) did {
+func redRound(n int) oldCommand {
 	return round(n, Round{RedCI: RedCI{Head: "abc1234", Checks: []string{"test"}}})
 }
 
-func baseRound(n int) did {
+func baseRound(n int) oldCommand {
 	return round(n, Round{Conflict: BaseConflict{Base: "main", At: "def5678"}})
 }
 
-func reviewRound(n int) did { return round(n, Round{ReviewRequests: []string{"crew review"}}) }
+func reviewRound(n int) oldCommand { return round(n, Round{ReviewRequests: []string{"crew review"}}) }
 
 // askedAs asks a question of this kind.
-func askedAs(text string, kind QuestionKind) did {
+func askedAs(text string, kind QuestionKind) oldCommand {
 	asker := "worker"
 	if kind == QuestionCollaborator {
 		asker = "@sam"
 	}
-	return did{"crew ask", []Payload{&Question{Kind: kind, Asker: asker, For: "user", Text: text}}}
+	return oldCommand{"crew ask", []Payload{&Question{Kind: kind, Asker: asker, For: "user", Text: text}}}
 }
 
-func asksUser(text string) did { return askedAs(text, QuestionWorker) }
+func asksUser(text string) oldCommand { return askedAs(text, QuestionWorker) }
 
-func userAnswers(text string) did {
-	return did{"crew answer", []Payload{&Answered{Question: text, Text: "Yes to " + text}}}
+func userAnswers(text string) oldCommand {
+	return oldCommand{"crew answer", []Payload{&Answered{Question: text, Text: "Yes to " + text}}}
 }
 
 // write writes the task as id in project p.
@@ -155,96 +155,96 @@ func TestMigrateStepsPutsEachTaskWhereItsWorkWas(t *testing.T) {
 	}{
 		"draft":     {oldTask{fields: []string{"status: draft"}}, nil, ""},
 		"ready":     {oldTask{fields: []string{"status: ready"}}, nil, ""},
-		"merged":    {oldTask{[]string{"status: merged", pr}, []did{dispatched, handedOff}}, nil, ""},
-		"abandoned": {oldTask{[]string{"status: abandoned"}, []did{dispatched}}, nil, ""},
-		"a dismissed spike": {oldTask{[]string{"status: done", spike}, []did{dispatched, {"crew dismiss", []Payload{&Dismissed{}}}}},
+		"merged":    {oldTask{[]string{"status: merged", pr}, []oldCommand{dispatched, handedOff}}, nil, ""},
+		"abandoned": {oldTask{[]string{"status: abandoned"}, []oldCommand{dispatched}}, nil, ""},
+		"a dismissed spike": {oldTask{[]string{"status: done", spike}, []oldCommand{dispatched, {"crew dismiss", []Payload{&Dismissed{}}}}},
 			nil, ""},
 
-		"a done spike": {oldTask{[]string{"status: done", spike}, []did{dispatched}},
+		"a done spike": {oldTask{[]string{"status: done", spike}, []oldCommand{dispatched}},
 			[]string{"migrate with-reader"}, Reported},
-		"working":                {oldTask{[]string{"status: working"}, []did{dispatched}}, []string{"migrate implementing"}, Working},
-		"working, a spike":       {oldTask{[]string{"status: working", spike}, []did{dispatched}}, []string{"migrate trying"}, Working},
-		"working, its PR open":   {oldTask{[]string{"status: working", pr}, []did{dispatched}}, []string{"migrate handing-over"}, Working},
-		"working, but it asked":  {oldTask{[]string{"status: working"}, []did{dispatched, asksUser("A?")}}, []string{"migrate implementing", `migrate blocked on "A?" then implementing`}, NeedsInput},
-		"working, a restack":     {oldTask{[]string{"status: working", pr, sent(1)}, []did{dispatched, handedOff, commentsRound(1), roundsSent, handedOff, sentBack}}, []string{"migrate with-user round 1"}, PROpen},
-		"working, a lead's note": {oldTask{[]string{"status: working", pr}, []did{dispatched, handedOff, sentBack}}, []string{"migrate with-user"}, PROpen},
+		"working":                {oldTask{[]string{"status: working"}, []oldCommand{dispatched}}, []string{"migrate implementing"}, Working},
+		"working, a spike":       {oldTask{[]string{"status: working", spike}, []oldCommand{dispatched}}, []string{"migrate trying"}, Working},
+		"working, its PR open":   {oldTask{[]string{"status: working", pr}, []oldCommand{dispatched}}, []string{"migrate handing-over"}, Working},
+		"working, but it asked":  {oldTask{[]string{"status: working"}, []oldCommand{dispatched, asksUser("A?")}}, []string{"migrate implementing", `migrate blocked on "A?" then implementing`}, NeedsInput},
+		"working, a restack":     {oldTask{[]string{"status: working", pr, sent(1)}, []oldCommand{dispatched, handedOff, commentsRound(1), roundsSent, handedOff, resumedWorking}}, []string{"migrate with-user round 1"}, PROpen},
+		"working, a lead's note": {oldTask{[]string{"status: working", pr}, []oldCommand{dispatched, handedOff, resumedWorking}}, []string{"migrate with-user"}, PROpen},
 		"a question about a lead's note": {
-			oldTask{[]string{"status: needs-input", pr}, []did{dispatched, handedOff, sentBack, asksUser("A?"), waits}},
+			oldTask{[]string{"status: needs-input", pr}, []oldCommand{dispatched, handedOff, resumedWorking, asksUser("A?"), waits}},
 			[]string{"migrate with-user", "migrate answering", `migrate blocked on "A?" then answering`}, NeedsInput},
 
-		"needs-input": {oldTask{[]string{"status: needs-input"}, []did{dispatched, asksUser("A?"), waits}},
+		"needs-input": {oldTask{[]string{"status: needs-input"}, []oldCommand{dispatched, asksUser("A?"), waits}},
 			[]string{"migrate implementing", `migrate blocked on "A?" then implementing`}, NeedsInput},
-		"needs-input, its PR open": {oldTask{[]string{"status: needs-input", pr}, []did{dispatched, asksUser("A?"), waits}},
+		"needs-input, its PR open": {oldTask{[]string{"status: needs-input", pr}, []oldCommand{dispatched, asksUser("A?"), waits}},
 			[]string{"migrate implementing", `migrate blocked on "A?" then implementing`}, NeedsInput},
-		"needs-input, a spike": {oldTask{[]string{"status: needs-input", spike}, []did{dispatched, asksUser("A?"), waits}},
+		"needs-input, a spike": {oldTask{[]string{"status: needs-input", spike}, []oldCommand{dispatched, asksUser("A?"), waits}},
 			[]string{"migrate trying", `migrate blocked on "A?" then trying`}, NeedsInput},
-		"a split proposal": {oldTask{[]string{"status: needs-input"}, []did{dispatched, askedAs("Split it?", QuestionSplit), waits}},
+		"a split proposal": {oldTask{[]string{"status: needs-input"}, []oldCommand{dispatched, askedAs("Split it?", QuestionSplit), waits}},
 			[]string{"migrate implementing", `migrate blocked on "Split it?" then implementing`}, NeedsInput},
-		"two open questions": {oldTask{[]string{"status: needs-input"}, []did{dispatched, asksUser("A?"), asksUser("B?"), waits}},
+		"two open questions": {oldTask{[]string{"status: needs-input"}, []oldCommand{dispatched, asksUser("A?"), asksUser("B?"), waits}},
 			[]string{"migrate implementing", `migrate blocked on "A?" then implementing`, `migrate blocked on "B?" then implementing`}, NeedsInput},
-		"the later of two answered": {oldTask{[]string{"status: needs-input"}, []did{dispatched, asksUser("A?"), asksUser("B?"), waits, userAnswers("B?")}},
+		"the later of two answered": {oldTask{[]string{"status: needs-input"}, []oldCommand{dispatched, asksUser("A?"), asksUser("B?"), waits, userAnswers("B?")}},
 			[]string{"migrate implementing", `migrate blocked on "B?" then implementing`, `migrate blocked on "A?" then implementing`}, NeedsInput},
-		"every question answered": {oldTask{[]string{"status: needs-input"}, []did{dispatched, asksUser("A?"), waits, userAnswers("A?")}},
+		"every question answered": {oldTask{[]string{"status: needs-input"}, []oldCommand{dispatched, asksUser("A?"), waits, userAnswers("A?")}},
 			[]string{"migrate implementing", `migrate blocked on "A?" then implementing`, "Answered implementing"}, Working},
 		"an answer a session was sent": {
-			oldTask{[]string{"status: needs-input"}, []did{dispatched, asksUser("A?"), waits, userAnswers("A?"), sentBack, asksUser("B?"), waits}},
+			oldTask{[]string{"status: needs-input"}, []oldCommand{dispatched, asksUser("A?"), waits, userAnswers("A?"), resumedWorking, asksUser("B?"), waits}},
 			[]string{"migrate implementing", `migrate blocked on "B?" then implementing`}, NeedsInput},
 		"a collaborator's comment": {
-			oldTask{[]string{"status: working"}, []did{dispatched, askedAs("Why?", QuestionCollaborator)}},
+			oldTask{[]string{"status: working"}, []oldCommand{dispatched, askedAs("Why?", QuestionCollaborator)}},
 			[]string{"migrate implementing"}, Working},
 
-		"pr-open": {oldTask{[]string{"status: pr-open", pr, sent(1)}, []did{dispatched, handedOff, commentsRound(1), roundsSent, handedOff}},
+		"pr-open": {oldTask{[]string{"status: pr-open", pr, sent(1)}, []oldCommand{dispatched, handedOff, commentsRound(1), roundsSent, handedOff}},
 			[]string{"migrate with-user round 1"}, PROpen},
 		"pr-open, no change of status on record": {oldTask{[]string{"status: pr-open", pr}, nil}, []string{"migrate with-user"}, PROpen},
 		"pr-open, a round unsent": {
-			oldTask{[]string{"status: pr-open", pr, sent(1)}, []did{dispatched, handedOff, commentsRound(1), roundsSent, handedOff, commentsRound(2)}},
+			oldTask{[]string{"status: pr-open", pr, sent(1)}, []oldCommand{dispatched, handedOff, commentsRound(1), roundsSent, handedOff, commentsRound(2)}},
 			[]string{"migrate with-user round 1"}, PROpen},
 		"pr-open, marked for a question": {
-			oldTask{[]string{"status: needs-input", pr}, []did{dispatched, handedOff, askedAs("Why?", QuestionCollaborator), {"crew tick", waits.what}}},
+			oldTask{[]string{"status: needs-input", pr}, []oldCommand{dispatched, handedOff, askedAs("Why?", QuestionCollaborator), {"crew tick", waits.what}}},
 			[]string{"migrate with-user"}, PROpen},
 		"pr-open, marked for one since answered": {
-			oldTask{[]string{"status: needs-input", pr}, []did{dispatched, handedOff, asksUser("A?"), {"crew tick", waits.what}, userAnswers("A?")}},
+			oldTask{[]string{"status: needs-input", pr}, []oldCommand{dispatched, handedOff, asksUser("A?"), {"crew tick", waits.what}, userAnswers("A?")}},
 			[]string{"migrate with-user"}, PROpen},
 
-		"a round of comments": {oldTask{[]string{"status: addressing-feedback", pr, sent(1)}, []did{dispatched, handedOff, commentsRound(1), roundsSent}},
+		"a round of comments": {oldTask{[]string{"status: addressing-feedback", pr, sent(1)}, []oldCommand{dispatched, handedOff, commentsRound(1), roundsSent}},
 			[]string{"migrate with-user"}, PROpen},
 		"a later round": {
-			oldTask{[]string{"status: addressing-feedback", pr, sent(2)}, []did{dispatched, handedOff, commentsRound(1), roundsSent, handedOff, commentsRound(2), roundsSent}},
+			oldTask{[]string{"status: addressing-feedback", pr, sent(2)}, []oldCommand{dispatched, handedOff, commentsRound(1), roundsSent, handedOff, commentsRound(2), roundsSent}},
 			[]string{"migrate with-user round 1"}, PROpen},
 		"a round, and one unsent": {
-			oldTask{[]string{"status: addressing-feedback", pr, sent(2)}, []did{dispatched, handedOff, commentsRound(1), roundsSent, handedOff, commentsRound(2), roundsSent, commentsRound(3)}},
+			oldTask{[]string{"status: addressing-feedback", pr, sent(2)}, []oldCommand{dispatched, handedOff, commentsRound(1), roundsSent, handedOff, commentsRound(2), roundsSent, commentsRound(3)}},
 			[]string{"migrate with-user round 1"}, PROpen},
 		"rounds sent together": {
-			oldTask{[]string{"status: addressing-feedback", pr, sent(3)}, []did{dispatched, handedOff, commentsRound(1), roundsSent, handedOff, commentsRound(2), redRound(3), roundsSent}},
+			oldTask{[]string{"status: addressing-feedback", pr, sent(3)}, []oldCommand{dispatched, handedOff, commentsRound(1), roundsSent, handedOff, commentsRound(2), redRound(3), roundsSent}},
 			[]string{"migrate with-user round 1"}, PROpen},
 		"rounds sent in two followups": {
-			oldTask{[]string{"status: addressing-feedback", pr, sent(3)}, []did{dispatched, handedOff, commentsRound(1), roundsSent, handedOff, commentsRound(2), roundsSent, commentsRound(3), followed}},
+			oldTask{[]string{"status: addressing-feedback", pr, sent(3)}, []oldCommand{dispatched, handedOff, commentsRound(1), roundsSent, handedOff, commentsRound(2), roundsSent, commentsRound(3), followed}},
 			[]string{"migrate with-user round 1"}, PROpen},
 		"a note after its rounds": {
-			oldTask{[]string{"status: addressing-feedback", pr, sent(3)}, []did{dispatched, handedOff, commentsRound(1), roundsSent, handedOff, commentsRound(2), commentsRound(3), roundsSent, followed}},
+			oldTask{[]string{"status: addressing-feedback", pr, sent(3)}, []oldCommand{dispatched, handedOff, commentsRound(1), roundsSent, handedOff, commentsRound(2), commentsRound(3), roundsSent, followed}},
 			[]string{"migrate with-user round 1"}, PROpen},
 		// Round 2 came as round 1 was being sent. Its record is before the followup's,
 		// but the worker had only round 1 when it handed over.
 		"a round as another was sent": {
-			oldTask{[]string{"status: addressing-feedback", pr, sent(2)}, []did{dispatched, handedOff, commentsRound(1), commentsRound(2), roundsSent, handedOff, roundsSent}},
+			oldTask{[]string{"status: addressing-feedback", pr, sent(2)}, []oldCommand{dispatched, handedOff, commentsRound(1), commentsRound(2), roundsSent, handedOff, roundsSent}},
 			[]string{"migrate with-user round 1"}, PROpen},
 
 		"a question in a round of comments": {
-			oldTask{[]string{"status: needs-input", pr, sent(2)}, []did{dispatched, handedOff, commentsRound(1), roundsSent, handedOff, commentsRound(2), roundsSent, asksUser("A?"), waits}},
+			oldTask{[]string{"status: needs-input", pr, sent(2)}, []oldCommand{dispatched, handedOff, commentsRound(1), roundsSent, handedOff, commentsRound(2), roundsSent, asksUser("A?"), waits}},
 			[]string{"migrate with-user round 1", "migrate answering round 2", `migrate blocked on "A?" then answering`}, NeedsInput},
 		"a question in a round, answered": {
-			oldTask{[]string{"status: needs-input", pr, sent(1)}, []did{dispatched, handedOff, commentsRound(1), roundsSent, asksUser("A?"), waits, userAnswers("A?")}},
+			oldTask{[]string{"status: needs-input", pr, sent(1)}, []oldCommand{dispatched, handedOff, commentsRound(1), roundsSent, asksUser("A?"), waits, userAnswers("A?")}},
 			[]string{"migrate with-user", "migrate answering round 1", `migrate blocked on "A?" then answering`, "Answered answering"}, AddressingFeedback},
 		"a question about red CI": {
-			oldTask{[]string{"status: needs-input", pr, sent(1)}, []did{dispatched, handedOff, redRound(1), roundsSent, asksUser("A?"), waits}},
+			oldTask{[]string{"status: needs-input", pr, sent(1)}, []oldCommand{dispatched, handedOff, redRound(1), roundsSent, asksUser("A?"), waits}},
 			[]string{"migrate with-user", "migrate fixing-ci round 1", `migrate blocked on "A?" then fixing-ci`}, NeedsInput},
 		// With no clone to find the conflict's commits in, the answer goes to a call of
 		// its own, and the conflict's round stays to be taken up.
 		"a question about a conflict, with no clone": {
-			oldTask{[]string{"status: needs-input", pr, sent(1)}, []did{dispatched, handedOff, baseRound(1), roundsSent, asksUser("A?"), waits}},
+			oldTask{[]string{"status: needs-input", pr, sent(1)}, []oldCommand{dispatched, handedOff, baseRound(1), roundsSent, asksUser("A?"), waits}},
 			[]string{"migrate with-user", "migrate answering", `migrate blocked on "A?" then answering`}, NeedsInput},
 		"a question in a requested review": {
-			oldTask{[]string{"status: needs-input", pr, sent(1)}, []did{dispatched, handedOff, reviewRound(1), roundsSent, asksUser("A?"), waits}},
+			oldTask{[]string{"status: needs-input", pr, sent(1)}, []oldCommand{dispatched, handedOff, reviewRound(1), roundsSent, asksUser("A?"), waits}},
 			[]string{"migrate with-user", "migrate answering", `migrate blocked on "A?" then answering`}, NeedsInput},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -272,7 +272,7 @@ func TestMigrateStepsPutsEachTaskWhereItsWorkWas(t *testing.T) {
 // step that takes up its kind.
 func TestMigrateStepsLeavesEachKindOfRoundToItsStep(t *testing.T) {
 	for _, c := range []struct {
-		round did
+		round oldCommand
 		step  worker.Step
 	}{
 		{commentsRound(2), worker.Answering{}},
@@ -283,7 +283,7 @@ func TestMigrateStepsLeavesEachKindOfRoundToItsStep(t *testing.T) {
 		t.Run(c.step.Name(), func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			old := oldTask{[]string{"status: addressing-feedback", "pr: " + testPR, "last_round_sent: 2"},
-				[]did{dispatched, handedOff, commentsRound(1), roundsSent, handedOff, c.round, roundsSent}}
+				[]oldCommand{dispatched, handedOff, commentsRound(1), roundsSent, handedOff, c.round, roundsSent}}
 			task := old.write(t, f.Crew, "001-a")
 			if err := f.migrateProjectSteps("p"); err != nil {
 				t.Fatal(err)
@@ -309,11 +309,11 @@ func someOldTasks(t *testing.T) (*roundsHistory, []Task) {
 	keys := []string{"worker_job: w1", "worker_session: s1", "restack_sent: abc", "retarget_sent: main", "last_round_sent: 1", "interrupted: yes", "pr: " + testPR}
 	var tasks []Task
 	for i, o := range []oldTask{
-		{[]string{"status: addressing-feedback"}, []did{dispatched, handedOff, commentsRound(1), roundsSent}},
-		{[]string{"status: needs-input"}, []did{dispatched, handedOff, commentsRound(1), roundsSent, asksUser("A?"), asksUser("B?"), waits, userAnswers("A?"), userAnswers("B?")}},
-		{[]string{"status: working"}, []did{dispatched, handedOff, sentBack}},
+		{[]string{"status: addressing-feedback"}, []oldCommand{dispatched, handedOff, commentsRound(1), roundsSent}},
+		{[]string{"status: needs-input"}, []oldCommand{dispatched, handedOff, commentsRound(1), roundsSent, asksUser("A?"), asksUser("B?"), waits, userAnswers("A?"), userAnswers("B?")}},
+		{[]string{"status: working"}, []oldCommand{dispatched, handedOff, resumedWorking}},
 		{[]string{"status: draft"}, nil},
-		{[]string{"status: merged"}, []did{dispatched, handedOff}},
+		{[]string{"status: merged"}, []oldCommand{dispatched, handedOff}},
 	} {
 		o.fields = append(o.fields, keys...)
 		tasks = append(tasks, o.write(t, h.Crew, fmt.Sprintf("00%d-a", i+1)))

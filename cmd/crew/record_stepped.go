@@ -16,7 +16,7 @@ import (
 // crew dispatch writes a task's first stepped record, and the driver the others.
 // There are two other writers. crew dismiss writes one that moves a spike from
 // WithReader to Delivered, and none for a spike with no step on record. crew migrate
-// wrote the first ones of a task that was in flight before the machine (migrateSteps).
+// wrote the first ones of a task that was in flight before the machine (migrateTaskSteps).
 type Stepped struct {
 	Step  string `json:"step"`            // the step's Name
 	Move  string `json:"move"`            // the move's name ("Implemented"), or "dispatch" or "migrate" for the first (worker.CheckMove)

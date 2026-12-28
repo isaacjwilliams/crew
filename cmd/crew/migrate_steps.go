@@ -22,10 +22,10 @@ const moveMigrated = "migrate"
 // A goal's file keeps its own interrupted.
 var retiredKeys = []string{"worker_job", "restack_sent", "retarget_sent", "last_round_sent", "interrupted"}
 
-// migratedSteps is what migrateSteps found or did for a task.
-type migratedSteps struct {
-	onStep  bool // crew migrate put the task on a step, in this run or an earlier one
-	earlier bool // it was an earlier run
+// taskMigration is what migrateTaskSteps found or did for a task.
+type taskMigration struct {
+	onStep       bool // crew migrate put the task on a step, in this run or an earlier one
+	byEarlierRun bool // it was an earlier run
 	// noteMayBeLost: the task was at work after its hand-over with no round to
 	// show for it, on a restack or a lead's note. A restack has a record of its
 	// own to go on from, but no record holds a note's text.
@@ -41,14 +41,14 @@ func (c *Crew) migrateProjectSteps(p string) error {
 	onStep, again := 0, false
 	var mayHaveLostNote []Task
 	for _, t := range c.tasks(p) {
-		did, err := c.migrateSteps(t)
+		did, err := c.migrateTaskSteps(t)
 		if err != nil {
 			return fail("%s: %v", t.ID(), err)
 		}
 		if did.onStep {
 			onStep++
 		}
-		again = again || did.onStep && did.earlier
+		again = again || did.onStep && did.byEarlierRun
 		if did.noteMayBeLost {
 			mayHaveLostNote = append(mayHaveLostNote, t)
 		}
@@ -64,44 +64,46 @@ func (c *Crew) migrateProjectSteps(p string) error {
 	return nil
 }
 
-// migrateSteps records the steps that bring the task to where its work was
+// migrateTaskSteps records the steps that bring the task to where its work was
 // (stepsFor), when it has no step yet, and drops its retiredKeys.
 //
 // The steps are worked out from some of those keys, so they're recorded first,
 // all in one write. A run cut short has recorded all of a task's steps or none:
 // the next one leaves a task that has steps where it is, and drops its keys.
-func (c *Crew) migrateSteps(t Task) (migratedSteps, error) {
+func (c *Crew) migrateTaskSteps(t Task) (taskMigration, error) {
 	records, err := t.readRecords()
 	if err != nil {
-		return migratedSteps{}, err
+		return taskMigration{}, err
 	}
-	did := migratedSteps{earlier: isDriven(records)}
-	if !did.earlier {
+	did := taskMigration{byEarlierRun: isDriven(records)}
+	if !did.byEarlierRun {
 		steps, err := c.stepsFor(t, records)
 		if err != nil {
-			return migratedSteps{}, err
+			return taskMigration{}, err
 		}
 		if len(steps) > 0 {
 			if err := t.AddRecords(steps...); err != nil {
-				return migratedSteps{}, err
+				return taskMigration{}, err
 			}
 		}
 		records = append(records, steps...)
 	}
 	did.onStep = slices.ContainsFunc(records, func(r Record) bool { return r.Stepped() != nil && r.Stepped().Move == moveMigrated })
-	turn, _ := turnBefore(t, records)
-	did.noteMayBeLost = did.onStep && turn == Working && handedOverIn(records)
+	before, _ := statusBeforeSteps(t, records)
+	did.noteMayBeLost = did.onStep && before == Working && handedOverIn(records)
 	return did, t.Drop(retiredKeys...)
 }
 
-// turnBefore is what the task was doing before it had steps, and since when: the
-// status in its file, or the one it had when it asked, once that's needs-input.
-func turnBefore(t Task, records []Record) (turn Status, since time.Time) {
-	turn, since = lastBesidesNeedsInput(statusRecords(records))
-	if status := Status(t.Get("status")); status != NeedsInput {
-		turn = status
+// statusBeforeSteps is the status of the task's work before it had steps: the one
+// in its file, or, when that's needs-input, the one it had when it asked. since is
+// when the records last have it come to a status other than needs-input, which is
+// when its last session's turn began.
+func statusBeforeSteps(t Task, records []Record) (status Status, since time.Time) {
+	status, since = lastBesidesNeedsInput(statusRecords(records))
+	if inFile := Status(t.Get("status")); inFile != NeedsInput {
+		status = inFile
 	}
-	return turn, since
+	return status, since
 }
 
 // stepsFor are the stepped records that bring the task to the step its work was
@@ -114,7 +116,7 @@ func (c *Crew) stepsFor(t Task, records []Record) ([]Record, error) {
 	head, _ := branchHead(t) // a head crew can't read counts as one that has changed
 	m := &stepsWriter{records: records, head: head}
 	status := Status(t.Get("status"))
-	turn, since := turnBefore(t, records)
+	before, since := statusBeforeSteps(t, records)
 	questions := questionsToHear(records, since)
 	switch {
 	case status == Done && t.Kind() == KindSpike:
@@ -122,13 +124,14 @@ func (c *Crew) stepsFor(t Task, records []Record) ([]Record, error) {
 			m.enter(worker.WithReader{Reader: reportsTo(t)}, 0, "")
 		}
 	case !status.InFlight():
-	case turn == PROpen:
+	case before == PROpen:
 		m.enter(worker.WithUser{}, atoiOr0(t.Get("last_round_sent")), "")
 	case handedOverIn(records):
 		// What was sent since the hand-over was cut short, so it's taken up again.
 		m.enter(worker.WithUser{}, sentBeforeHandOver(records), "")
 		if len(questions) > 0 {
-			m.waitOn(questions, c.enterForAnswers(m, t))
+			then := c.enterForAnswers(m, t)
+			m.waitOn(questions, then)
 		}
 	case t.Kind() == KindSpike:
 		m.enter(worker.Trying{}, 0, "")
@@ -144,9 +147,11 @@ func (c *Crew) stepsFor(t Task, records []Record) ([]Record, error) {
 	return m.records[len(records):], m.err
 }
 
-// questionsToHear are the questions whose answers no session was sent, which had
-// its last turn since then: the answered ones first, then the open ones. A
-// collaborator's comment isn't among them, since the work never waits on one.
+// questionsToHear are the questions no session has heard the answer to: those
+// answered since then, when the last session's turn began, and those still open.
+// The open ones go last, since waitOn goes by the last to say whether the task
+// still waits. A collaborator's comment isn't among them: the work never waits on
+// one.
 func questionsToHear(records []Record, since time.Time) []Record {
 	var answered, open []Record
 	for _, q := range items(records, kindQuestion) {
@@ -185,6 +190,8 @@ func (c *Crew) enterForAnswers(m *stepsWriter, t Task) worker.Caller {
 	}
 	_, stacked := c.branches(taskProjectDir(t)).parentOf(t)
 	if last := lastPending(m.records, worker.MergingBase{}); last > 0 && !stacked {
+		// With no clone to read the commits from, the answer goes to Answering
+		// below, and the conflict's round waits for the next hand-over.
 		if conflict, err := conflictWithBase(t); err == nil {
 			m.enter(worker.MergingBase{}, last, migratedResolving)
 			// crew's own merge makes no call. The one that settles its conflict does.
@@ -211,34 +218,41 @@ func conflictWithBase(t Task) (worker.Conflict, error) {
 }
 
 // sentBeforeHandOver is the last review round that a worker was surely sent before
-// the task was last handed over, or 0. It goes by the order the records were
-// written in. No record says which rounds a followup sent, but it sent every
-// round recorded by the time the followup or the hand-over before it was over.
-// And one that put the task back to addressing feedback sent at least one round
-// that none before it had.
+// the task was last handed over, or 0. No record says which rounds a followup
+// sent, so it goes by the order the records were written in.
 func sentBeforeHandOver(records []Record) int {
-	var recorded, before, sent, done int
+	var recorded int       // the last round on record
+	var pickable int       // the last one that the next followup was sure to find
+	var surelySent int     // the last one a followup was sure to send
+	var sentByHandOver int // surelySent, at the last hand-over
 	for i, r := range records {
 		switch {
 		case r.Round() != nil:
 			recorded = max(recorded, r.Round().Number)
 		case r.FollowedUp() != nil:
+			// It set the task back to addressing feedback for at least one round that
+			// none before it had sent.
 			if i > 0 && resumesFeedback(records[i-1], r.By) {
-				sent++
+				surelySent++
 			}
-			sent, before = max(sent, before), recorded
+			surelySent = max(surelySent, pickable)
+			// A followup picks its rounds first and writes this record last. A round
+			// recorded in between wasn't sent, but the next followup finds it.
+			pickable = recorded
 		case handsOver(r):
-			done = sent
+			sentByHandOver = surelySent
+			// crew settle can put a task back to pr-open too, while a followup that has
+			// picked its rounds is still sending them.
 			if r.By == "crew hand-over" {
-				before = recorded
+				pickable = recorded
 			}
 		}
 	}
-	return done
+	return sentByHandOver
 }
 
-// resumesFeedback says whether r is the change to addressing feedback that the
-// command by made as it followed the task up.
+// resumesFeedback says whether r is a change to addressing feedback that the
+// command by made. A followup writes its own just before its followed_up record.
 func resumesFeedback(r Record, by string) bool {
 	change := r.StatusChanged()
 	return change != nil && change.To == AddressingFeedback && r.By == by

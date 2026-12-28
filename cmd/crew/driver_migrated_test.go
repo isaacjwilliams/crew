@@ -96,29 +96,29 @@ func TestAMigratedTasksFirstCallStartsFresh(t *testing.T) {
 		rounds []int    // those it's told to start from; with none, it starts from the task
 		told   []string // after the step's own prompt
 	}{
-		"working, its session warm": {oldTask{[]string{"status: working", noPR}, []did{dispatched}}, warm,
+		"working, its session warm": {oldTask{[]string{"status: working", noPR}, []oldCommand{dispatched}}, warm,
 			worker.Implementing{}, nil, nil},
-		"working, its session cold": {oldTask{[]string{"status: working", noPR}, []did{dispatched}}, cold,
+		"working, its session cold": {oldTask{[]string{"status: working", noPR}, []oldCommand{dispatched}}, cold,
 			worker.Implementing{}, nil, nil},
-		"a spike": {oldTask{[]string{"status: working", "kind: spike", noPR}, []did{dispatched}}, warm,
+		"a spike": {oldTask{[]string{"status: working", "kind: spike", noPR}, []oldCommand{dispatched}}, warm,
 			worker.Trying{}, nil, nil},
 		"every question answered": {
-			oldTask{[]string{"status: needs-input", noPR}, []did{dispatched, asksUser("A?"), asksUser("B?"), waits, userAnswers("B?"), userAnswers("A?")}}, warm,
+			oldTask{[]string{"status: needs-input", noPR}, []oldCommand{dispatched, asksUser("A?"), asksUser("B?"), waits, userAnswers("B?"), userAnswers("A?")}}, warm,
 			worker.Implementing{}, nil, []string{toldA, toldB}},
 		"a question answered, its PR open": {
-			oldTask{[]string{"status: needs-input", pr}, []did{dispatched, asksUser("A?"), waits, userAnswers("A?")}}, warm,
+			oldTask{[]string{"status: needs-input", pr}, []oldCommand{dispatched, asksUser("A?"), waits, userAnswers("A?")}}, warm,
 			worker.Implementing{}, nil, []string{toldA}},
 		"a round unsent": {
-			oldTask{[]string{"status: pr-open", pr, "last_round_sent: 1"}, []did{dispatched, handedOff, commentsRound(1), roundsSent, handedOff, commentsRound(2)}}, warm,
+			oldTask{[]string{"status: pr-open", pr, "last_round_sent: 1"}, []oldCommand{dispatched, handedOff, commentsRound(1), roundsSent, handedOff, commentsRound(2)}}, warm,
 			worker.Answering{}, []int{2}, nil},
 		"rounds sent in two followups": {
-			oldTask{[]string{"status: addressing-feedback", pr, "last_round_sent: 2"}, []did{dispatched, handedOff, commentsRound(1), roundsSent, commentsRound(2), followed}}, warm,
+			oldTask{[]string{"status: addressing-feedback", pr, "last_round_sent: 2"}, []oldCommand{dispatched, handedOff, commentsRound(1), roundsSent, commentsRound(2), followed}}, warm,
 			worker.Answering{}, []int{1, 2}, nil},
 		"a round's question answered": {
-			oldTask{[]string{"status: needs-input", pr, "last_round_sent: 1"}, []did{dispatched, handedOff, commentsRound(1), roundsSent, asksUser("A?"), waits, userAnswers("A?")}}, warm,
+			oldTask{[]string{"status: needs-input", pr, "last_round_sent: 1"}, []oldCommand{dispatched, handedOff, commentsRound(1), roundsSent, asksUser("A?"), waits, userAnswers("A?")}}, warm,
 			worker.Answering{}, []int{1}, []string{toldA}},
 		"a note's question answered": {
-			oldTask{[]string{"status: needs-input", pr}, []did{dispatched, handedOff, sentBack, asksUser("A?"), waits, userAnswers("A?")}}, warm,
+			oldTask{[]string{"status: needs-input", pr}, []oldCommand{dispatched, handedOff, resumedWorking, asksUser("A?"), waits, userAnswers("A?")}}, warm,
 			worker.Answering{}, nil, []string{reasonTold(migratedAnswering), toldA}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -152,7 +152,7 @@ func TestAMigratedTasksFirstCallStartsFresh(t *testing.T) {
 func TestAMigratedTaskWithNoWorkStartsFromItsBrief(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.task(t)
-	f.migrated(t, task, oldTask{[]string{"status: needs-input"}, []did{dispatched, asksUser("A?"), waits, userAnswers("A?")}})
+	f.migrated(t, task, oldTask{[]string{"status: needs-input"}, []oldCommand{dispatched, asksUser("A?"), waits, userAnswers("A?")}})
 	if got, want := f.firstCall(t, task).Prompt, told(worker.Implementing{}, answerTold("A?", "Yes to A?")); got != want {
 		t.Errorf("the call is told\n%s\nwant\n%s", got, want)
 	}
@@ -161,7 +161,7 @@ func TestAMigratedTaskWithNoWorkStartsFromItsBrief(t *testing.T) {
 // A task whose PR was open before its first hand-over goes on to that hand-over, and to the
 // step crew's checks send it to.
 func TestAMigratedTaskIsHandedOverAsItsChecksSay(t *testing.T) {
-	old := oldTask{[]string{"status: working"}, []did{dispatched}}
+	old := oldTask{[]string{"status: working"}, []oldCommand{dispatched}}
 	t.Run("nothing missing", func(t *testing.T) {
 		f, task, wt := unreviewedTask(t, "2")
 		ranReviews(t, task, wt, 1)
@@ -201,27 +201,27 @@ func TestAMigratedTasksRoundsAreAddressedOnce(t *testing.T) {
 		steps  []string // from the first that crew migrate didn't put it on
 	}{
 		"rounds sent in two followups": {
-			oldTask{[]string{"status: addressing-feedback", pr, "last_round_sent: 2"}, []did{dispatched, handedOff, commentsRound(1), roundsSent, commentsRound(2), followed}}, nil,
+			oldTask{[]string{"status: addressing-feedback", pr, "last_round_sent: 2"}, []oldCommand{dispatched, handedOff, commentsRound(1), roundsSent, commentsRound(2), followed}}, nil,
 			func(testCrew, Task, gitRepo) []func() string { return []func() string{replying("1", "2")} },
 			[]string{"answering"}, []string{"answering 2", "handing-over", "with-user"}},
 		"a round sent, and one that wasn't": {
-			oldTask{[]string{"status: addressing-feedback", pr, "last_round_sent: 1"}, []did{dispatched, handedOff, redRound(1), roundsSent, commentsRound(2)}}, nil,
+			oldTask{[]string{"status: addressing-feedback", pr, "last_round_sent: 1"}, []oldCommand{dispatched, handedOff, redRound(1), roundsSent, commentsRound(2)}}, nil,
 			func(testCrew, Task, gitRepo) []func() string {
 				return []func() string{explains(flakyOn("abc1234")), replying("2")}
 			},
 			[]string{"fixing-ci", "answering"}, []string{"fixing-ci 1", "handing-over", "with-user", "answering 2", "handing-over", "with-user"}},
 		"a clean conflict": {
-			oldTask{[]string{"status: addressing-feedback", pr, "last_round_sent: 1"}, []did{dispatched, handedOff, baseRound(1), roundsSent}}, cleanBase,
+			oldTask{[]string{"status: addressing-feedback", pr, "last_round_sent: 1"}, []oldCommand{dispatched, handedOff, baseRound(1), roundsSent}}, cleanBase,
 			func(testCrew, Task, gitRepo) []func() string { return nil },
 			nil, []string{"merging-base 1", "handing-over", "with-user"}},
 		"a conflict it asked about": {
-			oldTask{[]string{"status: needs-input", pr, "last_round_sent: 1"}, []did{dispatched, handedOff, baseRound(1), roundsSent, asksUser("A?"), waits, userAnswers("A?")}}, conflictingBase,
+			oldTask{[]string{"status: needs-input", pr, "last_round_sent: 1"}, []oldCommand{dispatched, handedOff, baseRound(1), roundsSent, asksUser("A?"), waits, userAnswers("A?")}}, conflictingBase,
 			func(f testCrew, task Task, wt gitRepo) []func() string {
 				return []func() string{f.settles(t, task), func() string { return returning(verdict(false)) }, gathersHere(wt)}
 			},
 			[]string{"resolving", "judging-resolution", "gathering-evidence"}, []string{"judging-resolution", "gathering-evidence", "handing-over", "with-user"}},
 		"a question in a requested review": {
-			oldTask{[]string{"status: needs-input", pr, "last_round_sent: 1"}, []did{dispatched, handedOff, reviewRound(1), roundsSent, asksUser("A?"), waits, userAnswers("A?")}}, nil,
+			oldTask{[]string{"status: needs-input", pr, "last_round_sent: 1"}, []oldCommand{dispatched, handedOff, reviewRound(1), roundsSent, asksUser("A?"), waits, userAnswers("A?")}}, nil,
 			func(testCrew, Task, gitRepo) []func() string { return []func() string{replying(), reports()} },
 			[]string{"answering", "reviewing"}, []string{"handing-over", "with-user", "reviewing 1", "handing-over", "with-user"}},
 	} {
@@ -260,7 +260,7 @@ func TestAMigratedTaskHasNoReviewsLeft(t *testing.T) {
 	t.Run("migrated", func(t *testing.T) {
 		f, task, wt := unreviewedTask(t, "2")
 		ranReviews(t, task, wt, 1)
-		f.migrated(t, task, oldTask{[]string{"status: pr-open", "pr: " + testPR}, []did{dispatched, handedOff}})
+		f.migrated(t, task, oldTask{[]string{"status: pr-open", "pr: " + testPR}, []oldCommand{dispatched, handedOff}})
 		a := takingTurns(t, append(fixesACheck(t, task, wt),
 			reports(mustFix), settles(wt, mustFix, "Fix 1"), reports(mustFix), settlesTheLast(wt, mustFix, "Fix 2"), gathersHere(wt))...)
 		f.drivesToTheUser(t, task, a, fixed...)
@@ -275,7 +275,7 @@ func TestAMigratedTaskHasNoReviewsLeft(t *testing.T) {
 // The hand-over of a migrated task that was never reviewed has it reviewed first.
 func TestAMigratedTaskWithNoReviewIsReviewedAtItsHandOver(t *testing.T) {
 	f, task, wt := unreviewedTask(t, "2")
-	f.migrated(t, task, oldTask{[]string{"status: pr-open", "pr: " + testPR}, []did{dispatched, handedOff}})
+	f.migrated(t, task, oldTask{[]string{"status: pr-open", "pr: " + testPR}, []oldCommand{dispatched, handedOff}})
 	recordRounds(t, task, testRound{"2026-12-27 16:00", Round{Number: 1, Comments: []UserComment{convo("5", "Why?")}}})
 	f.drivesToTheUser(t, task, takingTurns(t, replying("5"), reports()), "answering", "reviewing")
 	wantLastMoves(t, task, "RefusedNoReview", "Clean", moveHandedOver)
@@ -291,9 +291,9 @@ func TestAMigratedTasksCallWaitsForEachAnswer(t *testing.T) {
 		step worker.Caller
 	}{
 		"before its first hand-over": {
-			oldTask{[]string{"status: needs-input", "pr: "}, []did{dispatched, asksUser("A?"), asksUser("B?"), waits}}, worker.Implementing{}},
+			oldTask{[]string{"status: needs-input", "pr: "}, []oldCommand{dispatched, asksUser("A?"), asksUser("B?"), waits}}, worker.Implementing{}},
 		"in a round": {
-			oldTask{[]string{"status: needs-input", pr, sent}, []did{dispatched, handedOff, commentsRound(1), roundsSent, asksUser("A?"), asksUser("B?"), waits}}, worker.Answering{}},
+			oldTask{[]string{"status: needs-input", pr, sent}, []oldCommand{dispatched, handedOff, commentsRound(1), roundsSent, asksUser("A?"), asksUser("B?"), waits}}, worker.Answering{}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, _ := unreviewedTask(t, "2")
@@ -314,7 +314,7 @@ func TestAMigratedTasksCallWaitsForEachAnswer(t *testing.T) {
 // A migrated task that's only with the user stays there, whatever becomes of a question
 // about its PR. A new round is taken up without waiting for the answer.
 func TestAMigratedTaskWithTheUserWaitsOnlyForARound(t *testing.T) {
-	asks := []did{dispatched, handedOff, askedAs("Why?", QuestionCollaborator), waits}
+	asks := []oldCommand{dispatched, handedOff, askedAs("Why?", QuestionCollaborator), waits}
 	pr := "pr: " + testPR
 	withTheUser := func(t *testing.T, old oldTask) (testCrew, Task) {
 		f, task, wt := unreviewedTask(t, "2")
@@ -331,7 +331,7 @@ func TestAMigratedTaskWithTheUserWaitsOnlyForARound(t *testing.T) {
 		}
 	}
 	t.Run("nothing asked", func(t *testing.T) {
-		f, task := withTheUser(t, oldTask{[]string{"status: pr-open", pr}, []did{dispatched, handedOff}})
+		f, task := withTheUser(t, oldTask{[]string{"status: pr-open", pr}, []oldCommand{dispatched, handedOff}})
 		takesUp(t, f, task)
 	})
 	t.Run("a question open", func(t *testing.T) {
@@ -355,7 +355,7 @@ func TestAMigratedTaskWithTheUserWaitsOnlyForARound(t *testing.T) {
 func TestAMigratedSpikeIsDismissed(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.task(t)
-	f.migrated(t, task, oldTask{[]string{"status: done", "kind: spike"}, []did{dispatched}})
+	f.migrated(t, task, oldTask{[]string{"status: done", "kind: spike"}, []oldCommand{dispatched}})
 	f.startsNothing(t, task)
 	if err := cmdDismiss(f.Crew, []string{testTask}); err != nil {
 		t.Fatal(err)
