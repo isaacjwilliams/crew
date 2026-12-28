@@ -14,7 +14,7 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
-// testReview is an automated review as crew's commands record it: when it ran,
+// testReview is an automated review as crew records it: when it ran,
 // which reviewers didn't report, and its findings.
 type testReview struct {
 	at       string
@@ -44,8 +44,8 @@ func (f testFinding) sameAs(number int) testFinding {
 	return f
 }
 
-// reviews adds the records of each review, numbered on from first, as crew's
-// commands write them: the review, which read h<n-1>..h<n> of a PR that forked
+// reviews adds the records of each review, numbered on from first, as crew
+// writes them: the review, which read h<n-1>..h<n> of a PR that forked
 // at f1, then its findings.
 func (rs *testRecords) reviews(t *testing.T, first int, reviews ...testReview) {
 	t.Helper()
@@ -154,12 +154,11 @@ func recordReviews(t *testing.T, task Task, reviews ...testReview) Task {
 	return task
 }
 
-// Records as crew automated-review, finding, outcome and user-decided write
-// them read back the same in crew show and in AutomatedReviews: a review
-// recorded again stands in for the one it replaces, findings and all; a review
-// whose findings aren't all recorded is listed but doesn't count; the outcome
-// and decision made last stand, wherever their lines are; and an undone
-// decision leaves none.
+// The records of reviews, findings, outcomes and decisions read back the same in
+// crew show and in AutomatedReviews: a review recorded again stands in for the
+// one it replaces, findings and all; a review whose findings aren't all recorded
+// is listed but doesn't count; the outcome and decision made last stand,
+// wherever their lines are; and an undone decision leaves none.
 func TestReviewRecordsReadBack(t *testing.T) {
 	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
 	later := at.Add(time.Minute)
@@ -263,6 +262,16 @@ func reviewFacts(reviews []AutomatedReview) []string {
 	return lines
 }
 
+// recordedOf reads the task's reviews from its records.
+func recordedOf(t *testing.T, task Task) []AutomatedReview {
+	t.Helper()
+	records, err := task.Records()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return recordedReviews(records)
+}
+
 // decidedReviews are reviewedReviews once the user decided two of the findings
 // review 3 left for them, and a fifth review, of the whole PR, repeated two of
 // them: the repeat of the one the user decided is decided too.
@@ -277,8 +286,8 @@ func decidedReviews() []testReview {
 	}})
 }
 
-// reviewRecordFor is the record of review n, with two findings, as crew
-// automated-review writes it; findingRecordFor that of its finding n.
+// reviewRecordFor is the record of review n, with two findings;
+// findingRecordFor that of its finding n.
 func reviewRecordFor(id string, n int) Record {
 	return Record{ID: id, By: "crew automated-review", Payload: &AutomatedReview{Number: n, Reviewers: []string{"claude"}, FindingCount: 2}}
 }

@@ -16,7 +16,7 @@ import (
 // recordReview records what the reviewers returned, each finding as its reviewer
 // gave it, and in the same commit makes the move from step it leads to. No finding
 // has an outcome yet: AddressingReview gives each one. checkReport has passed each
-// report, and this fails when the range is one crew automated-review would refuse.
+// report, and this fails when branchRange refuses the range.
 func (d driver) recordReview(step worker.Reviewing, reviewed worker.Reviewed) error {
 	project, err := d.loadProject(d.task.Project())
 	if err != nil {
@@ -144,8 +144,8 @@ func (d driver) writeEarlierReviews(p taskPlace) (string, error) {
 
 // earlierReviews tells of each whole review in records, oldest first: its findings in
 // their reviewers' words, and how each was settled. Findings the author matched are
-// told apart, since each has its reviewer's own words. A finding crew finding recorded
-// has no words here, since they're only in the task file.
+// told apart, since each has its reviewer's own words. A finding with no reviewer on
+// record has no words here, since they're only in the task file.
 func earlierReviews(records []Record) string {
 	var reviews []string
 	for _, r := range wholeReviews(records) {

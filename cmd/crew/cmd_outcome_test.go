@@ -5,14 +5,20 @@ import "testing"
 // crew outcome refuses an outcome crew doesn't know, a finding it hasn't
 // recorded, and a finding of a review whose findings aren't all recorded yet.
 func TestOutcomeRefusals(t *testing.T) {
-	f, task, c := reviewCrew(t)
-	crewPrints(t, f.Crew, "automated-review", testTask, "1", c[0]+".."+c[1], "--fork", c[0], "--reviewers", "claude", "--findings", "2")
-	crewPrints(t, f.Crew, "finding", testTask, "disputed", "a")
-	crewPrints(t, f.Crew, "finding", testTask, "nitpick", "b")
-	crewPrints(t, f.Crew, "automated-review", testTask, "2", c[1]+".."+c[2], "--fork", c[0], "--reviewers", "claude", "--findings", "1")
-	crewPrints(t, f.Crew, "finding", testTask, "disputed", "a")
-	crewPrints(t, f.Crew, "automated-review", testTask, "3", c[2]+".."+c[3], "--fork", c[0], "--reviewers", "claude", "--findings", "2")
-	crewPrints(t, f.Crew, "finding", testTask, "nitpick", "a")
+	f := newTestCrew(t, "git")
+	task := f.task(t)
+	var rs testRecords
+	finding := func(severity Severity, title string) testFinding {
+		return testFinding{Finding: Finding{Severity: severity, Title: title}}
+	}
+	rs.review(t, "2026-11-20 10:00", AutomatedReview{Number: 1, Reviewers: reviewers},
+		finding(SeverityDisputed, "a"), finding(SeverityNitpick, "b"))
+	rs.review(t, "2026-11-20 11:00", AutomatedReview{Number: 2, Reviewers: reviewers}, finding(SeverityDisputed, "a"))
+	partial := rs.add(t, "2026-11-20 12:00", &AutomatedReview{Number: 3, Reviewers: reviewers, FindingCount: 2})
+	rs.add(t, "2026-11-20 12:00", &Finding{Review: partial, Number: 1, Title: "a", Severity: SeverityNitpick})
+	if err := task.AddRecords(rs...); err != nil {
+		t.Fatal(err)
+	}
 
 	for _, r := range []struct{ name, finding, outcome, want string }{
 		{"a misspelled kind", "1.1", "left for user", "'left for user' doesn't start with an outcome crew knows"},
@@ -21,7 +27,7 @@ func TestOutcomeRefusals(t *testing.T) {
 		{"a repeat of a later review", "1.1", "left for the user: still open from review 2", "can only be still open from a review before 1"},
 		{"the user's decision", "1.1", "left for the user; decided by the user: no change", "record the user's decision with crew user-decided once the outcome is recorded, not in the outcome"},
 		{"a finding not recorded", "1.3", "recorded", "review 1 of " + testTask + " has no finding 3 recorded: it has 2"},
-		{"a review with a finding not recorded yet", "3.1", "recorded", "review 3 of " + testTask + " has 1 of its 2 findings not recorded yet: record the review again with crew automated-review " + testTask + " 3, then its findings"},
+		{"a review with a finding not recorded yet", "3.1", "recorded", "review 3 of " + testTask + " has 1 of its 2 findings not recorded yet: the task's next automated review takes its place"},
 		{"a review not recorded", "4.1", "recorded", "has no automated review 4 recorded"},
 		{"no finding named", "1", "recorded", "give the finding as REVIEW.FINDING"},
 	} {
@@ -35,9 +41,9 @@ func TestOutcomeRefusals(t *testing.T) {
 // same words again record nothing. Each time, crew prints the finding's
 // Outcome line.
 func TestOutcomeRecordedAgain(t *testing.T) {
-	f, task, c := reviewCrew(t)
-	crewPrints(t, f.Crew, "automated-review", testTask, "1", c[0]+".."+c[1], "--fork", c[0], "--reviewers", "claude", "--findings", "1")
-	crewPrints(t, f.Crew, "finding", testTask, "should fix", "a")
+	f := newTestCrew(t, "git")
+	task := recordReviews(t, f.task(t), testReview{at: "2026-11-20 10:00",
+		findings: []testFinding{{Finding: Finding{Severity: SeverityShouldFix, Title: "a"}}}})
 	for _, o := range []struct {
 		text string
 		kind Outcome

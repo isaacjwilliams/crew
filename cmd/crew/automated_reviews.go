@@ -86,8 +86,8 @@ func (r recordedReview) defects() []recordedDefect {
 
 // findingRecord is the finding name, "<review>.<finding>", among the task's
 // recorded reviews, with what it has recorded since. It refuses a
-// finding of a review that doesn't have all its findings recorded yet: an
-// outcome would stop crew automated-review recording that review again.
+// finding of a review that doesn't have all its findings recorded yet: the
+// next review takes that one's place, and would drop what was recorded on it.
 func findingRecord(t Task, reviews []recordedReview, name string) (recordedFinding, error) {
 	review, finding, _ := strings.Cut(name, ".")
 	n, _ := strconv.Atoi(review) // 0 when it isn't a number
@@ -101,7 +101,7 @@ func findingRecord(t Task, reviews []recordedReview, name string) (recordedFindi
 		}
 		if !r.whole() {
 			count := r.AutomatedReview().FindingCount
-			return recordedFinding{}, fail("review %d of %s has %d of its %d findings not recorded yet: record the review again with crew automated-review %s %d, then its findings", n, t.ID(), count-len(r.findings), count, t.ID(), n)
+			return recordedFinding{}, fail("review %d of %s has %d of its %d findings not recorded yet: the task's next automated review takes its place", n, t.ID(), count-len(r.findings), count)
 		}
 		for _, f := range r.findings {
 			if f.Finding().Number == k {
@@ -269,9 +269,9 @@ func (f recordedFinding) name() string {
 }
 
 // repeated is the ID of the earlier finding this one repeats, or "". A mark the
-// author rejected doesn't count. A finding recorded through crew finding names only a
-// review, one that left the repeated finding wholly for the user. When that review
-// left several, crew can't tell which one is meant.
+// author rejected doesn't count. A finding that names none, but whose outcome says
+// it's still open from a review, repeats what that review left wholly for the user.
+// When that review left several, crew can't tell which one is meant.
 func (f recordedFinding) repeated(reviews []recordedReview) string {
 	finding := f.judged()
 	from := finding.Outcome.StillOpenFrom
@@ -478,9 +478,9 @@ type Finding struct {
 	Title    string   `json:"title"`
 	Severity Severity `json:"severity"`
 	// Reviewer raised it, in a review the driver ran, whose record keeps what the
-	// reviewer wrote: Place is where the finding points, and Text its words. A
-	// finding crew finding recorded has none of them: its words are in the task
-	// file, and its severity is what its reviewers agreed on.
+	// reviewer wrote: Place is where the finding points, and Text its words. An
+	// older finding, from a review the driver didn't run, has none of them: its
+	// words are in the task file, and its severity is what its reviewers agreed on.
 	Reviewer string `json:"reviewer,omitempty"`
 	Place    string `json:"place,omitempty"`
 	Text     string `json:"text,omitempty"`

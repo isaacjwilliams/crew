@@ -77,7 +77,7 @@ runs_on() {
   [[ $launch == *" --model $2 "* || ($launch == "claude --resume $(crew get "$1" worker_session) --bg "* && $(crew get "$1" worker_model) == "$2") ]]
 }
 fill() { sed -i -e '/^## Goal$/a x' -e '/^## Acceptance criteria$/a - z' -e '/^## Size$/a About 10 lines.' -e 's/^risk:$/risk: low/' "$1"; }
-# review TASK N: records automated review N of the task's branch now, with crew automated-review: by the Claude
+# review TASK N: records automated review N of the task's branch now: by the Claude
 # reviewer, with no findings, reading the whole PR, from the fork point on the base on origin to the branch's tip.
 review() {
   local repo b base fork head; repo=$(crew get "$1" worktree); b=$(crew get "$1" branch); base=$(crew get "$1" base)
@@ -91,8 +91,8 @@ round_at() {
     '{id: $id, at: $at, by: "crew feedback", round: ({number: $n, pr: "9"} + $r)}' >>"${1%.md}.records.jsonl"
 }
 clear_review() { local f=${1%.md}.records.jsonl; jq -c 'select(has("automated_review") | not)' "$f" >"$f.new" && mv "$f.new" "$f"; }   # task-file: takes out its reviews
-# review_at TASK-FILE "YYYY-MM-DD HH:MM" N K [FORK..HEAD]: records automated review N, by the Claude reviewer, as crew
-# automated-review would have at that time: with K findings, which finding_at records after it, and the range given,
+# review_at TASK-FILE "YYYY-MM-DD HH:MM" N K [FORK..HEAD]: records automated review N, by the Claude reviewer, as at
+# that time: with K findings, which finding_at records after it, and the range given,
 # or none, as crew migrate records a review whose Range line it couldn't read.
 review_at() {
   local range=${5-}; local fork=${range%..*} head=${range#*..}
@@ -102,8 +102,8 @@ review_at() {
     >>"${1%.md}.records.jsonl"
 }
 # finding_at TASK-FILE "YYYY-MM-DD HH:MM" N SEVERITY TITLE [OUTCOME [DECISION]]: records the next finding of review N,
-# as crew finding would have at that time, then the worker's outcome on it and the user's decision, when given, as crew
-# outcome and crew user-decided would have. The outcome's kind is the form its text starts with, from a copy of
+# as at that time, then the worker's outcome on it and the user's decision, when given, as crew outcome and
+# crew user-decided would have. The outcome's kind is the form its text starts with, from a copy of
 # outcomes in cmd/crew/automated_reviews.go; text in no form crew knows is refused, and a repeat's still-open-from
 # review isn't recorded.
 finding_at() {

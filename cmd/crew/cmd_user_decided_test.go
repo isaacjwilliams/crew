@@ -8,10 +8,11 @@ import (
 // crew user-decided refuses a finding with no outcome recorded, naming crew
 // outcome, and a finding crew hasn't recorded.
 func TestUserDecidedRefusals(t *testing.T) {
-	f, task, c := reviewCrew(t)
-	crewPrints(t, f.Crew, "automated-review", testTask, "1", c[0]+".."+c[1], "--fork", c[0], "--reviewers", "claude", "--findings", "2")
-	crewPrints(t, f.Crew, "finding", testTask, "disputed", "a")
-	crewPrints(t, f.Crew, "finding", testTask, "nitpick", "b")
+	f := newTestCrew(t, "git")
+	task := recordReviews(t, f.task(t), testReview{at: "2026-11-20 10:00", findings: []testFinding{
+		{Finding: Finding{Severity: SeverityDisputed, Title: "a"}},
+		{Finding: Finding{Severity: SeverityNitpick, Title: "b"}},
+	}})
 
 	refuses(t, f, task, "finding 1.1 has no outcome recorded: record the one on its Outcome line first, with crew outcome "+testTask+" 1.1",
 		"user-decided", testTask, "1.1", "no change")
@@ -24,9 +25,9 @@ func TestUserDecidedRefusals(t *testing.T) {
 // one that leaves only part of the finding for the user too, and an undo takes
 // it back. Each time, crew prints the decision that stands.
 func TestUserDecidedRecordedAgain(t *testing.T) {
-	f, task, c := reviewCrew(t)
-	crewPrints(t, f.Crew, "automated-review", testTask, "1", c[0]+".."+c[1], "--fork", c[0], "--reviewers", "claude", "--findings", "1")
-	crewPrints(t, f.Crew, "finding", testTask, "should fix", "a")
+	f := newTestCrew(t, "git")
+	task := recordReviews(t, f.task(t), testReview{at: "2026-11-20 10:00",
+		findings: []testFinding{{Finding: Finding{Severity: SeverityShouldFix, Title: "a"}}}})
 	const partly = "fixed in abc1234 (2 instances); left for the user: also at the fork point, a.go:3"
 	crewPrints(t, f.Crew, "outcome", testTask, "1.1", partly)
 	for _, step := range []struct{ command, decision, line string }{

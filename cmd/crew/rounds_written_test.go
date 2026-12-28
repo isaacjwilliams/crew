@@ -456,8 +456,8 @@ func (h *roundsHistory) failToWrite(t *testing.T, args ...string) {
 	}
 }
 
-// automatedReview records the task's automated review n, made now, with crew
-// automated-review: one with no findings.
+// automatedReview records the task's automated review n, made now, with no
+// findings.
 func (h *roundsHistory) automatedReview(t *testing.T, n int) {
 	t.Helper()
 	add(t, h.task, Record{Payload: &AutomatedReview{Number: n, From: "aaaaaaa", Fork: "aaaaaaa", Head: "bbbbbbb", Reviewers: reviewers}})
