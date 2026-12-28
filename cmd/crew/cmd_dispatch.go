@@ -99,11 +99,11 @@ func cmdDispatch(c *Crew, args []string) error {
 	// install dependencies or create databases, so don't hold the ledger lock (and
 	// block every worker's `crew log`) meanwhile. The checks run again afterwards.
 	c.unlock()
-	if fetchOrigin(p.Repo(), base) != nil {
+	if err := fetchOrigin(p.Repo(), base); err != nil {
 		// A stacked task's PR targets its parent's branch, so origin must have it.
 		// The parent has handed over, so it was pushed: when origin answers, the branch
 		// may be gone because its PR merged and crew sync hasn't seen that yet.
-		if stacked && parent.Status() != Merged && asksRemote(p.Repo(), "origin") == nil {
+		if stacked && parent.Status() != Merged && !unanswered(err) && asksRemote(p.Repo(), "origin") == nil {
 			return notYet("%s is stacked on %s, whose branch %s crew couldn't fetch from origin; if that task's PR has merged, run 'crew sync' and dispatch %s again", t.ID(), parent.ID(), base, t.ID())
 		}
 		// Its base as last fetched may be from before a task it needs merged.

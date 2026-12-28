@@ -136,8 +136,8 @@ func (r *prReader) read(p *Project, tasks []Task) []taskPR {
 		if !syncsPR(t) {
 			continue
 		}
-		read, err := readTaskPR(p, t)
-		if unanswered(err) {
+		read := readTaskPR(p, t)
+		if unanswered(read.err) {
 			warn("GitHub didn't answer within %s, so crew asks it for no more PRs until the next sync", ghLimit)
 			r.gaveUp = true
 		}
@@ -149,18 +149,17 @@ func (r *prReader) read(p *Project, tasks []Task) []taskPR {
 }
 
 // readTaskPR asks GitHub for t's PR. Its url is empty when t has none.
-func readTaskPR(p *Project, t Task) (r taskPR, err error) {
-	r = taskPR{task: t, asked: syncedPR(t), url: t.PR()}
+func readTaskPR(p *Project, t Task) taskPR {
+	r := taskPR{task: t, asked: syncedPR(t), url: t.PR()}
 	if branch := t.Branch(); r.url == "" && branch != "" && !t.stepStatus().driven {
-		if r.url, err = p.prOfBranch(branch); r.url != "" {
+		if r.url, r.err = p.prOfBranch(branch); r.url != "" {
 			r.foundBy = branch
 		}
 	}
 	if r.url != "" {
 		r.pr, r.err = p.readPR(r.url, ghLimit)
-		err = r.err
 	}
-	return r, err
+	return r
 }
 
 // syncsPR: crew sync asks GitHub about the task's PR. A kind that makes no PR

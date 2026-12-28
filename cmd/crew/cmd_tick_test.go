@@ -605,9 +605,6 @@ func TestATaskMovesOnATickAfterAnOutage(t *testing.T) {
 // With GitHub or origin out of reach, a tick still starts the drivers and dispatches the
 // ready tasks, and a driver's call runs. Work reaches an origin that answers.
 func TestTickGoesOnThroughAnOutage(t *testing.T) {
-	originAt := func(t *testing.T, f testCrew, url string) {
-		gitRepo{t, f.repo}.git("remote", "set-url", "origin", url)
-	}
 	const noGitHub = "this tick reads no PR's comments, checks or conflicts: "
 	for name, c := range map[string]struct {
 		begin func(t *testing.T, f testCrew)
@@ -622,11 +619,11 @@ func TestTickGoesOnThroughAnOutage(t *testing.T) {
 			f.fakes.hang("gh")
 		}, noGitHub, true},
 		"origin refuses": {func(t *testing.T, f testCrew) {
-			originAt(t, f, filepath.Join(t.TempDir(), "gone.git"))
+			cutOff(gitRepo{t, f.repo})
 		}, "couldn't sync p: git fetch failed", false},
 		"origin never answers": {func(t *testing.T, f testCrew) {
 			shorten(t, &gitLsRemoteLimit, 300*time.Millisecond)
-			originAt(t, f, "http://"+silentServer(t)+"/r.git")
+			gitRepo{t, f.repo}.git("remote", "set-url", "origin", "http://"+silentServer(t)+"/r.git")
 		}, "couldn't sync p: git fetch failed", false},
 	} {
 		t.Run(name, func(t *testing.T) {

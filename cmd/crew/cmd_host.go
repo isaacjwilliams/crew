@@ -302,7 +302,7 @@ func unpushedWork(p *Project, t Task) string {
 	if err != nil {
 		return "" // the branch isn't here
 	}
-	if refuseIfDeleted(t, there) != nil {
+	if deletedOnOrigin(t, there) {
 		records, err := t.Records()
 		if err == nil && originHeld(p.Repo(), records, here) {
 			return ""

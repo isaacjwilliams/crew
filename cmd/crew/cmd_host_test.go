@@ -136,11 +136,9 @@ func TestHostDownRefusesForWorkOriginNeverGot(t *testing.T) {
 	handedOver := func(t *testing.T) (testCrew, Task) {
 		f, task := withUser(t)
 		d := driver{Crew: f.Crew, task: task}
-		made, err := d.stepped(f.originsBranch(t), worker.HandingOver{}, stepMove{moveHandedOver, worker.WithUser{}})
-		if err != nil {
+		if err := d.ownMove(worker.HandingOver{}, stepMove{moveHandedOver, worker.WithUser{}}, ""); err != nil {
 			t.Fatal(err)
 		}
-		add(t, task, Record{Payload: made})
 		return f, task
 	}
 	deleted := func(made makesTask) makesTask {
