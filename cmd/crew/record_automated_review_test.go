@@ -192,9 +192,8 @@ func TestTaskWithRecordsUnreadableReviews(t *testing.T) {
 	}
 }
 
-// misses.md sends the misses agent to a finding's words under its reviewer's name, as
-// crew show prints them, or, when no reviewer is named, under the heading they're
-// written below in the task file.
+// misses.md sends the misses agent to a finding's words under its reviewer's name,
+// as crew show prints them.
 func TestMissesPromptNamesWhereAFindingsWordsAre(t *testing.T) {
 	var rs testRecords
 	rs.review(t, "2026-12-08 10:00", AutomatedReview{Number: 1, From: "aaaa", Fork: "aaaa", Head: "bbbb", Reviewers: []string{reviewerClaude}},
@@ -210,10 +209,7 @@ func TestMissesPromptNamesWhereAFindingsWordsAre(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const heading = "### Automated review <N>"
-	for _, want := range []string{"as in `" + named + "`, the words are quoted there", "under `" + heading + "`"} {
-		if !strings.Contains(string(b), want) {
-			t.Errorf("misses.md doesn't say %q, where a finding's words are", want)
-		}
+	if want := "as in `" + named + "`, the words are quoted there"; !strings.Contains(string(b), want) {
+		t.Errorf("misses.md doesn't say %q, where a finding's words are", want)
 	}
 }
