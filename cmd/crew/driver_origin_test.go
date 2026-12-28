@@ -285,6 +285,32 @@ func TestDriverPushesOnceOriginTakesPushes(t *testing.T) {
 	}
 }
 
+// GitHub deletes a PR's branch when it merges. crew never pushes that branch again, though
+// it may not have recorded the merge.
+func TestADeletedBranchIsNotBroughtBack(t *testing.T) {
+	migrated := func(t *testing.T) (testCrew, Task) {
+		f, task := withUser(t)
+		f.moves(t, task, "migrate", worker.WithUser{})
+		return f, task
+	}
+	for name, made := range map[string]makesTask{
+		"with the user":                withUser,
+		"with the user, once migrated": migrated,
+		"on a round":                   withARound,
+		"merged":                       endedAs(Merged, withUser),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task := withACommit(made)(t)
+			f.deleteBranch(t)
+			f.startsDrivers(t)
+			f.driveTurns(t, task, takingTurns(t))
+			if at := f.originsBranch(t); at != "" {
+				t.Errorf("origin has the branch again, at %s; drive.log holds\n%s", at, f.driveLog(t))
+			}
+		})
+	}
+}
+
 // lastStep is the step the task's last stepped record puts it in.
 func lastStep(t *testing.T, task Task) string {
 	t.Helper()
