@@ -310,14 +310,14 @@ func (d driver) run(called Record, spec agent.Spec, read reading) (CallEnded, re
 // A runningCall is a call that this driver runs now.
 type runningCall struct {
 	agent.Call
-	id     string // its called record's
-	wrapUp string // the ID of the message that told it to wrap up, or "" for none
+	id      string   // its called record's
+	wrapUps []string // the IDs of the messages that told it to wrap up: each pause sends one
 }
 
 // wrapsUp says whether the call has taken in that it's to wrap up. said is what crew has
 // read of its output.
 func (r *runningCall) wrapsUp(said callOutput) bool {
-	return r.wrapUp != "" && slices.Contains(said.taken, r.wrapUp)
+	return slices.ContainsFunc(r.wrapUps, func(id string) bool { return slices.Contains(said.taken, id) })
 }
 
 // wrapUpTold tells a call to end its turn before a pause ends it.
@@ -338,9 +338,11 @@ func (d driver) tellToWrapUp() (did string, err error) {
 	if err != nil {
 		return "", err
 	}
-	if d.running.wrapUp, err = d.running.Send(wrapUpTold); err != nil {
+	id, err := d.running.Send(wrapUpTold)
+	if err != nil {
 		return "", fail("crew couldn't tell %s's call to wrap up: %v", d.task.ID(), err)
 	}
+	d.running.wrapUps = append(d.running.wrapUps, id)
 	return d.task.ID() + "'s call was told to wrap up", nil
 }
 

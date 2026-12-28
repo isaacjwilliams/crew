@@ -223,6 +223,38 @@ func TestACallThatWrapsUpIsCutShort(t *testing.T) {
 	}
 }
 
+// A second pause's order to wrap up can come once the call's input has closed, so it can't
+// be sent. The call took in the first one, so what it returns still isn't the step's work.
+func TestACallThatWrapsUpIsCutShortWhenItCantBeToldAgain(t *testing.T) {
+	step := worker.AddressingObserver{}
+	f := newTestCrew(t, "git")
+	allowGroups(t)
+	task := f.taskAt(t, step)
+	wrappedUp := make(chan struct{})
+	a := watched(t, agenttest.ReturnsThenAgain(asks, asks, wrappedUp))
+	refused := make(chan string, 1)
+	a.during = func() {
+		pause(t, f, task.Project())
+		f.orders(t, task, doWrapUp)
+		a.onceHeld(1, 1, func() {
+			a.call.CloseInput()
+			reply := f.orders(t, task, doWrapUp)
+			go func() {
+				refused <- reply()
+				close(wrappedUp)
+			}()
+		})
+	}
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-refused; !strings.Contains(got, "crew couldn't tell "+task.ID()+"'s call to wrap up") {
+		t.Errorf("the second order says %q, want that the call couldn't be told", got)
+	}
+	wantMade(t, callsMade(t, task, a), []made{{"a", callCutShort, told(step)}})
+	wantMoves(t, task)
+}
+
 // A call that was told to wrap up, and returned once its driver had died, is cut short by
 // the next driver: that return isn't the step's work either.
 func TestACallThatWrapsUpAfterItsDriverDiedIsCutShort(t *testing.T) {
