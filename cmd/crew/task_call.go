@@ -33,7 +33,8 @@ const (
 const callUnseenHere = "call can't be seen from this machine"
 
 // openCall is the call t has open. A driver holds its task's lock for as long as it
-// waits on a call, so when the lock is free, nobody waits on this one.
+// waits on a call, so when the lock is free, nobody waits on this one. Nor does crew
+// count a call whose lock it can't look at.
 func (c *Crew) openCall(t Task) taskCall {
 	open := t.stepStatus().openCall
 	switch {
@@ -42,7 +43,7 @@ func (c *Crew) openCall(t Task) taskCall {
 	case open.Called().Host != c.Host:
 		return taskCall{state: callUnseen}
 	}
-	if !c.driverRuns(t) {
+	if runs, _ := c.driverRuns(t); !runs {
 		return taskCall{}
 	}
 	got := callsRead.progress(driver{Crew: c, task: t}.spec(*open))

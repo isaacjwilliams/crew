@@ -108,7 +108,7 @@ func (d driver) mergeCurrentBase(p *Project, step worker.MergingBase) error {
 		if err != nil {
 			return err
 		}
-		found := worker.Conflict{Was: newestOf(wt, here, there), Onto: worker.Commit(tip), Merge: true}
+		found := mergeConflict(wt, here, there, tip)
 		// As when a file got in the way during crew's push. A call that merged the
 		// base alone would make the two diverge.
 		if ahead(wt, there, here) {
@@ -117,6 +117,12 @@ func (d driver) mergeCurrentBase(p *Project, step worker.MergingBase) error {
 		return d.ownMove(step, stepMove{moveConflicted, step.Conflicted(found)}, why)
 	}
 	return d.ownMove(step, stepMove{"Clean", step.Clean()}, "")
+}
+
+// mergeConflict is the merge of tip, the base's, that a call has to settle on the
+// task's branch, which is at here in the worktree wt and at there on origin.
+func mergeConflict(wt, here, there, tip string) worker.Conflict {
+	return worker.Conflict{Was: newestOf(wt, here, there), Onto: worker.Commit(tip), Merge: true}
 }
 
 // mergeFor makes the commit that merges base, a branch of origin's at tip, into the

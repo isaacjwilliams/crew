@@ -90,7 +90,9 @@ func (c *Crew) tickDriver(p *Project, idx Branches, t Task) {
 	if !t.stepStatus().driven || !c.driverDue(p, idx, t) {
 		return
 	}
-	if c.driverRuns(t) {
+	// When crew can't tell, it starts one: the driver fails on the same error, and drive.log
+	// says why.
+	if runs, _ := c.driverRuns(t); runs {
 		return
 	}
 	if _, started := c.startDriver(t); started {
@@ -98,17 +100,16 @@ func (c *Crew) tickDriver(p *Project, idx Branches, t Task) {
 	}
 }
 
-// driverRuns says whether a driver runs t now. A driver that starts as it looks waits
-// for the lock (driverStartWait). When crew can't look, it says none runs: the driver then
-// fails on the lock itself, and drive.log says why.
-func (c *Crew) driverRuns(t Task) bool {
+// driverRuns says whether a driver of t runs. A driver that starts as it looks waits for
+// the lock (driverStartWait).
+func (c *Crew) driverRuns(t Task) (bool, error) {
 	return flocked(c.driverLockPath(t))
 }
 
 // driverDue says whether a driver of t, a driven task, has something to do (nextWork)
-// that nothing holds back. One that would fail is due: drive.log then says why. But one
-// that can't read the place of a task that's over has nothing left to do: crew cleanup
-// needs no driver for it.
+// that nothing holds back. One that would fail is due, as when the task's old session is
+// still mid-turn (closeOldSession): drive.log then says why. But one that can't read the
+// place of a task that's over has nothing left to do: crew cleanup needs no driver for it.
 //
 // Nothing holds picking up an open call, or the last move of a task that's over. A pause
 // and a stop hold everything else, and a usage limit only what leads to a call.

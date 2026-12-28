@@ -29,13 +29,23 @@ type driver struct {
 	// forCommand is set when a command carries out its own order. The command's reply
 	// says what was done, so printf prints nothing.
 	forCommand bool
-	// onStop, unless it's nil, ends what runs beside the task's calls as soon as a stop
-	// holds the task: a review's Codex (runReviewers), or the judging of evidence (judgeDue).
+	// onStop, unless it's nil, ends what runs beside the task's calls as soon as an order
+	// ends what runs (heedOrders): a review's Codex (runReviewers), or the judging of
+	// evidence (judgeDue).
 	onStop func()
 	// workersCall is the call of the worker's that runs now, or nil while none does or
 	// a side call runs. run and awaitCall each set it in their own copy of the driver,
 	// so it's gone once they return.
 	workersCall *workersCall
+	// running is the call this driver runs now, the worker's or a side call, or nil while
+	// it runs none, as while it waits for a call that another driver left: that one's
+	// input closed with its driver, so nothing can be sent into it. run sets it in its own
+	// copy, as it does workersCall.
+	running *runningCall
+	// quittingLeftCall says that crew stops running on this host, so the driver ends the
+	// call it picks up. Only endLeftCall sets it, in its own copy: a driver that runs hears
+	// of an order to quit from its inbox (toldToQuit).
+	quittingLeftCall bool
 	// waitsOn is what the task waits on, or "" when crew doesn't know. drive sets it
 	// once no step can be run, and a stop once it has picked up a call. Only a stop
 	// that's refused reads it, for its reply (notHeld).
@@ -63,10 +73,12 @@ const byCrewDrive = "crew drive"
 // makes t's last move, and no call. An abandon the user takes back before that
 // move has it carry on with t's step. A call that's refused, fails or dies runs
 // again, up to maxTries. One that couldn't resume its session runs again too,
-// and doesn't count. The driver fails when it can't end what a call started,
-// when it can't tell whether a usage limit holds the project, and when it can't
-// record what it did. A wait is no failure: it goes in drive.log, and the next
-// driver tries again. A worktree it can't make here is such a wait.
+// and doesn't count. The driver fails before it does anything when it can't close
+// the session t worked in before it had steps (closeOldSession). It also fails when
+// it can't end what a call started, when it can't tell whether a usage limit holds
+// the project, and when it can't record what it did. A wait is no failure: it goes
+// in drive.log, and the next driver tries again. A worktree it can't make here is
+// such a wait.
 //
 // While it runs, it carries out what commands ask of it (steer), between calls. A
 // stop doesn't wait for that: it ends the call that runs (heedOrders). The driver exits
@@ -81,6 +93,11 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 	}
 	defer held.Close()
 	d := driver{Crew: c, task: t, agent: a, prompt: prompt}
+	// Before anything that works in the worktree or moves the branch, taking orders
+	// included. A command sent meanwhile is told that the driver doesn't answer.
+	if err := d.closeOldSession(); err != nil {
+		return err
+	}
 	if d.inbox, err = d.listen(); err != nil {
 		return fail("%s's driver can't listen for commands: %v", t.ID(), err)
 	}
@@ -106,9 +123,12 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 
 // takeSteps runs the task's steps until none can be run, for now or for good, as
 // drive says. waitsOn is what the task then waits on, when it's a wait that
-// stopped the driver.
+// stopped the driver. It runs no more of them once a command told the driver to quit.
 func (d driver) takeSteps() (waitsOn string, err error) {
 	for {
+		if d.inbox.toldToQuit() {
+			return "", nil
+		}
 		p, err := d.current()
 		if err != nil {
 			return "", err
@@ -131,6 +151,20 @@ func (d driver) takeSteps() (waitsOn string, err error) {
 			return "", err
 		}
 	}
+}
+
+// closeOldSession closes the background session that a task worked in before crew
+// migrate put it on a step. It refuses while that's in the middle of a turn, since the
+// two would work beside each other.
+func (d driver) closeOldSession() error {
+	records, err := d.task.Records()
+	if err != nil {
+		return fail("%v", err)
+	}
+	if !migratedOntoStep(records) {
+		return nil
+	}
+	return d.closeRecorded(d.task.Get("worker_session"), false)
 }
 
 // advance does what the task's place calls for next (nextWork). rests is whether that's
@@ -545,6 +579,17 @@ func (d driver) writeMove(head string, step worker.Step, next stepMove, why stri
 func (d driver) write(msg string, change func(add func(Payload) Record) error) error {
 	defer d.unlock()
 	if err := d.lock(); err != nil {
+		return err
+	}
+	return d.record(msg, change)
+}
+
+// writeEnd is write for the end of what a driver ran, with no move beside it. A driver may
+// record that once another host has the lease, since a stand-down ends calls after that:
+// that host's own records of the task stay true, as the task moves nowhere.
+func (d driver) writeEnd(msg string, change func(add func(Payload) Record) error) error {
+	defer d.unlock()
+	if err := d.takeLock(); err != nil {
 		return err
 	}
 	return d.record(msg, change)

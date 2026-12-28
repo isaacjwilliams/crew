@@ -142,14 +142,15 @@ const (
 
 // answered is the move out of a step that waits on the question with the ID
 // question, once it's answered: to back(answer), the step it was asked from.
-// It's nil while the question is open.
+// It's nil while that question is open, or another the task has waited on at the
+// step: crew migrate can leave a task on several, and the next call needs every answer.
 func (d driver) answered(question string, back func(answer string) worker.Step) (*stepMove, error) {
 	records, err := d.task.Records()
 	if err != nil {
 		return nil, fail("%v", err)
 	}
 	_, answer := answerTo(records, question)
-	if answer == nil {
+	if answer == nil || len(openSinceItCame(records)) > 0 {
 		return nil, nil
 	}
 	// The step doesn't hold the answer: callPrompt reads it from the records.
@@ -166,6 +167,27 @@ func answerTo(records []Record, id string) (*Question, *Answered) {
 		}
 	}
 	return nil, nil
+}
+
+// askedSinceItCame are the questions the task has waited on since it came to its
+// step, in the order it came to wait on them.
+func askedSinceItCame(records []Record) []Item {
+	questions := items(records, kindQuestion)
+	var asked []Item
+	for _, r := range sinceItCame(records) {
+		waitsOn, _ := questionOf(records, r) // with no ID when it waits on none
+		is := func(q Item) bool { return q.ID == waitsOn.ID }
+		// A repair may wait on the same question as the step it stands in for.
+		if i := slices.IndexFunc(questions, is); i >= 0 && !slices.ContainsFunc(asked, is) {
+			asked = append(asked, questions[i])
+		}
+	}
+	return asked
+}
+
+// openSinceItCame are those of askedSinceItCame that have no answer yet.
+func openSinceItCame(records []Record) []Item {
+	return slices.DeleteFunc(askedSinceItCame(records), func(q Item) bool { return !q.Open() })
 }
 
 // callPrompt is the prompt of called, step's next call: for a fresh worker call,
@@ -287,14 +309,8 @@ func answerTold(question, answer string) string {
 // what its answer means for the step is in the base the lead set, not in its
 // text.
 func answersTold(records []Record) []string {
-	var told, asked []string
-	for _, r := range sinceItCame(records) {
-		q, waits := questionOf(records, r)
-		// A repair may wait on the same question as the step it stands in for.
-		if !waits || slices.Contains(asked, q.ID) {
-			continue
-		}
-		asked = append(asked, q.ID)
+	var told []string
+	for _, q := range askedSinceItCame(records) {
 		question, answer := answerTo(records, q.ID)
 		if answer != nil && question.Kind != QuestionBase {
 			told = append(told, answerTold(question.Text, answer.Text))

@@ -20,12 +20,14 @@ package main
 // that reaches a remote, on a session or process to stop, or on a worktree's
 // hooks. A command makes such a call without it, then takes it and checks the
 // ledger again before it records what it decided. crew upgrade, crew host,
-// crew pause and crew project add hold it across them on purpose, and so does
-// launchSession, to close the process of a session it resumes or replaces, and
-// the driver's first hand-over, to mark the PR ready (handOver).
+// crew pause and crew project add hold it across them on purpose. So do
+// launchSession, to close the process of a session it resumes or replaces, the
+// driver's first hand-over, to mark the PR ready (handOver), and a stand-down, so
+// no session starts between its listing them and its reset (standDown).
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"syscall"
 	"time"
@@ -61,14 +63,20 @@ func flock(path string, wait time.Duration, sleep func(time.Duration)) (*os.File
 
 // flocked says whether a process holds the lock at path. It only looks: it leaves no
 // file where there was none, and two looks at once don't take each other for a holder.
-// When it can't look, it says no.
-func flocked(path string) bool {
+func flocked(path string) (bool, error) {
 	f, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
 	if err != nil {
-		return false
+		return false, err
 	}
 	defer f.Close()
-	return errors.Is(syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB), syscall.EWOULDBLOCK)
+	err = syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		return true, nil
+	}
+	return false, err
 }
 
 // ledgerLockWait is how long a command waits for the ledger lock another holds.
@@ -76,8 +84,9 @@ const ledgerLockWait = 30 * time.Second
 
 // takeLock takes the ledger lock until unlock or the end of the process. Every
 // change to the ledger takes it through lock, which also checks that this machine
-// runs the crew; takeLock alone is for the commands that move the lease. It
-// waits through the tools, so a test can act while a command waits for the lock.
+// runs the crew; takeLock alone is for the commands that move the lease, and for a
+// driver recording the end of what it ran (writeEnd). It waits through the tools, so a
+// test can act while a command waits for the lock.
 func (c *Crew) takeLock() error {
 	if c.ledgerLock != nil {
 		return nil

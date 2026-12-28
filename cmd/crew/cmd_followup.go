@@ -332,12 +332,19 @@ func statusBeforeNeedsInput(t Task) (Status, error) {
 	if err != nil {
 		return "", err
 	}
+	before, _ := lastBesidesNeedsInput(history)
+	return before, nil
+}
+
+// lastBesidesNeedsInput is the last status in history that isn't needs-input, and
+// when the task came to it, or working when it has none.
+func lastBesidesNeedsInput(history []Record) (Status, time.Time) {
 	for _, r := range slices.Backward(history) {
 		if s := r.StatusChanged().To; s != NeedsInput {
-			return s, nil
+			return s, r.At
 		}
 	}
-	return Working, nil
+	return Working, time.Time{}
 }
 
 // restackByWorker was crew restack TASK [--again | --tick]. No command runs it any more: it

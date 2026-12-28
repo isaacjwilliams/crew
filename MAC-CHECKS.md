@@ -53,7 +53,7 @@ Running `crew host up` here moves the crew to this Mac. To check [failover](#fai
 
 ### Turning the jobs on
 
-crew turns a job on with `launchctl enable`, which it assumes wins over the plist's `Disabled`, then `bootstrap`. It asks whether a job is loaded with `launchctl print gui/<uid>/<job>`, run in a session of its own, as `crew doctor` and `crew install` ask too, and assumes that answers as it does from your shell.
+crew turns a job on with `launchctl enable`, which it assumes wins over the plist's `Disabled`, then `bootstrap`. It turns one off with `launchctl disable`, then `bootout`. It asks whether a job is loaded with `launchctl print gui/<uid>/<job>`, as `crew doctor` and `crew install` ask too. It runs each `launchctl` command in a session of its own, and assumes that they all work as they do from your shell.
 
 ```sh
 ~/crew/bin/crew host up    # add --take if another machine runs the crew

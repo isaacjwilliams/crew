@@ -507,27 +507,41 @@ func (c *Crew) leaseTakenElsewhere() (holder string, taken bool) {
 }
 
 // standDown: another machine has claimed the lease, so this one steps back: its
-// sessions stopped, what origin lacks kept on lost/<host>-<time>, its home reset
-// to origin, and its services off. Run with the tick lock held. The services go
-// off last, so a stand-down that fails on the way leaves the tick on to try
-// again.
+// drivers' calls ended, its sessions stopped, what origin lacks kept on
+// lost/<host>-<time>, its home reset to origin, and its services off. Run with the
+// tick lock held. The services go off last, so a stand-down that fails on the way,
+// on a call that won't stop say, leaves the tick on to try again.
 func (c *Crew) standDown(holder string, news *tickNews) error {
 	if holder == "" {
 		holder = "no machine"
 	}
-	news.did("", "crew now runs on %s; standing down here", holder)
-	news.save() // this machine holds nothing back now
-	// It stands down all the same: another machine runs the crew now.
+	// From here on, no command or driver starts anything on this machine.
+	if err := os.WriteFile(c.leaseLost(), nil, 0o644); err != nil {
+		return err
+	}
+	stuck := c.quitDrivers()
+	// A command that holds the ledger lock may have been starting a session as the lease
+	// went. Once this has the lock, nothing more starts.
+	stuck = errors.Join(stuck, c.takeLock())
+	defer c.unlock()
+	// Even when a call won't end, the lock isn't free or the sessions can't be listed, crew
+	// stops all it can: another machine runs the crew now.
 	if as, err := c.listAgents(); err != nil {
 		warn("crew stopped none of its sessions here, so stop them in claude agents: %v", err)
 	} else {
 		c.stopCrewJobs(as)
 		fmt.Println("crew sessions stopped")
 	}
-	if err := c.takeLock(); err != nil {
+	// Before the news, so a stand-down that fails here each tick doesn't repeat it.
+	if stuck != nil {
+		return fail("crew now runs on %s, but this machine hasn't stood down: %v", holder, stuck)
+	}
+	news.did("", "crew now runs on %s; standing down here", holder)
+	news.save() // this machine holds nothing back now
+	// A driver may have been starting as the lease went.
+	if err := c.refuseAtWork(); err != nil {
 		return err
 	}
-	defer c.unlock()
 	// A check that failed, a stopped one included, says nothing about what
 	// the reset would discard.
 	dirty, err := uncommitted(c.Home)
@@ -550,7 +564,7 @@ func (c *Crew) standDown(holder string, news *tickNews) error {
 	}
 	os.Remove(c.leaseLost())
 	fmt.Println("stood down: home reset to origin, services disabled")
-	disableServices()
+	c.tools.disableServices()
 	return nil
 }
 

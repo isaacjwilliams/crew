@@ -173,7 +173,7 @@ func (c *Crew) waitForFirstCall(t Task, exited <-chan struct{}, wait time.Durati
 		case <-exited:
 			return
 		case <-late:
-			c.warn("%s's first call hasn't started after %s, so MAX_WORKERS doesn't count it yet", t.ID(), plainDuration(int(wait.Seconds())))
+			c.warn("%s's first call hasn't started after %s, so MAX_WORKERS doesn't count it yet", t.ID(), plainDuration(wait))
 			return
 		default:
 			c.tools.sleep(100 * time.Millisecond)

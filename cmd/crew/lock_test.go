@@ -33,7 +33,15 @@ func TestTakeLockGivesUpAfterThirtySeconds(t *testing.T) {
 // another look at the same moment isn't taken for a holder.
 func TestALookAtALockOnlyLooks(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "lock")
-	if flocked(path) {
+	shownHeld := func() bool {
+		t.Helper()
+		held, err := flocked(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return held
+	}
+	if shownHeld() {
 		t.Error("a lock nobody has taken shows as held")
 	}
 	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
@@ -43,7 +51,7 @@ func TestALookAtALockOnlyLooks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !flocked(path) {
+	if !shownHeld() {
 		t.Error("a held lock shows as free")
 	}
 	held.Close()
@@ -55,8 +63,20 @@ func TestALookAtALockOnlyLooks(t *testing.T) {
 	if err := syscall.Flock(int(look.Fd()), syscall.LOCK_SH); err != nil {
 		t.Fatal(err)
 	}
-	if flocked(path) {
+	if shownHeld() {
 		t.Error("another look at the lock shows as its holder")
+	}
+}
+
+// A look that fails says so: crew pause must not take a lock it can't look at for a free
+// one, and leave a call running.
+func TestALookAtALockSaysWhenItFails(t *testing.T) {
+	notADir := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(notADir, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if held, err := flocked(filepath.Join(notADir, "lock")); held || !errors.Is(err, syscall.ENOTDIR) {
+		t.Errorf("flocked = %v, %v; want not held, and ENOTDIR", held, err)
 	}
 }
 

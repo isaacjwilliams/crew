@@ -33,18 +33,18 @@ import (
 var crewServices = []string{"crew-gardener", "crew-tick"}
 
 // enableServices loads the crew's jobs now, and at every login.
-func enableServices() {
+func (t tools) enableServices() {
 	for _, job := range crewServices {
-		if launchctl("enable", target(job)) != nil || !bootstrap(job) {
+		if t.launchctl("enable", target(job)) != nil || !t.bootstrap(job) {
 			warn("couldn't turn on %s (launchctl enable, bootstrap)", job)
 		}
 	}
 }
 
 // disableServices unloads the crew's jobs now, and keeps them off.
-func disableServices() {
+func (t tools) disableServices() {
 	for _, job := range crewServices {
-		turnOff(job)
+		t.turnOff(job)
 	}
 }
 
@@ -109,17 +109,17 @@ func (in *installer) installServices() error {
 		}
 	}
 	in.prune("launchd", launchAgents(), func(path string) {
-		turnOff(strings.TrimSuffix(filepath.Base(path), ".plist"))
+		in.tools.turnOff(strings.TrimSuffix(filepath.Base(path), ".plist"))
 	})
 	return nil
 }
 
 // turnOff keeps a job off, then unloads it.
-func turnOff(job string) {
-	if launchctl("disable", target(job)) != nil {
+func (t tools) turnOff(job string) {
+	if t.launchctl("disable", target(job)) != nil {
 		warn("couldn't turn off %s (launchctl disable)", job)
 	}
-	launchctl("bootout", target(job)) // fails when it isn't loaded, which is fine
+	t.launchctl("bootout", target(job)) // fails when it isn't loaded, which is fine
 }
 
 // reload loads a job again, so launchd reads its new plist. A shell in a
@@ -137,20 +137,20 @@ exit 1`
 }
 
 // bootstrap loads a job, unless it's loaded already. Just after a bootout,
-// launchd can refuse it for a moment, so it tries for a few seconds. Like the
-// rest of turning services on and off, it asks launchd itself.
-func bootstrap(job string) bool {
-	launchd := tools{}
+// launchd can refuse it for a moment, so it tries for a few seconds.
+func (t tools) bootstrap(job string) bool {
 	for range 5 {
-		if launchd.serviceEnabled(job) || launchctl("bootstrap", domain(), plistFile(job)) == nil {
+		if t.serviceEnabled(job) || t.launchctl("bootstrap", domain(), plistFile(job)) == nil {
 			return true
 		}
-		time.Sleep(time.Second)
+		t.sleep(time.Second)
 	}
-	return launchd.serviceEnabled(job)
+	return t.serviceEnabled(job)
 }
 
-func launchctl(args ...string) error { return exec.Command("/bin/launchctl", args...).Run() }
+func (t tools) launchctl(args ...string) error {
+	return t.run(exec.Command("/bin/launchctl", args...), limit{})
+}
 
 // domain is the user's gui domain, where LaunchAgents run while they're logged in.
 func domain() string { return fmt.Sprintf("gui/%d", os.Getuid()) }

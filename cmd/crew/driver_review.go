@@ -149,7 +149,7 @@ func (d driver) dropReviewCopies() error {
 }
 
 // waitUnlessStopped waits until done is closed, as what runs beside the task's calls
-// ends, or a stop comes before that. It fails once the task is over.
+// ends, or an order that ends it comes before that. It fails once the task is over.
 func (d driver) waitUnlessStopped(done <-chan struct{}) (stopped bool, err error) {
 	ended := func() bool {
 		select {
@@ -167,7 +167,7 @@ func (d driver) waitUnlessStopped(done <-chan struct{}) (stopped bool, err error
 			if err := d.refuseIfOver(); err != nil {
 				return false, err
 			}
-			if d.heedOrders(ended) {
+			if d.heedOrders(ended) != nil {
 				return true, nil
 			}
 		}
@@ -211,7 +211,7 @@ func (d driver) claudeReport(step worker.Reviewing, given reviewerBrief) (report
 		// No run of this reviewer is under way here, though Codex may run. The review
 		// still needs one, so a stop holds it now.
 		reviewed := func() bool { return false }
-		if d.heedOrders(reviewed) {
+		if d.heedOrders(reviewed) != nil {
 			return nil, true, nil
 		}
 		if err := given.freshCopy(); err != nil {

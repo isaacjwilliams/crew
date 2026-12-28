@@ -386,6 +386,14 @@ func TestTheLiveViewSaysWhatTheTaskWaitsOn(t *testing.T) {
 			},
 			want: "At implementing, its call returned.\nIt waits on the user to answer: Red or blue?",
 		},
+		"the later of two questions answered": {
+			ended: returned,
+			then: func(t *testing.T, f testCrew, task Task) {
+				f.blockedOn(t, task, "lead", "Red or blue?")
+				add(t, task, Record{Payload: &Answered{Question: f.blockedOn(t, task, "lead", "Round or square?").ID, Text: "Round."}})
+			},
+			want: "At implementing, its call returned.\nIt waits on the lead to answer: Red or blue?",
+		},
 		"an answered question": {
 			ended: returned,
 			then: func(t *testing.T, f testCrew, task Task) {

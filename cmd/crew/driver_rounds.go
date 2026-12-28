@@ -7,8 +7,8 @@ package main
 // nothing meant for another step.
 //
 // A move to the user that names a round says that all of them up to it are done,
-// whatever they hold. The driver never makes one: it's for a task that had rounds
-// before the driver took it over, and nothing writes it yet.
+// whatever they hold. Only crew migrate makes one, for a task that had rounds
+// before it had steps (stepsFor).
 
 import (
 	"math"

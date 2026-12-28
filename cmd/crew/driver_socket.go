@@ -36,9 +36,11 @@ type order struct {
 // asksForCall says whether the order is for a call to start, or to take a note in.
 func (o order) asksForCall() bool { return o.Do == doRelease || o.Do == doNote || o.Do == doNow }
 
-// stops says whether the order stops the call that runs. A note now stops only one of
+// endsCall says whether the order ends the call that runs. A note now ends only one of
 // the worker's own, as workerRuns says it is.
-func (o order) stops(workerRuns bool) bool { return o.Do == doStop || o.Do == doNow && workerRuns }
+func (o order) endsCall(workerRuns bool) bool {
+	return o.Do == doStop || o.Do == doPause || o.Do == doQuit || o.Do == doNow && workerRuns
+}
 
 // An orderReply says what the driver did, or why it did nothing.
 type orderReply struct {
@@ -53,10 +55,11 @@ const (
 	// longReply is how long a command waits for the reply before it says that it's
 	// still waiting.
 	longReply = 5 * time.Second
-	// doneWithin is how long a command waits for the reply before it gives up, since
-	// the driver may be stuck.
-	doneWithin = 2 * time.Minute
 )
+
+// doneWithin is how long a command waits for the reply before it gives up, since the
+// driver may be stuck. Tests shorten it.
+var doneWithin = 2 * time.Minute
 
 // A takenOrder is an order the driver has to carry out, and where its reply goes.
 type takenOrder struct {
@@ -85,6 +88,7 @@ type inbox struct {
 	handovers    int        // under way: each may still bring an order
 	handoverEnds *sync.Cond // signalled when handovers falls
 	closed       bool
+	quits        bool // an order to quit has come, answered or not
 
 	came chan struct{} // holds a signal once an order has come that sleepUntilOrdered hasn't seen
 }
@@ -184,6 +188,7 @@ func (in *inbox) endHandover(o takenOrder, confirmed bool) {
 	defer in.mu.Unlock()
 	if confirmed {
 		in.orders = append(in.orders, o)
+		in.quits = in.quits || o.Do == doQuit
 		select {
 		case in.came <- struct{}{}:
 		default: // signalled already
@@ -224,16 +229,16 @@ func (in *inbox) hasOrders() bool {
 	return has
 }
 
-// holdsStop says whether the inbox holds an order to answer that stops the call that
-// ran (order.stops), once it's clear whether one is on its way.
-func (in *inbox) holdsStop(workerRuns bool) bool {
+// holdsEnd says whether the inbox holds an order to answer that ends the call that
+// ran (order.endsCall), once it's clear whether one is on its way.
+func (in *inbox) holdsEnd(workerRuns bool) bool {
 	if in == nil {
 		return false
 	}
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	for {
-		if slices.ContainsFunc(in.orders, func(o takenOrder) bool { return o.stops(workerRuns) }) {
+		if slices.ContainsFunc(in.orders, func(o takenOrder) bool { return o.endsCall(workerRuns) }) {
 			return true
 		}
 		if in.handovers == 0 {
@@ -241,6 +246,17 @@ func (in *inbox) holdsStop(workerRuns bool) bool {
 		}
 		in.handoverEnds.Wait()
 	}
+}
+
+// toldToQuit says whether an order to quit has come, so the driver starts nothing more.
+// None comes to a nil inbox.
+func (in *inbox) toldToQuit() bool {
+	if in == nil {
+		return false
+	}
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	return in.quits
 }
 
 // sleepUntilOrdered waits until an order has come since the last sleepUntilOrdered, or for limit at
@@ -354,7 +370,7 @@ func (g givenOrder) reply() (did string, err error) {
 		err = <-read
 	}
 	if errors.Is(err, os.ErrDeadlineExceeded) {
-		return "", fail("%s's driver hasn't done what it was told to within %s: it's stuck, or still busy with something else. It may still do it, so look at where the task is before you try again", g.task.ID(), plainDuration(int(doneWithin.Seconds())))
+		return "", fail("%s's driver hasn't done what it was told to within %s: it's stuck, or still busy with something else. It may still do it, so look at where the task is before you try again", g.task.ID(), plainDuration(doneWithin))
 	}
 	if err != nil {
 		return "", fail("crew can't tell what was done: %s's driver exited before it said. Look at where the task is before you try again", g.task.ID())
