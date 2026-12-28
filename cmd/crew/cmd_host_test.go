@@ -167,6 +167,25 @@ func TestHostDownRefusesForWorkOriginNeverGot(t *testing.T) {
 		gitRepo{t, task.Worktree()}.git("checkout", "-q", "--detach")
 		return f, task
 	}
+	// onlyItsBases is a task whose branch origin never had, and holds nothing but commits of
+	// its base, origin's branch "backup".
+	onlyItsBases := func(t *testing.T) (testCrew, Task) {
+		f, task := onABackup(deleted(atStep(worker.Observing{})))(t)
+		f.set(t, task, "base", "backup")
+		return f, task
+	}
+	// onItsNewBase is a task whose restack stopped before it had moved a commit: its parent
+	// merged, and its worktree has main's newest commit checked out.
+	onItsNewBase := func(t *testing.T) (testCrew, Task) {
+		f, task := withUser(t)
+		reportTask(t, f.Crew, "p", "000-parent", false, "project: p", "status: merged", "base: main", "branch: agent/parent")
+		f.set(t, task, "base", "agent/parent")
+		f.pushFromElsewhere(t, "main", "merged.go", "package a\n")
+		wt := gitRepo{t, task.Worktree()}
+		wt.git("fetch", "-q", "origin")
+		wt.git("checkout", "-q", "--detach", "origin/main")
+		return f, task
+	}
 	for name, c := range map[string]struct {
 		task makesTask
 		want string // why host down refuses for the task, or nothing
@@ -179,10 +198,14 @@ func TestHostDownRefusesForWorkOriginNeverGot(t *testing.T) {
 			return f, task
 		}, "1 commit(s) not pushed"},
 		"a commit that only another branch of origin's holds": {onABackup(withUser), "1 commit(s) not pushed"},
-		"a detached commit":                            {withACommit(detached), "1 commit(s) in its worktree that neither its branch nor origin holds"},
-		"a detached worktree, with nothing of its own": {detached, nothing},
-		"a branch never pushed":                        {deleted(withACommit(atStep(worker.Observing{}))), "its branch was never pushed"},
+		"a detached commit": {withACommit(detached), "1 commit(s) in its worktree that aren't on its branch"},
+		"a detached commit that only another branch of origin's holds":          {onABackup(detached), "1 commit(s) in its worktree that aren't on its branch"},
+		"a detached worktree, with nothing of its own":                          {detached, nothing},
+		"a detached worktree, on the base its parent merged into":               {onItsNewBase, nothing},
+		"a branch never pushed":                                                 {deleted(withACommit(atStep(worker.Observing{}))), "its branch was never pushed"},
 		"a branch never pushed, whose commits another branch of origin's holds": {onABackup(deleted(atStep(worker.Observing{}))), "its branch was never pushed"},
+		"a branch never pushed, with nothing of its own":                        {deleted(atStep(worker.Observing{})), nothing},
+		"a branch never pushed, that holds only its base's commits":             {onlyItsBases, nothing},
 		"a spike's commit": {func(t *testing.T) (testCrew, Task) {
 			f, task := withACommit(atStep(worker.Trying{}))(t)
 			f.set(t, task, "kind", "spike")

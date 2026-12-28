@@ -35,8 +35,8 @@ projects, enable the services`,
 		order:   90,
 		usage:   `crew host down [--force]`,
 		text: `Hand over: stop the crew here and release the lease
-(refused while a task's branch has commits origin never
-got)`,
+(refused while a task has work here that the next host
+wouldn't get from origin)`,
 	})
 }
 
@@ -267,9 +267,8 @@ func (c *Crew) hostDown(force bool) error {
 	return nil
 }
 
-// refuseUnpushed fails, unless force, if a task's branch here holds commits that
-// origin never got: they'd be lost to the next host. It goes by origin's branches as last
-// fetched.
+// refuseUnpushed fails, unless force, if a task has work here that the next host wouldn't
+// get from origin. It goes by origin's branches as last fetched.
 func (c *Crew) refuseUnpushed(force bool) error {
 	if force {
 		return nil
@@ -280,8 +279,9 @@ func (c *Crew) refuseUnpushed(force bool) error {
 		if err != nil {
 			return fail("crew can't tell whether %s has work origin doesn't: %v", name, err)
 		}
+		idx := c.branches(name)
 		for _, t := range c.tasks(name) {
-			if why := unpushedWork(p, t); why != "" {
+			if why := unpushedWork(p, t, cmp.Or(idx.effectiveBase(t), p.DefaultBranch())); why != "" {
 				fmt.Fprintf(os.Stderr, "  %s: %s\n", t.ID(), why)
 				refused = true
 			}
@@ -293,15 +293,15 @@ func (c *Crew) refuseUnpushed(force bool) error {
 	return nil
 }
 
-// unpushedWork says what origin never got of t's work here, or nothing. The next host
-// takes the task's branch from origin's branch of that name, so work that only another of
-// origin's branches holds counts too. crew never pushes a spike's branch, or that of a task
-// that's over.
-func unpushedWork(p *Project, t Task) string {
+// unpushedWork says what the next host wouldn't get of t's work here, or nothing. base is the
+// branch t belongs on now. The next host takes the task's branch from origin's branch of that
+// name, so work that only another of origin's branches holds counts too. crew never pushes a
+// spike's branch, or that of a task that's over.
+func unpushedWork(p *Project, t Task, base string) string {
 	if t.Status().Finished() || t.Kind() == KindSpike || t.Branch() == "" {
 		return ""
 	}
-	if why := workOffBranch(p, t); why != "" {
+	if why := workOffBranch(p, t, base); why != "" {
 		return why
 	}
 	here, there, err := tips(p.Repo(), t.Branch())
@@ -316,7 +316,7 @@ func unpushedWork(p *Project, t Task) string {
 		return fmt.Sprintf("its branch is gone from origin, and nothing on record shows that origin held it at %s", shortSHA(here))
 	}
 	// A branch origin never had holds work once it has a commit of its own.
-	from := cmp.Or(there, startOn(t, cmp.Or(t.Base(), p.DefaultBranch()), p.Repo()))
+	from := cmp.Or(there, startOn(t, base, p.Repo()))
 	lacks, err := git(p.Repo(), "rev-list", "--count", here, "^"+from)
 	switch {
 	case err != nil:
@@ -329,26 +329,24 @@ func unpushedWork(p *Project, t Task) string {
 	return lacks + " commit(s) not pushed"
 }
 
-// workOffBranch says what t's worktree has checked out that neither its branch nor origin
-// holds, or nothing. A restack that was stopped partway leaves such commits: git rebases with
-// no branch checked out.
-func workOffBranch(p *Project, t Task) string {
+// workOffBranch says what t's worktree has checked out that neither t's branch, here or on
+// origin, nor its base holds, or nothing. A restack that was stopped partway leaves such
+// commits: git rebases with no branch checked out, from the base on.
+func workOffBranch(p *Project, t Task, base string) string {
 	wt := p.worktreeOf(t)
 	if wt == "" {
 		return ""
 	}
-	held := []string{"--remotes=origin"}
-	if hasBranch(wt, t.Branch()) {
-		held = append(held, "refs/heads/"+t.Branch())
-	}
-	lacks, err := git(wt, append([]string{"rev-list", "--count", "HEAD", "--not"}, held...)...)
+	// Any of the three may be missing: --ignore-missing leaves that one out.
+	lacks, err := git(wt, "rev-list", "--count", "--ignore-missing", "HEAD", "--not",
+		"refs/heads/"+t.Branch(), "refs/remotes/origin/"+t.Branch(), "refs/remotes/origin/"+base)
 	switch {
 	case err != nil:
 		return "crew can't tell what its worktree has checked out: " + err.Error()
 	case lacks == "0":
 		return ""
 	}
-	return lacks + " commit(s) in its worktree that neither its branch nor origin holds"
+	return lacks + " commit(s) in its worktree that aren't on its branch"
 }
 
 func init() {
