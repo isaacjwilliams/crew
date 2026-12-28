@@ -194,7 +194,7 @@ func cmdCheckout(c *Crew, args []string) error {
 // none of the repo's per-worktree setup.
 func (p *Project) detachedCheckout(path string) error {
 	def := p.DefaultBranch()
-	if !gitOK(p.Repo(), "fetch", "--quiet", "origin", def) {
+	if fetchOrigin(p.Repo(), def) != nil {
 		warn("%s: fetch failed; using local origin/%s", p.Name, def)
 	}
 	if isDir(path) {
