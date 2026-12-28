@@ -35,8 +35,8 @@ projects, enable the services`,
 		order:   90,
 		usage:   `crew host down [--force]`,
 		text: `Hand over: stop the crew here and release the lease
-(refused while a task has work here that the next host
-wouldn't get from origin)`,
+(refused while a task has commits here that the next host
+wouldn't get from origin, a spike's aside)`,
 	})
 }
 
@@ -267,8 +267,8 @@ func (c *Crew) hostDown(force bool) error {
 	return nil
 }
 
-// refuseUnpushed fails, unless force, if a task has work here that the next host wouldn't
-// get from origin. It goes by origin's branches as last fetched.
+// refuseUnpushed fails, unless force, if a task has commits here that the next host wouldn't
+// get from origin, a spike's aside. It goes by origin's branches as last fetched.
 func (c *Crew) refuseUnpushed(force bool) error {
 	if force {
 		return nil
