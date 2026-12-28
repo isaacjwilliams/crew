@@ -65,3 +65,27 @@ func TestHostDownStopsASessionThatStartedMeanwhile(t *testing.T) {
 		t.Errorf("the sessions are %+v, want the goal lead's stopped", jobs)
 	}
 }
+
+// When claude agents stops listing the sessions while crew host down waits for the drivers,
+// the lease stays: what still runs here can't be stopped.
+func TestHostDownKeepsTheLeaseWhenTheSessionsCantBeListedAnyMore(t *testing.T) {
+	f := newTestCrew(t, "git")
+	allowGroups(t)
+	task := f.taskAt(t, worker.AddressingObserver{}, drivenTask)
+	f.homeOrigin(t)
+	a := watched(t, agenttest.Exits())
+	f.leaveACall(t, task, a, func() { <-a.exited })
+	broken := brokenListings[0]
+	ends := endCallGroup // testCrewIn puts it back
+	endCallGroup = func(g proc.Group, grace time.Duration) ([]int, error) {
+		broken.breaks(f.fakes)
+		return ends(g, grace)
+	}
+	want := "crew can't stop its sessions here: " + broken.says + "\ncrew still runs here, with its services off: run crew host down again, or crew host up to go on here"
+	if err := f.hostDown(true); err == nil || err.Error() != want {
+		t.Errorf("host down = %v, want %q", err, want)
+	}
+	if f.holder() != f.Host {
+		t.Errorf("the home's host file names %q, want %q", f.holder(), f.Host)
+	}
+}
