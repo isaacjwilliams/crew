@@ -202,6 +202,7 @@ func TestReviewRubricIsTheSkillsButForItsReport(t *testing.T) {
 		{"Record it as `Stated intent` and compare:", "Compare the two:"},
 		{"say so in one line.", "there's nothing to report."},
 		{"`earlier-reviews.md`, beside the briefing, holds its earlier reviews: each one's", "your prompt may name a file of its earlier reviews. It holds each one's"},
+		{" and, for a withdrawn one, the reply that withdrew it, quoted from the record", ""},
 		{"Mark it `Earlier: repeat of review <N> #<k>` when", "Mark it a repeat of `<N>.<k>` when"},
 		{"review N, and `Earlier: new` otherwise. When", "review N. When"},
 		{"With no earlier-reviews file, every finding is `new`.", "With no such file, no finding is a repeat."},

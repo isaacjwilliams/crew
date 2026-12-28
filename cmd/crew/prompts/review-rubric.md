@@ -147,8 +147,8 @@ Treat any framing you infer as unverified, and never let the briefing substitute
 ## Earlier reviews
 
 From a pull request's second review on, your prompt may name a file of its earlier reviews. It holds each one's range
-and findings, with how each finding was settled and, for a withdrawn one, the reply that withdrew it,
-quoted from the record. Don't read it until you have written your findings. Then, for each finding:
+and findings, with how each finding was settled. Don't read it until you have written your findings. Then, for each
+finding:
 
 - Mark it a repeat of `<N>.<k>` when it's the same defect as finding k of review N. When more than one earlier review
   raised it, name the latest: its settlement is the one that stands. With no such file, no finding is a repeat.
