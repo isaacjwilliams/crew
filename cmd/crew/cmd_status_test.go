@@ -356,7 +356,7 @@ func everyNoteLedger(t *testing.T) (*Crew, statusReads) {
 	// A pr-open task for each thing its merge check says.
 	prOpen("101-merge-now", "", nil)
 	prOpenWith("102-findings-left", "", &leftForUser, nil, "risk: medium")
-	prOpen("103-worker-busy", "", nil)
+	prOpen("103-worker-busy", "", nil) // its step keeps it pr-open while its call runs
 	runsACall(t, c, Task{Doc{c.path("projects", "p", "tasks", "103-worker-busy.md")}}, worker.WithUser{})
 	prOpen("104-round-not-sent", "", nil, "review_rounds: 2", "last_round_sent: 1")
 	prOpen("105-checking-conflicts", "", func(p *gitHubPR) { p.Mergeable = mergeableUnknown })
@@ -460,7 +460,7 @@ func everyNoteLedger(t *testing.T) (*Crew, statusReads) {
 	for _, name := range []string{"128-branches-unread", "209-branches-unread"} {
 		delete(branches, c.path("projects", "p", "tasks", name+".md"))
 	}
-	return c, statusReads{prs: prReads{"p": prs}, leads: &sessionList{}, branches: branches}
+	return c, statusReads{prs: prReads{"p": prs}, sessions: &sessionList{}, branches: branches}
 }
 
 // everyNoteText is what crew status prints for everyNoteLedger.

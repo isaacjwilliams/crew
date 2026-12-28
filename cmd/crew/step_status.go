@@ -64,7 +64,8 @@ type stepStatus struct {
 
 // statusFromRecords is where the task with these records stands. A merge or an
 // abandon counts from when it's on record, though the driver makes the task's
-// last move only later.
+// last move only later: until then the driver may still run a call, so the step and
+// the open call stay.
 func statusFromRecords(records []Record) stepStatus {
 	s := statusOfStep(records)
 	if over := endOfTask(records); s.driven && over != nil {

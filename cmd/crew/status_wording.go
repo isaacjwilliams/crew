@@ -54,8 +54,8 @@ func forUser(text, words string) wording { return wording{text, usersWords.Rende
 // live view shows its sign.
 func standing(text string, s sign) wording { return wording{text, s.String()} }
 
-// shorterWords are the live view's words for a status or a worker's state
-// that has a shorter one saying as much, by the plain text's.
+// shorterWords are the live view's words for a status, a call or a goal lead's
+// state that has a shorter one saying as much, by the plain text's.
 var shorterWords = map[string]string{
 	string(AddressingFeedback): "feedback",
 	idleOnUnnamedWork:          "idle, bg work",

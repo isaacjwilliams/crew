@@ -104,9 +104,9 @@ func (c *Crew) followupInWorktree(p *Project, t Task, by string, with followupWi
 	if _, err := c.projectMCPServers(p.Name, p.Settings); err != nil {
 		return followupSent{}, err
 	}
-	workers := c.listSessions()
+	sessions := c.listSessions()
 	noted := with.note != ""
-	if err := c.followupRefusal(p, t, workers, noted); err != nil {
+	if err := c.followupRefusal(p, t, sessions, noted); err != nil {
 		return followupSent{}, err
 	}
 	rounds, sent := atoiOr0(t.Get("review_rounds")), atoiOr0(t.Get("last_round_sent"))
@@ -152,7 +152,7 @@ func (c *Crew) followupInWorktree(p *Project, t Task, by string, with followupWi
 	// it, by another crew command, keeps its worker stopped, and
 	// so does a pause. It reads the workers from the same listing, since listing
 	// them again would cost another claude agents call.
-	if err := c.followupRefusal(p, t, workers, noted); err != nil {
+	if err := c.followupRefusal(p, t, sessions, noted); err != nil {
 		return followupSent{}, err
 	}
 	next, err := followupStatus(t, noted)
@@ -218,12 +218,12 @@ type followupSent struct {
 //   - the task has a worker, and isn't finished;
 //   - crew can tell and record the status it would move to;
 //   - its project isn't paused;
-//   - claude agents listed the workers, and t's isn't busy;
+//   - claude agents listed the sessions, and t's isn't busy;
 //   - this machine runs the crew.
 //
 // followup asks it before it sends and again under the ledger lock, and
 // noteRefusal for a caller that asks first.
-func (c *Crew) followupRefusal(p *Project, t Task, workers *sessionList, noted bool) error {
+func (c *Crew) followupRefusal(p *Project, t Task, sessions *sessionList, noted bool) error {
 	if !t.Dispatched() {
 		return fail("%s has no worker yet; dispatch it first", t.ID())
 	}
@@ -246,10 +246,10 @@ func (c *Crew) followupRefusal(p *Project, t Task, workers *sessionList, noted b
 	if err := refuseIfPaused(p); err != nil {
 		return err
 	}
-	if workers.err != nil {
-		return fail("not sending %s's worker anything, since crew can't tell whether it's busy: %v", t.ID(), workers.err)
+	if sessions.err != nil {
+		return fail("not sending %s's worker anything, since crew can't tell whether it's busy: %v", t.ID(), sessions.err)
 	}
-	if as, job := workers.agents, t.WorkerJob(); as.jobBusy(job) {
+	if as, job := sessions.agents, t.WorkerJob(); as.jobBusy(job) {
 		// A round sent any other way would go out again: only crew records last_round_sent.
 		if atoiOr0(t.Get("review_rounds")) > atoiOr0(t.Get("last_round_sent")) {
 			return fail("worker %s is busy (%s). 'crew followup %s' sends %s once it's free", job, as.jobState(job), c.taskArg(t), unsentRounds(t))

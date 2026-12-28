@@ -13,7 +13,8 @@ import (
 )
 
 // A taskCall is the task's last call, while that has no end on record. The zero
-// one is of a task with no such call, or whose driver has left it.
+// one is of a task with no such call, or whose driver has left it. A reviewer's call
+// counts as its worker running, like any other of the task's.
 type taskCall struct {
 	state      callState
 	since      time.Time      // when it started, of a call at work
@@ -32,9 +33,9 @@ const (
 // callUnseenHere is what crew says of a call it can't see.
 const callUnseenHere = "call can't be seen from this machine"
 
-// call is the call t has open. A driver holds its task's lock for as long as it
+// openCall is the call t has open. A driver holds its task's lock for as long as it
 // waits on a call, so when the lock is free, nobody waits on this one.
-func (c *Crew) call(t Task) taskCall {
+func (c *Crew) openCall(t Task) taskCall {
 	open := t.stepStatus().openCall
 	switch {
 	case open == nil:
@@ -46,10 +47,11 @@ func (c *Crew) call(t Task) taskCall {
 		lock.Close()
 		return taskCall{}
 	}
-	got := callsRead.of(driver{Crew: c, task: t}.spec(*open))
+	got := callsRead.progress(driver{Crew: c, task: t}.spec(*open))
 	if !got.BetweenTurns() {
 		return taskCall{state: callAtWork, since: open.At}
 	}
+	// Shaped as a goal lead's is, so status words both alike.
 	idle := taskCall{state: callIdle}
 	for _, description := range got.Background() {
 		piece := backgroundPiece{description: cmp.Or(description, "work with no description")}
@@ -64,13 +66,13 @@ type taskCalls map[string]taskCall
 func (c *Crew) taskCalls() taskCalls {
 	calls := taskCalls{}
 	for _, t := range c.tasks("") {
-		calls[t.Path] = c.call(t)
+		calls[t.Path] = c.openCall(t)
 	}
 	return calls
 }
 
-// in counts the calls in this state.
-func (calls taskCalls) in(state callState) int {
+// count is how many calls are in this state.
+func (calls taskCalls) count(state callState) int {
 	n := 0
 	for _, call := range calls {
 		if call.state == state {
@@ -102,9 +104,9 @@ type callReads struct {
 	read map[string]*callOutput // by the output's path
 }
 
-// of is how far the call that runs as spec has got. When crew can't read the
+// progress is how far the call that runs as spec has got. When crew can't read the
 // output, as before the call has written any, that's as far as it had when last read.
-func (r *callReads) of(spec agent.Spec) agent.Progress {
+func (r *callReads) progress(spec agent.Spec) agent.Progress {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	output, ok := r.read[spec.Output]
@@ -112,6 +114,7 @@ func (r *callReads) of(spec agent.Spec) agent.Progress {
 		output = &callOutput{}
 		r.read[spec.Output] = output
 	}
+	// To read an output, the agent needs none of its options.
 	output.readEvents(claudecode.New(claudecode.Config{}), spec)
 	return output.progress
 }

@@ -398,7 +398,7 @@ func (m *liveStatus) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case ledgerPulled:
 		return m, m.readEnded(&m.pulling)
 	case sessionsListed:
-		m.reads.leads = msg.sessions
+		m.reads.sessions = msg.sessions
 		return m, m.readEnded(&m.listingSessions)
 	case branchesRead:
 		m.reads.branches = msg.branches

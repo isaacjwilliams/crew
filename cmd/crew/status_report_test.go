@@ -179,7 +179,7 @@ func fakesOf(c *Crew) *fakes { return c.tools.toolset.(*fakes) }
 // readReport is the report crew status builds for the projects in scope, after
 // asking GitHub for their PRs, listing the sessions and reading the branches.
 func readReport(c *Crew, inScope ...string) statusReport {
-	return buildReport(c, inScope, othersWaiting, false, statusReads{prs: c.readPRs(inScope), leads: c.listSessions(), branches: c.readBranches(inScope)})
+	return buildReport(c, inScope, othersWaiting, false, statusReads{prs: c.readPRs(inScope), sessions: c.listSessions(), branches: c.readBranches(inScope)})
 }
 
 func rowIDs(rows []taskRow) []string {
@@ -347,7 +347,7 @@ func TestBuildReportGoesByOneRoundOfReads(t *testing.T) {
 	writeFile(t, c, "REPO="+repo+"\n", "projects", "p", "project.env") // so gh and git could be run for p's tasks
 	reportTask(t, c, "p", "011-child", false, "status: working", "base: agent/parent", "branch: agent/child")
 	calls := logCalls(t, fakesOf(c))
-	leads, branches := c.listSessions(), c.readBranches([]string{"p"})
+	sessions, branches := c.listSessions(), c.readBranches([]string{"p"})
 	calls.skip(t)
 	// GitHub didn't answer for 013-risky's PR, answered for 014-later's, and
 	// wasn't asked for 015-earlier's.
@@ -357,7 +357,7 @@ func TestBuildReportGoesByOneRoundOfReads(t *testing.T) {
 	}}
 	for build := 1; build <= 2; build++ {
 		checks := map[string]string{}
-		for _, row := range buildReport(c, []string{"p"}, othersWaiting, false, statusReads{prs: prs, leads: leads, branches: branches}).Projects[0].Rows {
+		for _, row := range buildReport(c, []string{"p"}, othersWaiting, false, statusReads{prs: prs, sessions: sessions, branches: branches}).Projects[0].Rows {
 			if row.Merge != nil {
 				checks[row.Task.ID()] = row.Merge.wording().text
 			}

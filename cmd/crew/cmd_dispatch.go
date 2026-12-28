@@ -148,11 +148,11 @@ func cmdDispatch(c *Crew, args []string) error {
 	// The driver takes both locks itself.
 	c.unlock()
 	held.Close()
-	exited := c.startDriver(t)
+	exited, started := c.startDriver(t)
 	fmt.Printf("dispatched %s\n", t.ID())
 	fmt.Printf("  worktree: %s\n", wt)
 	fmt.Printf("  watch:    crew status   |   %s\n", driver{Crew: c, task: t}.driveLog())
-	if exited != nil {
+	if started {
 		c.waitForFirstCall(t, exited, firstCallWait)
 	}
 	return nil
@@ -312,7 +312,7 @@ func (c *Crew) dispatchChecks(p *Project, t Task, by dispatchBy) error {
 	if err := c.heldByLimit(p.Name); err != nil {
 		return notYet("%v; leaving %s ready", err, t.ID())
 	}
-	workers, err := workerSlots(p.Settings, c.taskCalls().in(callAtWork))
+	workers, err := workerSlots(p.Settings, c.taskCalls().count(callAtWork))
 	if err != nil {
 		return err
 	}

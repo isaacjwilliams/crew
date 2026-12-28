@@ -72,7 +72,7 @@ func cmdStatus(c *Crew, args []string) error {
 		wg.Go(func() { c.catchUpLedger(statusReadLimit) })
 		wg.Go(c.warmStatuses)
 		wg.Go(func() { reads.prs = feed.readPRs() })
-		wg.Go(func() { reads.leads = feed.listSessions() })
+		wg.Go(func() { reads.sessions = feed.listSessions() })
 		wg.Go(func() { reads.branches = feed.readBranches() })
 		wg.Go(func() { reads.tick = feed.readTick() })
 		wg.Wait()

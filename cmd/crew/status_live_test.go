@@ -42,7 +42,7 @@ func showsLive(l statusLine) string {
 // settings to read again.)
 func liveReport(c *Crew, scope string) statusReport {
 	feed := feedOf(c, scope, othersInFull, false)
-	r, _ := feed.build(statusReads{prs: feed.readPRs(), leads: feed.listSessions(), branches: feed.readBranches()})
+	r, _ := feed.build(statusReads{prs: feed.readPRs(), sessions: feed.listSessions(), branches: feed.readBranches()})
 	return r
 }
 
@@ -1288,7 +1288,7 @@ func TestLiveStatusMarksAFoldedProjectThatWaitsOnTheUser(t *testing.T) {
 	runsACall(t, c, reportTask(t, c, "quiet", "001-working", false), worker.Implementing{})
 	reportTask(t, c, "quiet", "002-merged-asks", true, "status: merged")
 	add(t, reportTask(t, c, "quiet", "003-spike-dismissed", false, "status: done", "kind: spike"), Record{Payload: &Dismissed{}})
-	reads := statusReads{leads: &sessionList{}}
+	reads := statusReads{sessions: &sessionList{}}
 
 	m := liveOn(buildReport(c, []string{"home"}, othersInFull, false, reads))
 	rows := screenRows(t, m, screen(m))

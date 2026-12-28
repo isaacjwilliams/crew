@@ -99,7 +99,7 @@ func (c *Crew) tickDriver(p *Project, idx Branches, t Task) {
 	if err == nil {
 		lock.Close()
 	}
-	if c.startDriver(t) != nil {
+	if _, started := c.startDriver(t); started {
 		fmt.Printf("%s: its driver started\n", t.ID())
 	}
 }

@@ -266,13 +266,13 @@ func buildReport(c *Crew, inScope []string, o others, doneToo bool, reads status
 	}
 	s := statusView{Crew: c, doneToo: doneToo, reads: reads}
 	s.waitedBy = s.waitedFromElsewhere()
-	if l := reads.leads; l != nil {
+	if l := reads.sessions; l != nil {
 		r.LeadsErr = l.err
 	}
 	s.calls = c.taskCalls()
-	s.running = s.calls.in(callAtWork)
+	s.running = s.calls.count(callAtWork)
 	r.Workers, r.WorkersErr = workerSlots(c.Settings, s.running)
-	r.CallsUnseen = s.calls.in(callUnseen)
+	r.CallsUnseen = s.calls.count(callUnseen)
 	r.NoneDispatch = s.noProjectDispatches()
 	for _, p := range inScope {
 		pr := s.project(p)
@@ -298,7 +298,7 @@ func buildReport(c *Crew, inScope []string, o others, doneToo bool, reads status
 // the report says so rather than guess.
 type statusReads struct {
 	prs      prReads      // every project's PRs as GitHub answered (readPRs)
-	leads    *sessionList // the sessions claude agents listed, for the goal leads' (listSessions)
+	sessions *sessionList // the sessions claude agents listed (listSessions)
 	branches branchReads  // what git said of the tasks' branches (readBranches)
 	tick     *tickRead    // what the tick's service said (readTickService)
 }
@@ -571,13 +571,13 @@ func (s *statusView) lead(job string) Agent {
 	if job == "" {
 		return Agent{}
 	}
-	if s.reads.leads == nil {
+	if s.reads.sessions == nil {
 		return Agent{ID: job, State: "not listed yet"}
 	}
-	if s.reads.leads.err != nil {
+	if s.reads.sessions.err != nil {
 		return Agent{ID: job, State: "unknown"}
 	}
-	if a := s.reads.leads.agents.find(job); a != nil {
+	if a := s.reads.sessions.agents.find(job); a != nil {
 		return *a
 	}
 	return Agent{}

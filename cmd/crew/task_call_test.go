@@ -78,7 +78,7 @@ func TestATasksCall(t *testing.T) {
 			f := newTestCrew(t, "git")
 			task := f.taskAt(t, step)
 			tc.does(t, f, task)
-			got := f.call(task)
+			got := f.openCall(task)
 			got.since = time.Time{}
 			if !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("the task's call is %+v, want %+v", got, tc.want)

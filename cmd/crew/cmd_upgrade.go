@@ -297,12 +297,12 @@ func (c *Crew) underWay(projects []*Project) ([]string, error) {
 		return nil, err
 	}
 	var names []string
-	if len(busy) > 0 {
-		names = append(names, labels(busy))
+	for _, s := range busy {
+		names = append(names, s.label)
 	}
 	for _, p := range projects {
 		for _, t := range c.tasks(p.Name) {
-			if c.call(t).state == callAtWork {
+			if c.openCall(t).state == callAtWork {
 				names = append(names, t.ID())
 			}
 		}
