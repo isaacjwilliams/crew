@@ -71,11 +71,18 @@ func userAnswers(text string) did {
 	return did{"crew answer", []Payload{&Answered{Question: text, Text: "Yes to " + text}}}
 }
 
-// write writes the task as id in project p, each of its commands a minute after the
-// one before. An answer's Question is the text of the question it's to.
+// write writes the task as id in project p.
 func (o oldTask) write(t *testing.T, c *Crew, id string) Task {
 	t.Helper()
 	task := reportTask(t, c, "p", id, false, append([]string{"project: p", "base: main", "branch: claude/" + id}, o.fields...)...)
+	o.record(t, task)
+	return task
+}
+
+// record writes what the old task did as task's records, each command a minute after
+// the one before. An answer's Question is the text of the question it's to.
+func (o oldTask) record(t *testing.T, task Task) {
+	t.Helper()
 	ids := map[string]string{}
 	at := time.Now().Add(-24 * time.Hour).Truncate(time.Second)
 	var records []Record
@@ -99,7 +106,6 @@ func (o oldTask) write(t *testing.T, c *Crew, id string) Task {
 			t.Fatal(err)
 		}
 	}
-	return task
 }
 
 // beforeSteps sets project p's ledger to the format before tasks had steps.

@@ -213,8 +213,14 @@ func TestAnAnsweredRoundGoesBackToTheUser(t *testing.T) {
 // each with the round its move took up.
 func wantSteps(t *testing.T, task Task, want ...string) {
 	t.Helper()
+	wantStepsAfter(t, task, 1, want...)
+}
+
+// wantStepsAfter checks the steps the task has come to after its first n.
+func wantStepsAfter(t *testing.T, task Task, n int, want ...string) {
+	t.Helper()
 	var got []string
-	for _, r := range steppedInOrder(recordsAfter(t, task, 0))[1:] {
+	for _, r := range steppedInOrder(recordsAfter(t, task, 0))[n:] {
 		at := r.Stepped().Step
 		if n := r.Stepped().Round; n != 0 {
 			at += fmt.Sprintf(" %d", n)
