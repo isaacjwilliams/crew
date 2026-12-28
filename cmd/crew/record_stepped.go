@@ -13,10 +13,9 @@ import (
 // the same commit as the records its own work wrote. Its time is when the task
 // entered the step, and the last one (lastDriverRecord) is the step the task is in.
 //
-// The driver writes the stepped, called and call_ended records, and no command
-// writes a task's first stepped record yet. The one other writer is crew dismiss,
-// whose stepped record moves a spike from WithReader to Delivered. It writes none
-// for a spike with no step on record.
+// crew dispatch writes a task's first stepped record, and the driver the others.
+// The one other writer is crew dismiss, whose stepped record moves a spike from
+// WithReader to Delivered. It writes none for a spike with no step on record.
 type Stepped struct {
 	Step  string `json:"step"`            // the step's Name
 	Move  string `json:"move"`            // the move's name ("Implemented"), or "dispatch" for the first (worker.CheckMove)
@@ -41,6 +40,20 @@ func newStepped(step worker.Step, next stepMove, head string) (*Stepped, error) 
 		return nil, err
 	}
 	return &Stepped{Step: next.to.Name(), Move: next.name, Head: head, Data: data}, nil
+}
+
+// firstStepped is the record of a dispatch, which puts a task of this kind on its
+// first step with its branch at head.
+func firstStepped(kind Kind, head string) (*Stepped, error) {
+	var first worker.Step = worker.Implementing{}
+	if kind == KindSpike {
+		first = worker.Trying{}
+	}
+	data, err := worker.Data(first)
+	if err != nil {
+		return nil, err
+	}
+	return &Stepped{Step: first.Name(), Move: "dispatch", Head: head, Data: data}, nil
 }
 
 func init() {

@@ -21,7 +21,7 @@
 # Each comment and review above has a node_id: PRR_<id> for a review, PRRC_<id> for an
 # inline comment, IC_<id> for a conversation comment. `api graphql` (crew react's
 # addReaction) succeeds and prints nothing.
-# `pr list` finds PR #12 unless $HOME/gh-no-pr exists.
+# `pr list` finds PR #12 unless $HOME/gh-no-pr exists. `pr create` opens it, and takes that file away.
 # Looking up any other comment or review ID fails, like a 404. The body of the latest
 # `-f body=…` call goes to $HOME/gh-last-body. Every PR is MERGED unless
 # $HOME/gh-pr-state names another state (e.g. OPEN); PR #<n>'s is $HOME/gh-pr-state-<n>, when it exists. Every PR was last updated
@@ -92,6 +92,7 @@ case "$*" in
       jq -cn --rawfile b "$f" --argjson id "${f##*/}" '{id:$id, user:{login:"isaac",type:"User"}, author_association:"OWNER", body:$b, html_url:("u" + ($id | tostring)), created_at:"2026-09-25T21:30:00Z", issue_url:"https://api.github.com/repos/isaac/webapp/issues/12"}'
     done ;;
   "pr list"*) [[ -e $HOME/gh-no-pr ]] || echo "https://github.com/isaac/webapp/pull/12" ;;
+  "pr create "*" --body-file -") cat >"$HOME/gh-pr-body-12"; rm -f "$HOME/gh-no-pr"; echo "https://github.com/isaac/webapp/pull/12" ;;
   "pr edit "*" --body-file -") cat >"$HOME/gh-pr-body-${3##*/}" ;;
   "pr edit "*" --base "*)
     [[ -e $HOME/gh-pr-retarget-fails ]] && { echo "GraphQL: Resource not accessible by integration (updatePullRequest)" >&2; exit 1; }

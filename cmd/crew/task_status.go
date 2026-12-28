@@ -85,7 +85,8 @@ const statusLogged = "status → "
 
 // SetStatus records a change of the task's status, made by the crew command
 // `by`, then writes the status and logs the change. A step changes the status
-// without it, whether a driver or crew dismiss wrote the step (drivenHistory).
+// without it, whether a driver, crew dispatch or crew dismiss wrote the step
+// (drivenHistory).
 // Every other change goes through it, so each has a record and a line in the
 // Log. It records first, so a task whose records it can't write, in a ledger not
 // yet migrated, say, keeps its status. Setting the status the task already has
@@ -112,20 +113,29 @@ func (t Task) SetStatus(s Status, by string) error {
 	if err := t.AddRecords(r); err != nil {
 		return err
 	}
-	if g := t.Get("go_ahead"); g != "" && s != Ready {
-		if err := t.Set("go_ahead", ""); err != nil {
-			return err
-		}
-		if err := t.Log(fmt.Sprintf("go-ahead (%s) ended: the task is %s now", g, s)); err != nil {
+	if s != Ready {
+		if err := t.endGoAhead(s); err != nil {
 			return err
 		}
 	}
 	return t.setStatus(string(s))
 }
 
+// endGoAhead ends the task's go-ahead, if it has one, as it goes from ready to s.
+func (t Task) endGoAhead(s Status) error {
+	g := t.Get("go_ahead")
+	if g == "" {
+		return nil
+	}
+	if err := t.Set("go_ahead", ""); err != nil {
+		return err
+	}
+	return t.Log(fmt.Sprintf("go-ahead (%s) ended: the task is %s now", g, s))
+}
+
 // canRecordStatus fails when SetStatus couldn't record a change of the task's
 // status: its records can't be read, in a ledger not yet migrated, say. A
-// command that changes the status after it starts or resumes a worker asks it
+// command that changes the status after it resumes a worker asks it
 // first, so it never sends what it then can't record, and only warns if the
 // change fails all the same: the worker is running by then. A command that
 // changes nothing else returns SetStatus's error.

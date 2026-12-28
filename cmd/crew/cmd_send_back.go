@@ -13,8 +13,7 @@ func init() {
 		order:   165,
 		usage:   `crew send-back TASK TEXT`,
 		text: `Send the task's worker back with your words, as
-a review round with your new PR comments: sent now
-if the worker is idle, else by crew tick`,
+a review round with your new PR comments`,
 	})
 }
 
@@ -22,8 +21,7 @@ if the worker is idle, else by crew tick`,
 // lead, with their words. The words are a note in a review round, beside the
 // user's PR comments crew feedback hasn't read yet, so the round holds what a
 // round of PR comments holds, and everything that reads rounds counts it the
-// same way. It reaches the worker the way every round does: now if the worker
-// is idle, or from crew tick once it is.
+// same way. It reaches the worker the way every round does (sendRound).
 func cmdSendBack(c *Crew, args []string) error {
 	for _, tool := range []string{"gh", "claude"} {
 		if err := c.tools.need(tool); err != nil {
@@ -45,7 +43,7 @@ func cmdSendBack(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
-	// crew tick sends rounds only for tasks in flight.
+	// Rounds are only for tasks in flight.
 	if !t.HasOpenPR() {
 		return fail("%s has no open PR", t.ID())
 	}

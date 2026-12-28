@@ -193,7 +193,7 @@ func cmdCIFix(c *Crew, args []string) error {
 		if err != nil {
 			return fail("%v", err)
 		}
-		fmt.Printf("round %d recorded: CI failed on %s (%s); crew tick sends it to the worker\n", added.Round().Number, head, checks)
+		fmt.Printf("round %d recorded: CI failed on %s (%s)\n", added.Round().Number, head, checks)
 	} else {
 		q := Question{Kind: QuestionRedCI, Asker: "crew", For: "user", Head: head,
 			Text: fmt.Sprintf("CI is still red on %s after %d CI rounds the branch caused (MAX_CI_FIXES=%d): %s. Look at it yourself, or tell the worker to try again.", head, fixes, maxFixes, checks)}

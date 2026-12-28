@@ -234,8 +234,8 @@ func statusEvents(changes []Record) []event {
 }
 
 // waitsByStatus is how long the PR of a task no driver has run waited on the
-// user, and how long its questions did, by its changes of status: crew tick sets
-// needs-input while one is open.
+// user, and how long its questions did, by its changes of status: crew tick set
+// needs-input while one was open.
 func waitsByStatus(changes []Record, questions []Item, inGoal bool) (pr, question time.Duration) {
 	events := statusEvents(changes)
 	pr = waited(events, changedTo(PROpen), anyChange)
@@ -247,7 +247,7 @@ func waitsByStatus(changes []Record, questions []Item, inGoal bool) (pr, questio
 		asked = event.putToUser
 	}
 	// A question is answered when the task leaves needs-input, or merges. crew
-	// tick marks a task needs-input only once its worker is idle, so the
+	// tick marked a task needs-input only once its worker was idle, so the
 	// worker's own changes before then (a review round sent, say) answer
 	// nothing.
 	answered := func(from, to Status) bool { return from == NeedsInput && to != NeedsInput || to == Merged }

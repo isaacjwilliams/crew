@@ -64,12 +64,12 @@ func TestSendBackPassesTheUsersWordsOnInARound(t *testing.T) {
 
 // A comment the user makes on the PR after a send-back reaches a round of its
 // own, and so does the next send-back, whose note is the task's second. While
-// the worker is busy, crew send-back leaves its round for crew tick.
+// the worker is busy, crew send-back says how to send its round.
 func TestRoundsAfterASendBackHoldOnlyWhatsNew(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newRoundsHistory(t)
 		said := h.mustRun(t, "send-back", testTask, "Keep the cutover dates.")
-		if want := "round 1 passes your words on; crew tick sends it once worker w1 is free"; !strings.Contains(said, want) {
+		if want := "round 1 passes your words on; worker w1 is busy (working), so 'crew followup 001-task' sends it once it's free"; !strings.Contains(said, want) {
 			t.Errorf("crew send-back said %q, want %q", said, want)
 		}
 

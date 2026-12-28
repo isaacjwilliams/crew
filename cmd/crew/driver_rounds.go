@@ -56,6 +56,18 @@ func lastPending(records []Record, step worker.Step) int {
 	return pending[len(pending)-1].Number
 }
 
+// roundsNotTakenUp are the numbers of the oldest and the newest round that a step still
+// has to take up. The oldest is past the newest when there's none.
+func roundsNotTakenUp(records []Record) (oldest, newest int) {
+	oldest = math.MaxInt
+	for _, step := range []worker.Step{worker.MergingBase{}, worker.FixingCI{}, worker.Answering{}, worker.Reviewing{}} {
+		for _, r := range pendingRounds(records, step) {
+			oldest, newest = min(oldest, r.Number), max(newest, r.Number)
+		}
+	}
+	return oldest, newest
+}
+
 // roundsInHand are the rounds step took up when the task last came to it from
 // the user, oldest first. One recorded since isn't among them. A move back into
 // the step after a question names no round, so it's passed over.

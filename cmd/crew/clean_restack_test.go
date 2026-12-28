@@ -490,13 +490,13 @@ func TestRestackChecksAgainOnceTheWorkersProcessCloses(t *testing.T) {
 			if err := task.Set("worker_job", "w2"); err != nil {
 				t.Error(err)
 			}
-		}, "worker w2 is busy (working). crew tick restacks 001-task once it's free"},
+		}, "worker w2 is busy (working). Run 'crew restack 001-task' once it's free"},
 		{"its worker resumed outside crew", func(t *testing.T, f testCrew, task Task) {
 			// From agent view say: the task still records the closed job.
 			f.fakes.change(func() {
 				f.fakes.claude.Jobs = append(f.fakes.claude.Jobs, fakeJob{ID: "w2", State: "working", Status: "busy", SessionID: "w1-session", Open: true})
 			})
-		}, "001-task's restack onto <onto> changed since crew worked it out; not sending it, and crew tick works it out again"},
+		}, "001-task's restack onto <onto> changed since crew worked it out; not sending it, and 'crew restack 001-task' works it out again"},
 		{"set back to its worker", func(t *testing.T, f testCrew, task Task) {
 			if err := task.SetStatus(AddressingFeedback, "test"); err != nil {
 				t.Error(err)
@@ -685,7 +685,7 @@ func TestWhereARebaseLeavesTheWorktreeOnceItsPushEnds(t *testing.T) {
 
 // A clean restack whose rebase or push fails, and that can't check the branch
 // out again, says so and leaves the restack open, for the next crew restack to
-// finish (TestATickFinishesARestackCrewWasStoppedIn).
+// finish (TestCrewRestackFinishesARestackItWasStoppedIn).
 func TestACleanRestackThatCantCheckItsBranchOutAgainLeavesItOpen(t *testing.T) {
 	// Left behind by a hook, git's lock on the index stops the switch back.
 	const lockIndex = `: >"$(git rev-parse --git-dir)/index.lock"`
@@ -905,7 +905,7 @@ func TestARestackWhosePushFailsIsStillDue(t *testing.T) {
 
 // A clean restack that pushed, and moved the branch here, but can't write the
 // task file says so, and leaves the restack open for crew tick to finish
-// (TestATickFinishesARestackCrewWasStoppedIn). Here the parent merged, and
+// (TestCrewRestackFinishesARestackItWasStoppedIn). Here the parent merged, and
 // the restack is a crew restack --again after an earlier session was sent it,
 // retarget and all, and didn't make it.
 func TestACleanRestackThatCantRecordItsBaseLeavesItOpen(t *testing.T) {
@@ -925,7 +925,7 @@ func TestACleanRestackThatCantRecordItsBaseLeavesItOpen(t *testing.T) {
 	err := cmdRestack(f.Crew, []string{testTask, "--again"})
 	f.unlock()
 	want := "pushed " + testTask + "'s restack onto " + cut(onto, 12) + ", but couldn't record its base ("
-	later := "). Once the task file can be written, crew tick records it"
+	later := "). Once the task file can be written, 'crew restack 001-task' records it"
 	if err == nil || !strings.HasPrefix(err.Error(), want) || !strings.HasSuffix(err.Error(), later) {
 		t.Fatalf("restack that can't write the task file = %v, want it to say %q and end %q", err, want, later)
 	}
@@ -1380,7 +1380,7 @@ func TestACleanRestackRecordsNoRetargetOfAPRTheTaskNoLongerHas(t *testing.T) {
 
 // A clean restack that can't take the ledger lock back after its push stops
 // there, leaving the worktree detached on the commit it pushed and the
-// restack open, for crew tick to finish (TestATickFinishesARestackCrewWasStoppedIn).
+// restack open, for the next to finish (TestCrewRestackFinishesARestackItWasStoppedIn).
 func TestACleanRestackThatCantTakeTheLockBackLeavesItOpen(t *testing.T) {
 	f, task, _ := handedOverOnAParent(t)
 	f.workers("done", false)
@@ -1395,7 +1395,7 @@ func TestACleanRestackThatCantTakeTheLockBackLeavesItOpen(t *testing.T) {
 	release()
 	err = restacked()
 	lock.Close()
-	want := "pushed " + testTask + "'s restack, but couldn't record it: ledger is locked by another crew command. crew tick records it"
+	want := "pushed " + testTask + "'s restack, but couldn't record it: ledger is locked by another crew command. 'crew restack 001-task' records it"
 	if err == nil || err.Error() != want {
 		t.Fatalf("restack that can't take the lock back = %v, want %q", err, want)
 	}
@@ -1428,7 +1428,7 @@ func TestARestackThatCantTakeTheLockBackRecordsNoRetarget(t *testing.T) {
 			f.workers("done", false)
 			parentMoves[1].move(t, f) // squash-merged into main
 			return f, task
-		}, "restacked " + testTask + ", but couldn't record its PR's retarget: " + locked + ". crew tick makes it again"},
+		}, "restacked " + testTask + ", but couldn't record its PR's retarget: " + locked + ". 'crew restack 001-task' makes it again"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f, task := c.setUp(t)
@@ -1465,6 +1465,22 @@ func (f testCrew) tick(t *testing.T) string {
 		t.Fatalf("tick: %v", err)
 	}
 	return failed
+}
+
+// tickAndRestack runs crew tick, whose sync reads origin and GitHub, and then crew
+// restack for the test's task, whose worker is a background session: with --tick, which
+// finishes a restack crew was stopped in or counts a refused push, and then the restack
+// itself, if it's due. The tick itself restacks only a driven task, through its driver.
+func (f testCrew) tickAndRestack(t *testing.T) {
+	t.Helper()
+	if failed := f.tick(t); failed != "" {
+		t.Logf("the tick's steps said:\n%s", failed)
+	}
+	for _, err := range []error{f.restackTick(), f.restack()} {
+		if err != nil {
+			t.Logf("crew restack: %v", err)
+		}
+	}
 }
 
 // tickEnded is tick for a tick that may fail: it gives back what the steps
@@ -1592,12 +1608,12 @@ func countPushes(t *testing.T, f testCrew) func() int {
 }
 
 // A restack crew was stopped in, at any point once it had begun, crew
-// tick makes exactly once, with no session: the branch, the task's base and
+// restack makes exactly once, with no session: the branch, the task's base and
 // its PR's end up where they belong, and a session can start in the worktree
-// afterwards. Ticks run sync too, which must not record a base_sha of its
-// own meanwhile: a parent squash-merged while origin keeps its branch is the
+// afterwards. Ticks run sync meanwhile, which must not record a base_sha of its
+// own: a parent squash-merged while origin keeps its branch is the
 // case where it would, so every stop has that one.
-func TestATickFinishesARestackCrewWasStoppedIn(t *testing.T) {
+func TestCrewRestackFinishesARestackItWasStoppedIn(t *testing.T) {
 	for _, s := range crewRestackStops {
 		moves := []parentMove{squashMergedBranchKept}
 		if s.others != noOtherMoves {
@@ -1616,9 +1632,7 @@ func TestATickFinishesARestackCrewWasStoppedIn(t *testing.T) {
 				pushes := countPushes(t, f)
 
 				for range 2 {
-					if failed := f.tick(t); failed != "" {
-						t.Logf("the tick's steps said:\n%s", failed)
-					}
+					f.tickAndRestack(t)
 				}
 
 				if n := pushes(); n != s.pushes {

@@ -531,7 +531,7 @@ that move them (used by workers)`,
 // runs it before each costly step of its first run, such as a review, so the
 // step reads the branch as it will be handed over, and not commits a rebase
 // replaces. It refuses with the commands that move them, and says nothing is
-// to move otherwise. After the first hand-over, crew tick restacks the task.
+// to move otherwise. After the first hand-over, its driver restacks a task.
 func cmdCheckBase(c *Crew, args []string) error {
 	if len(args) == 0 {
 		return usage("crew check-base TASK")
@@ -779,7 +779,7 @@ func fetchOrigin(repo string) error {
 // its PR isn't where the task belongs now, and tells the worker how to move
 // them, as crew restack would (rebaseFor, afterPush). A stacked task's branch
 // belongs on its parent's latest commit, or on what the parent merged into, and
-// every task's PR targets its base. After the first hand-over, crew tick
+// every task's PR targets its base. After the first hand-over, its driver
 // restacks the task instead.
 //
 // It first records what onGitHub and parentOnGitHub say, as crew sync would:

@@ -496,15 +496,14 @@ func init() {
 		order:   160,
 		usage:   `crew review TASK`,
 		text: `Ask the task's worker for another automated review
-of its open PR, as a review round of its own: sent
-now if the worker is idle, else by crew tick`,
+of its open PR, as a review round of its own`,
 	})
 }
 
 // crew review TASK: asks the task's worker for another automated review pass on
 // its open PR. The request is a review round, like the one the user's `crew
 // review` comment on the PR makes, so it reaches the worker the way every round
-// does: now if the worker is idle, or from crew tick once it is.
+// does (sendRound).
 func cmdReview(c *Crew, args []string) error {
 	if err := c.tools.need("claude"); err != nil {
 		return err
@@ -520,7 +519,7 @@ func cmdReview(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
-	// crew tick sends rounds only for tasks in flight.
+	// Rounds are only for tasks in flight.
 	if !t.HasOpenPR() {
 		return fail("%s has no open PR", t.ID())
 	}
@@ -547,8 +546,9 @@ func cmdReview(c *Crew, args []string) error {
 	return c.sendRound(p, t, fmt.Sprintf("round %d asks for another automated review", request.Round().Number), "crew review")
 }
 
-// sendRound sends the task's worker the round it hasn't had, now if the worker
-// is free, as the command by. Otherwise it leaves it for crew tick, saying why.
+// sendRound leaves a round just written to the task's driver. To a task without
+// one, it sends the round now if the worker is free, as the command by, and
+// otherwise says why it didn't.
 // what says what the round is for, and starts each line sendRound prints:
 // "round 3 asks for another automated review".
 // Run it once the round is written, without the ledger lock.
@@ -558,18 +558,27 @@ func (c *Crew) sendRound(p *Project, t Task, what, by string) error {
 	if m := c.manyRounds(p, t); m != "" {
 		c.recordNews(p.Name, m)
 	}
+	driven, sends := t.stepStatus().driven, "'crew followup "+c.taskArg(t)+"' sends it"
+	if driven {
+		sends = "its driver takes it on"
+	}
 	if p.Paused() {
-		fmt.Printf("%s; %s is paused, so crew tick sends it once 'crew resume --project %s' lets the work go on\n", what, p.Name, p.Name)
+		fmt.Printf("%s; %s is paused, so it waits until 'crew resume --project %s' lets the work go on. Then %s\n", what, p.Name, p.Name, sends)
+		return nil
+	}
+	if driven {
+		c.warnManyRounds(p, t) // otherwise followup warns
+		fmt.Printf("%s; %s\n", what, sends)
 		return nil
 	}
 	as, err := c.listAgents()
 	if err != nil {
-		warn("%s; crew can't tell whether worker %s is free, so crew tick sends it once it can: %v", what, t.WorkerJob(), err)
+		warn("%s; crew can't tell whether worker %s is free, so it sent nothing: %v. %s", what, t.WorkerJob(), err, sends)
 		return nil
 	}
 	if job := t.WorkerJob(); as.jobBusy(job) {
-		c.warnManyRounds(p, t) // otherwise followup warns
-		fmt.Printf("%s; crew tick sends it once worker %s is free (%s)\n", what, job, as.jobState(job))
+		c.warnManyRounds(p, t)
+		fmt.Printf("%s; worker %s is busy (%s), so %s once it's free\n", what, job, as.jobState(job), sends)
 		return nil
 	}
 	_, err = c.followup(t, by, followupWith{})

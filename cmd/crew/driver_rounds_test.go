@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"slices"
 	"testing"
 
@@ -8,8 +9,8 @@ import (
 )
 
 // A round is pending for a step until a move from the user into that step takes
-// it up. Which are pending, and which the step has in hand, comes from the
-// records alone.
+// it up. Which are pending, which the step has in hand, and where those no step has
+// taken up start and end, comes from the records alone.
 func TestPendingRounds(t *testing.T) {
 	comments := func(n int) *Round { return &Round{Number: n, Comments: []UserComment{convo("5", "Rename it.")}} }
 	redCI := func(n int) *Round { return &Round{Number: n, RedCI: RedCI{Head: "aaa1111", Checks: []string{"test"}}} }
@@ -91,6 +92,13 @@ func TestPendingRounds(t *testing.T) {
 				if !slices.Equal(numbers, got.want) {
 					t.Errorf("the rounds %s are %v, want %v", got.what, numbers, got.want)
 				}
+			}
+			wantOldest, wantNewest := math.MaxInt, 0
+			for _, n := range slices.Concat(c.comments, c.ci, c.merging, c.reviews) {
+				wantOldest, wantNewest = min(wantOldest, n), max(wantNewest, n)
+			}
+			if oldest, newest := roundsNotTakenUp(records); oldest != wantOldest || newest != wantNewest {
+				t.Errorf("rounds %d to %d aren't taken up, want %d to %d", oldest, newest, wantOldest, wantNewest)
 			}
 		})
 	}

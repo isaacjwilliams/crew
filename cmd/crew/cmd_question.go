@@ -153,20 +153,18 @@ func init() {
 	addHelp(helpEntry{
 		section: helpTasks,
 		order:   70,
-		usage:   `crew answer TASK QUESTION "<answer>"`,
-		text:    `Settle an open question with its answer`,
+		usage:   answerUse,
+		text: `Settle an open question with its answer. One on
+splitting a branch takes --split or --review`,
 	})
 }
 
-const answerUse = `crew answer TASK QUESTION "<answer>"`
+const answerUse = `crew answer TASK QUESTION [--split|--review] "<answer>"`
 
 // crew answer TASK QUESTION "<answer>": settles an open question with its
 // answer, which may run to several lines, and ticks its item under Open
 // questions. The driver's split question takes a choice, --split or --review,
 // and any words with it (answerGiven).
-//
-// No command puts a task in its first step yet, so nothing asks that question, and
-// crew help and the fish completions don't name its options.
 func cmdAnswer(c *Crew, args []string) error {
 	if len(args) != 3 && len(args) != 4 {
 		return usage(answerUse)

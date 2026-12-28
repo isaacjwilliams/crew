@@ -362,7 +362,7 @@ func TestFollowupRefusals(t *testing.T) {
 		{name: "a busy worker", state: "working", open: true,
 			want: "worker w1 is busy (working). Wait for it, answer it in your terminal with crew attach 001-task, or SendMessage crew-p-001-task a note"},
 		{name: "a busy worker with a round waiting", fields: []string{"review_rounds: 2", "last_round_sent: 1"}, state: "working", open: true,
-			want: "worker w1 is busy (working). crew tick sends round 2 once it's free"},
+			want: "worker w1 is busy (working). 'crew followup 001-task' sends round 2 once it's free"},
 		{name: "a finished task", fields: []string{"status: merged"}, state: "done",
 			want: "001-task is merged; not resuming its worker"},
 		{name: "a finished task whose worker is busy", fields: []string{"status: merged"}, state: "working", open: true,

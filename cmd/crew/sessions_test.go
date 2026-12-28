@@ -680,11 +680,25 @@ func TestNoSessionStartsWhileARestackIsOpen(t *testing.T) {
 			}
 
 			_, err = f.launchSession(start, task.Doc, f.worktree(), "carry on", resume)
-			if want := "crew is making 001-task's restack, or was stopped in it, so it started no session; crew tick tries again once the restack is through"; err == nil || err.Error() != want {
+			if want := "crew is making 001-task's restack, or was stopped in it, so it started no session; try again once the restack is through: 'crew restack 001-task' finishes one crew was stopped in"; err == nil || err.Error() != want {
 				t.Errorf("launchSession said %v, want %q", err, want)
 			}
 			f.sessionsLeftAlone(t)
 		})
+	}
+}
+
+// The default project's task would win a bare ID, so the command names this one by path.
+func TestTheCommandThatFinishesARestackNamesItsOwnProjectsTask(t *testing.T) {
+	f := newTestCrew(t, "git")
+	reportTask(t, f.Crew, "p", testTask, false, "project: p")
+	theirs := reportTask(t, f.Crew, "q", testTask, false, "project: q")
+	if _, err := addRestackRecord(theirs, &Restack{Reason: "parent moved", Branch: testBranch, From: "a", Base: "main", Cut: "b", Onto: "c", NewBase: "main"}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CREW_PROJECT", "p")
+	if err, want := f.refuseWhileRestacking(theirs.Doc), "'crew restack '"+theirs.Path+"'' finishes"; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("the refusal is %v, want %q in it", err, want)
 	}
 }
 

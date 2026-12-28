@@ -243,7 +243,7 @@ func (h *roundsHistory) tick(t *testing.T) {
 	}
 }
 
-// sendRounds sends the worker the rounds it hasn't had, as crew tick does once
+// sendRounds sends the worker the rounds it hasn't had, as crew followup does once
 // it's free, and hands the PR over again, as the worker does once it has
 // addressed them, though it's busy again: the next rounds wait for it. It gives back the rounds it sent.
 func (h *roundsHistory) sendRounds(t *testing.T) []int {

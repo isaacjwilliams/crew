@@ -39,6 +39,19 @@ func TestWritingASteppedRecordRefusals(t *testing.T) {
 	}
 }
 
+func TestFirstStepOfEachKind(t *testing.T) {
+	for kind, want := range map[Kind]string{KindBuild: "implementing", KindFix: "implementing", KindSpike: "trying"} {
+		first, err := firstStepped(kind, "aaa1111")
+		if err != nil {
+			t.Fatal(err)
+		}
+		add(t, learnTask(t, "## Log\n"), Record{Payload: first}) // which refuses a step or a move crew doesn't have
+		if first.Step != want || first.Move != "dispatch" || first.Head != "aaa1111" {
+			t.Errorf("a %s starts at %+v, want %s, by a dispatch, at aaa1111", kind, *first, want)
+		}
+	}
+}
+
 // addUnchecked adds a stepped record this crew may refuse to write, as an
 // earlier or a newer crew wrote it.
 func addUnchecked(t *testing.T, task Task, s Stepped) Record {

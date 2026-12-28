@@ -89,6 +89,7 @@ func (s *statusView) mergeCheck(t Task, worker Agent) *mergeCheck {
 	branches, known := s.branchesOf(t)
 	retarget := s.branches.offBaseReason(t, pr.Base)
 	defaultBranch := s.settings["DEFAULT_BRANCH"]
+	unsent := unsentRounds(t)
 	questions := questionsNote(t)
 	reviews, reviewsUnread := t.AutomatedReviews()
 	awaitsSecurity, securityUnread := t.AwaitsSecurityReview()
@@ -103,7 +104,7 @@ func (s *statusView) mergeCheck(t Task, worker Agent) *mergeCheck {
 		{!known, stripOnly("branches not read yet")},
 		// Clears by itself, within minutes: the worker, crew tick, GitHub or CI.
 		{s.workersUnseen == "" && worker.busy(), standing("worker busy", underWaySign)},
-		{atoiOr0(t.Get("review_rounds")) > atoiOr0(t.Get("last_round_sent")), standing(unsentRounds(t)+" not sent yet", underWaySign)},
+		{unsent != "", standing(unsent+" not sent yet", underWaySign)},
 		{pr.Mergeable == mergeableUnknown, stripOnly("GitHub still checking for conflicts")},
 		{pr.CI == ciRunning, stripOnly("CI running")},
 		{reviewsUnread == nil && atoiOr0(t.AutoReviews(s.settings["AUTO_REVIEWS"])) > 0 && len(reviews) == 0, standing("no automated review yet", underWaySign)},

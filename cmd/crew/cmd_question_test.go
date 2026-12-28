@@ -127,7 +127,7 @@ func TestAnswerToAQuestionCrewAskOpenedIsOneArgument(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = r.run(t, cmdAnswer, testTask, strings.TrimSpace(id), "--split", "with one change")
-	if want := usage(`crew answer TASK QUESTION "<answer>"`).Error(); err == nil || err.Error() != want {
+	if want := usage(`crew answer TASK QUESTION [--split|--review] "<answer>"`).Error(); err == nil || err.Error() != want {
 		t.Errorf("crew answer with an option and words = %v, want %s", err, want)
 	}
 }

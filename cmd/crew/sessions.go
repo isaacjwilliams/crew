@@ -860,32 +860,18 @@ var (
 // view once it has started. Both refresh the project's MCP config first
 // (refreshMCPConfig), and close the recorded session's process (closeSession).
 func (c *Crew) launchSession(start launcher, d Doc, wt, prompt string, resume bool) (launch, error) {
-	// A clean restack works in the worktree, and pushes, without the ledger
-	// lock. A session started meanwhile would work on a detached HEAD.
-	if d.restacking() {
-		return launch{}, fail("crew is making %s's restack, or was stopped in it, so it started no session; crew tick tries again once the restack is through", d.ID())
+	if err := c.refuseWhileRestacking(d); err != nil {
+		return launch{}, err
 	}
 	mcp, err := c.refreshMCPConfig(start.p)
 	if err != nil {
 		return launch{}, err
 	}
 	session := d.Get(start.prefix + "_session")
-	// A process that's still open would make Claude Code start a copy of the
-	// session it resumes, and would work beside a fresh session in the same directory.
 	// This refusal isn't notStarted, so relaunch doesn't start a fresh one either:
 	// what the ledger keeps for the session (a round, goal notes) waits for a later tick.
-	if session != "" {
-		as, err := c.listAgents()
-		if err != nil {
-			return launch{}, fail("crew sent session %s nothing, since it can't tell whether its process is still open: %v", session, err)
-		}
-		if job := c.closeSession(as, session); job != "" {
-			clash := "a fresh session started now would work beside it"
-			if resume {
-				clash = "resuming its session now would start a copy of it"
-			}
-			return launch{}, fail("job %s is still running, so crew sent it nothing: %s. Stop it in claude agents, then try again", job, clash)
-		}
+	if err := c.closeRecorded(session, resume); err != nil {
+		return launch{}, err
 	}
 	var cmd *exec.Cmd
 	if resume {
@@ -967,6 +953,39 @@ func (c *Crew) launchSession(start launcher, d Doc, wt, prompt string, resume bo
 		}
 	}
 	return l, nil
+}
+
+// refuseWhileRestacking refuses to start work in the worktree of d's task while a
+// clean restack of it is open. That works there, and pushes, without the ledger
+// lock, so work started meanwhile would be on a detached HEAD.
+func (c *Crew) refuseWhileRestacking(d Doc) error {
+	if d.restacking() {
+		return fail("crew is making %s's restack, or was stopped in it, so it started no session; try again once the restack is through: 'crew restack %s' finishes one crew was stopped in", d.ID(), c.taskArg(Task{d}))
+	}
+	return nil
+}
+
+// closeRecorded closes the process of session, the one a ledger file records, or
+// refuses when it can't: it's in the middle of a turn, say. A process that's still
+// open would make Claude Code start a copy of the session it resumes, and would work
+// beside fresh work in the same directory. A file with no session has none to close.
+func (c *Crew) closeRecorded(session string, resume bool) error {
+	if session == "" {
+		return nil
+	}
+	as, err := c.listAgents()
+	if err != nil {
+		return fail("crew sent session %s nothing, since it can't tell whether its process is still open: %v", session, err)
+	}
+	job := c.closeSession(as, session)
+	if job == "" {
+		return nil
+	}
+	clash := "a fresh session started now would work beside it"
+	if resume {
+		clash = "resuming its session now would start a copy of it"
+	}
+	return fail("job %s is still running, so crew sent it nothing: %s. Stop it in claude agents, then try again", job, clash)
 }
 
 // waitForLaunch waits for a job's process to report its session and take its

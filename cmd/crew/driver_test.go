@@ -1285,6 +1285,33 @@ func TestDriverPutsBackAWriteItCantMake(t *testing.T) {
 	}
 }
 
+// A task with no records yet, such as a draft dispatched with --force, takes its first
+// one, and is left with none when it can't be committed.
+func TestDriverCommitsATasksFirstRecord(t *testing.T) {
+	for name, commits := range map[string]bool{"committed": true, "git refuses the commit": false} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := reportTask(t, f.Crew, "p", testTask, false, "project: p", "status: draft")
+			if err := os.Remove(task.RecordsPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+				t.Fatal(err)
+			}
+			first, err := firstStepped(KindBuild, "aaa1111")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !commits {
+				uncommittable[name].breaks(t, f)
+			}
+			r := newRecord("test", nil)
+			r.Payload = first
+			err = driver{Crew: f.Crew, task: task}.commitRecords("dispatched", []Record{r})
+			if n := len(recordsAfter(t, task, 0)); (err == nil) != commits || (n == 1) != commits {
+				t.Errorf("commitRecords = %v, leaving %d records; want the record kept: %v", err, n, commits)
+			}
+		})
+	}
+}
+
 // After a call's record that couldn't be committed, a driver started again
 // starts the call.
 func TestDriverStartedAgainStartsTheCallItCouldntRecord(t *testing.T) {
