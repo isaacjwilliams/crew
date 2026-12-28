@@ -42,6 +42,11 @@ var restackRefusals = map[string]struct {
 		f.set(t, f.parent(), "base", otherBranch)
 		gitRepo{t, f.repo}.git("branch", parentBranch, "origin/"+parentBranch)
 	}, "not restacking 001-task: 000-parent moved, and agent/parent needs a restack of its own first", 1},
+	"it's on its parent's latest commit, and the parent needs a restack of its own": {func(t *testing.T, f testCrew, _ Task) {
+		f.otherTask(t, otherBranch)
+		f.set(t, f.parent(), "base", otherBranch)
+		gitRepo{t, f.repo}.git("branch", parentBranch, "origin/"+parentBranch)
+	}, "not restacking 001-task: 000-parent needs a restack of its own first (", 1},
 	"its parent was abandoned": {func(t *testing.T, f testCrew, _ Task) {
 		parentGetsCommits(t, f)
 		if err := f.parent().SetStatus(Abandoned, "test"); err != nil {

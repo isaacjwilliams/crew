@@ -188,6 +188,9 @@ func (d driver) baseMoveDue(p *Project) (due bool, err error) {
 		return false, fail("crew has already retargeted %s's PR to %s, yet it targets %s: point it back on GitHub, or give the task that base with 'crew set %s base %[3]s'", t.ID(), idx.effectiveBase(t), t.Get("pr_base"), d.taskArg(t))
 	}
 	if parent, stacked := idx.parentOf(t); stacked {
+		if idx.parentNeedsRestack(t, repo) {
+			return false, fail("not restacking %s: %s needs a restack of its own first (%s)", t.ID(), parent.ID(), idx.restackReason(parent, repo))
+		}
 		fmt.Printf("%s already sits on %s's latest commit; nothing to restack\n", t.ID(), parent.ID())
 	} else {
 		fmt.Printf("%s's PR targets %s already; nothing to restack\n", t.ID(), t.Base())
