@@ -22,7 +22,7 @@ func prBodyTold(t Task) (string, error) {
 	if t.PR() == "" {
 		return "The PR isn't open yet, so leave `pr_body` out: crew refuses one.", nil
 	}
-	rules, err := prompts.ReadFile("prompts/shared/pr-body.md")
+	rules, err := sharedPrompt("pr-body.md")
 	if err != nil {
 		return "", err
 	}
@@ -34,7 +34,7 @@ func prBodyTold(t Task) (string, error) {
 	if r, ok := prBodyRecord(records); ok {
 		body = "This is the PR's body on record, each line quoted with `> `. Start a new one from it, without the `> `:\n\n" + blockquote(r.PRBody().workersPart(t.Risk()))
 	}
-	return fillIn(strings.TrimSpace(string(rules)), map[string]string{"BODY": body, "TASK": t.ID(), "MAX_LENGTH": strconv.Itoa(maxBodyLength)}), nil
+	return fillIn(rules, map[string]string{"BODY": body, "TASK": t.ID(), "MAX_LENGTH": strconv.Itoa(maxBodyLength)}), nil
 }
 
 // recordedPRBody is the body on record for the PR, an empty one when there's none.

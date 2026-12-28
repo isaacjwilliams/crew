@@ -19,7 +19,7 @@ The task may be in its first run, or a fix or a refused hand-over may have sent 
 `crew config PR_CONVENTIONS --task {{TASK}}` says where the evidence goes.
 
 - When it says anything but `repo` (`crew` is the default), what you return is published: crew writes it into the PR's body, as its Evidence list, which the user's collaborators read as well as the user. So write it as you would on the PR: never mention the ledger, task files, agents or crew, and never give a path on your disk.
-- When it says `repo`, what you return is for the user and the hand-over's checks. The PR reports your checks only in the body that's written for it. If the PR is open already and its body no longer says what your checks show, give it a new one, as below.
+- When it says `repo`, what you return is for the user and the hand-over's checks. The PR reports your checks only in the body that's written for it.
 
 ## Checks you can't run
 
