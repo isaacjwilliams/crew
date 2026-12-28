@@ -614,7 +614,7 @@ func (a Agent) open() bool { return a.PID }
 func (a Agent) stateText() string {
 	switch {
 	case len(a.Background.running) > 0:
-		return "idle, " + plural(len(a.Background.running), "bg task")
+		return a.Background.idleText()
 	case a.TurnEnded && a.open(): // with background work crew can't name
 		return idleOnUnnamedWork
 	case a.TurnEnded:
@@ -623,6 +623,15 @@ func (a Agent) stateText() string {
 		return a.State + " (" + a.WaitingFor + ")"
 	}
 	return a.State
+}
+
+// idleText says that a turn has ended, and how much background work it left
+// running.
+func (w backgroundWork) idleText() string {
+	if len(w.running) == 0 {
+		return "idle"
+	}
+	return "idle, " + plural(len(w.running), "bg task")
 }
 
 // idleOnUnnamedWork is the state of an agent whose turn ended on background

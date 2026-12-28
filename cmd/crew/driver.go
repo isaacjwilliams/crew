@@ -62,7 +62,7 @@ const byCrewDrive = "crew drive"
 // stop doesn't wait for that: it ends the call that runs (heedOrders). The driver exits
 // only once it has answered them all.
 func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
-	held, err := c.driverLock(t)
+	held, err := flock(c.driverLockPath(t), driverStartWait, time.Sleep)
 	if errors.Is(err, errLocked) {
 		return notYet("another driver is running %s already", t.ID())
 	}
@@ -277,8 +277,17 @@ func (d driver) callOf(step worker.Step) (worker.Caller, reading, error) {
 // a time. It fails with errLocked while another holds it. Close the file to let
 // it go.
 func (c *Crew) driverLock(t Task) (*os.File, error) {
-	return flock(c.path(".crew-drive-"+t.Project()+"-"+t.ID()+".lock"), 0, time.Sleep)
+	return flock(c.driverLockPath(t), 0, time.Sleep)
 }
+
+func (c *Crew) driverLockPath(t Task) string {
+	return c.path(".crew-drive-" + t.Project() + "-" + t.ID() + ".lock")
+}
+
+// driverStartWait is how long a driver that starts waits for its lock. A command
+// that asks whether a driver runs, as crew status does every few seconds, holds the
+// lock for a moment, which mustn't make a driver exit.
+const driverStartWait = time.Second
 
 // A taskPlace is where the task's records say it is.
 type taskPlace struct {

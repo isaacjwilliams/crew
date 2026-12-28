@@ -13,6 +13,7 @@ import (
 	"os"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
@@ -49,37 +50,44 @@ func statusAt(step worker.Step, move string, handedOver bool) (Status, error) {
 	return Unknown, fmt.Errorf("crew has no status for the step %s", step.Name())
 }
 
-// A stepStatus is what a task's records say of its status. The zero one is of a
-// task no driver has run.
+// A stepStatus is what a task's records say of where it stands. The zero one is of
+// a task no driver has run.
 type stepStatus struct {
 	driven bool
 	status Status // Unknown when crew can't tell it, which err explains
 	err    error
+
+	entered  time.Time   // when it entered its step
+	step     worker.Step // nil when crew can't load it
+	openCall *Record     // its last call, while that has no end on record
 }
 
-// statusFromRecords is the status of the task with these records. A merge or an
+// statusFromRecords is where the task with these records stands. A merge or an
 // abandon counts from when it's on record, though the driver makes the task's
 // last move only later.
 func statusFromRecords(records []Record) stepStatus {
 	s := statusOfStep(records)
 	if over := endOfTask(records); s.driven && over != nil {
-		return stepStatus{true, over.status, nil}
+		s.status, s.err = over.status, nil
 	}
 	return s
 }
 
-// statusOfStep is the status the step in these records gives the task, whatever
-// the user has done to end it since.
+// statusOfStep is what these records say of the task, with the status its step
+// gives it whatever the user has done to end it since.
 func statusOfStep(records []Record) stepStatus {
 	at, step, err := stepIn(records)
-	switch {
-	case at.Stepped() == nil:
+	if at.Stepped() == nil {
 		return stepStatus{}
-	case err != nil:
-		return stepStatus{true, Unknown, err}
 	}
-	status, err := statusAt(step, at.Stepped().Move, handedOverIn(records))
-	return stepStatus{true, status, err}
+	s := stepStatus{driven: true, status: Unknown, err: err, entered: at.At, step: step}
+	if call, end := lastCall(records); end == nil {
+		s.openCall = call
+	}
+	if err == nil {
+		s.status, s.err = statusAt(step, at.Stepped().Move, handedOverIn(records))
+	}
+	return s
 }
 
 // handedOverIn: a task with these records has been handed over to the user, by
@@ -156,7 +164,7 @@ func (t Task) stepStatus() stepStatus {
 	if s.driven {
 		// Not kept with the rest: crew migrate changes it, and not the records.
 		if err := checkLedgerFormat(t.projectDir()); err != nil {
-			return stepStatus{true, Unknown, err}
+			return stepStatus{driven: true, status: Unknown, err: err}
 		}
 	}
 	return s
@@ -172,13 +180,13 @@ func readStepStatus(t Task) stepStatus {
 	case errors.Is(err, fs.ErrNotExist):
 		return stepStatus{}
 	case err != nil:
-		return stepStatus{true, Unknown, err}
+		return stepStatus{driven: true, status: Unknown, err: err}
 	case !bytes.Contains(b, []byte(`"stepped":`)):
 		return stepStatus{}
 	}
 	records, err := t.parseRecords(b)
 	if err != nil {
-		return stepStatus{true, Unknown, err}
+		return stepStatus{driven: true, status: Unknown, err: err}
 	}
 	return statusFromRecords(records)
 }

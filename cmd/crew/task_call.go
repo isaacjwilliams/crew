@@ -1,0 +1,105 @@
+package main
+
+// The call a driven task has open, as crew sees it from this machine. Whatever
+// asks whether a task's worker is running asks here.
+
+import (
+	"cmp"
+	"sync"
+	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
+	claudecode "github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
+)
+
+// A taskCall is the task's last call, while that has no end on record. The zero
+// one is of a task with no such call, or whose driver has left it.
+type taskCall struct {
+	state      callState
+	since      time.Time      // when it started
+	background backgroundWork // what still runs, once its turn has ended
+}
+
+type callState int
+
+const (
+	noCall     callState = iota
+	callAtWork           // it's running: its turn hasn't ended
+	callIdle             // its turn has ended, and its driver waits on what it left running
+	callUnseen           // it was made on another machine, so only that one can tell
+)
+
+// callUnseenHere is what crew says of a call it can't see.
+const callUnseenHere = "call can't be seen from this machine"
+
+// call is the call t has open. A driver holds its task's lock for as long as it
+// waits on a call, so when the lock is free, nobody waits on this one.
+func (c *Crew) call(t Task) taskCall {
+	open := t.stepStatus().openCall
+	switch {
+	case open == nil:
+		return taskCall{}
+	case open.Called().Host != c.Host:
+		return taskCall{state: callUnseen, since: open.At}
+	}
+	if lock, err := c.driverLock(t); err == nil {
+		lock.Close()
+		return taskCall{}
+	}
+	got := callsRead.of(driver{Crew: c, task: t}.spec(*open))
+	if !got.BetweenTurns() {
+		return taskCall{state: callAtWork, since: open.At}
+	}
+	idle := taskCall{state: callIdle, since: open.At}
+	for _, description := range got.Background() {
+		piece := backgroundPiece{description: cmp.Or(description, "work with no description")}
+		idle.background.running = append(idle.background.running, piece)
+	}
+	return idle
+}
+
+// tasksByCall groups every project's tasks by the state of their calls.
+func (c *Crew) tasksByCall() map[callState][]Task {
+	by := map[callState][]Task{}
+	for _, t := range c.tasks("") {
+		state := c.call(t).state
+		by[state] = append(by[state], t)
+	}
+	return by
+}
+
+// wording is what crew status says of the call in its worker column.
+func (call taskCall) wording() wording {
+	switch call.state {
+	case callAtWork:
+		return same("call running " + lasted(time.Since(call.since)))
+	case callIdle:
+		return shortened(call.background.idleText())
+	case callUnseen:
+		return shortened(callUnseenHere)
+	}
+	return wording{}
+}
+
+// callsRead keeps how far crew has read each open call's output, since the live
+// view asks every few seconds and an output grows to megabytes.
+var callsRead = callReads{read: map[string]*callOutput{}}
+
+type callReads struct {
+	mu   sync.Mutex
+	read map[string]*callOutput // by the output's path
+}
+
+// of is how far the call that runs as spec has got. When crew can't read the
+// output, as before the call has written any, that's as far as it had when last read.
+func (r *callReads) of(spec agent.Spec) agent.Progress {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	output, ok := r.read[spec.Output]
+	if !ok {
+		output = &callOutput{}
+		r.read[spec.Output] = output
+	}
+	output.readEvents(claudecode.New(claudecode.Config{}), spec)
+	return output.progress
+}
