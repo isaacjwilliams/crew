@@ -264,8 +264,7 @@ func splitRefusal(stderr string) (rest, why string) {
 }
 
 // tickRecords is the share of a tick that only records, for a task in flight,
-// paused or not: its PR's new comments, red CI and conflicts. None of it reads the
-// sessions.
+// paused or not: its PR's new comments, red CI and conflicts. It reads no sessions.
 func (c *Crew) tickRecords(p *Project, idx Branches, t Task, news *tickNews) {
 	id, st := t.ID(), t.Status()
 	if !st.InFlight() {

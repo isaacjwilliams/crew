@@ -235,8 +235,7 @@ func (r rebase) run(t Task, wt, tip string, onRebased func(rebased string) error
 // retargetRestacked points the PR of t, which a clean restack has just moved
 // to base, at base too. It lets go of the ledger lock while GitHub answers,
 // and returns holding it again, unless it fails because it couldn't take it
-// back. A retarget GitHub refused stays due, for the next crew restack to make, or
-// the task's driver.
+// back. A retarget GitHub refused stays due, for crew restack or the task's driver.
 func (c *Crew) retargetRestacked(p *Project, t Task, reason, base string) error {
 	c.commit("restack " + p.Name + "/" + t.ID())
 	// Whether the retarget was recorded makes no difference here: the restack
@@ -513,7 +512,7 @@ func (rs *Restack) recordSettled(t Task) error {
 //   - the cut base_sha moves from goes to the front of earlier_base_shas, for
 //     the evidence from before the move (workIn).
 //   - a retarget_sent naming the retarget this restack makes was an earlier
-//     restack session's, which didn't make it. It's cleared, so tick tries the
+//     restack session's, which didn't make it. It's cleared, so crew tries the
 //     retarget again until crew has made it.
 func restackKeys(ls []string, rs *Restack) [][2]string {
 	keys := [][2]string{{"base", rs.NewBase}, {"base_sha", rs.Onto}}

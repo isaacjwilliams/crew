@@ -121,8 +121,7 @@ func (t Task) SetStatus(s Status, by string) error {
 	return t.setStatus(string(s))
 }
 
-// endGoAhead ends the task's go-ahead, if it has one, as its status goes from ready
-// to s.
+// endGoAhead ends the task's go-ahead, if it has one, as it goes from ready to s.
 func (t Task) endGoAhead(s Status) error {
 	g := t.Get("go_ahead")
 	if g == "" {

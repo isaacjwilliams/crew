@@ -136,8 +136,7 @@ func TestReviewSendsNothingWhileClaudeCantListTheSessions(t *testing.T) {
 	}
 }
 
-// A driven task's round waits for its driver: a session started for it would work
-// beside the driver's call.
+// A session started for a driven task's round would work beside its driver's call.
 func TestSendBackAndReviewLeaveADrivenTasksRoundToItsDriver(t *testing.T) {
 	for name, c := range map[string]struct {
 		args []string

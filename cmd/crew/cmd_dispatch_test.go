@@ -403,8 +403,7 @@ func TestDispatchHoldsATaskBackWhileItsProjectIsAtAUsageLimit(t *testing.T) {
 	}
 }
 
-// Its checkout may not have finished, so the next dispatch makes the worktree anew
-// once crew cleanup has removed what's there.
+// Its checkout may not have finished, so dispatch waits for crew cleanup to remove it.
 func TestDispatchRefusesAWorktreeThatAStoppedDispatchLeft(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.readyTask(t)

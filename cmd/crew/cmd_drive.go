@@ -1,8 +1,7 @@
 package main
 
-// crew drive runs the driver of one task (driver.go). crew dispatch starts it in
-// the background, and so does crew tick, for each task that has a move to make
-// (driver_due.go).
+// crew drive runs the driver of one task (driver.go). crew dispatch starts it in the
+// background, and so does crew tick for each task with a move to make (driver_due.go).
 
 import (
 	"context"

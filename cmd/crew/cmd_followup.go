@@ -148,8 +148,8 @@ func (c *Crew) followupInWorktree(p *Project, t Task, by string, with followupWi
 	if err := c.lock(); err != nil {
 		return followupSent{}, err
 	}
-	// Again under the lock: a task merged or abandoned since crew tick looked at
-	// it, or while an earlier tick step read GitHub, keeps its worker stopped, and
+	// Again under the lock: a task merged or abandoned since the caller read
+	// it, by another crew command, keeps its worker stopped, and
 	// so does a pause. It reads the workers from the same listing, since listing
 	// them again would cost another claude agents call.
 	if err := c.followupRefusal(p, t, workers, noted); err != nil {
