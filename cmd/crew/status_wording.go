@@ -54,11 +54,12 @@ func forUser(text, words string) wording { return wording{text, usersWords.Rende
 // live view shows its sign.
 func standing(text string, s sign) wording { return wording{text, s.String()} }
 
-// shorterWords are the live view's words for a status or a worker's state
-// that has a shorter one saying as much, by the plain text's.
+// shorterWords are the live view's words for a status, a call or a goal lead's
+// state that has a shorter one saying as much, by the plain text's.
 var shorterWords = map[string]string{
 	string(AddressingFeedback): "feedback",
 	idleOnUnnamedWork:          "idle, bg work",
+	callUnseenHere:             "call unseen",
 }
 
 // shortened is s as the plain text words it, and as the live view does: in
@@ -97,6 +98,15 @@ func joinNotes(notes []wording) wording {
 		}
 	}
 	return wording{strings.Join(words, "  "), strings.Join(lives, " ")}
+}
+
+// lasted is how long something has gone on, as a person needs it: "<1m", then
+// "4m", "3h" or "2d".
+func lasted(d time.Duration) string {
+	if d < time.Minute {
+		return "<1m"
+	}
+	return roughly(d)
 }
 
 // ago is how long ago something happened, as a person needs it: "just now"

@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
 // reportTask writes a task file in a project of the ledger c is on, from front
@@ -138,13 +140,12 @@ func TestWaitingOnUserWording(t *testing.T) {
 // flight, seven ready to go and one parked; outside the goal, a stack, a draft
 // that folds and three open PRs, which GitHub can't be read for. q has a task
 // with an open question, an open PR, a finished task with an open question and a
-// memory suggestion. claude lists the goal's worker, w1, as working.
+// memory suggestion. The goal's task in flight has a call running.
 func statusLedger(t *testing.T) *Crew {
 	t.Helper()
 	onlyOnPath(t, "git")
 	t.Setenv("HOME", t.TempDir())
 	fakes := newFakes(t)
-	fakes.claude.Jobs = []fakeJob{{ID: "w1", State: "working", Open: true}}
 	fakes.gh.Down = true
 	c := &Crew{Home: t.TempDir(), Host: "here", Settings: Settings{"MAX_WORKERS": "3", "GOAL_MAX_IN_FLIGHT": "2"}, tools: tools{toolset: fakes}}
 	writeFile(t, c, "here\n", "host")
@@ -153,7 +154,7 @@ func statusLedger(t *testing.T) *Crew {
 	}
 	writeFile(t, c, "---\nid: 001-launch\nstatus: running\n---\n# launch\n\n## Log\n", "projects", "p", "goals", "001-launch.md")
 	goal := []string{"goal: 001-launch", "base: main"}
-	reportTask(t, c, "p", "001-in-flight", false, slices.Concat(goal, []string{"status: working", "worker_job: w1"})...)
+	runsACall(t, c, reportTask(t, c, "p", "001-in-flight", false, goal...), worker.Implementing{})
 	for i := 2; i <= 8; i++ {
 		reportTask(t, c, "p", fmt.Sprintf("%03d-next", i), false, slices.Concat(goal, []string{"status: ready"})...)
 	}
@@ -176,9 +177,9 @@ func statusLedger(t *testing.T) *Crew {
 func fakesOf(c *Crew) *fakes { return c.tools.toolset.(*fakes) }
 
 // readReport is the report crew status builds for the projects in scope, after
-// asking GitHub for their PRs, listing the workers and reading the branches.
+// asking GitHub for their PRs, listing the sessions and reading the branches.
 func readReport(c *Crew, inScope ...string) statusReport {
-	return buildReport(c, inScope, othersWaiting, false, statusReads{prs: c.readPRs(inScope), workers: c.listWorkers(), branches: c.readBranches(inScope)})
+	return buildReport(c, inScope, othersWaiting, false, statusReads{prs: c.readPRs(inScope), sessions: c.listSessions(), branches: c.readBranches(inScope)})
 }
 
 func rowIDs(rows []taskRow) []string {
@@ -204,8 +205,8 @@ func TestBuildReportGroupsAGoalsTasks(t *testing.T) {
 		t.Fatalf("goal groups = %v, want %v", kinds, want)
 	}
 	inFlight, next := g.Groups[0].Rows, g.Groups[1].Rows
-	if len(inFlight) != 1 || inFlight[0].Worker.ID != "w1" || inFlight[0].Number != 0 {
-		t.Errorf("in flight = %+v, want 001-in-flight with its worker and no number", inFlight)
+	if len(inFlight) != 1 || inFlight[0].Call.state != callAtWork || inFlight[0].Number != 0 {
+		t.Errorf("in flight = %+v, want 001-in-flight with its call running and no number", inFlight)
 	}
 	// The plain text lists only the first nextShown; the report has every one.
 	if len(next) != 7 || next[5].Task.ID() != "007-next" || next[5].Number != 6 {
@@ -346,7 +347,7 @@ func TestBuildReportGoesByOneRoundOfReads(t *testing.T) {
 	writeFile(t, c, "REPO="+repo+"\n", "projects", "p", "project.env") // so gh and git could be run for p's tasks
 	reportTask(t, c, "p", "011-child", false, "status: working", "base: agent/parent", "branch: agent/child")
 	calls := logCalls(t, fakesOf(c))
-	workers, branches := c.listWorkers(), c.readBranches([]string{"p"})
+	sessions, branches := c.listSessions(), c.readBranches([]string{"p"})
 	calls.skip(t)
 	// GitHub didn't answer for 013-risky's PR, answered for 014-later's, and
 	// wasn't asked for 015-earlier's.
@@ -356,7 +357,7 @@ func TestBuildReportGoesByOneRoundOfReads(t *testing.T) {
 	}}
 	for build := 1; build <= 2; build++ {
 		checks := map[string]string{}
-		for _, row := range buildReport(c, []string{"p"}, othersWaiting, false, statusReads{prs: prs, workers: workers, branches: branches}).Projects[0].Rows {
+		for _, row := range buildReport(c, []string{"p"}, othersWaiting, false, statusReads{prs: prs, sessions: sessions, branches: branches}).Projects[0].Rows {
 			if row.Merge != nil {
 				checks[row.Task.ID()] = row.Merge.wording().text
 			}

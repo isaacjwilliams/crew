@@ -20,6 +20,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
 // says is a line's fields, as the plain text has them, for a test that looks
@@ -40,7 +41,7 @@ func showsLive(l statusLine) string {
 // settings to read again.)
 func liveReport(c *Crew, scope string) statusReport {
 	feed := feedOf(c, scope, othersInFull, false)
-	r, _ := feed.build(statusReads{prs: feed.readPRs(), workers: feed.listWorkers(), branches: feed.readBranches()})
+	r, _ := feed.build(statusReads{prs: feed.readPRs(), sessions: feed.listSessions(), branches: feed.readBranches()})
 	return r
 }
 
@@ -453,7 +454,7 @@ func TestLiveStatusStaysUsableWhileItsFeedHangs(t *testing.T) {
 	feed := feedOf(c, "p", othersInFull, false)
 	build := feed.build
 	feed.pullLedger = func() { pulls.Add(1); <-hang }
-	feed.listWorkers = func() *workerList { listings.Add(1); <-hang; return nil }
+	feed.listSessions = func() *sessionList { listings.Add(1); <-hang; return nil }
 	feed.readBranches = func() branchReads { branchesRead.Add(1); <-hang; return nil }
 	feed.readPRs = func() prReads { reads.Add(1); <-hang; return nil }
 	feed.readTick = func() *tickRead { tickReads.Add(1); <-hang; return nil }
@@ -525,7 +526,7 @@ func TestLiveStatusKeepsBuildingWhileItsReadsHang(t *testing.T) {
 	defer close(hang)
 	feed := feedOf(c, "p", othersInFull, false)
 	feed.pullLedger = func() { <-hang }
-	feed.listWorkers = func() *workerList { <-hang; return nil }
+	feed.listSessions = func() *sessionList { <-hang; return nil }
 	feed.readBranches = func() branchReads { <-hang; return nil }
 	feed.readPRs = func() prReads { <-hang; return nil }
 	feed.readTick = func() *tickRead { <-hang; return nil }
@@ -636,7 +637,7 @@ func variedReport(t *testing.T) statusReport {
 	if inFlight.Task.ID() != "001-in-flight" {
 		t.Fatalf("the goal's first row is %s, want 001-in-flight", inFlight.Task.ID())
 	}
-	inFlight.Worker = Agent{ID: "w1", State: "working", PID: true, TurnEnded: true, Background: backgroundWork{running: commandsOnly("bin/rails server")}}
+	inFlight.Call = taskCall{state: callIdle, background: backgroundWork{running: commandsOnly("bin/rails server")}}
 	return r
 }
 
@@ -671,7 +672,7 @@ func crowdedReport(t *testing.T) statusReport {
 		feedback.Notes = append(feedback.Notes, forUser(fmt.Sprintf("question %d on the plan", i), fmt.Sprintf("q%d", i)))
 	}
 	inFlight := &p.Goals[0].Groups[0].Rows[0]
-	inFlight.Worker = Agent{ID: "w1", State: "working", PID: true, TurnEnded: true, Background: backgroundWork{running: commandsOnly("bin/rails server")}}
+	inFlight.Call = taskCall{state: callIdle, background: backgroundWork{running: commandsOnly("bin/rails server")}}
 	return r
 }
 
@@ -1023,21 +1024,14 @@ func TestLiveStatusQuietensOnlyTheQuietLines(t *testing.T) {
 	}
 }
 
-// markedReport is the every-note ledger's report, finished tasks and all, with
-// workers that say three of its tasks' workers are blocked on the user, with
-// the prompt they wait on or without, and one is working, and a done spike a
-// lead has dismissed.
+// markedReport is the every-note ledger's report, finished tasks and all, with a
+// task whose call is running and a done spike a lead has dismissed.
 func markedReport(t *testing.T) statusReport {
 	t.Helper()
 	c, reads := everyNoteLedger(t)
-	reportTask(t, c, "p", "401-blocked-on-a-prompt", false, "status: working", "worker_job: prompting")
-	reportTask(t, c, "p", "402-blocked", false, "status: working", "worker_job: stuck")
 	reportTask(t, c, "p", "403-merged-asks", true, "status: merged")
-	reportTask(t, c, "p", "404-working", false, "status: working", "worker_job: busy")
+	runsACall(t, c, reportTask(t, c, "p", "404-working", false), worker.Implementing{})
 	add(t, reportTask(t, c, "p", "405-spike-dismissed", false, "status: done", "kind: spike"), Record{Payload: &Dismissed{}})
-	reads.workers.agents = append(reads.workers.agents,
-		Agent{ID: "prompting", State: "blocked", WaitingFor: "Allow Bash?", PID: true},
-		Agent{ID: "stuck", State: "blocked", PID: true})
 	return buildReport(c, []string{"p"}, othersInFull, true, reads)
 }
 
@@ -1055,16 +1049,15 @@ func taskRowsOf(r statusReport) []taskRow {
 	return rows
 }
 
-// wantMark is the sign a task's row is marked with, as the text and the
-// workers' states say: a question, or a worker blocked on the user, asks for
-// an answer; a PR waiting on the user asks for a merge when its merge check
+// wantMark is the sign a task's row is marked with, as the text says: a question
+// asks for an answer; a PR waiting on the user asks for a merge when its merge check
 // says it can merge now, and for a review when it can't yet; a done spike
 // waiting on the user asks for its report to be read. A row that asks nothing
 // shows a space.
 func wantMark(r taskRow, says string) string {
 	waits := waitsOnUser(r.Task)
 	switch {
-	case waits && r.Task.MayHaveOpenQuestions() || r.Worker.State == "blocked":
+	case waits && r.Task.MayHaveOpenQuestions():
 		return answerSign.symbol
 	case waits && strings.Contains(says, "can merge"):
 		return mergeSign.symbol
@@ -1091,8 +1084,8 @@ func screenRows(t *testing.T, m *liveStatus, screen []string) map[string]string 
 	return rows
 }
 
-// Every row the text counts as waiting on the user, and every row whose worker
-// is blocked on them, is marked at the screen's left edge, and no other row is.
+// Every row the text counts as waiting on the user is marked at the screen's left
+// edge, and no other row is.
 // A PR that can merge now is marked apart from one that can't yet, with colour
 // and without it.
 func TestLiveStatusMarksWhatWaitsOnTheUser(t *testing.T) {
@@ -1114,7 +1107,6 @@ func TestLiveStatusMarksWhatWaitsOnTheUser(t *testing.T) {
 		for id, want := range map[string]string{
 			"101-merge-now": mergeSign.symbol, "106-ci-running": reviewSign.symbol,
 			"120-asks": answerSign.symbol, "210-asks": answerSign.symbol,
-			"401-blocked-on-a-prompt": answerSign.symbol, "402-blocked": answerSign.symbol,
 			"403-merged-asks": " ", "404-working": " ",
 			"222-spike-done": readSign.symbol, "405-spike-dismissed": " ",
 		} {
@@ -1279,31 +1271,29 @@ func TestLiveStatusMarksWithoutColour(t *testing.T) {
 }
 
 // A folded project's line is marked exactly when something in it waits on the
-// user: a row the text counts, a worker blocked on them, or memory suggestions
-// alone. Its words stay the text's.
+// user: a row the text counts, or memory suggestions alone. Its words stay the text's.
 func TestLiveStatusMarksAFoldedProjectThatWaitsOnTheUser(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	c := &Crew{Home: t.TempDir(), Host: "here", Settings: Settings{"MAX_WORKERS": "3"}}
 	writeFile(t, c, "here\n", "host")
-	for _, p := range []string{"home", "pr", "question", "blocked", "memory", "spike", "quiet"} {
+	for _, p := range []string{"home", "pr", "question", "memory", "spike", "quiet"} {
 		writeFile(t, c, "", "projects", p, "project.env")
 	}
 	reportTask(t, c, "home", "001-home", false, "status: working")
 	reportTask(t, c, "pr", "001-pr", false, "status: pr-open", "risk: low")
 	reportTask(t, c, "question", "001-asks", true, "status: draft")
-	reportTask(t, c, "blocked", "001-blocked", false, "status: working", "worker_job: stuck")
 	suggestFact(t, c, "memory", "A")
 	reportTask(t, c, "spike", "001-done", false, "status: done", "kind: spike")
-	reportTask(t, c, "quiet", "001-working", false, "status: working", "worker_job: busy")
+	runsACall(t, c, reportTask(t, c, "quiet", "001-working", false), worker.Implementing{})
 	reportTask(t, c, "quiet", "002-merged-asks", true, "status: merged")
 	add(t, reportTask(t, c, "quiet", "003-spike-dismissed", false, "status: done", "kind: spike"), Record{Payload: &Dismissed{}})
-	reads := statusReads{workers: &workerList{agents: Agents{{ID: "stuck", State: "blocked", PID: true}, {ID: "busy", State: "working", PID: true}}}}
+	reads := statusReads{sessions: &sessionList{}}
 
 	m := liveOn(buildReport(c, []string{"home"}, othersInFull, false, reads))
 	rows := screenRows(t, m, screen(m))
 	text := strings.Split(plainText(buildReport(c, []string{"home"}, othersWaiting, false, reads)), "\n")
 	for project, want := range map[string]string{
-		"pr": reviewSign.symbol, "question": answerSign.symbol, "blocked": answerSign.symbol,
+		"pr": reviewSign.symbol, "question": answerSign.symbol,
 		"memory": answerSign.symbol, "spike": readSign.symbol, "quiet": " ",
 	} {
 		key := "project " + project
@@ -1312,7 +1302,7 @@ func TestLiveStatusMarksAFoldedProjectThatWaitsOnTheUser(t *testing.T) {
 		}
 		head := m.shown[m.indexOf(key)].head
 		inText := slices.ContainsFunc(text, func(l string) bool { return strings.TrimSpace(l) == head })
-		if counted := project != "blocked" && project != "quiet"; counted != inText || !counted && head != project {
+		if counted := project != "quiet"; counted != inText || !counted && head != project {
 			t.Errorf("%s's folded line says %q; want the text's line for it, or its name if the text counts nothing in it", project, head)
 		}
 	}
@@ -1418,14 +1408,16 @@ func TestLiveStatusCountsEachProjectAboveTheProjects(t *testing.T) {
 func TestLiveStatusShortensWordsThePlainTextKeeps(t *testing.T) {
 	r := variedReport(t)
 	p := &r.Projects[slices.IndexFunc(r.Projects, func(p projectReport) bool { return p.Name == "p" })]
-	p.Goals[0].Groups[0].Rows[0].Worker = Agent{ID: "w1", State: "working", PID: true, TurnEnded: true}
+	p.Goals[0].Lead = Agent{ID: "g1", State: "working", PID: true, TurnEnded: true}
+	p.Goals[0].Groups[0].Rows[0].Call = taskCall{state: callUnseen}
 	m := liveOn(r)
 	openAll(m)
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 60})
 	text := plainText(r)
 	for _, c := range []struct{ id, plain, live string }{
 		{"016-feedback", "addressing-feedback", "feedback"},
-		{"001-in-flight", "idle, background task running", "idle, bg work"},
+		{"goal 001-launch", "idle, background task running", "idle, bg work"},
+		{"001-in-flight", "call can't be seen from this machine", "call unseen"},
 	} {
 		l := m.shown[lineOf(m, c.id)]
 		if got := cellsOf(m.table, l.drawn); !slices.Contains(got, c.live) {
@@ -1579,7 +1571,7 @@ func TestLiveStatusNamesAnUndescribedCommandByItsSummaryOnceItsIn(t *testing.T) 
 		{"claude never answers", "", false, firstLine},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c := statusLedger(t)
+			c := fullStatusLedger(t)
 			waitsInTheBackground(t, c, undescribed("b1", heredocCommand)+background("b2", "Serve the app")+turnEnd)
 			f := fakesOf(c)
 			f.claude.StreamSays = tc.says
@@ -1612,10 +1604,10 @@ func TestLiveStatusNamesAnUndescribedCommandByItsSummaryOnceItsIn(t *testing.T) 
 	}
 }
 
-// workersOnlyFeed is the live view's feed for c's project, with its reads
-// other than the workers' left hanging, so only the report's builds and the
+// sessionsOnlyFeed is the live view's feed for c's project, with its reads
+// other than the sessions' left hanging, so only the report's builds and the
 // summaries come in.
-func workersOnlyFeed(t *testing.T, c *Crew) statusFeed {
+func sessionsOnlyFeed(t *testing.T, c *Crew) statusFeed {
 	t.Helper()
 	hang := make(chan struct{})
 	t.Cleanup(func() { close(hang) })
@@ -1627,29 +1619,29 @@ func workersOnlyFeed(t *testing.T, c *Crew) statusFeed {
 	return feed
 }
 
-// openOnTheWork opens the live view on c's report, fed only the workers' reads,
-// with the cursor on the task whose worker waits on background work.
+// openOnTheWork opens the live view on c's report, fed only the sessions' reads,
+// with the cursor on the goal whose lead waits on background work.
 func openOnTheWork(t *testing.T, c *Crew) (*liveStatus, chan tea.Msg) {
 	t.Helper()
-	feed := workersOnlyFeed(t, c)
+	feed := sessionsOnlyFeed(t, c)
 	m := newLiveStatus(feed)
 	m.now = func() time.Time { return tenOClock }
 	m.Update(tea.WindowSizeMsg{Width: 160, Height: 40})
 	msgs := make(chan tea.Msg, 16)
 	inBackground(m.Init(), msgs)
 	until(t, m, msgs, func(tea.Msg) bool {
-		i := lineOf(m, "001-in-flight")
+		i := lineOf(m, "goal 001-launch")
 		return i >= 0 && len(m.shown[i].background) > 0
 	})
 	openAll(m)
-	goTo(t, m, "001-in-flight")
+	goTo(t, m, "goal 001-launch")
 	return m, msgs
 }
 
 // A summary call that never ends doesn't hold back the report: it still
 // refreshes.
 func TestLiveStatusRefreshesWhileASummaryCallHangs(t *testing.T) {
-	c := statusLedger(t)
+	c := fullStatusLedger(t)
 	waitsInTheBackground(t, c, undescribed("b1", heredocCommand)+turnEnd)
 	hang := make(chan struct{})
 	t.Cleanup(func() { close(hang) })
@@ -1698,9 +1690,9 @@ func TestRunViewBeatsAsTimePasses(t *testing.T) {
 // Quitting the view ends a summary call that hangs: crew status returns only
 // once the call has ended, so no claude process outlives the view.
 func TestQuittingTheLiveViewEndsItsSummaryCalls(t *testing.T) {
-	c := statusLedger(t)
+	c := fullStatusLedger(t)
 	waitsInTheBackground(t, c, undescribed("b1", heredocCommand)+turnEnd)
-	feed := workersOnlyFeed(t, c)
+	feed := sessionsOnlyFeed(t, c)
 	asked := make(chan struct{})
 	ended := false
 	feed.summarize = func(ctx context.Context, command string) string {
@@ -1736,7 +1728,7 @@ func TestLiveStatusKeepsATimedOutGitCallOffTheScreen(t *testing.T) {
 	// a fetch's limit, shorter here, would stop it too soon.
 	shorten(t, &gitHookLimit, 300*time.Millisecond)
 	shorten(t, &gitFetchLimit, 50*time.Millisecond)
-	feed := workersOnlyFeed(t, c)
+	feed := sessionsOnlyFeed(t, c)
 	pull := feedOf(c, "p", othersInFull, false).pullLedger // the view's own
 	pulled := make(chan time.Duration)
 	feed.pullLedger = func() {
@@ -1792,7 +1784,7 @@ func TestLiveStatusPullsALedgerSlowerThanPlainStatusWaitsFor(t *testing.T) {
 	other.git("push", "-q", "origin", "main")
 	fetchStarted, release := holdEachFetch(t, c.Home)
 
-	feed := workersOnlyFeed(t, c)
+	feed := sessionsOnlyFeed(t, c)
 	feed.pullLedger = feedOf(c, "p", othersInFull, false).pullLedger // the view's own
 	m := newLiveStatus(feed)
 	m.now = func() time.Time { return tenOClock }
@@ -1822,7 +1814,7 @@ func TestLiveStatusPullsALedgerSlowerThanPlainStatusWaitsFor(t *testing.T) {
 // The view asks for each undescribed command's summary once, however many
 // reports have it, even when none comes, and never for a described one.
 func TestLiveStatusAsksForEachUndescribedCommandsSummaryOnce(t *testing.T) {
-	c := statusLedger(t)
+	c := fullStatusLedger(t)
 	waitsInTheBackground(t, c, undescribed("b1", heredocCommand)+background("b2", "Serve the app")+turnEnd)
 	feed := feedOf(c, "p", othersInFull, false)
 	var asked []string
@@ -1883,6 +1875,7 @@ func TestLiveStatusShowsEveryFieldAtAnyWidth(t *testing.T) {
 		"        001-in-flight",
 		"          status: working",
 		"          worker: idle, 1 bg task",
+		"          notes: implementing, <1m",
 	}) {
 		t.Errorf("at width 60, 001-in-flight's card is %q", got)
 	}
@@ -2596,7 +2589,7 @@ func TestLiveStatusReportNeverMovesTheScreen(t *testing.T) {
 				case "above":
 					cursor = m.lineAt(m.top) - 2
 				case "on":
-					cursor = m.lineAt(m.top+m.bodyHeight()/2) + 1
+					cursor = m.lineAt(m.top + m.bodyHeight()/2)
 				case "below":
 					cursor = m.lineAt(m.top+m.bodyHeight()) + 2
 				}
@@ -2943,15 +2936,16 @@ func newLiveCrew(t *testing.T) liveCrew {
 	l := liveCrew{Crew: c, repo: stackRepo(t, "agent/lower", "agent/upper", "agent/top", "agent/moved", "agent/old", "agent/ready"), fakes: fakesOf(c)}
 	l.calls = logCalls(t, l.fakes)
 	writeFile(t, c, "REPO="+l.repo+"\n", "projects", "p", "project.env")
-	l.listWorkers("idle")
-	reportTask(t, c, "p", "020-lower", false, "status: working", "base: main", "branch: agent/lower", "worker_job: w20")
+	writeFile(t, c, "---\nid: 001-launch\nstatus: running\nlead_job: g1\n---\n# launch\n\n## Log\n", "projects", "p", "goals", "001-launch.md")
+	l.leadIs("idle")
+	reportTask(t, c, "p", "020-lower", false, "status: working", "base: main", "branch: agent/lower")
 	reportTask(t, c, "p", "021-upper", false, "status: working", "base: agent/lower", "branch: agent/upper")
 	reportTask(t, c, "p", "022-top", false, "status: pr-open", "base: agent/upper", "branch: agent/top",
 		"pr: https://github.com/o/r/pull/22", "pr_state: open", "pr_base: agent/upper")
 	reportTask(t, c, "p", "023-moved", false, "status: working", "base: main", "branch: agent/moved",
 		"pr: https://github.com/o/r/pull/23", "pr_state: open", "pr_base: agent/old")
 	reportTask(t, c, "p", "024-ready", false, "status: pr-open", "risk: low", "base: main", "branch: agent/ready",
-		"pr: https://github.com/o/r/pull/24", "pr_state: open", "pr_base: main", "worker_job: w24")
+		"pr: https://github.com/o/r/pull/24", "pr_state: open", "pr_base: main")
 	openPRs(c)
 	return l
 }
@@ -2972,12 +2966,9 @@ func openPRs(c *Crew) {
 	})
 }
 
-// listWorkers has claude agents list the workers w1 and w20 as working, and
-// w24, 024-ready's worker, in the state given.
-func (l liveCrew) listWorkers(w24 string) {
-	l.fakes.change(func() {
-		l.fakes.claude.Jobs = []fakeJob{{ID: "w1", State: "working", Open: true}, {ID: "w20", State: "working", Open: true}, {ID: "w24", State: w24, Open: true}}
-	})
+// leadIs has claude agents list the lead of p's goal in the state given.
+func (l liveCrew) leadIs(state string) {
+	l.fakes.change(func() { l.fakes.claude.Jobs = []fakeJob{{ID: "g1", State: state, Open: true}} })
 }
 
 // listingFails has claude agents fail, or answer again.
@@ -2998,7 +2989,7 @@ func (l liveCrew) moveOn(t *testing.T, branch string) string {
 // The calls a second of the live view made, counted by what they read.
 type liveCalls struct{ builds, listings, branchCalls, ghCalls, pulls int }
 
-// countCalls sorts calls by what they read: the workers, p's branches, GitHub,
+// countCalls sorts calls by what they read: the sessions, p's branches, GitHub,
 // or the ledger.
 func (l liveCrew) countCalls(calls []string) liveCalls {
 	var n liveCalls
@@ -3029,10 +3020,10 @@ func secondsWhen(seconds []liveCalls, holds func(liveCalls) bool) []time.Duratio
 }
 
 // For a minute, with a task file changing every few seconds, the live view
-// lists the workers and reads the tasks' branches every 15 seconds, however
+// lists the sessions and reads the tasks' branches every 15 seconds, however
 // often it builds. GitHub is read every 30 seconds and the ledger pulled every
 // minute.
-func TestLiveStatusListsWorkersAndReadsBranchesWhenDue(t *testing.T) {
+func TestLiveStatusListsSessionsAndReadsBranchesWhenDue(t *testing.T) {
 	l := newLiveCrew(t)
 	writeFile(t, l.Crew, "laptop\n", "host") // another machine runs the crew, so the ledger is pulled
 	g := gitRepo{t, l.Home}
@@ -3068,7 +3059,7 @@ func TestLiveStatusListsWorkersAndReadsBranchesWhenDue(t *testing.T) {
 	branchesRead := secondsWhen(seconds, func(n liveCalls) bool { return n.branchCalls > 0 })
 	gitHubRead := secondsWhen(seconds, func(n liveCalls) bool { return n.ghCalls > 0 })
 	pulled := secondsWhen(seconds, func(n liveCalls) bool { return n.pulls > 0 })
-	t.Logf("built in %d seconds; listed the workers at %v; read the branches at %v, %d git calls a read; read GitHub at %v; pulled at %v",
+	t.Logf("built in %d seconds; listed the sessions at %v; read the branches at %v, %d git calls a read; read GitHub at %v; pulled at %v",
 		len(built), listed, branchesRead, oneRead, gitHubRead, pulled)
 
 	s := time.Second
@@ -3078,11 +3069,11 @@ func TestLiveStatusListsWorkersAndReadsBranchesWhenDue(t *testing.T) {
 	}
 	for i, n := range seconds {
 		if n.listings > 1 || n.branchCalls > oneRead {
-			t.Errorf("at %ds, the view listed the workers %d times and ran git %d times in the clone, want once and one read's %d at most", i, n.listings, n.branchCalls, oneRead)
+			t.Errorf("at %ds, the view listed the sessions %d times and ran git %d times in the clone, want once and one read's %d at most", i, n.listings, n.branchCalls, oneRead)
 		}
 	}
 	if !slices.Equal(listed, every15s) {
-		t.Errorf("the workers were listed at %v, want every 15s", listed)
+		t.Errorf("the sessions were listed at %v, want every 15s", listed)
 	}
 	if !slices.Equal(branchesRead, every15s) {
 		t.Errorf("the branches were read at %v, want every 15s", branchesRead)
@@ -3133,8 +3124,8 @@ func (r *liveRun) fields(id string) []string {
 // says is what the view shows of a task after its ID, its fields joined.
 func (r *liveRun) says(id string) string { return strings.Join(r.fields(id), "  ") }
 
-// A change to a task file shows with the next build, within 3 seconds, and
-// the view lists no workers and reads no branches to show it.
+// A change to a task, or a call that starts, shows with the next build, within 3
+// seconds, and the view lists no sessions and reads no branches to show it.
 func TestLiveStatusShowsALedgerChangeWithoutReadingAgain(t *testing.T) {
 	l := newLiveCrew(t)
 	run := newLiveRun(feedOf(l.Crew, "p", othersInFull, false))
@@ -3142,11 +3133,16 @@ func TestLiveStatusShowsALedgerChangeWithoutReadingAgain(t *testing.T) {
 		run.second()
 	}
 	l.calls.skip(t)
-	reportTask(t, l.Crew, "p", "020-lower", false, "status: needs-input", "base: main", "branch: agent/lower", "worker_job: w20")
-	reportTask(t, l.Crew, "p", "024-ready", true, "status: pr-open", "risk: low", "base: main", "branch: agent/ready",
-		"pr: https://github.com/o/r/pull/24", "pr_state: open", "pr_base: main", "worker_job: w24")
+	reportTask(t, l.Crew, "p", "020-lower", false, "status: needs-input", "base: main", "branch: agent/lower")
+	ready := reportTask(t, l.Crew, "p", "024-ready", true, "status: pr-open", "risk: low", "base: main", "branch: agent/ready",
+		"pr: https://github.com/o/r/pull/24", "pr_state: open", "pr_base: main")
+	runsACall(t, l.Crew, ready, worker.WithUser{})
 	changed := run.open()
-	for run.fields("020-lower")[statusField] != "needs-input" || !strings.Contains(run.says("024-ready"), "1 open question(s)") {
+	shown := func() bool {
+		return run.fields("020-lower")[statusField] == "needs-input" && strings.HasPrefix(run.fields("024-ready")[workerField], "call running") &&
+			strings.Contains(run.says("024-ready"), "1 open question(s)")
+	}
+	for !shown() {
 		if run.open()-changed == 3*time.Second {
 			t.Fatalf("3s after the ledger changed, the view shows 020-lower %q and 024-ready %q", run.says("020-lower"), run.says("024-ready"))
 		}
@@ -3157,48 +3153,48 @@ func TestLiveStatusShowsALedgerChangeWithoutReadingAgain(t *testing.T) {
 	}
 }
 
-// A worker's change of state, and a restack becoming needed, show within 15
+// A goal lead's change of state, and a restack becoming needed, show within 15
 // seconds. After r, they show as soon as the reads it starts come back.
-func TestLiveStatusShowsWorkersAndRestacksWithin15Seconds(t *testing.T) {
+func TestLiveStatusShowsGoalLeadsAndRestacksWithin15Seconds(t *testing.T) {
 	l := newLiveCrew(t)
 	run := newLiveRun(feedOf(l.Crew, "p", othersInFull, false))
 	for range 5 {
 		run.second()
 	}
-	// 024-ready's worker starts on a round, and 020-lower's branch moves on
-	// under 021-upper.
-	l.listWorkers("working")
+	// The goal's lead starts a turn, and 020-lower's branch moves on under
+	// 021-upper.
+	l.leadIs("working")
 	lowerWas := l.moveOn(t, "agent/lower")
 	for range 15 {
 		run.second()
 	}
-	if got := run.fields("024-ready"); got[workerField] != "working" || !strings.HasPrefix(got[notesField], "not yet: worker busy") {
-		t.Errorf("15s after its worker started, 024-ready shows %q", got)
+	if got := run.fields("goal 001-launch")[workerField]; got != "working" {
+		t.Errorf("15s after its lead started a turn, the goal shows it as %q", got)
 	}
 	if got := run.says("021-upper"); !strings.Contains(got, "needs restack: 020-lower moved") {
 		t.Errorf("15s after 020-lower moved on, 021-upper shows %q", got)
 	}
 
 	// Both go back; r shows it at once.
-	l.listWorkers("idle")
+	l.leadIs("idle")
 	gitRepo{t, l.repo}.git("update-ref", "refs/remotes/origin/agent/lower", lowerWas)
 	settle(run.m, press(run.m, "r"))
-	if got := run.fields("024-ready"); got[workerField] != "idle" || !strings.HasPrefix(got[notesField], "can merge") {
-		t.Errorf("after r, with its worker idle, 024-ready shows %q", got)
+	if got := run.fields("goal 001-launch")[workerField]; got != "idle" {
+		t.Errorf("after r, with its lead idle, the goal shows it as %q", got)
 	}
 	if got := run.says("021-upper"); strings.Contains(got, "needs restack") {
 		t.Errorf("after r, with 020-lower back where it was, 021-upper shows %q", got)
 	}
 }
 
-// Until the workers are first listed and the branches first read, the view
+// Until the sessions are first listed and the branches first read, the view
 // claims nothing they could contradict.
 func TestLiveStatusClaimsNothingBeforeTheFirstReads(t *testing.T) {
 	l := newLiveCrew(t)
 	hold := make(chan struct{})
 	feed := feedOf(l.Crew, "p", othersInFull, false)
-	listWorkers, readBranches := feed.listWorkers, feed.readBranches
-	feed.listWorkers = func() *workerList { <-hold; return listWorkers() }
+	listSessions, readBranches := feed.listSessions, feed.readBranches
+	feed.listSessions = func() *sessionList { <-hold; return listSessions() }
 	feed.readBranches = func() branchReads { <-hold; return readBranches() }
 	m := newLiveStatus(feed)
 	m.now = func() time.Time { return tenOClock }
@@ -3214,18 +3210,8 @@ func TestLiveStatusClaimsNothingBeforeTheFirstReads(t *testing.T) {
 	}
 
 	openAll(m)
-	for _, line := range m.shown {
-		if strings.Contains(says(line.statusLine), "can merge") {
-			t.Errorf("before the first listing, %s says %q", line.head, says(line.statusLine))
-		}
-	}
-	if got := m.shown[0].head; got != "workers running: not listed yet" {
-		t.Errorf("before the first listing, the workers line is %q", got)
-	}
-	for _, id := range []string{"001-in-flight", "020-lower", "024-ready"} {
-		if got := lineOf(m, id); got < 0 || m.shown[got].fields[workerField].text != "not listed yet" {
-			t.Errorf("before the first listing, %s's worker isn't said to be not listed yet", id)
-		}
+	if got := lineOf(m, "goal 001-launch"); got < 0 || m.shown[got].fields[workerField].text != "not listed yet" {
+		t.Error("before the first listing, the goal's lead isn't said to be not listed yet")
 	}
 	for _, id := range []string{"021-upper", "023-moved"} {
 		if got := lineOf(m, id); got < 0 || !strings.Contains(says(m.shown[got].statusLine), "branches not read yet") {
@@ -3239,14 +3225,14 @@ func TestLiveStatusClaimsNothingBeforeTheFirstReads(t *testing.T) {
 
 	close(hold) // the reads come back, and with them what they say
 	shows := func(id string) string { return says(m.shown[lineOf(m, id)].statusLine) }
-	for !strings.Contains(shows("024-ready"), "can merge") || !strings.Contains(shows("023-moved"), "PR targets agent/old, not main") {
+	for !strings.Contains(shows("goal 001-launch"), "idle") || !strings.Contains(shows("023-moved"), "PR targets agent/old, not main") {
 		handle()
 	}
 }
 
-// When listing the workers starts failing, the build after says so, and no
-// row says can merge until a listing succeeds again.
-func TestLiveStatusSaysWhenTheWorkersCouldntBeListed(t *testing.T) {
+// When listing the sessions starts failing, the build after says that the goal's
+// lead is unknown, until a listing succeeds again.
+func TestLiveStatusSaysWhenTheGoalLeadsCouldntBeListed(t *testing.T) {
 	l := newLiveCrew(t)
 	run := newLiveRun(feedOf(l.Crew, "p", othersInFull, false))
 	for run.open() < 60*time.Second {
@@ -3259,12 +3245,12 @@ func TestLiveStatusSaysWhenTheWorkersCouldntBeListed(t *testing.T) {
 		}
 		// The listings at 30s fails; the one at 45s succeeds.
 		failed := run.open() >= 30*time.Second && run.open() < 45*time.Second
-		got := run.says("024-ready")
-		if failed && (!strings.Contains(got, "workers couldn't be listed") || strings.Contains(got, "can merge")) {
-			t.Errorf("at %v, after a listing failed, 024-ready shows %q", run.open(), got)
+		want := "idle"
+		if failed {
+			want = "unknown"
 		}
-		if !failed && !strings.Contains(got, "can merge") {
-			t.Errorf("at %v, after a listing succeeded, 024-ready shows %q", run.open(), got)
+		if got := run.fields("goal 001-launch")[workerField]; got != want {
+			t.Errorf("at %v, the goal's lead shows as %q, want %q", run.open(), got, want)
 		}
 	}
 }
@@ -3274,7 +3260,7 @@ func TestLiveStatusSaysWhenTheWorkersCouldntBeListed(t *testing.T) {
 func tickFeed(r statusReport, readTick func() (tickService, error)) statusFeed {
 	return statusFeed{
 		pullLedger:   func() {},
-		listWorkers:  func() *workerList { return nil },
+		listSessions: func() *sessionList { return nil },
 		readBranches: func() branchReads { return nil },
 		readPRs:      func() prReads { return nil },
 		readTick: func() *tickRead {
@@ -3560,7 +3546,7 @@ func TestLiveStatusSaysWhyItShowedNoTaskAboveTheBar(t *testing.T) {
 			t.Run(fmt.Sprintf("%s at %d rows", c.name, height), func(t *testing.T) {
 				m, handed, _ := pagerView(t)
 				t.Setenv("PAGER", c.pager)
-				m.Update(tea.WindowSizeMsg{Width: 80, Height: height})
+				m.Update(tea.WindowSizeMsg{Width: 100, Height: height})
 				// From the top, the cursor's line is the last the body shows.
 				press(m, "home")
 				goTo(t, m, c.line)
@@ -3654,7 +3640,7 @@ func actionsLedger(t *testing.T) *Crew {
 	t.Helper()
 	c := fullStatusLedger(t)
 	goal := []string{"goal: 001-launch", "base: main"}
-	reportTask(t, c, "p", "001-in-flight", false, slices.Concat(goal, []string{"status: working", "worker_job: w1", "pr: https://github.com/o/r/pull/31"})...)
+	reportTask(t, c, "p", "001-in-flight", false, slices.Concat(goal, []string{"pr: https://github.com/o/r/pull/31"})...)
 	reportTask(t, c, "p", "007-next", false, slices.Concat(goal, []string{"status: ready", "pr: https://github.com/o/r/pull/37"})...)
 	reportTask(t, c, "p", "011-child", true, "status: draft", "base: agent/parent", "branch: agent/child", "pr: https://github.com/o/r/pull/41")
 	reportTask(t, c, "p", "016-draft", false, "status: draft", "base: main", "branch: agent/draft")

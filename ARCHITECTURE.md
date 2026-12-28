@@ -40,7 +40,7 @@ Fewest elements comes last, so each piece a split adds has to pay for itself by 
 4. **Judgment goes in at the objective, before the code.** The lead's intake produces a brief the user approves before any code is written: one objective a single task can reach, the gates that show it's met, the facts a worker needs, and a size estimate. It says nothing about how to meet the objective. The design is the worker's, held to crew's own standard, XP's simple design. The lead's intake and the brief reviewer state it for splits, and the review rubric applies it. The worker also follows the project's rules (AGENTS.md, the user's CLAUDE.md, these principles), and automated review applies all of it before the user reads the diff. A gate measures the objective, never a way to it, so no gate stands between a worker and a better design. `crew ready` refuses a brief that says how, and `crew dispatch` one readied before briefs left that out.
    - **Goal tasks are the exception.** For the tasks of a goal the user started, the brief review and the goal lead stand in for the user's approval of the brief, so the user's judgment reaches the work at the PR instead. A wrong objective there costs a PR the user closes, not a brief the user fixes. Parking keeps the decisions that are expensive to undo with the user: anything irreversible, anything outside the goal, and any brief-review finding the goal lead can't settle with confidence.
 5. **Throughput is capped by review capacity.**
-   - `MAX_WORKERS` limits concurrent sessions.
+   - `MAX_WORKERS` limits how many tasks have a call running when another is dispatched.
    - A goal's `max_in_flight` (`GOAL_MAX_IN_FLIGHT` unless set) limits its dispatched-but-unmerged tasks, including open PRs and every task of a stack. Goals are where work outruns review: a goal lead readies tasks with nobody watching, and a stack it builds on a wrong turn has to be undone PR by PR. The lead's own tasks need no such cap, since the user approves each dispatch.
    - `crew dispatch` enforces both under the ledger lock.
 6. **The user is the only one who merges.**
@@ -102,7 +102,7 @@ A resumed session keeps the instructions and settings it started with. A session
 
 crew never resumes a session whose process is still open and busy, and never starts a fresh one beside it: a resume would start a copy, and a fresh session would work beside the old one in the same directory.
 
-A failed listing of the sessions is never read as nothing running. When `claude agents` fails, or lists what crew can't read, no command starts, resumes, stops or removes a session, removes a worktree or counts the workers by it: each says the listing failed and changes nothing. `crew status` says the count of workers is unknown.
+A failed listing of the sessions is never read as nothing running. When `claude agents` fails, or lists what crew can't read, no command starts, resumes, stops or removes a session, or removes a worktree by it: each says the listing failed and changes nothing. `crew status` says the goal leads' state is unknown.
 
 ### The write guard
 
@@ -230,7 +230,7 @@ It starts with two gates, run in its own process because they decide whether the
 
 **A tick has 30 minutes.** One still running then, its steps waiting on calls that keep timing out say, ends its steps and calls, says which, and exits 1, so the next tick starts on time rather than finding the lock held. Each step is a call with 10 seconds before KILL: it takes the TERM to end its own calls, each by its own limit's rules. They run in sessions of their own, so a daemon a launch started outlives it, with the workers under it. systemd stops a tick 5 minutes later in case crew can't, with a TERM crew takes the same way. launchd has no such limit, so on a Mac crew's own is the only one.
 
-**A failed listing of the sessions holds back what goes by them** (see [Sessions](#sessions)): the tick still syncs, rebuilds the MCP servers' files and records comments, red CI and conflicts as rounds, and says for each project that it sent, cleaned up, marked and dispatched nothing, and why. A machine standing down still stands down, and warns that it stopped none of its sessions.
+**A failed listing of the sessions holds back what goes by them** (see [Sessions](#sessions)): the tick still syncs, rebuilds the MCP servers' files and records comments, red CI and conflicts as rounds, and says for each project that it sent goal leads nothing, cleaned up nothing and closed no goal, and why. Dispatch goes on: it counts the calls running from the records. A machine standing down still stands down, and warns that it stopped none of its sessions.
 
 ### What the lead hears
 

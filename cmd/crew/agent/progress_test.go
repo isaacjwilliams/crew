@@ -1,6 +1,9 @@
 package agent
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 // A call's input can close once a turn has ended, with no background work
 // running and no message queued. The call is done once no turn
@@ -66,6 +69,18 @@ func TestACallsProgressSaysWhenItIsBetweenTurns(t *testing.T) {
 		}
 		if p.BetweenTurns() != tc.want {
 			t.Errorf("%s: between turns is %v, want %v", name, p.BetweenTurns(), tc.want)
+		}
+	}
+}
+
+// The background work that runs is what the last event about it names, so work that
+// has ended goes.
+func TestACallsProgressHasTheBackgroundWorkThatRuns(t *testing.T) {
+	var p Progress
+	for _, running := range [][]string{{"Serve the app", "Run the tests"}, {"Serve the app"}, nil} {
+		p.Add(Background{Running: running})
+		if got := p.Background(); !slices.Equal(got, running) {
+			t.Errorf("the background work is %q, want %q", got, running)
 		}
 	}
 }

@@ -63,7 +63,7 @@ func (m mergeCheck) wording() wording {
 // mergeCheck works out whether a pr-open task's PR can merge now, from the PR as
 // GitHub had it when crew last asked (prs), or as crew sync last recorded it when
 // GitHub didn't answer. It's nil for a task that isn't pr-open.
-func (s *statusView) mergeCheck(t Task, worker Agent) *mergeCheck {
+func (s *statusView) mergeCheck(t Task, call taskCall) *mergeCheck {
 	if t.Status() != PROpen {
 		return nil
 	}
@@ -89,6 +89,9 @@ func (s *statusView) mergeCheck(t Task, worker Agent) *mergeCheck {
 	branches, known := s.branchesOf(t)
 	retarget := s.branches.offBaseReason(t, pr.Base)
 	defaultBranch := s.settings["DEFAULT_BRANCH"]
+	// On a machine that doesn't run the crew, the worker may have started a call
+	// that isn't in the ledger here yet, even just after a pull.
+	unseen := call.state == callUnseen || s.holder() != s.Host
 	unsent := unsentRounds(t)
 	questions := questionsNote(t)
 	reviews, reviewsUnread := t.AutomatedReviews()
@@ -103,7 +106,7 @@ func (s *statusView) mergeCheck(t Task, worker Agent) *mergeCheck {
 		// Clears within seconds: the branches crew status hasn't read yet.
 		{!known, stripOnly("branches not read yet")},
 		// Clears by itself, within minutes: the worker, crew tick, GitHub or CI.
-		{s.workersUnseen == "" && worker.busy(), standing("worker busy", underWaySign)},
+		{call.state == callAtWork, standing("worker busy", underWaySign)},
 		{unsent != "", standing(unsent+" not sent yet", underWaySign)},
 		{pr.Mergeable == mergeableUnknown, stripOnly("GitHub still checking for conflicts")},
 		{pr.CI == ciRunning, stripOnly("CI running")},
@@ -132,7 +135,6 @@ func (s *statusView) mergeCheck(t Task, worker Agent) *mergeCheck {
 		// view keeps going, so it shows this rather than refusing.
 		{reviewsUnread != nil, forUser(fmt.Sprint("automated reviews: ", reviewsUnread), "reviews?")},
 		{securityUnread != nil, forUser(fmt.Sprint("security review: ", securityUnread), "security review?")},
-		{s.workersUnseen != "", stripOnly(s.workersUnseen)},
 	} {
 		if c.holds {
 			m.InTheWay = append(m.InTheWay, c.reason)
@@ -142,6 +144,10 @@ func (s *statusView) mergeCheck(t Task, worker Agent) *mergeCheck {
 	// as a required check that hasn't reported, can't merge either.
 	if len(m.InTheWay) == 0 && pr.MergeState == "BLOCKED" {
 		m.InTheWay = []wording{stripOnly("blocked by a branch rule on GitHub")}
+	}
+	// Added last: it says nothing of what GitHub blocks the PR for.
+	if unseen {
+		m.InTheWay = append(m.InTheWay, stripOnly("worker can't be seen from this machine"))
 	}
 	m.AwaitingUser = awaitingUser(reviews)
 	return m

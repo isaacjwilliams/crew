@@ -282,9 +282,8 @@ restacks() { out=$(crew restack "$1" 2>&1); st=$?; wait_for "[[ -z \$(drivers '$
 # crew's does any more: these checks hold the code that did, until it's deleted.
 resume_worker() { CREW_HOME=$L "$SB/crew-start-worker" resume-worker "$@"; }
 ready_task() { local f; f=$(crew new "$@"); fill "$f"; crew ready "$f" >/dev/null; echo "$f"; }  # crew new's arguments
-# new_in_flight, with crew new's arguments, makes a task, puts it in flight and prints its file. Every other
-# worker ends its turn first, so of them all only the new one counts against MAX_WORKERS.
-new_in_flight() { local f; f=$(ready_task "$@"); setstate "done" null; in_flight "$f"; echo "$f"; }
+# new_in_flight, with crew new's arguments, makes a task, puts it in flight and prints its file.
+new_in_flight() { local f; f=$(ready_task "$@"); in_flight "$f"; echo "$f"; }
 
 crew project add >/dev/null
 PE=$(ls "$L"/projects/*/project.env); PD=$(dirname "$PE"); P=$(basename "$PD")
@@ -433,7 +432,9 @@ doctor_out=$(env -u CLAUDECODE crew doctor 2>&1 || true)
 check "crew doctor reports a CODEX_REVIEW that isn't yes or no, and AUTO_REVIEW_REBUTTALS outside 0-2" \
   '[[ $doctor_out == *"FAIL $P: CODEX_REVIEW is yes or no (got '"'maybe'"')"* && $doctor_out == *"FAIL $P: AUTO_REVIEW_REBUTTALS is 0, 1 or 2 (got '"'3'"')"* ]]'
 sed -i -e '/^CODEX_REVIEW=maybe$/d' -e '/^AUTO_REVIEW_REBUTTALS=3$/d' "$PE"; sed -i '/^CODEX_REVIEW=yes$/d' "$L/config/crew.env"
-sed -i '/^MAX_WORKERS=2$/d' "$PE"; rm "$L/config/crew.env"
+sed -i '/^MAX_WORKERS=2$/d' "$PE"
+# The calls that the checks' dispatches start run on, and each counts against MAX_WORKERS, so it's out of their way.
+echo "MAX_WORKERS=99" >"$L/config/crew.env"
 F1=$(crew new "Saved search filters")
 check "a ledger commit reaches origin soon after the command" 'pushed && [[ $(git --git-dir="$SB/home.git" log -1 --format=%s main) == "new "*"/001-saved-search-filters" ]]'
 config=$(stat -c %i "$L/.git/config"); crew log 1 "pushed" >/dev/null
@@ -519,7 +520,8 @@ WT=$(crew get 1 worktree)
 check "worktree is on the task branch" '[[ $(git -C "$WT" branch --show-current) == agent/saved-search-filters ]]'
 check "the task is on its first step, by crew dispatch, whose call its driver records and the task file doesn't" \
   '[[ $(jq -r "select(.stepped) | .by + \" \" + .stepped.step" "${F1%.md}.records.jsonl") == "crew dispatch implementing" && $(recorded "$F1" called) == 1 && -z $(crew get 1 worker_job)$(crew get 1 worker_session) && $(crew get 1 status) == working ]]'
-check "its driver works on once crew dispatch has exited" '[[ $(drivers "$F1" | wc -l) == 1 ]]'
+check "its driver works on once crew dispatch has exited, and crew status counts its call as a worker running" \
+  '[[ $(drivers "$F1" | wc -l) == 1 && $(crew status) == "workers running: 1/"* ]]'
 check "the call's record has the fingerprint of what the worker loaded" '[[ $(jq -r ".called.fingerprint // empty" "${F1%.md}.records.jsonl") =~ ^[0-9a-f]{12}$ ]]'
 check "workers start with the configured auto-compact window" 'grep -- "--agent implementer" "$HOME/claude-calls.log" | tail -1 | grep -q -- " --autocompact 400k "'
 check "workers get the shipped settings, with their project and the home, when the project adds none" \
@@ -697,7 +699,7 @@ check "in a terminal, status opens the live view, which q quits, and it writes n
 check "on a machine that doesn't run the crew, the merge check says the worker can't be seen there" \
   '[[ $(CREW_HOST=laptop crew status | grep "^  001-saved-search-filters ") == *" not yet: worker can'"'"'t be seen from this machine  high"* ]]'
 touch "$HOME/agents-fail"; a=$(merge_note); rm "$HOME/agents-fail"
-check "when claude agents fails, the merge check doesn't take the worker for idle" '[[ $a == *" not yet: workers couldn'"'"'t be listed  high"* ]]'
+check "the merge check doesn't go by claude agents, so it says can merge while that fails" '[[ $a == *"  can merge  high"* ]]'
 touch "$HOME/gh-pr-view-fails"; a=$(merge_note); rm "$HOME/gh-pr-view-fails"
 echo UNKNOWN >"$HOME/gh-pr-mergeable"; crew sync >/dev/null 2>&1; rm "$HOME/gh-pr-mergeable"
 touch "$HOME/gh-pr-view-fails"; b=$(merge_note); rm "$HOME/gh-pr-view-fails"
@@ -947,9 +949,8 @@ crew set 1 model sonnet; crew set 1 auto_review no
 check "status shows the model, and that automated review is off, on the row of a task that sets them" '[[ $(row1) == *"  sonnet  "*"  automated review off"* ]]'
 crew set 1 model ""; crew set 1 auto_review ""; crew set 1 risk high
 setstate working 4242   # 1's worker, whatever the followups above left it at
-check "running workers are counted by recorded job, whatever their name" '[[ $(crew status) == *"workers running: 1/"* ]]'
+check "a session claude agents lists as working isn't counted as a worker running when its task has no call open" '[[ $(crew status) == *"workers running: 0/"* ]]'
 setstate blocked null
-check "a worker that ended its turn on a question doesn't count as running" '[[ $(crew status) == *"workers running: 0/"* ]]'
 line='<img src="https://raw.githubusercontent.com/isaacjwilliams/crew/main/assets/crew-logo.png" height="16" align="absmiddle" alt=""> Posted by Claude through [crew](https://github.com/isaacjwilliams/crew)'
 check "reply goes to the thread root" 'crew reply 1 113 "done" >/dev/null && grep -q "pulls/12/comments/111/replies" "$HOME/gh-calls.log"'
 check "a thread reply begins with the attribution line and carries the crew marker" '[[ $(cat "$HOME/gh-last-body") == "$line"$'"'"'\n\ndone\n\n<!-- crew -->'"'"' ]]'
@@ -1388,7 +1389,6 @@ setstate blocked 4242 busy; resume_worker 13 >/dev/null 2>&1
 check "one that ended its turn on a question is sent the round" '[[ $(crew get 13 last_round_sent) == 2 && $(resumes) == $((n + 1)) && $(crew get 13 status) == addressing-feedback ]]'
 setstate "done" null; hand_over 13
 s13=$(crew get 13 worker_session); more_feedback 175; crew set 13 feedback_since 1970-01-01T00:00:00Z; setstate working 4242 busy; transcript "$s13" ended; n=$(resumes)
-check "status shows a worker whose turn ended as idle, though a shell it left running keeps it working" '[[ $(crew status | grep "^  013-tick-routing ") == *"  idle, background task running  "* ]]'
 crew tick >/dev/null; resume_worker 13 >/dev/null 2>&1
 check "a round is sent to a worker whose turn ended, though a shell it left running keeps it working" '[[ $(crew get 13 last_round_sent) == 3 && $(resumes) == $((n + 1)) ]]'
 rm -f "$HOME/.claude/projects/stub/$s13.jsonl"; setstate working 4242; hand_over 13
@@ -1591,8 +1591,6 @@ sed -i -e '/^## Open questions$/,/^## /s/^- \[ \]/- [x]/' "$F13"; bob=$(under "^
 check "ticking bob's question by hand settles nothing: crew show still gives it waiting on the user" '[[ $bob == "  - PR comment from @bob, opened "*" by crew feedback; waits on the user" ]]'
 answer13   # the lead passes on the user's answers
 s13=$(crew get 13 worker_session); setstate working 4242 busy; background "$s13" "Run the clone checks"; n=$(resumes)
-check "status counts the background command a worker waits on, and names it in the row's notes" \
-  '[[ $(crew status | grep "^  013-tick-routing ") == *"  idle, 1 bg task  "*"in the background: Run the clone checks"* ]]'
 resume_worker 13 --note "Let the checks run on." >/dev/null 2>&1
 check "a followup reaches a worker waiting on its own background command" '[[ $(resumes) == $((n + 1)) && $(last_prompt) == *"Let the checks run on."* ]]'
 
@@ -1961,8 +1959,8 @@ check "and isn't told it again while the cap holds the task back" '[[ -z $(promp
 crew goal cap 1 1 >/dev/null
 echo "MAX_WORKERS=0" >>"$L/config/crew.env"
 out=$(crew tick 2>&1)
-check "tick says when MAX_WORKERS holds a goal task back" '[[ $out == "$T1: dispatch held back: 0 workers already running (MAX_WORKERS=0); leaving $T1 ready" && $(crew get "$GT1" status) == ready ]]'
-check "and hears it again when another cap holds the task back" '[[ $(prompt held) == "$HELD$NL- $PJ: $T1: dispatch held back: 0 workers already running (MAX_WORKERS=0); leaving $T1 ready" ]]'
+check "tick says when MAX_WORKERS holds a goal task back" '[[ $out == "$T1: dispatch held back: "*" workers already running (MAX_WORKERS=0); leaving $T1 ready" && $(crew get "$GT1" status) == ready ]]'
+check "and hears it again when another cap holds the task back" '[[ $(prompt held) == "$HELD$NL- $PJ: $T1: dispatch held back: "*" workers already running (MAX_WORKERS=0); leaving $T1 ready" ]]'
 sed -i '/^MAX_WORKERS=0$/d' "$L/config/crew.env"
 sed -i '/^## Plan$/a 1. Style the header.' "$GT1"
 out=$(crew tick 2>&1)
@@ -2264,7 +2262,7 @@ crew set "$WA" pr https://github.com/isaac/webapp/pull/12; crew set "$WA" feedba
 echo "MAX_WORKERS=0" >>"$L/config/crew.env"; setstate "done" null
 out=$(crew tick 2>&1)
 check "once the task it waits for is pr-open, tick dispatches it as crew dispatch's waits allow: MAX_WORKERS holds it back" \
-  '[[ $out == *"$TWB: dispatch held back: 0 workers already running (MAX_WORKERS=0)"* && $(crew get "$WB" status) == ready && $(crew get "$WB" go_ahead) == "$TWA pr-open" ]]'
+  '[[ $out == *"$TWB: dispatch held back: "*" workers already running (MAX_WORKERS=0)"* && $(crew get "$WB" status) == ready && $(crew get "$WB" go_ahead) == "$TWA pr-open" ]]'
 st=$(crew status)
 check "status says a go-ahead is met" '[[ $(row "$TWB") == *"ready"*"  go-ahead met: $(num "$WA") reached pr-open" ]]'
 sed -i '/^MAX_WORKERS=0$/d' "$L/config/crew.env"
@@ -2829,14 +2827,14 @@ check "--project all is every project, like --all" '[[ $out == *"$NL$PJ$NL"* && 
 # With two projects, no worker slot is free for the crew only when none is for either.
 echo "MAX_WORKERS=0" >>"$PE"
 out=$(crew status --all)
-check "status says when only a project's own MAX_WORKERS is reached, on that project's line" '[[ $(head -1 <<<"$out") == "workers running: "*"/3" && $out == *"$NL$PJ  workers full (MAX_WORKERS 0 here)$NL"* && $out == *"$NL$P2$NL"* ]]'
-sed -i '/^MAX_WORKERS=0$/d' "$PE"; echo "MAX_WORKERS=0" >>"$L/config/crew.env"; echo "MAX_WORKERS=5" >>"$PE"
+check "status says when only a project's own MAX_WORKERS is reached, on that project's line" '[[ $(head -1 <<<"$out") == "workers running: "*"/99" && $out == *"$NL$PJ  workers full (MAX_WORKERS 0 here)$NL"* && $out == *"$NL$P2$NL"* ]]'
+sed -i '/^MAX_WORKERS=0$/d' "$PE"; echo "MAX_WORKERS=0" >>"$L/config/crew.env"; echo "MAX_WORKERS=99" >>"$PE"
 out=$(crew status --all)
 check "status doesn't say nothing dispatches while a project's own higher MAX_WORKERS isn't reached" '[[ $(head -1 <<<"$out") == "workers running: "*"/0" && $out == *"$NL$P2  workers full (MAX_WORKERS 0 here)$NL"* && $out == *"$NL$PJ$NL"* ]]'
-sed -i '/^MAX_WORKERS=0$/d' "$L/config/crew.env"; sed -i '/^MAX_WORKERS=5$/d' "$PE"
+sed -i '/^MAX_WORKERS=0$/d' "$L/config/crew.env"; sed -i '/^MAX_WORKERS=99$/d' "$PE"
 echo "MAX_WORKERS=0" >>"$PE"; echo "MAX_WORKERS=0" >>"$L/projects/$P2/project.env"
 out=$(crew status --all)
-check "status names each project's own MAX_WORKERS when every project is full at a limit that isn't the crew's" '[[ $(head -1 <<<"$out") == "workers running: "*"/3: full, nothing dispatches" && $out == *"$NL$PJ  workers full (MAX_WORKERS 0 here)$NL"* && $out == *"$NL$P2  workers full (MAX_WORKERS 0 here)$NL"* ]]'
+check "status names each project's own MAX_WORKERS when every project is full at a limit that isn't the crew's" '[[ $(head -1 <<<"$out") == "workers running: "*"/99: full, nothing dispatches" && $out == *"$NL$PJ  workers full (MAX_WORKERS 0 here)$NL"* && $out == *"$NL$P2  workers full (MAX_WORKERS 0 here)$NL"* ]]'
 sed -i '/^MAX_WORKERS=0$/d' "$PE" "$L/projects/$P2/project.env"
 out=$(CREW_PROJECT=nope crew status 2>&1)
 check "an unknown CREW_PROJECT fails clearly" '[[ $out == *"CREW_PROJECT is '"'"'nope'"'"', which isn'"'"'t a project registered with crew"* ]]'

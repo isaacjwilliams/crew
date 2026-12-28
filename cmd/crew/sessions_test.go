@@ -538,14 +538,7 @@ func TestAJobWaitingOnItsBackgroundWork(t *testing.T) {
 		"agent-s":   reviewLaunched + background("b2", "npm run dev") + turnEnd,
 		"unnamed-s": strings.ReplaceAll(reviewLaunched, `"description":"Pre-PR readability review",`, "") + turnEnd,
 	})
-	for _, job := range []string{"waits", "mid"} {
-		writeFile(t, c, "", "projects", "p", "project.env")
-		reportTask(t, c, "p", "001-"+job, false, "status: working", "worker_job: "+job)
-	}
 	as := listed(t, c)
-	if n := c.runningWorkers(as); n != 1 {
-		t.Errorf("runningWorkers = %d; want 1, the worker mid-turn and not the one waiting", n)
-	}
 	for job, want := range map[string]string{
 		"waits": "idle, 1 bg task", "two": "idle, 2 bg tasks",
 		"gone": "idle", "done": "done", "asks": "blocked", "mid": "working", "shell": "idle, background task running", "none": "working",

@@ -156,30 +156,36 @@ func (c *Crew) pushSoon() {
 	if !gitOK(c.Home, "remote", "get-url", "origin") {
 		return
 	}
-	if err := startDetached(c.path("logs/push.log"), "push", "--soon"); err != nil {
+	if _, err := startDetached(c.path("logs/push.log"), "push", "--soon"); err != nil {
 		c.warn("couldn't start a push, so the ledger isn't pushed until the next crew tick: %v", err)
 	}
 }
 
 // startDetached starts crew with args in a session of its own, and doesn't wait
-// for it. What it prints goes on the end of the file log.
-func startDetached(log string, args ...string) error {
+// for it. What it prints goes on the end of the file log. exited closes when it
+// exits.
+func startDetached(log string, args ...string) (exited <-chan struct{}, err error) {
 	out, err := openLog(log)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer out.Close()
 	exe, err := os.Executable()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	cmd := exec.Command(exe, args...)
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
-		return err
+		return nil, err
 	}
-	return cmd.Process.Release()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		cmd.Wait() // how it ended is in its log
+	}()
+	return done, nil
 }
 
 func init() {

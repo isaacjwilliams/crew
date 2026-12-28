@@ -123,8 +123,8 @@ func cmdTick(c *Crew, args []string) error {
 
 // tickProjects is the tick's pass over the projects in scope ("" for every
 // one): each task's and goal's share, then the ready tasks' dispatch. When
-// claude agents can't list the sessions, only the steps that record go on
-// (tickRecords): the rest goes by the sessions, so it's held back, saying so.
+// claude agents can't list the sessions, what goes by them (goal leads, cleanups and
+// ending a goal) is held back, saying so, and the rest goes on.
 func (c *Crew) tickProjects(scope string, news *tickNews) {
 	as, listErr := c.listAgents()
 	for _, name := range c.projects(scope) {
@@ -155,7 +155,7 @@ func (c *Crew) tickProjects(scope string, news *tickNews) {
 			}
 		}
 		if listErr != nil {
-			news.heldBack(name, "crew tick sent goal leads nothing, cleaned up no worktree, closed no goal and dispatched nothing, since crew %v", listErr)
+			news.heldBack(name, "crew tick sent goal leads nothing, cleaned up no worktree and closed no goal, since crew %v", listErr)
 			continue
 		}
 		for _, t := range tasks {
@@ -170,11 +170,7 @@ func (c *Crew) tickProjects(scope string, news *tickNews) {
 			c.tickGoal(p, g, as, paused, news)
 		}
 	}
-	// Dispatch counts the workers running, so it waits too: each project's
-	// line above says so.
-	if listErr == nil {
-		c.dispatchReady(scope, news)
-	}
+	c.dispatchReady(scope, news)
 }
 
 // step runs a crew command in a process of its own and returns its exit code. Its

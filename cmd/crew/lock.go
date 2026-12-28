@@ -27,6 +27,7 @@ package main
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"syscall"
 	"time"
@@ -58,6 +59,24 @@ func flock(path string, wait time.Duration, sleep func(time.Duration)) (*os.File
 		}
 		sleep(step)
 	}
+}
+
+// flocked says whether a process holds the lock at path. It only looks: it leaves no
+// file where there was none, and two looks at once don't take each other for a holder.
+func flocked(path string) (bool, error) {
+	f, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	err = syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		return true, nil
+	}
+	return false, err
 }
 
 // ledgerLockWait is how long a command waits for the ledger lock another holds.
