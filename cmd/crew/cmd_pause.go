@@ -12,8 +12,10 @@ package main
 // A goal lead has a background session. One that's mid-turn when the mark is written is
 // told to wrap up by its pause hook (crew pause --hook), and stopped if it's still
 // mid-turn when the wait runs out. Its goal's file gets an interrupted key, which crew
-// goal followup delivers once the project is resumed. The code here does the same for a
-// task's background session: crew starts none now, and that goes with the old worker path.
+// goal followup delivers once the project is resumed.
+//
+// The code here also marks and stops a task's background session, which has no pause
+// hook. crew starts none now, and that goes with the old worker path.
 
 import (
 	"encoding/json"
