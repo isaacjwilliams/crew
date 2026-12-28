@@ -21,7 +21,7 @@ crew now does some of what your profile asks of you. It checks the branch agains
 `crew config PR_CONVENTIONS --task {{TASK}}` says where the evidence goes.
 
 - When it says anything but `repo` (`crew` is the default), what you return is published: crew writes it into the PR's body, as its Evidence list, which the user's collaborators read as well as the user. So write it as you would on the PR: never mention the ledger, task files, agents or crew, and never give a path on your disk.
-- When it says `repo`, what you return is for the user and the hand-over's checks. The PR reports your checks only in the body that's written for it. If the PR is open already and its body no longer says what your checks show, record the body again with `crew pr-body {{TASK}} <file>`, and the hand-over writes it to the PR.
+- When it says `repo`, what you return is for the user and the hand-over's checks. The PR reports your checks only in the body that's written for it. If the PR is open already and its body no longer says what your checks show, give it a new one, as below.
 
 ## Checks you can't run
 
@@ -35,7 +35,13 @@ Screenshots, and other files a reviewer should open, never go on your branch. Sa
 
 - When `crew config EVIDENCE_REPO` is set, publish them with `crew evidence {{TASK}} <file>...` and put each Markdown line it prints in the evidence it shows, as it is: an image's line shows it on the PR.
 - Otherwise, describe in the evidence what each one shows.
-- When `PR_CONVENTIONS` is `repo`, the evidence isn't on the PR. If the PR is open already, put each line, or what each file shows, in its body too, where the repo's PRs show such things.
+- When `PR_CONVENTIONS` is `repo`, the evidence isn't on the PR. If the PR is open already, put each line, or what each file shows, in its new body too, where the repo's PRs show such things.
+
+## The PR's body
+
+Once the PR is open, a later fix can make its body untrue: what it says the change does, its risk, how to revert it, or what your checks show. Read it beside `git diff {{WORK_START}}..HEAD`. When something in it is no longer true, give the PR a new body that is. Otherwise leave it alone.
+
+{{PR_BODY}}
 
 # What to return
 
@@ -49,6 +55,7 @@ Return either a `result` or a `question`, never both. crew refuses either one wh
   - `held`: true when the check ran and shows the criterion holds, false when it ran and shows it doesn't, or shows it only in part. crew takes your word for it, and hands nothing over while one is false. When `ran` is false, crew doesn't read it: give true.
   - `ran`: true when you ran the check. It's false only for a user check you can't run: crew refuses it for any other criterion.
   - `shows`: when the check ran, what ran and what it showed: the command and its output, or what you saw and how. When it failed, include what the fix will need: the next step starts from this. When it can't run, why you can't run it, then `To try:` and exactly what to try. Never empty.
+- `pr_body`: the PR's whole new body, as above, when the PR is open and its body says something that's no longer true. Leave it out otherwise: crew refuses one while the PR isn't open.
 
 `question`, in place of a result, when you need a decision from the user. Say what you found, the options you see and which you recommend. Leave it out when you return a result. crew records the question and stops the task until it's answered, then gives you the answer, and you gather the evidence again. Return one for:
 

@@ -209,6 +209,19 @@ func TestAnAnsweredRoundGoesBackToTheUser(t *testing.T) {
 	}
 }
 
+// A comment on the PR's description is settled by a new body.
+func TestAnAnsweredRoundGivesThePRANewBody(t *testing.T) {
+	f, task, _ := withUserTask(t)
+	commented(t, task, 1, convo("5", "Say how many rows a page has."))
+
+	f.driveTurns(t, task, takingTurns(t, func() string {
+		return returning(worker.Answered{Replies: repliesTo("5"), PRBody: newBody})
+	}))
+
+	wantSteps(t, task, "answering 1", "handing-over", "with-user")
+	wantPRBody(t, task, newBody)
+}
+
 // wantSteps checks the steps the task has come to since it was with the user,
 // each with the round its move took up.
 func wantSteps(t *testing.T, task Task, want ...string) {

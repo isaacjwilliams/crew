@@ -20,6 +20,12 @@ Automated review found these defects, and they wait on the user's decision. Each
 
 {{FINDINGS_WAITING}}
 
+# The PR's body
+
+{{PR_BODY}}
+
+When a comment asks to change the title, say in your reply what it could be, and that it's theirs to change.
+
 # The split proposed
 
 These are the pieces last proposed for splitting the PR, in answer to a comment that asked. A comment listed above may take them:
@@ -36,7 +42,7 @@ These are the pieces last proposed for splitting the PR, in answer to a comment 
 
    A comment that asks for the PR to be split into smaller ones gets the pieces you'd propose, in `split`, below. One that takes the pieces proposed above goes in `split_chosen`. Neither changes any code by itself.
 
-   A comment on the PR's description is settled by recording the body again, with `crew pr-body {{TASK}} <file>`: the hand-over writes it to the PR. A comment that decides a finding of automated review that you didn't fix is recorded on it too, whether or not you change code for it: give the decision in `decided`, below. The finding may be one listed above, or another you didn't wholly fix: one set aside, or left for later, say. `crew show {{TASK}}` lists them all. `decided` also takes back a decision that an earlier round recorded by mistake.
+   A comment on the PR's description is settled by a new body for the PR, in `pr_body`, below. A comment that decides a finding of automated review that you didn't fix is recorded on it too, whether or not you change code for it: give the decision in `decided`, below. The finding may be one listed above, or another you didn't wholly fix: one set aside, or left for later, say. `crew show {{TASK}}` lists them all. `decided` also takes back a decision that an earlier round recorded by mistake.
    A comment that asks for a criterion's check to run again, or its evidence to be gathered again, needs no change to the code: return it in `check_again`, below.
 3. If you changed code, run the project's tests, linters and type checks as AGENTS.md describes, and commit: one commit per comment or per coherent group, with messages that reference what they address. Add commits, and never rewrite what the user has already seen.
 4. Close any proposal you wrote for this task when the comments' changes did all its work, as step 9 of your profile's "Workflow: review rounds" says.
@@ -60,6 +66,7 @@ Return either a `result` or a `question`, never both. Before you return either, 
 
   crew records the decision as the user's, on that finding and on every other of the same defect that it would take here, so none of them waits on the user any more. Name any one of them: crew refuses a second entry for the same defect. When the user changes a decision they made before, give the new one: it takes the old one's place. A decision taken back goes from every finding of the defect, and one that waited on the user waits again. When it belonged on another defect, give an entry for that one too. Sometimes a finding `still open from review <N>` is listed above on its own, because crew couldn't tell which finding of that review it repeats. When a comment decides it, give an entry for it and one for the finding it repeats.
 - `check_again`: the numbers of the acceptance criteria whose checks a comment asks to have run again, or whose evidence it asks to have gathered again or says it doesn't trust: their place among the top-level items of `## Acceptance criteria`, from 1. After a change to the branch, a comment on the PR may say that some criteria's evidence was kept as it was, and the user can ask for any of it to be gathered again. Don't run them yourself: crew has them run on the branch as it is then, before the next hand-over, and the new evidence takes the old one's place. Leave it out when no comment asks. crew refuses a criterion with no evidence recorded.
+- `pr_body`: the PR's whole new body, as above, when a comment asks for a change to the PR's description, or your changes make something it says untrue. Leave it out otherwise, and with `split_chosen`: the PR isn't handed over then.
 - `split`: the pieces you propose, when a comment asks for the PR to be split, or for other pieces than the ones proposed above. Leave it out otherwise, and when a comment only asks about those pieces: answer that in its reply. crew puts the pieces under your reply to the comment, in `crew show {{TASK}}` and in the news of the hand-over that follows, so your reply only introduces them. A later comment can then take them. When pieces were proposed before, these take their place.
   - `comment`: the name of the comment that asks, as in `replies`, or `note <n>` for the user's words the lead passed on.
   - `in_the_way`: what makes the PR too much for one, in a few lines: the areas its diff spans. Never empty.

@@ -179,7 +179,8 @@ type (
 		Findings []string `json:"findings"` // none: nothing wrong
 	}
 	Gathered struct {
-		Evidence []Evidence `json:"evidence"` // one for each acceptance criterion whose check was due
+		Evidence []Evidence `json:"evidence"`          // one for each acceptance criterion whose check was due
+		PRBody   string     `json:"pr_body,omitempty"` // the open PR's whole new body, when what it says is no longer true
 	}
 	Evidence struct {
 		Criterion int    `json:"criterion"` // its number, from 1
@@ -325,6 +326,7 @@ type (
 		CheckAgain  []int          `json:"check_again,omitempty"`  // the criteria, from 1, whose checks a comment asks to run again
 		Split       *ProposedSplit `json:"split,omitempty"`        // pieces proposed because a comment asked for a split
 		SplitChosen string         `json:"split_chosen,omitempty"` // the comment that takes the pieces proposed last, named as a Reply names it
+		PRBody      string         `json:"pr_body,omitempty"`      // the PR's whole new body, when a comment asks for a change to it
 	}
 	// A ProposedSplit is a split plan that answers a comment, which it names as a
 	// Reply does.
