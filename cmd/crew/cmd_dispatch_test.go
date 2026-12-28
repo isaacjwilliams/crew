@@ -111,6 +111,20 @@ func stackedOnTask(t *testing.T, f testCrew, history ...Status) (child Task) {
 	return reportTask(t, f.Crew, "p", "002-child", false, "project: p", "status: ready", "goal: 001-g", "base: "+testBranch, "branch: agent/child")
 }
 
+// parentMerges is stackedOnTask's parent merged into main, and its branch gone from origin.
+func (f testCrew) parentMerges(t *testing.T) {
+	t.Helper()
+	f.pushFromElsewhere(t, "main", "merged.go", "package a\n")
+	parent, err := f.resolveTask(testTask)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := parent.changeStatus(&StatusChanged{To: Merged, Commit: f.tipOf(t, "main")}, "crew sync"); err != nil {
+		t.Fatal(err)
+	}
+	f.deleteBranch(t)
+}
+
 // firstRunStatuses are where a parent that hasn't handed over can be.
 var firstRunStatuses = []Status{Working, NeedsInput}
 
@@ -311,15 +325,7 @@ func TestDispatchWaitsForAMergeItsBaseLacks(t *testing.T) {
 func TestDispatchStartsOnTheBaseAfterASetupThatFailed(t *testing.T) {
 	f := newTestCrew(t, "git")
 	child := stackedOnTask(t, f, PROpen)
-	f.pushFromElsewhere(t, "main", "merged.go", "package a\n")
-	parent, err := f.resolveTask(testTask)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := parent.changeStatus(&StatusChanged{To: Merged, Commit: f.tipOf(t, "main")}, "crew sync"); err != nil {
-		t.Fatal(err)
-	}
-	f.deleteBranch(t)
+	f.parentMerges(t)
 	f.setting(t, "WORKTREE_COPY=local.env")
 	unreadable := filepath.Join(f.repo, "local.env")
 	if err := os.WriteFile(unreadable, []byte("A=1\n"), 0); err != nil {
@@ -327,7 +333,7 @@ func TestDispatchStartsOnTheBaseAfterASetupThatFailed(t *testing.T) {
 	}
 
 	recordSteps(t)
-	err = cmdDispatch(f.Crew, []string{"002-child"})
+	err := cmdDispatch(f.Crew, []string{"002-child"})
 	f.unlock()
 	if want := "couldn't copy local.env"; err == nil || !strings.HasPrefix(err.Error(), want) {
 		t.Fatalf("dispatch = %v, want it to start %q", err, want)
@@ -347,6 +353,20 @@ func TestDispatchStartsOnTheBaseAfterASetupThatFailed(t *testing.T) {
 	}
 	if base, start, want := child.Base(), child.Get("base_sha"), f.tipOf(t, "main"); base != "main" || start != want {
 		t.Errorf("the task starts from %s at %s, want main at %s", base, start, want)
+	}
+}
+
+// A task whose branch is here starts from where it is, though its base is the branch of a
+// parent whose merge can never reach it, since GitHub deleted that branch.
+func TestDispatchStartsATaskWhoseBranchIsHereOnceItsParentsIsGone(t *testing.T) {
+	f := newTestCrew(t, "git")
+	child := stackedOnTask(t, f, PROpen)
+	gitRepo{t, f.repo}.git("branch", "agent/child", "origin/"+testBranch)
+	f.parentMerges(t)
+	recordSteps(t)
+	crewPrints(t, f.Crew, "dispatch", "002-child")
+	if st := child.Status(); st != Working {
+		t.Errorf("the task is '%s' after its dispatch, want %s", st, Working)
 	}
 }
 
