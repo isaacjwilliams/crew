@@ -87,7 +87,7 @@ func (c *Crew) endCalls(tasks []Task, end func(beside *Crew, p *Project, t Task,
 	failed := make([]error, len(tasks))
 	var ending sync.WaitGroup
 	for i, t := range tasks {
-		p, err := c.loadProject(t.Project())
+		p, err := c.ledgerProject(t.Project())
 		var a agent.Agent
 		if err == nil {
 			a, err = c.driverAgent(p)
