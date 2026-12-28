@@ -654,7 +654,7 @@ func (c *Crew) sendRebase(p *Project, idx Branches, t Task, parent Task, retarge
 	// sent, the project may have paused, and the worker may have been resumed.
 	// The index's keys are the branches as they were, so build it again to find
 	// the parent: a branch renamed meanwhile would still lead to it.
-	changed := fail("%s's restack onto %s changed since crew worked it out; not sending it, and crew tick works it out again", t.ID(), cut(r.onto, 12))
+	changed := fail("%s's restack onto %s changed since crew worked it out; not sending it, and 'crew restack %s' works it out again", t.ID(), cut(r.onto, 12), t.ID())
 	stillPlanned := func() error {
 		if st := t.Status(); st != PROpen {
 			return fail("%s is %s now; not restacking it", t.ID(), st)
@@ -684,7 +684,7 @@ func (c *Crew) sendRebase(p *Project, idx Branches, t Task, parent Task, retarge
 			return nil, fail("not restacking %s, since crew can't tell whether its worker is busy: %v", t.ID(), err)
 		}
 		if job := t.WorkerJob(); as.jobBusy(job) {
-			return nil, fail("worker %s is busy (%s). crew tick restacks %s once it's free", job, as.jobState(job), t.ID())
+			return nil, fail("worker %s is busy (%s). Run 'crew restack %s' once it's free", job, as.jobState(job), t.ID())
 		}
 		return as, nil
 	}

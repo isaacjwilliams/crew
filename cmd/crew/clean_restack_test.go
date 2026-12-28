@@ -490,13 +490,13 @@ func TestRestackChecksAgainOnceTheWorkersProcessCloses(t *testing.T) {
 			if err := task.Set("worker_job", "w2"); err != nil {
 				t.Error(err)
 			}
-		}, "worker w2 is busy (working). crew tick restacks 001-task once it's free"},
+		}, "worker w2 is busy (working). Run 'crew restack 001-task' once it's free"},
 		{"its worker resumed outside crew", func(t *testing.T, f testCrew, task Task) {
 			// From agent view say: the task still records the closed job.
 			f.fakes.change(func() {
 				f.fakes.claude.Jobs = append(f.fakes.claude.Jobs, fakeJob{ID: "w2", State: "working", Status: "busy", SessionID: "w1-session", Open: true})
 			})
-		}, "001-task's restack onto <onto> changed since crew worked it out; not sending it, and crew tick works it out again"},
+		}, "001-task's restack onto <onto> changed since crew worked it out; not sending it, and 'crew restack 001-task' works it out again"},
 		{"set back to its worker", func(t *testing.T, f testCrew, task Task) {
 			if err := task.SetStatus(AddressingFeedback, "test"); err != nil {
 				t.Error(err)
@@ -925,7 +925,7 @@ func TestACleanRestackThatCantRecordItsBaseLeavesItOpen(t *testing.T) {
 	err := cmdRestack(f.Crew, []string{testTask, "--again"})
 	f.unlock()
 	want := "pushed " + testTask + "'s restack onto " + cut(onto, 12) + ", but couldn't record its base ("
-	later := "). Once the task file can be written, crew tick records it"
+	later := "). Once the task file can be written, 'crew restack 001-task' records it"
 	if err == nil || !strings.HasPrefix(err.Error(), want) || !strings.HasSuffix(err.Error(), later) {
 		t.Fatalf("restack that can't write the task file = %v, want it to say %q and end %q", err, want, later)
 	}
@@ -1395,7 +1395,7 @@ func TestACleanRestackThatCantTakeTheLockBackLeavesItOpen(t *testing.T) {
 	release()
 	err = restacked()
 	lock.Close()
-	want := "pushed " + testTask + "'s restack, but couldn't record it: ledger is locked by another crew command. crew tick records it"
+	want := "pushed " + testTask + "'s restack, but couldn't record it: ledger is locked by another crew command. 'crew restack 001-task' records it"
 	if err == nil || err.Error() != want {
 		t.Fatalf("restack that can't take the lock back = %v, want %q", err, want)
 	}
@@ -1428,7 +1428,7 @@ func TestARestackThatCantTakeTheLockBackRecordsNoRetarget(t *testing.T) {
 			f.workers("done", false)
 			parentMoves[1].move(t, f) // squash-merged into main
 			return f, task
-		}, "restacked " + testTask + ", but couldn't record its PR's retarget: " + locked + ". crew tick makes it again"},
+		}, "restacked " + testTask + ", but couldn't record its PR's retarget: " + locked + ". 'crew restack 001-task' makes it again"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f, task := c.setUp(t)

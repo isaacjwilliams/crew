@@ -118,6 +118,6 @@ func cmdCatchUp(c *Crew, args []string) error {
 	}
 	t.Touch()
 	c.commit("catch-up " + p.Name + "/" + t.ID())
-	fmt.Printf("round %d recorded: conflicts with %s at %s; crew tick starts the driver that takes it on\n", added.Round().Number, conflict.Base, conflict.At)
+	fmt.Printf("round %d recorded: conflicts with %s at %s\n", added.Round().Number, conflict.Base, conflict.At)
 	return nil
 }

@@ -680,7 +680,7 @@ func TestNoSessionStartsWhileARestackIsOpen(t *testing.T) {
 			}
 
 			_, err = f.launchSession(start, task.Doc, f.worktree(), "carry on", resume)
-			if want := "crew is making 001-task's restack, or was stopped in it, so it started no session; crew tick tries again once the restack is through"; err == nil || err.Error() != want {
+			if want := "crew is making 001-task's restack, or was stopped in it, so it started no session; try again once the restack is through: 'crew restack 001-task' finishes one crew was stopped in"; err == nil || err.Error() != want {
 				t.Errorf("launchSession said %v, want %q", err, want)
 			}
 			f.sessionsLeftAlone(t)
