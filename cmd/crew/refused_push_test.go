@@ -38,10 +38,10 @@ func (f testCrew) wantSessions(t *testing.T, when string, n int) {
 func (f testCrew) prNote(task Task) string {
 	pr := clearPR
 	pr.Base = task.Base()
-	reads := statusReads{workers: &workerList{}, branches: f.readBranches([]string{"p"})}
+	reads := statusReads{branches: f.readBranches([]string{"p"})}
 	s := &statusView{Crew: f.Crew, reads: reads, prs: map[string]prRead{task.PR(): {pr: pr}}}
 	s.branches = f.branches("p")
-	if m := s.mergeCheck(task, Agent{}); m != nil {
+	if m := s.mergeCheck(task, taskCall{}); m != nil {
 		return m.wording().text
 	}
 	return strings.Join(texts(s.prNotes(task)), "; ")

@@ -17,14 +17,15 @@ type statusReport struct {
 	// Tick is what status says of the service that runs crew tick, when this
 	// machine runs the crew: nothing while it's well (tickRead.health).
 	Tick       wording
-	Workers    slots // the workers running across the crew against MAX_WORKERS
+	Workers    slots // the tasks with a call running, across the crew, against MAX_WORKERS
 	WorkersErr error
-	// WorkersUnlisted: the workers haven't been listed yet, so none is counted.
-	WorkersUnlisted bool
-	// WorkersListErr: claude agents couldn't list the workers, so none is counted.
-	WorkersListErr error
-	NoneDispatch   bool // every project has reached its MAX_WORKERS
-	Projects       []projectReport
+	// CallsUnseen is how many tasks have a call open that only another machine can
+	// see, so Workers doesn't count them.
+	CallsUnseen  int
+	NoneDispatch bool // every project has reached its MAX_WORKERS
+	// LeadsErr: claude agents couldn't list the goal leads.
+	LeadsErr error
+	Projects []projectReport
 }
 
 // allPaused: every project the report holds is paused. Only a project held in
@@ -115,17 +116,16 @@ const (
 	asksRead        // a spike's report to read, before a lead dismisses it
 	asksReview      // a PR to review that can't merge yet
 	asksMerge       // a PR that can merge now
-	asksAnswer      // a question, a worker blocked on the user, or memory suggestions
+	asksAnswer      // a question, or memory suggestions
 )
 
 // asks is what the row's task asks of the user: what the text counts as
-// waiting on them (waitingOf), and an answer too when its worker is blocked,
-// at a permission prompt or on a question. What crew couldn't count is the
-// user's to fix, so it asks for an answer too.
+// waiting on them (waitingOf). What crew couldn't count is the user's to fix, so
+// it asks for an answer.
 func (r taskRow) asks() ask {
 	w := waitingOf(r.Task)
 	switch {
-	case w.Questions > 0 || w.uncounted() || r.Worker.State == "blocked":
+	case w.Questions > 0 || w.uncounted():
 		return asksAnswer
 	case w.PRs > 0 && r.Merge.now():
 		return asksMerge
@@ -182,8 +182,11 @@ func (w waitingOnUser) String() string {
 
 // goalReport is one goal and its tasks, in groups.
 type goalReport struct {
-	Goal          Goal
-	Lead          Agent // the goal lead, as claude agents lists it; zero when it isn't
+	Goal Goal
+	// Lead is the goal lead as claude agents lists it, zero when it isn't listed,
+	// or one in the state "not listed yet" before the first listing and "unknown"
+	// when the listing failed.
+	Lead          Agent
 	Merged, Total int   // of the goal's tasks that can still merge
 	InFlight      slots // against the goal's max_in_flight
 	CapErr        error
@@ -213,10 +216,7 @@ const (
 type taskRow struct {
 	Task   Task
 	Number int // its place in a numbered group, 0 for none
-	// Worker is its worker as claude agents lists it, zero when it isn't
-	// listed, or one in the state "not listed yet" before the first listing
-	// and "unknown" when the listing failed.
-	Worker Agent
+	Call   taskCall
 	// PR is its PR as GitHub answered, or as crew sync last recorded it.
 	PR gitHubPR
 	// Merge says whether a pr-open task's PR can merge now; nil for any other task.
@@ -266,21 +266,13 @@ func buildReport(c *Crew, inScope []string, o others, doneToo bool, reads status
 	}
 	s := statusView{Crew: c, doneToo: doneToo, reads: reads}
 	s.waitedBy = s.waitedFromElsewhere()
-	var listErr error
-	if w := reads.workers; w != nil {
-		s.agents, listErr = w.agents, w.err
+	if l := reads.leads; l != nil {
+		r.LeadsErr = l.err
 	}
-	switch {
-	case r.ReadOnlyOn != "":
-		s.workersUnseen = "worker can't be seen from this machine"
-	case reads.workers == nil:
-		s.workersUnseen = "workers not listed yet"
-	case listErr != nil:
-		s.workersUnseen = "workers couldn't be listed"
-	}
-	s.running = c.runningWorkers(s.agents)
+	calls := c.tasksByCall()
+	s.running = len(calls[callAtWork])
 	r.Workers, r.WorkersErr = workerSlots(c.Settings, s.running)
-	r.WorkersUnlisted, r.WorkersListErr = reads.workers == nil, listErr
+	r.CallsUnseen = len(calls[callUnseen])
 	r.NoneDispatch = s.noProjectDispatches()
 	for _, p := range inScope {
 		pr := s.project(p)
@@ -302,13 +294,13 @@ func buildReport(c *Crew, inScope []string, o others, doneToo bool, reads status
 }
 
 // statusReads are what a report is built from besides the ledger, each as last
-// read. The workers and the branches are nil until they've first been read, and
+// read. The goal leads and the branches are nil until they've first been read, and
 // the report says so rather than guess.
 type statusReads struct {
-	prs      prReads     // every project's PRs as GitHub answered (readPRs)
-	workers  *workerList // the sessions claude agents listed (listWorkers)
-	branches branchReads // what git said of the tasks' branches (readBranches)
-	tick     *tickRead   // what the tick's service said (readTickService)
+	prs      prReads      // every project's PRs as GitHub answered (readPRs)
+	leads    *sessionList // the sessions claude agents listed, for the goal leads' (listSessions)
+	branches branchReads  // what git said of the tasks' branches (readBranches)
+	tick     *tickRead    // what the tick's service said (readTickService)
 }
 
 // tickRead is what the service that runs crew tick said, or why it couldn't
@@ -399,13 +391,8 @@ func (c *Crew) readBranches(projects []string) branchReads {
 type statusView struct {
 	*Crew
 	doneToo bool
-	agents  Agents
-	running int // the workers running across the crew, counted once
-	// workersUnseen says why the workers can't be seen here, so none counts as
-	// busy or idle: another machine runs the crew, claude agents hasn't been
-	// run yet, or it failed. It's empty when they can be seen.
-	workersUnseen string
-	reads         statusReads // project picks out its own PRs as prs
+	running int         // the tasks with a call running, across the crew, counted once
+	reads   statusReads // project picks out its own PRs as prs
 	// waitedBy are notes on tasks, by file, naming the tasks in other projects
 	// that wait on them (waitedFromElsewhere).
 	waitedBy map[string][]wording
@@ -558,7 +545,7 @@ func toReview(tasks []Task) []Task {
 // those that can (spikes and abandoned tasks never will), its tasks in flight
 // against its max_in_flight, and its tasks in groups.
 func (s *statusView) goal(g Goal, tasks []Task) goalReport {
-	r := goalReport{Goal: g, Lead: s.agent(g.LeadJob())}
+	r := goalReport{Goal: g, Lead: s.lead(g.LeadJob())}
 	for _, t := range s.goalTasks(g) {
 		if rules, err := t.rules(); err == nil && !rules.pr {
 			continue // a spike's PR is never merged
@@ -576,20 +563,20 @@ func (s *statusView) goal(g Goal, tasks []Task) goalReport {
 	return r
 }
 
-// agent is a job as claude agents lists it, or the zero Agent when it isn't.
-// Before the workers are first listed, or when listing them failed, a job's
-// agent says so, rather than show it as gone.
-func (s *statusView) agent(job string) Agent {
+// lead is a goal lead's job as claude agents lists it, or the zero Agent when it
+// isn't. Before the sessions are first listed, or when listing them failed, it
+// says so, rather than show the lead as gone.
+func (s *statusView) lead(job string) Agent {
 	if job == "" {
 		return Agent{}
 	}
-	if s.reads.workers == nil {
+	if s.reads.leads == nil {
 		return Agent{ID: job, State: "not listed yet"}
 	}
-	if s.reads.workers.err != nil {
+	if s.reads.leads.err != nil {
 		return Agent{ID: job, State: "unknown"}
 	}
-	if a := s.agents.find(job); a != nil {
+	if a := s.reads.leads.agents.find(job); a != nil {
 		return *a
 	}
 	return Agent{}
@@ -723,9 +710,9 @@ func (s *statusView) waitedOnElsewhere(t Task) bool {
 
 // row works out one task's row, then the rows of the tasks stacked on it.
 func (s *statusView) row(t Task) taskRow {
-	r := taskRow{Task: t, Worker: s.agent(t.WorkerJob()), Notes: s.notes(t), WaitedOnElsewhere: s.waitedOnElsewhere(t)}
+	r := taskRow{Task: t, Call: s.call(t), Notes: s.notes(t), WaitedOnElsewhere: s.waitedOnElsewhere(t)}
 	r.PR, _ = s.prOf(t)
-	r.Merge = s.mergeCheck(t, r.Worker)
+	r.Merge = s.mergeCheck(t, r.Call)
 	for _, k := range s.kids[t.Path] {
 		r.Kids = append(r.Kids, s.row(k))
 	}
@@ -808,9 +795,9 @@ func (s *statusView) goalDispatches(t Task) bool {
 }
 
 // notes are what a task's row says after its merge check: its PR's state,
-// what it waits for or on, and what its worker last said it's doing. A pr-open
-// task's merge check already says what stands in its PR's way, so its notes
-// give only the look it needs.
+// the step it's in, what it waits for or on, and what its worker last said it's
+// doing. A pr-open task's merge check already says what stands in its PR's way,
+// so its notes give only the look it needs.
 func (s *statusView) notes(t Task) []wording {
 	st := t.Status()
 	var notes []wording
@@ -873,7 +860,7 @@ func (s *statusView) notes(t Task) []wording {
 		}
 		notes = append(notes, goAheadNotes(t)...)
 	}
-	return slices.Concat(notes, stepNote(t), s.waitedBy[t.Path], nowNote(t))
+	return slices.Concat(stepNote(t), notes, s.waitedBy[t.Path], nowNote(t))
 }
 
 // waitedFromElsewhere are notes on tasks, by file, naming the tasks in other

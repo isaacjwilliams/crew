@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
@@ -119,12 +121,40 @@ func withStatusUnknown(t Task, ls []string) []string {
 	return withRecorded(ls, stepHeading, []string{fmt.Sprintf("%s goes no further: %v", t.ID(), err)}, "")
 }
 
-// stepNote is a note that crew can't load the step the task is in. When it can't
-// read the task's records at all, questionsNote says so.
+// stepNames are the words for a step whose name doesn't read as words once its
+// hyphens go.
+var stepNames = map[string]string{
+	worker.OpeningPR{}.Name(): "opening the PR",
+	worker.FixingCI{}.Name():  "fixing CI",
+	worker.WithUser{}.Name():  "with you",
+	worker.Stopped{}.Name():   "stopped by you",
+}
+
+// stepWords is what a person calls the step: "reviewing, review 2".
+func stepWords(step worker.Step) string {
+	switch s := step.(type) {
+	case worker.Reviewing:
+		return fmt.Sprintf("reviewing, review %d", s.Review)
+	case worker.AddressingReview:
+		return fmt.Sprintf("addressing review %d", s.Review)
+	}
+	if words, ok := stepNames[step.Name()]; ok {
+		return words
+	}
+	return strings.ReplaceAll(step.Name(), "-", " ")
+}
+
+// stepNote is a note on the step a task in flight is in and how long it has been
+// there, or that crew can't load the step. When it can't read the task's records at
+// all, questionsNote says so.
 func stepNote(t Task) []wording {
+	at := t.stepStatus()
 	_, err := t.readStatus()
 	if err == nil {
-		return nil
+		if at.step == nil || !at.status.InFlight() {
+			return nil
+		}
+		return []wording{same(stepWords(at.step) + ", " + lasted(time.Since(at.entered)))}
 	}
 	if _, unreadable := t.Records(); unreadable != nil {
 		return nil

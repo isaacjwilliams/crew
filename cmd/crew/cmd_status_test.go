@@ -11,6 +11,9 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
 // fullStatusLedger is statusLedger with what's left to show: a goal lead, a
@@ -46,24 +49,24 @@ memory suggestions in p: 1  (crew show memory-suggestions --project p)
 open proposals in p: 1  (crew proposals --project p)
 
 p
-  task               status   worker   PR   model   effort  notes
-  goal 001-launch    running  idle                          0 of 9 task(s) merged, 1/2 in flight
+  task               status   worker            PR   model   effort  notes
+  goal 001-launch    running  idle                                   0 of 9 task(s) merged, 1/2 in flight
     in flight
-      001-in-flight  working  working
+      001-in-flight  working  call running <1m                       implementing, <1m
     next, in dispatch order
-      1  002-next    ready                                  dispatch by hand
-      2  003-next    ready                                  dispatch by hand
-      3  004-next    ready                                  dispatch by hand
-      4  005-next    ready                                  dispatch by hand
-      5  006-next    ready                                  dispatch by hand
+      1  002-next    ready                                           dispatch by hand
+      2  003-next    ready                                           dispatch by hand
+      3  004-next    ready                                           dispatch by hand
+      4  005-next    ready                                           dispatch by hand
+      5  006-next    ready                                           dispatch by hand
       … (2 more)
     parked
-         009-parked  draft                                  1 open question(s)
-  010-parent         working                sonnet  high
-    └ 011-child      draft                                  1 open question(s)  after 010's hand-over
-  013-risky          pr-open           #9                   not yet: no security review yet (couldn't read GitHub; as of the last sync)  high
-  014-later          pr-open           #12                  not yet: couldn't read the PR on GitHub, and crew sync hasn't recorded it yet  low: approve from the evidence
-  015-earlier        pr-open           #5                   not yet: couldn't read the PR on GitHub, and crew sync hasn't recorded it yet  low: approve from the evidence
+         009-parked  draft                                           1 open question(s)
+  010-parent         working                         sonnet  high
+    └ 011-child      draft                                           1 open question(s)  after 010's hand-over
+  013-risky          pr-open                    #9                   not yet: no security review yet (couldn't read GitHub; as of the last sync)  high
+  014-later          pr-open                    #12                  not yet: couldn't read the PR on GitHub, and crew sync hasn't recorded it yet  low: approve from the evidence
+  015-earlier        pr-open                    #5                   not yet: couldn't read the PR on GitHub, and crew sync hasn't recorded it yet  low: approve from the evidence
   1 draft(s)  (crew list --project p --status draft)
 
 in other projects  (crew status --all)
@@ -196,25 +199,24 @@ func TestStatusAnswersWithin5sWhenGitHubDoesntAnswer(t *testing.T) {
 	}
 }
 
-// When claude agents can't list the workers, the count above the projects
-// says it's unknown, and warns. p, whose MAX_WORKERS its worker w1 would fill,
-// isn't called full, and w1's state is unknown rather than blank.
-func TestReportLinesSayTheWorkersAreUnknownWhileClaudeCantListThem(t *testing.T) {
+// When claude agents can't list the goal leads, a line above the projects says
+// they're unknown, and warns, and the goal's lead is unknown rather than blank. The
+// workers are counted all the same.
+func TestReportLinesSayTheGoalLeadsAreUnknownWhileClaudeCantListThem(t *testing.T) {
 	for _, b := range brokenListings {
 		t.Run(b.name, func(t *testing.T) {
-			c := statusLedger(t)
-			writeFile(t, c, "MAX_WORKERS=1\n", "projects", "p", "project.env")
+			c := fullStatusLedger(t)
 			b.breaks(fakesOf(c))
 			lines := reportLines(readReport(c, "p"))
-			if want := "workers running: unknown, since crew " + b.says; lines[0].head != want || lines[0].kind != lineWarning {
-				t.Errorf("the first line = %q (kind %v), want the warning %q", lines[0].head, lines[0].kind, want)
+			if want := "goal leads: unknown, since crew " + b.says; lines[1].head != want || lines[1].kind != lineWarning {
+				t.Errorf("the second line = %q (kind %v), want the warning %q", lines[1].head, lines[1].kind, want)
+			}
+			if want := "workers running: 1/3"; lines[0].head != want {
+				t.Errorf("the first line = %q, want %q", lines[0].head, want)
 			}
 			text := plainText(readReport(c, "p"))
-			if !strings.Contains(text, "\np\n") || strings.Contains(text, "workers full") {
-				t.Errorf("p's line isn't just its name:\n%s", text)
-			}
-			if !regexp.MustCompile(`001-in-flight +working +unknown`).MatchString(text) {
-				t.Errorf("001-in-flight's worker isn't unknown:\n%s", text)
+			if !regexp.MustCompile(`goal 001-launch +running +unknown`).MatchString(text) {
+				t.Errorf("the goal's lead isn't unknown:\n%s", text)
 			}
 		})
 	}
@@ -354,7 +356,8 @@ func everyNoteLedger(t *testing.T) (*Crew, statusReads) {
 	// A pr-open task for each thing its merge check says.
 	prOpen("101-merge-now", "", nil)
 	prOpenWith("102-findings-left", "", &leftForUser, nil, "risk: medium")
-	prOpen("103-worker-busy", "", nil, "worker_job: busy")
+	prOpen("103-worker-busy", "", nil)
+	runsACall(t, c, Task{Doc{c.path("projects", "p", "tasks", "103-worker-busy.md")}}, worker.WithUser{})
 	prOpen("104-round-not-sent", "", nil, "review_rounds: 2", "last_round_sent: 1")
 	prOpen("105-checking-conflicts", "", func(p *gitHubPR) { p.Mergeable = mergeableUnknown })
 	prOpen("106-ci-running", "", func(p *gitHubPR) { p.CI = ciRunning })
@@ -457,8 +460,7 @@ func everyNoteLedger(t *testing.T) (*Crew, statusReads) {
 	for _, name := range []string{"128-branches-unread", "209-branches-unread"} {
 		delete(branches, c.path("projects", "p", "tasks", name+".md"))
 	}
-	workers := &workerList{agents: Agents{{ID: "busy", State: "working", PID: true}}}
-	return c, statusReads{prs: prReads{"p": prs}, workers: workers, branches: branches}
+	return c, statusReads{prs: prReads{"p": prs}, leads: &sessionList{}, branches: branches}
 }
 
 // everyNoteText is what crew status prints for everyNoteLedger.
@@ -467,105 +469,85 @@ awaiting review in p: 127 low, #91 low, #101 low, #103 low, #104 low, #105 low, 
 spikes to read or dismiss in p: 222, 223 on "Does it page?"
 
 p
-  task                     status               worker   PR    model  effort  notes
-  goal 001-full            running                                            0 of 2 task(s) merged, 1/1 in flight: full
+  task                     status               worker            PR    model  effort  notes
+  goal 001-full            running                                                     0 of 2 task(s) merged, 1/1 in flight: full
     in flight
       301-in-flight        working
     next, in dispatch order
-      1  302-next          ready                                              priority 1
-  goal 002-bad-cap         running                                            0 of 1 task(s) merged, 0/? in flight  goal 002-bad-cap: max_in_flight must be a whole number, not 'x' (set it with 'crew goal cap')
+      1  302-next          ready                                                       priority 1
+  goal 002-bad-cap         running                                                     0 of 1 task(s) merged, 0/? in flight  goal 002-bad-cap: max_in_flight must be a whole number, not 'x' (set it with 'crew goal cap')
     next, in dispatch order
       1  303-next          ready
-  091-open-parent          pr-open                       #91                  can merge  low: approve from the evidence
-    └ 110-stacked          pr-open                       #110                 not yet: stacked on 091  low: approve from the evidence
-    └ 128-branches-unread  pr-open                       #128                 not yet: branches not read yet; stacked on 091  low: approve from the evidence
-    └ 209-branches-unread  working                                            branches not read yet
-  101-merge-now            pr-open                       #101                 can merge  low: approve from the evidence
-  102-findings-left        pr-open                       #102                 can merge, 2 finding(s) left for you  medium: read the diff
-  103-worker-busy          pr-open              working  #103                 not yet: worker busy  low: approve from the evidence
-  104-round-not-sent       pr-open                       #104                 not yet: round 2 not sent yet  low: approve from the evidence
-  105-checking-conflicts   pr-open                       #105                 not yet: GitHub still checking for conflicts  low: approve from the evidence
-  106-ci-running           pr-open                       #106                 not yet: CI running  low: approve from the evidence
-  107-not-reviewed         pr-open                       #107                 not yet: no automated review yet  low: approve from the evidence
-  108-restack              pr-open                       #108                 not yet: needs restack: 090-merged-parent merged; PR targets agent/merged-parent, not main  low: approve from the evidence
-  109-retarget             pr-open                       #109                 not yet: PR targets agent/old, not main  low: approve from the evidence
-  111-based-elsewhere      pr-open                       #111                 not yet: based on release, not main  low: approve from the evidence
-  112-conflicts            pr-open                       #112                 not yet: conflicts with main  low: approve from the evidence
-  113-ci-failing           pr-open                       #113                 not yet: CI failing  low: approve from the evidence
-  114-draft                pr-open                       #114                 not yet: draft  low: approve from the evidence
-  115-no-security-review   pr-open                       #115                 not yet: no security review yet  high
-  116-behind               pr-open                       #116                 not yet: behind main  low: approve from the evidence
-  117-ci-cancelled         pr-open                       #117                 not yet: CI cancelled  low: approve from the evidence
-  118-changes-requested    pr-open                       #118                 not yet: changes requested  low: approve from the evidence
-  119-review-required      pr-open                       #119                 not yet: review required  low: approve from the evidence
-  120-asks                 pr-open                       #120                 not yet: 1 open question(s)  low: approve from the evidence
-  121-blocked              pr-open                       #121                 not yet: blocked by a branch rule on GitHub  low: approve from the evidence
-  122-merged               pr-open                       #122                 merged on GitHub  low: approve from the evidence
-  123-closed               pr-open                       #123                 closed on GitHub  low: approve from the evidence
-  124-last-sync            pr-open                       #124                 not yet: CI failing; changes requested (couldn't read GitHub; as of the last sync)  low: approve from the evidence
-  125-never-synced         pr-open                       #125                 not yet: couldn't read the PR on GitHub, and crew sync hasn't recorded it yet  low: approve from the evidence
-  126-not-asked            pr-open                       #126                 not yet: PR not read on GitHub yet  low: approve from the evidence
-  127-no-pr                pr-open                                            not yet: no PR  low: approve from the evidence
-  129-no-risk-tier         pr-open                       #129                 can merge  no risk tier: read the diff
-  130-secured              pr-open                       #130                 can merge  high: read the diff; security review ran
-  201-changes-requested    working                       #201                 (open, changes requested)
-  202-draft                working                       #202                 (draft)
-  203-closed               needs-input                   #203                 (closed)
-  204-approved             addressing-feedback           #204                 (open, approved)
-  205-review-required      addressing-feedback           #205                 (open, review required)
+  091-open-parent          pr-open                                #91                  can merge  low: approve from the evidence
+    └ 110-stacked          pr-open                                #110                 not yet: stacked on 091  low: approve from the evidence
+    └ 128-branches-unread  pr-open                                #128                 not yet: branches not read yet; stacked on 091  low: approve from the evidence
+    └ 209-branches-unread  working                                                     branches not read yet
+  101-merge-now            pr-open                                #101                 can merge  low: approve from the evidence
+  102-findings-left        pr-open                                #102                 can merge, 2 finding(s) left for you  medium: read the diff
+  103-worker-busy          pr-open              call running <1m  #103                 not yet: worker busy  with you, <1m  low: approve from the evidence
+  104-round-not-sent       pr-open                                #104                 not yet: round 2 not sent yet  low: approve from the evidence
+  105-checking-conflicts   pr-open                                #105                 not yet: GitHub still checking for conflicts  low: approve from the evidence
+  106-ci-running           pr-open                                #106                 not yet: CI running  low: approve from the evidence
+  107-not-reviewed         pr-open                                #107                 not yet: no automated review yet  low: approve from the evidence
+  108-restack              pr-open                                #108                 not yet: needs restack: 090-merged-parent merged; PR targets agent/merged-parent, not main  low: approve from the evidence
+  109-retarget             pr-open                                #109                 not yet: PR targets agent/old, not main  low: approve from the evidence
+  111-based-elsewhere      pr-open                                #111                 not yet: based on release, not main  low: approve from the evidence
+  112-conflicts            pr-open                                #112                 not yet: conflicts with main  low: approve from the evidence
+  113-ci-failing           pr-open                                #113                 not yet: CI failing  low: approve from the evidence
+  114-draft                pr-open                                #114                 not yet: draft  low: approve from the evidence
+  115-no-security-review   pr-open                                #115                 not yet: no security review yet  high
+  116-behind               pr-open                                #116                 not yet: behind main  low: approve from the evidence
+  117-ci-cancelled         pr-open                                #117                 not yet: CI cancelled  low: approve from the evidence
+  118-changes-requested    pr-open                                #118                 not yet: changes requested  low: approve from the evidence
+  119-review-required      pr-open                                #119                 not yet: review required  low: approve from the evidence
+  120-asks                 pr-open                                #120                 not yet: 1 open question(s)  low: approve from the evidence
+  121-blocked              pr-open                                #121                 not yet: blocked by a branch rule on GitHub  low: approve from the evidence
+  122-merged               pr-open                                #122                 merged on GitHub  low: approve from the evidence
+  123-closed               pr-open                                #123                 closed on GitHub  low: approve from the evidence
+  124-last-sync            pr-open                                #124                 not yet: CI failing; changes requested (couldn't read GitHub; as of the last sync)  low: approve from the evidence
+  125-never-synced         pr-open                                #125                 not yet: couldn't read the PR on GitHub, and crew sync hasn't recorded it yet  low: approve from the evidence
+  126-not-asked            pr-open                                #126                 not yet: PR not read on GitHub yet  low: approve from the evidence
+  127-no-pr                pr-open                                                     not yet: no PR  low: approve from the evidence
+  129-no-risk-tier         pr-open                                #129                 can merge  no risk tier: read the diff
+  130-secured              pr-open                                #130                 can merge  high: read the diff; security review ran
+  201-changes-requested    working                                #201                 (open, changes requested)
+  202-draft                working                                #202                 (draft)
+  203-closed               needs-input                            #203                 (closed)
+  204-approved             addressing-feedback                    #204                 (open, approved)
+  205-review-required      addressing-feedback                    #205                 (open, review required)
   206-no-pr-yet            working
-  207-restack              working                                            needs restack: 090-merged-parent merged
-  208-retarget             working                       #208                 (open)  PR targets agent/old, not main
-  210-asks                 needs-input                                        1 open question(s)
-  211-interrupted          working                                            interrupted by a pause
-  212-review-off           working                                            automated review off
-  213-merged-pr            addressing-feedback           #213                 (merged)
-  220-learning             draft                                              2 to learn; 221 working, 222 done, 223 done on "Does it page?", 224 working on "How fast is a full scan of the largest …"
-  221-spike                working                                            informs 220
-  222-spike-done           done                                               informs 220  report to read, then crew dismiss 222-spike-done
-  223-spike-answers        done                                               informs 220 on "Does it page?"  report to read, then crew dismiss 223-spike-answers
-  224-spike-scans          working                                            informs 220 on "How fast is a full scan of the largest …"
-  225-spike-unread         working                                            informs 226; can't read which of 226-records-unread's items 225-spike-unread answers: 226-records-unread.records.jsonl:1: not a record crew can read: invalid character 'o' in literal null (expecting 'u')
-  226-records-unread       draft                                              questions: 226-records-unread.records.jsonl:1: not a record crew can read: invalid character 'o' in literal null (expecting 'u')  to learn: 226-records-unread.records.jsonl:1: not a record crew can read: invalid character 'o' in literal null (expecting 'u'); 225 working
-  230-by-hand              ready                                              dispatch by hand
-  231-bad-go-ahead         ready                                              go_ahead 'nothing' doesn't name a task and a status  dispatch by hand
-  232-go-ahead-lost        ready                                              go-ahead never met: 092 abandoned  dispatch by hand
-  233-go-ahead-met         ready                                              priority 2  go-ahead met: 090 reached merged
-  234-go-ahead-once        ready                                              priority ?  go-ahead once 206 is pr-open
-  235-bad-dependency       ready                                              235-bad-dependency depends on '999', which doesn't match exactly one task in p  dispatch by hand
-  236-after                ready                                              after 206, 211  dispatch by hand
-  237-after-abandoned      ready                                              after 092 (abandoned)  dispatch by hand
-  238-after-many           ready                                              after 5 tasks, 092 abandoned  dispatch by hand
-  239-on-parent            ready                                              on 206  after 206's hand-over  dispatch by hand
+  207-restack              working                                                     needs restack: 090-merged-parent merged
+  208-retarget             working                                #208                 (open)  PR targets agent/old, not main
+  210-asks                 needs-input                                                 1 open question(s)
+  211-interrupted          working                                                     interrupted by a pause
+  212-review-off           working                                                     automated review off
+  213-merged-pr            addressing-feedback                    #213                 (merged)
+  220-learning             draft                                                       2 to learn; 221 working, 222 done, 223 done on "Does it page?", 224 working on "How fast is a full scan of the largest …"
+  221-spike                working                                                     informs 220
+  222-spike-done           done                                                        informs 220  report to read, then crew dismiss 222-spike-done
+  223-spike-answers        done                                                        informs 220 on "Does it page?"  report to read, then crew dismiss 223-spike-answers
+  224-spike-scans          working                                                     informs 220 on "How fast is a full scan of the largest …"
+  225-spike-unread         working                                                     informs 226; can't read which of 226-records-unread's items 225-spike-unread answers: 226-records-unread.records.jsonl:1: not a record crew can read: invalid character 'o' in literal null (expecting 'u')
+  226-records-unread       draft                                                       questions: 226-records-unread.records.jsonl:1: not a record crew can read: invalid character 'o' in literal null (expecting 'u')  to learn: 226-records-unread.records.jsonl:1: not a record crew can read: invalid character 'o' in literal null (expecting 'u'); 225 working
+  230-by-hand              ready                                                       dispatch by hand
+  231-bad-go-ahead         ready                                                       go_ahead 'nothing' doesn't name a task and a status  dispatch by hand
+  232-go-ahead-lost        ready                                                       go-ahead never met: 092 abandoned  dispatch by hand
+  233-go-ahead-met         ready                                                       priority 2  go-ahead met: 090 reached merged
+  234-go-ahead-once        ready                                                       priority ?  go-ahead once 206 is pr-open
+  235-bad-dependency       ready                                                       235-bad-dependency depends on '999', which doesn't match exactly one task in p  dispatch by hand
+  236-after                ready                                                       after 206, 211  dispatch by hand
+  237-after-abandoned      ready                                                       after 092 (abandoned)  dispatch by hand
+  238-after-many           ready                                                       after 5 tasks, 092 abandoned  dispatch by hand
+  239-on-parent            ready                                                       on 206  after 206's hand-over  dispatch by hand
   311-in-flight            working
-  312-goal-full            ready                                              goal 003-done-full full  dispatch by hand
-  313-goal-bad-cap         ready                                              goal 004-done-bad-cap: max_in_flight must be a whole number, not 'y' (set it with 'crew goal cap')  dispatch by hand
+  312-goal-full            ready                                                       goal 003-done-full full  dispatch by hand
+  313-goal-bad-cap         ready                                                       goal 004-done-bad-cap: max_in_flight must be a whole number, not 'y' (set it with 'crew goal cap')  dispatch by hand
 `
 
 func TestPrintReportWordsEveryNote(t *testing.T) {
 	c, reads := everyNoteLedger(t)
 	if got := plainText(buildReport(c, []string{"p"}, othersWaiting, false, reads)); got != everyNoteText {
 		t.Errorf("plain text:\n%s\nwant:\n%s", got, everyNoteText)
-	}
-	// Why the workers can't be seen is the same for every row of a report, so
-	// a report for each says it on 101's row.
-	readOnly := *c
-	readOnly.Host = "laptop"
-	for _, tc := range []struct {
-		c       *Crew
-		workers *workerList
-		want    string
-	}{
-		{c, nil, "not yet: workers not listed yet"},
-		{c, &workerList{err: errors.New("claude: no answer")}, "not yet: workers couldn't be listed"},
-		{&readOnly, reads.workers, "not yet: worker can't be seen from this machine"},
-	} {
-		unseen := reads
-		unseen.workers = tc.workers
-		want := "  101-merge-now  pr-open  #101  " + tc.want + "  low: approve from the evidence"
-		if got := rowText(t, buildReport(tc.c, []string{"p"}, othersWaiting, false, unseen), "101-merge-now"); got != want {
-			t.Errorf("101's row = %q, want %q", got, want)
-		}
 	}
 }
 
@@ -582,30 +564,30 @@ func rowText(t *testing.T, r statusReport, id string) string {
 	return ""
 }
 
-// waitingReport is fullStatusLedger's report with 001-in-flight's worker and
+// waitingReport is fullStatusLedger's report with 001-in-flight's call and
 // the goal's lead each idle while the background commands run.
 func waitingReport(t *testing.T, commands ...string) statusReport {
 	return waitingOn(t, commandsOnly(commands...)...)
 }
 
-// waitingOn is fullStatusLedger's report with 001-in-flight's worker and the
+// waitingOn is fullStatusLedger's report with 001-in-flight's call and the
 // goal's lead each idle while the pieces of background work run.
 func waitingOn(t *testing.T, pieces ...backgroundPiece) statusReport {
 	r := readReport(fullStatusLedger(t), "p")
 	g := &r.Projects[slices.IndexFunc(r.Projects, func(p projectReport) bool { return p.Name == "p" })].Goals[0]
 	waits := Agent{State: "working", PID: true, TurnEnded: true, Background: backgroundWork{running: pieces}}
-	g.Lead, g.Groups[0].Rows[0].Worker = waits, waits
+	g.Lead, g.Groups[0].Rows[0].Call = waits, taskCall{state: callIdle, background: waits.Background}
 	return r
 }
 
-// waitsInTheBackground has statusLedger's worker w1, on 001-in-flight, wait on
-// the background work its transcript started.
+// waitsInTheBackground has the lead of fullStatusLedger's goal wait on the
+// background work its transcript started.
 func waitsInTheBackground(t *testing.T, c *Crew, transcript string) {
 	t.Helper()
 	config := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", config)
-	fakesOf(c).claude.Jobs[0].SessionID = "w1-s"
-	writeTranscript(t, config, "projects/-work/w1-s.jsonl", transcript)
+	fakesOf(c).claude.Jobs = []fakeJob{{ID: "g1", State: "working", Open: true, SessionID: "g1-s"}}
+	writeTranscript(t, config, "projects/-work/g1-s.jsonl", transcript)
 }
 
 // undescribed is a transcript's Bash call of command, run in the background
@@ -617,7 +599,7 @@ func undescribed(id, command string) string {
 // Plain crew status makes no summary call: it names a background command that
 // came with no description by the command, in full, as it always has.
 func TestPlainStatusNamesAnUndescribedCommandWithoutASummary(t *testing.T) {
-	c := statusLedger(t)
+	c := fullStatusLedger(t)
 	waitsInTheBackground(t, c, undescribed("b1", "bin/rails server")+turnEnd)
 	f := fakesOf(c)
 	f.onRun = func(args []string) {
@@ -627,8 +609,8 @@ func TestPlainStatusNamesAnUndescribedCommandWithoutASummary(t *testing.T) {
 	}
 	t.Setenv("CREW_PROJECT", "p")
 	out := regexp.MustCompile(`   +`).ReplaceAllString(crewPrints(t, c, "status", "--plain"), "  ")
-	if !strings.Contains(out, " 001-in-flight  working  idle, 1 bg task  in the background: bin/rails server\n") {
-		t.Errorf("plain crew status doesn't name the command in 001-in-flight's notes:\n%s", out)
+	if !strings.Contains(out, " goal 001-launch  running  idle, 1 bg task  0 of 9 task(s) merged, 1/2 in flight  in the background: bin/rails server\n") {
+		t.Errorf("plain crew status doesn't name the command in the goal's notes:\n%s", out)
 	}
 }
 
@@ -648,7 +630,7 @@ func TestPrintReportShowsWhatAWorkerWaitsOnInTheBackground(t *testing.T) {
 	} {
 		r := waitingReport(t, c.commands...)
 		for id, want := range map[string]string{
-			"001-in-flight": "  001-in-flight  working  " + c.worker + "  " + c.more,
+			"001-in-flight": "  001-in-flight  working  " + c.worker + "  implementing, <1m  " + c.more,
 			"001-launch":    "  goal 001-launch  running  " + c.worker + "  0 of 9 task(s) merged, 1/2 in flight  " + c.more,
 		} {
 			if got := rowText(t, r, id); got != want {
@@ -665,11 +647,82 @@ func nowLedger(t *testing.T) (*Crew, Task) {
 	c := &Crew{Home: t.TempDir(), Host: "here"}
 	writeFile(t, c, "here\n", "host")
 	writeFile(t, c, "", "projects", "p", "project.env")
-	return c, reportTask(t, c, "p", "001-task", false, "status: working", "base: main")
+	return c, reportTask(t, c, "p", "001-task", false, "project: p", "status: working", "base: main")
 }
 
 func reportOn(c *Crew) statusReport {
 	return buildReport(c, []string{"p"}, othersWaiting, false, statusReads{})
+}
+
+// A driven task's row, plain and live, says which step the task is in and for how
+// long, and what crew sees of its call.
+func TestStatusRowHasADrivenTasksStepAndCall(t *testing.T) {
+	reviewing := worker.Reviewing{Review: 2}
+	enteredAgo := func(t *testing.T, task Task, d time.Duration, step worker.Step) {
+		data, err := worker.Data(step)
+		if err != nil {
+			t.Fatal(err)
+		}
+		add(t, task, Record{At: time.Now().Add(-d), Payload: &Stepped{Step: step.Name(), Move: "dispatch", Data: data}})
+	}
+	for _, tc := range []struct {
+		name string
+		does func(t *testing.T, f testCrew, task Task)
+		want []string // what the row says after the task's ID
+	}{
+		{"a call running", func(t *testing.T, f testCrew, task Task) {
+			enteredAgo(t, task, 9*time.Minute, reviewing)
+			f.holdDriverLock(t, task)
+			f.startCall(t, task, "s", time.Now().Add(-6*time.Minute))
+		}, []string{"working", "call running 6m", "reviewing, review 2, 9m"}},
+		{"a call that ended its turn while background work runs", func(t *testing.T, f testCrew, task Task) {
+			f.writes(t, runsACall(t, f.Crew, task, reviewing).ID+".jsonl", startsATurn+servesTheApp+endsItsTurn)
+		}, []string{"working", "idle, 1 bg task", "reviewing, review 2, <1m", "in the background: Serve the app"}},
+		{"between calls", func(t *testing.T, f testCrew, task Task) {
+			enteredAgo(t, task, 3*time.Hour, reviewing)
+		}, []string{"working", "reviewing, review 2, 3h"}},
+		{"stopped by the user", func(t *testing.T, f testCrew, task Task) {
+			enteredAgo(t, task, 3*time.Hour, worker.Stopped{Then: reviewing})
+		}, []string{"needs-input", "stopped by you, 3h"}},
+		{"a call on another machine", func(t *testing.T, f testCrew, task Task) {
+			runsACall(t, f.Crew, task, reviewing)
+			f.Host = "laptop"
+		}, []string{"working", "call can't be seen from this machine", "reviewing, review 2, <1m"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, task := nowLedger(t)
+			tc.does(t, testCrew{Crew: c}, task)
+			r := reportOn(c)
+			if got, want := words(rowText(t, r, "001-task")), "001-task "+strings.Join(tc.want, " "); got != want {
+				t.Errorf("the plain row is %q, want %q", got, want)
+			}
+			m := liveOn(r)
+			m.Update(tea.WindowSizeMsg{Width: 200, Height: 60})
+			goTo(t, m, "001-task")
+			live := words(ansi.Strip(strings.Join(screen(m), " ")))
+			for _, want := range tc.want {
+				if !strings.Contains(live, want) {
+					t.Errorf("the live view doesn't say %q:\n%s", want, live)
+				}
+			}
+		})
+	}
+}
+
+// The count of workers takes in the tasks with a call running, and not one that
+// has none, and says how many calls only another machine can see.
+func TestStatusCountsTheTasksWithACallRunning(t *testing.T) {
+	c, task := nowLedger(t)
+	c.Settings = Settings{"MAX_WORKERS": "3"}
+	runsACall(t, c, task, worker.Implementing{})
+	testCrew{Crew: c}.moves(t, reportTask(t, c, "p", "002-between-calls", false, "project: p"), "dispatch", worker.Implementing{})
+	if got, want := workersLine(reportOn(c)).head, "workers running: 1/3"; got != want {
+		t.Errorf("here, status says %q, want %q", got, want)
+	}
+	c.Host = "laptop"
+	if got, want := workersLine(reportOn(c)).head, "workers running: 0/3, and 1 call can't be seen from this machine"; got != want {
+		t.Errorf("on another machine, status says %q, want %q", got, want)
+	}
 }
 
 // A driven task's row has the status its step gives it, not the one in its file.

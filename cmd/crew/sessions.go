@@ -101,16 +101,16 @@ func (c *Crew) listAgents() (Agents, error) {
 	return as, nil
 }
 
-// workerList is what claude agents listed, or why it couldn't, for a caller
+// sessionList is the sessions claude agents listed, or why it couldn't, for a caller
 // that reads one listing more than once.
-type workerList struct {
+type sessionList struct {
 	agents Agents
 	err    error
 }
 
-func (c *Crew) listWorkers() *workerList {
+func (c *Crew) listSessions() *sessionList {
 	as, err := c.listAgents()
-	return &workerList{as, err}
+	return &sessionList{as, err}
 }
 
 // claudeConfigDir is where Claude Code keeps your settings, skills and

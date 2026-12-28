@@ -63,7 +63,7 @@ func (m mergeCheck) wording() wording {
 // mergeCheck works out whether a pr-open task's PR can merge now, from the PR as
 // GitHub had it when crew last asked (prs), or as crew sync last recorded it when
 // GitHub didn't answer. It's nil for a task that isn't pr-open.
-func (s *statusView) mergeCheck(t Task, worker Agent) *mergeCheck {
+func (s *statusView) mergeCheck(t Task, call taskCall) *mergeCheck {
 	if t.Status() != PROpen {
 		return nil
 	}
@@ -103,7 +103,7 @@ func (s *statusView) mergeCheck(t Task, worker Agent) *mergeCheck {
 		// Clears within seconds: the branches crew status hasn't read yet.
 		{!known, stripOnly("branches not read yet")},
 		// Clears by itself, within minutes: the worker, crew tick, GitHub or CI.
-		{s.workersUnseen == "" && worker.busy(), standing("worker busy", underWaySign)},
+		{call.state == callAtWork, standing("worker busy", underWaySign)},
 		{unsent != "", standing(unsent+" not sent yet", underWaySign)},
 		{pr.Mergeable == mergeableUnknown, stripOnly("GitHub still checking for conflicts")},
 		{pr.CI == ciRunning, stripOnly("CI running")},
@@ -132,7 +132,7 @@ func (s *statusView) mergeCheck(t Task, worker Agent) *mergeCheck {
 		// view keeps going, so it shows this rather than refusing.
 		{reviewsUnread != nil, forUser(fmt.Sprint("automated reviews: ", reviewsUnread), "reviews?")},
 		{securityUnread != nil, forUser(fmt.Sprint("security review: ", securityUnread), "security review?")},
-		{s.workersUnseen != "", stripOnly(s.workersUnseen)},
+		{call.state == callUnseen, stripOnly(callUnseenHere)},
 	} {
 		if c.holds {
 			m.InTheWay = append(m.InTheWay, c.reason)

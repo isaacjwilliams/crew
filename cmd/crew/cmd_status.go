@@ -16,8 +16,8 @@ func init() {
 		section: helpTasks,
 		order:   300,
 		usage:   `crew status [--done] [--plain] [--all|--project P]`,
-		text: `Tasks with worker state, and what each one not yet
-dispatched waits for. A goal's tasks are grouped,
+		text: `Tasks with their steps and running calls, and what
+each one not yet dispatched waits for. A goal's tasks are grouped,
 the next ones in dispatch order; stacked tasks are
 listed under their parent. An open PR's row says
 the look it needs. Above the projects come each
@@ -34,7 +34,7 @@ keys. --plain prints the text instead`,
 }
 
 // crew status [--done] [--plain] [--all|--project P]: the tasks of one project
-// (P, or the default project) or of all of them, with their workers' state.
+// (P, or the default project) or of all of them, with their steps and running calls.
 // Stacked tasks are listed under their parent, and a goal's tasks under the
 // goal, grouped by where they stand. Each task not yet dispatched says what it
 // waits for. Showing one project, the text ends with counts of what's open in
@@ -72,7 +72,7 @@ func cmdStatus(c *Crew, args []string) error {
 		wg.Go(func() { c.catchUpLedger(statusReadLimit) })
 		wg.Go(c.warmStatuses)
 		wg.Go(func() { reads.prs = feed.readPRs() })
-		wg.Go(func() { reads.workers = feed.listWorkers() })
+		wg.Go(func() { reads.leads = feed.listSessions() })
 		wg.Go(func() { reads.branches = feed.readBranches() })
 		wg.Go(func() { reads.tick = feed.readTick() })
 		wg.Wait()
@@ -138,7 +138,7 @@ type statusLine struct {
 	// fields are a task's or a goal's values, one for each of columns, in
 	// order; nil for any other line.
 	fields []wording
-	// background is the background work a task's worker or a goal's lead
+	// background is the background work a task's call or a goal's lead
 	// waits on. The plain text names each piece in full in the line's notes,
 	// after the rest (asPrinted); the live view's strip words each on a line
 	// of its own (stripWords).
@@ -220,6 +220,9 @@ func reportLines(r statusReport) []statusLine {
 		return append(lines, leafLine("no projects", "No projects registered. Run 'crew project add' in a repo.", lineWarning))
 	}
 	lines = append(lines, workersLine(r))
+	if r.LeadsErr != nil {
+		lines = append(lines, leafLine("leads", "goal leads: unknown, since crew "+r.LeadsErr.Error(), lineWarning))
+	}
 	var projects, elsewhere []statusLine
 	for _, p := range r.Projects {
 		switch {
@@ -245,19 +248,15 @@ func reportLines(r statusReport) []statusLine {
 	return lines
 }
 
-// workersLine counts the workers running across the crew, and says when no
-// project can dispatch. It's a warning then, or when crew can't list the
-// workers or read the limit.
+// workersLine counts the tasks with a call running across the crew, and those
+// whose call only another machine can see. It says when no project can dispatch.
+// It's a warning then, or when crew can't read the limit.
 func workersLine(r statusReport) statusLine {
-	count := slotsText(r.Workers, r.WorkersErr)
-	switch {
-	case r.WorkersUnlisted:
-		count = "not listed yet"
-	case r.WorkersListErr != nil:
-		count = "unknown, since crew " + r.WorkersListErr.Error()
+	l := leafLine("workers", "workers running: "+slotsText(r.Workers, r.WorkersErr), lineQuiet)
+	if r.CallsUnseen > 0 {
+		l.head += fmt.Sprintf(", and %s can't be seen from this machine", plural(r.CallsUnseen, "call"))
 	}
-	l := leafLine("workers", "workers running: "+count, lineQuiet)
-	if r.WorkersErr != nil || r.WorkersListErr != nil {
+	if r.WorkersErr != nil {
 		l.kind = lineWarning
 	}
 	if r.NoneDispatch {
@@ -547,7 +546,7 @@ func noNumber(taskRow) string { return "" }
 // rowLines is a task's line, with the tasks stacked on it under it. before is
 // what goes before its ID: its group's number column, or └ for a stacked task.
 func rowLines(r taskRow, before string) statusLine {
-	l := statusLine{key: "task " + r.Task.Path, head: before + r.Task.ID(), fields: rowFields(r), background: r.Worker.Background.running,
+	l := statusLine{key: "task " + r.Task.Path, head: before + r.Task.ID(), fields: rowFields(r), background: r.Call.background.running,
 		kind: lineTask, asks: r.asks(), task: &r.Task}
 	for _, k := range r.Kids {
 		l.kids = append(l.kids, rowLines(k, "└ "))
@@ -571,7 +570,7 @@ func rowFields(r taskRow) []wording {
 	notes = append(notes, r.Notes...)
 	return []wording{
 		statusField: shortened(string(r.Task.Status())),
-		workerField: shortened(r.Worker.stateText()),
+		workerField: r.Call.wording(),
 		prField:     pr,
 		modelField:  same(r.Task.Model()),
 		effortField: same(r.Task.Effort()),

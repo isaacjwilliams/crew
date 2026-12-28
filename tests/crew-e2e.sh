@@ -694,10 +694,10 @@ check "in a terminal, status --plain prints the text and exits" '[[ $plain == "w
 (sleep 3; printf q) | timeout 30 script -qec "crew status" /dev/null >"$HOME/live-status.out" 2>&1; live=$?
 check "in a terminal, status opens the live view, which q quits, and it writes nothing" \
   '[[ $live == 0 && $(<"$HOME/live-status.out") == *"q quit"* && $(git -C "$L" status --porcelain; git -C "$L" rev-parse HEAD) == "$before" ]]'
-check "on a machine that doesn't run the crew, the merge check says the worker can't be seen there" \
-  '[[ $(CREW_HOST=laptop crew status | grep "^  001-saved-search-filters ") == *" not yet: worker can'"'"'t be seen from this machine  high"* ]]'
+check "on a machine that doesn't run the crew, a PR whose worker has no call open says can merge as it does here" \
+  '[[ $(CREW_HOST=laptop crew status | grep "^  001-saved-search-filters ") == *"  can merge  high"* ]]'
 touch "$HOME/agents-fail"; a=$(merge_note); rm "$HOME/agents-fail"
-check "when claude agents fails, the merge check doesn't take the worker for idle" '[[ $a == *" not yet: workers couldn'"'"'t be listed  high"* ]]'
+check "the merge check doesn't go by claude agents, so it says can merge while that fails" '[[ $a == *"  can merge  high"* ]]'
 touch "$HOME/gh-pr-view-fails"; a=$(merge_note); rm "$HOME/gh-pr-view-fails"
 echo UNKNOWN >"$HOME/gh-pr-mergeable"; crew sync >/dev/null 2>&1; rm "$HOME/gh-pr-mergeable"
 touch "$HOME/gh-pr-view-fails"; b=$(merge_note); rm "$HOME/gh-pr-view-fails"
@@ -952,9 +952,8 @@ crew set 1 model sonnet; crew set 1 auto_review no
 check "status shows the model, and that automated review is off, on the row of a task that sets them" '[[ $(row1) == *"  sonnet  "*"  automated review off"* ]]'
 crew set 1 model ""; crew set 1 auto_review ""; crew set 1 risk high
 setstate working 4242   # 1's worker, whatever the followups above left it at
-check "running workers are counted by recorded job, whatever their name" '[[ $(crew status) == *"workers running: 1/"* ]]'
+check "a session claude agents lists as working isn't counted as a worker running when its task has no call open" '[[ $(crew status) == *"workers running: 0/"* ]]'
 setstate blocked null
-check "a worker that ended its turn on a question doesn't count as running" '[[ $(crew status) == *"workers running: 0/"* ]]'
 line='<img src="https://raw.githubusercontent.com/isaacjwilliams/crew/main/assets/crew-logo.png" height="16" align="absmiddle" alt=""> Posted by Claude through [crew](https://github.com/isaacjwilliams/crew)'
 check "reply goes to the thread root" 'crew reply 1 113 "done" >/dev/null && grep -q "pulls/12/comments/111/replies" "$HOME/gh-calls.log"'
 check "a thread reply begins with the attribution line and carries the crew marker" '[[ $(cat "$HOME/gh-last-body") == "$line"$'"'"'\n\ndone\n\n<!-- crew -->'"'"' ]]'
@@ -1437,7 +1436,6 @@ setstate blocked 4242 busy; crew followup 13 >/dev/null 2>&1
 check "one that ended its turn on a question is sent the round" '[[ $(crew get 13 last_round_sent) == 2 && $(resumes) == $((n + 1)) && $(crew get 13 status) == addressing-feedback ]]'
 setstate "done" null; hand_over 13
 s13=$(crew get 13 worker_session); more_feedback 175; crew set 13 feedback_since 1970-01-01T00:00:00Z; setstate working 4242 busy; transcript "$s13" ended; n=$(resumes)
-check "status shows a worker whose turn ended as idle, though a shell it left running keeps it working" '[[ $(crew status | grep "^  013-tick-routing ") == *"  idle, background task running  "* ]]'
 crew tick >/dev/null; crew followup 13 >/dev/null 2>&1
 check "a round is sent to a worker whose turn ended, though a shell it left running keeps it working" '[[ $(crew get 13 last_round_sent) == 3 && $(resumes) == $((n + 1)) ]]'
 rm -f "$HOME/.claude/projects/stub/$s13.jsonl"; setstate working 4242; hand_over 13
@@ -1640,8 +1638,6 @@ sed -i -e '/^## Open questions$/,/^## /s/^- \[ \]/- [x]/' "$F13"; bob=$(under "^
 check "ticking bob's question by hand settles nothing: crew show still gives it waiting on the user" '[[ $bob == "  - PR comment from @bob, opened "*" by crew feedback; waits on the user" ]]'
 answer13   # the lead passes on the user's answers
 s13=$(crew get 13 worker_session); setstate working 4242 busy; background "$s13" "Run the clone checks"; n=$(resumes)
-check "status counts the background command a worker waits on, and names it in the row's notes" \
-  '[[ $(crew status | grep "^  013-tick-routing ") == *"  idle, 1 bg task  "*"in the background: Run the clone checks"* ]]'
 crew followup 13 --note "Let the checks run on." >/dev/null 2>&1
 check "a followup reaches a worker waiting on its own background command" '[[ $(resumes) == $((n + 1)) && $(last_prompt) == *"Let the checks run on."* ]]'
 

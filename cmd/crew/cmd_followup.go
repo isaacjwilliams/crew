@@ -104,7 +104,7 @@ func (c *Crew) followupInWorktree(p *Project, t Task, by string, with followupWi
 	if _, err := c.projectMCPServers(p.Name, p.Settings); err != nil {
 		return followupSent{}, err
 	}
-	workers := c.listWorkers()
+	workers := c.listSessions()
 	noted := with.note != ""
 	if err := c.followupRefusal(p, t, workers, noted); err != nil {
 		return followupSent{}, err
@@ -223,7 +223,7 @@ type followupSent struct {
 //
 // followup asks it before it sends and again under the ledger lock, and
 // noteRefusal for a caller that asks first.
-func (c *Crew) followupRefusal(p *Project, t Task, workers *workerList, noted bool) error {
+func (c *Crew) followupRefusal(p *Project, t Task, workers *sessionList, noted bool) error {
 	if !t.Dispatched() {
 		return fail("%s has no worker yet; dispatch it first", t.ID())
 	}
@@ -269,7 +269,7 @@ func (c *Crew) noteRefusal(t Task) error {
 	if err != nil {
 		return err
 	}
-	return c.followupRefusal(p, t, c.listWorkers(), true)
+	return c.followupRefusal(p, t, c.listSessions(), true)
 }
 
 // unsentRounds names the review rounds the task's worker hasn't been sent yet:
