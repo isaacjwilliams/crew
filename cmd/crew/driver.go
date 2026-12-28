@@ -161,7 +161,7 @@ func (d driver) advance(at taskPlace) (rests bool, err error) {
 		return false, d.lockAndSettleRestack()
 	case recordBase:
 		return false, d.recordItsBase(p)
-	case makeMove:
+	case moveToBase, makeMove:
 		return false, d.makeOwnMove(head, at, next)
 	case workStep:
 		return false, d.workOn(at)

@@ -230,6 +230,7 @@ func TestRestackedOnto(t *testing.T) {
 		{"moved onto a squash merge, base_sha noted since", onParent, r.start, r.childOn(r.squashed), r.squashed, Merged, r.squashed},
 		{"main merged in after a squash merge", onParent, r.parent, mainMergedIn, r.squashed, Merged, ""},
 		{"still on a parent merged by a merge commit", onParent, r.parent, r.child, r.merged, Merged, ""},
+		{"on a parent merged by a fast-forward", onParent, r.parent, r.child, r.parent, Merged, r.parent},
 		{"moved onto a merge commit", onParent, r.parent, r.childOn(r.merged), r.merged, Merged, r.merged},
 	} {
 		t.Run(c.name, func(t *testing.T) {

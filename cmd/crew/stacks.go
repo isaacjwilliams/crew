@@ -432,10 +432,12 @@ func (idx Branches) restackedOnto(t Task, repo string) string {
 		return ""
 	}
 	// The parent merged. The branch is on the merge when it starts on a commit the
-	// parent's branch never had, and holds none of the parent's commits but those
-	// the base holds too: a squash merge brings none there, a merge commit all.
-	startsPastParent := baseSHA != "" && !isAncestor(repo, start, baseSHA)
-	if startsPastParent && (leftBaseSHA || isAncestor(repo, baseSHA, start)) {
+	// parent's branch never had, or on the base's last commit, which is the parent's
+	// own after a fast-forward. It holds none of the parent's commits then but those
+	// the base holds too: a squash or a rebase merge brings none there, a merge commit
+	// or a fast-forward all.
+	startsOnMerge := !isAncestor(repo, start, baseSHA) || start == idx.restackTarget(t, repo)
+	if baseSHA != "" && startsOnMerge && (leftBaseSHA || isAncestor(repo, baseSHA, start)) {
 		return start
 	}
 	return ""

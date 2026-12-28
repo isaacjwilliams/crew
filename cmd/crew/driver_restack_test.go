@@ -108,6 +108,17 @@ func TestATaskWithTheUserStaysWhile(t *testing.T) {
 			parentSquashMerged(t, f)
 			f.set(t, f.parent(), "base", "agent/gone")
 		}, "origin has no branch agent/gone"},
+		"origin lacks its base, and its branch needn't move": {func(t *testing.T, f testCrew, task Task) {
+			f.set(t, task, "base", "agent/gone")
+		}, "origin has no branch agent/gone, the task's base"},
+		"the last restack left its branch off its base": {func(t *testing.T, f testCrew, task Task) {
+			parentGetsCommits(t, f)
+			f.enter(t, task, worker.Restacking{Target: f.tipOf(t, parentBranch)})
+		}, "the last move left the branch off " + parentBranch},
+		"someone pointed its PR elsewhere after the last retarget": {func(t *testing.T, f testCrew, task Task) {
+			f.enter(t, task, worker.Retargeting{Base: parentBranch})
+			f.prTargets(t, task, "main")
+		}, ""},
 		"its branch doesn't start on its base, and nobody gave it that one": {func(t *testing.T, f testCrew, task Task) {
 			f.set(t, task, "base", "main")
 		}, "the branch holds commits main lacks"},

@@ -325,7 +325,7 @@ func (d driver) putOnBase(p *Project, ways waysOut, unfetched error) (leftStep b
 		// A rebase now would drop the parent's work from the branch.
 		return false, originWait(idx.restackReason(t, p.Repo()) + ", and crew couldn't fetch the merge to rebase onto it"), nil
 	case given != nil && given.waitsForSomeone(r, p.Repo()):
-		return false, nil, leftOffBase(t)
+		return false, nil, leftOffBase(t, placement.base)
 	case given != nil && onto == "":
 		// The branch stays where it is until origin has the base, as a split's last
 		// piece will once its worker pushes.
