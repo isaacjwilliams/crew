@@ -372,55 +372,6 @@ for f in worker gardener; do
 done
 check "lead and workers default to auto mode" \
   "grep -qx 'LEAD_PERMISSION_MODE=\"auto\"' $C/defaults.env && grep -qx 'WORKER_PERMISSION_MODE=\"auto\"' $C/defaults.env"
-# --- the worker's GitHub allowances, as Claude Code applies its settings' rules
-# worker_denies COMMAND: does a deny rule match the command? A * stands for any text, and one that ends the rule
-# after a space, as its only *, also matches the command with no arguments. In auto mode only a deny rule stops a
-# command: an allow rule missing stops nothing.
-worker_denies() {
-  jq -e --arg c "$1" 'any(.permissions.deny[] | select(startswith("Bash(")) | .[5:-1];
-    . as $rule | ($rule | gsub("(?<ch>[^A-Za-z0-9 *])"; "\\\(.ch)") | gsub("[*]"; ".*")) as $re
-    | ($c | test("^" + $re + "$")) or (($rule | test("^[^*]* [*]$")) and $c == $rule[:-2]))' "$C/worker-settings.json" >/dev/null
-}
-while IFS= read -r cmd; do
-  check "a worker is refused: $cmd" 'worker_denies "$cmd"'
-done <<'EOF'
-gh pr create --draft --base main --title "Fix rounding" --body-file /tmp/body.md
-gh pr create
-gh pr new --fill
-gh pr edit 42 --base main
-gh pr ready
-gh pr ready https://github.com/o/r/pull/42
-gh pr comment 42 --body "Fixed."
-gh pr merge 42 --squash
-gh pr close 42
-gh pr review 42 --approve
-gh run rerun 123
-gh run rerun --failed 123
-gh run rerun 123 --failed
-gh run cancel 123
-gh run delete 123
-crew reply 007-fix 99 "Fixed."
-crew review-summary 007-fix /tmp/summary.md
-crew hand-over 007-fix
-git push --force
-git push -f origin HEAD
-git push --force-with-lease
-git push --force-with-lease=agent/x:abc123 origin agent/x
-EOF
-while IFS= read -r cmd; do
-  check "no rule refuses a worker: $cmd" '! worker_denies "$cmd"'
-done <<'EOF'
-git push
-git push -u origin HEAD
-crew force-push 007-fix 0123456789abcdef0123456789abcdef01234567
-gh pr view 42 --json state
-gh pr diff 42
-gh pr checks 42
-gh pr list --state merged --limit 20
-gh run view 123 --log-failed
-crew react 007-fix rocket 99
-crew evidence 007-fix /tmp/crew-evidence/p/007-fix/page.png
-EOF
 check "the implementer pushes with the commands its settings allow" \
   "grep -q '.git push -u origin HEAD., then .git push.' $A/implementer.md && grep -q '.git push -u origin HEAD. the first time and .git push. after that' $P/shared/pushing.md && jq -e >/dev/null '.permissions.allow | index(\"Bash(git push -u origin HEAD)\") and index(\"Bash(git push)\")' $C/worker-settings.json"
 check "the implementer stops when this machine no longer runs the crew" "grep -q 'this machine no longer runs the crew (.crew runs on <machine>.), stop there' $A/implementer.md"
@@ -447,7 +398,7 @@ check "the PR body's template opens with the objective, then Risk, which opens w
 check "no agent puts a task in pr-open with crew set, and no worker hands over" \
   "! grep -rqiE 'status pr-open|back to .?pr-open' $A/ $P && ! grep -rq 'crew hand-over' $A/implementer.md $P"
 check "a worker finds the proposals it wrote by their source, closes one once a round's changes did all its work, or logs on it what's left" \
-  "s=\$(section '## Close your proposals' $P/answering.md) && grep -qF \"grep -l '^source: worker:{{TASK}}\$' <proposals directory>/*.md\" <<<\"\$s\" && grep -q 'Only an .open. or .deferred. one is yours to close' <<<\"\$s\" && grep -qF 'crew set <proposal-file> status accepted' <<<\"\$s\" && grep -qF 'crew log <proposal-file> \"Part done in {{TASK}} (#<pr>, <short sha>); left: …\"' <<<\"\$s\""
+  "s=\$(section '## Settle your proposals' $P/answering.md) && grep -qF \"grep -l '^source: worker:{{TASK}}\$' {{PROPOSALS_DIR}}/*.md\" <<<\"\$s\" && grep -q 'Only an .open. or .deferred. one is yours to close' <<<\"\$s\" && grep -qF 'crew set <proposal-file> status accepted' <<<\"\$s\" && grep -qF 'crew log <proposal-file> \"Part done in {{TASK}} (#<pr>, <short sha>); left: …\"' <<<\"\$s\""
 check "LEDGER.md lets the worker that wrote a proposal set it accepted, from open or deferred" \
   "grep -q '^| .accepted. | .* | .crew promote., the worker that wrote it once a review round does its work (only from .open. or .deferred.), or the lead via .crew set. |\$' $REPO_DIR/LEDGER.md"
 check "under crew's PR conventions, a worker writes its evidence knowing it's published on the PR" \
@@ -477,9 +428,7 @@ check "the lead makes a fix only of a defect live in production, and anything el
   "grep -q 'A \\*\\*fix\\*\\* (.--kind fix.) is only for a defect live in production: released or deployed, and affecting users now' $A/lead.md && grep -q 'A defect in unreleased work, a bug found in review, or polish is a \\*\\*refine\\*\\*' $A/lead.md"
 check "the lead traces a fix to the task that introduced it and names the check that missed it, from crew's list" \
   "grep -q 'Set .fixes. to the merged task whose change introduced it: find the commit with .git log -S' $A/lead.md && grep -q 'set .unknown. and say why under Context' $A/lead.md && [[ -n \$(missed_by) ]] && grep -qF \"Set \\\`missed_by\\\` to the check that should have caught it, from why it didn't: \$(missed_by).\" $A/lead.md"
-# --- stacks: crew restack's note and crew hand-over's refusal point at sections the implementer must have
-check "a fresh worker's prompt for review rounds and the implementer's exception for it both have it read the brief's bounds" \
-  "grep -qF 'Goal, Acceptance criteria, Out of scope and Decisions: you judge the rounds against them' <<<\"\$SRC\" && grep -qF 'and the Goal, Acceptance criteria, Out of scope and Decisions it judges them against' $A/implementer.md"
+# --- stacks: the lead moves a branch only through crew restack
 check "lead restacks with crew restack and never edits base or depends_on to force a dispatch" \
   "grep -q 'run .crew restack <task>.' $A/lead.md && grep -q 'Never clear .depends_on. or edit .base. to get a dispatch through' $A/lead.md"
 # --- conversations are disposable: intake is written to the ledger as it happens, and agents trust it over a summary

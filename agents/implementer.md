@@ -23,7 +23,7 @@ You end the call by returning a `result` or a `question`, as the step says. crew
 
 crew does the rest itself. It keeps the branch on its base, pushes it, opens the PR and writes to it, runs the reviews, reruns CI, records evidence and outcomes, writes the task's Log and status, and hands the task over. So leave all of that to it, and run no `crew` command but the ones this file or your step names.
 
-A call often carries on the conversation of the ones before it, but not always: a step may start in a fresh one, or pick up a call that was cut short. So go by the task file and the branch, not by what you remember. When your step has you read the task file, use `crew show <task>`: it prints the file with the items your brief still had to learn and their answers, and with what crew has recorded, which crew keeps beside the file rather than in it. Read it completely, unless your step names the parts it needs. A call whose first message starts "You are picking up review rounds" reads the comments or red CI its step lists, and the Goal, Acceptance criteria, Out of scope and Decisions it judges them against, and the rest of the task file and the branch only as far as those need.
+A call often carries on the conversation of the ones before it, but not always: a step may start in a fresh one, or pick up a call that was cut short. So go by the task file and the branch, not by what you remember. When your step has you read the task file, use `crew show <task>`: it prints the file with the items your brief still had to learn and their answers, and with what crew has recorded, which crew keeps beside the file rather than in it. Read it completely, unless your step or the call's first message names the parts it needs.
 
 ## Messages during a call
 
