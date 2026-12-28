@@ -278,21 +278,15 @@ func TestADriverWritesTheRoundsLeftUnwritten(t *testing.T) {
 	}
 }
 
-// noteTo sends the task's worker words with crew followup, or with crew send-back
-// when sentBack, as each is to do once a driver runs the task.
+// noteTo sends the task's worker words as crew followup does, or with crew send-back
+// when sentBack.
 func (f testCrew) noteTo(t *testing.T, task Task, sentBack bool, words string) {
 	t.Helper()
 	if !sentBack {
 		wantSaid(t, f.steerNow(task, watched(t), doNote, words), "the note goes to "+task.ID()+"'s worker now")
 		return
 	}
-	p, err := f.loadProject("p")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.sendBackToDriver(p, task, words); err != nil {
-		t.Fatal(err)
-	}
+	crewPrints(t, f.Crew, "send-back", testTask, words)
 }
 
 // A note to a task that's handed over, the lead's own or the user's words sent back

@@ -495,15 +495,14 @@ func init() {
 		section: helpTasks,
 		order:   160,
 		usage:   `crew review TASK`,
-		text: `Ask the task's worker for another automated review
-of its open PR, as a review round of its own`,
+		text: `Ask for another automated review of the task's open
+PR, as a review round of its own. It starts at once`,
 	})
 }
 
-// crew review TASK: asks the task's worker for another automated review pass on
-// its open PR. The request is a review round, like the one the user's `crew
-// review` comment on the PR makes, so it reaches the worker the way every round
-// does (sendRound).
+// crew review TASK: asks for another automated review pass on the task's open PR. The
+// request is a review round, like the one the user's `crew review` comment on the PR
+// makes, but its driver takes it on at once (sendRound).
 func cmdReview(c *Crew, args []string) error {
 	if err := c.tools.need("claude"); err != nil {
 		return err
@@ -543,46 +542,31 @@ func cmdReview(c *Crew, args []string) error {
 		c.commit("review " + p.Name + "/" + t.ID())
 	}
 	c.unlock()
-	return c.sendRound(p, t, fmt.Sprintf("round %d asks for another automated review", request.Round().Number), "crew review")
+	c.sendRound(p, t, fmt.Sprintf("round %d asks for another automated review", request.Round().Number))
+	return nil
 }
 
-// sendRound leaves a round just written to the task's driver. To a task without
-// one, it sends the round now if the worker is free, as the command by, and
-// otherwise says why it didn't.
-// what says what the round is for, and starts each line sendRound prints:
+// sendRound has the task's driver take on a round just written: it tells the one that
+// runs, which may be about to exit, or starts one. A paused project's round waits for
+// the first crew tick after the pause.
+// what says what the round is for, and starts the line sendRound prints:
 // "round 3 asks for another automated review".
 // Run it once the round is written, without the ledger lock.
-func (c *Crew) sendRound(p *Project, t Task, what, by string) error {
-	// followup only warns, so the news is recorded here, whether or not the round
-	// goes out now.
-	if m := c.manyRounds(p, t); m != "" {
-		c.recordNews(p.Name, m)
+func (c *Crew) sendRound(p *Project, t Task, what string) {
+	c.reportManyRounds(p, t)
+	switch {
+	case !t.stepStatus().driven:
+		c.warn("%s, but %s has no step on record, so it has no driver to take it on: its worker is a background session", what, t.ID())
+		return
+	case p.Paused():
+		fmt.Printf("%s; %s is paused, so it waits until 'crew resume --project %s' lets the work go on\n", what, p.Name, p.Name)
+		return
 	}
-	driven, sends := t.stepStatus().driven, "'crew followup "+c.taskArg(t)+"' sends it"
-	if driven {
-		sends = "its driver takes it on"
+	if _, err := c.steer(t, nil, order{Do: doRound}); err != nil { // no agent: the order touches no call
+		c.warn("%s, and waits for %s's next driver: %v", what, t.ID(), err)
+		return
 	}
-	if p.Paused() {
-		fmt.Printf("%s; %s is paused, so it waits until 'crew resume --project %s' lets the work go on. Then %s\n", what, p.Name, p.Name, sends)
-		return nil
-	}
-	if driven {
-		c.warnManyRounds(p, t) // otherwise followup warns
-		fmt.Printf("%s; %s\n", what, sends)
-		return nil
-	}
-	as, err := c.listAgents()
-	if err != nil {
-		warn("%s; crew can't tell whether worker %s is free, so it sent nothing: %v. %s", what, t.WorkerJob(), err, sends)
-		return nil
-	}
-	if job := t.WorkerJob(); as.jobBusy(job) {
-		c.warnManyRounds(p, t)
-		fmt.Printf("%s; worker %s is busy (%s), so %s once it's free\n", what, job, as.jobState(job), sends)
-		return nil
-	}
-	_, err = c.followup(t, by, followupWith{})
-	return err
+	fmt.Printf("%s; its driver takes it on now\n", what)
 }
 
 // isReviewRequest: the comment's whole text is "crew review", in any case. Like

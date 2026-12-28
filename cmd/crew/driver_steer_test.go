@@ -654,12 +654,8 @@ func TestASendBackKeepsADriverFromExiting(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	p, err := f.loadProject("p")
-	if err != nil {
-		t.Fatal(err)
-	}
 	sent := make(chan error, 1)
-	go func() { sent <- f.sendBackToDriver(p, task, testNote) }()
+	go func() { sent <- cmdSendBack(f.Crew, []string{testTask, testNote}) }()
 	waitUntil(t, "the driver heard of the round", d.inbox.hasOrders)
 	if d.inbox.closeIfEmpty() {
 		t.Error("the driver exits, want it to go on")

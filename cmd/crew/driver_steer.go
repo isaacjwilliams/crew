@@ -79,23 +79,6 @@ func (c *Crew) startDriver(t Task) (started bool) {
 	return true
 }
 
-// sendBackToDriver is what crew send-back is to do once a driver runs t: the user's
-// words go in a review round, as crew send-back writes it, and a driver starts on it
-// at once. One that runs already is told of the round, since it may be about to exit.
-// No command calls it yet: it's to take the place of cmdSendBack's feedback and
-// sendRound.
-func (c *Crew) sendBackToDriver(p *Project, t Task, words string) error {
-	if _, err := c.feedback(p, t, "", "crew send-back", words); err != nil {
-		return err
-	}
-	c.unlock() // feedback leaves the ledger locked
-	c.reportManyRounds(p, t)
-	if _, err := c.steer(t, nil, order{Do: doRound}); err != nil { // no agent: the order touches no call
-		c.warn("the round is on record, and waits for %s's next driver: %v", t.ID(), err)
-	}
-	return nil
-}
-
 // isWithUser says whether the task is handed over, and waits on the user.
 func (d driver) isWithUser() bool {
 	p, err := d.current()

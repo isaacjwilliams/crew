@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -109,35 +110,9 @@ func TestAskOnceReadsNoRecordsForNoQuestions(t *testing.T) {
 	}
 }
 
-// When claude agents can't list the sessions, crew review records the round
-// but can't tell whether the worker is free, so it sends nothing, saying why.
-func TestReviewSendsNothingWhileClaudeCantListTheSessions(t *testing.T) {
-	for _, b := range brokenListings {
-		t.Run(b.name, func(t *testing.T) {
-			f := newTestCrew(t, "git")
-			f.workers("done", false)
-			task := f.task(t, "status: pr-open", "pr: https://github.com/o/r/pull/7")
-			b.breaks(f.fakes)
-
-			said := watchTerminal(t)
-			err := cmdReview(f.Crew, []string{testTask})
-			out := said()
-			if err != nil {
-				t.Fatalf("review: %v", err)
-			}
-			if want := "crew: round 1 asks for another automated review; crew can't tell whether worker w1 is free, so it sent nothing: " + b.says + ". 'crew followup 001-task' sends it\n"; out != want {
-				t.Errorf("review said %q, want %q", out, want)
-			}
-			f.sessionsLeftAlone(t)
-			if st, rounds, sent := task.Status(), task.Get("review_rounds"), task.Get("last_round_sent"); st != PROpen || rounds != "1" || sent != "" {
-				t.Errorf("status %s, review_rounds %q, last_round_sent %q; want pr-open, 1 and none", st, rounds, sent)
-			}
-		})
-	}
-}
-
-// A session started for a driven task's round would work beside its driver's call.
-func TestSendBackAndReviewLeaveADrivenTasksRoundToItsDriver(t *testing.T) {
+// crew send-back and crew review start the task's driver on the round they write, and
+// leave a paused project's to the first crew tick after the pause.
+func TestSendBackAndReviewStartTheDriverOnTheirRound(t *testing.T) {
 	for name, c := range map[string]struct {
 		args []string
 		what string
@@ -145,19 +120,32 @@ func TestSendBackAndReviewLeaveADrivenTasksRoundToItsDriver(t *testing.T) {
 		"send-back": {[]string{"send-back", testTask, "Split the migration out."}, "round 1 passes your words on"},
 		"review":    {[]string{"review", testTask}, "round 1 asks for another automated review"},
 	} {
-		t.Run(name, func(t *testing.T) {
-			f, task := withUser(t)
-			f.fakes.gh.Login = "me"
+		for _, paused := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, paused %v", name, paused), func(t *testing.T) {
+				f, task := withUser(t)
+				f.fakes.gh.Login = "me"
+				started := recordSteps(t)
+				says := "; its driver takes it on now\n"
+				if paused {
+					pause(t, f, "p")
+					says = "; p is paused, so it waits until 'crew resume --project p' lets the work go on\n"
+				}
 
-			out, err := runCrew(t, f.Crew, c.args...)
-			if want := c.what + "; its driver takes it on\n"; err != nil || !strings.HasSuffix(out, want) {
-				t.Errorf("crew %s said %q, %v; want %q", name, out, err, want)
-			}
-			f.sessionsLeftAlone(t)
-			if oldest, newest := roundsNotTakenUp(recordsAfter(t, task, 0)); oldest != 1 || newest != 1 {
-				t.Errorf("rounds %d to %d wait for the driver, want round 1", oldest, newest)
-			}
-		})
+				out, err := runCrew(t, f.Crew, c.args...)
+				if err != nil || !strings.HasSuffix(out, c.what+says) {
+					t.Errorf("crew %s said %q, %v; want %q", name, out, err, c.what+says)
+				}
+				if !paused {
+					waitUntil(t, "it started the driver", func() bool { return slices.Contains(started(), "drive "+task.Path) })
+				} else if ran := started(); len(ran) != 0 {
+					t.Errorf("crew %s started %q, want nothing", name, ran)
+				}
+				f.sessionsLeftAlone(t)
+				if oldest, newest := roundsNotTakenUp(recordsAfter(t, task, 0)); oldest != 1 || newest != 1 {
+					t.Errorf("rounds %d to %d wait for the driver, want round 1", oldest, newest)
+				}
+			})
+		}
 	}
 }
 
