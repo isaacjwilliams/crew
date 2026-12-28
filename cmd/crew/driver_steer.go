@@ -1,8 +1,9 @@
 package main
 
 // How a user stops and releases a task the driver runs, and sends its worker a note
-// (plans/worker-state-machine.md, "Watching and steering a call"). No command
-// does yet: crew stop, crew release, crew followup and crew send-back are to.
+// (plans/worker-state-machine.md, "Watching and steering a call"): with crew stop, crew
+// release and crew followup, or the keys of crew attach. crew review and crew send-back
+// have the driver take on the round they write.
 
 import (
 	"errors"
@@ -29,24 +30,54 @@ const (
 // lock, before it gives up. Tests shorten it.
 var steerWithin = 5 * time.Second
 
+// steerFrom has o carried out on the task that arg names, for a command, and prints what
+// was done.
+func (c *Crew) steerFrom(arg string, o order) error {
+	t, err := c.drivenTask(arg)
+	if err != nil {
+		return err
+	}
+	did, err := c.steer(t, callReader(), o)
+	if err != nil {
+		return err
+	}
+	fmt.Println(did)
+	return nil
+}
+
 // steer has o carried out on t, and says what was done. The driver that runs t does
 // it. With none running, steer does it itself, holding the driver lock, and starts a
-// driver for a task it released, for one whose worker a note has to reach now, for one
-// that's handed over when it gets a note, and for one with a new round.
-// When a driver holds the lock but doesn't answer, steer does nothing.
+// driver when o leaves one something to do (needsDriver). It does nothing when that
+// driver couldn't start a call, nor when a driver holds the lock but doesn't answer. a
+// only reads what calls did. While the project is paused, steer refuses an order that
+// asks for a call. A round isn't one of those: sendRound leaves it for after the pause.
 func (c *Crew) steer(t Task, a agent.Agent, o order) (did string, err error) {
 	if (o.Do == doNote || o.Do == doNow) && o.Note == "" {
 		return "", fail("a note needs its text")
+	}
+	if o.asksForCall() {
+		p, err := c.loadProject(t.Project())
+		if err != nil {
+			return "", err
+		}
+		if err := refuseIfPaused(p); err != nil {
+			return "", err
+		}
 	}
 	deadline := time.Now().Add(steerWithin)
 	for ; time.Now().Before(deadline); time.Sleep(readEvery) {
 		held, err := c.driverLock(t)
 		if err == nil {
-			d := driver{Crew: c, task: t, agent: a} // no prompt: an order starts no call
-			did, err := d.carryOut(o)
-			starts := err == nil && (o.Do == doRelease || o.Do == doNow || o.Do == doRound || o.Do == doNote && d.isWithUser())
-			held.Close() // before the new driver takes it
+			d := driver{Crew: c, task: t, agent: a, forCommand: true} // no prompt: an order starts no call
+			starts := d.needsDriver(o)
 			if starts {
+				_, err = c.callStarter(t) // the new driver would fail with this in drive.log, out of sight
+			}
+			if err == nil {
+				did, err = d.carryOut(o)
+			}
+			held.Close() // before the new driver takes it
+			if err == nil && starts {
 				c.startDriver(t)
 			}
 			return did, err
@@ -79,27 +110,32 @@ func (c *Crew) startDriver(t Task) (started bool) {
 	return true
 }
 
-// sendBackToDriver is what crew send-back is to do once a driver runs t: the user's
-// words go in a review round, as crew send-back writes it, and a driver starts on it
-// at once. One that runs already is told of the round, since it may be about to exit.
-// No command calls it yet: it's to take the place of cmdSendBack's feedback and
-// sendRound.
-func (c *Crew) sendBackToDriver(p *Project, t Task, words string) error {
-	if _, err := c.feedback(p, t, "", "crew send-back", words); err != nil {
-		return err
+// needsDriver says whether o, once carried out with no driver running, leaves something
+// for one to do now. A plain note does only on a task that's handed over: on any other,
+// it waits for the worker's next call. A stopped task's round waits for its release.
+func (d driver) needsDriver(o order) bool {
+	switch o.Do {
+	case doRelease, doNow:
+		return true
+	case doRound:
+		return !d.isStopped()
+	case doNote:
+		return d.isWithUser()
 	}
-	c.unlock() // feedback leaves the ledger locked
-	c.reportManyRounds(p, t)
-	if _, err := c.steer(t, nil, order{Do: doRound}); err != nil { // no agent: the order touches no call
-		c.warn("the round is on record, and waits for %s's next driver: %v", t.ID(), err)
-	}
-	return nil
+	return false
 }
 
 // isWithUser says whether the task is handed over, and waits on the user.
 func (d driver) isWithUser() bool {
 	p, err := d.current()
 	return err == nil && p.withUser()
+}
+
+// isStopped says whether a stop holds the task.
+func (d driver) isStopped() bool {
+	p, err := d.current()
+	_, stopped := p.step.(worker.Stopped)
+	return err == nil && stopped
 }
 
 // carryOutOrders answers the orders in the driver's inbox, and says whether it did
@@ -207,9 +243,18 @@ func (d driver) carryOut(o order) (did string, err error) {
 	case doNow:
 		return d.noteNow(o.Note)
 	case doRound:
-		return "", nil // the driver reads the records again after any order it did
+		return d.takeRound()
 	}
 	return "", fail("%s's driver can't do %q", d.task.ID(), o.Do)
+}
+
+// takeRound says what comes of the task's new round. There's nothing to do for it here:
+// the driver reads the records again after any order it did.
+func (d driver) takeRound() (did string, err error) {
+	if d.isStopped() {
+		return fmt.Sprintf("the task is stopped, so it waits for 'crew release %s'", d.task.ID()), nil
+	}
+	return "its driver takes it on", nil
 }
 
 // stop holds the task at its next call until a release, unless heedOrders has held it

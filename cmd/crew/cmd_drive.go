@@ -22,29 +22,18 @@ for each task with something to do)`,
 	})
 }
 
-// crew drive TASK: runs the task's driver (drive) in the foreground. It refuses a
-// task with no step on record, which crew's other commands still run. Why the driver
-// failed goes to stderr, which is the task's drive.log when crew started it
+// crew drive TASK: runs the task's driver (drive) in the foreground. Why the
+// driver failed goes to stderr, which is the task's drive.log when crew started it
 // (startDriver).
 func cmdDrive(c *Crew, args []string) error {
 	if len(args) != 1 {
 		return usage("crew drive TASK")
 	}
-	if err := c.canRunDrivers(); err != nil {
-		return err
-	}
-	t, err := c.resolveTask(args[0])
+	t, err := c.drivenTask(args[0])
 	if err != nil {
 		return err
 	}
-	if !t.stepStatus().driven {
-		return fail("%s has no step on record, so it has no driver: its worker is a background session", t.ID())
-	}
-	p, err := c.loadProject(t.Project())
-	if err != nil {
-		return err
-	}
-	a, err := c.driverAgent(p)
+	a, err := c.callStarter(t)
 	if err != nil {
 		return err
 	}
@@ -62,6 +51,41 @@ func (c *Crew) canRunDrivers() error {
 	}
 	return c.requireHost()
 }
+
+// drivenTask is the task that arg names, for a command that drives it, steers it or
+// watches its calls. It refuses a task with no step on record, and a machine that
+// doesn't run the crew.
+func (c *Crew) drivenTask(arg string) (Task, error) {
+	if err := c.requireHost(); err != nil {
+		return Task{}, err
+	}
+	t, err := c.resolveTask(arg)
+	if err != nil {
+		return Task{}, err
+	}
+	if !t.stepStatus().driven {
+		return Task{}, fail("%s has no step on record, so it has no driver: its worker is a background session", t.ID())
+	}
+	return t, nil
+}
+
+// callStarter is Claude Code for a driver that starts t's calls. It refuses when the
+// driver couldn't do its work: a tool is missing, or the project's settings are broken.
+func (c *Crew) callStarter(t Task) (agent.Agent, error) {
+	if err := c.canRunDrivers(); err != nil {
+		return nil, err
+	}
+	p, err := c.loadProject(t.Project())
+	if err != nil {
+		return nil, err
+	}
+	return c.driverAgent(p)
+}
+
+// callReader is Claude Code for a command that reads what a task's calls did, and starts
+// none. It needs none of the settings calls start with, so a mistake in those keeps
+// nobody from watching a call or stopping it.
+func callReader() agent.Agent { return claudecode.New(claudecode.Config{}) }
 
 // driverAgent is Claude Code for the calls of project p's drivers. They have no time
 // limit, and outlive the driver that started them. Every role but the observer's

@@ -34,9 +34,9 @@ check "crew doctor finds a git new enough for the evidence check" '[[ $doctor_ou
 mkdir -p "$HOME/old-git" && printf '#!/bin/sh\n[ "$1" = --version ] && { echo "git version 2.39.5 (Apple Git-154)"; exit; }\nexec %s "$@"\n' "$(command -v git)" >"$HOME/old-git/git" && chmod +x "$HOME/old-git/git"
 doctor_out=$(PATH="$HOME/old-git:$H/bin:$PATH" crew doctor 2>&1 || true)
 check "crew doctor flags a git too old for the evidence check, and says to upgrade it" '[[ $doctor_out == *"FAIL git 2.39.5 >= 2.40 — upgrade git: crew hand-over checks evidence with git merge-tree --merge-base"* && $doctor_out == *"Some required checks failed."* ]]'
-mkdir -p "$HOME/old-claude" && printf '#!/bin/sh\n[ "$1" = --version ] && { echo "2.1.292 (Claude Code)"; exit; }\nexec %s "$@"\n' "$(command -v claude)" >"$HOME/old-claude/claude" && chmod +x "$HOME/old-claude/claude"
+mkdir -p "$HOME/old-claude" && printf '#!/bin/sh\n[ "$1" = --version ] && { echo "2.1.353 (Claude Code)"; exit; }\nexec %s "$@"\n' "$(command -v claude)" >"$HOME/old-claude/claude" && chmod +x "$HOME/old-claude/claude"
 doctor_out=$(PATH="$HOME/old-claude:$H/bin:$PATH" crew doctor 2>&1 || true)
-check "crew doctor flags a Claude Code whose haiku can't run a worker in auto mode" '[[ $doctor_out == *"FAIL claude 2.1.292 >= 2.1.293 — run '"'"'claude update'"'"'"* && $doctor_out == *"Some required checks failed."* ]]'
+check "crew doctor flags a Claude Code whose observer and reviewer calls return nothing" '[[ $doctor_out == *"FAIL claude 2.1.353 >= 2.1.354 — run '"'"'claude update'"'"'"* && $doctor_out == *"Some required checks failed."* ]]'
 doctor_out=$(PATH="$H/bin:$PATH" crew doctor 2>&1 || true)
 check "crew doctor finds crew and lead linked into the home" '[[ $doctor_out == *"ok   ~/.local/bin/crew links to this home"* && $doctor_out == *"ok   ~/.local/bin/lead links to this home"* ]]'
 check "crew doctor flags an untrusted work root as a required check" '[[ $doctor_out == *"FAIL $HOME/agent-work trusted — cd $HOME/agent-work && claude"* && $doctor_out == *"Some required checks failed."* ]]'
@@ -56,7 +56,8 @@ ln -sfn "$H/bin/lead" "$HOME/.local/bin/lead"
 
 # 2. An unchanged re-run backs nothing up.
 backups() { find "$HOME/.local/share/agent-crew/backups" -type f 2>/dev/null | wc -l; }
-n=$(backups); out=$(PATH="$HOME/.local/bin:$PATH" "$H/bin/crew" install --yes 2>&1)
+n=$(backups); out=$(PATH="$HOME/old-claude:$HOME/.local/bin:$PATH" "$H/bin/crew" install --yes 2>&1)
+check "crew install says when Claude Code is too old" '[[ $out == *"Claude Code 2.1.353 is older than 2.1.354; run '"'"'claude update'"'"'"* ]]'
 check "an unchanged re-run backs nothing up" '[[ $out != *"backed up"* && $(backups) == "$n" ]]'
 check "install says nothing about PATH once ~/.local/bin is on it" '[[ $out != *"isn'"'"'t on your PATH"* ]]'
 
@@ -247,7 +248,7 @@ check "a machine that doesn't run the crew reads it" '[[ $out == *"read-only: cr
 out=$(laptop "$LH/bin/crew" log 1 "from the laptop" 2>&1)
 check "and is refused a change, told which machine runs the crew" '[[ $out == *"crew runs on tower; this machine can only read (crew host up --take moves it here)"* && $(git -C "$LH" status --porcelain) == "" ]] && ! grep -q "from the laptop" "$LH"/projects/*/tasks/001-*.md'
 # Before crew install there's no unit for t to start, and the view says so in systemctl's words.
-live_view "$SB/laptop/live.out" "$LH/bin/crew" laptop
+live_view "$SB/laptop/live.out" "$LH/bin/crew status" laptop
 keys t
 wait_for 'grep -q "crew tick failed" "$SB/laptop/live.out"'; keys q; live_view_ends
 check "t where the tick's unit isn't installed says why, as systemctl does" '[[ $(<"$SB/laptop/live.out") == *"crew tick failed: Failed to start crew-tick.service: Unit crew-tick.service not found."* ]]'
@@ -256,7 +257,7 @@ check "t where the tick's unit isn't installed says why, as systemctl does" '[[ 
 laptop "$LH/bin/crew" install --yes >/dev/null 2>&1
 changes() { grep -sv "^claude agents " "$SB/laptop/claude-calls.log"; grep -sE " (enable|disable) " "$SB/laptop/systemctl-calls.log"; git -C "$LH" rev-parse @; git -C "$LH" status --porcelain; }
 before=$(changes)
-live_view "$SB/laptop/live.out" "$LH/bin/crew" laptop
+live_view "$SB/laptop/live.out" "$LH/bin/crew status" laptop
 keys t
 wait_for 'grep -q "crew tick failed" "$SB/laptop/live.out"'; keys q; live_view_ends
 check "t on a machine that never ran the crew changes nothing there, and the view says why" \
@@ -292,7 +293,7 @@ check "it keeps the ledger commit origin never got on a lost/ branch, and resets
 # Put the tower back as it was before it heard, so t's tick has the same lease to stand down from.
 git -C "$TH" reset -q --hard "$lost" && git -C "$TH" branch -q -D "$lost"
 tower systemctl --user enable crew-tick.timer crew-gardener.timer
-live_view "$SB/tower/live.out" "$TH/bin/crew" tower
+live_view "$SB/tower/live.out" "$TH/bin/crew status" tower
 keys t
 wait_for 'tower journalctl --user -u crew-tick | grep -q "stood down"'; keys q; live_view_ends; timeout 20 flock "$TH/.crew-tick.lock" true
 check "t runs the timer's tick, so it stands down as that would, its lines in the journal and not on the view" '[[ $(tower journalctl --user -u crew-tick) == *"standing down"* && $(<"$SB/tower/live.out") != *"standing down"* && ! -e $TH/logs/crew-tick.log ]] && ! grep -qx crew-tick.timer "$SB/tower/systemctl-enabled" && [[ $(cat "$TH/host") == laptop ]]'

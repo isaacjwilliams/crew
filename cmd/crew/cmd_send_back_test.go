@@ -26,15 +26,10 @@ func roundComments(t *testing.T, task Task) []string {
 }
 
 // The user's words, sent back through a lead, are a note in a review round,
-// beside the comment they made on the PR in the same sitting, and the worker
-// is sent the round at once, with a prompt that asks it to reply only to the
-// GitHub comments.
+// beside the comment they made on the PR in the same sitting.
 func TestSendBackPassesTheUsersWordsOnInARound(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newRoundsHistory(t)
-		h.setting(t, "REPLY_TO_THREADS=yes")
-		h.workers("done", false)
-		h.resumable(t, h.task)
 		time.Sleep(time.Minute)
 		h.fakes.gh.Comments = append(h.fakes.gh.Comments, userComment(100, "Rename `f`."))
 
@@ -50,26 +45,17 @@ func TestSendBackPassesTheUsersWordsOnInARound(t *testing.T) {
 		if text := h.task.Section("## Review rounds"); !strings.Contains(text, words) {
 			t.Errorf("round 1 reads\n%s\nwant it to quote\n%s", text, words)
 		}
-		prompt := h.lastPrompt(t)
-		for _, want := range []string{"New review feedback is in round 1 under '## Review rounds'", "Reply to each GitHub comment in those rounds with `crew reply`."} {
-			if !strings.Contains(prompt, want) {
-				t.Errorf("the worker was sent %q, want %q in it", prompt, want)
-			}
-		}
-		if h.task.Status() != AddressingFeedback || h.task.Get("last_round_sent") != "1" {
-			t.Errorf("the task is %s with last_round_sent %q, want addressing-feedback and 1", h.task.Status(), h.task.Get("last_round_sent"))
-		}
 	})
 }
 
 // A comment the user makes on the PR after a send-back reaches a round of its
-// own, and so does the next send-back, whose note is the task's second. While
-// the worker is busy, crew send-back says how to send its round.
+// own, and so does the next send-back, whose note is the task's second. crew
+// send-back says that a task with no step on record has no driver for its round.
 func TestRoundsAfterASendBackHoldOnlyWhatsNew(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newRoundsHistory(t)
 		said := h.mustRun(t, "send-back", testTask, "Keep the cutover dates.")
-		if want := "round 1 passes your words on; worker w1 is busy (working), so 'crew followup 001-task' sends it once it's free"; !strings.Contains(said, want) {
+		if want := "round 1 passes your words on, but 001-task has no step on record, so it has no driver to take it on"; !strings.Contains(said, want) {
 			t.Errorf("crew send-back said %q, want %q", said, want)
 		}
 

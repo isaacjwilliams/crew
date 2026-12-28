@@ -1,11 +1,11 @@
 package main
 
-// Commands that act on a task's worker session: crew followup resumes it,
-// and crew attach opens it in this terminal.
+// crew followup sends a task's worker a note, through its driver. The rest of this file
+// acts on a worker's background session, which only tests still do: followup resumes it, and
+// restackByWorker starts a fresh one with a rebase to run.
 
 import (
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -18,45 +18,47 @@ func init() {
 	addHelp(helpEntry{
 		section: helpTasks,
 		order:   110,
-		usage:   `crew followup TASK [--fresh] [--note TEXT]`,
-		text:    `Resume the task's worker on the latest round/note`,
+		usage:   followupUsage,
+		text: `Send the task's worker a note: into the call it
+runs, or else with its next one. --now stops its
+call and starts it again with the note, and has a
+stopped task go on`,
 	})
 }
 
-// crew followup TASK [--fresh] [--note TEXT]
+const followupUsage = "crew followup TASK [--now] --note TEXT"
+
+// crew followup TASK [--now] --note TEXT: has the task's driver tell the worker a
+// note (steer).
 func cmdFollowup(c *Crew, args []string) error {
-	if err := c.tools.need("claude"); err != nil {
+	var note string
+	var now, fresh bool
+	words, err := parseArgs(args, map[string]*string{"--note": &note}, map[string]*bool{"--now": &now, "--fresh": &fresh}, followupUsage)
+	switch {
+	case err != nil:
 		return err
+	case fresh:
+		return fail("crew chooses when a worker starts a fresh session, so crew followup has no --fresh; usage: %s", followupUsage)
+	case len(words) != 1:
+		return usage(followupUsage)
+	case strings.TrimSpace(note) == "":
+		return fail("crew followup only sends a note: crew tick sends a task's review rounds; usage: %s", followupUsage)
 	}
-	var arg, note string
-	fresh := false
-	for len(args) > 0 {
-		switch {
-		case args[0] == "--fresh":
-			fresh, args = true, args[1:]
-		case args[0] == "--note" && len(args) > 1:
-			note, args = args[1], args[2:]
-		default:
-			arg, args = args[0], args[1:]
-		}
+	do := doNote
+	if now {
+		do = doNow
 	}
-	if arg == "" {
-		return usage("crew followup TASK [--fresh] [--note TEXT]")
-	}
-	t, err := c.resolveTask(arg)
-	if err != nil {
-		return err
-	}
-	_, err = c.followup(t, "crew followup", followupWith{fresh: fresh, note: note})
-	return err
+	return c.steerFrom(words[0], order{Do: do, Note: note})
 }
 
 // followupWith is what a followup's caller adds to what the task itself holds
-// (review rounds not yet sent, word of a pause).
+// (review rounds not yet sent, word of a pause). This and the rest of this file's
+// resume of a --bg worker aren't crew followup's: only tests reach them, until they go
+// with the old worker path.
 type followupWith struct {
-	fresh   bool   // start a fresh worker rather than resume the last one
+	fresh   bool   // start a fresh worker rather than resume the last one (only tests)
 	stalled bool   // tell the worker its turn ended mid-task (crew nudge)
-	note    string // a note from the lead
+	note    string // a note from the lead (only tests)
 }
 
 // followup resumes a task's worker with the review rounds it hasn't been sent, a
@@ -336,39 +338,6 @@ func statusBeforeNeedsInput(t Task) (Status, error) {
 		}
 	}
 	return Working, nil
-}
-
-func init() {
-	addCommand("attach", cmdAttach)
-	addHelp(helpEntry{
-		section: helpTasks,
-		order:   120,
-		usage:   `crew attach TASK`,
-		text: `Attach this terminal to the task's worker; a
-followup or tick that resumes the worker ends it`,
-	})
-}
-
-// crew attach TASK: attaches this terminal to the task's worker, as `claude
-// attach <job>` does. crew holds no lock while attached: a followup or a tick that
-// resumes the worker stops its idle process first, and that ends the attach.
-func cmdAttach(c *Crew, args []string) error {
-	if len(args) != 1 {
-		return usage("crew attach TASK")
-	}
-	// A session's Bash has no terminal to hand over, so a lead that follows a
-	// hint would get a claude that can't be used.
-	if os.Getenv("CLAUDECODE") != "" {
-		return fail("crew attach needs your own terminal, not a Claude Code session; run 'crew attach %s' in one", args[0])
-	}
-	t, err := c.resolveTask(args[0])
-	if err != nil {
-		return err
-	}
-	if t.WorkerJob() == "" {
-		return fail("no worker has run for %s yet", t.ID())
-	}
-	return c.tools.execClaude(c.claude("attach", t.WorkerJob()))
 }
 
 // restackByWorker was crew restack TASK [--again | --tick]. No command runs it any more: it
