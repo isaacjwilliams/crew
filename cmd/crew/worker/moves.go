@@ -11,7 +11,8 @@ package worker
 //
 // Two outside moves enter the machine from ready, when crew dispatch's checks
 // pass: dispatch starts Implementing, or Trying for a spike, each in a new
-// worker session.
+// worker session. A third, migrate, entered it once for each task that was in
+// flight before the machine: crew migrate put it on the step its work was at.
 
 // Abandon: the lead abandons the task.
 func (ongoing) Abandon() Abandoned { return Abandoned{} }

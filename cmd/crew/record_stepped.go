@@ -14,11 +14,12 @@ import (
 // entered the step, and the last one (lastDriverRecord) is the step the task is in.
 //
 // crew dispatch writes a task's first stepped record, and the driver the others.
-// The one other writer is crew dismiss, whose stepped record moves a spike from
-// WithReader to Delivered. It writes none for a spike with no step on record.
+// There are two other writers. crew dismiss writes one that moves a spike from
+// WithReader to Delivered, and none for a spike with no step on record. crew migrate
+// wrote the first ones of a task that was in flight before the machine (migrateSteps).
 type Stepped struct {
 	Step  string `json:"step"`            // the step's Name
-	Move  string `json:"move"`            // the move's name ("Implemented"), or "dispatch" for the first (worker.CheckMove)
+	Move  string `json:"move"`            // the move's name ("Implemented"), or "dispatch" or "migrate" for the first (worker.CheckMove)
 	Round int    `json:"round,omitempty"` // the last round the move took up (driver_rounds.go)
 	Head  string `json:"head,omitempty"`  // the branch's head when the move was made, in full
 	// What stopped crew, when that's what led here: why it refused what the last
