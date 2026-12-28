@@ -32,6 +32,15 @@ func inTests(sha string) worker.Handling {
 	return h
 }
 
+// wantPRBody checks the body on record for the task's PR.
+func wantPRBody(t *testing.T, task Task, want string) {
+	t.Helper()
+	body, ok := prBodyRecord(recordsAfter(t, task, 0))
+	if !ok || body.PRBody().Text != want {
+		t.Errorf("the PR's body on record is %+v, want %q", body, want)
+	}
+}
+
 const newBody = "Adds paging, 100 rows a page.\n"
 
 // repeated are the findings of an earlier review that those of a later one repeat:
@@ -179,9 +188,7 @@ func TestAnAddressedReviewIsRecordedWholeWithItsMove(t *testing.T) {
 			t.Errorf("finding %d's outcome is recorded as\n%+v\nwant\n%+v, %v", i+1, record.Outcome(), want, err)
 		}
 	}
-	if body, _ := prBodyRecord(recordsAfter(t, task, before)); body.PRBody().Text != newBody {
-		t.Errorf("the PR's body is recorded as %q, want %q", body.PRBody().Text, newBody)
-	}
+	wantPRBody(t, task, newBody)
 }
 
 // spoiled changes a return whose every finding is settled into one crew refuses. head
@@ -268,7 +275,7 @@ func TestCheckReviewAddressed(t *testing.T) {
 		"a new body fixes nothing": {settledAs(12, OutcomeLeftForUser, leftForThem), []string{
 			"it gives the PR a new body (pr_body), but no outcome says a finding was fixed there (in_description)"}},
 		"the new body is the one on record, but for crew's line": {gives(attributed(bodyOnRecord)), []string{
-			"the PR's new body (pr_body) is the one already on record, so it fixes no finding: change it, or leave for the user what a new body can't fix"}},
+			"the PR's new body (pr_body) is the one already on record, so it fixes nothing: change it, or settle what it was for without one"}},
 		"the new body has an Evidence section": {gives(newBody + "\n## Evidence\n\n- Ran it.\n"), []string{
 			"the PR's new body (pr_body) has an ## Evidence section of its own: leave it out, since crew hand-over adds the Evidence list from the recorded evidence"}},
 		"a fix isn't after the review": {func(r *worker.ReviewAddressed, head string) {
@@ -726,9 +733,10 @@ func TestCheckNewBody(t *testing.T) {
 		"the tier it was told": {lowRisk, ""},
 		"no tier in its Risk section": {"High risk: read the diff; security review ran.\n\n## Risk\n\nNone.",
 			`the PR's new body (pr_body) leaves out crew's sentence on the task's risk tier: open its Risk section with "High risk: read the diff; security review ran."`},
+		"blank":                  {" \n", "the PR's new body (pr_body) is blank: give the whole body, or leave it out"},
 		"more than GitHub takes": {lowRisk + strings.Repeat("é", 65536), "and GitHub takes 65536: shorten it"},
 	} {
-		err := driver{Crew: f.Crew, task: task}.checkNewBody(recordsAfter(t, task, 0), worker.ReviewAddressed{PRBody: c.body, Outcomes: []worker.Outcome{{Handling: inDescription}}})
+		err := driver{Crew: f.Crew, task: task}.checkNewBody(recordsAfter(t, task, 0), c.body)
 		if (err == nil) != (c.why == "") || err != nil && !strings.Contains(err.Error(), c.why) {
 			t.Errorf("%s: checkNewBody = %v, want %q", name, err, c.why)
 		}
@@ -737,12 +745,12 @@ func TestCheckNewBody(t *testing.T) {
 
 // With no body on record, the call is told what to start a new one from.
 func TestPRBodyToldWithNoneOnRecord(t *testing.T) {
-	told, err := prBodyTold(newTestCrew(t, "git").task(t))
+	told, err := prBodyTold(newTestCrew(t, "git").task(t, "pr: "+testPR))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "None is on record. Start from the PR's own, without the parts named below."; told != want {
-		t.Errorf("the call is told %q, want %q", told, want)
+	if want := "None is on record. Start from the PR's own, without the parts named below."; !strings.Contains(told, want) {
+		t.Errorf("the call is told %q, want it to hold %q", told, want)
 	}
 }
 

@@ -62,13 +62,11 @@ By the severity you agree:
 - **nitpick**: fix it when its fix is small, or when it's in lines this PR changed and crosses no bound. Otherwise propose it. One about a commit message or the commit history is only `recorded`: the branch isn't rewritten for it.
 - **pre-existing**, at any severity: this bullet replaces the ones above. Fix it in the PR when its fix is small, every instance of its class. Propose it when its fix is large.
 
-Fix a finding about the PR's description in the description, not in a commit: return the PR's whole new body, as `pr_body` below. This is the body on record, each line quoted with `> `:
+Fix a finding about the PR's description in the description, not in a commit.
 
 {{PR_BODY}}
 
-When its Risk section opens with a risk tier and the look it asks for, such as "Medium risk: read the diff.", keep that sentence as it is, first in the section: the task's tier decides it, not a finding. Where crew wrote that sentence, it refuses a new body that doesn't open the section with one.
-
-The reviewers also read the PR's title, the line at its top that says Claude posted it, and the Evidence list at its end, which crew writes from the recorded evidence. None of them is in that body, so a new one can't fix them. Leave a finding about one for the user, with a `why` that names the part and says what it should say instead. When `crew config PR_CONVENTIONS --task {{TASK}}` says `repo`, crew adds no Evidence list: any evidence is in the body above, and a new body can fix it.
+The reviewers read those parts too. Leave a finding about one for the user, with a `why` that names the part and says what it should say instead. When `crew config PR_CONVENTIONS --task {{TASK}}` says `repo`, crew adds no Evidence list: any evidence is in the body above, and a new body can fix it.
 
 If you committed fixes, run the project's tests, linters and type checks as AGENTS.md describes. Everything must pass before you return a result. Add commits, and never rewrite those the review read.
 
@@ -109,7 +107,7 @@ Return either a `result` or a `question`, never both. Before you return either, 
 - `other_commits`: the commits after the last one the review read that fixed none of the findings: one that a later commit undid, say, or that a check needed. Leave it out when there are none. crew refuses a result while any such commit is in neither an outcome nor here, and lists it.
   - `commit`: the commit's full SHA.
   - `why`: what it's for, or which commit undid it. Never empty.
-- `pr_body`: the PR's whole new body, when an outcome has `in_description`. Leave it out otherwise: crew refuses either without the other. Start from the body above, without the `> ` before each line, and check every claim you change against the code. crew records it in place of that one, and the next hand-over writes it to the PR. The user's collaborators read it too, so don't mention the ledger, task files or agents. crew refuses the body already on record and, unless `PR_CONVENTIONS` is `repo`, one with an `## Evidence` section, since crew adds that list itself.
+- `pr_body`: the PR's whole new body, as above, when an outcome has `in_description`. Leave it out otherwise: crew refuses either without the other.
 - `diagnosis`: why review didn't settle, when crew asks for one below. Leave it out otherwise.
 
 `question`, in place of a result, when you need a decision from the user before you can settle the findings. Say what you found, the options you see and which you recommend. Leave it out when you return a result. crew records the question and stops the task until it's answered, then gives you the answer, and you return an outcome for every finding, those you'd already settled included. Return one for:

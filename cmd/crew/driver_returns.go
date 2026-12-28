@@ -140,7 +140,7 @@ var readingOf = func(step worker.Step) reading {
 		return readReviewAddressed(s)
 	case worker.Answering:
 		return readResult(checkAnswered, func(got *returned, r worker.Answered) {
-			decisions := func(d driver) ([]Payload, error) {
+			results := func(d driver) ([]Payload, error) {
 				records, err := d.task.Records()
 				if err != nil {
 					return nil, err
@@ -149,18 +149,18 @@ var readingOf = func(step worker.Step) reading {
 				for _, n := range r.CheckAgain {
 					payloads = append(payloads, &EvidenceOverruled{Evidence: recordedEvidence(records)[n].ID})
 				}
-				return payloads, err
+				return append(payloads, newBodyRecord(records, r.PRBody)...), err
 			}
 			if r.SplitChosen != "" {
 				got.asks = &resultQuestion{
 					make:     func(d driver) (Question, error) { return takenQuestion(d, r.SplitChosen) },
 					move:     func(string) stepMove { return stepMove{"SplitChosen", s.SplitChosen(r)} },
-					payloads: decisions,
+					payloads: results,
 				}
 			} else {
 				got.next = func(d driver) (stepMove, []Payload, error) {
-					decided, err := decisions(d)
-					return stepMove{"Answered", s.Answered(r)}, decided, err
+					answered, err := results(d)
+					return stepMove{"Answered", s.Answered(r)}, answered, err
 				}
 			}
 			got.work = func(d driver, _ CallEnded) error {

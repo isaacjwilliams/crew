@@ -243,7 +243,7 @@ func (s schemaObject) fields() []string {
 // A prompt names the task it's for, its kind, its project and its base.
 func TestStepPromptIsFilledInFromTheTask(t *testing.T) {
 	f := newTestCrew(t, "git")
-	task := f.task(t, "kind: fix", "base: release")
+	task := f.task(t, "kind: fix", "base: release", "pr: "+testPR)
 	if err := task.AppendToSection("## Plan", "1. Page through the API.\n2. Time box: two hours."); err != nil {
 		t.Fatal(err)
 	}

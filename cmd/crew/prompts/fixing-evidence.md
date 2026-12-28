@@ -12,9 +12,8 @@ crew now does some of what your profile asks of you. It checks the branch agains
 4. When the cause is outside the code, put that right, within your profile's ground rules, and commit nothing for it.
 5. Run each failed criterion's check again and see it hold. When you changed code, run the project's tests, linters and type checks too, as AGENTS.md describes. Everything must pass before you return a result.
 6. When AGENTS.md has you run a review agent of the project's own at this point, run it, and report it in `summary`.
-7. When the PR is open and your fix makes something its body says untrue, record the body again with `crew pr-body {{TASK}} <file>`: the hand-over writes it to the PR.
 
-You don't need to run the checks of the criteria that held: crew has every criterion's check run again after this step.
+You don't need to run the checks of the criteria that held: crew has every criterion's check run again after this step. The PR's body isn't yours to change either: that step gives an open PR a new one when your fix made it untrue.
 
 {{PUSHING}}
 
