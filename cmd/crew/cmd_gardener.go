@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -182,12 +183,30 @@ func (c *Crew) sortMisses(p *Project, wt string) error {
 			fmt.Fprintf(&list, "  - round %d, after automated review %d: %s\n", cm.Round, cm.Review.Number, cm.Comment.name())
 		}
 	}
+	instructions, err := c.workerInstructions()
+	if err != nil {
+		return err
+	}
 	prompt := fmt.Sprintf("Project: %s\nProposals directory: %s\nProposal template: %s\nCrew's review rubric: %s\nCrew's worker instructions: %s\nCrew's brief review instructions: %s\nToday's date: %s\nTasks to read, and the comments to sort in each:\n%sFollow your process and write proposals only into the proposals directory.",
-		p.Name, filepath.Join(p.Dir, "proposals"), c.path("templates/proposal.md"), c.path(".claude/skills/pr-review/rubric.md"), c.path("agents/implementer.md"), c.path("agents/brief-reviewer.md"), time.Now().Format("2006-01-02"), list.String())
+		p.Name, filepath.Join(p.Dir, "proposals"), c.path("templates/proposal.md"), c.path("cmd/crew/prompts/review-rubric.md"), strings.Join(instructions, ", "), c.path("agents/brief-reviewer.md"), time.Now().Format("2006-01-02"), list.String())
 	if err := c.runAgent(p, wt, agent.Misses, fmt.Sprintf("sorting your comments on %d merged task(s)", len(tasks)), prompt); err != nil {
 		return err
 	}
 	return c.advance(lastFile, newest.Format(time.RFC3339), fmt.Sprintf("misses %s (%d tasks)", p.Name, len(tasks)))
+}
+
+// workerInstructions are the files in the home that hold crew's instructions to
+// workers: the implementer's profile, then the prompts of the steps. The reviewers'
+// prompts, prompts/review-*.md, aren't among them.
+func (c *Crew) workerInstructions() ([]string, error) {
+	files := []string{c.path("agents/implementer.md")}
+	err := fs.WalkDir(prompts, "prompts", func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && !strings.HasPrefix(d.Name(), "review-") {
+			files = append(files, c.path("cmd/crew/"+path))
+		}
+		return err
+	})
+	return files, err
 }
 
 // A merged task for the misses agent, and the comments in it to sort: the

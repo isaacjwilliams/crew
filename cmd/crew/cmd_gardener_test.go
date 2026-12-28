@@ -126,10 +126,29 @@ func TestSortMissesNamesCrewsInstructions(t *testing.T) {
 	if run := f.fakes.claude.Prints; len(run) != 1 {
 		t.Fatalf("claude ran %q; want one misses call", run)
 	}
-	want := "\nCrew's worker instructions: " + f.path("agents/implementer.md") +
-		"\nCrew's brief review instructions: " + f.path("agents/brief-reviewer.md") + "\n"
-	if got := f.fakes.claude.prompt(t); !strings.Contains(got, want) {
-		t.Errorf("the misses agent was asked %q; want a prompt that holds %q", got, want)
+	// The files that hold a worker's instructions, as the checkout crew is built from has them.
+	workers := []string{"agents/implementer.md"}
+	for _, pattern := range []string{"prompts/*.md", "prompts/shared/*.md"} {
+		files, err := filepath.Glob(pattern)
+		if err != nil || len(files) == 0 {
+			t.Fatalf("no files match %s (%v)", pattern, err)
+		}
+		for _, file := range files {
+			if !strings.HasPrefix(file, "prompts/review-") {
+				workers = append(workers, "cmd/crew/"+file)
+			}
+		}
+	}
+	_, told, _ := strings.Cut(f.fakes.claude.prompt(t), "\nCrew's worker instructions: ")
+	told, after, _ := strings.Cut(told, "\n")
+	named := strings.Split(told, ", ")
+	for _, file := range workers {
+		if !slices.Contains(named, f.path(file)) {
+			t.Errorf("the misses agent isn't told of %s, only of %q", file, named)
+		}
+	}
+	if want := "Crew's brief review instructions: " + f.path("agents/brief-reviewer.md") + "\n"; !strings.HasPrefix(after, want) {
+		t.Errorf("after the worker instructions, the misses agent was told %q; want %q", after, want)
 	}
 	if got := flagValue(f.fakes.claude.Prints[0], "--agent"); got != "misses" {
 		t.Errorf("claude ran as %q, want the misses agent", got)
