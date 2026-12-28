@@ -129,20 +129,6 @@ func TestCheckGathered(t *testing.T) {
 	}
 }
 
-// What the checks show can make the PR's body untrue, so their call may give it a new
-// one. A PR that isn't open yet has none to replace.
-func TestGatheringGivesTheOpenPRANewBody(t *testing.T) {
-	f, task, wt := gatheringTask(t)
-	r := worker.Gathered{Evidence: checked(wt.git("rev-parse", "HEAD")), PRBody: newBody}
-
-	f.driveTurns(t, task, takingTurns(t, func() string { return returning(r) }))
-
-	wantPRBody(t, task, newBody)
-	f.set(t, task, "pr", "")
-	wantRefusal(t, checkGathered(driver{Crew: f.Crew, task: task}, recordsAfter(t, task, 0), r),
-		"it gives the PR a new body (pr_body), but the PR isn't open yet: the step that opens it writes one")
-}
-
 // With no criteria crew can count, evidence for none of them isn't all of it.
 func TestCheckGatheredRefusesABriefWithNoCriteria(t *testing.T) {
 	f := newTestCrew(t, "git")

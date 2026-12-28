@@ -261,7 +261,7 @@ type (
 	ReviewAddressed struct {
 		Outcomes     []Outcome     `json:"outcomes"`
 		OtherCommits []OtherCommit `json:"other_commits,omitempty"`
-		PRBody       string        `json:"pr_body,omitempty"`   // the PR's whole new body, when an outcome is in_description
+		PRBody       string        `json:"pr_body,omitempty"`   // the PR's whole new body, when an outcome is in_description or a fix makes something it says untrue
 		Diagnosis    string        `json:"diagnosis,omitempty"` // why review didn't settle, when the pass ends out of budget
 	}
 	// OtherCommit is a commit made since the review that fixes none of its findings.
@@ -326,7 +326,7 @@ type (
 		CheckAgain  []int          `json:"check_again,omitempty"`  // the criteria, from 1, whose checks a comment asks to run again
 		Split       *ProposedSplit `json:"split,omitempty"`        // pieces proposed because a comment asked for a split
 		SplitChosen string         `json:"split_chosen,omitempty"` // the comment that takes the pieces proposed last, named as a Reply names it
-		PRBody      string         `json:"pr_body,omitempty"`      // the PR's whole new body, when a comment asks for a change to it
+		PRBody      string         `json:"pr_body,omitempty"`      // the PR's whole new body, when a comment asks for a change to it or one made here makes something it says untrue
 	}
 	// A ProposedSplit is a split plan that answers a comment, which it names as a
 	// Reply does.
@@ -349,7 +349,8 @@ type (
 		Undone   bool   `json:"undone,omitempty"`
 	}
 	CIExplained struct {
-		Commits []RedCommit `json:"commits"` // each commit CI is red on, once
+		Commits []RedCommit `json:"commits"`           // each commit CI is red on, once
+		PRBody  string      `json:"pr_body,omitempty"` // the PR's whole new body, when the fix makes something it says untrue
 	}
 	RedCommit struct {
 		Commit       string `json:"commit"` // its short SHA
@@ -359,7 +360,8 @@ type (
 		Done         string `json:"done"`
 	}
 	Resolved struct {
-		Head Commit `json:"head"`
+		Head   Commit `json:"head"`
+		PRBody string `json:"pr_body,omitempty"` // the open PR's whole new body, when settling the conflict makes something it says untrue
 	}
 	// ResolutionJudged is what JudgingResolution returns, which crew posts on
 	// the PR. NeedsReview picks the move, unless the branch changed meanwhile.

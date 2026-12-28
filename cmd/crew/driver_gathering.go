@@ -17,12 +17,9 @@ import (
 // showed.
 func readGathered(step worker.GatheringEvidence) reading {
 	return readResult(checkGathered, func(got *returned, r worker.Gathered) {
+		got.prBody = r.PRBody
 		got.next = func(d driver) (stepMove, []Payload, error) {
-			records, err := d.task.Records()
-			if err != nil {
-				return stepMove{}, nil, err
-			}
-			results := newBodyRecord(records, r.PRBody)
+			var results []Payload
 			criteria := d.task.CriteriaInFull()
 			for _, e := range r.Evidence {
 				results = append(results, &CriterionEvidence{
@@ -57,8 +54,7 @@ func headStayed(from, now string) error {
 // checkGathered checks what a call says of the criteria's checks: each one that
 // was due is there (checksDue). None is there twice, and each says what its check
 // showed, ran unless it's a user check, and ran on the branch's own work as it is
-// here now. Whether a check held is the agent's to say. It may give the open PR a new
-// body too.
+// here now. Whether a check held is the agent's to say.
 func checkGathered(d driver, records []Record, r worker.Gathered) error {
 	var errs []error
 	refuse := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
@@ -112,11 +108,6 @@ func checkGathered(d driver, records []Record, r worker.Gathered) error {
 		if err := d.checkRanOn(commit); err != nil {
 			refuse("its evidence for acceptance criteria %s ran on %s, %w", numberList(ranOn[commit]), commit, err)
 		}
-	}
-	if r.PRBody != "" && d.task.PR() == "" {
-		refuse("it gives the PR a new body (pr_body), but the PR isn't open yet: the step that opens it writes one")
-	} else {
-		errs = append(errs, d.checkNewBody(records, r.PRBody))
 	}
 	return errors.Join(errs...)
 }

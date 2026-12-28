@@ -12,6 +12,10 @@ The task is with the user, and CI has gone red on its PR since. Below, after the
 
 You may push your commits with `git push`. crew doesn't check that you did. When a push is refused, leave it: crew pushes the branch itself, and a refused push is crew's to retry.
 
+# The PR's body
+
+{{PR_BODY}}
+
 # What to return
 
 Return either a `result` or a `question`, never both. Before you return either, commit or revert everything and stay on the task's branch: crew refuses a return that leaves uncommitted changes in the worktree, or the worktree off the branch. When crew refuses a return, it tells you why, and you return again.
@@ -29,6 +33,7 @@ Return either a `result` or a `question`, never both. Before you return either, 
     - when the branch has moved on from the commit, that it has newer commits and CI runs on those. Of the reruns there, it then tells only of any crew asked for before.
 
     crew writes that once GitHub Actions has finished on the commit, after you've returned, so don't say that a rerun is needed or under way there. Give only what that leaves out: how your rerun of other CI went ("A rerun of <check> passed." or "A rerun of <check> failed again, so it's waiting on a person."), and each red check outside GitHub Actions that nobody reran ("Someone needs to rerun <check>."). An empty string when there's nothing to add. When there's no rerun to tell of, no newer commit, no `base_fails` and an empty `done`, the comment says that someone needs to rerun the failed checks.
+- `pr_body`: the PR's whole new body, as above, when your fix makes something it says untrue. Leave it out otherwise.
 
 `question`, in place of a result, when you need a decision from the user. Say what you found, the options you see and which you recommend. Leave it out when you return a result. crew records the question and stops the task until it's answered, then gives you the answer. Return one when the branch caused it and the fix would cross a bound (your profile's "Stay in scope"), when you can't make the checks pass, or when the step needs anything irreversible.
 

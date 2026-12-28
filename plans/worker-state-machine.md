@@ -137,7 +137,7 @@ For every call, crew checks that the return decodes into its result type (a work
 | `FixingEvidence` | changes code | session, with what each failed check showed | it names the branch's head. When the branch's own work is still what the failed checks ran on (no commit, an empty one or a merge of the base), it needs a `Summary` saying what was done instead (a service restarted, say), and owes no review of its own (`FixedOutsideCode`) | that the fix makes the check hold: `GatheringEvidence` runs it again |
 | `OpeningPR` | writes the PR's text, and changes no code | session writes the text; crew fills `templates/pr-body.md` from it and the evidence records, or takes the whole body it wrote where `PR_CONVENTIONS` is `repo`, runs `gh pr create --draft`, and records `pr` and the body | the branch's head hasn't moved; a one-line title GitHub takes; each field the project's PR conventions have, and none of the others; no code block left open above what crew writes, no Risk heading above crew's, nor an Evidence section where crew adds its own; a whole body GitHub takes, evidence included | the text: crew assembles the body around it. The task's tier isn't in it: crew writes that sentence, and each hand-over makes it the tier the task has then. A PR never opens with a text written before the work it holds: `WorkChanged` has it written again |
 | `Reviewing` | judges | side: role `reviewer`; Codex as crew's own process ([how](#a-review-pass)). crew records the `automated_review` and a `finding` for each finding before any code changes | the review read up to the head its call was asked to read, from the fork point or the last review's head; its reviewers are ones crew knows, and whether the Claude reviewer reported; every finding has a severity crew knows and only the labels it can carry (the checks `crew finding` makes today). It changes nothing, so the head hasn't moved | the findings: they're the reviewers' reading |
-| `AddressingReview` | changes code, or settles a finding without a change | session; crew records an `outcome` for each finding, and the PR's new body when there is one | every finding of the review has a verdict and an outcome, whose fields fit its kind, one still open from an earlier review names one before its finding's own, and a match names an earlier finding of the review (the `outcome` record's checks); matched findings agree ([how](#a-review-pass)); a finding that's the user's to decide is left for them, until they have; each commit that fixed one is the branch's own, made since the review, and the return names every such commit ([how](#a-review-pass)); a new PR body comes exactly when a finding was fixed in the PR's description, differs from the one on record, and is one `crew pr-body` would take; and it gives a diagnosis where [The diagnosis](#a-review-pass) requires one | that a fix fixes its finding, which the next review reads; and the diagnosis's content |
+| `AddressingReview` | changes code, or settles a finding without a change | session; crew records an `outcome` for each finding, and the PR's new body when there is one | every finding of the review has a verdict and an outcome, whose fields fit its kind, one still open from an earlier review names one before its finding's own, and a match names an earlier finding of the review (the `outcome` record's checks); matched findings agree ([how](#a-review-pass)); a finding that's the user's to decide is left for them, until they have; each commit that fixed one is the branch's own, made since the review, and the return names every such commit ([how](#a-review-pass)); a finding fixed in the PR's description comes with a new PR body ([how](#results-that-crew-records)); and it gives a diagnosis where [The diagnosis](#a-review-pass) requires one | that a fix fixes its finding, which the next review reads; and the diagnosis's content |
 | `HandingOver` | crew's own | crew runs `crew hand-over`'s checks, writes the PR's whole body from the records (`gh pr edit`), checks again in case they changed meanwhile, tells of each pass that ran a review since the last hand-over ([who hears](#a-review-pass)), and at the first hand-over runs `gh pr ready` when `pr_mode` is ready, unless the pass ended out of budget while still fixing, or incomplete with its last must or should fix unread ([decided](#whats-decided-and-whats-a-sketch)) | after `gh pr ready`, the PR isn't a draft | |
 | `WithUser` | waits: pr-open | crew reads GitHub (`crew sync`, `crew feedback`), git and the ledger for its outside moves | | |
 | `MergingBase` | crew's own | crew takes any commits only origin's copy of the branch has, merges `origin/<base>`, and commits and pushes a clean merge. What it can't merge itself goes to `Resolving` with why, and nothing published: a conflict, uncommitted changes in the way, a worktree off its branch, a merge left half-made. When origin's copy is ahead then, as it is when something gets in the way only while crew pushes, the call is told to bring that in first. It makes the merge commit outside the worktree, so the repo's commit hooks don't run on it, and moves the branch here to it only once origin has it. When the task gets another base before the push starts, crew drops the merge and starts over with the new one. A commit made here during the push leaves the two branches diverged, for a person | | |
@@ -793,7 +793,8 @@ type (
 		Findings []string `json:"findings"` // none: nothing wrong
 	}
 	Gathered struct {
-		Evidence []Evidence `json:"evidence"` // one for each acceptance criterion whose check was due
+		Evidence []Evidence `json:"evidence"`          // one for each acceptance criterion whose check was due
+		PRBody   string     `json:"pr_body,omitempty"` // the open PR's whole new body, when what it says is no longer true
 	}
 	Evidence struct {
 		Criterion int    `json:"criterion"` // its number, from 1
@@ -851,7 +852,7 @@ type (
 	ReviewAddressed struct {
 		Outcomes     []Outcome     `json:"outcomes"`
 		OtherCommits []OtherCommit `json:"other_commits,omitempty"`
-		PRBody       string        `json:"pr_body,omitempty"`   // the PR's whole new body, when an outcome is in_description
+		PRBody       string        `json:"pr_body,omitempty"`   // the PR's whole new body, when an outcome is in_description or a fix makes something it says untrue
 		Diagnosis    string        `json:"diagnosis,omitempty"` // see the review pass: when crew requires it
 	}
 	// OtherCommit is a commit made since the review that fixes none of its findings.
@@ -910,6 +911,7 @@ type (
 		CheckAgain  []int          `json:"check_again,omitempty"`  // the criteria, from 1, whose checks a comment asks to run again
 		Split       *ProposedSplit `json:"split,omitempty"`        // pieces proposed because a comment asked for a split
 		SplitChosen string         `json:"split_chosen,omitempty"` // the comment that takes the pieces proposed last, named as a Reply names it
+		PRBody      string         `json:"pr_body,omitempty"`      // the PR's whole new body, when a comment asks for a change to it or one made here makes something it says untrue
 	}
 	// A ProposedSplit is a split plan that answers a comment, which it names as a
 	// Reply does.
@@ -931,7 +933,8 @@ type (
 		Undone   bool   `json:"undone,omitempty"`
 	}
 	CIExplained struct {
-		Commits []RedCommit `json:"commits"` // each commit CI is red on, once
+		Commits []RedCommit `json:"commits"`           // each commit CI is red on, once
+		PRBody  string      `json:"pr_body,omitempty"` // the PR's whole new body, when the fix makes something it says untrue
 	}
 	RedCommit struct {
 		Commit       string `json:"commit"` // its short SHA
@@ -941,7 +944,8 @@ type (
 		Done         string `json:"done"`
 	}
 	Resolved struct {
-		Head Commit `json:"head"`
+		Head   Commit `json:"head"`
+		PRBody string `json:"pr_body,omitempty"` // the open PR's whole new body, when settling the conflict makes something it says untrue
 	}
 	// ResolutionJudged is JudgingResolution's verdict, which crew posts on the
 	// PR. NeedsReview picks the move, unless the branch changed meanwhile.
@@ -988,6 +992,8 @@ What returning them gains:
 A worker still runs a crew command for what isn't its step's result: `crew evidence` publishes a file and prints the line the worker places in what a criterion shows; `crew react` 🚀 marks when work on a comment starts; `crew propose`, `crew decide` and `crew set` on its own proposals keep ideas and choices for later. crew decides no move from them, but for the `evidence_committed` record `crew evidence` writes, which a machine that takes over reads ([When origin is out of reach](#when-origin-is-out-of-reach)). `crew ask` is gone, replaced by the return's question.
 
 **Evidence is gathered in one step, and never commits.** A step that moves the head (`AddressingReview`, `FixingEvidence`, `FixingCI` or `Answering`) doesn't rerun the evidence. After a refused hand-over the evidence is gathered again (`HandingOver.RefusedEvidence`, then `GatheringEvidence.AllHeldNoPR`). So a pass whose two reviews each fix something gathers the evidence once, where implementer.md has it rerun after each review. It costs at most one more call boundary for each hand-over whose head moved.
+
+**A step whose work makes the PR's description untrue returns a new one.** The results of `Answering`, `FixingCI`, `AddressingReview`, `Resolving`, `ResolvingRestack` and `GatheringEvidence` each take the PR's whole new body (`PRBody`), so a hand-over with no evidence call before it still has one to write. crew checks it the same way whichever step returns it, and records it with the move: the PR is open, the body isn't blank or the one on record, it keeps crew's sentence on the risk tier, it has no Evidence section where crew adds that list, and GitHub would take the body the next hand-over makes of it.
 
 **A change reruns only the checks it could affect** ([decided](#whats-decided-and-whats-a-sketch), 2026-12-16). Before the step's call, crew asks the judge about each criterion whose evidence is from other work than the branch has now. The judge reads the criterion, its evidence and the change to the branch's own work since the commit the check ran on, never since the last time the evidence was kept. crew records every answer in one `evidence_judged` record; `crew hand-over` takes kept evidence as current for the commit judged, and no later one. A check runs without being judged when its criterion has no evidence or other words by now, when it failed, when it didn't run and isn't the user's to make, when the user asked for it (`Answered.CheckAgain`, an `evidence_overruled` record), and when there's no PR to say on that it was kept (`pr_mode` none). A judgement that fails means the check runs. The hand-over posts each judging on the PR, in a comment that's never edited, or tells the lead when the project keeps evidence off its PRs (`PR_CONVENTIONS`).
 

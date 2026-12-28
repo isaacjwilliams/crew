@@ -106,19 +106,10 @@ func checkPRText(d driver, records []Record, r worker.PRText) error {
 	if !repos && hasHeading(r.Objective, riskHeading) {
 		refuse("the PR's objective has a Risk heading: crew writes the Risk section below it")
 	}
-	return errors.Join(append(whys, d.checkReturnedBody(p, "the PR's text", prBodyOf(r, d.task.Risk()), records))...)
-}
-
-// checkReturnedBody refuses body, which a call returned and the refusal calls name,
-// when crew pr-body would refuse it, or when GitHub wouldn't take what crew makes of
-// it. No later try would put that right. It doesn't count what a hand-over adds on the
-// commits no review has read, which only the hand-over knows.
-func (d driver) checkReturnedBody(p *Project, name string, body *PRBody, records []Record) error {
-	err := p.checkPRBody(name, body.Text)
-	if long := tooLong(body.whole(unreadWork{}, p, d.task, records)); long != "" {
-		err = errors.Join(err, fmt.Errorf("with what crew adds to it, %s makes a body %s: shorten it, or ask a question when the recorded evidence leaves it too little room", name, long))
-	}
-	return err
+	const name = "the PR's text"
+	body := prBodyOf(r, d.task.Risk())
+	// Only a hand-over knows the commits no review has read, so they aren't counted.
+	return errors.Join(append(whys, p.checkPRBody(name, body.Text), checkFits(name, body, unreadWork{}, p, d.task, records))...)
 }
 
 // prBodyOf is the PR body r makes: the one it gives whole, as the repo's own PR

@@ -107,7 +107,7 @@ Return either a `result` or a `question`, never both. Before you return either, 
 - `other_commits`: the commits after the last one the review read that fixed none of the findings: one that a later commit undid, say, or that a check needed. Leave it out when there are none. crew refuses a result while any such commit is in neither an outcome nor here, and lists it.
   - `commit`: the commit's full SHA.
   - `why`: what it's for, or which commit undid it. Never empty.
-- `pr_body`: the PR's whole new body, as above, when an outcome has `in_description`. Leave it out otherwise: crew refuses either without the other.
+- `pr_body`: the PR's whole new body, as above, when an outcome has `in_description`, or a fix makes something the body says untrue. Leave it out otherwise. crew refuses an outcome with `in_description` when you give no new body.
 - `diagnosis`: why review didn't settle, when crew asks for one below. Leave it out otherwise.
 
 `question`, in place of a result, when you need a decision from the user before you can settle the findings. Say what you found, the options you see and which you recommend. Leave it out when you return a result. crew records the question and stops the task until it's answered, then gives you the answer, and you return an outcome for every finding, those you'd already settled included. Return one for:

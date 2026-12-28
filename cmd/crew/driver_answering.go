@@ -211,7 +211,7 @@ func checkAnswered(d driver, records []Record, r worker.Answered) error {
 		}
 	}
 	_, err := userDecisions(d.task, records, r.Decided)
-	errs = append(errs, err, checkTakenBack(d.task, records, r.Decided), checkSplitAnswers(d, records, r), d.checkNewBody(records, r.PRBody))
+	errs = append(errs, err, checkTakenBack(d.task, records, r.Decided), checkSplitAnswers(d, records, r))
 	evidence := recordedEvidence(records)
 	for _, n := range r.CheckAgain {
 		if _, recorded := evidence[n]; !recorded {

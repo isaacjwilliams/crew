@@ -14,6 +14,10 @@ crew tried this itself and stopped, or saw that it takes judgment: after these i
 3. Resolve each conflict so both sides still do what they did. The base's side may have renamed or moved what your side uses: look past the lines git marks. To judge what your side has to do, read the Goal, Acceptance criteria, Out of scope and Decisions with `crew show {{TASK}}`.
 4. Run the project's checks, as AGENTS.md describes, and commit any fix they need. Leave no conflict marker in any file.
 
+# The PR's body
+
+{{PR_BODY}}
+
 # What to return
 
 Return either a `result` or a `question`, never both. Before you return either, commit your work, or abort the merge or rebase you were making, and stay on the task's branch: crew refuses a return that leaves uncommitted changes in the worktree, or the worktree off the branch. When crew refuses a return, it tells you why, and you return again.
@@ -21,6 +25,7 @@ Return either a `result` or a `question`, never both. Before you return either, 
 `result`, once the branch is up to its base. crew refuses it while the branch isn't, or when your changes leave conflict markers in a file.
 
 - `head`: the full SHA of the branch's newest commit, as `git rev-parse HEAD` gives it once everything is committed: the one crew pushes. crew refuses any other.
+- `pr_body`: the PR's whole new body, as above, when the PR is open and settling the conflict makes something its body says untrue. Leave it out otherwise.
 
 `question`, in place of a result, when you need a decision from the user. Leave it out when you return a result. crew records the question and stops the task until it's answered, then gives you the answer. Return one when you can't settle a conflict without losing what one side does, when a conflict means the task's objective or a gate no longer fits what the base became, when you can't make the checks pass, or when the step needs anything irreversible. Whoever gets the answer may start from the task file alone. So say where you stopped: the command you ran, the commit it stopped at, each file in conflict and what each side does there, the options you see and which you recommend.
 

@@ -44,6 +44,7 @@ func conflictTold(c worker.Conflict, branch string) string {
 func readResolved[S worker.Step](c worker.Conflict, goOn func(worker.Resolved) S, toJudge func(worker.Resolved) worker.JudgingResolution) reading {
 	check := func(d driver, records []Record, r worker.Resolved) error { return checkResolved(d, records, c, r) }
 	return readResult(check, func(got *returned, r worker.Resolved) {
+		got.prBody = r.PRBody
 		got.next = func(d driver) (stepMove, []Payload, error) {
 			next := goOn(r)
 			judge, err := d.needsJudging(c, next)
