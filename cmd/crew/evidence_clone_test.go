@@ -108,7 +108,7 @@ var (
 		t.Cleanup(func() { evidenceTalkTime = was })
 		evidenceTalkTime = 2 * time.Second
 		hook := filepath.Join(e.remote, "hooks", "pre-receive")
-		writeScript(t, hook, "sleep 60")
+		writeScript(t, hook, sleepPath+" 60")
 		return func() {
 			evidenceTalkTime = was
 			if err := os.Remove(hook); err != nil {
