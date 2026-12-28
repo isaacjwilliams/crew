@@ -17,6 +17,7 @@ import (
 // showed.
 func readGathered(step worker.GatheringEvidence) reading {
 	return readResult(checkGathered, func(got *returned, r worker.Gathered) {
+		got.prBody = r.PRBody
 		got.next = func(d driver) (stepMove, []Payload, error) {
 			var records []Payload
 			criteria := d.task.CriteriaInFull()

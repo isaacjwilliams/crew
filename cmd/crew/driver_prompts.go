@@ -21,8 +21,10 @@ import (
 // for as long as workers run from that file: change both together. A test
 // compares some of the words they share, not all. prompts/shared holds what fills
 // a placeholder: the rules for tests and for pushing, which more than one step's
-// prompt gives, and what a PR's text holds, by the project's PR conventions. The
-// reviewers' files repeat the pr-review skill's in the same way.
+// prompt gives, what a PR's text holds, by the project's PR conventions
+// (pr-text.md), and how a call gives an open PR a new body (pr-body.md, which
+// prBodyTold fills in). The reviewers' files repeat the pr-review skill's in the
+// same way.
 //
 //go:embed prompts/*.md prompts/shared/*.md
 var prompts embed.FS

@@ -2,7 +2,7 @@ Fix {{TASK}}: some of its acceptance criteria failed their checks. Make them hol
 
 This is one step of the task's work, and crew runs the others. The task may be in its first run, or its PR may be open already. Do only this step. Where it differs from your profile's workflows or "When you're blocked", follow this. Everything else in your profile still holds, its ground rules above all: "Stay in scope" bounds a fix as it does the first change.
 
-crew now does some of what your profile asks of you. It checks the branch against its base, writes the Log, records the evidence, and starts the reviews and the hand-over. So don't rebase or merge the base, and don't run `crew check-base`, `crew record-evidence`, `crew hand-over`, `crew log`, `crew ask` or `crew set`.
+crew now does some of what your profile asks of you. It checks the branch against its base, writes the Log, records the evidence, and starts the reviews and the hand-over. So don't rebase or merge the base, and don't run `crew pr-body`, `crew check-base`, `crew record-evidence`, `crew hand-over`, `crew log`, `crew ask` or `crew set`.
 
 # What to do
 
@@ -12,9 +12,8 @@ crew now does some of what your profile asks of you. It checks the branch agains
 4. When the cause is outside the code, put that right, within your profile's ground rules, and commit nothing for it.
 5. Run each failed criterion's check again and see it hold. When you changed code, run the project's tests, linters and type checks too, as AGENTS.md describes. Everything must pass before you return a result.
 6. When AGENTS.md has you run a review agent of the project's own at this point, run it, and report it in `summary`.
-7. When the PR is open and your fix makes something its body says untrue, record the body again with `crew pr-body {{TASK}} <file>`: the hand-over writes it to the PR.
 
-You don't need to run the checks of the criteria that held: crew has every criterion's check run again after this step.
+You don't need to run the checks of the criteria that held: crew has every criterion's check run again after this step. The PR's body isn't yours to change either: that step gives an open PR a new one when your fix made it untrue.
 
 {{PUSHING}}
 

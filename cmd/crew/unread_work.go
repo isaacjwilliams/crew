@@ -59,8 +59,11 @@ type unreadCommit struct {
 // no review has read has nothing to tell apart: all of it is unread. Nor has a task the driver
 // never ran, which has no step on record to say what each commit was made for.
 //
+// The task's own work comes after starts too, the commits a restack has moved it onto that
+// aren't on record yet.
+//
 // Once crew cleanup has removed the branch, only the diagnosis is left to tell.
-func unreadIn(t Task, records []Record) (unreadWork, error) {
+func unreadIn(t Task, records []Record, starts ...string) (unreadWork, error) {
 	since, ok := sinceLastReview(records)
 	if !ok {
 		return unreadWork{}, nil
@@ -75,7 +78,11 @@ func unreadIn(t Task, records []Record) (unreadWork, error) {
 	}
 	unread.rebased = !isAncestor(t.Worktree(), since.review.Head, head)
 
-	own, err := ownPatches(t, head, "--no-merges") // a merge brings the branch up to its base
+	revs := []string{head, "--no-merges"} // a merge brings the branch up to its base
+	for _, start := range starts {
+		revs = append(revs, "^"+start)
+	}
+	own, err := ownPatches(t, revs...)
 	if err != nil {
 		return unreadWork{}, err
 	}

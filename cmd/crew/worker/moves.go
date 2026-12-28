@@ -70,13 +70,13 @@ func (SecurityReviewing) Committed() SecurityReviewing { return SecurityReviewin
 
 // The step changed the branch's own work: the fix is owed a review, as a
 // FixingEvidence fix is.
-func (AddressingSecurity) Addressed(Addressed) GatheringEvidence {
+func (AddressingSecurity) Addressed(SecurityAddressed) GatheringEvidence {
 	return GatheringEvidence{ReviewOwed: true}
 }
 
 // Every finding was declined, and the branch's own work is as it was, so the step
 // adds no review to any owed already.
-func (a AddressingSecurity) AllDeclined(Addressed) GatheringEvidence {
+func (a AddressingSecurity) AllDeclined(SecurityAddressed) GatheringEvidence {
 	return GatheringEvidence{ReviewOwed: a.ReviewOwed}
 }
 

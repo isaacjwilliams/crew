@@ -111,13 +111,15 @@ func whyRebased(rebase *Restack) string {
 // the PR. It's "" when it declined none.
 func declinedNews(t Task, records []Record) string {
 	var declined []string
-	count := func(step worker.Step, reviewer string) {
-		if a, _, _ := lastResult[worker.Addressed](records, step); len(a.Declined) > 0 {
+	count := func(a worker.Addressed, reviewer string) {
+		if len(a.Declined) > 0 {
 			declined = append(declined, fmt.Sprintf("%d from the %s", len(a.Declined), reviewer))
 		}
 	}
-	count(worker.AddressingObserver{}, "casual observer")
-	count(worker.AddressingSecurity{}, "security review")
+	observers, _, _ := lastResult[worker.Addressed](records, worker.AddressingObserver{})
+	count(observers, "casual observer")
+	security, _, _ := lastResult[worker.SecurityAddressed](records, worker.AddressingSecurity{})
+	count(security.Addressed, "security review")
 	if declined == nil {
 		return ""
 	}

@@ -8,9 +8,9 @@ import (
 )
 
 // PRBody, a pr_body record, is the PR body its worker wrote. crew pr-body records
-// the one in the file it's given, and the driver records the one a call of
-// AddressingReview returns, each as the worker wrote it. The driver also records one
-// as it leaves OpeningPR, from what its call returned. A later record replaces it.
+// the one in the file it's given, and the driver records the new one a call returns for
+// an open PR (driver_new_body.go), each as the worker wrote it. The driver also records
+// one as it leaves OpeningPR, from what its call returned. A later record replaces it.
 // Each time crew writes it to the PR, it takes out Claude Code's line, puts the
 // task's current risk tier in TierLine's place and begins the body with the
 // attribution line. Unless the project follows its repo's own PR conventions, it also

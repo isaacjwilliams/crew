@@ -29,8 +29,12 @@ type returned struct {
 	// with it. It's asked for as the move is made, under the ledger lock, since some
 	// steps' moves depend on the task too, and so do AddressingReview's records: an
 	// outcome's record names its finding's. When it fails, nothing goes on record.
+	// It must only read: crew also calls it before the step's work, to measure a new
+	// body (checkNewBodyFits).
 	next    func(driver) (stepMove, []Payload, error)
 	asks    *resultQuestion // in place of next, for a result that has crew ask a question
+	prBody  string          // the new body its result gives the open PR, or "" for none
+	onto    worker.Commit   // the base's commit a settled restack moved the branch onto, or ""
 	commits []worker.Commit // every commit its result names
 	// stepCheck is the step's own check of the result, nil when it has none or crew
 	// can't read the return. Its records are the task's, with this call's end as
@@ -55,7 +59,8 @@ func (n needsAnswer) Error() string { return n.question.Text }
 
 // resultQuestion is the question crew makes from a result, the move that waits on
 // it, given the ID of the question's record, and what else the result puts on
-// record with that move, if anything. payloads is asked for as next is.
+// record with that move, if anything. payloads is asked for as next is, so it
+// must only read too.
 type resultQuestion struct {
 	make     func(driver) (Question, error)
 	move     func(question string) stepMove
@@ -70,6 +75,29 @@ func (asks resultQuestion) leaves(d driver) wayOut {
 	return func(question string) (stepMove, []Payload, error) {
 		payloads, err := asks.payloads(d)
 		return asks.move(question), payloads, err
+	}
+}
+
+// leaves is the way out of the step that the result leads to. The new body it gives the
+// PR, if any, goes on record with the move.
+func (got returned) leaves(d driver) wayOut {
+	out := func(string) (stepMove, []Payload, error) { return got.next(d) }
+	if got.asks != nil {
+		out = got.asks.leaves(d)
+	}
+	if got.prBody == "" {
+		return out
+	}
+	return func(question string) (stepMove, []Payload, error) {
+		move, payloads, err := out(question)
+		if err != nil {
+			return stepMove{}, nil, err
+		}
+		records, err := d.task.Records()
+		if err != nil {
+			return stepMove{}, nil, err
+		}
+		return move, append(payloads, recordedPRBody(records).replacedBy(got.prBody)), nil
 	}
 }
 
@@ -140,6 +168,7 @@ var readingOf = func(step worker.Step) reading {
 		return readReviewAddressed(s)
 	case worker.Answering:
 		return readResult(checkAnswered, func(got *returned, r worker.Answered) {
+			got.prBody = r.PRBody
 			decisions := func(d driver) ([]Payload, error) {
 				records, err := d.task.Records()
 				if err != nil {
@@ -175,6 +204,7 @@ var readingOf = func(step worker.Step) reading {
 		})
 	case worker.FixingCI:
 		return readResult(checkCIExplained, func(got *returned, r worker.CIExplained) {
+			got.prBody = r.PRBody
 			got.next = func(driver) (stepMove, []Payload, error) { return stepMove{"Explained", s.Explained(r)}, nil, nil }
 			got.work = func(d driver, _ CallEnded) error { return d.settleRedCI(r) }
 		})
@@ -326,10 +356,12 @@ func (read reading) take(ret agent.Return) (returned, error) {
 // the call did is left uncommitted, the worktree is on the task's branch, and
 // that branch here holds every commit the result names, and its head hasn't moved
 // if the step changes no code. Then come the step's own checks
-// (returned.stepCheck). Whether origin has the commits decides nothing, so
-// origin out of reach refuses no return. A return that fails a check is refused,
-// with every reason at once: take's first, if it refused it too. It fails with a wait
-// when nothing's wrong so far and the step's own checks need GitHub, out of reach.
+// (returned.stepCheck), and those of the new body it gives the PR. Whether origin has
+// the commits decides nothing, so origin out of reach refuses no return. A return that
+// fails a check is refused, with every reason at once: take's first, if it refused it
+// too. Only the new body's length waits until all else holds, since it goes by what the
+// return puts on record. check fails with a wait when nothing's wrong so far and the
+// step's own checks need GitHub, out of reach.
 func (d driver) check(p taskPlace, call Record, ended CallEnded, got returned) (CallEnded, error) {
 	head, err := branchHead(d.task)
 	ended.Head = head
@@ -352,6 +384,11 @@ func (d driver) check(p taskPlace, call Record, ended CallEnded, got returned) (
 	}
 	if got.stepCheck != nil {
 		err = errors.Join(err, got.stepCheck(d, append(slices.Clip(p.records), Record{Payload: &ended})))
+	}
+	if got.prBody != "" {
+		if err = errors.Join(err, d.checkNewBody(p.records, got.prBody)); err == nil {
+			err = d.checkNewBodyFits(p.records, ended, got)
+		}
 	}
 	if w, waits := onlyWaits(err); waits {
 		return ended, w
