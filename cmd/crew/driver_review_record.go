@@ -40,7 +40,7 @@ func (d driver) recordReview(step worker.Reviewing, reviewed worker.Reviewed) er
 		if newest := newestReview(records); newest != nil {
 			review.Number = newest.AutomatedReview().Number + 1
 			if !newest.whole() {
-				// The skill stopped partway through recording it, so it never counted.
+				// It was recorded only partway, so it never counted.
 				review.Number, review.Replaces = newest.AutomatedReview().Number, newest.ID
 			}
 		}
@@ -105,9 +105,7 @@ func (d driver) writeEarlierReviews(p taskPlace) (string, error) {
 // earlierReviews tells of each whole review in records, oldest first: its findings in
 // their reviewers' words, and how each was settled. Findings the author matched are
 // told apart, since each has its reviewer's own words. A finding crew finding recorded
-// has no words here, since they're only in the task file. The format is the one the
-// pr-review skill's step 3 gives, less a withdrawn finding's replies, which no
-// record holds: change both.
+// has no words here, since they're only in the task file.
 func earlierReviews(records []Record) string {
 	var reviews []string
 	for _, r := range wholeReviews(records) {

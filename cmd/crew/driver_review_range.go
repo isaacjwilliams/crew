@@ -13,8 +13,7 @@ type reviewRange struct {
 	SinceReview int `json:"since_review,omitempty"`
 }
 
-// nextReviewRange is the range t's next automated review reads, by the rule in
-// the pr-review skill's step 2. It starts from the head of the newest review
+// nextReviewRange is the range t's next automated review reads. It starts from the head of the newest review
 // the Claude reviewer reported in, when that's still on the branch, with
 // commits after it and the same fork point. Otherwise it's the whole change:
 // for a first review, say, or one after a rebase. The fork point is from the

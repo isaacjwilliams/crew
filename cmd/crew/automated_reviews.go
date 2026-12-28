@@ -15,7 +15,7 @@ import (
 
 // AutomatedReviews is the task's automated reviews, oldest first, each with its
 // findings, what the worker did about them and whether the user decided them,
-// as the pr-review skill and the worker recorded them through crew
+// as they were recorded through crew
 // (recordedReviews). It fails when crew can't read the task's records, so a
 // caller never takes a task whose reviews it couldn't read for one with none.
 func (t Task) AutomatedReviews() ([]AutomatedReview, error) {
@@ -29,8 +29,8 @@ func (t Task) AutomatedReviews() ([]AutomatedReview, error) {
 // recordedReviews are the automated reviews in records, in the order of their
 // numbers, each with its findings, what the worker did about them and whether
 // the user decided them. Findings the author matched are one (defects). A
-// review counts once all its findings are recorded: the skill records them
-// after the review, and records the review again if it stops before it has.
+// review counts once all its findings are recorded. One cut short before that
+// is recorded again.
 func recordedReviews(records []Record) []AutomatedReview {
 	var reviews []AutomatedReview
 	for _, r := range wholeReviews(records) {
@@ -403,8 +403,8 @@ type AutomatedReview struct {
 	// FindingCount is how many findings the review has. Until all of them are
 	// recorded, the review doesn't count (recordedReviews).
 	FindingCount int `json:"finding_count"`
-	// Replaces is the ID of the record of the same review, recorded again by
-	// a skill that stopped before it finished recording it.
+	// Replaces is the ID of the record of the same review, which was cut
+	// short before all its findings were recorded.
 	Replaces string    `json:"replaces,omitempty"`
 	Findings []Finding `json:"-"`
 }
@@ -490,9 +490,9 @@ type Finding struct {
 // ofDefect are the review's findings of f's defect: f, and those matched with it.
 func (f Finding) ofDefect() []Finding { return append([]Finding{f}, f.Matched...) }
 
-// The severity of a finding: one that a reviewer holds it at or, as pr-review's
-// SKILL.md step 7 settles it, how it stands when no reviewer does (withdrawn) or
-// the user has to settle it (disputed, uncertain).
+// The severity of a finding: one that a reviewer holds it at or, once settled,
+// how it stands when no reviewer does (withdrawn) or the user has to settle it
+// (disputed, uncertain).
 type Severity string
 
 const (

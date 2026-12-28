@@ -9,8 +9,8 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
-// reviewBriefing is what t's reviewers read before the change, as step 3 of the
-// pr-review skill has it: the commits r names, then, last, the change's stated
+// reviewBriefing is what t's reviewers read before the change: the commits r
+// names, then, last, the change's stated
 // intent. A reviewer stops at that heading until it has read the code, so no
 // "#" or "##" heading comes after it. The intent is in the user's own words and
 // the change's. The rest of the task file is the lead's or the worker's, and
@@ -20,9 +20,6 @@ import (
 // ledger and git, so a review never waits on GitHub. root is where the reviewer
 // reads. It says the working tree there is clean, which is for its caller to
 // check.
-//
-// tests/guard.sh reads the first line and the headings from this source, to
-// check they're the skill's: keep each on a line of its own, unindented.
 func reviewBriefing(p *Project, t Task, r reviewRange, root string) (string, error) {
 	scope, err := reviewScope(t, r, root)
 	if err != nil {

@@ -77,7 +77,7 @@ runs_on() {
   [[ $launch == *" --model $2 "* || ($launch == "claude --resume $(crew get "$1" worker_session) --bg "* && $(crew get "$1" worker_model) == "$2") ]]
 }
 fill() { sed -i -e '/^## Goal$/a x' -e '/^## Acceptance criteria$/a - z' -e '/^## Size$/a About 10 lines.' -e 's/^risk:$/risk: low/' "$1"; }
-# review TASK N: records automated review N of the task's branch now, as the pr-review skill does: by the Claude
+# review TASK N: records automated review N of the task's branch now, with crew automated-review: by the Claude
 # reviewer, with no findings, reading the whole PR, from the fork point on the base on origin to the branch's tip.
 review() {
   local repo b base fork head; repo=$(crew get "$1" worktree); b=$(crew get "$1" branch); base=$(crew get "$1" base)
@@ -2666,8 +2666,8 @@ if [[ -n $prstate ]]; then echo "$prstate" >"$HOME/gh-pr-state"; else rm "$HOME/
 git -C "$L" rm -q "$OMS" "${OMS%.md}.records.jsonl" && git -C "$L" commit -qm "no memory suggestions"
 crew set "$UT" status abandoned
 
-# Automated reviews: pr-review records each review and its findings through
-# crew, and the worker each outcome and the user's decision. crew show lists
+# Automated reviews: each review and its findings are recorded through crew,
+# and the worker records each outcome and the user's decision. crew show lists
 # them above the reviews' text.
 RV=$(crew new "Reviewed through crew"); fill "$RV"
 fork=$(git -C "$SB/webapp" rev-parse main); tree=$(git -C "$SB/webapp" rev-parse "main^{tree}")

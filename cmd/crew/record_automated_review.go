@@ -9,8 +9,8 @@ import (
 
 // An automated_review record is an AutomatedReview (automated_reviews.go), as crew
 // automated-review and the driver record it: the text under ## Automated reviews
-// reads to the same type. Replaces names the record of the same review that a
-// pr-review step 8 cut short recorded first.
+// reads to the same type. Replaces names the record of the same review that was
+// recorded first, only partway.
 func init() {
 	registerPayload("automated_review", &AutomatedReview{})
 	registerView(reviewsHeading, withReviews)
@@ -78,8 +78,8 @@ func withReviews(t Task, ls []string) []string {
 	case unread != nil:
 		shown = []string{"crew can't read the automated reviews recorded through crew: " + unread.Error()}
 	default:
-		// The text below tells of a review the pr-review skill recorded again, so
-		// the records' view says where it comes from.
+		// The text below can still tell of a review that was recorded again, so the
+		// records' view says where it comes from.
 		if reviews := reviewRecords(records); len(reviews) > 0 {
 			shown = append([]string{"Recorded through crew:"}, reviewLines(reviews)...)
 		}
@@ -140,8 +140,8 @@ func reviewLines(reviews []recordedReview) []string {
 			}
 			out = append(out, slices.Compact(decisions)...) // matched findings can hold the same one
 		}
-		// The review's record says how many findings it has; the skill records
-		// each one after it.
+		// The review's record says how many findings it has; each one is recorded
+		// after it.
 		missing := r.FindingCount - len(review.findings)
 		if r.FindingCount == 0 {
 			out = append(out, "  - no findings")

@@ -7,9 +7,8 @@ import (
 	"strings"
 )
 
-// The pr-review skill records each automated review and its findings through
-// these commands, then writes the review's text in the task file under the
-// numbers they print. Each writes one record, refusing a value crew doesn't
+// These commands record an automated review and its findings. The review's text
+// goes in the task file under the numbers they print. Each writes one record, refusing a value crew doesn't
 // know, and neither touches the task file. The worker records each finding's
 // outcome, and the user's decision on one, the same way, with
 // crew outcome and crew user-decided, which find the finding through
@@ -30,7 +29,7 @@ that ran it and those that failed, and how many
 findings it has; prints the heading its text goes
 under. N is the next review's number, or the last
 one's while none of its findings has an outcome,
-to record it again (used by pr-review)`,
+to record it again`,
 	})
 }
 
@@ -159,7 +158,7 @@ func init() {
 		usage:   `crew finding TASK SEVERITY "<title>" [--split | --flipped] [--pre-existing]`,
 		text: `Record the next finding of the task's newest
 automated review, at its agreed severity; prints
-its number, REVIEW.FINDING (used by pr-review)`,
+its number, REVIEW.FINDING`,
 	})
 }
 

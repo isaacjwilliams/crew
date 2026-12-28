@@ -203,7 +203,7 @@ func (c *Crew) keepLoaded(p *Project) keepList {
 }
 
 // theirs is the names of what a session gets from crew and from repo, the repo
-// it works in ("" for a lead, which has none): crew's skills, the servers crew
+// it works in ("" for a lead, which has none): the home's skills, the servers crew
 // gives it, and the repo's skills, the plugins its settings enable, and its
 // .mcp.json and local-scope servers. Claude Code turns a plugin, skill or server
 // off by its name, so turning off one of yours by one of these names would turn
