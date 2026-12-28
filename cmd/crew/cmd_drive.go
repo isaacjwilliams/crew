@@ -1,7 +1,8 @@
 package main
 
-// crew drive runs the driver of one task (driver.go). crew tick starts it in the
-// background for each task that has a move to make (driver_due.go).
+// crew drive runs the driver of one task (driver.go). crew dispatch starts it in
+// the background, and so does crew tick, for each task that has a move to make
+// (driver_due.go).
 
 import (
 	"context"
@@ -17,8 +18,8 @@ func init() {
 		order:   345,
 		usage:   `crew drive TASK`,
 		text: `Take a task through its steps until it waits on
-someone (crew tick starts it for each task with
-something to do)`,
+someone (crew dispatch starts it, and crew tick
+for each task with something to do)`,
 	})
 }
 

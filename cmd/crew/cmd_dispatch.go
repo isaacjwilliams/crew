@@ -1,7 +1,7 @@
 package main
 
 import (
-	"errors"
+	"cmp"
 	"fmt"
 	"strings"
 )
@@ -12,19 +12,22 @@ func init() {
 		section: helpTasks,
 		order:   90,
 		usage:   `crew dispatch TASK [--force|--tick]`,
-		text: `Create worktree + branch and start an implementer.
---force dispatches a task that isn't ready; a
-brief with a plan is refused either way. crew
-tick passes --tick: it holds the dispatch back
-once its goal or go-ahead no longer lets tick
-dispatch it`,
+		text: `Create worktree + branch, put the task on its
+first step and start its driver, without waiting
+for the call it makes. --force dispatches a task
+that isn't ready, but not one that has begun or a
+brief with a plan. crew tick passes --tick: it
+holds the dispatch back once its goal or go-ahead
+no longer lets tick dispatch it`,
 	})
 }
 
-// crew dispatch TASK [--force|--tick]: makes the task's worktree and branch, and
-// starts its worker.
+// crew dispatch TASK [--force|--tick]: makes the task's worktree and branch, puts
+// it on its first step (begin), and starts its driver, which it doesn't wait for.
+// Until that step is on record, a dispatch that fails or is stopped leaves the task
+// as it was, for the next one. From then on crew tick starts its driver.
 func cmdDispatch(c *Crew, args []string) error {
-	for _, tool := range []string{"git", "claude"} {
+	for _, tool := range []string{"git", "gh", "claude"} {
 		if err := c.tools.need(tool); err != nil {
 			return err
 		}
@@ -54,18 +57,13 @@ func cmdDispatch(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
-	// Building the launcher reads the worker settings, so a bad one stops here,
-	// before anything changes.
-	start, err := c.launchWorker(p, t.Model(), t.Effort())
-	if err != nil {
+	// The driver fails on bad worker settings or a bad mcp.json. Stop here
+	// instead, before anything changes.
+	if _, err := c.driverAgent(p); err != nil {
 		return err
 	}
-	// A bad mcp.json would stop the launch; stop here instead, before anything changes.
-	if _, err := c.projectMCPServers(p.Name, p.Settings); err != nil {
+	if err := refuseIfBegun(t); err != nil {
 		return err
-	}
-	if err := t.canRecordStatus(); err != nil {
-		return fail("not dispatching %s, since crew can't record that it's working: %v", t.ID(), err)
 	}
 	base := t.Base()
 	if base == "" {
@@ -120,42 +118,92 @@ func cmdDispatch(c *Crew, args []string) error {
 	if err := c.lock(); err != nil {
 		return err
 	}
-	t.Set("worktree", wt)
-	if startSHA != "" {
-		t.Set("base_sha", startSHA)
+	// A branch that was here already starts where it left its base.
+	if start := cmp.Or(startSHA, t.Get("base_sha"), startOn(t, base, p.Repo())); start != "" {
+		t.Set("base_sha", start)
 	}
+	t.Set("worktree", wt)
 	if err := c.dispatchChecks(p, t, by); err != nil {
 		return err
 	}
-
-	name := cut("crew-"+p.Name+"-"+t.ID(), 80)
-	t.Set("worker_name", name)
-	prompt := fmt.Sprintf("You are the implementer for task %s in project %s.\nTask file: %s\nWorktree (your working directory): %s\nBranch: %s, based on origin/%s.\nRead the task file completely, with `crew show %s`, then follow your first-run workflow. Update the ledger with `crew log %s \"...\"` and `crew set %s <key> <value>`.",
-		t.ID(), p.Name, t.Path, wt, branch, base, t.ID(), t.ID(), t.ID())
-	if stacked {
-		pr := ""
-		if parent.PR() != "" {
-			pr = " (PR #" + parent.PRNumber() + ")"
-		}
-		prompt += fmt.Sprintf("\nThis task is stacked on task %s%s: %s is that task's branch, not the default branch. Your PR targets %s; see \"Stacked tasks\" in your instructions.", parent.ID(), pr, base, base)
-	}
-	l, err := c.launchSession(start, t.Doc, wt, prompt, false)
-	if errors.As(err, new(notStarted)) {
-		return fail("could not start the worker session; %v", err)
-	} else if err != nil {
+	// A task dispatched before, with --force now, may have a background session.
+	if err := refuseWhileRestacking(t.Doc); err != nil {
 		return err
 	}
-	l.record(t.Doc)
-	if err := t.SetStatus(Working, "crew dispatch"); err != nil {
-		warn("%s's worker started, but crew couldn't record that it's working: %v", t.ID(), err)
+	if err := c.closeRecorded(t.Get("worker_session"), false); err != nil {
+		return err
+	}
+	if err := c.begin(t); err != nil {
+		return fail("not dispatching %s, since crew can't record its first step: %v", t.ID(), err)
+	}
+	if err := t.endGoAhead(Working); err != nil {
+		c.warn("%s is dispatched, but crew couldn't end its go-ahead: %v", t.ID(), err)
 	}
 	t.Touch()
-	t.Log(fmt.Sprintf("dispatched: worker %s (session %s) in %s on %s", l.job, orUnknown(l.session), wt, branch))
+	t.Log(fmt.Sprintf("dispatched: its driver works in %s on %s", wt, branch))
 	c.commit("dispatch " + p.Name + "/" + t.ID())
-	fmt.Printf("dispatched %s → worker %s (%s)\n", t.ID(), l.job, name)
+	// The driver takes both locks itself.
+	c.unlock()
+	held.Close()
+	c.startDriver(t)
+	fmt.Printf("dispatched %s\n", t.ID())
 	fmt.Printf("  worktree: %s\n", wt)
-	fmt.Printf("  watch:    crew attach %s   |   claude agents\n", c.taskArg(t))
+	fmt.Printf("  watch:    crew status   |   %s\n", driver{Crew: c, task: t}.driveLog())
 	return nil
+}
+
+// begin puts t, a task no driver has run, on its first step. That's what hands it
+// to its driver, so a dispatch that can't commit the step puts the records back.
+// Call it with the ledger lock held.
+func (c *Crew) begin(t Task) error {
+	records, err := t.Records()
+	if err != nil {
+		return err
+	}
+	head, err := branchHead(t)
+	if err != nil {
+		return err
+	}
+	r := newRecord("crew dispatch", records)
+	if r.Payload, err = firstStepped(t.Kind(), head); err != nil {
+		return err
+	}
+	return driver{Crew: c, task: t}.commitRecords("dispatched", []Record{r})
+}
+
+// refuseIfBegun refuses to dispatch a task that has a step on record, with --force
+// too, and says what takes it on from there. It also refuses one that was merged or
+// abandoned before it had a step, which its driver would take as over at once.
+func refuseIfBegun(t Task) error {
+	records, err := t.Records()
+	if err != nil {
+		return fail("not dispatching %s, since crew can't record that it's working: %v", t.ID(), err)
+	}
+	id, now := t.ID(), statusFromRecords(records)
+	if !now.driven {
+		if over := endOfTask(records); over != nil {
+			return fail("%s is %s; run 'crew set %s status ready' first", id, over.status, id)
+		}
+		return nil
+	}
+	if now.err != nil {
+		return fail("%s has begun already: %v", id, now.err)
+	}
+	next := ""
+	switch now.status {
+	case Merged, Done, Abandoned:
+		_, refusal := takenByHand(t, records)
+		return refusal
+	case NeedsInput:
+		next = fmt.Sprintf("'crew show %s' says what it waits for", id)
+	case PROpen:
+		next = "it waits for your review, and comments on its PR send it back"
+	case Reported:
+		next = fmt.Sprintf("'crew dismiss %s' marks it done", id)
+	default:
+		next = "its driver takes it on, and crew tick starts one when none runs"
+	}
+	return fail("%s has begun already, and is '%s': %s", id, now.status, next)
 }
 
 func orUnknown(s string) string {
@@ -174,15 +222,18 @@ const (
 	byTick                    // crew dispatch --tick: crew tick must still dispatch it
 )
 
-// dispatchChecks refuses a dispatch the user hasn't readied, one whose brief
-// says how to meet its objective (with --force too), or one stacked on an
-// abandoned task, and holds back (notYet) one for a paused project, one crew
-// tick no longer dispatches, one that still waits on other tasks (pendingDeps),
-// or one that would go over MAX_WORKERS or its goal's max_in_flight, or whose
-// workers claude agents can't count. The caps are counted only once nothing is
-// waited on, since counting the workers running asks claude. Call it with the
-// lock held.
+// dispatchChecks refuses a dispatch of a task that has begun (refuseIfBegun), one
+// the user hasn't readied, one whose brief says how to meet its objective (with
+// --force too), or one stacked on an abandoned task, and holds back (notYet) one
+// for a paused project, one crew tick no longer dispatches, one that still waits on
+// other tasks (pendingDeps), one for a project at a usage limit, or one that would
+// go over MAX_WORKERS or its goal's max_in_flight, or whose workers claude agents
+// can't count. The caps are counted only once nothing is waited on, since counting
+// the workers running asks claude. Call it with the lock held.
 func (c *Crew) dispatchChecks(p *Project, t Task, by dispatchBy) error {
+	if err := refuseIfBegun(t); err != nil {
+		return err
+	}
 	if err := refuseIfPaused(p); err != nil {
 		return err
 	}
@@ -223,6 +274,9 @@ func (c *Crew) dispatchChecks(p *Project, t Task, by dispatchBy) error {
 			return notYet("%s is stacked on %s, which is '%s' and hasn't handed over yet; leaving %s ready", t.ID(), d.ID(), d.Status(), t.ID())
 		}
 		return notYet("%s depends on %s, which is '%s' (must be merged or done)", t.ID(), namedFrom(t, d.Task, d.ID()), d.Status())
+	}
+	if err := c.heldByLimit(p.Name); err != nil {
+		return notYet("%v; leaving %s ready", err, t.ID())
 	}
 	as, err := c.listAgents()
 	if err != nil {

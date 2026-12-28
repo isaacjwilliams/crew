@@ -7,6 +7,7 @@ package main
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"time"
 
@@ -567,7 +568,7 @@ func (d driver) record(msg string, change func(add func(Payload) Record) error) 
 func (d driver) commitRecords(msg string, added []Record) error {
 	path := d.task.RecordsPath()
 	before, err := os.ReadFile(path)
-	if err != nil {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) { // a draft dispatched with --force may have no records
 		return err
 	}
 	if err := d.task.AddRecords(added...); err != nil {

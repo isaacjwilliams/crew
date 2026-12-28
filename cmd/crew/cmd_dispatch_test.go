@@ -2,15 +2,33 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
+// readyTask is a ready task that starts a branch of its own from main.
+func (f testCrew) readyTask(t *testing.T, fields ...string) Task {
+	t.Helper()
+	return reportTask(t, f.Crew, "p", testTask, false, append([]string{"project: p", "status: ready", "base: main", "branch: agent/new"}, fields...)...)
+}
+
+// offTheMachine checks that a dispatch left the task with no step on record.
+func offTheMachine(t *testing.T, task Task) {
+	t.Helper()
+	if task.stepStatus().driven {
+		t.Errorf("dispatch put %s on its first step, want it left off", task.ID())
+	}
+}
+
 // Before crew migrate, crew can't record that a task is working, so dispatch
-// refuses before it makes a worktree or starts a worker.
+// refuses before it makes a worktree.
 func TestDispatchRefusesAChangeItCantRecord(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := reportTask(t, f.Crew, "p", testTask, false, "project: p", "status: ready", "base: main", "branch: "+testBranch)
@@ -23,9 +41,6 @@ func TestDispatchRefusesAChangeItCantRecord(t *testing.T) {
 	if want := "not dispatching 001-task, since crew can't record that it's working: p's ledger isn't migrated to this crew's records yet: run crew migrate"; err == nil || err.Error() != want {
 		t.Errorf("dispatch before crew migrate = %v, want %q", err, want)
 	}
-	if launches := len(f.fakes.claude.Launches); launches != 0 {
-		t.Errorf("dispatch started %d worker(s), want none", launches)
-	}
 	if _, err := os.Stat(f.worktree()); err == nil {
 		t.Error("dispatch made the task's worktree")
 	}
@@ -35,7 +50,7 @@ func TestDispatchRefusesAChangeItCantRecord(t *testing.T) {
 }
 
 // A wt that never answers is stopped at its limit, with its hooks, and dispatch
-// fails as when wt does: it starts no worker.
+// fails as when wt does: it leaves the task ready.
 func TestDispatchStopsAWorktrunkThatNeverAnswers(t *testing.T) {
 	f := newTestCrew(t, "worktrunk")
 	task := reportTask(t, f.Crew, "p", testTask, false, "project: p", "status: ready", "base: main", "branch: "+testBranch)
@@ -53,9 +68,6 @@ func TestDispatchStopsAWorktrunkThatNeverAnswers(t *testing.T) {
 	}
 	if want := "crew: stopped 'wt switch --no-cd --format json"; !strings.Contains(out, want) {
 		t.Errorf("dispatch said\n%s\nwant it to say %q", out, want)
-	}
-	if launches := len(f.fakes.claude.Launches); launches != 0 {
-		t.Errorf("dispatch started %d worker(s), want none", launches)
 	}
 	if task.Status() != Ready {
 		t.Errorf("the task is %s, want it left ready", task.Status())
@@ -115,7 +127,7 @@ func TestDispatchHoldsAStackedTaskBackUntilItsParentHandsOver(t *testing.T) {
 		for _, args := range [][]string{{"002-child"}, {"002-child", "--force"}} {
 			t.Run(string(status)+" "+strings.Join(args[1:], ""), func(t *testing.T) {
 				f := newTestCrew(t, "git")
-				stackedOnTask(t, f, status)
+				task := stackedOnTask(t, f, status)
 
 				err := cmdDispatch(f.Crew, args)
 				var held *exitError
@@ -123,9 +135,7 @@ func TestDispatchHoldsAStackedTaskBackUntilItsParentHandsOver(t *testing.T) {
 				if !errors.As(err, &held) || held.code != exitNotYet || held.msg != want {
 					t.Errorf("dispatch = %v, want it held back: %s", err, want)
 				}
-				if launches := len(f.fakes.claude.Launches); launches != 0 {
-					t.Errorf("dispatch started %d worker(s), want none", launches)
-				}
+				offTheMachine(t, task)
 				if _, err := os.Stat(filepath.Join(f.work, "p", "002-child")); err == nil {
 					t.Error("dispatch made the task's worktree")
 				}
@@ -138,12 +148,11 @@ func TestDispatchStacksATaskOnAParentThatHasHandedOver(t *testing.T) {
 	for name, history := range parentsHandedOver {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			stackedOnTask(t, f, history...)
-			if err := cmdDispatch(f.Crew, []string{"002-child"}); err != nil {
-				t.Fatal(err)
-			}
-			if launches := len(f.fakes.claude.Launches); launches != 1 {
-				t.Errorf("dispatch started %d worker(s), want 1", launches)
+			child := stackedOnTask(t, f, history...)
+			recordSteps(t)
+			crewPrints(t, f.Crew, "dispatch", "002-child")
+			if st := child.Status(); st != Working {
+				t.Errorf("the task is '%s' after its dispatch, want %s", st, Working)
 			}
 		})
 	}
@@ -250,7 +259,7 @@ func TestDispatchByTickHoldsBackAGoAheadItCantRead(t *testing.T) {
 	f := newTestCrew(t, "git")
 	writeFile(t, f.Crew, "", "projects", "q", "project.env")
 	other := reportTask(t, f.Crew, "q", "001-checkout", false, "status: pr-open")
-	reportTask(t, f.Crew, "p", testTask, false, "project: p", "status: ready", "base: main", "branch: "+testBranch, "go_ahead: q/001-checkout pr-open")
+	task := reportTask(t, f.Crew, "p", testTask, false, "project: p", "status: ready", "base: main", "branch: "+testBranch, "go_ahead: q/001-checkout pr-open")
 	if err := os.Remove(ledgerFormatPath(other.projectDir())); err != nil {
 		t.Fatal(err)
 	}
@@ -259,14 +268,12 @@ func TestDispatchByTickHoldsBackAGoAheadItCantRead(t *testing.T) {
 	if want := "can't tell whether its go-ahead (q/001-checkout pr-open) is met: q's ledger isn't migrated to this crew's records yet: run crew migrate; leaving 001-task ready"; !errors.As(err, &held) || held.code != exitNotYet || held.msg != want {
 		t.Errorf("dispatch --tick = %v, want it held back: %q", err, want)
 	}
-	if launches := len(f.fakes.claude.Launches); launches != 0 {
-		t.Errorf("dispatch started %d worker(s), want none", launches)
-	}
+	offTheMachine(t, task)
 }
 
 // When claude agents can't list the sessions, dispatch can't count the workers
 // running against MAX_WORKERS, so it leaves the task ready, saying why, before
-// it makes a worktree or starts a worker.
+// it makes a worktree.
 func TestDispatchHoldsATaskBackWhileClaudeCantListTheSessions(t *testing.T) {
 	for _, b := range brokenListings {
 		t.Run(b.name, func(t *testing.T) {
@@ -303,5 +310,152 @@ func TestAForcedDispatchStartsNothingBesideASessionMidTurn(t *testing.T) {
 	f.sessionsLeftAlone(t)
 	if st := task.Status(); st != Working {
 		t.Errorf("the task is '%s' now, want it as it was", st)
+	}
+}
+
+// A dispatch puts the task on its kind's first step, which gives its status, and
+// starts its driver, which starts the call. Dispatch starts no session itself.
+func TestDispatchPutsATaskOnItsFirstStepAndStartsItsDriver(t *testing.T) {
+	for kind, step := range map[Kind]worker.Step{KindBuild: worker.Implementing{}, KindFix: worker.Implementing{}, KindSpike: worker.Trying{}} {
+		t.Run(string(kind), func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.readyTask(t, "kind: "+string(kind), "go_ahead: 002-other merged")
+			drivers := recordSteps(t)
+			crewPrints(t, f.Crew, "dispatch", testTask, "--force")
+
+			waitUntil(t, "the driver ran", func() bool { return len(drivers()) > 0 })
+			if got, want := drivers(), []string{"drive " + task.Path}; !slices.Equal(got, want) {
+				t.Errorf("dispatch started the drivers %q, want %q", got, want)
+			}
+			f.sessionsLeftAlone(t)
+			records := recordsAfter(t, task, 0)
+			if len(records) != 1 || records[0].Stepped() == nil {
+				t.Fatalf("dispatch recorded %+v, want one step", records)
+			}
+			main := gitOut(t, f.repo, "rev-parse", "main")
+			if r, want := records[0], (Stepped{Step: step.Name(), Move: "dispatch", Head: main}); r.By != "crew dispatch" || r.Stepped().Step != want.Step || r.Stepped().Move != want.Move || r.Stepped().Head != want.Head {
+				t.Errorf("dispatch recorded %+v by %s, want %+v by crew dispatch", *r.Stepped(), r.By, want)
+			}
+			for key, want := range map[string]string{"worktree": f.worktree(), "base_sha": main, "worker_job": "", "worker_session": "", "go_ahead": ""} {
+				if got := task.Get(key); got != want {
+					t.Errorf("the task has %s %q, want %q", key, got, want)
+				}
+			}
+			if st := task.Status(); st != Working {
+				t.Errorf("the task is '%s', want %s", st, Working)
+			}
+			if out := gitOut(t, f.Home, "status", "--porcelain", "projects"); out != "" {
+				t.Errorf("dispatch left the ledger uncommitted:\n%s", out)
+			}
+		})
+	}
+}
+
+// With --force too, dispatch changes nothing about a task that has a step on record.
+func TestDispatchRefusesATaskThatHasBegun(t *testing.T) {
+	ended := func(as Status, last worker.Step) makesTask {
+		return func(t *testing.T) (testCrew, Task) {
+			f, task := withUser(t)
+			end(t, task, as)
+			if last != nil {
+				f.enter(t, task, last)
+			}
+			return f, task
+		}
+	}
+	for name, tc := range map[string]struct {
+		task makesTask
+		want string
+	}{
+		"at work":         {withALeftCall, "001-task has begun already, and is 'working': its driver takes it on, and crew tick starts one when none runs"},
+		"waiting on you":  {withAQuestion, "001-task has begun already, and is 'needs-input': 'crew show 001-task' says what it waits for"},
+		"with the user":   {withUser, "001-task has begun already, and is 'pr-open': it waits for your review, and comments on its PR send it back"},
+		"with its reader": {atStep(worker.WithReader{}), "001-task has begun already, and is 'reported': 'crew dismiss 001-task' marks it done"},
+		"merged":          {ended(Merged, worker.Delivered{}), "001-task is merged, and that's final: open another task for more work on it, with crew new"},
+		"abandoned":       {ended(Abandoned, nil), "001-task was 'pr-open' when it was abandoned, so that's the only status crew set can take it back to"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task := tc.task(t)
+			refuses(t, f, task, tc.want, "dispatch", testTask, "--force")
+			f.sessionsLeftAlone(t)
+		})
+	}
+}
+
+// Its driver would take the task as over at once.
+func TestAForcedDispatchRefusesATaskThatEndedBeforeItHadAStep(t *testing.T) {
+	for _, over := range []Status{Merged, Abandoned} {
+		t.Run(string(over), func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.readyTask(t)
+			end(t, task, over)
+			f.commitLedger("the task is over")
+			refuses(t, f, task, fmt.Sprintf("001-task is %s; run 'crew set 001-task status ready' first", over), "dispatch", testTask, "--force")
+		})
+	}
+}
+
+func TestDispatchHoldsATaskBackWhileItsProjectIsAtAUsageLimit(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.holdAtALimit(t)
+	task := f.readyTask(t)
+
+	err := cmdDispatch(f.Crew, []string{testTask})
+	var held *exitError
+	want := "p is held for a usage limit with no lift time; 'crew resume --project p' lets its calls start; leaving 001-task ready"
+	if !errors.As(err, &held) || held.code != exitNotYet || held.msg != want {
+		t.Errorf("dispatch = %v, want it held back: %s", err, want)
+	}
+	offTheMachine(t, task)
+	if _, err := os.Stat(f.worktree()); err == nil {
+		t.Error("dispatch made the task's worktree")
+	}
+}
+
+// Its checkout may not have finished, so the next dispatch makes the worktree anew
+// once crew cleanup has removed what's there.
+func TestDispatchRefusesAWorktreeThatAStoppedDispatchLeft(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.readyTask(t)
+	runIn(t, f.repo, "git", "worktree", "add", "-q", "-b", task.Branch(), f.worktree(), "main")
+
+	_, err := runCrew(t, f.Crew, "dispatch", testTask)
+	if want := f.worktree() + " is left over from a dispatch that didn't finish; run 'crew cleanup 001-task --force' and dispatch again"; err == nil || err.Error() != want {
+		t.Errorf("dispatch = %v, want %q", err, want)
+	}
+	offTheMachine(t, task)
+	crewPrints(t, f.Crew, "cleanup", testTask, "--force")
+	recordSteps(t)
+	crewPrints(t, f.Crew, "dispatch", testTask)
+	if st := task.Status(); st != Working {
+		t.Errorf("the task is '%s' after its next dispatch, want %s", st, Working)
+	}
+}
+
+// A dispatch stopped before the first step was on record may have recorded the
+// worktree and not where the branch starts.
+func TestDispatchFindsWhereABranchThatWasHereAlreadyStarts(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.readyTask(t, "worktree: "+f.worktree())
+	runIn(t, f.repo, "git", "worktree", "add", "-q", "-b", task.Branch(), f.worktree(), "main")
+	recordSteps(t)
+	crewPrints(t, f.Crew, "dispatch", testTask)
+	if got, want := task.Get("base_sha"), gitOut(t, f.repo, "rev-parse", "main"); got != want {
+		t.Errorf("base_sha is %q, want main's commit %s", got, want)
+	}
+}
+
+func TestDispatchLeavesATaskReadyWhenItCantCommitItsFirstStep(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.readyTask(t)
+	gitHook(t, f.Home, "pre-commit", "exit 1")
+
+	_, err := runCrew(t, f.Crew, "dispatch", testTask)
+	if want := "not dispatching 001-task, since crew can't record its first step: "; err == nil || !strings.HasPrefix(err.Error(), want) {
+		t.Errorf("dispatch = %v, want it to begin %q", err, want)
+	}
+	offTheMachine(t, task)
+	if st := task.Status(); st != Ready {
+		t.Errorf("the task is '%s', want it left ready", st)
 	}
 }

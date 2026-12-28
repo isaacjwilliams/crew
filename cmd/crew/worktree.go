@@ -168,17 +168,21 @@ const (
 // how it made a missing one, and for a new branch, the commit it starts at.
 //
 // An existing worktree whose path the task file doesn't record yet (dispatch
-// records it only after this succeeds) is left from a dispatch that failed while
-// creating it, where Worktrunk's setup hooks may not have finished, so it's
-// refused. Run it without the ledger lock: Worktrunk hooks can take minutes.
+// records it only after this succeeds) is left from a dispatch that failed or was
+// stopped while creating it. Its checkout or Worktrunk's setup hooks may not have
+// finished, so it's refused. Run it without the ledger lock: Worktrunk hooks can take minutes.
 func (p *Project) setupWorktree(t Task, wt, branch, base string, out io.Writer) (from worktreeFrom, startSHA string, err error) {
 	repo := p.Repo()
 	if isDir(wt) {
 		if !gitOK(wt, "rev-parse", "--is-inside-work-tree") {
 			return "", "", fail("%s exists but isn't a git worktree", wt)
 		}
-		if p.Settings["WORKTREE_TOOL"] == "worktrunk" && t.Worktree() == "" {
-			return "", "", fail("%s is left over from a dispatch whose Worktrunk setup failed; run 'crew cleanup %s --force' and dispatch again", wt, t.ID())
+		if t.Worktree() == "" {
+			unfinished := "that didn't finish"
+			if p.Settings["WORKTREE_TOOL"] == "worktrunk" {
+				unfinished = "whose Worktrunk setup failed"
+			}
+			return "", "", fail("%s is left over from a dispatch %s; run 'crew cleanup %s --force' and dispatch again", wt, unfinished, t.ID())
 		}
 	} else {
 		startRef := ""
@@ -237,11 +241,11 @@ func (p *Project) worktreeLog(t Task) string {
 }
 
 // worktreeLock takes t's worktree lock, without waiting: one crew command
-// works in a task's worktree, or edits its PR, at a time. crew restack, crew
-// cleanup and crew nudge work there without the ledger lock, and dispatch and
-// followup hold it from making the worktree until the session they start there
-// is recorded, so cleanup never removes a worktree a session is starting in,
-// or stops one it didn't know of. crew hand-over holds it while it writes the
+// works in a task's worktree, or edits its PR, at a time. crew restack and crew
+// cleanup work there without the ledger lock. Dispatch holds it from making the
+// worktree until the task's first step is on record, and followup until the session
+// it starts there is, so cleanup never removes a worktree that work is starting in,
+// or stops a session it didn't know of. crew hand-over holds it while it writes the
 // PR body, and the driver while it makes the worktree, checks a step's base,
 // merges the base or hands the task over. Close the file to let it go.
 func (c *Crew) worktreeLock(p *Project, t Task) (*os.File, error) {
