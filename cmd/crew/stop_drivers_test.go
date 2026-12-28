@@ -447,7 +447,8 @@ func TestAMachineKeepsRunningTheCrewWhenADriverStartsMeanwhile(t *testing.T) {
 			if c.loses {
 				losesLease(t, origin)
 			}
-			// Both stop a goal lead's session once they've ended the drivers.
+			// Both stop a goal lead's session once they've ended the drivers, before they
+			// look for one again.
 			f.fakes.claude.Jobs = []fakeJob{{ID: "g1", Name: "crew-p-goal-001", State: "working", Status: "idle", Open: true, SessionID: "g1-session"}}
 			f.whileRuns([]string{"claude", "stop"}, func() {
 				held, err := f.driverLock(task)

@@ -228,9 +228,9 @@ func (c *Crew) hostDown(force bool) error {
 	if err != nil {
 		return err
 	}
-	// Sessions left running here would carry on beside the next host's.
-	as, err := c.listAgents()
-	if err != nil {
+	// Sessions left running here would carry on beside the next host's. So before it
+	// changes anything, crew makes sure that it can list them.
+	if _, err := c.listAgents(); err != nil {
 		return fail("not handing over, since crew can't stop its sessions here: %v", err)
 	}
 	c.tools.disableServices() // first, so no tick starts another driver
@@ -238,15 +238,19 @@ func (c *Crew) hostDown(force bool) error {
 	if err := c.quitDrivers(); err != nil {
 		return fail("%v\n%s", err, goOn)
 	}
-	c.stopCrewJobs(as)
 	if !c.pushNow(os.Stderr) {
 		warn("couldn't push every ledger commit before handing over")
 	}
 	if err := c.takeLock(); err != nil {
 		return err
 	}
-	// Another command may have started a driver since, and a call that ended may have
-	// left commits. Once the lease is gone, no call can start.
+	// Another command may have started a session or a driver since, and a call that ended
+	// may have left commits. With the lock held nothing starts, nor once the lease is gone.
+	as, err := c.listAgents()
+	if err != nil {
+		return fail("crew can't stop its sessions here: %v\n%s", err, goOn)
+	}
+	c.stopCrewJobs(as)
 	if err := errors.Join(c.refuseAtWork(), c.refuseUnpushed(force)); err != nil {
 		return fail("%v\n%s", err, goOn)
 	}

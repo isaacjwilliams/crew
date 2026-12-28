@@ -4,6 +4,11 @@ import (
 	"os"
 	"slices"
 	"testing"
+	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
+	"github.com/isaacjwilliams/crew/cmd/crew/proc"
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
 // When claude agents can't list the sessions, crew host down can't stop crew's
@@ -34,5 +39,29 @@ func TestHostDownRefusesWhileClaudeCantListTheSessions(t *testing.T) {
 				t.Errorf("host down left the host file %q (%v), want here", host, err)
 			}
 		})
+	}
+}
+
+// A goal lead that another command starts while crew host down waits for the drivers is
+// stopped too.
+func TestHostDownStopsASessionThatStartedMeanwhile(t *testing.T) {
+	f := newTestCrew(t, "git")
+	allowGroups(t)
+	task := f.taskAt(t, worker.AddressingObserver{}, drivenTask)
+	f.homeOrigin(t)
+	a := watched(t, agenttest.Exits())
+	f.leaveACall(t, task, a, func() { <-a.exited })
+	ends := endCallGroup // testCrewIn puts it back
+	endCallGroup = func(g proc.Group, grace time.Duration) ([]int, error) {
+		f.fakes.change(func() {
+			f.fakes.claude.Jobs = []fakeJob{{ID: "g1", Name: "crew-p-goal-001", State: "working", Status: "idle", Open: true, SessionID: "g1-session"}}
+		})
+		return ends(g, grace)
+	}
+	if err := f.hostDown(true); err != nil {
+		t.Fatal(err)
+	}
+	if jobs := f.fakes.claude.Jobs; len(jobs) != 1 || jobs[0].Open {
+		t.Errorf("the sessions are %+v, want the goal lead's stopped", jobs)
 	}
 }
