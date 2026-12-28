@@ -13,8 +13,7 @@ func init() {
 		order:   165,
 		usage:   `crew send-back TASK TEXT`,
 		text: `Send the task's worker back with your words, as
-a review round with your new PR comments: its driver
-takes it on from the next crew tick`,
+a review round with your new PR comments`,
 	})
 }
 

@@ -496,8 +496,7 @@ func init() {
 		order:   160,
 		usage:   `crew review TASK`,
 		text: `Ask the task's worker for another automated review
-of its open PR, as a review round of its own: its
-driver takes it on from the next crew tick`,
+of its open PR, as a review round of its own`,
 	})
 }
 
@@ -547,9 +546,9 @@ func cmdReview(c *Crew, args []string) error {
 	return c.sendRound(p, t, fmt.Sprintf("round %d asks for another automated review", request.Round().Number), "crew review")
 }
 
-// sendRound leaves a round just written to the task's driver, which the next crew
-// tick starts. To a task without one, it sends the round now if the worker is free,
-// as the command by, and otherwise says why it didn't.
+// sendRound leaves a round just written to the task's driver. To a task without
+// one, it sends the round now if the worker is free, as the command by, and
+// otherwise says why it didn't.
 // what says what the round is for, and starts each line sendRound prints:
 // "round 3 asks for another automated review".
 // Run it once the round is written, without the ledger lock.
@@ -559,23 +558,27 @@ func (c *Crew) sendRound(p *Project, t Task, what, by string) error {
 	if m := c.manyRounds(p, t); m != "" {
 		c.recordNews(p.Name, m)
 	}
+	driven, sends := t.stepStatus().driven, "'crew followup "+c.taskArg(t)+"' sends it"
+	if driven {
+		sends = "its driver takes it on"
+	}
 	if p.Paused() {
-		fmt.Printf("%s; %s is paused, so it waits until 'crew resume --project %s' lets the work go on\n", what, p.Name, p.Name)
+		fmt.Printf("%s; %s is paused, so it waits until 'crew resume --project %s' lets the work go on. Then %s\n", what, p.Name, p.Name, sends)
 		return nil
 	}
-	if t.stepStatus().driven {
+	if driven {
 		c.warnManyRounds(p, t) // otherwise followup warns
-		fmt.Printf("%s; crew tick starts the driver that takes it on\n", what)
+		fmt.Printf("%s; %s\n", what, sends)
 		return nil
 	}
 	as, err := c.listAgents()
 	if err != nil {
-		warn("%s; crew can't tell whether worker %s is free, so it sent nothing: %v. 'crew followup %s' sends it", what, t.WorkerJob(), err, c.taskArg(t))
+		warn("%s; crew can't tell whether worker %s is free, so it sent nothing: %v. %s", what, t.WorkerJob(), err, sends)
 		return nil
 	}
 	if job := t.WorkerJob(); as.jobBusy(job) {
 		c.warnManyRounds(p, t)
-		fmt.Printf("%s; worker %s is busy (%s), so 'crew followup %s' sends it once it's free\n", what, job, as.jobState(job), c.taskArg(t))
+		fmt.Printf("%s; worker %s is busy (%s), so %s once it's free\n", what, job, as.jobState(job), sends)
 		return nil
 	}
 	_, err = c.followup(t, by, followupWith{})

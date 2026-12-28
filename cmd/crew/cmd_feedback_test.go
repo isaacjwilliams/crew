@@ -151,7 +151,7 @@ func TestSendBackAndReviewLeaveADrivenTasksRoundToItsDriver(t *testing.T) {
 			f.fakes.gh.Login = "me"
 
 			out, err := runCrew(t, f.Crew, c.args...)
-			if want := c.what + "; crew tick starts the driver that takes it on\n"; err != nil || !strings.HasSuffix(out, want) {
+			if want := c.what + "; its driver takes it on\n"; err != nil || !strings.HasSuffix(out, want) {
 				t.Errorf("crew %s said %q, %v; want %q", name, out, err, want)
 			}
 			f.sessionsLeftAlone(t)

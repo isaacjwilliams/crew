@@ -252,7 +252,7 @@ func (c *Crew) followupRefusal(p *Project, t Task, workers *workerList, noted bo
 	if as, job := workers.agents, t.WorkerJob(); as.jobBusy(job) {
 		// A round sent any other way would go out again: only crew records last_round_sent.
 		if atoiOr0(t.Get("review_rounds")) > atoiOr0(t.Get("last_round_sent")) {
-			return fail("worker %s is busy (%s). crew tick sends %s once it's free", job, as.jobState(job), unsentRounds(t))
+			return fail("worker %s is busy (%s). 'crew followup %s' sends %s once it's free", job, as.jobState(job), c.taskArg(t), unsentRounds(t))
 		}
 		return fail("worker %s is busy (%s). Wait for it, answer it in your terminal with crew attach %s, or SendMessage %s a note", job, as.jobState(job), c.taskArg(t), t.Get("worker_name"))
 	}
