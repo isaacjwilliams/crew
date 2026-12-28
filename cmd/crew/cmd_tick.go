@@ -523,19 +523,21 @@ func (c *Crew) standDown(holder string, news *tickNews) error {
 	if err := os.WriteFile(c.leaseLost(), nil, 0o644); err != nil {
 		return err
 	}
-	// Before the news, so a stand-down that fails here each tick doesn't repeat it.
-	if err := c.quitDrivers(); err != nil {
-		return fail("crew now runs on %s, but this machine hasn't stood down: %v", holder, err)
-	}
-	news.did("", "crew now runs on %s; standing down here", holder)
-	news.save() // this machine holds nothing back now
-	// It stands down all the same: another machine runs the crew now.
+	stuck := c.quitDrivers()
+	// Even when a call won't end or the sessions can't be listed, crew stops all it can:
+	// another machine runs the crew now.
 	if as, err := c.listAgents(); err != nil {
 		warn("crew stopped none of its sessions here, so stop them in claude agents: %v", err)
 	} else {
 		c.stopCrewJobs(as)
 		fmt.Println("crew sessions stopped")
 	}
+	// Before the news, so a stand-down that fails here each tick doesn't repeat it.
+	if stuck != nil {
+		return fail("crew now runs on %s, but this machine hasn't stood down: %v", holder, stuck)
+	}
+	news.did("", "crew now runs on %s; standing down here", holder)
+	news.save() // this machine holds nothing back now
 	if err := c.takeLock(); err != nil {
 		return err
 	}

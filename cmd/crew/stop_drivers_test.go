@@ -369,8 +369,9 @@ func TestAMachineThatStopsRunningTheCrewEndsEveryCall(t *testing.T) {
 }
 
 // A call that won't end fails a stand-down, which leaves the services on for the next
-// tick to try again, and crew host down, which keeps the lease. Each succeeds once the
-// call can be ended.
+// tick to try again, and crew host down, which keeps the lease. The stand-down stops the
+// machine's sessions all the same, since another machine runs the crew. Each succeeds once
+// the call can be ended.
 func TestAMachineKeepsRunningTheCrewWhileACallWontEnd(t *testing.T) {
 	step := worker.AddressingObserver{}
 	for name, c := range map[string]struct {
@@ -395,6 +396,7 @@ func TestAMachineKeepsRunningTheCrewWhileACallWontEnd(t *testing.T) {
 			}
 			a := watched(t, agenttest.Exits())
 			f.leaveACall(t, task, a, func() { <-a.exited })
+			f.fakes.claude.Jobs = []fakeJob{{ID: "g1", Name: "crew-p-goal-001", State: "working", Status: "idle", Open: true, SessionID: "g1-session"}}
 			ends := endCallGroup
 			endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return []int{42}, nil } // testCrewIn puts it back
 
@@ -411,6 +413,9 @@ func TestAMachineKeepsRunningTheCrewWhileACallWontEnd(t *testing.T) {
 			}
 			if f.holder() != f.Host {
 				t.Errorf("the home's host file names %q, want %q", f.holder(), f.Host)
+			}
+			if stopped := !f.fakes.claude.job("g1").Open; stopped != c.loses {
+				t.Errorf("whether the goal lead's session is stopped = %t, want %t", stopped, c.loses)
 			}
 			// Each tick tries again, so it's news only once the machine stands down.
 			if strings.Contains(out, "standing down here") {
