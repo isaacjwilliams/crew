@@ -266,3 +266,61 @@ func TestWhatAgentsAreToldToRunStillRunsUnseen(t *testing.T) {
 		}
 	}
 }
+
+// crew opens the PR, writes to it, reruns CI and hands over, and only the user
+// merges, so a worker is refused each of those. It keeps what its steps have it
+// run. In auto mode only a deny rule stops a command, so a kept one needs no rule
+// against it, and an allow rule missing doesn't matter. The commands that record what
+// a call now returns, such as crew outcome and crew ci-summary, are refused by no
+// rule: no prompt has a worker run them, and they go with the old worker's code. Run
+// with -v for the rule each refused one matches.
+func TestAWorkerIsRefusedWhatCrewOrTheUserDoesOnGitHub(t *testing.T) {
+	worker := launchPermissions(t)["worker"]
+	for _, c := range []struct {
+		denied bool
+		lines  []string
+	}{
+		{true, []string{
+			`gh pr create --draft --base main --title "Fix rounding" --body-file /tmp/body.md`,
+			"gh pr create",
+			"gh pr new --fill",
+			"gh pr edit 42 --base main",
+			"gh pr ready",
+			"gh pr ready https://github.com/o/r/pull/42",
+			`gh pr comment 42 --body "Fixed."`,
+			"gh pr merge 42 --squash",
+			"gh pr close 42",
+			"gh pr review 42 --approve",
+			"gh run rerun 123",
+			"gh run rerun --failed 123",
+			"gh run cancel 123",
+			"gh run delete 123",
+			`crew reply 007-fix 99 "Fixed."`,
+			"crew review-summary 007-fix /tmp/summary.md",
+			"crew hand-over 007-fix",
+			"git push --force",
+			"git push -f origin HEAD",
+			"git push --force-with-lease=" + ownBranch + ":" + someSHA + " origin " + ownBranch,
+		}},
+		{false, []string{
+			"git push",
+			"git push -u origin HEAD",
+			"crew force-push 007-fix " + someSHA,
+			"gh pr view 42 --json state",
+			"gh pr diff 42",
+			"gh pr checks 42",
+			"gh pr list --state merged --limit 20",
+			"gh run view 123 --log-failed",
+			"crew react 007-fix rocket 99",
+			"crew evidence 007-fix /tmp/crew-evidence/p/007-fix/page.png",
+		}},
+	} {
+		for _, line := range c.lines {
+			v := permissionFor(worker, line)
+			t.Logf("%-85s | %s", line, v)
+			if denied := strings.HasPrefix(v, "denied"); denied != c.denied {
+				t.Errorf("a worker's %q: %s; want it denied: %v", line, v, c.denied)
+			}
+		}
+	}
+}

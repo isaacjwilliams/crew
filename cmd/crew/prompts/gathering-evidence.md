@@ -1,8 +1,6 @@
 Gather the evidence for {{TASK}}: run the checks of the acceptance criteria listed below on the committed branch, and return what each one showed.
 
-This is one step of the task's work, and crew runs the others. The task may be in its first run, or a fix or a refused hand-over may have sent it back here. Do only this step. Where it differs from your profile's workflows or "When you're blocked", follow this. Everything else in your profile still holds, its ground rules above all.
-
-crew now does some of what your profile asks of you. It checks the branch against its base, records the evidence from what you return, pushes the branch, and hands the task over. So don't rebase, and don't run `crew pr-body`, `crew check-base`, `crew record-evidence`, `crew hand-over`, `crew log`, `crew ask` or `crew set`.
+The task may be in its first run, or a fix or a refused hand-over may have sent it back here. Once you return, crew records the evidence, and moves the task on by what it shows.
 
 **This step changes no code.** Commit nothing and leave no uncommitted change, even when a check fails and you can see the fix. Return the check as failed, with what it showed: crew sends the task to a step that fixes it, then has it run again. When a check has to change a tracked file to run, put the file back afterwards.
 
@@ -21,13 +19,13 @@ crew now does some of what your profile asks of you. It checks the branch agains
 `crew config PR_CONVENTIONS --task {{TASK}}` says where the evidence goes.
 
 - When it says anything but `repo` (`crew` is the default), what you return is published: crew writes it into the PR's body, as its Evidence list, which the user's collaborators read as well as the user. So write it as you would on the PR: never mention the ledger, task files, agents or crew, and never give a path on your disk.
-- When it says `repo`, what you return is for the user and the hand-over's checks. The PR reports your checks only in the body that's written for it. If the PR is open already and its body no longer says what your checks show, give it a new one, as below.
+- When it says `repo`, what you return is for the user and the hand-over's checks. The PR reports your checks only in its body: "The PR's body", below, says when to change that.
 
 ## Checks you can't run
 
 Only a user check is left to the user: a criterion that `crew show {{TASK}}` marks `User check, recorded …`. Return it with `ran` false when you can't run it.
 
-Every other check is yours to run, however hard it is to reach. When you can't, try the ways the project's AGENTS.md, docs and memory give (a clone, a dev server, a browser tool, say). If none works, never return it as not run: return a question instead.
+Every other check is yours to run, however hard it is to reach. When you can't, try the ways the project's AGENTS.md, docs and memory give (a clone, a dev server, a browser tool, say). If none works, never return it as not run: return a question instead. The check becomes the user's only when they say so. When an answer says that, record it with `crew user-check {{TASK}} <n> "<their words>"`, then return the criterion as a user check.
 
 ## Screenshots and other files
 

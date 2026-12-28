@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -14,17 +15,16 @@ import (
 // prompts are the steps' prompts, prompts/<step>.md (ResolvingRestack has
 // Resolving's), what AddressingReview's is given besides for the last review a pass
 // may run (diagnosisTold), prompts/diagnosing.md, and what a review's reviewers are
-// given (briefReviewer), prompts/review-*.md. They're built into the binary, so a prompt always explains the
-// result type its call is held to.
+// given (briefReviewer), prompts/review-*.md. They're built into the binary, so a
+// prompt always explains the result type its call is held to.
 //
-// Each step's prompt repeats the instructions agents/implementer.md gives for it,
-// for as long as workers run from that file: change both together. A test
-// compares some of the words they share, not all. prompts/shared holds what fills
-// a placeholder: the rules for tests and for pushing, which more than one step's
-// prompt gives, what a PR's text holds, by the project's PR conventions
-// (pr-text.md), and how a call gives an open PR a new body (pr-body.md, which
-// prBodyTold fills in). The reviewers' files repeat the pr-review skill's in the
-// same way.
+// A step's prompt holds its whole procedure. agents/implementer.md holds only what
+// applies to every step, and a worker's call reads both. JudgingResolution's call is no
+// worker's and has no profile, so its prompt repeats what it needs of those rules.
+// prompts/shared holds what fills a placeholder: the rules for tests and for pushing,
+// which more than one step's prompt gives, a new body for the PR, and what a PR's text
+// holds, by the project's PR conventions. The reviewers' files repeat the pr-review
+// skill's rubric.
 //
 //go:embed prompts/*.md prompts/shared/*.md
 var prompts embed.FS
@@ -47,17 +47,15 @@ func stepPrompt(p *Project, t Task, step worker.Caller) (string, error) {
 		return "", err
 	}
 	text := string(b)
-	vals := map[string]string{"TASK": t.ID(), "PROJECT": t.Project(), "BASE": t.Base(), "KIND": string(t.Kind()), "PLAN": t.Section("## Plan"), "OBSERVERS_CHANGE": observersChange, "MAX_VERDICT": strconv.Itoa(maxVerdictLength)}
+	vals := map[string]string{"TASK": t.ID(), "PROJECT": t.Project(), "BASE": t.Base(), "KIND": string(t.Kind()), "PLAN": t.Section("## Plan"), "PROPOSALS_DIR": filepath.Join(p.Dir, "proposals"), "OBSERVERS_CHANGE": observersChange, "MAX_VERDICT": strconv.Itoa(maxVerdictLength)}
 	prText := "pr-text.md"
 	if p.FollowsRepoPRConventions() {
 		prText = "pr-text-repo.md"
 	}
 	for name, file := range map[string]string{"TEST_RULES": "test-rules.md", "PUSHING": "pushing.md", "PR_TEXT": prText} {
-		shared, err := prompts.ReadFile("prompts/shared/" + file)
-		if err != nil {
+		if vals[name], err = sharedPrompt(file); err != nil {
 			return "", err
 		}
-		vals[name] = strings.TrimSpace(string(shared))
 	}
 	for name, value := range computedValues {
 		if !strings.Contains(text, "{{"+name+"}}") {
@@ -76,6 +74,12 @@ func stepPrompt(p *Project, t Task, step worker.Caller) (string, error) {
 		}
 	}
 	return fillIn(text, vals), nil
+}
+
+// sharedPrompt is the text of one of the files that several steps' prompts share.
+func sharedPrompt(file string) (string, error) {
+	b, err := prompts.ReadFile("prompts/shared/" + file)
+	return strings.TrimSpace(string(b)), err
 }
 
 // computedValues are the values crew has to work out from git or the records, by the

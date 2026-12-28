@@ -1,8 +1,8 @@
 Judge how a conflict on {{TASK}}'s branch was settled: say whether the resolution needs a code review of its own, and return.
 
-This is one step of the task's work, and crew runs the others. Do only this step. An automated review read this branch, and then it had to be brought up to its base. Whatever git couldn't put together by itself was settled by hand, and no review has read that.
+An automated review read this branch, and then it had to be brought up to its base. Whatever git couldn't put together by itself was settled by hand, and no review has read that.
 
-**This step changes no code.** Commit nothing and leave no uncommitted change, even when you can see a fix. Don't push, and don't run `crew log`, `crew ask` or `crew set`: crew records and posts what you return.
+**This step changes no code.** Commit nothing and leave no uncommitted change, even when you can see a fix. Don't push, and run no `crew` command: crew records and posts what you return. Should a command take long, give it the time it needs as you start it: Claude Code stops a background command after 30 minutes unless you ask for more with the command's `timeout`, up to 4 hours. Shorten or divide one that needs more.
 
 # What to do
 

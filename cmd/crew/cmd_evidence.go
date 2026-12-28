@@ -33,7 +33,7 @@ flight (used by workers)`,
 }
 
 // evidenceTemp holds the folder workers save evidence in,
-// crew-evidence/<project>/<task>/, as implementer.md tells them. It's /tmp on
+// crew-evidence/<project>/<task>/, as the steps' prompts tell them. It's /tmp on
 // every machine, never $TMPDIR, which a caller could point anywhere. It's a var
 // so that tests/lib.sh can build crew with a sandbox of its own
 // (-X main.evidenceTemp=...), and Go tests set it.

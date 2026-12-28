@@ -697,9 +697,8 @@ const restackModel = "sonnet"
 
 // pickUpPrompt opens a fresh worker's first message, before its input: the
 // task and project, the task file and the worktree, and where to start. One
-// sent review rounds starts from them and the brief's bounds, as the
-// implementer's exception for "You are picking up review rounds" says; any
-// other reads the whole task file and the branch first. Either is led to
+// sent review rounds starts from them and the brief's bounds; any other reads
+// the whole task file and the branch first. Either is led to
 // changes an earlier session left uncommitted, which the branch doesn't show.
 func pickUpPrompt(t Task, project, wt string, newRound bool) string {
 	prompt := fmt.Sprintf("You are picking up task %s in project %s, which already has work on its branch.\nTask file: %s\nWorktree (your working directory): %s\nRead the whole task file with crew show %s (including Decisions, Review rounds and Log) and inspect the branch (git log, gh pr view) before acting.",
@@ -764,8 +763,7 @@ func holdsEach(repo, here, shared, there string) bool {
 }
 
 // restackPrompt opens a restack session's first message, before the note: the
-// task and project, then the task file and the worktree. implementer.md lets a
-// session whose prompt opens this way skip reading the whole task file first.
+// task and project, then the task file and the worktree.
 const restackPrompt = "You are restacking task %s in project %s: this session takes over as its worker, for the restack below and nothing else.\nTask file: %s\nWorktree (your working directory): %s\nDon't read the whole task file or review the branch first; read only what a step of your restack workflow needs."
 
 // launchRestack is the launcher of a restack session: a worker on restackModel,

@@ -98,8 +98,7 @@ func (o FindingOutcome) fixedIn(description string) []string {
 	return in
 }
 
-// sentence tells the outcome to a person, in the style of the forms in
-// implementer.md's "Workflow: automated review" step 2: "fixed in abc1234 (2 instances);
+// sentence tells the outcome to a person: "fixed in abc1234 (2 instances);
 // proposal 013-h.md: its fix would cross criterion 3", say. It's the worker's own
 // words when it recorded it in words, and otherwise crew's, from the fields.
 func (o FindingOutcome) sentence() string {
@@ -235,10 +234,10 @@ func (o *FindingOutcome) checkVerdict() error {
 }
 
 // fitting are the outcomes that go with the author's severity, by the rules in
-// implementer.md's "Workflow: automated review", step 2. A must fix or should
-// fix is fixed or left for the user, or proposed when it's pre-existing: any
-// other outcome would close it with nobody fixing it or deciding on it. None is
-// "not a defect", since a finding the author disputes is the user's to decide.
+// prompts/addressing-review.md. A must fix or should fix is fixed or left for the
+// user, or proposed when it's pre-existing: any other outcome would close it with
+// nobody fixing it or deciding on it. None is "not a defect", since a finding the
+// author disputes is the user's to decide.
 func (o *FindingOutcome) fitting() []Outcome {
 	switch {
 	case o.Severity == SeverityDisputed || o.Severity == SeverityUncertain:

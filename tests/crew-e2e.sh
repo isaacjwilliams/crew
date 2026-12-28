@@ -171,9 +171,9 @@ answer_all() {
     crew answer "$1" "$id" "${2:-Answered.}" >/dev/null
   done
 }
-# What a worker does before its hand-over, as implementer.md's first-run step 6 says: it
-# records the evidence for each acceptance criterion, on its branch as it is now, here or on
-# origin, and hand-over decides from those records. Recording it again names the new commit.
+# What a task needs before its hand-over: the evidence for each acceptance criterion, recorded on
+# its branch as it is now, here or on origin. Hand-over decides from those records. Recording it
+# again names the new commit.
 record_evidence() {  # task
   local f b sha n i repo=$SB/webapp; f=$(crew path "$1"); b=$(crew get "$1" branch)
   [[ $(crew get "$1" project) == "${P2:-}" ]] && repo=$SB/shop   # the second project's clone, once there is one
@@ -1760,7 +1760,7 @@ rm -f "$HOME/gh-pr-state"
 
 # First runs whose parent moves: crew hand-over refuses a stacked task's first hand-over off its
 # parent's latest commit and gives the task's own worker the rebase, which the worker runs. Each
-# test worker below does only what implementer.md's first-run steps and crew's messages say.
+# test worker below does only what crew's messages say.
 echo OPEN >"$HOME/gh-pr-state"
 tid() { basename "$1" .md; }
 own() { git rev-list "$1..$(tip "$2")"; }  # parent-tip branch: the commits the branch adds to it
@@ -1830,7 +1830,7 @@ check "a second rebase before a sync cuts where the first one left the branch, s
   '[[ $out == *"git rebase --onto $(tip first-parent) $(git -C "$WTP" rev-parse HEAD~1)"* ]] && review "$FG" 2 && crew hand-over "$FG" >/dev/null && [[ $(crew get "$FG" status) == pr-open && $(own "$(tip first-parent)" twice-child | wc -l) == 1 ]]'
 crew set "$FG" status abandoned >/dev/null
 
-# A worker that checks its base before each costly step of its first run, as implementer.md says:
+# A worker that checks its base before each costly step of its first run:
 # the parent moves before its evidence and its review, and one review reads the branch it hands over.
 FL=$(new_in_flight "Checks its base" --branch checking-child --on "$(tid "$FP")")
 WTL=$(crew get "$FL" worktree); work "$WTL" "$(tid "$FL").txt"; out=$(crew check-base "$FL" 2>&1); st=$?
@@ -3560,9 +3560,9 @@ git -C "$SB/webapp" worktree unlock "$SW3"; sed -i '/^WORKTREE_TOOL=/d' "$PD/pro
 echo OPEN >"$HOME/gh-pr-state"
 crew set "$PS" status abandoned   # its PR is #12 too, so its CI would go red with theirs
 ci_round() { ci "$1" test:FAILURE; setstate "done" null; crew tick 2>/dev/null; }   # head: CI goes red on it, and a tick acts
-# Sends the worker its CI round, and does what the worker does with it, as implementer.md "Workflow: review rounds" step 4 says:
-# it posts its comment for the head, with --not-the-branch when its branch didn't cause the red
-# CI, ticks the line, and hands the PR over. A refused comment fails the suite.
+# Sends the worker its CI round, and answers it: posts a comment for the head, with
+# --not-the-branch when its branch didn't cause the red CI, ticks the line, and hands the PR over.
+# A refused comment fails the suite.
 answer_ci() {  # task short-sha [--not-the-branch]
   local f; f=$(crew path "$1"); setstate "done" null; resume_worker "$f" >/dev/null 2>&1; printf 'CI was red\n' >"$HOME/ci.md"
   crew ci-summary ${3:+"$3"} "$1" "$2" "$HOME/ci.md" >/dev/null || { FAIL=$((FAIL + 1)); printf '  FAIL: ci-summary %s %s refused at line %s\n' "$1" "$2" "${BASH_LINENO[0]}"; }

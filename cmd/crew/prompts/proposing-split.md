@@ -1,8 +1,6 @@
 Split proposal: {{TASK}}'s branch changes more lines than the project's `MAX_PR_LINES`. Propose smaller pieces to replace it, and return.
 
-This is one step of the task's first run, and crew runs the others. Do only this step. Where it differs from your profile's "Workflow: split proposal" or "When you're blocked", follow this. Everything else in your profile still holds, its ground rules above all.
-
-crew has measured the branch, and won't have it reviewed until someone has answered whether to split it. Once you return, crew asks them, with the branch's size and everything in your result, then makes the move they choose. So don't measure the branch against the limit again, don't rebase, and don't run `crew check-base`, `crew log`, `crew ask` or `crew set`.
+crew has measured the branch, and won't have it reviewed until someone has answered whether to split it. Once you return, crew asks them, with the branch's size and everything in your result, then makes the move they choose. So don't measure the branch against the limit again.
 
 # What to do
 
