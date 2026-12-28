@@ -20,6 +20,7 @@ new_sandbox() {  # name -> prints a fresh sandbox dir; removed on exit unless KE
   mktemp -d "$TESTS_DIR/.tmp/${1:-run}.$$.XXXXXX"
 }
 cleanup_sandboxes() {
+  pkill -f "crew-[^ ]* drive $TESTS_DIR/\.tmp/[^/]*\.$$\."   # a driver works on until its task waits on someone
   if [[ ${KEEP_TEST_TMP:-0} == 1 ]]; then echo "  (kept sandboxes in $TESTS_DIR/.tmp)"; return; fi
   rm -rf "$TESTS_DIR/.tmp/"*".$$."*
   rmdir "$TESTS_DIR/.tmp" 2>/dev/null || true
