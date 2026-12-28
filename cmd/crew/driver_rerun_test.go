@@ -570,6 +570,35 @@ func TestDriverStopsAtAStepItCantLoad(t *testing.T) {
 	})
 }
 
+// A task on two questions, as crew migrate can leave one, stays there until both
+// have an answer, whichever comes first. Its call is then told both.
+func TestDriverWaitsForEveryAnswerOfAStep(t *testing.T) {
+	for _, first := range []int{0, 1} {
+		t.Run(fmt.Sprintf("question %d answered first", first+1), func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			step := worker.Observing{}
+			task := f.taskAt(t, step)
+			asked, err := task.ask("test",
+				Question{Kind: QuestionWorker, Asker: "worker", For: "user", Text: "Keep the flag?"},
+				Question{Kind: QuestionWorker, Asker: "worker", For: "user", Text: "Rename it?"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, q := range asked {
+				f.enter(t, task, worker.Asked(step, q.ID))
+			}
+			answers := []string{"Drop it.", "Yes."}
+			add(t, task, Record{Payload: &Answered{Question: asked[first].ID, Text: answers[first]}})
+			f.driveTries(t, task, nil)
+
+			answerOpen(t, task, answers[1-first])
+			wantMade(t, f.driveTries(t, task, []try{tryAsks}), []made{
+				{"a", callReturned, told(step, answerTold("Keep the flag?", "Drop it."), answerTold("Rename it?", "Yes."))},
+			})
+		})
+	}
+}
+
 // Steps the task has left don't stop the driver, whatever became of them or
 // their moves. An answer given in one still reaches the next call.
 func TestDriverGoesOnFromStepsItCantLoad(t *testing.T) {

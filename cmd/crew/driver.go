@@ -425,6 +425,11 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 	case worker.SizeQuestion:
 		return choiceMove(place.records, s), nil
 	case worker.Blocked:
+		// crew migrate can leave a task on several questions, whose next call needs
+		// every answer.
+		if anyUnanswered(place.records) {
+			return nil, nil
+		}
 		return d.answered(s.Question, func(answer string) worker.Step { return s.Answered(answer) })
 	case worker.BaseQuestion:
 		return d.answered(s.Question, func(string) worker.Step { return s.Answered() })

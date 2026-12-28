@@ -168,6 +168,19 @@ func answerTo(records []Record, id string) (*Question, *Answered) {
 	return nil, nil
 }
 
+// anyUnanswered says whether a question asked since the task came to its step has
+// no answer yet.
+func anyUnanswered(records []Record) bool {
+	return slices.ContainsFunc(sinceItCame(records), func(r Record) bool {
+		q, waits := questionOf(records, r)
+		if !waits {
+			return false
+		}
+		_, answer := answerTo(records, q.ID)
+		return answer == nil
+	})
+}
+
 // callPrompt is the prompt of called, step's next call: for a fresh worker call,
 // the work it picks up; then the notes it's told; then the step's own; then why crew
 // sent the task there, if crew did, and what the step's earlier calls leave the next
