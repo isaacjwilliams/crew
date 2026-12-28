@@ -2,7 +2,7 @@ Gather the evidence for {{TASK}}: run the checks of the acceptance criteria list
 
 This is one step of the task's work, and crew runs the others. The task may be in its first run, or a fix or a refused hand-over may have sent it back here. Do only this step. Where it differs from your profile's workflows or "When you're blocked", follow this. Everything else in your profile still holds, its ground rules above all.
 
-crew now does some of what your profile asks of you. It checks the branch against its base, records the evidence from what you return, pushes the branch, and hands the task over. So don't rebase, and don't run `crew check-base`, `crew record-evidence`, `crew hand-over`, `crew log`, `crew ask` or `crew set`.
+crew now does some of what your profile asks of you. It checks the branch against its base, records the evidence from what you return, pushes the branch, and hands the task over. So don't rebase, and don't run `crew pr-body`, `crew check-base`, `crew record-evidence`, `crew hand-over`, `crew log`, `crew ask` or `crew set`.
 
 **This step changes no code.** Commit nothing and leave no uncommitted change, even when a check fails and you can see the fix. Return the check as failed, with what it showed: crew sends the task to a step that fixes it, then has it run again. When a check has to change a tracked file to run, put the file back afterwards.
 
