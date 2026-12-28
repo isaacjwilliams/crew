@@ -169,7 +169,7 @@ func (c *Crew) stepsFor(t Task, records []Record) ([]Record, error) {
 		m.enter(worker.WithUser{}, atoiOr0(t.Get("last_round_sent")), "")
 	case handedOverIn(records):
 		// What was sent since the hand-over was cut short, so it's taken up again.
-		m.enter(worker.WithUser{}, sentBeforeHandOver(records), "")
+		m.enter(worker.WithUser{}, lastHandedOver(t, records), "")
 		if len(questions) > 0 {
 			then := c.enterForAnswers(m, t)
 			m.waitOn(questions, then)
@@ -256,6 +256,30 @@ func conflictWithBase(t Task) (worker.Conflict, error) {
 		return worker.Conflict{}, err
 	}
 	return mergeConflict(wt, here, there, tip), nil
+}
+
+// lastHandedOver is the last review round the task's last hand-over covered, or 0.
+// A followup that sends a round puts the task on its feedback. A task that hasn't
+// been there since its hand-over was sent all its rounds before it.
+func lastHandedOver(t Task, records []Record) int {
+	if onFeedbackSinceHandOver(records) {
+		return sentBeforeHandOver(records)
+	}
+	return atoiOr0(t.Get("last_round_sent"))
+}
+
+// onFeedbackSinceHandOver: the task has been addressing feedback since it was last
+// handed over.
+func onFeedbackSinceHandOver(records []Record) bool {
+	for _, r := range slices.Backward(records) {
+		if handsOver(r) {
+			return false
+		}
+		if change := r.StatusChanged(); change != nil && change.To == AddressingFeedback {
+			return true
+		}
+	}
+	return false
 }
 
 // sentBeforeHandOver is the last review round that a worker was surely sent before

@@ -172,6 +172,16 @@ func TestMigrateStepsPutsEachTaskWhereItsWorkWas(t *testing.T) {
 		"a question about a lead's note": {
 			oldTask{[]string{"status: needs-input", pr}, []oldCommand{dispatched, handedOff, resumedWorking, asksUser("A?"), waits}},
 			[]string{"migrate with-user", "migrate answering", `migrate blocked on "A?" then answering`}, NeedsInput},
+		"working, a restack after two rounds sent together": {
+			oldTask{[]string{"status: working", pr, sent(2)}, []oldCommand{dispatched, handedOff, commentsRound(1), redRound(2), roundsSent, handedOff, resumedWorking}},
+			[]string{"migrate with-user round 2"}, PROpen},
+		"a question on a restack after two rounds sent together": {
+			oldTask{[]string{"status: needs-input", pr, sent(2)}, []oldCommand{dispatched, handedOff, commentsRound(1), redRound(2), roundsSent, handedOff, resumedWorking, asksUser("A?"), waits}},
+			[]string{"migrate with-user round 2", "migrate answering", `migrate blocked on "A?" then answering`}, NeedsInput},
+		// The worker set working by hand once its question was answered.
+		"working, in a round whose question was answered": {
+			oldTask{[]string{"status: working", pr, sent(1)}, []oldCommand{dispatched, handedOff, commentsRound(1), roundsSent, asksUser("A?"), waits, userAnswers("A?"), {"crew set", []Payload{&StatusChanged{To: Working}}}}},
+			[]string{"migrate with-user"}, PROpen},
 
 		"needs-input": {oldTask{[]string{"status: needs-input"}, []oldCommand{dispatched, asksUser("A?"), waits}},
 			[]string{"migrate implementing", `migrate blocked on "A?" then implementing`}, NeedsInput},
