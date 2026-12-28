@@ -1,13 +1,13 @@
 <!-- Why CI was red on a worker's PR, and what was done about it.
      - One comment for each commit a review round's "CI failed on <sha>" line reports.
-     - Fill it in when you're done with that line: CI is green again, or it's waiting on a person.
-       Post it with `crew ci-summary <task> <sha> <file>`, adding `--not-the-branch` before <task>
-       when your branch didn't cause it.
+     - crew writes it once that line is settled: CI is green again, or it's waiting on a person.
+       Anyone else posts one with `crew ci-summary <task> <sha> <file>`, adding `--not-the-branch`
+       before <task> when the branch didn't cause it.
      - Leave out this comment and the <…> placeholders. Keep each part to a sentence or two.
      - It's for the user's collaborators too: never mention the ledger, tasks, review rounds or agents.
 
      "What was done" is one of these:
-     - Your branch caused it: "Fixed in <short sha>: <what changed, in a line>."
+     - The branch caused it: "Fixed in <short sha>: <what changed, in a line>."
      - It didn't, and a rerun of the failed jobs passed: "Nothing in this PR caused it. A rerun of
        <check> passed."
      - It didn't, and the rerun failed again: "Nothing in this PR caused it. A rerun of

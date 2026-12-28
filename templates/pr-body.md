@@ -1,6 +1,6 @@
-<!-- The body of a worker's PR. Fill it in from the task file when you open the PR, record it with
-     `crew pr-body`, and record it again to keep it true as the branch changes: `crew hand-over`
-     writes it to the PR. Leave out this comment and the <…> placeholders.
+<!-- The body of a worker's PR, as crew writes it from what the worker's call returns, and what
+     `crew pr-body` takes from anyone else who writes one. Each hand-over writes it to the PR.
+     Leave out this comment and the <…> placeholders.
      It's for the user's collaborators too, so it never mentions the ledger, tasks, agents or crew.
      crew adds the one line that does, saying Claude posted this: don't write it yourself.
      From this alone, a reader should be able to tell whether to merge the PR outright, glance at
@@ -15,7 +15,7 @@
        undo, such as data written, settings changed or a deploy step.
      - Notes for reviewers: only for a trade-off or an open question. Leave it out otherwise.
      - No Evidence section: `crew hand-over` adds it at the end, an item per gate (acceptance
-       criterion) from the evidence recorded with `crew record-evidence`. -->
+       criterion) from the evidence on record. -->
 <The objective, in a sentence.>
 
 ## Risk
