@@ -54,8 +54,7 @@ func (d driver) makeLackingWorktree(place taskPlace) (made bool, err error) {
 	if lacks, err := d.lacksWorktree(place); err != nil || !lacks {
 		return false, err
 	}
-	err = d.needWorktree()
-	return err == nil, err
+	return true, d.needWorktree()
 }
 
 // needWorktree makes the task's worktree when it isn't on this machine. When it

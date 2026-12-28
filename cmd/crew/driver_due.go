@@ -163,10 +163,7 @@ func stoppedOrPaused(p *Project, at taskPlace) error {
 	if _, stopped := at.step.(worker.Stopped); stopped {
 		return wait{"crew release", "the task is stopped"}
 	}
-	if err := refuseIfPaused(p); err != nil {
-		return wait{"crew resume", err.Error()}
-	}
-	return nil
+	return pauseWait(p)
 }
 
 // leadsToCall says whether the work ends at a step that makes a call, whether that call

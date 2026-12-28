@@ -70,6 +70,12 @@ func (d driver) syncWithOrigin() {
 	if p, err := d.current(); err == nil && d.branchIsTheDrivers(p) {
 		d.noteWait("the branch isn't level with origin", d.syncBranch(unsettledConflict(p.step)))
 	}
+	d.syncEvidence()
+}
+
+// syncEvidence is syncWithOrigin's half for the evidence clone. It asks the evidence repo
+// nothing when that holds all of it.
+func (d driver) syncEvidence() {
 	d.noteWait("the evidence clone isn't on origin", d.evidenceOnOrigin())
 }
 
@@ -91,8 +97,10 @@ func (d driver) pushNewWork() {
 	if _, restacking := openRestack(at.records); restacking || d.inbox.hasOrders() {
 		return
 	}
-	if d.hasWorkToPush(p, at) || evidenceToPush(evidenceClone(p)) {
+	if d.hasWorkToPush(p, at) {
 		d.syncWithOrigin()
+	} else {
+		d.syncEvidence()
 	}
 }
 

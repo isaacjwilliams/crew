@@ -178,25 +178,23 @@ const evidenceRemoteWait = 10 * time.Second
 // clone here, it fails with a wait when remote is out of reach: the clone will do. held is
 // the remote lock, for the push that follows, or nil when another command has kept it.
 func (c *Crew) reachEvidenceRepo(project, remote, clone string) (held *os.File, err error) {
-	if !clonesRepo(clone, remote) {
-		held, err := c.evidenceRemoteLock(project, 2*time.Minute)
-		if err != nil {
-			return nil, fail("couldn't clone the evidence repo %s: %v; try again", remote, err)
-		}
-		if !clonesRepo(clone, remote) { // no other command made it meanwhile
-			if err := c.cloneEvidence(project, remote, clone); err != nil {
-				return held, err
-			}
-			return held, findDefaultBranch(clone)
-		}
-		held.Close()
+	within, cloned := evidenceRemoteWait, clonesRepo(clone, remote)
+	if !cloned {
+		within = 2 * time.Minute // nothing can be committed without a clone
 	}
-	held, err = c.evidenceRemoteLock(project, evidenceRemoteWait)
-	if err != nil {
+	held, err = c.evidenceRemoteLock(project, within)
+	switch {
+	case err != nil && !cloned:
+		return nil, fail("couldn't clone the evidence repo %s: %v; try again", remote, err)
+	case err != nil:
 		return nil, err
+	case !clonesRepo(clone, remote): // no other command has made it meanwhile
+		err = c.cloneEvidence(project, remote, clone)
+	default:
+		err = fetchEvidence(clone)
 	}
-	if err := fetchOrigin(clone, "--prune"); err != nil {
-		return held, originWait(err.Error())
+	if err != nil {
+		return held, err
 	}
 	return held, findDefaultBranch(clone)
 }
@@ -220,8 +218,8 @@ func (c *Crew) commitEvidence(p *Project, dir string, files, names []string) (st
 	if evidenceToPush(clone) {
 		from = "HEAD"
 	}
-	if !gitOK(clone, "reset", "-q", "--hard", from) || !gitOK(clone, "clean", "-qfdx") {
-		return "", fail("couldn't reset %s to %s", clone, from)
+	if err := resetClone(clone, from); err != nil {
+		return "", err
 	}
 
 	os.MkdirAll(filepath.Join(clone, dir), 0o755)

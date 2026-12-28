@@ -58,6 +58,14 @@ func refuseIfPaused(p *Project) error {
 	return nil
 }
 
+// pauseWait is refuseIfPaused for a driver, whose task waits for the resume.
+func pauseWait(p *Project) error {
+	if err := refuseIfPaused(p); err != nil {
+		return wait{"crew resume", err.Error()}
+	}
+	return nil
+}
+
 func init() {
 	addCommand("pause", cmdPause)
 	addHelp(helpEntry{

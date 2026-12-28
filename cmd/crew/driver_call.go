@@ -90,8 +90,8 @@ func (d driver) mayCall() error {
 	if err != nil {
 		return err
 	}
-	if err := refuseIfPaused(p); err != nil {
-		return wait{"crew resume", err.Error()}
+	if err := pauseWait(p); err != nil {
+		return err
 	}
 	// advance settles one that was open before the call was prepared.
 	if d.task.restacking() {

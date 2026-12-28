@@ -64,8 +64,8 @@ func (c *Crew) pushEvidence(p *Project, within time.Duration) error {
 		return err
 	}
 	defer held.Close()
-	if err := fetchOrigin(clone, "--prune"); err != nil {
-		return originWait(err.Error())
+	if err := fetchEvidence(clone); err != nil {
+		return err
 	}
 	if err := findDefaultBranch(clone); err != nil {
 		return originWait(err.Error())
@@ -92,8 +92,8 @@ func (c *Crew) sendEvidence(project, clone string) error {
 		case !pushRejected(string(out)):
 			return waitOn(out, err)
 		default:
-			if err := fetchOrigin(clone, "--prune"); err != nil {
-				return originWait(err.Error())
+			if err := fetchEvidence(clone); err != nil {
+				return err
 			}
 		}
 	}
@@ -116,9 +116,8 @@ func (c *Crew) mergeOriginsEvidence(project, clone string) (commit string, err e
 	defer lock.Close()
 	origins := "refs/remotes/origin/" + defaultBranch(clone)
 	if !holds(clone, "HEAD", origins) {
-		// A command cut short may have left the clone in the middle of its work.
-		if !gitOK(clone, "reset", "-q", "--hard") || !gitOK(clone, "clean", "-qfdx") {
-			return "", fail("couldn't clean up %s", clone)
+		if err := resetClone(clone, "HEAD"); err != nil {
+			return "", err
 		}
 		out, err := gitCombined(clone, "merge", "-q", "--no-ff", "--no-edit", "--allow-unrelated-histories",
 			"-s", "ort", "-X", "ours", "-X", "no-renames", origins)
@@ -131,6 +130,24 @@ func (c *Crew) mergeOriginsEvidence(project, clone string) (commit string, err e
 		}
 	}
 	return git(clone, "rev-parse", "HEAD")
+}
+
+// fetchEvidence brings the evidence repo's branches into the clone as they are now. It
+// fails with a wait. The caller holds the remote lock.
+func fetchEvidence(clone string) error {
+	if err := fetchOrigin(clone, "--prune"); err != nil {
+		return originWait(err.Error())
+	}
+	return nil
+}
+
+// resetClone puts the clone's branch at commit, and its files as they are there: nothing
+// stays of what a command cut short left. The caller holds the clone's lock.
+func resetClone(clone, commit string) error {
+	if !gitOK(clone, "reset", "-q", "--hard", commit) || !gitOK(clone, "clean", "-qfdx") {
+		return fail("couldn't reset %s to %s", clone, commit)
+	}
+	return nil
 }
 
 // findDefaultBranch notes in the clone which branch the evidence repo has as its default,
@@ -160,7 +177,7 @@ func clonesRepo(clone, remote string) bool {
 // The caller holds the remote lock.
 func (c *Crew) cloneEvidence(project, remote, clone string) error {
 	if evidenceToPush(clone) {
-		err := fetchOrigin(clone, "--prune")
+		err := fetchEvidence(clone)
 		if err == nil {
 			err = c.sendEvidence(project, clone)
 		}

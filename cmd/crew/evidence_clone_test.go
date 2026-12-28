@@ -19,10 +19,6 @@ type evidenceTest struct {
 
 func newEvidenceTest(t *testing.T) evidenceTest {
 	t.Helper()
-	t.Setenv("GIT_AUTHOR_NAME", "t")
-	t.Setenv("GIT_AUTHOR_EMAIL", "t@t")
-	t.Setenv("GIT_COMMITTER_NAME", "t")
-	t.Setenv("GIT_COMMITTER_EMAIL", "t@t")
 	f := newTestCrew(t, "git")
 	task := f.task(t)
 	evidenceIn(t)
