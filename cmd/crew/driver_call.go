@@ -372,16 +372,8 @@ func (d driver) stay(step worker.Step, ended CallEnded) error {
 // recordEnd records the end of a call that makes no move, in a commit that says
 // what. Once the task is over, a call only ends cut short, with nothing it
 // started left running: any other end is refused, and pickUp ends the call.
-//
-// It's the one write a driver may make once another host has the lease, since a
-// stand-down ends calls after that. No move goes with it, so that host's own records of
-// the task stay true.
 func (d driver) recordEnd(what string, ended CallEnded) error {
-	defer d.unlock()
-	if err := d.takeLock(); err != nil {
-		return err
-	}
-	return d.record(what, func(add func(Payload) Record) error {
+	return d.writeEnd(what, func(add func(Payload) Record) error {
 		if ended.Outcome != callCutShort {
 			if err := d.refuseIfOver(); err != nil {
 				return err

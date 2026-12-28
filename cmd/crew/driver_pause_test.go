@@ -378,3 +378,29 @@ func TestADriverToldToQuitStartsNothingMore(t *testing.T) {
 		t.Errorf("the call ended since %q, want that crew stopped running here", end.Why)
 	}
 }
+
+// A stand-down during a review ends Codex's run as well as the call, and puts both ends on
+// record, though another host has the lease by then.
+func TestADriverToldToQuitRecordsThatCodexEnded(t *testing.T) {
+	f, task := taskToReview(t, "yes")
+	allowGroups(t)
+	recordSteps(t)
+	codex := &codexProcess{fakes: f.fakes}
+	f.tools = tools{toolset: codex}
+	a := watched(t, agenttest.Holds())
+	var reply func() string
+	a.during = func() {
+		waitForGroup(t, a.started[0].Group)
+		waitUntil(t, "Codex's process ran", func() bool { return codex.pid.Load() != 0 })
+		writeFile(t, f.Crew, "laptop\n", "host")
+		reply = f.orders(t, task, doQuit)
+	}
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	wantSaid(t, reply(), task.ID()+" runs no call now.")
+	codex.wantEnded(t)
+	if ends := codexEnds(t, task); ends != 1 {
+		t.Errorf("%d ends of Codex are on record, want 1", ends)
+	}
+}

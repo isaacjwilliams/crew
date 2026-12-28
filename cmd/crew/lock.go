@@ -65,7 +65,7 @@ const ledgerLockWait = 30 * time.Second
 // takeLock takes the ledger lock until unlock or the end of the process. Every
 // change to the ledger takes it through lock, which also checks that this machine
 // runs the crew; takeLock alone is for the commands that move the lease, and for a
-// driver recording that its call ended (recordEnd). It waits through the tools, so a
+// driver recording the end of what it ran (writeEnd). It waits through the tools, so a
 // test can act while a command waits for the lock.
 func (c *Crew) takeLock() error {
 	if c.ledgerLock != nil {

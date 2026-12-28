@@ -543,6 +543,17 @@ func (d driver) write(msg string, change func(add func(Payload) Record) error) e
 	return d.record(msg, change)
 }
 
+// writeEnd is write for the end of what a driver ran, with no move beside it. A driver may
+// record that once another host has the lease, since a stand-down ends calls after that:
+// that host's own records of the task stay true, as the task moves nowhere.
+func (d driver) writeEnd(msg string, change func(add func(Payload) Record) error) error {
+	defer d.unlock()
+	if err := d.takeLock(); err != nil {
+		return err
+	}
+	return d.record(msg, change)
+}
+
 // record records what change adds to the task, and commits it. Call it with
 // the ledger lock held. When it can't, it puts the records back as they were,
 // so nothing of them is left to land with another command's commit. Records it
