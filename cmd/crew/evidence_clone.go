@@ -1,0 +1,260 @@
+package main
+
+// crew's clone of a project's evidence repo, and how its commits reach that repo
+// (plans/worker-state-machine.md, "When origin is out of reach"). Two locks guard it:
+//   - The remote lock is held by the one command that talks to the repo (evidenceTalk),
+//     which can take minutes.
+//   - The clone's lock is held only while git works in the clone (evidenceLock).
+//
+// So crew evidence can commit while another command waits for a repo that doesn't answer.
+// A command that takes both takes the remote lock first.
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"time"
+)
+
+// evidenceClone is where crew keeps its clone of p's evidence repo: beside the
+// project's worktrees and outside every one, so no worker writes to it.
+func evidenceClone(p *Project) string { return filepath.Join(p.WorkRoot(), p.Name, "_evidence") }
+
+// evidenceLock takes the lock on project's evidence clone, waiting up to 2
+// minutes for it. Close the file to let it go. Never hold it while git talks to
+// the evidence repo. It waits through the tools, so a test can act while a
+// command waits for the lock.
+func (c *Crew) evidenceLock(project string) (*os.File, error) {
+	lock, err := flock(c.path(".crew-evidence-"+project+".lock"), 2*time.Minute, c.tools.sleep)
+	if errors.Is(err, errLocked) {
+		return nil, fail("another crew command has held %s's evidence clone for 2 minutes; try again", project)
+	}
+	return lock, err
+}
+
+// unsentEvidence says whether clone holds commits that the evidence repo lacked when crew
+// last fetched from it or pushed to it. It asks the repo nothing. There are none when
+// there's no clone.
+func unsentEvidence(clone string) (bool, error) {
+	if !isDir(filepath.Join(clone, ".git")) {
+		return false, nil // git would look for a repo in the folders above
+	}
+	lacks, err := git(clone, "rev-list", "-n1", "--branches", "--not", "--remotes=origin")
+	if err != nil {
+		return false, fail("crew can't tell whether %s holds evidence that its repo doesn't have: %v", clone, err)
+	}
+	return lacks != "", nil
+}
+
+// clonesRepo says whether clone is a clone of remote. It compares the URL as written,
+// as git clone stored it: get-url would apply any insteadOf.
+func clonesRepo(clone, remote string) bool { return clonedFrom(clone) == remote }
+
+func clonedFrom(clone string) string {
+	url, _ := git(clone, "config", "--get", "remote.origin.url")
+	return url
+}
+
+// evidencePushTime is how long crew waits for the evidence repo when no worker waits for
+// crew: for another command to stop talking to it, and then for the repo itself. A push
+// that always needs longer never gets through, and one that hangs keeps every other away
+// from the repo this long.
+const evidencePushTime = 5 * time.Minute
+
+// pushEvidence brings the evidence repo every commit p's clone of it holds, whichever task
+// they're of. It asks the repo nothing when there's nothing to push. When it can't push, it
+// fails with a wait. It lets another command go on talking to the repo for up to lockWait,
+// and then talks to it for about as long as within.
+func (c *Crew) pushEvidence(p *Project, lockWait, within time.Duration) error {
+	clone := evidenceClone(p)
+	if unsent, err := unsentEvidence(clone); err != nil || !unsent {
+		return err
+	}
+	talk, err := c.talkToEvidenceRepo(p, lockWait, within)
+	if err != nil {
+		return err
+	}
+	defer talk.end()
+	if err = talk.fetch(); err == nil {
+		err = talk.send()
+	}
+	if _, waits := onlyWaits(err); waits && !clonesRepo(clone, p.EvidenceRepo()) {
+		return originWait(fmt.Sprintf("%v\n%s", err, pastOldRepo(clone)))
+	}
+	return err
+}
+
+// pastOldRepo says what a person does about a clone whose repo EVIDENCE_REPO no longer
+// names, when that repo will never take the commits the clone still holds.
+func pastOldRepo(clone string) string {
+	return fmt.Sprintf("crew tick keeps trying to send %s what its clone holds. If that repo is gone for good, move the clone out of the way (mv %s %s-old), and publish the evidence it holds again", clonedFrom(clone), clone, clone)
+}
+
+// evidenceTalk is one command's talk with a project's evidence repo, through crew's clone
+// of it. The command holds the remote lock until it ends the talk.
+type evidenceTalk struct {
+	*Crew
+	project, clone string
+	lock           *os.File
+	until          time.Time // when the talk stops waiting for the repo
+}
+
+// talkToEvidenceRepo starts a talk with p's evidence repo that lasts for about as long as
+// within. It fails with a wait when another command still talks to the repo after lockWait.
+func (c *Crew) talkToEvidenceRepo(p *Project, lockWait, within time.Duration) (*evidenceTalk, error) {
+	lock, err := flock(c.path(".crew-evidence-"+p.Name+".remote.lock"), lockWait, c.tools.sleep)
+	if errors.Is(err, errLocked) {
+		return nil, originWait(fmt.Sprintf("another crew command is still waiting for %s's evidence repo", p.Name))
+	} else if err != nil {
+		return nil, err
+	}
+	return &evidenceTalk{c, p.Name, evidenceClone(p), lock, time.Now().Add(within)}, nil
+}
+
+func (t *evidenceTalk) end() { t.lock.Close() }
+
+// ask runs a git command that talks to the evidence repo, in the clone, until the talk's
+// time is up at the latest.
+func (t *evidenceTalk) ask(args ...string) (out []byte, err error) {
+	l := gitLimitOf(args)
+	l.after = max(min(l.after, time.Until(t.until)), time.Second)
+	return combinedOutputWithin(exec.Command("git", append([]string{"-C", t.clone}, args...)...), l)
+}
+
+// fetch brings the clone the evidence repo's branches as they are now, and which of them is
+// the default one, which may have changed since the clone. An empty repo has none, which
+// commitEvidence reports. It fails with a wait when the repo is out of reach.
+func (t *evidenceTalk) fetch() error {
+	if err := asksRemote(t.clone, "origin"); err != nil {
+		return originWait(err.Error())
+	}
+	if out, err := t.ask("fetch", "--quiet", "--prune", "origin"); err != nil {
+		return waitOn(out, err)
+	}
+	if out, err := t.ask("remote", "set-head", "origin", "--auto"); err == nil {
+		return nil
+	} else if unanswered(err) {
+		return waitOn(out, err)
+	}
+	if branches, _ := git(t.clone, "for-each-ref", "refs/remotes/origin"); branches == "" {
+		return nil
+	}
+	if err := asksRemote(t.clone, "origin"); err != nil {
+		return originWait(err.Error()) // it went out of reach since the fetch
+	}
+	return fail("couldn't find the default branch of the evidence repo %s; try again", clonedFrom(t.clone))
+}
+
+// send pushes the clone's commits to the evidence repo's default branch, until it holds
+// them all: the ones made meanwhile too. When someone else's commits got there first, it
+// merges them in, and tries up to five times, like pushLedger. Call it after fetch.
+func (t *evidenceTalk) send() error {
+	for range 5 {
+		if unsent, err := unsentEvidence(t.clone); err != nil || !unsent {
+			return err
+		}
+		commit, err := t.mergeOrigins()
+		if err != nil {
+			return err
+		}
+		out, err := t.ask("push", "--quiet", "origin", commit+":refs/heads/"+defaultBranch(t.clone))
+		switch {
+		case err == nil:
+		case !pushRejected(string(out)):
+			return waitOn(out, err)
+		default:
+			if err := t.fetch(); err != nil {
+				return err
+			}
+		}
+	}
+	if unsent, err := unsentEvidence(t.clone); err != nil || !unsent {
+		return err
+	}
+	return originWait(fmt.Sprintf("the evidence repo kept moving, so crew couldn't push from %s", t.clone))
+}
+
+// mergeOrigins merges the evidence repo's default branch, as last fetched, into the
+// clone's, and returns the commit that holds both. It never rebases: links that crew
+// evidence has printed name the clone's commits. Where both changed one file, which a task
+// that moved between machines can do, the clone's stays. Each side's links still open its
+// own, since they name commits.
+func (t *evidenceTalk) mergeOrigins() (commit string, err error) {
+	lock, err := t.evidenceLock(t.project)
+	if err != nil {
+		return "", err
+	}
+	defer lock.Close()
+	origins := "refs/remotes/origin/" + defaultBranch(t.clone)
+	if holds(t.clone, "HEAD", origins) {
+		return git(t.clone, "rev-parse", "HEAD")
+	}
+	if err := resetClone(t.clone, "HEAD"); err != nil {
+		return "", err
+	}
+	out, err := gitCombined(t.clone, "merge", "-q", "--no-ff", "--no-edit", "--allow-unrelated-histories",
+		"-s", "ort", "-X", "ours", "-X", "no-renames", origins)
+	// What's left is a file that one side changed and the other deleted, or made a
+	// folder: git leaves both sides' in the clone, and both stay.
+	if err != nil && !(gitOK(t.clone, "rev-parse", "-q", "--verify", "MERGE_HEAD") &&
+		gitOK(t.clone, "add", "-f", "-A") && gitOK(t.clone, "commit", "-q", "--no-edit")) {
+		gitOK(t.clone, "merge", "--abort")
+		return "", fail("couldn't merge the evidence repo's commits into %s: %s", t.clone, whatGitSaid(string(out), err))
+	}
+	return git(t.clone, "rev-parse", "HEAD")
+}
+
+// makeClone puts a new clone of remote in place of the one here, if any: a clone of a repo
+// that EVIDENCE_REPO no longer names, whose branches must never reach this one. The old
+// repo first gets what its clone still holds. A clone that fails, or is cut short, leaves
+// nothing in the way of the next.
+func (t *evidenceTalk) makeClone(remote string) error {
+	unsent, err := unsentEvidence(t.clone)
+	if unsent {
+		if err = t.fetch(); err == nil {
+			err = t.send()
+		}
+	}
+	if err != nil {
+		return fail("crew can't put a clone of %s at %s: the clone there may hold evidence that its own repo, %s, doesn't have yet: %v\n%s", remote, t.clone, clonedFrom(t.clone), err, pastOldRepo(t.clone))
+	}
+	if err := asksRemote(".", remote); err != nil {
+		return fail("couldn't clone the evidence repo %s: %v", remote, err)
+	}
+	made, old := t.clone+".new", t.clone+".old"
+	defer os.RemoveAll(made)
+	if err := errors.Join(os.RemoveAll(made), os.RemoveAll(old), os.MkdirAll(filepath.Dir(t.clone), 0o755)); err != nil {
+		return err
+	}
+	if out, err := gitCombined(".", "clone", "-q", remote, made); err != nil {
+		return fail("couldn't clone the evidence repo %s: %s", remote, whatGitSaid(string(out), err))
+	}
+	lock, err := t.evidenceLock(t.project)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if unsent, err := unsentEvidence(t.clone); err != nil {
+		return err
+	} else if unsent {
+		return fail("another crew command has just added evidence to %s, a clone of the old evidence repo; try again", t.clone)
+	}
+	if err := os.Rename(t.clone, old); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := os.Rename(made, t.clone); err != nil {
+		return err
+	}
+	return os.RemoveAll(old) // last, so a stop partway never leaves half a clone in use
+}
+
+// resetClone puts the clone's branch at commit, and its files as they are there: nothing
+// stays of what a command cut short left. The caller holds the clone's lock.
+func resetClone(clone, commit string) error {
+	if !gitOK(clone, "reset", "-q", "--hard", commit) || !gitOK(clone, "clean", "-qfdx") {
+		return fail("couldn't reset %s to %s", clone, commit)
+	}
+	return nil
+}

@@ -490,35 +490,14 @@ func mergePushedHere(wt, branch, commit string) bool {
 		gitOK(wt, "rev-parse", "--verify", "--quiet", commit+"^2")
 }
 
-// evidenceOnOrigin pushes crew's clone of the evidence repo when it holds
-// commits origin's default branch lacks, as the clone last saw it: a push
-// moves the clone's view of origin too. A project with no clone has nothing
-// to push. It reads the clone under its lock, since crew evidence may replace
-// the clone, or change its default branch, while it holds the lock. A push
-// that's refused because origin moved waits too: bringing origin's commits
-// into the clone is crew evidence's to do.
+// evidenceOnOrigin has the evidence repo hold every commit of crew's clone of it, so a
+// link on the PR opens.
 func (d driver) evidenceOnOrigin() error {
 	p, err := d.ledgerProject(d.task.Project())
 	if err != nil {
 		return err
 	}
-	clone := evidenceClone(p)
-	if !isDir(filepath.Join(clone, ".git")) {
-		return nil
-	}
-	lock, err := d.evidenceLock(p.Name)
-	if err != nil {
-		return err
-	}
-	defer lock.Close()
-	branch := defaultBranch(clone)
-	if lacks, _ := git(clone, "rev-list", "-n1", "refs/remotes/origin/"+branch+"..HEAD"); lacks == "" {
-		return nil
-	}
-	if out, err := gitCombined(clone, "push", "--quiet", "origin", "HEAD:refs/heads/"+branch); err != nil {
-		return waitOn(out, err)
-	}
-	return nil
+	return d.pushEvidence(p, evidencePushTime, evidencePushTime)
 }
 
 // gh runs gh in the project's clone, for a step's work that needs GitHub, and
