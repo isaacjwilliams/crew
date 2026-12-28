@@ -507,7 +507,7 @@ check "the implementer takes the user's taste from their CLAUDE.md, not a copy o
 check "the implementer follows crew's process where the user's file gives an order against it" \
   "grep -q 'Where a file of the user.s own.*follow this prompt' $A/implementer.md"
 check "the worker checks a PR body's claims before it returns them" \
-  "grep -q 'Check every factual claim in them against the code or the data' $P/opening-pr.md && grep -q 'check every claim you change against the code or the data' $P/shared/pr-body.md"
+  "grep -q 'Check every factual claim in them against the code or the data' $P/opening-pr.md && grep -q 'Check every claim you change against the code or the data' $P/shared/pr-body.md"
 check "brief-reviewer reads the code at the task's base in the project's repo, found with crew config, through git -C" \
   "grep -q 'as it is on .origin/<base>.' $A/brief-reviewer.md && grep -q 'crew config REPO --project <project>' $A/brief-reviewer.md && grep -q 'git -C <repo> show origin/<base>:<path>' $A/brief-reviewer.md && grep -q 'git -C <repo> grep' $A/brief-reviewer.md && grep -q 'git -C <repo> fetch' $A/brief-reviewer.md && jq -e >/dev/null '.permissions.allow | index(\"Bash(crew *)\")' $LS"
 check "brief-reviewer reads the project's AGENTS.md at the task's base, since it doesn't load" "grep -q 'Start with the project.s AGENTS.md or CLAUDE.md at that ref' $A/brief-reviewer.md"
