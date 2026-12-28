@@ -17,7 +17,7 @@ const (
 	stepExhale          = "Exhale"           // the worker's /simplify
 	stepPrePRReview     = "Pre-PR review"    // the worker's casual-observer
 	stepSecurityReview  = "Security review"  // the worker's /security-review
-	stepAutomatedReview = "Automated review" // a review the worker ran
+	stepAutomatedReview = "Automated review" // a review of the PR
 )
 
 // A run of a review step: when it was recorded, and the findings it raised and

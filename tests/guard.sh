@@ -559,8 +559,6 @@ check "the rubric and the reviewer name a later review's two scopes" \
 check "LEDGER.md says a review's range names the fork point" "grep -q 'the fork point (.fork point <sha>.)' $REPO_DIR/LEDGER.md"
 check "the reviewer stops at the briefing's stated intent" \
   "grep -q 'its sections up to .## Stated intent.\. Stop there' $A/reviewer.md"
-# The awk reads the first fenced block after "**The earlier reviews.**": its only "- " lines are Range, Finding,
-# Agreed severity, Outcome and a withdrawn finding's Round reply.
 check "the rubric and the reviewer read the earlier reviews only after writing their findings" \
   "grep -qx '## Earlier reviews' $RUBRIC && grep -q 'Don.t read it until you have' $RUBRIC && grep -q '^6\. If your prompt names earlier reviews, only now read them' $A/reviewer.md"
 check "a reviewer marks a repeat of the latest earlier finding, and drops a repeat of a settled finding without new evidence" \
