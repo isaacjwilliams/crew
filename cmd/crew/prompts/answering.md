@@ -22,6 +22,8 @@ Automated review found these defects, and they wait on the user's decision. Each
 
 {{PR_BODY}}
 
+When a comment asks to change the title, say in your reply what it could be, and that it's theirs to change.
+
 # The split proposed
 
 These are the pieces last proposed for splitting the PR, in answer to a comment that asked. A comment listed above may take them:
