@@ -254,3 +254,18 @@ func TestTickPushesTheEvidenceClone(t *testing.T) {
 		})
 	}
 }
+
+func TestHostDownRefusesForEvidenceItsRepoLacks(t *testing.T) {
+	e := newEvidenceTest(t)
+	e.links(t, "shot.png", "before")
+	if err := e.refuseUnpushed(false); err != nil {
+		t.Errorf("host down refuses with %v, want it to go on once the evidence is in its repo", err)
+	}
+	outages["refuses"](t, e)
+	e.links(t, "shot.png", "meanwhile")
+	said := watchTerminal(t)
+	err := e.refuseUnpushed(false)
+	if out, want := said(), "  p's evidence: its repo lacks commits that "+e.clone.repo+" has\n"; err == nil || out != want {
+		t.Errorf("host down = %v, and says %q; want it to refuse, saying %q", err, out, want)
+	}
+}

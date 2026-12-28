@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
@@ -22,6 +23,9 @@ type Stepped struct {
 	Move  string `json:"move"`            // the move's name ("Implemented"), or "dispatch" or "migrate" for the first (worker.CheckMove)
 	Round int    `json:"round,omitempty"` // the last round the move took up (driver_rounds.go)
 	Head  string `json:"head,omitempty"`  // the branch's head when the move was made, in full
+	// The commit origin's copy of the branch was at then, as crew last fetched or pushed
+	// it, in full: origin held it, even if the branch is deleted there later (originHeld).
+	OriginHead string `json:"origin_head,omitempty"`
 	// What stopped crew, when that's what led here: why it refused what the last
 	// step did, say. For a handed-over task's PR moved to its base, why that was due.
 	Why string `json:"why,omitempty"`
@@ -47,6 +51,15 @@ func steppedTo(next stepMove, head string) (*Stepped, error) {
 		return nil, err
 	}
 	return &Stepped{Step: next.to.Name(), Move: next.name, Head: head, Data: data}, nil
+}
+
+// originHeld says whether origin once held commit, by the records of a task whose clone is
+// repo.
+func originHeld(repo string, records []Record, commit string) bool {
+	return slices.ContainsFunc(records, func(r Record) bool {
+		s := r.Stepped()
+		return s != nil && s.OriginHead != "" && holds(repo, s.OriginHead, commit)
+	})
 }
 
 // firstStepped is the record of a dispatch, which puts a task of this kind on its

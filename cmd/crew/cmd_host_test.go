@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -123,6 +124,79 @@ func TestHostDownSaysTheServicesAreOffWhenItFails(t *testing.T) {
 			}()
 			if err := f.hostDown(true); err == nil || err.Error() != c.want {
 				t.Errorf("host down = %v, want %q", err, c.want)
+			}
+		})
+	}
+}
+
+// crew host down hands over only once origin has all the work here, and says what lacks.
+func TestHostDownRefusesForWorkOriginNeverGot(t *testing.T) {
+	const nothing = ""
+	// handedOver is a task that crew moved to the user, with what origin's branch held then.
+	handedOver := func(t *testing.T) (testCrew, Task) {
+		f, task := withUser(t)
+		d := driver{Crew: f.Crew, task: task}
+		made, err := d.stepped(f.originsBranch(t), worker.HandingOver{}, stepMove{moveHandedOver, worker.WithUser{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		add(t, task, Record{Payload: made})
+		return f, task
+	}
+	deleted := func(made makesTask) makesTask {
+		return func(t *testing.T) (testCrew, Task) {
+			f, task := made(t)
+			f.deleteBranch(t)
+			return f, task
+		}
+	}
+	notFromAnUpstream := func(t *testing.T) (testCrew, Task) {
+		f, task := withUser(t)
+		gitRepo{t, task.Worktree()}.git("branch", "--unset-upstream")
+		return f, task
+	}
+	for name, c := range map[string]struct {
+		task makesTask
+		want string // why host down refuses for the task, or nothing
+	}{
+		"all pushed, with no upstream": {notFromAnUpstream, nothing},
+		"a commit not pushed":          {withACommit(notFromAnUpstream), "1 commit(s) not pushed"},
+		"a commit not pushed, whose worktree isn't here": {func(t *testing.T) (testCrew, Task) {
+			f, task := withACommit(withUser)(t)
+			f.losesItsFolder(t)
+			return f, task
+		}, "1 commit(s) not pushed"},
+		"a branch never pushed": {deleted(withACommit(atStep(worker.Observing{}))), "its branch was never pushed"},
+		"a spike's commit": {func(t *testing.T) (testCrew, Task) {
+			f, task := withACommit(atStep(worker.Trying{}))(t)
+			f.set(t, task, "kind", "spike")
+			return f, task
+		}, nothing},
+		"a commit of a task that was abandoned": {endedAs(Abandoned, withACommit(withUser)), nothing},
+		"a branch gone after its PR opened": {deleted(withUser),
+			"its branch is gone from origin, and nothing on record shows that origin held it at HEAD"},
+		"a branch gone after its PR opened, once origin held it on record": {deleted(handedOver), nothing},
+		"a commit made since, on a branch that's gone": {withACommit(deleted(handedOver)),
+			"its branch is gone from origin, and nothing on record shows that origin held it at HEAD"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task := c.task(t)
+			said := watchTerminal(t)
+			refusal := ""
+			if err := f.refuseUnpushed(false); err != nil {
+				refusal = err.Error()
+			}
+			head := shortSHA(gitRepo{t, f.repo}.git("rev-parse", testBranch))
+			wantOut, wantRefusal := "", ""
+			if c.want != nothing {
+				wantOut = "  " + task.ID() + ": " + strings.Replace(c.want, "HEAD", head, 1) + "\n"
+				wantRefusal = "this machine has work origin doesn't; push it, or use --force to leave it behind"
+			}
+			if out := said(); out != wantOut || refusal != wantRefusal {
+				t.Errorf("host down says %q and refuses with %q, want %q and %q", out, refusal, wantOut, wantRefusal)
+			}
+			if err := f.refuseUnpushed(true); err != nil {
+				t.Errorf("host down --force = %v, want it to go on", err)
 			}
 		})
 	}
