@@ -3312,8 +3312,8 @@ check "while paused, crew goal followup holds back with exit 4, keeping interrup
 check "and they change nothing in the ledger and start no session" '[[ $(git -C "$L" rev-parse @) == "$head" && -z $(git -C "$L" status --porcelain -- projects) && $(launches) == "$n" ]]'
 rounds=$(crew get "$PI" review_rounds)
 out=$(crew review "$PI" 2>&1); st=$?
-check "while paused, crew review records the round and says it waits for crew resume" \
-  '((st == 0)) && [[ $out == *"is paused, so it waits until '"'"'crew resume --project $PJ'"'"'"* && $(crew get "$PI" review_rounds) == $((rounds + 1)) && $(launches) == "$n" ]]'
+check "while paused, crew review records the round and says it waits for crew resume, then crew followup" \
+  '((st == 0)) && [[ $out == *"is paused, so it waits until '"'"'crew resume --project $PJ'"'"'"*"Then '"'"'crew followup $TPI'"'"' sends it" && $(crew get "$PI" review_rounds) == $((rounds + 1)) && $(launches) == "$n" ]]'
 out=$(crew gardener --project "$PJ" 2>&1)
 check "crew gardener skips a paused project" '[[ $out == "$PJ: paused; skipped" && $(launches) == "$n" ]]'
 setstate "done" null; n=$(launches)
