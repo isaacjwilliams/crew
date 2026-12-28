@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
 // A pr-open task with nothing in its PR's way: synced, reviewed, on main, with a
@@ -74,6 +76,8 @@ func TestMergeCheck(t *testing.T) {
 	// A fix that found old instances is fixed, and not left for the user.
 	fixed := []testFinding{{outcome: "fixed in abc1234"}, {outcome: "fixed in abc1234; left for the user: also at the fork point, a.go:3"}}
 	decisions := "## Decisions\n- 2026-11-20 — Keep the old flag. (user)\n- 2026-11-20 — Automated review 2, finding 1: no change. (user)\n\n"
+	comment := func(n int) *Round { return &Round{Number: n, Comments: []UserComment{convo("5", "Rename it.")}} }
+	answered, withYou := &Stepped{Step: worker.Answering{}.Name(), Move: "Comments", Round: 1}, &Stepped{Step: worker.WithUser{}.Name(), Move: "HandedOver"}
 	for _, tc := range []struct {
 		name       string
 		fields     map[string]string // over clearTask's; an empty value removes the key
@@ -92,11 +96,15 @@ func TestMergeCheck(t *testing.T) {
 		parent     string            // the status of 020-parent, on branch agent/parent
 		reparent   string            // 020-parent's status by the time the report is built, after the branches were read
 		recorded   string            // a security review recorded through crew
+		driven     []Payload         // what's on record since its driver first put it with the user
 		want       string
 	}{
 		{name: "nothing in the way", want: "can merge"},
 		{name: "worker busy", worker: Agent{State: "working"}, want: "not yet: worker busy"},
 		{name: "review round not sent", fields: map[string]string{"review_rounds": "2", "last_round_sent": "1"}, want: "not yet: round 2 not sent yet"},
+		{name: "a driver's round not taken up", driven: []Payload{comment(1)}, want: "not yet: round 1 not sent yet"},
+		{name: "a driver's rounds, one not taken up", driven: []Payload{comment(1), answered, withYou, &Round{Number: 2, RedCI: RedCI{Head: "aaa1111", Checks: []string{"test"}}}}, want: "not yet: round 2 not sent yet"},
+		{name: "a driver's round answered", fields: map[string]string{"review_rounds": "1"}, driven: []Payload{comment(1), answered, withYou}, want: "can merge"},
 		{name: "GitHub still checking for conflicts", pr: func(p *gitHubPR) { p.Mergeable = mergeableUnknown }, want: "not yet: GitHub still checking for conflicts"},
 		{name: "CI running", pr: func(p *gitHubPR) { p.CI = ciRunning }, want: "not yet: CI running"},
 		{name: "automated review due", unreviewed: true, want: "not yet: no automated review yet"},
@@ -172,6 +180,11 @@ func TestMergeCheck(t *testing.T) {
 				r.Payload = &SecurityReview{Findings: tc.recorded}
 				if err := task.AddRecords(r); err != nil {
 					t.Fatal(err)
+				}
+			}
+			if tc.driven != nil {
+				for _, p := range append([]Payload{withYou}, tc.driven...) {
+					add(t, task, Record{Payload: p})
 				}
 			}
 			if tc.asks {

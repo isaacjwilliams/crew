@@ -273,10 +273,18 @@ func (c *Crew) noteRefusal(t Task) error {
 }
 
 // unsentRounds names the review rounds the task's worker hasn't been sent yet:
-// "round 3", or "rounds 2 to 4" when several piled up while it was busy.
+// "round 3", or "rounds 2 to 4" when several piled up while it was busy, or "" when
+// there are none. For a task with a driver, those are the rounds no step has taken up.
 func unsentRounds(t Task) string {
 	from, to := atoiOr0(t.Get("last_round_sent"))+1, atoiOr0(t.Get("review_rounds"))
-	if from == to {
+	if t.stepStatus().driven {
+		records, _ := t.Records() // when crew can't read them, the task's status says so
+		from, to = roundsNotTakenUp(records)
+	}
+	switch {
+	case from > to:
+		return ""
+	case from == to:
 		return fmt.Sprintf("round %d", to)
 	}
 	return fmt.Sprintf("rounds %d to %d", from, to)
