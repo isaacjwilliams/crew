@@ -100,7 +100,9 @@ func (c *Crew) migrateTaskSteps(t Task) (taskMigration, error) {
 // recordOldSession records the session that the task's worker_job runs, when the file
 // has none or another: that job was slow to report it at its launch. Once the job is
 // dropped, the session is all that the driver and crew cleanup find the old worker by.
-// A job's ID is the start of its session's, so most tasks need no listing.
+// A job's ID is the start of its session's, so most tasks need no listing. A running
+// job that hasn't reported that session yet, or only a passing one (waitForLaunch), is
+// refused, and keeps its place in the file.
 func (c *Crew) recordOldSession(t Task) error {
 	job, session := t.WorkerJob(), t.Get("worker_session")
 	if job == "" || strings.HasPrefix(session, job) {
@@ -110,8 +112,13 @@ func (c *Crew) recordOldSession(t Task) error {
 	if err != nil {
 		return fail("crew can't tell which session job %s runs: %v", job, err)
 	}
-	if a := as.find(job); a != nil && a.SessionID != "" && a.SessionID != session {
+	switch a := as.find(job); {
+	case a == nil:
+		return nil
+	case strings.HasPrefix(a.SessionID, job):
 		return t.Set("worker_session", a.SessionID)
+	case a.open():
+		return fail("job %s is running but hasn't reported its session, which crew needs to find it by later. Stop it in claude agents, or wait until it has, then run crew migrate again", job)
 	}
 	return nil
 }

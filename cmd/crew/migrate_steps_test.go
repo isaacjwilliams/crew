@@ -426,15 +426,34 @@ func TestMigrateStepsRecordsTheSessionOfTheJobItDrops(t *testing.T) {
 			}
 		})
 	}
-	t.Run("the listing fails", func(t *testing.T) {
+	for name, c := range map[string]struct {
+		set  func(*fakeClaude)
+		want string
+	}{
+		"the listing fails":             {func(f *fakeClaude) { f.ListingFails = true }, "crew can't tell which session job w1 runs: "},
+		"it has reported no session":    {func(f *fakeClaude) { f.Jobs[0].SessionID = "" }, "job w1 is running but hasn't reported its session, "},
+		"it has reported a passing one": {func(f *fakeClaude) { f.Jobs[0].SessionID = "x1-session" }, "job w1 is running but hasn't reported its session, "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			f.workers("working", true)
+			c.set(&f.fakes.claude)
+			task := oldTask{[]string{"status: working", "worker_job: w1", "worker_session: "}, []oldCommand{dispatched}}.write(t, f.Crew, "001-a")
+			if _, err := f.migrateTaskSteps(task); err == nil || !strings.HasPrefix(err.Error(), c.want) {
+				t.Errorf("crew migrate said %v, want %q", err, c.want)
+			}
+			if task.WorkerJob() != "w1" {
+				t.Error("the task lost its job")
+			}
+		})
+	}
+	t.Run("it exited with no session", func(t *testing.T) {
 		f := newTestCrew(t, "git")
-		f.fakes.claude.ListingFails = true
+		f.workers("failed", false)
+		f.fakes.claude.Jobs[0].SessionID = ""
 		task := oldTask{[]string{"status: working", "worker_job: w1", "worker_session: "}, []oldCommand{dispatched}}.write(t, f.Crew, "001-a")
-		if _, err := f.migrateTaskSteps(task); err == nil || !strings.HasPrefix(err.Error(), "crew can't tell which session job w1 runs: ") {
-			t.Errorf("crew migrate said %v, want that it can't tell the job's session", err)
-		}
-		if task.WorkerJob() != "w1" {
-			t.Error("the task lost its job")
+		if _, err := f.migrateTaskSteps(task); err != nil || task.WorkerJob() != "" {
+			t.Errorf("crew migrate said %v and left job %q, want the job dropped", err, task.WorkerJob())
 		}
 	})
 }
