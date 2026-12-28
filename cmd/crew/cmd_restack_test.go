@@ -88,27 +88,23 @@ func TestRestackWaitsForTheFirstHandOver(t *testing.T) {
 	f.wantNoRestack(t, task, "001-task hasn't been handed over: "+movesBeforeHandOver, exitNotYet)
 }
 
-// restackCases are tasks with the user that have a move to their base to make.
-func restackCases() map[string]func(t *testing.T, f testCrew, task Task) {
-	cases := map[string]func(t *testing.T, f testCrew, task Task){
-		"its PR targets another branch": func(t *testing.T, f testCrew, task Task) { f.prTargets(t, task, "main") },
-		"its rebase conflicts":          func(t *testing.T, f testCrew, _ Task) { conflictingParent(t, f) },
-		"git refuses its push": func(t *testing.T, f testCrew, _ Task) {
-			parentGetsCommits(t, f)
-			f.refusePushes(t)
-		},
-	}
-	for _, m := range allParentMoves {
-		cases[m.name] = func(t *testing.T, f testCrew, _ Task) { m.move(t, f) }
-	}
-	return cases
+// restackCases are tasks with the user that have a move to their base to make, one for each
+// way that move goes. driver_restack_test.go has the other reasons for one.
+var restackCases = map[string]func(t *testing.T, f testCrew, task Task){
+	"its parent got new commits":    func(t *testing.T, f testCrew, _ Task) { parentGetsCommits(t, f) },
+	"its PR targets another branch": func(t *testing.T, f testCrew, task Task) { f.prTargets(t, task, "main") },
+	"its rebase conflicts":          func(t *testing.T, f testCrew, _ Task) { conflictingParent(t, f) },
+	"git refuses its push": func(t *testing.T, f testCrew, _ Task) {
+		parentGetsCommits(t, f)
+		f.refusePushes(t)
+	},
 }
 
 // crew restack starts the task's driver, as crew tick would, and moves nothing itself.
 // So the task ends as it does after the tick: with the same moves, the same branch, base
 // and PR, and no background session.
 func TestRestackLeavesWhatTheTicksDriverLeaves(t *testing.T) {
-	for name, ready := range restackCases() {
+	for name, ready := range restackCases {
 		t.Run(name, func(t *testing.T) {
 			left := map[string]string{}
 			for by, start := range map[string]func(f testCrew, t *testing.T, task Task){
@@ -171,6 +167,40 @@ func TestRestackStartsTheDriverOfATaskOnItsWay(t *testing.T) {
 	}
 }
 
+// A task given the default branch as its base still holds its old parent's commits, though
+// its PR targets that branch already.
+func TestRestackMovesATaskOntoTheBaseItWasGiven(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	f.enter(t, task, worker.WithUser{})
+	f.giveBase(t, task, "main")
+	f.prTargets(t, task, "main")
+	f.restackStartsADriver(t, task)
+}
+
+// A restack crew was stopped in is the driver's to finish, though the task is with the
+// user.
+func TestRestackStartsTheDriverOfAStoppedRestack(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	f.enter(t, task, worker.WithUser{})
+	parentGetsCommits(t, f)
+	f.stoppedRestackBy(t, task, byCrewDrive, f.tipOf(t, parentBranch), parentBranch, restackStops[3].stop)
+	f.restackEndsInADriver(t, task)
+}
+
+// Someone can rebase the branch by hand after its parent merged. crew restack records the
+// base the branch is on, and what's left for the driver is the PR.
+func TestRestackRecordsTheBaseABranchWasMovedToByHand(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	f.enter(t, task, worker.WithUser{})
+	onto, base := parentMoves[1].move(t, f)
+	f.moveBranch(t, task, onto)
+	f.restackEndsInADriver(t, task)
+	if task.Base() != base || task.Get("base_sha") != onto {
+		t.Errorf("base %s, base_sha %s; want %s and %s", task.Base(), task.Get("base_sha"), base, onto)
+	}
+	f.wantPR(t, parentBranch)
+}
+
 // Only one driver runs a task at a time, so crew restack starts none beside another.
 func TestRestackStartsNoDriverBesideAnother(t *testing.T) {
 	f, task, _ := handedOverOnAParent(t)
@@ -206,6 +236,22 @@ func (f testCrew) restackStartsADriver(t *testing.T, task Task) {
 	out, code, started := f.restackMovesNothing(t, task)
 	if want := []string{"drive " + task.Path}; code != 0 || !slices.Equal(started, want) {
 		t.Fatalf("crew restack exits with %d and started %q, saying\n%s\nwant 0 and %q", code, started, out, want)
+	}
+}
+
+// restackEndsInADriver runs crew restack, and checks that it started a driver for the
+// task, whatever it recorded first.
+func (f testCrew) restackEndsInADriver(t *testing.T, task Task) {
+	t.Helper()
+	started := recordSteps(t)
+	err := cmdRestack(f.Crew, []string{testTask})
+	f.unlock()
+	if err != nil {
+		t.Fatalf("crew restack: %v", err)
+	}
+	waitUntil(t, "the driver crew restack starts", func() bool { return len(started()) > 0 })
+	if want := []string{"drive " + task.Path}; !slices.Equal(started(), want) {
+		t.Errorf("crew restack started %q, want %q", started(), want)
 	}
 }
 
