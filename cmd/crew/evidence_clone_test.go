@@ -178,6 +178,34 @@ func TestEvidenceIsPushedThroughAConflict(t *testing.T) {
 	}
 }
 
+// Someone else's commit can reach the evidence repo between crew's fetch and its push. crew
+// merges it in, and tries again.
+func TestEvidenceIsSentAgainWhenItsRepoMoved(t *testing.T) {
+	e := newEvidenceTest(t)
+	bringBack := repoRefuses(t, e)
+	link := e.links(t, "shot.png", "PNG")
+	bringBack()
+	p, err := e.ledgerProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	talk, err := e.talkToEvidenceRepo(p, 0, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer talk.end()
+	if err := talk.fetch(); err != nil {
+		t.Fatal(err)
+	}
+	e.pushedByAnother(t, func(theirs gitRepo) { theirs.write("theirs.txt", "theirs") })
+
+	if err := talk.send(); err != nil {
+		t.Fatal(err)
+	}
+	opens(t, e.remote, link, "PNG")
+	opens(t, e.remote, gitOut(t, e.remote, "log", "--format=%H", "--grep=^theirs$", "main")+":theirs.txt", "theirs")
+}
+
 // A commit someone took out of the evidence repo, to remove a secret say, stays out.
 func TestEvidenceTakenOutOfTheRepoStaysOut(t *testing.T) {
 	e := newEvidenceTest(t)
