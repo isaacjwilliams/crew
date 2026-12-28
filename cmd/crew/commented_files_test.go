@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -28,7 +29,7 @@ func TestCommentedTemplateSectionsReadAsEmpty(t *testing.T) {
 }
 
 // Migrate moves items out from under the comments, and leaves what it rewrites
-// without one.
+// without one. It drops the retired keys, and keeps the rest of the file.
 func TestMigrateCommentedTask(t *testing.T) {
 	f := newTestCrew(t, "git")
 	text := filled(t, "testdata/commented-templates/task.md")
@@ -73,6 +74,7 @@ func TestMigrateCommentedTask(t *testing.T) {
 		before, _, after := cutSection(t, text, heading)
 		text = before + typed + after
 	}
+	text = regexp.MustCompile(`(?m)^(`+strings.Join(retiredKeys, "|")+`):.*\n`).ReplaceAllString(text, "")
 	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)

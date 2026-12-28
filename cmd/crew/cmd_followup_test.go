@@ -1419,8 +1419,8 @@ func (f testCrew) unmigrated(t *testing.T, task Task, logged ...string) {
 }
 
 // A worker crew nudged before the upgrade isn't resumed a second time at the
-// same head: until crew migrate, nudge refuses, and once it has run, nudge
-// asks the lead.
+// same head: until crew migrate, nudge refuses, and once it has run, the task's
+// driver has it, and nudge leaves it alone.
 func TestNudgeDoesntResumeAgainAcrossTheMigration(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.task(t)
@@ -1439,8 +1439,11 @@ func TestNudgeDoesntResumeAgainAcrossTheMigration(t *testing.T) {
 	if err := cmdMigrate(f.Crew, nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.nudge(t, task); got != "asked" {
-		t.Errorf("the first nudge after crew migrate did %q, want it to ask the lead", got)
+	if err := cmdNudge(f.Crew, []string{task.ID()}); err == nil {
+		t.Error("nudge after crew migrate had something to do, want it to leave the task to its driver")
+	}
+	if launches := len(f.fakes.claude.Launches); launches != 0 {
+		t.Errorf("nudge after crew migrate started %d worker(s), want none", launches)
 	}
 }
 

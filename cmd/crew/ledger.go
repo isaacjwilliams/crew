@@ -11,6 +11,7 @@ import (
 	"crypto/rand"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -61,6 +62,27 @@ func (d Doc) Set(key, value string) error {
 		return err
 	}
 	return d.writeLines(setKey(ls, key, value))
+}
+
+// Drop removes front-matter keys, in one write. A file with none of them is left
+// as it is.
+func (d Doc) Drop(keys ...string) error {
+	ls, err := d.read()
+	if err != nil || len(ls) == 0 || ls[0] != "---" {
+		return err
+	}
+	end := 1 + slices.Index(ls[1:], "---")
+	if end == 0 {
+		return nil
+	}
+	kept := slices.DeleteFunc(slices.Clone(ls[:end]), func(l string) bool {
+		key, _, _ := strings.Cut(l, ":")
+		return slices.Contains(keys, key)
+	})
+	if len(kept) == end {
+		return nil
+	}
+	return d.writeLines(append(kept, ls[end:]...))
 }
 
 // setKey is Set on a file's lines.

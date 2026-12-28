@@ -1,0 +1,436 @@
+package main
+
+import (
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
+)
+
+// An oldTask is a task as crew left it before the worker state machine ran any.
+type oldTask struct {
+	fields []string // its front matter
+	did    []did    // what its records say happened, oldest first
+}
+
+// A did is the records that one crew command wrote.
+type did struct {
+	by   string
+	what []Payload
+}
+
+var (
+	dispatched = did{"crew dispatch", []Payload{&StatusChanged{To: Working}}}
+	handedOff  = did{"crew hand-over", []Payload{&StatusChanged{To: PROpen}}}
+	// A followup with review rounds changes the status, and one with a note alone,
+	// or with a round for a worker that's still on others, doesn't.
+	roundsSent = did{"crew followup", []Payload{&StatusChanged{To: AddressingFeedback}, &FollowedUp{}}}
+	followed   = did{"crew followup", []Payload{&FollowedUp{}}}
+	sentBack   = did{"crew followup", []Payload{&StatusChanged{To: Working}, &FollowedUp{}}}
+	waits      = did{"crew set", []Payload{&StatusChanged{To: NeedsInput}}}
+)
+
+func round(n int, r Round) did {
+	r.Number, r.PR = n, "7"
+	return did{"crew feedback", []Payload{&r}}
+}
+
+func commentsRound(n int) did {
+	return round(n, Round{Comments: []UserComment{convo(fmt.Sprint(n), fmt.Sprintf("Comment %d.", n))}})
+}
+
+func redRound(n int) did {
+	return round(n, Round{RedCI: RedCI{Head: "abc1234", Checks: []string{"test"}}})
+}
+
+func baseRound(n int) did {
+	return round(n, Round{Conflict: BaseConflict{Base: "main", At: "def5678"}})
+}
+
+func reviewRound(n int) did { return round(n, Round{ReviewRequests: []string{"crew review"}}) }
+
+// askedAs asks a question of this kind.
+func askedAs(text string, kind QuestionKind) did {
+	asker := "worker"
+	if kind == QuestionCollaborator {
+		asker = "@sam"
+	}
+	return did{"crew ask", []Payload{&Question{Kind: kind, Asker: asker, For: "user", Text: text}}}
+}
+
+func asksUser(text string) did { return askedAs(text, QuestionWorker) }
+
+func userAnswers(text string) did {
+	return did{"crew answer", []Payload{&Answered{Question: text, Text: "Yes to " + text}}}
+}
+
+// write writes the task as id in project p, each of its commands a minute after the
+// one before. An answer's Question is the text of the question it's to.
+func (o oldTask) write(t *testing.T, c *Crew, id string) Task {
+	t.Helper()
+	task := reportTask(t, c, "p", id, false, append([]string{"project: p", "base: main", "branch: claude/" + id}, o.fields...)...)
+	ids := map[string]string{}
+	at := time.Now().Add(-24 * time.Hour).Truncate(time.Second)
+	var records []Record
+	for _, d := range o.did {
+		at = at.Add(time.Minute)
+		for _, what := range d.what {
+			r := newRecord(d.by, records)
+			r.At = at
+			if a, ok := what.(*Answered); ok {
+				what = &Answered{Question: ids[a.Question], Text: a.Text}
+			}
+			r.Payload = what
+			if q := r.Question(); q != nil {
+				ids[q.Text] = r.ID
+			}
+			records = append(records, r)
+		}
+	}
+	if len(records) > 0 {
+		if err := task.AddRecords(records...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return task
+}
+
+// beforeSteps sets project p's ledger to the format before tasks had steps.
+func beforeSteps(t *testing.T, c *Crew) {
+	t.Helper()
+	writeFile(t, c, "12\n", "projects", "p", "ledger-format")
+}
+
+// stepsOf are the task's stepped records, a line each: the move, the step, the round
+// it names, and for a task that waits, its question and the step it goes on to.
+func stepsOf(t *testing.T, task Task) []string {
+	t.Helper()
+	records, err := task.readRecords()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := []string{}
+	for _, r := range steppedInOrder(records) {
+		s := r.Stepped()
+		line := s.Move + " " + s.Step
+		if s.Round != 0 {
+			line += fmt.Sprintf(" round %d", s.Round)
+		}
+		step, err := s.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b, ok := step.(worker.Blocked); ok {
+			asked := slices.IndexFunc(records, func(r Record) bool { return r.ID == b.Question })
+			line += fmt.Sprintf(" on %q then %s", records[asked].Question().Text, b.Then.Name())
+		}
+		lines = append(lines, line)
+	}
+	return lines
+}
+
+// Each task gets the steps that bring it to where its work was, and the status the last
+// of them gives it. That includes which of its rounds it still has to take up, and
+// each question it still has to hear the answer of.
+func TestMigrateStepsPutsEachTaskWhereItsWorkWas(t *testing.T) {
+	const (
+		pr    = "pr: " + testPR
+		spike = "kind: spike"
+	)
+	sent := func(n int) string { return fmt.Sprintf("last_round_sent: %d", n) }
+	for name, c := range map[string]struct {
+		oldTask
+		steps  []string
+		status Status // the zero one for a task that gets no step
+	}{
+		"draft":     {oldTask{fields: []string{"status: draft"}}, nil, ""},
+		"ready":     {oldTask{fields: []string{"status: ready"}}, nil, ""},
+		"merged":    {oldTask{[]string{"status: merged", pr}, []did{dispatched, handedOff}}, nil, ""},
+		"abandoned": {oldTask{[]string{"status: abandoned"}, []did{dispatched}}, nil, ""},
+		"a dismissed spike": {oldTask{[]string{"status: done", spike}, []did{dispatched, {"crew dismiss", []Payload{&Dismissed{}}}}},
+			nil, ""},
+
+		"a done spike": {oldTask{[]string{"status: done", spike}, []did{dispatched}},
+			[]string{"migrate with-reader"}, Reported},
+		"working":                {oldTask{[]string{"status: working"}, []did{dispatched}}, []string{"migrate implementing"}, Working},
+		"working, a spike":       {oldTask{[]string{"status: working", spike}, []did{dispatched}}, []string{"migrate trying"}, Working},
+		"working, its PR open":   {oldTask{[]string{"status: working", pr}, []did{dispatched}}, []string{"migrate handing-over"}, Working},
+		"working, but it asked":  {oldTask{[]string{"status: working"}, []did{dispatched, asksUser("A?")}}, []string{"migrate implementing", `migrate blocked on "A?" then implementing`}, NeedsInput},
+		"working, a restack":     {oldTask{[]string{"status: working", pr, sent(1)}, []did{dispatched, handedOff, commentsRound(1), roundsSent, handedOff, sentBack}}, []string{"migrate with-user round 1"}, PROpen},
+		"working, a lead's note": {oldTask{[]string{"status: working", pr}, []did{dispatched, handedOff, sentBack}}, []string{"migrate with-user"}, PROpen},
+		"a question about a lead's note": {
+			oldTask{[]string{"status: needs-input", pr}, []did{dispatched, handedOff, sentBack, asksUser("A?"), waits}},
+			[]string{"migrate with-user", "migrate answering", `migrate blocked on "A?" then answering`}, NeedsInput},
+
+		"needs-input": {oldTask{[]string{"status: needs-input"}, []did{dispatched, asksUser("A?"), waits}},
+			[]string{"migrate implementing", `migrate blocked on "A?" then implementing`}, NeedsInput},
+		"needs-input, its PR open": {oldTask{[]string{"status: needs-input", pr}, []did{dispatched, asksUser("A?"), waits}},
+			[]string{"migrate implementing", `migrate blocked on "A?" then implementing`}, NeedsInput},
+		"needs-input, a spike": {oldTask{[]string{"status: needs-input", spike}, []did{dispatched, asksUser("A?"), waits}},
+			[]string{"migrate trying", `migrate blocked on "A?" then trying`}, NeedsInput},
+		"a split proposal": {oldTask{[]string{"status: needs-input"}, []did{dispatched, askedAs("Split it?", QuestionSplit), waits}},
+			[]string{"migrate implementing", `migrate blocked on "Split it?" then implementing`}, NeedsInput},
+		"two open questions": {oldTask{[]string{"status: needs-input"}, []did{dispatched, asksUser("A?"), asksUser("B?"), waits}},
+			[]string{"migrate implementing", `migrate blocked on "A?" then implementing`, `migrate blocked on "B?" then implementing`}, NeedsInput},
+		"the later of two answered": {oldTask{[]string{"status: needs-input"}, []did{dispatched, asksUser("A?"), asksUser("B?"), waits, userAnswers("B?")}},
+			[]string{"migrate implementing", `migrate blocked on "B?" then implementing`, `migrate blocked on "A?" then implementing`}, NeedsInput},
+		"every question answered": {oldTask{[]string{"status: needs-input"}, []did{dispatched, asksUser("A?"), waits, userAnswers("A?")}},
+			[]string{"migrate implementing", `migrate blocked on "A?" then implementing`, "Answered implementing"}, Working},
+		"an answer a session was sent": {
+			oldTask{[]string{"status: needs-input"}, []did{dispatched, asksUser("A?"), waits, userAnswers("A?"), sentBack, asksUser("B?"), waits}},
+			[]string{"migrate implementing", `migrate blocked on "B?" then implementing`}, NeedsInput},
+		"a collaborator's comment": {
+			oldTask{[]string{"status: working"}, []did{dispatched, askedAs("Why?", QuestionCollaborator)}},
+			[]string{"migrate implementing"}, Working},
+
+		"pr-open": {oldTask{[]string{"status: pr-open", pr, sent(1)}, []did{dispatched, handedOff, commentsRound(1), roundsSent, handedOff}},
+			[]string{"migrate with-user round 1"}, PROpen},
+		"pr-open, no change of status on record": {oldTask{[]string{"status: pr-open", pr}, nil}, []string{"migrate with-user"}, PROpen},
+		"pr-open, a round unsent": {
+			oldTask{[]string{"status: pr-open", pr, sent(1)}, []did{dispatched, handedOff, commentsRound(1), roundsSent, handedOff, commentsRound(2)}},
+			[]string{"migrate with-user round 1"}, PROpen},
+		"pr-open, marked for a question": {
+			oldTask{[]string{"status: needs-input", pr}, []did{dispatched, handedOff, askedAs("Why?", QuestionCollaborator), {"crew tick", waits.what}}},
+			[]string{"migrate with-user"}, PROpen},
+		"pr-open, marked for one since answered": {
+			oldTask{[]string{"status: needs-input", pr}, []did{dispatched, handedOff, asksUser("A?"), {"crew tick", waits.what}, userAnswers("A?")}},
+			[]string{"migrate with-user"}, PROpen},
+
+		"a round of comments": {oldTask{[]string{"status: addressing-feedback", pr, sent(1)}, []did{dispatched, handedOff, commentsRound(1), roundsSent}},
+			[]string{"migrate with-user"}, PROpen},
+		"a later round": {
+			oldTask{[]string{"status: addressing-feedback", pr, sent(2)}, []did{dispatched, handedOff, commentsRound(1), roundsSent, handedOff, commentsRound(2), roundsSent}},
+			[]string{"migrate with-user round 1"}, PROpen},
+		"a round, and one unsent": {
+			oldTask{[]string{"status: addressing-feedback", pr, sent(2)}, []did{dispatched, handedOff, commentsRound(1), roundsSent, handedOff, commentsRound(2), roundsSent, commentsRound(3)}},
+			[]string{"migrate with-user round 1"}, PROpen},
+		"rounds sent together": {
+			oldTask{[]string{"status: addressing-feedback", pr, sent(3)}, []did{dispatched, handedOff, commentsRound(1), roundsSent, handedOff, commentsRound(2), redRound(3), roundsSent}},
+			[]string{"migrate with-user round 1"}, PROpen},
+		"rounds sent in two followups": {
+			oldTask{[]string{"status: addressing-feedback", pr, sent(3)}, []did{dispatched, handedOff, commentsRound(1), roundsSent, handedOff, commentsRound(2), roundsSent, commentsRound(3), followed}},
+			[]string{"migrate with-user round 1"}, PROpen},
+		"a note after its rounds": {
+			oldTask{[]string{"status: addressing-feedback", pr, sent(3)}, []did{dispatched, handedOff, commentsRound(1), roundsSent, handedOff, commentsRound(2), commentsRound(3), roundsSent, followed}},
+			[]string{"migrate with-user round 1"}, PROpen},
+		// Round 2 came as round 1 was being sent. Its record is before the followup's,
+		// but the worker had only round 1 when it handed over.
+		"a round as another was sent": {
+			oldTask{[]string{"status: addressing-feedback", pr, sent(2)}, []did{dispatched, handedOff, commentsRound(1), commentsRound(2), roundsSent, handedOff, roundsSent}},
+			[]string{"migrate with-user round 1"}, PROpen},
+
+		"a question in a round of comments": {
+			oldTask{[]string{"status: needs-input", pr, sent(2)}, []did{dispatched, handedOff, commentsRound(1), roundsSent, handedOff, commentsRound(2), roundsSent, asksUser("A?"), waits}},
+			[]string{"migrate with-user round 1", "migrate answering round 2", `migrate blocked on "A?" then answering`}, NeedsInput},
+		"a question in a round, answered": {
+			oldTask{[]string{"status: needs-input", pr, sent(1)}, []did{dispatched, handedOff, commentsRound(1), roundsSent, asksUser("A?"), waits, userAnswers("A?")}},
+			[]string{"migrate with-user", "migrate answering round 1", `migrate blocked on "A?" then answering`, "Answered answering"}, AddressingFeedback},
+		"a question about red CI": {
+			oldTask{[]string{"status: needs-input", pr, sent(1)}, []did{dispatched, handedOff, redRound(1), roundsSent, asksUser("A?"), waits}},
+			[]string{"migrate with-user", "migrate fixing-ci round 1", `migrate blocked on "A?" then fixing-ci`}, NeedsInput},
+		// With no clone to find the conflict's commits in, the answer goes to a call of
+		// its own, and the conflict's round stays to be taken up.
+		"a question about a conflict, with no clone": {
+			oldTask{[]string{"status: needs-input", pr, sent(1)}, []did{dispatched, handedOff, baseRound(1), roundsSent, asksUser("A?"), waits}},
+			[]string{"migrate with-user", "migrate answering", `migrate blocked on "A?" then answering`}, NeedsInput},
+		"a question in a requested review": {
+			oldTask{[]string{"status: needs-input", pr, sent(1)}, []did{dispatched, handedOff, reviewRound(1), roundsSent, asksUser("A?"), waits}},
+			[]string{"migrate with-user", "migrate answering", `migrate blocked on "A?" then answering`}, NeedsInput},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := c.write(t, f.Crew, "001-a")
+			beforeSteps(t, f.Crew)
+			if err := f.migrateProjectSteps("p"); err != nil {
+				t.Fatal(err)
+			}
+			if got := stepsOf(t, task); !slices.Equal(got, c.steps) {
+				t.Errorf("the task's steps are\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(c.steps, "\n"))
+			}
+			if err := writeLedgerFormat(task.projectDir()); err != nil {
+				t.Fatal(err)
+			}
+			want := stepStatus{driven: c.status != "", status: c.status}
+			if got := task.stepStatus(); got != want {
+				t.Errorf("the task's status is %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
+// Every round an addressing-feedback task was sent since its hand-over is there for the
+// step that takes up its kind.
+func TestMigrateStepsLeavesEachKindOfRoundToItsStep(t *testing.T) {
+	for _, c := range []struct {
+		round did
+		step  worker.Step
+	}{
+		{commentsRound(2), worker.Answering{}},
+		{redRound(2), worker.FixingCI{}},
+		{baseRound(2), worker.MergingBase{}},
+		{reviewRound(2), worker.Reviewing{}},
+	} {
+		t.Run(c.step.Name(), func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			old := oldTask{[]string{"status: addressing-feedback", "pr: " + testPR, "last_round_sent: 2"},
+				[]did{dispatched, handedOff, commentsRound(1), roundsSent, handedOff, c.round, roundsSent}}
+			task := old.write(t, f.Crew, "001-a")
+			if err := f.migrateProjectSteps("p"); err != nil {
+				t.Fatal(err)
+			}
+			for _, step := range []worker.Step{worker.Answering{}, worker.FixingCI{}, worker.MergingBase{}, worker.Reviewing{}} {
+				want := 0
+				if step == c.step {
+					want = 2
+				}
+				if got := lastPending(recordsAfter(t, task, 0), step); got != want {
+					t.Errorf("the last round left for %s is %d, want %d", step.Name(), got, want)
+				}
+			}
+		})
+	}
+}
+
+// someOldTasks writes a ledger with tasks that M1 moves in different ways, and a
+// goal, each with every key it retires. The third was at work after its hand-over.
+func someOldTasks(t *testing.T) (*roundsHistory, []Task) {
+	t.Helper()
+	h := &roundsHistory{testCrew: newTestCrew(t, "git")}
+	keys := []string{"worker_job: w1", "worker_session: s1", "restack_sent: abc", "retarget_sent: main", "last_round_sent: 1", "interrupted: yes", "pr: " + testPR}
+	var tasks []Task
+	for i, o := range []oldTask{
+		{[]string{"status: addressing-feedback"}, []did{dispatched, handedOff, commentsRound(1), roundsSent}},
+		{[]string{"status: needs-input"}, []did{dispatched, handedOff, commentsRound(1), roundsSent, asksUser("A?"), asksUser("B?"), waits, userAnswers("A?"), userAnswers("B?")}},
+		{[]string{"status: working"}, []did{dispatched, handedOff, sentBack}},
+		{[]string{"status: draft"}, nil},
+		{[]string{"status: merged"}, []did{dispatched, handedOff}},
+	} {
+		o.fields = append(o.fields, keys...)
+		tasks = append(tasks, o.write(t, h.Crew, fmt.Sprintf("00%d-a", i+1)))
+	}
+	writeFile(t, h.Crew, "---\nid: 001-g\nstatus: active\ninterrupted: yes\nlead_job: g1\n---\n# G\n", "projects", "p", "goals", "001-g.md")
+	beforeSteps(t, h.Crew)
+	return h, tasks
+}
+
+const (
+	putOnSteps  = "p: put 3 task(s) on the step their work was at\n"
+	stoppedOnce = "p: an earlier crew migrate was stopped partway, so it may have told you of some of these already\n"
+	noteToSend  = "p: 003-a was at work after its hand-over, on a restack or on a note from its lead. crew goes on with a restack by itself. " +
+		"If it was a note, send it again: crew followup 003-a --note \"…\"\n"
+)
+
+// crew migrate drops the keys the steps retire from every task file, whatever its
+// status, and from no goal's. It names the task whose note may be lost. Doing it
+// again changes nothing.
+func TestMigrateStepsDropsTheRetiredKeysOnce(t *testing.T) {
+	h, tasks := someOldTasks(t)
+	goal := h.path("projects", "p", "goals", "001-g.md")
+	goalWas, err := os.ReadFile(goal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if said := h.mustRun(t, "migrate"); !strings.Contains(said, putOnSteps+noteToSend) {
+		t.Errorf("crew migrate said\n%s\nwant in it\n%s", said, putOnSteps+noteToSend)
+	}
+	for _, task := range tasks {
+		text, err := os.ReadFile(task.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range []string{"worker_job", "restack_sent", "retarget_sent", "last_round_sent", "interrupted"} {
+			if strings.Contains(string(text), "\n"+key+":") {
+				t.Errorf("%s still has %s", task.ID(), key)
+			}
+		}
+		if task.Get("worker_session") != "s1" || task.PR() != testPR {
+			t.Errorf("%s lost a key it keeps:\n%s", task.ID(), text)
+		}
+	}
+	if is, _ := os.ReadFile(goal); string(is) != string(goalWas) {
+		t.Errorf("the goal's file is now\n%s", is)
+	}
+
+	whole := filesIn(t, h.path("projects"))
+	if err := h.migrateProjectSteps("p"); err != nil {
+		t.Fatal(err)
+	}
+	if again := filesIn(t, h.path("projects")); !maps.Equal(again, whole) {
+		t.Errorf("a second run changed the ledger's files from\n%v\nto\n%v", whole, again)
+	}
+}
+
+// filesIn are the files under dir, each path with its text.
+func filesIn(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	files := map[string]string{}
+	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		text, err := os.ReadFile(path)
+		files[path] = string(text)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+// A crew migrate stopped at any of its writes, then run again, leaves the steps, the
+// files and the output of one that wasn't stopped. When the first may have named the
+// task whose note could be lost, the second says that it was stopped.
+func TestMigrateStepsAfterARunCutShort(t *testing.T) {
+	type result struct {
+		steps []string
+		files []string
+	}
+	left := func(t *testing.T, tasks []Task) (r result) {
+		for _, task := range tasks {
+			text, err := os.ReadFile(task.Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.steps, r.files = append(r.steps, strings.Join(stepsOf(t, task), "; ")), append(r.files, string(text))
+		}
+		return r
+	}
+	h, tasks := someOldTasks(t)
+	_, writes := h.stopAt(t, 0, "migrate")
+	whole := left(t, tasks)
+	// Three tasks' steps, five tasks' keys, and the format.
+	if writes != 9 {
+		t.Fatalf("a whole run made %d writes, want 9", writes)
+	}
+	for write := 1; write <= writes; write++ {
+		t.Run(fmt.Sprintf("stopped at write %d of %d", write, writes), func(t *testing.T) {
+			h, tasks := someOldTasks(t)
+			if err, _ := h.stopAt(t, write, "migrate"); err == nil {
+				t.Fatal("crew migrate didn't say it stopped")
+			}
+			want := putOnSteps
+			if write > 1 { // the first run put a task on its steps
+				want += stoppedOnce
+			}
+			want += noteToSend
+			if said := h.mustRun(t, "migrate"); !strings.Contains(said, want) {
+				t.Errorf("the second run said\n%s\nwant in it\n%s", said, want)
+			}
+			got := left(t, tasks)
+			if !slices.Equal(got.steps, whole.steps) {
+				t.Errorf("the tasks' steps are\n%s\nwant\n%s", strings.Join(got.steps, "\n"), strings.Join(whole.steps, "\n"))
+			}
+			if !slices.Equal(got.files, whole.files) {
+				t.Errorf("the tasks' files are\n%s\nwant\n%s", strings.Join(got.files, "\n"), strings.Join(whole.files, "\n"))
+			}
+		})
+	}
+}

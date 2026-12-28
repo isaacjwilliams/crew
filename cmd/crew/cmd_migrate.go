@@ -21,9 +21,10 @@ func init() {
 		usage:   `crew migrate`,
 		text: `Bring each project's ledger to this crew's format,
 moving what crew reads from task files (questions,
-decisions, user checks, …) into records, and
-dismissing the spikes already done; crew upgrade
-runs it`,
+decisions, user checks, …) into records,
+dismissing the spikes already done, and putting
+each task in flight on the step its work was at;
+crew upgrade runs it`,
 	})
 }
 
@@ -79,6 +80,10 @@ runs it`,
 // Format 12 records the worker's word on red CI that a round's CI line gives,
 // marked as crew ci-summary --not-the-branch marked it (migrateCICauses). It
 // leaves the lines as they are.
+//
+// Format 13 puts each task in flight on the step of the worker state machine
+// that its work was at, and drops the task keys that only the sessions before
+// the machine used (migrateSteps). It names each task that may have lost a note.
 func cmdMigrate(c *Crew, args []string) error {
 	if len(args) != 0 {
 		return usage("crew migrate")
@@ -279,6 +284,11 @@ func cmdMigrate(c *Crew, args []string) error {
 				words += n
 			}
 			fmt.Printf("%s: recorded %d word(s) on red CI from the review rounds' CI lines\n", p, words)
+		}
+		if have < 13 {
+			if err := c.migrateProjectSteps(p); err != nil {
+				return err
+			}
 		}
 		if err := writeLedgerFormat(pdir); err != nil {
 			return err
