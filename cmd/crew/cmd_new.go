@@ -386,7 +386,8 @@ holds the branch's own work as it is now, recorded
 as run unless it's a user check, and a high-risk
 task a security review recorded (crew
 record-security-review); a branch that touches
-SENSITIVE_PATHS makes it high risk. It then writes
+SENSITIVE_PATHS makes it high risk. The evidence
+repo must have every file published. It then writes
 the PR body recorded (crew pr-body), with the
 Evidence list from the evidence, or alone when the
 project's PR_CONVENTIONS is repo. Mark a spike done
@@ -574,9 +575,9 @@ func cmdCheckBase(c *Crew, args []string) error {
 // and automated review has run, while it's on for the task. At the first
 // hand-over, the branch and the PR are also where the task belongs
 // (refuseOffBase), and the automated review read the branch's own commits as
-// they are now (staleReview). It reads the branch and the PR first, before crew
-// hand-over takes the lock, so a slow network doesn't hold up other crew
-// commands. Once nothing refuses, crew hand-over writes the PR body (prBodyFor).
+// they are now (staleReview). It reads the branch and the PR first, and sends the
+// evidence repo what it lacks, before crew hand-over takes the lock, so a slow
+// network doesn't hold up other crew commands. Once nothing refuses, crew hand-over writes the PR body (prBodyFor).
 func handOverPR(c *Crew, t Task) (func() error, error) {
 	p, err := c.loadProject(t.Project())
 	if err != nil {
@@ -599,6 +600,11 @@ func handOverPR(c *Crew, t Task) (func() error, error) {
 	// in the refs a rebase is planned from.
 	if err := fetchForCheck(p.Repo()); err != nil {
 		return nil, err
+	}
+	// As the driver's hand-over does (evidenceOnOrigin), so a link on the PR opens. A worker
+	// waits here, so crew tick does a push that needs longer than crew evidence's.
+	if err := c.pushEvidence(p, evidenceLockWait, evidenceTalkTime); err != nil {
+		return nil, fail("links to %s's evidence don't all open yet: %v\nHand over again once its evidence repo has every file; crew tick keeps sending them", p.Name, err)
 	}
 	return func() error {
 		// Before the PR check: a worker whose parent merged can't open its PR on

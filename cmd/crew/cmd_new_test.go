@@ -271,6 +271,33 @@ func handOverReady(t *testing.T) (testCrew, Task) {
 	return f, task
 }
 
+// While the evidence repo lacks a file crew published, crew hand-over leaves the PR and the
+// task as they are. The next one, once the repo is back, sends it and hands over.
+func TestHandOverWaitsForTheEvidenceRepo(t *testing.T) {
+	f, task := handOverReady(t)
+	remote, clone := f.evidenceRepo(t)
+	f.setting(t, "EVIDENCE_REPO="+remote)
+	shot := clone.commit(testTask+": shot.png", "shot.png", "PNG")
+	was, status := f.fakes.gh.PRs[0].Body, task.Status()
+	cutOff(clone)
+
+	err := cmdHandOver(f.Crew, []string{testTask})
+	if err == nil || !strings.HasPrefix(err.Error(), "links to p's evidence don't all open yet: ") {
+		t.Errorf("hand-over with the evidence repo gone = %v, want it to say the links don't open yet", err)
+	}
+	if got := f.fakes.gh.PRs[0].Body; got != was || task.Status() != status {
+		t.Errorf("the refused hand-over left the PR body %q and the task %s, want %q and %s", got, task.Status(), was, status)
+	}
+
+	clone.git("remote", "set-url", "origin", remote)
+	if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
+		t.Fatalf("hand-over once the evidence repo is back: %v", err)
+	}
+	if !holds(remote, "main", shot) || task.Status() != PROpen {
+		t.Errorf("hand-over left the task %s; want it pr-open, and the evidence repo to hold %s", task.Status(), shot)
+	}
+}
+
 // While crew hand-over writes the PR body, another crew command takes the
 // ledger lock at once, and what it writes stays.
 func TestNoCrewCommandWaitsOnTheHandOversPRBody(t *testing.T) {
