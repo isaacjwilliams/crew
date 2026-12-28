@@ -109,35 +109,9 @@ func TestAskOnceReadsNoRecordsForNoQuestions(t *testing.T) {
 	}
 }
 
-// When claude agents can't list the sessions, crew review records the round
-// but can't tell whether the worker is free, so it sends nothing, saying why.
-func TestReviewSendsNothingWhileClaudeCantListTheSessions(t *testing.T) {
-	for _, b := range brokenListings {
-		t.Run(b.name, func(t *testing.T) {
-			f := newTestCrew(t, "git")
-			f.workers("done", false)
-			task := f.task(t, "status: pr-open", "pr: https://github.com/o/r/pull/7")
-			b.breaks(f.fakes)
-
-			said := watchTerminal(t)
-			err := cmdReview(f.Crew, []string{testTask})
-			out := said()
-			if err != nil {
-				t.Fatalf("review: %v", err)
-			}
-			if want := "crew: round 1 asks for another automated review; crew can't tell whether worker w1 is free, so it sent nothing: " + b.says + ". 'crew followup 001-task' sends it\n"; out != want {
-				t.Errorf("review said %q, want %q", out, want)
-			}
-			f.sessionsLeftAlone(t)
-			if st, rounds, sent := task.Status(), task.Get("review_rounds"), task.Get("last_round_sent"); st != PROpen || rounds != "1" || sent != "" {
-				t.Errorf("status %s, review_rounds %q, last_round_sent %q; want pr-open, 1 and none", st, rounds, sent)
-			}
-		})
-	}
-}
-
-// A session started for a driven task's round would work beside its driver's call.
-func TestSendBackAndReviewLeaveADrivenTasksRoundToItsDriver(t *testing.T) {
+// crew send-back and crew review start the task's driver on the round they write. A
+// paused project's waits for the first crew tick after the pause.
+func TestSendBackAndReviewStartTheDriverOnTheirRound(t *testing.T) {
 	for name, c := range map[string]struct {
 		args []string
 		what string
@@ -145,19 +119,51 @@ func TestSendBackAndReviewLeaveADrivenTasksRoundToItsDriver(t *testing.T) {
 		"send-back": {[]string{"send-back", testTask, "Split the migration out."}, "round 1 passes your words on"},
 		"review":    {[]string{"review", testTask}, "round 1 asks for another automated review"},
 	} {
-		t.Run(name, func(t *testing.T) {
-			f, task := withUser(t)
-			f.fakes.gh.Login = "me"
+		for at, when := range map[string]struct {
+			paused bool
+			says   string
+		}{
+			"handed over": {false, "its driver takes it on"},
+			"paused":      {true, "p is paused, so it waits until 'crew resume --project p' lets the work go on"},
+		} {
+			t.Run(name+", "+at, func(t *testing.T) {
+				f, task := withUser(t)
+				f.fakes.gh.Login = "me"
+				if when.paused {
+					pause(t, f, "p")
+				}
+				started := recordSteps(t)
 
-			out, err := runCrew(t, f.Crew, c.args...)
-			if want := c.what + "; its driver takes it on\n"; err != nil || !strings.HasSuffix(out, want) {
-				t.Errorf("crew %s said %q, %v; want %q", name, out, err, want)
-			}
-			f.sessionsLeftAlone(t)
-			if oldest, newest := roundsNotTakenUp(recordsAfter(t, task, 0)); oldest != 1 || newest != 1 {
-				t.Errorf("rounds %d to %d wait for the driver, want round 1", oldest, newest)
-			}
-		})
+				out, err := runCrew(t, f.Crew, c.args...)
+				if want := c.what + "; " + when.says + "\n"; err != nil || !strings.HasSuffix(out, want) {
+					t.Errorf("crew %s said %q, %v; want %q", name, out, err, want)
+				}
+				if when.paused {
+					f.wantNoDriverStarted(t, task)
+				} else {
+					waitUntil(t, "it started the driver", func() bool { return slices.Contains(started(), "drive "+task.Path) })
+				}
+				f.sessionsLeftAlone(t)
+				if oldest, newest := roundsNotTakenUp(recordsAfter(t, task, 0)); oldest != 1 || newest != 1 {
+					t.Errorf("rounds %d to %d wait for the driver, want round 1", oldest, newest)
+				}
+			})
+		}
+	}
+}
+
+// When crew can't have the driver take a round on, the round stays on record, and the
+// command warns of what stood in the way.
+func TestASendBackWhoseDriverCantStartKeepsItsRound(t *testing.T) {
+	f, task := withUser(t)
+	f.fakes.gh.Login = "me"
+	breakMCPServers(t, f)
+	crewPrints(t, f.Crew, "send-back", testTask, "Split the migration out.")
+	if warned := strings.Join(f.warnings, "\n"); !strings.Contains(warned, "is on record") || !strings.Contains(warned, "${SECRET_KEY} isn't set") {
+		t.Errorf("crew send-back warned %q, want that the round is on record, and why its driver can't start", warned)
+	}
+	if oldest, newest := roundsNotTakenUp(recordsAfter(t, task, 0)); oldest != 1 || newest != 1 {
+		t.Errorf("rounds %d to %d wait for the driver, want round 1", oldest, newest)
 	}
 }
 
