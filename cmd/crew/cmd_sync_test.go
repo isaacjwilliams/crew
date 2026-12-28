@@ -52,7 +52,7 @@ func TestSyncMarksAMergedPRsTaskMerged(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.task(t, "status: pr-open", "pr: "+testPR)
 	merged := prOpen()
-	merged.State = "MERGED"
+	merged.State, merged.MergeCommit = "MERGED", "aaa1111"
 	f.fakes.gh.PRs = []fakePR{merged}
 	out := f.sync(t)
 	if want := "001-task: merged (run 'crew cleanup 001-task')"; !strings.Contains(out, want) {
@@ -60,6 +60,9 @@ func TestSyncMarksAMergedPRsTaskMerged(t *testing.T) {
 	}
 	if task.Status() != Merged || task.Get("pr_state") != "merged" || lastLog(task) != "PR merged" {
 		t.Errorf("the task is %s, its PR %q, its Log ending %q; want merged, merged and PR merged", task.Status(), task.Get("pr_state"), lastLog(task))
+	}
+	if got := mergedAs(task); got != merged.MergeCommit {
+		t.Errorf("the merge on record is the commit %q, want %q", got, merged.MergeCommit)
 	}
 }
 
