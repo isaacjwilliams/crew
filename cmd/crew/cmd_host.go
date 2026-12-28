@@ -3,6 +3,7 @@ package main
 // Which machine runs the crew (crew host), and the person's own crew (crew setup).
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -292,11 +293,16 @@ func (c *Crew) refuseUnpushed(force bool) error {
 	return nil
 }
 
-// unpushedWork says what origin never got of t's branch here, or nothing. crew never
-// pushes a spike's branch, or that of a task that's over.
+// unpushedWork says what origin never got of t's work here, or nothing. The next host
+// takes the task's branch from origin's branch of that name, so work that only another of
+// origin's branches holds counts too. crew never pushes a spike's branch, or that of a task
+// that's over.
 func unpushedWork(p *Project, t Task) string {
 	if t.Status().Finished() || t.Kind() == KindSpike || t.Branch() == "" {
 		return ""
+	}
+	if why := workOffBranch(p, t); why != "" {
+		return why
 	}
 	here, there, err := tips(p.Repo(), t.Branch())
 	if err != nil {
@@ -309,8 +315,9 @@ func unpushedWork(p *Project, t Task) string {
 		}
 		return fmt.Sprintf("its branch is gone from origin, and nothing on record shows that origin held it at %s", shortSHA(here))
 	}
-	// Commits that any of origin's branches holds aren't lost.
-	lacks, err := git(p.Repo(), "rev-list", "--count", here, "--not", "--remotes=origin")
+	// A branch origin never had holds work once it has a commit of its own.
+	from := cmp.Or(there, startOn(t, cmp.Or(t.Base(), p.DefaultBranch()), p.Repo()))
+	lacks, err := git(p.Repo(), "rev-list", "--count", here, "^"+from)
 	switch {
 	case err != nil:
 		return "crew can't tell what origin lacks of its branch: " + err.Error()
@@ -320,6 +327,28 @@ func unpushedWork(p *Project, t Task) string {
 		return "its branch was never pushed"
 	}
 	return lacks + " commit(s) not pushed"
+}
+
+// workOffBranch says what t's worktree has checked out that neither its branch nor origin
+// holds, or nothing. A restack that was stopped partway leaves such commits: git rebases with
+// no branch checked out.
+func workOffBranch(p *Project, t Task) string {
+	wt := p.worktreeOf(t)
+	if wt == "" {
+		return ""
+	}
+	held := []string{"--remotes=origin"}
+	if hasBranch(wt, t.Branch()) {
+		held = append(held, "refs/heads/"+t.Branch())
+	}
+	lacks, err := git(wt, append([]string{"rev-list", "--count", "HEAD", "--not"}, held...)...)
+	switch {
+	case err != nil:
+		return "crew can't tell what its worktree has checked out: " + err.Error()
+	case lacks == "0":
+		return ""
+	}
+	return lacks + " commit(s) in its worktree that neither its branch nor origin holds"
 }
 
 func init() {

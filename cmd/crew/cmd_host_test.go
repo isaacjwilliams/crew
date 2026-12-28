@@ -153,6 +153,20 @@ func TestHostDownRefusesForWorkOriginNeverGot(t *testing.T) {
 		gitRepo{t, task.Worktree()}.git("branch", "--unset-upstream")
 		return f, task
 	}
+	// onABackup is a task whose worktree's commit only origin's branch "backup" holds.
+	onABackup := func(made makesTask) makesTask {
+		return func(t *testing.T) (testCrew, Task) {
+			f, task := withACommit(made)(t)
+			gitRepo{t, task.Worktree()}.git("push", "-q", "origin", "HEAD:refs/heads/backup")
+			gitRepo{t, f.repo}.git("fetch", "-q", "origin")
+			return f, task
+		}
+	}
+	detached := func(t *testing.T) (testCrew, Task) {
+		f, task := withUser(t)
+		gitRepo{t, task.Worktree()}.git("checkout", "-q", "--detach")
+		return f, task
+	}
 	for name, c := range map[string]struct {
 		task makesTask
 		want string // why host down refuses for the task, or nothing
@@ -164,7 +178,11 @@ func TestHostDownRefusesForWorkOriginNeverGot(t *testing.T) {
 			f.losesItsFolder(t)
 			return f, task
 		}, "1 commit(s) not pushed"},
-		"a branch never pushed": {deleted(withACommit(atStep(worker.Observing{}))), "its branch was never pushed"},
+		"a commit that only another branch of origin's holds": {onABackup(withUser), "1 commit(s) not pushed"},
+		"a detached commit":                            {withACommit(detached), "1 commit(s) in its worktree that neither its branch nor origin holds"},
+		"a detached worktree, with nothing of its own": {detached, nothing},
+		"a branch never pushed":                        {deleted(withACommit(atStep(worker.Observing{}))), "its branch was never pushed"},
+		"a branch never pushed, whose commits another branch of origin's holds": {onABackup(deleted(atStep(worker.Observing{}))), "its branch was never pushed"},
 		"a spike's commit": {func(t *testing.T) (testCrew, Task) {
 			f, task := withACommit(atStep(worker.Trying{}))(t)
 			f.set(t, task, "kind", "spike")
