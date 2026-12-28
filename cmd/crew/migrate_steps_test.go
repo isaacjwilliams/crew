@@ -333,7 +333,7 @@ const (
 	putOnSteps  = "p: put 3 task(s) on the step their work was at\n"
 	stoppedOnce = "p: an earlier crew migrate was stopped partway, so it may have told you of some of these already\n"
 	notesToSend = "p: at work after their hand-over, and perhaps on a note from their lead: 001-a, 002-a, 003-a. crew goes on with a restack or a review round by itself, but doesn't send a note again. " +
-		"A task's Log (crew show <task>) has the notes it was sent: if one came since its hand-over, send it again with crew followup <task> --note \"…\"\n"
+		"A note crew followup sent is in the task's Log (crew show <task>), but one sent with SendMessage or typed in its session isn't. Send any that came since its hand-over again: crew followup <task> --note \"…\"\n"
 )
 
 // A task is named as one that may have lost a note only when it was at work after a

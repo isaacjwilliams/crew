@@ -73,7 +73,8 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 	}
 	defer held.Close()
 	d := driver{Crew: c, task: t, agent: a, prompt: prompt}
-	// Before anything that works in the worktree or moves the branch.
+	// Before anything that works in the worktree or moves the branch, taking orders
+	// included. A command sent meanwhile is told that the driver doesn't answer.
 	if err := d.closeOldSession(); err != nil {
 		return err
 	}

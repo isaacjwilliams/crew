@@ -59,7 +59,7 @@ func (c *Crew) migrateProjectSteps(p string) error {
 		fmt.Printf("%s: an earlier crew migrate was stopped partway, so it may have told you of some of these already\n", p)
 	}
 	if len(mayHaveLostNote) > 0 {
-		fmt.Printf("%s: at work after their hand-over, and perhaps on a note from their lead: %s. crew goes on with a restack or a review round by itself, but doesn't send a note again. A task's Log (crew show <task>) has the notes it was sent: if one came since its hand-over, send it again with crew followup <task> --note \"…\"\n",
+		fmt.Printf("%s: at work after their hand-over, and perhaps on a note from their lead: %s. crew goes on with a restack or a review round by itself, but doesn't send a note again. A note crew followup sent is in the task's Log (crew show <task>), but one sent with SendMessage or typed in its session isn't. Send any that came since its hand-over again: crew followup <task> --note \"…\"\n",
 			p, strings.Join(mayHaveLostNote, ", "))
 	}
 	return nil
