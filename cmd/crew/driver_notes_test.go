@@ -684,8 +684,8 @@ func TestANoteThatWaitsAtTheHandOverStartsARound(t *testing.T) {
 	wantNotes(t, task, "waits", "taken in by 1")
 }
 
-// A fresh call that picks up review rounds is told the note after the words that
-// agents/implementer.md matches (TestTheRoundsTextOpensWithTheWordsTheProfileMatches).
+// A fresh call that picks up review rounds is told of the rounds first, then the
+// note, then its step.
 func TestAFreshCallIsToldOfTheRoundsBeforeTheNote(t *testing.T) {
 	f, task, _ := withUserTask(t)
 	commented(t, task, 1, convo("5", "Rename it."))
