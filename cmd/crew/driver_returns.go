@@ -34,6 +34,7 @@ type returned struct {
 	next    func(driver) (stepMove, []Payload, error)
 	asks    *resultQuestion // in place of next, for a result that has crew ask a question
 	prBody  string          // the new body its result gives the open PR, or "" for none
+	onto    worker.Commit   // the base's commit a settled restack moved the branch onto, or ""
 	commits []worker.Commit // every commit its result names
 	// stepCheck is the step's own check of the result, nil when it has none or crew
 	// can't read the return. Its records are the task's, with this call's end as

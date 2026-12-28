@@ -16,6 +16,8 @@ type returnsBody struct {
 	turn func(body string) string
 	// gathers is whether the call gathers evidence, so it's made only when some isn't kept.
 	gathers bool
+	// then are the turns of the calls between that one and the hand-over.
+	then []func() string
 }
 
 // returningBodies are the ways a call comes to return a new body.
@@ -203,42 +205,57 @@ func TestCheckNewBody(t *testing.T) {
 
 // The length crew judges is that of the body the next hand-over sends GitHub: with the
 // evidence returned beside it, and what no review has read once the call's work is in.
+// That's the task's own work alone: a restack's new base may bring commits too.
 func TestANewBodyMayBeAsLongAsGitHubTakes(t *testing.T) {
 	for name, c := range map[string]struct {
 		way, conventions string
 		holds            string // what crew adds to the body, besides its own line
+		reviewed         bool   // whether a review had read the branch as it was
 	}{
-		"evidence returned beside it":   {"an evidence run", "crew", "go test -run Page: ok"},
-		"a fix no review has read":      {"a review fix", "crew", "[nitpick] Pages are small"},
-		"the repo's own PR conventions": {"an evidence run", "repo", ""},
+		"evidence returned beside it":    {way: "an evidence run", conventions: "crew", holds: "go test -run Page: ok"},
+		"a fix no review has read":       {way: "a review fix", conventions: "crew", holds: "[nitpick] Pages are small"},
+		"a restack a review came before": {way: "a settled restack", conventions: "crew", reviewed: true},
+		"the repo's own PR conventions":  {way: "an evidence run", conventions: "repo"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			comesToIt := func() returnsBody {
+			comesToIt := func(t *testing.T) returnsBody {
 				s := returningBodies[c.way](t)
 				s.f.setting(t, "PR_CONVENTIONS="+c.conventions)
 				if !s.gathers {
 					s.f.keepsItsEvidence(t, s.task)
 				}
+				if c.reviewed {
+					ranReviews(t, s.task, gitRepo{t, s.f.worktree()}, 1)
+					s.then = append(s.then, replies(returning(verdict(false))))
+				}
 				return s
 			}
-			sent := func(body string) string {
-				s := comesToIt()
-				s.f.driveTurns(t, s.task, takingTurns(t, func() string { return s.turn(body) }))
+			sent := func(t *testing.T, body string) string {
+				s := comesToIt(t)
+				turns := append([]func() string{func() string { return s.turn(body) }}, s.then...)
+				s.f.driveTurns(t, s.task, takingTurns(t, turns...))
 				return s.f.fakes.gh.PRs[0].Body
 			}
-			short := sent("é")
-			if !strings.Contains(short, c.holds) {
-				t.Fatalf("the PR's body is\n%s\nwant it to hold %q", short, c.holds)
-			}
-			longest := strings.Repeat("é", 65536-utf8.RuneCountInString(short)+1)
-
-			if got := utf8.RuneCountInString(sent(longest)); got != 65536 {
-				t.Errorf("the longest body GitHub takes leaves the PR's at %d characters, want 65536", got)
-			}
-			want := "with what crew adds to it, the PR's new body (pr_body) makes a body 65537 characters long, and GitHub takes 65536: shorten it, or ask a question when the recorded evidence leaves it too little room"
-			if got := comesToIt().refusedFor(t, longest+"é"); got != want {
-				t.Errorf("crew refused one character more for %q, want %q", got, want)
-			}
+			// Each task is made in a test of its own, since a stack is made in one place.
+			var longest string
+			t.Run("a short one", func(t *testing.T) {
+				short := sent(t, "é")
+				if !strings.Contains(short, c.holds) {
+					t.Fatalf("the PR's body is\n%s\nwant it to hold %q", short, c.holds)
+				}
+				longest = strings.Repeat("é", 65536-utf8.RuneCountInString(short)+1)
+			})
+			t.Run("the longest", func(t *testing.T) {
+				if got := utf8.RuneCountInString(sent(t, longest)); got != 65536 {
+					t.Errorf("the longest body GitHub takes leaves the PR's at %d characters, want 65536", got)
+				}
+			})
+			t.Run("one character more", func(t *testing.T) {
+				want := "with what crew adds to it, the PR's new body (pr_body) makes a body 65537 characters long, and GitHub takes 65536: shorten it, or ask a question when the recorded evidence leaves it too little room"
+				if got := comesToIt(t).refusedFor(t, longest+"é"); got != want {
+					t.Errorf("crew refused it for %q, want %q", got, want)
+				}
+			})
 		})
 	}
 }

@@ -88,11 +88,15 @@ func (d driver) checkNewBodyFits(records []Record, ended CallEnded, got returned
 		r.Payload = payload
 		records = append(records, r)
 	}
-	unread, err := unreadIn(d.task, records)
+	p, err := d.ledgerProject(d.task.Project())
 	if err != nil {
 		return err
 	}
-	p, err := d.ledgerProject(d.task.Project())
+	var starts []string
+	if got.onto != "" { // recordResolved records it only once the return is taken
+		starts = append(starts, d.branches(p.Name).startFrom(d.task, string(got.onto), p.Repo()))
+	}
+	unread, err := unreadIn(d.task, records, starts...)
 	if err != nil {
 		return err
 	}
