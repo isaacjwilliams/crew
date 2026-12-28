@@ -621,6 +621,8 @@ While a project is paused, nothing starts a session for it: `crew tick` sends it
 
 Nothing is lost: worktrees, branches and conversations stay. When crew stops a session, it also ends what that session left running in the background in its worktree, such as a dev server or a Codex review, as cleanup does; `--force` does that for sessions that had already closed, too. A background subagent the session started may still run on: Claude Code carries those over to the session's next process. After `crew resume`, the next tick tells each interrupted worker and goal lead to carry on from its Log.
 
+A usage limit can hold a project too. When a worker reaches one and Claude Code doesn't say when it lifts, crew starts no more workers for that project, and its line in `crew status` says `held for a usage limit with no lift time (crew resume --project <p>)`. Once you have usage again, run `crew resume --project <p>` to lift the hold.
+
 ### After merging
 
 `crew tick` notices the merge and cleans up. By hand:
