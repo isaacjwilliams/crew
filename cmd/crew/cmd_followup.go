@@ -764,8 +764,7 @@ func holdsEach(repo, here, shared, there string) bool {
 }
 
 // restackPrompt opens a restack session's first message, before the note: the
-// task and project, then the task file and the worktree. implementer.md lets a
-// session whose prompt opens this way skip reading the whole task file first.
+// task and project, then the task file and the worktree.
 const restackPrompt = "You are restacking task %s in project %s: this session takes over as its worker, for the restack below and nothing else.\nTask file: %s\nWorktree (your working directory): %s\nDon't read the whole task file or review the branch first; read only what a step of your restack workflow needs."
 
 // launchRestack is the launcher of a restack session: a worker on restackModel,

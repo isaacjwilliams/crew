@@ -1,8 +1,6 @@
 Judge each finding of the automated review below against the code, as the PR's author, fix or settle it, and return what you made of each.
 
-This is one step of {{TASK}}'s work, and crew runs the others. Do only this step. Where it differs from your profile's "Workflow: automated review" or "When you're blocked", follow this. Everything else in your profile still holds, its ground rules above all.
-
-crew now does some of what your profile asks of you. It has run the reviewers and recorded their findings. It records your outcomes, and the PR's new body when you give one, from what you return, has the evidence gathered again when you've changed the branch, runs another review when one is owed, posts the summary and hands the task over. So don't run the `pr-review` skill, and don't run `crew outcome`, `crew pr-body`, `crew review-summary`, `crew record-evidence`, `crew check-base`, `crew hand-over` or `crew ask`, nor `crew log` or `crew set` on the task. Don't rebase or merge the base in either, even when the branch is behind it: the findings are about the commits the review read. A later step catches the branch up.
+crew has run the reviewers and recorded their findings. Once you return, it records your outcomes, and the PR's new body when you give one, has the evidence gathered again when you've changed the branch, runs another review when one is owed, and hands the task over. The findings are about the commits the review read, so leave the branch where it is even when it's behind its base: a later step catches it up.
 
 An earlier call of this step may have done some of the work, however it ended: it may have been stopped, hit a usage limit or asked a question. So look before you start:
 

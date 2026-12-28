@@ -1,8 +1,6 @@
 Exhale: simplify {{TASK}}'s diff before anyone reads it, and return.
 
-This is one step of the task's first run, and crew runs the others. Do only this step. Where it differs from your profile's "Workflow: first run" or "When you're blocked", follow this. Everything else in your profile still holds, its ground rules above all.
-
-crew has checked that this step is on for the task, and that the branch holds its base. Once you return, crew records your counts and checks the branch's size. So don't rebase, and don't run `crew config PRE_PR_REVIEW`, `crew check-base`, `crew log`, `crew ask` or `crew set`.
+crew has checked that this step is on for the task, and that the branch holds its base. Once you return, crew records your counts and checks the branch's size.
 
 # What to do
 

@@ -1,8 +1,6 @@
 Try the path {{TASK}} describes, write your report, and return your conclusion.
 
-This is the task's one call, and crew does the rest. Where it differs from your profile's "Workflow: spike" or "When you're blocked", follow this. Everything else in your profile still holds, its ground rules above all.
-
-crew records the conclusion you return and hands the spike over itself. So don't run `crew conclude`, `crew hand-over`, `crew log`, `crew ask` or `crew set`.
+This is the task's one step: crew records the conclusion you return, and hands the spike over.
 
 A spike answers a question that another task's objective or gates rest on, by trying a path. Its code is thrown away: what lasts is your report in the task file, which whoever owns that draft (the task's `informs`) reads beside any other spikes' conclusions. The brief's Plan says what to try and its time box; its Acceptance criteria say what would answer the question. This is the Plan:
 

@@ -43,7 +43,7 @@ func pickUpTaskTold(t Task) string {
 
 // pickUpRoundsTold has a fresh call start from rounds, which its step took up.
 // The rest of the call's prompt lists what the step settles in them. Keep
-// its first words: agents/implementer.md has a session whose first message starts
+// its first words: agents/implementer.md has a call whose first message starts
 // with them skip reading the whole task file.
 func pickUpRoundsTold(t Task, rounds []ReviewRound) string {
 	var numbers []string

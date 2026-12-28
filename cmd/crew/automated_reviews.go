@@ -607,17 +607,15 @@ func readOutcomeWords(text string) FindingOutcome {
 // review left for the user, before that review's number.
 const stillOpenFromReview = string(OutcomeLeftForUser) + ": still open from review"
 
-// fixedInDescription starts the outcome of a fix to the PR's description, as
-// implementer.md's "Workflow: automated review" step 2 words it.
+// fixedInDescription starts the outcome of a fix to the PR's description.
 const fixedInDescription = string(OutcomeFixed) + " in the PR description"
 
 // Clean is the rule for a review that ends a pass: the Claude reviewer reported,
 // and the worker fixed nothing at must fix or should fix for it, except in tests alone
 // or in the PR's description. The worker says which fixes were in tests alone.
 //
-// A worker that records its outcomes with crew outcome can't set InTests, so for it any
-// such commit needs another review, as implementer.md's "Workflow: automated review"
-// step 3 says.
+// An outcome recorded with crew outcome can't set InTests, so any commit it names needs
+// another review.
 func (r AutomatedReview) Clean() bool {
 	return r.ClaudeReported() && !slices.ContainsFunc(r.fixedMustOrShouldFix(), func(f Finding) bool { return !f.Outcome.InTests })
 }

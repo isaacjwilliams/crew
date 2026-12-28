@@ -351,43 +351,6 @@ func TestSkillRecordsAReviewAgainAfterAStop(t *testing.T) {
 	}
 }
 
-// workerCommand is a crew command implementer.md has the worker record a
-// finding's outcome, or the user's decision on it, with.
-var workerCommand = regexp.MustCompile("`(crew (outcome|user-decided(?: --undo)?) [^`]*)`")
-
-// What implementer.md's resume rests on: crew show lists a review whose
-// findings aren't all recorded, which the skill records again before any
-// outcome (crew outcome refuses one until then), a finding with no outcome yet,
-// and the decision recorded on it, and the worker compares that with the
-// user's. resumeStep is the rule for a finding.
-var (
-	resumesAReview   = "a review `crew show <task>` lists with findings `not recorded yet` needs step 8 of the `pr-review` skill again, before any outcome"
-	resumesAnOutcome = "a finding listed with `no outcome yet` needs step 2"
-	resumesADecision = "a finding whose `the user decided` line in `crew show <task>` isn't the user's latest decision on it (for a repeat `still open from review <N>`, on the finding it's still open from) needs"
-)
-
-// A worker's step, as implementer.md has it: an outcome or a decision for a
-// finding, given as REVIEW.FINDING.
-type workerStep struct{ command, finding, value string }
-
-// recordAsWorker runs the step with implementer.md's command, as written
-// there.
-func recordAsWorker(t *testing.T, c *Crew, s workerStep) {
-	t.Helper()
-	var template string
-	for _, m := range workerCommand.FindAllStringSubmatch(implementerMD(t), -1) {
-		if m[2] == s.command {
-			template = m[1]
-			break
-		}
-	}
-	if template == "" {
-		t.Fatalf("implementer.md gives no crew %s command", s.command)
-	}
-	crewPrints(t, c, quotedWords(strings.TrimPrefix(template, "crew "), map[string]string{
-		"<task>": testTask, "<N>.<k>": s.finding, "<outcome>": s.value, "<their decision>": s.value})...)
-}
-
 // decisionFacts is what crew decides from a task's reviews: the merge check's
 // count of findings left for the user, and the automated-review stats.
 func decisionFacts(t *testing.T, task Task) string {
@@ -400,12 +363,13 @@ func decisionFacts(t *testing.T, task Task) string {
 		awaitingUser(recordedOf(t, task)), s.reviews, s.cleanAfter, s.fixed, s.setAside, s.leftForUser)
 }
 
-// Two reviews as the skill records them, and the worker's outcomes for them:
-// one fixed, one set aside, and a finding left for the user whose repeat is
-// still open in the newest review, beside a new one left for the user there.
-// TestReviewsRecordedThroughCrewReadBack has every kind of outcome.
-func reviewsForTheWorker(t *testing.T, f testCrew, c []string) []workerStep {
-	t.Helper()
+// Two reviews' outcomes and the user's decisions: the merge check counts the
+// newest review's findings left for the user, and drops one once the user's
+// decision on it is recorded; stats count what automated review couldn't
+// settle on its own, decided or not. TestReviewsRecordedThroughCrewReadBack has
+// every kind of outcome.
+func TestOutcomesAndDecisionsSettleFindings(t *testing.T) {
+	f, task, c := reviewCrew(t)
 	recordAsSkill(t, f.Crew, skillReview{1, c[0], c[1], c[0], []skillFinding{
 		{"must fix", "a", ""},
 		{"disputed", "b", ""},
@@ -415,148 +379,24 @@ func reviewsForTheWorker(t *testing.T, f testCrew, c []string) []workerStep {
 		{"disputed", "b", ""},
 		{"must fix", "h", "--flipped"},
 	}}, -1)
-	return []workerStep{
-		{"outcome", "1.1", "fixed in " + c[3]},
-		{"outcome", "1.2", "left for the user"},
-		{"outcome", "1.3", "not a defect: `g.go:3` checks it first"},
-		{"outcome", "2.1", "left for the user: still open from review 1"},
-		{"outcome", "2.2", "left for the user: verdict changed since review 1"},
-	}
-}
-
-// The user decides finding 1.2, left for them, and so its repeat 2.1 in the
-// newest review: implementer.md has the worker record it on both.
-var userDecidesB = []workerStep{{"user-decided", "1.2", "no change"}, {"user-decided", "2.1", "no change"}}
-
-// Outcomes and decisions recorded as implementer.md says: the merge check
-// counts the newest review's findings left for the user, and drops one once
-// the user's decision on it is recorded; stats count what automated review
-// couldn't settle on its own, decided or not.
-func TestWorkerRecordsOutcomesAndDecisions(t *testing.T) {
-	f, task, c := reviewCrew(t)
-	steps := reviewsForTheWorker(t, f, c)
-	for _, s := range steps {
-		recordAsWorker(t, f.Crew, s)
+	for _, o := range []struct{ finding, outcome string }{
+		{"1.1", "fixed in " + c[3]},
+		{"1.2", "left for the user"},
+		{"1.3", "not a defect: `g.go:3` checks it first"},
+		{"2.1", "left for the user: still open from review 1"},
+		{"2.2", "left for the user: verdict changed since review 1"},
+	} {
+		crewPrints(t, f.Crew, "outcome", testTask, o.finding, o.outcome)
 	}
 	stats := "stats: 2 reviews, clean after 2, 1 fixed, 2 set aside, 2 left for the user"
 	if got, want := decisionFacts(t, task), "merge check: 2 left for the user; "+stats; got != want {
 		t.Errorf("with every outcome, crew decides %q, want %q", got, want)
 	}
-	for _, s := range userDecidesB {
-		recordAsWorker(t, f.Crew, s)
+	// The user decides b, left for them in review 1 and still open in review 2.
+	for _, finding := range []string{"1.2", "2.1"} {
+		crewPrints(t, f.Crew, "user-decided", testTask, finding, "no change")
 	}
 	if got, want := decisionFacts(t, task), "merge check: 1 left for the user; "+stats; got != want {
 		t.Errorf("once the user decided b, crew decides %q, want %q", got, want)
-	}
-}
-
-// A worker stopped before a record resumes from crew show alone, as
-// implementer.md's resume rule says: a finding with no outcome yet needs its
-// outcome, and one whose decision isn't the user's latest needs that decision,
-// or the one there taken back. A repeat still open from an earlier finding
-// takes the user's decision on that finding, so the worker records it on both.
-// That holds for first records and for the user's change of mind and a
-// decision taken back. Each stop is one the rule finds, and once resumed, the
-// finding is recorded as wanted.
-func TestWorkerRecordsAgainAfterAStop(t *testing.T) {
-	f, task, c := reviewCrew(t)
-	md := implementerMD(t)
-	for _, rule := range []string{resumesAReview, resumesAnOutcome, resumesADecision} {
-		if !strings.Contains(md, rule) {
-			t.Errorf("implementer.md's resume rule doesn't say %q", rule)
-		}
-	}
-	// The user made no decision on 1.1: the worker records one there by mistake.
-	mistake := workerStep{"user-decided", "1.1", "take it"}
-	steps := slices.Concat(reviewsForTheWorker(t, f, c), userDecidesB, []workerStep{
-		{"user-decided", "1.2", "take it"}, // the user's change of mind,
-		{"user-decided", "2.1", "take it"}, // and on 2.1, still open from 1.2
-		mistake,
-		{"user-decided --undo", "1.1", ""}, // and taken back
-		{"user-decided", "2.2", "keep it"}, // the user's decision on a flipped finding
-	})
-	outcomes, decisions := map[string]string{}, map[string]string{}
-	for i, s := range steps {
-		if s == mistake {
-			recordAsWorker(t, f.Crew, s)
-			continue
-		}
-		if s.command == "outcome" {
-			outcomes[s.finding] = s.value
-		} else {
-			decisions[s.finding] = s.value
-		}
-		w := wanted{outcomes[s.finding], decisions[s.finding]}
-		resumed := 0
-		for ; ; resumed++ {
-			next, ok := resumeStep(s.finding, shownFinding(t, task, s.finding), w)
-			if !ok {
-				break
-			}
-			if resumed == 2 {
-				t.Fatalf("step %d: resuming %s still needs crew %s after two steps", i+1, s.finding, next.command)
-			}
-			recordAsWorker(t, f.Crew, next)
-		}
-		if resumed == 0 {
-			t.Errorf("step %d: stopped before recording %s's %s, the resume rule passes over it", i+1, s.finding, s.command)
-		}
-		if got := shownFinding(t, task, s.finding); got != w {
-			t.Errorf("step %d: crew show lists %s with %+v, want %+v", i+1, s.finding, got, w)
-		}
-	}
-}
-
-// wanted is how a finding stands: its outcome, and the user's latest decision
-// on it, if any.
-type wanted struct{ outcome, decision string }
-
-// shownFinding is how crew show lists finding REVIEW.FINDING: its outcome,
-// empty when it has none yet, and the user's decision.
-func shownFinding(t *testing.T, task Task, finding string) wanted {
-	t.Helper()
-	records, err := task.Records()
-	if err != nil {
-		t.Fatal(err)
-	}
-	lines := reviewLines(reviewRecords(records))
-	for i, line := range lines {
-		rest, ok := strings.CutPrefix(line, "  - "+finding+" [")
-		if !ok {
-			continue
-		}
-		// After the severity, which may hold ": ", comes "<title>: <outcome>".
-		_, rest, _ = strings.Cut(rest, "] ")
-		_, outcome, _ := strings.Cut(rest, ": ")
-		if outcome == "no outcome yet" {
-			outcome = ""
-		}
-		var decision string
-		if i+1 < len(lines) {
-			decision, _ = strings.CutPrefix(lines[i+1], "    - the user decided: ")
-			if decision == lines[i+1] {
-				decision = ""
-			}
-		}
-		return wanted{outcome, decision}
-	}
-	t.Fatalf("crew show lists no finding %s", finding)
-	return wanted{}
-}
-
-// resumeStep is the step implementer.md's resume rule finds for a finding from
-// how crew show lists it, if any: one with no outcome yet needs its outcome;
-// one whose decision isn't the user's latest needs it recorded, or, when the
-// user made none, the one there taken back.
-func resumeStep(finding string, shown, w wanted) (workerStep, bool) {
-	switch {
-	case shown.outcome == "":
-		return workerStep{"outcome", finding, w.outcome}, true
-	case shown.decision == w.decision:
-		return workerStep{}, false
-	case w.decision == "":
-		return workerStep{"user-decided --undo", finding, ""}, true
-	default:
-		return workerStep{"user-decided", finding, w.decision}, true
 	}
 }

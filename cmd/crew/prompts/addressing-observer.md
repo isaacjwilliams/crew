@@ -1,8 +1,6 @@
 Act on what the observer found in {{TASK}}, and return what you did about each finding.
 
-This is one step of the task's first run, and crew runs the others. Do only this step. Where it differs from your profile's "Workflow: first run" or "When you're blocked", follow this. Everything else in your profile still holds, its ground rules above all.
-
-crew now does some of what your profile asks of you. It ran the casual observer on the branch, which was told the base and what the change is for, and nothing of your reasoning. Once you return, crew records what you did about each finding. So don't run the observer yourself, before or after your fixes, and don't rebase or run `crew check-base`, `crew log`, `crew ask` or `crew set`.
+The observer is a reader who was told the base and what the change is for, and nothing of your reasoning. That's its value, so don't run one yourself, before or after your fixes. Once you return, crew records what you did about each finding.
 
 # What it found
 

@@ -112,9 +112,8 @@ func TestReviewRuns(t *testing.T) {
 func TestAgentFilesWriteReviewRecords(t *testing.T) {
 	logCommand := regexp.MustCompile("`crew log <task> \"([^\"`]*)\"`")
 	for file, steps := range map[string][]string{
-		"lead.md":        {stepBriefReview},
-		"goal-lead.md":   {stepBriefReview},
-		"implementer.md": {stepExhale, stepPrePRReview, stepSecurityReview, "<agent name>"},
+		"lead.md":      {stepBriefReview},
+		"goal-lead.md": {stepBriefReview},
 	} {
 		b, err := os.ReadFile("../../agents/" + file)
 		if err != nil {
