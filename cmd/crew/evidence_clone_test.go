@@ -4,9 +4,14 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
+	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
 // evidenceTest is a task whose project has an evidence repo.
@@ -268,5 +273,63 @@ func TestEvidenceKeepsAnOldReposCommits(t *testing.T) {
 				opens(t, e.remote, link, "PNG")
 			}
 		})
+	}
+}
+
+// A tick starts sending the evidence repo what its clone holds, whatever has become of the
+// task it's of, and of the project. It starts nothing else for that.
+func TestTickSendsEvidence(t *testing.T) {
+	for name, ready := range map[string]func(t *testing.T, e evidenceTest){
+		"with the task merged": func(t *testing.T, e evidenceTest) { end(t, e.task, Merged) },
+		"on a paused project":  func(t *testing.T, e evidenceTest) { pause(t, e.testCrew, "p") },
+		"held for a usage limit": func(t *testing.T, e evidenceTest) {
+			e.enter(t, e.task, worker.Observing{})
+			e.holdAtALimit(t)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEvidenceTest(t)
+			gitRepo{t, e.task.Worktree()}.git("push", "-q", "origin", testBranch)
+			bringBack := repoRefuses(t, e)
+			link := e.links(t, "shot.png", "PNG")
+			bringBack()
+			ready(t, e)
+
+			started := recordSteps(t)
+			e.tick(t)
+			waitUntil(t, "the tick started a process", func() bool { return len(started()) > 0 })
+			if got, want := started(), []string{"evidence --push --project p"}; !slices.Equal(got, want) {
+				t.Fatalf("the tick started %q, want %q", got, want)
+			}
+			if err := e.push(); err != nil { // the process, which the test only recorded
+				t.Fatal(err)
+			}
+			opens(t, e.remote, link, "PNG")
+		})
+	}
+}
+
+// While the evidence repo never answers, a due driver starts all the same, and makes its
+// call: only opening a PR and handing one over wait for the repo.
+func TestAnEvidenceRepoOutOfReachHoldsUpNoCall(t *testing.T) {
+	e := newEvidenceTest(t)
+	task := e.enter(t, e.task, worker.Observing{})
+	repoNeverAnswers(t, e)
+	e.links(t, "shot.png", "PNG")
+
+	started := recordSteps(t)
+	e.tick(t)
+	waitUntil(t, "the tick started the task's driver", func() bool { return slices.Contains(started(), "drive "+task.Path) })
+	// With the repo's own limit back, a driver that asked it would wait for longer than this.
+	gitLsRemoteLimit.after = 15 * time.Second
+	a := watched(t, agenttest.EndsWith(limitOver))
+	var called time.Duration
+	from := time.Now()
+	a.starting = func(agent.Spec) error { called = time.Since(from); return nil }
+	if err := e.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	if called == 0 || called > 10*time.Second {
+		t.Errorf("the driver's call started after %s (0 is never), want it not to wait for the evidence repo", called)
 	}
 }

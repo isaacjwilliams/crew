@@ -2,19 +2,20 @@ package main
 
 // crew tick is one pass over every project, or over one with --project, doing
 // what needs no decision: sync with GitHub, record new PR comments, red CI and
-// conflicts on PRs handed to the user, start the drivers of tasks with something to
-// do (driver_due.go), clean up the tasks that delivered (merged, or a spike done),
-// pass goal leads their input and close finished goals. Last, it dispatches the ready
-// tasks of running goals, highest priority first, and those outside a goal whose
-// go-ahead is met. It sends nothing to a task's background session, and starts none.
+// conflicts on PRs handed to the user, send evidence that its repo doesn't have yet,
+// start the drivers of tasks with something to do (driver_due.go), clean up the tasks
+// that delivered (merged, or a spike done), pass goal leads their input and close
+// finished goals. Last, it dispatches the ready tasks of running goals, highest priority
+// first, and those outside a goal whose go-ahead is met. It sends nothing to a task's background session, and starts none.
 // The crew-tick service runs it every few minutes; the lead runs it too. It
 // prints one line per thing it did, and one per thing it held back and why, and
 // keeps them as news for the leads (news.go), all but a driver's start.
 //
 // Every step is a crew command run as a process of its own, so one that refuses
-// skips that step and not the rest. A tick waits for each but a driver, which can
-// run for hours. The stand-down and the lease check are gates,
-// not steps: they decide whether the tick does anything, so they run here.
+// skips that step and not the rest. A tick waits for each but two: a driver, which can
+// run for hours, and a push of evidence, whose repo may never answer. The stand-down and
+// the lease check are gates, not steps: they decide whether the tick does anything, so
+// they run here.
 
 import (
 	"cmp"
@@ -37,11 +38,12 @@ func init() {
 		usage:   `crew tick [--project P]`,
 		text: `Do what needs no decision, across all projects
 (or one): sync, record new PR comments, red CI and
-conflicts, start the drivers of tasks with a step
-to take, clean up merged tasks and done spikes,
-send goal leads what's new, close finished goals,
-dispatch running goals' ready tasks and those
-whose go-ahead is met (run by a timer)`,
+conflicts, send evidence its repo doesn't have yet,
+start the drivers of tasks with a step to take,
+clean up merged tasks and done spikes, send goal
+leads what's new, close finished goals, dispatch
+running goals' ready tasks and those whose
+go-ahead is met (run by a timer)`,
 	})
 }
 
@@ -110,6 +112,7 @@ func cmdTick(c *Crew, args []string) error {
 	// its own problems, which stop nothing else. It stays for every project on a
 	// scoped tick: it only rebuilds the home's own mcp files.
 	c.step(nil, "mcp", "sync")
+	c.tickEvidence(scope)
 	c.tickProjects(scope, noGitHub == nil, news)
 	news.save()
 	c.tellAllOwedNews()
@@ -177,6 +180,25 @@ func (c *Crew) tickProjects(scope string, gitHubAnswers bool, news *tickNews) {
 		}
 	}
 	c.dispatchReady(scope, news)
+}
+
+// tickEvidence starts sending each project's evidence repo the commits it doesn't have yet,
+// whatever has become of the tasks they're of, or of the project. It doesn't wait: a repo
+// that never answers would hold up the rest of the tick. What a push says goes in
+// logs/evidence.log.
+func (c *Crew) tickEvidence(scope string) {
+	for _, name := range c.projects(scope) {
+		p, err := c.ledgerProject(name)
+		if err != nil {
+			continue // sync has said why
+		}
+		if unsent, err := unsentEvidence(evidenceClone(p)); err == nil && !unsent {
+			continue
+		}
+		if _, err := startDetached(c.path("logs/evidence.log"), "evidence", "--push", "--project", name); err != nil {
+			warn("couldn't start sending %s's evidence to its repo; the next tick tries again: %v", name, err)
+		}
+	}
 }
 
 // step runs a crew command in a process of its own and returns its exit code. Its

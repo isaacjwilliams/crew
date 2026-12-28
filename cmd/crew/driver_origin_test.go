@@ -557,39 +557,6 @@ func (f testCrew) evidenceRepo(t *testing.T) (string, gitRepo) {
 	return remote, clone
 }
 
-// crew's clone of the evidence repo reaches origin as the branch does: pushed
-// when it holds commits origin lacks, and once origin takes pushes, when it
-// doesn't at first. Its push holds up no move.
-func TestDriverPushesTheEvidenceClone(t *testing.T) {
-	uncheckedSplits(t)
-	f := newTestCrew(t, "git")
-	task := f.taskAt(t, worker.ProposingSplit{})
-	remote, clone := f.evidenceRepo(t)
-	published := clone.commit(testTask+": shot.png", "shot.png", "PNG")
-	cutOff(clone)
-	made := gitRepo{t, task.Worktree()}.git("rev-parse", "HEAD")
-	if err := f.driveWith(task, watched(t, agenttest.Returns(splitNaming(made)))); err != nil {
-		t.Fatal(err)
-	}
-	if moved := lastStep(t, task); moved != "size-question" {
-		t.Errorf("the task is at %s with the evidence repo out of reach, want the call's move to size-question made", moved)
-	}
-	if at := gitOut(t, remote, "rev-parse", "main"); at == published {
-		t.Fatal("the evidence reached a repo that was out of reach")
-	}
-	if !strings.Contains(f.driveLog(t), "the evidence clone isn't on origin: ") {
-		t.Errorf("drive.log holds\n%s\nwant why the evidence clone isn't on origin", f.driveLog(t))
-	}
-
-	clone.git("remote", "set-url", "origin", remote)
-	if err := f.driveWith(task, watched(t)); err != nil {
-		t.Fatal(err)
-	}
-	if at := gitOut(t, remote, "rev-parse", "main"); at != published {
-		t.Errorf("the evidence repo's main is at %s, want the clone's commit %s", at, published)
-	}
-}
-
 // prText is a return OpeningPR's call can make.
 const prText = `{"result":{"title":"Push on exit","objective":"o","risk":"r","revert":"v","notes":""}}`
 

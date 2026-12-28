@@ -55,8 +55,8 @@ func onlyWaits(err error) (w wait, waits bool) {
 // waitOn is the wait for a git or gh command that failed, from its output.
 func waitOn(out []byte, err error) wait { return originWait(whatGitSaid(string(out), err)) }
 
-// syncWithOrigin brings crew's clone of the evidence repo, and the task's
-// branch when it's the driver's to move, level with origin, as far as it can.
+// syncWithOrigin brings the task's branch, when it's the driver's to move, level with
+// origin, as far as it can.
 // The driver does this before its first step and whenever it exits. In between it does
 // it after each step that left something to push (pushNewWork), after it picks up a call,
 // and before a call settles a conflict. Whatever stops it, a wait or another error, holds up
@@ -70,7 +70,6 @@ func (d driver) syncWithOrigin() {
 	if p, err := d.current(); err == nil && d.branchIsTheDrivers(p) {
 		d.noteWait("the branch isn't level with origin", d.syncBranch(unsettledConflict(p.step)))
 	}
-	d.noteWait("the evidence clone isn't on origin", d.evidenceOnOrigin())
 }
 
 // pushNewWork syncs with origin when the task's branch has commits that origin lacks, as
@@ -491,7 +490,8 @@ func mergePushedHere(wt, branch, commit string) bool {
 }
 
 // evidenceOnOrigin has the evidence repo hold every commit of crew's clone of it, so a
-// link on the PR opens.
+// link on the PR opens. Only the steps that put links there wait for that: crew tick sends
+// the commits whatever step a task is in (tickEvidence).
 func (d driver) evidenceOnOrigin() error {
 	p, err := d.ledgerProject(d.task.Project())
 	if err != nil {
