@@ -116,9 +116,9 @@ func (c *Crew) driverRuns(t Task) (bool, error) {
 }
 
 // driverDue says whether a driver of t, a driven task, has something to do (nextWork)
-// that nothing holds back. One that would fail is due: drive.log then says why. But one
-// that can't read the place of a task that's over has nothing left to do: crew cleanup
-// needs no driver for it.
+// that nothing holds back. One that would fail is due, as when the task's old session is
+// still mid-turn (closeOldSession): drive.log then says why. But one that can't read the
+// place of a task that's over has nothing left to do: crew cleanup needs no driver for it.
 //
 // Nothing holds picking up an open call, or the last move of a task that's over. A pause
 // and a stop hold everything else, and a usage limit only what leads to a call.

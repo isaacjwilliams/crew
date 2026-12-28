@@ -34,7 +34,7 @@ func TestCleanupLeavesTheWorktreeWhileClaudeCantListTheSessions(t *testing.T) {
 			if !errors.As(err, &held) || held.code != exitNotYet {
 				t.Errorf("cleanup = %v, want it to exit %d", err, exitNotYet)
 			}
-			if want := "crew: 001-task: worktree stays: crew can't tell whether worker w1 is still running: " + b.says + "\n"; out != want {
+			if want := "crew: 001-task: worktree stays: crew can't tell whether its worker is still running: " + b.says + "\n"; out != want {
 				t.Errorf("cleanup said %q, want %q", out, want)
 			}
 			f.sessionsLeftAlone(t)
@@ -45,6 +45,20 @@ func TestCleanupLeavesTheWorktreeWhileClaudeCantListTheSessions(t *testing.T) {
 				t.Errorf("cleanup changed the task file to\n%s\nfrom\n%s", after, before)
 			}
 		})
+	}
+}
+
+// Cleanup finds the worker by its session: crew migrate drops the job from the task file.
+func TestCleanupRemovesTheWorkerOfATaskWithNoJobOnRecord(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.task(t, "status: merged", "worker_job: ")
+	f.workers("idle", true)
+	f.cleanupWith(t, testTask)
+	if j := f.fakes.claude.job("w1"); j != nil {
+		t.Errorf("claude still lists the worker: %+v", *j)
+	}
+	if isDir(f.worktree()) {
+		t.Error("cleanup left the worktree")
 	}
 }
 

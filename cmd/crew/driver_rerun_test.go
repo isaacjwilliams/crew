@@ -170,7 +170,21 @@ func answerOpen(t *testing.T, task Task, answer string) {
 	if err != nil || len(open) != 1 {
 		t.Fatalf("the task's open questions are %+v, %v, want one", open, err)
 	}
-	add(t, task, Record{Payload: &Answered{Question: open[0].ID, Text: answer}})
+	answerQuestion(t, task, open[0].Question().Text, answer)
+}
+
+// answerQuestion records the answer to the task's open question of that text.
+func answerQuestion(t *testing.T, task Task, question, answer string) {
+	t.Helper()
+	open, err := task.OpenQuestions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(open, func(q Item) bool { return q.Question().Text == question })
+	if i < 0 {
+		t.Fatalf("the task has no open question %q", question)
+	}
+	add(t, task, Record{Payload: &Answered{Question: open[i].ID, Text: answer}})
 }
 
 // A call that's refused, fails, dies or couldn't resume its session runs again
@@ -568,6 +582,35 @@ func TestDriverStopsAtAStepItCantLoad(t *testing.T) {
 	wantMade(t, f.driveTries(t, task, []try{tryAsks}), []made{
 		{"a", callReturned, told(worker.Observing{}, answerTold("Keep the old flag?", "Drop it."))},
 	})
+}
+
+// A task on two questions, as crew migrate can leave one, stays there until both
+// have an answer, whichever comes first. Its call is then told both.
+func TestDriverWaitsForEveryAnswerOfAStep(t *testing.T) {
+	for _, first := range []int{0, 1} {
+		t.Run(fmt.Sprintf("question %d answered first", first+1), func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			step := worker.Observing{}
+			task := f.taskAt(t, step)
+			asked, err := task.ask("test",
+				Question{Kind: QuestionWorker, Asker: "worker", For: "user", Text: "Keep the flag?"},
+				Question{Kind: QuestionWorker, Asker: "worker", For: "user", Text: "Rename it?"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, q := range asked {
+				f.enter(t, task, worker.Asked(step, q.ID))
+			}
+			answers := []string{"Drop it.", "Yes."}
+			add(t, task, Record{Payload: &Answered{Question: asked[first].ID, Text: answers[first]}})
+			f.driveTries(t, task, nil)
+
+			answerOpen(t, task, answers[1-first])
+			wantMade(t, f.driveTries(t, task, []try{tryAsks}), []made{
+				{"a", callReturned, told(step, answerTold("Keep the flag?", "Drop it."), answerTold("Rename it?", "Yes."))},
+			})
+		})
+	}
 }
 
 // Steps the task has left don't stop the driver, whatever became of them or

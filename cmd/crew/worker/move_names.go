@@ -41,9 +41,9 @@ var moveNames = map[string][]string{
 	"with-reader":         {"Dismissed"},
 }
 
-// sharedMoveNames are the names of the moves that leave no one step: dispatch,
-// which enters the machine, and those many steps share.
-var sharedMoveNames = []string{"dispatch", "Abandon", "Merged", "RiskRaised", "Asked", "Conflicted", "AskedBase", "Stop"}
+// sharedMoveNames are the names of the moves that leave no one step: dispatch
+// and migrate, which enter the machine, and those many steps share.
+var sharedMoveNames = []string{"dispatch", "migrate", "Abandon", "Merged", "RiskRaised", "Asked", "Conflicted", "AskedBase", "Stop"}
 
 // CheckMove refuses a name that no move of the machine is stored under.
 func CheckMove(name string) error {

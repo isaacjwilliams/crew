@@ -2395,8 +2395,8 @@ func TestMigrateEvidenceCarriesOnAfterARunCutShort(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if diffs := evidenceDifferences(task, f.repo, records); len(records) != 2 || len(diffs) > 0 {
-					t.Errorf("%s: %d record(s), differing from what main reads in %q; want the evidence and the security review, once each", task.ID(), len(records), diffs)
+				if diffs := evidenceDifferences(task, f.repo, records); len(records) != 3 || len(diffs) > 0 {
+					t.Errorf("%s: %d record(s), differing from what main reads in %q; want the evidence, the security review and the task's step, once each", task.ID(), len(records), diffs)
 				}
 			}
 		})

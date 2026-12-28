@@ -17,6 +17,7 @@ const onFile = "records on file hold the old name and may still be decided from"
 // records are never rewritten.
 var pinnedMoves = map[string]string{
 	"dispatch":            "dispatch", // crew dispatch's move, which no step or function makes
+	"migrate":             "migrate",  // crew migrate's move, the same
 	"ongoing.Abandon":     "Abandon",
 	"withPR.Merged":       "Merged",
 	"raisable.RiskRaised": "RiskRaised",
@@ -101,7 +102,7 @@ var pinnedMoves = map[string]string{
 // A move that's renamed or removed in Go is found here, whoever makes it.
 func TestEveryMoveHasAPinnedName(t *testing.T) {
 	declared := declaredMoves(checkedPackage(t))
-	declared["dispatch"] = true
+	declared["dispatch"], declared["migrate"] = true, true
 	for _, key := range slices.Sorted(maps.Keys(pinnedMoves)) {
 		if !declared[key] {
 			t.Errorf("%s is gone, and it was stored as %q: %s. If it was renamed, change its key in pinnedMoves and keep its name. "+

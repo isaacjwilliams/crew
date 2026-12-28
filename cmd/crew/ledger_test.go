@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -92,6 +93,24 @@ func TestFrontMatterKeys(t *testing.T) {
 }
 
 const sampleSections = "---\nid: 1\n---\n## Open questions\n<!-- comment\n still -->\n- [ ] q1 <!-- inline --> tail\n\n  \n- [x] done\n## Decisions\n"
+
+// Drop takes keys out of the front matter alone. It doesn't write a file that has
+// none of them.
+func TestDrop(t *testing.T) {
+	d := docWith(t, "---\nid: 1\nold: a\nolder: b\nkept: c\n---\n# Title\nold: text\n")
+	if err := d.Drop("old", "older", "never"); err != nil {
+		t.Fatal(err)
+	}
+	const want = "---\nid: 1\nkept: c\n---\n# Title\nold: text\n"
+	if got := contents(t, d); got != want {
+		t.Errorf("the file is\n%s\nwant\n%s", got, want)
+	}
+	rename = func(string, string) error { return errors.New("written") }
+	defer func() { rename = os.Rename }()
+	if err := d.Drop("old"); err != nil {
+		t.Errorf("Drop wrote a file with nothing to drop: %v", err)
+	}
+}
 
 func TestSections(t *testing.T) {
 	d := docWith(t, sampleSections)

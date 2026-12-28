@@ -440,10 +440,10 @@ check "a migration that fails after the install says why, and to run upgrade aga
 check "and keeps the pause, and commits what it migrated before it stopped" \
   '[[ -e $H/projects/busy/paused && -z $(git -C "$H" status --porcelain) ]] && committed projects/busy/ledger-format'
 # A migration killed before its commit leaves what it wrote uncommitted.
-echo 12 >"$H/projects/left/ledger-format"
+echo 13 >"$H/projects/left/ledger-format"
 out=$(up --yes)
 check "so upgrade run again, after a migration killed before its commit, commits what it wrote, finishes, and lifts the pause" \
-  '[[ $out == *"Every project'"'"'s ledger is already migrated."*"crew upgraded to 9.9.9" && ! -e $H/projects/busy/paused ]] && ! committed projects/busy/paused && [[ $(git -C "$H" show HEAD:projects/left/ledger-format) == 12 ]]'
+  '[[ $out == *"Every project'"'"'s ledger is already migrated."*"crew upgraded to 9.9.9" && ! -e $H/projects/busy/paused ]] && ! committed projects/busy/paused && [[ $(git -C "$H" show HEAD:projects/left/ledger-format) == 13 ]]'
 echo "an edit" >>"$H/README.md"
 out=$(up --yes)
 check "upgrade refuses a home with uncommitted changes, and pauses nothing" '[[ $out == *"uncommitted changes"* && ! -e $H/projects/busy/paused ]]'
@@ -459,6 +459,7 @@ chmod a-w "$HOME/.claude/agents"; rc=0; out=$(up --yes) || rc=$?; chmod u+w "$HO
 check "an install that fails after the merge keeps the crew paused, and says to run upgrade again" \
   '[[ $rc == 1 && $out == *"couldn'"'"'t install the new version, so the crew stays paused; run crew upgrade again to finish" && -e $H/projects/busy/paused ]]'
 release 9.9.11; release_binary 9.9.11
+hcrew set "$BT" worker_job b0b0b0b0; hcrew set "${BT%/*}/002-wakes.md" worker_job w0w0w0w0   # crew migrate dropped them
 busy idle working; up --yes >"$HOME/up.out" & upgrading=$!
 wait_for 'grep -q "waiting up to" "$HOME/up.out"'
 busy working idle; rc=0; wait "$upgrading" || rc=$?; out=$(<"$HOME/up.out")

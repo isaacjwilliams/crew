@@ -1951,10 +1951,10 @@ R2 is the one upgrade that changes how a task in flight runs. Isaac plans it, an
 **Before.**
 
 1. Pick a quiet time. A task mid-way through its first run is the costly case (below), so stop dispatching a day or so before, and let first runs reach their hand-over. Tasks waiting on you, or on a round, carry over as they are.
-2. `crew pause --all`. It waits up to `WRAP_UP_SECONDS` for each worker to end its turn, then stops every job. Your own pause outlives `crew upgrade`, which lifts only the one it makes, so the crew stays paused until you've looked.
+2. `crew pause --all`. It waits up to `WRAP_UP_SECONDS` for each worker to end its turn, then stops those still in one. It leaves an idle session open: the task's driver closes that before its first call, and starts nothing beside one in the middle of a turn. Your own pause outlives `crew upgrade`, which lifts only the one it makes, so the crew stays paused until you've looked.
 3. `crew upgrade`. It merges R2, installs it and runs `crew migrate`, which is M1.
 
-**What M1 does to each task.** It writes one `stepped` record per task in flight, and per done spike whose report still waits on its reader, from its status and its records, then drops the keys [Keys and other facts](#keys-and-other-facts) marks retired. A second run finds each of those has a `stepped` record and does nothing.
+**What M1 does to each task.** It puts each task in flight on a step, and each done spike whose report still waits on its reader, from its status, its records and `last_round_sent`. It writes all of a task's `stepped` records in one write, then drops the keys [Keys and other facts](#keys-and-other-facts) marks retired from its file. It drops them from the files of the tasks it gives no step too. Goal files keep theirs. A second run changes nothing. A run stopped partway is safe to run again: a task that has steps keeps them, and only loses its keys.
 
 | Status before | `stepped` record M1 writes | What happens next |
 |---|---|---|
@@ -1962,16 +1962,26 @@ R2 is the one upgrade that changes how a task in flight runs. Isaac plans it, an
 | done, a spike `crew dismiss` has been run on | none | as before: it reads as done |
 | done, a spike whose report still waits | `with-reader`, whose reader is the goal lead for a goal's spike, else the user | `crew dismiss` moves it to `Delivered`. `crew tick` may have removed its worktree and local branch already |
 | pr-open | `with-user`, whose round is `last_round_sent` | the next round goes through the driver |
-| addressing-feedback | `with-user`, whose round is the one before `last_round_sent` | the round was cut short by the pause, so the driver sends it again: `Answering`, `FixingCI` or `MergingBase`. Replies posted before the upgrade carry today's one tag, not the comment's, so a comment answered before it may get a second reply |
+| addressing-feedback | `with-user`, whose round is the newest one its worker had been sent when the task was last handed over, or none | the rounds sent since were cut short by the pause, so the driver takes them all up again: `Answering`, `FixingCI`, `MergingBase` or `Reviewing`. Replies posted before the upgrade carry today's one tag, not the comment's, so a comment answered before it may get a second reply. A lead's note sent since the hand-over isn't sent again, and no record says whether there was one. So `crew migrate` names the task, and you send any note again. Its Log has the ones `crew followup` sent |
 | working, no PR yet | `implementing` (`trying` for a spike) | its call starts fresh (below) and returns once the implementation is committed, so work already done isn't redone. The pre-PR steps after it run again even if the worker had done them: an exhale, and an observer ([Measurements](#measurements): the casual observer) |
 | working, PR open, before the first hand-over | `handing-over` | crew's hand-over checks send it to the step it's missing (`GatheringEvidence` or `Reviewing`), or hand it over |
-| needs-input | `blocked`, on its open question. Its `Then` is the step a working row gives it before its first hand-over, or its round's step after | the answer resumes that step |
+| working, after a hand-over | `with-user`, as for pr-open. If the task has been addressing-feedback since that hand-over, as for addressing-feedback | the worker was on a restack, which the driver goes on with, or on a lead's note. No record says which it was, so `crew migrate` names the task too |
+| needs-input, before the first hand-over | `implementing` (`trying` for a spike), then `blocked` on its question. A task with its PR open goes to `implementing` too: `handing-over` makes no call to hear the answer | the answer resumes that step |
+| needs-input, after a hand-over | `with-user`, as for the status it asked in, then the step that takes up its rounds, then `blocked` on its question. The step is the first of `answering`, `fixing-ci` and `merging-base` that has a round to take up. The answer to a merge that conflicts goes to `resolving`, since `merging-base` makes no call. With none of these, it's `answering` with no round | the answer resumes that step, and any other round is taken up after it |
+| needs-input, every question answered | as in the two rows above, then the step the answer resumes | the step's first call is told the answers |
+| needs-input, marked by the tick while the task was pr-open | `with-user`, as for pr-open. The question stays open | as for pr-open. The answer alone starts no call |
+
+A task that waits on more than one question gets a `blocked` record for each. Its call starts once all of them have their answers, and is told them all.
+
+No record says which rounds a followup sent. So for a task that has been addressing feedback since its last hand-over, M1 reads it from the order the records were written in (`sentBeforeHandOver`). When that can't show that a round was sent before the last hand-over, the round is taken up again.
+
+A migrated task has no review budget: M1 reads nothing of the review pass a worker was in. A fix goes back to `GatheringEvidence` with no review after it. The next review comes when you ask for one, when the judge of a settled conflict says it needs one, or when the hand-over finds no review recorded at all.
 
 A pass's summary takes only outcomes told in fields, and those of the reviews a worker ran before the upgrade are in words. So the driver's first pass on a task starts at the first review the driver runs, and `HandingOver` posts no summary for the reviews before it. The PR may have an earlier summary, which the worker posted, or none, so the driver looks for one: only a summary that follows another opens with "since the last summary". A worker that the pause stopped between its last review and its summary never posts that one: `crew show` still lists its findings and outcomes.
 
 M1 writes no `called` or `call_ended` for a task's old `--bg` session, so the task's next call starts a fresh one, with the picking-up prompt, from its task file and its branch. For a session that wasn't cold, that costs one fresh pick-up, which [Measurements](#measurements) prices under fresh sessions after a restack. Resuming it instead would charge the call the spend Claude Code restores with it (L3), and would keep its old system prompt, the whole of today's `implementer.md`.
 
-A restack session cut short by the pause needs nothing: `restackReason` is worked out from git, so the driver restacks again. Goal leads keep `--bg` and carry on as they are.
+A restack session cut short by the pause needs nothing: its own `restack` record says how far it got, and the driver goes on from it. M1 leaves that record alone. Goal leads keep `--bg` and carry on as they are.
 
 **After.**
 
