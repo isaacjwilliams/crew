@@ -6,6 +6,7 @@ package main
 // another ref too, so crew names the ref for them.
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -91,6 +92,10 @@ func (c *Crew) forcePush(p *Project, t Task, wt, branch, from, lease string, out
 	}
 	if from == "" {
 		from = ref
+	}
+	if err := asksRemote(wt, "origin"); err != nil {
+		fmt.Fprintln(out, err)
+		return fail("crew couldn't push %s: origin is out of reach; see above for why", branch)
 	}
 	if !gitTo(out, wt, "push", "--force-with-lease="+ref+":"+lease, "origin", from+":"+ref) {
 		return fail("git push refused to move origin's %s; see above for why", branch)

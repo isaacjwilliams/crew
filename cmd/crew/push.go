@@ -85,7 +85,8 @@ func (c *Crew) ledgerPushed() bool {
 // they moved the lease to another machine: that marks the lease lost, and this
 // machine must not push over them.
 func (c *Crew) adoptOriginCommits(w io.Writer) bool {
-	if !gitTo(w, c.Home, "fetch", "-q", "origin") {
+	if err := fetchOrigin(c.Home); err != nil {
+		fmt.Fprintln(w, err)
 		return false
 	}
 	if holder, ok := c.originHolder(); ok && holder != c.Host {
@@ -108,7 +109,8 @@ func (c *Crew) adoptOriginCommits(w io.Writer) bool {
 
 // pushLedger pushes until origin has every ledger commit: up to five tries, a
 // second apart when the push fails for a reason like the network. A push origin
-// rejects for commits it has that this machine lacks takes those in first.
+// rejects for commits it has that this machine lacks takes those in first. An origin
+// that doesn't answer gets no push: each would hold crew until its limit.
 //
 // The push has no -u: crew setup set the upstream once. -u rewrites .git/config on
 // every push, and a crew tick that read the upstream at that moment would find
@@ -117,6 +119,10 @@ func (c *Crew) pushLedger(w io.Writer) bool {
 	for range 5 {
 		if c.ledgerPushed() {
 			return true
+		}
+		if err := asksRemote(c.Home, "origin"); unanswered(err) {
+			fmt.Fprintln(w, err)
+			return false
 		}
 		out, err := gitCombined(c.Home, "push", "-q", "origin", "HEAD")
 		if err == nil {

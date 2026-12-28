@@ -99,11 +99,11 @@ func cmdDispatch(c *Crew, args []string) error {
 	// install dependencies or create databases, so don't hold the ledger lock (and
 	// block every worker's `crew log`) meanwhile. The checks run again afterwards.
 	c.unlock()
-	if !gitOK(p.Repo(), "fetch", "--quiet", "origin", base) {
+	if fetchOrigin(p.Repo(), base) != nil {
 		// A stacked task's PR targets its parent's branch, so origin must have it.
-		// The parent has handed over, so it was pushed: it may be gone because
-		// its PR merged and crew sync hasn't seen that yet.
-		if stacked && parent.Status() != Merged {
+		// The parent has handed over, so it was pushed: when origin answers, the branch
+		// may be gone because its PR merged and crew sync hasn't seen that yet.
+		if stacked && parent.Status() != Merged && asksRemote(p.Repo(), "origin") == nil {
 			return notYet("%s is stacked on %s, whose branch %s crew couldn't fetch from origin; if that task's PR has merged, run 'crew sync' and dispatch %s again", t.ID(), parent.ID(), base, t.ID())
 		}
 		warn("git fetch origin %s failed; using local refs", base)

@@ -448,7 +448,7 @@ func restackByWorker(c *Crew, args []string) error {
 	if err := c.makeMissingWorktree(p, t); err != nil {
 		return err
 	}
-	if !gitOK(repo, "fetch", "--quiet", "origin") {
+	if fetchOrigin(repo) != nil {
 		warn("git fetch failed; using local refs")
 	}
 	if stacked {

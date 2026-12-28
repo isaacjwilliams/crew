@@ -74,6 +74,23 @@ func withAKeptReturn(t *testing.T) (testCrew, Task) {
 	return f, task
 }
 
+// withACommit is a task from made whose branch has a commit that origin lacks.
+func withACommit(made makesTask) makesTask {
+	return func(t *testing.T) (testCrew, Task) {
+		f, task := made(t)
+		gitRepo{t, task.Worktree()}.commit("unpushed", "unpushed.txt", "a")
+		return f, task
+	}
+}
+
+// deleteBranch deletes the task's branch on origin, as GitHub does when its PR merges, and
+// fetches that.
+func (f testCrew) deleteBranch(t *testing.T) {
+	t.Helper()
+	gitRepo{t, f.origin}.git("branch", "-D", testBranch)
+	gitRepo{t, f.repo}.git("fetch", "-q", "--prune", "origin")
+}
+
 // atStep is a task that has just entered step.
 func atStep(step worker.Step) makesTask {
 	return func(t *testing.T) (testCrew, Task) {

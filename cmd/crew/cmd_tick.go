@@ -84,8 +84,10 @@ func cmdTick(c *Crew, args []string) error {
 	if err := c.requireHost(); err != nil {
 		return err
 	}
-	if _, err := c.ghLogin(); err != nil {
-		return err
+	// Without GitHub, the tick goes on with everything that doesn't need it.
+	_, noGitHub := c.ghLogin()
+	if noGitHub != nil {
+		warn("this tick reads no PR's comments, checks or conflicts: %v", noGitHub)
 	}
 	// A sync that fails, on a project it can't load or fetch, holds back none of
 	// the rest: the tick goes by the ledger as sync left it. Then the tick fails
@@ -107,7 +109,7 @@ func cmdTick(c *Crew, args []string) error {
 	// its own problems, which stop nothing else. It stays for every project on a
 	// scoped tick: it only rebuilds the home's own mcp files.
 	c.step(nil, "mcp", "sync")
-	c.tickProjects(scope, news)
+	c.tickProjects(scope, noGitHub == nil, news)
 	news.save()
 	c.tellAllOwedNews()
 	c.pruneNews()
@@ -124,8 +126,9 @@ func cmdTick(c *Crew, args []string) error {
 // tickProjects is the tick's pass over the projects in scope ("" for every
 // one): each task's and goal's share, then the ready tasks' dispatch. When
 // claude agents can't list the sessions, what goes by them (goal leads, cleanups and
-// ending a goal) is held back, saying so, and the rest goes on.
-func (c *Crew) tickProjects(scope string, news *tickNews) {
+// ending a goal) is held back, saying so, and the rest goes on. gitHubAnswers is whether
+// GitHub answered this tick.
+func (c *Crew) tickProjects(scope string, gitHubAnswers bool, news *tickNews) {
 	as, listErr := c.listAgents()
 	for _, name := range c.projects(scope) {
 		p, err := c.loadProject(name)
@@ -148,7 +151,7 @@ func (c *Crew) tickProjects(scope string, news *tickNews) {
 		// waits. A delivered task's driver waits for its cleanup (tickDelivered), unless there
 		// will be none.
 		for _, t := range tasks {
-			c.tickRecords(p, idx, t, news)
+			c.tickRecords(p, idx, t, gitHubAnswers, news)
 			c.tickBaseWait(p, idx, t, news)
 			if !t.Status().Delivered() || listErr != nil {
 				c.tickDriver(p, idx, t)
@@ -260,15 +263,16 @@ func splitRefusal(stderr string) (rest, why string) {
 }
 
 // tickRecords is the share of a tick that only records, for a task in flight,
-// paused or not: its PR's new comments, red CI and conflicts. It reads no sessions.
-func (c *Crew) tickRecords(p *Project, idx Branches, t Task, news *tickNews) {
+// paused or not: its PR's new comments, red CI and conflicts. It reads no sessions. What it
+// asks GitHub waits for a tick that GitHub answers.
+func (c *Crew) tickRecords(p *Project, idx Branches, t Task, gitHubAnswers bool, news *tickNews) {
 	id, st := t.ID(), t.Status()
 	if !st.InFlight() {
 		return
 	}
 	// crew feedback also writes any round a stopped run recorded, even with no
 	// new comments to read.
-	if t.PR() != "" && (prMayHaveNewComments(t) || t.hasUnwrittenRounds()) {
+	if t.PR() != "" && (gitHubAnswers && prMayHaveNewComments(t) || t.hasUnwrittenRounds()) {
 		// crew feedback reports what it recorded only in the task file, so compare
 		// before and after.
 		rounds, asked := t.Get("review_rounds"), openCount(t)
@@ -280,6 +284,9 @@ func (c *Crew) tickRecords(p *Project, idx Branches, t Task, news *tickNews) {
 				news.did(p.Name, "%s: %d comment(s) from collaborators, for you", id, n-asked)
 			}
 		}
+	}
+	if !gitHubAnswers {
+		return
 	}
 	// crew sync's ci_state is only a filter: crew ci-fix reads the checks again,
 	// and decides. It exits 0 when it recorded a round or a question.
@@ -496,7 +503,7 @@ func (c *Crew) goalHasInput(g Goal) bool {
 // nothing to stand down from, and one that can't read origin's branch doesn't
 // know it lost it.
 func (c *Crew) leaseTakenElsewhere() (holder string, taken bool) {
-	if !gitOK(c.Home, "fetch", "-q", "origin") {
+	if fetchOrigin(c.Home) != nil {
 		return "", false
 	}
 	holder, ok := c.originHolder()

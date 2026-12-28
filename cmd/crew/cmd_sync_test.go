@@ -185,7 +185,7 @@ func TestSyncStopsAFetchThatNeverAnswers(t *testing.T) {
 	f := newTestCrew(t, "git")
 	f.task(t)
 	runIn(t, f.repo, "git", "remote", "set-url", "origin", "http://"+silentServer(t)+"/r.git")
-	shorten(t, &gitFetchLimit, time.Second)
+	shorten(t, &gitLsRemoteLimit, 300*time.Millisecond)
 
 	started := time.Now()
 	said := watchTerminal(t)
@@ -199,17 +199,19 @@ func TestSyncStopsAFetchThatNeverAnswers(t *testing.T) {
 }
 
 // A gh that never answers is stopped at its limit, and sync goes on as when gh
-// fails, saying which call it stopped.
+// fails, saying which call it stopped. It asks about no other PR.
 func TestSyncStopsAGitHubReadThatNeverAnswers(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.task(t, "status: pr-open", "pr: "+testPR)
 	shorten(t, &ghLimit, 50*time.Millisecond)
+	reportTask(t, f.Crew, "p", "002-next", false, "project: p", "status: pr-open", "base: main", "branch: agent/next", "pr: https://github.com/o/r/pull/8")
 	f.fakes.hang("gh", "pr", "view")
 	began := time.Now()
 	out := f.sync(t)
 	finishedNear(t, time.Since(began), ghLimit)
 	t.Logf("sync said:\n%s", out)
-	for _, want := range []string{"crew: stopped 'gh pr view " + testPR, "it ran past its 50ms limit\n", "001-task: couldn't read " + testPR} {
+	for _, want := range []string{"crew: stopped 'gh pr view " + testPR, "it ran past its 50ms limit\n", "001-task: couldn't read " + testPR,
+		"GitHub didn't answer within 50ms, so crew asks it for no more PRs until the next sync"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("sync said %q, want %q", out, want)
 		}

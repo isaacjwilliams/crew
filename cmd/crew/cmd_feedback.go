@@ -26,9 +26,9 @@ const replyMarker = "<!-- crew -->"
 // ghLogin is the GitHub login crew acts for.
 func (c *Crew) ghLogin() (string, error) {
 	if c.login == "" {
-		out, err := c.tools.output(exec.Command("gh", "api", "user", "--jq", ".login"), ghLimit)
+		out, err := c.tools.output(exec.Command("gh", "api", "user", "--jq", ".login"), ghLoginLimit)
 		if err != nil || strings.TrimSpace(string(out)) == "" {
-			return "", fail("gh is not authenticated (run 'gh auth login')")
+			return "", fail("gh can't sign in to GitHub: it's out of reach, or gh needs 'gh auth login'")
 		}
 		c.login = strings.TrimSpace(string(out))
 	}
@@ -64,9 +64,9 @@ func ghLimitOf(args []string) limit {
 }
 
 // prOfBranch finds the URL of the PR whose head is branch, or nothing.
-func (p *Project) prOfBranch(branch string) string {
-	out, _ := p.ghQuiet("pr", "list", "--head", branch, "--state", "all", "--json", "url", "--jq", ".[0].url // empty")
-	return strings.TrimSpace(string(out))
+func (p *Project) prOfBranch(branch string) (string, error) {
+	out, err := p.ghQuiet("pr", "list", "--head", branch, "--state", "all", "--json", "url", "--jq", ".[0].url // empty")
+	return strings.TrimSpace(string(out)), err
 }
 
 // A review, an inline review comment or a conversation comment, as the GitHub
@@ -350,7 +350,7 @@ func cmdFeedback(c *Crew, args []string) error {
 func (c *Crew) feedback(p *Project, t Task, since, by, note string) ([]Record, error) {
 	pr := t.PR()
 	if pr == "" {
-		if pr = p.prOfBranch(t.Branch()); pr == "" {
+		if pr, _ = p.prOfBranch(t.Branch()); pr == "" {
 			return nil, fail("%s has no PR yet", t.ID())
 		}
 	}
