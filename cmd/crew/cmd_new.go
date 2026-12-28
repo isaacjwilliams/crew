@@ -554,7 +554,7 @@ func cmdCheckBase(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := fetchOrigin(p.Repo()); err != nil {
+	if err := fetchForCheck(p.Repo()); err != nil {
 		return err
 	}
 	if err := c.lock(); err != nil {
@@ -597,7 +597,7 @@ func handOverPR(c *Crew, t Task) (func() error, error) {
 	// applied on GitHub say, that the evidence and raiseRisk have to see. The
 	// fetch comes after the PRs, as in crew sync, so a merge GitHub reported is
 	// in the refs a rebase is planned from.
-	if err := fetchOrigin(p.Repo()); err != nil {
+	if err := fetchForCheck(p.Repo()); err != nil {
 		return nil, err
 	}
 	return func() error {
@@ -766,10 +766,10 @@ func (c *Crew) readTaskPRs(p *Project, t Task) (*gitHubPR, *gitHubPR, error) {
 	return onGitHub, parentOnGitHub, nil
 }
 
-// fetchOrigin fetches the project's clone from origin, for a check of the
+// fetchForCheck fetches the project's clone from origin, for a check of the
 // branches as origin has them.
-func fetchOrigin(repo string) error {
-	if !gitOK(repo, "fetch", "--quiet", "origin") {
+func fetchForCheck(repo string) error {
+	if fetchOrigin(repo) != nil {
 		return fail("couldn't check the branch as origin has it: git fetch origin failed in %s", repo)
 	}
 	return nil

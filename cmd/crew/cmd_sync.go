@@ -55,13 +55,14 @@ func cmdSync(c *Crew, args []string) error {
 		return err
 	}
 	var unsynced []string // each project it couldn't sync, and why
+	var reader prReader
 	for _, name := range c.projects(scope) {
 		p, err := c.loadProject(name)
 		if err != nil {
 			unsynced = append(unsynced, name+": "+err.Error())
 			continue
 		}
-		fetched, err := c.syncProject(p, say)
+		fetched, err := c.syncProject(p, &reader, say)
 		if err != nil {
 			return err
 		}
@@ -80,8 +81,8 @@ func cmdSync(c *Crew, args []string) error {
 // fetch origin's branches, so it went by them as last fetched instead. It asks
 // GitHub and origin without the ledger lock, so a slow network holds up no
 // other crew command, and takes the lock only to record what they said.
-func (c *Crew) syncProject(p *Project, say func(string, ...any)) (fetched bool, err error) {
-	reads := readTaskPRs(p, c.tasks(p.Name))
+func (c *Crew) syncProject(p *Project, reader *prReader, say func(string, ...any)) (fetched bool, err error) {
+	reads := reader.read(p, c.tasks(p.Name))
 	if err := c.lock(); err != nil {
 		return false, err
 	}
@@ -92,7 +93,7 @@ func (c *Crew) syncProject(p *Project, say func(string, ...any)) (fetched bool, 
 	// noteTasksInFlight reads origin's branches: a branch's paths, a parent's
 	// tip, a PR's new base.
 	inFlight := slices.ContainsFunc(c.tasks(p.Name), func(t Task) bool { return t.Status().InFlight() })
-	fetched = !inFlight || gitOK(p.Repo(), "fetch", "--quiet", "origin")
+	fetched = !inFlight || fetchOrigin(p.Repo()) == nil
 	if err := c.lock(); err != nil {
 		return false, err
 	}
@@ -117,30 +118,49 @@ type taskPR struct {
 	prRead
 }
 
-// readTaskPRs asks GitHub for the PR of each task that has one, or may have:
+// A prReader asks GitHub for tasks' PRs, for one crew sync. Once GitHub lets a read time
+// out, it asks nothing more: each PR would hold sync for as long.
+type prReader struct{ gaveUp bool }
+
+// read asks GitHub for the PR of each task that has one, or may have:
 // a task past ready and not finished, whose kind makes a PR. A task with no PR
 // recorded has its PR looked for by its branch, unless crew's driver runs it: the
 // driver opens that one's PR, and looks for it itself. A closed PR from the branch
 // is an old one then, and recording it would keep the driver from opening its own.
-func readTaskPRs(p *Project, tasks []Task) []taskPR {
+func (r *prReader) read(p *Project, tasks []Task) []taskPR {
 	var reads []taskPR
 	for _, t := range tasks {
+		if r.gaveUp {
+			break
+		}
 		if !syncsPR(t) {
 			continue
 		}
-		r := taskPR{task: t, asked: syncedPR(t), url: t.PR()}
-		if branch := t.Branch(); r.url == "" && branch != "" && !t.stepStatus().driven {
-			if r.url = p.prOfBranch(branch); r.url != "" {
-				r.foundBy = branch
-			}
+		read := readTaskPR(p, t)
+		if unanswered(read.err) {
+			warn("GitHub didn't answer within %s, so crew asks it for no more PRs until the next sync", ghLimit)
+			r.gaveUp = true
 		}
-		if r.url == "" {
-			continue
+		if read.url != "" {
+			reads = append(reads, read)
 		}
-		r.pr, r.err = p.readPR(r.url, ghLimit)
-		reads = append(reads, r)
 	}
 	return reads
+}
+
+// readTaskPR asks GitHub for t's PR. Its url is empty when crew found none, and its err
+// then says whether GitHub failed to answer.
+func readTaskPR(p *Project, t Task) taskPR {
+	r := taskPR{task: t, asked: syncedPR(t), url: t.PR()}
+	if branch := t.Branch(); r.url == "" && branch != "" && !t.stepStatus().driven {
+		if r.url, r.err = p.prOfBranch(branch); r.url != "" {
+			r.foundBy = branch
+		}
+	}
+	if r.url != "" {
+		r.pr, r.err = p.readPR(r.url, ghLimit)
+	}
+	return r
 }
 
 // syncsPR: crew sync asks GitHub about the task's PR. A kind that makes no PR

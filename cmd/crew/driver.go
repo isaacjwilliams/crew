@@ -78,7 +78,8 @@ const byCrewDrive = "crew drive"
 // it can't end what a call started, when it can't tell whether a usage limit holds
 // the project, and when it can't record what it did. A wait is no failure: it goes
 // in drive.log, and the next driver tries again. A worktree it can't make here is
-// such a wait.
+// such a wait. Whatever holds the task, a stop included, the driver still brings its
+// commits to origin.
 //
 // While it runs, it carries out what commands ask of it (steer), between calls. A
 // stop doesn't wait for that: it ends the call that runs (heedOrders). The driver exits
@@ -150,6 +151,7 @@ func (d driver) takeSteps() (waitsOn string, err error) {
 		if err != nil || rests {
 			return "", err
 		}
+		d.pushNewWork()
 	}
 }
 
@@ -168,8 +170,9 @@ func (d driver) closeOldSession() error {
 }
 
 // advance does what the task's place calls for next (nextWork). rests is whether that's
-// nothing. A worktree that's missing here comes before it, but for an open call: picking
-// that up is what finds out where it ran.
+// nothing. It fails with a wait when something holds that back (whatHolds). A worktree
+// that's missing here comes before it, but for an open call: picking that up is what finds
+// out where it ran.
 func (d driver) advance(at taskPlace) (rests bool, err error) {
 	if at.open == nil {
 		if made, err := d.makeLackingWorktree(at); err != nil || made {
@@ -186,6 +189,9 @@ func (d driver) advance(at taskPlace) (rests bool, err error) {
 	next, err := d.nextWork(p, d.branches(p.Name), at)
 	if err != nil {
 		return false, err
+	}
+	if held := d.whatHolds(p, at, next); held != nil {
+		return false, held
 	}
 	d.noteWait("the move to the task's base waits", next.baseWait)
 	switch next.kind {

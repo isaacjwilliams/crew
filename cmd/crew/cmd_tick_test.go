@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
+	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
@@ -94,7 +96,7 @@ func TestTickHoldsADependentTaskBackThoughItsDependencyHasHandedOver(t *testing.
 func TestTickCleansUpASpikeOnceItIsDelivered(t *testing.T) {
 	eachSpike(t, func(t *testing.T, f testCrew, _ Goal, spike Task, delivered bool) {
 		steps := recordSteps(t)
-		f.tickProjects("p", &tickNews{c: f.Crew})
+		f.tickProjects("p", true, &tickNews{c: f.Crew})
 		if cleans := slices.Contains(steps(), "cleanup "+spike.Path); cleans != delivered {
 			t.Errorf("crew tick cleans up after it: %v, want %v", cleans, delivered)
 		}
@@ -525,6 +527,175 @@ func TestTickDoesItsOtherWorkBeforeItFailsWithSyncsLastLine(t *testing.T) {
 	}
 	if _, err := os.Stat(merged); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the merged task's worktree is still there (%v), want the tick to have cleaned it up", err)
+	}
+}
+
+// A task that waited on origin or GitHub does its step's work and moves on with the first
+// tick after they answer again, whether it waited before the step's call or after it. The
+// step takes one call in all, and GitHub is asked once for what the step does there.
+func TestATaskMovesOnATickAfterAnOutage(t *testing.T) {
+	gitHubGone := func(t *testing.T, f testCrew) (back func()) {
+		f.fakes.gh.Down = true
+		return func() { f.fakes.gh.Down = false }
+	}
+	originGone := func(t *testing.T, f testCrew) (back func()) {
+		clone := gitRepo{t, f.repo}
+		cutOff(clone)
+		return func() { f.reconnect(clone) }
+	}
+	const createsPR, comments = "gh pr create ", "gh api --silent repos/{owner}/{repo}/issues/12/comments "
+	// Its call writes the PR's text, and then crew needs both.
+	opensPR := func(t *testing.T) (testCrew, Task, []func() string) {
+		f, task := openingTask(t)
+		return f, task, []func() string{func() string { return prText }}
+	}
+	for name, c := range map[string]struct {
+		task   func(t *testing.T) (testCrew, Task, []func() string) // and what its calls do
+		step   worker.Step
+		gone   func(t *testing.T, f testCrew) (back func())
+		called int    // the step's, during the outage
+		asks   string // what the step asks of GitHub
+		moves  []string
+	}{
+		"origin, after the call": {opensPR, worker.OpeningPR{}, originGone, 1, createsPR, []string{moveNoReview, moveHandedOver}},
+		"GitHub, after the call": {opensPR, worker.OpeningPR{}, gitHubGone, 1, createsPR, []string{moveNoReview, moveHandedOver}},
+		"origin, before the call": {func(t *testing.T) (testCrew, Task, []func() string) {
+			s := judgedSettling(t, settlings["a round"])
+			s.f.driveTurns(t, s.task, takingTurns(t, s.f.settles(t, s.task)))
+			settled := gitRepo{t, s.f.worktree()}.git("rev-parse", "HEAD")
+			s.f.movesHere(t, s.task) // so the call needs the settled branch from origin
+			s.f.forgets(t, settled)
+			return s.f, s.task, []func() string{replies(returning(verdict(false)))}
+		}, worker.JudgingResolution{}, originGone, 0, comments, []string{moveNoReview}},
+		"GitHub, before the call": {func(t *testing.T) (testCrew, Task, []func() string) {
+			f, task, wt, red := redTask(t)
+			gitHubGone(t, f) // so the task enters the step and makes no call
+			f.driveTurns(t, task, takingTurns(t))
+			turns, _ := fixesRedCI(wt, red)
+			return f, task, turns
+		}, worker.FixingCI{}, gitHubGone, 0, comments, fixedMoves[1:]},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, turns := c.task(t)
+			a := takingTurns(t, turns...)
+			before, had := movesOf(t, task), len(endsOf(t, task, c.step))
+			calls := func() int { return len(endsOf(t, task, c.step)) - had }
+			back := c.gone(t, f)
+			for range 2 {
+				f.driveTurns(t, task, a)
+			}
+			if moves := movesOf(t, task); !slices.Equal(moves, before) || calls() != c.called {
+				t.Fatalf("during the outage, the task made the moves %q and %d calls, want it to wait after %q and %d", moves, calls(), before, c.called)
+			}
+
+			back()
+			f.startsADriver(t, task)
+			f.driveTurns(t, task, a)
+			if moves, want := movesOf(t, task), slices.Concat(before, c.moves); !slices.Equal(moves, want) || calls() != 1 {
+				t.Errorf("after the tick, the task has made the moves %q and %d calls at the step, want %q and 1", moves, calls(), want)
+			}
+			asked := slices.DeleteFunc(slices.Clone(f.fakes.ran), func(line string) bool { return !strings.HasPrefix(line, c.asks) })
+			if len(asked) != 1 {
+				t.Errorf("crew asked GitHub %q, want %q once", asked, c.asks)
+			}
+		})
+	}
+}
+
+// With GitHub or origin out of reach, a tick still starts the drivers and dispatches the
+// ready tasks, and a driver's call runs. Work reaches an origin that answers.
+func TestTickGoesOnThroughAnOutage(t *testing.T) {
+	const noGitHub = "this tick reads no PR's comments, checks or conflicts: "
+	for name, c := range map[string]struct {
+		begin func(t *testing.T, f testCrew)
+		says  string // what the tick says didn't answer
+		// takesPushes is whether origin still answers.
+		takesPushes bool
+	}{
+		"GitHub refuses": {func(t *testing.T, f testCrew) { f.fakes.gh.Down = true }, noGitHub, true},
+		"GitHub never answers": {func(t *testing.T, f testCrew) {
+			shorten(t, &ghLimit, 100*time.Millisecond)
+			shorten(t, &ghLoginLimit, 100*time.Millisecond)
+			f.fakes.hang("gh")
+		}, noGitHub, true},
+		"origin refuses": {func(t *testing.T, f testCrew) {
+			cutOff(gitRepo{t, f.repo})
+		}, "couldn't sync p: git fetch failed", false},
+		"origin never answers": {func(t *testing.T, f testCrew) {
+			shorten(t, &gitLsRemoteLimit, 300*time.Millisecond)
+			gitRepo{t, f.repo}.git("remote", "set-url", "origin", "http://"+silentServer(t)+"/r.git")
+		}, "couldn't sync p: git fetch failed", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task := withACommit(atStep(worker.Observing{}))(t)
+			f.set(t, task, "base_sha", f.tipOf(t, "main"))
+			ready := reportTask(t, f.Crew, "p", "002-ready", false, "project: p", "status: ready", "base: main", "branch: agent/ready", "go_ahead: 003-other merged")
+			reportTask(t, f.Crew, "p", "003-other", false, "status: merged")
+			f.setting(t, "MAX_WORKERS=5")
+			had := f.originsBranch(t)
+			c.begin(t, f)
+
+			drivers := recordSteps(t)
+			said := watchTerminal(t)
+			_, err := f.tickEnded(t)
+			if err == nil { // crew status shows that the tick is failing by this
+				t.Fatal("the tick succeeds, want it to fail once it has done the rest")
+			}
+			if out := said() + err.Error(); !strings.Contains(out, c.says) {
+				t.Errorf("the tick says\n%s\nwant it to say %q", out, c.says)
+			}
+			waitUntil(t, "both drivers start", func() bool { return len(drivers()) == 2 })
+			for _, id := range []Task{task, ready} {
+				if !slices.Contains(drivers(), "drive "+id.Path) {
+					t.Errorf("the tick started the drivers %q, want %s's among them", drivers(), id.ID())
+				}
+			}
+
+			a := watched(t, agenttest.Returns(foundNone))
+			f.driveWith(task, a) // it fails at the next step, whose call this test has no return for
+			if len(a.started) == 0 || a.started[0].Role != agent.Observer {
+				t.Errorf("the task's driver started the calls %+v, want the observer's", a.started)
+			}
+			want := had
+			if c.takesPushes {
+				want = gitRepo{t, task.Worktree()}.git("rev-parse", "HEAD")
+			}
+			if at := f.originsBranch(t); at != want {
+				t.Errorf("origin's branch is at %s, want %s", at, want)
+			}
+		})
+	}
+}
+
+// A task whose dependency merged while origin was out of reach waits for the merge, and
+// the tick says why. The first tick that can fetch it starts the task on it.
+func TestTickStartsATaskOnItsDependencysMergeOnceOriginAnswers(t *testing.T) {
+	f := newTestCrew(t, "git")
+	child := dependingOnTask(t, f)
+	f.pushFromElsewhere(t, "main", "merged.go", "package a\n")
+	pr := prOpen()
+	pr.State, pr.MergeCommit = "MERGED", f.tipOf(t, "main")
+	f.fakes.gh.PRs = []fakePR{pr}
+	needed, err := f.resolveTask(testTask)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.set(t, needed, "pr", testPR)
+	repo := gitRepo{t, f.repo}
+	cutOff(repo)
+
+	drivers := recordSteps(t)
+	said := watchTerminal(t)
+	f.tick(t)
+	if out, want := said(), "002-child: dispatch held back: 002-child needs 001-task, whose merge isn't on origin/main as crew last fetched it, and crew couldn't fetch it now"; !strings.Contains(out, want) {
+		t.Errorf("the tick says\n%s\nwant it to say %q", out, want)
+	}
+	wantNotBegun(t, child)
+	f.reconnect(repo)
+	f.tick(t)
+	waitUntil(t, "the task's driver starts", func() bool { return slices.Contains(drivers(), "drive "+child.Path) })
+	if got := child.Get("base_sha"); got != pr.MergeCommit {
+		t.Errorf("the task starts at %s, want the merge, %s", got, pr.MergeCommit)
 	}
 }
 

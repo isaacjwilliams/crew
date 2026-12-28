@@ -57,10 +57,10 @@ func waitOn(out []byte, err error) wait { return originWait(whatGitSaid(string(o
 
 // syncWithOrigin brings crew's clone of the evidence repo, and the task's
 // branch when it's the driver's to move, level with origin, as far as it can.
-// The driver does this before its first step and whenever it exits, and in
-// between after it picks up a call, after it makes a missing worktree and before a
-// call settles a conflict. Whatever stops it, a wait or another error, holds up no
-// step: it goes in drive.log, and the next driver tries again.
+// The driver does this before its first step and whenever it exits. In between it does
+// it after each step that left something to push (pushNewWork), after it picks up a call,
+// and before a call settles a conflict. Whatever stops it, a wait or another error, holds up
+// no step: it goes in drive.log, and the next driver tries again.
 //
 // Until a conflict is settled, only the branch as crew found it goes to origin:
 // what a call has made of it since may be a resolution crew refused.
@@ -71,6 +71,29 @@ func (d driver) syncWithOrigin() {
 		d.noteWait("the branch isn't level with origin", d.syncBranch(unsettledConflict(p.step)))
 	}
 	d.noteWait("the evidence clone isn't on origin", d.evidenceOnOrigin())
+}
+
+// pushNewWork syncs with origin when the task's branch has commits that origin lacks, as
+// after a step that made some. Otherwise it asks origin nothing. It leaves the push for later:
+//   - while a command waits for its answer, since a push can take long. drive pushes once
+//     it has answered.
+//   - while a restack crew was stopped in is open: the branch here may be the older one, so
+//     the driver settles the restack first.
+func (d driver) pushNewWork() {
+	p, err := d.loadProject(d.task.Project())
+	if err != nil {
+		return // the next step fails on the same
+	}
+	at, err := d.current()
+	if err != nil {
+		return // here too
+	}
+	if _, restacking := openRestack(at.records); restacking || d.inbox.hasOrders() {
+		return
+	}
+	if d.hasWorkToPush(p, at) {
+		d.syncWithOrigin()
+	}
 }
 
 // unsettledConflict is the conflict a task at step has yet to settle, also while a
@@ -180,8 +203,8 @@ func (d driver) fetch() error {
 	if err != nil {
 		return err
 	}
-	if out, err := gitCombined(p.Repo(), "fetch", "--quiet", "--prune", "origin"); err != nil {
-		return waitOn(out, err)
+	if err := fetchOrigin(p.Repo(), "--prune"); err != nil {
+		return originWait(err.Error())
 	}
 	return nil
 }
@@ -358,13 +381,28 @@ func toPush(repo, branch string, unsettled *worker.Conflict) (commit, there stri
 
 // hasWorkToPush says whether crew has commits to push of the task at place, going by
 // origin's branches as last fetched. It's false when something else is in the way of
-// the push: syncWithOrigin says what.
+// the push, which syncWithOrigin puts in drive.log: someone else pushed the branch, or
+// origin no longer has it (deletedOnOrigin).
 func (d driver) hasWorkToPush(p *Project, place taskPlace) bool {
 	if !d.branchIsTheDrivers(place) {
 		return false
 	}
 	commit, there, err := toPush(p.Repo(), d.task.Branch(), unsettledConflict(place.step))
-	return err == nil && !holds(p.Repo(), there, commit)
+	return err == nil && !deletedOnOrigin(d.task, there) && !holds(p.Repo(), there, commit)
+}
+
+// deletedOnOrigin says whether t's branch, at there on origin, is gone from it since the
+// task's PR opened. GitHub deletes a branch when its PR merges. The PR on record is what
+// tells it from a branch that was never pushed.
+func deletedOnOrigin(t Task, there string) bool { return there == "" && t.PR() != "" }
+
+// refuseIfDeleted holds back a push that would bring back a branch deleted on origin
+// (deletedOnOrigin).
+func refuseIfDeleted(t Task, there string) error {
+	if deletedOnOrigin(t, there) {
+		return personWait(fmt.Sprintf("origin no longer has %s, which %s was opened from, so crew doesn't push it again", t.Branch(), t.PR()))
+	}
+	return nil
 }
 
 // pushCommit moves origin's copy of branch, the task's when its caller read it
@@ -394,10 +432,12 @@ func (d driver) pushCommit(wt, branch, commit, there string) error {
 		return worktreeWait(fmt.Sprintf("%s has commits origin lacks, which wait for the task's worktree: crew pushes only from there, and it isn't here, or its setup hasn't finished", branch))
 	}
 	var said bytes.Buffer
-	if err := d.forcePush(p, d.task, wt, branch, commit, there, &said); err != nil {
-		return waitOn(said.Bytes(), err)
+	err = d.forcePush(p, d.task, wt, branch, commit, there, &said)
+	if _, waits := onlyWaits(err); err == nil || waits {
+		return err
 	}
-	return nil
+	// What git said is the reason, and forcePush writes that to said.
+	return waitOn(said.Bytes(), err)
 }
 
 // fastForward moves the branch checked out in the worktree wt on to commit,

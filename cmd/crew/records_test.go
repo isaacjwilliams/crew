@@ -432,8 +432,8 @@ func TestTaskWithRecordsStatusHistory(t *testing.T) {
 	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
 	task := learnTask(t, "# A\n\n## Still to learn\n\n## Plan\n\n## Log\n- x\n")
 	if err := task.AddRecords(
-		Record{ID: "bbbbbbbb", At: at.Add(time.Hour), By: "crew hand-over", Payload: &StatusChanged{PROpen}},
-		Record{ID: "aaaaaaaa", At: at, By: "crew dispatch", Payload: &StatusChanged{Working}},
+		Record{ID: "bbbbbbbb", At: at.Add(time.Hour), By: "crew hand-over", Payload: &StatusChanged{To: PROpen}},
+		Record{ID: "aaaaaaaa", At: at, By: "crew dispatch", Payload: &StatusChanged{To: Working}},
 		Record{ID: "cccccccc", At: at, By: "crew to-learn", Payload: &ToLearn{"Q?"}},
 	); err != nil {
 		t.Fatal(err)
@@ -1812,16 +1812,16 @@ func TestMigrateNudges(t *testing.T) {
 `)
 	for task, changes := range map[Task][]Record{
 		clockSetBack: {
-			{ID: "cdcdcdcd", At: at(9), By: "crew dispatch", Payload: &StatusChanged{Working}},
-			{ID: "efefefef", At: at(10).Add(10*time.Minute + 30*time.Second), By: "crew tick", Payload: &StatusChanged{NeedsInput}},
+			{ID: "cdcdcdcd", At: at(9), By: "crew dispatch", Payload: &StatusChanged{To: Working}},
+			{ID: "efefefef", At: at(10).Add(10*time.Minute + 30*time.Second), By: "crew tick", Payload: &StatusChanged{To: NeedsInput}},
 		},
-		changedThen:           {{ID: "bbbbbbbb", At: at(9).Add(41 * time.Second), By: "crew followup", Payload: &StatusChanged{AddressingFeedback}}},
-		nudgedThen:            {{ID: "cccccccc", At: at(9).Add(41 * time.Second), By: "crew set", Payload: &StatusChanged{PROpen}}},
-		resumedThenSameMinute: {{ID: "dddddddd", At: at(9), By: "crew migrate", Payload: &StatusChanged{PROpen}}},
-		askedThenSameMinute:   {{ID: "eeeeeeee", At: at(9), By: "crew migrate", Payload: &StatusChanged{Working}}},
+		changedThen:           {{ID: "bbbbbbbb", At: at(9).Add(41 * time.Second), By: "crew followup", Payload: &StatusChanged{To: AddressingFeedback}}},
+		nudgedThen:            {{ID: "cccccccc", At: at(9).Add(41 * time.Second), By: "crew set", Payload: &StatusChanged{To: PROpen}}},
+		resumedThenSameMinute: {{ID: "dddddddd", At: at(9), By: "crew migrate", Payload: &StatusChanged{To: PROpen}}},
+		askedThenSameMinute:   {{ID: "eeeeeeee", At: at(9), By: "crew migrate", Payload: &StatusChanged{To: Working}}},
 		askedElsewhere: {
-			{ID: "ffffffff", At: behind(0, 12), By: "crew followup", Payload: &StatusChanged{Working}},
-			{ID: "abababab", At: behind(10, 30), By: "crew tick", Payload: &StatusChanged{NeedsInput}},
+			{ID: "ffffffff", At: behind(0, 12), By: "crew followup", Payload: &StatusChanged{To: Working}},
+			{ID: "abababab", At: behind(10, 30), By: "crew tick", Payload: &StatusChanged{To: NeedsInput}},
 		},
 	} {
 		if err := task.AddRecords(changes...); err != nil {
@@ -1872,31 +1872,31 @@ Stop reading these lines:
 - 2026-11-01 08:00 — created
 `), false, nil, []answers{{"aaa1111", false, ""}}},
 		{"a change of status recorded to the second, logged just before a nudge in its minute", changedThen, true, []Record{
-			{At: at(9).Add(41 * time.Second), By: "crew followup", Payload: &StatusChanged{AddressingFeedback}},
+			{At: at(9).Add(41 * time.Second), By: "crew followup", Payload: &StatusChanged{To: AddressingFeedback}},
 			{At: at(9).Add(41 * time.Second), By: "crew migrate", Payload: &FollowedUp{}},
 			{At: at(9).Add(41 * time.Second), By: "crew migrate", Payload: &Nudged{Head: "aaa1111", Resumed: true}},
 		}, []answers{{"aaa1111", true, "a followup to its worker"}}},
 		{"a change of status recorded to the second, logged just after a nudge in its minute", nudgedThen, true, []Record{
-			{At: at(9).Add(41 * time.Second), By: "crew set", Payload: &StatusChanged{PROpen}},
+			{At: at(9).Add(41 * time.Second), By: "crew set", Payload: &StatusChanged{To: PROpen}},
 			{At: at(9), By: "crew migrate", Payload: &Nudged{Head: "aaa1111", Resumed: true}},
 		}, []answers{{"aaa1111", false, "status pr-open"}}},
 		{"a nudge logged just before a change of status recorded to its minute", resumedThenSameMinute, true, []Record{
-			{At: at(9), By: "crew migrate", Payload: &StatusChanged{PROpen}},
+			{At: at(9), By: "crew migrate", Payload: &StatusChanged{To: PROpen}},
 			{At: at(9).Add(-time.Second), By: "crew migrate", Payload: &Nudged{Head: "aaa1111", Resumed: true}},
 		}, []answers{{"aaa1111", false, "status pr-open"}}},
 		{"a nudge question logged just before a change of status recorded to its minute", askedThenSameMinute, true, []Record{
-			{At: at(9), By: "crew migrate", Payload: &StatusChanged{Working}},
+			{At: at(9), By: "crew migrate", Payload: &StatusChanged{To: Working}},
 			{At: at(9).Add(-time.Second), By: "crew migrate", Payload: &Nudged{Head: "aaa1111"}},
 		}, []answers{{"aaa1111", false, "status working"}}},
 		{"nudges logged in another time zone than this machine's", askedElsewhere, true, []Record{
-			{At: behind(0, 12), By: "crew followup", Payload: &StatusChanged{Working}},
-			{At: behind(10, 30), By: "crew tick", Payload: &StatusChanged{NeedsInput}},
+			{At: behind(0, 12), By: "crew followup", Payload: &StatusChanged{To: Working}},
+			{At: behind(10, 30), By: "crew tick", Payload: &StatusChanged{To: NeedsInput}},
 			{At: behind(0, 12), By: "crew migrate", Payload: &Nudged{Head: "aaa1111", Resumed: true}},
 			{At: behind(0, 12), By: "crew migrate", Payload: &Nudged{Head: "aaa1111"}},
 		}, []answers{{"aaa1111", false, ""}}},
 		{"a nudge question logged after a followup, on a clock set back between them", clockSetBack, true, []Record{
-			{At: at(9), By: "crew dispatch", Payload: &StatusChanged{Working}},
-			{At: at(10).Add(10*time.Minute + 30*time.Second), By: "crew tick", Payload: &StatusChanged{NeedsInput}},
+			{At: at(9), By: "crew dispatch", Payload: &StatusChanged{To: Working}},
+			{At: at(10).Add(10*time.Minute + 30*time.Second), By: "crew tick", Payload: &StatusChanged{To: NeedsInput}},
 			{At: at(10).Add(10*time.Minute + 29*time.Second), By: "crew migrate", Payload: &FollowedUp{}},
 			{At: at(10).Add(10*time.Minute + 29*time.Second), By: "crew migrate", Payload: &Nudged{Head: "aaa1111"}},
 		}, []answers{{"aaa1111", false, ""}}},
@@ -1941,7 +1941,7 @@ Stop reading these lines:
 func TestMigrateStatusHistory(t *testing.T) {
 	at := func(day, hour, minute int) time.Time { return time.Date(2026, 11, day, hour, minute, 0, 0, time.Local) }
 	recorded := learnTask(t, "---\nstatus: working\n---\n## Log\n- 2026-11-01 09:00 — status → working\n")
-	if err := recorded.AddRecords(Record{ID: "aaaaaaaa", At: at(1, 9, 0), By: "crew dispatch", Payload: &StatusChanged{Working}}); err != nil {
+	if err := recorded.AddRecords(Record{ID: "aaaaaaaa", At: at(1, 9, 0), By: "crew dispatch", Payload: &StatusChanged{To: Working}}); err != nil {
 		t.Fatal(err)
 	}
 	type change struct {

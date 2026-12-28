@@ -74,6 +74,23 @@ func withAKeptReturn(t *testing.T) (testCrew, Task) {
 	return f, task
 }
 
+// withACommit is a task from made whose branch has a commit that origin lacks.
+func withACommit(made makesTask) makesTask {
+	return func(t *testing.T) (testCrew, Task) {
+		f, task := made(t)
+		gitRepo{t, task.Worktree()}.commit("unpushed", "unpushed.txt", "a")
+		return f, task
+	}
+}
+
+// deleteBranch deletes the task's branch on origin, as GitHub does when its PR merges, and
+// fetches that.
+func (f testCrew) deleteBranch(t *testing.T) {
+	t.Helper()
+	gitRepo{t, f.origin}.git("branch", "-D", testBranch)
+	gitRepo{t, f.repo}.git("fetch", "-q", "--prune", "origin")
+}
+
 // atStep is a task that has just entered step.
 func atStep(step worker.Step) makesTask {
 	return func(t *testing.T) (testCrew, Task) {
@@ -190,6 +207,32 @@ func TestADriverIsDue(t *testing.T) {
 			return f, task
 		}, unlessHeld},
 		"an answered question": {withAnAnswer, unlessHeld},
+
+		"a commit to push, with the user": {withACommit(withUser), always},
+		"a commit to push, stopped":       {withACommit(stopped), always},
+		"a commit to push, with a conflict to settle": {func(t *testing.T) (testCrew, Task) {
+			f, task := withUser(t)
+			was := gitRepo{t, task.Worktree()}.git("rev-parse", "HEAD")
+			f.enter(t, task, worker.Stop(worker.Resolving{Conflict: worker.Conflict{Was: worker.Commit(was)}, Then: worker.Observing{}}))
+			gitRepo{t, task.Worktree()}.commit("half settled", "a.txt", "a")
+			return f, task
+		}, never},
+		"a commit to push, on a branch someone else pushed to": {func(t *testing.T) (testCrew, Task) {
+			f, task := withACommit(withUser)(t)
+			f.pushFromElsewhere(t, testBranch, "b.txt", "b")
+			gitRepo{t, f.repo}.git("fetch", "-q", "origin")
+			return f, task
+		}, never},
+		"a commit to push, on a branch gone after its PR opened": {func(t *testing.T) (testCrew, Task) {
+			f, task := withACommit(withUser)(t)
+			f.deleteBranch(t)
+			return f, task
+		}, never},
+		"a spike's commit": {func(t *testing.T) (testCrew, Task) {
+			f, task := withACommit(atStep(worker.WithReader{}))(t)
+			f.set(t, task, "kind", "spike")
+			return f, task
+		}, never},
 
 		"with the user": {withUser, never},
 		"with the user, on its parent": {func(t *testing.T) (testCrew, Task) {

@@ -205,3 +205,22 @@ func TestASteppedRecordLoadsTheStepItWasWrittenFor(t *testing.T) {
 		t.Errorf("the record loads as %#v, %v; want %#v", got, err, want)
 	}
 }
+
+// origin held a commit once any record says it was at that commit or a later one.
+func TestOriginHeldWhatItsBranchWasAtOnRecord(t *testing.T) {
+	f := newTestCrew(t, "git")
+	repo := gitRepo{t, f.repo}
+	first := repo.commit("first", "first.txt", "a")
+	second := repo.commit("second", "second.txt", "b")
+	third := repo.commit("third", "third.txt", "c")
+	records := []Record{
+		{Payload: &StatusChanged{To: Working}},
+		{Payload: &Stepped{OriginHead: second}},
+		{Payload: &Stepped{Head: third}}, // origin had no such branch then
+	}
+	for commit, want := range map[string]bool{first: true, second: true, third: false} {
+		if got := originHeld(f.repo, records, commit); got != want {
+			t.Errorf("originHeld for %q = %v, want %v", repo.git("log", "-1", "--format=%s", commit), got, want)
+		}
+	}
+}

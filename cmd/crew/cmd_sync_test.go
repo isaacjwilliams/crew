@@ -52,7 +52,7 @@ func TestSyncMarksAMergedPRsTaskMerged(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.task(t, "status: pr-open", "pr: "+testPR)
 	merged := prOpen()
-	merged.State = "MERGED"
+	merged.State, merged.MergeCommit = "MERGED", "aaa1111"
 	f.fakes.gh.PRs = []fakePR{merged}
 	out := f.sync(t)
 	if want := "001-task: merged (run 'crew cleanup 001-task')"; !strings.Contains(out, want) {
@@ -60,6 +60,9 @@ func TestSyncMarksAMergedPRsTaskMerged(t *testing.T) {
 	}
 	if task.Status() != Merged || task.Get("pr_state") != "merged" || lastLog(task) != "PR merged" {
 		t.Errorf("the task is %s, its PR %q, its Log ending %q; want merged, merged and PR merged", task.Status(), task.Get("pr_state"), lastLog(task))
+	}
+	if got := mergedAs(task); got != merged.MergeCommit {
+		t.Errorf("the merge on record is the commit %q, want %q", got, merged.MergeCommit)
 	}
 }
 
@@ -185,7 +188,7 @@ func TestSyncStopsAFetchThatNeverAnswers(t *testing.T) {
 	f := newTestCrew(t, "git")
 	f.task(t)
 	runIn(t, f.repo, "git", "remote", "set-url", "origin", "http://"+silentServer(t)+"/r.git")
-	shorten(t, &gitFetchLimit, time.Second)
+	shorten(t, &gitLsRemoteLimit, 300*time.Millisecond)
 
 	started := time.Now()
 	said := watchTerminal(t)
@@ -199,17 +202,19 @@ func TestSyncStopsAFetchThatNeverAnswers(t *testing.T) {
 }
 
 // A gh that never answers is stopped at its limit, and sync goes on as when gh
-// fails, saying which call it stopped.
+// fails, saying which call it stopped. It asks about no other PR.
 func TestSyncStopsAGitHubReadThatNeverAnswers(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.task(t, "status: pr-open", "pr: "+testPR)
 	shorten(t, &ghLimit, 50*time.Millisecond)
+	reportTask(t, f.Crew, "p", "002-next", false, "project: p", "status: pr-open", "base: main", "branch: agent/next", "pr: https://github.com/o/r/pull/8")
 	f.fakes.hang("gh", "pr", "view")
 	began := time.Now()
 	out := f.sync(t)
 	finishedNear(t, time.Since(began), ghLimit)
 	t.Logf("sync said:\n%s", out)
-	for _, want := range []string{"crew: stopped 'gh pr view " + testPR, "it ran past its 50ms limit\n", "001-task: couldn't read " + testPR} {
+	for _, want := range []string{"crew: stopped 'gh pr view " + testPR, "it ran past its 50ms limit\n", "001-task: couldn't read " + testPR,
+		"GitHub didn't answer within 50ms, so crew asks it for no more PRs until the next sync"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("sync said %q, want %q", out, want)
 		}

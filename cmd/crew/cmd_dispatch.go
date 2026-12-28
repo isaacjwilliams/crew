@@ -85,12 +85,13 @@ func cmdDispatch(c *Crew, args []string) error {
 	idx := c.branches(p.Name)
 	parent, stacked := idx.parentOf(t)
 	// A parent that merged before this task started leaves nothing to stack on, so
-	// start from whatever the parent was based on.
-	if stacked && parent.Status() == Merged && !gitOK(p.Repo(), "show-ref", "--verify", "--quiet", "refs/heads/"+branch) {
-		base = idx.effectiveBase(t)
-		t.Set("base", base)
-		t.Log(parent.ID() + " has merged; based on " + base + " instead of its branch")
-		parent, stacked = idx.parentOf(t)
+	// start from whatever the parent was based on. The task keeps its base until nothing
+	// more holds it back, so the next dispatch still knows which merge it waits for.
+	mergedParent := ""
+	branchHere := hasBranch(p.Repo(), branch)
+	if stacked && parent.Status() == Merged && !branchHere {
+		mergedParent, base = parent.ID(), idx.effectiveBase(t)
+		parent, stacked = idx.liveParent(t)
 	}
 	if err := c.dispatchChecks(p, t, by); err != nil {
 		return err
@@ -99,14 +100,35 @@ func cmdDispatch(c *Crew, args []string) error {
 	// install dependencies or create databases, so don't hold the ledger lock (and
 	// block every worker's `crew log`) meanwhile. The checks run again afterwards.
 	c.unlock()
-	if !gitOK(p.Repo(), "fetch", "--quiet", "origin", base) {
+	if err := fetchOrigin(p.Repo(), base); err != nil {
 		// A stacked task's PR targets its parent's branch, so origin must have it.
-		// The parent has handed over, so it was pushed: it may be gone because
-		// its PR merged and crew sync hasn't seen that yet.
-		if stacked && parent.Status() != Merged {
+		// The parent has handed over, so it was pushed: when origin answers, the branch
+		// may be gone because its PR merged and crew sync hasn't seen that yet.
+		if stacked && parent.Status() != Merged && answered(err) {
 			return notYet("%s is stacked on %s, whose branch %s crew couldn't fetch from origin; if that task's PR has merged, run 'crew sync' and dispatch %s again", t.ID(), parent.ID(), base, t.ID())
 		}
+		// Its base as last fetched may be from before a task it needs merged. A branch
+		// that's here already starts from where it is.
+		if !branchHere {
+			d, missingErr := c.missingMerge(idx, t, p.Repo(), base)
+			if missingErr != nil {
+				return missingErr
+			}
+			if d != nil {
+				return notYet("%s needs %s, whose merge isn't on origin/%s as crew last fetched it, and crew couldn't fetch it now; leaving %s ready", t.ID(), d.ID(), base, t.ID())
+			}
+		}
 		warn("git fetch origin %s failed; using local refs", base)
+	}
+	// Before the branch is made: if its setup fails, crew cleanup compares the branch with
+	// this base, and the next dispatch goes by it.
+	if mergedParent != "" {
+		if err := c.lock(); err != nil {
+			return err
+		}
+		t.Set("base", base)
+		t.Log(mergedParent + " has merged; based on " + base + " instead of its branch")
+		c.unlock()
 	}
 	_, startSHA, err := c.setupWorktree(p, t, wt, branch, base, c.out())
 	if err != nil {
@@ -388,6 +410,28 @@ func (c *Crew) needs(idx Branches, t Task) ([]Task, error) {
 		}
 	}
 	return needs, nil
+}
+
+// missingMerge is a merged task of t's project that t needs, or is stacked on, whose merge
+// isn't on origin/<base> as last fetched, or that has no merge commit on record to tell by.
+// It's nil when there's none.
+func (c *Crew) missingMerge(idx Branches, t Task, repo, base string) (*Task, error) {
+	needs, err := c.needs(idx, t)
+	if err != nil {
+		return nil, err
+	}
+	// needs looks past a parent that merged. Until t is dispatched, its base still names
+	// that parent's branch.
+	if parent, ok := idx.parentOf(t); ok {
+		needs = append(needs, parent)
+	}
+	for _, d := range needs {
+		// Another project's merge is in a repo of its own.
+		if d.Status() == Merged && d.Project() == t.Project() && !isAncestor(repo, mergedAs(d), "refs/remotes/origin/"+base) {
+			return &d, nil
+		}
+	}
+	return nil, nil
 }
 
 // dependencyNames are the entries of a depends_on value, which may be space or

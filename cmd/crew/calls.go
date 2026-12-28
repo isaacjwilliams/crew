@@ -81,6 +81,8 @@ var (
 	evidenceJudgeLimit = limit{after: 2 * time.Minute}
 	// gh: one request, or a few.
 	ghLimit = limit{after: time.Minute}
+	// gh api user, one small request, which also tells crew tick whether GitHub answers.
+	ghLoginLimit = limit{after: 20 * time.Second, grace: time.Second}
 	// gh pr ready, which crew runs with the ledger lock held. Even with the
 	// stopGrace, it ends within ledgerLockWait.
 	readyLimit = limit{after: 20 * time.Second}
@@ -109,8 +111,10 @@ var (
 	// is stopped while it makes progress drops what it has, so one that always
 	// needs longer would never finish.
 	gitFetchLimit = limit{after: 5 * time.Minute}
-	// git ls-remote, which reads a remote's refs and nothing more.
-	gitLsRemoteLimit = limit{after: 2 * time.Minute}
+	// git ls-remote, which reads a remote's refs and nothing more: a second or so. It
+	// also tells crew whether the remote answers at all (asksRemote), several times in
+	// a tick or a driver's step, so it's short.
+	gitLsRemoteLimit = limit{after: 15 * time.Second, grace: time.Second}
 	// A git call that can run one of the repo's hooks (githooks(5)) or the
 	// file system monitor: gitLimitOf lists them. A hook is the user's own
 	// code and may take long.
