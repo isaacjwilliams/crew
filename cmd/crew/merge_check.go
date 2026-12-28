@@ -60,20 +60,6 @@ func (m mergeCheck) wording() wording {
 	return w
 }
 
-// ledgerBehind is why the ledger here may be behind the machine that runs the crew,
-// where the task's worker may have started another call since.
-func (s *statusView) ledgerBehind() string {
-	switch pull := s.reads.pull; {
-	case s.holder() == s.Host:
-		return ""
-	case pull == nil:
-		return "ledger not pulled yet"
-	case pull.err != nil:
-		return "couldn't pull the ledger"
-	}
-	return ""
-}
-
 // mergeCheck works out whether a pr-open task's PR can merge now, from the PR as
 // GitHub had it when crew last asked (prs), or as crew sync last recorded it when
 // GitHub didn't answer. It's nil for a task that isn't pr-open.
@@ -101,9 +87,11 @@ func (s *statusView) mergeCheck(t Task, call taskCall) *mergeCheck {
 	parent, onParent := s.branches.liveParent(t)
 	_, stacked := s.branches.parentOf(t)
 	branches, known := s.branchesOf(t)
-	behind := s.ledgerBehind()
 	retarget := s.branches.offBaseReason(t, pr.Base)
 	defaultBranch := s.settings["DEFAULT_BRANCH"]
+	// On a machine that doesn't run the crew, the worker may have started a call
+	// that isn't in the ledger here yet, even just after a pull.
+	unseen := call.state == callUnseen || s.holder() != s.Host
 	unsent := unsentRounds(t)
 	questions := questionsNote(t)
 	reviews, reviewsUnread := t.AutomatedReviews()
@@ -115,9 +103,8 @@ func (s *statusView) mergeCheck(t Task, call taskCall) *mergeCheck {
 		holds  bool
 		reason wording
 	}{
-		// Clears within seconds: what crew status hasn't read yet.
+		// Clears within seconds: the branches crew status hasn't read yet.
 		{!known, stripOnly("branches not read yet")},
-		{behind != "", stripOnly(behind)},
 		// Clears by itself, within minutes: the worker, crew tick, GitHub or CI.
 		{call.state == callAtWork, standing("worker busy", underWaySign)},
 		{unsent != "", standing(unsent+" not sent yet", underWaySign)},
@@ -148,7 +135,7 @@ func (s *statusView) mergeCheck(t Task, call taskCall) *mergeCheck {
 		// view keeps going, so it shows this rather than refusing.
 		{reviewsUnread != nil, forUser(fmt.Sprint("automated reviews: ", reviewsUnread), "reviews?")},
 		{securityUnread != nil, forUser(fmt.Sprint("security review: ", securityUnread), "security review?")},
-		{call.state == callUnseen, stripOnly(callUnseenHere)},
+		{unseen, stripOnly(callUnseenHere)},
 	} {
 		if c.holds {
 			m.InTheWay = append(m.InTheWay, c.reason)

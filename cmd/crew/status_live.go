@@ -53,7 +53,7 @@ const (
 // came with no description, for its strip, opens a PR, for the o key, and runs
 // crew tick, for the t key.
 type statusFeed struct {
-	pullLedger   func() *ledgerPull
+	pullLedger   func()
 	listSessions func() *sessionList
 	readBranches func() branchReads
 	readPRs      func() prReads
@@ -87,7 +87,7 @@ func feedOf(c *Crew, scope string, o others, doneToo bool) statusFeed {
 		// No one waits on the live view's pull, so it has a pull's own limit
 		// (it may run hooks): a pull slower than plain crew status allows
 		// still lands.
-		pullLedger:   func() *ledgerPull { return c.catchUpLedger(gitHookLimit) },
+		pullLedger:   func() { c.catchUpLedger(gitHookLimit) },
 		listSessions: c.listSessions,
 		readBranches: func() branchReads { return c.readBranches(readFor()) },
 		readPRs:      func() prReads { return c.readPRs(readFor()) },
@@ -288,7 +288,7 @@ type shownLine struct {
 // The messages the view's jobs and its beat send it.
 type (
 	beat           struct{}
-	ledgerPulled   struct{ pull *ledgerPull }
+	ledgerPulled   struct{}
 	sessionsListed struct{ sessions *sessionList }
 	branchesRead   struct{ branches branchReads }
 	prsRead        struct{ reads prReads }
@@ -330,7 +330,7 @@ func (m *liveStatus) startDue() tea.Cmd {
 	now, feed := m.now(), m.feed
 	var cmds []tea.Cmd
 	if m.pulling.starts(now) {
-		cmds = append(cmds, func() tea.Msg { return ledgerPulled{feed.pullLedger()} })
+		cmds = append(cmds, func() tea.Msg { feed.pullLedger(); return ledgerPulled{} })
 	}
 	if m.listingSessions.starts(now) {
 		cmds = append(cmds, func() tea.Msg { return sessionsListed{feed.listSessions()} })
@@ -396,7 +396,6 @@ func (m *liveStatus) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.readingTick.every = m.tickReadEvery()
 		return m, m.startDue()
 	case ledgerPulled:
-		m.reads.pull = msg.pull
 		return m, m.readEnded(&m.pulling)
 	case sessionsListed:
 		m.reads.sessions = msg.sessions

@@ -193,7 +193,7 @@ func liveViewWithASummary(pidsFile string) {
 	report := statusReport{Projects: []projectReport{{Name: "p", InScope: true, Rows: []taskRow{waiting}}}}
 	hang := make(chan struct{})
 	feed := statusFeed{
-		pullLedger:   func() *ledgerPull { <-hang; return nil },
+		pullLedger:   func() { <-hang },
 		listSessions: func() *sessionList { <-hang; return nil },
 		readBranches: func() branchReads { <-hang; return nil },
 		readPRs:      func() prReads { <-hang; return nil },

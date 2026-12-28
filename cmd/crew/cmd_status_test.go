@@ -163,8 +163,7 @@ memory suggestions in q: 1  (crew show memory-suggestions --project q)`
 // When GitHub doesn't answer, crew status stops its reads at 4 seconds and
 // answers within 5, showing the PRs as of the last sync: the reads of the PRs,
 // and, on a machine that doesn't run the crew, the pull of the ledger. A read
-// that ignores TERM is ended by the KILL in time too. No PR can merge by a ledger
-// that couldn't be pulled.
+// that ignores TERM is ended by the KILL in time too.
 func TestStatusAnswersWithin5sWhenGitHubDoesntAnswer(t *testing.T) {
 	c := statusLedger(t)
 	fakes := fakesOf(c)
@@ -192,7 +191,6 @@ func TestStatusAnswersWithin5sWhenGitHubDoesntAnswer(t *testing.T) {
 	for _, want := range []string{
 		"crew: stopped 'git pull -q --ff-only': it ran past its 4s limit\n",
 		"crew: stopped 'gh pr view https://github.com/o/r/pull/9",
-		"not yet: couldn't pull the ledger",
 		"(couldn't read GitHub; as of the last sync)",
 	} {
 		if !strings.Contains(out, want) {
