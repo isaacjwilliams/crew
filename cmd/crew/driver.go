@@ -568,14 +568,21 @@ func (d driver) record(msg string, change func(add func(Payload) Record) error) 
 func (d driver) commitRecords(msg string, added []Record) error {
 	path := d.task.RecordsPath()
 	before, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) { // a draft dispatched with --force may have no records
+	none := errors.Is(err, fs.ErrNotExist) // a draft dispatched with --force may have no records
+	if err != nil && !none {
 		return err
+	}
+	restore := func() error {
+		if none {
+			return os.Remove(path)
+		}
+		return replaceFile(path, before)
 	}
 	if err := d.task.AddRecords(added...); err != nil {
 		return err // AddRecords leaves the file as it was
 	}
 	if err := d.commitWrite(msg); err != nil {
-		if putBack := replaceFile(path, before); putBack != nil {
+		if putBack := restore(); putBack != nil {
 			d.warn("%s's records %q stand, and land with the ledger's next commit: crew couldn't commit them (%v), nor put %s back as it was (%v)",
 				d.task.ID(), msg, err, path, putBack)
 			return nil
