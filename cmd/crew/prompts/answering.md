@@ -1,8 +1,6 @@
 Work through the review comments on {{TASK}} listed below, and any note of the lead's own above, and return a reply to each comment that's on the PR.
 
-This is one step of the task's work, and crew runs the others. Do only this step. Where it differs from your profile's "Workflow: review rounds" or "When you're blocked", follow this. Everything else in your profile still holds, its ground rules above all.
-
-crew now does some of what your profile asks of you. It reacts 👀 to the comments below, keeps the branch on its base, takes your replies from what you return and posts them on the PR when the project's `REPLY_TO_THREADS` says so, records from what you return what the user decided about findings of automated review, has the evidence gathered again when you've changed the branch, and hands the task over, or asks the lead to open the pieces of a split the user took. So don't rebase, don't react 👀 yourself, don't tick anything in the rounds, and don't run `crew reply`, `crew user-decided`, `crew check-base`, `crew record-evidence`, `crew hand-over` or `crew ask`, nor `crew log` or `crew set` on the task.
+crew has reacted 👀 to the comments below. Once you return, it posts your replies on the PR when the project's `REPLY_TO_THREADS` says so, records what the user decided about findings of automated review, has the evidence gathered again when you've changed the branch, and hands the task over, or asks the lead to open the pieces of a split the user took.
 
 # The comments
 
@@ -45,7 +43,16 @@ These are the pieces last proposed for splitting the PR, in answer to a comment 
    A comment on the PR's description is settled by a new body for the PR, in `pr_body`, below. A comment that decides a finding of automated review that you didn't fix is recorded on it too, whether or not you change code for it: give the decision in `decided`, below. The finding may be one listed above, or another you didn't wholly fix: one set aside, or left for later, say. `crew show {{TASK}}` lists them all. `decided` also takes back a decision that an earlier round recorded by mistake.
    A comment that asks for a criterion's check to run again, or its evidence to be gathered again, needs no change to the code: return it in `check_again`, below.
 3. If you changed code, run the project's tests, linters and type checks as AGENTS.md describes, and commit: one commit per comment or per coherent group, with messages that reference what they address. Add commits, and never rewrite what the user has already seen.
-4. Close any proposal you wrote for this task when the comments' changes did all its work, as step 9 of your profile's "Workflow: review rounds" says.
+4. Close any proposal you wrote for this task when the comments' changes did all its work, as below.
+
+## Close your proposals
+
+The proposals you wrote for this task have `source: worker:{{TASK}}`. `grep -l '^source: worker:{{TASK}}$' <proposals directory>/*.md` lists them, where the proposals directory is `proposals/`, beside your task file's `tasks/` directory. Only an `open` or `deferred` one is yours to close: any other is settled already, perhaps promoted to a task of its own.
+
+- When the comments' changes did all of its work, with its path as `<proposal-file>`, run `crew set <proposal-file> task {{TASK}}`, `crew set <proposal-file> status accepted` and `crew log <proposal-file> "Done in {{TASK}} (#<pr>, <short sha>)"`.
+- When they did only part of it, leave its status as it is and say on it what's done and what's left, since the lead reads proposals at intake: `crew log <proposal-file> "Part done in {{TASK}} (#<pr>, <short sha>); left: …"`.
+
+## Push
 
 You may push your commits with `git push`. crew doesn't check that you did. When a push is refused, leave it: crew pushes the branch itself, and a refused push is crew's to retry.
 

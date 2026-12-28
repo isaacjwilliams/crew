@@ -22,8 +22,8 @@ func linesOf(n int) string {
 	return b.String()
 }
 
-// workersMeasure is the branch's size as implementer.md has the worker count
-// it: the insertions plus deletions git diff --shortstat gives, since git
+// workersMeasure is the branch's size as prompts/addressing-review.md has the worker
+// count it: the insertions plus deletions git diff --shortstat gives, since git
 // merge-base origin/<base> HEAD.
 func workersMeasure(t *testing.T, wt gitRepo) int {
 	t.Helper()

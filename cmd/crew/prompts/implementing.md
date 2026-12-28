@@ -1,8 +1,6 @@
 Implement {{TASK}}: write its code and tests, commit them, and return.
 
-This is one step of the task's first run, and crew runs the others. Do only this step. Where it differs from your profile's "Workflow: first run" or "When you're blocked", follow this. Everything else in your profile still holds, its ground rules above all.
-
-crew now does some of what your profile asks of you. It checks the branch against its base and rebases it, writes the Log, checks the branch's size, and starts the exhale, the reviews and the PR. So don't rebase, and don't run `crew check-base`, `crew log`, `crew ask` or `crew set`.
+This is the first step of the task's work. Once you return, crew has the branch simplified and reviewed, as the task's settings say, then has the evidence gathered and opens the PR.
 
 # What to do
 

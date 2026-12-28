@@ -1,10 +1,8 @@
 Write the title and text of {{TASK}}'s PR, and return them.
 
-This is one step of the task's work, and crew runs the others. Do only this step. Where it differs from your profile's workflows or "When you're blocked", follow this. Everything else in your profile still holds, its ground rules above all.
-
 {{PR_STATE}}
 
-crew now does some of what your profile asks of you. It pushes the branch, opens the PR as a draft, records its URL and its body, runs the reviews and hands the task over. So don't push, don't run `gh pr create` or `gh pr edit`, and don't run `crew pr-body`, `crew check-base`, `crew hand-over`, `crew log`, `crew ask` or `crew set`. Don't rebase either.
+Once the PR is open, crew runs the automated review the task's settings ask for, and hands the task over.
 
 **This step changes no code.** Commit nothing and leave no uncommitted change, even when you see something to fix. Reviewers read the branch after this step.
 

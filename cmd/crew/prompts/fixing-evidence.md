@@ -1,8 +1,6 @@
 Fix {{TASK}}: some of its acceptance criteria failed their checks. Make them hold, commit the fix, and return. [The checks that failed](#the-checks-that-failed), at the end, says which, and what each check showed.
 
-This is one step of the task's work, and crew runs the others. The task may be in its first run, or its PR may be open already. Do only this step. Where it differs from your profile's workflows or "When you're blocked", follow this. Everything else in your profile still holds, its ground rules above all: "Stay in scope" bounds a fix as it does the first change.
-
-crew now does some of what your profile asks of you. It checks the branch against its base, writes the Log, records the evidence, and starts the reviews and the hand-over. So don't rebase or merge the base, and don't run `crew check-base`, `crew record-evidence`, `crew hand-over`, `crew log`, `crew ask` or `crew set`.
+The task may be in its first run, or its PR may be open already. Your profile's "Stay in scope" bounds this fix as it does the first change.
 
 # What to do
 

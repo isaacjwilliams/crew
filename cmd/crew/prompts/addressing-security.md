@@ -1,8 +1,6 @@
 Act on what {{TASK}}'s security review found, and return what you did about each finding.
 
-This is one step of the task's work, and crew runs the others. Do only this step. Where it differs from your profile's workflows or "When you're blocked", follow this. Everything else in your profile still holds, its ground rules above all.
-
-crew now does some of what your profile asks of you. It ran `/security-review` in a session of its own and recorded everything that found. Once you return, crew records what you did about each finding, as the task's security review. So don't run the review again, and don't rebase or run `crew record-security-review`, `crew check-base`, `crew log`, `crew ask` or `crew set`.
+crew ran `/security-review` in a session of its own and recorded everything that found. Once you return, crew records what you did about each finding, as the task's security review. So don't run the review again.
 
 # What it found
 

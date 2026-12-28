@@ -14,15 +14,14 @@ import (
 // prompts are the steps' prompts, prompts/<step>.md (ResolvingRestack has
 // Resolving's), what AddressingReview's is given besides for the last review a pass
 // may run (diagnosisTold), prompts/diagnosing.md, and what a review's reviewers are
-// given (briefReviewer), prompts/review-*.md. They're built into the binary, so a prompt always explains the
-// result type its call is held to.
+// given (briefReviewer), prompts/review-*.md. They're built into the binary, so a
+// prompt always explains the result type its call is held to.
 //
-// Each step's prompt repeats the instructions agents/implementer.md gives for it,
-// for as long as workers run from that file: change both together. A test
-// compares some of the words they share, not all. prompts/shared holds what fills
-// a placeholder: the rules for tests and for pushing, which more than one step's
-// prompt gives, and what a PR's text holds, by the project's PR conventions. The
-// reviewers' files repeat the pr-review skill's in the same way.
+// A step's prompt holds its whole procedure. agents/implementer.md holds only what
+// applies to every step, and a worker's call reads both. prompts/shared holds what
+// fills a placeholder: the rules for tests and for pushing, which more than one step's
+// prompt gives, a new body for the PR, and what a PR's text holds, by the project's PR
+// conventions. The reviewers' files repeat the pr-review skill's rubric.
 //
 //go:embed prompts/*.md prompts/shared/*.md
 var prompts embed.FS
