@@ -312,7 +312,7 @@ crew stop '#123'                                 # stops the call, with everythi
 crew release '#123' "Go on with the API."        # has a stopped task go on at once; the note is optional
 ```
 
-A note sent while another agent's call runs, a reviewer's say, waits for the worker's next call, with `--now` too. On a stopped task, `--now` releases it too.
+A note sent while another agent's call runs, a reviewer's say, waits for the worker's next call, with `--now` too. On a stopped task, `--now` also has the task go on.
 
 ### Let `crew tick` keep things moving
 
