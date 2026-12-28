@@ -13,8 +13,7 @@ func init() {
 }
 
 // crew user-decisions TASK: the decisions recorded as the user's call, oldest
-// first, as crew show lists them. It's what the pr-review skill briefs its
-// reviewers with as the user's decisions.
+// first, as crew show lists them.
 func cmdUserDecisions(c *Crew, args []string) error {
 	if len(args) != 1 {
 		return usage("crew user-decisions TASK")

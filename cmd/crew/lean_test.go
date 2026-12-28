@@ -335,8 +335,8 @@ func TestASessionKeepsWhatOfYoursSharesANameWithTheirs(t *testing.T) {
 	p := &Project{Name: "p", Settings: Settings{"REPO": repo}}
 	writeFile(t, &Crew{Home: home}, `{"mcpServers": {"chrome-devtools": {}, "p_trello": {}, "sentry": {}, "figma": {}},
 		"projects": {"`+repo+`": {"mcpServers": {"figma": {}}}}}`, ".claude.json")
-	writeFile(t, &Crew{Home: home}, "", ".claude/skills/pr-review/SKILL.md")
-	writeFile(t, c, "", ".claude/skills/pr-review/SKILL.md")
+	writeFile(t, &Crew{Home: home}, "", ".claude/skills/tidy/SKILL.md")
+	writeFile(t, c, "", ".claude/skills/tidy/SKILL.md")
 	// Only the project's mcp.json: a launch writes mcp.local.json from it after it
 	// has built the session's settings.
 	writeFile(t, c, `{"mcpServers": {"trello": {}}}`, "projects/p/mcp.json")
@@ -371,7 +371,7 @@ func TestASessionKeepsWhatOfYoursSharesANameWithTheirs(t *testing.T) {
 	if !slices.Equal(got.servers, []string{"sentry"}) {
 		t.Errorf("a worker denies %v, want only sentry: chrome-devtools is the repo's, p_trello the project's, figma local to the repo", got.servers)
 	}
-	for _, skill := range []string{"pr-review", "docx", "run", "loop", "schedule", "claude-api", "ci:init"} {
+	for _, skill := range []string{"tidy", "docx", "run", "loop", "schedule", "claude-api", "ci:init"} {
 		if slices.Contains(got.skills, skill) {
 			t.Errorf("a worker turns off %s, which crew or the repo has too", skill)
 		}
@@ -385,8 +385,8 @@ func TestASessionKeepsWhatOfYoursSharesANameWithTheirs(t *testing.T) {
 		t.Fatal(err)
 	}
 	got = leanOfFlags(t, flags)
-	if slices.Contains(got.servers, "p_trello") || slices.Contains(got.skills, "pr-review") {
-		t.Errorf("a lead denies %v and turns off %v, want p_trello and pr-review kept", got.servers, got.skills)
+	if slices.Contains(got.servers, "p_trello") || slices.Contains(got.skills, "tidy") {
+		t.Errorf("a lead denies %v and turns off %v, want p_trello and tidy kept", got.servers, got.skills)
 	}
 }
 
@@ -447,7 +447,7 @@ var roleUses = map[string]struct{ tools, agents, skills []string }{
 	"implementer": {
 		tools:  []string{"Bash", "Read", "Edit", "Write", "Grep", "Glob", "Skill", "Agent", "WebFetch", "WebSearch", "ToolSearch", "TaskCreate", "TaskUpdate"},
 		agents: []string{"casual-observer", "reviewer", "general-purpose", "Explore", "claude-code-guide"},
-		skills: []string{"pr-review", "simplify", "security-review"},
+		skills: []string{"simplify", "security-review"},
 	},
 }
 

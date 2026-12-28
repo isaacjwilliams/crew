@@ -19,8 +19,8 @@ func (r Record) Finding() *Finding { p, _ := r.Payload.(*Finding); return p }
 // check says what's missing from a finding record or wrong with it. Its labels
 // go only with a severity a reviewer holds it at. On a finding crew finding
 // records, flipped goes alone, since a flipped finding's severity line names only
-// its severity now and before (SKILL.md step 7 puts its other labels on its
-// Verdict line). One a reviewer reported has no such line, and keeps every label.
+// its severity now and before, and its other labels go on its Verdict line. One
+// a reviewer reported has no such line, and keeps every label.
 func (f *Finding) check() error {
 	switch {
 	case f.Review == "" || f.Number < 1 || f.Title == "":

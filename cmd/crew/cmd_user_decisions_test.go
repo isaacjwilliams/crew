@@ -5,9 +5,8 @@ import (
 	"time"
 )
 
-// user-decisions gives the pr-review skill's briefing the user's recorded
-// decisions alone, with their dates: not a lead's or a worker's, and not what's
-// typed under Decisions.
+// user-decisions prints the user's recorded decisions alone, with their dates:
+// not a lead's or a worker's, and not what's typed under Decisions.
 func TestUserDecisionsListsTheUsersRecordedDecisions(t *testing.T) {
 	r := newRecorder(t, ledgerFormat)
 	for _, d := range [][2]string{{"lead", "Use Redis"}, {"user", "Keep the cache"}, {"worker", "Split the reader out"}, {"user", "Ship it\nbehind no flag"}} {

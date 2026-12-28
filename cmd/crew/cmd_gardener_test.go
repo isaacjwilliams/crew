@@ -100,9 +100,9 @@ func TestSortMissesBeforeCrewMigrateLeavesItsCursor(t *testing.T) {
 	}
 }
 
-// The misses agent's prompt names crew's worker and brief review instructions,
-// since a miss can come from either, and both files are outside the project's
-// checkout. It runs as the misses agent.
+// The misses agent's prompt names crew's review rubric, the one its reviewers are
+// given, and its worker and brief review instructions, since a miss can come from
+// any of them and all are outside the project's checkout. It runs as the misses agent.
 func TestSortMissesNamesCrewsInstructions(t *testing.T) {
 	f := newTestCrew(t, "git")
 	writeFile(t, f.Crew, "{}\n", "config", "gardener-settings.json")
@@ -139,7 +139,11 @@ func TestSortMissesNamesCrewsInstructions(t *testing.T) {
 			}
 		}
 	}
-	_, told, _ := strings.Cut(f.fakes.claude.prompt(t), "\nCrew's worker instructions: ")
+	prompt := f.fakes.claude.prompt(t)
+	if want := "\nCrew's review rubric: " + f.path("cmd/crew/prompts/review-rubric.md") + "\n"; !strings.Contains(prompt, want) {
+		t.Errorf("the misses agent was told %q; want %q", prompt, want)
+	}
+	_, told, _ := strings.Cut(prompt, "\nCrew's worker instructions: ")
 	told, after, _ := strings.Cut(told, "\n")
 	named := strings.Split(told, ", ")
 	for _, file := range workers {

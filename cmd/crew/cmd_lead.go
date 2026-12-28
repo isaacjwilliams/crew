@@ -74,8 +74,8 @@ func cmdLead(c *Crew, args []string) error {
 	cmd := c.claude(slices.Concat([]string{"--name", name}, flags, claudeArgs)...)
 	cmd.Env = append(cmd.Env, "CREW_PROJECT="+sessionProject, "CREW_LEAD_FINGERPRINT="+fingerprint)
 	// The session loads lead/.mcp.json and the lead's settings from lead/, and
-	// crew's skills from the home's .claude/, as its project's. Workers and goal
-	// leads get those skills through --add-dir.
+	// any skills in the home's .claude/, as its project's. Workers and goal leads
+	// get those through --add-dir.
 	if err := os.Chdir(c.path("lead")); err != nil {
 		return fail("%s is missing", c.path("lead"))
 	}
@@ -86,8 +86,8 @@ func cmdLead(c *Crew, args []string) error {
 // besides its name, and the fingerprint of what it loads. The flags are its
 // permission mode, and --settings that turn off the other projects' servers
 // (leadMCPSettings) and what a lead doesn't use of yours (leanSettings). A lead
-// keeps what its projects' KEEP_LOADED name, and what shares a name with crew's
-// skills and lead/.mcp.json's servers (theirs); it works in no repo, so it has
+// keeps what its projects' KEEP_LOADED name, and what shares a name with the
+// home's skills and lead/.mcp.json's servers (theirs); it works in no repo, so it has
 // no repo's to keep as a worker does. The fingerprint counts the lead's settings
 // file and its agent files too.
 func (c *Crew) leadLaunch(proj string) (flags []string, fingerprint string, err error) {

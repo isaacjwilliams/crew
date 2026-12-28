@@ -77,7 +77,7 @@ runs_on() {
   [[ $launch == *" --model $2 "* || ($launch == "claude --resume $(crew get "$1" worker_session) --bg "* && $(crew get "$1" worker_model) == "$2") ]]
 }
 fill() { sed -i -e '/^## Goal$/a x' -e '/^## Acceptance criteria$/a - z' -e '/^## Size$/a About 10 lines.' -e 's/^risk:$/risk: low/' "$1"; }
-# review TASK N: records automated review N of the task's branch now, as the pr-review skill does: by the Claude
+# review TASK N: records automated review N of the task's branch now, with crew automated-review: by the Claude
 # reviewer, with no findings, reading the whole PR, from the fork point on the base on origin to the branch's tip.
 review() {
   local repo b base fork head; repo=$(crew get "$1" worktree); b=$(crew get "$1" branch); base=$(crew get "$1" base)
@@ -347,7 +347,7 @@ echo 'AUTO_REVIEWS=0' >>"$PE"
 check "a project can turn automated review off" '[[ $(cd "$HOME" && crew config AUTO_REVIEWS --project "$P") == 0 ]]'
 sed -i '/^AUTO_REVIEWS=0$/d' "$PE"
 check "a worker asks to split a branch past 1000 lines by default, and crew config lists it" '[[ $(crew config MAX_PR_LINES) == 1000 ]] && crew config | grep -qx MAX_PR_LINES=1000'
-check "Codex is off in automated review by default, with 2 rounds between the reviewers when it's on" '[[ $(crew config CODEX_REVIEW) == no && $(crew config AUTO_REVIEW_REBUTTALS) == 2 ]] && crew config | grep -qx CODEX_MODEL_EFFORT=xhigh'
+check "Codex is off in automated review by default" '[[ $(crew config CODEX_REVIEW) == no ]] && crew config | grep -qx CODEX_MODEL_EFFORT=xhigh'
 # crew codex: one read-only review by Codex, through tests/stubs/codex.
 mkdir -p "$HOME/.codex"
 cat >"$HOME/.codex/config.toml" <<'TOML'
@@ -427,11 +427,11 @@ IFS=: read -ra dirs <<<"$PATH"
 for d in "${dirs[@]}"; do [[ $d == "$TESTS_DIR/stubs" || -e $d/codex ]] || no_codex_path+=:$d; done
 doctor_out=$(env -u CLAUDECODE PATH="$no_codex_path" crew doctor 2>&1); st=$?
 check "crew doctor fails its required checks when CODEX_REVIEW=yes and codex isn't installed" '((st != 0)) && [[ $doctor_out == *"FAIL $P: codex installed (CODEX_REVIEW=yes)"* ]]'
-printf 'CODEX_REVIEW=maybe\nAUTO_REVIEW_REBUTTALS=3\n' >>"$PE"
+echo CODEX_REVIEW=maybe >>"$PE"
 doctor_out=$(env -u CLAUDECODE crew doctor 2>&1 || true)
-check "crew doctor reports a CODEX_REVIEW that isn't yes or no, and AUTO_REVIEW_REBUTTALS outside 0-2" \
-  '[[ $doctor_out == *"FAIL $P: CODEX_REVIEW is yes or no (got '"'maybe'"')"* && $doctor_out == *"FAIL $P: AUTO_REVIEW_REBUTTALS is 0, 1 or 2 (got '"'3'"')"* ]]'
-sed -i -e '/^CODEX_REVIEW=maybe$/d' -e '/^AUTO_REVIEW_REBUTTALS=3$/d' "$PE"; sed -i '/^CODEX_REVIEW=yes$/d' "$L/config/crew.env"
+check "crew doctor reports a CODEX_REVIEW that isn't yes or no" \
+  '[[ $doctor_out == *"FAIL $P: CODEX_REVIEW is yes or no (got '"'maybe'"')"* ]]'
+sed -i -e '/^CODEX_REVIEW=maybe$/d' "$PE"; sed -i '/^CODEX_REVIEW=yes$/d' "$L/config/crew.env"
 sed -i '/^MAX_WORKERS=2$/d' "$PE"
 # The calls that the checks' dispatches start run on, and each counts against MAX_WORKERS, so it's out of their way.
 echo "MAX_WORKERS=99" >"$L/config/crew.env"
@@ -811,7 +811,7 @@ version=$(cat "$L/VERSION"); echo 99.0.0 >"$L/VERSION"
 out=$(CREW_VERSION=$version followup1 "a new version")
 git -C "$L" checkout -q -- VERSION
 check "with nothing a worker loads changed, a followup resumes it, even after the home's VERSION changes" '[[ $out == *"(resume)"* ]] && resumed'
-echo "# changed" >>"$L/agents/lead.md"; install_agents; echo "# changed" >>"$L/.claude/skills/pr-review/SKILL.md"
+echo "# changed" >>"$L/agents/lead.md"; install_agents; mkdir -p "$L/.claude/skills/tidy"; echo "# changed" >"$L/.claude/skills/tidy/SKILL.md"
 out=$(followup1 "the lead and a skill changed")
 check "a change to the lead's agent file or a skill doesn't start a worker fresh" '[[ $out == *"(resume)"* ]] && resumed'
 # starts_fresh WHAT: a followup after WHAT changed starts the worker fresh, records
@@ -2666,8 +2666,8 @@ if [[ -n $prstate ]]; then echo "$prstate" >"$HOME/gh-pr-state"; else rm "$HOME/
 git -C "$L" rm -q "$OMS" "${OMS%.md}.records.jsonl" && git -C "$L" commit -qm "no memory suggestions"
 crew set "$UT" status abandoned
 
-# Automated reviews: pr-review records each review and its findings through
-# crew, and the worker each outcome and the user's decision. crew show lists
+# Automated reviews: each review and its findings are recorded through crew,
+# and the worker records each outcome and the user's decision. crew show lists
 # them above the reviews' text.
 RV=$(crew new "Reviewed through crew"); fill "$RV"
 fork=$(git -C "$SB/webapp" rev-parse main); tree=$(git -C "$SB/webapp" rev-parse "main^{tree}")

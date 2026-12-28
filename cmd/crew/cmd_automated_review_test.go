@@ -173,8 +173,7 @@ func TestAutomatedReviewNumbers(t *testing.T) {
 
 	crewPrints(t, f.Crew, review("1", c[0], c[1], 2)...)
 	crewPrints(t, f.Crew, "finding", testTask, "must fix", "a")
-	// The skill stopped before it finished, and starts its step 8 again,
-	// under the same number.
+	// Recording stopped partway, and starts again under the same number.
 	refuses(t, f, task, "review 1 of "+testTask+" has 1 of its 2 findings not recorded yet: record it again as review 1, not review 2", review("2", c[1], c[2], 0)...)
 	crewPrints(t, f.Crew, review("1", c[0], c[1], 1)...)
 	if got := crewPrints(t, f.Crew, "finding", testTask, "nitpick", "b"); got != "1.1" {
@@ -198,84 +197,29 @@ func TestAutomatedReviewNumbers(t *testing.T) {
 	crewPrints(t, f.Crew, review("2", c[1], c[2], 0)...)
 }
 
-// skillCommand is a crew command SKILL.md step 8 records a review with.
-var skillCommand = regexp.MustCompile("`(crew (automated-review|finding) [^`]*)`")
+// A finding as crew finding takes it.
+type commandFinding struct{ severity, title, labels string }
 
-// A finding as the skill records it: what it passes crew.
-type skillFinding struct{ severity, title, labels string }
-
-// A review as the skill records it, of the task's branch, numbered n.
-type skillReview struct {
+// A review as the two commands record it, of the task's branch, numbered n.
+type commandReview struct {
 	n                int
 	from, head, fork string
-	findings         []skillFinding
+	findings         []commandFinding
 }
 
-// recordAsSkill runs SKILL.md step 8 for the review, with the commands as
-// written there. It stops after its first stopAfter commands when stopAfter
-// isn't -1, as a session cut short would.
-func recordAsSkill(t *testing.T, c *Crew, r skillReview, stopAfter int) {
+func recordByCommand(t *testing.T, c *Crew, r commandReview) {
 	t.Helper()
-	b, err := os.ReadFile("../../.claude/skills/pr-review/SKILL.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	templates := map[string]string{}
-	for _, m := range skillCommand.FindAllStringSubmatch(string(b), -1) {
-		if _, seen := templates[m[2]]; !seen {
-			templates[m[2]] = m[1]
-		}
-	}
-	for _, name := range []string{"automated-review", "finding"} {
-		if templates[name] == "" {
-			t.Fatalf("SKILL.md gives no crew %s command", name)
-		}
-	}
-	run := func(template string, values map[string]string, labels string) bool {
-		if stopAfter == 0 {
-			return false
-		}
-		if stopAfter > 0 {
-			stopAfter--
-		}
-		values["<task>"] = testTask
-		args := quotedWords(strings.TrimPrefix(template, "crew "), values)
-		crewPrints(t, c, append(args, strings.Fields(labels)...)...)
-		return true
-	}
-	if !run(templates["automated-review"], map[string]string{"<N>": fmt.Sprint(r.n),
-		"<from sha>": r.from, "<HEAD sha>": r.head, "<fork sha>": r.fork, "<count>": fmt.Sprint(len(r.findings))}, "") {
-		return
-	}
+	crewPrints(t, c, "automated-review", testTask, fmt.Sprint(r.n), r.from+".."+r.head,
+		"--fork", r.fork, "--reviewers", "claude", "--findings", fmt.Sprint(len(r.findings)))
 	for _, f := range r.findings {
-		if !run(templates["finding"], map[string]string{"<severity>": f.severity, "<title>": f.title}, f.labels) {
-			return
-		}
+		crewPrints(t, c, append([]string{"finding", testTask, f.severity, f.title}, strings.Fields(f.labels)...)...)
 	}
 }
 
-// quotedWords puts each placeholder's value in a command, and splits it at
-// its spaces outside double quotes. A quoted placeholder is one word, spaces
-// and all.
-func quotedWords(command string, values map[string]string) []string {
-	var words []string
-	for i, part := range strings.Split(command, `"`) {
-		if i%2 == 1 {
-			words = append(words, values[part])
-			continue
-		}
-		for placeholder, v := range values {
-			part = strings.ReplaceAll(part, placeholder, v)
-		}
-		words = append(words, strings.Fields(part)...)
-	}
-	return words
-}
-
-// A review recorded as SKILL.md says decides what crew decides from reviews:
+// A review recorded by the commands decides what crew decides from reviews:
 // whether one is awaited, which is newest and whether the branch has moved on
 // from it, the comments after it, and the range a miss reruns.
-func TestSkillRecordsAReview(t *testing.T) {
+func TestRecordedReviewsDecideWhatCrewDoesNext(t *testing.T) {
 	f, task, c := reviewCrew(t)
 	if err := task.Set("pr", "https://github.com/o/r/pull/1"); err != nil {
 		t.Fatal(err)
@@ -283,13 +227,13 @@ func TestSkillRecordsAReview(t *testing.T) {
 	if awaited, err := task.AwaitsAutomatedReview("2"); !awaited || err != nil {
 		t.Errorf("before any review: awaits one %v, %v; want true", awaited, err)
 	}
-	recordAsSkill(t, f.Crew, skillReview{1, c[0], c[2], c[0], []skillFinding{
+	recordByCommand(t, f.Crew, commandReview{1, c[0], c[2], c[0], []commandFinding{
 		{"must fix", "a", ""},
 		{"should fix", "b", "--split --pre-existing"},
 		{"must fix", "c", "--flipped"},
 		{"withdrawn", "d", ""},
-	}}, -1)
-	recordAsSkill(t, f.Crew, skillReview{2, c[2], c[3], c[0], nil}, -1)
+	}})
+	recordByCommand(t, f.Crew, commandReview{2, c[2], c[3], c[0], nil})
 	// A round after the reviews, and a rewrite of the branch's last commit.
 	recordRounds(t, task, testRound{"2099-01-01 10:00", Round{Number: 1, PR: "1", Comments: []UserComment{convo("5", "Why?")}}})
 	gitRepo{t, f.worktree()}.git("reset", "-q", "--hard", c[2])
@@ -322,35 +266,6 @@ func TestSkillRecordsAReview(t *testing.T) {
 	}
 }
 
-// A skill cut short in step 8 runs it again from the start: once it has, the
-// review is recorded once, with all its findings.
-func TestSkillRecordsAReviewAgainAfterAStop(t *testing.T) {
-	f, task, c := reviewCrew(t)
-	findings := []skillFinding{{"nitpick", "a", ""}, {"fix later", "b", ""}}
-	for i, stop := range []struct {
-		name  string
-		after int
-	}{
-		{"after the review", 1},
-		{"after some findings", 2},
-		{"after every record", 3},
-	} {
-		review := skillReview{i + 1, c[i], c[i+1], c[0], findings}
-		recordAsSkill(t, f.Crew, review, stop.after)
-		recordAsSkill(t, f.Crew, review, -1)
-		recorded := recordedOf(t, task)
-		newest := recorded[len(recorded)-1]
-		var titles []string
-		for _, fd := range newest.Findings {
-			titles = append(titles, fd.Title)
-		}
-		if len(recorded) != i+1 || newest.Number != i+1 || !slices.Equal(titles, []string{"a", "b"}) || !newest.Clean() {
-			t.Errorf("stopped %s, then ran again: %d reviews, the newest %d with findings %q, clean %v; want %d, the newest %d with a and b, clean",
-				stop.name, len(recorded), newest.Number, titles, newest.Clean(), i+1, i+1)
-		}
-	}
-}
-
 // decisionFacts is what crew decides from a task's reviews: the merge check's
 // count of findings left for the user, and the automated-review stats.
 func decisionFacts(t *testing.T, task Task) string {
@@ -370,15 +285,15 @@ func decisionFacts(t *testing.T, task Task) string {
 // every kind of outcome.
 func TestOutcomesAndDecisionsSettleFindings(t *testing.T) {
 	f, task, c := reviewCrew(t)
-	recordAsSkill(t, f.Crew, skillReview{1, c[0], c[1], c[0], []skillFinding{
+	recordByCommand(t, f.Crew, commandReview{1, c[0], c[1], c[0], []commandFinding{
 		{"must fix", "a", ""},
 		{"disputed", "b", ""},
 		{"should fix", "g", "--split"},
-	}}, -1)
-	recordAsSkill(t, f.Crew, skillReview{2, c[1], c[2], c[0], []skillFinding{
+	}})
+	recordByCommand(t, f.Crew, commandReview{2, c[1], c[2], c[0], []commandFinding{
 		{"disputed", "b", ""},
 		{"must fix", "h", "--flipped"},
-	}}, -1)
+	}})
 	for _, o := range []struct{ finding, outcome string }{
 		{"1.1", "fixed in " + c[3]},
 		{"1.2", "left for the user"},

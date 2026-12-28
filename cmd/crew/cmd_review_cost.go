@@ -1,7 +1,7 @@
 package main
 
-// crew review-cost: what one run of the Claude reviewer cost, for the record
-// pr-review keeps of each review. crew codex reports a Codex run's cost itself.
+// crew review-cost: what one run of the Claude reviewer cost. crew codex reports
+// a Codex run's cost itself.
 
 import (
 	"bufio"
@@ -33,8 +33,8 @@ type tokenUsage interface {
 	String() string // the counts, in the source's own terms
 }
 
-// String is the line pr-review records, for example "460,666 tokens (24 input, 57,045 cache write, 392,958 cache
-// read, 10,639 output); 2m27s; claude-opus-5-5 at high effort".
+// String is the run's cost in a line, for example "460,666 tokens (24 input,
+// 57,045 cache write, 392,958 cache read, 10,639 output); 2m27s; claude-opus-5-5 at high effort".
 func (c runCost) String() string {
 	tokens := "tokens not reported"
 	if c.tokens != nil {
@@ -97,7 +97,7 @@ func init() {
 		usage:   `crew review-cost AGENT_ID`,
 		text: `What the run of Claude subagent AGENT_ID cost:
 tokens, time, model and effort, from its
-transcript (used by pr-review)`,
+transcript`,
 	})
 }
 
