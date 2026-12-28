@@ -223,6 +223,40 @@ func TestACallThatWrapsUpIsCutShort(t *testing.T) {
 	}
 }
 
+// A call that was told to wrap up, and returned once its driver had died, is cut short by
+// the next driver: that return isn't the step's work either.
+func TestACallThatWrapsUpAfterItsDriverDiedIsCutShort(t *testing.T) {
+	step := worker.AddressingObserver{}
+	f := newTestCrew(t, "git")
+	allowGroups(t)
+	task := f.taskAt(t, step)
+	wrappedUp := make(chan struct{})
+	a := watched(t, agenttest.ReturnsThenAgain(asks, asks, wrappedUp))
+	a.during = func() {
+		pause(t, f, task.Project())
+		f.orders(t, task, doWrapUp)
+		a.onceHeld(1, 1, func() {
+			a.diesNow(func() {
+				close(wrappedUp)
+				<-a.exited
+			})
+		})
+	}
+	f.driveUntilDead(task, a)
+	if ends := callEnds(t, task); len(ends) != 0 {
+		t.Fatalf("the dead driver recorded the call's end: %+v", ends[0])
+	}
+
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	wantMade(t, callsMade(t, task, a), []made{{"a", callCutShort, told(step)}})
+	if end := callEnds(t, task)[0]; end.Why != cutByPauseWhy || end.Turns == 0 {
+		t.Errorf("the call ended %+v, want it cut short by the pause, with the turns it took", end)
+	}
+	wantMoves(t, task)
+}
+
 // Once the project is resumed, a pause that comes late ends nothing.
 func TestAPauseOfAResumedProjectEndsNoCall(t *testing.T) {
 	step := worker.AddressingObserver{}

@@ -17,7 +17,8 @@ import (
 )
 
 // pickUp ends the call that another driver left open, and records its end:
-//   - when it was done, as if its own driver had waited for it;
+//   - when it was done, as if its own driver had waited for it. One that was told to
+//     wrap up is cut short, whatever it returned;
 //   - when it wasn't, as if it had crashed under its own driver, so the step's
 //     next call carries on. A return it made before that may not be its last;
 //   - when crew has a reason to end it (reasonToEnd), as that says.
@@ -77,6 +78,13 @@ func (d driver) pickUp(p taskPlace) error {
 			crash = errStillWorking
 		}
 		ended, got = read.end(said.last, crash, spec)
+		if ended.gaveReturn() && toldToWrapUp(p.records, call.ID) {
+			// It may have returned before it took that in. Nothing says so once its driver
+			// is gone, and to run the step again is safe.
+			cut := pausedCall()
+			cut.Turns, cut.Usage = ended.Turns, ended.Usage
+			ended, got = *cut, returned{}
+		}
 	}
 	ended.Exited = doneBefore
 	if doneNow && !doneBefore {

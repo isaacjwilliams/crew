@@ -267,7 +267,7 @@ func (d driver) run(called Record, spec agent.Spec, read reading) (CallEnded, re
 		return CallEnded{Outcome: callFailed, Why: "it didn't start: " + err.Error()}, returned{}, nil
 	}
 	d.workersCall = newWorkersCall(called)
-	d.running = &runningCall{Call: call}
+	d.running = &runningCall{Call: call, id: called.ID}
 	var cut *CallEnded            // once crew has a reason to end the call
 	var interrupted *interruption // the interrupt of the call, once cut has had crew send it
 	var endErr error
@@ -310,6 +310,7 @@ func (d driver) run(called Record, spec agent.Spec, read reading) (CallEnded, re
 // A runningCall is a call that this driver runs now.
 type runningCall struct {
 	agent.Call
+	id     string // its called record's
 	wrapUp string // the ID of the message that told it to wrap up, or "" for none
 }
 
@@ -323,9 +324,17 @@ func (r *runningCall) wrapsUp(said callOutput) bool {
 const wrapUpTold = "crew is pausing the project. Stop at the next safe point, start nothing new, and end your turn now. " +
 	"Leave uncommitted work as it is: it's kept. crew doesn't use what you return now, and runs this step again after the pause."
 
-// tellToWrapUp sends the call that runs what tells it to wrap up.
+// tellToWrapUp sends the call that runs what tells it to wrap up. That it does goes on
+// record first, for the driver that picks the call up if this one dies.
 func (d driver) tellToWrapUp() (did string, err error) {
-	if d.running.wrapUp, err = d.running.Send(wrapUpTold); err != nil {
+	err = d.write("call "+d.running.id+" is told to wrap up", func(add func(Payload) Record) error {
+		add(&ToldToWrapUp{Call: d.running.id})
+		return nil
+	})
+	if err == nil {
+		d.running.wrapUp, err = d.running.Send(wrapUpTold)
+	}
+	if err != nil {
 		return "", fail("crew couldn't tell %s's call to wrap up: %v", d.task.ID(), err)
 	}
 	return d.task.ID() + "'s call was told to wrap up", nil
