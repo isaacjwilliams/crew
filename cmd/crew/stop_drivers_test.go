@@ -14,6 +14,10 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
+// drivenTask is a front-matter line that takes the background job off a task of task's,
+// since a driver runs its calls: a pause would stop that job too.
+const drivenTask = "worker_job: "
+
 // whileItRuns has a command run once the agent's first call does, as a process beside
 // the driver's would. The function it returns waits for the command's error. The test
 // fails if the command succeeds while anything of the call still runs.
@@ -69,7 +73,7 @@ func TestPauseEndsTheCallsOfItsProject(t *testing.T) {
 			allowGroups(t)
 			recordSteps(t)
 			f.Settings["WRAP_UP_SECONDS"] = c.wrapUp
-			task := f.taskAt(t, step, "worker_job: ")
+			task := f.taskAt(t, step, drivenTask)
 			outcome, wrappedUp := agenttest.Holds(), make(chan struct{})
 			if c.wrapsUp {
 				outcome = agenttest.ReturnsThenAgain(asks, asks, wrappedUp)
@@ -121,7 +125,7 @@ func TestPauseLeavesTheCallsOfAProjectResumedMeanwhile(t *testing.T) {
 	f := newTestCrew(t, "git")
 	allowGroups(t)
 	f.Settings["WRAP_UP_SECONDS"] = "600"
-	task := f.taskAt(t, step, "worker_job: ")
+	task := f.taskAt(t, step, drivenTask)
 	goesOn := make(chan struct{})
 	// The first call takes in that it's to wrap up, so what it returns then isn't used.
 	a := watched(t, agenttest.ReturnsThenAgain(asks, asks, goesOn), agenttest.Returns(asks))
@@ -183,7 +187,7 @@ func TestAnUpgradeMergesOnceEveryCallHasEnded(t *testing.T) {
 	allowGroups(t)
 	recordSteps(t)
 	f.Settings["WRAP_UP_SECONDS"] = "1"
-	task := f.taskAt(t, step, "worker_job: ")
+	task := f.taskAt(t, step, drivenTask)
 	f.release(t, "v99.0.0")
 	a := watched(t, agenttest.Holds())
 	returned := f.whileItRuns(t, a, upgrades("v99.0.0"))
@@ -216,7 +220,7 @@ func TestPauseAndUpgradeFailWhileACallWontEnd(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			f.release(t, "v99.0.0")
-			task := f.taskAt(t, step, "worker_job: ")
+			task := f.taskAt(t, step, drivenTask)
 			a := watched(t, agenttest.Exits())
 			f.leaveACall(t, task, a, func() { <-a.exited })
 			endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return []int{42}, nil } // testCrewIn puts it back
@@ -240,7 +244,7 @@ func TestPauseAndUpgradeFailWhileACallWontEnd(t *testing.T) {
 func TestPauseFailsWhenADriverNeverAnswers(t *testing.T) {
 	f := newTestCrew(t, "git")
 	f.Settings["WRAP_UP_SECONDS"] = "1"
-	task := f.taskAt(t, worker.AddressingObserver{}, "worker_job: ")
+	task := f.taskAt(t, worker.AddressingObserver{}, drivenTask)
 	within := driverEndsWithin
 	driverEndsWithin = time.Second
 	t.Cleanup(func() { driverEndsWithin = within })
@@ -302,7 +306,7 @@ func TestAMachineThatStopsRunningTheCrewEndsEveryCall(t *testing.T) {
 			allowGroups(t)
 			recordSteps(t)
 			f.fakes.services.enabled = slices.Clone(crewServices)
-			task := f.taskAt(t, step, "worker_job: ")
+			task := f.taskAt(t, step, drivenTask)
 			origin := f.homeOrigin(t)
 			if c.loses {
 				losesLease(t, origin)
@@ -365,7 +369,7 @@ func TestAMachineKeepsRunningTheCrewWhileACallWontEnd(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			f.fakes.services.enabled = slices.Clone(crewServices)
-			task := f.taskAt(t, step, "worker_job: ")
+			task := f.taskAt(t, step, drivenTask)
 			origin := f.homeOrigin(t)
 			if c.loses {
 				losesLease(t, origin)
@@ -414,7 +418,7 @@ func TestAMachineKeepsRunningTheCrewWhenADriverStartsMeanwhile(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			task := f.taskAt(t, worker.AddressingObserver{}, "worker_job: ")
+			task := f.taskAt(t, worker.AddressingObserver{}, drivenTask)
 			origin := f.homeOrigin(t)
 			if c.loses {
 				losesLease(t, origin)

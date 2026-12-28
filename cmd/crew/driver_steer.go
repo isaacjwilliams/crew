@@ -153,14 +153,14 @@ func (d driver) heedOrders(done func() bool) (cut *CallEnded) {
 			d.inbox.answerNext(d.sendNote(o.Note))
 			continue
 		}
-		if !o.stops(d.workersCall != nil) {
+		if !o.endsCall(d.workersCall != nil) {
 			d.inbox.answerNext(d.carryOut(o.order))
 			continue
 		}
 		if done() {
 			return nil
 		}
-		cut, err := d.heedStop(o.order)
+		cut, err := d.cutBy(o.order)
 		if err == nil {
 			d.inbox.noteRecorded()
 			if d.onStop != nil {
@@ -172,9 +172,9 @@ func (d driver) heedOrders(done func() bool) (cut *CallEnded) {
 	}
 }
 
-// heedStop is how what runs ends for o, an order that stops it. It holds the task first
+// cutBy is how what runs ends for o, an order that ends it. It holds the task first
 // when the order is the user's. It fails when o has no reason to end anything.
-func (d driver) heedStop(o order) (*CallEnded, error) {
+func (d driver) cutBy(o order) (*CallEnded, error) {
 	switch o.Do {
 	case doPause:
 		return d.cutByPause()
@@ -315,7 +315,7 @@ func (d driver) endLeftCall(o order) (did string, err error) {
 		}
 	}
 	d.inbox = nil // the order stays in it until its reply, as for stop
-	d.quits = o.Do == doQuit
+	d.quittingLeftCall = o.Do == doQuit
 	p, err := d.current()
 	if err != nil {
 		return "", err
@@ -325,9 +325,10 @@ func (d driver) endLeftCall(o order) (did string, err error) {
 		if p, err = d.current(); err != nil {
 			return "", err
 		}
-		if p.open != nil {
+		if p.open != nil { // pickUp fails whenever it puts no end on record
 			return "", pickUpErr
 		}
+		// The call has ended. What failed is the work on what it returned, which is kept.
 		d.noteWait("what the call returned waits for the next driver", pickUpErr)
 	}
 	return fmt.Sprintf("%s runs no call now.%s", d.task.ID(), codexMayRun(p.records)), nil

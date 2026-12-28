@@ -189,7 +189,7 @@ func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) 
 		return d.finishReviewer(p, s, call, ended, got)
 	}
 	inCopy := worksInCopy(*call.Called())
-	if inCopy || !ended.gaveReturn() || d.inbox.holdsStop(call.Called().Worker) {
+	if inCopy || !ended.gaveReturn() || d.inbox.holdsEnd(call.Called().Worker) {
 		if err := endAll(d.spec(call).Group); err != nil {
 			return d.noEnd(p.step, call, err)
 		}
@@ -268,8 +268,8 @@ func (d driver) run(called Record, spec agent.Spec, read reading) (CallEnded, re
 	}
 	d.workersCall = newWorkersCall(called)
 	d.running = &runningCall{Call: call}
-	var cut *CallEnded     // once crew has a reason to end the call
-	var stop *interruption // the interrupt of the call, once cut has had crew send it
+	var cut *CallEnded            // once crew has a reason to end the call
+	var interrupted *interruption // the interrupt of the call, once cut has had crew send it
 	var endErr error
 	said, crash, err := lastReturn(d.agent, call, spec, nil, func(said *callOutput) error {
 		if endErr = d.endIfOver(spec.Group); endErr != nil {
@@ -278,11 +278,11 @@ func (d driver) run(called Record, spec agent.Spec, read reading) (CallEnded, re
 		d.recordTaken(*said) // when it can't, it tries again at the next look
 		if cut == nil {
 			if cut = d.heedOrders(func() bool { return d.isDone(spec, said) }); cut != nil {
-				stop = interrupt(call, said)
+				interrupted = interrupt(call, said)
 			}
 		}
-		if stop != nil {
-			endErr = stop.endCall(spec.Group, said)
+		if interrupted != nil {
+			endErr = interrupted.endCall(spec.Group, said)
 		}
 		return endErr
 	})

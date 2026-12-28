@@ -34,9 +34,9 @@ type order struct {
 	Note string `json:"note,omitempty"` // for the worker, or "" for none
 }
 
-// stops says whether the order stops the call that runs. A note now stops only one of
+// endsCall says whether the order ends the call that runs. A note now ends only one of
 // the worker's own, as workerRuns says it is.
-func (o order) stops(workerRuns bool) bool {
+func (o order) endsCall(workerRuns bool) bool {
 	return o.Do == doStop || o.cutsShort() || o.Do == doNow && workerRuns
 }
 
@@ -237,16 +237,16 @@ func (in *inbox) hasOrders() bool {
 	return has
 }
 
-// holdsStop says whether the inbox holds an order to answer that stops the call that
-// ran (order.stops), once it's clear whether one is on its way.
-func (in *inbox) holdsStop(workerRuns bool) bool {
+// holdsEnd says whether the inbox holds an order to answer that ends the call that
+// ran (order.endsCall), once it's clear whether one is on its way.
+func (in *inbox) holdsEnd(workerRuns bool) bool {
 	if in == nil {
 		return false
 	}
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	for {
-		if slices.ContainsFunc(in.orders, func(o takenOrder) bool { return o.stops(workerRuns) }) {
+		if slices.ContainsFunc(in.orders, func(o takenOrder) bool { return o.endsCall(workerRuns) }) {
 			return true
 		}
 		if in.handovers == 0 {

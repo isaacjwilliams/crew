@@ -224,7 +224,7 @@ func (c *Crew) hostDown(force bool) error {
 		return err
 	}
 	err := c.refuseUnpushed(force)
-	c.unlock()
+	c.unlock() // the drivers take it to record how their calls ended, and pushNow may to rebase
 	if err != nil {
 		return err
 	}
@@ -239,7 +239,6 @@ func (c *Crew) hostDown(force bool) error {
 		return fail("%v\n%s", err, goOn)
 	}
 	c.stopCrewJobs(as)
-	// The push may have to take the ledger lock to rebase.
 	if !c.pushNow(os.Stderr) {
 		warn("couldn't push every ledger commit before handing over")
 	}

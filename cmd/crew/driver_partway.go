@@ -111,7 +111,7 @@ func (d driver) reasonToEnd(p taskPlace, mayBeDone bool) (*CallEnded, error) {
 		return stoppedByUser(), nil
 	}
 	// The move of a call that's done can't go on record once another host has the lease.
-	if d.quits && (!mayBeDone || d.requireHost() != nil) {
+	if d.quittingLeftCall && (!mayBeDone || d.requireHost() != nil) {
 		return d.cutByQuitting(), nil
 	}
 	if mayBeDone {

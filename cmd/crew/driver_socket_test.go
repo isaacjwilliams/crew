@@ -193,13 +193,13 @@ func TestADriverFindsAStopBehindAnotherOrder(t *testing.T) {
 	d := socketDriver(t, t.TempDir())
 	in := d.mustListen(t)
 	d.mustGive(t, doRelease)
-	if in.holdsStop(false) {
+	if in.holdsEnd(false) {
 		t.Error("the driver takes a release for a stop")
 	}
 	synctest.Test(t, func(t *testing.T) {
 		command, _ := halfGiven(t, in)
 		looked := make(chan bool, 1)
-		go func() { looked <- in.holdsStop(false) }()
+		go func() { looked <- in.holdsEnd(false) }()
 		synctest.Wait()
 		if len(looked) > 0 {
 			t.Fatal("the driver didn't wait for the stop's command")
@@ -220,10 +220,10 @@ func TestADriverTakesANoteNowForAStopOfTheWorkersCall(t *testing.T) {
 	in.wantNext(t, doNow) // it's in the inbox, ahead of the second
 	d.mustGive(t, doNow, "second")
 	in.noteRecorded()
-	if !in.holdsStop(true) {
+	if !in.holdsEnd(true) {
 		t.Error("the driver doesn't take a note now for a stop of the worker's call")
 	}
-	if in.holdsStop(false) {
+	if in.holdsEnd(false) {
 		t.Error("the driver takes a note now for a stop of a side call")
 	}
 	for _, want := range []string{"", "second"} {

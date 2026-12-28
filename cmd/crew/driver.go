@@ -38,9 +38,10 @@ type driver struct {
 	// input closed with its driver, so nothing can be sent into it. run sets it in its own
 	// copy, as it does workersCall.
 	running *runningCall
-	// quits says that crew stops running on this host, so the driver ends the call it
-	// picks up. endLeftCall sets it in its own copy.
-	quits bool
+	// quittingLeftCall says that crew stops running on this host, so the driver ends the
+	// call it picks up. Only endLeftCall sets it, in its own copy: a driver that runs hears
+	// of an order to quit from its inbox (toldToQuit).
+	quittingLeftCall bool
 	// waitsOn is what the task waits on, or "" when crew doesn't know. drive sets it
 	// once no step can be run, and a stop once it has picked up a call. Only a stop
 	// that's refused reads it, for its reply (notHeld).

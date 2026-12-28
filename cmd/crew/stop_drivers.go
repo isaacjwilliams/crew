@@ -1,9 +1,9 @@
 package main
 
 // How a pause, and a machine that stops running the crew, end the calls of the tasks
-// that drivers run: they order each driver to (steer), wait until it has exited, and end
-// a call whose driver had died. crew pause does it for the projects it pauses, and a
-// stand-down and crew host down for every task here.
+// that drivers run: they order each driver to (steer), and wait until it has exited. When
+// a call's driver had died, steer ends the call itself. crew pause does it for the
+// projects it pauses, and a stand-down and crew host down for every task here.
 
 import (
 	"errors"
@@ -54,7 +54,7 @@ func (c *Crew) atWork(t Task) (bool, error) {
 }
 
 // driverRuns says whether a driver of t runs. It holds the driver lock for a moment, and a
-// driver that starts just then exits, so ask only while none is to start.
+// driver that starts just then exits without a step, for the next tick to start again.
 func (c *Crew) driverRuns(t Task) (bool, error) {
 	held, err := c.driverLock(t)
 	if errors.Is(err, errLocked) {
@@ -66,9 +66,9 @@ func (c *Crew) driverRuns(t Task) (bool, error) {
 	return false, err
 }
 
-// waitForDriver waits up to within for t's driver to exit, or until callOff says to wait
+// waitForDriver waits up to within for t's driver to exit, or until giveUp says to wait
 // no more, and says whether the driver has exited.
-func (c *Crew) waitForDriver(t Task, within time.Duration, callOff func() bool) (exited bool, err error) {
+func (c *Crew) waitForDriver(t Task, within time.Duration, giveUp func() bool) (exited bool, err error) {
 	for deadline := time.Now().Add(within); ; time.Sleep(readEvery) {
 		runs, err := c.driverRuns(t)
 		if err != nil {
@@ -77,7 +77,7 @@ func (c *Crew) waitForDriver(t Task, within time.Duration, callOff func() bool) 
 		if !runs {
 			return true, nil
 		}
-		if callOff() || time.Now().After(deadline) {
+		if giveUp() || time.Now().After(deadline) {
 			return false, nil
 		}
 	}
@@ -106,15 +106,16 @@ func (c *Crew) endCalls(tasks []Task, end func(beside *Crew, p *Project, t Task,
 }
 
 // endCall gives t the order do, a pause or a quit, which ends its call, and waits for its
-// driver to exit, or until callOff says to wait no more.
-func (c *Crew) endCall(t Task, a agent.Agent, do string, callOff func() bool) error {
+// driver to exit, or until giveUp says to wait no more. When no driver runs, steer carries
+// the order out itself, and ends the call that a dead one left (endLeftCall).
+func (c *Crew) endCall(t Task, a agent.Agent, do string, giveUp func() bool) error {
 	did, err := c.steer(t, a, order{Do: do})
 	if err != nil {
 		return err
 	}
 	fmt.Println(did)
-	exited, err := c.waitForDriver(t, driverEndsWithin, callOff)
-	if err == nil && !exited && !callOff() {
+	exited, err := c.waitForDriver(t, driverEndsWithin, giveUp)
+	if err == nil && !exited && !giveUp() {
 		err = fail("%s's driver hasn't exited, %s after it ended its call", t.ID(), plainDuration(driverEndsWithin))
 	}
 	return err
@@ -134,25 +135,39 @@ func (c *Crew) pauseCalls(projects []*Project, wrapUp time.Duration) error {
 		fmt.Printf("waiting up to %s for the calls of %d task(s) to wrap up: %s\n", plainDuration(wrapUp), len(tasks), taskIDs(tasks))
 	}
 	return errors.Join(cantTell, c.endCalls(tasks, func(c *Crew, p *Project, t Task, a agent.Agent) error {
-		resumed := func() bool { return !p.Paused() }
-		if wrapUp > 0 {
-			until := time.Now().Add(wrapUp)
-			if _, err := c.steer(t, a, order{Do: doWrapUp}); err != nil {
-				warn("%v", err) // it still has the time to end its turn by itself
-			}
-			if _, err := c.waitForDriver(t, time.Until(until), resumed); err != nil {
-				return err
-			}
+		return c.pauseCall(p, t, a, wrapUp)
+	}))
+}
+
+// pauseCall is pauseCalls for one task of p's.
+func (c *Crew) pauseCall(p *Project, t Task, a agent.Agent, wrapUp time.Duration) error {
+	resumed := func() bool { return !p.Paused() }
+	if wrapUp > 0 {
+		if err := c.wrapUpCall(t, a, wrapUp, resumed); err != nil {
+			return err
 		}
-		if !resumed() {
-			// The driver refuses to end a call for a pause that's over.
-			if err := c.endCall(t, a, doPause, resumed); !resumed() {
-				return err
-			}
-		}
+	}
+	var err error
+	if !resumed() {
+		err = c.endCall(t, a, doPause, resumed)
+	}
+	if resumed() { // the driver refuses to end a call for a pause that's over, so err is no failure
 		fmt.Printf("%s was resumed; %s goes on\n", p.Name, t.ID())
 		return nil
-	}))
+	}
+	return err
+}
+
+// wrapUpCall tells t's call to wrap up, and waits up to within for it to have done so, or
+// until giveUp says to wait no more. A paused project's driver exits once its call has
+// ended, so that's what it waits for.
+func (c *Crew) wrapUpCall(t Task, a agent.Agent, within time.Duration, giveUp func() bool) error {
+	until := time.Now().Add(within)
+	if _, err := c.steer(t, a, order{Do: doWrapUp}); err != nil {
+		warn("%v", err) // it still has the time to end its turn by itself
+	}
+	_, err := c.waitForDriver(t, time.Until(until), giveUp)
+	return err
 }
 
 // quitDrivers has every driver on this machine end its call and exit, and ends the calls
