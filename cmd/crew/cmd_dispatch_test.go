@@ -306,6 +306,50 @@ func TestDispatchWaitsForAMergeItsBaseLacks(t *testing.T) {
 	}
 }
 
+// A dispatch that fails while it sets the worktree up has moved the task off its merged
+// parent already. After its cleanup, the next one starts the task on the base.
+func TestDispatchStartsOnTheBaseAfterASetupThatFailed(t *testing.T) {
+	f := newTestCrew(t, "git")
+	child := stackedOnTask(t, f, PROpen)
+	f.pushFromElsewhere(t, "main", "merged.go", "package a\n")
+	parent, err := f.resolveTask(testTask)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := parent.changeStatus(&StatusChanged{To: Merged, Commit: f.tipOf(t, "main")}, "crew sync"); err != nil {
+		t.Fatal(err)
+	}
+	f.deleteBranch(t)
+	f.setting(t, "WORKTREE_COPY=local.env")
+	unreadable := filepath.Join(f.repo, "local.env")
+	if err := os.WriteFile(unreadable, []byte("A=1\n"), 0); err != nil {
+		t.Fatal(err)
+	}
+
+	recordSteps(t)
+	err = cmdDispatch(f.Crew, []string{"002-child"})
+	f.unlock()
+	if want := "couldn't copy local.env"; err == nil || !strings.HasPrefix(err.Error(), want) {
+		t.Fatalf("dispatch = %v, want it to start %q", err, want)
+	}
+	if err := os.Remove(unreadable); err != nil {
+		t.Fatal(err)
+	}
+	err = cmdCleanup(f.Crew, []string{"002-child", "--force"})
+	f.unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = cmdDispatch(f.Crew, []string{"002-child"})
+	f.unlock()
+	if err != nil {
+		t.Fatalf("dispatch after the cleanup = %v, want the task started", err)
+	}
+	if base, start, want := child.Base(), child.Get("base_sha"), f.tipOf(t, "main"); base != "main" || start != want {
+		t.Errorf("the task starts from %s at %s, want main at %s", base, start, want)
+	}
+}
+
 func TestDispatchRefusesADependencyInAnotherProjectThatMatchesNoTask(t *testing.T) {
 	for _, tc := range []struct{ dep, want string }{
 		{"q/9", "010-waiting depends on 'q/9', which doesn't match exactly one task in q"},
