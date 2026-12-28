@@ -74,7 +74,7 @@ When crew can't tell the step's status, because it can't read the task's records
 
 Every change of status, whichever command makes it, adds a line `status → <status>` to the task's Log (see Log); setting the status a task already has adds none.
 
-"In flight" means `working`, `needs-input`, `addressing-feedback`, `pr-open` or `unknown`. "Finished" means `merged`, `done` or `abandoned`; `crew cleanup --merged` and `crew tick` remove the worktree and local branch of a `merged` or `done` task. `MAX_WORKERS` caps how many worker sessions can be running at once, and a goal's `max_in_flight` caps how many of its tasks can be in flight at once (see Goals).
+"In flight" means `working`, `needs-input`, `addressing-feedback`, `pr-open` or `unknown`. "Finished" means `merged`, `done` or `abandoned`; `crew cleanup --merged` and `crew tick` remove the worktree and local branch of a `merged` or `done` task. `MAX_WORKERS` caps how many tasks can have a call running when `crew dispatch` starts another, and a goal's `max_in_flight` caps how many of its tasks can be in flight at once (see Goals).
 
 ## Kinds of task
 
@@ -210,7 +210,7 @@ A task whose `base` is another task's `branch` is stacked on that task, its pare
 | identifier | example | what it's for |
 |---|---|---|
 | `worker_name` | `crew-<project>-<task-id>` | shows in agent view; the `SendMessage` target while the session is busy (mid-turn, or holding a prompt open). A copy gets a different name |
-| `worker_job` | short ID | used by `claude attach`, `claude logs`, and `claude stop`; `MAX_WORKERS` counts these |
+| `worker_job` | short ID | used by `claude attach`, `claude logs`, and `claude stop` |
 | `worker_session` | full UUID | used by `claude --resume` |
 | `worker_fingerprint` | 12 hex characters | a hash of the agent files, settings and launch flags the worker started with, without what they turn off of your own setup, and for a restack session its restack-only prompt; a followup whose fingerprint would differ starts fresh |
 | `worker_model` | `sonnet` | the model the worker started on: the task's `model`, empty for the default, or `sonnet` for a restack session; a followup on another model starts fresh |
