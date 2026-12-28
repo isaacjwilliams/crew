@@ -331,6 +331,31 @@ func TestAStandDownStopsASessionThatWasStarting(t *testing.T) {
 	}
 }
 
+// Another machine runs the crew now, so a stand-down stops the sessions even when it can't
+// have the ledger lock. It still fails, so the next tick tries again.
+func TestAStandDownStopsTheSessionsWhileTheLedgerIsLocked(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.fakes.services.enabled = slices.Clone(crewServices)
+	losesLease(t, f.homeOrigin(t))
+	f.fakes.claude.Jobs = []fakeJob{{ID: "g1", Name: "crew-p-goal-001", State: "working", Status: "idle", Open: true, SessionID: "g1-session"}}
+	other := f.another()
+	if err := other.lock(); err != nil {
+		t.Fatal(err)
+	}
+	defer other.unlock()
+
+	const want = "crew now runs on laptop, but this machine hasn't stood down: ledger is locked by another crew command"
+	if err := standsDown(f.Crew); err == nil || err.Error() != want {
+		t.Errorf("the stand-down = %v, want %q", err, want)
+	}
+	if f.fakes.claude.job("g1").Open {
+		t.Error("the goal lead's session is still open")
+	}
+	if on := f.fakes.services.enabled; !slices.Equal(on, crewServices) {
+		t.Errorf("the services on are %q, want them all left on", on)
+	}
+}
+
 // Once a stand-down or crew host down has succeeded, no call runs here, whether or not
 // its driver still ran, and no driver can start one. The call's end is on record.
 func TestAMachineThatStopsRunningTheCrewEndsEveryCall(t *testing.T) {
