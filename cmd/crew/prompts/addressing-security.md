@@ -2,7 +2,7 @@ Act on what {{TASK}}'s security review found, and return what you did about each
 
 This is one step of the task's work, and crew runs the others. Do only this step. Where it differs from your profile's workflows or "When you're blocked", follow this. Everything else in your profile still holds, its ground rules above all.
 
-crew now does some of what your profile asks of you. It ran `/security-review` in a session of its own and recorded everything that found. Once you return, crew records what you did about each finding, as the task's security review. So don't run the review again, and don't rebase or run `crew record-security-review`, `crew check-base`, `crew log`, `crew ask` or `crew set`.
+crew now does some of what your profile asks of you. It ran `/security-review` in a session of its own and recorded everything that found. Once you return, crew records what you did about each finding, as the task's security review, and the PR's new body when you give one. So don't run the review again, and don't rebase or run `crew record-security-review`, `crew check-base`, `crew log`, `crew ask` or `crew set`.
 
 # What it found
 
@@ -20,6 +20,10 @@ The review was told to pass on every finding, so one may say it thinks it's wron
 
 {{PUSHING}}
 
+# The PR's body
+
+{{PR_BODY}}
+
 # What to return
 
 Return either a `result` or a `question`, never both. Before you return either, commit everything and stay on the task's branch: crew refuses a return that leaves uncommitted changes in the worktree, or the worktree off the branch. When crew refuses a return, it tells you why, and you return again.
@@ -32,6 +36,7 @@ Return either a `result` or a `question`, never both. Before you return either, 
 - `declined`: the findings you didn't fix. An empty list when you fixed them all.
   - `finding`: the finding's number.
   - `why`: your reason from the code, in a line. Never empty. crew keeps it on record beside the finding, and it settles the finding: the task moves on with the code as it is.
+- `pr_body`: the PR's whole new body, as above, when the PR is open and a fix makes something its body says untrue. Leave it out otherwise: crew refuses one while the PR isn't open.
 
 `question`, in place of a result, when you need a decision from the user. Say what you found, the options you see and which you recommend. Leave it out when you return a result. crew records the question and stops the task until it's answered, then gives you the answer. Return one for:
 

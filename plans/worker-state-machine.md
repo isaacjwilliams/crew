@@ -781,6 +781,10 @@ type (
 		Taken    []Taken    `json:"taken"`
 		Declined []Declined `json:"declined"`
 	}
+	SecurityAddressed struct { // Addressed for the security review, which may run with the PR open
+		Addressed
+		PRBody string `json:"pr_body,omitempty"` // the open PR's whole new body, when a fix makes something it says untrue
+	}
 	Taken struct {
 		Finding int    `json:"finding"`
 		Commit  Commit `json:"commit"` // the one that fixed it
@@ -993,7 +997,7 @@ A worker still runs a crew command for what isn't its step's result: `crew evide
 
 **Evidence is gathered in one step, and never commits.** A step that moves the head (`AddressingReview`, `FixingEvidence`, `FixingCI` or `Answering`) doesn't rerun the evidence. After a refused hand-over the evidence is gathered again (`HandingOver.RefusedEvidence`, then `GatheringEvidence.AllHeldNoPR`). So a pass whose two reviews each fix something gathers the evidence once, where implementer.md has it rerun after each review. It costs at most one more call boundary for each hand-over whose head moved.
 
-**A step whose work makes the PR's description untrue returns a new one.** The results of `Answering`, `FixingCI`, `AddressingReview`, `Resolving`, `ResolvingRestack` and `GatheringEvidence` each take the PR's whole new body (`PRBody`), so a hand-over with no evidence call before it still has one to write. crew checks it the same way whichever step returns it, and records it with the move: the PR is open, the body isn't blank or the one on record, it keeps crew's sentence on the risk tier, it has no Evidence section where crew adds that list, and GitHub would take the body the next hand-over makes of it.
+**A step whose work makes the PR's description untrue returns a new one.** The results of `Answering`, `FixingCI`, `AddressingReview`, `AddressingSecurity`, `Resolving`, `ResolvingRestack` and `GatheringEvidence` each take the PR's whole new body (`PRBody`), so a hand-over with no evidence call before it still has one to write. crew checks it the same way whichever step returns it, and records it with the move: the PR is open, the body isn't blank or the one on record, it keeps crew's sentence on the risk tier, it has no Evidence section where crew adds that list, and GitHub would take the body the next hand-over makes of it.
 
 **A change reruns only the checks it could affect** ([decided](#whats-decided-and-whats-a-sketch), 2026-12-16). Before the step's call, crew asks the judge about each criterion whose evidence is from other work than the branch has now. The judge reads the criterion, its evidence and the change to the branch's own work since the commit the check ran on, never since the last time the evidence was kept. crew records every answer in one `evidence_judged` record; `crew hand-over` takes kept evidence as current for the commit judged, and no later one. A check runs without being judged when its criterion has no evidence or other words by now, when it failed, when it didn't run and isn't the user's to make, when the user asked for it (`Answered.CheckAgain`, an `evidence_overruled` record), and when there's no PR to say on that it was kept (`pr_mode` none). A judgement that fails means the check runs. The hand-over posts each judging on the PR, in a comment that's never edited, or tells the lead when the project keeps evidence off its PRs (`PR_CONVENTIONS`).
 
@@ -1246,12 +1250,12 @@ func (SecurityReviewing) Committed() SecurityReviewing { return SecurityReviewin
 
 // The step changed the branch's own work: the fix is owed a review, as a
 // FixingEvidence fix is.
-func (AddressingSecurity) Addressed(Addressed) GatheringEvidence {
+func (AddressingSecurity) Addressed(SecurityAddressed) GatheringEvidence {
 	return GatheringEvidence{ReviewOwed: true}
 }
 
 // Every finding was declined with no change, so the step owes no review of its own.
-func (a AddressingSecurity) AllDeclined(Addressed) GatheringEvidence {
+func (a AddressingSecurity) AllDeclined(SecurityAddressed) GatheringEvidence {
 	return GatheringEvidence{ReviewOwed: a.ReviewOwed}
 }
 

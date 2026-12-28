@@ -229,7 +229,7 @@ func TestSecurityCallsKeepTheirCounts(t *testing.T) {
 	f.driveTurns(t, task, takingTurns(t, replies(foundTwo), fixing(wt)))
 	records := recordsAfter(t, task, 0)
 	raised, _, _ := lastResult[worker.SecurityReviewed](records, worker.SecurityReviewing{})
-	did, _, _ := lastResult[worker.Addressed](records, worker.AddressingSecurity{})
+	did, _, _ := lastResult[worker.SecurityAddressed](records, worker.AddressingSecurity{})
 	if len(raised.Findings) != 2 || len(did.Taken) != 1 {
 		t.Errorf("the calls on record raised %d findings and took %d, want 2 and 1", len(raised.Findings), len(did.Taken))
 	}

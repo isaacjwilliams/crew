@@ -712,7 +712,7 @@ func swapReading[S worker.Step](t *testing.T, of func(S) reading) {
 // step gives that step's own prompt: the session hasn't had it.
 func TestDriverGivesARepairedStepItsOwnPrompt(t *testing.T) {
 	swapReading(t, func(s worker.AddressingSecurity) reading { // its own reading is still to come
-		return readAs(func(r worker.Addressed) stepMove { return stepMove{"Addressed", s.Addressed(r)} })
+		return readAs(func(r worker.SecurityAddressed) stepMove { return stepMove{"Addressed", s.Addressed(r)} })
 	})
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.AddressingObserver{})

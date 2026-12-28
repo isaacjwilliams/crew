@@ -167,6 +167,12 @@ type (
 		Taken    []Taken    `json:"taken"`
 		Declined []Declined `json:"declined"`
 	}
+	// SecurityAddressed is Addressed for the security review, which may run with the
+	// PR open.
+	SecurityAddressed struct {
+		Addressed
+		PRBody string `json:"pr_body,omitempty"` // the open PR's whole new body, when a fix makes something it says untrue
+	}
 	Taken struct {
 		Finding int    `json:"finding"`
 		Commit  Commit `json:"commit"` // the one that fixed it, in full

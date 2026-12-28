@@ -283,7 +283,7 @@ func (Implementing) Call() Call       { return workerCall[Implemented]() }
 func (Exhaling) Call() Call           { return workerCall[Exhaled]() }
 func (ProposingSplit) Call() Call     { return workerCall[SplitPlan]() }
 func (AddressingObserver) Call() Call { return workerCall[Addressed]() }
-func (AddressingSecurity) Call() Call { return workerCall[Addressed]() }
+func (AddressingSecurity) Call() Call { return workerCall[SecurityAddressed]() }
 func (GatheringEvidence) Call() Call  { return workerCall[Gathered]() }
 func (FixingEvidence) Call() Call     { return workerCall[Fixed]() }
 func (OpeningPR) Call() Call          { return workerCall[PRText]() }

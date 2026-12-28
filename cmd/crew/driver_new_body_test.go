@@ -52,6 +52,18 @@ var returningBodies = map[string]func(t *testing.T) returnsBody{
 			return returning(r)
 		}}
 	},
+	"a security fix": func(t *testing.T) returnsBody {
+		f, task, wt := securityTask(t)
+		add(t, task, Record{Payload: &SecurityFindings{Findings: []string{"a.go:1: a page has no limit"}}})
+		f.enter(t, task, worker.AddressingSecurity{})
+		return returnsBody{f: f, task: task, turn: func(body string) string {
+			fix := worker.Commit(wt.commit("Page by 100", "page.go", "package a\n"))
+			return returning(worker.SecurityAddressed{
+				Addressed: worker.Addressed{Taken: []worker.Taken{{Finding: 1, Commit: fix}}, Declined: []worker.Declined{}},
+				PRBody:    body,
+			})
+		}}
+	},
 	"a settled merge of the base": func(t *testing.T) returnsBody {
 		nothingLeftRunning(t)
 		f, task, _ := withUserTask(t)
@@ -275,7 +287,7 @@ func TestPRBodyToldWithNoneOnRecord(t *testing.T) {
 func TestAStepThatCanReturnANewBodyIsToldOfTheOldOne(t *testing.T) {
 	f, task, _ := addressingTask(t, nil, everyKind...)
 	add(t, task, Record{Payload: &PRBody{Text: attributed("Adds paging.\n\nLow risk.")}})
-	for _, step := range []worker.Caller{worker.Answering{}, worker.FixingCI{}, worker.AddressingReview{}, worker.Resolving{}, worker.ResolvingRestack{}, worker.GatheringEvidence{}} {
+	for _, step := range []worker.Caller{worker.Answering{}, worker.FixingCI{}, worker.AddressingReview{}, worker.AddressingSecurity{}, worker.Resolving{}, worker.ResolvingRestack{}, worker.GatheringEvidence{}} {
 		prompt := f.stepPrompt(t, task, step)
 		for _, want := range []string{"\n\n> Adds paging.\n> \n> Low risk.\n\n", "takes 65536 characters"} {
 			if !strings.Contains(prompt, want) {
