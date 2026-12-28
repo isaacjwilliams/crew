@@ -11,15 +11,22 @@ import (
 	"time"
 )
 
-// ledgerOrigin gives the test's home an origin with a commit the home lacks,
-// pushed from another clone, and the home a commit origin lacks.
-func (f testCrew) ledgerOrigin(t *testing.T) {
+// homeOrigin gives the test's home an origin of its own, and pushes the home there.
+func (f testCrew) homeOrigin(t *testing.T) (origin string) {
 	t.Helper()
-	origin := t.TempDir()
+	origin = t.TempDir()
 	runIn(t, origin, "git", "init", "-q", "--bare")
 	home := gitRepo{t, f.Home}
 	home.git("remote", "add", "origin", origin)
 	home.git("push", "-q", "-u", "origin", "HEAD")
+	return origin
+}
+
+// ledgerOrigin gives the test's home an origin with a commit the home lacks,
+// pushed from another clone, and the home a commit origin lacks.
+func (f testCrew) ledgerOrigin(t *testing.T) {
+	t.Helper()
+	origin, home := f.homeOrigin(t), gitRepo{t, f.Home}
 	elsewhere := filepath.Join(t.TempDir(), "elsewhere")
 	runIn(t, t.TempDir(), "git", "clone", "-q", origin, elsewhere)
 	other := gitRepo{t, elsewhere}

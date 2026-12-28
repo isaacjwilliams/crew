@@ -4,6 +4,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,15 +16,15 @@ import (
 
 // whileItRuns has a command run once the agent's first call does, as a process beside
 // the driver's would. The function it returns waits for the command's error. The test
-// fails if the command returns while the call has no end on record.
-func (f testCrew) whileItRuns(t *testing.T, task Task, a *watchedAgent, command func(*Crew) error) (returned func() error) {
+// fails if the command succeeds while anything of the call still runs.
+func (f testCrew) whileItRuns(t *testing.T, a *watchedAgent, command func(*Crew) error) (returned func() error) {
 	t.Helper()
 	done := make(chan error, 1)
 	a.during = func() {
 		go func() {
 			err := command(f.Crew.withOwnLock())
-			if err == nil && len(callEnds(t, task)) == 0 {
-				t.Error("the command returned before the call had ended")
+			if err == nil {
+				wantNoneRunning(t, a)
 			}
 			done <- err
 		}()
@@ -73,7 +75,7 @@ func TestPauseEndsTheCallsOfItsProject(t *testing.T) {
 				outcome = agenttest.ReturnsThenAgain(asks, asks, wrappedUp)
 			}
 			a := watched(t, outcome)
-			returned := f.whileItRuns(t, task, a, pauses(t, c.force))
+			returned := f.whileItRuns(t, a, pauses(t, c.force))
 			if c.wrapsUp {
 				paused := a.during
 				a.during = func() {
@@ -88,6 +90,9 @@ func TestPauseEndsTheCallsOfItsProject(t *testing.T) {
 				t.Errorf("crew pause = %v, want no failure", err)
 			}
 			wantNoneRunning(t, a)
+			if a.sent != c.told {
+				t.Errorf("the call got %d messages, want %d", a.sent, c.told)
+			}
 			wantMade(t, callsMade(t, task, a), []made{{"a", callCutShort, told(step)}})
 			if end := callEnds(t, task)[0]; end.Why != cutByPauseWhy {
 				t.Errorf("the call ended since %q, want %q", end.Why, cutByPauseWhy)
@@ -181,7 +186,7 @@ func TestAnUpgradeMergesOnceEveryCallHasEnded(t *testing.T) {
 	task := f.taskAt(t, step, "worker_job: ")
 	f.release(t, "v99.0.0")
 	a := watched(t, agenttest.Holds())
-	returned := f.whileItRuns(t, task, a, upgrades("v99.0.0"))
+	returned := f.whileItRuns(t, a, upgrades("v99.0.0"))
 	if err := f.driveWith(task, a); err != nil {
 		t.Fatal(err)
 	}
@@ -225,6 +230,186 @@ func TestPauseAndUpgradeFailWhileACallWontEnd(t *testing.T) {
 			}
 			if paused := isFile(f.path("projects", "p", "paused")); paused != c.paused {
 				t.Errorf("afterwards, whether the project is paused = %t, want %t", paused, c.paused)
+			}
+		})
+	}
+}
+
+// losesLease has laptop claim the lease on the home's origin, as its crew host up would.
+func losesLease(t *testing.T, origin string) {
+	t.Helper()
+	laptop := filepath.Join(t.TempDir(), "laptop")
+	runIn(t, origin, "git", "clone", "-q", origin, laptop)
+	if err := os.WriteFile(filepath.Join(laptop, "host"), []byte("laptop\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runIn(t, laptop, "git", "commit", "-qam", "host: laptop")
+	runIn(t, laptop, "git", "push", "-q", "origin", "HEAD")
+}
+
+// standsDown is what crew tick does on a machine whose lease another has taken.
+func standsDown(c *Crew) error {
+	holder, taken := c.leaseTakenElsewhere()
+	if !taken {
+		return errors.New("crew tick wouldn't stand down: the lease isn't taken elsewhere")
+	}
+	return c.standDown(holder, &tickNews{c: c})
+}
+
+func stepsDown(c *Crew) error { return c.hostDown(true) }
+
+// Once a stand-down or crew host down has succeeded, no call runs here, whether or not
+// its driver still ran, and no driver can start one. The call's end is on record.
+func TestAMachineThatStopsRunningTheCrewEndsEveryCall(t *testing.T) {
+	step := worker.AddressingObserver{}
+	for name, c := range map[string]struct {
+		command func(*Crew) error
+		loses   bool // the lease, before the command
+		dead    bool // the call's driver, before the command
+		refuses string
+	}{
+		"a stand-down":                    {command: standsDown, loses: true, refuses: "crew runs on laptop"},
+		"a stand-down, the driver dead":   {command: standsDown, loses: true, dead: true, refuses: "crew runs on laptop"},
+		"crew host down":                  {command: stepsDown, refuses: "no machine runs the crew"},
+		"crew host down, the driver dead": {command: stepsDown, dead: true, refuses: "no machine runs the crew"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			allowGroups(t)
+			recordSteps(t)
+			f.fakes.services.enabled = slices.Clone(crewServices)
+			task := f.taskAt(t, step, "worker_job: ")
+			origin := f.homeOrigin(t)
+			if c.loses {
+				losesLease(t, origin)
+			}
+			a := watched(t, agenttest.Holds(), agenttest.Returns(asks))
+			var err error
+			if c.dead {
+				f.leaveACall(t, task, a, func() {})
+				err = c.command(f.Crew)
+			} else {
+				returned := f.whileItRuns(t, a, c.command)
+				if err := f.driveWith(task, a); err != nil {
+					t.Fatal(err)
+				}
+				err = returned()
+			}
+			if err != nil {
+				t.Fatalf("the command = %v, want it to succeed", err)
+			}
+			wantNoneRunning(t, a)
+			if on := f.fakes.services.enabled; len(on) > 0 {
+				t.Errorf("the services %q are still on", on)
+			}
+			if err := f.driveWith(task, a); err == nil || !strings.Contains(err.Error(), c.refuses) {
+				t.Errorf("a driver started afterwards = %v, want it refused, since %q", err, c.refuses)
+			}
+			if len(a.started) > 1 {
+				t.Error("a call started afterwards")
+			}
+			// A stand-down keeps what origin lacks on a branch of the home.
+			home := gitRepo{t, f.Home}
+			if c.loses {
+				home.git("checkout", "-qf", home.git("branch", "--list", "lost/*", "--format=%(refname:short)"))
+			}
+			ends := callEnds(t, task)
+			if len(ends) != 1 || ends[0].Outcome != callCutShort || ends[0].Why != "crew stopped running on here" {
+				t.Errorf("the ends on record are %+v, want one, cut short since crew stopped running here", ends)
+			}
+		})
+	}
+}
+
+// A call that won't end fails a stand-down, which leaves the services on for the next
+// tick to try again, and crew host down, which keeps the lease. Each succeeds once the
+// call can be ended.
+func TestAMachineKeepsRunningTheCrewWhileACallWontEnd(t *testing.T) {
+	step := worker.AddressingObserver{}
+	for name, c := range map[string]struct {
+		command  func(*Crew) error
+		loses    bool
+		services []string // on, after it fails
+		before   string   // what its error says before what still runs
+		after    string
+	}{
+		"a stand-down": {command: standsDown, loses: true, services: crewServices,
+			before: "crew now runs on laptop, but this machine hasn't stood down: "},
+		"crew host down": {command: stepsDown,
+			after: "\ncrew still runs here, with its services off: run crew host down again, or crew host up to go on here"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			f.fakes.services.enabled = slices.Clone(crewServices)
+			task := f.taskAt(t, step, "worker_job: ")
+			origin := f.homeOrigin(t)
+			if c.loses {
+				losesLease(t, origin)
+			}
+			a := watched(t, agenttest.Exits())
+			f.leaveACall(t, task, a, func() { <-a.exited })
+			ends := endCallGroup
+			endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return []int{42}, nil } // testCrewIn puts it back
+
+			said := watchTerminal(t)
+			err := c.command(f.Crew)
+			out := said()
+			want := c.before + task.ID() + " stays at " + step.Name() + ", with no end on record for its call " + firstCall(t, task) +
+				", since crew couldn't end all it started: processes [42] still run" + c.after
+			if err == nil || err.Error() != want {
+				t.Errorf("the command = %v, want %q", err, want)
+			}
+			if on := f.fakes.services.enabled; !slices.Equal(on, c.services) {
+				t.Errorf("the services on are %q, want %q", on, c.services)
+			}
+			if f.holder() != f.Host {
+				t.Errorf("the home's host file names %q, want %q", f.holder(), f.Host)
+			}
+			// Each tick tries again, so it's news only once the machine stands down.
+			if strings.Contains(out, "standing down here") {
+				t.Errorf("the command said %q, want nothing of standing down", out)
+			}
+
+			endCallGroup = ends
+			if err := c.command(f.Crew); err != nil {
+				t.Errorf("the command, once the call can be ended = %v, want it to succeed", err)
+			}
+		})
+	}
+}
+
+// A driver that another command starts while the machine stops keeps it from giving up:
+// the home isn't reset, and the lease isn't released.
+func TestAMachineKeepsRunningTheCrewWhenADriverStartsMeanwhile(t *testing.T) {
+	for name, c := range map[string]struct {
+		command func(*Crew) error
+		loses   bool
+	}{
+		"a stand-down":   {standsDown, true},
+		"crew host down": {stepsDown, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, worker.AddressingObserver{}, "worker_job: ")
+			origin := f.homeOrigin(t)
+			if c.loses {
+				losesLease(t, origin)
+			}
+			// Both stop a goal lead's session once they've ended the drivers.
+			f.fakes.claude.Jobs = []fakeJob{{ID: "g1", Name: "crew-p-goal-001", State: "working", Status: "idle", Open: true, SessionID: "g1-session"}}
+			f.whileRuns([]string{"claude", "stop"}, func() {
+				held, err := f.driverLock(task)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				t.Cleanup(func() { held.Close() })
+			})
+			if err := c.command(f.Crew); err == nil || !strings.HasPrefix(err.Error(), "crew started work again meanwhile: "+task.ID()) {
+				t.Errorf("the command = %v, want it to name %s", err, task.ID())
+			}
+			if f.holder() != f.Host {
+				t.Errorf("the home's host file names %q, want %q", f.holder(), f.Host)
 			}
 		})
 	}

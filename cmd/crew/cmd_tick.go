@@ -511,13 +511,21 @@ func (c *Crew) leaseTakenElsewhere() (holder string, taken bool) {
 }
 
 // standDown: another machine has claimed the lease, so this one steps back: its
-// sessions stopped, what origin lacks kept on lost/<host>-<time>, its home reset
-// to origin, and its services off. Run with the tick lock held. The services go
-// off last, so a stand-down that fails on the way leaves the tick on to try
-// again.
+// drivers' calls ended, its sessions stopped, what origin lacks kept on
+// lost/<host>-<time>, its home reset to origin, and its services off. Run with the
+// tick lock held. The services go off last, so a stand-down that fails on the way,
+// on a call that won't stop say, leaves the tick on to try again.
 func (c *Crew) standDown(holder string, news *tickNews) error {
 	if holder == "" {
 		holder = "no machine"
+	}
+	// From here on, no command or driver starts anything on this machine.
+	if err := os.WriteFile(c.leaseLost(), nil, 0o644); err != nil {
+		return err
+	}
+	// Before the news, so a stand-down that fails here each tick doesn't repeat it.
+	if err := c.quitDrivers(); err != nil {
+		return fail("crew now runs on %s, but this machine hasn't stood down: %v", holder, err)
 	}
 	news.did("", "crew now runs on %s; standing down here", holder)
 	news.save() // this machine holds nothing back now
@@ -532,6 +540,10 @@ func (c *Crew) standDown(holder string, news *tickNews) error {
 		return err
 	}
 	defer c.unlock()
+	// A driver may have been starting as the lease went.
+	if err := c.refuseAtWork(); err != nil {
+		return err
+	}
 	// A check that failed, a stopped one included, says nothing about what
 	// the reset would discard.
 	dirty, err := uncommitted(c.Home)

@@ -309,10 +309,7 @@ func TestStandDownStopsNoSessionWhileClaudeCantListThem(t *testing.T) {
 	for _, b := range brokenListings {
 		t.Run(b.name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			origin := t.TempDir()
-			runIn(t, origin, "git", "init", "-q", "--bare")
-			runIn(t, f.Home, "git", "remote", "add", "origin", origin)
-			runIn(t, f.Home, "git", "push", "-q", "-u", "origin", "HEAD")
+			f.homeOrigin(t)
 			f.fakes.claude.Jobs = []fakeJob{{ID: "w1", Name: "crew-p-001-task", State: "working", Status: "busy", Open: true, SessionID: "w1-session"}}
 			b.breaks(f.fakes)
 
@@ -337,10 +334,7 @@ func TestStandDownStopsNoSessionWhileClaudeCantListThem(t *testing.T) {
 // runs past its limit, stops the stand-down, with the home as it was.
 func TestStandDownKeepsTheHomeWhenItCantTellWhatItHolds(t *testing.T) {
 	f := newTestCrew(t, "git")
-	origin := t.TempDir()
-	runIn(t, origin, "git", "init", "-q", "--bare")
-	runIn(t, f.Home, "git", "remote", "add", "origin", origin)
-	runIn(t, f.Home, "git", "push", "-q", "-u", "origin", "HEAD")
+	f.homeOrigin(t)
 	mine := filepath.Join(f.Home, "mine.txt")
 	writeFile(t, f.Crew, "kept\n", "mine.txt")
 	runIn(t, f.Home, "git", "add", "mine.txt")
