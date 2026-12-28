@@ -401,8 +401,8 @@ and counts a tick while git refuses crew's push of one`,
 // since a clean restack lets go of the ledger lock while it pushes. Each first
 // finishes a restack crew was stopped in (finishCutShort). With --tick, that's
 // all it does, besides counting a tick while a refused push holds the restack
-// up (countRefusedTick). crew tick runs neither: it has a task's driver do its
-// restacks.
+// up (countRefusedTick). crew tick no longer runs crew restack, with --tick or
+// without: a task's driver does its restacks.
 func cmdRestack(c *Crew, args []string) error {
 	if err := c.tools.need("git"); err != nil {
 		return err

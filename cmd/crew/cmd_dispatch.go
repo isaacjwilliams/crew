@@ -126,7 +126,8 @@ func cmdDispatch(c *Crew, args []string) error {
 	if err := c.dispatchChecks(p, t, by); err != nil {
 		return err
 	}
-	// A task dispatched before, with --force now, may have a background session.
+	// With --force, the task may still have the background session of a dispatch from
+	// before crew ran tasks through drivers. Close it before the driver starts.
 	if err := refuseWhileRestacking(t.Doc); err != nil {
 		return err
 	}
@@ -189,6 +190,7 @@ func refuseIfBegun(t Task) error {
 	if now.err != nil {
 		return fail("%s has begun already: %v", id, now.err)
 	}
+	// Always a refusal for a finished task, saying what crew set can still do with it.
 	if now.status.Finished() {
 		_, refusal := takenByHand(t, records)
 		return refusal

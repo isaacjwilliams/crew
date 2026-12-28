@@ -19,8 +19,8 @@ func (f testCrew) readyTask(t *testing.T, fields ...string) Task {
 	return reportTask(t, f.Crew, "p", testTask, false, append([]string{"project: p", "status: ready", "base: main", "branch: agent/new"}, fields...)...)
 }
 
-// offTheMachine checks that a dispatch left the task with no step on record.
-func offTheMachine(t *testing.T, task Task) {
+// wantNotBegun checks that a dispatch left the task with no step on record.
+func wantNotBegun(t *testing.T, task Task) {
 	t.Helper()
 	if task.stepStatus().driven {
 		t.Errorf("dispatch put %s on its first step, want it left off", task.ID())
@@ -135,7 +135,7 @@ func TestDispatchHoldsAStackedTaskBackUntilItsParentHandsOver(t *testing.T) {
 				if !errors.As(err, &held) || held.code != exitNotYet || held.msg != want {
 					t.Errorf("dispatch = %v, want it held back: %s", err, want)
 				}
-				offTheMachine(t, task)
+				wantNotBegun(t, task)
 				if _, err := os.Stat(filepath.Join(f.work, "p", "002-child")); err == nil {
 					t.Error("dispatch made the task's worktree")
 				}
@@ -268,7 +268,7 @@ func TestDispatchByTickHoldsBackAGoAheadItCantRead(t *testing.T) {
 	if want := "can't tell whether its go-ahead (q/001-checkout pr-open) is met: q's ledger isn't migrated to this crew's records yet: run crew migrate; leaving 001-task ready"; !errors.As(err, &held) || held.code != exitNotYet || held.msg != want {
 		t.Errorf("dispatch --tick = %v, want it held back: %q", err, want)
 	}
-	offTheMachine(t, task)
+	wantNotBegun(t, task)
 }
 
 // When claude agents can't list the sessions, dispatch can't count the workers
@@ -406,7 +406,7 @@ func TestDispatchHoldsATaskBackWhileItsProjectIsAtAUsageLimit(t *testing.T) {
 	if !errors.As(err, &held) || held.code != exitNotYet || held.msg != want {
 		t.Errorf("dispatch = %v, want it held back: %s", err, want)
 	}
-	offTheMachine(t, task)
+	wantNotBegun(t, task)
 	if _, err := os.Stat(f.worktree()); err == nil {
 		t.Error("dispatch made the task's worktree")
 	}
@@ -423,7 +423,7 @@ func TestDispatchRefusesAWorktreeThatAStoppedDispatchLeft(t *testing.T) {
 	if want := f.worktree() + " is left over from a dispatch that didn't finish; run 'crew cleanup 001-task --force' and dispatch again"; err == nil || err.Error() != want {
 		t.Errorf("dispatch = %v, want %q", err, want)
 	}
-	offTheMachine(t, task)
+	wantNotBegun(t, task)
 	crewPrints(t, f.Crew, "cleanup", testTask, "--force")
 	recordSteps(t)
 	crewPrints(t, f.Crew, "dispatch", testTask)
@@ -454,7 +454,7 @@ func TestDispatchLeavesATaskReadyWhenItCantCommitItsFirstStep(t *testing.T) {
 	if want := "not dispatching 001-task, since crew can't record its first step: "; err == nil || !strings.HasPrefix(err.Error(), want) {
 		t.Errorf("dispatch = %v, want it to begin %q", err, want)
 	}
-	offTheMachine(t, task)
+	wantNotBegun(t, task)
 	if st := task.Status(); st != Ready {
 		t.Errorf("the task is '%s', want it left ready", st)
 	}
