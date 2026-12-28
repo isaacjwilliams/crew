@@ -220,10 +220,10 @@ func (d driver) recordItsBase(p *Project) error {
 }
 
 // noteDrivenBase settles the base of t, a driven task, when that's its driver's next work
-// (recordBase), so its caller can say what the move to the base waits for: the tick
-// (tickBaseWait), for which crew sync does this in a pause, when no driver starts, and
-// crew restack. The record and the ledger commit still name crew drive. Call it with the
-// ledger lock held.
+// (recordBase), so its caller can say what the move to the base waits for. The callers are
+// crew restack and, in a pause, when no driver starts, crew sync, for the tick
+// (tickBaseWait). The record and the ledger commit still name crew drive. Call it with
+// the ledger lock held.
 func (c *Crew) noteDrivenBase(p *Project, idx Branches, t Task) error {
 	d := driver{Crew: c, task: t}
 	at, err := d.current()

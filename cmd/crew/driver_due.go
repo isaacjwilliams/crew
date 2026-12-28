@@ -100,8 +100,8 @@ func (c *Crew) tickDriver(p *Project, idx Branches, t Task) {
 }
 
 // driverRuns says whether a driver runs t now. It takes the driver lock for a moment, and
-// a driver that starts just then exits. So once it says none runs, start one. It says so
-// on any error too: the driver then fails on it itself, and drive.log says why.
+// a driver that starts just then exits: start one once this says none runs. An error
+// counts as none running: the driver then fails on it itself, and drive.log says why.
 func (c *Crew) driverRuns(t Task) bool {
 	lock, err := c.driverLock(t)
 	if err == nil {

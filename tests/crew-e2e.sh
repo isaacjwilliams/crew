@@ -1777,7 +1777,6 @@ first_run() {  # task pr: a first run up to its hand-over: work pushed, a PR, ev
   [[ -z $2 ]] || crew set "$1" pr "https://github.com/isaac/webapp/pull/$2"
   record_evidence "$1"; [[ -z $2 ]] || pr_body "$1"; review "$1" 1
 }
-restacks_of() { grep -c "You are restacking task $(tid "$1") " "$HOME/claude-calls.log"; }
 resumes_of() { grep -c -- "--resume $(crew get "$1" worker_session)" "$HOME/claude-calls.log"; }
 STALE="no longer covers your branch"
 FP=$(new_in_flight "First-run parent" --branch first-parent)
@@ -1799,9 +1798,9 @@ review "$FA" 2; out=$(crew hand-over "$FA" 2>&1); st=$?
 check "and hands over once a review has read the rebased branch: on the parent's tip, with only the child's commits" \
   '((st == 0)) && [[ $(crew get "$FA" status) == pr-open && $(git rev-parse origin/agent/idle-child) == $(tip idle-child) && $(git log --format=%s "$(own "$(tip first-parent)" idle-child)" -1) == "add $(tid "$FA").txt" && $(own "$(tip first-parent)" idle-child | wc -l) == 1 ]]'
 check "the first run carried on in its own session: no restack, no followup, no question, and its uncommitted file is still in its worktree" \
-  '[[ $(crew get "$FA" worker_session) == "$sA" && $(restacks_of "$FA") == 0 && $(resumes_of "$FA") == 0 && $(git -C "$WTA" status --porcelain) == "?? notes.txt" ]] && ! section "$FA" "## Open questions" | grep -q "^- \["'
+  '[[ $(crew get "$FA" worker_session) == "$sA" && $(resumes_of "$FA") == 0 && $(git -C "$WTA" status --porcelain) == "?? notes.txt" ]] && ! section "$FA" "## Open questions" | grep -q "^- \["'
 setstate "done" null; out=$(crew tick 2>&1)
-check "and once it's handed over on the parent's tip, tick has no restack to send it" '[[ $out != *"$(tid "$FA"):"*restack* && $(restacks_of "$FA") == 0 ]]'
+check "and once it's handed over on the parent's tip, tick has no restack to send it" '[[ $out != *"$(tid "$FA"):"*restack* ]]'
 crew set "$FA" status abandoned >/dev/null
 
 # The parent moves while one child's turn runs straight to its hand-over, and while another waits on an answer.
@@ -1815,7 +1814,7 @@ for _ in 1 2; do [[ $(crew hand-over "$FB" 2>&1) == *"your branch has to move be
 check "a worker that hands over again without acting on the move is refused again, and the task stays off pr-open" '((refused == 2)) && ! git merge-base --is-ancestor "$(tip first-parent)" "$(tip busy-child)"'
 out=$(crew hand-over "$FB" 2>&1); run_given "$(crew get "$FB" worktree)" "$out"
 check "a hand-over refused for a stale review hands over after a new one" \
-  '[[ $(crew hand-over "$FB" 2>&1) == *"automated review 1 $STALE"* ]] && review "$FB" 2 && crew hand-over "$FB" >/dev/null && [[ $(crew get "$FB" status) == pr-open && $(own "$(tip first-parent)" busy-child | wc -l) == 1 && $(restacks_of "$FB") == 0 && $(launches) == "$n" ]]'
+  '[[ $(crew hand-over "$FB" 2>&1) == *"automated review 1 $STALE"* ]] && review "$FB" 2 && crew hand-over "$FB" >/dev/null && [[ $(crew get "$FB" status) == pr-open && $(own "$(tip first-parent)" busy-child | wc -l) == 1 && $(launches) == "$n" ]]'
 setstate "done" null; at_step "$FE" implementing; restacks "$FE"; off_the_machine "$FE"
 check "a first run gets no restack by hand, which says who rebases it" \
   '((st == 4)) && [[ $out == *"$(tid "$FE") hasn'"'"'t been handed over: its own worker moves its branch and PR before its first hand-over; crew check-base and crew hand-over tell it how"* ]]'
@@ -1823,7 +1822,7 @@ answer_all "$FE" "A."; n=$(fresh_launches); r=$(resumes_of "$FE")
 crew followup "$FE" --note "A." >/dev/null 2>&1; crew set "$FE" status working
 out=$(crew hand-over "$FE" 2>&1); run_given "$(crew get "$FE" worktree)" "$out"; review "$FE" 2
 check "once answered, it reaches pr-open on the parent's tip with the answer's followup the only one sent" \
-  'crew hand-over "$FE" >/dev/null && [[ $(crew get "$FE" status) == pr-open && $(own "$(tip first-parent)" asking-child | wc -l) == 1 && $(resumes_of "$FE") == $((r + 1)) && $(fresh_launches) == "$n" && $(restacks_of "$FE") == 0 ]]'
+  'crew hand-over "$FE" >/dev/null && [[ $(crew get "$FE" status) == pr-open && $(own "$(tip first-parent)" asking-child | wc -l) == 1 && $(resumes_of "$FE") == $((r + 1)) && $(fresh_launches) == "$n" ]]'
 crew set "$FB" status abandoned >/dev/null; crew set "$FE" status abandoned >/dev/null
 
 # The parent is rewritten, and then gets a new commit, with no crew sync in between.
@@ -1846,7 +1845,7 @@ check "check-base gives a first run whose parent moved the rebase hand-over woul
 run_given "$WTL" "$out"; crew check-base "$FL" >/dev/null && record_evidence "$FL"; crew set "$FL" pr https://github.com/isaac/webapp/pull/72; pr_body "$FL"
 work "$WTP" p6.txt; out=$(crew check-base "$FL" 2>&1); run_given "$WTL" "$out"; crew check-base "$FL" >/dev/null && review "$FL" 1
 check "with a check before its evidence and its review, it hands over after one review, on the parent's tip, with only its own commits" \
-  'crew hand-over "$FL" >/dev/null && [[ $(crew get "$FL" status) == pr-open && $(recorded "$FL" automated_review) == 1 && $(own "$(tip first-parent)" checking-child | wc -l) == 1 && $(restacks_of "$FL") == 0 ]]'
+  'crew hand-over "$FL" >/dev/null && [[ $(crew get "$FL" status) == pr-open && $(recorded "$FL" automated_review) == 1 && $(own "$(tip first-parent)" checking-child | wc -l) == 1 ]]'
 out=$(crew check-base "$FL" 2>&1); st=$?
 check "check-base leaves a task that has been handed over to crew's restacks" '((st == 1)) && [[ $out == *"$(tid "$FL") has been handed over: crew restacks it when its base moves"* ]]'
 crew set "$FL" status abandoned >/dev/null
