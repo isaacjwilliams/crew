@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // goalTask makes testCrew's task one of goal 001-g, which is running, and
@@ -91,6 +92,26 @@ func TestGoalFollowupRecordsTheQuestionsItSent(t *testing.T) {
 		if !q.Open() {
 			t.Errorf("question %s (%s) was settled; sending it should leave it open", q.ID, q.Question().Kind)
 		}
+	}
+}
+
+// An origin that never answers holds up what a goal lead is sent only for as long as crew
+// takes to find that out: crew tick sends it before it reaches the next project.
+func TestGoalFollowupGoesOnWhenOriginNeverAnswers(t *testing.T) {
+	f := newTestCrew(t, "git")
+	g, task := f.goalTask(t)
+	asked := opened(t, task, Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: "Which port?"})
+	gitRepo{t, f.repo}.git("remote", "set-url", "origin", "http://"+silentServer(t)+"/r.git")
+	shorten(t, &gitLsRemoteLimit, 300*time.Millisecond)
+	shorten(t, &gitFetchLimit, 20*time.Second)
+
+	began := time.Now()
+	if err := f.goalFollowup(g); err != nil {
+		t.Fatal(err)
+	}
+	finishedNear(t, time.Since(began), gitLsRemoteLimit)
+	if got := sentToGoalLead(t, task); !slices.Equal(got, []string{asked}) {
+		t.Errorf("recorded as sent %v, want %v", got, []string{asked})
 	}
 }
 
