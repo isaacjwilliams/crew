@@ -20,9 +20,10 @@ package main
 // that reaches a remote, on a session or process to stop, or on a worktree's
 // hooks. A command makes such a call without it, then takes it and checks the
 // ledger again before it records what it decided. crew upgrade, crew host,
-// crew pause and crew project add hold it across them on purpose, and so does
-// launchSession, to close the process of a session it resumes or replaces, and
-// the driver's first hand-over, to mark the PR ready (handOver).
+// crew pause and crew project add hold it across them on purpose. So do
+// launchSession, to close the process of a session it resumes or replaces, the
+// driver's first hand-over, to mark the PR ready (handOver), and a stand-down, so
+// no session starts between its listing them and its reset (standDown).
 
 import (
 	"errors"
@@ -64,8 +65,9 @@ const ledgerLockWait = 30 * time.Second
 
 // takeLock takes the ledger lock until unlock or the end of the process. Every
 // change to the ledger takes it through lock, which also checks that this machine
-// runs the crew; takeLock alone is for the commands that move the lease. It
-// waits through the tools, so a test can act while a command waits for the lock.
+// runs the crew; takeLock alone is for the commands that move the lease, and for a
+// driver recording the end of what it ran (writeEnd). It waits through the tools, so a
+// test can act while a command waits for the lock.
 func (c *Crew) takeLock() error {
 	if c.ledgerLock != nil {
 		return nil

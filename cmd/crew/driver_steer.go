@@ -3,7 +3,8 @@ package main
 // How a user stops and releases a task the driver runs, and sends its worker a note
 // (plans/worker-state-machine.md, "Watching and steering a call"): with crew stop, crew
 // release and crew followup, or the keys of crew attach. crew review and crew send-back
-// have the driver take on the round they write.
+// have the driver take on the round they write. crew pause, and a machine that stops
+// running the crew, end a task's call the same way (stop_drivers.go).
 
 import (
 	"errors"
@@ -24,6 +25,9 @@ const (
 	doNote    = "note"    // tell the worker a note, in the call it runs or its next one
 	doNow     = "now"     // the same, but stop the call it runs and start the next at once
 	doRound   = "round"   // look for a review round that has just gone on record
+	doWrapUp  = "wrap-up" // tell the call that runs to end its turn, before a pause ends it
+	doPause   = "pause"   // end the call that runs, since the project is paused
+	doQuit    = "quit"    // end the call that runs, and exit
 )
 
 // steerWithin is how long a command tries to reach a task's driver, or to take its
@@ -154,10 +158,15 @@ func (d driver) carryOutOrders() (acted bool) {
 }
 
 // heedOrders has the driver heed its orders while something runs for the task: a call,
-// or what onStop ends. It says whether the task is stopped now, so the caller has to end
-// what runs. A stop stays in the inbox, for carryOutOrders to answer once that has ended.
-// When done says that what runs has finished by now, heedOrders leaves the stop there and the
-// task as it is: the driver then goes on, and holds the task at its next call.
+// or what onStop ends. When an order has crew end what runs, it gives back how that ends
+// (its Outcome and Why alone), and the caller has to end it. The order stays in the inbox,
+// for carryOutOrders to answer once that has ended. When done says that what runs has
+// finished by now, heedOrders leaves the order there and the task as it is: the driver
+// then goes on, and carries the order out before its next call.
+//
+// A stop holds the task at its step. A pause and an order to quit leave it there, so the
+// step's call runs again after crew resume, or on the next host. A pause first sends an
+// order to wrap up, and heedOrders sends the running call a message that says so.
 //
 // A note goes into the worker's own call, when that can take one.
 // A note now is a stop too while the worker's own call runs. Its note goes on record
@@ -166,43 +175,64 @@ func (d driver) carryOutOrders() (acted bool) {
 // Any other order, and a stop it can't hold the task for, heedOrders answers at once.
 // Don't call it for a task that's stopped already: a release then waits until what ran
 // has ended.
-func (d driver) heedOrders(done func() bool) (stopped bool) {
+func (d driver) heedOrders(done func() bool) (cut *CallEnded) {
 	for {
 		o, ok := d.inbox.next()
 		if !ok {
-			return false
+			return nil
 		}
-		if o.Do == doNote && d.workersCall != nil && d.workersCall.input != nil && !done() {
+		if o.Do == doWrapUp && d.running != nil && !done() {
+			d.inbox.answerNext(d.tellToWrapUp())
+			continue
+		}
+		if o.Do == doNote && d.workersCall != nil && d.running != nil && !done() {
 			d.inbox.answerNext(d.sendNote(o.Note))
 			continue
 		}
-		if !o.stops(d.workersCall != nil) {
+		if !o.endsCall(d.workersCall != nil) {
 			d.inbox.answerNext(d.carryOut(o.order))
 			continue
 		}
 		if done() {
-			return false
+			return nil
 		}
-		p, err := d.current()
-		if err == nil {
-			_, err = d.hold(p, waitingNote(o.Note)...)
-		}
+		cut, err := d.cutBy(o.order)
 		if err == nil {
 			d.inbox.noteRecorded()
 			if d.onStop != nil {
 				d.onStop()
 			}
-			return true
+			return cut
 		}
 		d.inbox.answerNext("", notSent(o.Note, err))
 	}
 }
 
-// interruptedIn is how long a stopped call has to end its turn and exit, before crew
+// cutBy is how what runs ends for o, an order that ends it. It holds the task first
+// when the order is the user's. It fails when o has no reason to end anything.
+func (d driver) cutBy(o order) (*CallEnded, error) {
+	switch o.Do {
+	case doPause:
+		return pausedCall(), d.requirePause()
+	case doQuit:
+		return d.cutByQuitting(), nil
+	}
+	p, err := d.current()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := d.hold(p, waitingNote(o.Note)...); err != nil {
+		return nil, err
+	}
+	return stoppedByUser(), nil
+}
+
+// interruptedIn is how long an interrupted call has to end its turn and exit, before crew
 // ends it. Tests shorten it.
 var interruptedIn = 10 * time.Second
 
-// interruption is a stop's interrupt of a call, which then has to end its turn and exit.
+// interruption is the interrupt of a call by an order that ends it. The call then has to
+// end its turn and exit.
 type interruption struct {
 	last  *agent.Return // of the call's last turn to end before the interrupt
 	endAt time.Time     // when crew ends the call, unless it has exited
@@ -244,6 +274,10 @@ func (d driver) carryOut(o order) (did string, err error) {
 		return d.noteNow(o.Note)
 	case doRound:
 		return d.takeRound()
+	case doWrapUp:
+		return fmt.Sprintf("%s runs no call that can wrap up", d.task.ID()), nil
+	case doPause, doQuit:
+		return d.endLeftCall(o)
 	}
 	return "", fail("%s's driver can't do %q", d.task.ID(), o.Do)
 }
@@ -315,6 +349,35 @@ func (d driver) endedSinceStop(records []Record) string {
 		}
 	}
 	return call + codex
+}
+
+// endLeftCall ends the call the task still has open here, if any: one that a dead driver
+// left, or that this driver couldn't end. The task stays at its step, unless the call was
+// done: that one makes its move, as reasonToEnd says. o is a pause or an order to quit.
+func (d driver) endLeftCall(o order) (did string, err error) {
+	if o.Do == doPause {
+		if err := d.requirePause(); err != nil {
+			return "", err
+		}
+	}
+	d.inbox = nil // the order stays in it until its reply, as for stop
+	d.quittingLeftCall = o.Do == doQuit
+	p, err := d.current()
+	if err != nil {
+		return "", err
+	}
+	if p.open != nil && p.open.Called().Host == d.Host {
+		pickUpErr := d.pickUp(p)
+		if p, err = d.current(); err != nil {
+			return "", err
+		}
+		if p.open != nil { // pickUp fails whenever it puts no end on record
+			return "", pickUpErr
+		}
+		// The call has ended. What failed is the work on what it returned, which is kept.
+		d.noteWait("what the call returned waits for the next driver", pickUpErr)
+	}
+	return fmt.Sprintf("%s runs no call now.%s", d.task.ID(), codexMayRun(p.records)), nil
 }
 
 // pickUpBeforeStop says whether to pick up the call left open at p before the task is

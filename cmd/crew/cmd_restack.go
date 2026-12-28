@@ -122,7 +122,8 @@ func (d driver) restackNow(p *Project) error {
 			return err
 		}
 	}
-	if d.driverRuns(t) {
+	// When crew can't tell, the driver it starts fails on the same error (tickDriver).
+	if runs, _ := d.driverRuns(t); runs {
 		return fail("a driver of %s is running, so crew started no other; if it leaves the restack undone, run 'crew restack %s' once it's done", t.ID(), d.taskArg(t))
 	}
 	if !d.startDriver(t) {

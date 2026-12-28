@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
+	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
@@ -146,5 +147,334 @@ func TestDriverTakesAKeptReturnWhileItsProjectIsPaused(t *testing.T) {
 	}
 	if at := lastStep(t, task); at != "reviewing" {
 		t.Errorf("the task is at %s, want reviewing", at)
+	}
+}
+
+// cutByPauseWhy is why a call ended that a pause cut short.
+const cutByPauseWhy = "the project is paused"
+
+// A pause ends the call that runs, and leaves the task at its step. After crew resume
+// the step's call runs again: the worker's in its session, a side call afresh.
+func TestAPauseEndsTheCallThatRuns(t *testing.T) {
+	for name, c := range map[string]struct {
+		step  worker.Step
+		again made
+	}{
+		"the worker's": {worker.AddressingObserver{}, made{"a", callReturned, told(worker.AddressingObserver{}, cutShortTold)}},
+		"a side call":  {worker.Observing{}, made{"b", callReturned, told(worker.Observing{})}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			allowGroups(t)
+			recordSteps(t)
+			task := f.taskAt(t, c.step)
+			a := watched(t, agenttest.Holds(), agenttest.Returns(asks))
+			var reply func() string
+			a.during = func() {
+				runInGroup(t, a.started[0].Group) // a child in the background
+				pause(t, f, task.Project())
+				reply = f.orders(t, task, doPause)
+			}
+			if err := f.driveWith(task, a); err != nil {
+				t.Fatal(err)
+			}
+			wantSaid(t, reply(), task.ID()+" runs no call now.")
+			wantNoneRunning(t, a)
+			if end := callEnds(t, task)[0]; end.Why != cutByPauseWhy || end.Turns != 1 || len(end.Usage.Models) == 0 {
+				t.Errorf("the call ended %+v, want it cut short by the pause, with what its turn spent", end)
+			}
+			wantMoves(t, task)
+
+			unpause(t, f, task.Project())
+			if err := f.driveWith(task, a); err != nil {
+				t.Fatal(err)
+			}
+			wantMade(t, callsMade(t, task, a), []made{{"a", callCutShort, told(c.step)}, c.again})
+		})
+	}
+}
+
+// A call that takes in that it's to wrap up is cut short once its turn ends, whatever it
+// returns: that isn't the step's work.
+func TestACallThatWrapsUpIsCutShort(t *testing.T) {
+	for _, step := range []worker.Step{worker.AddressingObserver{}, worker.Observing{}} {
+		t.Run(step.Name(), func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			allowGroups(t)
+			task := f.taskAt(t, step)
+			wrappedUp := make(chan struct{})
+			a := watched(t, agenttest.ReturnsThenAgain(asks, asks, wrappedUp))
+			var reply func() string
+			a.during = func() {
+				pause(t, f, task.Project())
+				reply = f.orders(t, task, doWrapUp)
+				a.onceHeld(1, 1, func() { close(wrappedUp) })
+			}
+			if err := f.driveWith(task, a); err != nil {
+				t.Fatal(err)
+			}
+			wantSaid(t, reply(), task.ID()+"'s call was told to wrap up")
+			wantMade(t, callsMade(t, task, a), []made{{"a", callCutShort, told(step)}})
+			if end := callEnds(t, task)[0]; end.Why != cutByPauseWhy || !end.Exited {
+				t.Errorf("the call ended %+v, want it cut short by the pause, having exited", end)
+			}
+			wantMoves(t, task)
+		})
+	}
+}
+
+// A second pause's order to wrap up can come once the call's input has closed, so it can't
+// be sent. The call took in the first one, so what it returns still isn't the step's work.
+func TestACallThatWrapsUpIsCutShortWhenItCantBeToldAgain(t *testing.T) {
+	step := worker.AddressingObserver{}
+	f := newTestCrew(t, "git")
+	allowGroups(t)
+	task := f.taskAt(t, step)
+	wrappedUp := make(chan struct{})
+	a := watched(t, agenttest.ReturnsThenAgain(asks, asks, wrappedUp))
+	refused := make(chan string, 1)
+	a.during = func() {
+		pause(t, f, task.Project())
+		f.orders(t, task, doWrapUp)
+		a.onceHeld(1, 1, func() {
+			a.call.CloseInput()
+			reply := f.orders(t, task, doWrapUp)
+			go func() {
+				refused <- reply()
+				close(wrappedUp)
+			}()
+		})
+	}
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-refused; !strings.Contains(got, "crew couldn't tell "+task.ID()+"'s call to wrap up") {
+		t.Errorf("the second order says %q, want that the call couldn't be told", got)
+	}
+	wantMade(t, callsMade(t, task, a), []made{{"a", callCutShort, told(step)}})
+	wantMoves(t, task)
+}
+
+// A call that was told to wrap up, and returned once its driver had died, is cut short by
+// the next driver: that return isn't the step's work either.
+func TestACallThatWrapsUpAfterItsDriverDiedIsCutShort(t *testing.T) {
+	step := worker.AddressingObserver{}
+	f := newTestCrew(t, "git")
+	allowGroups(t)
+	task := f.taskAt(t, step)
+	wrappedUp := make(chan struct{})
+	a := watched(t, agenttest.ReturnsThenAgain(asks, asks, wrappedUp))
+	a.during = func() {
+		pause(t, f, task.Project())
+		f.orders(t, task, doWrapUp)
+		a.onceHeld(1, 1, func() {
+			a.diesNow(func() {
+				close(wrappedUp)
+				<-a.exited
+			})
+		})
+	}
+	f.driveUntilDead(task, a)
+	if ends := callEnds(t, task); len(ends) != 0 {
+		t.Fatalf("the dead driver recorded the call's end: %+v", ends[0])
+	}
+
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	wantMade(t, callsMade(t, task, a), []made{{"a", callCutShort, told(step)}})
+	if end := callEnds(t, task)[0]; end.Why != cutByPauseWhy || end.Turns == 0 {
+		t.Errorf("the call ended %+v, want it cut short by the pause, with the turns it took", end)
+	}
+	wantMoves(t, task)
+}
+
+// Once the project is resumed, an order of the pause's that comes late neither ends the
+// call nor tells it to wrap up.
+func TestAPauseOfAResumedProjectLeavesTheCallAlone(t *testing.T) {
+	step := worker.AddressingObserver{}
+	for _, do := range []string{doWrapUp, doPause} {
+		t.Run(do, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, step)
+			answered := make(chan struct{})
+			a := watched(t, agenttest.ReturnsThenAgain(asks, asks, answered))
+			a.during = func() {
+				reply := f.orders(t, task, do)
+				go func() {
+					defer close(answered)
+					wantSaid(t, reply(), "refused: project p isn't paused, so "+task.ID()+" goes on")
+				}()
+			}
+			if err := f.driveWith(task, a); err != nil {
+				t.Fatal(err)
+			}
+			if a.sent != 0 {
+				t.Errorf("the call got %d messages, want none", a.sent)
+			}
+			wantMade(t, callsMade(t, task, a), []made{{"a", callReturned, told(step)}})
+		})
+	}
+}
+
+// With no driver running, the command ends the call that a dead one left. One that was
+// done makes its move, but not once another host has the lease: a move can't go on record
+// here then.
+func TestThePauseAndQuitOrdersEndACallThatADeadDriverLeft(t *testing.T) {
+	step := worker.AddressingObserver{}
+	quit := "crew stopped running on here"
+	for name, c := range map[string]struct {
+		do        string
+		done      bool
+		leaseGone bool
+		ended     CallOutcome
+		why       string
+	}{
+		"a pause":                              {do: doPause, ended: callCutShort, why: cutByPauseWhy},
+		"a pause, and the call was done":       {do: doPause, done: true, ended: callReturned},
+		"a quit":                               {do: doQuit, ended: callCutShort, why: quit},
+		"a quit, and the call was done":        {do: doQuit, done: true, ended: callReturned},
+		"a quit with the lease gone":           {do: doQuit, leaseGone: true, ended: callCutShort, why: quit},
+		"a quit with the lease gone, and done": {do: doQuit, done: true, leaseGone: true, ended: callCutShort, why: quit},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			allowGroups(t)
+			recordSteps(t)
+			task := f.taskAt(t, step)
+			outcome := agenttest.Holds()
+			if c.done {
+				outcome = agenttest.Returns(asks)
+			}
+			a := watched(t, outcome)
+			f.leaveACall(t, task, a, func() {
+				if c.done {
+					<-a.exited
+				}
+			})
+			if c.do == doPause {
+				pause(t, f, task.Project())
+			}
+			if c.leaseGone {
+				writeFile(t, f.Crew, "laptop\n", "host")
+			}
+			wantSaid(t, f.steerNow(task, a, c.do), task.ID()+" runs no call now.")
+			if end := callEnds(t, task)[0]; end.Outcome != c.ended || end.Why != c.why {
+				t.Errorf("the call ended %s: %q, want %s: %q", end.Outcome, end.Why, c.ended, c.why)
+			}
+			wantNoneRunning(t, a)
+		})
+	}
+}
+
+// Ending a call that a dead driver left needs nothing of the project's clone, unless the
+// call was done: crew checks what it returned there.
+func TestThePauseAndQuitOrdersEndACallWithoutTheClone(t *testing.T) {
+	step := worker.AddressingObserver{}
+	for name, c := range map[string]struct {
+		do   string
+		done bool
+	}{
+		"a pause":                        {do: doPause},
+		"a quit":                         {do: doQuit},
+		"a pause, and the call was done": {do: doPause, done: true},
+		"a quit, and the call was done":  {do: doQuit, done: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			allowGroups(t)
+			recordSteps(t)
+			task := f.taskAt(t, step)
+			outcome := agenttest.Holds()
+			if c.done {
+				outcome = agenttest.Returns(asks)
+			}
+			a := watched(t, outcome)
+			f.leaveACall(t, task, a, func() {
+				if c.done {
+					<-a.exited
+				}
+			})
+			pause(t, f, task.Project())
+			if err := os.Rename(f.repo, f.repo+"-gone"); err != nil {
+				t.Fatal(err)
+			}
+			got := f.steerNow(task, a, c.do)
+			wantNoneRunning(t, a)
+			if !c.done {
+				wantSaid(t, got, task.ID()+" runs no call now.")
+				if end := callEnds(t, task)[0]; end.Outcome != callCutShort {
+					t.Errorf("the call ended %s, want it cut short", end.Outcome)
+				}
+				return
+			}
+			wantSaid(t, got, "refused: "+task.ID()+" stays at "+step.Name()+", with no end on record for its call "+firstCall(t, task)+
+				", since no clone of p on this machine (crew host up makes one, or run 'crew project add' in your clone of it)")
+		})
+	}
+}
+
+// When something of the call outlives the KILL, a pause and an order to quit name it.
+func TestThePauseAndQuitOrdersNameWhatStillRuns(t *testing.T) {
+	for _, do := range []string{doPause, doQuit} {
+		t.Run(do, func(t *testing.T) {
+			step := worker.AddressingObserver{}
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, step)
+			a := watched(t, agenttest.Exits())
+			f.leaveACall(t, task, a, func() { <-a.exited })
+			pause(t, f, task.Project())
+			endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return []int{42}, nil } // testCrewIn puts it back
+			wantSaid(t, f.steerNow(task, a, do), "refused: "+task.ID()+" stays at "+step.Name()+", with no end on record for its call "+
+				firstCall(t, task)+", since crew couldn't end all it started: processes [42] still run")
+		})
+	}
+}
+
+// A driver told to quit ends the call that runs, takes no other step and exits, though
+// nothing else keeps the task's next call from starting.
+func TestADriverToldToQuitStartsNothingMore(t *testing.T) {
+	step := worker.AddressingObserver{}
+	f := newTestCrew(t, "git")
+	allowGroups(t)
+	recordSteps(t)
+	task := f.taskAt(t, step)
+	a := watched(t, agenttest.Holds())
+	var reply func() string
+	a.during = func() { reply = f.orders(t, task, doQuit) }
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	wantSaid(t, reply(), task.ID()+" runs no call now.")
+	wantNoneRunning(t, a)
+	wantMade(t, callsMade(t, task, a), []made{{"a", callCutShort, told(step)}})
+	if end := callEnds(t, task)[0]; end.Why != "crew stopped running on here" {
+		t.Errorf("the call ended since %q, want that crew stopped running here", end.Why)
+	}
+}
+
+// A stand-down during a review ends Codex's run as well as the call, and puts both ends on
+// record, though another host has the lease by then.
+func TestADriverToldToQuitRecordsThatCodexEnded(t *testing.T) {
+	f, task := taskToReview(t, "yes")
+	allowGroups(t)
+	recordSteps(t)
+	codex := &codexProcess{fakes: f.fakes}
+	f.tools = tools{toolset: codex}
+	a := watched(t, agenttest.Holds())
+	var reply func() string
+	a.during = func() {
+		waitForGroup(t, a.started[0].Group)
+		waitUntil(t, "Codex's process ran", func() bool { return codex.pid.Load() != 0 })
+		writeFile(t, f.Crew, "laptop\n", "host")
+		reply = f.orders(t, task, doQuit)
+	}
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	wantSaid(t, reply(), task.ID()+" runs no call now.")
+	codex.wantEnded(t)
+	if ends := codexEnds(t, task); ends != 1 {
+		t.Errorf("%d ends of Codex are on record, want 1", ends)
 	}
 }

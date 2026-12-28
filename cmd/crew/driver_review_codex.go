@@ -40,7 +40,7 @@ func (d driver) reviewWithCodex(ctx context.Context, p taskPlace, given reviewer
 			// The copy it reads goes once the review ends. And its end on record says
 			// that its process group has ended, which a stop's reply goes by.
 			leavesNothing: true}
-		started, err := d.recordCodex("Codex started", &CodexStarted{Step: p.entry.ID})
+		started, err := d.recordCodex(d.write, "Codex started", &CodexStarted{Step: p.entry.ID})
 		if err != nil {
 			return codexReview{err: err}
 		}
@@ -48,7 +48,7 @@ func (d driver) reviewWithCodex(ctx context.Context, p taskPlace, given reviewer
 		if ctx.Err() != nil { // the review is broken off, so it takes no report
 			ended.Failed = reviewBrokenOff
 		}
-		if _, err := d.recordCodex("Codex ended", &CodexEnded{Run: started.ID, CodexRun: ended}); err != nil {
+		if _, err := d.recordCodex(d.writeEnd, "Codex ended", &CodexEnded{Run: started.ID, CodexRun: ended}); err != nil {
 			return codexReview{err: err}
 		}
 		if report != nil {
@@ -62,9 +62,10 @@ func (d driver) reviewWithCodex(ctx context.Context, p taskPlace, given reviewer
 	return codexReview{}
 }
 
-// recordCodex records p, the start or the end of a run of Codex.
-func (d driver) recordCodex(msg string, p Payload) (r Record, err error) {
-	err = d.write(msg, func(add func(Payload) Record) error {
+// recordCodex records p, the start or the end of a run of Codex, with write: d.write or
+// d.writeEnd.
+func (d driver) recordCodex(write func(string, func(func(Payload) Record) error) error, msg string, p Payload) (r Record, err error) {
+	err = write(msg, func(add func(Payload) Record) error {
 		r = add(p)
 		return nil
 	})

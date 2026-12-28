@@ -2303,7 +2303,9 @@ check "a go-ahead waiting on an abandoned task never fires, and status says so" 
   '[[ $out != *"$TWI: dispatched"* && $(crew get "$WI" status) == ready && $(row "$TWI") == *"  go-ahead never met: $(num "$WH") abandoned  dispatch by hand" ]]'
 # A paused project's go-aheads wait for crew resume.
 WJ=$(ready_task "Waits out a pause"); TWJ=$(basename "$WJ" .md); crew set "$WJ" go_ahead "$(num "$WC") pr-open"
+echo "WRAP_UP_SECONDS=0" >>"$L/config/crew.env"   # the stub's calls don't wrap up
 crew pause --project "$PJ" >/dev/null 2>&1; setstate "done" null
+sed -i '/^WRAP_UP_SECONDS=0$/d' "$L/config/crew.env"
 out=$(crew tick 2>&1)
 check "a paused project's met go-ahead waits, saying why" '[[ $out == *"$TWJ: dispatch waits: $PJ is paused"* && $(crew get "$WJ" status) == ready ]]'
 crew resume --project "$PJ" >/dev/null; setstate "done" null

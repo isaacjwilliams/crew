@@ -3,6 +3,7 @@ package main
 // Which machine runs the crew (crew host), and the person's own crew (crew setup).
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -89,7 +90,7 @@ func (c *Crew) hostUp(take bool) error {
 	note("crew runs on %s", c.Host)
 	c.cloneMissingProjects()
 	c.trustWorkRoot()
-	enableServices()
+	c.tools.enableServices()
 	note("enabled %s", strings.Join(crewServices, " "))
 	c.runSelf(os.Stdout, "doctor")
 	return nil
@@ -216,52 +217,80 @@ func (c *Crew) stopCrewJobs(as Agents) {
 }
 
 // hostDown hands over: it stops the crew here and releases the lease, unless a
-// worktree has work origin doesn't have.
+// worktree has work origin doesn't have. It keeps the lease if a task's driver or call
+// won't stop.
 func (c *Crew) hostDown(force bool) error {
 	if err := c.lock(); err != nil {
 		return err
 	}
-	// Work that exists only in this machine's worktrees would be lost to the next host.
-	var unpushed []string
+	err := c.refuseUnpushed(force)
+	c.unlock() // the drivers take it to record how their calls ended, and pushNow may to rebase
+	if err != nil {
+		return err
+	}
+	// Sessions left running here would carry on beside the next host's. So before it
+	// changes anything, crew makes sure that it can list them.
+	if _, err := c.listAgents(); err != nil {
+		return fail("not handing over, since crew can't stop its sessions here: %v", err)
+	}
+	c.tools.disableServices() // first, so no tick starts another driver
+	const goOn = "crew still runs here, with its services off: run crew host down again, or crew host up to go on here"
+	if err := c.quitDrivers(); err != nil {
+		return fail("%v\n%s", err, goOn)
+	}
+	if !c.pushNow(os.Stderr) {
+		warn("couldn't push every ledger commit before handing over")
+	}
+	if err := c.takeLock(); err != nil {
+		return fail("%v\n%s", err, goOn)
+	}
+	// Another command may have started a session or a driver since, and a call that ended
+	// may have left commits. With the lock held nothing starts, nor once the lease is gone.
+	as, err := c.listAgents()
+	if err != nil {
+		return fail("crew can't stop its sessions here: %v\n%s", err, goOn)
+	}
+	c.stopCrewJobs(as)
+	if err := errors.Join(c.refuseAtWork(), c.refuseUnpushed(force)); err != nil {
+		return fail("%v\n%s", err, goOn)
+	}
+	if err := os.WriteFile(c.path("host"), nil, 0o644); err != nil {
+		return fail("%v\n%s", err, goOn)
+	}
+	if !c.commitHost("host: none (" + c.Host + " stepped down)") {
+		// This home has given up the lease by now, so crew host down would refuse here.
+		return fail("couldn't push the handover to origin\ncrew still runs here as far as origin knows, with its services off: run crew host up to go on here")
+	}
+	fmt.Println("crew runs on no machine now; crew host up starts it on the next one")
+	return nil
+}
+
+// refuseUnpushed fails, unless force, if a worktree here has commits that origin doesn't:
+// they'd be lost to the next host.
+func (c *Crew) refuseUnpushed(force bool) error {
+	if force {
+		return nil
+	}
+	refused := false
 	for _, t := range c.tasks("") {
 		wt := t.Worktree()
 		if wt == "" || !isDir(wt) {
 			continue
 		}
+		why := ""
 		if !gitOK(wt, "rev-parse", "--verify", "--quiet", "@{u}") {
-			unpushed = append(unpushed, t.ID()+": its branch was never pushed")
+			why = "its branch was never pushed"
 		} else if n, err := git(wt, "rev-list", "--count", "@{u}..@"); err == nil && n != "0" {
-			unpushed = append(unpushed, fmt.Sprintf("%s: %s commit(s) not pushed", t.ID(), n))
+			why = n + " commit(s) not pushed"
+		}
+		if why != "" {
+			fmt.Fprintf(os.Stderr, "  %s: %s\n", t.ID(), why)
+			refused = true
 		}
 	}
-	if len(unpushed) > 0 && !force {
-		for _, u := range unpushed {
-			fmt.Fprintln(os.Stderr, "  "+u)
-		}
+	if refused {
 		return fail("these worktrees have work origin doesn't; have their workers push, or use --force")
 	}
-	// Sessions left running here would carry on beside the next host's.
-	as, err := c.listAgents()
-	if err != nil {
-		return fail("not handing over, since crew can't stop its sessions here: %v", err)
-	}
-	disableServices()
-	c.stopCrewJobs(as)
-	// The push may have to take the ledger lock to rebase.
-	c.unlock()
-	if !c.pushNow(os.Stderr) {
-		warn("couldn't push every ledger commit before handing over")
-	}
-	if err := c.takeLock(); err != nil {
-		return err
-	}
-	if err := os.WriteFile(c.path("host"), nil, 0o644); err != nil {
-		return err
-	}
-	if !c.commitHost("host: none (" + c.Host + " stepped down)") {
-		return fail("couldn't push the handover to origin; crew still runs here as far as origin knows")
-	}
-	fmt.Println("crew runs on no machine now; crew host up starts it on the next one")
 	return nil
 }
 

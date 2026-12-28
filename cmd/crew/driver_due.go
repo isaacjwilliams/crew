@@ -91,7 +91,9 @@ func (c *Crew) tickDriver(p *Project, idx Branches, t Task) {
 	if !t.stepStatus().driven || !c.driverDue(p, idx, t) {
 		return
 	}
-	if c.driverRuns(t) {
+	// When crew can't tell, it starts one: the driver fails on the same error, and drive.log
+	// says why.
+	if runs, _ := c.driverRuns(t); runs {
 		return
 	}
 	if c.startDriver(t) {
@@ -99,15 +101,18 @@ func (c *Crew) tickDriver(p *Project, idx Branches, t Task) {
 	}
 }
 
-// driverRuns says whether a driver runs t now. It holds the driver lock while it looks,
-// and a driver that starts in that moment exits, so call startDriver only after it. An error
-// counts as none running: the driver then fails on it itself, and drive.log says why.
-func (c *Crew) driverRuns(t Task) bool {
-	lock, err := c.driverLock(t)
-	if err == nil {
-		lock.Close()
+// driverRuns says whether a driver of t runs. It holds the driver lock while it looks, and
+// a driver that starts in that moment exits without a step. So start one only after asking,
+// or leave it to the next tick.
+func (c *Crew) driverRuns(t Task) (bool, error) {
+	held, err := c.driverLock(t)
+	if errors.Is(err, errLocked) {
+		return true, nil
 	}
-	return errors.Is(err, errLocked)
+	if err == nil {
+		held.Close()
+	}
+	return false, err
 }
 
 // driverDue says whether a driver of t, a driven task, has something to do (nextWork)

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
@@ -188,7 +189,7 @@ func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) 
 		return d.finishReviewer(p, s, call, ended, got)
 	}
 	inCopy := worksInCopy(*call.Called())
-	if inCopy || !ended.gaveReturn() || d.inbox.holdsStop(call.Called().Worker) {
+	if inCopy || !ended.gaveReturn() || d.inbox.holdsEnd(call.Called().Worker) {
 		if err := endAll(d.spec(call).Group); err != nil {
 			return d.noEnd(p.step, call, err)
 		}
@@ -256,6 +257,7 @@ var endCallGroup = proc.Group.End
 // each note the call takes in (recordTaken). Once the task is over, it ends the call
 // without waiting for it to return (endIfOver). Once the user stops the task, it
 // interrupts the call and ends it (heedOrders), and what the call returned is dropped. A
+// pause and an order to quit end it the same way, and a pause has it wrap up first. A
 // call that can't start has ended too: it failed. run fails only when crew can't read
 // what the call did, can't record a note it took in, or can't end it: the next driver
 // then picks the call up.
@@ -264,19 +266,23 @@ func (d driver) run(called Record, spec agent.Spec, read reading) (CallEnded, re
 	if err != nil {
 		return CallEnded{Outcome: callFailed, Why: "it didn't start: " + err.Error()}, returned{}, nil
 	}
-	d.workersCall = newWorkersCall(called, call)
-	var stop *interruption // once a stop has come
+	d.workersCall = newWorkersCall(called)
+	d.running = &runningCall{Call: call, id: called.ID}
+	var cut *CallEnded            // once crew has a reason to end the call
+	var interrupted *interruption // the interrupt of the call, once cut has had crew send it
 	var endErr error
 	said, crash, err := lastReturn(d.agent, call, spec, nil, func(said *callOutput) error {
 		if endErr = d.endIfOver(spec.Group); endErr != nil {
 			return endErr
 		}
 		d.recordTaken(*said) // when it can't, it tries again at the next look
-		if stop == nil && d.heedOrders(func() bool { return d.isDone(spec, said) }) {
-			stop = interrupt(call, said)
+		if cut == nil {
+			if cut = d.heedOrders(func() bool { return d.isDone(spec, said) }); cut != nil {
+				interrupted = interrupt(call, said)
+			}
 		}
-		if stop != nil {
-			endErr = stop.endCall(spec.Group, said)
+		if interrupted != nil {
+			endErr = interrupted.endCall(spec.Group, said)
 		}
 		return endErr
 	})
@@ -291,12 +297,53 @@ func (d driver) run(called Record, spec agent.Spec, read reading) (CallEnded, re
 		return CallEnded{}, returned{}, takenErr
 	}
 	ended, got := read.end(said.last, crash, spec)
-	if stop != nil {
-		stopped := stoppedByUser()
-		stopped.Turns, stopped.Usage, stopped.Exited = ended.Turns, ended.Usage, ended.Exited
-		return *stopped, returned{}, nil
+	if cut == nil && d.running.wrapsUp(said) && ended.gaveReturn() {
+		cut = pausedCall() // what it returned is where it stopped, not the step's work
+	}
+	if cut != nil {
+		cut.Turns, cut.Usage, cut.Exited = ended.Turns, ended.Usage, ended.Exited
+		return *cut, returned{}, nil
 	}
 	return ended, got, nil
+}
+
+// A runningCall is a call that this driver runs now.
+type runningCall struct {
+	agent.Call
+	id      string   // its called record's
+	wrapUps []string // the IDs of the messages that told it to wrap up: each pause sends one
+}
+
+// wrapsUp says whether the call has taken in that it's to wrap up. said is what crew has
+// read of its output.
+func (r *runningCall) wrapsUp(said callOutput) bool {
+	return slices.ContainsFunc(r.wrapUps, func(id string) bool { return slices.Contains(said.taken, id) })
+}
+
+// wrapUpTold tells a call to end its turn before a pause ends it.
+const wrapUpTold = "crew is pausing the project. Stop at the next safe point, start nothing new, and end your turn now. " +
+	"Leave uncommitted work as it is: it's kept. crew doesn't use what you return now, and runs this step again after the pause."
+
+// tellToWrapUp sends the call that runs what tells it to wrap up. That it does goes on
+// record first, for the driver that picks the call up if this one dies. It checks the pause
+// under the ledger's lock, so the project can't be resumed between the two.
+func (d driver) tellToWrapUp() (did string, err error) {
+	err = d.write("call "+d.running.id+" is told to wrap up", func(add func(Payload) Record) error {
+		if err := d.requirePause(); err != nil {
+			return err
+		}
+		add(&ToldToWrapUp{Call: d.running.id})
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	id, err := d.running.Send(wrapUpTold)
+	if err != nil {
+		return "", fail("crew couldn't tell %s's call to wrap up: %v", d.task.ID(), err)
+	}
+	d.running.wrapUps = append(d.running.wrapUps, id)
+	return d.task.ID() + "'s call was told to wrap up", nil
 }
 
 // start starts the call spec describes. The observer's starts in a fresh copy of
@@ -341,7 +388,7 @@ func (d driver) stay(step worker.Step, ended CallEnded) error {
 // what. Once the task is over, a call only ends cut short, with nothing it
 // started left running: any other end is refused, and pickUp ends the call.
 func (d driver) recordEnd(what string, ended CallEnded) error {
-	return d.write(what, func(add func(Payload) Record) error {
+	return d.writeEnd(what, func(add func(Payload) Record) error {
 		if ended.Outcome != callCutShort {
 			if err := d.refuseIfOver(); err != nil {
 				return err

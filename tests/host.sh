@@ -277,7 +277,8 @@ check "status on a home that's behind pulls first, and isn't read-only when the 
 rm -rf "$SB/laptop/crew-behind"
 
 # The tower hasn't heard yet. Its next commit is refused by origin, so it learns.
-echo '[{"id":"job1","name":"crew-x-001","pid":4242,"state":"working","sessionId":"job1-s"}]' >"$SB/tower/agents.json"
+echo '[{"id":"job1","name":"crew-x-001","pid":4242,"state":"working","sessionId":"job1-s"},
+  {"id":"goal1","name":"crew-x-goal-001","pid":4243,"state":"working","sessionId":"goal1-s"}]' >"$SB/tower/agents.json"
 tower "$TH/bin/crew" log 1 "a late decision" >/dev/null 2>&1
 check "a background push origin rejects for a lease moved elsewhere marks it lost" 'wait_for "[[ -e $TH/.crew-lease-lost ]]" && grep -q "crew runs on laptop now" "$TH/logs/push.log"'
 out=$(tower "$TH/bin/crew" log 1 "another" 2>&1)
@@ -288,7 +289,7 @@ check "a stand-down that fails on the way leaves the tick on to try again" '[[ $
 git -C "$TH" branch -q -D lost
 out=$(tower "$TH/bin/crew" tick 2>&1)
 lost=$(git -C "$TH" branch --list "lost/tower-*" --format="%(refname:short)")
-check "the old host's next tick stands down: units off, crew sessions stopped" '[[ $out == *"standing down"* ]] && grep -q "disable --now crew-tick.timer crew-gardener.timer" "$SB/tower/systemctl-calls.log" && ! grep -qx crew-tick.timer "$SB/tower/systemctl-enabled" && grep -qx "claude stop job1" "$SB/tower/claude-calls.log"'
+check "the old host's next tick stands down: units off, crew sessions stopped, a goal lead's too" '[[ $out == *"standing down"* ]] && grep -q "disable --now crew-tick.timer crew-gardener.timer" "$SB/tower/systemctl-calls.log" && ! grep -qx crew-tick.timer "$SB/tower/systemctl-enabled" && grep -qx "claude stop job1" "$SB/tower/claude-calls.log" && grep -qx "claude stop goal1" "$SB/tower/claude-calls.log"'
 check "it keeps the ledger commit origin never got on a lost/ branch, and resets to origin" '[[ -n $lost ]] && git -C "$TH" log -1 --format=%s "$lost" | grep -q "log 001-lease-test" && [[ $(git -C "$TH" rev-parse @) == "$(git --git-dir="$SB/crew.git" rev-parse main)" && $(cat "$TH/host") == laptop && ! -e $TH/.crew-lease-lost ]]'
 # Put the tower back as it was before it heard, so t's tick has the same lease to stand down from.
 git -C "$TH" reset -q --hard "$lost" && git -C "$TH" branch -q -D "$lost"
@@ -315,10 +316,12 @@ check "or has commits it hasn't pushed" '[[ $out == *"001-lease-test: 1 commit(s
 git clone -q "$SB/crew.git" "$SB/third"
 (cd "$SB/third" && mkdir -p reports && echo n >reports/third.md && git add reports && git commit -qm "from a third clone" && git push -q)
 mkdir -p "$LH/reports"; echo l >"$LH/reports/laptop.md"; git -C "$LH" add reports && git -C "$LH" commit -qm "a laptop note"
+echo '[{"id":"goal1","name":"crew-x-goal-001","pid":4243,"state":"working","sessionId":"goal1-s"}]' >"$SB/laptop/agents.json"
 start=$SECONDS
 out=$(laptop "$LH/bin/crew" host down 2>&1)
 check "once everything is pushed, host down releases the lease and turns the units off" '[[ $out == *"crew runs on no machine now"* && -z $(origin_host) ]] && ! grep -qx crew-tick.timer "$SB/laptop/systemctl-enabled"'
 origin_log=$(git --git-dir="$SB/crew.git" log --format=%s main)
+check "and stops a goal lead's job" 'grep -qx "claude stop goal1" "$SB/laptop/claude-calls.log"'
 check "its last push takes in what origin has, without waiting on its own lock" '[[ -f $LH/reports/third.md && $out != *"couldn'"'"'t push every ledger commit"* && $((SECONDS - start)) -lt 20 && $origin_log == *"a laptop note"* ]]'
 out=$(laptop "$LH/bin/crew" log 1 "after the handover" 2>&1)
 check "after a handover no machine takes changes" '[[ $out == *"no machine runs the crew"* ]]'
