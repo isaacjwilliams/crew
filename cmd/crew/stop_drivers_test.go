@@ -263,6 +263,24 @@ func TestPauseFailsWhenADriverNeverAnswers(t *testing.T) {
 	}
 }
 
+// Settings that keep crew from launching a call don't keep it from ending one that a dead
+// driver left.
+func TestPauseEndsACallThoughNoneCanBeLaunched(t *testing.T) {
+	f := newTestCrew(t, "git")
+	allowGroups(t)
+	task := f.taskAt(t, worker.AddressingObserver{}, drivenTask)
+	a := watched(t, agenttest.Holds())
+	f.leaveACall(t, task, a, func() {})
+	writeFile(t, f.Crew, "{", "config", "worker-settings.json")
+	if err := pauses(t, true)(f.Crew); err != nil {
+		t.Errorf("crew pause = %v, want no failure", err)
+	}
+	wantNoneRunning(t, a)
+	if ends := callEnds(t, task); len(ends) != 1 || ends[0].Why != cutByPauseWhy {
+		t.Errorf("the ends on record are %+v, want one, cut short by the pause", ends)
+	}
+}
+
 // losesLease has laptop claim the lease on the home's origin, as its crew host up would.
 func losesLease(t *testing.T, origin string) {
 	t.Helper()
