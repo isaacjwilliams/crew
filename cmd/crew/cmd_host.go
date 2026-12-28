@@ -242,7 +242,7 @@ func (c *Crew) hostDown(force bool) error {
 		warn("couldn't push every ledger commit before handing over")
 	}
 	if err := c.takeLock(); err != nil {
-		return err
+		return fail("%v\n%s", err, goOn)
 	}
 	// Another command may have started a session or a driver since, and a call that ended
 	// may have left commits. With the lock held nothing starts, nor once the lease is gone.
@@ -255,10 +255,11 @@ func (c *Crew) hostDown(force bool) error {
 		return fail("%v\n%s", err, goOn)
 	}
 	if err := os.WriteFile(c.path("host"), nil, 0o644); err != nil {
-		return err
+		return fail("%v\n%s", err, goOn)
 	}
 	if !c.commitHost("host: none (" + c.Host + " stepped down)") {
-		return fail("couldn't push the handover to origin; crew still runs here as far as origin knows")
+		// This home has given up the lease by now, so crew host down would refuse here.
+		return fail("couldn't push the handover to origin\ncrew still runs here as far as origin knows, with its services off: run crew host up to go on here")
 	}
 	fmt.Println("crew runs on no machine now; crew host up starts it on the next one")
 	return nil

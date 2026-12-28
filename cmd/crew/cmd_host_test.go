@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"slices"
 	"testing"
@@ -87,5 +88,42 @@ func TestHostDownKeepsTheLeaseWhenTheSessionsCantBeListedAnyMore(t *testing.T) {
 	}
 	if f.holder() != f.Host {
 		t.Errorf("the home's host file names %q, want %q", f.holder(), f.Host)
+	}
+}
+
+// A crew host down that fails once it has turned the services off says so, and what to run.
+func TestHostDownSaysTheServicesAreOffWhenItFails(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		// prePush is a hook the home's pushes run first.
+		prePush string
+		want    string
+	}{
+		{"another command holds the ledger lock", ": > .git/pushing; until [ -e .git/locked ]; do /bin/sleep 0.01; done",
+			"ledger is locked by another crew command\ncrew still runs here, with its services off: run crew host down again, or crew host up to go on here"},
+		{"origin refuses the handover", "[ -s host ]", // the host file is empty once crew has stepped down
+			"couldn't push the handover to origin\ncrew still runs here as far as origin knows, with its services off: run crew host up to go on here"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			f.homeOrigin(t)
+			gitRepo{t, f.Home}.git("commit", "-q", "--allow-empty", "-m", "To push before the handover")
+			gitHook(t, f.Home, "pre-push", c.prePush)
+			go func() { // takes the ledger lock during the push, if the hook waits for that
+				for !isFile(f.path(".git/pushing")) {
+					if t.Context().Err() != nil {
+						return
+					}
+					time.Sleep(time.Millisecond)
+				}
+				if held, err := flock(f.path(".crew.lock"), 0, nil); err == nil {
+					context.AfterFunc(t.Context(), func() { held.Close() })
+				}
+				os.WriteFile(f.path(".git/locked"), nil, 0o644)
+			}()
+			if err := f.hostDown(true); err == nil || err.Error() != c.want {
+				t.Errorf("host down = %v, want %q", err, c.want)
+			}
+		})
 	}
 }
