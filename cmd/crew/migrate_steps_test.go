@@ -402,6 +402,40 @@ func TestMigrateStepsDropsTheRetiredKeysOnce(t *testing.T) {
 	}
 }
 
+// The job crew migrate drops can be all that names the old worker, when it was slow to
+// report its session at its launch. So its session is recorded first, or, when crew can't
+// list the sessions, the job is kept for the next run.
+func TestMigrateStepsRecordsTheSessionOfTheJobItDrops(t *testing.T) {
+	for name, c := range map[string]struct{ recorded, want string }{
+		"none on record":     {"", "w1-session"},
+		"another on record":  {"s1", "w1-session"},
+		"the job's, already": {"w1-other", "w1-other"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			f.workers("working", true)
+			task := oldTask{[]string{"status: working", "worker_job: w1", "worker_session: " + c.recorded}, []oldCommand{dispatched}}.write(t, f.Crew, "001-a")
+			if _, err := f.migrateTaskSteps(task); err != nil {
+				t.Fatal(err)
+			}
+			if got := task.Get("worker_session"); got != c.want || task.WorkerJob() != "" {
+				t.Errorf("the task has session %q and job %q, want session %q and no job", got, task.WorkerJob(), c.want)
+			}
+		})
+	}
+	t.Run("the listing fails", func(t *testing.T) {
+		f := newTestCrew(t, "git")
+		f.fakes.claude.ListingFails = true
+		task := oldTask{[]string{"status: working", "worker_job: w1", "worker_session: "}, []oldCommand{dispatched}}.write(t, f.Crew, "001-a")
+		if _, err := f.migrateTaskSteps(task); err == nil || !strings.HasPrefix(err.Error(), "crew can't tell which session job w1 runs: ") {
+			t.Errorf("crew migrate said %v, want that it can't tell the job's session", err)
+		}
+		if task.WorkerJob() != "w1" {
+			t.Error("the task lost its job")
+		}
+	})
+}
+
 // A crew migrate stopped at any of its writes, then run again, leaves the steps, the
 // files and the output of one that wasn't stopped. When the first may have named the
 // task whose note could be lost, the second says that it was stopped.

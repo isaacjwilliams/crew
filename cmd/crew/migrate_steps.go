@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
@@ -90,7 +91,29 @@ func (c *Crew) migrateTaskSteps(t Task) (taskMigration, error) {
 	}
 	did.onStep = migratedOntoStep(records)
 	did.noteMayBeLost = did.onStep && noteMayBeCutShort(t, records)
+	if err := c.recordOldSession(t); err != nil {
+		return taskMigration{}, err
+	}
 	return did, t.Drop(retiredKeys...)
+}
+
+// recordOldSession records the session that the task's worker_job runs, when the file
+// has none or another: that job was slow to report it at its launch. Once the job is
+// dropped, the session is all that the driver and crew cleanup find the old worker by.
+// A job's ID is the start of its session's, so most tasks need no listing.
+func (c *Crew) recordOldSession(t Task) error {
+	job, session := t.WorkerJob(), t.Get("worker_session")
+	if job == "" || strings.HasPrefix(session, job) {
+		return nil
+	}
+	as, err := c.listAgents()
+	if err != nil {
+		return fail("crew can't tell which session job %s runs: %v", job, err)
+	}
+	if a := as.find(job); a != nil && a.SessionID != "" && a.SessionID != session {
+		return t.Set("worker_session", a.SessionID)
+	}
+	return nil
 }
 
 // migratedOntoStep: crew migrate put the task with these records on a step.
