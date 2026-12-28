@@ -149,6 +149,34 @@ func TestPauseLeavesTheCallsOfAProjectResumedMeanwhile(t *testing.T) {
 	wantMade(t, callsMade(t, task, a), []made{{"a", callCutShort, told(step)}, {"a", callReturned, told(step, cutShortTold)}})
 }
 
+// A project resumed before crew pause tells its call to wrap up is no trouble to report: the
+// call goes on, and crew pause says only that.
+func TestPauseWarnsOfNothingWhenItsProjectWasResumedFirst(t *testing.T) {
+	step := worker.AddressingObserver{}
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, step, drivenTask)
+	goesOn := make(chan struct{})
+	a := watched(t, agenttest.ReturnsThenAgain(asks, asks, goesOn))
+	paused := make(chan error, 1)
+	a.during = func() {
+		beside := f.Crew.withOwnLock()
+		go func() {
+			paused <- beside.pauseCall(task, 10*time.Minute)
+			close(goesOn)
+		}()
+	}
+	said := watchTerminal(t)
+	err := f.driveWith(task, a) // its project isn't paused, as after crew resume
+	pauseErr, out := <-paused, said()
+	if err != nil || pauseErr != nil {
+		t.Fatalf("the driver = %v and crew pause = %v, want no failure", err, pauseErr)
+	}
+	if want := "p was resumed; " + task.ID() + " goes on\n"; out != want {
+		t.Errorf("crew pause says %q, want %q", out, want)
+	}
+	wantMade(t, callsMade(t, task, a), []made{{"a", callReturned, told(step)}})
+}
+
 // release has upstream hold crew's release tag, which adds the file new.md. The home
 // gets the .gitignore every home has, since crew upgrade refuses one with changes.
 func (f testCrew) release(t *testing.T, tag string) {

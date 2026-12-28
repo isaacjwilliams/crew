@@ -325,16 +325,20 @@ const wrapUpTold = "crew is pausing the project. Stop at the next safe point, st
 	"Leave uncommitted work as it is: it's kept. crew doesn't use what you return now, and runs this step again after the pause."
 
 // tellToWrapUp sends the call that runs what tells it to wrap up. That it does goes on
-// record first, for the driver that picks the call up if this one dies.
+// record first, for the driver that picks the call up if this one dies. It checks the pause
+// under the ledger's lock, so the project can't be resumed between the two.
 func (d driver) tellToWrapUp() (did string, err error) {
 	err = d.write("call "+d.running.id+" is told to wrap up", func(add func(Payload) Record) error {
+		if err := d.requirePause(); err != nil {
+			return err
+		}
 		add(&ToldToWrapUp{Call: d.running.id})
 		return nil
 	})
-	if err == nil {
-		d.running.wrapUp, err = d.running.Send(wrapUpTold)
-	}
 	if err != nil {
+		return "", err
+	}
+	if d.running.wrapUp, err = d.running.Send(wrapUpTold); err != nil {
 		return "", fail("crew couldn't tell %s's call to wrap up: %v", d.task.ID(), err)
 	}
 	return d.task.ID() + "'s call was told to wrap up", nil

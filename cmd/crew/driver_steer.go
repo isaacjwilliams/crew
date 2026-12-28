@@ -177,7 +177,7 @@ func (d driver) heedOrders(done func() bool) (cut *CallEnded) {
 func (d driver) cutBy(o order) (*CallEnded, error) {
 	switch o.Do {
 	case doPause:
-		return d.cutByPause()
+		return pausedCall(), d.requirePause()
 	case doQuit:
 		return d.cutByQuitting(), nil
 	}
@@ -310,7 +310,7 @@ func (d driver) endedSinceStop(records []Record) string {
 // done: that one makes its move, as reasonToEnd says. o is a pause or an order to quit.
 func (d driver) endLeftCall(o order) (did string, err error) {
 	if o.Do == doPause {
-		if _, err := d.cutByPause(); err != nil {
+		if err := d.requirePause(); err != nil {
 			return "", err
 		}
 	}

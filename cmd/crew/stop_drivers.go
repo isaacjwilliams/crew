@@ -152,7 +152,7 @@ func (c *Crew) pauseCall(t Task, wrapUp time.Duration) error {
 // ended, so that's what it waits for.
 func (c *Crew) wrapUpCall(t Task, within time.Duration, giveUp func() bool) error {
 	until := time.Now().Add(within)
-	if _, err := c.steerToEnd(t, doWrapUp); err != nil {
+	if _, err := c.steerToEnd(t, doWrapUp); err != nil && !giveUp() {
 		warn("%v", err) // it still has the time to end its turn by itself
 	}
 	_, err := c.waitForDriver(t, time.Until(until), giveUp)

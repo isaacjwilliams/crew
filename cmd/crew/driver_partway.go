@@ -140,17 +140,17 @@ func stoppedByUser() *CallEnded {
 	return &CallEnded{Outcome: callStopped, Why: "the user stopped the task"}
 }
 
-// cutByPause is pausedCall, for the task's project. It fails when the project isn't
-// paused, or no longer is.
-func (d driver) cutByPause() (*CallEnded, error) {
+// requirePause fails when the task's project isn't paused, or no longer is. A pause's
+// order may come once the user has resumed the project.
+func (d driver) requirePause() error {
 	p, err := d.ledgerProject(d.task.Project())
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if !p.Paused() {
-		return nil, fail("project %s isn't paused, so %s goes on", p.Name, d.task.ID())
+		return fail("project %s isn't paused, so %s goes on", p.Name, d.task.ID())
 	}
-	return pausedCall(), nil
+	return nil
 }
 
 // pausedCall is how a call ends that a pause cut short: its Outcome and Why alone.

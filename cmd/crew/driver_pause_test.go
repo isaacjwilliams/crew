@@ -257,24 +257,32 @@ func TestACallThatWrapsUpAfterItsDriverDiedIsCutShort(t *testing.T) {
 	wantMoves(t, task)
 }
 
-// Once the project is resumed, a pause that comes late ends nothing.
-func TestAPauseOfAResumedProjectEndsNoCall(t *testing.T) {
+// Once the project is resumed, an order of the pause's that comes late neither ends the
+// call nor tells it to wrap up.
+func TestAPauseOfAResumedProjectLeavesTheCallAlone(t *testing.T) {
 	step := worker.AddressingObserver{}
-	f := newTestCrew(t, "git")
-	task := f.taskAt(t, step)
-	answered := make(chan struct{})
-	a := watched(t, agenttest.ReturnsThenAgain(asks, asks, answered))
-	a.during = func() {
-		reply := f.orders(t, task, doPause)
-		go func() {
-			defer close(answered)
-			wantSaid(t, reply(), "refused: project p isn't paused, so "+task.ID()+" goes on")
-		}()
+	for _, do := range []string{doWrapUp, doPause} {
+		t.Run(do, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, step)
+			answered := make(chan struct{})
+			a := watched(t, agenttest.ReturnsThenAgain(asks, asks, answered))
+			a.during = func() {
+				reply := f.orders(t, task, do)
+				go func() {
+					defer close(answered)
+					wantSaid(t, reply(), "refused: project p isn't paused, so "+task.ID()+" goes on")
+				}()
+			}
+			if err := f.driveWith(task, a); err != nil {
+				t.Fatal(err)
+			}
+			if a.sent != 0 {
+				t.Errorf("the call got %d messages, want none", a.sent)
+			}
+			wantMade(t, callsMade(t, task, a), []made{{"a", callReturned, told(step)}})
+		})
 	}
-	if err := f.driveWith(task, a); err != nil {
-		t.Fatal(err)
-	}
-	wantMade(t, callsMade(t, task, a), []made{{"a", callReturned, told(step)}})
 }
 
 // With no driver running, the command ends the call that a dead one left. One that was
