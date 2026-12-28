@@ -110,6 +110,7 @@ func cmdTick(c *Crew, args []string) error {
 	// scoped tick: it only rebuilds the home's own mcp files.
 	c.step(nil, "mcp", "sync")
 	c.tickProjects(scope, noGitHub == nil, news)
+	c.tickEvidence(scope)
 	news.save()
 	c.tellAllOwedNews()
 	c.pruneNews()
@@ -177,6 +178,18 @@ func (c *Crew) tickProjects(scope string, gitHubAnswers bool, news *tickNews) {
 	// line above says so.
 	if listErr == nil {
 		c.dispatchReady(scope, news)
+	}
+}
+
+// tickEvidence sends each project's evidence repo what it hasn't got yet, whatever has
+// become of the task it's of, or of its project. A driver sends it too, but only for a task
+// that has something else to do.
+func (c *Crew) tickEvidence(scope string) {
+	for _, name := range c.projects(scope) {
+		p, err := c.ledgerProject(name)
+		if err == nil && evidenceToPush(evidenceClone(p)) {
+			c.step(nil, "evidence", "--push", "--project", name)
+		}
 	}
 }
 

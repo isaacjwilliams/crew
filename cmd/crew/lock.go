@@ -7,7 +7,8 @@ package main
 //	.crew-tick.lock  one crew tick at a time
 //	.crew-push.lock  one ledger push at a time
 //	.crew-upgrade.lock  one crew upgrade at a time
-//	.crew-evidence-<p>.lock  one crew evidence of project p at a time
+//	.crew-evidence-<p>.lock  one command at a time in the clone of project p's evidence repo (evidenceLock)
+//	.crew-evidence-<p>.remote.lock  one command at a time asking that repo anything (evidenceRemoteLock)
 //	.crew-news.lock  writing a line of news, or reading it for a lead (lockNews)
 //	.crew-worktree-<p>-<task>.lock  one crew command in a task's worktree, or editing its PR, at a time (worktreeLock)
 //	.crew-drive-<p>-<task>.lock  one driver running a task at a time (driverLock)

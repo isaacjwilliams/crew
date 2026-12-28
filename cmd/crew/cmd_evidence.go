@@ -28,7 +28,15 @@ folder in the project's EVIDENCE_REPO, in one
 commit, and print a Markdown link to each, pinned
 to that commit, for the PR. Each file must be in
 /tmp/crew-evidence/PROJECT/TASK/, and the task in
-flight (used by workers)`,
+flight. While the repo is out of reach, crew keeps
+the commit and sends it later (used by workers)`,
+	})
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   271,
+		usage:   `crew evidence --push [--project P]`,
+		text: `Send the evidence repo the commits it hasn't got yet
+(crew tick does this)`,
 	})
 }
 
@@ -61,6 +69,9 @@ func fromEvidenceDir(file string, t Task) bool {
 // crew evidence TASK FILE...: only files in the task's evidence folder, and only
 // for a task in flight, so a worker publishes only what it saved as evidence.
 func cmdEvidence(c *Crew, args []string) error {
+	if len(args) > 0 && args[0] == "--push" {
+		return c.pushProjectsEvidence(args[1:])
+	}
 	if len(args) < 2 {
 		return usage("crew evidence TASK FILE...")
 	}
@@ -94,12 +105,14 @@ func cmdEvidence(c *Crew, args []string) error {
 		return fail("%s has no evidence repo: set EVIDENCE_REPO in its project.env", t.Project())
 	}
 
-	lock, err := c.evidenceLock(t.Project())
-	if err != nil {
-		return err
+	held, unreached := c.reachEvidenceRepo(p.Name, remote, evidenceClone(p))
+	if held != nil {
+		defer held.Close()
 	}
-	defer lock.Close()
-	sha, err := publishEvidence(remote, evidenceClone(p), t.ID(), files, names)
+	if _, waits := onlyWaits(unreached); unreached != nil && !waits {
+		return unreached
+	}
+	sha, err := c.commitEvidence(p, t.ID(), files, names)
 	if err != nil {
 		return err
 	}
@@ -115,57 +128,100 @@ func cmdEvidence(c *Crew, args []string) error {
 			fmt.Printf("[%s](%s)\n", name, link)
 		}
 	}
+
+	// Only now, so a repo that never answers can't keep the links from the worker.
+	switch {
+	case held == nil:
+		unreached = c.pushEvidence(p, evidenceRemoteWait)
+	case unreached == nil:
+		unreached = c.sendEvidence(p.Name, evidenceClone(p))
+	}
+	if unreached != nil {
+		warn("the evidence repo %s doesn't have every file yet, and crew sends them once it can. Until then their links don't open: %v", remote, unreached)
+	}
 	return nil
 }
 
-// evidenceClone is where crew keeps its clone of p's evidence repo: beside the
-// project's worktrees and outside every one, so no worker writes to it.
-func evidenceClone(p *Project) string { return filepath.Join(p.WorkRoot(), p.Name, "_evidence") }
-
-// evidenceLock takes the lock on project's evidence clone, waiting up to 2
-// minutes for it: one command uses the clone at a time. Close the file to let
-// it go. It waits through the tools, so a test can act while a command waits
-// for the lock.
-func (c *Crew) evidenceLock(project string) (*os.File, error) {
-	lock, err := flock(c.path(".crew-evidence-"+project+".lock"), 2*time.Minute, c.tools.sleep)
-	if errors.Is(err, errLocked) {
-		return nil, fail("another crew command has held %s's evidence clone for 2 minutes; try again", project)
+// pushProjectsEvidence is crew evidence --push [--project P].
+func (c *Crew) pushProjectsEvidence(args []string) error {
+	project := ""
+	if len(args) == 2 && args[0] == "--project" {
+		project = args[1]
+	} else if len(args) > 0 {
+		return usage("crew evidence --push [--project P]")
 	}
-	return lock, err
+	scope, err := c.scope(project, false)
+	if err != nil {
+		return err
+	}
+	var failed error
+	for _, name := range c.projects(scope) {
+		p, err := c.ledgerProject(name)
+		if err == nil {
+			err = c.pushEvidence(p, evidenceRemoteWait)
+		}
+		if err != nil {
+			failed = errors.Join(failed, fmt.Errorf("%s's evidence isn't all in its repo yet: %w", name, err))
+		}
+	}
+	if failed != nil {
+		return fail("%v", failed)
+	}
+	return nil
 }
 
-// publishEvidence copies files into dir/ of the evidence repo's default branch,
-// each under its name in names, in one commit, and pushes it. It returns the
-// commit that has them, which is what links pin to. The clone never holds work
-// of its own: each publish starts from origin as it is now.
-func publishEvidence(remote, clone, dir string, files, names []string) (string, error) {
-	// The URL as written, as clone stored it: get-url would apply any insteadOf.
-	if url, _ := git(clone, "config", "--get", "remote.origin.url"); url != remote {
-		// No clone yet, or one of a repo EVIDENCE_REPO no longer names, whose
-		// branches must never reach this one: clone it afresh.
-		os.RemoveAll(clone)
-		os.MkdirAll(filepath.Dir(clone), 0o755)
-		if !gitTo(os.Stderr, ".", "clone", "-q", remote, clone) {
-			return "", fail("couldn't clone the evidence repo %s", remote)
+// evidenceRemoteWait is how long crew evidence waits for a command that talks to the
+// evidence repo already. That one may be waiting for a repo that never answers.
+const evidenceRemoteWait = 10 * time.Second
+
+// reachEvidenceRepo brings clone level with remote, and makes it when there's none. With a
+// clone here, it fails with a wait when remote is out of reach: the clone will do. held is
+// the remote lock, for the push that follows, or nil when another command has kept it.
+func (c *Crew) reachEvidenceRepo(project, remote, clone string) (held *os.File, err error) {
+	if !clonesRepo(clone, remote) {
+		held, err := c.evidenceRemoteLock(project, 2*time.Minute)
+		if err != nil {
+			return nil, fail("couldn't clone the evidence repo %s: %v; try again", remote, err)
 		}
-	} else if !gitTo(os.Stderr, clone, "fetch", "-q", "--prune", "origin") {
-		return "", fail("couldn't fetch the evidence repo %s", remote)
-	}
-	// Origin names its default branch, which may have changed since the clone.
-	// An empty repo has none, which the check below reports; any other repo
-	// that doesn't say which it is gets nothing published.
-	if !gitOK(clone, "remote", "set-head", "origin", "--auto") {
-		if branches, _ := git(clone, "for-each-ref", "refs/remotes/origin"); branches != "" {
-			return "", fail("couldn't find the default branch of the evidence repo %s; try again", remote)
+		if !clonesRepo(clone, remote) { // no other command made it meanwhile
+			if err := c.cloneEvidence(project, remote, clone); err != nil {
+				return held, err
+			}
+			return held, findDefaultBranch(clone)
 		}
+		held.Close()
 	}
+	held, err = c.evidenceRemoteLock(project, evidenceRemoteWait)
+	if err != nil {
+		return nil, err
+	}
+	if err := fetchOrigin(clone, "--prune"); err != nil {
+		return held, originWait(err.Error())
+	}
+	return held, findDefaultBranch(clone)
+}
+
+// commitEvidence copies files into dir/ of p's evidence clone, each under its name in
+// names, in one commit. It returns the commit that has them, which is what links pin to.
+// It starts from the evidence repo's default branch as last fetched, or, while the repo
+// lacks commits of the clone's, from those.
+func (c *Crew) commitEvidence(p *Project, dir string, files, names []string) (string, error) {
+	lock, err := c.evidenceLock(p.Name)
+	if err != nil {
+		return "", err
+	}
+	defer lock.Close()
+	clone := evidenceClone(p)
 	branch := defaultBranch(clone)
-	origin := "origin/" + branch
-	if !gitOK(clone, "rev-parse", "-q", "--verify", origin) {
-		return "", fail("the evidence repo %s has no commit on %s yet; push a first commit to it", remote, branch)
+	from := "origin/" + branch
+	if !gitOK(clone, "rev-parse", "-q", "--verify", from) {
+		return "", fail("the evidence repo %s has no commit on %s yet; push a first commit to it", p.EvidenceRepo(), branch)
 	}
-	if !gitOK(clone, "reset", "-q", "--hard", origin) || !gitOK(clone, "clean", "-qfdx") {
-		return "", fail("couldn't reset %s to %s", clone, origin)
+	if evidenceToPush(clone) {
+		from = "HEAD"
+	}
+	if !gitOK(clone, "reset", "-q", "--hard", from) || !gitOK(clone, "clean", "-qfdx") {
+		return "", fail("couldn't reset %s to %s", clone, from)
 	}
 
 	os.MkdirAll(filepath.Join(clone, dir), 0o755)
@@ -185,38 +241,12 @@ func publishEvidence(remote, clone, dir string, files, names []string) (string, 
 	if !gitOK(clone, paths...) {
 		return "", fail("couldn't add the evidence in %s", clone)
 	}
-	// Files exactly like the ones there already need no commit: origin's has them.
-	if !gitOK(clone, "diff", "--cached", "--quiet") {
-		if !gitTo(os.Stderr, clone, "commit", "-qm", dir+": "+strings.Join(names, ", ")) {
-			return "", fail("couldn't commit the evidence in %s", clone)
-		}
-		if err := pushEvidence(clone, branch); err != nil {
-			return "", err
-		}
+	// Files exactly like the ones there already need no commit: the last one has them.
+	if !gitOK(clone, "diff", "--cached", "--quiet") &&
+		!gitTo(os.Stderr, clone, "commit", "-qm", dir+": "+strings.Join(names, ", ")) {
+		return "", fail("couldn't commit the evidence in %s", clone)
 	}
 	return git(clone, "rev-parse", "HEAD")
-}
-
-// pushEvidence pushes the clone's commit to the default branch. When origin has
-// moved on (another machine or person published), it rebases onto it and tries
-// again, up to five tries in all, like pushLedger. Each task has a folder of its
-// own, so the rebase can't conflict.
-func pushEvidence(clone, branch string) error {
-	for range 5 {
-		out, err := gitCombined(clone, "push", "-q", "origin", "HEAD:"+branch)
-		if err == nil {
-			return nil
-		}
-		if !pushRejected(string(out)) {
-			fmt.Fprint(os.Stderr, string(out))
-			return fail("couldn't push the evidence from %s", clone)
-		}
-		if !gitTo(os.Stderr, clone, "pull", "-q", "--rebase", "origin", branch) {
-			gitOK(clone, "rebase", "--abort")
-			return fail("couldn't rebase the evidence in %s onto origin's %s", clone, branch)
-		}
-	}
-	return fail("origin kept moving; couldn't push the evidence from %s", clone)
 }
 
 func isImage(name string) bool {
