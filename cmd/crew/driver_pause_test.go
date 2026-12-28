@@ -157,6 +157,20 @@ func TestAKeptReturnWaitsForItsProjectsResume(t *testing.T) {
 	}
 }
 
+// A usage limit holds only the next call: a return kept from before it still makes its move.
+func TestAKeptReturnMakesItsMoveAtAUsageLimit(t *testing.T) {
+	f, task := withAKeptReturn(t)
+	f.holdAtALimit(t)
+	a := watched(t)
+	if err := f.driveWith(task, a); err != nil {
+		t.Fatal(err)
+	}
+	wantLastMoves(t, task, "Found")
+	if len(a.started) > 0 {
+		t.Errorf("the driver started the calls %+v, want none until the limit lifts", a.started)
+	}
+}
+
 // cutByPauseWhy is why a call ended that a pause cut short.
 const cutByPauseWhy = "the project is paused"
 

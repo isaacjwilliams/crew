@@ -530,6 +530,78 @@ func TestTickDoesItsOtherWorkBeforeItFailsWithSyncsLastLine(t *testing.T) {
 	}
 }
 
+// A task that waited on origin or GitHub does its step's work and moves on with the first
+// tick after they answer again, whether it waited before the step's call or after it. The
+// step takes one call in all, and GitHub is asked once for what the step does there.
+func TestATaskMovesOnATickAfterAnOutage(t *testing.T) {
+	gitHubGone := func(t *testing.T, f testCrew) (back func()) {
+		f.fakes.gh.Down = true
+		return func() { f.fakes.gh.Down = false }
+	}
+	originGone := func(t *testing.T, f testCrew) (back func()) {
+		clone := gitRepo{t, f.repo}
+		cutOff(clone)
+		return func() { f.reconnect(clone) }
+	}
+	const createsPR, comments = "gh pr create ", "gh api --silent repos/{owner}/{repo}/issues/12/comments "
+	// Its call writes the PR's text, and then crew needs both.
+	opensPR := func(t *testing.T) (testCrew, Task, []func() string) {
+		f, task := openingTask(t)
+		return f, task, []func() string{func() string { return prText }}
+	}
+	for name, c := range map[string]struct {
+		task   func(t *testing.T) (testCrew, Task, []func() string) // and what its calls do
+		step   worker.Step
+		gone   func(t *testing.T, f testCrew) (back func())
+		called int    // the step's, during the outage
+		asks   string // what the step asks of GitHub
+		moves  []string
+	}{
+		"origin, after the call": {opensPR, worker.OpeningPR{}, originGone, 1, createsPR, []string{moveNoReview, moveHandedOver}},
+		"GitHub, after the call": {opensPR, worker.OpeningPR{}, gitHubGone, 1, createsPR, []string{moveNoReview, moveHandedOver}},
+		"origin, before the call": {func(t *testing.T) (testCrew, Task, []func() string) {
+			s := judgedSettling(t, settlings["a round"])
+			s.f.driveTurns(t, s.task, takingTurns(t, s.f.settles(t, s.task)))
+			settled := gitRepo{t, s.f.worktree()}.git("rev-parse", "HEAD")
+			s.f.movesHere(t, s.task) // so the call needs the settled branch from origin
+			s.f.forgets(t, settled)
+			return s.f, s.task, []func() string{replies(returning(verdict(false)))}
+		}, worker.JudgingResolution{}, originGone, 0, comments, []string{moveNoReview}},
+		"GitHub, before the call": {func(t *testing.T) (testCrew, Task, []func() string) {
+			f, task, wt, red := redTask(t)
+			gitHubGone(t, f) // so the task enters the step and makes no call
+			f.driveTurns(t, task, takingTurns(t))
+			turns, _ := fixesRedCI(wt, red)
+			return f, task, turns
+		}, worker.FixingCI{}, gitHubGone, 0, comments, fixedMoves[1:]},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, turns := c.task(t)
+			a := takingTurns(t, turns...)
+			before, had := movesOf(t, task), len(endsOf(t, task, c.step))
+			calls := func() int { return len(endsOf(t, task, c.step)) - had }
+			back := c.gone(t, f)
+			for range 2 {
+				f.driveTurns(t, task, a)
+			}
+			if moves := movesOf(t, task); !slices.Equal(moves, before) || calls() != c.called {
+				t.Fatalf("during the outage, the task made the moves %q and %d calls, want it to wait after %q and %d", moves, calls(), before, c.called)
+			}
+
+			back()
+			f.startsADriver(t, task)
+			f.driveTurns(t, task, a)
+			if moves, want := movesOf(t, task), slices.Concat(before, c.moves); !slices.Equal(moves, want) || calls() != 1 {
+				t.Errorf("after the tick, the task has made the moves %q and %d calls at the step, want %q and 1", moves, calls(), want)
+			}
+			asked := slices.DeleteFunc(slices.Clone(f.fakes.ran), func(line string) bool { return !strings.HasPrefix(line, c.asks) })
+			if len(asked) != 1 {
+				t.Errorf("crew asked GitHub %q, want %q once", asked, c.asks)
+			}
+		})
+	}
+}
+
 // With GitHub or origin out of reach, a tick still starts the drivers and dispatches the
 // ready tasks, and a driver's call runs. Work reaches an origin that answers.
 func TestTickGoesOnThroughAnOutage(t *testing.T) {
