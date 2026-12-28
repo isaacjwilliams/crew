@@ -307,7 +307,8 @@ func TestMigrateStepsLeavesEachKindOfRoundToItsStep(t *testing.T) {
 }
 
 // someOldTasks writes a ledger with tasks that M1 moves in different ways, and a
-// goal, each with every key it retires. The third was at work after its hand-over.
+// goal, each with every key it retires. The first three were at work after their
+// hand-over.
 func someOldTasks(t *testing.T) (*roundsHistory, []Task) {
 	t.Helper()
 	h := &roundsHistory{testCrew: newTestCrew(t, "git")}
@@ -331,24 +332,26 @@ func someOldTasks(t *testing.T) (*roundsHistory, []Task) {
 const (
 	putOnSteps  = "p: put 3 task(s) on the step their work was at\n"
 	stoppedOnce = "p: an earlier crew migrate was stopped partway, so it may have told you of some of these already\n"
-	noteToSend  = "p: 003-a was at work after its hand-over, and may have been on a note from its lead. crew goes on with a restack or a review round by itself, but it has no copy of a note. " +
-		"If there was one, send it again: crew followup 003-a --note \"…\"\n"
+	notesToSend = "p: at work after their hand-over, and perhaps on a note from their lead: 001-a, 002-a, 003-a. crew goes on with a restack or a review round by itself, but doesn't send a note again. " +
+		"A task's Log (crew show <task>) has the notes it was sent: if one came since its hand-over, send it again with crew followup <task> --note \"…\"\n"
 )
 
-// A task cut short in a round is named only when its lead's own followup, which may have
-// held a note, came since its last hand-over.
-func TestMigrateStepsNamesARoundsTaskThatMayHaveLostANote(t *testing.T) {
+// A task is named as one that may have lost a note only when it was at work after a
+// hand-over.
+func TestMigrateStepsNamesATaskThatMayHaveLostANote(t *testing.T) {
 	for name, c := range map[string]struct {
-		did  []oldCommand
+		oldTask
 		want bool
 	}{
-		"a round alone":                 {[]oldCommand{dispatched, handedOff, commentsRound(1), roundsSent}, false},
-		"a followup after its round":    {[]oldCommand{dispatched, handedOff, commentsRound(1), roundsSent, followed}, true},
-		"one before its last hand-over": {[]oldCommand{dispatched, handedOff, commentsRound(1), roundsSent, followed, handedOff, commentsRound(2), roundsSent}, false},
+		"working before its hand-over":      {oldTask{[]string{"status: working"}, []oldCommand{dispatched}}, false},
+		"working after it":                  {oldTask{[]string{"status: working"}, []oldCommand{dispatched, handedOff, resumedWorking}}, true},
+		"on a round":                        {oldTask{[]string{"status: addressing-feedback"}, []oldCommand{dispatched, handedOff, commentsRound(1), roundsSent}}, true},
+		"handed over again after its round": {oldTask{[]string{"status: pr-open"}, []oldCommand{dispatched, handedOff, commentsRound(1), roundsSent, handedOff}}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			task := oldTask{[]string{"status: addressing-feedback", "pr: " + testPR}, c.did}.write(t, f.Crew, "001-a")
+			c.fields = append(c.fields, "pr: "+testPR)
+			task := c.write(t, f.Crew, "001-a")
 			for _, run := range []string{"first", "second"} { // a second may have to say it again
 				did, err := f.migrateTaskSteps(task)
 				if err != nil {
@@ -363,7 +366,7 @@ func TestMigrateStepsNamesARoundsTaskThatMayHaveLostANote(t *testing.T) {
 }
 
 // crew migrate drops the keys the steps retire from every task file, whatever its
-// status, and from no goal's. It names the task whose note may be lost. Doing it
+// status, and from no goal's. It names the tasks whose note may be lost. Doing it
 // again changes nothing.
 func TestMigrateStepsDropsTheRetiredKeysOnce(t *testing.T) {
 	h, tasks := someOldTasks(t)
@@ -372,8 +375,8 @@ func TestMigrateStepsDropsTheRetiredKeysOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if said := h.mustRun(t, "migrate"); !strings.Contains(said, putOnSteps+noteToSend) {
-		t.Errorf("crew migrate said\n%s\nwant in it\n%s", said, putOnSteps+noteToSend)
+	if said := h.mustRun(t, "migrate"); !strings.Contains(said, putOnSteps+notesToSend) {
+		t.Errorf("crew migrate said\n%s\nwant in it\n%s", said, putOnSteps+notesToSend)
 	}
 	for _, task := range tasks {
 		text, err := os.ReadFile(task.Path)
@@ -438,7 +441,7 @@ func TestMigrateStepsRecordsTheSessionOfTheJobItDrops(t *testing.T) {
 
 // A crew migrate stopped at any of its writes, then run again, leaves the steps, the
 // files and the output of one that wasn't stopped. When the first may have named the
-// task whose note could be lost, the second says that it was stopped.
+// tasks whose note could be lost, the second says that it was stopped.
 func TestMigrateStepsAfterARunCutShort(t *testing.T) {
 	type result struct {
 		steps []string
@@ -471,7 +474,7 @@ func TestMigrateStepsAfterARunCutShort(t *testing.T) {
 			if write > 1 { // the first run put a task on its steps
 				want += stoppedOnce
 			}
-			want += noteToSend
+			want += notesToSend
 			if said := h.mustRun(t, "migrate"); !strings.Contains(said, want) {
 				t.Errorf("the second run said\n%s\nwant in it\n%s", said, want)
 			}

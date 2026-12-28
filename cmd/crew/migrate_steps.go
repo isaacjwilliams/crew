@@ -40,7 +40,7 @@ type taskMigration struct {
 // one before.
 func (c *Crew) migrateProjectSteps(p string) error {
 	onStep, again := 0, false
-	var mayHaveLostNote []Task
+	var mayHaveLostNote []string
 	for _, t := range c.tasks(p) {
 		did, err := c.migrateTaskSteps(t)
 		if err != nil {
@@ -51,16 +51,16 @@ func (c *Crew) migrateProjectSteps(p string) error {
 		}
 		again = again || did.onStep && did.byEarlierRun
 		if did.noteMayBeLost {
-			mayHaveLostNote = append(mayHaveLostNote, t)
+			mayHaveLostNote = append(mayHaveLostNote, c.taskArg(t))
 		}
 	}
 	fmt.Printf("%s: put %d task(s) on the step their work was at\n", p, onStep)
 	if again {
 		fmt.Printf("%s: an earlier crew migrate was stopped partway, so it may have told you of some of these already\n", p)
 	}
-	for _, t := range mayHaveLostNote {
-		fmt.Printf("%s: %s was at work after its hand-over, and may have been on a note from its lead. crew goes on with a restack or a review round by itself, but it has no copy of a note. If there was one, send it again: crew followup %s --note \"…\"\n",
-			p, t.ID(), c.taskArg(t))
+	if len(mayHaveLostNote) > 0 {
+		fmt.Printf("%s: at work after their hand-over, and perhaps on a note from their lead: %s. crew goes on with a restack or a review round by itself, but doesn't send a note again. A task's Log (crew show <task>) has the notes it was sent: if one came since its hand-over, send it again with crew followup <task> --note \"…\"\n",
+			p, strings.Join(mayHaveLostNote, ", "))
 	}
 	return nil
 }
@@ -121,26 +121,11 @@ func migratedOntoStep(records []Record) bool {
 	return slices.ContainsFunc(records, func(r Record) bool { return r.Stepped() != nil && r.Stepped().Move == moveMigrated })
 }
 
-// noteMayBeCutShort: the task was at work after its hand-over, and may have been on a
-// lead's note. With no round to work on, that was a note or a restack. On a round,
-// only the lead's own crew followup can have sent a note with it, or after it.
+// noteMayBeCutShort: the task was at work after its hand-over. That may have been on a
+// lead's note, alone or with a round, and no record says whether a followup had one.
 func noteMayBeCutShort(t Task, records []Record) bool {
 	before, _ := statusBeforeSteps(t, records)
-	if before != AddressingFeedback {
-		return before == Working && handedOverIn(records)
-	}
-	byLead := false
-	for _, r := range records {
-		switch {
-		case r.Stepped() != nil:
-			return byLead
-		case handsOver(r):
-			byLead = false
-		case r.FollowedUp() != nil && r.By == "crew followup":
-			byLead = true
-		}
-	}
-	return byLead
+	return before == AddressingFeedback || before == Working && handedOverIn(records)
 }
 
 // statusBeforeSteps is the status of the task's work before it had steps: the one
