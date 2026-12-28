@@ -321,6 +321,26 @@ func TestACommandSaysWhenItWaitsLongForTheReply(t *testing.T) {
 	}
 }
 
+// A command that gives a driver a limit takes a reply that comes within it, and fails once
+// it's up.
+func TestACommandWaitsNoLongerThanItsLimitForTheReply(t *testing.T) {
+	d := socketDriver(t, t.TempDir())
+	d.inProcess = true // or it says that it waits long
+	for answersAfter, want := range map[time.Duration]string{
+		2*time.Minute - time.Second: "",
+		2*time.Minute + time.Second: d.task.ID() + "'s driver hasn't done what it was told to within 2 minutes: it's stuck, or still busy with something else",
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			command, conn := net.Pipe()
+			time.AfterFunc(answersAfter, func() { takenOrder{conn: conn}.reply("did it", nil) })
+			_, err := givenOrder{d.Crew, d.task, command, json.NewDecoder(command)}.reply(2 * time.Minute)
+			if err == nil && want != "" || err != nil && err.Error() != want {
+				t.Errorf("a reply after %s gives %v, want %q", answersAfter, err, want)
+			}
+		})
+	}
+}
+
 func TestAnOrderReachesTheDriverOfAHomeWithALongPath(t *testing.T) {
 	dir := t.TempDir()
 	d := socketDriver(t, filepath.Join(dir, strings.Repeat("h", maxSocketPath)))
