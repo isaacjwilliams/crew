@@ -1,7 +1,8 @@
 <!-- The automated-review summary on a worker's PR, one for each pass of automated review. crew
      writes it at the hand-over. To write one for `crew review-summary <task> <file>`, fill it in
-     from this pass's reviews in the task file's Automated reviews record alone. Leave out this comment, the <…> placeholders and any
-     section that would be empty. One line per finding: a reader should take it in at a glance.
+     from this pass's reviews in the task file's Automated reviews record alone. Leave out this
+     comment, the <…> placeholders and any section that would be empty. One line per finding: a
+     reader should take it in at a glance.
      It's for the user's collaborators too, so it never mentions the ledger, tasks, proposals or
      agents. Each finding is listed by its outcome. One whose outcome is "withdrawn in round <n>"
      or "recorded" isn't listed. A finding repeated in this pass is one line, from the latest
@@ -15,10 +16,9 @@
 
      crew's own summary comes from the same records (reviewPass.summary,
      cmd/crew/pass_summary.go): change it with these rules. It reads only outcomes recorded with
-     the author's verdict. So it has no "Set aside",
-     since an author can't give "not a defect" or "withdrawn", and it shows the author's severity
-     beside the reviewer's where the author changed it. It also names both reviewers of a finding
-     that each of them raised. It never says a pass that ran after a hand-over ran before the PR
+     the author's verdict. So it has no "Set aside", since an author can't give "not a defect" or
+     "withdrawn", and it shows the author's severity beside the reviewer's where the author changed
+     it. It also names both reviewers of a finding that each of them raised. It never says a pass that ran after a hand-over ran before the PR
      was ready: with no earlier summary to follow, that one opens "<N> automated reviews ran on
      this PR." When another pass followed, it says how that one ended in place of what this one
      left unread: "Review didn't settle after 3 reviews. Review 4 ran since. It came back clean."

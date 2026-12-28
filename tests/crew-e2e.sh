@@ -171,9 +171,9 @@ answer_all() {
     crew answer "$1" "$id" "${2:-Answered.}" >/dev/null
   done
 }
-# What a task needs before its hand-over: it
-# records the evidence for each acceptance criterion, on its branch as it is now, here or on
-# origin, and hand-over decides from those records. Recording it again names the new commit.
+# What a task needs before its hand-over: the evidence for each acceptance criterion, recorded on
+# its branch as it is now, here or on origin. Hand-over decides from those records. Recording it
+# again names the new commit.
 record_evidence() {  # task
   local f b sha n i repo=$SB/webapp; f=$(crew path "$1"); b=$(crew get "$1" branch)
   [[ $(crew get "$1" project) == "${P2:-}" ]] && repo=$SB/shop   # the second project's clone, once there is one
@@ -3560,9 +3560,9 @@ git -C "$SB/webapp" worktree unlock "$SW3"; sed -i '/^WORKTREE_TOOL=/d' "$PD/pro
 echo OPEN >"$HOME/gh-pr-state"
 crew set "$PS" status abandoned   # its PR is #12 too, so its CI would go red with theirs
 ci_round() { ci "$1" test:FAILURE; setstate "done" null; crew tick 2>/dev/null; }   # head: CI goes red on it, and a tick acts
-# Sends the worker its CI round, and answers it:
-# it posts a comment for the head, with --not-the-branch when its branch didn't cause the red
-# CI, ticks the line, and hands the PR over. A refused comment fails the suite.
+# Sends the worker its CI round, and answers it: posts a comment for the head, with
+# --not-the-branch when its branch didn't cause the red CI, ticks the line, and hands the PR over.
+# A refused comment fails the suite.
 answer_ci() {  # task short-sha [--not-the-branch]
   local f; f=$(crew path "$1"); setstate "done" null; resume_worker "$f" >/dev/null 2>&1; printf 'CI was red\n' >"$HOME/ci.md"
   crew ci-summary ${3:+"$3"} "$1" "$2" "$HOME/ci.md" >/dev/null || { FAIL=$((FAIL + 1)); printf '  FAIL: ci-summary %s %s refused at line %s\n' "$1" "$2" "${BASH_LINENO[0]}"; }
