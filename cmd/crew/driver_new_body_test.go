@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -136,16 +137,12 @@ func (s returnsBody) refusedFor(t *testing.T, body string) string {
 	t.Helper()
 	before := len(recordsAfter(t, s.task, 0))
 	s.f.driveTurns(t, s.task, takingTurns(t, func() string { return s.turn(body) }))
-	why := ""
 	for _, r := range recordsAfter(t, s.task, before) {
-		if end := r.CallEnded(); end != nil && why == "" {
-			why = end.Why
-		}
 		if r.PRBody() != nil {
 			t.Errorf("crew recorded the refused body, %.80q", r.PRBody().Text)
 		}
 	}
-	return why
+	return strings.Join(s.refusals(t), "\n")
 }
 
 // Every step that can return a new body has it checked. TestCheckNewBody has each reason
@@ -230,46 +227,66 @@ func TestANewBodyMayBeAsLongAsGitHubTakes(t *testing.T) {
 		"the repo's own PR conventions":  {way: "an evidence run", conventions: "repo"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			comesToIt := func(t *testing.T) returnsBody {
-				s := returningBodies[c.way](t)
-				s.f.setting(t, "PR_CONVENTIONS="+c.conventions)
-				if !s.gathers {
-					s.f.keepsItsEvidence(t, s.task)
-				}
-				if c.reviewed {
-					ranReviews(t, s.task, gitRepo{t, s.f.worktree()}, 1)
-					s.then = append(s.then, replies(returning(verdict(false))))
-				}
-				return s
+			s := returningBodies[c.way](t)
+			s.f.setting(t, "PR_CONVENTIONS="+c.conventions)
+			if !s.gathers {
+				s.f.keepsItsEvidence(t, s.task)
 			}
-			sent := func(t *testing.T, body string) string {
-				s := comesToIt(t)
-				turns := append([]func() string{func() string { return s.turn(body) }}, s.then...)
-				s.f.driveTurns(t, s.task, takingTurns(t, turns...))
-				return s.f.fakes.gh.PRs[0].Body
+			if c.reviewed {
+				ranReviews(t, s.task, gitRepo{t, s.f.worktree()}, 1)
+				s.then = append(s.then, replies(returning(verdict(false))))
 			}
-			// Each task is made in a test of its own, since a stack is made in one place.
-			var longest string
-			t.Run("a short one", func(t *testing.T) {
-				short := sent(t, "é")
-				if !strings.Contains(short, c.holds) {
-					t.Fatalf("the PR's body is\n%s\nwant it to hold %q", short, c.holds)
-				}
-				longest = strings.Repeat("é", 65536-utf8.RuneCountInString(short)+1)
-			})
-			t.Run("the longest", func(t *testing.T) {
-				if got := utf8.RuneCountInString(sent(t, longest)); got != 65536 {
-					t.Errorf("the longest body GitHub takes leaves the PR's at %d characters, want 65536", got)
-				}
-			})
-			t.Run("one character more", func(t *testing.T) {
-				want := "with what crew adds to it, the PR's new body (pr_body) makes a body 65537 characters long, and GitHub takes 65536: shorten it, or ask a question when the recorded evidence leaves it too little room"
-				if got := comesToIt(t).refusedFor(t, longest+"é"); got != want {
-					t.Errorf("crew refused it for %q, want %q", got, want)
-				}
-			})
+			// The first refusal says how long the PR's body would be, so the call then knows
+			// the longest that fits. It tries one character more before it returns that.
+			var result string
+			var fits int
+			returns := func(length int) string {
+				return strings.Replace(result, "BODY", strings.Repeat("é", length), 1)
+			}
+			turns := append([]func() string{
+				func() string { result = s.turn("BODY"); return returns(65536) },
+				func() string { fits = 2*65536 - s.lengthRefused(t); return returns(fits + 1) },
+				func() string { return returns(fits) },
+			}, s.then...)
+			s.f.driveTurns(t, s.task, takingTurns(t, turns...))
+			if got := s.lengthRefused(t); got != 65537 {
+				t.Errorf("crew measured the PR's body at %d characters with one more than fits, want 65537", got)
+			}
+			body := s.f.fakes.gh.PRs[0].Body
+			if got := utf8.RuneCountInString(body); got != 65536 {
+				t.Errorf("the longest body GitHub takes leaves the PR's at %d characters, want 65536", got)
+			}
+			if !strings.Contains(body, c.holds) {
+				t.Errorf("the PR's body lacks %q", c.holds)
+			}
 		})
 	}
+}
+
+// refusals are why crew refused each of the task's returns, in order.
+func (s returnsBody) refusals(t *testing.T) (whys []string) {
+	t.Helper()
+	for _, r := range recordsAfter(t, s.task, 0) {
+		if end := r.CallEnded(); end != nil && end.Outcome == callRefused {
+			whys = append(whys, end.Why)
+		}
+	}
+	return whys
+}
+
+// lengthRefused is how long crew said the PR's body would be when it last refused one.
+func (s returnsBody) lengthRefused(t *testing.T) (length int) {
+	t.Helper()
+	refusals := s.refusals(t)
+	const says = "with what crew adds to it, the PR's new body (pr_body) makes a body %d characters long, and GitHub takes 65536: shorten it, or ask a question when the recorded evidence leaves it too little room"
+	if len(refusals) == 0 {
+		t.Fatal("crew refused no body")
+	}
+	last := refusals[len(refusals)-1]
+	if _, err := fmt.Sscanf(last, says, &length); err != nil {
+		t.Fatalf("crew refused the body for %q, want it to say %q", last, says)
+	}
+	return length
 }
 
 // With no body on record, the call is told what to start a new one from.
