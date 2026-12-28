@@ -62,7 +62,8 @@ func cmdForcePush(c *Crew, args []string) error {
 // changes meanwhile. With an empty lease, git refuses the push if origin has
 // the branch already. forcePush refuses a branch that is the project's default
 // branch or another task's, and a worktree that isn't one of the project's,
-// since crew set can point a task at any branch or folder. The caller has checked that
+// since crew set can point a task at any branch or folder. It also refuses to bring back
+// a branch that was deleted once its PR opened (refuseIfDeleted). The caller has checked that
 // the task has a worktree and a branch, that lease is a full commit SHA or
 // empty, and that from is a commit SHA or empty. What git says, a pre-push
 // hook's words included, goes to out. Callers include stderr in it,
@@ -89,6 +90,9 @@ func (c *Crew) forcePush(p *Project, t Task, wt, branch, from, lease string, out
 	// of the project's, so the push still goes to the project's origin.
 	if root, ok := repoRoot(wt); !ok || !sameFile(root, p.Repo()) {
 		return fail("%s isn't a worktree of %s's repo %s", wt, p.Name, p.Repo())
+	}
+	if err := refuseIfDeleted(t, lease); err != nil {
+		return err
 	}
 	if from == "" {
 		from = ref

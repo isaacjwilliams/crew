@@ -158,6 +158,7 @@ func TestForcePushRefusesAnyRefButTheTasksOwnBranch(t *testing.T) {
 		{[]string{"branch: HEAD:main"}, []string{testTask, main}, "HEAD:main isn't a branch name git accepts"},
 		{[]string{"branch: --mirror"}, []string{testTask, main}, "--mirror isn't a branch name git accepts"},
 		{[]string{"worktree: " + elsewhere}, []string{testTask, main}, elsewhere + " isn't a worktree of p's repo " + f.repo},
+		{[]string{"pr: " + testPR}, []string{testTask}, "origin no longer has " + testBranch + ", which " + testPR + " was opened from, so crew doesn't push it again"},
 	} {
 		f.task(t, c.fields...)
 		if err := cmdForcePush(f.Crew, c.args); err == nil || err.Error() != c.want {

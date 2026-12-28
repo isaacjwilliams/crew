@@ -635,13 +635,14 @@ func TestDriverFinishesAStoppedRestackByItsRecord(t *testing.T) {
 		stop  func(t *testing.T, wt gitRepo, onto, cut string) (rebased string)
 		again bool   // no branch had the rebase, so it's made again
 		only  string // who began the restack, when only one can have
+		noPR  bool   // the task has no PR yet
 	}{
 		"none on record":          {stop: restackStops[0].stop, again: true},
 		"on record, on no branch": {stop: restackStops[1].stop, again: true},
 		"on record, on no branch, and origin never had the task's": {stop: func(t *testing.T, wt gitRepo, onto, cut string) string {
 			wt.git("push", "-q", "origin", ":"+testBranch)
 			return restackStops[1].stop(t, wt, onto, cut)
-		}, again: true, only: byCrewDrive},
+		}, again: true, only: byCrewDrive, noPR: true},
 		"on origin's branch": {stop: restackStops[2].stop},
 		"on both branches":   {stop: restackStops[3].stop},
 		"on origin's branch, and the one here was moved back off it": {stop: func(t *testing.T, wt gitRepo, onto, cut string) string {
@@ -669,7 +670,7 @@ func TestDriverFinishesAStoppedRestackByItsRecord(t *testing.T) {
 			}
 			for where, leave := range awayFromItsBranch {
 				t.Run(fmt.Sprintf("%s, by %s, %s", name, by, where), func(t *testing.T) {
-					f, task := baseCheckedTask(t, true)
+					f, task := baseCheckedTask(t, !c.noPR)
 					old := task.Get("base_sha")
 					onto, base := parentMoves[1].move(t, f)
 					var made string

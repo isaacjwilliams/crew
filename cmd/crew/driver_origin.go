@@ -358,13 +358,24 @@ func toPush(repo, branch string, unsettled *worker.Conflict) (commit, there stri
 
 // hasWorkToPush says whether crew has commits to push of the task at place, going by
 // origin's branches as last fetched. It's false when something else is in the way of
-// the push: syncWithOrigin says what.
+// the push, which syncWithOrigin puts in drive.log: someone else pushed the branch, or
+// origin no longer has it (refuseIfDeleted).
 func (d driver) hasWorkToPush(p *Project, place taskPlace) bool {
 	if !d.branchIsTheDrivers(place) {
 		return false
 	}
 	commit, there, err := toPush(p.Repo(), d.task.Branch(), unsettledConflict(place.step))
-	return err == nil && !holds(p.Repo(), there, commit)
+	return err == nil && refuseIfDeleted(d.task, there) == nil && !holds(p.Repo(), there, commit)
+}
+
+// refuseIfDeleted holds back a push that would bring back a branch that's gone from
+// origin, where there is empty, after the task's PR opened. GitHub deletes one when its PR
+// merges. The PR on record is what tells it from a branch that was never pushed.
+func refuseIfDeleted(t Task, there string) error {
+	if there == "" && t.PR() != "" {
+		return personWait(fmt.Sprintf("origin no longer has %s, which %s was opened from, so crew doesn't push it again", t.Branch(), t.PR()))
+	}
+	return nil
 }
 
 // pushCommit moves origin's copy of branch, the task's when its caller read it
@@ -394,10 +405,11 @@ func (d driver) pushCommit(wt, branch, commit, there string) error {
 		return worktreeWait(fmt.Sprintf("%s has commits origin lacks, which wait for the task's worktree: crew pushes only from there, and it isn't here, or its setup hasn't finished", branch))
 	}
 	var said bytes.Buffer
-	if err := d.forcePush(p, d.task, wt, branch, commit, there, &said); err != nil {
-		return waitOn(said.Bytes(), err)
+	err = d.forcePush(p, d.task, wt, branch, commit, there, &said)
+	if _, waits := onlyWaits(err); err == nil || waits {
+		return err
 	}
-	return nil
+	return waitOn(said.Bytes(), err)
 }
 
 // fastForward moves the branch checked out in the worktree wt on to commit,
