@@ -186,7 +186,7 @@ A proposal from the misses agent may target a file outside the project: your `~/
 
 ## Pausing
 
-`crew pause [--project P|--all] [--force]` writes `projects/<project>/paused`, a file of front matter only: `by` (`crew pause`, `crew pause --force` or `crew upgrade`), `at` and `host`. While it's there, nothing starts a session for the project: `crew dispatch`, `crew followup`, `crew restack`, `crew goal start` and `crew goal followup` refuse with exit 4, and `crew tick` sends its workers and goal leads nothing (it still records feedback, red CI, conflicts and questions, and cleans up). `crew gardener` skips it. A pause leaves an existing mark alone, unless `crew upgrade` wrote it, so your own pause outlasts an upgrade.
+`crew pause [--project P|--all] [--force]` writes `projects/<project>/paused`, a file of front matter only: `by` (`crew pause`, `crew pause --force` or `crew upgrade`), `at` and `host`. While it's there, nothing starts a session for the project: `crew dispatch`, `crew followup`, `crew release`, `crew restack`, `crew goal start` and `crew goal followup` refuse with exit 4, and `crew tick` sends its workers and goal leads nothing (it still records feedback, red CI, conflicts and questions, and cleans up). `crew gardener` skips it. A pause leaves an existing mark alone, unless `crew upgrade` wrote it, so your own pause outlasts an upgrade.
 
 A pause ends the call of a task its driver runs, and the call's `call_ended` record says `cut_short`. The task's step doesn't change, so that step's call runs again after `crew resume`. The rest of this is about background sessions: a goal lead's, or a worker's that no driver runs.
 

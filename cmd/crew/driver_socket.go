@@ -1,8 +1,7 @@
 package main
 
 // How a command hands a running task's driver an order: over a Unix socket the
-// driver listens on. What a driver does with one is in driver_steer.go, and so is which
-// commands send one.
+// driver listens on. What a driver does with one is in driver_steer.go.
 //
 // Each message is one line of JSON:
 //
@@ -34,24 +33,13 @@ type order struct {
 	Note string `json:"note,omitempty"` // for the worker, or "" for none
 }
 
+// asksForCall says whether the order is for a call to start, or to take a note in.
+func (o order) asksForCall() bool { return o.Do == doRelease || o.Do == doNote || o.Do == doNow }
+
 // endsCall says whether the order ends the call that runs. A note now ends only one of
 // the worker's own, as workerRuns says it is.
 func (o order) endsCall(workerRuns bool) bool {
-	return o.Do == doStop || o.cutsShort() || o.Do == doNow && workerRuns
-}
-
-// cutsShort says whether the order ends the call that runs with the task left at its
-// step, so the step's call runs again later.
-func (o order) cutsShort() bool { return o.Do == doPause || o.Do == doQuit }
-
-// doneWithin is how long the order's command waits for the driver to carry it out, or 0
-// for however long it takes. A pause, or a machine that stops running the crew, sends its
-// orders to every driver here, and one that's stuck mustn't hold it up for good.
-func (o order) doneWithin() time.Duration {
-	if o.Do == doWrapUp || o.cutsShort() {
-		return driverEndsWithin
-	}
-	return 0
+	return o.Do == doStop || o.Do == doPause || o.Do == doQuit || o.Do == doNow && workerRuns
 }
 
 // An orderReply says what the driver did, or why it did nothing.
@@ -68,6 +56,10 @@ const (
 	// still waiting.
 	longReply = 5 * time.Second
 )
+
+// doneWithin is how long a command waits for the reply before it gives up, since the
+// driver may be stuck. Tests shorten it.
+var doneWithin = 2 * time.Minute
 
 // A takenOrder is an order the driver has to carry out, and where its reply goes.
 type takenOrder struct {
@@ -360,14 +352,12 @@ func handOverOrder(o order, conn net.Conn, lines *json.Decoder) error {
 	return send.Encode(order{}) // the command knows
 }
 
-// reply waits for what the driver did: up to within, or however long it takes when
-// that's 0. The driver may first have to finish a step of crew's own, a push say, or end
-// a call.
-func (g givenOrder) reply(within time.Duration) (did string, err error) {
+// reply waits for what the driver did, up to doneWithin: the driver may first have
+// to finish a step of crew's own, a push say, or end a call. The order stays with the
+// driver when the wait runs out.
+func (g givenOrder) reply() (did string, err error) {
 	defer g.conn.Close()
-	if within > 0 {
-		g.conn.SetReadDeadline(time.Now().Add(within))
-	}
+	g.conn.SetReadDeadline(time.Now().Add(doneWithin))
 	var reply orderReply
 	read := make(chan error, 1)
 	go func() { read <- g.lines.Decode(&reply) }()
@@ -380,7 +370,7 @@ func (g givenOrder) reply(within time.Duration) (did string, err error) {
 		err = <-read
 	}
 	if errors.Is(err, os.ErrDeadlineExceeded) {
-		return "", fail("%s's driver hasn't done what it was told to within %s: it's stuck, or still busy with something else", g.task.ID(), plainDuration(within))
+		return "", fail("%s's driver hasn't done what it was told to within %s: it's stuck, or still busy with something else. It may still do it, so look at where the task is before you try again", g.task.ID(), plainDuration(doneWithin))
 	}
 	if err != nil {
 		return "", fail("crew can't tell what was done: %s's driver exited before it said. Look at where the task is before you try again", g.task.ID())

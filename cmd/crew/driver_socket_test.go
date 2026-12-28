@@ -66,7 +66,7 @@ func (in *inbox) wantNext(t *testing.T, do string) {
 
 func wantReply(t *testing.T, g givenOrder, wantDid, wantErr string) {
 	t.Helper()
-	did, err := g.reply(0)
+	did, err := g.reply()
 	said := ""
 	if err != nil {
 		said = err.Error()
@@ -348,22 +348,20 @@ func TestACommandSaysWhenItWaitsLongForTheReply(t *testing.T) {
 	}
 }
 
-// A command that gives a driver a limit takes a reply that comes within it, and fails once
-// it's up.
+// A command takes a reply that comes within its limit, and fails once that's up: the
+// driver may be stuck.
 func TestACommandWaitsNoLongerThanItsLimitForTheReply(t *testing.T) {
 	d := socketDriver(t, t.TempDir())
 	d.inProcess = true // or it says that it waits long
-	for answersAfter, want := range map[time.Duration]string{
-		2*time.Minute - time.Second: "",
-		2*time.Minute + time.Second: d.task.ID() + "'s driver hasn't done what it was told to within 2 minutes: it's stuck, or still busy with something else",
+	for answersAfter, want := range map[time.Duration]struct{ did, err string }{
+		doneWithin - time.Second: {did: "did it"},
+		doneWithin + time.Second: {err: d.task.ID() + "'s driver hasn't done what it was told to within 2 minutes: it's stuck, or still busy with something else. " +
+			"It may still do it, so look at where the task is before you try again"},
 	} {
 		synctest.Test(t, func(t *testing.T) {
 			command, conn := net.Pipe()
 			time.AfterFunc(answersAfter, func() { takenOrder{conn: conn}.reply("did it", nil) })
-			_, err := givenOrder{d.Crew, d.task, command, json.NewDecoder(command)}.reply(2 * time.Minute)
-			if err == nil && want != "" || err != nil && err.Error() != want {
-				t.Errorf("a reply after %s gives %v, want %q", answersAfter, err, want)
-			}
+			wantReply(t, givenOrder{d.Crew, d.task, command, json.NewDecoder(command)}, want.did, want.err)
 		})
 	}
 }

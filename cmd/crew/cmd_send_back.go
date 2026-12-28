@@ -21,7 +21,7 @@ a review round with your new PR comments`,
 // lead, with their words. The words are a note in a review round, beside the
 // user's PR comments crew feedback hasn't read yet, so the round holds what a
 // round of PR comments holds, and everything that reads rounds counts it the
-// same way. It reaches the worker the way every round does (sendRound).
+// same way. It doesn't wait for a crew tick (sendRound).
 func cmdSendBack(c *Crew, args []string) error {
 	for _, tool := range []string{"gh", "claude"} {
 		if err := c.tools.need(tool); err != nil {
@@ -54,5 +54,6 @@ func cmdSendBack(c *Crew, args []string) error {
 	// feedback always writes the note's round, so it's among written.
 	i := slices.IndexFunc(written, func(r Record) bool { return r.Round().holdsPassedOn(text) })
 	c.unlock()
-	return c.sendRound(p, t, fmt.Sprintf("round %d passes your words on", written[i].Round().Number), "crew send-back")
+	c.sendRound(p, t, fmt.Sprintf("round %d passes your words on", written[i].Round().Number))
+	return nil
 }

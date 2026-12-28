@@ -11,14 +11,11 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	claudecode "github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
 )
 
-// driverEndsWithin is how long a driver has to carry out an order to wrap up, pause or
-// quit, and then as long again to exit after the last two. It pushes the task's branch on
-// its way out. Tests shorten it.
-var driverEndsWithin = 2 * time.Minute
+// driverEndsWithin is how long a driver has to exit once it has carried out an order to
+// pause or quit. It pushes the task's branch on its way out.
+const driverEndsWithin = 2 * time.Minute
 
 // tasksAtWork are the projects' tasks with something of theirs running on this machine: a
 // driver, or a call that a dead one left with no end on record. Its error names the tasks
@@ -104,7 +101,7 @@ func (c *Crew) endCall(t Task, do string, giveUp func() bool) error {
 // call wrote and starts none, so its agent needs none of the settings that launch one:
 // broken ones mustn't keep a call running.
 func (c *Crew) steerToEnd(t Task, do string) (did string, err error) {
-	return c.steer(t, claudecode.New(claudecode.Config{}), order{Do: do})
+	return c.steer(t, callReader(), order{Do: do})
 }
 
 // pauseCalls ends the calls of the projects, which have just been paused, and returns once

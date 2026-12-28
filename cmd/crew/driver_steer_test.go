@@ -39,7 +39,17 @@ func (f testCrew) steerNow(task Task, a agent.Agent, do string, note ...string) 
 func (f testCrew) orders(t *testing.T, task Task, do string, note ...string) (reply func() string) {
 	t.Helper()
 	given := driver{Crew: f.Crew, task: task}.mustGive(t, do, note...)
-	return func() string { return said(given.reply(0)) }
+	return func() string { return said(given.reply()) }
+}
+
+// wantNoDriverStarted checks that no driver was started for the task. A driver opens its
+// log as it's started. recordSteps can't show that none was: a step it records may not
+// have run yet.
+func (f testCrew) wantNoDriverStarted(t *testing.T, task Task) {
+	t.Helper()
+	if _, err := os.Stat(driver{Crew: f.Crew, task: task}.driveLog()); !os.IsNotExist(err) {
+		t.Errorf("looking for the log a started driver makes gives %v, want no such log", err)
+	}
 }
 
 func wantSaid(t *testing.T, got, want string) {
@@ -183,7 +193,7 @@ func TestAReleaseWaitsForTheStopBeforeIt(t *testing.T) {
 	step := worker.Observing{}
 	f := newTestCrew(t, "git")
 	allowGroups(t)
-	steps := recordSteps(t)
+	recordSteps(t)
 	task := f.taskAt(t, step)
 	a := watched(t, agenttest.Holds(), agenttest.Returns(asks))
 	var stop, release func() string
@@ -203,9 +213,7 @@ func TestAReleaseWaitsForTheStopBeforeIt(t *testing.T) {
 	wantSaid(t, stop(), stoppedAt(task, step)+endedLeft(t, task))
 	wantSaid(t, release(), task.ID()+" is released, and goes on at "+step.Name())
 	wantMade(t, callsMade(t, task, a), []made{{"a", callStopped, told(step)}, {"b", callReturned, told(step)}})
-	if ran := steps(); len(ran) != 0 {
-		t.Errorf("the release started %q, want the driver that runs to go on", ran)
-	}
+	f.wantNoDriverStarted(t, task)
 }
 
 // A stop ends a call that doesn't exit by itself: once its turn has had time to end,
@@ -497,9 +505,7 @@ func TestAStopHoldsTheTaskUntilARelease(t *testing.T) {
 			wantSaid(t, f.steerNow(task, a, doStop), stoppedAt(task, c.step)+endedLeft(t, task))
 			wantNoneRunning(t, a)
 			f.wantStaysStopped(t, task)
-			if ran := steps(); len(ran) != 0 {
-				t.Errorf("the stop started %q, want nothing", ran)
-			}
+			f.wantNoDriverStarted(t, task)
 
 			wantSaid(t, f.steerNow(task, a, doRelease), task.ID()+" is released, and goes on at "+c.step.Name())
 			waitUntil(t, "the release started a driver", func() bool { return slices.Contains(steps(), "drive "+task.Path) })
@@ -608,7 +614,7 @@ func TestAStopRefusedAsADriverExitsRunsNothingAgain(t *testing.T) {
 // that driver start the call, and starts no other driver.
 func TestAReleaseReachesADriverThatIsExiting(t *testing.T) {
 	f := newTestCrew(t, "git")
-	steps := recordSteps(t)
+	recordSteps(t)
 	step := worker.AddressingObserver{}
 	task := f.taskAt(t, step)
 	a := watched(t, agenttest.GivesUp(""), agenttest.Returns(asks))
@@ -633,9 +639,7 @@ func TestAReleaseReachesADriverThatIsExiting(t *testing.T) {
 	}
 	wantSaid(t, release(), task.ID()+" is released, and goes on at "+step.Name())
 	wantMoves(t, task, moveStop, moveReleased, "Asked")
-	if ran := steps(); slices.Contains(ran, "drive "+task.Path) {
-		t.Errorf("the release started %q, want the driver that runs to go on", ran)
-	}
+	f.wantNoDriverStarted(t, task)
 }
 
 // Words sent back to a driver that has read its last records, and is about to exit, keep
@@ -643,7 +647,7 @@ func TestAReleaseReachesADriverThatIsExiting(t *testing.T) {
 func TestASendBackKeepsADriverFromExiting(t *testing.T) {
 	f, task, _ := withUserTask(t)
 	f.fakes.gh.Login = "isaac"
-	started := recordSteps(t)
+	recordSteps(t)
 	held, err := f.driverLock(task)
 	if err != nil {
 		t.Fatal(err)
@@ -654,12 +658,8 @@ func TestASendBackKeepsADriverFromExiting(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	p, err := f.loadProject("p")
-	if err != nil {
-		t.Fatal(err)
-	}
 	sent := make(chan error, 1)
-	go func() { sent <- f.sendBackToDriver(p, task, testNote) }()
+	go func() { sent <- cmdSendBack(f.Crew, []string{testTask, testNote}) }()
 	waitUntil(t, "the driver heard of the round", d.inbox.hasOrders)
 	if d.inbox.closeIfEmpty() {
 		t.Error("the driver exits, want it to go on")
@@ -670,9 +670,7 @@ func TestASendBackKeepsADriverFromExiting(t *testing.T) {
 	if err := <-sent; err != nil {
 		t.Fatal(err)
 	}
-	if ran := started(); slices.Contains(ran, "drive "+task.Path) {
-		t.Errorf("the send-back started %q, want the driver that runs to go on", ran)
-	}
+	f.wantNoDriverStarted(t, task)
 }
 
 // A stop holds a task whose next call waits on its base check, for someone to move
@@ -825,20 +823,80 @@ func TestSteeringATaskNoDriverRuns(t *testing.T) {
 		"a stop of one that has ended":     {worker.Delivered{}, false, doStop, "refused: TASK has ended: it's at delivered.", nil},
 		"a release of one that isn't held": {step, false, doRelease, "refused: TASK isn't stopped: it's at observing", nil},
 		"a release of one just merged":     {worker.Stop(step), true, doRelease, "refused: TASK has ended: the task was merged.", nil},
+		"a round of a stopped task":        {worker.Stop(step), false, doRound, "the task is stopped, so it waits for 'crew release TASK'", nil},
 		"what no driver can do":            {step, false, "dance", "refused: TASK's driver can't do \"dance\"", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			steps := recordSteps(t)
+			recordSteps(t)
 			task := f.taskAt(t, c.at)
 			if c.ends {
 				end(t, task, Merged)
 			}
 			wantSaid(t, f.steerNow(task, watched(t), c.do), strings.ReplaceAll(c.reply, "TASK", task.ID()))
 			wantMoves(t, task, c.moves...)
-			if ran := steps(); len(ran) != 0 {
-				t.Errorf("the command started %q, want nothing", ran)
+			f.wantNoDriverStarted(t, task)
+		})
+	}
+}
+
+// A release and a note are each for a call to start, and a paused project starts none.
+// A stop only holds the task.
+func TestAPausedProjectTakesAStopAndNoReleaseOrNote(t *testing.T) {
+	step := worker.Observing{}
+	paused := "refused: p is paused; 'crew resume --project p' lets its work go on"
+	for _, c := range []struct {
+		at       worker.Step
+		do, note string
+		says     string // TASK standing for the task's ID
+		moves    []string
+	}{
+		{worker.Stop(step), doRelease, "", paused, nil},
+		{worker.WithUser{}, doNote, testNote, paused, nil},
+		{worker.Stop(step), doNow, testNote, paused, nil},
+		{step, doStop, "", "TASK is stopped at observing, with no call running.", []string{moveStop}},
+	} {
+		t.Run(c.do, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			recordSteps(t)
+			task := f.taskAt(t, c.at)
+			pause(t, f, "p")
+			wantSaid(t, f.steerNow(task, watched(t), c.do, c.note), strings.ReplaceAll(c.says, "TASK", task.ID()))
+			wantMoves(t, task, c.moves...)
+			f.wantNoDriverStarted(t, task)
+		})
+	}
+}
+
+// breakMCPServers gives the project an MCP server that needs a setting nobody set, so no
+// call can start.
+func breakMCPServers(t *testing.T, f testCrew) {
+	t.Helper()
+	writeFile(t, f.Crew, `{"mcpServers": {"t": {"env": {"K": "${SECRET_KEY}"}}}}`, "projects", "p", "mcp.json")
+}
+
+// A driver that can't start a call would fail out of sight. So with none running, a
+// command that would start one says why it can't, and leaves the task as it is.
+func TestSteeringStartsNoDriverThatWouldFail(t *testing.T) {
+	for do, at := range map[string]worker.Step{
+		doRelease: worker.Stop(worker.Implementing{}),
+		doNow:     worker.Stop(worker.Implementing{}),
+		doNote:    worker.WithUser{},
+		doRound:   worker.WithUser{},
+	} {
+		t.Run(do, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			recordSteps(t)
+			task := f.taskAt(t, at)
+			before := len(recordsAfter(t, task, 0))
+			breakMCPServers(t, f)
+			if says := f.steerNow(task, watched(t), do, testNote); !strings.Contains(says, "${SECRET_KEY} isn't set") {
+				t.Errorf("the command says %q, want why no call can start", says)
 			}
+			if got := recordsAfter(t, task, before); len(got) != 0 {
+				t.Errorf("the command recorded %+v, want nothing", got)
+			}
+			f.wantNoDriverStarted(t, task)
 		})
 	}
 }

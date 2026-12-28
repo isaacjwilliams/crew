@@ -2,17 +2,31 @@ package main
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
 
-func TestDriveRefusesATaskWithNoStepOnRecord(t *testing.T) {
-	f := newTestCrew(t, "git")
-	refuses(t, f, f.task(t), "001-task has no step on record, so it has no driver: its worker is a background session", "drive", testTask)
-	if len(f.fakes.claude.Prints) != 0 {
-		t.Errorf("claude ran %q, want no call", f.fakes.claude.Prints)
+// A task with no step on record has a background session for a worker. Nothing drives
+// it, and no command that steers a driver resumes that session.
+func TestATaskWithNoStepOnRecordIsNeitherDrivenNorSteered(t *testing.T) {
+	for _, args := range [][]string{
+		{"drive", testTask},
+		{"stop", testTask},
+		{"release", testTask},
+		{"followup", testTask, "--note", testNote},
+		{"followup", testTask, "--now", "--note", testNote},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			refuses(t, f, f.task(t), "001-task has no step on record, so it has no driver: its worker is a background session", args...)
+			f.sessionsLeftAlone(t)
+			if len(f.fakes.claude.Prints) != 0 {
+				t.Errorf("claude ran %q, want no call", f.fakes.claude.Prints)
+			}
+		})
 	}
 }
 

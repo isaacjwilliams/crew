@@ -3,8 +3,7 @@ package main
 // The live view of a task's calls: what the running call does, as it does it,
 // and what the task waits on between calls. Watching only reads, so it works
 // whether or not a driver runs the task. The view's keys steer the task too
-// (attach_steering.go). No command opens it yet: plans/worker-state-machine.md
-// says when crew attach will.
+// (attach_steering.go). crew attach opens it.
 
 import (
 	"bytes"

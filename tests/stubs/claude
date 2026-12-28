@@ -16,7 +16,8 @@
 #                            its stdin, as the real one does, and logs its last line as it ends.
 #                            Without it, such a call works on until its driver interrupts it, which ends its
 #                            turn, as the real one's, or is gone. It returns nothing
-#   $HOME/call-hold          while present, that call works on (30 s at most) before it returns
+#   $HOME/call-hold          while present, that call works on (30 s at most) before it returns. It takes in each
+#                            message sent into it, and logs it, and an interrupt ends its turn with no return
 #   $HOME/agents-next        if present, the next `claude agents` lists agents.json and then
 #                            makes this file agents.json: a change between two looks
 #   $HOME/rm-fail            if present, `claude rm` fails and keeps the job
@@ -97,8 +98,26 @@ starting() {
   [[ -z $f ]] || echo '{"type":"user","message":{"role":"user","content":"New input"}}' >>"$f"
 }
 
+# held_call: a call's work while $HOME/call-hold is present. It fails when crew interrupts the call.
+held_call() {
+  local line="" part whole
+  for _ in {1..300}; do
+    [[ -f $HOME/call-hold ]] || return 0
+    IFS= read -rt 0.1 part; whole=$?
+    line+=$part   # on a busy machine, read's time can run out partway through a line
+    if ((whole != 0)); then sleep 0.05; continue; fi
+    case $(jq -r .type <<<"$line") in
+      user)
+        jq -r '"message \(.message.content)"' <<<"$line" >>"$HOME/claude-calls.log"
+        jq -c --arg s "$session" '{type: "command_lifecycle", command_uuid: .uuid, state: "started", session_id: $s}' <<<"$line" ;;
+      control_request) return 1 ;;
+    esac
+    line=""
+  done
+}
+
 case ${1:-} in
-  --version) echo "2.1.296 (Claude Code)" ;;
+  --version) echo "2.1.354 (Claude Code)" ;;
   agents)
     for _ in {1..300}; do [[ -f $HOME/agents-hold ]] && sleep 0.1 || break; done
     if [[ -f $HOME/agents-fail ]]; then
@@ -164,9 +183,12 @@ case ${1:-} in
       fi
       if [[ -f $HOME/call-returns ]]; then
         jq -cn --arg s "$session" '{type: "system", subtype: "init", session_id: $s}'
-        for _ in {1..300}; do [[ -f $HOME/call-hold ]] && sleep 0.1 || break; done
-        jq -c --arg s "$session" '{type: "result", subtype: "success", num_turns: 1, terminal_reason: "completed", structured_output: ., session_id: $s}' \
-          < <(if [[ -x $HOME/call-returns ]]; then "$HOME/call-returns" "$prompt"; else cat "$HOME/call-returns"; fi)
+        if held_call; then
+          jq -c --arg s "$session" '{type: "result", subtype: "success", num_turns: 1, terminal_reason: "completed", structured_output: ., session_id: $s}' \
+            < <(if [[ -x $HOME/call-returns ]]; then "$HOME/call-returns" "$prompt"; else cat "$HOME/call-returns"; fi)
+        else
+          jq -cn --arg s "$session" '{type: "result", subtype: "error_during_execution", num_turns: 1, terminal_reason: "aborted_streaming", session_id: $s}'
+        fi
         cat >/dev/null
         echo "call $session ended" >>"$HOME/claude-calls.log"
         exit 0

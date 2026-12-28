@@ -9,8 +9,8 @@ import (
 // has to send it. It takes one of three forms:
 //   - with no fields, a followup reached the worker: review rounds, a note from
 //     the lead, or word that its last turn was cut short or ended mid-task.
-//     crew followup writes it, under the name of the command that sent it, and
-//     crew migrate wrote one for each followup a task's Log held before then;
+//     It's for a --bg worker, which only tests still resume. crew migrate wrote
+//     one for each followup a task's Log held before then;
 //   - with a Note, that note waits for a call of the worker's to take it in. With
 //     a Call as well, crew was about to send it into that one;
 //   - with Delivers and Call, that call took in the note that waited.

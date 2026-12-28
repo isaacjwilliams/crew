@@ -275,16 +275,17 @@ func TestPauseFailsWhenADriverNeverAnswers(t *testing.T) {
 	f := newTestCrew(t, "git")
 	f.Settings["WRAP_UP_SECONDS"] = "1"
 	task := f.taskAt(t, worker.AddressingObserver{}, drivenTask)
-	within := driverEndsWithin
-	driverEndsWithin = time.Second
-	t.Cleanup(func() { driverEndsWithin = within })
+	within := doneWithin
+	doneWithin = time.Second
+	t.Cleanup(func() { doneWithin = within })
 	f.holdDriverLock(t, task)
 	driver{Crew: f.Crew, task: task}.mustListen(t)
 	paused := make(chan error, 1)
 	go func() { paused <- pauses(t, false)(f.Crew) }()
 	select {
 	case err := <-paused:
-		want := task.ID() + "'s driver hasn't done what it was told to within 1 second: it's stuck, or still busy with something else"
+		want := task.ID() + "'s driver hasn't done what it was told to within 1 second: it's stuck, or still busy with something else. " +
+			"It may still do it, so look at where the task is before you try again"
 		if err == nil || err.Error() != want {
 			t.Errorf("crew pause = %v, want %q", err, want)
 		}
