@@ -149,7 +149,7 @@ func (d driver) dropReviewCopies() error {
 }
 
 // waitUnlessStopped waits until done is closed, as what runs beside the task's calls
-// ends, or a stop comes before that. It fails once the task is over.
+// ends, or an order that ends it comes before that. It fails once the task is over.
 func (d driver) waitUnlessStopped(done <-chan struct{}) (stopped bool, err error) {
 	ended := func() bool {
 		select {

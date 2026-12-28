@@ -227,11 +227,12 @@ func (d driver) cutBy(o order) (*CallEnded, error) {
 	return stoppedByUser(), nil
 }
 
-// interruptedIn is how long a stopped call has to end its turn and exit, before crew
+// interruptedIn is how long an interrupted call has to end its turn and exit, before crew
 // ends it. Tests shorten it.
 var interruptedIn = 10 * time.Second
 
-// interruption is a stop's interrupt of a call, which then has to end its turn and exit.
+// interruption is the interrupt of a call by an order that ends it. The call then has to
+// end its turn and exit.
 type interruption struct {
 	last  *agent.Return // of the call's last turn to end before the interrupt
 	endAt time.Time     // when crew ends the call, unless it has exited

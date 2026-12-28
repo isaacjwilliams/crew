@@ -29,8 +29,9 @@ type driver struct {
 	// forCommand is set when a command carries out its own order. The command's reply
 	// says what was done, so printf prints nothing.
 	forCommand bool
-	// onStop, unless it's nil, ends what runs beside the task's calls as soon as a stop
-	// holds the task: a review's Codex (runReviewers), or the judging of evidence (judgeDue).
+	// onStop, unless it's nil, ends what runs beside the task's calls as soon as an order
+	// ends what runs (heedOrders): a review's Codex (runReviewers), or the judging of
+	// evidence (judgeDue).
 	onStop func()
 	// workersCall is the call of the worker's that runs now, or nil while none does or
 	// a side call runs. run and awaitCall each set it in their own copy of the driver,
