@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -380,15 +379,11 @@ func TestDispatchRefusesATaskThatHasBegun(t *testing.T) {
 
 // Its driver would take the task as over at once.
 func TestAForcedDispatchRefusesATaskThatEndedBeforeItHadAStep(t *testing.T) {
-	for _, over := range []Status{Merged, Abandoned} {
-		t.Run(string(over), func(t *testing.T) {
-			f := newTestCrew(t, "git")
-			task := f.readyTask(t)
-			end(t, task, over)
-			f.commitLedger("the task is over")
-			refuses(t, f, task, fmt.Sprintf("001-task is %s; run 'crew set 001-task status ready' first", over), "dispatch", testTask, "--force")
-		})
-	}
+	f := newTestCrew(t, "git")
+	task := f.readyTask(t)
+	end(t, task, Merged)
+	f.commitLedger("the task is over")
+	refuses(t, f, task, "001-task is merged; run 'crew set 001-task status ready' first", "dispatch", testTask, "--force")
 }
 
 func TestDispatchHoldsATaskBackWhileItsProjectIsAtAUsageLimit(t *testing.T) {

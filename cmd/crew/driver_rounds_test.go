@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"slices"
 	"testing"
 
@@ -92,14 +93,12 @@ func TestPendingRounds(t *testing.T) {
 					t.Errorf("the rounds %s are %v, want %v", got.what, numbers, got.want)
 				}
 			}
-			waiting := slices.Concat(c.comments, c.ci, c.merging, c.reviews)
-			oldest, newest := roundsNotTakenUp(records)
-			if len(waiting) == 0 {
-				if oldest <= newest {
-					t.Errorf("rounds %d to %d aren't taken up, want none", oldest, newest)
-				}
-			} else if oldest != slices.Min(waiting) || newest != slices.Max(waiting) {
-				t.Errorf("rounds %d to %d aren't taken up, want %d to %d", oldest, newest, slices.Min(waiting), slices.Max(waiting))
+			wantOldest, wantNewest := math.MaxInt, 0
+			for _, n := range slices.Concat(c.comments, c.ci, c.merging, c.reviews) {
+				wantOldest, wantNewest = min(wantOldest, n), max(wantNewest, n)
+			}
+			if oldest, newest := roundsNotTakenUp(records); oldest != wantOldest || newest != wantNewest {
+				t.Errorf("rounds %d to %d aren't taken up, want %d to %d", oldest, newest, wantOldest, wantNewest)
 			}
 		})
 	}
