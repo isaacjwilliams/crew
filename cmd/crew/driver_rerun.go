@@ -168,16 +168,16 @@ func answerTo(records []Record, id string) (*Question, *Answered) {
 	return nil, nil
 }
 
-// anyUnanswered says whether a question asked since the task came to its step has
-// no answer yet.
-func anyUnanswered(records []Record) bool {
-	return slices.ContainsFunc(sinceItCame(records), func(r Record) bool {
-		q, waits := questionOf(records, r)
-		if !waits {
-			return false
-		}
-		_, answer := answerTo(records, q.ID)
-		return answer == nil
+// openSinceItCame are the questions the task has waited on since it came to its
+// step that have no answer yet, in the order they were asked.
+func openSinceItCame(records []Record) []Item {
+	since := sinceItCame(records)
+	return slices.DeleteFunc(items(records, kindQuestion), func(q Item) bool {
+		waitedOn := slices.ContainsFunc(since, func(r Record) bool {
+			asked, _ := questionOf(records, r) // with no ID when it waits on none
+			return asked.ID == q.ID
+		})
+		return !q.Open() || !waitedOn
 	})
 }
 

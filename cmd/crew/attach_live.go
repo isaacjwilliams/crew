@@ -328,8 +328,8 @@ func (m *attachView) waitsOn() string {
 	if over := m.place.over; over != nil {
 		return "The task has ended: " + over.why + "."
 	}
-	if q, ok := m.openQuestion(); ok {
-		return fmt.Sprintf("It waits on the %s to answer: %s", roleName(q.WaitsOn()), q.Question().Text)
+	if open := openSinceItCame(m.place.records); len(open) > 0 {
+		return fmt.Sprintf("It waits on the %s to answer: %s", roleName(open[0].WaitsOn()), open[0].Question().Text)
 	}
 	switch step := m.place.step.(type) {
 	case worker.Delivered, worker.Abandoned:
@@ -344,17 +344,6 @@ func (m *attachView) waitsOn() string {
 		return "It waits on the user, who stopped it, to release it."
 	}
 	return m.crewGoesOn()
-}
-
-// openQuestion is the question the task's step waits on, while it has no answer.
-func (m *attachView) openQuestion() (Item, bool) {
-	asked, _ := questionOf(m.place.records, m.place.entry) // with no ID when it waits on none, so none matches
-	questions := items(m.place.records, kindQuestion)
-	i := slices.IndexFunc(questions, func(q Item) bool { return q.ID == asked.ID && q.Open() })
-	if i < 0 {
-		return Item{}, false
-	}
-	return questions[i], true
 }
 
 // whoOpensPieces is who the pieces of a chosen split wait on. The step doesn't

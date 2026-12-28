@@ -427,7 +427,7 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 	case worker.Blocked:
 		// crew migrate can leave a task on several questions, whose next call needs
 		// every answer.
-		if anyUnanswered(place.records) {
+		if len(openSinceItCame(place.records)) > 0 {
 			return nil, nil
 		}
 		return d.answered(s.Question, func(answer string) worker.Step { return s.Answered(answer) })
