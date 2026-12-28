@@ -127,14 +127,14 @@ func TestADriverThatWakesUpDropsAnOrderItsCommandGaveUpOn(t *testing.T) {
 	}
 }
 
-// halfGiven is an order the driver says it has, whose command has yet to say that
-// it knows.
-func halfGiven(t *testing.T, in *inbox) (command net.Conn, lines *json.Decoder) {
+// halfGiven is the order do, which the driver says it has and whose command has yet to
+// say that it knows.
+func halfGiven(t *testing.T, in *inbox, do string) (command net.Conn, lines *json.Decoder) {
 	t.Helper()
 	command, conn := net.Pipe()
 	t.Cleanup(func() { command.Close() })
 	go in.receive(conn)
-	json.NewEncoder(command).Encode(order{Do: doStop})
+	json.NewEncoder(command).Encode(order{Do: do})
 	lines = json.NewDecoder(command)
 	if err := lines.Decode(&orderReply{}); err != nil {
 		t.Fatalf("the driver doesn't say it has the order: %v", err)
@@ -144,7 +144,7 @@ func halfGiven(t *testing.T, in *inbox) (command net.Conn, lines *json.Decoder) 
 
 func TestADriverDropsAnOrderGivenUpOnAsItsTaken(t *testing.T) {
 	in := socketDriver(t, t.TempDir()).mustListen(t)
-	command, _ := halfGiven(t, in)
+	command, _ := halfGiven(t, in, doStop)
 	command.Close()
 	if !in.closeIfEmpty() {
 		t.Error("the driver would do the order")
@@ -171,7 +171,7 @@ func TestADriverWaitsForAnOrderItSaidItHas(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			in := socketDriver(t, t.TempDir()).mustListen(t)
 			synctest.Test(t, func(t *testing.T) {
-				command, _ := halfGiven(t, in)
+				command, _ := halfGiven(t, in, doStop)
 				went := make(chan bool, 1)
 				go func() { went <- goesOn(in) }()
 				synctest.Wait()
@@ -187,28 +187,55 @@ func TestADriverWaitsForAnOrderItSaidItHas(t *testing.T) {
 	}
 }
 
-// With another order in its inbox, a driver that looks for a stop still waits for one
-// it said it has.
-func TestADriverFindsAStopBehindAnotherOrder(t *testing.T) {
-	d := socketDriver(t, t.TempDir())
-	in := d.mustListen(t)
-	d.mustGive(t, doRelease)
-	if in.holdsEnd(false) {
-		t.Error("the driver takes a release for a stop")
+// With another order in its inbox, a driver that looks for one that ends its call still
+// waits for one it said it has.
+func TestADriverFindsAnOrderThatEndsItsCallBehindAnother(t *testing.T) {
+	for _, do := range []string{doStop, doPause, doQuit} {
+		t.Run(do, func(t *testing.T) {
+			d := socketDriver(t, t.TempDir())
+			in := d.mustListen(t)
+			d.mustGive(t, doRelease)
+			if in.holdsEnd(false) {
+				t.Error("the driver takes a release for an order that ends its call")
+			}
+			synctest.Test(t, func(t *testing.T) {
+				command, _ := halfGiven(t, in, do)
+				looked := make(chan bool, 1)
+				go func() { looked <- in.holdsEnd(false) }()
+				synctest.Wait()
+				if len(looked) > 0 {
+					t.Fatal("the driver didn't wait for the order's command")
+				}
+				json.NewEncoder(command).Encode(order{})
+				if !<-looked {
+					t.Error("the driver doesn't find the order behind the release")
+				}
+			})
+		})
 	}
-	synctest.Test(t, func(t *testing.T) {
-		command, _ := halfGiven(t, in)
-		looked := make(chan bool, 1)
-		go func() { looked <- in.holdsEnd(false) }()
-		synctest.Wait()
-		if len(looked) > 0 {
-			t.Fatal("the driver didn't wait for the stop's command")
-		}
-		json.NewEncoder(command).Encode(order{})
-		if !<-looked {
-			t.Error("the driver doesn't find the stop behind the release")
-		}
-	})
+}
+
+// Only an order to quit whose command knows it was taken has the driver start nothing
+// more. It still does once it's answered.
+func TestADriverIsToldToQuitOnceTheOrderIsConfirmed(t *testing.T) {
+	in := socketDriver(t, t.TempDir()).mustListen(t)
+	command, _ := halfGiven(t, in, doQuit)
+	command.Close()
+	if in.hasOrders() || in.toldToQuit() { // hasOrders waits for the handover's end
+		t.Error("the driver would quit for a command that gave up")
+	}
+	command, lines := halfGiven(t, in, doQuit)
+	json.NewEncoder(command).Encode(order{})
+	if !in.hasOrders() || !in.toldToQuit() {
+		t.Error("the driver doesn't know it's told to quit")
+	}
+	go in.answerNext("done", nil)
+	if err := lines.Decode(&orderReply{}); err != nil {
+		t.Fatal(err)
+	}
+	if !in.toldToQuit() {
+		t.Error("the driver forgets the order to quit once it's answered")
+	}
 }
 
 // To a driver that looks for a stop, a note now is one only while the worker's call runs,
@@ -275,7 +302,7 @@ func TestAnExitedDriverTakesNoOrder(t *testing.T) {
 func TestADriverTellsACommandThatWasTooSlowThatItDidNothing(t *testing.T) {
 	in := socketDriver(t, t.TempDir()).mustListen(t)
 	synctest.Test(t, func(t *testing.T) {
-		_, lines := halfGiven(t, in)
+		_, lines := halfGiven(t, in, doStop)
 		var reply orderReply
 		if err := lines.Decode(&reply); err != nil {
 			t.Fatal(err)
