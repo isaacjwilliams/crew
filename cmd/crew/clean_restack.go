@@ -64,7 +64,7 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 		if refused = c.forcePush(p, t, wt, r.branch, rebased, r.lease, io.MultiWriter(&said, os.Stderr)); refused != nil {
 			// Fetch, so that when origin moved, the next round's prompt and the
 			// next try see the branches disagree.
-			gitOK(wt, "fetch", "--quiet", "origin")
+			fetchOrigin(wt)
 		}
 		return refused
 	})
@@ -376,7 +376,7 @@ func (c *Crew) finishCutShort(p *Project, t Task, stopped Item) error {
 	// The worktree is the one makeMissingWorktree made sure of, named by the
 	// task's ID. The task file may name another by the time the fetch is done.
 	wt := p.taskWorktree(t)
-	if !gitOK(p.Repo(), "fetch", "--quiet", "origin") && mayBePushed(stopped) {
+	if fetchOrigin(p.Repo()) != nil && mayBePushed(stopped) {
 		return cantSeeOrigin(t, notYet("git fetch failed"))
 	}
 	rebased, pushed, err := takeRebase(t, wt, stopped, nil)

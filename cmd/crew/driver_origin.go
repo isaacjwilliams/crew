@@ -180,8 +180,8 @@ func (d driver) fetch() error {
 	if err != nil {
 		return err
 	}
-	if out, err := gitCombined(p.Repo(), "fetch", "--quiet", "--prune", "origin"); err != nil {
-		return waitOn(out, err)
+	if err := fetchOrigin(p.Repo(), "--prune"); err != nil {
+		return originWait(err.Error())
 	}
 	return nil
 }

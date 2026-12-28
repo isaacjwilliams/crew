@@ -125,8 +125,8 @@ func TestCommitLedgerLeavesNothingStagedWhenGitRefusesTheCommit(t *testing.T) {
 	}
 }
 
-// holdEachFetch holds each fetch from the home's origin until the test lets
-// it go: the nth's started waits until it has begun, or crew has ended
+// holdEachFetch holds each fetch from the home's origin, and each look at its refs,
+// until the test lets it go: the nth's started waits until it has begun, or crew has ended
 // (done), and reports which; release lets it go.
 func holdEachFetch(t *testing.T, home string) (started func(n int, done <-chan struct{}) bool, release func(n int)) {
 	t.Helper()
@@ -169,7 +169,7 @@ exec git upload-pack "$@"
 
 // While the ledger's push takes in origin's commits, another crew command
 // takes the ledger lock at once whenever the push waits on origin, and the
-// commit that command makes meanwhile is in the ledger the push ends with,
+// commits those commands make meanwhile are in the ledger the push ends with,
 // along with origin's and this machine's own.
 func TestNoCrewCommandWaitsOnTheLedgerPushsFetches(t *testing.T) {
 	f := newTestCrew(t, "git")
@@ -193,13 +193,13 @@ func TestNoCrewCommandWaitsOnTheLedgerPushsFetches(t *testing.T) {
 	for _, l := range landed {
 		l()
 	}
-	f.adoptedWithOneMore(t)
+	f.adoptedWithMore(t, len(landed))
 }
 
-// adoptedWithOneMore fails t unless the ledger holds origin's commit and this
-// machine's (ledgerOrigin), with nothing left uncommitted, and one more commit
-// on top: the one another crew command made while the push ran.
-func (f testCrew) adoptedWithOneMore(t *testing.T) {
+// adoptedWithMore fails t unless the ledger holds origin's commit and this
+// machine's (ledgerOrigin), with nothing left uncommitted, and n more commits
+// on top: the ones other crew commands made while the push ran.
+func (f testCrew) adoptedWithMore(t *testing.T, n int) {
 	t.Helper()
 	home := gitRepo{t, f.Home}
 	for _, file := range []string{"from-elsewhere", "from-here"} {
@@ -210,8 +210,8 @@ func (f testCrew) adoptedWithOneMore(t *testing.T) {
 	if got := home.git("status", "--porcelain", "--untracked-files=no"); got != "" {
 		t.Errorf("the ledger has changes left uncommitted:\n%s", got)
 	}
-	if got := home.git("rev-list", "--count", "@{u}..HEAD"); got != "2" {
-		t.Errorf("the ledger is %s commit(s) ahead of origin, want 2: this machine's and the one another crew command made while the push ran", got)
+	if got := home.git("rev-list", "--count", "@{u}..HEAD"); got != strconv.Itoa(n+1) {
+		t.Errorf("the ledger is %s commit(s) ahead of origin, want this machine's and the %d that other crew commands made while the push ran", got, n)
 	}
 }
 
@@ -270,5 +270,5 @@ func TestALedgerCommitTriedWhileThePushRebasesLandsAfterIt(t *testing.T) {
 	if !logged(task, line) {
 		t.Errorf("the task's Log lost %q, which crew logged once the rebase ended", line)
 	}
-	f.adoptedWithOneMore(t)
+	f.adoptedWithMore(t, 1)
 }

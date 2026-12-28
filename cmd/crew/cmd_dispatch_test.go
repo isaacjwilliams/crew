@@ -228,6 +228,22 @@ func TestDispatchHoldsBackAStackedTaskWhoseParentsBranchItCantFetch(t *testing.T
 	}
 }
 
+// With origin out of reach, a stacked task starts from its parent's branch as crew last
+// fetched it.
+func TestDispatchStartsAStackedTaskWhileOriginIsOutOfReach(t *testing.T) {
+	f := newTestCrew(t, "git")
+	child := stackedOnTask(t, f, PROpen)
+	recordSteps(t)
+	cutOff(gitRepo{t, f.repo})
+
+	if err := cmdDispatch(f.Crew, []string{"002-child"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := (gitRepo{t, child.Worktree()}).git("rev-parse", "HEAD"), f.originsBranch(t); got != want {
+		t.Errorf("the child's branch starts at %s, want its parent's, %s", got, want)
+	}
+}
+
 func TestDispatchRefusesADependencyInAnotherProjectThatMatchesNoTask(t *testing.T) {
 	for _, tc := range []struct{ dep, want string }{
 		{"q/9", "010-waiting depends on 'q/9', which doesn't match exactly one task in q"},

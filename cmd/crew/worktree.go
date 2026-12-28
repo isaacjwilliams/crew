@@ -284,11 +284,8 @@ func (c *Crew) ensureWorktree(p *Project, t Task) (string, error) {
 	if !isDir(wt) {
 		// In-process the call runner says nothing of a stop (quietStops), so
 		// the timeout is said here.
-		switch _, err := git(p.Repo(), "fetch", "--quiet", "origin"); {
-		case errors.As(err, new(timedOut)):
-			c.warn("git fetch origin %v; using local refs", err)
-		case err != nil:
-			c.warn("git fetch origin failed; using local refs")
+		if err := fetchOrigin(p.Repo()); err != nil {
+			c.warn("git fetch origin failed: %v; using local refs", err)
 		}
 	}
 	from, startSHA, err := c.setupWorktree(p, t, wt, t.Branch(), base, c.out())
