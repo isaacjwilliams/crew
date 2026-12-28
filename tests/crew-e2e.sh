@@ -3174,7 +3174,9 @@ MARK=$L/projects/$PJ/paused
 CARRY="crew was paused while you were working. Carry on from where your Log says you stopped."
 GPF=$(crew goal new "Paused goal" --project "$PJ"); TGP=$(basename "$GPF" .md); sed -i '/^## Goal$/a "Keep going."' "$GPF"
 setstate "done" null; crew goal start "$GPF" >/dev/null
+# The goal lead's pause hook, read before another start overwrites the settings.
 hook=$(jq -r '.hooks.PostToolUse[].hooks[0].command | select(endswith(" pause --hook"))' "$HOME/claude-settings.last")
+# A goal lead that's idle when the pause begins, for the check that the hook marks its goal.
 GPI=$(crew goal new "Idle goal" --project "$PJ"); TGPI=$(basename "$GPI" .md); sed -i '/^## Goal$/a "Wait on a review."' "$GPI"
 crew goal start "$GPI" >/dev/null
 # A dispatched task in project $1, titled $2, with an open PR whose comments crew has read.
@@ -3214,11 +3216,11 @@ check "when the wait runs out, crew pause stops the sessions still mid-turn, and
    [[ $(tail -1 "$PT") == *"stopped by crew pause before it ended its turn" && $(tail -1 "$GPF") == *"stopped by crew pause before it ended its turn" ]]'
 check "an idle session isn't stopped or marked interrupted" '[[ $(since "$n") != *"claude stop $(crew get "$PI" worker_job)"* && -z $(crew get "$PI" interrupted) ]]'
 check "crew pause says how to undo it" '[[ $out == *"'"'"'crew resume --project $PJ'"'"' lets the work go on" ]]'
-idle=$(gget "$GPI" interrupted)
+before=$(gget "$GPI" interrupted)
 out=$(jq -n --arg s "$(gget "$GPI" lead_session)" '{session_id: $s}' | (cd "$HOME" && CREW_PROJECT=$PJ bash -c "$hook"))
 check "the pause hook marks the goal of a goal lead it tells to stop interrupted, though it was idle when the pause began" \
-  '[[ $out == *"end your turn now"* && -z $idle && -n $(gget "$GPI" interrupted) && -z $(git -C "$L" status --porcelain -- projects) && $(git -C "$L" log -1 --format=%s) == "pause: goal $TGPI interrupted" ]]'
-crew goal abandon "$GPI" >/dev/null
+  '[[ $out == *"end your turn now"* && -z $before && -n $(gget "$GPI" interrupted) && -z $(git -C "$L" status --porcelain -- projects) && $(git -C "$L" log -1 --format=%s) == "pause: goal $TGPI interrupted" ]]'
+crew goal abandon "$GPI" >/dev/null  # so no later check finds a second interrupted goal
 out=$(crew pause --project "$PJ" 2>&1); st=$?
 check "pausing a paused project with no session mid-turn says so, and exits 0" '((st == 0)) && [[ $out == "$PJ was already paused"* && $out != *waiting* ]]'
 sed -i 's/^by: .*/by: crew upgrade/' "$MARK"; git -C "$L" commit -qm "paused by an upgrade" -- projects

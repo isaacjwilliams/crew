@@ -1157,11 +1157,11 @@ func (c *Crew) leanSessionSettings(settings *object, role string, p *Project) la
 
 // workerSettings are the settings workers run with:
 // config/worker-settings.json, plus the project's projects/<p>/worker-settings.json
-// when it has one (allow rules or env for that project's test commands, say), as
-// leanSessionSettings. The project file can only add: objects are merged and arrays
-// appended, but any value the shipped file sets wins, so a project can't drop a deny
-// rule. It also checks WORKER_AUTOCOMPACT_WINDOW, so a bad value stops a dispatch
-// before its worktree exists.
+// when it has one (allow rules or env for that project's test commands, say), made
+// lean by leanSessionSettings. The project file can only add: objects are merged and
+// arrays appended, but any value the shipped file sets wins, so a project can't drop
+// a deny rule. It also checks WORKER_AUTOCOMPACT_WINDOW, so a bad value stops a
+// dispatch before its worktree exists.
 func (c *Crew) workerSettings(p *Project) (launchSettings, error) {
 	if w := p.Settings["WORKER_AUTOCOMPACT_WINDOW"]; !autocompactWindow.MatchString(w) {
 		return launchSettings{}, fail("WORKER_AUTOCOMPACT_WINDOW must be auto or a token count like 400k, not '%s'", w)
