@@ -53,10 +53,12 @@ const byCrewDrive = "crew drive"
 // makes t's last move, and no call. An abandon the user takes back before that
 // move has it carry on with t's step. A call that's refused, fails or dies runs
 // again, up to maxTries. One that couldn't resume its session runs again too,
-// and doesn't count. The driver fails when it can't end what a call started,
-// when it can't tell whether a usage limit holds the project, and when it can't
-// record what it did. A wait is no failure: it goes in drive.log, and the next
-// driver tries again. A worktree it can't make here is such a wait.
+// and doesn't count. The driver fails before it does anything when it can't close
+// the session t worked in before it had steps (closeOldSession). It also fails when
+// it can't end what a call started, when it can't tell whether a usage limit holds
+// the project, and when it can't record what it did. A wait is no failure: it goes
+// in drive.log, and the next driver tries again. A worktree it can't make here is
+// such a wait.
 //
 // While it runs, it carries out what commands ask of it (steer), between calls. A
 // stop doesn't wait for that: it ends the call that runs (heedOrders). The driver exits
@@ -71,6 +73,10 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 	}
 	defer held.Close()
 	d := driver{Crew: c, task: t, agent: a, prompt: prompt}
+	// Before anything that works in the worktree or moves the branch.
+	if err := d.closeOldSession(); err != nil {
+		return err
+	}
 	if d.inbox, err = d.listen(); err != nil {
 		return fail("%s's driver can't listen for commands: %v", t.ID(), err)
 	}
@@ -98,9 +104,6 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 // drive says. waitsOn is what the task then waits on, when it's a wait that
 // stopped the driver.
 func (d driver) takeSteps() (waitsOn string, err error) {
-	if err := d.closeOldSession(); err != nil {
-		return "", err
-	}
 	for {
 		p, err := d.current()
 		if err != nil {
