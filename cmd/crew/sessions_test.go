@@ -636,6 +636,22 @@ func TestClaudeCodesFingerprintOfAnImplementerIsAWorkersLaunchers(t *testing.T) 
 	}
 }
 
+// A driver's calls run with a worker's settings, and the driver tells its call to wrap
+// up at a pause itself, then drops what the call returns. If the pause hook stopped the
+// call first, crew would take its half-done work as the step's result.
+func TestWorkerSettingsHaveNoPauseHook(t *testing.T) {
+	c := &Crew{Home: t.TempDir()}
+	writeFile(t, c, "{}", "config/worker-settings.json")
+	p := &Project{Name: "p", Dir: t.TempDir(), Settings: Settings{"WORKER_AUTOCOMPACT_WINDOW": "400k"}}
+	settings, err := c.workerSettings(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(settings.loaded, "pause --hook") {
+		t.Errorf("a worker's settings run crew pause --hook: %s", settings.loaded)
+	}
+}
+
 func TestSessionRolesAreTheAgentsTheLeadMayNotRunAsSubagents(t *testing.T) {
 	settings, err := readSettings("../../lead/.claude/settings.json")
 	if err != nil {
