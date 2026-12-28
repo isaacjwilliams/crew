@@ -213,7 +213,7 @@ func (d driver) checkStoppedRestack(repo string, stopped Item) error {
 	rs, made, branch := stopped.Restack(), rebasedCommit(stopped), d.task.Branch()
 	unclear := func(format string, args ...any) error {
 		id, why := d.task.ID(), fmt.Sprintf(format, args...)
-		return personWait(fmt.Sprintf("crew was stopped in %s's restack, and its record doesn't say how to finish it: %s. Look at both branches, then run crew restack %s --tick: it settles the restack, or says what to do first, and drops no commits", id, why, id))
+		return personWait(fmt.Sprintf("crew was stopped in %s's restack, and its record doesn't say how to finish it: %s. Look at both branches, then run crew restack %s --finish: it settles the restack, or says what to do first, and drops no commits", id, why, id))
 	}
 	if !hasBranch(repo, branch) && !gitOK(repo, "show-ref", "--verify", "--quiet", "refs/remotes/origin/"+branch) {
 		return personWait(fmt.Sprintf("crew was stopped in %s's restack of %s, which it found at %s. The task's branch, %s, is neither here nor on origin: make it here again at its last commit, fetched from the machine that has it if this one doesn't", d.task.ID(), rs.Branch, rs.From, branch))

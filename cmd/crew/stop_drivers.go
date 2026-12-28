@@ -53,19 +53,6 @@ func (c *Crew) atWork(t Task) (bool, error) {
 	return call != nil && end == nil && call.Called().Host == c.Host, nil
 }
 
-// driverRuns says whether a driver of t runs. It holds the driver lock for a moment, and a
-// driver that starts just then exits without a step, for the next tick to start again.
-func (c *Crew) driverRuns(t Task) (bool, error) {
-	held, err := c.driverLock(t)
-	if errors.Is(err, errLocked) {
-		return true, nil
-	}
-	if err == nil {
-		held.Close()
-	}
-	return false, err
-}
-
 // waitForDriver waits up to within for t's driver to exit, or until giveUp says to wait
 // no more, and says whether the driver has exited.
 func (c *Crew) waitForDriver(t Task, within time.Duration, giveUp func() bool) (exited bool, err error) {

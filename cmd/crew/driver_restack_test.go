@@ -88,9 +88,7 @@ func TestATaskWithTheUserStaysWhile(t *testing.T) {
 		"it's on its base": {func(*testing.T, testCrew, Task) {}, ""},
 		"its parent needs a restack of its own": {func(t *testing.T, f testCrew, task Task) {
 			parentGetsCommits(t, f)
-			f.otherTask(t, otherBranch)
-			f.set(t, f.parent(), "base", otherBranch)
-			gitRepo{t, f.repo}.git("branch", parentBranch, "origin/"+parentBranch)
+			parentNeedsRestack(t, f)
 		}, "needs a restack of its own first"},
 		"the base it was given needs a restack of its own": {func(t *testing.T, f testCrew, task Task) {
 			other := f.otherTask(t, otherBranch)

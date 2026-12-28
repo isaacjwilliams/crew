@@ -738,7 +738,7 @@ func TestRestackRefusesBeforeMigrate(t *testing.T) {
 			}
 			before := contents(t, child.Doc)
 
-			if err := cmdRestack(f.Crew, []string{"002-child"}); err == nil || err.Error() != want {
+			if err := restackByWorker(f.Crew, []string{"002-child"}); err == nil || err.Error() != want {
 				t.Errorf("restack before crew migrate = %v, want %q", err, want)
 			}
 			if launches := len(f.fakes.claude.Launches); launches != 0 {
@@ -768,7 +768,7 @@ func TestRestackRefusesWhileClaudeCantListTheSessions(t *testing.T) {
 			b.breaks(f.fakes)
 			before := contents(t, child.Doc)
 
-			err = cmdRestack(f.Crew, []string{"002-child"})
+			err = restackByWorker(f.Crew, []string{"002-child"})
 			if want := "not restacking 002-child, since crew can't tell whether its worker is busy: " + b.says; err == nil || err.Error() != want {
 				t.Errorf("restack said %v, want %q", err, want)
 			}
@@ -801,7 +801,7 @@ func TestRestackSetsUpTheWorktreeForARebase(t *testing.T) {
 	}
 	onlyOnPath(t, "git", "cp") // crew copies WORKTREE_COPY files with cp
 
-	if err := cmdRestack(f.Crew, []string{"002-child"}); err != nil {
+	if err := restackByWorker(f.Crew, []string{"002-child"}); err != nil {
 		t.Fatalf("restack: %v", err)
 	}
 	f.unlock()
@@ -1575,7 +1575,7 @@ func TestRestackRetargetsAPRItself(t *testing.T) {
 			onlyOnPath(t, "git", "cp") // crew copies WORKTREE_COPY files with cp
 			before := f.branchState(t)
 
-			if err := cmdRestack(f.Crew, []string{testTask}); err != nil {
+			if err := restackByWorker(f.Crew, []string{testTask}); err != nil {
 				t.Fatalf("restack: %v", err)
 			}
 			f.unlock()
@@ -1705,7 +1705,7 @@ func TestARetargetIsRecordedInAnyStatusThatStaysTheSame(t *testing.T) {
 // against the PR's new base, writes the same body.
 func TestAHandOverAfterARetargetWritesTheSameBody(t *testing.T) {
 	f, task, body := handedOverForRetarget(t, "agent/old")
-	if err := cmdRestack(f.Crew, []string{testTask}); err != nil {
+	if err := restackByWorker(f.Crew, []string{testTask}); err != nil {
 		t.Fatalf("restack: %v", err)
 	}
 	f.unlock()
@@ -1728,7 +1728,7 @@ func TestAHandOverAfterARetargetWritesTheSameBody(t *testing.T) {
 func TestARoundAfterARetargetResumesTheWorker(t *testing.T) {
 	f, task, _ := handedOverForRetarget(t, "agent/old")
 	f.resumable(t, task)
-	if err := cmdRestack(f.Crew, []string{testTask}); err != nil {
+	if err := restackByWorker(f.Crew, []string{testTask}); err != nil {
 		t.Fatalf("restack: %v", err)
 	}
 	f.unlock()
@@ -1751,7 +1751,7 @@ func TestRestackRecordsNoRetargetGitHubRefused(t *testing.T) {
 	before := contents(t, task.Doc)
 	f.fakes.gh.NoEdits = true
 
-	err := cmdRestack(f.Crew, []string{testTask})
+	err := restackByWorker(f.Crew, []string{testTask})
 	f.unlock()
 	want := "couldn't retarget 001-task's PR to main: GraphQL: Resource not accessible by integration (updatePullRequest)"
 	if err == nil || err.Error() != want {
@@ -1765,7 +1765,7 @@ func TestRestackRecordsNoRetargetGitHubRefused(t *testing.T) {
 	}
 
 	f.fakes.gh.NoEdits = false
-	if err := cmdRestack(f.Crew, []string{testTask}); err != nil {
+	if err := restackByWorker(f.Crew, []string{testTask}); err != nil {
 		t.Fatalf("restack once GitHub takes it: %v", err)
 	}
 	f.unlock()
@@ -1778,7 +1778,7 @@ func TestRestackRecordsNoRetargetGitHubRefused(t *testing.T) {
 // having the PR elsewhere since is someone's choice.
 func TestRestackRetargetsOnceUnlessAgain(t *testing.T) {
 	f, task, _ := handedOverForRetarget(t, "agent/old")
-	if err := cmdRestack(f.Crew, []string{testTask}); err != nil {
+	if err := restackByWorker(f.Crew, []string{testTask}); err != nil {
 		t.Fatalf("restack: %v", err)
 	}
 	f.unlock()
@@ -1786,11 +1786,11 @@ func TestRestackRetargetsOnceUnlessAgain(t *testing.T) {
 	if err := task.Set("pr_base", "agent/old"); err != nil {
 		t.Fatal(err)
 	}
-	err := cmdRestack(f.Crew, []string{testTask})
+	err := restackByWorker(f.Crew, []string{testTask})
 	if want := "crew has already retargeted 001-task's PR to main, or asked its worker to, yet it targets agent/old; retarget it again with --again"; err == nil || err.Error() != want {
 		t.Errorf("a second restack = %v, want %q", err, want)
 	}
-	if err := cmdRestack(f.Crew, []string{testTask, "--again"}); err != nil {
+	if err := restackByWorker(f.Crew, []string{testTask, "--again"}); err != nil {
 		t.Fatalf("restack --again: %v", err)
 	}
 	f.unlock()
