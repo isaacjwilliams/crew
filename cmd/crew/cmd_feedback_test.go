@@ -110,9 +110,8 @@ func TestAskOnceReadsNoRecordsForNoQuestions(t *testing.T) {
 }
 
 // When claude agents can't list the sessions, crew review records the round
-// but can't tell whether the worker is free, so it leaves the round for crew
-// tick, saying why.
-func TestReviewLeavesItsRoundForTheTickWhileClaudeCantListTheSessions(t *testing.T) {
+// but can't tell whether the worker is free, so it sends nothing, saying why.
+func TestReviewSendsNothingWhileClaudeCantListTheSessions(t *testing.T) {
 	for _, b := range brokenListings {
 		t.Run(b.name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
@@ -126,12 +125,38 @@ func TestReviewLeavesItsRoundForTheTickWhileClaudeCantListTheSessions(t *testing
 			if err != nil {
 				t.Fatalf("review: %v", err)
 			}
-			if want := "crew: round 1 asks for another automated review; crew can't tell whether worker w1 is free, so crew tick sends it once it can: " + b.says + "\n"; out != want {
+			if want := "crew: round 1 asks for another automated review; crew can't tell whether worker w1 is free, so it sent nothing: " + b.says + ". 'crew followup 001-task' sends it\n"; out != want {
 				t.Errorf("review said %q, want %q", out, want)
 			}
 			f.sessionsLeftAlone(t)
 			if st, rounds, sent := task.Status(), task.Get("review_rounds"), task.Get("last_round_sent"); st != PROpen || rounds != "1" || sent != "" {
 				t.Errorf("status %s, review_rounds %q, last_round_sent %q; want pr-open, 1 and none", st, rounds, sent)
+			}
+		})
+	}
+}
+
+// A driven task's round waits for its driver: a session started for it would work
+// beside the driver's call.
+func TestSendBackAndReviewLeaveADrivenTasksRoundToItsDriver(t *testing.T) {
+	for name, c := range map[string]struct {
+		args []string
+		what string
+	}{
+		"send-back": {[]string{"send-back", testTask, "Split the migration out."}, "round 1 passes your words on"},
+		"review":    {[]string{"review", testTask}, "round 1 asks for another automated review"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task := withUser(t)
+			f.fakes.gh.Login = "me"
+
+			out, err := runCrew(t, f.Crew, c.args...)
+			if want := c.what + "; crew tick starts the driver that takes it on\n"; err != nil || !strings.HasSuffix(out, want) {
+				t.Errorf("crew %s said %q, %v; want %q", name, out, err, want)
+			}
+			f.sessionsLeftAlone(t)
+			if oldest, newest := roundsNotTakenUp(recordsAfter(t, task, 0)); oldest != 1 || newest != 1 {
+				t.Errorf("rounds %d to %d wait for the driver, want round 1", oldest, newest)
 			}
 		})
 	}

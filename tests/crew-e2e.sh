@@ -1460,7 +1460,7 @@ echo CLOSED >"$HOME/gh-pr-state"; crew sync >/dev/null 2>&1; rounds13=$(crew get
 check "crew review refuses a task in flight whose PR was closed unmerged" '[[ $(crew get 13 pr_state) == closed && $(crew get 13 status) == pr-open ]] && ! crew review 13 2>/dev/null && [[ $(crew get 13 review_rounds) == "$rounds13" ]]'
 echo OPEN >"$HOME/gh-pr-state"; crew sync >/dev/null 2>&1
 out=$(crew review 13 2>/dev/null)
-check "crew review appends a round holding only the request, and leaves it for a busy worker" '[[ $(round "$F13" 7) == "- [ ] Automated review requested (crew review)" && $out == *"crew tick sends it once worker"* && $(crew get 13 last_round_sent) == 5 && $(resumes) == "$n" ]]'
+check "crew review appends a round holding only the request, and leaves it for a busy worker" '[[ $(round "$F13" 7) == "- [ ] Automated review requested (crew review)" && $out == *"sends it once it'"'"'s free"* && $(crew get 13 last_round_sent) == 5 && $(resumes) == "$n" ]]'
 setstate "done" null; crew followup 13 >/dev/null 2>&1
 check "the request goes with the round before it" '[[ $(crew get 13 last_round_sent) == 7 && $(resumes) == $((n + 1)) ]]'
 hand_over 13; setstate "done" null; crew set 13 auto_review no
@@ -3312,8 +3312,8 @@ check "while paused, crew goal followup holds back with exit 4, keeping interrup
 check "and they change nothing in the ledger and start no session" '[[ $(git -C "$L" rev-parse @) == "$head" && -z $(git -C "$L" status --porcelain -- projects) && $(launches) == "$n" ]]'
 rounds=$(crew get "$PI" review_rounds)
 out=$(crew review "$PI" 2>&1); st=$?
-check "while paused, crew review records the round and says it goes out after crew resume" \
-  '((st == 0)) && [[ $out == *"is paused, so crew tick sends it once '"'"'crew resume --project $PJ'"'"'"* && $(crew get "$PI" review_rounds) == $((rounds + 1)) && $(launches) == "$n" ]]'
+check "while paused, crew review records the round and says it waits for crew resume" \
+  '((st == 0)) && [[ $out == *"is paused, so it waits until '"'"'crew resume --project $PJ'"'"'"* && $(crew get "$PI" review_rounds) == $((rounds + 1)) && $(launches) == "$n" ]]'
 out=$(crew gardener --project "$PJ" 2>&1)
 check "crew gardener skips a paused project" '[[ $out == "$PJ: paused; skipped" && $(launches) == "$n" ]]'
 setstate "done" null; n=$(launches)
