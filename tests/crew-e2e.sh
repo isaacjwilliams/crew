@@ -693,8 +693,8 @@ check "in a terminal, status --plain prints the text and exits" '[[ $plain == "w
 (sleep 3; printf q) | timeout 30 script -qec "crew status" /dev/null >"$HOME/live-status.out" 2>&1; live=$?
 check "in a terminal, status opens the live view, which q quits, and it writes nothing" \
   '[[ $live == 0 && $(<"$HOME/live-status.out") == *"q quit"* && $(git -C "$L" status --porcelain; git -C "$L" rev-parse HEAD) == "$before" ]]'
-check "on a machine that doesn't run the crew, the merge check says the worker's call can't be seen there" \
-  '[[ $(CREW_HOST=laptop crew status | grep "^  001-saved-search-filters ") == *" not yet: call can'"'"'t be seen from this machine  high"* ]]'
+check "on a machine that doesn't run the crew, the merge check says the worker can't be seen there" \
+  '[[ $(CREW_HOST=laptop crew status | grep "^  001-saved-search-filters ") == *" not yet: worker can'"'"'t be seen from this machine  high"* ]]'
 touch "$HOME/agents-fail"; a=$(merge_note); rm "$HOME/agents-fail"
 check "the merge check doesn't go by claude agents, so it says can merge while that fails" '[[ $a == *"  can merge  high"* ]]'
 touch "$HOME/gh-pr-view-fails"; a=$(merge_note); rm "$HOME/gh-pr-view-fails"

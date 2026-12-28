@@ -135,7 +135,7 @@ func (s *statusView) mergeCheck(t Task, call taskCall) *mergeCheck {
 		// view keeps going, so it shows this rather than refusing.
 		{reviewsUnread != nil, forUser(fmt.Sprint("automated reviews: ", reviewsUnread), "reviews?")},
 		{securityUnread != nil, forUser(fmt.Sprint("security review: ", securityUnread), "security review?")},
-		{unseen, stripOnly(callUnseenHere)},
+		{unseen, stripOnly("worker can't be seen from this machine")},
 	} {
 		if c.holds {
 			m.InTheWay = append(m.InTheWay, c.reason)
