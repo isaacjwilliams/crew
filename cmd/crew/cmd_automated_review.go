@@ -9,8 +9,9 @@ import (
 
 // These commands record an automated review and its findings. The review's text
 // goes in the task file under the numbers they print. Each writes one record,
-// refusing a value crew doesn't know, and neither touches the task file. The worker records each finding's
-// outcome, and the user's decision on one, the same way, with
+// refusing a value crew doesn't know, and neither touches the task file. The
+// worker records each finding's outcome, and the user's decision on one, the
+// same way, with
 // crew outcome and crew user-decided, which find the finding through
 // findingRecord below. crew decides from these records alone
 // (Task.AutomatedReviews): the text keeps the reviewers' reasoning for people
@@ -39,9 +40,8 @@ to record it again`,
 // under.
 //
 // N is one past the newest review, or the newest review's own number while
-// none of its findings has an outcome recorded: a skill that stopped partway
-// through its step 8 runs it again from the start, so that review is recorded
-// anew, and the record it replaces no longer counts, nor do its findings.
+// none of its findings has an outcome recorded: a caller that stopped partway
+// through recording it starts again, so that review is recorded anew, and the record it replaces no longer counts, nor do its findings.
 func cmdAutomatedReview(c *Crew, args []string) error {
 	const use = "crew automated-review TASK N FROM..HEAD --fork SHA --reviewers claude[,codex] [--failed NAME[,NAME]] --findings K"
 	var fork, ran, failed, count string
@@ -85,8 +85,8 @@ func cmdAutomatedReview(c *Crew, args []string) error {
 	if newest != nil {
 		n = newest.AutomatedReview().Number
 	}
-	// The worker hasn't acted on any of the newest review's findings, so the
-	// skill may record it again.
+	// The worker hasn't acted on any of the newest review's findings, so it
+	// may be recorded again.
 	anew := newest != nil && !newest.actedOn()
 	switch {
 	case review.Number == n+1 && newest != nil && !newest.whole():
