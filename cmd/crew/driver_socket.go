@@ -380,7 +380,7 @@ func (g givenOrder) reply(within time.Duration) (did string, err error) {
 		err = <-read
 	}
 	if errors.Is(err, os.ErrDeadlineExceeded) {
-		return "", fail("%s's driver hasn't done what it was told to within %s: it's stuck, or still busy with something else", g.task.ID(), plainDuration(int(within.Seconds())))
+		return "", fail("%s's driver hasn't done what it was told to within %s: it's stuck, or still busy with something else", g.task.ID(), plainDuration(within))
 	}
 	if err != nil {
 		return "", fail("crew can't tell what was done: %s's driver exited before it said. Look at where the task is before you try again", g.task.ID())

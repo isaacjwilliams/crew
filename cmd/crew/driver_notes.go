@@ -109,10 +109,7 @@ func mayHaveReached(records []Record, note Record) bool {
 // A workersCall is a call of the worker's that runs now, and the notes it was given
 // that it hasn't taken in yet, as far as crew has recorded.
 type workersCall struct {
-	id string
-	// input is where a note can be sent into the call. It's nil when another driver
-	// started it, since the call's input closed with that driver.
-	input agent.Call
+	id    string
 	given []givenNote
 }
 
@@ -122,14 +119,13 @@ type givenNote struct {
 	message string // the message's ID, or "" for one in the prompt
 }
 
-// newWorkersCall is the call on record as call, which runs with input, or nil when
-// it's a side call.
-func newWorkersCall(call Record, input agent.Call) *workersCall {
+// newWorkersCall is the call on record as call, or nil when it's a side call.
+func newWorkersCall(call Record) *workersCall {
 	called := call.Called()
 	if !called.Worker {
 		return nil
 	}
-	running := &workersCall{id: call.ID, input: input}
+	running := &workersCall{id: call.ID}
 	for _, id := range called.Notes {
 		running.given = append(running.given, givenNote{id: id})
 	}
@@ -143,7 +139,7 @@ func (d driver) sendNote(note string) (did string, err error) {
 	if err != nil {
 		return "", notSent(note, err)
 	}
-	message, err := d.workersCall.input.Send(noteTold(note))
+	message, err := d.running.Send(noteTold(note))
 	if err != nil {
 		return d.noteWaits(fmt.Sprintf("crew couldn't send it into the call that runs (%v)", err)), nil
 	}

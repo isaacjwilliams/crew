@@ -141,7 +141,7 @@ func (c *Crew) confirmUpgrade(projects []*Project, next string, merged, yes bool
 		if len(busy) == 0 {
 			fmt.Println("No sessions are working.")
 		} else {
-			fmt.Printf("Working now: %s. They'll be asked to wrap up, and stopped after up to %s.\n", labels(busy), plainDuration(wait))
+			fmt.Printf("Working now: %s. They'll be asked to wrap up, and stopped after up to %s.\n", labels(busy), plainDuration(time.Duration(wait)*time.Second))
 		}
 	}
 	fmt.Println("Workers and goal leads whose instructions changed start fresh when they next have work. Your own leads will tell you if they need restarting.")

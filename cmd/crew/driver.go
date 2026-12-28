@@ -34,7 +34,9 @@ type driver struct {
 	// so it's gone once they return.
 	workersCall *workersCall
 	// running is the call this driver runs now, the worker's or a side call, or nil while
-	// it runs none. run sets it in its own copy, as it does workersCall.
+	// it runs none, as while it waits for a call that another driver left: that one's
+	// input closed with its driver, so nothing can be sent into it. run sets it in its own
+	// copy, as it does workersCall.
 	running *runningCall
 	// quits says that crew stops running on this host, so the driver ends the call it
 	// picks up. endLeftCall sets it in its own copy.

@@ -132,8 +132,8 @@ func stoppedByUser() *CallEnded {
 	return &CallEnded{Outcome: callStopped, Why: "the user stopped the task"}
 }
 
-// cutByPause is how a call ends that a pause cut short: its Outcome and Why alone. It
-// fails when the project isn't paused, or no longer is.
+// cutByPause is pausedCall, for the task's project. It fails when the project isn't
+// paused, or no longer is.
 func (d driver) cutByPause() (*CallEnded, error) {
 	p, err := d.ledgerProject(d.task.Project())
 	if err != nil {
@@ -145,7 +145,7 @@ func (d driver) cutByPause() (*CallEnded, error) {
 	return pausedCall(), nil
 }
 
-// pausedCall is what cutByPause gives a call of a paused project.
+// pausedCall is how a call ends that a pause cut short: its Outcome and Why alone.
 func pausedCall() *CallEnded {
 	return &CallEnded{Outcome: callCutShort, Why: "the project is paused"}
 }
@@ -189,7 +189,7 @@ func (d driver) awaitCall(p taskPlace, spec agent.Spec, said *callOutput) (endRe
 	_, stoppedBefore := p.step.(worker.Stopped)
 	// No note can be sent into a call another driver left, and none it takes in goes on
 	// record: what it took in before that driver died is unknown.
-	d.workersCall = newWorkersCall(*p.open, nil)
+	d.workersCall = newWorkersCall(*p.open)
 	for noted := false; ; d.inbox.sleepUntilOrdered(lookEvery) {
 		// Listed before the read, so the output of a call that's gone is read whole.
 		running, listErr := callGroupRunning(spec.Group)

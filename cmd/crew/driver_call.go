@@ -256,8 +256,8 @@ var endCallGroup = proc.Group.End
 // and says how it ended (reading.end), with what crew takes from its return. It records
 // each note the call takes in (recordTaken). Once the task is over, it ends the call
 // without waiting for it to return (endIfOver). Once the user stops the task, it
-// interrupts the call and ends it (heedOrders), and what the call returned is dropped. So
-// it does for a pause, which has the call wrap up first, and when it's told to quit. A
+// interrupts the call and ends it (heedOrders), and what the call returned is dropped. A
+// pause and an order to quit end it the same way, and a pause has it wrap up first. A
 // call that can't start has ended too: it failed. run fails only when crew can't read
 // what the call did, can't record a note it took in, or can't end it: the next driver
 // then picks the call up.
@@ -266,10 +266,10 @@ func (d driver) run(called Record, spec agent.Spec, read reading) (CallEnded, re
 	if err != nil {
 		return CallEnded{Outcome: callFailed, Why: "it didn't start: " + err.Error()}, returned{}, nil
 	}
-	d.workersCall = newWorkersCall(called, call)
+	d.workersCall = newWorkersCall(called)
 	d.running = &runningCall{Call: call}
 	var cut *CallEnded     // once crew has a reason to end the call
-	var stop *interruption // and then
+	var stop *interruption // the interrupt of the call, once cut has had crew send it
 	var endErr error
 	said, crash, err := lastReturn(d.agent, call, spec, nil, func(said *callOutput) error {
 		if endErr = d.endIfOver(spec.Group); endErr != nil {

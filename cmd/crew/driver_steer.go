@@ -129,8 +129,8 @@ func (d driver) carryOutOrders() (acted bool) {
 // then goes on, and carries the order out before its next call.
 //
 // A stop holds the task at its step. A pause and an order to quit leave it there, so the
-// step's call runs again after crew resume, or on the next host. Before a pause comes an
-// order to have the call wrap up, which a call that takes messages is sent.
+// step's call runs again after crew resume, or on the next host. A pause first sends an
+// order to wrap up, and heedOrders sends the running call a message that says so.
 //
 // A note goes into the worker's own call, when that can take one.
 // A note now is a stop too while the worker's own call runs. Its note goes on record
@@ -149,7 +149,7 @@ func (d driver) heedOrders(done func() bool) (cut *CallEnded) {
 			d.inbox.answerNext(d.tellToWrapUp())
 			continue
 		}
-		if o.Do == doNote && d.workersCall != nil && d.workersCall.input != nil && !done() {
+		if o.Do == doNote && d.workersCall != nil && d.running != nil && !done() {
 			d.inbox.answerNext(d.sendNote(o.Note))
 			continue
 		}

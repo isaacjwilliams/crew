@@ -294,7 +294,7 @@ func (c *Crew) pauseSessions(projects []*Project, busy []session, by string, wai
 	if len(busy) == 0 {
 		return nil
 	}
-	fmt.Printf("waiting up to %s for %d session(s) to wrap up: %s\n", plainDuration(int(wait.Seconds())), len(busy), labels(busy))
+	fmt.Printf("waiting up to %s for %d session(s) to wrap up: %s\n", plainDuration(wait), len(busy), labels(busy))
 	left := c.waitForTurnsToEnd(busy, wait)
 	return c.stopSessions(left, "stopped by "+by+" before it ended its turn")
 }
@@ -433,9 +433,10 @@ func (c *Crew) endBackgroundWork(closed []session) error {
 	return nil
 }
 
-// plainDuration is a number of seconds as a person says it: "3 minutes", or
+// plainDuration is d, in whole seconds, as a person says it: "3 minutes", or
 // "45 seconds" when it isn't whole minutes.
-func plainDuration(secs int) string {
+func plainDuration(d time.Duration) string {
+	secs := int(d.Seconds())
 	n, unit := secs, "second"
 	if secs >= 60 && secs%60 == 0 {
 		n, unit = secs/60, "minute"

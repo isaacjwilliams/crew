@@ -71,8 +71,11 @@ func (c *Crew) driverRuns(t Task) (bool, error) {
 func (c *Crew) waitForDriver(t Task, within time.Duration, callOff func() bool) (exited bool, err error) {
 	for deadline := time.Now().Add(within); ; time.Sleep(readEvery) {
 		runs, err := c.driverRuns(t)
-		if err != nil || !runs {
-			return err == nil, err
+		if err != nil {
+			return false, err
+		}
+		if !runs {
+			return true, nil
 		}
 		if callOff() || time.Now().After(deadline) {
 			return false, nil
@@ -112,7 +115,7 @@ func (c *Crew) endCall(t Task, a agent.Agent, do string, callOff func() bool) er
 	fmt.Println(did)
 	exited, err := c.waitForDriver(t, driverEndsWithin, callOff)
 	if err == nil && !exited && !callOff() {
-		err = fail("%s's driver hasn't exited, %s after it ended its call", t.ID(), driverEndsWithin)
+		err = fail("%s's driver hasn't exited, %s after it ended its call", t.ID(), plainDuration(driverEndsWithin))
 	}
 	return err
 }
@@ -128,7 +131,7 @@ func (c *Crew) pauseCalls(projects []*Project, wrapUp time.Duration) error {
 	// The pause keeps any other call from starting, so these are all there will be.
 	tasks, cantTell := c.tasksAtWork(names)
 	if len(tasks) > 0 && wrapUp > 0 {
-		fmt.Printf("waiting up to %s for the calls of %d task(s) to wrap up: %s\n", plainDuration(int(wrapUp.Seconds())), len(tasks), taskIDs(tasks))
+		fmt.Printf("waiting up to %s for the calls of %d task(s) to wrap up: %s\n", plainDuration(wrapUp), len(tasks), taskIDs(tasks))
 	}
 	return errors.Join(cantTell, c.endCalls(tasks, func(c *Crew, p *Project, t Task, a agent.Agent) error {
 		resumed := func() bool { return !p.Paused() }
@@ -141,16 +144,14 @@ func (c *Crew) pauseCalls(projects []*Project, wrapUp time.Duration) error {
 				return err
 			}
 		}
-		var err error
 		if !resumed() {
-			err = c.endCall(t, a, doPause, resumed)
+			// The driver refuses to end a call for a pause that's over.
+			if err := c.endCall(t, a, doPause, resumed); !resumed() {
+				return err
+			}
 		}
-		// The driver refuses to end a call for a pause that's over.
-		if resumed() {
-			fmt.Printf("%s was resumed; %s goes on\n", p.Name, t.ID())
-			return nil
-		}
-		return err
+		fmt.Printf("%s was resumed; %s goes on\n", p.Name, t.ID())
+		return nil
 	}))
 }
 

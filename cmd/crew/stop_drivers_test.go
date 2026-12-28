@@ -244,14 +244,8 @@ func TestPauseFailsWhenADriverNeverAnswers(t *testing.T) {
 	within := driverEndsWithin
 	driverEndsWithin = time.Second
 	t.Cleanup(func() { driverEndsWithin = within })
-	stuck, err := f.driverLock(task)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer stuck.Close()
-	if _, err := (driver{Crew: f.Crew, task: task}).listen(); err != nil {
-		t.Fatal(err)
-	}
+	f.holdDriverLock(t, task)
+	driver{Crew: f.Crew, task: task}.mustListen(t)
 	paused := make(chan error, 1)
 	go func() { paused <- pauses(t, false)(f.Crew) }()
 	select {
