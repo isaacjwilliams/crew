@@ -638,11 +638,10 @@ func TestTickGoesOnThroughAnOutage(t *testing.T) {
 			drivers := recordSteps(t)
 			said := watchTerminal(t)
 			_, err := f.tickEnded(t)
-			out := said()
-			if err != nil {
-				out += err.Error()
+			if err == nil { // crew status shows that the tick is failing by this
+				t.Fatal("the tick succeeds, want it to fail once it has done the rest")
 			}
-			if !strings.Contains(out, c.says) {
+			if out := said() + err.Error(); !strings.Contains(out, c.says) {
 				t.Errorf("the tick says\n%s\nwant it to say %q", out, c.says)
 			}
 			waitUntil(t, "both drivers start", func() bool { return len(drivers()) == 2 })

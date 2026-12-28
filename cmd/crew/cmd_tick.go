@@ -84,7 +84,8 @@ func cmdTick(c *Crew, args []string) error {
 	if err := c.requireHost(); err != nil {
 		return err
 	}
-	// Without GitHub, the tick goes on with everything that doesn't need it.
+	// Without GitHub, the tick goes on with everything that doesn't need it, and then
+	// fails, as it does for a sync that failed.
 	_, noGitHub := c.ghLogin()
 	if noGitHub != nil {
 		warn("this tick reads no PR's comments, checks or conflicts: %v", noGitHub)
@@ -120,7 +121,7 @@ func cmdTick(c *Crew, args []string) error {
 	if !synced {
 		return fail("%s", cmp.Or(syncFailed, "crew sync failed"))
 	}
-	return nil
+	return noGitHub
 }
 
 // tickProjects is the tick's pass over the projects in scope ("" for every
