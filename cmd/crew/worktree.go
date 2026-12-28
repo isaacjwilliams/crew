@@ -169,7 +169,7 @@ const (
 //
 // An existing worktree whose path the task file doesn't record yet (dispatch
 // records it only after this succeeds) is left from a dispatch cut short while
-// creating it, where Worktrunk's setup hooks may not have finished, so it's
+// creating it, so its checkout or Worktrunk's hooks may be unfinished, and it's
 // refused. Run it without the ledger lock: Worktrunk hooks can take minutes.
 func (c *Crew) setupWorktree(p *Project, t Task, wt, branch, base string, out io.Writer) (from worktreeFrom, startSHA string, err error) {
 	repo := p.Repo()
