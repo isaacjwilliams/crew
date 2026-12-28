@@ -285,6 +285,24 @@ func TestDriverPushesOnceOriginTakesPushes(t *testing.T) {
 	}
 }
 
+// A driver that runs several steps on end pushes what each one made once origin takes
+// pushes again, by the end of the step under way.
+func TestDriverPushesBetweenItsSteps(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.enter(t, implemented(t, f.task(t)), worker.Observing{})
+	f.set(t, task, "base_sha", f.tipOf(t, "main"))
+	wt := gitRepo{t, task.Worktree()}
+	made := wt.commit("unpushed", "a.txt", "a")
+	cutOff(wt)
+	atNext := ""
+	f.driveTurns(t, task, takingTurns(t,
+		func() string { f.reconnect(wt); return foundOne }, // to a step with no base check, which would push too
+		func() string { atNext = f.originsBranch(t); return `{"result":{}}` }))
+	if atNext != made {
+		t.Errorf("as the driver's next step runs, origin's branch is at %q, want the commit it lacked, %s", atNext, made)
+	}
+}
+
 // GitHub deletes a PR's branch when it merges. crew never pushes that branch again, though
 // it may not have recorded the merge.
 func TestADeletedBranchIsNotBroughtBack(t *testing.T) {

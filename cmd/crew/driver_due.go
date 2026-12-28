@@ -106,38 +106,54 @@ func (c *Crew) driverRuns(t Task) (bool, error) {
 	return flocked(c.driverLockPath(t))
 }
 
-// driverDue says whether a driver of t, a driven task, has something to do (nextWork)
-// that nothing holds back. One that would fail is due, as when the task's old session is
-// still mid-turn (closeOldSession): drive.log then says why. But one that can't read the
-// place of a task that's over has nothing left to do: crew cleanup needs no driver for it.
-//
-// Nothing holds picking up an open call, or the last move of a task that's over. A pause
-// and a stop hold everything else, and a usage limit only what leads to a call.
-//
-// A driver also makes a worktree that's missing here, on the way to other work. That
-// alone starts none, even for a task with the user whose branch has commits to push.
+// driverDue says whether a driver of t, a driven task, has something to do: work that
+// nothing holds back (nextWork, heldBack), or commits to push, which nothing holds. One
+// that would fail is due, as when the task's old session is still mid-turn
+// (closeOldSession): drive.log then says why. But one that can't read the place of a task
+// that's over has nothing left to do: crew cleanup needs no driver for it.
 func (c *Crew) driverDue(p *Project, idx Branches, t Task) bool {
 	d := driver{Crew: c, task: t}
 	at, err := d.current()
 	if err != nil {
 		return !t.Status().Finished()
 	}
-	next, err := d.nextWork(p, idx, at)
-	_, stopped := at.step.(worker.Stopped)
-	switch {
-	case next.kind == pickUpCall, next.kind == endTask:
-		return true
-	case stopped, p.Paused():
-		return false
-	case err != nil:
-		return true
-	case next.kind == nothingNext:
-		return false
-	case !next.leadsToCall(at):
+	if d.hasWorkToPush(p, at) {
 		return true
 	}
-	_, held := onlyWaits(c.heldByLimit(p.Name))
-	return !held
+	next, err := d.nextWork(p, idx, at)
+	if err != nil {
+		return stoppedOrPaused(p, at) == nil
+	}
+	_, held := onlyWaits(d.heldBack(p, at, next))
+	return next.kind != nothingNext && !held
+}
+
+// heldBack is the wait for what holds next back, or the error that keeps crew from
+// telling. It's nil when nothing does.
+//
+// Nothing holds picking up an open call, or the last move of a task that's over. A pause
+// and a stop hold everything else, and a usage limit only what leads to a call.
+func (d driver) heldBack(p *Project, at taskPlace, next driverWork) error {
+	switch next.kind {
+	case nothingNext, pickUpCall, endTask:
+		return nil
+	}
+	if held := stoppedOrPaused(p, at); held != nil {
+		return held
+	}
+	if next.leadsToCall(at) {
+		return d.heldByLimit(p.Name)
+	}
+	return nil
+}
+
+// stoppedOrPaused is the wait for a stop of the task at at, or for a pause of its
+// project p. It's nil when there's neither.
+func stoppedOrPaused(p *Project, at taskPlace) error {
+	if _, stopped := at.step.(worker.Stopped); stopped {
+		return wait{"crew release", "the task is stopped"}
+	}
+	return pauseWait(p)
 }
 
 // leadsToCall says whether the work ends at a step that makes a call, with the call still
