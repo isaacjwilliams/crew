@@ -178,6 +178,19 @@ func TestEvidenceIsPushedThroughAConflict(t *testing.T) {
 	}
 }
 
+// A commit someone took out of the evidence repo, to remove a secret say, stays out.
+func TestEvidenceTakenOutOfTheRepoStaysOut(t *testing.T) {
+	e := newEvidenceTest(t)
+	first := gitOut(t, e.remote, "rev-parse", "main")
+	e.links(t, "secret.png", "secret")
+	gitOut(t, e.remote, "update-ref", "refs/heads/main", first)
+
+	opens(t, e.remote, e.links(t, "shot.png", "PNG"), "PNG")
+	if got := gitOut(t, e.remote, "log", "--format=%s", "main"); got != testTask+": shot.png\nfirst" {
+		t.Errorf("the evidence repo's main has the commits\n%s\nwant the one taken out to stay out", got)
+	}
+}
+
 // Another command that waits for the evidence repo doesn't keep crew evidence from its
 // commit, which a later push sends.
 func TestEvidencePublishesWhileAnotherCommandWaitsForTheRepo(t *testing.T) {

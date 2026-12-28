@@ -133,8 +133,12 @@ func (t *evidenceTalk) fetch() error {
 	if err := asksRemote(t.clone, "origin"); err != nil {
 		return originWait(err.Error())
 	}
+	sent := sentCommit(t.clone)
 	if out, err := t.ask("fetch", "--quiet", "--prune", "origin"); err != nil {
 		return waitOn(out, err)
+	}
+	if err := t.followOrigin(sent); err != nil {
+		return err
 	}
 	if out, err := t.ask("remote", "set-head", "origin", "--auto"); err == nil {
 		return nil
@@ -148,6 +152,35 @@ func (t *evidenceTalk) fetch() error {
 		return originWait(err.Error()) // it went out of reach since the fetch
 	}
 	return fail("couldn't find the default branch of the evidence repo %s; try again", clonedFrom(t.clone))
+}
+
+// sentCommit is the commit clone's branch is at, or "" while the evidence repo lacks any
+// commit of the clone's. It reads the commit first: one that crew evidence adds meanwhile
+// then counts as unsent.
+func sentCommit(clone string) string {
+	at, _ := git(clone, "rev-parse", "-q", "--verify", "HEAD")
+	if unsent, err := unsentEvidence(clone); err != nil || unsent {
+		return ""
+	}
+	return at
+}
+
+// followOrigin brings the clone's branch to the evidence repo's default one, as just
+// fetched, if it's still at sent. Someone may have taken commits out of the repo, to remove
+// a secret say. Left on the clone's branch, they'd look unsent, and crew would push them
+// back.
+func (t *evidenceTalk) followOrigin(sent string) error {
+	lock, err := t.evidenceLock(t.project)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	origins := "refs/remotes/origin/" + defaultBranch(t.clone)
+	at, _ := git(t.clone, "rev-parse", "-q", "--verify", "HEAD")
+	if sent == "" || at != sent || !gitOK(t.clone, "rev-parse", "-q", "--verify", origins) {
+		return nil
+	}
+	return resetClone(t.clone, origins)
 }
 
 // fetchAndSend brings the evidence repo every commit the clone holds, starting from the repo's
@@ -191,7 +224,8 @@ func (t *evidenceTalk) send() error {
 // clone's, and returns the commit that holds both. It never rebases: links that crew
 // evidence has printed name the clone's commits. Where both changed one file, which a task
 // that moved between machines can do, the clone's stays. Each side's links still open its
-// own, since they name commits.
+// own, since they name commits. If someone took commits out of the repo while the clone had
+// some to send, the merge brings theirs back: the unsent ones are built on them.
 func (t *evidenceTalk) mergeFetched() (commit string, err error) {
 	lock, err := t.evidenceLock(t.project)
 	if err != nil {
