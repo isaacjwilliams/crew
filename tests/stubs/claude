@@ -99,16 +99,19 @@ starting() {
 
 # held_call: a call's work while $HOME/call-hold is present. It fails when crew interrupts the call.
 held_call() {
-  local line
+  local line="" part whole
   for _ in {1..300}; do
     [[ -f $HOME/call-hold ]] || return 0
-    if ! read -rt 0.1 line; then sleep 0.05; continue; fi
+    IFS= read -rt 0.1 part; whole=$?
+    line+=$part   # on a busy machine, read's time can run out partway through a line
+    if ((whole != 0)); then sleep 0.05; continue; fi
     case $(jq -r .type <<<"$line") in
       user)
         jq -r '"message \(.message.content)"' <<<"$line" >>"$HOME/claude-calls.log"
         jq -c --arg s "$session" '{type: "command_lifecycle", command_uuid: .uuid, state: "started", session_id: $s}' <<<"$line" ;;
       control_request) return 1 ;;
     esac
+    line=""
   done
 }
 
