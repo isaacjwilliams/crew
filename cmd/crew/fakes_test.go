@@ -1055,6 +1055,7 @@ type fakePR struct {
 	Body           string   // as gh pr create or the last `gh pr edit --body-file -` wrote it
 	Head           string   // the head commit's SHA
 	Failed         []string // the checks that finished red on the head
+	MergeCommit    string   // the commit it was merged as
 }
 
 func (g *fakeGH) run(args []string, dir string, stdin io.Reader, stdout, stderr io.Writer) (bool, error) {
@@ -1209,7 +1210,10 @@ func (pr fakePR) fields(names []string) map[string]any {
 	all := map[string]any{
 		"state": pr.State, "isDraft": pr.Draft, "reviewDecision": pr.ReviewDecision, "updatedAt": "2026-09-25T21:31:00Z",
 		"baseRefName": pr.Base, "statusCheckRollup": pr.checks(), "mergeable": pr.Mergeable, "mergeStateStatus": "CLEAN",
-		"headRefOid": pr.Head,
+		"headRefOid": pr.Head, "mergeCommit": nil,
+	}
+	if pr.MergeCommit != "" {
+		all["mergeCommit"] = map[string]any{"oid": pr.MergeCommit}
 	}
 	v := map[string]any{}
 	for _, n := range names {

@@ -90,3 +90,4 @@
 {"id":"a0000060","at":"2026-11-25T14:28:00Z","by":"crew drive","followed_up":{"note":"And the step.","call":"a000005e"}}
 {"id":"a0000061","at":"2026-11-25T14:29:00Z","by":"crew drive","round":{"number":4,"pr":"","notes":["a000005d","a0000060"]}}
 {"id":"a0000062","at":"2026-11-25T14:30:00Z","by":"crew drive","outcome":{"finding":"a0000038","kind":"fixed","commits":["abc1234000000000000000000000000000000000"],"in_tests":true,"verdict":"agree","severity":"must fix"}}
+{"id":"a0000063","at":"2026-11-25T14:31:00Z","by":"crew sync","status":{"to":"merged","commit":"7777777777777777777777777777777777777777"}}

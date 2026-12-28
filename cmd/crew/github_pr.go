@@ -23,7 +23,8 @@ type gitHubPR struct {
 	// MergeState is GitHub's verdict on merging it now: CLEAN, BEHIND (its base
 	// moved, and the branch rules want it up to date), BLOCKED (by a branch
 	// rule) and so on.
-	MergeState string
+	MergeState  string
+	MergeCommit string // the commit it was merged as, once it is
 }
 
 // A PR's Mergeable, as crew sync records it: GitHub says it conflicts with its
@@ -35,7 +36,7 @@ const (
 
 // readPR asks GitHub for the PR at url, within limit l.
 func (p *Project) readPR(url string, l limit) (gitHubPR, error) {
-	out, err := p.tools.output(p.gh("pr", "view", url, "--json", "state,isDraft,reviewDecision,updatedAt,baseRefName,statusCheckRollup,mergeable,mergeStateStatus"), l)
+	out, err := p.tools.output(p.gh("pr", "view", url, "--json", "state,isDraft,reviewDecision,updatedAt,baseRefName,statusCheckRollup,mergeable,mergeStateStatus,mergeCommit"), l)
 	if err != nil {
 		return gitHubPR{}, err
 	}
@@ -48,6 +49,9 @@ func (p *Project) readPR(url string, l limit) (gitHubPR, error) {
 		StatusCheckRollup []ciCheck `json:"statusCheckRollup"`
 		Mergeable         string    `json:"mergeable"`
 		MergeStateStatus  string    `json:"mergeStateStatus"`
+		MergeCommit       struct {
+			OID string `json:"oid"`
+		} `json:"mergeCommit"`
 	}
 	if err := json.Unmarshal(out, &v); err != nil {
 		return gitHubPR{}, err
@@ -61,7 +65,7 @@ func (p *Project) readPR(url string, l limit) (gitHubPR, error) {
 		mergeable = mergeableUnknown
 	}
 	return gitHubPR{URL: url, State: v.State, Draft: v.IsDraft, ReviewDecision: v.ReviewDecision, UpdatedAt: v.UpdatedAt,
-		Base: v.BaseRefName, CI: ci, Mergeable: mergeable, MergeState: v.MergeStateStatus}, nil
+		Base: v.BaseRefName, CI: ci, Mergeable: mergeable, MergeState: v.MergeStateStatus, MergeCommit: v.MergeCommit.OID}, nil
 }
 
 // editPRBody makes body the body of the PR at url. crew writes a PR's body
@@ -131,7 +135,7 @@ func (pr gitHubPR) noteMerge(t Task, by string) (bool, error) {
 	if pr.URL != t.PR() || pr.State != "MERGED" || t.Status() == Merged {
 		return false, nil
 	}
-	if err := t.SetStatus(Merged, by); err != nil {
+	if err := t.changeStatus(&StatusChanged{To: Merged, Commit: pr.MergeCommit}, by); err != nil {
 		return false, err
 	}
 	t.Touch()

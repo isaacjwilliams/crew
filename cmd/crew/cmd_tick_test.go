@@ -599,6 +599,38 @@ func TestTickGoesOnThroughAnOutage(t *testing.T) {
 	}
 }
 
+// A task whose dependency merged while origin was out of reach waits for the merge, and
+// the tick says why. The first tick that can fetch it starts the task on it.
+func TestTickStartsATaskOnItsDependencysMergeOnceOriginAnswers(t *testing.T) {
+	f := newTestCrew(t, "git")
+	child := dependingOnTask(t, f)
+	f.pushFromElsewhere(t, "main", "merged.go", "package a\n")
+	pr := prOpen()
+	pr.State, pr.MergeCommit = "MERGED", f.tipOf(t, "main")
+	f.fakes.gh.PRs = []fakePR{pr}
+	needed, err := f.resolveTask(testTask)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.set(t, needed, "pr", testPR)
+	repo := gitRepo{t, f.repo}
+	cutOff(repo)
+
+	drivers := recordSteps(t)
+	said := watchTerminal(t)
+	f.tick(t)
+	if out, want := said(), "002-child: dispatch held back: 002-child needs 001-task, whose merge isn't on origin/main as crew last fetched it, and crew couldn't fetch it now"; !strings.Contains(out, want) {
+		t.Errorf("the tick says\n%s\nwant it to say %q", out, want)
+	}
+	wantNotBegun(t, child)
+	f.reconnect(repo)
+	f.tick(t)
+	waitUntil(t, "the task's driver starts", func() bool { return slices.Contains(drivers(), "drive "+child.Path) })
+	if got := child.Get("base_sha"); got != pr.MergeCommit {
+		t.Errorf("the task starts at %s, want the merge, %s", got, pr.MergeCommit)
+	}
+}
+
 // A question on a task that's with the user, from a red CI round past the limit
 // say, waits on the user beside its PR: the task stays pr-open, and no tick tries
 // to set another status.

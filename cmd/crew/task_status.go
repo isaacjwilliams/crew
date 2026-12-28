@@ -96,6 +96,12 @@ const statusLogged = "status → "
 // No command writes a finished task's review rounds, so before it finishes,
 // any round a stopped run recorded is written.
 func (t Task) SetStatus(s Status, by string) error {
+	return t.changeStatus(&StatusChanged{To: s}, by)
+}
+
+// changeStatus is SetStatus for a change that says more than the status.
+func (t Task) changeStatus(change *StatusChanged, by string) error {
+	s := change.To
 	if t.Status() == s {
 		return nil
 	}
@@ -109,7 +115,7 @@ func (t Task) SetStatus(s Status, by string) error {
 		return err
 	}
 	r := newRecord(by, records)
-	r.Payload = &StatusChanged{To: s}
+	r.Payload = change
 	if err := t.AddRecords(r); err != nil {
 		return err
 	}

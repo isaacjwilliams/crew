@@ -180,14 +180,15 @@ func TestDispatchNeedsOnlyTheHandOverOfATaskFurtherDownItsStack(t *testing.T) {
 
 // dependingOnTask is stackedOnTask's pair, with the child only depending on the
 // parent, which has handed over.
-func dependingOnTask(t *testing.T, f testCrew) {
+func dependingOnTask(t *testing.T, f testCrew) (child Task) {
 	t.Helper()
-	child := stackedOnTask(t, f, PROpen)
+	child = stackedOnTask(t, f, PROpen)
 	for key, value := range map[string]string{"base": "main", "depends_on": "001-task"} {
 		if err := child.Set(key, value); err != nil {
 			t.Fatal(err)
 		}
 	}
+	return child
 }
 
 func TestDispatchHoldsADependentTaskBackThoughItsDependencyHasHandedOver(t *testing.T) {
@@ -242,6 +243,66 @@ func TestDispatchStartsAStackedTaskWhileOriginIsOutOfReach(t *testing.T) {
 	}
 	if got, want := (gitRepo{t, child.Worktree()}).git("rev-parse", "HEAD"), f.originsBranch(t); got != want {
 		t.Errorf("the child's branch starts at %s, want its parent's, %s", got, want)
+	}
+}
+
+// With origin out of reach, a task that needs a merged one starts only from a base that
+// holds the merge, as crew last fetched it. It waits otherwise, and changes nothing, so
+// that the next dispatch sees what this one saw.
+func TestDispatchWaitsForAMergeItsBaseLacks(t *testing.T) {
+	needs := map[string]func(t *testing.T, f testCrew) (child Task){
+		"depends on it": dependingOnTask,
+		"stacked on it": func(t *testing.T, f testCrew) Task { return stackedOnTask(t, f, PROpen) },
+	}
+	for name, c := range map[string]struct{ fetched, recorded, waits bool }{
+		"fetched before the merge":  {recorded: true, waits: true},
+		"fetched since the merge":   {fetched: true, recorded: true},
+		"no merge commit on record": {fetched: true, waits: true},
+	} {
+		for how, begin := range needs {
+			t.Run(how+", "+name, func(t *testing.T) {
+				f := newTestCrew(t, "git")
+				child := begin(t, f)
+				f.pushFromElsewhere(t, "main", "merged.go", "package a\n")
+				merge := &StatusChanged{To: Merged}
+				if c.recorded {
+					merge.Commit = f.tipOf(t, "main")
+				}
+				needed, err := f.resolveTask(testTask)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := needed.changeStatus(merge, "crew sync"); err != nil {
+					t.Fatal(err)
+				}
+				if c.fetched {
+					gitRepo{t, f.repo}.git("fetch", "-q", "origin")
+				}
+				cutOff(gitRepo{t, f.repo})
+				before := contents(t, child.Doc)
+
+				recordSteps(t)
+				err = cmdDispatch(f.Crew, []string{"002-child"})
+				f.unlock()
+				if !c.waits {
+					if err != nil {
+						t.Fatalf("dispatch = %v, want the task started", err)
+					}
+					if got, want := child.Get("base_sha"), f.tipOf(t, "main"); got != want {
+						t.Errorf("the task starts at %s, want the merge, %s", got, want)
+					}
+					return
+				}
+				var held *exitError
+				want := "002-child needs 001-task, whose merge isn't on origin/main as crew last fetched it, and crew couldn't fetch it now; leaving 002-child ready"
+				if !errors.As(err, &held) || held.code != exitNotYet || held.msg != want {
+					t.Errorf("dispatch = %v, want it held back: %s", err, want)
+				}
+				if after := contents(t, child.Doc); after != before {
+					t.Errorf("dispatch changed the task file to\n%s\nfrom\n%s", after, before)
+				}
+			})
+		}
 	}
 }
 

@@ -12,6 +12,9 @@ import (
 // the records of a task older than them from its Log.
 type StatusChanged struct {
 	To Status `json:"to"`
+	// Commit is the one GitHub merged the task's PR as, in full. Only a merge that crew
+	// learned of from GitHub has one.
+	Commit string `json:"commit,omitempty"`
 }
 
 func init() {
@@ -25,7 +28,20 @@ func (s *StatusChanged) check() error {
 	if !slices.Contains(taskStatuses, s.To) {
 		return fmt.Errorf("a status record needs a task's status, not %q", s.To)
 	}
+	if s.Commit != "" && s.To != Merged {
+		return fmt.Errorf("a status record names a commit only for a merge, not for %q", s.To)
+	}
 	return nil
+}
+
+// mergedAs is the commit that t's PR was merged as, or empty when t isn't merged or
+// its records name none.
+func mergedAs(t Task) string {
+	records, _ := t.Records()
+	if merge, ok := newest(records, func(r Record) bool { return r.StatusChanged() != nil }); ok {
+		return merge.StatusChanged().Commit
+	}
+	return ""
 }
 
 // lastChange is the newest change in a task's status history (StatusHistory)
