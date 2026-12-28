@@ -1,7 +1,5 @@
 package main
 
-import "flag"
-
 // These commands are for crew-e2e.sh alone: it builds this file into a crew of
 // its own, so no crew under test has them.
 //
@@ -49,15 +47,16 @@ func init() {
 		return nil
 	})
 	addCommand("resume-worker", func(c *Crew, args []string) error {
-		t, err := c.resolveTask(args[0])
+		const use = "crew resume-worker TASK [--fresh] [--note TEXT]"
+		var with followupWith
+		words, err := parseArgs(args, map[string]*string{"--note": &with.note}, map[string]*bool{"--fresh": &with.fresh}, use)
 		if err != nil {
 			return err
 		}
-		flags := flag.NewFlagSet("resume-worker", flag.ExitOnError)
-		var with followupWith
-		flags.BoolVar(&with.fresh, "fresh", false, "")
-		flags.StringVar(&with.note, "note", "", "")
-		flags.Parse(args[1:])
+		t, err := c.resolveTask(words[0])
+		if err != nil {
+			return err
+		}
 		_, err = c.followup(t, "crew followup", with)
 		return err
 	})
