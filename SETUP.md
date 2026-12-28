@@ -582,7 +582,7 @@ Codex runs read-only, with approvals off, on every call (`crew codex`), and with
 
 ### Review and send feedback
 
-Review in GitHub as you normally would: submit a review, or leave a PR comment. With the tick timer on (below), that's all: within a few minutes `crew tick` records your comments as "Round N" in the task and resumes the worker that wrote the PR, as soon as it's idle. Without the timer, tell the lead "I reviewed #42", or run `crew tick` yourself. These commands each record a round by hand, and the last two start its work at once:
+Review in GitHub as you normally would: submit a review, or leave a PR comment. With the tick timer on (below), that's all: within a few minutes `crew tick` records your comments as "Round N" in the task and resumes the worker that wrote the PR, as soon as it's idle. Without the timer, tell the lead "I reviewed #42", or run `crew tick` yourself. These commands each record a round by hand, and the last two start its work at once on a task that's handed over. A stopped task's round waits for its `crew release`:
 
 ```sh
 crew feedback '#42'    # YOUR new comments → "Round N"; collaborators' → Open questions, for you

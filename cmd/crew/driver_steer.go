@@ -112,11 +112,13 @@ func (c *Crew) startDriver(t Task) (started bool) {
 
 // needsDriver says whether o, once carried out with no driver running, leaves something
 // for one to do now. A plain note does only on a task that's handed over: on any other,
-// it waits for the worker's next call.
+// it waits for the worker's next call. A stopped task's round waits for its release.
 func (d driver) needsDriver(o order) bool {
 	switch o.Do {
-	case doRelease, doNow, doRound:
+	case doRelease, doNow:
 		return true
+	case doRound:
+		return !d.isStopped()
 	case doNote:
 		return d.isWithUser()
 	}
@@ -127,6 +129,13 @@ func (d driver) needsDriver(o order) bool {
 func (d driver) isWithUser() bool {
 	p, err := d.current()
 	return err == nil && p.withUser()
+}
+
+// isStopped says whether a stop holds the task.
+func (d driver) isStopped() bool {
+	p, err := d.current()
+	_, stopped := p.step.(worker.Stopped)
+	return err == nil && stopped
 }
 
 // carryOutOrders answers the orders in the driver's inbox, and says whether it did
@@ -234,9 +243,18 @@ func (d driver) carryOut(o order) (did string, err error) {
 	case doNow:
 		return d.noteNow(o.Note)
 	case doRound:
-		return "", nil // the driver reads the records again after any order it did
+		return d.takeRound()
 	}
 	return "", fail("%s's driver can't do %q", d.task.ID(), o.Do)
+}
+
+// takeRound says what comes of the task's new round. There's nothing to do for it here:
+// the driver reads the records again after any order it did.
+func (d driver) takeRound() (did string, err error) {
+	if d.isStopped() {
+		return fmt.Sprintf("the task is stopped, so it waits for 'crew release %s'", d.task.ID()), nil
+	}
+	return "its driver takes it on", nil
 }
 
 // stop holds the task at its next call until a release, unless heedOrders has held it

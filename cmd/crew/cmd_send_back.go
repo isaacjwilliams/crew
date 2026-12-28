@@ -21,7 +21,7 @@ a review round with your new PR comments`,
 // lead, with their words. The words are a note in a review round, beside the
 // user's PR comments crew feedback hasn't read yet, so the round holds what a
 // round of PR comments holds, and everything that reads rounds counts it the
-// same way. Its driver takes it on at once (sendRound).
+// same way. It doesn't wait for a crew tick (sendRound).
 func cmdSendBack(c *Crew, args []string) error {
 	for _, tool := range []string{"gh", "claude"} {
 		if err := c.tools.need(tool); err != nil {

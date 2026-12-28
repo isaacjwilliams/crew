@@ -496,13 +496,14 @@ func init() {
 		order:   160,
 		usage:   `crew review TASK`,
 		text: `Ask for another automated review of the task's open
-PR, as a review round of its own. It starts at once`,
+PR, as a review round of its own. It starts at once on a
+task that's handed over`,
 	})
 }
 
 // crew review TASK: asks for another automated review pass on the task's open PR. The
 // request is a review round, like the one the user's `crew review` comment on the PR
-// makes, but its driver takes it on at once (sendRound).
+// makes, but it doesn't wait for a crew tick (sendRound).
 func cmdReview(c *Crew, args []string) error {
 	if err := c.tools.need("claude"); err != nil {
 		return err
@@ -548,8 +549,9 @@ func cmdReview(c *Crew, args []string) error {
 
 // sendRound has the task's driver take on a round just written: it tells the one that
 // runs, which may be about to exit, or starts one. A paused project's round waits for
-// the first crew tick after the pause. A task with no step on record has no driver, so
-// nothing sends its round on: sendRound warns of that.
+// the first crew tick after the pause, and a stopped task's for its release. A task with
+// no step on record has no driver, so nothing sends its round on: sendRound warns of
+// that.
 // what says what the round is for, and starts the line sendRound prints:
 // "round 3 asks for another automated review".
 // Run it once the round is written, without the ledger lock.
@@ -563,11 +565,12 @@ func (c *Crew) sendRound(p *Project, t Task, what string) {
 		fmt.Printf("%s; %s is paused, so it waits until 'crew resume --project %s' lets the work go on\n", what, p.Name, p.Name)
 		return
 	}
-	if _, err := c.steer(t, nil, order{Do: doRound}); err != nil { // no agent: the order touches no call
+	did, err := c.steer(t, nil, order{Do: doRound}) // no agent: the order touches no call
+	if err != nil {
 		c.warn("%s, and waits for %s's next driver: %v", what, t.ID(), err)
 		return
 	}
-	fmt.Printf("%s; its driver takes it on now\n", what)
+	fmt.Printf("%s; %s\n", what, did)
 }
 
 // isReviewRequest: the comment's whole text is "crew review", in any case. Like
