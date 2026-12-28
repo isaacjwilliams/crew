@@ -67,8 +67,9 @@ const evidencePushTime = 5 * time.Minute
 // pushEvidence brings the evidence repo every commit p's clone of it holds, whichever task
 // they're of. That's the repo the clone came from: after EVIDENCE_REPO changes it's the old
 // one, until crew evidence puts a clone of the new one there. It asks the repo nothing when
-// there's nothing to push. When it can't push, it fails with a wait. It lets another command go on talking to the repo for up to lockWait,
-// and then talks to it for about as long as within.
+// there's nothing to push. It lets another command go on talking to the repo for up to
+// lockWait, and then talks to it for about as long as within. It fails with a wait when the
+// repo is out of reach, busy or refuses the push.
 func (c *Crew) pushEvidence(p *Project, lockWait, within time.Duration) error {
 	clone := evidenceClone(p)
 	if unsent, err := unsentEvidence(clone); err != nil || !unsent {
