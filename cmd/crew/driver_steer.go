@@ -47,15 +47,15 @@ func (c *Crew) steerFrom(arg string, o order) error {
 
 // steer has o carried out on t, and says what was done. The driver that runs t does
 // it. With none running, steer does it itself, holding the driver lock, and starts a
-// driver for a task it released, for one whose worker a note has to reach now, for one
-// that's handed over when it gets a note, and for one with a new round.
-// When a driver holds the lock but doesn't answer, steer does nothing. It refuses a
-// release and a note while the project is paused, since each is for a call to start.
+// driver when o leaves one something to do (needsDriver). When a driver holds the lock
+// but doesn't answer, steer does nothing. While the project is paused, it refuses an
+// order that asks for a call. A round isn't one of those: sendRound leaves it for after
+// the pause.
 func (c *Crew) steer(t Task, a agent.Agent, o order) (did string, err error) {
 	if (o.Do == doNote || o.Do == doNow) && o.Note == "" {
 		return "", fail("a note needs its text")
 	}
-	if o.Do == doRelease || o.Do == doNote || o.Do == doNow {
+	if o.asksForCall() {
 		p, err := c.loadProject(t.Project())
 		if err != nil {
 			return "", err
@@ -70,7 +70,7 @@ func (c *Crew) steer(t Task, a agent.Agent, o order) (did string, err error) {
 		if err == nil {
 			d := driver{Crew: c, task: t, agent: a} // no prompt: an order starts no call
 			did, err := d.carryOut(o)
-			starts := err == nil && (o.Do == doRelease || o.Do == doNow || o.Do == doRound || o.Do == doNote && d.isWithUser())
+			starts := err == nil && d.needsDriver(o)
 			held.Close() // before the new driver takes it
 			if starts {
 				c.startDriver(t)
@@ -103,6 +103,19 @@ func (c *Crew) startDriver(t Task) (started bool) {
 		return false
 	}
 	return true
+}
+
+// needsDriver says whether o, carried out with no driver running, leaves something for
+// one to do now. A plain note does only on a task that's handed over: on any other, it
+// waits for the worker's next call.
+func (d driver) needsDriver(o order) bool {
+	switch o.Do {
+	case doRelease, doNow, doRound:
+		return true
+	case doNote:
+		return d.isWithUser()
+	}
+	return false
 }
 
 // isWithUser says whether the task is handed over, and waits on the user.

@@ -20,7 +20,8 @@ func init() {
 		usage:   followupUsage,
 		text: `Send the task's worker a note: into the call it
 runs, or else with its next one. --now stops its
-call and starts it again with the note`,
+call and starts it again with the note, and has a
+stopped task go on`,
 	})
 }
 
@@ -50,11 +51,13 @@ func cmdFollowup(c *Crew, args []string) error {
 }
 
 // followupWith is what a followup's caller adds to what the task itself holds
-// (review rounds not yet sent, word of a pause).
+// (review rounds not yet sent, word of a pause). This and the rest of this file's
+// resume of a --bg worker aren't crew followup's: only crew nudge calls them, until
+// they go with the old worker path.
 type followupWith struct {
-	fresh   bool   // start a fresh worker rather than resume the last one
+	fresh   bool   // start a fresh worker rather than resume the last one (only tests)
 	stalled bool   // tell the worker its turn ended mid-task (crew nudge)
-	note    string // a note from the lead
+	note    string // a note from the lead (only tests)
 }
 
 // followup resumes a task's worker with the review rounds it hasn't been sent, a

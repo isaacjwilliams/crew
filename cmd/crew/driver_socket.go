@@ -33,6 +33,9 @@ type order struct {
 	Note string `json:"note,omitempty"` // for the worker, or "" for none
 }
 
+// asksForCall says whether the order is for a call to start, or to take a note in.
+func (o order) asksForCall() bool { return o.Do == doRelease || o.Do == doNote || o.Do == doNow }
+
 // stops says whether the order stops the call that runs. A note now stops only one of
 // the worker's own, as workerRuns says it is.
 func (o order) stops(workerRuns bool) bool { return o.Do == doStop || o.Do == doNow && workerRuns }

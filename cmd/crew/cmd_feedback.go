@@ -548,7 +548,8 @@ func cmdReview(c *Crew, args []string) error {
 
 // sendRound has the task's driver take on a round just written: it tells the one that
 // runs, which may be about to exit, or starts one. A paused project's round waits for
-// the first crew tick after the pause.
+// the first crew tick after the pause. A task with no step on record has no driver, so
+// nothing sends its round on: sendRound warns of that.
 // what says what the round is for, and starts the line sendRound prints:
 // "round 3 asks for another automated review".
 // Run it once the round is written, without the ledger lock.
@@ -556,7 +557,7 @@ func (c *Crew) sendRound(p *Project, t Task, what string) {
 	c.reportManyRounds(p, t)
 	switch {
 	case !t.stepStatus().driven:
-		c.warn("%s, but %s has no step on record, so it has no driver to take it on: its worker is a background session", what, t.ID())
+		c.warn("%s, but %s has no step on record, so it has no driver to take it on: the round is only on record", what, t.ID())
 		return
 	case p.Paused():
 		fmt.Printf("%s; %s is paused, so it waits until 'crew resume --project %s' lets the work go on\n", what, p.Name, p.Name)
