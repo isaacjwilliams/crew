@@ -57,10 +57,10 @@ func waitOn(out []byte, err error) wait { return originWait(whatGitSaid(string(o
 
 // syncWithOrigin brings crew's clone of the evidence repo, and the task's
 // branch when it's the driver's to move, level with origin, as far as it can.
-// The driver does this before its first step and whenever it exits, and in
-// between after it picks up a call, after it makes a missing worktree and before a
-// call settles a conflict. Whatever stops it, a wait or another error, holds up no
-// step: it goes in drive.log, and the next driver tries again.
+// The driver does this before its first step and whenever it exits. In between it does
+// it after each step that left something to push (pushNewWork), after it picks up a call,
+// and before a call settles a conflict. Whatever stops it, a wait or another error, holds up
+// no step: it goes in drive.log, and the next driver tries again.
 //
 // Until a conflict is settled, only the branch as crew found it goes to origin:
 // what a call has made of it since may be a resolution crew refused.
@@ -71,6 +71,29 @@ func (d driver) syncWithOrigin() {
 		d.noteWait("the branch isn't level with origin", d.syncBranch(unsettledConflict(p.step)))
 	}
 	d.noteWait("the evidence clone isn't on origin", d.evidenceOnOrigin())
+}
+
+// pushNewWork syncs with origin when there are commits here that origin lacks, as after a
+// step that made some. Otherwise it asks origin nothing. It leaves the push for later:
+//   - while a command waits for its answer, since a push can take long. drive pushes once
+//     it has answered.
+//   - while a restack crew was stopped in is open: the branch here may be the older one, so
+//     the driver settles the restack first.
+func (d driver) pushNewWork() {
+	p, err := d.loadProject(d.task.Project())
+	if err != nil {
+		return // the next step fails on the same
+	}
+	at, err := d.current()
+	if err != nil {
+		return // here too
+	}
+	if _, restacking := openRestack(at.records); restacking || d.inbox.hasOrders() {
+		return
+	}
+	if d.hasWorkToPush(p, at) || evidenceToPush(evidenceClone(p)) {
+		d.syncWithOrigin()
+	}
 }
 
 // unsettledConflict is the conflict a task at step has yet to settle, also while a

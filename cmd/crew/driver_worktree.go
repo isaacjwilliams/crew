@@ -54,15 +54,8 @@ func (d driver) makeLackingWorktree(place taskPlace) (made bool, err error) {
 	if lacks, err := d.lacksWorktree(place); err != nil || !lacks {
 		return false, err
 	}
-	if err := d.needWorktree(); err != nil {
-		return false, err
-	}
-	// drive's first sync had no worktree to push from. A restack crew was stopped in is
-	// settled first: the branch here may be the older one.
-	if _, restacking := openRestack(place.records); !restacking {
-		d.syncWithOrigin()
-	}
-	return true, nil
+	err = d.needWorktree()
+	return err == nil, err
 }
 
 // needWorktree makes the task's worktree when it isn't on this machine. When it

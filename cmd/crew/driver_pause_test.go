@@ -128,9 +128,9 @@ func TestDriverStartsNoCallWhileItsProjectIsPaused(t *testing.T) {
 	}
 }
 
-// A pause holds up only calls: a return kept while its work waited on origin is
-// still taken, and makes its move.
-func TestDriverTakesAKeptReturnWhileItsProjectIsPaused(t *testing.T) {
+// A return kept while its work waited on GitHub waits for a paused project's resume too,
+// since its work may change the PR. Then it makes its move, with no new call for its step.
+func TestAKeptReturnWaitsForItsProjectsResume(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.OpeningPR{})
 	openingPRDoes(t, listsPRs)
@@ -141,12 +141,19 @@ func TestDriverTakesAKeptReturnWhileItsProjectIsPaused(t *testing.T) {
 	}
 	f.fakes.gh.Down = false
 	pause(t, f, task.Project())
+	if err := f.driveWith(task, a); err != nil || lastStep(t, task) != "opening-pr" || len(f.fakes.gh.PRs) > 0 {
+		t.Errorf("paused, the driver = %v and left the task at %s, with %d PRs open; want it left at opening-pr with none", err, lastStep(t, task), len(f.fakes.gh.PRs))
+	}
 
+	unpause(t, f, task.Project())
 	if err := f.driveWith(task, a); err == nil || err.Error() != cantRunReviewing {
 		t.Errorf("the driver = %v, want the move into reviewing made, then %q", err, cantRunReviewing)
 	}
 	if at := lastStep(t, task); at != "reviewing" {
 		t.Errorf("the task is at %s, want reviewing", at)
+	}
+	if len(a.started) != 1 {
+		t.Errorf("the driver started %d calls, want only the one whose return it kept", len(a.started))
 	}
 }
 

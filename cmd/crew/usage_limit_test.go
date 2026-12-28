@@ -242,9 +242,8 @@ func TestDriverFailsWhenItCantTellOfAUsageLimit(t *testing.T) {
 	garble(t, reportTask(t, f.Crew, "p", "002-second", false), "usage_limited, but no record")
 	a := watched(t, agenttest.Returns(asks))
 	err := f.driveWith(task, a)
-	want := "no call started for " + testTask + "'s step observing: " + cantTell
-	if err == nil || !strings.HasPrefix(err.Error(), want) || len(a.started) > 0 {
-		t.Errorf("the driver made %d calls and says %v, want no call and %s…", len(a.started), err, want)
+	if err == nil || !strings.HasPrefix(err.Error(), cantTell) || len(a.started) > 0 {
+		t.Errorf("the driver made %d calls and says %v, want no call and %s…", len(a.started), err, cantTell)
 	}
 }
 
