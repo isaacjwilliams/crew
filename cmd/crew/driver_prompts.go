@@ -19,10 +19,12 @@ import (
 // prompt always explains the result type its call is held to.
 //
 // A step's prompt holds its whole procedure. agents/implementer.md holds only what
-// applies to every step, and a worker's call reads both. prompts/shared holds what
-// fills a placeholder: the rules for tests and for pushing, which more than one step's
-// prompt gives, a new body for the PR, and what a PR's text holds, by the project's PR
-// conventions. The reviewers' files repeat the pr-review skill's rubric.
+// applies to every step, and a worker's call reads both. JudgingResolution's call is no
+// worker's and has no profile, so its prompt repeats what it needs of those rules.
+// prompts/shared holds what fills a placeholder: the rules for tests and for pushing,
+// which more than one step's prompt gives, a new body for the PR, and what a PR's text
+// holds, by the project's PR conventions. The reviewers' files repeat the pr-review
+// skill's rubric.
 //
 //go:embed prompts/*.md prompts/shared/*.md
 var prompts embed.FS
