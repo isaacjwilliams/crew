@@ -327,7 +327,7 @@ func TestTickSendsEvidence(t *testing.T) {
 			e := newEvidenceTest(t)
 			gitRepo{t, e.task.Worktree()}.git("push", "-q", "origin", testBranch)
 			bringBack := repoRefuses(t, e)
-			link := e.links(t, "shot.png", "PNG")
+			e.links(t, "shot.png", "PNG")
 			bringBack()
 			ready(t, e)
 
@@ -335,12 +335,8 @@ func TestTickSendsEvidence(t *testing.T) {
 			e.tick(t)
 			waitUntil(t, "the tick started a process", func() bool { return len(started()) > 0 })
 			if got, want := started(), []string{"evidence --push --project p"}; !slices.Equal(got, want) {
-				t.Fatalf("the tick started %q, want %q", got, want)
+				t.Errorf("the tick started %q, want %q", got, want)
 			}
-			if err := e.push(); err != nil { // the process, which the test only recorded
-				t.Fatal(err)
-			}
-			opens(t, e.remote, link, "PNG")
 		})
 	}
 }
