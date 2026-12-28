@@ -333,7 +333,7 @@ func prBodyTold(t Task) (string, error) {
 	if t.PR() == "" {
 		return "The PR isn't open yet, so leave `pr_body` out.", nil
 	}
-	rules, err := prompts.ReadFile("prompts/shared/pr-body.md")
+	rules, err := sharedPrompt("pr-body.md")
 	if err != nil {
 		return "", err
 	}
@@ -345,7 +345,7 @@ func prBodyTold(t Task) (string, error) {
 	if r, ok := prBodyRecord(records); ok {
 		body = blockquote(r.PRBody().workersPart(t.Risk()))
 	}
-	return fillIn(strings.TrimSpace(string(rules)), map[string]string{"BODY": body, "TASK": t.ID()}), nil
+	return fillIn(rules, map[string]string{"BODY": body, "TASK": t.ID()}), nil
 }
 
 // reviewFindingsTold gives AddressingReview's call the review it works through: the

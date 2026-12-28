@@ -50,11 +50,9 @@ func stepPrompt(p *Project, t Task, step worker.Caller) (string, error) {
 		prText = "pr-text-repo.md"
 	}
 	for name, file := range map[string]string{"TEST_RULES": "test-rules.md", "PUSHING": "pushing.md", "PR_TEXT": prText} {
-		shared, err := prompts.ReadFile("prompts/shared/" + file)
-		if err != nil {
+		if vals[name], err = sharedPrompt(file); err != nil {
 			return "", err
 		}
-		vals[name] = strings.TrimSpace(string(shared))
 	}
 	for name, value := range computedValues {
 		if !strings.Contains(text, "{{"+name+"}}") {
@@ -73,6 +71,12 @@ func stepPrompt(p *Project, t Task, step worker.Caller) (string, error) {
 		}
 	}
 	return fillIn(text, vals), nil
+}
+
+// sharedPrompt is the text of one of the files that several steps' prompts share.
+func sharedPrompt(file string) (string, error) {
+	b, err := prompts.ReadFile("prompts/shared/" + file)
+	return strings.TrimSpace(string(b)), err
 }
 
 // computedValues are the values crew has to work out from git or the records, by the

@@ -70,7 +70,7 @@ A person reads your PR text, your replies, your summaries and your questions, an
 
 ## When you're blocked
 
-If you need a decision from the user, stop before guessing. Return a `question`, in place of a result: what you found, the options you see and your recommendation. crew records it and stops the task until it's answered. The user or the lead answers it, and the step's next call gives you the answer. So settle or commit what your step wants settled before you return one. Never write or tick a question in the task file.
+If you need a decision from the user, stop before guessing. Return a `question`, in place of a result: what you found, the options you see and your recommendation. crew records it and stops the task until the user or the lead answers. So settle or commit what your step wants settled before you return one. Never write or tick a question in the task file.
 
 Your step lists what to ask there. In every step, ask for:
 - an objective or a gate that doesn't survive contact with the code;

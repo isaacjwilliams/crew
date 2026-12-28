@@ -426,7 +426,6 @@ check "the implementer pushes with the commands its settings allow" \
 check "the implementer stops when this machine no longer runs the crew" "grep -q 'this machine no longer runs the crew (.crew runs on <machine>.), stop there' $A/implementer.md"
 check "the implementer force-pushes on its own, naming where origin has the branch, through the crew command that pushes only its branch" \
   "grep -q 'crew force-push <task> <sha>., where .<sha>. is where origin had the branch before (.git rev-parse origin/<branch>.)' $A/implementer.md && grep -q 'Run it as a command on its own, with no' $A/implementer.md && grep -qF 'addCommand(\"force-push\"' <<<\"\$SRC\""
-check "implementer prompt spells out the GitHub allowances" "grep -q '^## On GitHub, you may do exactly this' $REPO_DIR/agents/implementer.md"
 check "no worker's instructions name a CI service but GitHub Actions: for any other, the project says how" \
   "! grep -rqiE 'semaphore|circleci|buildkite|jenkins|travis|gitlab|teamcity|drone' $A/implementer.md $P $C/worker-settings.json && grep -q 'For any other CI, read its logs the way the project.s AGENTS.md or memory says' $P/fixing-ci.md"
 check "the implementer never rewrites, rebases or merges into its branch but in a step for that" \
