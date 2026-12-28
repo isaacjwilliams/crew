@@ -34,7 +34,8 @@ projects, enable the services`,
 		order:   90,
 		usage:   `crew host down [--force]`,
 		text: `Hand over: stop the crew here and release the lease
-(refused while a worktree has unpushed commits)`,
+(refused while a task's branch has commits origin never
+got)`,
 	})
 }
 
@@ -265,33 +266,59 @@ func (c *Crew) hostDown(force bool) error {
 	return nil
 }
 
-// refuseUnpushed fails, unless force, if a worktree here has commits that origin doesn't:
-// they'd be lost to the next host.
+// refuseUnpushed fails, unless force, if a task's branch here holds commits that
+// origin never got: they'd be lost to the next host. It goes by origin's branches as last
+// fetched.
 func (c *Crew) refuseUnpushed(force bool) error {
 	if force {
 		return nil
 	}
 	refused := false
-	for _, t := range c.tasks("") {
-		wt := t.Worktree()
-		if wt == "" || !isDir(wt) {
-			continue
+	for _, name := range c.projects("") {
+		p, err := c.ledgerProject(name)
+		if err != nil {
+			return fail("crew can't tell whether %s has work origin doesn't: %v", name, err)
 		}
-		why := ""
-		if !gitOK(wt, "rev-parse", "--verify", "--quiet", "@{u}") {
-			why = "its branch was never pushed"
-		} else if n, err := git(wt, "rev-list", "--count", "@{u}..@"); err == nil && n != "0" {
-			why = n + " commit(s) not pushed"
-		}
-		if why != "" {
-			fmt.Fprintf(os.Stderr, "  %s: %s\n", t.ID(), why)
-			refused = true
+		for _, t := range c.tasks(name) {
+			if why := unpushedWork(p, t); why != "" {
+				fmt.Fprintf(os.Stderr, "  %s: %s\n", t.ID(), why)
+				refused = true
+			}
 		}
 	}
 	if refused {
-		return fail("these worktrees have work origin doesn't; have their workers push, or use --force")
+		return fail("this machine has work origin doesn't; push it, or use --force to leave it behind")
 	}
 	return nil
+}
+
+// unpushedWork says what origin never got of t's branch here, or nothing. crew never
+// pushes a spike's branch, or that of a task that's over.
+func unpushedWork(p *Project, t Task) string {
+	if t.Status().Finished() || t.Kind() == KindSpike || t.Branch() == "" {
+		return ""
+	}
+	here, there, err := tips(p.Repo(), t.Branch())
+	if err != nil {
+		return "" // the branch isn't here
+	}
+	if refuseIfDeleted(t, there) != nil {
+		records, err := t.Records()
+		if err == nil && originHeld(p.Repo(), records, here) {
+			return ""
+		}
+		return fmt.Sprintf("its branch is gone from origin, and nothing on record shows that origin held it at %s", shortSHA(here))
+	}
+	lacks, err := git(p.Repo(), "rev-list", "--count", here, "--not", "--remotes=origin")
+	switch {
+	case err != nil:
+		return "crew can't tell what origin lacks of its branch: " + err.Error()
+	case lacks == "0":
+		return ""
+	case there == "":
+		return "its branch was never pushed"
+	}
+	return lacks + " commit(s) not pushed"
 }
 
 func init() {

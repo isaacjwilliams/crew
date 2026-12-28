@@ -580,6 +580,7 @@ func (d driver) stepped(head string, step worker.Step, next stepMove, alongside 
 	if err != nil {
 		return nil, err
 	}
+	_, made.OriginHead, _ = tips(d.task.Worktree(), d.task.Branch()) // none is no reason to hold up the move
 	if _, withUser := step.(worker.WithUser); withUser {
 		records, err := d.task.Records()
 		if err != nil {
