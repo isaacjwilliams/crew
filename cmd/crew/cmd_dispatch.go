@@ -27,12 +27,7 @@ no longer lets tick dispatch it`,
 // Until that step is on record, a dispatch that fails or is stopped leaves the task
 // as it was, for the next one. From then on crew tick starts its driver.
 func cmdDispatch(c *Crew, args []string) error {
-	for _, tool := range []string{"git", "gh", "claude"} {
-		if err := c.tools.need(tool); err != nil {
-			return err
-		}
-	}
-	if err := c.requireHost(); err != nil {
+	if err := c.canRunDrivers(); err != nil {
 		return err
 	}
 	arg, by := "", byHand
