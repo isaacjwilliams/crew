@@ -261,47 +261,42 @@ func TestBaseCheckFinishesOneThatWasKilled(t *testing.T) {
 	}
 }
 
-// The next crew restack settles a base check's restack as the next base check
-// would, with --tick or without: a rebase the branch here holds is kept, with its
-// base recorded, though origin has never had it. With none made, the task stays as
-// it was and the restack due. The driver after it does what's left: the push, or
-// the whole restack.
+// crew restack --tick settles a base check's restack as the next base check would,
+// though the task isn't with the user: a rebase the branch here holds is kept, with
+// its base recorded, though origin has never had it. With none made, the task stays
+// as it was and the restack due. It starts no driver. The next one does what's left:
+// the push, or the whole restack.
 func TestCrewRestackSettlesABaseCheckThatWasKilled(t *testing.T) {
 	for _, s := range baseCheckStops[2:5] { // around the rebase going on record, and once the branch moved
-		for _, tick := range []bool{true, false} {
-			t.Run(fmt.Sprintf("%s, with --tick %v", s.name, tick), func(t *testing.T) {
-				f, task := baseCheckedTask(t, true)
-				f.workers("done", false)
-				old := task.Get("base_sha")
-				onto, base := parentMoves[1].move(t, f)
-				f.enter(t, task, worker.Observing{})
-				before := f.branchState(t)
-				s.stop(t, f, task, onto, base)
-				began, _ := stoppedMove{}.restacksDue(s.rebased, onto, old)
+		t.Run(s.name, func(t *testing.T) {
+			started := recordSteps(t)
+			f, task := baseCheckedTask(t, true)
+			old := task.Get("base_sha")
+			onto, base := parentMoves[1].move(t, f)
+			f.enter(t, task, worker.Observing{})
+			before := f.branchState(t)
+			s.stop(t, f, task, onto, base)
+			began, _ := stoppedMove{}.restacksDue(s.rebased, onto, old)
 
-				// The task is still working, so crew restack makes no new
-				// restack, and says so when it's run by hand.
-				if tick {
-					if err := f.restackTick(); err != nil {
-						t.Fatalf("restack: %v", err)
-					}
-				} else if err := f.restack(); exitCode(err) != exitNotYet {
-					t.Fatalf("restack: %v, want it to wait for the hand-over", err)
-				}
-				if s.rebased {
-					f.wantOn(t, task, onto, base, old, began)
-				} else {
-					f.wantUntouched(t, task, before)
-					f.wantDue(t, task, parentTask+" merged", old)
-				}
-
-				if to := f.driveOn(t, task); to != "observing" {
-					t.Fatalf("the driver came to the work of %q, want observing", to)
-				}
+			if err := cmdRestack(f.Crew, []string{testTask, "--tick"}); err != nil {
+				t.Fatalf("restack --tick: %v", err)
+			}
+			if ran := started(); len(ran) > 0 {
+				t.Errorf("crew restack --tick started %q, want nothing", ran)
+			}
+			if s.rebased {
 				f.wantOn(t, task, onto, base, old, began)
-				f.wantOnOrigin(t, base)
-			})
-		}
+			} else {
+				f.wantUntouched(t, task, before)
+				f.wantDue(t, task, parentTask+" merged", old)
+			}
+
+			if to := f.driveOn(t, task); to != "observing" {
+				t.Fatalf("the driver came to the work of %q, want observing", to)
+			}
+			f.wantOn(t, task, onto, base, old, began)
+			f.wantOnOrigin(t, base)
+		})
 	}
 }
 
