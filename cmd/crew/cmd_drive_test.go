@@ -59,24 +59,51 @@ func TestADriversCallsRunWithAWorkersSettings(t *testing.T) {
 		"":                {"", "acceptEdits", "123k", worker.loaded, servers},
 		agent.Observer:    {"casual-observer", "default", "", readOnlySettings, ""},
 	} {
-		dir := t.TempDir()
-		call, err := a.Start(agent.Spec{Role: role, Session: "s1", Prompt: "hi",
-			Output: filepath.Join(dir, "output"), Group: proc.Group{Name: "call", Dir: dir}})
-		if err != nil {
-			t.Fatalf("role %q: %v", role, err)
-		}
-		call.CloseInput()
-		call.Wait()
-		ran := f.fakes.claude
-		args := ran.Prints[len(ran.Prints)-1]
+		args := runAs(t, f, a, role)
 		got := options{flagValue(args, "--agent"), flagValue(args, "--permission-mode"), flagValue(args, "--autocompact"), flagValue(args, "--settings"), flagValue(args, "--mcp-config")}
 		if got != want {
 			t.Errorf("a call as %q ran with %+v, want %+v", role, got, want)
 		}
-		if l := ran.PrintLimits[len(ran.PrintLimits)-1]; l != (limit{}) {
+		limits := f.fakes.claude.PrintLimits
+		if l := limits[len(limits)-1]; l != (limit{}) {
 			t.Errorf("a call as %q ran with the limit %+v, want none", role, l)
 		}
 	}
+}
+
+// A driver tells its call to wrap up at a pause itself, and drops what the call returns
+// then. If the pause hook stopped the call first, its half-done work would be taken as
+// the step's result.
+func TestADriversCallsDontRunThePauseHook(t *testing.T) {
+	f := newTestCrew(t, "git")
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := f.driverAgent(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, role := range []agent.Role{agent.Implementer, agent.Reviewer, agent.Observer, ""} {
+		if settings := flagValue(runAs(t, f, a, role), "--settings"); strings.Contains(settings, "pause --hook") {
+			t.Errorf("a call as %q runs crew pause --hook", role)
+		}
+	}
+}
+
+// runAs runs a call of a's as role to its end, and returns the arguments claude got.
+func runAs(t *testing.T, f testCrew, a agent.Agent, role agent.Role) []string {
+	t.Helper()
+	dir := t.TempDir()
+	call, err := a.Start(agent.Spec{Role: role, Session: "s1", Prompt: "hi",
+		Output: filepath.Join(dir, "output"), Group: proc.Group{Name: "call", Dir: dir}})
+	if err != nil {
+		t.Fatalf("role %q: %v", role, err)
+	}
+	call.CloseInput()
+	call.Wait()
+	prints := f.fakes.claude.Prints
+	return prints[len(prints)-1]
 }
 
 // crew turns your own setup off in a driver's calls, so a change to it leaves their

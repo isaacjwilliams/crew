@@ -1130,10 +1130,12 @@ func inWorkerOrGoalLead() bool {
 }
 
 // addPauseHook adds the PostToolUse hook that runs crew pause --hook after every
-// tool call, for the sessions a pause asks to wrap up: workers and goal leads.
-// It's added here, not listed in a settings file, so the user's own leads (crew
-// lead) never get it. Nor does the gardener: it has no file to note
-// where it stopped, and garden would take its early end for a finished review.
+// tool call, for goal leads. It's added here, not listed in a settings file, so
+// the user's own leads (crew lead) never get it. Nor does a driver's call: its
+// driver tells it to wrap up, and if this hook stopped the call first, crew would
+// take its half-done work as the step's result. Nor does the gardener: it has no
+// file to note where it stopped, and garden would take its early end for a finished
+// review.
 func addPauseHook(settings *object) {
 	run := newObject()
 	run.set("type", "command")
@@ -1155,12 +1157,11 @@ func (c *Crew) leanSessionSettings(settings *object, role string, p *Project) la
 
 // workerSettings are the settings workers run with:
 // config/worker-settings.json, plus the project's projects/<p>/worker-settings.json
-// when it has one (allow rules or env for that project's test commands, say),
-// with the pause hook, as leanSessionSettings. The project file can only add:
-// objects are merged and arrays appended, but any value the shipped file sets
-// wins, so a project can't drop a deny rule. It also checks
-// WORKER_AUTOCOMPACT_WINDOW, so a bad value stops a dispatch before its
-// worktree exists.
+// when it has one (allow rules or env for that project's test commands, say), as
+// leanSessionSettings. The project file can only add: objects are merged and arrays
+// appended, but any value the shipped file sets wins, so a project can't drop a deny
+// rule. It also checks WORKER_AUTOCOMPACT_WINDOW, so a bad value stops a dispatch
+// before its worktree exists.
 func (c *Crew) workerSettings(p *Project) (launchSettings, error) {
 	if w := p.Settings["WORKER_AUTOCOMPACT_WINDOW"]; !autocompactWindow.MatchString(w) {
 		return launchSettings{}, fail("WORKER_AUTOCOMPACT_WINDOW must be auto or a token count like 400k, not '%s'", w)
@@ -1176,7 +1177,6 @@ func (c *Crew) workerSettings(p *Project) (launchSettings, error) {
 		}
 		settings = addOnly(settings, more).(*object)
 	}
-	addPauseHook(settings)
 	return c.leanSessionSettings(settings, "implementer", p), nil
 }
 

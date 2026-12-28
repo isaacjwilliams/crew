@@ -230,8 +230,8 @@ hand_over() {  # task: records evidence and, unless it has one, an automated rev
 session_env() { jq -e --arg p "$1" --arg h "$L" '.env.CREW_PROJECT == $p and .env.CREW_HOME == $h and .env.CREW_LEAD_FINGERPRINT == ""' "$HOME/claude-settings.last" >/dev/null; }
 # The latest --settings run crew pause --hook after every tool call.
 has_pause_hook() { jq -e '.hooks.PostToolUse | any(.matcher == "*" and .hooks == [{type: "command", command: "\"${CREW_HOME:-$HOME/crew}/bin/crew\" pause --hook"}])' "$HOME/claude-settings.last" >/dev/null; }
-# The latest --settings without what crew adds: its env and, for a worker or goal lead, the pause hook
-# and what turns off the parts of your own setup it doesn't use (lean.go).
+# The latest --settings without what crew adds: its env, what turns off the parts of
+# your own setup a role doesn't use (lean.go) and, for a goal lead, the pause hook.
 given_settings() {
   jq -c 'del(.env, .enabledPlugins, .skillOverrides, .deniedMcpServers, .disableClaudeAiConnectors, .enableArtifact) | if .hooks.PostToolUse == null then . else
            .hooks.PostToolUse |= map(select(.hooks[0].command | endswith(" pause --hook") | not))
@@ -522,8 +522,8 @@ check "the task is on its first step, by crew dispatch, whose call its driver re
 check "its driver works on once crew dispatch has exited" '[[ $(drivers "$F1" | wc -l) == 1 ]]'
 check "the call's record has the fingerprint of what the worker loaded" '[[ $(jq -r ".called.fingerprint // empty" "${F1%.md}.records.jsonl") =~ ^[0-9a-f]{12}$ ]]'
 check "workers start with the configured auto-compact window" 'grep -- "--agent implementer" "$HOME/claude-calls.log" | tail -1 | grep -q -- " --autocompact 400k "'
-check "workers get the shipped settings, with their project, the home and the pause hook, when the project adds none" \
-  '[[ $(given_settings) == "$(jq -c . "$L/config/worker-settings.json")" ]] && session_env "$P" && has_pause_hook'
+check "workers get the shipped settings, with their project and the home, when the project adds none" \
+  '[[ $(given_settings) == "$(jq -c . "$L/config/worker-settings.json")" ]] && session_env "$P"'
 check "git worktrees don't call wt" '[[ ! -e $HOME/wt-calls.log ]]'
 in_flight 1; WT=$(crew get 1 worktree)
 # The hand-over to the user: crew hand-over is the one way into pr-open, and checks
