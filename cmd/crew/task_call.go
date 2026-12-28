@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
-	claudecode "github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
 )
 
 // A taskCall is the task's last call, while that has no end on record. The zero
@@ -113,7 +112,6 @@ func (r *callReads) progress(spec agent.Spec) agent.Progress {
 		output = &callOutput{}
 		r.read[spec.Output] = output
 	}
-	// To read an output, the agent needs none of its options.
-	output.readEvents(claudecode.New(claudecode.Config{}), spec)
+	output.readEvents(callReader(), spec)
 	return output.progress
 }
