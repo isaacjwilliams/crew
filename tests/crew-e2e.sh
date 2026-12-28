@@ -811,7 +811,7 @@ version=$(cat "$L/VERSION"); echo 99.0.0 >"$L/VERSION"
 out=$(CREW_VERSION=$version followup1 "a new version")
 git -C "$L" checkout -q -- VERSION
 check "with nothing a worker loads changed, a followup resumes it, even after the home's VERSION changes" '[[ $out == *"(resume)"* ]] && resumed'
-echo "# changed" >>"$L/agents/lead.md"; install_agents; echo "# changed" >>"$L/.claude/skills/pr-review/SKILL.md"
+echo "# changed" >>"$L/agents/lead.md"; install_agents; mkdir -p "$L/.claude/skills/tidy"; echo "# changed" >"$L/.claude/skills/tidy/SKILL.md"
 out=$(followup1 "the lead and a skill changed")
 check "a change to the lead's agent file or a skill doesn't start a worker fresh" '[[ $out == *"(resume)"* ]] && resumed'
 # starts_fresh WHAT: a followup after WHAT changed starts the worker fresh, records

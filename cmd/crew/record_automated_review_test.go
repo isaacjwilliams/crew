@@ -192,39 +192,9 @@ func TestTaskWithRecordsUnreadableReviews(t *testing.T) {
 	}
 }
 
-// skillTakesClaudeReported is how SKILL.md step 2 tells, from a review's line
-// in crew show, whether the Claude reviewer reported. skillReported is that
-// rule.
-const skillTakesClaudeReported = "its line doesn't end in a `(… didn't report)` that names `claude`"
-
-func skillReported(line string) bool {
-	failed, ok := strings.CutSuffix(line[strings.LastIndex(line, " (")+1:], " didn't report)")
-	return !ok || !strings.Contains(failed, "claude")
-}
-
-// The pr-review skill reads whether the Claude reviewer reported from the
-// review's line in crew show, whichever reviewers failed.
-func TestSkillReadsWhetherClaudeReported(t *testing.T) {
-	b, err := os.ReadFile("../../.claude/skills/pr-review/SKILL.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(b), skillTakesClaudeReported) {
-		t.Errorf("SKILL.md step 2 doesn't say %q", skillTakesClaudeReported)
-	}
-	commit := strings.Repeat("a", 40)
-	for _, failed := range [][]string{nil, {"claude"}, {"codex"}, {"claude", "codex"}, {"codex", "claude"}} {
-		r := &AutomatedReview{Number: 1, From: commit, Fork: commit, Head: commit, Reviewers: []string{"claude", "codex"}, Failed: failed}
-		line := reviewLines(reviewRecords([]Record{{ID: "r1", By: "crew automated-review", Payload: r}}))[0]
-		if skillReported(line) != r.ClaudeReported() {
-			t.Errorf("failed %q: the skill reads %q as Claude reported %v, want %v", failed, line, skillReported(line), r.ClaudeReported())
-		}
-	}
-}
-
 // misses.md sends the misses agent to a finding's words under its reviewer's name, as
-// crew show prints them, or, when no reviewer is named, under the heading the pr-review
-// skill writes them below.
+// crew show prints them, or, when no reviewer is named, under the heading they're
+// written below in the task file.
 func TestMissesPromptNamesWhereAFindingsWordsAre(t *testing.T) {
 	var rs testRecords
 	rs.review(t, "2026-12-08 10:00", AutomatedReview{Number: 1, From: "aaaa", Fork: "aaaa", Head: "bbbb", Reviewers: []string{reviewerClaude}},
@@ -236,19 +206,14 @@ func TestMissesPromptNamesWhereAFindingsWordsAre(t *testing.T) {
 		t.Errorf("crew show prints\n%s\nwant the finding's words under its reviewer:\n%s", got, quoted)
 	}
 
+	b, err := os.ReadFile("../../agents/misses.md")
+	if err != nil {
+		t.Fatal(err)
+	}
 	const heading = "### Automated review <N>"
-	for file, says := range map[string][]string{
-		"../../agents/misses.md":                  {"as in `" + named + "`, the words are quoted there", "under `" + heading + "`"},
-		"../../.claude/skills/pr-review/SKILL.md": {"\n" + heading + " — "},
-	} {
-		b, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, want := range says {
-			if !strings.Contains(string(b), want) {
-				t.Errorf("%s doesn't say %q, where a finding's words are", file, want)
-			}
+	for _, want := range []string{"as in `" + named + "`, the words are quoted there", "under `" + heading + "`"} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("misses.md doesn't say %q, where a finding's words are", want)
 		}
 	}
 }
