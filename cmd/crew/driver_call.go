@@ -199,7 +199,9 @@ func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) 
 		}
 	}
 	if ended.gaveReturn() {
-		ended = d.check(p, call, ended, got)
+		if ended, err = d.check(p, call, ended, got); err != nil {
+			return d.noEnd(p.step, call, err)
+		}
 	} else {
 		// Read only now, since what the call left could commit until it ended.
 		ended.Head, _ = branchHead(d.task)
@@ -217,9 +219,13 @@ func (d driver) finish(p taskPlace, call Record, ended CallEnded, got returned) 
 	return d.stay(p.step, ended)
 }
 
-// noEnd fails with why crew can't say that a call has ended.
+// noEnd fails with why crew can't say that a call has ended, as a wait when why is one.
 func (d driver) noEnd(step worker.Step, call Record, why error) error {
-	return fail("%s stays at %s, with no end on record for its call %s, since %v", d.task.ID(), step.Name(), call.ID, why)
+	stays := fmt.Sprintf("%s stays at %s, with no end on record for its call %s, since %v", d.task.ID(), step.Name(), call.ID, why)
+	if w, waits := onlyWaits(why); waits {
+		return wait{w.on, stays}
+	}
+	return fail("%s", stays)
 }
 
 // endAll ends everything a call started (endCallGroup), and fails when something
@@ -429,7 +435,7 @@ func (d driver) move(step worker.Caller, ended CallEnded, got returned, kept boo
 		if err != nil {
 			return cantRecord(err)
 		}
-		question, out = &q, asking(got.asks.move)
+		question, out = &q, got.asks.leaves(d)
 	default:
 		out = func(string) (stepMove, []Payload, error) { return got.next(d) }
 	}

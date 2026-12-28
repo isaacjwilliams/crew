@@ -53,11 +53,24 @@ type needsAnswer struct{ question Question }
 
 func (n needsAnswer) Error() string { return n.question.Text }
 
-// resultQuestion is the question crew makes from a result, and the move that
-// waits on it, given the ID of the question's record.
+// resultQuestion is the question crew makes from a result, the move that waits on
+// it, given the ID of the question's record, and what else the result puts on
+// record with that move, if anything. payloads is asked for as next is.
 type resultQuestion struct {
-	make func(driver) (Question, error)
-	move func(question string) stepMove
+	make     func(driver) (Question, error)
+	move     func(question string) stepMove
+	payloads func(driver) ([]Payload, error)
+}
+
+// leaves is the way out of the step that asks the question.
+func (asks resultQuestion) leaves(d driver) wayOut {
+	if asks.payloads == nil {
+		return asking(asks.move)
+	}
+	return func(question string) (stepMove, []Payload, error) {
+		payloads, err := asks.payloads(d)
+		return asks.move(question), payloads, err
+	}
 }
 
 // do does the work of step with the result of the call that ended, when it has
@@ -127,18 +140,38 @@ var readingOf = func(step worker.Step) reading {
 		return readReviewAddressed(s)
 	case worker.Answering:
 		return readResult(checkAnswered, func(got *returned, r worker.Answered) {
-			got.next = func(d driver) (stepMove, []Payload, error) {
+			decisions := func(d driver) ([]Payload, error) {
 				records, err := d.task.Records()
 				if err != nil {
-					return stepMove{}, nil, err
+					return nil, err
 				}
-				decisions, err := userDecisions(d.task, records, r.Decided)
+				payloads, err := userDecisions(d.task, records, r.Decided)
 				for _, n := range r.CheckAgain {
-					decisions = append(decisions, &EvidenceOverruled{Evidence: recordedEvidence(records)[n].ID})
+					payloads = append(payloads, &EvidenceOverruled{Evidence: recordedEvidence(records)[n].ID})
 				}
-				return stepMove{"Answered", s.Answered(r)}, decisions, err
+				return payloads, err
 			}
-			got.work = func(d driver, _ CallEnded) error { return d.postReplies(r.Replies) }
+			if r.SplitChosen != "" {
+				got.asks = &resultQuestion{
+					make:     func(d driver) (Question, error) { return takenQuestion(d, r.SplitChosen) },
+					move:     func(string) stepMove { return stepMove{"SplitChosen", s.SplitChosen(r)} },
+					payloads: decisions,
+				}
+			} else {
+				got.next = func(d driver) (stepMove, []Payload, error) {
+					decided, err := decisions(d)
+					return stepMove{"Answered", s.Answered(r)}, decided, err
+				}
+			}
+			got.work = func(d driver, _ CallEnded) error {
+				if r.SplitChosen != "" {
+					// The lead opens the pieces from origin's copy of the branch.
+					if err := d.branchOnOrigin(); err != nil {
+						return err
+					}
+				}
+				return d.postReplies(r)
+			}
 		})
 	case worker.FixingCI:
 		return readResult(checkCIExplained, func(got *returned, r worker.CIExplained) {
@@ -189,21 +222,41 @@ func readResult[R any](check func(driver, []Record, R) error, take func(got *ret
 	}
 }
 
-// lastResult is what the last of step's calls to return a result gave, and the
-// ordered records before that return, or false when none has.
-func lastResult[R any](records []Record, step worker.Step) (result R, before []Record, ok bool) {
+// A stepResult is a result that one of a step's calls returned and crew took, the
+// record of the call's end that holds it, and the ordered records before that one.
+type stepResult[R any] struct {
+	result R
+	end    Record
+	before []Record
+}
+
+// resultsOf are the results of step's calls, oldest first. A return that asked a
+// question holds none.
+func resultsOf[R any](records []Record, step worker.Step) []stepResult[R] {
 	calls := callsOfStep(records, step)
 	ordered := inOrder(records)
-	for i, r := range slices.Backward(ordered) {
+	var results []stepResult[R]
+	for i, r := range ordered {
 		e := r.CallEnded()
 		if e == nil || !calls[e.Call] || e.Outcome != callReturned {
 			continue
 		}
 		if ret, err := worker.ParseReturn[R](e.Result); err == nil && ret.Result != nil {
-			return *ret.Result, ordered[:i], true
+			results = append(results, stepResult[R]{*ret.Result, r, ordered[:i]})
 		}
 	}
-	return result, nil, false
+	return results
+}
+
+// lastResult is what the last of step's calls to return a result gave, and the
+// ordered records before that return, or false when none has.
+func lastResult[R any](records []Record, step worker.Step) (result R, before []Record, ok bool) {
+	results := resultsOf[R](records, step)
+	if len(results) == 0 {
+		return result, nil, false
+	}
+	last := results[len(results)-1]
+	return last.result, last.before, true
 }
 
 // end says how the call spec started ended, from its last return (nil when no
@@ -275,8 +328,9 @@ func (read reading) take(ret agent.Return) (returned, error) {
 // if the step changes no code. Then come the step's own checks
 // (returned.stepCheck). Whether origin has the commits decides nothing, so
 // origin out of reach refuses no return. A return that fails a check is refused,
-// with every reason at once: take's first, if it refused it too.
-func (d driver) check(p taskPlace, call Record, ended CallEnded, got returned) CallEnded {
+// with every reason at once: take's first, if it refused it too. It fails with a wait
+// when nothing's wrong so far and the step's own checks need GitHub, out of reach.
+func (d driver) check(p taskPlace, call Record, ended CallEnded, got returned) (CallEnded, error) {
 	head, err := branchHead(d.task)
 	ended.Head = head
 	if err != nil {
@@ -299,7 +353,10 @@ func (d driver) check(p taskPlace, call Record, ended CallEnded, got returned) C
 	if got.stepCheck != nil {
 		err = errors.Join(err, got.stepCheck(d, append(slices.Clip(p.records), Record{Payload: &ended})))
 	}
-	return refuseReturn(ended, err)
+	if w, waits := onlyWaits(err); waits {
+		return ended, w
+	}
+	return refuseReturn(ended, faultsIn(err)), nil
 }
 
 // refuseReturn is ended, refused for every reason in err, after any it was refused for

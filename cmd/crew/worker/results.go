@@ -320,11 +320,17 @@ type (
 		Why     string `json:"why"` // why it's kept, or what it changed to
 	}
 	Answered struct {
-		Replies     []Reply    `json:"replies"`
-		Decided     []Decided  `json:"decided,omitempty"`      // what a comment decides about findings not wholly fixed
-		CheckAgain  []int      `json:"check_again,omitempty"`  // the criteria, from 1, whose checks a comment asks to run again
-		Split       *SplitPlan `json:"split,omitempty"`        // pieces proposed because a comment asked for a split
-		SplitChosen bool       `json:"split_chosen,omitempty"` // a comment chose them
+		Replies     []Reply        `json:"replies"`
+		Decided     []Decided      `json:"decided,omitempty"`      // what a comment decides about findings not wholly fixed
+		CheckAgain  []int          `json:"check_again,omitempty"`  // the criteria, from 1, whose checks a comment asks to run again
+		Split       *ProposedSplit `json:"split,omitempty"`        // pieces proposed because a comment asked for a split
+		SplitChosen string         `json:"split_chosen,omitempty"` // the comment that takes the pieces proposed last, named as a Reply names it
+	}
+	// A ProposedSplit is a split plan that answers a comment, which it names as a
+	// Reply does.
+	ProposedSplit struct {
+		Comment string `json:"comment"`
+		SplitPlan
 	}
 	Reply struct {
 		Comment string `json:"comment"` // the comment's kind and ID, "review 7" say: a review and a comment can share an ID

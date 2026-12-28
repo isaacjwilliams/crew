@@ -4,20 +4,22 @@ package main
 // (plans/worker-state-machine.md, "Stops partway").
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
-// postReplies posts each of the replies that isn't on the task's PR yet, once
+// postReplies posts each of r's replies that isn't on the task's PR yet, once
 // origin has the branch's commits. It does nothing when there are none, as for a
 // task without a PR, or in a project whose REPLY_TO_THREADS is off. A reply that has
 // to wait holds up none after it, and the next driver posts it.
-func (d driver) postReplies(replies []worker.Reply) error {
-	if len(replies) == 0 {
+func (d driver) postReplies(r worker.Answered) error {
+	if len(r.Replies) == 0 {
 		return nil
 	}
 	p, err := d.loadProject(d.task.Project())
@@ -35,9 +37,9 @@ func (d driver) postReplies(replies []worker.Reply) error {
 		return err
 	}
 	var errs []error
-	for _, r := range replies {
-		if !onPR.holdsReplyTo(r.Comment) {
-			errs = append(errs, d.postReply(onPR, r))
+	for _, reply := range r.Replies {
+		if _, there := onPR.replyTo(reply.Comment); !there {
+			errs = append(errs, d.postReply(onPR, reply.Comment, answerText(r, reply.Comment, d.onOrigin)))
 		}
 	}
 	return errors.Join(errs...)
@@ -79,31 +81,39 @@ func (d driver) readPRComments() (prComments, error) {
 	return onPR, nil
 }
 
-// holdsReplyTo says whether crew's reply to the comment with this key is on the
-// PR.
-func (onPR prComments) holdsReplyTo(key string) bool {
+// madeAt is when the comment was made, as GitHub has it. A review is made once it's
+// submitted. An inline comment is made when it's drafted, even in a review submitted
+// later, since what it says goes on what its author could see then.
+func (cm prComment) madeAt() time.Time {
+	at, _ := time.Parse(time.RFC3339, cmp.Or(cm.SubmittedAt, cm.CreatedAt))
+	return at
+}
+
+// replyTo is crew's reply to the comment with this key, and whether it's on the PR.
+func (onPR prComments) replyTo(key string) (reply prComment, there bool) {
 	for _, cm := range onPR.byKey {
 		if cm.whose(onPR.me) == "me" && strings.Contains(cm.Body, replyTag(key)) {
-			return true
+			return cm, true
 		}
 	}
-	return false
+	return prComment{}, false
 }
 
 // replyTag marks crew's reply to the comment with this key. It's hidden, and
 // it's how a later driver finds the reply on the PR.
 func replyTag(key string) string { return "<!-- crew reply: " + key + " -->" }
 
-// postReply posts r where its comment is: in an inline comment's thread, or in
-// the PR's conversation. It quotes the comment, since a thread can hold several.
+// postReply posts text, the answer to the comment with this key, where the comment is:
+// in an inline comment's thread, or in the PR's conversation. It quotes the comment,
+// since a thread can hold several.
 // It gives up on a reply GitHub will never take, and says so in drive.log. Any
 // other failure is a wait.
-func (d driver) postReply(onPR prComments, r worker.Reply) error {
+func (d driver) postReply(onPR prComments, key, text string) error {
 	giveUp := func(why string) error {
-		d.note("crew gave up on posting the reply to "+r.Comment, why)
+		d.note("crew gave up on posting the reply to "+key, why)
 		return nil
 	}
-	cm, there := onPR.byKey[r.Comment]
+	cm, there := onPR.byKey[key]
 	if !there {
 		return giveUp("the comment is no longer on the PR")
 	}
@@ -116,8 +126,7 @@ func (d driver) postReply(onPR prComments, r worker.Reply) error {
 			endpoint = "repos/{owner}/{repo}/pulls/" + d.task.PRNumber() + "/comments/" + root + "/replies"
 		}
 	}
-	text := cm.linkedQuote(cm.kind) + "\n\n" + r.Text + changedIn(d.onOrigin(r.Commits))
-	body := commentBody(text, replyTag(r.Comment))
+	body := commentBody(cm.linkedQuote(cm.kind)+"\n\n"+text, replyTag(key))
 	never, err := d.postComment(endpoint, "", body)
 	if never != "" {
 		return giveUp(never)

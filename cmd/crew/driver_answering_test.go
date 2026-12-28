@@ -164,10 +164,6 @@ func TestCheckAnswered(t *testing.T) {
 		"a check to run again": {worker.Answered{Replies: both, CheckAgain: []int{1}}, nil},
 		"a check with no evidence to run again": {worker.Answered{Replies: both, CheckAgain: []int{2}},
 			[]string{"it asks for the check of criterion 2 to run again, which has no evidence recorded (check_again)"}},
-		"a split": {worker.Answered{Replies: both, Split: &worker.SplitPlan{}},
-			[]string{"it sets split or split_chosen, which crew does nothing with yet. Return a question about the split instead"}},
-		"a split chosen": {worker.Answered{Replies: both, SplitChosen: true},
-			[]string{"it sets split or split_chosen, which crew does nothing with yet. Return a question about the split instead"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var records testRecords

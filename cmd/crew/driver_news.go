@@ -50,7 +50,7 @@ func newsWithUser(t Task, records []Record) string {
 	if !handedOverIn(records) {
 		news += declinedNews(t, records)
 	}
-	return news
+	return news + proposedNews(t, records)
 }
 
 // movedToBase is the record of the move to its base that took the task from the
