@@ -257,7 +257,11 @@ func (in *inbox) holdsStop(workerRuns bool) bool {
 }
 
 // toldToQuit says whether an order to quit has come, so the driver starts nothing more.
+// None comes to a nil inbox.
 func (in *inbox) toldToQuit() bool {
+	if in == nil {
+		return false
+	}
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	return in.quits
