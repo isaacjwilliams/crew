@@ -68,7 +68,7 @@ func (c *Crew) steer(t Task, a agent.Agent, o order) (did string, err error) {
 	for ; time.Now().Before(deadline); time.Sleep(readEvery) {
 		held, err := c.driverLock(t)
 		if err == nil {
-			d := driver{Crew: c, task: t, agent: a} // no prompt: an order starts no call
+			d := driver{Crew: c, task: t, agent: a, forCommand: true} // no prompt: an order starts no call
 			did, err := d.carryOut(o)
 			starts := err == nil && d.needsDriver(o)
 			held.Close() // before the new driver takes it
