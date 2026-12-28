@@ -141,13 +141,15 @@ func (c *Crew) cleanUp(p *Project, t Task, force bool) (why string, err error) {
 	}
 	// The worker goes first, so it doesn't carry on in a deleted directory, and
 	// the worktree tool's remove hooks run without it or the processes it left.
-	if job := t.WorkerJob(); job != "" {
+	if session := t.Get("worker_session"); session != "" {
 		as, err := c.listAgents()
 		if err != nil {
-			return fmt.Sprintf("crew can't tell whether worker %s is still running: %v", job, err), nil
+			return fmt.Sprintf("crew can't tell whether its worker is still running: %v", err), nil
 		}
-		if !c.removeSession(as, job) {
-			return fmt.Sprintf("worker %s is still running (stop it in claude agents)", job), nil
+		for _, a := range as {
+			if a.SessionID == session && !c.removeSession(as, a.ID) {
+				return fmt.Sprintf("worker %s is still running (stop it in claude agents)", a.ID), nil
+			}
 		}
 		// The task, or its worktree, may have changed before the worker stopped.
 		if why := cleanupBlocked(p, t, force); why != "" {

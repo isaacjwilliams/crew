@@ -148,6 +148,31 @@ func TestAMigratedTasksFirstCallStartsFresh(t *testing.T) {
 	}
 }
 
+// The background session a migrated task worked in never runs beside its driver: the
+// driver closes one that's idle, and starts nothing beside one in the middle of a turn.
+func TestAMigratedTasksOldSessionNeverRunsBesideItsDriver(t *testing.T) {
+	old := oldTask{[]string{"status: working"}, []oldCommand{dispatched}}
+	t.Run("idle", func(t *testing.T) {
+		f, task, _ := unreviewedTask(t, "2")
+		f.migrated(t, task, old)
+		f.workers("idle", true)
+		f.firstCall(t, task)
+		if f.fakes.claude.job("w1").Open {
+			t.Error("the old session's process is still open")
+		}
+	})
+	t.Run("mid-turn", func(t *testing.T) {
+		f, task, _ := unreviewedTask(t, "2")
+		f.migrated(t, task, old)
+		f.workers("working", true)
+		err := f.driveWith(task, watched(t))
+		if want := "job w1 is still running, so crew sent it nothing: a fresh session started now would work beside it. Stop it in claude agents, then try again"; err == nil || err.Error() != want {
+			t.Errorf("the driver said %v, want %q", err, want)
+		}
+		f.sessionsLeftAlone(t)
+	})
+}
+
 // A task that asked before it changed anything has nothing to pick up.
 func TestAMigratedTaskWithNoWorkStartsFromItsBrief(t *testing.T) {
 	f := newTestCrew(t, "git")

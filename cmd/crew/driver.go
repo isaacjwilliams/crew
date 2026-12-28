@@ -56,7 +56,8 @@ const byCrewDrive = "crew drive"
 // and doesn't count. The driver fails when it can't end what a call started,
 // when it can't tell whether a usage limit holds the project, and when it can't
 // record what it did. A wait is no failure: it goes in drive.log, and the next
-// driver tries again. A worktree it can't make here is such a wait.
+// driver tries again. A worktree it can't make here is such a wait. It refuses to
+// start beside a background session of t's that's in the middle of a turn.
 //
 // While it runs, it carries out what commands ask of it (steer), between calls. A
 // stop doesn't wait for that: it ends the call that runs (heedOrders). The driver exits
@@ -70,6 +71,11 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 		return err
 	}
 	defer held.Close()
+	// A task that crew migrate put on its steps may still have the background session it
+	// worked in before.
+	if err := c.closeRecorded(t.Get("worker_session"), false); err != nil {
+		return err
+	}
 	d := driver{Crew: c, task: t, agent: a, prompt: prompt}
 	if d.inbox, err = d.listen(); err != nil {
 		return fail("%s's driver can't listen for commands: %v", t.ID(), err)

@@ -1951,7 +1951,7 @@ R2 is the one upgrade that changes how a task in flight runs. Isaac plans it, an
 **Before.**
 
 1. Pick a quiet time. A task mid-way through its first run is the costly case (below), so stop dispatching a day or so before, and let first runs reach their hand-over. Tasks waiting on you, or on a round, carry over as they are.
-2. `crew pause --all`. It waits up to `WRAP_UP_SECONDS` for each worker to end its turn, then stops every job. Your own pause outlives `crew upgrade`, which lifts only the one it makes, so the crew stays paused until you've looked.
+2. `crew pause --all`. It waits up to `WRAP_UP_SECONDS` for each worker to end its turn, then stops those still in one. It leaves an idle session open: the task's driver closes that before its first call, and starts nothing beside one in the middle of a turn. Your own pause outlives `crew upgrade`, which lifts only the one it makes, so the crew stays paused until you've looked.
 3. `crew upgrade`. It merges R2, installs it and runs `crew migrate`, which is M1.
 
 **What M1 does to each task.** It puts each task in flight on a step, and each done spike whose report still waits on its reader, from its status, its records and `last_round_sent`. It writes all of a task's `stepped` records in one write, then drops the keys [Keys and other facts](#keys-and-other-facts) marks retired from its file. It drops them from the files of the tasks it gives no step too. Goal files keep theirs. A second run changes nothing. A run stopped partway is safe to run again: a task that has steps keeps them, and only loses its keys.
