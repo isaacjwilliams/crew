@@ -230,8 +230,8 @@ hand_over() {  # task: records evidence and, unless it has one, an automated rev
 session_env() { jq -e --arg p "$1" --arg h "$L" '.env.CREW_PROJECT == $p and .env.CREW_HOME == $h and .env.CREW_LEAD_FINGERPRINT == ""' "$HOME/claude-settings.last" >/dev/null; }
 # The latest --settings run crew pause --hook after every tool call.
 has_pause_hook() { jq -e '.hooks.PostToolUse | any(.matcher == "*" and .hooks == [{type: "command", command: "\"${CREW_HOME:-$HOME/crew}/bin/crew\" pause --hook"}])' "$HOME/claude-settings.last" >/dev/null; }
-# The latest --settings without what crew adds: its env and, for a worker or goal lead, the pause hook
-# and what turns off the parts of your own setup it doesn't use (lean.go).
+# The latest --settings without what crew adds: its env, what turns off the parts of
+# your own setup a role doesn't use (lean.go) and, for a goal lead, the pause hook.
 given_settings() {
   jq -c 'del(.env, .enabledPlugins, .skillOverrides, .deniedMcpServers, .disableClaudeAiConnectors, .enableArtifact) | if .hooks.PostToolUse == null then . else
            .hooks.PostToolUse |= map(select(.hooks[0].command | endswith(" pause --hook") | not))
@@ -524,8 +524,8 @@ check "its driver works on once crew dispatch has exited, and crew status counts
   '[[ $(drivers "$F1" | wc -l) == 1 && $(crew status) == "workers running: 1/"* ]]'
 check "the call's record has the fingerprint of what the worker loaded" '[[ $(jq -r ".called.fingerprint // empty" "${F1%.md}.records.jsonl") =~ ^[0-9a-f]{12}$ ]]'
 check "workers start with the configured auto-compact window" 'grep -- "--agent implementer" "$HOME/claude-calls.log" | tail -1 | grep -q -- " --autocompact 400k "'
-check "workers get the shipped settings, with their project, the home and the pause hook, when the project adds none" \
-  '[[ $(given_settings) == "$(jq -c . "$L/config/worker-settings.json")" ]] && session_env "$P" && has_pause_hook'
+check "workers get the shipped settings, with their project and the home, when the project adds none" \
+  '[[ $(given_settings) == "$(jq -c . "$L/config/worker-settings.json")" ]] && session_env "$P"'
 check "git worktrees don't call wt" '[[ ! -e $HOME/wt-calls.log ]]'
 in_flight 1; WT=$(crew get 1 worktree)
 # The hand-over to the user: crew hand-over is the one way into pr-open, and checks
@@ -3172,6 +3172,11 @@ MARK=$L/projects/$PJ/paused
 CARRY="crew was paused while you were working. Carry on from where your Log says you stopped."
 GPF=$(crew goal new "Paused goal" --project "$PJ"); TGP=$(basename "$GPF" .md); sed -i '/^## Goal$/a "Keep going."' "$GPF"
 setstate "done" null; crew goal start "$GPF" >/dev/null
+# The goal lead's pause hook, read before another start overwrites the settings.
+hook=$(jq -r '.hooks.PostToolUse[].hooks[0].command | select(endswith(" pause --hook"))' "$HOME/claude-settings.last")
+# A goal lead that's idle when the pause begins, for the check that the hook marks its goal.
+GPI=$(crew goal new "Idle goal" --project "$PJ"); TGPI=$(basename "$GPI" .md); sed -i '/^## Goal$/a "Wait on a review."' "$GPI"
+crew goal start "$GPI" >/dev/null
 # A dispatched task in project $1, titled $2, with an open PR whose comments crew has read.
 paused_task() {
   local f; f=$(new_in_flight "$2" --project "$1")
@@ -3181,9 +3186,8 @@ PT=$(paused_task "$PJ" "Busy when paused"); TPT=$(basename "$PT" .md)
 Q2=$(ready_task "Shop goes on" --project "$P2"); crew set "$Q2" go_ahead "001 merged"   # P2's first task has merged
 PI=$(paused_task "$PJ" "Idle when paused"); TPI=$(basename "$PI" .md)
 check "lead/.claude/settings.json has no pause hook, so the user's own leads never wrap up" '! grep -q "pause --hook" "$L/lead/.claude/settings.json"'
-hook=$(jq -r '.hooks.PostToolUse[-1].hooks[0].command' "$HOME/claude-settings.last")
 setstate "done" null
-jobstate "$(crew get "$PT" worker_job)" working 4242 busy; jobstate "$(gget "$GPF" lead_job)" working 4242 busy; jobstate "$(crew get "$PI" worker_job)" idle 4242
+jobstate "$(crew get "$PT" worker_job)" working 4242 busy; jobstate "$(gget "$GPF" lead_job)" working 4242 busy; jobstate "$(crew get "$PI" worker_job)" idle 4242; jobstate "$(gget "$GPI" lead_job)" idle 4242
 echo "WRAP_UP_SECONDS=60" >>"$L/config/crew.env"
 n=$(calls)
 # timeout can't run the crew function above, so name the crew on PATH (shellcheck SC2033).
@@ -3194,7 +3198,7 @@ check "it waits for the sessions mid-turn to wrap up, naming them" '[[ $out == *
 check "a pause cut short in its wait has already marked the busy sessions interrupted, and stopped none" \
   '[[ -n $(crew get "$PT" interrupted) && -n $(gget "$GPF" interrupted) && -z $(crew get "$PI" interrupted) && $(since "$n") != *"claude stop"* ]]'
 out=$(cd "$HOME" && CREW_PROJECT=$PJ bash -c "$hook" </dev/null); st=$?
-check "the pause hook, run as a worker's settings give it, tells a session of a paused project to wrap up, as PostToolUse context" \
+check "the pause hook, run as a goal lead's settings give it, tells a session of a paused project to wrap up, as PostToolUse context" \
   '((st == 0)) && [[ $(jq -r .hookSpecificOutput.hookEventName <<<"$out") == PostToolUse && $(jq -r .hookSpecificOutput.additionalContext <<<"$out") == "crew is pausing project $PJ. "*"Log"*"end your turn now." ]]'
 out=$(CREW_PROJECT=$P2 crew pause --hook); st=$?
 check "the pause hook says nothing to a session of a project that isn't paused, or of every project, and exits 0" \
@@ -3210,10 +3214,11 @@ check "when the wait runs out, crew pause stops the sessions still mid-turn, and
    [[ $(tail -1 "$PT") == *"stopped by crew pause before it ended its turn" && $(tail -1 "$GPF") == *"stopped by crew pause before it ended its turn" ]]'
 check "an idle session isn't stopped or marked interrupted" '[[ $(since "$n") != *"claude stop $(crew get "$PI" worker_job)"* && -z $(crew get "$PI" interrupted) ]]'
 check "crew pause says how to undo it" '[[ $out == *"'"'"'crew resume --project $PJ'"'"' lets the work go on" ]]'
-out=$(jq -n --arg s "$(crew get "$PI" worker_session)" '{session_id: $s}' | (cd "$HOME" && CREW_PROJECT=$PJ bash -c "$hook"))
-check "the pause hook marks the work of a session it tells to stop interrupted, though it was idle when the pause began" \
-  '[[ $out == *"end your turn now"* && -n $(crew get "$PI" interrupted) && -z $(git -C "$L" status --porcelain -- projects) && $(git -C "$L" log -1 --format=%s) == "pause: $TPI interrupted" ]]'
-crew set "$PI" interrupted ""
+before=$(gget "$GPI" interrupted)
+out=$(jq -n --arg s "$(gget "$GPI" lead_session)" '{session_id: $s}' | (cd "$HOME" && CREW_PROJECT=$PJ bash -c "$hook"))
+check "the pause hook marks the goal of a goal lead it tells to stop interrupted, though it was idle when the pause began" \
+  '[[ $out == *"end your turn now"* && -z $before && -n $(gget "$GPI" interrupted) && -z $(git -C "$L" status --porcelain -- projects) && $(git -C "$L" log -1 --format=%s) == "pause: goal $TGPI interrupted" ]]'
+crew goal abandon "$GPI" >/dev/null  # so no later check finds a second interrupted goal
 out=$(crew pause --project "$PJ" 2>&1); st=$?
 check "pausing a paused project with no session mid-turn says so, and exits 0" '((st == 0)) && [[ $out == "$PJ was already paused"* && $out != *waiting* ]]'
 sed -i 's/^by: .*/by: crew upgrade/' "$MARK"; git -C "$L" commit -qm "paused by an upgrade" -- projects

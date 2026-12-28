@@ -9,11 +9,13 @@ package main
 // task's driver runs is told to wrap up, and ended when the wait runs out
 // (pauseCalls). Its step stays, so its call runs again once the project is resumed.
 //
-// Background sessions, a goal lead's say, that are mid-turn when the mark is
-// written are told to wrap up by their pause hook (crew pause --hook), and stopped
-// if they're still mid-turn when the wait runs out. Their files get an interrupted
-// key, which crew followup and crew goal followup deliver once the project is
-// resumed.
+// A goal lead has a background session. One that's mid-turn when the mark is written is
+// told to wrap up by its pause hook (crew pause --hook), and stopped if it's still
+// mid-turn when the wait runs out. Its goal's file gets an interrupted key, which crew
+// goal followup delivers once the project is resumed.
+//
+// The code here also marks and stops a task's background session, which has no pause
+// hook. crew starts none now, and that goes with the old worker path.
 
 import (
 	"encoding/json"
@@ -472,8 +474,8 @@ func (c *Crew) resume(projects []*Project) error {
 	return nil
 }
 
-// crew pause --hook, the PostToolUse hook of every worker and goal lead (added
-// by addPauseHook, and in no settings file): once the session's project is
+// crew pause --hook, the PostToolUse hook of every goal lead (added by
+// addPauseHook, and in no settings file): once the session's project is
 // paused, Claude Code hands the session the text it prints, telling it to wrap
 // up, and the hook marks the session's work interrupted (markInterrupted). Until
 // then it reads only the environment and the mark, as it runs after every tool
