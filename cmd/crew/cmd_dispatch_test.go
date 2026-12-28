@@ -290,3 +290,18 @@ func TestDispatchHoldsATaskBackWhileClaudeCantListTheSessions(t *testing.T) {
 		})
 	}
 }
+
+// A forced dispatch starts nothing beside the task's background session while
+// that is in the middle of a turn.
+func TestAForcedDispatchStartsNothingBesideASessionMidTurn(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.workers("working", true)
+	task := f.task(t)
+
+	refuses(t, f, task, "job w1 is still running, so crew sent it nothing: a fresh session started now would work beside it. Stop it in claude agents, then try again",
+		"dispatch", testTask, "--force")
+	f.sessionsLeftAlone(t)
+	if st := task.Status(); st != Working {
+		t.Errorf("the task is '%s' now, want it as it was", st)
+	}
+}
