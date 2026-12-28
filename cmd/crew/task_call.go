@@ -43,8 +43,7 @@ func (c *Crew) openCall(t Task) taskCall {
 	case open.Called().Host != c.Host:
 		return taskCall{state: callUnseen}
 	}
-	if lock, err := c.driverLock(t); err == nil {
-		lock.Close()
+	if !c.driverRuns(t) {
 		return taskCall{}
 	}
 	got := callsRead.progress(driver{Crew: c, task: t}.spec(*open))
