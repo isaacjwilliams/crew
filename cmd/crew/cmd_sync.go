@@ -219,6 +219,12 @@ func (c *Crew) noteTasksInFlight(p *Project, say func(string, ...any)) (changed 
 		} else if moved {
 			changed = true
 		}
+		// A driver records this itself, but a pause starts none.
+		if p.Paused() && t.stepStatus().driven {
+			if err := c.noteDrivenBase(p, idx, t); err != nil {
+				warn("%s: can't record its base: %v", t.ID(), err)
+			}
+		}
 		if reason := idx.restackReason(t, p.Repo()); reason != "" {
 			say("%s: needs a restack, %s (%s)", t.ID(), reason, mover(t))
 		}

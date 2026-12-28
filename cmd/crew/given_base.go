@@ -219,6 +219,22 @@ func (d driver) recordItsBase(p *Project) error {
 	return err
 }
 
+// noteDrivenBase settles the base of t, a driven task, when that's its driver's next work
+// (recordBase). In a pause, when no driver starts, crew sync does it, so the tick can say
+// what the move to the base waits for (tickBaseWait). Call it with the ledger lock held.
+func (c *Crew) noteDrivenBase(p *Project, idx Branches, t Task) error {
+	d := driver{Crew: c, task: t}
+	at, err := d.current()
+	if err != nil {
+		return nil // its driver fails on it, and drive.log says why
+	}
+	if next, _ := d.nextWork(p, idx, at); next.kind != recordBase {
+		return nil
+	}
+	_, err = d.settleGivenBase(p)
+	return err
+}
+
 // settleGivenBase settles the base someone gave the task, if its branch is there: it
 // records where the branch starts, and that it followed the base. From then on,
 // whatever the new parent's branch drops, in a squash merge say, takes only a clean

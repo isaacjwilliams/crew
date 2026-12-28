@@ -135,6 +135,20 @@ func TestSyncLeavesADrivenTasksPRToItsDriver(t *testing.T) {
 	}
 }
 
+// A paused project starts no driver, so crew sync records what git shows of the base of a
+// driven task that's with the user: here, that its branch was moved onto a new one.
+func TestSyncRecordsADrivenTasksBaseInAPause(t *testing.T) {
+	f, task := onItsParent(func(t *testing.T, f testCrew, task Task) {
+		f.moveBranch(t, task, "origin/main")
+		f.set(t, task, "base", "main")
+	})(t)
+	pause(t, f, "p")
+	f.sync(t)
+	if got, want := task.Get("base_sha"), f.tipOf(t, "main"); got != want {
+		t.Errorf("base_sha = %s, want main's last commit, %s", got, want)
+	}
+}
+
 // A PR found by the task's branch goes only into a task still on that branch:
 // it may have moved to another while GitHub answered.
 func TestSyncRecordsAPRFoundByItsBranchOnlyWhileTheTaskIsOnIt(t *testing.T) {
