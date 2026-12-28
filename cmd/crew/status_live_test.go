@@ -454,7 +454,7 @@ func TestLiveStatusStaysUsableWhileItsFeedHangs(t *testing.T) {
 	var pulls, listings, branchesRead, reads, tickReads atomic.Int32
 	feed := feedOf(c, "p", othersInFull, false)
 	build := feed.build
-	feed.pullLedger = func() { pulls.Add(1); <-hang }
+	feed.pullLedger = func() *ledgerPull { pulls.Add(1); <-hang; return nil }
 	feed.listSessions = func() *sessionList { listings.Add(1); <-hang; return nil }
 	feed.readBranches = func() branchReads { branchesRead.Add(1); <-hang; return nil }
 	feed.readPRs = func() prReads { reads.Add(1); <-hang; return nil }
@@ -526,7 +526,7 @@ func TestLiveStatusKeepsBuildingWhileItsReadsHang(t *testing.T) {
 	hang := make(chan struct{})
 	defer close(hang)
 	feed := feedOf(c, "p", othersInFull, false)
-	feed.pullLedger = func() { <-hang }
+	feed.pullLedger = func() *ledgerPull { <-hang; return nil }
 	feed.listSessions = func() *sessionList { <-hang; return nil }
 	feed.readBranches = func() branchReads { <-hang; return nil }
 	feed.readPRs = func() prReads { <-hang; return nil }
@@ -556,7 +556,7 @@ func TestLiveStatusReadsTheSharedSettingsForEachReport(t *testing.T) {
 	c := statusLedger(t)
 	writeFile(t, c, "MAX_WORKERS=3\nGOAL_MAX_IN_FLIGHT=2\n", "config", "defaults.env")
 	feed := feedOf(c, "p", othersInFull, false)
-	feed.pullLedger = func() {}
+	feed.pullLedger = func() *ledgerPull { return nil }
 	feed.readPRs = func() prReads { return nil }
 	m := newLiveStatus(feed)
 	settle(m, m.Init())
@@ -571,7 +571,7 @@ func TestLiveStatusSaysWhenItCantReadTheSharedSettings(t *testing.T) {
 	c := statusLedger(t)
 	writeFile(t, c, "MAX_WORKERS=3\nGOAL_MAX_IN_FLIGHT=2\n", "config", "defaults.env")
 	feed := feedOf(c, "p", othersInFull, false)
-	feed.pullLedger = func() {}
+	feed.pullLedger = func() *ledgerPull { return nil }
 	feed.readPRs = func() prReads { return nil }
 	m := newLiveStatus(feed)
 	m.width = 1000 // wide enough for the error's whole path, however long the temp dir's
@@ -1613,7 +1613,7 @@ func sessionsOnlyFeed(t *testing.T, c *Crew) statusFeed {
 	hang := make(chan struct{})
 	t.Cleanup(func() { close(hang) })
 	feed := feedOf(c, "p", othersInFull, false)
-	feed.pullLedger = func() { <-hang }
+	feed.pullLedger = func() *ledgerPull { <-hang; return nil }
 	feed.readBranches = func() branchReads { <-hang; return nil }
 	feed.readPRs = func() prReads { <-hang; return nil }
 	feed.readTick = func() *tickRead { <-hang; return nil }
@@ -1732,10 +1732,11 @@ func TestLiveStatusKeepsATimedOutGitCallOffTheScreen(t *testing.T) {
 	feed := sessionsOnlyFeed(t, c)
 	pull := feedOf(c, "p", othersInFull, false).pullLedger // the view's own
 	pulled := make(chan time.Duration)
-	feed.pullLedger = func() {
+	feed.pullLedger = func() *ledgerPull {
 		started := time.Now()
-		pull()
+		p := pull()
 		pulled <- time.Since(started)
+		return p
 	}
 	keys, typed := io.Pipe()
 	t.Cleanup(func() { keys.Close(); typed.Close() })
@@ -1796,8 +1797,8 @@ func TestLiveStatusPullsALedgerSlowerThanPlainStatusWaitsFor(t *testing.T) {
 	// Origin answers only once plain status would have given up on it.
 	fetchStarted(1, nil)
 	time.Sleep(2 * statusReadLimit.after)
-	if lineOf(m, "016-pulled") >= 0 {
-		t.Fatal("the view showed the pulled task before the pull ended")
+	if lineOf(m, "016-pulled") >= 0 || m.reads.pull != nil {
+		t.Fatal("the view showed the pulled task, or took the ledger as pulled, before the pull ended")
 	}
 	release(1)
 	until(t, m, msgs, func(msg tea.Msg) bool { _, ok := msg.(ledgerPulled); return ok })
@@ -1809,6 +1810,9 @@ func TestLiveStatusPullsALedgerSlowerThanPlainStatusWaitsFor(t *testing.T) {
 	until(t, m, msgs, func(msg tea.Msg) bool { _, ok := msg.(reportBuilt); return ok && !m.building.running })
 	if lineOf(m, "016-pulled") < 0 {
 		t.Error("once the pull is in, the view doesn't show the task it brought")
+	}
+	if m.reads.pull == nil || m.reads.pull.err != nil {
+		t.Errorf("once the pull is in, the view has it as %+v, want one that worked", m.reads.pull)
 	}
 }
 
@@ -3260,7 +3264,7 @@ func TestLiveStatusSaysWhenTheGoalLeadsCouldntBeListed(t *testing.T) {
 // what the tick's service says, which readTick reads.
 func tickFeed(r statusReport, readTick func() (tickService, error)) statusFeed {
 	return statusFeed{
-		pullLedger:   func() {},
+		pullLedger:   func() *ledgerPull { return nil },
 		listSessions: func() *sessionList { return nil },
 		readBranches: func() branchReads { return nil },
 		readPRs:      func() prReads { return nil },

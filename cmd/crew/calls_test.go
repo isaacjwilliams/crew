@@ -737,8 +737,8 @@ func liveViewWithACall(pidsFile string) {
 	endOnSignals()
 	hang := make(chan struct{})
 	feed := statusFeed{
-		pullLedger: func() {
-			runWithin(startsASleep(pidsFile), limit{after: time.Hour})
+		pullLedger: func() *ledgerPull {
+			return &ledgerPull{runWithin(startsASleep(pidsFile), limit{after: time.Hour})}
 		},
 		listSessions: func() *sessionList { <-hang; return nil },
 		readBranches: func() branchReads { <-hang; return nil },
@@ -765,10 +765,11 @@ func TestTheLiveViewKeepsCtrlCAndTERMFromCrew(t *testing.T) {
 			t.Cleanup(func() { close(hang) })
 			reached := make(chan int, 1)
 			feed := statusFeed{
-				pullLedger: func() {
+				pullLedger: func() *ledgerPull {
 					signalAndWait(sig)
 					reached <- len(crewCatches)
 					io.WriteString(typed, "q") // the view quits on sig, or on this
+					return nil
 				},
 				listSessions: func() *sessionList { <-hang; return nil },
 				readBranches: func() branchReads { <-hang; return nil },

@@ -294,14 +294,18 @@ func buildReport(c *Crew, inScope []string, o others, doneToo bool, reads status
 }
 
 // statusReads are what a report is built from besides the ledger, each as last
-// read. The goal leads and the branches are nil until they've first been read, and
-// the report says so rather than guess.
+// read. The goal leads, the branches and the pull are nil until they've first been
+// read, and the report says so rather than guess.
 type statusReads struct {
 	prs      prReads      // every project's PRs as GitHub answered (readPRs)
 	sessions *sessionList // the sessions claude agents listed (listSessions)
 	branches branchReads  // what git said of the tasks' branches (readBranches)
 	tick     *tickRead    // what the tick's service said (readTickService)
+	pull     *ledgerPull  // how the ledger's last pull went (catchUpLedger)
 }
+
+// ledgerPull is how a pull of the ledger went.
+type ledgerPull struct{ err error }
 
 // tickRead is what the service that runs crew tick said, or why it couldn't
 // be read.

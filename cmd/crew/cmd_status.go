@@ -69,7 +69,7 @@ func cmdStatus(c *Crew, args []string) error {
 		// waiting for the pull, and a PR it brings in shows as not read yet.
 		var reads statusReads
 		var wg sync.WaitGroup
-		wg.Go(func() { c.catchUpLedger(statusReadLimit) })
+		wg.Go(func() { reads.pull = c.catchUpLedger(statusReadLimit) })
 		wg.Go(c.warmStatuses)
 		wg.Go(func() { reads.prs = feed.readPRs() })
 		wg.Go(func() { reads.sessions = feed.listSessions() })
@@ -87,12 +87,13 @@ func cmdStatus(c *Crew, args []string) error {
 }
 
 // catchUpLedger pulls the ledger, within limit l, when another machine runs
-// the crew and pushes it. No crew command changes the ledger here, so this
+// the crew and pushes it, and says how that went. No crew command changes the ledger here, so this
 // needs no lock.
-func (c *Crew) catchUpLedger(l limit) {
-	if c.holder() != c.Host {
-		runWithin(exec.Command("git", "-C", c.Home, "pull", "-q", "--ff-only"), l)
+func (c *Crew) catchUpLedger(l limit) *ledgerPull {
+	if c.holder() == c.Host {
+		return &ledgerPull{}
 	}
+	return &ledgerPull{runWithin(exec.Command("git", "-C", c.Home, "pull", "-q", "--ff-only"), l)}
 }
 
 // printReport prints a status report as plain text: its lines, each under the

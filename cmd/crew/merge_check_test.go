@@ -88,6 +88,8 @@ func TestMergeCheck(t *testing.T) {
 		unread     bool              // GitHub didn't answer
 		unasked    bool              // GitHub wasn't asked for the PR
 		call       taskCall
+		elsewhere  bool              // another machine runs the crew
+		pull       *ledgerPull       // how the ledger's last pull went
 		unbranch   bool              // the branches haven't been read yet
 		asks       bool              // the task has an open question
 		unformed   bool              // the project's ledger isn't migrated
@@ -133,6 +135,9 @@ func TestMergeCheck(t *testing.T) {
 		{name: "blocked on GitHub, with a reason crew names", pr: func(p *gitHubPR) { p.CI, p.MergeState = ciRunning, "BLOCKED" }, want: "not yet: CI running"},
 		{name: "GitHub unread, changes requested when last synced", unread: true, fields: map[string]string{"pr_state": "open, changes requested"}, want: "not yet: changes requested (couldn't read GitHub; as of the last sync)"},
 		{name: "a call open on another machine", call: taskCall{state: callUnseen}, want: "not yet: call can't be seen from this machine"},
+		{name: "another machine's ledger, not pulled yet", elsewhere: true, want: "not yet: ledger not pulled yet"},
+		{name: "another machine's ledger, which couldn't be pulled", elsewhere: true, pull: &ledgerPull{errors.New("no answer")}, want: "not yet: couldn't pull the ledger"},
+		{name: "another machine's ledger, pulled", elsewhere: true, pull: &ledgerPull{}, want: "can merge"},
 		{name: "branches not read yet", unbranch: true, fields: map[string]string{"base": "agent/parent"}, parent: "pr-open", pr: func(p *gitHubPR) { p.Base = "agent/parent" }, want: "not yet: branches not read yet; stacked on 020"},
 		{name: "branches not read yet, with nothing for git to say", unbranch: true, want: "can merge"},
 		{name: "several, soonest to clear first", call: taskCall{state: callAtWork}, pr: func(p *gitHubPR) { p.Draft, p.CI = true, ciFailing }, want: "not yet: worker busy; CI failing; draft"},
@@ -200,7 +205,10 @@ func TestMergeCheck(t *testing.T) {
 			}
 			c := &Crew{Home: dir}
 			writeFile(t, c, "REPO="+repo+"\n", "projects", "p", "project.env")
-			reads := statusReads{branches: c.readBranches([]string{"p"})}
+			if tc.elsewhere {
+				writeFile(t, c, "laptop\n", "host")
+			}
+			reads := statusReads{branches: c.readBranches([]string{"p"}), pull: tc.pull}
 			if tc.reparent != "" {
 				mergeTask(t, dir, "020-parent", map[string]string{"status": tc.reparent, "base": "main", "branch": "agent/parent"}, "## Log\n")
 			}

@@ -153,7 +153,7 @@ func countingView(t *testing.T, tick func() error) (*liveStatus, *readCounts) {
 	r := readReport(statusLedger(t), "p")
 	n := &readCounts{}
 	m := newLiveStatus(statusFeed{
-		pullLedger:   func() { n.pulls.Add(1) },
+		pullLedger:   func() *ledgerPull { n.pulls.Add(1); return nil },
 		listSessions: func() *sessionList { n.sessions.Add(1); return nil },
 		readBranches: func() branchReads { n.branches.Add(1); return nil },
 		readPRs:      func() prReads { n.prs.Add(1); return nil },
