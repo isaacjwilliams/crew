@@ -56,8 +56,7 @@ const byCrewDrive = "crew drive"
 // and doesn't count. The driver fails when it can't end what a call started,
 // when it can't tell whether a usage limit holds the project, and when it can't
 // record what it did. A wait is no failure: it goes in drive.log, and the next
-// driver tries again. A worktree it can't make here is such a wait. It refuses to
-// start beside a background session of t's that's in the middle of a turn.
+// driver tries again. A worktree it can't make here is such a wait.
 //
 // While it runs, it carries out what commands ask of it (steer), between calls. A
 // stop doesn't wait for that: it ends the call that runs (heedOrders). The driver exits
@@ -71,11 +70,6 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 		return err
 	}
 	defer held.Close()
-	// A task that crew migrate put on its steps may still have the background session it
-	// worked in before.
-	if err := c.closeRecorded(t.Get("worker_session"), false); err != nil {
-		return err
-	}
 	d := driver{Crew: c, task: t, agent: a, prompt: prompt}
 	if d.inbox, err = d.listen(); err != nil {
 		return fail("%s's driver can't listen for commands: %v", t.ID(), err)
@@ -104,6 +98,9 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 // drive says. waitsOn is what the task then waits on, when it's a wait that
 // stopped the driver.
 func (d driver) takeSteps() (waitsOn string, err error) {
+	if err := d.closeOldSession(); err != nil {
+		return "", err
+	}
 	for {
 		p, err := d.current()
 		if err != nil {
@@ -127,6 +124,20 @@ func (d driver) takeSteps() (waitsOn string, err error) {
 			return "", err
 		}
 	}
+}
+
+// closeOldSession closes the background session that a task worked in before crew
+// migrate put it on a step. It refuses while that's in the middle of a turn, since the
+// two would work beside each other.
+func (d driver) closeOldSession() error {
+	records, err := d.task.Records()
+	if err != nil {
+		return fail("%v", err)
+	}
+	if !migratedOntoStep(records) {
+		return nil
+	}
+	return d.closeRecorded(d.task.Get("worker_session"), false)
 }
 
 // advance does what the task's place calls for next (nextWork). rests is whether that's

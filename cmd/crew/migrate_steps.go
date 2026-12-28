@@ -88,9 +88,14 @@ func (c *Crew) migrateTaskSteps(t Task) (taskMigration, error) {
 		}
 		records = append(records, steps...)
 	}
-	did.onStep = slices.ContainsFunc(records, func(r Record) bool { return r.Stepped() != nil && r.Stepped().Move == moveMigrated })
+	did.onStep = migratedOntoStep(records)
 	did.noteMayBeLost = did.onStep && noteMayBeCutShort(t, records)
 	return did, t.Drop(retiredKeys...)
+}
+
+// migratedOntoStep: crew migrate put the task with these records on a step.
+func migratedOntoStep(records []Record) bool {
+	return slices.ContainsFunc(records, func(r Record) bool { return r.Stepped() != nil && r.Stepped().Move == moveMigrated })
 }
 
 // noteMayBeCutShort: the task was at work after its hand-over, and may have been on a
