@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -328,22 +329,19 @@ func TestTheNextDispatchCountsTheCallOfTheOneBefore(t *testing.T) {
 	writeFile(t, f.Crew, "REPO="+f.repo+"\nMAX_WORKERS=1\n", "projects", "q", "project.env")
 	next := reportTask(t, f.Crew, "q", "002-next", false, "project: q", "status: ready", "base: main", "branch: agent/next")
 	f.commitLedger("two ready tasks")
-	drivers := recordSteps(t)
+	recordSteps(t)
 	over := f.path("over")
 	stepDoes(t, "until [ -e "+over+" ]; do "+sleepPath+" 0.05; done") // the driver, until the test ends
 	defer writeFile(t, f.Crew, "", "over")
 
-	dispatched := make(chan error, 1)
-	go func() { dispatched <- cmdDispatch(f.Crew, []string{testTask}) }()
-	waitUntil(t, "the driver ran", func() bool { return len(drivers()) > 0 })
-	select {
-	case err := <-dispatched:
-		t.Fatalf("dispatch returned %v before the driver's first call", err)
-	case <-time.After(300 * time.Millisecond):
+	var firstCall sync.Once // it starts only once dispatch waits for it
+	f.fakes.onSleep = func(time.Duration) {
+		firstCall.Do(func() {
+			f.holdDriverLock(t, task)
+			f.startCall(t, task, "s", time.Now())
+		})
 	}
-	f.holdDriverLock(t, task)
-	f.startCall(t, task, "s", time.Now())
-	if err := <-dispatched; err != nil {
+	if err := cmdDispatch(f.Crew, []string{testTask}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -366,6 +364,7 @@ func TestDispatchGivesUpOnAFirstCallThatDoesntStart(t *testing.T) {
 	if len(f.warnings) != 0 {
 		t.Errorf("once the driver has exited, dispatch warns %q, want nothing", f.warnings)
 	}
+	f.fakes.onSleep = time.Sleep
 	f.waitForFirstCall(task, nil, time.Second)
 	if want := []string{"001-task's first call hasn't started after 1 second, so MAX_WORKERS doesn't count it yet"}; !slices.Equal(f.warnings, want) {
 		t.Errorf("when the call is late, dispatch warns %q, want %q", f.warnings, want)

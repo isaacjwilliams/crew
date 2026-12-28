@@ -62,7 +62,7 @@ const byCrewDrive = "crew drive"
 // stop doesn't wait for that: it ends the call that runs (heedOrders). The driver exits
 // only once it has answered them all.
 func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
-	held, err := flock(c.driverLockPath(t), driverStartWait, time.Sleep)
+	held, err := flock(c.driverLockPath(t), driverStartWait, c.tools.sleep)
 	if errors.Is(err, errLocked) {
 		return notYet("another driver is running %s already", t.ID())
 	}

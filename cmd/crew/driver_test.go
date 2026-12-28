@@ -1467,7 +1467,7 @@ func TestDriverStartsWhileCrewLooksForOne(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	time.AfterFunc(50*time.Millisecond, func() { look.Close() })
+	f.fakes.onSleep = func(time.Duration) { look.Close() } // the driver waits for the lock
 	a := watched(t, agenttest.Returns(asks))
 	if err := f.driveWith(task, a); err != nil || len(a.started) != 1 {
 		t.Errorf("the driver started %d calls and says %v, want one call", len(a.started), err)
