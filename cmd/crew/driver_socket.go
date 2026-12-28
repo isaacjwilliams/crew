@@ -1,8 +1,8 @@
 package main
 
 // How a command hands a running task's driver an order: over a Unix socket the
-// driver listens on. What a driver does with one is in driver_steer.go. No command
-// sends one yet: plans/worker-state-machine.md says when they will.
+// driver listens on. What a driver does with one is in driver_steer.go, and so is which
+// commands send one.
 //
 // Each message is one line of JSON:
 //
@@ -43,6 +43,16 @@ func (o order) stops(workerRuns bool) bool {
 // cutsShort says whether the order ends the call that runs with the task left at its
 // step, so the step's call runs again later.
 func (o order) cutsShort() bool { return o.Do == doPause || o.Do == doQuit }
+
+// doneWithin is how long the order's command waits for the driver to carry it out, or 0
+// for however long it takes. A pause, or a machine that stops running the crew, sends its
+// orders to every driver here, and one that's stuck mustn't hold it up for good.
+func (o order) doneWithin() time.Duration {
+	if o.Do == doWrapUp || o.cutsShort() {
+		return driverEndsWithin
+	}
+	return 0
+}
 
 // An orderReply says what the driver did, or why it did nothing.
 type orderReply struct {
@@ -346,10 +356,14 @@ func handOverOrder(o order, conn net.Conn, lines *json.Decoder) error {
 	return send.Encode(order{}) // the command knows
 }
 
-// reply waits for what the driver did, however long it takes: the driver may
-// first have to finish a step of crew's own, a push say, or end a call.
-func (g givenOrder) reply() (did string, err error) {
+// reply waits for what the driver did: up to within, or however long it takes when
+// that's 0. The driver may first have to finish a step of crew's own, a push say, or end
+// a call.
+func (g givenOrder) reply(within time.Duration) (did string, err error) {
 	defer g.conn.Close()
+	if within > 0 {
+		g.conn.SetReadDeadline(time.Now().Add(within))
+	}
 	var reply orderReply
 	read := make(chan error, 1)
 	go func() { read <- g.lines.Decode(&reply) }()
@@ -360,6 +374,9 @@ func (g givenOrder) reply() (did string, err error) {
 		// nothing that's printed, and hears a warning only once the wait is over.
 		g.printf("%s's driver has what you asked for, and hasn't done it yet; still waiting\n", g.task.ID())
 		err = <-read
+	}
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		return "", fail("%s's driver hasn't done what it was told to within %s: it's stuck, or still busy with something else", g.task.ID(), plainDuration(int(within.Seconds())))
 	}
 	if err != nil {
 		return "", fail("crew can't tell what was done: %s's driver exited before it said. Look at where the task is before you try again", g.task.ID())

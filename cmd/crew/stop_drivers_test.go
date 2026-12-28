@@ -235,6 +235,36 @@ func TestPauseAndUpgradeFailWhileACallWontEnd(t *testing.T) {
 	}
 }
 
+// crew pause doesn't wait for good on a driver that takes its orders and carries none
+// out. It fails, and names the task.
+func TestPauseFailsWhenADriverNeverAnswers(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.Settings["WRAP_UP_SECONDS"] = "1"
+	task := f.taskAt(t, worker.AddressingObserver{}, "worker_job: ")
+	within := driverEndsWithin
+	driverEndsWithin = time.Second
+	t.Cleanup(func() { driverEndsWithin = within })
+	stuck, err := f.driverLock(task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stuck.Close()
+	if _, err := (driver{Crew: f.Crew, task: task}).listen(); err != nil {
+		t.Fatal(err)
+	}
+	paused := make(chan error, 1)
+	go func() { paused <- pauses(t, false)(f.Crew) }()
+	select {
+	case err := <-paused:
+		want := task.ID() + "'s driver hasn't done what it was told to within 1 second: it's stuck, or still busy with something else"
+		if err == nil || err.Error() != want {
+			t.Errorf("crew pause = %v, want %q", err, want)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("crew pause still waits on the driver after 30s")
+	}
+}
+
 // losesLease has laptop claim the lease on the home's origin, as its crew host up would.
 func losesLease(t *testing.T, origin string) {
 	t.Helper()

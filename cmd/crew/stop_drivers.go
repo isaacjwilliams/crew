@@ -15,9 +15,10 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 )
 
-// driverExitsWithin is how long a driver has to exit once it has carried out an order to
-// pause or quit. It pushes the task's branch on its way out. Tests shorten it.
-var driverExitsWithin = 2 * time.Minute
+// driverEndsWithin is how long a driver has to carry out an order to wrap up, pause or
+// quit, and then as long again to exit after the last two. It pushes the task's branch on
+// its way out. Tests shorten it.
+var driverEndsWithin = 2 * time.Minute
 
 // tasksAtWork are the projects' tasks with something of theirs running on this machine: a
 // driver, or a call that a dead one left with no end on record. Its error names the tasks
@@ -109,9 +110,9 @@ func (c *Crew) endCall(t Task, a agent.Agent, do string, callOff func() bool) er
 		return err
 	}
 	fmt.Println(did)
-	exited, err := c.waitForDriver(t, driverExitsWithin, callOff)
+	exited, err := c.waitForDriver(t, driverEndsWithin, callOff)
 	if err == nil && !exited && !callOff() {
-		err = fail("%s's driver hasn't exited, %s after it ended its call", t.ID(), driverExitsWithin)
+		err = fail("%s's driver hasn't exited, %s after it ended its call", t.ID(), driverEndsWithin)
 	}
 	return err
 }
@@ -132,10 +133,11 @@ func (c *Crew) pauseCalls(projects []*Project, wrapUp time.Duration) error {
 	return errors.Join(cantTell, c.endCalls(tasks, func(c *Crew, p *Project, t Task, a agent.Agent) error {
 		resumed := func() bool { return !p.Paused() }
 		if wrapUp > 0 {
+			until := time.Now().Add(wrapUp)
 			if _, err := c.steer(t, a, order{Do: doWrapUp}); err != nil {
 				warn("%v", err) // it still has the time to end its turn by itself
 			}
-			if _, err := c.waitForDriver(t, wrapUp, resumed); err != nil {
+			if _, err := c.waitForDriver(t, time.Until(until), resumed); err != nil {
 				return err
 			}
 		}

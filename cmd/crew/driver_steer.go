@@ -60,7 +60,7 @@ func (c *Crew) steer(t Task, a agent.Agent, o order) (did string, err error) {
 		}
 		given, err := c.give(t, o, deadline)
 		if err == nil {
-			return given.reply()
+			return given.reply(o.doneWithin())
 		}
 		if !errors.Is(err, errNotTaken) {
 			return "", err

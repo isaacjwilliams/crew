@@ -39,7 +39,7 @@ func (f testCrew) steerNow(task Task, a agent.Agent, do string, note ...string) 
 func (f testCrew) orders(t *testing.T, task Task, do string, note ...string) (reply func() string) {
 	t.Helper()
 	given := driver{Crew: f.Crew, task: task}.mustGive(t, do, note...)
-	return func() string { return said(given.reply()) }
+	return func() string { return said(given.reply(0)) }
 }
 
 func wantSaid(t *testing.T, got, want string) {

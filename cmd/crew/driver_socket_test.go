@@ -66,7 +66,7 @@ func (in *inbox) wantNext(t *testing.T, do string) {
 
 func wantReply(t *testing.T, g givenOrder, wantDid, wantErr string) {
 	t.Helper()
-	did, err := g.reply()
+	did, err := g.reply(0)
 	said := ""
 	if err != nil {
 		said = err.Error()
