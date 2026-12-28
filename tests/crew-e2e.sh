@@ -278,6 +278,9 @@ at_step() { record_as "$1" "crew drive" stepped "{\"step\": \"$2\", \"move\": \"
 # restacks TASK: runs crew restack on the task, and waits until the driver it started, if any, stops. $out and $st are
 # what the command printed and its exit code.
 restacks() { out=$(crew restack "$1" 2>&1); st=$?; wait_for "[[ -z \$(drivers '$(crew path "$1")') ]]"; }
+# resume_worker TASK [--fresh] [--note TEXT]: sends a --bg worker its rounds and the note. No command of
+# crew's does any more: these checks hold the code that did, until it's deleted.
+resume_worker() { CREW_HOME=$L "$SB/crew-start-worker" resume-worker "$@"; }
 ready_task() { local f; f=$(crew new "$@"); fill "$f"; crew ready "$f" >/dev/null; echo "$f"; }  # crew new's arguments
 # new_in_flight, with crew new's arguments, makes a task, puts it in flight and prints its file.
 new_in_flight() { local f; f=$(ready_task "$@"); in_flight "$f"; echo "$f"; }
@@ -730,41 +733,36 @@ check "hand-over refuses evidence that ran on a commit the branch on origin lack
   '[[ $(crew hand-over 1 2>&1) == *"evidence for acceptance criteria 1 (on $E1)"*" ran on work the branch on origin doesn'"'"'t have yet. Push the branch, then hand over again" && $(crew get 1 status) == addressing-feedback ]]'
 git -C "$WT" push -q origin HEAD; hand_over 1
 check "find by PR number" '[[ $(crew find "#12") == 001-saved-search-filters ]]'
-check "attach attaches to the task's worker from the current directory" \
-  '(cd "$WT" && env -u CLAUDECODE crew attach 1) && [[ $(tail -1 "$HOME/claude-calls.log") == "claude attach $(crew get 1 worker_job)" && $(cat "$HOME/claude.cwd") == "$WT" ]]'
-check "attach takes a PR number" 'env -u CLAUDECODE crew attach "#12" && [[ $(tail -1 "$HOME/claude-calls.log") == "claude attach $(crew get 1 worker_job)" ]]'
-calls=$(wc -l <"$HOME/claude-calls.log"); out=$(env -u CLAUDECODE crew attach 2 2>&1)
-check "attach refuses a task that has no worker, and runs no claude" '[[ $out == *"no worker has run for 002-"*" yet" && $(wc -l <"$HOME/claude-calls.log") == "$calls" ]]'
-calls=$(wc -l <"$HOME/claude-calls.log"); out=$(crew attach 1 2>&1)
-check "attach refuses inside a Claude Code session, and runs no claude" '[[ $out == *"needs your own terminal"* && $(wc -l <"$HOME/claude-calls.log") == "$calls" ]]'
-check "followup refuses while the worker is working" '! crew followup 1 --note hi 2>/dev/null'
+calls=$(wc -l <"$HOME/claude-calls.log"); out=$(env -u CLAUDECODE crew attach 1 2>&1)
+check "attach refuses without a terminal, and runs no claude" '[[ $out == *"needs your own terminal"* && $(wc -l <"$HOME/claude-calls.log") == "$calls" ]]'
+check "followup refuses while the worker is working" '! resume_worker 1 --note hi 2>/dev/null'
 setstate blocked 4242 waiting
-check "followup refuses while the worker waits on a prompt" '! crew followup 1 --note hi 2>/dev/null'
+check "followup refuses while the worker waits on a prompt" '! resume_worker 1 --note hi 2>/dev/null'
 setstate "done" null
-check "followup refuses with nothing new" '! crew followup 1 2>/dev/null'
+check "followup refuses with nothing new" '! resume_worker 1 2>/dev/null'
 out=$(crew feedback 1)
 check "the review round has the user's comments only (not bob's, not a worker reply, not a pending review)" 'r=$(section "$F1" "## Review rounds"); [[ $r == *"comment 111"* && $r != *"comment 112"* && $r != *"comment 113"* && $r != *"comment 114"* ]]'
 check "feedback lists conversation comments and review summaries by ID, but not worker replies" '[[ $out == *"comment 115"* && $out != *"comment 117"* && $out == *"review 900 (changes_requested)"* ]]'
 check "collaborators' comments go under Open questions, unchecked, for the user" '[[ $(section "$F1" "## Open questions") == *"- [ ] @bob commented on \`src/search.ts:50\` in PR #12, comment 112 — [link](u112)"*"> nit from bob"* && $(section "$F1" "## Open questions") == *"- [ ] @bob reviewed PR #12 (commented), review 902"* && $(section "$F1" "## Review rounds") != *"bob"* ]]'
 check "comments from people without write access, and from bots, are never pulled" '! grep -q "Drive-by idea\|Coverage report" "$F1"'
 check "each collaborator's comment is a question record: asked by them, waiting on the user" '[[ $(questions "$F1") == "collaborator @bob user open"$'"'"'\n'"'"'"collaborator @bob user open" ]]'
-check "followup resumes on a new round" 'crew followup 1 >/dev/null && [[ $(crew get 1 status) == addressing-feedback && $(crew get 1 last_round_sent) == 1 ]]'
+check "followup resumes on a new round" 'resume_worker 1 >/dev/null && [[ $(crew get 1 status) == addressing-feedback && $(crew get 1 last_round_sent) == 1 ]]'
 check "resume passes the recorded session" 'grep -q -- "--resume $(crew get 1 worker_session) " "$HOME/claude-calls.log"'
 check "a review-round followup tells the worker to reply with crew reply" 'grep -- "--resume" "$HOME/claude-calls.log" | tail -1 | grep -q "Reply to each GitHub comment in those rounds with .crew reply."'
 setstate "done" null
-check "note-only followup doesn't resend the old round" 'crew followup 1 --note "use defaults" >/dev/null && grep -- "--resume" "$HOME/claude-calls.log" | tail -1 | grep -v "round 1 under" | grep -q "use defaults"'
+check "note-only followup doesn't resend the old round" 'resume_worker 1 --note "use defaults" >/dev/null && grep -- "--resume" "$HOME/claude-calls.log" | tail -1 | grep -v "round 1 under" | grep -q "use defaults"'
 check "note-only followup leaves a task in its review round addressing-feedback" '[[ $(crew get 1 status) == addressing-feedback ]]'
 crew set 1 status working; crew set 1 status needs-input; setstate "done" null
-check "note-only followup moves a needs-input task asked while working back to working" 'crew followup 1 --note "over to you" >/dev/null && [[ $(crew get 1 status) == working ]]'
+check "note-only followup moves a needs-input task asked while working back to working" 'resume_worker 1 --note "over to you" >/dev/null && [[ $(crew get 1 status) == working ]]'
 crew set 1 status addressing-feedback; crew set 1 status needs-input; setstate "done" null
-check "note-only followup moves a needs-input task asked in a review round back to addressing-feedback" 'crew followup 1 --note "over to you" >/dev/null && [[ $(crew get 1 status) == addressing-feedback ]]'
+check "note-only followup moves a needs-input task asked in a review round back to addressing-feedback" 'resume_worker 1 --note "over to you" >/dev/null && [[ $(crew get 1 status) == addressing-feedback ]]'
 sed -i "s/^status: .*/status: pr-open/" "$F1"; setstate "done" null  # crew set refuses pr-open
-check "note-only followup moves a pr-open task back to working" 'crew followup 1 --note "over to you" >/dev/null && [[ $(crew get 1 status) == working ]]'
+check "note-only followup moves a pr-open task back to working" 'resume_worker 1 --note "over to you" >/dev/null && [[ $(crew get 1 status) == working ]]'
 setstate "done" null
-check "note-only followup keeps a working task working and logs no status line" 'n=$(grep -c "status → " "$F1"); crew followup 1 --note "carry on" >/dev/null && [[ $(crew get 1 status) == working && $(grep -c "status → " "$F1") == "$n" ]]'
+check "note-only followup keeps a working task working and logs no status line" 'n=$(grep -c "status → " "$F1"); resume_worker 1 --note "carry on" >/dev/null && [[ $(crew get 1 status) == working && $(grep -c "status → " "$F1") == "$n" ]]'
 setstate "done" null; touch "$HOME/fail-resume"; more_feedback 170; crew feedback 1 --since 1970-01-01T00:00:00Z >/dev/null; rm "$HOME/gh-more-comments"
 echo "half done" >"$(crew get 1 worktree)/wip.txt"
-check "failed resume falls back to a fresh worker" 'crew followup 1 2>&1 | grep -q "(fresh)"'
+check "failed resume falls back to a fresh worker" 'resume_worker 1 2>&1 | grep -q "(fresh)"'
 check "a fresh worker sent a review round starts from the rounds and the brief's bounds, not the whole task file" \
   '[[ $(last_launch) == *"You are picking up review rounds on task 001-saved-search-filters in project "*", which already has work on its branch."*"Start from the rounds named below and the task file'"'"'s Goal, Acceptance criteria, Out of scope and Decisions: you judge the rounds against them. crew show "*" prints the file with its decisions. Don'"'"'t read the whole task file or review the branch first"*"New input for task 001-saved-search-filters"*"under '"'"'## Review rounds'"'"'"* && $(last_launch) != *"Read the whole task file"* ]]'
 check "a fresh worker taking over a worktree with uncommitted changes is led to them before it acts" \
@@ -772,42 +770,42 @@ check "a fresh worker taking over a worktree with uncommitted changes is led to 
 rm "$(crew get 1 worktree)/wip.txt"
 rm -f "$HOME/fail-resume"
 setstate "done" 4242; job=$(crew get 1 worker_job); sess=$(crew get 1 worker_session); rows=$(jq length "$HOME/agents.json")
-out=$(crew followup 1 --note "open but idle" 2>&1)
+out=$(resume_worker 1 --note "open but idle" 2>&1)
 last_resume=$(grep -- "--resume" "$HOME/claude-calls.log" | tail -1)
 check "resume passes no launch flags, only the session and prompt" '[[ $last_resume == "claude --resume $sess --bg New input"* && $last_resume != *" --agent "* && $last_resume != *" --settings "* && $last_resume != *" --permission-mode "* && $last_resume != *" --add-dir "* && $last_resume != *" --autocompact "* ]]'
 check "followup stops an idle worker whose process is still open, then continues it in place" '[[ $(crew get 1 worker_job) == "$job" && $(crew get 1 worker_session) == "$sess" && $(jq length "$HOME/agents.json") == "$rows" && $out != *copy* ]] && grep -q "^claude stop $job\$" "$HOME/claude-calls.log"'
 setstate blocked null
-out=$(crew followup 1 --note "process gone" 2>&1)
+out=$(resume_worker 1 --note "process gone" 2>&1)
 check "followup continues a blocked worker whose process is gone in place" '[[ $(crew get 1 worker_job) == "$job" && $(crew get 1 worker_session) == "$sess" && $(jq length "$HOME/agents.json") == "$rows" && $out != *copy* ]] && [[ $(grep -c "^claude stop" "$HOME/claude-calls.log") == 1 ]]'
 setstate blocked 4242 busy
-out=$(crew followup 1 --note "answered" 2>&1)
+out=$(resume_worker 1 --note "answered" 2>&1)
 check "followup continues a worker that ended its turn on a question, though a shell it left running keeps its process busy" '[[ $(crew get 1 worker_session) == "$sess" && $out != *copy* ]] && [[ $(grep -c "^claude stop" "$HOME/claude-calls.log") == 2 ]]'
 setstate working 4242 busy; transcript "$sess" running
-check "followup refuses a working worker whose transcript shows the turn under way" '! crew followup 1 --note "mid-turn" 2>/dev/null'
+check "followup refuses a working worker whose transcript shows the turn under way" '! resume_worker 1 --note "mid-turn" 2>/dev/null'
 transcript "$sess" ended
-out=$(crew followup 1 --note "turn over" 2>&1)
+out=$(resume_worker 1 --note "turn over" 2>&1)
 check "followup continues a worker whose turn ended, though a shell it left running keeps it working" '[[ $(crew get 1 worker_session) == "$sess" && $out != *copy* ]] && [[ $(grep -c "^claude stop" "$HOME/claude-calls.log") == 3 ]]'
 rm -f "$HOME/.claude/projects/stub/$sess.jsonl"
 setstate "done" 4242; touch "$HOME/stop-noop"; n=$(resumes)
-out=$(crew followup 1 --note "stop didn't take" 2>&1); code=$?
+out=$(resume_worker 1 --note "stop didn't take" 2>&1); code=$?
 check "a followup to an idle worker whose process won't close sends nothing, starts no copy, and says so, naming the job and how to get past it" \
   '((code == 1)) && [[ $out == *"job $job is still running, so crew sent it nothing: resuming its session now would start a copy of it. Stop it in claude agents, then try again"* && $(resumes) == "$n" && $(crew get 1 worker_job) == "$job" && $(crew get 1 worker_session) == "$sess" && $(jq length "$HOME/agents.json") == "$rows" && $(tail -1 "$F1") != *"stop didn'"'"'t take"* ]]'
 rm -f "$HOME/stop-noop"
 setstate "done" null; touch "$HOME/reopen-on-resume"
-out=$(crew followup 1 --note "reopened" 2>&1)
+out=$(resume_worker 1 --note "reopened" 2>&1)
 copy=$(jq -r '.[-1].sessionId' "$HOME/agents.json")
 check "a copy started anyway, by a process that opened again before the resume, is recorded, with a warning" '[[ $out == *"started a copy of session $sess"* && $(crew get 1 worker_session) == "$copy" && $copy != "$sess" && $(crew get 1 worker_job) == "$(jq -r ".[-1].id" "$HOME/agents.json")" ]]'
 setstate "done" null; touch "$HOME/placeholder-session"; sess=$(crew get 1 worker_session)
-out=$(crew followup 1 --note "placeholder" 2>&1)
+out=$(resume_worker 1 --note "placeholder" 2>&1)
 check "a resume whose process first reports a new session ID keeps the recorded session" '[[ $(crew get 1 worker_session) == "$sess" && $out != *copy* ]]'
 rm -f "$HOME/placeholder-session"
 setstate "done" null; touch "$HOME/fail-resume-late"; job=$(crew get 1 worker_job)
-out=$(crew followup 1 --note "late failure" 2>&1)
+out=$(resume_worker 1 --note "late failure" 2>&1)
 check "a resumed job that fails straight away falls back to a fresh worker" '[[ $out == *"failed straight away"* && $out == *"(fresh)"* && $(crew get 1 worker_job) != "$job" ]]'
 rm -f "$HOME/fail-resume-late"
 # A followup starts the worker fresh when what a fresh worker loads has changed
 # since this one started, and resumes it otherwise.
-followup1() { setstate "done" null; crew followup 1 --note "$1" 2>&1; }
+followup1() { setstate "done" null; resume_worker 1 --note "$1" 2>&1; }
 resumed() { [[ $(last_launch) == "claude --resume $(crew get 1 worker_session) --bg New input"* ]]; }
 version=$(cat "$L/VERSION"); echo 99.0.0 >"$L/VERSION"
 out=$(CREW_VERSION=$version followup1 "a new version")
@@ -835,7 +833,7 @@ sed -i '/^WORKER_PERMISSION_MODE=acceptEdits$/d' "$PE"; git -C "$L" checkout -q 
 followup1 "back as it was" >/dev/null; out=$(followup1 "nothing changed since")
 check "the next followup resumes the worker it started fresh" '[[ $out == *"(resume)"* ]] && resumed'
 sed -i 's/^worker_fingerprint: .*/worker_fingerprint:/' "$F1"; setstate "done" 4242; job=$(crew get 1 worker_job)
-out=$(crew followup 1 --note "dispatched before fingerprints" 2>&1)
+out=$(resume_worker 1 --note "dispatched before fingerprints" 2>&1)
 check "a worker started before crew recorded fingerprints starts fresh on its next followup, and says why" \
   '[[ $out == *"(fresh: its instructions or settings changed)"* && $(crew get 1 worker_fingerprint) =~ ^[0-9a-f]{12}$ ]] && ! resumed'
 check "a fresh start takes the session it replaces out of agent view" \
@@ -850,19 +848,19 @@ check "a followup after the task's model changes starts the worker fresh on it, 
   '[[ $out == *"(fresh: its model changed from the default to sonnet)"* && $(last_launch) == *" --model sonnet You are picking up task"* && $(crew get 1 worker_model) == sonnet && $(crew get 1 worker_fingerprint) == "$fp" && $(tail -1 "$F1") == *"followup (fresh: its model changed from the default to sonnet): worker "* ]]'
 out=$(followup1 "still on sonnet")
 check "the next followup resumes it in place, passing no --model" '[[ $out == *"(resume)"* && $(last_launch) != *--model* ]] && resumed'
-out=$(setstate "done" null; crew followup 1 --fresh --note "fresh on sonnet" 2>&1)
+out=$(setstate "done" null; resume_worker 1 --fresh --note "fresh on sonnet" 2>&1)
 check "a fresh followup starts it on the task's model" '[[ $out == *"(fresh)"* && $(last_launch) == *" --model sonnet "* ]]'
 check "a fresh worker sent a note, in a worktree with nothing uncommitted, is told to read the whole task file and the branch first, and nothing of uncommitted changes" \
   '[[ $(last_launch) == *"You are picking up task 001-"*"Read the whole task file with crew show "*" (including Decisions, Review rounds and Log) and inspect the branch (git log, gh pr view) before acting."*"Note from the lead (also check Decisions, in crew show 001-"*"fresh on sonnet" && $(last_launch) != *uncommitted* ]]'
 echo "half done" >"$(crew get 1 worktree)/wip.txt"
-out=$(setstate "done" null; crew followup 1 --fresh --note "after a question" 2>&1)
+out=$(setstate "done" null; resume_worker 1 --fresh --note "after a question" 2>&1)
 check "a fresh worker sent a note, in a worktree with uncommitted changes, is led to them before it acts" \
   '[[ $(last_launch) == *"Read the whole task file"*"An earlier session left changes uncommitted in your worktree. Read git status and git diff before you act"*"Note from the lead"*"after a question" ]]'
 rm "$(crew get 1 worktree)/wip.txt"
 sess=$(crew get 1 worker_session); transcript "$sess" ended
 for _ in {1..40}; do echo '{"type":"system","subtype":"stop_hook_summary"}' >>"$HOME/.claude/projects/stub/$sess.jsonl"; done
 touch "$HOME/fresh-transcript"; SECONDS=0
-out=$(setstate "done" null; crew followup 1 --fresh --note "fresh over a long transcript" 2>&1)
+out=$(setstate "done" null; resume_worker 1 --fresh --note "fresh over a long transcript" 2>&1)
 check "a fresh followup is confirmed once its new session takes its prompt, however long the replaced session's transcript" \
   '((SECONDS < 10)) && [[ $out == *"(fresh)"* && $(crew get 1 worker_session) != "$sess" ]]'
 rm -f "$HOME/.claude/projects/stub/$sess.jsonl" "$HOME/.claude/projects/stub/$(crew get 1 worker_session).jsonl"
@@ -915,12 +913,12 @@ refuses_beside() {
   f=$(crew path "$task"); job=$(crew get "$task" worker_job); s=$(crew get "$task" worker_session)
   cp "$HOME/agents.json" "$HOME/agents.was"; n=$(launches); log=$(section "$f" "## Log")
   setstate "done" 4242; touch "$HOME/stop-noop"
-  out=$(crew followup "$task" "$@" 2>&1); code=$?
+  out=$(resume_worker "$task" "$@" 2>&1); code=$?
   check "a followup that starts a worker fresh ($why) sends nothing while the old one's process won't close, starts no worker beside it, and says how to get past it" \
     '((code == 1)) && [[ $out == *"job $job is still running, so crew sent it nothing: a fresh session started now would work beside it. Stop it in claude agents, then try again"* && $(launches) == "$n" && $(crew get "$task" worker_session) == "$s" && $(section "$f" "## Log") == "$log" ]]'
   rm -f "$HOME/stop-noop"; setstate "done" null
   jq 'map(.state="working" | .pid=4242 | .status="waiting")' "$HOME/agents.json" >"$HOME/agents-next"
-  out=$(crew followup "$task" "$@" 2>&1); code=$?
+  out=$(resume_worker "$task" "$@" 2>&1); code=$?
   check "a followup that starts a worker fresh ($why) sends nothing to one busy again by the time crew would replace it, and starts no worker beside it" \
     '((code == 1)) && [[ $out == *"job $job is still running, so crew sent it nothing: a fresh session started now would work beside it"* && $(launches) == "$n" && $(crew get "$task" worker_session) == "$s" && $(section "$f" "## Log") == "$log" ]]'
   rm -f "$HOME/agents-next"; mv "$HOME/agents.was" "$HOME/agents.json"
@@ -1076,7 +1074,7 @@ echo 'REPLY_TO_THREADS="no"' >>"$(ls -d "$L"/projects/*)/project.env"
 check "per-project REPLY_TO_THREADS is honoured" '! crew reply 1 111 x 2>/dev/null'
 check "react doesn't depend on REPLY_TO_THREADS" 'crew react 1 eyes 111 >/dev/null'
 setstate "done" null; more_feedback 172; crew feedback 1 --since 1970-01-01T00:00:00Z >/dev/null; rm "$HOME/gh-more-comments"
-check "with REPLY_TO_THREADS off, a review-round followup tells the worker not to reply" 'crew followup 1 >/dev/null && grep -- "--resume" "$HOME/claude-calls.log" | tail -1 | grep -q "Don.t reply to the comments on the PR"'
+check "with REPLY_TO_THREADS off, a review-round followup tells the worker not to reply" 'resume_worker 1 >/dev/null && grep -- "--resume" "$HOME/claude-calls.log" | tail -1 | grep -q "Don.t reply to the comments on the PR"'
 fill "$F2"; sed -i 's/^depends_on:$/depends_on: 001/' "$F2"; crew ready 2 >/dev/null
 check "dispatch waits for an unmerged dependency" '! crew dispatch 2 2>/dev/null'
 check "sync marks merged PRs" 'crew sync >/dev/null && [[ $(crew get 1 status) == merged ]]'
@@ -1331,7 +1329,7 @@ mkdir -p "$HOME/.config/systemd/user"; cp "$REPO_DIR/systemd/crew-tick.service" 
 touch "$HOME/agents-fail"
 for ending in q HUP; do
   rm -f "$L/news/held-back"
-  live_view "$HOME/live-tick.out" crew
+  live_view "$HOME/live-tick.out" "crew status"
   touch "$HOME/agents-hold"
   keys t
   wait_for '! flock -n "$L/.crew-tick.lock" true'
@@ -1373,8 +1371,8 @@ crew set 13 pr https://github.com/isaac/webapp/pull/12; hand_over 13
 setstate "done" null; n=$(launches)
 out=$(crew tick)
 check "tick records a new round, and sends a --bg worker nothing, though it's idle" '[[ $out == *"013-tick-routing: review round 1 recorded"* && $out != *"sent to"* && $out == *"2 comment(s) from collaborators, for you"* && $(crew get 13 last_round_sent) == 0 && $(launches) == "$n" && $(crew get 13 status) == pr-open ]]'
-crew followup 13 >/dev/null 2>&1
-check "crew followup sends it" '[[ $(crew get 13 last_round_sent) == 1 && $(crew get 13 review_rounds) == 1 && $(launches) == $((n + 1)) && $(crew get 13 status) == addressing-feedback ]]'
+resume_worker 13 >/dev/null 2>&1
+check "a followup sends it" '[[ $(crew get 13 last_round_sent) == 1 && $(crew get 13 review_rounds) == 1 && $(launches) == $((n + 1)) && $(crew get 13 status) == addressing-feedback ]]'
 check "a review round goes to a sonnet task's worker on Sonnet" 'runs_on 13 sonnet'
 hand_over 13; setstate "done" null
 calls=$(grep -c "pulls/12/reviews" "$HOME/gh-calls.log")
@@ -1385,17 +1383,17 @@ echo 2099-01-01T00:00:00Z >"$HOME/gh-pr-updated"; crew tick >/dev/null
 check "tick reads them again once GitHub says the PR changed" '[[ $(crew get 13 pr_updated) == 2099-01-01T00:00:00Z && $(grep -c "pulls/12/reviews" "$HOME/gh-calls.log") -gt "$calls" ]]'
 rm -f "$HOME/gh-pr-updated"
 more_feedback 174; crew set 13 feedback_since 1970-01-01T00:00:00Z; setstate blocked 4242 waiting; n=$(resumes); crew tick >/dev/null
-out=$(crew followup 13 2>&1)
+out=$(resume_worker 13 2>&1)
 check "a round waits for a worker with an open prompt, and followup says so" '[[ $out == *"worker $(crew get 13 worker_job) is busy (blocked)"* && $(crew get 13 review_rounds) == 2 && $(crew get 13 last_round_sent) == 1 && $(resumes) == "$n" ]]'
-setstate blocked 4242 busy; crew followup 13 >/dev/null 2>&1
+setstate blocked 4242 busy; resume_worker 13 >/dev/null 2>&1
 check "one that ended its turn on a question is sent the round" '[[ $(crew get 13 last_round_sent) == 2 && $(resumes) == $((n + 1)) && $(crew get 13 status) == addressing-feedback ]]'
 setstate "done" null; hand_over 13
 s13=$(crew get 13 worker_session); more_feedback 175; crew set 13 feedback_since 1970-01-01T00:00:00Z; setstate working 4242 busy; transcript "$s13" ended; n=$(resumes)
-crew tick >/dev/null; crew followup 13 >/dev/null 2>&1
+crew tick >/dev/null; resume_worker 13 >/dev/null 2>&1
 check "a round is sent to a worker whose turn ended, though a shell it left running keeps it working" '[[ $(crew get 13 last_round_sent) == 3 && $(resumes) == $((n + 1)) ]]'
 rm -f "$HOME/.claude/projects/stub/$s13.jsonl"; setstate working 4242; hand_over 13
 more_feedback 176; crew set 13 feedback_since 1970-01-01T00:00:00Z; crew tick >/dev/null; more_feedback 177; crew set 13 feedback_since 1970-01-01T00:00:00Z; crew tick >/dev/null 2>&1
-setstate "done" null; crew followup 13 >/dev/null 2>&1
+setstate "done" null; resume_worker 13 >/dev/null 2>&1
 check "rounds that piled up behind a busy worker are all named in its prompt" '[[ $(crew get 13 last_round_sent) == 5 && $(last_prompt) == *"New review feedback is in rounds 4 to 5 under"* ]]'
 # Another automated review, asked for on the PR (a `crew review` comment) or with crew review.
 round() { awk -v h="### Round $2 " 'index($0, h) == 1 {on=1; next} on && /^##/ {exit} on && NF' "$1"; }
@@ -1412,12 +1410,12 @@ check "crew review refuses a task with no open PR (merged, or none at all), and 
 echo CLOSED >"$HOME/gh-pr-state"; crew sync >/dev/null 2>&1; rounds13=$(crew get 13 review_rounds)
 check "crew review refuses a task in flight whose PR was closed unmerged" '[[ $(crew get 13 pr_state) == closed && $(crew get 13 status) == pr-open ]] && ! crew review 13 2>/dev/null && [[ $(crew get 13 review_rounds) == "$rounds13" ]]'
 echo OPEN >"$HOME/gh-pr-state"; crew sync >/dev/null 2>&1
-out=$(crew review 13 2>/dev/null)
-check "crew review appends a round holding only the request, and leaves it for a busy worker" '[[ $(round "$F13" 7) == "- [ ] Automated review requested (crew review)" && $out == *"sends it once it'"'"'s free"* && $(crew get 13 last_round_sent) == 5 && $(resumes) == "$n" ]]'
-setstate "done" null; crew followup 13 >/dev/null 2>&1
+crew review 13 2>/dev/null
+check "crew review appends a round holding only the request, and sends a --bg worker nothing" '[[ $(round "$F13" 7) == "- [ ] Automated review requested (crew review)" && $(crew get 13 last_round_sent) == 5 && $(resumes) == "$n" ]]'
+setstate "done" null; resume_worker 13 >/dev/null 2>&1
 check "the request goes with the round before it" '[[ $(crew get 13 last_round_sent) == 7 && $(resumes) == $((n + 1)) ]]'
 hand_over 13; setstate "done" null; crew set 13 auto_review no
-check "crew review sends the request to an idle worker straight away, though the task's automated review is off" 'crew review 13 >/dev/null 2>&1 && [[ $(crew get 13 last_round_sent) == 8 && $(resumes) == $((n + 2)) && $(crew get 13 status) == addressing-feedback && $(last_prompt) == *"New review feedback is in round 8 under"* ]]'
+check "crew review records the request though the task's automated review is off" 'crew review 13 2>/dev/null; resume_worker 13 >/dev/null 2>&1 && [[ $(crew get 13 last_round_sent) == 8 && $(resumes) == $((n + 2)) && $(crew get 13 status) == addressing-feedback && $(last_prompt) == *"New review feedback is in round 8 under"* ]]'
 crew set 13 auto_review ""
 # Red CI on a PR: crew tick records it as a review round once the worker has
 # handed the PR over (pr-open), once for each head commit, and asks you past MAX_CI_FIXES.
@@ -1440,7 +1438,7 @@ check "red CI while another check on the head is still running is left alone" '[
 ci aaaa1111ffff test:FAILURE lint:SUCCESS docs:SKIPPED build:CANCELLED
 out=$(crew tick 2>/dev/null)
 check "once every check has finished, a tick records the red CI as a round" '[[ $out == "013-tick-routing: CI round 9 recorded: red on aaaa111" && $(round "$F13" 9) == "- [ ] CI failed on aaaa111: test" && $(resumes) == "$n" ]]'
-crew followup 13 >/dev/null 2>&1
+resume_worker 13 >/dev/null 2>&1
 check "a CI round goes to a sonnet task's worker on Sonnet" 'runs_on 13 sonnet'
 setstate "done" null; hand_over 13
 out=$(crew tick 2>/dev/null)
@@ -1453,8 +1451,8 @@ printf '#!/bin/sh\ncrew set 13 status abandoned\n' >"$HOME/gh-pr-view-hook"; chm
 out=$(crew ci-fix 13)
 check "a task abandoned while crew ci-fix reads GitHub is sent nothing" '[[ $out == "nothing to do: 013-tick-routing is abandoned" && $(crew get 13 review_rounds) == 9 && $(crew get 13 status) == abandoned ]] && ! grep -q bbbb222 "$F13"'
 rm "$HOME/gh-pr-view-hook"; n=$(resumes); WT13=$(crew get 13 worktree); crew set 13 worktree /elsewhere/13
-out=$(crew followup 13 --note "carry on" 2>&1)
-check "crew followup won't resume the worker of an abandoned task, or rebuild its worktree" '[[ $out == *"013-tick-routing is abandoned; not resuming its worker"* && $(resumes) == "$n" && $(crew get 13 status) == abandoned && $(crew get 13 worktree) == /elsewhere/13 ]]'
+out=$(resume_worker 13 --note "carry on" 2>&1)
+check "a followup won't resume the worker of an abandoned task, or rebuild its worktree" '[[ $out == *"013-tick-routing is abandoned; not resuming its worker"* && $(resumes) == "$n" && $(crew get 13 status) == abandoned && $(crew get 13 worktree) == /elsewhere/13 ]]'
 crew set 13 worktree "$WT13"; crew set 13 status working; hand_over 13
 # Only crew ci-fix asks for headRefOid, so the hook leaves crew sync's read alone.
 printf '#!/bin/sh\ncase "$*" in *headRefOid*) crew set 13 status abandoned ;; esac\n' >"$HOME/gh-pr-view-hook"; chmod +x "$HOME/gh-pr-view-hook"
@@ -1512,7 +1510,7 @@ check "a task abandoned while crew catch-up reads GitHub is sent nothing" '[[ $o
 rm "$HOME/gh-pr-view-hook"; crew set 13 status working; hand_over 13
 out=$(crew tick 2>/dev/null)
 check "once the PR is handed over, a tick records the conflict with main's tip on origin as a round of its own" '[[ $out == *"013-tick-routing: catch-up round $((r + 1)) recorded: conflicts with main"* && $(round "$F13" $((r + 1))) == "- [ ] Conflicts with main at $B1" && $(resumes) == "$n" ]]'
-crew followup 13 >/dev/null 2>&1
+resume_worker 13 >/dev/null 2>&1
 check "a catch-up round resumes the worker's conversation, as any review round does" 'runs_on 13 sonnet && [[ $(last_launch) == "claude --resume $(crew get 13 worker_session) --bg New input for task 013-tick-routing ("* ]]'
 setstate "done" null; hand_over 13
 out=$(crew tick 2>/dev/null); byhand=$(crew catch-up 13); code=$?
@@ -1546,21 +1544,21 @@ rm -r "$L/projects/zz-other"
 # is under way, its process up but its prompt not taken yet (see the stub).
 s13=$(crew get 13 worker_session); j13=$(crew get 13 worker_job); r=$(crew get 13 review_rounds)
 setstate "done" null; transcript "$s13" ended; n=$(resumes)
-crew followup 13 --note "first" >/dev/null 2>&1
-out=$(crew followup 13 --note "second" 2>&1)
+resume_worker 13 --note "first" >/dev/null 2>&1
+out=$(resume_worker 13 --note "second" 2>&1)
 check "a followup note sent while the worker's resume is under way is refused as busy, without a copy" \
   '[[ $out == *"worker $j13 is busy (working). Wait for it"* && $(resumes) == $((n + 1)) && $(crew get 13 worker_job) == "$j13" && $(crew get 13 worker_session) == "$s13" ]]'
 hand_over 13; more_feedback 178; crew set 13 feedback_since 1970-01-01T00:00:00Z
 crew tick >/dev/null 2>&1; transcript "$s13" ended; setstate "done" 4242
-crew followup 13 >/dev/null 2>&1
+resume_worker 13 >/dev/null 2>&1
 check "a review round recorded while it's under way is sent once the worker's turn has ended, to the same session" \
   '[[ $(crew get 13 last_round_sent) == $((r + 1)) && $(resumes) == $((n + 2)) && $(crew get 13 worker_job) == "$j13" && $(crew get 13 worker_session) == "$s13" ]]'
 # An idle worker whose process won't close gets nothing, and no copy, until it does.
 hand_over 13; more_feedback 179; crew set 13 feedback_since 1970-01-01T00:00:00Z; transcript "$s13" ended; setstate "done" 4242; touch "$HOME/stop-noop"
-crew tick >/dev/null 2>&1; out=$(crew followup 13 2>&1)
-check "crew followup leaves a round unsent for an idle worker whose process won't close, starting no copy, and names the job" \
+crew tick >/dev/null 2>&1; out=$(resume_worker 13 2>&1)
+check "a followup leaves a round unsent for an idle worker whose process won't close, starting no copy, and names the job" \
   '[[ $(crew get 13 review_rounds) == $((r + 2)) && $out == *"job $j13 is still running, so crew sent it nothing"* && $(crew get 13 last_round_sent) == $((r + 1)) && $(resumes) == $((n + 2)) && $(crew get 13 worker_session) == "$s13" ]]'
-rm -f "$HOME/stop-noop"; crew followup 13 >/dev/null 2>&1
+rm -f "$HOME/stop-noop"; resume_worker 13 >/dev/null 2>&1
 check "a later one sends the round once the process closes" \
   '[[ $(crew get 13 last_round_sent) == $((r + 2)) && $(resumes) == $((n + 3)) && $(crew get 13 worker_session) == "$s13" ]]'
 rm -f "$HOME/.claude/projects/stub/$s13.jsonl" "$HOME/gh-more-comments"
@@ -1593,7 +1591,7 @@ sed -i -e '/^## Open questions$/,/^## /s/^- \[ \]/- [x]/' "$F13"; bob=$(under "^
 check "ticking bob's question by hand settles nothing: crew show still gives it waiting on the user" '[[ $bob == "  - PR comment from @bob, opened "*" by crew feedback; waits on the user" ]]'
 answer13   # the lead passes on the user's answers
 s13=$(crew get 13 worker_session); setstate working 4242 busy; background "$s13" "Run the clone checks"; n=$(resumes)
-crew followup 13 --note "Let the checks run on." >/dev/null 2>&1
+resume_worker 13 --note "Let the checks run on." >/dev/null 2>&1
 check "a followup reaches a worker waiting on its own background command" '[[ $(resumes) == $((n + 1)) && $(last_prompt) == *"Let the checks run on."* ]]'
 
 # Restacks: 15 is stacked on 14; 14's branch moves.
@@ -1676,16 +1674,16 @@ F16=$(new_in_flight "Moved task" --branch moved-task)
 WT16=$(crew get "$F16" worktree); work "$WT16" m.txt; T16=$(tip moved-task)
 git -C "$SB/webapp" worktree remove --force "$WT16"; git -C "$SB/webapp" branch -q -D agent/moved-task
 crew set "$F16" worktree "/elsewhere/agent-work/$(basename "$PD")/$(basename "$F16" .md)"
-setstate "done" null; head=$(git -C "$L" rev-parse @); out=$(CREW_HOST=laptop crew followup "$F16" --note "carry on" 2>&1); st=$?
+setstate "done" null; head=$(git -C "$L" rev-parse @); out=$(CREW_HOST=laptop resume_worker "$F16" --note "carry on" 2>&1); st=$?
 check "on a machine that doesn't run the crew, a followup says which does, and adds no worktree" \
   '((st == 1)) && [[ $out == *"crew runs on tower; this machine can only read"* && ! -d $WT16 && $(git -C "$L" rev-parse @) == "$head" ]] && ! git -C "$SB/webapp" rev-parse -q --verify refs/heads/agent/moved-task >/dev/null'
-crew followup "$F16" --note "carry on" >/dev/null 2>&1
+resume_worker "$F16" --note "carry on" >/dev/null 2>&1
 check "a followup brings back a worktree whose branch is on origin, at its pushed commit" '[[ $(git -C "$WT16" rev-parse HEAD) == "$T16" && $(git -C "$WT16" branch --show-current) == agent/moved-task ]]'
 check "and records this machine's path for it, saying how it came back" '[[ $(crew get "$F16" worktree) == "$WT16" ]] && grep -q "recreated worktree from origin/agent/moved-task" "$F16"'
 F17=$(new_in_flight "Never pushed" --branch never-pushed)
 WT17=$(crew get "$F17" worktree); (cd "$WT17" && echo x >n.txt && git add n.txt && git commit -qm "not pushed")
 rm -rf "$WT17"; git -C "$SB/webapp" worktree prune; git -C "$SB/webapp" branch -q -D agent/never-pushed
-setstate "done" null; crew followup "$F17" --note "carry on" >/dev/null 2>&1
+setstate "done" null; resume_worker "$F17" --note "carry on" >/dev/null 2>&1
 check "a task whose branch never reached origin starts over from its base, and says so" '[[ $(git -C "$WT17" rev-parse HEAD) == $(git rev-parse origin/main) && $(crew get "$F17" base_sha) == $(git rev-parse origin/main) ]] && grep -q "started over: agent/never-pushed was never pushed from another machine" "$F17"'
 crew set "$F17" worktree "/elsewhere/x"; rm -rf "$WT17"; git -C "$SB/webapp" worktree prune
 crew set "$F16" status abandoned >/dev/null; crew set "$F16" worktree "/elsewhere/y"; rm -rf "$WT16"; git -C "$SB/webapp" worktree prune
@@ -1755,7 +1753,7 @@ crew set "$F19" pr https://github.com/isaac/webapp/pull/12; hand_over "$F19"; cr
 moved_away "$F19"; setstate "done" null; n=$(fresh_launches)
 out=$(crew tick 2>&1)
 check "nor for one with an open PR" '[[ $out != *"$(basename "$F19" .md)"* && ! -d $WT19 && $(fresh_launches) == "$n" ]]'
-crew set "$F19" feedback_since 1970-01-01T00:00:00Z; crew tick >/dev/null 2>&1; crew followup "$F19" >/dev/null 2>&1
+crew set "$F19" feedback_since 1970-01-01T00:00:00Z; crew tick >/dev/null 2>&1; resume_worker "$F19" >/dev/null 2>&1
 check "when a round arrives, its followup makes the worktree here" '[[ $(crew get "$F19" last_round_sent) == 1 && -d $WT19 && $(git -C "$WT19" branch --show-current) == agent/pr-moved ]]'
 crew set "$F19" status abandoned >/dev/null
 rm -f "$HOME/gh-pr-state"
@@ -1817,7 +1815,7 @@ setstate "done" null; at_step "$FE" implementing; restacks "$FE"; off_the_machin
 check "a first run gets no restack by hand, which says who rebases it" \
   '((st == 4)) && [[ $out == *"$(tid "$FE") hasn'"'"'t been handed over: its own worker moves its branch and PR before its first hand-over; crew check-base and crew hand-over tell it how"* ]]'
 answer_all "$FE" "A."; n=$(fresh_launches); r=$(resumes_of "$FE")
-crew followup "$FE" --note "A." >/dev/null 2>&1; crew set "$FE" status working
+resume_worker "$FE" --note "A." >/dev/null 2>&1; crew set "$FE" status working
 out=$(crew hand-over "$FE" 2>&1); run_given "$(crew get "$FE" worktree)" "$out"; review "$FE" 2
 check "once answered, it reaches pr-open on the parent's tip with the answer's followup the only one sent" \
   'crew hand-over "$FE" >/dev/null && [[ $(crew get "$FE" status) == pr-open && $(own "$(tip first-parent)" asking-child | wc -l) == 1 && $(resumes_of "$FE") == $((r + 1)) && $(fresh_launches) == "$n" ]]'
@@ -2589,7 +2587,7 @@ check "while a question is open, status's merge check counts it" '[[ $(row "$AQI
 answer_all "$AQ" "Split it."; st=$(crew status 2>/dev/null)
 check "once it's settled, it counts none" '[[ $(row "$AQI") != *"open question(s)"* ]]'
 sed -i 's/^status: .*/status: needs-input/' "$AQ"; setstate "done" null
-crew followup "$AQ" --note "Split it." >/dev/null 2>&1
+resume_worker "$AQ" --note "Split it." >/dev/null 2>&1
 check "and the lead's followup with the answer puts the task back in its worker's turn" '[[ $(crew get "$AQ" status) == working ]]'
 crew set "$AQ" status abandoned
 if [[ -n $askstate ]]; then echo "$askstate" >"$HOME/gh-pr-state"; else rm "$HOME/gh-pr-state"; fi
@@ -2797,8 +2795,8 @@ check "outside a repo, status shows every project" '[[ $out == *"$NL$PJ$NL"* && 
 out=$(cd "$HOME" && crew find 1 2>&1)
 check "outside a repo, a task number two projects share is ambiguous" '[[ $out == *ambiguous* ]]'
 TWIN=$L/projects/$P2/tasks/$(basename "$F1"); sed "s/^project: .*/project: $P2/" "$F1" >"$TWIN"
-calls=$(wc -l <"$HOME/claude-calls.log"); out=$(cd "$HOME" && env -u CLAUDECODE crew attach "$(basename "$F1" .md)" 2>&1)
-check "outside a repo, a task ID two projects share is ambiguous, naming each project, and attach runs no claude" \
+calls=$(wc -l <"$HOME/claude-calls.log"); out=$(cd "$HOME" && crew stop "$(basename "$F1" .md)" 2>&1)
+check "outside a repo, a task ID two projects share is ambiguous, naming each project, and crew stop runs no claude" \
   '[[ $out == *ambiguous*"($PJ)"*"($P2)"* && $(wc -l <"$HOME/claude-calls.log") == "$calls" ]]'
 check "CREW_PROJECT resolves a task ID two projects share in its project" '[[ $(CREW_PROJECT=$P2 crew get "$(basename "$F1" .md)" project) == "$P2" ]]'
 # A busy worker's hint names its task so that it resolves back to that task here. F1 has merged,
@@ -2806,9 +2804,9 @@ check "CREW_PROJECT resolves a task ID two projects share in its project" '[[ $(
 cp "$HOME/agents.json" "$HOME/agents.bak"; sed -i "s/^status: .*/status: pr-open/" "$F1"
 jq --arg id "$(crew get "$F1" worker_job)" 'map(select(.id != $id)) + [{id: $id, state: "working", pid: 4242, sessionId: ($id + "-busy")}]' \
   "$HOME/agents.bak" >"$HOME/agents.json"
-out=$(CREW_PROJECT=$P2 crew followup "$F1" --note hi 2>&1); want="crew attach '$F1',"
+out=$(CREW_PROJECT=$P2 resume_worker "$F1" --note hi 2>&1); want="crew attach '$F1',"
 check "a busy worker's hint names its task by path where another project's task with that ID would win" '[[ $out == *"$want"* ]]'
-out=$(CREW_PROJECT=$PJ crew followup "$F1" --note hi 2>&1); want="crew attach $(basename "$F1" .md),"
+out=$(CREW_PROJECT=$PJ resume_worker "$F1" --note hi 2>&1); want="crew attach $(basename "$F1" .md),"
 check "a busy worker's hint names its task by ID where that ID finds it" '[[ $out == *"$want"* ]]'
 mv "$HOME/agents.bak" "$HOME/agents.json"; sed -i "s/^status: .*/status: merged/" "$F1"
 rm "$TWIN"
@@ -3113,7 +3111,7 @@ check "mcp.local.json is git-ignored and only you can read it" 'git -C "$L" chec
 check "the secret is in no commit and no command line" '[[ -z $(git -C "$L" log -p -S s3cret --oneline -- projects) ]] && ! grep -q s3cret "$HOME/claude-calls.log"'
 in_flight "$S2"; in_flight "$PT"
 sed -i 's/^SHOP_TOKEN=.*/SHOP_TOKEN="n3w"/' "$L/projects/$P2/local.env"; setstate "done" null
-crew followup "$S2" --note "token changed" >/dev/null 2>&1
+resume_worker "$S2" --note "token changed" >/dev/null 2>&1
 check "a resume passes no --mcp-config, and the file it started with is rebuilt first" \
   '[[ $(grep -- "--resume" "$HOME/claude-calls.log" | tail -1) == "claude --resume $(crew get "$S2" worker_session) --bg New input"* && $(jq -r ".mcpServers[\"${P2}_tracker\"].env.TOKEN" "$ML2") == n3w ]]'
 G2F=$(crew goal new "Shop season" --project "$P2"); sed -i '/^## Goal$/a "Ship the shop."' "$G2F"
@@ -3121,11 +3119,11 @@ crew goal start "$G2F" >/dev/null
 check "a goal lead for the project starts with --mcp-config too" '[[ $(grep -- "--agent goal-lead" "$HOME/claude-calls.log" | tail -1) == *" --bg --mcp-config $ML2 --agent goal-lead "* ]]'
 check "a goal lead's settings name its own project" 'session_env "$P2"'
 git -C "$L" rm -q "$M2"; git -C "$L" commit -qm "no mcp.json for $P2"; setstate "done" null
-out=$(crew followup "$S2" --note "servers gone" 2>&1)
+out=$(resume_worker "$S2" --note "servers gone" 2>&1)
 check "once the project drops its mcp.json, a resume finds its mcp.local.json empty but valid" '[[ $out == *"(resume)"* && $(jq -c . "$ML2") == "{\"mcpServers\":{}}" ]]'
 echo '{"mcpServers": {"wiki": {"type": "http", "url": "https://wiki.example/mcp"}}}' >"$L/projects/$PJ/mcp.json"
 git -C "$L" add "$L/projects/$PJ/mcp.json"; git -C "$L" commit -qm "mcp.json for $PJ"; setstate "done" null
-out=$(crew followup "$PT" --note "a wiki now" 2>&1)
+out=$(resume_worker "$PT" --note "a wiki now" 2>&1)
 check "a worker started before its project had an mcp.json finds its servers when it resumes" \
   '[[ $out == *"(resume)"* && $(grep -- "--name crew-$PJ-$(basename "$PT" .md)" "$HOME/claude-calls.log") == *"--mcp-config $MLJ "* && $(jq -r ".mcpServers[\"${PJ}_wiki\"].url" "$MLJ") == https://wiki.example/mcp ]]'
 # crew tick rebuilds them all, and one project's broken mcp.json holds back no other.
@@ -3226,8 +3224,8 @@ PM=$(crew new "Merged parent" --project "$PJ")
 PSM=$(crew new "Stacked on a merged task" --project "$PJ" --on "$(basename "$PM" .md)"); fill "$PSM"; crew ready "$PSM" >/dev/null
 crew set "$PM" status merged; psm_base=$(crew get "$PSM" base)
 head=$(git -C "$L" rev-parse @); n=$(launches)
-out=$(crew followup "$PI" --note "go on" 2>&1); st=$?
-check "while paused, crew followup holds back with exit 4, naming crew resume" '((st == 4)) && [[ $out == "crew: $PJ is paused; '"'"'crew resume --project $PJ'"'"' lets its work go on" ]]'
+out=$(resume_worker "$PI" --note "go on" 2>&1); st=$?
+check "while paused, a followup holds back with exit 4, naming crew resume" '((st == 4)) && [[ $out == "crew: $PJ is paused; '"'"'crew resume --project $PJ'"'"' lets its work go on" ]]'
 out=$(crew dispatch "$GPT" 2>&1); st=$?
 check "while paused, crew dispatch holds back with exit 4 and makes no worktree" \
   '((st == 4)) && [[ $out == *"crew resume --project $PJ"* && ! -d $HOME/agent-work/$PJ/$(basename "$GPT" .md) && $(crew get "$GPT" status) == ready ]]'
@@ -3243,9 +3241,9 @@ check "while paused, crew goal followup holds back with exit 4, keeping interrup
   '((st == 4)) && [[ $out == *"crew resume --project $PJ"* && -n $(gget "$GPF" interrupted) ]]'
 check "and they change nothing in the ledger and start no session" '[[ $(git -C "$L" rev-parse @) == "$head" && -z $(git -C "$L" status --porcelain -- projects) && $(launches) == "$n" ]]'
 rounds=$(crew get "$PI" review_rounds)
-out=$(crew review "$PI" 2>&1); st=$?
-check "while paused, crew review records the round and says it waits for crew resume, then crew followup" \
-  '((st == 0)) && [[ $out == *"is paused, so it waits until '"'"'crew resume --project $PJ'"'"'"*"Then '"'"'crew followup $TPI'"'"' sends it" && $(crew get "$PI" review_rounds) == $((rounds + 1)) && $(launches) == "$n" ]]'
+crew review "$PI" 2>/dev/null; st=$?
+check "while paused, crew review records the round and starts nothing" \
+  '((st == 0)) && [[ $(crew get "$PI" review_rounds) == $((rounds + 1)) && $(launches) == "$n" ]]'
 out=$(crew gardener --project "$PJ" 2>&1)
 check "crew gardener skips a paused project" '[[ $out == "$PJ: paused; skipped" && $(launches) == "$n" ]]'
 setstate "done" null; n=$(launches)
@@ -3263,11 +3261,11 @@ out=$(crew tick 2>&1); new=$(since "$n")
 check "after crew resume, the next tick follows up the interrupted goal lead, telling it to carry on, writing nothing under the goal's Decisions" \
   '[[ $out == *"goal $TGP: input sent to its goal lead"* && $new == *"New input for goal $TGP (goal file: $GPF):$NL- $CARRY$NL"* && -z $(gget "$GPF" interrupted) && $(section "$GPF" "## Decisions") == "$decisions" ]]'
 crew set "$PI" interrupted "$(date -Iseconds)"; setstate "done" null; n=$(calls)
-crew followup "$PI" --note "check the docs" >/dev/null 2>&1
-check "a hand-run crew followup --note also tells the worker to carry on, and clears interrupted" \
+resume_worker "$PI" --note "check the docs" >/dev/null 2>&1
+check "a followup with a note also tells the worker to carry on, and clears interrupted" \
   '[[ $(since "$n") == *"New input for task $TPI ("*"$CARRY Note from the lead"*"check the docs"* && -z $(crew get "$PI" interrupted) ]]'
 CREW_LEAD_FINGERPRINT='' hand_over "$PI"; crew set "$PI" interrupted "$(date -Iseconds)"; setstate "done" null; n=$(calls)
-crew followup "$PI" >/dev/null 2>&1
+resume_worker "$PI" >/dev/null 2>&1
 check "a followup whose only news is the pause leaves the status as the worker last set it" \
   '[[ $(since "$n") == *"New input for task $TPI ("*"$CARRY"* && $(crew get "$PI" status) == pr-open && -z $(crew get "$PI" interrupted) ]]'
 as_worker set "$PI" status needs-input
@@ -3558,7 +3556,7 @@ ci_round() { ci "$1" test:FAILURE; setstate "done" null; crew tick 2>/dev/null; 
 # it posts its comment for the head, with --not-the-branch when its branch didn't cause the red
 # CI, ticks the line, and hands the PR over. A refused comment fails the suite.
 answer_ci() {  # task short-sha [--not-the-branch]
-  local f; f=$(crew path "$1"); setstate "done" null; crew followup "$f" >/dev/null 2>&1; printf 'CI was red\n' >"$HOME/ci.md"
+  local f; f=$(crew path "$1"); setstate "done" null; resume_worker "$f" >/dev/null 2>&1; printf 'CI was red\n' >"$HOME/ci.md"
   crew ci-summary ${3:+"$3"} "$1" "$2" "$HOME/ci.md" >/dev/null || { FAIL=$((FAIL + 1)); printf '  FAIL: ci-summary %s %s refused at line %s\n' "$1" "$2" "${BASH_LINENO[0]}"; }
   sed -i "s/^- \[ \] CI failed on $2:/- [x] CI failed on $2:/" "$f"; hand_over "$1"
 }
@@ -3621,7 +3619,7 @@ logged_statuses() { section "$1" "## Log" | sed -n -E 's/^- [0-9-]+ [0-9:]+ — 
 astray=$(for f in $(grep -l " — created as a" "$PD"/tasks/*.md); do [[ $(logged_statuses "$f") == "$(status_history "$f" | cut -d" " -f1)" ]] || basename "$f"; done)
 bys=$(cat "$PD"/tasks/*.records.jsonl | jq -r 'select(.status) | .by' 2>/dev/null | sort -u | paste -sd,)
 check "every task's status records follow the status lines in its Log, made by each command that changes a status" \
-  '[[ -z $astray && $bys == "crew dispatch,crew followup,crew hand-over,crew ready,crew review,crew set,crew sync" ]]'
+  '[[ -z $astray && $bys == "crew dispatch,crew followup,crew hand-over,crew ready,crew set,crew sync" ]]'
 in_flight "$DT"; sh=$(crew show "$DT")
 check "show gives the task's status history, oldest change first, just before its Log" \
   '[[ $sh == *"$NL## Status history$NL- ready ("*" by crew ready)$NL- working ("*" by crew dispatch)$NL$NL## Log$NL"* ]]'
@@ -3651,24 +3649,29 @@ check "so does a driver that can't load the task's step" 'tail -n 1 "$DL" | grep
 rm "$HOME/call-returns"
 
 # End to end: a task goes from crew dispatch to its merge with nothing after the dispatch but ticks.
-# Each call returns what its step asks for, having done its work in the task's worktree.
+# Each call returns what its step asks for, having done its work in the task's worktree. A prompt that
+# begins with a note has its step's own words on a later line.
 cat >"$HOME/call-returns" <<'SH'
 #!/usr/bin/env bash
-change() { echo x >"$1"; git add "$1"; git commit -qm "Add $1"; }
-case $1 in
-  "Implement "*) change search.txt; filter='{result: {head: $head, no_pin: "nothing changes", purpose: "Search", summary: "Added search."}}' ;;
-  "You decide "*) filter='{reason: "It may have changed.", decision: "RERUN"}' ;;
-  "Gather "*) filter='{result: {evidence: [{criterion: 1, commit: $head, held: true, ran: true, shows: "It holds."}]}}' ;;
-  "Write the title "*) filter='{result: {title: "Search", objective: "Search.", risk: "Low.", revert: "Revert it."}}' ;;
-  "Work through "*) change dates.txt; filter='{result: {replies: (["review 900", "inline comment 111", "comment 115"] | map({comment: ., text: "Done.", commits: [$head]}))}}' ;;
+change() { echo x >>"$1"; git add "$1"; git commit -qm "Change $1"; }
+line=$'\n'
+case $line$1 in
+  *"${line}Implement "*) change search.txt; filter='{result: {head: $head, no_pin: "nothing changes", purpose: "Search", summary: "Added search."}}' ;;
+  *"${line}You decide "*) filter='{reason: "It may have changed.", decision: "RERUN"}' ;;
+  *"${line}Gather "*) filter='{result: {evidence: [{criterion: 1, commit: $head, held: true, ran: true, shows: "It holds."}]}}' ;;
+  *"${line}Write the title "*) filter='{result: {title: "Search", objective: "Search.", risk: "Low.", revert: "Revert it."}}' ;;
+  *"${line}Exhale: "*) touch "$HOME/call-hold"; filter='{result: {raised: 0, taken: 0, kept: "Nothing."}}' ;;   # and holds the observer's call
+  *"${line}Work through "*) change dates.txt; filter='{result: {replies: (["review 900", "inline comment 111", "comment 115"] | map(select(. as $id | $prompt | contains($id)) | {comment: ., text: "Done.", commits: [$head]}))}}' ;;
 esac
-jq -n --arg head "$(git rev-parse HEAD)" "$filter"
+jq -n --arg head "$(git rev-parse HEAD)" --arg prompt "$1" "$filter"
 SH
 chmod +x "$HOME/call-returns"; touch "$HOME/call-hold" "$HOME/gh-no-pr"; echo OPEN >"$HOME/gh-pr-state"
 E2E=$(ready_task "Search"); E2EI=$(basename "$E2E" .md); crew set "$E2E" pre_pr_review no; crew set "$E2E" auto_review no
 # reaches STATUS: whether the task's driver stops, once its calls return, with the task at the status.
 reaches() { rm -f "$HOME/call-hold"; wait_for '[[ -z $(drivers "$E2E") ]]'; shows "$1"; }
 shows() { st=$(crew status); [[ $(row "$E2EI") == *" $1 "* ]]; }   # status: whether crew status shows the task at it
+open_calls() { echo $(($(recorded "$1" called) - $(recorded "$1" call_ended))); }   # task-file: how many of its calls run
+last_note() { grep -A1 '^prompt A note for you, sent through crew:$' "$HOME/claude-calls.log" | tail -1; }   # the note that begins a prompt
 crew dispatch "$E2E" >/dev/null; at_work "$E2E"
 check "a dispatched task's status is working while its first call runs" 'shows working && [[ $(steps "$E2E") == implementing ]]'
 check "its driver takes it on to its hand-over: the evidence, the PR and pr-open" \
@@ -3677,9 +3680,50 @@ touch "$HOME/call-hold"; crew tick >/dev/null 2>&1; wait_for '[[ $(steps "$E2E")
 check "a tick records the user's comments as a round, and the task's driver starts on it" 'shows addressing-feedback && [[ $(round "$E2E" 1) == *"Also keep the cutover dates as they are."* ]]'
 check "and hands the task over again, with the evidence of what the round changed" \
   'reaches pr-open && [[ $(steps "$E2E") == *" answering "*"gathering-evidence handing-over with-user" ]]'
+# With no tick: each command starts a driver, and returns while its call runs.
+touch "$HOME/call-hold"; out=$(crew followup "$E2E" --note "Name it for the domain." 2>&1)
+wait_for '[[ $(last_note) == "Name it for the domain." ]]'
+check "crew followup --note to a handed-over task starts its worker's call, with the note" \
+  '[[ $out == "the note goes to $E2EI'"'"'s worker now" && $(steps "$E2E") == *" with-user answering" && $(open_calls "$E2E") == 1 ]]'
+reaches pr-open; touch "$HOME/call-hold"; n=$(recorded "$E2E" called); crew review "$E2E" >/dev/null 2>&1
+wait_for '(($(recorded "$E2E" called) == n + 1))'
+check "crew review of a handed-over task starts the review's call, though its automated review is off" \
+  '[[ $(steps "$E2E") == *" with-user reviewing" && $(open_calls "$E2E") == 1 ]]'
+crew stop "$E2E" >/dev/null 2>&1
 rm "$HOME/gh-pr-state"; WT=$(crew get "$E2E" worktree); crew tick >/dev/null 2>&1
 check "a tick takes it to merged once its PR merges, and cleans up its worktree" '[[ $(crew get "$E2E" status) == merged && ! -d $WT ]]'
-rm "$HOME/call-returns"
+
+# End to end: crew's commands steer a task whose driver runs in a process of its own, with its call held open.
+touch "$HOME/call-hold"
+SF=$(ready_task "Steered"); SFI=$(basename "$SF" .md); crew set "$SF" pre_pr_review yes; crew dispatch "$SF" >/dev/null; at_work "$SF"
+# call N FIELD: a field of the task's Nth call. ended N: how that call ended, and nothing while it runs.
+call() { jq -r "select(.called) | .called.$2" "${SF%.md}.records.jsonl" | sed -n "$1p"; }
+ended() { jq -rs "map(select(.called))[$1 - 1].id as \$id | .[] | select(.call_ended.call == \$id) | .call_ended.outcome" "${SF%.md}.records.jsonl"; }
+# in_call N STEP: whether the Nth call, and no later one, comes to run at the step.
+in_call() { wait_for '[[ $(recorded "$SF" called) == '"$1"' && $(open_calls "$SF") == 1 && $(steps "$SF") == *'"$2"' && $(grep -c "^claude .*$(call '"$1"' session)" "$HOME/claude-calls.log") -gt 0 ]]'; }
+live_view "$HOME/attach.out" "crew attach $SFI"; keys q; live_view_ends
+check "crew attach opens crew's view of the task's calls, and leaving it stops nothing" 'grep -q "q quit" "$HOME/attach.out" && [[ $(open_calls "$SF") == 1 ]]'
+out=$(crew followup "$SF" --note "Mind the locale." 2>&1)
+wait_for '[[ $(jq -r ".followed_up | select(.delivers).call" "${SF%.md}.records.jsonl") == "$(jq -r "select(.called).id" "${SF%.md}.records.jsonl")" ]]'
+check "crew followup --note reaches the worker's call while it runs" \
+  '[[ $out == "sent the note into $SFI'"'"'s call"* && $(open_calls "$SF") == 1 ]] && grep -A1 "^message " "$HOME/claude-calls.log" | grep -qx "Mind the locale."'
+out=$(crew followup "$SF" --now --note "Start with the tests." 2>&1); in_call 2 implementing
+check "crew followup --now stops the call, and the step's next one resumes the worker's session with the note first in its prompt" \
+  '[[ $(ended 1) == stopped && $(call 2 session) == "$(call 1 session)" && $(call 2 fresh) == false && $(last_note) == "Start with the tests." ]]'
+out=$(crew stop "$SF" 2>&1)
+check "crew stop ends the call, and the task is stopped" '[[ $out == "$SFI is stopped at implementing, with no call running."* && $(steps "$SF") == *" stopped" && $(ended 2) == stopped && $(open_calls "$SF") == 0 ]]'
+out=$(crew release "$SF" 2>&1); in_call 3 implementing
+check "crew release starts a new call at once, which resumes the worker's session, and returns while it runs" \
+  '[[ $out == "$SFI is released, and goes on at implementing" && $(call 3 session) == "$(call 1 session)" && $(call 3 fresh) == false && -z $(ended 3) ]]'
+rm "$HOME/call-hold"; in_call 5 observing; n=$(grep -c "^message " "$HOME/claude-calls.log")
+o1=$(crew followup "$SF" --note "Also the docs." 2>&1); o2=$(crew followup "$SF" --now --note "And the help." 2>&1)
+waits="the note waits for the next call of $SFI's worker: it's at observing, whose call isn't the worker's"
+check "while a side call runs, crew followup says the note waits, with --now too, and stops nothing" \
+  '[[ $o1 == "$waits" && $o2 == "$waits" && $(open_calls "$SF") == 1 && $(recorded "$SF" called) == 5 && $(grep -c "^message " "$HOME/claude-calls.log") == "$n" ]]'
+crew stop "$SF" >/dev/null 2>&1; crew release "$SF" >/dev/null 2>&1; in_call 6 observing
+check "a side call stopped and released starts afresh" '[[ $(ended 5) == stopped && $(call 6 worker) == false && $(call 6 fresh) == true && $(call 6 session) != "$(call 5 session)" ]]'
+crew stop "$SF" >/dev/null 2>&1; crew set "$SF" status abandoned
+rm "$HOME/call-hold" "$HOME/call-returns"
 
 # End to end: crew restack returns while the call its driver makes for a conflict still runs.
 echo OPEN >"$HOME/gh-pr-state"

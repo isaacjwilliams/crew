@@ -630,7 +630,7 @@ type fakeClaude struct {
 	// the session runs in: the test can start a process there to stand in for
 	// the session.
 	StandIn func(dir string)
-	// Version is the version `claude --version` says, 2.1.300 when it's unset.
+	// Version is the version `claude --version` says, 2.1.354 when it's unset.
 	Version string
 	// Prints is every `-p` run's arguments, in order, and PrintDirs, PrintEnvs
 	// and PrintLimits the directory, environment and limit each ran with.
@@ -706,7 +706,7 @@ func (c *fakeClaude) run(cmd *exec.Cmd, l limit, stdout io.Writer) (bool, error)
 		return true, c.launch(args, cmd.Dir, stdout)
 	}
 	if _, ok := match(args, "--version"); ok {
-		fmt.Fprintln(stdout, cmp.Or(c.Version, "2.1.300"), "(Claude Code)")
+		fmt.Fprintln(stdout, cmp.Or(c.Version, "2.1.354"), "(Claude Code)")
 		return true, nil
 	}
 	return false, nil

@@ -18,8 +18,8 @@ func TestToolsLookUpGitForRealUnderAFake(t *testing.T) {
 	if v, ok := f.tools.version("git"); !ok || v == "" {
 		t.Errorf("version(git) = %q, %v; want the installed git's version", v, ok)
 	}
-	if v, ok := f.tools.version("claude"); !ok || v != "2.1.300" {
-		t.Errorf("version(claude) = %q, %v; want the fake's 2.1.300", v, ok)
+	if v, ok := f.tools.version("claude"); !ok || v != "2.1.354" {
+		t.Errorf("version(claude) = %q, %v; want the fake's 2.1.354", v, ok)
 	}
 	if err := f.tools.need("curl"); err == nil {
 		t.Error("need(curl) found curl, but only git is on PATH")

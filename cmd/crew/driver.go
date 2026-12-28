@@ -26,6 +26,9 @@ type driver struct {
 	// inbox holds what commands ask of the driver as it runs (steer). A command
 	// that carries out its own order has none.
 	inbox *inbox
+	// forCommand is set when a command carries out its own order. The command's reply
+	// says what was done, so printf prints nothing.
+	forCommand bool
 	// onStop, unless it's nil, ends what runs beside the task's calls as soon as a stop
 	// holds the task: a review's Codex (runReviewers), or the judging of evidence (judgeDue).
 	onStop func()
@@ -37,6 +40,13 @@ type driver struct {
 	// once no step can be run, and a stop once it has picked up a call. Only a stop
 	// that's refused reads it, for its reply (notHeld).
 	waitsOn string
+}
+
+// printf says what the driver does as it goes, which crew keeps in drive.log.
+func (d driver) printf(format string, a ...any) {
+	if !d.forCommand {
+		d.Crew.printf(format, a...)
+	}
 }
 
 // A prompter gives what a step's call is asked to do: stepPrompt, outside
