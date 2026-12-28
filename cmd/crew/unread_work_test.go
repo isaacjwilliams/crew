@@ -330,6 +330,27 @@ func TestTheDiagnosisIsToldWhenNoFixIsListed(t *testing.T) {
 	}
 }
 
+// The commits a restack has moved a task onto aren't its own work, also before crew has
+// recorded its new base.
+func TestUnreadInLeavesOutANewBasesCommits(t *testing.T) {
+	f, task, wt := unreviewedTask(t, "1")
+	ranReviews(t, task, wt, 1)
+	f.moves(t, task, "dispatch", worker.AddressingReview{})
+	base := wt.commit("The new base's", "base.go", "package a\n")
+	wt.commit("Fix 1", "fix.go", "package a\n")
+	unread, err := unreadIn(task, recordsAfter(t, task, 0), base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var subjects []string
+	for _, c := range unread.commits {
+		subjects = append(subjects, c.subject)
+	}
+	if want := []string{"Fix 1"}; !slices.Equal(subjects, want) {
+		t.Errorf("no review has read %q, want %q", subjects, want)
+	}
+}
+
 // A project whose summaries are to name the fixes gets none when the only review ran
 // before the driver, so the lead hears of them.
 func TestTheLeadHearsOfUnreadCommitsNoSummaryNames(t *testing.T) {
