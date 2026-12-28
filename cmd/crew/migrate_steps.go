@@ -26,9 +26,9 @@ var retiredKeys = []string{"worker_job", "restack_sent", "retarget_sent", "last_
 type taskMigration struct {
 	onStep       bool // crew migrate put the task on a step, in this run or an earlier one
 	byEarlierRun bool // it was an earlier run
-	// noteMayBeLost: the task was at work after its hand-over with no round to
-	// show for it, on a restack or a lead's note. A restack has a record of its
-	// own to go on from, but no record holds a note's text.
+	// noteMayBeLost: the task was at work after its hand-over, and may have been on a
+	// lead's note. The driver takes up a restack or a round again from its records, but
+	// no record holds a note's text.
 	noteMayBeLost bool
 }
 
@@ -58,7 +58,7 @@ func (c *Crew) migrateProjectSteps(p string) error {
 		fmt.Printf("%s: an earlier crew migrate was stopped partway, so it may have told you of some of these already\n", p)
 	}
 	for _, t := range mayHaveLostNote {
-		fmt.Printf("%s: %s was at work after its hand-over, on a restack or on a note from its lead. crew goes on with a restack by itself. If it was a note, send it again: crew followup %s --note \"…\"\n",
+		fmt.Printf("%s: %s was at work after its hand-over, and may have been on a note from its lead. crew goes on with a restack or a review round by itself, but it has no copy of a note. If there was one, send it again: crew followup %s --note \"…\"\n",
 			p, t.ID(), c.taskArg(t))
 	}
 	return nil
@@ -89,9 +89,30 @@ func (c *Crew) migrateTaskSteps(t Task) (taskMigration, error) {
 		records = append(records, steps...)
 	}
 	did.onStep = slices.ContainsFunc(records, func(r Record) bool { return r.Stepped() != nil && r.Stepped().Move == moveMigrated })
-	before, _ := statusBeforeSteps(t, records)
-	did.noteMayBeLost = did.onStep && before == Working && handedOverIn(records)
+	did.noteMayBeLost = did.onStep && noteMayBeCutShort(t, records)
 	return did, t.Drop(retiredKeys...)
+}
+
+// noteMayBeCutShort: the task was at work after its hand-over, and may have been on a
+// lead's note. With no round to work on, that was a note or a restack. On a round,
+// only the lead's own crew followup can have sent a note with it, or after it.
+func noteMayBeCutShort(t Task, records []Record) bool {
+	before, _ := statusBeforeSteps(t, records)
+	if before != AddressingFeedback {
+		return before == Working && handedOverIn(records)
+	}
+	byLead := false
+	for _, r := range records {
+		switch {
+		case r.Stepped() != nil:
+			return byLead
+		case handsOver(r):
+			byLead = false
+		case r.FollowedUp() != nil && r.By == "crew followup":
+			byLead = true
+		}
+	}
+	return byLead
 }
 
 // statusBeforeSteps is the status of the task's work before it had steps: the one
@@ -251,10 +272,9 @@ func sentBeforeHandOver(records []Record) int {
 	return sentByHandOver
 }
 
-// startsFeedback says whether the last of records is a change to addressing feedback
-// that the command by made, of a task that wasn't on its feedback already. A followup
-// writes its own just before its followed_up record. A task that asked a question
-// while on its feedback comes back to it with the answer, and maybe no new round.
+// startsFeedback: the last of records is the command by's change to addressing feedback,
+// of a task that wasn't on its feedback already. One that asked a question while on
+// its feedback comes back to it with the answer, and maybe no new round.
 func startsFeedback(records []Record, by string) bool {
 	if len(records) == 0 {
 		return false

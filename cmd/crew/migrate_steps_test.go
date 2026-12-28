@@ -28,8 +28,9 @@ var (
 	handedOff  = oldCommand{"crew hand-over", []Payload{&StatusChanged{To: PROpen}}}
 	// A followup with review rounds changes the status, and one with a note alone,
 	// or with a round for a worker that's still on others, doesn't.
-	roundsSent     = oldCommand{"crew followup", []Payload{&StatusChanged{To: AddressingFeedback}, &FollowedUp{}}}
+	roundsSent     = oldCommand{"crew feedback", []Payload{&StatusChanged{To: AddressingFeedback}, &FollowedUp{}}}
 	followed       = oldCommand{"crew followup", []Payload{&FollowedUp{}}}
+	answerSent     = oldCommand{"crew followup", roundsSent.what}
 	resumedWorking = oldCommand{"crew followup", []Payload{&StatusChanged{To: Working}, &FollowedUp{}}}
 	waits          = oldCommand{"crew set", []Payload{&StatusChanged{To: NeedsInput}}}
 )
@@ -225,7 +226,7 @@ func TestMigrateStepsPutsEachTaskWhereItsWorkWas(t *testing.T) {
 			[]string{"migrate with-user round 1"}, PROpen},
 		// The note that answers a round's question sends no new round.
 		"a note after a round's question": {
-			oldTask{[]string{"status: addressing-feedback", pr, sent(2)}, []oldCommand{dispatched, handedOff, commentsRound(1), roundsSent, asksUser("A?"), waits, userAnswers("A?"), roundsSent, handedOff, commentsRound(2), roundsSent}},
+			oldTask{[]string{"status: addressing-feedback", pr, sent(2)}, []oldCommand{dispatched, handedOff, commentsRound(1), roundsSent, asksUser("A?"), waits, userAnswers("A?"), answerSent, handedOff, commentsRound(2), roundsSent}},
 			[]string{"migrate with-user round 1"}, PROpen},
 		// Round 2 came as round 1 was being sent. Its record is before the followup's,
 		// but the worker had only round 1 when it handed over.
@@ -330,9 +331,36 @@ func someOldTasks(t *testing.T) (*roundsHistory, []Task) {
 const (
 	putOnSteps  = "p: put 3 task(s) on the step their work was at\n"
 	stoppedOnce = "p: an earlier crew migrate was stopped partway, so it may have told you of some of these already\n"
-	noteToSend  = "p: 003-a was at work after its hand-over, on a restack or on a note from its lead. crew goes on with a restack by itself. " +
-		"If it was a note, send it again: crew followup 003-a --note \"…\"\n"
+	noteToSend  = "p: 003-a was at work after its hand-over, and may have been on a note from its lead. crew goes on with a restack or a review round by itself, but it has no copy of a note. " +
+		"If there was one, send it again: crew followup 003-a --note \"…\"\n"
 )
+
+// A task cut short in a round is named only when its lead's own followup, which may have
+// held a note, came since its last hand-over.
+func TestMigrateStepsNamesARoundsTaskThatMayHaveLostANote(t *testing.T) {
+	for name, c := range map[string]struct {
+		did  []oldCommand
+		want bool
+	}{
+		"a round alone":                 {[]oldCommand{dispatched, handedOff, commentsRound(1), roundsSent}, false},
+		"a followup after its round":    {[]oldCommand{dispatched, handedOff, commentsRound(1), roundsSent, followed}, true},
+		"one before its last hand-over": {[]oldCommand{dispatched, handedOff, commentsRound(1), roundsSent, followed, handedOff, commentsRound(2), roundsSent}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := oldTask{[]string{"status: addressing-feedback", "pr: " + testPR}, c.did}.write(t, f.Crew, "001-a")
+			for _, run := range []string{"first", "second"} { // a second may have to say it again
+				did, err := f.migrateTaskSteps(task)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if did.noteMayBeLost != c.want {
+					t.Errorf("the %s run has noteMayBeLost %t, want %t", run, did.noteMayBeLost, c.want)
+				}
+			}
+		})
+	}
+}
 
 // crew migrate drops the keys the steps retire from every task file, whatever its
 // status, and from no goal's. It names the task whose note may be lost. Doing it
