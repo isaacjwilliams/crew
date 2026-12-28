@@ -106,12 +106,12 @@ func cmdEvidence(c *Crew, args []string) error {
 		return fail("%s has no evidence repo: set EVIDENCE_REPO in its project.env", t.Project())
 	}
 
-	talk, unreached := c.reachEvidenceRepo(p)
+	talk, outOfReach, err := c.reachEvidenceRepo(p)
 	if talk != nil {
 		defer talk.end()
 	}
-	if _, waits := onlyWaits(unreached); unreached != nil && !waits {
-		return unreached
+	if err != nil {
+		return err
 	}
 	sha, err := c.commitEvidence(p, t.ID(), files, names)
 	if err != nil {
@@ -130,14 +130,14 @@ func cmdEvidence(c *Crew, args []string) error {
 		}
 	}
 	// Only now, so a repo that never answers can't keep the links from the worker.
-	switch {
-	case talk == nil: // the command that talked to the repo may be done by now
-		unreached = c.pushEvidence(p, evidenceLockWait, evidenceTalkTime)
-	case unreached == nil:
-		unreached = talk.send()
+	notSent := outOfReach // just now, so there's no use asking the repo again
+	if talk == nil {      // the command that talked to the repo may be done by now
+		notSent = c.pushEvidence(p, evidenceLockWait, evidenceTalkTime)
+	} else if outOfReach == nil {
+		notSent = talk.send()
 	}
-	if unreached != nil {
-		warn("the links don't open yet: the evidence repo %s doesn't have every file, and crew tick sends them once it can. %v", remote, unreached)
+	if notSent != nil {
+		warn("the links don't open yet: the evidence repo %s doesn't have every file, and crew tick sends them once it can. %v", remote, notSent)
 	}
 	return nil
 }
@@ -159,27 +159,33 @@ var (
 
 // reachEvidenceRepo brings the clone level with p's evidence repo, and makes it when
 // there's none. It gives back its talk with the repo, for the push that follows: nil when
-// another command kept the repo to itself. With a clone here, a repo out of reach is a
-// wait: crew evidence can commit all the same.
-func (c *Crew) reachEvidenceRepo(p *Project) (*evidenceTalk, error) {
+// another command kept the repo to itself. outOfReach is why it couldn't reach the repo when
+// there's a clone here, so crew evidence can commit all the same. err stops crew evidence.
+func (c *Crew) reachEvidenceRepo(p *Project) (talk *evidenceTalk, outOfReach, err error) {
 	remote, clone := p.EvidenceRepo(), evidenceClone(p)
 	cloned, lockWait := clonesRepo(clone, remote), evidenceLockWait
 	if !cloned {
 		lockWait = evidenceCloneWait
 	}
-	talk, err := c.talkToEvidenceRepo(p, lockWait, evidenceTalkTime)
+	talk, err = c.talkToEvidenceRepo(p, lockWait, evidenceTalkTime)
 	if err != nil && !cloned {
-		return nil, fail("couldn't clone the evidence repo %s: %v; try again", remote, err)
+		return nil, nil, fail("couldn't clone the evidence repo %s: %v; try again", remote, err)
+	} else if _, waits := onlyWaits(err); waits {
+		return nil, err, nil
 	} else if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !clonesRepo(clone, remote) { // no other command has made it meanwhile
 		if err := talk.makeClone(remote); err != nil {
-			return talk, err
+			return talk, nil, err
 		}
-		talk.until = time.Now().Add(evidenceTalkTime) // the clone may have taken it all
+		talk.until = time.Now().Add(evidenceTalkTime) // the clone may have used up the talk's time
 	}
-	return talk, talk.fetch()
+	err = talk.fetch()
+	if _, waits := onlyWaits(err); waits {
+		return talk, err, nil
+	}
+	return talk, nil, err
 }
 
 // commitEvidence copies files into dir/ of p's evidence clone, each under its name in

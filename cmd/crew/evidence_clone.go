@@ -65,8 +65,9 @@ func clonedFrom(clone string) string {
 const evidencePushTime = 5 * time.Minute
 
 // pushEvidence brings the evidence repo every commit p's clone of it holds, whichever task
-// they're of. It asks the repo nothing when there's nothing to push. When it can't push, it
-// fails with a wait. It lets another command go on talking to the repo for up to lockWait,
+// they're of. That's the repo the clone came from: after EVIDENCE_REPO changes it's the old
+// one, until crew evidence puts a clone of the new one there. It asks the repo nothing when
+// there's nothing to push. When it can't push, it fails with a wait. It lets another command go on talking to the repo for up to lockWait,
 // and then talks to it for about as long as within.
 func (c *Crew) pushEvidence(p *Project, lockWait, within time.Duration) error {
 	clone := evidenceClone(p)
@@ -78,7 +79,7 @@ func (c *Crew) pushEvidence(p *Project, lockWait, within time.Duration) error {
 		return err
 	}
 	defer talk.end()
-	err = talk.push()
+	err = talk.fetchAndSend()
 	if _, waits := onlyWaits(err); waits && !clonesRepo(clone, p.EvidenceRepo()) {
 		return originWait(fmt.Sprintf("%v\n%s", err, pastOldRepo(clone)))
 	}
@@ -114,11 +115,14 @@ func (c *Crew) talkToEvidenceRepo(p *Project, lockWait, within time.Duration) (*
 
 func (t *evidenceTalk) end() { t.lock.Close() }
 
-// ask runs a git command that talks to the evidence repo, in the clone, until the talk's
-// time is up at the latest.
+// ask runs a git command that talks to the evidence repo, in the clone, for what's left of
+// the talk's time at most. It gets a second even when none is left, so git still runs and
+// says what's wrong. asksRemote and a clone have limits of their own, which is why a talk
+// can last a little longer than it was given.
 func (t *evidenceTalk) ask(args ...string) (out []byte, err error) {
 	l := gitLimitOf(args)
-	l.after = max(min(l.after, time.Until(t.until)), time.Second)
+	left := max(time.Until(t.until), time.Second)
+	l.after = min(l.after, left)
 	return combinedOutputWithin(exec.Command("git", append([]string{"-C", t.clone}, args...)...), l)
 }
 
@@ -146,9 +150,9 @@ func (t *evidenceTalk) fetch() error {
 	return fail("couldn't find the default branch of the evidence repo %s; try again", clonedFrom(t.clone))
 }
 
-// push brings the evidence repo every commit the clone holds, starting from the repo's
+// fetchAndSend brings the evidence repo every commit the clone holds, starting from the repo's
 // branches as they are now.
-func (t *evidenceTalk) push() error {
+func (t *evidenceTalk) fetchAndSend() error {
 	if err := t.fetch(); err != nil {
 		return err
 	}
@@ -166,7 +170,7 @@ func (t *evidenceTalk) send() error {
 		if tries == 5 {
 			return originWait(fmt.Sprintf("the evidence repo kept moving, so crew couldn't push from %s", t.clone))
 		}
-		commit, err := t.mergeOrigins()
+		commit, err := t.mergeFetched()
 		if err != nil {
 			return err
 		}
@@ -183,12 +187,12 @@ func (t *evidenceTalk) send() error {
 	}
 }
 
-// mergeOrigins merges the evidence repo's default branch, as last fetched, into the
+// mergeFetched merges the evidence repo's default branch, as last fetched, into the
 // clone's, and returns the commit that holds both. It never rebases: links that crew
 // evidence has printed name the clone's commits. Where both changed one file, which a task
 // that moved between machines can do, the clone's stays. Each side's links still open its
 // own, since they name commits.
-func (t *evidenceTalk) mergeOrigins() (commit string, err error) {
+func (t *evidenceTalk) mergeFetched() (commit string, err error) {
 	lock, err := t.evidenceLock(t.project)
 	if err != nil {
 		return "", err
@@ -201,16 +205,24 @@ func (t *evidenceTalk) mergeOrigins() (commit string, err error) {
 	if err := resetClone(t.clone, "HEAD"); err != nil {
 		return "", err
 	}
+	// Unrelated histories, since someone may have started the repo's branch afresh. No
+	// renames, since two tasks' screenshots can be alike, and git would take one for the
+	// other, moved.
 	out, err := gitCombined(t.clone, "merge", "-q", "--no-ff", "--no-edit", "--allow-unrelated-histories",
 		"-s", "ort", "-X", "ours", "-X", "no-renames", origins)
-	// What's left is a file that one side changed and the other deleted, or made a
-	// folder: git leaves both sides' in the clone, and both stay.
-	if err != nil && !(gitOK(t.clone, "rev-parse", "-q", "--verify", "MERGE_HEAD") &&
-		gitOK(t.clone, "add", "-f", "-A") && gitOK(t.clone, "commit", "-q", "--no-edit")) {
+	if err != nil && !commitBothSides(t.clone) {
 		gitOK(t.clone, "merge", "--abort")
 		return "", fail("couldn't merge the evidence repo's commits into %s: %s", t.clone, whatGitSaid(string(out), err))
 	}
 	return git(t.clone, "rev-parse", "HEAD")
+}
+
+// commitBothSides finishes a merge that stopped on a file one side changed and the other
+// deleted, or made a folder. git leaves both sides' files in the clone, and both stay. It
+// reports whether it could.
+func commitBothSides(clone string) bool {
+	return gitOK(clone, "rev-parse", "-q", "--verify", "MERGE_HEAD") &&
+		gitOK(clone, "add", "-f", "-A") && gitOK(clone, "commit", "-q", "--no-edit")
 }
 
 // makeClone puts a new clone of remote in place of the one here, if any: a clone of a repo
@@ -220,7 +232,7 @@ func (t *evidenceTalk) mergeOrigins() (commit string, err error) {
 func (t *evidenceTalk) makeClone(remote string) error {
 	unsent, err := unsentEvidence(t.clone)
 	if unsent {
-		err = t.push()
+		err = t.fetchAndSend()
 	}
 	if err != nil {
 		return fail("crew can't put a clone of %s at %s: the clone there may hold evidence that its own repo, %s, doesn't have yet: %v\n%s", remote, t.clone, clonedFrom(t.clone), err, pastOldRepo(t.clone))

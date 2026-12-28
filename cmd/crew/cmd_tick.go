@@ -6,7 +6,8 @@ package main
 // start the drivers of tasks with something to do (driver_due.go), clean up the tasks
 // that delivered (merged, or a spike done), pass goal leads their input and close
 // finished goals. Last, it dispatches the ready tasks of running goals, highest priority
-// first, and those outside a goal whose go-ahead is met. It sends nothing to a task's background session, and starts none.
+// first, and those outside a goal whose go-ahead is met. It sends nothing to a task's
+// background session, and starts none.
 // The crew-tick service runs it every few minutes; the lead runs it too. It
 // prints one line per thing it did, and one per thing it held back and why, and
 // keeps them as news for the leads (news.go), all but a driver's start.
@@ -192,6 +193,7 @@ func (c *Crew) tickEvidence(scope string) {
 		if err != nil {
 			continue // sync has said why
 		}
+		// When crew can't tell, it starts the push, which says why in its log.
 		if unsent, err := unsentEvidence(evidenceClone(p)); err == nil && !unsent {
 			continue
 		}
