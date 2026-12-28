@@ -1,14 +1,12 @@
 package main
 
 // crew tick is one pass over every project, or over one with --project, doing
-// what needs no decision: sync with GitHub, record new PR comments and red CI
-// on PRs handed to the user, send review rounds to idle workers, restack
-// stacked tasks once their workers are idle, nudge workers whose turn ended
-// mid-task, mark tasks that wait on the user, clean up those that delivered
-// (merged, or a spike done), pass goal leads their input and close finished
-// goals. A task with a step on record gets a driver in place of all it would send
-// a worker (driver_due.go). Last, it dispatches the ready tasks of running goals, highest
-// priority first, and those outside a goal whose go-ahead is met.
+// what needs no decision: sync with GitHub, record new PR comments, red CI and
+// conflicts on PRs handed to the user, start the drivers of tasks with something to
+// do (driver_due.go), clean up the tasks that delivered (merged, or a spike done),
+// pass goal leads their input and close finished goals. Last, it dispatches the ready
+// tasks of running goals, highest priority first, and those outside a goal whose
+// go-ahead is met. It sends nothing to a task's background session, and starts none.
 // The crew-tick service runs it every few minutes; the lead runs it too. It
 // prints one line per thing it did, and one per thing it held back and why, and
 // keeps them as news for the leads (news.go), all but a driver's start.
@@ -40,13 +38,10 @@ func init() {
 		text: `Do what needs no decision, across all projects
 (or one): sync, record new PR comments, red CI and
 conflicts, start the drivers of tasks with a step
-to take, send review rounds to idle workers,
-restack stacked tasks once their workers are
-idle, nudge workers whose turn ended mid-task,
-mark tasks waiting on you, clean up merged
-tasks and done spikes, dispatch running goals'
-ready tasks and those whose go-ahead is met
-(run by a timer)`,
+to take, clean up merged tasks and done spikes,
+send goal leads what's new, close finished goals,
+dispatch running goals' ready tasks and those
+whose go-ahead is met (run by a timer)`,
 	})
 }
 
@@ -150,7 +145,7 @@ func (c *Crew) tickProjects(scope string, news *tickNews) {
 		}
 		// What only records goes first, and goes on whatever the listing says. So do the
 		// drivers, which start on what was just recorded, and why a task's move to its base
-		// waits. A delivered task's driver waits for its cleanup (tickTask), unless there
+		// waits. A delivered task's driver waits for its cleanup (tickDelivered), unless there
 		// will be none.
 		for _, t := range tasks {
 			c.tickRecords(p, idx, t, news)
@@ -160,16 +155,17 @@ func (c *Crew) tickProjects(scope string, news *tickNews) {
 			}
 		}
 		if listErr != nil {
-			news.heldBack(name, "crew tick sent workers and goal leads nothing, cleaned up no worktree, marked no task waiting on you, closed no goal and dispatched nothing, since crew %v", listErr)
+			news.heldBack(name, "crew tick sent goal leads nothing, cleaned up no worktree, closed no goal and dispatched nothing, since crew %v", listErr)
 			continue
 		}
-		// A paused project still gets the steps that start no session (cleanup,
-		// needs-input, goal done); those that would start one are held back,
-		// saying so, until crew resume.
-		paused := p.Paused()
 		for _, t := range tasks {
-			c.tickTask(p, idx, t, as, paused, news)
+			if t.Status().Delivered() {
+				c.tickDelivered(p, idx, t, news)
+			}
 		}
+		// A paused project still gets the steps that start no session (cleanup, goal
+		// done); those that would start one are held back, saying so, until crew resume.
+		paused := p.Paused()
 		for _, g := range c.goals(name) {
 			c.tickGoal(p, g, as, paused, news)
 		}
@@ -216,7 +212,7 @@ var runStep = func(errs io.Writer, args ...string) int {
 // tick, so the tick's limit comes first and watchTick stops the step: what the
 // step's limit adds is how. The step takes the TERM to end its own calls, each
 // by its own limit's rules. They run in sessions of their own, so a launch's
-// daemon outlives the step, as does a worker. Ending them takes a step up to
+// daemon outlives the step, as does a driver. Ending them takes a step up to
 // stopGrace, so it has twice that before KILL.
 var tickLimit = limit{after: 30 * time.Minute, grace: 2 * stopGrace}
 
@@ -268,37 +264,12 @@ func splitRefusal(stderr string) (rest, why string) {
 }
 
 // tickRecords is the share of a tick that only records, for a task in flight,
-// paused or not: a restack crew was stopped in, or one a refused push holds
-// up (each tick counts toward a session), what settles its nudge
-// questions, its PR's new comments, red CI and conflicts. A driven task's
-// restack is its driver's. None of it reads the sessions. It goes before
-// tickTask's, so the nudge and waiting-on-you rules there see a task whose
-// worker moved on as the worker's, not as waiting on a settled question.
+// paused or not: its PR's new comments, red CI and conflicts. None of it reads the
+// sessions.
 func (c *Crew) tickRecords(p *Project, idx Branches, t Task, news *tickNews) {
 	id, st := t.ID(), t.Status()
 	if !st.InFlight() {
 		return
-	}
-	// No session starts in the worktree until the restack is through
-	// (launchSession). crew restack exits 4 while another is still at it.
-	switch {
-	case t.stepStatus().driven: // its driver settles it
-	case t.restacking():
-		if c.step(nil, "restack", t.Path, "--tick") == 0 {
-			news.did(p.Name, "%s: the restack crew was stopped in is through", id)
-		}
-	default:
-		if _, refused := refusedRestack(t, p.Repo()); refused {
-			// Only counts the tick: crew status already says the restack is stuck.
-			c.step(nil, "restack", t.Path, "--tick")
-		}
-	}
-	// Questions crew can't read count as none here: crew settle couldn't read
-	// them either, and the needs-input check below holds the task back.
-	if open, _ := t.OpenQuestions(); len(ofKind(open, QuestionNudge)) > 0 {
-		if c.step(nil, "settle", t.Path) == 0 {
-			news.did(p.Name, "%s: its worker moved on; nudge question settled", id)
-		}
 	}
 	// crew feedback also writes any round a stopped run recorded, even with no
 	// new comments to read.
@@ -344,97 +315,15 @@ func (c *Crew) tickRecords(p *Project, idx Branches, t Task, news *tickNews) {
 	}
 }
 
-// tickTask is the rest of one task's share of a tick, for a task already under
-// way, with as what claude agents lists: its cleanup once it has delivered
-// (Status.Delivered), or what its worker is sent while it's in flight, which is
-// nothing while its project is paused. A driven task's worker is sent nothing: its
-// driver does all that (tickDriver). Dispatching ready tasks is dispatchReady's.
-func (c *Crew) tickTask(p *Project, idx Branches, t Task, as Agents, paused bool, news *tickNews) {
-	id, st := t.ID(), t.Status()
-	if st.Delivered() {
-		if t.Worktree() != "" {
-			c.tickCleanup(p, t, news)
-		}
-		// After the cleanup, which a running driver holds up: with a driver that fails on
-		// every tick, it would never be done. A last move needs no worktree.
-		c.tickDriver(p, idx, t)
-		return
+// tickDelivered is the rest of a tick for a task that has delivered
+// (Status.Delivered): its cleanup, and then its driver, which a cleanup waits for. In
+// the other order, a driver that fails on every tick would hold up the cleanup for
+// good. The driver's last move needs no worktree.
+func (c *Crew) tickDelivered(p *Project, idx Branches, t Task, news *tickNews) {
+	if t.Worktree() != "" {
+		c.tickCleanup(p, t, news)
 	}
-	if !st.InFlight() || t.stepStatus().driven {
-		return
-	}
-	job := t.WorkerJob()
-	if movedHere(t, as) {
-		// A paused project's task goes on below: it can still be marked as
-		// waiting on the user.
-		if paused {
-			news.heldBack(p.Name, "%s: a fresh worker for it here waits: %s is paused", id, p.Name)
-		} else {
-			var errs strings.Builder
-			if c.step(&errs, "followup", t.Path, "--fresh", "--note", "This task moved to "+c.Host+"; your earlier session is gone. Rebuild context from the task file and the branch.") == 0 {
-				news.did(p.Name, "%s: its worker and worktree aren't on this machine; a fresh worker picks it up", id)
-			} else {
-				warn("%s: couldn't start a fresh worker for it here: %s", id, strings.TrimRight(errs.String(), "\n"))
-			}
-			return
-		}
-	}
-	// A retarget crew makes itself needs no worker, free or not.
-	c.tickRetarget(p, idx, t, paused, news)
-	// The rest needs the worker free (see busy); a busy one is left for a later
-	// tick. It does at most one thing, in this order: send what the worker hasn't
-	// had (forWorker), or mark the task as waiting on the user. A nudge that
-	// asks the lead instead does both: the question it adds is what the task
-	// then waits on.
-	send, held := c.forWorker(p, idx, t, as.find(job))
-	busy := as.jobBusy(job)
-	switch {
-	case held != "":
-		news.heldBack(p.Name, "%s: %s", id, held)
-	case send == nil: // nothing to send
-	case busy:
-		news.heldBack(p.Name, "%s: %s waiting for its worker (%s)", id, send.what, as.jobState(job))
-	case paused:
-		news.heldBack(p.Name, "%s: %s waits: %s is paused", id, send.what, p.Name)
-	default:
-		// The command runs in a process of its own; a question it adds for the
-		// lead lands in the task file, which t reads afresh. A command that fails
-		// counts as tried, so the task isn't marked waiting on the strength of it.
-		asked := openCount(t)
-		if c.step(nil, append([]string{send.command}, t.Path)...) != 0 {
-			return
-		}
-		if openCount(t) == asked {
-			sent := send.sent
-			// A restack that's no longer due once the step is through is one
-			// crew made itself. A session's comes later: the step only starts
-			// it, and the branch stays where it was until the session pushes.
-			if send.itself != "" && idx.restackReason(t, p.Repo()) == "" {
-				sent = send.itself
-			}
-			news.did(p.Name, "%s: %s", id, sent)
-			return
-		}
-		news.did(p.Name, "%s: %s", id, send.asked)
-	}
-	if busy { // it may still be answering its open questions
-		return
-	}
-	// Read the status again: the task may have been merged or abandoned while
-	// the steps above waited on GitHub.
-	if st := t.Status(); !st.InFlight() || st == NeedsInput {
-		return
-	}
-	// A task whose questions can't be read may be waiting on the user, or not,
-	// so it's left as it is until they can be.
-	switch open, err := t.OpenQuestions(); {
-	case err != nil:
-		news.heldBack(p.Name, "%s: can't tell whether it waits on you: %v", id, err)
-	case len(open) > 0:
-		if c.step(nil, "set", t.Path, "status", string(NeedsInput)) == 0 {
-			news.did(p.Name, "%s: waiting on you (%d open question(s))", id, len(open))
-		}
-	}
+	c.tickDriver(p, idx, t)
 }
 
 // openCount is how many questions on the task are open, for tick to say what a
@@ -445,115 +334,12 @@ func openCount(t Task) int {
 	return len(open)
 }
 
-// workerSend is what crew tick resumes a task's idle worker with: the crew
-// command that sends it, what it is, and what tick says once it's sent. A nudge
-// can ask the lead instead of resuming the worker, and asked is what tick says
-// then. A restack crew makes itself is done once the step is through, and
-// itself is what tick says then.
-type workerSend struct{ command, what, sent, asked, itself string }
-
-// tickRetarget points a task's PR at its base when crew sync saw it target
-// another branch and the branch needs no rebase (onBase), with crew restack,
-// which does it with no session. A retarget that comes with a rebase goes in
-// the rebase's note instead (forWorker). One that GitHub refused records
-// nothing, so each tick tries it again and says why it couldn't. Once crew
-// has made one, or asked a rebase's worker for it (retarget_sent is the
-// base), tick leaves the PR alone: crew restack would refuse it without
-// --again.
-func (c *Crew) tickRetarget(p *Project, idx Branches, t Task, paused bool, news *tickNews) {
-	repo := p.Repo()
-	reason := idx.retargetReason(t, repo)
-	if reason == "" || !idx.onBase(t, repo) || t.Get("retarget_sent") == t.Base() {
-		return
-	}
-	what := "retarget (" + reason + ")"
-	if held := restackWaits(t, what); held != "" {
-		news.heldBack(p.Name, "%s: %s", t.ID(), held)
-		return
-	}
-	if paused {
-		news.heldBack(p.Name, "%s: %s waits: %s is paused", t.ID(), what, p.Name)
-		return
-	}
-	var errs strings.Builder
-	if c.step(&errs, "restack", t.Path) != 0 {
-		rest, why := splitRefusal(errs.String())
-		fmt.Fprint(os.Stderr, rest)
-		news.heldBack(p.Name, "%s: %s; the next tick tries again", t.ID(), why)
-		return
-	}
-	news.did(p.Name, "%s: PR retargeted to %s (%s)", t.ID(), t.Base(), reason)
-}
-
-// restackWaits is empty when a restack or a retarget, what, that's due for t
-// can go now, and otherwise says why it can't: crew sends one only once t is
-// pr-open, and one before t's first hand-over is its own worker's to run.
-func restackWaits(t Task, what string) string {
-	if st := t.Status(); st != PROpen {
-		switch handedOver, err := t.HandedOver(); {
-		case err != nil:
-			return fmt.Sprintf("%s held back: crew can't tell whether the task has been handed over: %v", what, err)
-		case !handedOver:
-			return fmt.Sprintf("%s isn't crew's to send: %s", what, movesBeforeHandOver)
-		}
-		return fmt.Sprintf("%s waits until the task is %s; it's %s", what, PROpen, st)
-	}
-	return ""
-}
-
-// forWorker is the first of these that a task's worker, a (nil when claude
-// agents doesn't list it), hasn't had: unsent review rounds, word that a pause
-// cut its last turn short, a nudge when its turn ended mid-task, or a rebase,
-// with its PR's retarget if it needs one. Nothing goes out twice:
-// last_round_sent, interrupted and restack_sent record what was sent, and the
-// nudge's Log line records a nudge. A rebase that's due but can't go yet is
-// held back instead, and held says why.
-func (c *Crew) forWorker(p *Project, idx Branches, t Task, a *Agent) (send *workerSend, held string) {
-	if atoiOr0(t.Get("review_rounds")) > atoiOr0(t.Get("last_round_sent")) {
-		unsent := unsentRounds(t)
-		return &workerSend{command: "followup", what: unsent, sent: unsent + " sent to its worker"}, ""
-	}
-	if t.Get("interrupted") != "" {
-		return &workerSend{command: "followup", what: "word that the pause is over", sent: "its worker carries on after the pause"}, ""
-	}
-	if stalled(t, a) {
-		return &workerSend{command: "nudge", what: "a nudge", sent: "its worker's turn ended mid-task; nudged it",
-			asked: "its worker stalled and can't be nudged, for the lead"}, ""
-	}
-	repo := p.Repo()
-	// As in crew restack: a retarget goes with a rebase when there is one, so a
-	// rebase that has to wait (for its parent's, say) holds its retarget back
-	// with it. One with nothing to rebase is crew's own (tickRetarget).
-	if reason := idx.restackReason(t, repo); reason != "" {
-		parent, _ := idx.parentOf(t)
-		target := idx.restackTarget(t, repo)
-		switch {
-		case parent.Status() == Abandoned: // before sent already: a restack sent onto it can't help now
-			return nil, fmt.Sprintf("restack held back: %s was abandoned; give it another base with 'crew set %s base <branch>'", parent.ID(), t.ID())
-		case target != "" && t.Get("restack_sent") == target:
-			return nil, "" // sent already
-		case idx.parentNeedsRestack(t, repo):
-			return nil, fmt.Sprintf("restack (%s) waits for %s's own restack", reason, parent.ID())
-		case target == "":
-			return nil, fmt.Sprintf("restack (%s) waits: origin has no branch %s", reason, idx.effectiveBase(t))
-		}
-		what := "restack (" + reason + ")"
-		if held := restackWaits(t, what); held != "" {
-			return nil, held
-		}
-		return &workerSend{command: "restack", what: what, sent: "restack sent to its worker (" + reason + ")",
-			itself: "restacked by crew (" + reason + ")"}, ""
-	}
-	return nil, ""
-}
-
 // dispatchReady dispatches the ready tasks tick dispatches (tickDispatches),
 // across the scope's projects ("" for every one) but the paused ones, highest
-// priority first and then in ledger order. It's the tick's last step, so
-// workers made busy by this tick's review rounds and restacks count against
-// MAX_WORKERS. A task waiting on other
-// tasks is skipped without running crew dispatch, which saves a process; one
-// that dispatch holds back (exit 4), by a cap say, is left for the next tick.
+// priority first and then in ledger order. It's the tick's last step, so a goal
+// closed or a dependency merged earlier in the tick counts. A task waiting on other
+// tasks is skipped without running crew dispatch, which saves a process; one that
+// dispatch holds back (exit 4), by a cap say, is left for the next tick.
 // Either way the next task is tried: dependencies are per task, and caps per
 // goal. Each task is checked again just before its dispatch, since an earlier
 // one can take minutes (worktree hooks) while the ledger is unlocked. That's

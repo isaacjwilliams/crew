@@ -174,8 +174,8 @@ func splitParent(t *testing.T, f testCrew) {
 	splitTask(t, f.Crew, parentTask, "002-a", "003-b")
 }
 
-// A task with a PR, stacked on a split task, is restacked onto the last piece
-// by tick, and its PR retargeted to that piece's branch.
+// A task with a PR, stacked on a split task, is restacked onto the last piece,
+// and its PR retargeted to that piece's branch.
 func TestATaskStackedOnASplitTaskIsRestackedOntoTheLastPiece(t *testing.T) {
 	f, task, _ := handedOverOnAParent(t)
 	f.workers("done", false)
@@ -184,20 +184,6 @@ func TestATaskStackedOnASplitTaskIsRestackedOntoTheLastPiece(t *testing.T) {
 		t.Fatalf("the task's base is %q, want the last piece's branch, agent/b", task.Base())
 	}
 
-	gitRepo{t, f.repo}.git("fetch", "-q", "origin") // as crew sync does first
-	p, err := f.loadProject("p")
-	if err != nil {
-		t.Fatal(err)
-	}
-	as, err := f.listAgents()
-	if err != nil {
-		t.Fatal(err)
-	}
-	steps := recordSteps(t)
-	f.tickTask(p, f.branches("p"), task, as, false, &tickNews{c: f.Crew})
-	if got, want := steps(), []string{"restack " + task.Path}; !slices.Equal(got, want) {
-		t.Fatalf("tick ran the steps %q, want %q", got, want)
-	}
 	if err := f.restack(); err != nil {
 		t.Fatalf("restack: %v", err)
 	}

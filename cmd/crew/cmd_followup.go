@@ -1,9 +1,8 @@
 package main
 
 // Commands that act on a task's worker session: crew followup resumes it,
-// crew attach opens it in this terminal, crew restack starts a fresh one with a
-// rebase to run (or retargets a PR itself), and crew nudge resumes it when its
-// turn ended mid-task.
+// crew attach opens it in this terminal, and crew restack starts a fresh one with a
+// rebase to run (or retargets a PR itself).
 
 import (
 	"fmt"
@@ -395,16 +394,15 @@ and counts a tick while git refuses crew's push of one`,
 // the last retarget asked or made for, so neither is sent or made twice unless
 // --again.
 //
-// A restack waits until the task is pr-open, as crew tick's does. Before its
+// A restack waits until the task is pr-open. Before its
 // first hand-over, the task's own worker moves it (refuseOffBase).
 //
 // One crew restack of a task runs at a time, holding the task's restack lock,
 // since a clean restack lets go of the ledger lock while it pushes. Each first
 // finishes a restack crew was stopped in (finishCutShort). With --tick, that's
 // all it does, besides counting a tick while a refused push holds the restack
-// up (countRefusedTick): crew tick runs it for every task in flight with an
-// open restack or a refused push, paused or not, whether its worker is busy
-// or not.
+// up (countRefusedTick). crew tick runs neither: it has a task's driver do its
+// restacks.
 func cmdRestack(c *Crew, args []string) error {
 	if err := c.tools.need("git"); err != nil {
 		return err
@@ -523,7 +521,7 @@ func cmdRestack(c *Crew, args []string) error {
 // it itself, with no session: it changes no branch and no worktree, so it waits
 // for no worker, and the worker stays the one on record, whose session the next
 // round resumes. When GitHub refuses the edit, or can't be reached, the
-// retarget is still due and crew tick tries again.
+// retarget is still due.
 //
 // crew restack holds the task's worktree lock, so no other retarget of the PR
 // runs while GitHub answers without the ledger lock (retargetAndRecord).
@@ -894,17 +892,6 @@ func stalled(t Task, a *Agent) bool {
 	return ok && quiet >= stallAfter
 }
 
-func init() {
-	addCommand("nudge", cmdNudge)
-	addHelp(helpEntry{
-		section: helpTasks,
-		order:   140,
-		usage:   `crew nudge TASK`,
-		text: `Resume, once, a worker whose turn ended mid-task;
-ask the lead if it stalls again (run by crew tick)`,
-	})
-}
-
 // The Log lines crew nudge and crew settle write for people. crew decides
 // from the records instead; only crew migrate parses the first four, once, to
 // record the nudges a Log held from before (migrateNudges).
@@ -916,13 +903,15 @@ const (
 	nudgeSettled         = "nudge question settled: " // then what settled it
 )
 
-// crew nudge TASK: resumes the worker of a stalled task (see stalled) with
-// stalledNote, and records the nudge with its branch's head commit (Nudged).
-// When the task stalls again with no new commit and no change of status since
-// (NudgedWithoutProgress), or its worktree isn't on this machine, it asks the
-// lead a question instead, and crew tick's "waiting on you" rule makes the task
-// needs-input until crew settle settles the question. Exits 3 when the task
-// isn't stalled, and fails when crew can't read its questions.
+// cmdNudge was crew nudge TASK. No command runs it any more, nor cmdSettle: both go
+// with the rest of what runs a background worker. A driver calls a step again when its
+// call returns too little, so a task it runs needs no nudge.
+//
+// It resumes the worker of a stalled task (see stalled) with stalledNote, and
+// records the nudge with its branch's head commit (Nudged). When the task stalls
+// again with no new commit and no change of status since (NudgedWithoutProgress),
+// or its worktree isn't on this machine, it asks the lead a question instead. Exits
+// 3 when the task isn't stalled, and fails when crew can't read its questions.
 func cmdNudge(c *Crew, args []string) error {
 	for _, tool := range []string{"git", "claude"} {
 		if err := c.tools.need(tool); err != nil {
@@ -1047,22 +1036,11 @@ func (c *Crew) nudgeDue(p *Project, t Task) (head string, err error) {
 	return head, nil
 }
 
-func init() {
-	addCommand("settle", cmdSettle)
-	addHelp(helpEntry{
-		section: helpTasks,
-		order:   150,
-		usage:   `crew settle TASK`,
-		text: `Check off the questions crew nudge asked the lead
-once the task's worker has moved on (run by crew tick)`,
-	})
-}
-
-// crew settle TASK: when the worker of a task with an open nudge question has
-// moved on since crew nudge asked it (see Task.WorkerMovedOn), settles the
-// question, saying what settled it. A task that waits on no other question
-// goes back to the status it had before needs-input. Exits 3 when there's
-// nothing to settle.
+// cmdSettle was crew settle TASK (see cmdNudge): when the worker of a task with an
+// open nudge question has moved on since crew nudge asked it (see
+// Task.WorkerMovedOn), settles the question, saying what settled it. A task that
+// waits on no other question goes back to the status it had before needs-input.
+// Exits 3 when there's nothing to settle.
 func cmdSettle(c *Crew, args []string) error {
 	if err := c.tools.need("git"); err != nil {
 		return err
