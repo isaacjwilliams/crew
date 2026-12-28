@@ -293,6 +293,53 @@ func TestThePauseAndQuitOrdersEndACallThatADeadDriverLeft(t *testing.T) {
 	}
 }
 
+// Ending a call that a dead driver left needs nothing of the project's clone, unless the
+// call was done: crew checks what it returned there.
+func TestThePauseAndQuitOrdersEndACallWithoutTheClone(t *testing.T) {
+	step := worker.AddressingObserver{}
+	for name, c := range map[string]struct {
+		do   string
+		done bool
+	}{
+		"a pause":                        {do: doPause},
+		"a quit":                         {do: doQuit},
+		"a pause, and the call was done": {do: doPause, done: true},
+		"a quit, and the call was done":  {do: doQuit, done: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			allowGroups(t)
+			recordSteps(t)
+			task := f.taskAt(t, step)
+			outcome := agenttest.Holds()
+			if c.done {
+				outcome = agenttest.Returns(asks)
+			}
+			a := watched(t, outcome)
+			f.leaveACall(t, task, a, func() {
+				if c.done {
+					<-a.exited
+				}
+			})
+			pause(t, f, task.Project())
+			if err := os.Rename(f.repo, f.repo+"-gone"); err != nil {
+				t.Fatal(err)
+			}
+			got := f.steerNow(task, a, c.do)
+			wantNoneRunning(t, a)
+			if !c.done {
+				wantSaid(t, got, task.ID()+" runs no call now.")
+				if end := callEnds(t, task)[0]; end.Outcome != callCutShort {
+					t.Errorf("the call ended %s, want it cut short", end.Outcome)
+				}
+				return
+			}
+			wantSaid(t, got, "refused: "+task.ID()+" stays at "+step.Name()+", with no end on record for its call "+firstCall(t, task)+
+				", since no clone of p on this machine (crew host up makes one, or run 'crew project add' in your clone of it)")
+		})
+	}
+}
+
 // When something of the call outlives the KILL, a pause and an order to quit name it.
 func TestThePauseAndQuitOrdersNameWhatStillRuns(t *testing.T) {
 	for _, do := range []string{doPause, doQuit} {

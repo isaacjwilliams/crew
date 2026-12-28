@@ -86,10 +86,10 @@ func (d driver) pickUp(p taskPlace) error {
 		ended.Usage = agent.Usage{}
 	}
 	ended.LastActive = cmp.Or(lastWrote(spec.Output), call.At)
-	if worksInWorktree(p) {
+	if ended.gaveReturn() && worksInWorktree(p) {
 		// What the call returned is checked against the branch, in the worktree.
 		if err := d.needWorktree(); err != nil {
-			return err
+			return d.noEnd(p.step, call, err)
 		}
 	}
 	return d.finish(p, call, ended, got)
