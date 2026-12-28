@@ -38,8 +38,8 @@ func (s *StatusChanged) check() error {
 // its records name none.
 func mergedAs(t Task) string {
 	records, _ := t.Records()
-	if merge, ok := newest(records, func(r Record) bool { return r.StatusChanged() != nil }); ok {
-		return merge.StatusChanged().Commit
+	if latest, ok := newest(records, func(r Record) bool { return r.StatusChanged() != nil }); ok {
+		return latest.StatusChanged().Commit // only a merge has one
 	}
 	return ""
 }

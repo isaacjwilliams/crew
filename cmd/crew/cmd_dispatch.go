@@ -103,7 +103,7 @@ func cmdDispatch(c *Crew, args []string) error {
 		// A stacked task's PR targets its parent's branch, so origin must have it.
 		// The parent has handed over, so it was pushed: when origin answers, the branch
 		// may be gone because its PR merged and crew sync hasn't seen that yet.
-		if stacked && parent.Status() != Merged && !unanswered(err) && asksRemote(p.Repo(), "origin") == nil {
+		if stacked && parent.Status() != Merged && answered(err) {
 			return notYet("%s is stacked on %s, whose branch %s crew couldn't fetch from origin; if that task's PR has merged, run 'crew sync' and dispatch %s again", t.ID(), parent.ID(), base, t.ID())
 		}
 		// Its base as last fetched may be from before a task it needs merged.
@@ -410,10 +410,13 @@ func (c *Crew) missingMerge(idx Branches, t Task, repo, base string) (*Task, err
 	if err != nil {
 		return nil, err
 	}
+	// needs looks past a parent that merged. Until t is dispatched, its base still names
+	// that parent's branch.
 	if parent, ok := idx.parentOf(t); ok {
 		needs = append(needs, parent)
 	}
 	for _, d := range needs {
+		// Another project's merge is in a repo of its own.
 		if d.Status() == Merged && d.Project() == t.Project() && !isAncestor(repo, mergedAs(d), "refs/remotes/origin/"+base) {
 			return &d, nil
 		}

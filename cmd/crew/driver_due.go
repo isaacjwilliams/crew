@@ -107,10 +107,11 @@ func (c *Crew) driverRuns(t Task) (bool, error) {
 }
 
 // driverDue says whether a driver of t, a driven task, has something to do: work that
-// nothing holds back (nextWork, heldBack), or commits to push, which nothing holds. One
-// that would fail is due, as when the task's old session is still mid-turn
-// (closeOldSession): drive.log then says why. But one that can't read the place of a task
-// that's over has nothing left to do: crew cleanup needs no driver for it.
+// nothing holds back (nextWork, whatHolds), or commits to push (hasWorkToPush), which no
+// pause, stop or usage limit holds. One that would fail is due, as when the task's old
+// session is still mid-turn (closeOldSession): drive.log then says why. But one that can't
+// read the place of a task that's over has nothing left to do: crew cleanup needs no
+// driver for it.
 func (c *Crew) driverDue(p *Project, idx Branches, t Task) bool {
 	d := driver{Crew: c, task: t}
 	at, err := d.current()
@@ -124,16 +125,16 @@ func (c *Crew) driverDue(p *Project, idx Branches, t Task) bool {
 	if err != nil {
 		return stoppedOrPaused(p, at) == nil
 	}
-	_, held := onlyWaits(d.heldBack(p, at, next))
+	_, held := onlyWaits(d.whatHolds(p, at, next))
 	return next.kind != nothingNext && !held
 }
 
-// heldBack is the wait for what holds next back, or the error that keeps crew from
+// whatHolds is the wait for what holds next back, or the error that keeps crew from
 // telling. It's nil when nothing does.
 //
 // Nothing holds picking up an open call, or the last move of a task that's over. A pause
 // and a stop hold everything else, and a usage limit only what leads to a call.
-func (d driver) heldBack(p *Project, at taskPlace, next driverWork) error {
+func (d driver) whatHolds(p *Project, at taskPlace, next driverWork) error {
 	switch next.kind {
 	case nothingNext, pickUpCall, endTask:
 		return nil

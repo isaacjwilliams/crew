@@ -309,6 +309,7 @@ func unpushedWork(p *Project, t Task) string {
 		}
 		return fmt.Sprintf("its branch is gone from origin, and nothing on record shows that origin held it at %s", shortSHA(here))
 	}
+	// Commits that any of origin's branches holds aren't lost.
 	lacks, err := git(p.Repo(), "rev-list", "--count", here, "--not", "--remotes=origin")
 	switch {
 	case err != nil:

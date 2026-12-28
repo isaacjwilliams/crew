@@ -170,7 +170,7 @@ func (d driver) closeOldSession() error {
 }
 
 // advance does what the task's place calls for next (nextWork). rests is whether that's
-// nothing. It fails with a wait when something holds that back (heldBack). A worktree
+// nothing. It fails with a wait when something holds that back (whatHolds). A worktree
 // that's missing here comes before it, but for an open call: picking that up is what finds
 // out where it ran.
 func (d driver) advance(at taskPlace) (rests bool, err error) {
@@ -190,7 +190,7 @@ func (d driver) advance(at taskPlace) (rests bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	if held := d.heldBack(p, at, next); held != nil {
+	if held := d.whatHolds(p, at, next); held != nil {
 		return false, held
 	}
 	d.noteWait("the move to the task's base waits", next.baseWait)

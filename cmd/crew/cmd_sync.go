@@ -148,7 +148,8 @@ func (r *prReader) read(p *Project, tasks []Task) []taskPR {
 	return reads
 }
 
-// readTaskPR asks GitHub for t's PR. Its url is empty when t has none.
+// readTaskPR asks GitHub for t's PR. Its url is empty when crew found none, and its err
+// then says whether GitHub failed to answer.
 func readTaskPR(p *Project, t Task) taskPR {
 	r := taskPR{task: t, asked: syncedPR(t), url: t.PR()}
 	if branch := t.Branch(); r.url == "" && branch != "" && !t.stepStatus().driven {

@@ -151,7 +151,9 @@ func (c *Crew) tickProjects(scope string, gitHubAnswers bool, news *tickNews) {
 		// waits. A delivered task's driver waits for its cleanup (tickDelivered), unless there
 		// will be none.
 		for _, t := range tasks {
-			c.tickRecords(p, idx, t, gitHubAnswers, news)
+			if gitHubAnswers {
+				c.tickRecords(p, idx, t, news)
+			}
 			c.tickBaseWait(p, idx, t, news)
 			if !t.Status().Delivered() || listErr != nil {
 				c.tickDriver(p, idx, t)
@@ -263,16 +265,16 @@ func splitRefusal(stderr string) (rest, why string) {
 }
 
 // tickRecords is the share of a tick that only records, for a task in flight,
-// paused or not: its PR's new comments, red CI and conflicts. It reads no sessions. What it
-// asks GitHub waits for a tick that GitHub answers.
-func (c *Crew) tickRecords(p *Project, idx Branches, t Task, gitHubAnswers bool, news *tickNews) {
+// paused or not: its PR's new comments, red CI and conflicts. It reads no sessions. Each
+// command it runs asks GitHub, so it waits for a tick that GitHub answers.
+func (c *Crew) tickRecords(p *Project, idx Branches, t Task, news *tickNews) {
 	id, st := t.ID(), t.Status()
 	if !st.InFlight() {
 		return
 	}
 	// crew feedback also writes any round a stopped run recorded, even with no
 	// new comments to read.
-	if t.PR() != "" && (gitHubAnswers && prMayHaveNewComments(t) || t.hasUnwrittenRounds()) {
+	if t.PR() != "" && (prMayHaveNewComments(t) || t.hasUnwrittenRounds()) {
 		// crew feedback reports what it recorded only in the task file, so compare
 		// before and after.
 		rounds, asked := t.Get("review_rounds"), openCount(t)
@@ -284,9 +286,6 @@ func (c *Crew) tickRecords(p *Project, idx Branches, t Task, gitHubAnswers bool,
 				news.did(p.Name, "%s: %d comment(s) from collaborators, for you", id, n-asked)
 			}
 		}
-	}
-	if !gitHubAnswers {
-		return
 	}
 	// crew sync's ci_state is only a filter: crew ci-fix reads the checks again,
 	// and decides. It exits 0 when it recorded a round or a question.

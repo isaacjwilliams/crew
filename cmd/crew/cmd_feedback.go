@@ -350,7 +350,11 @@ func cmdFeedback(c *Crew, args []string) error {
 func (c *Crew) feedback(p *Project, t Task, since, by, note string) ([]Record, error) {
 	pr := t.PR()
 	if pr == "" {
-		if pr, _ = p.prOfBranch(t.Branch()); pr == "" {
+		found, err := p.prOfBranch(t.Branch())
+		if err != nil {
+			return nil, fail("crew couldn't ask GitHub for %s's PR: %v", t.ID(), err)
+		}
+		if pr = found; pr == "" {
 			return nil, fail("%s has no PR yet", t.ID())
 		}
 	}

@@ -436,6 +436,7 @@ func (d driver) pushCommit(wt, branch, commit, there string) error {
 	if _, waits := onlyWaits(err); err == nil || waits {
 		return err
 	}
+	// What git said is the reason, and forcePush writes that to said.
 	return waitOn(said.Bytes(), err)
 }
 
