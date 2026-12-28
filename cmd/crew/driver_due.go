@@ -91,9 +91,7 @@ func (c *Crew) tickDriver(p *Project, idx Branches, t Task) {
 	if !t.stepStatus().driven || !c.driverDue(p, idx, t) {
 		return
 	}
-	// This holds the lock for a moment, and a driver that starts just then exits. So once
-	// the lock was free, there's always one to start. On any other error, the driver fails
-	// too, and drive.log says why.
+	// On an error other than errLocked, the driver fails too, and drive.log says why.
 	lock, err := c.driverLock(t)
 	if errors.Is(err, errLocked) {
 		return
@@ -101,7 +99,7 @@ func (c *Crew) tickDriver(p *Project, idx Branches, t Task) {
 	if err == nil {
 		lock.Close()
 	}
-	if c.startDriver(t) {
+	if c.startDriver(t) != nil {
 		fmt.Printf("%s: its driver started\n", t.ID())
 	}
 }

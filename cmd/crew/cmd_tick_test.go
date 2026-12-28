@@ -137,7 +137,7 @@ func TestTickRefusesArgumentsItDoesntTake(t *testing.T) {
 
 // When claude agents can't list the sessions, crew tick still runs the steps
 // that only record, and holds back, saying why, everything that goes by the
-// sessions: a cleanup, a goal lead's input and a dispatch.
+// sessions: a cleanup and a goal lead's input. A dispatch doesn't.
 func TestTickHoldsBackWhatGoesByTheSessionsWhileClaudeCantListThem(t *testing.T) {
 	for _, b := range brokenListings {
 		t.Run(b.name, func(t *testing.T) {
@@ -150,7 +150,7 @@ func TestTickHoldsBackWhatGoesByTheSessionsWhileClaudeCantListThem(t *testing.T)
 			}
 			round := f.task(t, "goal: 001-g", "status: pr-open", "pr: https://github.com/o/r/pull/7", "review_rounds: 1")
 			reportTask(t, f.Crew, "p", "002-merged", false, "project: p", "status: merged", "worktree: "+t.TempDir(), "worker_job: w2")
-			reportTask(t, f.Crew, "p", "003-ready", false, "project: p", "status: ready", "goal: 001-g")
+			ready := reportTask(t, f.Crew, "p", "003-ready", false, "project: p", "status: ready", "goal: 001-g")
 			b.breaks(f.fakes)
 
 			said := watchTerminal(t)
@@ -159,10 +159,10 @@ func TestTickHoldsBackWhatGoesByTheSessionsWhileClaudeCantListThem(t *testing.T)
 			if err != nil {
 				t.Fatalf("tick: %v\n%s", err, out)
 			}
-			if got, want := steps(), []string{"sync --quiet --all", "mcp sync", "feedback " + round.Path}; !slices.Equal(got, want) {
+			if got, want := steps(), []string{"sync --quiet --all", "mcp sync", "feedback " + round.Path, "dispatch " + ready.Path + " --tick"}; !slices.Equal(got, want) {
 				t.Errorf("tick ran the steps %q, want %q", got, want)
 			}
-			held := "crew tick sent goal leads nothing, cleaned up no worktree, closed no goal and dispatched nothing, since crew " + b.says
+			held := "crew tick sent goal leads nothing, cleaned up no worktree and closed no goal, since crew " + b.says
 			if !strings.Contains(out, held+"\n") {
 				t.Errorf("tick said\n%s\nwant it to say %q", out, held)
 			}
@@ -194,7 +194,7 @@ func TestTickStopsAListingThatNeverAnswers(t *testing.T) {
 	t.Logf("tick said:\n%s", out)
 	for _, want := range []string{
 		"crew: stopped 'claude agents --json --all': it ran past its 50ms limit\n",
-		"dispatched nothing, since crew couldn't list the sessions with claude agents: timed out after 50ms\n",
+		"closed no goal, since crew couldn't list the sessions with claude agents: timed out after 50ms\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("tick said\n%s\nwant it to say %q", out, want)

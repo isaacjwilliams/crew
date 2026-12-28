@@ -270,33 +270,6 @@ func TestDispatchByTickHoldsBackAGoAheadItCantRead(t *testing.T) {
 	wantNotBegun(t, task)
 }
 
-// When claude agents can't list the sessions, dispatch can't count the workers
-// running against MAX_WORKERS, so it leaves the task ready, saying why, before
-// it makes a worktree.
-func TestDispatchHoldsATaskBackWhileClaudeCantListTheSessions(t *testing.T) {
-	for _, b := range brokenListings {
-		t.Run(b.name, func(t *testing.T) {
-			f := newTestCrew(t, "git")
-			task := reportTask(t, f.Crew, "p", testTask, false, "project: p", "status: ready", "base: main", "branch: "+testBranch)
-			b.breaks(f.fakes)
-			before := contents(t, task.Doc)
-
-			err := cmdDispatch(f.Crew, []string{testTask})
-			var held *exitError
-			if want := "can't count the workers running, so leaving 001-task ready: " + b.says; !errors.As(err, &held) || held.code != exitNotYet || held.msg != want {
-				t.Errorf("dispatch = %v, want it held back: %q", err, want)
-			}
-			f.sessionsLeftAlone(t)
-			if _, err := os.Stat(f.worktree()); err == nil {
-				t.Error("dispatch made the task's worktree")
-			}
-			if after := contents(t, task.Doc); after != before {
-				t.Errorf("dispatch changed the task file to\n%s\nfrom\n%s", after, before)
-			}
-		})
-	}
-}
-
 // A forced dispatch starts nothing beside the task's background session while
 // that is in the middle of a turn.
 func TestAForcedDispatchStartsNothingBesideASessionMidTurn(t *testing.T) {
@@ -343,6 +316,59 @@ func TestDispatchPutsATaskOnItsFirstStepAndStartsItsDriver(t *testing.T) {
 	}
 	if out := gitOut(t, f.Home, "status", "--porcelain", "projects"); out != "" {
 		t.Errorf("dispatch left the ledger uncommitted:\n%s", out)
+	}
+}
+
+// crew tick dispatches one task after another. MAX_WORKERS counts the calls running
+// in every project, so a dispatch waits for its driver's first call to be on record,
+// and the next one, in another project, waits for a slot.
+func TestTheNextDispatchCountsTheCallOfTheOneBefore(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.readyTask(t)
+	writeFile(t, f.Crew, "REPO="+f.repo+"\nMAX_WORKERS=1\n", "projects", "q", "project.env")
+	next := reportTask(t, f.Crew, "q", "002-next", false, "project: q", "status: ready", "base: main", "branch: agent/next")
+	f.commitLedger("two ready tasks")
+	drivers := recordSteps(t)
+	over := f.path("over")
+	stepDoes(t, "until [ -e "+over+" ]; do "+sleepPath+" 0.05; done") // the driver, until the test ends
+	defer writeFile(t, f.Crew, "", "over")
+
+	dispatched := make(chan error, 1)
+	go func() { dispatched <- cmdDispatch(f.Crew, []string{testTask}) }()
+	waitUntil(t, "the driver ran", func() bool { return len(drivers()) > 0 })
+	select {
+	case err := <-dispatched:
+		t.Fatalf("dispatch returned %v before the driver's first call", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	f.holdDriverLock(t, task)
+	f.startCall(t, task, "s", time.Now())
+	if err := <-dispatched; err != nil {
+		t.Fatal(err)
+	}
+
+	err := cmdDispatch(f.Crew, []string{"002-next"})
+	var held *exitError
+	if want := "1 workers already running (MAX_WORKERS=1); leaving 002-next ready"; !errors.As(err, &held) || held.code != exitNotYet || held.msg != want {
+		t.Errorf("the next dispatch = %v, want it held back: %s", err, want)
+	}
+	wantNotBegun(t, next)
+}
+
+// Dispatch doesn't wait for the call of a driver that has exited, and says when it
+// gives up on one that takes too long.
+func TestDispatchGivesUpOnAFirstCallThatDoesntStart(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Implementing{})
+	gone := make(chan struct{})
+	close(gone)
+	f.waitForFirstCall(task, gone, time.Minute)
+	if len(f.warnings) != 0 {
+		t.Errorf("once the driver has exited, dispatch warns %q, want nothing", f.warnings)
+	}
+	f.waitForFirstCall(task, nil, time.Second)
+	if want := []string{"001-task's first call hasn't started after 1 second, so MAX_WORKERS doesn't count it yet"}; !slices.Equal(f.warnings, want) {
+		t.Errorf("when the call is late, dispatch warns %q, want %q", f.warnings, want)
 	}
 }
 

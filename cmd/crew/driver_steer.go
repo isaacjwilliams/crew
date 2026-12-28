@@ -67,16 +67,17 @@ func (c *Crew) steer(t Task, a agent.Agent, o order) (did string, err error) {
 }
 
 // startDriver starts t's driver in a process of its own, and doesn't wait for it. All
-// it prints goes in drive.log, so that says why one failed. started is false, with a
-// warning, when it couldn't start.
-func (c *Crew) startDriver(t Task) (started bool) {
+// it prints goes in drive.log, so that says why one failed. exited closes when the
+// driver exits. It's nil, with a warning, when the driver couldn't start.
+func (c *Crew) startDriver(t Task) (exited <-chan struct{}) {
 	d := driver{Crew: c, task: t}
 	// By its path: two projects can each have a task with this ID.
-	if err := startDetached(d.driveLog(), "drive", t.Path); err != nil {
+	exited, err := startDetached(d.driveLog(), "drive", t.Path)
+	if err != nil {
 		c.warn("couldn't start %s's driver, so the task waits for the next crew tick: %v", t.ID(), err)
-		return false
+		return nil
 	}
-	return true
+	return exited
 }
 
 // sendBackToDriver is what crew send-back is to do once a driver runs t: the user's

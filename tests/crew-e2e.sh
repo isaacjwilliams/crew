@@ -283,7 +283,7 @@ in_flight() {
 }
 ready_task() { local f; f=$(crew new "$@"); fill "$f"; crew ready "$f" >/dev/null; echo "$f"; }  # crew new's arguments
 # new_in_flight, with crew new's arguments, makes a task, puts it in flight and prints its file. Every other
-# worker ends its turn first, so of them all only the new one counts against MAX_WORKERS.
+# worker ends its turn first.
 new_in_flight() { local f; f=$(ready_task "$@"); setstate "done" null; in_flight "$f"; echo "$f"; }
 
 crew project add >/dev/null
@@ -433,7 +433,9 @@ doctor_out=$(env -u CLAUDECODE crew doctor 2>&1 || true)
 check "crew doctor reports a CODEX_REVIEW that isn't yes or no, and AUTO_REVIEW_REBUTTALS outside 0-2" \
   '[[ $doctor_out == *"FAIL $P: CODEX_REVIEW is yes or no (got '"'maybe'"')"* && $doctor_out == *"FAIL $P: AUTO_REVIEW_REBUTTALS is 0, 1 or 2 (got '"'3'"')"* ]]'
 sed -i -e '/^CODEX_REVIEW=maybe$/d' -e '/^AUTO_REVIEW_REBUTTALS=3$/d' "$PE"; sed -i '/^CODEX_REVIEW=yes$/d' "$L/config/crew.env"
-sed -i '/^MAX_WORKERS=2$/d' "$PE"; rm "$L/config/crew.env"
+sed -i '/^MAX_WORKERS=2$/d' "$PE"
+# The calls that the checks' dispatches start run on, and each counts against MAX_WORKERS, so it's out of their way.
+echo "MAX_WORKERS=99" >"$L/config/crew.env"
 F1=$(crew new "Saved search filters")
 check "a ledger commit reaches origin soon after the command" 'pushed && [[ $(git --git-dir="$SB/home.git" log -1 --format=%s main) == "new "*"/001-saved-search-filters" ]]'
 config=$(stat -c %i "$L/.git/config"); crew log 1 "pushed" >/dev/null
@@ -519,7 +521,8 @@ WT=$(crew get 1 worktree)
 check "worktree is on the task branch" '[[ $(git -C "$WT" branch --show-current) == agent/saved-search-filters ]]'
 check "the task is on its first step, by crew dispatch, whose call its driver records and the task file doesn't" \
   '[[ $(jq -r "select(.stepped) | .by + \" \" + .stepped.step" "${F1%.md}.records.jsonl") == "crew dispatch implementing" && $(recorded "$F1" called) == 1 && -z $(crew get 1 worker_job)$(crew get 1 worker_session) && $(crew get 1 status) == working ]]'
-check "its driver works on once crew dispatch has exited" '[[ $(drivers "$F1" | wc -l) == 1 ]]'
+check "its driver works on once crew dispatch has exited, and crew status counts its call as a worker running" \
+  '[[ $(drivers "$F1" | wc -l) == 1 && $(crew status) == "workers running: 1/"* ]]'
 check "the call's record has the fingerprint of what the worker loaded" '[[ $(jq -r ".called.fingerprint // empty" "${F1%.md}.records.jsonl") =~ ^[0-9a-f]{12}$ ]]'
 check "workers start with the configured auto-compact window" 'grep -- "--agent implementer" "$HOME/claude-calls.log" | tail -1 | grep -q -- " --autocompact 400k "'
 check "workers get the shipped settings, with their project, the home and the pause hook, when the project adds none" \
@@ -2025,8 +2028,8 @@ check "and isn't told it again while the cap holds the task back" '[[ -z $(promp
 crew goal cap 1 1 >/dev/null
 echo "MAX_WORKERS=0" >>"$L/config/crew.env"
 out=$(crew tick 2>&1)
-check "tick says when MAX_WORKERS holds a goal task back" '[[ $out == "$T1: dispatch held back: 0 workers already running (MAX_WORKERS=0); leaving $T1 ready" && $(crew get "$GT1" status) == ready ]]'
-check "and hears it again when another cap holds the task back" '[[ $(prompt held) == "$HELD$NL- $PJ: $T1: dispatch held back: 0 workers already running (MAX_WORKERS=0); leaving $T1 ready" ]]'
+check "tick says when MAX_WORKERS holds a goal task back" '[[ $out == "$T1: dispatch held back: "*" workers already running (MAX_WORKERS=0); leaving $T1 ready" && $(crew get "$GT1" status) == ready ]]'
+check "and hears it again when another cap holds the task back" '[[ $(prompt held) == "$HELD$NL- $PJ: $T1: dispatch held back: "*" workers already running (MAX_WORKERS=0); leaving $T1 ready" ]]'
 sed -i '/^MAX_WORKERS=0$/d' "$L/config/crew.env"
 sed -i '/^## Plan$/a 1. Style the header.' "$GT1"
 out=$(crew tick 2>&1)
@@ -2328,7 +2331,7 @@ crew set "$WA" pr https://github.com/isaac/webapp/pull/12; crew set "$WA" feedba
 echo "MAX_WORKERS=0" >>"$L/config/crew.env"; setstate "done" null
 out=$(crew tick 2>&1)
 check "once the task it waits for is pr-open, tick dispatches it as crew dispatch's waits allow: MAX_WORKERS holds it back" \
-  '[[ $out == *"$TWB: dispatch held back: 0 workers already running (MAX_WORKERS=0)"* && $(crew get "$WB" status) == ready && $(crew get "$WB" go_ahead) == "$TWA pr-open" ]]'
+  '[[ $out == *"$TWB: dispatch held back: "*" workers already running (MAX_WORKERS=0)"* && $(crew get "$WB" status) == ready && $(crew get "$WB" go_ahead) == "$TWA pr-open" ]]'
 st=$(crew status)
 check "status says a go-ahead is met" '[[ $(row "$TWB") == *"ready"*"  go-ahead met: $(num "$WA") reached pr-open" ]]'
 sed -i '/^MAX_WORKERS=0$/d' "$L/config/crew.env"
@@ -2890,14 +2893,14 @@ check "--project all is every project, like --all" '[[ $out == *"$NL$PJ$NL"* && 
 # With two projects, no worker slot is free for the crew only when none is for either.
 echo "MAX_WORKERS=0" >>"$PE"
 out=$(crew status --all)
-check "status says when only a project's own MAX_WORKERS is reached, on that project's line" '[[ $(head -1 <<<"$out") == "workers running: "*"/3" && $out == *"$NL$PJ  workers full (MAX_WORKERS 0 here)$NL"* && $out == *"$NL$P2$NL"* ]]'
-sed -i '/^MAX_WORKERS=0$/d' "$PE"; echo "MAX_WORKERS=0" >>"$L/config/crew.env"; echo "MAX_WORKERS=5" >>"$PE"
+check "status says when only a project's own MAX_WORKERS is reached, on that project's line" '[[ $(head -1 <<<"$out") == "workers running: "*"/99" && $out == *"$NL$PJ  workers full (MAX_WORKERS 0 here)$NL"* && $out == *"$NL$P2$NL"* ]]'
+sed -i '/^MAX_WORKERS=0$/d' "$PE"; echo "MAX_WORKERS=0" >>"$L/config/crew.env"; echo "MAX_WORKERS=99" >>"$PE"
 out=$(crew status --all)
 check "status doesn't say nothing dispatches while a project's own higher MAX_WORKERS isn't reached" '[[ $(head -1 <<<"$out") == "workers running: "*"/0" && $out == *"$NL$P2  workers full (MAX_WORKERS 0 here)$NL"* && $out == *"$NL$PJ$NL"* ]]'
-sed -i '/^MAX_WORKERS=0$/d' "$L/config/crew.env"; sed -i '/^MAX_WORKERS=5$/d' "$PE"
+sed -i '/^MAX_WORKERS=0$/d' "$L/config/crew.env"; sed -i '/^MAX_WORKERS=99$/d' "$PE"
 echo "MAX_WORKERS=0" >>"$PE"; echo "MAX_WORKERS=0" >>"$L/projects/$P2/project.env"
 out=$(crew status --all)
-check "status names each project's own MAX_WORKERS when every project is full at a limit that isn't the crew's" '[[ $(head -1 <<<"$out") == "workers running: "*"/3: full, nothing dispatches" && $out == *"$NL$PJ  workers full (MAX_WORKERS 0 here)$NL"* && $out == *"$NL$P2  workers full (MAX_WORKERS 0 here)$NL"* ]]'
+check "status names each project's own MAX_WORKERS when every project is full at a limit that isn't the crew's" '[[ $(head -1 <<<"$out") == "workers running: "*"/99: full, nothing dispatches" && $out == *"$NL$PJ  workers full (MAX_WORKERS 0 here)$NL"* && $out == *"$NL$P2  workers full (MAX_WORKERS 0 here)$NL"* ]]'
 sed -i '/^MAX_WORKERS=0$/d' "$PE" "$L/projects/$P2/project.env"
 out=$(CREW_PROJECT=nope crew status 2>&1)
 check "an unknown CREW_PROJECT fails clearly" '[[ $out == *"CREW_PROJECT is '"'"'nope'"'"', which isn'"'"'t a project registered with crew"* ]]'
