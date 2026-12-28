@@ -25,8 +25,9 @@ func (f testCrew) whileItRuns(t *testing.T, a *watchedAgent, command func(*Crew)
 	t.Helper()
 	done := make(chan error, 1)
 	a.during = func() {
+		beside := f.Crew.withOwnLock()
 		go func() {
-			err := command(f.Crew.withOwnLock())
+			err := command(beside)
 			if err == nil {
 				wantNoneRunning(t, a)
 			}

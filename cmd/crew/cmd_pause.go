@@ -267,8 +267,8 @@ func (c *Crew) pause(projects []*Project, by string, force bool) error {
 	if force {
 		wait = 0
 	}
-	calls := make(chan error)
-	go func() { calls <- c.withOwnLock().pauseCalls(projects, wait) }()
+	calls, beside := make(chan error), c.withOwnLock()
+	go func() { calls <- beside.pauseCalls(projects, wait) }()
 	sessions := c.pauseSessions(projects, busy, by, wait, force)
 	return errors.Join(<-calls, sessions)
 }

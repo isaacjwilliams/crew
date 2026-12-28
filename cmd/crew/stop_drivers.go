@@ -90,7 +90,8 @@ func (c *Crew) endCalls(tasks []Task, end func(beside *Crew, t Task) error) erro
 	failed := make([]error, len(tasks))
 	var ending sync.WaitGroup
 	for i, t := range tasks {
-		ending.Go(func() { failed[i] = end(c.withOwnLock(), t) })
+		beside := c.withOwnLock()
+		ending.Go(func() { failed[i] = end(beside, t) })
 	}
 	ending.Wait()
 	return errors.Join(failed...)
