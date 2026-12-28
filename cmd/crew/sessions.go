@@ -960,7 +960,7 @@ func (c *Crew) launchSession(start launcher, d Doc, wt, prompt string, resume bo
 // lock, so work started meanwhile would be on a detached HEAD.
 func (c *Crew) refuseWhileRestacking(d Doc) error {
 	if d.restacking() {
-		return fail("crew is making %s's restack, or was stopped in it, so it started no session; try again once the restack is through: 'crew restack %s' finishes one crew was stopped in", d.ID(), c.taskArg(Task{d}))
+		return fail("crew is making %s's restack, or was stopped in it, so it started no session; try again once the restack is through: 'crew restack %s --finish' finishes one crew was stopped in", d.ID(), c.taskArg(Task{d}))
 	}
 	return nil
 }

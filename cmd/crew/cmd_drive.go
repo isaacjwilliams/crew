@@ -30,14 +30,7 @@ func cmdDrive(c *Crew, args []string) error {
 	if len(args) != 1 {
 		return usage("crew drive TASK")
 	}
-	for _, tool := range []string{"git", "gh", "claude"} {
-		if err := c.tools.need(tool); err != nil {
-			return err
-		}
-	}
-	// It starts calls and pushes before it takes the ledger lock, which checks the
-	// host too late for that.
-	if err := c.requireHost(); err != nil {
+	if err := c.canRunDrivers(); err != nil {
 		return err
 	}
 	t, err := c.resolveTask(args[0])
@@ -56,6 +49,18 @@ func cmdDrive(c *Crew, args []string) error {
 		return err
 	}
 	return c.drive(t, a, stepPrompt)
+}
+
+// canRunDrivers refuses when this machine lacks a tool drivers run, or doesn't run the
+// crew. A driver starts calls and pushes before it takes the ledger lock, which checks the
+// host too late for that.
+func (c *Crew) canRunDrivers() error {
+	for _, tool := range []string{"git", "gh", "claude"} {
+		if err := c.tools.need(tool); err != nil {
+			return err
+		}
+	}
+	return c.requireHost()
 }
 
 // driverAgent is Claude Code for the calls of project p's drivers. They have no time

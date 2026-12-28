@@ -908,6 +908,14 @@ func parentGetsCommits(t *testing.T, f testCrew)  { parentMoves[0].move(t, f) }
 func parentSquashMerged(t *testing.T, f testCrew) { parentMoves[1].move(t, f) }
 func parentRebased(t *testing.T, f testCrew)      { parentMoves[2].move(t, f) }
 
+// parentNeedsRestack stacks the parent on another task, without moving its branch there.
+func parentNeedsRestack(t *testing.T, f testCrew) {
+	t.Helper()
+	f.otherTask(t, otherBranch)
+	f.set(t, f.parent(), "base", otherBranch)
+	gitRepo{t, f.repo}.git("branch", parentBranch, "origin/"+parentBranch)
+}
+
 // parentMergeCommitted merges the parent into main with a merge commit, and
 // deletes its branch.
 func parentMergeCommitted(t *testing.T, f testCrew) {
