@@ -219,7 +219,7 @@ func recordByCommand(t *testing.T, c *Crew, r commandReview) {
 // A review recorded by the commands decides what crew decides from reviews:
 // whether one is awaited, which is newest and whether the branch has moved on
 // from it, the comments after it, and the range a miss reruns.
-func TestARecordedReviewDecides(t *testing.T) {
+func TestRecordedReviewsDecideWhatCrewDoesNext(t *testing.T) {
 	f, task, c := reviewCrew(t)
 	if err := task.Set("pr", "https://github.com/o/r/pull/1"); err != nil {
 		t.Fatal(err)

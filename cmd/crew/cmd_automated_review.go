@@ -8,8 +8,8 @@ import (
 )
 
 // These commands record an automated review and its findings. The review's text
-// goes in the task file under the numbers they print. Each writes one record, refusing a value crew doesn't
-// know, and neither touches the task file. The worker records each finding's
+// goes in the task file under the numbers they print. Each writes one record,
+// refusing a value crew doesn't know, and neither touches the task file. The worker records each finding's
 // outcome, and the user's decision on one, the same way, with
 // crew outcome and crew user-decided, which find the finding through
 // findingRecord below. crew decides from these records alone

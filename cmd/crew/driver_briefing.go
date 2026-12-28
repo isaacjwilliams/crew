@@ -10,8 +10,7 @@ import (
 )
 
 // reviewBriefing is what t's reviewers read before the change: the commits r
-// names, then, last, the change's stated
-// intent. A reviewer stops at that heading until it has read the code, so no
+// names, then, last, the change's stated intent. A reviewer stops at that heading until it has read the code, so no
 // "#" or "##" heading comes after it. The intent is in the user's own words and
 // the change's. The rest of the task file is the lead's or the worker's, and
 // stays out, so a reviewer doesn't take on their view of the change. The PR's

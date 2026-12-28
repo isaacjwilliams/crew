@@ -13,12 +13,12 @@ type reviewRange struct {
 	SinceReview int `json:"since_review,omitempty"`
 }
 
-// nextReviewRange is the range t's next automated review reads. It starts from the head of the newest review
-// the Claude reviewer reported in, when that's still on the branch, with
-// commits after it and the same fork point. Otherwise it's the whole change:
-// for a first review, say, or one after a rebase. The fork point is from the
-// base as origin had it when crew last fetched, so it needs no origin. It fails
-// when the change has no commits to review.
+// nextReviewRange is the range t's next automated review reads. It starts from
+// the head of the newest review the Claude reviewer reported in, when that's
+// still on the branch, with commits after it and the same fork point. Otherwise
+// it's the whole change: for a first review, say, or one after a rebase. The
+// fork point is from the base as origin had it when crew last fetched, so it
+// needs no origin. It fails when the change has no commits to review.
 func nextReviewRange(t Task) (reviewRange, error) {
 	wt := t.Worktree()
 	head, err := git(wt, "rev-parse", "HEAD")

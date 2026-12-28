@@ -29,8 +29,8 @@ func (t Task) AutomatedReviews() ([]AutomatedReview, error) {
 // recordedReviews are the automated reviews in records, in the order of their
 // numbers, each with its findings, what the worker did about them and whether
 // the user decided them. Findings the author matched are one (defects). A
-// review counts once all its findings are recorded. One cut short before that
-// is recorded again.
+// review counts once all its findings are recorded. The driver records again one
+// cut short before that.
 func recordedReviews(records []Record) []AutomatedReview {
 	var reviews []AutomatedReview
 	for _, r := range wholeReviews(records) {
