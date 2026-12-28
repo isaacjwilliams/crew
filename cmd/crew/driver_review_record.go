@@ -61,6 +61,36 @@ func (d driver) recordReview(step worker.Reviewing, reviewed worker.Reviewed) er
 	})
 }
 
+// branchRange resolves a review's range and fork point in repo to full commit
+// IDs, refusing any it can't resolve, and a range that isn't commits of branch:
+// fork comes first, then from, then head, which branch holds, with at least
+// one commit from from to head.
+func branchRange(repo, branch, from, fork, head string) (fromID, forkID, headID string, err error) {
+	ids := map[string]string{}
+	for _, rev := range []string{from, fork, head} {
+		id, _ := git(repo, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
+		if id == "" {
+			return "", "", "", fail("crew can't find a commit '%s' in %s", rev, repo)
+		}
+		ids[rev] = id
+	}
+	ref := "refs/heads/" + branch
+	if !gitOK(repo, "rev-parse", "--verify", "--quiet", ref) {
+		return "", "", "", fail("crew can't find the task's branch %s in %s", branch, repo)
+	}
+	switch {
+	case !gitOK(repo, "merge-base", "--is-ancestor", ids[head], ref):
+		return "", "", "", fail("%s isn't on %s", head, branch)
+	case ids[from] == ids[head]:
+		return "", "", "", fail("%s..%s holds no commits", from, head)
+	case !gitOK(repo, "merge-base", "--is-ancestor", ids[from], ids[head]):
+		return "", "", "", fail("%s doesn't come before %s on %s", from, head, branch)
+	case !gitOK(repo, "merge-base", "--is-ancestor", ids[fork], ids[from]):
+		return "", "", "", fail("the fork point %s doesn't come before %s on %s", fork, from, branch)
+	}
+	return ids[from], ids[fork], ids[head], nil
+}
+
 // reviewMove is the move a review leads to: to AddressingReview with any finding,
 // whatever its severity, and otherwise to the hand-over.
 func reviewMove(step worker.Reviewing, reviewed worker.Reviewed) stepMove {
@@ -71,6 +101,16 @@ func reviewMove(step worker.Reviewing, reviewed worker.Reviewed) stepMove {
 		return stepMove{"Incomplete", step.Incomplete(reviewed)}
 	}
 	return stepMove{"Clean", step.Clean(reviewed)}
+}
+
+// newestReview is the review in records with the highest number, with its
+// findings, or nil when there's none.
+func newestReview(records []Record) *recordedReview {
+	reviews := reviewRecords(records)
+	if len(reviews) == 0 {
+		return nil
+	}
+	return &reviews[len(reviews)-1]
 }
 
 // latestOfDefect is the last finding raised of the defect that the finding named, by

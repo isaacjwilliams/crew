@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -81,6 +82,35 @@ func (r recordedReview) defects() []recordedDefect {
 		at[f.ID] = i
 	}
 	return defects
+}
+
+// findingRecord is the finding name, "<review>.<finding>", among the task's
+// recorded reviews, with what it has recorded since. It refuses a
+// finding of a review that doesn't have all its findings recorded yet: an
+// outcome would stop crew automated-review recording that review again.
+func findingRecord(t Task, reviews []recordedReview, name string) (recordedFinding, error) {
+	review, finding, _ := strings.Cut(name, ".")
+	n, _ := strconv.Atoi(review) // 0 when it isn't a number
+	k, _ := strconv.Atoi(finding)
+	if n < 1 || k < 1 {
+		return recordedFinding{}, fail("give the finding as REVIEW.FINDING, 2.1 say, not '%s'", name)
+	}
+	for _, r := range reviews {
+		if r.AutomatedReview().Number != n {
+			continue
+		}
+		if !r.whole() {
+			count := r.AutomatedReview().FindingCount
+			return recordedFinding{}, fail("review %d of %s has %d of its %d findings not recorded yet: record the review again with crew automated-review %s %d, then its findings", n, t.ID(), count-len(r.findings), count, t.ID(), n)
+		}
+		for _, f := range r.findings {
+			if f.Finding().Number == k {
+				return f, nil
+			}
+		}
+		return recordedFinding{}, fail("review %d of %s has no finding %d recorded: it has %d", n, t.ID(), k, len(r.findings))
+	}
+	return recordedFinding{}, fail("%s has no automated review %d recorded", t.ID(), n)
 }
 
 // A recordedDefect is a review's first finding of a defect, with the later ones

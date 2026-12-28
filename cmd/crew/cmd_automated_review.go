@@ -120,36 +120,6 @@ func reviewerNames(list string) []string {
 	return strings.Split(list, ",")
 }
 
-// branchRange resolves a review's range and fork point in repo to full commit
-// IDs, refusing any it can't resolve, and a range that isn't commits of branch:
-// fork comes first, then from, then head, which branch holds, with at least
-// one commit from from to head.
-func branchRange(repo, branch, from, fork, head string) (fromID, forkID, headID string, err error) {
-	ids := map[string]string{}
-	for _, rev := range []string{from, fork, head} {
-		id, _ := git(repo, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
-		if id == "" {
-			return "", "", "", fail("crew can't find a commit '%s' in %s", rev, repo)
-		}
-		ids[rev] = id
-	}
-	ref := "refs/heads/" + branch
-	if !gitOK(repo, "rev-parse", "--verify", "--quiet", ref) {
-		return "", "", "", fail("crew can't find the task's branch %s in %s", branch, repo)
-	}
-	switch {
-	case !gitOK(repo, "merge-base", "--is-ancestor", ids[head], ref):
-		return "", "", "", fail("%s isn't on %s", head, branch)
-	case ids[from] == ids[head]:
-		return "", "", "", fail("%s..%s holds no commits", from, head)
-	case !gitOK(repo, "merge-base", "--is-ancestor", ids[from], ids[head]):
-		return "", "", "", fail("%s doesn't come before %s on %s", from, head, branch)
-	case !gitOK(repo, "merge-base", "--is-ancestor", ids[fork], ids[from]):
-		return "", "", "", fail("the fork point %s doesn't come before %s on %s", fork, from, branch)
-	}
-	return ids[from], ids[fork], ids[head], nil
-}
-
 func init() {
 	addCommand("finding", cmdFinding)
 	addHelp(helpEntry{
@@ -206,46 +176,7 @@ func cmdFinding(c *Crew, args []string) error {
 	return nil
 }
 
-// newestReview is the review in records with the highest number, with its
-// findings, or nil when there's none.
-func newestReview(records []Record) *recordedReview {
-	reviews := reviewRecords(records)
-	if len(reviews) == 0 {
-		return nil
-	}
-	return &reviews[len(reviews)-1]
-}
-
 // actedOn: the worker has recorded an outcome for one of the review's findings.
 func (r recordedReview) actedOn() bool {
 	return slices.ContainsFunc(r.findings, func(f recordedFinding) bool { return f.outcome != nil })
-}
-
-// findingRecord is the finding name, "<review>.<finding>", among the task's
-// recorded reviews, with what it has recorded since. It refuses a
-// finding of a review that doesn't have all its findings recorded yet: an
-// outcome would stop crew automated-review recording that review again.
-func findingRecord(t Task, reviews []recordedReview, name string) (recordedFinding, error) {
-	review, finding, _ := strings.Cut(name, ".")
-	n, _ := strconv.Atoi(review) // 0 when it isn't a number
-	k, _ := strconv.Atoi(finding)
-	if n < 1 || k < 1 {
-		return recordedFinding{}, fail("give the finding as REVIEW.FINDING, 2.1 say, not '%s'", name)
-	}
-	for _, r := range reviews {
-		if r.AutomatedReview().Number != n {
-			continue
-		}
-		if !r.whole() {
-			count := r.AutomatedReview().FindingCount
-			return recordedFinding{}, fail("review %d of %s has %d of its %d findings not recorded yet: record the review again with crew automated-review %s %d, then its findings", n, t.ID(), count-len(r.findings), count, t.ID(), n)
-		}
-		for _, f := range r.findings {
-			if f.Finding().Number == k {
-				return f, nil
-			}
-		}
-		return recordedFinding{}, fail("review %d of %s has no finding %d recorded: it has %d", n, t.ID(), k, len(r.findings))
-	}
-	return recordedFinding{}, fail("%s has no automated review %d recorded", t.ID(), n)
 }
