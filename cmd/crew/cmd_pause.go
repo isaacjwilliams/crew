@@ -5,11 +5,15 @@ package main
 // for it, and crew tick sends its workers and goal leads nothing.
 //
 // A paused project has a mark in the ledger, projects/<p>/paused, so the pause is
-// committed, pushed, and holds on whichever machine runs the crew. Sessions that
-// are mid-turn when it's written are told to wrap up by their pause hook (crew
-// pause --hook), and stopped if they're still mid-turn when the wait runs out.
-// Their files get an interrupted key, which crew followup and crew goal followup
-// deliver once the project is resumed.
+// committed, pushed, and holds on whichever machine runs the crew. A call that a
+// task's driver runs is told to wrap up, and ended when the wait runs out
+// (pauseCalls). Its step stays, so its call runs again once the project is resumed.
+//
+// Background sessions, a goal lead's say, that are mid-turn when the mark is
+// written are told to wrap up by their pause hook (crew pause --hook), and stopped
+// if they're still mid-turn when the wait runs out. Their files get an interrupted
+// key, which crew followup and crew goal followup deliver once the project is
+// resumed.
 
 import (
 	"encoding/json"
@@ -61,10 +65,11 @@ func init() {
 		order:   350,
 		usage:   `crew pause [--project P|--all] [--force]`,
 		text: `Stop the project's work without losing any:
-nothing new starts, sessions mid-turn are told to
-record where they are, and any still mid-turn
-after WRAP_UP_SECONDS are stopped. --force stops
-every session of the project now`,
+nothing new starts, and workers and goal leads
+mid-turn are told to wrap up. Any still mid-turn
+after WRAP_UP_SECONDS are stopped. It returns once
+every call of a worker step has ended. --force
+stops them all now`,
 	})
 	addHelp(helpEntry{
 		section: helpTasks,
@@ -245,14 +250,12 @@ func labels(ss []session) string {
 	return strings.Join(ls, ", ")
 }
 
-// pause marks the projects paused, by by (markPaused). Then it gives the
-// sessions that were mid-turn up to WRAP_UP_SECONDS to end their turn, and
-// stops the ones that haven't. With force, it stops every open session of the
-// projects at once instead, busy or idle, and ends what closed ones left
-// running in the background. It holds the ledger lock only while it
-// writes, never while it waits, so workers can log where they stopped.
+// pause marks the projects paused, by by (markPaused). Then it ends the calls their
+// tasks' drivers run (pauseCalls), and stops their background sessions
+// (pauseSessions), both at once. Each has up to WRAP_UP_SECONDS to end its turn
+// first, or no time with force. It fails if a call or a session didn't stop.
 func (c *Crew) pause(projects []*Project, by string, force bool) error {
-	wait, err := intSetting(c.Settings, "WRAP_UP_SECONDS")
+	secs, err := intSetting(c.Settings, "WRAP_UP_SECONDS")
 	if err != nil {
 		return err
 	}
@@ -260,6 +263,22 @@ func (c *Crew) pause(projects []*Project, by string, force bool) error {
 	if err != nil {
 		return err
 	}
+	wait := time.Duration(secs) * time.Second
+	if force {
+		wait = 0
+	}
+	calls := make(chan error)
+	go func() { calls <- c.withOwnLock().pauseCalls(projects, wait) }()
+	sessions := c.pauseSessions(projects, busy, by, wait, force)
+	return errors.Join(<-calls, sessions)
+}
+
+// pauseSessions gives the busy sessions up to wait to end their turn, and stops the
+// ones that haven't. With force, it stops every open session of the projects at
+// once instead, busy or idle, and ends what closed ones left running in the
+// background. It holds the ledger lock only while it writes, never while it waits,
+// so workers can log where they stopped.
+func (c *Crew) pauseSessions(projects []*Project, busy []session, by string, wait time.Duration, force bool) error {
 	if force {
 		as, err := c.listAgents()
 		if err != nil {
@@ -275,8 +294,8 @@ func (c *Crew) pause(projects []*Project, by string, force bool) error {
 	if len(busy) == 0 {
 		return nil
 	}
-	fmt.Printf("waiting up to %s for %d session(s) to wrap up: %s\n", plainDuration(wait), len(busy), labels(busy))
-	left := c.waitForTurnsToEnd(busy, time.Duration(wait)*time.Second)
+	fmt.Printf("waiting up to %s for %d session(s) to wrap up: %s\n", plainDuration(int(wait.Seconds())), len(busy), labels(busy))
+	left := c.waitForTurnsToEnd(busy, wait)
 	return c.stopSessions(left, "stopped by "+by+" before it ended its turn")
 }
 
