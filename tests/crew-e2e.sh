@@ -278,8 +278,8 @@ at_step() { record_as "$1" "crew drive" stepped "{\"step\": \"$2\", \"move\": \"
 # restacks TASK: runs crew restack on the task, and waits until the driver it started, if any, stops. $out and $st are
 # what the command printed and its exit code.
 restacks() { out=$(crew restack "$1" 2>&1); st=$?; wait_for "[[ -z \$(drivers '$(crew path "$1")') ]]"; }
-# resume_worker TASK [--fresh] [--note TEXT]: sends a --bg worker its rounds and the note, as crew nudge still
-# does. crew followup steers a task's driver, so no command of crew's sends them by hand.
+# resume_worker TASK [--fresh] [--note TEXT]: sends a --bg worker its rounds and the note. No command of
+# crew's does any more: these checks hold the code that did, until it's deleted.
 resume_worker() { CREW_HOME=$L "$SB/crew-start-worker" resume-worker "$@"; }
 ready_task() { local f; f=$(crew new "$@"); fill "$f"; crew ready "$f" >/dev/null; echo "$f"; }  # crew new's arguments
 # new_in_flight, with crew new's arguments, makes a task, puts it in flight and prints its file. Every other

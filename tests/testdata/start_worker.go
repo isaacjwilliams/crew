@@ -8,8 +8,8 @@ package main
 // worker and the status, as crew dispatch does. The prompt and the Log line are
 // its own.
 //
-// resume-worker resumes a task's --bg worker on its latest round or a note, as
-// crew nudge does (Crew.followup).
+// resume-worker resumes a task's --bg worker on its latest round or a note
+// (Crew.followup), which no command of crew's does any more.
 //
 // crew start-worker TASK WORKTREE BASE_SHA
 // crew resume-worker TASK [--fresh] [--note TEXT]

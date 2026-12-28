@@ -1,7 +1,8 @@
 package main
 
 // crew followup sends a task's worker a note, through its driver. The rest of this file
-// acts on a worker's background session: followup resumes it, for crew nudge.
+// acts on a worker's background session, which only tests still do: followup resumes it, and
+// restackByWorker starts a fresh one with a rebase to run.
 
 import (
 	"fmt"
@@ -52,8 +53,8 @@ func cmdFollowup(c *Crew, args []string) error {
 
 // followupWith is what a followup's caller adds to what the task itself holds
 // (review rounds not yet sent, word of a pause). This and the rest of this file's
-// resume of a --bg worker aren't crew followup's: only crew nudge calls them, until
-// they go with the old worker path.
+// resume of a --bg worker aren't crew followup's: only tests reach them, until they go
+// with the old worker path.
 type followupWith struct {
 	fresh   bool   // start a fresh worker rather than resume the last one (only tests)
 	stalled bool   // tell the worker its turn ended mid-task (crew nudge)
