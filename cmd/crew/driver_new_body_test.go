@@ -14,6 +14,8 @@ type returnsBody struct {
 	f    testCrew
 	task Task
 	turn func(body string) string
+	// gathers is whether the call gathers evidence, so it's made only when some isn't kept.
+	gathers bool
 }
 
 // returningBodies are the ways a call comes to return a new body.
@@ -21,28 +23,28 @@ var returningBodies = map[string]func(t *testing.T) returnsBody{
 	"a comment asks for it": func(t *testing.T) returnsBody {
 		f, task, _ := withUserTask(t)
 		commented(t, task, 1, convo("5", "Say how many rows a page has."))
-		return returnsBody{f, task, func(body string) string {
+		return returnsBody{f: f, task: task, turn: func(body string) string {
 			return returning(worker.Answered{Replies: repliesTo("5"), PRBody: body})
 		}}
 	},
 	"a comment's change": func(t *testing.T) returnsBody {
 		f, task, wt := withUserTask(t)
 		commented(t, task, 1, convo("5", "Make a page 100 rows."))
-		return returnsBody{f, task, func(body string) string {
+		return returnsBody{f: f, task: task, turn: func(body string) string {
 			wt.commit("Page by 100", "page.go", "package a\n")
 			return returning(worker.Answered{Replies: repliesTo("5"), PRBody: body})
 		}}
 	},
 	"a red-CI fix": func(t *testing.T) returnsBody {
 		f, task, wt, red := redTask(t)
-		return returnsBody{f, task, func(body string) string {
+		return returnsBody{f: f, task: task, turn: func(body string) string {
 			fix := shortSHA(wt.commit("Page by 100", "page.go", "package a\n"))
 			return returning(worker.CIExplained{Commits: []worker.RedCommit{unsortedOn(red, fix)}, PRBody: body})
 		}}
 	},
 	"a review fix": func(t *testing.T) returnsBody {
 		f, task, wt := addressingTask(t, nil, Finding{Reviewer: reviewerClaude, Severity: SeverityNitpick, Title: "Pages are small"})
-		return returnsBody{f, task, func(body string) string {
+		return returnsBody{f: f, task: task, turn: func(body string) string {
 			r := withOutcomes(agrees(SeverityNitpick, OutcomeFixed, inCommits(wt.commit("Page by 100", "page.go", "package a\n"))))
 			r.PRBody = body
 			return returning(r)
@@ -53,18 +55,18 @@ var returningBodies = map[string]func(t *testing.T) returnsBody{
 		f, task, _ := withUserTask(t)
 		conflictingBase(t, f)
 		conflictRound(t, task, 1, "main")
-		return returnsBody{f, task, f.settlesWithBody(t, task)}
+		return returnsBody{f: f, task: task, turn: f.settlesWithBody(t, task)}
 	},
 	"a settled restack": func(t *testing.T) returnsBody {
 		f, task := baseCheckedTask(t, true)
 		squashedDifferently(t, f)
 		f.enter(t, task, worker.WithUser{})
-		return returnsBody{f, task, f.settlesWithBody(t, task)}
+		return returnsBody{f: f, task: task, turn: f.settlesWithBody(t, task)}
 	},
 	"an evidence run": func(t *testing.T) returnsBody {
 		f, task, wt := gatheringTask(t)
 		f.set(t, task, "auto_review", "no") // so the hand-over is next
-		return returnsBody{f, task, func(body string) string {
+		return returnsBody{f: f, task: task, gathers: true, turn: func(body string) string {
 			return returning(worker.Gathered{Evidence: checked(wt.git("rev-parse", "HEAD")), PRBody: body})
 		}}
 	},
@@ -87,7 +89,7 @@ func TestTheNextHandOverWritesTheNewBody(t *testing.T) {
 	for way, comesToIt := range returningBodies {
 		t.Run(way, func(t *testing.T) {
 			s := comesToIt(t)
-			if way != "an evidence run" { // which has a call only when some evidence isn't kept
+			if !s.gathers {
 				s.f.keepsItsEvidence(t, s.task)
 			}
 			s.handsOverNewBody(t, takingTurns(t, func() string { return s.turn(newBody) }))
@@ -214,7 +216,7 @@ func TestANewBodyMayBeAsLongAsGitHubTakes(t *testing.T) {
 			comesToIt := func() returnsBody {
 				s := returningBodies[c.way](t)
 				s.f.setting(t, "PR_CONVENTIONS="+c.conventions)
-				if c.way != "an evidence run" {
+				if !s.gathers {
 					s.f.keepsItsEvidence(t, s.task)
 				}
 				return s
@@ -247,7 +249,7 @@ func TestPRBodyToldWithNoneOnRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "None is on record. Start from the PR's own, without the parts named below."; !strings.Contains(told, want) {
+	if want := "The PR has no body on record. Start a new one from the PR's own on GitHub, without the parts named at the end of this section."; !strings.Contains(told, want) {
 		t.Errorf("the call is told %q, want it to hold %q", told, want)
 	}
 }

@@ -28,8 +28,8 @@ type returned struct {
 	// next is the move the result leads to, and what the result puts on record
 	// with it. It's asked for as the move is made, under the ledger lock, since some
 	// steps' moves depend on the task too, and so do AddressingReview's records: an
-	// outcome's record names its finding's. When it fails, nothing goes on record. Only
-	// reading, it's asked for before the step's work too, to check the length of a new
+	// outcome's record names its finding's. When it fails, nothing goes on record.
+	// It must only read: crew also calls it before the step's work, to measure a new
 	// body (checkNewBodyFits).
 	next    func(driver) (stepMove, []Payload, error)
 	asks    *resultQuestion // in place of next, for a result that has crew ask a question
@@ -58,7 +58,8 @@ func (n needsAnswer) Error() string { return n.question.Text }
 
 // resultQuestion is the question crew makes from a result, the move that waits on
 // it, given the ID of the question's record, and what else the result puts on
-// record with that move, if anything. payloads is asked for as next is.
+// record with that move, if anything. payloads is asked for as next is, so it
+// must only read too.
 type resultQuestion struct {
 	make     func(driver) (Question, error)
 	move     func(question string) stepMove
@@ -92,7 +93,10 @@ func (got returned) leaves(d driver) wayOut {
 			return stepMove{}, nil, err
 		}
 		records, err := d.task.Records()
-		return move, append(payloads, recordedPRBody(records).replacedBy(got.prBody)), err
+		if err != nil {
+			return stepMove{}, nil, err
+		}
+		return move, append(payloads, recordedPRBody(records).replacedBy(got.prBody)), nil
 	}
 }
 
@@ -109,7 +113,6 @@ func (got returned) do(d driver, step worker.Caller, ended CallEnded) (returned,
 			make: func(driver) (Question, error) { return needs.question, nil },
 			move: askedAt(step),
 		}
-		got.prBody = "" // it goes on record once the work is done
 		return got, nil
 	}
 	return got, err

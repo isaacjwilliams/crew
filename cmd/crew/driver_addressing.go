@@ -162,12 +162,12 @@ func checkReviewAddressed(d driver, records []Record, r worker.ReviewAddressed) 
 			}
 		}
 	}
-	return errors.Join(append(errs, d.checkCommitsSince(review.AutomatedReview().Head, r), checkBodyFixes(r), d.checkDiagnosis(settled.judged(), r))...)
+	return errors.Join(append(errs, d.checkCommitsSince(review.AutomatedReview().Head, r), checkDescriptionFixed(r), d.checkDiagnosis(settled.judged(), r))...)
 }
 
-// checkBodyFixes checks that r gives the PR a new body when it fixes a finding in the
+// checkDescriptionFixed checks that r gives the PR a new body when it fixes a finding in the
 // PR's description. It may give one for a fix in the code too.
-func checkBodyFixes(r worker.ReviewAddressed) error {
+func checkDescriptionFixed(r worker.ReviewAddressed) error {
 	fixes := slices.ContainsFunc(r.Outcomes, func(o worker.Outcome) bool { return o.InDescription })
 	if fixes && r.PRBody == "" {
 		return errors.New("it fixes a finding in the PR's description (in_description), but doesn't give the PR's new body (pr_body)")

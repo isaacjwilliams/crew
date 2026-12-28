@@ -66,7 +66,7 @@ Fix a finding about the PR's description in the description, not in a commit.
 
 {{PR_BODY}}
 
-The reviewers read those parts too. Leave a finding about one for the user, with a `why` that names the part and says what it should say instead.
+The reviewers also read the PR's title, the line at its top that says Claude posted it, and any Evidence list crew added. Leave a finding about one of those for the user, with a `why` that names the part and says what it should say instead.
 
 If you committed fixes, run the project's tests, linters and type checks as AGENTS.md describes. Everything must pass before you return a result. Add commits, and never rewrite those the review read.
 

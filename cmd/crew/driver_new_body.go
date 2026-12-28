@@ -30,9 +30,9 @@ func prBodyTold(t Task) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	body := "None is on record. Start from the PR's own, without the parts named below."
+	body := "The PR has no body on record. Start a new one from the PR's own on GitHub, without the parts named at the end of this section."
 	if r, ok := prBodyRecord(records); ok {
-		body = blockquote(r.PRBody().workersPart(t.Risk()))
+		body = "This is the PR's body on record, each line quoted with `> `. Start a new one from it, without the `> `:\n\n" + blockquote(r.PRBody().workersPart(t.Risk()))
 	}
 	return fillIn(strings.TrimSpace(string(rules)), map[string]string{"BODY": body, "TASK": t.ID(), "MAX_LENGTH": strconv.Itoa(maxBodyLength)}), nil
 }
@@ -82,6 +82,7 @@ func (d driver) checkNewBodyFits(records []Record, ended CallEnded, got returned
 		return err
 	}
 	records = slices.Clip(records)
+	// In the order driver.leave records them.
 	for _, payload := range slices.Concat([]Payload{&ended}, results, []Payload{stepped}) {
 		r := newRecord(byCrewDrive, records)
 		r.Payload = payload
@@ -95,12 +96,12 @@ func (d driver) checkNewBodyFits(records []Record, ended CallEnded, got returned
 	if err != nil {
 		return err
 	}
-	return checkFits(newPRBody, recordedPRBody(records), unread, p, d.task, records)
+	return checkBodyFits(newPRBody, recordedPRBody(records), unread, p, d.task, records)
 }
 
-// checkFits refuses body, which a call returned and the refusal calls name, when GitHub
+// checkBodyFits refuses body, which a call returned and the refusal calls name, when GitHub
 // wouldn't take what crew makes of it. No later try would put that right.
-func checkFits(name string, body *PRBody, unread unreadWork, p *Project, t Task, records []Record) error {
+func checkBodyFits(name string, body *PRBody, unread unreadWork, p *Project, t Task, records []Record) error {
 	if long := tooLong(body.whole(unread, p, t, records)); long != "" {
 		return fmt.Errorf("with what crew adds to it, %s makes a body %s: shorten it, or ask a question when the recorded evidence leaves it too little room", name, long)
 	}

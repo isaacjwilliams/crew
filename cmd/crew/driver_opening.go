@@ -109,7 +109,7 @@ func checkPRText(d driver, records []Record, r worker.PRText) error {
 	const name = "the PR's text"
 	body := prBodyOf(r, d.task.Risk())
 	// Only a hand-over knows the commits no review has read, so they aren't counted.
-	return errors.Join(append(whys, p.checkPRBody(name, body.Text), checkFits(name, body, unreadWork{}, p, d.task, records))...)
+	return errors.Join(append(whys, p.checkPRBody(name, body.Text), checkBodyFits(name, body, unreadWork{}, p, d.task, records))...)
 }
 
 // prBodyOf is the PR body r makes: the one it gives whole, as the repo's own PR
