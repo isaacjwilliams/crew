@@ -261,7 +261,7 @@ func TestBaseCheckFinishesOneThatWasKilled(t *testing.T) {
 	}
 }
 
-// crew restack --tick settles a base check's restack as the next base check would,
+// crew restack --finish settles a base check's restack as the next base check would,
 // though the task isn't with the user: a rebase the branch here holds is kept, with
 // its base recorded, though origin has never had it. With none made, the task stays
 // as it was and the restack due. It starts no driver. The next one does what's left:
@@ -278,11 +278,11 @@ func TestCrewRestackSettlesABaseCheckThatWasKilled(t *testing.T) {
 			s.stop(t, f, task, onto, base)
 			began, _ := stoppedMove{}.restacksDue(s.rebased, onto, old)
 
-			if err := cmdRestack(f.Crew, []string{testTask, "--tick"}); err != nil {
-				t.Fatalf("restack --tick: %v", err)
+			if err := cmdRestack(f.Crew, []string{testTask, "--finish"}); err != nil {
+				t.Fatalf("restack --finish: %v", err)
 			}
 			if ran := started(); len(ran) > 0 {
-				t.Errorf("crew restack --tick started %q, want nothing", ran)
+				t.Errorf("crew restack --finish started %q, want nothing", ran)
 			}
 			if s.rebased {
 				f.wantOn(t, task, onto, base, old, began)
@@ -742,7 +742,7 @@ func TestDriverLeavesAStoppedRestackItsRecordDoesntExplain(t *testing.T) {
 				t.Run(fmt.Sprintf("%s, by %s, %s", name, by, where), func(t *testing.T) {
 					f, task := baseCheckedTask(t, true)
 					onto, base := parentMoves[1].move(t, f)
-					advises := "run crew restack " + task.ID() + " --tick"
+					advises := "run crew restack " + task.ID() + " --finish"
 					if c.lost {
 						advises = "restack of " + testBranch + ", which it found at " + (gitRepo{t, f.repo}).git("rev-parse", testBranch)
 					}

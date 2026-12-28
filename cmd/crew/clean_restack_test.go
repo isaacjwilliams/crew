@@ -925,7 +925,7 @@ func TestACleanRestackThatCantRecordItsBaseLeavesItOpen(t *testing.T) {
 	err := restackByWorker(f.Crew, []string{testTask, "--again"})
 	f.unlock()
 	want := "pushed " + testTask + "'s restack onto " + cut(onto, 12) + ", but couldn't record its base ("
-	later := "). Once the task file can be written, 'crew restack 001-task --tick' records it"
+	later := "). Once the task file can be written, 'crew restack 001-task --finish' records it"
 	if err == nil || !strings.HasPrefix(err.Error(), want) || !strings.HasSuffix(err.Error(), later) {
 		t.Fatalf("restack that can't write the task file = %v, want it to say %q and end %q", err, want, later)
 	}
@@ -1395,7 +1395,7 @@ func TestACleanRestackThatCantTakeTheLockBackLeavesItOpen(t *testing.T) {
 	release()
 	err = restacked()
 	lock.Close()
-	want := "pushed " + testTask + "'s restack, but couldn't record it: ledger is locked by another crew command. 'crew restack 001-task --tick' records it"
+	want := "pushed " + testTask + "'s restack, but couldn't record it: ledger is locked by another crew command. 'crew restack 001-task --finish' records it"
 	if err == nil || err.Error() != want {
 		t.Fatalf("restack that can't take the lock back = %v, want %q", err, want)
 	}

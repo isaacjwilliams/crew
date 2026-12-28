@@ -1,7 +1,7 @@
 package main
 
 // crew restack: a task's move to its base, made by its driver now rather than after the
-// next crew tick. It also finishes a restack crew was stopped in, by hand (--tick).
+// next crew tick. It also finishes a restack crew was stopped in, by hand (--finish).
 
 import (
 	"fmt"
@@ -10,7 +10,7 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
-const restackUsage = "crew restack TASK [--tick]"
+const restackUsage = "crew restack TASK [--finish]"
 
 func init() {
 	addCommand("restack", cmdRestack)
@@ -23,21 +23,21 @@ for it, to rebase its branch after its parent moved or
 merged (bottom of the stack first), push it and point
 its PR at its base; a call does a rebase that needs
 judgment. It says why when there's nothing to do, or it
-has to wait. --tick only finishes a restack crew was
+has to wait. --finish only finishes a restack crew was
 stopped in, and starts no driver`,
 	})
 }
 
-// crew restack TASK [--tick]: starts the driver of a task whose branch or PR has to move
-// to the task's base, as crew tick would (restackNow). With --tick, it only finishes a
+// crew restack TASK [--finish]: starts the driver of a task whose branch or PR has to move
+// to the task's base, as crew tick would (restackNow). With --finish, it only finishes a
 // restack crew was stopped in (finishCutShort): a driver that can't tell how asks a person
 // to run it (checkStoppedRestack).
 func cmdRestack(c *Crew, args []string) error {
-	arg, tick := "", false
+	arg, finish := "", false
 	for _, a := range args {
 		switch {
-		case a == "--tick":
-			tick = true
+		case a == "--finish":
+			finish = true
 		case arg == "" && !strings.HasPrefix(a, "-"):
 			arg = a
 		default:
@@ -69,7 +69,7 @@ func cmdRestack(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
-	if tick {
+	if finish {
 		defer held.Close()
 		return c.finishStoppedRestack(p, t)
 	}
