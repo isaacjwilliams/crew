@@ -869,6 +869,41 @@ func TestAPausedProjectTakesAStopAndNoReleaseOrNote(t *testing.T) {
 	}
 }
 
+// breakMCPServers gives the project an MCP server that needs a setting nobody set, so no
+// call can start.
+func breakMCPServers(t *testing.T, f testCrew) {
+	t.Helper()
+	writeFile(t, f.Crew, `{"mcpServers": {"t": {"env": {"K": "${SECRET_KEY}"}}}}`, "projects", "p", "mcp.json")
+}
+
+// A driver that can't start a call would fail out of sight. So with none running, a
+// command that would start one says why it can't, and leaves the task as it is.
+func TestSteeringStartsNoDriverThatWouldFail(t *testing.T) {
+	for do, at := range map[string]worker.Step{
+		doRelease: worker.Stop(worker.Implementing{}),
+		doNow:     worker.Stop(worker.Implementing{}),
+		doNote:    worker.WithUser{},
+		doRound:   worker.WithUser{},
+	} {
+		t.Run(do, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			steps := recordSteps(t)
+			task := f.taskAt(t, at)
+			before := len(recordsAfter(t, task, 0))
+			breakMCPServers(t, f)
+			if says := f.steerNow(task, watched(t), do, testNote); !strings.Contains(says, "${SECRET_KEY} isn't set") {
+				t.Errorf("the command says %q, want why no call can start", says)
+			}
+			if got := recordsAfter(t, task, before); len(got) != 0 {
+				t.Errorf("the command recorded %+v, want nothing", got)
+			}
+			if ran := steps(); len(ran) != 0 {
+				t.Errorf("the command started %q, want nothing", ran)
+			}
+		})
+	}
+}
+
 // A stop that crew can neither commit nor take back off its records holds, and says so.
 func TestAStopThatCantBeTakenBackHolds(t *testing.T) {
 	f := newTestCrew(t, "git")

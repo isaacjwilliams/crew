@@ -22,9 +22,9 @@ func cmdAttach(c *Crew, args []string) error {
 	if !isTerminal(os.Stdin) || !isTerminal(os.Stdout) {
 		return fail("crew attach needs your own terminal, not a Claude Code session or a pipe; run 'crew attach %s' in one", args[0])
 	}
-	t, a, err := c.drivenTask(args[0])
+	t, err := c.drivenTask(args[0])
 	if err != nil {
 		return err
 	}
-	return c.watchCalls(t, a)
+	return c.watchCalls(t, callReader())
 }

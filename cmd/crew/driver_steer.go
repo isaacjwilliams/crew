@@ -33,11 +33,11 @@ var steerWithin = 5 * time.Second
 // steerFrom has o carried out on the task that arg names, for a command, and prints what
 // was done.
 func (c *Crew) steerFrom(arg string, o order) error {
-	t, a, err := c.drivenTask(arg)
+	t, err := c.drivenTask(arg)
 	if err != nil {
 		return err
 	}
-	did, err := c.steer(t, a, o)
+	did, err := c.steer(t, callReader(), o)
 	if err != nil {
 		return err
 	}
@@ -47,10 +47,10 @@ func (c *Crew) steerFrom(arg string, o order) error {
 
 // steer has o carried out on t, and says what was done. The driver that runs t does
 // it. With none running, steer does it itself, holding the driver lock, and starts a
-// driver when o leaves one something to do (needsDriver). When a driver holds the lock
-// but doesn't answer, steer does nothing. While the project is paused, it refuses an
-// order that asks for a call. A round isn't one of those: sendRound leaves it for after
-// the pause.
+// driver when o leaves one something to do (needsDriver). It does nothing when that
+// driver couldn't start a call, nor when a driver holds the lock but doesn't answer. a
+// only reads what calls did. While the project is paused, steer refuses an order that
+// asks for a call. A round isn't one of those: sendRound leaves it for after the pause.
 func (c *Crew) steer(t Task, a agent.Agent, o order) (did string, err error) {
 	if (o.Do == doNote || o.Do == doNow) && o.Note == "" {
 		return "", fail("a note needs its text")
@@ -69,10 +69,15 @@ func (c *Crew) steer(t Task, a agent.Agent, o order) (did string, err error) {
 		held, err := c.driverLock(t)
 		if err == nil {
 			d := driver{Crew: c, task: t, agent: a, forCommand: true} // no prompt: an order starts no call
-			did, err := d.carryOut(o)
-			starts := err == nil && d.needsDriver(o)
-			held.Close() // before the new driver takes it
+			starts := d.needsDriver(o)
 			if starts {
+				_, err = c.callStarter(t) // the new driver would fail with this in drive.log, out of sight
+			}
+			if err == nil {
+				did, err = d.carryOut(o)
+			}
+			held.Close() // before the new driver takes it
+			if err == nil && starts {
 				c.startDriver(t)
 			}
 			return did, err
@@ -105,9 +110,9 @@ func (c *Crew) startDriver(t Task) (started bool) {
 	return true
 }
 
-// needsDriver says whether o, carried out with no driver running, leaves something for
-// one to do now. A plain note does only on a task that's handed over: on any other, it
-// waits for the worker's next call.
+// needsDriver says whether o, once carried out with no driver running, leaves something
+// for one to do now. A plain note does only on a task that's handed over: on any other,
+// it waits for the worker's next call.
 func (d driver) needsDriver(o order) bool {
 	switch o.Do {
 	case doRelease, doNow, doRound:
