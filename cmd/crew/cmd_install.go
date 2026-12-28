@@ -39,10 +39,11 @@ func installedAgents() string {
 	return filepath.Join(home, ".claude", "agents")
 }
 
-// minClaude is the oldest Claude Code crew runs on. Before 2.1.293, the haiku a
-// task can choose is Haiku 4.5, which can't run in auto mode, so a Haiku worker
-// would stop for every command its settings don't allow.
-const minClaude = "2.1.293"
+// minClaude is the oldest Claude Code crew runs on. By its changelog, before 2.1.354
+// claude -p --json-schema returns no structured output when --agent names an agent
+// with a tools list. casual-observer and reviewer both have one, so crew would get
+// nothing back from their calls.
+const minClaude = "2.1.354"
 
 // minGit is the oldest git whose merge-tree takes --merge-base, which
 // crew hand-over checks evidence with.
@@ -130,7 +131,7 @@ func cmdInstall(c *Crew, args []string) error {
 	}
 	if v, ok := c.tools.version("claude"); ok {
 		if !versionAtLeast(v, minClaude) {
-			note("Claude Code %s is older than %s; run 'claude update' (AGENTS.md loading, agent view and Haiku workers need it)", v, minClaude)
+			note("Claude Code %s is older than %s; run 'claude update' (before that, its changelog says, the observer's and reviewer's calls return nothing)", v, minClaude)
 		} else {
 			note("Claude Code %s", v)
 		}

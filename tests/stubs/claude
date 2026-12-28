@@ -113,7 +113,7 @@ held_call() {
 }
 
 case ${1:-} in
-  --version) echo "2.1.296 (Claude Code)" ;;
+  --version) echo "2.1.354 (Claude Code)" ;;
   agents)
     for _ in {1..300}; do [[ -f $HOME/agents-hold ]] && sleep 0.1 || break; done
     if [[ -f $HOME/agents-fail ]]; then
