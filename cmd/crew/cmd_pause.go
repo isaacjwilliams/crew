@@ -9,11 +9,11 @@ package main
 // task's driver runs is told to wrap up, and ended when the wait runs out
 // (pauseCalls). Its step stays, so its call runs again once the project is resumed.
 //
-// Background sessions are goal leads, and the workers crew started before tasks had
-// drivers. One that's mid-turn when the mark is written gets an interrupted key in its
-// file, which crew followup and crew goal followup deliver once the project is resumed.
-// It's stopped if it's still mid-turn when the wait runs out. A goal lead is told to
-// wrap up first, by its pause hook (crew pause --hook).
+// A goal lead has a background session. One that's mid-turn when the mark is written is
+// told to wrap up by its pause hook (crew pause --hook), and stopped if it's still
+// mid-turn when the wait runs out. Its goal's file gets an interrupted key, which crew
+// goal followup delivers once the project is resumed. The code here does the same for a
+// task's background session: crew starts none now, and that goes with the old worker path.
 
 import (
 	"encoding/json"
