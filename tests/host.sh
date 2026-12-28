@@ -247,7 +247,7 @@ check "a machine that doesn't run the crew reads it" '[[ $out == *"read-only: cr
 out=$(laptop "$LH/bin/crew" log 1 "from the laptop" 2>&1)
 check "and is refused a change, told which machine runs the crew" '[[ $out == *"crew runs on tower; this machine can only read (crew host up --take moves it here)"* && $(git -C "$LH" status --porcelain) == "" ]] && ! grep -q "from the laptop" "$LH"/projects/*/tasks/001-*.md'
 # Before crew install there's no unit for t to start, and the view says so in systemctl's words.
-live_view "$SB/laptop/live.out" "$LH/bin/crew" laptop
+live_view "$SB/laptop/live.out" "$LH/bin/crew status" laptop
 keys t
 wait_for 'grep -q "crew tick failed" "$SB/laptop/live.out"'; keys q; live_view_ends
 check "t where the tick's unit isn't installed says why, as systemctl does" '[[ $(<"$SB/laptop/live.out") == *"crew tick failed: Failed to start crew-tick.service: Unit crew-tick.service not found."* ]]'
@@ -256,7 +256,7 @@ check "t where the tick's unit isn't installed says why, as systemctl does" '[[ 
 laptop "$LH/bin/crew" install --yes >/dev/null 2>&1
 changes() { grep -sv "^claude agents " "$SB/laptop/claude-calls.log"; grep -sE " (enable|disable) " "$SB/laptop/systemctl-calls.log"; git -C "$LH" rev-parse @; git -C "$LH" status --porcelain; }
 before=$(changes)
-live_view "$SB/laptop/live.out" "$LH/bin/crew" laptop
+live_view "$SB/laptop/live.out" "$LH/bin/crew status" laptop
 keys t
 wait_for 'grep -q "crew tick failed" "$SB/laptop/live.out"'; keys q; live_view_ends
 check "t on a machine that never ran the crew changes nothing there, and the view says why" \
@@ -292,7 +292,7 @@ check "it keeps the ledger commit origin never got on a lost/ branch, and resets
 # Put the tower back as it was before it heard, so t's tick has the same lease to stand down from.
 git -C "$TH" reset -q --hard "$lost" && git -C "$TH" branch -q -D "$lost"
 tower systemctl --user enable crew-tick.timer crew-gardener.timer
-live_view "$SB/tower/live.out" "$TH/bin/crew" tower
+live_view "$SB/tower/live.out" "$TH/bin/crew status" tower
 keys t
 wait_for 'tower journalctl --user -u crew-tick | grep -q "stood down"'; keys q; live_view_ends; timeout 20 flock "$TH/.crew-tick.lock" true
 check "t runs the timer's tick, so it stands down as that would, its lines in the journal and not on the view" '[[ $(tower journalctl --user -u crew-tick) == *"standing down"* && $(<"$SB/tower/live.out") != *"standing down"* && ! -e $TH/logs/crew-tick.log ]] && ! grep -qx crew-tick.timer "$SB/tower/systemctl-enabled" && [[ $(cat "$TH/host") == laptop ]]'
