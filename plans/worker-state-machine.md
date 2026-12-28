@@ -101,7 +101,7 @@ Any failed git or `gh` call is a wait: crew doesn't read git's words to tell an 
 
 The worker may still push as it goes, so a machine lost mid-call loses less. crew checks none of those pushes, and the prompt says a refused one is crew's to retry.
 
-**An origin that never answers.** A fetch or a push may rightly take minutes, so before each crew asks origin for one ref (`asksRemote`), which has a limit of 15 seconds. The push of the evidence clone is the exception: it has only a push's own limit. A sync asks GitHub about no more PRs once one read has timed out. So a tick reaches its last task within minutes, and a dispatch goes by the refs last fetched. It waits instead when a task it needs has merged and those refs lack the merge, which the record of the merge names by its commit.
+**An origin that never answers.** A fetch or a push may rightly take minutes, so a tick, a dispatch or a driver first asks origin for one ref (`asksRemote`), which has a limit of 15 seconds. The clone of the evidence repo is the exception: its fetches and pushes have only their own limits. A sync asks GitHub about no more PRs once one read has timed out. So a tick reaches its last task within minutes, and a dispatch goes by the refs last fetched. It waits instead when a task it needs has merged and those refs lack the merge, which the record of the merge names by its commit.
 
 **Partial failures.** When fetches work and pushes are refused, base checks read a fresh base, the steps that don't need origin go on, and the steps that need it wait on the push. When git works and GitHub's API doesn't, work reaches origin as it's made, `crew sync` and `crew feedback` fail as tick carries on, and the steps that call `gh` wait.
 
