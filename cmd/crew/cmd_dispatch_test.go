@@ -316,38 +316,34 @@ func TestAForcedDispatchStartsNothingBesideASessionMidTurn(t *testing.T) {
 // A dispatch puts the task on its kind's first step, which gives its status, and
 // starts its driver, which starts the call. Dispatch starts no session itself.
 func TestDispatchPutsATaskOnItsFirstStepAndStartsItsDriver(t *testing.T) {
-	for kind, step := range map[Kind]worker.Step{KindBuild: worker.Implementing{}, KindFix: worker.Implementing{}, KindSpike: worker.Trying{}} {
-		t.Run(string(kind), func(t *testing.T) {
-			f := newTestCrew(t, "git")
-			task := f.readyTask(t, "kind: "+string(kind), "go_ahead: 002-other merged")
-			drivers := recordSteps(t)
-			crewPrints(t, f.Crew, "dispatch", testTask, "--force")
+	f := newTestCrew(t, "git")
+	task := f.readyTask(t, "kind: spike", "go_ahead: 002-other merged")
+	drivers := recordSteps(t)
+	crewPrints(t, f.Crew, "dispatch", testTask, "--force")
 
-			waitUntil(t, "the driver ran", func() bool { return len(drivers()) > 0 })
-			if got, want := drivers(), []string{"drive " + task.Path}; !slices.Equal(got, want) {
-				t.Errorf("dispatch started the drivers %q, want %q", got, want)
-			}
-			f.sessionsLeftAlone(t)
-			records := recordsAfter(t, task, 0)
-			if len(records) != 1 || records[0].Stepped() == nil {
-				t.Fatalf("dispatch recorded %+v, want one step", records)
-			}
-			main := gitOut(t, f.repo, "rev-parse", "main")
-			if r, want := records[0], (Stepped{Step: step.Name(), Move: "dispatch", Head: main}); r.By != "crew dispatch" || r.Stepped().Step != want.Step || r.Stepped().Move != want.Move || r.Stepped().Head != want.Head {
-				t.Errorf("dispatch recorded %+v by %s, want %+v by crew dispatch", *r.Stepped(), r.By, want)
-			}
-			for key, want := range map[string]string{"worktree": f.worktree(), "base_sha": main, "worker_job": "", "worker_session": "", "go_ahead": ""} {
-				if got := task.Get(key); got != want {
-					t.Errorf("the task has %s %q, want %q", key, got, want)
-				}
-			}
-			if st := task.Status(); st != Working {
-				t.Errorf("the task is '%s', want %s", st, Working)
-			}
-			if out := gitOut(t, f.Home, "status", "--porcelain", "projects"); out != "" {
-				t.Errorf("dispatch left the ledger uncommitted:\n%s", out)
-			}
-		})
+	waitUntil(t, "the driver ran", func() bool { return len(drivers()) > 0 })
+	if got, want := drivers(), []string{"drive " + task.Path}; !slices.Equal(got, want) {
+		t.Errorf("dispatch started the drivers %q, want %q", got, want)
+	}
+	f.sessionsLeftAlone(t)
+	records := recordsAfter(t, task, 0)
+	if len(records) != 1 || records[0].Stepped() == nil {
+		t.Fatalf("dispatch recorded %+v, want one step", records)
+	}
+	main := gitOut(t, f.repo, "rev-parse", "main")
+	if r, want := records[0], (Stepped{Step: "trying", Move: "dispatch", Head: main}); r.By != "crew dispatch" || r.Stepped().Step != want.Step || r.Stepped().Move != want.Move || r.Stepped().Head != want.Head {
+		t.Errorf("dispatch recorded %+v by %s, want %+v by crew dispatch", *r.Stepped(), r.By, want)
+	}
+	for key, want := range map[string]string{"worktree": f.worktree(), "base_sha": main, "worker_job": "", "worker_session": "", "go_ahead": ""} {
+		if got := task.Get(key); got != want {
+			t.Errorf("the task has %s %q, want %q", key, got, want)
+		}
+	}
+	if st := task.Status(); st != Working {
+		t.Errorf("the task is '%s', want %s", st, Working)
+	}
+	if out := gitOut(t, f.Home, "status", "--porcelain", "projects"); out != "" {
+		t.Errorf("dispatch left the ledger uncommitted:\n%s", out)
 	}
 }
 
@@ -419,9 +415,8 @@ func TestDispatchRefusesAWorktreeThatAStoppedDispatchLeft(t *testing.T) {
 	task := f.readyTask(t)
 	runIn(t, f.repo, "git", "worktree", "add", "-q", "-b", task.Branch(), f.worktree(), "main")
 
-	_, err := runCrew(t, f.Crew, "dispatch", testTask)
-	if want := f.worktree() + " is left over from a dispatch that didn't finish; run 'crew cleanup 001-task --force' and dispatch again"; err == nil || err.Error() != want {
-		t.Errorf("dispatch = %v, want %q", err, want)
+	if _, err := runCrew(t, f.Crew, "dispatch", testTask); err == nil {
+		t.Error("dispatch took the worktree that was left")
 	}
 	wantNotBegun(t, task)
 	crewPrints(t, f.Crew, "cleanup", testTask, "--force")

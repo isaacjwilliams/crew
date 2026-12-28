@@ -55,6 +55,26 @@ func TestWorktreeRemoveSaysWhyGitRefuses(t *testing.T) {
 	}
 }
 
+// A worktree the task doesn't record is left from a dispatch that was stopped or
+// failed while it made one, so nothing starts in it.
+func TestSetupWorktreeRefusesOneThatADispatchLeft(t *testing.T) {
+	for tool, unfinished := range map[string]string{"git": "that didn't finish", "worktrunk": "whose Worktrunk setup failed"} {
+		t.Run(tool, func(t *testing.T) {
+			f := newTestCrew(t, tool)
+			task := f.task(t)
+			f.set(t, task, "worktree", "")
+			p, err := f.loadProject("p")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _, err = p.setupWorktree(task, f.worktree(), task.Branch(), "main", io.Discard)
+			if want := f.worktree() + " is left over from a dispatch " + unfinished + "; run 'crew cleanup 001-task --force' and dispatch again"; err == nil || err.Error() != want {
+				t.Errorf("setupWorktree = %v, want %q", err, want)
+			}
+		})
+	}
+}
+
 // A wt that crew stopped at its limit failed because it timed out: what its hooks
 // said before that is no reason.
 func TestWorktrunkSaysItTimedOut(t *testing.T) {

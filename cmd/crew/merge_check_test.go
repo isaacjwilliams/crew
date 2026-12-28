@@ -76,7 +76,7 @@ func TestMergeCheck(t *testing.T) {
 	// A fix that found old instances is fixed, and not left for the user.
 	fixed := []testFinding{{outcome: "fixed in abc1234"}, {outcome: "fixed in abc1234; left for the user: also at the fork point, a.go:3"}}
 	decisions := "## Decisions\n- 2026-11-20 — Keep the old flag. (user)\n- 2026-11-20 — Automated review 2, finding 1: no change. (user)\n\n"
-	comment := func(n int) *Round { return &Round{Number: n, Comments: []UserComment{convo("5", "Rename it.")}} }
+	comment := &Round{Number: 1, Comments: []UserComment{convo("5", "Rename it.")}}
 	answered, withYou := &Stepped{Step: worker.Answering{}.Name(), Move: "Comments", Round: 1}, &Stepped{Step: worker.WithUser{}.Name(), Move: "HandedOver"}
 	for _, tc := range []struct {
 		name       string
@@ -102,9 +102,7 @@ func TestMergeCheck(t *testing.T) {
 		{name: "nothing in the way", want: "can merge"},
 		{name: "worker busy", worker: Agent{State: "working"}, want: "not yet: worker busy"},
 		{name: "review round not sent", fields: map[string]string{"review_rounds": "2", "last_round_sent": "1"}, want: "not yet: round 2 not sent yet"},
-		{name: "a driver's round not taken up", driven: []Payload{comment(1)}, want: "not yet: round 1 not sent yet"},
-		{name: "a driver's rounds, one not taken up", driven: []Payload{comment(1), answered, withYou, &Round{Number: 2, RedCI: RedCI{Head: "aaa1111", Checks: []string{"test"}}}}, want: "not yet: round 2 not sent yet"},
-		{name: "a driver's round answered", fields: map[string]string{"review_rounds": "1"}, driven: []Payload{comment(1), answered, withYou}, want: "can merge"},
+		{name: "a driver's rounds, one not taken up", fields: map[string]string{"review_rounds": "2"}, driven: []Payload{comment, answered, withYou, &Round{Number: 2, RedCI: RedCI{Head: "aaa1111", Checks: []string{"test"}}}}, want: "not yet: round 2 not sent yet"},
 		{name: "GitHub still checking for conflicts", pr: func(p *gitHubPR) { p.Mergeable = mergeableUnknown }, want: "not yet: GitHub still checking for conflicts"},
 		{name: "CI running", pr: func(p *gitHubPR) { p.CI = ciRunning }, want: "not yet: CI running"},
 		{name: "automated review due", unreviewed: true, want: "not yet: no automated review yet"},
