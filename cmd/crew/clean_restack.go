@@ -574,10 +574,6 @@ func (c *Crew) endRestack(p *Project, t Task, push Record, ended RestackEnded, o
 	return nil
 }
 
-// uncommittedChanges tells a worker that its worktree holds changes an earlier
-// session didn't commit, which the branch doesn't show.
-const uncommittedChanges = "An earlier session left changes uncommitted in your worktree. Read git status and git diff before you act, and carry on from them: don't redo or discard them."
-
 // switchTo runs git switch with args in wt, and says whether HEAD is then on
 // head (a branch's full ref, or "" for a detached HEAD) at commit. It reads
 // where HEAD is, not git's exit status: a post-checkout hook that fails makes

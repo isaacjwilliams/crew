@@ -196,7 +196,8 @@ func (c *Crew) sortMisses(p *Project, wt string) error {
 }
 
 // workerInstructions are the files in the home that hold crew's instructions to
-// workers: the implementer's profile, then the prompts of the steps. The reviewers'
+// workers: the implementer's profile, the prompts of the steps, then a pattern for the
+// driver's Go files, which hold what crew writes into a prompt itself. The reviewers'
 // prompts, prompts/review-*.md, aren't among them.
 func (c *Crew) workerInstructions() ([]string, error) {
 	files := []string{c.path("agents/implementer.md")}
@@ -206,7 +207,7 @@ func (c *Crew) workerInstructions() ([]string, error) {
 		}
 		return err
 	})
-	return files, err
+	return append(files, c.path("cmd/crew/driver_*.go")), err
 }
 
 // A merged task for the misses agent, and the comments in it to sort: the

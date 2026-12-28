@@ -127,7 +127,7 @@ func TestSortMissesNamesCrewsInstructions(t *testing.T) {
 		t.Fatalf("claude ran %q; want one misses call", run)
 	}
 	// The files that hold a worker's instructions, as the checkout crew is built from has them.
-	workers := []string{"agents/implementer.md"}
+	workers := []string{"agents/implementer.md", "cmd/crew/driver_*.go"}
 	for _, pattern := range []string{"prompts/*.md", "prompts/shared/*.md"} {
 		files, err := filepath.Glob(pattern)
 		if err != nil || len(files) == 0 {

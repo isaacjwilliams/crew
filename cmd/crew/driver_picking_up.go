@@ -35,6 +35,10 @@ func (d driver) pickingUpTold(records []Record, step worker.Caller, head string)
 	return told, nil
 }
 
+// uncommittedChanges tells a worker that its worktree holds changes an earlier
+// session didn't commit, which the branch doesn't show.
+const uncommittedChanges = "An earlier session left changes uncommitted in your worktree. Read git status and git diff before you act, and carry on from them: don't redo or discard them."
+
 // pickUpTaskTold has a fresh call carry on with the task.
 func pickUpTaskTold(t Task) string {
 	return fmt.Sprintf("You are picking up task %s in project %s, which already has work on its branch. Carry on from its task file (crew show %s) and its branch: don't start it over.",
