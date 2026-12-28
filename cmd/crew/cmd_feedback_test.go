@@ -7,8 +7,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
 // crew review-summary posts the summary as a PR comment tagged with the
@@ -112,8 +110,7 @@ func TestAskOnceReadsNoRecordsForNoQuestions(t *testing.T) {
 }
 
 // crew send-back and crew review start the task's driver on the round they write. A
-// paused project's waits for the first crew tick after the pause, and a stopped task's
-// for its release.
+// paused project's waits for the first crew tick after the pause.
 func TestSendBackAndReviewStartTheDriverOnTheirRound(t *testing.T) {
 	for name, c := range map[string]struct {
 		args []string
@@ -123,30 +120,28 @@ func TestSendBackAndReviewStartTheDriverOnTheirRound(t *testing.T) {
 		"review":    {[]string{"review", testTask}, "round 1 asks for another automated review"},
 	} {
 		for at, when := range map[string]struct {
-			ready  func(*testing.T, testCrew, Task)
+			paused bool
 			says   string
-			starts bool
 		}{
-			"handed over": {func(*testing.T, testCrew, Task) {}, "its driver takes it on", true},
-			"stopped": {func(t *testing.T, f testCrew, task Task) { f.enter(t, task, worker.Stop(worker.Answering{})) },
-				"the task is stopped, so it waits for 'crew release 001-task'", false},
-			"paused": {func(t *testing.T, f testCrew, _ Task) { pause(t, f, "p") },
-				"p is paused, so it waits until 'crew resume --project p' lets the work go on", false},
+			"handed over": {false, "its driver takes it on"},
+			"paused":      {true, "p is paused, so it waits until 'crew resume --project p' lets the work go on"},
 		} {
 			t.Run(name+", "+at, func(t *testing.T) {
 				f, task := withUser(t)
 				f.fakes.gh.Login = "me"
-				when.ready(t, f, task)
+				if when.paused {
+					pause(t, f, "p")
+				}
 				started := recordSteps(t)
 
 				out, err := runCrew(t, f.Crew, c.args...)
 				if want := c.what + "; " + when.says + "\n"; err != nil || !strings.HasSuffix(out, want) {
 					t.Errorf("crew %s said %q, %v; want %q", name, out, err, want)
 				}
-				if when.starts {
+				if when.paused {
+					f.wantNoDriverStarted(t, task)
+				} else {
 					waitUntil(t, "it started the driver", func() bool { return slices.Contains(started(), "drive "+task.Path) })
-				} else if ran := started(); len(ran) != 0 {
-					t.Errorf("crew %s started %q, want nothing", name, ran)
 				}
 				f.sessionsLeftAlone(t)
 				if oldest, newest := roundsNotTakenUp(recordsAfter(t, task, 0)); oldest != 1 || newest != 1 {
