@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
@@ -255,7 +256,8 @@ var endCallGroup = proc.Group.End
 // and says how it ended (reading.end), with what crew takes from its return. It records
 // each note the call takes in (recordTaken). Once the task is over, it ends the call
 // without waiting for it to return (endIfOver). Once the user stops the task, it
-// interrupts the call and ends it (heedOrders), and what the call returned is dropped. A
+// interrupts the call and ends it (heedOrders), and what the call returned is dropped. So
+// it does for a pause, which has the call wrap up first, and when it's told to quit. A
 // call that can't start has ended too: it failed. run fails only when crew can't read
 // what the call did, can't record a note it took in, or can't end it: the next driver
 // then picks the call up.
@@ -265,15 +267,19 @@ func (d driver) run(called Record, spec agent.Spec, read reading) (CallEnded, re
 		return CallEnded{Outcome: callFailed, Why: "it didn't start: " + err.Error()}, returned{}, nil
 	}
 	d.workersCall = newWorkersCall(called, call)
-	var stop *interruption // once a stop has come
+	d.running = &runningCall{Call: call}
+	var cut *CallEnded     // once crew has a reason to end the call
+	var stop *interruption // and then
 	var endErr error
 	said, crash, err := lastReturn(d.agent, call, spec, nil, func(said *callOutput) error {
 		if endErr = d.endIfOver(spec.Group); endErr != nil {
 			return endErr
 		}
 		d.recordTaken(*said) // when it can't, it tries again at the next look
-		if stop == nil && d.heedOrders(func() bool { return d.isDone(spec, said) }) {
-			stop = interrupt(call, said)
+		if cut == nil {
+			if cut = d.heedOrders(func() bool { return d.isDone(spec, said) }); cut != nil {
+				stop = interrupt(call, said)
+			}
 		}
 		if stop != nil {
 			endErr = stop.endCall(spec.Group, said)
@@ -291,12 +297,38 @@ func (d driver) run(called Record, spec agent.Spec, read reading) (CallEnded, re
 		return CallEnded{}, returned{}, takenErr
 	}
 	ended, got := read.end(said.last, crash, spec)
-	if stop != nil {
-		stopped := stoppedByUser()
-		stopped.Turns, stopped.Usage, stopped.Exited = ended.Turns, ended.Usage, ended.Exited
-		return *stopped, returned{}, nil
+	if cut == nil && d.running.wrapsUp(said) && ended.gaveReturn() {
+		cut = pausedCall() // what it returned is where it stopped, not the step's work
+	}
+	if cut != nil {
+		cut.Turns, cut.Usage, cut.Exited = ended.Turns, ended.Usage, ended.Exited
+		return *cut, returned{}, nil
 	}
 	return ended, got, nil
+}
+
+// A runningCall is a call that this driver runs now.
+type runningCall struct {
+	agent.Call
+	wrapUp string // the ID of the message that told it to wrap up, or "" for none
+}
+
+// wrapsUp says whether the call has taken in that it's to wrap up. said is what crew has
+// read of its output.
+func (r *runningCall) wrapsUp(said callOutput) bool {
+	return r.wrapUp != "" && slices.Contains(said.taken, r.wrapUp)
+}
+
+// wrapUpTold tells a call to end its turn before a pause ends it.
+const wrapUpTold = "crew is pausing the project. Stop at the next safe point, start nothing new, and end your turn now. " +
+	"Leave uncommitted work as it is: it's kept. crew doesn't use what you return now, and runs this step again after the pause."
+
+// tellToWrapUp sends the call that runs what tells it to wrap up.
+func (d driver) tellToWrapUp() (did string, err error) {
+	if d.running.wrapUp, err = d.running.Send(wrapUpTold); err != nil {
+		return "", fail("crew couldn't tell %s's call to wrap up: %v", d.task.ID(), err)
+	}
+	return d.task.ID() + "'s call was told to wrap up", nil
 }
 
 // start starts the call spec describes. The observer's starts in a fresh copy of
@@ -340,8 +372,16 @@ func (d driver) stay(step worker.Step, ended CallEnded) error {
 // recordEnd records the end of a call that makes no move, in a commit that says
 // what. Once the task is over, a call only ends cut short, with nothing it
 // started left running: any other end is refused, and pickUp ends the call.
+//
+// It's the one write a driver may make once another host has the lease, since a
+// stand-down ends calls after that. No move goes with it, so that host's own records of
+// the task stay true.
 func (d driver) recordEnd(what string, ended CallEnded) error {
-	return d.write(what, func(add func(Payload) Record) error {
+	defer d.unlock()
+	if err := d.takeLock(); err != nil {
+		return err
+	}
+	return d.record(what, func(add func(Payload) Record) error {
 		if ended.Outcome != callCutShort {
 			if err := d.refuseIfOver(); err != nil {
 				return err

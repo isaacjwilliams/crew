@@ -110,6 +110,10 @@ func (d driver) reasonToEnd(p taskPlace, mayBeDone bool) (*CallEnded, error) {
 	if _, stopped := p.step.(worker.Stopped); stopped {
 		return stoppedByUser(), nil
 	}
+	// The move of a call that's done can't go on record once another host has the lease.
+	if d.quits && (!mayBeDone || d.requireHost() != nil) {
+		return d.cutByQuitting(), nil
+	}
 	if mayBeDone {
 		return nil, nil // it still makes its move while the project is paused
 	}
@@ -118,7 +122,7 @@ func (d driver) reasonToEnd(p taskPlace, mayBeDone bool) (*CallEnded, error) {
 		return nil, err
 	}
 	if project.Paused() {
-		return &CallEnded{Outcome: callCutShort, Why: "the project is paused"}, nil
+		return pausedCall(), nil
 	}
 	return nil, nil
 }
@@ -126,6 +130,30 @@ func (d driver) reasonToEnd(p taskPlace, mayBeDone bool) (*CallEnded, error) {
 // stoppedByUser is how a call ends that a stop cut short: its Outcome and Why alone.
 func stoppedByUser() *CallEnded {
 	return &CallEnded{Outcome: callStopped, Why: "the user stopped the task"}
+}
+
+// cutByPause is how a call ends that a pause cut short: its Outcome and Why alone. It
+// fails when the project isn't paused, or no longer is.
+func (d driver) cutByPause() (*CallEnded, error) {
+	p, err := d.ledgerProject(d.task.Project())
+	if err != nil {
+		return nil, err
+	}
+	if !p.Paused() {
+		return nil, fail("project %s isn't paused, so %s goes on", p.Name, d.task.ID())
+	}
+	return pausedCall(), nil
+}
+
+// pausedCall is what cutByPause gives a call of a paused project.
+func pausedCall() *CallEnded {
+	return &CallEnded{Outcome: callCutShort, Why: "the project is paused"}
+}
+
+// cutByQuitting is how a call ends when crew stops running on this host: its Outcome and
+// Why alone.
+func (d driver) cutByQuitting() *CallEnded {
+	return &CallEnded{Outcome: callCutShort, Why: "crew stopped running on " + d.Host}
 }
 
 // errStillWorking is why the last return of a call that isn't done can't be
@@ -165,8 +193,10 @@ func (d driver) awaitCall(p taskPlace, spec agent.Spec, said *callOutput) (endRe
 	for noted := false; ; d.inbox.sleepUntilOrdered(lookEvery) {
 		// Listed before the read, so the output of a call that's gone is read whole.
 		running, listErr := callGroupRunning(spec.Group)
-		if !stoppedBefore && d.heedOrders(func() bool { return d.isDone(spec, said) }) {
-			return stoppedByUser(), nil // whatever still runs
+		if !stoppedBefore {
+			if endReason = d.heedOrders(func() bool { return d.isDone(spec, said) }); endReason != nil {
+				return endReason, nil // whatever still runs
+			}
 		}
 		readErr := d.readLeft(spec, said)
 		done := said.progress.Done()

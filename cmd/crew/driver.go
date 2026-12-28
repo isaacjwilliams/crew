@@ -33,6 +33,12 @@ type driver struct {
 	// a side call runs. run and awaitCall each set it in their own copy of the driver,
 	// so it's gone once they return.
 	workersCall *workersCall
+	// running is the call this driver runs now, the worker's or a side call, or nil while
+	// it runs none. run sets it in its own copy, as it does workersCall.
+	running *runningCall
+	// quits says that crew stops running on this host, so the driver ends the call it
+	// picks up. endLeftCall sets it in its own copy.
+	quits bool
 	// waitsOn is what the task waits on, or "" when crew doesn't know. drive sets it
 	// once no step can be run, and a stop once it has picked up a call. Only a stop
 	// that's refused reads it, for its reply (notHeld).
@@ -96,9 +102,12 @@ func (c *Crew) drive(t Task, a agent.Agent, prompt prompter) error {
 
 // takeSteps runs the task's steps until none can be run, for now or for good, as
 // drive says. waitsOn is what the task then waits on, when it's a wait that
-// stopped the driver.
+// stopped the driver. It runs no more of them once a command told the driver to quit.
 func (d driver) takeSteps() (waitsOn string, err error) {
 	for {
+		if d.inbox.toldToQuit() {
+			return "", nil
+		}
 		p, err := d.current()
 		if err != nil {
 			return "", err

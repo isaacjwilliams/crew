@@ -36,7 +36,13 @@ type order struct {
 
 // stops says whether the order stops the call that runs. A note now stops only one of
 // the worker's own, as workerRuns says it is.
-func (o order) stops(workerRuns bool) bool { return o.Do == doStop || o.Do == doNow && workerRuns }
+func (o order) stops(workerRuns bool) bool {
+	return o.Do == doStop || o.cutsShort() || o.Do == doNow && workerRuns
+}
+
+// cutsShort says whether the order ends the call that runs with the task left at its
+// step, so the step's call runs again later.
+func (o order) cutsShort() bool { return o.Do == doPause || o.Do == doQuit }
 
 // An orderReply says what the driver did, or why it did nothing.
 type orderReply struct {
@@ -80,6 +86,7 @@ type inbox struct {
 	handovers    int        // under way: each may still bring an order
 	handoverEnds *sync.Cond // signalled when handovers falls
 	closed       bool
+	quits        bool // an order to quit has come, answered or not
 
 	came chan struct{} // holds a signal once an order has come that sleepUntilOrdered hasn't seen
 }
@@ -179,6 +186,7 @@ func (in *inbox) endHandover(o takenOrder, confirmed bool) {
 	defer in.mu.Unlock()
 	if confirmed {
 		in.orders = append(in.orders, o)
+		in.quits = in.quits || o.Do == doQuit
 		select {
 		case in.came <- struct{}{}:
 		default: // signalled already
@@ -236,6 +244,13 @@ func (in *inbox) holdsStop(workerRuns bool) bool {
 		}
 		in.handoverEnds.Wait()
 	}
+}
+
+// toldToQuit says whether an order to quit has come, so the driver starts nothing more.
+func (in *inbox) toldToQuit() bool {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	return in.quits
 }
 
 // sleepUntilOrdered waits until an order has come since the last sleepUntilOrdered, or for limit at
