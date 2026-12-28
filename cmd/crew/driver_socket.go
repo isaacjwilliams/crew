@@ -53,6 +53,9 @@ const (
 	// longReply is how long a command waits for the reply before it says that it's
 	// still waiting.
 	longReply = 5 * time.Second
+	// doneWithin is how long a command waits for the reply before it gives up, since
+	// the driver may be stuck.
+	doneWithin = 2 * time.Minute
 )
 
 // A takenOrder is an order the driver has to carry out, and where its reply goes.
@@ -333,10 +336,12 @@ func handOverOrder(o order, conn net.Conn, lines *json.Decoder) error {
 	return send.Encode(order{}) // the command knows
 }
 
-// reply waits for what the driver did, however long it takes: the driver may
-// first have to finish a step of crew's own, a push say, or end a call.
+// reply waits for what the driver did, up to doneWithin: the driver may first have
+// to finish a step of crew's own, a push say, or end a call. The order stays with the
+// driver when the wait runs out.
 func (g givenOrder) reply() (did string, err error) {
 	defer g.conn.Close()
+	g.conn.SetReadDeadline(time.Now().Add(doneWithin))
 	var reply orderReply
 	read := make(chan error, 1)
 	go func() { read <- g.lines.Decode(&reply) }()
@@ -347,6 +352,9 @@ func (g givenOrder) reply() (did string, err error) {
 		// nothing that's printed, and hears a warning only once the wait is over.
 		g.printf("%s's driver has what you asked for, and hasn't done it yet; still waiting\n", g.task.ID())
 		err = <-read
+	}
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		return "", fail("%s's driver hasn't done what it was told to within %s: it's stuck, or still busy with something else. It may still do it, so look at where the task is before you try again", g.task.ID(), plainDuration(int(doneWithin.Seconds())))
 	}
 	if err != nil {
 		return "", fail("crew can't tell what was done: %s's driver exited before it said. Look at where the task is before you try again", g.task.ID())
