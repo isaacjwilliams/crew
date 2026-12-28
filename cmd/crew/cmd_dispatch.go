@@ -189,11 +189,12 @@ func refuseIfBegun(t Task) error {
 	if now.err != nil {
 		return fail("%s has begun already: %v", id, now.err)
 	}
-	next := ""
-	switch now.status {
-	case Merged, Done, Abandoned:
+	if now.status.Finished() {
 		_, refusal := takenByHand(t, records)
 		return refusal
+	}
+	next := ""
+	switch now.status {
 	case NeedsInput:
 		next = fmt.Sprintf("'crew show %s' says what it waits for", id)
 	case PROpen:
