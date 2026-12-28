@@ -64,11 +64,6 @@ func (f testCrew) startsNothing(t *testing.T, task Task) {
 	if drivers := f.startsDrivers(t); len(drivers) != 0 {
 		t.Errorf("the tick started the drivers %q, want none", drivers)
 	}
-	f.drivesToNoCall(t, task)
-}
-
-func (f testCrew) drivesToNoCall(t *testing.T, task Task) {
-	t.Helper()
 	a := watched(t)
 	a.starting = func(s agent.Spec) error {
 		t.Fatalf("crew started a call, told\n%s", s.Prompt)
@@ -314,20 +309,6 @@ func TestAMigratedTasksCallWaitsForEachAnswer(t *testing.T) {
 			}
 		})
 	}
-}
-
-// answerQuestion records the answer to the task's open question of that text.
-func answerQuestion(t *testing.T, task Task, question, answer string) {
-	t.Helper()
-	open, err := task.OpenQuestions()
-	if err != nil {
-		t.Fatal(err)
-	}
-	i := slices.IndexFunc(open, func(q Item) bool { return q.Question().Text == question })
-	if i < 0 {
-		t.Fatalf("the task has no open question %q", question)
-	}
-	add(t, task, Record{Payload: &Answered{Question: open[i].ID, Text: answer}})
 }
 
 // A migrated task that's only with the user stays there, whatever becomes of a question

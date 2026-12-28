@@ -2,10 +2,7 @@ package main
 
 import (
 	"fmt"
-	"io/fs"
-	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -364,31 +361,13 @@ func TestMigrateStepsDropsTheRetiredKeysOnce(t *testing.T) {
 		t.Errorf("the goal's file is now\n%s", is)
 	}
 
-	whole := filesIn(t, h.path("projects"))
+	whole := treeSnapshot(t, h.path("projects"))
 	if err := h.migrateProjectSteps("p"); err != nil {
 		t.Fatal(err)
 	}
-	if again := filesIn(t, h.path("projects")); !maps.Equal(again, whole) {
-		t.Errorf("a second run changed the ledger's files from\n%v\nto\n%v", whole, again)
+	if again := treeSnapshot(t, h.path("projects")); again != whole {
+		t.Errorf("a second run changed the ledger's files from\n%s\nto\n%s", whole, again)
 	}
-}
-
-// filesIn are the files under dir, each path with its text.
-func filesIn(t *testing.T, dir string) map[string]string {
-	t.Helper()
-	files := map[string]string{}
-	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil || entry.IsDir() {
-			return err
-		}
-		text, err := os.ReadFile(path)
-		files[path] = string(text)
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return files
 }
 
 // A crew migrate stopped at any of its writes, then run again, leaves the steps, the

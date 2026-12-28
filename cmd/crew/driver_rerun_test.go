@@ -170,7 +170,21 @@ func answerOpen(t *testing.T, task Task, answer string) {
 	if err != nil || len(open) != 1 {
 		t.Fatalf("the task's open questions are %+v, %v, want one", open, err)
 	}
-	add(t, task, Record{Payload: &Answered{Question: open[0].ID, Text: answer}})
+	answerQuestion(t, task, open[0].Question().Text, answer)
+}
+
+// answerQuestion records the answer to the task's open question of that text.
+func answerQuestion(t *testing.T, task Task, question, answer string) {
+	t.Helper()
+	open, err := task.OpenQuestions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(open, func(q Item) bool { return q.Question().Text == question })
+	if i < 0 {
+		t.Fatalf("the task has no open question %q", question)
+	}
+	add(t, task, Record{Payload: &Answered{Question: open[i].ID, Text: answer}})
 }
 
 // A call that's refused, fails, dies or couldn't resume its session runs again

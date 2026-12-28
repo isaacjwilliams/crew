@@ -36,6 +36,12 @@ func newStepped(step worker.Step, next stepMove, head string) (*Stepped, error) 
 	if err := worker.CheckMoveFrom(step, next.name); err != nil {
 		return nil, err
 	}
+	return steppedTo(next, head)
+}
+
+// steppedTo is the record of next, a move made with the branch at head. A move
+// that enters the machine comes from no step to check it against (newStepped).
+func steppedTo(next stepMove, head string) (*Stepped, error) {
 	data, err := worker.Data(next.to)
 	if err != nil {
 		return nil, err
@@ -50,11 +56,7 @@ func firstStepped(kind Kind, head string) (*Stepped, error) {
 	if kind == KindSpike {
 		first = worker.Trying{}
 	}
-	data, err := worker.Data(first)
-	if err != nil {
-		return nil, err
-	}
-	return &Stepped{Step: first.Name(), Move: "dispatch", Head: head, Data: data}, nil
+	return steppedTo(stepMove{"dispatch", first}, head)
 }
 
 func init() {

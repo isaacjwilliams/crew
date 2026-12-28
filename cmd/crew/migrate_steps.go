@@ -90,26 +90,14 @@ func (c *Crew) migrateSteps(t Task) (migratedSteps, error) {
 	}
 	did.onStep = slices.ContainsFunc(records, func(r Record) bool { return r.Stepped() != nil && r.Stepped().Move == moveMigrated })
 	turn, _ := turnBefore(t, records)
-	did.noteMayBeLost = did.onStep && turn == Working && slices.ContainsFunc(records, handsOverByStatus)
+	did.noteMayBeLost = did.onStep && turn == Working && handedOverIn(records)
 	return did, t.Drop(retiredKeys...)
-}
-
-// handsOverByStatus says whether r handed a task over before it had steps.
-func handsOverByStatus(r Record) bool {
-	change := r.StatusChanged()
-	return change != nil && change.To == PROpen
 }
 
 // turnBefore is what the task was doing before it had steps, and since when: the
 // status in its file, or the one it had when it asked, once that's needs-input.
 func turnBefore(t Task, records []Record) (turn Status, since time.Time) {
-	turn = Working
-	for _, r := range slices.Backward(statusRecords(records)) {
-		if to := r.StatusChanged().To; to != NeedsInput {
-			turn, since = to, r.At
-			break
-		}
-	}
+	turn, since = lastBesidesNeedsInput(statusRecords(records))
 	if status := Status(t.Get("status")); status != NeedsInput {
 		turn = status
 	}
@@ -136,7 +124,7 @@ func (c *Crew) stepsFor(t Task, records []Record) ([]Record, error) {
 	case !status.InFlight():
 	case turn == PROpen:
 		m.enter(worker.WithUser{}, atoiOr0(t.Get("last_round_sent")), "")
-	case slices.ContainsFunc(records, handsOverByStatus):
+	case handedOverIn(records):
 		// What was sent since the hand-over was cut short, so it's taken up again.
 		m.enter(worker.WithUser{}, sentBeforeHandOver(records), "")
 		if len(questions) > 0 {
@@ -153,7 +141,7 @@ func (c *Crew) stepsFor(t Task, records []Record) ([]Record, error) {
 		m.enter(worker.Implementing{}, 0, "")
 		m.waitOn(questions, worker.Implementing{})
 	}
-	return m.added, m.err
+	return m.records[len(records):], m.err
 }
 
 // questionsToHear are the questions whose answers no session was sent, which had
@@ -189,13 +177,11 @@ const (
 // review it was asked for, or a restack of a stacked task, waits until it's
 // handed over again.
 func (c *Crew) enterForAnswers(m *stepsWriter, t Task) worker.Caller {
-	if last := lastPending(m.records, worker.Answering{}); last > 0 {
-		m.enter(worker.Answering{}, last, "")
-		return worker.Answering{}
-	}
-	if last := lastPending(m.records, worker.FixingCI{}); last > 0 {
-		m.enter(worker.FixingCI{}, last, "")
-		return worker.FixingCI{}
+	for _, step := range []worker.Caller{worker.Answering{}, worker.FixingCI{}} {
+		if last := lastPending(m.records, step); last > 0 {
+			m.enter(step, last, "")
+			return step
+		}
 	}
 	_, stacked := c.branches(taskProjectDir(t)).parentOf(t)
 	if last := lastPending(m.records, worker.MergingBase{}); last > 0 && !stacked {
@@ -221,7 +207,7 @@ func conflictWithBase(t Task) (worker.Conflict, error) {
 	if err != nil {
 		return worker.Conflict{}, err
 	}
-	return worker.Conflict{Was: newestOf(wt, here, there), Onto: worker.Commit(tip), Merge: true}, nil
+	return mergeConflict(wt, here, there, tip), nil
 }
 
 // sentBeforeHandOver is the last review round that a worker was surely sent before
@@ -241,7 +227,7 @@ func sentBeforeHandOver(records []Record) int {
 				sent++
 			}
 			sent, before = max(sent, before), recorded
-		case handsOverByStatus(r):
+		case handsOver(r):
 			done = sent
 			if r.By == "crew hand-over" {
 				before = recorded
@@ -260,10 +246,9 @@ func resumesFeedback(r Record, by string) bool {
 
 // stepsWriter makes a task's first stepped records, each after the ones before.
 type stepsWriter struct {
-	records []Record // the task's, with those added
-	added   []Record
-	head    string // the branch's, for each record
-	err     error  // why any of them couldn't be made
+	records []Record // the task's, with those it made after them
+	head    string   // the branch's, for each record
+	err     error    // why any of them couldn't be made
 }
 
 // enter puts the task on step, which takes up its rounds up to round.
@@ -275,7 +260,7 @@ func (m *stepsWriter) enter(step worker.Step, round int, why string) {
 // last is answered. When every one is answered already, it has gone on.
 func (m *stepsWriter) waitOn(questions []Record, then worker.Caller) {
 	for _, q := range questions {
-		m.enter(worker.Blocked{Question: q.ID, Then: then}, 0, "")
+		m.enter(worker.Asked(then, q.ID), 0, "")
 	}
 	if len(questions) == 0 {
 		return
@@ -286,12 +271,13 @@ func (m *stepsWriter) waitOn(questions []Record, then worker.Caller) {
 }
 
 func (m *stepsWriter) move(name string, to worker.Step, round int, why string) {
-	data, err := worker.Data(to)
+	stepped, err := steppedTo(stepMove{name, to}, m.head)
 	if err != nil {
 		m.err = errors.Join(m.err, err)
 		return
 	}
+	stepped.Round, stepped.Why = round, why
 	r := newRecord("crew migrate", m.records)
-	r.Payload = &Stepped{Step: to.Name(), Move: name, Round: round, Head: m.head, Why: why, Data: data}
-	m.records, m.added = append(m.records, r), append(m.added, r)
+	r.Payload = stepped
+	m.records = append(m.records, r)
 }
