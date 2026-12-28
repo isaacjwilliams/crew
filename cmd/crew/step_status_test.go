@@ -78,6 +78,19 @@ func TestAStatusFollowsTheRecords(t *testing.T) {
 	wants(Working)
 }
 
+// A merge or an abandon gives the task its status at once, and leaves its step and the
+// call its driver still runs, until the driver ends both.
+func TestATaskThatEndsKeepsItsStepAndOpenCall(t *testing.T) {
+	step := worker.Answering{}
+	entry, call := movedAt(t, "09:10", "Comments", step), timed(t, "09:20", "crew drive", &Called{})
+	for _, ended := range []Status{Merged, Abandoned} {
+		s := statusFromRecords([]Record{entry, call, timed(t, "09:30", "crew sync", &StatusChanged{To: ended})})
+		if s.status != ended || s.step != step || !s.entered.Equal(entry.At) || s.openCall == nil || s.openCall.ID != call.ID {
+			t.Errorf("once %s, the task is %+v, want it in %s since 09:10 with its call open", ended, s, step.Name())
+		}
+	}
+}
+
 // A task is handed over from its first move into WithUser, or from the pr-open that crew
 // hand-over records for a task that isn't driven.
 func TestHandedOverFromTheFirstMoveIntoWithUser(t *testing.T) {
