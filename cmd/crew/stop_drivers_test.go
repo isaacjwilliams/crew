@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -304,6 +305,31 @@ func standsDown(c *Crew) error {
 }
 
 func stepsDown(c *Crew) error { return c.hostDown(true) }
+
+// A goal lead that another command is starting as the lease goes is stopped too.
+func TestAStandDownStopsASessionThatWasStarting(t *testing.T) {
+	f := newTestCrew(t, "git")
+	losesLease(t, f.homeOrigin(t))
+	other := f.another()
+	if err := other.lock(); err != nil {
+		t.Fatal(err)
+	}
+	var once sync.Once
+	f.fakes.onSleep = func(time.Duration) { // the stand-down waits for the ledger lock
+		once.Do(func() {
+			f.fakes.change(func() {
+				f.fakes.claude.Jobs = []fakeJob{{ID: "g1", Name: "crew-p-goal-001", State: "working", Status: "idle", Open: true, SessionID: "g1-session"}}
+			})
+			other.unlock()
+		})
+	}
+	if err := standsDown(f.Crew); err != nil {
+		t.Fatal(err)
+	}
+	if jobs := f.fakes.claude.Jobs; len(jobs) != 1 || jobs[0].Open {
+		t.Errorf("the sessions are %+v, want the goal lead's stopped", jobs)
+	}
+}
 
 // Once a stand-down or crew host down has succeeded, no call runs here, whether or not
 // its driver still ran, and no driver can start one. The call's end is on record.

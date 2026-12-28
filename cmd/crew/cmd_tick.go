@@ -523,9 +523,13 @@ func (c *Crew) standDown(holder string, news *tickNews) error {
 	if err := os.WriteFile(c.leaseLost(), nil, 0o644); err != nil {
 		return err
 	}
-	stuck := c.quitDrivers()
-	// Even when a call won't end or the sessions can't be listed, crew stops all it can:
-	// another machine runs the crew now.
+	err := c.quitDrivers()
+	// A command that holds the ledger lock may have been starting a session as the lease
+	// went. Once this has the lock, nothing more starts.
+	err = errors.Join(err, c.takeLock())
+	defer c.unlock()
+	// Even when a call won't end, the lock isn't free or the sessions can't be listed, crew
+	// stops all it can: another machine runs the crew now.
 	if as, err := c.listAgents(); err != nil {
 		warn("crew stopped none of its sessions here, so stop them in claude agents: %v", err)
 	} else {
@@ -533,15 +537,11 @@ func (c *Crew) standDown(holder string, news *tickNews) error {
 		fmt.Println("crew sessions stopped")
 	}
 	// Before the news, so a stand-down that fails here each tick doesn't repeat it.
-	if stuck != nil {
-		return fail("crew now runs on %s, but this machine hasn't stood down: %v", holder, stuck)
+	if err != nil {
+		return fail("crew now runs on %s, but this machine hasn't stood down: %v", holder, err)
 	}
 	news.did("", "crew now runs on %s; standing down here", holder)
 	news.save() // this machine holds nothing back now
-	if err := c.takeLock(); err != nil {
-		return err
-	}
-	defer c.unlock()
 	// A driver may have been starting as the lease went.
 	if err := c.refuseAtWork(); err != nil {
 		return err
