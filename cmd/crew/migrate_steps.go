@@ -230,9 +230,9 @@ func sentBeforeHandOver(records []Record) int {
 		case r.Round() != nil:
 			recorded = max(recorded, r.Round().Number)
 		case r.FollowedUp() != nil:
-			// It set the task back to addressing feedback for at least one round that
-			// none before it had sent.
-			if i > 0 && resumesFeedback(records[i-1], r.By) {
+			// It put the task on its feedback for at least one round that none before it
+			// had sent.
+			if startsFeedback(records[:i], r.By) {
 				surelySent++
 			}
 			surelySent = max(surelySent, pickable)
@@ -251,11 +251,21 @@ func sentBeforeHandOver(records []Record) int {
 	return sentByHandOver
 }
 
-// resumesFeedback says whether r is a change to addressing feedback that the
-// command by made. A followup writes its own just before its followed_up record.
-func resumesFeedback(r Record, by string) bool {
-	change := r.StatusChanged()
-	return change != nil && change.To == AddressingFeedback && r.By == by
+// startsFeedback says whether the last of records is a change to addressing feedback
+// that the command by made, of a task that wasn't on its feedback already. A followup
+// writes its own just before its followed_up record. A task that asked a question
+// while on its feedback comes back to it with the answer, and maybe no new round.
+func startsFeedback(records []Record, by string) bool {
+	if len(records) == 0 {
+		return false
+	}
+	last := records[len(records)-1]
+	change := last.StatusChanged()
+	if change == nil || change.To != AddressingFeedback || last.By != by {
+		return false
+	}
+	before, _ := lastBesidesNeedsInput(statusRecords(records[:len(records)-1]))
+	return before != AddressingFeedback
 }
 
 // stepsWriter makes a task's first stepped records, each after the ones before.

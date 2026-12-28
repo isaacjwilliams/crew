@@ -223,6 +223,10 @@ func TestMigrateStepsPutsEachTaskWhereItsWorkWas(t *testing.T) {
 		"a note after its rounds": {
 			oldTask{[]string{"status: addressing-feedback", pr, sent(3)}, []oldCommand{dispatched, handedOff, commentsRound(1), roundsSent, handedOff, commentsRound(2), commentsRound(3), roundsSent, followed}},
 			[]string{"migrate with-user round 1"}, PROpen},
+		// The note that answers a round's question sends no new round.
+		"a note after a round's question": {
+			oldTask{[]string{"status: addressing-feedback", pr, sent(2)}, []oldCommand{dispatched, handedOff, commentsRound(1), roundsSent, asksUser("A?"), waits, userAnswers("A?"), roundsSent, handedOff, commentsRound(2), roundsSent}},
+			[]string{"migrate with-user round 1"}, PROpen},
 		// Round 2 came as round 1 was being sent. Its record is before the followup's,
 		// but the worker had only round 1 when it handed over.
 		"a round as another was sent": {
