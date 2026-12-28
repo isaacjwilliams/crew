@@ -173,8 +173,8 @@ func TestFeedbackSaysWhenItCouldntLookForThePR(t *testing.T) {
 	task := reportTask(t, f.Crew, "p", "001-a", false, "project: p", "status: working", "branch: agent/a")
 	f.fakes.gh.Down = true
 	err := cmdFeedback(f.Crew, []string{task.Path})
-	if want := "crew couldn't ask GitHub for 001-a's PR: "; err == nil || !strings.HasPrefix(err.Error(), want) {
-		t.Errorf("crew feedback fails with %v, want it to start %q", err, want)
+	if want := "crew couldn't ask GitHub for 001-a's PR: error connecting to api.github.com"; err == nil || err.Error() != want {
+		t.Errorf("crew feedback fails with %v, want %q", err, want)
 	}
 }
 

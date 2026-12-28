@@ -47,7 +47,7 @@ func answered(err error) bool {
 	return errors.As(err, &failed) && failed.answered
 }
 
-// remoteError is a git command's failure on a remote, told by what git said.
+// remoteError is a git or gh command's failure on a remote, told by what the command said.
 type remoteError struct {
 	said     string
 	err      error

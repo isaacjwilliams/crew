@@ -49,9 +49,17 @@ func (p *Project) ghOutput(args ...string) ([]byte, error) {
 	return p.tools.output(cmd, ghLimitOf(args))
 }
 
-// ghQuiet is ghOutput with its errors left out, for lookups that may fail.
+// ghQuiet is ghOutput for lookups that may fail: what gh said is in the error, and not
+// shown.
 func (p *Project) ghQuiet(args ...string) ([]byte, error) {
-	return p.tools.output(p.gh(args...), ghLimitOf(args))
+	var said bytes.Buffer
+	cmd := p.gh(args...)
+	cmd.Stderr = &said
+	out, err := p.tools.output(cmd, ghLimitOf(args))
+	if err != nil {
+		return out, remoteError{said: whatGitSaid(said.String(), err), err: err}
+	}
+	return out, nil
 }
 
 // ghLimitOf is the limit of a gh call: longer for one that reads page after
