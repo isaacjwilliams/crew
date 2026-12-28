@@ -1,7 +1,7 @@
 package main
 
-// The call a driven task has open, as crew sees it from this machine. Whatever
-// asks whether a task's worker is running asks here.
+// The call a driven task has open, as crew sees it from this machine: whether the
+// task's worker is running, for crew status, crew dispatch and crew upgrade.
 
 import (
 	"cmp"
@@ -16,7 +16,7 @@ import (
 // one is of a task with no such call, or whose driver has left it.
 type taskCall struct {
 	state      callState
-	since      time.Time      // when it started
+	since      time.Time      // when it started, of a call at work
 	background backgroundWork // what still runs, once its turn has ended
 }
 
@@ -40,7 +40,7 @@ func (c *Crew) call(t Task) taskCall {
 	case open == nil:
 		return taskCall{}
 	case open.Called().Host != c.Host:
-		return taskCall{state: callUnseen, since: open.At}
+		return taskCall{state: callUnseen}
 	}
 	if lock, err := c.driverLock(t); err == nil {
 		lock.Close()
@@ -50,7 +50,7 @@ func (c *Crew) call(t Task) taskCall {
 	if !got.BetweenTurns() {
 		return taskCall{state: callAtWork, since: open.At}
 	}
-	idle := taskCall{state: callIdle, since: open.At}
+	idle := taskCall{state: callIdle}
 	for _, description := range got.Background() {
 		piece := backgroundPiece{description: cmp.Or(description, "work with no description")}
 		idle.background.running = append(idle.background.running, piece)
@@ -58,14 +58,26 @@ func (c *Crew) call(t Task) taskCall {
 	return idle
 }
 
-// tasksByCall groups every project's tasks by the state of their calls.
-func (c *Crew) tasksByCall() map[callState][]Task {
-	by := map[callState][]Task{}
+// taskCalls are the calls that every project's tasks have open, by the task's file.
+type taskCalls map[string]taskCall
+
+func (c *Crew) taskCalls() taskCalls {
+	calls := taskCalls{}
 	for _, t := range c.tasks("") {
-		state := c.call(t).state
-		by[state] = append(by[state], t)
+		calls[t.Path] = c.call(t)
 	}
-	return by
+	return calls
+}
+
+// in counts the calls in this state.
+func (calls taskCalls) in(state callState) int {
+	n := 0
+	for _, call := range calls {
+		if call.state == state {
+			n++
+		}
+	}
+	return n
 }
 
 // wording is what crew status says of the call in its worker column.

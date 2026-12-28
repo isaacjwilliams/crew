@@ -269,10 +269,10 @@ func buildReport(c *Crew, inScope []string, o others, doneToo bool, reads status
 	if l := reads.leads; l != nil {
 		r.LeadsErr = l.err
 	}
-	calls := c.tasksByCall()
-	s.running = len(calls[callAtWork])
+	s.calls = c.taskCalls()
+	s.running = s.calls.in(callAtWork)
 	r.Workers, r.WorkersErr = workerSlots(c.Settings, s.running)
-	r.CallsUnseen = len(calls[callUnseen])
+	r.CallsUnseen = s.calls.in(callUnseen)
 	r.NoneDispatch = s.noProjectDispatches()
 	for _, p := range inScope {
 		pr := s.project(p)
@@ -391,7 +391,8 @@ func (c *Crew) readBranches(projects []string) branchReads {
 type statusView struct {
 	*Crew
 	doneToo bool
-	running int         // the tasks with a call running, across the crew, counted once
+	calls   taskCalls
+	running int         // the calls running across the crew, counted once
 	reads   statusReads // project picks out its own PRs as prs
 	// waitedBy are notes on tasks, by file, naming the tasks in other projects
 	// that wait on them (waitedFromElsewhere).
@@ -710,7 +711,7 @@ func (s *statusView) waitedOnElsewhere(t Task) bool {
 
 // row works out one task's row, then the rows of the tasks stacked on it.
 func (s *statusView) row(t Task) taskRow {
-	r := taskRow{Task: t, Call: s.call(t), Notes: s.notes(t), WaitedOnElsewhere: s.waitedOnElsewhere(t)}
+	r := taskRow{Task: t, Call: s.calls[t.Path], Notes: s.notes(t), WaitedOnElsewhere: s.waitedOnElsewhere(t)}
 	r.PR, _ = s.prOf(t)
 	r.Merge = s.mergeCheck(t, r.Call)
 	for _, k := range s.kids[t.Path] {

@@ -149,8 +149,7 @@ func stepWords(step worker.Step) string {
 // all, questionsNote says so.
 func stepNote(t Task) []wording {
 	at := t.stepStatus()
-	_, err := t.readStatus()
-	if err == nil {
+	if at.err == nil {
 		if at.step == nil || !at.status.InFlight() {
 			return nil
 		}
@@ -159,5 +158,5 @@ func stepNote(t Task) []wording {
 	if _, unreadable := t.Records(); unreadable != nil {
 		return nil
 	}
-	return []wording{forUser(err.Error(), "step?")}
+	return []wording{forUser(at.err.Error(), "step?")}
 }

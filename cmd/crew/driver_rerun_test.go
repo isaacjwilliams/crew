@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
@@ -1041,12 +1042,18 @@ func (f testCrew) asksAndIsAnswered(t *testing.T, task Task, step worker.Caller,
 // moves records that move took the task to step.
 func (f testCrew) moves(t *testing.T, task Task, move string, step worker.Step) {
 	t.Helper()
+	f.movedAt(t, task, time.Time{}, move, step)
+}
+
+// movedAt records that move took the task to step at that time, or now for the zero one.
+func (f testCrew) movedAt(t *testing.T, task Task, at time.Time, move string, step worker.Step) {
+	t.Helper()
 	data, err := worker.Data(step)
 	if err != nil {
 		t.Fatal(err)
 	}
 	head, _ := branchHead(task) // a task whose worktree the test doesn't make has none
-	add(t, task, Record{Payload: &Stepped{Step: step.Name(), Move: move, Head: head, Data: data}})
+	add(t, task, Record{At: at, Payload: &Stepped{Step: step.Name(), Move: move, Head: head, Data: data}})
 }
 
 // printedBy is what do prints on stdout.

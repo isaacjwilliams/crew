@@ -312,7 +312,7 @@ func (c *Crew) dispatchChecks(p *Project, t Task, by dispatchBy) error {
 	if err := c.heldByLimit(p.Name); err != nil {
 		return notYet("%v; leaving %s ready", err, t.ID())
 	}
-	workers, err := workerSlots(p.Settings, len(c.tasksByCall()[callAtWork]))
+	workers, err := workerSlots(p.Settings, c.taskCalls().in(callAtWork))
 	if err != nil {
 		return err
 	}
@@ -406,7 +406,7 @@ type slots struct{ used, limit int }
 
 func (s slots) full() bool { return s.used >= s.limit }
 
-// workerSlots are the workers running across the crew (tasksByCall) against
+// workerSlots are the workers running across the crew (taskCalls) against
 // MAX_WORKERS in these settings. The count is there even when the setting is bad.
 func workerSlots(settings Settings, running int) (slots, error) {
 	limit, err := intSetting(settings, "MAX_WORKERS")

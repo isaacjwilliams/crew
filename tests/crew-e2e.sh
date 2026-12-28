@@ -282,9 +282,8 @@ in_flight() {
   CREW_HOME=$L "$SB/crew-start-worker" start-worker "$f" "$wt" "$(git -C "$wt" rev-parse HEAD)"
 }
 ready_task() { local f; f=$(crew new "$@"); fill "$f"; crew ready "$f" >/dev/null; echo "$f"; }  # crew new's arguments
-# new_in_flight, with crew new's arguments, makes a task, puts it in flight and prints its file. Every other
-# worker ends its turn first.
-new_in_flight() { local f; f=$(ready_task "$@"); setstate "done" null; in_flight "$f"; echo "$f"; }
+# new_in_flight, with crew new's arguments, makes a task, puts it in flight and prints its file.
+new_in_flight() { local f; f=$(ready_task "$@"); in_flight "$f"; echo "$f"; }
 
 crew project add >/dev/null
 PE=$(ls "$L"/projects/*/project.env); PD=$(dirname "$PE"); P=$(basename "$PD")

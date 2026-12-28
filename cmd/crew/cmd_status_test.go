@@ -658,20 +658,13 @@ func reportOn(c *Crew) statusReport {
 // long, and what crew sees of its call.
 func TestStatusRowHasADrivenTasksStepAndCall(t *testing.T) {
 	reviewing := worker.Reviewing{Review: 2}
-	enteredAgo := func(t *testing.T, task Task, d time.Duration, step worker.Step) {
-		data, err := worker.Data(step)
-		if err != nil {
-			t.Fatal(err)
-		}
-		add(t, task, Record{At: time.Now().Add(-d), Payload: &Stepped{Step: step.Name(), Move: "dispatch", Data: data}})
-	}
 	for _, tc := range []struct {
 		name string
 		does func(t *testing.T, f testCrew, task Task)
 		want []string // what the row says after the task's ID
 	}{
 		{"a call running", func(t *testing.T, f testCrew, task Task) {
-			enteredAgo(t, task, 9*time.Minute, reviewing)
+			f.movedAt(t, task, time.Now().Add(-9*time.Minute), "dispatch", reviewing)
 			f.holdDriverLock(t, task)
 			f.startCall(t, task, "s", time.Now().Add(-6*time.Minute))
 		}, []string{"working", "call running 6m", "reviewing, review 2, 9m"}},
@@ -679,10 +672,10 @@ func TestStatusRowHasADrivenTasksStepAndCall(t *testing.T) {
 			f.writes(t, runsACall(t, f.Crew, task, reviewing).ID+".jsonl", startsATurn+servesTheApp+endsItsTurn)
 		}, []string{"working", "idle, 1 bg task", "reviewing, review 2, <1m", "in the background: Serve the app"}},
 		{"between calls", func(t *testing.T, f testCrew, task Task) {
-			enteredAgo(t, task, 3*time.Hour, reviewing)
+			f.movedAt(t, task, time.Now().Add(-3*time.Hour), "dispatch", reviewing)
 		}, []string{"working", "reviewing, review 2, 3h"}},
 		{"stopped by the user", func(t *testing.T, f testCrew, task Task) {
-			enteredAgo(t, task, 3*time.Hour, worker.Stopped{Then: reviewing})
+			f.movedAt(t, task, time.Now().Add(-3*time.Hour), "dispatch", worker.Stopped{Then: reviewing})
 		}, []string{"needs-input", "stopped by you, 3h"}},
 		{"a call on another machine", func(t *testing.T, f testCrew, task Task) {
 			runsACall(t, f.Crew, task, reviewing)
