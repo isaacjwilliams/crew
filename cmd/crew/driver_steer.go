@@ -1,8 +1,9 @@
 package main
 
 // How a user stops and releases a task the driver runs, and sends its worker a note
-// (plans/worker-state-machine.md, "Watching and steering a call"). No command
-// does yet: crew stop, crew release, crew followup and crew send-back are to.
+// (plans/worker-state-machine.md, "Watching and steering a call"): with crew stop, crew
+// release and crew followup, or the keys of crew attach. crew review and crew send-back
+// have the driver take on the round they write.
 
 import (
 	"errors"
@@ -29,14 +30,39 @@ const (
 // lock, before it gives up. Tests shorten it.
 var steerWithin = 5 * time.Second
 
+// steerFrom has o carried out on the task that arg names, for a command, and prints what
+// was done.
+func (c *Crew) steerFrom(arg string, o order) error {
+	t, a, err := c.drivenTask(arg)
+	if err != nil {
+		return err
+	}
+	did, err := c.steer(t, a, o)
+	if err != nil {
+		return err
+	}
+	fmt.Println(did)
+	return nil
+}
+
 // steer has o carried out on t, and says what was done. The driver that runs t does
 // it. With none running, steer does it itself, holding the driver lock, and starts a
 // driver for a task it released, for one whose worker a note has to reach now, for one
 // that's handed over when it gets a note, and for one with a new round.
-// When a driver holds the lock but doesn't answer, steer does nothing.
+// When a driver holds the lock but doesn't answer, steer does nothing. It refuses a
+// release and a note while the project is paused, since each is for a call to start.
 func (c *Crew) steer(t Task, a agent.Agent, o order) (did string, err error) {
 	if (o.Do == doNote || o.Do == doNow) && o.Note == "" {
 		return "", fail("a note needs its text")
+	}
+	if o.Do == doRelease || o.Do == doNote || o.Do == doNow {
+		p, err := c.loadProject(t.Project())
+		if err != nil {
+			return "", err
+		}
+		if err := refuseIfPaused(p); err != nil {
+			return "", err
+		}
 	}
 	deadline := time.Now().Add(steerWithin)
 	for ; time.Now().Before(deadline); time.Sleep(readEvery) {

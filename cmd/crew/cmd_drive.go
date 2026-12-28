@@ -22,29 +22,14 @@ for each task with something to do)`,
 	})
 }
 
-// crew drive TASK: runs the task's driver (drive) in the foreground. It refuses a
-// task with no step on record, which crew's other commands still run. Why the driver
-// failed goes to stderr, which is the task's drive.log when crew started it
+// crew drive TASK: runs the task's driver (drive) in the foreground. Why the
+// driver failed goes to stderr, which is the task's drive.log when crew started it
 // (startDriver).
 func cmdDrive(c *Crew, args []string) error {
 	if len(args) != 1 {
 		return usage("crew drive TASK")
 	}
-	if err := c.canRunDrivers(); err != nil {
-		return err
-	}
-	t, err := c.resolveTask(args[0])
-	if err != nil {
-		return err
-	}
-	if !t.stepStatus().driven {
-		return fail("%s has no step on record, so it has no driver: its worker is a background session", t.ID())
-	}
-	p, err := c.loadProject(t.Project())
-	if err != nil {
-		return err
-	}
-	a, err := c.driverAgent(p)
+	t, a, err := c.drivenTask(args[0])
 	if err != nil {
 		return err
 	}
@@ -61,6 +46,28 @@ func (c *Crew) canRunDrivers() error {
 		}
 	}
 	return c.requireHost()
+}
+
+// drivenTask is the task that arg names, for a command that drives it, steers it or
+// watches its calls, and the agent that makes those. It refuses a task with no step on
+// record, and a machine that can't run a driver.
+func (c *Crew) drivenTask(arg string) (Task, agent.Agent, error) {
+	if err := c.canRunDrivers(); err != nil {
+		return Task{}, nil, err
+	}
+	t, err := c.resolveTask(arg)
+	if err != nil {
+		return Task{}, nil, err
+	}
+	if !t.stepStatus().driven {
+		return Task{}, nil, fail("%s has no step on record, so it has no driver: its worker is a background session", t.ID())
+	}
+	p, err := c.loadProject(t.Project())
+	if err != nil {
+		return Task{}, nil, err
+	}
+	a, err := c.driverAgent(p)
+	return t, a, err
 }
 
 // driverAgent is Claude Code for the calls of project p's drivers. They have no time

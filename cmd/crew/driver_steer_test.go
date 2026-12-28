@@ -839,6 +839,36 @@ func TestSteeringATaskNoDriverRuns(t *testing.T) {
 	}
 }
 
+// A release and a note are each for a call to start, and a paused project starts none.
+// A stop only holds the task.
+func TestAPausedProjectTakesAStopAndNoReleaseOrNote(t *testing.T) {
+	step := worker.Observing{}
+	paused := "refused: p is paused; 'crew resume --project p' lets its work go on"
+	for _, c := range []struct {
+		at       worker.Step
+		do, note string
+		says     string // TASK standing for the task's ID
+		moves    []string
+	}{
+		{worker.Stop(step), doRelease, "", paused, nil},
+		{worker.WithUser{}, doNote, testNote, paused, nil},
+		{worker.Stop(step), doNow, testNote, paused, nil},
+		{step, doStop, "", "TASK is stopped at observing, with no call running.", []string{moveStop}},
+	} {
+		t.Run(c.do, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			steps := recordSteps(t)
+			task := f.taskAt(t, c.at)
+			pause(t, f, "p")
+			wantSaid(t, f.steerNow(task, watched(t), c.do, c.note), strings.ReplaceAll(c.says, "TASK", task.ID()))
+			wantMoves(t, task, c.moves...)
+			if ran := steps(); len(ran) != 0 {
+				t.Errorf("the command started %q, want nothing", ran)
+			}
+		})
+	}
+}
+
 // A stop that crew can neither commit nor take back off its records holds, and says so.
 func TestAStopThatCantBeTakenBackHolds(t *testing.T) {
 	f := newTestCrew(t, "git")

@@ -1,8 +1,7 @@
 package main
 
 // How a command hands a running task's driver an order: over a Unix socket the
-// driver listens on. What a driver does with one is in driver_steer.go. No command
-// sends one yet: plans/worker-state-machine.md says when they will.
+// driver listens on. What a driver does with one is in driver_steer.go.
 //
 // Each message is one line of JSON:
 //
