@@ -135,7 +135,6 @@ func (s *statusView) mergeCheck(t Task, call taskCall) *mergeCheck {
 		// view keeps going, so it shows this rather than refusing.
 		{reviewsUnread != nil, forUser(fmt.Sprint("automated reviews: ", reviewsUnread), "reviews?")},
 		{securityUnread != nil, forUser(fmt.Sprint("security review: ", securityUnread), "security review?")},
-		{unseen, stripOnly("worker can't be seen from this machine")},
 	} {
 		if c.holds {
 			m.InTheWay = append(m.InTheWay, c.reason)
@@ -145,6 +144,10 @@ func (s *statusView) mergeCheck(t Task, call taskCall) *mergeCheck {
 	// as a required check that hasn't reported, can't merge either.
 	if len(m.InTheWay) == 0 && pr.MergeState == "BLOCKED" {
 		m.InTheWay = []wording{stripOnly("blocked by a branch rule on GitHub")}
+	}
+	// Added last: it says nothing of what GitHub blocks the PR for.
+	if unseen {
+		m.InTheWay = append(m.InTheWay, stripOnly("worker can't be seen from this machine"))
 	}
 	m.AwaitingUser = awaitingUser(reviews)
 	return m

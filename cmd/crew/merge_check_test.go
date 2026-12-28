@@ -135,6 +135,7 @@ func TestMergeCheck(t *testing.T) {
 		{name: "GitHub unread, changes requested when last synced", unread: true, fields: map[string]string{"pr_state": "open, changes requested"}, want: "not yet: changes requested (couldn't read GitHub; as of the last sync)"},
 		{name: "a call open on another machine", call: taskCall{state: callUnseen}, want: "not yet: worker can't be seen from this machine"},
 		{name: "another machine runs the crew, with no call open in the ledger here", elsewhere: true, want: "not yet: worker can't be seen from this machine"},
+		{name: "another machine runs the crew, and GitHub blocks the PR for a reason crew can't name", elsewhere: true, pr: func(p *gitHubPR) { p.MergeState = "BLOCKED" }, want: "not yet: blocked by a branch rule on GitHub; worker can't be seen from this machine"},
 		{name: "branches not read yet", unbranch: true, fields: map[string]string{"base": "agent/parent"}, parent: "pr-open", pr: func(p *gitHubPR) { p.Base = "agent/parent" }, want: "not yet: branches not read yet; stacked on 020"},
 		{name: "branches not read yet, with nothing for git to say", unbranch: true, want: "can merge"},
 		{name: "several, soonest to clear first", call: taskCall{state: callAtWork}, pr: func(p *gitHubPR) { p.Draft, p.CI = true, ciFailing }, want: "not yet: worker busy; CI failing; draft"},
