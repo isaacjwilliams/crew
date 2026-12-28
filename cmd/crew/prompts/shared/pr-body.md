@@ -13,4 +13,4 @@ When its Risk section opens with a risk tier and the look it asks for, such as "
 - unless `crew config PR_CONVENTIONS --task {{TASK}}` says `repo`, one with an `## Evidence` section, since crew adds that list itself;
 - one that's too long for GitHub with what crew adds to it: GitHub takes {{MAX_LENGTH}} characters.
 
-The PR's title, the line at its top that says Claude posted it, and the Evidence list at its end aren't in that body, so a new one can't change them.
+The PR's title, the line at its top that says Claude posted it, and the Evidence list crew adds at its end aren't in that body, so a new one can't change them. In a project whose `PR_CONVENTIONS` is `repo`, crew adds no such list: any evidence is in the body, and a new one can change it.

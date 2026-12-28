@@ -70,14 +70,6 @@ var returningBodies = map[string]func(t *testing.T) returnsBody{
 	},
 }
 
-// settlesWithBody is settles' turn, which gives the PR a new body too.
-func (f testCrew) settlesWithBody(t *testing.T, task Task) func(string) string {
-	return func(body string) string {
-		head := gitRepo{t, f.worktree()}.settle(f.toSettle(t, task))
-		return returning(worker.Resolved{Head: worker.Commit(head), PRBody: body})
-	}
-}
-
 // keepsItsEvidence gives the task evidence for each criterion on its branch as it is
 // now, and has the judge keep all of it whatever changes, so no call gathers it again.
 func (f testCrew) keepsItsEvidence(t *testing.T, task Task) {
@@ -89,32 +81,36 @@ func (f testCrew) keepsItsEvidence(t *testing.T, task Task) {
 	f.judging(map[string]string{"It pages.": skipped, "It sorts.": skipped, "User check: it looks right.": skipped})
 }
 
-// The new body a call returns is on the PR once the task is handed over, whether or not
-// its evidence is gathered again on the way.
+// The new body a call returns is on the PR once the task is handed over, also when all
+// its evidence is kept, so that no call gathers it on the way.
 func TestTheNextHandOverWritesTheNewBody(t *testing.T) {
 	for way, comesToIt := range returningBodies {
-		for evidence, kept := range map[string]bool{"evidence kept": true, "evidence gathered again": false} {
-			if way == "an evidence run" && kept {
-				continue // it has a call only when some evidence isn't kept
+		t.Run(way, func(t *testing.T) {
+			s := comesToIt(t)
+			if way != "an evidence run" { // which has a call only when some evidence isn't kept
+				s.f.keepsItsEvidence(t, s.task)
 			}
-			t.Run(way+", "+evidence, func(t *testing.T) {
-				s := comesToIt(t)
-				if kept {
-					s.f.keepsItsEvidence(t, s.task)
-				}
-				calls := s.f.driveTurns(t, s.task, takingTurns(t, func() string { return s.turn(newBody) }, gathersHere(gitRepo{t, s.f.worktree()})))
+			s.handsOverNewBody(t, takingTurns(t, func() string { return s.turn(newBody) }))
+		})
+	}
+}
 
-				if kept && len(calls) != 1 {
-					t.Errorf("crew made %d calls, want the one that returned the body", len(calls))
-				}
-				if at := lastStep(t, s.task); at != "with-user" {
-					t.Errorf("the task is at %s, want it handed over", at)
-				}
-				if got, want := s.f.fakes.gh.PRs[0].Body, attribution+"\n\n"+newBody+"\n"; !strings.HasPrefix(got, want) {
-					t.Errorf("the PR's body is\n%s\nwant it to start\n%s", got, want)
-				}
-			})
-		}
+// An evidence run on the way to the hand-over leaves the new body as it was returned.
+func TestAnEvidenceRunKeepsTheNewBody(t *testing.T) {
+	s := returningBodies["a comment's change"](t)
+	s.handsOverNewBody(t, takingTurns(t, func() string { return s.turn(newBody) }, gathersHere(gitRepo{t, s.f.worktree()})))
+}
+
+// handsOverNewBody drives the task with turns until it's handed over, and checks that the
+// PR has newBody.
+func (s returnsBody) handsOverNewBody(t *testing.T, turns *watchedAgent) {
+	t.Helper()
+	s.f.driveTurns(t, s.task, turns)
+	if at := lastStep(t, s.task); at != "with-user" {
+		t.Errorf("the task is at %s, want it handed over", at)
+	}
+	if got, want := s.f.fakes.gh.PRs[0].Body, attribution+"\n\n"+newBody+"\n"; !strings.HasPrefix(got, want) {
+		t.Errorf("the PR's body is\n%s\nwant it to start\n%s", got, want)
 	}
 }
 

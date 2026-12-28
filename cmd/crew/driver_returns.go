@@ -28,7 +28,9 @@ type returned struct {
 	// next is the move the result leads to, and what the result puts on record
 	// with it. It's asked for as the move is made, under the ledger lock, since some
 	// steps' moves depend on the task too, and so do AddressingReview's records: an
-	// outcome's record names its finding's. When it fails, nothing goes on record.
+	// outcome's record names its finding's. When it fails, nothing goes on record. Only
+	// reading, it's asked for before the step's work too, to check the length of a new
+	// body (checkNewBodyFits).
 	next    func(driver) (stepMove, []Payload, error)
 	asks    *resultQuestion // in place of next, for a result that has crew ask a question
 	prBody  string          // the new body its result gives the open PR, or "" for none
@@ -163,7 +165,7 @@ var readingOf = func(step worker.Step) reading {
 	case worker.Answering:
 		return readResult(checkAnswered, func(got *returned, r worker.Answered) {
 			got.prBody = r.PRBody
-			results := func(d driver) ([]Payload, error) {
+			decisions := func(d driver) ([]Payload, error) {
 				records, err := d.task.Records()
 				if err != nil {
 					return nil, err
@@ -178,12 +180,12 @@ var readingOf = func(step worker.Step) reading {
 				got.asks = &resultQuestion{
 					make:     func(d driver) (Question, error) { return takenQuestion(d, r.SplitChosen) },
 					move:     func(string) stepMove { return stepMove{"SplitChosen", s.SplitChosen(r)} },
-					payloads: results,
+					payloads: decisions,
 				}
 			} else {
 				got.next = func(d driver) (stepMove, []Payload, error) {
-					answered, err := results(d)
-					return stepMove{"Answered", s.Answered(r)}, answered, err
+					decided, err := decisions(d)
+					return stepMove{"Answered", s.Answered(r)}, decided, err
 				}
 			}
 			got.work = func(d driver, _ CallEnded) error {

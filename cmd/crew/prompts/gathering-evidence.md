@@ -39,7 +39,7 @@ Screenshots, and other files a reviewer should open, never go on your branch. Sa
 
 ## The PR's body
 
-Once the PR is open, a fix made since can leave its body saying something untrue. Read it beside `git diff {{WORK_START}}..HEAD` and what your checks show.
+Once the PR is open, read its body beside `git diff {{WORK_START}}..HEAD` and what your checks show.
 
 {{PR_BODY}}
 

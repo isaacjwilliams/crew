@@ -19,10 +19,10 @@ func readGathered(step worker.GatheringEvidence) reading {
 	return readResult(checkGathered, func(got *returned, r worker.Gathered) {
 		got.prBody = r.PRBody
 		got.next = func(d driver) (stepMove, []Payload, error) {
-			var results []Payload
+			var records []Payload
 			criteria := d.task.CriteriaInFull()
 			for _, e := range r.Evidence {
-				results = append(results, &CriterionEvidence{
+				records = append(records, &CriterionEvidence{
 					Criterion: e.Criterion,
 					Commit:    string(e.Commit),
 					Ran:       e.Ran,
@@ -32,7 +32,7 @@ func readGathered(step worker.GatheringEvidence) reading {
 				})
 			}
 			next, err := d.afterGathering(step, r)
-			return next, results, err
+			return next, records, err
 		}
 	})
 }

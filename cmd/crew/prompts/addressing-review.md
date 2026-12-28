@@ -66,7 +66,7 @@ Fix a finding about the PR's description in the description, not in a commit.
 
 {{PR_BODY}}
 
-The reviewers read those parts too. Leave a finding about one for the user, with a `why` that names the part and says what it should say instead. When `crew config PR_CONVENTIONS --task {{TASK}}` says `repo`, crew adds no Evidence list: any evidence is in the body above, and a new body can fix it.
+The reviewers read those parts too. Leave a finding about one for the user, with a `why` that names the part and says what it should say instead.
 
 If you committed fixes, run the project's tests, linters and type checks as AGENTS.md describes. Everything must pass before you return a result. Add commits, and never rewrite those the review read.
 

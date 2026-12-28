@@ -32,15 +32,6 @@ func inTests(sha string) worker.Handling {
 	return h
 }
 
-// wantPRBody checks the body on record for the task's PR.
-func wantPRBody(t *testing.T, task Task, want string) {
-	t.Helper()
-	body, ok := prBodyRecord(recordsAfter(t, task, 0))
-	if !ok || body.PRBody().Text != want {
-		t.Errorf("the PR's body on record is %+v, want %q", body, want)
-	}
-}
-
 const newBody = "Adds paging, 100 rows a page.\n"
 
 // repeated are the findings of an earlier review that those of a later one repeat:
@@ -188,7 +179,9 @@ func TestAnAddressedReviewIsRecordedWholeWithItsMove(t *testing.T) {
 			t.Errorf("finding %d's outcome is recorded as\n%+v\nwant\n%+v, %v", i+1, record.Outcome(), want, err)
 		}
 	}
-	wantPRBody(t, task, newBody)
+	if got := bodyRecorded(t, task).Text; got != newBody {
+		t.Errorf("the PR's body on record is %q, want %q", got, newBody)
+	}
 }
 
 // spoiled changes a return whose every finding is settled into one crew refuses. head

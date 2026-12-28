@@ -70,9 +70,14 @@ func (f testCrew) toSettle(t *testing.T, task Task) worker.Conflict {
 
 // settles is the turn of a call that settles the conflict the task has come to.
 func (f testCrew) settles(t *testing.T, task Task) func() string {
-	return func() string {
+	return func() string { return f.settlesWithBody(t, task)("") }
+}
+
+// settlesWithBody is settles' turn, which gives the PR a new body too.
+func (f testCrew) settlesWithBody(t *testing.T, task Task) func(body string) string {
+	return func(body string) string {
 		head := gitRepo{t, f.worktree()}.settle(f.toSettle(t, task))
-		return returning(worker.Resolved{Head: worker.Commit(head)})
+		return returning(worker.Resolved{Head: worker.Commit(head), PRBody: body})
 	}
 }
 
