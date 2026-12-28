@@ -89,7 +89,7 @@ func (c *Crew) hostUp(take bool) error {
 	note("crew runs on %s", c.Host)
 	c.cloneMissingProjects()
 	c.trustWorkRoot()
-	enableServices()
+	c.tools.enableServices()
 	note("enabled %s", strings.Join(crewServices, " "))
 	c.runSelf(os.Stdout, "doctor")
 	return nil
@@ -245,7 +245,7 @@ func (c *Crew) hostDown(force bool) error {
 	if err != nil {
 		return fail("not handing over, since crew can't stop its sessions here: %v", err)
 	}
-	disableServices()
+	c.tools.disableServices()
 	c.stopCrewJobs(as)
 	// The push may have to take the ledger lock to rebase.
 	c.unlock()

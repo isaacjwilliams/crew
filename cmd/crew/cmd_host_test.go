@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"slices"
 	"testing"
 )
 
@@ -12,6 +13,7 @@ func TestHostDownRefusesWhileClaudeCantListTheSessions(t *testing.T) {
 	for _, b := range brokenListings {
 		t.Run(b.name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
+			f.fakes.services.enabled = slices.Clone(crewServices)
 			f.fakes.claude.Jobs = []fakeJob{{ID: "w1", Name: "crew-p-001-task", State: "working", Status: "busy", Open: true, SessionID: "w1-session"}}
 			b.breaks(f.fakes)
 
@@ -21,11 +23,11 @@ func TestHostDownRefusesWhileClaudeCantListTheSessions(t *testing.T) {
 			if want := "not handing over, since crew can't stop its sessions here: " + b.says; err == nil || err.Error() != want {
 				t.Errorf("host down said %v, want %q", err, want)
 			}
-			// On Linux, PATH holds no systemctl, so turning the services off
-			// would warn that it couldn't. (A Mac runs /bin/launchctl, so
-			// there this shows only that nothing else was said.)
 			if out != "" {
 				t.Errorf("host down said %q before it refused, want nothing", out)
+			}
+			if !slices.Equal(f.fakes.services.enabled, crewServices) {
+				t.Errorf("host down left the services %q on, want %q", f.fakes.services.enabled, crewServices)
 			}
 			f.sessionsLeftAlone(t)
 			if host, err := os.ReadFile(f.path("host")); err != nil || string(host) != "here\n" {

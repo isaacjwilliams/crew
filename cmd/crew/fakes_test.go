@@ -318,7 +318,7 @@ func (f testCrew) whileRuns(args []string, do func()) {
 }
 
 // fakes stands in for claude, gh, wt, codex, rex and tmux, and for the tools
-// that read the service that runs crew tick: the toolset a test gives
+// that read the service that runs crew tick and turn crew's services off: the toolset a test gives
 // crew's tools. crew reads GitHub from several goroutines at once
 // (readPRs), so each command is answered under a lock.
 type fakes struct {
@@ -461,8 +461,8 @@ func newFakes(t *testing.T) *fakes {
 	return f
 }
 
-// fakedTools are the tools the fakes stand in for, the reads of the tick's
-// service among them (fakeServices). Every other tool is the real one, even in
+// fakedTools are the tools the fakes stand in for, those that read and turn off
+// crew's services among them (fakeServices). Every other tool is the real one, even in
 // tests: need looks it up for real, and run runs it for real, so crew doctor
 // reads the installed git's version. start answers only what crew starts and
 // watches, codex exec and the agent's claude -p: any other command is a miss.
@@ -1228,7 +1228,7 @@ func (pr fakePR) checks() []any {
 }
 
 // fakeServices stands in for what systemd and launchd say of the service that
-// runs crew tick (readTickService).
+// runs crew tick (readTickService), and for turning crew's services off.
 type fakeServices struct {
 	// timer and service are systemctl show's lines for crew-tick.timer and
 	// crew-tick.service, besides each one's Id.
@@ -1261,7 +1261,7 @@ func systemdTime(ago time.Duration) string {
 	return time.Now().Add(-ago).UTC().Format(systemdTimestamp)
 }
 
-func (s fakeServices) run(args []string, stdout io.Writer) (known bool, err error) {
+func (s *fakeServices) run(args []string, stdout io.Writer) (known bool, err error) {
 	var out string
 	switch {
 	case slices.Equal(args, append([]string{"systemctl", "--user"}, tickShow...)):
@@ -1277,6 +1277,11 @@ func (s fakeServices) run(args []string, stdout io.Writer) (known bool, err erro
 		if !slices.Contains(s.enabled, filepath.Base(args[len(args)-1])) {
 			return true, fakeExit(1)
 		}
+	case slices.Equal(args, append([]string{"systemctl", "--user", "disable", "--now"}, crewServices...)):
+		s.enabled = nil
+	case len(args) == 3 && slices.Equal(args[:2], []string{"/bin/launchctl", "disable"}):
+		s.enabled = slices.DeleteFunc(s.enabled, func(job string) bool { return job == filepath.Base(args[2]) })
+	case len(args) == 3 && slices.Equal(args[:2], []string{"/bin/launchctl", "bootout"}):
 	case len(args) == 7 && slices.Equal(args[:3], []string{"systemctl", "--user", "show"}) && slices.Equal(args[4:], []string{"-p", "Environment", "--value"}):
 		out = "\n" // a unit that sets no Environment
 	default:

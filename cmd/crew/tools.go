@@ -9,9 +9,9 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
 
-// tools runs the claude, gh, wt, codex, rex and tmux commands crew builds, and
-// the reads of the service that runs crew tick, each with its limit
-// (calls.go), and looks the tools up. crew waits through it too: between looks
+// tools runs the claude, gh, wt, codex, rex and tmux commands crew builds, the
+// reads of the service that runs crew tick, and what turns crew's services on and
+// off, each with its limit (calls.go), and looks the tools up. crew waits through it too: between looks
 // at what the tools report, and for the ledger lock (takeLock). What it does,
 // it does through a toolset: the real tools, or a test's fakes, which answer
 // each command line in memory as the tool would and only count the time crew

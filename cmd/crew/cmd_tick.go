@@ -554,7 +554,7 @@ func (c *Crew) standDown(holder string, news *tickNews) error {
 	}
 	os.Remove(c.leaseLost())
 	fmt.Println("stood down: home reset to origin, services disabled")
-	disableServices()
+	c.tools.disableServices()
 	return nil
 }
 

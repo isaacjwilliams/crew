@@ -21,13 +21,13 @@ import (
 var crewServices = []string{"crew-tick.timer", "crew-gardener.timer"}
 
 // enableServices starts the crew's units now, and at every boot.
-func enableServices() { systemctlNow("enable") }
+func (t tools) enableServices() { t.systemctlNow("enable") }
 
 // disableServices stops the crew's units now, and keeps them off.
-func disableServices() { systemctlNow("disable") }
+func (t tools) disableServices() { t.systemctlNow("disable") }
 
-func systemctlNow(action string) {
-	if exec.Command("systemctl", append([]string{"--user", action, "--now"}, crewServices...)...).Run() != nil {
+func (t tools) systemctlNow(action string) {
+	if t.run(exec.Command("systemctl", append([]string{"--user", action, "--now"}, crewServices...)...), limit{}) != nil {
 		warn("couldn't %s %s (systemctl --user)", action, strings.Join(crewServices, " "))
 	}
 }
