@@ -142,12 +142,13 @@ func cmdEvidence(c *Crew, args []string) error {
 	return nil
 }
 
-// A worker waits for crew evidence, which has to end within a minute whatever the
-// evidence repo does. With a clone here, it waits evidenceLockWait at most twice, for
-// another command to stop talking to the repo, and talks to the repo itself for
-// evidenceTalkTime. A longer push is left to crew tick. With no clone, it has nothing to
-// commit in, so it waits longer for the other command, and a clone may take its time once
-// the repo has answered.
+// A worker waits for crew evidence, so it ends within a minute when the evidence repo is
+// out of reach:
+//   - With a clone here, it waits evidenceLockWait for another command to stop talking to
+//     the repo, and once more after its commit if that command still was. Its own talk
+//     with the repo lasts evidenceTalkTime, and crew tick does a push that needs longer.
+//   - With no clone, it has nothing to commit in, so it waits evidenceCloneWait for the
+//     other command. Once the repo answers, the clone may take longer than a minute.
 //
 // They're vars so that a test can shorten them.
 var (

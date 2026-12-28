@@ -98,10 +98,10 @@ var (
 	}
 	repoNeverAnswers = func(t *testing.T, e evidenceTest) func() {
 		shorten(t, &gitLsRemoteLimit, 300*time.Millisecond)
-		t.Setenv("GIT_CONFIG_KEY_0", "url.http://"+silentServer(t)+"/.insteadOf")
-		t.Setenv("GIT_CONFIG_VALUE_0", e.remote)
-		t.Setenv("GIT_CONFIG_COUNT", "1")
-		return func() { t.Setenv("GIT_CONFIG_COUNT", "0") }
+		t.Setenv("GIT_CONFIG_KEY_3", "url.http://"+silentServer(t)+"/.insteadOf") // after TestMain's three
+		t.Setenv("GIT_CONFIG_VALUE_3", e.remote)
+		t.Setenv("GIT_CONFIG_COUNT", "4")
+		return func() { t.Setenv("GIT_CONFIG_COUNT", "3") }
 	}
 	repoHangsOnAPush = func(t *testing.T, e evidenceTest) func() {
 		was := evidenceTalkTime
@@ -234,12 +234,7 @@ func TestEvidenceKeepsAnOldReposCommits(t *testing.T) {
 			e := newEvidenceTest(t)
 			bringBack := repoRefuses(t, e)
 			link := e.links(t, "shot.png", "PNG")
-			fresh := filepath.Join(t.TempDir(), "fresh.git")
-			runIn(t, e.work, "git", "init", "-q", "--bare", "-b", "main", fresh)
-			seed := gitRepo{t, filepath.Join(t.TempDir(), "seed")}
-			runIn(t, e.work, "git", "clone", "-q", fresh, seed.repo)
-			seed.commit("fresh's first")
-			seed.git("push", "-q", "origin", "HEAD:main")
+			fresh, _ := bareRepo(t, "fresh's first", filepath.Join(t.TempDir(), "clone"))
 			e.setting(t, "EVIDENCE_REPO="+fresh)
 
 			_, refused := e.publish(t, "other.png", "PNG")

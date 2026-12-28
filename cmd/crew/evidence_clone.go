@@ -60,7 +60,8 @@ func clonedFrom(clone string) string {
 // evidencePushTime is how long crew waits for the evidence repo when no worker waits for
 // crew: for another command to stop talking to it, and then for the repo itself. A push
 // that always needs longer never gets through, and one that hangs keeps every other away
-// from the repo this long.
+// from the repo this long. The next one waits that out, so the push a tick starts once the
+// repo is back gets through, whatever hung before it.
 const evidencePushTime = 5 * time.Minute
 
 // pushEvidence brings the evidence repo every commit p's clone of it holds, whichever task
@@ -77,9 +78,7 @@ func (c *Crew) pushEvidence(p *Project, lockWait, within time.Duration) error {
 		return err
 	}
 	defer talk.end()
-	if err = talk.fetch(); err == nil {
-		err = talk.send()
-	}
+	err = talk.push()
 	if _, waits := onlyWaits(err); waits && !clonesRepo(clone, p.EvidenceRepo()) {
 		return originWait(fmt.Sprintf("%v\n%s", err, pastOldRepo(clone)))
 	}
@@ -147,13 +146,25 @@ func (t *evidenceTalk) fetch() error {
 	return fail("couldn't find the default branch of the evidence repo %s; try again", clonedFrom(t.clone))
 }
 
+// push brings the evidence repo every commit the clone holds, starting from the repo's
+// branches as they are now.
+func (t *evidenceTalk) push() error {
+	if err := t.fetch(); err != nil {
+		return err
+	}
+	return t.send()
+}
+
 // send pushes the clone's commits to the evidence repo's default branch, until it holds
 // them all: the ones made meanwhile too. When someone else's commits got there first, it
 // merges them in, and tries up to five times, like pushLedger. Call it after fetch.
 func (t *evidenceTalk) send() error {
-	for range 5 {
+	for tries := 0; ; tries++ {
 		if unsent, err := unsentEvidence(t.clone); err != nil || !unsent {
 			return err
+		}
+		if tries == 5 {
+			return originWait(fmt.Sprintf("the evidence repo kept moving, so crew couldn't push from %s", t.clone))
 		}
 		commit, err := t.mergeOrigins()
 		if err != nil {
@@ -170,10 +181,6 @@ func (t *evidenceTalk) send() error {
 			}
 		}
 	}
-	if unsent, err := unsentEvidence(t.clone); err != nil || !unsent {
-		return err
-	}
-	return originWait(fmt.Sprintf("the evidence repo kept moving, so crew couldn't push from %s", t.clone))
 }
 
 // mergeOrigins merges the evidence repo's default branch, as last fetched, into the
@@ -213,9 +220,7 @@ func (t *evidenceTalk) mergeOrigins() (commit string, err error) {
 func (t *evidenceTalk) makeClone(remote string) error {
 	unsent, err := unsentEvidence(t.clone)
 	if unsent {
-		if err = t.fetch(); err == nil {
-			err = t.send()
-		}
+		err = t.push()
 	}
 	if err != nil {
 		return fail("crew can't put a clone of %s at %s: the clone there may hold evidence that its own repo, %s, doesn't have yet: %v\n%s", remote, t.clone, clonedFrom(t.clone), err, pastOldRepo(t.clone))

@@ -544,17 +544,24 @@ func TestDriverNeverPushesPastSomeoneElsesCommits(t *testing.T) {
 // crew's clone of it. It returns the repo and the clone.
 func (f testCrew) evidenceRepo(t *testing.T) (string, gitRepo) {
 	t.Helper()
-	remote := filepath.Join(t.TempDir(), "evidence.git")
-	runIn(t, filepath.Dir(remote), "git", "init", "-q", "--bare", "-b", "main", remote)
 	p, err := f.ledgerProject("p")
 	if err != nil {
 		t.Fatal(err)
 	}
-	clone := gitRepo{t, evidenceClone(p)}
-	runIn(t, f.work, "git", "clone", "-q", remote, clone.repo)
-	clone.commit("first")
-	clone.git("push", "-q", "origin", "HEAD:main")
-	return remote, clone
+	return bareRepo(t, "first", evidenceClone(p))
+}
+
+// bareRepo makes a bare repo, with one commit called first on main, and a clone of it at
+// clone. It returns the repo and the clone.
+func bareRepo(t *testing.T, first, clone string) (string, gitRepo) {
+	t.Helper()
+	remote := filepath.Join(t.TempDir(), "evidence.git")
+	runIn(t, filepath.Dir(remote), "git", "init", "-q", "--bare", "-b", "main", remote)
+	runIn(t, filepath.Dir(remote), "git", "clone", "-q", remote, clone)
+	cloned := gitRepo{t, clone}
+	cloned.commit(first)
+	cloned.git("push", "-q", "origin", "HEAD:main")
+	return remote, cloned
 }
 
 // prText is a return OpeningPR's call can make.
