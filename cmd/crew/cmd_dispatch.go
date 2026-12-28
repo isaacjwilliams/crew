@@ -62,7 +62,7 @@ func cmdDispatch(c *Crew, args []string) error {
 	if _, err := c.driverAgent(p); err != nil {
 		return err
 	}
-	if err := refuseIfBegun(t); err != nil {
+	if err := c.refuseIfBegun(t); err != nil {
 		return err
 	}
 	base := t.Base()
@@ -111,7 +111,7 @@ func cmdDispatch(c *Crew, args []string) error {
 		}
 		warn("git fetch origin %s failed; using local refs", base)
 	}
-	_, startSHA, err := p.setupWorktree(t, wt, branch, base, c.out())
+	_, startSHA, err := c.setupWorktree(p, t, wt, branch, base, c.out())
 	if err != nil {
 		return err
 	}
@@ -128,7 +128,7 @@ func cmdDispatch(c *Crew, args []string) error {
 	}
 	// With --force, the task may still have the background session of a dispatch from
 	// before crew ran tasks through drivers. Close it before the driver starts.
-	if err := refuseWhileRestacking(t.Doc); err != nil {
+	if err := c.refuseWhileRestacking(t.Doc); err != nil {
 		return err
 	}
 	if err := c.closeRecorded(t.Get("worker_session"), false); err != nil {
@@ -175,7 +175,7 @@ func (c *Crew) begin(t Task) error {
 // refuseIfBegun refuses to dispatch a task that has a step on record, with --force
 // too, and says what takes it on from there. It also refuses one that was merged or
 // abandoned before it had a step, which its driver would take as over at once.
-func refuseIfBegun(t Task) error {
+func (c *Crew) refuseIfBegun(t Task) error {
 	records, err := t.Records()
 	if err != nil {
 		return fail("not dispatching %s, since crew can't record that it's working: %v", t.ID(), err)
@@ -183,7 +183,7 @@ func refuseIfBegun(t Task) error {
 	id, now := t.ID(), statusFromRecords(records)
 	if !now.driven {
 		if over := endOfTask(records); over != nil {
-			return fail("%s is %s; run 'crew set %s status ready' first", id, over.status, id)
+			return fail("%s is %s; run 'crew set %s status ready' first", id, over.status, c.taskArg(t))
 		}
 		return nil
 	}
@@ -198,11 +198,11 @@ func refuseIfBegun(t Task) error {
 	next := ""
 	switch now.status {
 	case NeedsInput:
-		next = fmt.Sprintf("'crew show %s' says what it waits for", id)
+		next = fmt.Sprintf("'crew show %s' says what it waits for", c.taskArg(t))
 	case PROpen:
 		next = "it waits for your review, and comments on its PR send it back"
 	case Reported:
-		next = fmt.Sprintf("'crew dismiss %s' marks it done", id)
+		next = fmt.Sprintf("'crew dismiss %s' marks it done", c.taskArg(t))
 	default:
 		next = "its driver takes it on, and crew tick starts one when none runs"
 	}
@@ -225,16 +225,17 @@ const (
 	byTick                    // crew dispatch --tick: crew tick must still dispatch it
 )
 
-// dispatchChecks refuses a dispatch of a task that has begun (refuseIfBegun), one
-// the user hasn't readied, one whose brief says how to meet its objective (with
-// --force too), or one stacked on an abandoned task, and holds back (notYet) one
-// for a paused project, one crew tick no longer dispatches, one that still waits on
-// other tasks (pendingDeps), one for a project at a usage limit, or one that would
-// go over MAX_WORKERS or its goal's max_in_flight, or whose workers claude agents
-// can't count. The caps are counted only once nothing is waited on, since counting
-// the workers running asks claude. Call it with the lock held.
+// dispatchChecks refuses a dispatch the user hasn't readied, one whose brief
+// says how to meet its objective (with --force too), or one stacked on an
+// abandoned task, and holds back (notYet) one for a paused project, one crew
+// tick no longer dispatches, one that still waits on other tasks (pendingDeps),
+// or one that would go over MAX_WORKERS or its goal's max_in_flight, or whose
+// workers claude agents can't count. The caps are counted only once nothing is
+// waited on, since counting the workers running asks claude. Call it with the
+// lock held. It refuses a task that has begun too (refuseIfBegun), and holds back
+// one for a project at a usage limit.
 func (c *Crew) dispatchChecks(p *Project, t Task, by dispatchBy) error {
-	if err := refuseIfBegun(t); err != nil {
+	if err := c.refuseIfBegun(t); err != nil {
 		return err
 	}
 	if err := refuseIfPaused(p); err != nil {

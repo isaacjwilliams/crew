@@ -67,7 +67,7 @@ func TestSetupWorktreeRefusesOneThatADispatchLeft(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, _, err = p.setupWorktree(task, f.worktree(), task.Branch(), "main", io.Discard)
+			_, _, err = f.setupWorktree(p, task, f.worktree(), task.Branch(), "main", io.Discard)
 			if want := f.worktree() + " is left over from a dispatch " + unfinished + "; run 'crew cleanup 001-task --force' and dispatch again"; err == nil || err.Error() != want {
 				t.Errorf("setupWorktree = %v, want %q", err, want)
 			}

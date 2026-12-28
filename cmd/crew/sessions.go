@@ -860,7 +860,7 @@ var (
 // view once it has started. Both refresh the project's MCP config first
 // (refreshMCPConfig), and close the recorded session's process (closeSession).
 func (c *Crew) launchSession(start launcher, d Doc, wt, prompt string, resume bool) (launch, error) {
-	if err := refuseWhileRestacking(d); err != nil {
+	if err := c.refuseWhileRestacking(d); err != nil {
 		return launch{}, err
 	}
 	mcp, err := c.refreshMCPConfig(start.p)
@@ -958,9 +958,9 @@ func (c *Crew) launchSession(start launcher, d Doc, wt, prompt string, resume bo
 // refuseWhileRestacking refuses to start work in the worktree of d's task while a
 // clean restack of it is open. That works there, and pushes, without the ledger
 // lock, so work started meanwhile would be on a detached HEAD.
-func refuseWhileRestacking(d Doc) error {
+func (c *Crew) refuseWhileRestacking(d Doc) error {
 	if d.restacking() {
-		return fail("crew is making %s's restack, or was stopped in it, so it started no session; try again once the restack is through: 'crew restack %s' finishes one crew was stopped in", d.ID(), d.ID())
+		return fail("crew is making %s's restack, or was stopped in it, so it started no session; try again once the restack is through: 'crew restack %s' finishes one crew was stopped in", d.ID(), c.taskArg(Task{d}))
 	}
 	return nil
 }

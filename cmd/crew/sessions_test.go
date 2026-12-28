@@ -688,6 +688,20 @@ func TestNoSessionStartsWhileARestackIsOpen(t *testing.T) {
 	}
 }
 
+// The default project's task would win a bare ID, so the command names this one by path.
+func TestTheCommandThatFinishesARestackNamesItsOwnProjectsTask(t *testing.T) {
+	f := newTestCrew(t, "git")
+	reportTask(t, f.Crew, "p", testTask, false, "project: p")
+	theirs := reportTask(t, f.Crew, "q", testTask, false, "project: q")
+	if _, err := addRestackRecord(theirs, &Restack{Reason: "parent moved", Branch: testBranch, From: "a", Base: "main", Cut: "b", Onto: "c", NewBase: "main"}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CREW_PROJECT", "p")
+	if err, want := f.refuseWhileRestacking(theirs.Doc), "'crew restack '"+theirs.Path+"'' finishes"; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("the refusal is %v, want %q in it", err, want)
+	}
+}
+
 // When claude agents can't list the sessions, crew can't tell whether the
 // session it would resume, or start afresh beside, still has its process open,
 // so it starts nothing. Nor does it take that for a resume that failed, and

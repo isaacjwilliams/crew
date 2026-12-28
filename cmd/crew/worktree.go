@@ -168,10 +168,10 @@ const (
 // how it made a missing one, and for a new branch, the commit it starts at.
 //
 // An existing worktree whose path the task file doesn't record yet (dispatch
-// records it only after this succeeds) is left from a dispatch that failed or was
-// stopped while creating it. Its checkout or Worktrunk's setup hooks may not have
-// finished, so it's refused. Run it without the ledger lock: Worktrunk hooks can take minutes.
-func (p *Project) setupWorktree(t Task, wt, branch, base string, out io.Writer) (from worktreeFrom, startSHA string, err error) {
+// records it only after this succeeds) is left from a dispatch cut short while
+// creating it, where Worktrunk's setup hooks may not have finished, so it's
+// refused. Run it without the ledger lock: Worktrunk hooks can take minutes.
+func (c *Crew) setupWorktree(p *Project, t Task, wt, branch, base string, out io.Writer) (from worktreeFrom, startSHA string, err error) {
 	repo := p.Repo()
 	if isDir(wt) {
 		if !gitOK(wt, "rev-parse", "--is-inside-work-tree") {
@@ -182,7 +182,7 @@ func (p *Project) setupWorktree(t Task, wt, branch, base string, out io.Writer) 
 			if p.Settings["WORKTREE_TOOL"] == "worktrunk" {
 				unfinished = "whose Worktrunk setup failed"
 			}
-			return "", "", fail("%s is left over from a dispatch %s; run 'crew cleanup %s --force' and dispatch again", wt, unfinished, t.ID())
+			return "", "", fail("%s is left over from a dispatch %s; run 'crew cleanup %s --force' and dispatch again", wt, unfinished, c.taskArg(t))
 		}
 	} else {
 		startRef := ""
@@ -291,7 +291,7 @@ func (c *Crew) ensureWorktree(p *Project, t Task) (string, error) {
 			c.warn("git fetch origin failed; using local refs")
 		}
 	}
-	from, startSHA, err := p.setupWorktree(t, wt, t.Branch(), base, c.out())
+	from, startSHA, err := c.setupWorktree(p, t, wt, t.Branch(), base, c.out())
 	if err != nil {
 		return "", worktreeError{err}
 	}
