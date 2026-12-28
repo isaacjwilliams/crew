@@ -64,6 +64,7 @@ func cmdRestack(c *Crew, args []string) error {
 	if st := t.Status(); st.Finished() {
 		return fail("%s is %s; not restacking it", t.ID(), st)
 	}
+	// Refuse now if another command is working in the worktree.
 	held, err := c.worktreeLock(p, t)
 	if err != nil {
 		return err
@@ -72,7 +73,7 @@ func cmdRestack(c *Crew, args []string) error {
 		defer held.Close()
 		return c.finishStoppedRestack(p, t)
 	}
-	held.Close() // the driver takes it
+	held.Close() // so the driver can take it
 	return driver{Crew: c, task: t}.restackNow(p)
 }
 
@@ -117,7 +118,7 @@ func (d driver) restackNow(p *Project) error {
 		return err
 	}
 	if !at.movingToBase() {
-		if due, err := d.baseMoveDue(p); err != nil || !due {
+		if due, err := d.findBaseMove(p); err != nil || !due {
 			return err
 		}
 	}
@@ -158,10 +159,10 @@ func (d driver) refuseUnlessMovable(p *Project, at taskPlace) error {
 	return nil
 }
 
-// baseMoveDue says whether a task that's with the user has a move to its base to make, as
-// origin and GitHub are now. It fails with what holds the move up, if anything does, and
-// says so when there's none to make.
-func (d driver) baseMoveDue(p *Project) (due bool, err error) {
+// findBaseMove reads origin and GitHub, records what they show of the base of a task that's
+// with the user, and says whether the task has a move to that base to make. It fails with
+// what holds the move up, if anything does, and prints why when there's none to make.
+func (d driver) findBaseMove(p *Project) (due bool, err error) {
 	t, repo := d.task, p.Repo()
 	// On a machine the task moved to, its branch may be on origin only.
 	if err := d.needWorktree(); err != nil {
@@ -176,7 +177,7 @@ func (d driver) baseMoveDue(p *Project) (due bool, err error) {
 			d.warn("%v; going by what crew last read", missed)
 		}
 	}
-	idx, next, err := d.nextOnceNoted(p)
+	idx, next, err := d.noteBaseThenNext(p)
 	switch {
 	case err != nil:
 		return false, err
@@ -185,7 +186,8 @@ func (d driver) baseMoveDue(p *Project) (due bool, err error) {
 	case next.kind == moveToBase, next.kind == settleRestack:
 		return true, nil
 	case idx.retargetReason(t, repo) != "":
-		return false, fail("crew has already retargeted %s's PR to %s, yet it targets %s: point it back on GitHub, or give the task that base with 'crew set %s base %[3]s'", t.ID(), idx.effectiveBase(t), t.Get("pr_base"), d.taskArg(t))
+		// The PR is off its base, yet the driver has no move to make: it made this one before.
+		return false, fail("crew has already retargeted %s's PR to %s, yet it targets %s: point it back on GitHub, or give the task that base with 'crew set %s base %s'", t.ID(), idx.effectiveBase(t), t.Get("pr_base"), d.taskArg(t), t.Get("pr_base"))
 	}
 	if parent, stacked := idx.parentOf(t); stacked {
 		if idx.parentNeedsRestack(t, repo) {
@@ -198,9 +200,9 @@ func (d driver) baseMoveDue(p *Project) (due bool, err error) {
 	return false, nil
 }
 
-// nextOnceNoted is the task's next work, once the ledger says what git shows of its base
-// (noteDrivenBase): what the move to that base waits for shows only then.
-func (d driver) nextOnceNoted(p *Project) (Branches, driverWork, error) {
+// noteBaseThenNext records what git shows of the task's base (noteDrivenBase), then gives
+// back the task's next work: what the move to that base waits for shows only then.
+func (d driver) noteBaseThenNext(p *Project) (Branches, driverWork, error) {
 	defer d.unlock()
 	if err := d.lock(); err != nil {
 		return nil, driverWork{}, err
