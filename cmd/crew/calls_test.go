@@ -740,7 +740,7 @@ func liveViewWithACall(pidsFile string) {
 		pullLedger: func() {
 			runWithin(startsASleep(pidsFile), limit{after: time.Hour})
 		},
-		listWorkers:  func() *workerList { <-hang; return nil },
+		listSessions: func() *sessionList { <-hang; return nil },
 		readBranches: func() branchReads { <-hang; return nil },
 		readPRs:      func() prReads { <-hang; return nil },
 		readTick:     func() *tickRead { <-hang; return nil },
@@ -770,7 +770,7 @@ func TestTheLiveViewKeepsCtrlCAndTERMFromCrew(t *testing.T) {
 					reached <- len(crewCatches)
 					io.WriteString(typed, "q") // the view quits on sig, or on this
 				},
-				listWorkers:  func() *workerList { <-hang; return nil },
+				listSessions: func() *sessionList { <-hang; return nil },
 				readBranches: func() branchReads { <-hang; return nil },
 				readPRs:      func() prReads { <-hang; return nil },
 				readTick:     func() *tickRead { <-hang; return nil },

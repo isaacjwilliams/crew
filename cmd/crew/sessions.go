@@ -101,16 +101,16 @@ func (c *Crew) listAgents() (Agents, error) {
 	return as, nil
 }
 
-// workerList is what claude agents listed, or why it couldn't, for a caller
+// sessionList is the sessions claude agents listed, or why it couldn't, for a caller
 // that reads one listing more than once.
-type workerList struct {
+type sessionList struct {
 	agents Agents
 	err    error
 }
 
-func (c *Crew) listWorkers() *workerList {
+func (c *Crew) listSessions() *sessionList {
 	as, err := c.listAgents()
-	return &workerList{as, err}
+	return &sessionList{as, err}
 }
 
 // claudeConfigDir is where Claude Code keeps your settings, skills and
@@ -614,7 +614,7 @@ func (a Agent) open() bool { return a.PID }
 func (a Agent) stateText() string {
 	switch {
 	case len(a.Background.running) > 0:
-		return "idle, " + plural(len(a.Background.running), "bg task")
+		return a.Background.idleText()
 	case a.TurnEnded && a.open(): // with background work crew can't name
 		return idleOnUnnamedWork
 	case a.TurnEnded:
@@ -623,6 +623,15 @@ func (a Agent) stateText() string {
 		return a.State + " (" + a.WaitingFor + ")"
 	}
 	return a.State
+}
+
+// idleText says that a turn has ended, and how much background work it left
+// running.
+func (w backgroundWork) idleText() string {
+	if len(w.running) == 0 {
+		return "idle"
+	}
+	return "idle, " + plural(len(w.running), "bg task")
 }
 
 // idleOnUnnamedWork is the state of an agent whose turn ended on background
@@ -656,22 +665,6 @@ func (as Agents) sessionOpen(session string) bool {
 
 // jobListed: claude agents on this machine knows the job.
 func (as Agents) jobListed(job string) bool { return as.find(job) != nil }
-
-// runningWorkers counts the busy jobs the task files record as their worker. It
-// doesn't go by name: a session Claude Code copies on resume gets a name of its own.
-func (c *Crew) runningWorkers(as Agents) int {
-	jobs := map[string]bool{}
-	for _, t := range c.tasks("") {
-		jobs[t.WorkerJob()] = true
-	}
-	n := 0
-	for _, a := range as {
-		if jobs[a.ID] && a.busy() {
-			n++
-		}
-	}
-	return n
-}
 
 // stopJob runs `claude stop` and waits up to 10 seconds for the job's process to
 // close. Its conversation is saved, and background shells it started, such as a

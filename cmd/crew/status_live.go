@@ -28,13 +28,13 @@ import (
 )
 
 // How often the live view builds its report from the ledger and what it last
-// read, and how often it reads again: the workers claude agents lists, the
+// read, and how often it reads again: the sessions claude agents lists, the
 // tasks' branches in git, the PRs on GitHub, the tick's service and, on a
 // machine that doesn't run the crew, the ledger. A build starts no process, so
 // it's cheap to run often. A beat every second starts whichever is due.
 const (
 	buildEvery        = 3 * time.Second
-	listWorkersEvery  = 15 * time.Second
+	listSessionsEvery = 15 * time.Second
 	readBranchesEvery = 15 * time.Second
 	readGitHubEvery   = 30 * time.Second
 	readTickEvery     = 15 * time.Second
@@ -46,7 +46,7 @@ const (
 )
 
 // statusFeed is what crew status runs: pulling the ledger, listing the
-// workers, reading the tasks' branches, reading GitHub for the open PRs,
+// sessions, reading the tasks' branches, reading GitHub for the open PRs,
 // reading the tick's service, and building a report from those reads. The
 // live view runs each in the background, on its own, so one that hangs holds
 // back none of the others. It also summarizes the background commands that
@@ -54,7 +54,7 @@ const (
 // crew tick, for the t key.
 type statusFeed struct {
 	pullLedger   func()
-	listWorkers  func() *workerList
+	listSessions func() *sessionList
 	readBranches func() branchReads
 	readPRs      func() prReads
 	readTick     func() *tickRead
@@ -88,7 +88,7 @@ func feedOf(c *Crew, scope string, o others, doneToo bool) statusFeed {
 		// (it may run hooks): a pull slower than plain crew status allows
 		// still lands.
 		pullLedger:   func() { c.catchUpLedger(gitHookLimit) },
-		listWorkers:  c.listWorkers,
+		listSessions: c.listSessions,
 		readBranches: func() branchReads { return c.readBranches(readFor()) },
 		readPRs:      func() prReads { return c.readPRs(readFor()) },
 		readTick: func() *tickRead {
@@ -212,7 +212,7 @@ type liveStatus struct {
 	// yet, until the read that ends builds another.
 	reads statusReads
 
-	building, listingWorkers, readingBranches, readingGitHub, readingTick, pulling job
+	building, listingSessions, readingBranches, readingGitHub, readingTick, pulling job
 
 	lines   []statusLine // the latest report's; nil before the first
 	builtAt time.Time
@@ -287,13 +287,13 @@ type shownLine struct {
 
 // The messages the view's jobs and its beat send it.
 type (
-	beat          struct{}
-	ledgerPulled  struct{}
-	workersListed struct{ workers *workerList }
-	branchesRead  struct{ branches branchReads }
-	prsRead       struct{ reads prReads }
-	tickReadEnded struct{ read *tickRead }
-	reportBuilt   struct {
+	beat           struct{}
+	ledgerPulled   struct{}
+	sessionsListed struct{ sessions *sessionList }
+	branchesRead   struct{ branches branchReads }
+	prsRead        struct{ reads prReads }
+	tickReadEnded  struct{ read *tickRead }
+	reportBuilt    struct {
 		report      statusReport
 		settingsErr error
 	}
@@ -315,7 +315,7 @@ type (
 func newLiveStatus(feed statusFeed) *liveStatus {
 	return &liveStatus{
 		feed: feed, now: time.Now, handOver: tea.ExecProcess,
-		building: job{every: buildEvery}, listingWorkers: job{every: listWorkersEvery},
+		building: job{every: buildEvery}, listingSessions: job{every: listSessionsEvery},
 		readingBranches: job{every: readBranchesEvery}, readingGitHub: job{every: readGitHubEvery},
 		readingTick: job{every: readTickEvery}, pulling: job{every: pullLedgerEvery},
 		open: map[string]bool{}, summaries: map[string]string{}, summarizer: newSummarizer(feed.summarize),
@@ -332,8 +332,8 @@ func (m *liveStatus) startDue() tea.Cmd {
 	if m.pulling.starts(now) {
 		cmds = append(cmds, func() tea.Msg { feed.pullLedger(); return ledgerPulled{} })
 	}
-	if m.listingWorkers.starts(now) {
-		cmds = append(cmds, func() tea.Msg { return workersListed{feed.listWorkers()} })
+	if m.listingSessions.starts(now) {
+		cmds = append(cmds, func() tea.Msg { return sessionsListed{feed.listSessions()} })
 	}
 	if m.readingBranches.starts(now) {
 		cmds = append(cmds, func() tea.Msg { return branchesRead{feed.readBranches()} })
@@ -397,9 +397,9 @@ func (m *liveStatus) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.startDue()
 	case ledgerPulled:
 		return m, m.readEnded(&m.pulling)
-	case workersListed:
-		m.reads.workers = msg.workers
-		return m, m.readEnded(&m.listingWorkers)
+	case sessionsListed:
+		m.reads.sessions = msg.sessions
+		return m, m.readEnded(&m.listingSessions)
 	case branchesRead:
 		m.reads.branches = msg.branches
 		return m, m.readEnded(&m.readingBranches)
@@ -527,11 +527,11 @@ func (m *liveStatus) toggle() {
 	}
 }
 
-// refresh lists the workers, reads the branches, GitHub and the tick's service,
+// refresh lists the sessions, reads the branches, GitHub and the tick's service,
 // and pulls the ledger, now. A read or pull under way may have started before
 // what the user wants to see, so another follows it. Each builds when it ends.
 func (m *liveStatus) refresh() tea.Cmd {
-	m.listingWorkers.ask()
+	m.listingSessions.ask()
 	m.readingBranches.ask()
 	m.readingGitHub.ask()
 	m.readingTick.ask()

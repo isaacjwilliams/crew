@@ -5,7 +5,6 @@ package main
 // none starts for a task that only waits.
 
 import (
-	"errors"
 	"fmt"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
@@ -96,23 +95,15 @@ func (c *Crew) tickDriver(p *Project, idx Branches, t Task) {
 	if runs, _ := c.driverRuns(t); runs {
 		return
 	}
-	if c.startDriver(t) {
+	if _, started := c.startDriver(t); started {
 		fmt.Printf("%s: its driver started\n", t.ID())
 	}
 }
 
-// driverRuns says whether a driver of t runs. It holds the driver lock while it looks, and
-// a driver that starts in that moment exits without a step. So start one only after asking,
-// or leave it to the next tick.
+// driverRuns says whether a driver of t runs. A driver that starts as it looks waits for
+// the lock (driverStartWait).
 func (c *Crew) driverRuns(t Task) (bool, error) {
-	held, err := c.driverLock(t)
-	if errors.Is(err, errLocked) {
-		return true, nil
-	}
-	if err == nil {
-		held.Close()
-	}
-	return false, err
+	return flocked(c.driverLockPath(t))
 }
 
 // driverDue says whether a driver of t, a driven task, has something to do (nextWork)

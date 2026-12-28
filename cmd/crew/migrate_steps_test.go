@@ -275,9 +275,9 @@ func TestMigrateStepsPutsEachTaskWhereItsWorkWas(t *testing.T) {
 			if err := writeLedgerFormat(task.projectDir()); err != nil {
 				t.Fatal(err)
 			}
-			want := stepStatus{driven: c.status != "", status: c.status}
-			if got := task.stepStatus(); got != want {
-				t.Errorf("the task's status is %+v, want %+v", got, want)
+			got := task.stepStatus()
+			if driven := c.status != ""; got.driven != driven || got.status != c.status || got.err != nil {
+				t.Errorf("the task's status is %q (driven %v, %v), want %q (driven %v)", got.status, got.driven, got.err, c.status, driven)
 			}
 		})
 	}

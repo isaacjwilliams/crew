@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"strings"
+	"time"
 )
 
 func init() {
@@ -13,8 +14,8 @@ func init() {
 		order:   90,
 		usage:   `crew dispatch TASK [--force|--tick]`,
 		text: `Create worktree + branch, put the task on its
-first step and start its driver, without waiting
-for the call it makes. --force dispatches a task
+first step and start its driver, waiting for its
+call to start but not to end. --force dispatches a task
 that isn't ready, but not one that has begun or a
 brief with a plan. crew tick passes --tick: it
 holds the dispatch back once its goal or go-ahead
@@ -23,7 +24,8 @@ no longer lets tick dispatch it`,
 }
 
 // crew dispatch TASK [--force|--tick]: makes the task's worktree and branch, puts
-// it on its first step (begin), and starts its driver, which it doesn't wait for.
+// it on its first step (begin), starts its driver, and waits for the driver's first
+// call to start (waitForFirstCall), but not for the call.
 // Until that step is on record, a dispatch that fails or is stopped leaves the task
 // as it was, for the next one. From then on crew tick starts its driver.
 func cmdDispatch(c *Crew, args []string) error {
@@ -141,11 +143,42 @@ func cmdDispatch(c *Crew, args []string) error {
 	// The driver takes both locks itself.
 	c.unlock()
 	held.Close()
-	c.startDriver(t)
+	exited, started := c.startDriver(t)
 	fmt.Printf("dispatched %s\n", t.ID())
 	fmt.Printf("  worktree: %s\n", wt)
 	fmt.Printf("  watch:    crew status   |   %s\n", driver{Crew: c, task: t}.driveLog())
+	if started {
+		c.waitForFirstCall(t, exited, firstCallWait)
+	}
 	return nil
+}
+
+// firstCallWait is how long crew dispatch waits for the driver's first call. The
+// driver syncs the branch with origin before it, which takes seconds.
+const firstCallWait = time.Minute
+
+// waitForFirstCall waits until t's first call is on record, or its driver has exited
+// without one, for up to wait. MAX_WORKERS counts calls on record, so the dispatch
+// that crew tick runs next counts this one.
+func (c *Crew) waitForFirstCall(t Task, exited <-chan struct{}, wait time.Duration) {
+	late := time.After(wait)
+	for {
+		// A failed read is the driver's to report: it reads the records too.
+		if records, err := t.Records(); err == nil {
+			if call, _ := lastCall(records); call != nil {
+				return
+			}
+		}
+		select {
+		case <-exited:
+			return
+		case <-late:
+			c.warn("%s's first call hasn't started after %s, so MAX_WORKERS doesn't count it yet", t.ID(), plainDuration(wait))
+			return
+		default:
+			c.tools.sleep(100 * time.Millisecond)
+		}
+	}
 }
 
 // begin puts t, a task no driver has run, on its first step. That's what hands it
@@ -224,10 +257,8 @@ const (
 // says how to meet its objective (with --force too), or one stacked on an
 // abandoned task, and holds back (notYet) one for a paused project, one crew
 // tick no longer dispatches, one that still waits on other tasks (pendingDeps),
-// or one that would go over MAX_WORKERS or its goal's max_in_flight, or whose
-// workers claude agents can't count. The caps are counted only once nothing is
-// waited on, since counting the workers running asks claude. Call it with the
-// lock held. It refuses a task that has begun too (refuseIfBegun), and holds back
+// or one that would go over MAX_WORKERS or its goal's max_in_flight. Call it with
+// the lock held. It refuses a task that has begun too (refuseIfBegun), and holds back
 // one for a project at a usage limit.
 func (c *Crew) dispatchChecks(p *Project, t Task, by dispatchBy) error {
 	if err := c.refuseIfBegun(t); err != nil {
@@ -277,11 +308,7 @@ func (c *Crew) dispatchChecks(p *Project, t Task, by dispatchBy) error {
 	if err := c.heldByLimit(p.Name); err != nil {
 		return notYet("%v; leaving %s ready", err, t.ID())
 	}
-	as, err := c.listAgents()
-	if err != nil {
-		return notYet("can't count the workers running, so leaving %s ready: %v", t.ID(), err)
-	}
-	workers, err := workerSlots(p.Settings, c.runningWorkers(as))
+	workers, err := workerSlots(p.Settings, c.taskCalls().count(callAtWork))
 	if err != nil {
 		return err
 	}
@@ -375,7 +402,7 @@ type slots struct{ used, limit int }
 
 func (s slots) full() bool { return s.used >= s.limit }
 
-// workerSlots are the workers running across the crew (runningWorkers) against
+// workerSlots are the workers running across the crew (taskCalls) against
 // MAX_WORKERS in these settings. The count is there even when the setting is bad.
 func workerSlots(settings Settings, running int) (slots, error) {
 	limit, err := intSetting(settings, "MAX_WORKERS")

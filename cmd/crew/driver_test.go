@@ -1458,6 +1458,22 @@ func TestDriverPutsBackRecordsGitDoesntTrack(t *testing.T) {
 	}
 }
 
+// crew status holds the driver's lock for a moment to see whether a driver runs. A
+// driver that starts then waits for it, rather than leave the task to the next tick.
+func TestDriverStartsWhileCrewLooksForOne(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.Observing{})
+	look, err := f.driverLock(task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.fakes.onSleep = func(time.Duration) { look.Close() } // the driver waits for the lock
+	a := watched(t, agenttest.Returns(asks))
+	if err := f.driveWith(task, a); err != nil || len(a.started) != 1 {
+		t.Errorf("the driver started %d calls and says %v, want one call", len(a.started), err)
+	}
+}
+
 func TestOneDriverRunsATask(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})

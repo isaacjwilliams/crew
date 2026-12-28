@@ -161,6 +161,20 @@ func TestStatusSaysWhyATaskIsStuck(t *testing.T) {
 	}
 }
 
+func TestStepWords(t *testing.T) {
+	for want, step := range map[string]worker.Step{
+		"addressing observer": worker.AddressingObserver{},
+		"opening the PR":      worker.OpeningPR{},
+		"reviewing, review 2": worker.Reviewing{Review: 2},
+		"addressing review 2": worker.AddressingReview{Review: 2},
+		"stopped by you":      worker.Stopped{Then: worker.Implementing{}},
+	} {
+		if got := stepWords(step); got != want {
+			t.Errorf("the words for %s are %q, want %q", step.Name(), got, want)
+		}
+	}
+}
+
 // Records that don't read hide both the task's step and its questions. The row
 // gives the reason once, not for each.
 func TestStatusSaysOnceThatADrivenTasksRecordsDontRead(t *testing.T) {

@@ -6,7 +6,8 @@ import "slices"
 type Progress struct {
 	returned bool // a turn has ended
 	inTurn   bool // a turn is under way, or a message has come that starts one
-	running  bool // background work runs
+	// running is the background work that runs, each piece by its description.
+	running []string
 	// told is whether the agent knows that each piece of background work so
 	// far has ended, by the work's ID.
 	told map[string]bool
@@ -32,7 +33,7 @@ func (p *Progress) Add(e Event) {
 	case TurnEnded:
 		p.returned, p.inTurn = true, false
 	case Background:
-		p.running = len(e.Running) > 0
+		p.running = e.Running
 		for _, id := range e.IDs {
 			if _, known := p.told[id]; !known {
 				p.told[id] = false
@@ -51,12 +52,15 @@ func (p *Progress) Add(e Event) {
 // start another, and no message waits to be taken in. A later turn may be under
 // way: the call finishes it before it exits.
 func (p Progress) InputCanClose() bool {
-	return p.returned && !p.running && len(p.queued) == 0
+	return p.returned && len(p.running) == 0 && len(p.queued) == 0
 }
 
 // BetweenTurns is whether a turn has ended and no other is under way, whatever runs
 // in the background.
 func (p Progress) BetweenTurns() bool { return p.returned && !p.inTurn }
+
+// Background is the background work that runs, each piece by its description.
+func (p Progress) Background() []string { return p.running }
 
 // Done is whether the last turn to end is the call's last: no turn is under
 // way, and none is due. One is due for each message until it's taken in, and for

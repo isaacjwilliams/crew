@@ -137,12 +137,12 @@ func TestRunTickStartsNoTickWhileAnotherHoldsItsLock(t *testing.T) {
 
 // readCounts counts the reads a view's feed makes, and its ticks.
 type readCounts struct {
-	pulls, workers, branches, prs, timer, builds, ticks atomic.Int32
+	pulls, sessions, branches, prs, timer, builds, ticks atomic.Int32
 }
 
 // reads are the counts of the pull and the reads that r asks for.
 func (n *readCounts) reads() [5]int32 {
-	return [5]int32{n.pulls.Load(), n.workers.Load(), n.branches.Load(), n.prs.Load(), n.timer.Load()}
+	return [5]int32{n.pulls.Load(), n.sessions.Load(), n.branches.Load(), n.prs.Load(), n.timer.Load()}
 }
 
 // countingView is the live view of p in statusLedger, with a feed that counts
@@ -154,7 +154,7 @@ func countingView(t *testing.T, tick func() error) (*liveStatus, *readCounts) {
 	n := &readCounts{}
 	m := newLiveStatus(statusFeed{
 		pullLedger:   func() { n.pulls.Add(1) },
-		listWorkers:  func() *workerList { n.workers.Add(1); return nil },
+		listSessions: func() *sessionList { n.sessions.Add(1); return nil },
 		readBranches: func() branchReads { n.branches.Add(1); return nil },
 		readPRs:      func() prReads { n.prs.Add(1); return nil },
 		readTick:     func() *tickRead { n.timer.Add(1); return &tickRead{} },

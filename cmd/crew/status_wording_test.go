@@ -88,7 +88,7 @@ goal 002-bad-cap |  | max_in_flight?
   └ 209-branches-unread |  |
 101-merge-now | #101 CI✓ | can merge low
 102-findings-left | #102 CI✓ | can merge 2 findings medium
-103-worker-busy | #103 CI✓ | ⧗ low
+103-worker-busy | #103 CI✓ | ⧗ with you, <1m low
 104-round-not-sent | #104 CI✓ | ⧗ low
 105-checking-conflicts | #105 CI✓ ↯? | low
 106-ci-running | #106 CI⧗ | low

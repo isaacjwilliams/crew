@@ -87,8 +87,8 @@ func TestMergeCheck(t *testing.T) {
 		pr         func(*gitHubPR)   // changes clearPR
 		unread     bool              // GitHub didn't answer
 		unasked    bool              // GitHub wasn't asked for the PR
-		worker     Agent
-		unseen     string            // why the workers can't be seen
+		call       taskCall
+		elsewhere  bool              // another machine runs the crew
 		unbranch   bool              // the branches haven't been read yet
 		asks       bool              // the task has an open question
 		unformed   bool              // the project's ledger isn't migrated
@@ -100,7 +100,8 @@ func TestMergeCheck(t *testing.T) {
 		want       string
 	}{
 		{name: "nothing in the way", want: "can merge"},
-		{name: "worker busy", worker: Agent{State: "working"}, want: "not yet: worker busy"},
+		{name: "worker busy", call: taskCall{state: callAtWork}, want: "not yet: worker busy"},
+		{name: "worker's turn over, with background work running", call: taskCall{state: callIdle}, want: "can merge"},
 		{name: "review round not sent", fields: map[string]string{"review_rounds": "2", "last_round_sent": "1"}, want: "not yet: round 2 not sent yet"},
 		{name: "a driver's rounds, one not taken up", fields: map[string]string{"review_rounds": "2"}, driven: []Payload{comment, answered, withYou, &Round{Number: 2, RedCI: RedCI{Head: "aaa1111", Checks: []string{"test"}}}}, want: "not yet: round 2 not sent yet"},
 		{name: "GitHub still checking for conflicts", pr: func(p *gitHubPR) { p.Mergeable = mergeableUnknown }, want: "not yet: GitHub still checking for conflicts"},
@@ -132,12 +133,12 @@ func TestMergeCheck(t *testing.T) {
 		{name: "blocked on GitHub for a reason crew can't name", pr: func(p *gitHubPR) { p.MergeState = "BLOCKED" }, want: "not yet: blocked by a branch rule on GitHub"},
 		{name: "blocked on GitHub, with a reason crew names", pr: func(p *gitHubPR) { p.CI, p.MergeState = ciRunning, "BLOCKED" }, want: "not yet: CI running"},
 		{name: "GitHub unread, changes requested when last synced", unread: true, fields: map[string]string{"pr_state": "open, changes requested"}, want: "not yet: changes requested (couldn't read GitHub; as of the last sync)"},
-		{name: "another machine runs the crew", worker: Agent{State: "working"}, unseen: "worker can't be seen from this machine", want: "not yet: worker can't be seen from this machine"},
-		{name: "claude agents failed", unseen: "workers couldn't be listed", want: "not yet: workers couldn't be listed"},
-		{name: "workers not listed yet", unseen: "workers not listed yet", want: "not yet: workers not listed yet"},
+		{name: "a call open on another machine", call: taskCall{state: callUnseen}, want: "not yet: worker can't be seen from this machine"},
+		{name: "another machine runs the crew, with no call open in the ledger here", elsewhere: true, want: "not yet: worker can't be seen from this machine"},
+		{name: "another machine runs the crew, and GitHub blocks the PR for a reason crew can't name", elsewhere: true, pr: func(p *gitHubPR) { p.MergeState = "BLOCKED" }, want: "not yet: blocked by a branch rule on GitHub; worker can't be seen from this machine"},
 		{name: "branches not read yet", unbranch: true, fields: map[string]string{"base": "agent/parent"}, parent: "pr-open", pr: func(p *gitHubPR) { p.Base = "agent/parent" }, want: "not yet: branches not read yet; stacked on 020"},
 		{name: "branches not read yet, with nothing for git to say", unbranch: true, want: "can merge"},
-		{name: "several, soonest to clear first", worker: Agent{State: "working"}, pr: func(p *gitHubPR) { p.Draft, p.CI = true, ciFailing }, want: "not yet: worker busy; CI failing; draft"},
+		{name: "several, soonest to clear first", call: taskCall{state: callAtWork}, pr: func(p *gitHubPR) { p.Draft, p.CI = true, ciFailing }, want: "not yet: worker busy; CI failing; draft"},
 		{name: "findings left for the user", reviews: review2(slices.Concat(leftForUser, fixed)...), want: "can merge, 7 finding(s) left for you"},
 		{name: "findings left for the user, some decided", reviews: review2(slices.Concat(leftForUser, decided, fixed)...), want: "can merge, 7 finding(s) left for you"},
 		{name: "every finding left for the user decided", reviews: review2(slices.Concat(decided, fixed)...), want: "can merge"},
@@ -202,14 +203,17 @@ func TestMergeCheck(t *testing.T) {
 			}
 			c := &Crew{Home: dir}
 			writeFile(t, c, "REPO="+repo+"\n", "projects", "p", "project.env")
-			reads := statusReads{workers: &workerList{}, branches: c.readBranches([]string{"p"})}
+			if tc.elsewhere {
+				writeFile(t, c, "laptop\n", "host")
+			}
+			reads := statusReads{branches: c.readBranches([]string{"p"})}
 			if tc.reparent != "" {
 				mergeTask(t, dir, "020-parent", map[string]string{"status": tc.reparent, "base": "main", "branch": "agent/parent"}, "## Log\n")
 			}
 			if tc.unbranch {
 				reads.branches = nil
 			}
-			s := &statusView{Crew: c, workersUnseen: tc.unseen, reads: reads, settings: settings, prs: map[string]prRead{}}
+			s := &statusView{Crew: c, reads: reads, settings: settings, prs: map[string]prRead{}}
 			s.branches = s.Crew.branches("p")
 			switch {
 			case tc.unread:
@@ -218,7 +222,7 @@ func TestMergeCheck(t *testing.T) {
 				s.prs[task.PR()] = prRead{pr: pr}
 			}
 			got := ""
-			if m := s.mergeCheck(task, tc.worker); m != nil {
+			if m := s.mergeCheck(task, tc.call); m != nil {
 				got = m.wording().text
 			}
 			if got != tc.want {

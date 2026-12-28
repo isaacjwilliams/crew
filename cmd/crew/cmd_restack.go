@@ -126,7 +126,7 @@ func (d driver) restackNow(p *Project) error {
 	if runs, _ := d.driverRuns(t); runs {
 		return fail("a driver of %s is running, so crew started no other; if it leaves the restack undone, run 'crew restack %s' once it's done", t.ID(), d.taskArg(t))
 	}
-	if !d.startDriver(t) {
+	if _, started := d.startDriver(t); !started {
 		return exitQuietly(1) // startDriver said why
 	}
 	fmt.Printf("%s: its driver started, to move it to its base\n", t.ID())

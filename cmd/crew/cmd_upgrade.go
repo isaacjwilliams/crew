@@ -133,15 +133,15 @@ func (c *Crew) confirmUpgrade(projects []*Project, next string, merged, yes bool
 		if err != nil {
 			return err
 		}
-		busy, err := c.busySessions(projects)
+		working, err := c.underWay(projects)
 		if err != nil {
 			return err
 		}
 		fmt.Printf("crew %s → %s\n", c.crewVersion(), next)
-		if len(busy) == 0 {
+		if len(working) == 0 {
 			fmt.Println("No sessions are working.")
 		} else {
-			fmt.Printf("Working now: %s. They'll be asked to wrap up, and stopped after up to %s.\n", labels(busy), plainDuration(time.Duration(wait)*time.Second))
+			fmt.Printf("Working now: %s. They'll be asked to wrap up, and stopped after up to %s.\n", strings.Join(working, ", "), plainDuration(time.Duration(wait)*time.Second))
 		}
 	}
 	fmt.Println("Workers and goal leads whose instructions changed start fresh when they next have work. Your own leads will tell you if they need restarting.")
@@ -279,14 +279,35 @@ func (c *Crew) stillPaused(paused []*Project) error {
 	if len(added) > 0 {
 		return stopped(strings.Join(added, ", ") + " was added")
 	}
-	busy, err := c.busySessions(paused)
+	working, err := c.underWay(paused)
 	if err != nil {
 		return err
 	}
-	if len(busy) > 0 {
-		return stopped(labels(busy) + " started working")
+	if len(working) > 0 {
+		return stopped(strings.Join(working, ", ") + " started working")
 	}
 	return nil
+}
+
+// underWay names the projects' work under way: their busy sessions, and their
+// tasks with a call running. It fails if claude agents can't list the sessions.
+func (c *Crew) underWay(projects []*Project) ([]string, error) {
+	busy, err := c.busySessions(projects)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, s := range busy {
+		names = append(names, s.label)
+	}
+	for _, p := range projects {
+		for _, t := range c.tasks(p.Name) {
+			if c.openCall(t).state == callAtWork {
+				names = append(names, t.ID())
+			}
+		}
+	}
+	return names, nil
 }
 
 var releaseTag = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`)
