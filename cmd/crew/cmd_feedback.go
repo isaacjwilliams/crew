@@ -567,7 +567,7 @@ func (c *Crew) sendRound(p *Project, t Task, what string) {
 	}
 	did, err := c.steer(t, nil, order{Do: doRound}) // no agent: the order touches no call
 	if err != nil {
-		c.warn("%s, and waits for %s's next driver: %v", what, t.ID(), err)
+		c.warn("%s, and is on record, but crew can't say that %s's driver takes it on now: %v", what, t.ID(), err)
 		return
 	}
 	fmt.Printf("%s; %s\n", what, did)

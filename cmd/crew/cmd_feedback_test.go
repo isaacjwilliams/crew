@@ -152,6 +152,21 @@ func TestSendBackAndReviewStartTheDriverOnTheirRound(t *testing.T) {
 	}
 }
 
+// When crew can't have the driver take a round on, the round stays on record, and the
+// command warns of what stood in the way.
+func TestASendBackWhoseDriverCantStartKeepsItsRound(t *testing.T) {
+	f, task := withUser(t)
+	f.fakes.gh.Login = "me"
+	breakMCPServers(t, f)
+	crewPrints(t, f.Crew, "send-back", testTask, "Split the migration out.")
+	if warned := strings.Join(f.warnings, "\n"); !strings.Contains(warned, "is on record") || !strings.Contains(warned, "${SECRET_KEY} isn't set") {
+		t.Errorf("crew send-back warned %q, want that the round is on record, and why its driver can't start", warned)
+	}
+	if oldest, newest := roundsNotTakenUp(recordsAfter(t, task, 0)); oldest != 1 || newest != 1 {
+		t.Errorf("rounds %d to %d wait for the driver, want round 1", oldest, newest)
+	}
+}
+
 func TestReplyTakesProjectOutOfTheReply(t *testing.T) {
 	f := sharedNumbers(t)
 	// Only q's task has a PR, so crew reply would refuse p's.
