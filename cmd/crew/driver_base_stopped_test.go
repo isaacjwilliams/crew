@@ -428,16 +428,15 @@ func TestDriverSettlesARestackBeforeACallRunsAgain(t *testing.T) {
 // commits, no step starts, and the driver says what to look at.
 func TestDriverStopsWhenItCantSettleARestack(t *testing.T) {
 	for name, c := range map[string]struct {
-		by   string
 		stop int // of restackStops
 		then func(t *testing.T, wt gitRepo)
 		says string
 	}{
-		"git can't switch to the branch": {byCrewDrive, 1, lockIndex,
+		"git can't switch to the branch": {1, lockIndex,
 			"couldn't check " + testBranch + " out again: read git status in "},
-		"git can't move the branch to origin's rebase": {"crew restack", 2, lockIndex,
+		"git can't move the branch to origin's rebase": {2, lockIndex,
 			"couldn't move " + testBranch + " here to origin's: read git status in "},
-		"the branch here has commits origin's rebase lacks": {"crew restack", 2, func(t *testing.T, wt gitRepo) {
+		"the branch here has commits origin's rebase lacks": {2, func(t *testing.T, wt gitRepo) {
 			wt.git("switch", "-q", testBranch)
 			wt.commit("since", "since.go", "package a // since\n")
 		}, testBranch + " here has commits made since: in "},
@@ -446,7 +445,7 @@ func TestDriverStopsWhenItCantSettleARestack(t *testing.T) {
 			f, task := baseCheckedTask(t, true)
 			onto, base := parentMoves[0].move(t, f)
 			f.enter(t, task, worker.Observing{})
-			f.stoppedRestackBy(t, task, c.by, onto, base, restackStops[c.stop].stop)
+			f.stoppedRestack(t, task, onto, base, restackStops[c.stop].stop)
 			c.then(t, gitRepo{t, f.worktree()})
 			before := f.branchState(t)
 

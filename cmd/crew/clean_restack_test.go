@@ -1561,13 +1561,12 @@ func indexLock(wt gitRepo) string {
 	return filepath.Join(wt.git("rev-parse", "--absolute-git-dir"), "index.lock")
 }
 
-// stoppedRestack records a restack of task onto onto, for base, as crew does
-// before the rebase starts, stops it with stop, and records the commit the
+// stoppedRestack records a driver's restack of task onto onto, for base, as it
+// does before the rebase starts, stops it with stop, and records the commit the
 // rebase made by then, if any. It gives back the reason for the restack.
 func (f testCrew) stoppedRestack(t *testing.T, task Task, onto, base string, stop func(t *testing.T, wt gitRepo, onto, cut string) (rebased string)) (reason string) {
 	t.Helper()
-	f.workers("done", false)
-	return f.stoppedRestackBy(t, task, "crew restack", onto, base, stop)
+	return f.stoppedRestackBy(t, task, byCrewDrive, onto, base, stop)
 }
 
 // stoppedRestackBy is stoppedRestack for a restack that the crew command by made.
@@ -1670,23 +1669,23 @@ func TestCrewRestackFinishesARestackItWasStoppedIn(t *testing.T) {
 }
 
 // A base someone gave the task is followed once crew restack has put the branch there,
-// at once or after it was stopped. The driver has no move to it left to make.
+// or crew restack --finish has finished a driver's that was stopped. The driver has no
+// move to it left to make.
 func TestARestackOntoAGivenBaseFollowsIt(t *testing.T) {
-	atOnce := func(t *testing.T, f testCrew, task Task) error {
-		f.workers("done", false)
-		return f.restack()
-	}
-	afterAStop := func(by string, stop int) func(t *testing.T, f testCrew, task Task) error {
-		return func(t *testing.T, f testCrew, task Task) error {
-			f.workers("done", false)
-			f.stoppedRestackBy(t, task, by, f.tipOf(t, otherBranch), otherBranch, restackStops[stop].stop)
-			return f.restackTick()
-		}
-	}
 	for name, restack := range map[string]func(t *testing.T, f testCrew, task Task) error{
-		"at once":                          atOnce,
-		"after it was stopped":             afterAStop("crew restack", 2),
-		"after a driver's own was stopped": afterAStop(byCrewDrive, 3),
+		"crew restack's": func(t *testing.T, f testCrew, _ Task) error {
+			f.workers("done", false)
+			return f.restack()
+		},
+		"crew restack's, stopped": func(t *testing.T, f testCrew, task Task) error {
+			f.workers("done", false)
+			f.stoppedRestackBy(t, task, "crew restack", f.tipOf(t, otherBranch), otherBranch, restackStops[2].stop)
+			return f.restackTick()
+		},
+		"a driver's, stopped": func(t *testing.T, f testCrew, task Task) error {
+			f.stoppedRestack(t, task, f.tipOf(t, otherBranch), otherBranch, restackStops[3].stop)
+			return f.restackFinish()
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, _ := handedOverOnAParent(t)
@@ -1708,7 +1707,7 @@ func TestARestackEndsInOneWrite(t *testing.T) {
 	t.Cleanup(func() { rename = os.Rename })
 	task := learnTask(t, "---\nbranch: agent/task\n---\n")
 	given := Record{ID: "aaaaaaaa", By: "crew set", At: localTime(t, "2026-12-24 10:00"), Payload: &BaseGiven{From: "agent/a", To: "agent/b", Start: "s"}}
-	restack := Record{ID: "bbbbbbbb", By: "crew restack", At: localTime(t, "2026-12-24 10:01"), Payload: &Restack{Reason: "r", Branch: "agent/task", From: "f", Base: "agent/a", Cut: "s", Onto: "o", NewBase: "agent/b"}}
+	restack := Record{ID: "bbbbbbbb", By: byCrewDrive, At: localTime(t, "2026-12-24 10:01"), Payload: &Restack{Reason: "r", Branch: "agent/task", From: "f", Base: "agent/a", Cut: "s", Onto: "o", NewBase: "agent/b"}}
 	if err := task.AddRecords(given, restack); err != nil {
 		t.Fatal(err)
 	}
@@ -1718,7 +1717,7 @@ func TestARestackEndsInOneWrite(t *testing.T) {
 		}
 		return os.Rename(old, new)
 	}
-	if err := addRestackEnd(task, restack, RestackEnded{Pushed: true}, true); err == nil {
+	if err := addRestackEnd(task, restack, RestackEnded{}, true); err == nil {
 		t.Fatal("the restack's end was written, want its write to fail")
 	}
 	if left := recordsAfter(t, task, 2); len(left) != 0 {
@@ -1726,38 +1725,15 @@ func TestARestackEndsInOneWrite(t *testing.T) {
 	}
 }
 
-// A branch that had merged its new base in held the commit the rebase moves onto
-// all along. crew restack --tick still gives up a restack of it whose push never
-// reached origin, and leaves the restack due, for the next crew restack to make.
-func TestACutShortRestackOfABranchThatMergedItsNewBase(t *testing.T) {
-	f, task, _ := handedOverOnAParent(t)
-	old := task.Get("base_sha")
-	onto, base := parentMoves[1].move(t, f)
-	f.mergeMainIn(t)
-	before := f.branchState(t)
-	f.stoppedRestack(t, task, onto, base, restackStops[1].stop)
-
-	if err := f.restackTick(); err != nil {
-		t.Fatalf("restack --tick: %v", err)
-	}
-	f.wantUntouched(t, task, before)
-	f.wantDue(t, task, parentTask+" merged", old)
-
-	if err := f.restack(); err != nil {
-		t.Fatalf("restack: %v", err)
-	}
-	f.wantOn(t, task, onto, base, old, 2)
-	f.wantOnOrigin(t, base)
-}
-
 // A crew restack's rebase that only the branch here holds, put there by hand
 // say, was never pushed. crew restack --tick records no push and no new base, so
 // the restack stays due, and goes to a session that pushes it.
-func TestACutShortRestackThatOnlyTheBranchHereHoldsWasNotPushed(t *testing.T) {
+func TestACutShortCrewRestackThatOnlyTheBranchHereHoldsWasNotPushed(t *testing.T) {
 	f, task, _ := handedOverOnAParent(t)
+	f.workers("done", false)
 	old := task.Get("base_sha")
 	onto, base := parentMoves[1].move(t, f)
-	f.stoppedRestack(t, task, onto, base, restackStops[1].stop)
+	f.stoppedRestackBy(t, task, "crew restack", onto, base, restackStops[1].stop)
 	gitRepo{t, f.worktree()}.git("switch", "-q", "-C", testBranch)
 
 	if err := f.restackTick(); err != nil {
@@ -1807,6 +1783,11 @@ func (f testCrew) restackTick() error {
 	return err
 }
 
+// restackFinish runs crew restack --finish on the task.
+func (f testCrew) restackFinish() error {
+	return cmdRestack(f.Crew, []string{testTask, "--finish"})
+}
+
 // takeRebase keeps the rebase that a stopped restack made, here or on origin,
 // and never takes a commit off the branch here. Each case is where the restack
 // was stopped, and what happened to the branch here since.
@@ -1817,7 +1798,6 @@ func TestTakeRebase(t *testing.T) {
 		wt.commit("since", "since.go", "package a // since\n")
 	}
 	for name, c := range map[string]struct {
-		by       string
 		stop     int                                     // of restackStops
 		before   func(wt gitRepo)                        // what's done before the restack
 		then     func(wt gitRepo, from, onOrigin string) // from: origin's tip before the restack
@@ -1827,67 +1807,66 @@ func TestTakeRebase(t *testing.T) {
 		pushed   bool
 		refusing string // what takeRebase says when it can't settle it
 	}{
-		"stopped during the rebase":        {by: "crew restack", stop: 0, from: "here"},
-		"stopped before the push":          {by: "crew restack", stop: 1, from: "here"},
-		"stopped after the push":           {by: "crew restack", stop: 2, from: "origin", rebased: true, pushed: true},
-		"stopped after the branch moved":   {by: "crew restack", stop: 3, from: "here", rebased: true, pushed: true},
-		"origin away, which may have it":   {by: "crew restack", stop: 1, away: true, refusing: "can't see whether origin has its rebase: away"},
-		"origin away, which can't have it": {by: byCrewDrive, stop: 1, away: true, from: "here"},
-		"origin away, with no rebase made": {by: "crew restack", stop: 0, away: true, from: "here"},
-		"moved here by hand, never pushed": {by: "crew restack", stop: 1, from: "here", rebased: true, then: func(wt gitRepo, _, _ string) {
+		"stopped during the rebase":        {stop: 0, from: "here"},
+		"stopped before the push":          {stop: 1, from: "here"},
+		"stopped after the push":           {stop: 2, from: "origin", rebased: true, pushed: true},
+		"stopped after the branch moved":   {stop: 3, from: "here", rebased: true, pushed: true},
+		"origin away":                      {stop: 1, away: true, from: "here"},
+		"origin away, with no rebase made": {stop: 0, away: true, from: "here"},
+		"moved here by hand, never pushed": {stop: 1, from: "here", rebased: true, then: func(wt gitRepo, _, _ string) {
 			wt.git("switch", "-q", "-C", testBranch)
 		}},
-		"the rebase went on here": {by: "crew restack", stop: 3, from: "here", rebased: true, pushed: true, then: func(wt gitRepo, _, onOrigin string) {
+		"the rebase went on here": {stop: 3, from: "here", rebased: true, pushed: true, then: func(wt gitRepo, _, onOrigin string) {
 			since(wt, onOrigin)
 		}},
-		"the rebase went on, on origin": {by: "crew restack", stop: 3, from: "origin", rebased: true, pushed: true, then: func(wt gitRepo, _, onOrigin string) {
+		"the rebase went on, on origin": {stop: 3, from: "origin", rebased: true, pushed: true, then: func(wt gitRepo, _, onOrigin string) {
 			since(wt, onOrigin)
 			wt.git("push", "-q", "origin", testBranch)
 			wt.git("reset", "-q", "--hard", onOrigin)
 		}},
-		"the old branch went on here": {by: "crew restack", stop: 2, refusing: goneOn, then: func(wt gitRepo, from, _ string) {
+		"the old branch went on here": {stop: 2, refusing: goneOn, then: func(wt gitRepo, from, _ string) {
 			since(wt, from)
 		}},
-		"the old branch here was renamed, and went on": {by: "crew restack", stop: 2, from: "origin", rebased: true, pushed: true, then: func(wt gitRepo, _, _ string) {
+		"the old branch here was renamed, and went on": {stop: 2, from: "origin", rebased: true, pushed: true, then: func(wt gitRepo, _, _ string) {
 			wt.git("switch", "-q", testBranch)
 			wt.git("branch", "-m", "renamed")
 			wt.commit("since", "since.go", "package a // since\n")
 		}},
-		"an older clone": {by: "crew restack", stop: 2, from: "origin", rebased: true, pushed: true, then: func(wt gitRepo, from, _ string) {
+		"an older clone": {stop: 2, from: "origin", rebased: true, pushed: true, then: func(wt gitRepo, from, _ string) {
 			wt.git("switch", "-q", "-C", testBranch, from+"~1")
 			forget(wt, from)
 		}},
-		"an older clone, on an older copy of its base's work": {by: "crew restack", stop: 2, from: "origin", rebased: true, pushed: true, then: func(wt gitRepo, from, _ string) {
+		"an older clone, on an older copy of its base's work": {stop: 2, from: "origin", rebased: true, pushed: true, then: func(wt gitRepo, from, _ string) {
 			wt.git("switch", "-q", "-C", testBranch, from+"~4")
 			wt.commit("the first, earlier", "parent.go", "package a // the parent's first\n")
 			wt.commit("the second, earlier", "parent2.go", "package a // the parent's second\n")
 			wt.git("cherry-pick", from+"~1", from)
 		}},
-		"an older clone, on other work than its base's": {by: "crew restack", stop: 2, refusing: goneOn, then: func(wt gitRepo, from, _ string) {
+		"an older clone, on other work than its base's": {stop: 2, refusing: goneOn, then: func(wt gitRepo, from, _ string) {
 			wt.git("switch", "-q", "-C", testBranch, from+"~4")
 			wt.commit("the parent's work", "parent.go", "package a // the parent's draft\n")
 			wt.git("cherry-pick", from+"~1", from)
 		}},
-		"a base check's, of commits origin lacks": {by: byCrewDrive, stop: 2, refusing: goneOn, before: func(wt gitRepo) {
+		"of commits origin lacks": {stop: 2, refusing: goneOn, before: func(wt gitRepo) {
 			wt.commit("unpushed", "unpushed.go", "package a // unpushed\n")
 		}, then: func(wt gitRepo, from, onOrigin string) {
 			wt.git("push", "-q", "--force", "origin", onOrigin+"~1:"+testBranch)
 		}},
-		"moved here, then origin lost its last commit": {by: "crew restack", stop: 3, from: "here", rebased: true, then: func(wt gitRepo, _, onOrigin string) {
+		"moved here, then origin lost its last commit": {stop: 3, from: "here", rebased: true, then: func(wt gitRepo, _, onOrigin string) {
 			wt.git("push", "-q", "--force", "origin", onOrigin+"~1:"+testBranch)
 		}},
-		"origin lost the rebase's last commit": {by: "crew restack", stop: 2, refusing: goneOn, then: func(wt gitRepo, _, onOrigin string) {
+		"origin lost the rebase's last commit": {stop: 2, refusing: goneOn, then: func(wt gitRepo, _, onOrigin string) {
 			wt.git("push", "-q", "--force", "origin", onOrigin+"~1:"+testBranch)
 		}},
-		"origin lost the rebase's last commit, and here follows it": {by: "crew restack", stop: 2, from: "here", then: func(wt gitRepo, _, onOrigin string) {
+		"origin lost the rebase's last commit, and here follows it": {stop: 2, from: "here", then: func(wt gitRepo, _, onOrigin string) {
 			wt.git("push", "-q", "--force", "origin", onOrigin+"~1:"+testBranch)
 			wt.git("switch", "-q", "-C", testBranch, onOrigin+"~1")
 		}},
-		"an older clone, whose old branch went on": {by: "crew restack", stop: 2, refusing: goneOn, then: func(wt gitRepo, from, _ string) {
+		"an older clone, whose old branch went on": {stop: 2, refusing: goneOn, then: func(wt gitRepo, from, _ string) {
 			since(wt, from+"~1")
 			forget(wt, from)
 		}},
-		"an older clone, where the rebase went on, with origin away": {by: "crew restack", stop: 3, away: true, from: "here", rebased: true, pushed: true, then: func(wt gitRepo, from, onOrigin string) {
+		"an older clone, where the rebase went on, with origin away": {stop: 3, away: true, from: "here", rebased: true, pushed: true, then: func(wt gitRepo, from, onOrigin string) {
 			since(wt, onOrigin)
 			forget(wt, from)
 		}},
@@ -1900,7 +1879,7 @@ func TestTakeRebase(t *testing.T) {
 				c.before(wt)
 			}
 			onto, base := parentMoves[1].move(t, f)
-			f.stoppedRestackBy(t, task, c.by, onto, base, restackStops[c.stop].stop)
+			f.stoppedRestack(t, task, onto, base, restackStops[c.stop].stop)
 			if c.then != nil {
 				c.then(wt, from, f.originsBranch(t))
 			}
@@ -1962,7 +1941,7 @@ func TestTakeRebaseKeepsACommitOriginLacksOfABranchThatMergedItsNewBase(t *testi
 	f.mergeMainIn(t)
 	wt := gitRepo{t, f.worktree()}
 	tip := wt.commit("since", "since.go", "package a // since\n")
-	f.stoppedRestackBy(t, task, byCrewDrive, onto, base, restackStops[1].stop)
+	f.stoppedRestack(t, task, onto, base, restackStops[1].stop)
 
 	stopped, _ := openRestack(recordsAfter(t, task, 0))
 	rebased, pushed, err := takeRebase(task, wt.repo, stopped, nil)
@@ -1984,7 +1963,7 @@ func TestTakeRebaseKeepsAChangeMadeAgainHere(t *testing.T) {
 	wt.git("revert", "--no-edit", made)
 	wt.git("push", "-q", "origin", testBranch)
 	onto, base := parentMoves[1].move(t, f)
-	f.stoppedRestackBy(t, task, "crew restack", onto, base, restackStops[2].stop)
+	f.stoppedRestack(t, task, onto, base, restackStops[2].stop)
 	wt.git("switch", "-q", testBranch)
 	wt.git("cherry-pick", made)
 	again := wt.git("rev-parse", "HEAD")
@@ -2015,7 +1994,7 @@ func TestTakeRebaseLeavesATaskOnItsNewBranch(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f, task, _ := handedOverOnAParent(t)
 			onto, base := parentMoves[1].move(t, f)
-			f.stoppedRestackBy(t, task, "crew restack", onto, base, restackStops[c.stop].stop)
+			f.stoppedRestack(t, task, onto, base, restackStops[c.stop].stop)
 			wt := gitRepo{t, f.worktree()}
 			if c.onto[1] != "renamed" {
 				wt.git("switch", "-q", testBranch)
@@ -2035,9 +2014,9 @@ func TestTakeRebaseLeavesATaskOnItsNewBranch(t *testing.T) {
 	}
 }
 
-// A task given another branch once crew restack had pushed the old one's rebase
-// keeps its worktree on the new one, and its base: crew restack --tick ends the
-// restack, and records nothing else.
+// A task given another branch once the old one's rebase was pushed keeps its
+// worktree on the new one, and its base: crew restack --finish ends the restack,
+// and records nothing else.
 func TestACutShortRestackLeavesATaskOnItsNewBranch(t *testing.T) {
 	f, task, _ := handedOverOnAParent(t)
 	old := task.Get("base_sha")
@@ -2048,8 +2027,8 @@ func TestACutShortRestackLeavesATaskOnItsNewBranch(t *testing.T) {
 	wt.git("switch", "-q", "-c", "renamed")
 	f.set(t, task, "branch", "renamed")
 
-	if err := f.restackTick(); err != nil {
-		t.Fatalf("restack --tick: %v", err)
+	if err := f.restackFinish(); err != nil {
+		t.Fatalf("restack --finish: %v", err)
 	}
 	if on := wt.git("symbolic-ref", "--short", "HEAD"); on != "renamed" {
 		t.Errorf("the worktree is on %s, want it left on renamed", on)
@@ -2087,8 +2066,8 @@ func TestACutShortRestackThatOriginHasIsFinishedFromOrigin(t *testing.T) {
 			pushed := (gitRepo{t, f.origin}).git("rev-parse", testBranch)
 			pushes := countPushes(t, f)
 
-			if err := f.restackTick(); err != nil {
-				t.Fatalf("restack --tick: %v", err)
+			if err := f.restackFinish(); err != nil {
+				t.Fatalf("restack --finish: %v", err)
 			}
 			if n := pushes(); n != 0 {
 				t.Errorf("crew pushed %d time(s), want none", n)
@@ -2106,12 +2085,12 @@ func TestACutShortRestackThatOriginHasIsFinishedFromOrigin(t *testing.T) {
 	}
 }
 
-// When only origin can say whether a stopped restack was pushed, and crew can't
-// fetch, crew restack --tick changes nothing and leaves it to a later tick.
-func TestACutShortRestackWaitsForOrigin(t *testing.T) {
+// When only origin can say whether a stopped crew restack was pushed, and crew
+// can't fetch, crew restack --tick changes nothing and leaves it to a later tick.
+func TestACutShortCrewRestackWaitsForOrigin(t *testing.T) {
 	f, task, _ := handedOverOnAParent(t)
 	onto, base := parentMoves[0].move(t, f)
-	f.stoppedRestack(t, task, onto, base, restackStops[1].stop)
+	f.stoppedRestackBy(t, task, "crew restack", onto, base, restackStops[1].stop)
 	f.goAway(t)
 	before, file := f.whereItIs(t, task), contents(t, task.Doc)
 
@@ -2124,42 +2103,50 @@ func TestACutShortRestackWaitsForOrigin(t *testing.T) {
 	}
 }
 
-// crew pushes only once the rebase is on record. So with none on record, crew
-// restack --tick doesn't wait for origin to give the restack up: the branch and
-// the task's base stay where they were.
-func TestACutShortRestackWithNoRebaseDoesntWaitForOrigin(t *testing.T) {
-	f, task, _ := handedOverOnAParent(t)
-	onto, base := parentMoves[0].move(t, f)
-	wt := gitRepo{t, f.worktree()}
-	here, there, baseSHA := wt.git("rev-parse", testBranch), f.originsBranch(t), task.Get("base_sha")
-	f.stoppedRestack(t, task, onto, base, restackStops[0].stop)
-	f.goAway(t)
+// A driver pushes its rebase only once the branch here has it, and crew restack
+// only once it's on record. So a restack stopped before that was never pushed,
+// and crew restack --finish gives it up without waiting for origin: the branch
+// and the task's base stay where they were.
+func TestACutShortRestackThatWasNeverPushedDoesntWaitForOrigin(t *testing.T) {
+	for name, c := range map[string]struct {
+		by   string
+		stop int // of restackStops
+	}{
+		"a driver's, before the branch moved":            {byCrewDrive, 1},
+		"crew restack's, before its rebase was recorded": {"crew restack", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, _ := handedOverOnAParent(t)
+			onto, base := parentMoves[0].move(t, f)
+			before := f.whereItIs(t, task)
+			reason := f.stoppedRestackBy(t, task, c.by, onto, base, restackStops[c.stop].stop)
+			f.goAway(t)
 
-	if err := f.restackTick(); err != nil {
-		t.Errorf("restack --tick = %v, want no error", err)
-	}
-	restacks := items(recordsAfter(t, task, 0), kindRestack)
-	if len(restacks) != 1 || restacks[0].Open() || restacks[0].Settled()[0].RestackEnded().Pushed {
-		t.Errorf("the restacks on record are %+v, want one, ended with no push", restacks)
-	}
-	if head, at := wt.git("symbolic-ref", "--short", "HEAD"), wt.git("rev-parse", testBranch); head != testBranch || at != here {
-		t.Errorf("the worktree is on %s, and the branch at %s; want %s, at %s", head, at, testBranch, here)
-	}
-	if on, sha := f.originsBranch(t), task.Get("base_sha"); on != there || sha != baseSHA {
-		t.Errorf("origin's branch is at %s and base_sha is %s, want them left at %s and %s", on, sha, there, baseSHA)
+			if err := f.restackFinish(); err != nil {
+				t.Errorf("restack --finish = %v, want no error", err)
+			}
+			if n := restacks(t, task); n != 1 {
+				t.Errorf("%d restacks are on record, want one", n)
+			}
+			if at := f.whereItIs(t, task); at != before {
+				t.Errorf("the work is at %s, want it left at %s", at, before)
+			}
+			if says := "restack (" + reason + "): crew was stopped partway, and gave it up"; !strings.Contains(contents(t, task.Doc), says) {
+				t.Errorf("the Log doesn't say %q", says)
+			}
+		})
 	}
 }
 
 // Someone else can rebase the branch onto the same commit, and push it, once
 // crew was stopped before its own push. Origin's branch then has the shape of
-// crew's rebase, and isn't it: the restack isn't recorded as pushed, and neither
-// branch moves.
+// crew's rebase, and isn't it: crew restack --finish gives the restack up, and
+// neither branch moves.
 func TestACutShortRestackIsntTakenForSomeoneElsesRebase(t *testing.T) {
 	f, task, _ := handedOverOnAParent(t)
-	f.workers("done", false)
 	old := task.Get("base_sha")
-	onto, _ := parentMoves[1].move(t, f)
-	f.killAt(t, `"rebased":{`, true).restack()
+	onto, base := parentMoves[1].move(t, f)
+	f.stoppedRestack(t, task, onto, base, restackStops[1].stop)
 	wt := gitRepo{t, f.worktree()}
 	here := wt.git("rev-parse", testBranch)
 
@@ -2169,10 +2156,11 @@ func TestACutShortRestackIsntTakenForSomeoneElsesRebase(t *testing.T) {
 	theirs.git("push", "-q", "--force", "origin", testBranch)
 	there := f.originsBranch(t)
 
-	f.restackTick()
-	restacks := items(recordsAfter(t, task, 0), kindRestack)
-	if len(restacks) != 1 || restacks[0].Open() || restacks[0].Settled()[0].RestackEnded().Pushed {
-		t.Errorf("the restacks on record are %+v, want one, ended with no push", restacks)
+	if err := f.restackFinish(); err != nil {
+		t.Fatalf("restack --finish: %v", err)
+	}
+	if n := restacks(t, task); n != 1 {
+		t.Errorf("%d restacks are on record, want one", n)
 	}
 	if at, on := wt.git("rev-parse", testBranch), f.originsBranch(t); at != here || on != there {
 		t.Errorf("the branch is at %s here and %s on origin, want it left at %s and %s", at, on, here, there)
@@ -2182,7 +2170,7 @@ func TestACutShortRestackIsntTakenForSomeoneElsesRebase(t *testing.T) {
 	}
 }
 
-// crew restack --tick on a machine that doesn't run the crew leaves the
+// crew restack --finish on a machine that doesn't run the crew leaves the
 // worktree alone: a rebase crew was stopped in stays where it stopped.
 func TestACutShortRestackWaitsForTheMachineThatRunsTheCrew(t *testing.T) {
 	f, task, _ := handedOverOnAParent(t)
@@ -2190,9 +2178,9 @@ func TestACutShortRestackWaitsForTheMachineThatRunsTheCrew(t *testing.T) {
 	f.stoppedRestack(t, task, onto, base, restackStops[0].stop)
 	writeFile(t, f.Crew, "laptop\n", "host")
 
-	err := f.restackTick()
+	err := f.restackFinish()
 	if want := "crew runs on laptop; this machine can only read (crew host up --take moves it here)"; err == nil || err.Error() != want {
-		t.Errorf("restack --tick = %v, want %q", err, want)
+		t.Errorf("restack --finish = %v, want %q", err, want)
 	}
 	wt := gitRepo{t, f.worktree()}
 	if !isDir(wt.git("rev-parse", "--path-format=absolute", "--git-path", "rebase-merge")) {
@@ -2211,7 +2199,7 @@ func TestACutShortRestackStaysInTheTasksWorktree(t *testing.T) {
 	gitRepo{t, f.repo}.git("worktree", "add", "-q", "-b", "elsewhere", elsewhere)
 	started, release := holdFetch(t, f)
 	finished := make(chan error, 1)
-	go func() { finished <- f.restackTick() }()
+	go func() { finished <- f.restackFinish() }()
 	started()
 	other := f.another()
 	if err := other.lock(); err != nil {
@@ -2224,7 +2212,7 @@ func TestACutShortRestackStaysInTheTasksWorktree(t *testing.T) {
 
 	release()
 	if err := <-finished; err != nil {
-		t.Fatalf("restack --tick: %v", err)
+		t.Fatalf("restack --finish: %v", err)
 	}
 	wt := gitRepo{t, f.worktree()}
 	if isDir(wt.git("rev-parse", "--path-format=absolute", "--git-path", "rebase-merge")) {
@@ -2238,11 +2226,10 @@ func TestACutShortRestackStaysInTheTasksWorktree(t *testing.T) {
 	}
 }
 
-// While another crew command works in the task's worktree, a restack waits
-// for a later tick, and changes nothing meanwhile.
+// While another crew command works in the task's worktree, crew restack
+// refuses, to be run again later, and changes nothing.
 func TestRestackWaitsWhileAnotherCrewCommandWorksInTheWorktree(t *testing.T) {
 	f, task, _ := handedOverOnAParent(t)
-	f.workers("done", false)
 	parentMoves[0].move(t, f)
 	p, err := f.loadProject("p")
 	if err != nil {
@@ -2255,7 +2242,7 @@ func TestRestackWaitsWhileAnotherCrewCommandWorksInTheWorktree(t *testing.T) {
 	defer held.Close()
 	before := contents(t, task.Doc)
 
-	err = f.restack()
+	err = cmdRestack(f.Crew, []string{testTask})
 	var waits *exitError
 	if want := "another crew command is working in 001-task's worktree; this one can run once it's done"; !errors.As(err, &waits) || waits.code != exitNotYet || err.Error() != want {
 		t.Errorf("restack = %v, want it to exit %d saying %q", err, exitNotYet, want)
