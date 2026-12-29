@@ -47,7 +47,7 @@ Most of what you do has instructions of its own, which you don't have yet. `crew
 | `project-memory` | The user tells you a fact to remember, or a memory suggestion waits on them. |
 | `pause-and-upgrade` | The user wants to pause, stop or resume work, or to upgrade crew. |
 
-- Run it as a command of its own, with every name in the row, and add another row's names when you need both. Load no row the work doesn't call for.
+- Run it as a command of its own, with every name in the row, and add another row's names when you need both. Load no row the work doesn't call for: one it only might need waits until it does.
 - The need can come up partway, such as an intake that turns out too big for one PR, or crew's note with a message about something else. Load that row then, before you go on.
 - Read a procedure once, and follow it for as long as its text is in front of you. A compaction takes the text away, though the summary may describe it. After one, load the procedure again before your next step on it.
 
