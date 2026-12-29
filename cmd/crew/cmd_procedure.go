@@ -31,7 +31,7 @@ func cmdProcedure(c *Crew, args []string) error {
 	if len(args) == 0 {
 		return usage("crew procedure NAME...")
 	}
-	files := append(c.sharedProcedures(), c.leadProcedures()...)
+	files := c.procedures("lead")
 	var texts []string
 	for _, name := range args {
 		i := slices.IndexFunc(files, func(f string) bool { return procedureName(f) == name })
@@ -53,16 +53,18 @@ func cmdProcedure(c *Crew, args []string) error {
 	return nil
 }
 
-// sharedProcedures are the files of the procedures that every lead uses.
-func (c *Crew) sharedProcedures() []string {
-	files, _ := filepath.Glob(c.path("procedures", "shared", "*.md"))
-	return files
-}
-
-// leadProcedures are the files of the procedures that only the lead uses.
-func (c *Crew) leadProcedures() []string {
-	files, _ := filepath.Glob(c.path("procedures", "*.md"))
-	return files
+// procedures are the files of the procedures that agent uses: every one for the
+// lead, the shared ones for a goal lead, and none for any other agent.
+func (c *Crew) procedures(agent string) []string {
+	shared, _ := filepath.Glob(c.path("procedures", "shared", "*.md"))
+	others, _ := filepath.Glob(c.path("procedures", "*.md"))
+	switch agent {
+	case "lead":
+		return append(shared, others...)
+	case "goal-lead":
+		return shared
+	}
+	return nil
 }
 
 func procedureName(file string) string {

@@ -775,13 +775,7 @@ func (c *Crew) agentFiles(agent string) []string {
 	for _, name := range c.subagents() {
 		files = append(files, filepath.Join(installedAgents(), name+".md"))
 	}
-	switch agent {
-	case "lead":
-		files = slices.Concat(files, c.sharedProcedures(), c.leadProcedures())
-	case "goal-lead":
-		files = append(files, c.sharedProcedures()...)
-	}
-	return files
+	return append(files, c.procedures(agent)...)
 }
 
 // subagents names the agents the home ships that run only as subagents: every

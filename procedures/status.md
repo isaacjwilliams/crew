@@ -33,7 +33,6 @@ A pass of automated review that uses up its reviews and still has fixes to revie
   - After the user merges the bottom PR, tell them to wait for the next one's restack before they review or merge it: until then its PR still carries the merged task's commits.
   - A conflict that the call can't settle becomes a question on the task, like any other worker question.
   - crew never makes the same restack twice. When one doesn't finish, the note on what `crew tick` is holding back says why the move waits, and the task's `drive.log` (see "Watching and steering a worker") says what git or GitHub refused. A branch that differs here and on GitHub waits for a person: tell the user which commits each side has.
-- Never delete or ask anyone to delete an unmerged parent branch: GitHub closes the PRs stacked on it.
 
 ## A usage limit with no lift time
 

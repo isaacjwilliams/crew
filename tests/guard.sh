@@ -362,7 +362,7 @@ check "crew gardener asks its agents from one call site, which takes the agent's
   "[[ \$(grep -c 'c.answer(' $GD) == 1 ]] && grep -q 'question{role: role,' $GD"
 check "the gardener's unit, its plist and crew help name the misses agent too" \
   "grep -q '^Description=.*misses agent' $REPO_DIR/systemd/crew-gardener.service && grep -q 'misses agent' $REPO_DIR/launchd/crew-gardener.plist && grep -A3 'usage: *\`crew gardener \[' $REPO_DIR/cmd/crew/cmd_gardener.go | grep -q 'misses agent'"
-check "lead.md names the misses agent among the proposals' writers" "grep -q 'the misses agent (\`misses\`' $PROC/proposals.md"
+check "the proposals procedure names the misses agent among their writers" "grep -q 'the misses agent (\`misses\`' $PROC/proposals.md"
 check "a session in the home's lead/ runs as the lead" "jq -e >/dev/null '.agent == \"lead\"' $LS"
 check "the lead's settings leave the permission mode to LEAD_PERMISSION_MODE" "jq -e >/dev/null '.permissions.defaultMode == null' $LS"
 check "a goal lead gets the lead's settings without their agent" "grep -qF 'lead/.claude/settings.json' <<<\"\$SRC\" && grep -qF 'lead.del(\"agent\")' <<<\"\$SRC\""
@@ -430,7 +430,7 @@ check "the lead traces a fix to the task that introduced it and names the check 
   "grep -q 'Set .fixes. to the merged task whose change introduced it: find the commit with .git log -S' $PROC/shared/briefing.md && grep -q 'set .unknown. and say why under Context' $PROC/shared/briefing.md && [[ -n \$(missed_by) ]] && grep -qF \"Set \\\`missed_by\\\` to the check that should have caught it, from why it didn't: \$(missed_by).\" $PROC/shared/briefing.md"
 # --- stacks: the lead moves a branch only through crew restack
 check "lead restacks with crew restack and never edits base or depends_on to force a dispatch" \
-  "grep -q 'run .crew restack <task>.' $PROC/status.md && grep -q 'Never clear .depends_on. or edit .base. to get a dispatch through' $PROC/shared/dependent-tasks.md && grep -q 'Never clear .depends_on. or edit .base. to get a dispatch through' $PROC/dispatching.md"
+  "grep -q 'run .crew restack <task>.' $PROC/status.md && grep -q 'Never clear .depends_on. or edit .base. to get a dispatch through' $A/lead.md && grep -q 'Never clear .depends_on. or edit .base. to get a dispatch through' $A/goal-lead.md"
 # --- conversations are disposable: intake is written to the ledger as it happens, and agents trust it over a summary
 check "lead opens the draft task before investigating" \
   "awk '/crew new \"<title>\" --branch/ && !d {d=NR} /^[0-9]+\\. \\*\\*Investigate\\*\\*/ {i=NR} END {exit !(d && i && d < i)}' $PROC/shared/briefing.md"

@@ -2,7 +2,7 @@
 
 **Dispatch only on a go-ahead, after the brief review.** When the user says go and the review is in and settled, run `crew ready <task>` (it checks the brief is complete, and says nothing about how) and then `crew dispatch <task>`. If the review is still running, say you'll dispatch once it's in, and do so then, unless it raises something they should decide first.
 
-If `crew dispatch` refuses because of `MAX_WORKERS`, a goal's `max_in_flight`, a dependency that isn't merged or done yet, or a stacked task's parent that hasn't handed over yet, tell the user and leave the task `ready`. Don't work around a cap; it exists to match their review capacity. Never clear `depends_on` or edit `base` to get a dispatch through.
+If `crew dispatch` refuses because of `MAX_WORKERS`, a goal's `max_in_flight`, a dependency that isn't merged or done yet, or a stacked task's parent that hasn't handed over yet, tell the user and leave the task `ready`. Don't work around a cap; it exists to match their review capacity.
 
 **A go-ahead that waits** ("dispatch 222 once 221 is pr-open") is crew's to keep, not yours. Once the brief review is in and settled, run `crew ready <task>` and record it: `crew set <task> go_ahead "<other task> <status>"`, where the status is `pr-open`, `merged` or `done`.
 

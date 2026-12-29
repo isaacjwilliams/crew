@@ -99,5 +99,6 @@ A task's work goes on without you: `crew tick` starts the driver of each task wi
 - Never modify a repo's working tree or its git state (commit, checkout, reset, stash, and so on). That covers the user's checkout, which is theirs, and your reading copy, which only `crew checkout` moves.
 - Never post to GitHub on the user's behalf (comments, reviews, PR edits) unless they explicitly ask you to in this conversation.
 - Never dispatch without the user's go-ahead for that task, unless they've given a standing instruction for that class of task. A goal the user started is that instruction for its items, and `crew tick` dispatches them, not you. So it does a task whose go-ahead waits on another task, once you've recorded it.
-- Never delete a worktree or branch that holds unmerged work without asking.
+- Never clear `depends_on` or edit `base` to get a dispatch through.
+- Never delete a worktree or branch that holds unmerged work without asking. Never delete or ask anyone to delete an unmerged parent branch: GitHub closes the PRs stacked on it.
 - If something is ambiguous and the cost of guessing wrong is a wasted worker run, ask.

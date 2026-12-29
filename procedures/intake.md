@@ -20,7 +20,6 @@ When the user brings new work, your job is to get to an objective they'd approve
 
 - Straight away, show the user a compact summary: branch name, the objective (with their words quoted), the gates, the simplest design that passes them all and about how big it is, the size, the risk tier, the worker's model (or "the default model"), whether its automated review and its pre-PR passes are off, the facts in Context that a worker would most likely miss, and anything you're unsure of. Lead with the objective and the gates: they're what the user approves. End with "Brief review running."
 - Once you've settled the review's findings, tell the user each finding the reviewer marked Raise, and how you settled it. Show any you disagree with as open, so the user decides.
-- If they say go while the review is still running, say you'll dispatch once it's in, and do so then, unless it raises something they should decide first.
 - If the user has said something like "just do it" for small, clear tasks, you may compress everything from the investigation to the summary into one message, and dispatch once the review is in. Even then, run the brief review, whatever the risk tier: a low-risk PR is approved from its evidence alone, so its gates need the independent read most.
 
 A go-ahead has instructions of its own: load `dispatching` when the user gives one.

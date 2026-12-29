@@ -54,12 +54,11 @@ func TestProfilesNameProceduresThatPrintWhole(t *testing.T) {
 		}
 		return names
 	}
-	shared := add(home.sharedProcedures())
-	all := append(add(home.leadProcedures()), shared...)
+	used := map[string][]string{"lead": add(home.procedures("lead")), "goal-lead": add(home.procedures("goal-lead"))}
 
 	// A row of a profile's table of procedures, "| `intake briefing` | When … |".
 	row := regexp.MustCompile("(?m)^ *\\| `([a-z -]+)` \\|")
-	for profile, uses := range map[string][]string{"lead": all, "goal-lead": shared} {
+	for profile, uses := range used {
 		b, err := os.ReadFile(filepath.Join("../../agents", profile+".md"))
 		if err != nil {
 			t.Fatal(err)
