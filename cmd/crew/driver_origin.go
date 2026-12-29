@@ -78,7 +78,9 @@ func (d driver) syncWithOrigin() {
 	// When current fails, the branch stays as it is, and the driver's first step
 	// reports why.
 	if p, err := d.current(); err == nil && d.branchIsTheDrivers(p) {
-		d.noteWait("the branch isn't level with origin", d.syncBranch(unsettledConflict(p.step)))
+		err := d.syncBranch(unsettledConflict(p.step))
+		d.noteWait("the branch isn't level with origin", err)
+		d.keepPushTry(err)
 	}
 }
 
