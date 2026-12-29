@@ -25,6 +25,7 @@ type holdUp struct {
 	Held     []string // a clause for each task held up past holdUpBound: which, by what, since when
 	Said     string   // whose try at one of those was the last, and what git or gh said to it
 	Diverged []string // a clause for each branch that a person has to bring together with origin's
+	Untold   bool     // the news of it couldn't be recorded, so the next tick tells it
 }
 
 // all is the whole of the hold-up, in a line's worth of words.
@@ -56,6 +57,7 @@ func (c *Crew) holdUp(project string) string {
 // up are told of together: those told stay told while others join them, some go on, or git
 // says something else. Once none is held up, the next one to be is news again. Each
 // diverged branch is told of by itself, and again when origin's moves to another commit.
+// A tick stopped before it keeps what it told has the next one tell it again.
 func (c *Crew) tickHoldUp(p *Project, tasks []Task, news *tickNews) {
 	var was holdUp
 	unread := readKept(c.holdUpFile(p.Name), &was)
@@ -66,17 +68,19 @@ func (c *Crew) tickHoldUp(p *Project, tasks []Task, news *tickNews) {
 	if unread == nil && reflect.DeepEqual(now, was) {
 		return
 	}
-	if err := keep(c.holdUpFile(p.Name), now); err != nil {
-		warn("couldn't keep what holds up %s, so nothing tells it: %v", p.Name, err)
-		return
+	if was.Untold {
+		was = holdUp{}
 	}
-	if len(now.Held) > 0 && len(was.Held) == 0 {
-		news.did(p.Name, "%s: %s", p.Name, now.heldUp())
+	if len(now.Held) > 0 && len(was.Held) == 0 && !news.did(p.Name, "%s: %s", p.Name, now.heldUp()) {
+		now.Untold = true
 	}
 	for _, diverged := range now.Diverged {
-		if !slices.Contains(was.Diverged, diverged) {
-			news.did(p.Name, "%s", diverged)
+		if !slices.Contains(was.Diverged, diverged) && !news.did(p.Name, "%s", diverged) {
+			now.Untold = true
 		}
+	}
+	if err := keep(c.holdUpFile(p.Name), now); err != nil {
+		warn("couldn't keep what holds up %s, so crew status may not show it, and crew may tell it again: %v", p.Name, err)
 	}
 }
 

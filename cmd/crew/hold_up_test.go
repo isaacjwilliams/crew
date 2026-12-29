@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -173,17 +174,24 @@ func TestLongUnpushedWorkIsTold(t *testing.T) {
 	}
 }
 
-// A branch that someone else pushed to is told at the first tick that finds it, and
-// only then.
-func TestABranchPushedFromElsewhereIsToldAtOnce(t *testing.T) {
-	f := newTestCrew(t, "git")
-	task := f.task(t)
-	wt := gitRepo{t, task.Worktree()}
+// pushedFromElsewhere is a task whose branch on origin holds a commit that the branch
+// here never had.
+func pushedFromElsewhere(t *testing.T) (f testCrew, task Task, wt gitRepo) {
+	t.Helper()
+	f = newTestCrew(t, "git")
+	task = f.task(t)
+	wt = gitRepo{t, task.Worktree()}
 	wt.commit("ours", "a.txt", "a")
 	f.pushFromElsewhere(t, testBranch, "b.txt", "b")
 	wt.git("fetch", "-q", "origin")
 	f.enter(t, task, worker.WithUser{})
+	return f, task, wt
+}
 
+// A branch that someone else pushed to is told at the first tick that finds it, and
+// only then.
+func TestABranchPushedFromElsewhereIsToldAtOnce(t *testing.T) {
+	f, _, wt := pushedFromElsewhere(t)
 	told := testTask + ": origin's " + testBranch + " is at " + wt.git("rev-parse", "origin/"+testBranch)
 	f.wantHoldUpTold(t, []string{told}, told, "someone else pushed it")
 	f.wantHoldUpTold(t, nil, told)
@@ -211,4 +219,38 @@ func TestATickReplacesAHoldUpItCantRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.wantHoldUpTold(t, nil)
+}
+
+// News that can't be recorded is told at the next tick, and meanwhile the project's line
+// shows what it was to say.
+func TestAHoldUpsNewsWaitsUntilItCanBeRecorded(t *testing.T) {
+	for name, c := range map[string]struct {
+		holdsUp func(t *testing.T) testCrew
+		told    string
+	}{
+		"a long wait": {func(t *testing.T) testCrew {
+			f, _, _ := waitsToHandOver(t)
+			return f
+		}, testTask + " waits on GitHub"},
+		"a branch pushed from elsewhere": {func(t *testing.T) testCrew {
+			f, _, _ := pushedFromElsewhere(t)
+			return f
+		}, "someone else pushed it"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := c.holdsUp(t)
+			// No line can be added to a day's news that is a directory.
+			today := f.path("news", time.Now().Format(newsDay)+".log")
+			os.Remove(today)
+			if err := os.MkdirAll(today, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			f.wantHoldUpTold(t, nil, c.told)
+			if err := os.Remove(today); err != nil {
+				t.Fatal(err)
+			}
+			f.wantHoldUpTold(t, []string{c.told}, c.told)
+			f.wantHoldUpTold(t, nil, c.told)
+		})
+	}
 }
