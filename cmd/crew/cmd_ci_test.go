@@ -76,33 +76,39 @@ func wordsOnRedCI(t *testing.T, task Task) map[string]bool {
 	return words
 }
 
-// crew ci-summary records each word the worker gives on red CI, on heads
-// rounds sent and on one only the question past MAX_CI_FIXES names. crew
-// ci-fix counts from the latest word on each head: a round whose red CI the
-// branch didn't cause doesn't count, until the worker says it did after all.
-func TestCIFixCountsFromTheWorkersLatestWord(t *testing.T) {
+// crew ci-fix counts from the latest word on each head, as crew ci-summary
+// recorded them before the cutover, on heads rounds sent and on one only the
+// question past MAX_CI_FIXES names: a round whose red CI the branch didn't cause
+// doesn't count, until a later word says it did after all.
+func TestCIFixCountsFromTheLatestWordOnEachHead(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newRoundsHistory(t) // MAX_CI_FIXES=1
-		summary := ciSummaryFile(t)
+		word := func(head string, branchCaused bool) {
+			t.Helper()
+			records, err := h.task.Records()
+			if err != nil {
+				t.Fatal(err)
+			}
+			old := newRecord("crew ci-summary", records)
+			old.Payload = &CICause{Head: head, BranchCaused: branchCaused}
+			if err := h.task.AddRecords(old); err != nil {
+				t.Fatal(err)
+			}
+		}
 		h.ciFails("aaaa111", "test")
 		h.round(t, "ci-fix", testTask)
-		h.mustRun(t, "ci-summary", "--not-the-branch", testTask, "aaaa111", summary)
+		word("aaaa111", false)
 
 		time.Sleep(time.Minute)
 		h.ciFails("bbbb222", "lint")
 		h.round(t, "ci-fix", testTask) // aaaa111's round doesn't count
-		h.mustRun(t, "ci-summary", "--not-the-branch", testTask, "bbbb222", summary)
+		word("bbbb222", false)
 
 		time.Sleep(time.Minute)
-		h.mustRun(t, "ci-summary", testTask, "aaaa111", summary)
+		word("aaaa111", true)
 		h.ciFails("cccc333", "e2e")
 		if said := h.mustRun(t, "ci-fix", testTask); !strings.Contains(said, "CI is still red on cccc333 after 1 CI rounds the branch caused (MAX_CI_FIXES=1)") {
-			t.Fatalf("once the worker said its branch caused aaaa111, crew ci-fix said %q", said)
-		}
-
-		h.mustRun(t, "ci-summary", "--not-the-branch", testTask, "cccc333", summary)
-		if got, want := wordsOnRedCI(t, h.task), map[string]bool{"aaaa111": true, "bbbb222": false, "cccc333": false}; !maps.Equal(got, want) {
-			t.Errorf("the words are %v, want %v", got, want)
+			t.Fatalf("once aaaa111 was the branch's after all, crew ci-fix said %q", said)
 		}
 	})
 }

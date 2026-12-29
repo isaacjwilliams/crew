@@ -467,6 +467,28 @@ func TestTheCauseOnRecordIsTheOneCrewCommented(t *testing.T) {
 	}
 }
 
+// A comment on why a commit's CI was red that's on the PR already, as one posted
+// before the cutover is, is edited for that commit and left alone for any other.
+func TestACICommentAlreadyOnThePRIsEdited(t *testing.T) {
+	// The tag is spelled out, since comments on open PRs hold it.
+	tag := func(head string) string { return "<!-- crew ci-summary: " + head + " -->" }
+	f, task, _, red := redTask(t)
+	f.fakes.gh.Runs[0].Attempt = 2 // somebody has rerun it
+	body := func(head, text string) string { return commentBody(text, tag(head)) }
+	other := body("0000000", "## CI was red\n\nAn older commit's.\n")
+	f.fakes.gh.Comments = []fakeComment{
+		{ID: 1, Login: "crewbot", Body: other},
+		{ID: 2, Login: "crewbot", Body: body(red, "## CI was red\n\nPosted by hand.\n")},
+	}
+	f.driveTurns(t, task, takingTurns(t, explains(flakyOn(red))))
+
+	said := aCIComment(red, flaky, "Nothing in this PR caused it. A rerun of suites failed again, so it's waiting on a person.")
+	want := []fakeComment{{ID: 1, Login: "crewbot", Body: other}, {ID: 2, Login: "crewbot", Body: body(red, "## CI was red\n\n"+said+"\n")}}
+	if got := f.fakes.gh.Comments; !slices.Equal(got, want) {
+		t.Errorf("the PR's comments are %+v, want %+v", got, want)
+	}
+}
+
 // One call settles every round of red CI so far, each red commit by its own cause,
 // even when it asks a question first. The comments that came before, with and
 // after them are then answered once, in a hand-over of their own. The conflict was
