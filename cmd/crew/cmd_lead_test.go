@@ -109,14 +109,17 @@ func TestLeadHookTellsAContinuedLeadOnlyThatItsInstructionsChanged(t *testing.T)
 			t.Errorf("the hook printed %q, want nothing", out)
 		}
 	})
-	t.Run("its record has been pruned", func(t *testing.T) {
-		f, hook := began(t)
-		if err := os.Remove(f.path("news", "sessions", "s1")); err != nil {
-			t.Fatal(err)
-		}
-		hook("SessionStart", "resume")
-		if out := hook("UserPromptSubmit", ""); !strings.HasPrefix(out, changed) {
-			t.Errorf("the hook printed %q, want it to count instructions crew can't tell as changed", out)
-		}
-	})
+	// A resumed conversation's record may have been pruned, and a fork's never existed.
+	for _, source := range []string{"resume", "fork"} {
+		t.Run("no record, on a "+source, func(t *testing.T) {
+			f, hook := began(t)
+			if err := os.Remove(f.path("news", "sessions", "s1")); err != nil {
+				t.Fatal(err)
+			}
+			hook("SessionStart", source)
+			if out := hook("UserPromptSubmit", ""); !strings.HasPrefix(out, changed) {
+				t.Errorf("the hook printed %q, want it to count instructions crew can't tell as changed", out)
+			}
+		})
+	}
 }

@@ -183,8 +183,8 @@ func (c *Crew) leadHook(in io.Reader) error {
 	switch input.Source {
 	case "compact":
 		c.tookUpInstructions(input.SessionID, loaded)
-	case "resume":
-		loaded = "" // it runs on older ones, and only its record says which
+	case "resume", "fork":
+		loaded = "" // it runs on those its conversation began with, which only a record says
 	}
 	out += c.leadNews(input.SessionID, proj, loaded, starting, hookOutputCap-utf8.RuneCountInString(out))
 	fmt.Print(out)
