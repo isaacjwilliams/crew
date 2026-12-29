@@ -216,8 +216,6 @@ func TestHandOverDecidesFromTheNewestEvidenceRecord(t *testing.T) {
 	}
 }
 
-// Each hand-over writes the whole PR body, in place of what the PR had: the
-// worker's recorded part, then the Evidence list from the newest records.
 // recordOlderPRBody records text as the task's PR body as an older crew's command
 // did: under its name, with crew's attribution line kept in the text.
 func recordOlderPRBody(t *testing.T, task Task, text string) {
@@ -233,7 +231,9 @@ func recordOlderPRBody(t *testing.T, task Task, text string) {
 	}
 }
 
-// The body here is a record an older crew wrote, which reads as one written today.
+// Each hand-over writes the whole PR body, in place of what the PR had: the
+// worker's recorded part, then the Evidence list from the newest records.
+// The body is recorded as an older crew did.
 func TestHandOverWritesThePRBodyFromTheRecords(t *testing.T) {
 	f, task, sha := prTask(t)
 	if err := cmdUserCheck(f.Crew, []string{testTask, "3", "Only the user can judge the look."}); err != nil {
@@ -734,7 +734,15 @@ func TestHandOverWritesTheBodyInTheRepoShapeUnderRepoConventions(t *testing.T) {
 	if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
 		t.Fatalf("hand-over: %v", err)
 	}
-	want := attribution + "\n\n" + strings.TrimRight(body, "\n") + "\n"
+	records, err := task.Records()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := f.ledgerProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _ := prBody(p, task, records)
 	if got := f.fakes.gh.PRs[0].Body; got != want {
 		t.Errorf("PR body after hand-over = %q, want %q", got, want)
 	}
