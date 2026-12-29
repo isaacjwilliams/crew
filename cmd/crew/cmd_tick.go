@@ -365,8 +365,7 @@ func openCount(t Task) int {
 // dispatchReady dispatches the ready tasks tick dispatches (tickDispatches),
 // across the scope's projects ("" for every one) but the paused ones, highest
 // priority first and then in ledger order. It's the tick's last step, so a goal
-// closed or a dependency merged earlier in the tick counts, and the caps don't count the
-// calls its cleanups stopped. A task waiting on other
+// closed or a dependency merged earlier in the tick counts. A task waiting on other
 // tasks is skipped without running crew dispatch, which saves a process; one that
 // dispatch holds back (exit 4), by a cap say, is left for the next tick.
 // Either way the next task is tried: dependencies are per task, and caps per

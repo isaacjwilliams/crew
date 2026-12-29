@@ -45,8 +45,8 @@ type Caller interface {
 
 // BaseChecked is a step that checks the branch is on its base as it starts.
 // A conflict found there can only send the task back to one of these.
-// Steps that read the whole branch are costly, so they check first: a rebase
-// afterwards replaces the commits, and reading them again is paid for twice.
+// Reading a whole branch is costly, so the check comes first: a rebase after
+// the reading replaces the commits, and reading them again is paid for twice.
 type BaseChecked interface {
 	Step
 	baseChecked()

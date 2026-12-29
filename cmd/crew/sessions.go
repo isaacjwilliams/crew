@@ -1107,8 +1107,8 @@ func readSettings(f string) (*object, error) {
 // environment of Claude Code's daemon, which serves every project at once.
 // CREW_LEAD_FINGERPRINT is set empty for the same reason: a daemon a lead's own
 // shell started would hand every session the lead's (see crew lead --hook). A
-// background session doesn't get the home's bin/ that claudeEnv puts on PATH: a
-// settings env can't add to PATH.
+// background session finds crew only if whatever started the daemon had crew
+// first on its PATH: a settings env can't add to PATH.
 func (c *Crew) sessionSettings(settings *object, p *Project) string {
 	env := settings.child("env")
 	env.set("CREW_PROJECT", p.Name)

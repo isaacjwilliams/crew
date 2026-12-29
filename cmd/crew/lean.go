@@ -118,12 +118,12 @@ func countedSettings(settings *object, role string, keep keepList) *object {
 // It only adds (addOnly): a value settings already has wins, and a list or map
 // settings already has gains these entries.
 //
-// To trim a role's session, don't use Claude Code's broader switches, which turn
-// off too much.
-// disableBundledSkills also drops /simplify and /security-review.
-// --strict-mcp-config drops the repo's and the project's servers.
-// --setting-sources drops the user's model and effort. syncClaudeAiSkills: false
-// moves the synced skills away.
+// To trim a role's session, don't use Claude Code's broader switches,
+// which turn off too much: disableBundledSkills also drops /simplify and
+// /security-review, --strict-mcp-config drops the repo's servers (and a
+// lead's projects' servers), --setting-sources drops the user's model
+// and effort, and syncClaudeAiSkills: false moves the synced skills
+// away.
 func turnOffUnused(settings *object, role string, keep keepList, yours yourSetup) *object {
 	lean := newObject()
 

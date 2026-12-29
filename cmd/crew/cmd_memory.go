@@ -5,8 +5,8 @@ package main
 // approved by the user, in projects/<p>/memory.md. Agents suggest facts with
 // crew remember, as records beside memory-suggestions.md. The lead moves the
 // ones the user approves into memory.md and settles each with crew keep or crew
-// decline. Claude's auto memory can't do this. It's kept
-// per repository, the lead runs outside them all, and nobody reviews it.
+// decline. Claude's auto memory can't do this. It's kept per repository,
+// the lead runs outside them all, and nobody reviews it.
 //
 // A hook loads the memory. An agent might not obey a launch prompt that says to
 // load it, and a resumed session would keep an old copy passed as its system
