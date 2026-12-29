@@ -46,7 +46,7 @@ func TestWhatARunStartedEndsWithIt(t *testing.T) {
 		name string
 		// sh runs the stand-in, given as "$1".
 		sh string
-		// stop is what gets killed: the stand-in, or the sh that started it.
+		// stopOwner kills the sh that started the stand-in, not the stand-in.
 		stopOwner bool
 	}{
 		{"the run is killed", `exec "$1"`, false},
