@@ -310,7 +310,7 @@ func begin(cmd *exec.Cmd, l limit, group *proc.Group) (*call, error) {
 	// credential helper or an ssh-agent, or the call fails at once. With
 	// GIT_TERMINAL_PROMPT=0, git says so plainly, rather than that it can't
 	// find a terminal. An empty GIT_ASKPASS overrides core.askPass and
-	// SSH_ASKPASS for git; SSH_ASKPASS_REQUIRE=never is ssh's own.
+	// SSH_ASKPASS for git; SSH_ASKPASS_REQUIRE=never is OpenSSH 8.4's and up.
 	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS_REQUIRE=never")
 	out, err := copyOutput(cmd)
 	if err != nil {
