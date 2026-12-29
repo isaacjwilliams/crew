@@ -153,3 +153,22 @@ func TestAnOpenViewShowsAnEditThatLeavesTheFilesTimeAndSize(t *testing.T) {
 		t.Errorf("the view doesn't show the second edit:\n%s", after)
 	}
 }
+
+// A view left open costs little only if each report doesn't read the whole ledger again.
+// With its files unreadable, only one that kept what they held says the same.
+func TestAnOpenViewDoesntReadAnUnchangedFileAgain(t *testing.T) {
+	f, waiting := viewLedger(t)
+	next := Task{Doc{f.path("projects", "p", "tasks", "002-next.md")}}
+	opened(t, next, Question{Kind: QuestionWorker, Asker: "worker", For: "user", Text: "Which way?"})
+	settled(t, f.Crew)
+	shows := openView(t, f.Crew)
+	before := shows()
+	for _, p := range []string{waiting.Path, waiting.RecordsPath(), next.Path, next.RecordsPath()} {
+		if err := os.Chmod(p, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if after := shows(); after != before {
+		t.Errorf("once it can't read the files again, the view says:\n%s\nwant what it said before:\n%s", after, before)
+	}
+}
