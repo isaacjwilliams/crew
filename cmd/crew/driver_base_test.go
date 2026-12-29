@@ -805,6 +805,8 @@ func TestBaseCheckSendsAHardRebaseToBeSettled(t *testing.T) {
 			gitRepo{t, f.worktree()}.git("switch", "-q", "-c", "elsewhere")
 		}, offItsBranch, []baseCheckWay{prAnswered}},
 		"a change made in a merge": {func(t *testing.T, f testCrew) { f.changeInAMerge(t) }, workChanged, []baseCheckWay{prAnswered}},
+		"git": {func(t *testing.T, f testCrew) { gitHook(t, f.repo, "pre-rebase", "exit 1") },
+			stoppedByGit + ": error: The pre-rebase hook refused to rebase", []baseCheckWay{prAnswered}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			eachWay(t, c.ways, func(t *testing.T, withPR, answering bool) {
@@ -826,6 +828,45 @@ func TestBaseCheckSendsAHardRebaseToBeSettled(t *testing.T) {
 				}
 				f.wantPR(t, parentBranch)
 			})
+		})
+	}
+}
+
+// A rebase that fails with nothing for a call to settle stops the driver. The restack
+// ends when the branch is as it was, and stays open for the next driver to settle when
+// crew couldn't put the worktree back on it, or move it.
+func TestBaseCheckStopsWhenItsRebaseFails(t *testing.T) {
+	const lockIndex = `: >"$(git rev-parse --git-dir)/index.lock"`
+	for name, c := range map[string]struct {
+		hook, script string
+		says         string
+		open         bool
+	}{
+		"git won't leave the branch": {"post-checkout", "git symbolic-ref HEAD refs/heads/" + testBranch,
+			"can't restack " + testTask + ": git switch --detach failed in ", false},
+		"git won't check the branch out again": {"pre-rebase", lockIndex + "; exit 1",
+			"crew's rebase of " + testBranch + " stopped, and crew couldn't check the branch out again: read git status in ", true},
+		"git won't move the branch to the rebase": {"post-rewrite", lockIndex,
+			"rebased " + testTask + ", but couldn't move " + testBranch + " here to ", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task := baseCheckedTask(t, true)
+			parentGetsCommits(t, f)
+			before, baseSHA := f.originsBranch(t), task.Get("base_sha")
+			here := gitRepo{t, f.repo}.git("rev-parse", testBranch)
+			gitHook(t, f.repo, c.hook, c.script)
+
+			a := watched(t)
+			err := f.driveWith(f.enter(t, task, worker.Observing{}), a)
+			if err == nil || !strings.Contains(err.Error(), c.says) || len(a.started) != 0 {
+				t.Errorf("the driver says %v, after %d call(s); want %q in it, and none", err, len(a.started), c.says)
+			}
+			if open := task.restacking(); open != c.open {
+				t.Errorf("the restack is open: %v, want %v", open, c.open)
+			}
+			if now := (gitRepo{t, f.repo}).git("rev-parse", testBranch); now != here || f.originsBranch(t) != before || task.Get("base_sha") != baseSHA {
+				t.Errorf("the branch is at %s here and %s on origin, with base_sha %s; want all as they were", now, f.originsBranch(t), task.Get("base_sha"))
+			}
 		})
 	}
 }
