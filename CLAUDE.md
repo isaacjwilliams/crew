@@ -101,6 +101,10 @@ CI runs every suite on each pull request and push to `main` (see `tests/README.m
   - A retarget with nothing to rebase the driver makes itself, with `gh pr edit --base` and no session. One GitHub refuses waits, and each later tick's driver tries it again.
 - **Worktrees** are created and removed only in `worktreeCreate`/`worktreeRemove` (`worktree.go`), for both `WORKTREE_TOOL` values (`git`, `worktrunk`). Never pass `--yes` to `wt`: unapproved repo hooks must stop the dispatch.
   - What workers may do on GitHub is spelled out in `implementer.md` ("On GitHub, you may do exactly this"). Keep it, the `allow`/`deny` rules in `worker-settings.json`, and `tests/guard.sh` in agreement.
+- **The leads' instructions** are a core, `agents/lead.md` or `agents/goal-lead.md`, and a file in `procedures/` for each piece of work, which they print with `crew procedure`.
+  - The core holds what applies with nothing to set it off: the hard rules, how to talk to the user, and the table that says which procedure to load when. What applies only to one piece of work goes in its procedure.
+  - A procedure goal leads use goes in `procedures/shared/`, and any other in `procedures/` itself. A new one needs a row in the table of each core that uses it; `TestProfilesNameProceduresThatPrintWhole` checks the tables against the files.
+  - What a brief must hold and what a gate may say goes only in `procedures/shared/brief-standard.md`, which the brief reviewer loads too.
 - **Agent profiles** stay project-agnostic.
   - Project conventions belong in each target repo's `AGENTS.md`; the user's personal taste belongs in their `~/.claude/CLAUDE.md`.
   - Frontmatter field names are exact and camelCase (`disallowedTools`, `initialPrompt`, …). Unknown fields are silently ignored, so check the subagent docs.
