@@ -36,7 +36,7 @@ var taskStatusMeans = map[Status]string{
 	Working:            "its worker is on it",
 	NeedsInput:         "waits on an answer, or was stopped",
 	PROpen:             "its PR waits for your review",
-	AddressingFeedback: "a review round, red CI or a conflict",
+	AddressingFeedback: "a review round, red CI, a conflict or a\nmoved base",
 	Reported:           "a spike's report waits to be read, then\ncrew dismiss",
 	Merged:             "its PR merged, or work with no PR finished",
 	Done:               "a spike whose report was read",

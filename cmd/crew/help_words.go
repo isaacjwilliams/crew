@@ -62,6 +62,7 @@ func init() {
 	addWord(helpKeys, "depends_on", "IDs of tasks to merge first, or spikes to\nbe done; <project>/<id> in another project")
 	addWord(helpKeys, "go_ahead", "see crew set")
 	addWord(helpKeys, "base", "the branch the task starts from and its PR\ntargets. Set it to move a stacked task, to\nmain if its parent is abandoned: crew tick\ndoes the rest")
+	addWord(helpKeys, "task", "a proposal's: the task that took up its\nwork")
 	addWord(helpKeys, "size", "a proposal's: S, M or L")
 	addWord(helpKeys, "revisit_when", "a proposal's: when it's worth acting on")
 }
