@@ -19,10 +19,10 @@ import (
 
 // A lastTries is what came of the driver's last tries at what needs origin, the
 // evidence repo, GitHub or CI. The driver keeps it on this machine, beside the
-// task's drive.log. Each half is zero once a try works.
+// task's drive.log.
 type lastTries struct {
 	Step stepTry   // the work of the task's step
-	Push failedTry // bringing the branch level with origin
+	Push failedTry // bringing the branch level with origin, zero once a try works
 }
 
 // A stepTry is a step's work that had to wait. It holds only while AtRecord is still
@@ -60,10 +60,11 @@ func (d driver) keepTry(change func(*lastTries)) {
 }
 
 // keepStepTry keeps what the step's work waits on outside this machine, going by the
-// error it ended in. That's nothing when it worked, or failed for a reason here. When
-// something held the driver back from the work, the last try still stands.
+// error it failed with: nothing, when that's a fault here. Until the work fails again,
+// the last try stands. So it does when something held the driver back, or when the driver
+// did something else first. Work that's done moves the task on, which ends the try (stepTry).
 func (d driver) keepStepTry(err error) {
-	if _, held := errors.AsType[heldBack](err); held {
+	if _, held := errors.AsType[heldBack](err); held || err == nil {
 		return
 	}
 	var step stepTry

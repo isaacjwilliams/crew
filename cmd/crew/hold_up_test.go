@@ -112,7 +112,7 @@ func TestALongWaitIsToldOnce(t *testing.T) {
 	driver{Crew: f.Crew, task: other}.keepStepTry(gitHubWait("HTTP 401: Bad credentials"))
 	f.wantHoldUpTold(t, nil, held+", 002-other waits on GitHub "+sinceAgo(pastBound)+"; 002-other's last try", "said: HTTP 401: Bad credentials")
 
-	driver{Crew: f.Crew, task: other}.keepStepTry(nil)
+	f.enter(t, other, worker.WithUser{})
 	f.reconnect(wt)
 	drive()
 	f.wantHoldUpTold(t, nil)
