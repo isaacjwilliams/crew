@@ -18,6 +18,13 @@ const (
 // risks are the tiers, cheapest look first.
 var risks = []Risk{RiskLow, RiskMedium, RiskHigh}
 
+// riskMeans is when a task gets each tier, which crew help says after its look.
+var riskMeans = map[Risk]string{
+	RiskLow:    "no new structure: docs, copy, tests, a fix\ninside existing code",
+	RiskMedium: "adds or changes structure",
+	RiskHigh:   "touches a sensitive path, or can't be undone:\na migration, public API, dependency or\ndesign principle",
+}
+
 func (r Risk) Valid() bool { return slices.Contains(risks, r) }
 
 // Look is what the tier asks of the user before they merge. A task without a

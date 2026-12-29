@@ -41,6 +41,14 @@ const (
 	helpReading
 	helpMCP
 	helpOther
+	// The words crew's ledger uses (help_words.go).
+	helpTaskStatuses
+	helpGoalStatuses
+	helpProposalStatuses
+	helpKinds
+	helpRisks
+	helpMissedBy
+	helpKeys
 )
 
 var helpHeadings = [...]string{
@@ -52,6 +60,14 @@ var helpHeadings = [...]string{
 	helpReading: "Reading the ledger  (with no type word, the argument is a task, as for any TASK)",
 	helpMCP:     "MCP servers  (a project's own, from projects/<p>/mcp.json)",
 	helpOther:   "Other",
+
+	helpTaskStatuses:     "Task statuses",
+	helpGoalStatuses:     "Goal statuses",
+	helpProposalStatuses: "Proposal statuses",
+	helpKinds:            "Task kinds",
+	helpRisks:            "Risk tiers  (the look a PR needs; set at intake, raised by crew)",
+	helpMissedBy:         "missed_by  (the check that should have caught a fix's defect)",
+	helpKeys:             "Keys you or a lead set with crew set",
 }
 
 // helpEntry is one usage of a command in crew help, and what it does. A
