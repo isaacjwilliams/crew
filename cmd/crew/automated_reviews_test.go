@@ -265,11 +265,11 @@ func reviewFacts(reviews []AutomatedReview) []string {
 // recordedOf reads the task's reviews from its records.
 func recordedOf(t *testing.T, task Task) []AutomatedReview {
 	t.Helper()
-	records, err := task.Records()
+	reviews, err := task.AutomatedReviews()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return recordedReviews(records)
+	return reviews
 }
 
 // decidedReviews are reviewedReviews once the user decided two of the findings

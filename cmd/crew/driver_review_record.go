@@ -40,7 +40,8 @@ func (d driver) recordReview(step worker.Reviewing, reviewed worker.Reviewed) er
 		if newest := newestReview(records); newest != nil {
 			review.Number = newest.AutomatedReview().Number + 1
 			if !newest.whole() {
-				// It was recorded only partway, so it never counted.
+				// The driver records a review whole, but an older one may have been
+				// recorded only partway. It never counted.
 				review.Number, review.Replaces = newest.AutomatedReview().Number, newest.ID
 			}
 		}
