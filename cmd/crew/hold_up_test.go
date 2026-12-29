@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -140,32 +139,37 @@ func TestALongWaitOnGitHubHoldsUp(t *testing.T) {
 	}
 }
 
-// Old commits that origin lacks hold up a project only when origin doesn't take them,
-// which it isn't asked to while a call runs: then what counts is whether it answers.
+// Old commits that origin lacks hold up a project only when origin doesn't take them. It
+// isn't asked to while a call runs: then it has to answer, and to have refused no push.
 func TestLongUnpushedWorkHoldsUp(t *testing.T) {
 	for name, c := range map[string]struct {
 		age  time.Duration
 		does func(t *testing.T, f testCrew, task Task, wt gitRepo)
-		held bool
+		said string // what the last try said, "" when nothing is held up
 	}{
 		"origin gone": {pastBound, func(t *testing.T, f testCrew, task Task, wt gitRepo) {
 			cutOff(wt)
 			f.enter(t, task, worker.WithUser{})
 			f.driveOn(t, task)
-		}, true},
+		}, "fatal: "},
 		"origin gone, the commits recent": {underBound, func(t *testing.T, f testCrew, task Task, wt gitRepo) {
 			cutOff(wt)
 			f.enter(t, task, worker.WithUser{})
 			f.driveOn(t, task)
-		}, false},
+		}, ""},
 		"a call running, origin gone": {pastBound, func(t *testing.T, f testCrew, task Task, wt gitRepo) {
 			cutOff(wt)
 			runsACall(t, f.Crew, task, worker.Implementing{})
-		}, true},
+		}, "fatal: "},
 		"a call running, origin answering": {pastBound, func(t *testing.T, f testCrew, task Task, _ gitRepo) {
 			runsACall(t, f.Crew, task, worker.Implementing{})
-			driver{Crew: f.Crew, task: task}.keepPushTry(errors.New("origin was gone before the call"))
-		}, false},
+		}, ""},
+		"a call running, origin answering but refusing pushes": {pastBound, func(t *testing.T, f testCrew, task Task, _ gitRepo) {
+			f.refusePushes(t)
+			f.enter(t, task, worker.WithUser{})
+			f.driveOn(t, task)
+			runsACall(t, f.Crew, task, worker.Implementing{})
+		}, "pushes are paused"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
@@ -174,11 +178,11 @@ func TestLongUnpushedWorkHoldsUp(t *testing.T) {
 			commitAgo(t, wt, c.age, "a.txt")
 			c.does(t, f, task, wt)
 			held, want := f.heldUp(t), ""
-			if c.held {
-				want = testTask + " has 1 commit only on this machine " + sinceAgo(c.age) + "; " + testTask + "'s last try said: fatal: "
+			if c.said != "" {
+				want = testTask + " has 1 commit only on this machine " + sinceAgo(c.age) + "; " + testTask + "'s last try said: "
 			}
-			if !strings.Contains(held, want) || (held != "") != c.held {
-				t.Errorf("the project is %q, want %q in it", held, want)
+			if !strings.Contains(held, want) || !strings.Contains(held, c.said) || (held != "") != (c.said != "") {
+				t.Errorf("the project is %q, want %q and %q in it", held, want, c.said)
 			}
 		})
 	}
