@@ -489,7 +489,7 @@ func mergePushedHere(wt, branch, commit string) bool {
 		gitOK(wt, "rev-parse", "--verify", "--quiet", commit+"^2")
 }
 
-// evidenceOnOrigin has the evidence repo hold every commit of crew's clone of it, so a
+// evidenceOnOrigin sends the evidence repo every unsent commit in crew's clone of it, so a
 // link on the PR opens. Only the steps that put links there wait for that: crew tick sends
 // the commits whatever step a task is in (tickEvidence).
 func (d driver) evidenceOnOrigin() error {

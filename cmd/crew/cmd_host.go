@@ -269,8 +269,8 @@ func (c *Crew) hostDown(force bool) error {
 }
 
 // refuseUnpushed fails, unless force, if a task has commits here that the next host wouldn't
-// get from origin, a spike's aside, or if a project's evidence clone has commits its repo
-// lacks. It goes by origin's branches, and the evidence repo's, as last fetched.
+// get from origin, a spike's aside, or if a project's evidence clone has unsent commits. It
+// goes by origin's branches, and the evidence repo's, as last fetched.
 func (c *Crew) refuseUnpushed(force bool) error {
 	if force {
 		return nil

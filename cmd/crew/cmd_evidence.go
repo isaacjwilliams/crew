@@ -190,8 +190,8 @@ func (c *Crew) reachEvidenceRepo(p *Project) (talk *evidenceTalk, outOfReach, er
 
 // commitEvidence copies files into dir/ of p's evidence clone, each under its name in
 // names, in one commit. It returns the commit that has them, which is what links pin to.
-// It starts from the evidence repo's default branch as last fetched, or, while the repo
-// lacks commits of the clone's, from those.
+// It starts from the evidence repo's default branch as last fetched, or, while the clone
+// has unsent commits, from those.
 func (c *Crew) commitEvidence(p *Project, dir string, files, names []string) (string, error) {
 	lock, err := c.evidenceLock(p.Name)
 	if err != nil {

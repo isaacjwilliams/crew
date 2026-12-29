@@ -46,11 +46,11 @@ func unsentEvidence(clone string) (bool, error) {
 		return false, nil // git would look for a repo in the folders above
 	}
 	// A glob, since git takes one that matches no ref: there's none before the first fetch.
-	lacks, err := git(clone, "rev-list", "-n1", "--branches", "--not", "--remotes=origin", "--glob="+sentRef+"*")
+	unsent, err := git(clone, "rev-list", "-n1", "--branches", "--not", "--remotes=origin", "--glob="+sentRef+"*")
 	if err != nil {
 		return false, fail("crew can't tell whether %s holds evidence that its repo doesn't have: %v", clone, err)
 	}
-	return lacks != "", nil
+	return unsent != "", nil
 }
 
 // clonesRepo says whether clone is a clone of remote. It compares the URL as written,
@@ -69,12 +69,12 @@ func clonedFrom(clone string) string {
 // repo is back gets through, whatever hung before it.
 const evidencePushTime = 5 * time.Minute
 
-// pushEvidence brings the evidence repo every commit p's clone of it holds, whichever task
-// they're of. That's the repo the clone came from: after EVIDENCE_REPO changes it's the old
-// one, until crew evidence puts a clone of the new one there. It asks the repo nothing when
-// there's nothing to push. It lets another command go on talking to the repo for up to
-// lockWait, and then talks to it for about as long as within. It fails with a wait when the
-// repo is out of reach, busy or refuses the push.
+// pushEvidence brings the evidence repo every unsent commit in p's clone of it, whichever
+// task they're of. That's the repo the clone came from: after EVIDENCE_REPO changes it's
+// the old one, until crew evidence puts a clone of the new one there. It asks the repo
+// nothing when there's nothing to push. It lets another command go on talking to the repo
+// for up to lockWait, and then talks to it for about as long as within. It fails with a
+// wait when the repo is out of reach, busy or refuses the push.
 func (c *Crew) pushEvidence(p *Project, lockWait, within time.Duration) error {
 	clone := evidenceClone(p)
 	if unsent, err := unsentEvidence(clone); err != nil || !unsent {
@@ -159,11 +159,11 @@ func (t *evidenceTalk) fetch() error {
 	return fail("couldn't find the default branch of the evidence repo %s; try again", clonedFrom(t.clone))
 }
 
-// markSent keeps a ref at the commit clone's branch is at, unless the evidence repo lacks
-// any of the clone's. crew runs it before each fetch, since what a fetch finds gone from the
-// repo was taken out of it, to remove a secret say. With the ref, that never counts as
-// unsent, so crew doesn't push it back. It reads the commit first: one that crew evidence
-// adds meanwhile stays unsent.
+// markSent keeps a ref at the commit clone's branch is at, unless the clone has unsent
+// commits. crew runs it before each fetch, since what a fetch finds gone from the repo was
+// taken out of it, to remove a secret say. With the ref, that never counts as unsent, so
+// crew doesn't push it back. It reads the commit first: one that crew evidence adds
+// meanwhile stays unsent.
 func markSent(clone string) error {
 	at, _ := git(clone, "rev-parse", "-q", "--verify", "HEAD")
 	if unsent, err := unsentEvidence(clone); err != nil || unsent || at == "" {
@@ -175,8 +175,8 @@ func markSent(clone string) error {
 	return nil
 }
 
-// fetchAndSend brings the evidence repo every commit the clone holds, starting from the repo's
-// branches as they are now.
+// fetchAndSend brings the evidence repo every unsent commit in the clone, starting from the
+// repo's branches as they are now.
 func (t *evidenceTalk) fetchAndSend() error {
 	if err := t.fetch(); err != nil {
 		return err
@@ -184,8 +184,8 @@ func (t *evidenceTalk) fetchAndSend() error {
 	return t.send()
 }
 
-// send pushes the clone's commits to the evidence repo's default branch, until it holds
-// them all: the ones made meanwhile too. When someone else's commits got there first, it
+// send pushes the clone's unsent commits to the evidence repo's default branch, until none
+// is left: the ones made meanwhile too. When someone else's commits got there first, it
 // merges them in, and tries up to five times, like pushLedger. Call it after fetch.
 func (t *evidenceTalk) send() error {
 	for tries := 0; ; tries++ {

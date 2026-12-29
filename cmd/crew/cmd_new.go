@@ -575,8 +575,8 @@ func cmdCheckBase(c *Crew, args []string) error {
 // and automated review has run, while it's on for the task. At the first
 // hand-over, the branch and the PR are also where the task belongs
 // (refuseOffBase), and the automated review read the branch's own commits as
-// they are now (staleReview). It reads the branch and the PR first, and sends the
-// evidence repo what it lacks, before crew hand-over takes the lock, so a slow
+// they are now (staleReview). It reads the branch and the PR first, and sends
+// unsent evidence to its repo, before crew hand-over takes the lock, so a slow
 // network doesn't hold up other crew commands. Once nothing refuses, crew
 // hand-over writes the PR body (prBodyFor).
 func handOverPR(c *Crew, t Task) (func() error, error) {
