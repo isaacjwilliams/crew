@@ -13,8 +13,10 @@ package main
 //	news/sessions/<id>  what a lead's session has been told
 //	news/owed/<id>      the news of a move a task's driver is putting on
 //	                    record, until it's told (oweNews)
+//	news/held-up/<p>    what keeps project p's work from origin or GitHub, as
+//	                    the last tick found it (holdUp), as JSON
 //
-// Each file has a line per item, its fields separated by tabs: the day files
+// Each other file has a line per item, its fields separated by tabs: the day files
 // start with the time, then the project, then the text; the others start with
 // the project. A session's file has the time it last read the news on its
 // first line. An owed file is named for the move's record, and its one line has
@@ -55,12 +57,14 @@ func (c *Crew) lockNews() (*os.File, error) {
 	return flock(c.path(".crew-news.lock"), 10*time.Second, time.Sleep)
 }
 
-// recordNews adds a line to today's news. News is never worth failing a
-// command for, so a line that can't be written is only warned of.
-func (c *Crew) recordNews(project, text string) {
-	if err := c.addNews(project, text); err != nil {
+// recordNews adds a line to today's news, and says whether it did. News is never
+// worth failing a command for, so a line that can't be written is only warned of.
+func (c *Crew) recordNews(project, text string) (recorded bool) {
+	err := c.addNews(project, text)
+	if err != nil {
 		warn("couldn't record news: %v", err)
 	}
+	return err == nil
 }
 
 // addNews is recordNews for a caller that does something about a line it
@@ -171,10 +175,11 @@ type tickNews struct {
 	held  []newsItem
 }
 
-func (n *tickNews) did(project, format string, a ...any) {
+// did tells of what the tick did, and says whether the leads will hear of it.
+func (n *tickNews) did(project, format string, a ...any) (recorded bool) {
 	line := fmt.Sprintf(format, a...)
 	fmt.Println(line)
-	n.c.recordNews(project, line)
+	return n.c.recordNews(project, line)
 }
 
 func (n *tickNews) heldBack(project, format string, a ...any) {

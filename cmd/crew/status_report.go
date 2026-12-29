@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
 // statusReport is everything crew status shows.
@@ -59,6 +61,7 @@ type projectReport struct {
 	LimitsErr       error // why crew can't tell whether a usage limit holds it, if it can't
 	Workers         slots // against this project's MAX_WORKERS
 	WorkersErr      error
+	HeldUp          string // what keeps its work from origin or GitHub, as crew tick last found it (holdUp)
 	Goals           []goalReport
 	Rows            []taskRow // the tasks outside a goal, folded drafts included
 	OpenProposals   int
@@ -264,7 +267,7 @@ func buildReport(c *Crew, inScope []string, o others, doneToo bool, reads status
 	if len(inScope) == 0 {
 		return r
 	}
-	s := statusView{Crew: c, doneToo: doneToo, reads: reads}
+	s := statusView{Crew: c, doneToo: doneToo, reads: reads, elsewhere: r.ReadOnlyOn != ""}
 	s.waitedBy = s.waitedFromElsewhere()
 	if l := reads.sessions; l != nil {
 		r.LeadsErr = l.err
@@ -324,9 +327,11 @@ func (t tickRead) health() wording {
 // why its PR needs a retarget, when it does. Git's answer holds only for the
 // place in its stack the task had when git was asked. refused is why git
 // refused crew's push of the restack, when that holds it up (refusedRestack).
+// onlyHere is what the task's branch holds that origin lacks.
 type branchRead struct {
 	restack, retarget, refused string
 	on                         stackPlace
+	onlyHere                   localWork
 }
 
 // restackNote says the restack the task needs, and what holds it up when git
@@ -358,8 +363,8 @@ func (idx Branches) placeOf(t Task) stackPlace {
 type branchReads map[string]branchRead
 
 // readBranches asks git about the branches of the tasks in flight in the
-// projects, in each project's clone here. Only a stacked task, or one whose PR
-// is off its base, runs git. A project with no clone here has nothing to say.
+// projects, in each project's clone here. It asks origin nothing. A project with
+// no clone here has nothing to say.
 func (c *Crew) readBranches(projects []string) branchReads {
 	reads := branchReads{}
 	for _, name := range projects {
@@ -378,6 +383,7 @@ func (c *Crew) readBranches(projects []string) branchReads {
 				if run, refused := refusedRestack(t, repo); b.restack != "" && refused {
 					b.refused = refusal(run.said)
 				}
+				b.onlyHere = workOnlyHere(repo, t, t.Branch())
 			}
 			reads[t.Path] = b
 		}
@@ -394,6 +400,8 @@ type statusView struct {
 	calls   taskCalls
 	running int         // the calls running across the crew, counted once
 	reads   statusReads // project picks out its own PRs as prs
+	// elsewhere: another machine runs the crew, so what's only on that one can't be known.
+	elsewhere bool
 	// waitedBy are notes on tasks, by file, naming the tasks in other projects
 	// that wait on them (waitedFromElsewhere).
 	waitedBy map[string][]wording
@@ -462,6 +470,9 @@ func (s *statusView) project(name string) projectReport {
 	s.settings, s.prs = s.settingsOf(name), s.reads.prs[name]
 	if p, err := s.ledgerProject(name); err == nil {
 		r.Paused = p.Paused()
+	}
+	if !s.elsewhere {
+		r.HeldUp = s.holdUp(name)
 	}
 	// A project's own MAX_WORKERS may not be the crew's.
 	r.Workers, r.WorkersErr = workerSlots(s.settings, s.running)
@@ -861,7 +872,35 @@ func (s *statusView) notes(t Task) []wording {
 		}
 		notes = append(notes, goAheadNotes(t)...)
 	}
-	return slices.Concat(stepNote(t), notes, s.waitedBy[t.Path], nowNote(t))
+	return slices.Concat(stepNote(t), s.outsideNotes(t), notes, s.waitedBy[t.Path], nowNote(t))
+}
+
+// outsideNotes say what the task waits on outside this machine, and which of its
+// commits are only here. While its driver is at work in a step crew runs itself, the
+// task isn't waiting. On a machine that doesn't run the crew, they say nothing.
+func (s *statusView) outsideNotes(t Task) []wording {
+	if s.elsewhere {
+		return nil
+	}
+	var notes []wording
+	if w := s.waitsOutside(t); w != (outsideWait{}) && !s.crewWorksOn(t) {
+		notes = append(notes, same(w.String()))
+	}
+	if w := s.reads.branches[t.Path].onlyHere; w.commits > 0 {
+		notes = append(notes, same(w.String()))
+	}
+	return notes
+}
+
+// crewWorksOn says whether t's driver is at work now in a step that makes no call, or may
+// be when crew can't tell. In a step that makes calls, a call at work is open on record;
+// a driver there with none open tries again what the task waits on.
+func (s *statusView) crewWorksOn(t Task) bool {
+	if _, calls := t.stepStatus().step.(worker.Caller); calls {
+		return false
+	}
+	runs, err := s.driverRuns(t)
+	return err != nil || runs
 }
 
 // waitedFromElsewhere are notes on tasks, by file, naming the tasks in other

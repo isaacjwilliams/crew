@@ -144,6 +144,7 @@ func (d driver) takeSteps() (waitsOn string, err error) {
 				continue
 			}
 		}
+		d.keepStepTry(err)
 		if w, waits := onlyWaits(err); waits {
 			d.noteWait(p.step.Name()+" waits on "+w.on, err)
 			return w.on, nil
@@ -191,7 +192,7 @@ func (d driver) advance(at taskPlace) (rests bool, err error) {
 		return false, err
 	}
 	if held := d.whatHolds(p, at, next); held != nil {
-		return false, held
+		return false, heldBack{held}
 	}
 	d.noteWait("the move to the task's base waits", next.baseWait)
 	switch next.kind {

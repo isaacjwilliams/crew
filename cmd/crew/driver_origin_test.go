@@ -597,7 +597,7 @@ func listsPRs(d driver) error {
 
 const cantRunReviewing = "crew can't run " + testTask + "'s step reviewing yet"
 
-// A step's work that needs origin or GitHub, when git or gh fails, makes no
+// A step's work that needs origin, the evidence repo or GitHub, when git or gh fails, makes no
 // move: its call's end, with the result, is committed on its own, and what git
 // or gh said goes in drive.log. A wait is nobody's failure: however many
 // drivers find it, none refuses the return or makes another call. Once git and
@@ -609,6 +609,7 @@ func TestStepWorkWaitsOnOrigin(t *testing.T) {
 	for name, c := range map[string]struct {
 		work  func(driver) error
 		ready func(t *testing.T, f testCrew, wt gitRepo) (putRight func())
+		on    string
 		says  string // in drive.log, what git or gh said
 	}{
 		"git can't reach origin": {
@@ -617,11 +618,13 @@ func TestStepWorkWaitsOnOrigin(t *testing.T) {
 				cutOff(wt)
 				return func() { f.reconnect(wt) }
 			},
+			on:   "origin",
 			says: "gone",
 		},
 		"origin refuses the push": {
 			work:  driver.branchOnOrigin,
 			ready: func(t *testing.T, f testCrew, _ gitRepo) func() { return f.refusePushes(t) },
+			on:    "origin",
 			says:  "pushes are paused",
 		},
 		"gh can't reach GitHub": {
@@ -630,6 +633,7 @@ func TestStepWorkWaitsOnOrigin(t *testing.T) {
 				f.fakes.gh.Down = true
 				return func() { f.fakes.gh.Down = false }
 			},
+			on:   "GitHub",
 			says: "error connecting to api.github.com",
 		},
 		"someone else merged the base into the branch": {
@@ -642,6 +646,7 @@ func TestStepWorkWaitsOnOrigin(t *testing.T) {
 					wt.git("merge", "-q", "--no-edit", "origin/"+testBranch)
 				}
 			},
+			on:   "a person",
 			says: "a commit the branch here never held",
 		},
 		"the evidence repo out of reach": {
@@ -652,6 +657,7 @@ func TestStepWorkWaitsOnOrigin(t *testing.T) {
 				cutOff(clone)
 				return func() { clone.git("remote", "set-url", "origin", remote) }
 			},
+			on:   "the evidence repo",
 			says: "gone",
 		},
 	} {
@@ -677,7 +683,7 @@ func TestStepWorkWaitsOnOrigin(t *testing.T) {
 			if end := records[len(records)-1].CallEnded(); end == nil || end.Outcome != callReturned || string(end.Result) != prText {
 				t.Errorf("the call's end is %+v, want it returned, with its result", records[len(records)-1])
 			}
-			if log := f.driveLog(t); !strings.Contains(log, "opening-pr waits on origin or GitHub: ") || !strings.Contains(log, c.says) {
+			if log := f.driveLog(t); !strings.Contains(log, "opening-pr waits on "+c.on+": ") || !strings.Contains(log, c.says) {
 				t.Errorf("drive.log holds\n%s\nwant opening-pr's wait, with %q in it", log, c.says)
 			}
 

@@ -507,7 +507,7 @@ func TestTakingThePiecesWaitsForGitHub(t *testing.T) {
 		return taking("6")()
 	})
 	f.driveTurns(t, task, a)
-	wantHolds(t, "drive.log", f.driveLog(t), "answering waits on origin or GitHub")
+	wantHolds(t, "drive.log", f.driveLog(t), "answering waits on GitHub")
 	if asks := openPieces(t, task); len(asks) > 0 {
 		t.Errorf("crew asks the lead %q before GitHub can be reached", asks)
 	}

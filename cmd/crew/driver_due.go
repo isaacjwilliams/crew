@@ -148,6 +148,12 @@ func (d driver) whatHolds(p *Project, at taskPlace, next driverWork) error {
 	return nil
 }
 
+// heldBack is what whatHolds gave when it kept the driver from trying its next work. What an
+// earlier try waited on then still stands.
+type heldBack struct{ error }
+
+func (h heldBack) Unwrap() error { return h.error }
+
 // stoppedOrPaused is the wait for a stop of the task at at, or for a pause of its
 // project p. It's nil when there's neither.
 func stoppedOrPaused(p *Project, at taskPlace) error {

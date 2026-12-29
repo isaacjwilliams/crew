@@ -87,7 +87,7 @@ func (c *Crew) pushEvidence(p *Project, lockWait, within time.Duration) error {
 	defer talk.end()
 	err = talk.fetchAndSend()
 	if _, waits := onlyWaits(err); waits && !clonesRepo(clone, p.EvidenceRepo()) {
-		return originWait(fmt.Sprintf("%v\n%s", err, pastOldRepo(clone)))
+		return evidenceRepoWait(fmt.Sprintf("%v\n%s", err, pastOldRepo(clone)))
 	}
 	return err
 }
@@ -112,7 +112,7 @@ type evidenceTalk struct {
 func (c *Crew) talkToEvidenceRepo(p *Project, lockWait, within time.Duration) (*evidenceTalk, error) {
 	lock, err := flock(c.path(".crew-evidence-"+p.Name+".remote.lock"), lockWait, c.tools.sleep)
 	if errors.Is(err, errLocked) {
-		return nil, originWait(fmt.Sprintf("another crew command is still waiting for %s's evidence repo", p.Name))
+		return nil, evidenceRepoWait(fmt.Sprintf("another crew command is still waiting for %s's evidence repo", p.Name))
 	} else if err != nil {
 		return nil, err
 	}
@@ -137,24 +137,24 @@ func (t *evidenceTalk) ask(args ...string) (out []byte, err error) {
 // commitEvidence reports. It fails with a wait when the repo is out of reach.
 func (t *evidenceTalk) fetch() error {
 	if err := asksRemote(t.clone, "origin"); err != nil {
-		return originWait(err.Error())
+		return evidenceRepoWait(err.Error())
 	}
 	if err := markSent(t.clone); err != nil {
 		return err
 	}
 	if out, err := t.ask("fetch", "--quiet", "--prune", "origin"); err != nil {
-		return waitOn(out, err)
+		return waitOn(forEvidenceRepo, out, err)
 	}
 	if out, err := t.ask("remote", "set-head", "origin", "--auto"); err == nil {
 		return nil
 	} else if unanswered(err) {
-		return waitOn(out, err)
+		return waitOn(forEvidenceRepo, out, err)
 	}
 	if branches, _ := git(t.clone, "for-each-ref", "refs/remotes/origin"); branches == "" {
 		return nil
 	}
 	if err := asksRemote(t.clone, "origin"); err != nil {
-		return originWait(err.Error()) // it went out of reach since the fetch
+		return evidenceRepoWait(err.Error()) // it went out of reach since the fetch
 	}
 	return fail("couldn't find the default branch of the evidence repo %s; try again", clonedFrom(t.clone))
 }
@@ -193,7 +193,7 @@ func (t *evidenceTalk) send() error {
 			return err
 		}
 		if tries == 5 {
-			return originWait(fmt.Sprintf("the evidence repo kept moving, so crew couldn't push from %s", t.clone))
+			return evidenceRepoWait(fmt.Sprintf("the evidence repo kept moving, so crew couldn't push from %s", t.clone))
 		}
 		commit, err := t.mergeFetched()
 		if err != nil {
@@ -203,7 +203,7 @@ func (t *evidenceTalk) send() error {
 		switch {
 		case err == nil:
 		case !pushRejected(string(out)):
-			return waitOn(out, err)
+			return waitOn(forEvidenceRepo, out, err)
 		default:
 			if err := t.fetch(); err != nil {
 				return err

@@ -24,9 +24,31 @@ type wait struct{ on, why string }
 
 func (w wait) Error() string { return w.why }
 
-// originWait is the wait for what needs origin or GitHub, which crew couldn't
-// do.
-func originWait(why string) wait { return wait{"origin or GitHub", why} }
+// What a step's work can wait on that isn't on this machine.
+const (
+	forOrigin       = "origin"
+	forEvidenceRepo = "the evidence repo"
+	forGitHub       = "GitHub"
+	forCI           = "CI"
+)
+
+// outside says whether w is on one of those. Any other wait is on a person, on another
+// crew command, or on something else here.
+func (w wait) outside() bool {
+	return slices.Contains([]string{forOrigin, forEvidenceRepo, forGitHub, forCI}, w.on)
+}
+
+// originWait is the wait for what needs the project's origin, which crew couldn't do.
+func originWait(why string) wait { return wait{forOrigin, why} }
+
+// evidenceRepoWait is originWait for the project's evidence repo.
+func evidenceRepoWait(why string) wait { return wait{forEvidenceRepo, why} }
+
+// gitHubWait is originWait for what needs gh.
+func gitHubWait(why string) wait { return wait{forGitHub, why} }
+
+// waitOn is the wait on what a git or gh command needed when it failed, from its output.
+func waitOn(on string, out []byte, err error) wait { return wait{on, whatGitSaid(string(out), err)} }
 
 // faultsIn is what err holds besides waits: anything that isn't a wait is wrong
 // on this machine. It takes joined errors apart, but not one wrapped with %w, so
@@ -52,9 +74,6 @@ func onlyWaits(err error) (w wait, waits bool) {
 	return w, waits && faultsIn(err) == nil
 }
 
-// waitOn is the wait for a git or gh command that failed, from its output.
-func waitOn(out []byte, err error) wait { return originWait(whatGitSaid(string(out), err)) }
-
 // syncWithOrigin brings the task's branch, when it's the driver's to move, level with
 // origin, as far as it can.
 // The driver does this before its first step and whenever it exits. In between it does
@@ -68,7 +87,9 @@ func (d driver) syncWithOrigin() {
 	// When current fails, the branch stays as it is, and the driver's first step
 	// reports why.
 	if p, err := d.current(); err == nil && d.branchIsTheDrivers(p) {
-		d.noteWait("the branch isn't level with origin", d.syncBranch(unsettledConflict(p.step)))
+		err := d.syncBranch(unsettledConflict(p.step))
+		d.noteWait("the branch isn't level with origin", err)
+		d.keepPushTry(err)
 	}
 }
 
@@ -329,9 +350,9 @@ func waitIfDiverged(wt, branch, here, there string) error {
 		return nil
 	}
 	if mergePushedHere(wt, branch, there) {
-		return originWait(fmt.Sprintf("origin's %s has crew's own merge, %s, and a commit was made on the branch here meanwhile: merge origin/%s into it", branch, there, branch))
+		return personWait(fmt.Sprintf("origin's %s has crew's own merge, %s, and a commit was made on the branch here meanwhile: merge origin/%s into it", branch, there, branch))
 	}
-	return originWait(fmt.Sprintf("origin's %s is at %s, a commit the branch here never held: someone else pushed it", branch, there))
+	return personWait(fmt.Sprintf("origin's %s is at %s, a commit the branch here never held: someone else pushed it", branch, there))
 }
 
 // pushBranch pushes the task's branch when origin's, as last fetched, lacks
@@ -436,7 +457,7 @@ func (d driver) pushCommit(wt, branch, commit, there string) error {
 		return err
 	}
 	// What git said is the reason, and forcePush writes that to said.
-	return waitOn(said.Bytes(), err)
+	return waitOn(forOrigin, said.Bytes(), err)
 }
 
 // fastForward moves the branch checked out in the worktree wt on to commit,
@@ -517,7 +538,7 @@ func (d driver) ghWithStdin(stdin string, args ...string) (string, error) {
 	cmd.Stderr = &said
 	out, err := p.tools.output(cmd, ghLimitOf(args))
 	if err != nil {
-		return "", waitOn(said.Bytes(), err)
+		return "", waitOn(forGitHub, said.Bytes(), err)
 	}
 	return strings.TrimSpace(string(out)), nil
 }

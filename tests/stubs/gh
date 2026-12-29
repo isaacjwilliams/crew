@@ -51,6 +51,7 @@ r900='{"id":900,"node_id":"PRR_900",'$isaac',"state":"CHANGES_REQUESTED","body":
 r902='{"id":902,"node_id":"PRR_902",'$bob',"state":"COMMENTED","body":"Should this be behind a flag?","html_url":"r902","submitted_at":"2026-09-25T21:02:00Z"}'
 case "$*" in
   "api user --jq .login") echo isaac ;;
+  "api --silent repos/{owner}/{repo}") : ;;
   "api graphql "*) : ;;
   "repo create "*" --private --source . --remote origin")
     # A private repo: a bare repo under $HOME/remotes/, added as origin.
