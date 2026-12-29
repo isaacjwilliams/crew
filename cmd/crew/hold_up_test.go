@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -50,6 +51,16 @@ func (f testCrew) wantHoldUpTold(t *testing.T, news []string, line ...string) {
 	if len(line) == 0 && shown != "p" {
 		t.Errorf("the project's line is %q, want only its name", shown)
 	}
+}
+
+// heldUp is what holds up the project's tasks now, in words.
+func (f testCrew) heldUp(t *testing.T) string {
+	t.Helper()
+	p, err := f.ledgerProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f.findHoldUp(p, f.tasks("p")).heldUp()
 }
 
 // returnedAgo puts the task in OpeningPR with a call that returned that long ago.
@@ -104,9 +115,9 @@ func TestALongWaitIsToldOnce(t *testing.T) {
 	f.wantHoldUpTold(t, nil)
 }
 
-// GitHub that refuses every call, and GitHub that refuses only to open a PR, are told
-// alike, with what gh said.
-func TestALongWaitOnGitHubIsTold(t *testing.T) {
+// GitHub that refuses every call, and GitHub that refuses only to open a PR, hold up a
+// task alike, and gh's words say which.
+func TestALongWaitOnGitHubHoldsUp(t *testing.T) {
 	for name, c := range map[string]struct {
 		refuse func(f testCrew)
 		said   string
@@ -121,55 +132,54 @@ func TestALongWaitOnGitHubIsTold(t *testing.T) {
 			if err := f.driveWith(task, watched(t, agenttest.Returns(prText))); err != nil {
 				t.Fatal(err)
 			}
-			told := testTask + " waits on GitHub " + sinceAgo(pastBound)
-			f.wantHoldUpTold(t, []string{told}, told, c.said)
+			waits := testTask + " waits on GitHub " + sinceAgo(pastBound)
+			if held := f.heldUp(t); !strings.Contains(held, waits) || !strings.Contains(held, c.said) {
+				t.Errorf("the project is %q, want %q and %q in it", held, waits, c.said)
+			}
 		})
 	}
 }
 
-// Old commits that origin lacks are told of only when origin doesn't take them: not a
-// spike's, nor those of a call that still runs while origin answers.
-func TestLongUnpushedWorkIsTold(t *testing.T) {
+// Old commits that origin lacks hold up a project only when origin doesn't take them,
+// which it isn't asked to while a call runs: then what counts is whether it answers.
+func TestLongUnpushedWorkHoldsUp(t *testing.T) {
 	for name, c := range map[string]struct {
-		age    time.Duration
-		fields []string
-		does   func(t *testing.T, f testCrew, task Task, wt gitRepo)
-		told   bool
+		age  time.Duration
+		does func(t *testing.T, f testCrew, task Task, wt gitRepo)
+		held bool
 	}{
-		"origin gone": {pastBound, nil, func(t *testing.T, f testCrew, task Task, wt gitRepo) {
+		"origin gone": {pastBound, func(t *testing.T, f testCrew, task Task, wt gitRepo) {
 			cutOff(wt)
 			f.enter(t, task, worker.WithUser{})
 			f.driveOn(t, task)
 		}, true},
-		"origin gone, the commits recent": {underBound, nil, func(t *testing.T, f testCrew, task Task, wt gitRepo) {
+		"origin gone, the commits recent": {underBound, func(t *testing.T, f testCrew, task Task, wt gitRepo) {
 			cutOff(wt)
 			f.enter(t, task, worker.WithUser{})
 			f.driveOn(t, task)
 		}, false},
-		"a call running, origin gone": {pastBound, nil, func(t *testing.T, f testCrew, task Task, wt gitRepo) {
+		"a call running, origin gone": {pastBound, func(t *testing.T, f testCrew, task Task, wt gitRepo) {
 			cutOff(wt)
 			runsACall(t, f.Crew, task, worker.Implementing{})
 		}, true},
-		"a call running, origin answering": {pastBound, nil, func(t *testing.T, f testCrew, task Task, _ gitRepo) {
+		"a call running, origin answering": {pastBound, func(t *testing.T, f testCrew, task Task, _ gitRepo) {
 			runsACall(t, f.Crew, task, worker.Implementing{})
-		}, false},
-		"a spike's, origin gone": {pastBound, []string{"kind: spike"}, func(t *testing.T, f testCrew, task Task, wt gitRepo) {
-			cutOff(wt)
-			runsACall(t, f.Crew, task, worker.Trying{})
+			driver{Crew: f.Crew, task: task}.keepPushTry(errors.New("origin was gone before the call"))
 		}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			task := f.task(t, c.fields...)
+			task := f.task(t)
 			wt := gitRepo{t, task.Worktree()}
 			commitAgo(t, wt, c.age, "a.txt")
 			c.does(t, f, task, wt)
-			if !c.told {
-				f.wantHoldUpTold(t, nil)
-				return
+			held, want := f.heldUp(t), ""
+			if c.held {
+				want = testTask + " has 1 commit only on this machine " + sinceAgo(c.age) + "; " + testTask + "'s last try said: fatal: "
 			}
-			told := testTask + " has 1 commit only on this machine " + sinceAgo(c.age) + "; " + testTask + "'s last try said: fatal: "
-			f.wantHoldUpTold(t, []string{told}, told)
+			if !strings.Contains(held, want) || (held != "") != c.held {
+				t.Errorf("the project is %q, want %q in it", held, want)
+			}
 		})
 	}
 }
@@ -255,16 +265,6 @@ func TestAHoldUpsNewsWaitsUntilItCanBeRecorded(t *testing.T) {
 	}
 }
 
-// heldUp is what holds up the project's tasks now, in words.
-func (f testCrew) heldUp(t *testing.T) string {
-	t.Helper()
-	p, err := f.ledgerProject("p")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return f.findHoldUp(p, f.tasks("p")).heldUp()
-}
-
 // A try that failed soon after the wait began, or the commits were made, says nothing of
 // how things stand hours later, when a pause or a call has kept crew from trying since.
 func TestAnOldTryHoldsUpNothing(t *testing.T) {
@@ -293,7 +293,7 @@ func TestAnOldTryHoldsUpNothing(t *testing.T) {
 				t.Fatal(err)
 			}
 			if held := f.heldUp(t); held != "" {
-				t.Errorf("crew finds the project %s", held)
+				t.Errorf("the project is %q, want nothing", held)
 			}
 		})
 	}

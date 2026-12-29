@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -95,55 +96,60 @@ func TestARowSaysWhatItsStepWaitsOn(t *testing.T) {
 	f.wantRow(t, "reviewing")
 }
 
-// A step that waits before any call has waited since the task entered it. The row
-// of one it doesn't wait in now says nothing of the wait.
+// A step that waits before any call has waited since the task entered it. While its driver
+// is at work on it again, the row says nothing of the wait.
 func TestARowsWaitBeforeAnyCall(t *testing.T) {
-	for name, c := range map[string]struct {
-		then  func(t *testing.T, f testCrew, task Task)
-		waits bool
+	f, task, since := waitsToHandOver(t)
+	f.wantRow(t, "handing over", "waits on GitHub since "+since.Local().Format("2 Jan 15:04"))
+	f.holdDriverLock(t, task)
+	f.wantRow(t)
+}
+
+// The driver keeps a wait on any of what's outside this machine, and no other.
+func TestTheDriverKeepsAWaitOnWhatsOutside(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.HandingOver{})
+	for _, c := range []struct {
+		wait wait
+		kept bool
 	}{
-		"nothing since": {func(*testing.T, testCrew, Task) {}, true},
-		"its driver is at work on it": {func(t *testing.T, f testCrew, task Task) {
-			f.holdDriverLock(t, task)
-		}, false},
-		"it entered the step again": {func(t *testing.T, f testCrew, task Task) {
-			f.moves(t, task, "dispatch", worker.HandingOver{})
-		}, false},
-		"the project is paused": {func(t *testing.T, f testCrew, _ Task) { pause(t, f, "p") }, false},
+		{originWait("origin is gone"), true},
+		{evidenceRepoWait("the evidence repo is gone"), true},
+		{gitHubWait("GitHub is down"), true},
+		{wait{forCI, "the runs haven't finished"}, true},
+		{personWait("someone else pushed"), false},
+		{worktreeWait("it's in use"), false},
 	} {
-		t.Run(name, func(t *testing.T) {
-			f, task, since := waitsToHandOver(t)
-			c.then(t, f, task)
-			if c.waits {
-				f.wantRow(t, "handing over", "waits on GitHub since "+since.Local().Format("2 Jan 15:04"))
-			} else {
-				f.wantRow(t)
-			}
-		})
+		driver{Crew: f.Crew, task: task}.keepStepTry(c.wait)
+		w := f.waitsOutside(task)
+		if kept := w.On == c.wait.on && w.Why == c.wait.why; kept != c.kept {
+			t.Errorf("after a wait on %s, the task waits outside on %+v; want it kept: %v", c.wait.on, w, c.kept)
+		}
 	}
 }
 
-// A step whose call has yet to start waits on nothing outside once a usage limit or
-// the user holds the call, or once it runs.
-func TestARowsWaitEndsAtItsCall(t *testing.T) {
+// What a step's last try waited on holds until the task moves, or something here holds
+// the step.
+func TestWhatEndsAWaitOutside(t *testing.T) {
+	fixing := worker.FixingCI{}
 	for name, then := range map[string]func(t *testing.T, f testCrew, task Task){
-		"held for a usage limit": func(t *testing.T, f testCrew, _ Task) { f.holdAtALimit(t) },
-		"the user stopped it": func(t *testing.T, f testCrew, task Task) {
-			f.moves(t, task, moveStop, worker.Stop(worker.FixingCI{}))
-		},
-		"the call runs": func(t *testing.T, f testCrew, task Task) {
-			f.holdDriverLock(t, task)
-			f.startCall(t, task, "s", time.Now())
-		},
+		"it entered the step again": func(t *testing.T, f testCrew, task Task) { f.moves(t, task, "dispatch", fixing) },
+		"the project is paused":     func(t *testing.T, f testCrew, _ Task) { pause(t, f, "p") },
+		"held for a usage limit":    func(t *testing.T, f testCrew, _ Task) { f.holdAtALimit(t) },
+		"the user stopped it":       func(t *testing.T, f testCrew, task Task) { f.moves(t, task, moveStop, worker.Stop(fixing)) },
+		"its call runs":             func(t *testing.T, f testCrew, task Task) { f.startCall(t, task, "s", time.Now()) },
 	} {
 		t.Run(name, func(t *testing.T) {
-			f, task, _, _ := redTask(t)
-			f.enter(t, task, worker.FixingCI{})
-			f.fakes.gh.Down = true
-			f.driveOn(t, task)
-			f.wantRow(t, "waits on GitHub since ")
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, fixing)
+			driver{Crew: f.Crew, task: task}.keepStepTry(gitHubWait("GitHub is down"))
+			if w := f.waitsOutside(task); w.On != forGitHub {
+				t.Fatalf("the task waits outside on %+v, want GitHub", w)
+			}
 			then(t, f, task)
-			f.wantRow(t)
+			if w := f.waitsOutside(task); w != (outsideWait{}) {
+				t.Errorf("the task still waits outside on %+v", w)
+			}
 		})
 	}
 }
@@ -166,36 +172,47 @@ func TestARowDoesntCallAFaultHereAWait(t *testing.T) {
 	f.wantRow(t)
 }
 
-// The commits that origin lacks show whatever the task's step and call, but for a
-// spike's, which stay off origin.
+// The commits that origin lacks show at a resting step, and while a call runs.
 func TestARowCountsTheCommitsOnlyHere(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.WithUser{})
+	wt := gitRepo{t, task.Worktree()}
+	wt.commit("one", "a.txt", "a")
+	wt.commit("two", "b.txt", "b")
+	f.wantRow(t, "with you", "2 commits only on this machine")
+	runsACall(t, f.Crew, task, worker.Implementing{})
+	f.wantRow(t, "call running", "2 commits only on this machine")
+}
+
+// The work that's only here is what origin's branches lack, as old as its oldest commit.
+// A spike's stays off origin, so it isn't counted.
+func TestWorkOnlyHere(t *testing.T) {
 	for name, c := range map[string]struct {
-		fields []string
-		does   func(t *testing.T, f testCrew, task Task)
-		want   []string
+		fields  []string
+		pushed  bool
+		commits int
 	}{
-		"at a resting step": {nil, func(t *testing.T, f testCrew, task Task) {
-			f.enter(t, task, worker.WithUser{})
-		}, []string{"3 commits only on this machine"}},
-		"a call running": {nil, func(t *testing.T, f testCrew, task Task) {
-			runsACall(t, f.Crew, task, worker.Implementing{})
-		}, []string{"3 commits only on this machine"}},
-		"pushed": {nil, func(t *testing.T, f testCrew, task Task) {
-			f.enter(t, task, worker.Observing{})
-			gitRepo{t, task.Worktree()}.git("push", "-q", "origin", testBranch)
-		}, nil},
-		"a spike's": {[]string{"kind: spike"}, func(t *testing.T, f testCrew, task Task) {
-			f.enter(t, task, worker.Trying{})
-		}, nil},
+		"not pushed": {nil, false, 2},
+		"pushed":     {nil, true, 0},
+		"a spike's":  {[]string{"kind: spike"}, false, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			task := f.task(t, c.fields...)
-			for _, file := range []string{"a.txt", "b.txt", "c.txt"} {
-				gitRepo{t, task.Worktree()}.commit("add "+file, file, file)
+			wt := gitRepo{t, task.Worktree()}
+			commitAgo(t, wt, pastBound, "a.txt")
+			oldest := wt.git("log", "-1", "--format=%ct")
+			commitAgo(t, wt, underBound, "b.txt")
+			if c.pushed {
+				wt.git("push", "-q", "origin", testBranch)
 			}
-			c.does(t, f, task)
-			f.wantRow(t, c.want...)
+			w := workOnlyHere(task.Worktree(), task, testBranch)
+			if w.commits != c.commits {
+				t.Errorf("crew counts %d commits only here, want %d", w.commits, c.commits)
+			}
+			if made := strconv.FormatInt(w.oldest.Unix(), 10); c.commits > 0 && made != oldest {
+				t.Errorf("the oldest was made at %s, want %s", made, oldest)
+			}
 		})
 	}
 }
