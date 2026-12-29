@@ -105,8 +105,8 @@ func handOverBody(unread unreadWork, p *Project, t Task, records []Record) (stri
 // evidence records. A project that follows its repo's own PR conventions gets neither
 // of those two, which would look foreign there.
 func (b *PRBody) whole(unread unreadWork, p *Project, t Task, records []Record) string {
-	// The recorded text may have the line already. workersPart takes it off, so
-	// attributed adds the only one.
+	// The recorded text may have the line already, as older crews' records do.
+	// workersPart takes it off, so attributed adds the only one.
 	body := b.workersPart(t.Risk())
 	if !p.FollowsRepoPRConventions() { // as unreadPlaceFor says
 		if unread.any() {

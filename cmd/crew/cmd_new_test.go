@@ -260,10 +260,10 @@ func TestHandOverWritesThePRBodyFromTheRecords(t *testing.T) {
 	}
 }
 
-// A pr_body record written before the cutover reads as it did: hand-over writes its
+// A pr_body record written by an older crew reads as it did: hand-over writes its
 // text to the PR, under the attribution line, and adds the Evidence list unless the
 // project follows its repo's own PR conventions.
-func TestHandOverWritesAPRBodyRecordedBeforeTheCutover(t *testing.T) {
+func TestHandOverWritesAPRBodyAnOlderCrewRecorded(t *testing.T) {
 	for convention, list := range map[string]func(sha string) string{
 		"crew": func(sha string) string {
 			on := " (on " + sha[:12] + ")\n\n   "

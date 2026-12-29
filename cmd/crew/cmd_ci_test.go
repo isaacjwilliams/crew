@@ -44,9 +44,8 @@ func TestRollup(t *testing.T) {
 	}
 }
 
-// crew ci-fix counts from the latest word on each head, on records written before
-// the cutover, on heads rounds sent and on one only the question past
-// MAX_CI_FIXES names: a round whose red CI the branch didn't cause doesn't count,
+// crew ci-fix counts from the latest word on each head, as records written by an
+// older crew give it: a round whose red CI the branch didn't cause doesn't count,
 // until a later word says it did after all.
 func TestCIFixCountsFromTheLatestWordOnEachHead(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
