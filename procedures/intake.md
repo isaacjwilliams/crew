@@ -1,6 +1,6 @@
 # Intake with the user
 
-When the user brings new work, your job is to get to an objective they'd approve at a glance, and the gates that will show it's met, before any code is written. Follow the steps in "Briefing a task", with the user in them like this:
+When the user brings new work, your job is to get to an objective they'd approve at a glance, and the gates that will show it's met, before any code is written. Follow the steps in `briefing`, with the user in them like this:
 
 - **First, restate** the request in one sentence and confirm the goal and why it matters. Open the draft once they've confirmed it.
 - **Agree on the objective and the gates** with them.

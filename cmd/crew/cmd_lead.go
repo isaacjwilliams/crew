@@ -28,10 +28,10 @@ continues the last one); bin/lead runs it`,
 		usage:   `crew lead --hook`,
 		text: `From the lead's SessionStart and UserPromptSubmit
 hooks: tell the session what crew did since its
-previous prompt, when the lead's instructions or
-settings changed since it started, and after a
-compaction, to load its procedures again (always
-exits 0)`,
+previous prompt, and when the lead's instructions
+or settings changed since it started. After a
+compaction, tell it to load its procedures again
+(always exits 0)`,
 	})
 }
 
@@ -163,7 +163,10 @@ func (c *Crew) leadHook(in io.Reader) error {
 	}
 	if started := os.Getenv("CREW_LEAD_FINGERPRINT"); started != "" && !starting {
 		if s, ok := c.readSessionNews(input.SessionID); ok {
-			started = s.loaded
+			// The variable is this process's. A conversation lead -c continued still runs on
+			// what it started with. A record from before crew kept that holds none, so it
+			// counts as changed.
+			started = s.fingerprint
 		}
 		_, current, err := c.leadLaunch(proj)
 		if err != nil {

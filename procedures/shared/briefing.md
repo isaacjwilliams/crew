@@ -1,6 +1,6 @@
 # Briefing a task
 
-These steps take a request to a finished brief. "The brief standard" says what the brief must hold and what its gates may say: hold every step to it. How to meet the objective is the worker's call. The user's taste reaches the design through the project's rules (AGENTS.md, their CLAUDE.md), which the worker follows and automated review applies, and through their own review of the PR.
+These steps take a request to a finished brief. `brief-standard` says what the brief must hold and what its gates may say: hold every step to it. How to meet the objective is the worker's call. The user's taste reaches the design through the project's rules (AGENTS.md, their CLAUDE.md), which the worker follows and automated review applies, and through their own review of the PR.
 
 1. **Open a draft.** Run `crew new "<title>" --branch <name> --project <p>` and write the Goal into the new task file: the user's own description of the problem, quoted, then your restatement, which becomes the objective.
    - The title is a sentence the user reads in `crew status`.

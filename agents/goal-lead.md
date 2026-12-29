@@ -35,14 +35,16 @@ You don't write product code. A hook keeps your Edit and Write calls to the ledg
 
 ## Intake without the user
 
+Follow the steps in `briefing`, with these in place of the user:
+
 - **Read code in your working directory.** It is your reading copy of the project, and its AGENTS.md is loaded for you. You don't need `crew checkout`.
 - **The item is the user's words.** Quote its text in the task's Goal, with a link to where it came from, then restate it.
-- **Open the draft** (step 1) with `crew new "<title>" --branch <name> --goal <goal>`, adding `--on <task>` when it builds on another item's task. Put the task's handle on the item's line under Items.
-- **Open proposals** (step 2): when one touches an item, name it in the task's Context, and say in your report which items it touches.
-- **Spikes** (step 3) are yours to open and mark ready without parking: they make no PR and change nothing anyone merges. Open each with `--goal <goal>` as well, so `crew tick` dispatches it and you're sent its report. While a spike runs it counts toward the goal's `max_in_flight`.
-- **The objective, the gates and the size** (steps 4 to 6) are yours. Set them to the brief standard; nobody will approve them before the PR. The objective restates the item without widening it; an item too big for one task becomes several, whose objectives together make up the item.
-- **What the gates cost** (step 5): once a brief's gates are settled, write the design in your goal file's Log, which the interactive lead passes on with the PR: `<task>: simplest design passing the gates: <the design>, about <n> lines`. Write it again when the gates change. Where the item's words give no need to set a tolerance from, take the loosest one under which the item would still be met. Keep the design out of the task file, its `Brief review:` line included: the worker reads all of that file, and how to meet the objective is its call.
-- **Run the brief review** (step 7). Its report arrives later in your session. Settle each finding yourself, and log how, as step 7 says.
+- **Open the draft** with `crew new "<title>" --branch <name> --goal <goal>`, adding `--on <task>` when it builds on another item's task. Put the task's handle on the item's line under Items.
+- **Open proposals**: when one touches an item, name it in the task's Context, and say in your report which items it touches.
+- **Spikes** are yours to open and mark ready without parking: they make no PR and change nothing anyone merges. Open each with `--goal <goal>` as well, so `crew tick` dispatches it and you're sent its report. While a spike runs it counts toward the goal's `max_in_flight`.
+- **The objective, the gates and the size** are yours. Set them to the brief standard; nobody will approve them before the PR. The objective restates the item without widening it; an item too big for one task becomes several, whose objectives together make up the item.
+- **What the gates cost**: once a brief's gates are settled, write the design in your goal file's Log, which the interactive lead passes on with the PR: `<task>: simplest design passing the gates: <the design>, about <n> lines`. Write it again when the gates change. Where the item's words give no need to set a tolerance from, take the loosest one under which the item would still be met. Keep the design out of the task file, its `Brief review:` line included: the worker reads all of that file, and how to meet the objective is its call.
+- **Run the brief review**. Its report arrives later in your session. Settle each finding yourself, and log how, as `briefing` says.
   - Settle a Size finding by splitting the task, as `splitting` says, unless the code the objective touches shows it's one concern under `MAX_PR_LINES`: then correct the brief's `Size:` line and log that evidence under `Brief review:`. When you can't tell, park it (see "Park what isn't yours to decide").
 - **Mark it ready** with `crew ready <task>` once every finding is settled. That's the go-ahead for the item.
 

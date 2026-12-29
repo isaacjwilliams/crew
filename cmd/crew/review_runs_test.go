@@ -112,7 +112,7 @@ func TestReviewRuns(t *testing.T) {
 func TestTheLeadsWriteReviewRecords(t *testing.T) {
 	logCommand := regexp.MustCompile("`crew log <task> \"([^\"`]*)\"`")
 	for file, steps := range map[string][]string{
-		"agents/lead.md":                {},
+		"agents/lead.md":                {}, // asks for none
 		"agents/goal-lead.md":           {},
 		"procedures/shared/briefing.md": {stepBriefReview},
 	} {

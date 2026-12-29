@@ -269,10 +269,10 @@ func (c *Crew) heldBack() []newsItem {
 // session runs on those it started with until it's compacted. Its file has the
 // time and the fingerprint on its first line, then one held-back line per line.
 type sessionNews struct {
-	path   string
-	since  time.Time
-	loaded string
-	told   map[string]bool // project, a tab, then the line
+	path        string
+	since       time.Time
+	fingerprint string
+	told        map[string]bool // project, a tab, then the line
 }
 
 // readSessionNews is the session's record, and whether it has one yet.
@@ -283,8 +283,8 @@ func (c *Crew) readSessionNews(id string) (s sessionNews, ok bool) {
 	if len(lines) == 0 {
 		return s, false
 	}
-	since, loaded, _ := strings.Cut(lines[0], "\t")
-	s.loaded = loaded
+	since, fingerprint, _ := strings.Cut(lines[0], "\t")
+	s.fingerprint = fingerprint
 	var err error
 	if s.since, err = time.Parse(time.RFC3339Nano, since); err != nil {
 		return s, false
@@ -296,7 +296,7 @@ func (c *Crew) readSessionNews(id string) (s sessionNews, ok bool) {
 }
 
 func (s sessionNews) save() {
-	b := s.since.Format(time.RFC3339Nano) + "\t" + s.loaded + "\n"
+	b := s.since.Format(time.RFC3339Nano) + "\t" + s.fingerprint + "\n"
 	for l := range s.told {
 		b += l + "\n"
 	}
@@ -312,7 +312,7 @@ func (c *Crew) tookUpInstructions(id string) {
 	}
 	defer lock.Close()
 	if s, ok := c.readSessionNews(id); ok {
-		s.loaded = os.Getenv("CREW_LEAD_FINGERPRINT")
+		s.fingerprint = os.Getenv("CREW_LEAD_FINGERPRINT")
 		s.save()
 	}
 }
@@ -349,7 +349,7 @@ func (c *Crew) leadNews(id, scope string, starting bool, room int) string {
 		}
 	}
 	if !ok {
-		s.since, s.loaded, s.told = now, os.Getenv("CREW_LEAD_FINGERPRINT"), held
+		s.since, s.fingerprint, s.told = now, os.Getenv("CREW_LEAD_FINGERPRINT"), held
 		s.save()
 		return ""
 	}

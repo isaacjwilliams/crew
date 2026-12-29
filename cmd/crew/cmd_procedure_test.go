@@ -39,7 +39,7 @@ func TestProcedureRefusesANameItDoesntKnowAndPrintsNothing(t *testing.T) {
 // Claude Code cuts the output of a shell command short at 30,000 characters, so a
 // row of names has to print less than that. A goal lead is only ever sent to the
 // shared procedures: a change to another doesn't start it fresh (agentFiles).
-func TestProfilesNameProceduresThatPrintWhole(t *testing.T) {
+func TestProfileTablesNameEachProcedureAndPrintWhole(t *testing.T) {
 	const shellOutputCap = 30000
 	home := &Crew{Home: "../.."}
 	texts := map[string]string{}

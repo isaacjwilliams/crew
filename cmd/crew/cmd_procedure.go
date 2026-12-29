@@ -31,7 +31,7 @@ func cmdProcedure(c *Crew, args []string) error {
 	if len(args) == 0 {
 		return usage("crew procedure NAME...")
 	}
-	files := c.procedures("lead")
+	files := c.procedures("lead") // the lead uses every one
 	var texts []string
 	for _, name := range args {
 		i := slices.IndexFunc(files, func(f string) bool { return procedureName(f) == name })
@@ -57,10 +57,10 @@ func cmdProcedure(c *Crew, args []string) error {
 // lead, the shared ones for a goal lead, and none for any other agent.
 func (c *Crew) procedures(agent string) []string {
 	shared, _ := filepath.Glob(c.path("procedures", "shared", "*.md"))
-	others, _ := filepath.Glob(c.path("procedures", "*.md"))
+	leadOnly, _ := filepath.Glob(c.path("procedures", "*.md"))
 	switch agent {
 	case "lead":
-		return append(shared, others...)
+		return append(shared, leadOnly...)
 	case "goal-lead":
 		return shared
 	}
