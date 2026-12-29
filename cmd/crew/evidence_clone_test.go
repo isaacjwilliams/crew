@@ -66,8 +66,8 @@ func opens(t *testing.T, remote, link, text string) {
 	if got := gitOut(t, remote, "show", link); got != text {
 		t.Errorf("the link to %s opens %q, want %q", link, got, text)
 	}
-	if commit, _, _ := strings.Cut(link, ":"); !holds(remote, "main", commit) {
-		t.Errorf("the evidence repo's main lacks %s, the commit a link names", commit)
+	if commit, _, _ := strings.Cut(link, ":"); !holds(remote, "HEAD", commit) {
+		t.Errorf("the evidence repo's default branch lacks %s, the commit a link names", commit)
 	}
 }
 
@@ -208,14 +208,27 @@ func TestEvidenceIsSentAgainWhenItsRepoMoved(t *testing.T) {
 
 // A commit someone took out of the evidence repo, to remove a secret say, stays out.
 func TestEvidenceTakenOutOfTheRepoStaysOut(t *testing.T) {
-	e := newEvidenceTest(t)
-	first := gitOut(t, e.remote, "rev-parse", "main")
-	e.links(t, "secret.png", "secret")
-	gitOut(t, e.remote, "update-ref", "refs/heads/main", first)
+	for name, takeOut := range map[string]func(t *testing.T, remote, first string){
+		"its branch rewritten": func(t *testing.T, remote, first string) {
+			gitOut(t, remote, "update-ref", "refs/heads/main", first)
+		},
+		"another default branch in its place": func(t *testing.T, remote, first string) {
+			gitOut(t, remote, "branch", "clean", first)
+			gitOut(t, remote, "symbolic-ref", "HEAD", "refs/heads/clean")
+			gitOut(t, remote, "branch", "-D", "main")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEvidenceTest(t)
+			first := gitOut(t, e.remote, "rev-parse", "main")
+			e.links(t, "secret.png", "secret")
+			takeOut(t, e.remote, first)
 
-	opens(t, e.remote, e.links(t, "shot.png", "PNG"), "PNG")
-	if got := gitOut(t, e.remote, "log", "--format=%s", "main"); got != testTask+": shot.png\nfirst" {
-		t.Errorf("the evidence repo's main has the commits\n%s\nwant the one taken out to stay out", got)
+			opens(t, e.remote, e.links(t, "shot.png", "PNG"), "PNG")
+			if got := gitOut(t, e.remote, "log", "--format=%s", "HEAD"); got != testTask+": shot.png\nfirst" {
+				t.Errorf("the evidence repo's default branch has the commits\n%s\nwant the one taken out to stay out", got)
+			}
+		})
 	}
 }
 

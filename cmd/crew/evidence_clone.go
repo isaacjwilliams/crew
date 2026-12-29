@@ -34,14 +34,19 @@ func (c *Crew) evidenceLock(project string) (*os.File, error) {
 	return lock, err
 }
 
-// unsentEvidence says whether clone holds commits that the evidence repo lacked when crew
-// last fetched from it or pushed to it. It asks the repo nothing. There are none when
-// there's no clone.
+// sentRef is the clone's own ref to the last commit of its branch that the evidence repo is
+// known to have had, with all before it (markSent).
+const sentRef = "refs/crew/sent"
+
+// unsentEvidence says whether clone holds commits that the evidence repo hasn't had, as far
+// as crew saw when it last fetched from the repo or pushed to it. It asks the repo nothing.
+// There are none when there's no clone.
 func unsentEvidence(clone string) (bool, error) {
 	if !isDir(filepath.Join(clone, ".git")) {
 		return false, nil // git would look for a repo in the folders above
 	}
-	lacks, err := git(clone, "rev-list", "-n1", "--branches", "--not", "--remotes=origin")
+	// A glob, since git takes one that matches no ref: there's none before the first fetch.
+	lacks, err := git(clone, "rev-list", "-n1", "--branches", "--not", "--remotes=origin", "--glob="+sentRef+"*")
 	if err != nil {
 		return false, fail("crew can't tell whether %s holds evidence that its repo doesn't have: %v", clone, err)
 	}
@@ -134,12 +139,11 @@ func (t *evidenceTalk) fetch() error {
 	if err := asksRemote(t.clone, "origin"); err != nil {
 		return originWait(err.Error())
 	}
-	sent := sentCommit(t.clone)
+	if err := markSent(t.clone); err != nil {
+		return err
+	}
 	if out, err := t.ask("fetch", "--quiet", "--prune", "origin"); err != nil {
 		return waitOn(out, err)
-	}
-	if err := t.followOrigin(sent); err != nil {
-		return err
 	}
 	if out, err := t.ask("remote", "set-head", "origin", "--auto"); err == nil {
 		return nil
@@ -155,33 +159,20 @@ func (t *evidenceTalk) fetch() error {
 	return fail("couldn't find the default branch of the evidence repo %s; try again", clonedFrom(t.clone))
 }
 
-// sentCommit is the commit clone's branch is at, or "" while the evidence repo lacks any
-// commit of the clone's. It reads the commit first: one that crew evidence adds meanwhile
-// then counts as unsent.
-func sentCommit(clone string) string {
+// markSent keeps a ref at the commit clone's branch is at, unless the evidence repo lacks
+// any of the clone's. crew runs it before each fetch, since what a fetch finds gone from the
+// repo was taken out of it, to remove a secret say. With the ref, that never counts as
+// unsent, so crew doesn't push it back. It reads the commit first: one that crew evidence
+// adds meanwhile stays unsent.
+func markSent(clone string) error {
 	at, _ := git(clone, "rev-parse", "-q", "--verify", "HEAD")
-	if unsent, err := unsentEvidence(clone); err != nil || unsent {
-		return ""
-	}
-	return at
-}
-
-// followOrigin brings the clone's branch to the evidence repo's default one, as just
-// fetched, if it's still at sent. Someone may have taken commits out of the repo, to remove
-// a secret say. Left on the clone's branch, they'd look unsent, and crew would push them
-// back.
-func (t *evidenceTalk) followOrigin(sent string) error {
-	lock, err := t.evidenceLock(t.project)
-	if err != nil {
+	if unsent, err := unsentEvidence(clone); err != nil || unsent || at == "" {
 		return err
 	}
-	defer lock.Close()
-	origins := "refs/remotes/origin/" + defaultBranch(t.clone)
-	at, _ := git(t.clone, "rev-parse", "-q", "--verify", "HEAD")
-	if sent == "" || at != sent || !gitOK(t.clone, "rev-parse", "-q", "--verify", origins) {
-		return nil
+	if !gitOK(clone, "update-ref", sentRef, at) {
+		return fail("couldn't note in %s which commits its repo has", clone)
 	}
-	return resetClone(t.clone, origins)
+	return nil
 }
 
 // fetchAndSend brings the evidence repo every commit the clone holds, starting from the repo's
