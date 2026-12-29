@@ -254,3 +254,47 @@ func TestAHoldUpsNewsWaitsUntilItCanBeRecorded(t *testing.T) {
 		})
 	}
 }
+
+// heldUp is what holds up the project's tasks now, in words.
+func (f testCrew) heldUp(t *testing.T) string {
+	t.Helper()
+	p, err := f.ledgerProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f.findHoldUp(p, f.tasks("p")).heldUp()
+}
+
+// A try that failed soon after the wait began, or the commits were made, says nothing of
+// how things stand hours later, when a pause or a call has kept crew from trying since.
+func TestAnOldTryHoldsUpNothing(t *testing.T) {
+	soonAfter := failedTry{"error connecting", time.Now().Add(-pastBound + time.Minute)}
+	for name, tried := range map[string]func(t *testing.T, f testCrew, task Task) lastTries{
+		"at the step's work": func(t *testing.T, f testCrew, task Task) lastTries {
+			f.movedAt(t, task, time.Now().Add(-pastBound), "dispatch", worker.HandingOver{})
+			entry := recordsAfter(t, task, 0)
+			return lastTries{Step: stepTry{entry[len(entry)-1].ID, forGitHub, soonAfter}}
+		},
+		"at the push": func(t *testing.T, f testCrew, task Task) lastTries {
+			f.enter(t, task, worker.WithUser{})
+			return lastTries{Push: soonAfter}
+		},
+		"at the push, before the call that runs": func(t *testing.T, f testCrew, task Task) lastTries {
+			runsACall(t, f.Crew, task, worker.Implementing{})
+			return lastTries{Push: soonAfter}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.task(t)
+			commitAgo(t, gitRepo{t, task.Worktree()}, pastBound, "a.txt")
+			tries := tried(t, f, task)
+			if err := keep(f.lastTriesFile(task), tries); err != nil {
+				t.Fatal(err)
+			}
+			if held := f.heldUp(t); held != "" {
+				t.Errorf("crew finds the project %s", held)
+			}
+		})
+	}
+}

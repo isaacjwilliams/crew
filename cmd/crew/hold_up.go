@@ -114,33 +114,37 @@ func (c *Crew) findHoldUp(p *Project, tasks []Task) holdUp {
 // heldUpBy says what has held t up for longer than holdUpBound, with the last try at it: a
 // wait, or work on its branch b that crew can't push. It's "" when nothing has.
 func (c *Crew) heldUpBy(t Task, b branchState, originAnswers func() error) (how string, try failedTry) {
-	if w := c.waitsOutside(t); w != (outsideWait{}) && time.Since(w.since) > holdUpBound {
+	if w := c.waitsOutside(t); w.pastBound(w.since) {
 		return w.String(), w.failedTry
 	}
-	if b.commits == 0 || time.Since(b.oldest) <= holdUpBound {
+	if b.commits == 0 {
 		return "", failedTry{}
 	}
-	try, failed := c.failedPush(t, b, originAnswers)
-	if !failed {
-		return "", failedTry{}
+	if try := c.failedPush(t, b, originAnswers); try.pastBound(b.oldest) {
+		return "has " + b.String() + " " + sinceWhen(b.oldest), try
 	}
-	return "has " + b.String() + " " + sinceWhen(b.oldest), try
+	return "", failedTry{}
 }
 
-// failedPush is the last try to push t's commits at b, when it failed. A try from before
-// the oldest of them was made was at other commits. While a call runs, crew pushes
-// nothing, so then it's a failure only when origin doesn't answer now.
-func (c *Crew) failedPush(t Task, b branchState, originAnswers func() error) (try failedTry, failed bool) {
-	if kept, err := c.lastTries(t); err == nil && !kept.Push.At.Before(b.oldest) {
-		return kept.Push, true
-	}
+// pastBound says whether what began at since still failed after holdUpBound. It goes by the
+// time of the try, not by the time now: after a pause, or while the machine slept, the last
+// try can be hours old, and the next one may well work.
+func (f failedTry) pastBound(since time.Time) bool { return f.At.Sub(since) > holdUpBound }
+
+// failedPush is the last try to push t's commits at b, zero when it worked. While a call
+// runs, crew pushes nothing, so then the try is whether origin answers now, made only for
+// commits older than holdUpBound.
+func (c *Crew) failedPush(t Task, b branchState, originAnswers func() error) failedTry {
 	if !b.callOpen {
-		return failedTry{}, false
+		tries, _ := c.lastTries(t) // one it can't read tells nothing until the next try
+		return tries.Push
 	}
-	if err := originAnswers(); err != nil {
-		return failedTry{err.Error(), time.Now()}, true
+	if time.Since(b.oldest) > holdUpBound {
+		if err := originAnswers(); err != nil {
+			return failedTry{err.Error(), time.Now()}
+		}
 	}
-	return failedTry{}, false
+	return failedTry{}
 }
 
 // A branchState is where a task's branch stands with origin's: what crew has yet to push
