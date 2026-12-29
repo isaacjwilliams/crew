@@ -6,7 +6,8 @@ package main
 // once, as news, and crew status shows it on the project's line until it clears.
 
 import (
-	"maps"
+	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -22,11 +23,10 @@ const holdUpBound = 2 * time.Hour
 // home's news/held-up, so the next one knows what has been told, and crew status shows it
 // without asking git or origin.
 type holdUp struct {
-	Held     map[string]string // for each task held up past holdUpBound: by what, and since when
-	Said     string            // whose try at one of those was the last, and what git or gh said to it
-	Diverged []string          // a clause for each branch that a person has to bring together with origin's
-	Untold   bool              // some news of it couldn't be recorded, so the next tick tells all of it again
-	Looked   time.Time         // when the tick began to look
+	Held     []string // a clause for each task held up past holdUpBound: which, by what, since when
+	Said     string   // whose try at one of those was the last, when, and what git or gh said to it
+	Diverged []string // a clause for each branch that a person has to bring together with origin's
+	Untold   bool     // some news of it couldn't be recorded, so the next tick tells all of it again
 }
 
 // all is the whole of the hold-up, in a line's worth of words.
@@ -39,11 +39,7 @@ func (h holdUp) heldUp() string {
 	if len(h.Held) == 0 {
 		return ""
 	}
-	var held []string
-	for _, id := range slices.Sorted(maps.Keys(h.Held)) {
-		held = append(held, id+" "+h.Held[id])
-	}
-	return "held up for over " + lasted(holdUpBound) + ": " + strings.Join(held, ", ") + "; " + h.Said
+	return "held up for over " + lasted(holdUpBound) + ": " + strings.Join(h.Held, ", ") + "; " + h.Said
 }
 
 func (c *Crew) holdUpFile(project string) string { return c.path("news", "held-up", project) }
@@ -65,10 +61,14 @@ func (c *Crew) holdUp(project string) string {
 // A tick stopped before it keeps what it told has the next one tell it again.
 func (c *Crew) tickHoldUp(p *Project, tasks []Task, news *tickNews) {
 	var was holdUp
-	if err := readKept(c.holdUpFile(p.Name), &was); err != nil {
-		warn("couldn't read what held up %s before, so crew may tell it again: %v", p.Name, err)
+	unread := readKept(c.holdUpFile(p.Name), &was)
+	if unread != nil {
+		warn("couldn't read what held up %s before, so crew may tell it again: %v", p.Name, unread)
 	}
-	now := c.findHoldUp(p, tasks, was)
+	now := c.findHoldUp(p, tasks)
+	if unread == nil && reflect.DeepEqual(now, was) {
+		return
+	}
 	if was.Untold {
 		was = holdUp{}
 	}
@@ -85,12 +85,11 @@ func (c *Crew) tickHoldUp(p *Project, tasks []Task, news *tickNews) {
 	}
 }
 
-// findHoldUp is what holds up the project's tasks now. A task's hold-up begins with a try
-// that failed since the last tick looked, which found was. An older one may be from before
-// a pause, and the next may well work. It asks origin only for a task whose call has long
-// held commits that origin lacks, and then once for the project.
-func (c *Crew) findHoldUp(p *Project, tasks []Task, was holdUp) holdUp {
-	h := holdUp{Held: map[string]string{}, Looked: time.Now()}
+// findHoldUp is what holds up the project's tasks, going by the last try at each. It asks
+// origin only for a task whose call has long held commits that origin lacks, and then once
+// for the project.
+func (c *Crew) findHoldUp(p *Project, tasks []Task) holdUp {
+	var h holdUp
 	var last time.Time // when Said was said
 	originAnswers := sync.OnceValue(func() error { return asksRemote(p.Repo(), "origin") })
 	for _, t := range tasks {
@@ -103,22 +102,22 @@ func (c *Crew) findHoldUp(p *Project, tasks []Task, was holdUp) holdUp {
 			continue
 		}
 		how, try := c.heldUpBy(t, b, originAnswers)
-		_, heldBefore := was.Held[t.ID()]
-		if how == "" || !heldBefore && !try.At.After(was.Looked) {
+		if how == "" {
 			continue
 		}
-		h.Held[t.ID()] = how
+		h.Held = append(h.Held, t.ID()+" "+how)
 		if try.At.After(last) {
-			h.Said, last = t.ID()+"'s last try said: "+oneLine(try.Why), try.At
+			h.Said, last = fmt.Sprintf("%s's last try (%s) said: %s", t.ID(), clock(try.At), oneLine(try.Why)), try.At
 		}
 	}
 	return h
 }
 
 // heldUpBy says what has held t up for longer than holdUpBound, with the last try at it: a
-// wait, or work on its branch b that crew can't push. It's "" when nothing has.
+// wait, or work on its branch b that crew can't push. It's "" when nothing has. A pause or a
+// usage limit keeps crew from trying a wait again, so the wait lasts until crew does.
 func (c *Crew) heldUpBy(t Task, b branchState, originAnswers func() error) (how string, try failedTry) {
-	if w := c.waitsOutside(t); w.pastBound(w.since) {
+	if w, _ := c.lastWait(t); w.pastBound(w.since) {
 		return w.String(), w.failedTry
 	}
 	if b.commits == 0 {

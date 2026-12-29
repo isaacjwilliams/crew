@@ -59,7 +59,7 @@ func (f testCrew) heldUp(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return f.findHoldUp(p, f.tasks("p"), holdUp{}).heldUp()
+	return f.findHoldUp(p, f.tasks("p")).heldUp()
 }
 
 // returnedAgo puts the task in OpeningPR with a call that returned that long ago.
@@ -101,12 +101,16 @@ func TestALongWaitIsToldOnce(t *testing.T) {
 	drive()
 	held := "held up for over 2h: " + testTask + " waits on origin " + sinceAgo(pastBound)
 	gone := filepath.Join(filepath.Dir(wt.repo), "gone")
-	f.wantHoldUpTold(t, []string{held + "; " + testTask + "'s last try said: fatal: '" + gone + "'"}, held, gone)
+	tries, err := f.lastTries(task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.wantHoldUpTold(t, []string{held + "; " + testTask + "'s last try (" + clock(tries.Step.At) + ") said: fatal: '" + gone + "'"}, held, gone)
 
 	other := f.otherTask(t, otherBranch)
 	f.movedAt(t, other, time.Now().Add(-pastBound), "dispatch", worker.HandingOver{})
 	driver{Crew: f.Crew, task: other}.keepStepTry(gitHubWait("HTTP 401: Bad credentials"))
-	f.wantHoldUpTold(t, nil, held+", 002-other waits on GitHub "+sinceAgo(pastBound)+"; 002-other's last try said: HTTP 401: Bad credentials")
+	f.wantHoldUpTold(t, nil, held+", 002-other waits on GitHub "+sinceAgo(pastBound)+"; 002-other's last try", "said: HTTP 401: Bad credentials")
 
 	driver{Crew: f.Crew, task: other}.keepStepTry(wait{})
 	f.reconnect(wt)
@@ -186,7 +190,7 @@ func TestLongUnpushedWorkHoldsUp(t *testing.T) {
 			c.does(t, f, task, wt)
 			held, want := f.heldUp(t), ""
 			if c.said != "" {
-				want = testTask + " has 1 commit only on this machine " + sinceAgo(c.age) + "; " + testTask + "'s last try said: "
+				want = testTask + " has 1 commit only on this machine " + sinceAgo(c.age) + "; " + testTask + "'s last try ("
 			}
 			if !strings.Contains(held, want) || !strings.Contains(held, c.said) || (held != "") != (c.said != "") {
 				t.Errorf("the project is %q, want %q and %q in it", held, want, c.said)
@@ -218,18 +222,19 @@ func TestABranchPushedFromElsewhereIsToldAtOnce(t *testing.T) {
 	f.wantHoldUpTold(t, nil, told)
 }
 
-// A pause ends a hold-up, since crew tries nothing meanwhile. After it, the try from before
-// it tells nothing: the next one that fails does.
-func TestAHoldUpBeginsAnewAfterAPause(t *testing.T) {
+// crew tries nothing on a paused project, so a hold-up lasts through a pause, and isn't
+// told again after it. It clears once a try works.
+func TestAHoldUpLastsThroughAPause(t *testing.T) {
 	f, task, _ := waitsToHandOver(t)
 	held := testTask + " waits on GitHub"
 	f.wantHoldUpTold(t, []string{held}, held)
 	pause(t, f, "p")
-	f.wantHoldUpTold(t, nil, "paused")
+	f.wantHoldUpTold(t, nil, "paused", held)
 	unpause(t, f, "p")
-	f.wantHoldUpTold(t, nil)
+	f.wantHoldUpTold(t, nil, held)
+	f.fakes.gh.Down = false
 	f.driveOn(t, task)
-	f.wantHoldUpTold(t, []string{held}, held)
+	f.wantHoldUpTold(t, nil)
 }
 
 // A machine that doesn't run the crew can't know whether a hold-up it once found has

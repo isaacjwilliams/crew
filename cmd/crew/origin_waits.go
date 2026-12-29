@@ -128,29 +128,38 @@ type outsideWait struct {
 
 func (w outsideWait) String() string { return "waits on " + w.On + " " + sinceWhen(w.since) }
 
-// waitsOutside is what t's step waits on outside this machine, going by its
-// driver's last try. It's nothing while something else holds the step: a call that
-// runs, a person, a pause or a usage limit.
+// waitsOutside is what t's step waits on outside this machine now. It's nothing while
+// something else holds the step.
 func (c *Crew) waitsOutside(t Task) outsideWait {
+	if w, held := c.lastWait(t); held == nil {
+		return w
+	}
+	return outsideWait{}
+}
+
+// lastWait is what t's step waited on outside this machine at its driver's last try, and
+// what holds the step back from another, a pause or a usage limit say. It's nothing once
+// the task has moved on, while a call runs, or when the step waits on a person.
+func (c *Crew) lastWait(t Task) (w outsideWait, held error) {
 	at := t.stepStatus()
 	if _, rests := at.step.(worker.Resting); !at.status.InFlight() || at.step == nil || rests || at.openCall != nil {
-		return outsideWait{}
+		return outsideWait{}, nil
 	}
 	tries, err := c.lastTries(t)
 	if err != nil || tries.Step == (stepTry{}) {
-		return outsideWait{}
+		return outsideWait{}, nil
 	}
 	d := driver{Crew: c, task: t}
 	place, err := d.current()
 	if err != nil {
-		return outsideWait{}
+		return outsideWait{}, nil
 	}
 	since := place.standsSince()
 	p, err := c.ledgerProject(t.Project())
-	if err != nil || tries.Step.AtRecord != since.ID || d.whatHolds(p, place, driverWork{kind: workStep}) != nil {
-		return outsideWait{}
+	if err != nil || tries.Step.AtRecord != since.ID {
+		return outsideWait{}, nil
 	}
-	return outsideWait{tries.Step, since.At}
+	return outsideWait{tries.Step, since.At}, d.whatHolds(p, place, driverWork{kind: workStep})
 }
 
 // localWork is how many of a branch's commits origin lacks, and when the oldest
@@ -188,12 +197,14 @@ func workOnlyHere(repo string, t Task, tip string) localWork {
 	return w
 }
 
-// sinceWhen is when something began, as a person needs it: "since 10:12", with the
-// date when that isn't today.
-func sinceWhen(at time.Time) string {
+// sinceWhen is when something began: "since 10:12".
+func sinceWhen(at time.Time) string { return "since " + clock(at) }
+
+// clock is a time as a person needs it: "10:12", with the date when that isn't today.
+func clock(at time.Time) string {
 	at = at.Local()
 	if at.Format(time.DateOnly) == time.Now().Format(time.DateOnly) {
-		return "since " + at.Format("15:04")
+		return at.Format("15:04")
 	}
-	return "since " + at.Format("2 Jan 15:04")
+	return at.Format("2 Jan 15:04")
 }
