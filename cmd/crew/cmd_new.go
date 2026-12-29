@@ -390,9 +390,9 @@ SENSITIVE_PATHS makes it high risk. The evidence
 repo must have every file published. It then writes
 the PR body recorded from the worker's return, with
 the Evidence list from the evidence, or alone when
-the project's PR_CONVENTIONS is repo. Mark a spike done
-once its conclusion is recorded (crew conclude)
-(used by workers)`,
+the project's PR_CONVENTIONS is repo. Mark a spike
+done once its conclusion is recorded (crew
+conclude) (used by workers)`,
 	})
 }
 

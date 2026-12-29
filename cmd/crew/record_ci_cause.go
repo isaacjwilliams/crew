@@ -3,10 +3,10 @@ package main
 import "errors"
 
 // CICause, a ci_cause record, is the worker's word on red CI crew reported on
-// a head, in a review round or in the question past MAX_CI_FIXES: whether its
-// branch caused it. crew's driver writes it from a call's return, and crew
-// migrate wrote one for each round line that ended ciNotTheBranch. The latest one
-// for a head counts (ciFixes).
+// a head: whether its branch caused it. crew's driver writes it from a call's
+// return, for a head in a review round, and crew migrate wrote one for each round
+// line that ended ciNotTheBranch. An older record may name a head only the
+// question past MAX_CI_FIXES reports. The latest one for a head counts (ciFixes).
 type CICause struct {
 	Head         string `json:"head"` // short SHA, as the round and the question name it
 	BranchCaused bool   `json:"branch_caused"`
