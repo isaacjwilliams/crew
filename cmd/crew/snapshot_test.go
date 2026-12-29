@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -130,28 +131,63 @@ func TestAnOpenViewDropsWhatIsGone(t *testing.T) {
 	}
 }
 
-// Two edits of one size can come so close together that the file's time is the same after
-// both. The view has read the file between them, and shows the second.
-func TestAnOpenViewShowsAnEditThatLeavesTheFilesTimeAndSize(t *testing.T) {
-	f, _ := viewLedger(t)
-	p := f.path("projects", "p", "tasks", "002-next.md")
-	shows := openView(t, f.Crew)
-	read, err := os.Stat(p)
-	if err != nil {
-		t.Fatal(err)
+// A snapshot takes what the one before it read from a file only when the file can't have
+// changed since.
+func TestTheNextSnapshotReadsWhatMayHaveChanged(t *testing.T) {
+	long := time.Now().Add(-time.Hour)
+	write := func(t *testing.T, path, text string, changed time.Time) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, changed, changed); err != nil {
+			t.Fatal(err)
+		}
 	}
-	b, err := os.ReadFile(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(p, []byte(strings.Replace(string(b), "ready", "draft", 1)), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chtimes(p, read.ModTime(), read.ModTime()); err != nil {
-		t.Fatal(err)
-	}
-	if after := words(shows()); !strings.Contains(after, "1 draft(s)") {
-		t.Errorf("the view doesn't show the second edit:\n%s", after)
+	for name, tc := range map[string]struct {
+		changed time.Time // when the file had last changed, at the first read
+		fails   error     // what the first read fails with
+		then    func(t *testing.T, path string)
+		again   bool
+	}{
+		"a file long unchanged": {changed: long},
+		"a new time": {changed: long, again: true, then: func(t *testing.T, path string) {
+			write(t, path, "ready", long.Add(time.Minute))
+		}},
+		"a new size, at the same time": {changed: long, again: true, then: func(t *testing.T, path string) {
+			write(t, path, "working", long)
+		}},
+		"another file in its place, of the same time and size": {changed: long, again: true, then: func(t *testing.T, path string) {
+			write(t, path+".new", "draft", long)
+			if err := os.Rename(path+".new", path); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"a file that's gone": {changed: long, again: true, then: func(t *testing.T, path string) {
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		// Another edit can come so soon after that it leaves the same time and size.
+		"a file that had only just changed": {changed: time.Now().Add(time.Hour), again: true},
+		"a read that failed":                {changed: long, fails: errors.New("too many open files"), again: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "file")
+			write(t, path, "ready", tc.changed)
+			var first fileReads[string]
+			first.of(path, func() (string, error) { return "first", tc.fails })
+			if tc.then != nil {
+				tc.then(t, path)
+			}
+			second, want := first.next(), "first"
+			if tc.again {
+				want = "second"
+			}
+			if got, _ := second.of(path, func() (string, error) { return "second", nil }); got != want {
+				t.Errorf("the next snapshot has what the %s read made; want the %s's", got, want)
+			}
+		})
 	}
 }
 
