@@ -222,13 +222,15 @@ func TestABranchPushedFromElsewhereIsToldAtOnce(t *testing.T) {
 	f.wantHoldUpTold(t, nil, told)
 }
 
-// crew tries nothing on a paused project, so a hold-up lasts through a pause, and isn't
-// told again after it. It clears once a try works.
+// A driver may run on a paused project, to push, but it tries no step's work. So a hold-up
+// lasts through a pause, and isn't told again after it. It clears once a try works.
 func TestAHoldUpLastsThroughAPause(t *testing.T) {
 	f, task, _ := waitsToHandOver(t)
 	held := testTask + " waits on GitHub"
 	f.wantHoldUpTold(t, []string{held}, held)
 	pause(t, f, "p")
+	f.wantHoldUpTold(t, nil, "paused", held)
+	f.driveOn(t, task)
 	f.wantHoldUpTold(t, nil, "paused", held)
 	unpause(t, f, "p")
 	f.wantHoldUpTold(t, nil, held)
