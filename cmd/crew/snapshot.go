@@ -15,13 +15,15 @@ import (
 	"time"
 )
 
-// A ledgerSnapshot is what one look at the ledger has read so far.
+// A ledgerSnapshot is what one look at the ledger, and at the sessions that work on it,
+// has read so far.
 type ledgerSnapshot struct {
 	listings    fileReads[[]string]          // the ledger files in a folder
 	formats     fileReads[struct{}]          // whether a project's ledger is in this crew's format: an error says it isn't
 	frontMatter fileReads[map[string]string] // a ledger file's
 	records     fileReads[[]Record]          // a records file's
 	limited     fileReads[bool]              // whether a records file names a usage limit
+	background  fileReads[backgroundWork]    // what a session's transcript says still runs
 }
 
 // looks gives a crew for each look at the ledger, one after another. Each sees the
@@ -44,6 +46,7 @@ func (s *ledgerSnapshot) next() *ledgerSnapshot {
 		frontMatter: s.frontMatter.next(),
 		records:     s.records.next(),
 		limited:     s.limited.next(),
+		background:  s.background.next(),
 	}
 }
 

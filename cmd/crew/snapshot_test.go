@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -194,5 +195,43 @@ func TestActingOnATaskReadsItsFileAfresh(t *testing.T) {
 	}
 	if got := task.Get("status"); got != "draft" {
 		t.Errorf("after crew's own write, status is %q; want draft kept", got)
+	}
+}
+
+// A session whose turn ended can wait for hours on what it started. An open view reads
+// its whole transcript again only once that changes.
+func TestAnOpenViewDoesntReadAnUnchangedTranscriptAgain(t *testing.T) {
+	c := listingCrew(t, []fakeJob{{ID: "a1", State: "working", Open: true, Status: "busy", SessionID: "s1"}},
+		map[string]string{"s1": background("b1", "Serve the app") + turnEnd})
+	feed := feedOf(c, "p", othersInFull, false)
+	runs := func() []string {
+		t.Helper()
+		s := feed.listSessions()
+		if s.err != nil {
+			t.Fatal(s.err)
+		}
+		return labelsOf(s.agents[0].Background.running)
+	}
+	write := func(text string) {
+		t.Helper()
+		if err := os.WriteFile(transcript("s1"), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		old := time.Now().Add(-time.Hour)
+		if err := os.Chtimes(transcript("s1"), old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(background("b1", "Serve the app") + turnEnd)
+	runs()
+	read, _ := os.Stat(transcript("s1"))
+	write(background("b1", "Watch the app") + turnEnd)
+	os.Chtimes(transcript("s1"), read.ModTime(), read.ModTime())
+	if got := runs(); !slices.Equal(got, []string{"Serve the app"}) {
+		t.Errorf("with a transcript of the same time and size, %q runs; want what the view read before", got)
+	}
+	write(background("b1", "Serve the app") + turnEnd + notice("b1", "completed") + turnEnd)
+	if got := runs(); len(got) > 0 {
+		t.Errorf("once the transcript says the command ended, %q runs; want nothing", got)
 	}
 }

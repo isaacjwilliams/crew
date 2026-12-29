@@ -78,7 +78,7 @@ type statusFeed struct {
 // change while the view is open. The view builds a report and reads the rest at once,
 // so each has looks at the ledger of its own.
 func feedOf(c *Crew, scope string, o others, doneToo bool) statusFeed {
-	forReport, forBranches, forPRs := c.looks(), c.looks(), c.looks()
+	forReport, forSessions, forBranches, forPRs := c.looks(), c.looks(), c.looks(), c.looks()
 	readFor := func() []string {
 		if o == othersInFull {
 			return c.projects("")
@@ -90,7 +90,7 @@ func feedOf(c *Crew, scope string, o others, doneToo bool) statusFeed {
 		// (it may run hooks): a pull slower than plain crew status allows
 		// still lands.
 		pullLedger:   func() { c.catchUpLedger(gitHookLimit) },
-		listSessions: c.listSessions,
+		listSessions: func() *sessionList { return forSessions().listSessions() },
 		readBranches: func() branchReads { return forBranches().readBranches(readFor()) },
 		readPRs:      func() prReads { return forPRs().readPRs(readFor()) },
 		readTick: func() *tickRead {

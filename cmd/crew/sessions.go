@@ -95,9 +95,10 @@ func (c *Crew) listAgents() (Agents, error) {
 		// Read whether or not its process runs: a job whose process exited can
 		// still read working, and its transcript says whether the turn ended.
 		if a.State == "working" && a.SessionID != "" {
-			a.TurnEnded = turnEnded(a.SessionID)
+			path := transcript(a.SessionID)
+			a.TurnEnded = turnEnded(path)
 			if a.TurnEnded && a.open() {
-				a.Background = readBackground(transcript(a.SessionID))
+				a.Background = c.background(path)
 			}
 		}
 		as = append(as, a)
@@ -154,15 +155,15 @@ func transcript(session string) string {
 	return matches[0]
 }
 
-// turnEnded reads a session's transcript: Claude Code writes a turn_duration
-// entry when a turn ends, and a prompt or a reply once the next one starts. It's
-// false when there's no transcript to read (reading the path "" fails).
+// turnEnded reads the session's transcript at path: Claude Code writes a
+// turn_duration entry when a turn ends, and a prompt or a reply once the next one
+// starts. It's false when there's no transcript to read (reading the path "" fails).
 //
 // It reads from the end, where the answer is: a long session's transcript is many
 // megabytes, and the live view asks about every working session every few seconds.
-func turnEnded(session string) bool {
+func turnEnded(path string) bool {
 	ended := false
-	err := linesFromEnd(transcript(session), func(line []byte) bool {
+	err := linesFromEnd(path, func(line []byte) bool {
 		if len(bytes.TrimSpace(line)) == 0 {
 			return true
 		}
@@ -228,6 +229,16 @@ func (p backgroundPiece) label() string { return cmp.Or(p.description, p.command
 
 // waiting: the session may still be waiting on background work it started.
 func (w backgroundWork) waiting() bool { return len(w.running) > 0 || w.unsure }
+
+// background is readBackground, which reads a whole transcript, kept while the file
+// stays as it is when c has a snapshot.
+func (c *Crew) background(path string) backgroundWork {
+	if c.snapshot == nil {
+		return readBackground(path)
+	}
+	work, _ := c.snapshot.background.of(path, func() (backgroundWork, error) { return readBackground(path), nil })
+	return work
+}
 
 // readBackground is what the session's transcript at path says its turn waits
 // on in the background.
