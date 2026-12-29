@@ -1346,6 +1346,9 @@ func (g *fakeGH) runAPI(args []string, stdin io.Reader, stdout, stderr io.Writer
 	if took, ok := match(args, "api", "--silent", "--method", "PATCH", "*", "-F", "body=@-"); ok {
 		return true, g.edit(took[0], stdin, stderr)
 	}
+	if _, ok := match(args, "api", "--silent", "repos/{owner}/{repo}"); ok {
+		return true, nil
+	}
 	if _, ok := match(args, "api", "user", "--jq", ".login"); ok {
 		fmt.Fprintln(stdout, g.Login)
 		return true, nil

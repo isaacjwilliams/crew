@@ -42,12 +42,12 @@ func init() {
 		section: helpSetup,
 		order:   120,
 		usage:   `crew doctor [--with-agents]`,
-		text:    `Check dependencies, versions, trust and settings; --with-agents also checks, in calls on Haiku, what crew relies on Claude Code for`,
+		text:    `Check dependencies, versions, trust and settings, and that each project's origin, evidence repo and gh answer; --with-agents also checks, in calls on Haiku, what crew relies on Claude Code for`,
 	})
 }
 
-// crew doctor [--with-agents]: dependencies, versions, trust and settings, and
-// with --with-agents, the promises of the installed Claude Code (liveChecks).
+// crew doctor [--with-agents]: dependencies, versions, trust and settings, whether each
+// project's origin, evidence repo and gh answer, and with --with-agents, the promises of the installed Claude Code (liveChecks).
 func cmdDoctor(c *Crew, args []string) error {
 	const use = "crew doctor [--with-agents]"
 	var withAgents bool
@@ -181,6 +181,9 @@ func (c *Crew) checkSetup() error {
 		local := Settings{}
 		err := readEnvFile(filepath.Join(pd, "local.env"), local)
 		d.check(p+": cloned on this machine (local.env)", err == nil && local["REPO"] != "" && isDir(local["REPO"]), "run 'crew project add' in your clone of it")
+		if project, err := c.loadProject(p); err == nil {
+			d.checkOutside(project)
+		}
 		if ws := filepath.Join(pd, "worker-settings.json"); isFile(ws) {
 			b, _ := os.ReadFile(ws)
 			_, err := parseJSON(b)
@@ -227,6 +230,41 @@ func (c *Crew) checkSetup() error {
 	}
 	fmt.Println("Required checks passed.")
 	return nil
+}
+
+// checkOutside checks that what the project's work goes through answers here: its origin,
+// its evidence repo when it has one, and gh. It changes nothing on any of them.
+func (d *doctor) checkOutside(p *Project) {
+	takes := func(name, remote string) {
+		err := takesPushes(p.Repo(), remote)
+		d.check(p.Name+": "+name+" answers a fetch and a dry run of a push (a rule or hook there can still refuse a real one)", err == nil, whyNot(err))
+	}
+	takes("origin", "origin")
+	if remote := p.EvidenceRepo(); remote != "" {
+		takes("the evidence repo", remote)
+	}
+	_, err := p.ghQuiet("api", "--silent", "repos/{owner}/{repo}")
+	d.check(p.Name+": gh reaches its repo", err == nil, whyNot(err))
+}
+
+// takesPushes fails, with what git said, unless the remote of dir's repo answers and lets
+// the credentials here start a push. The dry run sends nothing, and runs no hook here.
+func takesPushes(dir, remote string) error {
+	if err := asksRemote(dir, remote); err != nil {
+		return err
+	}
+	if out, err := gitCombined(dir, "push", "--dry-run", "--no-verify", remote, "HEAD:refs/heads/crew-doctor-dry-run"); err != nil {
+		return remoteError{said: whatGitSaid(string(out), err), err: err, answered: true}
+	}
+	return nil
+}
+
+// whyNot is a check's hint: what the failed call said, on one line.
+func whyNot(err error) string {
+	if err == nil {
+		return ""
+	}
+	return oneLine(err.Error())
 }
 
 // hookEndsWith: one of the settings file's hooks for event runs a command that

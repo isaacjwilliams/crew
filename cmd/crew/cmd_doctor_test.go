@@ -265,3 +265,75 @@ func TestDoctorWithAgentsFailsWhenItsSetupFails(t *testing.T) {
 		t.Errorf("it exited %d (%v), want 1", exitCode(err), err)
 	}
 }
+
+// Doctor asks each project's origin, evidence repo and gh whether they answer, and fails
+// naming the project, which of them, and what was said. It leaves every ref as it was.
+func TestDoctorChecksWhatTheWorkGoesThrough(t *testing.T) {
+	const (
+		push         = " answers a fetch and a dry run of a push (a rule or hook there can still refuse a real one)"
+		origin       = "p: origin" + push
+		evidenceRepo = "p: the evidence repo" + push
+		gh           = "p: gh reaches its repo"
+	)
+	for name, c := range map[string]struct {
+		does  func(t *testing.T, f testCrew, evidence string)
+		fails string // the check that fails, if one does
+		says  string
+	}{
+		"all answer": {does: func(*testing.T, testCrew, string) {}},
+		"origin gone": {func(t *testing.T, f testCrew, _ string) {
+			cutOff(gitRepo{t, f.repo})
+		}, origin, "does not appear to be a git repository"},
+		"read-only access": {func(t *testing.T, f testCrew, _ string) {
+			refuses := filepath.Join(t.TempDir(), "receive-pack")
+			writeScript(t, refuses, "echo 'Write access to repository not granted.' >&2\nexit 1")
+			gitRepo{t, f.repo}.git("config", "remote.origin.receivepack", refuses)
+		}, origin, "Write access to repository not granted."},
+		"the evidence repo gone": {func(t *testing.T, _ testCrew, evidence string) {
+			if err := os.Rename(evidence, evidence+".gone"); err != nil {
+				t.Fatal(err)
+			}
+		}, evidenceRepo, "does not appear to be a git repository"},
+		"gh refused": {func(_ *testing.T, f testCrew, _ string) { f.fakes.gh.Down = true }, gh, "error connecting"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			installed(t, f)
+			evidence, _ := f.evidenceRepo(t)
+			f.setting(t, "EVIDENCE_REPO="+evidence)
+			refs := func() string {
+				return gitRepo{t, f.origin}.git("for-each-ref") + gitRepo{t, f.repo}.git("for-each-ref")
+			}
+			before, evidenceBefore := refs(), gitRepo{t, evidence}.git("for-each-ref")
+			c.does(t, f, evidence)
+
+			printed := watchTerminal(t)
+			err := cmdDoctor(f.Crew, nil)
+			out := printed()
+
+			for _, check := range []string{origin, evidenceRepo, gh} {
+				want := "  ok   " + check + "\n"
+				if check == c.fails {
+					want = "  FAIL " + check + " — "
+				}
+				if !strings.Contains(out, want) {
+					t.Errorf("doctor printed\n%s\nwant %q", out, want)
+				}
+			}
+			if !strings.Contains(out, c.says) {
+				t.Errorf("doctor printed\n%s\nwant what was said: %q", out, c.says)
+			}
+			if failed := exitCode(err) == 1; failed != (c.fails != "") {
+				t.Errorf("doctor ended with %v", err)
+			}
+			if refs() != before {
+				t.Errorf("the refs are\n%s\nwant them as they were:\n%s", refs(), before)
+			}
+			if _, err := os.Stat(evidence); err == nil {
+				if now := (gitRepo{t, evidence}).git("for-each-ref"); now != evidenceBefore {
+					t.Errorf("the evidence repo's refs are\n%s\nwant them as they were:\n%s", now, evidenceBefore)
+				}
+			}
+		})
+	}
+}
