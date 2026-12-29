@@ -17,8 +17,6 @@ const (
 	pastBound  = holdUpBound + time.Hour
 )
 
-func sinceAgo(d time.Duration) string { return sinceWhen(time.Now().Add(-d)) }
-
 // tickTells runs crew tick with no driver started, and gives the news it wrote of what
 // keeps work from origin or GitHub, and the project's line after it.
 func (f testCrew) tickTells(t *testing.T) (news []string, line string) {
@@ -63,20 +61,23 @@ func (f testCrew) heldUp(t *testing.T) string {
 }
 
 // returnedAgo puts the task in OpeningPR with a call that returned that long ago.
-func (f testCrew) returnedAgo(t *testing.T, task Task, ago time.Duration) {
+func (f testCrew) returnedAgo(t *testing.T, task Task, ago time.Duration) (since string) {
 	t.Helper()
 	at := time.Now().Add(-ago)
 	f.movedAt(t, task, at, "dispatch", worker.OpeningPR{})
 	call := f.startCall(t, task, "s", at)
 	head := gitRepo{t, task.Worktree()}.git("rev-parse", "HEAD")
 	add(t, task, Record{At: at, Payload: &CallEnded{Call: call.ID, Outcome: callReturned, Result: []byte(prText), Head: head}})
+	return sinceWhen(at)
 }
 
 // commitAgo commits a file to wt as if that long ago.
-func commitAgo(t *testing.T, wt gitRepo, ago time.Duration, file string) {
+func commitAgo(t *testing.T, wt gitRepo, ago time.Duration, file string) (since string) {
 	t.Helper()
-	t.Setenv("GIT_COMMITTER_DATE", time.Now().Add(-ago).Format(time.RFC3339))
+	at := time.Now().Add(-ago)
+	t.Setenv("GIT_COMMITTER_DATE", at.Format(time.RFC3339))
 	wt.commit("add "+file, file, file)
+	return sinceWhen(at)
 }
 
 // The user hears once that origin is gone, when a task has waited on it past the bound.
@@ -97,9 +98,9 @@ func TestALongWaitIsToldOnce(t *testing.T) {
 	drive()
 	f.wantHoldUpTold(t, nil)
 
-	f.returnedAgo(t, task, pastBound)
+	since := f.returnedAgo(t, task, pastBound)
 	drive()
-	held := "held up for over 2h: " + testTask + " waits on origin " + sinceAgo(pastBound)
+	held := "held up for over 2h: " + testTask + " waits on origin " + since
 	gone := filepath.Join(filepath.Dir(wt.repo), "gone")
 	tries, err := f.lastTries(task)
 	if err != nil {
@@ -108,9 +109,10 @@ func TestALongWaitIsToldOnce(t *testing.T) {
 	f.wantHoldUpTold(t, []string{held + "; " + testTask + "'s last try (" + clock(tries.Step.At) + ") said: fatal: '" + gone + "'"}, held, gone)
 
 	other := f.otherTask(t, otherBranch)
-	f.movedAt(t, other, time.Now().Add(-pastBound), "dispatch", worker.HandingOver{})
+	movedAt := time.Now().Add(-pastBound)
+	f.movedAt(t, other, movedAt, "dispatch", worker.HandingOver{})
 	driver{Crew: f.Crew, task: other}.keepStepTry(gitHubWait("HTTP 401: Bad credentials"))
-	f.wantHoldUpTold(t, nil, held+", 002-other waits on GitHub "+sinceAgo(pastBound)+"; 002-other's last try", "said: HTTP 401: Bad credentials")
+	f.wantHoldUpTold(t, nil, held+", 002-other waits on GitHub "+sinceWhen(movedAt)+"; 002-other's last try", "said: HTTP 401: Bad credentials")
 
 	f.enter(t, other, worker.WithUser{})
 	f.reconnect(wt)
@@ -131,11 +133,11 @@ func TestALongWaitOnGitHubHoldsUp(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f, task := openingTask(t)
 			c.refuse(f)
-			f.returnedAgo(t, task, pastBound)
+			since := f.returnedAgo(t, task, pastBound)
 			if err := f.driveWith(task, watched(t, agenttest.Returns(prText))); err != nil {
 				t.Fatal(err)
 			}
-			waits := testTask + " waits on GitHub " + sinceAgo(pastBound)
+			waits := testTask + " waits on GitHub " + since
 			if held := f.heldUp(t); !strings.Contains(held, waits) || !strings.Contains(held, c.said) {
 				t.Errorf("the project is %q, want %q and %q in it", held, waits, c.said)
 			}
@@ -186,11 +188,11 @@ func TestLongUnpushedWorkHoldsUp(t *testing.T) {
 			f := newTestCrew(t, "git")
 			task := f.task(t)
 			wt := gitRepo{t, task.Worktree()}
-			commitAgo(t, wt, c.age, "a.txt")
+			since := commitAgo(t, wt, c.age, "a.txt")
 			c.does(t, f, task, wt)
 			held, want := f.heldUp(t), ""
 			if c.said != "" {
-				want = testTask + " has 1 commit only on this machine " + sinceAgo(c.age) + "; " + testTask + "'s last try ("
+				want = testTask + " has 1 commit only on this machine " + since + "; " + testTask + "'s last try ("
 			}
 			if !strings.Contains(held, want) || !strings.Contains(held, c.said) || (held != "") != (c.said != "") {
 				t.Errorf("the project is %q, want %q and %q in it", held, want, c.said)
