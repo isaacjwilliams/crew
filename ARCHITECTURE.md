@@ -123,7 +123,7 @@ Bash is governed instead by the permission mode, which is auto by default for th
 
 Some files depend on each other where no compiler sees it: wording one writes and another matches, a field one writes and another reads, the shape of what an outside tool prints. When you change one side, find and change every other side. Each is kept in one of these ways:
 
-- a test that fails when the sides disagree: `tests/guard.sh` checks the agent prompts against crew and the settings, and the Go tests check the ledger's statuses, kinds and tiers against `LEDGER.md`, and the gardener's cleanup proposals against `crew promote`, and the proposals it closes or pairs against `crew proposals` and `crew status`, and the driver's review rubric (`cmd/crew/prompts/review-rubric.md`) against the `pr-review` skill's;
+- a test that fails when the sides disagree: `tests/guard.sh` checks the agent prompts against crew and the settings, and the Go tests check the ledger's statuses, kinds and tiers against `LEDGER.md`, and the gardener's cleanup proposals against `crew promote`, and the proposals it closes or pairs against `crew proposals` and `crew status`, and the severities in the driver's review prompt against its rubric's;
 - for an outside tool, a fake in `cmd/crew/fakes_test.go` or a stub in `tests/stubs/` that prints what the tool prints, and the assumption about it in [Assumptions](#assumptions-about-outside-tools);
 - a comment at a side that names the other sides.
 
@@ -380,7 +380,6 @@ What `agent/claude` assumes of `claude -p` to start and steer a call and to read
 
 - A subagent with `background: true` runs in the background even where fork mode is off, keeps Read, Grep, Glob and Bash, and its result arrives in a later turn as a notification, also to a background session that has ended its own turn and is resumed for it.
 - A subagent loads the whole instruction file hierarchy, the user's own included, unless its frontmatter sets `omitClaudeMd`, and never sees its parent's conversation. A main session started with `--agent` loads the user's instruction file too.
-- Claude Code loads skills from `.claude/skills/` in a folder given with `--add-dir`, and watches it for changes. A skill there whose name clashes with one of the repo's is called with a prefix, and `${CLAUDE_SKILL_DIR}` in a skill's text is its own folder.
 - `/simplify` reviews a target named in its prompt instead of its default, the commits not yet pushed. It and `/security-review` run in a background worker with no prompt.
 
 ### Claude Code: MCP servers
