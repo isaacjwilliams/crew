@@ -18,9 +18,10 @@ package main
 //
 // Each other file has a line per item, its fields separated by tabs: the day files
 // start with the time, then the project, then the text; the others start with
-// the project. A session's file has the time it last read the news on its
-// first line. An owed file is named for the move's record, and its one line has
-// the task between the project and the text.
+// the project. A session's file has on its first line the time it last read the
+// news and the fingerprint of the instructions and settings it runs on. An owed
+// file is named for the move's record, and its one line has the task between the
+// project and the text.
 //
 // The lead's hooks (crew lead --hook) tell each session what's new since its
 // previous prompt: the lines written since, and what's held back that it hasn't
@@ -262,12 +263,16 @@ func (c *Crew) heldBack() []newsItem {
 
 // sessionNews is what a lead's session has been told: the time it last read
 // the news, and the held-back lines it has been told, which it
-// isn't told again while they're held back for the same reason. Its file has
-// the time on its first line, then one held-back line per line.
+// isn't told again while they're held back for the same reason. It also keeps
+// the fingerprint of the instructions and settings the session runs on. When the
+// user continues a session (lead -c), CREW_LEAD_FINGERPRINT holds today's, but the
+// session runs on those it started with until it's compacted. Its file has the
+// time and the fingerprint on its first line, then one held-back line per line.
 type sessionNews struct {
-	path  string
-	since time.Time
-	told  map[string]bool // project, a tab, then the line
+	path   string
+	since  time.Time
+	loaded string
+	told   map[string]bool // project, a tab, then the line
 }
 
 // readSessionNews is the session's record, and whether it has one yet.
@@ -278,8 +283,10 @@ func (c *Crew) readSessionNews(id string) (s sessionNews, ok bool) {
 	if len(lines) == 0 {
 		return s, false
 	}
+	since, loaded, _ := strings.Cut(lines[0], "\t")
+	s.loaded = loaded
 	var err error
-	if s.since, err = time.Parse(time.RFC3339Nano, lines[0]); err != nil {
+	if s.since, err = time.Parse(time.RFC3339Nano, since); err != nil {
 		return s, false
 	}
 	for _, l := range lines[1:] {
@@ -289,11 +296,25 @@ func (c *Crew) readSessionNews(id string) (s sessionNews, ok bool) {
 }
 
 func (s sessionNews) save() {
-	b := s.since.Format(time.RFC3339Nano) + "\n"
+	b := s.since.Format(time.RFC3339Nano) + "\t" + s.loaded + "\n"
 	for l := range s.told {
 		b += l + "\n"
 	}
 	replaceNewsFile(s.path, b)
+}
+
+// tookUpInstructions records that a compaction moved the session onto the
+// instructions and settings its process was started with.
+func (c *Crew) tookUpInstructions(id string) {
+	lock, err := c.lockNews()
+	if err != nil {
+		return // at worst, the session is told of a change it already has
+	}
+	defer lock.Close()
+	if s, ok := c.readSessionNews(id); ok {
+		s.loaded = os.Getenv("CREW_LEAD_FINGERPRINT")
+		s.save()
+	}
 }
 
 // leadNews is what a lead's session is told with a prompt: the news since its
@@ -328,7 +349,7 @@ func (c *Crew) leadNews(id, scope string, starting bool, room int) string {
 		}
 	}
 	if !ok {
-		s.since, s.told = now, held
+		s.since, s.loaded, s.told = now, os.Getenv("CREW_LEAD_FINGERPRINT"), held
 		s.save()
 		return ""
 	}

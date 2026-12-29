@@ -28,9 +28,10 @@ continues the last one); bin/lead runs it`,
 		usage:   `crew lead --hook`,
 		text: `From the lead's SessionStart and UserPromptSubmit
 hooks: tell the session what crew did since its
-previous prompt, and say when the lead's
-instructions or settings changed since it
-started (always exits 0)`,
+previous prompt, when the lead's instructions or
+settings changed since it started, and after a
+compaction, to load its procedures again (always
+exits 0)`,
 	})
 }
 
@@ -120,24 +121,35 @@ func (c *Crew) leadLaunch(proj string) (flags []string, fingerprint string, err 
 	return flags, fingerprint, nil
 }
 
+// loadAgain is what a lead's or goal lead's session hears once it's compacted.
+const loadAgain = "crew: this conversation was compacted, which took away the text of every procedure you had loaded, though the summary may describe one. Before your next step on work that has a procedure, load it again with `crew procedure`, every name in its row.\n"
+
 // crew lead --hook, the lead's SessionStart and UserPromptSubmit hook: Claude
 // Code adds what it prints to the prompt. With each prompt, the session hears
 // the news since its previous one (leadNews). A lead runs on the instructions
 // and settings it started with, so once they've changed, crew lead's session
 // is also told to have the user start a new lead. A session that starts while no
 // project is registered is told that, so the lead can offer to add the first
-// one without running a command to find out. A goal lead runs with the lead's
-// settings, and hears nothing (see inWorkerOrGoalLead).
+// one without running a command to find out. A compaction takes the text of the
+// procedures a session loaded, so it's told to load them again. That's all a
+// goal lead hears, which runs with the lead's settings (see inWorkerOrGoalLead).
 func (c *Crew) leadHook(in io.Reader) error {
-	if inWorkerOrGoalLead() {
-		return nil
-	}
 	var input struct {
 		SessionID string `json:"session_id"`
 		Event     string `json:"hook_event_name"`
+		Source    string `json:"source"` // what started the session, at SessionStart
 	}
 	// Without a session ID in the input, leadNews has no record to keep and says nothing.
 	json.NewDecoder(in).Decode(&input)
+	if input.Source == "compact" {
+		fmt.Print(loadAgain)
+	}
+	if inWorkerOrGoalLead() {
+		return nil
+	}
+	if input.Source == "compact" {
+		c.tookUpInstructions(input.SessionID)
+	}
 	// The project crew lead gave the session in CREW_PROJECT.
 	proj, err := c.scope("", false)
 	if err != nil {
@@ -150,6 +162,9 @@ func (c *Crew) leadHook(in io.Reader) error {
 		out = "crew: no project is registered, so this is a new crew.\n"
 	}
 	if started := os.Getenv("CREW_LEAD_FINGERPRINT"); started != "" && !starting {
+		if s, ok := c.readSessionNews(input.SessionID); ok {
+			started = s.loaded
+		}
 		_, current, err := c.leadLaunch(proj)
 		if err != nil {
 			return err
