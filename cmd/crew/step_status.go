@@ -207,7 +207,7 @@ func readStepStatus(t Task) stepStatus {
 }
 
 // stepStatuses keeps each task's stepStatus for as long as its records file stays
-// as it is. crew status asks for every task's status many times over, and a
+// as it is, unless reading that failed. crew status asks for every task's status many times over, and a
 // driven task's records take a few milliseconds to read.
 var stepStatuses = statusCache{read: map[string]cachedStatus{}}
 
@@ -235,7 +235,13 @@ func (c *statusCache) of(t Task) stepStatus {
 		c.read[t.RecordsPath()] = r
 	}
 	c.mu.Unlock()
-	return r.status()
+	s := r.status()
+	if s.err != nil { // reading it may work the next time, with the file as it is
+		c.mu.Lock()
+		delete(c.read, t.RecordsPath())
+		c.mu.Unlock()
+	}
+	return s
 }
 
 // warmStatuses reads the status of every task into stepStatuses, for a command

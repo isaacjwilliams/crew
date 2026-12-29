@@ -240,16 +240,18 @@ func (w backgroundWork) waiting() bool { return len(w.running) > 0 || w.unsure }
 // stays as it is when c has a snapshot.
 func (c *Crew) background(path string) backgroundWork {
 	if c.snapshot == nil {
-		return readBackground(path)
+		work, _ := readBackground(path)
+		return work
 	}
-	work, _ := c.snapshot.background.of(path, func() (backgroundWork, error) { return readBackground(path), nil })
+	work, _ := c.snapshot.background.of(path, func() (backgroundWork, error) { return readBackground(path) })
 	return work
 }
 
 // readBackground is what the session's transcript at path says its turn waits
-// on in the background.
-func readBackground(path string) backgroundWork {
-	return scanBackground(path).work()
+// on in the background: as much as it can say, when reading the transcript fails.
+func readBackground(path string) (backgroundWork, error) {
+	log, err := scanBackground(path)
+	return log.work(), err
 }
 
 // backgroundLog is what a transcript records of the background work its
@@ -283,7 +285,7 @@ type piece struct {
 // ran in the background or was moved there at its timeout. A subagent starts
 // with an Agent result whose status is async_launched, and again with each
 // SendMessage result that resumes it.
-func scanBackground(path string) backgroundLog {
+func scanBackground(path string) (backgroundLog, error) {
 	type call struct {
 		tool string
 		backgroundPiece
@@ -361,7 +363,7 @@ func scanBackground(path string) backgroundLog {
 		return true
 	})
 	log.unreadable = err != nil || unread > 0 || untold
-	return log
+	return log, err
 }
 
 // work is the background work log shows still running: each piece that has

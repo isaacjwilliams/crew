@@ -343,11 +343,11 @@ func TestBackgroundCommandsNamesTheOnesStillRunning(t *testing.T) {
 		{"a notice of its own with no status", server + checks + queued(`<task-id>b1</task-id>`) + turnEnd, nil},
 	} {
 		os.WriteFile(path, []byte(c.transcript), 0o644)
-		if got := readBackground(path); !slices.Equal(labelsOf(got.running), c.want) || got.unsure {
+		if got, _ := readBackground(path); !slices.Equal(labelsOf(got.running), c.want) || got.unsure {
 			t.Errorf("%s: readBackground = %+v; want %q", c.name, got, c.want)
 		}
 	}
-	if got := readBackground(filepath.Join(dir, "none.jsonl")); got.waiting() {
+	if got, _ := readBackground(filepath.Join(dir, "none.jsonl")); got.waiting() {
 		t.Errorf("with no transcript: readBackground = %+v; want nothing", got)
 	}
 }
@@ -359,8 +359,8 @@ func TestBackgroundCommandsKeepTheDescriptionAndTheCommandApart(t *testing.T) {
 	os.WriteFile(path, []byte(background("b1", "Serve the app")+undescribed("b2", "npm run dev")+reviewLaunched+turnEnd), 0o644)
 	want := []backgroundPiece{{description: "Serve the app", command: "bin/b1"}, {command: "npm run dev"},
 		{description: "Pre-PR readability review"}}
-	if got := readBackground(path).running; !slices.Equal(got, want) {
-		t.Errorf("readBackground names %+v, want %+v", got, want)
+	if got, _ := readBackground(path); !slices.Equal(got.running, want) {
+		t.Errorf("readBackground names %+v, want %+v", got.running, want)
 	}
 }
 
@@ -506,7 +506,7 @@ func TestReadBackgroundFollowsBackgroundSubagents(t *testing.T) {
 		{"a notice of a subagent it didn't launch", unknownNotice("completed", `Agent \"Pre-PR readability review\" handed back`) + turnEnd, nil, false},
 	} {
 		os.WriteFile(path, []byte(c.transcript), 0o644)
-		if got := readBackground(path); !slices.Equal(labelsOf(got.running), c.want) || got.unsure != c.unsure {
+		if got, _ := readBackground(path); !slices.Equal(labelsOf(got.running), c.want) || got.unsure != c.unsure {
 			t.Errorf("%s: readBackground = %+v; want %q, unsure %v", c.name, got, c.want, c.unsure)
 		}
 	}

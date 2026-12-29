@@ -174,6 +174,64 @@ func TestAnOpenViewDoesntReadAnUnchangedFileAgain(t *testing.T) {
 	}
 }
 
+// A read can fail with the file as it was before and will be after: too many files open,
+// say. An open view shows what the file holds once it can be read again.
+func TestAnOpenViewTriesAFailedReadAgain(t *testing.T) {
+	// unreadable makes a file or a folder fail to read, and leaves its time as it is.
+	unreadable := func(t *testing.T, path string) (readable func()) {
+		t.Helper()
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(path, 0); err != nil {
+			t.Fatal(err)
+		}
+		readable = func() { os.Chmod(path, info.Mode()) }
+		t.Cleanup(readable)
+		return readable
+	}
+	t.Run("a folder", func(t *testing.T) {
+		f, _ := viewLedger(t)
+		settled(t, f.Crew)
+		readable := unreadable(t, f.path("projects", "p", "tasks"))
+		shows := openView(t, f.Crew)
+		readable()
+		if after := words(shows()); !strings.Contains(after, "002-next ready") {
+			t.Errorf("once it can list the tasks, the view doesn't show 002-next:\n%s", after)
+		}
+	})
+	t.Run("a task's records", func(t *testing.T) {
+		f, waiting := viewLedger(t)
+		settled(t, f.Crew)
+		f.moves(t, waiting, moveHandedOver, worker.WithUser{})
+		settled(t, f.Crew)
+		readable := unreadable(t, waiting.RecordsPath())
+		next := f.snapshots()
+		if got := (Task{next().doc(waiting.Path)}).Status(); got != Unknown {
+			t.Fatalf("with its records unreadable, status is %q; want %q", got, Unknown)
+		}
+		readable()
+		if got := (Task{next().doc(waiting.Path)}).Status(); got != PROpen {
+			t.Errorf("once it can read the records, status is %q; want %q", got, PROpen)
+		}
+	})
+	t.Run("a session's transcript", func(t *testing.T) {
+		c := listingCrew(t, nil, map[string]string{"s1": background("b1", "Serve the app") + turnEnd})
+		old := time.Now().Add(-time.Hour)
+		if err := os.Chtimes(transcript("s1"), old, old); err != nil {
+			t.Fatal(err)
+		}
+		readable := unreadable(t, transcript("s1"))
+		next := c.snapshots()
+		next().background(transcript("s1"))
+		readable()
+		if got := labelsOf(next().background(transcript("s1")).running); !slices.Equal(got, []string{"Serve the app"}) {
+			t.Errorf("once it can read the transcript, %q runs; want the command it started", got)
+		}
+	})
+}
+
 // A report asks for each task's status several times. It says one thing throughout, and
 // crew looks at the task's records once.
 func TestASnapshotKeepsTheStatusItFirstReads(t *testing.T) {

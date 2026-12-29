@@ -26,18 +26,19 @@ func (c *Crew) files(kind, project string) []string {
 // filesIn lists the ledger files in a folder, by number.
 func (c *Crew) filesIn(folder string) []string {
 	if c.snapshot != nil {
-		files, _ := c.snapshot.listings.of(folder, func() ([]string, error) { return listFiles(folder), nil })
+		files, _ := c.snapshot.listings.of(folder, func() ([]string, error) { return listFiles(folder) })
 		return files
 	}
-	return listFiles(folder)
+	files, _ := listFiles(folder)
+	return files
 }
 
-func listFiles(folder string) []string {
-	matches, _ := filepath.Glob(filepath.Join(folder, "*.md"))
+func listFiles(folder string) ([]string, error) {
+	entries, err := os.ReadDir(folder)
 	var files []string
-	for _, m := range matches {
-		if fi, err := os.Lstat(m); err == nil && fi.Mode().IsRegular() {
-			files = append(files, m)
+	for _, e := range entries {
+		if e.Type().IsRegular() && strings.HasSuffix(e.Name(), ".md") {
+			files = append(files, filepath.Join(folder, e.Name()))
 		}
 	}
 	slices.SortFunc(files, func(a, b string) int {
@@ -45,7 +46,7 @@ func listFiles(folder string) []string {
 		nb, _ := fileNumber(b)
 		return cmp.Or(cmp.Compare(na, nb), cmp.Compare(a, b))
 	})
-	return files
+	return files, err
 }
 
 // fileNumber is the NNN of a file named NNN-….md, if it has one.
