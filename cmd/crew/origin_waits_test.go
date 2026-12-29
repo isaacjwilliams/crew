@@ -134,6 +134,29 @@ func TestTheDriverKeepsAWaitOnWhatsOutside(t *testing.T) {
 	}
 }
 
+// A driver that's held back tries nothing at the step, so the last try stands as it was.
+func TestAHeldBackDriverKeepsTheLastTry(t *testing.T) {
+	for name, holdBack := range map[string]func(t *testing.T, f testCrew){
+		"by a pause":       func(t *testing.T, f testCrew) { pause(t, f, "p") },
+		"by a usage limit": func(t *testing.T, f testCrew) { f.holdAtALimit(t) },
+		"when it can't tell of a usage limit": func(t *testing.T, f testCrew) {
+			garble(t, reportTask(t, f.Crew, "p", "002-second", false), "usage_limited, but no record")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, worker.FixingCI{})
+			driver{Crew: f.Crew, task: task}.keepStepTry(gitHubWait("GitHub is down"))
+			last, _ := f.lastTries(task)
+			holdBack(t, f)
+			_ = f.driveWith(task, watched(t)) // it fails when it can't tell of a usage limit
+			if now, _ := f.lastTries(task); now.Step != last.Step || now.Step.On != forGitHub {
+				t.Errorf("the last try is now %+v, want %+v", now.Step, last.Step)
+			}
+		})
+	}
+}
+
 // What a step's last try waited on holds until the task moves, or something here holds
 // the step.
 func TestWhatEndsAWaitOutside(t *testing.T) {

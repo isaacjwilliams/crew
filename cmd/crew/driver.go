@@ -144,15 +144,11 @@ func (d driver) takeSteps() (waitsOn string, err error) {
 				continue
 			}
 		}
-		w, waits := onlyWaits(err)
-		if waits {
+		d.keepStepTry(err)
+		if w, waits := onlyWaits(err); waits {
 			d.noteWait(p.step.Name()+" waits on "+w.on, err)
-			if _, held := errors.AsType[heldBack](err); !held {
-				d.keepStepTry(w)
-			}
 			return w.on, nil
 		}
-		d.keepStepTry(wait{})
 		if err != nil || rests {
 			return "", err
 		}

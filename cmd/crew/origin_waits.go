@@ -59,11 +59,15 @@ func (d driver) keepTry(change func(*lastTries)) {
 	}
 }
 
-// keepStepTry keeps that the step's work waits on w, or that it waits on nothing
-// outside this machine.
-func (d driver) keepStepTry(w wait) {
+// keepStepTry keeps what the step's work waits on outside this machine, going by the
+// error it ended in. That's nothing when it worked, or failed for a reason here. When
+// something held the driver back from the work, the last try still stands.
+func (d driver) keepStepTry(err error) {
+	if _, held := errors.AsType[heldBack](err); held {
+		return
+	}
 	var step stepTry
-	if w.outside() {
+	if w, waits := onlyWaits(err); waits && w.outside() {
 		// A call that returned during the step moved where the task stands.
 		if p, err := d.current(); err == nil {
 			step = stepTry{p.standsSince().ID, w.on, failedTry{w.why, time.Now()}}

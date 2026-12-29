@@ -112,7 +112,7 @@ func TestALongWaitIsToldOnce(t *testing.T) {
 	driver{Crew: f.Crew, task: other}.keepStepTry(gitHubWait("HTTP 401: Bad credentials"))
 	f.wantHoldUpTold(t, nil, held+", 002-other waits on GitHub "+sinceAgo(pastBound)+"; 002-other's last try", "said: HTTP 401: Bad credentials")
 
-	driver{Crew: f.Crew, task: other}.keepStepTry(wait{})
+	driver{Crew: f.Crew, task: other}.keepStepTry(nil)
 	f.reconnect(wt)
 	drive()
 	f.wantHoldUpTold(t, nil)
@@ -222,15 +222,13 @@ func TestABranchPushedFromElsewhereIsToldAtOnce(t *testing.T) {
 	f.wantHoldUpTold(t, nil, told)
 }
 
-// A driver may run on a paused project, to push, but it tries no step's work. So a hold-up
-// lasts through a pause, and isn't told again after it. It clears once a try works.
+// crew tries no step's work on a paused project. So a hold-up lasts through a pause, and
+// isn't told again after it. It clears once a try works.
 func TestAHoldUpLastsThroughAPause(t *testing.T) {
 	f, task, _ := waitsToHandOver(t)
 	held := testTask + " waits on GitHub"
 	f.wantHoldUpTold(t, []string{held}, held)
 	pause(t, f, "p")
-	f.wantHoldUpTold(t, nil, "paused", held)
-	f.driveOn(t, task)
 	f.wantHoldUpTold(t, nil, "paused", held)
 	unpause(t, f, "p")
 	f.wantHoldUpTold(t, nil, held)
