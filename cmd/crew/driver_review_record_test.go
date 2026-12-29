@@ -301,8 +301,8 @@ func TestBranchRangeRefusals(t *testing.T) {
 }
 
 // The next review's reviewers get a file of the earlier ones, told from the records
-// alone: a finding the driver recorded in its reviewer's words, and one with no
-// reviewer on record with no more than its record holds.
+// alone: a finding the driver recorded in its reviewer's words, and an older one,
+// with no reviewer, with no more than its record holds.
 func TestTheNextReviewIsGivenTheEarlierOnes(t *testing.T) {
 	f, task := taskToReview(t, "yes")
 	var rs testRecords

@@ -9,8 +9,8 @@ import (
 
 // An automated_review record is an AutomatedReview (automated_reviews.go), as the
 // driver records it, and crew migrate from the text under ## Automated reviews,
-// which reads to the same type. Replaces names the record of the same review that
-// this one stands in for.
+// which reads to the same type. Replaces names an older record of the same review,
+// recorded only partway.
 func init() {
 	registerPayload("automated_review", &AutomatedReview{})
 	registerView(reviewsHeading, withReviews)

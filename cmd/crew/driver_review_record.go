@@ -145,8 +145,8 @@ func (d driver) writeEarlierReviews(p taskPlace) (string, error) {
 
 // earlierReviews tells of each whole review in records, oldest first: its findings in
 // their reviewers' words, and how each was settled. Findings the author matched are
-// told apart, since each has its reviewer's own words. A finding with no reviewer on
-// record has no words here, since they're only in the task file.
+// told apart, since each has its reviewer's own words. An older finding has no words
+// here, since they're only in the task file.
 func earlierReviews(records []Record) string {
 	var reviews []string
 	for _, r := range wholeReviews(records) {
