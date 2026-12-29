@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -89,42 +88,5 @@ func TestTemplateHasTheBriefSections(t *testing.T) {
 				t.Errorf("%s's brief leaves %s empty, yet the template has it", r.kind, h)
 			}
 		}
-	}
-}
-
-// LEDGER.md lists exactly the checks a fix's missed_by can name, in order.
-func TestMissedByMatchesLedgerDoc(t *testing.T) {
-	b, err := os.ReadFile("../../LEDGER.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, rest, _ := strings.Cut(string(b), "## Fixes\n")
-	rest, _, _ = strings.Cut(rest, "\n## ")
-	var documented []string
-	for _, m := range regexp.MustCompile("(?m)^\\| `([a-z-]+)` \\|").FindAllStringSubmatch(rest, -1) {
-		documented = append(documented, m[1])
-	}
-	if !slices.Equal(documented, missedBy) {
-		t.Errorf("missed_by checks in LEDGER.md %q, in crew %q", documented, missedBy)
-	}
-}
-
-// LEDGER.md lists exactly crew's kinds of task, in order.
-func TestKindsMatchLedgerDoc(t *testing.T) {
-	b, err := os.ReadFile("../../LEDGER.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, rest, _ := strings.Cut(string(b), "## Kinds of task\n")
-	rest, _, _ = strings.Cut(rest, "\n## ")
-	var documented, known []string
-	for _, m := range regexp.MustCompile("(?m)^\\| `([a-z]+)` \\|").FindAllStringSubmatch(rest, -1) {
-		documented = append(documented, m[1])
-	}
-	for _, r := range kinds {
-		known = append(known, string(r.kind))
-	}
-	if !slices.Equal(documented, known) {
-		t.Errorf("kinds in LEDGER.md %q, in crew %q", documented, known)
 	}
 }

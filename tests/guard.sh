@@ -355,8 +355,8 @@ check "misses.md keeps the rubric generic: a project's miss goes to its AGENTS.m
   "grep -q 'it never names a framework, a language or a project' $MS && grep -q \"goes to the repo's AGENTS.md, never to the rubric\" $MS"
 check "misses.md writes at most three proposals, source misses, citing every comment" \
   "grep -q 'at most three proposals' $MS && grep -q '\`source\` is \`misses\`' $MS && grep -q 'cites every comment the proposal covers' $MS"
-check "misses.md marks a taste-file or rubric proposal as the user's to make, as lead.md and LEDGER.md expect" \
-  "grep -qF 'Target: <file>. A change for you to make, not a task in this project.' $MS && grep -qF 'Target: <file>. A change for you to make, not a task in this project.' $REPO_DIR/LEDGER.md && grep -qF 'Proposal section starts \`Target: <file>.\`' $A/lead.md"
+check "misses.md marks a taste-file or rubric proposal as the user's to make, as lead.md expects" \
+  "grep -qF 'Target: <file>. A change for you to make, not a task in this project.' $MS && grep -qF 'Proposal section starts \`Target: <file>.\`' $A/lead.md"
 GD=$REPO_DIR/cmd/crew/cmd_gardener.go
 check "crew gardener asks its agents from one call site, which takes the agent's role" \
   "[[ \$(grep -c 'c.answer(' $GD) == 1 ]] && grep -q 'question{role: role,' $GD"
@@ -399,8 +399,6 @@ check "no agent puts a task in pr-open with crew set, and no worker hands over" 
   "! grep -rqiE 'status pr-open|back to .?pr-open' $A/ $P && ! grep -rq 'crew hand-over' $A/implementer.md $P"
 check "a worker finds the proposals it wrote by their source, closes one once a round's changes did all its work, or logs on it what's left" \
   "s=\$(section '## Settle your proposals' $P/answering.md) && grep -qF \"grep -l '^source: worker:{{TASK}}\$' {{PROPOSALS_DIR}}/*.md\" <<<\"\$s\" && grep -q 'Only an .open. or .deferred. one is yours to close' <<<\"\$s\" && grep -qF 'crew set <proposal-file> status accepted' <<<\"\$s\" && grep -qF 'crew log <proposal-file> \"Part done in {{TASK}} (#<pr>, <short sha>); left: …\"' <<<\"\$s\""
-check "LEDGER.md lets the worker that wrote a proposal set it accepted, from open or deferred" \
-  "grep -q '^| .accepted. | .* | .crew promote., the worker that wrote it once a review round does its work (only from .open. or .deferred.), or the lead via .crew set. |\$' $REPO_DIR/LEDGER.md"
 check "under crew's PR conventions, a worker writes its evidence knowing it's published on the PR" \
   "grep -q 'what you return is published: crew writes it into the PR.s body, as its Evidence list.*never mention the ledger, task files, agents or crew' $P/gathering-evidence.md"
 # --- risk tiers: the lead sets one at intake; a high-risk worker runs a security review
@@ -482,9 +480,9 @@ check "the lead quotes the user's own words in the Goal" \
 check "findings a worker declines before its PR opens reach the user with its reasons" \
   "grep -q '^- .declined.: the findings you didn.t fix' $P/addressing-observer.md && grep -q '^- .declined.: the findings you didn.t fix' $P/addressing-security.md && grep -q 'pass on the findings its worker declined on their merits before the PR opened, from the casual observer and the security review' $A/lead.md"
 check "a finding the user decides is recorded by crew, from what the worker the lead sends it to returns; no agent writes the decision into the text" \
-  "grep -q 'A comment that decides a finding of automated review that you didn.t fix is recorded on it too' $P/answering.md && grep -q '^When the user decides a finding the worker didn.t fix.*send the worker back with it.*crew send-back <task> .The user decided automated review <N>.s finding <k> (<its title>): <their decision>' $A/lead.md && ! grep -rqi 'decided by the user' $A $P $REPO_DIR/templates $REPO_DIR/LEDGER.md"
+  "grep -q 'A comment that decides a finding of automated review that you didn.t fix is recorded on it too' $P/answering.md && grep -q '^When the user decides a finding the worker didn.t fix.*send the worker back with it.*crew send-back <task> .The user decided automated review <N>.s finding <k> (<its title>): <their decision>' $A/lead.md && ! grep -rqi 'decided by the user' $A $P $REPO_DIR/templates"
 check "workers own the design within the brief's bounds, and judge every finding on its merits, never on what the brief chose" \
-  "grep -q '^- Stay in scope: meet the brief.s objective without crossing a bound. The bounds are the brief.s gates (its Acceptance criteria) and its Out of scope, and the project.s rules: AGENTS.md and the user.s CLAUDE.md\\. How to meet the objective is yours to design' $A/implementer.md && grep -q '^- Judge every review finding on its merits, one about the design too.*That the brief or your first plan chose otherwise is never a reason' $A/implementer.md && grep -q '^   - If it.s right but its fix would cross a bound.*don.t change the code: return a question' $P/addressing-observer.md && grep -q 'If the fix would cross a bound, don.t change the code: leave it for the user' $P/addressing-review.md && grep -q '.left for the user: its fix would cross <the bound>.' $REPO_DIR/LEDGER.md && ! grep -rqi 'brief settled\|settled by the brief\|plan no longer fits' $A $P $REPO_DIR/templates $REPO_DIR/LEDGER.md $REPO_DIR/SETUP.md $REPO_DIR/ARCHITECTURE.md"
+  "grep -q '^- Stay in scope: meet the brief.s objective without crossing a bound. The bounds are the brief.s gates (its Acceptance criteria) and its Out of scope, and the project.s rules: AGENTS.md and the user.s CLAUDE.md\\. How to meet the objective is yours to design' $A/implementer.md && grep -q '^- Judge every review finding on its merits, one about the design too.*That the brief or your first plan chose otherwise is never a reason' $A/implementer.md && grep -q '^   - If it.s right but its fix would cross a bound.*don.t change the code: return a question' $P/addressing-observer.md && grep -q 'If the fix would cross a bound, don.t change the code: leave it for the user' $P/addressing-review.md && ! grep -rqi 'brief settled\|settled by the brief\|plan no longer fits' $A $P $REPO_DIR/templates $REPO_DIR/SETUP.md $REPO_DIR/ARCHITECTURE.md"
 check "a brief's gates never ask for a new test, and the worker takes its tests from the testing rules, not the gates" \
   "grep -q 'It never asks for a new test: no kind of test' $A/lead.md && grep -q 'A check that asks for a new test .*is a Raise' $A/brief-reviewer.md && grep -q 'Your acceptance criteria say what to prove, not which tests to keep' $P/shared/test-rules.md && grep -q 'with tests for the behaviour you add or change, written to the test rules below' $P/implementing.md && grep -q 'needn.t be a test the suite keeps' $P/gathering-evidence.md && ! grep -rqi 'check in the project.s tests\|tests and docs the gates call for\|tests that cover the behaviour in the acceptance criteria' $A $P"
 check "the lead states gates as rules, not expressions" \
@@ -530,8 +528,6 @@ for f in $A/lead.md $A/goal-lead.md $A/implementer.md; do
   check "$(basename "$f") records each decision with crew decide, saying whose call it was" \
     "grep -q '^- Record each decision.* with .crew decide <task> user|lead.*.user. when it records the user.s own words or answer' $f && grep -q 'A line typed under Decisions is no decision crew counts' $f"
 done
-check "LEDGER.md says a line typed under Decisions isn't a decision" \
-  "grep -q 'A line typed under Decisions is no decision of yours' $REPO_DIR/LEDGER.md"
 check "the summary has a truthful line for a pass in which no reviewer finished" \
   "grep -q 'None could finish, so this PR hasn.t had an automated review' $C/../templates/review-comment.md && ! grep -q 'None found anything to fix' $C/../templates/review-comment.md"
 check "workers can't run codex themselves, only through crew codex, which runs it read-only" \
@@ -550,21 +546,16 @@ check "only a code change closes a must fix: one that only a deploy step or the 
   "grep -q 'Only a code change that removes the failure fixes a must fix' $P/addressing-review.md && grep -q 'with the cost as its .why.: what fails, for whom, and for how long' $P/addressing-review.md"
 check "the summary lists pre-existing findings in a section of their own after Left for later, and gives a deploy window's cost" \
   "awk '/^\*\*Left for later\*\*/ {l=NR} /^\*\*Already on <base branch>\*\*/ {a=NR} /^\*\*Left for you\*\*/ {y=NR} END {exit !(l && a && y && l < a && a < y)}' $C/../templates/review-comment.md && grep -q 'deploy window' $C/../templates/review-comment.md"
-check "LEDGER.md has the pre-existing agreed severity, the proposal's bound and the cost of a must fix left for the user" \
-  "grep -q 'pre-existing: <severity>' $REPO_DIR/LEDGER.md && grep -q 'proposal <file name>: its fix would <why it.s large>' $REPO_DIR/LEDGER.md && grep -q 'left for the user: <the cost>.: a must fix that only a deploy step' $REPO_DIR/LEDGER.md"
 check "the reviewers' prompt names the commits this review reads, not the whole change" \
   "grep -q '^Adversarially review .{{FROM}}..HEAD. in' $P/review-change.md && ! grep -q '{{FORK}}' $P/review-change.md"
 check "the rubric and the reviewer name a later review's two scopes" \
   "grep -q '^- \*\*the change\*\*: ' $RUBRIC && grep -q '^- \*\*the new commits\*\*: what you review' $RUBRIC && grep -q 'is not a divergence' $RUBRIC && grep -q 'A defect from an earlier commit of the change is the change.s own' $RUBRIC && grep -q 'the change, everything the PR does, and the new commits' $A/reviewer.md"
-check "LEDGER.md says a review's range names the fork point" "grep -q 'the fork point (.fork point <sha>.)' $REPO_DIR/LEDGER.md"
 check "the reviewer stops at the briefing's stated intent" \
   "grep -q 'its sections up to .## Stated intent.\. Stop there' $A/reviewer.md"
 check "the rubric and the reviewer read the earlier reviews only after writing their findings" \
   "grep -qx '## Earlier reviews' $RUBRIC && grep -q 'Don.t read it until you have' $RUBRIC && grep -q '^6\. If your prompt names earlier reviews, only now read them' $A/reviewer.md"
 check "a reviewer marks a repeat of the latest earlier finding, and drops a repeat of a settled finding without new evidence" \
   "grep -q 'Mark it a repeat of .<N>\.<k>.' $RUBRIC && grep -q 'name the latest: its settlement is the one that stands' $RUBRIC && grep -q 'Drop a repeat of a finding that an earlier review settled any way but .fixed in' $RUBRIC && grep -q 'is still there in the code, raise it as a finding' $RUBRIC"
-check "LEDGER.md says only a reviewer marks a repeat" "grep -q 'only a reviewer marks a repeat; the worker may reject the mark, never add one' $REPO_DIR/LEDGER.md"
-check "LEDGER.md has the flipped agreed severity" "grep -q 'flipped: <severity>' $REPO_DIR/LEDGER.md"
 check "the worker leaves a flipped finding, and a repeat of one already left for the user, with the user until they decide it" \
   "grep -q '^These stay with the user until they.ve decided them, so don.t change the code for them' $P/addressing-review.md && grep -q '^- a repeat, whose mark you keep, of a finding an earlier review left for the user' $P/addressing-review.md && grep -q '^- a finding whose .flipped. label you keep' $P/addressing-review.md && grep -q 'user.s decisions or review comments in the briefing ask for it' $RUBRIC"
 check "the summary says what each review read, and never that every review reads the whole PR" \
