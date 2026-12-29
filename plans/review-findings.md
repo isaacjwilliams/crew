@@ -77,7 +77,7 @@ These wait on nothing. The build work each calls for is added to this list.
 | 22 | The tools seam and the Go fakes: every `claude`, `gh`, `wt` and `codex` command goes through a `tools` value, so the followup and new sync tests need nothing on PATH but `git` (see [item 11's answer](#the-tool-seam-item-11s-answer)) | 8 (first half) | nothing | done (#146) |
 | [SM 2](worker-state-machine.md#migration-plan) | Spike: `claude -p` for worker calls | none | nothing | answered ([below](#what-claude--p-does-sm-2s-answer)) |
 | [SM 12](worker-state-machine.md#migration-plan) | The other calls | none | [SM 3c](worker-state-machine.md#migration-plan) | done (#309) |
-| 19 | `ARCHITECTURE.md` keeps what code can't say and drops the narration | 12 | the cutover, 4 | done: it went further, and only what crew is and its principles are left |
+| 19 | `ARCHITECTURE.md` keeps what code can't say and drops the narration | 12 | the cutover, 4 | done (#429): it went further, and only what crew is and its principles are left |
 
 ### Why this order
 
