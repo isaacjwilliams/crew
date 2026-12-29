@@ -46,7 +46,6 @@ This phase waits on the cutover.
 |---|------|---------|----------|-------|
 | 16 | The tick calls its steps directly and hears from each what it did. [The state machine replaces it for workers](worker-state-machine.md#167-and-the-review-plan), at the cutover. Left: the tick's other steps (sync, feedback, cleanup, goal dispatch) | 7 | the cutover, 22 | to do |
 | 17 | The e2e suite is cut down to what needs crew as a process, each other case moving to the narrowest layer that covers it with no behaviour tested twice; what remains is split into cases that run alone, each tied to the obligation it proves | 8 (second half) | the cutover, 4, 22, 23, 16 (for the tick's cases) | to do |
-| 19 | `ARCHITECTURE.md` keeps what code can't say and drops the narration | 12 | the cutover, 4 | to do |
 | 18 | Prompt rules that matter have a behavioural check | 9 | the cutover, 4 | to do |
 | [SM 11](worker-state-machine.md#migration-plan) | Costs per step | none | the cutover | to do |
 | 13 | A task's transition is one write that either lands whole or not at all, and a session is on record before it starts. [The state machine takes in](worker-state-machine.md#167-and-the-review-plan) a move's records and a session on record before it starts, at the cutover. Left: every other command's writes | 2 | the cutover | to do |
@@ -78,6 +77,7 @@ These wait on nothing. The build work each calls for is added to this list.
 | 22 | The tools seam and the Go fakes: every `claude`, `gh`, `wt` and `codex` command goes through a `tools` value, so the followup and new sync tests need nothing on PATH but `git` (see [item 11's answer](#the-tool-seam-item-11s-answer)) | 8 (first half) | nothing | done (#146) |
 | [SM 2](worker-state-machine.md#migration-plan) | Spike: `claude -p` for worker calls | none | nothing | answered ([below](#what-claude--p-does-sm-2s-answer)) |
 | [SM 12](worker-state-machine.md#migration-plan) | The other calls | none | [SM 3c](worker-state-machine.md#migration-plan) | done (#309) |
+| 19 | `ARCHITECTURE.md` keeps what code can't say and drops the narration | 12 | the cutover, 4 | done |
 
 ### Why this order
 

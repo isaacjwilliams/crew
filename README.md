@@ -52,4 +52,4 @@ Then paste this into your first lead:
 ## More
 
 - [SETUP.md](SETUP.md): install, daily use, the safety model and troubleshooting.
-- [ARCHITECTURE.md](ARCHITECTURE.md): the design principles and how the pieces fit together.
+- [ARCHITECTURE.md](ARCHITECTURE.md): what crew is and its design principles.

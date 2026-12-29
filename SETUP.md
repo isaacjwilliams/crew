@@ -814,7 +814,7 @@ The crew enforces **where agents edit files** mechanically. For shell commands i
 
 The GitHub rules are instructions, not mechanical limits. Parsing shell commands to enforce them can't be made complete, so the crew doesn't try. The `deny` rules catch honest mistakes, not an agent that is trying to get around them. Every GitHub action happens under your account, so treat the crew like a junior teammate with your credentials.
 
-Nothing runs in Claude Code's sandbox, and the network isn't restricted. Workers can reach any host and the local services your tests use (Postgres, Redis, docker). The sandbox was tried and dropped: on Linux it blocks `localhost`, which broke test suites that need a local database. See "Bash: no sandbox" in `ARCHITECTURE.md`.
+Nothing runs in Claude Code's sandbox, and the network isn't restricted. Workers can reach any host and the local services your tests use (Postgres, Redis, docker). The sandbox was tried and dropped: on Linux it blocks `localhost`, which broke test suites that need a local database.
 
 ## 9. Configuration reference (`config/crew.env`)
 
@@ -925,7 +925,7 @@ To change agent behaviour, edit `~/.claude/agents/*.md`; running sessions pick u
 - Checks of a machine and its home, in fake `HOME`s: `crew install` (a fresh install, an unchanged re-run, an installed agent edited in place, a stray file where a link goes, new and dropped files, the fish files an older install shipped, skipped components, a home outside `~/crew`); the lease between two machines (claims, `--take`, a lost lease, the old machine standing down, a handover that has to rebase); `lead`, run in bash through its link: its project scope, and the MCP servers it syncs, then switches off for one project; `crew setup` against a fake public repo; `crew upgrade` to a release tag, a release whose binary isn't up yet, its confirmation, the pause it makes and lifts, and a conflict; and `bin/crew` downloading a missing binary, failing to, and fetching another version.
 - The fish completions were checked with fish 3.7.
 
-**Not covered by the tests:** how Claude Code and the other tools crew relies on behave in a live session, and on a Mac anything beyond `go test` (the shell suites run only on Linux). What crew assumes of each is under "Assumptions about outside tools" in `ARCHITECTURE.md`, a place to start when something doesn't work as this guide says. Before handing a worker real backlog work, try a tiny, low-stakes task (a typo or a log message) through the whole loop, including one review round.
+**Not covered by the tests:** how Claude Code and the other tools crew relies on behave in a live session, and on a Mac anything beyond `go test` (the shell suites run only on Linux). `crew doctor --with-agents` checks some of what crew relies on Claude Code for. Before handing a worker real backlog work, try a tiny, low-stakes task (a typo or a log message) through the whole loop, including one review round.
 
 ## 12. Uninstall
 
