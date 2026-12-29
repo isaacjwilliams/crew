@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -27,7 +28,7 @@ func TestHelpSaysWhatEveryListedValueMeans(t *testing.T) {
 			// A tier's row opens with its look, which crew has for any tier.
 			row := `(?m)^  ` + regexp.QuoteMeta(w) + ` +\S.*$`
 			if section == helpRisks {
-				row = `(?m)^  ` + regexp.QuoteMeta(w) + ` +\S.*\n {35}\S`
+				row = fmt.Sprintf(`(?m)^  %s +\S.*\n {%d}\S`, regexp.QuoteMeta(w), helpTextColumn)
 			}
 			if !regexp.MustCompile(row).MatchString(rows) {
 				t.Errorf("crew help's %q doesn't say what %q means:\n%s", helpHeadings[section], w, rows)

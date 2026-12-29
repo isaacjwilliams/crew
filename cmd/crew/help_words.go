@@ -7,7 +7,8 @@ package main
 import (
 	"fmt"
 	"slices"
-	"strings"
+
+	"charm.land/lipgloss/v2"
 )
 
 func init() {
@@ -15,19 +16,21 @@ func init() {
 		addWord(helpTaskStatuses, string(s), taskStatusMeans[s])
 	}
 	addWord(helpTaskStatuses, string(Unknown), "crew can't tell from the task's records")
+	// Two rows under the statuses that group them.
 	all := append(slices.Clone(taskStatuses), Unknown)
-	for _, group := range []struct {
-		name  string
-		holds func(Status) bool
-	}{{"In flight:", Status.InFlight}, {"Finished:", Status.Finished}} {
-		in := slices.DeleteFunc(slices.Clone(all), func(s Status) bool { return !group.holds(s) })
-		addWord(helpTaskStatuses, group.name, wrapHelpText(andList(in)))
+	where := func(holds func(Status) bool) string {
+		in := slices.DeleteFunc(slices.Clone(all), func(s Status) bool { return !holds(s) })
+		return lipgloss.Wrap(andList(in), 50, "")
 	}
+	addWord(helpTaskStatuses, "In flight:", where(Status.InFlight))
+	addWord(helpTaskStatuses, "Finished:", where(Status.Finished))
 
 	for _, s := range goalStatuses {
 		addWord(helpGoalStatuses, string(s), goalStatusMeans[s])
 	}
 
+	// Proposal statuses and keys have no list in crew, so nothing checks that
+	// these are all of them.
 	addWord(helpProposalStatuses, "open", "kept, not acted on")
 	addWord(helpProposalStatuses, "deferred", "set aside; can still be promoted")
 	addWord(helpProposalStatuses, "accepted", "a task took up its work, or its Target:\nchange is made. To correct a wrong task,\nedit the file")
@@ -56,7 +59,7 @@ func init() {
 	addWord(helpKeys, "pre_pr_review", prePRReviewOff+" skips the simplify pass and casual\nobserver, unless the task is high risk")
 	addWord(helpKeys, "pr_mode", "draft, ready or none (no PR)")
 	addWord(helpKeys, "fixes", "the merged task that caused a fix's defect,\nor unknown")
-	addWord(helpKeys, "depends_on", "tasks to merge first, or spikes to be done")
+	addWord(helpKeys, "depends_on", "IDs of tasks to merge first, or spikes to\nbe done; <project>/<id> in another project")
 	addWord(helpKeys, "go_ahead", "see crew set")
 	addWord(helpKeys, "base", "the branch the task starts from and its PR\ntargets. Set it to move a stacked task, to\nmain if its parent is abandoned: crew tick\ndoes the rest")
 	addWord(helpKeys, "size", "a proposal's: S, M or L")
@@ -64,28 +67,7 @@ func init() {
 }
 
 // addWord adds a word and what it means to a section of crew help, after the
-// ones already there.
+// ones already there: the count of entries only grows.
 func addWord(section helpSection, word, means string) {
 	addHelp(helpEntry{section: section, order: len(helpEntries), usage: word, text: means})
-}
-
-// wrapHelpText breaks a line too long for crew help's text column.
-func wrapHelpText(line string) string {
-	const width = 50
-	var b strings.Builder
-	n := 0
-	for _, word := range strings.Fields(line) {
-		switch {
-		case n == 0:
-		case n+1+len(word) > width:
-			b.WriteByte('\n')
-			n = 0
-		default:
-			b.WriteByte(' ')
-			n++
-		}
-		b.WriteString(word)
-		n += len(word)
-	}
-	return b.String()
 }
