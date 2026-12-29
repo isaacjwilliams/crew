@@ -25,12 +25,12 @@ func init() {
 		text: `Show effective config, with the project's
 overrides, and with --task, the task's
 AUTO_REVIEWS. The comments in config/defaults.env
-say what each setting does; set yours in
+say what each setting does; yours go in
 config/crew.env or projects/<p>/project.env.
 projects/<p>/worker-settings.json adds to that
 project's worker permission rules (it can't remove
-a deny rule or change a shipped value). Only you
-edit a project's own files`,
+a deny rule or change a shipped value). No agent
+edits these three files: only you do`,
 	})
 }
 

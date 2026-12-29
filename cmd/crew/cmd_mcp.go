@@ -46,13 +46,14 @@ func init() {
 		text: `Rebuild each project's mcp.local.json and the
 leads' lead/.mcp.json now (crew tick does it too),
 and report any problem. mcp.json is shaped like
-a .mcp.json; ${NAME} in it takes a setting, so put
-a key in the project's local.env, as a plain value.
+a .mcp.json; ${NAME} in it is filled from the
+project's settings: put a key itself, not a $VAR,
+in its local.env.
 Each server is named <project>_<server>. For an
 OAuth server, run /mcp once in lead --project <p>.
 Only you edit mcp.json. A deny rule such as
 mcp__sentry, in a project's worker-settings.json,
-keeps its workers off a server`,
+keeps its workers off the repo's sentry server`,
 	})
 }
 

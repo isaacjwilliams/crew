@@ -6,10 +6,10 @@ This gets you from nothing to a crew with its first project, and covers upgradin
 
 crew is a lead you talk to, workers that build tasks and open PRs, and a `crew` command that keeps track of them. It all lives in one private git repo of yours, your **crew home** (`~/crew`): crew's code, your settings and the ledger of tasks.
 
-- **In your repos,** workers push branches under your `BRANCH_PREFIX` after every commit, so CI that runs on every push runs on them. crew opens draft PRs, comments on them (a summary of its automated review, why CI was red, evidence judged again, a conflict settled), reacts 👀 and 🚀 to your review comments and, if you like, replies to them, all as your GitHub account. It adds no labels and no files. `crew project add` adds two lines to `.git/info/exclude`.
+- **In your repos,** workers push branches under your `BRANCH_PREFIX` after every commit, so CI that runs on every push runs on them. crew opens draft PRs, comments on them about its reviews, CI failures and conflicts, reacts 👀 and 🚀 to your review comments and, if you like, replies to them, all as your GitHub account. It adds no labels and no files. `crew project add` adds two lines to `.git/info/exclude`.
 - **Only you merge.** Agents' instructions say so, and settings rules catch slips such as `gh pr merge`. Branch protection is the only thing that makes it impossible.
 - **On your machine,** a guard stops agents' file edits outside their place: a worker's worktree, or for the lead, the ledger. Shell commands aren't confined that way: they run in auto mode, like yours. There's no sandbox, and the network isn't restricted.
-- **What's mechanical and what isn't.** The guard and `deny` rules are enforced. Which GitHub actions agents take rests on their instructions, so treat the crew like a junior teammate with your credentials.
+- **Beyond the guard and `deny` rules,** what agents do on GitHub rests on their instructions, so treat the crew like a junior teammate with your credentials.
 - **Services** run `crew tick` every 3 minutes and a weekly gardener, which reads merged work and suggests follow-ups. Both start Claude sessions, which use your plan.
 
 ## Requirements
@@ -84,7 +84,7 @@ On the machine that runs the crew:
 crew upgrade
 ```
 
-It moves your home to the public repo's newest release, asking first (`--yes` answers, for where there's no terminal). It pauses the crew, merges the release, installs it, brings your ledger up to date, resumes and pushes. (An upgrade from a release before 0.29.0 doesn't bring the ledger up to date: run `crew migrate` once afterwards.) It refuses a home with uncommitted edits to crew's files or your settings. If an edit of yours conflicts with the release, it stops and says how to finish or undo the merge. Then start a new `lead`, not `lead -c`, which keeps the old instructions. Read the release's notes for anything more to do.
+It moves your home to the public repo's newest release, asking first (`--yes` skips the question, where there's no terminal). It pauses the crew, merges the release, installs it, brings your ledger up to date, resumes and pushes. (An upgrade from a release before 0.29.0 doesn't bring the ledger up to date: run `crew migrate` once afterwards.) It refuses a home with uncommitted edits to crew's files or your settings. If an edit of yours conflicts with the release, it stops and says how to finish or undo the merge. Then start a new `lead`, not `lead -c`, which keeps the old instructions. Read the release's notes for anything more to do.
 
 ## Moving to another machine
 
