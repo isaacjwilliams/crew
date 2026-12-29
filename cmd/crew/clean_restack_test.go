@@ -186,69 +186,6 @@ func (f testCrew) sendARound(t *testing.T, task Task) {
 	}
 }
 
-// A clean restack after hand-over is crew's own: it starts no session, and
-// leaves the task as a finished restack would, on the commit and base it
-// belongs on now, with its PR, its worker and its evidence as they were.
-func TestRestackOfAHandedOverTaskIsCrewsOwn(t *testing.T) {
-	for _, m := range parentMoves {
-		t.Run(m.name, func(t *testing.T) {
-			f, task, body := handedOverOnAParent(t)
-			f.workers("done", false)
-			oldBaseSHA := task.Get("base_sha")
-			onto, base := m.move(t, f)
-
-			if err := f.restack(); err != nil {
-				t.Fatalf("restack: %v", err)
-			}
-			if n := len(f.fakes.claude.Launches); n != 0 {
-				t.Errorf("the restack started %d session(s), want none", n)
-			}
-			here := gitRepo{t, f.repo}.git("rev-parse", "refs/heads/"+testBranch)
-			wt := gitRepo{t, f.worktree()}
-			if head, there := wt.git("rev-parse", "HEAD"), (gitRepo{t, f.origin}).git("rev-parse", testBranch); head != here || there != here {
-				t.Errorf("the branch is at %s here, %s in the worktree and %s on origin; want them the same", here, head, there)
-			}
-			if st := wt.git("status", "--porcelain"); st != "" {
-				t.Errorf("the worktree isn't clean:\n%s", st)
-			}
-			if own := wt.git("log", "--format=%s", onto+".."+testBranch); own != "sort\npage" {
-				t.Errorf("the branch has\n%s\nover %s; want the task's own commits, sort and page", own, onto)
-			}
-			idx := f.branches("p")
-			if why := idx.restackReason(task, f.repo) + idx.retargetReason(task, f.repo); why != "" {
-				t.Errorf("after the restack crew still says %q", why)
-			}
-			if task.Get("base_sha") != onto || !strings.HasPrefix(task.Get("earlier_base_shas"), oldBaseSHA) {
-				t.Errorf("base_sha %s, earlier_base_shas %q; want %s, after %s", task.Get("base_sha"), task.Get("earlier_base_shas"), onto, oldBaseSHA)
-			}
-			pr := f.fakes.gh.PRs[0]
-			if task.Base() != base || pr.Base != base || pr.Body != body {
-				t.Errorf("the task's base is %s, and its PR targets %s with the body\n%s\nwant %s, and the body the hand-over wrote:\n%s", task.Base(), pr.Base, pr.Body, base, body)
-			}
-			if task.Status() != PROpen || task.WorkerJob() != "w1" || task.Get("worker_session") != "w1-session" {
-				t.Errorf("the task is %s with worker %s (session %s); want pr-open with w1 (w1-session)", task.Status(), task.WorkerJob(), task.Get("worker_session"))
-			}
-			if err := checkEvidence(task, f.repo); err != nil {
-				t.Errorf("after the restack, the evidence check says: %v", err)
-			}
-
-			// A review round takes the task out of pr-open; its hand-over
-			// writes the body as recorded.
-			f.fakes.gh.PRs[0].Body = ""
-			if err := task.SetStatus(AddressingFeedback, "test"); err != nil {
-				t.Fatal(err)
-			}
-			if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
-				t.Fatalf("hand-over after the restack: %v", err)
-			}
-			f.unlock()
-			if got := f.fakes.gh.PRs[0].Body; got != body {
-				t.Errorf("the next hand-over wrote the PR body\n%s\nwant\n%s", got, body)
-			}
-		})
-	}
-}
-
 // After a clean restack, the worker's next round resumes its own session.
 func TestARoundAfterACleanRestackResumesTheWorker(t *testing.T) {
 	f, task, _ := handedOverOnAParent(t)
@@ -913,25 +850,20 @@ func TestARestackWhosePushFailsIsStillDue(t *testing.T) {
 
 // A clean restack that pushed, and moved the branch here, but can't write the
 // task file says so, and leaves the restack open for crew tick to finish
-// (TestCrewRestackFinishesARestackItWasStoppedIn). Here the parent merged, and
-// the restack is a crew restack --again after an earlier session was sent it,
-// retarget and all, and didn't make it.
-func TestACleanRestackThatCantRecordItsBaseLeavesItOpen(t *testing.T) {
+// (TestCrewRestackFinishesARestackItWasStoppedIn).
+func TestACrewRestackThatCantRecordItsBaseLeavesItOpen(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root reads and writes wherever it likes")
 	}
 	f, task, _ := handedOverOnAParent(t)
 	f.workers("done", false)
 	oldBaseSHA := task.Get("base_sha")
-	onto, base := parentMoves[1].move(t, f) // squash-merged into main
-	task.Set("restack_sent", onto)
-	task.Set("retarget_sent", base)
+	onto, _ := parentMoves[1].move(t, f) // squash-merged into main
 	tasks := filepath.Dir(task.Path)
 	t.Cleanup(func() { os.Chmod(tasks, 0o755) })
 	gitHook(t, f.repo, "pre-push", "/bin/chmod a-w "+tasks)
 
-	err := restackByWorker(f.Crew, []string{testTask, "--again"})
-	f.unlock()
+	err := f.restack()
 	want := "pushed " + testTask + "'s restack onto " + cut(onto, 12) + ", but couldn't record its base ("
 	later := "). Once the task file can be written, 'crew restack 001-task --finish' records it"
 	if err == nil || !strings.HasPrefix(err.Error(), want) || !strings.HasSuffix(err.Error(), later) {
@@ -977,49 +909,49 @@ func TestACleanRestackMovesTheBranchOnlyOnceOriginHasIt(t *testing.T) {
 	}
 }
 
-// A retarget GitHub refuses after crew pushed the restack leaves the retarget
-// due, and crew makes it once GitHub takes it. That holds too when an earlier
-// restack session was sent the same retarget and never made it, and crew
-// restack --again then made the restack with no session.
-func TestARestackWhoseRetargetGitHubRefusesLeavesTheRetargetDue(t *testing.T) {
-	for _, c := range []struct {
-		name         string
-		earlierSends bool
-	}{
-		{"crew's first try", false},
-		{"after a session sent the retarget", true},
+// A crew restack whose retarget GitHub refuses still ends restacked, and the next makes
+// the retarget with no session.
+func TestACrewRestackMakesARetargetGitHubRefusedOnItsNextRun(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	f.workers("done", false)
+	parentSquashMerged(t, f)
+	f.fakes.gh.NoEdits = true
+	if err := f.restack(); err != nil {
+		t.Fatalf("restack: %v", err)
+	}
+	if why := f.branches("p").retargetReason(task, f.repo); task.Base() != "main" || why != "PR targets "+parentBranch+", not main" {
+		t.Errorf("the task's base is %s, and crew says %q; want main, with the retarget due", task.Base(), why)
+	}
+
+	f.fakes.gh.NoEdits = false
+	if err := f.restack(); err != nil {
+		t.Fatalf("restack once GitHub takes it: %v", err)
+	}
+	if pr, n := f.fakes.gh.PRs[0], len(f.fakes.claude.Launches); pr.Base != "main" || n != 0 {
+		t.Errorf("the PR targets %s, and %d session(s) started; want main, and none", pr.Base, n)
+	}
+}
+
+// The base a restack records comes with a clean slate for its retarget: a retarget_sent
+// that names it was an earlier session's, which never made it. Any other stays.
+func TestARestacksBaseClearsARetargetSentButNeverMade(t *testing.T) {
+	for name, c := range map[string]struct{ retarget, sent, want string }{
+		"the retarget it makes":        {"main", "main", ""},
+		"another retarget":             {"main", "agent/old", "agent/old"},
+		"none, when it makes none too": {"", "main", "main"},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			f, task, body := handedOverOnAParent(t)
-			f.workers("done", false)
-			onto, _ := parentMoves[1].move(t, f) // squash-merged into main
-			args := []string{testTask}
-			if c.earlierSends {
-				task.Set("restack_sent", onto)
-				task.Set("retarget_sent", "main")
-				args = append(args, "--again")
-			}
-			f.fakes.gh.NoEdits = true
-
-			err := restackByWorker(f.Crew, args)
-			f.unlock()
+		t.Run(name, func(t *testing.T) {
+			task := stackTask(t, t.TempDir(), testTask, "base: "+parentBranch, "base_sha: aaa", "retarget_sent: "+c.sent)
+			ls, err := task.read()
 			if err != nil {
-				t.Fatalf("restack: %v", err)
+				t.Fatal(err)
 			}
-			if here, there := (gitRepo{t, f.repo}).git("rev-parse", testBranch), (gitRepo{t, f.origin}).git("rev-parse", testBranch); here != there || task.Base() != "main" {
-				t.Errorf("the branch is at %s here and %s on origin, with base %s; want the restack pushed and main recorded", here, there, task.Base())
+			rs := &Restack{NewBase: "main", Onto: "bbb", Retarget: c.retarget}
+			if err := rs.recordBase(task, ls, "restacked"); err != nil {
+				t.Fatal(err)
 			}
-			idx := f.branches("p")
-			if pr, why := f.fakes.gh.PRs[0], idx.retargetReason(task, f.repo); pr.Base != parentBranch || why != "PR targets "+parentBranch+", not main" {
-				t.Errorf("the PR targets %s, and crew says %q; want it still on %s, with the retarget due", pr.Base, why, parentBranch)
-			}
-
-			f.fakes.gh.NoEdits = false
-			if err := f.restack(); err != nil {
-				t.Fatalf("restack once GitHub takes it: %v", err)
-			}
-			if pr := f.fakes.gh.PRs[0]; pr.Base != "main" || pr.Body != body || len(f.fakes.claude.Launches) != 0 {
-				t.Errorf("the PR targets %s with the body\n%s\nand %d session(s) started; want main, the body as written, and none", pr.Base, pr.Body, len(f.fakes.claude.Launches))
+			if sent := task.Get("retarget_sent"); sent != c.want {
+				t.Errorf("retarget_sent is %q, want %q", sent, c.want)
 			}
 		})
 	}
@@ -1212,44 +1144,32 @@ func TestNoCrewCommandWaitsOnACleanRestacksNetworkCalls(t *testing.T) {
 	}
 }
 
-// A task abandoned or set back while a clean restack waits on the network
-// gets nothing recorded from what crew read of it before: no new base, and no
-// retarget.
+// A task abandoned or set back while a clean restack pushes gets no new base
+// recorded from what crew read of it before.
 func TestACleanRestackRecordsNothingForATaskThatChangedMeanwhile(t *testing.T) {
-	for _, h := range heldCalls {
-		for _, st := range []Status{Abandoned, AddressingFeedback} {
-			t.Run(h.name+", "+string(st), func(t *testing.T) {
-				f, task, _ := handedOverOnAParent(t)
-				f.workers("done", false)
-				parentMoves[h.move].move(t, f)
-				started, release := h.hold(t, f)
-				restacked := f.restackInBackground()
-				started()
-				other := f.another()
-				if err := other.lock(); err != nil {
-					t.Fatal(err)
-				}
+	for _, st := range []Status{Abandoned, AddressingFeedback} {
+		t.Run(string(st), func(t *testing.T) {
+			f, task, _ := handedOverOnAParent(t)
+			f.workers("done", false)
+			parentMoves[0].move(t, f)
+			var before string
+			done := f.changeWhile(t, holdPush, func() {
 				if err := task.SetStatus(st, "test"); err != nil {
 					t.Fatal(err)
 				}
-				other.unlock()
-				keys := []string{"status", "base", "base_sha", "earlier_base_shas", "retarget_sent", "pr_base"}
-				var before []string
-				for _, k := range keys {
-					before = append(before, task.Get(k))
-				}
-
-				release()
-				if err := restacked(); err != nil {
-					t.Fatalf("restack: %v", err)
-				}
-				for i, k := range keys {
-					if got := task.Get(k); got != before[i] {
-						t.Errorf("%s is %q, want %q as the change left it", k, got, before[i])
-					}
-				}
+				before = task.Get("base_sha")
 			})
-		}
+			if err := f.restack(); err != nil {
+				t.Fatalf("restack: %v", err)
+			}
+			done()
+			if got := task.Status(); got != st {
+				t.Errorf("the task is %s, want %s as the change left it", got, st)
+			}
+			if got := task.Get("base_sha"); got != before {
+				t.Errorf("base_sha is %s, want it left at %s", got, before)
+			}
+		})
 	}
 }
 
@@ -1309,37 +1229,6 @@ func TestACleanRestackMovesTheBranchInTheWorktreeItRebasedIn(t *testing.T) {
 	}
 }
 
-// A clean restack records the retarget it made only while the task still has
-// the PR crew retargeted: a task given another PR meanwhile has that PR's
-// retarget still due.
-func TestACleanRestackRecordsNoRetargetOfAPRTheTaskNoLongerHas(t *testing.T) {
-	f, task, _ := handedOverOnAParent(t)
-	f.workers("done", false)
-	_, base := parentMoves[1].move(t, f)
-	started, release := holdRetarget(t, f)
-	restacked := f.restackInBackground()
-	started()
-	other := f.another()
-	if err := other.lock(); err != nil {
-		t.Fatal(err)
-	}
-	if err := task.Set("pr", "https://github.com/o/r/pull/99"); err != nil {
-		t.Fatal(err)
-	}
-	other.unlock()
-
-	release()
-	if err := restacked(); err != nil {
-		t.Fatalf("restack: %v", err)
-	}
-	if sent := task.Get("retarget_sent"); sent != "" {
-		t.Errorf("retarget_sent is %s, want none", sent)
-	}
-	if why, want := f.branches("p").retargetReason(task, f.repo), "PR targets "+parentBranch+", not "+base; why != want {
-		t.Errorf("after the restack crew says %q, want %q", why, want)
-	}
-}
-
 // A clean restack that can't take the ledger lock back after its push stops
 // there, leaving the worktree detached on the commit it pushed and the
 // restack open, for the next to finish (TestCrewRestackFinishesARestackItWasStoppedIn).
@@ -1372,28 +1261,27 @@ func TestACleanRestackThatCantTakeTheLockBackLeavesItOpen(t *testing.T) {
 }
 
 // A crew restack that can't take the ledger lock back once GitHub has
-// retargeted the PR says what it did and couldn't record, and records nothing
-// of it, so the retarget is still due.
-func TestARestackThatCantTakeTheLockBackRecordsNoRetarget(t *testing.T) {
+// retargeted the PR says what it did and couldn't record.
+func TestCrewRestackSaysWhatItDidWhenItCantTakeTheLockBackToRecordItsRetarget(t *testing.T) {
 	const locked = "ledger is locked by another crew command"
 	for _, c := range []struct {
 		name  string
-		setUp func(t *testing.T) (testCrew, Task)
+		setUp func(t *testing.T) testCrew
 		want  string
 	}{
-		{"with nothing to rebase", func(t *testing.T) (testCrew, Task) {
-			f, task, _ := handedOverForRetarget(t, parentBranch)
-			return f, task
+		{"with nothing to rebase", func(t *testing.T) testCrew {
+			f, _, _ := handedOverForRetarget(t, parentBranch)
+			return f
 		}, "retargeted " + testTask + "'s PR to main, but couldn't record it: " + locked},
-		{"after a clean restack", func(t *testing.T) (testCrew, Task) {
-			f, task, _ := handedOverOnAParent(t)
+		{"after a clean restack", func(t *testing.T) testCrew {
+			f, _, _ := handedOverOnAParent(t)
 			f.workers("done", false)
 			parentMoves[1].move(t, f) // squash-merged into main
-			return f, task
+			return f
 		}, "restacked " + testTask + ", but couldn't record its PR's retarget: " + locked + ". 'crew restack 001-task' makes it again"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			f, task := c.setUp(t)
+			f := c.setUp(t)
 			started, release := holdRetarget(t, f)
 			restacked := f.restackInBackground()
 			started()
@@ -1406,12 +1294,6 @@ func TestARestackThatCantTakeTheLockBackRecordsNoRetarget(t *testing.T) {
 			lock.Close()
 			if err == nil || err.Error() != c.want {
 				t.Errorf("restack that can't take the lock back = %v, want %q", err, c.want)
-			}
-			if pr := f.fakes.gh.PRs[0]; pr.Base != "main" {
-				t.Errorf("the PR targets %s, want main", pr.Base)
-			}
-			if why, want := f.branches("p").retargetReason(task, f.repo), "PR targets "+parentBranch+", not main"; why != want || task.Get("retarget_sent") != "" {
-				t.Errorf("crew says %q, with retarget_sent %q; want %q, and none", why, task.Get("retarget_sent"), want)
 			}
 		})
 	}

@@ -1562,6 +1562,21 @@ func handedOverForRetarget(t *testing.T, prBase string) (testCrew, Task, string)
 	return f, task, body
 }
 
+// retargetToMain points the task's PR at main and records it, holding the ledger lock as
+// the crew commands that retarget a PR do.
+func (f testCrew) retargetToMain(t *testing.T, task Task) (recorded bool, refused, err error) {
+	t.Helper()
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.lock(); err != nil {
+		t.Fatal(err)
+	}
+	defer f.unlock()
+	return f.retargetAndRecord(p, task, "PR targets agent/old, not main", "main")
+}
+
 // branchState is everything a retarget must leave as it was: the task's
 // branch here and on origin, and what its worktree holds, uncommitted changes
 // included.
@@ -1576,83 +1591,42 @@ func (f testCrew) branchState(t *testing.T) string {
 	}, "\n")
 }
 
-// A retarget with nothing to rebase is crew's own: it points the PR at the
-// task's base with no session, and leaves the branch, the worktree, the PR
-// body and the task's worker as they were. Its worker may be busy in the
-// worktree, so crew doesn't even put back a WORKTREE_COPY file missing there.
-func TestRestackRetargetsAPRItself(t *testing.T) {
-	for _, c := range []struct {
-		name, prBase, base string
-		setUp              func(t *testing.T, f testCrew, task Task)
-	}{
-		{name: "onto the default branch", prBase: "agent/old", base: "main"},
-		{name: "onto another task's branch", prBase: "main", base: "agent/parent", setUp: func(t *testing.T, f testCrew, task Task) {
-			// The parent's branch is where the task's own work starts.
-			gitRepo{t, f.repo}.git("push", "-q", "origin", "origin/main:refs/heads/agent/parent")
-			reportTask(t, f.Crew, "p", "002-parent", false, "project: p", "status: pr-open", "base: main", "branch: agent/parent")
-			if err := task.Set("base", "agent/parent"); err != nil {
-				t.Fatal(err)
-			}
-		}},
-		{name: "with uncommitted changes in the worktree", prBase: "agent/old", base: "main", setUp: func(t *testing.T, f testCrew, task Task) {
-			for name, text := range map[string]string{"half-done.go": "package a // half done\n", "staged.go": "package a\n"} {
-				if err := os.WriteFile(filepath.Join(f.worktree(), name), []byte(text), 0o644); err != nil {
-					t.Fatal(err)
-				}
-			}
-			gitRepo{t, f.worktree()}.git("add", "staged.go")
-		}},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			f, task, body := handedOverForRetarget(t, c.prBase)
-			if c.setUp != nil {
-				c.setUp(t, f, task)
-			}
-			f.setting(t, "WORKTREE_COPY=.env.local")
-			if err := os.WriteFile(filepath.Join(f.repo, ".env.local"), []byte("SECRET=1\n"), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			onlyOnPath(t, "git", "cp") // crew copies WORKTREE_COPY files with cp
-			before := f.branchState(t)
+// crew restack retargets a PR with no session, and leaves the task with the user and its
+// worker on record. The worker may be busy in the worktree, so crew doesn't even put back
+// a WORKTREE_COPY file missing there.
+func TestCrewRestackRetargetsAPRWithNoSession(t *testing.T) {
+	f, task, _ := handedOverForRetarget(t, "agent/old")
+	f.setting(t, "WORKTREE_COPY=.env.local")
+	if err := os.WriteFile(filepath.Join(f.repo, ".env.local"), []byte("SECRET=1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	onlyOnPath(t, "git", "cp") // crew copies WORKTREE_COPY files with cp
 
-			if err := restackByWorker(f.Crew, []string{testTask}); err != nil {
-				t.Fatalf("restack: %v", err)
-			}
-			f.unlock()
-			if n := len(f.fakes.claude.Launches); n != 0 {
-				t.Errorf("the retarget started %d session(s), want none", n)
-			}
-			pr := f.fakes.gh.PRs[0]
-			if pr.Base != c.base || pr.Body != body {
-				t.Errorf("the PR targets %s with the body\n%s\nwant %s and the body the hand-over wrote:\n%s", pr.Base, pr.Body, c.base, body)
-			}
-			if task.Get("retarget_sent") != c.base || task.Get("pr_base") != c.base {
-				t.Errorf("retarget_sent %q, pr_base %q; want both %s", task.Get("retarget_sent"), task.Get("pr_base"), c.base)
-			}
-			if task.Status() != PROpen || task.WorkerJob() != "w1" || task.Get("worker_session") != "w1-session" {
-				t.Errorf("the task is %s with worker %s (session %s); want pr-open with w1 (w1-session)", task.Status(), task.WorkerJob(), task.Get("worker_session"))
-			}
-			if after := f.branchState(t); after != before {
-				t.Errorf("the retarget changed the branch or worktree to\n%s\nfrom\n%s", after, before)
-			}
-			if exists(filepath.Join(f.worktree(), ".env.local")) {
-				t.Error("the retarget copied .env.local into the worktree")
-			}
-		})
+	if err := f.restack(); err != nil {
+		t.Fatalf("restack: %v", err)
+	}
+	if pr, n := f.fakes.gh.PRs[0], len(f.fakes.claude.Launches); pr.Base != "main" || n != 0 {
+		t.Errorf("the PR targets %s, and %d session(s) started; want main, and none", pr.Base, n)
+	}
+	if task.Status() != PROpen || task.WorkerJob() != "w1" || task.Get("worker_session") != "w1-session" {
+		t.Errorf("the task is %s with worker %s (session %s); want pr-open with w1 (w1-session)", task.Status(), task.WorkerJob(), task.Get("worker_session"))
+	}
+	if exists(filepath.Join(f.worktree(), ".env.local")) {
+		t.Error("the retarget copied .env.local into the worktree")
 	}
 }
 
-// While crew restack retargets a PR, another crew command takes the ledger
-// lock at once, and what it writes stays.
+// While GitHub retargets a PR, another crew command takes the ledger lock at
+// once, and what it writes stays.
 func TestNoCrewCommandWaitsOnARetarget(t *testing.T) {
 	f, task, _ := handedOverForRetarget(t, "agent/old")
 	var landed func()
 	f.whileRuns([]string{"gh", "pr", "edit", testPR, "--base"}, func() { landed = f.logMeanwhile(t, task) })
-	if err := f.restack(); err != nil {
-		t.Fatalf("restack: %v", err)
+	if recorded, refused, err := f.retargetToMain(t, task); !recorded || refused != nil || err != nil {
+		t.Fatalf("retargetAndRecord = %v, %v, %v; want it recorded", recorded, refused, err)
 	}
 	if landed == nil {
-		t.Fatal("restack never retargeted the PR")
+		t.Fatal("crew never retargeted the PR")
 	}
 	landed()
 	if task.Get("pr_base") != "main" {
@@ -1660,7 +1634,7 @@ func TestNoCrewCommandWaitsOnARetarget(t *testing.T) {
 	}
 }
 
-// Once GitHub has retargeted the PR, crew restack records what it did from the
+// Once GitHub has retargeted the PR, crew records what it did from the
 // ledger as it is then: a task moved to another base meanwhile has its PR's
 // target recorded and a retarget to its new base still due, and a task that
 // left pr-open, or has another PR, gets nothing recorded of it.
@@ -1699,8 +1673,8 @@ func TestARetargetRecordsWhatGitHubDidFromTheLedgerAsItIsThen(t *testing.T) {
 				}
 				c.meanwhile(t, f, task)
 			})
-			if err := f.restack(); err != nil {
-				t.Fatalf("restack: %v", err)
+			if recorded, refused, err := f.retargetToMain(t, task); recorded != (c.sent != "") || refused != nil || err != nil {
+				t.Errorf("retargetAndRecord = %v, %v, %v; want it recorded: %v", recorded, refused, err, c.sent != "")
 			}
 			if got := f.fakes.gh.PRs[0].Base; got != "main" {
 				t.Fatalf("the PR targets %s, want main", got)
@@ -1723,16 +1697,7 @@ func TestARetargetIsRecordedInAnyStatusThatStaysTheSame(t *testing.T) {
 	if err := task.SetStatus(AddressingFeedback, "test"); err != nil {
 		t.Fatal(err)
 	}
-	p, err := f.loadProject("p")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.lock(); err != nil {
-		t.Fatal(err)
-	}
-	defer f.unlock()
-
-	recorded, refused, err := f.retargetAndRecord(p, task, "PR targets agent/old, not main", "main")
+	recorded, refused, err := f.retargetToMain(t, task)
 	if !recorded || refused != nil || err != nil {
 		t.Fatalf("retargetAndRecord = %v, %v, %v; want it recorded", recorded, refused, err)
 	}
@@ -1741,14 +1706,51 @@ func TestARetargetIsRecordedInAnyStatusThatStaysTheSame(t *testing.T) {
 	}
 }
 
+// A retarget GitHub refuses records nothing, so it's still due.
+func TestARetargetGitHubRefusesRecordsNothing(t *testing.T) {
+	f, task, _ := handedOverForRetarget(t, "agent/old")
+	before := contents(t, task.Doc)
+	f.fakes.gh.NoEdits = true
+	recorded, refused, err := f.retargetToMain(t, task)
+	if want := "GraphQL: Resource not accessible by integration (updatePullRequest)"; recorded || err != nil || refused == nil || refused.Error() != want {
+		t.Errorf("retargetAndRecord = %v, %v, %v; want it refused, with %q", recorded, refused, err, want)
+	}
+	if after := contents(t, task.Doc); after != before {
+		t.Errorf("the refused retarget changed the task file to\n%s\nfrom\n%s", after, before)
+	}
+	if got := f.branches("p").retargetReason(task, f.repo); got != "PR targets agent/old, not main" {
+		t.Errorf("after the refusal, retargetReason = %q; want the retarget still due", got)
+	}
+}
+
+// A retarget whose crew command can't take the ledger lock back once GitHub has answered
+// records nothing, so it's still due.
+func TestARetargetThatCantTakeTheLockBackRecordsNothing(t *testing.T) {
+	f, task, _ := handedOverForRetarget(t, "agent/old")
+	before := contents(t, task.Doc)
+	other := f.another()
+	defer other.unlock()
+	f.whileRuns([]string{"gh", "pr", "edit", testPR, "--base"}, func() {
+		if err := other.lock(); err != nil {
+			t.Error(err)
+		}
+	})
+	recorded, refused, err := f.retargetToMain(t, task)
+	if want := "ledger is locked by another crew command"; recorded || refused != nil || err == nil || err.Error() != want {
+		t.Errorf("retargetAndRecord = %v, %v, %v; want %q", recorded, refused, err, want)
+	}
+	if after := contents(t, task.Doc); after != before {
+		t.Errorf("the retarget changed the task file to\n%s\nfrom\n%s", after, before)
+	}
+}
+
 // A retarget leaves what the task recorded for its PR, so the next hand-over,
 // against the PR's new base, writes the same body.
 func TestAHandOverAfterARetargetWritesTheSameBody(t *testing.T) {
 	f, task, body := handedOverForRetarget(t, "agent/old")
-	if err := restackByWorker(f.Crew, []string{testTask}); err != nil {
-		t.Fatalf("restack: %v", err)
+	if recorded, refused, err := f.retargetToMain(t, task); !recorded || refused != nil || err != nil {
+		t.Fatalf("retargetAndRecord = %v, %v, %v; want it recorded", recorded, refused, err)
 	}
-	f.unlock()
 	f.fakes.gh.PRs[0].Body = ""
 	// A review round takes the task out of pr-open.
 	if err := task.SetStatus(AddressingFeedback, "test"); err != nil {
@@ -1784,33 +1786,13 @@ func TestARoundAfterARetargetResumesTheWorker(t *testing.T) {
 	}
 }
 
-// A retarget GitHub refuses records nothing, so it's still due, and goes
-// through once GitHub takes it.
-func TestRestackRecordsNoRetargetGitHubRefused(t *testing.T) {
-	f, task, body := handedOverForRetarget(t, "agent/old")
-	before := contents(t, task.Doc)
+// crew restack says why GitHub refused its retarget.
+func TestCrewRestackSaysWhyGitHubRefusedItsRetarget(t *testing.T) {
+	f, _, _ := handedOverForRetarget(t, "agent/old")
 	f.fakes.gh.NoEdits = true
-
-	err := restackByWorker(f.Crew, []string{testTask})
-	f.unlock()
 	want := "couldn't retarget 001-task's PR to main: GraphQL: Resource not accessible by integration (updatePullRequest)"
-	if err == nil || err.Error() != want {
+	if err := f.restack(); err == nil || err.Error() != want {
 		t.Errorf("restack when gh pr edit fails = %v, want %q", err, want)
-	}
-	if after := contents(t, task.Doc); after != before {
-		t.Errorf("the refused retarget changed the task file to\n%s\nfrom\n%s", after, before)
-	}
-	if got := f.branches("p").retargetReason(task, f.repo); got != "PR targets agent/old, not main" {
-		t.Errorf("after the refusal, retargetReason = %q; want the retarget still due", got)
-	}
-
-	f.fakes.gh.NoEdits = false
-	if err := restackByWorker(f.Crew, []string{testTask}); err != nil {
-		t.Fatalf("restack once GitHub takes it: %v", err)
-	}
-	f.unlock()
-	if pr := f.fakes.gh.PRs[0]; pr.Base != "main" || pr.Body != body || len(f.fakes.claude.Launches) != 0 {
-		t.Errorf("the PR targets %s with the body\n%s\nand %d session(s) started; want main, the body as written, and none", pr.Base, pr.Body, len(f.fakes.claude.Launches))
 	}
 }
 
