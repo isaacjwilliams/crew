@@ -314,7 +314,7 @@ func TestDriverDoesNothingAfterTheLastMove(t *testing.T) {
 
 // Once a task is over, no driver brings back the branch GitHub deleted from
 // origin, whatever work the branch here holds, and however far the driver had
-// come when the task ended. What the evidence clone holds still reaches origin.
+// come when the task ended.
 func TestDriverPushesNoBranchOnceItsTaskIsOver(t *testing.T) {
 	for name, c := range map[string]struct {
 		step  worker.Step
@@ -333,12 +333,9 @@ func TestDriverPushesNoBranchOnceItsTaskIsOver(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			nothingLeftRunning(t)
-			remote, clone := f.evidenceRepo(t)
 			task := f.taskAt(t, c.step)
-			var published string
 			c.merge(t, c.agent, func() {
 				gitRepo{t, task.Worktree()}.commit("unpushed", "a.txt", "a")
-				published = clone.commit(testTask+": shot.png", "shot.png", "PNG")
 				runIn(t, f.origin, "git", "branch", "-q", "-D", testBranch)
 				end(t, task, Merged)
 			})
@@ -352,9 +349,6 @@ func TestDriverPushesNoBranchOnceItsTaskIsOver(t *testing.T) {
 			}
 			if log := f.driveLog(t); strings.Contains(log, "the branch isn't level with origin") {
 				t.Errorf("the driver still tried to bring the branch level with origin's:\n%s", log)
-			}
-			if at := gitOut(t, remote, "rev-parse", "main"); at != published {
-				t.Errorf("the evidence repo's main is at %s, want the clone's commit %s", at, published)
 			}
 		})
 	}

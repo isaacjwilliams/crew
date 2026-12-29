@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -545,88 +544,24 @@ func TestDriverNeverPushesPastSomeoneElsesCommits(t *testing.T) {
 // crew's clone of it. It returns the repo and the clone.
 func (f testCrew) evidenceRepo(t *testing.T) (string, gitRepo) {
 	t.Helper()
-	remote := filepath.Join(t.TempDir(), "evidence.git")
-	runIn(t, filepath.Dir(remote), "git", "init", "-q", "--bare", "-b", "main", remote)
 	p, err := f.ledgerProject("p")
 	if err != nil {
 		t.Fatal(err)
 	}
-	clone := gitRepo{t, evidenceClone(p)}
-	runIn(t, f.work, "git", "clone", "-q", remote, clone.repo)
-	clone.commit("first")
-	clone.git("push", "-q", "origin", "HEAD:main")
-	return remote, clone
+	return bareRepo(t, "first", evidenceClone(p))
 }
 
-// crew's clone of the evidence repo reaches origin as the branch does: pushed
-// when it holds commits origin lacks, and once origin takes pushes, when it
-// doesn't at first. Its push holds up no move.
-func TestDriverPushesTheEvidenceClone(t *testing.T) {
-	uncheckedSplits(t)
-	f := newTestCrew(t, "git")
-	task := f.taskAt(t, worker.ProposingSplit{})
-	remote, clone := f.evidenceRepo(t)
-	published := clone.commit(testTask+": shot.png", "shot.png", "PNG")
-	cutOff(clone)
-	made := gitRepo{t, task.Worktree()}.git("rev-parse", "HEAD")
-	if err := f.driveWith(task, watched(t, agenttest.Returns(splitNaming(made)))); err != nil {
-		t.Fatal(err)
-	}
-	if moved := lastStep(t, task); moved != "size-question" {
-		t.Errorf("the task is at %s with the evidence repo out of reach, want the call's move to size-question made", moved)
-	}
-	if at := gitOut(t, remote, "rev-parse", "main"); at == published {
-		t.Fatal("the evidence reached a repo that was out of reach")
-	}
-	if !strings.Contains(f.driveLog(t), "the evidence clone isn't on origin: ") {
-		t.Errorf("drive.log holds\n%s\nwant why the evidence clone isn't on origin", f.driveLog(t))
-	}
-
-	clone.git("remote", "set-url", "origin", remote)
-	if err := f.driveWith(task, watched(t)); err != nil {
-		t.Fatal(err)
-	}
-	if at := gitOut(t, remote, "rev-parse", "main"); at != published {
-		t.Errorf("the evidence repo's main is at %s, want the clone's commit %s", at, published)
-	}
-}
-
-// crew evidence may change the clone while it holds the lock: here it moves
-// the evidence repo's default branch to trunk. The driver, waiting for the
-// lock meanwhile, pushes the clone's commit to trunk, not main.
-func TestDriverReadsTheEvidenceCloneUnderItsLock(t *testing.T) {
-	f := newTestCrew(t, "git")
-	task := f.taskAt(t, worker.ProposingSplit{})
-	remote, clone := f.evidenceRepo(t)
-	onMain := gitOut(t, remote, "rev-parse", "main")
-	clone.commit(testTask+": shot.png", "shot.png", "PNG")
-	lock, err := f.evidenceLock("p")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var once sync.Once
-	f.fakes.change(func() {
-		f.fakes.onSleep = func(time.Duration) {
-			once.Do(func() {
-				runIn(t, remote, "git", "branch", "trunk", "main")
-				runIn(t, remote, "git", "symbolic-ref", "HEAD", "refs/heads/trunk")
-				clone.git("fetch", "-q", "origin")
-				clone.git("remote", "set-head", "origin", "trunk")
-				clone.git("checkout", "-q", "-B", "trunk", "origin/trunk")
-				clone.commit(testTask+": other.png", "other.png", "PNG")
-				lock.Close()
-			})
-		}
-	})
-	if err := (driver{Crew: f.Crew, task: task}).evidenceOnOrigin(); err != nil {
-		t.Fatal(err)
-	}
-	if at, want := gitOut(t, remote, "rev-parse", "trunk"), clone.git("rev-parse", "HEAD"); at != want {
-		t.Errorf("the evidence repo's trunk is at %s, want the clone's commit %s", at, want)
-	}
-	if at := gitOut(t, remote, "rev-parse", "main"); at != onMain {
-		t.Errorf("the evidence repo's main moved to %s, though the clone's default branch is trunk", at)
-	}
+// bareRepo makes a bare repo, with one commit called first on main, and a clone of it at
+// clone. It returns the repo and the clone.
+func bareRepo(t *testing.T, first, clone string) (string, gitRepo) {
+	t.Helper()
+	remote := filepath.Join(t.TempDir(), "evidence.git")
+	runIn(t, filepath.Dir(remote), "git", "init", "-q", "--bare", "-b", "main", remote)
+	runIn(t, filepath.Dir(remote), "git", "clone", "-q", remote, clone)
+	cloned := gitRepo{t, clone}
+	cloned.commit(first)
+	cloned.git("push", "-q", "origin", "HEAD:main")
+	return remote, cloned
 }
 
 // prText is a return OpeningPR's call can make.

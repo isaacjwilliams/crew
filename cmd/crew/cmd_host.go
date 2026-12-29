@@ -36,7 +36,8 @@ projects, enable the services`,
 		usage:   `crew host down [--force]`,
 		text: `Hand over: stop the crew here and release the lease
 (refused while a task has commits here that the next host
-wouldn't get from origin, a spike's aside)`,
+wouldn't get from origin, a spike's aside, or evidence
+that its repo doesn't have)`,
 	})
 }
 
@@ -268,7 +269,8 @@ func (c *Crew) hostDown(force bool) error {
 }
 
 // refuseUnpushed fails, unless force, if a task has commits here that the next host wouldn't
-// get from origin, a spike's aside. It goes by origin's branches as last fetched.
+// get from origin, a spike's aside, or if a project's evidence clone has unsent commits. It
+// goes by origin's branches, and the evidence repo's, as last fetched.
 func (c *Crew) refuseUnpushed(force bool) error {
 	if force {
 		return nil
@@ -278,6 +280,13 @@ func (c *Crew) refuseUnpushed(force bool) error {
 		p, err := c.ledgerProject(name)
 		if err != nil {
 			return fail("crew can't tell whether %s has work origin doesn't: %v", name, err)
+		}
+		if unsent, err := unsentEvidence(evidenceClone(p)); err != nil {
+			fmt.Fprintf(os.Stderr, "  %s's evidence: %v\n", name, err)
+			refused = true
+		} else if unsent {
+			fmt.Fprintf(os.Stderr, "  %s's evidence: its repo lacks commits that %s has (crew evidence --push sends them)\n", name, evidenceClone(p))
+			refused = true
 		}
 		idx := c.branches(name)
 		for _, t := range c.tasks(name) {

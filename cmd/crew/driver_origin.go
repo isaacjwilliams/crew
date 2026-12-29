@@ -55,8 +55,8 @@ func onlyWaits(err error) (w wait, waits bool) {
 // waitOn is the wait for a git or gh command that failed, from its output.
 func waitOn(out []byte, err error) wait { return originWait(whatGitSaid(string(out), err)) }
 
-// syncWithOrigin brings crew's clone of the evidence repo, and the task's
-// branch when it's the driver's to move, level with origin, as far as it can.
+// syncWithOrigin brings the task's branch, when it's the driver's to move, level with
+// origin, as far as it can.
 // The driver does this before its first step and whenever it exits. In between it does
 // it after each step that left something to push (pushNewWork), after it picks up a call,
 // and before a call settles a conflict. Whatever stops it, a wait or another error, holds up
@@ -70,7 +70,6 @@ func (d driver) syncWithOrigin() {
 	if p, err := d.current(); err == nil && d.branchIsTheDrivers(p) {
 		d.noteWait("the branch isn't level with origin", d.syncBranch(unsettledConflict(p.step)))
 	}
-	d.noteWait("the evidence clone isn't on origin", d.evidenceOnOrigin())
 }
 
 // pushNewWork syncs with origin when the task's branch has commits that origin lacks, as
@@ -490,35 +489,15 @@ func mergePushedHere(wt, branch, commit string) bool {
 		gitOK(wt, "rev-parse", "--verify", "--quiet", commit+"^2")
 }
 
-// evidenceOnOrigin pushes crew's clone of the evidence repo when it holds
-// commits origin's default branch lacks, as the clone last saw it: a push
-// moves the clone's view of origin too. A project with no clone has nothing
-// to push. It reads the clone under its lock, since crew evidence may replace
-// the clone, or change its default branch, while it holds the lock. A push
-// that's refused because origin moved waits too: bringing origin's commits
-// into the clone is crew evidence's to do.
+// evidenceOnOrigin sends the evidence repo every unsent commit in crew's clone of it, so a
+// link on the PR opens. Only the steps that put links there wait for that: crew tick sends
+// the commits whatever step a task is in (tickEvidence).
 func (d driver) evidenceOnOrigin() error {
 	p, err := d.ledgerProject(d.task.Project())
 	if err != nil {
 		return err
 	}
-	clone := evidenceClone(p)
-	if !isDir(filepath.Join(clone, ".git")) {
-		return nil
-	}
-	lock, err := d.evidenceLock(p.Name)
-	if err != nil {
-		return err
-	}
-	defer lock.Close()
-	branch := defaultBranch(clone)
-	if lacks, _ := git(clone, "rev-list", "-n1", "refs/remotes/origin/"+branch+"..HEAD"); lacks == "" {
-		return nil
-	}
-	if out, err := gitCombined(clone, "push", "--quiet", "origin", "HEAD:refs/heads/"+branch); err != nil {
-		return waitOn(out, err)
-	}
-	return nil
+	return d.pushEvidence(p, evidencePushTime, evidencePushTime)
 }
 
 // gh runs gh in the project's clone, for a step's work that needs GitHub, and
