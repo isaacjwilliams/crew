@@ -252,7 +252,7 @@ func (d driver) requestPR(base, title, body string) error {
 	case err != nil:
 		return err
 	case !strings.Contains(url, "/pull/"):
-		return originWait(fmt.Sprintf("gh pr create gave no PR's URL, but %q", url))
+		return gitHubWait(fmt.Sprintf("gh pr create gave no PR's URL, but %q", url))
 	}
 	return d.setKey("pr", url, "its PR is open")
 }

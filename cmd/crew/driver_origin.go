@@ -24,9 +24,22 @@ type wait struct{ on, why string }
 
 func (w wait) Error() string { return w.why }
 
-// originWait is the wait for what needs origin or GitHub, which crew couldn't
-// do.
-func originWait(why string) wait { return wait{"origin or GitHub", why} }
+// What a step's work can wait on that isn't on this machine.
+const (
+	forOrigin       = "origin"
+	forEvidenceRepo = "the evidence repo"
+	forGitHub       = "GitHub"
+	forCI           = "CI"
+)
+
+// originWait is the wait for what needs the project's origin, which crew couldn't do.
+func originWait(why string) wait { return wait{forOrigin, why} }
+
+// evidenceRepoWait is originWait for the project's evidence repo.
+func evidenceRepoWait(why string) wait { return wait{forEvidenceRepo, why} }
+
+// gitHubWait is originWait for what needs gh.
+func gitHubWait(why string) wait { return wait{forGitHub, why} }
 
 // faultsIn is what err holds besides waits: anything that isn't a wait is wrong
 // on this machine. It takes joined errors apart, but not one wrapped with %w, so
@@ -51,9 +64,6 @@ func onlyWaits(err error) (w wait, waits bool) {
 	w, waits = errors.AsType[wait](err)
 	return w, waits && faultsIn(err) == nil
 }
-
-// waitOn is the wait for a git or gh command that failed, from its output.
-func waitOn(out []byte, err error) wait { return originWait(whatGitSaid(string(out), err)) }
 
 // syncWithOrigin brings the task's branch, when it's the driver's to move, level with
 // origin, as far as it can.
@@ -436,7 +446,7 @@ func (d driver) pushCommit(wt, branch, commit, there string) error {
 		return err
 	}
 	// What git said is the reason, and forcePush writes that to said.
-	return waitOn(said.Bytes(), err)
+	return originWait(whatGitSaid(said.String(), err))
 }
 
 // fastForward moves the branch checked out in the worktree wt on to commit,
@@ -517,7 +527,7 @@ func (d driver) ghWithStdin(stdin string, args ...string) (string, error) {
 	cmd.Stderr = &said
 	out, err := p.tools.output(cmd, ghLimitOf(args))
 	if err != nil {
-		return "", waitOn(said.Bytes(), err)
+		return "", gitHubWait(whatGitSaid(said.String(), err))
 	}
 	return strings.TrimSpace(string(out)), nil
 }

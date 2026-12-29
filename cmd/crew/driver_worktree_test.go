@@ -365,7 +365,7 @@ func TestDriverWaitsForAWorktreeItCantMake(t *testing.T) {
 			clone := gitRepo{t, f.repo}
 			cutOff(clone)
 			return func() { f.reconnect(clone) }
-		}, "waits on origin or GitHub: ", false},
+		}, "waits on origin: ", false},
 		"a folder is in the way": {"git", func(t *testing.T, f testCrew) func() {
 			kept := filepath.Join(f.worktree(), "kept.txt")
 			if err := os.MkdirAll(f.worktree(), 0o755); err != nil {

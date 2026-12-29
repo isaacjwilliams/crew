@@ -784,7 +784,7 @@ func (f testCrew) wantWaitsOnlyToHandOver(t *testing.T, task Task, step worker.S
 		return
 	}
 	f.enter(t, task, step)
-	if to := f.driveOn(t, task); to != "" || !strings.Contains(f.driveLog(t), "handing-over waits on origin or GitHub: ") {
+	if to := f.driveOn(t, task); to != "" || !strings.Contains(f.driveLog(t), "handing-over waits on origin: ") {
 		t.Errorf("the driver came to the work of %q, want the hand-over to wait, and drive.log to say so:\n%s", to, f.driveLog(t))
 	}
 }

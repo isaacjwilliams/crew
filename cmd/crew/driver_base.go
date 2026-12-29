@@ -379,7 +379,7 @@ func (d driver) putOnBase(p *Project, ways waysOut, unfetched error) (leftStep b
 func (d driver) readBases(p *Project) (unread, unfetched, err error) {
 	onGitHub, parentOnGitHub, err := d.readTaskPRs(p, d.task)
 	if err != nil {
-		unread = originWait(err.Error())
+		unread = gitHubWait(err.Error())
 	}
 	unfetched = d.fetch()
 
@@ -577,9 +577,9 @@ func (d driver) retargetToBase(p *Project, placement branchPlacement) error {
 	case d.branchPlacement(p) != placement:
 		return errPlacementChanged
 	case refused != nil:
-		return originWait(refused.Error())
+		return gitHubWait(refused.Error())
 	case !recorded:
-		return originWait("the task changed while GitHub moved its PR, so crew recorded no new base for the PR")
+		return gitHubWait("the task changed while GitHub moved its PR, so crew recorded no new base for the PR")
 	}
 	return nil
 }

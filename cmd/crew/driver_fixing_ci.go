@@ -314,7 +314,7 @@ func (d driver) rerunRedCI(records []Record, commits []worker.RedCommit) (map[st
 		outcomes[c.Commit] = outcome
 	}
 	if unfinished {
-		return nil, wait{"CI", "GitHub hasn't finished the runs on the red commits"}
+		return nil, wait{forCI, "GitHub hasn't finished the runs on the red commits"}
 	}
 	return outcomes, nil
 }

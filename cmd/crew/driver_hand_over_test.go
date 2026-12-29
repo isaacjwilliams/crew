@@ -296,7 +296,7 @@ func TestHandOverWaitsAsLongAsGitOrGitHubFails(t *testing.T) {
 			if pr := f.fakes.gh.PRs[0]; pr.Body != "as it was" {
 				t.Errorf("the waiting hand-over wrote the PR body\n%s", pr.Body)
 			}
-			if log := f.driveLog(t); !strings.Contains(log, "handing-over waits on origin or GitHub: ") || !strings.Contains(log, c.says) {
+			if log := f.driveLog(t); !strings.Contains(log, "handing-over waits on ") || !strings.Contains(log, c.says) {
 				t.Errorf("drive.log holds\n%s\nwant the hand-over's wait, with %q in it", log, c.says)
 			}
 
@@ -470,7 +470,7 @@ func TestAHandOverWaitsForThePRToBeMarkedReady(t *testing.T) {
 			shorten(t, &readyLimit, 50*time.Millisecond)
 			f.fakes.hang("gh", "pr", "ready")
 			return func() { f.fakes.hung = nil }
-		}, "handing-over waits on origin or GitHub: "},
+		}, "handing-over waits on GitHub: "},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task := draftToHandOver(t)

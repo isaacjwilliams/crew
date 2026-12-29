@@ -604,7 +604,7 @@ func TestAStopRefusedAsADriverExitsRunsNothingAgain(t *testing.T) {
 	if err := <-exited; err != nil {
 		t.Fatal(err)
 	}
-	wantSaid(t, stop(), notHeldAt(task, step.Name(), ", and waits on origin or GitHub"))
+	wantSaid(t, stop(), notHeldAt(task, step.Name(), ", and waits on origin"))
 	if tries != 1 {
 		t.Errorf("the driver tried the work %d times, want once", tries)
 	}
@@ -764,7 +764,7 @@ func TestAStopIsRefusedWhileCrewsWorkWaits(t *testing.T) {
 			if err := w.f.driveWith(w.task, w.a); err != nil {
 				t.Fatal(err)
 			}
-			wantSaid(t, reply(), notHeldAt(w.task, c.at, ", and waits on origin or GitHub"))
+			wantSaid(t, reply(), notHeldAt(w.task, c.at, ", and waits on origin"))
 			before := ledgerFiles(t, w.task)
 			wantSaid(t, w.f.steerNow(w.task, w.a, doStop), notHeldAt(w.task, c.at, ""))
 			if after := ledgerFiles(t, w.task); after != before {
@@ -935,7 +935,7 @@ func TestAStopTakesTheReturnOfACallThatWasDone(t *testing.T) {
 		"it asks a question": {agenttest.Returns(asks), nil, callReturned, []string{"Asked"},
 			func(task Task) string { return notHeldAt(task, "blocked", "") }},
 		"crew's work on it waits": {agenttest.Returns(foundNone), originWait("pushes are paused"), callReturned, nil,
-			func(task Task) string { return notHeldAt(task, "observing", ", and waits on origin or GitHub") }},
+			func(task Task) string { return notHeldAt(task, "observing", ", and waits on origin") }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")

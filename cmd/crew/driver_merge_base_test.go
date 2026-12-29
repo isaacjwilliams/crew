@@ -171,7 +171,7 @@ func (f testCrew) wantWaits(t *testing.T, task Task, why string) {
 	if after := ledgerFiles(t, task); after != before {
 		t.Errorf("the ledger holds\n%s\nwant it as it was\n%s", after, before)
 	}
-	if want := "merging-base waits on origin or GitHub: "; !strings.Contains(f.driveLog(t), want) || !strings.Contains(f.driveLog(t), why) {
+	if want := "merging-base waits on origin: "; !strings.Contains(f.driveLog(t), want) || !strings.Contains(f.driveLog(t), why) {
 		t.Errorf("drive.log holds\n%s\nwant %q and %q in it", f.driveLog(t), want, why)
 	}
 }

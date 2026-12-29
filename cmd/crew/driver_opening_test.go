@@ -256,7 +256,7 @@ func TestAPRThatCantOpenYetWaits(t *testing.T) {
 			if q := openQuestion(t, task); q != nil || len(f.fakes.gh.PRs) != 0 || task.PR() != "" {
 				t.Errorf("the task asks %+v, GitHub has %+v and the task's PR is %q, want none of them", q, f.fakes.gh.PRs, task.PR())
 			}
-			if log := f.driveLog(t); !strings.Contains(log, "opening-pr waits on origin or GitHub: ") || !strings.Contains(log, c.says) {
+			if log := f.driveLog(t); !strings.Contains(log, "opening-pr waits on ") || !strings.Contains(log, c.says) {
 				t.Errorf("drive.log holds\n%s\nwant opening-pr's wait, with %q in it", log, c.says)
 			}
 
