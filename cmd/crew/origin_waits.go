@@ -21,14 +21,20 @@ import (
 // evidence repo, GitHub or CI. The driver keeps it on this machine, beside the
 // task's drive.log. Each half is zero once a try works.
 type lastTries struct {
-	Step stepTry   // the work of the task's step
-	Push failedTry // bringing the branch level with origin
+	Step stepTry // the work of the task's step
+	Push pushTry // bringing the branch level with origin
 }
 
 // A stepTry is a step's work that had to wait. It holds only while AtRecord is still
 // the ID of the record the task stands at (taskPlace.standsSince).
 type stepTry struct {
 	AtRecord, On string
+	failedTry
+}
+
+// A pushTry is a try to bring the branch level with origin that failed.
+type pushTry struct {
+	Fetched bool // origin had answered the fetch that comes first, so what failed came after
 	failedTry
 }
 
@@ -73,11 +79,11 @@ func (d driver) keepStepTry(w wait) {
 }
 
 // keepPushTry keeps what stopped the driver from bringing the branch level with
-// origin, or that nothing did.
-func (d driver) keepPushTry(err error) {
-	var push failedTry
+// origin, once it had fetched or before, or that nothing did.
+func (d driver) keepPushTry(fetched bool, err error) {
+	var push pushTry
 	if err != nil {
-		push = failedTry{err.Error(), time.Now()}
+		push = pushTry{fetched, failedTry{err.Error(), time.Now()}}
 	}
 	d.keepTry(func(tries *lastTries) { tries.Push = push })
 }

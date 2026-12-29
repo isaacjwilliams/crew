@@ -135,16 +135,20 @@ func (c *Crew) heldUpBy(t Task, b branchState, originAnswers func() error) (how 
 func (f failedTry) pastBound(since time.Time) bool { return f.At.Sub(since) > holdUpBound }
 
 // failedPush is the last try to push t's commits at b, zero when it worked. While a call
-// runs, crew pushes nothing. So for commits older than holdUpBound, crew first asks whether
-// origin answers now. An origin that does may still refuse the push, as the last try says.
+// runs, crew pushes nothing. So for commits older than holdUpBound, crew asks whether origin
+// answers now. When it does, only a try that origin had answered too still counts: it may
+// have refused the push.
 func (c *Crew) failedPush(t Task, b branchState, originAnswers func() error) failedTry {
+	tries, _ := c.lastTries(t) // one it can't read tells nothing until the next try
 	if b.callOpen && time.Since(b.oldest) > holdUpBound {
 		if err := originAnswers(); err != nil {
 			return failedTry{err.Error(), time.Now()}
 		}
+		if !tries.Push.Fetched {
+			return failedTry{}
+		}
 	}
-	tries, _ := c.lastTries(t) // one it can't read tells nothing until the next try
-	return tries.Push
+	return tries.Push.failedTry
 }
 
 // A branchState is where a task's branch stands with origin's: what crew has yet to push
