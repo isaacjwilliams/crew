@@ -22,7 +22,7 @@ func docWith(t *testing.T, content string) Doc {
 	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	return Doc{p}
+	return Doc{Path: p}
 }
 
 func contents(t *testing.T, d Doc) string {

@@ -67,7 +67,7 @@ func (p Proposal) TaskContext() string {
 func (p Proposal) Nits() ([]Proposal, error) {
 	var nits []Proposal
 	for _, id := range strings.Fields(p.Get("nits")) {
-		nit := Proposal{Doc{filepath.Join(filepath.Dir(p.Path), id+".md")}}
+		nit := Proposal{Doc{Path: filepath.Join(filepath.Dir(p.Path), id+".md")}}
 		if strings.ContainsRune(id, '/') || !isFile(nit.Path) {
 			return nil, fail("proposal %s names the nit %s, which isn't a proposal beside it: correct its nits line, then promote it again", p.ID(), id)
 		}
@@ -89,7 +89,7 @@ func (p Proposal) DuplicateOf() (dup Proposal, ok bool) {
 	if id == "" {
 		return Proposal{}, false
 	}
-	return Proposal{Doc{filepath.Join(filepath.Dir(p.Path), id+".md")}}, true
+	return Proposal{Doc{Path: filepath.Join(filepath.Dir(p.Path), id+".md")}}, true
 }
 
 // promotable is whether the proposal's work is still to be taken up: it's open

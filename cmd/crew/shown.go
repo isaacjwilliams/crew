@@ -26,7 +26,7 @@ var shownKeys = []string{
 // shownTask is a task as crew show prints it: a short header, then its body with
 // what crew recorded of it (withRecords), without comments and empty sections.
 func shownTask(path string) (string, error) {
-	t := Task{Doc{path}}
+	t := Task{Doc{Path: path}}
 	s := t.stepStatus()
 	// The records' lines go in first, so a <!-- in one of them counts as a comment
 	// too. That's kept as it was until a driver runs every task.
@@ -50,7 +50,7 @@ func shownTask(path string) (string, error) {
 
 // shownDoc is a goal or proposal as crew show prints it.
 func shownDoc(path string) (string, error) {
-	ls, err := Doc{path}.read()
+	ls, err := Doc{Path: path}.read()
 	if err != nil {
 		return "", err
 	}

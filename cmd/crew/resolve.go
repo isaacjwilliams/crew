@@ -42,7 +42,7 @@ func fileNumber(f string) (int, bool) {
 func (c *Crew) tasks(project string) []Task {
 	var ts []Task
 	for _, f := range c.files("tasks", project) {
-		ts = append(ts, Task{Doc{f}})
+		ts = append(ts, Task{Doc{Path: f}})
 	}
 	return ts
 }
@@ -50,7 +50,7 @@ func (c *Crew) tasks(project string) []Task {
 func (c *Crew) goals(project string) []Goal {
 	var gs []Goal
 	for _, f := range c.files("goals", project) {
-		gs = append(gs, Goal{Doc{f}})
+		gs = append(gs, Goal{Doc{Path: f}})
 	}
 	return gs
 }
@@ -75,12 +75,12 @@ func resolveIn(arg string, files []string) (string, []string) {
 			}
 		}
 	}
-	isID := func(f string) bool { return (Doc{f}).ID() == arg }
+	isID := func(f string) bool { return (Doc{Path: f}).ID() == arg }
 	if slices.ContainsFunc(files, isID) {
 		// Every project numbers its own tasks, so two projects can share an ID.
 		add(isID)
 	} else {
-		add(func(f string) bool { return (Doc{f}).namedBy(arg) })
+		add(func(f string) bool { return (Doc{Path: f}).namedBy(arg) })
 	}
 	if len(matches) == 1 {
 		return matches[0], nil
@@ -163,7 +163,7 @@ func namesFrom(reader Task, tasks []Task, name func(Task) string) []string {
 func ambiguous(arg string, matches []string) string {
 	s := `"` + arg + `" is ambiguous:`
 	for _, m := range matches {
-		s += "\n  " + filepath.Base(m) + " (" + (Doc{m}).Get("project") + ")"
+		s += "\n  " + filepath.Base(m) + " (" + (Doc{Path: m}).Get("project") + ")"
 	}
 	return s
 }
@@ -337,7 +337,7 @@ func sameFile(a, b string) bool {
 // resolveTaskIn is resolveTask for a command that was given --project.
 func (c *Crew) resolveTaskIn(arg, project string) (Task, error) {
 	f, err := c.resolveInProject("tasks", arg, project)
-	return Task{Doc{f}}, err
+	return Task{Doc{Path: f}}, err
 }
 
 func (c *Crew) resolveGoal(arg string) (Goal, error) {
@@ -347,5 +347,5 @@ func (c *Crew) resolveGoal(arg string) (Goal, error) {
 // resolveGoalIn is resolveGoal for a command that was given --project.
 func (c *Crew) resolveGoalIn(arg, project string) (Goal, error) {
 	f, err := c.resolveInProject("goals", arg, project)
-	return Goal{Doc{f}}, err
+	return Goal{Doc{Path: f}}, err
 }

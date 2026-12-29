@@ -69,7 +69,7 @@ func TestAnOpenViewShowsWhatChanged(t *testing.T) {
 			}
 		}, "002-next working"},
 		"a task's records": {func(t *testing.T, f testCrew, _ Task) {
-			opened(t, Task{Doc{f.path(next...)}}, Question{Kind: QuestionWorker, Asker: "worker", For: "user", Text: "Which way?"})
+			opened(t, Task{Doc{Path: f.path(next...)}}, Question{Kind: QuestionWorker, Asker: "worker", For: "user", Text: "Which way?"})
 		}, "1 open question(s)"},
 		"a task added": {func(t *testing.T, f testCrew, _ Task) {
 			reportTask(t, f.Crew, "p", "003-new", false, "status: ready", "base: main")
@@ -158,7 +158,7 @@ func TestAnOpenViewShowsAnEditThatLeavesTheFilesTimeAndSize(t *testing.T) {
 // With its files unreadable, only one that kept what they held says the same.
 func TestAnOpenViewDoesntReadAnUnchangedFileAgain(t *testing.T) {
 	f, waiting := viewLedger(t)
-	next := Task{Doc{f.path("projects", "p", "tasks", "002-next.md")}}
+	next := Task{Doc{Path: f.path("projects", "p", "tasks", "002-next.md")}}
 	opened(t, next, Question{Kind: QuestionWorker, Asker: "worker", For: "user", Text: "Which way?"})
 	settled(t, f.Crew)
 	shows := openView(t, f.Crew)

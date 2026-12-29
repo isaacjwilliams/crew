@@ -57,7 +57,7 @@ func cmdPropose(c *Crew, args []string) error {
 	}
 
 	id := time.Now().Format("2006-01-02") + "-" + slug
-	pr := Proposal{Doc{filepath.Join(p.Dir, "proposals", id+".md")}}
+	pr := Proposal{Doc{Path: filepath.Join(p.Dir, "proposals", id+".md")}}
 	if isFile(pr.Path) {
 		return fail("there's already a proposal %s; add to it, or give this one another title", id)
 	}
@@ -95,7 +95,7 @@ func (c *Crew) ledgerSource(s, proj string) (string, error) {
 	if f == "" {
 		return "", ambiguousFail(task, matches, "--source '%s' doesn't match exactly one task in %s", s, proj)
 	}
-	return "worker:" + (Doc{f}).ID(), nil
+	return "worker:" + (Doc{Path: f}).ID(), nil
 }
 
 func init() {
@@ -131,7 +131,7 @@ func cmdProposals(c *Crew, args []string) error {
 	}
 	n := 0
 	for _, f := range c.files("proposals", p) {
-		d := Doc{f}
+		d := Doc{Path: f}
 		st := d.Get("status")
 		if !anyStatus && st != "open" {
 			continue
@@ -183,7 +183,7 @@ func cmdPromote(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
-	pr := Proposal{Doc{f}}
+	pr := Proposal{Doc{Path: f}}
 	var branch []string
 	for args = args[1:]; len(args) > 0; args = args[2:] {
 		if args[0] != "--branch" || len(args) < 2 {

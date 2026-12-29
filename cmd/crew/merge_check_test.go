@@ -43,7 +43,7 @@ func mergeTask(t *testing.T, dir, name string, fields map[string]string, body st
 	if err := os.WriteFile(p, []byte("---\n"+front+"---\n# "+name+"\n\n"+body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	return Task{Doc{p}}
+	return Task{Doc{Path: p}}
 }
 
 func TestMergeCheck(t *testing.T) {

@@ -264,7 +264,7 @@ func TestARestackACallSettledEndsWhereACleanOneDoes(t *testing.T) {
 	type baseMove = func(t *testing.T, f testCrew) (onto, base string)
 	aGivenBase := func(t *testing.T, f testCrew) (string, string) {
 		f.otherTask(t, otherBranch)
-		f.giveBase(t, Task{Doc{f.path("projects", "p", "tasks", testTask+".md")}}, otherBranch)
+		f.giveBase(t, Task{Doc{Path: f.path("projects", "p", "tasks", testTask+".md")}}, otherBranch)
 		return f.tipOf(t, otherBranch), otherBranch
 	}
 	conflicts := map[string]baseMove{"a base the lead gave": aGivenBase}

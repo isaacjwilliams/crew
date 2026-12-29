@@ -320,7 +320,7 @@ func taskFile(t *testing.T, id, content string) Task {
 	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	return Task{Doc{p}}
+	return Task{Doc{Path: p}}
 }
 
 // recordStatus records a change of the task's status to s at the time given,

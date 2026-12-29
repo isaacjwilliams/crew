@@ -31,7 +31,7 @@ func TestResolveIn(t *testing.T) {
 		"BiG":               "100-big",
 	} {
 		f, _ := resolveIn(arg, files)
-		if (Doc{f}).ID() != want {
+		if (Doc{Path: f}).ID() != want {
 			t.Errorf("resolveIn(%q) = %q, want %s", arg, f, want)
 		}
 	}
@@ -136,7 +136,7 @@ func TestFilesAreInNumberOrder(t *testing.T) {
 	}
 	var got []string
 	for _, f := range c.files("tasks", "") {
-		got = append(got, filepath.Base(filepath.Dir(filepath.Dir(f)))+"/"+(Doc{f}).ID())
+		got = append(got, filepath.Base(filepath.Dir(filepath.Dir(f)))+"/"+(Doc{Path: f}).ID())
 	}
 	want := "a/100-x a/101-x a/999-x a/1000-x b/002-x b/1001-x"
 	if strings.Join(got, " ") != want {

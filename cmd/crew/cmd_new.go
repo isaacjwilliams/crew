@@ -104,7 +104,7 @@ func (c *Crew) newTask(args []string, show bool) (Task, error) {
 		if f == "" {
 			return Task{}, ambiguousFail(goal, matches, "--goal '%s' doesn't match exactly one goal in %s", goal, proj)
 		}
-		g := Goal{Doc{f}}
+		g := Goal{Doc{Path: f}}
 		if st := g.Status(); st != GoalDraft && st != GoalRunning {
 			return Task{}, fail("goal %s is '%s'; only a draft or running goal takes new tasks", g.ID(), st)
 		}
@@ -115,7 +115,7 @@ func (c *Crew) newTask(args []string, show bool) (Task, error) {
 		if f == "" {
 			return Task{}, ambiguousFail(on, matches, "--on '%s' doesn't match exactly one task in %s", on, proj)
 		}
-		parent = Task{Doc{f}}
+		parent = Task{Doc{Path: f}}
 		if st := parent.Status(); st.Finished() {
 			return Task{}, fail("%s is '%s', so it has no open branch to stack on", parent.ID(), st)
 		}
@@ -135,7 +135,7 @@ func (c *Crew) newTask(args []string, show bool) (Task, error) {
 	var draft Task
 	var draftRecords []Record
 	if rules.linkTo == Draft && link != "" {
-		draft = Task{Doc{filepath.Join(p.Dir, "tasks", link+".md")}}
+		draft = Task{Doc{Path: filepath.Join(p.Dir, "tasks", link+".md")}}
 		if draftRecords, err = itemToAnswer(kind, draft, answers); err != nil {
 			return Task{}, err
 		}
@@ -157,7 +157,7 @@ func (c *Crew) newTask(args []string, show bool) (Task, error) {
 	if !gitOK(".", "check-ref-format", "--branch", branch) {
 		return Task{}, fail("'%s' isn't a valid branch name; check BRANCH_PREFIX", branch)
 	}
-	t := Task{Doc{filepath.Join(p.Dir, "tasks", id+".md")}}
+	t := Task{Doc{Path: filepath.Join(p.Dir, "tasks", id+".md")}}
 	if err := c.fromTemplate("task.md", t.Path, map[string]string{
 		"ID": id, "TITLE": strings.ReplaceAll(title, `"`, "'"), "PROJECT": proj, "KIND": string(kind), "BASE": base, "BRANCH": branch,
 		"PRE_PR_REVIEW": p.Settings["PRE_PR_REVIEW"], "PR_MODE": p.Settings["PR_MODE"], "NOW": now(),
@@ -229,7 +229,7 @@ func (c *Crew) resolveLink(proj string, r kindRules, value string) (string, erro
 	if f == "" {
 		return "", ambiguousFail(value, matches, "%s must be %s; '%s' doesn't match exactly one task", r.link, takes, value)
 	}
-	linked := Task{Doc{f}}
+	linked := Task{Doc{Path: f}}
 	if st := linked.Status(); st != r.linkTo {
 		return "", fail("%s must be %s; %s is '%s'", r.link, takes, linked.ID(), st)
 	}

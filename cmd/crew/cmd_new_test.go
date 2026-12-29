@@ -506,7 +506,7 @@ func draftToLearn(t *testing.T) (r recorder, open, settled Record) {
 func TestNewTiesASpikeToTheItemItAnswers(t *testing.T) {
 	r, open, _ := draftToLearn(t)
 	out, err := r.run(t, cmdNew, "Try cursor paging", "--project", "p", "--kind", "spike", "--informs", "001", "--answers", open.ID)
-	spike := Task{Doc{r.path("projects", "p", "tasks", "002-try-cursor-paging.md")}}
+	spike := Task{Doc{Path: r.path("projects", "p", "tasks", "002-try-cursor-paging.md")}}
 	if err != nil || out != spike.Path+"\n" {
 		t.Fatalf("crew new = %q, %v; want the spike's path", out, err)
 	}

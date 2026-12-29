@@ -17,7 +17,7 @@ func (f testCrew) goalTask(t *testing.T) (Goal, Task) {
 	writeFile(t, f.Crew, "---\nid: 001-g\nproject: p\nstatus: running\nlead_job: g1\nlead_session: g1-session\n---\n# g\n\n## Goal\n> Do it.\n\n## Log\n",
 		"projects", "p", "goals", "001-g.md")
 	f.fakes.claude.Jobs = []fakeJob{{ID: "g1", State: "idle", SessionID: "g1-session"}}
-	return Goal{Doc{f.path("projects", "p", "goals", "001-g.md")}}, f.task(t, "goal: 001-g")
+	return Goal{Doc{Path: f.path("projects", "p", "goals", "001-g.md")}}, f.task(t, "goal: 001-g")
 }
 
 // opened opens a question on the task, as crew ask, crew feedback, crew ci-fix

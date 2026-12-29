@@ -30,7 +30,7 @@ func learnTask(t *testing.T, content string) Task {
 	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	return Task{Doc{p}}
+	return Task{Doc{Path: p}}
 }
 
 // add appends a record, as crew to-learn or crew learned does, and returns it.
@@ -55,7 +55,7 @@ func add(t *testing.T, task Task, r Record) Record {
 // the golden file holds what crew read from it: at 0f3f11c, and for a kind
 // or a field added since, when it was added.
 func TestRecordsReadAndWriteAsTheyAlwaysHave(t *testing.T) {
-	d := Doc{"testdata/every-kind.md"}
+	d := Doc{Path: "testdata/every-kind.md"}
 	records, err := d.readRecords()
 	if err != nil {
 		t.Fatal(err)
@@ -831,7 +831,7 @@ func TestMigrateMemorySuggestionsRefusesWhatItCantRead(t *testing.T) {
 
 // A project with no suggestions file has nothing to migrate.
 func TestMigrateMemorySuggestionsWithoutAFile(t *testing.T) {
-	d := Doc{filepath.Join(t.TempDir(), "projects", "p", suggestionsFile)}
+	d := Doc{Path: filepath.Join(t.TempDir(), "projects", "p", suggestionsFile)}
 	if n, err := migrateMemorySuggestions(d, "p"); err != nil || n != 0 || isFile(d.Path) {
 		t.Errorf("migrateMemorySuggestions = %d, %v, file made %v; want nothing done", n, err, isFile(d.Path))
 	}
@@ -1584,7 +1584,7 @@ func TestReportLine(t *testing.T) {
 		t.Errorf("reportLine = %q, %v; want the recorded conclusion", line, err)
 	}
 	// Opened for one of the draft's items, it names the item in full.
-	draft := Task{Doc{filepath.Join(filepath.Dir(task.Path), "002-b.md")}}
+	draft := Task{Doc{Path: filepath.Join(filepath.Dir(task.Path), "002-b.md")}}
 	item := add(t, draft, Record{Payload: &ToLearn{"Does the API page by cursor, and how many rows to a page?"}})
 	add(t, draft, Record{Payload: &SpikeOpened{Item: item.ID, Spike: task.ID()}})
 	want := "001-a reported: yes, by cursor; it informs 002-b on item " + item.ID + `, "Does the API page by cursor, and how many rows to a page?" (task file: ` + task.Path + ")"

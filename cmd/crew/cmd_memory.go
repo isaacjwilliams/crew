@@ -182,7 +182,7 @@ func (c *Crew) settleSuggestion(proj, id, verb, done string, settle func(*Record
 const suggestionsFile = "memory-suggestions.md"
 
 func (c *Crew) suggestionsDoc(proj string) Doc {
-	return Doc{c.path("projects", proj, suggestionsFile)}
+	return Doc{Path: c.path("projects", proj, suggestionsFile)}
 }
 
 // suggestionsHead is memory-suggestions.md as crew writes it.
@@ -240,7 +240,7 @@ func suggestionLines(all []Item) []string {
 // records, it says why in their place. In a project not yet migrated, what's
 // typed in the file is the suggestions, so it's shown as it is.
 func shownSuggestions(path string) (string, error) {
-	d := Doc{path}
+	d := Doc{Path: path}
 	ls, err := d.read()
 	if err != nil {
 		return "", err

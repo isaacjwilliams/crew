@@ -69,7 +69,7 @@ func TestAStatusFollowsTheRecords(t *testing.T) {
 	}
 	add(t, task, Record{Payload: &Stepped{Step: "observing", Move: "Under"}})
 	wants(Working)
-	observing := contents(t, Doc{task.RecordsPath()})
+	observing := contents(t, Doc{Path: task.RecordsPath()})
 	add(t, task, Record{Payload: &Stepped{Step: "with-user", Move: "HandedOver"}})
 	wants(PROpen)
 	if err := replaceFile(task.RecordsPath(), []byte(observing)); err != nil {
