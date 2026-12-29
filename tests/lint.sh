@@ -2,7 +2,8 @@
 # Static checks. Uses the REAL claude only for `plugin validate` (no model call).
 . "$(dirname "$0")/lib.sh"
 cd "$REPO_DIR" || exit 2
-# Nothing this starts outlives it, or tests/run.sh, however either ends.
+# Nothing this starts outlives it, or tests/run.sh, however either ends. The
+# mark is exported after reap.sh starts, so that it doesn't kill itself.
 setsid sh cmd/crew/testrun/reap.sh $$ "$PPID" >/dev/null 2>&1 &
 export "CREW_TEST_RUN_$$=1"
 launchers=(bin/crew bin/crew-guard bin/lead)

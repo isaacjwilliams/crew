@@ -10,6 +10,9 @@
 # parent, or moves to another session, systemd scope or directory. Only a
 # process started with a cleared environment escapes. So RUN sets the variable
 # after it starts this script.
+#
+# RUN is in the variable's name so that a run inside a run, a test program under
+# tests/lint.sh say, keeps both marks.
 
 trap '' HUP INT TERM # what stops a run mustn't stop this too
 run=$1 owner=$2
