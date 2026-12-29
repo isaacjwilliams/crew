@@ -28,8 +28,17 @@ for _ in 1 2 3 4 5; do
   if [ -r /proc/self/environ ]; then
     pids=$(grep -lsxz "CREW_TEST_RUN_$run=1" /proc/[0-9]*/environ | cut -d/ -f3)
   else # a Mac: ps -E writes each process's environment after its arguments
-    pids=$(ps -Aww -E -o pid=,command= |
-      awk -v var=" CREW_TEST_RUN_$run=1 " 'index($0 " ", var) { print $1 }')
+    # A process may name the mark in its arguments without having it, so list
+    # the processes again without their environments, and look only past that.
+    pids=$({
+      ps -Aww -E -o pid=,command=
+      echo arguments
+      ps -Aww -o pid=,command=
+    } | awk -v var=" CREW_TEST_RUN_$run=1 " '
+      $0 == "arguments" { second = 1; next }
+      !second { all[$1] = $0; next }
+      $1 in all && index(all[$1], $0) == 1 &&
+        index(substr(all[$1], length($0) + 1) " ", var) { print $1 }')
   fi
   [ -n "$pids" ] || break
   # shellcheck disable=SC2086 # a word for each pid

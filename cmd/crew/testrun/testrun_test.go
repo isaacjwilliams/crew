@@ -14,8 +14,12 @@ import (
 const helperEnv = "TESTRUN_HELPER"
 
 func TestMain(m *testing.M) {
-	if os.Getenv(helperEnv) != "" {
+	switch os.Getenv(helperEnv) {
+	case "run":
 		standIn()
+	case "sleep":
+		time.Sleep(time.Minute)
+		os.Exit(0)
 	}
 	Start()
 	os.Exit(m.Run())
@@ -24,10 +28,17 @@ func TestMain(m *testing.M) {
 // standIn starts a process before Start and one after, in a session of its own,
 // prints its pid and theirs, and runs until it's killed.
 func standIn() {
-	before := exec.Command("sleep", "60")
+	binary, err := os.Executable()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	// Unmarked, though its arguments name the mark: it's to be left running.
+	before := exec.Command(binary, fmt.Sprintf("CREW_TEST_RUN_%d=1", os.Getpid()))
+	before.Env = append(os.Environ(), helperEnv+"=sleep")
 	after := exec.Command("sleep", "60")
 	after.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	err := before.Start()
+	err = before.Start()
 	if err == nil {
 		Start()
 		err = after.Start()
@@ -60,7 +71,7 @@ func TestWhatARunStartedEndsWithIt(t *testing.T) {
 				t.Fatal(err)
 			}
 			cmd := exec.Command("sh", "-c", tc.sh, "sh", binary)
-			cmd.Env = append(os.Environ(), helperEnv+"=1")
+			cmd.Env = append(os.Environ(), helperEnv+"=run")
 			out, err := cmd.StdoutPipe()
 			if err != nil {
 				t.Fatal(err)
