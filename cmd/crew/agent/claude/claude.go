@@ -47,21 +47,17 @@ type Config struct {
 // Options are how Claude Code runs a role's calls: what they load, and what
 // they may do. Each field but CountedSettings adds its flag to the call's
 // command line, and its zero value adds none.
-//
-// --autocompact overrides the user's auto-compact window, even after a resume.
-// crew passes MCPConfig as a file, never inline: a secret must not go on a
-// command line.
 type Options struct {
 	Profile        string   // the agent profile the call runs as (--agent): "" for none
 	Model          string   // the model, when the call's spec names none (--model)
 	SettingSources string   // the only settings files to load, of user, project and local (--setting-sources)
 	StrictMCP      bool     // no MCP servers but MCPConfig's, whose tools stay usable (--strict-mcp-config)
 	PermissionMode string   // --permission-mode
-	Autocompact    string   // the context size a session compacts at: auto or a token count like 400k (--autocompact)
+	Autocompact    string   // the context size a session compacts at: auto or a token count like 400k (--autocompact, which overrides the user's window, even after a resume)
 	DenyPrompts    bool     // refuse whatever would ask for permission (--permission-prompts none)
 	Settings       string   // settings as JSON (--settings), never a file, whose changes Fingerprint wouldn't see
 	AllowedTools   []string // permission rules for what a call may do without asking (--allowedTools)
-	MCPConfig      string   // MCP servers to start, as a file or as JSON (--mcp-config)
+	MCPConfig      string   // MCP servers to start, a file, or JSON with no secret: others can read a command line (--mcp-config)
 	MaxTurns       int      // the most turns a call may take (--max-turns)
 	NoTools        bool     // no tools at all (--tools "")
 	NoMCP          bool     // no MCP tool (--disallowedTools "mcp__*"), and no server started (--strict-mcp-config)

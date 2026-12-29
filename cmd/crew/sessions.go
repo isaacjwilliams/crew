@@ -35,9 +35,9 @@ type Agent struct {
 
 type Agents []Agent
 
-// claude is the claude CLI, run in its own environment (claudeEnv). crew wraps
-// no session in a sandbox: claude --bg hands a goal lead to Claude Code's daemon,
-// which a wrapper wouldn't cover.
+// claude is the claude CLI, run in its own environment (claudeEnv). Don't sandbox
+// sessions by wrapping this command: claude --bg hands a goal lead to Claude
+// Code's daemon, which the wrapper wouldn't cover.
 func (c *Crew) claude(args ...string) *exec.Cmd {
 	cmd := exec.Command("claude", args...)
 	cmd.Env = c.claudeEnv(os.Environ())
@@ -1106,9 +1106,9 @@ func readSettings(f string) (*object, error) {
 // through the environment crew runs claude with: a background session gets the
 // environment of Claude Code's daemon, which serves every project at once.
 // CREW_LEAD_FINGERPRINT is set empty for the same reason: a daemon a lead's own
-// shell started would hand every session the lead's (see crew lead --hook). PATH
-// isn't set: a settings env can't add to it, so a background session keeps the
-// daemon's.
+// shell started would hand every session the lead's (see crew lead --hook). A
+// background session doesn't get the home's bin/ that claudeEnv puts on PATH: a
+// settings env can't add to PATH.
 func (c *Crew) sessionSettings(settings *object, p *Project) string {
 	env := settings.child("env")
 	env.set("CREW_PROJECT", p.Name)

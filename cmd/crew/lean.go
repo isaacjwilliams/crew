@@ -118,7 +118,8 @@ func countedSettings(settings *object, role string, keep keepList) *object {
 // It only adds (addOnly): a value settings already has wins, and a list or map
 // settings already has gains these entries.
 //
-// Don't use Claude Code's broader switches, which turn off too much.
+// To trim a role's session, don't use Claude Code's broader switches, which turn
+// off too much.
 // disableBundledSkills also drops /simplify and /security-review.
 // --strict-mcp-config drops the repo's and the project's servers.
 // --setting-sources drops the user's model and effort. syncClaudeAiSkills: false
