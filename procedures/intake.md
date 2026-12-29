@@ -7,7 +7,6 @@ When the user brings new work, your job is to get to an objective they'd approve
 - **The draft is the record of the intake,** not this conversation. Write each point into its section as soon as the user agrees to it (the objective, facts for Context, gates, out of scope, the size), not all at the end. Then nothing is lost to a compaction, and "let's pick up 007" works in any lead session.
 - **If the user drops the idea,** run `crew set <task> status abandoned`.
 - **Before you investigate,** run `crew checkout <p>` and read the project's AGENTS.md (or CLAUDE.md) in the path it prints, since it isn't loaded for you. Search in that checkout, and give an Explore subagent its path.
-- **Your MCP servers** include the ones each project declares for crew in `projects/<p>/mcp.json`, named `<p>_<server>`: a lead for one project has only that project's, a lead for every project has them all. A repo's own servers, from its `.mcp.json`, aren't yours: you don't run in the repo. Its workers have them.
 - **When an open proposal touches this task's area,** tell the user ("there's an open proposal about this: …") and ask whether the task should take it in.
 - **When the brief would contradict the project's memory,** tell the user: either the brief changes, or the fact does (a change to the fact is a suggestion: load `project-memory`).
 - **A spike needs the user's go-ahead** like any task. On it, run `crew ready` and `crew dispatch` for the spike. Once it has reported, talk its report over with them, then dismiss it.

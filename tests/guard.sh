@@ -440,7 +440,7 @@ done
 check "a worker returns a question and a lead settles it with crew answer, and nobody writes or ticks one in the task file" \
   "grep -q 'Return a .question., in place of a result' $A/implementer.md && grep -q 'Never write or tick a question in the task file' $A/implementer.md &&
    grep -q 'settle the question with .crew answer <task> <id> ' $A/lead.md &&
-   grep -q 'Never write or tick an item under Still to learn or Open questions by hand' $PROC/shared/briefing.md && ! grep -q 'unchecked item (.- \[ \]\|tick the question\|tick the item' $A/*.md"
+   grep -q 'Never write or tick an item under Still to learn or Open questions by hand' $A/lead.md && grep -q 'Never write or tick an item under Still to learn or Open questions by hand' $A/goal-lead.md && ! grep -q 'unchecked item (.- \[ \]\|tick the question\|tick the item' $A/*.md"
 check "collaborators' comments wait for the user: the lead asks before anyone acts on one" \
   "grep -q 'never acted on without the user' $PROC/pr-feedback.md"
 check "the lead runs crew tick for status, and has no prompt of its own at a session's start" \
