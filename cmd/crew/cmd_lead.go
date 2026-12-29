@@ -180,8 +180,11 @@ func (c *Crew) leadHook(in io.Reader) error {
 		}
 	}
 	loaded := os.Getenv("CREW_LEAD_INSTRUCTIONS") // what this process gives a conversation that starts, or is compacted
-	if input.Source == "compact" {
+	switch input.Source {
+	case "compact":
 		c.tookUpInstructions(input.SessionID, loaded)
+	case "resume":
+		loaded = "" // it runs on older ones, and only its record says which
 	}
 	out += c.leadNews(input.SessionID, proj, loaded, starting, hookOutputCap-utf8.RuneCountInString(out))
 	fmt.Print(out)

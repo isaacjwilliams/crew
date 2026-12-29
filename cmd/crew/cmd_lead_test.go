@@ -109,4 +109,14 @@ func TestLeadHookTellsAContinuedLeadOnlyThatItsInstructionsChanged(t *testing.T)
 			t.Errorf("the hook printed %q, want nothing", out)
 		}
 	})
+	t.Run("its record has been pruned", func(t *testing.T) {
+		f, hook := began(t)
+		if err := os.Remove(f.path("news", "sessions", "s1")); err != nil {
+			t.Fatal(err)
+		}
+		hook("SessionStart", "resume")
+		if out := hook("UserPromptSubmit", ""); !strings.HasPrefix(out, changed) {
+			t.Errorf("the hook printed %q, want it to count instructions crew can't tell as changed", out)
+		}
+	})
 }
