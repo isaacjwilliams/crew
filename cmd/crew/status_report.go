@@ -61,6 +61,7 @@ type projectReport struct {
 	LimitsErr       error // why crew can't tell whether a usage limit holds it, if it can't
 	Workers         slots // against this project's MAX_WORKERS
 	WorkersErr      error
+	Fault           string // what keeps its work from origin or GitHub, as crew tick last found it (originFault)
 	Goals           []goalReport
 	Rows            []taskRow // the tasks outside a goal, folded drafts included
 	OpenProposals   int
@@ -469,6 +470,9 @@ func (s *statusView) project(name string) projectReport {
 	s.settings, s.prs = s.settingsOf(name), s.reads.prs[name]
 	if p, err := s.ledgerProject(name); err == nil {
 		r.Paused = p.Paused()
+	}
+	if !s.elsewhere {
+		r.Fault = s.originFault(name)
 	}
 	// A project's own MAX_WORKERS may not be the crew's.
 	r.Workers, r.WorkersErr = workerSlots(s.settings, s.running)

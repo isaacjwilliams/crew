@@ -151,6 +151,7 @@ func (c *Crew) tickProjects(scope string, gitHubAnswers bool, news *tickNews) {
 			}
 			tasks = append(tasks, t)
 		}
+		c.tickFault(p, tasks, news)
 		// What only records goes first, and goes on whatever the listing says. So do the
 		// drivers, which start on what was just recorded, and why a task's move to its base
 		// waits. A delivered task's driver waits for its cleanup (tickDelivered), unless there

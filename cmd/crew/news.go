@@ -13,8 +13,10 @@ package main
 //	news/sessions/<id>  what a lead's session has been told
 //	news/owed/<id>      the news of a move a task's driver is putting on
 //	                    record, until it's told (oweNews)
+//	news/faults/<p>     what keeps project p's work from origin or GitHub, as
+//	                    the last tick found it (originFault), as JSON
 //
-// Each file has a line per item, its fields separated by tabs: the day files
+// Each other file has a line per item, its fields separated by tabs: the day files
 // start with the time, then the project, then the text; the others start with
 // the project. A session's file has the time it last read the news on its
 // first line. An owed file is named for the move's record, and its one line has

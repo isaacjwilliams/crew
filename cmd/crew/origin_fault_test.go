@@ -1,0 +1,203 @@
+package main
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
+)
+
+// Ages on either side of faultBound, and what a clause says of the later one.
+const (
+	underBound = faultBound - time.Hour
+	pastBound  = faultBound + time.Hour
+)
+
+func sinceAgo(d time.Duration) string { return sinceWhen(time.Now().Add(-d)) }
+
+// tickTells runs crew tick with no driver started, and gives the news it wrote of what
+// keeps work from origin or GitHub, and the project's line after it.
+func (f testCrew) tickTells(t *testing.T) (news []string, line string) {
+	t.Helper()
+	recordSteps(t)
+	news = f.newsOfDoing(func() { f.tickProjects("p", false, &tickNews{c: f.Crew, scope: "p"}) })
+	return news, projectLine(readReport(f.another(), "p").Projects[0])
+}
+
+// wantFaultTold runs a tick, and checks its news and the project's line. Each wanted line of
+// news and each part of the project's line is given as text it holds.
+func (f testCrew) wantFaultTold(t *testing.T, news []string, line ...string) {
+	t.Helper()
+	told, shown := f.tickTells(t)
+	if len(told) != len(news) {
+		t.Errorf("the tick told\n%s\nwant %d line(s)", strings.Join(told, "\n"), len(news))
+	} else {
+		for i := range news {
+			if !strings.Contains(told[i], news[i]) {
+				t.Errorf("the tick told %q, want %q in it", told[i], news[i])
+			}
+		}
+	}
+	for _, part := range line {
+		if !strings.Contains(shown, part) {
+			t.Errorf("the project's line is %q, want %q in it", shown, part)
+		}
+	}
+	if len(line) == 0 && shown != "p" {
+		t.Errorf("the project's line is %q, want only its name", shown)
+	}
+}
+
+// returnedAgo puts the task in OpeningPR with a call that returned that long ago.
+func (f testCrew) returnedAgo(t *testing.T, task Task, ago time.Duration) {
+	t.Helper()
+	at := time.Now().Add(-ago)
+	f.movedAt(t, task, at, "dispatch", worker.OpeningPR{})
+	call := f.startCall(t, task, "s", at)
+	head := gitRepo{t, task.Worktree()}.git("rev-parse", "HEAD")
+	add(t, task, Record{At: at, Payload: &CallEnded{Call: call.ID, Outcome: callReturned, Result: []byte(prText), Head: head}})
+}
+
+// commitAgo commits a file to wt as if that long ago.
+func commitAgo(t *testing.T, wt gitRepo, ago time.Duration, file string) {
+	t.Helper()
+	t.Setenv("GIT_COMMITTER_DATE", time.Now().Add(-ago).Format(time.RFC3339))
+	wt.commit("add "+file, file, file)
+}
+
+// The user hears once that origin is gone, when a task has waited on it past the bound.
+// Another task that joins it, and other words from git, change the project's line alone.
+func TestALongWaitIsToldOnce(t *testing.T) {
+	f, task := openingTask(t)
+	wt := gitRepo{t, task.Worktree()}
+	a := watched(t, agenttest.Returns(prText))
+	drive := func() {
+		t.Helper()
+		if err := f.driveWith(task, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cutOff(wt)
+
+	f.returnedAgo(t, task, underBound)
+	drive()
+	f.wantFaultTold(t, nil)
+
+	f.returnedAgo(t, task, pastBound)
+	drive()
+	fault := "held up for over 2h: " + testTask + " waits on origin " + sinceAgo(pastBound)
+	gone := filepath.Join(filepath.Dir(wt.repo), "gone")
+	f.wantFaultTold(t, []string{fault + "; the last try said: fatal: '" + gone + "'"}, fault, gone)
+
+	other := f.otherTask(t, otherBranch)
+	f.movedAt(t, other, time.Now().Add(-pastBound), "dispatch", worker.HandingOver{})
+	driver{Crew: f.Crew, task: other}.keepStepTry(gitHubWait("HTTP 401: Bad credentials"))
+	f.wantFaultTold(t, nil, fault+", 002-other waits on GitHub "+sinceAgo(pastBound)+"; the last try said: HTTP 401: Bad credentials")
+
+	driver{Crew: f.Crew, task: other}.keepStepTry(wait{})
+	f.reconnect(wt)
+	drive()
+	f.wantFaultTold(t, nil)
+}
+
+// GitHub that refuses every call, and GitHub that refuses only to open a PR, are told
+// alike, with what gh said.
+func TestALongWaitOnGitHubIsTold(t *testing.T) {
+	for name, c := range map[string]struct {
+		refuse func(f testCrew)
+		said   string
+	}{
+		"every call":        {func(f testCrew) { f.fakes.gh.Down = true }, "error connecting"},
+		"only to open a PR": {func(f testCrew) { f.fakes.gh.CreateFails = "GraphQL: PRs are limited" }, "PRs are limited"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task := openingTask(t)
+			c.refuse(f)
+			f.returnedAgo(t, task, pastBound)
+			if err := f.driveWith(task, watched(t, agenttest.Returns(prText))); err != nil {
+				t.Fatal(err)
+			}
+			told := testTask + " waits on GitHub " + sinceAgo(pastBound)
+			f.wantFaultTold(t, []string{told}, told, c.said)
+		})
+	}
+}
+
+// Old commits that origin lacks are told of only when origin doesn't take them: not a
+// spike's, nor those of a call that still runs while origin answers.
+func TestLongUnpushedWorkIsTold(t *testing.T) {
+	for name, c := range map[string]struct {
+		age    time.Duration
+		fields []string
+		does   func(t *testing.T, f testCrew, task Task, wt gitRepo)
+		told   bool
+	}{
+		"origin gone": {pastBound, nil, func(t *testing.T, f testCrew, task Task, wt gitRepo) {
+			cutOff(wt)
+			f.enter(t, task, worker.WithUser{})
+			f.driveOn(t, task)
+		}, true},
+		"origin gone, the commits recent": {underBound, nil, func(t *testing.T, f testCrew, task Task, wt gitRepo) {
+			cutOff(wt)
+			f.enter(t, task, worker.WithUser{})
+			f.driveOn(t, task)
+		}, false},
+		"a call running, origin gone": {pastBound, nil, func(t *testing.T, f testCrew, task Task, wt gitRepo) {
+			cutOff(wt)
+			runsACall(t, f.Crew, task, worker.Implementing{})
+		}, true},
+		"a call running, origin answering": {pastBound, nil, func(t *testing.T, f testCrew, task Task, _ gitRepo) {
+			runsACall(t, f.Crew, task, worker.Implementing{})
+		}, false},
+		"a spike's, origin gone": {pastBound, []string{"kind: spike"}, func(t *testing.T, f testCrew, task Task, wt gitRepo) {
+			cutOff(wt)
+			runsACall(t, f.Crew, task, worker.Trying{})
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.task(t, c.fields...)
+			wt := gitRepo{t, task.Worktree()}
+			commitAgo(t, wt, c.age, "a.txt")
+			c.does(t, f, task, wt)
+			if !c.told {
+				f.wantFaultTold(t, nil)
+				return
+			}
+			told := testTask + " has 1 commit only on this machine " + sinceAgo(c.age) + "; the last try said: fatal: "
+			f.wantFaultTold(t, []string{told}, told)
+		})
+	}
+}
+
+// A branch that someone else pushed to is told at the first tick that finds it, and
+// only then.
+func TestABranchPushedFromElsewhereIsToldAtOnce(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t)
+	wt := gitRepo{t, task.Worktree()}
+	wt.commit("ours", "a.txt", "a")
+	f.pushFromElsewhere(t, testBranch, "b.txt", "b")
+	wt.git("fetch", "-q", "origin")
+	f.enter(t, task, worker.WithUser{})
+
+	told := testTask + ": origin's " + testBranch + " is at " + wt.git("rev-parse", "origin/"+testBranch)
+	f.wantFaultTold(t, []string{told}, told, "someone else pushed it")
+	f.wantFaultTold(t, nil, told)
+}
+
+// A machine that doesn't run the crew can't know whether a fault it once found has
+// cleared, so its status shows none.
+func TestAnotherMachineShowsNoFault(t *testing.T) {
+	f, _, _ := waitsToHandOver(t)
+	if _, line := f.tickTells(t); !strings.Contains(line, "held up") {
+		t.Fatalf("the project's line is %q, want what holds it up", line)
+	}
+	f.Host = "laptop"
+	if line := projectLine(readReport(f.Crew, "p").Projects[0]); line != "p" {
+		t.Errorf("the project's line is %q, want only its name", line)
+	}
+}
