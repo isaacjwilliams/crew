@@ -169,19 +169,19 @@ crew stops a tick itself after 30 minutes, with its steps, so the next one start
 
 ### A logout, a restart, and what a tick starts
 
-This checks that the jobs run only while you're logged in and come back at login, and that a paused gardener stays paused. It also checks what outlives a tick: both jobs end when their command does, and crew assumes `AbandonProcessGroup` in `crew-tick`'s plist then leaves running the Claude Code daemon a tick started, the workers it resumed and the drivers it started (`crew drive`). It runs a worker. No command puts a task on a driver yet, so there's no driver to check until one does: then, in step 5, `pgrep -fl 'crew.* drive '` lists the task's while its call runs.
+This checks that the jobs run only while you're logged in and come back at login, and that a paused gardener stays paused. It also checks what outlives a tick: both jobs end when their command does, and crew assumes `AbandonProcessGroup` in `crew-tick`'s plist then leaves running the drivers a tick started (`crew drive`), and the Claude Code daemon that a goal lead's background session runs in.
 
 1. Have a task whose PR waits on you (`pr-open`).
 2. Pause the gardener, as [SETUP.md](SETUP.md) does: `launchctl bootout gui/$(id -u)/crew-gardener && launchctl disable gui/$(id -u)/crew-gardener`, then `launchctl print gui/$(id -u)/crew-gardener`.
 3. Log out, leave a review comment on the PR from your phone, and wait 10 minutes. Look for a 👀 reaction.
 4. Restart the Mac from the login window, so no Claude Code daemon is running, and log in. Don't start `claude` yourself.
-5. Wait for `~/crew/bin/crew status` to show the task as `addressing-feedback`, then until `launchctl print gui/$(id -u)/crew-tick | grep 'state ='` says `not running`. Run `claude agents`.
+5. Wait for `~/crew/bin/crew status` to show the task as `addressing-feedback`, then until `launchctl print gui/$(id -u)/crew-tick | grep 'state ='` says `not running`. Run `pgrep -fl 'crew.* drive '`.
 6. Run `launchctl print gui/$(id -u)/crew-gardener`, then `~/crew/bin/crew host up`, then the `print` again.
 
 **Pass:**
 
 - The jobs run only while you're logged in, and come back at login: no 👀 in step 3, and one within a few minutes of step 4.
-- What a tick starts outlives it: in step 5 the worker is still listed, and it finishes the round, with its commit or reply on the PR.
+- What a tick starts outlives it: in step 5 the task's driver is still listed, and it finishes the round, with its commit or reply on the PR.
 - A paused gardener stays paused: its `print` fails in step 2 and at the start of step 6, and succeeds after `host up`.
 
 ### Turning the jobs off
@@ -279,7 +279,7 @@ This needs both machines, and goes both ways. How it should go is under [Hosting
 3. Reconnect the first, and wait for its tick.
 4. Do it again in the other direction.
 
-**Pass:** each time, the new machine gives the `working` task a fresh worker in a worktree made from its pushed branch, and the old one stands down. When the Mac is the one standing down, it does so inside `crew-tick`, whose last step boots that job out and ends the tick, so check that nothing was left undone:
+**Pass:** each time, the new machine makes the `working` task a worktree from its pushed branch, where its driver's next call starts a fresh session, and the old one stands down. When the Mac is the one standing down, it does so inside `crew-tick`, whose last step boots that job out and ends the tick, so check that nothing was left undone:
 
 ```sh
 tail ~/crew/logs/crew-tick.log
@@ -291,9 +291,9 @@ git -C ~/crew status -sb
 
 The log says `crew sessions stopped` and ends `stood down: home reset to origin, services disabled`, `.crew-lease-lost` doesn't exist, both `print` commands fail, and the home is level with origin with nothing modified.
 
-## Applying once the worker state machine's Mac code lands
+## What finding a call's processes rests on
 
-[The worker state machine](plans/worker-state-machine.md) sketches how crew will find a call's processes on a Mac. These check what that rests on. You can run them now; what they decide applies once that code lands, except for L16's marker: crew already finds the processes of the live view's summary calls by it. They're L11, L16 and the socket path limit in that plan: have your lead write what you find there when it deletes the entry.
+These check what crew rests on to find a call's processes on a Mac (`cmd/crew/proc/group_darwin.go`), and to listen for a driver's orders. They're L11, L16 and the socket path limit in [the worker state machine](plans/worker-state-machine.md): have your lead write what you find there when it deletes this entry.
 
 ### The length of a socket's path
 
@@ -317,7 +317,7 @@ EOF
 
 ### Finding a call's processes (L11 and L16)
 
-The design finds what a `claude -p` call started in three ways:
+crew finds what a `claude -p` call started in three ways:
 
 - by the working directory of `claude` itself, which it assumes stays the worktree whatever its Bash tool `cd`s to (L11);
 - by a `CREW_CALL` variable that every process it starts inherits, and that `ps -E` shows (L16, the marker);
