@@ -6,7 +6,7 @@ package main
 // once, as news, and crew status shows it on the project's line until it clears.
 
 import (
-	"reflect"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -22,10 +22,11 @@ const holdUpBound = 2 * time.Hour
 // home's news/held-up, so the next one knows what has been told, and crew status shows it
 // without asking git or origin.
 type holdUp struct {
-	Held     []string // a clause for each task held up past holdUpBound: which, by what, since when
-	Said     string   // whose try at one of those was the last, and what git or gh said to it
-	Diverged []string // a clause for each branch that a person has to bring together with origin's
-	Untold   bool     // the news of it couldn't be recorded, so the next tick tells it
+	Held     map[string]string // for each task held up past holdUpBound: by what, and since when
+	Said     string            // whose try at one of those was the last, and what git or gh said to it
+	Diverged []string          // a clause for each branch that a person has to bring together with origin's
+	Untold   bool              // the news of it couldn't be recorded, so the next tick tells it
+	Looked   time.Time         // when the tick began to look
 }
 
 // all is the whole of the hold-up, in a line's worth of words.
@@ -38,7 +39,11 @@ func (h holdUp) heldUp() string {
 	if len(h.Held) == 0 {
 		return ""
 	}
-	return "held up for over " + lasted(holdUpBound) + ": " + strings.Join(h.Held, ", ") + "; " + h.Said
+	var held []string
+	for _, id := range slices.Sorted(maps.Keys(h.Held)) {
+		held = append(held, id+" "+h.Held[id])
+	}
+	return "held up for over " + lasted(holdUpBound) + ": " + strings.Join(held, ", ") + "; " + h.Said
 }
 
 func (c *Crew) holdUpFile(project string) string { return c.path("news", "held-up", project) }
@@ -60,14 +65,10 @@ func (c *Crew) holdUp(project string) string {
 // A tick stopped before it keeps what it told has the next one tell it again.
 func (c *Crew) tickHoldUp(p *Project, tasks []Task, news *tickNews) {
 	var was holdUp
-	unread := readKept(c.holdUpFile(p.Name), &was)
-	if unread != nil {
-		warn("couldn't read what held up %s before, so crew may tell it again: %v", p.Name, unread)
+	if err := readKept(c.holdUpFile(p.Name), &was); err != nil {
+		warn("couldn't read what held up %s before, so crew may tell it again: %v", p.Name, err)
 	}
-	now := c.findHoldUp(p, tasks)
-	if unread == nil && reflect.DeepEqual(now, was) {
-		return
-	}
+	now := c.findHoldUp(p, tasks, was)
 	if was.Untold {
 		was = holdUp{}
 	}
@@ -84,10 +85,12 @@ func (c *Crew) tickHoldUp(p *Project, tasks []Task, news *tickNews) {
 	}
 }
 
-// findHoldUp is what holds up the project's tasks now. It asks origin only for a task
-// whose call has long held commits that origin lacks, and then once for the project.
-func (c *Crew) findHoldUp(p *Project, tasks []Task) holdUp {
-	var h holdUp
+// findHoldUp is what holds up the project's tasks now. A task's hold-up begins with a try
+// that failed since the last tick looked, which found was. An older one may be from before
+// a pause, and the next may well work. It asks origin only for a task whose call has long
+// held commits that origin lacks, and then once for the project.
+func (c *Crew) findHoldUp(p *Project, tasks []Task, was holdUp) holdUp {
+	h := holdUp{Held: map[string]string{}, Looked: time.Now()}
 	var last time.Time // when Said was said
 	originAnswers := sync.OnceValue(func() error { return asksRemote(p.Repo(), "origin") })
 	for _, t := range tasks {
@@ -100,10 +103,11 @@ func (c *Crew) findHoldUp(p *Project, tasks []Task) holdUp {
 			continue
 		}
 		how, try := c.heldUpBy(t, b, originAnswers)
-		if how == "" {
+		_, heldBefore := was.Held[t.ID()]
+		if how == "" || !heldBefore && !try.At.After(was.Looked) {
 			continue
 		}
-		h.Held = append(h.Held, t.ID()+" "+how)
+		h.Held[t.ID()] = how
 		if try.At.After(last) {
 			h.Said, last = t.ID()+"'s last try said: "+oneLine(try.Why), try.At
 		}
@@ -127,8 +131,7 @@ func (c *Crew) heldUpBy(t Task, b branchState, originAnswers func() error) (how 
 }
 
 // pastBound says whether what began at since still failed after holdUpBound. It goes by the
-// time of the try, not by the time now: after a pause, or while the machine slept, the last
-// try can be hours old, and the next one may well work.
+// time of the try, not by the time now: a machine that slept since has tried nothing.
 func (f failedTry) pastBound(since time.Time) bool { return f.At.Sub(since) > holdUpBound }
 
 // failedPush is the last try to push t's commits at b, zero when it worked. While a call

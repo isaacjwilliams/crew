@@ -59,7 +59,7 @@ func (f testCrew) heldUp(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return f.findHoldUp(p, f.tasks("p")).heldUp()
+	return f.findHoldUp(p, f.tasks("p"), holdUp{}).heldUp()
 }
 
 // returnedAgo puts the task in OpeningPR with a call that returned that long ago.
@@ -209,6 +209,20 @@ func TestABranchPushedFromElsewhereIsToldAtOnce(t *testing.T) {
 	told := testTask + ": origin's " + testBranch + " is at " + wt.git("rev-parse", "origin/"+testBranch)
 	f.wantHoldUpTold(t, []string{told}, told, "someone else pushed it")
 	f.wantHoldUpTold(t, nil, told)
+}
+
+// A pause ends a hold-up, since crew tries nothing meanwhile. After it, the try from before
+// it tells nothing: the next one that fails does.
+func TestAHoldUpBeginsAnewAfterAPause(t *testing.T) {
+	f, task, _ := waitsToHandOver(t)
+	held := testTask + " waits on GitHub"
+	f.wantHoldUpTold(t, []string{held}, held)
+	pause(t, f, "p")
+	f.wantHoldUpTold(t, nil, "paused")
+	unpause(t, f, "p")
+	f.wantHoldUpTold(t, nil)
+	f.driveOn(t, task)
+	f.wantHoldUpTold(t, []string{held}, held)
 }
 
 // A machine that doesn't run the crew can't know whether a hold-up it once found has
