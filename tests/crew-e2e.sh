@@ -2053,11 +2053,11 @@ check "a goal followup after agents/goal-lead.md changes starts the goal lead fr
   '[[ $out == *"input sent to its goal lead (fresh: its instructions or settings changed)"* && $(gget "$GF" lead_fingerprint) != "$before" && $(tail -1 "$GF") == *"followup (fresh: its instructions or settings changed): goal lead "* && $(last_launch) == *"--agent goal-lead "*"is already under way"* ]]'
 git -C "$L" checkout -q -- agents; install_agents; setstate "done" null
 crew goal note 1 "Back as it was" >/dev/null 2>&1; setstate "done" null
-echo "# changed" >>"$L/agents/lead.md"; install_agents
+echo "# changed" >>"$L/procedures/shared/briefing.md"
 out=$(crew goal note 1 "Keep the logo small" 2>&1)
-check "a goal followup after agents/lead.md changes starts the goal lead fresh: it follows the lead's intake" \
+check "a goal followup after a procedure goal leads use changes starts the goal lead fresh" \
   '[[ $out == *"input sent to its goal lead (fresh: its instructions or settings changed)"* ]]'
-git -C "$L" checkout -q -- agents; install_agents; GJ=$(gget "$GF" lead_job)
+git -C "$L" checkout -q -- procedures; GJ=$(gget "$GF" lead_job)
 # A goal task whose worker's question the goal lead handed on to the user a day ago, then merged.
 GW=$(crew new "Season badges" --goal 1); crew set "$GW" status working; crew set "$GW" status needs-input
 crew hand-on "$GW" "$(crew ask "$GW" "Gold or silver badges?")" "Badge colours are a brand call." >/dev/null

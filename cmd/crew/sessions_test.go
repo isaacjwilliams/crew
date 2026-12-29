@@ -575,21 +575,28 @@ func TestAgentsReadEachFieldOnItsOwn(t *testing.T) {
 	}
 }
 
-func TestAgentFilesAreTheAgentsOwnAndEverySubagents(t *testing.T) {
+func TestAgentFilesAreTheAgentsOwnEverySubagentsAndItsProcedures(t *testing.T) {
 	c := &Crew{Home: t.TempDir()}
 	os.Mkdir(c.path("agents"), 0o755)
 	for _, a := range []string{"lead", "goal-lead", "implementer", "gardener", "reviewer", "casual-observer"} {
 		os.WriteFile(c.path("agents", a+".md"), []byte(a), 0o644)
 	}
+	writeFile(t, c, "# Goals", "procedures/goals.md")
+	writeFile(t, c, "# Splitting", "procedures/shared/splitting.md")
 	t.Setenv("HOME", t.TempDir())
 	installed := installedAgents()
 	want := []string{installed + "/implementer.md", installed + "/casual-observer.md", installed + "/reviewer.md"}
 	if got := c.agentFiles("implementer"); !slices.Equal(got, want) {
 		t.Errorf("agentFiles(implementer) = %v, want %v", got, want)
 	}
-	want = []string{installed + "/goal-lead.md", installed + "/lead.md", installed + "/casual-observer.md", installed + "/reviewer.md"}
+	shared := c.path("procedures/shared/splitting.md")
+	want = []string{installed + "/goal-lead.md", installed + "/casual-observer.md", installed + "/reviewer.md", shared}
 	if got := c.agentFiles("goal-lead"); !slices.Equal(got, want) {
-		t.Errorf("agentFiles(goal-lead) = %v, want %v: a goal lead follows the lead's intake", got, want)
+		t.Errorf("agentFiles(goal-lead) = %v, want %v", got, want)
+	}
+	want = []string{installed + "/lead.md", installed + "/casual-observer.md", installed + "/reviewer.md", shared, c.path("procedures/goals.md")}
+	if got := c.agentFiles("lead"); !slices.Equal(got, want) {
+		t.Errorf("agentFiles(lead) = %v, want %v", got, want)
 	}
 }
 

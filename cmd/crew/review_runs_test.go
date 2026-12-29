@@ -105,17 +105,18 @@ func TestReviewRuns(t *testing.T) {
 	}
 }
 
-// The record each agent file tells its agent to write, as written there, is
-// read as a run of its step with the counts it states. Every other record of a
-// review step the files ask for would be read as a run of unknown value, so
+// The record the leads' briefing tells them to write, as written there, is read
+// as a run of its step with the counts it states. Any other record of a review
+// step that the leads' files ask for would be read as a run of unknown value, so
 // there is none.
-func TestAgentFilesWriteReviewRecords(t *testing.T) {
+func TestTheLeadsWriteReviewRecords(t *testing.T) {
 	logCommand := regexp.MustCompile("`crew log <task> \"([^\"`]*)\"`")
 	for file, steps := range map[string][]string{
-		"lead.md":      {stepBriefReview},
-		"goal-lead.md": {stepBriefReview},
+		"agents/lead.md":                {},
+		"agents/goal-lead.md":           {},
+		"procedures/shared/briefing.md": {stepBriefReview},
 	} {
-		b, err := os.ReadFile("../../agents/" + file)
+		b, err := os.ReadFile("../../" + file)
 		if err != nil {
 			t.Fatal(err)
 		}
