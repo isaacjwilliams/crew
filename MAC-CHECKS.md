@@ -169,7 +169,7 @@ crew stops a tick itself after 30 minutes, with its steps, so the next one start
 
 ### A logout, a restart, and what a tick starts
 
-This checks that the jobs run only while you're logged in and come back at login, and that a paused gardener stays paused. It also checks what outlives a tick: both jobs end when their command does, and crew assumes `AbandonProcessGroup` in `crew-tick`'s plist then leaves running the drivers a tick started (`crew drive`), and the Claude Code daemon that a goal lead's background session runs in. It runs a task's driver.
+This checks that the jobs run only while you're logged in and come back at login, and that a paused gardener stays paused. It also checks what outlives a tick: both jobs end when their command does, and crew assumes `AbandonProcessGroup` in `crew-tick`'s plist then leaves running the drivers a tick started (`crew drive`), and the Claude Code daemon that a goal lead's background session runs in.
 
 1. Have a task whose PR waits on you (`pr-open`).
 2. Pause the gardener, as [SETUP.md](SETUP.md) does: `launchctl bootout gui/$(id -u)/crew-gardener && launchctl disable gui/$(id -u)/crew-gardener`, then `launchctl print gui/$(id -u)/crew-gardener`.
