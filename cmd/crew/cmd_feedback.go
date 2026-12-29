@@ -509,8 +509,9 @@ func init() {
 		usage:   `crew review TASK`,
 		text: `Ask for another automated review of the task's open
 PR, as a review round of its own. It starts at once on a
-task that's handed over. So does a PR comment
-whose whole text is "crew review"`,
+task that's handed over. A PR comment whose whole
+text is "crew review" asks for one too, at the next
+crew tick`,
 	})
 }
 
