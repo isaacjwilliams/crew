@@ -1704,6 +1704,9 @@ func TestARetargetIsRecordedInAnyStatusThatStaysTheSame(t *testing.T) {
 	if pb, sent := task.Get("pr_base"), task.Get("retarget_sent"); pb != "main" || sent != "main" {
 		t.Errorf("pr_base %q, retarget_sent %q; want main for both", pb, sent)
 	}
+	if says := "retarget (PR targets agent/old, not main): the PR targets main now"; !strings.Contains(contents(t, task.Doc), says) {
+		t.Errorf("the Log doesn't say %q", says)
+	}
 }
 
 // A retarget GitHub refuses records nothing, so it's still due.

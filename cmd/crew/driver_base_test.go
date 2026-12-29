@@ -965,6 +965,33 @@ func TestBaseCheckStartsOverWhenTheBaseChangesMeanwhile(t *testing.T) {
 	}
 }
 
+// While the driver moves a branch or its PR, no other crew command works in the task's
+// worktree.
+func TestBaseCheckKeepsTheWorktreeToItself(t *testing.T) {
+	for name, hold := range map[string]func(t *testing.T, f testCrew) (started, release func()){
+		"while crew rebases":            holdBranchRebase,
+		"while crew pushes":             holdPush,
+		"while GitHub retargets the PR": holdRetarget,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task := baseCheckedTask(t, true)
+			p, err := f.loadProject("p")
+			if err != nil {
+				t.Fatal(err)
+			}
+			parentSquashMerged(t, f)
+			done := f.changeWhile(t, hold, func() {
+				if held, err := f.worktreeLock(p, task); err == nil {
+					held.Close()
+					t.Error("another crew command can work in the worktree meanwhile")
+				}
+			})
+			f.driveOn(t, f.enter(t, task, worker.Observing{}))
+			done()
+		})
+	}
+}
+
 // parentGetsCommits, parentSquashMerged and parentRebased are parentMoves'
 // moves, for a test that doesn't need where they lead.
 func parentGetsCommits(t *testing.T, f testCrew)  { parentMoves[0].move(t, f) }
