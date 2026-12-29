@@ -30,7 +30,8 @@ config/crew.env or projects/<p>/project.env.
 projects/<p>/worker-settings.json adds to that
 project's worker permission rules (it can't remove
 a deny rule or change a shipped value). No agent
-edits these three files: only you do`,
+may edit crew.env, project.env or
+worker-settings.json: the user does`,
 	})
 }
 

@@ -27,7 +27,7 @@ xattr "$f"
 codesign -dv "$f"
 ```
 
-**Pass:** `uname -sm` prints `Darwin arm64` or `Darwin x86_64`. No dialog appears. `crew version` prints what `~/crew/VERSION` says. `xattr` lists no `com.apple.quarantine`. On Apple silicon, `codesign` shows `Signature=adhoc`; on Intel, an unsigned binary is fine as long as it ran. crew's own binary should also run on macOS 12: if you have such a Mac, `crew version` works there.
+**Pass:** `uname -sm` prints `Darwin arm64` or `Darwin x86_64`. No dialog appears. `crew version` prints what `~/crew/VERSION` says. `xattr` lists no `com.apple.quarantine`. On Apple silicon, `codesign` shows `Signature=adhoc`; on Intel, an unsigned binary is fine as long as it ran. crew as a whole needs macOS 13, but its binary alone should run on 12: if you have such a Mac, `crew version` works there.
 
 ### The jobs stay off after `crew install`
 
