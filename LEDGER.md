@@ -57,7 +57,7 @@ Only the machine named in `host` changes the ledger. On any other, `crew` reads 
 | `draft` | brief being written with the lead | `crew new` |
 | `ready` | brief complete and approved: by you, or for a goal's task by its goal lead | `crew ready` |
 | `working` | its driver is taking it through the steps of its first run | `crew dispatch` |
-| `needs-input` | waiting on you: an open question (one a call of the task's asked, a collaborator's PR comment, or one crew asks itself, about a step it can't get past, say), or a task you stopped with `crew stop`. In a goal's task, the goal lead sees a call's question first | the task's step |
+| `needs-input` | waiting on you: an open question (one a call of the task's asked, or one crew asks itself, about a step it can't get past, say), or a task you stopped with `crew stop`. In a goal's task, the goal lead sees a call's question first. A collaborator's PR comment, or red CI past its limit, is an open question too, but leaves the status as it was | the task's step |
 | `pr-open` | PR is up and waiting for your review | the task's step, once its driver has handed it over. The hand-over makes `crew hand-over`'s checks, so it refuses until every acceptance criterion has evidence. |
 | `addressing-feedback` | its driver is taking a handed-over task through a review round, red CI, a conflict or a moved base | the task's step |
 | `reported` | a spike's driver has its conclusion, and its report waits on its reader: its goal lead for a goal's spike, else you. Neither in flight nor finished, so its worktree and local branch stay, and a task that `depends_on` it waits. `crew status` lists it as a report to read, like a done spike. | the task's step, until `crew dismiss` makes it `done` |
