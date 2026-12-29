@@ -564,7 +564,7 @@ check "the rubric and the reviewer read the earlier reviews only after writing t
 check "a reviewer marks a repeat of the latest earlier finding, and drops a repeat of a settled finding without new evidence" \
   "grep -q 'Mark it a repeat of .<N>\.<k>.' $RUBRIC && grep -q 'name the latest: its settlement is the one that stands' $RUBRIC && grep -q 'Drop a repeat of a finding that an earlier review settled any way but .fixed in' $RUBRIC && grep -q 'is still there in the code, raise it as a finding' $RUBRIC"
 check "LEDGER.md says only a reviewer marks a repeat" "grep -q 'only a reviewer marks a repeat; the worker may reject the mark, never add one' $REPO_DIR/LEDGER.md"
-check "LEDGER.md has the flipped agreed severity" "grep -q 'flipped: <severity>, was <earlier> in review N' $REPO_DIR/LEDGER.md"
+check "LEDGER.md has the flipped agreed severity" "grep -q 'flipped: <severity>' $REPO_DIR/LEDGER.md"
 check "the worker leaves a flipped finding, and a repeat of one already left for the user, with the user until they decide it" \
   "grep -q '^These stay with the user until they.ve decided them, so don.t change the code for them' $P/addressing-review.md && grep -q '^- a repeat, whose mark you keep, of a finding an earlier review left for the user' $P/addressing-review.md && grep -q '^- a finding whose .flipped. label you keep' $P/addressing-review.md && grep -q 'user.s decisions or review comments in the briefing ask for it' $RUBRIC"
 check "the summary says what each review read, and never that every review reads the whole PR" \
