@@ -760,7 +760,7 @@ func TestBaseCheckRetargetsThePR(t *testing.T) {
 				before := f.branchState(t)
 				if !answering {
 					comeBack := f.goAway(t)
-					f.wantWaitsOnlyToHandOver(t, task, step)
+					f.wantWaitsOnlyToHandOver(t, task, step, forGitHub)
 					f.wantPR(t, "agent/old")
 					comeBack()
 				}
@@ -776,15 +776,15 @@ func TestBaseCheckRetargetsThePR(t *testing.T) {
 }
 
 // wantWaitsOnlyToHandOver has the task enter step while its base check has to
-// leave something for later: a hand-over waits, and any other step starts.
-func (f testCrew) wantWaitsOnlyToHandOver(t *testing.T, task Task, step worker.Step) {
+// leave something for later: a hand-over waits on what's named, and any other step starts.
+func (f testCrew) wantWaitsOnlyToHandOver(t *testing.T, task Task, step worker.Step, on string) {
 	t.Helper()
 	if step.Name() != "handing-over" {
 		f.wantStarts(t, task, step)
 		return
 	}
 	f.enter(t, task, step)
-	if to := f.driveOn(t, task); to != "" || !strings.Contains(f.driveLog(t), "handing-over waits on origin: ") {
+	if to := f.driveOn(t, task); to != "" || !strings.Contains(f.driveLog(t), "handing-over waits on "+on+": ") {
 		t.Errorf("the driver came to the work of %q, want the hand-over to wait, and drive.log to say so:\n%s", to, f.driveLog(t))
 	}
 }
@@ -1274,8 +1274,10 @@ func TestBaseCheckLeavesAMergeItCantFetch(t *testing.T) {
 				old, wt := task.Get("base_sha"), gitRepo{t, f.worktree()}
 				cutOff(wt)
 				onto, base := parentMoves[1].move(t, f) // squash-merged into main
+				waitsOn := forOrigin
 				if recorded {
 					f.fakes.gh.Down = true
+					waitsOn = forGitHub // it's met first
 				} else {
 					f.set(t, f.parent(), "status", "pr-open", "pr", parentPR)
 					f.fakes.gh.PRs = append(f.fakes.gh.PRs, fakePR{URL: parentPR, Branch: parentBranch, State: "MERGED", Base: "main"})
@@ -1287,7 +1289,7 @@ func TestBaseCheckLeavesAMergeItCantFetch(t *testing.T) {
 					}
 				}
 				before := f.branchState(t)
-				f.wantWaitsOnlyToHandOver(t, task, step)
+				f.wantWaitsOnlyToHandOver(t, task, step, waitsOn)
 				f.wantUntouched(t, task, before)
 				holdsParentsWork()
 				f.wantPR(t, parentBranch)
