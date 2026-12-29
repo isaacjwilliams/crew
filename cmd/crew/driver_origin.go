@@ -344,9 +344,9 @@ func waitIfDiverged(wt, branch, here, there string) error {
 		return nil
 	}
 	if mergePushedHere(wt, branch, there) {
-		return originWait(fmt.Sprintf("origin's %s has crew's own merge, %s, and a commit was made on the branch here meanwhile: merge origin/%s into it", branch, there, branch))
+		return personWait(fmt.Sprintf("origin's %s has crew's own merge, %s, and a commit was made on the branch here meanwhile: merge origin/%s into it", branch, there, branch))
 	}
-	return originWait(fmt.Sprintf("origin's %s is at %s, a commit the branch here never held: someone else pushed it", branch, there))
+	return personWait(fmt.Sprintf("origin's %s is at %s, a commit the branch here never held: someone else pushed it", branch, there))
 }
 
 // pushBranch pushes the task's branch when origin's, as last fetched, lacks

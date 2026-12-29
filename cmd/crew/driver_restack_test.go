@@ -597,7 +597,7 @@ func TestARestackOrARetargetWaitsWhileTheBranchesDisagree(t *testing.T) {
 			f.followed(t, task, s.step)
 			f.wantUntouched(t, task, before)
 			f.wantPR(t, target)
-			if log := f.driveLog(t); !strings.Contains(log, s.step.Name()+" waits on origin: ") || !strings.Contains(log, "someone else pushed it") {
+			if log := f.driveLog(t); !strings.Contains(log, s.step.Name()+" waits on a person: ") || !strings.Contains(log, "someone else pushed it") {
 				t.Errorf("drive.log doesn't say what the task waits for:\n%s", log)
 			}
 		})

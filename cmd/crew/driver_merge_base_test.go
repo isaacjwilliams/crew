@@ -162,16 +162,16 @@ func TestMergingBaseSendsAMergeItCantMakeToACall(t *testing.T) {
 	}
 }
 
-// wantWaits drives the task, and checks that it's left at MergingBase, waiting
-// for why, with nothing written in the ledger.
-func (f testCrew) wantWaits(t *testing.T, task Task, why string) {
+// wantWaits drives the task, and checks that it is left at MergingBase, waiting on
+// what on names, for why, with nothing written in the ledger.
+func (f testCrew) wantWaits(t *testing.T, task Task, on, why string) {
 	t.Helper()
 	before := ledgerFiles(t, task)
 	f.driveOn(t, task)
 	if after := ledgerFiles(t, task); after != before {
 		t.Errorf("the ledger holds\n%s\nwant it as it was\n%s", after, before)
 	}
-	if want := "merging-base waits on origin: "; !strings.Contains(f.driveLog(t), want) || !strings.Contains(f.driveLog(t), why) {
+	if want := "merging-base waits on " + on + ": "; !strings.Contains(f.driveLog(t), want) || !strings.Contains(f.driveLog(t), why) {
 		t.Errorf("drive.log holds\n%s\nwant %q and %q in it", f.driveLog(t), want, why)
 	}
 }
@@ -183,7 +183,7 @@ func TestMergingBaseLeavesADivergedBranch(t *testing.T) {
 	wt.commit("ours", "ours.go", "package a // ours\n")
 	f.pushFromElsewhere(t, testBranch, "theirs.go", "package a // theirs\n")
 	before := f.branchState(t)
-	f.wantWaits(t, task, "a commit the branch here never held")
+	f.wantWaits(t, task, "a person", "a commit the branch here never held")
 	f.wantUntouched(t, task, before)
 }
 
@@ -194,7 +194,7 @@ func TestMergingBaseWaitsForTheBase(t *testing.T) {
 	own := wt.git("rev-parse", "HEAD")
 	before := f.branchState(t)
 	comeBack := f.goAway(t)
-	f.wantWaits(t, task, "does not appear to be a git repository")
+	f.wantWaits(t, task, "origin", "does not appear to be a git repository")
 	f.wantUntouched(t, task, before)
 	comeBack()
 	f.driveOn(t, task)
@@ -208,7 +208,7 @@ func TestMergingBaseDropsAMergeItCantPush(t *testing.T) {
 	own := wt.git("rev-parse", "HEAD")
 	before := f.branchState(t)
 	accept := f.refusePushes(t)
-	f.wantWaits(t, task, "pushes are paused")
+	f.wantWaits(t, task, "origin", "pushes are paused")
 	f.wantUntouched(t, task, before)
 	accept()
 	wt.git("push", "-q", "origin", own+":refs/heads/release")
@@ -226,7 +226,7 @@ func TestMergingBaseWaitsOnACommitMadeDuringItsPush(t *testing.T) {
 	f, task, wt := mergingBase(t)
 	whilePushing(t, f, `git commit -q --allow-empty -m "Made meanwhile"`)
 	for range 2 {
-		f.wantWaits(t, task, "origin's "+testBranch+" has crew's own merge, ")
+		f.wantWaits(t, task, "a person", "origin's "+testBranch+" has crew's own merge, ")
 	}
 	if log := f.driveLog(t); strings.Contains(log, "someone else") {
 		t.Errorf("drive.log blames someone else for crew's merge:\n%s", log)

@@ -646,7 +646,7 @@ func TestStepWorkWaitsOnOrigin(t *testing.T) {
 					wt.git("merge", "-q", "--no-edit", "origin/"+testBranch)
 				}
 			},
-			on:   "origin",
+			on:   "a person",
 			says: "a commit the branch here never held",
 		},
 		"the evidence repo out of reach": {
