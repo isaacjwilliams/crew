@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	claudecode "github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
 )
 
 func init() {
@@ -47,7 +49,8 @@ const leadNamePrefix = "lead-"
 // A lead works on one project when --project names it, or when it's started in
 // that project's repo; crew's commands then default to that project. Otherwise
 // it works on every project. CREW_PROJECT carries the choice to the session, and
-// CREW_LEAD_FINGERPRINT what it loads, for crew lead --hook.
+// CREW_LEAD_FINGERPRINT and CREW_LEAD_INSTRUCTIONS what it loads, for crew lead
+// --hook.
 func cmdLead(c *Crew, args []string) error {
 	if len(args) > 0 && args[0] == "--hook" {
 		return c.leadHook(os.Stdin)
@@ -73,7 +76,7 @@ func cmdLead(c *Crew, args []string) error {
 		return err
 	}
 	cmd := c.claude(slices.Concat([]string{"--name", name}, flags, claudeArgs)...)
-	cmd.Env = append(cmd.Env, "CREW_PROJECT="+sessionProject, "CREW_LEAD_FINGERPRINT="+fingerprint)
+	cmd.Env = append(cmd.Env, "CREW_PROJECT="+sessionProject, "CREW_LEAD_FINGERPRINT="+fingerprint, "CREW_LEAD_INSTRUCTIONS="+c.leadInstructions())
 	// The session loads lead/.mcp.json and the lead's settings from lead/, and
 	// any skills in the home's .claude/, as its project's. Workers and goal leads
 	// get those through --add-dir.
@@ -121,6 +124,12 @@ func (c *Crew) leadLaunch(proj string) (flags []string, fingerprint string, err 
 	return flags, fingerprint, nil
 }
 
+// leadInstructions is the fingerprint of a lead's instructions alone, without the
+// settings and flags leadLaunch's counts too.
+func (c *Crew) leadInstructions() string {
+	return claudecode.Fingerprint(nil, c.agentFiles("lead")...)
+}
+
 // loadAgain is what a lead's or goal lead's session hears once it's compacted.
 const loadAgain = "crew: this conversation was compacted, which took away the text of every procedure you had loaded, though the summary may describe one. Before your next step on work that has a procedure, load it again with `crew procedure`, every name in its row.\n"
 
@@ -147,9 +156,6 @@ func (c *Crew) leadHook(in io.Reader) error {
 	if inWorkerOrGoalLead() {
 		return nil
 	}
-	if input.Source == "compact" {
-		c.tookUpInstructions(input.SessionID)
-	}
 	// The project crew lead gave the session in CREW_PROJECT.
 	proj, err := c.scope("", false)
 	if err != nil {
@@ -162,21 +168,22 @@ func (c *Crew) leadHook(in io.Reader) error {
 		out = "crew: no project is registered, so this is a new crew.\n"
 	}
 	if started := os.Getenv("CREW_LEAD_FINGERPRINT"); started != "" && !starting {
-		if s, ok := c.readSessionNews(input.SessionID); ok {
-			// The variable is this process's. A conversation lead -c continued still runs on
-			// what it started with. A record from before crew kept that holds none, so it
-			// counts as changed.
-			started = s.fingerprint
-		}
 		_, current, err := c.leadLaunch(proj)
 		if err != nil {
 			return err
 		}
-		if started != current {
+		// A conversation lead -c continued is in a new process, which read the settings
+		// afresh, but it still runs on the instructions in its record.
+		s, recorded := c.readSessionNews(input.SessionID)
+		if started != current || recorded && s.instructions != c.leadInstructions() {
 			out = fmt.Sprintf("crew's lead instructions or settings changed since this session started (crew is now %s). Tell the user once, briefly, that they should quit and start a new lead to get them.\n", c.crewVersion())
 		}
 	}
-	out += c.leadNews(input.SessionID, proj, starting, hookOutputCap-utf8.RuneCountInString(out))
+	loaded := os.Getenv("CREW_LEAD_INSTRUCTIONS") // what this process gives a conversation that starts, or is compacted
+	if input.Source == "compact" {
+		c.tookUpInstructions(input.SessionID, loaded)
+	}
+	out += c.leadNews(input.SessionID, proj, loaded, starting, hookOutputCap-utf8.RuneCountInString(out))
 	fmt.Print(out)
 	return nil
 }

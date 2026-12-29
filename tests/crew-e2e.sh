@@ -3487,8 +3487,8 @@ as_worker set "$NA" status needs-input
 prompt turns-1 SessionStart >/dev/null
 check "a new session hears nothing from before it started, at its start or its first prompt" '[[ -z $(prompt turns-1) && -z $(prompt turns-2) ]]'
 CREW_PROJECT=$PJ prompt here >/dev/null; CREW_PROJECT=$P2 prompt there >/dev/null
-crew lead --project all hello >/dev/null 2>&1; fp=$(tail -1 "$HOME/claude-fingerprint.log" | cut -d" " -f1)
-CREW_LEAD_FINGERPRINT=$fp prompt lead >/dev/null; CREW_LEAD_FINGERPRINT='' prompt goal-lead SessionStart >/dev/null
+crew lead --project all hello >/dev/null 2>&1; fp=$(tail -1 "$HOME/claude-fingerprint.log" | cut -d" " -f1); fi=$(<"$HOME/claude-instructions.last")
+CREW_LEAD_FINGERPRINT=$fp CREW_LEAD_INSTRUCTIONS=$fi prompt lead >/dev/null; CREW_LEAD_FINGERPRINT='' prompt goal-lead SessionStart >/dev/null
 check "a prompt with nothing new since the previous one gets nothing added" '[[ -z $(prompt turns-1) ]]'
 as_worker set "$NA" status draft; crew set "$NB" status needs-input
 out=$(prompt turns-1)
@@ -3499,11 +3499,11 @@ check "two sessions taking turns each hear what's new since their own previous p
 check "and nothing twice" '[[ -z $(prompt turns-1) && -z $(prompt turns-2) ]]'
 out=$(CREW_PROJECT=$PJ prompt here); out2=$(CREW_PROJECT=$P2 prompt there)
 check "a lead for one project hears only that project, without its name before each line" '[[ $out == "$DID$NL- "????-??-??" "??:??" $TNA: status → draft" && $out2 == "$DID$NL- "????-??-??" "??:??" $TNB: status → draft" ]]'
-out=$(CREW_LEAD_FINGERPRINT=$fp prompt lead)
+out=$(CREW_LEAD_FINGERPRINT=$fp CREW_LEAD_INSTRUCTIONS=$fi prompt lead)
 check "crew lead's session hears every project, each line's name before it" '[[ $out == "$DID$NL- "*" $PJ: $TNA: status → draft$NL- "*" $P2: $TNB: status → draft" ]]'
 check "a goal lead's session hears nothing, and keeps no record" '[[ -z $(CREW_LEAD_FINGERPRINT='' prompt goal-lead) && ! -e $L/news/sessions/goal-lead ]]'
 echo "# changed" >>"$L/agents/lead.md"; install_agents
-as_worker set "$NA" status needs-input; out=$(CREW_LEAD_FINGERPRINT=$fp prompt lead)
+as_worker set "$NA" status needs-input; out=$(CREW_LEAD_FINGERPRINT=$fp CREW_LEAD_INSTRUCTIONS=$fi prompt lead)
 check "a lead whose instructions changed hears that first, then the news" '[[ $out == "crew'"'"'s lead instructions or settings changed"*"start a new lead to get them.$NL$DID$NL- "*" $TNA: status → needs-input" ]]'
 git -C "$L" checkout -q -- agents; install_agents
 # A long gap: more news than Claude Code passes on from a hook (10,000 characters).

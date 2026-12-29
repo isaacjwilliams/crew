@@ -19,7 +19,7 @@ package main
 // Each other file has a line per item, its fields separated by tabs: the day files
 // start with the time, then the project, then the text; the others start with
 // the project. A session's file has on its first line the time it last read the
-// news and the fingerprint of the instructions and settings it runs on. An owed
+// news and the fingerprint of the instructions it runs on. An owed
 // file is named for the move's record, and its one line has the task between the
 // project and the text.
 //
@@ -264,15 +264,16 @@ func (c *Crew) heldBack() []newsItem {
 // sessionNews is what a lead's session has been told: the time it last read
 // the news, and the held-back lines it has been told, which it
 // isn't told again while they're held back for the same reason. It also keeps
-// the fingerprint of the instructions and settings the session runs on. When the
-// user continues a session (lead -c), CREW_LEAD_FINGERPRINT holds today's, but the
-// session runs on those it started with until it's compacted. Its file has the
-// time and the fingerprint on its first line, then one held-back line per line.
+// the fingerprint of the instructions the conversation runs on: those it started
+// with until it's compacted, even when the user continues it (lead -c). It's
+// empty when crew can't tell which they are, which counts as changed. The
+// record's file has the time and the fingerprint on its first line, then one
+// held-back line per line.
 type sessionNews struct {
-	path        string
-	since       time.Time
-	fingerprint string
-	told        map[string]bool // project, a tab, then the line
+	path         string
+	since        time.Time
+	instructions string
+	told         map[string]bool // project, a tab, then the line
 }
 
 // readSessionNews is the session's record, and whether it has one yet.
@@ -283,8 +284,8 @@ func (c *Crew) readSessionNews(id string) (s sessionNews, ok bool) {
 	if len(lines) == 0 {
 		return s, false
 	}
-	since, fingerprint, _ := strings.Cut(lines[0], "\t")
-	s.fingerprint = fingerprint
+	since, instructions, _ := strings.Cut(lines[0], "\t")
+	s.instructions = instructions
 	var err error
 	if s.since, err = time.Parse(time.RFC3339Nano, since); err != nil {
 		return s, false
@@ -296,23 +297,23 @@ func (c *Crew) readSessionNews(id string) (s sessionNews, ok bool) {
 }
 
 func (s sessionNews) save() {
-	b := s.since.Format(time.RFC3339Nano) + "\t" + s.fingerprint + "\n"
+	b := s.since.Format(time.RFC3339Nano) + "\t" + s.instructions + "\n"
 	for l := range s.told {
 		b += l + "\n"
 	}
 	replaceNewsFile(s.path, b)
 }
 
-// tookUpInstructions records that a compaction moved the session onto the
-// instructions and settings its process was started with.
-func (c *Crew) tookUpInstructions(id string) {
+// tookUpInstructions records that a compaction moved the session onto loaded,
+// the fingerprint of the instructions its process gives it.
+func (c *Crew) tookUpInstructions(id, loaded string) {
 	lock, err := c.lockNews()
 	if err != nil {
 		return // at worst, the session is told of a change it already has
 	}
 	defer lock.Close()
 	if s, ok := c.readSessionNews(id); ok {
-		s.fingerprint = os.Getenv("CREW_LEAD_FINGERPRINT")
+		s.instructions = loaded
 		s.save()
 	}
 }
@@ -320,10 +321,11 @@ func (c *Crew) tookUpInstructions(id string) {
 // leadNews is what a lead's session is told with a prompt: the news since its
 // previous prompt, and what's held back that it hasn't been told, for the
 // projects in scope ("" for every project). A session's first prompt, or its
-// start (starting), only begins its record: it hears nothing from before. What
+// start (starting), only begins its record, with the fingerprint of the
+// instructions it loaded: it hears nothing from before. What
 // doesn't fit in room characters is left out, oldest first, and the message
 // says how much and where to read it.
-func (c *Crew) leadNews(id, scope string, starting bool, room int) string {
+func (c *Crew) leadNews(id, scope, loaded string, starting bool, room int) string {
 	if id == "" || id != filepath.Base(id) || strings.HasPrefix(id, ".") {
 		return "" // not a session ID that could name its record
 	}
@@ -349,7 +351,7 @@ func (c *Crew) leadNews(id, scope string, starting bool, room int) string {
 		}
 	}
 	if !ok {
-		s.since, s.fingerprint, s.told = now, os.Getenv("CREW_LEAD_FINGERPRINT"), held
+		s.since, s.instructions, s.told = now, loaded, held
 		s.save()
 		return ""
 	}

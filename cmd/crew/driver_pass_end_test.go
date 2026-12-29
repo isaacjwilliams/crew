@@ -31,7 +31,7 @@ func (f testCrew) tells(t *testing.T, settings []string) {
 	for _, s := range settings {
 		f.setting(t, s)
 	}
-	f.leadNews("lead", "p", false, 10000)
+	f.leadNews("lead", "p", "", false, 10000)
 }
 
 // wantTold checks what the PR says of the task's passes, and what the lead has
@@ -46,7 +46,7 @@ func (f testCrew) wantTold(t *testing.T, want toldOf) {
 			got.onPR = append(got.onPR, tag.FindStringSubmatch(cm.Body)[1]+": "+says)
 		}
 	}
-	for _, line := range strings.Split(f.leadNews("lead", "p", false, 10000), "\n") {
+	for _, line := range strings.Split(f.leadNews("lead", "p", "", false, 10000), "\n") {
 		if _, says, passes := strings.Cut(line, testTask+": a pass of automated review "); passes {
 			got.lead = append(got.lead, says)
 		}
@@ -464,7 +464,7 @@ func TestAPassGitHubNeverTakesWordOfReachesTheLead(t *testing.T) {
 				c.breaks(f)
 				return claudeReports(found)
 			}, settles(wt, found, "Fix 1"), gathersHere(wt)), "reviewing", "addressing-review", "gathering-evidence")
-			news := f.leadNews("lead", "p", false, 10000)
+			news := f.leadNews("lead", "p", "", false, 10000)
 			for _, want := range []string{endedClean("review 1"), c.why} {
 				if !strings.Contains(news, want) {
 					t.Errorf("the lead heard\n%s\nwant %q", news, want)
@@ -549,7 +549,7 @@ func TestADeletedWordOfAPassIsNotPostedAgain(t *testing.T) {
 				asked(t, task, 1, "comment 8")
 				f.tells(t, settings)
 				f.drivesToTheUser(t, task, takingTurns(t, reports()), "reviewing")
-				f.leadNews("lead", "p", false, 10000)
+				f.leadNews("lead", "p", "", false, 10000)
 				c.deleted(f)
 
 				commented(t, task, 2, convo("5", "Rename it."))

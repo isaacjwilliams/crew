@@ -57,8 +57,8 @@ func TestScopedTickKeepsWhatOtherProjectsHeldBack(t *testing.T) {
 	full.heldBack("b", "002: round 2 waits")
 	full.save()
 	leadForB, leadForAll := "lead-b", "lead-all"
-	c.leadNews(leadForB, "b", false, 10000)
-	c.leadNews(leadForAll, "", false, 10000)
+	c.leadNews(leadForB, "b", "", false, 10000)
+	c.leadNews(leadForAll, "", "", false, 10000)
 
 	scoped := &tickNews{c: c, scope: "a"}
 	scoped.heldBack("a", "001: round 3 waits")
@@ -72,10 +72,10 @@ func TestScopedTickKeepsWhatOtherProjectsHeldBack(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("held back after a tick scoped to a = %q, want %q", got, want)
 	}
-	if msg := c.leadNews(leadForB, "b", false, 10000); msg != "" {
+	if msg := c.leadNews(leadForB, "b", "", false, 10000); msg != "" {
 		t.Errorf("a lead for b was told %q because of a's tick", msg)
 	}
-	msg := c.leadNews(leadForAll, "", false, 10000)
+	msg := c.leadNews(leadForAll, "", "", false, 10000)
 	if strings.Contains(msg, "002") {
 		t.Errorf("a lead for every project was told about b again: %q", msg)
 	}

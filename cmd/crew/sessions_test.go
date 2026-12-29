@@ -102,13 +102,14 @@ func inALeadsSession(t *testing.T) {
 	t.Setenv("CLAUDECODE", "1")
 	t.Setenv("CREW_PROJECT", "p")
 	t.Setenv("CREW_LEAD_FINGERPRINT", "started")
+	t.Setenv("CREW_LEAD_INSTRUCTIONS", "started")
 }
 
 // checkClaudesEnv fails t unless env is crew's own without what a lead's
 // session sets for itself, and with c's bin/ first on PATH. env may hold more.
 func checkClaudesEnv(t *testing.T, c *Crew, env []string) {
 	t.Helper()
-	dropped := []string{"CLAUDECODE", "CREW_PROJECT", "CREW_LEAD_FINGERPRINT"}
+	dropped := []string{"CLAUDECODE", "CREW_PROJECT", "CREW_LEAD_FINGERPRINT", "CREW_LEAD_INSTRUCTIONS"}
 	for _, e := range env {
 		if name, _, _ := strings.Cut(e, "="); slices.Contains(dropped, name) {
 			t.Errorf("claude's environment holds %s, want it dropped", e)

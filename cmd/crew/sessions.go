@@ -45,11 +45,11 @@ func (c *Crew) claude(args ...string) *exec.Cmd {
 // claudeEnv is the environment claude runs in, made from base, which holds
 // crew's own: outside any parent Claude Code session's (so it can be launched
 // from inside one), with this home's bin/ first on PATH and without the
-// caller's CREW_PROJECT or CREW_LEAD_FINGERPRINT. A session's own project goes
-// in its settings instead (sessionSettings), and only crew lead sets a
-// fingerprint.
+// caller's CREW_PROJECT, CREW_LEAD_FINGERPRINT or CREW_LEAD_INSTRUCTIONS. A
+// session's own project goes in its settings instead (sessionSettings), and only
+// crew lead sets the other two.
 func (c *Crew) claudeEnv(base []string) []string {
-	env := envWithout(base, "CLAUDECODE", "PATH", "CREW_PROJECT", "CREW_LEAD_FINGERPRINT")
+	env := envWithout(base, "CLAUDECODE", "PATH", "CREW_PROJECT", "CREW_LEAD_FINGERPRINT", "CREW_LEAD_INSTRUCTIONS")
 	return append(env, "PATH="+c.path("bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 

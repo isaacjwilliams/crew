@@ -456,14 +456,14 @@ func TestTickTellsTheLeadOfARoundPastTheLimit(t *testing.T) {
 	}
 	f.fakes.gh.PRs = []fakePR{prOpen()}
 	f.fakes.gh.Comments = []fakeComment{userComment(100, "Not this way.")}
-	f.leadNews("lead", "p", false, 10000)
+	f.leadNews("lead", "p", "", false, 10000)
 
 	if failed := f.tick(t); failed != "" {
 		t.Fatalf("tick failed:\n%s", failed)
 	}
 
 	want := testTask + " has had 1 rounds of review (MAX_REVIEW_ROUNDS=0)"
-	if msg := f.leadNews("lead", "p", false, 10000); !strings.Contains(msg, want) {
+	if msg := f.leadNews("lead", "p", "", false, 10000); !strings.Contains(msg, want) {
 		t.Errorf("the lead's note says %q, want %q in it", msg, want)
 	}
 }
