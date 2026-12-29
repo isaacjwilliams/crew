@@ -293,7 +293,7 @@ The log says `crew sessions stopped` and ends `stood down: home reset to origin,
 
 ## What finding a call's processes rests on
 
-These check what crew rests on to find a call's processes on a Mac (`cmd/crew/proc/group_darwin.go`), and to listen for a driver's orders. They're L11, L16 and the socket path limit in [the worker state machine](plans/worker-state-machine.md): have your lead write what you find there when it deletes the entry.
+These check what crew rests on to find a call's processes on a Mac (`cmd/crew/proc/group_darwin.go`), and to listen for a driver's orders. They're L11, L16 and the socket path limit in [the worker state machine](plans/worker-state-machine.md): have your lead write what you find there when it deletes this entry.
 
 ### The length of a socket's path
 
