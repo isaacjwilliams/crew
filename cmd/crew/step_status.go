@@ -161,22 +161,13 @@ func (s *Stepped) status(handedOver bool) Status {
 
 // stepStatus is what the task's records say of its status now.
 func (t Task) stepStatus() stepStatus {
-	s := t.recordedStatus()
+	s := stepStatuses.of(t)
 	if s.driven {
 		// Not kept with the rest: crew migrate changes it, and not the records.
 		if err := t.checkFormat(); err != nil {
 			return stepStatus{driven: true, status: Unknown, err: err}
 		}
 	}
-	return s
-}
-
-// recordedStatus is stepStatus whatever the format of the project's ledger.
-func (t Task) recordedStatus() stepStatus {
-	if t.snapshot == nil {
-		return stepStatuses.of(t)
-	}
-	s, _ := t.snapshot.statuses.of(t.RecordsPath(), func() (stepStatus, error) { return stepStatuses.of(t), nil })
 	return s
 }
 

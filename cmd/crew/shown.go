@@ -81,10 +81,11 @@ func shortHeader(ls []string) (header, body []string) {
 		return nil, ls
 	}
 	header = []string{"---"}
+	values := frontMatterIn(ls)
 	for _, l := range ls[1 : end+1] {
 		key, _, _ := strings.Cut(l, ":")
-		// lookupKey unquotes the value, so "" counts as none.
-		if v, _ := lookupKey(ls, key); v != "" && slices.Contains(shownKeys, key) {
+		// Its value is unquoted, so "" counts as none.
+		if values[key] != "" && slices.Contains(shownKeys, key) {
 			header = append(header, l)
 		}
 	}
