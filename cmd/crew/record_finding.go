@@ -6,10 +6,9 @@ import (
 	"slices"
 )
 
-// A finding record is a Finding (automated_reviews.go) of an automated review. crew
-// finding records one as its reviewers agreed on it: a finding under ## Automated
-// reviews reads to the same type, with what the worker did about it. The driver
-// records one as its reviewer reported it, with its Reviewer.
+// A finding record is a Finding (automated_reviews.go) of an automated review. The
+// driver records one as its reviewer reported it, with its Reviewer. An older
+// finding has none: it was recorded as its review's reviewers agreed on it.
 func init() { registerPayload("finding", &Finding{}) }
 
 const kindFinding = "a finding"
@@ -17,8 +16,8 @@ const kindFinding = "a finding"
 func (r Record) Finding() *Finding { p, _ := r.Payload.(*Finding); return p }
 
 // check says what's missing from a finding record or wrong with it. Its labels
-// go only with a severity a reviewer holds it at. On a finding crew finding
-// records, flipped goes alone, since a flipped finding's severity line names only
+// go only with a severity a reviewer holds it at. On an older finding, flipped
+// goes alone, since a flipped finding's severity line names only
 // its severity now and before, and its other labels go on its Verdict line. One
 // a reviewer reported has no such line, and keeps every label.
 func (f *Finding) check() error {

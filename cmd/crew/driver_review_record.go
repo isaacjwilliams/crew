@@ -16,7 +16,7 @@ import (
 // recordReview records what the reviewers returned, each finding as its reviewer
 // gave it, and in the same commit makes the move from step it leads to. No finding
 // has an outcome yet: AddressingReview gives each one. checkReport has passed each
-// report, and this fails when the range is one crew automated-review would refuse.
+// report, and this fails when branchRange refuses the range.
 func (d driver) recordReview(step worker.Reviewing, reviewed worker.Reviewed) error {
 	project, err := d.loadProject(d.task.Project())
 	if err != nil {
@@ -40,7 +40,8 @@ func (d driver) recordReview(step worker.Reviewing, reviewed worker.Reviewed) er
 		if newest := newestReview(records); newest != nil {
 			review.Number = newest.AutomatedReview().Number + 1
 			if !newest.whole() {
-				// It was recorded only partway, so it never counted.
+				// The driver records a review whole, but an older one may have been
+				// recorded only partway. It never counted.
 				review.Number, review.Replaces = newest.AutomatedReview().Number, newest.ID
 			}
 		}
@@ -61,6 +62,36 @@ func (d driver) recordReview(step worker.Reviewing, reviewed worker.Reviewed) er
 	})
 }
 
+// branchRange resolves a review's range and fork point in repo to full commit
+// IDs, refusing any it can't resolve, and a range that isn't commits of branch:
+// fork comes first, then from, then head, which branch holds, with at least
+// one commit from from to head.
+func branchRange(repo, branch, from, fork, head string) (fromID, forkID, headID string, err error) {
+	ids := map[string]string{}
+	for _, rev := range []string{from, fork, head} {
+		id, _ := git(repo, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
+		if id == "" {
+			return "", "", "", fail("crew can't find a commit '%s' in %s", rev, repo)
+		}
+		ids[rev] = id
+	}
+	ref := "refs/heads/" + branch
+	if !gitOK(repo, "rev-parse", "--verify", "--quiet", ref) {
+		return "", "", "", fail("crew can't find the task's branch %s in %s", branch, repo)
+	}
+	switch {
+	case !gitOK(repo, "merge-base", "--is-ancestor", ids[head], ref):
+		return "", "", "", fail("%s isn't on %s", head, branch)
+	case ids[from] == ids[head]:
+		return "", "", "", fail("%s..%s holds no commits", from, head)
+	case !gitOK(repo, "merge-base", "--is-ancestor", ids[from], ids[head]):
+		return "", "", "", fail("%s doesn't come before %s on %s", from, head, branch)
+	case !gitOK(repo, "merge-base", "--is-ancestor", ids[fork], ids[from]):
+		return "", "", "", fail("the fork point %s doesn't come before %s on %s", fork, from, branch)
+	}
+	return ids[from], ids[fork], ids[head], nil
+}
+
 // reviewMove is the move a review leads to: to AddressingReview with any finding,
 // whatever its severity, and otherwise to the hand-over.
 func reviewMove(step worker.Reviewing, reviewed worker.Reviewed) stepMove {
@@ -71,6 +102,16 @@ func reviewMove(step worker.Reviewing, reviewed worker.Reviewed) stepMove {
 		return stepMove{"Incomplete", step.Incomplete(reviewed)}
 	}
 	return stepMove{"Clean", step.Clean(reviewed)}
+}
+
+// newestReview is the review in records with the highest number, with its
+// findings, or nil when there's none.
+func newestReview(records []Record) *recordedReview {
+	reviews := reviewRecords(records)
+	if len(reviews) == 0 {
+		return nil
+	}
+	return &reviews[len(reviews)-1]
 }
 
 // latestOfDefect is the last finding raised of the defect that the finding named, by
@@ -104,8 +145,8 @@ func (d driver) writeEarlierReviews(p taskPlace) (string, error) {
 
 // earlierReviews tells of each whole review in records, oldest first: its findings in
 // their reviewers' words, and how each was settled. Findings the author matched are
-// told apart, since each has its reviewer's own words. A finding crew finding recorded
-// has no words here, since they're only in the task file.
+// told apart, since each has its reviewer's own words. An older finding has no words
+// here, since they're only in the task file.
 func earlierReviews(records []Record) string {
 	var reviews []string
 	for _, r := range wholeReviews(records) {

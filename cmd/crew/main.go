@@ -213,7 +213,7 @@ func parseText(args []string, flags map[string]*string, use string) (string, err
 }
 
 // parseArgs reads the arguments of a command that takes words, flags and
-// switches, like crew finding: it sets each flag named in values to the
+// switches, like crew followup: it sets each flag named in values to the
 // argument after it and each switch named in switches to true, and returns the
 // other arguments. An argument that starts with "--" but is neither, or a flag
 // with nothing after it, fails with use.

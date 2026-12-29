@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -273,9 +274,35 @@ func TestAReviewOfCommitsTheBranchDroppedIsntRecorded(t *testing.T) {
 	}
 }
 
+// A review's range is commits of the task's branch in order: the fork point, then
+// FROM, then HEAD, with a commit between FROM and HEAD.
+func TestBranchRangeRefusals(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.task(t)
+	wt := gitRepo{t, f.worktree()}
+	c := []string{wt.git("rev-parse", "HEAD")}
+	for i := range 3 {
+		c = append(c, wt.commit(fmt.Sprint("commit ", i+1)))
+	}
+	elsewhere := gitRepo{t, f.repo}.commit("on main")
+
+	for _, r := range []struct{ branch, from, fork, head, want string }{
+		{testBranch, "nope", c[0], c[1], "crew can't find a commit 'nope' in " + f.repo},
+		{"gone", c[0], c[0], c[1], "crew can't find the task's branch gone in " + f.repo},
+		{testBranch, c[0], c[0], elsewhere, elsewhere + " isn't on " + testBranch},
+		{testBranch, c[1], c[0], c[1], c[1] + ".." + c[1] + " holds no commits"},
+		{testBranch, c[2], c[0], c[1], c[2] + " doesn't come before " + c[1] + " on " + testBranch},
+		{testBranch, c[1], c[2], c[3], "the fork point " + c[2] + " doesn't come before " + c[1] + " on " + testBranch},
+	} {
+		if _, _, _, err := branchRange(f.repo, r.branch, r.from, r.fork, r.head); err == nil || err.Error() != r.want {
+			t.Errorf("branchRange of %s..%s on %s = %v, want %q", r.from, r.head, r.branch, err, r.want)
+		}
+	}
+}
+
 // The next review's reviewers get a file of the earlier ones, told from the records
-// alone: a finding the driver recorded in its reviewer's words, and one crew finding
-// recorded with no more than its record holds.
+// alone: a finding the driver recorded in its reviewer's words, and an older one,
+// with no reviewer, with no more than its record holds.
 func TestTheNextReviewIsGivenTheEarlierOnes(t *testing.T) {
 	f, task := taskToReview(t, "yes")
 	var rs testRecords
