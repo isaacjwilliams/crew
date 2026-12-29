@@ -2,7 +2,7 @@
 
 Source for a personal Claude Code agent setup: eight agent profiles (lead, goal-lead, implementer, casual-observer, brief-reviewer, reviewer, gardener, misses), the `crew` CLI (Go, in `cmd/crew/`) with its write guard, the `lead` command, fish completions, systemd units and their launchd twins for a Mac, and the lead's settings in `lead/`. This checkout becomes the public repo once the user publishes it. A person's *crew home* (`~/crew`) is a private copy of it, made by `crew setup`, which adds their ledger and pulls new versions from here with `crew upgrade`. Development happens here; a home only takes changes from upstream.
 
-Read the [design principles](ARCHITECTURE.md#design-principles) before any structural change. `ARCHITECTURE.md` says what crew is and holds those principles, and nothing else; the code, its comments and its tests say the rest. `SETUP.md` is the user-facing guide; `tests/README.md` explains the test harness.
+Read the [design principles](ARCHITECTURE.md#design-principles) before any structural change. `ARCHITECTURE.md` says what crew is and holds those principles, and nothing else; the code, its comments and its tests say the rest. `SETUP.md` is the setup guide; `tests/README.md` explains the test harness.
 
 ## What crew is for
 
@@ -23,7 +23,7 @@ The README's pitch rests on these principles in particular:
 
 ## Safety rules for working in this repo
 
-- **Edit sources here, never the installed copies or a live home**: `~/.claude/agents/`, `~/crew/`, `~/.local/bin/`, `~/.config/fish/`, `~/.config/systemd/user/`, `~/Library/LaunchAgents/`. The user's home takes changes from this repo with `crew upgrade`.
+- **Edit sources here, never the installed copies or a live home**: `~/.claude/agents/`, `~/crew/`, `~/.local/bin/`, `~/.config/fish/`, `~/.config/systemd/user/`, `~/Library/LaunchAgents/`.
 - **Don't run `crew setup`, `crew install`, `crew host …` or `crew upgrade` against the real HOME unless the user asks.** They change the live setup on this machine, its GitHub repos or its lease. The tests run them under a fake HOME, which is fine.
 - **Never push this repo, or create GitHub repos,** unless the user asks: nothing here is public until they publish it.
 - **Don't touch `~/crew` or `~/agent-work`.** They hold live task state and unmerged work.
@@ -121,6 +121,6 @@ CI runs every suite on each pull request and push to `main` (see `tests/README.m
 - **Mac assumptions:** when a change adds or relies on something about macOS that nobody has checked on a real Mac, add it to `MAC-CHECKS.md`, with how to check it on one and what passing looks like; when it alters what an entry there runs or expects, update the entry. Passing `go test` on CI's Mac doesn't show how launchd, the Keychain or a Mac's own tools behave.
 - Update **`plans/review-findings.md`** when your change finishes one of its items: set its state there, in the same PR. "Keeping the list true" in that file says how a spike's item, which has no PR, is marked.
 - When you change one side of an agreement between files, one no compiler sees (wording one file writes and another matches, a field one writes and another reads), change every other side too. Keep a new one with a test, or a comment at each side naming the others.
-- Update `SETUP.md` for anything the user sees: commands, config keys, workflow.
+- `SETUP.md` covers only setup, upgrading, moving, uninstalling and what crew may do. Explain anything else in `crew help` or a setting's comment.
 - Update `LEDGER.md` for ledger conventions: statuses, keys, layout.
 - Claude Code changes quickly. Before relying on a flag, a frontmatter field or a JSON shape, check https://code.claude.com/docs (for example `sub-agents`, `cli-reference`, `agent-view`, `memory`) or `claude --help`. What a change newly assumes of an outside tool goes in a short comment beside the code that relies on it; drop the comment when crew no longer does.

@@ -88,7 +88,9 @@ func init() {
 		usage:   `crew install [--yes] [--no-fish] [--no-services] [--skip-agents-md-setting]`,
 		text: `Put this machine's files in place: agents, links
 to crew and lead in ~/.local/bin, fish
-completions, the services (not enabled)`,
+completions, the services (not enabled). To change
+an agent's instructions, edit agents/ in the crew
+home, commit, and run this`,
 	})
 }
 
@@ -220,7 +222,7 @@ func cmdInstall(c *Crew, args []string) error {
 		} else {
 			os.MkdirAll(in.state, 0o755)
 			os.WriteFile(declined, nil, 0o644)
-			note("skipped, and won't ask again; see SETUP.md if you change your mind")
+			note("skipped, and won't ask again; /config → Project instructions changes it")
 		}
 	}
 	say("Done (crew %s)", version)

@@ -22,7 +22,12 @@ func init() {
 		usage:   `crew gardener [--all|--project P]`,
 		text: `Run the gardener over newly merged commits, and
 the misses agent over your comments on newly
-merged PRs`,
+merged PRs. crew host up runs it weekly; to pause
+it until the next host up:
+systemctl --user disable --now crew-gardener.timer
+or, on a Mac:
+launchctl bootout gui/$(id -u)/crew-gardener
+launchctl disable gui/$(id -u)/crew-gardener`,
 	})
 }
 

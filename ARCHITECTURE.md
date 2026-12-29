@@ -1,6 +1,6 @@
 # Architecture
 
-What crew is, and the principles a change to it keeps. The code, its comments and its tests say the rest; `SETUP.md` covers installing and using it.
+What crew is, and the principles a change to it keeps. The code, its comments and its tests say the rest; `SETUP.md` covers setting it up, upgrading, moving and removing it.
 
 ## What the system is
 

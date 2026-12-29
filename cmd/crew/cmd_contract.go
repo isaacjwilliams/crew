@@ -5,7 +5,7 @@ package main
 // every tag names an obligation that exists. A line that looks meant as an
 // obligation or a tag but isn't in its exact form is a problem too, so a typo
 // can't hide an obligation nothing tests. It reads the working tree, needs no
-// crew home, and writes nothing. SETUP.md's "The Contract" states the convention.
+// crew home, and writes nothing. crew help states the convention.
 
 import (
 	"errors"
@@ -87,7 +87,10 @@ that every obligation in a component's Contract
 (contract/<component>/README.md) has a test
 tagged for it, and that every tag names one.
 Lists each obligation with the tests tagged for
-it; needs no crew home and writes nothing`,
+it; needs no crew home and writes nothing. An
+obligation is a list line "- **G7** <promise>",
+and a tag is a comment line naming one, above
+its test: "// Contract: guard/G7" (or "#")`,
 	})
 }
 

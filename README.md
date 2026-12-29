@@ -8,13 +8,13 @@ You talk to a **lead**, at a terminal. It reads the code, asks what it needs to 
 
 ## What's different
 
-<!-- This section and Limits rest on ARCHITECTURE.md's design principles, SETUP.md's
-     "1. Requirements" (the platforms) and its "Several at once" (the leads): keep them true together. -->
+<!-- This section and Limits rest on ARCHITECTURE.md's design principles, and
+     SETUP.md's "Requirements" (the platforms): keep them true together. -->
 
 - **Your review capacity caps the work.** The lead dispatches a task only when you say go. When you hand the crew a goal to work through without you, the goal's `max_in_flight` caps how many of its tasks are out at once, counting every one dispatched and not yet merged, open PRs included.
 - **You approve the objective before any code is written**, and the gates that will show it's met. How to build it is the worker's call, held to your project's rules and reviewed before you see the PR. Inside a goal, a goal lead approves briefs in your place and parks the decisions that should be yours. You can also tell the lead to just do small, clear tasks.
 - **Agents never merge.** Only you do. Each agent's instructions say exactly what it may do on GitHub, and settings rules catch the obvious slips, like `gh pr merge`. Branch protection, where you can turn it on, is the backstop.
-- **The shared repo sees only task branches and their PRs**, plus comments and reactions on those PRs, all under your GitHub account. No labels, no committed config, no files in the working tree. [SETUP.md](SETUP.md) has the full list, under "What your collaborators see".
+- **The shared repo sees only task branches and their PRs**, plus comments and reactions on those PRs, all under your GitHub account. No labels, no committed config, no files in the working tree. [SETUP.md](SETUP.md) says what shows up there, under "What crew may do on your machine and in your repos".
 - **The ledger is plain Markdown in a private repo of yours.** Every task, brief, decision and review round is a file you can read and edit. crew commits and pushes it as it changes, so another machine can take over where this one left off.
 - **It's opinionated.** crew follows [Impatient Programming](https://impatientprogramming.org) (IMP), which keeps the values of Extreme Programming (XP) for coding agents, and holds code to XP's simple design: the tests pass, the code reveals its intention, no duplication, fewest elements, in that order. The lead, the brief reviewer and automated review all hold a split to it: a unit that does two jobs is split, and pieces that need each other to work are one job, kept together.
 - **Several leads at once.** Each lead is a planning conversation, and they share the ledger, so each one sees what the others wrote down.
@@ -30,7 +30,7 @@ You talk to a **lead**, at a terminal. It reads the code, asks what it needs to 
 
 ## Getting started
 
-You need Claude Code, git, curl and the GitHub CLI, signed in with `gh auth login`. [SETUP.md](SETUP.md#1-requirements) has the details.
+You need Claude Code, git, curl and the GitHub CLI, signed in with `gh auth login`. [SETUP.md](SETUP.md#requirements) has the details.
 
 ```sh
 # Install: make your private crew repo and run the crew on this machine
@@ -51,5 +51,5 @@ Then paste this into your first lead:
 
 ## More
 
-- [SETUP.md](SETUP.md): install, daily use, the safety model and troubleshooting.
+- [SETUP.md](SETUP.md): setting up, upgrading, moving and uninstalling, and what crew may do.
 - [ARCHITECTURE.md](ARCHITECTURE.md): what crew is and its design principles.
