@@ -105,7 +105,8 @@ func TestARowsWaitBeforeAnyCall(t *testing.T) {
 	f.wantRow(t)
 }
 
-// The driver keeps a wait on any of what's outside this machine, and no other.
+// The driver keeps a wait on any of what's outside this machine. Any other wait clears the
+// one kept before it.
 func TestTheDriverKeepsAWaitOnWhatsOutside(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.HandingOver{})
@@ -120,10 +121,15 @@ func TestTheDriverKeepsAWaitOnWhatsOutside(t *testing.T) {
 		{personWait("someone else pushed"), false},
 		{worktreeWait("it's in use"), false},
 	} {
-		driver{Crew: f.Crew, task: task}.keepStepTry(c.wait)
-		w := f.waitsOutside(task)
-		if kept := w.On == c.wait.on && w.Why == c.wait.why; kept != c.kept {
-			t.Errorf("after a wait on %s, the task waits outside on %+v; want it kept: %v", c.wait.on, w, c.kept)
+		d := driver{Crew: f.Crew, task: task}
+		d.keepStepTry(gitHubWait("an earlier try failed"))
+		d.keepStepTry(c.wait)
+		var want wait
+		if c.kept {
+			want = c.wait
+		}
+		if w := f.waitsOutside(task); (wait{w.On, w.Why}) != want {
+			t.Errorf("after a wait on %s, the task waits outside on %+v, want %+v", c.wait.on, w, want)
 		}
 	}
 }
