@@ -27,7 +27,7 @@ xattr "$f"
 codesign -dv "$f"
 ```
 
-**Pass:** `uname -sm` prints `Darwin arm64` or `Darwin x86_64`. No dialog appears. `crew version` prints what `~/crew/VERSION` says. `xattr` lists no `com.apple.quarantine`. On Apple silicon, `codesign` shows `Signature=adhoc`; on Intel, an unsigned binary is fine as long as it ran. SETUP.md also says the binary runs on macOS 12: if you have such a Mac, `crew version` works there.
+**Pass:** `uname -sm` prints `Darwin arm64` or `Darwin x86_64`. No dialog appears. `crew version` prints what `~/crew/VERSION` says. `xattr` lists no `com.apple.quarantine`. On Apple silicon, `codesign` shows `Signature=adhoc`; on Intel, an unsigned binary is fine as long as it ran. crew's own binary should also run on macOS 12: if you have such a Mac, `crew version` works there.
 
 ### The jobs stay off after `crew install`
 
@@ -172,7 +172,7 @@ crew stops a tick itself after 30 minutes, with its steps, so the next one start
 This checks that the jobs run only while you're logged in and come back at login, and that a paused gardener stays paused. It also checks what outlives a tick: both jobs end when their command does, and crew assumes `AbandonProcessGroup` in `crew-tick`'s plist then leaves running the drivers a tick started (`crew drive`), and the Claude Code daemon that a goal lead's background session runs in.
 
 1. Have a task whose PR waits on you (`pr-open`).
-2. Pause the gardener, as [SETUP.md](SETUP.md) does: `launchctl bootout gui/$(id -u)/crew-gardener && launchctl disable gui/$(id -u)/crew-gardener`, then `launchctl print gui/$(id -u)/crew-gardener`.
+2. Pause the gardener, as `crew help` says: `launchctl bootout gui/$(id -u)/crew-gardener && launchctl disable gui/$(id -u)/crew-gardener`, then `launchctl print gui/$(id -u)/crew-gardener`.
 3. Log out, leave a review comment on the PR from your phone, and wait 10 minutes. Look for a 👀 reaction.
 4. Restart the Mac from the login window, so no Claude Code daemon is running, and log in. Don't start `claude` yourself.
 5. Wait for `~/crew/bin/crew status` to show the task as `addressing-feedback`, then until `launchctl print gui/$(id -u)/crew-tick | grep 'state ='` says `not running`. Run `pgrep -fl 'crew.* drive '`.

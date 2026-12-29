@@ -1,6 +1,6 @@
 # Architecture
 
-This document is for anyone changing the crew, human or Claude Code. `SETUP.md` covers installing and using it. This file holds what the code can't say: the design principles, how the pieces fit together, the rules a change must keep across files, the main flows, and what crew assumes of Claude Code. The code, its comments and its tests say the rest.
+This document is for anyone changing the crew, human or Claude Code. `SETUP.md` covers setting it up, upgrading, moving and removing it. This file holds what the code can't say: the design principles, how the pieces fit together, the rules a change must keep across files, the main flows, and what crew assumes of Claude Code. The code, its comments and its tests say the rest.
 
 ## What the system is
 
