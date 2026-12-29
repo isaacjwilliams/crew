@@ -87,13 +87,9 @@ func (d driver) syncWithOrigin() {
 	// When current fails, the branch stays as it is, and the driver's first step
 	// reports why.
 	if p, err := d.current(); err == nil && d.branchIsTheDrivers(p) {
-		err := d.fetch()
-		fetched := err == nil
-		if fetched {
-			err = d.levelWithOrigin(unsettledConflict(p.step))
-		}
+		err := d.syncBranch(unsettledConflict(p.step))
 		d.noteWait("the branch isn't level with origin", err)
-		d.keepPushTry(fetched, err)
+		d.keepPushTry(err)
 	}
 }
 
@@ -202,16 +198,14 @@ func (d driver) fastForwardForMovedCall(p taskPlace, started string) string {
 //     found it, so a push made since is never lost.
 //
 // A git command that fails is a wait too.
-func (d driver) branchOnOrigin() error {
+func (d driver) branchOnOrigin() error { return d.syncBranch(nil) }
+
+// syncBranch is branchOnOrigin for a branch that may hold a conflict nobody has
+// settled yet: then crew pushes only the work from before it (toPush).
+func (d driver) syncBranch(unsettled *worker.Conflict) error {
 	if err := d.fetch(); err != nil {
 		return err
 	}
-	return d.levelWithOrigin(nil)
-}
-
-// levelWithOrigin is branchOnOrigin once the fetch is done. The branch may hold a conflict
-// nobody has settled yet: then crew pushes only the work from before it (toPush).
-func (d driver) levelWithOrigin(unsettled *worker.Conflict) error {
 	if err := d.catchUp(); err != nil {
 		return err
 	}

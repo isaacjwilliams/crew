@@ -144,7 +144,8 @@ func TestALongWaitOnGitHubHoldsUp(t *testing.T) {
 }
 
 // Old commits that origin lacks hold up a project only when origin doesn't take them. It
-// isn't asked to while a call runs: then it has to answer, and to have refused no push.
+// isn't asked to while a call runs: then it has to answer, and the last try before the call
+// can't have failed.
 func TestLongUnpushedWorkHoldsUp(t *testing.T) {
 	for name, c := range map[string]struct {
 		age  time.Duration
@@ -168,13 +169,12 @@ func TestLongUnpushedWorkHoldsUp(t *testing.T) {
 		"a call running, origin answering": {pastBound, func(t *testing.T, f testCrew, task Task, _ gitRepo) {
 			runsACall(t, f.Crew, task, worker.Implementing{})
 		}, ""},
-		"a call running, origin answering again": {pastBound, func(t *testing.T, f testCrew, task Task, wt gitRepo) {
-			cutOff(wt)
+		"a call running, origin answering but not the fetch": {pastBound, func(t *testing.T, f testCrew, task Task, wt gitRepo) {
+			wt.git("config", "--add", "remote.origin.fetch", "+refs/heads/gone:refs/remotes/origin/gone")
 			f.enter(t, task, worker.WithUser{})
 			f.driveOn(t, task)
-			f.reconnect(wt)
 			runsACall(t, f.Crew, task, worker.Implementing{})
-		}, ""},
+		}, "couldn't find remote ref refs/heads/gone"},
 		"a call running, origin answering but refusing pushes": {pastBound, func(t *testing.T, f testCrew, task Task, _ gitRepo) {
 			f.refusePushes(t)
 			f.enter(t, task, worker.WithUser{})
@@ -307,11 +307,11 @@ func TestAnOldTryHoldsUpNothing(t *testing.T) {
 		},
 		"at the push": func(t *testing.T, f testCrew, task Task) lastTries {
 			f.enter(t, task, worker.WithUser{})
-			return lastTries{Push: pushTry{true, soonAfter}}
+			return lastTries{Push: soonAfter}
 		},
 		"at the push, before the call that runs": func(t *testing.T, f testCrew, task Task) lastTries {
 			runsACall(t, f.Crew, task, worker.Implementing{})
-			return lastTries{Push: pushTry{true, soonAfter}}
+			return lastTries{Push: soonAfter}
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
