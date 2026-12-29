@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/testrun"
 )
 
 // The tests on real processes start this test binary as a helper, to do what
@@ -27,6 +29,7 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	testrun.Start()
 	os.Exit(m.Run())
 }
 
@@ -66,6 +69,10 @@ func helper(args []string) error {
 	return fmt.Errorf("%s: unknown %q", helperArg, args)
 }
 
+// emptied runs a command with its environment cleared, as some programs do,
+// but for what testrun needs to end it if the test run is cut short.
+const emptied = `env -i $(env | grep '^CREW_TEST_RUN_')`
+
 // Each case is a line of sh, run in the group's directory, that leaves one
 // process running and writes its pid to $pidfile. $helper is this test binary.
 var groupCases = []struct{ name, sh string }{
@@ -73,8 +80,8 @@ var groupCases = []struct{ name, sh string }{
 	{"a grandchild", `sh -c 'sleep 300 & echo $! > "$1"; wait' sh "$pidfile" &`},
 	{"in a session of its own, in the directory", `"$helper" ` + helperArg + ` session "$PWD" "$pidfile" &`},
 	{"in a session of its own, in /", `"$helper" ` + helperArg + ` session / "$pidfile" &`},
-	{"with an empty environment, in a session of its own, in the directory", `env -i "$helper" ` + helperArg + ` session "$PWD" "$pidfile" &`},
-	{"with an empty environment, in /", `env -i sh -c 'cd /; echo $$ > "$1"; exec sleep 300' sh "$pidfile" &`},
+	{"with an empty environment, in a session of its own, in the directory", emptied + ` "$helper" ` + helperArg + ` session "$PWD" "$pidfile" &`},
+	{"with an empty environment, in /", emptied + ` sh -c 'cd /; echo $$ > "$1"; exec sleep 300' sh "$pidfile" &`},
 	{"ignoring TERM", `sh -c 'trap "" TERM; echo $$ > "$1"; exec sleep 300' sh "$pidfile" &`},
 }
 
@@ -190,7 +197,7 @@ func TestGroupEndKillsWhatOutlivesItsMarkedProcesses(t *testing.T) {
 	pidDir := t.TempDir()
 	survivorPid, childPid := filepath.Join(pidDir, "survivor"), filepath.Join(pidDir, "child")
 	const survivor = `cd /; trap 'sleep 300 & echo $! > "$2"' TERM; echo $$ > "$1"; while :; do sleep 0.1; done`
-	cmd := g.Command("sh", "-c", `env -i sh -c "$1" sh "$2" "$3" & wait`, "sh", survivor, survivorPid, childPid)
+	cmd := g.Command("sh", "-c", emptied+` sh -c "$1" sh "$2" "$3" & wait`, "sh", survivor, survivorPid, childPid)
 	if out, err := startLogged(cmd); err != nil {
 		t.Fatalf("starting the group: %v: %s", err, out)
 	}
@@ -288,7 +295,7 @@ func TestGroupLeavesAloneWhatIsntItsOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	ender := g.Command("sh", "-c", `sleep 300 & echo $! > "$1"
-env -i sh -c 'cd /; echo $$ > "$1"; exec sleep 300' sh "$2" &
+`+emptied+` sh -c 'cd /; echo $$ > "$1"; exec sleep 300' sh "$2" &
 until [ -s "$2" ]; do sleep 0.1; done
 "$3" `+helperArg+` end "$4" "$5"`,
 		"sh", pidfile("sibling"), pidfile("cleared"), helperPath, g.Name, g.Dir)

@@ -123,7 +123,7 @@ func Exits() Outcome { return Outcome{[]step{{kind: exitStep}}} }
 // Holds runs a command in the foreground that never ends, so the call keeps
 // running until its group ends.
 func Holds() Outcome {
-	return Outcome{[]step{{kind: foregroundStep, arg: "while :; do sleep 60; done"}}}
+	return Outcome{[]step{{kind: foregroundStep, arg: "while :; do /bin/sleep 60; done"}}}
 }
 
 // Then makes the next call the Fake starts take outcome in its first turn.

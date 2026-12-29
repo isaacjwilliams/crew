@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/testrun"
 )
 
 // TestMain keeps git from starting work in the background that outlives a test.
@@ -61,6 +63,7 @@ func TestMain(m *testing.M) {
 		os.Setenv(fmt.Sprintf("GIT_CONFIG_VALUE_%d", i), setting[1])
 	}
 	os.Setenv("GIT_CONFIG_COUNT", "3")
+	testrun.Start()
 	code := m.Run()
 	for _, dir := range startingFiles {
 		os.RemoveAll(dir)

@@ -18,6 +18,7 @@ import (
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
+	"github.com/isaacjwilliams/crew/cmd/crew/testrun"
 )
 
 func TestFakeKeepsTheContract(t *testing.T) {
@@ -304,6 +305,7 @@ func TestMain(m *testing.M) {
 	if ends := os.Getenv(brokenStarterEnv); ends != "" {
 		os.Exit(serveBrokenStarter(ends))
 	}
+	testrun.Start()
 	os.Exit(m.Run())
 }
 
