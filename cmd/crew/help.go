@@ -70,7 +70,8 @@ var helpHeadings = [...]string{
 	helpKeys:             "Keys you or a lead set with crew set",
 }
 
-// helpEntry is one usage of a command in crew help, and what it does. A
+// helpEntry is one usage of a command in crew help, and what it does, or in the
+// sections of crew's words (help_words.go), a word and what it means. A
 // section lists its entries by order, and entries with the same order by
 // usage, so two commands added at the same place sit next to each other.
 //

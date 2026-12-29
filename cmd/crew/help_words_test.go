@@ -9,25 +9,16 @@ import (
 // Every value in crew's lists has a row in its section of crew help that says
 // what it means, so one can't be added and left out.
 func TestHelpSaysWhatEveryListedValueMeans(t *testing.T) {
-	var statuses, goals, kindWords, tiers []string
-	for _, s := range taskStatuses {
-		statuses = append(statuses, string(s))
-	}
-	for _, s := range goalStatuses {
-		goals = append(goals, string(s))
-	}
+	var kindWords []string
 	for _, k := range kinds {
 		kindWords = append(kindWords, string(k.kind))
 	}
-	for _, r := range risks {
-		tiers = append(tiers, string(r))
-	}
 	help := helpText(helpEntries)
 	for section, words := range map[helpSection][]string{
-		helpTaskStatuses: statuses,
-		helpGoalStatuses: goals,
+		helpTaskStatuses: asStrings(taskStatuses),
+		helpGoalStatuses: asStrings(goalStatuses),
 		helpKinds:        kindWords,
-		helpRisks:        tiers,
+		helpRisks:        asStrings(risks),
 		helpMissedBy:     missedBy,
 	} {
 		_, rows, _ := strings.Cut(help, "\n"+helpHeadings[section]+"\n")
@@ -43,4 +34,12 @@ func TestHelpSaysWhatEveryListedValueMeans(t *testing.T) {
 			}
 		}
 	}
+}
+
+func asStrings[T ~string](values []T) []string {
+	var w []string
+	for _, v := range values {
+		w = append(w, string(v))
+	}
+	return w
 }

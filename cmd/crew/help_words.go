@@ -4,15 +4,25 @@ package main
 // statuses, kinds, tiers, checks and keys. A value from one of crew's lists
 // gets its meaning from the map beside that list.
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
 
 func init() {
 	for _, s := range taskStatuses {
 		addWord(helpTaskStatuses, string(s), taskStatusMeans[s])
 	}
 	addWord(helpTaskStatuses, string(Unknown), "crew can't tell from the task's records")
-	addWord(helpTaskStatuses, "In flight:", "working, needs-input, addressing-feedback,\npr-open and unknown")
-	addWord(helpTaskStatuses, "Finished:", "merged, done and abandoned")
+	all := append(slices.Clone(taskStatuses), Unknown)
+	for _, group := range []struct {
+		name  string
+		holds func(Status) bool
+	}{{"In flight:", Status.InFlight}, {"Finished:", Status.Finished}} {
+		in := slices.DeleteFunc(slices.Clone(all), func(s Status) bool { return !group.holds(s) })
+		addWord(helpTaskStatuses, group.name, wrapHelpText(andList(in)))
+	}
 
 	for _, s := range goalStatuses {
 		addWord(helpGoalStatuses, string(s), goalStatusMeans[s])
@@ -57,4 +67,25 @@ func init() {
 // ones already there.
 func addWord(section helpSection, word, means string) {
 	addHelp(helpEntry{section: section, order: len(helpEntries), usage: word, text: means})
+}
+
+// wrapHelpText breaks a line too long for crew help's text column.
+func wrapHelpText(line string) string {
+	const width = 50
+	var b strings.Builder
+	n := 0
+	for _, word := range strings.Fields(line) {
+		switch {
+		case n == 0:
+		case n+1+len(word) > width:
+			b.WriteByte('\n')
+			n = 0
+		default:
+			b.WriteByte(' ')
+			n++
+		}
+		b.WriteString(word)
+		n += len(word)
+	}
+	return b.String()
 }
