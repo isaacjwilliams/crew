@@ -123,6 +123,8 @@ func Exits() Outcome { return Outcome{[]step{{kind: exitStep}}} }
 // Holds runs a command in the foreground that never ends, so the call keeps
 // running until its group ends.
 func Holds() Outcome {
+	// sleep by its path: a test's PATH goes with its temporary directory, and
+	// a loop left running would then spin.
 	return Outcome{[]step{{kind: foregroundStep, arg: "while :; do /bin/sleep 60; done"}}}
 }
 
