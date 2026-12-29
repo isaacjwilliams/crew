@@ -166,9 +166,9 @@ func TestAnEvidenceRunGivesNoNewBodyBeforeThePR(t *testing.T) {
 	}
 }
 
-// A new body has to change the one on record, and be one crew pr-body would take. The
-// tier may have changed since the call was told of it, so crew takes a body that gives
-// the old one. A project that follows its repo's PR conventions has no tier in its PRs,
+// A new body has to change the one on record, and leave out an Evidence section of
+// its own. The tier may have changed since the call was told of it, so crew takes a
+// body that gives the old one. A project that follows its repo's PR conventions has no tier in its PRs,
 // and may have an Evidence section of its own.
 func TestCheckNewBody(t *testing.T) {
 	const (

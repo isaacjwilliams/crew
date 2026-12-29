@@ -196,7 +196,7 @@ func (d driver) settleRedCI(r worker.CIExplained) error {
 
 // recordCause records whether the branch caused the red CI on head, unless the
 // latest word on it says so already. It reads that word under the ledger lock,
-// since crew ci-summary may have recorded another meanwhile.
+// since another may have been recorded meanwhile.
 func (d driver) recordCause(head string, branchCaused bool) error {
 	return d.write("cause of red CI on "+head, func(add func(Payload) Record) error {
 		records, err := d.task.Records()

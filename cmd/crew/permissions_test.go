@@ -271,7 +271,7 @@ func TestWhatAgentsAreToldToRunStillRunsUnseen(t *testing.T) {
 // merges, so a worker is refused each of those. It keeps what its steps have it
 // run. In auto mode only a deny rule stops a command, so a kept one needs no rule
 // against it, and an allow rule missing doesn't matter. The commands that record what
-// a call now returns, such as crew outcome and crew ci-summary, are refused by no
+// a call now returns, such as crew outcome and crew review-summary, are refused by no
 // rule: no prompt has a worker run them, and they go with the old worker's code. Run
 // with -v for the rule each refused one matches.
 func TestAWorkerIsRefusedWhatCrewOrTheUserDoesOnGitHub(t *testing.T) {

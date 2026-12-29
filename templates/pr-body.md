@@ -1,5 +1,5 @@
-<!-- The body of a worker's PR, as crew writes it from what the worker's call returns, and what
-     `crew pr-body` takes from anyone else who writes one. Each hand-over writes it to the PR.
+<!-- The body of a worker's PR, as crew writes it from what the worker's call returns. Each
+     hand-over writes it to the PR.
      Leave out this comment and the <…> placeholders.
      It's for the user's collaborators too, so it never mentions the ledger, tasks, agents or crew.
      crew adds the one line that does, saying Claude posted this: don't write it yourself.

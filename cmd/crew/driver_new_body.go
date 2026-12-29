@@ -46,7 +46,7 @@ func recordedPRBody(records []Record) *PRBody {
 }
 
 // checkNewBody checks text, the new body a return gives the PR. The PR has to be open,
-// and the body has to change what's on record and be one crew pr-body would take.
+// and the body has to change what's on record and leave out an Evidence section of its own (checkPRBody).
 func (d driver) checkNewBody(records []Record, text string) error {
 	if d.task.PR() == "" {
 		return errors.New("it gives the PR a new body (pr_body), but the PR isn't open yet: the step that opens it writes one")

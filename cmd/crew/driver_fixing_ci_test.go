@@ -453,7 +453,7 @@ func TestRedCIOnALockedPRIsHandedOver(t *testing.T) {
 	}
 }
 
-// Someone may record another cause with crew ci-summary while crew is commenting.
+// Another cause may be recorded while crew is commenting.
 // The last word on record is still the one crew's comment gives.
 func TestTheCauseOnRecordIsTheOneCrewCommented(t *testing.T) {
 	f, task, _, red := redTask(t)
@@ -461,7 +461,7 @@ func TestTheCauseOnRecordIsTheOneCrewCommented(t *testing.T) {
 	add(t, task, Record{Payload: &CICause{Head: red, BranchCaused: false}})
 	f.whileRuns([]string{"gh", "api", "--silent"}, func() { add(t, task, Record{Payload: &CICause{Head: red, BranchCaused: true}}) })
 	f.driveTurns(t, task, takingTurns(t, explains(flakyOn(red))))
-	// The one there before, crew ci-summary's as crew comments, and crew's own.
+	// The one there before, the one recorded as crew comments, and crew's own.
 	if words, want := ciWordsByHead(recordsAfter(t, task, 0))[red], (CIWords{false, true, false}); !slices.Equal(words, want) {
 		t.Errorf("the causes on record are %v, want %v", words, want)
 	}
@@ -646,7 +646,7 @@ func TestCheckCIExplained(t *testing.T) {
 }
 
 // The CI comment crew posts is laid out and worded as templates/ci-comment.md,
-// which an agent fills in for crew ci-summary, has it.
+// which describes it for the reader, has it.
 func TestCICommentFollowsItsTemplate(t *testing.T) {
 	file, err := os.ReadFile("../../templates/ci-comment.md")
 	if err != nil {

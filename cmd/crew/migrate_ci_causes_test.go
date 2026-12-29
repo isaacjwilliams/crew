@@ -133,7 +133,7 @@ func TestMigrateCICausesAfterARunCutShort(t *testing.T) {
 }
 
 // lineWords is the word each of the task's rounds' CI lines gives on its
-// head, as crew ci-summary marked them before it recorded the words: true
+// head, as an older crew marked them before it recorded the words: true
 // unless the line says the branch didn't cause it.
 func lineWords(task Task) map[string]bool {
 	words := map[string]bool{}

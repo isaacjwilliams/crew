@@ -1,8 +1,6 @@
 <!-- Why CI was red on a worker's PR, and what was done about it.
      - One comment for each commit a review round's "CI failed on <sha>" line reports.
      - crew writes it once that line is settled: CI is green again, or it's waiting on a person.
-       Anyone else posts one with `crew ci-summary <task> <sha> <file>`, adding `--not-the-branch`
-       before <task> when the branch didn't cause it.
      - Leave out this comment and the <…> placeholders. Keep each part to a sentence or two.
      - It's for the user's collaborators too: never mention the ledger, tasks, review rounds or agents.
 

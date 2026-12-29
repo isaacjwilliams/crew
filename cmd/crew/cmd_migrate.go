@@ -78,7 +78,7 @@ crew upgrade runs it`,
 // project has had its turn.
 //
 // Format 12 records the worker's word on red CI that a round's CI line gives,
-// marked as crew ci-summary --not-the-branch marked it (migrateCICauses). It
+// marked as an older crew marked it (migrateCICauses). It
 // leaves the lines as they are.
 //
 // Format 13 puts each task in flight on the step of the worker state machine

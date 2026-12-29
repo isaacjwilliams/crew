@@ -388,9 +388,9 @@ task a security review recorded (crew
 record-security-review); a branch that touches
 SENSITIVE_PATHS makes it high risk. The evidence
 repo must have every file published. It then writes
-the PR body recorded (crew pr-body), with the
-Evidence list from the evidence, or alone when the
-project's PR_CONVENTIONS is repo. Mark a spike done
+the PR body recorded from the worker's return, with
+the Evidence list from the evidence, or alone when
+the project's PR_CONVENTIONS is repo. Mark a spike done
 once its conclusion is recorded (crew conclude)
 (used by workers)`,
 	})
@@ -729,12 +729,8 @@ type prBodyEdit struct {
 func prBodyFor(p *Project, t Task, records []Record, unread unreadWork) (prBodyEdit, error) {
 	body, ok := handOverBody(unread, p, t, records)
 	if !ok {
-		how := "write it from templates/pr-body.md, all but its Evidence, which crew hand-over adds"
-		if p.FollowsRepoPRConventions() {
-			how = "write it the way the repo's own PRs are written"
-		}
 		return prBodyEdit{}, refuse("RefusedNoText", worker.HandingOver.RefusedNoText,
-			"no PR body recorded", fmt.Sprintf(": %s, and record it with crew pr-body %s <file>, then hand over again", how, t.ID()))
+			"no PR body recorded", fmt.Sprintf(": crew drive %s has its worker write it, then hands over", t.ID()))
 	}
 	return prBodyEdit{p, t.PR(), body}, nil
 }

@@ -171,6 +171,12 @@ func prTask(t *testing.T) (testCrew, Task, string) {
 	return f, task, sha
 }
 
+// recordPRBody records text as the body of the task's PR, as a worker wrote it.
+func recordPRBody(t *testing.T, task Task, text string) {
+	t.Helper()
+	add(t, task, Record{Payload: &PRBody{Text: text}})
+}
+
 // recordAllEvidence records evidence on sha for each of evidenceCrew's three
 // criteria: the third, a user check, as not run.
 func recordAllEvidence(t *testing.T, task Task, sha, shows string) {
@@ -217,9 +223,7 @@ func TestHandOverWritesThePRBodyFromTheRecords(t *testing.T) {
 	if err := cmdUserCheck(f.Crew, []string{testTask, "3", "Only the user can judge the look."}); err != nil {
 		t.Fatal(err)
 	}
-	if err := cmdPRBody(f.Crew, []string{testTask, bodyFile(t, "Adds paging.\n")}); err != nil {
-		t.Fatal(err)
-	}
+	recordPRBody(t, task, "Adds paging.\n")
 	wantBody := func() string {
 		t.Helper()
 		records, err := task.Records()
@@ -256,9 +260,9 @@ func TestHandOverWritesThePRBodyFromTheRecords(t *testing.T) {
 	}
 }
 
-// A pr_body record crew pr-body wrote before the cutover reads as it did: hand-over
-// writes its text to the PR, under the attribution line, and adds the Evidence list
-// unless the project follows its repo's own PR conventions.
+// A pr_body record written before the cutover reads as it did: hand-over writes its
+// text to the PR, under the attribution line, and adds the Evidence list unless the
+// project follows its repo's own PR conventions.
 func TestHandOverWritesAPRBodyRecordedBeforeTheCutover(t *testing.T) {
 	for convention, list := range map[string]func(sha string) string{
 		"crew": func(sha string) string {
@@ -300,9 +304,7 @@ func handOverReady(t *testing.T) (testCrew, Task) {
 	if err := cmdUserCheck(f.Crew, []string{testTask, "3", "Only the user can judge the look."}); err != nil {
 		t.Fatal(err)
 	}
-	if err := cmdPRBody(f.Crew, []string{testTask, bodyFile(t, "Adds paging.\n")}); err != nil {
-		t.Fatal(err)
-	}
+	recordPRBody(t, task, "Adds paging.\n")
 	recordAllEvidence(t, task, sha, "go test ./...: ok")
 	return f, task
 }
@@ -376,9 +378,7 @@ func TestHandOverChecksAgainOnceThePRBodyIsWritten(t *testing.T) {
 		{"its body recorded again", func(t *testing.T, f testCrew, task Task) {
 			other := f.another()
 			defer other.unlock()
-			if err := cmdPRBody(other, []string{testTask, bodyFile(t, "Adds paging, faster.\n")}); err != nil {
-				t.Error(err)
-			}
+			recordPRBody(t, task, "Adds paging, faster.\n")
 		}, "the task's PR or its body changed while crew hand-over wrote it: hand over again", Working},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -468,9 +468,7 @@ func TestHandOverRefusesWhenThePRBodyCantBeWritten(t *testing.T) {
 	if err := cmdUserCheck(f.Crew, []string{testTask, "3", "Only the user can judge the look."}); err != nil {
 		t.Fatal(err)
 	}
-	if err := cmdPRBody(f.Crew, []string{testTask, bodyFile(t, "Adds paging.\n")}); err != nil {
-		t.Fatal(err)
-	}
+	recordPRBody(t, task, "Adds paging.\n")
 	recordAllEvidence(t, task, sha, "go test ./...: ok")
 	f.fakes.gh.NoEdits = true
 	err := cmdHandOver(f.Crew, []string{testTask})
@@ -494,7 +492,7 @@ func TestHandOverRefusesAPRWithNoBodyRecorded(t *testing.T) {
 	recordAllEvidence(t, task, sha, "go test ./...: ok")
 	before := f.fakes.gh.PRs[0].Body
 	err := cmdHandOver(f.Crew, []string{testTask})
-	want := "no PR body recorded: write it from templates/pr-body.md, all but its Evidence, which crew hand-over adds, and record it with crew pr-body 001-task <file>, then hand over again"
+	want := "no PR body recorded: crew drive 001-task has its worker write it, then hands over"
 	if err == nil || err.Error() != want {
 		t.Errorf("hand-over with no PR body recorded = %v, want %q", err, want)
 	}
@@ -662,16 +660,10 @@ func TestHandOverRefusesTheSameUnderEitherPRConvention(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	recordBody := func(t *testing.T, f testCrew) {
-		t.Helper()
-		if err := cmdPRBody(f.Crew, []string{testTask, bodyFile(t, "Adds paging.\n")}); err != nil {
-			t.Fatal(err)
-		}
-	}
 	ready := func(t *testing.T, f testCrew, task Task, sha string) {
 		t.Helper()
 		userCheck(t, f)
-		recordBody(t, f)
+		recordPRBody(t, task, "Adds paging.\n")
 		recordAllEvidence(t, task, sha, "go test ./...: ok")
 	}
 	set := func(t *testing.T, task Task, key, value string) {
@@ -686,10 +678,10 @@ func TestHandOverRefusesTheSameUnderEitherPRConvention(t *testing.T) {
 	}{
 		{"no evidence recorded", "no evidence recorded for acceptance criteria", func(t *testing.T, f testCrew, task Task, sha string) {
 			userCheck(t, f)
-			recordBody(t, f)
+			recordPRBody(t, task, "Adds paging.\n")
 		}},
 		{"evidence recorded as not run", "is recorded as not run", func(t *testing.T, f testCrew, task Task, sha string) {
-			recordBody(t, f)
+			recordPRBody(t, task, "Adds paging.\n")
 			recordAllEvidence(t, task, sha, "go test ./...: ok")
 		}},
 		{"evidence on other work", "ran on other work than the branch has now", func(t *testing.T, f testCrew, task Task, sha string) {
@@ -759,9 +751,7 @@ func TestHandOverWritesTheBodyInTheRepoShapeUnderRepoConventions(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := "## What\n\nAdds paging.\n\n## Evidence\n\n- `go test ./...` passes.\n\nCloses #12\n\n"
-	if err := cmdPRBody(f.Crew, []string{testTask, bodyFile(t, body)}); err != nil {
-		t.Fatal(err)
-	}
+	recordPRBody(t, task, body)
 	recordAllEvidence(t, task, sha, "go test ./...: ok")
 	if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
 		t.Fatalf("hand-over: %v", err)
@@ -777,25 +767,6 @@ func TestHandOverWritesTheBodyInTheRepoShapeUnderRepoConventions(t *testing.T) {
 	want, _ := prBody(p, task, records)
 	if got := f.fakes.gh.PRs[0].Body; got != want {
 		t.Errorf("PR body after hand-over = %q, want %q", got, want)
-	}
-}
-
-// With no body recorded, where the repo's own PR conventions hold, hand-over
-// says to write it that way, not from crew's template.
-func TestHandOverRefusesAPRWithNoBodyRecordedUnderRepoConventions(t *testing.T) {
-	f, task, sha := prTask(t)
-	f.setting(t, "PR_CONVENTIONS=repo")
-	if err := cmdUserCheck(f.Crew, []string{testTask, "3", "Only the user can judge the look."}); err != nil {
-		t.Fatal(err)
-	}
-	recordAllEvidence(t, task, sha, "go test ./...: ok")
-	err := cmdHandOver(f.Crew, []string{testTask})
-	want := "no PR body recorded: write it the way the repo's own PRs are written, and record it with crew pr-body 001-task <file>, then hand over again"
-	if err == nil || err.Error() != want {
-		t.Errorf("hand-over with no PR body recorded = %v, want %q", err, want)
-	}
-	if st := task.Status(); st == PROpen {
-		t.Error("hand-over with no PR body recorded set pr-open")
 	}
 }
 
