@@ -151,7 +151,6 @@ func (c *Crew) tickProjects(scope string, gitHubAnswers bool, news *tickNews) {
 			}
 			tasks = append(tasks, t)
 		}
-		c.tickFault(p, tasks, news)
 		// What only records goes first, and goes on whatever the listing says. So do the
 		// drivers, which start on what was just recorded, and why a task's move to its base
 		// waits. A delivered task's driver waits for its cleanup (tickDelivered), unless there
@@ -165,6 +164,8 @@ func (c *Crew) tickProjects(scope string, gitHubAnswers bool, news *tickNews) {
 				c.tickDriver(p, idx, t)
 			}
 		}
+		// It may wait for an origin that never answers, so the drivers start first.
+		c.tickFault(p, tasks, news)
 		if listErr != nil {
 			news.heldBack(name, "crew tick sent goal leads nothing, cleaned up no worktree and closed no goal, since crew %v", listErr)
 			continue
