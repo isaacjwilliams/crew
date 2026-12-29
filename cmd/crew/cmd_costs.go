@@ -87,7 +87,8 @@ share of all spend, and its median per task
 over the tasks that finished then. Reads this
 machine's Claude Code transcripts, for every
 project, or only P's, with how much spend
-that's no one project's it left out`,
+that's no one project's it left out. Claude Code
+deletes old transcripts (cleanupPeriodDays)`,
 	})
 }
 

@@ -44,7 +44,9 @@ start the drivers of tasks with a step to take,
 clean up merged tasks and done spikes, send goal
 leads what's new, close finished goals, dispatch
 running goals' ready tasks and those whose
-go-ahead is met (run by a timer)`,
+go-ahead is met. crew host up runs it every 3
+minutes; its log is journalctl --user -u crew-tick,
+or logs/crew-tick.log on a Mac`,
 	})
 }
 

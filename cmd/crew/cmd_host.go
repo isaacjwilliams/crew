@@ -429,7 +429,7 @@ func cmdSetup(c *Crew, args []string) error {
 	fmt.Print(`  With ~/.local/bin on your PATH, run lead. The first time, it asks you to
   trust its folder. Once it has answered your first message, it offers to add
   your first repo.
-  See SETUP.md for the full walkthrough.
+  SETUP.md has the rest of setup.
 `)
 	return nil
 }
