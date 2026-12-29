@@ -70,6 +70,20 @@ func (d driver) checkNewBody(records []Record, text string) error {
 	return p.checkPRBody(newPRBody, text)
 }
 
+// checkPRBody refuses text as the body of one of the project's PRs when it has an
+// Evidence section of its own. That would stay beside crew's list, and go stale as
+// the evidence changes. Where the repo's conventions hold, crew adds no list, and
+// the body is the worker's to shape. name is what the refusal calls the text.
+func (p *Project) checkPRBody(name, text string) error {
+	if p.FollowsRepoPRConventions() {
+		return nil
+	}
+	if hasHeading(text, evidenceHeading) {
+		return fmt.Errorf("%s has an %s section of its own: leave it out, since crew hand-over adds the Evidence list from the recorded evidence", name, evidenceHeading)
+	}
+	return nil
+}
+
 // checkNewBodyFits checks that GitHub would take the PR's body as the next hand-over would
 // write it from got, the return of the call that ended. It goes by what the return puts on
 // record, its evidence say, so got has to have passed every other check.

@@ -3542,17 +3542,16 @@ echo OPEN >"$HOME/gh-pr-state"
 crew set "$PS" status abandoned   # its PR is #12 too, so its CI would go red with theirs
 ci_round() { ci "$1" test:FAILURE; setstate "done" null; crew tick 2>/dev/null; }   # head: CI goes red on it, and a tick acts
 # Sends the worker its CI round, and answers it: records whether its branch caused the red CI on
-# the head (not with --not-the-branch), as its driver does, ticks the line, and hands the PR over.
-answer_ci() {  # task short-sha [--not-the-branch]
-  local f caused=true; f=$(crew path "$1"); setstate "done" null; resume_worker "$f" >/dev/null 2>&1
-  [[ ${3:-} == --not-the-branch ]] && caused=false
-  record_as "$f" "crew drive" ci_cause "$(jq -nc --arg head "$2" --argjson caused "$caused" '{head: $head, branch_caused: $caused}')"
+# the head, as its driver does, ticks the line, and hands the PR over.
+answer_ci() {  # task short-sha [branch_caused: true or false]
+  local f; f=$(crew path "$1"); setstate "done" null; resume_worker "$f" >/dev/null 2>&1
+  record_as "$f" "crew drive" ci_cause "$(jq -nc --arg head "$2" --argjson caused "${3:-true}" '{head: $head, branch_caused: $caused}')"
   sed -i "s/^- \[ \] CI failed on $2:/- [x] CI failed on $2:/" "$f"; hand_over "$1"
 }
 CO=$(pr_task "Red CI outside the branch"); TCO=$(basename "$CO" .md); hand_over "$CO"
-o1=$(ci_round 1111aaaffff0); answer_ci "$CO" 1111aaa --not-the-branch
-o2=$(ci_round 2222bbbffff0); answer_ci "$CO" 2222bbb --not-the-branch
-o3=$(ci_round 3333cccffff0); answer_ci "$CO" 3333ccc --not-the-branch
+o1=$(ci_round 1111aaaffff0); answer_ci "$CO" 1111aaa false
+o2=$(ci_round 2222bbbffff0); answer_ci "$CO" 2222bbb false
+o3=$(ci_round 3333cccffff0); answer_ci "$CO" 3333ccc false
 check "three red heads the worker hands back as not its branch's each get a round and no question, and leave the task pr-open" '[[ $o1 == *"$TCO: CI round 1 recorded: red on 1111aaa"* && $o2 == *"$TCO: CI round 2 recorded: red on 2222bbb"* && $o3 == *"$TCO: CI round 3 recorded: red on 3333ccc"* && $o3 != *"for you"* && $(crew get "$CO" status) == pr-open ]] && ! grep -q "CI is still red" "$CO"'
 o4=$(setstate "done" null; crew tick 2>/dev/null); o5=$(crew tick 2>/dev/null)
 check "a handed-back red head still gets exactly one round across repeated ticks" '[[ $o4 != *"$TCO"* && $o5 != *"$TCO"* && $(crew get "$CO" review_rounds) == 3 && $(grep -c "^- \[.\] CI failed on 3333ccc" "$CO") == 1 && $(crew get "$CO" status) == pr-open ]]'
@@ -3565,7 +3564,7 @@ check "three red heads the branch caused: the third is a question for the user, 
 crew set "$CB" status abandoned
 CM=$(pr_task "Red CI from both"); TCM=$(basename "$CM" .md); hand_over "$CM"
 ci_round 7777aaaffff0 >/dev/null; answer_ci "$CM" 7777aaa
-ci_round 8888bbbffff0 >/dev/null; answer_ci "$CM" 8888bbb --not-the-branch
+ci_round 8888bbbffff0 >/dev/null; answer_ci "$CM" 8888bbb false
 ci_round 9999cccffff0 >/dev/null; answer_ci "$CM" 9999ccc
 out=$(ci_round 0000dddffff0)
 check "branch caused, handed back, branch caused: a new red head is a question, after 2 CI rounds" '[[ $out == *"$TCM: CI still red after 2 CI rounds the branch caused, for you"* && $(crew get "$CM" status) == pr-open && $(crew get "$CM" review_rounds) == 3 ]] && [[ $(section "$CM" "## Open questions") == *"- [ ] CI is still red on 0000ddd after 2 CI rounds the branch caused (MAX_CI_FIXES=2): test."* ]]'

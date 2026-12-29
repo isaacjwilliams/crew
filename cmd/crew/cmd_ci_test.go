@@ -44,25 +44,6 @@ func TestRollup(t *testing.T) {
 	}
 }
 
-// wordsOnRedCI is the worker's latest word on each head the task's records
-// report red CI on, in a round or a question: true when it said its branch
-// caused it. It fails the test for a word on a head no record reports.
-func wordsOnRedCI(t *testing.T, task Task) map[string]bool {
-	t.Helper()
-	records, err := task.Records()
-	if err != nil {
-		t.Fatal(err)
-	}
-	words := map[string]bool{}
-	for head, w := range ciWordsByHead(records) {
-		if !ciReported(records, head) {
-			t.Errorf("the records hold a word on %s, and report no red CI on it", head)
-		}
-		words[head], _ = w.latest()
-	}
-	return words
-}
-
 // crew ci-fix counts from the latest word on each head, on records written before
 // the cutover, on heads rounds sent and on one only the question past
 // MAX_CI_FIXES names: a round whose red CI the branch didn't cause doesn't count,

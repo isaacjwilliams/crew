@@ -78,20 +78,6 @@ func riskSection(text string) int {
 	return len(text)
 }
 
-// checkPRBody refuses text as the body of one of the project's PRs when it has an
-// Evidence section of its own. That would stay beside crew's list, and go stale as
-// the evidence changes. Where the repo's conventions hold, crew adds no list, and
-// the body is the worker's to shape. name is what the refusal calls the text.
-func (p *Project) checkPRBody(name, text string) error {
-	if p.FollowsRepoPRConventions() {
-		return nil
-	}
-	if hasHeading(text, evidenceHeading) {
-		return fail("%s has an %s section of its own: leave it out, since crew hand-over adds the Evidence list from the recorded evidence", name, evidenceHeading)
-	}
-	return nil
-}
-
 // prBodyRecord is the newest PR body recorded through crew, if there is one.
 func prBodyRecord(records []Record) (Record, bool) {
 	return newest(records, func(r Record) bool { return r.PRBody() != nil })

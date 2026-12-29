@@ -213,9 +213,3 @@ func nothingToDo(format string, a ...any) error {
 	fmt.Printf("nothing to do: "+format+"\n", a...)
 	return exitQuietly(3)
 }
-
-// ciSummaryMarker tags the PR comment on why CI was red on head, so the driver can
-// find it again. Comments on open PRs hold the tag, so it stays as it is.
-func ciSummaryMarker(head string) string {
-	return fmt.Sprintf("<!-- crew ci-summary: %s -->", head)
-}

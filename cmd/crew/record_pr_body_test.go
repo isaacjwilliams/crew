@@ -161,29 +161,3 @@ func TestPREvidenceListNamesNothingOfCrews(t *testing.T) {
 		}
 	}
 }
-
-// A PR body may not have an Evidence section of its own, since crew adds the list,
-// unless the project follows its repo's own PR conventions. A heading in a fenced
-// block is an example, not a section.
-func TestCheckPRBodyRefusesAnEvidenceSectionOfItsOwn(t *testing.T) {
-	const refusal = "the body has an ## Evidence section of its own: leave it out, since crew hand-over adds the Evidence list from the recorded evidence"
-	for _, c := range []struct {
-		name, convention, body, want string
-	}{
-		{"a section", "crew", "Adds paging.\n\n## Evidence \n\n1. It pages.\n", refusal},
-		{"with CRLF lines", "crew", "Adds paging.\r\n\r\n## Evidence\r\n1. It pages.\r\n", refusal},
-		{"a fenced heading", "crew", "Adds paging.\n\n```\n## Evidence\n```\n", ""},
-		{"under repo conventions", "repo", "Adds paging.\n\n## Evidence\n\n- It passes.\n", ""},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			p := &Project{Settings: map[string]string{"PR_CONVENTIONS": c.convention}}
-			got := ""
-			if err := p.checkPRBody("the body", c.body); err != nil {
-				got = err.Error()
-			}
-			if got != c.want {
-				t.Errorf("checkPRBody = %q, want %q", got, c.want)
-			}
-		})
-	}
-}

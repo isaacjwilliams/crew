@@ -167,8 +167,9 @@ func TestAnEvidenceRunGivesNoNewBodyBeforeThePR(t *testing.T) {
 }
 
 // A new body has to change the one on record, and leave out an Evidence section of
-// its own. The tier may have changed since the call was told of it, so crew takes a
-// body that gives the old one. A project that follows its repo's PR conventions has no tier in its PRs,
+// its own; a heading in a fenced block is an example, not a section. The tier may
+// have changed since the call was told of it, so crew takes a body that gives the
+// old one. A project that follows its repo's PR conventions has no tier in its PRs,
 // and may have an Evidence section of its own.
 func TestCheckNewBody(t *testing.T) {
 	const (
@@ -190,6 +191,8 @@ func TestCheckNewBody(t *testing.T) {
 		"blank":                                        {"crew", withRisk, " \n", blank},
 		"the one on record, but for crew's line":       {"crew", PRBody{Text: bodyOnRecord}, attributed(bodyOnRecord), same},
 		"an Evidence section":                          {"crew", withRisk, lowRisk + evidence, "the PR's new body (pr_body) has an ## Evidence section of its own: leave it out, since crew hand-over adds the Evidence list from the recorded evidence"},
+		"an Evidence section, with CRLF lines":         {"crew", withRisk, strings.ReplaceAll(lowRisk+evidence, "\n", "\r\n"), "the PR's new body (pr_body) has an ## Evidence section of its own: leave it out, since crew hand-over adds the Evidence list from the recorded evidence"},
+		"an Evidence heading in a fenced block":        {"crew", withRisk, lowRisk + "\n\n```\n## Evidence\n```", ""},
 		"the repo's conventions":                       {"repo", PRBody{Text: bodyOnRecord}, newBody + evidence, ""},
 		"the repo's conventions, blank":                {"repo", PRBody{Text: bodyOnRecord}, " \n", blank},
 		"the repo's conventions, the one on record":    {"repo", PRBody{Text: bodyOnRecord}, bodyOnRecord, same},

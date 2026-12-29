@@ -376,8 +376,6 @@ func TestHandOverChecksAgainOnceThePRBodyIsWritten(t *testing.T) {
 			}
 		}, "the task became 'needs-input' while crew hand-over wrote its PR body, so it wasn't handed over: find out why it changed before you hand over again", NeedsInput},
 		{"its body recorded again", func(t *testing.T, f testCrew, task Task) {
-			other := f.another()
-			defer other.unlock()
 			recordPRBody(t, task, "Adds paging, faster.\n")
 		}, "the task's PR or its body changed while crew hand-over wrote it: hand over again", Working},
 	} {
