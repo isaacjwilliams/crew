@@ -108,8 +108,8 @@ func (c *Crew) checkSetup() error {
 	for _, f := range agents {
 		d.check(strings.TrimSuffix(filepath.Base(f), ".md"), isFile(filepath.Join(installedAgents(), filepath.Base(f))), "run crew install")
 	}
-	// Your shell finds crew and lead through these links, and so do the workers
-	// of a Claude Code daemon started from your shell.
+	// Your shell finds crew and lead through these links. A session crew starts
+	// gets this home's bin/ on its PATH without them (claudeEnv).
 	fmt.Println("Commands")
 	bin := filepath.Join(home, ".local/bin")
 	for _, name := range linkedCommands {
