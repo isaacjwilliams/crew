@@ -240,8 +240,10 @@ func (c *Crew) warmStatuses() {
 	wg.Wait()
 }
 
-// sameVersion says whether a file is as it was. crew only ever adds to a records
-// file, or puts another in its place.
+// sameVersion says whether a file looks as it did: the same file, of the same size, last
+// changed at the same time. That's enough for a records file, since crew only ever adds to
+// one or puts another in its place. A file that may be edited in place needs more
+// (fileRead.holds).
 func sameVersion(was, is os.FileInfo) bool {
 	return os.SameFile(was, is) && was.Size() == is.Size() && was.ModTime().Equal(is.ModTime())
 }

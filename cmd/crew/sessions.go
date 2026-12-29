@@ -171,8 +171,14 @@ func turnEnded(path string) bool {
 		if json.Unmarshal(line, &e) != nil {
 			return false
 		}
-		ended = e.Subtype == "turn_duration"
-		return !ended && e.Type != "user" && e.Type != "assistant"
+		switch {
+		case e.Subtype == "turn_duration":
+			ended = true
+			return false
+		case e.Type == "user" || e.Type == "assistant":
+			return false
+		}
+		return true
 	})
 	return err == nil && ended
 }
@@ -190,9 +196,9 @@ func linesFromEnd(path string, f func(line []byte) bool) error {
 		return err
 	}
 	var rest []byte // what was read and not yet given to f: the end of a line, or more
-	size := int64(64 << 10)
-	for start := info.Size(); start > 0; size *= 2 {
-		piece := make([]byte, min(size, start))
+	pieceSize := int64(64 << 10)
+	for start := info.Size(); start > 0; pieceSize *= 2 {
+		piece := make([]byte, min(pieceSize, start))
 		start -= int64(len(piece))
 		if _, err := file.ReadAt(piece, start); err != nil {
 			return err

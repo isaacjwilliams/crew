@@ -76,9 +76,9 @@ type statusFeed struct {
 // the branches for every project it holds in full: with othersInFull, that's
 // all of them. Each read and build asks which projects those are, as they may
 // change while the view is open. The view builds a report and reads the rest at once,
-// so each has looks at the ledger of its own.
+// so each has snapshots of its own.
 func feedOf(c *Crew, scope string, o others, doneToo bool) statusFeed {
-	forReport, forSessions, forBranches, forPRs := c.looks(), c.looks(), c.looks(), c.looks()
+	forReport, forSessions, forBranches, forPRs := c.snapshots(), c.snapshots(), c.snapshots(), c.snapshots()
 	readFor := func() []string {
 		if o == othersInFull {
 			return c.projects("")

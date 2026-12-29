@@ -18,9 +18,12 @@ import (
 	"time"
 )
 
+// A Doc is a ledger file. Code that crew status may run makes one with Crew.doc, or with
+// Doc.other from a Doc it has, so that it reads through the same snapshot. Elsewhere there
+// is none to pass on, and Doc{Path: path} does.
 type Doc struct {
 	Path     string
-	snapshot *ledgerSnapshot // the look at the ledger it was found in, if any
+	snapshot *ledgerSnapshot // what it reads through, if anything
 }
 
 // doc is the ledger file at path, read as c reads the ledger.
