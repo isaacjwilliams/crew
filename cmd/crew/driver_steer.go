@@ -402,6 +402,7 @@ func (d *driver) pickUpNow(p taskPlace) (taskPlace, error) {
 	err := d.pickUp(p)
 	if w, waits := onlyWaits(err); waits {
 		d.waitsOn = w.on
+		d.keepStepTry(w)
 	} else if err != nil {
 		return p, fail("%s isn't held, and the next driver tries again: %v", d.task.ID(), err)
 	}

@@ -949,6 +949,9 @@ func TestAStopTakesTheReturnOfACallThatWasDone(t *testing.T) {
 			wantSaid(t, f.steerNow(task, a, doStop), c.reply(task)+endedLeft(t, task))
 			wantMade(t, callsMade(t, task, a), []made{{"a", c.ended, told(step)}})
 			wantMoves(t, task, c.moves...)
+			if c.work != nil {
+				f.wantRow(t, "waits on origin")
+			}
 		})
 	}
 }
