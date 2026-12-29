@@ -1,0 +1,155 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
+)
+
+// openView is project p's live view on the ledger c is on, once it has built a report.
+// shows builds the next one, and is what it says.
+func openView(t *testing.T, c *Crew) (shows func() string) {
+	t.Helper()
+	feed := feedOf(c, "p", othersInFull, false)
+	shows = func() string {
+		t.Helper()
+		r, err := feed.build(statusReads{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return plainText(r)
+	}
+	shows()
+	return shows
+}
+
+// viewLedger is a home whose live view can build a report, with a goal in project p, a
+// task that's ready and one that waits for GitHub.
+func viewLedger(t *testing.T) (testCrew, Task) {
+	t.Helper()
+	f, task, _ := waitsToHandOver(t)
+	writeFile(t, f.Crew, "---\nid: 001-launch\nstatus: running\n---\n# launch\n", "projects", "p", "goals", "001-launch.md")
+	reportTask(t, f.Crew, "p", "002-next", false, "status: ready", "base: main")
+	return f, task
+}
+
+// settled makes every file of the ledger look long unchanged, as most of a real one's are.
+func settled(t *testing.T, c *Crew) {
+	t.Helper()
+	old := time.Now().Add(-time.Hour)
+	err := filepath.WalkDir(c.path("projects"), func(p string, _ os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		return os.Chtimes(p, old, old)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Whatever another process changes, the next report of a view that's open shows.
+func TestAnOpenViewShowsWhatChanged(t *testing.T) {
+	next := []string{"projects", "p", "tasks", "002-next.md"}
+	for name, tc := range map[string]struct {
+		change func(t *testing.T, f testCrew, waiting Task)
+		want   string // what the view then says, and didn't before
+	}{
+		"a task's front matter, edited in place": {func(t *testing.T, f testCrew, _ Task) {
+			writeFile(t, f.Crew, "---\nid: 002-next\nstatus: working\nbase: main\n---\n# 002-next\n", next...)
+		}, "002-next working"},
+		"a task's file, replaced": {func(t *testing.T, f testCrew, _ Task) {
+			writeFile(t, f.Crew, "---\nid: 002-next\nstatus: working\nbase: main\n---\n# 002-next\n", "new.md")
+			if err := os.Rename(f.path("new.md"), f.path(next...)); err != nil {
+				t.Fatal(err)
+			}
+		}, "002-next working"},
+		"a task's records": {func(t *testing.T, f testCrew, _ Task) {
+			opened(t, Task{Doc{f.path(next...)}}, Question{Kind: QuestionWorker, Asker: "worker", For: "user", Text: "Which way?"})
+		}, "1 open question(s)"},
+		"a task added": {func(t *testing.T, f testCrew, _ Task) {
+			reportTask(t, f.Crew, "p", "003-new", false, "status: ready", "base: main")
+		}, "003-new ready"},
+		"a goal": {func(t *testing.T, f testCrew, _ Task) {
+			writeFile(t, f.Crew, "---\nid: 002-grow\nstatus: running\n---\n# grow\n", "projects", "p", "goals", "002-grow.md")
+		}, "goal 002-grow running"},
+		"a proposal": {func(t *testing.T, f testCrew, _ Task) {
+			writeFile(t, f.Crew, "---\nstatus: open\n---\n# An idea\n", "projects", "p", "proposals", "an-idea.md")
+		}, "open proposals in p: 1"},
+		"a memory suggestion": {func(t *testing.T, f testCrew, _ Task) {
+			suggestFact(t, f.Crew, "p", "A fact.")
+		}, "memory suggestions in p: 1"},
+		"a pause": {func(t *testing.T, f testCrew, _ Task) {
+			pause(t, f, "p")
+		}, "paused"},
+		"a project's setting": {func(t *testing.T, f testCrew, _ Task) {
+			writeFile(t, f.Crew, "GOAL_MAX_IN_FLIGHT=77\n", "projects", "p", "project.env")
+		}, "0/77 in flight"},
+		"a project's ledger format": {func(t *testing.T, f testCrew, _ Task) {
+			if err := os.WriteFile(ledgerFormatPath(f.path("projects", "p")), []byte("1\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, "crew migrate"},
+		"a driver's last try": {func(t *testing.T, f testCrew, waiting Task) {
+			driver{Crew: f.Crew, task: waiting}.keepStepTry(originWait("origin is gone"))
+		}, "waits on origin"},
+		"a driver starting": {func(t *testing.T, f testCrew, waiting Task) {
+			f.moves(t, waiting, "dispatch", worker.Implementing{})
+			f.holdDriverLock(t, waiting)
+			f.startCall(t, waiting, "s", time.Now())
+		}, "call running"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, waiting := viewLedger(t)
+			settled(t, f.Crew)
+			shows := openView(t, f.Crew)
+			if before := words(shows()); strings.Contains(before, tc.want) {
+				t.Fatalf("before the change, the view already says %q:\n%s", tc.want, before)
+			}
+			tc.change(t, f, waiting)
+			if after := words(shows()); !strings.Contains(after, tc.want) {
+				t.Errorf("after the change, the view doesn't say %q:\n%s", tc.want, after)
+			}
+		})
+	}
+}
+
+func TestAnOpenViewDropsWhatIsGone(t *testing.T) {
+	f, waiting := viewLedger(t)
+	shows := openView(t, f.Crew)
+	if err := os.Remove(waiting.Path); err != nil {
+		t.Fatal(err)
+	}
+	if after := shows(); strings.Contains(after, waiting.ID()) {
+		t.Errorf("the view still shows a task whose file is gone:\n%s", after)
+	}
+}
+
+// Two edits of one size can come so close together that the file's time is the same after
+// both. The view has read the file between them, and shows the second.
+func TestAnOpenViewShowsAnEditThatLeavesTheFilesTimeAndSize(t *testing.T) {
+	f, _ := viewLedger(t)
+	p := f.path("projects", "p", "tasks", "002-next.md")
+	shows := openView(t, f.Crew)
+	read, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(strings.Replace(string(b), "ready", "draft", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(p, read.ModTime(), read.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if after := words(shows()); !strings.Contains(after, "1 draft(s)") {
+		t.Errorf("the view doesn't show the second edit:\n%s", after)
+	}
+}
