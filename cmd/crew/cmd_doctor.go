@@ -47,7 +47,8 @@ func init() {
 }
 
 // crew doctor [--with-agents]: dependencies, versions, trust and settings, whether each
-// project's origin, evidence repo and gh answer, and with --with-agents, the promises of the installed Claude Code (liveChecks).
+// project's origin, evidence repo and gh answer, and with --with-agents, the promises
+// of the installed Claude Code (liveChecks).
 func cmdDoctor(c *Crew, args []string) error {
 	const use = "crew doctor [--with-agents]"
 	var withAgents bool
@@ -235,16 +236,22 @@ func (c *Crew) checkSetup() error {
 // checkOutside checks that what the project's work goes through answers here: its origin,
 // its evidence repo when it has one, and gh. It changes nothing on any of them.
 func (d *doctor) checkOutside(p *Project) {
+	check := func(desc string, err error) {
+		var said string
+		if err != nil {
+			said = oneLine(err.Error())
+		}
+		d.check(p.Name+": "+desc, err == nil, said)
+	}
 	takes := func(name, remote string) {
-		err := takesPushes(p.Repo(), remote)
-		d.check(p.Name+": "+name+" answers a fetch and a dry run of a push (a rule or hook there can still refuse a real one)", err == nil, whyNot(err))
+		check(name+" answers a fetch and a dry run of a push (a rule or hook there can still refuse a real one)", takesPushes(p.Repo(), remote))
 	}
 	takes("origin", "origin")
 	if remote := p.EvidenceRepo(); remote != "" {
 		takes("the evidence repo", remote)
 	}
 	_, err := p.ghQuiet("api", "--silent", "repos/{owner}/{repo}")
-	d.check(p.Name+": gh reaches its repo", err == nil, whyNot(err))
+	check("gh reaches its repo", err)
 }
 
 // takesPushes fails, with what git said, unless the remote of dir's repo answers and lets
@@ -257,14 +264,6 @@ func takesPushes(dir, remote string) error {
 		return remoteError{said: whatGitSaid(string(out), err), err: err, answered: true}
 	}
 	return nil
-}
-
-// whyNot is a check's hint: what the failed call said, on one line.
-func whyNot(err error) string {
-	if err == nil {
-		return ""
-	}
-	return oneLine(err.Error())
 }
 
 // hookEndsWith: one of the settings file's hooks for event runs a command that

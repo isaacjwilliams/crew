@@ -22,19 +22,19 @@ import (
 // evidence repo, GitHub or CI. The driver keeps it on this machine, beside the
 // task's drive.log. Each half is zero once a try works.
 type lastTry struct {
-	Step stepTry // the work of the task's step
-	Push pushTry // bringing the branch level with origin
+	Step stepTry   // the work of the task's step
+	Push failedTry // bringing the branch level with origin
 }
 
 // A stepTry is a step's work that had to wait. It holds only while Since is still
 // the record the task stands at (taskPlace.standsSince).
 type stepTry struct {
-	Since   string
-	On, Why string
-	At      time.Time
+	Since, On string
+	failedTry
 }
 
-type pushTry struct {
+// A failedTry is what a try said when it failed, and when.
+type failedTry struct {
 	Why string
 	At  time.Time
 }
@@ -48,9 +48,10 @@ func (c *Crew) lastTry(t Task) (try lastTry, err error) {
 
 // keepTry changes what's kept of the driver's last tries.
 func (d driver) keepTry(change func(*lastTry)) {
-	was, err := d.lastTry(d.task)
-	try := was
-	if change(&try); err == nil && try == was {
+	try, err := d.lastTry(d.task)
+	was := try
+	change(&try)
+	if err == nil && try == was {
 		return
 	}
 	if err := keep(d.lastTryFile(d.task), try); err != nil {
@@ -65,7 +66,7 @@ func (d driver) keepStepTry(w wait) {
 	if slices.Contains([]string{forOrigin, forEvidenceRepo, forGitHub, forCI}, w.on) {
 		// A call that returned during the step moved where the task stands.
 		if p, err := d.current(); err == nil {
-			step = stepTry{Since: p.standsSince().ID, On: w.on, Why: w.why, At: time.Now()}
+			step = stepTry{p.standsSince().ID, w.on, failedTry{w.why, time.Now()}}
 		}
 	}
 	d.keepTry(func(try *lastTry) { try.Step = step })
@@ -74,9 +75,9 @@ func (d driver) keepStepTry(w wait) {
 // keepPushTry keeps what stopped the driver from bringing the branch level with
 // origin, or that nothing did.
 func (d driver) keepPushTry(err error) {
-	var push pushTry
+	var push failedTry
 	if err != nil {
-		push = pushTry{Why: err.Error(), At: time.Now()}
+		push = failedTry{err.Error(), time.Now()}
 	}
 	d.keepTry(func(try *lastTry) { try.Push = push })
 }
@@ -159,8 +160,11 @@ func (w localWork) String() string { return plural(w.commits, "commit") + " only
 // branches as last fetched. It's nothing for a spike, whose work stays off origin,
 // and for a branch that origin has deleted.
 func workOnlyHere(repo string, t Task, tip string) localWork {
+	if t.Kind() == KindSpike {
+		return localWork{}
+	}
 	_, there, err := tips(repo, t.Branch())
-	if err != nil || t.Kind() == KindSpike || deletedOnOrigin(t, there) {
+	if err != nil || deletedOnOrigin(t, there) {
 		return localWork{} // an error: the branch isn't here yet, most likely
 	}
 	out, err := git(repo, "log", "--format=%ct", tip, "--not", "--remotes=origin", "--")

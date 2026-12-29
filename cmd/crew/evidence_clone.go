@@ -143,12 +143,12 @@ func (t *evidenceTalk) fetch() error {
 		return err
 	}
 	if out, err := t.ask("fetch", "--quiet", "--prune", "origin"); err != nil {
-		return evidenceRepoWait(whatGitSaid(string(out), err))
+		return waitOn(forEvidenceRepo, out, err)
 	}
 	if out, err := t.ask("remote", "set-head", "origin", "--auto"); err == nil {
 		return nil
 	} else if unanswered(err) {
-		return evidenceRepoWait(whatGitSaid(string(out), err))
+		return waitOn(forEvidenceRepo, out, err)
 	}
 	if branches, _ := git(t.clone, "for-each-ref", "refs/remotes/origin"); branches == "" {
 		return nil
@@ -203,7 +203,7 @@ func (t *evidenceTalk) send() error {
 		switch {
 		case err == nil:
 		case !pushRejected(string(out)):
-			return evidenceRepoWait(whatGitSaid(string(out), err))
+			return waitOn(forEvidenceRepo, out, err)
 		default:
 			if err := t.fetch(); err != nil {
 				return err

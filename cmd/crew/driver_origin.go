@@ -41,6 +41,9 @@ func evidenceRepoWait(why string) wait { return wait{forEvidenceRepo, why} }
 // gitHubWait is originWait for what needs gh.
 func gitHubWait(why string) wait { return wait{forGitHub, why} }
 
+// waitOn is the wait on what a git or gh command needed when it failed, from its output.
+func waitOn(on string, out []byte, err error) wait { return wait{on, whatGitSaid(string(out), err)} }
+
 // faultsIn is what err holds besides waits: anything that isn't a wait is wrong
 // on this machine. It takes joined errors apart, but not one wrapped with %w, so
 // don't wrap a wait together with a fault that way.
@@ -448,7 +451,7 @@ func (d driver) pushCommit(wt, branch, commit, there string) error {
 		return err
 	}
 	// What git said is the reason, and forcePush writes that to said.
-	return originWait(whatGitSaid(said.String(), err))
+	return waitOn(forOrigin, said.Bytes(), err)
 }
 
 // fastForward moves the branch checked out in the worktree wt on to commit,
@@ -529,7 +532,7 @@ func (d driver) ghWithStdin(stdin string, args ...string) (string, error) {
 	cmd.Stderr = &said
 	out, err := p.tools.output(cmd, ghLimitOf(args))
 	if err != nil {
-		return "", gitHubWait(whatGitSaid(said.String(), err))
+		return "", waitOn(forGitHub, said.Bytes(), err)
 	}
 	return strings.TrimSpace(string(out)), nil
 }

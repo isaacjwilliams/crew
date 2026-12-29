@@ -94,7 +94,7 @@ func (d driver) handOver(step worker.HandingOver) error {
 			if marks {
 				var said bytes.Buffer
 				if err := p.markPRReady(edit.url, &said); err != nil {
-					return gitHubWait(whatGitSaid(said.String(), err))
+					return waitOn(forGitHub, said.Bytes(), err)
 				}
 			}
 			for _, line := range slices.Concat(judgingNews, news) {
@@ -106,7 +106,7 @@ func (d driver) handOver(step worker.HandingOver) error {
 		if edit != written {
 			var said bytes.Buffer
 			if err := p.editPRBody(edit.url, edit.body, &said); err != nil {
-				return gitHubWait(whatGitSaid(said.String(), err))
+				return waitOn(forGitHub, said.Bytes(), err)
 			}
 			written = edit
 		}

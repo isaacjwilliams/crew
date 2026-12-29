@@ -29,7 +29,7 @@ type originFault struct {
 
 // all is the whole of the fault, in a line's worth of words.
 func (f originFault) all() string {
-	return strings.Join(slices.DeleteFunc(append([]string{f.heldUp()}, f.Diverged...), func(s string) bool { return s == "" }), "; ")
+	return joinSaid(append([]string{f.heldUp()}, f.Diverged...), "; ")
 }
 
 // heldUp is the news of the tasks that are held up, empty when none is.
@@ -107,12 +107,12 @@ func (c *Crew) findFault(p *Project, tasks []Task) originFault {
 
 // heldUpBy says what has held t up for longer than faultBound, with the last try at it: a
 // wait, or work on its branch b that origin lacks. It's "" when nothing has.
-func (c *Crew) heldUpBy(t Task, b unpushed, originAnswers func() error) (how string, try pushTry) {
+func (c *Crew) heldUpBy(t Task, b unpushed, originAnswers func() error) (how string, try failedTry) {
 	if w := c.waitsOutside(t); w != (outsideWait{}) && time.Since(w.since) > faultBound {
-		return w.String(), pushTry{w.Why, w.At}
+		return w.String(), w.failedTry
 	}
 	if b.commits == 0 || time.Since(b.oldest) <= faultBound {
-		return "", pushTry{}
+		return "", failedTry{}
 	}
 	kept, err := c.lastTry(t)
 	switch {
@@ -122,11 +122,11 @@ func (c *Crew) heldUpBy(t Task, b unpushed, originAnswers func() error) (how str
 	// origin wouldn't take them now.
 	case b.callOpen:
 		if err := originAnswers(); err != nil {
-			try = pushTry{err.Error(), time.Now()}
+			try = failedTry{err.Error(), time.Now()}
 		}
 	}
-	if try == (pushTry{}) {
-		return "", pushTry{}
+	if try == (failedTry{}) {
+		return "", failedTry{}
 	}
 	return "has " + b.String() + " " + sinceWhen(b.oldest), try
 }
