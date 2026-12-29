@@ -161,13 +161,27 @@ func (s *Stepped) status(handedOver bool) Status {
 
 // stepStatus is what the task's records say of its status now.
 func (t Task) stepStatus() stepStatus {
-	s := stepStatuses.of(t)
+	s := t.recordedStatus()
 	if s.driven {
 		// Not kept with the rest: crew migrate changes it, and not the records.
 		if err := t.checkFormat(); err != nil {
 			return stepStatus{driven: true, status: Unknown, err: err}
 		}
 	}
+	return s
+}
+
+// recordedStatus is stepStatus whatever the format of the project's ledger. A report
+// asks for each task's several times, so its snapshot keeps it: asking stepStatuses
+// looks at the records file each time.
+func (t Task) recordedStatus() stepStatus {
+	if t.snapshot == nil {
+		return stepStatuses.of(t)
+	}
+	s, _ := t.snapshot.statuses.of(t.RecordsPath(), func() (stepStatus, error) {
+		s := stepStatuses.of(t)
+		return s, s.err
+	})
 	return s
 }
 

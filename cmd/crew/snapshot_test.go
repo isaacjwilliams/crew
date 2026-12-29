@@ -174,6 +174,22 @@ func TestAnOpenViewDoesntReadAnUnchangedFileAgain(t *testing.T) {
 	}
 }
 
+// A report asks for each task's status several times. It says one thing throughout, and
+// crew looks at the task's records once.
+func TestASnapshotKeepsTheStatusItFirstReads(t *testing.T) {
+	f, waiting := viewLedger(t)
+	next := f.snapshots()
+	report := Task{next().doc(waiting.Path)}
+	before := report.Status()
+	f.moves(t, waiting, moveHandedOver, worker.WithUser{})
+	if got := report.Status(); got != before {
+		t.Errorf("the task moved during the report, and its status went from %q to %q", before, got)
+	}
+	if got := (Task{next().doc(waiting.Path)}).Status(); got != PROpen {
+		t.Errorf("in the next report, status is %q; want %q", got, PROpen)
+	}
+}
+
 // A command or a driver acts on a file as it is by the time it needs a value, and what it
 // writes keeps another process's change, a view open in the same process or not.
 func TestActingOnATaskReadsItsFileAfresh(t *testing.T) {

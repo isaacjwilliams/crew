@@ -17,14 +17,14 @@ import (
 )
 
 // A ledgerSnapshot is what has been read so far, for one report say, of the ledger and of
-// the sessions that work on it. The step a task stands at isn't here: stepStatuses keeps
-// that for every command, since only crew writes records.
+// the sessions that work on it.
 type ledgerSnapshot struct {
 	listings    fileReads[[]string]          // the ledger files in a folder, whose time changes when one is added, removed or replaced
 	formats     fileReads[struct{}]          // that a project's ledger is in this crew's format: an error says it isn't, and isn't kept for the next
 	frontMatter fileReads[map[string]string] // a ledger file's
 	records     fileReads[[]Record]          // a records file's
 	limited     fileReads[bool]              // whether a records file names a usage limit
+	statuses    fileReads[stepStatus]        // what a records file says of its task's status
 	background  fileReads[backgroundWork]    // what a session's transcript says still runs
 }
 
@@ -49,6 +49,7 @@ func (s *ledgerSnapshot) next() *ledgerSnapshot {
 		frontMatter: s.frontMatter.next(),
 		records:     s.records.next(),
 		limited:     s.limited.next(),
+		statuses:    s.statuses.next(),
 		background:  s.background.next(),
 	}
 }
