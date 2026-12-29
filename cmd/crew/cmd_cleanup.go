@@ -100,6 +100,9 @@ func cmdCleanup(c *Crew, args []string) error {
 	return nil
 }
 
+// Removing a merged parent's branch is safe: stacked children hold its commits
+// and cut at their recorded base_sha.
+//
 // cleanUp stops a task's worker, ends what it left running in its worktree,
 // removes the worktree and any copies made for a review, and deletes the branch
 // of a task that delivered. It says why when it leaves the worktree. While a

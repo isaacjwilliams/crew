@@ -13,6 +13,8 @@ import (
 
 // The ledger: what crew and the agents write in the home. The rest of the home is
 // crew's own code and config, which comes from upstream.
+// Upstream tracks nothing there but projects/.gitkeep, so an upgrade never
+// conflicts with a home's ledger.
 var statePaths = []string{"projects", "reports"}
 
 // crewHome is the crew home: a clone of the crew repo, with crew's code, its

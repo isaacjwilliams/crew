@@ -27,6 +27,8 @@ func patchesOf(repo string, revs ...string) ([]Patch, error) {
 		return nil, fmt.Errorf("crew couldn't list the commits of %s: %w", strings.Join(revs, " "), err)
 	}
 	// With no lines of context, a change nearby leaves the fingerprint as it was.
+	// patch-id --verbatim needs git 2.39. An ID survives a rebase and changes with
+	// whitespace, and it must match across git upgrades.
 	changes, err := gitReading([]byte(commits+"\n"), repo, "diff-tree", "--stdin", "--root", "-p", "-U0", "--full-index", "--no-renames")
 	if err != nil {
 		return nil, fmt.Errorf("crew couldn't read what the commits of %s change: %w", strings.Join(revs, " "), err)

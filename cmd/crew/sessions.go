@@ -47,7 +47,8 @@ func (c *Crew) claude(args ...string) *exec.Cmd {
 // from inside one), with this home's bin/ first on PATH and without the
 // caller's CREW_PROJECT or CREW_LEAD_FINGERPRINT. A session's own project goes
 // in its settings instead (sessionSettings), and only crew lead sets a
-// fingerprint.
+// fingerprint. A settings env can't add to PATH: background sessions keep the
+// daemon's.
 func (c *Crew) claudeEnv(base []string) []string {
 	env := envWithout(base, "CLAUDECODE", "PATH", "CREW_PROJECT", "CREW_LEAD_FINGERPRINT")
 	return append(env, "PATH="+c.path("bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -69,7 +70,8 @@ func envWithout(env []string, names ...string) []string {
 // lists what crew can't read, the error is the caller's to handle: an empty
 // listing would read as nothing running. Each field is read on its own, as a
 // string or not at all, so a field whose type changes in a later Claude Code
-// loses only that field, not every entry.
+// loses only that field, not every entry. claude agents is a research preview,
+// so its states are crew's most fragile input.
 func (c *Crew) listAgents() (Agents, error) {
 	out, err := c.tools.output(c.claude("agents", "--json", "--all"), daemonLimit)
 	if err != nil {
@@ -715,7 +717,8 @@ func (c *Crew) closeSession(as Agents, session string) (open string) {
 
 // removeSession takes a session out of agent view, stopping it first if as
 // lists it open: `claude rm` isn't documented to end a process that's still
-// open. It fails only if the process won't close.
+// open. It fails only if the process won't close. Without a terminal, `claude
+// rm` asks nothing, and leaves the worktree.
 func (c *Crew) removeSession(as Agents, job string) bool {
 	a := as.find(job)
 	if a == nil {
@@ -1196,6 +1199,7 @@ func (c *Crew) launchWorker(p *Project, model, effort string) (launcher, error) 
 	if err != nil {
 		return launcher{}, err
 	}
+	// --autocompact overrides the user's window and holds across resumes.
 	l := c.newLauncher(p, "worker", "implementer", settings, "--permission-mode", p.Settings["WORKER_PERMISSION_MODE"],
 		"--autocompact", p.Settings["WORKER_AUTOCOMPACT_WINDOW"])
 	l.model, l.effort = model, effort

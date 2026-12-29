@@ -9,6 +9,9 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
+// Merged, never rebased: the user may have reviewed the branch's commits, so
+// they stay as they were.
+//
 // mergeBase is MergingBase's work, which makes no call: it merges the task's
 // base into its branch, as origin has them now, and pushes the result. The task
 // moves on to the hand-over, or to the call that settles what blocks the merge.

@@ -5,7 +5,11 @@ package main
 // approved by the user, in projects/<p>/memory.md. Agents suggest facts with
 // crew remember, as records beside memory-suggestions.md. The lead moves the
 // ones the user approves into memory.md and settles each with crew keep or crew
-// decline.
+// decline. Claude's auto memory can't do this: it's per repository, which the
+// lead runs outside, and nobody reviews it.
+//
+// A hook loads memory: a launch prompt may be ignored, and a system prompt goes
+// stale on resume.
 
 import (
 	"errors"
@@ -297,6 +301,7 @@ exits 0)`,
 func cmdMemory(c *Crew, args []string) error {
 	if len(args) == 1 && args[0] == "--hook" {
 		// A SessionStart hook: Claude Code adds what it prints to the session's context.
+		// It also fires for bg, resume, clear, compaction and fork, never subagents.
 		fmt.Print(c.sessionMemory(os.Getenv("CREW_PROJECT")))
 		return nil
 	}

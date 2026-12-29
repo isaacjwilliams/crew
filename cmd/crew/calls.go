@@ -68,7 +68,8 @@ var (
 	// claude agents, stop and rm, which ask the background-session daemon.
 	// claude starts the daemon when it isn't running, in the call's group, and
 	// ending the group would end the daemon and every session under it, so
-	// these and a launch are stopped alone.
+	// these and a launch are stopped alone. The daemon makes no model requests
+	// while idle (principle 10).
 	daemonLimit = limit{after: 30 * time.Second, stopAlone: true}
 	// claude --bg, which starts a session, and the daemon if it isn't running.
 	launchLimit = limit{after: time.Minute, stopAlone: true}

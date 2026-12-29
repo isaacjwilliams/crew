@@ -9,12 +9,11 @@ import (
 	"testing"
 )
 
-// These tests keep the shipped allow and deny rules to what ARCHITECTURE.md's
-// "Bash: no sandbox" says of them: no session approves a force push, or a
-// command that writes a file or runs a program, without the classifier or a
-// prompt. They match rules the way Claude Code's docs say it does
-// (https://code.claude.com/docs/en/permissions), an assumption ARCHITECTURE.md
-// lists under "Assumptions about outside tools".
+// These tests keep the shipped allow and deny rules safe: no session approves a
+// force push, or a command that writes a file or runs a program, without the
+// classifier or a prompt. They match rules the way Claude Code's docs say it does
+// (https://code.claude.com/docs/en/permissions). If it comes to match more
+// loosely, a shipped rule may approve what these tests say none does.
 
 // The permission rules each kind of session crew starts is launched with, as
 // crew builds them from the shipped files.
@@ -119,7 +118,7 @@ func subcommands(line string) []string {
 // rules, when every subcommand matches one; else "no rule", which goes to the
 // classifier in auto mode and is denied where nobody answers prompts. It leaves
 // out output redirects: Claude Code checks a redirect's file as an edit, which no
-// Bash rule decides (see "Assumptions about outside tools" in ARCHITECTURE.md).
+// Bash rule decides.
 func permissionFor(perms *object, line string) string {
 	rules := func(k string) []string {
 		v, _ := perms.get(k)
@@ -196,7 +195,8 @@ const ownBranch, someSHA = "agent/task", "0123456789abcdef0123456789abcdef012345
 
 // No session crew launches lets a force push to another ref, a command that
 // writes a file or one that runs a program run unseen. Run with -v for the
-// table of what each session decides.
+// table of what each session decides. An option that writes or runs something
+// needs an exact or deny rule: an allow rule approves every option.
 func TestNoSessionAllowsAForcePushToAnotherRefOrAWriteOrAProgram(t *testing.T) {
 	sessions := launchPermissions(t)
 	for _, line := range []string{

@@ -12,6 +12,7 @@ import (
 // dispatched task's first call starts on its base, or on its parent's work. A
 // step that took up review rounds starts from those, which costs less than
 // reading the whole task file and branch. Any other carries on from the two.
+// This assumes a fresh call carries on as well as a resumed one would.
 func (d driver) pickingUpTold(records []Record, step worker.Caller, head string) (string, error) {
 	wt := d.task.Worktree()
 	own, err := workIn(d.task, wt, head)

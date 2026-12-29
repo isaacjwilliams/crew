@@ -59,5 +59,9 @@ func writeChange(dir string, own branchWork) error {
 // Glob and Grep. They deny its shell whole. Claude Code adds what the user's and
 // the repo's settings allow to what a call's own do, so rules for single commands
 // would miss some, while a deny rule wins over any that allows. Even a git command
-// that reads can run a program, such as a diff tool.
+// that reads can run a program, such as a diff tool. Claude Code offers Glob and
+// Grep only where Bash is taken away.
+//
+// The observer gets no memory hook either, on purpose: its value is reading as a
+// teammate who knows little.
 const readOnlySettings = `{"permissions": {"deny": ["Bash", "Edit", "Write", "NotebookEdit"]}}`
