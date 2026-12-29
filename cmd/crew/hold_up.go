@@ -25,7 +25,7 @@ type holdUp struct {
 	Held     map[string]string // for each task held up past holdUpBound: by what, and since when
 	Said     string            // whose try at one of those was the last, and what git or gh said to it
 	Diverged []string          // a clause for each branch that a person has to bring together with origin's
-	Untold   bool              // the news of it couldn't be recorded, so the next tick tells it
+	Untold   bool              // some news of it couldn't be recorded, so the next tick tells all of it again
 	Looked   time.Time         // when the tick began to look
 }
 
