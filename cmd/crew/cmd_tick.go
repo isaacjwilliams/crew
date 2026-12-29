@@ -165,7 +165,7 @@ func (c *Crew) tickProjects(scope string, gitHubAnswers bool, news *tickNews) {
 			}
 		}
 		// It may wait for an origin that never answers, so the drivers start first.
-		c.tickFault(p, tasks, news)
+		c.tickHoldUp(p, tasks, news)
 		if listErr != nil {
 			news.heldBack(name, "crew tick sent goal leads nothing, cleaned up no worktree and closed no goal, since crew %v", listErr)
 			continue

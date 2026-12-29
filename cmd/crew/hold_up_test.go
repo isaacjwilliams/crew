@@ -10,10 +10,10 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
-// Ages on either side of faultBound, and what a clause says of the later one.
+// Ages on either side of holdUpBound, and what a clause says of the later one.
 const (
-	underBound = faultBound - time.Hour
-	pastBound  = faultBound + time.Hour
+	underBound = holdUpBound - time.Hour
+	pastBound  = holdUpBound + time.Hour
 )
 
 func sinceAgo(d time.Duration) string { return sinceWhen(time.Now().Add(-d)) }
@@ -27,9 +27,9 @@ func (f testCrew) tickTells(t *testing.T) (news []string, line string) {
 	return news, projectLine(readReport(f.another(), "p").Projects[0])
 }
 
-// wantFaultTold runs a tick, and checks its news and the project's line. Each wanted line of
+// wantHoldUpTold runs a tick, and checks its news and the project's line. Each wanted line of
 // news and each part of the project's line is given as text it holds.
-func (f testCrew) wantFaultTold(t *testing.T, news []string, line ...string) {
+func (f testCrew) wantHoldUpTold(t *testing.T, news []string, line ...string) {
 	t.Helper()
 	told, shown := f.tickTells(t)
 	if len(told) != len(news) {
@@ -84,23 +84,23 @@ func TestALongWaitIsToldOnce(t *testing.T) {
 
 	f.returnedAgo(t, task, underBound)
 	drive()
-	f.wantFaultTold(t, nil)
+	f.wantHoldUpTold(t, nil)
 
 	f.returnedAgo(t, task, pastBound)
 	drive()
-	fault := "held up for over 2h: " + testTask + " waits on origin " + sinceAgo(pastBound)
+	held := "held up for over 2h: " + testTask + " waits on origin " + sinceAgo(pastBound)
 	gone := filepath.Join(filepath.Dir(wt.repo), "gone")
-	f.wantFaultTold(t, []string{fault + "; the last try said: fatal: '" + gone + "'"}, fault, gone)
+	f.wantHoldUpTold(t, []string{held + "; " + testTask + "'s last try said: fatal: '" + gone + "'"}, held, gone)
 
 	other := f.otherTask(t, otherBranch)
 	f.movedAt(t, other, time.Now().Add(-pastBound), "dispatch", worker.HandingOver{})
 	driver{Crew: f.Crew, task: other}.keepStepTry(gitHubWait("HTTP 401: Bad credentials"))
-	f.wantFaultTold(t, nil, fault+", 002-other waits on GitHub "+sinceAgo(pastBound)+"; the last try said: HTTP 401: Bad credentials")
+	f.wantHoldUpTold(t, nil, held+", 002-other waits on GitHub "+sinceAgo(pastBound)+"; 002-other's last try said: HTTP 401: Bad credentials")
 
 	driver{Crew: f.Crew, task: other}.keepStepTry(wait{})
 	f.reconnect(wt)
 	drive()
-	f.wantFaultTold(t, nil)
+	f.wantHoldUpTold(t, nil)
 }
 
 // GitHub that refuses every call, and GitHub that refuses only to open a PR, are told
@@ -121,7 +121,7 @@ func TestALongWaitOnGitHubIsTold(t *testing.T) {
 				t.Fatal(err)
 			}
 			told := testTask + " waits on GitHub " + sinceAgo(pastBound)
-			f.wantFaultTold(t, []string{told}, told, c.said)
+			f.wantHoldUpTold(t, []string{told}, told, c.said)
 		})
 	}
 }
@@ -164,11 +164,11 @@ func TestLongUnpushedWorkIsTold(t *testing.T) {
 			commitAgo(t, wt, c.age, "a.txt")
 			c.does(t, f, task, wt)
 			if !c.told {
-				f.wantFaultTold(t, nil)
+				f.wantHoldUpTold(t, nil)
 				return
 			}
-			told := testTask + " has 1 commit only on this machine " + sinceAgo(c.age) + "; the last try said: fatal: "
-			f.wantFaultTold(t, []string{told}, told)
+			told := testTask + " has 1 commit only on this machine " + sinceAgo(c.age) + "; " + testTask + "'s last try said: fatal: "
+			f.wantHoldUpTold(t, []string{told}, told)
 		})
 	}
 }
@@ -185,13 +185,13 @@ func TestABranchPushedFromElsewhereIsToldAtOnce(t *testing.T) {
 	f.enter(t, task, worker.WithUser{})
 
 	told := testTask + ": origin's " + testBranch + " is at " + wt.git("rev-parse", "origin/"+testBranch)
-	f.wantFaultTold(t, []string{told}, told, "someone else pushed it")
-	f.wantFaultTold(t, nil, told)
+	f.wantHoldUpTold(t, []string{told}, told, "someone else pushed it")
+	f.wantHoldUpTold(t, nil, told)
 }
 
-// A machine that doesn't run the crew can't know whether a fault it once found has
+// A machine that doesn't run the crew can't know whether a hold-up it once found has
 // cleared, so its status shows none.
-func TestAnotherMachineShowsNoFault(t *testing.T) {
+func TestAnotherMachineShowsNoHoldUp(t *testing.T) {
 	f, _, _ := waitsToHandOver(t)
 	if _, line := f.tickTells(t); !strings.Contains(line, "held up") {
 		t.Fatalf("the project's line is %q, want what holds it up", line)
@@ -200,4 +200,15 @@ func TestAnotherMachineShowsNoFault(t *testing.T) {
 	if line := projectLine(readReport(f.Crew, "p").Projects[0]); line != "p" {
 		t.Errorf("the project's line is %q, want only its name", line)
 	}
+}
+
+// What the last tick kept can be unreadable. The next tick writes it anew, also when
+// nothing is held up by then.
+func TestATickReplacesAHoldUpItCantRead(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.task(t)
+	if err := keep(f.holdUpFile("p"), "no hold-up"); err != nil {
+		t.Fatal(err)
+	}
+	f.wantHoldUpTold(t, nil)
 }

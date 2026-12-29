@@ -2,7 +2,7 @@ package main
 
 // What a task waits on outside this machine, and what of its work is only here:
 // its row in crew status says both, and crew tick tells the user of either once
-// it has lasted (origin_fault.go).
+// it has lasted (hold_up.go).
 
 import (
 	"encoding/json"
@@ -10,7 +10,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -18,18 +17,18 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
-// A lastTry is what came of the driver's last tries at what needs origin, the
+// A lastTries is what came of the driver's last tries at what needs origin, the
 // evidence repo, GitHub or CI. The driver keeps it on this machine, beside the
 // task's drive.log. Each half is zero once a try works.
-type lastTry struct {
+type lastTries struct {
 	Step stepTry   // the work of the task's step
 	Push failedTry // bringing the branch level with origin
 }
 
-// A stepTry is a step's work that had to wait. It holds only while Since is still
-// the record the task stands at (taskPlace.standsSince).
+// A stepTry is a step's work that had to wait. It holds only while AtRecord is still
+// the ID of the record the task stands at (taskPlace.standsSince).
 type stepTry struct {
-	Since, On string
+	AtRecord, On string
 	failedTry
 }
 
@@ -39,22 +38,23 @@ type failedTry struct {
 	At  time.Time
 }
 
-func (c *Crew) lastTryFile(t Task) string { return filepath.Join(c.runsDir(t), "last-try.json") }
+func (c *Crew) lastTriesFile(t Task) string { return filepath.Join(c.runsDir(t), "last-tries.json") }
 
-// lastTry is what t's driver last kept here, zero when it kept nothing.
-func (c *Crew) lastTry(t Task) (try lastTry, err error) {
-	return try, readKept(c.lastTryFile(t), &try)
+// lastTries is what t's driver last kept here, zero when it kept nothing.
+func (c *Crew) lastTries(t Task) (tries lastTries, err error) {
+	return tries, readKept(c.lastTriesFile(t), &tries)
 }
 
-// keepTry changes what's kept of the driver's last tries.
-func (d driver) keepTry(change func(*lastTry)) {
-	try, err := d.lastTry(d.task)
-	was := try
-	change(&try)
-	if err == nil && try == was {
+// keepTry changes what's kept of the driver's last tries. It writes over a file it can't
+// read.
+func (d driver) keepTry(change func(*lastTries)) {
+	tries, err := d.lastTries(d.task)
+	was := tries
+	change(&tries)
+	if err == nil && tries == was {
 		return
 	}
-	if err := keep(d.lastTryFile(d.task), try); err != nil {
+	if err := keep(d.lastTriesFile(d.task), tries); err != nil {
 		d.warn("crew status may not say what %s waits on: %v", d.task.ID(), err)
 	}
 }
@@ -63,13 +63,13 @@ func (d driver) keepTry(change func(*lastTry)) {
 // outside this machine.
 func (d driver) keepStepTry(w wait) {
 	var step stepTry
-	if slices.Contains([]string{forOrigin, forEvidenceRepo, forGitHub, forCI}, w.on) {
+	if w.outside() {
 		// A call that returned during the step moved where the task stands.
 		if p, err := d.current(); err == nil {
 			step = stepTry{p.standsSince().ID, w.on, failedTry{w.why, time.Now()}}
 		}
 	}
-	d.keepTry(func(try *lastTry) { try.Step = step })
+	d.keepTry(func(tries *lastTries) { tries.Step = step })
 }
 
 // keepPushTry keeps what stopped the driver from bringing the branch level with
@@ -79,7 +79,7 @@ func (d driver) keepPushTry(err error) {
 	if err != nil {
 		push = failedTry{err.Error(), time.Now()}
 	}
-	d.keepTry(func(try *lastTry) { try.Push = push })
+	d.keepTry(func(tries *lastTries) { tries.Push = push })
 }
 
 // readKept reads what keep wrote at path into v, which stays as it is when
@@ -130,8 +130,8 @@ func (c *Crew) waitsOutside(t Task) outsideWait {
 	if _, rests := at.step.(worker.Resting); !at.status.InFlight() || at.step == nil || rests || at.openCall != nil {
 		return outsideWait{}
 	}
-	try, err := c.lastTry(t)
-	if err != nil || try.Step == (stepTry{}) {
+	tries, err := c.lastTries(t)
+	if err != nil || tries.Step == (stepTry{}) {
 		return outsideWait{}
 	}
 	d := driver{Crew: c, task: t}
@@ -141,10 +141,10 @@ func (c *Crew) waitsOutside(t Task) outsideWait {
 	}
 	since := place.standsSince()
 	p, err := c.ledgerProject(t.Project())
-	if err != nil || try.Step.Since != since.ID || d.whatHolds(p, place, driverWork{kind: workStep}) != nil {
+	if err != nil || tries.Step.AtRecord != since.ID || d.whatHolds(p, place, driverWork{kind: workStep}) != nil {
 		return outsideWait{}
 	}
-	return outsideWait{try.Step, since.At}
+	return outsideWait{tries.Step, since.At}
 }
 
 // localWork is how many of a branch's commits origin lacks, and when the oldest

@@ -306,8 +306,8 @@ func projectLines(p projectReport) statusLine {
 // project out of scope has no counts above it, so its line says what waits on
 // the user there, as the text's line under elsewhereHeading does. A project
 // that can't dispatch, or whose MAX_WORKERS isn't a number, says so with its
-// own limit, which may not be the crew's. One whose work a fault keeps from
-// origin or GitHub says which tasks, and why.
+// own limit, which may not be the crew's. One whose work is held up on its
+// way to origin or GitHub says which tasks, and why.
 func projectLine(p projectReport) string {
 	line := p.Name
 	if !p.InScope && p.Waiting != (waitingOnUser{}) {
@@ -327,8 +327,8 @@ func projectLine(p projectReport) string {
 	} else if p.Workers.full() {
 		line += fmt.Sprintf("  workers full (MAX_WORKERS %d here)", p.Workers.limit)
 	}
-	if p.Fault != "" {
-		line += "  " + p.Fault
+	if p.HeldUp != "" {
+		line += "  " + p.HeldUp
 	}
 	return line
 }

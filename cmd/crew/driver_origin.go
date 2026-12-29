@@ -32,6 +32,12 @@ const (
 	forCI           = "CI"
 )
 
+// outside says whether w is on one of those. Any other wait is on a person, on another
+// crew command, or on something else here.
+func (w wait) outside() bool {
+	return slices.Contains([]string{forOrigin, forEvidenceRepo, forGitHub, forCI}, w.on)
+}
+
 // originWait is the wait for what needs the project's origin, which crew couldn't do.
 func originWait(why string) wait { return wait{forOrigin, why} }
 

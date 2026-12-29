@@ -61,7 +61,7 @@ type projectReport struct {
 	LimitsErr       error // why crew can't tell whether a usage limit holds it, if it can't
 	Workers         slots // against this project's MAX_WORKERS
 	WorkersErr      error
-	Fault           string // what keeps its work from origin or GitHub, as crew tick last found it (originFault)
+	HeldUp          string // what keeps its work from origin or GitHub, as crew tick last found it (holdUp)
 	Goals           []goalReport
 	Rows            []taskRow // the tasks outside a goal, folded drafts included
 	OpenProposals   int
@@ -327,11 +327,11 @@ func (t tickRead) health() wording {
 // why its PR needs a retarget, when it does. Git's answer holds only for the
 // place in its stack the task had when git was asked. refused is why git
 // refused crew's push of the restack, when that holds it up (refusedRestack).
-// here is what the task's branch holds that origin lacks.
+// onlyHere is what the task's branch holds that origin lacks.
 type branchRead struct {
 	restack, retarget, refused string
 	on                         stackPlace
-	here                       localWork
+	onlyHere                   localWork
 }
 
 // restackNote says the restack the task needs, and what holds it up when git
@@ -383,7 +383,7 @@ func (c *Crew) readBranches(projects []string) branchReads {
 				if run, refused := refusedRestack(t, repo); b.restack != "" && refused {
 					b.refused = refusal(run.said)
 				}
-				b.here = workOnlyHere(repo, t, t.Branch())
+				b.onlyHere = workOnlyHere(repo, t, t.Branch())
 			}
 			reads[t.Path] = b
 		}
@@ -472,7 +472,7 @@ func (s *statusView) project(name string) projectReport {
 		r.Paused = p.Paused()
 	}
 	if !s.elsewhere {
-		r.Fault = s.originFault(name)
+		r.HeldUp = s.holdUp(name)
 	}
 	// A project's own MAX_WORKERS may not be the crew's.
 	r.Workers, r.WorkersErr = workerSlots(s.settings, s.running)
@@ -886,13 +886,15 @@ func (s *statusView) outsideNotes(t Task) []wording {
 	if w := s.waitsOutside(t); w != (outsideWait{}) && !s.crewWorksOn(t) {
 		notes = append(notes, same(w.String()))
 	}
-	if here := s.reads.branches[t.Path].here; here.commits > 0 {
-		notes = append(notes, same(here.String()))
+	if w := s.reads.branches[t.Path].onlyHere; w.commits > 0 {
+		notes = append(notes, same(w.String()))
 	}
 	return notes
 }
 
-// crewWorksOn says whether t's driver is at work now in a step that makes no call.
+// crewWorksOn says whether t's driver is at work now in a step that makes no call, or may
+// be when crew can't tell. In a step that makes calls, a call at work is open on record;
+// a driver there with none open tries again what the task waits on.
 func (s *statusView) crewWorksOn(t Task) bool {
 	if _, calls := t.stepStatus().step.(worker.Caller); calls {
 		return false
