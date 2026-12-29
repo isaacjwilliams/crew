@@ -171,7 +171,7 @@ func (d Doc) Records() ([]Record, error) {
 	}
 	if d.snapshot != nil {
 		records, err := d.snapshot.records.of(d.RecordsPath(), d.readRecords)
-		return slices.Clip(records), err // a caller may add to its own
+		return slices.Clone(records), err // a caller may change its own
 	}
 	return d.readRecords()
 }
