@@ -4,6 +4,7 @@ package main
 // running claude itself.
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"errors"
@@ -156,28 +157,55 @@ func transcript(session string) string {
 // turnEnded reads a session's transcript: Claude Code writes a turn_duration
 // entry when a turn ends, and a prompt or a reply once the next one starts. It's
 // false when there's no transcript to read (reading the path "" fails).
+//
+// It reads from the end, where the answer is: a long session's transcript is many
+// megabytes, and the live view asks about every working session every few seconds.
 func turnEnded(session string) bool {
-	b, err := os.ReadFile(transcript(session))
-	if err != nil {
-		return false
-	}
-	lines := strings.Split(string(b), "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		if strings.TrimSpace(lines[i]) == "" {
-			continue
+	ended := false
+	err := linesFromEnd(transcript(session), func(line []byte) bool {
+		if len(bytes.TrimSpace(line)) == 0 {
+			return true
 		}
 		var e struct{ Type, Subtype string }
-		if json.Unmarshal([]byte(lines[i]), &e) != nil {
+		if json.Unmarshal(line, &e) != nil {
 			return false
 		}
-		switch {
-		case e.Subtype == "turn_duration":
-			return true
-		case e.Type == "user" || e.Type == "assistant":
-			return false
+		ended = e.Subtype == "turn_duration"
+		return !ended && e.Type != "user" && e.Type != "assistant"
+	})
+	return err == nil && ended
+}
+
+// linesFromEnd calls f with each line of the file at path, the last one first, until f
+// returns false. It reads no more of the file than that takes, a piece at a time.
+func linesFromEnd(path string, f func(line []byte) bool) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	var rest []byte // what was read and not yet given to f: the end of a line, or more
+	size := int64(64 << 10)
+	for start := info.Size(); start > 0; size *= 2 {
+		piece := make([]byte, min(size, start))
+		start -= int64(len(piece))
+		if _, err := file.ReadAt(piece, start); err != nil {
+			return err
+		}
+		rest = append(piece, rest...)
+		for i := bytes.LastIndexByte(rest, '\n'); i >= 0; i = bytes.LastIndexByte(rest, '\n') {
+			if !f(rest[i+1:]) {
+				return nil
+			}
+			rest = rest[:i]
 		}
 	}
-	return false
+	f(rest) // the first line
+	return nil
 }
 
 // backgroundWork is what a session's transcript says its ended turn waits on:

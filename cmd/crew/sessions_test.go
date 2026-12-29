@@ -24,11 +24,14 @@ func TestTurnEndedReadsTheSessionTranscript(t *testing.T) {
 	transcript := filepath.Join(dir, "projects", "-home-me-work", "s1.jsonl")
 	os.MkdirAll(filepath.Dir(transcript), 0o755)
 	ended := `{"type":"assistant"}` + "\n" + `{"type":"system","subtype":"turn_duration"}` + "\n\n"
+	long := strings.Repeat("x", 300<<10) // more than crew reads at once
 	for _, c := range []struct {
 		name, transcript string
 		want             bool
 	}{
 		{"turn_duration last", ended, true},
+		{"a long entry after it, of neither", ended + `{"type":"attachment","text":"` + long + `"}` + "\n", true},
+		{"a long prompt after it", ended + `{"type":"user","text":"` + long + `"}` + "\n", false},
 		{"a prompt after it", ended + `{"type":"user"}` + "\n", false},
 		{"a reply with no turn_duration", `{"type":"assistant"}` + "\n", false},
 	} {
