@@ -91,11 +91,9 @@ func (c *Crew) resolveIn(arg string, files []string) (string, []string) {
 			}
 		}
 	}
-	isID := func(f string) bool { return c.doc(f).ID() == arg }
-	if slices.ContainsFunc(files, isID) {
-		// Every project numbers its own tasks, so two projects can share an ID.
-		add(isID)
-	} else {
+	// Every project numbers its own tasks, so two projects can share an ID.
+	add(func(f string) bool { return c.doc(f).ID() == arg })
+	if len(matches) == 0 {
 		add(func(f string) bool { return c.doc(f).namedBy(arg) })
 	}
 	if len(matches) == 1 {
