@@ -45,7 +45,14 @@ func init() {
 		usage:   `crew mcp sync`,
 		text: `Rebuild each project's mcp.local.json and the
 leads' lead/.mcp.json now (crew tick does it too),
-and report any problem`,
+and report any problem. mcp.json is shaped like
+a .mcp.json; ${NAME} in it takes a setting, so put
+a key in the project's local.env, as a plain value.
+Each server is named <project>_<server>. For an
+OAuth server, run /mcp once in lead --project <p>.
+Only you edit mcp.json. A deny rule such as
+mcp__sentry, in a project's worker-settings.json,
+keeps its workers off a server`,
 	})
 }
 

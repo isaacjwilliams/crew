@@ -24,7 +24,13 @@ func init() {
 		usage:   `crew config [KEY] [--project P|--task T]`,
 		text: `Show effective config, with the project's
 overrides, and with --task, the task's
-AUTO_REVIEWS`,
+AUTO_REVIEWS. The comments in config/defaults.env
+say what each setting does; set yours in
+config/crew.env or projects/<p>/project.env.
+projects/<p>/worker-settings.json adds to that
+project's worker permission rules (it can't remove
+a deny rule or change a shipped value). Only you
+edit a project's own files`,
 	})
 }
 
@@ -387,7 +393,9 @@ go_ahead "OTHER... STATUS": crew tick dispatches
 the ready TASK once each OTHER is pr-open, merged
 or done.
 In go_ahead and depends_on, a task in another
-project is PROJECT/TASK`,
+project is PROJECT/TASK. effort (low, medium,
+high, xhigh or max) is what the task's worker
+runs at; empty means your own setting`,
 	})
 }
 
