@@ -166,8 +166,12 @@ func (d Doc) RecordsPath() string { return strings.TrimSuffix(d.Path, ".md") + "
 // passes that failure on, by refusing or by showing it on the task's row; it
 // never counts the records it could read.
 func (d Doc) Records() ([]Record, error) {
-	if err := checkLedgerFormat(d.projectDir()); err != nil {
+	if err := d.checkFormat(); err != nil {
 		return nil, err
+	}
+	if d.snapshot != nil {
+		records, err := d.snapshot.records.of(d.RecordsPath(), d.readRecords)
+		return slices.Clip(records), err // a caller may add to its own
 	}
 	return d.readRecords()
 }
@@ -508,6 +512,16 @@ func checkLedgerFormat(projectDir string) error {
 		return fmt.Errorf("%s's ledger is from a newer crew: run crew upgrade", project)
 	}
 	return nil
+}
+
+// checkFormat is checkLedgerFormat on the project the file belongs to.
+func (d Doc) checkFormat() error {
+	dir := d.projectDir()
+	if d.snapshot == nil {
+		return checkLedgerFormat(dir)
+	}
+	_, err := d.snapshot.formats.of(ledgerFormatPath(dir), func() (struct{}, error) { return struct{}{}, checkLedgerFormat(dir) })
+	return err
 }
 
 // writeLedgerFormat records that the project's ledger is in ledgerFormat.

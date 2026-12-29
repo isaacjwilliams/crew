@@ -14,10 +14,26 @@ import (
 // or in every project when project is empty. They're ordered by project, then by
 // number, so 1000-… comes after 999-….
 func (c *Crew) files(kind, project string) []string {
-	if project == "" {
-		project = "*"
+	folders, _ := filepath.Glob(c.path("projects", cmp.Or(project, "*"), kind))
+	slices.Sort(folders)
+	var files []string
+	for _, folder := range folders {
+		files = append(files, c.filesIn(folder)...)
 	}
-	matches, _ := filepath.Glob(c.path("projects", project, kind, "*.md"))
+	return files
+}
+
+// filesIn lists the ledger files in a folder, by number.
+func (c *Crew) filesIn(folder string) []string {
+	if c.snapshot != nil {
+		files, _ := c.snapshot.listings.of(folder, func() ([]string, error) { return listFiles(folder), nil })
+		return files
+	}
+	return listFiles(folder)
+}
+
+func listFiles(folder string) []string {
+	matches, _ := filepath.Glob(filepath.Join(folder, "*.md"))
 	var files []string
 	for _, m := range matches {
 		if fi, err := os.Lstat(m); err == nil && fi.Mode().IsRegular() {
@@ -27,7 +43,7 @@ func (c *Crew) files(kind, project string) []string {
 	slices.SortFunc(files, func(a, b string) int {
 		na, _ := fileNumber(a)
 		nb, _ := fileNumber(b)
-		return cmp.Or(cmp.Compare(filepath.Dir(a), filepath.Dir(b)), cmp.Compare(na, nb), cmp.Compare(a, b))
+		return cmp.Or(cmp.Compare(na, nb), cmp.Compare(a, b))
 	})
 	return files
 }
@@ -42,7 +58,7 @@ func fileNumber(f string) (int, bool) {
 func (c *Crew) tasks(project string) []Task {
 	var ts []Task
 	for _, f := range c.files("tasks", project) {
-		ts = append(ts, Task{Doc{Path: f}})
+		ts = append(ts, Task{c.doc(f)})
 	}
 	return ts
 }
@@ -50,7 +66,7 @@ func (c *Crew) tasks(project string) []Task {
 func (c *Crew) goals(project string) []Goal {
 	var gs []Goal
 	for _, f := range c.files("goals", project) {
-		gs = append(gs, Goal{Doc{Path: f}})
+		gs = append(gs, Goal{c.doc(f)})
 	}
 	return gs
 }
@@ -59,7 +75,7 @@ var allDigits = regexp.MustCompile(`^[0-9]+$`)
 
 // resolveIn picks the file arg names: a path to it, its exact ID, or what
 // namedBy takes. When more than one matches, it returns them all and no file.
-func resolveIn(arg string, files []string) (string, []string) {
+func (c *Crew) resolveIn(arg string, files []string) (string, []string) {
 	if fi, err := os.Stat(arg); err == nil {
 		for _, f := range files {
 			if ff, err := os.Stat(f); err == nil && os.SameFile(fi, ff) {
@@ -75,12 +91,12 @@ func resolveIn(arg string, files []string) (string, []string) {
 			}
 		}
 	}
-	isID := func(f string) bool { return (Doc{Path: f}).ID() == arg }
+	isID := func(f string) bool { return c.doc(f).ID() == arg }
 	if slices.ContainsFunc(files, isID) {
 		// Every project numbers its own tasks, so two projects can share an ID.
 		add(isID)
 	} else {
-		add(func(f string) bool { return (Doc{Path: f}).namedBy(arg) })
+		add(func(f string) bool { return c.doc(f).namedBy(arg) })
 	}
 	if len(matches) == 1 {
 		return matches[0], nil
@@ -130,7 +146,7 @@ func (t Task) splitEntry(entry string) (project, name string) {
 // resolveIn does, in the project it looked in (splitEntry).
 func (c *Crew) waitedOn(t Task, entry string) (f string, matches []string, project string) {
 	project, name := t.splitEntry(entry)
-	f, matches = resolveIn(name, c.files("tasks", project))
+	f, matches = c.resolveIn(name, c.files("tasks", project))
 	return f, matches, project
 }
 
@@ -203,7 +219,7 @@ func (c *Crew) resolveInProject(kind, arg, project string) (string, error) {
 	}
 	for _, p := range scopes {
 		if files := c.files(kind, p); len(files) > 0 {
-			f, matches := resolveIn(arg, files)
+			f, matches := c.resolveIn(arg, files)
 			if f != "" {
 				return f, nil
 			}
@@ -337,7 +353,7 @@ func sameFile(a, b string) bool {
 // resolveTaskIn is resolveTask for a command that was given --project.
 func (c *Crew) resolveTaskIn(arg, project string) (Task, error) {
 	f, err := c.resolveInProject("tasks", arg, project)
-	return Task{Doc{Path: f}}, err
+	return Task{c.doc(f)}, err
 }
 
 func (c *Crew) resolveGoal(arg string) (Goal, error) {
@@ -347,5 +363,5 @@ func (c *Crew) resolveGoal(arg string) (Goal, error) {
 // resolveGoalIn is resolveGoal for a command that was given --project.
 func (c *Crew) resolveGoalIn(arg, project string) (Goal, error) {
 	f, err := c.resolveInProject("goals", arg, project)
-	return Goal{Doc{Path: f}}, err
+	return Goal{c.doc(f)}, err
 }

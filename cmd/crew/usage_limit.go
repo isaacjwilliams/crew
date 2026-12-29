@@ -30,14 +30,26 @@ func openLimits(records []Record) []Record {
 // that name it: a driver reads every task's with the ledger lock held. So a file
 // crew can't read holds the project's calls back only when it names a limit.
 func recordsIfLimited(t Task) ([]Record, error) {
-	b, err := os.ReadFile(t.RecordsPath())
-	if errors.Is(err, fs.ErrNotExist) || err == nil && !bytes.Contains(b, []byte(callUsageLimited)) {
-		return nil, nil
-	}
-	if err != nil {
+	named, err := t.namesUsageLimit()
+	if err != nil || !named {
 		return nil, err
 	}
 	return t.Records()
+}
+
+// namesUsageLimit is whether the task's records file has a usage limit's name in it.
+func (t Task) namesUsageLimit() (bool, error) {
+	read := func() (bool, error) {
+		b, err := os.ReadFile(t.RecordsPath())
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		return bytes.Contains(b, []byte(callUsageLimited)), err
+	}
+	if t.snapshot != nil {
+		return t.snapshot.limited.of(t.RecordsPath(), read)
+	}
+	return read()
 }
 
 // usageLimits are the limits the project's tasks tell of: whether one with no

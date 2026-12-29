@@ -91,7 +91,7 @@ func (c *Crew) ledgerSource(s, proj string) (string, error) {
 	if !ok {
 		return "", fail("--source '%s': use user, lead, gardener, misses or worker:<task>", s)
 	}
-	f, matches := resolveIn(task, c.files("tasks", proj))
+	f, matches := c.resolveIn(task, c.files("tasks", proj))
 	if f == "" {
 		return "", ambiguousFail(task, matches, "--source '%s' doesn't match exactly one task in %s", s, proj)
 	}

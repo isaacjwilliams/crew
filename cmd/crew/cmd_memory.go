@@ -182,7 +182,7 @@ func (c *Crew) settleSuggestion(proj, id, verb, done string, settle func(*Record
 const suggestionsFile = "memory-suggestions.md"
 
 func (c *Crew) suggestionsDoc(proj string) Doc {
-	return Doc{Path: c.path("projects", proj, suggestionsFile)}
+	return c.doc(c.path("projects", proj, suggestionsFile))
 }
 
 // suggestionsHead is memory-suggestions.md as crew writes it.

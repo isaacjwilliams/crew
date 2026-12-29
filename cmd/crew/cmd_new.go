@@ -100,7 +100,7 @@ func (c *Crew) newTask(args []string, show bool) (Task, error) {
 	var parent Task
 	var gid string
 	if goal != "" {
-		f, matches := resolveIn(goal, c.files("goals", proj))
+		f, matches := c.resolveIn(goal, c.files("goals", proj))
 		if f == "" {
 			return Task{}, ambiguousFail(goal, matches, "--goal '%s' doesn't match exactly one goal in %s", goal, proj)
 		}
@@ -111,7 +111,7 @@ func (c *Crew) newTask(args []string, show bool) (Task, error) {
 		gid = g.ID()
 	}
 	if on != "" {
-		f, matches := resolveIn(on, c.files("tasks", proj))
+		f, matches := c.resolveIn(on, c.files("tasks", proj))
 		if f == "" {
 			return Task{}, ambiguousFail(on, matches, "--on '%s' doesn't match exactly one task in %s", on, proj)
 		}
@@ -225,7 +225,7 @@ func (c *Crew) resolveLink(proj string, r kindRules, value string) (string, erro
 	if r.linkUnknown && value == "unknown" {
 		return value, nil
 	}
-	f, matches := resolveIn(value, c.files("tasks", proj))
+	f, matches := c.resolveIn(value, c.files("tasks", proj))
 	if f == "" {
 		return "", ambiguousFail(value, matches, "%s must be %s; '%s' doesn't match exactly one task", r.link, takes, value)
 	}

@@ -92,7 +92,7 @@ func (t Task) Answers() (Item, bool, error) {
 	if d == "" {
 		return Item{}, false, nil
 	}
-	draft := Task{Doc{Path: filepath.Join(filepath.Dir(t.Path), d+".md")}}
+	draft := Task{t.other(filepath.Join(filepath.Dir(t.Path), d+".md"))}
 	items, err := draft.StillToLearn()
 	if err != nil {
 		return Item{}, false, fmt.Errorf("can't read which of %s's items %s answers: %w", d, t.ID(), err)

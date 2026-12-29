@@ -30,32 +30,32 @@ func TestResolveIn(t *testing.T) {
 		"big":               "100-big",
 		"BiG":               "100-big",
 	} {
-		f, _ := resolveIn(arg, files)
+		f, _ := (&Crew{}).resolveIn(arg, files)
 		if (Doc{Path: f}).ID() != want {
 			t.Errorf("resolveIn(%q) = %q, want %s", arg, f, want)
 		}
 	}
-	if f, _ := resolveIn(files[0], files); f != files[0] {
+	if f, _ := (&Crew{}).resolveIn(files[0], files); f != files[0] {
 		t.Errorf("a path to one of the files: %q, want %s", f, files[0])
 	}
 	elsewhere := filepath.Join(t.TempDir(), "001-saved-filters.md")
 	os.WriteFile(elsewhere, nil, 0o644)
-	if f, m := resolveIn(elsewhere, files); f != "" || len(m) != 0 {
+	if f, m := (&Crew{}).resolveIn(elsewhere, files); f != "" || len(m) != 0 {
 		t.Errorf("a path to a file that isn't one of them: %q, %v", f, m)
 	}
-	if f, m := resolveIn("saved", files); f != "" || len(m) != 2 {
+	if f, m := (&Crew{}).resolveIn("saved", files); f != "" || len(m) != 2 {
 		t.Errorf("an ambiguous substring: %q, %v", f, m)
 	}
 	// Digits alone are a number, never a PR's or part of an ID, and # takes only
 	// a number.
 	for _, arg := range []string{"nothing", "12", "00", "#10", "#other"} {
-		if f, m := resolveIn(arg, files); f != "" || len(m) != 0 {
+		if f, m := (&Crew{}).resolveIn(arg, files); f != "" || len(m) != 0 {
 			t.Errorf("resolveIn(%q), which names no file: %q, %v", arg, f, m)
 		}
 	}
 	twin := filepath.Join(t.TempDir(), "001-saved-filters.md")
 	os.WriteFile(twin, nil, 0o644)
-	if f, m := resolveIn("001-saved-filters", append(files, twin)); f != "" || len(m) != 2 {
+	if f, m := (&Crew{}).resolveIn("001-saved-filters", append(files, twin)); f != "" || len(m) != 2 {
 		t.Errorf("an ID two projects share: %q, %v", f, m)
 	}
 }

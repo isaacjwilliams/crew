@@ -172,3 +172,27 @@ func TestAnOpenViewDoesntReadAnUnchangedFileAgain(t *testing.T) {
 		t.Errorf("once it can't read the files again, the view says:\n%s\nwant what it said before:\n%s", after, before)
 	}
 }
+
+// A command or a driver acts on a file as it is by the time it needs a value, and what it
+// writes keeps another process's change, a view open in the same process or not.
+func TestActingOnATaskReadsItsFileAfresh(t *testing.T) {
+	f, _ := viewLedger(t)
+	openView(t, f.Crew)
+	task, err := f.resolveTaskIn("002-next", "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := task.Get("status"); got != "ready" {
+		t.Fatalf("status is %q; want ready", got)
+	}
+	writeFile(t, f.Crew, "---\nid: 002-next\nstatus: draft\nbase: main\n---\n# 002-next\n", "projects", "p", "tasks", "002-next.md")
+	if got := task.Get("status"); got != "draft" {
+		t.Errorf("after another process changed it, status is %q; want draft", got)
+	}
+	if err := task.Set("risk", "high"); err != nil {
+		t.Fatal(err)
+	}
+	if got := task.Get("status"); got != "draft" {
+		t.Errorf("after crew's own write, status is %q; want draft kept", got)
+	}
+}

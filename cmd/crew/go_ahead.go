@@ -57,7 +57,7 @@ func (t Task) GoAhead() (*GoAhead, error) {
 	var after []Task
 	for _, entry := range fields[:len(fields)-1] {
 		project, id := t.splitEntry(entry)
-		a := Task{Doc{Path: filepath.Join(filepath.Dir(t.projectDir()), project, "tasks", id+".md")}}
+		a := Task{t.other(filepath.Join(filepath.Dir(t.projectDir()), project, "tasks", id+".md"))}
 		if !exists(a.Path) {
 			where := "this project"
 			if project != taskProjectDir(t) {

@@ -6,6 +6,8 @@ package main
 //
 // A Doc reads its file afresh for every value and writes it back at once, under
 // crew's ledger lock: agents edit these files too, so nothing is held in memory.
+// The exception is a Doc with a snapshot, which crew status shows the ledger from
+// and nothing writes through (snapshot.go).
 
 import (
 	"crypto/rand"
@@ -16,7 +18,16 @@ import (
 	"time"
 )
 
-type Doc struct{ Path string }
+type Doc struct {
+	Path     string
+	snapshot *ledgerSnapshot // the look at the ledger it was found in, if any
+}
+
+// doc is the ledger file at path, read as c reads the ledger.
+func (c *Crew) doc(path string) Doc { return Doc{Path: path, snapshot: c.snapshot} }
+
+// other is the ledger file at path, read as d is.
+func (d Doc) other(path string) Doc { return Doc{Path: path, snapshot: d.snapshot} }
 
 // ID is the file's name without .md: 007-saved-filters, say.
 func (d Doc) ID() string { return strings.TrimSuffix(filepath.Base(d.Path), ".md") }
@@ -30,27 +41,53 @@ func (d Doc) Get(key string) string {
 // Lookup is the value of a front-matter key, and whether the key is there. A
 // value in double quotes is unquoted.
 func (d Doc) Lookup(key string) (string, bool) {
-	return lookupKey(d.lines(), key)
+	v, ok := d.frontMatter()[key]
+	return v, ok
+}
+
+// frontMatter is the file's front matter, or none when it can't be read.
+func (d Doc) frontMatter() map[string]string {
+	read := func() (map[string]string, error) {
+		ls, err := d.read()
+		return frontMatterIn(ls), err
+	}
+	if d.snapshot != nil {
+		values, _ := d.snapshot.frontMatter.of(d.Path, read)
+		return values
+	}
+	values, _ := read()
+	return values
 }
 
 // lookupKey is Lookup on a file's lines.
 func lookupKey(ls []string, key string) (string, bool) {
+	v, ok := frontMatterIn(ls)[key]
+	return v, ok
+}
+
+// frontMatterIn is the front matter in a file's lines: each key's value, the first
+// when a key is there twice. It holds copies, so that keeping it doesn't keep the
+// whole file's text.
+func frontMatterIn(ls []string) map[string]string {
 	if len(ls) == 0 || ls[0] != "---" {
-		return "", false
+		return nil
 	}
+	values := map[string]string{}
 	for _, l := range ls[1:] {
 		if l == "---" {
 			break
 		}
-		if v, ok := strings.CutPrefix(l, key+":"); ok {
-			v = strings.Trim(v, " \t")
-			if len(v) >= 2 && v[0] == '"' && v[len(v)-1] == '"' {
-				v = strings.ReplaceAll(v[1:len(v)-1], `\"`, `"`)
-			}
-			return v, true
+		key, v, ok := strings.Cut(l, ":")
+		if _, taken := values[key]; !ok || taken {
+			continue
 		}
+		v = strings.Trim(v, " \t")
+		if len(v) >= 2 && v[0] == '"' && v[len(v)-1] == '"' {
+			v = strings.ReplaceAll(v[1:len(v)-1], `\"`, `"`)
+		}
+		values[strings.Clone(key)] = strings.Clone(v)
 	}
-	return "", false
+	return values
 }
 
 // Set writes a front-matter key, adding it before the closing --- when it's

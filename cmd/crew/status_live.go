@@ -75,8 +75,10 @@ type statusFeed struct {
 // all of them, holding as much of the others as o says. It reads GitHub and
 // the branches for every project it holds in full: with othersInFull, that's
 // all of them. Each read and build asks which projects those are, as they may
-// change while the view is open.
+// change while the view is open. The view builds a report and reads the rest at once,
+// so each has looks at the ledger of its own.
 func feedOf(c *Crew, scope string, o others, doneToo bool) statusFeed {
+	forReport, forBranches, forPRs := c.looks(), c.looks(), c.looks()
 	readFor := func() []string {
 		if o == othersInFull {
 			return c.projects("")
@@ -89,8 +91,8 @@ func feedOf(c *Crew, scope string, o others, doneToo bool) statusFeed {
 		// still lands.
 		pullLedger:   func() { c.catchUpLedger(gitHookLimit) },
 		listSessions: c.listSessions,
-		readBranches: func() branchReads { return c.readBranches(readFor()) },
-		readPRs:      func() prReads { return c.readPRs(readFor()) },
+		readBranches: func() branchReads { return forBranches().readBranches(readFor()) },
+		readPRs:      func() prReads { return forPRs().readPRs(readFor()) },
 		readTick: func() *tickRead {
 			s, err := c.readTickService()
 			return &tickRead{s, err}
@@ -99,12 +101,12 @@ func feedOf(c *Crew, scope string, o others, doneToo bool) statusFeed {
 		build: func(reads statusReads) (statusReport, error) {
 			// The shared settings are read again for each report, so a change
 			// to crew.env shows while the view is open.
-			now := *c
+			now := forReport()
 			s, err := sharedSettings(c.Home)
 			if err == nil {
 				now.Settings = s
 			}
-			return buildReport(&now, c.projects(scope), o, doneToo, reads), err
+			return buildReport(now, c.projects(scope), o, doneToo, reads), err
 		},
 		openPR: c.openPR,
 		tick:   c.runTick,
