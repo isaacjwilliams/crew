@@ -48,8 +48,6 @@ func (p *Project) worktreeCreate(wt, branch, startRef, logf string, out io.Write
 		if err := p.tools.need("wt"); err != nil {
 			return err
 		}
-		// Never --yes: without a terminal, wt fails on unapproved hooks instead of
-		// running them.
 		args := []string{"switch", "--no-cd", "--format", "json", "--config-set", "worktree-path=" + jsonString(wt)}
 		if startRef != "" {
 			args = append(args, "--create", "--base", startRef)

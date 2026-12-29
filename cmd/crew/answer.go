@@ -61,7 +61,7 @@ func (c *Crew) options(q question) (options claudecode.Options, dirs []string, e
 	case agent.Observer:
 		// It only reads, with nobody to ask. Its settings leave out crew's
 		// hook that gives a session the project's memory (crew memory --hook),
-		// so it reads the change cold.
+		// so it reads the change cold, as a teammate who knows little would.
 		return claudecode.Options{Profile: string(q.role), PermissionMode: "default", DenyPrompts: true, Settings: readOnlySettings}, nil, nil
 	case agent.Gardener, agent.Misses:
 		// Each tends the project's repo and its ledger in crew's home on its

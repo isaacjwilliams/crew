@@ -47,6 +47,10 @@ type Config struct {
 // Options are how Claude Code runs a role's calls: what they load, and what
 // they may do. Each field but CountedSettings adds its flag to the call's
 // command line, and its zero value adds none.
+//
+// --autocompact overrides the user's auto-compact window, even after a resume.
+// crew passes MCPConfig as a file, never inline: a secret must not go on a
+// command line.
 type Options struct {
 	Profile        string   // the agent profile the call runs as (--agent): "" for none
 	Model          string   // the model, when the call's spec names none (--model)

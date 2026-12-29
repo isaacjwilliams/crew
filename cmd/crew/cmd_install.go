@@ -46,7 +46,8 @@ func installedAgents() string {
 const minClaude = "2.1.354"
 
 // minGit is the oldest git whose merge-tree takes --merge-base, which
-// crew hand-over checks evidence with.
+// crew hand-over checks evidence with. patch-id --verbatim (patchesOf) needs
+// 2.39.
 const minGit = "2.40"
 
 // linkedCommands are the home's bin/ commands crew install links into

@@ -272,7 +272,7 @@ Then the whole of it, on a task whose worktree you can lose (`--force` removes i
 
 ## Failover with a Linux machine
 
-This needs both machines, and goes both ways. The old machine refuses every change once it learns another holds the lease, and its next tick stands down: it ends its calls and sessions, keeps on a branch of its own what origin lacks, resets the home, and turns its timers off last.
+This needs both machines, and goes both ways. The old machine refuses every change once it learns another holds the lease, and its next tick stands down: it ends its calls and sessions, saves anything origin doesn't have on a separate branch, resets the home, and then turns its timers off.
 
 1. On the machine that runs the crew, have one task in `pr-open` and one `working`, with its branch pushed. Disconnect it from the network.
 2. On the other, run `~/crew/bin/crew host up --take`, and wait for a tick.

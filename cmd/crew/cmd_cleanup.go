@@ -100,9 +100,6 @@ func cmdCleanup(c *Crew, args []string) error {
 	return nil
 }
 
-// Removing a merged parent's branch is safe: stacked children hold its commits
-// and cut at their recorded base_sha.
-//
 // cleanUp stops a task's worker, ends what it left running in its worktree,
 // removes the worktree and any copies made for a review, and deletes the branch
 // of a task that delivered. It says why when it leaves the worktree. While a
@@ -224,6 +221,9 @@ func (c *Crew) recordCleanup(p *Project, t Task, branch string, removed []string
 	// A task set back while crew removed its worktree keeps its branch, which
 	// its next session's worktree is made from.
 	st := t.Status()
+	// Deleting a merged parent's branch is safe. A task stacked on it has the
+	// parent's commits in its own branch, and its recorded base_sha says where
+	// its own work starts.
 	if st.Delivered() && branch != "" {
 		gitOK(p.Repo(), "branch", "-D", branch)
 	}

@@ -9,9 +9,6 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
-// Merged, never rebased: the user may have reviewed the branch's commits, so
-// they stay as they were.
-//
 // mergeBase is MergingBase's work, which makes no call: it merges the task's
 // base into its branch, as origin has them now, and pushes the result. The task
 // moves on to the hand-over, or to the call that settles what blocks the merge.
@@ -21,6 +18,9 @@ import (
 // stopped: the branch here moves to the merge only once origin has it, so until
 // then there's nothing to undo, and from then on origin's is just ahead. A
 // commit made here during the push makes the two diverge instead.
+//
+// It merges and never rebases, so commits the user may have reviewed stay as
+// they were.
 func (d driver) mergeBase(step worker.MergingBase) error {
 	p, held, err := d.holdWorktree()
 	if err != nil {

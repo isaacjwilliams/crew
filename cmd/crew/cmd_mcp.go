@@ -208,8 +208,10 @@ func (c *Crew) writeLeadMCP() error {
 // servers: every server in lead/.mcp.json that isn't in the project's own
 // mcp.local.json, switched off. It goes by the lead's file as it is on disk, the
 // one the session loads, so a server a sync hasn't removed yet is switched off too.
-// disabledMcpjsonServers beats enableAllProjectMcpServers; if not, this lead
-// gets every server.
+//
+// This relies on Claude Code letting disabledMcpjsonServers override
+// enableAllProjectMcpServers. If it stops doing that, a lead for one project
+// gets every project's servers.
 func (c *Crew) leadMCPSettings(proj string) (*object, error) {
 	lead, err := readMCPFile(c.path(leadMCPFile))
 	if err != nil {
@@ -254,8 +256,7 @@ func readMCPFile(f string) (*object, error) {
 // writeMCPFile writes servers to f, shaped like .mcp.json and readable only by
 // you, since its values can be secrets. It replaces f in one step, so a session
 // starting meanwhile reads the old file or the new one, never part of one. Its
-// temporary file is f.<random>, which .gitignore covers too. Sessions get
-// servers as a file, never inline: a secret must not go on a command line.
+// temporary file is f.<random>, which .gitignore covers too.
 func writeMCPFile(f string, servers *object) error {
 	top := newObject()
 	top.set("mcpServers", servers)

@@ -12,8 +12,9 @@ import (
 // These tests keep the shipped allow and deny rules safe: no session approves a
 // force push, or a command that writes a file or runs a program, without the
 // classifier or a prompt. They match rules the way Claude Code's docs say it does
-// (https://code.claude.com/docs/en/permissions). If it comes to match more
-// loosely, a shipped rule may approve what these tests say none does.
+// (https://code.claude.com/docs/en/permissions). If Claude Code starts matching
+// more loosely than that, a shipped rule may approve a command these tests say
+// it doesn't.
 
 // The permission rules each kind of session crew starts is launched with, as
 // crew builds them from the shipped files.
@@ -195,8 +196,9 @@ const ownBranch, someSHA = "agent/task", "0123456789abcdef0123456789abcdef012345
 
 // No session crew launches lets a force push to another ref, a command that
 // writes a file or one that runs a program run unseen. Run with -v for the
-// table of what each session decides. An option that writes or runs something
-// needs an exact or deny rule: an allow rule approves every option.
+// table of what each session decides. An allow rule with * approves every
+// option, so a command with an option that writes a file or runs a program needs
+// an exact allow rule, or a deny rule for that option.
 func TestNoSessionAllowsAForcePushToAnotherRefOrAWriteOrAProgram(t *testing.T) {
 	sessions := launchPermissions(t)
 	for _, line := range []string{

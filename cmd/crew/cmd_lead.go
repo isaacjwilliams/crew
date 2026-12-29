@@ -38,9 +38,6 @@ started (always exits 0)`,
 // crew costs reads it back from the transcript to tell whose spend a lead's is.
 const leadNamePrefix = "lead-"
 
-// The lead runs locally: cloud sessions load no user agents or plugins, run on
-// throwaway machines and can't start background sessions.
-//
 // crew lead [--project P] [claude options] ["<request>"]: talk to the lead. Every
 // run starts a new session; the ledger, not the conversation, carries state
 // between them. `lead -c` continues the most recent lead conversation, and
@@ -50,6 +47,10 @@ const leadNamePrefix = "lead-"
 // that project's repo; crew's commands then default to that project. Otherwise
 // it works on every project. CREW_PROJECT carries the choice to the session, and
 // CREW_LEAD_FINGERPRINT what it loads, for crew lead --hook.
+//
+// The lead runs on the user's machine, not as a cloud session. A cloud session
+// can't load the user's agents or plugins, runs on a throwaway machine and can't
+// start background sessions.
 func cmdLead(c *Crew, args []string) error {
 	if len(args) > 0 && args[0] == "--hook" {
 		return c.leadHook(os.Stdin)

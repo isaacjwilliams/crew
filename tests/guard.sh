@@ -328,7 +328,6 @@ for a in implementer goal-lead; do
 done
 
 # --- no Claude Code sandbox (on Linux it blocks localhost, which test suites need); lead and workers in auto mode
-# Nor does crew sandbox sessions itself: claude --bg hands goal leads to the daemon, outside any wrapper.
 for f in "$LS" "$C"/*-settings.json; do
   check "${f#"$REPO_DIR"/}: no sandbox" "jq -e >/dev/null '.sandbox == null' $f"
 done

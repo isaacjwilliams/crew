@@ -345,8 +345,8 @@ func (h reviewCodexHome) fill() error {
 		return err
 	}
 	// Both instruction files go in under their own names, so Codex chooses
-	// between them as it does in the user's home: the override first, following
-	// symlinks.
+	// between them as it does in the user's home: AGENTS.override.md if there is
+	// one, else AGENTS.md. It follows symlinks to them.
 	for _, name := range []string{"auth.json", "AGENTS.override.md", "AGENTS.md"} {
 		if !isFile(filepath.Join(h.real, name)) {
 			continue
