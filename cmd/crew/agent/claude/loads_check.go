@@ -22,6 +22,10 @@ type Kept interface {
 	KeepsSkill(name string) bool
 	KeepsServer(name string) bool
 	KeepsConnectors() bool // the claude.ai connectors, all together
+	// DeniesServer is whether the call's settings deny the server Claude Code
+	// lists as name: the user's own, a plugin's or a connector. A denied one
+	// isn't kept, even when its plugin or the connectors are.
+	DeniesServer(name string) bool
 }
 
 // LoadsOnlyWhatsKept checks that a call with options loads nothing of the
@@ -112,7 +116,7 @@ func (l Line) skillsNotKept(shipped Line, yours []string, kept Kept) []string {
 
 // serversNotKept are the MCP servers that aren't kept, with the claude.ai
 // connectors as one. A plugin's server, plugin:<plugin>:<server>, is judged with
-// its plugin.
+// its plugin. One that's denied is named by itself.
 func (l Line) serversNotKept(kept Kept) []string {
 	var extra []string
 	connectors := false
@@ -120,6 +124,8 @@ func (l Line) serversNotKept(kept Kept) []string {
 		rest, fromPlugin := strings.CutPrefix(s.Name, "plugin:")
 		plugin, _, _ := strings.Cut(rest, ":")
 		switch {
+		case kept.DeniesServer(s.Name):
+			extra = append(extra, "the MCP server "+s.Name)
 		case strings.HasPrefix(s.Name, connectorPrefix):
 			connectors = true
 		case fromPlugin && l.hasPlugin(plugin):

@@ -103,36 +103,53 @@ func (k keepList) keepsPlugin(id string) bool {
 	return k.has(id) || k.has(name)
 }
 
-// workerKeeps is what a worker's session keeps of yours (claudecode.Kept): what
-// crew doesn't turn off for keep (turnOffUnused), and what settings turn on.
-// crew's own settings only turn things off, so what's on there is from the
-// project's worker-settings.json. No setting turns a server on.
+// workerKeeps is what a worker's session keeps of yours (claudecode.Kept). What
+// its final settings say of a thing decides: crew turned it off there, or the
+// project's worker-settings.json turned it on or off. A thing they don't mention
+// is kept when keep names it or workers use it.
 type workerKeeps struct {
 	keep     keepList
 	settings *object
 }
 
 func (w workerKeeps) KeepsPlugin(id string) bool {
-	plugins, ok := w.settings.vals["enabledPlugins"].(*object)
-	return w.keep.keepsPlugin(id) || ok && plugins.vals[id] == true
+	if enabled, listed := w.setting("enabledPlugins", id); listed {
+		return enabled != false
+	}
+	return w.keep.keepsPlugin(id)
 }
 
 func (w workerKeeps) KeepsSkill(name string) bool {
-	if w.keep.keepsSkill("implementer", name) {
-		return true
+	if override, listed := w.setting("skillOverrides", name); listed {
+		return override != "off"
 	}
-	skills, ok := w.settings.vals["skillOverrides"].(*object)
-	if !ok {
-		return false
-	}
-	override, listed := skills.get(name)
-	return listed && override != "off"
+	return w.keep.keepsSkill("implementer", name)
 }
 
 func (w workerKeeps) KeepsServer(name string) bool { return w.keep.has(name) }
 
 func (w workerKeeps) KeepsConnectors() bool {
-	return w.keep.has(connectorsKeep) || w.settings.vals["disableClaudeAiConnectors"] == false
+	if disabled, set := w.settings.get("disableClaudeAiConnectors"); set {
+		return disabled == false
+	}
+	return w.keep.has(connectorsKeep)
+}
+
+func (w workerKeeps) DeniesServer(name string) bool {
+	denied, _ := w.settings.vals["deniedMcpServers"].([]any)
+	return slices.ContainsFunc(denied, func(entry any) bool {
+		server, ok := entry.(*object)
+		return ok && server.vals["serverName"] == name
+	})
+}
+
+// setting is what the map key in the settings says of name, and whether it lists it.
+func (w workerKeeps) setting(key, name string) (value any, listed bool) {
+	names, ok := w.settings.vals[key].(*object)
+	if !ok {
+		return nil, false
+	}
+	return names.get(name)
 }
 
 // leanSettings is settings, the --settings of a session of role, with what

@@ -51,12 +51,14 @@ func madeUpSetup(t *testing.T) {
 const turnedOff = `{"disableAllHooks":true,"autoMemoryEnabled":false,"enabledPlugins":{"crew-plugin@crew-market":false},"skillOverrides":{"crew-own":"off","crew-synced":"off"},"deniedMcpServers":[{"serverName":"crew-server"}],"disableClaudeAiConnectors":true}`
 
 // keptNames keeps what it names, of any kind, and the connectors as "connectors".
+// It denies the server it names after "not ".
 type keptNames []string
 
-func (k keptNames) KeepsPlugin(id string) bool   { return slices.Contains(k, id) }
-func (k keptNames) KeepsSkill(name string) bool  { return slices.Contains(k, name) }
-func (k keptNames) KeepsServer(name string) bool { return slices.Contains(k, name) }
-func (k keptNames) KeepsConnectors() bool        { return slices.Contains(k, "connectors") }
+func (k keptNames) KeepsPlugin(id string) bool    { return slices.Contains(k, id) }
+func (k keptNames) KeepsSkill(name string) bool   { return slices.Contains(k, name) }
+func (k keptNames) KeepsServer(name string) bool  { return slices.Contains(k, name) }
+func (k keptNames) KeepsConnectors() bool         { return slices.Contains(k, "connectors") }
+func (k keptNames) DeniesServer(name string) bool { return slices.Contains(k, "not "+name) }
 
 // loadsCase is the check for a user with the skills yours whose worker keeps
 // keep, on the recording of a call with madeUpSetup turned off.
@@ -116,6 +118,27 @@ func TestEachThingLeftOnFailsTheLoadsCheckUnlessItsKept(t *testing.T) {
 			kept.dir = cc.dir
 			if err := kept.keeps(t, false); err != nil {
 				t.Errorf("kept, it failed the check: %v", err)
+			}
+		})
+	}
+}
+
+// A server the settings deny fails the check, though the worker keeps the plugin
+// or the connectors it comes with.
+func TestADeniedServerFailsTheLoadsCheckWhateverIsKept(t *testing.T) {
+	for _, tc := range []struct{ server, keep string }{
+		{"crew-server", "crew-server"},
+		{"plugin:crew-plugin:plugin-server", "crew-plugin@crew-market"},
+		{"claude.ai Gmail", "connectors"},
+	} {
+		t.Run(tc.server, func(t *testing.T) {
+			cc := loadsCase(nil, tc.keep, "not "+tc.server).copied(t)
+			init := filepath.Join(cc.dir, "2.output")
+			alter(t, init, every("system", "init"), replace(`"plugins":\[`, `"plugins":[{"name":"crew-plugin","path":"/p","source":"crew-plugin@crew-market"},`))
+			alter(t, init, every("system", "init"), replace(`"mcp_servers":\[`, `"mcp_servers":[{"name":"`+tc.server+`","status":"connected"},{"name":"claude.ai Drive","status":"connected"}`))
+			err := cc.keeps(t, false)
+			if want := "the MCP server " + tc.server; err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("got %v, want an error naming %s", err, want)
 			}
 		})
 	}

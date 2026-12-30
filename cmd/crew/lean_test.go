@@ -544,11 +544,15 @@ func TestLaunchingASessionLeavesYourSetupAsItWas(t *testing.T) {
 	}
 }
 
-// A project keeps things of yours for its workers in three ways. Each case asks
-// for one of each kind: the skills docx and simplify, which workers use, the
-// plugin stripe, the server chrome-devtools and the connectors.
+// workerKeeps goes by what a worker's final settings say of a thing, then by
+// what the project keeps and workers use. Each case asks for one of each kind:
+// the skills docx and simplify, which workers use, the plugin stripe, the server
+// chrome-devtools and the connectors.
 func TestWhatAWorkerKeepsOfYours(t *testing.T) {
 	const stripe = "stripe@claude-plugins-official"
+	const allNamed = "docx simplify stripe chrome-devtools claude.ai"
+	const allOff = `{"skillOverrides":{"docx":"off","simplify":"off"},"enabledPlugins":{"` + stripe + `":false},
+		"deniedMcpServers":[{"serverName":"chrome-devtools"}],"disableClaudeAiConnectors":true}`
 	for name, tc := range map[string]struct {
 		keepLoaded, workerSettings string
 		repo                       map[string]string // files, by their paths
@@ -556,7 +560,7 @@ func TestWhatAWorkerKeepsOfYours(t *testing.T) {
 	}{
 		"the project keeps nothing": {want: []string{"simplify"}},
 		"KEEP_LOADED names them": {
-			keepLoaded: "docx stripe chrome-devtools claude.ai",
+			keepLoaded: allNamed,
 			want:       []string{"docx", "simplify", "stripe", "chrome-devtools", "connectors"},
 		},
 		"worker-settings.json turns them on": { // no setting turns a server on
@@ -571,6 +575,7 @@ func TestWhatAWorkerKeepsOfYours(t *testing.T) {
 			},
 			want: []string{"docx", "simplify", "stripe", "chrome-devtools"},
 		},
+		"worker-settings.json turns off what KEEP_LOADED names": {keepLoaded: allNamed, workerSettings: allOff},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fakeYourSetup(t)
@@ -587,7 +592,7 @@ func TestWhatAWorkerKeepsOfYours(t *testing.T) {
 				{"docx", keeps.KeepsSkill("docx")},
 				{"simplify", keeps.KeepsSkill("simplify")},
 				{"stripe", keeps.KeepsPlugin(stripe)},
-				{"chrome-devtools", keeps.KeepsServer("chrome-devtools")},
+				{"chrome-devtools", keeps.KeepsServer("chrome-devtools") && !keeps.DeniesServer("chrome-devtools")},
 				{"connectors", keeps.KeepsConnectors()},
 			} {
 				if thing.kept {
