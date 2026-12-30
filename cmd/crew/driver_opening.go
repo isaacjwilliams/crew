@@ -134,7 +134,8 @@ func prBodyOf(r worker.PRText, risk Risk) *PRBody {
 //
 // Whatever origin or GitHub can't do for now is a wait, and so is work that has
 // changed since writtenAt. When crew can't tell whether an earlier request opened a
-// PR, or where this one belongs, it asks.
+// PR, or where this one belongs, it asks. It also asks when the recorded evidence
+// has outgrown the PR.
 func (d driver) openThePR(r worker.PRText, writtenAt string) error {
 	p, held, err := d.holdWorktree()
 	if err != nil {
@@ -168,8 +169,12 @@ func (d driver) openThePR(r worker.PRText, writtenAt string) error {
 	if d.workChangedSince(writtenAt) {
 		return wait{"new evidence and text", "the branch has commits that the PR's text was written without"}
 	}
-	// Its length fits: checkPRText held the text to its share, and crewsMove the evidence.
 	body := prBodyOf(r, d.task.Risk()).whole(unreadWork{}, p, d.task, records)
+	// It fitted when the call returned it, but this may be a later try, with longer
+	// evidence recorded since.
+	if long := tooLong(body); long != "" {
+		return d.openingQuestion("crew can't open the task's PR: with the evidence recorded for it, its body is %s. Record shorter evidence with `crew record-evidence %s` before you answer.", long, d.task.ID())
+	}
 	return d.requestPR(base, strings.TrimSpace(r.Title), body)
 }
 

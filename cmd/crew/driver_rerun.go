@@ -107,40 +107,14 @@ func (tried tries) question(step string) string {
 }
 
 // askAtLimit leaves step blocked on crew's own question once it has had its
-// tries. The question goes to whoever the step's own would.
+// tries. The question goes to whoever its worker's own would.
 func (d driver) askAtLimit(step worker.Caller, tried tries) error {
-	q, err := d.stepsQuestion(step, tried.question(step.Name()))
-	if err == nil {
-		q.Kind, q.Asker = QuestionRetryLimit, "crew"
-		err = d.leave(step, nil, &q, blockedOn(step))
-	}
-	if err != nil {
+	q := workersQuestion(d.task)
+	q.Kind, q.Asker, q.Text = QuestionRetryLimit, "crew", tried.question(step.Name())
+	if err := d.leave(step, nil, &q, blockedOn(step)); err != nil {
 		return fail("%s goes no further: crew couldn't record its question about %s: %v", d.task.ID(), step.Name(), err)
 	}
 	return nil
-}
-
-// stepsQuestion is the question that asks text at step, for a call or for crew itself at
-// the step's limit. Evidence that can't be made to fit the PR is the lead's to settle, so
-// a question at ShorteningEvidence goes to them, and opens with how much too long it is.
-// Any other goes to whoever the task's worker reports to.
-func (d driver) stepsQuestion(step worker.Caller, text string) (Question, error) {
-	q := workersQuestion(d.task)
-	q.Text = text
-	if _, ok := step.(worker.ShorteningEvidence); !ok {
-		return q, nil
-	}
-	records, err := d.task.Records()
-	if err != nil {
-		return Question{}, err
-	}
-	fit, err := d.evidenceFit(records)
-	if err != nil {
-		return Question{}, err
-	}
-	q.For = leadOf(d.task)
-	q.Text = "crew can't put all the task's evidence on its PR: " + fit.why() + ".\n\n" + text
-	return q, nil
 }
 
 // The moves back into a step whose question was answered, and those into and out of a
@@ -221,9 +195,7 @@ func openSinceItCame(records []Record) []Item {
 // sent the task there, if crew did, and what the step's earlier calls leave the next
 // one to know. When the session's last call returned, the session holds all but the
 // newest part, so the call is told that part alone, after any notes. The step's own
-// prompt would have it do the step again. ShorteningEvidence is the exception: its
-// prompt holds the evidence, which may have been recorded again since the last call, so
-// each of its calls gets it all. A call that settles red CI is told of it
+// prompt would have it do the step again. A call that settles red CI is told of it
 // after its own prompt, as GitHub has it: it's a wait while GitHub is out of reach.
 // One that addresses the last review a pass may run is told there to say why review
 // didn't settle. A worker call whose session hasn't been told what was said with the
@@ -243,8 +215,7 @@ func (d driver) callPrompt(records []Record, step worker.Caller, called Called, 
 	}
 	notes := notesTold(records, called.Notes)
 	// That last call, or an earlier one of the session, was told what choiceTold gives.
-	_, shortening := step.(worker.ShorteningEvidence)
-	if len(left) > 0 && !shortening && lastReturned(records, called.Session, step.Name()) {
+	if len(left) > 0 && lastReturned(records, called.Session, step.Name()) {
 		return strings.Join(append(notes, left[len(left)-1]), "\n\n"), nil
 	}
 	var told []string

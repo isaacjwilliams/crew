@@ -474,10 +474,8 @@ func (d driver) move(step worker.Caller, ended CallEnded, got returned, kept boo
 	var out wayOut
 	switch {
 	case got.question != "":
-		q, err := d.stepsQuestion(step, got.question)
-		if err != nil {
-			return cantRecord(err)
-		}
+		q := workersQuestion(d.task)
+		q.Text = got.question
 		question, out = &q, blockedOn(step)
 	case got.asks != nil:
 		q, err := got.asks.make(d)

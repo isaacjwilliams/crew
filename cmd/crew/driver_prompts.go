@@ -19,9 +19,8 @@ import (
 // prompt always explains the result type its call is held to.
 //
 // A step's prompt holds its whole procedure. agents/implementer.md holds only what
-// applies to every step, and a worker's call reads both. The calls of
-// JudgingResolution and ShorteningEvidence are no worker's and have no profile, so
-// their prompts repeat what they need of those rules.
+// applies to every step, and a worker's call reads both. JudgingResolution's call is no
+// worker's and has no profile, so its prompt repeats what it needs of those rules.
 // prompts/shared holds what fills a placeholder: the rules for tests and for pushing,
 // which more than one step's prompt gives, a new body for the PR, and what a PR's text
 // holds, by the project's PR conventions.
@@ -70,11 +69,6 @@ func stepPrompt(p *Project, t Task, step worker.Caller) (string, error) {
 	}
 	if judging, ok := step.(worker.JudgingResolution); ok {
 		if vals["RESOLUTION"], err = resolutionTold(t, judging); err != nil {
-			return "", err
-		}
-	}
-	if _, ok := step.(worker.ShorteningEvidence); ok {
-		if vals["EVIDENCE"], err = evidenceTold(p, t); err != nil {
 			return "", err
 		}
 	}

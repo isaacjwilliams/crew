@@ -24,7 +24,7 @@ func statusAt(step worker.Step, move string, handedOver bool) (Status, error) {
 	switch step.(type) {
 	case worker.Implementing, worker.Exhaling, worker.CheckingSize, worker.ProposingSplit,
 		worker.Observing, worker.AddressingObserver, worker.SecurityReviewing, worker.AddressingSecurity,
-		worker.GatheringEvidence, worker.FixingEvidence, worker.OpeningPR, worker.ShorteningEvidence,
+		worker.GatheringEvidence, worker.FixingEvidence, worker.OpeningPR,
 		worker.Reviewing, worker.AddressingReview, worker.HandingOver,
 		worker.MergingBase, worker.FixingCI, worker.Answering,
 		worker.Restacking, worker.ResolvingRestack, worker.JudgingResolution, worker.Retargeting,

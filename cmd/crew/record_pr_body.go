@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"unicode/utf8"
 )
 
 // PRBody, a pr_body record, is the PR body its worker wrote. The driver records one as
@@ -16,7 +15,7 @@ import (
 // task's current risk tier in TierLine's place and begins the body with the
 // attribution line. Unless the project follows its repo's own PR conventions, it also
 // adds the commits no automated review has read (unreadIn), and the Evidence list from
-// the evidence records, shortened where that wouldn't fit (EvidenceShortened).
+// the evidence records.
 type PRBody struct {
 	Text string `json:"text"`
 	// TierLine is the sentence crew wrote, which opens Text's Risk section with the
@@ -118,48 +117,27 @@ func (b *PRBody) whole(unread unreadWork, p *Project, t Task, records []Record) 
 	return attributed(body)
 }
 
-// lengthWithoutEvidence is how many characters whole has with no item on its Evidence
-// list, whose heading still counts.
-func (b *PRBody) lengthWithoutEvidence(unread unreadWork, p *Project, t Task) int {
-	return utf8.RuneCountInString(b.whole(unread, p, t, nil))
-}
-
-// A listedEvidence is one item of the PR's Evidence list: a criterion of the brief, and
-// the evidence recorded for it.
-type listedEvidence struct {
-	number    int // the criterion's place in the brief, from 1
-	criterion string
-	record    Record
-	shows     string // what the item says the check showed (shownOnPR)
-}
-
-// evidenceListed are the items of the PR's Evidence list, in the brief's order. A
-// criterion with no evidence, or whose check failed, gets none: the PR never shows a
-// failed check's output. Hand-over refuses a task with either, so only the reviewers'
-// briefing can lack one.
-func evidenceListed(t Task, records []Record) []listedEvidence {
-	evidence := recordedEvidence(records)
-	var listed []listedEvidence
-	for i, criterion := range t.AcceptanceCriteria() {
-		if r, ok := evidence[i+1]; ok && !r.Evidence().Failed {
-			listed = append(listed, listedEvidence{i + 1, criterion, r, shownOnPR(records, r)})
-		}
-	}
-	return listed
-}
-
 // prEvidenceList is the Evidence section crew hand-over writes at the end of a
-// task's PR body: for each piece of evidence, an item with the criterion and the
-// commit its check ran on, and what the check showed indented under it. A check that
-// didn't run says so first. The PR is for the user's collaborators too, so the list
-// names nothing of crew's.
+// task's PR body: for each acceptance criterion, in order, an item with the
+// criterion and the commit its newest evidence record names, and what that
+// record shows indented under it. A check that didn't run says so first. A
+// criterion with no evidence, or whose check failed, gets no item: the PR never
+// shows a failed check's output. Hand-over refuses a task with either, so only
+// the reviewers' briefing can lack one. The PR is for the user's collaborators
+// too, so the list names nothing of crew's.
 func prEvidenceList(t Task, records []Record) string {
+	evidence := recordedEvidence(records)
 	var b strings.Builder
 	b.WriteString(evidenceHeading + "\n")
-	for _, item := range evidenceListed(t, records) {
-		e, shows := item.record.Evidence(), item.shows
-		marker := fmt.Sprintf("%d. ", item.number)
-		fmt.Fprintf(&b, "\n%s%s (on %s)\n\n", marker, item.criterion, cut(e.Commit, 12))
+	for i, criterion := range t.AcceptanceCriteria() {
+		r, ok := evidence[i+1]
+		if !ok || r.Evidence().Failed {
+			continue
+		}
+		e := r.Evidence()
+		marker := fmt.Sprintf("%d. ", i+1)
+		fmt.Fprintf(&b, "\n%s%s (on %s)\n\n", marker, criterion, cut(e.Commit, 12))
+		shows := e.Shows
 		if !e.Ran {
 			shows = "Not run here: for the reviewer to check.\n\n" + shows
 		}

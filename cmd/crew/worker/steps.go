@@ -100,13 +100,6 @@ type ChangesNoCode interface {
 	changesNoCode()
 }
 
-// WritesBody is a step that puts the PR's whole body on GitHub, evidence included:
-// OpeningPR with a new PR, HandingOver with one that's open.
-type WritesBody interface {
-	Step
-	writesBody()
-}
-
 // The first run.
 type (
 	Implementing   struct{ ongoing }
@@ -197,13 +190,6 @@ type (
 		raisable
 		TextOnly bool `json:"text_only,omitempty"`
 	}
-	// ShorteningEvidence rewrites what the evidence says for the PR, when the
-	// PR's body has no room for it as recorded. The evidence on record stays as it
-	// is. Then is the step that was about to write the body.
-	ShorteningEvidence struct {
-		ongoing
-		Then WritesBody
-	}
 	// Resolving settles a conflict in a call, then goes back to the step that
 	// found it.
 	Resolving struct {
@@ -272,7 +258,6 @@ func (AddressingSecurity) Name() string { return "addressing-security" }
 func (GatheringEvidence) Name() string  { return "gathering-evidence" }
 func (FixingEvidence) Name() string     { return "fixing-evidence" }
 func (OpeningPR) Name() string          { return "opening-pr" }
-func (ShorteningEvidence) Name() string { return "shortening-evidence" }
 func (Reviewing) Name() string          { return "reviewing" }
 func (AddressingReview) Name() string   { return "addressing-review" }
 func (HandingOver) Name() string        { return "handing-over" }
@@ -342,14 +327,6 @@ func (JudgingResolution) Call() Call {
 	return Call{Session: SideSession, Model: agent.Light, Schema: Schema[ResolutionJudged]()}
 }
 
-// ShorteningEvidence reads only the evidence, which its prompt carries, so the
-// worker's long conversation would be a cost and no help. It has no role, for
-// JudgingResolution's reason. It runs on the task's own model: what it writes is all
-// the PR shows of each check, and crew can't tell whether it still says what ran.
-func (ShorteningEvidence) Call() Call {
-	return Call{Session: SideSession, Schema: Schema[EvidenceShortened]()}
-}
-
 func workerCall[R any]() Call {
 	return Call{Role: agent.Implementer, Session: WorkerSession, Schema: Schema[R]()}
 }
@@ -360,9 +337,6 @@ func (GatheringEvidence) baseChecked() {}
 func (Reviewing) baseChecked()         {}
 func (HandingOver) baseChecked()       {}
 
-func (OpeningPR) writesBody()   {}
-func (HandingOver) writesBody() {}
-
 func (r Resolving) ToSettle() Conflict        { return r.Conflict }
 func (r ResolvingRestack) ToSettle() Conflict { return r.Conflict }
 
@@ -371,11 +345,10 @@ func (r ResolvingRestack) ToSettle() Conflict { return r.Conflict }
 // a rebase inside it would move the head under the findings or failed checks it
 // was given.
 
-func (SecurityReviewing) changesNoCode()  {}
-func (GatheringEvidence) changesNoCode()  {}
-func (OpeningPR) changesNoCode()          {}
-func (ShorteningEvidence) changesNoCode() {}
-func (JudgingResolution) changesNoCode()  {}
+func (SecurityReviewing) changesNoCode() {}
+func (GatheringEvidence) changesNoCode() {}
+func (OpeningPR) changesNoCode()         {}
+func (JudgingResolution) changesNoCode() {}
 
 // The steps that wait on someone, then the two that end a task.
 

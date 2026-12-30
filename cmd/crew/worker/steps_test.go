@@ -21,7 +21,6 @@ func TestEachCallerMakesTheDesignsCall(t *testing.T) {
 		{Reviewing{}, Call{Role: agent.Reviewer, Session: SideSession}},
 		{ResolvingRestack{}, Call{Role: agent.Implementer, Session: SideSession, Model: agent.Light}},
 		{JudgingResolution{}, Call{Session: SideSession, Model: agent.Light}},
-		{ShorteningEvidence{}, Call{Session: SideSession}},
 	}
 	for _, c := range cases {
 		got := c.step.Call()
@@ -52,7 +51,7 @@ func TestWhichStepsChangeNoCode(t *testing.T) {
 			got = append(got, c.name)
 		}
 	}
-	want := []string{"security-reviewing", "gathering-evidence", "opening-pr", "shortening-evidence", "judging-resolution"}
+	want := []string{"security-reviewing", "gathering-evidence", "opening-pr", "judging-resolution"}
 	if !slices.Equal(got, want) {
 		t.Errorf("the steps that change no code are %q, want %q", got, want)
 	}

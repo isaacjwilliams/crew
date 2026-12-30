@@ -179,11 +179,11 @@ func isHeading(l, heading string) bool { return strings.TrimRight(l, " \t\r") ==
 
 // fenceOpening is the run of three or more backticks or tildes that opens a
 // fenced block on line l, or "". A line of the same character at least as long
-// closes it. Backticks with more after them on the line are a code span's.
+// closes it.
 func fenceOpening(l string) string {
 	for _, c := range "`~" {
 		run := l[:len(l)-len(strings.TrimLeft(l, string(c)))]
-		if len(run) >= 3 && !(c == '`' && strings.Contains(l[len(run):], "`")) {
+		if len(run) >= 3 {
 			return run
 		}
 	}

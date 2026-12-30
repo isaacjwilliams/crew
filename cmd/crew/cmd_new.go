@@ -724,18 +724,13 @@ type prBodyEdit struct {
 }
 
 // prBodyFor is the edit that writes the task's whole PR body to its PR. It
-// comes once nothing else refuses: the list then has an item for every criterion,
-// and evidence from the branch as it is now. It refuses a body that has no room for
-// that list.
+// comes once nothing refuses: the list then has an item for every criterion,
+// and evidence from the branch as it is now.
 func prBodyFor(p *Project, t Task, records []Record, unread unreadWork) (prBodyEdit, error) {
 	body, ok := handOverBody(unread, p, t, records)
 	if !ok {
 		return prBodyEdit{}, refuse("RefusedNoText", worker.HandingOver.RefusedNoText,
 			"no PR body recorded", fmt.Sprintf(": crew drive %s has its worker write it, then hands over", t.ID()))
-	}
-	if fit := evidenceFitIn(p, t, records, unread); fit.tooLong() {
-		return prBodyEdit{}, refuse(moveEvidenceTooLong, worker.HandingOver.EvidenceTooLong,
-			fit.why(), fmt.Sprintf(": crew drive %s has it shortened, then hands over", t.ID()))
 	}
 	return prBodyEdit{p, t.PR(), body}, nil
 }

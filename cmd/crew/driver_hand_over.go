@@ -24,9 +24,7 @@ const (
 )
 
 // isRefusal is whether the move is a refused hand-over's. Those are the methods
-// of worker.HandingOver named Refused…, and no other step has one. A hand-over is
-// refused by EvidenceTooLong too, which is named without the prefix on purpose: it
-// doesn't count towards maxRefusals, since ShorteningEvidence asks the lead itself.
+// of worker.HandingOver named Refused…, and no other step has one.
 func isRefusal(move string) bool { return strings.HasPrefix(move, "Refused") }
 
 // handOver is HandingOver's work, which makes no call: crew hand-over's checks,

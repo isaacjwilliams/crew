@@ -220,9 +220,7 @@ func (d driver) askAboutEdits(step worker.ChangesNoCode, ended CallEnded, got re
 	q := Question{Kind: QuestionEdits, Asker: "crew", For: leadOf(d.task)}
 	q.Text = fmt.Sprintf("A call of the step %s, which changes no code, returned with uncommitted changes in the worktree, %s. crew left them there, and starts no other call until it has an answer. What should the next call do with them?\n%s\ncrew refused the call's return:\n%s",
 		step.Name(), d.task.Worktree(), edits, ended.Why)
-	// ShorteningEvidence's next call asks again instead: only an answer to a call's own
-	// question lets it drop a link (leadHasAnswered).
-	if _, shortening := step.(worker.ShorteningEvidence); got.question != "" && !shortening {
+	if got.question != "" {
 		q.Text += "\nThe call asked a question too:\n" + got.question
 	}
 	if err := d.leave(step, &ended, &q, blockedOn(step)); err != nil {

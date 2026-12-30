@@ -19,7 +19,7 @@ type statusRow struct {
 var stepsWithStatus = []statusRow{
 	{Working, AddressingFeedback, `implementing exhaling checking-size proposing-split
 		observing addressing-observer security-reviewing addressing-security
-		gathering-evidence fixing-evidence opening-pr shortening-evidence reviewing addressing-review
+		gathering-evidence fixing-evidence opening-pr reviewing addressing-review
 		handing-over merging-base fixing-ci answering restacking resolving-restack
 		judging-resolution retargeting resolving trying`},
 	{NeedsInput, NeedsInput, "size-question blocked base-question split-chosen stopped"},
