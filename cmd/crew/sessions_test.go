@@ -347,8 +347,8 @@ func TestBackgroundCommandsNamesTheOnesStillRunning(t *testing.T) {
 			t.Errorf("%s: readBackground = %+v; want %q", c.name, got, c.want)
 		}
 	}
-	if got, _ := readBackground(filepath.Join(dir, "none.jsonl")); got.waiting() {
-		t.Errorf("with no transcript: readBackground = %+v; want nothing", got)
+	if got, err := readBackground(filepath.Join(dir, "none.jsonl")); got.waiting() || err == nil {
+		t.Errorf("with no transcript: readBackground = %+v, %v; want nothing, and why it couldn't read one", got, err)
 	}
 }
 

@@ -147,6 +147,12 @@ func TestFilesAreInNumberOrder(t *testing.T) {
 	}
 }
 
+func TestListFilesFailsOnAFolderItCantList(t *testing.T) {
+	if files, err := listFiles(filepath.Join(t.TempDir(), "none")); err == nil {
+		t.Errorf("listFiles = %q and no error, want an error", files)
+	}
+}
+
 // sharedNumbers is a testCrew with a second project, q, which numbers its tasks
 // and goals as p does: both have a task and a goal 001, and only p has a 002.
 // A session for every project can't tell a bare 1 apart.
