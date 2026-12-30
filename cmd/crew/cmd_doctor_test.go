@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -89,7 +88,7 @@ func TestDoctorWithAgentsRunsEachOfClaudeCodesChecks(t *testing.T) {
 
 	printed = watchTerminal(t)
 	err := cmdDoctor(f.Crew, []string{"--with-agents"})
-	out, found := strings.CutPrefix(printed(), setup+"Claude Code, in calls on Haiku (done within 2 minutes)\n")
+	out, found := strings.CutPrefix(printed(), setup+"Claude Code, in calls on Haiku (done within 4 minutes)\n")
 	if !found {
 		t.Fatalf("crew doctor --with-agents printed:\n%s\nwant its setup checks' lines, then the live checks'", out)
 	}
@@ -191,7 +190,7 @@ func TestPlainDoctorRemindsOfTheLiveChecksUntilTheyPassOnTheseVersions(t *testin
 			f.fakes.claude.Version = "2.1.333"
 			writeFile(t, f.Crew, "0.41.0\n", "VERSION")
 			if tc.passed != (checkedVersions{}) {
-				if err := rememberPassedWith(tc.passed); err != nil {
+				if err := f.changeLiveRecord(func(r *liveRecord) { r.Passed = tc.passed }); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -224,18 +223,17 @@ func TestTheLiveChecksRememberOnlyVersionsTheyAllPassedOn(t *testing.T) {
 	writeFile(t, f.Crew, "0.41.0\n", "VERSION")
 
 	printed := watchTerminal(t)
-	f.checkAgents([]liveCheck{passingCheck, failingCheck})
+	f.checkAgents(t.Context(), []liveCheck{passingCheck, failingCheck})
 	printed()
-	if _, err := os.Stat(passedWithFile()); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("a run with a failure kept versions: %v", err)
+	if got := readLiveRecord().Passed; got != (checkedVersions{}) {
+		t.Errorf("a run with a failure kept %+v, want nothing", got)
 	}
 
 	printed = watchTerminal(t)
-	f.checkAgents([]liveCheck{passingCheck})
+	f.checkAgents(t.Context(), []liveCheck{passingCheck})
 	printed()
-	want := checkedVersions{claude: "2.1.333", crew: "0.41.0"}
-	if got, passed := lastPassedWith(); !passed || got != want {
-		t.Errorf("a run that passed kept %+v (%v), want %+v", got, passed, want)
+	if got, want := readLiveRecord().Passed, (checkedVersions{Claude: "2.1.333", Crew: "0.41.0"}); got != want {
+		t.Errorf("a run that passed kept %+v, want %+v", got, want)
 	}
 }
 

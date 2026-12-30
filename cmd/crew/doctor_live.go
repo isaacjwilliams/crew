@@ -1,18 +1,20 @@
 package main
 
-// crew doctor --with-agents: what crew relies on its agent for, checked on the
-// installed Claude Code with real calls on Haiku. Plain crew doctor makes no
-// call: it reminds you to run them until they've all passed with the versions
-// of Claude Code and crew installed now.
+// The live checks: what crew relies on its agent for, checked on the installed
+// Claude Code with real calls on Haiku. crew doctor --with-agents runs them at
+// once, and crew tick starts a run after either version changes (live_tick.go).
+// Plain crew doctor makes no call: it reminds you to run them until they've all
+// passed with the versions of Claude Code and crew installed now.
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"iter"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"strings"
+	"slices"
+	"sync"
 	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
@@ -24,16 +26,18 @@ import (
 // hangs reaches it.
 const liveChecksLimit = 90 * time.Second
 
-// liveChecksWithin is the time doctor says they're done within: their limit,
-// with room for the calls of checks that reach it to end (each has stopGrace
-// once it's stopped), rounded up.
-const liveChecksWithin = "2 minutes"
+// liveChecksWithin is the time doctor says they're done within: their limit
+// twice, since a check that hangs is tried again, with room each time for the
+// calls that reach it to end (each has stopGrace once it's stopped), rounded up.
+const liveChecksWithin = "4 minutes"
 
 // A liveCheck is one promise doctor checks with calls of its own, which work in
-// dir. It ends every call it starts, and fails once ctx is done.
+// dir. It ends every call it starts, and fails once ctx is done. answered is
+// whether Claude Code's service answered any of its calls. When none could reach
+// the service, or it turned them away, the check fails with that (isOutage).
 type liveCheck struct {
 	name string
-	run  func(ctx context.Context, dir string) error
+	run  func(ctx context.Context, dir string) (answered bool, err error)
 }
 
 // liveChecks are Claude Code's checks, then one for each project cloned here,
@@ -44,24 +48,29 @@ func (c *Crew) liveChecks() []liveCheck {
 	// A check ends its own calls when its time is up, so nothing else needs to.
 	// They end with crew too, so a Ctrl-C leaves none running.
 	runner := c.claudeRunner(context.Background(), limit{endsWithCrew: true})
-	run := func(ctx context.Context, check claudecode.Check, dir string) error {
+	run := func(ctx context.Context, check claudecode.Check, dir string) (bool, error) {
 		impl := check.Implementation(runner, dir)
 		impl.StarterCommand = func() (*exec.Cmd, error) { return starterCommand(check.Obligation, dir) }
-		return check.Run(ctx, impl, dir)
+		var service serviceWatch
+		newAgent := impl.New
+		impl.New = func() agent.Agent { return serviceWatched{newAgent(), &service} }
+		return service.judge(check.Run(ctx, impl, dir))
 	}
 	var checks []liveCheck
 	for _, check := range claudecode.Checks() {
-		checks = append(checks, liveCheck{check.Name, func(ctx context.Context, dir string) error { return run(ctx, check, dir) }})
+		checks = append(checks, liveCheck{check.Name, func(ctx context.Context, dir string) (bool, error) {
+			return run(ctx, check, dir)
+		}})
 	}
 	for _, name := range c.projects("") {
 		p, err := c.loadProject(name)
 		if err != nil { // no worker can start for it here, and checkSetup says why
 			continue
 		}
-		checks = append(checks, liveCheck{name + ": a worker's call loads nothing of yours that crew turns off", func(ctx context.Context, dir string) error {
+		checks = append(checks, liveCheck{name + ": a worker's call loads nothing of yours that crew turns off", func(ctx context.Context, dir string) (bool, error) {
 			check, err := c.loadsCheck(p)
 			if err != nil {
-				return err
+				return false, err
 			}
 			return run(ctx, check, dir)
 		}})
@@ -121,124 +130,228 @@ func (c *Crew) serveStarter(obligation string) error {
 	return fail("Claude Code has no check %s", obligation)
 }
 
-// checkAgents runs checks, the live checks of the installed Claude Code, and
-// fails when any does. When none does, it remembers what they passed with.
-func (c *Crew) checkAgents(checks []liveCheck) error {
-	now := c.installedVersions()
-	fmt.Printf("Claude Code, in calls on Haiku (done within %s)\n", liveChecksWithin)
-	d := &doctor{ok: true}
-	d.runLive(checks, liveChecksLimit)
-	if !d.ok {
-		fmt.Println("Some of Claude Code's checks failed.")
-		return exitQuietly(1)
-	}
-	fmt.Println("Claude Code's checks passed.")
-	if now.claude != "" { // no version to remember them by
-		if err := rememberPassedWith(now); err != nil {
-			warn("couldn't remember that Claude Code's checks passed: %v", err)
+// A serviceWatch is what the calls of one check showed of Claude Code's service.
+type serviceWatch struct {
+	mu       sync.Mutex
+	answered bool
+	outage   error // why its last call had no service; nil when it had
+}
+
+// A serviceWatched is an agent whose events the check's serviceWatch sees too.
+type serviceWatched struct {
+	agent.Agent
+	service *serviceWatch
+}
+
+func (a serviceWatched) Read(spec agent.Spec, offset int64) ([]agent.Event, int64, error) {
+	events, next, err := a.Agent.Read(spec, offset)
+	a.service.note(events)
+	return events, next, err
+}
+
+func (w *serviceWatch) note(events []agent.Event) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, e := range events {
+		switch e := e.(type) {
+		case agent.Retrying:
+			w.outage = agent.NoService{Why: "it was still trying to reach its service"}
+		case agent.Said:
+			w.outage = nil // but no proof of an answer: Claude Code words an outage as the agent's
+		case agent.ToolCall:
+			w.answered, w.outage = true, nil
+		case agent.TurnEnded:
+			switch err := e.Return.Err; {
+			case isOutage(err):
+				w.outage = err
+			case errors.Is(err, agent.ErrInterrupted), errors.Is(err, agent.ErrCannotResume):
+				// Claude Code ends these turns with no word from its service.
+			default:
+				w.outage = nil
+				w.answered = w.answered || err == nil
+			}
 		}
 	}
-	return nil
 }
 
-// checkedVersions are the versions the live checks depend on: Claude Code's,
-// which they check, and crew's, whose upgrades can add a check or change one.
-// Claude Code's is empty when it isn't installed or doesn't say.
-type checkedVersions struct{ claude, crew string }
-
-// installedVersions are the versions of Claude Code and crew installed now.
-func (c *Crew) installedVersions() checkedVersions {
-	claude, _ := c.tools.version("claude")
-	return checkedVersions{claude: claude, crew: c.crewVersion()}
-}
-
-// rememberPassedWith keeps passed as what the live checks last all passed with:
-// Claude Code's version on the first line, crew's on the second.
-func rememberPassedWith(passed checkedVersions) error {
-	path := passedWithFile()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
+// judge is a check's end, given what it failed with: the outage, when its last
+// call had no service, since it then says nothing of the promise. Nor does a pass
+// in which no call was answered, as when a check compares two readings of a call.
+func (w *serviceWatch) judge(err error) (answered bool, _ error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.outage != nil && (err != nil || !w.answered) {
+		err = w.outage
 	}
-	return os.WriteFile(path, []byte(passed.claude+"\n"+passed.crew+"\n"), 0o644)
+	return w.answered, err
 }
 
-// lastPassedWith is what the live checks last all passed with, and false when
-// they never have.
-func lastPassedWith() (checkedVersions, bool) {
-	b, err := os.ReadFile(passedWithFile())
-	versions := strings.Fields(string(b))
-	if err != nil || len(versions) != 2 {
-		return checkedVersions{}, false
+// isOutage: err is that Claude Code couldn't use its service, as when it's
+// offline, signed out or at a usage limit.
+func isOutage(err error) bool {
+	_, limited := errors.AsType[agent.UsageLimit](err)
+	_, noService := errors.AsType[agent.NoService](err)
+	return limited || noService
+}
+
+// checkAgents runs checks, the live checks of the installed Claude Code, and
+// records what they found. It fails unless they all pass. Once ctx is done it
+// ends their calls and records nothing.
+func (c *Crew) checkAgents(ctx context.Context, checks []liveCheck) error {
+	now := c.installedVersions()
+	fmt.Printf("Claude Code, in calls on Haiku (done within %s)\n", liveChecksWithin)
+	results := runLive(ctx, checks, liveChecksLimit)
+	if ctx.Err() != nil {
+		return fail("stopped Claude Code's checks: %v", context.Cause(ctx))
 	}
-	return checkedVersions{claude: versions[0], crew: versions[1]}, true
+	if err := c.changeLiveRecord(func(r *liveRecord) { r.take(results, now) }); err != nil {
+		warn("couldn't record what Claude Code's checks found: %v", err)
+	}
+	switch {
+	case slices.ContainsFunc(results, func(r liveResult) bool { return r.failed != "" }):
+		fmt.Println("Some of Claude Code's checks failed.")
+	case slices.ContainsFunc(results, func(r liveResult) bool { return r.unjudged != "" }):
+		fmt.Println("Some of Claude Code's checks couldn't be judged.")
+	default:
+		fmt.Println("Claude Code's checks passed.")
+		return nil
+	}
+	return exitQuietly(1)
 }
 
 // remindToCheckAgents says to run the live checks, unless they last all passed
 // with the versions of Claude Code and crew installed now.
 func (c *Crew) remindToCheckAgents() {
 	now := c.installedVersions()
-	if now.claude == "" { // not installed, which doctor has said, or no version to compare
+	if now.Claude == "" { // not installed, which doctor has said, or no version to compare
 		return
 	}
-	last, passed := lastPassedWith()
-	switch {
-	case !passed:
+	switch last := readLiveRecord().Passed; last {
+	case checkedVersions{}:
 		fmt.Println("Claude Code's checks have never all passed on this machine.")
-	case last == now:
+	case now:
 		return
 	default:
-		if last.claude != now.claude {
-			fmt.Printf("Claude Code's checks last all passed on %s, not on %s.\n", last.claude, now.claude)
+		if last.Claude != now.Claude {
+			fmt.Printf("Claude Code's checks last all passed on %s, not on %s.\n", last.Claude, now.Claude)
 		}
-		if last.crew != now.crew {
-			fmt.Printf("Claude Code's checks last all passed with crew %s, not with %s.\n", last.crew, now.crew)
+		if last.Crew != now.Crew {
+			fmt.Printf("Claude Code's checks last all passed with crew %s, not with %s.\n", last.Crew, now.Crew)
 		}
 	}
 	fmt.Println("Run crew doctor --with-agents to check, in calls on Haiku, what crew relies on it for.")
 }
 
-// passedWithFile is the file that holds what the live checks last all passed
-// with. Each machine has its own Claude Code, so it's kept with what's this
-// machine's own.
-func passedWithFile() string {
-	home, _ := os.UserHomeDir()
-	return filepath.Join(machineState(home), "claude-checks-passed")
+// A liveResult is what a run found of the check called name: it passed, unless
+// failed or unjudged says why not.
+type liveResult struct{ name, failed, unjudged string }
+
+// print prints the result as a line of doctor's.
+func (r liveResult) print() {
+	if r.unjudged != "" {
+		fmt.Printf("  ?    %s — couldn't be judged: %s\n", r.name, r.unjudged)
+		return
+	}
+	(&doctor{}).check(r.name, r.failed == "", r.failed)
 }
 
 // runLive runs checks all at once, for as long as within, and prints a line for
-// each, in order.
-func (d *doctor) runLive(checks []liveCheck, within time.Duration) {
-	ctx, cancel := context.WithTimeout(context.Background(), within)
-	defer cancel()
-	results := make([]chan error, len(checks))
-	for i, check := range checks {
-		results[i] = make(chan error, 1)
-		go func() { results[i] <- check.inScratchRepo(ctx) }()
+// each as it settles, in order. When one runs out of time and others were
+// answered, it's tried once more, with the others that did, after the rest. When
+// none was, Claude Code's service is what hung, so it can't be judged.
+func runLive(ctx context.Context, checks []liveCheck, within time.Duration) []liveResult {
+	var results []liveResult
+	settle := func(r liveResult) {
+		if ctx.Err() == nil { // else the check was stopped, which says nothing of it
+			r.print()
+			results = append(results, r)
+		}
 	}
-	for i, check := range checks {
-		err := <-results[i]
-		hint := ""
-		if err != nil {
-			hint = cutWithEllipsis(oneLine(err.Error()), 300)
+	var hung []liveCheck
+	answered := false
+	for e := range startLive(ctx, checks, within) {
+		if e.hung() {
+			hung = append(hung, e.check)
+			continue
 		}
-		if errors.Is(err, context.DeadlineExceeded) {
-			hint = fmt.Sprintf("timed out after %s: %s", within, hint)
+		answered = answered || e.answered
+		settle(e.result(within))
+	}
+	switch {
+	case len(hung) == 0 || ctx.Err() != nil:
+	case !answered:
+		for _, check := range hung {
+			settle(liveResult{name: check.name, unjudged: fmt.Sprintf("Claude Code answered no check within %s", within)})
 		}
-		d.check(check.name, err == nil, hint)
+	default:
+		fmt.Printf("Trying again what ran out of time (%d)\n", len(hung))
+		for e := range startLive(ctx, hung, within) {
+			settle(e.result(within))
+		}
+	}
+	return results
+}
+
+// A liveEnd is how one try of a check ended.
+type liveEnd struct {
+	check    liveCheck
+	answered bool
+	err      error
+}
+
+func (e liveEnd) hung() bool { return errors.Is(e.err, context.DeadlineExceeded) }
+
+// result is what the try found, when it had as long as within.
+func (e liveEnd) result(within time.Duration) liveResult {
+	r := liveResult{name: e.check.name}
+	if e.err == nil {
+		return r
+	}
+	why := cutWithEllipsis(oneLine(e.err.Error()), 300)
+	switch {
+	case isOutage(e.err):
+		r.unjudged = why
+	case e.hung():
+		r.failed = fmt.Sprintf("timed out after %s: %s", within, why)
+	default:
+		r.failed = why
+	}
+	return r
+}
+
+// startLive starts checks all at once, for as long as within, and gives how each
+// ended, in order.
+func startLive(ctx context.Context, checks []liveCheck, within time.Duration) iter.Seq[liveEnd] {
+	return func(yield func(liveEnd) bool) {
+		ctx, cancel := context.WithTimeout(ctx, within)
+		defer cancel()
+		ends := make([]chan liveEnd, len(checks))
+		for i, check := range checks {
+			ends[i] = make(chan liveEnd, 1)
+			go func() {
+				answered, err := check.inScratchRepo(ctx)
+				ends[i] <- liveEnd{check, answered, err}
+			}()
+		}
+		for _, end := range ends {
+			if !yield(<-end) {
+				return
+			}
+		}
 	}
 }
 
 // inScratchRepo runs the check in a git repo of its own, as crew's agents work
 // in one, and removes it. The repo is in one of the scratch directories of
 // crew's calls, which crew removes on its way out even when a signal ends it.
-func (l liveCheck) inScratchRepo(ctx context.Context) error {
+func (l liveCheck) inScratchRepo(ctx context.Context) (answered bool, err error) {
 	dir, remove, err := calls.scratchDir()
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer remove()
 	if _, err := git(dir, "init", "-q"); err != nil {
-		return fmt.Errorf("couldn't make its scratch repo: %w", err)
+		return false, fmt.Errorf("couldn't make its scratch repo: %w", err)
 	}
 	return l.run(ctx, dir)
 }

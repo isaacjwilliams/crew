@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -76,7 +77,7 @@ func cmdDoctor(c *Crew, args []string) error {
 // setup's failure.
 func (c *Crew) doctorWithAgents(checks []liveCheck) error {
 	setup := c.checkSetup()
-	agents := c.checkAgents(checks)
+	agents := c.checkAgents(context.Background(), checks)
 	if setup != nil {
 		return setup
 	}

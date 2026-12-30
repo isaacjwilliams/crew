@@ -18,26 +18,27 @@ import (
 func TestLiveChecksRunAtOnce(t *testing.T) {
 	newTestCrew(t, "git")
 	started := make(chan struct{})
-	waits := liveCheck{"waits for the next", func(ctx context.Context, _ string) error {
+	waits := liveCheck{"waits for the next", func(ctx context.Context, _ string) (bool, error) {
 		select {
 		case <-started:
-			return nil
+			return true, nil
 		case <-ctx.Done():
-			return ctx.Err()
+			return false, ctx.Err()
 		}
 	}}
-	starts := liveCheck{"starts", func(context.Context, string) error { close(started); return nil }}
+	starts := liveCheck{"starts", func(context.Context, string) (bool, error) { close(started); return true, nil }}
 
 	printed := watchTerminal(t)
-	(&doctor{}).runLive([]liveCheck{waits, starts}, 5*time.Second)
+	runLive(t.Context(), []liveCheck{waits, starts}, 5*time.Second)
 	if out, want := printed(), "  ok   waits for the next\n  ok   starts\n"; out != want {
 		t.Errorf("doctor printed:\n%s\nwant:\n%s", out, want)
 	}
 }
 
 // A check that fails and one whose call hangs, started as doctor starts its
-// calls, leave the others to finish. The one that hangs fails at the checks'
-// time limit, and nothing is left of any: no process, no scratch directory.
+// calls, leave the others to finish. The one that hangs is tried again after them,
+// and fails at the checks' time limit the second time. Nothing is left of any: no
+// process, no scratch directory.
 func TestLiveChecksFinishWhenOneFailsAndOneHangs(t *testing.T) {
 	requireGroups(t)
 	path := os.Getenv("PATH")
@@ -55,19 +56,18 @@ func TestLiveChecksFinishWhenOneFailsAndOneHangs(t *testing.T) {
 
 	printed := watchTerminal(t)
 	began := time.Now()
-	(&doctor{}).runLive(checks, 3*time.Second)
+	runLive(t.Context(), checks, 3*time.Second)
 	took := time.Since(began)
 	out := printed()
 
 	// The hung check's line says it timed out, then what its call said.
-	lines := strings.SplitAfter(out, "\n")
+	settled := "  FAIL fails — it broke\n  ok   passes\nTrying again what ran out of time (1)\n"
 	timedOut := "  FAIL " + hangs.name + " — timed out after 3s: "
-	if len(lines) != 4 || lines[0] != "  FAIL fails — it broke\n" || lines[2] != "  ok   passes\n" ||
-		!strings.HasPrefix(lines[1], timedOut) || len(lines[1]) <= len(timedOut)+1 {
-		t.Errorf("doctor printed:\n%s\nwant the failing check's line, then %q and its call's error, then the passing check's", out, timedOut)
+	if last, found := strings.CutPrefix(out, settled+timedOut); !found || len(last) <= 1 || strings.Count(last, "\n") != 1 {
+		t.Errorf("doctor printed:\n%s\nwant:\n%s%s and its call's error", out, settled, timedOut)
 	}
-	// The limit, and the moments it takes to end the hung call's group.
-	if took > 10*time.Second {
+	// The limit twice, and the moments it takes to end each hung call's group.
+	if took > 15*time.Second {
 		t.Errorf("the checks took %s", took)
 	}
 	pids, err := readPids(pidsFile)
@@ -90,9 +90,50 @@ func TestLiveChecksFinishWhenOneFailsAndOneHangs(t *testing.T) {
 // Two live checks that settle at once, for tests of what doctor does with
 // their results.
 var (
-	passingCheck = liveCheck{"passes", func(context.Context, string) error { return nil }}
-	failingCheck = liveCheck{"fails", func(context.Context, string) error { return errors.New("it broke") }}
+	passingCheck = liveCheck{"passes", func(context.Context, string) (bool, error) { return true, nil }}
+	failingCheck = liveCheck{"fails", func(context.Context, string) (bool, error) { return true, errors.New("it broke") }}
+	outageCheck  = liveCheck{"has no service", func(context.Context, string) (bool, error) {
+		return false, agent.NoService{Why: "Not logged in"}
+	}}
 )
+
+// hangsTimes is a live check that reaches its limit the first times it runs, and
+// passes after.
+func hangsTimes(name string, times int) liveCheck {
+	return liveCheck{name, func(ctx context.Context, _ string) (bool, error) {
+		if times--; times >= 0 {
+			<-ctx.Done()
+			return false, ctx.Err()
+		}
+		return true, nil
+	}}
+}
+
+// A check that runs out of time while others are answered is tried once more, and
+// fails when it runs out again. When none is answered, Claude Code's service is
+// what hangs, and no check can be judged.
+func TestALiveCheckThatRunsOutOfTimeIsTriedOnceMore(t *testing.T) {
+	newTestCrew(t, "git")
+	const within = 100 * time.Millisecond
+	const timedOut = "timed out after 100ms: context deadline exceeded"
+	const noAnswer = "Claude Code answered no check within 100ms"
+	passes := liveResult{name: passingCheck.name}
+	for name, c := range map[string]struct {
+		checks []liveCheck
+		want   []liveResult
+	}{
+		"one hangs once":    {[]liveCheck{hangsTimes("h", 1), passingCheck}, []liveResult{passes, {name: "h"}}},
+		"one always hangs":  {[]liveCheck{hangsTimes("h", 2), passingCheck}, []liveResult{passes, {name: "h", failed: timedOut}}},
+		"one of each hangs": {[]liveCheck{hangsTimes("h", 2), hangsTimes("i", 1), passingCheck}, []liveResult{passes, {name: "h", failed: timedOut}, {name: "i"}}},
+		"every one hangs":   {[]liveCheck{hangsTimes("h", 1), hangsTimes("i", 1)}, []liveResult{{name: "h", unjudged: noAnswer}, {name: "i", unjudged: noAnswer}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := runLive(t.Context(), c.checks, within); !slices.Equal(got, c.want) {
+				t.Errorf("the run found %+v, want %+v", got, c.want)
+			}
+		})
+	}
+}
 
 // The live checks fail together when any one fails, and pass when none does.
 func TestLiveChecksFailWhenOneFails(t *testing.T) {
@@ -105,10 +146,12 @@ func TestLiveChecksFailWhenOneFails(t *testing.T) {
 	}{
 		{"none fails", []liveCheck{passingCheck}, "Claude Code's checks passed.", 0},
 		{"one fails", []liveCheck{passingCheck, failingCheck}, "Some of Claude Code's checks failed.", 1},
+		{"one couldn't be judged", []liveCheck{passingCheck, outageCheck}, "Some of Claude Code's checks couldn't be judged.", 1},
+		{"one of each", []liveCheck{outageCheck, failingCheck}, "Some of Claude Code's checks failed.", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			printed := watchTerminal(t)
-			err := f.checkAgents(tc.checks)
+			err := f.checkAgents(t.Context(), tc.checks)
 			out := printed()
 			if exitCode(err) != tc.exit {
 				t.Errorf("it exited %d (%v), want %d", exitCode(err), err, tc.exit)
@@ -137,7 +180,8 @@ func loadsCheckOf(t *testing.T, f testCrew, dir, loads string) error {
 	if want := "p: a worker's call loads nothing of yours that crew turns off"; check.name != want {
 		t.Fatalf("doctor's last check is %q, want %q", check.name, want)
 	}
-	return check.run(t.Context(), dir)
+	_, err := check.run(t.Context(), dir)
+	return err
 }
 
 // Doctor judges what a project's workers load by the project's own settings:
