@@ -53,7 +53,10 @@ func (t Task) NudgedWithoutProgress(head string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	for _, r := range slices.Backward(nudgeHistory(records)) {
+	// A merge of two clones' records may put a later one first, so this goes by
+	// when each was made.
+	slices.SortStableFunc(records, func(a, b Record) int { return a.At.Compare(b.At) })
+	for _, r := range slices.Backward(records) {
 		switch n := r.Nudged(); {
 		case r.StatusChanged() != nil:
 			return false, nil
@@ -62,18 +65,4 @@ func (t Task) NudgedWithoutProgress(head string) (bool, error) {
 		}
 	}
 	return false, nil
-}
-
-// nudgeHistory is the task's nudges and changes of status, oldest first. A
-// merge of two clones' records may put a later one first, so it goes by when
-// each was made.
-func nudgeHistory(records []Record) []Record {
-	var history []Record
-	for _, r := range records {
-		if r.Nudged() != nil || r.StatusChanged() != nil {
-			history = append(history, r)
-		}
-	}
-	slices.SortStableFunc(history, func(a, b Record) int { return a.At.Compare(b.At) })
-	return history
 }

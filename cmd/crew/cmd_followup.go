@@ -867,9 +867,9 @@ const (
 	nudgeForLead         = "; for the lead"
 )
 
-// cmdNudge was crew nudge TASK. No command runs it any more: it goes with the rest of
-// what runs a background worker. A driver calls a step again when its call returns too
-// little, so a task it runs needs no nudge.
+// cmdNudge was crew nudge TASK. No command runs it any more: a driver calls a step
+// again when its call returns too little, so a task it runs needs no nudge. Only tests
+// reach it, until it's deleted along with its stall check.
 //
 // It resumes the worker of a stalled task (see stalled) with stalledNote, and
 // records the nudge with its branch's head commit (Nudged). When the task stalls

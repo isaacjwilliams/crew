@@ -450,7 +450,8 @@ func TestTaskWithRecordsStatusHistory(t *testing.T) {
 // asked it and when, and who it waits on or what settled it. A line with no
 // record is shown as written. An item ticked or removed by hand settles
 // nothing: its question still waits, and one whose item is gone is shown
-// with an item again.
+// with an item again. A nudge question reads the same whether crew answer
+// settled it or, in an older ledger, crew settle did.
 func TestTaskWithRecordsQuestions(t *testing.T) {
 	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
 	task := learnTask(t, "# A\n\n## Open questions\n<!-- Questions. -->\n"+
@@ -1754,10 +1755,10 @@ func TestMigrateDecisionsRefusesAUserCheckItCantTellApart(t *testing.T) {
 }
 
 // crew migrate records each nudge and followup from its Log line, placed where
-// the line falls among the changes of status and after the lines before it, and
-// nudge's reader then gives the answers the Log gave. It reads only the Log,
-// records nothing for a task that has these records already, and leaves every
-// task file as it was.
+// the line falls among the changes of status and after the lines before it. For
+// a resumed nudge, NudgedWithoutProgress then answers as the Log did. It reads
+// only the Log, records nothing for a task that has these records already, and
+// leaves every task file as it was.
 func TestMigrateNudges(t *testing.T) {
 	at := func(hour int) time.Time { return time.Date(2026, 11, 1, hour, 0, 0, 0, time.Local) }
 	recorded := learnTask(t, "## Log\n- 2026-11-01 09:00 — nudged: turn ended mid-task at aaa1111\n")
@@ -1851,7 +1852,7 @@ func TestMigrateNudges(t *testing.T) {
 `), true, []Record{
 			{At: at(9), By: "crew migrate", Payload: &Nudged{}},
 			{At: at(10), By: "crew migrate", Payload: &FollowedUp{}},
-		}, []answers{{"aaa1111", false}}},
+		}, nil},
 		{"a brief that quotes the lines outside its Log", learnTask(t, `## Goal
 Stop reading these lines:
 - 2026-11-01 09:00 — nudged: turn ended mid-task at aaa1111
@@ -1861,7 +1862,7 @@ Stop reading these lines:
 
 ## Log
 - 2026-11-01 08:00 — created
-`), false, nil, []answers{{"aaa1111", false}}},
+`), false, nil, nil},
 		{"a change of status recorded to the second, logged just before a nudge in its minute", changedThen, true, []Record{
 			{At: at(9).Add(41 * time.Second), By: "crew followup", Payload: &StatusChanged{To: AddressingFeedback}},
 			{At: at(9).Add(41 * time.Second), By: "crew migrate", Payload: &FollowedUp{}},
@@ -1878,7 +1879,7 @@ Stop reading these lines:
 		{"a nudge question logged just before a change of status recorded to its minute", askedThenSameMinute, true, []Record{
 			{At: at(9), By: "crew migrate", Payload: &StatusChanged{To: Working}},
 			{At: at(9).Add(-time.Second), By: "crew migrate", Payload: &Nudged{Head: "aaa1111"}},
-		}, []answers{{"aaa1111", false}}},
+		}, nil},
 		{"nudges logged in another time zone than this machine's", askedElsewhere, true, []Record{
 			{At: behind(0, 12), By: "crew followup", Payload: &StatusChanged{To: Working}},
 			{At: behind(10, 30), By: "crew tick", Payload: &StatusChanged{To: NeedsInput}},
@@ -1890,7 +1891,7 @@ Stop reading these lines:
 			{At: at(10).Add(10*time.Minute + 30*time.Second), By: "crew tick", Payload: &StatusChanged{To: NeedsInput}},
 			{At: at(10).Add(10*time.Minute + 29*time.Second), By: "crew migrate", Payload: &FollowedUp{}},
 			{At: at(10).Add(10*time.Minute + 29*time.Second), By: "crew migrate", Payload: &Nudged{Head: "aaa1111"}},
-		}, []answers{{"aaa1111", false}}},
+		}, nil},
 		{"a task with its nudges recorded already", recorded, false, []Record{
 			{At: at(9), By: "crew nudge", Payload: &Nudged{Head: "aaa1111", Resumed: true}},
 		}, []answers{{"aaa1111", true}}},
