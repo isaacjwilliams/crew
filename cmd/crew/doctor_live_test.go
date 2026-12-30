@@ -140,61 +140,19 @@ func loadsCheckOf(t *testing.T, f testCrew, dir, loads string) error {
 	return check.run(t.Context(), dir)
 }
 
-// What a project keeps of yours passes doctor's check of its workers, however
-// it keeps it. So do simplify, which workers use, and a skill Claude Code ships
-// that crew doesn't list. Unkept, each of the rest fails it.
-func TestDoctorsCheckOfWhatWorkersLoadPassesWhatTheirProjectKeeps(t *testing.T) {
-	const loads = `"skills":["new-in-claude-code","anthropic-skills:docx","codex-review","simplify"],` +
-		`"plugins":[{"name":"stripe","source":"stripe@claude-plugins-official"}],` +
-		`"mcp_servers":[{"name":"chrome-devtools"},{"name":"claude.ai Gmail"}]`
-	for name, tc := range map[string]struct {
-		keepLoaded, workerSettings string
-		repo                       map[string]string // files, by their paths
-		want                       string
-	}{
-		"it keeps nothing": {want: "the call loaded what should be off: the plugin stripe, the skill docx, the skill codex-review, the MCP server chrome-devtools, the claude.ai connectors"},
-		"KEEP_LOADED":      {keepLoaded: "docx codex-review stripe chrome-devtools claude.ai"},
-		"its worker-settings.json turns things on": {
-			keepLoaded: "chrome-devtools", // no setting turns a server on
-			workerSettings: `{"skillOverrides":{"docx":"on","codex-review":"name-only"},
-				"enabledPlugins":{"stripe@claude-plugins-official":true},"disableClaudeAiConnectors":false}`,
-		},
-		"its repo has its own of the same names": {
-			keepLoaded: "claude.ai", // a repo has no connectors
-			repo: map[string]string{
-				".claude/skills/docx/SKILL.md":         "",
-				".claude/skills/codex-review/SKILL.md": "",
-				".claude/settings.json":                `{"enabledPlugins":{"stripe@claude-plugins-official":true}}`,
-				".mcp.json":                            `{"mcpServers":{"chrome-devtools":{}}}`,
-			},
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newTestCrew(t, "git")
-			fakeYourSetup(t)
-			f.setting(t, `KEEP_LOADED="`+tc.keepLoaded+`"`)
-			if tc.workerSettings != "" {
-				writeFile(t, f.Crew, tc.workerSettings, "projects", "p", "worker-settings.json")
-			}
-			for path, body := range tc.repo {
-				writeFile(t, &Crew{Home: f.repo}, body, path)
-			}
-			err := loadsCheckOf(t, f, t.TempDir(), loads)
-			if tc.want == "" && err != nil || tc.want != "" && (err == nil || err.Error() != tc.want) {
-				t.Errorf("the check gave %v, want %q", err, tc.want)
-			}
-		})
-	}
-}
-
-// Workers use the skill simplify, so one of yours stays on. That name keeps
-// nothing else of yours: a plugin or server called simplify is turned off, and
-// fails the check when it loads.
-func TestDoctorsCheckOfWhatWorkersLoadFailsAPluginOrServerNamedForASkillTheyUse(t *testing.T) {
+// Doctor judges what a project's workers load by the project's own settings:
+// KEEP_LOADED keeps docx and worker-settings.json stripe, and nothing keeps the
+// rest. Workers use simplify, and Claude Code ships new-in-claude-code.
+// TestWhatAWorkerKeepsOfYours has every way to keep a thing.
+func TestDoctorsCheckOfWhatWorkersLoadGoesByTheProjectsSettings(t *testing.T) {
 	f := newTestCrew(t, "git")
-	writeFile(t, &Crew{Home: fakeYourSetup(t)}, `{"enabledPlugins":{"simplify@some-market":true}}`, ".claude/settings.json")
-	err := loadsCheckOf(t, f, t.TempDir(), `"skills":["simplify"],"plugins":[{"name":"simplify","source":"simplify@some-market"}],"mcp_servers":[{"name":"simplify"}]`)
-	if want := "the call loaded what should be off: the plugin simplify, the MCP server simplify"; err == nil || err.Error() != want {
+	fakeYourSetup(t)
+	f.setting(t, "KEEP_LOADED=docx")
+	writeFile(t, f.Crew, `{"enabledPlugins":{"stripe@claude-plugins-official":true}}`, "projects", "p", "worker-settings.json")
+	err := loadsCheckOf(t, f, t.TempDir(), `"skills":["new-in-claude-code","anthropic-skills:docx","codex-review","simplify"],`+
+		`"plugins":[{"name":"stripe","source":"stripe@claude-plugins-official"}],`+
+		`"mcp_servers":[{"name":"chrome-devtools"},{"name":"claude.ai Gmail"}]`)
+	if want := "the call loaded what should be off: the skill codex-review, the MCP server chrome-devtools, the claude.ai connectors"; err == nil || err.Error() != want {
 		t.Errorf("the check gave %v, want %q", err, want)
 	}
 }

@@ -543,3 +543,87 @@ func TestLaunchingASessionLeavesYourSetupAsItWas(t *testing.T) {
 		}
 	}
 }
+
+// A project keeps things of yours for its workers in three ways. Each case asks
+// for one of each kind: the skills docx and simplify, which workers use, the
+// plugin stripe, the server chrome-devtools and the connectors.
+func TestWhatAWorkerKeepsOfYours(t *testing.T) {
+	const stripe = "stripe@claude-plugins-official"
+	for name, tc := range map[string]struct {
+		keepLoaded, workerSettings string
+		repo                       map[string]string // files, by their paths
+		want                       []string
+	}{
+		"the project keeps nothing": {want: []string{"simplify"}},
+		"KEEP_LOADED names them": {
+			keepLoaded: "docx stripe chrome-devtools claude.ai",
+			want:       []string{"docx", "simplify", "stripe", "chrome-devtools", "connectors"},
+		},
+		"worker-settings.json turns them on": { // no setting turns a server on
+			workerSettings: `{"skillOverrides":{"docx":"name-only"},"enabledPlugins":{"` + stripe + `":true},"disableClaudeAiConnectors":false}`,
+			want:           []string{"docx", "simplify", "stripe", "connectors"},
+		},
+		"the repo has its own of the same names": { // a repo has no connectors
+			repo: map[string]string{
+				".claude/skills/docx/SKILL.md": "",
+				".claude/settings.json":        `{"enabledPlugins":{"` + stripe + `":true}}`,
+				".mcp.json":                    `{"mcpServers":{"chrome-devtools":{}}}`,
+			},
+			want: []string{"docx", "simplify", "stripe", "chrome-devtools"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fakeYourSetup(t)
+			repo := t.TempDir()
+			for path, body := range tc.repo {
+				writeFile(t, &Crew{Home: repo}, body, path)
+			}
+			keeps := workerKeepsFor(t, tc.workerSettings, &Project{Name: "p", Settings: Settings{"KEEP_LOADED": tc.keepLoaded, "REPO": repo}})
+			var got []string
+			for _, thing := range []struct {
+				name string
+				kept bool
+			}{
+				{"docx", keeps.KeepsSkill("docx")},
+				{"simplify", keeps.KeepsSkill("simplify")},
+				{"stripe", keeps.KeepsPlugin(stripe)},
+				{"chrome-devtools", keeps.KeepsServer("chrome-devtools")},
+				{"connectors", keeps.KeepsConnectors()},
+			} {
+				if thing.kept {
+					got = append(got, thing.name)
+				}
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("a worker keeps %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// Workers use the skill simplify, so one of yours stays on. That name keeps
+// nothing else of yours: not a plugin or a server called simplify.
+func TestAWorkerKeepsNoPluginOrServerNamedForASkillItUses(t *testing.T) {
+	writeFile(t, &Crew{Home: fakeYourSetup(t)}, `{"enabledPlugins":{"simplify@some-market":true}}`, ".claude/settings.json")
+	keeps := workerKeepsFor(t, "", &Project{Name: "p", Settings: Settings{"REPO": t.TempDir()}})
+	if !keeps.KeepsSkill("simplify") || keeps.KeepsPlugin("simplify@some-market") || keeps.KeepsServer("simplify") {
+		t.Errorf("of what's called simplify, a worker keeps the skill: %v, the plugin: %v, the server: %v; want only the skill",
+			keeps.KeepsSkill("simplify"), keeps.KeepsPlugin("simplify@some-market"), keeps.KeepsServer("simplify"))
+	}
+}
+
+// workerKeepsFor is the workerKeeps of p's workers, whose worker-settings.json
+// holds workerSettings.
+func workerKeepsFor(t *testing.T, workerSettings string, p *Project) workerKeeps {
+	t.Helper()
+	settings := newObject()
+	if workerSettings != "" {
+		parsed, err := parseJSON([]byte(workerSettings))
+		if err != nil {
+			t.Fatal(err)
+		}
+		settings = parsed.(*object)
+	}
+	keep := (&Crew{Home: t.TempDir()}).keepLoaded(p)
+	return workerKeeps{keep, leanSettings(settings, "implementer", keep)}
+}
