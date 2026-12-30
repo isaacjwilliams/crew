@@ -128,7 +128,7 @@ func loadsCheckOf(t *testing.T, f testCrew, dir, loads string) error {
 	calls := 0
 	f.fakes.claude.StreamAnswers = func(string) string { // the check's calls run one after the other
 		if calls++; calls == 1 {
-			return `{"type":"system","subtype":"init","skills":["new-in-claude-code"]}` + "\n"
+			return `{"type":"system","subtype":"init","skills":["new-in-claude-code"],"plugins":[],"mcp_servers":[]}` + "\n"
 		}
 		return `{"type":"system","subtype":"init",` + loads + "}\n"
 	}
@@ -210,7 +210,7 @@ func TestDoctorsCheckOfWhatWorkersLoadChangesNothing(t *testing.T) {
 		return gitOut(t, f.Home, "status", "--porcelain", "--ignored") + gitOut(t, f.repo, "status", "--porcelain", "--ignored")
 	}
 	before, dir := status(), t.TempDir()
-	if err := loadsCheckOf(t, f, dir, `"skills":[]`); err != nil {
+	if err := loadsCheckOf(t, f, dir, `"skills":[],"plugins":[],"mcp_servers":[]`); err != nil {
 		t.Fatal(err)
 	}
 	if after := status(); after != before {

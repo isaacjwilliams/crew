@@ -128,3 +128,25 @@ func TestAUsersSkillNeverPassesAsAShippedOne(t *testing.T) {
 		t.Errorf("got %v, want an error naming only the skill verify", err)
 	}
 }
+
+// A call that names no list of a kind, in either call, shows nothing of what it
+// loaded: only an empty list says it loaded none.
+func TestACallThatLeavesOutWhatItLoadedFailsTheLoadsCheck(t *testing.T) {
+	for _, call := range []string{"1", "2"} {
+		for _, tc := range []struct{ list, kind string }{{"skills", "skills"}, {"plugins", "plugins"}, {"mcp_servers", "MCP servers"}} {
+			for how, change := range map[string]func([]byte) []byte{
+				"missing": replace(`"`+tc.list+`":`, `"renamed":`),
+				"null":    replace(`"`+tc.list+`":\[.*?\]`, `"`+tc.list+`":null`),
+			} {
+				t.Run(call+"/"+tc.list+"/"+how, func(t *testing.T) {
+					cc := loadsCase([]string{"crew-own", "crew-synced"}).copied(t)
+					alter(t, filepath.Join(cc.dir, call+".output"), every("system", "init"), change)
+					err := cc.keeps(t, false)
+					if want := "the call didn't say which " + tc.kind + " it loaded"; err == nil || !strings.Contains(err.Error(), want) {
+						t.Errorf("got %v, want an error saying %q", err, want)
+					}
+				})
+			}
+		}
+	}
+}
