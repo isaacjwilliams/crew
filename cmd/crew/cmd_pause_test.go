@@ -284,3 +284,26 @@ func TestPauseHookLeavesAFinishedGoalUnmarked(t *testing.T) {
 		t.Errorf("the goal was marked interrupted at %s", got)
 	}
 }
+
+// The pause hook runs after every tool call of a goal lead that's wrapping up, but marks
+// its goal once: it leaves a mark that's there, and commits nothing more.
+func TestPauseHookLeavesAMarkedGoalAsItIs(t *testing.T) {
+	f := newTestCrew(t, "git")
+	g := f.goalLed(t, "001-g", GoalRunning, busyLead("g1"))
+	pause(t, f, "p")
+	marked := "2026-01-01T00:00:00-05:00"
+	if err := g.Set("interrupted", marked); err != nil {
+		t.Fatal(err)
+	}
+	f.commit("pause p")
+	before := gitOut(t, f.Home, "rev-parse", "HEAD")
+	t.Setenv("CREW_PROJECT", "p")
+
+	f.pauseHook(strings.NewReader(`{"session_id": "g1-session"}`))
+	if got := g.Get("interrupted"); got != marked {
+		t.Errorf("the goal marked interrupted at %s is now marked at %s", marked, got)
+	}
+	if after := gitOut(t, f.Home, "rev-parse", "HEAD"); after != before {
+		t.Error("the hook made another commit")
+	}
+}
