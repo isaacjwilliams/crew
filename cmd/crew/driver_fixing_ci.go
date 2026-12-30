@@ -40,7 +40,8 @@ func (r ciRun) passed() bool {
 	return slices.Contains([]string{"success", "skipped", "neutral"}, r.Conclusion)
 }
 
-// firstRed: the run is red, and nobody has rerun it.
+// firstRed: the run is red, and nobody has rerun it. `gh run rerun` keeps the
+// run's ID and raises its attempt.
 func (r ciRun) firstRed() bool { return r.Attempt == 1 && r.failed() }
 
 // going: the run goes on by itself. One that's waiting needs a person's approval.

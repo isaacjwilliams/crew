@@ -68,7 +68,9 @@ var (
 	// claude agents, stop and rm, which ask the background-session daemon.
 	// claude starts the daemon when it isn't running, in the call's group, and
 	// ending the group would end the daemon and every session under it, so
-	// these and a launch are stopped alone.
+	// these and a launch are stopped alone. Leaving the daemon running costs
+	// nothing: crew assumes an idle one makes no model requests (principle
+	// 10), which Claude Code's docs don't say.
 	daemonLimit = limit{after: 30 * time.Second, stopAlone: true}
 	// claude --bg, which starts a session, and the daemon if it isn't running.
 	launchLimit = limit{after: time.Minute, stopAlone: true}
@@ -308,7 +310,7 @@ func begin(cmd *exec.Cmd, l limit, group *proc.Group) (*call, error) {
 	// credential helper or an ssh-agent, or the call fails at once. With
 	// GIT_TERMINAL_PROMPT=0, git says so plainly, rather than that it can't
 	// find a terminal. An empty GIT_ASKPASS overrides core.askPass and
-	// SSH_ASKPASS for git; SSH_ASKPASS_REQUIRE=never is ssh's own.
+	// SSH_ASKPASS for git; SSH_ASKPASS_REQUIRE=never is OpenSSH 8.4's and up.
 	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS_REQUIRE=never")
 	out, err := copyOutput(cmd)
 	if err != nil {

@@ -196,8 +196,7 @@ func (l Line) returned(spec agent.Spec, limit rateLimit) agent.Return {
 }
 
 // cannotResume says whether l is Claude Code's refusal to resume a session it
-// can't find, by its wording ("Claude Code: a call through the agent
-// interface" in ARCHITECTURE.md). A session another call is running in, it
+// can't find, by its wording. A session another call is running in, it
 // resumes all the same.
 func (l Line) cannotResume() bool {
 	return len(l.Errors) == 1 && strings.HasPrefix(l.Errors[0], "No conversation found with session ID: ")

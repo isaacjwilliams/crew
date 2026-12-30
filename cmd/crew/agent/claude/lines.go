@@ -99,7 +99,8 @@ type block struct {
 
 // rateLimit is what a rate_limit_event line says of the account's usage limit.
 // Only its top-level status says whether requests are refused: a window under
-// unifiedWindows may be rejected while paid extra usage covers it.
+// unifiedWindows may be rejected while paid extra usage covers it. crew has
+// this only from Claude Code's docs: no recording shows a real limit.
 type rateLimit struct {
 	Status   string `json:"status"`   // allowed, allowed_warning or rejected
 	ResetsAt int64  `json:"resetsAt"` // when it lifts, in Unix seconds; 0 when it doesn't say

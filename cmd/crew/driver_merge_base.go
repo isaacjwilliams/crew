@@ -18,6 +18,9 @@ import (
 // stopped: the branch here moves to the merge only once origin has it, so until
 // then there's nothing to undo, and from then on origin's is just ahead. A
 // commit made here during the push makes the two diverge instead.
+//
+// It merges and never rebases, so commits the user may have reviewed stay as
+// they were.
 func (d driver) mergeBase(step worker.MergingBase) error {
 	p, held, err := d.holdWorktree()
 	if err != nil {
