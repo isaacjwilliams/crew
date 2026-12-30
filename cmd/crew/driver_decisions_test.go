@@ -96,9 +96,6 @@ func TestUserDecisions(t *testing.T) {
 		"taken back, named by a later repeat": {
 			[][]testFinding{{decided}, {stillOpen("1.1")}},
 			[]worker.Decided{{Finding: "2.1", Undone: true}}, map[string]string{}},
-		"taken back already": {
-			[][]testFinding{{leftForUser("a leak")}},
-			[]worker.Decided{{Finding: "1.1", Undone: true}}, map[string]string{}},
 		"moved to another defect": {
 			[][]testFinding{{decided, leftForUser("a race")}, {stillOpen("1.1")}},
 			[]worker.Decided{{Finding: "2.1", Undone: true}, {Finding: "1.2", Decision: "take it"}}, map[string]string{"1.2": "take it"}},
@@ -140,6 +137,7 @@ func TestUserDecisionsRefusals(t *testing.T) {
 		"empty":                 {deciding(" ", "1.1"), "its decision on finding 1.1 is empty (decision)"},
 		"two on one defect":     {deciding("take it", "1.1", "2.1"), "it decides one defect twice, as finding 1.1 and as finding 2.1"},
 		"taken back with a new": {[]worker.Decided{{Finding: "1.1", Decision: "take it", Undone: true}}, "it both decides finding 1.1 and takes its decision back (undone)"},
+		"none to take back":     {[]worker.Decided{{Finding: "1.1", Undone: true}}, "it takes back the decision on finding 1.1, which has none"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			task := newTestCrew(t, "git").task(t)

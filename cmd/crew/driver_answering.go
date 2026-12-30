@@ -115,9 +115,7 @@ func findingsWaiting(t Task) (string, error) {
 
 // userDecisions are the records of the decisions a return gives or takes back. Each
 // goes on every finding of the defect that a decision can be on, so they all stand
-// alike, whichever the return names. It fails with every reason to refuse one. The
-// move asks for them again after the check, so no reason here rests on the decisions
-// already on record: checkTakenBack, which only the check runs, has the one that does.
+// alike, whichever the return names. It fails with every reason to refuse one.
 func userDecisions(t Task, records []Record, decided []worker.Decided) ([]Payload, error) {
 	var payloads []Payload
 	var errs []error
@@ -144,11 +142,14 @@ func userDecisions(t Task, records []Record, decided []worker.Decided) ([]Payloa
 		}
 		decision := oneLine(d.Decision)
 		findings := historyOfDefect(reviews, named.ID).decidable()
+		hasDecision := func(f recordedFinding) bool { return f.decided != nil }
 		switch { // a refused entry still counts below, so a second one for the defect is refused too
 		case d.Undone && decision != "":
 			refuse("it both decides finding %s and takes its decision back (undone)", d.Finding)
 		case !d.Undone && decision == "":
 			refuse("its decision on finding %s is empty (decision)", d.Finding)
+		case d.Undone && !slices.ContainsFunc(findings, hasDecision): // it may have named the wrong finding
+			refuse("it takes back the decision on finding %s, which has none", d.Finding)
 		}
 		for _, f := range findings {
 			decidedAs[f.ID] = d.Finding
@@ -156,25 +157,6 @@ func userDecisions(t Task, records []Record, decided []worker.Decided) ([]Payloa
 		}
 	}
 	return payloads, errors.Join(errs...)
-}
-
-// checkTakenBack fails when a return takes back the decision on a defect that has
-// none: it may have named the wrong finding, and the mistaken decision would stand.
-// It leaves a finding that can't be decided to userDecisions.
-func checkTakenBack(t Task, records []Record, decided []worker.Decided) error {
-	var errs []error
-	reviews := wholeReviews(records)
-	for _, d := range decided {
-		named, err := findingRecord(t, reviews, d.Finding)
-		if !d.Undone || err != nil || !named.decidable() {
-			continue
-		}
-		hasDecision := func(f recordedFinding) bool { return f.decided != nil }
-		if !slices.ContainsFunc(historyOfDefect(reviews, named.ID).decidable(), hasDecision) {
-			errs = append(errs, fmt.Errorf("it takes back the decision on finding %s, which has none", d.Finding))
-		}
-	}
-	return errors.Join(errs...)
 }
 
 // checkAnswered checks that a return replies once to each comment to answer, and
@@ -210,7 +192,7 @@ func checkAnswered(d driver, records []Record, r worker.Answered) error {
 		}
 	}
 	_, err := userDecisions(d.task, records, r.Decided)
-	errs = append(errs, err, checkTakenBack(d.task, records, r.Decided), checkSplitAnswers(d, records, r))
+	errs = append(errs, err, checkSplitAnswers(d, records, r))
 	evidence := recordedEvidence(records)
 	for _, n := range r.CheckAgain {
 		if _, recorded := evidence[n]; !recorded {
