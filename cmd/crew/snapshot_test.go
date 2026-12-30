@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -256,19 +257,39 @@ func TestASnapshotKeepsTheStatusItFirstReads(t *testing.T) {
 	}
 }
 
-func TestTheNextSnapshotReadsAStatusThatFailedAgain(t *testing.T) {
-	f, waiting := viewLedger(t)
-	f.moves(t, waiting, moveHandedOver, worker.WithUser{})
-	settled(t, f.Crew)
-	next := f.snapshots()
-	status := func() Status { return Task{next().doc(waiting.Path)}.Status() }
-	readable := makeUnreadable(t, waiting.RecordsPath())
-	if got := status(); got != Unknown {
-		t.Fatalf("with its records unreadable, the task reads as %q; want %q", got, Unknown)
-	}
-	readable()
-	if got := status(); got != PROpen {
-		t.Errorf("in the next report, the task reads as %q; want %q", got, PROpen)
+// A task that couldn't be read has no value to show, and the next report reads it again
+// though its files haven't changed.
+func TestTheNextSnapshotReadsATaskThatFailedAgain(t *testing.T) {
+	for name, tc := range map[string]struct {
+		file         func(Task) string
+		value        func(Task) string
+		failed, want string
+	}{
+		"its front matter": {file: func(t Task) string { return t.Path },
+			value: func(t Task) string { return t.Get("base") }, failed: "", want: "main"},
+		"its records": {file: Task.RecordsPath, value: func(t Task) string {
+			records, _ := t.Records()
+			return strconv.Itoa(len(records))
+		}, failed: "0", want: "1"},
+		"its status": {file: Task.RecordsPath,
+			value: func(t Task) string { return string(t.Status()) }, failed: string(Unknown), want: string(PROpen)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := reportTask(t, f.Crew, "p", "001-task", false, "base: main")
+			f.moves(t, task, moveHandedOver, worker.WithUser{})
+			settled(t, f.Crew)
+			next := f.snapshots()
+			value := func() string { return tc.value(Task{next().doc(task.Path)}) }
+			readable := makeUnreadable(t, tc.file(task))
+			if got := value(); got != tc.failed {
+				t.Fatalf("with the file unreadable, the report has %q; want %q", got, tc.failed)
+			}
+			readable()
+			if got := value(); got != tc.want {
+				t.Errorf("in the next report, it has %q; want %q", got, tc.want)
+			}
+		})
 	}
 }
 
