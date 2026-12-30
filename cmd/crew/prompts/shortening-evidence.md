@@ -17,7 +17,7 @@ The reader decides from the PR whether each criterion holds, and has nothing els
 
 - what ran, or what was looked at: the command, the test's name or the page;
 - its result, with the figures that show the criterion holds, and anything that failed, was skipped or was left unproven;
-- every web address, in code and in output too. A link's text may change, but copy its address exactly, with the brackets, quotes and punctuation that touch it: `](https://example.com/1.png),` keeps its comma. Keep a link that's outside code there, and don't indent it by four spaces or more. crew refuses a piece that drops or changes one, or moves it into code;
+- every web address, in code and in output too. A link's text may change, but copy its address exactly, with the brackets, quotes and punctuation that touch it: `](https://example.com/1.png),` keeps its comma. crew refuses a piece that drops or changes one. Keep a link that's outside code there, and don't indent it by four spaces or more, or the reader can't click it: crew can't check that;
 - any `To try:` steps. When the check wasn't run, those steps are all the reviewer has: keep everything from `To try:` to the end word for word. crew refuses a piece that changes it.
 
 Cut long output down to the lines that show the result. Cut what's said twice, how the check was set up, and what was tried on the way.

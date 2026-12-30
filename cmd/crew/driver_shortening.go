@@ -203,14 +203,8 @@ func (item listedEvidence) checkShorter(shows string, mayDrop bool) error {
 	if mayDrop {
 		return errors.Join(errs...)
 	}
-	dropped := linksMissing(e.Shows, shows)
-	for _, link := range dropped {
+	for _, link := range linksMissing(e.Shows, shows) {
 		refuse("drops or changes the link %q: keep it exactly as it is, with all that touches it", link)
-	}
-	if len(dropped) == 0 {
-		for _, link := range linksMissing(outsideCode(e.Shows), outsideCode(shows)) {
-			refuse("has the link %q only in code, or indented as code is: keep it outside", link)
-		}
 	}
 	// Some evidence gives no steps to try, and then there are none to keep.
 	if steps := stepsToTry(e.Shows); !e.Ran && steps != "" && !strings.HasSuffix(strings.TrimSpace(shows), steps) {
@@ -228,41 +222,11 @@ var webLink = regexp.MustCompile(`(?i)(?:(?:\]\(|\]:|=)\s*)?` +
 
 // linksMissing are the links in from that shorter doesn't have as they're written. crew
 // doesn't work out where a link leads: two that lead to the same page may differ here, but
-// two that lead to different pages always do.
+// two that lead to different pages always do. Nor does it tell code from prose, so only the
+// prompt has a link that's outside code stay there.
 func linksMissing(from, shorter string) []string {
 	kept := webLink.FindAllString(shorter, -1)
 	return slices.DeleteFunc(webLink.FindAllString(from, -1), func(link string) bool { return slices.Contains(kept, link) })
-}
-
-var (
-	indentedLine = regexp.MustCompile(`(?m)^(?: {4}|\t).*$`)
-	codeMark     = regexp.MustCompile("`+|~{3,}")
-	blankLine    = regexp.MustCompile(`\n[ \t\r]*\n`)
-)
-
-// outsideCode is text without what GitHub may show as code: a line indented by four spaces
-// or more, and what's between two marks alike. A mark shorter than three opens a code span,
-// which a blank line ends. It's no whole reading of Markdown. Where it's wrong about the
-// evidence, a link may move into code, but linksMissing still sees one that's gone.
-func outsideCode(text string) string {
-	text = indentedLine.ReplaceAllString(text, "")
-	var outside strings.Builder
-	for at := codeMark.FindStringIndex(text); at != nil; at = codeMark.FindStringIndex(text) {
-		mark := text[at[0]:at[1]]
-		outside.WriteString(text[:at[0]] + " ")
-		text = text[at[1]:]
-		reach := text
-		if len(mark) < 3 {
-			reach = blankLine.Split(text, 2)[0]
-		}
-		for _, end := range codeMark.FindAllStringIndex(reach, -1) {
-			if reach[end[0]:end[1]] == mark {
-				text = text[end[1]:]
-				break
-			}
-		}
-	}
-	return outside.String() + text
 }
 
 // toTry is what evidence of a check that didn't run puts before the steps it leaves

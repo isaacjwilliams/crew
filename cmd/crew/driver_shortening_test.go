@@ -477,10 +477,6 @@ func TestCheckShortened(t *testing.T) {
 			`criterion 1's shorter text (shows) drops or changes the link "https://example.com/ci/7.": keep it exactly as it is, with all that touches it`,
 			`criterion 3's shorter text (shows) changes what's left for the reviewer: keep it word for word, from "To try:" to the end`,
 		}},
-		"a link moved into code": {false, []shorter{{1, "`[Shot](https://example.com/1.png), https://example.com/ci/7. `"}}, []string{
-			`criterion 1's shorter text (shows) has the link "](https://example.com/1.png)," only in code, or indented as code is: keep it outside`,
-			`criterion 1's shorter text (shows) has the link "https://example.com/ci/7." only in code, or indented as code is: keep it outside`,
-		}},
 		"more after the steps": {false, []shorter{{3, "To try: open the list.\n\n1. Go to page 2.\n\nOr not."}},
 			[]string{`criterion 3's shorter text (shows) changes what's left for the reviewer: keep it word for word, from "To try:" to the end`}},
 		"both dropped, as the lead said": {true, []shorter{{1, "ok"}, {3, "To try: open the list."}}, nil},
@@ -518,8 +514,8 @@ func TestAReasonWithNoStepsToTryMayBeShortened(t *testing.T) {
 	wantRefusal(t, item.checkShorter("It needs a browser.", false))
 }
 
-// A shorter text keeps a link only as it's written, and outside code when it was. Whatever
-// the Markdown around it, none passes that's gone, leads elsewhere or no longer links.
+// A shorter text keeps a link only as it's written. Whatever the Markdown around it, none
+// passes that's gone or leads elsewhere.
 func TestAShorterTextKeepsEachLinkAsItsWritten(t *testing.T) {
 	for name, c := range map[string]struct{ from, to string }{
 		"its parentheses":          {"[Report](https://example.com/report(v1).html)", "[Report](https://example.com/report)"},
@@ -539,11 +535,6 @@ func TestAShorterTextKeepsEachLinkAsItsWritten(t *testing.T) {
 		"after a one-line fence":   {"```go test``` passed.\n\n[Shot](https://example.com/1.png)", "It passed."},
 		"touching a span":          {"[A](https://example.com/a)`go test` [B](https://example.com/b) `done`", "[A](https://example.com/a)`go test` `done`"},
 		"in a code block":          {"```\nGET https://example.com/a 200\n```", "```\nGET 200\n```"},
-		"now in code":              {"See https://example.com/proof", "See `https://example.com/proof`"},
-		"now in wide backticks":    {"See https://example.com/proof", "See `` https://example.com/proof ``"},
-		"now between backticks":    {"[Proof](https://example.com/proof)", "`\n[Proof](https://example.com/proof)\n`"},
-		"now in a code block":      {"[Proof](https://example.com/proof)", "- ```\n\n  [Proof](https://example.com/proof)\n\n  ```"},
-		"now indented as code":     {"[Proof](https://example.com/proof)", "    [Proof](https://example.com/proof)"},
 		"an image's, not its link": {"[![Shot](https://example.com/1.png)](https://example.com/shots)", "[Shot](https://example.com/shots)"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -551,9 +542,24 @@ func TestAShorterTextKeepsEachLinkAsItsWritten(t *testing.T) {
 			if err := item.checkShorter("It holds.\n\n"+c.from, false); err != nil {
 				t.Errorf("%q kept as it is is refused: %v", c.from, err)
 			}
-			if err := item.checkShorter("It holds.\n\n"+c.to, false); err == nil || !strings.Contains(err.Error(), "the link") {
+			if err := item.checkShorter("It holds.\n\n"+c.to, false); err == nil || !strings.Contains(err.Error(), "drops or changes the link") {
 				t.Errorf("%q made %q = %v, want it refused", c.from, c.to, err)
 			}
+		})
+	}
+}
+
+// A log may be cut down to the line that holds its address, whatever marks its code block.
+func TestALogMayBeCutDownToItsAddress(t *testing.T) {
+	const shorter = "OK:\n\n```\nGET https://example.com/log 200\n```"
+	for name, log := range map[string]string{
+		"backticks in its output":   "```\necho \"```\"\nGET https://example.com/log 200\n```",
+		"a longer mark to end it":   "```\nGET https://example.com/log 200\n````",
+		"tildes, and in its output": "~~~\necho \"~~~\"\nGET https://example.com/log 200\n~~~",
+	} {
+		t.Run(name, func(t *testing.T) {
+			item := listedEvidence{number: 1, record: Record{Payload: &CriterionEvidence{Criterion: 1, Ran: true, Shows: "Its full output:\n\n" + log}}}
+			wantRefusal(t, item.checkShorter(shorter, false))
 		})
 	}
 }
