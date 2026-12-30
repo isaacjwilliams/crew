@@ -116,9 +116,8 @@ func findingsWaiting(t Task) (string, error) {
 // userDecisions are the records of the decisions a return gives or takes back. Each
 // goes on every finding of the defect that a decision can be on, so they all stand
 // alike, whichever the return names. It fails with every reason to refuse one. The
-// move asks again, so no reason may rest on the decisions on record: crew user-decided
-// can change those while the replies wait on GitHub. checkTakenBack has the one
-// that does.
+// move asks for them again after the check, so no reason here rests on the decisions
+// already on record: checkTakenBack, which only the check runs, has the one that does.
 func userDecisions(t Task, records []Record, decided []worker.Decided) ([]Payload, error) {
 	var payloads []Payload
 	var errs []error

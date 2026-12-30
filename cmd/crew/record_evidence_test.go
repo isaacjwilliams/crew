@@ -69,8 +69,7 @@ func TestTaskWithRecordsEvidence(t *testing.T) {
 	sha := strings.Repeat("abc1234", 5) + "abcde"
 	criteria := "## Acceptance criteria\n- It pages.\n  Check: go test.\n- User check: it looks right.\n\n"
 	// recorded is a task with two criteria and typedEvidence, holding the
-	// records given, as crew record-evidence and crew record-security-review
-	// wrote them.
+	// records given, as older ones are on record.
 	recorded := func(t *testing.T, records ...Record) Task {
 		task := learnTask(t, "# A\n\n"+criteria+evidenceComment+typedEntries)
 		if err := task.AddRecords(records...); err != nil {

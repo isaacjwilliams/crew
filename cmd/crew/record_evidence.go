@@ -11,9 +11,9 @@ import (
 
 // CriterionEvidence, an evidence record, is what the check of one of a task's
 // acceptance criteria showed: the commit it ran on, whether it ran, whether it
-// failed, and what it shows. crew record-evidence writes it, for a criterion that
-// holds; the driver writes it from what a gathering call returns, a failed check
-// included. A later record for the same criterion replaces it.
+// failed, and what it shows. The driver writes it from what a gathering call
+// returns, a failed check included. A later record for the same criterion replaces
+// it.
 type CriterionEvidence struct {
 	Criterion int    `json:"criterion"` // its number, from 1
 	Commit    string `json:"commit"`    // in full
@@ -25,8 +25,8 @@ type CriterionEvidence struct {
 	// didn't run, why it couldn't, and what to try.
 	Shows string `json:"shows"`
 	// The criterion's words then, in full, by which crew can tell whether the
-	// evidence is for the criterion as the brief has it now. Only the driver
-	// writes them.
+	// evidence is for the criterion as the brief has it now. Older records, and
+	// crew migrate's, have none.
 	Wording string `json:"wording,omitempty"`
 }
 

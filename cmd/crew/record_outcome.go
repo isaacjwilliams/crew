@@ -17,9 +17,9 @@ import (
 // in a field, and the author's own judgement of the finding, which replaces the
 // reviewer's wherever crew reads the finding (recordedFinding.judged).
 //
-// One crew outcome wrote holds no verdict. Its Text is the words the worker
-// writes on the finding's Outcome line, and Kind, StillOpenFrom and
-// InDescription are all that readOutcomeWords read from them.
+// An older one, recorded in words, holds no verdict. Its Text is the words on the
+// finding's Outcome line, and Kind, StillOpenFrom and InDescription are all that
+// was read from them.
 type FindingOutcome struct {
 	Finding string  `json:"finding"` // the finding record's ID
 	Kind    Outcome `json:"kind"`
@@ -63,7 +63,7 @@ func returnedOutcome(ids map[int]string, o worker.Outcome) (*FindingOutcome, err
 	}, nil
 }
 
-// inWords: crew outcome recorded the outcome, in the worker's own words.
+// inWords: the outcome was recorded in words, with no verdict.
 func (o FindingOutcome) inWords() bool { return o.Verdict == "" }
 
 // fixedInCode: a commit fixed the finding, so the fix wasn't to the PR's

@@ -667,7 +667,7 @@ func TestHandOverRefusesTheSameUnderEitherPRConvention(t *testing.T) {
 			gitRepo{t, f.worktree()}.commit("more work", "b.go", "package a\n")
 			gitRepo{t, f.worktree()}.git("push", "-q", "origin", "HEAD:"+testBranch)
 		}},
-		{"high risk with no security review", "high risk: run /security-review", func(t *testing.T, f testCrew, task Task, sha string) {
+		{"high risk with no security review", "high risk: crew drive 001-task has /security-review run", func(t *testing.T, f testCrew, task Task, sha string) {
 			ready(t, f, task, sha)
 			set(t, task, "risk", "high")
 		}},

@@ -10,7 +10,7 @@ import (
 // Four automated reviews over two passes: the first needs fixes, the second
 // fixes only a nitpick, but its Claude reviewer didn't report, the third is
 // clean though Codex failed, and the fourth, in a later pass, has no findings.
-// Their outcomes take every form crew outcome takes.
+// Their outcomes take every form an outcome in words can.
 var reviewedReviews = []testReview{
 	{"2026-11-10 10:00", nil, []testFinding{
 		{Finding{Severity: SeverityMustFix, Title: "a"}, "fixed in abc1234", ""},

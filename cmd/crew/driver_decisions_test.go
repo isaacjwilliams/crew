@@ -34,7 +34,7 @@ func partlyFixed(proposal string) testFinding {
 	return handled(Finding{Severity: SeverityMustFix, Title: "half a leak"}, OutcomeFixed, h)
 }
 
-// inWords is a finding whose outcome crew outcome recorded.
+// inWords is a finding whose outcome was recorded in words, with no verdict.
 func inWords(outcome string) testFinding {
 	return testFinding{Finding: Finding{Severity: SeverityShouldFix, Title: "in words"}, outcome: outcome}
 }
