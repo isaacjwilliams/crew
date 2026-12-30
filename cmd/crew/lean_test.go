@@ -584,6 +584,7 @@ func TestWhatAWorkerKeepsOfYours(t *testing.T) {
 				writeFile(t, &Crew{Home: repo}, body, path)
 			}
 			keeps := workerKeepsFor(t, tc.workerSettings, &Project{Name: "p", Settings: Settings{"KEEP_LOADED": tc.keepLoaded, "REPO": repo}})
+			denied, _ := keeps.DeniedServers()
 			var got []string
 			for _, thing := range []struct {
 				name string
@@ -592,7 +593,7 @@ func TestWhatAWorkerKeepsOfYours(t *testing.T) {
 				{"docx", keeps.KeepsSkill("docx")},
 				{"simplify", keeps.KeepsSkill("simplify")},
 				{"stripe", keeps.KeepsPlugin(stripe)},
-				{"chrome-devtools", keeps.KeepsServer("chrome-devtools") && !keeps.DeniesServer("chrome-devtools")},
+				{"chrome-devtools", keeps.KeepsServer("chrome-devtools") && !slices.Contains(denied, "chrome-devtools")},
 				{"connectors", keeps.KeepsConnectors()},
 			} {
 				if thing.kept {
@@ -603,6 +604,26 @@ func TestWhatAWorkerKeepsOfYours(t *testing.T) {
 				t.Errorf("a worker keeps %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// The settings can deny a server by its name, or by a command or URL, which
+// nothing here can match to a name.
+func TestAWorkersDeniedServers(t *testing.T) {
+	fakeYourSetup(t)
+	for workerSettings, want := range map[string]struct {
+		names   []string
+		unnamed bool
+	}{
+		"": {[]string{"chrome-devtools"}, false}, // one of yours, which crew denies
+		`{"deniedMcpServers":[{"serverName":"claude.ai Gmail"}]}`:            {[]string{"claude.ai Gmail", "chrome-devtools"}, false},
+		`{"deniedMcpServers":[{"serverCommand":["npx","chrome-devtools"]}]}`: {[]string{"chrome-devtools"}, true},
+		`{"deniedMcpServers":[{"serverUrl":"https://gmail.example.com/*"}]}`: {[]string{"chrome-devtools"}, true},
+	} {
+		names, unnamed := workerKeepsFor(t, workerSettings, &Project{Name: "p", Settings: Settings{"REPO": t.TempDir()}}).DeniedServers()
+		if !slices.Equal(names, want.names) || unnamed != want.unnamed {
+			t.Errorf("with %q, workers are denied %q, and some by command or URL: %v; want %q, %v", workerSettings, names, unnamed, want.names, want.unnamed)
+		}
 	}
 }
 

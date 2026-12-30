@@ -22,17 +22,20 @@ type Kept interface {
 	KeepsSkill(name string) bool
 	KeepsServer(name string) bool
 	KeepsConnectors() bool // the claude.ai connectors, all together
-	// DeniesServer is whether the call's settings deny the server Claude Code
-	// lists as name: the user's own, a plugin's or a connector. A denied one
-	// isn't kept, even when its plugin or the connectors are.
-	DeniesServer(name string) bool
+	// DeniedServers are the names of the servers the call's settings deny: the
+	// user's own, a plugin's or a connector. A denied one isn't kept, even when
+	// its plugin or the connectors are. unnamed is whether the settings also deny
+	// servers by something else than their name.
+	DeniedServers() (names []string, unnamed bool)
 }
 
 // LoadsOnlyWhatsKept checks that a call with options loads nothing of the
 // user's own but what's kept. What Claude Code ships passes too. A skill that
 // has the name of one of the user's skills, which yours lists, counts as the
-// user's, whether or not Claude Code ships one of that name. The caller names
-// the check, which it may run for several projects.
+// user's, whether or not Claude Code ships one of that name. A call names its
+// servers but not their commands or URLs, so when one is denied by those, the
+// check can't pass a call that loads any server. The caller names the check,
+// which it may run for several projects.
 func LoadsOnlyWhatsKept(options Options, yours []string, kept Kept) Check {
 	return Check{Options: options, Check: agent.Check{Run: func(ctx context.Context, impl agent.Implementation, dir string) error {
 		shipped, err := loadedBy(ctx, impl.New(), dir, bare)
@@ -45,6 +48,13 @@ func LoadsOnlyWhatsKept(options Options, yours []string, kept Kept) Check {
 		}
 		if extra := loaded.notKept(shipped, yours, kept); len(extra) > 0 {
 			return fmt.Errorf("the call loaded what should be off: %s", strings.Join(extra, ", "))
+		}
+		if _, unnamed := kept.DeniedServers(); unnamed && len(loaded.Servers) > 0 {
+			var servers []string
+			for _, s := range loaded.Servers {
+				servers = append(servers, s.Name)
+			}
+			return fmt.Errorf("the call loaded these MCP servers: %s. Its settings deny a server by command or URL, and nothing shows whether it's one of these: deny it by serverName", strings.Join(servers, ", "))
 		}
 		return nil
 	}}}
@@ -119,12 +129,13 @@ func (l Line) skillsNotKept(shipped Line, yours []string, kept Kept) []string {
 // its plugin. One that's denied is named by itself.
 func (l Line) serversNotKept(kept Kept) []string {
 	var extra []string
+	denied, _ := kept.DeniedServers()
 	connectors := false
 	for _, s := range l.Servers {
 		rest, fromPlugin := strings.CutPrefix(s.Name, "plugin:")
 		plugin, _, _ := strings.Cut(rest, ":")
 		switch {
-		case kept.DeniesServer(s.Name):
+		case slices.Contains(denied, s.Name):
 			extra = append(extra, "the MCP server "+s.Name)
 		case strings.HasPrefix(s.Name, connectorPrefix):
 			connectors = true

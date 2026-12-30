@@ -51,14 +51,21 @@ func madeUpSetup(t *testing.T) {
 const turnedOff = `{"disableAllHooks":true,"autoMemoryEnabled":false,"enabledPlugins":{"crew-plugin@crew-market":false},"skillOverrides":{"crew-own":"off","crew-synced":"off"},"deniedMcpServers":[{"serverName":"crew-server"}],"disableClaudeAiConnectors":true}`
 
 // keptNames keeps what it names, of any kind, and the connectors as "connectors".
-// It denies the server it names after "not ".
+// It denies the server it names after "not ", and one by its URL as "not by URL".
 type keptNames []string
 
-func (k keptNames) KeepsPlugin(id string) bool    { return slices.Contains(k, id) }
-func (k keptNames) KeepsSkill(name string) bool   { return slices.Contains(k, name) }
-func (k keptNames) KeepsServer(name string) bool  { return slices.Contains(k, name) }
-func (k keptNames) KeepsConnectors() bool         { return slices.Contains(k, "connectors") }
-func (k keptNames) DeniesServer(name string) bool { return slices.Contains(k, "not "+name) }
+func (k keptNames) KeepsPlugin(id string) bool   { return slices.Contains(k, id) }
+func (k keptNames) KeepsSkill(name string) bool  { return slices.Contains(k, name) }
+func (k keptNames) KeepsServer(name string) bool { return slices.Contains(k, name) }
+func (k keptNames) KeepsConnectors() bool        { return slices.Contains(k, "connectors") }
+func (k keptNames) DeniedServers() (names []string, unnamed bool) {
+	for _, kept := range k {
+		if name, denied := strings.CutPrefix(kept, "not "); denied && name != "by URL" {
+			names = append(names, name)
+		}
+	}
+	return names, slices.Contains(k, "not by URL")
+}
 
 // loadsCase is the check for a user with the skills yours whose worker keeps
 // keep, on the recording of a call with madeUpSetup turned off.
@@ -141,6 +148,21 @@ func TestADeniedServerFailsTheLoadsCheckWhateverIsKept(t *testing.T) {
 				t.Errorf("got %v, want an error naming %s", err, want)
 			}
 		})
+	}
+}
+
+// A call doesn't say what command or URL a server has. So when the settings deny
+// one by that, a kept server that loads fails the check, and a call that loads
+// none passes.
+func TestAServerDeniedByCommandOrURLFailsTheLoadsCheckWhenAnyLoads(t *testing.T) {
+	cc := loadsCase(nil, "crew-server", "connectors", "not by URL").copied(t)
+	if err := cc.keeps(t, false); err != nil {
+		t.Errorf("a call that loaded no server failed the check: %v", err)
+	}
+	alter(t, filepath.Join(cc.dir, "2.output"), every("system", "init"), replace(`"mcp_servers":\[`, `"mcp_servers":[{"name":"crew-server","status":"pending"},{"name":"claude.ai Gmail","status":"connected"}`))
+	err := cc.keeps(t, false)
+	if want := "the call loaded these MCP servers: crew-server, claude.ai Gmail. Its settings deny a server by command or URL"; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("got %v, want an error saying %q", err, want)
 	}
 }
 

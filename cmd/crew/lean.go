@@ -135,12 +135,23 @@ func (w workerKeeps) KeepsConnectors() bool {
 	return w.keep.has(connectorsKeep)
 }
 
-func (w workerKeeps) DeniesServer(name string) bool {
+// DeniedServers reads deniedMcpServers. Each entry there has a serverName, a
+// serverCommand or a serverUrl (https://code.claude.com/docs/en/managed-mcp,
+// December 2026).
+func (w workerKeeps) DeniedServers() (names []string, unnamed bool) {
 	denied, _ := w.settings.vals["deniedMcpServers"].([]any)
-	return slices.ContainsFunc(denied, func(entry any) bool {
-		server, ok := entry.(*object)
-		return ok && server.vals["serverName"] == name
-	})
+	for _, entry := range denied {
+		name, named := "", false
+		if server, ok := entry.(*object); ok {
+			name, named = server.vals["serverName"].(string)
+		}
+		if named {
+			names = append(names, name)
+		} else {
+			unnamed = true
+		}
+	}
+	return names, unnamed
 }
 
 // setting is what the map key in the settings says of name, and whether it lists it.
