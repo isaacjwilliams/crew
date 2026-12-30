@@ -138,9 +138,10 @@ func triesOf(events []agent.Event, wanted func(agent.ToolCall) bool) []agent.Too
 }
 
 // longestInstructions is the size of the instructions wholeStart gives its
-// calls, in bytes. From 40,000 characters Claude Code warns that a file of them
-// is too large (https://code.claude.com/docs/en/memory, December 2026), so a
-// repo's should be no longer. The check shows nothing of longer ones.
+// calls, in bytes. With a 200K context window, Claude Code warns that a file of
+// them is too large from 40,000 characters
+// (https://code.claude.com/docs/en/memory, December 2026). A repo can have longer
+// ones, and the check shows nothing of those.
 const longestInstructions = 40_000
 
 // wholeStart checks that a call starts with its repo's instructions, whether its
