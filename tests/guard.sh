@@ -291,7 +291,7 @@ done
 
 # --- the lead and workers inherit every tool, MCP servers included, so their settings carry the guard
 #     too: settings hooks also fire for the subagents they spawn, which their frontmatter hooks don't cover.
-A=$REPO_DIR/agents; C=$REPO_DIR/config; LS=$REPO_DIR/lead/.claude/settings.json
+A=$REPO_DIR/agents; PROC=$REPO_DIR/procedures; C=$REPO_DIR/config; LS=$REPO_DIR/lead/.claude/settings.json
 # What each step of a task tells its worker.
 P=$REPO_DIR/cmd/crew/prompts
 # section HEADING FILE: the lines of one section, from its heading to the next heading of any level.
@@ -357,14 +357,14 @@ check "misses.md keeps the rubric generic: a project's miss goes to its AGENTS.m
   "grep -q 'it never names a framework, a language or a project' $MS && grep -q \"goes to the repo's AGENTS.md, never to the rubric\" $MS"
 check "misses.md writes at most three proposals, source misses, citing every comment" \
   "grep -q 'at most three proposals' $MS && grep -q '\`source\` is \`misses\`' $MS && grep -q 'cites every comment the proposal covers' $MS"
-check "misses.md marks a taste-file or rubric proposal as the user's to make, as lead.md expects" \
-  "grep -qF 'Target: <file>. A change for you to make, not a task in this project.' $MS && grep -qF 'Proposal section starts \`Target: <file>.\`' $A/lead.md"
+check "misses.md marks a taste-file or rubric proposal as the user's to make, as the lead's proposals procedure expects" \
+  "grep -qF 'Target: <file>. A change for you to make, not a task in this project.' $MS && grep -qF 'Proposal section starts \`Target: <file>.\`' $PROC/proposals.md"
 GD=$REPO_DIR/cmd/crew/cmd_gardener.go
 check "crew gardener asks its agents from one call site, which takes the agent's role" \
   "[[ \$(grep -c 'c.answer(' $GD) == 1 ]] && grep -q 'question{role: role,' $GD"
 check "the gardener's unit, its plist and crew help name the misses agent too" \
   "grep -q '^Description=.*misses agent' $REPO_DIR/systemd/crew-gardener.service && grep -q 'misses agent' $REPO_DIR/launchd/crew-gardener.plist && grep -A3 'usage: *\`crew gardener \[' $REPO_DIR/cmd/crew/cmd_gardener.go | grep -q 'misses agent'"
-check "lead.md names the misses agent among the proposals' writers" "grep -q 'the misses agent (\`misses\`' $A/lead.md"
+check "the proposals procedure names the misses agent among their writers" "grep -q 'the misses agent (\`misses\`' $PROC/proposals.md"
 check "a session in the home's lead/ runs as the lead" "jq -e >/dev/null '.agent == \"lead\"' $LS"
 check "the lead's settings leave the permission mode to LEAD_PERMISSION_MODE" "jq -e >/dev/null '.permissions.defaultMode == null' $LS"
 check "a goal lead gets the lead's settings without their agent" "grep -qF 'lead/.claude/settings.json' <<<\"\$SRC\" && grep -qF 'lead.del(\"agent\")' <<<\"\$SRC\""
@@ -394,61 +394,61 @@ check "screenshots are published with crew evidence when the project has an evid
 check "a worker that can't run a gate's check tries what the project documents, then asks, and nothing lets it decide a check is the user's" \
   "grep -q 'When you can.t, try the ways the project.s AGENTS.md, docs and memory give.*If none works, never return it as not run: return a question instead. The check becomes the user.s only when they say so' $P/gathering-evidence.md && grep -q '^- a check a gate asks for that you can.t run, once you.ve tried the ways the project.s AGENTS.md, docs and memory give: say what you tried and what stopped each' $P/implementing.md && ! grep -rEiq 'only (the user|a person|you) can check|check only (the user|you) can' $A/implementer.md $P $C/../templates/task.md $C/../templates/pr-body.md"
 check "a lead records a user check at intake and the user's later call with crew user-check, and a goal lead leaves an unreachable gate to the user" \
-  "grep -q '^- a gate only the user can check: making it a user check (.crew user-check.) takes the user.s agreement' $A/goal-lead.md && grep -q 'A gate only the user can check, such as a live smoke test or a look at production, is a user check: record it with .crew user-check <task> <n>' $A/lead.md && grep -q 'If they do, record it in their words with .crew user-check <task> <n> .<their words>..; never record one on your own call' $A/lead.md && grep -q 'A question about a gate whose check the worker can.t run is always the user.s: leave it for them the same way, and never answer it by making the gate a user check' $A/goal-lead.md"
+  "grep -q '^- a gate only the user can check: making it a user check (.crew user-check.) takes the user.s agreement' $A/goal-lead.md && grep -q 'A gate only the user can check, such as a live smoke test or a look at production, is a user check, which the user has to agree to: .crew user-check <task> <n>' $PROC/shared/brief-standard.md && grep -q 'If they do, record it in their words with .crew user-check <task> <n> .<their words>..; never record one on your own call' $A/lead.md && grep -q 'A question about a gate whose check the worker can.t run is always the user.s: leave it for them the same way, and never answer it by making the gate a user check' $A/goal-lead.md"
 check "the PR body's template opens with the objective, then Risk, which opens with the tier and its look, and How to revert, and has no Evidence, which crew adds" \
   "[[ \$(sed '/^<!--/,/-->\$/d' $C/../templates/pr-body.md | grep -m1 .) == '<The objective, in a sentence.>' ]] && awk '/^## / {h[++n]=\$0} END {exit !(h[1]==\"## Risk\" && h[2]==\"## How to revert\" && h[3]==\"## Notes for reviewers\" && n==3)}' $C/../templates/pr-body.md && [[ \$(awk '/^## Risk\$/ {r=1; next} r && NF {print; exit}' $C/../templates/pr-body.md) == '<Low | Medium | High> risk: <the look>.' ]]"
 check "no agent puts a task in pr-open with crew set, and no worker hands over" \
-  "! grep -rqiE 'status pr-open|back to .?pr-open' $A/ $P && ! grep -rq 'crew hand-over' $A/implementer.md $P"
+  "! grep -rqiE 'status pr-open|back to .?pr-open' $A $PROC $P && ! grep -rq 'crew hand-over' $A/implementer.md $P"
 check "a worker finds the proposals it wrote by their source, closes one once a round's changes did all its work, or logs on it what's left" \
   "s=\$(section '## Settle your proposals' $P/answering.md) && grep -qF \"grep -l '^source: worker:{{TASK}}\$' {{PROPOSALS_DIR}}/*.md\" <<<\"\$s\" && grep -q 'Only an .open. or .deferred. one is yours to close' <<<\"\$s\" && grep -qF 'crew set <proposal-file> status accepted' <<<\"\$s\" && grep -qF 'crew log <proposal-file> \"Part done in {{TASK}} (#<pr>, <short sha>); left: …\"' <<<\"\$s\""
 check "under crew's PR conventions, a worker writes its evidence knowing it's published on the PR" \
   "grep -q 'what you return is published: crew writes it into the PR.s body, as its Evidence list.*never mention the ledger, task files, agents or crew' $P/gathering-evidence.md"
 # --- risk tiers: the lead sets one at intake; a high-risk worker runs a security review
 check "the lead sets the risk tier at intake, with the rule for each tier in a line" \
-  "grep -q 'Set it with .crew set <task> risk low|medium|high.' $A/lead.md && grep -q '^   - \\*\\*high\\*\\* when the change will touch one of the project.s sensitive paths (.crew config SENSITIVE_PATHS --project <p>.)' $A/lead.md && grep -q '^   - \\*\\*medium\\*\\* when it adds or changes structure' $A/lead.md && grep -q '^   - \\*\\*low\\*\\* when it adds none' $A/lead.md"
+  "grep -q 'Set it with .crew set <task> risk low|medium|high.' $PROC/shared/briefing.md && grep -q '^   - \\*\\*high\\*\\* when the change will touch one of the project.s sensitive paths (.crew config SENSITIVE_PATHS --project <p>.)' $PROC/shared/briefing.md && grep -q '^   - \\*\\*medium\\*\\* when it adds or changes structure' $PROC/shared/briefing.md && grep -q '^   - \\*\\*low\\*\\* when it adds none' $PROC/shared/briefing.md"
 check "the lead answers crew's question about a refused hand-over, and rewrites criteria that aren't items itself" \
-  "grep -q '^One of them is a refused hand-over\\..*Acceptance criteria that aren.t .- . items are yours to fix, since only the lead changes the brief' $A/lead.md && grep -qF 'crew refused to hand the task over, and won' <<<\"\$SRC\""
+  "grep -q '^One of them is a refused hand-over\\..*Acceptance criteria that aren.t .- . items are yours to fix, since only the lead changes the brief' $PROC/shared/crew-questions.md && grep -qF 'crew refused to hand the task over, and won' <<<\"\$SRC\""
 # --- spikes: a throwaway try that ends in a report, not a PR
 check "a spike commits locally and never pushes, runs none of a build's checks, and writes a report beside the conclusion it returns" \
   "grep -q 'only locally: never push' $P/trying.md && grep -q 'Tests, the observer, a PR, automated review and .## Evidence. are for builds, so skip them' $P/trying.md && grep -q 'a .## Report. section in your task file' $P/trying.md && grep -q '^- .conclusion.: the spike.s answer to its question, in a line' $P/trying.md"
 check "the lead lists what's still to learn and opens a spike for each approach, then puts the spikes' conclusions side by side" \
-  "awk '/^3\\. \\*\\*Investigate\\*\\*/ && !i {i=NR} /^4\\. \\*\\*Find out what.s still to learn\\.\\*\\*/ && !l {l=NR} /^5\\. \\*\\*Set the objective\\*\\*/ && !p {p=NR} END {exit !(i && l && p && i < l && l < p)}' $A/lead.md && grep -q 'crew new \"<what it tries>\" --kind spike --informs <draft> --answers <item>' $A/lead.md && grep -q 'crew to-learn <draft> \"<question>\"' $A/lead.md && grep -q 'settle the item with their conclusions side by side, .crew learned <draft> <item>' $A/lead.md && grep -q 'It needs the user.s go-ahead like any task, but no brief review' $A/lead.md"
+  "awk '/^2\\. \\*\\*Investigate\\*\\*/ && !i {i=NR} /^3\\. \\*\\*Find out what.s still to learn\\.\\*\\*/ && !l {l=NR} /^4\\. \\*\\*Set the objective\\.\\*\\*/ && !p {p=NR} END {exit !(i && l && p && i < l && l < p)}' $PROC/shared/briefing.md && grep -q 'crew new \"<what it tries>\" --kind spike --informs <draft> --answers <item>' $PROC/shared/briefing.md && grep -q 'crew to-learn <draft> \"<question>\"' $PROC/shared/briefing.md && grep -q 'settle the item with their conclusions side by side, .crew learned <draft> <item>' $PROC/shared/briefing.md && grep -q 'It needs no Size, no risk tier and no brief review' $PROC/shared/briefing.md && grep -q 'A spike needs the user.s go-ahead.* like any task' $PROC/intake.md"
 check "the goal lead opens and readies spikes without parking, and hears when one reports" \
-  "grep -q '^- \\*\\*Spikes\\*\\* (step 4) are yours to open and mark ready without parking' $A/goal-lead.md && grep -q '^- \\*\\*A spike reported\\*\\*' $A/goal-lead.md && grep -q '^- \\*\\*Run the brief review\\*\\* (step 8)' $A/goal-lead.md && grep -q '^8\\. \\*\\*Finish the brief\\*\\*.*start a brief review' $A/lead.md"
+  "grep -q '^- \\*\\*Spikes\\*\\* are yours to open and mark ready without parking' $A/goal-lead.md && grep -q '^- \\*\\*A spike reported\\*\\*' $A/goal-lead.md && grep -q '^- \\*\\*Run the brief review\\*\\*' $A/goal-lead.md && grep -q '^7\\. \\*\\*Finish the brief, then run the brief review\\.\\*\\*' $PROC/shared/briefing.md"
 check "leads start a brief review with the task file's path alone, which crew costs reads to charge the review to its task" \
-  "grep -q 'Spawn the .brief-reviewer. subagent with the task file.s path and nothing else' $A/lead.md && grep -q 'spawning .brief-reviewer. with the task file.s path and nothing else' $A/goal-lead.md && grep -qF '/projects/([^/\\s]+)/tasks/([^/\\s]+)\\.md' <<<\"\$SRC\""
+  "grep -q 'Spawn the .brief-reviewer. subagent with the task file.s path and nothing else' $PROC/shared/briefing.md && grep -qF '/projects/([^/\\s]+)/tasks/([^/\\s]+)\\.md' <<<\"\$SRC\""
 check "crew tells the goal lead a spike reported in the words its workflow names" \
   "grep -qF '\"%s reported: %s\", t.ID(), conclusion' <<<\"\$SRC\""
 # --- fixes: a defect live in production, proved by a failing test and traced to its cause
 check "a fix's worker commits a failing test that reproduces the defect before the fix, which takes the place of pinning the defective behaviour" \
   "grep -q 'Commit a test that reproduces the defect and fails on the code as it is, before the fix commit' $P/implementing.md && grep -q 'The failing test takes the place of pinning the defective behaviour, and it still comes before the fix commit' $P/implementing.md"
-# The checks a fix's missed_by can name, as lead.md lists them: "`brief-review`, `tests`, … or `user-review`".
+# The checks a fix's missed_by can name, as the leads' briefing lists them: "`brief-review`, `tests`, … or `user-review`".
 missed_by() { sed -n 's/^var missedBy = \[\]string{\(.*\)}$/\1/p' <<<"$SRC" | sed -e 's/"\([a-z-]*\)"/`\1`/g' -e 's/, \([^,]*\)$/ or \1/'; }
 check "the lead makes a fix only of a defect live in production, and anything else a refine or a build" \
-  "grep -q 'A \\*\\*fix\\*\\* (.--kind fix.) is only for a defect live in production: released or deployed, and affecting users now' $A/lead.md && grep -q 'A defect in unreleased work, a bug found in review, or polish is a \\*\\*refine\\*\\*' $A/lead.md"
+  "grep -q 'A \\*\\*fix\\*\\* (.--kind fix.) is only for a defect live in production: released or deployed, and affecting users now' $PROC/shared/briefing.md && grep -q 'A defect in unreleased work, a bug found in review, or polish is a \\*\\*refine\\*\\*' $PROC/shared/briefing.md"
 check "the lead traces a fix to the task that introduced it and names the check that missed it, from crew's list" \
-  "grep -q 'Set .fixes. to the merged task whose change introduced it: find the commit with .git log -S' $A/lead.md && grep -q 'set .unknown. and say why under Context' $A/lead.md && [[ -n \$(missed_by) ]] && grep -qF \"Set \\\`missed_by\\\` to the check that should have caught it, from why it didn't: \$(missed_by).\" $A/lead.md"
+  "grep -q 'Set .fixes. to the merged task whose change introduced it: find the commit with .git log -S' $PROC/shared/briefing.md && grep -q 'set .unknown. and say why under Context' $PROC/shared/briefing.md && [[ -n \$(missed_by) ]] && grep -qF \"Set \\\`missed_by\\\` to the check that should have caught it, from why it didn't: \$(missed_by).\" $PROC/shared/briefing.md"
 # --- stacks: the lead moves a branch only through crew restack
 check "lead restacks with crew restack and never edits base or depends_on to force a dispatch" \
-  "grep -q 'run .crew restack <task>.' $A/lead.md && grep -q 'Never clear .depends_on. or edit .base. to get a dispatch through' $A/lead.md"
+  "grep -q 'run .crew restack <task>.' $PROC/status.md && grep -q 'Never clear .depends_on. or edit .base. to get a dispatch through' $A/lead.md && grep -q 'Never clear .depends_on. or edit .base. to get a dispatch through' $A/goal-lead.md"
 # --- conversations are disposable: intake is written to the ledger as it happens, and agents trust it over a summary
 check "lead opens the draft task before investigating" \
-  "awk '/crew new \"<title>\" --branch/ && !d {d=NR} /^[0-9]+\\. \\*\\*Investigate\\*\\*/ {i=NR} END {exit !(d && i && d < i)}' $A/lead.md"
+  "awk '/crew new \"<title>\" --branch/ && !d {d=NR} /^[0-9]+\\. \\*\\*Investigate\\*\\*/ {i=NR} END {exit !(d && i && d < i)}' $PROC/shared/briefing.md"
 for f in lead implementer; do
   check "$f rereads the task file after a compaction" "grep -q 'compacted' $A/$f.md && grep -qi 'reread' $A/$f.md"
 done
 check "a worker returns a question and a lead settles it with crew answer, and nobody writes or ticks one in the task file" \
   "grep -q 'Return a .question., in place of a result' $A/implementer.md && grep -q 'Never write or tick a question in the task file' $A/implementer.md &&
    grep -q 'settle the question with .crew answer <task> <id> ' $A/lead.md &&
-   grep -q 'Never write or tick an item under Still to learn or Open questions by hand' $A/lead.md && ! grep -q 'unchecked item (.- \[ \]\|tick the question\|tick the item' $A/*.md"
+   grep -q 'Never write or tick an item under Still to learn or Open questions by hand' $A/lead.md && grep -q 'Never write or tick an item under Still to learn or Open questions by hand' $A/goal-lead.md && ! grep -rq 'unchecked item (.- \[ \]\|tick the question\|tick the item' $A $PROC"
 check "collaborators' comments wait for the user: the lead asks before anyone acts on one" \
-  "grep -q 'never acted on without the user' $A/lead.md"
+  "grep -q 'never acted on without the user' $PROC/pr-feedback.md"
 check "the lead runs crew tick for status, and has no prompt of its own at a session's start" \
-  "grep -q 'run .crew tick. and then .crew status.' $A/lead.md && ! grep -q '^initialPrompt:' $A/lead.md"
+  "grep -q 'run .crew tick. and then .crew status.' $PROC/status.md && ! grep -q '^initialPrompt:' $A/lead.md"
 check "the lead learns of a new crew from the note crew's SessionStart hook prints" \
   "grep -q 'that no project is registered' $A/lead.md && grep -qF 'no project is registered, so this is a new crew' <<<\"\$SRC\""
 check "the lead knows other lead sessions may run beside it, rereads a task file before acting on it, and doesn't pick up drafts on its own" \
-  "grep -q 'several lead sessions at once' $A/lead.md && grep -q 'Reread a task file right before you change it or act on it' $A/lead.md && grep -q 'pick up a draft on your own' $A/lead.md && ! grep -q 'single point of contact' $A/lead.md"
+  "grep -q 'several lead sessions at once' $A/lead.md && grep -q 'Reread a task file right before you change it or act on it' $A/lead.md && grep -q 'pick up a draft on your own' $A/lead.md && ! grep -rq 'single point of contact' $A/lead.md $PROC"
 check "the tick service stops only crew when a run ends, so the workers it resumed keep running" \
   "grep -qx 'KillMode=process' $REPO_DIR/systemd/crew-tick.service"
 check "the implementer takes the user's taste from their CLAUDE.md, not a copy of its own" \
@@ -461,44 +461,44 @@ check "brief-reviewer reads the code at the task's base in the project's repo, f
   "grep -q 'as it is on .origin/<base>.' $A/brief-reviewer.md && grep -q 'crew config REPO --project <project>' $A/brief-reviewer.md && grep -q 'git -C <repo> show origin/<base>:<path>' $A/brief-reviewer.md && grep -q 'git -C <repo> grep' $A/brief-reviewer.md && grep -q 'git -C <repo> fetch' $A/brief-reviewer.md && jq -e >/dev/null '.permissions.allow | index(\"Bash(crew *)\")' $LS"
 check "brief-reviewer reads the project's AGENTS.md at the task's base, since it doesn't load" "grep -q 'Start with the project.s AGENTS.md or CLAUDE.md at that ref' $A/brief-reviewer.md"
 check "the lead reads code in its crew checkout, after the project's AGENTS.md, which doesn't load for it" \
-  "grep -q 'Run .crew checkout <p>. and read the project.s AGENTS.md' $A/lead.md && grep -q 'not for you: read it in your checkout' $A/lead.md"
+  "grep -q 'run .crew checkout <p>. and read the project.s AGENTS.md' $PROC/intake.md && grep -q 'not for you: read it in your checkout' $A/lead.md"
 check "the lead names the project in every crew new, and asks when more than one fits" "grep -q 'Name the project in every .crew new.' $A/lead.md && grep -q 'more than one fits, ask' $A/lead.md"
 check "the lead's hard rules keep it off its reading copy too" "grep -q 'That covers the user.s checkout, which is theirs, and your reading copy' $A/lead.md"
 check "goal leads read code in their working directory, a checkout, not through crew checkout" "grep -q 'Read code in your working directory.' $A/goal-lead.md"
 check "no lead sends a worker a message with SendMessage: a note goes with crew followup" \
   "grep -q 'Never wait for a worker, poll one, or send one a message with SendMessage' $A/lead.md && grep -q '^- \\*\\*A note\\*\\* steers the worker: .crew followup <task> --note' $A/lead.md"
 check "the lead sends a worker back after hand-over with crew send-back, which records a round, and keeps crew followup for the rest" \
-  "grep -q '^\\*\\*Sending a worker back through you.\\*\\*.*Pass each on with .crew send-back <task> \"<their words>\".*don.t also record a send-back with .crew decide.*What isn.t the user.s feedback on the PR goes with .crew followup <task> --note' $A/lead.md && grep -q 'run .crew send-back <task> \"<their point>\". in place of .crew tick.' $A/lead.md && grep -q '^- the worker acts on it: run .crew send-back <task> \"<what to do>\".;' $A/lead.md"
+  "grep -q '^\\*\\*Sending a worker back through you.\\*\\*.*Pass each on with .crew send-back <task> \"<their words>\".*don.t also record a send-back with .crew decide.*What isn.t the user.s feedback on the PR goes with .crew followup <task> --note' $PROC/pr-feedback.md && grep -q 'run .crew send-back <task> \"<their point>\". in place of .crew tick.' $PROC/pr-feedback.md && grep -q '^- the worker acts on it: run .crew send-back <task> \"<what to do>\".;' $PROC/pr-feedback.md"
 # --- a brief sets the objective and the gates that measure it; the design is the worker's
 check "the template's brief has a Size and a Plan, and no Structure or Constraints, as a Go test checks against crew ready's rules" \
   "T=$C/../templates/task.md && grep -qx '## Size' \$T && ! grep -qx '## Structure' \$T && ! grep -qx '## Constraints and conventions' \$T && grep -qx '## Plan' \$T && grep -q '^func TestTemplateHasTheBriefSections' $C/../cmd/crew/kinds_test.go"
 check "the lead shows the objective and its gates first, and its briefs say nothing about how" \
-  "grep -q 'Lead with the objective and the gates: they.re what the user approves' $A/lead.md && section '### The brief standard' $A/lead.md | grep -q '^- Nothing about how: no structure, plan steps, names for new code' && ! grep -qi 'prescribe structure\\|Give structure its own line\\|alternative that lost' $A/lead.md $A/goal-lead.md $REPO_DIR/templates/task.md"
-check "the goal lead sets each item's objective, gates and size itself" "grep -q 'Steps 5 to 7 are yours.\\*\\* Set the objective, its gates and the size to the brief standard' $A/goal-lead.md"
+  "grep -q 'Lead with the objective and the gates: they.re what the user approves' $PROC/intake.md && grep -q '^- \*\*Nothing about how\*\*: no structure, plan steps, names for new code' $PROC/shared/brief-standard.md && ! grep -qi 'prescribe structure\\|Give structure its own line\\|alternative that lost' $A/lead.md $A/goal-lead.md $PROC -r $REPO_DIR/templates/task.md"
+check "the goal lead sets each item's objective, gates and size itself" "grep -q 'The objective, the gates and the size\*\* are yours. Set them to the brief standard' $A/goal-lead.md"
 check "the lead quotes the user's own words in the Goal" \
-  "grep -q 'own description of the problem, quoted' $A/lead.md"
+  "grep -q 'own description of the problem, quoted' $PROC/shared/briefing.md"
 check "findings a worker declines before its PR opens reach the user with its reasons" \
-  "grep -q '^- .declined.: the findings you didn.t fix' $P/addressing-observer.md && grep -q '^- .declined.: the findings you didn.t fix' $P/addressing-security.md && grep -q 'pass on the findings its worker declined on their merits before the PR opened, from the casual observer and the security review' $A/lead.md"
+  "grep -q '^- .declined.: the findings you didn.t fix' $P/addressing-observer.md && grep -q '^- .declined.: the findings you didn.t fix' $P/addressing-security.md && grep -q 'The findings its worker declined\*\* on their merits before the PR opened, from the casual observer and the security review' $PROC/status.md"
 check "a finding the user decides is recorded by crew, from what the worker the lead sends it to returns; no agent writes the decision into the text" \
-  "grep -q 'A comment that decides a finding of automated review that you didn.t fix is recorded on it too' $P/answering.md && grep -q '^When the user decides a finding the worker didn.t fix.*send the worker back with it.*crew send-back <task> .The user decided automated review <N>.s finding <k> (<its title>): <their decision>' $A/lead.md && ! grep -rqi 'decided by the user' $A $P $REPO_DIR/templates"
+  "grep -q 'A comment that decides a finding of automated review that you didn.t fix is recorded on it too' $P/answering.md && grep -q '^When the user decides a finding the worker didn.t fix.*send the worker back with it.*crew send-back <task> .The user decided automated review <N>.s finding <k> (<its title>): <their decision>' $PROC/pr-feedback.md && ! grep -rqi 'decided by the user' $A $PROC $P $REPO_DIR/templates"
 check "workers own the design within the brief's bounds, and judge every finding on its merits, never on what the brief chose" \
-  "grep -q '^- Stay in scope: meet the brief.s objective without crossing a bound. The bounds are the brief.s gates (its Acceptance criteria) and its Out of scope, and the project.s rules: AGENTS.md and the user.s CLAUDE.md\\. How to meet the objective is yours to design' $A/implementer.md && grep -q '^- Judge every review finding on its merits, one about the design too.*That the brief or your first plan chose otherwise is never a reason' $A/implementer.md && grep -q '^   - If it.s right but its fix would cross a bound.*don.t change the code: return a question' $P/addressing-observer.md && grep -q 'If the fix would cross a bound, don.t change the code: leave it for the user' $P/addressing-review.md && ! grep -rqi 'brief settled\|settled by the brief\|plan no longer fits' $A $P $REPO_DIR/templates $REPO_DIR/ARCHITECTURE.md"
+  "grep -q '^- Stay in scope: meet the brief.s objective without crossing a bound. The bounds are the brief.s gates (its Acceptance criteria) and its Out of scope, and the project.s rules: AGENTS.md and the user.s CLAUDE.md\\. How to meet the objective is yours to design' $A/implementer.md && grep -q '^- Judge every review finding on its merits, one about the design too.*That the brief or your first plan chose otherwise is never a reason' $A/implementer.md && grep -q '^   - If it.s right but its fix would cross a bound.*don.t change the code: return a question' $P/addressing-observer.md && grep -q 'If the fix would cross a bound, don.t change the code: leave it for the user' $P/addressing-review.md && ! grep -rqi 'brief settled\|settled by the brief\|plan no longer fits' $A $PROC $P $REPO_DIR/templates $REPO_DIR/ARCHITECTURE.md"
 check "a brief's gates never ask for a new test, and the worker takes its tests from the testing rules, not the gates" \
-  "grep -q 'It never asks for a new test: no kind of test' $A/lead.md && grep -q 'A check that asks for a new test .*is a Raise' $A/brief-reviewer.md && grep -q 'Your acceptance criteria say what to prove, not which tests to keep' $P/shared/test-rules.md && grep -q 'with tests for the behaviour you add or change, written to the test rules below' $P/implementing.md && grep -q 'needn.t be a test the suite keeps' $P/gathering-evidence.md && ! grep -rqi 'check in the project.s tests\|tests and docs the gates call for\|tests that cover the behaviour in the acceptance criteria' $A $P"
+  "grep -q 'It never asks for a new test: no kind of test' $PROC/shared/brief-standard.md && grep -q 'When a check asks for a new test, say what to observe instead' $A/brief-reviewer.md && grep -q 'Raise means.*asks for a new test' $A/brief-reviewer.md && grep -q 'Your acceptance criteria say what to prove, not which tests to keep' $P/shared/test-rules.md && grep -q 'with tests for the behaviour you add or change, written to the test rules below' $P/implementing.md && grep -q 'needn.t be a test the suite keeps' $P/gathering-evidence.md && ! grep -rqi 'check in the project.s tests\|tests and docs the gates call for\|tests that cover the behaviour in the acceptance criteria' $A $PROC $P"
 check "the lead states gates as rules, not expressions" \
-  "grep -q 'State each as the rule it checks' $A/lead.md"
+  "grep -q 'State each as the rule it checks' $PROC/shared/brief-standard.md"
 check "the lead flags the cost of stacking on an unreviewed PR" \
-  "grep -q 'Stacking on an unreviewed PR' $A/lead.md"
+  "grep -q 'When a task would stack on a PR the user hasn.t reviewed' $PROC/intake.md"
 # --- brief review: an independent, read-only reader of the brief, run by the lead before the user approves
 check "brief-reviewer is read-only (a tools allowlist without Edit, Write or NotebookEdit)" \
   "grep -qx 'tools: Read, Glob, Grep, Bash' $A/brief-reviewer.md"
 check "the lead starts brief-reviewer on a finished brief with only its path, then shows the summary without waiting" \
-  "awk '/Spawn the .brief-reviewer. subagent with the task file.s path and nothing else/ && !r {r=NR} /Straight away, show the user a compact summary/ && !s {s=NR} END {exit !(r && s && r < s)}' $A/lead.md"
+  "grep -q '^\*\*Start the brief review and show the summary without waiting for it\.\*\*' $PROC/intake.md && grep -q '^- Straight away, show the user a compact summary' $PROC/intake.md"
 check "brief-reviewer always runs in the background, and the lead dispatches only once its review is settled" \
-  "grep -qx 'background: true' $A/brief-reviewer.md && grep -q 'Dispatch only on a go-ahead, after the brief review' $A/lead.md && grep -q 'say you.ll dispatch once it.s in' $A/lead.md"
+  "grep -qx 'background: true' $A/brief-reviewer.md && grep -q 'Dispatch only on a go-ahead, after the brief review' $PROC/dispatching.md && grep -q 'say you.ll dispatch once it.s in' $PROC/dispatching.md"
 check "the lead runs the brief review on every brief but a spike's, low risk included" \
-  "grep -q 'Even then, run the brief review, whatever the risk tier' $A/lead.md && ! grep -q 'run the brief review unless' $A/lead.md"
-check "brief review findings reach the user" "grep -q 'tell the user each finding the reviewer marked Raise' $A/lead.md"
+  "grep -q 'Even then, run the brief review, whatever the risk tier' $PROC/intake.md && ! grep -rq 'run the brief review unless' $A/lead.md $PROC"
+check "brief review findings reach the user" "grep -q 'tell the user each finding the reviewer marked Raise' $PROC/intake.md"
 check "worker-settings.json denies Agent(brief-reviewer) (brief review belongs to the lead)" \
   "jq -e >/dev/null '.permissions.deny | index(\"Agent(brief-reviewer)\")' $C/worker-settings.json"
 
@@ -526,7 +526,7 @@ check "the summary says fix-later and nitpick fixes weren't reviewed again, ahea
   "grep -q 'improvements made after it haven.t been reviewed again' $C/../templates/review-comment.md && awk '/^     - clean, with fix-later or nitpick fixes committed for it:/ && !f {f=NR} /^     - clean: / && !c {c=NR} END {exit !(f && c && f < c)}' $C/../templates/review-comment.md"
 for f in $A/lead.md $A/goal-lead.md $A/implementer.md; do
   check "$(basename "$f") records each decision with crew decide, saying whose call it was" \
-    "grep -q '^- Record each decision.* with .crew decide <task> user|lead.*.user. when it records the user.s own words or answer' $f && grep -q 'A line typed under Decisions is no decision crew counts' $f"
+    "grep -q 'Record each decision.* with .crew decide <task> user|lead.*.user. when it records the user.s own words or answer' $f && grep -q 'A line typed under Decisions is no decision crew counts' $f"
 done
 check "the summary has a truthful line for a pass in which no reviewer finished" \
   "grep -q 'None could finish, so this PR hasn.t had an automated review' $C/../templates/review-comment.md && ! grep -q 'None found anything to fix' $C/../templates/review-comment.md"
@@ -559,77 +559,74 @@ check "a reviewer marks a repeat of the latest earlier finding, and drops a repe
 check "the worker leaves a flipped finding, and a repeat of one already left for the user, with the user until they decide it" \
   "grep -q '^These stay with the user until they.ve decided them, so don.t change the code for them' $P/addressing-review.md && grep -q '^- a repeat, whose mark you keep, of a finding an earlier review left for the user' $P/addressing-review.md && grep -q '^- a finding whose .flipped. label you keep' $P/addressing-review.md && grep -q 'user.s decisions or review comments in the briefing ask for it' $RUBRIC"
 check "the summary says what each review read, and never that every review reads the whole PR" \
-  "! grep -q 'Each review reads the whole PR' $C/../templates/review-comment.md && grep -q 'Each read only the commits since the last finished review' $C/../templates/review-comment.md && ! grep -rq 'since the review before' $C/../templates $A $P && grep -q '<What they read, from the list above.>' $C/../templates/review-comment.md && grep -q 'reviews disagreed about it' $C/../templates/review-comment.md && grep -q 'Each finding is listed by its outcome. One whose outcome is .withdrawn in round <n>.' $C/../templates/review-comment.md"
+  "! grep -q 'Each review reads the whole PR' $C/../templates/review-comment.md && grep -q 'Each read only the commits since the last finished review' $C/../templates/review-comment.md && ! grep -rq 'since the review before' $C/../templates $A $PROC $P && grep -q '<What they read, from the list above.>' $C/../templates/review-comment.md && grep -q 'reviews disagreed about it' $C/../templates/review-comment.md && grep -q 'Each finding is listed by its outcome. One whose outcome is .withdrawn in round <n>.' $C/../templates/review-comment.md"
 check "a worker that changes existing code its tests don't cover, refactors included, first commits tests that pin it, or returns why it didn't" \
   "grep -q 'When your plan changes existing code, a refactor included, and the existing tests don.t already cover what it touches, your first commit adds tests that pass on the code as it is' $P/implementing.md && grep -q 'Otherwise, skip the pin and return why as .no_pin.' $P/implementing.md"
 check "a worker simplifies only its own change with /simplify, and runs its review agents on Sonnet" \
   "grep -q '/simplify the changes in <fork>..HEAD., where .<fork>. is what .git merge-base origin/{{BASE}} HEAD. prints' $P/exhaling.md && grep -q 'touches lines your branch didn.t change, or crosses a bound' $P/exhaling.md && grep -q 'start each one with .model: .sonnet.' $P/exhaling.md"
 check "the lead turns pre_pr_review off by the automated-review rule, never for a high-risk task, and names it in its intake summary" \
-  "grep -q 'Its pre-PR passes\\.\\*\\* Turn off the simplify pass over the diff and the casual observer (.crew set <task> pre_pr_review no.) in the same case as automated review' $A/lead.md && grep 'Its pre-PR passes' $A/lead.md | grep -q 'Never turn it off for a high-risk task' && grep -q 'whether its automated review and its pre-PR passes are off' $A/lead.md"
+  "grep -q 'Its pre-PR passes\\.\\*\\* Turn off the simplify pass over the diff and the casual observer (.crew set <task> pre_pr_review no.) in the same case as automated review' $PROC/shared/briefing.md && grep 'Its pre-PR passes' $PROC/shared/briefing.md | grep -q 'Never turn it off for a high-risk task' && grep -q 'whether its automated review and its pre-PR passes are off' $PROC/intake.md"
 check "the lead passes on the worker's diagnosis of a review that didn't settle, checked against the record" \
-  "grep -q 'with the worker.s diagnosis under \"Why review didn.t settle\".*Check the diagnosis against the review record before you pass it on' $A/lead.md && grep -qF \"Why review didn't settle\" <<<\"\$SRC\""
+  "grep -q 'with the worker.s diagnosis under \"Why review didn.t settle\".*Check the diagnosis against the review record before you pass it on' $PROC/status.md && grep -qF \"Why review didn't settle\" <<<\"\$SRC\""
 check "the summary ends an unconverged pass with the proposed pieces when it proposes a split, otherwise with the unreviewed fixes, never with the limit running out" \
   "! grep -q 'The limit ran out' $C/../templates/review-comment.md && grep -q 'Review didn.t settle' $C/../templates/review-comment.md && grep -q 'pass proposes a split, add \"Proposed instead:\"' $C/../templates/review-comment.md && grep -q '\"The latest fixes haven.t been reviewed again.\"' $C/../templates/review-comment.md && grep -q 'never \"tasks\"' $C/../templates/review-comment.md && awk '/^     - no reviewer reported in any review:/ {a=NR} /^     - no reviewer reported in it:/ {l=NR} END {exit !(a && l && a < l)}' $C/../templates/review-comment.md"
-check "the goal lead answers a split question, and both leads split a task the one way, in lead.md's Splitting a task: crew split puts the pieces where the task was, a stacked task on the last piece, which crew tick restacks and retargets, a task that needed it on every piece" \
-  "grep -q '^- \\*\\*A split question\\.\\*\\*.*.crew answer <task> <id> --split \"' $A/goal-lead.md && grep -q '^- \\*\\*A chosen split\\.\\*\\*.*Split the task as .Splitting a task. in .lead.md. says, recording it with .crew split.' $A/goal-lead.md && grep -q 'A split question, a worker proposing smaller pieces' $A/lead.md && S=\$(section '## Splitting a task' $A/lead.md) && grep -q 'A task stacked on it is stacked on the last piece: once that branch is on origin, .crew tick. restacks it if it needs to, and retargets its open PR' <<<\"\$S\" && ! grep -q 'crew followup <child>' <<<\"\$S\" && ! grep -q 'gh pr edit --base' $A/lead.md && grep -q 'A task that needed it needs every piece in its place, with its other waits kept' <<<\"\$S\" && grep -q 'A go-ahead on it waits for every piece' <<<\"\$S\" && grep -q 'When a task is stacked on the one you split, make the pieces one stack instead, each on the one before' <<<\"\$S\" && ! grep -q 'the task was dispatched, so its pieces' <<<\"\$S\""
-check "lead.md's Splitting a task follows Stacked tasks, and covers a task not yet dispatched as well as a dispatched one" \
-  "awk '/^## Stacked tasks\$/ {s=NR} /^## Splitting a task\$/ {p=NR} END {exit !(s && p > s)}' $A/lead.md && S=\$(section '## Splitting a task' $A/lead.md) && grep -q 'or after dispatch, when its worker.s split proposal is taken' <<<\"\$S\" && grep -q 'A task not yet dispatched becomes the first piece: narrow its brief to match' <<<\"\$S\" && grep -q 'A dispatched task.s brief is its worker.s agreement, so it stays as it is and every piece is new' <<<\"\$S\" && grep -q 'Abandon a dispatched task\\*\\* last: settle crew.s question with .crew answer <task> <id>.*crew set <task> status abandoned.' <<<\"\$S\""
+check "the goal lead answers a split question, and both leads split a task the one way, in the splitting procedure: crew split puts the pieces where the task was, a stacked task on the last piece, which crew tick restacks and retargets, a task that needed it on every piece" \
+  "grep -q '^- \\*\\*A split question\\.\\*\\*.*.crew answer <task> <id> --split \"' $A/goal-lead.md && grep -q '^- \\*\\*A chosen split\\.\\*\\*.*Split the task as .splitting. says, recording it with .crew split.' $A/goal-lead.md && grep -q 'A split question, a worker proposing smaller pieces' $A/lead.md && S=\$(cat $PROC/shared/splitting.md) && grep -q 'A task stacked on it is stacked on the last piece: once that branch is on origin, .crew tick. restacks it if it needs to, and retargets its open PR' <<<\"\$S\" && ! grep -q 'crew followup <child>' <<<\"\$S\" && ! grep -rq 'gh pr edit --base' $A/lead.md $PROC && grep -q 'A task that needed it needs every piece in its place, with its other waits kept' <<<\"\$S\" && grep -q 'A go-ahead on it waits for every piece' <<<\"\$S\" && grep -q 'When a task is stacked on the one you split, make the pieces one stack instead, each on the one before' <<<\"\$S\" && ! grep -q 'the task was dispatched, so its pieces' <<<\"\$S\""
+check "the splitting procedure covers a task not yet dispatched as well as a dispatched one" \
+  "S=\$(cat $PROC/shared/splitting.md) && grep -q 'or after dispatch, when its worker.s split proposal is taken' <<<\"\$S\" && grep -q 'A task not yet dispatched becomes the first piece: narrow its brief to match' <<<\"\$S\" && grep -q 'A dispatched task.s brief is its worker.s agreement, so it stays as it is and every piece is new' <<<\"\$S\" && grep -q 'Abandon a dispatched task\\*\\* last: settle crew.s question with .crew answer <task> <id>.*crew set <task> status abandoned.' <<<\"\$S\""
 check "Splitting a task links each piece by depends_on or by stacking, then records the split with crew split, which gives the pieces what the task needed, so nothing is re-pointed by hand" \
-  "S=\$(section '## Splitting a task' $A/lead.md) && grep -q 'Either it waits for that one to merge (\`crew set <piece> depends_on <that piece>\`), or it.s stacked on it (\`--on <that piece>\` when you open it), when the user doesn.t want to wait' <<<\"\$S\" && grep -q 'A piece that builds on none of the others gets no link to them. If the task was stacked, open the first piece .--on. its parent' <<<\"\$S\" && grep -q '^3\\. \\*\\*Record the split\\*\\*: .crew split <task> <piece> <piece>….' <<<\"\$S\" && grep -q 'so you re-point nothing by hand' <<<\"\$S\" && grep -q 'Each piece needs what the task needed, its stack parent included' <<<\"\$S\" && ! grep -q 'stack it (see .Stacked tasks.)' $A/lead.md"
-check "nothing points at the old Replacing a task bullet" "! grep -q 'Replacing a task' $A/*.md $REPO_DIR/*.md"
-check "only lead.md's Splitting a task says how to record a split, and no agent re-points what waits on a split task by hand" \
-  "[[ \$(cat $A/*.md | grep -c 'crew split <task>') == 1 && \$(section '## Splitting a task' $A/lead.md | grep -c 'crew split <task>') == 1 ]] && ! grep -qi 'crew set <child> base' $A/*.md"
-check "a brief's Size holds the lead's estimate in the form the brief standard and intake step 7 give" \
-  "section '### The brief standard' $A/lead.md | grep -qF '**Size**: \`About <n> lines: <areas>\`' && grep -q '^7\\. \\*\\*Right-size it.*Write it under the brief.s Size as .About <n> lines: <areas>.' $A/lead.md"
-check "intake step 7 splits a plan past MAX_PR_LINES or holding two concerns, as Splitting a task says, and no agent keeps another measure of too big" \
-  "awk '/^7\\. \\*\\*Right-size it/ && /crew config MAX_PR_LINES --project <p>/ && /two concerns that would be reviewed for different things/ && /Splitting a task. says how/ {ok=1} END {exit !ok}' $A/lead.md && ! grep -q 'few hundred lines' $A/*.md && grep -q '^3\\. .*An item too big for one PR becomes a few tasks, as .Splitting a task. in .lead.md. says' $A/goal-lead.md"
+  "S=\$(cat $PROC/shared/splitting.md) && grep -q 'Either it waits for that one to merge (\`crew set <piece> depends_on <that piece>\`), or it.s stacked on it (\`--on <that piece>\` when you open it), when the user doesn.t want to wait' <<<\"\$S\" && grep -q 'A piece that builds on none of the others gets no link to them. If the task was stacked, open the first piece .--on. its parent' <<<\"\$S\" && grep -q '^3\\. \\*\\*Record the split\\*\\*: .crew split <task> <piece> <piece>….' <<<\"\$S\" && grep -q 'so you re-point nothing by hand' <<<\"\$S\" && grep -q 'Each piece needs what the task needed, its stack parent included' <<<\"\$S\" && grep -q '.dependent-tasks. says how a stack works' <<<\"\$S\""
+check "nothing points at the old Replacing a task bullet" "! grep -rq 'Replacing a task' $A $PROC $REPO_DIR/*.md"
+check "only the splitting procedure says how to record a split, and no agent re-points what waits on a split task by hand" \
+  "[[ \$(grep -rl 'crew split <task>' $A $PROC) == $PROC/shared/splitting.md ]] && ! grep -rqi 'crew set <child> base' $A $PROC"
+check "a brief's Size holds the lead's estimate in the form the brief standard gives" \
+  "grep -qF '**Size**: \`About <n> lines: <areas>\`' $PROC/shared/brief-standard.md"
+check "a task past MAX_PR_LINES or holding two concerns is split, and no agent keeps another measure of too big" \
+  "grep -q 'A task is too big when it.s past .MAX_PR_LINES. (.crew config MAX_PR_LINES --project <p>.*two concerns that would be reviewed for different things' $PROC/shared/brief-standard.md && grep -q '^6\\. \\*\\*Right-size it.*past .MAX_PR_LINES., or the task holds two concerns, load .splitting.' $PROC/shared/briefing.md && ! grep -rq 'few hundred lines' $A $PROC && grep -q '^3\\. .*An item too big for one PR becomes a few tasks, as .splitting. says' $A/goal-lead.md"
 check "the brief reviewer asks the Size question, and raises a brief past MAX_PR_LINES or holding two concerns with a proposed split" \
-  "grep -q '^   - \\*\\*Size\\.\\*\\*.*crew config MAX_PR_LINES --project <project>.*Does it hold one concern, or two that would be reviewed for different things.*holding two concerns, is a Raise' $A/brief-reviewer.md && grep -q 'For a Size finding, the remedy is a proposed split: the pieces in order, the objective each meets, and which piece it builds on' $A/brief-reviewer.md"
+  "grep -q '^   - \\*\\*Size\\.\\*\\*.*A task that.s too big, by the standard, is a Raise' $A/brief-reviewer.md && grep -q 'For a Size finding, the remedy is a proposed split: the pieces in order, the objective each meets, and which piece it builds on' $A/brief-reviewer.md"
 check "the brief reviewer judges the objective and the gates, and never proposes a design" \
   "(for q in 'The objective' 'What each gate measures' 'A wrong result that passes' 'Reachable gates' 'Facts and traps'; do grep -q \"^   - \\*\\*\$q\\.\\*\\*\" $A/brief-reviewer.md || exit 1; done) && grep -q 'the remedy is a sharper measure of the objective' $A/brief-reviewer.md && grep -q 'a line for Out of scope when the user.s words rule that way out' $A/brief-reviewer.md && grep -q 'Raise means.*the objective or a gate goes against the project.s memory or the rules in CLAUDE.md or AGENTS.md' $A/brief-reviewer.md && grep -q '^- \\*\\*The design\\.\\*\\* Never propose a structure' $A/brief-reviewer.md"
 check "the lead settles brief-review findings in the brief, never with a gate on the method, and the goal lead follows it" \
-  "section '## Intake: turning a request into a brief' $A/lead.md | grep -q '^   - When the review arrives, settle each finding: change the objective, a gate, Context, Out of scope or Size (splitting the task, when it.s too big), or keep the brief and know why. A finding never adds a gate on the method' && grep -q 'Settle each finding yourself, as step 8 says' $A/goal-lead.md"
+  "grep -q '^   - When the review arrives, settle each finding: change the objective, a gate, Context, Out of scope or Size (splitting the task, when it.s too big), or keep the brief and know why. A finding never adds a gate on the method' $PROC/shared/briefing.md && grep -q 'Settle each finding yourself, and log how, as .briefing. says' $A/goal-lead.md"
 check "nothing describes the brief reviewer as a review of the brief's structure" \
-  "! grep -q \"review of a finished brief's structure\\|structural questions\\|structural problems\\|adds no new structure\" $A/brief-reviewer.md $A/lead.md $A/goal-lead.md $REPO_DIR/ARCHITECTURE.md $REPO_DIR/README.md"
+  "! grep -rq \"review of a finished brief's structure\\|structural questions\\|structural problems\\|adds no new structure\" $A/brief-reviewer.md $A/lead.md $A/goal-lead.md $PROC $REPO_DIR/ARCHITECTURE.md $REPO_DIR/README.md"
 check "the goal lead settles a Size finding by splitting, or by a re-estimate it logs with evidence, and parks when unsure" \
-  "grep -q '^  - Settle a Size finding by splitting the task, as .Splitting a task. in .lead.md. says, unless the code the objective touches shows it.s one concern under .MAX_PR_LINES.: then correct the brief.s .Size:. line and log that evidence under .Brief review:.\\. When you can.t tell, park it (see .Park what isn.t yours to decide.)' $A/goal-lead.md"
-# The rule for splits is stated word for word in these three files (the rubric wraps its lines, and its first
+  "grep -q '^  - Settle a Size finding by splitting the task, as .splitting. says, unless the code the objective touches shows it.s one concern under .MAX_PR_LINES.: then correct the brief.s .Size:. line and log that evidence under .Brief review:.\\. When you can.t tell, park it (see .Park what isn.t yours to decide.)' $A/goal-lead.md"
+# The rule for splits is stated word for word in these two files (the rubric wraps its lines, and its first
 # word is capitalised): fold newlines to spaces, then look for the rule's start and its closing sentence.
 RULE='state that more than one of them owns, an answer worked out in more than one of them, a protocol between them (a hold and release, a rule about which starts first, an event that passes on another piece'
-check "the rule for splits, with both halves, reads the same in the lead's intake, the brief reviewer and the review rubric, and the goal lead follows the lead's" \
-  "(for f in $A/lead.md $A/brief-reviewer.md $P/review-rubric.md; do [[ \$(tr '\\n' ' ' <\$f | tr -s ' ') == *'plit a unit that does two jobs; a split is wrong when its pieces need, to work, $RULE'*'or links that run both ways. Pieces that need any of these are one job'* ]] || exit 1; done) && grep -q 'The rule for splits in step 6' $A/goal-lead.md"
+check "the rule for splits, with both halves, reads the same in the brief standard and the review rubric, and the brief reviewer goes by the standard's" \
+  "(for f in $PROC/shared/brief-standard.md $P/review-rubric.md; do [[ \$(tr '\\n' ' ' <\$f | tr -s ' ') == *'plit a unit that does two jobs; a split is wrong when its pieces need, to work, $RULE'*'or links that run both ways. Pieces that need any of these are one job'* ]] || exit 1; done) && grep -q 'by the standard.s rule for splits' $A/brief-reviewer.md"
 check "the brief reviewer raises an earlier attempt's design, a line that keeps the problem in place, and gates that together leave one kind of design" \
   "(for q in 'A design carried from an earlier attempt' 'What stays as it was' 'The gates together'; do grep -q \"^   - \\*\\*\$q\\.\\*\\*.*is a Raise\" $A/brief-reviewer.md || exit 1; done) && grep -q 'Raise means.*holds an earlier attempt.s design.*keeps part of the problem in place, the gates together leave only one kind of design' $A/brief-reviewer.md"
 check "a split piece's objective comes from the user's problem, and the old branch's design reaches its brief only as fact" \
-  "S=\$(section '## Splitting a task' $A/lead.md) && grep -q 'restated from their words under the task.s Goal' <<<\"\$S\" && grep -q 'Put one in a piece.s brief only as a fact in Context. It goes in the objective, a gate or Out of scope only if the user.s own words decided it. When you can.t tell whose a call was, it isn.t theirs' <<<\"\$S\""
+  "S=\$(cat $PROC/shared/splitting.md) && grep -q 'restated from their words under the task.s Goal' <<<\"\$S\" && grep -q 'The brief standard says what a piece may take from the old task.s branch' <<<\"\$S\" && grep -q 'A brief may give one only as a fact in Context. It goes in the objective, a gate or Out of scope only if the user.s own words decided it. When you can.t tell whose a call was, it isn.t theirs' $PROC/shared/brief-standard.md"
 check "the lead says what the gates cost before it recommends one, shows the design in its summary, and keeps it out of the task file" \
-  "grep -q '^   - \\*\\*Say what the gates cost\\.\\*\\* Before you recommend a gate.*from the need the user stated.*it never goes into the task file' $A/lead.md && grep -q '^   - Straight away, show the user a compact summary.*the simplest design that passes them all' $A/lead.md"
+  "grep -q '^- \\*\\*Tell the user what the gates cost\\.\\*\\* Before you recommend a gate' $PROC/intake.md && grep -q 'comes from the need the user stated' $PROC/shared/brief-standard.md && grep -q 'That design never goes into the task file' $PROC/shared/briefing.md && grep -q '^- Straight away, show the user a compact summary.*the simplest design that passes them all' $PROC/intake.md"
 check "a worker's split proposal describes each piece by what a person gets, and names the commits and paths it carries over" \
   "grep -q '^  - .gives.: what a person gets from it, described as the task.s Goal would' $P/proposing-split.md && grep -q '^    - .gives.: what a person gets from it' $P/answering.md && grep -q '^  - .takes.: the paths it carries over' $P/proposing-split.md"
 check "the goal lead writes the simplest design passing the gates to its goal file, not the task file, and the lead passes it on with the PR" \
-  "grep -qF '<task>: simplest design passing the gates: ' $A/goal-lead.md && grep -q 'Keep the design out of the task file' $A/goal-lead.md && grep -q 'take the loosest one under which the item would still be met' $A/goal-lead.md && grep -q 'pass on as well the newest .simplest design passing the gates. line for it in its goal file.s Log' $A/lead.md"
+  "grep -qF '<task>: simplest design passing the gates: ' $A/goal-lead.md && grep -q 'Keep the design out of the task file' $A/goal-lead.md && grep -q 'take the loosest one under which the item would still be met' $A/goal-lead.md && grep -q 'the newest .simplest design passing the gates. line for it in its goal file.s Log' $PROC/status.md"
 check "workers may spawn reviewer" "jq -e >/dev/null '.permissions.deny | index(\"Agent(reviewer)\") | not' $C/worker-settings.json"
 
-# --- the goal lead follows the lead's intake by reading those sections of the installed lead.md
-for h in "## Intake: turning a request into a brief" "### The brief standard" "## Stacked tasks" "## Splitting a task"; do
-  check "goal-lead reads lead.md's \"${h#\#* }\", which still exists" "grep -qxF '$h' $A/lead.md && grep -qF '\"${h#\#* }\"' $A/goal-lead.md"
-done
-check "goal-lead parks a question with crew ask, and hands one on to the user with crew hand-on, which logs the line lead.md expects" \
-  "grep -q 'ask each question with .crew ask <task> \"<question>\".' $A/goal-lead.md && grep -q 'hand it on with .crew hand-on <task> <id> \"<why>\".: crew logs .For the user: <why>.' $A/goal-lead.md && grep -q 'Log says \"For the user\"' $A/lead.md && grep -qF 't.Log(\"For the user: \" + why)' $REPO_DIR/cmd/crew/cmd_question.go"
-check "goal leads may read the installed lead.md without a prompt" "jq -e >/dev/null '.permissions.allow | index(\"Read(~/.claude/agents/lead.md)\")' $LS"
+# --- a goal lead with nobody to ask
+check "goal-lead parks a question with crew ask, and hands one on to the user with crew hand-on, which logs the line the lead's goals procedure expects" \
+  "grep -q 'ask each question with .crew ask <task> \"<question>\".' $A/goal-lead.md && grep -q 'hand it on with .crew hand-on <task> <id> \"<why>\".: crew logs .For the user: <why>.' $A/goal-lead.md && grep -q 'Log says \"For the user\"' $PROC/goals.md && grep -qF 't.Log(\"For the user: \" + why)' $REPO_DIR/cmd/crew/cmd_question.go"
 check "goal-lead never dispatches; crew tick does" "grep -q 'Never .crew dispatch.: .crew tick. dispatches your ready tasks' $A/goal-lead.md"
 
 # --- project memory: every agent but the casual observer knows how to suggest to it, and none restates the rule crew prints with it
 check "the rule for weighing project memory is written once, in crew, and in no agent profile" \
-  "grep -q '^const memoryRule = ' <<<\"\$SRC\" && ! grep -qi 'auto memory' $A/*.md"
+  "grep -q '^const memoryRule = ' <<<\"\$SRC\" && ! grep -rqi 'auto memory' $A $PROC"
 for f in implementer:'--source worker:<task>' gardener:'--source gardener' goal-lead:'crew remember "<fact>" --why "<reason>"`' lead:'--source user'; do
   a=${f%%:*} src=${f#*:}
+  f=$A/$a.md; [[ $a != lead ]] || f=$PROC/project-memory.md
   check "$a suggests project memory with crew remember ($src), and checks the suggestions first" \
-    "grep -qF -- '$src' $A/$a.md && grep -q 'crew remember' $A/$a.md && grep -q 'crew show memory-suggestions' $A/$a.md"
+    "grep -qF -- '$src' $f && grep -q 'crew remember' $f && grep -q 'crew show memory-suggestions' $f"
 done
 check "the brief reviewer reads the project's memory, which isn't loaded for a subagent" "grep -q 'crew memory --project <project>' $A/brief-reviewer.md"
 check "the casual observer knows nothing of project memory" "! grep -qi 'memory' $A/casual-observer.md"
 check "the lead copies an approved suggestion into memory.md unchanged and settles each with crew keep or crew decline" \
-  "grep -q 'copy the suggestion.s text after its ID into .memory.md. unchanged' $A/lead.md && grep -q 'crew keep <id>' $A/lead.md && grep -q 'crew decline <id> --why' $A/lead.md"
+  "grep -q 'copy the suggestion.s text after its ID into .memory.md. unchanged' $PROC/project-memory.md && grep -q 'crew keep <id>' $PROC/project-memory.md && grep -q 'crew decline <id> --why' $PROC/project-memory.md"
 
 summary guard

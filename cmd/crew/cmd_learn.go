@@ -181,7 +181,7 @@ const (
 // taskWithRecords is a task's file, with what its records say put in the
 // sections they belong to, by the views kinds register.
 func taskWithRecords(path string) (string, error) {
-	t := Task{Doc{path}}
+	t := Task{Doc{Path: path}}
 	ls, err := t.read()
 	if err != nil {
 		return "", err

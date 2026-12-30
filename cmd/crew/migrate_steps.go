@@ -306,8 +306,8 @@ func sentBeforeHandOver(records []Record) int {
 			pickable = recorded
 		case handsOver(r):
 			sentByHandOver = surelySent
-			// crew settle can put a task back to pr-open too, while a followup that has
-			// picked its rounds is still sending them.
+			// crew settle, when crew had it, could put a task back to pr-open too, while
+			// a followup that had picked its rounds was still sending them.
 			if r.By == "crew hand-over" {
 				pickable = recorded
 			}

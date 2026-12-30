@@ -36,7 +36,7 @@ func stackTask(t *testing.T, dir, name string, fields ...string) Task {
 	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	return Task{Doc{p}}
+	return Task{Doc{Path: p}}
 }
 
 func TestRetargetReason(t *testing.T) {

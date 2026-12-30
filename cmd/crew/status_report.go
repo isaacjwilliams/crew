@@ -325,22 +325,16 @@ func (t tickRead) health() wording {
 
 // branchRead is what git said of a task's branches: why it needs a restack, and
 // why its PR needs a retarget, when it does. Git's answer holds only for the
-// place in its stack the task had when git was asked. refused is why git
-// refused crew's push of the restack, when that holds it up (refusedRestack).
-// onlyHere is what the task's branch holds that origin lacks.
+// place in its stack the task had when git was asked. onlyHere is what the
+// task's branch holds that origin lacks.
 type branchRead struct {
-	restack, retarget, refused string
-	on                         stackPlace
-	onlyHere                   localWork
+	restack, retarget string
+	on                stackPlace
+	onlyHere          localWork
 }
 
-// restackNote says the restack the task needs, and what holds it up when git
-// refuses crew's push of it: "restack stuck (020-parent moved): push refused:
-// <git's words>".
+// restackNote says the restack the task needs: "needs restack: 020-parent moved".
 func (b branchRead) restackNote() wording {
-	if b.refused != "" {
-		return standing("restack stuck ("+b.restack+"): push refused: "+b.refused, mustMoveSign)
-	}
 	return standing("needs restack: "+b.restack, mustMoveSign)
 }
 
@@ -380,9 +374,6 @@ func (c *Crew) readBranches(projects []string) branchReads {
 			b := branchRead{on: idx.placeOf(t)}
 			if repo != "" {
 				b.restack, b.retarget = idx.restackReason(t, repo), idx.retargetReason(t, repo)
-				if run, refused := refusedRestack(t, repo); b.restack != "" && refused {
-					b.refused = refusal(run.said)
-				}
 				b.onlyHere = workOnlyHere(repo, t, t.Branch())
 			}
 			reads[t.Path] = b
@@ -517,7 +508,7 @@ func (s *statusView) project(name string) projectReport {
 		r.Rows = append(r.Rows, row)
 	}
 	for _, f := range s.files("proposals", name) {
-		if (Doc{f}).Get("status") == "open" {
+		if s.doc(f).Get("status") == "open" {
 			r.OpenProposals++
 		}
 	}
@@ -926,7 +917,7 @@ func (s *statusView) waitedFromElsewhere() map[string][]wording {
 				continue
 			}
 			f, _, _ := s.waitedOn(w, dep)
-			if on := (Task{Doc{f}}); f != "" && !on.Status().Delivered() {
+			if on := (Task{s.doc(f)}); f != "" && !on.Status().Delivered() {
 				add(on, namedFrom(on, w, taskNumber(w))+" waits on it")
 			}
 		}

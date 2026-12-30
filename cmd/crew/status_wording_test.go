@@ -220,7 +220,7 @@ func TestADraftWhoseItemsCantBeReadAsksTheUser(t *testing.T) {
 	if err := os.WriteFile(p, []byte("---\nstatus: draft\n---\n## Log\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got := (&statusView{}).learning(Task{Doc{p}})
+	got := (&statusView{}).learning(Task{Doc{Path: p}})
 	if want := usersWords.Render("to learn?"); got.live != want || !strings.Contains(got.text, "run crew migrate") {
 		t.Errorf("learning = %q, want %q in full and %q live", got, "run crew migrate", want)
 	}

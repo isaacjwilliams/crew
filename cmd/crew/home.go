@@ -47,6 +47,10 @@ type Crew struct {
 	Host     string   // this machine's name: CREW_HOST, else machineName()
 	tools    tools    // runs claude, gh and wt
 
+	// snapshot is set only on a Crew from snapshots, which only shows the ledger.
+	// Without one, crew reads each file afresh.
+	snapshot *ledgerSnapshot
+
 	ledgerLock *os.File // held from lock until unlock or the end of the process
 	login      string   // the GitHub login crew acts for, once looked up
 
@@ -328,6 +332,17 @@ func git(dir string, args ...string) (string, error) {
 func gitCombined(dir string, args ...string) ([]byte, error) {
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
 	return combinedOutputWithin(cmd, gitLimitOf(args))
+}
+
+// whatGitSaid is what a git command that failed with err printed: the last 30
+// lines of out, enough for a hook's reasons and git's own, or err's words when
+// git printed nothing.
+func whatGitSaid(out string, err error) string {
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if said := strings.Join(lines[max(0, len(lines)-30):], "\n"); said != "" {
+		return said
+	}
+	return err.Error()
 }
 
 // uncommitted is what git status lists in dir that isn't committed, untracked

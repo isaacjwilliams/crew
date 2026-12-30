@@ -386,3 +386,14 @@ What answers each:
 - **L16's marker passes** if every line says `marker=yes`: `claude`, `mcp.py`, and the `sh` and `tail` of `l16-fg`, `l16-bg` and `l16-setsid`. A `marker=no` means a stop can't find that process by the marker, leaving only the working-directory look.
 - **L16's group passes** only if the `l16-fg` and `l16-bg` lines show `claude`'s pgid. Expect it to fail: on Linux, Claude Code gave every Bash command a session and group of its own, so only `claude` and `mcp.py` shared the group. The marker then covers it. Without the marker, the working-directory look finds what stayed in the worktree, but not the `setsid` process in `/`.
 - If the script waits more than a minute without printing, `run.jsonl` in its temp directory (`ls -d /tmp/l11-l16.*`) shows what the agent did instead. Stop it with Ctrl-C, then `pkill -f l16-` and `pkill -f 'mcp-config /tmp/l11-l16'`, which ends the script's `claude` and no other. Then kill any `tail` that `pgrep -fl 'tail -f /dev/null'` still lists.
+
+### A test run's processes end with it
+
+This one needs Go, and a clone of crew's repo. crew assumes that the sysctl `kern.procargs2` gives each of your processes' arguments and then its environment, which is how `cmd/crew/testrun` finds what a test run started.
+
+```sh
+cd <your clone of crew's repo>
+go test -count=1 ./cmd/crew/testrun ./cmd/crew/proc
+```
+
+**Pass:** `ok` for both. A failure that says something `is still running` means its environment wasn't read. One that says `a process the run didn't mark as its own was ended`, or that `WithEnv` found more than one process, means something other than an entry was taken for one.

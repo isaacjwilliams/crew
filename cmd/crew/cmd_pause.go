@@ -40,7 +40,7 @@ const carryOn = "crew was paused while you were working. Carry on from where you
 
 // pauseMark is the file that says the project is paused. It has only front
 // matter: by (what paused it), at and host.
-func (p *Project) pauseMark() Doc { return Doc{filepath.Join(p.Dir, "paused")} }
+func (p *Project) pauseMark() Doc { return Doc{Path: filepath.Join(p.Dir, "paused")} }
 
 // Paused: the project's work is paused, and no session may start for it.
 func (p *Project) Paused() bool { return isFile(p.pauseMark().Path) }

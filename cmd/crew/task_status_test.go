@@ -84,14 +84,14 @@ func TestSetStatusToTheSameStatusChangesNothing(t *testing.T) {
 	if err := task.SetStatus(PROpen, "crew hand-over"); err != nil {
 		t.Fatal(err)
 	}
-	before, records := contents(t, task.Doc), contents(t, Doc{task.RecordsPath()})
+	before, records := contents(t, task.Doc), contents(t, Doc{Path: task.RecordsPath()})
 	if err := task.SetStatus(PROpen, "crew hand-over"); err != nil {
 		t.Fatal(err)
 	}
 	if after := contents(t, task.Doc); after != before {
 		t.Errorf("SetStatus(pr-open) on a pr-open task changed the file:\n%s", after)
 	}
-	if after := contents(t, Doc{task.RecordsPath()}); after != records {
+	if after := contents(t, Doc{Path: task.RecordsPath()}); after != records {
 		t.Errorf("SetStatus(pr-open) on a pr-open task changed its records:\n%s", after)
 	}
 }
