@@ -252,6 +252,7 @@ func linksIn(text string) []string {
 // counts. One on its own ends at a character no address holds, or where the text of a
 // Markdown link does, and leaves out the punctuation around it, as on GitHub.
 func addressAfter(mark, text string) string {
+	const space = " \t\r" // a line may end in CRLF
 	upTo := func(ends string) string {
 		if i := strings.IndexAny(text, ends); i >= 0 {
 			return text[:i]
@@ -260,15 +261,15 @@ func addressAfter(mark, text string) string {
 	}
 	switch mark {
 	case "](":
-		return beforeClosing(upTo(" \t"))
+		return beforeClosing(upTo(space))
 	case "]:":
-		return upTo(" \t")
+		return upTo(space)
 	case "<":
 		return upTo(">")
 	case `="`:
 		return upTo(`"`)
 	}
-	address, _, _ := strings.Cut(upTo(" \t<>\"|"), "](")
+	address, _, _ := strings.Cut(upTo(space + `<>"|`), "](")
 	for {
 		trimmed := strings.TrimRight(address, ".,;:!?*_~'")
 		for _, pair := range []string{"()", "[]"} {
