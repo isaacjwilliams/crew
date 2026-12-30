@@ -6,7 +6,7 @@ A PR's body ends with an Evidence list: for each acceptance criterion, what its 
 
 # What to do
 
-1. Run `git status`. When the worktree holds uncommitted changes, an earlier session left them. Leave them as they are, even if you're told to carry on from them, and return what you can: crew refuses that return, and asks what to do with them. When you're given the answer, do what it says.
+1. Run `git status`. When the worktree holds uncommitted changes, an earlier session left them. Leave them as they are, even if you're told to carry on from them, and return what you can: crew refuses that return, and asks what to do with them. It doesn't pass on a question of yours, so ask it again once you have the answer.
 2. Read the evidence below. It's all you need: don't run a check again, and don't read the code, the task file or the PR.
 3. Shorten the longest pieces first, and leave out of your return each one that can stay as it is. The start of the evidence says how much has to go. Go a few thousand characters past that: each line is indented on the PR, which counts too.
 4. Compare each piece you wrote with the one on record, claim by claim, then return.
@@ -35,6 +35,8 @@ Return either a `result` or a `question`, never both. crew refuses either one wh
   - `shows`: what the PR says its check showed, in Markdown, shorter than what's on record. The user's collaborators read it, so never mention crew, the task file or agents, and give no path on your disk. Close every code block you open. Don't say whether the check ran: the PR says that above it.
 
 `question`, in place of a result, when the evidence can't fit without losing a result, a link or a step to try. Say which pieces are in the way, what each would lose, and what you recommend. crew says how much too long the list is. Leave it out when you return a result. crew asks the task's lead, and stops the task until it's answered, then gives you the answer. Do what it says, even where that drops something this prompt has you keep, and return a result: crew refuses a second question.
+
+crew asks questions of its own too, after three calls it could take nothing from, say. An answer to one of those lets you drop nothing. When it tells you to drop a link or a step to try, return a `question` that asks for that.
 
 # The evidence
 

@@ -248,7 +248,7 @@ func TestTheLeadSettlesEvidenceThatCantFit(t *testing.T) {
 	}
 	wantWhys := []string{
 		"criterion 1's shorter text (shows) drops the link to https://example.com/shots/1.png",
-		"it asks a question, but this step's question has its answer: do what that says, and return a result",
+		"it asks a question, but an earlier call's question has its answer: do what that says, and return a result",
 	}
 	if whys := (returnsBody{task: task}).refusals(t); strings.Join(whys, "\n") != strings.Join(wantWhys, "\n") {
 		t.Errorf("crew refused the returns for %q, want %q", whys, wantWhys)
@@ -277,42 +277,70 @@ func TestTheLeadIsAskedWhenNoCallMakesTheEvidenceFit(t *testing.T) {
 	}
 }
 
-// An answer to a call's question is about the evidence. An answer to crew's own is only
-// when crew had refused a return: calls that failed say nothing of the evidence.
+// Only an answer to a call's own question is sure to be about the evidence. crew asks at
+// the retry limit after an outage too, or after returns it couldn't read.
 func TestLeadHasAnswered(t *testing.T) {
-	refused := CallEnded{Outcome: callRefused, Why: "it drops a link"}
-	failed := CallEnded{Outcome: callFailed, Why: overloaded}
 	for name, c := range map[string]struct {
-		calls    []CallEnded
-		question QuestionKind
+		question Question
 		want     bool
 	}{
-		"a call's question":                               {nil, QuestionWorker, true},
-		"crew's, after calls that failed":                 {[]CallEnded{failed, failed, failed}, QuestionRetryLimit, false},
-		"crew's, after one refused and calls that failed": {[]CallEnded{refused, failed, failed}, QuestionRetryLimit, true},
+		"a call's question":                {Question{Kind: QuestionWorker, Asker: "worker"}, true},
+		"crew's at the retry limit":        {Question{Kind: QuestionRetryLimit, Asker: "crew"}, false},
+		"crew's about uncommitted changes": {Question{Kind: QuestionEdits, Asker: "crew"}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, _ := evidenceCrew(t)
 			step := worker.ShorteningEvidence{Then: worker.OpeningPR{}}
 			f.enter(t, task, step)
-			entries := entriesInOrder(recordsAfter(t, task, 0))
-			for _, ended := range c.calls {
-				ended.Call = add(t, task, Record{Payload: &Called{Step: entries[len(entries)-1].ID, Session: "a", Host: "here"}}).ID
-				add(t, task, Record{Payload: &ended})
-			}
-			q := Question{Kind: c.question, Asker: "crew", For: "lead", Text: "What next?"}
-			if c.question == QuestionWorker {
-				q.Asker = "worker"
-			}
-			asked := add(t, task, Record{Payload: &q})
+			c.question.For, c.question.Text = "lead", "What next?"
+			asked := add(t, task, Record{Payload: &c.question})
 			f.moves(t, task, "Asked", worker.Blocked{Question: asked.ID, Then: step})
-			answerOpen(t, task, "Try again.")
+			if leadHasAnswered(recordsAfter(t, task, 0)) {
+				t.Error("leadHasAnswered = true before the answer")
+			}
+			answerOpen(t, task, "Drop it.")
 			f.moves(t, task, "Answered", step)
 			if got := leadHasAnswered(recordsAfter(t, task, 0)); got != c.want {
-				t.Errorf("leadHasAnswered = %v, want %v", got, c.want)
+				t.Errorf("leadHasAnswered = %v after the answer, want %v", got, c.want)
 			}
 		})
 	}
+}
+
+// A question returned with uncommitted changes in the worktree isn't asked with crew's own
+// about those. The next call asks it, so the lead is told how much too long the list is,
+// and the answer lets the link go.
+func TestAQuestionLeftWithEditsIsAskedByTheNextCall(t *testing.T) {
+	f, task := openingTask(t)
+	f.recordLong(t, task, 60000, 5000, 5000)
+	wt := gitRepo{t, task.Worktree()}
+	drops := func() string {
+		return returning(worker.EvidenceShortened{Evidence: []worker.ShorterEvidence{shorterFor(t, task, 1, "41 passed.")}})
+	}
+	a := takingTurns(t, func() string {
+		wt.write("stray.txt", "left behind\n")
+		return asksToDrop
+	}, replies(asksToDrop), drops, replies(prText))
+	drive := func() {
+		t.Helper()
+		if err := f.drive(task, a, stepPrompt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	drive()
+	if q := openQuestion(t, task); q == nil || q.Kind != QuestionEdits || strings.Contains(q.Text, "Drop the first?") {
+		t.Fatalf("the task's question is %+v, want crew's about the changes alone", q)
+	}
+	wt.git("rm", "-qf", "stray.txt")
+	answerOpen(t, task, "I removed the file.")
+	f.unlock()
+	drive()
+	if q := openQuestion(t, task); q == nil || q.Kind != QuestionWorker || !strings.Contains(q.Text, "characters long") || !strings.Contains(q.Text, "Drop the first?") {
+		t.Fatalf("the task's question is %+v, want the call's, with the list's length", q)
+	}
+	answerOpen(t, task, "Drop it.")
+	f.unlock()
+	f.drivesToTheUser(t, task, a, "shortening-evidence", "opening-pr")
 }
 
 // A step whose evidence fits by the time crew comes to it makes no call.
@@ -416,7 +444,7 @@ func TestHandOverRefusesEvidenceTooLongForThePR(t *testing.T) {
 }
 
 // Each shorter text keeps what the PR's reader needs of its evidence, unless the lead has
-// answered the step's question.
+// answered a call's question.
 func TestCheckShortened(t *testing.T) {
 	const (
 		log     = "\n\n```\n[a link](https://example.com/log)\nok ok ok ok ok ok ok ok ok ok\n```"

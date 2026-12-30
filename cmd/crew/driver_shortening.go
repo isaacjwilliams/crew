@@ -100,12 +100,12 @@ func readShortened(step worker.ShorteningEvidence) reading {
 	})
 	return func(b json.RawMessage) (returned, error) {
 		got, err := read(b)
-		// The step asks once. After the answer, a call has to do what it says, so crew
-		// refuses another question.
+		// The step's calls ask once. After the answer, a call has to do what it says, so
+		// crew refuses another question.
 		if got.question != "" {
 			got.stepCheck = func(_ driver, records []Record) error {
 				if leadHasAnswered(records) {
-					return errors.New("it asks a question, but this step's question has its answer: do what that says, and return a result")
+					return errors.New("it asks a question, but an earlier call's question has its answer: do what that says, and return a result")
 				}
 				return nil
 			}
@@ -114,22 +114,14 @@ func readShortened(step worker.ShorteningEvidence) reading {
 	}
 }
 
-// leadHasAnswered says whether a question about shortening the evidence has been answered
-// since the task came to the step: a call's own, or crew's after it refused a return.
-// crew also asks when calls only failed or died, as in an outage. An answer to that says
-// nothing of the evidence.
+// leadHasAnswered says whether a call's question about the evidence has been answered
+// since the task came to the step. crew asks questions of its own here too, after an
+// outage say, and an answer to one needn't be about the evidence, so it doesn't count.
 func leadHasAnswered(records []Record) bool {
 	return slices.ContainsFunc(sinceItCame(records), func(entry Record) bool {
 		question, _ := questionOf(records, entry) // with no ID when it waits on none
 		q, answer := answerTo(records, question.ID)
-		if answer == nil {
-			return false
-		}
-		if q.Kind == QuestionRetryLimit {
-			askedFrom, _ := stepBefore(records, entry)
-			return triesAt(records, askedFrom, reviewRange{}).refused != ""
-		}
-		return q.Kind == QuestionWorker
+		return answer != nil && q.Kind == QuestionWorker
 	})
 }
 
@@ -152,10 +144,9 @@ func checkShortened(d driver, records []Record, r worker.EvidenceShortened) erro
 	for _, item := range evidenceListed(d.task, records) {
 		listed[item.record.ID] = item
 	}
-	// Any answer lets the call drop links and steps to try. crew doesn't decide from an
-	// answer's words, so it can't tell "drop it" from "keep it": the call is told to do
-	// what the answer says. The answer to crew's own question, after too many refusals,
-	// counts too. If it didn't, a call told to drop a link would be refused for that again.
+	// Any answer to a call's question lets the next one drop links and steps to try. crew
+	// doesn't decide from an answer's words, so it can't tell "drop it" from "keep it": the
+	// call is told to do what the answer says.
 	mayDrop := leadHasAnswered(records)
 	given := map[string]bool{}
 	for _, e := range r.Evidence {
@@ -192,7 +183,7 @@ func checkShortened(d driver, records []Record, r worker.EvidenceShortened) erro
 
 // checkShorter checks shows, the shorter text for the item's evidence. It has to keep
 // every link, and to end with the steps of a check left for the reviewer, unless the lead
-// has answered the step's question (mayDrop).
+// has answered a call's question (mayDrop).
 func (item listedEvidence) checkShorter(shows string, mayDrop bool) error {
 	var errs []error
 	refuse := func(format string, args ...any) {
