@@ -11,6 +11,7 @@ import (
 
 // A ledger keeps the files crew made while its templates held guidance
 // comments, in testdata/commented-templates. These tests pin how crew reads one.
+// They're as crew made them, but for the names of commands it no longer has.
 
 // All that a commented template holds under its headings is comment, so crew
 // reads each section as empty and crew show leaves it out.

@@ -33,9 +33,9 @@ type ReviewRun struct {
 // ReviewRuns is every run of a review step the task records, oldest first: the
 // Log's records (reviewRecord), each automated review, whose findings are
 // raised and whose fixed ones are taken, and the runs old records name. A
-// security review recorded through crew is a run at its earliest record: crew
-// migrate dates one it moves from ## Evidence at the task's first hand-over. It
-// fails when it can't read the records.
+// recorded security review is a run at its earliest record: crew migrate dates one
+// it moves from ## Evidence at the task's first hand-over. It fails when it can't
+// read the records.
 func (t Task) ReviewRuns() ([]ReviewRun, error) {
 	var runs, old []ReviewRun
 	for _, e := range t.LogEntries() {
