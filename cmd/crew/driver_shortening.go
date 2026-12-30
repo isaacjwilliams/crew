@@ -182,8 +182,8 @@ func checkShortened(d driver, records []Record, r worker.EvidenceShortened) erro
 }
 
 // checkShorter checks shows, the shorter text for the item's evidence. It has to keep
-// every link, and to end with the steps of a check left for the reviewer, unless the lead
-// has answered a call's question (mayDrop).
+// every web address, in code or not, and to end with the steps of a check left for the
+// reviewer, unless the lead has answered a call's question (mayDrop).
 func (item listedEvidence) checkShorter(shows string, mayDrop bool) error {
 	var errs []error
 	refuse := func(format string, args ...any) {
@@ -203,10 +203,13 @@ func (item listedEvidence) checkShorter(shows string, mayDrop bool) error {
 	if mayDrop {
 		return errors.Join(errs...)
 	}
-	kept := linksIn(shows)
-	for _, link := range linksIn(e.Shows) {
-		if !slices.Contains(kept, link) {
-			refuse("drops or changes the link %q: keep it exactly as it is, with all that touches it", link)
+	dropped := linksMissing(e.Shows, shows)
+	for _, link := range dropped {
+		refuse("drops or changes the link %q: keep it exactly as it is, with all that touches it", link)
+	}
+	if len(dropped) == 0 {
+		for _, link := range linksMissing(outsideCode(e.Shows), outsideCode(shows)) {
+			refuse("has the link %q only in code, or indented as code is: keep it outside", link)
 		}
 	}
 	// Some evidence gives no steps to try, and then there are none to keep.
@@ -216,25 +219,50 @@ func (item listedEvidence) checkShorter(shows string, mayDrop bool) error {
 	return errors.Join(errs...)
 }
 
-// codeOrLink finds each code span, and each link to a web page as it's written: what marks
-// where its address starts (Markdown's ](, a link definition's ]:, or an HTML attribute's =),
-// then the address and all that touches it, up to the next space. One in angle brackets or
-// quotes may hold spaces, so it goes on to the end of those.
-var codeOrLink = regexp.MustCompile("(?i)`[^`\n]*`|" +
-	`(?:(?:\]\(|\]:|=)\s*)?(?:<https?://(?:\\.|[^>\\])*>|"https?://[^"]*"|'https?://[^']*'|https?://\S*)`)
+// webLink finds each link to a web page as it's written: what marks where its address starts
+// (Markdown's ](, a link definition's ]:, or an HTML attribute's =), then the address and all
+// that touches it, up to the next space. One in angle brackets or quotes may hold spaces, so
+// it goes on to the end of those.
+var webLink = regexp.MustCompile(`(?i)(?:(?:\]\(|\]:|=)\s*)?` +
+	`(?:<https?://(?:\\.|[^>\\])*>|"https?://[^"]*"|'https?://[^']*'|https?://\S*)`)
 
-// linksIn are the links in text, outside its code, as they're written. crew doesn't work out
-// where each one leads: two that lead to the same page may differ here, but two that lead to
-// different pages always do.
-func linksIn(text string) []string {
-	var prose strings.Builder
-	for l, fenced := range markdownLines(text) {
-		if !fenced {
-			prose.WriteString(l + "\n")
+// linksMissing are the links in from that shorter doesn't have as they're written. crew
+// doesn't work out where a link leads: two that lead to the same page may differ here, but
+// two that lead to different pages always do.
+func linksMissing(from, shorter string) []string {
+	kept := webLink.FindAllString(shorter, -1)
+	return slices.DeleteFunc(webLink.FindAllString(from, -1), func(link string) bool { return slices.Contains(kept, link) })
+}
+
+var (
+	indentedLine = regexp.MustCompile(`(?m)^(?: {4}|\t).*$`)
+	codeMark     = regexp.MustCompile("`+|~{3,}")
+	blankLine    = regexp.MustCompile(`\n[ \t\r]*\n`)
+)
+
+// outsideCode is text without what GitHub may show as code: a line indented by four spaces
+// or more, and what's between two marks alike. A mark shorter than three opens a code span,
+// which a blank line ends. It's no whole reading of Markdown. Where it's wrong about the
+// evidence, a link may move into code, but linksMissing still sees one that's gone.
+func outsideCode(text string) string {
+	text = indentedLine.ReplaceAllString(text, "")
+	var outside strings.Builder
+	for at := codeMark.FindStringIndex(text); at != nil; at = codeMark.FindStringIndex(text) {
+		mark := text[at[0]:at[1]]
+		outside.WriteString(text[:at[0]] + " ")
+		text = text[at[1]:]
+		reach := text
+		if len(mark) < 3 {
+			reach = blankLine.Split(text, 2)[0]
+		}
+		for _, end := range codeMark.FindAllStringIndex(reach, -1) {
+			if reach[end[0]:end[1]] == mark {
+				text = text[end[1]:]
+				break
+			}
 		}
 	}
-	found := codeOrLink.FindAllString(prose.String(), -1)
-	return slices.DeleteFunc(found, func(s string) bool { return s[0] == '`' })
+	return outside.String() + text
 }
 
 // toTry is what evidence of a check that didn't run puts before the steps it leaves
