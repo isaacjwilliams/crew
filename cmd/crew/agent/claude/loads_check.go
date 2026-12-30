@@ -63,7 +63,8 @@ func LoadsOnlyWhatsKept(options Options, yours []string, kept Kept) Check {
 
 // loadedBy is the init line of a call in role, which names what it loaded. Claude
 // Code writes an empty list when it loaded none of a kind, so a list that's
-// missing shows nothing.
+// missing shows nothing. Nor does one with an entry crew can't read, which
+// decodes to an empty name.
 func loadedBy(ctx context.Context, a agent.Agent, dir string, role agent.Role) (Line, error) {
 	output, err := agent.Began(ctx, a, dir, role)
 	if err != nil {
@@ -79,11 +80,16 @@ func loadedBy(ctx context.Context, a agent.Agent, dir string, role agent.Role) (
 	}
 	loaded := lines[i]
 	for _, list := range []struct {
-		kind    string
-		missing bool
-	}{{"skills", loaded.Skills == nil}, {"plugins", loaded.Plugins == nil}, {"MCP servers", loaded.Servers == nil}} {
-		if list.missing {
-			return Line{}, fmt.Errorf("the call didn't say which %s it loaded, so nothing shows what's off", list.kind)
+		kind       string
+		missing    bool
+		unreadable bool
+	}{
+		{"skills", loaded.Skills == nil, slices.Contains(loaded.Skills, "")},
+		{"plugins", loaded.Plugins == nil, slices.ContainsFunc(loaded.Plugins, func(p loadedPlugin) bool { return p.Name == "" || p.Source == "" })},
+		{"MCP servers", loaded.Servers == nil, slices.Contains(loaded.Servers, loadedServer{})},
+	} {
+		if list.missing || list.unreadable {
+			return Line{}, fmt.Errorf("the call didn't say which %s it loaded in a way crew can read, so nothing shows what's off", list.kind)
 		}
 	}
 	return loaded, nil

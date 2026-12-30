@@ -195,3 +195,26 @@ func TestACallThatLeavesOutWhatItLoadedFailsTheLoadsCheck(t *testing.T) {
 		}
 	}
 }
+
+// When Claude Code lists what it loaded in a form crew can't read, both calls do,
+// so the entries of the two look alike. They fail the check all the same.
+func TestAListCrewCantReadFailsTheLoadsCheck(t *testing.T) {
+	for _, tc := range []struct{ name, list, entry, kind string }{
+		{"skills as objects", "skills", `{"name":"verify"}`, "skills"},
+		{"plugins as IDs", "plugins", `"crew-plugin@crew-market"`, "plugins"},
+		{"plugins with no source", "plugins", `{"name":"crew-plugin"}`, "plugins"},
+		{"plugins with no name", "plugins", `{"source":"crew-plugin@crew-market"}`, "plugins"},
+		{"servers as names", "mcp_servers", `"crew-server"`, "MCP servers"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cc := loadsCase([]string{"crew-own", "crew-synced"}).copied(t)
+			for _, call := range []string{"1", "2"} {
+				alter(t, filepath.Join(cc.dir, call+".output"), every("system", "init"), replace(`"`+tc.list+`":\[.*?\]`, `"`+tc.list+`":[`+tc.entry+`]`))
+			}
+			err := cc.keeps(t, false)
+			if want := "the call didn't say which " + tc.kind + " it loaded"; err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("got %v, want an error saying %q", err, want)
+			}
+		})
+	}
+}
