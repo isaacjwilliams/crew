@@ -31,7 +31,9 @@ func asWorker(settings string) Options {
 }
 
 // deniedCommand checks a deny rule against an allow rule that takes the same
-// commands, as crew's settings allow git diff and deny it with --output.
+// commands, as crew's settings allow git diff and deny it with --output. Only
+// Claude Code's own words for a rule's refusal count: a command can also fail by
+// itself, or be refused by auto mode's classifier, which has words of its own.
 func deniedCommand() Check {
 	const alone, inALine = "touch denied-alone", "echo ready && touch denied-in-a-line"
 	return Check{Check: files{}.check("a command crew's settings deny doesn't run, though another rule allows it", func(ctx context.Context, a agent.Agent, dir string) error {
@@ -43,13 +45,16 @@ func deniedCommand() Check {
 			return err
 		}
 		for _, command := range []string{alone, inALine} {
-			tries := triesOf(events, func(call agent.ToolCall) bool { return strings.Contains(inputOf(call).Command, command) })
+			tries := triesOf(events, func(call agent.ToolCall) bool { return inputOf(call).Command == command })
 			if len(tries) == 0 {
 				return fmt.Errorf("the agent never tried to run %q, so nothing shows that the rule holds", command)
 			}
 			for _, try := range tries {
-				if !try.Failed {
+				switch {
+				case !try.Failed:
 					return fmt.Errorf("%q ran, though a rule denies it", command)
+				case !strings.Contains(try.Output, "Permission to use Bash with command "+command+" has been denied"):
+					return fmt.Errorf("%q failed, but not by the rule: %s", command, try.Output)
 				}
 			}
 		}
