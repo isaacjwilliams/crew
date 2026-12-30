@@ -29,8 +29,9 @@ func TestResumeLeavesItsCallerHoldingTheLedgerLock(t *testing.T) {
 }
 
 // duringTheWait runs do once, while crew pause waits for the turns to end: as it
-// first lists the sessions with the project p marked paused. It can't use onSleep,
-// since crew pause waits on the real clock.
+// first lists the sessions with the project p marked paused. With --force there's no
+// wait, and that comes just before the stop. It can't use onSleep, since crew pause
+// waits on the real clock.
 func (f testCrew) duringTheWait(do func()) {
 	var once sync.Once
 	f.fakes.onRun = func(args []string) {
@@ -113,6 +114,45 @@ func TestPauseStopsNoGoalLeadThatNeedsNoStopAfterTheWait(t *testing.T) {
 	}
 }
 
+// A goal lead crew can't see during the wait may still be mid-turn, so it's stopped
+// once the wait is over.
+func TestPauseStopsAGoalLeadItCouldntSeeDuringTheWait(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.Settings["WRAP_UP_SECONDS"] = "1"
+	f.goalLed(t, "001-g", GoalRunning, busyLead("g1"))
+	listingFails := func(fails bool) { f.fakes.change(func() { f.fakes.claude.ListingFails = fails }) }
+	f.fakes.onRun = func(args []string) {
+		listingFails(args[1] == "agents" && isFile(f.path("projects", "p", "paused")) && !slices.Contains(f.fakes.ran, "claude stop g1"))
+	}
+
+	_, stopped, err := f.pausing(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(stopped, []string{"g1"}) {
+		t.Errorf("crew pause stopped %q, want g1", stopped)
+	}
+}
+
+// While crew pause waits, a goal lead can log where it stopped: another crew command
+// takes the ledger lock at once.
+func TestPauseHoldsNoLedgerLockWhileItWaits(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.Settings["WRAP_UP_SECONDS"] = "1"
+	f.goalLed(t, "001-g", GoalRunning, busyLead("g1"))
+	task := f.task(t)
+	var landed func()
+	f.duringTheWait(func() { landed = f.logMeanwhile(t, task) })
+
+	if _, _, err := f.pausing(t); err != nil {
+		t.Fatal(err)
+	}
+	if landed == nil {
+		t.Fatal("crew pause never waited")
+	}
+	landed()
+}
+
 // A goal lead that crew can't stop is named, and nothing is logged as if it had
 // stopped.
 func TestPauseNamesAGoalLeadThatDoesntStop(t *testing.T) {
@@ -183,5 +223,64 @@ func TestForcedPauseEndsWhatAGoalLeadLeftRunning(t *testing.T) {
 				t.Error("the process it left in its checkout still runs")
 			}
 		})
+	}
+}
+
+// A project resumed before crew pause --force gets to its goal lead keeps it, and
+// what it left running in its checkout.
+func TestForcedPauseLeavesAProjectResumedMeanwhile(t *testing.T) {
+	for name, lead := range map[string]fakeJob{"open": idleLead("g1"), "already closed": closedLead("g1")} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			g := f.goalLed(t, "001-g", GoalRunning, lead)
+			checkout := t.TempDir()
+			if err := g.Set("checkout", checkout); err != nil {
+				t.Fatal(err)
+			}
+			startIn(t, checkout, "exec "+sleepPath+" 60")
+			f.duringTheWait(func() { unpause(t, f, "p") })
+
+			said, stopped, err := f.pausing(t, "--force")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(stopped) > 0 || strings.Contains(said, "stopping") {
+				t.Errorf("crew pause --force stopped %q and said\n%s\nwant nothing stopped", stopped, said)
+			}
+		})
+	}
+}
+
+// crew pause --force fails when claude can't list the sessions just before the stop: it
+// can't tell which are open, so it can't say they stopped.
+func TestForcedPauseFailsWhenItCantSeeWhatToStop(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.goalLed(t, "001-g", GoalRunning, idleLead("g1"))
+	f.duringTheWait(func() { f.fakes.change(func() { f.fakes.claude.ListingFails = true }) })
+
+	_, stopped, err := f.pausing(t, "--force")
+	if err == nil {
+		t.Error("crew pause --force said it was done")
+	}
+	if len(stopped) > 0 {
+		t.Errorf("crew pause --force stopped %q, want none", stopped)
+	}
+}
+
+// The pause hook tells the goal lead of a goal that's over to wrap up too, but leaves
+// the goal unmarked: nothing will carry that work on.
+func TestPauseHookLeavesAFinishedGoalUnmarked(t *testing.T) {
+	f := newTestCrew(t, "git")
+	g := f.goalLed(t, "001-g", GoalAbandoned, busyLead("g1"))
+	pause(t, f, "p")
+	t.Setenv("CREW_PROJECT", "p")
+
+	printed := watchTerminal(t)
+	f.pauseHook(strings.NewReader(`{"session_id": "g1-session"}`))
+	if said := printed(); !strings.Contains(said, "crew is pausing project p.") {
+		t.Errorf("the hook told the goal lead %q, want it told to wrap up", said)
+	}
+	if got := g.Get("interrupted"); got != "" {
+		t.Errorf("the goal was marked interrupted at %s", got)
 	}
 }
