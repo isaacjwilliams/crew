@@ -25,8 +25,8 @@ import (
 // the pid of a server, and a replay starts no server.
 
 func TestARoleProfileIsLoaded(t *testing.T) {
-	ownCheck(t, "--agent loads the role's profile", "profile", "HERON", func(args []string) []string {
-		return withoutFlag(args, "--agent")
+	ownCheck(t, "--agent loads the role's profile", "profile", "HERON", func(cmd *exec.Cmd) {
+		cmd.Args = withoutFlag(cmd.Args, "--agent")
 	})
 }
 
@@ -39,14 +39,14 @@ func TestAResumedCallKeepsItsRole(t *testing.T) {
 }
 
 func TestAPostToolUseHookFires(t *testing.T) {
-	ownCheck(t, "a PostToolUse hook fires", "hook", "MAGPIE", func(args []string) []string {
-		return withSetting(t, args, "disableAllHooks", true)
+	ownCheck(t, "a PostToolUse hook fires", "hook", "MAGPIE", func(cmd *exec.Cmd) {
+		cmd.Args = withSetting(t, cmd.Args, "disableAllHooks", true)
 	})
 }
 
 func TestASkillLoadsAndRuns(t *testing.T) {
-	ownCheck(t, "a skill loads and runs", "skill", "PLOVER", func(args []string) []string {
-		return append(args, "--disable-slash-commands")
+	ownCheck(t, "a skill loads and runs", "skill", "PLOVER", func(cmd *exec.Cmd) {
+		cmd.Args = append(cmd.Args, "--disable-slash-commands")
 	})
 }
 
@@ -130,14 +130,21 @@ func TestTheExtraDirectoriesCheckLetsACallEditOnlyInItsWorkingDirectories(t *tes
 // ownCheck replays the check called name on its two recordings, which dir
 // names. It passes the first, and fails the second, which unkept records,
 // because the call didn't answer word.
-func ownCheck(t *testing.T, name, dir, word string, unkept func(args []string) []string) {
+func ownCheck(t *testing.T, name, dir, word string, unkept func(cmd *exec.Cmd)) {
 	t.Helper()
-	broken := keptCheck(t, name, dir)
-	broken.dir += "-unkept"
-	broken.unkept = unkept
-	if err := broken.keeps(t, *record); err == nil || !strings.Contains(err.Error(), `not the answer "`+word+`"`) {
-		t.Errorf("on Claude Code that can't keep its promise, the check gave %v, want an error saying the answer wasn't %q", err, word)
+	brokenCheck(t, keptCheck(t, name, dir), "unkept", `not the answer "`+word+`"`, unkept)
+}
+
+// brokenCheck replays cc's check on another recording of its own, named how,
+// of Claude Code with what unkept takes away. It fails, and says want.
+func brokenCheck(t *testing.T, cc checkCase, how, want string, unkept func(cmd *exec.Cmd)) checkCase {
+	t.Helper()
+	cc.dir += "-" + how
+	cc.unkept = unkept
+	if err := cc.keeps(t, *record); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("on Claude Code that can't keep its promise (%s), the check gave %v, want an error saying %q", how, err, want)
 	}
+	return cc
 }
 
 // keptCheck replays the check called name on its recording in dir, of Claude

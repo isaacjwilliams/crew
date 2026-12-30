@@ -3,6 +3,7 @@ package claude_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -62,11 +63,10 @@ type checkCase struct {
 	dir   string
 	check claude.Check
 	// unkept, for a recording of Claude Code that can't keep the check's
-	// promise, changes the command line claude runs with for each of the
-	// check's calls, so that it doesn't load or fire what the check gives it.
-	// The recording holds the command line crew sent, as a replay of it
-	// compares.
-	unkept func(args []string) []string
+	// promise, changes claude's command for each of the check's calls, or the
+	// files in its directory, so that it doesn't load or fire what the check
+	// gives it. The recording holds what crew sent, as a replay of it compares.
+	unkept func(cmd *exec.Cmd)
 	// limit is how long a replay of the check may take.
 	limit time.Duration
 }
@@ -104,7 +104,7 @@ func (cc checkCase) record(run claude.Runner) error {
 			c := &capture{run: run, files: files}
 			if cc.unkept != nil {
 				c.run = func(cmd *exec.Cmd, g proc.Group) (io.WriteCloser, func() error, error) {
-					cmd.Args = cc.unkept(cmd.Args)
+					cc.unkept(cmd)
 					return run(cmd, g)
 				}
 			}
@@ -293,29 +293,49 @@ func (rp *checkReplay) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() 
 	}, nil
 }
 
-// projectFiles are the files in dir's .claude, which Claude Code loads as the
-// project's: each one's content, by its path in dir. They're none when dir has
-// no .claude.
+// projectFiles are the files in dir that Claude Code loads as the project's:
+// its .claude, CLAUDE.md and AGENTS.md. Each is given by its path in dir, with
+// what it holds (heldIn).
 func projectFiles(dir string) (map[string]string, error) {
 	var files map[string]string
-	err := filepath.WalkDir(filepath.Join(dir, ".claude"), func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		b, err := os.ReadFile(path)
+	for _, loaded := range []string{".claude", "CLAUDE.md", "AGENTS.md"} {
+		err := filepath.WalkDir(filepath.Join(dir, loaded), func(path string, d fs.DirEntry, err error) error {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			if err != nil || d.IsDir() {
+				return err
+			}
+			held, err := heldIn(path, d)
+			if err != nil {
+				return err
+			}
+			if files == nil {
+				files = map[string]string{}
+			}
+			files[strings.TrimPrefix(path, dir+string(filepath.Separator))] = held
+			return nil
+		})
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if files == nil {
-			files = map[string]string{}
-		}
-		files[strings.TrimPrefix(path, dir+string(filepath.Separator))] = string(b)
-		return nil
-	})
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
 	}
-	return files, err
+	return files, nil
+}
+
+// heldIn is what a recording keeps of the file at path: its content, where a
+// link leads, or for a file too long to keep in every recording, its size and
+// hash.
+func heldIn(path string, d fs.DirEntry) (string, error) {
+	if d.Type()&fs.ModeSymlink != 0 {
+		to, err := os.Readlink(path)
+		return "a link to " + to, err
+	}
+	b, err := os.ReadFile(path)
+	if len(b) > 5000 {
+		return fmt.Sprintf("%d bytes, SHA-256 %x", len(b), sha256.Sum256(b)), err
+	}
+	return string(b), err
 }
 
 // deliver writes output, the recorded call's, into out, as replay says, and
