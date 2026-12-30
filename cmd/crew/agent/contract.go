@@ -1421,11 +1421,14 @@ func (r *run) pid(ctx context.Context, file string) (int, error) {
 		}
 		switch {
 		case ctx.Err() != nil:
-			return 0, fmt.Errorf("no command wrote %s: %w", file, ctx.Err())
+			return 0, fmt.Errorf("no command wrote %s: %w, with %s", file, ctx.Err(), r.heard())
 		case exited:
 			return 0, r.exitedEarly("while the check waited for a command to write " + file)
 		}
 		exited = r.pause(ctx) // the file may have been written as it exited
+		if err := r.read(); err != nil {
+			return 0, err
+		}
 	}
 }
 
