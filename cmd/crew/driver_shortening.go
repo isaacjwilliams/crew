@@ -204,11 +204,8 @@ func (item listedEvidence) checkShorter(shows string, mayDrop bool) error {
 }
 
 // webAddress matches a web page's address, in a Markdown link or on its own, which
-// GitHub makes a link too. codeSpan matches code within a line, where it doesn't.
-var (
-	webAddress = regexp.MustCompile("https?://[^\\s<>()\\[\\]\"|]+")
-	codeSpan   = regexp.MustCompile("`[^`]*`")
-)
+// GitHub makes a link too.
+var webAddress = regexp.MustCompile("https?://[^\\s<>()\\[\\]\"|]+")
 
 // linksIn are the addresses text links to: those outside its code.
 func linksIn(text string) []string {
@@ -217,7 +214,7 @@ func linksIn(text string) []string {
 		if fenced {
 			continue
 		}
-		for _, address := range webAddress.FindAllString(codeSpan.ReplaceAllString(l, ""), -1) {
+		for _, address := range webAddress.FindAllString(inlineCode.ReplaceAllString(l, ""), -1) {
 			links = append(links, strings.TrimRight(address, ".,;:!?*_'"))
 		}
 	}
