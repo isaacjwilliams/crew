@@ -251,3 +251,35 @@ func TestGhLimitOfAPagedRead(t *testing.T) {
 		t.Errorf("one request gets %s, want %s", got, ghLimit)
 	}
 }
+
+// GitHub's list may lag: a read returns one comment and leaves out another posted
+// before it, which the next read still finds. Neither is recorded twice.
+func TestFeedbackRecordsACommentTheReadBeforeLeftOut(t *testing.T) {
+	h := newRoundsHistory(t)
+	posted := time.Now().Add(-time.Minute)
+	comment := func(id int, login string) fakeComment {
+		return fakeComment{ID: id, Login: login, Collaborator: login != "me", Body: "Why?", At: posted}
+	}
+	h.fakes.gh.Comments = []fakeComment{comment(2, "me"), comment(4, "them")}
+	h.run(t, "feedback", testTask)
+
+	h.fakes.gh.Comments = []fakeComment{comment(1, "me"), comment(2, "me"), comment(3, "them"), comment(4, "them")}
+	if said, err := h.run(t, "feedback", testTask); err != nil {
+		t.Fatalf("crew feedback: %v\n%s", err, said)
+	}
+
+	for _, id := range []string{"1", "2"} {
+		n := holding(t, h.task, func(r *Round) bool {
+			return slices.ContainsFunc(r.Comments, func(cm UserComment) bool { return cm.ID == id })
+		})
+		if n != 1 {
+			t.Errorf("comment %s is in %d rounds, want 1", id, n)
+		}
+	}
+	if n := openCount(h.task); n != 2 {
+		t.Errorf("the task has %d open questions, want 2", n)
+	}
+	if _, err := h.run(t, "feedback", testTask); exitCode(err) != 3 {
+		t.Errorf("a third read, with nothing new, gave %v, want exit 3", err)
+	}
+}

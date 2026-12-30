@@ -482,8 +482,9 @@ const commentsReadEvery = 56 * time.Minute
 
 // commentsReadDue says whether to read t's PR comments. Two times say when they
 // were last read:
-//   - feedback_since is where the next read starts. It moves only when something
-//     is recorded, so a comment one read left out is found by a later one.
+//   - feedback_since is where the next read starts, less commentsLag. It moves
+//     only when something is recorded, so a comment one read left out is found
+//     by a later one.
 //   - commentsLastRead is when this machine last read. It only paces the reads of
 //     an unchanged PR.
 //

@@ -24,6 +24,11 @@ import (
 // back as new feedback (they're posted under the user's own account).
 const replyMarker = "<!-- crew -->"
 
+// commentsLag is how long after its time a comment may still be missing from
+// GitHub's list. A read reaches that far back before feedback_since, for what the
+// read that moved it left out.
+const commentsLag = 5 * time.Minute
+
 // ghLogin is the GitHub login crew acts for.
 func (c *Crew) ghLogin() (string, error) {
 	if c.login == "" {
@@ -203,6 +208,22 @@ func blockquote(body string) string {
 func collaboratorQuestion(cm ghComment, what string) Question {
 	text := strings.TrimSuffix("@"+cm.User.Login+" "+what+"\n"+blockquote(cm.Body), "\n")
 	return Question{Kind: QuestionCollaborator, Asker: "@" + cm.User.Login, For: "user", Text: text}
+}
+
+// recordedComments says whether the task has a PR comment on record: one of the
+// user's in a review round, or a collaborator's linked from a question.
+func (t Task) recordedComments() (func(commentKind, ghComment) bool, error) {
+	records, err := t.Records()
+	if err != nil {
+		return nil, fmt.Errorf("can't read the review rounds of %s: %w", t.ID(), err)
+	}
+	questions := items(records, kindQuestion)
+	held := heldComments(records)
+	return func(kind commentKind, cm ghComment) bool {
+		return held[commentKey(kind, cm.ID.String())] || slices.ContainsFunc(questions, func(i Item) bool {
+			return strings.Contains(i.Question().Text, "[link]("+cm.HTMLURL+")")
+		})
+	}, nil
 }
 
 // askOnce asks the questions in qs that the task doesn't have yet, and returns
@@ -398,6 +419,20 @@ func (c *Crew) feedback(p *Project, t Task, since, by, note string) ([]Record, e
 	if since == "" {
 		since = "1970-01-01T00:00:00Z"
 	}
+	// from is how far back this read looks. A --since of the caller's is exact.
+	from := since
+	if at, err := time.Parse(time.RFC3339, since); err == nil && countsAsRead {
+		from = at.Add(-commentsLag).UTC().Format("2006-01-02T15:04:05Z")
+	}
+	recorded, err := t.recordedComments()
+	if err != nil {
+		return nil, fail("%v", err)
+	}
+	// What's after since is new. What's between from and since was read before,
+	// unless the list left it out then, so only what isn't on record counts.
+	isNew := func(at string, kind commentKind, cm ghComment) bool {
+		return at > since || at > from && !recorded(kind, cm)
+	}
 	me, err := c.ghLogin()
 	if err != nil {
 		return nil, err
@@ -409,7 +444,7 @@ func (c *Crew) feedback(p *Project, t Task, since, by, note string) ([]Record, e
 	if err != nil {
 		return nil, err
 	}
-	reviews := relevant(allReviews, me, func(r ghComment) bool { return r.SubmittedAt > since && r.Body != "" })
+	reviews := relevant(allReviews, me, func(r ghComment) bool { return r.Body != "" && isNew(r.SubmittedAt, reviewSummary, r) })
 	reviewOf := map[string]ghComment{}
 	for _, r := range allReviews {
 		reviewOf[r.ID.String()] = r
@@ -431,13 +466,13 @@ func (c *Crew) feedback(p *Project, t Task, since, by, note string) ([]Record, e
 		if r != nil && r.SubmittedAt != "" {
 			at = r.SubmittedAt
 		}
-		return (r == nil || r.State != "PENDING") && at > since
+		return (r == nil || r.State != "PENDING") && isNew(at, inlineComment, cm)
 	})
 	allConvo, err := p.ghList("repos/{owner}/{repo}/issues/" + num + "/comments")
 	if err != nil {
 		return nil, err
 	}
-	convo := relevant(allConvo, me, func(cm ghComment) bool { return cm.CreatedAt > since })
+	convo := relevant(allConvo, me, func(cm ghComment) bool { return isNew(cm.CreatedAt, convoComment, cm) })
 
 	round := Round{PR: num}
 	for _, rv := range byWho(reviews, "me") {
