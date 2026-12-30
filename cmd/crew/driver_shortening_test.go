@@ -277,7 +277,7 @@ func TestTheLeadIsAskedWhenNoCallMakesTheEvidenceFit(t *testing.T) {
 }
 
 // Only an answer to a call's own question is sure to be about the evidence. crew asks at
-// the retry limit after an outage too, or after returns it couldn't read.
+// the retry limit after an outage too, or after returns it couldn't read, as here.
 func TestLeadHasAnswered(t *testing.T) {
 	for name, c := range map[string]struct {
 		question Question
@@ -291,6 +291,9 @@ func TestLeadHasAnswered(t *testing.T) {
 			f, task, _ := evidenceCrew(t)
 			step := worker.ShorteningEvidence{Then: worker.OpeningPR{}}
 			f.enter(t, task, step)
+			entries := entriesInOrder(recordsAfter(t, task, 0))
+			call := add(t, task, Record{Payload: &Called{Step: entries[len(entries)-1].ID, Session: "a", Host: "here"}})
+			add(t, task, Record{Payload: &CallEnded{Call: call.ID, Outcome: callRefused, Why: "it returned neither a result nor a question"}})
 			c.question.For, c.question.Text = "lead", "What next?"
 			asked := add(t, task, Record{Payload: &c.question})
 			f.moves(t, task, "Asked", worker.Blocked{Question: asked.ID, Then: step})
