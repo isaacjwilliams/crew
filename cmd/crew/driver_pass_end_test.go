@@ -455,7 +455,7 @@ func TestAPassGitHubNeverTakesWordOfReachesTheLead(t *testing.T) {
 		}, "A typo", "crew gave up on replying to comment 8: the comment is no longer on the PR."},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f, task, wt := handedOverTask(t, "3", 0)
+			f, task, _ := handedOverTask(t, "3", 0)
 			f.tells(t, c.settings)
 			asked(t, task, 1, "comment 8")
 			found := nitpick
@@ -463,7 +463,10 @@ func TestAPassGitHubNeverTakesWordOfReachesTheLead(t *testing.T) {
 			f.drivesToTheUser(t, task, takingTurns(t, func() string {
 				c.breaks(f)
 				return claudeReports(found)
-			}, settles(wt, found, "Fix 1"), gathersHere(wt)), "reviewing", "addressing-review", "gathering-evidence")
+			}, func() string {
+				// A fix would put the title in the PR's body too, as a commit no review read.
+				return returning(withOutcomes(agrees(SeverityNitpick, OutcomeLeftForUser, leftForThem)))
+			}), "reviewing", "addressing-review")
 			news := f.leadNews("lead", "p", false, 10000)
 			for _, want := range []string{endedClean("review 1"), c.why} {
 				if !strings.Contains(news, want) {
