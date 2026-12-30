@@ -233,9 +233,10 @@ func (t Task) recordedComments() (map[string]bool, error) {
 // the records whose items it wrote under Open questions. A run of crew feedback
 // that can't write its round stops after it has asked its collaborators'
 // questions, and the next run reads the same comments again. Two questions about
-// one comment are the same question. A question is on the task when its record has its item under Open questions, ticked or not. A
-// run that stopped between ask's two writes left a record without its item:
-// askOnce writes that item, so the question keeps its one record.
+// one comment are the same question. A question is on the task when its record
+// has its item under Open questions, ticked or not. A run that stopped between
+// ask's two writes left a record without its item: askOnce writes that item, so
+// the question keeps its one record.
 func (t Task) askOnce(by string, qs []Question) ([]Record, error) {
 	if len(qs) == 0 {
 		return nil, nil
