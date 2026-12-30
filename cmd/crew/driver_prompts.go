@@ -67,6 +67,11 @@ func stepPrompt(p *Project, t Task, step worker.Caller) (string, error) {
 	if ok {
 		vals["CONFLICT"] = conflictTold(settling.ToSettle(), t.Branch())
 	}
+	if _, ok := step.(worker.GatheringEvidence); ok {
+		if vals["CHECKS_DUE"], err = checksDueTold(p, t); err != nil {
+			return "", err
+		}
+	}
 	if judging, ok := step.(worker.JudgingResolution); ok {
 		if vals["RESOLUTION"], err = resolutionTold(t, judging); err != nil {
 			return "", err
@@ -113,7 +118,6 @@ var computedValues = map[string]func(Task) (string, error){
 		records, err := t.Records()
 		return numbered(securityFindingTexts(records)), err
 	},
-	"CHECKS_DUE":       checksDueTold,
 	"FAILED_CHECKS":    failedChecks,
 	"COMMENTS":         commentsTold,
 	"FINDINGS_WAITING": findingsWaiting,

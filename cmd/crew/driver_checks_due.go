@@ -30,13 +30,19 @@ const toBeJudged = ""
 func (c dueCheck) toJudge() bool { return c.why == toBeJudged }
 
 // checksDue are the task's checks that are due on the branch's own work here, by
-// criterion. Each one whose evidence crew hand-over would refuse here is among them.
-func checksDue(t Task, records []Record) ([]dueCheck, error) {
+// criterion. Each one whose evidence crew hand-over would refuse here is among them. When
+// that evidence is too long for the PR, the checks whose evidence takes the most room are:
+// a call has to run them to return less without making anything up.
+func checksDue(p *Project, t Task, records []Record) ([]dueCheck, error) {
 	criteria := t.CriteriaInFull()
 	if len(criteria) == 0 {
 		return nil, nil
 	}
 	now, err := workIn(t, t.Worktree(), "refs/heads/"+t.Branch())
+	if err != nil {
+		return nil, err
+	}
+	fit, err := evidenceFitNow(p, t, records)
 	if err != nil {
 		return nil, err
 	}
@@ -63,6 +69,8 @@ func checksDue(t Task, records []Record) ([]dueCheck, error) {
 			why = "The criterion's words may have changed since its evidence."
 		case err != nil:
 			why = "The commit its evidence is from can't be compared with the branch."
+		case slices.Contains(fit.overShare, n):
+			why = fmt.Sprintf("Its evidence is too long for the PR: an equal share of the room is %d characters.", fit.share)
 		case holds:
 			continue
 		case t.PR() == "" && t.Get("pr_mode") == "none":
@@ -88,7 +96,11 @@ func (d driver) beforeGathering(p taskPlace, step worker.GatheringEvidence) (don
 	if err != nil {
 		return false, err
 	}
-	due, err := checksDue(d.task, p.records)
+	project, err := d.ledgerProject(d.task.Project())
+	if err != nil {
+		return false, err
+	}
+	due, err := checksDue(project, d.task, p.records)
 	if err != nil {
 		return false, err
 	}
@@ -190,12 +202,12 @@ func (d driver) judgeOne(ctx context.Context, c dueCheck, now branchWork) (keep 
 }
 
 // checksDueTold lists the checks a gathering call has to run, each with why.
-func checksDueTold(t Task) (string, error) {
+func checksDueTold(p *Project, t Task) (string, error) {
 	records, err := t.Records()
 	if err != nil {
 		return "", err
 	}
-	due, err := checksDue(t, records)
+	due, err := checksDue(p, t, records)
 	if err != nil {
 		return "", err
 	}

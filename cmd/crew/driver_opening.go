@@ -66,7 +66,7 @@ func (d driver) afterOpening(step worker.OpeningPR, r worker.PRText) (stepMove, 
 // checkPRText refuses a title GitHub wouldn't take, and text that isn't what the
 // project's PR conventions ask for: the parts of crew's body, or the repo's whole
 // one.
-func checkPRText(d driver, records []Record, r worker.PRText) error {
+func checkPRText(d driver, _ []Record, r worker.PRText) error {
 	p, err := d.loadProject(d.task.Project())
 	if err != nil {
 		return err
@@ -106,10 +106,7 @@ func checkPRText(d driver, records []Record, r worker.PRText) error {
 	if !repos && hasHeading(r.Objective, riskHeading) {
 		refuse("the PR's objective has a Risk heading: crew writes the Risk section below it")
 	}
-	const name = "the PR's text"
-	body := prBodyOf(r, d.task.Risk())
-	// Only a hand-over knows the commits no review has read, so they aren't counted.
-	return errors.Join(append(whys, p.checkPRBody(name, body.Text), checkBodyFits(name, body, unreadWork{}, p, d.task, records))...)
+	return errors.Join(append(whys, p.checkPRBody("the PR's text", prBodyOf(r, d.task.Risk()), d.task))...)
 }
 
 // prBodyOf is the PR body r makes: the one it gives whole, as the repo's own PR
@@ -137,8 +134,7 @@ func prBodyOf(r worker.PRText, risk Risk) *PRBody {
 //
 // Whatever origin or GitHub can't do for now is a wait, and so is work that has
 // changed since writtenAt. When crew can't tell whether an earlier request opened a
-// PR, or where this one belongs, it asks. It also asks when the recorded evidence
-// has outgrown the PR.
+// PR, or where this one belongs, it asks.
 func (d driver) openThePR(r worker.PRText, writtenAt string) error {
 	p, held, err := d.holdWorktree()
 	if err != nil {
@@ -172,12 +168,8 @@ func (d driver) openThePR(r worker.PRText, writtenAt string) error {
 	if d.workChangedSince(writtenAt) {
 		return wait{"new evidence and text", "the branch has commits that the PR's text was written without"}
 	}
+	// Its length fits: checkPRText held the text to its share, and crewsMove the evidence.
 	body := prBodyOf(r, d.task.Risk()).whole(unreadWork{}, p, d.task, records)
-	// It fitted when the call returned it, but this may be a later try, with longer
-	// evidence recorded since.
-	if long := tooLong(body); long != "" {
-		return d.openingQuestion("crew can't open the task's PR: with the evidence recorded for it, its body is %s. Record shorter evidence with `crew record-evidence %s` before you answer.", long, d.task.ID())
-	}
 	return d.requestPR(base, strings.TrimSpace(r.Title), body)
 }
 

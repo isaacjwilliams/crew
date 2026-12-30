@@ -94,6 +94,10 @@ func (OpeningPR) SecurityOwed() SecurityReviewing { return SecurityReviewing{} }
 // GatheringEvidence.Committed.
 func (OpeningPR) WorkChanged() GatheringEvidence { return GatheringEvidence{ReviewOwed: true} }
 
+// The PR's body has no room for the evidence on record. The checks whose evidence takes
+// the most room run again, and their call returns less.
+func (OpeningPR) EvidenceTooLong() GatheringEvidence { return GatheringEvidence{} }
+
 // Every criterion's check held, there's no PR yet, and pr_mode isn't none,
 // whatever ReviewOwed says: any review that opening the PR leads to reads the
 // whole branch.
@@ -169,7 +173,7 @@ func (HandingOver) HandedOver() WithUser { return WithUser{} }
 
 // crew hand-over's refusals, by what settles them: the task has no PR; its PR
 // has no text recorded; the evidence is missing, wasn't run, says its check
-// failed, or is older than the branch's own work; no automated review is recorded
+// failed, is older than the branch's own work, or is too long for the PR; no automated review is recorded
 // while AUTO_REVIEWS is above 0; the task is high risk, and has no security review;
 // or, whatever its risk, a security finding hasn't been dealt with.
 func (HandingOver) RefusedNoPR(why string) OpeningPR             { return OpeningPR{} }

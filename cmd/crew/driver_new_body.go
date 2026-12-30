@@ -8,7 +8,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 )
@@ -34,7 +33,7 @@ func prBodyTold(t Task) (string, error) {
 	if r, ok := prBodyRecord(records); ok {
 		body = "This is the PR's body on record, each line quoted with `> `. Start a new one from it, without the `> `:\n\n" + blockquote(r.PRBody().workersPart(t.Risk()))
 	}
-	return fillIn(rules, map[string]string{"BODY": body, "TASK": t.ID(), "MAX_LENGTH": strconv.Itoa(maxBodyLength)}), nil
+	return fillIn(rules, map[string]string{"BODY": body, "TASK": t.ID(), "MAX_LENGTH": strconv.Itoa(maxPRText)}), nil
 }
 
 // recordedPRBody is the body on record for the PR, an empty one when there's none.
@@ -46,8 +45,7 @@ func recordedPRBody(records []Record) *PRBody {
 }
 
 // checkNewBody checks text, the new body a return gives the PR. The PR has to be open,
-// and the body has to change what's on record and have no Evidence section of its own
-// (checkPRBody).
+// and the body has to change what's on record and be one crew takes (checkPRBody).
 func (d driver) checkNewBody(records []Record, text string) error {
 	if d.task.PR() == "" {
 		return errors.New("it gives the PR a new body (pr_body), but the PR isn't open yet: the step that opens it writes one")
@@ -67,62 +65,27 @@ func (d driver) checkNewBody(records []Record, text string) error {
 	if err != nil {
 		return err
 	}
-	return p.checkPRBody(newPRBody, text)
+	return p.checkPRBody(newPRBody, body, d.task)
 }
 
-// checkPRBody refuses text as the body of one of the project's PRs when it has an
+// maxPRText is how many characters of a PR's body crew lets the part without evidence
+// take: its text, and crew's own lines around it. The rest is the Evidence list's, so a
+// new text never leaves the list on record too long. Projects that follow their repo's own
+// PR conventions have no list, but the limit is theirs too: it's far more than a PR's text
+// needs, and one limit is simpler than two.
+const maxPRText = maxBodyLength / 4
+
+// checkPRBody refuses a body for t's PR that's longer than maxPRText, or that has an
 // Evidence section of its own. That would stay beside crew's list, and go stale as
 // the evidence changes. Where the repo's conventions hold, crew adds no list, and
-// the body is the worker's to shape. name is what the refusal calls the text.
-func (p *Project) checkPRBody(name, text string) error {
-	if p.FollowsRepoPRConventions() {
-		return nil
+// the body is the worker's to shape. name is what the refusal calls the body.
+func (p *Project) checkPRBody(name string, body *PRBody, t Task) error {
+	var errs []error
+	if !p.FollowsRepoPRConventions() && hasHeading(body.Text, evidenceHeading) {
+		errs = append(errs, fmt.Errorf("%s has an %s section of its own: leave it out, since crew hand-over adds the Evidence list from the recorded evidence", name, evidenceHeading))
 	}
-	if hasHeading(text, evidenceHeading) {
-		return fmt.Errorf("%s has an %s section of its own: leave it out, since crew hand-over adds the Evidence list from the recorded evidence", name, evidenceHeading)
+	if length := body.lengthWithoutEvidence(unreadWork{}, p, t); length > maxPRText {
+		errs = append(errs, fmt.Errorf("%s is %d characters long with crew's own lines, and crew takes %d: shorten it", name, length, maxPRText))
 	}
-	return nil
-}
-
-// checkNewBodyFits checks that GitHub would take the PR's body as the next hand-over would
-// write it from got, the return of the call that ended. It goes by what the return puts on
-// record, its evidence say, so got has to have passed every other check.
-func (d driver) checkNewBodyFits(records []Record, ended CallEnded, got returned) error {
-	move, results, err := got.leaves(d)("")
-	if err != nil {
-		return err
-	}
-	stepped, err := steppedTo(move, ended.Head)
-	if err != nil {
-		return err
-	}
-	records = slices.Clip(records)
-	// In the order driver.leave records them.
-	for _, payload := range slices.Concat([]Payload{&ended}, results, []Payload{stepped}) {
-		r := newRecord(byCrewDrive, records)
-		r.Payload = payload
-		records = append(records, r)
-	}
-	p, err := d.ledgerProject(d.task.Project())
-	if err != nil {
-		return err
-	}
-	var starts []string
-	if got.onto != "" { // recordResolved records it only once the return is taken
-		starts = append(starts, d.branches(p.Name).startFrom(d.task, string(got.onto), p.Repo()))
-	}
-	unread, err := unreadIn(d.task, records, starts...)
-	if err != nil {
-		return err
-	}
-	return checkBodyFits(newPRBody, recordedPRBody(records), unread, p, d.task, records)
-}
-
-// checkBodyFits refuses body, which a call returned and the refusal calls name, when GitHub
-// wouldn't take what crew makes of it. No later try would put that right.
-func checkBodyFits(name string, body *PRBody, unread unreadWork, p *Project, t Task, records []Record) error {
-	if long := tooLong(body.whole(unread, p, t, records)); long != "" {
-		return fmt.Errorf("with what crew adds to it, %s makes a body %s: shorten it, or ask a question when the recorded evidence leaves it too little room", name, long)
-	}
-	return nil
+	return errors.Join(errs...)
 }

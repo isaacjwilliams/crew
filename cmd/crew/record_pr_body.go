@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // PRBody, a pr_body record, is the PR body its worker wrote. The driver records one as
@@ -117,24 +118,45 @@ func (b *PRBody) whole(unread unreadWork, p *Project, t Task, records []Record) 
 	return attributed(body)
 }
 
+// lengthWithoutEvidence is how many characters whole has with no item on its Evidence
+// list, whose heading still counts.
+func (b *PRBody) lengthWithoutEvidence(unread unreadWork, p *Project, t Task) int {
+	return utf8.RuneCountInString(b.whole(unread, p, t, nil))
+}
+
 // prEvidenceList is the Evidence section crew hand-over writes at the end of a
-// task's PR body: for each acceptance criterion, in order, an item with the
-// criterion and the commit its newest evidence record names, and what that
-// record shows indented under it. A check that didn't run says so first. A
+// task's PR body.
+func prEvidenceList(t Task, records []Record) string {
+	list := evidenceHeading + "\n"
+	for _, item := range evidenceItems(t, records) {
+		list += item.text
+	}
+	return list
+}
+
+// A listedEvidence is one criterion's item of the Evidence list, as Markdown.
+type listedEvidence struct {
+	criterion int
+	text      string
+}
+
+// evidenceItems are the items of the Evidence list: for each acceptance criterion, in
+// order, an item with the criterion and the commit its newest evidence record names, and
+// what that record shows indented under it. A check that didn't run says so first. A
 // criterion with no evidence, or whose check failed, gets no item: the PR never
 // shows a failed check's output. Hand-over refuses a task with either, so only
 // the reviewers' briefing can lack one. The PR is for the user's collaborators
 // too, so the list names nothing of crew's.
-func prEvidenceList(t Task, records []Record) string {
+func evidenceItems(t Task, records []Record) []listedEvidence {
 	evidence := recordedEvidence(records)
-	var b strings.Builder
-	b.WriteString(evidenceHeading + "\n")
+	var items []listedEvidence
 	for i, criterion := range t.AcceptanceCriteria() {
 		r, ok := evidence[i+1]
 		if !ok || r.Evidence().Failed {
 			continue
 		}
 		e := r.Evidence()
+		var b strings.Builder
 		marker := fmt.Sprintf("%d. ", i+1)
 		fmt.Fprintf(&b, "\n%s%s (on %s)\n\n", marker, criterion, cut(e.Commit, 12))
 		shows := e.Shows
@@ -150,6 +172,7 @@ func prEvidenceList(t Task, records []Record) string {
 			}
 			b.WriteString(l + "\n")
 		}
+		items = append(items, listedEvidence{i + 1, b.String()})
 	}
-	return b.String()
+	return items
 }

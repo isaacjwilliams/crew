@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
@@ -20,21 +21,25 @@ func readGathered(step worker.GatheringEvidence) reading {
 		got.prBody = r.PRBody
 		got.next = func(d driver) (stepMove, []Payload, error) {
 			var records []Payload
-			criteria := d.task.CriteriaInFull()
 			for _, e := range r.Evidence {
-				records = append(records, &CriterionEvidence{
-					Criterion: e.Criterion,
-					Commit:    string(e.Commit),
-					Ran:       e.Ran,
-					Failed:    checkFailed(e),
-					Shows:     strings.TrimSpace(e.Shows),
-					Wording:   criteria[e.Criterion-1], // checkGathered has passed the number
-				})
+				records = append(records, evidenceToRecord(d.task, e))
 			}
 			next, err := d.afterGathering(step, r)
 			return next, records, err
 		}
 	})
+}
+
+// evidenceToRecord is what crew records of e, whose criterion has to be one of t's.
+func evidenceToRecord(t Task, e worker.Evidence) *CriterionEvidence {
+	return &CriterionEvidence{
+		Criterion: e.Criterion,
+		Commit:    string(e.Commit),
+		Ran:       e.Ran,
+		Failed:    checkFailed(e),
+		Shows:     strings.TrimSpace(e.Shows),
+		Wording:   t.CriteriaInFull()[e.Criterion-1],
+	}
 }
 
 // checkFailed says whether a criterion's check ran and didn't hold. A user check
@@ -54,7 +59,8 @@ func headStayed(from, now string) error {
 // checkGathered checks what a call says of the criteria's checks: each one that
 // was due is there (checksDue). None is there twice, and each says what its check
 // showed, ran unless it's a user check, and ran on the branch's own work as it is
-// here now. Whether a check held is the agent's to say.
+// here now. Together with the evidence that still stands, they fit the PR's body.
+// Whether a check held is the agent's to say.
 func checkGathered(d driver, records []Record, r worker.Gathered) error {
 	var errs []error
 	refuse := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
@@ -67,6 +73,7 @@ func checkGathered(d driver, records []Record, r worker.Gathered) error {
 	given := map[int]bool{}
 	var commits []worker.Commit
 	ranOn := map[worker.Commit][]int{} // the criteria whose evidence names each commit
+	withThese := slices.Clip(records)  // the records as they'd be with this evidence
 	for _, e := range r.Evidence {
 		n := e.Criterion
 		if n < 1 || n > len(criteria) {
@@ -78,6 +85,7 @@ func checkGathered(d driver, records []Record, r worker.Gathered) error {
 			continue
 		}
 		given[n] = true
+		withThese = append(withThese, Record{At: time.Now(), Payload: evidenceToRecord(d.task, e)})
 		if strings.TrimSpace(e.Shows) == "" {
 			refuse("it doesn't say what criterion %d's check showed, or why it can't run (shows)", n)
 		}
@@ -91,7 +99,11 @@ func checkGathered(d driver, records []Record, r worker.Gathered) error {
 	}
 	// These are the checks the call was told of, unless the brief changed meanwhile:
 	// a call that changed the branch's own work enters the step again instead.
-	due, err := checksDue(d.task, records)
+	p, err := d.ledgerProject(d.task.Project())
+	if err != nil {
+		return err
+	}
+	due, err := checksDue(p, d.task, records)
 	if err != nil {
 		refuse("crew couldn't tell which checks are due: %w", err)
 	}
@@ -108,6 +120,13 @@ func checkGathered(d driver, records []Record, r worker.Gathered) error {
 		if err := d.checkRanOn(commit); err != nil {
 			refuse("its evidence for acceptance criteria %s ran on %s, %w", numberList(ranOn[commit]), commit, err)
 		}
+	}
+	fit, err := evidenceFitNow(p, d.task, withThese)
+	if err != nil {
+		refuse("crew couldn't tell whether the evidence fits the PR: %w", err)
+	}
+	if fit.tooLong() {
+		refuse("with it, %s. Return shorter evidence", fit.why())
 	}
 	return errors.Join(errs...)
 }

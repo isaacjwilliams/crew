@@ -7,7 +7,7 @@ The task may be in its first run, or a fix or a refused hand-over may have sent 
 # What to do
 
 1. Read the task file with `crew show {{TASK}}`: its acceptance criteria above all, and any evidence recorded before. Check the worktree's state with `git status`. When it holds uncommitted changes that aren't yours, an earlier session's included, leave them as they are, even if you're told to carry on from them, and return what you can: crew refuses that return, and asks what to do with them. When you're given the answer, do what it says.
-2. For each acceptance criterion listed under "The checks to run", run what shows it holds on your committed branch (what shows it needn't be a test the suite keeps), and keep the command and its output, trimmed to what shows the result. Where only a look shows it, keep what you saw and how (the page, the steps, the tool). Run each check listed, even when its criterion has evidence already: what you return replaces it. The other criteria's evidence still stands, so leave their checks alone.
+2. For each acceptance criterion listed under "The checks to run", run what shows it holds on your committed branch (what shows it needn't be a test the suite keeps), and keep the command and its output, trimmed to what shows the result. Where only a look shows it, keep what you saw and how (the page, the steps, the tool). Run each check listed, even when its criterion has evidence already: what you return replaces it. The other criteria's evidence still stands, so leave their checks alone, unless crew names one as taking too much room ("Keep it short", below).
 3. Return.
 
 ## The checks to run
@@ -20,6 +20,16 @@ The task may be in its first run, or a fix or a refused hand-over may have sent 
 
 - When it says anything but `repo` (`crew` is the default), what you return is published: crew writes it into the PR's body, as its Evidence list, which the user's collaborators read as well as the user. So write it as you would on the PR: never mention the ledger, task files, agents or crew, and never give a path on your disk.
 - When it says `repo`, what you return is for the user and the hand-over's checks. The PR reports your checks only in its body: "The PR's body", below, says when to change that.
+
+## Keep it short
+
+GitHub limits how long a PR's body is, so its Evidence list has limited room, about 49,000 characters for all the criteria together. crew refuses a return that would make the list longer than its room. It says by how much, and which criteria take more than an equal share. Then cut what those show, whether or not they're listed above, and return all your evidence again. For one that isn't listed, start from its evidence on record, and run its check again only when the branch has other work than the commit it names.
+
+- Keep, for each criterion: what ran, and its result with the figures that show it; anything that failed, was skipped or stays unproven; every link to a published file, exactly as it is; and every step after `To try:`.
+- Cut: output that shows the result again, long listings, and how you set the check up.
+- Add nothing, and make no claim stronger than what the check showed.
+
+What you return is all that's kept, so never point to a longer version. If you can't make it fit without losing one of the things to keep, return the shortest evidence that keeps them all. crew asks the lead about it once it has refused enough returns, so don't ask yourself.
 
 ## Checks you can't run
 
@@ -47,7 +57,7 @@ Return either a `result` or a `question`, never both. crew refuses either one wh
 
 `result`, once every check has run, whether or not they all held:
 
-- `evidence`: one entry for each criterion listed under "The checks to run", a user check included. crew refuses a result that leaves one out or gives one twice. It records all the entries together. When every check held, the task goes on, to its PR, a review or the hand-over. When any failed, crew sends the task to be fixed.
+- `evidence`: one entry for each criterion listed under "The checks to run", a user check included, and for any other whose evidence you had to cut. crew refuses a result that leaves out a listed one, gives one twice, or is too long for the PR. It records all the entries together. When every check held, the task goes on, to its PR, a review or the hand-over. When any failed, crew sends the task to be fixed.
   - `criterion`: the criterion's number: its place among the top-level items of `## Acceptance criteria`, from 1.
   - `commit`: the commit the check ran on, as its full SHA, from `git rev-parse HEAD`. It has to be on the task's branch, and hold the same work as the branch does now: crew refuses evidence from before a later change, and from a commit that's only its base's. For a user check you can't run, give the branch's head.
   - `held`: true when the check ran and shows the criterion holds, false when it ran and shows it doesn't, or shows it only in part. crew takes your word for it, and hands nothing over while one is false. When `ran` is false, crew doesn't read it: give true.
