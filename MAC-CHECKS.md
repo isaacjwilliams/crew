@@ -104,9 +104,10 @@ About 10 minutes after `crew host up`:
 launchctl print gui/$(id -u)/crew-tick | grep -E 'runs =|last exit code'
 cat ~/crew/logs/crew-tick.log
 git -C ~/crew status -sb
+cat ~/crew/logs/live-checks.log
 ```
 
-**Pass:** `runs` is 3 or more (one every 3 minutes), the last exit code is 0, no Keychain dialog appeared, the log has no authentication errors, and `git status` doesn't say `ahead`. A tick with nothing to do writes nothing to the log.
+**Pass:** `runs` is 3 or more (one every 3 minutes), the last exit code is 0, no Keychain dialog appeared, the log has no authentication errors, and `git status` doesn't say `ahead`. A tick with nothing to do writes nothing to the log. `live-checks.log` holds the run of `crew doctor`'s live checks that the first tick started, and ends `Claude Code's checks passed.`: `claude` found your sign-in from a job, and the run outlived its tick.
 
 ### Ledger pushes in the background
 

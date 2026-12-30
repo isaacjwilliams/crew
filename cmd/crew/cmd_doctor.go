@@ -43,7 +43,7 @@ func init() {
 		section: helpSetup,
 		order:   120,
 		usage:   `crew doctor [--with-agents]`,
-		text:    `Check dependencies, versions, trust and settings, and that each project's origin, evidence repo and gh answer; --with-agents also checks, in calls on Haiku, what crew relies on Claude Code for`,
+		text:    `Check dependencies, versions, trust and settings, and that each project's origin, evidence repo and gh answer; --with-agents also checks, in calls on Haiku, what crew relies on Claude Code for. crew tick runs those by itself after either of them changes version, and crew status says which failed`,
 	})
 }
 
@@ -54,7 +54,9 @@ func cmdDoctor(c *Crew, args []string) error {
 	const use = "crew doctor [--with-agents]"
 	var withAgents bool
 	var starter string // hidden: A17's process of its own (serveStarter)
-	words, err := parseArgs(args, map[string]*string{"--starter": &starter}, map[string]*bool{"--with-agents": &withAgents}, use)
+	var fromTick bool  // hidden: the run crew tick starts (runOwnLiveChecks)
+	words, err := parseArgs(args, map[string]*string{"--starter": &starter},
+		map[string]*bool{"--with-agents": &withAgents, "--from-tick": &fromTick}, use)
 	if err != nil {
 		return err
 	}
@@ -63,6 +65,9 @@ func cmdDoctor(c *Crew, args []string) error {
 	}
 	if starter != "" {
 		return c.serveStarter(starter)
+	}
+	if fromTick {
+		return c.runOwnLiveChecks(c.liveChecks())
 	}
 	if withAgents {
 		return c.doctorWithAgents(c.liveChecks())

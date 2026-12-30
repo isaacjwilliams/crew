@@ -19,6 +19,11 @@ git init -q --bare "$SB/home.git" && git -C "$L" remote add origin "$SB/home.git
 export CREW_HOST=tower
 echo tower >"$L/host" && git -C "$L" add host && git -C "$L" commit -qm "host: tower" && git -C "$L" push -q
 echo crew-tick.timer >"$HOME/systemctl-enabled"
+# A tick starts no run of the live checks, whose calls would mix with the ones counted here: its
+# record, a liveRecord in cmd/crew/live_record.go, says that the last one on these versions started in 2099.
+mkdir -p "$HOME/.local/share/agent-crew"
+jq -n --arg claude "$(claude --version | cut -d ' ' -f 1)" --arg crew "$(<"$L/VERSION")" \
+  '{Started: "2099-01-01T00:00:00Z", StartedOn: {Claude: $claude, Crew: $crew}}' >"$HOME/.local/share/agent-crew/live-checks.json"
 # Waits up to 5 seconds for origin to have every commit the home has. It reads the home's main, not
 # HEAD: a rebase checks out origin's main first, so HEAD matches it for a moment with nothing pushed.
 # When the wait runs out, it says whether a push is still running, and what the pushes logged.

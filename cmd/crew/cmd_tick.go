@@ -3,7 +3,8 @@ package main
 // crew tick is one pass over every project, or over one with --project, doing
 // what needs no decision: sync with GitHub, record new PR comments, red CI and
 // conflicts on PRs handed to the user, send evidence that its repo doesn't have yet,
-// start the drivers of tasks with something to do (driver_due.go), clean up the tasks
+// run the live checks after Claude Code or crew changes version (live_tick.go), start
+// the drivers of tasks with something to do (driver_due.go), clean up the tasks
 // that delivered (merged, or a spike done), pass goal leads their input and close
 // finished goals. Last, it dispatches the ready tasks of running goals, highest priority
 // first, and those outside a goal whose go-ahead is met. It sends nothing to a task's
@@ -13,10 +14,10 @@ package main
 // keeps them as news for the leads (news.go), all but a driver's start.
 //
 // Every step is a crew command run as a process of its own, so one that refuses
-// skips that step and not the rest. A tick waits for each but two: a driver, which can
-// run for hours, and a push of evidence, whose repo may never answer. The stand-down and
-// the lease check are gates, not steps: they decide whether the tick does anything, so
-// they run here.
+// skips that step and not the rest. A tick waits for each but three: a driver, which can
+// run for hours, a push of evidence, whose repo may never answer, and a run of the live
+// checks, which takes minutes. The stand-down and the lease check are gates, not steps:
+// they decide whether the tick does anything, so they run here.
 
 import (
 	"cmp"
@@ -40,7 +41,9 @@ func init() {
 		text: `Do what needs no decision, across all projects
 (or one): sync, record new PR comments (each PR's
 are read at least hourly), red CI and conflicts,
-send evidence its repo doesn't have yet, start the
+send evidence its repo doesn't have yet, run
+doctor's checks of Claude Code after it or crew
+changes version (logs/live-checks.log), start the
 drivers of tasks with a step to take, clean up
 merged tasks and done spikes, send goal leads
 what's new, close finished goals, dispatch
@@ -117,6 +120,7 @@ func cmdTick(c *Crew, args []string) error {
 	// scoped tick: it only rebuilds the home's own mcp files.
 	c.step(nil, "mcp", "sync")
 	c.tickEvidence(scope)
+	c.tickLiveChecks()
 	c.tickProjects(scope, noGitHub == nil, news)
 	news.save()
 	c.tellAllOwedNews()

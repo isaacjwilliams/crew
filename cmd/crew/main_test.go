@@ -162,8 +162,21 @@ func stepDoes(t *testing.T, script string) {
 
 // recordSteps has the steps crew runs from now on recorded rather than run
 // (runAsStep). The function it returns gives back the steps run so far, each
-// its arguments joined by spaces.
+// its arguments joined by spaces. It leaves out a run of the live checks, which a
+// test's first tick starts, since the test's machine has none on record.
 func recordSteps(t *testing.T) func() []string {
+	t.Helper()
+	steps := recordEveryStep(t)
+	return func() []string {
+		return slices.DeleteFunc(steps(), func(s string) bool { return s == liveRunStep })
+	}
+}
+
+// liveRunStep is the step with which crew tick starts a run of the live checks.
+const liveRunStep = "doctor --from-tick"
+
+// recordEveryStep is recordSteps with the runs of the live checks too.
+func recordEveryStep(t *testing.T) func() []string {
 	t.Helper()
 	steps := filepath.Join(t.TempDir(), "steps")
 	t.Setenv("CREW_TEST_STEPS", steps)

@@ -74,7 +74,7 @@ func TestLeadsHearOnceWhyAMoveToTheBaseWaits(t *testing.T) {
 	tick("with the sessions listed again", why, "")
 	f.fakes.change(func() {
 		for _, cmd := range f.fakes.ran {
-			if strings.HasPrefix(cmd, "claude ") && !strings.HasPrefix(cmd, "claude agents") {
+			if strings.HasPrefix(cmd, "claude ") && !strings.HasPrefix(cmd, "claude agents") && cmd != "claude --version" {
 				t.Errorf("crew ran %s", cmd)
 			}
 		}

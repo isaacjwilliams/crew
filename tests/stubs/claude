@@ -29,8 +29,9 @@
 #   $HOME/claude-interrupt   if present, a bare `claude` sends the signal it names (INT or HUP)
 #                            to its process group, as Ctrl+C or a closed terminal does, and
 #                            exits as that signal would
-# It records LEAK CLAUDECODE if crew left that variable set, and LEAK LOCK FD <n> if
-# fd n is open on one of crew's .crew*.lock files.
+# It records LEAK CLAUDECODE if crew left that variable set for any call but --version,
+# which starts no session, and LEAK LOCK FD <n> if fd n is open on one of crew's
+# .crew*.lock files.
 # Like the real CLI, `--resume <session> --bg <prompt>` continues that session under
 # its own job ID. It starts a copy under a new session instead, and says so in a
 # `note:` line, if any other launch flag is passed (--agent, --settings, …) or the
@@ -54,7 +55,7 @@ echo "${CREW_PROJECT-unset} claude $*" >>"$HOME/claude-env.log"
 echo "${CREW_LEAD_FINGERPRINT-unset} claude $*" >>"$HOME/claude-fingerprint.log"
 echo "${CREW_LEAD_INSTRUCTIONS-unset}" >"$HOME/claude-instructions.last"
 echo "$PWD" >"$HOME/claude.cwd"
-[[ -n ${CLAUDECODE:-} ]] && echo "LEAK CLAUDECODE" >>"$HOME/claude-calls.log"
+[[ -n ${CLAUDECODE:-} && ${1:-} != --version ]] && echo "LEAK CLAUDECODE" >>"$HOME/claude-calls.log"
 # A background supervisor that inherited one of crew's locks would hold it forever.
 for fd in /proc/$$/fd/*; do
   [[ $(readlink "$fd" 2>/dev/null) == */.crew*.lock ]] && echo "LEAK LOCK FD ${fd##*/}" >>"$HOME/claude-calls.log"
