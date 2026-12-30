@@ -34,8 +34,9 @@ type returned struct {
 	asks    *resultQuestion // in place of next, for a result that has crew ask a question
 	prBody  string          // the new body its result gives the open PR, or "" for none
 	commits []worker.Commit // every commit its result names
-	// stepCheck is the step's own check of the result, nil when it has none or crew
-	// can't read the return. Its records are the task's, with this call's end as
+	// stepCheck is the step's own check of the result, or of the question where the step
+	// limits those (readShortened). It's nil when the step has none or crew can't read
+	// the return. Its records are the task's, with this call's end as
 	// the last. Its error is every reason to refuse the return.
 	stepCheck func(d driver, records []Record) error
 	// work is the step's own work with the result, given the end of the call that

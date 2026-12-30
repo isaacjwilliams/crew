@@ -32,16 +32,20 @@ func (f evidenceFit) why() string {
 
 // evidenceFitIn is how the Evidence list of t's PR fits a body that also tells of
 // unread. The PR's text always counts as maxPRText at least, so a new text never makes
-// a list that fitted too long. A project whose PRs have no list always fits.
+// a list that fitted too long. Nor does the first text, which isn't on record until the
+// PR opens.
 func evidenceFitIn(p *Project, t Task, records []Record, unread unreadWork) evidenceFit {
-	body := recordedPRBody(records)
-	length := func(unread unreadWork, evidence []Record) int {
-		return utf8.RuneCountInString(body.whole(unread, p, t, evidence))
+	if p.FollowsRepoPRConventions() {
+		return evidenceFit{} // its PRs have no list
 	}
-	text, withUnread := length(unreadWork{}, nil), length(unread, nil)
+	body := recordedPRBody(records)
+	textLength := body.lengthWithoutEvidence(unreadWork{}, p, t)
+	withUnread := body.lengthWithoutEvidence(unread, p, t)
+	unreadLength := withUnread - textLength
+	wholeLength := utf8.RuneCountInString(body.whole(unread, p, t, records))
 	return evidenceFit{
-		length: length(unread, records) - withUnread,
-		room:   max(0, maxBodyLength-max(maxPRText, text)-(withUnread-text)),
+		length: wholeLength - withUnread,
+		room:   max(0, maxBodyLength-max(maxPRText, textLength)-unreadLength),
 	}
 }
 
@@ -76,8 +80,10 @@ func evidenceTold(p *Project, t Task) (string, error) {
 		if !e.Ran {
 			ran = "Its check wasn't run: it's left for the reviewer."
 		}
-		told = append(told, fmt.Sprintf("## %d. %s\n\n%s What's on record of it, in %d characters:\n\n<evidence criterion=\"%[1]d\">\n%[5]s\n</evidence>",
-			item.number, item.criterion, ran, utf8.RuneCountInString(e.Shows), e.Shows))
+		told = append(told,
+			fmt.Sprintf("## %d. %s", item.number, item.criterion),
+			fmt.Sprintf("%s What's on record of it, in %d characters:", ran, utf8.RuneCountInString(e.Shows)),
+			fmt.Sprintf("<evidence criterion=\"%d\">\n%s\n</evidence>", item.number, e.Shows))
 		if item.shows != e.Shows {
 			told = append(told, fmt.Sprintf("What the PR says instead, from an earlier call of this step:\n\n<shorter criterion=\"%d\">\n%s\n</shorter>", item.number, item.shows))
 		}
@@ -95,6 +101,8 @@ func readShortened(step worker.ShorteningEvidence) reading {
 	})
 	return func(b json.RawMessage) (returned, error) {
 		got, err := read(b)
+		// The step asks once. After the answer, a call has to do what it says, so crew
+		// refuses another question.
 		if got.question != "" {
 			got.stepCheck = func(_ driver, records []Record) error {
 				if leadHasAnswered(records) {
@@ -135,6 +143,10 @@ func checkShortened(d driver, records []Record, r worker.EvidenceShortened) erro
 	for _, item := range evidenceListed(d.task, records) {
 		listed[item.number] = item
 	}
+	// Any answer lets the call drop links and steps to try. crew doesn't decide from an
+	// answer's words, so it can't tell "drop it" from "keep it": the call is told to do
+	// what the answer says. The answer to crew's own question, after too many refusals,
+	// counts too. If it didn't, a call told to drop a link would be refused for that again.
 	mayDrop := leadHasAnswered(records)
 	given := map[int]bool{}
 	for _, e := range r.Evidence {
@@ -170,8 +182,8 @@ func checkShortened(d driver, records []Record, r worker.EvidenceShortened) erro
 }
 
 // checkShorter checks shows, the shorter text for the item's evidence. It has to keep
-// every link, and the steps of a check left for the reviewer, unless the lead has said
-// what to do without room for them (mayDrop).
+// every link, and the steps of a check left for the reviewer, unless the lead has
+// answered the step's question (mayDrop).
 func (item listedEvidence) checkShorter(shows string, mayDrop bool) error {
 	var errs []error
 	refuse := func(format string, args ...any) {
@@ -204,10 +216,13 @@ func (item listedEvidence) checkShorter(shows string, mayDrop bool) error {
 }
 
 // webAddress matches a web page's address, in a Markdown link or on its own, which
-// GitHub makes a link too.
+// GitHub makes a link too. It stops at whatever may end a link in Markdown. That cuts an
+// address with parentheses short, but linksIn cuts it the same way in both texts that
+// checkShorter compares.
 var webAddress = regexp.MustCompile("https?://[^\\s<>()\\[\\]\"|]+")
 
-// linksIn are the addresses text links to: those outside its code.
+// linksIn are the addresses text links to: those outside its code, without the
+// punctuation that ends a sentence or emphasis after them.
 func linksIn(text string) []string {
 	var links []string
 	for l, fenced := range markdownLines(text) {

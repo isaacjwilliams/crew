@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 )
 
 // newPRBody is what a refusal calls the new body a return gives.
@@ -71,7 +70,9 @@ func (d driver) checkNewBody(records []Record, text string) error {
 
 // maxPRText is how many characters of a PR's body crew lets the part without evidence
 // take: its text, and crew's own lines around it. The rest is the Evidence list's, so a
-// new text never leaves the list on record too long.
+// new text never leaves the list on record too long. Projects that follow their repo's own
+// PR conventions have no list, but the limit is theirs too: it's far more than a PR's text
+// needs, and one limit is simpler than two.
 const maxPRText = maxBodyLength / 4
 
 // checkPRBody refuses a body for t's PR that's longer than maxPRText, or that has an
@@ -83,7 +84,7 @@ func (p *Project) checkPRBody(name string, body *PRBody, t Task) error {
 	if !p.FollowsRepoPRConventions() && hasHeading(body.Text, evidenceHeading) {
 		errs = append(errs, fmt.Errorf("%s has an %s section of its own: leave it out, since crew hand-over adds the Evidence list from the recorded evidence", name, evidenceHeading))
 	}
-	if length := utf8.RuneCountInString(body.whole(unreadWork{}, p, t, nil)); length > maxPRText {
+	if length := body.lengthWithoutEvidence(unreadWork{}, p, t); length > maxPRText {
 		errs = append(errs, fmt.Errorf("%s is %d characters long with crew's own lines, and crew takes %d: shorten it", name, length, maxPRText))
 	}
 	return errors.Join(errs...)

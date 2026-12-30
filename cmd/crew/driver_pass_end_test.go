@@ -464,7 +464,8 @@ func TestAPassGitHubNeverTakesWordOfReachesTheLead(t *testing.T) {
 				c.breaks(f)
 				return claudeReports(found)
 			}, func() string {
-				// A fix would put the title in the PR's body too, as a commit no review read.
+				// Some cases give the finding a title too long for GitHub. The PR's body names
+				// what an unread commit fixed, so a fix would make the body too long as well.
 				return returning(withOutcomes(agrees(SeverityNitpick, OutcomeLeftForUser, leftForThem)))
 			}), "reviewing", "addressing-review")
 			news := f.leadNews("lead", "p", false, 10000)

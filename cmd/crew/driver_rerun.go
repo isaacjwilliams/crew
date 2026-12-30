@@ -120,9 +120,10 @@ func (d driver) askAtLimit(step worker.Caller, tried tries) error {
 	return nil
 }
 
-// stepsQuestion is the question text that a call of step asks. Evidence that can't be
-// made to fit the PR is the lead's to settle, and crew says first how much too long it
-// is. Any other question goes to whoever the task's worker reports to.
+// stepsQuestion is the question that asks text at step, for a call or for crew itself at
+// the step's limit. Evidence that can't be made to fit the PR is the lead's to settle, so
+// a question at ShorteningEvidence goes to them, and opens with how much too long it is.
+// Any other goes to whoever the task's worker reports to.
 func (d driver) stepsQuestion(step worker.Caller, text string) (Question, error) {
 	q := workersQuestion(d.task)
 	q.Text = text
@@ -134,8 +135,12 @@ func (d driver) stepsQuestion(step worker.Caller, text string) (Question, error)
 		return Question{}, err
 	}
 	fit, err := d.evidenceFit(records)
-	q.For, q.Text = leadOf(d.task), "crew can't put all the task's evidence on its PR: "+fit.why()+".\n\n"+text
-	return q, err
+	if err != nil {
+		return Question{}, err
+	}
+	q.For = leadOf(d.task)
+	q.Text = "crew can't put all the task's evidence on its PR: " + fit.why() + ".\n\n" + text
+	return q, nil
 }
 
 // The moves back into a step whose question was answered, and those into and out of a

@@ -153,9 +153,6 @@ var notRunWords = regexp.MustCompile(`(?i)\b(` +
 // someone named, which is any capitalized word.
 const someone = `(the user|the lead|you|(?-i:[A-Z])\w*)`
 
-// inlineCode is a code span, such as `go test ./...`.
-var inlineCode = regexp.MustCompile("`[^`]*`")
-
 // notRunSign is the first of the notRunWords in text's prose, or "". What's
 // in fenced blocks and code spans is output and commands, not what the worker
 // says about the check. The prose is read as single-spaced words, so a phrase

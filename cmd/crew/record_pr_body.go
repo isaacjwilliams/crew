@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // PRBody, a pr_body record, is the PR body its worker wrote. The driver records one as
@@ -115,6 +116,12 @@ func (b *PRBody) whole(unread unreadWork, p *Project, t Task, records []Record) 
 		body += "\n\n" + prEvidenceList(t, records)
 	}
 	return attributed(body)
+}
+
+// lengthWithoutEvidence is how many characters whole has with no item on its Evidence
+// list, whose heading still counts.
+func (b *PRBody) lengthWithoutEvidence(unread unreadWork, p *Project, t Task) int {
+	return utf8.RuneCountInString(b.whole(unread, p, t, nil))
 }
 
 // A listedEvidence is one item of the PR's Evidence list: a criterion of the brief, and
