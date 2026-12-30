@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -282,4 +283,44 @@ func TestFeedbackRecordsACommentTheReadBeforeLeftOut(t *testing.T) {
 	if _, err := h.run(t, "feedback", testTask); exitCode(err) != 3 {
 		t.Errorf("a third read, with nothing new, gave %v, want exit 3", err)
 	}
+}
+
+// crew tick paces its reads of an unchanged PR by when the last one was, so only
+// a read that was made, from where crew feedback itself starts, is noted.
+func TestFeedbackNotesWhenItReadAPRsComments(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newRoundsHistory(t)
+		read := func(wantExit int, args ...string) {
+			t.Helper()
+			time.Sleep(time.Minute)
+			said, err := h.run(t, append([]string{"feedback", testTask}, args...)...)
+			if exitCode(err) != wantExit {
+				t.Fatalf("crew feedback %v gave %v, want exit %d\n%s", args, err, wantExit, said)
+			}
+		}
+		noted := func(what string, want time.Time) {
+			t.Helper()
+			if got := h.commentsLastRead(h.task); !got.Equal(want) {
+				t.Errorf("after %s the last read is at %s, want %s", what, got, want)
+			}
+		}
+
+		read(3)
+		noted("a read that found nothing", time.Now())
+		h.fakes.gh.Comments = []fakeComment{userComment(1, "First.")}
+		read(0)
+		last := time.Now()
+		noted("a read that recorded a comment", last)
+
+		future := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+		read(3, "--since", future)
+		noted("a --since that found nothing", last)
+		h.fakes.gh.Comments = append(h.fakes.gh.Comments, userComment(2, "Second."))
+		read(0, "--since", "2000-01-01T00:00:00Z")
+		noted("a --since that found a comment", last)
+
+		h.fakes.gh.Down = true
+		read(1)
+		noted("a read that failed", last)
+	})
 }

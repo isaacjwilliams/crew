@@ -930,19 +930,3 @@ func TestTickReadsAgainAtOnceWhenAPRsCommentsCouldntBeRead(t *testing.T) {
 		}
 	})
 }
-
-// A --since of the user's may skip comments, so the read due still happens.
-func TestAReadSinceATimeGivenDoesntPutOffTicksRead(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		h := prReadOnce(t)
-		h.fakes.gh.Comments = append(h.fakes.gh.Comments, userComment(2, "Second."))
-		time.Sleep(commentsReadEvery)
-		h.run(t, "feedback", testTask, "--since", time.Now().UTC().Format("2006-01-02T15:04:05Z"))
-
-		h.tick(t)
-
-		if !hasComment(t, h, 2) {
-			t.Error("the tick didn't read the comments")
-		}
-	})
-}
