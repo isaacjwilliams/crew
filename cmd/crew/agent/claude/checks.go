@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 )
@@ -56,7 +57,7 @@ func Checks() []Check {
 	for _, c := range agent.Contract {
 		checks = append(checks, contractCheck(c))
 	}
-	return append(append(checks, ownChecks()...), sessionChecks()...)
+	return slices.Concat(checks, ownChecks(), sessionChecks())
 }
 
 // contractCheck is c, its calls run with only what their scratch directory

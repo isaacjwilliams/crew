@@ -10,6 +10,10 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 )
 
+// ConnectorsKeep is the name that keeps the claude.ai connectors, in a
+// project's KEEP_LOADED and here.
+const ConnectorsKeep = "claude.ai"
+
 const (
 	syncedPrefix    = "anthropic-skills:"
 	connectorPrefix = "claude.ai "
@@ -19,6 +23,7 @@ const (
 // what it loads is what Claude Code ships.
 const bare agent.Role = "bare"
 
+// bareOptions are scratchOnly's, for a call that leaves no transcript.
 func bareOptions() Options {
 	o := scratchOnly()
 	o.Unsaved = true
@@ -27,11 +32,10 @@ func bareOptions() Options {
 
 // LoadsOnlyWhatsKept checks that a call with options loads nothing of the
 // user's own but what keeps says it may, by the name of a skill, plugin or
-// server, a plugin's id, or "claude.ai" for the connectors. What Claude Code
-// ships passes too. A skill that has the name of one of the user's skills,
-// which yours lists, counts as the user's, whether or not Claude Code ships
-// one of that name. The caller names the check, which it may run for several
-// projects.
+// server, a plugin's id, or ConnectorsKeep. What Claude Code ships passes too.
+// A skill that has the name of one of the user's skills, which yours lists,
+// counts as the user's, whether or not Claude Code ships one of that name. The
+// caller names the check, which it may run for several projects.
 func LoadsOnlyWhatsKept(options Options, yours []string, keeps func(name string) bool) Check {
 	return Check{Options: options, Check: agent.Check{Run: func(ctx context.Context, impl agent.Implementation, dir string) error {
 		shipped, err := loadedBy(ctx, impl.New(), dir, bare)
@@ -100,7 +104,7 @@ func (l Line) notKept(shipped Line, yours []string, keeps func(name string) bool
 			extra = append(extra, "the MCP server "+s.Name)
 		}
 	}
-	if connectors && !keeps("claude.ai") {
+	if connectors && !keeps(ConnectorsKeep) {
 		extra = append(extra, "the claude.ai connectors")
 	}
 	return extra

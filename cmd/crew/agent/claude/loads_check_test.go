@@ -80,7 +80,7 @@ func TestAWorkersCallLoadsNothingCrewTurnedOff(t *testing.T) {
 // skill and the connectors need a claude.ai account, so no recording has them:
 // they're as a call of 2.1.354 on a real one listed them.
 func TestEachThingLeftOnFailsTheLoadsCheckUnlessItsKept(t *testing.T) {
-	const skills, plugins, servers = `"skills":\[`, `"plugins":\[`, `"mcp_servers":\[`
+	const skills, plugins, servers = `"skills":`, `"plugins":`, `"mcp_servers":`
 	for _, tc := range []struct {
 		name, list, loads string
 		keep, want        string
@@ -97,7 +97,7 @@ func TestEachThingLeftOnFailsTheLoadsCheckUnlessItsKept(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			yours := []string{"crew-own", "crew-synced"}
 			cc := loadsCase(yours).copied(t)
-			alter(t, filepath.Join(cc.dir, "2.output"), every("system", "init"), replace(tc.list, tc.list[:len(tc.list)-2]+"["+tc.loads))
+			alter(t, filepath.Join(cc.dir, "2.output"), every("system", "init"), replace(tc.list+`\[`, tc.list+"["+tc.loads))
 			err := cc.keeps(t, false)
 			if want := "the call loaded what should be off: " + tc.want; err == nil || !strings.HasSuffix(err.Error(), want) {
 				t.Errorf("got %v, want an error ending %q", err, want)

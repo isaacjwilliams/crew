@@ -58,7 +58,7 @@ var bundledSkills = map[string][]string{
 
 // connectorsKeep is the KEEP_LOADED name that keeps the claude.ai connectors.
 // crew can only turn them off all together: it has no list of them.
-const connectorsKeep = "claude.ai"
+const connectorsKeep = claudecode.ConnectorsKeep
 
 // launchSettings are the settings a session starts with, as JSON.
 type launchSettings struct {
@@ -88,6 +88,12 @@ type keepList struct {
 
 func (k keepList) has(name string) bool {
 	return slices.Contains(k.named, name) || slices.Contains(k.theirs, name)
+}
+
+// keeps is whether a session of role keeps what name names: as has does, or as a
+// skill the role uses.
+func (k keepList) keeps(role, name string) bool {
+	return k.has(name) || slices.Contains(bundledSkills[name], role)
 }
 
 // leanSettings is settings, the --settings of a session of role, with what
@@ -138,7 +144,7 @@ func turnOffUnused(settings *object, role string, keep keepList, yours yourSetup
 	slices.Sort(off)
 	skills := newObject()
 	for _, skill := range slices.Compact(off) {
-		if !keep.has(skill) && !slices.Contains(bundledSkills[skill], role) {
+		if !keep.keeps(role, skill) {
 			skills.set(skill, "off")
 		}
 	}
@@ -166,6 +172,17 @@ func turnOffUnused(settings *object, role string, keep keepList, yours yourSetup
 		lean.set("enableArtifact", false)
 	}
 	return addOnly(settings, lean).(*object)
+}
+
+// turnedOn is whether a worker's settings turn on what name names: a plugin by
+// its id, a skill, or the connectors. crew's own only turn things off, so the
+// project's worker-settings.json did.
+func turnedOn(settings *object, name string) bool {
+	if name == connectorsKeep {
+		return settings.vals["disableClaudeAiConnectors"] == false
+	}
+	skill, listed := settings.child("skillOverrides").get(name)
+	return settings.child("enabledPlugins").vals[name] == true || listed && skill != "off"
 }
 
 // yourSetup is what of your own Claude Code setup crew can turn off by name.

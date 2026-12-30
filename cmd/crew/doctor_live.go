@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -88,21 +87,10 @@ func (c *Crew) loadsCheck(p *Project) (claudecode.Check, error) {
 	settings.set("autoMemoryEnabled", false)
 	keep := c.keepLoaded(p)
 	keeps := func(name string) bool {
-		return keep.has(name) || slices.Contains(bundledSkills[name], "implementer") || turnedOn(settings, name)
+		return keep.keeps("implementer", name) || turnedOn(settings, name)
 	}
 	options := claudecode.Options{Settings: encodeJSON(settings, false), Unsaved: true}
 	return claudecode.LoadsOnlyWhatsKept(options, readYourSetup().skills, keeps), nil
-}
-
-// turnedOn is whether a worker's settings turn on what name names: a plugin by
-// its id, a skill, or the connectors. crew's own only turn things off, so the
-// project's worker-settings.json did.
-func turnedOn(settings *object, name string) bool {
-	if name == connectorsKeep {
-		return settings.vals["disableClaudeAiConnectors"] == false
-	}
-	skill, listed := settings.child("skillOverrides").get(name)
-	return settings.child("enabledPlugins").vals[name] == true || listed && skill != "off"
 }
 
 // starterCommand is the command for the process that starts a call for the

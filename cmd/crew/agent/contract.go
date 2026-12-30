@@ -1150,7 +1150,7 @@ func Answer(ctx context.Context, a Agent, dir string, steps ...string) (string, 
 // has begun, and returns the file with its output so far. It's for a check of
 // what an agent says it loaded, which needs nothing from the model.
 func Began(ctx context.Context, a Agent, dir string, role Role) (output string, err error) {
-	spec := specIn(dir, answerSchema, "- Return, as the answer, just the word ok.")
+	spec := specIn(dir, answerSchema, answers("ok"))
 	spec.Role = role
 	r, err := start(a, spec)
 	if err != nil {
