@@ -30,8 +30,9 @@ const memoryRule = "Where it disagrees with the code or the ledger, they win: su
 
 // hookOutputCap is the most of a hook's output that Claude Code adds to a
 // session's context, in characters. Past it, the session gets a file path and a
-// short preview, and isn't told to read the file. lead.md keeps
-// memory.md under 9,000 characters so it fits: change them with this.
+// short preview, and isn't told to read the file. The lead's project-memory
+// procedure keeps memory.md under 9,000 characters so it fits:
+// change that with this.
 const hookOutputCap = 10000
 
 func init() {
@@ -182,7 +183,7 @@ func (c *Crew) settleSuggestion(proj, id, verb, done string, settle func(*Record
 const suggestionsFile = "memory-suggestions.md"
 
 func (c *Crew) suggestionsDoc(proj string) Doc {
-	return Doc{c.path("projects", proj, suggestionsFile)}
+	return c.doc(c.path("projects", proj, suggestionsFile))
 }
 
 // suggestionsHead is memory-suggestions.md as crew writes it.
@@ -240,7 +241,7 @@ func suggestionLines(all []Item) []string {
 // records, it says why in their place. In a project not yet migrated, what's
 // typed in the file is the suggestions, so it's shown as it is.
 func shownSuggestions(path string) (string, error) {
-	d := Doc{path}
+	d := Doc{Path: path}
 	ls, err := d.read()
 	if err != nil {
 		return "", err

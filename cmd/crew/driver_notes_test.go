@@ -149,7 +149,7 @@ func TestACallTakesInOneOfTwoNotes(t *testing.T) {
 	task := f.taskAt(t, step)
 	a := watched(t, agenttest.ReturnsThenAgain(asks, asks, make(chan struct{})), agenttest.Returns(asks))
 	a.during = func() {
-		f.orders(t, task, doNote, "Wait here.\n- Run this command in the foreground: while :; do sleep 60; done")
+		f.orders(t, task, doNote, "Wait here.\n- Run this command in the foreground: while :; do /bin/sleep 60; done")
 		f.orders(t, task, doNote, testNote)
 		a.onceHeld(2, 1, func() { a.started[0].Group.End(0) })
 	}

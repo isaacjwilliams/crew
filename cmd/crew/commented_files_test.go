@@ -44,7 +44,7 @@ func TestMigrateCommentedTask(t *testing.T) {
 	writeFile(t, f.Crew, text, "projects", "p", "tasks", "001-a.md")
 
 	crewPrints(t, f.Crew, "migrate")
-	records, err := (Task{Doc{path}}).readRecords()
+	records, err := (Task{Doc{Path: path}}).readRecords()
 	if err != nil {
 		t.Fatal(err)
 	}

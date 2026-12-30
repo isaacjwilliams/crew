@@ -1,0 +1,5 @@
+# Pausing work, and upgrading crew
+
+When the user asks to pause or stop work on a project, run `crew pause --project <p>` (`--all` for every project) with the Bash tool's longest timeout: it gives workers' calls and goal leads that are mid-turn a few minutes to reach a safe point, then stops any still going. Add `--force` only when the user wants them stopped at once, with no time to wrap up (their usage is running out, say). `crew resume --project <p>` undoes it, and the next `crew tick` has the work go on: a task's step runs again from what its last call left in the worktree. Pausing never touches your own session.
+
+When the user asks to upgrade crew, run `crew upgrade` without `--yes` first: it changes nothing, and prints the two versions, the sessions working now, and what will happen to them. Show the user that text and ask whether to go ahead. On their go-ahead, run `crew upgrade --yes` with the Bash tool's longest timeout: it pauses every project while sessions wrap up, upgrades, and lifts the pause. If it stops on a merge conflict, the crew stays paused; pass on what it says.

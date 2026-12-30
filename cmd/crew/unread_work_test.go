@@ -69,7 +69,7 @@ func (s noteSetting) wantNote(t *testing.T, f testCrew, task Task, wt gitRepo, w
 			notes["summary"] = append(notes["summary"], m[1])
 		}
 	}
-	if news := f.leadNews("lead", "p", false, 10000); strings.Contains(news, "No automated review has read") {
+	if news := f.leadNews("lead", "p", "", false, 10000); strings.Contains(news, "No automated review has read") {
 		heard := news
 		if holdsNote(news, want) {
 			heard = want

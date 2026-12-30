@@ -455,7 +455,7 @@ func TestEachRoleKeepsWhatItsInstructionsUse(t *testing.T) {
 	fakeYourSetup(t)
 	settingsFile := map[string]string{"lead": "lead/.claude/settings.json", "goal-lead": "lead/.claude/settings.json", "implementer": "config/worker-settings.json"}
 	for role, uses := range roleUses {
-		list := Doc{filepath.Join("../../agents", role+".md")}.Get("disallowedTools")
+		list := Doc{Path: filepath.Join("../../agents", role+".md")}.Get("disallowedTools")
 		if list == "" {
 			t.Fatalf("agents/%s.md has no disallowedTools", role)
 		}

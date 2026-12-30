@@ -47,7 +47,7 @@ func snapshot(t *testing.T, proposals ...Proposal) map[string]string {
 func unchanged(t *testing.T, before map[string]string) {
 	t.Helper()
 	for path, was := range before {
-		if now := contents(t, Doc{path}); now != was {
+		if now := contents(t, Doc{Path: path}); now != was {
 			t.Errorf("%s changed:\n%s\nwas:\n%s", filepath.Base(path), now, was)
 		}
 	}
@@ -63,7 +63,7 @@ func TestPromoteTakesUpACleanupsNits(t *testing.T) {
 
 	out := crewPrints(t, f.Crew, "promote", cleanup.ID())
 
-	task := Task{Doc{f.path("projects", "p", "tasks", "001-2026-12-01-cleanup.md")}}
+	task := Task{Doc{Path: f.path("projects", "p", "tasks", "001-2026-12-01-cleanup.md")}}
 	if want := "Took up its nits: 2026-11-30-a.\n" +
 		"Left as they were: 2026-11-30-d (rejected).\n" + task.Path; out != want {
 		t.Errorf("crew promote printed:\n%s\nwant:\n%s", out, want)

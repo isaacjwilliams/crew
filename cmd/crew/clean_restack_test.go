@@ -60,7 +60,7 @@ func handedOverOnAParent(t *testing.T) (testCrew, Task, string) {
 	f := testCrewIn(t, dir)
 	f.readSettings(t)
 	f.fakes.gh.PRs = []fakePR{*startingStack.pr}
-	return f, Task{Doc{f.path("projects", "p", "tasks", testTask+".md")}}, startingStack.pr.Body
+	return f, Task{Doc{Path: f.path("projects", "p", "tasks", testTask+".md")}}, startingStack.pr.Body
 }
 
 // startingStack is what handedOverOnAParent starts each test with: the files
@@ -119,7 +119,7 @@ func makeHandedOver(t *testing.T, dir string) fakePR {
 
 // parent is handedOverOnAParent's parent task.
 func (f testCrew) parent() Task {
-	return Task{Doc{f.path("projects", "p", "tasks", parentTask+".md")}}
+	return Task{Doc{Path: f.path("projects", "p", "tasks", parentTask+".md")}}
 }
 
 // A parentMove is a way a parent moves that a clean restack follows: move moves

@@ -3,6 +3,7 @@ package proc
 import (
 	"errors"
 	"os/exec"
+	"slices"
 	"syscall"
 	_ "unsafe" // for go:linkname
 )
@@ -62,7 +63,28 @@ func ps() (map[int]process, error) {
 	return procs, nil
 }
 
-// procargs reads a process's kern.procargs2 (callIn says what it holds) into
+// WithEnv is the processes that have entry, a NAME=value, in their environment.
+// One it can't read, another user's say, is left out.
+func WithEnv(entry string) ([]int, error) {
+	procs, err := ps()
+	if err != nil {
+		return nil, err
+	}
+	argmax, err := syscall.SysctlUint32("kern.argmax")
+	if err != nil {
+		return nil, err
+	}
+	read := procargs(make([]byte, argmax))
+	var pids []int
+	for pid := range procs {
+		if args, err := read(pid); err == nil && slices.Contains(environment(args), entry) {
+			pids = append(pids, pid)
+		}
+	}
+	return pids, nil
+}
+
+// procargs reads a process's kern.procargs2 (environment says what it holds) into
 // buf, which must hold kern.argmax bytes.
 func procargs(buf []byte) func(pid int) ([]byte, error) {
 	return func(pid int) ([]byte, error) {

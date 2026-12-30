@@ -15,29 +15,28 @@ import (
 	claudecode "github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
 )
 
-// A session's turn has ended when its transcript, found under
-// CLAUDE_CONFIG_DIR, ends with a turn_duration entry; a prompt or a reply after
-// it means the next turn is running.
+// A session's turn has ended when its transcript ends with a turn_duration entry;
+// a prompt or a reply after it means the next turn is running.
 func TestTurnEndedReadsTheSessionTranscript(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("CLAUDE_CONFIG_DIR", dir)
-	transcript := filepath.Join(dir, "projects", "-home-me-work", "s1.jsonl")
-	os.MkdirAll(filepath.Dir(transcript), 0o755)
+	transcript := filepath.Join(t.TempDir(), "s1.jsonl")
 	ended := `{"type":"assistant"}` + "\n" + `{"type":"system","subtype":"turn_duration"}` + "\n\n"
+	long := strings.Repeat("x", 300<<10) // more than crew reads at once
 	for _, c := range []struct {
 		name, transcript string
 		want             bool
 	}{
 		{"turn_duration last", ended, true},
+		{"a long entry after it, of neither", ended + `{"type":"attachment","text":"` + long + `"}` + "\n", true},
+		{"a long prompt after it", ended + `{"type":"user","text":"` + long + `"}` + "\n", false},
 		{"a prompt after it", ended + `{"type":"user"}` + "\n", false},
 		{"a reply with no turn_duration", `{"type":"assistant"}` + "\n", false},
 	} {
 		os.WriteFile(transcript, []byte(c.transcript), 0o644)
-		if got := turnEnded("s1"); got != c.want {
+		if got := turnEnded(transcript); got != c.want {
 			t.Errorf("%s: turnEnded = %v; want %v", c.name, got, c.want)
 		}
 	}
-	if turnEnded("no-such-session") {
+	if turnEnded("") {
 		t.Error("turnEnded is true for a session with no transcript")
 	}
 }
@@ -102,13 +101,14 @@ func inALeadsSession(t *testing.T) {
 	t.Setenv("CLAUDECODE", "1")
 	t.Setenv("CREW_PROJECT", "p")
 	t.Setenv("CREW_LEAD_FINGERPRINT", "started")
+	t.Setenv("CREW_LEAD_INSTRUCTIONS", "started")
 }
 
 // checkClaudesEnv fails t unless env is crew's own without what a lead's
 // session sets for itself, and with c's bin/ first on PATH. env may hold more.
 func checkClaudesEnv(t *testing.T, c *Crew, env []string) {
 	t.Helper()
-	dropped := []string{"CLAUDECODE", "CREW_PROJECT", "CREW_LEAD_FINGERPRINT"}
+	dropped := []string{"CLAUDECODE", "CREW_PROJECT", "CREW_LEAD_FINGERPRINT", "CREW_LEAD_INSTRUCTIONS"}
 	for _, e := range env {
 		if name, _, _ := strings.Cut(e, "="); slices.Contains(dropped, name) {
 			t.Errorf("claude's environment holds %s, want it dropped", e)
@@ -344,12 +344,12 @@ func TestBackgroundCommandsNamesTheOnesStillRunning(t *testing.T) {
 		{"a notice of its own with no status", server + checks + queued(`<task-id>b1</task-id>`) + turnEnd, nil},
 	} {
 		os.WriteFile(path, []byte(c.transcript), 0o644)
-		if got := readBackground(path); !slices.Equal(labelsOf(got), c.want) {
+		if got, _ := readBackground(path); !slices.Equal(labelsOf(got), c.want) {
 			t.Errorf("%s: readBackground = %+v; want %q", c.name, got, c.want)
 		}
 	}
-	if got := readBackground(filepath.Join(dir, "none.jsonl")); len(got) > 0 {
-		t.Errorf("with no transcript: readBackground = %+v; want nothing", got)
+	if got, err := readBackground(filepath.Join(dir, "none.jsonl")); len(got) > 0 || err == nil {
+		t.Errorf("with no transcript: readBackground = %+v, %v; want nothing, and why it couldn't read one", got, err)
 	}
 }
 
@@ -360,7 +360,7 @@ func TestBackgroundCommandsKeepTheDescriptionAndTheCommandApart(t *testing.T) {
 	os.WriteFile(path, []byte(background("b1", "Serve the app")+undescribed("b2", "npm run dev")+reviewLaunched+turnEnd), 0o644)
 	want := []backgroundPiece{{description: "Serve the app", command: "bin/b1"}, {command: "npm run dev"},
 		{description: "Pre-PR readability review"}}
-	if got := readBackground(path); !slices.Equal(got, want) {
+	if got, _ := readBackground(path); !slices.Equal(got, want) {
 		t.Errorf("readBackground names %+v, want %+v", got, want)
 	}
 }
@@ -505,7 +505,7 @@ func TestReadBackgroundFollowsBackgroundSubagents(t *testing.T) {
 		{"a notice of a subagent it didn't launch", unknownNotice("completed", `Agent \"Pre-PR readability review\" handed back`) + turnEnd, nil},
 	} {
 		os.WriteFile(path, []byte(c.transcript), 0o644)
-		if got := readBackground(path); !slices.Equal(labelsOf(got), c.want) {
+		if got, _ := readBackground(path); !slices.Equal(labelsOf(got), c.want) {
 			t.Errorf("%s: readBackground = %+v; want %q", c.name, got, c.want)
 		}
 	}
@@ -573,21 +573,28 @@ func TestAgentsReadEachFieldOnItsOwn(t *testing.T) {
 	}
 }
 
-func TestAgentFilesAreTheAgentsOwnAndEverySubagents(t *testing.T) {
+func TestAgentFilesAreTheAgentsOwnEverySubagentsAndItsProcedures(t *testing.T) {
 	c := &Crew{Home: t.TempDir()}
 	os.Mkdir(c.path("agents"), 0o755)
 	for _, a := range []string{"lead", "goal-lead", "implementer", "gardener", "reviewer", "casual-observer"} {
 		os.WriteFile(c.path("agents", a+".md"), []byte(a), 0o644)
 	}
+	writeFile(t, c, "# Goals", "procedures/goals.md")
+	writeFile(t, c, "# Splitting", "procedures/shared/splitting.md")
 	t.Setenv("HOME", t.TempDir())
 	installed := installedAgents()
 	want := []string{installed + "/implementer.md", installed + "/casual-observer.md", installed + "/reviewer.md"}
 	if got := c.agentFiles("implementer"); !slices.Equal(got, want) {
 		t.Errorf("agentFiles(implementer) = %v, want %v", got, want)
 	}
-	want = []string{installed + "/goal-lead.md", installed + "/lead.md", installed + "/casual-observer.md", installed + "/reviewer.md"}
+	shared := c.path("procedures/shared/splitting.md")
+	want = []string{installed + "/goal-lead.md", installed + "/casual-observer.md", installed + "/reviewer.md", shared}
 	if got := c.agentFiles("goal-lead"); !slices.Equal(got, want) {
-		t.Errorf("agentFiles(goal-lead) = %v, want %v: a goal lead follows the lead's intake", got, want)
+		t.Errorf("agentFiles(goal-lead) = %v, want %v", got, want)
+	}
+	want = []string{installed + "/lead.md", installed + "/casual-observer.md", installed + "/reviewer.md", shared, c.path("procedures/goals.md")}
+	if got := c.agentFiles("lead"); !slices.Equal(got, want) {
+		t.Errorf("agentFiles(lead) = %v, want %v", got, want)
 	}
 }
 
