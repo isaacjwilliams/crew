@@ -69,10 +69,10 @@ func (c *Crew) liveChecks() []liveCheck {
 	return checks
 }
 
-// loadsCheck checks a call with the settings p's workers start with, but for
-// two things. No hook runs, since hooks act outside the check's scratch
-// directory. And Claude Code makes no memory folder for that directory. The
-// call isn't given the project's servers either, so none of them starts.
+// loadsCheck checks a call with the settings p's workers start with, except:
+//   - hooks are off, since they act outside the check's scratch directory;
+//   - auto memory is off, so that no memory folder is made for that directory;
+//   - the project's MCP servers aren't passed, so that none of them starts.
 func (c *Crew) loadsCheck(p *Project) (claudecode.Check, error) {
 	launch, err := c.workerSettings(p)
 	if err != nil {
@@ -86,9 +86,7 @@ func (c *Crew) loadsCheck(p *Project) (claudecode.Check, error) {
 	settings.set("disableAllHooks", true)
 	settings.set("autoMemoryEnabled", false)
 	keep := c.keepLoaded(p)
-	keeps := func(name string) bool {
-		return keep.keeps("implementer", name) || turnedOn(settings, name)
-	}
+	keeps := func(name string) bool { return keep.workerKeeps(settings, name) }
 	options := claudecode.Options{Settings: encodeJSON(settings, false), Unsaved: true}
 	return claudecode.LoadsOnlyWhatsKept(options, readYourSetup().skills, keeps), nil
 }

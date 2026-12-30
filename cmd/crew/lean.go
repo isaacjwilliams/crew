@@ -90,10 +90,18 @@ func (k keepList) has(name string) bool {
 	return slices.Contains(k.named, name) || slices.Contains(k.theirs, name)
 }
 
-// keeps is whether a session of role keeps what name names: as has does, or as a
-// skill the role uses.
-func (k keepList) keeps(role, name string) bool {
+// keepsSkill is whether a session of role keeps the skill called name: k names
+// it, or the role uses it.
+func (k keepList) keepsSkill(role, name string) bool {
 	return k.has(name) || slices.Contains(bundledSkills[name], role)
+}
+
+// workerKeeps is whether a worker started with settings keeps what name names of
+// yours: a skill, a plugin, an MCP server or the connectors (connectorsKeep).
+// It keeps what a worker's session isn't told to turn off (turnOffUnused), and
+// what settings turn on.
+func (k keepList) workerKeeps(settings *object, name string) bool {
+	return k.keepsSkill("implementer", name) || turnsOn(settings, name)
 }
 
 // leanSettings is settings, the --settings of a session of role, with what
@@ -144,7 +152,7 @@ func turnOffUnused(settings *object, role string, keep keepList, yours yourSetup
 	slices.Sort(off)
 	skills := newObject()
 	for _, skill := range slices.Compact(off) {
-		if !keep.keeps(role, skill) {
+		if !keep.keepsSkill(role, skill) {
 			skills.set(skill, "off")
 		}
 	}
@@ -174,15 +182,22 @@ func turnOffUnused(settings *object, role string, keep keepList, yours yourSetup
 	return addOnly(settings, lean).(*object)
 }
 
-// turnedOn is whether a worker's settings turn on what name names: a plugin by
+// turnsOn is whether a worker's settings turn on what name names: a plugin by
 // its id, a skill, or the connectors. crew's own only turn things off, so the
 // project's worker-settings.json did.
-func turnedOn(settings *object, name string) bool {
+func turnsOn(settings *object, name string) bool {
 	if name == connectorsKeep {
 		return settings.vals["disableClaudeAiConnectors"] == false
 	}
-	skill, listed := settings.child("skillOverrides").get(name)
-	return settings.child("enabledPlugins").vals[name] == true || listed && skill != "off"
+	if plugins, ok := settings.vals["enabledPlugins"].(*object); ok && plugins.vals[name] == true {
+		return true
+	}
+	skills, ok := settings.vals["skillOverrides"].(*object)
+	if !ok {
+		return false
+	}
+	override, listed := skills.get(name)
+	return listed && override != "off"
 }
 
 // yourSetup is what of your own Claude Code setup crew can turn off by name.
