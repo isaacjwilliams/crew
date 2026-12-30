@@ -483,3 +483,31 @@ func TestAReasonWithNoStepsToTryMayBeShortened(t *testing.T) {
 	item := listedEvidence{number: 1, record: Record{Payload: &CriterionEvidence{Criterion: 1, Shows: "It needs a browser, which this machine lacks."}}}
 	wantRefusal(t, item.checkShorter("It needs a browser.", false))
 }
+
+// A link's destination counts whole. Only an address on its own leaves out the
+// punctuation around it.
+func TestLinksIn(t *testing.T) {
+	for text, want := range map[string][]string{
+		"[Report](https://example.com/report(v1).html).":                          {"https://example.com/report(v1).html"},
+		"[Report](https://example.com/a((b))_c) and [more](https://example.com/)": {"https://example.com/a((b))_c", "https://example.com/"},
+		"[Proof](https://example.com/proof_)":                                     {"https://example.com/proof_"},
+		`[Proof](https://example.com/proof. "Its title")`:                         {"https://example.com/proof."},
+		"[Proof](<https://example.com/my proof)>)":                                {"https://example.com/my proof)"},
+		"[Hosts](https://example.com/?ids[]=1|2)":                                 {"https://example.com/?ids[]=1|2"},
+		"[proof]: https://example.com/proof_":                                     {"https://example.com/proof_"},
+		"<https://example.com/proof_>":                                            {"https://example.com/proof_"},
+		`<img src="https://example.com/proof_">`:                                  {"https://example.com/proof_"},
+		"[![Shot](https://example.com/1.png)](https://example.com/shots)":         {"https://example.com/1.png", "https://example.com/shots"},
+		"[https://example.com/a](https://example.com/b)":                          {"https://example.com/a", "https://example.com/b"},
+		"See https://example.com/report(v1).html, then https://example.com/x_y_.": {"https://example.com/report(v1).html", "https://example.com/x_y"},
+		"**https://example.com/a** (or https://example.com/b(1)).":                {"https://example.com/a", "https://example.com/b(1)"},
+		"[https://example.com/a] is \"https://example.com/b\"":                    {"https://example.com/a", "https://example.com/b"},
+		"|https://example.com/a|https://example.com/b|":                           {"https://example.com/a", "https://example.com/b"},
+		"https://example.com/?ids[]=1":                                            {"https://example.com/?ids[]=1"},
+		"`https://example.com/a`\n```\nhttps://example.com/b\n```":                nil,
+	} {
+		if got := linksIn(text); !slices.Equal(got, want) {
+			t.Errorf("linksIn(%q) = %q, want %q", text, got, want)
+		}
+	}
+}

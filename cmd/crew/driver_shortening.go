@@ -225,25 +225,79 @@ func (item listedEvidence) checkShorter(shows string, mayDrop bool) error {
 	return errors.Join(errs...)
 }
 
-// webAddress matches a web page's address, in a Markdown link or on its own, which
-// GitHub makes a link too. It stops at whatever may end a link in Markdown. That cuts an
-// address with parentheses short, but linksIn cuts it the same way in both texts that
-// checkShorter compares.
-var webAddress = regexp.MustCompile("https?://[^\\s<>()\\[\\]\"|]+")
+// webAddress finds where a web page's address starts, with what marks it as a link's
+// whole destination, if anything does: Markdown's ](, a link definition's ]:, angle
+// brackets, or an HTML attribute's quote. GitHub links to an address on its own too.
+var webAddress = regexp.MustCompile(`(\]\(\s*|\]:\s*|<|=")?(https?://)`)
 
-// linksIn are the addresses text links to: those outside its code, without the
-// punctuation that ends a sentence or emphasis after them.
+// linksIn are the addresses text links to, outside its code.
 func linksIn(text string) []string {
 	var links []string
 	for l, fenced := range markdownLines(text) {
 		if fenced {
 			continue
 		}
-		for _, address := range webAddress.FindAllString(inlineCode.ReplaceAllString(l, ""), -1) {
-			links = append(links, strings.TrimRight(address, ".,;:!?*_'"))
+		l = inlineCode.ReplaceAllString(l, "")
+		for at := webAddress.FindStringSubmatchIndex(l); at != nil; at = webAddress.FindStringSubmatchIndex(l) {
+			mark, rest := strings.TrimSpace(l[at[0]:at[4]]), l[at[4]:]
+			address := addressAfter(mark, rest)
+			links, l = append(links, address), rest[len(address):]
 		}
 	}
 	return links
+}
+
+// addressAfter is the address that text starts with, given the mark that webAddress
+// found before it. A marked address ends where its mark says, and every character of it
+// counts. One on its own ends at a character no address holds, or where the text of a
+// Markdown link does, and leaves out the punctuation around it, as on GitHub.
+func addressAfter(mark, text string) string {
+	upTo := func(ends string) string {
+		if i := strings.IndexAny(text, ends); i >= 0 {
+			return text[:i]
+		}
+		return text
+	}
+	switch mark {
+	case "](":
+		return beforeClosing(upTo(" \t"))
+	case "]:":
+		return upTo(" \t")
+	case "<":
+		return upTo(">")
+	case `="`:
+		return upTo(`"`)
+	}
+	address, _, _ := strings.Cut(upTo(" \t<>\"|"), "](")
+	for {
+		trimmed := strings.TrimRight(address, ".,;:!?*_~'")
+		for _, pair := range []string{"()", "[]"} {
+			if strings.HasSuffix(trimmed, pair[1:]) && strings.Count(trimmed, pair[1:]) > strings.Count(trimmed, pair[:1]) {
+				trimmed = trimmed[:len(trimmed)-1]
+			}
+		}
+		if trimmed == address {
+			return address
+		}
+		address = trimmed
+	}
+}
+
+// beforeClosing is text up to the first closing parenthesis that it doesn't open.
+func beforeClosing(text string) string {
+	open := 0
+	for i, c := range text {
+		switch c {
+		case '(':
+			open++
+		case ')':
+			if open == 0 {
+				return text[:i]
+			}
+			open--
+		}
+	}
+	return text
 }
 
 // toTry is what evidence of a check that didn't run puts before the steps it leaves
