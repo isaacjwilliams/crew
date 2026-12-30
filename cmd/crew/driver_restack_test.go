@@ -692,6 +692,14 @@ func TestARetargetLeavesThePRUntilItsBranchIsOnTheBase(t *testing.T) {
 	f.wantUntouched(t, task, before)
 }
 
+// A restack leaves alone a PR that already targets the branch's base.
+func TestARestackLeavesAPRAlreadyOnItsBaseAlone(t *testing.T) {
+	f, task := baseCheckedTask(t, true)
+	parentGetsCommits(t, f)
+	f.fakes.gh.NoEdits = true // an edit would hold the restack up
+	f.followed(t, task, worker.Restacking{}, "Clean")
+}
+
 // A parent abandoned once the task is at a restack leaves the branch nowhere to
 // go: crew leaves it as it was, and the hand-over asks the lead for a new base.
 func TestARestackWhoseParentIsAbandonedAsksTheLead(t *testing.T) {
