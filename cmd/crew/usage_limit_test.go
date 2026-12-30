@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -231,6 +233,18 @@ func TestAnUnreadableRecordsFileHoldsAProjectOnlyWhenItNamesAUsageLimit(t *testi
 	garble(t, task, "usage_limited, but no record")
 	if err := f.heldByLimit("p"); err == nil || !strings.HasPrefix(err.Error(), cantTell) {
 		t.Errorf("the project is held by %v, want %s…", err, cantTell)
+	}
+}
+
+// A records file crew can't open may name a usage limit, so it holds its project's
+// calls back.
+func TestARecordsFileCrewCantOpenHoldsItsProject(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := reportTask(t, f.Crew, "p", "002-second", false)
+	garble(t, task, "no record")
+	makeUnreadable(t, task.RecordsPath())
+	if err := f.heldByLimit("p"); !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("the project is held by %v, want %v", err, fs.ErrPermission)
 	}
 }
 
