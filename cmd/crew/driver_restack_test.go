@@ -373,6 +373,31 @@ func TestARestackACallSettledEndsWhereACleanOneDoes(t *testing.T) {
 	}
 }
 
+// A restack whose push origin refuses follows a parent that moves again before a
+// push goes through: once origin takes it, the branch is on where the parent is
+// then, with only the task's own commits.
+func TestARestackWhosePushIsRefusedFollowsAParentThatMovesAgain(t *testing.T) {
+	for _, m := range []parentMove{parentMoves[0], parentMoves[2]} { // new commits, a rebase
+		t.Run(m.name, func(t *testing.T) {
+			f, task := baseCheckedTask(t, true)
+			old := task.Get("base_sha")
+			first, _ := parentMoves[0].move(t, f)
+			f.enter(t, task, worker.Restacking{})
+			accept := f.refusePushes(t)
+			f.driveOn(t, task)
+			accept() // the hook would refuse the parent's push too
+			onto, base := m.move(t, f)
+			accept = f.refusePushes(t)
+			f.driveOn(t, task)
+
+			accept()
+			f.driveOn(t, task)
+			f.wantOn(t, task, onto, base, first+" "+old, 2)
+			f.wantOnOrigin(t, base)
+		})
+	}
+}
+
 // A restack crew made while origin refused its push may meet a conflict, with origin still
 // refusing as the next driver starts. The restack reaches origin before the call starts.
 func TestARestackWhosePushWaitedReachesOriginBeforeACall(t *testing.T) {
