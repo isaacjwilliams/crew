@@ -30,9 +30,10 @@ func bareOptions() Options {
 // server, a plugin's id, or "claude.ai" for the connectors. What Claude Code
 // ships passes too. A skill that has the name of one of the user's skills,
 // which yours lists, counts as the user's, whether or not Claude Code ships
-// one of that name.
-func LoadsOnlyWhatsKept(name string, options Options, yours []string, keeps func(name string) bool) Check {
-	return Check{Options: options, Check: agent.Check{Name: name, Run: func(ctx context.Context, impl agent.Implementation, dir string) error {
+// one of that name. The caller names the check, which it may run for several
+// projects.
+func LoadsOnlyWhatsKept(options Options, yours []string, keeps func(name string) bool) Check {
+	return Check{Options: options, Check: agent.Check{Run: func(ctx context.Context, impl agent.Implementation, dir string) error {
 		shipped, err := loadedBy(ctx, impl.New(), dir, bare)
 		if err != nil {
 			return err

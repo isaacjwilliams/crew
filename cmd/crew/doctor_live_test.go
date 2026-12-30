@@ -119,3 +119,113 @@ func TestLiveChecksFailWhenOneFails(t *testing.T) {
 		})
 	}
 }
+
+// loadsCheckOf is doctor's check of what p's workers load, run in dir, with f's
+// home, on calls that load what loads names: the first, which shows what Claude
+// Code ships, nothing.
+func loadsCheckOf(t *testing.T, f testCrew, dir, loads string) error {
+	t.Helper()
+	calls := 0
+	f.fakes.claude.StreamAnswers = func(string) string { // the check's calls run one after the other
+		if calls++; calls == 1 {
+			return `{"type":"system","subtype":"init","skills":["new-in-claude-code"]}` + "\n"
+		}
+		return `{"type":"system","subtype":"init",` + loads + "}\n"
+	}
+	checks := f.liveChecks()
+	check := checks[len(checks)-1]
+	if want := "p: a worker's call loads nothing of yours that crew turns off"; check.name != want {
+		t.Fatalf("doctor's last check is %q, want %q", check.name, want)
+	}
+	return check.run(t.Context(), dir)
+}
+
+// What a project keeps of yours passes doctor's check of its workers, however
+// it keeps it. So do simplify, which workers use, and a skill Claude Code ships
+// that crew doesn't list. Unkept, each of the rest fails it.
+func TestDoctorsCheckOfWhatWorkersLoadPassesWhatTheirProjectKeeps(t *testing.T) {
+	const loads = `"skills":["new-in-claude-code","anthropic-skills:docx","codex-review","simplify"],` +
+		`"plugins":[{"name":"stripe","source":"stripe@claude-plugins-official"}],` +
+		`"mcp_servers":[{"name":"chrome-devtools"},{"name":"claude.ai Gmail"}]`
+	for name, tc := range map[string]struct{ keepLoaded, workerSettings, want string }{
+		"it keeps nothing": {want: "the call loaded what should be off: the plugin stripe, the skill docx, the skill codex-review, the MCP server chrome-devtools, the claude.ai connectors"},
+		"KEEP_LOADED":      {keepLoaded: "docx codex-review stripe chrome-devtools claude.ai"},
+		"its worker-settings.json turns things on": {
+			keepLoaded: "chrome-devtools", // no setting turns a server on
+			workerSettings: `{"skillOverrides":{"docx":"on","codex-review":"name-only"},
+				"enabledPlugins":{"stripe@claude-plugins-official":true},"disableClaudeAiConnectors":false}`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			fakeYourSetup(t)
+			f.setting(t, `KEEP_LOADED="`+tc.keepLoaded+`"`)
+			if tc.workerSettings != "" {
+				writeFile(t, f.Crew, tc.workerSettings, "projects", "p", "worker-settings.json")
+			}
+			err := loadsCheckOf(t, f, t.TempDir(), loads)
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || err.Error() != tc.want) {
+				t.Errorf("the check gave %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// The call has the settings of the project's workers, but runs no hook, isn't
+// given the project's servers, and leaves nothing: no memory folder, no
+// transcript, no file of crew's or the project's.
+func TestDoctorsCheckOfWhatWorkersLoadChangesNothing(t *testing.T) {
+	f := newTestCrew(t, "git")
+	fakeYourSetup(t)
+	writeFile(t, f.Crew, `{"mcpServers":{"billing":{"command":"billing-server","env":{"KEY":"a-secret"}}}}`, "projects", "p", "mcp.json")
+	status := func() string {
+		return gitOut(t, f.Home, "status", "--porcelain", "--ignored") + gitOut(t, f.repo, "status", "--porcelain", "--ignored")
+	}
+	before, dir := status(), t.TempDir()
+	if err := loadsCheckOf(t, f, dir, `"skills":[]`); err != nil {
+		t.Fatal(err)
+	}
+	if after := status(); after != before {
+		t.Errorf("the check changed the home or the repo:\n%s\nwant:\n%s", after, before)
+	}
+
+	claude := f.fakes.claude
+	if len(claude.Prints) != 2 || claude.PrintDirs[0] != dir || claude.PrintDirs[1] != dir {
+		t.Fatalf("the check made calls in %q, want two in its scratch directory %s", claude.PrintDirs, dir)
+	}
+	for _, args := range claude.Prints {
+		if !slices.Contains(args, "--no-session-persistence") || strings.Contains(strings.Join(args, " "), "billing") {
+			t.Errorf("a call ran as %q, want it to save no session and hear nothing of the project's server", args)
+		}
+	}
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	workers, err := f.workerSettings(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := parseJSON([]byte(workers.loaded))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want.(*object).set("disableAllHooks", true)
+	want.(*object).set("autoMemoryEnabled", false)
+	args := claude.Prints[1]
+	if got := args[slices.Index(args, "--settings")+1]; got != encodeJSON(want, false) {
+		t.Errorf("the call's settings are:\n%s\nwant its workers', with no hooks and no memory:\n%s", got, encodeJSON(want, false))
+	}
+}
+
+// A project whose workers can't start for its settings fails the check with
+// why. One that isn't cloned here has no check.
+func TestDoctorChecksWhatWorkersLoadOnlyWhereTheyCanStart(t *testing.T) {
+	f := newTestCrew(t, "git")
+	writeFile(t, f.Crew, "", "projects", "q", "project.env")
+	f.setting(t, "WORKER_AUTOCOMPACT_WINDOW=lots")
+	err := loadsCheckOf(t, f, t.TempDir(), "")
+	if want := "WORKER_AUTOCOMPACT_WINDOW must be auto or a token count like 400k, not 'lots'"; err == nil || err.Error() != want {
+		t.Errorf("the check gave %v, want %q", err, want)
+	}
+}

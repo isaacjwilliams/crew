@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -36,22 +37,72 @@ type liveCheck struct {
 	run  func(ctx context.Context, dir string) error
 }
 
-// liveChecks are Claude Code's checks, with calls that end with crew. A17's
-// calls are the exception: a process of the check's own starts each, and the
-// call must outlive it (starterCommand).
+// liveChecks are Claude Code's checks, then one for each project cloned here,
+// of what its workers load (loadsCheck). Their calls end with crew. A17's calls
+// are the exception: a process of the check's own starts each, and the call
+// must outlive it (starterCommand).
 func (c *Crew) liveChecks() []liveCheck {
 	// A check ends its own calls when its time is up, so nothing else needs to.
 	// They end with crew too, so a Ctrl-C leaves none running.
 	runner := c.claudeRunner(context.Background(), limit{endsWithCrew: true})
+	run := func(ctx context.Context, check claudecode.Check, dir string) error {
+		impl := check.Implementation(runner, dir)
+		impl.StarterCommand = func() (*exec.Cmd, error) { return starterCommand(check.Obligation, dir) }
+		return check.Run(ctx, impl, dir)
+	}
 	var checks []liveCheck
 	for _, check := range claudecode.Checks() {
-		checks = append(checks, liveCheck{check.Name, func(ctx context.Context, dir string) error {
-			impl := check.Implementation(runner, dir)
-			impl.StarterCommand = func() (*exec.Cmd, error) { return starterCommand(check.Obligation, dir) }
-			return check.Run(ctx, impl, dir)
+		checks = append(checks, liveCheck{check.Name, func(ctx context.Context, dir string) error { return run(ctx, check, dir) }})
+	}
+	for _, name := range c.projects("") {
+		p, err := c.loadProject(name)
+		if err != nil { // no worker can start for it here, and checkSetup says why
+			continue
+		}
+		checks = append(checks, liveCheck{name + ": a worker's call loads nothing of yours that crew turns off", func(ctx context.Context, dir string) error {
+			check, err := c.loadsCheck(p)
+			if err != nil {
+				return err
+			}
+			return run(ctx, check, dir)
 		}})
 	}
 	return checks
+}
+
+// loadsCheck checks a call with the settings p's workers start with, but for
+// two things. No hook runs, since hooks act outside the check's scratch
+// directory. And Claude Code makes no memory folder for that directory. The
+// call isn't given the project's servers either, so none of them starts.
+func (c *Crew) loadsCheck(p *Project) (claudecode.Check, error) {
+	launch, err := c.workerSettings(p)
+	if err != nil {
+		return claudecode.Check{}, err
+	}
+	parsed, err := parseJSON([]byte(launch.loaded))
+	if err != nil {
+		return claudecode.Check{}, err
+	}
+	settings := parsed.(*object)
+	settings.set("disableAllHooks", true)
+	settings.set("autoMemoryEnabled", false)
+	keep := c.keepLoaded(p)
+	keeps := func(name string) bool {
+		return keep.has(name) || slices.Contains(bundledSkills[name], "implementer") || turnedOn(settings, name)
+	}
+	options := claudecode.Options{Settings: encodeJSON(settings, false), Unsaved: true}
+	return claudecode.LoadsOnlyWhatsKept(options, readYourSetup().skills, keeps), nil
+}
+
+// turnedOn is whether a worker's settings turn on what name names: a plugin by
+// its id, a skill, or the connectors. crew's own only turn things off, so the
+// project's worker-settings.json did.
+func turnedOn(settings *object, name string) bool {
+	if name == connectorsKeep {
+		return settings.vals["disableClaudeAiConnectors"] == false
+	}
+	skill, listed := settings.child("skillOverrides").get(name)
+	return settings.child("enabledPlugins").vals[name] == true || listed && skill != "off"
 }
 
 // starterCommand is the command for the process that starts a call for the

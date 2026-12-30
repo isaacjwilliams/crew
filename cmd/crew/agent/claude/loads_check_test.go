@@ -53,7 +53,7 @@ const turnedOff = `{"disableAllHooks":true,"autoMemoryEnabled":false,"enabledPlu
 // loadsCase is the check for a user with the skills yours whose worker keeps
 // keep, on the recording of a call with madeUpSetup turned off.
 func loadsCase(yours []string, keep ...string) checkCase {
-	check := claude.LoadsOnlyWhatsKept("a worker loads only what's kept", claude.Options{Unsaved: true, Settings: turnedOff},
+	check := claude.LoadsOnlyWhatsKept(claude.Options{Unsaved: true, Settings: turnedOff},
 		yours, func(name string) bool { return slices.Contains(keep, name) })
 	return checkCase{dir: loadsRecordings, check: check, limit: checkReplayLimit}
 }
