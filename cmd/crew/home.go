@@ -330,6 +330,17 @@ func gitCombined(dir string, args ...string) ([]byte, error) {
 	return combinedOutputWithin(cmd, gitLimitOf(args))
 }
 
+// whatGitSaid is what a git command that failed with err printed: the last 30
+// lines of out, enough for a hook's reasons and git's own, or err's words when
+// git printed nothing.
+func whatGitSaid(out string, err error) string {
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if said := strings.Join(lines[max(0, len(lines)-30):], "\n"); said != "" {
+		return said
+	}
+	return err.Error()
+}
+
 // uncommitted is what git status lists in dir that isn't committed, untracked
 // files included, whatever status.showUntrackedFiles says.
 func uncommitted(dir string) (string, error) {

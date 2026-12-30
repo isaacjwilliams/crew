@@ -9,7 +9,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"strings"
 )
@@ -18,7 +17,9 @@ import (
 // moves the task and its PR to retargetTo when that's needed too (afterPush).
 // The worker stays the one on record, so its next round resumes its own
 // session. It returns "" once it's done. When the restack needs judgment
-// instead, it changes nothing and returns what the restack session faces.
+// instead, it changes nothing and returns what the restack session faces. It has
+// then held the ledger lock throughout, so the caller can start the session
+// without checking the task again.
 //
 // Call it with the ledger lock and t's restack lock held, once the worker is
 // idle with its process closed. It lets go of the ledger lock while it pushes,
@@ -28,9 +29,7 @@ import (
 // (launchSession), and crew restack finishes a restack crew was stopped in
 // from it (finishCutShort).
 //
-// A restack cut short leaves the restack, or only the retarget, still due. One
-// whose push git refuses again once refusedPushTicks ticks have passed since
-// the first refusal goes to a session, with what git said.
+// A restack cut short leaves the restack, or only the retarget, still due.
 func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (faces string, err error) {
 	wt := t.Worktree()
 	if stop, err := r.inTheWay(t, wt); stop.why != "" || err != nil {
@@ -50,7 +49,6 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 	// The branch moves only once origin has the rebase. A restack cut short at
 	// any point, the process killed included, leaves the branch where it was, so
 	// the restack is still due.
-	var said bytes.Buffer
 	var refused error
 	rebased, stop, err := r.run(t, wt, tip, func(rebased string) error {
 		if _, err := addRestackRecord(t, &Rebased{Restack: push.ID, Commit: rebased}); err != nil {
@@ -61,7 +59,7 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 		// minutes.
 		c.commit("restack " + p.Name + "/" + t.ID())
 		c.unlock()
-		if refused = c.forcePush(p, t, wt, r.branch, rebased, r.lease, io.MultiWriter(&said, os.Stderr)); refused != nil {
+		if refused = c.forcePush(p, t, wt, r.branch, rebased, r.lease, os.Stderr); refused != nil {
 			// Fetch, so that when origin moved, the next round's prompt and the
 			// next try see the branches disagree.
 			fetchOrigin(wt)
@@ -77,10 +75,8 @@ func (c *Crew) cleanRestack(p *Project, t Task, r rebase, retargetTo string) (fa
 	case left:
 		return "", err
 	case refused != nil:
-		if err := c.endRestack(p, t, push, RestackEnded{Refused: whatGitSaid(said.String(), refused)}, false); err != nil { // takes the lock back
+		if err := c.endRestack(p, t, push, RestackEnded{}, false); err != nil { // takes the lock back
 			warn("%v", err)
-		} else if run, held := refusedRestack(t, p.Repo()); held && run.ticks >= refusedPushTicks {
-			return run.faces(), nil
 		}
 		return "", fail("couldn't push %s's restack: %v. The branch is where it was, so the restack is still due", t.ID(), refused)
 	case err != nil || stop.why != "":
@@ -557,11 +553,11 @@ func addRestackEnd(t Task, push Record, ended RestackEnded, onNewBase bool) erro
 	return t.AddRecords(records[before:]...)
 }
 
-// endRestack settles push as ended says: whether origin has its rebase, or
-// what git said when it refused the push. onNewBase says the task is on push's
-// new base (endOfRestack). It commits the ledger, and takes the ledger lock, if
-// the caller doesn't hold it. When it can't record the end, the restack stays
-// open, and the next crew restack finishes it.
+// endRestack settles push as ended says: whether origin has its rebase.
+// onNewBase says the task is on push's new base (endOfRestack). It commits the
+// ledger, and takes the ledger lock, if the caller doesn't hold it. When it
+// can't record the end, the restack stays open, and the next crew restack
+// finishes it.
 func (c *Crew) endRestack(p *Project, t Task, push Record, ended RestackEnded, onNewBase bool) error {
 	err := c.lock()
 	if err == nil {

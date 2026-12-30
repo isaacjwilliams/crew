@@ -1,12 +1,30 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+// What crew keeps of a failed git command is the last 30 lines it printed, or the
+// failure's own words when it printed nothing.
+func TestWhatGitSaidKeepsItsLast30Lines(t *testing.T) {
+	var lines []string
+	for n := 1; n <= 40; n++ {
+		lines = append(lines, fmt.Sprintf("line %d", n))
+	}
+	failed := errors.New("exit status 1")
+	if got, want := whatGitSaid(strings.Join(lines, "\n")+"\n", failed), strings.Join(lines[10:], "\n"); got != want {
+		t.Errorf("whatGitSaid of 40 lines gave\n%s\nwant the last 30:\n%s", got, want)
+	}
+	if got := whatGitSaid("\n", failed); got != "exit status 1" {
+		t.Errorf("whatGitSaid of no output = %q; want the failure's own words, %q", got, "exit status 1")
+	}
+}
 
 func TestSlugFor(t *testing.T) {
 	for _, c := range []struct{ origin, want string }{

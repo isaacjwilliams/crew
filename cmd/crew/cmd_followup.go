@@ -368,8 +368,7 @@ func lastBesidesNeedsInput(history []Record) (Status, time.Time) {
 // One crew restack of a task runs at a time, holding the task's restack lock,
 // since a clean restack lets go of the ledger lock while it pushes. Each first
 // finishes a restack crew was stopped in (finishCutShort). With --tick, that's
-// all it does, besides counting a tick while a refused push holds the restack
-// up (countRefusedTick).
+// all it does.
 func restackByWorker(c *Crew, args []string) error {
 	if err := c.tools.need("git"); err != nil {
 		return err
@@ -421,7 +420,7 @@ func restackByWorker(c *Crew, args []string) error {
 		c.unlock()
 	}
 	if tick {
-		return c.countRefusedTick(p, idx, t)
+		return nil
 	}
 	parent, stacked := idx.parentOf(t)
 	if !stacked && !idx.prOffBase(t) {
@@ -673,20 +672,10 @@ func (c *Crew) sendRebase(p *Project, idx Branches, t Task, parent Task, retarge
 		}
 	}
 	then, retargetTo := r.afterPush(t, retarget)
-	wt := t.Worktree()
 	// Nothing for a session to face means crew made the restack itself.
 	faces, err := c.cleanRestack(p, t, r, retargetTo)
 	if err != nil || faces == "" {
 		return err
-	}
-	// cleanRestack may have let go of the lock to push: check again before a
-	// session gets the restack, and that the task's worktree is still the one
-	// cleanRestack looked at, since the session starts there.
-	if err := stillPlanned(); err != nil {
-		return err
-	}
-	if t.Worktree() != wt {
-		return changed
 	}
 	return c.startRestack(p, t, start, faces+" Restack ("+r.reason+"): "+r.steps("follow your restack workflow")+then, r.onto, retargetTo)
 }

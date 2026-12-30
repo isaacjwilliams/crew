@@ -52,12 +52,10 @@ func (*Restack) adds() string { return kindRestack }
 // RestackEnded, a restack_ended record, settles a Restack. Pushed is only for a
 // crew restack's, once crew has seen its rebase on origin. A base check's never
 // says Pushed: the branch here may be on its rebase, which the driver pushes on
-// its own. When there was no push because git refused crew restack's, Refused
-// holds what git said: a pre-push hook's words, say.
+// its own.
 type RestackEnded struct {
 	Restack string `json:"restack"` // the Restack record's ID
 	Pushed  bool   `json:"pushed,omitempty"`
-	Refused string `json:"refused,omitempty"`
 }
 
 func (r Record) RestackEnded() *RestackEnded { p, _ := r.Payload.(*RestackEnded); return p }
@@ -66,20 +64,14 @@ func (e *RestackEnded) check() error {
 	if e.Restack == "" {
 		return errors.New("a restack_ended record needs its restack")
 	}
-	if e.Pushed && e.Refused != "" {
-		return errors.New("a restack_ended record says the push went through or was refused, not both")
-	}
 	return nil
 }
 
 func (e *RestackEnded) names() link { return link{e.Restack, kindRestack, "ends"} }
 func (*RestackEnded) settles() bool { return true }
 func (e *RestackEnded) lines(r Record) []string {
-	switch {
-	case e.Pushed:
+	if e.Pushed {
 		return settledLines(r, "pushed")
-	case e.Refused != "":
-		return settledLines(r, "push refused: "+refusal(e.Refused))
 	}
 	return settledLines(r, "ended with no push seen")
 }
