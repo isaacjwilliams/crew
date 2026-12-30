@@ -837,15 +837,12 @@ func TestTickRecordsACommentWithinAnHourThoughUpdatedAtStays(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				h := readPR(t)
-				posted := time.Now()
 				post(&h.fakes.gh, userComment(2, "Second."))
 
-				for !hasComment(t, h, 2) {
-					if time.Since(posted) > time.Hour {
-						t.Fatal("the comment wasn't recorded within an hour")
-					}
-					time.Sleep(3 * time.Minute)
-					h.tick(t)
+				tickFor(t, h, time.Hour)
+
+				if !hasComment(t, h, 2) {
+					t.Error("the comment wasn't recorded within an hour")
 				}
 			})
 		})
@@ -876,13 +873,7 @@ func TestTickRecordsACommentItsFirstReadLeftOutWithinAnHour(t *testing.T) {
 func TestTickReadsAQuietPRsCommentsHourlyAndCommitsNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := readPR(t)
-		commits := func() string {
-			n, err := git(h.Home, "rev-list", "--count", "HEAD")
-			if err != nil {
-				t.Fatal(err)
-			}
-			return n
-		}
+		commits := func() string { return gitRepo{t, h.Home}.git("rev-list", "--count", "HEAD") }
 		before := commits()
 
 		if n := commentReads(t, h, func() { tickFor(t, h, 3*time.Hour) }); n != 3 {

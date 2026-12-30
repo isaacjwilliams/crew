@@ -356,20 +356,17 @@ func (c *Crew) commentsReadFile(t Task) string { return filepath.Join(c.runsDir(
 
 // commentsLastRead is when crew last read t's PR comments on this machine, or
 // the zero time when it can't tell.
-func (c *Crew) commentsLastRead(t Task) time.Time {
-	b, _ := os.ReadFile(c.commentsReadFile(t))
-	at, _ := time.Parse(time.RFC3339, string(b))
+func (c *Crew) commentsLastRead(t Task) (at time.Time) {
+	if readKept(c.commentsReadFile(t), &at) != nil {
+		return time.Time{}
+	}
 	return at
 }
 
 // noteCommentsRead keeps at as when crew last read t's PR comments. When it
 // can't, the next tick reads them again.
 func (c *Crew) noteCommentsRead(t Task, at string) {
-	err := os.MkdirAll(c.runsDir(t), 0o755)
-	if err == nil {
-		err = os.WriteFile(c.commentsReadFile(t), []byte(at), 0o644)
-	}
-	if err != nil {
+	if err := keep(c.commentsReadFile(t), at); err != nil {
 		c.warn("couldn't note that %s's comments were read: %v", t.ID(), err)
 	}
 }
