@@ -224,6 +224,16 @@ func TestABranchPushedFromElsewhereIsToldAtOnce(t *testing.T) {
 	f.wantHoldUpTold(t, nil, told)
 }
 
+// A restack that crew was stopped in may have left its rebase on origin's branch alone.
+// The task's driver brings the one here to it, so the user isn't asked to.
+func TestAStoppedRestackIsNoHoldUp(t *testing.T) {
+	f, task := baseCheckedTask(t, true)
+	onto, base := parentMoves[1].move(t, f)
+	f.enter(t, task, worker.WithUser{})
+	f.stoppedRestack(t, task, onto, base, restackStops[2].stop)
+	f.wantHoldUpTold(t, nil)
+}
+
 // crew tries no step's work on a paused project. So a hold-up lasts through a pause, and
 // isn't told again after it. It clears once a try works.
 func TestAHoldUpLastsThroughAPause(t *testing.T) {

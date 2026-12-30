@@ -174,28 +174,6 @@ func splitParent(t *testing.T, f testCrew) {
 	splitTask(t, f.Crew, parentTask, "002-a", "003-b")
 }
 
-// A task with a PR, stacked on a split task, is restacked onto the last piece,
-// and its PR retargeted to that piece's branch.
-func TestATaskStackedOnASplitTaskIsRestackedOntoTheLastPiece(t *testing.T) {
-	f, task, _ := handedOverOnAParent(t)
-	f.workers("done", false)
-	splitParent(t, f)
-	if task.Base() != "agent/b" {
-		t.Fatalf("the task's base is %q, want the last piece's branch, agent/b", task.Base())
-	}
-
-	if err := f.restack(); err != nil {
-		t.Fatalf("restack: %v", err)
-	}
-	origin := gitRepo{t, f.origin}
-	if own := origin.git("rev-list", "--count", "agent/b.."+testBranch); !gitOK(f.origin, "merge-base", "--is-ancestor", "agent/b", testBranch) || own != "2" {
-		t.Errorf("origin's %s holds %s commits past agent/b, or doesn't hold it; want it on agent/b with its own 2", testBranch, own)
-	}
-	if pr := f.fakes.gh.PRs[0]; pr.Base != "agent/b" {
-		t.Errorf("the PR targets %s, want agent/b", pr.Base)
-	}
-}
-
 // Before its first hand-over, a task stacked on a split task is told to move
 // onto the last piece, and once it has, nothing is left to move.
 func TestCheckBaseMovesATaskStackedOnASplitTaskOntoTheLastPiece(t *testing.T) {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,11 +35,11 @@ func learnTask(t *testing.T, content string) Task {
 }
 
 // add appends a record, as crew to-learn or crew learned does, and returns it.
-// It's made now, unless r says when.
+// It's made now, by "test", unless r says when or by whom.
 func add(t *testing.T, task Task, r Record) Record {
 	t.Helper()
 	records, _ := task.Records()
-	n := newRecord("test", records)
+	n := newRecord(cmp.Or(r.By, "test"), records)
 	n.Payload = r.Payload
 	if !r.At.IsZero() {
 		n.At = r.At

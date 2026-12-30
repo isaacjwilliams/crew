@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -805,6 +806,8 @@ func TestBaseCheckSendsAHardRebaseToBeSettled(t *testing.T) {
 			gitRepo{t, f.worktree()}.git("switch", "-q", "-c", "elsewhere")
 		}, offItsBranch, []baseCheckWay{prAnswered}},
 		"a change made in a merge": {func(t *testing.T, f testCrew) { f.changeInAMerge(t) }, workChanged, []baseCheckWay{prAnswered}},
+		"git": {func(t *testing.T, f testCrew) { gitHook(t, f.repo, "pre-rebase", "exit 1") },
+			stoppedByGit + ": error: The pre-rebase hook refused to rebase", []baseCheckWay{prAnswered}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			eachWay(t, c.ways, func(t *testing.T, withPR, answering bool) {
@@ -827,6 +830,74 @@ func TestBaseCheckSendsAHardRebaseToBeSettled(t *testing.T) {
 				f.wantPR(t, parentBranch)
 			})
 		})
+	}
+}
+
+// A rebase that fails with nothing for a call to settle stops the driver. The restack
+// ends when the branch is as it was. It stays open, for the next driver to settle, when
+// crew couldn't put the worktree back on the branch, move it, or record its base.
+func TestBaseCheckStopsWhenItsRebaseFails(t *testing.T) {
+	hook := func(name, script string) func(*testing.T, testCrew, string) {
+		return func(t *testing.T, f testCrew, _ string) { gitHook(t, f.repo, name, script) }
+	}
+	for name, c := range map[string]struct {
+		fault func(t *testing.T, f testCrew, onto string)
+		says  string
+		// What it leaves: the branch here moved, its new base recorded, the restack open.
+		moved, recorded, open bool
+	}{
+		"git won't leave the branch": {fault: hook("post-checkout", "git symbolic-ref HEAD refs/heads/"+testBranch),
+			says: "can't restack " + testTask + ": git switch --detach failed in "},
+		"git won't check the branch out again": {fault: hook("pre-rebase", lockIndexHook+"; exit 1"),
+			says: "crew's rebase of " + testBranch + " stopped, and crew couldn't check the branch out again: read git status in ", open: true},
+		"git won't move the branch to the rebase": {fault: hook("post-rewrite", lockIndexHook),
+			says: "rebased " + testTask + ", but couldn't move " + testBranch + " here to ", open: true},
+		"the task file can't be written": {fault: func(t *testing.T, _ testCrew, onto string) {
+			failWrites(t, "base_sha: "+onto)
+		}, says: "rebased " + testTask + " onto " + parentBranch + ", but couldn't record its base: ", moved: true, open: true},
+		"the restack's end can't be written": {fault: func(t *testing.T, _ testCrew, _ string) { failWrites(t, `"restack_ended"`) },
+			says: "couldn't record how " + testTask + "'s rebase ended: ", moved: true, recorded: true, open: true},
+		"git won't move the branch back when the base changes": {fault: func(t *testing.T, f testCrew, _ string) {
+			task := filepath.Join(f.Home, "projects", "p", "tasks", testTask+".md")
+			// Both happen once the branch here has moved to the rebase.
+			gitHook(t, f.repo, "post-checkout", "! git symbolic-ref -q HEAD || { PATH=/usr/bin:/bin sed -i.was 's/^base: .*/base: main/' '"+task+"'; "+lockIndexHook+"; }")
+		}, says: "where " + testTask + "'s branch belongs changed while crew rebased it, and crew couldn't move " + testBranch + " here back to ", moved: true, open: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task := baseCheckedTask(t, true)
+			onto, _ := parentMoves[0].move(t, f)
+			repo := gitRepo{t, f.repo}
+			here, baseSHA := repo.git("rev-parse", testBranch), task.Get("base_sha")
+			f.enter(t, task, worker.Observing{})
+			c.fault(t, f, onto)
+
+			a := watched(t)
+			err := f.driveWith(task, a)
+			if err == nil || !strings.Contains(err.Error(), c.says) || len(a.started) != 0 {
+				t.Errorf("the driver says %v, after %d call(s); want %q in it, and none", err, len(a.started), c.says)
+			}
+			if open := task.restacking(); open != c.open {
+				t.Errorf("the restack is open: %v, want %v", open, c.open)
+			}
+			if now := repo.git("rev-parse", testBranch); (now != here) != c.moved {
+				t.Errorf("the branch here is at %s, from %s; want it moved: %v", now, here, c.moved)
+			}
+			if sha := task.Get("base_sha"); (sha == onto) != c.recorded || !c.recorded && sha != baseSHA {
+				t.Errorf("base_sha is %s, from %s; want it recorded as %s: %v", sha, baseSHA, onto, c.recorded)
+			}
+		})
+	}
+}
+
+// failWrites fails each write that leaves text in a ledger file, at the rename that
+// puts the file in place.
+func failWrites(t *testing.T, text string) {
+	t.Cleanup(func() { rename = os.Rename })
+	rename = func(old, new string) error {
+		if b, err := os.ReadFile(old); err == nil && strings.Contains(string(b), text) {
+			return errors.New("no space left on device")
+		}
+		return os.Rename(old, new)
 	}
 }
 
@@ -900,6 +971,57 @@ func TestBaseCheckStartsOverWhenTheBaseChangesMeanwhile(t *testing.T) {
 			}
 		})
 	}
+}
+
+// While the driver moves a branch or its PR, no other crew command works in the task's
+// worktree.
+func TestBaseCheckKeepsTheWorktreeToItself(t *testing.T) {
+	for name, hold := range map[string]func(t *testing.T, f testCrew) (started, release func()){
+		"while crew rebases":            holdBranchRebase,
+		"while crew pushes":             holdPush,
+		"while GitHub retargets the PR": holdRetarget,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task := baseCheckedTask(t, true)
+			p, err := f.loadProject("p")
+			if err != nil {
+				t.Fatal(err)
+			}
+			parentSquashMerged(t, f)
+			done := f.changeWhile(t, hold, func() {
+				if held, err := f.worktreeLock(p, task); err == nil {
+					held.Close()
+					t.Error("another crew command can work in the worktree meanwhile")
+				}
+			})
+			f.driveOn(t, f.enter(t, task, worker.Observing{}))
+			done()
+		})
+	}
+}
+
+// While another crew command works in the task's worktree, the driver moves nothing
+// there and starts no call.
+func TestBaseCheckWaitsWhileAnotherCrewCommandWorksInTheWorktree(t *testing.T) {
+	f, task := baseCheckedTask(t, true)
+	parentGetsCommits(t, f)
+	f.enter(t, task, worker.Observing{})
+	before := f.branchState(t)
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := f.worktreeLock(p, task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+
+	starts, err := f.whereCallsStart(t, task)
+	if exitCode(err) != exitNotYet || len(starts) != 0 {
+		t.Errorf("the driver started %d call(s), and says %v; want none, and that it has to wait", len(starts), err)
+	}
+	f.wantUntouched(t, task, before)
 }
 
 // parentGetsCommits, parentSquashMerged and parentRebased are parentMoves'
