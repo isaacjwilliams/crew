@@ -271,6 +271,7 @@ role_of() { case $1 in lead|goal-lead) echo lead ;; implementer) echo worker ;; 
 # Each agent with file tools (a tools: line naming Write or Edit, or none, which grants them all) has
 # exactly this hooks block, with its own role: the guard runs before Edit, Write and NotebookEdit, and
 # nothing else is hooked. A new such agent fails until role_of knows it.
+# The frontmatter hook stays for a session started without its settings file.
 for f in "$REPO_DIR"/agents/*.md; do
   a=$(basename "$f" .md)
   fm=$(awk 'NR > 1 && /^---$/ {exit} {print}' "$f")
@@ -317,6 +318,7 @@ for a in lead implementer goal-lead; do
   check "$a has no tools allowlist (it would hide the repo's MCP servers)" "! grep -q '^tools:' $A/$a.md"
   check "$a disallows EnterWorktree and ExitWorktree" "grep '^disallowedTools:' $A/$a.md | grep -q 'EnterWorktree, ExitWorktree'"
   sf=$C/worker-settings.json; [[ $r == lead ]] && sf=$LS
+  # A deny of Agent(name) is what blocks that subagent type.
   for g in lead implementer gardener misses goal-lead; do
     check "${sf#"$REPO_DIR"/} denies Agent($g)" "jq -e >/dev/null '.permissions.deny | index(\"Agent($g)\")' $sf"
   done

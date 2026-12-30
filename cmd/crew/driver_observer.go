@@ -60,4 +60,6 @@ func writeChange(dir string, own branchWork) error {
 // the repo's settings allow to what a call's own do, so rules for single commands
 // would miss some, while a deny rule wins over any that allows. Even a git command
 // that reads can run a program, such as a diff tool.
+// Denying Bash also gets the observer Glob and Grep: Claude Code leaves them out
+// of a session that has Bash.
 const readOnlySettings = `{"permissions": {"deny": ["Bash", "Edit", "Write", "NotebookEdit"]}}`

@@ -35,7 +35,9 @@ type Agent struct {
 
 type Agents []Agent
 
-// claude is the claude CLI, run in its own environment (claudeEnv).
+// claude is the claude CLI, run in its own environment (claudeEnv). Don't sandbox
+// sessions by wrapping this command: claude --bg hands a goal lead to Claude
+// Code's daemon, which the wrapper wouldn't cover.
 func (c *Crew) claude(args ...string) *exec.Cmd {
 	cmd := exec.Command("claude", args...)
 	cmd.Env = c.claudeEnv(os.Environ())
@@ -69,7 +71,8 @@ func envWithout(env []string, names ...string) []string {
 // lists what crew can't read, the error is the caller's to handle: an empty
 // listing would read as nothing running. Each field is read on its own, as a
 // string or not at all, so a field whose type changes in a later Claude Code
-// loses only that field, not every entry.
+// loses only that field, not every entry. claude agents is a research preview,
+// so of all crew reads, its states are the likeliest to change.
 func (c *Crew) listAgents() (Agents, error) {
 	out, err := c.tools.output(c.claude("agents", "--json", "--all"), daemonLimit)
 	if err != nil {
@@ -715,7 +718,8 @@ func (c *Crew) closeSession(as Agents, session string) (open string) {
 
 // removeSession takes a session out of agent view, stopping it first if as
 // lists it open: `claude rm` isn't documented to end a process that's still
-// open. It fails only if the process won't close.
+// open. It fails only if the process won't close. With no terminal, `claude
+// rm` doesn't ask for confirmation, and it leaves the worktree in place.
 func (c *Crew) removeSession(as Agents, job string) bool {
 	a := as.find(job)
 	if a == nil {
@@ -1100,7 +1104,9 @@ func readSettings(f string) (*object, error) {
 // through the environment crew runs claude with: a background session gets the
 // environment of Claude Code's daemon, which serves every project at once.
 // CREW_LEAD_FINGERPRINT is set empty for the same reason: a daemon a lead's own
-// shell started would hand every session the lead's (see crew lead --hook).
+// shell started would hand every session the lead's (see crew lead --hook). PATH
+// needs no setting: a background session gets the PATH of the command that
+// dispatched it, which claudeEnv sets, so it finds crew.
 func (c *Crew) sessionSettings(settings *object, p *Project) string {
 	env := settings.child("env")
 	env.set("CREW_PROJECT", p.Name)

@@ -217,6 +217,10 @@ func (c *Crew) writeLeadMCP() error {
 // servers: every server in lead/.mcp.json that isn't in the project's own
 // mcp.local.json, switched off. It goes by the lead's file as it is on disk, the
 // one the session loads, so a server a sync hasn't removed yet is switched off too.
+//
+// This relies on Claude Code letting disabledMcpjsonServers override
+// enableAllProjectMcpServers. If it stops doing that, a lead for one project
+// gets every project's servers.
 func (c *Crew) leadMCPSettings(proj string) (*object, error) {
 	lead, err := readMCPFile(c.path(leadMCPFile))
 	if err != nil {

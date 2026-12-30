@@ -221,6 +221,9 @@ func (c *Crew) recordCleanup(p *Project, t Task, branch string, removed []string
 	// A task set back while crew removed its worktree keeps its branch, which
 	// its next session's worktree is made from.
 	st := t.Status()
+	// Deleting a merged parent's branch is safe. A task stacked on it has the
+	// parent's commits in its own branch, and its recorded base_sha says where
+	// its own work starts.
 	if st.Delivered() && branch != "" {
 		gitOK(p.Repo(), "branch", "-D", branch)
 	}

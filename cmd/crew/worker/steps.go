@@ -45,6 +45,8 @@ type Caller interface {
 
 // BaseChecked is a step that checks the branch is on its base as it starts.
 // A conflict found there can only send the task back to one of these.
+// Reading a whole branch is costly, so the check comes first: a rebase after
+// the reading replaces the commits, and reading them again is paid for twice.
 type BaseChecked interface {
 	Step
 	baseChecked()
@@ -310,6 +312,9 @@ func (Reviewing) Call() Call {
 }
 
 // ResolvingRestack is today's restack session: a fresh one, on a light model.
+// It never resumes the worker's session, which costs far more, mostly to reread
+// its long conversation. It assumes Sonnet can settle a restack from its prompt
+// alone.
 func (ResolvingRestack) Call() Call {
 	return Call{Role: agent.Implementer, Session: SideSession, Model: agent.Light, Schema: Schema[Resolved]()}
 }

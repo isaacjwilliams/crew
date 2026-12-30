@@ -51,6 +51,10 @@ const leadNamePrefix = "lead-"
 // it works on every project. CREW_PROJECT carries the choice to the session, and
 // CREW_LEAD_FINGERPRINT and CREW_LEAD_INSTRUCTIONS what it loads, for crew lead
 // --hook.
+//
+// The lead runs on the user's machine, not as a cloud session. A cloud session
+// can't load the user's agents or plugins, runs on a throwaway machine and can't
+// start background sessions.
 func cmdLead(c *Crew, args []string) error {
 	if len(args) > 0 && args[0] == "--hook" {
 		return c.leadHook(os.Stdin)
@@ -143,6 +147,7 @@ const loadAgain = "crew: this conversation was compacted, which took away the te
 // procedures a session loaded, so it's told to load them again. That's all a
 // goal lead hears, which runs with the lead's settings (see inWorkerOrGoalLead).
 func (c *Crew) leadHook(in io.Reader) error {
+	// Claude Code keeps session_id across -c and --resume.
 	var input struct {
 		SessionID string `json:"session_id"`
 		Event     string `json:"hook_event_name"`

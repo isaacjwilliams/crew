@@ -4,6 +4,11 @@ package main
 // to do it. The home's procedures/ has a file for each. Those in shared/ are for
 // a goal lead as well as the lead, and the rest are for the lead alone. The leads'
 // profiles say which to load when.
+//
+// They aren't skills: Claude Code would list those to every session given the
+// home, and brings a skill back cut short after a compaction. They aren't in
+// agents/ either, since crew install offers what's there to every session as an
+// agent.
 
 import (
 	"fmt"
