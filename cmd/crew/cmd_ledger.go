@@ -24,7 +24,14 @@ func init() {
 		usage:   `crew config [KEY] [--project P|--task T]`,
 		text: `Show effective config, with the project's
 overrides, and with --task, the task's
-AUTO_REVIEWS`,
+AUTO_REVIEWS. The comments in config/defaults.env
+say what each setting does; yours go in
+config/crew.env or projects/<p>/project.env.
+projects/<p>/worker-settings.json adds to that
+project's worker permission rules (it can't remove
+a deny rule or change a shipped value). No agent
+may edit crew.env, project.env or
+worker-settings.json: the user does`,
 	})
 }
 

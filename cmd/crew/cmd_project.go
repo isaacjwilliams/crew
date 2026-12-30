@@ -69,7 +69,7 @@ DEFAULT_BRANCH=%s
 # WORKTREE_TOOL="worktrunk"   # create/remove task worktrees with wt, so the repo's Worktrunk hooks run
 # PR_MODE="draft"
 # Extra worker settings for this project only (e.g. allow rules, env) go in
-# worker-settings.json next to this file; see SETUP.md.
+# worker-settings.json next to this file (crew help, under crew config).
 `, slug, envQuote(remote), envQuote(def))
 		if err := os.WriteFile(filepath.Join(pdir, "project.env"), []byte(env), 0o644); err != nil {
 			return err
@@ -99,7 +99,7 @@ DEFAULT_BRANCH=%s
 	if isFile(filepath.Join(root, "CLAUDE.md")) || isFile(filepath.Join(root, ".claude", "CLAUDE.md")) {
 		if agents {
 			fmt.Println("Note: this repo has both CLAUDE.md and AGENTS.md. Claude Code reads only CLAUDE.md by default;")
-			fmt.Println("      set Project instructions to claude-md-and-agents-md (see SETUP.md) to load both.")
+			fmt.Println("      set Project instructions to claude-md-and-agents-md in /config to load both.")
 		}
 	} else if !agents {
 		fmt.Println("Note: no AGENTS.md or CLAUDE.md found. Agents will have no project conventions to follow.")
