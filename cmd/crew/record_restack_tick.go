@@ -107,17 +107,6 @@ func (c *Crew) countRefusedTick(p *Project, idx Branches, t Task) error {
 	return nil
 }
 
-// whatGitSaid is what a refused push printed, as a restack_ended record keeps
-// it: its last 30 lines, enough for a hook's reasons and git's own, or crew's
-// own reason when git printed nothing.
-func whatGitSaid(out string, err error) string {
-	lines := strings.Split(strings.TrimSpace(out), "\n")
-	if said := strings.Join(lines[max(0, len(lines)-30):], "\n"); said != "" {
-		return said
-	}
-	return err.Error()
-}
-
 // refusal is the line of what git push said that says why it was refused: the
 // last before git's own "error: failed to push", where a hook ends with its
 // verdict and git names the ref it rejected, and why. It passes over git's
