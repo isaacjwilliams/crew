@@ -680,18 +680,69 @@ func countPushes(t *testing.T, f testCrew) func() int {
 }
 
 // A base someone gave the task is followed once crew restack --finish has finished a
-// restack there. The driver has no move to it left to make.
+// stopped restack there, crew restack's or a driver's. The driver has no move to it left
+// to make.
 func TestARestackOntoAGivenBaseFollowsIt(t *testing.T) {
+	for name, stopped := range map[string]struct {
+		by   string
+		stop int // of restackStops
+	}{
+		"crew restack's": {"crew restack", 2},
+		"a driver's":     {byCrewDrive, 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, _ := handedOverOnAParent(t)
+			parentSquashMerged(t, f)
+			f.otherTask(t, otherBranch)
+			f.giveBase(t, task, otherBranch)
+			f.stoppedRestackBy(t, task, stopped.by, f.tipOf(t, otherBranch), otherBranch, restackStops[stopped.stop].stop)
+			if err := f.restackFinish(); err != nil {
+				t.Fatalf("restack --finish: %v", err)
+			}
+			if given := items(recordsAfter(t, task, 0), kindBaseGiven); len(given) != 1 || given[0].Open() {
+				t.Errorf("the bases given are %+v, want one, followed", given)
+			}
+		})
+	}
+}
+
+// A crew restack's rebase that only the branch here holds, put there by hand
+// say, was never pushed. crew restack --finish records no push and no new base,
+// so the restack stays due.
+func TestACutShortCrewRestackThatOnlyTheBranchHereHoldsWasNotPushed(t *testing.T) {
 	f, task, _ := handedOverOnAParent(t)
-	parentSquashMerged(t, f)
-	f.otherTask(t, otherBranch)
-	f.giveBase(t, task, otherBranch)
-	f.stoppedRestack(t, task, f.tipOf(t, otherBranch), otherBranch, restackStops[3].stop)
+	old := task.Get("base_sha")
+	onto, base := parentMoves[1].move(t, f)
+	f.stoppedRestackBy(t, task, "crew restack", onto, base, restackStops[1].stop)
+	gitRepo{t, f.worktree()}.git("switch", "-q", "-C", testBranch)
+
 	if err := f.restackFinish(); err != nil {
 		t.Fatalf("restack --finish: %v", err)
 	}
-	if given := items(recordsAfter(t, task, 0), kindBaseGiven); len(given) != 1 || given[0].Open() {
-		t.Errorf("the bases given are %+v, want one, followed", given)
+	if task.Base() != parentBranch || task.Get("base_sha") != old || f.fakes.gh.PRs[0].Base != parentBranch {
+		t.Errorf("the task's base is %s at %s, and its PR's %s; want them left on %s at %s", task.Base(), task.Get("base_sha"), f.fakes.gh.PRs[0].Base, parentBranch, old)
+	}
+	ended, _ := newest(recordsAfter(t, task, 0), func(r Record) bool { return r.RestackEnded() != nil })
+	if e := ended.RestackEnded(); e == nil || e.Pushed {
+		t.Errorf("the restack ended as %+v, want it ended with no push", e)
+	}
+}
+
+// When only origin can say whether a stopped crew restack was pushed, and crew
+// can't fetch, crew restack --finish changes nothing and leaves it to a later run.
+func TestACutShortCrewRestackWaitsForOrigin(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	onto, base := parentMoves[0].move(t, f)
+	f.stoppedRestackBy(t, task, "crew restack", onto, base, restackStops[1].stop)
+	f.goAway(t)
+	before, file := f.whereItIs(t, task), contents(t, task.Doc)
+
+	err := f.restackFinish()
+	if want := "crew was stopped in 001-task's restack, and can't see whether origin has its rebase: git fetch failed"; exitCode(err) != exitNotYet || err.Error() != want {
+		t.Errorf("restack --finish = %v, want it to exit %d saying %q", err, exitNotYet, want)
+	}
+	if at := f.whereItIs(t, task); at != before || contents(t, task.Doc) != file || !task.restacking() {
+		t.Errorf("crew left the work at %s, with the restack open: %v; want nothing changed, and it open at %s", at, task.restacking(), before)
 	}
 }
 
