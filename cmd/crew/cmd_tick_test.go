@@ -402,6 +402,7 @@ func TestTickSendsABackgroundWorkerNothing(t *testing.T) {
 		},
 		"a turn that ended mid-task": func(t *testing.T) (testCrew, Task) {
 			f := newTestCrew(t, "git")
+			f.workers("done", false)
 			return f, f.task(t)
 		},
 		"an open question": func(t *testing.T) (testCrew, Task) {

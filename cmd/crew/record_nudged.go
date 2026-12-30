@@ -10,8 +10,8 @@ import "errors"
 //   - Neither: the worktree isn't on this machine, so it asked the lead.
 //
 // Only crew migrate writes one now, for each nudge that an older ledger's Logs hold
-// (migrateNudges). crew decides nothing from it, and keeps the kind to read the
-// records a ledger has.
+// (migrateNudges). Only that migration looks for one, so that a second run adds
+// none. crew keeps the kind to read the records a ledger has.
 type Nudged struct {
 	Head    string `json:"head,omitempty"`
 	Resumed bool   `json:"resumed,omitempty"`

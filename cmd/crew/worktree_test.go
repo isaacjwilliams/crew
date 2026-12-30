@@ -148,6 +148,8 @@ func TestNoCrewCommandWaitsWhileAWorktreeIsMade(t *testing.T) {
 		} {
 			t.Run(m.name+" "+h.name, func(t *testing.T) {
 				f := newTestCrew(t, h.tool)
+				// Any step would do: the task only has to be dispatched, in a
+				// committed ledger.
 				task := f.taskAt(t, worker.AddressingObserver{})
 				f.movesHere(t, task)
 				p, err := f.loadProject("p")

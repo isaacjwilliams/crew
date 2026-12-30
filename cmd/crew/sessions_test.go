@@ -450,7 +450,9 @@ var reviewFinishedElsewhere = queued(`<task-id>a1ec01f3f781d94df</task-id>\n<sum
 // is read once however many times it's written, but the same notice sent
 // again is read again. A notice that it waits on its own background work
 // doesn't end it, and one that it's working again starts another run. When
-// crew can't follow a subagent or a command, the transcript names none.
+// crew can't follow a subagent or a command, the transcript names none. A row
+// where crew can't follow a piece also runs server, so that naming none shows
+// that crew dropped it too.
 func TestReadBackgroundFollowsBackgroundSubagents(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "s1.jsonl")
 	server := background("b1", "bin/rails server")
@@ -476,7 +478,7 @@ func TestReadBackgroundFollowsBackgroundSubagents(t *testing.T) {
 		{"two lost with the last process, noticed before their launch", plansLost + plansLaunched + turnEnd, nil},
 		{"one of two lost", plansLaunched + strings.ReplaceAll(plansLost, `<task-id>a50c093c6ef7ecd93</task-id>\n`, "") + turnEnd, []string{"Plan review 039"}},
 		{"resumed after a notice written twice", intakeLaunched + intakeFinished + delivered(intakeFinished, "u1") + intakeResumed + turnEnd, []string{"Intake: todo.md triage"}},
-		{"a line that doesn't read after a launch", reviewLaunched + `{"type":"user","mess` + "\n" + reviewFinished + turnEnd, nil},
+		{"a line that doesn't read after a launch", server + reviewLaunched + `{"type":"user","mess` + "\n" + reviewFinished + turnEnd, nil},
 		{"stopped at its turn limit", reviewLaunched + unknownNotice("completed", `Agent \"Pre-PR readability review\" stopped at its 40-turn limit (partial result)`) + turnEnd, nil},
 		{"failed", reviewLaunched + unknownNotice("failed", `Agent \"Pre-PR readability review\" failed: Unknown error`) + turnEnd, nil},
 		{"stopped with no reason", reviewLaunched + unknownNotice("killed", `Agent \"Pre-PR readability review\" was stopped`) + turnEnd, nil},

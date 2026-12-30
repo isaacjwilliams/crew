@@ -182,7 +182,9 @@ func turnEnded(session string) bool {
 
 // backgroundWork is what a session's transcript says its ended turn waits on:
 // the background commands and subagents it started that still run, in the order
-// they started, or none when crew can't name them all.
+// they started, or none when crew can't name them all. So none doesn't mean
+// that nothing runs: for a job still listed as working, whose turn ended with
+// its process running, stateText reads it as work crew can't name.
 type backgroundWork struct{ running []backgroundPiece }
 
 // backgroundPiece is a piece of background work as the call that started it

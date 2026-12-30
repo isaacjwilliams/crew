@@ -8,7 +8,8 @@ import (
 // FollowedUp, a followed_up record, says what crew sent the task's worker, or
 // has to send it. It takes one of three forms:
 //   - with no fields, a followup reached the worker: review rounds, a note from
-//     the lead, or word that its last turn was cut short or ended mid-task.
+//     the lead, word that its last turn was cut short, or, from a crew that
+//     still nudged, word that it ended mid-task.
 //     It's for a --bg worker, which only tests still resume. crew migrate wrote
 //     one for each followup a task's Log held before then;
 //   - with a Note, that note waits for a call of the worker's to take it in. With
