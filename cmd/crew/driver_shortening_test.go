@@ -10,7 +10,6 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
@@ -279,37 +278,37 @@ func TestTheLeadIsAskedWhenNoCallMakesTheEvidenceFit(t *testing.T) {
 	}
 }
 
-// crew's own question lifts the checks on the shorter text only when crew had refused one.
-// When the calls only failed, its answer says nothing of the evidence, so the next call
-// still has to keep the links, and may ask.
-func TestOnlyAnAnswerAfterARefusalLetsTheShorterTextDropLinks(t *testing.T) {
-	fails := agenttest.EndsWith(agent.Failed{Why: overloaded})
+// An answer to a call's question is about the evidence. An answer to crew's own is only
+// when crew had refused a return: calls that failed say nothing of the evidence.
+func TestLeadHasAnswered(t *testing.T) {
+	refused := CallEnded{Outcome: callRefused, Why: "it drops a link"}
+	failed := CallEnded{Outcome: callFailed, Why: overloaded}
 	for name, c := range map[string]struct {
-		dropsFirst bool
-		whys       []string // why crew refuses the calls after the answer
+		calls    []CallEnded
+		question QuestionKind
+		want     bool
 	}{
-		"the calls only failed": {false, []string{"criterion 1's shorter text (shows) drops the link to https://example.com/shots/1.png"}},
-		"crew refused one":      {true, nil},
+		"a call's question":                               {nil, QuestionWorker, true},
+		"crew's, after calls that failed":                 {[]CallEnded{failed, failed, failed}, QuestionRetryLimit, false},
+		"crew's, after one refused and calls that failed": {[]CallEnded{refused, failed, failed}, QuestionRetryLimit, true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f, task := openingTask(t)
-			f.recordLong(t, task, 60000, 5000, 5000)
-			drops := agenttest.Returns(returning(worker.EvidenceShortened{Evidence: []worker.ShorterEvidence{shorterFor(t, task, 1, "41 passed.")}}))
-			first := fails
-			if c.dropsFirst {
-				first = drops
+			f, task, _ := evidenceCrew(t)
+			step := worker.ShorteningEvidence{Then: worker.OpeningPR{}}
+			f.enter(t, task, step)
+			entries := entriesInOrder(recordsAfter(t, task, 0))
+			for _, ended := range c.calls {
+				ended.Call = add(t, task, Record{Payload: &Called{Step: entries[len(entries)-1].ID, Session: "a", Host: "here"}}).ID
+				add(t, task, Record{Payload: &ended})
 			}
-			if err := f.drive(task, watched(t, first, fails, fails), stepPrompt); err != nil {
-				t.Fatal(err)
-			}
+			q := workersQuestion(task)
+			q.Kind, q.Text = c.question, "What next?"
+			asked := add(t, task, Record{Payload: &q})
+			f.moves(t, task, "Asked", worker.Blocked{Question: asked.ID, Then: step})
 			answerOpen(t, task, "Try again.")
-			f.unlock()
-			before := len((returnsBody{task: task}).refusals(t))
-			if err := f.drive(task, watched(t, drops, agenttest.Returns(asksToDrop), agenttest.EndsWith(limitOver)), stepPrompt); err != nil {
-				t.Fatal(err)
-			}
-			if whys := (returnsBody{task: task}).refusals(t)[before:]; !slices.Equal(whys, c.whys) {
-				t.Errorf("after the answer, crew refuses the returns for %q, want %q", whys, c.whys)
+			f.moves(t, task, "Answered", step)
+			if got := leadHasAnswered(recordsAfter(t, task, 0)); got != c.want {
+				t.Errorf("leadHasAnswered = %v, want %v", got, c.want)
 			}
 		})
 	}
