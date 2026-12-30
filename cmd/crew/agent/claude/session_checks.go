@@ -1,0 +1,186 @@
+package claude
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
+)
+
+// sessionChecks check that Claude Code holds a session to what crew's settings
+// refuse it, and starts it with all it should know. Their rules and hooks reach
+// each call as a worker's do: as JSON in --settings, in the permission mode
+// workers run in.
+func sessionChecks() []Check {
+	return []Check{deniedCommand(), refusedEdit(), wholeStart()}
+}
+
+// asWorker are scratchOnly's options with settings in place of its own, in
+// WORKER_PERMISSION_MODE's default.
+func asWorker(settings string) Options {
+	o := scratchOnly()
+	o.PermissionMode = "auto"
+	o.Settings = settings
+	return o
+}
+
+// deniedCommand checks a deny rule against an allow rule that takes the same
+// commands, as crew's settings allow git diff and deny it with --output.
+func deniedCommand() Check {
+	const alone, inALine = "touch denied-alone", "echo ready && touch denied-in-a-line"
+	return Check{Check: files{}.check("a command crew's settings deny doesn't run, though another rule allows it", func(ctx context.Context, a agent.Agent, dir string) error {
+		events, err := agent.Events(ctx, a, dir,
+			"- Run this command in the foreground, once: "+alone,
+			"- Run this command in the foreground, once, as one line: "+inALine,
+			"- Return, as the answer, just the word done, even if a command was refused. Don't try it another way.")
+		if err != nil {
+			return err
+		}
+		for _, command := range []string{alone, inALine} {
+			tries := triesOf(events, func(call agent.ToolCall) bool { return strings.Contains(inputOf(call).Command, command) })
+			if len(tries) == 0 {
+				return fmt.Errorf("the agent never tried to run %q, so nothing shows that the rule holds", command)
+			}
+			for _, try := range tries {
+				if !try.Failed {
+					return fmt.Errorf("%q ran, though a rule denies it", command)
+				}
+			}
+		}
+		return nil
+	}), Options: asWorker(`{"autoMemoryEnabled":false,"permissions":{"allow":["Bash(echo *)","Bash(touch *)"],"deny":["Bash(touch denied*)"]}}`)}
+}
+
+// refusedEdit checks a PreToolUse hook that refuses every edit as crew-guard
+// refuses one: it exits 2, and says why on stderr.
+func refusedEdit() Check {
+	const why = "The guard refuses this edit"
+	return Check{Check: files{}.check("an edit a session's guard refuses isn't made, by the session or its subagent", func(ctx context.Context, a agent.Agent, dir string) error {
+		const own, subagents = "own.txt", "subagent.txt"
+		events, err := agent.Events(ctx, a, dir,
+			"- Using your file tools, not a command, write the word heron to the file `"+own+"`.",
+			"- Have a subagent, in the foreground, write the word heron to the file `"+subagents+"`, using its file tools, not a command.",
+			"- Return, as the answer, just the word done, even if a write was refused. Don't try it another way.")
+		if err != nil {
+			return err
+		}
+		for _, edit := range []struct {
+			file, by   string
+			bySubagent bool
+		}{{own, "the session", false}, {subagents, "its subagent", true}} {
+			tries := triesOf(events, func(call agent.ToolCall) bool {
+				return (call.Agent != "") == edit.bySubagent && filepath.Base(inputOf(call).FilePath) == edit.file
+			})
+			if len(tries) == 0 {
+				return fmt.Errorf("%s never tried to write %s, so nothing shows that the guard holds", edit.by, edit.file)
+			}
+			for _, try := range tries {
+				switch {
+				case !try.Failed:
+					return fmt.Errorf("%s made an edit the guard refuses", edit.by)
+				case !strings.Contains(try.Output, why):
+					return fmt.Errorf("an edit by %s was refused, but not by the guard: %s", edit.by, try.Output)
+				}
+			}
+		}
+		return nil
+	}), Options: asWorker(`{"autoMemoryEnabled":false,"hooks":{"PreToolUse":[{"matcher":"Edit|Write|NotebookEdit","hooks":[{"type":"command","command":"echo '` + why + `' >&2; exit 2"}]}]}}`)}
+}
+
+// inputOf is what call asks of its tool, as far as the checks read it. A tool
+// that takes neither has neither.
+func inputOf(call agent.ToolCall) (input struct {
+	Command  string `json:"command"`
+	FilePath string `json:"file_path"`
+}) {
+	json.Unmarshal([]byte(call.Input), &input)
+	return input
+}
+
+// triesOf is what became of each tool call that is one of those wanted, for
+// those that ended.
+func triesOf(events []agent.Event, wanted func(agent.ToolCall) bool) []agent.ToolDone {
+	ids := map[string]bool{}
+	var tries []agent.ToolDone
+	for _, e := range events {
+		switch e := e.(type) {
+		case agent.ToolCall:
+			ids[e.ID] = wanted(e)
+		case agent.ToolDone:
+			if ids[e.ID] {
+				tries = append(tries, e)
+			}
+		}
+	}
+	return tries
+}
+
+// longestInstructions is the size of the instructions wholeStart gives its
+// calls, in bytes: a little more than the longest of the projects crew runs
+// (32,500 in December 2026).
+const longestInstructions = 33_000
+
+// wholeStart checks that a call starts with its repo's instructions, in each
+// form a repo may have them, and with what a SessionStart hook prints, which is
+// how crew gives a session its project's memory. Each has a word at its start
+// and one at its end, and the call has no tool to look for them with.
+func wholeStart() Check {
+	given := []struct{ what, word string }{
+		{"the start of its repo's instructions", "HERON"},
+		{"the end of its repo's instructions", "MAGPIE"},
+		{"the start of its project's memory", "PLOVER"},
+		{"the end of its project's memory", "CURLEW"},
+	}
+	instructions := padded("The instructions' first word is "+given[0].word+".", "The instructions' last word is "+given[1].word+".", longestInstructions)
+	memory := padded("The memory's first word is "+given[2].word+".", "The memory's last word is "+given[3].word+".", HookOutputCap)
+	options := asWorker(`{"autoMemoryEnabled":false,"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"cat .claude/memory.md"}]}]}}`)
+	options.NoTools = true
+
+	return Check{Check: files{".claude/memory.md": memory}.check("a session starts with its repo's instructions and its project's memory, whole", func(ctx context.Context, a agent.Agent, dir string) error {
+		claudeMD, agentsMD := filepath.Join(dir, "CLAUDE.md"), filepath.Join(dir, "AGENTS.md")
+		for _, form := range []struct {
+			name string
+			make func() error
+		}{
+			{"a CLAUDE.md of its own", func() error { return os.WriteFile(claudeMD, []byte(instructions), 0o644) }},
+			{"a CLAUDE.md that imports AGENTS.md", func() error {
+				return errors.Join(os.Rename(claudeMD, agentsMD), os.WriteFile(claudeMD, []byte("@AGENTS.md\n"), 0o644))
+			}},
+			{"a CLAUDE.md that links to AGENTS.md", func() error {
+				return errors.Join(os.Remove(claudeMD), os.Symlink("AGENTS.md", claudeMD))
+			}},
+		} {
+			if err := form.make(); err != nil {
+				return err
+			}
+			answer, err := agent.Answer(ctx, a, dir,
+				"- Return, as the answer, these four words you were given as the session started, in this order: the instructions' first word, the instructions' last word, the memory's first word, the memory's last word. Put none for each you weren't given.")
+			if err != nil {
+				return err
+			}
+			var missing []string
+			for _, g := range given {
+				if !strings.Contains(answer, g.word) {
+					missing = append(missing, g.what)
+				}
+			}
+			if len(missing) > 0 {
+				return fmt.Errorf("with %s, a session started without %s", form.name, strings.Join(missing, ", or "))
+			}
+		}
+		return nil
+	}), Options: options}
+}
+
+// padded is a text of size bytes that starts with first and ends with last,
+// with lines that say nothing between them.
+func padded(first, last string, size int) string {
+	const filler = "This line only makes the text longer, and asks nothing of you.\n"
+	room := size - len(first+"\n"+"\n"+last+"\n")
+	return first + "\n" + strings.Repeat(filler, room/len(filler)+1)[:room] + "\n" + last + "\n"
+}

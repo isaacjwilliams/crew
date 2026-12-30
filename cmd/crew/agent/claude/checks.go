@@ -54,7 +54,7 @@ func Checks() []Check {
 	for _, c := range agent.Contract {
 		checks = append(checks, contractCheck(c))
 	}
-	return append(checks, ownChecks()...)
+	return append(append(checks, ownChecks()...), sessionChecks()...)
 }
 
 // contractCheck is c, its calls run with only what their scratch directory
