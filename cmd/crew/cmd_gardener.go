@@ -193,7 +193,7 @@ func (c *Crew) sortMisses(p *Project, wt string) error {
 		return err
 	}
 	prompt := fmt.Sprintf("Project: %s\nProposals directory: %s\nProposal template: %s\nCrew's review rubric: %s\nCrew's worker instructions: %s\nCrew's brief review instructions: %s\nToday's date: %s\nTasks to read, and the comments to sort in each:\n%sFollow your process and write proposals only into the proposals directory.",
-		p.Name, filepath.Join(p.Dir, "proposals"), c.path("templates/proposal.md"), c.path("cmd/crew/prompts/review-rubric.md"), strings.Join(instructions, ", "), c.path("agents/brief-reviewer.md"), time.Now().Format("2006-01-02"), list.String())
+		p.Name, filepath.Join(p.Dir, "proposals"), c.path("templates/proposal.md"), c.path("cmd/crew/prompts/review-rubric.md"), strings.Join(instructions, ", "), c.path("agents/brief-reviewer.md")+", "+c.path("procedures/shared/brief-standard.md"), time.Now().Format("2006-01-02"), list.String())
 	if err := c.runAgent(p, wt, agent.Misses, fmt.Sprintf("sorting your comments on %d merged task(s)", len(tasks)), prompt); err != nil {
 		return err
 	}

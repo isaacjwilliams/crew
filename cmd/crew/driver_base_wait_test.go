@@ -51,8 +51,8 @@ func onItsAbandonedParent(t *testing.T) (testCrew, Task) {
 // lead's session hears it once. Neither takes an agent call.
 func TestLeadsHearOnceWhyAMoveToTheBaseWaits(t *testing.T) {
 	f, task := onItsAbandonedParent(t)
-	f.leadNews("lead", "p", false, 10000)
-	f.leadNews("other lead", "", false, 10000)
+	f.leadNews("lead", "p", "", false, 10000)
+	f.leadNews("other lead", "", "", false, 10000)
 	f.fakes.change(func() { f.fakes.ran = nil })
 	tick := func(when, says, hears string) {
 		t.Helper()
@@ -60,7 +60,7 @@ func TestLeadsHearOnceWhyAMoveToTheBaseWaits(t *testing.T) {
 			t.Errorf("%s, the tick says %q, want %q", when, got, says)
 		}
 		for _, lead := range []struct{ session, project string }{{"lead", "p"}, {"other lead", ""}} {
-			if got := baseWaitIn(f.leadNews(lead.session, lead.project, false, 10000)); got != hears {
+			if got := baseWaitIn(f.leadNews(lead.session, lead.project, "", false, 10000)); got != hears {
 				t.Errorf("%s, the %s hears %q, want %q", when, lead.session, got, hears)
 			}
 		}

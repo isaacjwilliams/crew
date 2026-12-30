@@ -151,7 +151,7 @@ func TestSortMissesNamesCrewsInstructions(t *testing.T) {
 			t.Errorf("the misses agent isn't told of %s, only of %q", file, named)
 		}
 	}
-	if want := "Crew's brief review instructions: " + f.path("agents/brief-reviewer.md") + "\n"; !strings.HasPrefix(after, want) {
+	if want := "Crew's brief review instructions: " + f.path("agents/brief-reviewer.md") + ", " + f.path("procedures/shared/brief-standard.md") + "\n"; !strings.HasPrefix(after, want) {
 		t.Errorf("after the worker instructions, the misses agent was told %q; want %q", after, want)
 	}
 	if got := flagValue(f.fakes.claude.Prints[0], "--agent"); got != "misses" {

@@ -2,7 +2,6 @@
   "agent": "lead",
   "permissions": {
     "allow": [
-      "Read(~/.claude/agents/lead.md)",
       "Bash(crew *)",
       "Bash(claude agents *)",
       "Bash(claude logs *)",

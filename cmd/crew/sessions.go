@@ -48,11 +48,11 @@ func (c *Crew) claude(args ...string) *exec.Cmd {
 // claudeEnv is the environment claude runs in, made from base, which holds
 // crew's own: outside any parent Claude Code session's (so it can be launched
 // from inside one), with this home's bin/ first on PATH and without the
-// caller's CREW_PROJECT or CREW_LEAD_FINGERPRINT. A session's own project goes
-// in its settings instead (sessionSettings), and only crew lead sets a
-// fingerprint.
+// caller's CREW_PROJECT, CREW_LEAD_FINGERPRINT or CREW_LEAD_INSTRUCTIONS. A
+// session's own project goes in its settings instead (sessionSettings), and only
+// crew lead sets the other two.
 func (c *Crew) claudeEnv(base []string) []string {
-	env := envWithout(base, "CLAUDECODE", "PATH", "CREW_PROJECT", "CREW_LEAD_FINGERPRINT")
+	env := envWithout(base, "CLAUDECODE", "PATH", "CREW_PROJECT", "CREW_LEAD_FINGERPRINT", "CREW_LEAD_INSTRUCTIONS")
 	return append(env, "PATH="+c.path("bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
@@ -817,20 +817,18 @@ var sessionRoles = []string{"lead", "goal-lead", "implementer", "gardener", "mis
 
 // agentFiles are the files a session of agent loads its instructions from: the
 // installed copies (installedAgents) of its own agent file and of every
-// subagent's that the home ships. Which subagents it runs is said only in its
-// instructions, so they all count. A goal lead also follows the lead's intake
-// sections, so it counts lead.md. The installed copies are what Claude Code
-// loads, so an agent the home has but crew install hasn't copied yet doesn't
-// count until it has.
+// subagent's that the home ships, and for a lead or goal lead, the procedures it
+// uses. Which subagents it runs is said only in its instructions, so they all
+// count. The installed copies are what Claude Code loads, so an agent the home
+// has but crew install hasn't copied yet doesn't count until it has. A session
+// reads the home's own procedures as it needs them, and they count because it goes
+// on following the text it read.
 func (c *Crew) agentFiles(agent string) []string {
 	files := []string{filepath.Join(installedAgents(), agent+".md")}
-	if agent == "goal-lead" {
-		files = append(files, filepath.Join(installedAgents(), "lead.md"))
-	}
 	for _, name := range c.subagents() {
 		files = append(files, filepath.Join(installedAgents(), name+".md"))
 	}
-	return files
+	return append(files, c.procedures(agent)...)
 }
 
 // subagents names the agents the home ships that run only as subagents: every
