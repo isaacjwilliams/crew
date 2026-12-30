@@ -20,8 +20,9 @@ func sessionChecks() []Check {
 	return []Check{deniedCommand(), refusedEdit(), wholeStart()}
 }
 
-// asWorker are bareOptions with settings in place of their own, in
-// WORKER_PERMISSION_MODE's default.
+// asWorker are bareOptions with settings in place of their own, in auto, the
+// permission mode config/defaults.env gives workers. These checks run once for
+// all projects, so they don't try a mode that one sets for itself.
 func asWorker(settings string) Options {
 	o := bareOptions()
 	o.PermissionMode = "auto"
@@ -130,31 +131,39 @@ const longestInstructions = 33_000
 // how crew gives a session its project's memory. Each has a word at its start
 // and one at its end, and the call has no tool to look for them with.
 func wholeStart() Check {
+	const (
+		instructionsStart, instructionsEnd = "HERON", "MAGPIE"
+		memoryStart, memoryEnd             = "PLOVER", "CURLEW"
+	)
 	given := []struct{ what, word string }{
-		{"the start of its repo's instructions", "HERON"},
-		{"the end of its repo's instructions", "MAGPIE"},
-		{"the start of its project's memory", "PLOVER"},
-		{"the end of its project's memory", "CURLEW"},
+		{"the start of its repo's instructions", instructionsStart},
+		{"the end of its repo's instructions", instructionsEnd},
+		{"the start of its project's memory", memoryStart},
+		{"the end of its project's memory", memoryEnd},
 	}
-	instructions := padded("The instructions' first word is "+given[0].word+".", "The instructions' last word is "+given[1].word+".", longestInstructions)
-	memory := padded("The memory's first word is "+given[2].word+".", "The memory's last word is "+given[3].word+".", HookOutputCap)
+	instructions := padded("The instructions' first word is "+instructionsStart+".", "The instructions' last word is "+instructionsEnd+".", longestInstructions)
+	memory := padded("The memory's first word is "+memoryStart+".", "The memory's last word is "+memoryEnd+".", HookOutputCap)
 	options := asWorker(`{"autoMemoryEnabled":false,"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"cat .claude/memory.md"}]}]}}`)
 	options.NoTools = true
 
 	return Check{Check: files{".claude/memory.md": memory}.check("a session starts with its repo's instructions and its project's memory, whole", func(ctx context.Context, a agent.Agent, dir string) error {
 		claudeMD, agentsMD := filepath.Join(dir, "CLAUDE.md"), filepath.Join(dir, "AGENTS.md")
+		write := func(path, content string) error { return os.WriteFile(path, []byte(content), 0o644) }
 		for _, form := range []struct {
 			name string
-			make func() error
+			make func() error // in a directory with neither file
 		}{
-			{"a CLAUDE.md of its own", func() error { return os.WriteFile(claudeMD, []byte(instructions), 0o644) }},
+			{"a CLAUDE.md of its own", func() error { return write(claudeMD, instructions) }},
 			{"a CLAUDE.md that imports AGENTS.md", func() error {
-				return errors.Join(os.Rename(claudeMD, agentsMD), os.WriteFile(claudeMD, []byte("@AGENTS.md\n"), 0o644))
+				return errors.Join(write(agentsMD, instructions), write(claudeMD, "@AGENTS.md\n"))
 			}},
 			{"a CLAUDE.md that links to AGENTS.md", func() error {
-				return errors.Join(os.Remove(claudeMD), os.Symlink("AGENTS.md", claudeMD))
+				return errors.Join(write(agentsMD, instructions), os.Symlink("AGENTS.md", claudeMD))
 			}},
 		} {
+			if err := errors.Join(os.RemoveAll(claudeMD), os.RemoveAll(agentsMD)); err != nil {
+				return err
+			}
 			if err := form.make(); err != nil {
 				return err
 			}

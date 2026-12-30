@@ -100,7 +100,7 @@ func TestASessionStartsWithItsInstructionsAndMemoryWhole(t *testing.T) {
 			}
 		}},
 		{"cut-instructions", "the end of its repo's instructions", func(cmd *exec.Cmd) {
-			if err := os.Truncate(filepath.Join(cmd.Dir, "CLAUDE.md"), 32_000); err != nil {
+			if err := os.Truncate(filepath.Join(cmd.Dir, "CLAUDE.md"), claude.LongestInstructions-1_000); err != nil {
 				t.Error(err)
 			}
 		}},
