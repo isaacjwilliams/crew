@@ -65,6 +65,8 @@ func (l Line) events(spec agent.Spec, limit rateLimit) []agent.Event {
 			b.Running, b.IDs = append(b.Running, t.Description), append(b.IDs, t.RunID)
 		}
 		return []agent.Event{b}
+	case l.Type == "system" && l.Subtype == "api_retry":
+		return []agent.Event{agent.Retrying{}}
 	case l.Type == "": // none of Claude Code's JSON: see Line.Diagnostic
 		return []agent.Event{agent.Diagnostic{Text: l.Diagnostic}}
 	case l.Returns():
@@ -189,10 +191,23 @@ func (l Line) returned(spec agent.Spec, limit rateLimit) agent.Return {
 		// result says so too, with a 429, but so does a short server
 		// throttle that isn't the account's limit.
 		r.Err = agent.UsageLimit{Until: limit.until()}
+	case l.noService():
+		r.Err = agent.NoService{Why: l.why()}
 	default:
 		r.Err = agent.Failed{Why: l.why()}
 	}
 	return r
+}
+
+// noService says whether l's turn failed for want of the API rather than for what
+// it asked: with no connection or no login, a login the API doesn't take, a
+// throttle, or an error of the API's own.
+func (l Line) noService() bool {
+	switch l.APIError {
+	case "connection_failed", "no_credential":
+		return true
+	}
+	return l.APIErrorStatus == 401 || l.APIErrorStatus == 429 || l.APIErrorStatus >= 500
 }
 
 // cannotResume says whether l is Claude Code's refusal to resume a session it

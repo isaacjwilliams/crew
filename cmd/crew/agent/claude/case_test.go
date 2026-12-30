@@ -53,6 +53,9 @@ type callCase struct {
 	steps    []step // taken in order, each once its trigger shows after the step before it
 	// refused says Claude Code refuses the call: it runs no turn.
 	refused bool
+	// fails says the call's turn ends in an error that has the call exit with
+	// one too.
+	fails bool
 }
 
 // A step steers a call once its trigger shows in the call's output.
@@ -77,18 +80,27 @@ const (
 	// tool_use comes before the command runs.
 	commandRuns trigger = iota
 	turnEnds
+	// requestRetries shows when Claude Code is about to send a request again,
+	// having had no answer.
+	requestRetries
 )
 
 func (t trigger) String() string {
-	if t == commandRuns {
+	switch t {
+	case commandRuns:
 		return "a command to start running"
+	case requestRetries:
+		return "a request to be retried"
 	}
 	return "a turn to end"
 }
 
 func (t trigger) shows(l claude.Line) bool {
-	if t == commandRuns {
+	switch t {
+	case commandRuns:
 		return l.Type == "system" && l.Subtype == "task_started"
+	case requestRetries:
+		return l.Type == "system" && l.Subtype == "api_retry"
 	}
 	return l.Returns()
 }

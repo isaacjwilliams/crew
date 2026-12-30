@@ -78,7 +78,11 @@ type Line struct {
 	StructuredOutput json.RawMessage `json:"structured_output"`
 	Result           string          `json:"result"` // the agent's last words, or what stopped it
 	Errors           []string        `json:"errors"`
-	Usage            struct {
+	// What ended a turn whose request to the API failed: a name, which Claude
+	// Code gives only some errors, and the HTTP status, 0 when none came back.
+	APIError       string `json:"api_error"`
+	APIErrorStatus int    `json:"api_error_status"`
+	Usage          struct {
 		Iterations []struct {
 			Input      int `json:"input_tokens"`
 			CacheWrite int `json:"cache_creation_input_tokens"`

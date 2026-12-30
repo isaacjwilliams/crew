@@ -3,6 +3,7 @@ package claude
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -163,11 +164,11 @@ func TestOnlyARejectedRateLimitEventEndsATurnAtAUsageLimitWhereverAReadStarts(t 
 		{"a rejection for want of credits", []string{noCredits}, []string{limitedSaid, limitedResult}, agent.Return{Err: agent.UsageLimit{}}},
 		{"a rejection after a warning", []string{warning, rejected}, []string{limitedSaid, limitedResult}, agent.Return{Err: agent.UsageLimit{Until: time.Unix(1797321600, 0)}}},
 		{"a turn returned at a warning", []string{warning}, []string{said, returned}, answered},
-		{"a 429 at a warning", []string{warning}, []string{throttledSaid, throttledResult}, agent.Return{Err: agent.Failed{Why: throttled}}},
+		{"a 429 at a warning", []string{warning}, []string{throttledSaid, throttledResult}, agent.Return{Err: agent.NoService{Why: throttled}}},
 		{"a turn returned at a rejected window, paid for", []string{overage}, []string{said, returned}, answered},
-		{"a refused connection at a rejected window, paid for", []string{overage}, []string{refusedSaid, refusedResult}, agent.Return{Err: agent.Failed{Why: refused}}},
-		{"a 429 once a rejection has lifted", []string{rejected}, []string{lifted, throttledSaid, throttledResult}, agent.Return{Err: agent.Failed{Why: throttled}}},
-		{"a 429 with no rate-limit line", []string{throttledSaid}, []string{throttledResult}, agent.Return{Err: agent.Failed{Why: throttled}}},
+		{"a refused connection at a rejected window, paid for", []string{overage}, []string{refusedSaid, refusedResult}, agent.Return{Err: agent.NoService{Why: refused}}},
+		{"a 429 once a rejection has lifted", []string{rejected}, []string{lifted, throttledSaid, throttledResult}, agent.Return{Err: agent.NoService{Why: throttled}}},
+		{"a 429 with no rate-limit line", []string{throttledSaid}, []string{throttledResult}, agent.Return{Err: agent.NoService{Why: throttled}}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			output := filepath.Join(t.TempDir(), "output")
@@ -196,5 +197,30 @@ func TestOnlyARejectedRateLimitEventEndsATurnAtAUsageLimitWhereverAReadStarts(t 
 				t.Errorf("the output ended with %+v, want the turn's end with %+v", whole[len(whole)-1], want)
 			}
 		})
+	}
+}
+
+// A turn an API error ended had no service when the status says so: a login the
+// API doesn't take, or an error of its own. Any other status is an answer to
+// what was asked. The 401 is as 2.1.354 wrote it for a made-up token; the others
+// are that line with another status.
+func TestAnAPIErrorMeansNoServiceOnlyWhenTheRequestWasNotAtFault(t *testing.T) {
+	for status, want := range map[int]error{
+		401: agent.NoService{Why: "it broke"},
+		500: agent.NoService{Why: "it broke"},
+		529: agent.NoService{Why: "it broke"},
+		400: agent.Failed{Why: "it broke"},
+		403: agent.Failed{Why: "it broke"},
+	} {
+		output := filepath.Join(t.TempDir(), "output")
+		write(t, output, fmt.Sprintf(`{"type":"result","subtype":"success","is_error":true,"num_turns":1,"terminal_reason":"api_error",`+
+			`"api_error_status":%d,"result":"it broke","session_id":"s"}`+"\n", status))
+		events, _, err := New(Config{}).Read(agent.Spec{Output: output}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ended, ok := events[0].(agent.TurnEnded); !ok || ended.Return.Err != want {
+			t.Errorf("with the status %d the turn's end was %+v, want the error %#v", status, events[0], want)
+		}
 	}
 }

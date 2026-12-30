@@ -24,6 +24,7 @@ type line struct {
 	Background *agent.Background `json:"background,omitempty"`
 	Told       *agent.Told       `json:"told,omitempty"`
 	Diagnostic *agent.Diagnostic `json:"diagnostic,omitempty"`
+	Retrying   *agent.Retrying   `json:"retrying,omitempty"`
 	TurnEnded  *turnEnded        `json:"turn_ended,omitempty"`
 }
 
@@ -38,7 +39,7 @@ type turnEnded struct {
 
 // failure is a turn's error, by its kind.
 type failure struct {
-	Kind  string    `json:"kind"` // interrupted, no result, cannot resume, usage limit or failed
+	Kind  string    `json:"kind"` // interrupted, no result, cannot resume, usage limit, no service or failed
 	Until time.Time `json:"until,omitzero"`
 	Why   string    `json:"why,omitempty"`
 }
@@ -75,6 +76,8 @@ func encode(e agent.Event) line {
 		return line{Told: &e}
 	case agent.Diagnostic:
 		return line{Diagnostic: &e}
+	case agent.Retrying:
+		return line{Retrying: &e}
 	case agent.TurnEnded:
 		r := e.Return
 		return line{TurnEnded: &turnEnded{Result: r.Result, Session: r.Session, Turns: r.Turns, Usage: r.Usage, Error: encodeErr(r.Err), Message: r.Message}}
@@ -84,6 +87,7 @@ func encode(e agent.Event) line {
 
 func encodeErr(err error) *failure {
 	var limit agent.UsageLimit
+	var noService agent.NoService
 	switch {
 	case err == nil:
 		return nil
@@ -95,6 +99,8 @@ func encodeErr(err error) *failure {
 		return &failure{Kind: "cannot resume"}
 	case errors.As(err, &limit):
 		return &failure{Kind: "usage limit", Until: limit.Until}
+	case errors.As(err, &noService):
+		return &failure{Kind: "no service", Why: noService.Why}
 	}
 	return &failure{Kind: "failed", Why: err.Error()}
 }
@@ -121,6 +127,8 @@ func decode(l line) (agent.Event, error) {
 		return *l.Told, nil
 	case l.Diagnostic != nil:
 		return *l.Diagnostic, nil
+	case l.Retrying != nil:
+		return *l.Retrying, nil
 	case l.TurnEnded != nil:
 		t := l.TurnEnded
 		err, decodeErr := t.Error.decode()
@@ -142,6 +150,8 @@ func (f *failure) decode() (error, error) {
 		return agent.ErrCannotResume, nil
 	case "usage limit":
 		return agent.UsageLimit{Until: f.Until}, nil
+	case "no service":
+		return agent.NoService{Why: f.Why}, nil
 	case "failed":
 		return agent.Failed{Why: f.Why}, nil
 	}

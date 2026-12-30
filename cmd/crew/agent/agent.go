@@ -154,6 +154,9 @@ type (
 	// a warning beside its answer, or why the agent, or what starts it,
 	// couldn't run.
 	Diagnostic struct{ Text string }
+	// Retrying is a request to the agent's service that failed, and that the
+	// agent is about to send again. It may go on for longer than a caller waits.
+	Retrying struct{}
 	// TurnEnded ends each turn that isn't empty. A later turn's return replaces
 	// an earlier one's.
 	TurnEnded struct{ Return Return }
@@ -169,6 +172,7 @@ func (Taken) event()      {}
 func (Background) event() {}
 func (Told) event()       {}
 func (Diagnostic) event() {}
+func (Retrying) event()   {}
 func (TurnEnded) event()  {}
 
 // Return is what a turn gives back.
@@ -177,7 +181,7 @@ type Return struct {
 	Session string
 	Turns   int
 	Usage   Usage
-	Err     error // nil, ErrInterrupted, ErrNoResult, ErrCannotResume, a UsageLimit or a Failed
+	Err     error // nil, ErrInterrupted, ErrNoResult, ErrCannotResume, a UsageLimit, a NoService or a Failed
 	// Message is the agent's last words in the turn, as far as the agent
 	// reports them: in a call with no Schema, its answer. An agent may leave
 	// it empty beside a Result, which is then the answer.
@@ -242,6 +246,13 @@ var (
 type UsageLimit struct{ Until time.Time }
 
 func (UsageLimit) Error() string { return "usage limit reached" }
+
+// NoService: the agent couldn't use its service, for a reason that has nothing to
+// do with what it was asked: it was offline, signed out or turned away for now.
+// Why is in the agent's words.
+type NoService struct{ Why string }
+
+func (n NoService) Error() string { return n.Why }
 
 // Failed is any other error the agent reported, in its words.
 type Failed struct{ Why string }

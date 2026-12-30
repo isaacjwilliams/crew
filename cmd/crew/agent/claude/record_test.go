@@ -167,7 +167,7 @@ func (rc recordedCase) run(scratch string, playerFor func(call int) player) ([]r
 			}
 		}
 		config := claude.Config{Run: withFlags(c.start, flags), Roles: map[agent.Role]claude.Options{rc.role: rc.roleOptions()}}
-		err := steer(claude.New(config), p, spec, steps, rc.calls[i].refused, cmp.Or(rc.limit, callLimit))
+		err := steer(claude.New(config), p, spec, steps, rc.calls[i], cmp.Or(rc.limit, callLimit))
 		calls[i] = c.recording(session, scratch) // with no output, if it never started
 		if err != nil {
 			return fmt.Errorf("call %d: %w", i+1, err)
@@ -304,8 +304,9 @@ func (*realClaude) end(g proc.Group) error {
 // turn has ended, and waits for the call to exit. A step that cuts the call
 // ends it. A call that takes longer than limit is ended too. A call Claude Code
 // refuses must run no turn, and one it doesn't refuse must exit of its own
-// accord once its input closes. A refusal's test says how it exits.
-func steer(a *claude.Agent, p player, spec agent.Spec, steps []step, refused bool, limit time.Duration) error {
+// accord once its input closes, with an error only when its turn failed and
+// expect says so. A refusal's test says how it exits.
+func steer(a *claude.Agent, p player, spec agent.Spec, steps []step, expect callCase, limit time.Duration) error {
 	c, err := a.Start(spec)
 	if err != nil {
 		return err
@@ -336,10 +337,14 @@ func steer(a *claude.Agent, p player, spec agent.Spec, steps []step, refused boo
 			case progress.input == inputCut: // it exits as its group ends, not of its own accord
 				return nil
 			// A refusal may write a result line, but it runs no turn.
-			case refused && ran:
+			case expect.refused && ran:
 				err = errors.New("it wasn't refused: it ran a turn")
-			case refused:
+			case expect.refused:
 				return nil
+			case expect.fails && ran && err != nil:
+				return nil
+			case expect.fails:
+				err = errors.New("its turn didn't fail")
 			case err == nil && progress.taken < len(progress.steps):
 				err = fmt.Errorf("it exited with %d of its steps not taken", len(progress.steps)-progress.taken)
 			case err == nil && progress.input == inputOpen:

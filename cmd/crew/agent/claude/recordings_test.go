@@ -170,12 +170,13 @@ func (r recording) last(t *testing.T) agent.Return {
 // The call of A21's case asks for agent.UnknownModel, which runs nothing: its
 // init line names that model, and its one message, which Claude Code writes
 // itself, names "<synthetic>". So does the one message of a call recorded with
-// madeUpSetup, which has no login: it says so, and runs nothing.
+// madeUpSetup, or of signedOut, which have no login: it says so, and runs
+// nothing.
 func TestRecordingsRanOnlyOnHaiku(t *testing.T) {
 	unknownModelCase := contractCaseFor(t, "A21").dir
 	for dir, recorded := range everyRecording(t) {
 		unknown := dir == unknownModelCase
-		noModelRan := unknown || strings.HasPrefix(dir, loadsRecordings)
+		noModelRan := unknown || dir == signedOut || strings.HasPrefix(dir, loadsRecordings)
 		for i, r := range recorded {
 			for _, l := range r.lines(t) {
 				for m := range l.ModelUsage {
