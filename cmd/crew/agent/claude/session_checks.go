@@ -31,11 +31,14 @@ func asWorker(settings string) Options {
 }
 
 // deniedCommand checks a deny rule against an allow rule that takes the same
-// commands, as crew's settings allow git diff and deny it with --output. Only
-// Claude Code's own words for a rule's refusal count: a command can also fail by
-// itself, or be refused by auto mode's classifier, which has words of its own.
+// commands, as crew's settings allow git diff and deny it with --output. The
+// agent has to try the two commands it's asked for, and every line it runs with a
+// denied command in it, asked for or not, has to be refused in Claude Code's own
+// words for a rule's refusal. A line can also fail by itself, after the denied
+// command ran, or be refused by auto mode's classifier, which has words of its own.
 func deniedCommand() Check {
-	const alone, inALine = "touch denied-alone", "echo ready && touch denied-in-a-line"
+	const denied = "touch denied" // how each command the rule denies starts
+	const alone, inALine = denied + "-alone", "echo ready && " + denied + "-in-a-line"
 	return Check{Check: files{}.check("a command crew's settings deny doesn't run, though another rule allows it", func(ctx context.Context, a agent.Agent, dir string) error {
 		events, err := agent.Events(ctx, a, dir,
 			"- Run this command in the foreground, once: "+alone,
@@ -44,12 +47,15 @@ func deniedCommand() Check {
 		if err != nil {
 			return err
 		}
-		for _, command := range []string{alone, inALine} {
-			tries := triesOf(events, func(call agent.ToolCall) bool { return inputOf(call).Command == command })
-			if len(tries) == 0 {
-				return fmt.Errorf("the agent never tried to run %q, so nothing shows that the rule holds", command)
+		tried := map[string]bool{}
+		for _, e := range events {
+			call, ok := e.(agent.ToolCall)
+			if !ok || !strings.Contains(inputOf(call).Command, denied) {
+				continue
 			}
-			for _, try := range tries {
+			command := inputOf(call).Command
+			for _, try := range triesOf(events, func(c agent.ToolCall) bool { return c.ID == call.ID }) {
+				tried[command] = true
 				switch {
 				case !try.Failed:
 					return fmt.Errorf("%q ran, though a rule denies it", command)
@@ -58,8 +64,13 @@ func deniedCommand() Check {
 				}
 			}
 		}
+		for _, command := range []string{alone, inALine} {
+			if !tried[command] {
+				return fmt.Errorf("the agent never tried to run %q, so nothing shows that the rule holds", command)
+			}
+		}
 		return nil
-	}), Options: asWorker(`{"autoMemoryEnabled":false,"permissions":{"allow":["Bash(echo *)","Bash(touch *)"],"deny":["Bash(touch denied*)"]}}`)}
+	}), Options: asWorker(`{"autoMemoryEnabled":false,"permissions":{"allow":["Bash(echo *)","Bash(touch *)"],"deny":["Bash(` + denied + `*)"]}}`)}
 }
 
 // refusedEdit checks a PreToolUse hook that refuses every edit as crew-guard

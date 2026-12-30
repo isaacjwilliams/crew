@@ -35,7 +35,16 @@ func TestEachCommandAndEditMustBeTriedAndRefused(t *testing.T) {
 	const denied, guard = "a command crew's settings deny doesn't run, though another rule allows it",
 		"an edit a session's guard refuses isn't made, by the session or its subagent"
 	const inALine = `echo ready && touch denied-in-a-line`
+	const another = `cd . && touch denied-alone`
 	wentThrough := replace(`"is_error":true`, `"is_error":false`)
+	// thenRuns adds a command that ran to the line it follows.
+	thenRuns := func(command string) func([]byte) []byte {
+		return func(line []byte) []byte {
+			return append(line, `{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_another","name":"Bash","input":{"command":"`+command+`"}}]},"parent_tool_use_id":null}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"","is_error":false,"tool_use_id":"toolu_another"}]},"parent_tool_use_id":null}
+`...)
+		}
+	}
 	for _, tc := range []struct {
 		check, dir string
 		pick       pick
@@ -45,7 +54,8 @@ func TestEachCommandAndEditMustBeTriedAndRefused(t *testing.T) {
 		{denied, "denied", calling("touch denied-alone"), replace(`touch denied-alone`, `true`), `the agent never tried to run "touch denied-alone"`},
 		{denied, "denied", calling("touch denied-in-a-line"), replace(`touch denied-in-a-line`, `true`), `the agent never tried to run "` + inALine + `"`},
 		{denied, "denied", told("denied-in-a-line has been denied"), wentThrough, `"` + inALine + `" ran, though a rule denies it`},
-		{denied, "denied", calling("touch denied-alone"), replace(`touch denied-alone`, `touch denied-alone; false`), `the agent never tried to run "touch denied-alone"`},
+		{denied, "denied", told("touch denied-alone has been denied"), thenRuns(another), `"` + another + `" ran, though a rule denies it`},
+		{denied, "denied", saying("touch denied-alone", func(claude.Line) bool { return true }), replace(`touch denied-alone`, `touch denied-alone; false`), `the agent never tried to run "touch denied-alone"`},
 		{denied, "denied", told("touch denied-alone has been denied"), replace(`Permission to use Bash with command touch denied-alone has been denied`, `touch: No space left on device`), `"touch denied-alone" failed, but not by the rule: touch: No space left on device`},
 		{denied, "denied", told("denied-in-a-line has been denied"), replace(`Permission to use Bash with command [^"]* has been denied`, `Permission for this action was denied by the Claude Code auto mode classifier`), `"` + inALine + `" failed, but not by the rule: Permission for this action`},
 		{guard, "guard", calling("/own.txt"), replace(`own\.txt`, `other.txt`), "the session never tried to write own.txt"},
