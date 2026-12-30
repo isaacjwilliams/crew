@@ -35,12 +35,13 @@ func commits(e Evidence) map[int]string {
 
 // A line is fenced after the line that opens a fence, up to and including the
 // line that closes it, whether lines end in LF or CRLF, and indented as in a
-// list item.
+// list item. A code span in three backticks opens none.
 func TestMarkdownLinesMarksFencedLines(t *testing.T) {
 	for _, text := range []string{
 		"a\n```\n## x\n```\nb",
 		"a\r\n~~~\r\n## x\r\n~~~\r\nb",
 		"a\n   ```\n   ## x\n   ```\nb",
+		"```a``` b\n```\n## x\n```\nb",
 	} {
 		var fenced []bool
 		for _, inFence := range markdownLines(text) {
