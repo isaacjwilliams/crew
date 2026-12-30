@@ -28,7 +28,8 @@ func openLimits(records []Record) []Record {
 // recordsIfLimited are the task's records when they tell of a usage limit, and
 // nil when they don't. Few tasks ever reach one, so crew parses only the files
 // that name it: a driver reads every task's with the ledger lock held. So a file
-// crew can't read holds the project's calls back only when it names a limit.
+// crew can't parse holds the project's calls back only when it names a limit. One
+// it can't open always does.
 func recordsIfLimited(t Task) ([]Record, error) {
 	named, err := t.namesUsageLimit()
 	if err != nil || !named {

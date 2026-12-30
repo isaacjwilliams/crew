@@ -221,9 +221,9 @@ func TestAProjectIsHeldUntilItsLastUsageLimitLifts(t *testing.T) {
 	}
 }
 
-// A records file crew can't read holds its project's calls back only when it
+// A records file crew can't parse holds its project's calls back only when it
 // names a usage limit, since that limit may still stand.
-func TestAnUnreadableRecordsFileHoldsAProjectOnlyWhenItNamesAUsageLimit(t *testing.T) {
+func TestAGarbledRecordsFileHoldsItsProjectOnlyWhenItNamesAUsageLimit(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := reportTask(t, f.Crew, "p", "002-second", false)
 	garble(t, task, "no record")
