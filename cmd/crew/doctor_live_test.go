@@ -187,6 +187,18 @@ func TestDoctorsCheckOfWhatWorkersLoadPassesWhatTheirProjectKeeps(t *testing.T) 
 	}
 }
 
+// Workers use the skill simplify, so one of yours stays on. That name keeps
+// nothing else of yours: a plugin or server called simplify is turned off, and
+// fails the check when it loads.
+func TestDoctorsCheckOfWhatWorkersLoadFailsAPluginOrServerNamedForASkillTheyUse(t *testing.T) {
+	f := newTestCrew(t, "git")
+	writeFile(t, &Crew{Home: fakeYourSetup(t)}, `{"enabledPlugins":{"simplify@some-market":true}}`, ".claude/settings.json")
+	err := loadsCheckOf(t, f, t.TempDir(), `"skills":["simplify"],"plugins":[{"name":"simplify","source":"simplify@some-market"}],"mcp_servers":[{"name":"simplify"}]`)
+	if want := "the call loaded what should be off: the plugin simplify, the MCP server simplify"; err == nil || err.Error() != want {
+		t.Errorf("the check gave %v, want %q", err, want)
+	}
+}
+
 // The call has the settings of the project's workers, but runs no hook, isn't
 // given the project's servers, and leaves nothing: no memory folder, no
 // transcript, no file of crew's or the project's.
