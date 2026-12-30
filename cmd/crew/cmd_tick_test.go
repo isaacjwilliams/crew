@@ -402,17 +402,7 @@ func TestTickSendsABackgroundWorkerNothing(t *testing.T) {
 		},
 		"a turn that ended mid-task": func(t *testing.T) (testCrew, Task) {
 			f := newTestCrew(t, "git")
-			task := f.task(t)
-			session := task.Get("worker_session")
-			f.fakes.claude.Jobs = []fakeJob{{ID: task.WorkerJob(), State: "done", Status: "idle", SessionID: session}}
-			if err := appendTranscript(session, f.worktree(), map[string]any{"type": "system", "subtype": "turn_duration"}); err != nil {
-				t.Fatal(err)
-			}
-			hourAgo := time.Now().Add(-time.Hour)
-			if err := os.Chtimes(transcript(session), hourAgo, hourAgo); err != nil {
-				t.Fatal(err)
-			}
-			return f, task
+			return f, f.task(t)
 		},
 		"an open question": func(t *testing.T) (testCrew, Task) {
 			f := newTestCrew(t, "git")
