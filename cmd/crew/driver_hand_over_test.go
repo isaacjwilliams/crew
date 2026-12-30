@@ -44,9 +44,7 @@ const bodyOnRecord = "Adds paging.\n"
 // body for its PR and evidence on sha.
 func (f testCrew) recordAll(t *testing.T, task Task, sha string) {
 	t.Helper()
-	if err := cmdPRBody(f.Crew, []string{testTask, bodyFile(t, bodyOnRecord)}); err != nil {
-		t.Fatal(err)
-	}
+	recordPRBody(t, task, bodyOnRecord)
 	f.recordAllButTheBody(t, task, sha)
 }
 

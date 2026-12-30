@@ -453,17 +453,25 @@ func TestRedCIOnALockedPRIsHandedOver(t *testing.T) {
 	}
 }
 
-// Someone may record another cause with crew ci-summary while crew is commenting.
-// The last word on record is still the one crew's comment gives.
-func TestTheCauseOnRecordIsTheOneCrewCommented(t *testing.T) {
+// A comment on why a commit's CI was red that's on the PR already, as one posted
+// by an older crew is, is edited for that commit and left alone for any other.
+func TestACICommentAlreadyOnThePRIsEdited(t *testing.T) {
+	// The tag is spelled out, since comments on open PRs hold it.
+	tag := func(head string) string { return "<!-- crew ci-summary: " + head + " -->" }
 	f, task, _, red := redTask(t)
 	f.fakes.gh.Runs[0].Attempt = 2 // somebody has rerun it
-	add(t, task, Record{Payload: &CICause{Head: red, BranchCaused: false}})
-	f.whileRuns([]string{"gh", "api", "--silent"}, func() { add(t, task, Record{Payload: &CICause{Head: red, BranchCaused: true}}) })
+	body := func(head, text string) string { return commentBody(text, tag(head)) }
+	other := body("0000000", "## CI was red\n\nAn older commit's.\n")
+	f.fakes.gh.Comments = []fakeComment{
+		{ID: 1, Login: "crewbot", Body: other},
+		{ID: 2, Login: "crewbot", Body: body(red, "## CI was red\n\nPosted by hand.\n")},
+	}
 	f.driveTurns(t, task, takingTurns(t, explains(flakyOn(red))))
-	// The one there before, crew ci-summary's as crew comments, and crew's own.
-	if words, want := ciWordsByHead(recordsAfter(t, task, 0))[red], (CIWords{false, true, false}); !slices.Equal(words, want) {
-		t.Errorf("the causes on record are %v, want %v", words, want)
+
+	said := aCIComment(red, flaky, "Nothing in this PR caused it. A rerun of suites failed again, so it's waiting on a person.")
+	want := []fakeComment{{ID: 1, Login: "crewbot", Body: other}, {ID: 2, Login: "crewbot", Body: body(red, "## CI was red\n\n"+said+"\n")}}
+	if got := f.fakes.gh.Comments; !slices.Equal(got, want) {
+		t.Errorf("the PR's comments are %+v, want %+v", got, want)
 	}
 }
 
@@ -624,7 +632,7 @@ func TestCheckCIExplained(t *testing.T) {
 }
 
 // The CI comment crew posts is laid out and worded as templates/ci-comment.md,
-// which an agent fills in for crew ci-summary, has it.
+// which describes it for the reader, has it.
 func TestCICommentFollowsItsTemplate(t *testing.T) {
 	file, err := os.ReadFile("../../templates/ci-comment.md")
 	if err != nil {

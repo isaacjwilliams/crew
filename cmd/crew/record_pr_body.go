@@ -7,10 +7,10 @@ import (
 	"strings"
 )
 
-// PRBody, a pr_body record, is the PR body its worker wrote. crew pr-body records
-// the one in the file it's given, and the driver records the new one a call returns for
-// an open PR (driver_new_body.go), each as the worker wrote it. The driver also records
-// one as it leaves OpeningPR, from what its call returned. A later record replaces it.
+// PRBody, a pr_body record, is the PR body its worker wrote. The driver records one as
+// it leaves OpeningPR, from what its call returned, and records the new one a call
+// returns for an open PR as the worker wrote it (driver_new_body.go). A later record
+// replaces it.
 // Each time crew writes it to the PR, it takes out Claude Code's line, puts the
 // task's current risk tier in TierLine's place and begins the body with the
 // attribution line. Unless the project follows its repo's own PR conventions, it also
@@ -105,8 +105,8 @@ func handOverBody(unread unreadWork, p *Project, t Task, records []Record) (stri
 // evidence records. A project that follows its repo's own PR conventions gets neither
 // of those two, which would look foreign there.
 func (b *PRBody) whole(unread unreadWork, p *Project, t Task, records []Record) string {
-	// The worker may record the same file again, which then has the line
-	// already. workersPart takes it off, so attributed adds the only one.
+	// The recorded text may have the line already, as older crews' records do.
+	// workersPart takes it off, so attributed adds the only one.
 	body := b.workersPart(t.Risk())
 	if !p.FollowsRepoPRConventions() { // as unreadPlaceFor says
 		if unread.any() {

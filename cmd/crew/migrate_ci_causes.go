@@ -1,13 +1,13 @@
 package main
 
 // Format 12 of the ledger: the worker's word on red CI is a ci_cause record.
-// crew ci-summary records the words it's given now (CICause); crew migrate
-// records the ones it gave before as a mark on the round's CI line alone.
+// The driver records the words the worker gives (CICause); crew migrate records
+// the ones given before as a mark on the round's CI line alone.
 
 import "strings"
 
-// An older crew ci-summary --not-the-branch ended the round's CI line with
-// ciNotTheBranch: the worker's word that its branch didn't cause the red CI.
+// An older crew ended the round's CI line with ciNotTheBranch: the worker's word
+// that its branch didn't cause the red CI.
 const ciNotTheBranch = " (the branch didn't cause it)"
 
 // migrateCICauses records, in one write, the word each of the task's rounds'

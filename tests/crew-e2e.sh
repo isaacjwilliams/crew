@@ -200,12 +200,11 @@ evidence_for() {
 security_review() {
   record_as "$1" "crew record-security-review" security_review "$(jq -nc --arg findings "$2" '{findings: $findings}')"
 }
-# The worker's part of its PR body, recorded with crew pr-body: all of it but the Evidence
+# The worker's part of its PR body, recorded as its driver does: all of it but the Evidence
 # list, which crew hand-over writes from the evidence records.
 pr_body() {  # task
   [[ -n $(crew get "$1" pr) ]] || return 0
-  printf 'The objective.\n\n## Risk\n\nLow risk: approve from the evidence.\n' >"$HOME/pr-body.md"
-  crew pr-body "$1" "$HOME/pr-body.md" >/dev/null
+  record_as "$1" "crew drive" pr_body "$(jq -nc '{text: "The objective.\n\n## Risk\n\nLow risk: approve from the evidence.\n"}')"
 }
 # The commit the evidence recorded for a task's first criterion names, as crew show prints it.
 evidence_commit() { crew show "$1" | sed -n -E 's/^### 1\..*\(on ([0-9a-f]+)\)$/\1/p'; }
@@ -1473,25 +1472,7 @@ out=$(crew tick 2>/dev/null)
 check "that question is asked once, though its head stays red" '[[ -z $out && $(grep -c "CI is still red on cccc333" "$F13") == 1 && $(questions "$F13" | grep "^red-ci ") == "red-ci crew user cccc333 settled" ]]'
 out=$(crew ci-fix 13); code=$?
 check "crew ci-fix by hand says why it does nothing, and exits 3" '[[ $out == *"the red CI on cccc333 is reported already"* && $code == 3 ]]'
-# The worker's comment on why CI was red: one for each commit the task file reports.
-printf 'CI was red\n\nA flaky test.\n' >"$HOME/ci.md"
-out=$(crew ci-summary 13 bbbb222 "$HOME/ci.md" 2>&1)
-check "ci-summary posts the file for the commit it names, tagged as crew's" '[[ $out == "posted the CI summary for bbbb222 on PR #12" && $(cat "$HOME/gh-summaries/120") == "$line"$'"'"'\n\nCI was red\n\nA flaky test.\n\n<!-- crew ci-summary: bbbb222 -->\n<!-- crew -->'"'"' ]]'
-printf 'CI was red\n\nA flaky test; the rerun passed.\n' >"$HOME/ci.md"
-out=$(crew ci-summary 13 bbbb2222ffff "$HOME/ci.md" 2>&1)
-check "a second ci-summary for the same commit edits the first, given its full SHA too" '[[ $out == "updated the CI summary for bbbb222 on PR #12" && $(cat "$HOME/gh-summaries/120") == "$line"*"the rerun passed."$'"'"'\n\n<!-- crew ci-summary: bbbb222 -->\n<!-- crew -->'"'"' && ! -e $HOME/gh-summaries/121 ]]'
-printf 'CI was red\n\nStill red.\n' >"$HOME/ci.md"
-out=$(crew ci-summary 13 cccc333 "$HOME/ci.md" 2>&1)
-check "the commit the open question past MAX_CI_FIXES names gets a comment of its own, and the earlier one is left alone" '[[ $out == "posted the CI summary for cccc333 on PR #12" && $(cat "$HOME/gh-summaries/121") == *"<!-- crew ci-summary: cccc333 -->"* && $(cat "$HOME/gh-summaries/120") == *"the rerun passed."* ]]'
-echo 'MAX_CI_FIXES=3' >>"$PE"; ci dddd4444ffff test:FAILURE; crew ci-fix 13 >/dev/null; sed -i '/^MAX_CI_FIXES=3$/d' "$PE"
-printf 'CI was red\n\nOlder round, written last.\n' >"$HOME/ci.md"
-out=$(crew ci-summary 13 bbbb222 "$HOME/ci.md" 2>&1)
-check "with a newer CI round recorded, a comment for an older one still goes to its own commit" '[[ $out == "updated the CI summary for bbbb222 on PR #12" && $(cat "$HOME/gh-summaries/120") == *"written last."* && ! -e $HOME/gh-summaries/122 ]]'
-rm -f "$HOME/gh-last-body"
-check "ci-summary refuses a commit crew reported no red CI on" '[[ $(crew ci-summary 13 eeee555 "$HOME/ci.md" 2>&1) == *"crew reported no red CI on eeee555 for 013-tick-routing"* && ! -e $HOME/gh-last-body ]]'
-more_feedback 173; out=$(crew feedback 13 --since 1970-01-01T00:00:00Z); rm "$HOME/gh-more-comments"
-check "crew feedback doesn't read the CI summaries back" '[[ $out == *"comment 173"* && $out != *"comment 120"* && $out != *"comment 121"* ]]'
-rm -rf "$HOME/gh-summaries" "$HOME/gh-pr-head" "$HOME/gh-pr-checks"; crew set 13 last_round_sent "$(crew get 13 review_rounds)"
+rm -rf "$HOME/gh-pr-head" "$HOME/gh-pr-checks"; crew set 13 last_round_sent "$(crew get 13 review_rounds)"
 setstate "done" null
 # A PR that conflicts with its base: crew tick records a round once the worker has handed the
 # PR over (pr-open), once for each commit of the base on origin, and never for a stacked task.
@@ -3560,20 +3541,18 @@ git -C "$SB/webapp" worktree unlock "$SW3"; sed -i '/^WORKTREE_TOOL=/d' "$PD/pro
 echo OPEN >"$HOME/gh-pr-state"
 crew set "$PS" status abandoned   # its PR is #12 too, so its CI would go red with theirs
 ci_round() { ci "$1" test:FAILURE; setstate "done" null; crew tick 2>/dev/null; }   # head: CI goes red on it, and a tick acts
-# Sends the worker its CI round, and answers it: posts a comment for the head, with
-# --not-the-branch when its branch didn't cause the red CI, ticks the line, and hands the PR over.
-# A refused comment fails the suite.
-answer_ci() {  # task short-sha [--not-the-branch]
-  local f; f=$(crew path "$1"); setstate "done" null; resume_worker "$f" >/dev/null 2>&1; printf 'CI was red\n' >"$HOME/ci.md"
-  crew ci-summary ${3:+"$3"} "$1" "$2" "$HOME/ci.md" >/dev/null || { FAIL=$((FAIL + 1)); printf '  FAIL: ci-summary %s %s refused at line %s\n' "$1" "$2" "${BASH_LINENO[0]}"; }
+# Sends the worker its CI round, and answers it: records whether its branch caused the red CI on
+# the head, as its driver does, ticks the line, and hands the PR over.
+answer_ci() {  # task short-sha [branch_caused: true or false]
+  local f; f=$(crew path "$1"); setstate "done" null; resume_worker "$f" >/dev/null 2>&1
+  record_as "$f" "crew drive" ci_cause "$(jq -nc --arg head "$2" --argjson caused "${3:-true}" '{head: $head, branch_caused: $caused}')"
   sed -i "s/^- \[ \] CI failed on $2:/- [x] CI failed on $2:/" "$f"; hand_over "$1"
 }
 CO=$(pr_task "Red CI outside the branch"); TCO=$(basename "$CO" .md); hand_over "$CO"
-o1=$(ci_round 1111aaaffff0); answer_ci "$CO" 1111aaa --not-the-branch
-o2=$(ci_round 2222bbbffff0); answer_ci "$CO" 2222bbb --not-the-branch
-o3=$(ci_round 3333cccffff0); answer_ci "$CO" 3333ccc --not-the-branch
+o1=$(ci_round 1111aaaffff0); answer_ci "$CO" 1111aaa false
+o2=$(ci_round 2222bbbffff0); answer_ci "$CO" 2222bbb false
+o3=$(ci_round 3333cccffff0); answer_ci "$CO" 3333ccc false
 check "three red heads the worker hands back as not its branch's each get a round and no question, and leave the task pr-open" '[[ $o1 == *"$TCO: CI round 1 recorded: red on 1111aaa"* && $o2 == *"$TCO: CI round 2 recorded: red on 2222bbb"* && $o3 == *"$TCO: CI round 3 recorded: red on 3333ccc"* && $o3 != *"for you"* && $(crew get "$CO" status) == pr-open ]] && ! grep -q "CI is still red" "$CO"'
-check "ci-summary --not-the-branch posts the comment for the head and leaves the round's line as crew wrote it, for the worker to tick" '[[ $(round "$CO" 3) == "- [x] CI failed on 3333ccc: test" && $(cat "$HOME/gh-summaries/"*) == *"<!-- crew ci-summary: 3333ccc -->"* ]]'
 o4=$(setstate "done" null; crew tick 2>/dev/null); o5=$(crew tick 2>/dev/null)
 check "a handed-back red head still gets exactly one round across repeated ticks" '[[ $o4 != *"$TCO"* && $o5 != *"$TCO"* && $(crew get "$CO" review_rounds) == 3 && $(grep -c "^- \[.\] CI failed on 3333ccc" "$CO") == 1 && $(crew get "$CO" status) == pr-open ]]'
 crew set "$CO" status abandoned
@@ -3585,7 +3564,7 @@ check "three red heads the branch caused: the third is a question for the user, 
 crew set "$CB" status abandoned
 CM=$(pr_task "Red CI from both"); TCM=$(basename "$CM" .md); hand_over "$CM"
 ci_round 7777aaaffff0 >/dev/null; answer_ci "$CM" 7777aaa
-ci_round 8888bbbffff0 >/dev/null; answer_ci "$CM" 8888bbb --not-the-branch
+ci_round 8888bbbffff0 >/dev/null; answer_ci "$CM" 8888bbb false
 ci_round 9999cccffff0 >/dev/null; answer_ci "$CM" 9999ccc
 out=$(ci_round 0000dddffff0)
 check "branch caused, handed back, branch caused: a new red head is a question, after 2 CI rounds" '[[ $out == *"$TCM: CI still red after 2 CI rounds the branch caused, for you"* && $(crew get "$CM" status) == pr-open && $(crew get "$CM" review_rounds) == 3 ]] && [[ $(section "$CM" "## Open questions") == *"- [ ] CI is still red on 0000ddd after 2 CI rounds the branch caused (MAX_CI_FIXES=2): test."* ]]'

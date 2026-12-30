@@ -1,9 +1,6 @@
 package main
 
 import (
-	"maps"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -47,131 +44,38 @@ func TestRollup(t *testing.T) {
 	}
 }
 
-// ciSummaryFile is a worker's CI summary, ready for crew ci-summary to post.
-func ciSummaryFile(t *testing.T) string {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "ci.md")
-	if err := os.WriteFile(path, []byte("A flaky test.\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	return path
-}
-
-// wordsOnRedCI is the worker's latest word on each head the task's records
-// report red CI on, in a round or a question: true when it said its branch
-// caused it. It fails the test for a word on a head no record reports.
-func wordsOnRedCI(t *testing.T, task Task) map[string]bool {
-	t.Helper()
-	records, err := task.Records()
-	if err != nil {
-		t.Fatal(err)
-	}
-	words := map[string]bool{}
-	for head, w := range ciWordsByHead(records) {
-		if !ciReported(records, head) {
-			t.Errorf("the records hold a word on %s, and report no red CI on it", head)
-		}
-		words[head], _ = w.latest()
-	}
-	return words
-}
-
-// crew ci-summary records each word the worker gives on red CI, on heads
-// rounds sent and on one only the question past MAX_CI_FIXES names. crew
-// ci-fix counts from the latest word on each head: a round whose red CI the
-// branch didn't cause doesn't count, until the worker says it did after all.
-func TestCIFixCountsFromTheWorkersLatestWord(t *testing.T) {
+// crew ci-fix counts from the latest word on each head, as records written by an
+// older crew give it: a round whose red CI the branch didn't cause doesn't count,
+// until a later word says it did after all.
+func TestCIFixCountsFromTheLatestWordOnEachHead(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newRoundsHistory(t) // MAX_CI_FIXES=1
-		summary := ciSummaryFile(t)
+		word := func(head string, branchCaused bool) {
+			t.Helper()
+			records, err := h.task.Records()
+			if err != nil {
+				t.Fatal(err)
+			}
+			old := newRecord("crew ci-summary", records)
+			old.Payload = &CICause{Head: head, BranchCaused: branchCaused}
+			if err := h.task.AddRecords(old); err != nil {
+				t.Fatal(err)
+			}
+		}
 		h.ciFails("aaaa111", "test")
 		h.round(t, "ci-fix", testTask)
-		h.mustRun(t, "ci-summary", "--not-the-branch", testTask, "aaaa111", summary)
+		word("aaaa111", false)
 
 		time.Sleep(time.Minute)
 		h.ciFails("bbbb222", "lint")
 		h.round(t, "ci-fix", testTask) // aaaa111's round doesn't count
-		h.mustRun(t, "ci-summary", "--not-the-branch", testTask, "bbbb222", summary)
+		word("bbbb222", false)
 
 		time.Sleep(time.Minute)
-		h.mustRun(t, "ci-summary", testTask, "aaaa111", summary)
+		word("aaaa111", true)
 		h.ciFails("cccc333", "e2e")
 		if said := h.mustRun(t, "ci-fix", testTask); !strings.Contains(said, "CI is still red on cccc333 after 1 CI rounds the branch caused (MAX_CI_FIXES=1)") {
-			t.Fatalf("once the worker said its branch caused aaaa111, crew ci-fix said %q", said)
-		}
-
-		h.mustRun(t, "ci-summary", "--not-the-branch", testTask, "cccc333", summary)
-		if got, want := wordsOnRedCI(t, h.task), map[string]bool{"aaaa111": true, "bbbb222": false, "cccc333": false}; !maps.Equal(got, want) {
-			t.Errorf("the words are %v, want %v", got, want)
-		}
-	})
-}
-
-// A crew ci-summary whose record doesn't land after it posted, run again,
-// edits the comment it posted and records the worker's word.
-func TestCISummaryRunAgainRecordsTheWord(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		h := newRoundsHistory(t)
-		h.ciFails("aaaa111", "test")
-		h.round(t, "ci-fix", testTask)
-		comments := len(h.fakes.gh.Comments)
-		args := []string{"ci-summary", "--not-the-branch", testTask, "aaaa111", ciSummaryFile(t)}
-		h.failToWrite(t, args...)
-		h.mustRun(t, args...)
-		if n := len(h.fakes.gh.Comments) - comments; n != 1 {
-			t.Errorf("crew ci-summary, run twice, posted %d comments, want 1", n)
-		}
-		if got := wordsOnRedCI(t, h.task); !maps.Equal(got, map[string]bool{"aaaa111": false}) {
-			t.Errorf("the words are %v, want aaaa111's", got)
-		}
-	})
-}
-
-// In a home upgraded to this crew whose ledger isn't migrated yet, crew
-// ci-summary refuses before it posts or writes anything, and the same command
-// once crew migrate has run records the worker's word, which crew ci-fix
-// counts from.
-func TestCISummaryBeforeMigrateRefusesUntilItHasRun(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		h := newRoundsHistory(t)
-		h.resumable(t, h.task)
-		h.writtenBeforeRecords(t) // round 2 reports red CI on aaaa111
-		args := []string{"ci-summary", "--not-the-branch", testTask, "aaaa111", ciSummaryFile(t)}
-		comments, text := len(h.fakes.gh.Comments), contents(t, h.task.Doc)
-
-		if _, err := h.run(t, args...); err == nil || err.Error() != "p's ledger isn't migrated to this crew's records yet: run crew migrate" {
-			t.Errorf("before crew migrate, crew ci-summary = %v", err)
-		}
-		if len(h.fakes.gh.Comments) != comments || contents(t, h.task.Doc) != text {
-			t.Error("before crew migrate, crew ci-summary posted a comment or changed the task file")
-		}
-
-		h.mustRun(t, "migrate")
-		h.mustRun(t, args...)
-		if got := wordsOnRedCI(t, h.task); !maps.Equal(got, map[string]bool{"aaaa111": false}) {
-			t.Errorf("after crew migrate, the words are %v", got)
-		}
-		// With MAX_CI_FIXES at 1, the next red CI is a round only if the word
-		// counts: aaaa111 isn't the branch's.
-		h.ciFails("bbbb222", "test")
-		h.round(t, "ci-fix", testTask)
-	})
-}
-
-// A crew ci-summary run again after an earlier run wrote its record and
-// stopped before committing it commits it, though it has nothing to write.
-func TestCISummaryRunAgainCommitsWhatAnEarlierRunWrote(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		h := newRoundsHistory(t)
-		h.ciFails("aaaa111", "test")
-		h.round(t, "ci-fix", testTask)
-		if _, err := h.task.recordCICause("aaaa111", true); err != nil {
-			t.Fatal(err)
-		}
-
-		h.mustRun(t, "ci-summary", testTask, "aaaa111", ciSummaryFile(t))
-		if left, _ := git(h.Home, "status", "--porcelain", "--", h.task.RecordsPath()); left != "" {
-			t.Errorf("after crew ci-summary ran again, the ledger has uncommitted changes:\n%s", left)
+			t.Fatalf("once aaaa111 was the branch's after all, crew ci-fix said %q", said)
 		}
 	})
 }

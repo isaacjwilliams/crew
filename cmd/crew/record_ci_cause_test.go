@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"maps"
 	"slices"
 	"testing"
@@ -67,24 +66,14 @@ func TestCIWordsShownLines(t *testing.T) {
 	}
 }
 
-// recordCICause records the worker's word on a head only when its latest word
-// there says otherwise.
-func TestRecordCICauseRecordsOnlyAChangedWord(t *testing.T) {
-	f := newTestCrew(t, "git")
-	task := migrateTask(t, f.Crew, "p", "001-a", "", 0)
-	writeFile(t, f.Crew, fmt.Sprintf("%d\n", ledgerFormat), "projects", "p", "ledger-format")
-	var recorded []bool
+// A word on a head is recorded only when the latest word there says otherwise.
+func TestNewCICauseIsOnlyAChangedWord(t *testing.T) {
+	var records []Record
 	for _, caused := range []bool{false, false, true, true, false} {
-		added, err := task.recordCICause("aaa1111", caused)
-		if err != nil {
-			t.Fatal(err)
+		if cause := newCICause(records, "aaa1111", caused); cause != nil {
+			records = append(records, Record{Payload: cause})
 		}
-		recorded = append(recorded, added)
 	}
-	if want := []bool{true, false, true, false, true}; !slices.Equal(recorded, want) {
-		t.Errorf("recordCICause recorded %v, want %v", recorded, want)
-	}
-	records, _ := task.Records()
 	if got, want := ciWordsByHead(records)["aaa1111"], (CIWords{false, true, false}); !slices.Equal(got, want) {
 		t.Errorf("the words on aaa1111 are %v, want %v", got, want)
 	}

@@ -107,9 +107,7 @@ func makeHandedOver(t *testing.T, dir string) fakePR {
 	if err := cmdUserCheck(f.Crew, []string{testTask, "3", "Only the user can judge the look."}); err != nil {
 		t.Fatal(err)
 	}
-	if err := cmdPRBody(f.Crew, []string{testTask, bodyFile(t, "Stacked on #11.\n\nAdds paging.\n")}); err != nil {
-		t.Fatal(err)
-	}
+	recordPRBody(t, task, "Stacked on #11.\n\nAdds paging.\n")
 	recordAllEvidence(t, task, sha, "go test ./...: ok")
 	if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
 		t.Fatalf("hand-over: %v", err)
