@@ -760,9 +760,7 @@ func TestFetchNotesWhereEachChildStartsFirst(t *testing.T) {
 			want := parentTip
 			if c.restacking {
 				want = start
-				if _, err := addRestackRecord(child, &Restack{Reason: parentTask + " moved", Branch: "agent/child", From: parentTip, Base: parentBranch, Cut: start, Onto: parentTip, NewBase: parentBranch}); err != nil {
-					t.Fatal(err)
-				}
+				add(t, child, Record{By: byCrewDrive, Payload: &Restack{Reason: parentTask + " moved", Branch: "agent/child", From: parentTip, Base: parentBranch, Cut: start, Onto: parentTip, NewBase: parentBranch}})
 			}
 			c.change(origin)
 

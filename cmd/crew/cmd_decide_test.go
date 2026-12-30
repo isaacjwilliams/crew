@@ -28,7 +28,7 @@ func newRecorder(t *testing.T, format int) recorder {
 	writeFile(t, f.Crew, fmt.Sprintln(format), "projects", "p", "ledger-format")
 	runIn(t, f.Home, "git", "add", "-A")
 	runIn(t, f.Home, "git", "commit", "-qm", "the task")
-	return recorder{f, Task{Doc{f.path("projects", "p", "tasks", testTask+".md")}}}
+	return recorder{f, Task{Doc{Path: f.path("projects", "p", "tasks", testTask+".md")}}}
 }
 
 // run runs the crew command cmd with args, and gives what it printed.

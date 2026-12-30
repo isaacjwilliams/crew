@@ -22,7 +22,7 @@ func docWith(t *testing.T, content string) Doc {
 	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	return Doc{p}
+	return Doc{Path: p}
 }
 
 func contents(t *testing.T, d Doc) string {
@@ -76,6 +76,9 @@ func TestFrontMatterKeys(t *testing.T) {
 	}
 
 	dup := docWith(t, "---\nid: 1\npr: x\npr: y\n---\nbody\n")
+	if dup.Get("pr") != "x" {
+		t.Errorf("a duplicated key reads as %q, want the first, x", dup.Get("pr"))
+	}
 	dup.Set("pr", "z")
 	if contents(t, dup) != "---\nid: 1\npr: z\n---\nbody\n" {
 		t.Errorf("a duplicated key:\n%s", contents(t, dup))

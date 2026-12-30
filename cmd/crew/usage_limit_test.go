@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -115,7 +117,7 @@ func TestAUsageLimitHoldsItsProjectsCalls(t *testing.T) {
 			nothingLeftRunning(t)
 			first := f.taskAt(t, worker.AddressingObserver{})
 			second := f.taskIn(t, "p", "002-second", worker.Observing{})
-			writeFile(t, f.Crew, contents(t, Doc{f.path("projects", "p", "project.env")}), "projects", "q", "project.env")
+			writeFile(t, f.Crew, contents(t, Doc{Path: f.path("projects", "p", "project.env")}), "projects", "q", "project.env")
 			elsewhere := f.taskIn(t, "q", "003-elsewhere", worker.Observing{})
 
 			firstAgent := watched(t, agenttest.EndsWith(limit.UsageLimit), agenttest.EndsWith(limit.UsageLimit), agenttest.Returns(asks))
@@ -219,9 +221,9 @@ func TestAProjectIsHeldUntilItsLastUsageLimitLifts(t *testing.T) {
 	}
 }
 
-// A records file crew can't read holds its project's calls back only when it
+// A records file crew can't parse holds its project's calls back only when it
 // names a usage limit, since that limit may still stand.
-func TestAnUnreadableRecordsFileHoldsAProjectOnlyWhenItNamesAUsageLimit(t *testing.T) {
+func TestAGarbledRecordsFileHoldsItsProjectOnlyWhenItNamesAUsageLimit(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := reportTask(t, f.Crew, "p", "002-second", false)
 	garble(t, task, "no record")
@@ -231,6 +233,18 @@ func TestAnUnreadableRecordsFileHoldsAProjectOnlyWhenItNamesAUsageLimit(t *testi
 	garble(t, task, "usage_limited, but no record")
 	if err := f.heldByLimit("p"); err == nil || !strings.HasPrefix(err.Error(), cantTell) {
 		t.Errorf("the project is held by %v, want %s…", err, cantTell)
+	}
+}
+
+// A records file crew can't open may name a usage limit, so it holds its project's
+// calls back.
+func TestARecordsFileCrewCantOpenHoldsItsProject(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := reportTask(t, f.Crew, "p", "002-second", false)
+	garble(t, task, "no record")
+	makeUnreadable(t, task.RecordsPath())
+	if err := f.heldByLimit("p"); !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("the project is held by %v, want %v", err, fs.ErrPermission)
 	}
 }
 

@@ -90,7 +90,8 @@ func init() {
 to crew and lead in ~/.local/bin, fish
 completions, the services (not enabled). To change
 an agent's instructions, edit agents/ in the crew
-home, commit, and run this`,
+home, or procedures/ for how the leads do a piece
+of work, commit, and run this`,
 	})
 }
 

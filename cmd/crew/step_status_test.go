@@ -69,13 +69,27 @@ func TestAStatusFollowsTheRecords(t *testing.T) {
 	}
 	add(t, task, Record{Payload: &Stepped{Step: "observing", Move: "Under"}})
 	wants(Working)
-	observing := contents(t, Doc{task.RecordsPath()})
+	observing := contents(t, Doc{Path: task.RecordsPath()})
 	add(t, task, Record{Payload: &Stepped{Step: "with-user", Move: "HandedOver"}})
 	wants(PROpen)
 	if err := replaceFile(task.RecordsPath(), []byte(observing)); err != nil {
 		t.Fatal(err)
 	}
 	wants(Working)
+}
+
+// Reading the records can fail once, with the file as it was before and will be after.
+func TestAStatusItCouldntReadIsReadAgain(t *testing.T) {
+	task := learnTask(t, sampleTask)
+	add(t, task, Record{Payload: &Stepped{Step: "with-user", Move: "HandedOver"}})
+	readable := makeUnreadable(t, task.RecordsPath())
+	if got := task.Status(); got != Unknown {
+		t.Fatalf("with its records unreadable, the task reads as %s, want %s", got, Unknown)
+	}
+	readable()
+	if got := task.Status(); got != PROpen {
+		t.Errorf("once its records can be read, the task reads as %s, want %s", got, PROpen)
+	}
 }
 
 // A merge or an abandon gives the task its status at once, and leaves its step and the

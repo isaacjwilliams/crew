@@ -113,7 +113,7 @@ func TestDismissalNoteNamesTheSpikeOnItsRow(t *testing.T) {
 	runIn(t, r.Home, "git", "add", "-A")
 	runIn(t, r.Home, "git", "commit", "-qm", "q's spike")
 	t.Setenv("CREW_PROJECT", "p")
-	qs := Task{Doc{r.path("projects", "q", "tasks", testTask+".md")}}
+	qs := Task{Doc{Path: r.path("projects", "q", "tasks", testTask+".md")}}
 
 	note := dismissalNote(r.Crew, qs).text
 	arg, ok := strings.CutPrefix(note, "report to read, then crew dismiss ")

@@ -255,7 +255,7 @@ func TestMigrateRoundsWaitsForARoundItCantRead(t *testing.T) {
 	readable := migrateTask(t, f.Crew, "p", "001-a", "### Round 1 — 2026-10-02 09:15 (PR #7)\n"+ci, 1)
 	broken := migrateTask(t, f.Crew, "p", "002-b", "### Round 1 — 2026-10-02 09:15 (PR #8)\n"+ci+"### Round 2 — yesterday\n"+ci, 2)
 	other := migrateTask(t, f.Crew, "q", "001-c", "### Round 1 — 2026-10-02 09:15 (PR #9)\n"+ci, 1)
-	writeFile(t, f.Crew, contents(t, Doc{f.path("projects", "p", "project.env")}), "projects", "q", "project.env")
+	writeFile(t, f.Crew, contents(t, Doc{Path: f.path("projects", "p", "project.env")}), "projects", "q", "project.env")
 
 	said, err := runCrew(t, f.Crew, "migrate")
 	if want := "can't migrate p yet: fix the review rounds named above, then run crew migrate again, or crew upgrade if an upgrade stopped here"; err == nil || err.Error() != want {

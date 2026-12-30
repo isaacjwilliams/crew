@@ -161,13 +161,27 @@ func (s *Stepped) status(handedOver bool) Status {
 
 // stepStatus is what the task's records say of its status now.
 func (t Task) stepStatus() stepStatus {
-	s := stepStatuses.of(t)
+	s := t.recordedStatus()
 	if s.driven {
 		// Not kept with the rest: crew migrate changes it, and not the records.
-		if err := checkLedgerFormat(t.projectDir()); err != nil {
+		if err := t.checkFormat(); err != nil {
 			return stepStatus{driven: true, status: Unknown, err: err}
 		}
 	}
+	return s
+}
+
+// recordedStatus is stepStatus whatever the format of the project's ledger. A report
+// asks for each task's several times, so its snapshot keeps it: asking stepStatuses
+// looks at the records file each time.
+func (t Task) recordedStatus() stepStatus {
+	if t.snapshot == nil {
+		return stepStatuses.of(t)
+	}
+	s, _ := t.snapshot.statuses.of(t.RecordsPath(), func() (stepStatus, error) {
+		s := stepStatuses.of(t)
+		return s, s.err
+	})
 	return s
 }
 
@@ -193,8 +207,9 @@ func readStepStatus(t Task) stepStatus {
 }
 
 // stepStatuses keeps each task's stepStatus for as long as its records file stays
-// as it is. crew status asks for every task's status many times over, and a
-// driven task's records take a few milliseconds to read.
+// as it is. A status it couldn't read isn't kept. crew status asks for every
+// task's status many times over, and a driven task's records take a few
+// milliseconds to read.
 var stepStatuses = statusCache{read: map[string]cachedStatus{}}
 
 type statusCache struct {
@@ -221,7 +236,13 @@ func (c *statusCache) of(t Task) stepStatus {
 		c.read[t.RecordsPath()] = r
 	}
 	c.mu.Unlock()
-	return r.status()
+	s := r.status()
+	if s.err != nil { // reading it may work the next time, with the file as it is
+		c.mu.Lock()
+		delete(c.read, t.RecordsPath())
+		c.mu.Unlock()
+	}
+	return s
 }
 
 // warmStatuses reads the status of every task into stepStatuses, for a command
@@ -240,8 +261,10 @@ func (c *Crew) warmStatuses() {
 	wg.Wait()
 }
 
-// sameVersion says whether a file is as it was. crew only ever adds to a records
-// file, or puts another in its place.
+// sameVersion says whether a file looks as it did: the same file, of the same size, last
+// changed at the same time. That's enough for a records file, since crew only ever adds to
+// one or puts another in its place. A file that may be edited in place needs more
+// (fileRead.holds).
 func sameVersion(was, is os.FileInfo) bool {
 	return os.SameFile(was, is) && was.Size() == is.Size() && was.ModTime().Equal(is.ModTime())
 }

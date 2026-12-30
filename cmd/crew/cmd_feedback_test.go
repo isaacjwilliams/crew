@@ -208,7 +208,7 @@ func TestGhQuietSaysHowGhFailed(t *testing.T) {
 func TestReplyTakesProjectOutOfTheReply(t *testing.T) {
 	f := sharedNumbers(t)
 	// Only q's task has a PR, so crew reply would refuse p's.
-	if err := (Doc{f.path("projects", "q", "tasks", "001-there.md")}).Set("pr", "https://github.com/o/r/pull/7"); err != nil {
+	if err := (Doc{Path: f.path("projects", "q", "tasks", "001-there.md")}).Set("pr", "https://github.com/o/r/pull/7"); err != nil {
 		t.Fatal(err)
 	}
 	f.fakes.gh.Comments = []fakeComment{{ID: 5, Body: "Why?", Issue: 7}}

@@ -287,9 +287,7 @@ func TestSyncLeavesBaseSHAToAnOpenRestack(t *testing.T) {
 	f.pushFromElsewhere(t, testBranch, "parent.txt", "more\n")
 	g.git("fetch", "-q", "origin")
 	onto := g.git("rev-parse", "origin/"+testBranch)
-	if _, err := addRestackRecord(child, &Restack{Reason: "001-task moved", Branch: "agent/child", From: childTip, Base: testBranch, Cut: parentTip, Onto: onto, NewBase: testBranch}); err != nil {
-		t.Fatal(err)
-	}
+	add(t, child, Record{By: byCrewDrive, Payload: &Restack{Reason: "001-task moved", Branch: "agent/child", From: childTip, Base: testBranch, Cut: parentTip, Onto: onto, NewBase: testBranch}})
 	g.git("rebase", "-q", "--onto", onto, parentTip, "agent/child")
 
 	f.sync(t)
@@ -319,9 +317,7 @@ func TestSyncLeavesBaseSHAToARestackThatBeganWhileItFetched(t *testing.T) {
 	if err := other.lock(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := addRestackRecord(child, &Restack{Reason: "001-task moved", Branch: "agent/child", From: childTip, Base: testBranch, Cut: parentTip, Onto: onto, NewBase: testBranch}); err != nil {
-		t.Fatal(err)
-	}
+	add(t, child, Record{By: byCrewDrive, Payload: &Restack{Reason: "001-task moved", Branch: "agent/child", From: childTip, Base: testBranch, Cut: parentTip, Onto: onto, NewBase: testBranch}})
 	other.unlock()
 	g.git("rebase", "-q", "--onto", onto, parentTip, "agent/child")
 	release()

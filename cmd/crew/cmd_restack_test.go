@@ -239,6 +239,25 @@ func (f testCrew) restackStartsADriver(t *testing.T, task Task) {
 	}
 }
 
+// crew restack --finish only finishes a restack: with none open, it begins none, though the
+// task has one to make.
+func TestRestackFinishBeginsNoRestack(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	f.enter(t, task, worker.WithUser{})
+	parentGetsCommits(t, f)
+	branch, recorded := f.branchState(t), len(recordsAfter(t, task, 0))
+
+	said := watchTerminal(t)
+	err := f.restackFinish()
+	if want := "001-task has no restack to finish\n"; err != nil || said() != want {
+		t.Errorf("crew restack --finish = %v, want it to say %q", err, want)
+	}
+	f.wantUntouched(t, task, branch)
+	if more := recordsAfter(t, task, recorded); len(more) > 0 {
+		t.Errorf("crew restack --finish recorded %+v, want nothing", more)
+	}
+}
+
 // restackEndsInADriver runs crew restack, and checks that it started a driver for the
 // task, whatever it recorded first.
 func (f testCrew) restackEndsInADriver(t *testing.T, task Task) {
