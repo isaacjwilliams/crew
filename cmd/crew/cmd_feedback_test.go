@@ -266,15 +266,27 @@ func TestFeedbackRecordsACommentTheReadBeforeLeftOut(t *testing.T) {
 	// Its words link to comment 3, which doesn't put that one on record.
 	quoting := comment(4, "them")
 	quoting.Body = "As in [link](u3)?"
+	review := func(id int, login string) fakeComment {
+		cm := comment(id, login)
+		cm.State = "COMMENTED"
+		return cm
+	}
+	inline := func(id int, login string) fakeComment {
+		cm := comment(id, login)
+		cm.Path, cm.Line = "a.go", 1
+		return cm
+	}
 	h.fakes.gh.Comments = []fakeComment{comment(2, "me"), quoting}
 	h.run(t, "feedback", testTask)
 
 	h.fakes.gh.Comments = []fakeComment{comment(1, "me"), comment(2, "me"), comment(3, "them"), quoting}
+	h.fakes.gh.Reviews = []fakeComment{review(5, "me"), review(6, "them")}
+	h.fakes.gh.Inline = []fakeComment{inline(7, "me"), inline(8, "them")}
 	if said, err := h.run(t, "feedback", testTask); err != nil {
 		t.Fatalf("crew feedback: %v\n%s", err, said)
 	}
 
-	for _, id := range []string{"1", "2"} {
+	for _, id := range []string{"1", "2", "5", "7"} {
 		n := holding(t, h.task, func(r *Round) bool {
 			return slices.ContainsFunc(r.Comments, func(cm UserComment) bool { return cm.ID == id })
 		})
@@ -282,8 +294,8 @@ func TestFeedbackRecordsACommentTheReadBeforeLeftOut(t *testing.T) {
 			t.Errorf("comment %s is in %d rounds, want 1", id, n)
 		}
 	}
-	if n := openCount(h.task); n != 2 {
-		t.Errorf("the task has %d open questions, want 2", n)
+	if n := openCount(h.task); n != 4 {
+		t.Errorf("the task has %d open questions, want 4", n)
 	}
 	if _, err := h.run(t, "feedback", testTask); exitCode(err) != 3 {
 		t.Errorf("a third read, with nothing new, gave %v, want exit 3", err)
