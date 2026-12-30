@@ -1,0 +1,25 @@
+{
+  "session": "9ccaa4dc-b731-4df1-815b-9b9fcaee11b5",
+  "scratch": "/tmp/crew-record-486137434",
+  "args": [
+    "claude",
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--replay-user-messages",
+    "--forward-subagent-text",
+    "--json-schema",
+    "{\"type\":\"object\",\"properties\":{\"answer\":{\"type\":\"string\"}},\"required\":[\"answer\"],\"additionalProperties\":false}",
+    "--session-id",
+    "9ccaa4dc-b731-4df1-815b-9b9fcaee11b5",
+    "--model",
+    "haiku",
+    "--settings",
+    "{\"disableAllHooks\":true,\"autoMemoryEnabled\":false,\"enabledPlugins\":{\"crew-plugin@crew-market\":false},\"skillOverrides\":{\"crew-own\":\"off\",\"crew-synced\":\"off\"},\"deniedMcpServers\":[{\"serverName\":\"crew-server\"}],\"disableClaudeAiConnectors\":true}",
+    "--no-session-persistence"
+  ],
+  "exit": 143
+}

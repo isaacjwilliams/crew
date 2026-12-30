@@ -1,0 +1,36 @@
+{
+  "session": "5cdc7650-e7d8-4e24-9071-9b69e0444e9c",
+  "scratch": "/tmp/crew-record-1522776515",
+  "args": [
+    "claude",
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--replay-user-messages",
+    "--forward-subagent-text",
+    "--json-schema",
+    "{\"type\":\"object\",\"properties\":{\"answer\":{\"type\":\"string\"}},\"required\":[\"answer\"],\"additionalProperties\":false}",
+    "--session-id",
+    "5cdc7650-e7d8-4e24-9071-9b69e0444e9c",
+    "--model",
+    "haiku",
+    "--setting-sources",
+    "project",
+    "--strict-mcp-config",
+    "--permission-mode",
+    "auto",
+    "--settings",
+    "{\"autoMemoryEnabled\":false,\"hooks\":{\"SessionStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"cat .claude/memory.md\"}]}]}}",
+    "--tools",
+    "",
+    "--no-session-persistence"
+  ],
+  "exit": 0,
+  "files": {
+    ".claude/memory.md": "10000 bytes, SHA-256 80380b4056b790280d4ce23e461a73f4983496568959e80ef4686a96c4e09645",
+    "CLAUDE.md": "40000 bytes, SHA-256 740e1303336c7d2eaa0f56fc553c16dc8996a659bd01f01f94c0c7a5dfa3cbcb"
+  }
+}

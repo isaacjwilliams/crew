@@ -90,6 +90,79 @@ func (k keepList) has(name string) bool {
 	return slices.Contains(k.named, name) || slices.Contains(k.theirs, name)
 }
 
+// keepsSkill is whether a session of role keeps the skill called name: k names
+// it, or the role uses it.
+func (k keepList) keepsSkill(role, name string) bool {
+	return k.has(name) || slices.Contains(bundledSkills[name], role)
+}
+
+// keepsPlugin is whether a session keeps the plugin id, name@marketplace: k
+// names it by its id or by its name.
+func (k keepList) keepsPlugin(id string) bool {
+	name, _, _ := strings.Cut(id, "@")
+	return k.has(id) || k.has(name)
+}
+
+// workerKeeps is what a worker's session keeps of yours (claudecode.Kept). What
+// its final settings say of a thing decides: crew turned it off there, or the
+// project's worker-settings.json turned it on or off. A thing they don't mention
+// is kept when keep names it or workers use it.
+type workerKeeps struct {
+	keep     keepList
+	settings *object
+}
+
+func (w workerKeeps) KeepsPlugin(id string) bool {
+	if enabled, listed := w.setting("enabledPlugins", id); listed {
+		return enabled != false
+	}
+	return w.keep.keepsPlugin(id)
+}
+
+func (w workerKeeps) KeepsSkill(name string) bool {
+	if override, listed := w.setting("skillOverrides", name); listed {
+		return override != "off"
+	}
+	return w.keep.keepsSkill("implementer", name)
+}
+
+func (w workerKeeps) KeepsServer(name string) bool { return w.keep.has(name) }
+
+func (w workerKeeps) KeepsConnectors() bool {
+	if disabled, set := w.settings.get("disableClaudeAiConnectors"); set {
+		return disabled == false
+	}
+	return w.keep.has(connectorsKeep)
+}
+
+// DeniedServers reads deniedMcpServers. Each entry there has a serverName, a
+// serverCommand or a serverUrl (https://code.claude.com/docs/en/managed-mcp,
+// December 2026).
+func (w workerKeeps) DeniedServers() (names []string, unnamed bool) {
+	denied, _ := w.settings.vals["deniedMcpServers"].([]any)
+	for _, entry := range denied {
+		name, named := "", false
+		if server, ok := entry.(*object); ok {
+			name, named = server.vals["serverName"].(string)
+		}
+		if named {
+			names = append(names, name)
+		} else {
+			unnamed = true
+		}
+	}
+	return names, unnamed
+}
+
+// setting is what the map key in the settings says of name, and whether it lists it.
+func (w workerKeeps) setting(key, name string) (value any, listed bool) {
+	names, ok := w.settings.vals[key].(*object)
+	if !ok {
+		return nil, false
+	}
+	return names.get(name)
+}
+
 // leanSettings is settings, the --settings of a session of role, with what
 // turns off everything of yours the role doesn't use and keep doesn't name.
 func leanSettings(settings *object, role string, keep keepList) *object {
@@ -129,8 +202,7 @@ func turnOffUnused(settings *object, role string, keep keepList, yours yourSetup
 
 	plugins := newObject()
 	for _, id := range yours.plugins {
-		name, _, _ := strings.Cut(id, "@")
-		if !keep.has(id) && !keep.has(name) {
+		if !keep.keepsPlugin(id) {
 			plugins.set(id, false)
 		}
 	}
@@ -138,7 +210,7 @@ func turnOffUnused(settings *object, role string, keep keepList, yours yourSetup
 	slices.Sort(off)
 	skills := newObject()
 	for _, skill := range slices.Compact(off) {
-		if !keep.has(skill) && !slices.Contains(bundledSkills[skill], role) {
+		if !keep.keepsSkill(role, skill) {
 			skills.set(skill, "off")
 		}
 	}

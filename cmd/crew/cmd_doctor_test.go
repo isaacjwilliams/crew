@@ -72,9 +72,10 @@ func installed(t *testing.T, f testCrew) {
 }
 
 // With the flag, doctor checks its setup, then runs each of Claude Code's
-// checks, in order, with calls on Haiku that end with crew, and prints a line
-// for each. A17's calls are started by crew run again, as their starter. Their
-// calls fail here, so doctor fails, though its setup passed.
+// checks, in order, then the check of what each project's workers load. Their
+// calls are on Haiku and end with crew, and it prints a line for each check.
+// A17's calls are started by crew run again, as their starter. The calls fail
+// here, so doctor fails, though its setup passed.
 func TestDoctorWithAgentsRunsEachOfClaudeCodesChecks(t *testing.T) {
 	f := newTestCrew(t, "git")
 	installed(t, f)
@@ -93,13 +94,17 @@ func TestDoctorWithAgentsRunsEachOfClaudeCodesChecks(t *testing.T) {
 		t.Fatalf("crew doctor --with-agents printed:\n%s\nwant its setup checks' lines, then the live checks'", out)
 	}
 
-	checks := claudecode.Checks()
+	var checks []string
+	for _, check := range claudecode.Checks() {
+		checks = append(checks, check.Name)
+	}
+	checks = append(checks, "p: a worker's call loads nothing of yours that crew turns off")
 	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
 	if len(lines) != len(checks)+1 || lines[len(checks)] != "Some of Claude Code's checks failed." {
 		t.Fatalf("the live checks printed:\n%s\nwant a line for each of the %d checks, then that some failed", out, len(checks))
 	}
 	for i, check := range checks {
-		if want := "  FAIL " + check.Name + " — "; !strings.HasPrefix(lines[i], want) {
+		if want := "  FAIL " + check + " — "; !strings.HasPrefix(lines[i], want) {
 			t.Errorf("line %d is %q, want %q and why", i+1, lines[i], want)
 		}
 	}

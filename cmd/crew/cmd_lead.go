@@ -191,7 +191,7 @@ func (c *Crew) leadHook(in io.Reader) error {
 	case "resume", "fork":
 		loaded = "" // it runs on those its conversation began with, which only a record says
 	}
-	out += c.leadNews(input.SessionID, proj, loaded, starting, hookOutputCap-utf8.RuneCountInString(out))
+	out += c.leadNews(input.SessionID, proj, loaded, starting, claudecode.HookOutputCap-utf8.RuneCountInString(out))
 	fmt.Print(out)
 	return nil
 }
