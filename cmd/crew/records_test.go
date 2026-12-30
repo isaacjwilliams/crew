@@ -49,6 +49,23 @@ func add(t *testing.T, task Task, r Record) Record {
 	return n
 }
 
+// What a caller does to the list it got changes nothing for the next one, though both get
+// what the same snapshot keeps.
+func TestRecordsGivesEachCallerAListOfItsOwn(t *testing.T) {
+	task := learnTask(t, sampleTask)
+	first := add(t, task, Record{Payload: &Stepped{Step: "observing", Move: "Under"}})
+	add(t, task, Record{Payload: &Stepped{Step: "with-user", Move: "HandedOver"}})
+	kept := (&Crew{}).snapshots()().doc(task.Path)
+	records, err := kept.Records()
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Reverse(records)
+	if again, _ := kept.Records(); len(again) != 2 || again[0].ID != first.ID {
+		t.Errorf("after one caller reversed its list, the next gets %+v, want the records oldest first", again)
+	}
+}
+
 // A records file holding every kind of record, with each optional field both
 // set and left out, reads to the records in testdata/every-kind.golden, and
 // each record written back is its line, byte for byte. crew wrote the file, and
