@@ -10,13 +10,16 @@ import (
 	"time"
 )
 
-// goalLed makes goal id of the project p, whose goal lead runs as lead.
+// goalLed makes goal id of the project p, whose goal lead runs as lead. A
+// zero lead is a goal with none.
 func (f testCrew) goalLed(t *testing.T, id string, status GoalStatus, lead fakeJob) Goal {
 	t.Helper()
 	writeFile(t, f.Crew, "{}\n", "lead", ".claude", "settings.json")
 	writeFile(t, f.Crew, fmt.Sprintf("---\nid: %s\nproject: p\nstatus: %s\nlead_job: %s\nlead_session: %s\n---\n# g\n\n## Goal\n> Do it.\n\n## Log\n", id, status, lead.ID, lead.SessionID),
 		"projects", "p", "goals", id+".md")
-	f.fakes.claude.Jobs = append(f.fakes.claude.Jobs, lead)
+	if lead.ID != "" {
+		f.fakes.claude.Jobs = append(f.fakes.claude.Jobs, lead)
+	}
 	return Goal{Doc{f.path("projects", "p", "goals", id+".md")}}
 }
 
@@ -318,7 +321,9 @@ func TestGoalLeftAsItIsWhileItsLeadWontStop(t *testing.T) {
 	for name, retire := range map[string]func(*Crew, Goal) error{"done": (*Crew).goalDone, "abandon": (*Crew).goalAbandon} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			g := f.goalLed(t, "001-g", GoalRunning, fakeJob{ID: "g1", State: "idle", SessionID: "g1-session", Open: true, Stuck: true})
+			stuck := idleLead("g1")
+			stuck.Stuck = true
+			g := f.goalLed(t, "001-g", GoalRunning, stuck)
 			f.task(t, "goal: 001-g", "status: merged")
 			checkout := t.TempDir()
 			if err := g.Set("checkout", checkout); err != nil {
