@@ -506,8 +506,7 @@ func (f testCrew) rebaseDue(t *testing.T, task Task) (r rebase, wt gitRepo, tip 
 // again, or the error is a leftOffBranch.
 func TestWhatStopsARebase(t *testing.T) {
 	const (
-		lockIndex   = `: >"$(git rev-parse --git-dir)/index.lock"` // stops the switch back to the branch
-		onNoBranch  = "git symbolic-ref HEAD refs/heads/none"      // so HEAD has no commit
+		onNoBranch  = "git symbolic-ref HEAD refs/heads/none" // so HEAD has no commit
 		onItsBranch = "git symbolic-ref HEAD refs/heads/" + testBranch
 	)
 	mergesChange := func(t *testing.T, f testCrew) { f.changeInAMerge(t) }
@@ -530,7 +529,7 @@ func TestWhatStopsARebase(t *testing.T) {
 		}, stop: rebaseStop{inConflict, "also.go, sort.go"}},
 		{name: "git won't rebase", hook: "pre-rebase", script: "echo 'not on a Friday' >&2; exit 1",
 			stop: rebaseStop{stoppedByGit, "error: The pre-rebase hook refused to rebase"}},
-		{name: "git won't rebase, or check the branch out again", hook: "pre-rebase", script: lockIndex + "; exit 1",
+		{name: "git won't rebase, or check the branch out again", hook: "pre-rebase", script: lockIndexHook + "; exit 1",
 			err: "crew's rebase of " + testBranch + " stopped, and crew couldn't check the branch out again: read git status in <worktree>", leftOffBranch: true},
 		{name: "git won't leave the branch", hook: "post-checkout", script: "git symbolic-ref -q HEAD || " + onItsBranch,
 			err: "can't restack " + testTask + ": git switch --detach failed in <worktree>"},
@@ -538,10 +537,10 @@ func TestWhatStopsARebase(t *testing.T) {
 			err: "can't restack " + testTask + ": git switch --detach failed in <worktree>, and crew couldn't check the branch out again: read git status there", leftOffBranch: true},
 		{name: "the rebase can't be read", hook: "post-rewrite", script: onNoBranch,
 			err: "can't restack " + testTask + ": git rev-parse HEAD failed in <worktree> after the rebase"},
-		{name: "the rebase can't be read, or the branch checked out again", hook: "post-rewrite", script: onNoBranch + "; " + lockIndex,
+		{name: "the rebase can't be read, or the branch checked out again", hook: "post-rewrite", script: onNoBranch + "; " + lockIndexHook,
 			err: "can't restack " + testTask + ": git rev-parse HEAD failed in <worktree> after the rebase, and crew couldn't check the branch out again: read git status there", leftOffBranch: true},
 		{name: "a merge's change dropped", setUp: mergesChange, stop: rebaseStop{why: workChanged}},
-		{name: "a merge's change dropped, and the branch can't be checked out again", setUp: mergesChange, hook: "post-rewrite", script: lockIndex,
+		{name: "a merge's change dropped, and the branch can't be checked out again", setUp: mergesChange, hook: "post-rewrite", script: lockIndexHook,
 			err: "crew's rebase of " + testBranch + " changed its work, and crew couldn't check the branch out again: read git status in <worktree>", leftOffBranch: true},
 		{name: "its work can't be compared", hook: "post-rewrite", script: "git config merge.renameLimit none", // git merge-tree won't take it
 			err: "can't restack " + testTask + ": git merge-tree couldn't replay <tip> onto <onto> in <worktree> (crew needs git 2.40 or later)"},
@@ -640,7 +639,7 @@ func TestACrewRestackThatCantCheckItsBranchOutAfterItsPushLeavesItOpen(t *testin
 	f, task, _ := handedOverOnAParent(t)
 	f.workers("done", false)
 	parentGetsCommits(t, f)
-	gitHook(t, f.repo, "pre-push", `: >"$(git rev-parse --git-dir)/index.lock"; exit 1`)
+	gitHook(t, f.repo, "pre-push", lockIndexHook+"; exit 1")
 
 	err := f.restack()
 	want := "couldn't push " + testTask + "'s restack (git push refused to move origin's " + testBranch + "; see above for why), nor check " + testBranch + " out again: run git switch " + testBranch + " in " + f.worktree()
@@ -1425,6 +1424,9 @@ func lockIndex(t *testing.T, wt gitRepo) {
 	}
 }
 
+// lockIndexHook does as lockIndex does, from a git hook.
+const lockIndexHook = `: >"$(git rev-parse --git-dir)/index.lock"`
+
 // indexLock is where git's own lock on the worktree's index goes.
 func indexLock(wt gitRepo) string {
 	return filepath.Join(wt.git("rev-parse", "--absolute-git-dir"), "index.lock")
@@ -1573,19 +1575,13 @@ func TestARestackOntoAGivenBaseFollowsIt(t *testing.T) {
 
 // A restack's end and the given base it settles go on record together, or not at all.
 func TestARestackEndsInOneWrite(t *testing.T) {
-	t.Cleanup(func() { rename = os.Rename })
 	task := learnTask(t, "---\nbranch: agent/task\n---\n")
 	given := Record{ID: "aaaaaaaa", By: "crew set", At: localTime(t, "2026-12-24 10:00"), Payload: &BaseGiven{From: "agent/a", To: "agent/b", Start: "s"}}
 	restack := Record{ID: "bbbbbbbb", By: byCrewDrive, At: localTime(t, "2026-12-24 10:01"), Payload: &Restack{Reason: "r", Branch: "agent/task", From: "f", Base: "agent/a", Cut: "s", Onto: "o", NewBase: "agent/b"}}
 	if err := task.AddRecords(given, restack); err != nil {
 		t.Fatal(err)
 	}
-	rename = func(old, new string) error {
-		if b, err := os.ReadFile(old); err == nil && strings.Contains(string(b), "restack_ended") {
-			return errors.New("the write didn't land")
-		}
-		return os.Rename(old, new)
-	}
+	failWrites(t, "restack_ended")
 	if err := addRestackEnd(task, restack, RestackEnded{}, true); err == nil {
 		t.Fatal("the restack's end was written, want its write to fail")
 	}

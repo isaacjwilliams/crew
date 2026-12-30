@@ -837,7 +837,6 @@ func TestBaseCheckSendsAHardRebaseToBeSettled(t *testing.T) {
 // ends when the branch is as it was. It stays open, for the next driver to settle, when
 // crew couldn't put the worktree back on the branch, move it, or record its base.
 func TestBaseCheckStopsWhenItsRebaseFails(t *testing.T) {
-	const lockIndex = `: >"$(git rev-parse --git-dir)/index.lock"`
 	hook := func(name, script string) func(*testing.T, testCrew, string) {
 		return func(t *testing.T, f testCrew, _ string) { gitHook(t, f.repo, name, script) }
 	}
@@ -848,9 +847,9 @@ func TestBaseCheckStopsWhenItsRebaseFails(t *testing.T) {
 	}{
 		"git won't leave the branch": {fault: hook("post-checkout", "git symbolic-ref HEAD refs/heads/"+testBranch),
 			says: "can't restack " + testTask + ": git switch --detach failed in "},
-		"git won't check the branch out again": {fault: hook("pre-rebase", lockIndex+"; exit 1"),
+		"git won't check the branch out again": {fault: hook("pre-rebase", lockIndexHook+"; exit 1"),
 			says: "crew's rebase of " + testBranch + " stopped, and crew couldn't check the branch out again: read git status in ", open: true},
-		"git won't move the branch to the rebase": {fault: hook("post-rewrite", lockIndex),
+		"git won't move the branch to the rebase": {fault: hook("post-rewrite", lockIndexHook),
 			says: "rebased " + testTask + ", but couldn't move " + testBranch + " here to ", open: true},
 		"the task file can't be written": {fault: func(t *testing.T, f testCrew, onto string) {
 			failWrites(t, "\nbase_sha: "+onto+"\n")
