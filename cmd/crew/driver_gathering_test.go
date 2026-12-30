@@ -110,10 +110,10 @@ func TestCheckGathered(t *testing.T) {
 			return good
 		}, []string{"it doesn't say what criterion 3's check showed, or why it can't run (shows)"}},
 		"a criterion given twice, and one the brief doesn't have": {func(_ gitRepo, good []worker.Evidence) []worker.Evidence {
-			extra := good[0]
-			extra.Criterion = 4
-			return append(good, good[0], extra)
-		}, []string{"it gives evidence for criterion 1 more than once", "it gives evidence for criterion 4, but the brief has criteria 1 to 3"}},
+			extra, none := good[0], good[0]
+			extra.Criterion, none.Criterion = 4, 0
+			return append(good, good[0], extra, none)
+		}, []string{"it gives evidence for criterion 1 more than once", "it gives evidence for criterion 4, but the brief has criteria 1 to 3", "it gives evidence for criterion 0, but the brief has criteria 1 to 3"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, wt := gatheringTask(t)
@@ -127,6 +127,20 @@ func TestCheckGathered(t *testing.T) {
 			wantRefusal(t, checkGathered(driver{Crew: f.Crew, task: task}, recordsAfter(t, task, 0), ret), whys...)
 		})
 	}
+}
+
+// A commit before the one crew recorded the task's work starting from is the
+// parent's, even once the parent's rebase leaves it off origin/<base>.
+func TestCheckGatheredRefusesACommitBeforeTheRecordedBase(t *testing.T) {
+	f, task, wt := gatheringTask(t)
+	parent := wt.commit("parent's first", "p1.go", "package p\n")
+	cut := wt.commit("parent's second", "p2.go", "package p\n")
+	head := wt.commit("own work", "c.go", "package c\n")
+	f.set(t, task, "base_sha", cut)
+	evidence := checked(head)
+	evidence[0].Commit = worker.Commit(parent)
+	wantRefusal(t, checkGathered(driver{Crew: f.Crew, task: task}, recordsAfter(t, task, 0), worker.Gathered{Evidence: evidence}),
+		"its evidence for acceptance criteria 1 ran on "+parent+", which holds none of the task's own work, only what its branch has from main")
 }
 
 // With no criteria crew can count, evidence for none of them isn't all of it.
