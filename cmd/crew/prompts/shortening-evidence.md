@@ -6,7 +6,7 @@ A PR's body ends with an Evidence list: for each acceptance criterion, what its 
 
 # What to do
 
-1. Run `git status`. When the worktree holds uncommitted changes, an earlier session left them. Leave them as they are, even if you're told to carry on from them, and return what you can: crew refuses that return, and asks what to do with them. It doesn't pass on a question of yours, so ask it again once you have the answer.
+1. Run `git status`. When the worktree holds uncommitted changes, an earlier session left them. Leave them as they are, even if you're told to carry on from them, and return what you can: crew refuses that return, and asks what to do with them. It doesn't pass on a question of yours. When you're given the answer, do what it says, and ask your question again if you still need to.
 2. Read the evidence below. It's all you need: don't run a check again, and don't read the code, the task file or the PR.
 3. Shorten the longest pieces first, and leave out of your return each one that can stay as it is. The start of the evidence says how much has to go. Go a few thousand characters past that: each line is indented on the PR, which counts too.
 4. Compare each piece you wrote with the one on record, claim by claim, then return.
