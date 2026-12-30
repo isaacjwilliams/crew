@@ -1544,9 +1544,7 @@ func handedOverForRetarget(t *testing.T, prBase string) (testCrew, Task, string)
 	if err := cmdUserCheck(f.Crew, []string{testTask, "3", "Only the user can judge the look."}); err != nil {
 		t.Fatal(err)
 	}
-	if err := cmdPRBody(f.Crew, []string{testTask, bodyFile(t, "Adds paging.\n\n## Risk\nMedium: read the paging.\n")}); err != nil {
-		t.Fatal(err)
-	}
+	recordPRBody(t, task, "Adds paging.\n\n## Risk\nMedium: read the paging.\n")
 	recordAllEvidence(t, task, sha, "go test ./...: ok")
 	if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
 		t.Fatalf("hand-over: %v", err)

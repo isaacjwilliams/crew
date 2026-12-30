@@ -196,8 +196,7 @@ func (d driver) settleRedCI(r worker.CIExplained) error {
 }
 
 // recordCause records whether the branch caused the red CI on head, unless the
-// latest word on it says so already. It reads that word under the ledger lock,
-// since crew ci-summary may have recorded another meanwhile.
+// latest word on it says so already, as it does when the step runs again after a stop.
 func (d driver) recordCause(head string, branchCaused bool) error {
 	return d.write("cause of red CI on "+head, func(add func(Payload) Record) error {
 		records, err := d.task.Records()
@@ -209,6 +208,12 @@ func (d driver) recordCause(head string, branchCaused bool) error {
 		}
 		return nil
 	})
+}
+
+// ciSummaryMarker tags the PR comment on why CI was red on head, so the driver can
+// find it again. Comments on open PRs hold the tag, so it stays as it is.
+func ciSummaryMarker(head string) string {
+	return fmt.Sprintf("<!-- crew ci-summary: %s -->", head)
 }
 
 // postCIComment posts why CI was red on a commit and what was done about it on the

@@ -133,7 +133,7 @@ func TestMigrateCICausesAfterARunCutShort(t *testing.T) {
 }
 
 // lineWords is the word each of the task's rounds' CI lines gives on its
-// head, as crew ci-summary marked them before it recorded the words: true
+// head, as an older crew marked them before it recorded the words: true
 // unless the line says the branch didn't cause it.
 func lineWords(task Task) map[string]bool {
 	words := map[string]bool{}
@@ -156,4 +156,23 @@ func recordsAgreeWithTheLines(t *testing.T, task Task) {
 			t.Errorf("the line on %s says the branch caused it: %v; the records' word is %v (given: %v)", head, caused, word, given)
 		}
 	}
+}
+
+// wordsOnRedCI is the worker's latest word on each head the task's records
+// report red CI on, in a round or a question: true when it said its branch
+// caused it. It fails the test for a word on a head no record reports.
+func wordsOnRedCI(t *testing.T, task Task) map[string]bool {
+	t.Helper()
+	records, err := task.Records()
+	if err != nil {
+		t.Fatal(err)
+	}
+	words := map[string]bool{}
+	for head, w := range ciWordsByHead(records) {
+		if !ciReported(records, head) {
+			t.Errorf("the records hold a word on %s, and report no red CI on it", head)
+		}
+		words[head], _ = w.latest()
+	}
+	return words
 }

@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -127,7 +126,7 @@ func newRoundsHistory(t *testing.T) *roundsHistory {
 //	round 2   crew feedback: a review, an inline comment and a comment
 //	round 3   crew feedback: only the user's `crew review` comment
 //	round 4   crew review
-//	round 5   crew ci-fix, which crew ci-summary says the branch didn't cause
+//	round 5   crew ci-fix, which the worker says the branch didn't cause
 //	round 6   crew catch-up
 //	round 7   crew feedback: a reply in an inline thread, beside a collaborator's comment
 //	          a crew feedback whose round doesn't land
@@ -168,11 +167,7 @@ func (h *roundsHistory) writeRounds(t *testing.T) {
 	time.Sleep(time.Minute)
 	h.ciFails("aaaa111", "test", "lint")
 	h.round(t, "ci-fix", testTask)
-	summary := filepath.Join(t.TempDir(), "ci.md")
-	if err := os.WriteFile(summary, []byte("A flaky test.\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	h.mustRun(t, "ci-summary", "--not-the-branch", testTask, "aaaa111", summary)
+	add(t, h.task, Record{Payload: &CICause{Head: "aaaa111", BranchCaused: false}})
 
 	time.Sleep(time.Minute)
 	h.pr.Mergeable = "CONFLICTING"
@@ -216,7 +211,7 @@ func (h *roundsHistory) writeRounds(t *testing.T) {
 // moving rounds into records must keep.
 func (h *roundsHistory) checksCIFixAndCatchUp(t *testing.T) {
 	// MAX_CI_FIXES is 1. Of the two CI rounds only bbbb222's counts, since
-	// the worker said its branch didn't cause aaaa111 (--not-the-branch), so
+	// the worker said its branch didn't cause aaaa111, so
 	// the next red build is a question for the user.
 	h.ciFails("cccc333", "e2e")
 	if said := h.mustRun(t, "ci-fix", testTask); !strings.Contains(said, "CI is still red on cccc333 after 1 CI rounds the branch caused (MAX_CI_FIXES=1)") {
@@ -234,12 +229,11 @@ func (h *roundsHistory) checksCIFixAndCatchUp(t *testing.T) {
 }
 
 // Lines typed into the rounds by hand, taken out or changed there decide
-// nothing: crew ci-fix, crew ci-summary and crew catch-up read what crew sent,
+// nothing: crew ci-fix and crew catch-up read what crew sent,
 // and the worker's word on red CI, from the records. MAX_CI_FIXES is 1.
 func TestRoundLinesEditedByHandDecideNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newRoundsHistory(t)
-		summary := ciSummaryFile(t)
 		typed := func(text string) {
 			t.Helper()
 			if err := h.task.AppendToSection("## Review rounds", text); err != nil {
@@ -273,7 +267,7 @@ func TestRoundLinesEditedByHandDecideNothing(t *testing.T) {
 		edited(conflict, "")
 		h.nothingToDo(t, "ci-fix", "the red CI on aaaa111 is reported already")
 		h.nothingToDo(t, "catch-up", "the conflict with main at "+at+" is reported already")
-		h.mustRun(t, "ci-summary", testTask, "aaaa111", summary)
+		add(t, h.task, Record{Payload: &CICause{Head: "aaaa111", BranchCaused: true}})
 
 		// The worker said its branch caused aaaa111, so its round counts, whatever
 		// a line typed back, ticked and marked otherwise, says.
@@ -287,7 +281,7 @@ func TestRoundLinesEditedByHandDecideNothing(t *testing.T) {
 		// The worker says its branch didn't cause aaaa111 after all, so its round
 		// doesn't count, with the line's mark taken off by hand: the next red
 		// build is a round.
-		h.mustRun(t, "ci-summary", "--not-the-branch", testTask, "aaaa111", summary)
+		add(t, h.task, Record{Payload: &CICause{Head: "aaaa111", BranchCaused: false}})
 		edited(line, "- [x] CI failed on aaaa111: test")
 		h.ciFails("cccc333", "e2e")
 		h.round(t, "ci-fix", testTask)

@@ -81,7 +81,7 @@ case "$*" in
     id=$*; id=${id#*issues/comments/}; id=${id%% *}
     [[ -e $HOME/gh-summaries/$id ]] && cp "$HOME/gh-last-body" "$HOME/gh-summaries/$id" ;;
   *issues/comments/*) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
-  *issues/12/comments\ -f\ body=*"<!-- crew review-summary"* | *issues/12/comments\ -f\ body=*"<!-- crew ci-summary"*)
+  *issues/12/comments\ -f\ body=*"<!-- crew review-summary"*)
     mkdir -p "$HOME/gh-summaries"
     cp "$HOME/gh-last-body" "$HOME/gh-summaries/$((120 + $(find "$HOME/gh-summaries" -type f | wc -l)))" ;;
   *issues/12/comments\ -f\ body=*) : ;;

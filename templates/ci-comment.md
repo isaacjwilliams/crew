@@ -1,9 +1,7 @@
 <!-- Why CI was red on a worker's PR, and what was done about it.
      - One comment for each commit a review round's "CI failed on <sha>" line reports.
      - crew writes it once that line is settled: CI is green again, or it's waiting on a person.
-       Anyone else posts one with `crew ci-summary <task> <sha> <file>`, adding `--not-the-branch`
-       before <task> when the branch didn't cause it.
-     - Leave out this comment and the <…> placeholders. Keep each part to a sentence or two.
+     - Nobody fills this in: a test checks that crew's comment has this layout and these words.
      - It's for the user's collaborators too: never mention the ledger, tasks, review rounds or agents.
 
      "What was done" is one of these:
@@ -17,10 +15,10 @@
      - It didn't, and it couldn't be rerun from here: "Nothing in this PR caused it. Someone needs to
        rerun <check>, <check>."
      - It didn't, and the branch has moved on from that commit: "Nothing in this PR caused it. The
-       branch has newer commits since, and CI runs on those." If you reran it before that, say first
-       how the rerun went.
+       branch has newer commits since, and CI runs on those." After a rerun, it first says how that
+       went.
      - It didn't: the base branch fails the same way: "Nothing in this PR caused it: <base> fails the
-       same way, so it may need a fix there." If you reran it, say then how the rerun went. -->
+       same way, so it may need a fix there." After a rerun, it then says how that went. -->
 ## CI was red
 
 **What failed:** <check>, <check> on <short sha>.
