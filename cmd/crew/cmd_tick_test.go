@@ -8,8 +8,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
@@ -735,4 +737,78 @@ func TestTickLeavesATaskWhoseStatusItCantTell(t *testing.T) {
 	if after := ledgerFiles(t, task); after != before {
 		t.Errorf("crew tick changed the task to\n%s\nfrom\n%s", after, before)
 	}
+}
+
+// readPR is a task's open PR with a comment of the user's recorded, whose
+// updatedAt, as crew sync recorded it, is older than that read. It runs on
+// synctest's clock.
+func readPR(t *testing.T) *roundsHistory {
+	t.Helper()
+	h := newRoundsHistory(t)
+	h.synced(t, "pr_updated", time.Now().UTC().Format("2006-01-02T15:04:05Z"))
+	time.Sleep(time.Minute)
+	h.fakes.gh.Comments = []fakeComment{userComment(1, "First.")}
+	h.tick(t)
+	if !hasComment(t, h, 1) {
+		t.Fatal("the first comment wasn't recorded")
+	}
+	return h
+}
+
+// hasComment says whether the task holds comment id, in a review round or in a
+// question for the user.
+func hasComment(t *testing.T, h *roundsHistory, id int) bool {
+	t.Helper()
+	inRound := holding(t, h.task, func(r *Round) bool {
+		return slices.ContainsFunc(r.Comments, func(cm UserComment) bool { return cm.ID == strconv.Itoa(id) })
+	})
+	open, err := h.task.OpenQuestions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return inRound > 0 || strings.Contains(fmt.Sprint(open), fmt.Sprintf("[link](u%d)", id))
+}
+
+func TestTickRecordsACommentAtOnceWhenItsPRsUpdatedAtMoves(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := readPR(t)
+		time.Sleep(3 * time.Minute)
+		h.fakes.gh.Comments = append(h.fakes.gh.Comments, userComment(2, "Second."))
+		h.synced(t, "pr_updated", time.Now().UTC().Format("2006-01-02T15:04:05Z"))
+
+		h.tick(t)
+
+		if !hasComment(t, h, 2) {
+			t.Error("the comment wasn't recorded by the next tick")
+		}
+	})
+}
+
+// commentReads ticks every 3 minutes for d, and gives back how many times crew
+// asked GitHub for a PR's conversation comments meanwhile: once for each read.
+func commentReads(t *testing.T, h *roundsHistory, d time.Duration) int {
+	t.Helper()
+	log := logCalls(t, h.fakes)
+	log.skip(t)
+	for range d / (3 * time.Minute) {
+		time.Sleep(3 * time.Minute)
+		h.tick(t)
+	}
+	n := 0
+	for _, call := range log.next(t) {
+		if strings.Contains(call, "/issues/12/comments") {
+			n++
+		}
+	}
+	return n
+}
+
+func TestTickDoesntReadAnUnchangedPRsCommentsEveryTick(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := readPR(t)
+
+		if n := commentReads(t, h, 30*time.Minute); n != 0 {
+			t.Errorf("crew read the comments %d times in half an hour, want none", n)
+		}
+	})
 }
