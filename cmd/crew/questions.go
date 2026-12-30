@@ -86,6 +86,16 @@ func (t Task) listQuestions(questions ...Record) error {
 	return t.AppendToSection(questionsHeading, strings.Join(lines, "\n")+"\n")
 }
 
+// listedQuestions holds the IDs of the questions with an item under Open
+// questions, ticked or not.
+func (t Task) listedQuestions() map[string]bool {
+	listed := map[string]bool{}
+	for _, l := range sectionLines(t.lines(), questionsHeading) {
+		listed[itemQuestion(l)] = true
+	}
+	return listed
+}
+
 // questionItem is a question as an unchecked item under Open questions: its
 // first line ends with the question's marker, and the rest is indented under it.
 func (r Record) questionItem() []string {

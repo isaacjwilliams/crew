@@ -329,3 +329,37 @@ func TestFeedbackNotesWhenItReadAPRsComments(t *testing.T) {
 		noted("a read that failed", last)
 	})
 }
+
+// A collaborator's comment found by reaching back, whose question's item wasn't
+// written: the next read writes it, though the record is there.
+func TestFeedbackFinishesALaggedCommentsQuestion(t *testing.T) {
+	t.Cleanup(func() { rename = os.Rename })
+	h := newRoundsHistory(t)
+	posted := time.Now().Add(-time.Minute)
+	mine := fakeComment{ID: 1, Login: "me", Body: "First.", At: posted}
+	h.fakes.gh.Comments = []fakeComment{mine}
+	h.run(t, "feedback", testTask)
+
+	h.fakes.gh.Comments = []fakeComment{mine, {ID: 2, Login: "them", Collaborator: true, Body: "Why?", At: posted}}
+	rename = func(old, new string) error {
+		if new == h.task.Doc.Path {
+			return errors.New("the write didn't land")
+		}
+		return os.Rename(old, new)
+	}
+	if _, err := h.run(t, "feedback", testTask); err == nil {
+		t.Fatal("crew feedback wrote the task file, want that write to fail")
+	}
+	rename = os.Rename
+
+	if said, err := h.run(t, "feedback", testTask); err != nil {
+		t.Fatalf("crew feedback: %v\n%s", err, said)
+	}
+
+	if !strings.Contains(contents(t, h.task.Doc), "[link](u2)") {
+		t.Error("Open questions lacks the collaborator's question")
+	}
+	if n := openCount(h.task); n != 1 {
+		t.Errorf("the task has %d open questions, want 1", n)
+	}
+}

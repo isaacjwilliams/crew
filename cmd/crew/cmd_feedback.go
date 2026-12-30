@@ -211,15 +211,20 @@ func collaboratorQuestion(kind commentKind, cm ghComment, what string) Question 
 }
 
 // recordedComments holds, by commentKey, the PR comments the task has on record:
-// the user's in its review rounds, and collaborators' in its questions.
+// the user's in its review rounds, and collaborators' in its questions. A
+// question without its item under Open questions doesn't count, so that askOnce
+// gets the comment again and writes it.
 func (t Task) recordedComments() (map[string]bool, error) {
 	records, err := t.Records()
 	if err != nil {
 		return nil, fmt.Errorf("can't read the review rounds of %s: %w", t.ID(), err)
 	}
 	held := heldComments(records)
+	listed := t.listedQuestions()
 	for _, q := range items(records, kindQuestion) {
-		held[q.Question().Comment] = true
+		if listed[q.ID] {
+			held[q.Question().Comment] = true
+		}
 	}
 	return held, nil
 }
@@ -239,10 +244,7 @@ func (t Task) askOnce(by string, qs []Question) ([]Record, error) {
 	if err != nil {
 		return nil, fmt.Errorf("can't open a question on %s: %w", t.ID(), err)
 	}
-	shown := map[string]bool{}
-	for _, l := range sectionLines(t.lines(), questionsHeading) {
-		shown[itemQuestion(l)] = true
-	}
+	listed := t.listedQuestions()
 	var fresh []Question
 	var unfinished []Record
 	for _, q := range qs {
@@ -250,7 +252,7 @@ func (t Task) askOnce(by string, qs []Question) ([]Record, error) {
 		switch {
 		case len(recorded) == 0:
 			fresh = append(fresh, q)
-		case !slices.ContainsFunc(recorded, func(i Item) bool { return shown[i.ID] }):
+		case !slices.ContainsFunc(recorded, func(i Item) bool { return listed[i.ID] }):
 			unfinished = append(unfinished, recorded[0].Record)
 		}
 	}
