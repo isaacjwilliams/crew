@@ -51,12 +51,14 @@ func TestReviewSummaryPostsThenEditsItsComment(t *testing.T) {
 // next run reads the same comments.
 func TestAskOnceLeavesOutQuestionsAskedAlready(t *testing.T) {
 	task := learnTask(t, "## Open questions\n\n## Log\n")
-	asked := Question{Kind: QuestionCollaborator, Asker: "@bob", For: "user", Text: "@bob commented on PR #7, comment 160\n> Why not a scan?"}
-	fresh := Question{Kind: QuestionCollaborator, Asker: "@bob", For: "user", Text: "@bob commented on PR #7, comment 161\n> And the index?"}
+	asked := Question{Kind: QuestionCollaborator, Asker: "@bob", For: "user", Text: "@bob commented on PR #7, comment 160\n> Why not a scan?", Comment: "comment 160"}
+	fresh := Question{Kind: QuestionCollaborator, Asker: "@bob", For: "user", Text: "@bob commented on PR #7, comment 161\n> And the index?", Comment: "comment 161"}
 	if _, err := task.ask("crew feedback", asked); err != nil {
 		t.Fatal(err)
 	}
-	rs, err := task.askOnce("crew feedback", []Question{asked, fresh})
+	edited := asked
+	edited.Text += " Or an index?"
+	rs, err := task.askOnce("crew feedback", []Question{edited, fresh})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +73,7 @@ func TestAskOnceLeavesOutQuestionsAskedAlready(t *testing.T) {
 func TestAskOnceFinishesAQuestionWhoseItemWasntWritten(t *testing.T) {
 	t.Cleanup(func() { rename = os.Rename })
 	task := learnTask(t, "## Open questions\n\n## Log\n")
-	q := Question{Kind: QuestionCollaborator, Asker: "@bob", For: "user", Text: "@bob commented on PR #7, comment 160\n> Why not a scan?"}
+	q := Question{Kind: QuestionCollaborator, Asker: "@bob", For: "user", Text: "@bob commented on PR #7, comment 160\n> Why not a scan?", Comment: "comment 160"}
 	writes := 0
 	rename = func(old, new string) error {
 		if writes++; writes == 2 {
@@ -261,10 +263,13 @@ func TestFeedbackRecordsACommentTheReadBeforeLeftOut(t *testing.T) {
 	comment := func(id int, login string) fakeComment {
 		return fakeComment{ID: id, Login: login, Collaborator: login != "me", Body: "Why?", At: posted}
 	}
-	h.fakes.gh.Comments = []fakeComment{comment(2, "me"), comment(4, "them")}
+	// Its words link to comment 3, which doesn't put that one on record.
+	quoting := comment(4, "them")
+	quoting.Body = "As in [link](u3)?"
+	h.fakes.gh.Comments = []fakeComment{comment(2, "me"), quoting}
 	h.run(t, "feedback", testTask)
 
-	h.fakes.gh.Comments = []fakeComment{comment(1, "me"), comment(2, "me"), comment(3, "them"), comment(4, "them")}
+	h.fakes.gh.Comments = []fakeComment{comment(1, "me"), comment(2, "me"), comment(3, "them"), quoting}
 	if said, err := h.run(t, "feedback", testTask); err != nil {
 		t.Fatalf("crew feedback: %v\n%s", err, said)
 	}

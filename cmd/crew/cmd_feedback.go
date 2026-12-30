@@ -205,32 +205,30 @@ func blockquote(body string) string {
 
 // collaboratorQuestion is a collaborator's comment as a question for the user:
 // who did what, then the comment quoted.
-func collaboratorQuestion(cm ghComment, what string) Question {
+func collaboratorQuestion(kind commentKind, cm ghComment, what string) Question {
 	text := strings.TrimSuffix("@"+cm.User.Login+" "+what+"\n"+blockquote(cm.Body), "\n")
-	return Question{Kind: QuestionCollaborator, Asker: "@" + cm.User.Login, For: "user", Text: text}
+	return Question{Kind: QuestionCollaborator, Asker: "@" + cm.User.Login, For: "user", Text: text, Comment: commentKey(kind, cm.ID.String())}
 }
 
-// recordedComments says whether the task has a PR comment on record: one of the
-// user's in a review round, or a collaborator's linked from a question.
-func (t Task) recordedComments() (func(commentKind, ghComment) bool, error) {
+// recordedComments holds, by commentKey, the PR comments the task has on record:
+// the user's in its review rounds, and collaborators' in its questions.
+func (t Task) recordedComments() (map[string]bool, error) {
 	records, err := t.Records()
 	if err != nil {
 		return nil, fmt.Errorf("can't read the review rounds of %s: %w", t.ID(), err)
 	}
-	questions := items(records, kindQuestion)
 	held := heldComments(records)
-	return func(kind commentKind, cm ghComment) bool {
-		return held[commentKey(kind, cm.ID.String())] || slices.ContainsFunc(questions, func(i Item) bool {
-			return strings.Contains(i.Question().Text, "[link]("+cm.HTMLURL+")")
-		})
-	}, nil
+	for _, q := range items(records, kindQuestion) {
+		held[q.Question().Comment] = true
+	}
+	return held, nil
 }
 
 // askOnce asks the questions in qs that the task doesn't have yet, and returns
 // the records whose items it wrote under Open questions. A run of crew feedback
 // that can't write its round stops after it has asked its collaborators'
-// questions, and the next run reads the same comments again. A question is on
-// the task when its record has its item under Open questions, ticked or not. A
+// questions, and the next run reads the same comments again. Two questions about
+// one comment are the same question. A question is on the task when its record has its item under Open questions, ticked or not. A
 // run that stopped between ask's two writes left a record without its item:
 // askOnce writes that item, so the question keeps its one record.
 func (t Task) askOnce(by string, qs []Question) ([]Record, error) {
@@ -248,7 +246,7 @@ func (t Task) askOnce(by string, qs []Question) ([]Record, error) {
 	var fresh []Question
 	var unfinished []Record
 	for _, q := range qs {
-		recorded := slices.DeleteFunc(slices.Clone(questions), func(i Item) bool { return *i.Question() != q })
+		recorded := slices.DeleteFunc(slices.Clone(questions), func(i Item) bool { return i.Question().Comment != q.Comment })
 		switch {
 		case len(recorded) == 0:
 			fresh = append(fresh, q)
@@ -431,7 +429,7 @@ func (c *Crew) feedback(p *Project, t Task, since, by, note string) ([]Record, e
 	// What's after since is new. What's between from and since was read before,
 	// unless the list left it out then, so only what isn't on record counts.
 	isNew := func(at string, kind commentKind, cm ghComment) bool {
-		return at > since || at > from && !recorded(kind, cm)
+		return at > since || at > from && !recorded[commentKey(kind, cm.ID.String())]
 	}
 	me, err := c.ghLogin()
 	if err != nil {
@@ -493,13 +491,13 @@ func (c *Crew) feedback(p *Project, t Task, since, by, note string) ([]Record, e
 
 	var questions []Question
 	for _, rv := range theirReviews {
-		questions = append(questions, collaboratorQuestion(rv, fmt.Sprintf("reviewed PR #%s (%s), review %s — [link](%s)", num, strings.ToLower(rv.State), rv.ID, rv.HTMLURL)))
+		questions = append(questions, collaboratorQuestion(reviewSummary, rv, fmt.Sprintf("reviewed PR #%s (%s), review %s — [link](%s)", num, strings.ToLower(rv.State), rv.ID, rv.HTMLURL)))
 	}
 	for _, cm := range theirInline {
-		questions = append(questions, collaboratorQuestion(cm, fmt.Sprintf("commented on %s in PR #%s, comment %s — [link](%s)", cm.where(), num, cm.ID, cm.HTMLURL)))
+		questions = append(questions, collaboratorQuestion(inlineComment, cm, fmt.Sprintf("commented on %s in PR #%s, comment %s — [link](%s)", cm.where(), num, cm.ID, cm.HTMLURL)))
 	}
 	for _, cm := range theirConvo {
-		questions = append(questions, collaboratorQuestion(cm, fmt.Sprintf("commented on PR #%s, comment %s — [link](%s)", num, cm.ID, cm.HTMLURL)))
+		questions = append(questions, collaboratorQuestion(convoComment, cm, fmt.Sprintf("commented on PR #%s, comment %s — [link](%s)", num, cm.ID, cm.HTMLURL)))
 	}
 
 	if err := c.lock(); err != nil {
