@@ -84,8 +84,8 @@ func (f testCrew) leadsCheckout(t *testing.T, g Goal) string {
 	return checkout
 }
 
-// opened opens a question on the task, as crew ask, crew feedback, crew ci-fix
-// or crew nudge would, and returns its ID.
+// opened opens a question on the task, as crew ask, crew feedback or crew ci-fix
+// would, and returns its ID.
 func opened(t *testing.T, task Task, q Question) string {
 	t.Helper()
 	rs, err := task.ask("test", q)
