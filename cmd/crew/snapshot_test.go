@@ -256,6 +256,22 @@ func TestASnapshotKeepsTheStatusItFirstReads(t *testing.T) {
 	}
 }
 
+func TestTheNextSnapshotReadsAStatusThatFailedAgain(t *testing.T) {
+	f, waiting := viewLedger(t)
+	f.moves(t, waiting, moveHandedOver, worker.WithUser{})
+	settled(t, f.Crew)
+	next := f.snapshots()
+	status := func() Status { return Task{next().doc(waiting.Path)}.Status() }
+	readable := makeUnreadable(t, waiting.RecordsPath())
+	if got := status(); got != Unknown {
+		t.Fatalf("with its records unreadable, the task reads as %q; want %q", got, Unknown)
+	}
+	readable()
+	if got := status(); got != PROpen {
+		t.Errorf("in the next report, the task reads as %q; want %q", got, PROpen)
+	}
+}
+
 // A command or a driver acts on a file as it is by the time it needs a value, and what it
 // writes keeps another process's change, a view open in the same process or not.
 func TestActingOnATaskReadsItsFileAfresh(t *testing.T) {
