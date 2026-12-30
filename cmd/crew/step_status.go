@@ -207,8 +207,9 @@ func readStepStatus(t Task) stepStatus {
 }
 
 // stepStatuses keeps each task's stepStatus for as long as its records file stays
-// as it is, unless reading that failed. crew status asks for every task's status many times over, and a
-// driven task's records take a few milliseconds to read.
+// as it is. A status it couldn't read isn't kept. crew status asks for every
+// task's status many times over, and a driven task's records take a few
+// milliseconds to read.
 var stepStatuses = statusCache{read: map[string]cachedStatus{}}
 
 type statusCache struct {
