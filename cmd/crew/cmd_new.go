@@ -672,7 +672,7 @@ func (c *Crew) checkReadyForUser(p *Project, t Task) error {
 	if _, open := openSecurityFindings(records); open {
 		return refuse("RefusedSecurity", worker.HandingOver.RefusedSecurity,
 			"nothing on record says what was done about what its security review found",
-			": run "+runDrive(t, "has the review run again and its findings acted on"))
+			": "+runDrive(t, "has the review run again and its findings acted on"))
 	}
 	awaitsSecurity, err := t.AwaitsSecurityReview()
 	if err != nil {
@@ -681,7 +681,7 @@ func (c *Crew) checkReadyForUser(p *Project, t Task) error {
 	if awaitsSecurity {
 		return refuse("RefusedSecurity", worker.HandingOver.RefusedSecurity,
 			"no security review recorded, and the task is high risk",
-			": run "+runDrive(t, "has /security-review run and its findings acted on"))
+			": "+runDrive(t, "has /security-review run and its findings acted on"))
 	}
 	awaits, err := t.AwaitsAutomatedReview(p.Settings["AUTO_REVIEWS"])
 	if err != nil {
@@ -738,7 +738,7 @@ func prBodyFor(p *Project, t Task, records []Record, unread unreadWork) (prBodyE
 	body, ok := handOverBody(unread, p, t, records)
 	if !ok {
 		return prBodyEdit{}, refuse("RefusedNoText", worker.HandingOver.RefusedNoText,
-			"no PR body recorded", ": run "+runDrive(t, "has its worker write it"))
+			"no PR body recorded", ": "+runDrive(t, "has its worker write it"))
 	}
 	if fit := evidenceFitIn(p, t, records, unread); fit.tooLong() {
 		// why has a colon of its own, so what to do is a new sentence.
@@ -955,19 +955,19 @@ func checkEvidence(t Task, repo string) error {
 	}
 	if gaps := recorded.Gaps(n); len(gaps) > 0 {
 		return refuseEvidence(fmt.Sprintf("no evidence recorded for acceptance criteria %s of %d", numberList(gaps), n),
-			": run "+runDrive(t, "has each one's check run and recorded"))
+			": "+runDrive(t, "has each one's check run and recorded"))
 	}
 	if criteria := flawed[flawNotRun]; len(criteria) > 0 {
 		return refuseEvidence(fmt.Sprintf("evidence for acceptance criteria %s is recorded as not run", numberList(criteria)),
-			": run "+runDrive(t, "has each check run")+". Only a user check may be left to the user: one the user agreed to, recorded with crew user-check")
+			": "+runDrive(t, "has each check run")+". Only a user check may be left to the user: one the user agreed to, recorded with crew user-check")
 	}
 	if criteria := flawed[flawFailed]; len(criteria) > 0 {
 		return refuseEvidence(fmt.Sprintf("the newest evidence for acceptance criteria %s says the check failed", numberList(criteria)),
-			": run "+runDrive(t, "has what each found fixed and its check run again"))
+			": "+runDrive(t, "has what each found fixed and its check run again"))
 	}
 	if criteria := flawed[flawOverruled]; len(criteria) > 0 {
 		return refuseEvidence(fmt.Sprintf("the user asked for the checks of acceptance criteria %s to run again", numberList(criteria)),
-			": run "+runDrive(t, "has them run again"))
+			": "+runDrive(t, "has them run again"))
 	}
 	work, err := ownWork(t, repo)
 	if err != nil {
@@ -1001,7 +1001,7 @@ func checkEvidence(t Task, repo string) error {
 	}
 	if items != "" {
 		return refuseEvidence(fmt.Sprintf("evidence for acceptance criteria %s ran on other work than the branch has now, here and on origin", items),
-			": run "+runDrive(t, "has the evidence gathered again on the branch as it is"))
+			": "+runDrive(t, "has the evidence gathered again on the branch as it is"))
 	}
 	return nil
 }

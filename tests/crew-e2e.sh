@@ -189,13 +189,13 @@ record_as() {
     --arg by "$2" --arg kind "$3" --argjson payload "$4" '{id: $id, at: $at, by: $by, ($kind): $payload}' \
     >>"${f%.md}.records.jsonl"
 }
-# evidence_for TASK N SHA RAN SHOWS: records criterion N's evidence on commit SHA:
-# whether its check ran (true or false), and what it shows.
+# evidence_for TASK N SHA RAN SHOWS: records criterion N's evidence on commit SHA, as older records
+# hold it: whether its check ran (true or false), and what it shows.
 evidence_for() {
   record_as "$1" "crew record-evidence" evidence "$(jq -nc --argjson n "$2" --arg sha "$3" --argjson ran "$4" --arg shows "$5" \
     '{criterion: $n, commit: $sha, ran: $ran, shows: $shows}')"
 }
-# security_review TASK FINDINGS: records the task's security review.
+# security_review TASK FINDINGS: records the task's security review, as older records hold it.
 security_review() {
   record_as "$1" "crew record-security-review" security_review "$(jq -nc --arg findings "$2" '{findings: $findings}')"
 }
@@ -550,7 +550,7 @@ check "crew set refuses pr-open with a space or tab around it, which reading the
   '((refused == 3)) && [[ $(crew get 1 status) == working ]]'
 sed -i -e '/^## Evidence$/a ### 1. z2\n```\nok\n```\n### 3. z\nok' "$F1"
 check "hand-over refuses evidence typed under ## Evidence but not recorded, and names the missing criteria and the command that gathers them" \
-  'out=$(crew hand-over 1 2>&1); (($? == 1)) && [[ $out == *"no evidence recorded for acceptance criteria 1, 2, 3 of 3: crew drive 001-saved-search-filters has each one'"'"'s check run and recorded"* && $(crew get 1 status) == working ]]'
+  'out=$(crew hand-over 1 2>&1); (($? == 1)) && [[ $out == *"no evidence recorded for acceptance criteria 1, 2, 3 of 3: run crew drive 001-saved-search-filters, which has each one'"'"'s check run and recorded"* && $(crew get 1 status) == working ]]'
 sed -i -e '/^### 3. z$/i ### 2. z3\nseen' -e 's/^\(- z[23]\?\)$/1. \1/' "$F1"
 check "hand-over refuses acceptance criteria that aren't '- ' items, and says to ask" '[[ $(crew hand-over 1 2>&1) == *"no '"'"'- '"'"' items to show evidence for: ask"* ]]'
 sed -i 's/^1\. \(- z[23]\?\)$/\1/' "$F1"
@@ -570,7 +570,7 @@ commit_in "$WT" src/search.ts src/oauth.ts
 record_evidence 1; E1=$(evidence_commit 1); pr_body 1
 commit_in "$WT" src/filters.ts
 check "hand-over refuses evidence recorded before a later commit of the branch's own, naming each item" \
-  '[[ $(crew hand-over 1 2>&1) == *"evidence for acceptance criteria 1 (on $E1), 2 (on $E1), 3 (on $E1) ran on other work than the branch has now, here and on origin: crew drive 001-saved-search-filters has the evidence gathered again"* && $(crew get 1 status) == needs-input ]]'
+  '[[ $(crew hand-over 1 2>&1) == *"evidence for acceptance criteria 1 (on $E1), 2 (on $E1), 3 (on $E1) ran on other work than the branch has now, here and on origin: run crew drive 001-saved-search-filters, which has the evidence gathered again"* && $(crew get 1 status) == needs-input ]]'
 record_evidence 1; E1=$(evidence_commit 1)
 # Only the user's checks may be left to them: those recorded with crew user-check,
 # at brief time or later, when the user decides it. Criterion 1 is recorded; 3
@@ -580,7 +580,7 @@ crew user-check 1 1 "Only a real terminal shows it" >/dev/null
 for n in 1 3; do evidence_for 1 "$n" "$(git -C "$WT" rev-parse HEAD)" false "It needs a real terminal. To try: run it."; done
 out=$(crew hand-over 1 2>&1); st=$?
 check "hand-over refuses evidence recorded as not run, unless it's a recorded user check" \
-  '((st == 1)) && [[ $out == *"evidence for acceptance criteria 3 is recorded as not run: crew drive 001-saved-search-filters has each check run, then hands over"* && $(crew get 1 status) == needs-input ]]'
+  '((st == 1)) && [[ $out == *"evidence for acceptance criteria 3 is recorded as not run: run crew drive 001-saved-search-filters, which has each check run, then hands over"* && $(crew get 1 status) == needs-input ]]'
 sed -i '/^## Decisions$/a - 2026-11-24 — Criterion 3 is a user check: only a real terminal shows it (user)' "$F1"
 check "a Decision typed into the file doesn't make a check the user's" '[[ $(crew hand-over 1 2>&1) == *"acceptance criteria 3 is recorded as not run"* ]]'
 crew user-check 1 3 "Only a real terminal shows it" >/dev/null
@@ -646,7 +646,7 @@ crew set 1 status addressing-feedback; crew set 1 risk medium; crew set 1 auto_r
 git -C "$WT" pull -q --ff-only; commit_in "$WT" db/migrate/001_add_filters.sql app/auth.rb; git -C "$WT" push -q origin HEAD; record_evidence 1
 out=$(crew hand-over 1 2>&1); st=$?
 check "hand-over after a review round raises the risk of a branch whose own commits and origin's both touch sensitive paths, naming the first, then refuses it without a security review" \
-  '((st == 1)) && [[ $out == *"risk → high: touches app/auth.rb (+2 more)"* && $out == *"high risk: crew drive 001-saved-search-filters has /security-review run and its findings acted on, then hands over"* && $(crew get 1 risk) == high && $(crew get 1 status) == addressing-feedback ]]'
+  '((st == 1)) && [[ $out == *"risk → high: touches app/auth.rb (+2 more)"* && $out == *"high risk: run crew drive 001-saved-search-filters, which has /security-review run and its findings acted on, then hands over"* && $(crew get 1 risk) == high && $(crew get 1 status) == addressing-feedback ]]'
 check "a raise at the hand-over turns the task's automated review back on, and logs why" \
   '[[ $(crew config AUTO_REVIEWS --task 1) == 3 && $(section "$F1" "## Log" | grep -c " — risk → high: touches app/auth.rb (+2 more); automated review back on$") == 1 ]]'
 # A task that makes no PR has no pr to tell its hand-over raise from a raise before its passes.
