@@ -365,7 +365,7 @@ func (c *Crew) commentsLastRead(t Task) (at time.Time) {
 
 // noteCommentsRead keeps at as when crew last read t's PR comments. When it
 // can't, the next tick reads them again.
-func (c *Crew) noteCommentsRead(t Task, at string) {
+func (c *Crew) noteCommentsRead(t Task, at time.Time) {
 	if err := keep(c.commentsReadFile(t), at); err != nil {
 		c.warn("couldn't note that %s's comments were read: %v", t.ID(), err)
 	}
@@ -389,9 +389,9 @@ func (c *Crew) feedback(p *Project, t Task, since, by, note string) ([]Record, e
 		}
 	}
 	_, num := splitLast(pr)
-	// A --since of the caller's may skip comments, so only a read from
-	// feedback_since counts as one that crew tick needn't make.
-	fromLastRead := since == ""
+	// A --since given by the caller may skip comments, so that run doesn't count
+	// as a read for crew tick.
+	countsAsRead := since == ""
 	if since == "" {
 		since = t.Get("feedback_since")
 	}
@@ -402,7 +402,8 @@ func (c *Crew) feedback(p *Project, t Task, since, by, note string) ([]Record, e
 	if err != nil {
 		return nil, err
 	}
-	stamp := time.Now().UTC().Format("2006-01-02T15:04:05Z")
+	began := time.Now()
+	stamp := began.UTC().Format("2006-01-02T15:04:05Z")
 
 	allReviews, err := p.ghList("repos/{owner}/{repo}/pulls/" + num + "/reviews")
 	if err != nil {
@@ -483,8 +484,8 @@ func (c *Crew) feedback(p *Project, t Task, since, by, note string) ([]Record, e
 		round.Comments = append(round.Comments, UserComment{Kind: passedOn, ID: strconv.Itoa(passedOnCount(records) + 1), Text: note})
 	}
 	if !round.Feedback() && no == 0 && len(written) == 0 {
-		if fromLastRead {
-			c.noteCommentsRead(t, stamp)
+		if countsAsRead {
+			c.noteCommentsRead(t, began)
 		}
 		fmt.Printf("No new review feedback on PR #%s since %s.\n", num, since)
 		return nil, exitQuietly(3)
@@ -515,8 +516,8 @@ func (c *Crew) feedback(p *Project, t Task, since, by, note string) ([]Record, e
 	c.commit("feedback " + p.Name + "/" + t.ID())
 	// Only now that what it read is recorded: a run that failed before here is
 	// tried again by the next tick.
-	if fromLastRead {
-		c.noteCommentsRead(t, stamp)
+	if countsAsRead {
+		c.noteCommentsRead(t, began)
 	}
 	if len(asked) > 0 {
 		fmt.Print("For the user (under Open questions):\n" + strings.Join(asked, "\n") + "\n")

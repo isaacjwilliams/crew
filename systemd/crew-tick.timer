@@ -3,6 +3,7 @@ Description=Run crew tick every few minutes
 
 [Timer]
 OnBootSec=2min
+# commentsReadEvery (cmd/crew/cmd_tick.go) counts on this interval.
 OnUnitActiveSec=3min
 # On time, to the second: crew status counts down to the run systemd reports,
 # and by default systemd may start it up to a minute after that.

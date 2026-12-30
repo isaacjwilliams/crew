@@ -304,7 +304,7 @@ func (c *Crew) tickRecords(p *Project, idx Branches, t Task, news *tickNews) {
 	}
 	// crew feedback also writes any round a stopped run recorded, even with no
 	// new comments to read.
-	if t.PR() != "" && (c.prMayHaveNewComments(t) || t.hasUnwrittenRounds()) {
+	if t.PR() != "" && (c.commentsReadDue(t) || t.hasUnwrittenRounds()) {
 		// crew feedback reports what it recorded only in the task file, so compare
 		// before and after.
 		rounds, asked := t.Get("review_rounds"), openCount(t)
@@ -473,15 +473,22 @@ func (c *Crew) tickDispatches(t Task) (bool, error) {
 
 // commentsReadEvery is how long crew tick goes without reading a PR's comments:
 // three minutes short of an hour, so that with a tick every three minutes a
-// comment is read within an hour of being posted.
+// comment is read within an hour of being posted, as long as ticks run on time.
+// systemd/crew-tick.timer and launchd/crew-tick.plist set how often they run.
 const commentsReadEvery = 57 * time.Minute
 
-// prMayHaveNewComments: GitHub moves a PR's updatedAt (recorded as pr_updated by
-// crew sync) when a comment is posted, but doesn't promise to. So a PR that hasn't
-// changed since crew feedback last recorded its comments is still read once its
-// last read is commentsReadEvery old: a read costs a few API calls. Without either
-// time, assume it may have some.
-func (c *Crew) prMayHaveNewComments(t Task) bool {
+// commentsReadDue says whether to read t's PR comments. Two times say when they
+// were last read:
+//   - feedback_since is where the next read starts. It moves only when something
+//     is recorded, so a comment one read left out is found by a later one.
+//   - commentsLastRead is when this machine last read. It only paces the reads of
+//     an unchanged PR.
+//
+// GitHub moves a PR's updatedAt (recorded as pr_updated by crew sync) when a
+// comment is posted, but doesn't promise to. So a PR that hasn't changed since
+// feedback_since is still read every commentsReadEvery: a read costs a few API
+// calls. A read is also due when any of these times is missing.
+func (c *Crew) commentsReadDue(t Task) bool {
 	updated, since := t.Get("pr_updated"), t.Get("feedback_since")
 	return updated == "" || since == "" || updated > since || time.Since(c.commentsLastRead(t)) >= commentsReadEvery
 }
