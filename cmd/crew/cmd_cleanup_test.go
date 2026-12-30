@@ -83,7 +83,7 @@ func TestCleanupChangesNothingOnAMachineThatDoesntRunTheCrew(t *testing.T) {
 }
 
 // While another crew command works in the task's worktree, a restack say,
-// cleanup leaves the worktree, saying why.
+// cleanup leaves the worktree, --force or not, and says why.
 func TestCleanupLeavesTheWorktreeWhileAnotherCrewCommandWorksInIt(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.task(t, "status: merged")
@@ -97,18 +97,15 @@ func TestCleanupLeavesTheWorktreeWhileAnotherCrewCommandWorksInIt(t *testing.T) 
 	}
 	defer held.Close()
 
-	said := watchTerminal(t)
-	err = cmdCleanup(f.Crew, []string{testTask})
-	out := said()
-	var stays *exitError
-	if !errors.As(err, &stays) || stays.code != exitNotYet {
-		t.Errorf("cleanup = %v, want it to exit %d", err, exitNotYet)
-	}
-	if want := "crew: 001-task: worktree stays: another crew command is working in 001-task's worktree; this one can run once it's done\n"; out != want {
-		t.Errorf("cleanup said %q, want %q", out, want)
-	}
-	if !isDir(f.worktree()) {
-		t.Error("cleanup removed the worktree")
+	for _, args := range [][]string{{testTask}, {testTask, "--force"}} {
+		out, stays := f.cleanupWith(t, args...)
+		f.unlock()
+		if want := "crew: 001-task: worktree stays: another crew command is working in 001-task's worktree; this one can run once it's done\n"; !stays || out != want {
+			t.Errorf("cleanup %v said %q, want %q and the worktree left", args, out, want)
+		}
+		if !isDir(f.worktree()) {
+			t.Fatalf("cleanup %v removed the worktree", args)
+		}
 	}
 }
 

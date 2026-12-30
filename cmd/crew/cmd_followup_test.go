@@ -1012,12 +1012,6 @@ func (f testCrew) nudgeInBackground() func() error {
 	return func() error { return <-done }
 }
 
-// holdWorktreeHooks holds Worktrunk's wt switch, which runs the repo's hooks,
-// until the test lets it go.
-func holdWorktreeHooks(t *testing.T, f testCrew) (started, release func()) {
-	return holdRun(t, f, "crew never made the worktree", "wt", "-C", f.repo, "switch")
-}
-
 // While crew nudge makes a worktree at this machine's path, another crew
 // command takes the ledger lock at once, and what it writes stays. The nudge
 // then resumes the worker there.
