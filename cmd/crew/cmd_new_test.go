@@ -470,7 +470,7 @@ func TestHandOverRefusesAPRWithNoBodyRecorded(t *testing.T) {
 	recordAllEvidence(t, task, sha, "go test ./...: ok")
 	before := f.fakes.gh.PRs[0].Body
 	err := cmdHandOver(f.Crew, []string{testTask})
-	want := "no PR body recorded: crew drive 001-task has its worker write it, then hands over"
+	want := "no PR body recorded: run crew drive 001-task, which has its worker write it, then hands over"
 	if err == nil || err.Error() != want {
 		t.Errorf("hand-over with no PR body recorded = %v, want %q", err, want)
 	}
@@ -667,7 +667,7 @@ func TestHandOverRefusesTheSameUnderEitherPRConvention(t *testing.T) {
 			gitRepo{t, f.worktree()}.commit("more work", "b.go", "package a\n")
 			gitRepo{t, f.worktree()}.git("push", "-q", "origin", "HEAD:"+testBranch)
 		}},
-		{"high risk with no security review", "high risk: crew drive 001-task has /security-review run", func(t *testing.T, f testCrew, task Task, sha string) {
+		{"high risk with no security review", "high risk: run crew drive 001-task, which has /security-review run", func(t *testing.T, f testCrew, task Task, sha string) {
 			ready(t, f, task, sha)
 			set(t, task, "risk", "high")
 		}},

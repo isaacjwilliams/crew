@@ -299,7 +299,7 @@ func TestHandOverRefusesEvidenceTooLongForThePR(t *testing.T) {
 	f.recordLong(t, task, 60000, 5000, 5000)
 	before := f.fakes.gh.PRs[0].Body
 	err := cmdHandOver(f.Crew, []string{testTask})
-	const want = "and these take more: 1. crew drive " + testTask + " has those checks run again and shorter evidence returned, then hands over"
+	const want = "and these take more: 1. To fix it, run crew drive " + testTask + ", which has those checks run again and shorter evidence returned, then hands over"
 	if err == nil || !strings.Contains(err.Error(), "the PR's Evidence list is ") || !strings.Contains(err.Error(), want) {
 		t.Errorf("hand-over with evidence too long for the PR = %v, want it refused with how long it is, and %q", err, want)
 	}
