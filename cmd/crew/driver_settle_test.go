@@ -140,61 +140,6 @@ func TestStepsThatMoveTheBranchSettleARestackOpenedSinceTheDriverLooked(t *testi
 	}
 }
 
-// While only origin can say whether a stopped crew restack was pushed, and it's out
-// of reach, no call starts and nothing changes. The driver says what it waits
-// for, and the next one goes on once origin answers.
-func TestDriverWaitsForOriginToSettleACrewRestack(t *testing.T) {
-	f, task := baseCheckedTask(t, true)
-	was := f.originsBranch(t)
-	onto, base := parentMoves[1].move(t, f)
-	f.enter(t, task, worker.AddressingObserver{})
-	f.stoppedRestackBy(t, task, "crew restack", onto, base, restackStops[2].stop)
-	comeBack := f.goAway(t)
-	gitRepo{t, f.repo}.git("update-ref", "refs/remotes/origin/"+testBranch, was) // as before the push
-	before := f.whereItIs(t, task)
-
-	starts, err := f.whereCallsStart(t, task)
-	if err != nil || len(starts) != 0 {
-		t.Errorf("the driver started %d call(s), and says %v; want it to wait", len(starts), err)
-	}
-	if says := "can't see whether origin has its rebase"; !strings.Contains(f.driveLog(t), says) {
-		t.Errorf("drive.log doesn't say that crew %s:\n%s", says, f.driveLog(t))
-	}
-	if after := f.whereItIs(t, task); after != before || !task.restacking() {
-		t.Errorf("the driver left the work at %q, with the restack open: %v; want it left at %q, open", after, task.restacking(), before)
-	}
-
-	comeBack()
-	starts, _ = f.whereCallsStart(t, task)
-	wantOneStart(t, task, starts, workAt(testBranch, f.originsBranch(t), base, onto))
-}
-
-// No call starts while a crew restack is still at work. The driver leaves the
-// restack to it, and the next driver's call starts on what it made.
-func TestNoCallStartsWhileCrewRestackIsAtWork(t *testing.T) {
-	f, task := baseCheckedTask(t, true)
-	f.workers("done", false)
-	onto, base := parentMoves[0].move(t, f)
-	f.enter(t, task, worker.WithUser{}) // crew restack moves only a pr-open task
-	started, release := holdPush(t, f)
-	restacked := f.restackInBackground()
-	started()
-	f.enter(t, task, worker.AddressingObserver{})
-
-	other := f
-	other.Crew = f.another()
-	starts, err := other.whereCallsStart(t, task)
-	if exitCode(err) != exitNotYet || len(starts) != 0 {
-		t.Errorf("during the restack, the driver started %d call(s), and says %v; want none, and that it has to wait", len(starts), err)
-	}
-	release()
-	if err := restacked(); err != nil {
-		t.Fatalf("restack: %v", err)
-	}
-	starts, _ = f.whereCallsStart(t, task)
-	wantOneStart(t, task, starts, workAt(testBranch, f.originsBranch(t), base, onto))
-}
-
 // A restack that opens while the driver prepares a call keeps the call from
 // going on record. The next driver settles it first.
 func TestNoCallStartsOnceARestackOpensWhileItIsPrepared(t *testing.T) {

@@ -661,11 +661,6 @@ func (as Agents) jobOpen(job string) bool {
 	return a != nil && a.open()
 }
 
-// sessionOpen: a job of the session is listed, and its process is running.
-func (as Agents) sessionOpen(session string) bool {
-	return slices.ContainsFunc(as, func(a Agent) bool { return a.SessionID == session && a.open() })
-}
-
 // jobListed: claude agents on this machine knows the job.
 func (as Agents) jobListed(job string) bool { return as.find(job) != nil }
 
@@ -953,8 +948,8 @@ func (c *Crew) launchSession(start launcher, d Doc, wt, prompt string, resume bo
 }
 
 // refuseWhileRestacking refuses to start work in the worktree of d's task while a
-// clean restack of it is open. That works there, and pushes, without the ledger
-// lock, so work started meanwhile would be on a detached HEAD.
+// clean restack of it is open. That works there without the ledger lock, so work
+// started meanwhile would be on a detached HEAD.
 func (c *Crew) refuseWhileRestacking(d Doc) error {
 	if d.restacking() {
 		return fail("crew is making %s's restack, or was stopped in it, so it started no session; try again once the restack is through: 'crew restack %s --finish' finishes one crew was stopped in", d.ID(), c.taskArg(Task{d}))

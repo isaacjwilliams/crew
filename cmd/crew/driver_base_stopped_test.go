@@ -81,16 +81,6 @@ func (k *kill) drive(task Task) {
 	k.clear()
 }
 
-// restack runs crew restack until crew is killed, then clears the way for the
-// next command.
-func (k *kill) restack() {
-	k.t.Helper()
-	if err := k.f.restack(); !k.dead {
-		k.t.Fatalf("crew restack ended with %v, want it killed first", err)
-	}
-	k.clear()
-}
-
 // clear puts back what the kill took out of crew's reach.
 func (k *kill) clear() {
 	k.t.Helper()
@@ -297,57 +287,6 @@ func TestCrewRestackSettlesABaseCheckThatWasKilled(t *testing.T) {
 			f.wantOn(t, task, onto, base, old, began)
 			f.wantOnOrigin(t, base)
 		})
-	}
-}
-
-// Stopped anywhere, crew restack leaves its rebase here, on origin or nowhere.
-// The next base check keeps the one that was made, or makes one, and origin
-// never gets a second for the same move of the parent's. When only origin can
-// say, no step starts until it does, even if this clone's view of origin is
-// older than the push.
-func TestBaseCheckFinishesARestackThatWasStopped(t *testing.T) {
-	for _, s := range crewRestackStops {
-		for _, m := range movesAround(s.others) {
-			t.Run(s.name+", "+m.name, func(t *testing.T) {
-				f, task := baseCheckedTask(t, true)
-				wt := gitRepo{t, f.worktree()}
-				old, was := task.Get("base_sha"), wt.git("rev-parse", "HEAD")
-				onto, base := m.before(t, f)
-				f.workers("done", false)
-				s.stop(t, f, onto)
-				f.enter(t, task, worker.Observing{})
-				pushes := countPushes(t, f)
-				began, earlier := m.restacksDue(s.pushes == 0, onto, old)
-				if m.after != nil {
-					onto, base = m.after(t, f)
-				}
-
-				if m.away {
-					comeBack := f.goAway(t)
-					wt.git("update-ref", "refs/remotes/origin/"+testBranch, was)
-					to, want := f.driveOn(t, task), ""
-					if !s.asksOrigin {
-						want = "observing"
-					}
-					if to != want {
-						t.Fatalf("with origin away, the driver came to the work of %q, want %q", to, want)
-					}
-					if waits := "can't see whether origin has its rebase"; s.asksOrigin && !strings.Contains(f.driveLog(t), waits) {
-						t.Errorf("drive.log doesn't say crew %s:\n%s", waits, f.driveLog(t))
-					}
-					comeBack()
-					f.enter(t, task, worker.Observing{})
-				}
-				if to := f.driveOn(t, task); to != "observing" {
-					t.Fatalf("the driver came to the work of %q, want observing", to)
-				}
-				f.wantOn(t, task, onto, base, earlier, began)
-				f.wantOnOrigin(t, base)
-				if n, want := pushes(), began-1; n != want { // origin had the first, or never gets it
-					t.Errorf("crew pushed %d time(s), want %d", n, want)
-				}
-			})
-		}
 	}
 }
 

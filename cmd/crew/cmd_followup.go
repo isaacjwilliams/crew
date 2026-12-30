@@ -1,16 +1,13 @@
 package main
 
 // crew followup sends a task's worker a note, through its driver. The rest of this file
-// acts on a worker's background session, which only tests still do: followup resumes it, and
-// restackByWorker starts a fresh one with a rebase to run.
+// resumes a worker's background session, which only tests still do.
 
 import (
 	"fmt"
 	"slices"
 	"strings"
 	"time"
-
-	claudecode "github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
 )
 
 func init() {
@@ -94,13 +91,6 @@ func (c *Crew) followupInWorktree(p *Project, t Task, by string, with followupWi
 	if err != nil {
 		return followupSent{}, err
 	}
-	// A restack session ran one restack and nothing else, so the worker after it
-	// starts fresh, on the task's own model.
-	restack, err := c.launchRestack(p)
-	if err != nil {
-		return followupSent{}, err
-	}
-	afterRestack := t.Get("worker_fingerprint") == restack.fingerprint
 	// A bad mcp.json would stop the launch; stop here instead, before anything changes.
 	if _, err := c.projectMCPServers(p.Name, p.Settings); err != nil {
 		return followupSent{}, err
@@ -141,8 +131,8 @@ func (c *Crew) followupInWorktree(p *Project, t Task, by string, with followupWi
 	if with.note != "" {
 		prompt += " Note from the lead (also check Decisions, in crew show " + t.ID() + "): " + with.note
 	}
-	// The branch here and origin's can differ: after a rebase a restack
-	// session didn't push, or a suggestion applied on GitHub, say.
+	// The branch here and origin's can differ: after a suggestion applied on
+	// GitHub, say.
 	if line := disagreement(t, p.Repo()); line != "" {
 		prompt += " " + line
 	}
@@ -160,15 +150,11 @@ func (c *Crew) followupInWorktree(p *Project, t Task, by string, with followupWi
 	if err != nil {
 		return followupSent{}, err
 	}
-	// Why crew starts a fresh worker where the caller didn't ask for one: after
-	// a restack, or when resuming would cost more. A fresh start the caller
-	// asked for, or one a changed model, effort or settings needs, keeps the
-	// label relaunch gives it.
+	// Why crew starts a fresh worker where the caller didn't ask for one: resuming
+	// would cost more. A fresh start the caller asked for, or one a changed model,
+	// effort or settings needs, keeps the label relaunch gives it.
 	why := ""
-	switch {
-	case afterRestack:
-		why = "its last session only ran a restack"
-	case !with.fresh && start.changedSince(t.Doc) == "":
+	if !with.fresh && start.changedSince(t.Doc) == "" {
 		why = coldResume(t.Get("worker_session"), time.Now())
 	}
 	l, err := c.relaunch(start, t.Doc, wt, prompt, pickUpPrompt(t, p.Name, wt, newRound), with.fresh || why != "")
@@ -347,176 +333,6 @@ func lastBesidesNeedsInput(history []Record) (Status, time.Time) {
 	return Working, time.Time{}
 }
 
-// restackByWorker was crew restack TASK [--again | --tick]. No command runs it any more: it
-// goes with the rest of what runs a background worker, and a task's driver moves it to its
-// base instead (cmd_restack.go).
-//
-// It rebases a task's branch after its parent moved or merged, or points its PR at
-// the task's base when GitHub has it targeting another branch, or both. crew does a
-// rebase itself when nothing needs
-// judgment (cleanRestack), and otherwise has a fresh worker (startRestack) do
-// the rebase, the push and any retarget. Either records a new base only once
-// the push has succeeded, so a failed restack still shows as one that's needed.
-// A retarget with nothing to rebase crew makes itself (retarget). restack_sent
-// records the commit the last rebase was asked onto, and retarget_sent the base
-// the last retarget asked or made for, so neither is sent or made twice unless
-// --again.
-//
-// A restack waits until the task is pr-open. Before its
-// first hand-over, the task's own worker moves it (refuseOffBase).
-//
-// One crew restack of a task runs at a time, holding the task's restack lock,
-// since a clean restack lets go of the ledger lock while it pushes. Each first
-// finishes a restack crew was stopped in (finishCutShort). With --tick, that's
-// all it does.
-func restackByWorker(c *Crew, args []string) error {
-	if err := c.tools.need("git"); err != nil {
-		return err
-	}
-	arg, again, tick := "", false, false
-	for _, a := range args {
-		switch a {
-		case "--again":
-			again = true
-		case "--tick":
-			tick = true
-		default:
-			arg = a
-		}
-	}
-	if arg == "" || again && tick {
-		return usage("crew restack TASK [--again | --tick]")
-	}
-	t, err := c.resolveTask(arg)
-	if err != nil {
-		return err
-	}
-	p, err := c.loadProject(t.Project())
-	if err != nil {
-		return err
-	}
-	repo, idx := p.Repo(), c.branches(p.Name)
-	if !t.Dispatched() {
-		return fail("%s has no branch yet; dispatch it first", t.ID())
-	}
-	// Refuse a task there's nothing to send for before making its worktree.
-	if st := t.Status(); st.Finished() {
-		return fail("%s is %s; not restacking it", t.ID(), st)
-	}
-	held, err := c.worktreeLock(p, t)
-	if err != nil {
-		return err
-	}
-	defer held.Close()
-	// Records crew can't read hold no restack it could finish, and a clean
-	// restack can't start one in them either (cleanRestack).
-	records, _ := t.Records()
-	if stopped, open := openRestack(records); open {
-		if err := c.finishCutShort(p, t, stopped); err != nil {
-			return err
-		}
-		// It returns holding the ledger lock. What follows takes it once it
-		// has made the worktree, which runs without it.
-		c.unlock()
-	}
-	if tick {
-		return nil
-	}
-	parent, stacked := idx.parentOf(t)
-	if !stacked && !idx.prOffBase(t) {
-		return fail("%s has nothing to restack: it isn't stacked (its base '%s' isn't another task's branch), and no open PR of its targets another branch", t.ID(), t.Base())
-	}
-	if st := t.Status(); st != PROpen {
-		switch handedOver, err := t.HandedOver(); {
-		case err != nil:
-			return fail("not restacking %s, since crew can't tell whether it has been handed over: %v", t.ID(), err)
-		case !handedOver:
-			return notYet("%s hasn't been handed over: %s", t.ID(), movesBeforeHandOver)
-		}
-		return notYet("%s is %s; a restack waits until it's %s", t.ID(), st, PROpen)
-	}
-	if err := refuseIfPaused(p); err != nil {
-		return err
-	}
-	if err := t.canRecordStatus(); err != nil {
-		return fail("not restacking %s, since crew can't record that it's working: %v", t.ID(), err)
-	}
-	// On a machine the task moved to, its branch may be on origin only, and
-	// its worktree missing: make it, so crew can tell whether the branch is on
-	// its base. A retarget goes ahead while the worker is busy in one that's here.
-	if err := c.makeMissingWorktree(p, t); err != nil {
-		return err
-	}
-	if fetchOrigin(repo) != nil {
-		warn("git fetch failed; using local refs")
-	}
-	if stacked {
-		if err := c.lock(); err != nil {
-			return err
-		}
-		moved, err := noteBaseSHA(t, parent, repo)
-		if moved {
-			c.commit("base_sha " + p.Name + "/" + t.ID())
-		}
-		c.unlock()
-		if err != nil {
-			return fmt.Errorf("%s: can't record base_sha: %w", t.ID(), err)
-		}
-	}
-	// With nothing to rebase, a retarget goes on its own, whatever the parent's
-	// state. Otherwise it goes in the rebase note, and waits with it.
-	retarget := idx.retargetReason(t, repo)
-	if retarget != "" && idx.onBase(t, repo) {
-		return c.retarget(p, t, retarget, again)
-	}
-	if stacked {
-		// A rebase's worker gets its worktree set up as any worker's is,
-		// WORKTREE_COPY files and all.
-		if _, err := c.ensureWorktree(p, t); err != nil {
-			return err
-		}
-		return c.sendRebase(p, idx, t, parent, retarget, again)
-	}
-	if retarget == "" {
-		return fail("origin has no branch %s yet, so %s's PR can't target it", t.Base(), t.ID())
-	}
-	return fail("%s's branch doesn't start on %s (base_sha %s isn't on it), so its PR would bring other commits there. crew restack rebases only stacked tasks; tell its worker what to do with 'crew followup %s --note'", t.ID(), t.Base(), cut(t.Get("base_sha"), 12), t.ID())
-}
-
-// retarget points the task's PR at its base, with nothing to rebase. crew does
-// it itself, with no session: it changes no branch and no worktree, so it waits
-// for no worker, and the worker stays the one on record, whose session the next
-// round resumes. When GitHub refuses the edit, or can't be reached, the
-// retarget is still due.
-//
-// crew restack holds the task's worktree lock, so no other retarget of the PR
-// runs while GitHub answers without the ledger lock (retargetAndRecord).
-func (c *Crew) retarget(p *Project, t Task, reason string, again bool) error {
-	base := t.Base()
-	if err := c.lock(); err != nil {
-		return err
-	}
-	defer c.unlock()
-	due, err := retargetDue(p, t, base, again)
-	if err != nil || !due {
-		return err
-	}
-	recorded, refused, err := c.retargetAndRecord(p, t, reason, base)
-	switch {
-	case refused != nil:
-		return fail("couldn't retarget %s's PR to %s: %v", t.ID(), base, refused)
-	case err != nil:
-		return fail("retargeted %s's PR to %s, but couldn't record it: %v", t.ID(), base, err)
-	case !recorded:
-		fmt.Printf("%s's PR targets %s now; the task changed meanwhile, so crew recorded nothing of it\n", t.ID(), base)
-		return nil
-	}
-	t.Touch()
-	c.commit("retarget " + p.Name + "/" + t.ID())
-	fmt.Printf("%s's PR targets %s now\n", t.ID(), base)
-	return nil
-}
-
 // retargetAndRecord points t's PR at base, and records it: as pr_base, since
 // that's GitHub's base now, and as retarget_sent. retarget_sent is the task's
 // base, not the PR's: moving the task to yet another branch, even while GitHub
@@ -542,147 +358,6 @@ func (c *Crew) retargetAndRecord(p *Project, t Task, reason, base string) (recor
 	t.Log(fmt.Sprintf("retarget (%s): the PR targets %s now", reason, base))
 	return true, nil, nil
 }
-
-// retargetDue says whether the task's PR is still to be retargeted to base, as
-// the ledger has it now. The task may have moved on since crew restack looked
-// at it, another crew restack may have retargeted its PR since, and the
-// project may have paused. When the PR targets base already, it says so and
-// gives false. Call it with the ledger lock held.
-func retargetDue(p *Project, t Task, base string, again bool) (bool, error) {
-	if st := t.Status(); st != PROpen {
-		return false, fail("%s is %s now; not retargeting its PR", t.ID(), st)
-	}
-	if t.Get("pr_base") == base {
-		fmt.Printf("%s's PR targets %s already\n", t.ID(), base)
-		return false, nil
-	}
-	// crew has retargeted the PR to this base before, or asked a rebase's
-	// worker to (startRestack), yet it targets another branch: someone or
-	// GitHub moved it back, or the worker didn't make it.
-	if !again && t.Get("retarget_sent") == base {
-		return false, fail("crew has already retargeted %s's PR to %s, or asked its worker to, yet it targets %s; retarget it again with --again", t.ID(), base, t.Get("pr_base"))
-	}
-	if err := refuseIfPaused(p); err != nil {
-		return false, err
-	}
-	return true, nil
-}
-
-// sendRebase rebases a stacked task's branch onto its parent's latest commit,
-// or onto what the parent merged into, and retargets its PR when that's needed
-// too. retarget is retargetReason's answer for t. crew does it itself when it
-// can (cleanRestack), and has a fresh worker do it when it can't.
-func (c *Crew) sendRebase(p *Project, idx Branches, t Task, parent Task, retarget string, again bool) error {
-	repo := p.Repo()
-	// plan works out the rebase onto parent from the ledger and git as they
-	// are: the tasks in idx read their files afresh.
-	plan := func() (rebase, error) {
-		pid := parent.ID()
-		if idx.parentNeedsRestack(t, repo) {
-			return rebase{}, fail("%s needs a restack itself (%s); restack it first, a stack goes bottom-up", pid, idx.restackReason(parent, repo))
-		}
-		if parent.Status() == Abandoned {
-			return rebase{}, fail("%s is abandoned; give %s another base with 'crew set %s base <branch>' and tell its worker", pid, t.ID(), t.ID())
-		}
-		return idx.rebaseFor(t, parent, repo)
-	}
-	r, err := plan()
-	if err != nil {
-		return err
-	}
-	if r.reason == "" {
-		fmt.Printf("%s already sits on %s's latest commit; nothing to restack\n", t.ID(), parent.ID())
-		return nil
-	}
-	// Building the launcher reads the worker settings, and a bad mcp.json would
-	// stop the launch: either stops here, before anything changes.
-	start, err := c.launchRestack(p)
-	if err != nil {
-		return err
-	}
-	if _, err := c.projectMCPServers(p.Name, p.Settings); err != nil {
-		return err
-	}
-	if err := c.lock(); err != nil {
-		return err
-	}
-	// Check again under the lock: another command may have changed what the
-	// rebase was planned from. The task may have moved on, or to another base
-	// or branch, its parent may have merged, the same rebase may have been
-	// sent, the project may have paused, and the worker may have been resumed.
-	// The index's keys are the branches as they were, so build it again to find
-	// the parent: a branch renamed meanwhile would still lead to it.
-	changed := fail("%s's restack onto %s changed since crew worked it out; not sending it, and 'crew restack %s' works it out again", t.ID(), cut(r.onto, 12), c.taskArg(t))
-	stillPlanned := func() error {
-		if st := t.Status(); st != PROpen {
-			return fail("%s is %s now; not restacking it", t.ID(), st)
-		}
-		idx = c.branches(p.Name)
-		var stacked bool
-		if parent, stacked = idx.parentOf(t); !stacked {
-			return changed
-		}
-		if now, err := plan(); err != nil {
-			return err
-		} else if now != r {
-			return changed
-		}
-		if !again && t.Get("restack_sent") == r.onto {
-			return fail("%s's worker was already asked to restack onto %s; check its questions (crew show) and log, or send it again with --again", t.ID(), cut(r.onto, 12))
-		}
-		return refuseIfPaused(p)
-	}
-	// A busy worker would be working in the same worktree.
-	idle := func() (Agents, error) {
-		if err := stillPlanned(); err != nil {
-			return nil, err
-		}
-		as, err := c.listAgents()
-		if err != nil {
-			return nil, fail("not restacking %s, since crew can't tell whether its worker is busy: %v", t.ID(), err)
-		}
-		if job := t.WorkerJob(); as.jobBusy(job) {
-			return nil, fail("worker %s is busy (%s). Run 'crew restack %s' once it's free", job, as.jobState(job), c.taskArg(t))
-		}
-		return as, nil
-	}
-	as, err := idle()
-	if err != nil {
-		return err
-	}
-	// An idle worker's process stays open for a while after its turn, and could
-	// take a prompt while crew rewrites its worktree: close it, as a resume
-	// would. The session stays the one on record, for the next round to resume.
-	// A process can take seconds to close, so crew waits without the lock, then
-	// checks again that nothing has resumed the worker meanwhile.
-	if session := t.Get("worker_session"); as.sessionOpen(session) {
-		c.unlock()
-		if job := c.closeSession(as, session); job != "" {
-			return fail("job %s is still running, so crew didn't restack %s: it would work beside the rebase. Stop it in claude agents, then try again", job, t.ID())
-		}
-		if err := c.lock(); err != nil {
-			return err
-		}
-		if as, err = idle(); err != nil {
-			return err
-		}
-		// Something resumed the worker while its process closed.
-		if as.sessionOpen(t.Get("worker_session")) {
-			return changed
-		}
-	}
-	then, retargetTo := r.afterPush(t, retarget)
-	// Nothing for a session to face means crew made the restack itself.
-	faces, err := c.cleanRestack(p, t, r, retargetTo)
-	if err != nil || faces == "" {
-		return err
-	}
-	return c.startRestack(p, t, start, faces+" Restack ("+r.reason+"): "+r.steps("follow your restack workflow")+then, r.onto, retargetTo)
-}
-
-// restackModel is the model a restack runs on, whatever the task's own: a
-// rebase, with the exact commands to run, needs no more.
-const restackModel = "sonnet"
 
 // pickUpPrompt opens a fresh worker's first message, before its input: the
 // task and project, the task file and the worktree, and where to start. One
@@ -749,67 +424,6 @@ func holdsEach(repo, here, shared, there string) bool {
 		}
 	}
 	return true
-}
-
-// restackPrompt opens a restack session's first message, before the note: the
-// task and project, then the task file and the worktree.
-const restackPrompt = "You are restacking task %s in project %s: this session takes over as its worker, for the restack below and nothing else.\nTask file: %s\nWorktree (your working directory): %s\nDon't read the whole task file or review the branch first; read only what a step of your restack workflow needs."
-
-// launchRestack is the launcher of a restack session: a worker on restackModel,
-// at the user's own effort whatever the task's, that restackPrompt tells to run
-// one restack and nothing else. Its fingerprint takes in that prompt, since it's
-// part of what the session loads. That sets a restack session's fingerprint apart from a
-// worker's, so followup can tell one and start a fresh worker after it, even on
-// a task whose model is restackModel.
-func (c *Crew) launchRestack(p *Project) (launcher, error) {
-	l, err := c.launchWorker(p, restackModel, "")
-	if err != nil {
-		return l, err
-	}
-	l.fingerprint = claudecode.Fingerprint([]string{l.fingerprint, restackPrompt})
-	return l, nil
-}
-
-// startRestack starts a fresh session on restackModel to run note, a rebase
-// and any retarget that goes with it, and makes it the task's worker.
-// Resuming the worker's own conversation would cost far more than the restack
-// does, since it's long: a median of 491k weighted tokens, measured on
-// workers' restacks in November 2026.
-//
-// It records what it sent as restack_sent (the commit to rebase onto) and
-// retarget_sent (the PR's new base), leaving out an empty one. A retarget
-// with nothing to rebase crew makes itself, and records it in retarget_sent
-// too (retarget).
-//
-// The session gets the restack and nothing else. Review rounds and word of a
-// pause wait for the next followup, which starts a fresh worker on the task's
-// own model (launchRestack).
-//
-// start is the launcher it starts the session with. Call it with the lock
-// held, once sendRebase has checked the rebase still holds and the worker is
-// idle.
-func (c *Crew) startRestack(p *Project, t Task, start launcher, note, onto, retargetTo string) error {
-	wt := t.Worktree()
-	// fresh: never resume the worker's conversation.
-	l, err := c.relaunch(start, t.Doc, wt, note, fmt.Sprintf(restackPrompt, t.ID(), p.Name, t.Path, wt), true)
-	if err != nil {
-		return err
-	}
-	l.record(t.Doc)
-	if onto != "" {
-		t.Set("restack_sent", onto)
-	}
-	if retargetTo != "" {
-		t.Set("retarget_sent", retargetTo)
-	}
-	if err := t.SetStatus(Working, "crew restack"); err != nil {
-		warn("%s's restack is sent, but crew couldn't record that it's working: %v", t.ID(), err)
-	}
-	t.Touch()
-	t.Log(fmt.Sprintf("restack: fresh worker %s on %s — %s", l.job, restackModel, note))
-	c.commit("restack " + p.Name + "/" + t.ID())
-	fmt.Printf("restack sent to %s → fresh worker %s on %s\n", t.ID(), l.job, restackModel)
-	return nil
 }
 
 // stallAfter is how long a worker's transcript must have been quiet before its
