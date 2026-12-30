@@ -35,7 +35,7 @@ func (f testCrew) goalLed(t *testing.T, id string, status GoalStatus, lead fakeJ
 	if lead.ID != "" {
 		f.fakes.claude.Jobs = append(f.fakes.claude.Jobs, lead)
 	}
-	return Goal{Doc{f.path("projects", "p", "goals", id+".md")}}
+	return Goal{Doc{Path: f.path("projects", "p", "goals", id+".md")}}
 }
 
 // goalTask makes testCrew's task one of goal 001-g, which is running, and

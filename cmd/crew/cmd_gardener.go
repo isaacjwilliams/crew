@@ -134,7 +134,7 @@ func (c *Crew) runGardener(p *Project, wt string) error {
 	// The count is 0 when nothing has merged since gardener.last, and when
 	// nothing merged in the first run's lookback.
 	count, _ := git(wt, "rev-list", "--count", rng)
-	isOpen := func(f string) bool { return (Doc{f}).Get("status") == "open" }
+	isOpen := func(f string) bool { return (Doc{Path: f}).Get("status") == "open" }
 	if count == "0" && !slices.ContainsFunc(c.files("proposals", p.Name), isOpen) {
 		// A first run records where it stopped, so the next reads from here
 		// rather than from the lookback.

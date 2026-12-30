@@ -499,8 +499,8 @@ func TestCheckGoAheadOnATaskInAnotherProject(t *testing.T) {
 
 func TestCrewSetTakesProjectOutOfTheValue(t *testing.T) {
 	f := sharedNumbers(t)
-	here := Task{Doc{f.path("projects", "p", "tasks", "001-here.md")}}
-	there := Task{Doc{f.path("projects", "q", "tasks", "001-there.md")}}
+	here := Task{Doc{Path: f.path("projects", "p", "tasks", "001-here.md")}}
+	there := Task{Doc{Path: f.path("projects", "q", "tasks", "001-there.md")}}
 	crewPrints(t, f.Crew, "set", "1", "title", "--force", "was", "needed", "--project", "q")
 	if got := there.Get("title"); got != "--force was needed" {
 		t.Errorf("q's title: %q", got)
@@ -512,7 +512,7 @@ func TestCrewSetTakesProjectOutOfTheValue(t *testing.T) {
 
 func TestCrewSetOnAProposalTakesProjectOutOfTheValue(t *testing.T) {
 	f := sharedNumbers(t)
-	proposal := Doc{f.path("projects", "p", "proposals", "2026-12-01-idea.md")}
+	proposal := Doc{Path: f.path("projects", "p", "proposals", "2026-12-01-idea.md")}
 	writeFile(t, f.Crew, "---\nid: 2026-12-01-idea\nproject: p\nstatus: open\n---\n## Log\n", "projects", "p", "proposals", "2026-12-01-idea.md")
 	crewPrints(t, f.Crew, "set", proposal.Path, "status", "obsolete", "--project", "p")
 	if got := proposal.Get("status"); got != "obsolete" {

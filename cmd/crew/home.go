@@ -47,6 +47,10 @@ type Crew struct {
 	Host     string   // this machine's name: CREW_HOST, else machineName()
 	tools    tools    // runs claude, gh and wt
 
+	// snapshot is set only on a Crew from snapshots, which only shows the ledger.
+	// Without one, crew reads each file afresh.
+	snapshot *ledgerSnapshot
+
 	ledgerLock *os.File // held from lock until unlock or the end of the process
 	login      string   // the GitHub login crew acts for, once looked up
 

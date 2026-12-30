@@ -141,7 +141,7 @@ func (c *Crew) goalNew(args []string) error {
 		s = fmt.Sprintf("goal-%d", n)
 	}
 	id := fmt.Sprintf("%03d-%s", n, s)
-	g := Goal{Doc{filepath.Join(p.Dir, "goals", id+".md")}}
+	g := Goal{Doc{Path: filepath.Join(p.Dir, "goals", id+".md")}}
 	if err := c.fromTemplate("goal.md", g.Path, map[string]string{
 		"ID": id, "TITLE": strings.ReplaceAll(title, `"`, "'"), "PROJECT": proj, "NOW": now(),
 	}); err != nil {

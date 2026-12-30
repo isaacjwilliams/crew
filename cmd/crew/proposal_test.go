@@ -14,7 +14,7 @@ import (
 func writeProposal(t *testing.T, dir, id string, fields ...string) Proposal {
 	t.Helper()
 	front := append([]string{"id: " + id, "title: \"" + id + "\"", "project: p"}, fields...)
-	p := Proposal{Doc{filepath.Join(dir, id+".md")}}
+	p := Proposal{Doc{Path: filepath.Join(dir, id+".md")}}
 	if err := os.WriteFile(p.Path, []byte("---\n"+strings.Join(front, "\n")+"\n---\n# "+id+"\n\n## Why it matters\nIt reads better.\n\n## Log\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestProposalReadsWhatTheGardenerWrites(t *testing.T) {
 		if !strings.Contains(text, "\n"+from+"\n") {
 			t.Fatalf("templates/proposal.md has no line %q for the gardener to change", from)
 		}
-		p := Proposal{Doc{filepath.Join(dir, id+".md")}}
+		p := Proposal{Doc{Path: filepath.Join(dir, id+".md")}}
 		if err := os.WriteFile(p.Path, []byte(strings.Replace(text, "\n"+from+"\n", "\n"+to+"\n", 1)), 0o644); err != nil {
 			t.Fatal(err)
 		}

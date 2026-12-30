@@ -31,7 +31,7 @@ func learnTask(t *testing.T, content string) Task {
 	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	return Task{Doc{p}}
+	return Task{Doc{Path: p}}
 }
 
 // add appends a record, as crew to-learn or crew learned does, and returns it.
@@ -50,13 +50,30 @@ func add(t *testing.T, task Task, r Record) Record {
 	return n
 }
 
+// What a caller does to the list it got changes nothing for the next one, though both get
+// what the same snapshot keeps.
+func TestRecordsGivesEachCallerAListOfItsOwn(t *testing.T) {
+	task := learnTask(t, sampleTask)
+	first := add(t, task, Record{Payload: &Stepped{Step: "observing", Move: "Under"}})
+	add(t, task, Record{Payload: &Stepped{Step: "with-user", Move: "HandedOver"}})
+	kept := (&Crew{}).snapshots()().doc(task.Path)
+	records, err := kept.Records()
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Reverse(records)
+	if again, _ := kept.Records(); len(again) != 2 || again[0].ID != first.ID {
+		t.Errorf("after one caller reversed its list, the next gets %+v, want the records oldest first", again)
+	}
+}
+
 // A records file holding every kind of record, with each optional field both
 // set and left out, reads to the records in testdata/every-kind.golden, and
 // each record written back is its line, byte for byte. crew wrote the file, and
 // the golden file holds what crew read from it: at 0f3f11c, and for a kind
 // or a field added since, when it was added.
 func TestRecordsReadAndWriteAsTheyAlwaysHave(t *testing.T) {
-	d := Doc{"testdata/every-kind.md"}
+	d := Doc{Path: "testdata/every-kind.md"}
 	records, err := d.readRecords()
 	if err != nil {
 		t.Fatal(err)
@@ -825,7 +842,7 @@ func TestMigrateMemorySuggestionsRefusesWhatItCantRead(t *testing.T) {
 
 // A project with no suggestions file has nothing to migrate.
 func TestMigrateMemorySuggestionsWithoutAFile(t *testing.T) {
-	d := Doc{filepath.Join(t.TempDir(), "projects", "p", suggestionsFile)}
+	d := Doc{Path: filepath.Join(t.TempDir(), "projects", "p", suggestionsFile)}
 	if n, err := migrateMemorySuggestions(d, "p"); err != nil || n != 0 || isFile(d.Path) {
 		t.Errorf("migrateMemorySuggestions = %d, %v, file made %v; want nothing done", n, err, isFile(d.Path))
 	}
@@ -1578,7 +1595,7 @@ func TestReportLine(t *testing.T) {
 		t.Errorf("reportLine = %q, %v; want the recorded conclusion", line, err)
 	}
 	// Opened for one of the draft's items, it names the item in full.
-	draft := Task{Doc{filepath.Join(filepath.Dir(task.Path), "002-b.md")}}
+	draft := Task{Doc{Path: filepath.Join(filepath.Dir(task.Path), "002-b.md")}}
 	item := add(t, draft, Record{Payload: &ToLearn{"Does the API page by cursor, and how many rows to a page?"}})
 	add(t, draft, Record{Payload: &SpikeOpened{Item: item.ID, Spike: task.ID()}})
 	want := "001-a reported: yes, by cursor; it informs 002-b on item " + item.ID + `, "Does the API page by cursor, and how many rows to a page?" (task file: ` + task.Path + ")"

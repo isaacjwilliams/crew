@@ -424,7 +424,7 @@ func cmdSet(c *Crew, args []string) error {
 	if err := c.lock(); err != nil {
 		return err
 	}
-	d := Doc{f}
+	d := Doc{Path: f}
 	if isProposal(f) {
 		err = Proposal{d}.CheckSet(key, value)
 	} else {
@@ -552,7 +552,7 @@ func (c *Crew) withoutDelivered(t Task, value string) string {
 	var kept []string
 	for _, name := range names {
 		f, _, _ := c.waitedOn(t, name)
-		delivered := f != "" && (Task{Doc{f}}).Status().Delivered()
+		delivered := f != "" && (Task{Doc{Path: f}}).Status().Delivered()
 		if !delivered {
 			kept = append(kept, name)
 		}
@@ -585,7 +585,7 @@ func (c *Crew) checkGoAhead(t Task, value string) (string, error) {
 		if f == "" {
 			return "", ambiguousFail(arg, matches, "go_ahead: '%s' doesn't match exactly one task in %s", arg, project)
 		}
-		a := Task{Doc{f}}
+		a := Task{Doc{Path: f}}
 		switch {
 		case a.Path == t.Path:
 			return "", fail("a go-ahead waits on other tasks, not %s itself", t.ID())

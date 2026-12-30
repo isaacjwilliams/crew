@@ -4,6 +4,7 @@ package main
 // running claude itself.
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"errors"
@@ -94,9 +95,10 @@ func (c *Crew) listAgents() (Agents, error) {
 		// Read whether or not its process runs: a job whose process exited can
 		// still read working, and its transcript says whether the turn ended.
 		if a.State == "working" && a.SessionID != "" {
-			a.TurnEnded = turnEnded(a.SessionID)
+			path := transcript(a.SessionID)
+			a.TurnEnded = turnEnded(path)
 			if a.TurnEnded && a.open() {
-				a.Background = readBackground(transcript(a.SessionID))
+				a.Background = c.background(path)
 			}
 		}
 		as = append(as, a)
@@ -153,31 +155,64 @@ func transcript(session string) string {
 	return matches[0]
 }
 
-// turnEnded reads a session's transcript: Claude Code writes a turn_duration
-// entry when a turn ends, and a prompt or a reply once the next one starts. It's
-// false when there's no transcript to read (reading the path "" fails).
-func turnEnded(session string) bool {
-	b, err := os.ReadFile(transcript(session))
-	if err != nil {
-		return false
-	}
-	lines := strings.Split(string(b), "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		if strings.TrimSpace(lines[i]) == "" {
-			continue
+// turnEnded reads the session's transcript at path: Claude Code writes a
+// turn_duration entry when a turn ends, and a prompt or a reply once the next one
+// starts. It's false when there's no transcript to read (reading the path "" fails).
+//
+// It reads from the end, where the answer is: a long session's transcript is many
+// megabytes, and the live view asks about every working session every few seconds.
+func turnEnded(path string) bool {
+	ended := false
+	err := linesFromEnd(path, func(line []byte) bool {
+		if len(bytes.TrimSpace(line)) == 0 {
+			return true
 		}
 		var e struct{ Type, Subtype string }
-		if json.Unmarshal([]byte(lines[i]), &e) != nil {
+		if json.Unmarshal(line, &e) != nil {
 			return false
 		}
 		switch {
 		case e.Subtype == "turn_duration":
-			return true
+			ended = true
+			return false
 		case e.Type == "user" || e.Type == "assistant":
 			return false
 		}
+		return true
+	})
+	return err == nil && ended
+}
+
+// linesFromEnd calls f with each line of the file at path, the last one first, until f
+// returns false. It reads no more of the file than that takes, a piece at a time.
+func linesFromEnd(path string, f func(line []byte) bool) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return err
 	}
-	return false
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	var rest []byte // what was read and not yet given to f: the end of a line, or more
+	pieceSize := int64(64 << 10)
+	for start := info.Size(); start > 0; pieceSize *= 2 {
+		piece := make([]byte, min(pieceSize, start))
+		start -= int64(len(piece))
+		if _, err := file.ReadAt(piece, start); err != nil {
+			return err
+		}
+		rest = append(piece, rest...)
+		for i := bytes.LastIndexByte(rest, '\n'); i >= 0; i = bytes.LastIndexByte(rest, '\n') {
+			if !f(rest[i+1:]) {
+				return nil
+			}
+			rest = rest[:i]
+		}
+	}
+	f(rest) // the first line
+	return nil
 }
 
 // backgroundWork is what a session's transcript says its ended turn waits on:
@@ -201,10 +236,22 @@ func (p backgroundPiece) label() string { return cmp.Or(p.description, p.command
 // waiting: the session may still be waiting on background work it started.
 func (w backgroundWork) waiting() bool { return len(w.running) > 0 || w.unsure }
 
+// background is readBackground, which reads a whole transcript, kept while the file
+// stays as it is when c has a snapshot.
+func (c *Crew) background(path string) backgroundWork {
+	if c.snapshot == nil {
+		work, _ := readBackground(path)
+		return work
+	}
+	work, _ := c.snapshot.background.of(path, func() (backgroundWork, error) { return readBackground(path) })
+	return work
+}
+
 // readBackground is what the session's transcript at path says its turn waits
-// on in the background.
-func readBackground(path string) backgroundWork {
-	return scanBackground(path).work()
+// on in the background: as much as it can say, when reading the transcript fails.
+func readBackground(path string) (backgroundWork, error) {
+	log, err := scanBackground(path)
+	return log.work(), err
 }
 
 // backgroundLog is what a transcript records of the background work its
@@ -238,7 +285,7 @@ type piece struct {
 // ran in the background or was moved there at its timeout. A subagent starts
 // with an Agent result whose status is async_launched, and again with each
 // SendMessage result that resumes it.
-func scanBackground(path string) backgroundLog {
+func scanBackground(path string) (backgroundLog, error) {
 	type call struct {
 		tool string
 		backgroundPiece
@@ -316,7 +363,7 @@ func scanBackground(path string) backgroundLog {
 		return true
 	})
 	log.unreadable = err != nil || unread > 0 || untold
-	return log
+	return log, err
 }
 
 // work is the background work log shows still running: each piece that has

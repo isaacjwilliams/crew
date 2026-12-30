@@ -248,14 +248,14 @@ func TestATickPastItsLimitIsStoppedWithItsSteps(t *testing.T) {
 	case <-exited:
 	case <-time.After(30 * time.Second):
 		tick.Process.Kill()
-		t.Fatalf("the tick still runs 30s after its start, past its 3s limit; it said:\n%s", contents(t, Doc{said.Name()}))
+		t.Fatalf("the tick still runs 30s after its start, past its 3s limit; it said:\n%s", contents(t, Doc{Path: said.Name()}))
 	}
 	t.Logf("stopped, %s after the start:\n%s", time.Since(started).Round(time.Millisecond), psOf(all))
 
 	if code := tick.ProcessState.ExitCode(); code != 1 {
 		t.Errorf("the stopped tick exited %d, want 1", code)
 	}
-	stopped := contents(t, Doc{said.Name()})
+	stopped := contents(t, Doc{Path: said.Name()})
 	t.Logf("the stopped tick said:\n%s", stopped)
 	for _, want := range []string{syncSaid, "crew: crew tick ran past its 3s limit, so crew stopped it, with 'crew sync --quiet --all'\n"} {
 		if !strings.Contains(stopped, want) {

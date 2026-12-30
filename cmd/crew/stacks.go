@@ -575,5 +575,5 @@ func (c *Crew) goalTasks(g Goal) []Task {
 // taskGoal is the goal the task belongs to, if any.
 func (c *Crew) taskGoal(t Task) (Goal, bool) {
 	g := t.Goal()
-	return Goal{Doc{c.path("projects", t.Project(), "goals", g+".md")}}, g != ""
+	return Goal{c.doc(c.path("projects", t.Project(), "goals", g+".md"))}, g != ""
 }
