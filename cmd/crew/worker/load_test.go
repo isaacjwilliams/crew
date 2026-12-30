@@ -27,6 +27,7 @@ var steps = []struct {
 	{GatheringEvidence{ReviewOwed: true}, "gathering-evidence", `{"review_owed":true}`},
 	{FixingEvidence{ReviewOwed: true}, "fixing-evidence", `{"review_owed":true}`},
 	{OpeningPR{TextOnly: true}, "opening-pr", `{"text_only":true}`},
+	{ShorteningEvidence{Then: OpeningPR{TextOnly: true}}, "shortening-evidence", `{"then":{"step":"opening-pr","data":{"text_only":true}}}`},
 	{Reviewing{Review: 2}, "reviewing", `{"review":2}`},
 	{AddressingReview{Review: 2}, "addressing-review", `{"review":2}`},
 	{HandingOver{}, "handing-over", ``},
@@ -100,6 +101,7 @@ func TestLoadRefusesWhatIsntAStep(t *testing.T) {
 		{"blocked", `{"question":"q1"}`, `step blocked: no step is named ""`},
 		{"blocked", `{"question":"q1","then":{"step":"checking-size"}}`, `step blocked: it can't go back to checking-size`},
 		{"resolving", `{"then":{"step":"opening-pr"}}`, `step resolving: it can't go back to opening-pr`},
+		{"shortening-evidence", `{"then":{"step":"gathering-evidence"}}`, `step shortening-evidence: it can't go back to gathering-evidence`},
 	}
 	for _, c := range cases {
 		_, err := Load(c.name, json.RawMessage(c.data))

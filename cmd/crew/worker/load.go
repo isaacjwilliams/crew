@@ -11,8 +11,8 @@ import (
 
 // Data is what a stepped record stores of a step besides its name: its own
 // fields as JSON, or nothing for a step that has none. A step a task goes back
-// to (the Then of Resolving, JudgingResolution, Blocked, BaseQuestion and
-// Stopped) is stored inside it, by its name and its own Data.
+// to (the Then of Resolving, JudgingResolution, ShorteningEvidence, Blocked,
+// BaseQuestion and Stopped) is stored inside it, by its name and its own Data.
 func Data(s Step) (json.RawMessage, error) {
 	b, err := json.Marshal(s)
 	if err != nil {
@@ -34,7 +34,7 @@ func Data(s Step) (json.RawMessage, error) {
 var EveryStep = []Step{
 	Implementing{}, Exhaling{}, CheckingSize{}, ProposingSplit{}, SizeQuestion{},
 	Observing{}, AddressingObserver{}, SecurityReviewing{}, AddressingSecurity{},
-	GatheringEvidence{}, FixingEvidence{}, OpeningPR{},
+	GatheringEvidence{}, FixingEvidence{}, OpeningPR{}, ShorteningEvidence{},
 	Reviewing{}, AddressingReview{}, HandingOver{}, WithUser{}, MergingBase{},
 	FixingCI{}, Answering{}, Restacking{}, ResolvingRestack{}, JudgingResolution{}, Retargeting{},
 	Resolving{}, Blocked{}, BaseQuestion{}, SplitChosen{}, Stopped{}, Trying{}, WithReader{}, Delivered{}, Abandoned{},
@@ -86,7 +86,7 @@ func store(s Step) (stored, error) {
 
 // loadThen loads a stored step, which must be an S: a Caller for a step that
 // resumes a call, a BaseChecked for one that settles a conflict or a question
-// about the task's base.
+// about the task's base, a WritesBody for one that shortens a PR's evidence.
 func loadThen[S Step](st stored) (S, error) {
 	var then S
 	s, err := Load(st.Step, st.Data)
@@ -138,25 +138,38 @@ func (j *JudgingResolution) UnmarshalJSON(b []byte) (err error) {
 	return err
 }
 
-// withThen is how Stopped stores the step it goes back to.
+// withThen is how a step that keeps only the step it goes back to stores it.
 type withThen struct {
 	Then stored `json:"then"`
 }
 
-func (s Stopped) MarshalJSON() ([]byte, error) {
-	then, err := store(s.Then)
+func marshalThen(then Step) ([]byte, error) {
+	st, err := store(then)
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(withThen{then})
+	return json.Marshal(withThen{st})
 }
 
-func (s *Stopped) UnmarshalJSON(b []byte) (err error) {
+func unmarshalThen[S Step](b []byte) (then S, err error) {
 	var v withThen
 	if err := decode(b, &v); err != nil {
-		return err
+		return then, err
 	}
-	s.Then, err = loadThen[Caller](v.Then)
+	return loadThen[S](v.Then)
+}
+
+func (s Stopped) MarshalJSON() ([]byte, error) { return marshalThen(s.Then) }
+
+func (s *Stopped) UnmarshalJSON(b []byte) (err error) {
+	s.Then, err = unmarshalThen[Caller](b)
+	return err
+}
+
+func (s ShorteningEvidence) MarshalJSON() ([]byte, error) { return marshalThen(s.Then) }
+
+func (s *ShorteningEvidence) UnmarshalJSON(b []byte) (err error) {
+	s.Then, err = unmarshalThen[WritesBody](b)
 	return err
 }
 

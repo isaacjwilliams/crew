@@ -479,6 +479,21 @@ func (d driver) crewsMove(place taskPlace) (*stepMove, error) {
 		if d.owesSecurity(place.records) {
 			return &stepMove{moveSecurityOwed, s.SecurityOwed()}, nil
 		}
+		fit, err := d.evidenceFit(place.records)
+		if err != nil {
+			return nil, err
+		}
+		if fit.tooLong() {
+			return &stepMove{moveEvidenceTooLong, s.EvidenceTooLong()}, nil
+		}
+	case worker.ShorteningEvidence:
+		fit, err := d.evidenceFit(place.records)
+		if err != nil {
+			return nil, err
+		}
+		if !fit.tooLong() {
+			return &stepMove{"Fits", s.Fits()}, nil
+		}
 	case worker.CheckingSize:
 		next, err := d.checkSize(s)
 		return &next, err

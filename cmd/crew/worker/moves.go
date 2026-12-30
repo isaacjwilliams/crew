@@ -134,6 +134,17 @@ func (f FixingEvidence) FixedOutsideCode(Fixed) GatheringEvidence {
 	return GatheringEvidence{ReviewOwed: f.ReviewOwed}
 }
 
+// The PR's body has no room for the evidence as the PR shows it. TextOnly stays on
+// the step it comes back to.
+func (o OpeningPR) EvidenceTooLong() ShorteningEvidence { return ShorteningEvidence{Then: o} }
+
+// Shortened: what the PR says of the evidence now fits its body.
+func (s ShorteningEvidence) Shortened(EvidenceShortened) WritesBody { return s.Then }
+
+// Fits: the evidence fits already, with no call. Its criteria changed while the lead
+// had a question, say.
+func (s ShorteningEvidence) Fits() WritesBody { return s.Then }
+
 func (OpeningPR) Opened(PRText) Reviewing     { return Reviewing{Review: 1} } // AUTO_REVIEWS is above 0: a pass starts
 func (OpeningPR) NoReview(PRText) HandingOver { return HandingOver{} }        // AUTO_REVIEWS is 0
 
@@ -181,6 +192,12 @@ func (HandingOver) RefusedSecurity(why string) SecurityReviewing { return Securi
 // The brief has no criteria crew can check evidence against. Only the lead
 // changes the brief, so crew asks the lead before the step's call.
 func (HandingOver) RefusedCriteria(why string) GatheringEvidence { return GatheringEvidence{} }
+
+// The PR's body has no room for the evidence as the PR shows it: more was gathered, or
+// more commits that no review read are named above it.
+func (h HandingOver) EvidenceTooLong(why string) ShorteningEvidence {
+	return ShorteningEvidence{Then: h}
+}
 
 // WithUser's moves are all outside moves, from GitHub, git or the ledger.
 func (WithUser) Conflict() MergingBase                { return MergingBase{} }              // the PR conflicts with its base, and the task isn't stacked

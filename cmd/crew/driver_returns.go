@@ -159,6 +159,8 @@ var readingOf = func(step worker.Step) reading {
 		return readFixed(s)
 	case worker.OpeningPR:
 		return readPRText(s)
+	case worker.ShorteningEvidence:
+		return readShortened(s)
 	case worker.Reviewing:
 		// The report makes no move of its own: finishReviewer keeps it.
 		return readResult(checkReport, func(*returned, worker.Report) {})

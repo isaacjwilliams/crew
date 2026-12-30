@@ -1160,6 +1160,10 @@ func (g *fakeGH) run(args []string, dir string, stdin io.Reader, stdout, stderr 
 				return true, nil
 			}
 			body, err := io.ReadAll(stdin)
+			if err == nil && overGitHubsLimit(body) {
+				fmt.Fprintln(stderr, "GraphQL: Body is too long (maximum is 65536 characters) (updatePullRequest)")
+				return true, fakeExit(1)
+			}
 			g.PRs[i].Body = string(body)
 			return true, err
 		}
@@ -1172,7 +1176,8 @@ func (g *fakeGH) run(args []string, dir string, stdin io.Reader, stdout, stderr 
 }
 
 // createPR opens a draft PR from head, a branch of the repo dir is a clone of, as
-// GitHub does: at the commit origin has it at, and only into a branch origin has.
+// GitHub does: at the commit origin has it at, only into a branch origin has, and with a
+// body no longer than it takes.
 func (g *fakeGH) createPR(head, base, title, dir string, stdin io.Reader, stdout, stderr io.Writer) error {
 	body, err := io.ReadAll(stdin)
 	if err != nil {
@@ -1194,6 +1199,8 @@ func (g *fakeGH) createPR(head, base, title, dir string, stdin io.Reader, stdout
 		return refuse("GraphQL: Head sha can't be blank, Head ref must be a branch (createPullRequest)")
 	case onOrigin(base) == "":
 		return refuse("GraphQL: Base ref must be a branch (createPullRequest)")
+	case overGitHubsLimit(body):
+		return refuse("GraphQL: Body is too long (maximum is 65536 characters) (createPullRequest)")
 	}
 	url := fmt.Sprintf("https://github.com/o/r/pull/%d", 100+len(g.PRs))
 	g.PRs = append(g.PRs, fakePR{URL: url, Branch: head, State: "OPEN", Draft: true, Title: title, Base: base, Body: string(body), Head: onOrigin(head)})
@@ -1432,8 +1439,11 @@ func (g *fakeGH) edit(endpoint string, text io.Reader, stderr io.Writer) error {
 	return nil
 }
 
+// overGitHubsLimit is whether body is longer than GitHub takes, for a PR or a comment.
+func overGitHubsLimit(body []byte) bool { return utf8.RuneCount(body) > 65536 }
+
 // takes reads the body of a comment from text, and what gh says when GitHub won't
-// take it, "" when it does. GitHub takes no more than 65,536 characters.
+// take it, "" when it does.
 func (g *fakeGH) takes(text io.Reader) (body, said string, err error) {
 	read, err := io.ReadAll(text)
 	if err != nil {
@@ -1442,7 +1452,7 @@ func (g *fakeGH) takes(text io.Reader) (body, said string, err error) {
 	if g.Refuses != nil {
 		said = g.Refuses(string(read))
 	}
-	if utf8.RuneCount(read) > 65536 {
+	if overGitHubsLimit(read) {
 		said = "gh: Validation Failed (HTTP 422)"
 	}
 	return string(read), said, nil

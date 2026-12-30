@@ -1,0 +1,238 @@
+package main
+
+// ShorteningEvidence, the step that rewrites what a PR says of its evidence when the
+// PR's body has no room for all of it. The call only writes the words. crew checks that
+// they keep the links and what's left for a person to try, and that the list then fits.
+// Whether they still say what each check showed, crew can't check.
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
+)
+
+const moveEvidenceTooLong = "EvidenceTooLong"
+
+// An evidenceFit is how long the Evidence list is in a PR's body, and how much room the
+// body has for it, in characters.
+type evidenceFit struct{ length, room int }
+
+func (f evidenceFit) tooLong() bool { return f.length > f.room }
+
+// why is what crew says of a list that's too long.
+func (f evidenceFit) why() string {
+	return fmt.Sprintf("the PR's Evidence list is %d characters long, %d more than its body has room for", f.length, f.length-f.room)
+}
+
+// evidenceFitIn is how the Evidence list of t's PR fits a body that also tells of
+// unread. The PR's text always counts as maxPRText at least, so a new text never makes
+// a list that fitted too long. A project whose PRs have no list always fits.
+func evidenceFitIn(p *Project, t Task, records []Record, unread unreadWork) evidenceFit {
+	body := recordedPRBody(records)
+	length := func(unread unreadWork, evidence []Record) int {
+		return utf8.RuneCountInString(body.whole(unread, p, t, evidence))
+	}
+	text, withUnread := length(unreadWork{}, nil), length(unread, nil)
+	return evidenceFit{
+		length: length(unread, records) - withUnread,
+		room:   max(0, maxBodyLength-max(maxPRText, text)-(withUnread-text)),
+	}
+}
+
+// evidenceFit is evidenceFitIn for the task as records have it.
+func (d driver) evidenceFit(records []Record) (evidenceFit, error) {
+	p, err := d.ledgerProject(d.task.Project())
+	if err != nil {
+		return evidenceFit{}, err
+	}
+	unread, err := unreadIn(d.task, records)
+	if err != nil {
+		return evidenceFit{}, err
+	}
+	return evidenceFitIn(p, d.task, records, unread), nil
+}
+
+// evidenceTold gives ShorteningEvidence's call the evidence on the PR's list, whole, and
+// how far over its room the list is.
+func evidenceTold(p *Project, t Task) (string, error) {
+	records, err := t.Records()
+	if err != nil {
+		return "", err
+	}
+	unread, err := unreadIn(t, records)
+	if err != nil {
+		return "", err
+	}
+	told := []string{"As it stands, " + evidenceFitIn(p, t, records, unread).why() + "."}
+	for _, item := range evidenceListed(t, records) {
+		e := item.record.Evidence()
+		ran := "Its check ran."
+		if !e.Ran {
+			ran = "Its check wasn't run: it's left for the reviewer."
+		}
+		told = append(told, fmt.Sprintf("## %d. %s\n\n%s What's on record of it, in %d characters:\n\n<evidence criterion=\"%[1]d\">\n%[5]s\n</evidence>",
+			item.number, item.criterion, ran, utf8.RuneCountInString(e.Shows), e.Shows))
+		if item.shows != e.Shows {
+			told = append(told, fmt.Sprintf("What the PR says instead, from an earlier call of this step:\n\n<shorter criterion=\"%d\">\n%s\n</shorter>", item.number, item.shows))
+		}
+	}
+	return strings.Join(told, "\n\n"), nil
+}
+
+// readShortened reads the return of step's call: what the PR is to say of the evidence.
+func readShortened(step worker.ShorteningEvidence) reading {
+	read := readResult(checkShortened, func(got *returned, r worker.EvidenceShortened) {
+		got.next = func(d driver) (stepMove, []Payload, error) {
+			records, err := d.task.Records()
+			return stepMove{"Shortened", step.Shortened(r)}, shortenedPayloads(records, r), err
+		}
+	})
+	return func(b json.RawMessage) (returned, error) {
+		got, err := read(b)
+		if got.question != "" {
+			got.stepCheck = func(_ driver, records []Record) error {
+				if leadHasAnswered(records) {
+					return errors.New("it asks a question, but this step's question has its answer: do what that says, and return a result")
+				}
+				return nil
+			}
+		}
+		return got, err
+	}
+}
+
+// leadHasAnswered says whether a question about shortening the evidence, a call's own or
+// crew's after too many refusals, has been answered since the task came to the step.
+func leadHasAnswered(records []Record) bool {
+	return slices.ContainsFunc(askedSinceItCame(records), func(q Item) bool {
+		kind := q.Question().Kind
+		return !q.Open() && (kind == QuestionWorker || kind == QuestionRetryLimit)
+	})
+}
+
+// shortenedPayloads are the records r becomes.
+func shortenedPayloads(records []Record, r worker.EvidenceShortened) []Payload {
+	evidence := recordedEvidence(records)
+	var payloads []Payload
+	for _, e := range r.Evidence {
+		payloads = append(payloads, &EvidenceShortened{Evidence: evidence[e.Criterion].ID, Shows: e.Shows})
+	}
+	return payloads
+}
+
+// checkShortened checks that each shorter text can take its evidence's place on the PR's
+// list, and that the list then fits.
+func checkShortened(d driver, records []Record, r worker.EvidenceShortened) error {
+	var errs []error
+	refuse := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
+	listed := map[int]listedEvidence{}
+	for _, item := range evidenceListed(d.task, records) {
+		listed[item.number] = item
+	}
+	mayDrop := leadHasAnswered(records)
+	given := map[int]bool{}
+	for _, e := range r.Evidence {
+		item, ok := listed[e.Criterion]
+		switch {
+		case !ok:
+			refuse("it shortens criterion %d's evidence, and the PR lists none for it", e.Criterion)
+			continue
+		case given[e.Criterion]:
+			refuse("it shortens criterion %d's evidence more than once", e.Criterion)
+			continue
+		}
+		given[e.Criterion] = true
+		errs = append(errs, item.checkShorter(e.Shows, mayDrop))
+	}
+	if err := errors.Join(errs...); err != nil {
+		return err
+	}
+	after := slices.Clone(records)
+	for _, p := range shortenedPayloads(records, r) {
+		shortened := newRecord(byCrewDrive, after)
+		shortened.Payload = p
+		after = append(after, shortened)
+	}
+	fit, err := d.evidenceFit(after)
+	if err != nil {
+		return err
+	}
+	if fit.tooLong() {
+		return fmt.Errorf("it leaves the evidence too long: %s", fit.why())
+	}
+	return nil
+}
+
+// checkShorter checks shows, the shorter text for the item's evidence. It has to keep
+// every link, and the steps of a check left for the reviewer, unless the lead has said
+// what to do without room for them (mayDrop).
+func (item listedEvidence) checkShorter(shows string, mayDrop bool) error {
+	var errs []error
+	refuse := func(format string, args ...any) {
+		errs = append(errs, fmt.Errorf("criterion %d's shorter text (shows) "+format, append([]any{item.number}, args...)...))
+	}
+	if strings.TrimSpace(shows) == "" {
+		refuse("is blank")
+		return errors.Join(errs...)
+	}
+	e := item.record.Evidence()
+	if utf8.RuneCountInString(shows) >= utf8.RuneCountInString(e.Shows) {
+		refuse("isn't shorter than what's on record: leave the criterion out to show that as it is")
+	}
+	if endsInFence(shows) {
+		refuse("never closes a code block")
+	}
+	if mayDrop {
+		return errors.Join(errs...)
+	}
+	kept := linksIn(shows)
+	for _, link := range linksIn(e.Shows) {
+		if !slices.Contains(kept, link) {
+			refuse("drops the link to %s", link)
+		}
+	}
+	if steps := stepsToTry(e.Shows); !e.Ran && !strings.Contains(shows, steps) {
+		refuse("changes what's left for the reviewer: keep it word for word, from %q to the end", toTry)
+	}
+	return errors.Join(errs...)
+}
+
+// markdownLink matches a Markdown link to a web page, and gives its target.
+var markdownLink = regexp.MustCompile(`\]\((https?://[^)\s]+)`)
+
+// linksIn are the targets of the links text has outside its code blocks.
+func linksIn(text string) []string {
+	var links []string
+	for l, fenced := range markdownLines(text) {
+		if fenced {
+			continue
+		}
+		for _, link := range markdownLink.FindAllStringSubmatch(l, -1) {
+			links = append(links, link[1])
+		}
+	}
+	return links
+}
+
+// toTry is what evidence of a check that didn't run puts before the steps it leaves
+// for the reviewer. prompts/gathering-evidence.md and prompts/shortening-evidence.md
+// say so.
+const toTry = "To try:"
+
+// stepsToTry is the part of text from toTry on, or "" when it has none.
+func stepsToTry(text string) string {
+	at := 0
+	for l, fenced := range markdownLines(text) {
+		if i := strings.Index(l, toTry); i >= 0 && !fenced {
+			return strings.TrimSpace(text[at+i:])
+		}
+		at += len(l) + 1
+	}
+	return ""
+}

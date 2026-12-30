@@ -107,14 +107,35 @@ func (tried tries) question(step string) string {
 }
 
 // askAtLimit leaves step blocked on crew's own question once it has had its
-// tries. The question goes to whoever its worker's own would.
+// tries. The question goes to whoever the step's own would.
 func (d driver) askAtLimit(step worker.Caller, tried tries) error {
-	q := workersQuestion(d.task)
-	q.Kind, q.Asker, q.Text = QuestionRetryLimit, "crew", tried.question(step.Name())
-	if err := d.leave(step, nil, &q, blockedOn(step)); err != nil {
+	q, err := d.stepsQuestion(step, tried.question(step.Name()))
+	if err == nil {
+		q.Kind, q.Asker = QuestionRetryLimit, "crew"
+		err = d.leave(step, nil, &q, blockedOn(step))
+	}
+	if err != nil {
 		return fail("%s goes no further: crew couldn't record its question about %s: %v", d.task.ID(), step.Name(), err)
 	}
 	return nil
+}
+
+// stepsQuestion is the question text that a call of step asks. Evidence that can't be
+// made to fit the PR is the lead's to settle, and crew says first how much too long it
+// is. Any other question goes to whoever the task's worker reports to.
+func (d driver) stepsQuestion(step worker.Caller, text string) (Question, error) {
+	q := workersQuestion(d.task)
+	q.Text = text
+	if _, ok := step.(worker.ShorteningEvidence); !ok {
+		return q, nil
+	}
+	records, err := d.task.Records()
+	if err != nil {
+		return Question{}, err
+	}
+	fit, err := d.evidenceFit(records)
+	q.For, q.Text = leadOf(d.task), "crew can't put all the task's evidence on its PR: "+fit.why()+".\n\n"+text
+	return q, err
 }
 
 // The moves back into a step whose question was answered, and those into and out of a

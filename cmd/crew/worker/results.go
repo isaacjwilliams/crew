@@ -377,6 +377,15 @@ type (
 		NeedsReview bool   `json:"needs_review"`
 		Why         string `json:"why"`
 	}
+	// EvidenceShortened is what ShorteningEvidence returns: shorter words for as much of
+	// the evidence as it takes for the rest to fit the PR's body.
+	EvidenceShortened struct {
+		Evidence []ShorterEvidence `json:"evidence"`
+	}
+	ShorterEvidence struct {
+		Criterion int    `json:"criterion"` // its place in the brief, from 1
+		Shows     string `json:"shows"`     // what the PR says instead of what's on record
+	}
 	// SplitChoice answers whether to split a branch past MAX_PR_LINES.
 	SplitChoice string
 
