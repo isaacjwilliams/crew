@@ -389,11 +389,11 @@ What answers each:
 
 ### A test run's processes end with it
 
-This one needs Go, and a clone of crew's repo. crew assumes that `ps -Aww -E -o pid=,command=` prints each of your processes with its environment after its arguments, which is how `cmd/crew/testrun/reap.sh` finds what a test run started.
+This one needs Go, and a clone of crew's repo. crew assumes that the sysctl `kern.procargs2` gives each of your processes' arguments and then its environment, which is how `cmd/crew/testrun` finds what a test run started.
 
 ```sh
 cd <your clone of crew's repo>
-go test -count=1 ./cmd/crew/testrun
+go test -count=1 ./cmd/crew/testrun ./cmd/crew/proc
 ```
 
-**Pass:** `ok`. A failure that says something `is still running` means the script didn't find it.
+**Pass:** `ok` for both. A failure that says something `is still running` means its environment wasn't read. One that says `a process the run didn't mark as its own was ended`, or that `WithEnv` found more than one process, means something other than an entry was taken for one.

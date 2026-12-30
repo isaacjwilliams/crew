@@ -3,11 +3,15 @@
 . "$(dirname "$0")/lib.sh"
 cd "$REPO_DIR" || exit 2
 # Nothing this starts outlives it, or tests/run.sh, however either ends. The
-# mark is exported after reap.sh starts, so that it doesn't kill itself.
-setsid sh cmd/crew/testrun/reap.sh $$ "$PPID" >/dev/null 2>&1 &
+# mark is exported after reap starts, so that it doesn't kill itself. When reap
+# doesn't build, "go vet" below says why.
+reap=$(new_sandbox reap)/reap
+if go build -o "$reap" ./cmd/crew/testrun/reap 2>/dev/null; then
+  setsid "$reap" $$ "$PPID" >/dev/null 2>&1 &
+fi
 export "CREW_TEST_RUN_$$=1"
 launchers=(bin/crew bin/crew-guard bin/lead)
-scripts=(tests/*.sh tests/stubs/* .github/*.sh cmd/crew/testrun/reap.sh)
+scripts=(tests/*.sh tests/stubs/* .github/*.sh)
 
 for f in "${launchers[@]}"; do check "sh -n $f" "sh -n '$f'"; done
 for f in "${scripts[@]}"; do check "bash -n $f" "bash -n '$f'"; done

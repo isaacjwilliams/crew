@@ -13,25 +13,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/isaacjwilliams/crew/cmd/crew/testrun"
 )
-
-// The tests on real processes start this test binary as a helper, to do what
-// sh can't do the same way on both systems: start a session of its own (a Mac
-// has no setsid command), start a group and exit, and end a group from inside
-// it.
-func TestMain(m *testing.M) {
-	if len(os.Args) > 1 && os.Args[1] == helperArg {
-		if err := helper(os.Args[2:]); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-		os.Exit(0)
-	}
-	testrun.Start()
-	os.Exit(m.Run())
-}
 
 const helperArg = "proc-test-helper"
 
