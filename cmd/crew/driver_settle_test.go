@@ -171,7 +171,6 @@ func TestDriverWaitsForOriginToSettleACrewRestack(t *testing.T) {
 
 // A restack that opens while the driver prepares a call keeps the call from
 // going on record. The next driver settles it first.
-// going on record. The next driver settles it first.
 func TestNoCallStartsOnceARestackOpensWhileItIsPrepared(t *testing.T) {
 	f, task := baseCheckedTask(t, true)
 	onto, base := parentMoves[0].move(t, f)

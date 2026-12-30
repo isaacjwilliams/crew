@@ -109,8 +109,8 @@ type baseCheckStop struct {
 }
 
 // otherMoves says whether a stop is tested with the ways a parent moves that not
-// every stop gets (see movesAround). In each table one stop has them whose rebase
-// is still to be made, and one whose rebase has to be kept.
+// every stop gets (see movesAround). One stop has them whose rebase is still to
+// be made, and one whose rebase has to be kept.
 type otherMoves int
 
 const (
