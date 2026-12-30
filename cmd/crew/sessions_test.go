@@ -799,7 +799,6 @@ func TestTheDaemonsCallsAreStoppedAlone(t *testing.T) {
 // that shows but is slow to take it counts as started. When none shows, crew says
 // so, and a resume keeps the session it resumed.
 func TestALaunchWaitsUpToThirtySecondsForTheSession(t *testing.T) {
-	const freshSession = "00000001-fake"
 	for name, c := range map[string]struct {
 		fresh   bool
 		claude  func(t *testing.T, f testCrew)
@@ -831,7 +830,7 @@ func TestALaunchWaitsUpToThirtySecondsForTheSession(t *testing.T) {
 					t.Fatal(err)
 				}
 			},
-			session: freshSession},
+			session: "00000001-fake"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
