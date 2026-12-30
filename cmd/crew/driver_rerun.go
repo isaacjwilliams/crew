@@ -221,7 +221,9 @@ func openSinceItCame(records []Record) []Item {
 // sent the task there, if crew did, and what the step's earlier calls leave the next
 // one to know. When the session's last call returned, the session holds all but the
 // newest part, so the call is told that part alone, after any notes. The step's own
-// prompt would have it do the step again. A call that settles red CI is told of it
+// prompt would have it do the step again. ShorteningEvidence is the exception: its
+// prompt holds the evidence, which may have been recorded again since the last call, so
+// each of its calls gets it all. A call that settles red CI is told of it
 // after its own prompt, as GitHub has it: it's a wait while GitHub is out of reach.
 // One that addresses the last review a pass may run is told there to say why review
 // didn't settle. A worker call whose session hasn't been told what was said with the
@@ -241,7 +243,8 @@ func (d driver) callPrompt(records []Record, step worker.Caller, called Called, 
 	}
 	notes := notesTold(records, called.Notes)
 	// That last call, or an earlier one of the session, was told what choiceTold gives.
-	if len(left) > 0 && lastReturned(records, called.Session, step.Name()) {
+	_, shortening := step.(worker.ShorteningEvidence)
+	if len(left) > 0 && !shortening && lastReturned(records, called.Session, step.Name()) {
 		return strings.Join(append(notes, left[len(left)-1]), "\n\n"), nil
 	}
 	var told []string

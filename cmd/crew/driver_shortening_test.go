@@ -1,9 +1,11 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"unicode/utf8"
 
@@ -19,10 +21,8 @@ type longPiece struct {
 
 func (p longPiece) shows() string { return p.opens + p.log + p.closes }
 
-// shorter is p without its log.
-func (p longPiece) shorter() worker.ShorterEvidence {
-	return worker.ShorterEvidence{Criterion: p.criterion, Shows: p.opens + p.closes}
-}
+// shorter is what p shows without its log.
+func (p longPiece) shorter() string { return p.opens + p.closes }
 
 // pieceOf is evidence for criterion, length characters long. A check that wasn't run
 // leaves steps for the reviewer.
@@ -74,13 +74,21 @@ func gathersLong(wt gitRepo, first, second longPiece) func() string {
 	}
 }
 
+// shorterFor is a shorter text for the evidence the criterion has on record now.
+func shorterFor(t *testing.T, task Task, criterion int, shows string) worker.ShorterEvidence {
+	t.Helper()
+	return worker.ShorterEvidence{ID: recordedEvidence(recordsAfter(t, task, 0))[criterion].ID, Shows: shows}
+}
+
 // shortens is a turn that takes the log out of each of pieces.
-func shortens(pieces ...longPiece) func() string {
-	var shorter []worker.ShorterEvidence
-	for _, p := range pieces {
-		shorter = append(shorter, p.shorter())
+func shortens(t *testing.T, task Task, pieces ...longPiece) func() string {
+	return func() string {
+		var shorter []worker.ShorterEvidence
+		for _, p := range pieces {
+			shorter = append(shorter, shorterFor(t, task, p.criterion, p.shorter()))
+		}
+		return returning(worker.EvidenceShortened{Evidence: shorter})
 	}
-	return replies(returning(worker.EvidenceShortened{Evidence: shorter}))
 }
 
 // itemOnPR is the criterion's item in the Evidence list of body, without its indent: the
@@ -116,7 +124,7 @@ func (f testCrew) fitsOnThePR(t *testing.T) string {
 func TestAPROpensWithEvidenceThatWasTooLongForIt(t *testing.T) {
 	f, task := openingTask(t)
 	pieces := f.recordLong(t, task, 3112, 4381, 5028, 8290, 13093, 7411, 3920, 6553, 15786, 19265, 8514)
-	a := takingTurns(t, shortens(pieces...), replies(prText))
+	a := takingTurns(t, shortens(t, task, pieces...), replies(prText))
 	f.drivesToTheUser(t, task, a, "shortening-evidence", "opening-pr")
 	wantMoves(t, task, moveEvidenceTooLong, "Shortened", moveNoReview, moveHandedOver)
 
@@ -133,7 +141,7 @@ func TestAPROpensWithEvidenceThatWasTooLongForIt(t *testing.T) {
 		if p.criterion == 3 {
 			notRun = "Not run here: for the reviewer to check.\n\n"
 		}
-		want := fmt.Sprintf("%s (on %s)\n\n%s%s", criterion, cut(head, 12), notRun, p.shorter().Shows)
+		want := fmt.Sprintf("%s (on %s)\n\n%s%s", criterion, cut(head, 12), notRun, p.shorter())
 		got := itemOnPR(t, body, p.criterion)
 		if got != want {
 			t.Errorf("the PR says of criterion %d\n%s\nwant\n%s", p.criterion, got, want)
@@ -158,13 +166,13 @@ func TestAHandOverShortensEvidenceThatIsTooLongForThePR(t *testing.T) {
 			f, task, _ := withUserTask(t)
 			pieces := f.recordLong(t, task, 25000, 25000, 5000)
 			commented(t, task, 1, convo("5", "Say how it pages."))
-			return f, task, []func() string{replies(returning(worker.Answered{Replies: repliesTo("5"), PRBody: longBody})), shortens(pieces[:2]...)}
+			return f, task, []func() string{replies(returning(worker.Answered{Replies: repliesTo("5"), PRBody: longBody})), shortens(t, task, pieces[:2]...)}
 		}, []string{"answering", "shortening-evidence"}, longBody},
 		"evidence gathered again": {func(t *testing.T) (testCrew, Task, []func() string) {
 			f, task, wt := gatheringTask(t)
 			f.set(t, task, "auto_review", "no") // so the hand-over is next
 			first, second := pieceOf(1, 40000, true), pieceOf(2, 40000, true)
-			return f, task, []func() string{gathersLong(wt, first, second), shortens(first, second)}
+			return f, task, []func() string{gathersLong(wt, first, second), shortens(t, task, first, second)}
 		}, []string{"gathering-evidence", "shortening-evidence"}, "Adds paging."},
 		"the commits no review has read": {func(t *testing.T) (testCrew, Task, []func() string) {
 			f, task, wt := unreviewedTask(t, "1")
@@ -183,7 +191,7 @@ func TestAHandOverShortensEvidenceThatIsTooLongForThePR(t *testing.T) {
 			}
 			fit := evidenceFitIn(p, task, records, unreadWork{})
 			second = pieceOf(2, 24000+fit.room-fit.length, true)
-			return f, task, []func() string{gathersHere(wt, 2), fixes(wt, commitsAFix, ""), gathersLong(wt, first, second), shortens(second)}
+			return f, task, []func() string{gathersHere(wt, 2), fixes(wt, commitsAFix, ""), gathersLong(wt, first, second), shortens(t, task, second)}
 		}, []string{"gathering-evidence", "fixing-evidence", "gathering-evidence", "shortening-evidence"}, "Sort it"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -206,7 +214,7 @@ const asksToDrop = `{"question":"The links alone are too long. Drop the first?"}
 func TestTheLeadSettlesEvidenceThatCantFit(t *testing.T) {
 	f, task := openingTask(t)
 	pieces := f.recordLong(t, task, 30000, 30000, 5000)
-	dropsLink := returning(worker.EvidenceShortened{Evidence: []worker.ShorterEvidence{{Criterion: 1, Shows: "41 passed, 1 skipped."}}})
+	dropsLink := returning(worker.EvidenceShortened{Evidence: []worker.ShorterEvidence{shorterFor(t, task, 1, "41 passed, 1 skipped.")}})
 	a := takingTurns(t, replies(dropsLink), replies(asksToDrop), replies(asksToDrop), replies(dropsLink), replies(prText))
 	drive := func() {
 		t.Helper()
@@ -258,7 +266,7 @@ func TestTheLeadSettlesEvidenceThatCantFit(t *testing.T) {
 func TestTheLeadIsAskedWhenNoCallMakesTheEvidenceFit(t *testing.T) {
 	f, task := openingTask(t)
 	f.recordLong(t, task, 60000, 5000, 5000)
-	tooLittle := replies(returning(worker.EvidenceShortened{Evidence: []worker.ShorterEvidence{{Criterion: 1, Shows: pieceOf(1, 59000, true).shows()}}}))
+	tooLittle := replies(returning(worker.EvidenceShortened{Evidence: []worker.ShorterEvidence{shorterFor(t, task, 1, pieceOf(1, 59000, true).shows())}}))
 	if err := f.drive(task, takingTurns(t, tooLittle, tooLittle, tooLittle), stepPrompt); err != nil {
 		t.Fatal(err)
 	}
@@ -288,7 +296,7 @@ func TestEvidenceThatFitsAgainIsntShortened(t *testing.T) {
 func TestEvidenceThatGrowsWhileThePRWaitsIsShortened(t *testing.T) {
 	f, task := openingTask(t)
 	var pieces []longPiece
-	a := takingTurns(t, replies(prText), func() string { return shortens(pieces...)() }, replies(prText))
+	a := takingTurns(t, replies(prText), func() string { return shortens(t, task, pieces...)() }, replies(prText))
 	f.fakes.gh.Down = true
 	if err := f.drive(task, a, stepPrompt); err != nil {
 		t.Fatal(err)
@@ -298,6 +306,50 @@ func TestEvidenceThatGrowsWhileThePRWaitsIsShortened(t *testing.T) {
 	f.drivesToTheUser(t, task, a, "shortening-evidence", "opening-pr")
 	f.theOnePR(t, task, "main")
 	f.fitsOnThePR(t)
+}
+
+// A check recorded again while its evidence is being shortened gives new evidence. The PR
+// never shows the old result for it, and the next call is given the new one.
+func TestEvidenceRecordedAgainMeanwhileIsShortenedAfresh(t *testing.T) {
+	for name, afterTheCheck := range map[string]bool{"while the call runs": false, "after crew checked its return": true} {
+		t.Run(name, func(t *testing.T) {
+			f, task := openingTask(t)
+			before := f.recordLong(t, task, 60000, 5000, 5000)[0]
+			again := before
+			again.opens = "2 failed. [Its page](https://example.com/shots/1.png) shows it."
+			recordAgain := func() {
+				head := gitRepo{t, task.Worktree()}.git("rev-parse", "HEAD")
+				add(t, task, Record{Payload: &CriterionEvidence{Criterion: 1, Commit: head, Ran: true, Shows: again.shows()}})
+			}
+			first := func() string {
+				defer recordAgain()
+				return shortens(t, task, before)()
+			}
+			if afterTheCheck {
+				first = shortens(t, task, before)
+				var once sync.Once
+				swapReading(t, func(step worker.ShorteningEvidence) reading {
+					return func(b json.RawMessage) (returned, error) {
+						got, err := readShortened(step)(b)
+						check := got.stepCheck
+						got.stepCheck = func(d driver, records []Record) error {
+							defer once.Do(recordAgain)
+							return check(d, records)
+						}
+						return got, err
+					}
+				})
+			}
+			a := takingTurns(t, first, shortens(t, task, again), replies(prText))
+			f.drivesToTheUser(t, task, a, "shortening-evidence", "shortening-evidence", "opening-pr")
+			if !strings.Contains(a.started[1].Prompt, again.shows()) {
+				t.Error("the second call isn't given the new evidence")
+			}
+			if got := itemOnPR(t, f.fitsOnThePR(t), 1); !strings.HasSuffix(got, "\n\n"+again.shorter()) {
+				t.Errorf("the PR says of criterion 1\n%s\nwant what its new evidence shows", got)
+			}
+		})
+	}
 }
 
 // Where PRs follow the repo's own conventions, they have no Evidence list, so no
@@ -332,31 +384,33 @@ func TestCheckShortened(t *testing.T) {
 		ran     = "`curl http://localhost:3000`: ok. [Shot](https://example.com/1.png), and CI at https://example.com/ci/7." + log
 		toCheck = "It needs a browser, which this machine lacks.\n\nTo try: open the list.\n\n1. Go to page 2."
 	)
-	type shorter = worker.ShorterEvidence
+	type shorter struct {
+		criterion int
+		shows     string
+	}
 	for name, c := range map[string]struct {
 		answered bool
 		returns  []shorter
 		whys     []string
 	}{
-		"the log dropped":     {false, []shorter{{Criterion: 1, Shows: "`curl`: ok. [Shot](https://example.com/1.png), [CI](https://example.com/ci/7)"}}, nil},
-		"the steps kept":      {false, []shorter{{Criterion: 3, Shows: "It needs a browser.\n\nTo try: open the list.\n\n1. Go to page 2."}}, nil},
+		"the log dropped":     {false, []shorter{{1, "`curl`: ok. [Shot](https://example.com/1.png), [CI](https://example.com/ci/7)"}}, nil},
+		"the steps kept":      {false, []shorter{{3, "It needs a browser.\n\nTo try: open the list.\n\n1. Go to page 2."}}, nil},
 		"none, when it fits":  {false, []shorter{}, nil},
-		"a criterion unknown": {false, []shorter{{Criterion: 4, Shows: "ok"}}, []string{"it shortens criterion 4's evidence, and the PR lists none for it"}},
-		"a failed check's":    {false, []shorter{{Criterion: 2, Shows: "ok"}}, []string{"it shortens criterion 2's evidence, and the PR lists none for it"}},
-		"one criterion twice": {true, []shorter{{Criterion: 1, Shows: "ok"}, {Criterion: 1, Shows: "ok"}}, []string{"it shortens criterion 1's evidence more than once"}},
-		"blank":               {false, []shorter{{Criterion: 1, Shows: " \n"}}, []string{"criterion 1's shorter text (shows) is blank"}},
-		"no shorter": {false, []shorter{{Criterion: 1, Shows: ran}},
+		"a failed check's":    {false, []shorter{{2, "ok"}}, []string{`it shortens the evidence "<its ID>", which isn't on the PR's list: shorten only what crew gives you with this`}},
+		"one criterion twice": {true, []shorter{{1, "ok"}, {1, "ok"}}, []string{"it shortens criterion 1's evidence more than once"}},
+		"blank":               {false, []shorter{{1, " \n"}}, []string{"criterion 1's shorter text (shows) is blank"}},
+		"no shorter": {false, []shorter{{1, ran}},
 			[]string{"criterion 1's shorter text (shows) isn't shorter than what's on record: leave the criterion out to show that as it is"}},
-		"a code block left open": {false, []shorter{{Criterion: 1, Shows: "[Shot](https://example.com/1.png) https://example.com/ci/7\n\n```\nok"}},
+		"a code block left open": {false, []shorter{{1, "[Shot](https://example.com/1.png) https://example.com/ci/7\n\n```\nok"}},
 			[]string{"criterion 1's shorter text (shows) never closes a code block"}},
-		"links and the steps dropped": {false, []shorter{{Criterion: 1, Shows: "ok"}, {Criterion: 3, Shows: "To try: open the list."}}, []string{
+		"links and the steps dropped": {false, []shorter{{1, "ok"}, {3, "To try: open the list."}}, []string{
 			"criterion 1's shorter text (shows) drops the link to https://example.com/1.png",
 			"criterion 1's shorter text (shows) drops the link to https://example.com/ci/7",
 			`criterion 3's shorter text (shows) changes what's left for the reviewer: keep it word for word, from "To try:" to the end`,
 		}},
-		"more after the steps": {false, []shorter{{Criterion: 3, Shows: "To try: open the list.\n\n1. Go to page 2.\n\nOr not."}},
+		"more after the steps": {false, []shorter{{3, "To try: open the list.\n\n1. Go to page 2.\n\nOr not."}},
 			[]string{`criterion 3's shorter text (shows) changes what's left for the reviewer: keep it word for word, from "To try:" to the end`}},
-		"both dropped, as the lead said": {true, []shorter{{Criterion: 1, Shows: "ok"}, {Criterion: 3, Shows: "To try: open the list."}}, nil},
+		"both dropped, as the lead said": {true, []shorter{{1, "ok"}, {3, "To try: open the list."}}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, sha := evidenceCrew(t)
@@ -373,7 +427,14 @@ func TestCheckShortened(t *testing.T) {
 				answerOpen(t, task, "Yes.")
 				f.moves(t, task, "Answered", step)
 			}
-			wantRefusal(t, checkShortened(driver{Crew: f.Crew, task: task}, recordsAfter(t, task, 0), worker.EvidenceShortened{Evidence: c.returns}), c.whys...)
+			var returns worker.EvidenceShortened
+			for _, s := range c.returns {
+				returns.Evidence = append(returns.Evidence, shorterFor(t, task, s.criterion, s.shows))
+			}
+			for i := range c.whys {
+				c.whys[i] = strings.Replace(c.whys[i], "<its ID>", returns.Evidence[0].ID, 1)
+			}
+			wantRefusal(t, checkShortened(driver{Crew: f.Crew, task: task}, recordsAfter(t, task, 0), returns), c.whys...)
 		})
 	}
 }

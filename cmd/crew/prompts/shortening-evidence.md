@@ -30,12 +30,14 @@ Return either a `result` or a `question`, never both. crew refuses either one wh
 
 `result`, once the list fits:
 
-- `evidence`: one entry for each criterion whose evidence you shortened. crew refuses a result that gives one twice, or that leaves the list too long.
-  - `criterion`: its number, as below.
+- `evidence`: one entry for each piece you shortened. crew refuses a result that gives one twice, or that leaves the list too long.
+  - `id`: the `id` its evidence has below. When a check is recorded again its evidence gets a new one, and crew refuses text for the old.
   - `shows`: what the PR says its check showed, in Markdown, shorter than what's on record. The user's collaborators read it, so never mention crew, the task file or agents, and give no path on your disk. Close every code block you open. Don't say whether the check ran: the PR says that above it.
 
 `question`, in place of a result, when the evidence can't fit without losing a result, a link or a step to try. Say which pieces are in the way, what each would lose, and what you recommend. crew says how much too long the list is. Leave it out when you return a result. crew asks the task's lead, and stops the task until it's answered, then gives you the answer. Do what it says, even where that drops something this prompt has you keep, and return a result: crew refuses a second question.
 
 # The evidence
+
+This is what's on record now. Where it differs from what an earlier call of this step was given, go by this.
 
 {{EVIDENCE}}

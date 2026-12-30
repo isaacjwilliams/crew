@@ -383,8 +383,8 @@ type (
 		Evidence []ShorterEvidence `json:"evidence"`
 	}
 	ShorterEvidence struct {
-		Criterion int    `json:"criterion"` // its place in the brief, from 1
-		Shows     string `json:"shows"`     // what the PR says instead of what's on record
+		ID    string `json:"id"`    // the evidence record it was written from
+		Shows string `json:"shows"` // what the PR says instead of what's on record
 	}
 	// SplitChoice answers whether to split a branch past MAX_PR_LINES.
 	SplitChoice string

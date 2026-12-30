@@ -83,9 +83,9 @@ func evidenceTold(p *Project, t Task) (string, error) {
 		told = append(told,
 			fmt.Sprintf("## %d. %s", item.number, item.criterion),
 			fmt.Sprintf("%s What's on record of it, in %d characters:", ran, utf8.RuneCountInString(e.Shows)),
-			fmt.Sprintf("<evidence criterion=\"%d\">\n%s\n</evidence>", item.number, e.Shows))
+			fmt.Sprintf("<evidence id=%q>\n%s\n</evidence>", item.record.ID, e.Shows))
 		if item.shows != e.Shows {
-			told = append(told, fmt.Sprintf("What the PR says instead, from an earlier call of this step:\n\n<shorter criterion=\"%d\">\n%s\n</shorter>", item.number, item.shows))
+			told = append(told, fmt.Sprintf("What the PR says instead, from an earlier call of this step:\n\n<shorter id=%q>\n%s\n</shorter>", item.record.ID, item.shows))
 		}
 	}
 	return strings.Join(told, "\n\n"), nil
@@ -94,9 +94,8 @@ func evidenceTold(p *Project, t Task) (string, error) {
 // readShortened reads the return of step's call: what the PR is to say of the evidence.
 func readShortened(step worker.ShorteningEvidence) reading {
 	read := readResult(checkShortened, func(got *returned, r worker.EvidenceShortened) {
-		got.next = func(d driver) (stepMove, []Payload, error) {
-			records, err := d.task.Records()
-			return stepMove{"Shortened", step.Shortened(r)}, shortenedPayloads(records, r), err
+		got.next = func(driver) (stepMove, []Payload, error) {
+			return stepMove{"Shortened", step.Shortened(r)}, shortenedPayloads(r), nil
 		}
 	})
 	return func(b json.RawMessage) (returned, error) {
@@ -124,12 +123,12 @@ func leadHasAnswered(records []Record) bool {
 	})
 }
 
-// shortenedPayloads are the records r becomes.
-func shortenedPayloads(records []Record, r worker.EvidenceShortened) []Payload {
-	evidence := recordedEvidence(records)
+// shortenedPayloads are the records r becomes. Each names the evidence its text was
+// written from, so the PR never shows it for evidence recorded since.
+func shortenedPayloads(r worker.EvidenceShortened) []Payload {
 	var payloads []Payload
 	for _, e := range r.Evidence {
-		payloads = append(payloads, &EvidenceShortened{Evidence: evidence[e.Criterion].ID, Shows: e.Shows})
+		payloads = append(payloads, &EvidenceShortened{Evidence: e.ID, Shows: e.Shows})
 	}
 	return payloads
 }
@@ -139,34 +138,34 @@ func shortenedPayloads(records []Record, r worker.EvidenceShortened) []Payload {
 func checkShortened(d driver, records []Record, r worker.EvidenceShortened) error {
 	var errs []error
 	refuse := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
-	listed := map[int]listedEvidence{}
+	listed := map[string]listedEvidence{}
 	for _, item := range evidenceListed(d.task, records) {
-		listed[item.number] = item
+		listed[item.record.ID] = item
 	}
 	// Any answer lets the call drop links and steps to try. crew doesn't decide from an
 	// answer's words, so it can't tell "drop it" from "keep it": the call is told to do
 	// what the answer says. The answer to crew's own question, after too many refusals,
 	// counts too. If it didn't, a call told to drop a link would be refused for that again.
 	mayDrop := leadHasAnswered(records)
-	given := map[int]bool{}
+	given := map[string]bool{}
 	for _, e := range r.Evidence {
-		item, ok := listed[e.Criterion]
+		item, ok := listed[e.ID]
 		switch {
 		case !ok:
-			refuse("it shortens criterion %d's evidence, and the PR lists none for it", e.Criterion)
+			refuse("it shortens the evidence %q, which isn't on the PR's list: shorten only what crew gives you with this", e.ID)
 			continue
-		case given[e.Criterion]:
-			refuse("it shortens criterion %d's evidence more than once", e.Criterion)
+		case given[e.ID]:
+			refuse("it shortens criterion %d's evidence more than once", item.number)
 			continue
 		}
-		given[e.Criterion] = true
+		given[e.ID] = true
 		errs = append(errs, item.checkShorter(e.Shows, mayDrop))
 	}
 	if err := errors.Join(errs...); err != nil {
 		return err
 	}
 	after := slices.Clone(records)
-	for _, p := range shortenedPayloads(records, r) {
+	for _, p := range shortenedPayloads(r) {
 		shortened := newRecord(byCrewDrive, after)
 		shortened.Payload = p
 		after = append(after, shortened)
