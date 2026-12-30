@@ -216,6 +216,31 @@ func TestDriverMakesAMissingWorktreeOnTheBranchHere(t *testing.T) {
 	}
 }
 
+// A restack crew was stopped in on another machine is work for the driver here, though
+// the task rests: it gets the task its worktree and its branch, and finishes the restack.
+func TestARestingTaskThatMovedHereFinishesItsStoppedRestack(t *testing.T) {
+	for name, moves := range map[string]func(f testCrew, t *testing.T, task Task){
+		"with no branch or worktree here": testCrew.movesHere,
+		"with the worktree it left here on no branch": func(f testCrew, t *testing.T, task Task) {
+			f.set(t, task, "worktree", theirFolder)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task := baseCheckedTask(t, true)
+			old := task.Get("base_sha")
+			onto, base := parentMoves[1].move(t, f)
+			f.enter(t, task, worker.WithUser{})
+			f.stoppedRestack(t, task, onto, base, restackStops[2].stop)
+			made := f.originsBranch(t)
+			moves(f, t, task)
+
+			f.driveOn(t, task)
+			f.wantWorktree(t, task, made)
+			f.wantOn(t, task, onto, base, old, 1) // the stopped one, and no second
+		})
+	}
+}
+
 // A task that moved here while it rested gets its worktree with the first move
 // it has to make, and none before.
 func TestARestingTaskThatMovedHereGetsItsWorktreeWithItsNextMove(t *testing.T) {

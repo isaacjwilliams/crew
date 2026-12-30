@@ -425,7 +425,7 @@ func TestDriverSettlesARestackBeforeACallRunsAgain(t *testing.T) {
 }
 
 // When crew can't put the worktree back on the branch, or can't without losing
-// commits, no step starts, and the driver says what to look at.
+// commits, or can't record that it did, no step starts, and the driver says why.
 func TestDriverStopsWhenItCantSettleARestack(t *testing.T) {
 	for name, c := range map[string]struct {
 		stop int // of restackStops
@@ -433,13 +433,17 @@ func TestDriverStopsWhenItCantSettleARestack(t *testing.T) {
 		says string
 	}{
 		"git can't switch to the branch": {1, lockIndex,
-			"couldn't check " + testBranch + " out again: read git status in "},
+			"couldn't check " + testBranch + " out again: read git status in <worktree>"},
 		"git can't move the branch to origin's rebase": {2, lockIndex,
-			"couldn't move " + testBranch + " here to origin's: read git status in "},
+			"couldn't move " + testBranch + " here to origin's: read git status in <worktree>"},
+		"the task's new base can't be written": {3, func(t *testing.T, _ gitRepo) { failWrites(t, "earlier_base_shas: ") },
+			"couldn't record its base: "},
+		"the restack's end can't be written": {3, func(t *testing.T, _ gitRepo) { failWrites(t, "restack_ended") },
+			"couldn't record how " + testTask + "'s restack ended: "},
 		"the branch here has commits origin's rebase lacks": {2, func(t *testing.T, wt gitRepo) {
 			wt.git("switch", "-q", testBranch)
 			wt.commit("since", "since.go", "package a // since\n")
-		}, testBranch + " here has commits made since: in "},
+		}, testBranch + " here has commits made since: in <worktree>"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task := baseCheckedTask(t, true)
@@ -451,7 +455,7 @@ func TestDriverStopsWhenItCantSettleARestack(t *testing.T) {
 
 			a := watched(t)
 			err := f.driveWith(task, a)
-			if want := c.says + f.worktree(); err == nil || !strings.Contains(err.Error(), want) {
+			if want := strings.ReplaceAll(c.says, "<worktree>", f.worktree()); err == nil || !strings.Contains(err.Error(), want) {
 				t.Errorf("the driver says %v, want %q in it", err, want)
 			}
 			if at := lastStep(t, task); len(a.started) != 0 || at != "observing" {
