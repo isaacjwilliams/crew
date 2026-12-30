@@ -76,12 +76,15 @@ func Reap(run, owner int) {
 		}
 		time.Sleep(time.Second)
 	}
-	// A process started while this looks can be missed, so look until none is left.
+	end(func() ([]int, error) { return proc.WithEnv(mark(run) + "=1") })
+}
+
+// end kills what look finds. It looks five times, however little a look finds:
+// a process started during one, or partway through an exec, is missed, and a
+// look can fail.
+func end(look func() ([]int, error)) {
 	for range 5 {
-		pids, err := proc.WithEnv(mark(run) + "=1")
-		if err != nil || len(pids) == 0 {
-			return
-		}
+		pids, _ := look()
 		for _, pid := range pids {
 			syscall.Kill(pid, syscall.SIGKILL)
 		}

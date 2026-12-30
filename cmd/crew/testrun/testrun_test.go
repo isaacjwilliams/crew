@@ -2,6 +2,7 @@ package testrun
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -41,6 +42,43 @@ func standIn() {
 	fmt.Println(os.Getpid(), before.Process.Pid, after.Process.Pid)
 	time.Sleep(time.Minute)
 	os.Exit(1)
+}
+
+// A look can miss a process, or fail, and the next one finds it.
+func TestALookThatFindsNothingIsNotTheLast(t *testing.T) {
+	left := exec.Command("sleep", "60")
+	if err := left.Start(); err != nil {
+		t.Fatal(err)
+	}
+	gone := make(chan struct{})
+	go func() {
+		left.Wait()
+		close(gone)
+	}()
+	t.Cleanup(func() {
+		left.Process.Kill()
+		<-gone
+	})
+
+	looks := 0
+	end(func() ([]int, error) {
+		looks++
+		switch looks {
+		case 1:
+			return nil, nil
+		case 2:
+			return nil, errors.New("ps failed")
+		case 3:
+			return []int{left.Process.Pid}, nil
+		}
+		return nil, nil
+	})
+
+	select {
+	case <-gone:
+	case <-time.After(30 * time.Second):
+		t.Error("the process that a later look found is still running")
+	}
 }
 
 func TestWhatARunStartedEndsWithIt(t *testing.T) {

@@ -90,9 +90,14 @@ func TestWithEnvFindsOnlyTheProcessesWithTheEntry(t *testing.T) {
 	want := start(has)
 	start(mentions)
 
-	pids, err := WithEnv(entry)
-	if err != nil {
-		t.Fatal(err)
+	// Start can return while has is still partway through its exec, when it
+	// reads as having no environment.
+	var pids []int
+	for deadline := time.Now().Add(10 * time.Second); len(pids) == 0 && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		var err error
+		if pids, err = WithEnv(entry); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if !slices.Equal(pids, []int{want}) {
 		t.Errorf("WithEnv(%q) = %v, want [%d]", entry, pids, want)

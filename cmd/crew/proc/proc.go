@@ -220,7 +220,7 @@ func parsePs(out string) map[int]process {
 
 // addCalls reads into procs each process's group, from the marker in its
 // environment. procargs gives a process's arguments and environment as a Mac
-// keeps them (callIn). A process it can't read, another user's or one that
+// keeps them (environment). A process it can't read, another user's or one that
 // has exited, has no group.
 func addCalls(procs map[int]process, procargs func(pid int) ([]byte, error)) {
 	for pid, p := range procs {
