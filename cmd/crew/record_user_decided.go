@@ -7,8 +7,9 @@ import (
 
 // UserDecided, a user_decided record, is the user's decision on a review
 // finding or, when Undone, takes back one the user didn't make. The driver writes
-// it, for each decision Answering returned or took back (userDecisions). A later
-// one for the same finding stands in its place.
+// it, for each decision Answering returned or took back (userDecisions), and crew
+// migrate from a finding's Decision line. A later one for the same finding stands
+// in its place.
 type UserDecided struct {
 	Finding  string `json:"finding"` // the finding record's ID
 	Decision string `json:"decision,omitempty"`

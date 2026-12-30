@@ -671,7 +671,7 @@ func (c *Crew) checkReadyForUser(p *Project, t Task) error {
 	if _, open := openSecurityFindings(records); open {
 		return refuse("RefusedSecurity", worker.HandingOver.RefusedSecurity,
 			"nothing on record says what was done about what its security review found",
-			fmt.Sprintf(": crew drive %s has the review run again and its findings acted on, then hands over", t.ID()))
+			driveDoes(t, "has the review run again and its findings acted on"))
 	}
 	awaitsSecurity, err := t.AwaitsSecurityReview()
 	if err != nil {
@@ -680,7 +680,7 @@ func (c *Crew) checkReadyForUser(p *Project, t Task) error {
 	if awaitsSecurity {
 		return refuse("RefusedSecurity", worker.HandingOver.RefusedSecurity,
 			"no security review recorded, and the task is high risk",
-			fmt.Sprintf(": crew drive %s has /security-review run and its findings acted on, then hands over", t.ID()))
+			driveDoes(t, "has /security-review run and its findings acted on"))
 	}
 	awaits, err := t.AwaitsAutomatedReview(p.Settings["AUTO_REVIEWS"])
 	if err != nil {
@@ -710,6 +710,11 @@ func (r handOverRefusal) Unwrap() error { return r.error }
 // move the driver makes for the refusal, stored under the name move.
 func refuse[S worker.Step](move string, enter func(from worker.HandingOver, why string) S, why, whatToDo string) error {
 	return handOverRefusal{fail("%s", why+whatToDo), why, stepMove{move, enter(worker.HandingOver{}, why)}}
+}
+
+// driveDoes is what follows why in a refusal that crew drive settles: does says how.
+func driveDoes(t Task, does string) string {
+	return fmt.Sprintf(": crew drive %s %s, then hands over", t.ID(), does)
 }
 
 // prBodyEdit is a body for crew hand-over to write to a PR: the body on
@@ -947,19 +952,19 @@ func checkEvidence(t Task, repo string) error {
 	}
 	if gaps := recorded.Gaps(n); len(gaps) > 0 {
 		return refuseEvidence(fmt.Sprintf("no evidence recorded for acceptance criteria %s of %d", numberList(gaps), n),
-			fmt.Sprintf(": crew drive %s has each one's check run and recorded, then hands over", t.ID()))
+			driveDoes(t, "has each one's check run and recorded"))
 	}
 	if criteria := flawed[flawNotRun]; len(criteria) > 0 {
 		return refuseEvidence(fmt.Sprintf("evidence for acceptance criteria %s is recorded as not run", numberList(criteria)),
-			fmt.Sprintf(": crew drive %s has each check run, then hands over. Only a user check may be left to the user: one the user agreed to, recorded with crew user-check", t.ID()))
+			driveDoes(t, "has each check run")+". Only a user check may be left to the user: one the user agreed to, recorded with crew user-check")
 	}
 	if criteria := flawed[flawFailed]; len(criteria) > 0 {
 		return refuseEvidence(fmt.Sprintf("the newest evidence for acceptance criteria %s says the check failed", numberList(criteria)),
-			fmt.Sprintf(": crew drive %s has what each found fixed and its check run again, then hands over", t.ID()))
+			driveDoes(t, "has what each found fixed and its check run again"))
 	}
 	if criteria := flawed[flawOverruled]; len(criteria) > 0 {
 		return refuseEvidence(fmt.Sprintf("the user asked for the checks of acceptance criteria %s to run again", numberList(criteria)),
-			fmt.Sprintf(": crew drive %s has them run again, then hands over", t.ID()))
+			driveDoes(t, "has them run again"))
 	}
 	work, err := ownWork(t, repo)
 	if err != nil {
@@ -993,7 +998,7 @@ func checkEvidence(t Task, repo string) error {
 	}
 	if items != "" {
 		return refuseEvidence(fmt.Sprintf("evidence for acceptance criteria %s ran on other work than the branch has now, here and on origin", items),
-			fmt.Sprintf(": crew drive %s has the evidence gathered again on the branch as it is, then hands over", t.ID()))
+			driveDoes(t, "has the evidence gathered again on the branch as it is"))
 	}
 	return nil
 }

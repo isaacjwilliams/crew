@@ -97,8 +97,8 @@ updated: {{NOW}}
 <!-- Recorded by the worker before the hand-over, for each top-level item of Acceptance
      criteria by its number: what ran and what it showed, or, for a user check, why it didn't
      run, then To try: and what to try. For a high-risk task, the security review too: what it
-     found, and what was done about each. crew show prints those records here, one "### <n>. <the criterion, in a
-     line> (on <sha>)" entry for each criterion, naming the commit it ran on. Each holds the
+     found, and what was done about each. crew show prints those records here, one
+     "### <n>. <the criterion, in a line> (on <sha>)" entry for each criterion, naming the commit it ran on. Each holds the
      command that shows the criterion holds and its output, trimmed to what shows the result;
      or, where only a look would show it, what you saw and how (the page, the steps, the tool);
      or, for a user check, why you can't run it, then "To try:" and what to try. `crew hand-over`

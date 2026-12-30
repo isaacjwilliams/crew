@@ -9,7 +9,8 @@ import (
 // SecurityReview, a security_review record, is a high-risk task's
 // /security-review: what it found, and what was done about each finding. The
 // driver writes it as the review returns when it found nothing, or else once its
-// findings are dealt with. A later record replaces it.
+// findings are dealt with, and crew migrate from one typed in a task file. A later
+// record replaces it.
 type SecurityReview struct {
 	Findings string `json:"findings"`
 }
