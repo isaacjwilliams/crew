@@ -676,9 +676,7 @@ func TestNoSessionStartsWhileARestackIsOpen(t *testing.T) {
 			task := f.task(t)
 			f.resumable(t, task)
 			tip := gitRepo{t, f.worktree()}.git("rev-parse", "HEAD")
-			if _, err := addRestackRecord(task, &Restack{Reason: "parent moved", Branch: testBranch, From: tip, Base: "main", Cut: tip, Onto: tip, NewBase: "main"}); err != nil {
-				t.Fatal(err)
-			}
+			add(t, task, Record{By: byCrewDrive, Payload: &Restack{Reason: "parent moved", Branch: testBranch, From: tip, Base: "main", Cut: tip, Onto: tip, NewBase: "main"}})
 			p, err := f.loadProject("p")
 			if err != nil {
 				t.Fatal(err)
@@ -702,9 +700,7 @@ func TestTheCommandThatFinishesARestackNamesItsOwnProjectsTask(t *testing.T) {
 	f := newTestCrew(t, "git")
 	reportTask(t, f.Crew, "p", testTask, false, "project: p")
 	theirs := reportTask(t, f.Crew, "q", testTask, false, "project: q")
-	if _, err := addRestackRecord(theirs, &Restack{Reason: "parent moved", Branch: testBranch, From: "a", Base: "main", Cut: "b", Onto: "c", NewBase: "main"}); err != nil {
-		t.Fatal(err)
-	}
+	add(t, theirs, Record{By: byCrewDrive, Payload: &Restack{Reason: "parent moved", Branch: testBranch, From: "a", Base: "main", Cut: "b", Onto: "c", NewBase: "main"}})
 	t.Setenv("CREW_PROJECT", "p")
 	if err, want := f.refuseWhileRestacking(theirs.Doc), "'crew restack '"+theirs.Path+"' --finish' finishes"; err == nil || !strings.Contains(err.Error(), want) {
 		t.Errorf("the refusal is %v, want %q in it", err, want)
