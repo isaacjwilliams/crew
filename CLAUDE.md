@@ -2,7 +2,7 @@
 
 Source for a personal Claude Code agent setup: eight agent profiles (lead, goal-lead, implementer, casual-observer, brief-reviewer, reviewer, gardener, misses), the `crew` CLI (Go, in `cmd/crew/`) with its write guard, the `lead` command, fish completions, systemd units and their launchd twins for a Mac, and the lead's settings in `lead/`. This checkout becomes the public repo once the user publishes it. A person's *crew home* (`~/crew`) is a private copy of it, made by `crew setup`, which adds their ledger and pulls new versions from here with `crew upgrade`. Development happens here; a home only takes changes from upstream.
 
-Read the [design principles](ARCHITECTURE.md#design-principles) before any structural change. The rest of `ARCHITECTURE.md` says how the pieces fit together, the rules a change must keep across files, and the main flows; its [Where things are](ARCHITECTURE.md#where-things-are) says where the code, the docs and the tests keep each command, setting and format, and [Agreements between files](ARCHITECTURE.md#agreements-between-files) how each agreement is kept. `SETUP.md` is the user-facing guide; `tests/README.md` explains the test harness.
+Read the [design principles](ARCHITECTURE.md#design-principles) before any structural change. The rest of `ARCHITECTURE.md` says how the pieces fit together, the rules a change must keep across files, and the main flows; its [Where things are](ARCHITECTURE.md#where-things-are) says where the code, the docs and the tests keep each command, setting and format, and [Agreements between files](ARCHITECTURE.md#agreements-between-files) how each agreement is kept. `SETUP.md` is the setup guide; `tests/README.md` explains the test harness.
 
 ## What crew is for
 
@@ -23,7 +23,7 @@ The README's pitch rests on these principles in particular:
 
 ## Safety rules for working in this repo
 
-- **Edit sources here, never the installed copies or a live home**: `~/.claude/agents/`, `~/crew/`, `~/.local/bin/`, `~/.config/fish/`, `~/.config/systemd/user/`, `~/Library/LaunchAgents/`. The user's home takes changes from this repo with `crew upgrade`.
+- **Edit sources here, never the installed copies or a live home**: `~/.claude/agents/`, `~/crew/`, `~/.local/bin/`, `~/.config/fish/`, `~/.config/systemd/user/`, `~/Library/LaunchAgents/`.
 - **Don't run `crew setup`, `crew install`, `crew host …` or `crew upgrade` against the real HOME unless the user asks.** They change the live setup on this machine, its GitHub repos or its lease. The tests run them under a fake HOME, which is fine.
 - **Never push this repo, or create GitHub repos,** unless the user asks: nothing here is public until they publish it.
 - **Don't touch `~/crew` or `~/agent-work`.** They hold live task state and unmerged work.
@@ -125,6 +125,6 @@ CI runs every suite on each pull request and push to `main` (see `tests/README.m
 - **Mac assumptions:** when a change adds or relies on something about macOS that nobody has checked on a real Mac, add it to `MAC-CHECKS.md`, with how to check it on one and what passing looks like; when it alters what an entry there runs or expects, update the entry. Passing `go test` on CI's Mac doesn't show how launchd, the Keychain or a Mac's own tools behave. `ARCHITECTURE.md` says what crew assumes, not whether it's been checked.
 - Update **`plans/review-findings.md`** when your change finishes one of its items: set its state there, in the same PR. "Keeping the list true" in that file says how a spike's item, which has no PR, is marked.
 - When you change one side of an agreement between files, one no compiler sees (wording one file writes and another matches, a field one writes and another reads), change every other side too. [Agreements between files](ARCHITECTURE.md#agreements-between-files) says how each is kept and found, and how to keep a new one.
-- Update `SETUP.md` for anything the user sees: commands, config keys, workflow.
+- `SETUP.md` covers only setup, upgrading, moving, uninstalling and what crew may do. Explain anything else in `crew help` or a setting's comment.
 - Update `LEDGER.md` for ledger conventions: statuses, keys, layout.
 - Claude Code changes quickly. Before relying on a flag, a frontmatter field or a JSON shape, check https://code.claude.com/docs (for example `sub-agents`, `cli-reference`, `agent-view`, `memory`) or `claude --help`. Keep "Assumptions about outside tools" in `ARCHITECTURE.md` current: add what a change newly assumes of a tool, and drop what crew no longer relies on.

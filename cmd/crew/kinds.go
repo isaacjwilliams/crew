@@ -188,6 +188,7 @@ func (t Task) DesignInBrief() error {
 		return nil
 	}
 	return fmt.Errorf("%s's brief still says how to meet its objective, under %s, and that's the worker's call. "+
-		"Rewrite it as SETUP.md's \"Rewriting briefs that still have a plan\" says, then run crew ready %s",
+		"Turn what they're for into gates under Acceptance criteria, facts under Context or lines under Out of scope, "+
+		"delete those sections, then run crew ready %s",
 		t.ID(), andList(filled), t.ID())
 }
