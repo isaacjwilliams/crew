@@ -2,6 +2,7 @@ package main
 
 import (
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -72,6 +73,29 @@ func TestSetupWorktreeRefusesOneThatADispatchLeft(t *testing.T) {
 				t.Errorf("setupWorktree = %v, want %q", err, want)
 			}
 		})
+	}
+}
+
+// A worktree that's already here is given the WORKTREE_COPY files it lacks, before
+// a session starts in it again.
+func TestSetupWorktreeCopiesWhatAWorktreeHereLacks(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t)
+	f.setting(t, "WORKTREE_COPY=.env.local")
+	if err := os.WriteFile(filepath.Join(f.repo, ".env.local"), []byte("SECRET=1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	onlyOnPath(t, "git", "cp") // crew copies WORKTREE_COPY files with cp
+
+	if _, _, err := f.setupWorktree(p, task, f.worktree(), task.Branch(), "main", io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(filepath.Join(f.worktree(), ".env.local")) {
+		t.Error("the worktree has no .env.local")
 	}
 }
 
