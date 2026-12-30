@@ -11,14 +11,20 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
-// stepPrompt is what step's call for task is asked to do.
-func (f testCrew) stepPrompt(t *testing.T, task Task, step worker.Caller) string {
+// projectOf is the project of task, as a driver reads it.
+func (f testCrew) projectOf(t *testing.T, task Task) *Project {
 	t.Helper()
 	p, err := f.ledgerProject(task.Project())
 	if err != nil {
 		t.Fatal(err)
 	}
-	prompt, err := stepPrompt(p, task, step)
+	return p
+}
+
+// stepPrompt is what step's call for task is asked to do.
+func (f testCrew) stepPrompt(t *testing.T, task Task, step worker.Caller) string {
+	t.Helper()
+	prompt, err := stepPrompt(f.projectOf(t, task), task, step)
 	if err != nil {
 		t.Fatal(err)
 	}

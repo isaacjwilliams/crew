@@ -247,7 +247,7 @@ func TestChecksDue(t *testing.T) {
 				c.but(t, f, task)
 				f.unlock()
 			}
-			due, err := checksDue(task, recordsAfter(t, task, 0))
+			due, err := checksDue(f.projectOf(t, task), task, recordsAfter(t, task, 0))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -264,7 +264,7 @@ func TestChecksDue(t *testing.T) {
 		if err := cmdUserCheck(f.Crew, []string{testTask, "3", "Only the user can judge the look."}); err != nil {
 			t.Fatal(err)
 		}
-		due, err := checksDue(task, recordsAfter(t, task, 0))
+		due, err := checksDue(f.projectOf(t, task), task, recordsAfter(t, task, 0))
 		if want := []dueCheck{{criterion: 1, words: "It pages.", why: "It has no evidence yet."}}; err != nil || !reflect.DeepEqual(due, want) {
 			t.Errorf("the checks due are %+v, %v, want %+v", due, err, want)
 		}
@@ -277,7 +277,7 @@ func TestNoCheckIsAskedForWhenNoneIsDue(t *testing.T) {
 	for _, e := range recorded(evidenceOn(sha)) {
 		add(t, task, Record{Payload: &e})
 	}
-	if told, err := checksDueTold(task); !strings.HasPrefix(told, "None: ") || err != nil {
+	if told, err := checksDueTold(f.projectOf(t, task), task); !strings.HasPrefix(told, "None: ") || err != nil {
 		t.Errorf("the call is told %q, %v, want that no check is due", told, err)
 	}
 	if err := checkGathered(driver{Crew: f.Crew, task: task}, recordsAfter(t, task, 0), worker.Gathered{}); err != nil {

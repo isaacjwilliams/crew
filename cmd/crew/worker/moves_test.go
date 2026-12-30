@@ -70,6 +70,7 @@ var moves = []move{
 	{OpeningPR{}, "Opened", OpeningPR{}.Opened(PRText{}), Reviewing{Review: 1}},
 	{OpeningPR{}, "SecurityOwed", OpeningPR{}.SecurityOwed(), SecurityReviewing{}},
 	{OpeningPR{}, "WorkChanged", OpeningPR{}.WorkChanged(), GatheringEvidence{ReviewOwed: true}},
+	{OpeningPR{}, "EvidenceTooLong", OpeningPR{}.EvidenceTooLong(), GatheringEvidence{}},
 	{OpeningPR{}, "NoReview", OpeningPR{}.NoReview(PRText{}), HandingOver{}},
 	{OpeningPR{TextOnly: true}, "TextRecorded", OpeningPR{TextOnly: true}.TextRecorded(PRText{}), HandingOver{}},
 	{Reviewing{Review: 2}, "Found", Reviewing{Review: 2}.Found(Reviewed{}), AddressingReview{Review: 2}},

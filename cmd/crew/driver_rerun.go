@@ -107,9 +107,13 @@ func (tried tries) question(step string) string {
 }
 
 // askAtLimit leaves step blocked on crew's own question once it has had its
-// tries. The question goes to whoever its worker's own would.
+// tries. The question goes to whoever its worker's own would, but the evidence step's
+// goes to the lead: evidence that's still too long for the PR is theirs to settle.
 func (d driver) askAtLimit(step worker.Caller, tried tries) error {
 	q := workersQuestion(d.task)
+	if _, ok := step.(worker.GatheringEvidence); ok {
+		q.For = leadOf(d.task)
+	}
 	q.Kind, q.Asker, q.Text = QuestionRetryLimit, "crew", tried.question(step.Name())
 	if err := d.leave(step, nil, &q, blockedOn(step)); err != nil {
 		return fail("%s goes no further: crew couldn't record its question about %s: %v", d.task.ID(), step.Name(), err)
