@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -9,15 +10,78 @@ import (
 	"time"
 )
 
-// goalTask makes testCrew's task one of goal 001-g, which is running, and
-// whose goal lead g1 is idle: crew goal followup can send it what's waiting.
-func (f testCrew) goalTask(t *testing.T) (Goal, Task) {
+// busyLead is a goal lead mid-turn, as claude agents lists it.
+func busyLead(job string) fakeJob {
+	return fakeJob{ID: job, State: "working", Status: "busy", SessionID: job + "-session", Open: true}
+}
+
+// idleLead is a goal lead whose turn has ended, with its process still open.
+func idleLead(job string) fakeJob {
+	return fakeJob{ID: job, State: "idle", SessionID: job + "-session", Open: true}
+}
+
+// closedLead is an idle goal lead whose process has closed too.
+func closedLead(job string) fakeJob {
+	return fakeJob{ID: job, State: "idle", SessionID: job + "-session"}
+}
+
+// goalLed makes goal id of the project p, whose goal lead runs as lead. A
+// zero lead is a goal with none.
+func (f testCrew) goalLed(t *testing.T, id string, status GoalStatus, lead fakeJob) Goal {
 	t.Helper()
 	writeFile(t, f.Crew, "{}\n", "lead", ".claude", "settings.json")
-	writeFile(t, f.Crew, "---\nid: 001-g\nproject: p\nstatus: running\nlead_job: g1\nlead_session: g1-session\n---\n# g\n\n## Goal\n> Do it.\n\n## Log\n",
-		"projects", "p", "goals", "001-g.md")
-	f.fakes.claude.Jobs = []fakeJob{{ID: "g1", State: "idle", SessionID: "g1-session"}}
-	return Goal{Doc{f.path("projects", "p", "goals", "001-g.md")}}, f.task(t, "goal: 001-g")
+	writeFile(t, f.Crew, fmt.Sprintf("---\nid: %s\nproject: p\nstatus: %s\nlead_job: %s\nlead_session: %s\n---\n# g\n\n## Goal\n> Do it.\n\n## Log\n", id, status, lead.ID, lead.SessionID),
+		"projects", "p", "goals", id+".md")
+	if lead.ID != "" {
+		f.fakes.claude.Jobs = append(f.fakes.claude.Jobs, lead)
+	}
+	return Goal{Doc{f.path("projects", "p", "goals", id+".md")}}
+}
+
+// goalTask makes testCrew's task one of goal 001-g, which is running, and
+// whose goal lead g1 is closed: crew goal followup can send it what's waiting.
+func (f testCrew) goalTask(t *testing.T) (Goal, Task) {
+	t.Helper()
+	g := f.goalLed(t, "001-g", GoalRunning, closedLead("g1"))
+	return g, f.task(t, "goal: 001-g")
+}
+
+// resumableGoalLead makes goal 001-g with a closed goal lead, g1, and records it as
+// started by the launcher goal followup builds now, so a relaunch with that launcher
+// resumes it. It returns both.
+func (f testCrew) resumableGoalLead(t *testing.T) (Goal, launcher) {
+	t.Helper()
+	g := f.goalLed(t, "001-g", GoalRunning, closedLead("g1"))
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start, err := f.launchGoalLead(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Set("lead_fingerprint", start.fingerprint); err != nil {
+		t.Fatal(err)
+	}
+	return g, start
+}
+
+// leadsCheckout makes the checkout g's goal lead works in, as goal start does, and
+// records it. It's a worktree of the repo, so git would let crew remove it.
+func (f testCrew) leadsCheckout(t *testing.T, g Goal) string {
+	t.Helper()
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkout := goalCheckout(p, g)
+	if err := p.detachedCheckout(checkout); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Set("checkout", checkout); err != nil {
+		t.Fatal(err)
+	}
+	return checkout
 }
 
 // opened opens a question on the task, as crew ask, crew feedback, crew ci-fix
@@ -262,10 +326,7 @@ func TestGoalLeftAsItIsWhileClaudeCantListTheSessions(t *testing.T) {
 				f := newTestCrew(t, "git")
 				g, _ := f.goalTask(t)
 				f.task(t, "goal: 001-g", "status: merged")
-				checkout := t.TempDir()
-				if err := g.Set("checkout", checkout); err != nil {
-					t.Fatal(err)
-				}
+				checkout := f.leadsCheckout(t, g)
 				b.breaks(f.fakes)
 				before := contents(t, g.Doc)
 
@@ -282,6 +343,139 @@ func TestGoalLeftAsItIsWhileClaudeCantListTheSessions(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A goal lead whose process won't close may still be at work in the checkout, so
+// goal done and goal abandon leave the goal and its checkout as they are.
+func TestGoalLeftAsItIsWhileItsLeadWontStop(t *testing.T) {
+	for name, retire := range map[string]func(*Crew, Goal) error{"done": (*Crew).goalDone, "abandon": (*Crew).goalAbandon} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			stuck := idleLead("g1")
+			stuck.Stuck = true
+			g := f.goalLed(t, "001-g", GoalRunning, stuck)
+			f.task(t, "goal: 001-g", "status: merged")
+			checkout := f.leadsCheckout(t, g)
+			before := contents(t, g.Doc)
+
+			err := retire(f.Crew, g)
+			if want := "goal lead g1 is still running; stop it in claude agents, then try again"; err == nil || err.Error() != want {
+				t.Errorf("goal %s said %v, want %q", name, err, want)
+			}
+			if f.fakes.claude.job("g1") == nil || !isDir(checkout) {
+				t.Errorf("goal %s removed the goal lead's job or checkout", name)
+			}
+			if after := contents(t, g.Doc); after != before {
+				t.Errorf("goal %s changed the goal file to\n%s\nfrom\n%s", name, after, before)
+			}
+		})
+	}
+}
+
+// goal done and goal abandon end what the goal lead left running in its checkout, which
+// outlives its process.
+func TestAFinishedGoalLeavesNothingRunningInItsCheckout(t *testing.T) {
+	for name, retire := range map[string]func(*Crew, Goal) error{"done": (*Crew).goalDone, "abandon": (*Crew).goalAbandon} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			g := f.goalLed(t, "001-g", GoalRunning, idleLead("g1"))
+			f.task(t, "goal: 001-g", "status: merged")
+			checkout := t.TempDir()
+			if err := g.Set("checkout", checkout); err != nil {
+				t.Fatal(err)
+			}
+			exited := startIn(t, checkout, "exec "+sleepPath+" 60")
+
+			if err := retire(f.Crew, g); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-exited:
+			case <-time.After(10 * time.Second):
+				t.Error("the process it left in its checkout still runs")
+			}
+		})
+	}
+}
+
+// When no goal lead starts, the goal stays a draft that goal start can take again.
+// It also stays a draft when claude started one that crew can't record.
+func TestGoalStaysADraftWhenItsLeadDoesntStart(t *testing.T) {
+	for name, c := range map[string]struct {
+		output string // what claude prints
+		exit   int
+		says   string
+	}{
+		"claude refuses": {"Error: out of credits", 1, "could not start the goal lead; claude said:\nError: out of credits"},
+		"crew can't record it": {"backgrounded · not/a/job · fake", 0,
+			"claude started a session but crew can't read its job ID from this output; find it in 'claude agents' and record it with 'crew set':\nbackgrounded · not/a/job · fake"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			g := f.goalLed(t, "001-g", GoalDraft, fakeJob{})
+			f.claudeSays(c.output, c.exit)
+
+			if err := f.goalStart(g); err == nil || err.Error() != c.says {
+				t.Errorf("goal start said %v, want %q", err, c.says)
+			}
+			if g.Status() != GoalDraft || g.LeadJob() != "" {
+				t.Errorf("the goal is %s, with goal lead %q, want a draft with none", g.Status(), g.LeadJob())
+			}
+		})
+	}
+}
+
+// What a goal lead was to be sent waits for the next followup when no session
+// starts, and the goal keeps the goal lead it records.
+func TestGoalFollowupKeepsItsInputWhenNoSessionStarts(t *testing.T) {
+	f := newTestCrew(t, "git")
+	g, _ := f.resumableGoalLead(t)
+	for key, value := range map[string]string{"unsent_notes": "1", "interrupted": "2026-12-30T10:00:00Z"} {
+		if err := g.Set(key, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.claudeSays("Error: out of credits", 1)
+
+	if err, want := f.goalFollowup(g), "could not start a session; claude said:\nError: out of credits"; err == nil || err.Error() != want {
+		t.Errorf("goal followup said %v, want %q", err, want)
+	}
+	for key, want := range map[string]string{"unsent_notes": "1", "interrupted": "2026-12-30T10:00:00Z", "lead_job": "g1", "lead_session": "g1-session"} {
+		if got := g.Get(key); got != want {
+			t.Errorf("goal followup left %s as %q, want %q", key, got, want)
+		}
+	}
+}
+
+// A pause that comes while crew makes the goal lead's checkout holds: no session starts,
+// and what waits for the goal lead stays.
+func TestNoGoalLeadStartsWhenPausedWhileItsCheckoutIsMade(t *testing.T) {
+	for name, c := range map[string]struct {
+		status GoalStatus
+		lead   fakeJob
+		run    func(*Crew, Goal) error
+	}{
+		"start":    {GoalDraft, fakeJob{}, (*Crew).goalStart},
+		"followup": {GoalRunning, closedLead("g1"), (*Crew).goalFollowup},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			g := f.goalLed(t, "001-g", c.status, c.lead)
+			if err := g.Set("unsent_notes", "1"); err != nil {
+				t.Fatal(err)
+			}
+			gitHook(t, f.repo, "post-checkout", "echo 'by: crew pause' >'"+f.path("projects", "p", "paused")+"'")
+			before := contents(t, g.Doc)
+
+			if err, want := c.run(f.Crew, g), "p is paused; 'crew resume --project p' lets its work go on"; err == nil || err.Error() != want {
+				t.Errorf("goal %s said %v, want %q", name, err, want)
+			}
+			f.sessionsLeftAlone(t)
+			if after := contents(t, g.Doc); after != before {
+				t.Errorf("goal %s changed the goal file to\n%s\nfrom\n%s", name, after, before)
+			}
+		})
 	}
 }
 
