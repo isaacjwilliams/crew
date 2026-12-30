@@ -752,21 +752,19 @@ func readPR(t *testing.T) *roundsHistory {
 	if !hasComment(t, h, 1) {
 		t.Fatal("the first comment wasn't recorded")
 	}
+	// A comment posted in the second of that read wouldn't be after it.
+	time.Sleep(time.Minute)
 	return h
 }
 
-// hasComment says whether the task holds comment id, in a review round or in a
-// question for the user.
+// hasComment says whether the task holds comment id: in a review round, or
+// linked from a question for the user.
 func hasComment(t *testing.T, h *roundsHistory, id int) bool {
 	t.Helper()
 	inRound := holding(t, h.task, func(r *Round) bool {
 		return slices.ContainsFunc(r.Comments, func(cm UserComment) bool { return cm.ID == strconv.Itoa(id) })
 	})
-	open, err := h.task.OpenQuestions()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return inRound > 0 || strings.Contains(fmt.Sprint(open), fmt.Sprintf("[link](u%d)", id))
+	return inRound > 0 || strings.Contains(contents(t, h.task.Doc), fmt.Sprintf("[link](u%d)", id))
 }
 
 func TestTickRecordsACommentAtOnceWhenItsPRsUpdatedAtMoves(t *testing.T) {
@@ -784,16 +782,13 @@ func TestTickRecordsACommentAtOnceWhenItsPRsUpdatedAtMoves(t *testing.T) {
 	})
 }
 
-// commentReads ticks every 3 minutes for d, and gives back how many times crew
-// asked GitHub for a PR's conversation comments meanwhile: once for each read.
-func commentReads(t *testing.T, h *roundsHistory, d time.Duration) int {
+// commentReads runs run, and gives back how many times crew asked GitHub for a
+// PR's conversation comments meanwhile: once for each read.
+func commentReads(t *testing.T, h *roundsHistory, run func()) int {
 	t.Helper()
 	log := logCalls(t, h.fakes)
 	log.skip(t)
-	for range d / (3 * time.Minute) {
-		time.Sleep(3 * time.Minute)
-		h.tick(t)
-	}
+	run()
 	n := 0
 	for _, call := range log.next(t) {
 		if strings.Contains(call, "/issues/12/comments") {
@@ -803,12 +798,154 @@ func commentReads(t *testing.T, h *roundsHistory, d time.Duration) int {
 	return n
 }
 
+// tickFor runs crew tick every 3 minutes for d.
+func tickFor(t *testing.T, h *roundsHistory, d time.Duration) {
+	t.Helper()
+	for range d / (3 * time.Minute) {
+		time.Sleep(3 * time.Minute)
+		h.tick(t)
+	}
+}
+
 func TestTickDoesntReadAnUnchangedPRsCommentsEveryTick(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := readPR(t)
 
-		if n := commentReads(t, h, 30*time.Minute); n != 0 {
+		if n := commentReads(t, h, func() { tickFor(t, h, 30*time.Minute) }); n != 0 {
 			t.Errorf("crew read the comments %d times in half an hour, want none", n)
+		}
+	})
+}
+
+// Each kind of comment, posted just after a read, the longest wait there is.
+func TestTickRecordsACommentWithinAnHourThoughUpdatedAtStays(t *testing.T) {
+	for name, post := range map[string]func(g *fakeGH, cm fakeComment){
+		"a review": func(g *fakeGH, cm fakeComment) {
+			cm.State = "COMMENTED"
+			g.Reviews = append(g.Reviews, cm)
+		},
+		"an inline comment": func(g *fakeGH, cm fakeComment) {
+			cm.Path, cm.Line = "a.go", 1
+			g.Inline = append(g.Inline, cm)
+		},
+		"a conversation comment": func(g *fakeGH, cm fakeComment) { g.Comments = append(g.Comments, cm) },
+		"a collaborator's comment": func(g *fakeGH, cm fakeComment) {
+			cm.Login, cm.Collaborator = "them", true
+			g.Comments = append(g.Comments, cm)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := readPR(t)
+				posted := time.Now()
+				post(&h.fakes.gh, userComment(2, "Second."))
+
+				for !hasComment(t, h, 2) {
+					if time.Since(posted) > time.Hour {
+						t.Fatal("the comment wasn't recorded within an hour")
+					}
+					time.Sleep(3 * time.Minute)
+					h.tick(t)
+				}
+			})
+		})
+	}
+}
+
+// GitHub's list may lag: the read just after a comment is posted leaves it out.
+func TestTickRecordsACommentItsFirstReadLeftOutWithinAnHour(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := readPR(t)
+		time.Sleep(commentsReadEvery)
+		posted := time.Now()
+		second := userComment(2, "Second.")
+		time.Sleep(time.Second)
+		if n := commentReads(t, h, func() { h.tick(t) }); n != 1 {
+			t.Fatalf("crew read the comments %d times just after the comment was posted, want once", n)
+		}
+		h.fakes.gh.Comments = append(h.fakes.gh.Comments, second)
+
+		tickFor(t, h, time.Until(posted.Add(time.Hour)))
+
+		if !hasComment(t, h, 2) {
+			t.Error("the comment wasn't recorded within an hour")
+		}
+	})
+}
+
+func TestTickReadsAQuietPRsCommentsHourlyAndCommitsNothing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := readPR(t)
+		commits := func() string {
+			n, err := git(h.Home, "rev-list", "--count", "HEAD")
+			if err != nil {
+				t.Fatal(err)
+			}
+			return n
+		}
+		before := commits()
+
+		if n := commentReads(t, h, func() { tickFor(t, h, 3*time.Hour) }); n != 3 {
+			t.Errorf("crew read the comments %d times in three hours, want 3", n)
+		}
+		if after := commits(); after != before {
+			t.Errorf("the ledger went from %s commits to %s, want no more", before, after)
+		}
+	})
+}
+
+// However a comment was found, the hourly reads after it record it no more.
+func TestTickRecordsACommentOnceThroughHoursOfReads(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := readPR(t)
+		theirs := userComment(2, "Why?")
+		theirs.Login, theirs.Collaborator = "them", true
+		h.fakes.gh.Comments = append(h.fakes.gh.Comments, theirs)
+
+		tickFor(t, h, 4*time.Hour)
+
+		if n := holding(t, h.task, func(*Round) bool { return true }); n != 1 {
+			t.Errorf("the task has %d rounds, want 1", n)
+		}
+		if n := openCount(h.task); n != 1 {
+			t.Errorf("the task has %d open questions, want 1", n)
+		}
+	})
+}
+
+func TestTickReadsAgainAtOnceWhenAPRsCommentsCouldntBeRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := readPR(t)
+		h.fakes.onRun = func(args []string) {
+			if strings.Contains(strings.Join(args, " "), "/comments") {
+				h.fakes.change(func() { h.fakes.gh.Down = true })
+			}
+		}
+		time.Sleep(commentsReadEvery)
+		h.tick(t)
+		if !h.fakes.gh.Down {
+			t.Fatal("the tick an hour on didn't read the comments")
+		}
+		h.fakes.onRun, h.fakes.gh.Down = nil, false
+
+		if n := commentReads(t, h, func() { tickFor(t, h, 3*time.Minute) }); n != 1 {
+			t.Errorf("the tick after a failed read read the comments %d times, want once", n)
+		}
+	})
+}
+
+// A --since of the user's may skip comments, so the read due still happens.
+func TestAReadSinceATimeGivenDoesntPutOffTicksRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := readPR(t)
+		h.fakes.gh.Comments = append(h.fakes.gh.Comments, userComment(2, "Second."))
+		time.Sleep(commentsReadEvery)
+		h.run(t, "feedback", testTask, "--since", time.Now().UTC().Format("2006-01-02T15:04:05Z"))
+
+		h.tick(t)
+
+		if !hasComment(t, h, 2) {
+			t.Error("the tick didn't read the comments")
 		}
 	})
 }

@@ -38,11 +38,12 @@ func init() {
 		order:   340,
 		usage:   `crew tick [--project P]`,
 		text: `Do what needs no decision, across all projects
-(or one): sync, record new PR comments, red CI and
-conflicts, send evidence its repo doesn't have yet,
-start the drivers of tasks with a step to take,
-clean up merged tasks and done spikes, send goal
-leads what's new, close finished goals, dispatch
+(or one): sync, record new PR comments (each PR's
+are read at least hourly), red CI and conflicts,
+send evidence its repo doesn't have yet, start the
+drivers of tasks with a step to take, clean up
+merged tasks and done spikes, send goal leads
+what's new, close finished goals, dispatch
 running goals' ready tasks and those whose
 go-ahead is met. crew host up runs it every 3
 minutes; its log is journalctl --user -u crew-tick,
@@ -303,7 +304,7 @@ func (c *Crew) tickRecords(p *Project, idx Branches, t Task, news *tickNews) {
 	}
 	// crew feedback also writes any round a stopped run recorded, even with no
 	// new comments to read.
-	if t.PR() != "" && (prMayHaveNewComments(t) || t.hasUnwrittenRounds()) {
+	if t.PR() != "" && (c.prMayHaveNewComments(t) || t.hasUnwrittenRounds()) {
 		// crew feedback reports what it recorded only in the task file, so compare
 		// before and after.
 		rounds, asked := t.Get("review_rounds"), openCount(t)
@@ -470,13 +471,19 @@ func (c *Crew) tickDispatches(t Task) (bool, error) {
 	return met, nil
 }
 
+// commentsReadEvery is how long crew tick goes without reading a PR's comments:
+// three minutes short of an hour, so that with a tick every three minutes a
+// comment is read within an hour of being posted.
+const commentsReadEvery = 57 * time.Minute
+
 // prMayHaveNewComments: GitHub moves a PR's updatedAt (recorded as pr_updated by
-// crew sync) whenever a comment is posted or a review submitted. A PR that hasn't
-// changed since crew feedback last read it has no new comments, and reading them
-// costs three API calls. Without either time, assume it may have some.
-func prMayHaveNewComments(t Task) bool {
+// crew sync) when a comment is posted, but doesn't promise to. So a PR that hasn't
+// changed since crew feedback last recorded its comments is still read once its
+// last read is commentsReadEvery old: a read costs a few API calls. Without either
+// time, assume it may have some.
+func (c *Crew) prMayHaveNewComments(t Task) bool {
 	updated, since := t.Get("pr_updated"), t.Get("feedback_since")
-	return updated == "" || since == "" || updated > since
+	return updated == "" || since == "" || updated > since || time.Since(c.commentsLastRead(t)) >= commentsReadEvery
 }
 
 // movedHere: a task in progress that moved here from another machine. crew records

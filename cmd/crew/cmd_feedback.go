@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -349,6 +350,30 @@ func cmdFeedback(c *Crew, args []string) error {
 	return nil
 }
 
+// commentsReadFile holds when crew last read t's PR comments. It's kept on this
+// machine only, so that a read which finds nothing commits nothing.
+func (c *Crew) commentsReadFile(t Task) string { return filepath.Join(c.runsDir(t), "comments-read") }
+
+// commentsLastRead is when crew last read t's PR comments on this machine, or
+// the zero time when it can't tell.
+func (c *Crew) commentsLastRead(t Task) time.Time {
+	b, _ := os.ReadFile(c.commentsReadFile(t))
+	at, _ := time.Parse(time.RFC3339, string(b))
+	return at
+}
+
+// noteCommentsRead keeps at as when crew last read t's PR comments. When it
+// can't, the next tick reads them again.
+func (c *Crew) noteCommentsRead(t Task, at string) {
+	err := os.MkdirAll(c.runsDir(t), 0o755)
+	if err == nil {
+		err = os.WriteFile(c.commentsReadFile(t), []byte(at), 0o644)
+	}
+	if err != nil {
+		c.warn("couldn't note that %s's comments were read: %v", t.ID(), err)
+	}
+}
+
 // feedback pulls the PR comments newer than since, or feedback_since when it's
 // "": the user's become a review round, with note, their words a lead passed
 // on, if any, and collaborators' questions for the user. by is the command
@@ -367,6 +392,9 @@ func (c *Crew) feedback(p *Project, t Task, since, by, note string) ([]Record, e
 		}
 	}
 	_, num := splitLast(pr)
+	// A --since of the caller's may skip comments, so only a read from
+	// feedback_since counts as one that crew tick needn't make.
+	fromLastRead := since == ""
 	if since == "" {
 		since = t.Get("feedback_since")
 	}
@@ -458,6 +486,9 @@ func (c *Crew) feedback(p *Project, t Task, since, by, note string) ([]Record, e
 		round.Comments = append(round.Comments, UserComment{Kind: passedOn, ID: strconv.Itoa(passedOnCount(records) + 1), Text: note})
 	}
 	if !round.Feedback() && no == 0 && len(written) == 0 {
+		if fromLastRead {
+			c.noteCommentsRead(t, stamp)
+		}
 		fmt.Printf("No new review feedback on PR #%s since %s.\n", num, since)
 		return nil, exitQuietly(3)
 	}
@@ -485,6 +516,11 @@ func (c *Crew) feedback(p *Project, t Task, since, by, note string) ([]Record, e
 	t.Set("feedback_since", stamp)
 	t.Touch()
 	c.commit("feedback " + p.Name + "/" + t.ID())
+	// Only now that what it read is recorded: a run that failed before here is
+	// tried again by the next tick.
+	if fromLastRead {
+		c.noteCommentsRead(t, stamp)
+	}
 	if len(asked) > 0 {
 		fmt.Print("For the user (under Open questions):\n" + strings.Join(asked, "\n") + "\n")
 	}
