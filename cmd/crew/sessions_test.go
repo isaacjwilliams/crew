@@ -795,6 +795,264 @@ func TestTheDaemonsCallsAreStoppedAlone(t *testing.T) {
 	}
 }
 
+// A launch waits for the session to take its prompt, up to 30 seconds. A session
+// that shows but is slow to take it counts as started. When none shows, crew says
+// so, and a resume keeps the session it resumed.
+func TestALaunchWaitsUpToThirtySecondsForTheSession(t *testing.T) {
+	const freshSession = "00000001-fake"
+	for name, c := range map[string]struct {
+		fresh   bool
+		claude  func(t *testing.T, f testCrew)
+		waits   time.Duration
+		session string
+		unseen  string // the job crew warns that it can't confirm
+	}{
+		"a resume that takes its prompt at once": {session: "g1-session"},
+		"a resume slow to take its prompt": {
+			claude: func(t *testing.T, f testCrew) { f.fakes.claude.NeverPrompted = true },
+			waits:  30 * time.Second, session: "g1-session"},
+		"a resume that never shows": {
+			claude: func(t *testing.T, f testCrew) { f.fakes.claude.NeverListed = true },
+			waits:  30 * time.Second, session: "g1-session", unseen: "g1-sessi"},
+		// A process shows a session ID of its own until it loads the one it resumes.
+		"a resume that never loads its session": {
+			claude: func(t *testing.T, f testCrew) {
+				f.fakes.claude.Jobs = append(f.fakes.claude.Jobs, fakeJob{ID: "g1-sessi", SessionID: "placeholder"})
+			},
+			waits: 30 * time.Second, session: "g1-session", unseen: "g1-sessi"},
+		"a fresh session that never shows": {
+			fresh:  true,
+			claude: func(t *testing.T, f testCrew) { f.fakes.claude.NeverListed = true },
+			waits:  30 * time.Second, unseen: "00000001"},
+		"a fresh session in place of one with a long transcript": {
+			fresh: true,
+			claude: func(t *testing.T, f testCrew) {
+				if err := appendTranscript("g1-session", f.repo, map[string]any{"type": "summary", "summary": strings.Repeat("long ", 1000)}); err != nil {
+					t.Fatal(err)
+				}
+			},
+			session: freshSession},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			g, start := f.resumableGoalLead(t)
+			if c.claude != nil {
+				c.claude(t, f)
+			}
+
+			l, warnings, err := f.relaunchLead(g, start, c.fresh)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if l.session != c.session {
+				t.Errorf("relaunch gave session %q, want %q", l.session, c.session)
+			}
+			if f.fakes.slept != c.waits {
+				t.Errorf("relaunch waited %v, want %v", f.fakes.slept, c.waits)
+			}
+			var want []string
+			if c.unseen != "" {
+				want = []string{"job " + c.unseen + " hasn't reported its session after 30s, so crew can't confirm it started or record its session; check 'claude agents', then record its session as lead_session in " + g.Path}
+			}
+			if !slices.Equal(warnings, want) {
+				t.Errorf("relaunch warned %q, want %q", warnings, want)
+			}
+		})
+	}
+}
+
+// When claude can't resume the session, crew starts a fresh one instead, and
+// says why. The fresh one is told what it's taking over before what's new.
+func TestAResumeThatFailsBecomesAFreshSession(t *testing.T) {
+	for name, c := range map[string]struct {
+		fails func(f testCrew)
+		says  string
+	}{
+		"claude refuses it": {
+			func(f testCrew) { f.fakes.claude.FailResume = true },
+			"claude said:\nError: session not found"},
+		"its job fails once started": {
+			func(f testCrew) {
+				f.fakes.onRun = func([]string) {
+					f.fakes.change(func() {
+						if j := f.fakes.claude.job("g1-sessi"); j != nil {
+							j.State = "failed"
+						}
+					})
+				}
+			},
+			"claude started job g1-sessi, but it failed straight away (see 'claude agents')"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			g, start := f.resumableGoalLead(t)
+			c.fails(f)
+
+			l, warnings, err := f.relaunchLead(g, start, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if l.mode != "fresh" || l.session != "00000001-fake" {
+				t.Errorf("relaunch gave session %q (%s), want a fresh one", l.session, l.mode)
+			}
+			if got, want := f.lastPrompt(t), "start over\ncarry on"; got != want {
+				t.Errorf("the fresh session was told %q, want %q", got, want)
+			}
+			if want := []string{"couldn't resume session g1-session, so crew tried a fresh one instead; " + c.says}; !slices.Equal(warnings, want) {
+				t.Errorf("relaunch warned %q, want %q", warnings, want)
+			}
+		})
+	}
+}
+
+// Without a session to resume, or a record of what it started with, relaunch
+// starts a fresh one.
+func TestRelaunchStartsFreshWithoutARecordOfTheSession(t *testing.T) {
+	for key, mode := range map[string]string{
+		"lead_session":     "fresh",
+		"lead_fingerprint": "fresh: its instructions or settings changed",
+	} {
+		t.Run(key, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			g, start := f.resumableGoalLead(t)
+			if err := g.Set(key, ""); err != nil {
+				t.Fatal(err)
+			}
+			l, _, err := f.relaunchLead(g, start, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if l.mode != mode || l.session != "00000001-fake" {
+				t.Errorf("relaunch gave session %q (%s), want a fresh one (%s)", l.session, l.mode, mode)
+			}
+		})
+	}
+}
+
+// claude started a session, but crew can't read which. It runs unrecorded, so
+// crew starts no other in its place.
+func TestRelaunchStartsNoOtherSessionBesideOneItCantRecord(t *testing.T) {
+	f := newTestCrew(t, "git")
+	g, start := f.resumableGoalLead(t)
+	f.claudeSays("backgrounded · not/a/job · fake", 0)
+
+	_, _, err := f.relaunchLead(g, start, false)
+	want := "claude started a session but crew can't read its job ID from this output; find it in 'claude agents' and record it with 'crew set':\nbackgrounded · not/a/job · fake"
+	if !errors.As(err, new(unrecordedSession)) || err.Error() != want {
+		t.Errorf("relaunch said %v, want %q", err, want)
+	}
+	if n := len(f.fakes.claude.Launches); n != 1 {
+		t.Errorf("crew launched %d sessions, want 1", n)
+	}
+}
+
+// A session opened again just before the resume reaches it makes Claude Code
+// start a copy. crew passes on Claude Code's note, says the copy is the one it
+// will resume, and records it.
+func TestAResumeThatStartsACopyGoesOnWithTheCopy(t *testing.T) {
+	f := newTestCrew(t, "git")
+	g, start := f.resumableGoalLead(t)
+	note := "note: session g1-session is already running in the background, so this started a copy"
+	f.claudeSays(note+"\nbackgrounded · c0b1e5a7 · fake", 0)
+	f.fakes.claude.Jobs = append(f.fakes.claude.Jobs, fakeJob{ID: "c0b1e5a7", State: "working", Status: "busy", SessionID: "c0b1e5a7-copy", Open: true})
+
+	l, warnings, err := f.relaunchLead(g, start, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.job != "c0b1e5a7" || l.session != "c0b1e5a7-copy" {
+		t.Errorf("relaunch gave job %q, session %q, want the copy's", l.job, l.session)
+	}
+	want := []string{"claude says: " + note, "claude started a copy of session g1-session as c0b1e5a7-copy; later followups resume the copy"}
+	if !slices.Equal(warnings, want) {
+		t.Errorf("relaunch warned %q, want %q", warnings, want)
+	}
+}
+
+// Someone can have the session open under another job than the one the goal
+// records. While that one is mid-turn, crew neither stops it nor starts anything.
+func TestRelaunchLeavesASessionMidTurnUnderAnotherJob(t *testing.T) {
+	for clash, fresh := range map[string]bool{
+		"resuming its session now would start a copy of it": false,
+		"a fresh session started now would work beside it":  true,
+	} {
+		t.Run(clash, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			g, start := f.resumableGoalLead(t)
+			f.fakes.claude.Jobs = append(f.fakes.claude.Jobs, fakeJob{ID: "g2", State: "working", Status: "busy", SessionID: "g1-session", Open: true})
+
+			_, _, err := f.relaunchLead(g, start, fresh)
+			if want := "job g2 is still running, so crew sent it nothing: " + clash + ". Stop it in claude agents, then try again"; err == nil || err.Error() != want {
+				t.Errorf("relaunch said %v, want %q", err, want)
+			}
+			f.sessionsLeftAlone(t)
+		})
+	}
+}
+
+// A resume takes no --mcp-config, so the file the session started with must hold
+// the project's servers as they are now.
+func TestAResumeFindsTheProjectsMCPServersAsTheyAreNow(t *testing.T) {
+	f := newTestCrew(t, "git")
+	g, start := f.resumableGoalLead(t)
+	writeFile(t, f.Crew, `{"mcpServers": {"wiki": {"type": "http", "url": "https://wiki.example/mcp"}}}`, "projects", "p", "mcp.json")
+
+	if l, _, err := f.relaunchLead(g, start, false); err != nil || l.mode != "resume" {
+		t.Fatalf("relaunch ended in %q, %v, want a resume", l.mode, err)
+	}
+	b, err := os.ReadFile(f.path("projects", "p", "mcp.local.json"))
+	if err != nil || !strings.Contains(string(b), `"p_wiki"`) {
+		t.Errorf("the session's MCP config is %q, %v, want p_wiki in it", b, err)
+	}
+}
+
+// A fresh session takes the job it replaces out of agent view, unless someone has
+// started a turn there since.
+func TestAFreshSessionTakesTheJobItReplacesOutOfAgentView(t *testing.T) {
+	for name, c := range map[string]struct {
+		meanwhile func(t *testing.T, f testCrew)
+		stays     bool
+		warns     []string
+	}{
+		"idle": {},
+		"in use again": {
+			meanwhile: func(t *testing.T, f testCrew) {
+				f.whileRuns([]string{"claude", "--name"}, func() {
+					f.fakes.change(func() {
+						j := f.fakes.claude.job("g1")
+						j.State, j.Status, j.Open = "working", "busy", true
+					})
+				})
+			},
+			stays: true},
+		"claude can't remove it": {
+			meanwhile: func(t *testing.T, f testCrew) {
+				shorten(t, &daemonLimit, 50*time.Millisecond)
+				f.fakes.hang("claude", "rm")
+			},
+			stays: true, warns: []string{"couldn't remove job g1 from agent view; delete it in claude agents"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			g, start := f.resumableGoalLead(t)
+			if c.meanwhile != nil {
+				c.meanwhile(t, f)
+			}
+
+			_, warnings, err := f.relaunchLead(g, start, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stays := f.fakes.claude.job("g1") != nil; stays != c.stays {
+				t.Errorf("the job it replaced is in agent view: %v, want %v", stays, c.stays)
+			}
+			if !slices.Equal(warnings, c.warns) {
+				t.Errorf("relaunch warned %q, want %q", warnings, c.warns)
+			}
+		})
+	}
+}
+
 // When claude agents fails once a fresh session has started, crew can't see the
 // session, nor tell whether someone is using the job it replaces: it leaves
 // that job in agent view, warning of both.
