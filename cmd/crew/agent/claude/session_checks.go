@@ -127,14 +127,16 @@ func triesOf(events []agent.Event, wanted func(agent.ToolCall) bool) []agent.Too
 }
 
 // longestInstructions is the size of the instructions wholeStart gives its
-// calls, in bytes: a little more than the longest of the projects crew runs
-// (32,500 in December 2026).
-const longestInstructions = 33_000
+// calls, in bytes. From 40,000 characters Claude Code warns that a file of them
+// is too large (https://code.claude.com/docs/en/memory, December 2026), so a
+// repo's should be no longer. The check shows nothing of longer ones.
+const longestInstructions = 40_000
 
-// wholeStart checks that a call starts with its repo's instructions, in each
-// form a repo may have them, and with what a SessionStart hook prints, which is
-// how crew gives a session its project's memory. Each has a word at its start
-// and one at its end, and the call has no tool to look for them with.
+// wholeStart checks that a call starts with its repo's instructions, whether its
+// CLAUDE.md or its AGENTS.md holds them, and with what a SessionStart hook
+// prints, which is how crew gives a session its project's memory. Each has a
+// word at its start and one at its end, and the call has no tool to look for
+// them with.
 func wholeStart() Check {
 	const (
 		instructionsStart, instructionsEnd = "HERON", "MAGPIE"
@@ -165,6 +167,7 @@ func wholeStart() Check {
 			{"a CLAUDE.md that links to AGENTS.md", func() error {
 				return errors.Join(write(agentsMD, instructions), os.Symlink("AGENTS.md", claudeMD))
 			}},
+			{"only an AGENTS.md", func() error { return write(agentsMD, instructions) }},
 		} {
 			if err := errors.Join(os.RemoveAll(claudeMD), os.RemoveAll(agentsMD)); err != nil {
 				return err
