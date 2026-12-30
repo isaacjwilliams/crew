@@ -204,7 +204,7 @@ Each entry says what is wrong, where in the code it shows, what it costs, the ru
 
 **Where.**
 
-- `config/worker-settings.json` and `lead/.claude/settings.json` (which goal leads share) allow `Bash(crew *)`. The binary has one role check, `inWorkerOrGoalLead()` (`sessions.go`), and it decides only whether to record news. `ARCHITECTURE.md` says "crew can't tell a lead from a worker".
+- `config/worker-settings.json` and `lead/.claude/settings.json` (which goal leads share) allow `Bash(crew *)`. The binary has one role check, `inWorkerOrGoalLead()` (`sessions.go`), and it decides only whether to record news.
 - `checkTaskSet` (`cmd_ledger.go`) refuses `status done` and `status pr-open` and nothing else a caller shouldn't set. A worker can run `crew set <task> auto_review no` or `risk low`, `crew ready`, or `crew dispatch` on any task. Automated review's gate reads the `### Automated review N` headings the worker writes (`ledger.go`).
 - The guard (`guard.go`) special-cases only `memory.md`, `mcp.json`, `mcp.local.json`, `ledger-format` and `*.records.jsonl` under `projects/`. #119 added the last two. Every other file there, `project.env` and `worker-settings.json` among them, is open to every role. `worker-settings.json` is merged into every later worker's settings, and `WORKER_PERMISSION_MODE` from `project.env` is passed to `--permission-mode`. Not measured: whether any later value is validated; none was found.
 - `config/worker-settings.json` allows `git push --force-with-lease *` and `--force-with-lease=*`, so it applies to any ref. Only `git push --force *` and `-f *` are denied. `implementer.md` and SETUP.md say the lease must name the commit it expects, and allow rules skip the classifier that would check that.
@@ -216,7 +216,7 @@ Each entry says what is wrong, where in the code it shows, what it costs, the ru
 
 **The rule.** crew knows which role is calling, and a role can't clear its own gates; the guard and allow lists admit only what the docs say each role may do.
 
-**Settled by** two items. Item 8 is the configuration half and needs no role: the two files, the force-push rules and `crew evidence`'s inputs. Item 15 is the authority half: it needs crew to know the role, which touches `checkTaskSet`. Item 15 changes a claim `ARCHITECTURE.md` makes ("crew can't tell a lead from a worker"), and updates it.
+**Settled by** two items. Item 8 is the configuration half and needs no role: the two files, the force-push rules and `crew evidence`'s inputs. Item 15 is the authority half: it needs crew to know the role, which touches `checkTaskSet`.
 
 ### 5. The host lease is to be replaced, not repaired
 
@@ -417,7 +417,6 @@ The items below are against a rule that `CLAUDE.md` or `ARCHITECTURE.md` states 
 | 12 (finding 5) | `ARCHITECTURE.md`, design principle 8: "One machine runs the crew at a time. The home's `host` file names it, and a git push claims it, so two machines can't both believe they hold it." `CLAUDE.md` lists it among the principles the README's pitch rests on. | Some tasks or steps run on one machine and some on another. The user asked for this, in their own words: "we need a multi-machine set-up". |
 | 9 (finding 5) | `README.md`: "You talk to a **lead**, at a terminal or from the Claude app on your phone." | The phone lead (`crew serve`, `cmd_host.go`) goes, and the README, SETUP.md and the Agreements rows for it change. |
 | 19 (finding 12) | `CLAUDE.md`: "Read `ARCHITECTURE.md` before any structural change." This file's opening says the same. | A change reads a short part, the design principles, and finds the flows and agreements it touches without reading the rest. |
-| 15 (finding 4) | `ARCHITECTURE.md`: "crew can't tell a lead from a worker". | crew knows the caller's role. |
 
 The seam (item 22) and the status table (item 14) have to fit "Don't add other Go modules" and "Front matter stays flat `key: value`". They don't need to change them.
 
