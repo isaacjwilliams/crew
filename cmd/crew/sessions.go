@@ -242,7 +242,7 @@ func (c *Crew) background(path string) backgroundWork {
 }
 
 // readBackground is what the session's transcript at path says its turn waits
-// on in the background: as much as it can say, when reading the transcript fails.
+// on in the background. It names nothing when reading the transcript fails.
 func readBackground(path string) (backgroundWork, error) {
 	log, err := scanBackground(path)
 	return log.work(), err
