@@ -88,6 +88,7 @@ func TestEachThingLeftOnFailsTheLoadsCheckUnlessItsKept(t *testing.T) {
 	}{
 		{"a personal skill", skills, `"crew-own",`, "crew-own", "the skill crew-own"},
 		{"a synced skill", skills, `"anthropic-skills:crew-synced",`, "crew-synced", "the skill crew-synced"},
+		{"a synced skill with the name of a shipped one", skills, `"anthropic-skills:verify",`, "verify", "the skill verify"},
 		{"a skill crew didn't find", skills, `"crew-unknown",`, "crew-unknown", "the skill crew-unknown"},
 		{"a plugin", plugins, `{"name":"crew-plugin","path":"/p","source":"crew-plugin@crew-market"},`, "crew-plugin@crew-market", "the plugin crew-plugin"},
 		{"a plugin, kept by its name", plugins, `{"name":"crew-plugin","path":"/p","source":"crew-plugin@crew-market"},`, "crew-plugin", "the plugin crew-plugin"},

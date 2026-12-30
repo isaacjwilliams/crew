@@ -147,13 +147,26 @@ func TestDoctorsCheckOfWhatWorkersLoadPassesWhatTheirProjectKeeps(t *testing.T) 
 	const loads = `"skills":["new-in-claude-code","anthropic-skills:docx","codex-review","simplify"],` +
 		`"plugins":[{"name":"stripe","source":"stripe@claude-plugins-official"}],` +
 		`"mcp_servers":[{"name":"chrome-devtools"},{"name":"claude.ai Gmail"}]`
-	for name, tc := range map[string]struct{ keepLoaded, workerSettings, want string }{
+	for name, tc := range map[string]struct {
+		keepLoaded, workerSettings string
+		repo                       map[string]string // files, by their paths
+		want                       string
+	}{
 		"it keeps nothing": {want: "the call loaded what should be off: the plugin stripe, the skill docx, the skill codex-review, the MCP server chrome-devtools, the claude.ai connectors"},
 		"KEEP_LOADED":      {keepLoaded: "docx codex-review stripe chrome-devtools claude.ai"},
 		"its worker-settings.json turns things on": {
 			keepLoaded: "chrome-devtools", // no setting turns a server on
 			workerSettings: `{"skillOverrides":{"docx":"on","codex-review":"name-only"},
 				"enabledPlugins":{"stripe@claude-plugins-official":true},"disableClaudeAiConnectors":false}`,
+		},
+		"its repo has its own of the same names": {
+			keepLoaded: "claude.ai", // a repo has no connectors
+			repo: map[string]string{
+				".claude/skills/docx/SKILL.md":         "",
+				".claude/skills/codex-review/SKILL.md": "",
+				".claude/settings.json":                `{"enabledPlugins":{"stripe@claude-plugins-official":true}}`,
+				".mcp.json":                            `{"mcpServers":{"chrome-devtools":{}}}`,
+			},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -162,6 +175,9 @@ func TestDoctorsCheckOfWhatWorkersLoadPassesWhatTheirProjectKeeps(t *testing.T) 
 			f.setting(t, `KEEP_LOADED="`+tc.keepLoaded+`"`)
 			if tc.workerSettings != "" {
 				writeFile(t, f.Crew, tc.workerSettings, "projects", "p", "worker-settings.json")
+			}
+			for path, body := range tc.repo {
+				writeFile(t, &Crew{Home: f.repo}, body, path)
 			}
 			err := loadsCheckOf(t, f, t.TempDir(), loads)
 			if tc.want == "" && err != nil || tc.want != "" && (err == nil || err.Error() != tc.want) {
