@@ -152,8 +152,7 @@ func TestAMergedTaskDoesntFollowItsParent(t *testing.T) {
 }
 
 // Only the task's records say what was sent: the last restack or retarget isn't
-// sent again, whatever came of it, and any other is. restack_sent and
-// retarget_sent, which crew restack keeps, say nothing to the driver.
+// sent again, whatever came of it, and any other is.
 func TestATaskWithTheUserIsSentToATargetOnce(t *testing.T) {
 	restackDue := func(t *testing.T, f testCrew, _ Task) worker.Step {
 		parentGetsCommits(t, f)
@@ -174,12 +173,10 @@ func TestATaskWithTheUserIsSentToATargetOnce(t *testing.T) {
 		"a retarget, with a restack since": {retargetDue, func(due worker.Step) []worker.Step {
 			return []worker.Step{due, worker.Restacking{Target: "1234567"}}
 		}, []string{"BaseChanged", "Retargeted", moveHandedOver}},
-		"only front matter": {restackDue, func(worker.Step) []worker.Step { return nil }, []string{"ParentMoved", "Clean", moveHandedOver}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, _ := handedOverOnAParent(t)
 			due := c.due(t, f, task)
-			f.set(t, task, "restack_sent", gitRepo{t, f.origin}.git("rev-parse", parentBranch), "retarget_sent", parentBranch)
 			for _, s := range c.sent(due) {
 				f.enter(t, task, s)
 			}
