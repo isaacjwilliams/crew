@@ -28,6 +28,25 @@ func (f testCrew) goalTask(t *testing.T) (Goal, Task) {
 	return g, f.task(t, "goal: 001-g")
 }
 
+// resumableGoalLead makes goal 001-g with an idle goal lead, g1, that a relaunch
+// resumes: the launcher it returns is the one that started it.
+func (f testCrew) resumableGoalLead(t *testing.T) (Goal, launcher) {
+	t.Helper()
+	g := f.goalLed(t, "001-g", GoalRunning, fakeJob{ID: "g1", State: "idle", SessionID: "g1-session"})
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start, err := f.launchGoalLead(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Set("lead_fingerprint", start.fingerprint); err != nil {
+		t.Fatal(err)
+	}
+	return g, start
+}
+
 // opened opens a question on the task, as crew ask, crew feedback, crew ci-fix
 // or crew nudge would, and returns its ID.
 func opened(t *testing.T, task Task, q Question) string {

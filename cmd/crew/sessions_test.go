@@ -711,6 +711,14 @@ func TestTheCommandThatFinishesARestackNamesItsOwnProjectsTask(t *testing.T) {
 	}
 }
 
+// relaunchLead resumes the goal lead of g, or starts it fresh, as crew goal
+// followup does, and returns what crew warned of too.
+func (f testCrew) relaunchLead(g Goal, start launcher, fresh bool) (launch, []string, error) {
+	return runInProcess(f.Crew, func(op *Crew) (launch, error) {
+		return op.relaunch(start, g.Doc, f.repo, "carry on", "start over", fresh)
+	})
+}
+
 // When claude agents can't list the sessions, crew can't tell whether the
 // session it would resume, or start afresh beside, still has its process open,
 // so it starts nothing. Nor does it take that for a resume that failed, and
@@ -720,21 +728,11 @@ func TestRelaunchStartsNothingWhileClaudeCantListTheSessions(t *testing.T) {
 		for name, fresh := range map[string]bool{"a resume": false, "a fresh session": true} {
 			t.Run(b.name+", "+name, func(t *testing.T) {
 				f := newTestCrew(t, "git")
-				f.workers("done", false)
-				task := f.task(t)
-				f.resumable(t, task)
-				p, err := f.loadProject("p")
-				if err != nil {
-					t.Fatal(err)
-				}
-				start, err := f.launchWorker(p, task.Model(), task.Effort())
-				if err != nil {
-					t.Fatal(err)
-				}
+				g, start := f.resumableGoalLead(t)
 				b.breaks(f.fakes)
 
-				_, err = f.relaunch(start, task.Doc, f.worktree(), "carry on", "start over", fresh)
-				if want := "crew sent session w1-session nothing, since it can't tell whether its process is still open: " + b.says; err == nil || err.Error() != want {
+				_, _, err := f.relaunchLead(g, start, fresh)
+				if want := "crew sent session g1-session nothing, since it can't tell whether its process is still open: " + b.says; err == nil || err.Error() != want {
 					t.Errorf("relaunch said %v, want %q", err, want)
 				}
 				f.sessionsLeftAlone(t)
@@ -748,23 +746,13 @@ func TestRelaunchStartsNothingWhileClaudeCantListTheSessions(t *testing.T) {
 // relaunch starts no fresh one in its place: one launch in all.
 func TestRelaunchStartsNoOtherSessionAfterALaunchThatNeverReturns(t *testing.T) {
 	f := newTestCrew(t, "git")
-	f.workers("done", false)
-	task := f.task(t)
-	f.resumable(t, task)
-	p, err := f.loadProject("p")
-	if err != nil {
-		t.Fatal(err)
-	}
-	start, err := f.launchWorker(p, task.Model(), task.Effort())
-	if err != nil {
-		t.Fatal(err)
-	}
+	g, start := f.resumableGoalLead(t)
 	shorten(t, &launchLimit, 50*time.Millisecond)
 	f.fakes.hang("claude", "--resume")
 
 	said := watchTerminal(t)
 	began := time.Now()
-	_, err = f.relaunch(start, task.Doc, f.worktree(), "carry on", "start over", false)
+	_, err := f.relaunch(start, g.Doc, f.repo, "carry on", "start over", false)
 	finishedNear(t, time.Since(began), launchLimit)
 	out := said()
 	t.Logf("relaunch said:\n%s%v", out, err)
@@ -772,7 +760,7 @@ func TestRelaunchStartsNoOtherSessionAfterALaunchThatNeverReturns(t *testing.T) 
 	if !errors.As(err, new(unrecordedSession)) || err.Error() != want {
 		t.Errorf("relaunch said %v, want %q", err, want)
 	}
-	if !strings.Contains(out, "crew: stopped 'claude --resume w1-session --bg") {
+	if !strings.Contains(out, "crew: stopped 'claude --resume g1-session --bg") {
 		t.Errorf("relaunch said\n%s\nwant it to name the launch it stopped", out)
 	}
 	launches := 0
@@ -795,24 +783,13 @@ func TestTheDaemonsCallsAreStoppedAlone(t *testing.T) {
 	for _, call := range [][]string{{"claude", "agents"}, {"claude", "stop"}, {"claude", "--name"}, {"claude", "rm"}} {
 		t.Run(strings.Join(call, " "), func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			f.fakes.claude.Jobs = []fakeJob{{ID: "w1", State: "idle", SessionID: "w1-session", Open: true}}
-			task := f.task(t)
-			f.resumable(t, task)
-			p, err := f.loadProject("p")
-			if err != nil {
-				t.Fatal(err)
-			}
-			start, err := f.launchWorker(p, task.Model(), task.Effort())
-			if err != nil {
-				t.Fatal(err)
-			}
+			g, start := f.resumableGoalLead(t)
+			f.fakes.claude.job("g1").Open = true
 			shorten(t, &daemonLimit, 50*time.Millisecond)
 			shorten(t, &launchLimit, 50*time.Millisecond)
 			f.fakes.hang(call...)
 
-			runInProcess(f.Crew, func(op *Crew) (launch, error) {
-				return op.relaunch(start, task.Doc, f.worktree(), "carry on", "start over", true)
-			})
+			f.relaunchLead(g, start, true)
 			f.fakes.leftWhatTheyStarted(t)
 		})
 	}
@@ -823,35 +800,24 @@ func TestTheDaemonsCallsAreStoppedAlone(t *testing.T) {
 // that job in agent view, warning of both.
 func TestAFreshSessionLeavesTheJobItReplacesWhileClaudeCantListTheSessions(t *testing.T) {
 	f := newTestCrew(t, "git")
-	f.workers("done", false)
-	task := f.task(t)
-	p, err := f.loadProject("p")
-	if err != nil {
-		t.Fatal(err)
-	}
-	start, err := f.launchWorker(p, task.Model(), task.Effort())
-	if err != nil {
-		t.Fatal(err)
-	}
+	g, start := f.resumableGoalLead(t)
 	f.fakes.claude.LaunchBreaksListing = true
 
-	l, warnings, err := runInProcess(f.Crew, func(op *Crew) (launch, error) {
-		return op.relaunch(start, task.Doc, f.worktree(), "carry on", "start over", true)
-	})
+	l, warnings, err := f.relaunchLead(g, start, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	failing := brokenListings[0].says
 	want := []string{
 		"crew couldn't see job " + l.job + " while it waited for it to start: " + failing,
-		"job " + l.job + " hasn't reported its session after 30s, so crew can't confirm it started or record its session; check 'claude agents', then record its session as worker_session in " + task.Path,
-		"job w1, which job " + l.job + " replaces, stays in agent view, since crew can't tell whether someone is using it: " + failing,
+		"job " + l.job + " hasn't reported its session after 30s, so crew can't confirm it started or record its session; check 'claude agents', then record its session as lead_session in " + g.Path,
+		"job g1, which job " + l.job + " replaces, stays in agent view, since crew can't tell whether someone is using it: " + failing,
 	}
 	if !slices.Equal(warnings, want) {
 		t.Errorf("relaunch warned %q, want %q", warnings, want)
 	}
 	for _, cmd := range f.fakes.ran {
-		if cmd == "claude stop w1" || cmd == "claude rm w1" {
+		if cmd == "claude stop g1" || cmd == "claude rm g1" {
 			t.Errorf("crew ran %s", cmd)
 		}
 	}
