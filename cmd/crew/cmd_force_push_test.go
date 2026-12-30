@@ -43,6 +43,18 @@ func TestForcePushMovesTheTasksBranchWithALease(t *testing.T) {
 	}
 }
 
+// crew force-push says when it couldn't reach origin, which isn't origin refusing the push.
+func TestForcePushSaysWhenOriginIsOutOfReach(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.task(t)
+	seen := gitRepo{t, f.worktree()}.git("rev-parse", "origin/"+testBranch)
+	f.goAway(t)
+	want := "crew couldn't push " + testBranch + ": origin is out of reach; see above for why"
+	if err := cmdForcePush(f.Crew, []string{testTask, seen}); err == nil || err.Error() != want {
+		t.Errorf("a push with origin away = %v; want %q", err, want)
+	}
+}
+
 // crew force-push pushes a branch origin doesn't have yet when it's given no
 // SHA, as git's empty lease says.
 func TestForcePushWithoutASHAPushesANewBranch(t *testing.T) {

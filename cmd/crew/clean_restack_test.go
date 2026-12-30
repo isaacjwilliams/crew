@@ -1945,8 +1945,7 @@ func TestACutShortRestackLeavesATaskOnItsNewBranch(t *testing.T) {
 	}
 }
 
-// crew restack --finish leaves a restack it can't finish open, for the next one, and
-// writes nothing in the task's file.
+// crew restack --finish leaves a restack it can't finish open, for the next one.
 func TestARestackThatCantBeFinishedStaysOpen(t *testing.T) {
 	for name, c := range map[string]struct {
 		stop int // of restackStops
@@ -1960,22 +1959,21 @@ func TestARestackThatCantBeFinishedStaysOpen(t *testing.T) {
 		"the base can't be recorded": {3, func(t *testing.T, _ gitRepo, onto string) {
 			failWrites(t, "base_sha: "+onto)
 		}, "no space left on device"},
+		"its end can't be recorded": {3, func(t *testing.T, _ gitRepo, _ string) {
+			failWrites(t, "restack_ended")
+		}, "couldn't record how " + testTask + "'s restack ended (no space left on device)"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, _ := handedOverOnAParent(t)
 			onto, base := parentMoves[1].move(t, f)
 			f.stoppedRestack(t, task, onto, base, restackStops[c.stop].stop)
 			c.but(t, gitRepo{t, f.worktree()}, onto)
-			before := contents(t, task.Doc)
 
 			if err := f.restackFinish(); err == nil || !strings.Contains(err.Error(), c.says) {
 				t.Errorf("restack --finish = %v, want %q in it", err, c.says)
 			}
-			if after := contents(t, task.Doc); after != before {
-				t.Errorf("the task file is now\n%s\nwant it left as\n%s", after, before)
-			}
-			if !task.restacking() {
-				t.Error("the restack isn't open")
+			if !task.restacking() || strings.Contains(contents(t, task.Doc), "gave it up") {
+				t.Error("crew gave the restack up, want it left open")
 			}
 		})
 	}

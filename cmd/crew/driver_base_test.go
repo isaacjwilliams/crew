@@ -992,6 +992,30 @@ func TestBaseCheckKeepsTheWorktreeToItself(t *testing.T) {
 	}
 }
 
+// While another crew command works in the task's worktree, the driver moves nothing
+// there and starts no call.
+func TestBaseCheckWaitsWhileAnotherCrewCommandWorksInTheWorktree(t *testing.T) {
+	f, task := baseCheckedTask(t, true)
+	parentGetsCommits(t, f)
+	f.enter(t, task, worker.Observing{})
+	before := f.branchState(t)
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := f.worktreeLock(p, task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+
+	starts, err := f.whereCallsStart(t, task)
+	if exitCode(err) != exitNotYet || len(starts) != 0 {
+		t.Errorf("the driver started %d call(s), and says %v; want none, and that it has to wait", len(starts), err)
+	}
+	f.wantUntouched(t, task, before)
+}
+
 // parentGetsCommits, parentSquashMerged and parentRebased are parentMoves'
 // moves, for a test that doesn't need where they lead.
 func parentGetsCommits(t *testing.T, f testCrew)  { parentMoves[0].move(t, f) }
