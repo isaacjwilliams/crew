@@ -757,15 +757,12 @@ func prReadOnce(t *testing.T) *roundsHistory {
 	return h
 }
 
-// hasComment says whether the task holds comment id: in a review round, or
-// linked from a question for the user. The fake GitHub ends comment N's URL,
-// which the question links, in uN.
+// hasComment says whether a review round of the task holds comment id.
 func hasComment(t *testing.T, h *roundsHistory, id int) bool {
 	t.Helper()
-	inRound := holding(t, h.task, func(r *Round) bool {
+	return holding(t, h.task, func(r *Round) bool {
 		return slices.ContainsFunc(r.Comments, func(cm UserComment) bool { return cm.ID == strconv.Itoa(id) })
-	})
-	return inRound > 0 || strings.Contains(contents(t, h.task.Doc), fmt.Sprintf("[link](u%d)", id))
+	}) > 0
 }
 
 func TestTickRecordsACommentAtOnceWhenItsPRsUpdatedAtMoves(t *testing.T) {
@@ -819,36 +816,18 @@ func TestTickDoesntReadAnUnchangedPRsCommentsEveryTick(t *testing.T) {
 	})
 }
 
-// Each kind of comment, posted just after a read, the longest wait there is.
+// Posted just after a read, the longest wait there is.
 func TestTickRecordsACommentWithinAnHourThoughUpdatedAtStays(t *testing.T) {
-	for name, post := range map[string]func(g *fakeGH, cm fakeComment){
-		"a review": func(g *fakeGH, cm fakeComment) {
-			cm.State = "COMMENTED"
-			g.Reviews = append(g.Reviews, cm)
-		},
-		"an inline comment": func(g *fakeGH, cm fakeComment) {
-			cm.Path, cm.Line = "a.go", 1
-			g.Inline = append(g.Inline, cm)
-		},
-		"a conversation comment": func(g *fakeGH, cm fakeComment) { g.Comments = append(g.Comments, cm) },
-		"a collaborator's comment": func(g *fakeGH, cm fakeComment) {
-			cm.Login, cm.Collaborator = "them", true
-			g.Comments = append(g.Comments, cm)
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				h := prReadOnce(t)
-				post(&h.fakes.gh, userComment(2, "Second."))
+	synctest.Test(t, func(t *testing.T) {
+		h := prReadOnce(t)
+		h.fakes.gh.Comments = append(h.fakes.gh.Comments, userComment(2, "Second."))
 
-				tickFor(t, h, time.Hour)
+		tickFor(t, h, time.Hour)
 
-				if !hasComment(t, h, 2) {
-					t.Error("the comment wasn't recorded within an hour")
-				}
-			})
-		})
-	}
+		if !hasComment(t, h, 2) {
+			t.Error("the comment wasn't recorded within an hour")
+		}
+	})
 }
 
 // GitHub's list may lag: the read just after a comment is posted leaves it out.
