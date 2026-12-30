@@ -1061,9 +1061,8 @@ func TestACutShortRestackThatOriginHasIsFinishedFromOrigin(t *testing.T) {
 	}
 }
 
-// A restack stopped before the branch here moved was never pushed, so crew restack
-// --finish gives it up without waiting for origin: the branch and the task's base stay
-// where they were.
+// crew restack --finish gives up a restack whose rebase is on no branch, even when
+// origin can't be reached. The branch and the task's base stay where they were.
 func TestACutShortRestackThatWasNeverPushedDoesntWaitForOrigin(t *testing.T) {
 	f, task, _ := handedOverOnAParent(t)
 	onto, base := parentMoves[0].move(t, f)

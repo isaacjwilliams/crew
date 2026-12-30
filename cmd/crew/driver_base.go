@@ -586,7 +586,6 @@ func (d driver) retargetToBase(p *Project, placement branchPlacement) error {
 // retargetAndRecord points t's PR at base, and records it as pr_base, since that's
 // GitHub's base now. When gh fails, it records nothing, and refused is what gh
 // said. It also records nothing when the task's status or PR changed meanwhile.
-// Which statuses a task may be retargeted in is the caller's to say.
 //
 // Call it with the ledger lock held. It lets go of the lock while GitHub
 // answers, and returns holding it again, unless err says it couldn't take it
