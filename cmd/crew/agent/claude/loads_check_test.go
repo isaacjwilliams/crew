@@ -50,11 +50,19 @@ func madeUpSetup(t *testing.T) {
 // settings do (leanSettings).
 const turnedOff = `{"disableAllHooks":true,"autoMemoryEnabled":false,"enabledPlugins":{"crew-plugin@crew-market":false},"skillOverrides":{"crew-own":"off","crew-synced":"off"},"deniedMcpServers":[{"serverName":"crew-server"}],"disableClaudeAiConnectors":true}`
 
+// keptNames keeps what it names, of any kind, and the connectors as "connectors".
+type keptNames []string
+
+func (k keptNames) KeepsPlugin(id string) bool   { return slices.Contains(k, id) }
+func (k keptNames) KeepsSkill(name string) bool  { return slices.Contains(k, name) }
+func (k keptNames) KeepsServer(name string) bool { return slices.Contains(k, name) }
+func (k keptNames) KeepsConnectors() bool        { return slices.Contains(k, "connectors") }
+
 // loadsCase is the check for a user with the skills yours whose worker keeps
 // keep, on the recording of a call with madeUpSetup turned off.
 func loadsCase(yours []string, keep ...string) checkCase {
 	check := claude.LoadsOnlyWhatsKept(claude.Options{Unsaved: true, Settings: turnedOff},
-		yours, func(name string) bool { return slices.Contains(keep, name) })
+		yours, keptNames(keep))
 	return checkCase{dir: loadsRecordings, check: check, limit: checkReplayLimit}
 }
 
@@ -91,11 +99,10 @@ func TestEachThingLeftOnFailsTheLoadsCheckUnlessItsKept(t *testing.T) {
 		{"a synced skill with the name of a shipped one", skills, `"anthropic-skills:verify",`, "verify", "the skill verify"},
 		{"a skill crew didn't find", skills, `"crew-unknown",`, "crew-unknown", "the skill crew-unknown"},
 		{"a plugin", plugins, `{"name":"crew-plugin","path":"/p","source":"crew-plugin@crew-market"},`, "crew-plugin@crew-market", "the plugin crew-plugin"},
-		{"a plugin, kept by its name", plugins, `{"name":"crew-plugin","path":"/p","source":"crew-plugin@crew-market"},`, "crew-plugin", "the plugin crew-plugin"},
 		{"a skill with the name of a plugin", skills, `"cc-plugin-verbs",`, "cc-plugin-verbs", "the skill cc-plugin-verbs"},
 		{"an MCP server", servers, `{"name":"crew-server","status":"pending"}`, "crew-server", "the MCP server crew-server"},
 		{"a plugin's server", servers, `{"name":"plugin:crew-plugin:plugin-server","status":"connected"}`, "plugin:crew-plugin:plugin-server", "the MCP server plugin:crew-plugin:plugin-server"},
-		{"the connectors", servers, `{"name":"claude.ai Gmail","status":"connected"},{"name":"claude.ai Drive","status":"connected"}`, "claude.ai", "the claude.ai connectors"},
+		{"the connectors", servers, `{"name":"claude.ai Gmail","status":"connected"},{"name":"claude.ai Drive","status":"connected"}`, "connectors", "the claude.ai connectors"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			yours := []string{"crew-own", "crew-synced"}

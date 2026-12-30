@@ -85,10 +85,8 @@ func (c *Crew) loadsCheck(p *Project) (claudecode.Check, error) {
 	settings := parsed.(*object)
 	settings.set("disableAllHooks", true)
 	settings.set("autoMemoryEnabled", false)
-	keep := c.keepLoaded(p)
-	keeps := func(name string) bool { return keep.workerKeeps(settings, name) }
 	options := claudecode.Options{Settings: encodeJSON(settings, false), Unsaved: true}
-	return claudecode.LoadsOnlyWhatsKept(options, readYourSetup().skills, keeps), nil
+	return claudecode.LoadsOnlyWhatsKept(options, readYourSetup().skills, workerKeeps{c.keepLoaded(p), settings}), nil
 }
 
 // starterCommand is the command for the process that starts a call for the

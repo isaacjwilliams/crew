@@ -58,7 +58,7 @@ var bundledSkills = map[string][]string{
 
 // connectorsKeep is the KEEP_LOADED name that keeps the claude.ai connectors.
 // crew can only turn them off all together: it has no list of them.
-const connectorsKeep = claudecode.ConnectorsKeep
+const connectorsKeep = "claude.ai"
 
 // launchSettings are the settings a session starts with, as JSON.
 type launchSettings struct {
@@ -96,12 +96,43 @@ func (k keepList) keepsSkill(role, name string) bool {
 	return k.has(name) || slices.Contains(bundledSkills[name], role)
 }
 
-// workerKeeps is whether a worker started with settings keeps what name names of
-// yours: a skill, a plugin, an MCP server or the connectors (connectorsKeep).
-// It keeps what a worker's session isn't told to turn off (turnOffUnused), and
-// what settings turn on.
-func (k keepList) workerKeeps(settings *object, name string) bool {
-	return k.keepsSkill("implementer", name) || turnsOn(settings, name)
+// keepsPlugin is whether a session keeps the plugin id, name@marketplace: k
+// names it by its id or by its name.
+func (k keepList) keepsPlugin(id string) bool {
+	name, _, _ := strings.Cut(id, "@")
+	return k.has(id) || k.has(name)
+}
+
+// workerKeeps is what a worker's session keeps of yours (claudecode.Kept): what
+// crew doesn't turn off for keep (turnOffUnused), and what settings turn on.
+// crew's own settings only turn things off, so what's on there is from the
+// project's worker-settings.json. No setting turns a server on.
+type workerKeeps struct {
+	keep     keepList
+	settings *object
+}
+
+func (w workerKeeps) KeepsPlugin(id string) bool {
+	plugins, ok := w.settings.vals["enabledPlugins"].(*object)
+	return w.keep.keepsPlugin(id) || ok && plugins.vals[id] == true
+}
+
+func (w workerKeeps) KeepsSkill(name string) bool {
+	if w.keep.keepsSkill("implementer", name) {
+		return true
+	}
+	skills, ok := w.settings.vals["skillOverrides"].(*object)
+	if !ok {
+		return false
+	}
+	override, listed := skills.get(name)
+	return listed && override != "off"
+}
+
+func (w workerKeeps) KeepsServer(name string) bool { return w.keep.has(name) }
+
+func (w workerKeeps) KeepsConnectors() bool {
+	return w.keep.has(connectorsKeep) || w.settings.vals["disableClaudeAiConnectors"] == false
 }
 
 // leanSettings is settings, the --settings of a session of role, with what
@@ -143,8 +174,7 @@ func turnOffUnused(settings *object, role string, keep keepList, yours yourSetup
 
 	plugins := newObject()
 	for _, id := range yours.plugins {
-		name, _, _ := strings.Cut(id, "@")
-		if !keep.has(id) && !keep.has(name) {
+		if !keep.keepsPlugin(id) {
 			plugins.set(id, false)
 		}
 	}
@@ -180,24 +210,6 @@ func turnOffUnused(settings *object, role string, keep keepList, yours yourSetup
 		lean.set("enableArtifact", false)
 	}
 	return addOnly(settings, lean).(*object)
-}
-
-// turnsOn is whether a worker's settings turn on what name names: a plugin by
-// its id, a skill, or the connectors. crew's own only turn things off, so the
-// project's worker-settings.json did.
-func turnsOn(settings *object, name string) bool {
-	if name == connectorsKeep {
-		return settings.vals["disableClaudeAiConnectors"] == false
-	}
-	if plugins, ok := settings.vals["enabledPlugins"].(*object); ok && plugins.vals[name] == true {
-		return true
-	}
-	skills, ok := settings.vals["skillOverrides"].(*object)
-	if !ok {
-		return false
-	}
-	override, listed := skills.get(name)
-	return listed && override != "off"
 }
 
 // yourSetup is what of your own Claude Code setup crew can turn off by name.
