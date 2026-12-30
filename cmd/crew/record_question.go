@@ -26,7 +26,7 @@ const (
 	QuestionSplit        QuestionKind = "split"         // a worker proposes smaller pieces for its branch (crew ask --split, or the driver)
 	QuestionParked       QuestionKind = "parked"        // a lead parks a draft for the user (crew ask)
 	QuestionCollaborator QuestionKind = "collaborator"  // a collaborator commented on the PR (crew feedback)
-	QuestionNudge        QuestionKind = "nudge"         // a worker stalled again, or its worktree is gone (crew nudge)
+	QuestionNudge        QuestionKind = "nudge"         // a worker stalled again, or its worktree was gone (only in an older crew's ledger)
 	QuestionRedCI        QuestionKind = "red-ci"        // CI is still red past MAX_CI_FIXES (crew ci-fix)
 	QuestionRetryLimit   QuestionKind = "retry-limit"   // a step's calls keep ending refused or failed (the driver)
 	QuestionHandOver     QuestionKind = "hand-over"     // crew refused the hand-over too often, or for the brief (the driver)

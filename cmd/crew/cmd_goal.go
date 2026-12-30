@@ -332,7 +332,7 @@ func (c *Crew) goalInFlight(g Goal) int {
 
 // unroutedQuestions are the IDs of a goal task's open questions its goal lead
 // hasn't been sent yet, while the task is in flight: those that wait on a lead,
-// its worker's own and crew nudge's, with no routed record. One the goal lead
+// its worker's and the driver's, with no routed record. One the goal lead
 // handed on waits on the user, and isn't sent again.
 func unroutedQuestions(t Task) ([]string, error) {
 	if !t.Status().InFlight() {

@@ -23,7 +23,7 @@ func (f testCrew) startsDrivers(t *testing.T) []string {
 	started := strings.Count(said(), ": its driver started\n")
 	waitUntil(t, "each driver ran", func() bool { return len(drivers()) >= started })
 	for _, step := range f.fakes.steps {
-		if command, _, _ := strings.Cut(step, " "); slices.Contains([]string{"followup", "nudge", "restack"}, command) {
+		if command, _, _ := strings.Cut(step, " "); slices.Contains([]string{"followup", "restack"}, command) {
 			t.Errorf("the tick ran crew %s", step)
 		}
 	}

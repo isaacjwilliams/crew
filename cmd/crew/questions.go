@@ -3,13 +3,11 @@ package main
 // Questions that wait on someone are question records, which only crew
 // commands write. crew ask opens a worker's question or split proposal, or a
 // lead's on a draft it parks; crew feedback opens a collaborator's PR comment
-// for the user, crew ci-fix red CI past MAX_CI_FIXES, crew nudge a stalled
-// worker for the lead, and the driver whether to split a branch past the size
-// limit, a step that has had its tries, or, for the lead, checks that keep
-// failing, a split's pieces to open or a task's base once its parent is
-// abandoned. crew hand-on leaves a question for the user, and crew answer
-// settles one with its answer; crew settle settles a nudge question once the
-// worker moves on.
+// for the user, crew ci-fix red CI past MAX_CI_FIXES, and the driver whether to
+// split a branch past the size limit, a step that has had its tries, or, for the
+// lead, checks that keep failing, a split's pieces to open or a task's base once
+// its parent is abandoned. crew hand-on leaves a question for the user, and crew
+// answer settles one with its answer.
 //
 // crew decides from these records alone. Each question is also an item under
 // Open questions, for people reading the task file: crew writes it with the
@@ -183,51 +181,6 @@ func routedRecords(by string, records []Record, sent []string) []Record {
 		rs = append(rs, r)
 	}
 	return rs
-}
-
-// SettleNudgeQuestions settles the open questions crew nudge asked the lead,
-// saying what settled them (by): an answered record for each, and its item
-// under Open questions ticked, with what settled it. Nothing is written when
-// crew can't read the task's records.
-func (t Task) SettleNudgeQuestions(by string) error {
-	records, err := t.Records()
-	if err != nil {
-		return fmt.Errorf("can't settle the nudge question on %s: %w", t.ID(), err)
-	}
-	settled := map[string]bool{}
-	var answers []Record
-	for _, q := range ofKind(items(records, kindQuestion), QuestionNudge) {
-		if !q.Open() {
-			continue
-		}
-		r := newRecord("crew settle", append(records, answers...))
-		r.Payload = &Answered{Question: q.ID, Text: "The worker moved on: " + by + "."}
-		answers, settled[q.ID] = append(answers, r), true
-	}
-	if len(answers) == 0 {
-		return nil
-	}
-	if err := t.AddRecords(answers...); err != nil {
-		return err
-	}
-	ls, err := t.read()
-	if err != nil {
-		return err
-	}
-	in := false
-	for i, l := range ls {
-		if strings.HasPrefix(l, "## ") {
-			in = l == questionsHeading
-		}
-		if !in || !strings.HasPrefix(l, "- [ ]") || !settled[itemQuestion(l)] {
-			continue
-		}
-		// The marker stays last, to tie the item to its record.
-		item := strings.TrimPrefix(l, "- [ ]")
-		marker := questionMarkerEnd.FindString(item)
-		ls[i] = "- [x]" + strings.TrimSuffix(item, marker) + " Settled: " + by + "." + marker
-	}
-	return t.writeLines(ls)
 }
 
 // withQuestions is the task file's lines with what the records say of each
