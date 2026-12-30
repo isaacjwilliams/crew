@@ -185,7 +185,7 @@ func turnEnded(session string) bool {
 // they started, or none when crew can't name them all. So none doesn't mean
 // that nothing runs: for a job still listed as working, whose turn ended with
 // its process running, stateText reads it as work crew can't name.
-type backgroundWork struct{ running []backgroundPiece }
+type backgroundWork []backgroundPiece
 
 // backgroundPiece is a piece of background work as the call that started it
 // names it: a command by its Bash call's description and its command, and a
@@ -323,7 +323,7 @@ func scanBackground(path string) backgroundLog {
 // in a shape crew doesn't know.
 func (log backgroundLog) work() backgroundWork {
 	if log.unreadable || log.unnamed {
-		return backgroundWork{}
+		return nil
 	}
 	runs := map[*piece]int{}
 	for _, p := range log.started {
@@ -331,7 +331,7 @@ func (log backgroundLog) work() backgroundWork {
 	}
 	for _, n := range log.notices {
 		if len(n.ids) == 0 {
-			return backgroundWork{}
+			return nil
 		}
 		for _, id := range n.ids {
 			p := log.pieces[id]
@@ -340,7 +340,7 @@ func (log backgroundLog) work() backgroundWork {
 			}
 			change, ok := n.change(p.subagent)
 			if !ok {
-				return backgroundWork{}
+				return nil
 			}
 			runs[p] += change
 		}
@@ -353,7 +353,7 @@ func (log backgroundLog) work() backgroundWork {
 	var w backgroundWork
 	for _, p := range log.started {
 		if runs[p] > 0 {
-			w.running = append(w.running, p.backgroundPiece)
+			w = append(w, p.backgroundPiece)
 		}
 	}
 	return w
@@ -586,7 +586,7 @@ func (a Agent) open() bool { return a.PID }
 // isn't listed.
 func (a Agent) stateText() string {
 	switch {
-	case len(a.Background.running) > 0:
+	case len(a.Background) > 0:
 		return a.Background.idleText()
 	case a.TurnEnded && a.open(): // with background work crew can't name
 		return idleOnUnnamedWork
@@ -601,10 +601,10 @@ func (a Agent) stateText() string {
 // idleText says that a turn has ended, and how much background work it left
 // running.
 func (w backgroundWork) idleText() string {
-	if len(w.running) == 0 {
+	if len(w) == 0 {
 		return "idle"
 	}
-	return "idle, " + plural(len(w.running), "bg task")
+	return "idle, " + plural(len(w), "bg task")
 }
 
 // idleOnUnnamedWork is the state of an agent whose turn ended on background

@@ -27,7 +27,7 @@ const (
 )
 
 // serving is a call whose turn has ended while a dev server it started still runs.
-var serving = taskCall{state: callIdle, background: backgroundWork{running: []backgroundPiece{{description: "Serve the app"}}}}
+var serving = taskCall{state: callIdle, background: backgroundWork{{description: "Serve the app"}}}
 
 // A task has a call running only while its last call has no end on record, its turn
 // goes on, and its driver, on this machine, holds the task's lock.

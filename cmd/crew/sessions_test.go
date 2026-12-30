@@ -344,11 +344,11 @@ func TestBackgroundCommandsNamesTheOnesStillRunning(t *testing.T) {
 		{"a notice of its own with no status", server + checks + queued(`<task-id>b1</task-id>`) + turnEnd, nil},
 	} {
 		os.WriteFile(path, []byte(c.transcript), 0o644)
-		if got := readBackground(path); !slices.Equal(labelsOf(got.running), c.want) {
+		if got := readBackground(path); !slices.Equal(labelsOf(got), c.want) {
 			t.Errorf("%s: readBackground = %+v; want %q", c.name, got, c.want)
 		}
 	}
-	if got := readBackground(filepath.Join(dir, "none.jsonl")); len(got.running) > 0 {
+	if got := readBackground(filepath.Join(dir, "none.jsonl")); len(got) > 0 {
 		t.Errorf("with no transcript: readBackground = %+v; want nothing", got)
 	}
 }
@@ -360,7 +360,7 @@ func TestBackgroundCommandsKeepTheDescriptionAndTheCommandApart(t *testing.T) {
 	os.WriteFile(path, []byte(background("b1", "Serve the app")+undescribed("b2", "npm run dev")+reviewLaunched+turnEnd), 0o644)
 	want := []backgroundPiece{{description: "Serve the app", command: "bin/b1"}, {command: "npm run dev"},
 		{description: "Pre-PR readability review"}}
-	if got := readBackground(path).running; !slices.Equal(got, want) {
+	if got := readBackground(path); !slices.Equal(got, want) {
 		t.Errorf("readBackground names %+v, want %+v", got, want)
 	}
 }
@@ -505,7 +505,7 @@ func TestReadBackgroundFollowsBackgroundSubagents(t *testing.T) {
 		{"a notice of a subagent it didn't launch", unknownNotice("completed", `Agent \"Pre-PR readability review\" handed back`) + turnEnd, nil},
 	} {
 		os.WriteFile(path, []byte(c.transcript), 0o644)
-		if got := readBackground(path); !slices.Equal(labelsOf(got.running), c.want) {
+		if got := readBackground(path); !slices.Equal(labelsOf(got), c.want) {
 			t.Errorf("%s: readBackground = %+v; want %q", c.name, got, c.want)
 		}
 	}
@@ -552,11 +552,11 @@ func TestAJobWaitingOnItsBackgroundWork(t *testing.T) {
 	if got := goalFields(goalReport{Goal: Goal{docWith(t, "---\nstatus: running\n---\n")}, Lead: *as.find("waits")})[workerField].text; got != "idle, 1 bg task" {
 		t.Errorf("a goal lead waiting on its background command shows as %q", got)
 	}
-	if got, want := texts(backgroundNotes(as.find("agent").Background.running)), []string{"in the background: Pre-PR readability review", "in the background: npm run dev"}; !slices.Equal(got, want) {
+	if got, want := texts(backgroundNotes(as.find("agent").Background)), []string{"in the background: Pre-PR readability review", "in the background: npm run dev"}; !slices.Equal(got, want) {
 		t.Errorf("a job waiting on a subagent and a command has the notes %q; want %q", got, want)
 	}
 	for _, job := range []string{"gone", "done", "asks", "shell"} {
-		if b := as.find(job).Background; len(b.running) > 0 {
+		if b := as.find(job).Background; len(b) > 0 {
 			t.Errorf("%s: Background = %+v; want none", job, b)
 		}
 	}
