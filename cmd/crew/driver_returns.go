@@ -29,12 +29,10 @@ type returned struct {
 	// with it. It's asked for as the move is made, under the ledger lock, since some
 	// steps' moves depend on the task too, and so do AddressingReview's records: an
 	// outcome's record names its finding's. When it fails, nothing goes on record.
-	// It must only read: crew also calls it before the step's work, to measure a new
-	// body (checkNewBodyFits).
+	// It must only read.
 	next    func(driver) (stepMove, []Payload, error)
 	asks    *resultQuestion // in place of next, for a result that has crew ask a question
 	prBody  string          // the new body its result gives the open PR, or "" for none
-	onto    worker.Commit   // the base's commit a settled restack moved the branch onto, or ""
 	commits []worker.Commit // every commit its result names
 	// stepCheck is the step's own check of the result, nil when it has none or crew
 	// can't read the return. Its records are the task's, with this call's end as
@@ -359,9 +357,8 @@ func (read reading) take(ret agent.Return) (returned, error) {
 // (returned.stepCheck), and those of the new body it gives the PR. Whether origin has
 // the commits decides nothing, so origin out of reach refuses no return. A return that
 // fails a check is refused, with every reason at once: take's first, if it refused it
-// too. Only the new body's length waits until all else holds, since it goes by what the
-// return puts on record. check fails with a wait when nothing's wrong so far and the
-// step's own checks need GitHub, out of reach.
+// too. check fails with a wait when nothing's wrong so far and the step's own checks need
+// GitHub, out of reach.
 func (d driver) check(p taskPlace, call Record, ended CallEnded, got returned) (CallEnded, error) {
 	head, err := branchHead(d.task)
 	ended.Head = head
@@ -386,9 +383,7 @@ func (d driver) check(p taskPlace, call Record, ended CallEnded, got returned) (
 		err = errors.Join(err, got.stepCheck(d, append(slices.Clip(p.records), Record{Payload: &ended})))
 	}
 	if got.prBody != "" {
-		if err = errors.Join(err, d.checkNewBody(p.records, got.prBody)); err == nil {
-			err = d.checkNewBodyFits(p.records, ended, got)
-		}
+		err = errors.Join(err, d.checkNewBody(p.records, got.prBody))
 	}
 	if w, waits := onlyWaits(err); waits {
 		return ended, w

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"unicode/utf8"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
@@ -187,15 +186,17 @@ func TestCheckNewBody(t *testing.T) {
 		"the tier it was told": {"crew", withRisk, lowRisk, ""},
 		"no tier in its Risk section": {"crew", withRisk, "High risk: read the diff; security review ran.\n\n## Risk\n\nNone.",
 			`the PR's new body (pr_body) leaves out crew's sentence on the task's risk tier: open its Risk section with "High risk: read the diff; security review ran."`},
-		"no tier, where crew wrote none":               {"crew", PRBody{Text: bodyOnRecord}, newBody, ""},
-		"blank":                                        {"crew", withRisk, " \n", blank},
-		"the one on record, but for crew's line":       {"crew", PRBody{Text: bodyOnRecord}, attributed(bodyOnRecord), same},
-		"an Evidence section":                          {"crew", withRisk, lowRisk + evidence, "the PR's new body (pr_body) has an ## Evidence section of its own: leave it out, since crew hand-over adds the Evidence list from the recorded evidence"},
-		"an Evidence section, with CRLF lines":         {"crew", withRisk, strings.ReplaceAll(lowRisk+evidence, "\n", "\r\n"), "the PR's new body (pr_body) has an ## Evidence section of its own: leave it out, since crew hand-over adds the Evidence list from the recorded evidence"},
-		"an Evidence heading in a fenced block":        {"crew", withRisk, lowRisk + "\n\n```\n## Evidence\n```", ""},
-		"the repo's conventions":                       {"repo", PRBody{Text: bodyOnRecord}, newBody + evidence, ""},
-		"the repo's conventions, blank":                {"repo", PRBody{Text: bodyOnRecord}, " \n", blank},
-		"the repo's conventions, the one on record":    {"repo", PRBody{Text: bodyOnRecord}, bodyOnRecord, same},
+		"no tier, where crew wrote none":            {"crew", PRBody{Text: bodyOnRecord}, newBody, ""},
+		"blank":                                     {"crew", withRisk, " \n", blank},
+		"the one on record, but for crew's line":    {"crew", PRBody{Text: bodyOnRecord}, attributed(bodyOnRecord), same},
+		"an Evidence section":                       {"crew", withRisk, lowRisk + evidence, "the PR's new body (pr_body) has an ## Evidence section of its own: leave it out, since crew hand-over adds the Evidence list from the recorded evidence"},
+		"an Evidence section, with CRLF lines":      {"crew", withRisk, strings.ReplaceAll(lowRisk+evidence, "\n", "\r\n"), "the PR's new body (pr_body) has an ## Evidence section of its own: leave it out, since crew hand-over adds the Evidence list from the recorded evidence"},
+		"an Evidence heading in a fenced block":     {"crew", withRisk, lowRisk + "\n\n```\n## Evidence\n```", ""},
+		"the repo's conventions":                    {"repo", PRBody{Text: bodyOnRecord}, newBody + evidence, ""},
+		"the repo's conventions, blank":             {"repo", PRBody{Text: bodyOnRecord}, " \n", blank},
+		"the repo's conventions, the one on record": {"repo", PRBody{Text: bodyOnRecord}, bodyOnRecord, same},
+		"too long": {"repo", PRBody{Text: bodyOnRecord}, strings.Repeat("é", 16384),
+			fmt.Sprintf("the PR's new body (pr_body) is %d characters long with crew's own lines, and crew takes 16384: shorten it", 16384+len(attributed("")))},
 		"no body on record, as from an old crew's PRs": {"crew", PRBody{}, newBody, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -215,57 +216,6 @@ func TestCheckNewBody(t *testing.T) {
 	}
 }
 
-// The length crew judges is that of the body the next hand-over sends GitHub: with the
-// evidence returned beside it, and what no review has read once the call's work is in.
-// That's the task's own work alone: a restack's new base may bring commits too.
-func TestANewBodyMayBeAsLongAsGitHubTakes(t *testing.T) {
-	for name, c := range map[string]struct {
-		way, conventions string
-		holds            string // what crew adds to the body, besides its own line
-		reviewed         bool   // whether a review had read the branch as it was
-	}{
-		"evidence returned beside it":    {way: "an evidence run", conventions: "crew", holds: "go test -run Page: ok"},
-		"a fix no review has read":       {way: "a review fix", conventions: "crew", holds: "[nitpick] Pages are small"},
-		"a restack a review came before": {way: "a settled restack", conventions: "crew", reviewed: true},
-		"the repo's own PR conventions":  {way: "an evidence run", conventions: "repo"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			s := returningBodies[c.way](t)
-			s.f.setting(t, "PR_CONVENTIONS="+c.conventions)
-			if !s.gathers {
-				s.f.keepsItsEvidence(t, s.task)
-			}
-			if c.reviewed {
-				ranReviews(t, s.task, gitRepo{t, s.f.worktree()}, 1)
-				s.then = append(s.then, replies(returning(verdict(false))))
-			}
-			// The first refusal says how long the PR's body would be, so the call then knows
-			// the longest that fits. It tries one character more before it returns that.
-			var result string
-			var fits int
-			returns := func(length int) string {
-				return strings.Replace(result, "BODY", strings.Repeat("é", length), 1)
-			}
-			turns := append([]func() string{
-				func() string { result = s.turn("BODY"); return returns(65536) },
-				func() string { fits = 2*65536 - s.lengthRefused(t); return returns(fits + 1) },
-				func() string { return returns(fits) },
-			}, s.then...)
-			s.f.driveTurns(t, s.task, takingTurns(t, turns...))
-			if got := s.lengthRefused(t); got != 65537 {
-				t.Errorf("crew measured the PR's body at %d characters with one more than fits, want 65537", got)
-			}
-			body := s.f.fakes.gh.PRs[0].Body
-			if got := utf8.RuneCountInString(body); got != 65536 {
-				t.Errorf("the longest body GitHub takes leaves the PR's at %d characters, want 65536", got)
-			}
-			if !strings.Contains(body, c.holds) {
-				t.Errorf("the PR's body lacks %q", c.holds)
-			}
-		})
-	}
-}
-
 // refusals are why crew refused each of the task's returns, in order.
 func (s returnsBody) refusals(t *testing.T) (whys []string) {
 	t.Helper()
@@ -275,21 +225,6 @@ func (s returnsBody) refusals(t *testing.T) (whys []string) {
 		}
 	}
 	return whys
-}
-
-// lengthRefused is how long crew said the PR's body would be when it last refused one.
-func (s returnsBody) lengthRefused(t *testing.T) (length int) {
-	t.Helper()
-	refusals := s.refusals(t)
-	const says = "with what crew adds to it, the PR's new body (pr_body) makes a body %d characters long, and GitHub takes 65536: shorten it, or ask a question when the recorded evidence leaves it too little room"
-	if len(refusals) == 0 {
-		t.Fatal("crew refused no body")
-	}
-	last := refusals[len(refusals)-1]
-	if _, err := fmt.Sscanf(last, says, &length); err != nil {
-		t.Fatalf("crew refused the body for %q, want it to say %q", last, says)
-	}
-	return length
 }
 
 // With no body on record, the call is told what to start a new one from.
@@ -309,7 +244,7 @@ func TestAStepThatCanReturnANewBodyIsToldOfTheOldOne(t *testing.T) {
 	add(t, task, Record{Payload: &PRBody{Text: attributed("Adds paging.\n\nLow risk.")}})
 	for _, step := range []worker.Caller{worker.Answering{}, worker.FixingCI{}, worker.AddressingReview{}, worker.AddressingSecurity{}, worker.Resolving{}, worker.ResolvingRestack{}, worker.GatheringEvidence{}} {
 		prompt := f.stepPrompt(t, task, step)
-		for _, want := range []string{"\n\n> Adds paging.\n> \n> Low risk.\n\n", "takes 65536 characters"} {
+		for _, want := range []string{"\n\n> Adds paging.\n> \n> Low risk.\n\n", "longer than 16384 characters"} {
 			if !strings.Contains(prompt, want) {
 				t.Errorf("%s's prompt lacks %q", step.Name(), want)
 			}
