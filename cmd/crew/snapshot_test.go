@@ -201,9 +201,7 @@ func TestAnOpenViewDoesntReadAnUnchangedFileAgain(t *testing.T) {
 	shows := openView(t, f.Crew)
 	before := shows()
 	for _, p := range []string{waiting.Path, waiting.RecordsPath(), next.Path, next.RecordsPath()} {
-		if err := os.Chmod(p, 0); err != nil {
-			t.Fatal(err)
-		}
+		makeUnreadable(t, p)
 	}
 	if after := shows(); after != before {
 		t.Errorf("once it can't read the files again, the view says:\n%s\nwant what it said before:\n%s", after, before)
@@ -227,6 +225,9 @@ func TestAnOpenViewTriesAFailedReadAgain(t *testing.T) {
 // it is.
 func makeUnreadable(t *testing.T, path string) (readable func()) {
 	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("root can read a file whatever its mode")
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		t.Fatal(err)
