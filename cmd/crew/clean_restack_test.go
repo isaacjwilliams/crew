@@ -152,17 +152,15 @@ var parentMoves = []parentMove{
 	}},
 }
 
-// squashMergedBranchKept is a merge that leaves the parent's branch on origin,
-// where git still finds the task's branch starting on it.
-var squashMergedBranchKept = parentMove{"a parent squash-merged whose branch origin keeps", func(t *testing.T, f testCrew) (string, string) {
+// allParentMoves adds to parentMoves a merge that leaves the parent's branch on
+// origin, where git still finds the task's branch starting on it.
+var allParentMoves = append(slices.Clone(parentMoves), parentMove{"a parent squash-merged whose branch origin keeps", func(t *testing.T, f testCrew) (string, string) {
 	f.pushFromElsewhere(t, "main", "parent.go", "package a // the parent's first\n", "parent2.go", "package a // the parent's second\n")
 	if err := f.parent().SetStatus(Merged, "crew sync"); err != nil {
 		t.Fatal(err)
 	}
 	return gitRepo{t, f.origin}.git("rev-parse", "main"), "main"
-}}
-
-var allParentMoves = append(slices.Clone(parentMoves), squashMergedBranchKept)
+}})
 
 // conflictingParent gives the parent a commit that changes page.go, which the
 // task's own work adds too, so the task's rebase stops on it.

@@ -97,25 +97,19 @@ func (k *kill) clear() {
 }
 
 // stopDuringRebase runs run, which makes crew rebase the task's branch onto onto,
-// and stops it there, once git has checked onto out.
+// and stops crew in the rebase. The post-checkout hook takes git's lock on the
+// task's worktree once git has checked onto out there, so crew can neither go on
+// with the rebase nor undo it. That leaves the worktree and the records as a crew
+// killed there does.
 func (f testCrew) stopDuringRebase(t *testing.T, onto string, run func()) {
 	t.Helper()
-	gitHook(t, f.repo, "post-checkout", "") // turns on hooks, which TestMain turns off
-	f.stopInHook(t, filepath.Join(f.repo, ".git", "hooks", "post-checkout"), `if [ "$2" = `+onto+` ]; then : >LOCK; fi`, run)
-}
-
-// stopInHook runs run, and stops the crew in it at the git hook at path. The hook
-// runs script, where LOCK is git's lock on the task's worktree: with it there,
-// crew can neither go on with the restack nor undo it, so it leaves the worktree
-// and the records as a crew killed at the hook does.
-func (f testCrew) stopInHook(t *testing.T, path, script string, run func()) {
-	t.Helper()
 	lock := indexLock(gitRepo{t, f.worktree()})
-	writeScript(t, path, strings.ReplaceAll(script, "LOCK", "'"+lock+"'"))
+	hook := filepath.Join(f.repo, ".git", "hooks", "post-checkout")
+	gitHook(t, f.repo, "post-checkout", `if [ "$2" = `+onto+` ]; then : >'`+lock+`'; fi`)
 	run()
-	for _, left := range []string{lock, path} {
+	for _, left := range []string{lock, hook} {
 		if err := os.Remove(left); err != nil {
-			t.Fatalf("crew wasn't stopped at the hook: %v", err)
+			t.Fatalf("crew wasn't stopped in the rebase: %v", err)
 		}
 	}
 }
