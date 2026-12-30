@@ -901,6 +901,34 @@ func TestARestackWhosePushFailsIsStillDue(t *testing.T) {
 	}
 }
 
+// A restack whose push fails follows the parent when it moves again before a
+// push goes through: once git takes the push, crew makes the restack onto where
+// the parent is then, with only the task's own commits on it, and no session.
+func TestARestackWhosePushFailsFollowsAParentThatMovesAgain(t *testing.T) {
+	for _, m := range []int{0, 2} { // new commits, a rebase
+		t.Run(parentMoves[m].name, func(t *testing.T) {
+			f, task, _ := handedOverOnAParent(t)
+			f.workers("done", false)
+			parentMoves[0].move(t, f)
+			gitHook(t, f.repo, "pre-push", "exit 1")
+			f.tickAndRestack(t)
+			onto, _ := parentMoves[m].move(t, f)
+			f.tickAndRestack(t)
+			gitHook(t, f.repo, "pre-push", "exit 0")
+			f.tickAndRestack(t)
+			if why := f.branches("p").restackReason(task, f.repo); why != "" || task.Get("base_sha") != onto {
+				t.Errorf("after the tick crew says %q, with base_sha %s; want it restacked onto %s", why, task.Get("base_sha"), onto)
+			}
+			if own := (gitRepo{t, f.origin}).git("log", "--format=%s", onto+".."+testBranch); own != "sort\npage" {
+				t.Errorf("origin's branch has\n%s\nover %s; want the task's own commits, sort and page", own, onto)
+			}
+			if n := len(f.fakes.claude.Launches); n != 0 {
+				t.Errorf("crew started %d session(s), want none", n)
+			}
+		})
+	}
+}
+
 // A clean restack that pushed, and moved the branch here, but can't write the
 // task file says so, and leaves the restack open for crew tick to finish
 // (TestCrewRestackFinishesARestackItWasStoppedIn). Here the parent merged, and
@@ -1467,8 +1495,8 @@ func (f testCrew) tick(t *testing.T) string {
 
 // tickAndRestack runs crew tick, whose sync reads origin and GitHub, and then crew
 // restack for the test's task, whose worker is a background session: with --tick, which
-// finishes a restack crew was stopped in or counts a refused push, and then the restack
-// itself, if it's due. The tick itself restacks only a driven task, through its driver.
+// finishes a restack crew was stopped in, and then the restack itself, if it's due. The
+// tick itself restacks only a driven task, through its driver.
 func (f testCrew) tickAndRestack(t *testing.T) {
 	t.Helper()
 	if failed := f.tick(t); failed != "" {
