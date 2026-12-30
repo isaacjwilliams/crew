@@ -53,7 +53,8 @@ func (*Restack) adds() string { return kindRestack }
 // crew restack's, once crew has seen its rebase on origin. A base check's never
 // says Pushed: the branch here may be on its rebase, which the driver pushes on
 // its own. Refused is only in records from before the driver: what git said when
-// it refused crew restack's push. Nothing writes it any more, or decides from it.
+// it refused crew restack's push. Nothing writes it any more, or decides from it,
+// and it can go once a crew migrate step takes it out of old ledgers.
 type RestackEnded struct {
 	Restack string `json:"restack"` // the Restack record's ID
 	Pushed  bool   `json:"pushed,omitempty"`

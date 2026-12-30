@@ -17,7 +17,9 @@ import (
 // moves the task and its PR to retargetTo when that's needed too (afterPush).
 // The worker stays the one on record, so its next round resumes its own
 // session. It returns "" once it's done. When the restack needs judgment
-// instead, it changes nothing and returns what the restack session faces.
+// instead, it changes nothing and returns what the restack session faces. It has
+// then held the ledger lock throughout, so the caller can start the session
+// without checking the task again.
 //
 // Call it with the ledger lock and t's restack lock held, once the worker is
 // idle with its process closed. It lets go of the ledger lock while it pushes,

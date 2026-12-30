@@ -823,7 +823,7 @@ func TestAllPausedTakesEveryProjectPaused(t *testing.T) {
 // Records from before the driver may hold a push git refused in a restack, and
 // the ticks counted since. crew status and the merge check say the restack is
 // due, as they do of any other.
-func TestARestackNoteWithARefusedPushOnRecord(t *testing.T) {
+func TestARestackWithARefusedPushOnRecordReadsAsNeedsRestack(t *testing.T) {
 	f, task, _ := handedOverOnAParent(t)
 	refused := add(t, task, Record{Payload: &Restack{Reason: parentTask + " moved", Branch: testBranch, From: f.originsBranch(t),
 		Base: parentBranch, Cut: task.Get("base_sha"), Onto: "a parent's commit", NewBase: parentBranch}})
