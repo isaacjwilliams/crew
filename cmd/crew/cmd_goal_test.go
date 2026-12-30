@@ -66,6 +66,24 @@ func (f testCrew) resumableGoalLead(t *testing.T) (Goal, launcher) {
 	return g, start
 }
 
+// leadsCheckout makes the checkout g's goal lead works in, as goal start does, and
+// records it. It's a worktree of the repo, so git would let crew remove it.
+func (f testCrew) leadsCheckout(t *testing.T, g Goal) string {
+	t.Helper()
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkout := goalCheckout(p, g)
+	if err := p.detachedCheckout(checkout); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Set("checkout", checkout); err != nil {
+		t.Fatal(err)
+	}
+	return checkout
+}
+
 // opened opens a question on the task, as crew ask, crew feedback, crew ci-fix
 // or crew nudge would, and returns its ID.
 func opened(t *testing.T, task Task, q Question) string {
@@ -308,10 +326,7 @@ func TestGoalLeftAsItIsWhileClaudeCantListTheSessions(t *testing.T) {
 				f := newTestCrew(t, "git")
 				g, _ := f.goalTask(t)
 				f.task(t, "goal: 001-g", "status: merged")
-				checkout := t.TempDir()
-				if err := g.Set("checkout", checkout); err != nil {
-					t.Fatal(err)
-				}
+				checkout := f.leadsCheckout(t, g)
 				b.breaks(f.fakes)
 				before := contents(t, g.Doc)
 
@@ -341,10 +356,7 @@ func TestGoalLeftAsItIsWhileItsLeadWontStop(t *testing.T) {
 			stuck.Stuck = true
 			g := f.goalLed(t, "001-g", GoalRunning, stuck)
 			f.task(t, "goal: 001-g", "status: merged")
-			checkout := t.TempDir()
-			if err := g.Set("checkout", checkout); err != nil {
-				t.Fatal(err)
-			}
+			checkout := f.leadsCheckout(t, g)
 			before := contents(t, g.Doc)
 
 			err := retire(f.Crew, g)
