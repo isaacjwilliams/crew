@@ -852,7 +852,7 @@ func TestBaseCheckStopsWhenItsRebaseFails(t *testing.T) {
 		"git won't move the branch to the rebase": {fault: hook("post-rewrite", lockIndexHook),
 			says: "rebased " + testTask + ", but couldn't move " + testBranch + " here to ", open: true},
 		"the task file can't be written": {fault: func(t *testing.T, f testCrew, onto string) {
-			failWrites(t, "\nbase_sha: "+onto+"\n")
+			failWrites(t, "base_sha: "+onto)
 		}, says: "rebased " + testTask + " onto " + parentBranch + ", but couldn't record its base: ", moved: true, open: true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -881,7 +881,8 @@ func TestBaseCheckStopsWhenItsRebaseFails(t *testing.T) {
 	}
 }
 
-// failWrites fails each write that puts text in a ledger file.
+// failWrites fails each write that leaves text in a ledger file, at the rename that
+// puts the file in place.
 func failWrites(t *testing.T, text string) {
 	t.Cleanup(func() { rename = os.Rename })
 	rename = func(old, new string) error {

@@ -166,8 +166,8 @@ var squashMergedBranchKept = parentMove{"a parent squash-merged whose branch ori
 
 var allParentMoves = append(slices.Clone(parentMoves), squashMergedBranchKept)
 
-// restack runs crew restack on the task, and gives back the ledger lock it
-// may have kept.
+// restack runs the old crew restack on the task, which no command runs any more
+// (restackByWorker), and gives back the ledger lock it may have kept.
 func (f testCrew) restack() error {
 	err := restackByWorker(f.Crew, []string{testTask})
 	f.unlock()
@@ -506,8 +506,8 @@ func (f testCrew) rebaseDue(t *testing.T, task Task) (r rebase, wt gitRepo, tip 
 // again, or the error is a leftOffBranch.
 func TestWhatStopsARebase(t *testing.T) {
 	const (
-		onNoBranch  = "git symbolic-ref HEAD refs/heads/none" // so HEAD has no commit
-		onItsBranch = "git symbolic-ref HEAD refs/heads/" + testBranch
+		onNoBranch  = "git symbolic-ref HEAD refs/heads/none"          // HEAD has no commit for crew to read
+		onItsBranch = "git symbolic-ref HEAD refs/heads/" + testBranch // git switch --detach fails, HEAD being on a branch after it
 	)
 	mergesChange := func(t *testing.T, f testCrew) { f.changeInAMerge(t) }
 	for _, c := range []struct {
@@ -943,9 +943,9 @@ func TestACrewRestackMakesARetargetGitHubRefusedOnItsNextRun(t *testing.T) {
 // that names it was an earlier session's, which never made it. Any other stays.
 func TestARestacksBaseClearsARetargetSentButNeverMade(t *testing.T) {
 	for name, c := range map[string]struct{ retarget, sent, want string }{
-		"the retarget it makes":        {"main", "main", ""},
-		"another retarget":             {"main", "agent/old", "agent/old"},
-		"none, when it makes none too": {"", "main", "main"},
+		"the retarget it makes is cleared": {"main", "main", ""},
+		"another retarget stays":           {"main", "agent/old", "agent/old"},
+		"any stays when it makes none":     {"", "main", "main"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			task := stackTask(t, t.TempDir(), testTask, "base: "+parentBranch, "base_sha: aaa", "retarget_sent: "+c.sent)
@@ -1378,12 +1378,16 @@ func (f testCrew) tickEnded(t *testing.T) (string, error) {
 	return failed.String(), err
 }
 
-// The points a clean restack can be stopped at, made by hand, for tests that
+// The points a restack can be stopped at, made by hand, for tests that
 // start from a stopped restack and don't check how crew gets there: tests of the
 // stops themselves use crewRestackStops and baseCheckStops, which stop crew's
 // own. Each leaves the worktree as crew would have left it, with the restack
 // recorded and not ended, and gives back the commit its rebase made, or "" when
 // git was still making it.
+//
+// The old crew restack pushes before the branch here moves, so it can stop at each. A
+// driver moves the branch first. So origin alone has its rebase only once someone has
+// moved the branch here back, or on another machine that took the crew over.
 var restackStops = []struct {
 	name string
 	stop func(t *testing.T, wt gitRepo, onto, cut string) (rebased string)
@@ -1440,7 +1444,8 @@ func (f testCrew) stoppedRestack(t *testing.T, task Task, onto, base string, sto
 	return f.stoppedRestackBy(t, task, byCrewDrive, onto, base, stop)
 }
 
-// stoppedRestackBy is stoppedRestack for a restack that the crew command by made.
+// stoppedRestackBy is stoppedRestack for a restack that the crew command by made:
+// "crew restack" is the old one, which only origin can say pushed its rebase or not.
 func (f testCrew) stoppedRestackBy(t *testing.T, task Task, by, onto, base string, stop func(t *testing.T, wt gitRepo, onto, cut string) (rebased string)) (reason string) {
 	t.Helper()
 	gitRepo{t, f.repo}.git("fetch", "-q", "origin")
@@ -1640,15 +1645,14 @@ func (f testCrew) mergeMainIn(t *testing.T) {
 	wt.git("push", "-q", "origin", testBranch)
 }
 
-// restackTick runs crew restack --tick on the task, and gives back the ledger
-// lock it may have kept.
+// restackTick is restack with the --tick that crew tick ran it with.
 func (f testCrew) restackTick() error {
 	err := restackByWorker(f.Crew, []string{testTask, "--tick"})
 	f.unlock()
 	return err
 }
 
-// restackFinish runs crew restack --finish on the task.
+// restackFinish runs crew restack --finish on the task, as a person does today.
 func (f testCrew) restackFinish() error {
 	return cmdRestack(f.Crew, []string{testTask, "--finish"})
 }
