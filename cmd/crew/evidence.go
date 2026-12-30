@@ -155,9 +155,6 @@ func markdownLines(text string) iter.Seq2[string, bool] {
 	}
 }
 
-// inlineCode is a code span, such as `go test ./...`.
-var inlineCode = regexp.MustCompile("`[^`]*`")
-
 // endsInFence says whether text leaves a fenced block open, so whatever follows it
 // is in the block too.
 func endsInFence(text string) (open bool) {

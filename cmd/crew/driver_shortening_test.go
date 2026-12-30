@@ -247,7 +247,7 @@ func TestTheLeadSettlesEvidenceThatCantFit(t *testing.T) {
 		t.Errorf("the call after the answer is told\n%.2000s\nwant the answer", told)
 	}
 	wantWhys := []string{
-		"criterion 1's shorter text (shows) drops the link to https://example.com/shots/1.png",
+		`criterion 1's shorter text (shows) drops or changes the link "](https://example.com/shots/1.png)": keep it exactly as it is, with all that touches it`,
 		"it asks a question, but an earlier call's question has its answer: do what that says, and return a result",
 	}
 	if whys := (returnsBody{task: task}).refusals(t); strings.Join(whys, "\n") != strings.Join(wantWhys, "\n") {
@@ -460,7 +460,7 @@ func TestCheckShortened(t *testing.T) {
 		returns  []shorter
 		whys     []string
 	}{
-		"the log dropped":     {false, []shorter{{1, "`curl`: ok. [Shot](https://example.com/1.png), [CI](https://example.com/ci/7)"}}, nil},
+		"the log dropped":     {false, []shorter{{1, "`curl`: ok. [Its shot](https://example.com/1.png), and https://example.com/ci/7."}}, nil},
 		"the steps kept":      {false, []shorter{{3, "It needs a browser.\n\nTo try: open the list.\n\n1. Go to page 2."}}, nil},
 		"none, when it fits":  {false, []shorter{}, nil},
 		"a failed check's":    {false, []shorter{{2, "ok"}}, []string{`it shortens the evidence "<its ID>", which isn't on the PR's list: shorten only what crew gives you with this`}},
@@ -468,11 +468,11 @@ func TestCheckShortened(t *testing.T) {
 		"blank":               {false, []shorter{{1, " \n"}}, []string{"criterion 1's shorter text (shows) is blank"}},
 		"no shorter": {false, []shorter{{1, ran}},
 			[]string{"criterion 1's shorter text (shows) isn't shorter than what's on record: leave the criterion out to show that as it is"}},
-		"a code block left open": {false, []shorter{{1, "[Shot](https://example.com/1.png) https://example.com/ci/7\n\n```\nok"}},
+		"a code block left open": {false, []shorter{{1, "[Shot](https://example.com/1.png), https://example.com/ci/7.\n\n```\nok"}},
 			[]string{"criterion 1's shorter text (shows) never closes a code block"}},
 		"links and the steps dropped": {false, []shorter{{1, "ok"}, {3, "To try: open the list."}}, []string{
-			"criterion 1's shorter text (shows) drops the link to https://example.com/1.png",
-			"criterion 1's shorter text (shows) drops the link to https://example.com/ci/7",
+			`criterion 1's shorter text (shows) drops or changes the link "](https://example.com/1.png),": keep it exactly as it is, with all that touches it`,
+			`criterion 1's shorter text (shows) drops or changes the link "https://example.com/ci/7.": keep it exactly as it is, with all that touches it`,
 			`criterion 3's shorter text (shows) changes what's left for the reviewer: keep it word for word, from "To try:" to the end`,
 		}},
 		"more after the steps": {false, []shorter{{3, "To try: open the list.\n\n1. Go to page 2.\n\nOr not."}},
@@ -512,28 +512,41 @@ func TestAReasonWithNoStepsToTryMayBeShortened(t *testing.T) {
 	wantRefusal(t, item.checkShorter("It needs a browser.", false))
 }
 
-// A link's destination counts whole. Only an address on its own leaves out the
-// punctuation around it.
+// A shorter text keeps a link only as it's written, so none that leads elsewhere passes.
+func TestAShorterTextKeepsEachLinkAsItsWritten(t *testing.T) {
+	for name, c := range map[string]struct{ from, to string }{
+		"its parentheses":          {"[Report](https://example.com/report(v1).html)", "[Report](https://example.com/report)"},
+		"an escaped one":           {`[Report](https://example.com/result\)old.html)`, `[Report](https://example.com/result\)new.html)`},
+		"its last character":       {"[Proof](https://example.com/proof_)", "[Proof](https://example.com/proof)"},
+		"on a line of its own":     {"[Proof](\nhttps://example.com/proof_\n)", "[Proof](\nhttps://example.com/proof\n)"},
+		"before a title":           {`[Proof](https://example.com/proof. "Its title")`, `[Proof](https://example.com/proof "Its title")`},
+		"with a space":             {"[Proof](<https://example.com/my proof>)", "[Proof](<https://example.com/my other>)"},
+		"with an escaped bracket":  {`[Proof](<https://example.com/a\> b>)`, `[Proof](<https://example.com/a\> c>)`},
+		"in a definition":          {"[proof]: https://example.com/proof_", "[proof]: https://example.com/proof"},
+		"in double quotes":         {`<a href="https://example.com/my proof_">it</a>`, `<a href="https://example.com/my proof">it</a>`},
+		"in single quotes":         {`<a href='https://example.com/my proof_'>it</a>`, `<a href='https://example.com/my proof'>it</a>`},
+		"with a backtick":          {"<a href=\"https://example.com/`a`\">it</a>", "<a href=\"https://example.com/`b`\">it</a>"},
+		"no longer a link's":       {"[Proof](https://example.com/proof_)", "(https://example.com/proof_)"},
+		"now in code":              {"See https://example.com/proof", "See `https://example.com/proof`"},
+		"an image's, not its link": {"[![Shot](https://example.com/1.png)](https://example.com/shots)", "[Shot](https://example.com/shots)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			item := listedEvidence{number: 1, record: Record{Payload: &CriterionEvidence{Criterion: 1, Ran: true, Shows: "It holds, as this shows.\n\n" + c.from}}}
+			if err := item.checkShorter("It holds.\n\n"+c.from, false); err != nil {
+				t.Errorf("%q kept as it is is refused: %v", c.from, err)
+			}
+			if err := item.checkShorter("It holds.\n\n"+c.to, false); err == nil || !strings.Contains(err.Error(), "drops or changes the link") {
+				t.Errorf("%q made %q = %v, want it refused", c.from, c.to, err)
+			}
+		})
+	}
+}
+
+// Code holds no link, and the text around one may change.
 func TestLinksIn(t *testing.T) {
 	for text, want := range map[string][]string{
-		"[Report](https://example.com/report(v1).html).":                                        {"https://example.com/report(v1).html"},
-		"[Report](https://example.com/a((b))_c) and [more](https://example.com/)":               {"https://example.com/a((b))_c", "https://example.com/"},
-		"[Proof](https://example.com/proof_)":                                                   {"https://example.com/proof_"},
-		`[Proof](https://example.com/proof. "Its title")`:                                       {"https://example.com/proof."},
-		"[Proof](<https://example.com/my proof)>)":                                              {"https://example.com/my proof)"},
-		"[Hosts](https://example.com/?ids[]=1|2)":                                               {"https://example.com/?ids[]=1|2"},
-		"[proof]: https://example.com/proof_":                                                   {"https://example.com/proof_"},
-		"<https://example.com/proof_>":                                                          {"https://example.com/proof_"},
-		`<img src="https://example.com/proof_">`:                                                {"https://example.com/proof_"},
-		"[![Shot](https://example.com/1.png)](https://example.com/shots)":                       {"https://example.com/1.png", "https://example.com/shots"},
-		"[https://example.com/a](https://example.com/b)":                                        {"https://example.com/a", "https://example.com/b"},
-		"See https://example.com/report(v1).html, then https://example.com/x_y_.":               {"https://example.com/report(v1).html", "https://example.com/x_y"},
-		"**https://example.com/a** (or https://example.com/b(1)).":                              {"https://example.com/a", "https://example.com/b(1)"},
-		"[https://example.com/a] is \"https://example.com/b\"":                                  {"https://example.com/a", "https://example.com/b"},
-		"|https://example.com/a|https://example.com/b|":                                         {"https://example.com/a", "https://example.com/b"},
-		"https://example.com/?ids[]=1":                                                          {"https://example.com/?ids[]=1"},
-		"[A](https://example.com/a)\r\nhttps://example.com/b\r\n[c]: https://example.com/c\r\n": {"https://example.com/a", "https://example.com/b", "https://example.com/c"},
-		"`https://example.com/a`\n```\nhttps://example.com/b\n```":                              nil,
+		"`https://example.com/a` and `b`\n```\nhttps://example.com/c\n```":    nil,
+		"[A page](https://example.com/a), then https://example.com/b.\r\nEnd": {"](https://example.com/a),", "https://example.com/b."},
 	} {
 		if got := linksIn(text); !slices.Equal(got, want) {
 			t.Errorf("linksIn(%q) = %q, want %q", text, got, want)

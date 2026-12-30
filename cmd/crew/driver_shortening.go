@@ -206,7 +206,7 @@ func (item listedEvidence) checkShorter(shows string, mayDrop bool) error {
 	kept := linksIn(shows)
 	for _, link := range linksIn(e.Shows) {
 		if !slices.Contains(kept, link) {
-			refuse("drops the link to %s", link)
+			refuse("drops or changes the link %q: keep it exactly as it is, with all that touches it", link)
 		}
 	}
 	// Some evidence gives no steps to try, and then there are none to keep.
@@ -216,80 +216,25 @@ func (item listedEvidence) checkShorter(shows string, mayDrop bool) error {
 	return errors.Join(errs...)
 }
 
-// webAddress finds where a web page's address starts, with what marks it as a link's
-// whole destination, if anything does: Markdown's ](, a link definition's ]:, angle
-// brackets, or an HTML attribute's quote. GitHub links to an address on its own too.
-var webAddress = regexp.MustCompile(`(\]\(\s*|\]:\s*|<|=")?(https?://)`)
+// codeOrLink finds each code span, and each link to a web page as it's written: what marks
+// where its address starts (Markdown's ](, a link definition's ]:, or an HTML attribute's =),
+// then the address and all that touches it, up to the next space. One in angle brackets or
+// quotes may hold spaces, so it goes on to the end of those.
+var codeOrLink = regexp.MustCompile("(?i)`[^`\n]*`|" +
+	`(?:(?:\]\(|\]:|=)\s*)?(?:<https?://(?:\\.|[^>\\])*>|"https?://[^"]*"|'https?://[^']*'|https?://\S*)`)
 
-// linksIn are the addresses text links to, outside its code.
+// linksIn are the links in text, outside its code, as they're written. crew doesn't work out
+// where each one leads: two that lead to the same page may differ here, but two that lead to
+// different pages always do.
 func linksIn(text string) []string {
-	var links []string
+	var prose strings.Builder
 	for l, fenced := range markdownLines(text) {
-		if fenced {
-			continue
-		}
-		l = inlineCode.ReplaceAllString(l, "")
-		for at := webAddress.FindStringSubmatchIndex(l); at != nil; at = webAddress.FindStringSubmatchIndex(l) {
-			mark, rest := strings.TrimSpace(l[at[0]:at[4]]), l[at[4]:]
-			address := addressAfter(mark, rest)
-			links, l = append(links, address), rest[len(address):]
+		if !fenced {
+			prose.WriteString(l + "\n")
 		}
 	}
-	return links
-}
-
-// addressAfter is the address that text starts with, given the mark that webAddress
-// found before it. A marked address ends where its mark says, and every character of it
-// counts. One on its own ends at a character no address holds, or where the text of a
-// Markdown link does, and leaves out the punctuation around it, as on GitHub.
-func addressAfter(mark, text string) string {
-	const space = " \t\r" // a line may end in CRLF
-	upTo := func(ends string) string {
-		if i := strings.IndexAny(text, ends); i >= 0 {
-			return text[:i]
-		}
-		return text
-	}
-	switch mark {
-	case "](":
-		return beforeClosing(upTo(space))
-	case "]:":
-		return upTo(space)
-	case "<":
-		return upTo(">")
-	case `="`:
-		return upTo(`"`)
-	}
-	address, _, _ := strings.Cut(upTo(space+`<>"|`), "](")
-	for {
-		trimmed := strings.TrimRight(address, ".,;:!?*_~'")
-		for _, pair := range []string{"()", "[]"} {
-			if strings.HasSuffix(trimmed, pair[1:]) && strings.Count(trimmed, pair[1:]) > strings.Count(trimmed, pair[:1]) {
-				trimmed = trimmed[:len(trimmed)-1]
-			}
-		}
-		if trimmed == address {
-			return address
-		}
-		address = trimmed
-	}
-}
-
-// beforeClosing is text up to the first closing parenthesis that it doesn't open.
-func beforeClosing(text string) string {
-	open := 0
-	for i, c := range text {
-		switch c {
-		case '(':
-			open++
-		case ')':
-			if open == 0 {
-				return text[:i]
-			}
-			open--
-		}
-	}
-	return text
+	found := codeOrLink.FindAllString(prose.String(), -1)
+	return slices.DeleteFunc(found, func(s string) bool { return s[0] == '`' })
 }
 
 // toTry is what evidence of a check that didn't run puts before the steps it leaves
