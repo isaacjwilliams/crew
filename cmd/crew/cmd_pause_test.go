@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -82,6 +83,46 @@ func TestPauseStopsAGoalLeadStillMidTurnAfterTheWait(t *testing.T) {
 	}
 	if got := left.Get("interrupted"); got != "" {
 		t.Errorf("the idle goal lead's goal was marked interrupted at %s", got)
+	}
+}
+
+// crew pause looks every 5 seconds for as long as a goal lead is mid-turn: until its
+// turn ends, or the whole wait is over.
+func TestPauseWaitsWhileAGoalLeadIsMidTurn(t *testing.T) {
+	const wait = 62 * time.Second
+	for name, c := range map[string]struct {
+		endsAfter time.Duration // when the turn ends
+		waits     time.Duration
+		left      int // sessions still mid-turn
+	}{
+		"its turn ends in time":      {endsAfter: 22 * time.Second, waits: 25 * time.Second},
+		"its turn outlasts the wait": {endsAfter: 2 * wait, waits: wait, left: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			f.goalLed(t, "001-g", GoalRunning, busyLead("g1"))
+			pause(t, f, "p")
+			p, err := f.ledgerProject("p")
+			if err != nil {
+				t.Fatal(err)
+			}
+			busy := f.sessions([]*Project{p})
+			synctest.Test(t, func(t *testing.T) {
+				turn := time.AfterFunc(c.endsAfter, func() {
+					f.fakes.change(func() { f.fakes.claude.Jobs[0] = idleLead("g1") })
+				})
+				defer turn.Stop()
+
+				started := time.Now()
+				left := f.waitForTurnsToEnd(busy, wait)
+				if waited := time.Since(started); waited != c.waits {
+					t.Errorf("crew pause waited %s, want %s", waited, c.waits)
+				}
+				if len(left) != c.left {
+					t.Errorf("crew pause found %d session(s) still mid-turn, want %d", len(left), c.left)
+				}
+			})
+		})
 	}
 }
 
