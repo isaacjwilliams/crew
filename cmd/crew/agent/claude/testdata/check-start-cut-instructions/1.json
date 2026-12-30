@@ -1,6 +1,6 @@
 {
-  "session": "3a17296c-da42-4456-9b81-91129d33727b",
-  "scratch": "/tmp/crew-record-2282752025",
+  "session": "11bf8d53-3141-433a-818e-e2977b594678",
+  "scratch": "/tmp/crew-record-3081854235",
   "args": [
     "claude",
     "-p",
@@ -14,7 +14,7 @@
     "--json-schema",
     "{\"type\":\"object\",\"properties\":{\"answer\":{\"type\":\"string\"}},\"required\":[\"answer\"],\"additionalProperties\":false}",
     "--session-id",
-    "3a17296c-da42-4456-9b81-91129d33727b",
+    "11bf8d53-3141-433a-818e-e2977b594678",
     "--model",
     "haiku",
     "--setting-sources",
@@ -25,7 +25,8 @@
     "--settings",
     "{\"autoMemoryEnabled\":false,\"hooks\":{\"SessionStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"cat .claude/memory.md\"}]}]}}",
     "--tools",
-    ""
+    "",
+    "--no-session-persistence"
   ],
   "exit": 0,
   "files": {

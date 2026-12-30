@@ -21,9 +21,10 @@ func sessionChecks() []Check {
 }
 
 // asWorker are scratchOnly's options with settings in place of its own, in
-// WORKER_PERMISSION_MODE's default.
+// WORKER_PERMISSION_MODE's default. Their calls leave no transcript.
 func asWorker(settings string) Options {
 	o := scratchOnly()
+	o.Unsaved = true
 	o.PermissionMode = "auto"
 	o.Settings = settings
 	return o
