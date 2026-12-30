@@ -312,6 +312,83 @@ func TestGoalLeftAsItIsWhileClaudeCantListTheSessions(t *testing.T) {
 	}
 }
 
+// A goal lead whose process won't close may still be at work in the checkout, so
+// goal done and goal abandon leave the goal and its checkout as they are.
+func TestGoalLeftAsItIsWhileItsLeadWontStop(t *testing.T) {
+	for name, retire := range map[string]func(*Crew, Goal) error{"done": (*Crew).goalDone, "abandon": (*Crew).goalAbandon} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			g := f.goalLed(t, "001-g", GoalRunning, fakeJob{ID: "g1", State: "idle", SessionID: "g1-session", Open: true, Stuck: true})
+			f.task(t, "goal: 001-g", "status: merged")
+			checkout := t.TempDir()
+			if err := g.Set("checkout", checkout); err != nil {
+				t.Fatal(err)
+			}
+			before := contents(t, g.Doc)
+
+			err := retire(f.Crew, g)
+			if want := "goal lead g1 is still running; stop it in claude agents, then try again"; err == nil || err.Error() != want {
+				t.Errorf("goal %s said %v, want %q", name, err, want)
+			}
+			if f.fakes.claude.job("g1") == nil || !isDir(checkout) {
+				t.Errorf("goal %s removed the goal lead's job or checkout", name)
+			}
+			if after := contents(t, g.Doc); after != before {
+				t.Errorf("goal %s changed the goal file to\n%s\nfrom\n%s", name, after, before)
+			}
+		})
+	}
+}
+
+// When no goal lead starts, the goal stays a draft that goal start can take again.
+// crew says so too when one may have started that it can't record.
+func TestGoalStaysADraftWhenItsLeadDoesntStart(t *testing.T) {
+	for name, c := range map[string]struct {
+		claude string
+		exit   int
+		says   string
+	}{
+		"claude refuses": {"Error: out of credits", 1, "could not start the goal lead; claude said:\nError: out of credits"},
+		"crew can't record it": {"backgrounded · not/a/job · fake", 0,
+			"claude started a session but crew can't read its job ID from this output; find it in 'claude agents' and record it with 'crew set':\nbackgrounded · not/a/job · fake"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			g := f.goalLed(t, "001-g", GoalDraft, fakeJob{})
+			f.claudeSays(c.claude, c.exit)
+
+			if err := f.goalStart(g); err == nil || err.Error() != c.says {
+				t.Errorf("goal start said %v, want %q", err, c.says)
+			}
+			if g.Status() != GoalDraft || g.LeadJob() != "" {
+				t.Errorf("the goal is %s, with goal lead %q, want a draft with none", g.Status(), g.LeadJob())
+			}
+		})
+	}
+}
+
+// What a goal lead was to be sent waits for the next followup when no session
+// starts, and the goal keeps the goal lead it records.
+func TestGoalFollowupKeepsItsInputWhenNoSessionStarts(t *testing.T) {
+	f := newTestCrew(t, "git")
+	g, _ := f.resumableGoalLead(t)
+	for key, value := range map[string]string{"unsent_notes": "1", "interrupted": "2026-12-30T10:00:00Z"} {
+		if err := g.Set(key, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.claudeSays("Error: out of credits", 1)
+
+	if err, want := f.goalFollowup(g), "could not start a session; claude said:\nError: out of credits"; err == nil || err.Error() != want {
+		t.Errorf("goal followup said %v, want %q", err, want)
+	}
+	for key, want := range map[string]string{"unsent_notes": "1", "interrupted": "2026-12-30T10:00:00Z", "lead_job": "g1", "lead_session": "g1-session"} {
+		if got := g.Get(key); got != want {
+			t.Errorf("goal followup left %s as %q, want %q", key, got, want)
+		}
+	}
+}
+
 func TestGoalNoteTakesProjectOutOfTheNote(t *testing.T) {
 	f := sharedNumbers(t)
 	here := f.path("projects", "p", "goals", "001-here.md")
