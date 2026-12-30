@@ -75,8 +75,9 @@ func TestAWorkersCallLoadsNothingCrewTurnedOff(t *testing.T) {
 }
 
 // Each thing left on fails the check by itself, unless the worker keeps it.
-// Each is added to the recorded call as Claude Code lists it. The first three
-// are as TestAWorkersCallLoadsNothingCrewTurnedOff recorded them. A synced
+// Each is added to the recorded call as Claude Code lists it. The personal skill,
+// the plugin and the MCP server are as TestAWorkersCallLoadsNothingCrewTurnedOff
+// recorded them. A synced
 // skill and the connectors need a claude.ai account, so no recording has them:
 // they're as a call of 2.1.354 on a real one listed them.
 func TestEachThingLeftOnFailsTheLoadsCheckUnlessItsKept(t *testing.T) {
@@ -90,6 +91,7 @@ func TestEachThingLeftOnFailsTheLoadsCheckUnlessItsKept(t *testing.T) {
 		{"a skill crew didn't find", skills, `"crew-unknown",`, "crew-unknown", "the skill crew-unknown"},
 		{"a plugin", plugins, `{"name":"crew-plugin","path":"/p","source":"crew-plugin@crew-market"},`, "crew-plugin@crew-market", "the plugin crew-plugin"},
 		{"a plugin, kept by its name", plugins, `{"name":"crew-plugin","path":"/p","source":"crew-plugin@crew-market"},`, "crew-plugin", "the plugin crew-plugin"},
+		{"a skill with the name of a plugin", skills, `"cc-plugin-verbs",`, "cc-plugin-verbs", "the skill cc-plugin-verbs"},
 		{"an MCP server", servers, `{"name":"crew-server","status":"pending"}`, "crew-server", "the MCP server crew-server"},
 		{"a plugin's server", servers, `{"name":"plugin:crew-plugin:plugin-server","status":"connected"}`, "plugin:crew-plugin:plugin-server", "the MCP server plugin:crew-plugin:plugin-server"},
 		{"the connectors", servers, `{"name":"claude.ai Gmail","status":"connected"},{"name":"claude.ai Drive","status":"connected"}`, "claude.ai", "the claude.ai connectors"},

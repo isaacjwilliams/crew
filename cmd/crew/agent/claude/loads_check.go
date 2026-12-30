@@ -19,17 +19,6 @@ const (
 	connectorPrefix = "claude.ai "
 )
 
-// bare is the role of a call that loads nothing of the user's (bareOptions), so
-// what it loads is what Claude Code ships.
-const bare agent.Role = "bare"
-
-// bareOptions are scratchOnly's, for a call that leaves no transcript.
-func bareOptions() Options {
-	o := scratchOnly()
-	o.Unsaved = true
-	return o
-}
-
 // LoadsOnlyWhatsKept checks that a call with options loads nothing of the
 // user's own but what keeps says it may, by the name of a skill, plugin or
 // server, a plugin's id, or ConnectorsKeep. What Claude Code ships passes too.
@@ -73,33 +62,52 @@ func loadedBy(ctx context.Context, a agent.Agent, dir string, role agent.Role) (
 // notKept says what l, an init line, names of the user's that keeps doesn't,
 // shipped being the init line of a call that loaded nothing of the user's.
 func (l Line) notKept(shipped Line, yours []string, keeps func(name string) bool) []string {
+	return slices.Concat(l.pluginsNotKept(shipped, keeps), l.skillsNotKept(shipped, yours, keeps), l.serversNotKept(keeps))
+}
+
+// pluginsNotKept are the plugins, but for those Claude Code ships, that keeps
+// names neither by name nor by id.
+func (l Line) pluginsNotKept(shipped Line, keeps func(name string) bool) []string {
 	var extra []string
-	// By name: what a plugin gives the call is judged with the plugin. Its skill
-	// is named plugin:skill, and its server plugin:<plugin>:<server>.
-	plugins := map[string]bool{}
 	for _, p := range l.Plugins {
-		plugins[p.Name] = true
-		if !keeps(p.Name) && !keeps(p.Source) && !slices.Contains(shipped.Plugins, p) {
+		if !slices.Contains(shipped.Plugins, p) && !keeps(p.Name) && !keeps(p.Source) {
 			extra = append(extra, "the plugin "+p.Name)
 		}
 	}
+	return extra
+}
+
+// skillsNotKept are the user's skills that keeps doesn't name. A plugin's skill,
+// plugin:skill, is judged with its plugin.
+func (l Line) skillsNotKept(shipped Line, yours []string, keeps func(name string) bool) []string {
+	var extra []string
 	for _, loaded := range l.Skills {
 		skill, synced := strings.CutPrefix(loaded, syncedPrefix)
-		if plugin, _, _ := strings.Cut(skill, ":"); !synced && plugins[plugin] {
+		plugin, _, namesPlugin := strings.Cut(skill, ":")
+		if !synced && namesPlugin && l.hasPlugin(plugin) {
 			continue
 		}
-		users := synced || slices.Contains(yours, skill) || !slices.Contains(shipped.Skills, skill)
-		if users && !keeps(skill) {
+		isUsers := synced || slices.Contains(yours, skill) || !slices.Contains(shipped.Skills, skill)
+		if isUsers && !keeps(skill) {
 			extra = append(extra, "the skill "+skill)
 		}
 	}
+	return extra
+}
+
+// serversNotKept are the MCP servers that keeps doesn't name, with the claude.ai
+// connectors as one. A plugin's server, plugin:<plugin>:<server>, is judged with
+// its plugin.
+func (l Line) serversNotKept(keeps func(name string) bool) []string {
+	var extra []string
 	connectors := false
 	for _, s := range l.Servers {
-		plugin, _, _ := strings.Cut(strings.TrimPrefix(s.Name, "plugin:"), ":")
+		rest, fromPlugin := strings.CutPrefix(s.Name, "plugin:")
+		plugin, _, _ := strings.Cut(rest, ":")
 		switch {
 		case strings.HasPrefix(s.Name, connectorPrefix):
 			connectors = true
-		case strings.HasPrefix(s.Name, "plugin:") && plugins[plugin]:
+		case fromPlugin && l.hasPlugin(plugin):
 		case !keeps(s.Name):
 			extra = append(extra, "the MCP server "+s.Name)
 		}
@@ -108,4 +116,14 @@ func (l Line) notKept(shipped Line, yours []string, keeps func(name string) bool
 		extra = append(extra, "the claude.ai connectors")
 	}
 	return extra
+}
+
+// hasPlugin is whether l names a plugin called name.
+func (l Line) hasPlugin(name string) bool {
+	for _, p := range l.Plugins {
+		if p.Name == name {
+			return true
+		}
+	}
+	return false
 }
