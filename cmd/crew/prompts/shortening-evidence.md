@@ -17,7 +17,7 @@ The reader decides from the PR whether each criterion holds, and has nothing els
 
 - what ran, or what was looked at: the command, the test's name or the page;
 - its result, with the figures that show the criterion holds, and anything that failed, was skipped or was left unproven;
-- every link outside a code block, with its address as it is. crew refuses a piece that drops one;
+- every link outside code, with its address as it is, a bare address included. crew refuses a piece that drops one;
 - any `To try:` steps. When the check wasn't run, those steps are all the reviewer has: keep everything from `To try:` to the end word for word. crew refuses a piece that changes it.
 
 Cut long output down to the lines that show the result. Cut what's said twice, how the check was set up, and what was tried on the way.

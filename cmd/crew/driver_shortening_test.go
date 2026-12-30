@@ -329,7 +329,7 @@ func TestHandOverRefusesEvidenceTooLongForThePR(t *testing.T) {
 func TestCheckShortened(t *testing.T) {
 	const (
 		log     = "\n\n```\n[a link](https://example.com/log)\nok ok ok ok ok ok ok ok ok ok\n```"
-		ran     = "`go test`: ok. [Shot](https://example.com/1.png)" + log
+		ran     = "`curl http://localhost:3000`: ok. [Shot](https://example.com/1.png), and CI at https://example.com/ci/7." + log
 		toCheck = "It needs a browser, which this machine lacks.\n\nTo try: open the list.\n\n1. Go to page 2."
 	)
 	type shorter = worker.ShorterEvidence
@@ -338,7 +338,7 @@ func TestCheckShortened(t *testing.T) {
 		returns  []shorter
 		whys     []string
 	}{
-		"the log dropped":     {false, []shorter{{Criterion: 1, Shows: "`go test`: ok. [Shot](https://example.com/1.png)"}}, nil},
+		"the log dropped":     {false, []shorter{{Criterion: 1, Shows: "`curl`: ok. [Shot](https://example.com/1.png), [CI](https://example.com/ci/7)"}}, nil},
 		"the steps kept":      {false, []shorter{{Criterion: 3, Shows: "It needs a browser.\n\nTo try: open the list.\n\n1. Go to page 2."}}, nil},
 		"none, when it fits":  {false, []shorter{}, nil},
 		"a criterion unknown": {false, []shorter{{Criterion: 4, Shows: "ok"}}, []string{"it shortens criterion 4's evidence, and the PR lists none for it"}},
@@ -347,10 +347,11 @@ func TestCheckShortened(t *testing.T) {
 		"blank":               {false, []shorter{{Criterion: 1, Shows: " \n"}}, []string{"criterion 1's shorter text (shows) is blank"}},
 		"no shorter": {false, []shorter{{Criterion: 1, Shows: ran}},
 			[]string{"criterion 1's shorter text (shows) isn't shorter than what's on record: leave the criterion out to show that as it is"}},
-		"a code block left open": {false, []shorter{{Criterion: 1, Shows: "[Shot](https://example.com/1.png)\n\n```\nok"}},
+		"a code block left open": {false, []shorter{{Criterion: 1, Shows: "[Shot](https://example.com/1.png) https://example.com/ci/7\n\n```\nok"}},
 			[]string{"criterion 1's shorter text (shows) never closes a code block"}},
-		"a link and the steps dropped": {false, []shorter{{Criterion: 1, Shows: "ok"}, {Criterion: 3, Shows: "To try: open the list."}}, []string{
+		"links and the steps dropped": {false, []shorter{{Criterion: 1, Shows: "ok"}, {Criterion: 3, Shows: "To try: open the list."}}, []string{
 			"criterion 1's shorter text (shows) drops the link to https://example.com/1.png",
+			"criterion 1's shorter text (shows) drops the link to https://example.com/ci/7",
 			`criterion 3's shorter text (shows) changes what's left for the reviewer: keep it word for word, from "To try:" to the end`,
 		}},
 		"both dropped, as the lead said": {true, []shorter{{Criterion: 1, Shows: "ok"}, {Criterion: 3, Shows: "To try: open the list."}}, nil},
