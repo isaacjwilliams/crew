@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -27,25 +28,14 @@ func TestResumeLeavesItsCallerHoldingTheLedgerLock(t *testing.T) {
 	}
 }
 
-// busyLead is a goal lead mid-turn, as claude agents lists it.
-func busyLead(job string) fakeJob {
-	return fakeJob{ID: job, State: "working", Status: "busy", SessionID: job + "-session", Open: true}
-}
-
-// idleLead is a goal lead whose turn has ended, with its process still open.
-func idleLead(job string) fakeJob {
-	return fakeJob{ID: job, State: "idle", SessionID: job + "-session", Open: true}
-}
-
-// onSecondListing has do run as crew pause lists the sessions for the second time:
-// once it has marked the project paused and waited for the turns to end.
-func (f testCrew) onSecondListing(do func()) {
-	listed := 0
+// duringTheWait runs do once, while crew pause waits for the turns to end: as it
+// first lists the sessions with the project p marked paused. It can't use onSleep,
+// since crew pause waits on the real clock.
+func (f testCrew) duringTheWait(do func()) {
+	var once sync.Once
 	f.fakes.onRun = func(args []string) {
-		if strings.HasPrefix(strings.Join(args, " "), "claude agents") {
-			if listed++; listed == 2 {
-				do()
-			}
+		if slices.Equal(args[:2], []string{"claude", "agents"}) && isFile(f.path("projects", "p", "paused")) {
+			once.Do(do)
 		}
 	}
 }
@@ -71,7 +61,7 @@ func TestPauseStopsAGoalLeadStillMidTurnAfterTheWait(t *testing.T) {
 	busy := f.goalLed(t, "001-busy", GoalRunning, busyLead("g1"))
 	left := f.goalLed(t, "002-idle", GoalRunning, idleLead("g2"))
 	marked := false
-	f.onSecondListing(func() { marked = busy.Get("interrupted") != "" })
+	f.duringTheWait(func() { marked = busy.Get("interrupted") != "" })
 
 	said, stopped, err := f.pausing(t)
 	if err != nil {
@@ -107,7 +97,7 @@ func TestPauseStopsNoGoalLeadThatNeedsNoStopAfterTheWait(t *testing.T) {
 			f := newTestCrew(t, "git")
 			f.Settings["WRAP_UP_SECONDS"] = "1"
 			f.goalLed(t, "001-g", GoalRunning, busyLead("g1"))
-			f.onSecondListing(func() { meanwhile(t, f) })
+			f.duringTheWait(func() { meanwhile(t, f) })
 
 			said, stopped, err := f.pausing(t)
 			if err != nil {
@@ -147,11 +137,9 @@ func TestPauseNamesAGoalLeadThatDoesntStop(t *testing.T) {
 // carry that work on.
 func TestForcedPauseStopsEveryOpenGoalLead(t *testing.T) {
 	f := newTestCrew(t, "git")
-	goals := map[Goal]bool{ // whether it's marked interrupted
-		f.goalLed(t, "001-busy", GoalRunning, busyLead("g1")):   true,
-		f.goalLed(t, "002-idle", GoalRunning, idleLead("g2")):   true,
-		f.goalLed(t, "003-over", GoalAbandoned, busyLead("g3")): false,
-	}
+	busy := f.goalLed(t, "001-busy", GoalRunning, busyLead("g1"))
+	idle := f.goalLed(t, "002-idle", GoalRunning, idleLead("g2"))
+	over := f.goalLed(t, "003-over", GoalAbandoned, busyLead("g3"))
 
 	said, stopped, err := f.pausing(t, "--force")
 	if err != nil {
@@ -163,7 +151,7 @@ func TestForcedPauseStopsEveryOpenGoalLead(t *testing.T) {
 	if !slices.Equal(stopped, []string{"g1", "g2", "g3"}) {
 		t.Errorf("crew pause --force stopped %q, want all three", stopped)
 	}
-	for g, interrupted := range goals {
+	for g, interrupted := range map[Goal]bool{busy: true, idle: true, over: false} {
 		if got := lastLineOf(t, g.Path, "## Log"); !strings.HasSuffix(got, "stopped by crew pause --force") {
 			t.Errorf("%s's Log ends %q, want why its goal lead was stopped", g.ID(), got)
 		}
@@ -176,7 +164,7 @@ func TestForcedPauseStopsEveryOpenGoalLead(t *testing.T) {
 // What a goal lead left running in its checkout outlives its process, so crew pause
 // --force ends that, whether it stops the goal lead or finds it closed.
 func TestForcedPauseEndsWhatAGoalLeadLeftRunning(t *testing.T) {
-	for name, lead := range map[string]fakeJob{"stopped": idleLead("g1"), "already closed": {ID: "g1", State: "stopped", SessionID: "g1-session"}} {
+	for name, lead := range map[string]fakeJob{"stopped": idleLead("g1"), "already closed": closedLead("g1")} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			g := f.goalLed(t, "001-g", GoalRunning, lead)

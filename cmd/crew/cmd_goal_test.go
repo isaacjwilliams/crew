@@ -10,6 +10,21 @@ import (
 	"time"
 )
 
+// busyLead is a goal lead mid-turn, as claude agents lists it.
+func busyLead(job string) fakeJob {
+	return fakeJob{ID: job, State: "working", Status: "busy", SessionID: job + "-session", Open: true}
+}
+
+// idleLead is a goal lead whose turn has ended, with its process still open.
+func idleLead(job string) fakeJob {
+	return fakeJob{ID: job, State: "idle", SessionID: job + "-session", Open: true}
+}
+
+// closedLead is an idle goal lead whose process has closed too.
+func closedLead(job string) fakeJob {
+	return fakeJob{ID: job, State: "idle", SessionID: job + "-session"}
+}
+
 // goalLed makes goal id of the project p, whose goal lead runs as lead. A
 // zero lead is a goal with none.
 func (f testCrew) goalLed(t *testing.T, id string, status GoalStatus, lead fakeJob) Goal {
@@ -24,18 +39,19 @@ func (f testCrew) goalLed(t *testing.T, id string, status GoalStatus, lead fakeJ
 }
 
 // goalTask makes testCrew's task one of goal 001-g, which is running, and
-// whose goal lead g1 is idle: crew goal followup can send it what's waiting.
+// whose goal lead g1 is closed: crew goal followup can send it what's waiting.
 func (f testCrew) goalTask(t *testing.T) (Goal, Task) {
 	t.Helper()
-	g := f.goalLed(t, "001-g", GoalRunning, fakeJob{ID: "g1", State: "idle", SessionID: "g1-session"})
+	g := f.goalLed(t, "001-g", GoalRunning, closedLead("g1"))
 	return g, f.task(t, "goal: 001-g")
 }
 
-// resumableGoalLead makes goal 001-g with an idle goal lead, g1, that a relaunch
-// resumes: the launcher it returns is the one that started it.
+// resumableGoalLead makes goal 001-g with a closed goal lead, g1, and records it as
+// started by the launcher goal followup builds now, so a relaunch with that launcher
+// resumes it. It returns both.
 func (f testCrew) resumableGoalLead(t *testing.T) (Goal, launcher) {
 	t.Helper()
-	g := f.goalLed(t, "001-g", GoalRunning, fakeJob{ID: "g1", State: "idle", SessionID: "g1-session"})
+	g := f.goalLed(t, "001-g", GoalRunning, closedLead("g1"))
 	p, err := f.loadProject("p")
 	if err != nil {
 		t.Fatal(err)
@@ -346,10 +362,10 @@ func TestGoalLeftAsItIsWhileItsLeadWontStop(t *testing.T) {
 }
 
 // When no goal lead starts, the goal stays a draft that goal start can take again.
-// crew says so too when one may have started that it can't record.
+// It also stays a draft when claude started one that crew can't record.
 func TestGoalStaysADraftWhenItsLeadDoesntStart(t *testing.T) {
 	for name, c := range map[string]struct {
-		claude string
+		output string // what claude prints
 		exit   int
 		says   string
 	}{
@@ -360,7 +376,7 @@ func TestGoalStaysADraftWhenItsLeadDoesntStart(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			g := f.goalLed(t, "001-g", GoalDraft, fakeJob{})
-			f.claudeSays(c.claude, c.exit)
+			f.claudeSays(c.output, c.exit)
 
 			if err := f.goalStart(g); err == nil || err.Error() != c.says {
 				t.Errorf("goal start said %v, want %q", err, c.says)
