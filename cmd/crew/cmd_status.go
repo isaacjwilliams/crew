@@ -425,7 +425,7 @@ func toReadLine(toRead []Task, project string) string {
 
 // goalLines is a goal's line, with its groups of tasks under it.
 func goalLines(g goalReport) statusLine {
-	l := statusLine{key: "goal " + g.Goal.Path, head: "goal " + g.Goal.ID(), fields: goalFields(g), background: g.Lead.Background.running, kind: lineGoal}
+	l := statusLine{key: "goal " + g.Goal.Path, head: "goal " + g.Goal.ID(), fields: goalFields(g), background: g.Lead.Background, kind: lineGoal}
 	for _, group := range g.Groups {
 		l.kids = append(l.kids, groupLines(l.key, group))
 	}
@@ -553,7 +553,7 @@ func noNumber(taskRow) string { return "" }
 // rowLines is a task's line, with the tasks stacked on it under it. before is
 // what goes before its ID: its group's number column, or └ for a stacked task.
 func rowLines(r taskRow, before string) statusLine {
-	l := statusLine{key: "task " + r.Task.Path, head: before + r.Task.ID(), fields: rowFields(r), background: r.Call.background.running,
+	l := statusLine{key: "task " + r.Task.Path, head: before + r.Task.ID(), fields: rowFields(r), background: r.Call.background,
 		kind: lineTask, asks: r.asks(), task: &r.Task}
 	for _, k := range r.Kids {
 		l.kids = append(l.kids, rowLines(k, "└ "))

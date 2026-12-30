@@ -329,7 +329,7 @@ func TestAnOpenViewDoesntReadAnUnchangedTranscriptAgain(t *testing.T) {
 		if s.err != nil {
 			t.Fatal(s.err)
 		}
-		return labelsOf(s.agents[0].Background.running)
+		return labelsOf(s.agents[0].Background)
 	}
 	write := func(text string) {
 		t.Helper()

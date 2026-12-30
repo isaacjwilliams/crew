@@ -54,7 +54,7 @@ func (c *Crew) openCall(t Task) taskCall {
 	idle := taskCall{state: callIdle}
 	for _, description := range got.Background() {
 		piece := backgroundPiece{description: cmp.Or(description, "work with no description")}
-		idle.background.running = append(idle.background.running, piece)
+		idle.background = append(idle.background, piece)
 	}
 	return idle
 }

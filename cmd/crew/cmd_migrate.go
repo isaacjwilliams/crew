@@ -589,7 +589,7 @@ func migrateDoneSpike(t Task) (bool, error) {
 //
 // It writes them all in one go, so a task with a nudged or followed_up record
 // has them already, and a second run leaves it as it is: until the migration
-// ends, crew nudge and crew followup refuse to write one.
+// ends, crew followup refuses to write one.
 func migrateNudges(t Task) (bool, error) {
 	ls, err := t.read()
 	if err != nil {
@@ -637,6 +637,14 @@ func afterStatuses(at time.Time, statuses []Record, n int) time.Time {
 	}
 	return at
 }
+
+// The Log lines crew nudge wrote, when crew had one. Only the migration reads them.
+const (
+	nudgedAt             = "nudged: turn ended mid-task at " // then the branch's head
+	nudgeStalledAgain    = "nudge: stalled again at "        // then the branch's head, then nudgeForLead
+	nudgeWorktreeMissing = "nudge: worktree missing"
+	nudgeForLead         = "; for the lead"
+)
 
 // nudgeInLog is the record of a nudge or a followup that a Log line written
 // before crew recorded them gives, as crew read the line then, or nil for any
@@ -1015,7 +1023,7 @@ func itemBody(ls []string) []string {
 // its questions are records, and the migration never reads it again.
 const (
 	ciStillRedOn       = "CI is still red on "              // starts crew ci-fix's red CI item
-	nudgeQuestionStart = "Its worker's turn ended mid-task" // starts crew nudge's item for the lead
+	nudgeQuestionStart = "Its worker's turn ended mid-task" // started crew nudge's item for the lead
 	// recordedForTheUser ends the Log line crew feedback and crew ci-fix wrote
 	// when they put a question to the user: a collaborator's PR comment, or red
 	// CI past MAX_CI_FIXES.

@@ -479,15 +479,6 @@ func prMayHaveNewComments(t Task) bool {
 	return updated == "" || since == "" || updated > since
 }
 
-// movedHere: a task in progress that moved here from another machine. crew records
-// a worktree for it that isn't here, and this machine's claude agents doesn't know
-// its worker, whose session stayed behind. The fresh worker crew tick then starts
-// is recorded, and listed by the next tick, so this holds once.
-func movedHere(t Task, as Agents) bool {
-	st, wt := t.Status(), t.Worktree()
-	return st.WorkersTurn() && wt != "" && !isDir(wt) && !as.jobListed(t.WorkerJob())
-}
-
 // tickGoal is one running goal's share of a tick: pass the goal lead its input
 // once it's free and its project isn't paused, or close the goal once its tasks
 // are all finished.

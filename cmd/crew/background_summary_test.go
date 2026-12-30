@@ -189,7 +189,7 @@ func (s claudeStoodIn) startInGroup(cmd *exec.Cmd, g proc.Group, l limit) (runni
 func liveViewWithASummary(pidsFile string) {
 	endOnSignals()
 	c := &Crew{Home: filepath.Dir(pidsFile), tools: tools{toolset: claudeStoodIn{pidsFile: pidsFile}}}
-	waiting := taskRow{Call: taskCall{background: backgroundWork{running: []backgroundPiece{{command: "bin/rails server"}}}}}
+	waiting := taskRow{Call: taskCall{background: backgroundWork{{command: "bin/rails server"}}}}
 	report := statusReport{Projects: []projectReport{{Name: "p", InScope: true, Rows: []taskRow{waiting}}}}
 	hang := make(chan struct{})
 	feed := statusFeed{

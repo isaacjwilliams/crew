@@ -216,14 +216,11 @@ func linesFromEnd(path string, f func(line []byte) bool) error {
 }
 
 // backgroundWork is what a session's transcript says its ended turn waits on:
-// the background commands and subagents it started that still run.
-type backgroundWork struct {
-	// running is each piece still running, in the order it started.
-	running []backgroundPiece
-	// unsure: crew can't name what runs, and a background subagent may be
-	// among it.
-	unsure bool
-}
+// the background commands and subagents it started that still run, in the order
+// they started, or none when crew can't name them all. So none doesn't mean
+// that nothing runs: for a job still listed as working, whose turn ended with
+// its process running, stateText reads it as work crew can't name.
+type backgroundWork []backgroundPiece
 
 // backgroundPiece is a piece of background work as the call that started it
 // names it: a command by its Bash call's description and its command, and a
@@ -232,9 +229,6 @@ type backgroundPiece struct{ description, command string }
 
 // label names the piece: by its description, or its command without one.
 func (p backgroundPiece) label() string { return cmp.Or(p.description, p.command) }
-
-// waiting: the session may still be waiting on background work it started.
-func (w backgroundWork) waiting() bool { return len(w.running) > 0 || w.unsure }
 
 // background is readBackground, which reads a whole transcript, kept while the file
 // stays as it is when c has a snapshot.
@@ -248,7 +242,7 @@ func (c *Crew) background(path string) backgroundWork {
 }
 
 // readBackground is what the session's transcript at path says its turn waits
-// on in the background: as much as it can say, when reading the transcript fails.
+// on in the background. It names nothing when reading the transcript fails.
 func readBackground(path string) (backgroundWork, error) {
 	log, err := scanBackground(path)
 	return log.work(), err
@@ -264,10 +258,8 @@ type backgroundLog struct {
 	stopped []string          // the task IDs TaskStop stopped
 	// unreadable: there's no transcript, or a line of it doesn't read.
 	unreadable bool
-	// unnamedCommand, unnamedSubagent: a command's start, or a subagent's
-	// start or resume, can't be named.
-	unnamedCommand, unnamedSubagent bool
-	subagentStarted                 bool
+	// unnamed: a command's start, or a subagent's start or resume, can't be named.
+	unnamed bool
 }
 
 // piece is a piece of background work as the transcript follows it: a command
@@ -343,18 +335,16 @@ func scanBackground(path string) (backgroundLog, error) {
 			c := calls[l.toolResultID()]
 			switch {
 			case result.BackgroundTaskID != "":
-				log.unnamedCommand = log.unnamedCommand || c.tool != "Bash" || c.label() == ""
+				log.unnamed = log.unnamed || c.tool != "Bash" || c.label() == ""
 				start(result.BackgroundTaskID, c.backgroundPiece, false)
 			case result.Status == "async_launched":
-				log.subagentStarted = true
-				log.unnamedSubagent = log.unnamedSubagent || c.tool != "Agent" || c.label() == "" || result.AgentID == ""
+				log.unnamed = log.unnamed || c.tool != "Agent" || c.label() == "" || result.AgentID == ""
 				start(result.AgentID, c.backgroundPiece, true)
 			case result.ResumedAgentID != "":
-				log.subagentStarted = true
 				if p := log.pieces[result.ResumedAgentID]; p != nil && p.subagent {
 					p.starts++
 				} else {
-					log.unnamedSubagent = true
+					log.unnamed = true
 				}
 			case result.TaskID != "" && c.tool == "TaskStop":
 				log.stopped = append(log.stopped, result.TaskID)
@@ -375,36 +365,31 @@ func scanBackground(path string) (backgroundLog, error) {
 // Claude Code can write the notice of a command that fails at once before its
 // start. A notice crew can't match to a start, by task ID, is about none.
 //
-// When crew can't follow a command (its start can't be named, a notice of it
-// has an unknown status, or a notice has no task ID), it names nothing, and
-// is unsure only if a subagent still runs. When it can't follow a subagent
-// (a line doesn't read, a start or resume can't be named, or a notice of it
-// is in a shape crew doesn't know), it's unsure.
+// It names nothing when crew can't follow every piece: a line doesn't read, a
+// start or resume can't be named, a notice has no task ID, or a piece's notice is
+// in a shape crew doesn't know.
 func (log backgroundLog) work() backgroundWork {
-	if log.unreadable {
-		return backgroundWork{unsure: log.subagentStarted}
+	if log.unreadable || log.unnamed {
+		return nil
 	}
-	followsCommands, followsSubagents := !log.unnamedCommand, !log.unnamedSubagent
 	runs := map[*piece]int{}
 	for _, p := range log.started {
 		runs[p] = p.starts
 	}
 	for _, n := range log.notices {
-		followsCommands = followsCommands && len(n.ids) > 0
+		if len(n.ids) == 0 {
+			return nil
+		}
 		for _, id := range n.ids {
 			p := log.pieces[id]
 			if p == nil {
 				continue // a monitor's, or a foreground subagent's
 			}
 			change, ok := n.change(p.subagent)
-			switch {
-			case ok:
-				runs[p] += change
-			case p.subagent:
-				followsSubagents = false
-			default:
-				followsCommands = false
+			if !ok {
+				return nil
 			}
+			runs[p] += change
 		}
 	}
 	for _, id := range log.stopped {
@@ -413,15 +398,10 @@ func (log backgroundLog) work() backgroundWork {
 		}
 	}
 	var w backgroundWork
-	subagentRuns := false
 	for _, p := range log.started {
 		if runs[p] > 0 {
-			w.running = append(w.running, p.backgroundPiece)
-			subagentRuns = subagentRuns || p.subagent
+			w = append(w, p.backgroundPiece)
 		}
-	}
-	if !followsSubagents || !followsCommands {
-		return backgroundWork{unsure: !followsSubagents || subagentRuns}
 	}
 	return w
 }
@@ -564,16 +544,6 @@ func (a Agent) busy() bool {
 	return (a.State == "working" && !a.TurnEnded) || a.Status == "waiting"
 }
 
-// quietFor is how long it has been since the session's transcript last changed,
-// and false when there's no transcript to read.
-func (a Agent) quietFor() (time.Duration, bool) {
-	info, err := os.Stat(transcript(a.SessionID))
-	if err != nil {
-		return 0, false
-	}
-	return time.Since(info.ModTime()), true
-}
-
 // transcriptSize is how many bytes a session's transcript holds, or 0 when it
 // has none.
 func transcriptSize(session string) int64 {
@@ -663,7 +633,7 @@ func (a Agent) open() bool { return a.PID }
 // isn't listed.
 func (a Agent) stateText() string {
 	switch {
-	case len(a.Background.running) > 0:
+	case len(a.Background) > 0:
 		return a.Background.idleText()
 	case a.TurnEnded && a.open(): // with background work crew can't name
 		return idleOnUnnamedWork
@@ -678,10 +648,10 @@ func (a Agent) stateText() string {
 // idleText says that a turn has ended, and how much background work it left
 // running.
 func (w backgroundWork) idleText() string {
-	if len(w.running) == 0 {
+	if len(w) == 0 {
 		return "idle"
 	}
-	return "idle, " + plural(len(w.running), "bg task")
+	return "idle, " + plural(len(w), "bg task")
 }
 
 // idleOnUnnamedWork is the state of an agent whose turn ended on background
@@ -712,9 +682,6 @@ func (as Agents) jobOpen(job string) bool {
 func (as Agents) sessionOpen(session string) bool {
 	return slices.ContainsFunc(as, func(a Agent) bool { return a.SessionID == session && a.open() })
 }
-
-// jobListed: claude agents on this machine knows the job.
-func (as Agents) jobListed(job string) bool { return as.find(job) != nil }
 
 // stopJob runs `claude stop` and waits up to 10 seconds for the job's process to
 // close. Its conversation is saved, and background shells it started, such as a

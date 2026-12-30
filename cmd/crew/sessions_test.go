@@ -344,11 +344,11 @@ func TestBackgroundCommandsNamesTheOnesStillRunning(t *testing.T) {
 		{"a notice of its own with no status", server + checks + queued(`<task-id>b1</task-id>`) + turnEnd, nil},
 	} {
 		os.WriteFile(path, []byte(c.transcript), 0o644)
-		if got, _ := readBackground(path); !slices.Equal(labelsOf(got.running), c.want) || got.unsure {
+		if got, _ := readBackground(path); !slices.Equal(labelsOf(got), c.want) {
 			t.Errorf("%s: readBackground = %+v; want %q", c.name, got, c.want)
 		}
 	}
-	if got, err := readBackground(filepath.Join(dir, "none.jsonl")); got.waiting() || err == nil {
+	if got, err := readBackground(filepath.Join(dir, "none.jsonl")); len(got) > 0 || err == nil {
 		t.Errorf("with no transcript: readBackground = %+v, %v; want nothing, and why it couldn't read one", got, err)
 	}
 }
@@ -360,8 +360,8 @@ func TestBackgroundCommandsKeepTheDescriptionAndTheCommandApart(t *testing.T) {
 	os.WriteFile(path, []byte(background("b1", "Serve the app")+undescribed("b2", "npm run dev")+reviewLaunched+turnEnd), 0o644)
 	want := []backgroundPiece{{description: "Serve the app", command: "bin/b1"}, {command: "npm run dev"},
 		{description: "Pre-PR readability review"}}
-	if got, _ := readBackground(path); !slices.Equal(got.running, want) {
-		t.Errorf("readBackground names %+v, want %+v", got.running, want)
+	if got, _ := readBackground(path); !slices.Equal(got, want) {
+		t.Errorf("readBackground names %+v, want %+v", got, want)
 	}
 }
 
@@ -450,8 +450,9 @@ var reviewFinishedElsewhere = queued(`<task-id>a1ec01f3f781d94df</task-id>\n<sum
 // is read once however many times it's written, but the same notice sent
 // again is read again. A notice that it waits on its own background work
 // doesn't end it, and one that it's working again starts another run. When
-// crew can't tell whether a subagent it launched still runs, it's unsure; when
-// it can't follow a command, it's unsure only while a subagent runs.
+// crew can't follow a subagent or a command, the transcript names none. A row
+// where crew can't follow a piece also runs server, so that naming none shows
+// that crew dropped it too.
 func TestReadBackgroundFollowsBackgroundSubagents(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "s1.jsonl")
 	server := background("b1", "bin/rails server")
@@ -461,54 +462,51 @@ func TestReadBackgroundFollowsBackgroundSubagents(t *testing.T) {
 	for _, c := range []struct {
 		name, transcript string
 		want             []string
-		unsure           bool
 	}{
-		{"launched", reviewLaunched + turnEnd, []string{"Pre-PR readability review"}, false},
-		{"launched and finished", reviewLaunched + turnEnd + reviewFinished + turnEnd, nil, false},
-		{"finished, delivered as a prompt", reviewLaunched + turnEnd + delivered(reviewFinished, "u1") + turnEnd, nil, false},
-		{"finished, then working again, delivered with no uuid", reviewLaunched + turnEnd + delivered(reviewFinished, "") +
-			delivered(reviewWorkingAgain("lead"), "") + turnEnd, nil, true},
-		{"finished, queued and delivered with no uuid", reviewLaunched + reviewFinished + delivered(reviewFinished, "") + turnEnd, nil, false},
-		{"beside a command", server + reviewLaunched + turnEnd, []string{"bin/rails server", "Pre-PR readability review"}, false},
-		{"waiting on its own background work", coldReviewLaunched + turnEnd + coldReviewWaiting + turnEnd, []string{"Review PR 85 cold"}, false},
-		{"waiting on its own background work, then finished", coldReviewLaunched + turnEnd + coldReviewWaiting + turnEnd + coldReviewFinished + turnEnd, nil, false},
-		{"finished, then resumed by SendMessage", intakeLaunched + intakeFinished + intakeResumed + turnEnd, []string{"Intake: todo.md triage"}, false},
-		{"resumed and finished again", intakeLaunched + intakeFinished + intakeResumed + intakeFinishedAgain + turnEnd, nil, false},
-		{"stopped", classifyLaunched + classifyStopped + turnEnd, nil, false},
-		{"two lost with the last process, noticed before their launch", plansLost + plansLaunched + turnEnd, nil, false},
-		{"one of two lost", plansLaunched + strings.ReplaceAll(plansLost, `<task-id>a50c093c6ef7ecd93</task-id>\n`, "") + turnEnd, []string{"Plan review 039"}, false},
-		{"resumed after a notice written twice", intakeLaunched + intakeFinished + delivered(intakeFinished, "u1") + intakeResumed + turnEnd, []string{"Intake: todo.md triage"}, false},
-		{"a line that doesn't read after a launch", reviewLaunched + `{"type":"user","mess` + "\n" + reviewFinished + turnEnd, nil, true},
-		{"stopped at its turn limit", reviewLaunched + unknownNotice("completed", `Agent \"Pre-PR readability review\" stopped at its 40-turn limit (partial result)`) + turnEnd, nil, false},
-		{"failed", reviewLaunched + unknownNotice("failed", `Agent \"Pre-PR readability review\" failed: Unknown error`) + turnEnd, nil, false},
-		{"stopped with no reason", reviewLaunched + unknownNotice("killed", `Agent \"Pre-PR readability review\" was stopped`) + turnEnd, nil, false},
-		{"stopped with a reason", reviewLaunched + unknownNotice("killed", `Agent \"Pre-PR readability review\" was stopped: out of memory`) + turnEnd, nil, false},
-		{"handed to another agent", reviewLaunched + unknownNotice("", `Agent \"Pre-PR readability review\" was resumed by another agent and now reports to it; its completion will not be delivered here.`) + turnEnd, nil, false},
-		{"waiting, then handed to another agent", reviewLaunched + unknownNotice("", `Agent \"Pre-PR readability review\", which was waiting on its own background work, was resumed by another agent (lead) and now reports to that agent.`) + turnEnd, nil, false},
-		{"finished, then working again", reviewLaunched + reviewFinished + reviewWorkingAgain("lead") + turnEnd, []string{"Pre-PR readability review"}, false},
+		{"launched", reviewLaunched + turnEnd, []string{"Pre-PR readability review"}},
+		{"launched and finished", reviewLaunched + turnEnd + reviewFinished + turnEnd, nil},
+		{"finished, delivered as a prompt", reviewLaunched + turnEnd + delivered(reviewFinished, "u1") + turnEnd, nil},
+		{"finished, then working again, delivered with no uuid", server + reviewLaunched + turnEnd + delivered(reviewFinished, "") +
+			delivered(reviewWorkingAgain("lead"), "") + turnEnd, nil},
+		{"finished, queued and delivered with no uuid", reviewLaunched + reviewFinished + delivered(reviewFinished, "") + turnEnd, nil},
+		{"beside a command", server + reviewLaunched + turnEnd, []string{"bin/rails server", "Pre-PR readability review"}},
+		{"waiting on its own background work", coldReviewLaunched + turnEnd + coldReviewWaiting + turnEnd, []string{"Review PR 85 cold"}},
+		{"waiting on its own background work, then finished", coldReviewLaunched + turnEnd + coldReviewWaiting + turnEnd + coldReviewFinished + turnEnd, nil},
+		{"finished, then resumed by SendMessage", intakeLaunched + intakeFinished + intakeResumed + turnEnd, []string{"Intake: todo.md triage"}},
+		{"resumed and finished again", intakeLaunched + intakeFinished + intakeResumed + intakeFinishedAgain + turnEnd, nil},
+		{"stopped", classifyLaunched + classifyStopped + turnEnd, nil},
+		{"two lost with the last process, noticed before their launch", plansLost + plansLaunched + turnEnd, nil},
+		{"one of two lost", plansLaunched + strings.ReplaceAll(plansLost, `<task-id>a50c093c6ef7ecd93</task-id>\n`, "") + turnEnd, []string{"Plan review 039"}},
+		{"resumed after a notice written twice", intakeLaunched + intakeFinished + delivered(intakeFinished, "u1") + intakeResumed + turnEnd, []string{"Intake: todo.md triage"}},
+		{"a line that doesn't read after a launch", server + reviewLaunched + `{"type":"user","mess` + "\n" + reviewFinished + turnEnd, nil},
+		{"stopped at its turn limit", reviewLaunched + unknownNotice("completed", `Agent \"Pre-PR readability review\" stopped at its 40-turn limit (partial result)`) + turnEnd, nil},
+		{"failed", reviewLaunched + unknownNotice("failed", `Agent \"Pre-PR readability review\" failed: Unknown error`) + turnEnd, nil},
+		{"stopped with no reason", reviewLaunched + unknownNotice("killed", `Agent \"Pre-PR readability review\" was stopped`) + turnEnd, nil},
+		{"stopped with a reason", reviewLaunched + unknownNotice("killed", `Agent \"Pre-PR readability review\" was stopped: out of memory`) + turnEnd, nil},
+		{"handed to another agent", reviewLaunched + unknownNotice("", `Agent \"Pre-PR readability review\" was resumed by another agent and now reports to it; its completion will not be delivered here.`) + turnEnd, nil},
+		{"waiting, then handed to another agent", reviewLaunched + unknownNotice("", `Agent \"Pre-PR readability review\", which was waiting on its own background work, was resumed by another agent (lead) and now reports to that agent.`) + turnEnd, nil},
+		{"finished, then working again", reviewLaunched + reviewFinished + reviewWorkingAgain("lead") + turnEnd, []string{"Pre-PR readability review"}},
 		{"working again for two agents in turn, finishing each time", reviewLaunched + reviewFinished +
 			reviewWorkingAgain("lead") + reviewFinishedElsewhere + delivered(reviewFinishedElsewhere, "u1") +
-			reviewWorkingAgain("reviewer") + reviewFinishedElsewhere + delivered(reviewFinishedElsewhere, "u2") + turnEnd, nil, false},
+			reviewWorkingAgain("reviewer") + reviewFinishedElsewhere + delivered(reviewFinishedElsewhere, "u2") + turnEnd, nil},
 		{"working again for one agent twice", reviewLaunched + reviewFinished +
-			reviewWorkingAgain("lead") + reviewFinishedElsewhere + reviewWorkingAgain("lead") + turnEnd, []string{"Pre-PR readability review"}, false},
+			reviewWorkingAgain("lead") + reviewFinishedElsewhere + reviewWorkingAgain("lead") + turnEnd, []string{"Pre-PR readability review"}},
 		{"a notice's delivery written twice", reviewLaunched + reviewFinished + delivered(reviewFinished, "u1") + delivered(reviewFinished, "u1") +
-			reviewWorkingAgain("lead") + turnEnd, []string{"Pre-PR readability review"}, false},
-		{"restarted with the session", reviewLaunched + unknownNotice("", `Background agent \"Pre-PR readability review\" was restarted after the previous session ended`) + turnEnd, []string{"Pre-PR readability review"}, false},
-		{"finished before the session ended", reviewLaunched + unknownNotice("completed", `Background agent \"Pre-PR readability review\" finished before the previous session ended, but its result was never reported`) + turnEnd, nil, false},
-		{"lost with the session", reviewLaunched + unknownNotice("stopped", `Background agent \"Pre-PR readability review\" didn't finish before the previous session ended`) + turnEnd, nil, false},
-		{"a notice of it with a summary crew doesn't know", reviewLaunched + unknownNotice("completed", `Agent \"Pre-PR readability review\" handed back`) + turnEnd, nil, true},
-		{"a launch with no description", strings.ReplaceAll(reviewLaunched, `"description":"Pre-PR readability review",`, "") + turnEnd, nil, true},
-		{"a resume of a subagent it didn't launch", intakeResumed + turnEnd, nil, true},
-		{"a notice with no task ID, beside a launch", reviewLaunched + queued(`<status>completed</status>`) + turnEnd, nil, true},
-		{"a notice with no task ID, after a finish", reviewLaunched + reviewFinished + queued(`<status>completed</status>`) + turnEnd, nil, false},
-		{"a command's notice of a status crew doesn't know, beside a launch", reviewLaunched + server + notice("b1", "paused") + turnEnd, nil, true},
-		{"a command's notice of a status crew doesn't know, after a finish", reviewLaunched + reviewFinished + server + notice("b1", "paused") + turnEnd, nil, false},
-		{"a subagent's own subagent", strings.ReplaceAll(reviewLaunched, `"isSidechain":false`, `"isSidechain":true`) + turnEnd, nil, false},
-		{"a notice of a subagent it didn't launch", unknownNotice("completed", `Agent \"Pre-PR readability review\" handed back`) + turnEnd, nil, false},
+			reviewWorkingAgain("lead") + turnEnd, []string{"Pre-PR readability review"}},
+		{"restarted with the session", reviewLaunched + unknownNotice("", `Background agent \"Pre-PR readability review\" was restarted after the previous session ended`) + turnEnd, []string{"Pre-PR readability review"}},
+		{"finished before the session ended", reviewLaunched + unknownNotice("completed", `Background agent \"Pre-PR readability review\" finished before the previous session ended, but its result was never reported`) + turnEnd, nil},
+		{"lost with the session", reviewLaunched + unknownNotice("stopped", `Background agent \"Pre-PR readability review\" didn't finish before the previous session ended`) + turnEnd, nil},
+		{"a notice of it with a summary crew doesn't know", server + reviewLaunched + unknownNotice("completed", `Agent \"Pre-PR readability review\" handed back`) + turnEnd, nil},
+		{"a launch with no description", server + strings.ReplaceAll(reviewLaunched, `"description":"Pre-PR readability review",`, "") + turnEnd, nil},
+		{"a resume of a subagent it didn't launch", server + intakeResumed + turnEnd, nil},
+		{"a notice with no task ID, beside a launch", reviewLaunched + queued(`<status>completed</status>`) + turnEnd, nil},
+		{"a command's notice of a status crew doesn't know, beside a launch", reviewLaunched + server + notice("b1", "paused") + turnEnd, nil},
+		{"a subagent's own subagent", strings.ReplaceAll(reviewLaunched, `"isSidechain":false`, `"isSidechain":true`) + turnEnd, nil},
+		{"a notice of a subagent it didn't launch", unknownNotice("completed", `Agent \"Pre-PR readability review\" handed back`) + turnEnd, nil},
 	} {
 		os.WriteFile(path, []byte(c.transcript), 0o644)
-		if got, _ := readBackground(path); !slices.Equal(labelsOf(got.running), c.want) || got.unsure != c.unsure {
-			t.Errorf("%s: readBackground = %+v; want %q, unsure %v", c.name, got, c.want, c.unsure)
+		if got, _ := readBackground(path); !slices.Equal(labelsOf(got), c.want) {
+			t.Errorf("%s: readBackground = %+v; want %q", c.name, got, c.want)
 		}
 	}
 }
@@ -554,11 +552,11 @@ func TestAJobWaitingOnItsBackgroundWork(t *testing.T) {
 	if got := goalFields(goalReport{Goal: Goal{docWith(t, "---\nstatus: running\n---\n")}, Lead: *as.find("waits")})[workerField].text; got != "idle, 1 bg task" {
 		t.Errorf("a goal lead waiting on its background command shows as %q", got)
 	}
-	if got, want := texts(backgroundNotes(as.find("agent").Background.running)), []string{"in the background: Pre-PR readability review", "in the background: npm run dev"}; !slices.Equal(got, want) {
+	if got, want := texts(backgroundNotes(as.find("agent").Background)), []string{"in the background: Pre-PR readability review", "in the background: npm run dev"}; !slices.Equal(got, want) {
 		t.Errorf("a job waiting on a subagent and a command has the notes %q; want %q", got, want)
 	}
 	for _, job := range []string{"gone", "done", "asks", "shell"} {
-		if b := as.find(job).Background; b.waiting() {
+		if b := as.find(job).Background; len(b) > 0 {
 			t.Errorf("%s: Background = %+v; want none", job, b)
 		}
 	}

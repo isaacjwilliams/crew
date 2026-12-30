@@ -575,7 +575,7 @@ func waitingReport(t *testing.T, commands ...string) statusReport {
 func waitingOn(t *testing.T, pieces ...backgroundPiece) statusReport {
 	r := readReport(fullStatusLedger(t), "p")
 	g := &r.Projects[slices.IndexFunc(r.Projects, func(p projectReport) bool { return p.Name == "p" })].Goals[0]
-	waits := Agent{State: "working", PID: true, TurnEnded: true, Background: backgroundWork{running: pieces}}
+	waits := Agent{State: "working", PID: true, TurnEnded: true, Background: backgroundWork(pieces)}
 	g.Lead, g.Groups[0].Rows[0].Call = waits, taskCall{state: callIdle, background: waits.Background}
 	return r
 }
