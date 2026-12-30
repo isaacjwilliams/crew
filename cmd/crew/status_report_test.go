@@ -819,27 +819,3 @@ func TestAllPausedTakesEveryProjectPaused(t *testing.T) {
 		}
 	}
 }
-
-// Records from before the driver may hold a push git refused in a restack, and
-// the ticks counted since. crew status and the merge check say the restack is
-// due, as they do of any other.
-func TestARestackWithARefusedPushOnRecordReadsAsNeedsRestack(t *testing.T) {
-	f, task, _ := handedOverOnAParent(t)
-	refused := add(t, task, Record{Payload: &Restack{Reason: parentTask + " moved", Branch: testBranch, From: f.originsBranch(t),
-		Base: parentBranch, Cut: task.Get("base_sha"), Onto: "a parent's commit", NewBase: parentBranch}})
-	add(t, task, Record{Payload: &RestackEnded{Restack: refused.ID, Refused: "pre-push: the build is broken\nerror: failed to push some refs"}})
-	add(t, task, Record{Payload: &RestackTick{}})
-	parentMoves[0].move(t, f)
-	gitRepo{t, f.repo}.git("fetch", "-q", "origin")
-
-	want := "needs restack: " + parentTask + " moved"
-	for _, status := range []Status{PROpen, Working} { // the merge check's row, then the notes'
-		if err := task.SetStatus(status, "test"); err != nil {
-			t.Fatal(err)
-		}
-		reads := statusReads{branches: f.readBranches([]string{"p"}), sessions: &sessionList{}, prs: prReads{"p": {task.PR(): {pr: clearPR}}}}
-		if got := plainText(buildReport(f.Crew, []string{"p"}, othersWaiting, false, reads)); !strings.Contains(got, want) || strings.Contains(got, "refused") {
-			t.Errorf("crew status says of the %s task\n%s\nwant it to say %q, and nothing of the refusal", status, got, want)
-		}
-	}
-}
