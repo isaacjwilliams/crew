@@ -872,6 +872,31 @@ func TestTickRecordsACommentItsFirstReadLeftOutWithinAnHour(t *testing.T) {
 	})
 }
 
+// A read takes its time after the tick found it due. That mustn't put the next
+// read off past the 19th tick.
+func TestTickReadsAgain19TicksAfterAReadThatStartedLate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := prReadOnce(t)
+		time.Sleep(commentsReadEvery)
+		steps := recordSteps(t)
+		due := time.Now()
+		if said, err := h.run(t, "tick"); err != nil {
+			t.Fatalf("crew tick: %v\n%s", err, said)
+		}
+		time.Sleep(time.Second)
+		for _, step := range steps() {
+			if args := strings.Fields(step); args[0] == "feedback" {
+				h.run(t, args...)
+			}
+		}
+		time.Sleep(time.Until(due.Add(19 * 3 * time.Minute)))
+
+		if n := commentReads(t, h, func() { h.tick(t) }); n != 1 {
+			t.Errorf("the 19th tick read the comments %d times, want once", n)
+		}
+	})
+}
+
 func TestTickReadsAQuietPRsCommentsHourlyAndCommitsNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := prReadOnce(t)

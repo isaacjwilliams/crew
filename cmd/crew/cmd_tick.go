@@ -471,11 +471,14 @@ func (c *Crew) tickDispatches(t Task) (bool, error) {
 	return met, nil
 }
 
-// commentsReadEvery is how long crew tick goes without reading a PR's comments:
-// three minutes short of an hour, so that with a tick every three minutes a
-// comment is read within an hour of being posted, as long as ticks run on time.
-// systemd/crew-tick.timer and launchd/crew-tick.plist set how often they run.
-const commentsReadEvery = 57 * time.Minute
+// commentsReadEvery is how old a PR's last read is when crew tick reads its
+// comments again. With a tick every three minutes that is the 19th tick, 57
+// minutes on, so a comment is read within an hour of being posted, as long as
+// ticks run on time. It's a minute under 57 because a read takes its time a
+// moment after the tick found it due, which would otherwise leave it to the
+// 20th tick. systemd/crew-tick.timer and launchd/crew-tick.plist set how often
+// ticks run.
+const commentsReadEvery = 56 * time.Minute
 
 // commentsReadDue says whether to read t's PR comments. Two times say when they
 // were last read:
