@@ -354,6 +354,8 @@ func TestCheckShortened(t *testing.T) {
 			"criterion 1's shorter text (shows) drops the link to https://example.com/ci/7",
 			`criterion 3's shorter text (shows) changes what's left for the reviewer: keep it word for word, from "To try:" to the end`,
 		}},
+		"more after the steps": {false, []shorter{{Criterion: 3, Shows: "To try: open the list.\n\n1. Go to page 2.\n\nOr not."}},
+			[]string{`criterion 3's shorter text (shows) changes what's left for the reviewer: keep it word for word, from "To try:" to the end`}},
 		"both dropped, as the lead said": {true, []shorter{{Criterion: 1, Shows: "ok"}, {Criterion: 3, Shows: "To try: open the list."}}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -374,4 +376,10 @@ func TestCheckShortened(t *testing.T) {
 			wantRefusal(t, checkShortened(driver{Crew: f.Crew, task: task}, recordsAfter(t, task, 0), worker.EvidenceShortened{Evidence: c.returns}), c.whys...)
 		})
 	}
+}
+
+// Evidence recorded by hand may leave a check to the reviewer with no steps to try.
+func TestAReasonWithNoStepsToTryMayBeShortened(t *testing.T) {
+	item := listedEvidence{number: 1, record: Record{Payload: &CriterionEvidence{Criterion: 1, Shows: "It needs a browser, which this machine lacks."}}}
+	wantRefusal(t, item.checkShorter("It needs a browser.", false))
 }

@@ -182,8 +182,8 @@ func checkShortened(d driver, records []Record, r worker.EvidenceShortened) erro
 }
 
 // checkShorter checks shows, the shorter text for the item's evidence. It has to keep
-// every link, and the steps of a check left for the reviewer, unless the lead has
-// answered the step's question (mayDrop).
+// every link, and to end with the steps of a check left for the reviewer, unless the lead
+// has answered the step's question (mayDrop).
 func (item listedEvidence) checkShorter(shows string, mayDrop bool) error {
 	var errs []error
 	refuse := func(format string, args ...any) {
@@ -209,7 +209,8 @@ func (item listedEvidence) checkShorter(shows string, mayDrop bool) error {
 			refuse("drops the link to %s", link)
 		}
 	}
-	if steps := stepsToTry(e.Shows); !e.Ran && !strings.Contains(shows, steps) {
+	// Some evidence gives no steps to try, and then there are none to keep.
+	if steps := stepsToTry(e.Shows); !e.Ran && steps != "" && !strings.HasSuffix(strings.TrimSpace(shows), steps) {
 		refuse("changes what's left for the reviewer: keep it word for word, from %q to the end", toTry)
 	}
 	return errors.Join(errs...)
