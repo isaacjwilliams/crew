@@ -18,7 +18,10 @@ type statusReport struct {
 	ReadOnlyOn string // the machine that runs the crew, when it isn't this one
 	// Tick is what status says of the service that runs crew tick, when this
 	// machine runs the crew: nothing while it's well (tickRead.health).
-	Tick       wording
+	Tick wording
+	// LiveChecks is what the live checks last found here, when this machine runs
+	// the crew.
+	LiveChecks liveRecord
 	Workers    slots // the tasks with a call running, across the crew, against MAX_WORKERS
 	WorkersErr error
 	// CallsUnseen is how many tasks have a call open that only another machine can
@@ -261,8 +264,11 @@ func buildReport(c *Crew, inScope []string, o others, doneToo bool, reads status
 	var r statusReport
 	if holder := c.holder(); holder != c.Host {
 		r.ReadOnlyOn = cmp.Or(holder, "no machine")
-	} else if reads.tick != nil {
-		r.Tick = reads.tick.health()
+	} else {
+		if reads.tick != nil {
+			r.Tick = reads.tick.health()
+		}
+		r.LiveChecks = readLiveRecord()
 	}
 	if len(inScope) == 0 {
 		return r

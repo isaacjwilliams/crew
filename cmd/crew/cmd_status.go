@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"os"
@@ -32,7 +33,9 @@ abandoned. For one project, it ends with counts
 of what's open in the others. In a terminal it
 stays open, as a tree you can fold, keeps itself
 up to date and opens the PR you're on; ? lists its
-keys. --plain prints the text instead`,
+keys. --plain prints the text instead. A check of
+Claude Code that failed (crew doctor --with-agents)
+comes before all of it, until it passes`,
 	})
 }
 
@@ -100,16 +103,16 @@ func (c *Crew) catchUpLedger(l limit) {
 
 // printReport prints a status report as plain text: its lines, each under the
 // line it belongs to, with folded lines' kids left out. A blank line comes before
-// each top-level line with lines under it: a project, or what waits in the
-// others. Task and goal lines are a table, each column as wide as its widest
+// each top-level line with lines under it but the first: a project, or what waits
+// in the others. Task and goal lines are a table, each column as wide as its widest
 // value, with its headings at the top of each project.
 func printReport(w io.Writer, r statusReport) {
 	lines := asPrinted(reportLines(r))
 	// Two spaces a level. The live view's indent is two wider, for its fold
 	// marker (indentWidth).
 	t := measure(lines, func(depth int) int { return 2 * depth }, false)
-	for _, l := range lines {
-		if len(l.kids) > 0 {
+	for i, l := range lines {
+		if len(l.kids) > 0 && i > 0 {
 			fmt.Fprintln(w)
 		}
 		printLine(w, t, l, "")
@@ -210,9 +213,10 @@ func leafLine(key, head string, kind lineKind) statusLine {
 
 // reportLines lays the report out as lines: a header, the counts of the
 // projects in scope, the projects themselves, then the others: each folded
-// project closed, and what waits on the user in the rest.
+// project closed, and what waits on the user in the rest. The live checks that
+// failed come before it all, and those nothing has judged after it.
 func reportLines(r statusReport) []statusLine {
-	var lines []statusLine
+	lines := failedChecksLines(r.LiveChecks)
 	if r.ReadOnlyOn != "" {
 		lines = append(lines, leafLine("read-only", "read-only: crew runs on "+r.ReadOnlyOn, lineWarning))
 	}
@@ -248,7 +252,38 @@ func reportLines(r statusReport) []statusLine {
 	if len(elsewhere) > 0 {
 		lines = append(lines, statusLine{key: "elsewhere", head: elsewhereHeading, kids: elsewhere, kind: lineWaiting})
 	}
-	return lines
+	return append(lines, unjudgedChecksLines(r.LiveChecks)...)
+}
+
+// failedChecksLines are the live checks that failed, each with why under it.
+func failedChecksLines(r liveRecord) []statusLine {
+	var failed []statusLine
+	for _, check := range r.failed() {
+		key := "failed check " + check.Name
+		l := leafLine(key, check.Name, lineWarning)
+		l.kids = []statusLine{leafLine(key+" why", check.Failed, lineTask)}
+		failed = append(failed, l)
+	}
+	if failed == nil {
+		return nil
+	}
+	head := fmt.Sprintf("%d of Claude Code's checks failed: crew doctor --with-agents runs them all again", len(failed))
+	return []statusLine{{key: "failed checks", head: head, kids: failed, kind: lineWarning}}
+}
+
+// unjudgedChecksLines are the live checks that have waited a day for a verdict,
+// each with why the last run gave none.
+func unjudgedChecksLines(r liveRecord) []statusLine {
+	var waiting []statusLine
+	for _, check := range r.waitedADay() {
+		why := cmp.Or(check.Unjudged, "no run has finished")
+		waiting = append(waiting, leafLine("unjudged check "+check.Name, check.Name+" — "+why, lineQuiet))
+	}
+	if waiting == nil {
+		return nil
+	}
+	head := fmt.Sprintf("%d of Claude Code's checks have gone a day without a verdict: crew doctor --with-agents runs them all now", len(waiting))
+	return []statusLine{{key: "unjudged checks", head: head, kids: waiting, kind: lineWarning}}
 }
 
 // workersLine counts the tasks with a call running across the crew, and those
