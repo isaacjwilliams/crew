@@ -65,7 +65,7 @@ CI runs every suite on each pull request and push to `main` (see `tests/README.m
 - **`crew`** has one `cmd…` function per subcommand. A new subcommand goes in a file of its own, `cmd/crew/cmd_<name>.go`, with its tests in `cmd_<name>_test.go`, so two branches that each add one change no line in common. It also needs:
   - an `init` just above its function that adds it with `addCommand` and its `crew help` entry with `addHelp`. The entry's `section` and `order` place it: a section lists its entries by `order`, then by usage. Existing entries are 10 apart, so give it an `order` between those of the two entries it goes between;
   - its fish completions, in a file of its own, `fish/completions/crew/<name>.fish`, even when it completes nothing: fish offers those files' names as crew's commands.
-- **Records, not wording:** crew decides from [typed records](LEDGER.md#records) that its own commands wrote. It never decides from the words in a ledger file, whoever wrote them: an agent, a person or crew itself.
+- **Records, not wording:** crew decides from typed records that its own commands wrote. It never decides from the words in a ledger file, whoever wrote them: an agent, a person or crew itself.
   - **A new fact crew needs** is a record that a crew command writes (see "A new record kind" below). Don't read it from a line in a file, don't add a front-matter key to task files, and don't write a copy of a recorded fact into one.
   - **Text crew may still handle:** it may count the parts of a brief without reading what they say (`## Goal` holds something, each criterion is a `- ` item), write lines for people that it never reads back, and pass text on, a brief into a prompt say, without deciding anything from it.
   - **The exceptions still open.** Don't copy them:
@@ -77,7 +77,7 @@ CI runs every suite on each pull request and push to `main` (see `tests/README.m
 - **Ledger files:**
   - Front matter stays flat `key: value` (there's no YAML parser).
   - `## Log` stays the last section of task files.
-  - A status is a value of `Status` in `task_status.go` or `GoalStatus` in `goal.go`; a Go test checks they match `LEDGER.md`.
+  - A status is a value of `Status` in `task_status.go` or `GoalStatus` in `goal.go`; `crew help` says what each means, from the map beside its list.
   - **A new record kind** gets files of its own and changes no shared list, so two branches that each add one merge cleanly (see the comments at the top of `records.go`). It needs:
     - `cmd/crew/record_<kind>.go`, holding:
       - its payload type, whose doc comment says what the kind means and which command writes it;
@@ -86,8 +86,8 @@ CI runs every suite on each pull request and push to `main` (see `tests/README.m
       - its accessor, `func (r Record) <Kind>() *<Kind>`, for the code that decides from it;
     - `cmd/crew/record_<kind>_test.go`, asserting each of its refusals with its full message.
 
-    No doc lists the kinds one by one, so it needs no line in `LEDGER.md`.
-  - **A new migration step** needs no line in `LEDGER.md`: no doc lists the ledger formats one by one. Its function's comment says what it moves, and how a second run carries on after one is cut short.
+    No doc lists the kinds one by one, so it needs no line in one.
+  - **A new migration step** needs no doc line: no doc lists the ledger formats one by one. Its function's comment says what it moves, and how a second run carries on after one is cut short.
 - **Settings files** (`*.env`) are shell-style but parsed, not sourced (`env.go`): `KEY=value`, quotes, `$VAR`, `${VAR}` and a trailing `# comment`. Anything else is an error naming the file and line. Keep `config/defaults.env` and `templates/crew.env` within that.
 - **Safety boundaries**:
   - The lead, goal lead and implementer have no `tools:` allowlist, only `disallowedTools`, so they get whatever MCP servers their session has. Workers and goal leads run in the repo, so that's its `.mcp.json`. The lead runs in `lead/`, so it never gets a repo's servers. Every session gets your user-scope servers, and a project's sessions get the servers its `projects/<p>/mcp.json` declares (`cmd_mcp.go`): its workers and goal leads through `--mcp-config`, every lead through `lead/.mcp.json`, minus the other projects' for a lead on one project. Every lead starts those servers without asking, so the guard blocks every role, the lead's included, from editing a project's `mcp.json` or `mcp.local.json`; keep it that way. Never add project-specific tools to an agent file. Because they can spawn subagents, their guard hook (`bin/crew-guard`) lives in `lead/.claude/settings.json` and `config/worker-settings.json` as well as the frontmatter; keep both. Goal leads run with the lead's settings minus `agent`.
@@ -122,5 +122,5 @@ CI runs every suite on each pull request and push to `main` (see `tests/README.m
 - Update **`plans/review-findings.md`** when your change finishes one of its items: set its state there, in the same PR. "Keeping the list true" in that file says how a spike's item, which has no PR, is marked.
 - When you change one side of an agreement between files, one no compiler sees (wording one file writes and another matches, a field one writes and another reads), change every other side too. Keep a new one with a test, or a comment at each side naming the others.
 - `SETUP.md` covers only setup, upgrading, moving, uninstalling and what crew may do. Explain anything else in `crew help` or a setting's comment.
-- Update `LEDGER.md` for ledger conventions: statuses, keys, layout.
+- A new status, kind, risk tier or `missed_by` check gets its meaning in the map beside its list, and a new proposal status or `crew set` key a row in `help_words.go`, so `crew help` says what it means.
 - Claude Code changes quickly. Before relying on a flag, a frontmatter field or a JSON shape, check https://code.claude.com/docs (for example `sub-agents`, `cli-reference`, `agent-view`, `memory`) or `claude --help`. What a change newly assumes of an outside tool goes in a short comment beside the code that relies on it; drop the comment when crew no longer does.

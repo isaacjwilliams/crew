@@ -198,39 +198,6 @@ func TestSetStatusEndsAGoAhead(t *testing.T) {
 	}
 }
 
-// Every status LEDGER.md documents is one crew knows, and the other way round.
-func TestStatusesMatchLedgerDoc(t *testing.T) {
-	b, err := os.ReadFile("../../LEDGER.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	table := func(heading string) []string {
-		_, rest, _ := strings.Cut(string(b), heading+"\n")
-		rest, _, _ = strings.Cut(rest, "\n## ")
-		var vals []string
-		for _, m := range regexp.MustCompile("(?m)^\\| `([a-z-]+)` \\|").FindAllStringSubmatch(rest, -1) {
-			vals = append(vals, m[1])
-		}
-		return vals
-	}
-	documented := table("## Task lifecycle")
-	var known []string
-	for _, s := range taskStatuses {
-		known = append(known, string(s))
-	}
-	if strings.Join(documented, " ") != strings.Join(known, " ") {
-		t.Errorf("task statuses in LEDGER.md %v, in crew %v", documented, known)
-	}
-	documented = table("## Goals")
-	known = nil
-	for _, s := range goalStatuses {
-		known = append(known, string(s))
-	}
-	if strings.Join(documented, " ") != strings.Join(known, " ") {
-		t.Errorf("goal statuses in LEDGER.md %v, in crew %v", documented, known)
-	}
-}
-
 // A task no driver has run has the status in its file, whether or not crew can
 // read its records.
 func TestATaskWithNoStepKeepsItsFilesStatus(t *testing.T) {

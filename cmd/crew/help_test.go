@@ -43,8 +43,8 @@ func TestHelpGivesAUsageTooLongForItsColumnALineOfItsOwn(t *testing.T) {
 		"      [--more]",
 		"                                   Below too",
 	}, "\n") + "\n"
-	if !strings.HasSuffix(got, want) {
-		t.Errorf("help:\n%s\nwant it to end:\n%s", got, want)
+	if !strings.Contains(got, want) {
+		t.Errorf("help:\n%s\nwant it to hold:\n%s", got, want)
 	}
 }
 

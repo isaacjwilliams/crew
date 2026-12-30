@@ -26,7 +26,8 @@ const (
 // kindRules is what a kind asks of its task. Commands ask the task's rules and
 // never the kind's name.
 type kindRules struct {
-	kind Kind
+	kind  Kind
+	means string // what crew help says of it
 	// brief is the sections crew ready needs filled in, and design the ones it
 	// needs empty, since how to meet the objective is the worker's call. keys are
 	// the front-matter keys it needs set besides a risk tier, each to a value
@@ -69,6 +70,7 @@ var buildDesign = []string{"## Structure", "## Plan", "## Constraints and conven
 var kinds = []kindRules{
 	{
 		kind:       KindBuild,
+		means:      "a PR for new work",
 		brief:      buildBrief,
 		design:     buildDesign,
 		pr:         true,
@@ -77,6 +79,7 @@ var kinds = []kindRules{
 	},
 	{
 		kind:       KindSpike,
+		means:      "a report on a path tried on a branch nobody\nmerges",
 		brief:      []string{"## Goal", "## Plan", "## Acceptance criteria"},
 		link:       "informs",
 		linkTo:     Draft,
@@ -87,6 +90,7 @@ var kinds = []kindRules{
 		// A spike needn't inform a draft, but a fix is ready only once it names
 		// the task it fixes, so fixes is one of its keys as well as its link.
 		kind:        KindFix,
+		means:       "a PR mending a defect live in production;\nneeds fixes and missed_by",
 		brief:       buildBrief,
 		design:      buildDesign,
 		pr:          true,
@@ -99,6 +103,7 @@ var kinds = []kindRules{
 	},
 	{
 		kind:       KindRefine,
+		means:      "a PR changing existing work any other way",
 		brief:      buildBrief,
 		design:     buildDesign,
 		pr:         true,
@@ -145,6 +150,17 @@ func kindNames() string {
 // missedBy are the checks a fix's missed_by can name, the one that should have
 // caught the defect, in the order work passes them.
 var missedBy = []string{"brief-review", "tests", "pre-pr-review", "security-review", "automated-review", "ci", "user-review"}
+
+// missedByMeans is what crew help says of each.
+var missedByMeans = map[string]string{
+	"brief-review":     "the review of the brief",
+	"tests":            "the tests the task added or ran",
+	"pre-pr-review":    "the casual observer, before the PR",
+	"security-review":  "the security review of a high-risk task",
+	"automated-review": "the automated reviews of the PR",
+	"ci":               "the PR's checks",
+	"user-review":      "your own review before merging",
+}
 
 // Kind is the task's kind. A task without one, made before kinds, is a build.
 func (t Task) Kind() Kind {
