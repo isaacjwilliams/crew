@@ -231,27 +231,32 @@ func addCalls(procs map[int]process, procargs func(pid int) ([]byte, error)) {
 	}
 }
 
-// callIn is the group that the marker in a process's environment names, or
-// "". procargs is the process's kern.procargs2 on a Mac: its number of
-// arguments, as a 32-bit int, then its executable's path, padded with NULs,
-// then its arguments, then the entries of its environment and some strings
-// the system adds (executable_path=…), each ending in a NUL. So the marker
-// counts only as an entry of its own: never in an argument, nor inside another
-// entry's value.
-func callIn(procargs []byte) string {
+// environment is the entries of a process's environment. procargs is the
+// process's kern.procargs2 on a Mac: its number of arguments, as a 32-bit int,
+// then its executable's path, padded with NULs, then its arguments, then the
+// entries of its environment and some strings the system adds
+// (executable_path=…), each ending in a NUL. So an argument is never taken for
+// an entry, nor is a part of another entry's value.
+func environment(procargs []byte) []string {
 	if len(procargs) < 4 {
-		return ""
+		return nil
 	}
 	argc := int(binary.NativeEndian.Uint32(procargs))
 	_, rest, ok := strings.Cut(string(procargs[4:]), "\x00")
 	if !ok {
-		return ""
+		return nil
 	}
 	words := strings.Split(strings.TrimLeft(rest, "\x00"), "\x00")
 	if argc > len(words) {
-		return ""
+		return nil
 	}
-	for _, entry := range words[argc:] {
+	return words[argc:]
+}
+
+// callIn is the group that the marker in a process's environment names, or "".
+// procargs is what environment reads.
+func callIn(procargs []byte) string {
+	for _, entry := range environment(procargs) {
 		if call, ok := strings.CutPrefix(entry, marker+"="); ok {
 			return call
 		}

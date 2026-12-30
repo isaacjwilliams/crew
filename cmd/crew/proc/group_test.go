@@ -85,6 +85,38 @@ var groupCases = []struct{ name, sh string }{
 	{"ignoring TERM", `sh -c 'trap "" TERM; echo $$ > "$1"; exec sleep 300' sh "$pidfile" &`},
 }
 
+// Only a whole entry of a process's environment counts, not a mention of it.
+func TestWithEnvFindsOnlyTheProcessesWithTheEntry(t *testing.T) {
+	entry := "CREW_PROC_TEST=" + strconv.Itoa(os.Getpid())
+	start := func(cmd *exec.Cmd) int {
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			cmd.Process.Kill()
+			cmd.Wait()
+		})
+		return cmd.Process.Pid
+	}
+	has := exec.Command("sleep", "60")
+	has.Env = append(os.Environ(), entry)
+	mentions := exec.Command("sh", "-c", "read line", entry)
+	if _, err := mentions.StdinPipe(); err != nil {
+		t.Fatal(err)
+	}
+	mentions.Env = append(os.Environ(), "NOTE=see "+entry+" here")
+	want := start(has)
+	start(mentions)
+
+	pids, err := WithEnv(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(pids, []int{want}) {
+		t.Errorf("WithEnv(%q) = %v, want [%d]", entry, pids, want)
+	}
+}
+
 func TestGroupEndsEveryProcessItsCommandStarted(t *testing.T) {
 	requireGroups(t)
 	g := Group{Name: groupName("cases"), Dir: t.TempDir()}
