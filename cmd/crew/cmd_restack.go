@@ -71,15 +71,19 @@ func cmdRestack(c *Crew, args []string) error {
 	}
 	if finish {
 		defer held.Close()
-		return c.finishStoppedRestack(p, t)
+		return c.finishCutShort(p, t)
 	}
 	held.Close() // so the driver can take it
 	return driver{Crew: c, task: t}.restackNow(p)
 }
 
-// finishStoppedRestack finishes the restack of t that crew was stopped in, if one is open.
-// Call it with the task's worktree lock held.
-func (c *Crew) finishStoppedRestack(p *Project, t Task) error {
+// finishCutShort finishes the restack of t that crew was stopped in, if one is open: one
+// a driver recorded and never ended, killed, say. It keeps a rebase that was made
+// (takeRebase) and records the task's base for it, as the next driver would
+// (settleRestack), and does so where that driver waits for a person to look at the
+// branches first (checkStoppedRestack). With no rebase made, it gives the restack up,
+// which is still due. Call it with the task's worktree lock held.
+func (c *Crew) finishCutShort(p *Project, t Task) error {
 	records, err := t.Records()
 	if err != nil {
 		return fail("%v", err)
@@ -89,8 +93,37 @@ func (c *Crew) finishStoppedRestack(p *Project, t Task) error {
 		fmt.Printf("%s has no restack to finish\n", t.ID())
 		return nil
 	}
-	defer c.unlock() // finishCutShort leaves the ledger locked
-	return c.finishCutShort(p, t, stopped)
+	// A worktree that's here is left as it is: it holds what the stop left.
+	if !p.worktreeHere(t) {
+		if _, err := c.ensureWorktree(p, t); err != nil {
+			return err
+		}
+	}
+	// The task file may name another worktree by the time the fetch is done.
+	wt := p.taskWorktree(t)
+	// When origin can't be fetched, what crew last fetched will do: crew pushes a rebase
+	// only once its restack has ended.
+	fetchOrigin(p.Repo())
+	rebased, err := takeRebase(t, wt, stopped)
+	if err != nil {
+		return err
+	}
+
+	defer c.unlock()
+	if err := c.lock(); err != nil {
+		return err
+	}
+	rs := stopped.Restack()
+	if rebased == "" {
+		t.Log(fmt.Sprintf("restack (%s): crew was stopped partway, and gave it up: it found no rebase of its own on origin's branch", rs.Reason))
+	} else if err := rs.recordSettled(t); err != nil {
+		return err
+	}
+	if err := addRestackEnd(t, stopped.Record, rebased != ""); err != nil {
+		return fail("couldn't record how %s's restack ended (%v): it's still open, so run 'crew restack %s --finish' again", t.ID(), err, c.taskArg(t))
+	}
+	c.commit("restack " + p.Name + "/" + t.ID())
+	return nil
 }
 
 // restackNow starts the task's driver if the task has a move to its base to make, or is

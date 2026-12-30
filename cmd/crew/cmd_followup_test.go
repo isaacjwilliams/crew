@@ -1297,27 +1297,27 @@ func TestNoCrewCommandWaitsOnARetarget(t *testing.T) {
 // left pr-open, or has another PR, gets nothing recorded of it.
 func TestARetargetRecordsWhatGitHubDidFromTheLedgerAsItIsThen(t *testing.T) {
 	for _, c := range []struct {
-		name         string
-		meanwhile    func(t *testing.T, f testCrew, task Task)
-		prBase, sent string // the task's pr_base and retarget_sent after
-		due          string // the retarget crew says is due after
+		name      string
+		meanwhile func(t *testing.T, f testCrew, task Task)
+		recorded  bool
+		due       string // the retarget crew says is due after
 	}{
 		{"moved to another base", func(t *testing.T, f testCrew, task Task) {
 			gitRepo{t, f.repo}.git("push", "-q", "origin", "origin/main:refs/heads/agent/other")
 			if err := task.Set("base", "agent/other"); err != nil {
 				t.Error(err)
 			}
-		}, "main", "main", "PR targets main, not agent/other"},
+		}, true, "PR targets main, not agent/other"},
 		{"set back to its worker", func(t *testing.T, f testCrew, task Task) {
 			if err := task.SetStatus(AddressingFeedback, "test"); err != nil {
 				t.Error(err)
 			}
-		}, "agent/old", "", "PR targets agent/old, not main"},
+		}, false, "PR targets agent/old, not main"},
 		{"given another PR", func(t *testing.T, f testCrew, task Task) {
 			if err := task.Set("pr", "https://github.com/o/r/pull/99"); err != nil {
 				t.Error(err)
 			}
-		}, "agent/old", "", "PR targets agent/old, not main"},
+		}, false, "PR targets agent/old, not main"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f, task, _ := handedOverForRetarget(t, "agent/old")
@@ -1330,14 +1330,18 @@ func TestARetargetRecordsWhatGitHubDidFromTheLedgerAsItIsThen(t *testing.T) {
 				}
 				c.meanwhile(t, f, task)
 			})
-			if recorded, refused, err := f.retargetToMain(t, task); recorded != (c.sent != "") || refused != nil || err != nil {
-				t.Errorf("retargetAndRecord = %v, %v, %v; want it recorded: %v", recorded, refused, err, c.sent != "")
+			if recorded, refused, err := f.retargetToMain(t, task); recorded != c.recorded || refused != nil || err != nil {
+				t.Errorf("retargetAndRecord = %v, %v, %v; want it recorded: %v", recorded, refused, err, c.recorded)
 			}
 			if got := f.fakes.gh.PRs[0].Base; got != "main" {
 				t.Fatalf("the PR targets %s, want main", got)
 			}
-			if pb, sent := task.Get("pr_base"), task.Get("retarget_sent"); pb != c.prBase || sent != c.sent {
-				t.Errorf("pr_base %q, retarget_sent %q; want %q and %q", pb, sent, c.prBase, c.sent)
+			prBase := "agent/old"
+			if c.recorded {
+				prBase = "main"
+			}
+			if got := task.Get("pr_base"); got != prBase {
+				t.Errorf("pr_base %q, want %q", got, prBase)
 			}
 			if due := f.branches("p").retargetReason(task, f.repo); due != c.due {
 				t.Errorf("crew says %q is due, want %q", due, c.due)
@@ -1358,8 +1362,8 @@ func TestARetargetIsRecordedInAnyStatusThatStaysTheSame(t *testing.T) {
 	if !recorded || refused != nil || err != nil {
 		t.Fatalf("retargetAndRecord = %v, %v, %v; want it recorded", recorded, refused, err)
 	}
-	if pb, sent := task.Get("pr_base"), task.Get("retarget_sent"); pb != "main" || sent != "main" {
-		t.Errorf("pr_base %q, retarget_sent %q; want main for both", pb, sent)
+	if got := task.Get("pr_base"); got != "main" {
+		t.Errorf("pr_base %q, want main", got)
 	}
 	if says := "retarget (PR targets agent/old, not main): the PR targets main now"; !strings.Contains(contents(t, task.Doc), says) {
 		t.Errorf("the Log doesn't say %q", says)

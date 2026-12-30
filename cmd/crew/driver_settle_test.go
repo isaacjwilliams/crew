@@ -55,8 +55,8 @@ func TestDriverSettlesARestackBeforeAStepThatChecksNoBase(t *testing.T) {
 		stop int // of restackStops
 		made bool
 	}{
-		"stopped during the rebase": {0, false},
-		"stopped after the push":    {2, true},
+		"stopped during the rebase":          {0, false},
+		"with its rebase on origin's branch": {2, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task := baseCheckedTask(t, true)
@@ -88,7 +88,7 @@ func TestDriverSettlesNoRestackOfATaskThatsOver(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f, task := baseCheckedTask(t, true)
 			onto, base := parentMoves[1].move(t, f)
-			f.stoppedRestackBy(t, task, byCrewDrive, onto, base, restackStops[1].stop)
+			f.stoppedRestack(t, task, onto, base, restackStops[1].stop)
 			over(t, f, task)
 			before := f.whereItIs(t, task)
 
@@ -157,7 +157,7 @@ func TestNoCallStartsOnceARestackOpensWhileItIsPrepared(t *testing.T) {
 	if err != nil || len(a.started) != 0 || len(calls) != 0 {
 		t.Errorf("the driver started %d call(s), with %d on record, and says %v; want it to wait", len(a.started), len(calls), err)
 	}
-	if says := "waits on crew restack: "; !strings.Contains(f.driveLog(t), says) {
+	if says := "waits on the restack: "; !strings.Contains(f.driveLog(t), says) {
 		t.Errorf("drive.log doesn't say the step %q:\n%s", says, f.driveLog(t))
 	}
 

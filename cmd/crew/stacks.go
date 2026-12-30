@@ -454,7 +454,7 @@ func (r rebase) holdsParentsWork(repo string) bool {
 
 // steps tells a worker to run the rebase, then what it does next, and how to
 // push the result. then is a clause that follows "then", such as
-// `follow your restack workflow`.
+// `follow "Stacked tasks" in your instructions`.
 func (r rebase) steps(then string) string {
 	return fmt.Sprintf("rebase your branch with `git fetch origin && git rebase --onto %s %s`, then %s. %s is origin/%s now; %s is the last of %s's commits in your branch. Push the result with `%s`, exactly as written and as a command on its own.",
 		r.onto, r.baseSHA, then, r.onto, r.newBase, r.baseSHA, r.parent, r.push())
@@ -470,20 +470,20 @@ func (r rebase) push() string {
 }
 
 // afterPush tells the worker of t what to run once it has pushed the rebase,
-// when the task or its PR has to move to another branch too, and names that
-// branch (retargetTo). retarget is retargetReason's answer for t.
-func (r rebase) afterPush(t Task, retarget string) (then, retargetTo string) {
+// when the task or its PR has to move to another branch too. retarget is
+// retargetReason's answer for t.
+func (r rebase) afterPush(t Task, retarget string) string {
 	switch {
 	case r.newBase != t.Base(): // The parent merged: the task moves to what it merged into, PR and all.
 		pr := ""
 		if t.PR() != "" {
 			pr = fmt.Sprintf("`gh pr edit --base %s` and ", r.newBase)
 		}
-		return fmt.Sprintf(" Your base is now %s: after pushing, run %s`crew set %s base %s`.", r.newBase, pr, t.ID(), r.newBase), r.newBase
+		return fmt.Sprintf(" Your base is now %s: after pushing, run %s`crew set %s base %s`.", r.newBase, pr, t.ID(), r.newBase)
 	case retarget != "": // The task moved already, and its PR hasn't followed.
-		return fmt.Sprintf(" Your PR targets %s, not your base: after pushing, run `gh pr edit --base %s`.", t.Get("pr_base"), r.newBase), r.newBase
+		return fmt.Sprintf(" Your PR targets %s, not your base: after pushing, run `gh pr edit --base %s`.", t.Get("pr_base"), r.newBase)
 	}
-	return "", ""
+	return ""
 }
 
 // movesBeforeHandOver is why crew doesn't restack a task that hasn't been

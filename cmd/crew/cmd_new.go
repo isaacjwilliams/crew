@@ -780,7 +780,7 @@ func fetchForCheck(repo string) error {
 
 // refuseOffBase refuses, before a task's first hand-over, while its branch or
 // its PR isn't where the task belongs now, and tells the worker how to move
-// them, as crew restack would (rebaseFor, afterPush). A stacked task's branch
+// them, as its driver would (rebaseFor, afterPush). A stacked task's branch
 // belongs on its parent's latest commit, or on what the parent merged into, and
 // every task's PR targets its base. After the first hand-over, its driver
 // restacks the task instead.
@@ -802,8 +802,7 @@ func (c *Crew) refuseOffBase(p *Project, t Task, onGitHub, parentOnGitHub *gitHu
 	case off.abandoned != "":
 		return fail("%s, the task your branch is stacked on, was abandoned, so your branch has nowhere to move before its first hand-over: ask what its base should be", off.abandoned)
 	case off.rebase.reason != "":
-		afterPush, _ := off.rebase.afterPush(t, off.retarget)
-		return fail("your branch has to move before its first hand-over (%s): %s%s", off.rebase.reason, off.rebase.steps(`follow "Stacked tasks" in your instructions`), afterPush)
+		return fail("your branch has to move before its first hand-over (%s): %s%s", off.rebase.reason, off.rebase.steps(`follow "Stacked tasks" in your instructions`), off.rebase.afterPush(t, off.retarget))
 	case off.astray && off.retarget != "":
 		return fail("your PR has to move before its first hand-over (%s), but your branch doesn't start on %s, so the PR would bring other commits there: ask what to do", off.retarget, t.Base())
 	case off.retarget != "":

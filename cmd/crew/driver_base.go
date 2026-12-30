@@ -4,9 +4,8 @@ package main
 // its PR are where the task belongs now, and what crew does when they aren't.
 // It reads where they are as crew check-base does (offBase), but has a branch
 // that starts off its base settled even when its PR needn't move, which
-// check-base lets through. It moves the branch with crew restack's rebase, but
-// on the branch here: whether origin takes the push holds up no step that
-// doesn't need origin.
+// check-base lets through. It moves the branch here before it pushes it: whether
+// origin takes the push holds up no step that doesn't need origin.
 
 import (
 	"errors"
@@ -111,8 +110,8 @@ func (d driver) offBranchFault() error {
 }
 
 // lockAndSettleRestack is settleRestack for a caller that doesn't hold the
-// task's worktree lock. A crew restack that's still at it does, and
-// lockAndSettleRestack then fails with what holds it.
+// task's worktree lock. It fails when another crew command holds it, a crew
+// restack --finish say.
 func (d driver) lockAndSettleRestack() error {
 	_, held, err := d.holdWorktree()
 	if err != nil {
@@ -121,11 +120,11 @@ func (d driver) lockAndSettleRestack() error {
 	return held.Close()
 }
 
-// settleRestack settles a restack that crew was stopped in, if one is open,
-// whether a base check or crew restack was making it. It keeps a rebase that was
-// made, and records the task's base for it. When none was, the branch is where it
-// was, and putOnBase makes the rebase if it's still due. The worktree is on a
-// branch again, or settleRestack fails, as when the restack waits for a person.
+// settleRestack settles a restack that crew was stopped in, if one is open. It
+// keeps a rebase that was made, and records the task's base for it. When none
+// was, the branch is where it was, and putOnBase makes the rebase if it's still
+// due. The worktree is on a branch again, or settleRestack fails, as when the
+// restack waits for a person.
 // Call it with the task's worktree lock held, and without the ledger lock.
 func (d driver) settleRestack(p *Project) error {
 	records, err := d.task.Records()
@@ -147,7 +146,9 @@ func (d driver) settleRestack(p *Project) error {
 	if !p.worktreeHere(d.task) {
 		return fail("crew was stopped in %s's restack, and can settle it only in the task's own worktree, %s: check that it's there, and that the task file names it", id, wt)
 	}
-	unfetched := d.fetch()
+	// When origin can't be fetched, what crew last fetched will do: crew pushes a
+	// rebase only once its restack has ended.
+	d.fetch()
 	// A worktree still on no branch is as the stop left it, so only the record says
 	// where the branches should be. One on a branch may hold work made since, which
 	// takeRebase checks for.
@@ -156,7 +157,7 @@ func (d driver) settleRestack(p *Project) error {
 			return err
 		}
 	}
-	rebased, pushed, err := takeRebase(d.task, wt, stopped, unfetched)
+	rebased, err := takeRebase(d.task, wt, stopped)
 	if err != nil {
 		return err
 	}
@@ -171,8 +172,7 @@ func (d driver) settleRestack(p *Project) error {
 		}
 	}
 	err = d.record("restack settled", func(add func(Payload) Record) error {
-		ended := RestackEnded{Pushed: pushed && pushesFirst(stopped.Record)}
-		return d.endRestack(stopped.Record, ended, rebased != "", add)
+		return d.endRestack(stopped.Record, rebased != "", add)
 	})
 	if err != nil {
 		return fail("couldn't record how %s's restack ended: %v", id, err)
@@ -398,7 +398,7 @@ func (d driver) recordOnBase(idx Branches, start string) error {
 	if start == t.Get("base_sha") && base == t.Base() {
 		return nil
 	}
-	rs := &Restack{Onto: start, NewBase: base, Retarget: base}
+	rs := &Restack{Onto: start, NewBase: base}
 	ls, err := t.read()
 	if err == nil {
 		err = rs.recordBase(t, ls, fmt.Sprintf("restack: the branch is on %s at %s already", base, cut(start, 12)))
@@ -417,9 +417,9 @@ func (d driver) recordOnBase(idx Branches, start string) error {
 // needs judgment, which leaves the branch and the worktree as they were. The
 // restack it records stays open only when crew couldn't put the branch back, or
 // couldn't finish the move: the next driver (settleRestack) or crew restack
-// (finishCutShort) settles it. When the task isn't placed as it was once git is
-// done, it leaves the branch as it was, and fails with errPlacementChanged. Call
-// it without the ledger lock.
+// --finish (finishCutShort) settles it. When the task isn't placed as it was once
+// git is done, it leaves the branch as it was, and fails with errPlacementChanged.
+// Call it without the ledger lock.
 func (d driver) rebaseHere(p *Project, off offBase, placement branchPlacement) (stop rebaseStop, err error) {
 	t, r, wt := d.task, off.rebase, placement.worktree
 	if stop, err := r.inTheWay(t, wt); stop.why != "" || err != nil {
@@ -429,8 +429,7 @@ func (d driver) rebaseHere(p *Project, off offBase, placement branchPlacement) (
 	if err != nil {
 		return rebaseStop{}, fail("can't rebase %s: git rev-parse HEAD failed in %s", t.ID(), wt)
 	}
-	_, retargetTo := r.afterPush(t, off.retarget)
-	rs := r.record(t, tip, retargetTo)
+	rs := r.record(t, tip)
 	var started Record
 	err = d.write("rebase", func(add func(Payload) Record) error {
 		started = add(rs)
@@ -460,7 +459,7 @@ func (d driver) rebaseHere(p *Project, off offBase, placement branchPlacement) (
 	}
 	onNewBase := err == nil && stop.why == ""
 	ended := d.write("rebase ended", func(add func(Payload) Record) error {
-		return d.endRestack(started, RestackEnded{}, onNewBase, add)
+		return d.endRestack(started, onNewBase, add)
 	})
 	if ended != nil {
 		return rebaseStop{}, fail("couldn't record how %s's rebase ended: %v", t.ID(), ended)
@@ -469,8 +468,8 @@ func (d driver) rebaseHere(p *Project, off offBase, placement branchPlacement) (
 }
 
 // endRestack adds, with add, what goes on record as restack ends (endOfRestack).
-func (d driver) endRestack(restack Record, ended RestackEnded, onNewBase bool, add func(Payload) Record) error {
-	ends, err := d.task.endOfRestack(restack, ended, onNewBase)
+func (d driver) endRestack(restack Record, onNewBase bool, add func(Payload) Record) error {
+	ends, err := d.task.endOfRestack(restack, onNewBase)
 	for _, p := range ends {
 		add(p)
 	}
@@ -582,4 +581,27 @@ func (d driver) retargetToBase(p *Project, placement branchPlacement) error {
 		return gitHubWait("the task changed while GitHub moved its PR, so crew recorded no new base for the PR")
 	}
 	return nil
+}
+
+// retargetAndRecord points t's PR at base, and records it as pr_base, since that's
+// GitHub's base now. When gh fails, it records nothing, and refused is what gh
+// said. It also records nothing when the task's status or PR changed meanwhile.
+// Which statuses a task may be retargeted in is the caller's to say.
+//
+// Call it with the ledger lock held. It lets go of the lock while GitHub
+// answers, and returns holding it again, unless err says it couldn't take it
+// back.
+func (c *Crew) retargetAndRecord(p *Project, t Task, reason, base string) (recorded bool, refused, err error) {
+	status, pr := t.Status(), t.PR()
+	c.unlock()
+	refused = p.retargetPR(pr, base)
+	if err := c.lock(); err != nil {
+		return false, refused, err
+	}
+	if refused != nil || t.Status() != status || t.PR() != pr {
+		return false, refused, nil
+	}
+	t.Set("pr_base", base)
+	t.Log(fmt.Sprintf("retarget (%s): the PR targets %s now", reason, base))
+	return true, nil, nil
 }

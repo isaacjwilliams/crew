@@ -38,7 +38,7 @@ func TestWhatEndsARestack(t *testing.T) {
 	}
 	base := since(given, &BaseGiven{From: "agent/a", To: "agent/b", Start: "s"})
 	rebase := since(restack, &Restack{Reason: "r", Branch: "agent/task", From: "f", Base: "agent/a", Cut: "s", Onto: "o", NewBase: "agent/b"})
-	ended, followed := &RestackEnded{Restack: restack, Pushed: true}, &BaseFollowed{Given: given}
+	ended, followed := &RestackEnded{Restack: restack}, &BaseFollowed{Given: given}
 	for _, c := range []struct {
 		name      string
 		records   []Record
@@ -58,7 +58,7 @@ func TestWhatEndsARestack(t *testing.T) {
 		if err := task.AddRecords(c.records...); err != nil {
 			t.Fatal(err)
 		}
-		got, err := task.endOfRestack(rebase, RestackEnded{Pushed: true}, c.onNewBase)
+		got, err := task.endOfRestack(rebase, c.onNewBase)
 		if err != nil || !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s: it ends with %+v, %v; want %+v", c.name, got, err, c.want)
 		}

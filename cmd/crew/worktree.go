@@ -241,8 +241,8 @@ func (p *Project) worktreeLog(t Task) string {
 }
 
 // worktreeLock takes t's worktree lock, without waiting: one crew command
-// works in a task's worktree, or edits its PR, at a time. crew restack and crew
-// cleanup work there without the ledger lock. Dispatch holds it from making the
+// works in a task's worktree, or edits its PR, at a time. crew restack --finish and
+// crew cleanup work there without the ledger lock. Dispatch holds it from making the
 // worktree until the task's first step is on record, and followup until the session
 // it starts there is, so cleanup never removes a worktree that work is starting in,
 // or stops a session it didn't know of. crew hand-over holds it while it writes the
@@ -254,17 +254,6 @@ func (c *Crew) worktreeLock(p *Project, t Task) (*os.File, error) {
 		return nil, notYet("another crew command is working in %s's worktree; this one can run once it's done", t.ID())
 	}
 	return held, err
-}
-
-// makeMissingWorktree makes the task's worktree when it isn't on this
-// machine, the task having moved here, say (ensureWorktree). A worktree that's
-// here already is left as it is, since a worker may be busy in it.
-func (c *Crew) makeMissingWorktree(p *Project, t Task) error {
-	if p.worktreeHere(t) {
-		return nil
-	}
-	_, err := c.ensureWorktree(p, t)
-	return err
 }
 
 // ensureWorktree makes sure a dispatched task's worktree is on this machine, at

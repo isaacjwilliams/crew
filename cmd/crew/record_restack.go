@@ -5,15 +5,14 @@ import (
 	"slices"
 )
 
-// Restack, a restack record, is a clean restack crew has started: the rebase
-// it makes of the task's branch, on a detached HEAD, and what it records of the
-// result: crew restack once origin has it, and a step's base check
-// (driver.checkBase) once the branch here does. Either writes it under the
-// ledger lock before the rebase starts, and a restack_ended record settles it.
+// Restack, a restack record, is a clean restack that a task's driver has started:
+// the rebase it makes of the task's branch, on a detached HEAD, and what it records
+// of the result once the branch here has it. The driver writes it under the ledger
+// lock before the rebase starts (rebaseHere), and a restack_ended record settles it.
 // While it's open, no session starts in the task's worktree (launchSession), nor
-// does a step's call (mayCall). The next crew restack settles it
-// (finishCutShort), or the next driver (settleRestack), so a restack crew was
-// stopped in is never lost and never made twice.
+// does a step's call (mayCall). The next driver settles it (settleRestack), or
+// crew restack --finish (finishCutShort), so a restack crew was stopped in is
+// never lost and never made twice.
 //
 // A rebased record follows it with the commit the rebase made. It doesn't say
 // which branches have it: takeRebase asks the branch here and origin's.
@@ -26,7 +25,7 @@ type Restack struct {
 	Cut      string `json:"cut"`                // base_sha then: the last of the parent's commits in the branch
 	Onto     string `json:"onto"`               // the commit it's rebased onto: origin's tip of NewBase
 	NewBase  string `json:"new_base"`           // the branch the task belongs on now
-	Retarget string `json:"retarget,omitempty"` // the base its PR moves to once pushed, if it moves
+	Retarget string `json:"retarget,omitempty"` // the base its PR moves to, if it moves; only in older records
 }
 
 func init() {
@@ -49,13 +48,11 @@ func (r *Restack) check() error {
 
 func (*Restack) adds() string { return kindRestack }
 
-// RestackEnded, a restack_ended record, settles a Restack. Pushed is only for a
-// crew restack's, once crew has seen its rebase on origin. A base check's never
-// says Pushed: the branch here may be on its rebase, which the driver pushes on
-// its own.
+// RestackEnded, a restack_ended record, settles a Restack. The branch here may be
+// on its rebase by then, which the driver pushes afterwards.
 type RestackEnded struct {
-	Restack string `json:"restack"` // the Restack record's ID
-	Pushed  bool   `json:"pushed,omitempty"`
+	Restack string `json:"restack"`          // the Restack record's ID
+	Pushed  bool   `json:"pushed,omitempty"` // origin has the rebase; only in older records, from when crew restack pushed it first
 }
 
 func (r Record) RestackEnded() *RestackEnded { p, _ := r.Payload.(*RestackEnded); return p }
@@ -77,13 +74,13 @@ func (e *RestackEnded) lines(r Record) []string {
 }
 
 // endOfRestack is what goes on record when restack, a rebase crew started of t's
-// branch, ends as ended says. onNewBase says the task is on restack's new base: the
-// branch has then followed the last base someone gave the task before restack
-// (BaseFollowed), but not one given since.
-func (t Task) endOfRestack(restack Record, ended RestackEnded, onNewBase bool) ([]Payload, error) {
-	ended.Restack = restack.ID
+// branch, ends. onNewBase says the task is on restack's new base: the branch has
+// then followed the last base someone gave the task before restack (BaseFollowed),
+// but not one given since.
+func (t Task) endOfRestack(restack Record, onNewBase bool) ([]Payload, error) {
+	ended := &RestackEnded{Restack: restack.ID}
 	if !onNewBase || t.Branch() != restack.Restack().Branch {
-		return []Payload{&ended}, nil
+		return []Payload{ended}, nil
 	}
 	records, err := t.Records()
 	if err != nil {
@@ -91,14 +88,14 @@ func (t Task) endOfRestack(restack Record, ended RestackEnded, onNewBase bool) (
 	}
 	began := slices.IndexFunc(records, func(r Record) bool { return r.ID == restack.ID })
 	if followed := followedBase(records[:began]); followed != nil {
-		return []Payload{followed, &ended}, nil
+		return []Payload{followed, ended}, nil
 	}
-	return []Payload{&ended}, nil
+	return []Payload{ended}, nil
 }
 
 // openRestack is the restack crew is making, or was stopped in, if there is
-// one. crew restack and a base check take the task's worktree lock before they
-// start one, and settle any open one first, so there's at most one.
+// one. A driver takes the task's worktree lock before it starts one, and settles
+// any open one first (holdWorktree), so there's at most one.
 func openRestack(records []Record) (Item, bool) {
 	for _, i := range items(records, kindRestack) {
 		if i.Open() {
@@ -109,7 +106,7 @@ func openRestack(records []Record) (Item, bool) {
 }
 
 // restacking says whether a restack is open in d. Records crew can't read
-// hold none: a clean restack can't start one in them either (cleanRestack).
+// hold none: a driver can't start one in them either (rebaseHere).
 func (d Doc) restacking() bool {
 	records, _ := d.Records()
 	_, open := openRestack(records)
