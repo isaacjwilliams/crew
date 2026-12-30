@@ -161,8 +161,8 @@ func TestAServerDeniedByCommandOrURLFailsTheLoadsCheckWhenAnyLoads(t *testing.T)
 	}
 	alter(t, filepath.Join(cc.dir, "2.output"), every("system", "init"), replace(`"mcp_servers":\[`, `"mcp_servers":[{"name":"crew-server","status":"pending"},{"name":"claude.ai Gmail","status":"connected"}`))
 	err := cc.keeps(t, false)
-	if want := "the call loaded these MCP servers: crew-server, claude.ai Gmail. Its settings deny a server by command or URL"; err == nil || !strings.Contains(err.Error(), want) {
-		t.Errorf("got %v, want an error saying %q", err, want)
+	if want := "Deny it by serverName. The call loaded: crew-server, claude.ai Gmail"; err == nil || !strings.HasSuffix(err.Error(), want) {
+		t.Errorf("got %v, want an error ending %q", err, want)
 	}
 }
 

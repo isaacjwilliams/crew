@@ -54,7 +54,8 @@ func LoadsOnlyWhatsKept(options Options, yours []string, kept Kept) Check {
 			for _, s := range loaded.Servers {
 				servers = append(servers, s.Name)
 			}
-			return fmt.Errorf("the call loaded these MCP servers: %s. Its settings deny a server by command or URL, and nothing shows whether it's one of these: deny it by serverName", strings.Join(servers, ", "))
+			// The servers come last: doctor cuts off a long message's end.
+			return fmt.Errorf("the settings deny an MCP server by command or URL, and nothing shows whether it's one the call loaded. Deny it by serverName. The call loaded: %s", strings.Join(servers, ", "))
 		}
 		return nil
 	}}}
